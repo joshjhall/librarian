@@ -167,6 +167,9 @@ JQ_REDUCE='map(.bucket) | if length == 0 then "pending"
 # workflow (by createdAt): one SHA routinely carries several runs of the same
 # workflow — a push + pull_request double trigger, or a re-dispatch after a
 # cancel — and an older red run beside a newer green one must not fail the PR.
+# "Same workflow" is name AND workflowDatabaseId: two workflow FILES may share a
+# `name:`, and keying on the name alone would let one file's newer green run
+# hide the other file's red one.
 # Then the same precedence as JQ_REDUCE: a red run is final, anything
 # unfinished is pending, and ZERO runs is pending — a head commit whose
 # workflows have not started yet must never read as green. Green is an
@@ -179,7 +182,7 @@ JQ_REDUCE='map(.bucket) | if length == 0 then "pending"
 # which fails loud: an incomplete read must never look like a complete one.
 RUNS_LIMIT=1000
 JQ_RUNS='if length >= '"$RUNS_LIMIT"' then "truncated" else
-  group_by(.workflowName) | map(max_by(.createdAt))
+  group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
   | if length == 0 then "pending"
   elif any(.[]; .conclusion == "failure" or .conclusion == "cancelled"
     or .conclusion == "timed_out" or .conclusion == "action_required"
@@ -260,7 +263,10 @@ poll_actions() {
     local rc=0 sha out
     sha="$(gh_bounded pr view "$pr" ${repo_args[@]+"${repo_args[@]}"} \
         --json headRefOid --jq .headRefOid)" || rc=$?
-    if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 124 ]; then
+        command printf 'ci-wait: gh pr view %s did not answer within %ss\n' "$pr" "$POLL_TIMEOUT_SECS" >&2
+        return 3
+    elif [ "$rc" -ne 0 ]; then
         command printf 'ci-wait: gh pr view %s failed (exit %s): %s\n' "$pr" "$rc" "$sha" >&2
         return 3
     fi
@@ -275,8 +281,11 @@ poll_actions() {
         return 3
     }
     out="$(gh_bounded run list --commit "$sha" ${repo_args[@]+"${repo_args[@]}"} \
-        --limit "$RUNS_LIMIT" --json workflowName,createdAt,status,conclusion --jq "$JQ_RUNS")" || rc=$?
-    if [ "$rc" -ne 0 ]; then
+        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,createdAt,status,conclusion --jq "$JQ_RUNS")" || rc=$?
+    if [ "$rc" -eq 124 ]; then
+        command printf 'ci-wait: gh run list --commit %s did not answer within %ss\n' "$sha" "$POLL_TIMEOUT_SECS" >&2
+        return 3
+    elif [ "$rc" -ne 0 ]; then
         command printf 'ci-wait: gh run list --commit %s failed (exit %s): %s\n' "$sha" "$rc" "$out" >&2
         return 3
     fi

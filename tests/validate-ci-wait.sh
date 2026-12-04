@@ -393,10 +393,12 @@ runs() {
     command printf '%s\n' "$2" >"$SB/runs.$1"
 }
 
-# run_json <workflow> <createdAt> <status> [conclusion] — one run object.
+# run_json <workflow> <createdAt> <status> [conclusion] [workflow-id] — one run
+# object. The id defaults to 1: runs of one name are one workflow file unless a
+# test says otherwise.
 run_json() {
-    command printf '{"workflowName":"%s","createdAt":"%s","status":"%s","conclusion":"%s"}' \
-        "$1" "$2" "$3" "${4:-}"
+    command printf '{"workflowName":"%s","workflowDatabaseId":%s,"createdAt":"%s","status":"%s","conclusion":"%s"}' \
+        "$1" "${5:-1}" "$2" "$3" "${4:-}"
 }
 
 runs_calls() {
@@ -481,6 +483,12 @@ test_pat_fallback_latest_run_per_workflow_wins() {
     runs "$SHA_A" "[$(run_json Lint 2026-01-01T00:00:00Z completed failure),$(run_json CI 2026-01-01T00:05:00Z completed success)]"
     run_cw 7 --level 3
     assert_exit 1 "$RC" "dedup is per workflow, never across workflows"
+    # Two workflow FILES sharing a name are two workflows: the newer green run
+    # of one must not hide the older red run of the other.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed failure 1),$(run_json CI 2026-01-01T00:05:00Z completed success 2)]"
+    run_cw 7 --level 3
+    assert_exit 1 "$RC" "a same-named workflow in another file is not deduped away"
 }
 
 test_pat_fallback_follows_the_current_head() {
@@ -585,18 +593,25 @@ test_fallback_head_errors_fail_loud() {
     OUT="$(cw_env LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 \
         "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
     assert_exit 3 "$RC" "a hung gh run list is bounded -> exit 3"
+    assert_contains "$OUT" "gh run list --commit $SHA_A did not answer" "the bound is what fired, and it is named"
 }
 
 test_fallback_full_page_fails_loud() {
     need_jq || return 0
     # A full page of runs may be truncated: a failing workflow's latest run
-    # could sit past it. 1000 green runs of distinct workflows must NOT pass.
+    # could sit past it. 1000 green runs of distinct workflows must NOT pass —
+    # while 999 (one under the page) are still judged normally.
     local i body=""
     i=0
-    while [ "$i" -lt 1000 ]; do
+    while [ "$i" -lt 999 ]; do
         body="$body${body:+,}$(run_json "W$i" 2026-01-01T00:00:00Z completed success)"
         i=$((i + 1))
     done
+    reset 'PAT403'
+    runs "$SHA_A" "[$body]"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "999 runs (one under the page) are judged, not refused"
+    body="$body,$(run_json W999 2026-01-01T00:00:00Z completed success)"
     reset 'PAT403'
     runs "$SHA_A" "[$body]"
     run_cw 7 --level 3
