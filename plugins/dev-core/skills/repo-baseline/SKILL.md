@@ -30,6 +30,7 @@ layers:
 | Writing or reviewing a language slice            | `slice-contract.md`                   |
 | Working in a shell-heavy repo                    | `languages/shell.md`                  |
 | Working in a Python repo (scripts or package)    | `languages/python.md`                 |
+| Deciding which tests run at pre-push / MR / main | `test-tiers.md`                       |
 | Checking a repo against the baseline             | `core.md` § Checklist, each slice      |
 
 ## The rules that matter most

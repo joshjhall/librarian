@@ -60,6 +60,7 @@ run_stage "status/pr-pending label lifecycle" bash "$SCRIPT_DIR/validate-label-l
 run_stage "Pre-scan empty/missing-input robustness" bash "$SCRIPT_DIR/validate-prescans.sh"
 run_stage "repo-baseline slice contract conformance" bash "$SCRIPT_DIR/validate-repo-baseline-slices.sh"
 run_stage "repo-baseline scaffold templates" bash "$SCRIPT_DIR/validate-repo-baseline-templates.sh"
+run_stage "repo-baseline test tiers" bash "$SCRIPT_DIR/validate-repo-baseline-test-tiers.sh"
 # The template tool pins must agree with the containers build at the pinned
 # submodule commit, or the devcontainer's tools fail the rendered repo's own
 # version gates (the rendered-repo hooks case in the stage above, in pre-push).

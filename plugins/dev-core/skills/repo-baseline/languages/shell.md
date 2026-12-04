@@ -127,6 +127,13 @@ Arrange-Act-Assert (`shell-scripting` § Testing). The reasoning, and the two
 properties any shell test framework must keep, are in `shell-scripting`'s
 `test-framework.md`.
 
+**Selector.** Stage selection by text match: a test stage is selected when its
+file names a changed path, that path's basename, or its owning directory. A gate
+that walks the tree, every linter, and any change to shared test plumbing
+(`tests/lib/`, the entry point, `lefthook.yml`, `bin/`) select everything. The
+reference is librarian's `tests/lib/narrow.sh` (`test-tiers.md` § Reference
+implementation), including its open deleted-path gap (#1296).
+
 **Legacy exception — librarian itself.** The reference repo predates this
 decision and keeps its home-grown harness, `tests/lib/harness.sh`, dispatched
 by `tests/run-all.sh`. Migrating its suites would fix no defect. A new repo
