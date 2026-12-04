@@ -316,6 +316,12 @@ test_plugin_dir_entry_shapes() {
     _pda_run "$sb" "$launcher" -- plugin-dir
     assert_exit 3 "$RUN_RC" "a non-array value exits 3"
     assert_contains "$RUN_OUT" "plugin_dir_status=unverifiable" "a non-array value is unverifiable"
+
+    # An OBJECT is not a list either, even though jq's .[] would iterate it.
+    command printf '{ "permissions": { "additionalDirectories": { "a": "%s" } } }\n' "$root" \
+        >"$sb/global-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_status=unverifiable" "an object value is unverifiable, not covered"
 }
 
 # A RELATIVE entry never covers, even when it would resolve to an ancestor of

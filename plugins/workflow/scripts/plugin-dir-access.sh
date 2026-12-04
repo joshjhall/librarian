@@ -88,8 +88,11 @@ _pda_path_under() {
 plugin_dir_covered() {
     local file="$1" root="$2" entry resolved list
     [ -f "$file" ] || return 1
-    list="$(jq -r '(.permissions.additionalDirectories // [])[] | strings' "$file" 2>/dev/null)" ||
-        return 2
+    # The type guard matters: `.[]` also iterates an OBJECT's values, so without
+    # it {"a": "/root"} would read as a list that covers /root.
+    list="$(jq -r '(.permissions.additionalDirectories // [])
+        | if type == "array" then .[] | strings else error("not an array") end' \
+        "$file" 2>/dev/null)" || return 2
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         entry="$(_pda_normalize "$entry")"
