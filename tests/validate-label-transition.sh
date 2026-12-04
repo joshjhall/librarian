@@ -271,6 +271,12 @@ make_remote_repo() {
         command env "${GIT_SCRUB[@]/#/-u}" "${GIT_HERMETIC[@]}" \
             git -C "$_sb/repo" remote add "${_pair%%=*}" "${_pair#*=}"
     done
+    # Fixture integrity: a setup that silently failed leaves no remotes, and the
+    # detector then defaults to gh — exactly what the gh-expecting cases assert.
+    # Pin the remote count so such a case can never pass on a broken fixture.
+    _got="$(command env "${GIT_SCRUB[@]/#/-u}" "${GIT_HERMETIC[@]}" \
+        git -C "$_sb/repo" remote 2>/dev/null | command wc -l)"
+    assert_equals "$#" "$((_got))" "Sandbox repo carries exactly the fixture's $# remote(s)"
 }
 
 # run_lt_detect <sandbox> — run an add WITHOUT --platform, from inside the
@@ -362,6 +368,37 @@ test_detect_falls_back_to_first_remote_without_origin() {
     command rm -rf "$sb"
 }
 
+# A NON-EMPTY origin is final even when its host matches no forge: a
+# self-hosted origin falls to the gh default rather than deferring to a
+# recognised mirror. Pins the fallback condition as "origin absent", not
+# "origin unrecognised".
+test_detect_unrecognised_origin_is_final() {
+    local sb
+    sb="$(new_sandbox)"
+    make_remote_repo "$sb" \
+        "gitlab=https://gitlab.com/example/mirror.git" \
+        "origin=git@git.corp.example:example/project.git"
+    run_lt_detect "$sb"
+    assert_equals "0" "$RUN_RC" "The autodetected add exits 0"
+    assert_contains "$(calls_log "$sb")" "issue edit 1311 --add-label" \
+        "An unrecognised origin takes the gh default"
+    assert_not_contains "$(calls_log "$sb")" "issue update" \
+        "A recognised gitlab mirror does not override a non-empty origin"
+    command rm -rf "$sb"
+}
+
+# No remotes at all: both reads come back empty and the gh default applies.
+test_detect_no_remotes_defaults_to_gh() {
+    local sb
+    sb="$(new_sandbox)"
+    make_remote_repo "$sb"
+    run_lt_detect "$sb"
+    assert_equals "0" "$RUN_RC" "The autodetected add exits 0"
+    assert_contains "$(calls_log "$sb")" "issue edit 1311 --add-label" \
+        "A repo with no remotes takes the gh default"
+    command rm -rf "$sb"
+}
+
 # --- Dispatch ---------------------------------------------------------------
 
 test_suite "label-transition.sh (#636/#921)"
@@ -374,6 +411,8 @@ run_test test_failed_remove_reports_stuck_label "Failed remove reports a stuck l
 run_test test_detect_prefers_origin_over_sorted_first_remote "Autodetect reads origin, not the first-sorted remote"
 run_test test_detect_github_origin_with_gitlab_mirror "Autodetect: GitHub origin beats a gitlab mirror"
 run_test test_detect_falls_back_to_first_remote_without_origin "Autodetect falls back to the first-sorted remote without origin"
+run_test test_detect_unrecognised_origin_is_final "Autodetect: an unrecognised origin is still final"
+run_test test_detect_no_remotes_defaults_to_gh "Autodetect: no remotes takes the gh default"
 run_test test_absent_cli_exits_77 "Absent CLI exits the 77 sentinel"
 run_test test_usage_errors_exit_2 "Usage errors exit 2"
 
