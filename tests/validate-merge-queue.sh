@@ -627,7 +627,11 @@ test_rebase_refuses_option_shaped_args() {
     # Space-free payload: a whitespace guard must not be what catches it, or
     # the leading-`-` check is never exercised (an earlier draft's mutation
     # survived for exactly that reason).
-    printf '#!/bin/sh\ntouch "%s/pwned"\nexit 1\n' "$SB" >"$evil"
+    command cat >"$evil" <<EOF
+#!/usr/bin/env bash
+touch "$SB/pwned"
+exit 1
+EOF
     command chmod +x "$evil"
     (cd "$SB/race/pr" && mq rebase main --remote "--upload-pack=$evil") >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an option-shaped --remote is a usage error"
