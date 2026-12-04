@@ -215,6 +215,32 @@ tests/y.sh" "two real refs yield the union of their ranges, sorted"
     assert_not_contains "$out" "b.txt" "the delete ref contributes no paths"
 }
 
+test_rename_lists_both_paths() {
+    # A renamed file must list its OLD path as well: a gate naming the old
+    # path is exactly the one the rename can break.
+    local out c5
+    g checkout -q -b renamed "$C4"
+    g mv tests/y.sh tests/z.sh
+    g commit -qm c5
+    c5="$(g rev-parse HEAD)"
+    g checkout -q feature
+    out="$(wrap "refs/heads/renamed $c5 refs/heads/renamed $C4
+")"
+    assert_contains "$out" "LIST:
+tests/y.sh
+tests/z.sh" "a rename lists both the old and the new path"
+}
+
+test_empty_range_still_runs_the_runner() {
+    # A decidable range with no changed paths (remote == local) hands the
+    # runner an empty list; narrow_init fails that open to the full suite.
+    local out
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C4
+")"
+    assert_contains "$out" "ARGS: --parallel --changed-files" "the runner is still invoked on an empty range"
+    assert_not_contains "$out" "skipped" "an empty range is not treated as a pure delete"
+}
+
 test_wrapper_is_executable() {
     assert_true "[ -x '$WRAPPER' ]" "bin/prepush-quality-gates.sh is executable"
 }
@@ -232,6 +258,8 @@ run_test test_full_override_forces_full_suite "LIBRARIAN_PREPUSH_FULL=1 forces t
 run_test test_serial_override_drops_parallel "LIBRARIAN_PREPUSH_SERIAL=1 runs serially"
 run_test test_runner_exit_code_propagates "the runner's failure fails the hook"
 run_test test_multi_ref_push_unions_and_skips_deletes "multi-ref push: union of ranges, deletes contribute nothing"
+run_test test_rename_lists_both_paths "rename: both the old and the new path are listed"
+run_test test_empty_range_still_runs_the_runner "empty range: the runner still runs"
 run_test test_wrapper_is_executable "the wrapper is executable"
 
 generate_report

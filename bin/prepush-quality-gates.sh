@@ -112,7 +112,9 @@ changed_paths() {
             fi
             base="$rsha"
         fi
-        out="$(git -C "$ROOT" diff --name-only "$base" "$lsha" 2>/dev/null)" || {
+        # --no-renames: a rename must list its OLD path too, so a gate that
+        # still names the old file is selected (or the path falls back to full).
+        out="$(git -C "$ROOT" diff --no-renames --name-only "$base" "$lsha" 2>/dev/null)" || {
             why="git diff $base $lsha failed"
             return 1
         }
