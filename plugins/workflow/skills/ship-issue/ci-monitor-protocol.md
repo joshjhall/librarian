@@ -75,6 +75,7 @@ slow CI run never blocks indefinitely):
   auto-granted inside the waiter. Never hang waiting on a prompt at L3–L4. The
   `stop` verdict is a machine timer for **pending CI**, not a human gate — the
   never-time-out rule governs human gates, not this bounded wait.
+
 - **GitLab** — no bundled waiter yet: poll `glab ci status` every 30 s and call
   the verdict helper by hand each poll. Do **not** re-derive the
   threshold/extension arithmetic in your head (that drift wedged three golems on
@@ -124,11 +125,13 @@ cause:
   - **Likely real** — the failing step exercises the change (a test / lint /
     build step touching the diff). → skip the retry; go straight to the
     `ci-fixer` handoff below (today's behavior).
+
 - **Collapse cascade failures.** An aggregation/summary job (e.g.
   `PR Tier > Summarize`) that failed only because an upstream job it depends
   on failed is NOT an independent failure — attribute it to its upstream
   root cause and report it once, under that cause, rather than as a second
   failing check.
+
 - **Degrade gracefully.** If step names or the changed-file set can't be
   fetched (API error, unrecognized step), do NOT hard-fail and do NOT auto-
   retry blindly — fall through to the `ci-fixer` handoff and, when
@@ -182,7 +185,8 @@ iteration counter by hand.
   STOP note. Agents never push — applying the commits is your job:
 
   - For each result with `fixed: true`: stage its `files_changed`, then make
-    one commit `fix(ci): {summary}` (combine multiple fixed checks into a
+    one commit `fix({scope}): {summary}` (`{scope}` per `execute-protocol.md`
+    § *Resolving `{scope}`* — never a literal `ci`; combine multiple fixed checks into a
     single commit when convenient), `git push`, and go back to (a) to
     re-check CI. **Before staging, hard-filter `files_changed` against the
     CI-config denylist** — drop any path matching `.github/workflows/`,
@@ -194,6 +198,7 @@ iteration counter by hand.
     the completion summary) as "ci-fixer attempted a CI-config edit
     ({path}) — skipped; manual review required." Never let an automated CI
     fix rewrite the CI definition that gates it.
+
   - For each result with `fixed: false`: red CI that `ci-fixer` cannot resolve
     is a **dead-end** — the merge invariant forbids merging it at every level,
     L4 included, so **no path merges here**. Emit the **dead-end summary

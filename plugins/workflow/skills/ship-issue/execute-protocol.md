@@ -41,6 +41,20 @@ procedure in one file instead of breaking mid-sequence across two.
    `feature/` → `feat:`, `docs/` → `docs:`, `test/` → `test:`,
    `refactor/` → `refactor:`, `chore/` → `chore:`.
 
+   **Resolving `{scope}`** — every commit this pipeline makes (this one, the
+   review-fix and CI-fix commits later) resolves it the same way, from the
+   **files the commit touches**, never from what triggered it (#1243):
+
+   - The repo restricts scopes (`.conform.yaml` `scopes:`, a commitlint
+     `scope-enum`) → pick the allowed scope matching those files.
+   - Otherwise → the plugin, package, or subsystem those files belong to.
+   - Nothing fits → omit it: `fix: …`.
+
+   Never write a process scope such as `review` or `ci` because a review cycle or
+   a CI fix prompted the commit — a scope-restricted repo rejects it at
+   commit-msg time, and `tests/lint-commit-scope-templates.sh` fails any workflow
+   template that hardcodes one.
+
 1. **Verify** the commit message: run `git log -1 --format=%B` and confirm
    `Closes #{N}` is present. If missing, amend to add it.
 
@@ -111,6 +125,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      `workflow.js` harness — applying its commits (hard-filtered against the
      CI-config denylist), pushing, and re-polling. Its `args` are the ci-fixer
      `checks` shape (`ci-review-protocol.md`), **not** the review keys below.
+
    - **Multi-cycle PR review loop** (after green CI) — re-run the `workflow.js`
      harness (`phase: "pr-cycle"`) folding in open PR comments, resolve `blocking`
      / file `deferrable`, commit + push + re-check CI each cycle, terminate when
@@ -128,6 +143,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
 
      Unknown keys are rejected and **none has a path/file variant** — pass
      `diff` inline at any size. Full block: `ci-review-protocol.md` step c.
+
    - **File deferred review findings** — file each via `/workflow:file-issue` (autonomous
      fallback: `gh issue create --body-file`, never interpolating LLM text into a
      shell arg), link them on the PR, and append a "Review findings" section to
@@ -459,8 +475,11 @@ Proceed with the steps below only when the review ran and came back `clean`.
 ## Option 3 — Commit only (no push)
 
 1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
+
 1. **Verify** the commit message includes `Closes #{N}`
+
 1. **Do NOT push**
+
 1. **Label the issue** `status/commit-pending` and remove `status/in-progress`.
    Use the shared transition script — add first, remove only on success, so a
    failed add cannot leave the issue with no status label at all (#636/#921).
@@ -474,6 +493,7 @@ Proceed with the steps below only when the review ran and came back `clean`.
 
    Substitute `<skill-base-dir>` with this skill's invocation-header path
    (#815, `next-issue/worktree-safe-recipes.md`).
+
 1. **Comment on the issue** with the commit SHA:
    - **Agent mode** (branch matches `^agent`):
      - GitHub: `gh issue comment {N} --body "Agent {branch} committed fix. Ready for orchestrator review. Commit: {sha}"`
@@ -481,5 +501,7 @@ Proceed with the steps below only when the review ran and came back `clean`.
    - **Normal mode**:
      - GitHub: `gh issue comment {N} --body "Fix committed locally (not yet pushed). Commit: {sha}"`
      - GitLab: `glab issue note {N} --message "Fix committed locally (not yet pushed). Commit: {sha}"`
+
 1. **Delete state file** (remove `.claude/memory/tmp/next-issue-{N}.json`)
+
 1. Tell the user the commit is local and needs to be pushed later

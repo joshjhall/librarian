@@ -90,7 +90,7 @@ When the previous cycle advised `narrow`, compute the **fix-commit delta since
 the last cycle**. Capture the HEAD SHA the harness actually reviewed this cycle
 **at step (c) time, before step (e) commits any fixes**
 (`git rev-parse HEAD` → `lastReviewedSha`); on the next cycle the delta is
-everything committed since it — the `fix(review): …` and any `fix(ci): …` commits
+everything committed since it — the review-fix and any CI-fix commits
 from steps (e) / the CI-monitor loop:
 
 ```bash
@@ -266,9 +266,9 @@ The instrument itself is permanent: every harness result still reports
 `summary.by_nature` and `summary.by_rule`, so a fresh batch can be tallied at any
 time should a cycle ever raise a real suspicion about how `nature` is assigned.
 
-e. **If any fixes were applied this cycle**: commit
-`fix(review): address cycle {cycle} findings`, `git push`, and re-run the
-CI-monitor sub-step above (wait for green, auto-fix via `ci-fixer`).
+e. **If any fixes were applied this cycle**: commit `fix({scope}): address review
+cycle {cycle} findings` (`{scope}` per `execute-protocol.md` § *Resolving
+`{scope}`*), `git push`, and re-run the CI-monitor sub-step above.
 
 <!-- budget-check-site: review-cycle -->
 **Context budget, every cycle (#1057)** — the loop is where a golem grows most:
@@ -610,6 +610,7 @@ every loop cycle above:
   category, and description as the seed (its auto-labeling and scope checks
   apply). In autonomous mode, pre-answer `/workflow:file-issue`'s questions from the
   finding fields so it does not prompt.
+
 - Autonomous fallback (to avoid a nested interactive skill): create the
   issue directly with the same label taxonomy `/workflow:file-issue` uses. Pass the
   body via `--body-file`, **never** by interpolating `{finding.description}`
@@ -623,6 +624,7 @@ every loop cycle above:
   1. `Write` the body to `/tmp/deferred-finding-{n}.md` — the finding's
      description followed by `\n\nDeferred from PR #{pr_number} (review
      finding).`
+
   2. Create the issue from that file:
 
      ```bash

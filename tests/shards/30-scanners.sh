@@ -120,6 +120,11 @@ run_stage "Review-harness accepted-args-key refs" bash "$SCRIPT_DIR/lint-args-co
 # Offline by construction — a gate that needed `gh` auth would sit on the 77
 # sentinel in CI and pre-push alike.
 run_stage "Status-label refs + transition shape" bash "$SCRIPT_DIR/lint-status-label-refs.sh"
+# No workflow template may hardcode a commit scope (#1243): `fix(review)` is not
+# in a scope-restricted repo's enum, so a golem following the skill text had its
+# review-fix commit rejected. The behavior suite proves the gate fires.
+run_stage "Commit-scope templates" bash "$SCRIPT_DIR/lint-commit-scope-templates.sh"
+run_stage "Commit-scope template gate behavior" bash "$SCRIPT_DIR/validate-commit-scope-templates.sh"
 # The ONLINE half of that same contract (#938). The gate above is offline by
 # construction and therefore blind to the drift that CAUSED #921 — a label deleted
 # or renamed in the repo changes nothing under plugins/**. That direction needs
