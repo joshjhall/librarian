@@ -48,8 +48,8 @@ commit-msg:
 - Runs the **same** test entry point CI runs (§ 6), not a hand-picked subset.
 - Re-runs the cheap whole-tree checks that pre-commit only saw a slice of
   (`dprint check`, `taplo fmt --check`, `typos` over `{push_files}`).
-- `glob:` may narrow *when* the suite runs (e.g. only for pushes touching
-  source or tests); it must not narrow *what* it runs.
+- `glob:` may narrow *when* the suite runs. Narrowing *what* it runs is done only
+  by the repo's single selector (§ 6 Test tiers), never by a hook-local list.
 
 ### The skip-guard rule
 
@@ -285,8 +285,10 @@ Example: Homebrew upgraded ruff to 0.17 and the repo pins 0.16.10, so ruff exits
    configurable and platform-dependent (`uv tool dir --bin`, `pipx environment
    --value PIPX_BIN_DIR`) — and make sure that directory precedes the system
    package manager's prefix on PATH.
+
 2. **Or run the pinned version ephemerally** where the repo's gate supports it
    (`uvx ruff@<pin>`).
+
 3. **Never edit the pin to match your machine.** Bumping a pin is a deliberate
    one-line change in its own commit, followed by the full lint and test run,
    because it changes what every contributor and CI runs.
@@ -329,6 +331,14 @@ Every repo has:
 - A gate that cannot run (tool absent) reports itself as **skipped** (§ 1,
   sentinel `77`), never as passed.
 
+### Test tiers
+
+Tests are tiered: pre-push runs tests for the diff, the MR/PR gate runs tests
+for affected units and their dependents, the default branch runs the full suite
+plus coverage after merge, and scheduled and release runs add the slow matrices.
+One selector, shared by the hook and CI, picks the subset and fails toward the
+full suite. The tier table and the selector contract are in `test-tiers.md`.
+
 ---
 
 ## 7. Size budgets
@@ -358,6 +368,9 @@ What an audit tests, per repo:
 - [ ] each tool version has one source of truth and one accessor; no consumer hardcodes it
 - [ ] `README.md`, `CLAUDE.md` + `AGENTS.md`, and a "Lint and tests" section with exact commands
 - [ ] one test entry point, called by both pre-push and CI
+- [ ] tests are tiered: pre-push and the MR gate do not both run the full suite unconditionally (`test-tiers.md`)
+- [ ] one selector with one mapping source, used by pre-push and CI; it falls back
+  to the full suite on unmapped, deleted, or cross-cutting paths, and a label forces it
 - [ ] delete/keep/publish logic has tests
 
 ---
@@ -377,3 +390,8 @@ answer rather than a false green:
 - **CI is not split into lint/test/security stages** — every gate runs inside
   `tests/run-all.sh`, sharded as a matrix, behind a single merge gate.
 - **No trailing-whitespace, EOF-newline, or large-file hook.**
+- **Test tiering is pre-push only.** `tests/lib/narrow.sh` selects at pre-push;
+  CI always runs the full shard matrix (conforming — a tier may run more). There
+  is no label override and no patch-identical rebase skip. The **deleted-path**
+  fallback is an open gap: not implemented as its own rule and not pinned by a
+  test (#1296).
