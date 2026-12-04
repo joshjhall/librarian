@@ -140,6 +140,11 @@ Prints the session's current context size and a bounded-length verdict as
 Exits non-zero (with a message) when the transcript is missing/unreadable or jq
 is unavailable, so the caller renders "context unknown" rather than acting on a
 bogus reading.
+
+When <worktree-dir> is the caller's own cwd and CLAUDE_CODE_SESSION_ID is set,
+the CALLER's session transcript is read. To inspect ANOTHER session's worktree
+from inside a Claude Code session, unset it:
+  env -uCLAUDE_CODE_SESSION_ID context-budget.sh check <worktree-dir>
 EOF
 }
 
@@ -313,10 +318,17 @@ shopt -s nullglob
 # CALLER's session. golem-status.sh and golem-handoff-relaunch.sh are observers:
 # they check ANOTHER golem's worktree, often from inside an orchestrator's Bash
 # tool. If they took the ambient id they would report the orchestrator's context
-# as the golem's, a silent wrong reading. `check .` from the session's own cwd is
-# the only spelling that means "me", so the lookup is gated on abs == pwd.
-# (`command pwd` never ends in `/` or `/.`, so it compares directly against the
-# normalized abs.) Both observers also scrub the id when they call this script.
+# as the golem's, a silent wrong reading. So the lookup is gated on abs == pwd:
+# an arg naming the caller's own cwd is read as "me". (`command pwd` never ends
+# in `/` or `/.`, so it compares directly against the normalized abs.)
+#
+# THE GATE IS AN ASSUMPTION, NOT AN IDENTITY CHECK. A Claude session that `cd`s
+# INTO another golem's worktree and runs `check .` there passes the gate and
+# reads its OWN transcript. Nothing in-process can tell that apart: the env id is
+# the caller's, and the transcript's recorded `cwd` follows the Bash tool's `cd`
+# (measured), so a cwd cross-check passes too. The contract is therefore stated,
+# not detected: an observer must call with the id unset (`env
+# -uCLAUDE_CODE_SESSION_ID`). Both bundled observers do, and usage() says so.
 #
 # The id becomes a path component, so only a plain [A-Za-z0-9-] value is used:
 # a `/` or `..` would walk out of the projects dir. (A `*` is already literal,

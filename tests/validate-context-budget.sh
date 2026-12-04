@@ -1063,6 +1063,15 @@ test_observer_ignores_its_own_session_id() {
     assert_exit 0 "$RUN_RC" "an observer check reads cleanly"
     assert_contains "$RUN_OUT" "context_tokens=200100" "reads the GOLEM's transcript"
     assert_not_contains "$RUN_OUT" "context_tokens=20000" "never the observer's own session"
+
+    # The documented CONTRACT for an observer whose cwd IS the golem's worktree:
+    # the gate cannot tell it from a self-check, so with the id set it reads the
+    # caller's own session (pinned so a change to that is deliberate), and the
+    # usage() opt-out (id unset) reads the golem's.
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "." CLAUDE_CODE_SESSION_ID=sid-orch
+    assert_contains "$RUN_OUT" "context_tokens=20000" "cwd == target with the id set reads the CALLER (documented)"
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "."
+    assert_contains "$RUN_OUT" "context_tokens=200100" "the documented opt-out (id unset) reads the golem's"
 }
 
 # The id becomes a glob component, so a value with `/` must not be followed.
