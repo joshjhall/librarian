@@ -70,11 +70,23 @@ slow CI run never blocks indefinitely):
   | `9` | `stop` at the ceiling — proceed to the completion summary with a STOP note ("CI still pending after `{ceiling_min}` min — not waited further"), mirroring the L3–L4 CI-failure STOP below. |
   | `2` / `3` | Usage error / `gh` failed or hung past `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` (default 60 s per call). Report it; **never** read it as green. |
 
+  **Fine-grained PAT (#1272).** `gh pr checks` needs `checks=read`, which only
+  GitHub Apps can hold, so a fine-grained PAT gets `Resource not accessible by
+  personal access token`. On exactly that refusal the waiter falls back, for
+  the rest of the wait, to the **Actions runs** of the PR's **current** head
+  SHA (re-resolved every poll), keeping only the latest run per workflow, and
+  prints `source=actions` plus one stderr note. Same exit codes; zero runs is
+  pending. Limit: Actions workflows only — commit statuses and third-party app
+  checks are invisible, so a repo that gates on them passes
+  `--require-checks-api` (or `LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1`) to keep
+  the refusal at exit 3. Exit 3 is never a green; do not report it as one.
+
   An empty check list counts as pending, not green, because a PR whose
   workflows have not registered yet reports zero checks. L3–L4 extensions are
   auto-granted inside the waiter. Never hang waiting on a prompt at L3–L4. The
   `stop` verdict is a machine timer for **pending CI**, not a human gate — the
   never-time-out rule governs human gates, not this bounded wait.
+
 - **GitLab** — no bundled waiter yet: poll `glab ci status` every 30 s and call
   the verdict helper by hand each poll. Do **not** re-derive the
   threshold/extension arithmetic in your head (that drift wedged three golems on
@@ -124,11 +136,13 @@ cause:
   - **Likely real** — the failing step exercises the change (a test / lint /
     build step touching the diff). → skip the retry; go straight to the
     `ci-fixer` handoff below (today's behavior).
+
 - **Collapse cascade failures.** An aggregation/summary job (e.g.
   `PR Tier > Summarize`) that failed only because an upstream job it depends
   on failed is NOT an independent failure — attribute it to its upstream
   root cause and report it once, under that cause, rather than as a second
   failing check.
+
 - **Degrade gracefully.** If step names or the changed-file set can't be
   fetched (API error, unrecognized step), do NOT hard-fail and do NOT auto-
   retry blindly — fall through to the `ci-fixer` handoff and, when
@@ -194,6 +208,7 @@ iteration counter by hand.
     the completion summary) as "ci-fixer attempted a CI-config edit
     ({path}) — skipped; manual review required." Never let an automated CI
     fix rewrite the CI definition that gates it.
+
   - For each result with `fixed: false`: red CI that `ci-fixer` cannot resolve
     is a **dead-end** — the merge invariant forbids merging it at every level,
     L4 included, so **no path merges here**. Emit the **dead-end summary
