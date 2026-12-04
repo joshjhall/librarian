@@ -260,7 +260,10 @@ composition into running golems is the four-step **setup flow** from
    `.worktrees/.status/tracks.json`, stamping each track's chosen (capped)
    `autonomy_level`. Then dispatch **one worktree golem per track head** at that
    level (Phase D — `scripts/worktree-new.sh {head}` + `scripts/golem-launch.sh
-   launch {head}`, one bare `tmux new-session` per head); the rest of each track
+   launch {head}`, one bare `tmux new-session` per head). Run the Phase D
+   `golem-launch.sh preflight` **once before the first head**, including its
+   plugin-root `additionalDirectories` offer (`dispatch-protocol.md`, #1281), so
+   no golem parks on an outside-read prompt. The rest of each track
    **queues** behind its head for lane-aware serial refill. Pass the level into
    the golem as `--level {N}` on its `/workflow:next-issue` prompt so the run's state file
    records it (see `next-issue/autonomy.md` § *Level selection*).

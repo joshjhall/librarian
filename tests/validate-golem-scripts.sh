@@ -107,6 +107,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     12-launch-auth.sh \
     13-launch-claude-path.sh \
     14-launch-tmux-version.sh \
+    15-plugin-dir-access.sh \
     20-worktree-new.sh \
     25-worktree-new-cargo.sh \
     26-worktree-uv-venv.sh \
@@ -206,6 +207,26 @@ run_fragment_test test_launch_tmux_version_major_below_floor_refuses "golem-laun
 run_fragment_test test_launch_tmux_version_at_floor_dispatches "golem-launch: tmux 3.2, 3.10, next-3.6 and 4.0 dispatch (#1177)"
 run_fragment_test test_launch_tmux_version_unreadable_fails_open "golem-launch: an unreadable tmux -V fails open (#1177)"
 run_fragment_test test_launch_tmux_version_hang_is_bounded "golem-launch: a hanging tmux -V is bounded and fails open (#1201)"
+run_fragment_test test_plugin_dir_cache_root_is_stable_parent "golem-launch plugin-dir: a cache install resolves to its stable parent, never the version folder (#1281)"
+run_fragment_test test_plugin_dir_directory_source_root "golem-launch plugin-dir: a directory source resolves to its marketplace dir (#1281)"
+run_fragment_test test_plugin_dir_missing_recommends_and_never_writes "golem-launch plugin-dir: a missing root recommends per-scope JSON and writes no settings (#1281)"
+run_fragment_test test_plugin_dir_covered_each_scope "golem-launch plugin-dir: coverage in either scope is covered (#1281)"
+run_fragment_test test_plugin_dir_covered_tilde_and_ancestor "golem-launch plugin-dir: ~ and ancestor entries cover; a string-prefix sibling does not (#1281)"
+run_fragment_test test_plugin_dir_covered_through_symlink "golem-launch plugin-dir: an entry symlinked to the root covers it (#1281)"
+run_fragment_test test_plugin_dir_decline_round_trip "golem-launch plugin-dir: decline is remembered once; undecline restores the recommendation (#1281)"
+run_fragment_test test_plugin_dir_recommendation_json_escapes_root "golem-launch plugin-dir: the recommended JSON escapes a quote/backslash root (#1281)"
+run_fragment_test test_plugin_dir_fallback_root_is_plugin_root "golem-launch plugin-dir: no cache shape or marketplace.json falls back to the plugin root (#1281)"
+run_fragment_test test_plugin_dir_malformed_settings_is_loud "golem-launch plugin-dir: an unreadable settings file is unverifiable and loud, never missing (#1281)"
+run_fragment_test test_plugin_dir_entry_shapes "golem-launch plugin-dir: / covers, a non-string element is ignored, a non-array value is unverifiable (#1281)"
+run_fragment_test test_plugin_dir_relative_entry_never_covers "golem-launch plugin-dir: a relative entry never counts as coverage (#1281)"
+run_fragment_test test_plugin_dir_decline_does_not_hide_unverifiable "golem-launch plugin-dir: a decline does not silence unreadable settings (#1281)"
+run_fragment_test test_plugin_dir_decline_write_failure "golem-launch plugin-dir: an unwritable decline record fails loud (#1281)"
+run_fragment_test test_plugin_dir_undecline_edges "golem-launch plugin-dir: undecline with no record is a no-op; an unreadable record fails loud and stays intact (#1281)"
+run_fragment_test test_plugin_dir_undecline_keeps_other_roots "golem-launch plugin-dir: undecline removes only its own root (#1281)"
+run_fragment_test test_plugin_dir_root_inside_repo_still_checked "golem-launch plugin-dir: a root inside the repo is still checked, golems work in worktrees (#1281)"
+run_fragment_test test_plugin_dir_no_jq_is_loud "golem-launch plugin-dir: no jq is unverifiable and loud, never covered (#1281)"
+run_fragment_test test_plugin_dir_preflight_reports_without_changing_exit "golem-launch plugin-dir: preflight reports the status without changing its exit (#1281)"
+run_fragment_test test_plugin_dir_bad_action_exits_2 "golem-launch plugin-dir: an unknown action exits 2 (#1281)"
 run_fragment_test test_launch_auth_token_quoting_round_trips "golem-launch: a metachar token round-trips through the token file (#1153)"
 run_fragment_test test_launch_auth_inherited_token_not_in_tmux_env "golem-launch: an inherited token never reaches tmux's env or argv (#1153)"
 run_fragment_test test_launch_auth_relative_tmpdir_path_is_absolute "golem-launch: a relative TMPDIR still yields an absolute token-file path (#1153)"

@@ -79,6 +79,37 @@ dispatch is sequential and cheap — **not** workflow-driven.
    dedicated classifier-stable launcher entrypoint the classifier could be taught
    to trust remains open under #282, not built yet.
 
+   **Preflight also reports plugin-root read access (#1281).** Golems read their
+   skill docs from the plugin's install root, which lies outside their working
+   directory. Only `permissions.additionalDirectories` lifts the resulting
+   "Allow this read outside the working directories?" prompt; a `Read(<root>/**)`
+   allow rule does not. Read the `plugin_dir_status=` line (also available
+   standalone as `golem-launch.sh plugin-dir`):
+
+   - `covered` or `declined`: say nothing. A root inside the repo is still
+     checked: each golem's working directory is its own worktree.
+
+   - `missing`: ask the operator with `AskUserQuestion`. This is a human gate at
+     every level, so wait for the answer however long it takes. Offer three
+     options:
+     - **add globally**: add `plugin_dir_root` to the
+       `permissions.additionalDirectories` array in `~/.claude/settings.json`.
+     - **add for this project**: add it to `.claude/settings.local.json`.
+     - **decline and remember**: run `golem-launch.sh plugin-dir decline`.
+
+     For either add option, the agent makes the settings edit itself, using the
+     `plugin_dir_add_*` JSON line. The edit is permission-gated, and preflight
+     never writes settings. Say in the question that an `additionalDirectories`
+     entry widens the working-directory scope, so edits are covered too, not
+     only reads. The recommended root is the **stable** one (the
+     marketplace directory, or `…/plugins/cache/<mkt>`), never a `<version>`
+     folder.
+
+   - `unverifiable` (no `jq`): show the warning. Never treat it as a pass.
+
+   `golem-launch.sh plugin-dir undecline` makes preflight offer the addition
+   again. Golems launched from here inherit the global setting and never ask.
+
    **Preflight also probes plugin resolvability (#946).** The same run reports
    whether `workflow@librarian` still resolves with a non-zero skill count. The
    marketplace registration has been observed to **vanish mid-session**: golems
