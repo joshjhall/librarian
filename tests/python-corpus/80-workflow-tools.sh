@@ -101,6 +101,13 @@ SIZING_LIST="$WFDIR/sizing-list.txt"
     # skip arms, the same way the loop-port lists do.
     printf '\n'
     printf '%s\n' "$WFDIR/ghost-never-created.py"
+    # Planned NEW files (#1279): in measure mode a missing path is a zero-line
+    # record, so plan-lens reaches its new-file arm. ghost-never-created.py has
+    # an estimate over budget (the row), ghost-new-small.py one under it (the
+    # silent return), and a path with none hits the "not sized" note. A listed
+    # DIRECTORY exists but is not a file -> sizing's non-regular-path skip.
+    printf '%s\n' "$WFDIR/ghost-new-small.py"
+    printf '%s\n' "$WFDIR/agents"
 } >"$SIZING_LIST"
 
 # An unreadable file that passes isfile() -> the per-file OSError read arm.
@@ -142,6 +149,8 @@ PLANLENS_EST_CROSS="$WFDIR/est-cross.txt"
 {
     printf '400\t%s\n' "$WFDIR/near.py"
     printf '200\t%s\n' "$WFDIR/agents/big-agent.md"
+    printf '900\t%s\n' "$WFDIR/ghost-never-created.py"
+    printf '100\t%s\n' "$WFDIR/ghost-new-small.py"
 } >"$PLANLENS_EST_CROSS"
 
 # An estimate that leaves everything comfortably under -> the no-row arm.
