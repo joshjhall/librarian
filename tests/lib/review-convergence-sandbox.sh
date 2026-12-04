@@ -145,6 +145,15 @@ decomp-1 tests/x.sh 1 decomposition
 decomp-other-file tests/y.sh 1 decomposition
 corr-961 tests/x.sh 961 correctness
 corr-1 tests/x.sh 1 correctness
-flen-961 tests/x.sh 961 file-length
-flen-1 tests/x.sh 1 file-length
+file-length-961 tests/x.sh 961 file-length
+file-length-1 tests/x.sh 1 file-length
+god-module-961 tests/x.sh 961 god-module
+god-module-1 tests/x.sh 1 god-module
+decomp-null tests/x.sh null decomposition
 FIXTURE_ROWS
+
+# MIXED-REANCHOR (#1288) — the re-anchored decomposition finding PLUS a new
+# line-scoped one. C6 must stay ALL-not-ANY: one duplicate, one novel, continue.
+command printf '{"issue":'"$T_ISSUE"',"run":"'"$T_RUN"'","blocking":[%s],"deferrable":[%s]}\n' \
+    "$(finding "src/z.js" 7 correctness R8-defect-in-new-code)" \
+    "$(finding "tests/x.sh" 1 decomposition R8-defect-in-new-code)" >"$FIXTURES/mixed-reanchor.json"

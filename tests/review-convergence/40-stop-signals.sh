@@ -98,11 +98,32 @@ test_reanchored_decomposition_finding_is_duplicate() {
     assert_equals "stop" "$(val verdict "$out")" "a clean PR restating one whole-file concern converges"
 }
 
-test_reanchored_file_length_finding_is_duplicate() {
-    # Pins the list beyond its first entry.
+test_every_whole_file_category_dedups_across_anchors() {
+    # Table-driven over the rest of WHOLE_FILE_CATEGORIES, so dropping any one
+    # entry from the list turns this red. Fixtures are named <category>-<line>.
+    local out cat
+    for cat in file-length god-module; do
+        out="$(rc_c6_pair "$cat-1" "$cat-961")"
+        assert_equals "C6-duplicate" "$(val rule "$out")" "$cat is a whole-file category"
+    done
+}
+
+test_whole_file_finding_with_null_line_is_duplicate() {
+    # A null line_start (legitimately omittable) on a whole-file finding is
+    # still the same concern as one anchored at a real line.
     local out
-    out="$(rc_c6_pair flen-1 flen-961)"
-    assert_equals "C6-duplicate" "$(val rule "$out")" "file-length is a whole-file category too"
+    out="$(rc_c6_pair decomp-null decomp-961)"
+    assert_equals "1" "$(val duplicate "$out")" "a null-anchored decomposition finding is a duplicate"
+}
+
+test_reanchored_duplicate_beside_novel_finding_continues() {
+    # C6 stays ALL, not ANY: the re-anchored repeat is counted as a duplicate,
+    # but the new line-scoped finding next to it keeps the loop going.
+    local out
+    out="$(rc_c6_pair mixed-reanchor decomp-961)"
+    assert_equals "1" "$(val duplicate "$out")" "the re-anchored repeat is a duplicate"
+    assert_equals "1" "$(val novel "$out")" "the new line-scoped finding is novel"
+    assert_equals "C8-novel" "$(val rule "$out")" "novel material beside a duplicate continues"
 }
 
 test_line_scoped_category_keeps_its_line() {
