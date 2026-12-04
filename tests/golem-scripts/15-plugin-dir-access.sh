@@ -292,6 +292,43 @@ test_plugin_dir_malformed_settings_is_loud() {
     assert_contains "$RUN_OUT" "plugin_dir_status=covered" "the other scope's coverage still wins"
 }
 
+# Value shapes jq reads differently: an entry of "/" covers every root; a
+# non-string element is ignored, not an error; a non-ARRAY value is unreadable,
+# so it is loud (unverifiable), never a silent missing.
+test_plugin_dir_entry_shapes() {
+    _pda_need_jq || return 0
+    local sb tree launcher root
+    new_sandbox sb
+    tree="$(_pda_tree)"
+    launcher="$(_pda_dir_install "$tree")"
+    root="$tree/mkt"
+    _pda_settings "$sb/proj-settings.json"
+    _pda_settings "$sb/global-settings.json" "/"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_status=covered" "an entry of / covers the root"
+
+    command printf '{ "permissions": { "additionalDirectories": [42, "%s"] } }\n' "$root" \
+        >"$sb/global-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_status=covered" "a number beside the root is ignored"
+
+    command printf '{ "permissions": { "additionalDirectories": "%s" } }\n' "$root" \
+        >"$sb/global-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_exit 3 "$RUN_RC" "a non-array value exits 3"
+    assert_contains "$RUN_OUT" "plugin_dir_status=unverifiable" "a non-array value is unverifiable"
+}
+
+# A decline record that cannot be written fails LOUD (exit 1, names the file),
+# never a silent success that keeps the operator being asked.
+test_plugin_dir_decline_write_failure() {
+    local sb
+    new_sandbox sb
+    _pda_run "$sb" "$LAUNCH" GOLEM_PLUGIN_DIR_DECLINES="$sb/seed.txt/declined" -- plugin-dir decline
+    assert_exit 1 "$RUN_RC" "an unwritable decline record exits 1"
+    assert_contains "$RUN_ERR" "could not write the decline record" "the failure is named"
+}
+
 # undecline removes ONLY its own root; another root's decline survives.
 test_plugin_dir_undecline_keeps_other_roots() {
     _pda_need_jq || return 0

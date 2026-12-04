@@ -217,6 +217,8 @@ run_fragment_test test_plugin_dir_decline_round_trip "golem-launch plugin-dir: d
 run_fragment_test test_plugin_dir_recommendation_json_escapes_root "golem-launch plugin-dir: the recommended JSON escapes a quote/backslash root (#1281)"
 run_fragment_test test_plugin_dir_fallback_root_is_plugin_root "golem-launch plugin-dir: no cache shape or marketplace.json falls back to the plugin root (#1281)"
 run_fragment_test test_plugin_dir_malformed_settings_is_loud "golem-launch plugin-dir: an unreadable settings file is unverifiable and loud, never missing (#1281)"
+run_fragment_test test_plugin_dir_entry_shapes "golem-launch plugin-dir: / covers, a non-string element is ignored, a non-array value is unverifiable (#1281)"
+run_fragment_test test_plugin_dir_decline_write_failure "golem-launch plugin-dir: an unwritable decline record fails loud (#1281)"
 run_fragment_test test_plugin_dir_undecline_keeps_other_roots "golem-launch plugin-dir: undecline removes only its own root (#1281)"
 run_fragment_test test_plugin_dir_root_inside_workdir "golem-launch plugin-dir: a root inside the working dir is in-workdir (#1281)"
 run_fragment_test test_plugin_dir_no_jq_is_loud "golem-launch plugin-dir: no jq is unverifiable and loud, never covered (#1281)"
