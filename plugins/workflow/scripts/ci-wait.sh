@@ -172,14 +172,21 @@ JQ_REDUCE='map(.bucket) | if length == 0 then "pending"
 # workflows have not started yet must never read as green. Green is an
 # ALLOWLIST (success/skipped/neutral): a conclusion this file does not know
 # (`stale`, or one GitHub adds later) waits rather than passes.
-JQ_RUNS='group_by(.workflowName) | map(max_by(.createdAt))
+#
+# The read is ONE page of RUNS_LIMIT runs. A full page may be truncated, and a
+# workflow whose latest run failed could then sit past it — the reduction would
+# never see the failure and read green. So a full page is the word `truncated`,
+# which fails loud: an incomplete read must never look like a complete one.
+RUNS_LIMIT=1000
+JQ_RUNS='if length >= '"$RUNS_LIMIT"' then "truncated" else
+  group_by(.workflowName) | map(max_by(.createdAt))
   | if length == 0 then "pending"
   elif any(.[]; .conclusion == "failure" or .conclusion == "cancelled"
     or .conclusion == "timed_out" or .conclusion == "action_required"
     or .conclusion == "startup_failure") then "fail"
   elif any(.[]; .status != "completed" or (.conclusion != "success"
     and .conclusion != "skipped" and .conclusion != "neutral")) then "pending"
-  else "pass" end'
+  else "pass" end end'
 
 # The exact refusal gh relays when a fine-grained PAT reads the checks API. The
 # fallback keys on THIS phrase only — a bare "403" also matches a rate limit,
@@ -268,13 +275,17 @@ poll_actions() {
         return 3
     }
     out="$(gh_bounded run list --commit "$sha" ${repo_args[@]+"${repo_args[@]}"} \
-        --limit 100 --json workflowName,createdAt,status,conclusion --jq "$JQ_RUNS")" || rc=$?
+        --limit "$RUNS_LIMIT" --json workflowName,createdAt,status,conclusion --jq "$JQ_RUNS")" || rc=$?
     if [ "$rc" -ne 0 ]; then
         command printf 'ci-wait: gh run list --commit %s failed (exit %s): %s\n' "$sha" "$rc" "$out" >&2
         return 3
     fi
     case "$out" in
         pass | fail | pending) command printf 'actions %s %s' "$out" "$sha" ;;
+        truncated)
+            command printf 'ci-wait: %s has %s+ Actions runs — the read may be truncated, so it cannot be judged; check CI by hand\n' "$sha" "$RUNS_LIMIT" >&2
+            return 3
+            ;;
         *)
             command printf 'ci-wait: unreadable Actions run state from gh: %s\n' "$out" >&2
             return 3

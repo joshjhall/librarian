@@ -86,7 +86,10 @@ case "$1 $2" in
         echo "$commit $repo" >>"$sb/runs.log"
         f="$sb/runs.$commit"
         [ -f "$f" ] || f="$sb/runs.none"
-        [ "$(cat "$f")" = RUNERR ] && { echo "HTTP 500: Internal Server Error" >&2; exit 1; }
+        case "$(head -c 7 "$f")" in
+            RUNERR) echo "HTTP 500: Internal Server Error" >&2; exit 1 ;;
+            RUNHANG) exec sleep 600 ;;
+        esac
         printf '%s' "$(cat "$f")" | jq -r "$expr" || exit 4
         exit 0
         ;;
@@ -403,7 +406,7 @@ runs_calls() {
 test_pat_fallback_pass() {
     need_jq || return 0
     reset 'PAT403'
-    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success),$(run_json Lint 2026-01-01T00:00:00Z completed skipped)]"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success),$(run_json Lint 2026-01-01T00:00:00Z completed skipped),$(run_json Docs 2026-01-01T00:00:00Z completed neutral)]"
     run_cw 7 --level 3
     assert_exit 0 "$RC" "a fine-grained PAT reads green Actions runs -> exit 0, not exit 3"
     assert_equals "pass" "$(val result "$OUT")" "result=pass"
@@ -576,6 +579,30 @@ test_fallback_head_errors_fail_loud() {
     assert_exit 3 "$RC" "gh run list failing -> exit 3, never a pass"
     assert_contains "$OUT" "Internal Server Error" "gh's own error is relayed"
     assert_not_contains "$OUT" "result=" "no result on a runs-API error"
+    reset 'PAT403'
+    runs "$SHA_A" 'RUNHANG'
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 \
+        "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "a hung gh run list is bounded -> exit 3"
+}
+
+test_fallback_full_page_fails_loud() {
+    need_jq || return 0
+    # A full page of runs may be truncated: a failing workflow's latest run
+    # could sit past it. 1000 green runs of distinct workflows must NOT pass.
+    local i body=""
+    i=0
+    while [ "$i" -lt 1000 ]; do
+        body="$body${body:+,}$(run_json "W$i" 2026-01-01T00:00:00Z completed success)"
+        i=$((i + 1))
+    done
+    reset 'PAT403'
+    runs "$SHA_A" "[$body]"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a full page of runs fails loud, never reads green"
+    assert_contains "$OUT" "may be truncated" "the truncation is named"
+    assert_not_contains "$OUT" "result=pass" "no pass on a possibly-truncated read"
 }
 
 test_fallback_forwards_repo() {
@@ -620,6 +647,7 @@ run_test test_checks_readable_stays_primary "readable checks API stays primary"
 run_test test_require_checks_api_disables_fallback "--require-checks-api disables the fallback"
 run_test test_fallback_trigger_is_narrow "only the PAT refusal at exit 1 triggers the fallback"
 run_test test_fallback_head_errors_fail_loud "head-SHA errors fail loud"
+run_test test_fallback_full_page_fails_loud "a full page of runs fails loud (truncation)"
 run_test test_fallback_forwards_repo "--repo reaches the fallback calls"
 
 generate_report
