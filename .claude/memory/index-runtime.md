@@ -20,6 +20,7 @@ to every task, not just this topic.
 - [Octal month kills date arithmetic](octal-month-date-arithmetic.md) — `date +%m` in `$(( ))` = octal; aborts in Aug/Sep ONLY (#624)
 - [grep -c exits 1 on zero count](grep-c-zero-count-exit-1.md) — prints 0 but EXITS 1; `|| echo 0` double-appends; use `grep -o | wc -l`
 - [die inside $(...) is swallowed](die-inside-command-substitution-is-swallowed.md) — kills only the SUBSHELL; capture once + `|| die` (#596)
+- [Parsed output must not merge stderr](parsed-output-must-not-merge-stderr.md) — gh 2.106's stderr `hint:` broke every `bounded_run` capture of `pr view`; a stderr-silent stub hid it
 - [jq empty vs jq -e](jq-validate-empty-vs-e.md) — validity = `jq empty`; `jq -e .` calls valid false/null invalid (#253)
 - [core.bare misconfig](core-bare-misconfig.md) — "must be run in a work tree" = stray core.bare=true; set false
 - [Devcontainer bash_env PATH reset](devcontainer-bash-env-path-reset.md) — /etc/bash_env resets $PATH; unset BASH_ENV for PATH-stub tests
