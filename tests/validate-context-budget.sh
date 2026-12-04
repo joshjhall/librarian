@@ -1001,6 +1001,11 @@ test_solo_golem_transcript_under_launch_dir_slug() {
     # The absolute spelling of the caller's own cwd is a self-check too.
     run_ctx_self "$sb" "$sb/.worktrees/issue-42" "$sb/.worktrees/issue-42" CLAUDE_CODE_SESSION_ID=sid-1278
     assert_contains "$RUN_OUT" "context_tokens=200100" "an absolute arg equal to cwd also resolves by id"
+    # Trailing-separator spellings are normalized BEFORE the abs==pwd gate.
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "./" CLAUDE_CODE_SESSION_ID=sid-1278
+    assert_contains "$RUN_OUT" "context_tokens=200100" "'./' is a self-check too"
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "$sb/.worktrees/issue-42/" CLAUDE_CODE_SESSION_ID=sid-1278
+    assert_contains "$RUN_OUT" "context_tokens=200100" "a trailing-slash absolute self path is a self-check too"
 
     # Control: the same layout WITHOUT the id is the original bug (exit 2), so
     # the case above passes only because of the id lookup.
