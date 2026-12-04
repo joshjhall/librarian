@@ -199,6 +199,22 @@ test_runner_exit_code_propagates() {
     assert_equals "1" "$rc" "a failing full fallback run fails the hook"
 }
 
+test_multi_ref_push_unions_and_skips_deletes() {
+    # Two refs in one push: a real push and a delete. The list is the union of
+    # the real refs' ranges; the delete contributes nothing and does not make
+    # the push "pure delete".
+    local out
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+(delete) $ZERO40 refs/heads/gone $C2
+refs/heads/other $C3 refs/heads/other $C1
+")"
+    assert_contains "$out" "LIST:
+plugins/x.sh
+tests/y.sh" "two real refs yield the union of their ranges, sorted"
+    assert_not_contains "$out" "skipped" "a delete mixed with a push is not a pure delete"
+    assert_not_contains "$out" "b.txt" "the delete ref contributes no paths"
+}
+
 test_wrapper_is_executable() {
     assert_true "[ -x '$WRAPPER' ]" "bin/prepush-quality-gates.sh is executable"
 }
@@ -215,6 +231,7 @@ run_test test_base_ref_override_is_honoured "PREPUSH_BASE_REF overrides the merg
 run_test test_full_override_forces_full_suite "LIBRARIAN_PREPUSH_FULL=1 forces the full suite"
 run_test test_serial_override_drops_parallel "LIBRARIAN_PREPUSH_SERIAL=1 runs serially"
 run_test test_runner_exit_code_propagates "the runner's failure fails the hook"
+run_test test_multi_ref_push_unions_and_skips_deletes "multi-ref push: union of ranges, deletes contribute nothing"
 run_test test_wrapper_is_executable "the wrapper is executable"
 
 generate_report

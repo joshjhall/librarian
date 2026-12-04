@@ -265,10 +265,21 @@ fi
 # fall-back-to-full rules live in tests/lib/narrow.sh (read its header).
 # shellcheck source=tests/lib/narrow.sh
 . "$SCRIPT_DIR/lib/narrow.sh"
+# Only a run that passes narrow_init's fail-open checks below may scope the
+# per-file lints. A PREPUSH_CHANGED_FILES inherited from the caller's
+# environment (a stale export, a wrapper, CI) would otherwise silently narrow a
+# FULL run's lints while it still reported a full pass.
+unset PREPUSH_CHANGED_FILES
 if [ -n "$CHANGED_FILES" ]; then
-    # shellcheck disable=SC2086  # SELECTED is a list
+    # Enumerate the WHOLE manifest, not just $SELECTED: a `--shard X` child of
+    # --parallel must judge "is this path mapped by any stage?" against every
+    # shard, or a path mapped only in a sibling shard reads as unmapped and the
+    # child silently runs its whole shard. Labels are unique across shards
+    # (validate-shards enforces it), so the selection table is still exact for
+    # the stages this invocation actually dispatches.
+    # shellcheck disable=SC2086  # SHARDS is a list
     narrow_init "$CHANGED_FILES" "$(cd "$SCRIPT_DIR/.." && pwd)" "$SCRIPT_DIR" \
-        "$SCRIPT_DIR/shards" $SELECTED
+        "$SCRIPT_DIR/shards" $SHARDS
     if [ -n "$NARROW_ACTIVE" ]; then
         # The two per-file lints scan only the changed scripts (they still run
         # their own negative fixtures). Unset — every non-narrowed run — they

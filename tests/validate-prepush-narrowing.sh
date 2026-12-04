@@ -356,6 +356,42 @@ test_both_lints_are_wired_to_the_scope() {
     done
 }
 
+test_path_mapped_only_in_a_sibling_shard_still_narrows() {
+    # A --parallel child runs ONE shard but must judge "mapped by any stage?"
+    # against the WHOLE manifest. Fixture: shard B maps the path, shard A does
+    # not. Enumerating only A would call it unmapped and run A in full.
+    local fx2="$SANDBOX/two" out
+    command mkdir -p "$fx2/tests/shards"
+    command printf '#!/usr/bin/env bash\n# names nothing\n' >"$fx2/tests/validate-a.sh"
+    command printf '#!/usr/bin/env bash\nS=plugins/p/only-b.sh\n' >"$fx2/tests/validate-b.sh"
+    command printf 'run_stage "A" bash "$SCRIPT_DIR/validate-a.sh"\n' >"$fx2/tests/shards/10-a.sh"
+    command printf 'run_stage "B" bash "$SCRIPT_DIR/validate-b.sh"\n' >"$fx2/tests/shards/20-b.sh"
+    command printf 'plugins/p/only-b.sh\n' >"$SANDBOX/only-b.txt"
+    out="$(NARROW_LIB_PATH="$NARROW_LIB" R="$fx2" L="$SANDBOX/only-b.txt" "$REAL_BASH" -c '
+        . "$NARROW_LIB_PATH"
+        narrow_init "$L" "$R" "$R/tests" "$R/tests/shards" 10-a.sh 20-b.sh >/dev/null
+        printf "ACTIVE=%s SKIP=%s" "${NARROW_ACTIVE:-0}" "$(printf "%s" "$_NARROW_SKIP" | tr "\n" ,)"
+    ')"
+    assert_equals "ACTIVE=1 SKIP=A," "$out" \
+        "over the whole manifest, a path mapped only in shard B narrows (A is skipped)"
+    # And run-all.sh must actually hand narrow_init the whole manifest, never
+    # just this invocation's --shard selection.
+    assert_true "command grep -qE '^[[:space:]]+\"\\\$SCRIPT_DIR/shards\" \\\$SHARDS\$' '$RUN_ALL'" \
+        "run-all.sh passes \$SHARDS (the whole manifest) to narrow_init"
+}
+
+test_ambient_scope_is_cleared_before_narrowing() {
+    # A PREPUSH_CHANGED_FILES inherited from the environment must never scope a
+    # full run's lints: run-all.sh clears it before narrow_init can set it.
+    local unset_line init_line
+    unset_line="$(command grep -n '^unset PREPUSH_CHANGED_FILES$' "$RUN_ALL" | command cut -d: -f1)"
+    init_line="$(command grep -n '^    narrow_init ' "$RUN_ALL" | command cut -d: -f1)"
+    assert_not_empty "$unset_line" "run-all.sh clears an inherited PREPUSH_CHANGED_FILES"
+    assert_not_empty "$init_line" "run-all.sh calls narrow_init (non-vacuity)"
+    assert_true "[ -n '$unset_line' ] && [ -n '$init_line' ] && [ '$unset_line' -lt '$init_line' ]" \
+        "the clear happens before narrowing decides"
+}
+
 test_real_lints_scan_only_the_listed_script() {
     # End to end through the REAL per-file lints: scoped to one script, each
     # inspects that script and no other, says so, and still passes. ~2s each.
@@ -398,5 +434,7 @@ run_test test_lint_scope_is_a_noop_without_the_list "lint scope: unset or unread
 run_test test_lint_scope_note_is_loud "lint scope: a scoped lint says so"
 run_test test_both_lints_are_wired_to_the_scope "lint scope: both per-file lints use it"
 run_test test_real_lints_scan_only_the_listed_script "lint scope: the real lints scan only the listed script"
+run_test test_path_mapped_only_in_a_sibling_shard_still_narrows "a path mapped only in a sibling shard narrows (whole-manifest enumeration)"
+run_test test_ambient_scope_is_cleared_before_narrowing "an inherited PREPUSH_CHANGED_FILES is cleared before narrowing"
 
 generate_report
