@@ -84,8 +84,39 @@ test_duplicate_matches_across_all_earlier_cycles() {
 # re-picks the anchor each cycle. #1284 saw `:961` then `:1`; keyed on the line,
 # that read as C8-novel twice and ran a clean PR to the cap.
 
+# rc_c6_fixtures — write this area's fixtures (one finding each, named
+# <name>.json). Single-area, so it lives here rather than in the shared sandbox.
+# Controls: the same two lines under a line-scoped category, a near-miss category
+# name, and the same category on a different file. Idempotent; a read-loop
+# rather than `set --`, which would clobber the caller's "$@".
+rc_c6_fixtures() {
+    local name file line cat
+    while read -r name file line cat; do
+        command printf '{"issue":'"$T_ISSUE"',"run":"'"$T_RUN"'","blocking":[],"deferrable":[%s]}\n' \
+            "$(finding "$file" "$line" "$cat" R8-defect-in-new-code)" >"$FIXTURES/$name.json"
+    done <<'FIXTURE_ROWS'
+decomp-961 tests/x.sh 961 decomposition
+decomp-1 tests/x.sh 1 decomposition
+decomp-other-file tests/y.sh 1 decomposition
+decomp-null tests/x.sh null decomposition
+corr-961 tests/x.sh 961 correctness
+corr-1 tests/x.sh 1 correctness
+near-miss-961 tests/x.sh 961 Decomposition
+near-miss-1 tests/x.sh 1 Decomposition
+file-length-961 tests/x.sh 961 file-length
+file-length-1 tests/x.sh 1 file-length
+god-module-961 tests/x.sh 961 god-module
+god-module-1 tests/x.sh 1 god-module
+FIXTURE_ROWS
+    # The re-anchored decomposition finding PLUS a new line-scoped one.
+    command printf '{"issue":'"$T_ISSUE"',"run":"'"$T_RUN"'","blocking":[%s],"deferrable":[%s]}\n' \
+        "$(finding "src/z.js" 7 correctness R8-defect-in-new-code)" \
+        "$(finding "tests/x.sh" 1 decomposition R8-defect-in-new-code)" >"$FIXTURES/mixed-reanchor.json"
+}
+
 # rc_c6_pair <result> <prev> — cycle-2 check of <result> against one prior cycle.
 rc_c6_pair() {
+    rc_c6_fixtures
     "$RC" check --issue "$T_ISSUE" --run "$T_RUN" --cycle 2 --max-cycles 5 --result "$FIXTURES/$1.json" \
         --prev-result "$FIXTURES/$2.json" --delta-lines 400 --prev-delta-lines 400 --partial false
 }
@@ -114,6 +145,17 @@ test_whole_file_finding_with_null_line_is_duplicate() {
     local out
     out="$(rc_c6_pair decomp-null decomp-961)"
     assert_equals "1" "$(val duplicate "$out")" "a null-anchored decomposition finding is a duplicate"
+    assert_equals "C6-duplicate" "$(val rule "$out")" "and the duplicate rule decides"
+}
+
+test_near_miss_category_keeps_its_line() {
+    # The list is matched EXACTLY: a near-miss spelling is not whole-file, so it
+    # keeps its line and a re-anchor reads as novel. Pins "never a similarity
+    # match" against a future case-folding or prefix match.
+    local out
+    out="$(rc_c6_pair near-miss-1 near-miss-961)"
+    assert_equals "0" "$(val duplicate "$out")" "'Decomposition' is not in the exact list"
+    assert_equals "C8-novel" "$(val rule "$out")" "a near-miss category stays line-scoped"
 }
 
 test_reanchored_duplicate_beside_novel_finding_continues() {

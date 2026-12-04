@@ -96,6 +96,7 @@ run_fragment_test test_duplicate_matches_across_all_earlier_cycles "C6 matches a
 run_fragment_test test_reanchored_decomposition_finding_is_duplicate "C6: re-anchored whole-file finding is a duplicate (#1288)"
 run_fragment_test test_every_whole_file_category_dedups_across_anchors "C6: every whole-file category dedups across anchors"
 run_fragment_test test_whole_file_finding_with_null_line_is_duplicate "C6: null-anchored whole-file finding is a duplicate"
+run_fragment_test test_near_miss_category_keeps_its_line "C6: whole-file list is matched exactly (control)"
 run_fragment_test test_reanchored_duplicate_beside_novel_finding_continues "C6: re-anchored repeat beside novel material continues"
 run_fragment_test test_line_scoped_category_keeps_its_line "C6: line-scoped category keeps its line (control)"
 run_fragment_test test_whole_file_finding_on_another_file_is_novel "C6: whole-file key still includes the file"
