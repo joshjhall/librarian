@@ -178,7 +178,7 @@ narrow_init() {
     local list="$1" root="$2" tests="$3" shards="$4"
     shift 4
     local changed p r stages label gate rel line d f
-    local footprint tok hit first nhits reason matched alltokens
+    local footprint tok hit first nhits reason anymatch alltokens
     local mapped="
 "
 
@@ -257,18 +257,28 @@ $f"
             fi
         done
 
-        # Every token of every changed path, as ONE newline-separated grep -F
-        # pattern list (POSIX: a newline in the pattern separates patterns), so
-        # the footprint is read once per stage, not once per token.
+        # PREFILTER: does ANY token of ANY changed path appear in the footprint?
+        # One grep per stage, with every token as a newline-separated -F
+        # pattern list (POSIX: a newline in the pattern separates patterns).
+        # Most stages match nothing and stop here.
+        #
+        # Only a stage that matched gets the PER-TOKEN check below — never
+        # `grep -o` over the pattern list: -o reports only the leftmost-LONGEST
+        # match at each position, so a long token (plugins/p/scripts/alpha.sh)
+        # swallows a shorter one sharing its text (alpha.sh, the basename of a
+        # SECOND changed path), so that second path read as covered by no stage:
+        # a spurious full-suite fallback and a miscounted selection (review
+        # #1020). The STAGE was never wrongly skipped — the longer token that
+        # matched belongs to a changed path too — but the per-path map was wrong.
         # shellcheck disable=SC2086  # footprint is newline-split
-        matched="$(
+        anymatch=""
+        if (
             IFS='
 '
-            command grep -ohF -- "$alltokens" $footprint 2>/dev/null
-        )"
-        matched="
-$matched
-"
+            command grep -qF -- "$alltokens" $footprint 2>/dev/null
+        ); then
+            anymatch=1
+        fi
         first=""
         nhits=0
         while IFS= read -r p; do
@@ -276,16 +286,19 @@ $matched
             hit=""
             if [ "$p" = "$rel" ]; then
                 hit=1
-            else
+            elif [ -n "$anymatch" ]; then
                 while IFS= read -r tok; do
                     [ -n "$tok" ] || continue
-                    case "$matched" in *"
-$tok
-"*)
+                    # A FILE read with -q (no pipe), so no SIGPIPE inversion.
+                    # shellcheck disable=SC2086  # footprint is newline-split
+                    if (
+                        IFS='
+'
+                        command grep -qF -- "$tok" $footprint 2>/dev/null
+                    ); then
                         hit=1
                         break
-                        ;;
-                    esac
+                    fi
                 done <<<"$(narrow_tokens "$p")"
             fi
             if [ -n "$hit" ]; then

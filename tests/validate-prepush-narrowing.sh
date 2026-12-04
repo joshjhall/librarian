@@ -98,6 +98,19 @@ test_exact_path_selects_its_gate() {
     assert_contains "$out" "SKIP:Unrelated" "an unrelated gate is narrowed out"
 }
 
+test_overlapping_tokens_both_count() {
+    # Two changed paths share a basename. The only gate naming either names
+    # p's FULL path, which textually contains q's basename token. A `grep -o`
+    # pattern-list pass reports only the leftmost-longest match, so q's token
+    # was swallowed and q read as mapped by no stage (a spurious full run, and
+    # a miscounted selection). Each token must be checked on its own.
+    local out
+    out="$(narrow_fx plugins/p/scripts/alpha.sh plugins/q/alpha.sh)"
+    assert_contains "$out" "ACTIVE=1" "both paths are mapped, so the run narrows"
+    assert_contains "$out" "RUN:Alpha	covers: plugins/p/scripts/alpha.sh (+1 more)" \
+        "the gate is credited with covering BOTH paths"
+}
+
 test_basename_selects_its_gate() {
     assert_contains "$(narrow_fx plugins/q/beta.sh)" "RUN:Beta	covers: plugins/q/beta.sh" \
         "a gate naming only the basename is selected"
@@ -411,6 +424,7 @@ test_real_lints_scan_only_the_listed_script() {
 
 run_test test_exact_path_selects_its_gate "mapping: the gate naming the exact path is selected"
 run_test test_basename_selects_its_gate "mapping: a gate naming the basename is selected"
+run_test test_overlapping_tokens_both_count "mapping: a token inside a longer matched token still counts"
 run_test test_fragment_text_selects_its_entry_gate "mapping: a path named in a fragment selects the entry gate"
 run_test test_fragment_file_selects_its_entry_gate "mapping: an edited fragment selects its suite"
 run_test test_skill_dir_selects_its_gate "mapping: a file under a named skill dir selects the gate"
