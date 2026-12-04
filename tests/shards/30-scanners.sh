@@ -292,3 +292,14 @@ run_stage "devcontainer post-create .codegraph link" bash "$SCRIPT_DIR/validate-
 # auto-discovery — the path the pre-commit hook takes. Exits 77 where gitleaks
 # is absent (CI does not install it; the hook is local). ~1s.
 run_stage "gitleaks config allowlist" bash "$SCRIPT_DIR/validate-gitleaks-config.sh"
+
+# The narrowed + parallel pre-push hook (#1020): the stage selection
+# (tests/lib/narrow.sh), the --parallel shard runner sliced out of run-all.sh,
+# and the bin/prepush-quality-gates.sh wrapper that turns git's pre-push stdin
+# into a change list. Thematically they sit beside 20-golem's run-all reporting
+# gates, but that is the slowest leg; together these cost ~25s, which this
+# shard's slack absorbs (see the header before moving them). None sources
+# golem-sandbox.sh.
+run_stage "pre-push stage narrowing" bash "$SCRIPT_DIR/validate-prepush-narrowing.sh"
+run_stage "run-all --parallel shard runner" bash "$SCRIPT_DIR/validate-run-all-parallel.sh"
+run_stage "pre-push quality-gates wrapper" bash "$SCRIPT_DIR/validate-prepush-quality-gates.sh"

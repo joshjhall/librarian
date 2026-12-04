@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# lefthook pre-push `quality-gates`: run the suite NARROWED to what this push
+# changes, with its shards in PARALLEL (#1020).
+#
+# WHY. The hook used to run a bare `bash tests/run-all.sh`: every stage,
+# serially — ~748s measured on one box, 26-35 min when three golems pushed at
+# once. CI already runs the FULL suite as a three-leg matrix, and the merge
+# invariant (green CI before any merge) is what guarantees coverage. So the hook
+# only has to be a FAST EARLY SIGNAL for what this push's own changes can break.
+#
+# WHAT IT RUNS, decided in this order:
+#   1. every pushed ref is a deletion  -> nothing (#1054, bin/push-is-pure-delete.sh)
+#   2. LIBRARIAN_PREPUSH_FULL=1        -> the full suite
+#   3. the pushed range is undecidable -> the full suite (says why)
+#   4. otherwise                       -> run-all.sh --changed-files <list>, which
+#      narrows by text match and itself falls back to the full suite on any
+#      path it cannot map (tests/lib/narrow.sh — read its header for the
+#      approximation's limits).
+# Each runs `--parallel` (all shards at once) unless LIBRARIAN_PREPUSH_SERIAL=1,
+# for a memory-tight host.
+#
+# THE PUSHED RANGE COMES FROM STDIN, not lefthook's {push_files}, which is
+# `git diff HEAD @{push}` and never looks at the ref actually being pushed (the
+# same blind spot #1054 hit). Per ref line `<local-ref> <local-sha> <remote-ref>
+# <remote-sha>`:
+#   - remote sha non-zero -> git diff <remote-sha> <local-sha>
+#   - remote sha all-zero (new branch/tag) -> diff from the merge-base with
+#     PREPUSH_BASE_REF, else origin/HEAD, else origin/main
+# Any step that cannot be resolved FAILS OPEN to the full suite — never to
+# running less.
+#
+# PREPUSH_RUN_ALL overrides the runner path (tests stub it).
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUN_ALL="${PREPUSH_RUN_ALL:-$ROOT/tests/run-all.sh}"
+
+refs="$(cat)"
+
+if command printf '%s\n' "$refs" | bash "$ROOT/bin/push-is-pure-delete.sh"; then
+    command printf 'quality-gates: skipped — this push only deletes refs (#1054)\n'
+    exit 0
+fi
+
+mode=""
+if [ "${LIBRARIAN_PREPUSH_SERIAL:-}" != "1" ]; then
+    mode="--parallel"
+fi
+
+run_full() {
+    command printf 'quality-gates: FULL SUITE — %s\n' "$1"
+    # shellcheck disable=SC2086  # mode is empty or one flag
+    bash "$RUN_ALL" $mode
+}
+
+if [ "${LIBRARIAN_PREPUSH_FULL:-}" = "1" ]; then
+    run_full "LIBRARIAN_PREPUSH_FULL=1"
+    exit $?
+fi
+
+is_zero() {
+    case "$1" in
+        "" | *[!0]*) return 1 ;;
+    esac
+    return 0
+}
+
+has_commit() {
+    git -C "$ROOT" cat-file -e "$1^{commit}" 2>/dev/null
+}
+
+base_for_new_ref() {
+    local cand mb
+    for cand in ${PREPUSH_BASE_REF:-} origin/HEAD origin/main; do
+        has_commit "$cand" || continue
+        mb="$(git -C "$ROOT" merge-base "$cand" "$1" 2>/dev/null)" || continue
+        [ -n "$mb" ] || continue
+        command printf '%s' "$mb"
+        return 0
+    done
+    return 1
+}
+
+# changed_paths — print the union of changed paths over every non-delete ref;
+# returns non-zero with the reason in $why when the range is undecidable.
+why=""
+changed_paths() {
+    local line lref lsha rref rsha base saw=0 out
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        read -r lref lsha rref rsha <<<"$line"
+        if [ -z "${rsha:-}" ]; then
+            why="malformed ref line: $line"
+            return 1
+        fi
+        [ "$lref" = "(delete)" ] && continue
+        saw=1
+        if ! has_commit "$lsha"; then
+            why="local sha $lsha is not a commit here"
+            return 1
+        fi
+        if is_zero "$rsha"; then
+            base="$(base_for_new_ref "$lsha")" || {
+                why="new ref $lref has no resolvable base (set PREPUSH_BASE_REF)"
+                return 1
+            }
+        else
+            if ! has_commit "$rsha"; then
+                why="remote sha $rsha for $rref is not present locally"
+                return 1
+            fi
+            base="$rsha"
+        fi
+        # --no-renames: a rename must list its OLD path too, so a gate that
+        # still names the old file is selected (or the path falls back to full).
+        out="$(git -C "$ROOT" diff --no-renames --name-only "$base" "$lsha" 2>/dev/null)" || {
+            why="git diff $base $lsha failed"
+            return 1
+        }
+        [ -z "$out" ] || command printf '%s\n' "$out"
+    done <<<"$refs"
+    if [ "$saw" -eq 0 ]; then
+        why="no ref lines on stdin"
+        return 1
+    fi
+    return 0
+}
+
+list="$(command mktemp "${TMPDIR:-/tmp}/prepush-changed.XXXXXX")" || {
+    run_full "cannot create a temp file for the change list"
+    exit $?
+}
+trap 'command rm -f "$list"' EXIT
+
+# Called in THIS shell (redirected, not inside $(...)) so the `why` it sets on
+# failure survives to name the reason.
+if ! changed_paths >"$list"; then
+    run_full "${why:-pushed range undecidable}"
+    exit $?
+fi
+sorted="$(command awk 'NF' "$list" | LC_ALL=C command sort -u)"
+command printf '%s\n' "$sorted" >"$list"
+
+command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
+    "$(command awk 'NF' "$list" | command wc -l | command tr -d ' ')"
+# shellcheck disable=SC2086  # mode is empty or one flag
+bash "$RUN_ALL" $mode --changed-files "$list"

@@ -46,6 +46,15 @@ list_shell_scripts() {
 
 scripts_list="$(list_shell_scripts)"
 
+# Pre-push narrowing (#1020): a narrowed run-all.sh exports PREPUSH_CHANGED_FILES
+# and this lint then scans only the changed scripts. The corpus guard below still
+# checks the FULL discovery list, and every negative fixture still runs, so the
+# gate proves itself on every run. Unset (CI, `just test`) it scans everything.
+# shellcheck source=tests/lib/narrow.sh
+. "$SCRIPT_DIR/lib/narrow.sh"
+scan_list="$(narrow_scope_scripts "$REPO_ROOT" "$scripts_list")"
+narrow_scope_note "$scripts_list" "$scan_list"
+
 # Guard: the gate must actually inspect something.
 test_corpus_non_empty() {
     assert_not_empty "$scripts_list" "At least one shell script must be present to lint"
@@ -68,6 +77,6 @@ while IFS= read -r f; do
     [ -n "$f" ] || continue
     CUR_FILE="$f"
     run_test test_file_shellcheck "${f#"$REPO_ROOT"/}: shellcheck --severity=warning"
-done <<<"$scripts_list"
+done <<<"$scan_list"
 
 generate_report
