@@ -659,6 +659,7 @@ test_stale_head_with_green_checks_is_pending() {
     local notes
     notes="$(command printf '%s\n' "$OUT" | command grep -c 'waiting for it to catch up' || true)"
     assert_equals "1" "$notes" "the mismatch note is printed once, not every poll"
+    assert_true "[ $(polls) -ge 2 ]" "once-only is measured over several polls"
     # A stale head's RED checks are about another commit too: pending, not fail.
     reset '[]'
     command printf '%s\n' '[{"bucket":"fail"}]' >"$SB/checks.$SHA_A"
@@ -705,6 +706,16 @@ test_head_moving_mid_read_is_pending() {
     run_cw 7 --level 2
     assert_exit 8 "$RC" "A's green checks read while the head moved to B never pass"
     assert_equals "$SHA_B" "$(val head "$OUT")" "head= is the post-read head"
+    # Pinned: the post-read head MATCHES --expect-head, so only the bracket
+    # rule stands between A's green checks and a pass for B.
+    reset '[]'
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '[]\n' >"$SB/checks.$SHA_B"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "pinned: a head that moved mid-read never passes"
+    assert_equals "pending" "$(val result "$OUT")" "pinned: result=pending"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "pinned: head=B"
 }
 
 # Every verdict names its head, on both sources and every exit that emits one.
