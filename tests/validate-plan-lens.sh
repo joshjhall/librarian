@@ -790,6 +790,12 @@ test_plan_lens_new_file_warning_band_and_floor() {
     assert_plan_parity
     assert_equals "" "$PLAN_OUT" \
         "a new-file estimate under PLAN_HEADROOM_MIN_ESTIMATE stays silent"
+
+    # The floor is inclusive: an estimate EQUAL to it clears it (`< min`).
+    PLAN_HEADROOM_MIN_ESTIMATE=600 run_plan "$list" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "over the 500 warning budget" \
+        "an estimate exactly AT the floor still fires"
 }
 
 # The new-file arm's exact boundaries, against the py 500/800 budgets: AT the
