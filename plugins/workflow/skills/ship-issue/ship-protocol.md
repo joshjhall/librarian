@@ -82,6 +82,7 @@ state from the branch + issue before giving up:
 
    No match (not an issue branch) ⇒ reconstruction is impossible; fall through
    to the "nothing to ship" stop.
+
 1. **Confirm the issue is open and in-progress.** Fetch state + labels and
    require `OPEN` **and** a `status/in-progress` label — the marker that
    `/workflow:next-issue` did select and start this issue:
@@ -95,8 +96,10 @@ state from the branch + issue before giving up:
 
    Not open, or not `status/in-progress` ⇒ do not reconstruct (this branch is
    not a live ship target); fall through to the stop.
+
 1. **Write the reconstructed state.** Detect the platform **now** with the
-   Step 2 rule (`git remote -v` → `github`/`gitlab`) — Step 2 has not run yet
+   Step 2 rule (`git remote get-url origin`, else the first `git remote -v` line
+   → `github`/`gitlab`) — Step 2 has not run yet
    and there is no state file to read it from, so resolve it inline here. Then
    write all schema-required fields
    (`next-issue/schemas/next-issue-state.schema.json`): `version: 2`,
@@ -133,6 +136,7 @@ These env vars toggle non-default behavior; all are opt-in:
 
 - `PRE_REVIEW_STRICT=true` — pre-review gates (Step 3.5) block Option 1 PR
   creation on HIGH certainty findings instead of warning only.
+
 - `REVIEW_MAX_CYCLES` — integer, default `5`. The **hard ceiling** on the
   post-CI multi-cycle adversarial review loop (Option 1). It is no longer the
   stop *signal* — it is the backstop that guarantees termination when the
@@ -146,6 +150,7 @@ These env vars toggle non-default behavior; all are opt-in:
   of the higher ceiling is paid back by the predicate, which now ends a converged
   review early (#564 was verifiably clean at cycle 1, where cycles 2–3 were pure
   cost).
+
 - `REVIEW_CONVERGENCE_SURFACE_RATIO` — integer percent 1–100, default `50`. The
   threshold at which a cycle's reviewed surface counts as **comparable** to the
   previous cycle's, used by
@@ -170,6 +175,7 @@ These env vars toggle non-default behavior; all are opt-in:
   (`C1-cap` … `C8-novel`) is documented in the script header and in
   `ci-review-protocol.md` § "Multi-cycle PR review loop" step (f), and pinned by
   `tests/validate-review-convergence.sh`.
+
 - `REVIEW_TOKEN_CEILING` — integer, **unset by default** (no ceiling). Output-token
   ceiling for **one** review cycle, passed to `workflow.js` as `args.tokenCeiling`
   (#553). Opt-in like its neighbors: unset ⇒ the arg is omitted and the cycle is
@@ -193,6 +199,7 @@ These env vars toggle non-default behavior; all are opt-in:
   p95, so it catches runaways without truncating normal reviews. Being per-cycle,
   it composes with `REVIEW_MAX_CYCLES`: worst case
   `REVIEW_TOKEN_CEILING × REVIEW_MAX_CYCLES`.
+
 - `REVIEW_MAX_ATTEMPTS` — integer, default `2 × REVIEW_MAX_CYCLES`. The absolute
   ceiling on review-loop **attempts**, as distinct from `REVIEW_MAX_CYCLES`'s
   ceiling on cycles that actually produced a review. A cycle whose harness died
@@ -203,6 +210,7 @@ These env vars toggle non-default behavior; all are opt-in:
   crashing harness stops after `REVIEW_MAX_ATTEMPTS` tries rather than looping
   forever. Raise it only if genuine infra flakiness is exhausting it; a value
   below `REVIEW_MAX_CYCLES` makes the cycle cap unreachable.
+
 - **Review routing (#550)** — the router's own toggles are documented with the
   script that reads them (`plugins/workflow/README.md` § environment variables,
   and `scripts/review-route.sh`'s header); they are deliberately not restated
@@ -216,6 +224,7 @@ These env vars toggle non-default behavior; all are opt-in:
   `dimensions_skipped`, so it can still return `clean`. That is sound only
   because safety rests on the classifier, never on the reviewers. Full contract,
   ordered rule list, and the rejected trigger designs: `review-routing.md`.
+
 - `LIBRARIAN_CI_WAIT_TIMEOUT` — integer **minutes**, default `15`. Threshold for
   the "Wait for CI" poll loop (Step 4 Option 1): once cumulative wait crosses
   this, the loop hits a **checkpoint** instead of polling forever. At **L1–L2**
@@ -229,6 +238,7 @@ These env vars toggle non-default behavior; all are opt-in:
   `continue|extend|stop|checkpoint` verdict. Until #588 this pair was read by no
   code at all: the bound was whatever the shipping model did by hand, so setting
   it carried no guarantee it took. It now does.
+
 - `LIBRARIAN_CI_WAIT_MAX_EXTENSIONS` — integer, default `2`. At **L3–L4**, how
   many extra `LIBRARIAN_CI_WAIT_TIMEOUT` intervals the CI-wait loop adds before
   giving up (default `15` + 2×`15` = 45 min total), so a headless golem polling a
@@ -237,11 +247,13 @@ These env vars toggle non-default behavior; all are opt-in:
   `LIBRARIAN_CI_WAIT_TIMEOUT` to compute the ceiling
   (`TIMEOUT × (MAX_EXTENSIONS + 1)`); `0` makes the first checkpoint the ceiling
   (no auto-extend, even at L4).
+
 - `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` — integer **seconds**, default `60`. How long
   one `gh pr checks` call inside `scripts/ci-wait.sh` (the bundled CI-wait loop,
   #1244) may take before it is killed and the wait fails loud (exit 3). The pair
   above bounds the loop; this bounds each poll, so one hung network call cannot
   wedge the wait under the ceiling.
+
 - `LIBRARIAN_WORKFLOW_WALL_TIMEOUT` — integer **minutes**, default `20`. Max
   wall-time the skill awaits a **single `Workflow` tool invocation** (the pre-PR /
   post-PR review fan-out, `ci-fixer`) before hitting a checkpoint — the
@@ -262,6 +274,7 @@ These env vars toggle non-default behavior; all are opt-in:
   **L3–L4**: the helper auto-extends up to `LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS`
   times, then returns `stop` → the skill `TaskStop`s the run and proceeds with
   recovered partials — see the review/ci-fixer sub-steps.
+
 - `LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS` — integer, default `1`. At **L3–L4**,
   how many extra `LIBRARIAN_WORKFLOW_WALL_TIMEOUT` intervals a hung `Workflow`
   invocation is granted before it is `TaskStop`-ped (default `20` + 1×`20` = 40
@@ -270,6 +283,7 @@ These env vars toggle non-default behavior; all are opt-in:
   by `scripts/workflow-wall-timeout.sh` alongside `LIBRARIAN_WORKFLOW_WALL_TIMEOUT`
   to compute the ceiling (`TIMEOUT × (MAX_EXTENSIONS + 1)`); `0` makes the first
   checkpoint the ceiling (no auto-extend, even at L4).
+
 - `LIBRARIAN_CI_INFRA_STEPS` — **agent-interpreted, not script-read** (#588; see
   the note below the list). `|`-separated regex of known infra/setup step
   names that mark a CI failure as a **likely flake** rather than a code
@@ -278,6 +292,7 @@ These env vars toggle non-default behavior; all are opt-in:
   A failure whose failing step matches this — or whose failing job type cannot
   be affected by the PR's changed files — is auto-retried once before any
   escalation. Override per repo to teach the triage that repo's setup steps.
+
 - `LIBRARIAN_CI_INFRA_RETRIES` — **agent-interpreted, not script-read** (#588).
   Integer, default `1`. How many times an
   infra-classified failure is `gh run rerun --failed` before escalating to

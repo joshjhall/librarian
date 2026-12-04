@@ -65,8 +65,8 @@ as `args`:
    - Otherwise **ask** with `AskUserQuestion`: **File issues** (create tracker
      issues) vs **Generate files** (write `./audit/{timestamp}/`). Offer the
      `issues` option **only** when a tracker platform exists — detect it with
-     `git remote -v` (`github.com`/`ghe.` → GitHub; `gitlab.com`/`gitlab.` →
-     GitLab). With no platform, don't offer `issues`; use `files`.
+     `git remote get-url origin`, or with no origin the first `git remote -v` line
+     (`github.com`/`ghe.` → GitHub; `gitlab.com`/`gitlab.` → GitLab). With no platform, don't offer `issues`; use `files`.
    - In a **non-interactive / headless** context (no TTY to ask), default to
      `files` — never mutate a tracker unprompted.
 2. **Timestamp** — compute a filesystem-safe run stamp via Bash, e.g.
@@ -200,12 +200,14 @@ bounds its review fan-out:
   carries the run's `transcriptDir`. **Read the completion state, not the
   transcript** — `TaskOutput` averages 7,776 chars, the highest per-call of any
   tool (#786), and an audit's poll loop is long.
+
 - Once cumulative wait crosses `LIBRARIAN_WORKFLOW_WALL_TIMEOUT` minutes
   (default 20), do NOT keep waiting blindly. **Interactive**: prompt — **cut
   short** (stop waiting; treat this run as partial) or **extend** (wait another
   interval). **Non-interactive / headless**: auto-extend up to
   `LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS` times (default 1 → 40 min ceiling),
   then `TaskStop` the run. Never hang.
+
 - On a stop (cut-short or the headless ceiling), **recover the findings already
   produced** with `recover-journal-partials.sh` — it prints a JSON array of the
   finding-shaped results collected before the stop (empty `[]` if none; a
@@ -226,6 +228,7 @@ bounds its review fan-out:
   **Graceful degradation**: if `$RECOVER` is not a readable file (sibling plugin
   absent, layout differs), fall back to "audit timed out; findings not
   recoverable" rather than treating the run as clean.
+
 - A timed-out run is **partial**, identical to `budget_exhausted`: surface it as
   such (never report the audit complete), and note it in the report summary.
 

@@ -60,7 +60,8 @@ For 2+ issues in parallel, or detached/headless work, use **`/workflow:orchestra
    warning, never a pass. The full rule is in `orchestrate/dispatch-protocol.md`,
    in the preflight step.
 
-1. **Detect platform** from `git remote -v` (same table `/workflow:next-issue` uses):
+1. **Detect platform** from `git remote get-url origin` — no origin: the first
+   `git remote -v` line (same table `/workflow:next-issue` uses):
    `github.com`/`ghe.` → GitHub (`gh`); `gitlab.com`/`gitlab.` → GitLab (`glab`).
 
 1. **Resolve the issue number `N` up front** — the worktree needs a concrete

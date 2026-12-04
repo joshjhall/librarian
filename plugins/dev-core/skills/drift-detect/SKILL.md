@@ -34,7 +34,7 @@ actual implementation to identify divergence before shipping.
    - If multiple state files: ask which issue to check
    - If no state file: ask the user for the issue number
 
-1. **Detect platform** from `git remote -v`:
+1. **Detect platform** from `git remote get-url origin` (no origin: the first `git remote -v` line):
 
    | Pattern              | Platform | CLI    |
    | -------------------- | -------- | ------ |
