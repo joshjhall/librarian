@@ -1,0 +1,637 @@
+#!/usr/bin/env bash
+# Coverage for plugins/workflow/scripts/merge-queue.sh (issue #1277).
+#
+# merge-queue.sh is what lets an L3-L4 ship recover from "the base moved" without
+# an operator, and what stops parallel golems racing each other's merges. What a
+# regression here costs is the #1277 incident shape (four lost rebase+CI cycles)
+# or worse — a lock that LOOKS held but serializes nothing. So this gate pins:
+#
+#   1. classify — only a genuine moved base reads `behind`; an unreadable or
+#      not-yet-computed answer is `unknown`, never retried on a guess;
+#   2. native — a failed probe answers `none` (fall back to our lock: the safe
+#      direction);
+#   3. the lock — and above all the OWNER PID: `acquire` is a short-lived
+#      process, so recording its own $$ would let the next golem reap the lock
+#      the instant acquire returned. test_lock_survives_acquirer_exit is the
+#      operator-requested pin; it was mutation-checked by changing the recorded
+#      pid to the script's $$ (the case then fails: the second acquire reaps
+#      and wins);
+#   4. rebase — a LOCAL rebase, pushed with a lease pinned to the pre-rebase
+#      SHA; conflict aborts cleanly; a rebase that would drop signatures pushes
+#      nothing;
+#   5. arm — the armed state is READ BACK, with one re-arm on a false read;
+#   6. no server-side rebase is ever issued (AC5).
+#
+# gh/glab (and, in the ancestry case, ps) are PATH stubs; git is real, in
+# throwaway repos with global/system config isolated. bash-3.2 clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+MQ="$REPO_ROOT/plugins/workflow/scripts/merge-queue.sh"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "merge-queue.sh (#1277)"
+
+if ! command -v jq >/dev/null 2>&1; then
+    echo "jq not found — the gh stub evaluates the script's own --jq with it" >&2
+    exit 77
+fi
+
+SB="$(command mktemp -d)"
+trap 'command rm -rf "$SB"' EXIT
+STUB_BIN="$SB/bin"
+command mkdir -p "$STUB_BIN"
+
+# Isolate git from the developer's config and from any inherited repo env.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+export GIT_CONFIG_GLOBAL="$SB/gitconfig" GIT_CONFIG_NOSYSTEM=1
+command cat >"$GIT_CONFIG_GLOBAL" <<'EOF'
+[user]
+    name = mq-test
+    email = mq@test.invalid
+[commit]
+    gpgsign = false
+[init]
+    defaultBranch = main
+[advice]
+    detachedHead = false
+EOF
+
+# pop_line <file> — print the first line; drop it unless it is the last one
+# (so the final state repeats forever, like ci-wait's stub).
+command cat >"$STUB_BIN/_pop" <<'STUB'
+#!/usr/bin/env bash
+f="$1"
+[ -f "$f" ] || exit 1
+first="$(head -n 1 "$f")"
+if [ "$(wc -l <"$f" | tr -d ' ')" -gt 1 ]; then
+    tail -n +2 "$f" >"$f.next" && mv "$f.next" "$f"
+fi
+printf '%s\n' "$first"
+STUB
+
+# gh stub. Logs every call. `--jq` expressions are evaluated with real jq
+# against canned JSON, so the script's own projection is what runs.
+command cat >"$STUB_BIN/gh" <<'STUB'
+#!/usr/bin/env bash
+sb="${MQ_SB:?}"
+printf '%s\n' "$*" >>"$sb/gh.log"
+jqexpr=""
+prev=""
+for a in "$@"; do
+    [ "$prev" = "--jq" ] && jqexpr="$a"
+    prev="$a"
+done
+case "$1 $2" in
+    "pr view")
+        case "$*" in
+            *autoMergeRequest*) src="$("$sb/bin/_pop" "$sb/arm_states")" || exit 1 ;;
+            *) [ -f "$sb/gh_fail" ] && exit 1; src="$(cat "$sb/gh_pr_json")" ;;
+        esac
+        printf '%s' "$src" | jq -r "$jqexpr"
+        ;;
+    "pr merge") exit 0 ;;
+    "repo view") printf 'acme/widgets\n' ;;
+    "api graphql")
+        [ -f "$sb/graphql_fail" ] && exit 1
+        cat "$sb/graphql_json" | jq -r "$jqexpr"
+        ;;
+    *) exit 1 ;;
+esac
+STUB
+
+# glab stub: `api projects/:id/merge_requests/N` pops $SB/glab_mr (one JSON per
+# line), `api projects/:id` reads $SB/glab_project, `mr merge` just logs.
+command cat >"$STUB_BIN/glab" <<'STUB'
+#!/usr/bin/env bash
+sb="${MQ_SB:?}"
+printf '%s\n' "$*" >>"$sb/glab.log"
+case "$1 $2" in
+    "api projects/:id/merge_requests/"*) "$sb/bin/_pop" "$sb/glab_mr" ;;
+    "api projects/:id")
+        [ -f "$sb/glab_project" ] || exit 1
+        cat "$sb/glab_project"
+        ;;
+    "mr merge") exit 0 ;;
+    *) exit 1 ;;
+esac
+STUB
+command chmod +x "$STUB_BIN"/*
+
+export MQ_SB="$SB"
+export PATH="$STUB_BIN:$PATH"
+
+reset_logs() {
+    command rm -f "$SB/gh.log" "$SB/glab.log" "$SB/gh_fail" "$SB/graphql_fail" \
+        "$SB/glab_project"
+    : >"$SB/gh.log"
+    : >"$SB/glab.log"
+}
+
+mq() { "$MQ" "$@"; }
+
+# kv <output> <key> — the value of key= in key=value output.
+kv() {
+    printf '%s\n' "$1" | command awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); print; exit }'
+}
+
+# ---------------------------------------------------------------------------
+# 1. classify
+# ---------------------------------------------------------------------------
+
+gh_classify() {
+    printf '{"state":"%s","mergeStateStatus":"%s","mergeable":"%s"}' "$1" "$2" "$3" >"$SB/gh_pr_json"
+    mq classify 7 --platform github
+}
+
+test_classify_github() {
+    reset_logs
+    local out
+    out="$(gh_classify OPEN BEHIND MERGEABLE)"
+    assert_equals behind "$(kv "$out" state)" "GitHub BEHIND -> behind"
+    assert_equals 3 "$(kv "$out" max_attempts)" "classify carries the attempt cap"
+    out="$(gh_classify OPEN DIRTY CONFLICTING)"
+    assert_equals conflict "$(kv "$out" state)" "DIRTY/CONFLICTING -> conflict"
+    # A conflict outranks BEHIND: rebasing a conflicting branch cannot succeed.
+    out="$(gh_classify OPEN BEHIND CONFLICTING)"
+    assert_equals conflict "$(kv "$out" state)" "BEHIND + CONFLICTING -> conflict, not behind"
+    out="$(gh_classify MERGED CLEAN MERGEABLE)"
+    assert_equals merged "$(kv "$out" state)" "MERGED -> merged"
+    out="$(gh_classify OPEN BLOCKED MERGEABLE)"
+    assert_equals blocked "$(kv "$out" state)" "BLOCKED -> blocked (needs a human)"
+    out="$(gh_classify OPEN UNKNOWN UNKNOWN)"
+    assert_equals unknown "$(kv "$out" state)" "not-yet-computed -> unknown, never behind"
+    out="$(gh_classify OPEN CLEAN MERGEABLE)"
+    assert_equals clean "$(kv "$out" state)" "CLEAN -> clean"
+}
+
+test_classify_fails_loud() {
+    reset_logs
+    : >"$SB/gh_fail"
+    local rc=0
+    mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
+    assert_exit 3 "$rc" "a gh failure is exit 3, never a state"
+    rc=0
+    mq classify abc --platform github >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a non-numeric PR is a usage error"
+    rc=0
+    MERGE_QUEUE_MAX_ATTEMPTS=x mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a poisoned tunable fails loud"
+}
+
+test_classify_gitlab() {
+    reset_logs
+    local out dms
+    for dms in need_rebase conflict checking mergeable ci_must_pass; do
+        printf '{"iid":7,"state":"opened","detailed_merge_status":"%s"}\n' "$dms" >"$SB/glab_mr"
+        out="$(mq classify 7 --platform gitlab)"
+        case "$dms" in
+            need_rebase) assert_equals behind "$(kv "$out" state)" "need_rebase -> behind" ;;
+            conflict) assert_equals conflict "$(kv "$out" state)" "conflict -> conflict" ;;
+            checking) assert_equals unknown "$(kv "$out" state)" "checking -> unknown" ;;
+            mergeable) assert_equals clean "$(kv "$out" state)" "mergeable -> clean" ;;
+            ci_must_pass) assert_equals blocked "$(kv "$out" state)" "ci_must_pass -> blocked" ;;
+        esac
+    done
+    printf '{"iid":7,"state":"merged","detailed_merge_status":"not_open"}\n' >"$SB/glab_mr"
+    out="$(mq classify 7 --platform gitlab)"
+    assert_equals merged "$(kv "$out" state)" "GitLab merged -> merged"
+}
+
+# ---------------------------------------------------------------------------
+# 2. native
+# ---------------------------------------------------------------------------
+
+test_native_queue_detection() {
+    reset_logs
+    local out
+    printf '{"data":{"repository":{"mergeQueue":{"id":"MQ_1"}}}}' >"$SB/graphql_json"
+    out="$(mq native main --platform github)"
+    assert_equals github-merge-queue "$(kv "$out" native)" "a mergeQueue id -> github-merge-queue"
+    printf '{"data":{"repository":{"mergeQueue":null}}}' >"$SB/graphql_json"
+    out="$(mq native main --platform github)"
+    assert_equals none "$(kv "$out" native)" "null mergeQueue -> none"
+    assert_equals ok "$(kv "$out" probe)" "a readable null is probe=ok"
+    : >"$SB/graphql_fail"
+    out="$(mq native main --platform github)"
+    assert_equals none "$(kv "$out" native)" "a failed probe -> none (safe fallback to the lock)"
+    assert_equals failed "$(kv "$out" probe)" "and says the probe failed"
+
+    printf '{"id":1,"merge_trains_enabled": true}' >"$SB/glab_project"
+    out="$(mq native main --platform gitlab)"
+    assert_equals gitlab-merge-train "$(kv "$out" native)" "merge_trains_enabled -> train"
+    printf '{"id":1,"merge_trains_enabled":false}' >"$SB/glab_project"
+    out="$(mq native main --platform gitlab)"
+    assert_equals none "$(kv "$out" native)" "trains disabled -> none"
+    command rm -f "$SB/glab_project"
+    out="$(mq native main --platform gitlab)"
+    assert_equals failed "$(kv "$out" probe)" "GitLab probe failure -> probe=failed"
+}
+
+# ---------------------------------------------------------------------------
+# 3. the lock
+# ---------------------------------------------------------------------------
+
+new_lock() {
+    command rm -rf "$SB/locks"
+    command mkdir -p "$SB/locks"
+    printf '%s' "$SB/locks/merge-queue.lock"
+}
+
+test_second_acquire_is_busy() {
+    local L out rc=0
+    L="$(new_lock)"
+    out="$(mq acquire 10 --lock-dir "$L" --wait 0)"
+    assert_equals acquired "$(kv "$out" lock)" "first acquire wins"
+    out="$(mq acquire 11 --lock-dir "$L" --wait 0)" || rc=$?
+    assert_exit 1 "$rc" "second acquire exits 1"
+    assert_equals busy "$(kv "$out" lock)" "second acquire is busy"
+    assert_equals 10 "$(kv "$out" holder)" "and names the holder"
+}
+
+# THE OPERATOR-REQUESTED PIN. The acquirer runs in a child process that exits
+# before the second acquire. If the owner file held the child's (dead) pid, the
+# second acquire would reap it and win — the defect. Run twice: under the real
+# ps (an ancestor `claude` may exist when this runs inside a session) and under
+# a ps stub that hides any `claude` ancestor (pid 0, age-only) — both must hold.
+test_lock_survives_acquirer_exit() {
+    local L out rc
+    L="$(new_lock)"
+    bash -c '"$1" acquire 20 --lock-dir "$2" --wait 0 >/dev/null' _ "$MQ" "$L"
+    rc=0
+    out="$(mq acquire 21 --lock-dir "$L" --wait 0)" || rc=$?
+    assert_exit 1 "$rc" "real ps: the lock outlives the acquire process"
+    assert_equals busy "$(kv "$out" lock)" "real ps: second acquire is still busy"
+    assert_not_contains "$out" "reaped=" "real ps: nothing was reaped"
+
+    L="$(new_lock)"
+    PATH="$SB/noclaude:$PATH" bash -c '"$1" acquire 22 --lock-dir "$2" --wait 0 >/dev/null' _ "$MQ" "$L"
+    assert_equals none "$(owner_of "$L" pid_source)" "no claude ancestor -> pid_source=none"
+    assert_equals 0 "$(owner_of "$L" pid)" "and pid 0 (age-only reaping)"
+    rc=0
+    out="$(PATH="$SB/noclaude:$PATH" mq acquire 23 --lock-dir "$L" --wait 0)" || rc=$?
+    assert_exit 1 "$rc" "no-claude ps: the lock outlives the acquire process"
+    assert_not_contains "$out" "reaped=" "no-claude ps: nothing was reaped"
+}
+
+owner_of() {
+    command awk -F= -v k="$2" '$1 == k { print $2; exit }' "$1/owner"
+}
+
+# ps stubs. `noclaude`: every comm is `bash` and every ppid is 1, so no claude
+# ancestor exists; pid liveness still goes to the real ps. `fakeclaude`: any
+# ppid is 424242, whose comm is `claude` and which reads as alive.
+setup_ps_stubs() {
+    local real
+    real="$(command -v ps)"
+    command mkdir -p "$SB/noclaude" "$SB/fakeclaude"
+    command cat >"$SB/noclaude/ps" <<STUB
+#!/usr/bin/env bash
+case "\$2" in
+    comm=) echo bash ;;
+    ppid=) echo 1 ;;
+    *) exec "$real" "\$@" ;;
+esac
+STUB
+    command cat >"$SB/fakeclaude/ps" <<STUB
+#!/usr/bin/env bash
+pid="\$4"
+case "\$2" in
+    comm=) if [ "\$pid" = 424242 ]; then echo /usr/local/bin/claude; else echo bash; fi ;;
+    ppid=) echo 424242 ;;
+    pid=) if [ "\$pid" = 424242 ]; then echo 424242; else exec "$real" "\$@"; fi ;;
+    *) exec "$real" "\$@" ;;
+esac
+STUB
+    command chmod +x "$SB/noclaude/ps" "$SB/fakeclaude/ps"
+}
+
+test_owner_pid_is_the_claude_ancestor() {
+    local L out
+    L="$(new_lock)"
+    out="$(PATH="$SB/fakeclaude:$PATH" mq acquire 30 --lock-dir "$L" --wait 0)"
+    assert_equals 424242 "$(kv "$out" owner_pid)" "owner pid is the claude ancestor, not acquire's \$\$"
+    assert_equals claude-ancestor "$(kv "$out" pid_source)" "and says where it came from"
+}
+
+test_dead_owner_pid_is_reaped() {
+    local L out pid
+    L="$(new_lock)"
+    command sleep 30 &
+    pid=$!
+    mq acquire 40 --lock-dir "$L" --owner-pid "$pid" --wait 0 >/dev/null
+    out="$(mq acquire 41 --lock-dir "$L" --wait 0 || true)"
+    assert_equals busy "$(kv "$out" lock)" "a live --owner-pid holds the lock"
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    out="$(mq acquire 41 --lock-dir "$L" --wait 0)"
+    assert_contains "$out" "reaped=dead-pid" "a dead owner pid is reaped"
+    assert_equals acquired "$(kv "$out" lock)" "and the waiter acquires"
+}
+
+test_foreign_host_pid_is_not_reaped() {
+    local L out
+    L="$(new_lock)"
+    command mkdir -p "$L"
+    printf 'issue=50\npid=999999\npid_source=flag\nhost=some-other-host\nepoch=%s\n' "$(date +%s)" >"$L/owner"
+    out="$(mq acquire 51 --lock-dir "$L" --wait 0 || true)"
+    assert_equals busy "$(kv "$out" lock)" "a pid from another host says nothing about liveness here"
+}
+
+test_aged_lock_is_reaped() {
+    local L out
+    L="$(new_lock)"
+    command mkdir -p "$L"
+    printf 'issue=60\npid=0\npid_source=none\nhost=x\nepoch=%s\n' "$(($(date +%s) - 500))" >"$L/owner"
+    out="$(MERGE_QUEUE_LOCK_MAX_AGE=1000 mq acquire 61 --lock-dir "$L" --wait 0 || true)"
+    assert_equals busy "$(kv "$out" lock)" "within max age -> held"
+    out="$(MERGE_QUEUE_LOCK_MAX_AGE=100 mq acquire 61 --lock-dir "$L" --wait 0)"
+    assert_contains "$out" "reaped=age" "past max age -> reaped"
+    assert_equals 61 "$(owner_of "$L" issue)" "and the new owner is recorded"
+}
+
+test_ownerless_lock_grace() {
+    local L out
+    L="$(new_lock)"
+    command mkdir -p "$L"
+    out="$(mq acquire 70 --lock-dir "$L" --wait 0 || true)"
+    assert_equals busy "$(kv "$out" lock)" "a fresh owner-less lock is a writer mid-write: busy"
+    command touch -t 202001010000 "$L"
+    out="$(mq acquire 70 --lock-dir "$L" --wait 0)"
+    assert_contains "$out" "reaped=no-owner" "an old owner-less lock is reaped"
+}
+
+test_release_and_reentry() {
+    local L out rc=0
+    L="$(new_lock)"
+    mq acquire 80 --lock-dir "$L" --wait 0 >/dev/null
+    out="$(mq acquire 80 --lock-dir "$L" --wait 0)"
+    assert_equals true "$(kv "$out" reentrant)" "the holder re-acquiring is re-entrant"
+    out="$(mq release 81 --lock-dir "$L")" || rc=$?
+    assert_exit 1 "$rc" "a non-owner release exits 1"
+    assert_equals refused "$(kv "$out" released)" "a non-owner release is refused"
+    [ -d "$L" ] && assert_true true "lock still present" || _fail "non-owner release removed the lock"
+    out="$(mq release 80 --lock-dir "$L")"
+    assert_equals true "$(kv "$out" released)" "the owner releases"
+    out="$(mq release 80 --lock-dir "$L")"
+    assert_equals absent "$(kv "$out" released)" "a second release is idempotent"
+    rc=0
+    mq acquire 82 --lock-dir "$L" --owner-pid 999999 >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a dead --owner-pid is refused up front"
+}
+
+# Every worktree of a repo must resolve the SAME lock, or each golem would hold
+# a private lock and nothing would serialize.
+test_worktrees_share_one_lock() {
+    local r out1 out2
+    r="$SB/wtrepo"
+    command rm -rf "$r"
+    git init -q "$r"
+    git -C "$r" commit -q --allow-empty -m root
+    git -C "$r" worktree add -q "$r/.worktrees/issue-9" -b feature/issue-9
+    out1="$(cd "$r" && mq status)"
+    out2="$(cd "$r/.worktrees/issue-9" && mq acquire 9 --wait 0)"
+    assert_equals "$(kv "$out1" path)" "$(kv "$out2" path)" "main checkout and worktree resolve one lock path"
+    out1="$(cd "$r" && mq status)"
+    assert_equals held "$(kv "$out1" lock)" "the main checkout sees the worktree's lock"
+    assert_equals 9 "$(kv "$out1" holder)" "naming the worktree's issue"
+}
+
+# ---------------------------------------------------------------------------
+# 4. rebase
+# ---------------------------------------------------------------------------
+
+# make_race — a bare origin, a feature clone with one PR commit, and a second
+# clone that advances main afterwards. $1 = what main changes: `other` (a file
+# the PR does not touch), `overlap` (the PR's file, a distant line), `conflict`
+# (the PR's line).
+make_race() {
+    local kind="$1" i
+    command rm -rf "$SB/race"
+    command mkdir -p "$SB/race"
+    git init -q --bare "$SB/race/origin.git"
+    git clone -q "$SB/race/origin.git" "$SB/race/seed" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do echo "line $i"; done >"$SB/race/seed/shared.txt"
+    echo base >"$SB/race/seed/other.txt"
+    git -C "$SB/race/seed" add -A
+    git -C "$SB/race/seed" commit -q -m base
+    git -C "$SB/race/seed" push -q origin main 2>/dev/null
+
+    git clone -q "$SB/race/origin.git" "$SB/race/pr" 2>/dev/null
+    git -C "$SB/race/pr" checkout -q -b feature/x
+    sed_line 1 "pr change" "$SB/race/pr/shared.txt"
+    git -C "$SB/race/pr" commit -q -am "pr"
+    git -C "$SB/race/pr" push -q -u origin feature/x 2>/dev/null
+
+    case "$kind" in
+        other) echo moved >"$SB/race/seed/other.txt" ;;
+        overlap) sed_line 10 "main change" "$SB/race/seed/shared.txt" ;;
+        conflict) sed_line 1 "main change" "$SB/race/seed/shared.txt" ;;
+    esac
+    git -C "$SB/race/seed" commit -q -am "main moves"
+    git -C "$SB/race/seed" push -q origin main 2>/dev/null
+}
+
+# sed_line N TEXT FILE — replace line N (portable: awk, no sed -i).
+sed_line() {
+    command awk -v n="$1" -v t="$2" 'NR == n { print t; next } { print }' "$3" >"$3.tmp"
+    command mv "$3.tmp" "$3"
+}
+
+test_rebase_moved_base() {
+    local out pre
+    make_race other
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
+    out="$(cd "$SB/race/pr" && mq rebase main)"
+    assert_equals rebased "$(kv "$out" result)" "a moved base rebases"
+    assert_equals no "$(kv "$out" overlap)" "main touched only other.txt -> overlap=no"
+    assert_equals "$pre" "$(kv "$out" pre)" "pre is the pushed head"
+    assert_equals "$(git -C "$SB/race/pr" rev-parse HEAD)" "$(git -C "$SB/race/origin.git" rev-parse feature/x)" \
+        "origin's branch is the rebased head"
+    assert_equals "$(git -C "$SB/race/origin.git" rev-parse main)" \
+        "$(git -C "$SB/race/pr" merge-base HEAD "$(kv "$out" base_head)")" "the PR now sits on the new main"
+    out="$(cd "$SB/race/pr" && mq rebase main)"
+    assert_equals up-to-date "$(kv "$out" result)" "a second run is up-to-date"
+}
+
+test_rebase_reports_overlap() {
+    local out
+    make_race overlap
+    out="$(cd "$SB/race/pr" && mq rebase main)"
+    assert_equals rebased "$(kv "$out" result)" "a distant-line change still rebases"
+    assert_equals yes "$(kv "$out" overlap)" "main touched the PR's file -> overlap=yes (re-review)"
+}
+
+test_rebase_conflict_aborts_cleanly() {
+    local out rc=0 pre
+    make_race conflict
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
+    out="$(cd "$SB/race/pr" && mq rebase main)" || rc=$?
+    assert_exit 1 "$rc" "a conflict exits 1"
+    assert_equals conflict "$(kv "$out" result)" "and reports result=conflict"
+    assert_equals "$pre" "$(git -C "$SB/race/pr" rev-parse HEAD)" "HEAD is back at the pushed commit"
+    assert_equals "" "$(git -C "$SB/race/pr" status --porcelain)" "the tree is clean"
+    [ ! -d "$SB/race/pr/.git/rebase-merge" ] && [ ! -d "$SB/race/pr/.git/rebase-apply" ] &&
+        assert_true true "no rebase left in progress" || _fail "a rebase was left in progress"
+}
+
+test_rebase_lease_refuses_a_foreign_push() {
+    local out rc=0 pre
+    make_race other
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
+    # Someone else pushes to the PR branch after our last fetch of it.
+    git clone -q "$SB/race/origin.git" "$SB/race/c" 2>/dev/null
+    git -C "$SB/race/c" checkout -q feature/x
+    echo foreign >"$SB/race/c/foreign.txt"
+    git -C "$SB/race/c" add -A
+    git -C "$SB/race/c" commit -q -m foreign
+    git -C "$SB/race/c" push -q origin feature/x 2>/dev/null
+    out="$(cd "$SB/race/pr" && mq rebase main)" || rc=$?
+    assert_exit 4 "$rc" "the lease refuses to clobber a foreign push"
+    assert_equals push-refused "$(kv "$out" result)" "result=push-refused"
+    assert_equals "$pre" "$(git -C "$SB/race/pr" rev-parse HEAD)" "local HEAD restored to the pushed state"
+    assert_contains "$(git -C "$SB/race/origin.git" log --format=%s feature/x)" foreign "the foreign commit survives"
+}
+
+test_rebase_refuses_a_dirty_tree() {
+    local rc=0
+    make_race other
+    echo dirty >>"$SB/race/pr/shared.txt"
+    (cd "$SB/race/pr" && mq rebase main) >/dev/null 2>&1 || rc=$?
+    assert_exit 3 "$rc" "a dirty tree is refused, not stashed"
+}
+
+# Signatures: the PR commit is SSH-signed. Rebasing with signing ON keeps the
+# branch signed; with signing OFF the result would be unsigned — that must push
+# NOTHING. Detection reads the gpgsig header, because %G? prints N for an
+# SSH-signed commit when gpg.ssh.allowedSignersFile is unset (measured).
+test_rebase_guards_signatures() {
+    if ! command -v ssh-keygen >/dev/null 2>&1; then
+        skip_test "ssh-keygen not available"
+        return
+    fi
+    local out rc=0 pre
+    make_race other
+    ssh-keygen -q -t ed25519 -N '' -f "$SB/race/key" >/dev/null
+    git -C "$SB/race/pr" config gpg.format ssh
+    git -C "$SB/race/pr" config user.signingkey "$SB/race/key"
+    git -C "$SB/race/pr" commit -q --amend -S --no-edit
+    git -C "$SB/race/pr" push -q -f origin feature/x 2>/dev/null
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
+
+    git -C "$SB/race/pr" config commit.gpgsign false
+    out="$(cd "$SB/race/pr" && mq rebase main)" || rc=$?
+    assert_exit 5 "$rc" "an unsigned rebase of a signed branch is refused"
+    assert_equals signature-lost "$(kv "$out" result)" "result=signature-lost"
+    assert_equals "$pre" "$(git -C "$SB/race/origin.git" rev-parse feature/x)" "nothing was pushed"
+    assert_equals "$pre" "$(git -C "$SB/race/pr" rev-parse HEAD)" "local HEAD restored"
+
+    git -C "$SB/race/pr" config commit.gpgsign true
+    out="$(cd "$SB/race/pr" && mq rebase main)"
+    assert_equals rebased "$(kv "$out" result)" "a signing rebase goes through"
+    assert_equals yes "$(kv "$out" signed_after)" "and the rebased commits are signed"
+}
+
+# ---------------------------------------------------------------------------
+# 5. arm
+# ---------------------------------------------------------------------------
+
+arm_states() {
+    local s
+    : >"$SB/arm_states"
+    for s in "$@"; do
+        case "$s" in
+            unarmed) printf '{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":false}\n' ;;
+            armed) printf '{"state":"OPEN","autoMergeRequest":{"mergeMethod":"SQUASH"},"isInMergeQueue":false}\n' ;;
+            queued) printf '{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":true}\n' ;;
+        esac >>"$SB/arm_states"
+    done
+}
+
+HEAD40="0123456789abcdef0123456789abcdef01234567"
+
+test_arm_reads_back_and_rearms_once() {
+    local out rc=0
+    reset_logs
+    arm_states unarmed armed
+    out="$(mq arm 7 --platform github --head "$HEAD40")"
+    assert_equals true "$(kv "$out" armed)" "a silent first arm is caught and re-armed"
+    assert_equals 2 "$(kv "$out" attempts)" "on the second attempt"
+    assert_equals 2 "$(command grep -c '^pr merge 7 --auto --squash --match-head-commit' "$SB/gh.log")" \
+        "both arms pinned the head"
+
+    reset_logs
+    arm_states unarmed
+    out="$(mq arm 7 --platform github)" || rc=$?
+    assert_exit 1 "$rc" "never armed -> exit 1"
+    assert_equals false "$(kv "$out" armed)" "armed=false"
+    assert_equals unarmed "$(kv "$out" read_back)" "with the read-back that proved it"
+
+    reset_logs
+    arm_states queued
+    out="$(mq arm 7 --platform github)"
+    assert_equals queued "$(kv "$out" mode)" "in a merge queue counts as armed"
+
+    rc=0
+    mq arm 7 --platform github --head abc >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a short --head is a usage error"
+}
+
+test_arm_gitlab_reads_merge_when_pipeline_succeeds() {
+    local out
+    reset_logs
+    printf '%s\n' '{"state":"opened","merge_when_pipeline_succeeds":false}' \
+        '{"state":"opened","merge_when_pipeline_succeeds":true}' >"$SB/glab_mr"
+    out="$(mq arm 7 --platform gitlab --head "$HEAD40")"
+    assert_equals true "$(kv "$out" armed)" "GitLab: false then true -> armed"
+    assert_equals 2 "$(kv "$out" attempts)" "after one re-arm"
+    assert_contains "$(command cat "$SB/glab.log")" "mr merge 7 --auto-merge --yes --sha $HEAD40" \
+        "GitLab arm pins the head with --sha"
+}
+
+# AC5: across every call this suite made, no server-side rebase was requested.
+test_never_server_side_rebase() {
+    reset_logs
+    arm_states armed
+    printf '%s\n' '{"state":"opened","merge_when_pipeline_succeeds":true}' >"$SB/glab_mr"
+    mq arm 7 --platform github >/dev/null
+    mq arm 7 --platform gitlab >/dev/null
+    assert_not_contains "$(command cat "$SB/gh.log")" "update-branch" "gh: never update-branch"
+    assert_not_contains "$(command cat "$SB/glab.log")" "rebase" "glab: never rebase"
+    # Executable lines only — the header deliberately NAMES the forbidden calls.
+    assert_not_contains "$(command grep -vE '^[[:space:]]*#' "$MQ")" "update-branch" \
+        "merge-queue.sh never runs update-branch"
+    assert_not_contains "$(command grep -vE '^[[:space:]]*#' "$MQ")" "--rebase" \
+        "merge-queue.sh never passes --rebase to a forge merge"
+}
+
+setup_ps_stubs
+
+run_test test_classify_github "classify (GitHub): only BEHIND is behind"
+run_test test_classify_fails_loud "classify: gh failure / bad input fail loud"
+run_test test_classify_gitlab "classify (GitLab): detailed_merge_status mapping"
+run_test test_native_queue_detection "native: queue/train detection, failed probe -> none"
+run_test test_second_acquire_is_busy "lock: second acquire is busy"
+run_test test_lock_survives_acquirer_exit "lock: survives the acquire process exiting (owner pid)"
+run_test test_owner_pid_is_the_claude_ancestor "lock: owner pid is the claude ancestor"
+run_test test_dead_owner_pid_is_reaped "lock: dead owner pid is reaped"
+run_test test_foreign_host_pid_is_not_reaped "lock: foreign-host pid is not reaped"
+run_test test_aged_lock_is_reaped "lock: aged lock is reaped"
+run_test test_ownerless_lock_grace "lock: owner-less lock gets a grace minute"
+run_test test_release_and_reentry "lock: release ownership + re-entry"
+run_test test_worktrees_share_one_lock "lock: worktrees share one lock"
+run_test test_rebase_moved_base "rebase: moved base -> rebased + leased push"
+run_test test_rebase_reports_overlap "rebase: overlap with the PR's files"
+run_test test_rebase_conflict_aborts_cleanly "rebase: conflict aborts cleanly"
+run_test test_rebase_lease_refuses_a_foreign_push "rebase: lease refuses a foreign push"
+run_test test_rebase_refuses_a_dirty_tree "rebase: dirty tree refused"
+run_test test_rebase_guards_signatures "rebase: signature loss pushes nothing"
+run_test test_arm_reads_back_and_rearms_once "arm (GitHub): read-back + one re-arm"
+run_test test_arm_gitlab_reads_merge_when_pipeline_succeeds "arm (GitLab): merge_when_pipeline_succeeds read-back"
+run_test test_never_server_side_rebase "no server-side rebase anywhere (AC5)"
+
+generate_report

@@ -1284,10 +1284,13 @@ EOF
 # deliberately-wrong snippets that SHOULD show the broken form. That belongs in
 # its own issue. This scans only the two files whose sites were actually fixed:
 # enough to stop a regression there without inventing a policy for markdown at
-# large. If the broader gate lands later, delete this.
+# large. If the broader gate lands later, delete this. merge-step.md joined
+# when #1277 moved the `--delete-branch` recipe there out of execute-protocol.md
+# — the site moved, so the scan follows it.
 MD_EMBEDDED_FILES="
 plugins/workflow/skills/provision-agent/provision-protocol.md
 plugins/workflow/skills/ship-issue/execute-protocol.md
+plugins/workflow/skills/ship-issue/merge-step.md
 "
 
 test_markdown_embedded_bash_has_no_pipe_grep_q() {
@@ -1306,8 +1309,8 @@ test_markdown_embedded_bash_has_no_pipe_grep_q() {
             md_violations="${md_violations}${rel}: ${CUR_PIPEQ_VIOLATIONS}"
         fi
     done
-    assert_true "[ $found -eq 2 ]" \
-        "both markdown files carrying embedded bash are present (gate is not vacuous)"
+    assert_true "[ $found -eq 3 ]" \
+        "all three markdown files carrying embedded bash are present (gate is not vacuous)"
     assert_equals "" "$md_violations" \
         "bash embedded in provision-protocol.md / execute-protocol.md must not pipe into a quiet grep either (#928)"
 }
