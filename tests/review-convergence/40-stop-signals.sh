@@ -79,6 +79,51 @@ test_duplicate_matches_across_all_earlier_cycles() {
     assert_equals "C6-duplicate" "$(val rule "$out")" "a finding from cycle 1 is a duplicate in cycle 3"
 }
 
+# --- C6: whole-file findings re-anchored (#1288) ------------------------------
+# A whole-file concern ("split this suite") has no true line, so a reviewer
+# re-picks the anchor each cycle. #1284 saw `:961` then `:1`; keyed on the line,
+# that read as C8-novel twice and ran a clean PR to the cap.
+
+# rc_c6_pair <result> <prev> — cycle-2 check of <result> against one prior cycle.
+rc_c6_pair() {
+    "$RC" check --issue "$T_ISSUE" --run "$T_RUN" --cycle 2 --max-cycles 5 --result "$FIXTURES/$1.json" \
+        --prev-result "$FIXTURES/$2.json" --delta-lines 400 --prev-delta-lines 400 --partial false
+}
+
+test_reanchored_decomposition_finding_is_duplicate() {
+    local out
+    out="$(rc_c6_pair decomp-1 decomp-961)"
+    assert_equals "1" "$(val duplicate "$out")" "a re-anchored decomposition finding is a duplicate (#1288)"
+    assert_equals "C6-duplicate" "$(val rule "$out")" "the duplicate rule decides"
+    assert_equals "stop" "$(val verdict "$out")" "a clean PR restating one whole-file concern converges"
+}
+
+test_reanchored_file_length_finding_is_duplicate() {
+    # Pins the list beyond its first entry.
+    local out
+    out="$(rc_c6_pair flen-1 flen-961)"
+    assert_equals "C6-duplicate" "$(val rule "$out")" "file-length is a whole-file category too"
+}
+
+test_line_scoped_category_keeps_its_line() {
+    # Control (anti-tautology): the SAME file and the SAME two lines, under a
+    # line-scoped category, stay distinct — the line is dropped only for
+    # whole-file categories, not for every finding.
+    local out
+    out="$(rc_c6_pair corr-1 corr-961)"
+    assert_equals "0" "$(val duplicate "$out")" "a correctness finding at a new line is not a duplicate"
+    assert_equals "C8-novel" "$(val rule "$out")" "line-scoped findings at new lines are novel"
+}
+
+test_whole_file_finding_on_another_file_is_novel() {
+    # The file stays in the key: dropping the line must not collapse every
+    # decomposition finding into one.
+    local out
+    out="$(rc_c6_pair decomp-other-file decomp-1)"
+    assert_equals "0" "$(val duplicate "$out")" "a decomposition finding on a different file is novel"
+    assert_equals "C8-novel" "$(val rule "$out")" "different whole-file concerns are novel"
+}
+
 # --- C7: recursive test machinery ------------------------------------------
 
 test_recursive_test_machinery_stops() {

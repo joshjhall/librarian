@@ -221,7 +221,9 @@
 # no new producer contract:
 #   duplicate — fingerprint `file:line_start:category`. Deliberately NOT the
 #               finding's `ref`, whose `#i` index suffix is per-cycle and so
-#               never matches across cycles.
+#               never matches across cycles. A whole-file category
+#               (WHOLE_FILE_CATEGORIES) fingerprints at line 0, since its anchor
+#               line drifts between cycles (#1288).
 #   refuted   — `disposition_rule == "R2-low-certainty"`, which is exactly "the
 #               fresh judge re-scored this to LOW on verification".
 #   recursive — the finding is in a test file AND that file is in the delta the
@@ -555,9 +557,23 @@ FLATTEN='def orblank: if . == null then "" else . end;
                     | gsub("%";"%25") | gsub(":";"%3A")
                     | gsub("\n";"%0A") | gsub("\r";"%0D");'
 
+# WHOLE_FILE_CATEGORIES — categories whose finding is about the WHOLE file
+# ("split this suite"), so its `line_start` is an arbitrary anchor the reviewer
+# re-picks every cycle (#1288: `:961` then `:1` for one concern on #1284). For
+# these the fingerprint uses line 0, so a re-anchored restatement still reads as
+# a C6 duplicate rather than C8-novel material that runs a clean PR to the cap.
+# `decomposition` is what the harness stamps (category == dimension name,
+# 70-prompts.js); the other two are the pre-scan's whole-file labels, in case a
+# reviewer echoes one. An exact list, never a similarity match: a fuzzy key could
+# forge a C6 stop over genuinely new material.
+WHOLE_FILE_CATEGORIES='["decomposition","file-length","god-module"]'
+
 fingerprints() {
     command printf '%s' "$1" |
-        command jq -r "$FLATTEN"'.[] | "\(.file | field):\(.line_start // 0):\(.category | field)"'
+        command jq -r --argjson wf "$WHOLE_FILE_CATEGORIES" "$FLATTEN"'.[]
+            | (if ((.category | orblank | tostring) as $c | any($wf[]; . == $c))
+               then 0 else (.line_start // 0) end) as $line
+            | "\(.file | field):\($line):\(.category | field)"'
 }
 
 # no_review_signal <file> — echo `true` when the harness marked this cycle as

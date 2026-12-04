@@ -131,3 +131,20 @@ command printf '{"issue":'"$T_ISSUE"',"run":"'"$T_RUN"'","blocking":[],"deferrab
 val() {
     command printf '%s\n' "$2" | command grep "^$1=" | command sed "s/^$1=//"
 }
+
+# WHOLE-FILE RE-ANCHOR (#1288) — one whole-file concern restated at a different
+# anchor line (#1284: `:961` then `:1`), plus controls: the same two lines under a
+# line-scoped category, and the same category on a different file. Read-loop
+# rather than `set --`, which would clobber the sourcing entry point's "$@".
+while read -r _wf_name _wf_file _wf_line _wf_cat; do
+    command printf '{"issue":'"$T_ISSUE"',"run":"'"$T_RUN"'","blocking":[],"deferrable":[%s]}\n' \
+        "$(finding "$_wf_file" "$_wf_line" "$_wf_cat" R8-defect-in-new-code)" >"$FIXTURES/$_wf_name.json"
+done <<'FIXTURE_ROWS'
+decomp-961 tests/x.sh 961 decomposition
+decomp-1 tests/x.sh 1 decomposition
+decomp-other-file tests/y.sh 1 decomposition
+corr-961 tests/x.sh 961 correctness
+corr-1 tests/x.sh 1 correctness
+flen-961 tests/x.sh 961 file-length
+flen-1 tests/x.sh 1 file-length
+FIXTURE_ROWS
