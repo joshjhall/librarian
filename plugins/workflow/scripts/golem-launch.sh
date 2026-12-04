@@ -53,6 +53,13 @@
 #                    with no token still gets a URL-only file (#1170), whose
 #                    write failure warns rather than refuses.
 #
+#   4. plugin-dir  — report whether the plugin's STABLE install root is in
+#                    permissions.additionalDirectories (#1281). Golems read their
+#                    skill docs from there, and only additionalDirectories (not a
+#                    Read(...) allow rule) lifts the outside-the-working-directory
+#                    read prompt. Recommends the exact JSON per scope, remembers
+#                    a decline, NEVER writes settings. See plugin-dir-access.sh.
+#
 # Required launch permission rules (all three — dispatch, list, teardown):
 #   Bash(tmux new-session:*)   Bash(tmux ls:*)   Bash(tmux kill-session:*)
 #
@@ -125,6 +132,7 @@
 #   golem-launch.sh preflight                       # check both scopes; print remediation
 #   golem-launch.sh launch <issue-number> [--level M]  # one standalone tmux new-session
 #   golem-launch.sh print  <issue-number> [--level M]  # print the launch line only (no run)
+#   golem-launch.sh plugin-dir [check|decline|undecline] # plugin-root read access (#1281)
 #
 # Exit codes:
 #   0  success (preflight: rules present in at least one scope; launch: started)
@@ -134,7 +142,9 @@
 #      launch: plugin version skew detected (running helper != active install),
 #      or the plugin is not resolvable / reports zero skills (#946), or a
 #      token resolved but its 0600 token file could not be written (#1160),
-#      or `tmux -V` reports a version below 3.2 (#1177)
+#      or `tmux -V` reports a version below 3.2 (#1177);
+#      plugin-dir check: root missing from additionalDirectories (not declined),
+#      or unverifiable because jq is absent (loud, never a silent pass)
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -155,6 +165,8 @@ unset _pre_config_exports _name
 . "$SCRIPT_DIR/bounded-run.sh"
 # shellcheck source=./golem-auth.sh
 . "$SCRIPT_DIR/golem-auth.sh"
+# shellcheck source=./plugin-dir-access.sh
+. "$SCRIPT_DIR/plugin-dir-access.sh"
 
 # The three rules the documented golem launch path needs under auto mode.
 REQUIRED_RULES=(
@@ -181,11 +193,48 @@ settings_has_rules() {
     return 0
 }
 
+# resolve_settings_paths — set SETTINGS_ROOT / PROJ_SETTINGS / GLOBAL_SETTINGS,
+# the two scopes BOTH preflight checks read, so they can never drift apart.
+resolve_settings_paths() {
+    SETTINGS_ROOT="$(repo_root)" || SETTINGS_ROOT="$(command pwd)"
+    PROJ_SETTINGS="$SETTINGS_ROOT/${CLAUDE_PROJECT_SETTINGS:-.claude/settings.local.json}"
+    GLOBAL_SETTINGS="${CLAUDE_GLOBAL_SETTINGS:-${HOME:-}/.claude/settings.json}"
+}
+
+# plugin_dir_cmd <check|decline|undecline> — the `plugin-dir` subcommand.
+plugin_dir_cmd() {
+    resolve_settings_paths
+    case "${1:-check}" in
+        check)
+            plugin_dir_check "$SCRIPT_DIR/.." "$PROJ_SETTINGS" "$GLOBAL_SETTINGS" "$SETTINGS_ROOT"
+            ;;
+        decline)
+            local root
+            root="$(plugin_stable_root "$SCRIPT_DIR/..")"
+            plugin_dir_decline "$root" || {
+                command echo "golem-launch: could not write the decline record $(plugin_dir_decline_file)" >&2
+                return 1
+            }
+            command echo "golem-launch: declined $root — preflight stops recommending it (undo: plugin-dir undecline)"
+            ;;
+        undecline)
+            local root
+            root="$(plugin_stable_root "$SCRIPT_DIR/..")"
+            plugin_dir_undecline "$root" || return 1
+            command echo "golem-launch: un-declined $root — preflight recommends it again while uncovered"
+            ;;
+        *)
+            command echo "golem-launch: plugin-dir takes check | decline | undecline, got '$1'" >&2
+            return 2
+            ;;
+    esac
+}
+
 preflight() {
-    local root proj_settings global_settings
-    root="$(repo_root)" || root="$(command pwd)"
-    proj_settings="$root/${CLAUDE_PROJECT_SETTINGS:-.claude/settings.local.json}"
-    global_settings="${CLAUDE_GLOBAL_SETTINGS:-$HOME/.claude/settings.json}"
+    local proj_settings global_settings
+    resolve_settings_paths
+    proj_settings="$PROJ_SETTINGS"
+    global_settings="$GLOBAL_SETTINGS"
 
     local in_project=1 in_global=1
     settings_has_rules "$proj_settings" && in_project=0
@@ -635,7 +684,16 @@ case "$cmd" in
         # `launch` is where the same condition is fatal (#946), and it calls the
         # guard itself rather than relying on this arm.
         check_plugin_resolvable print
+        # Plugin-root read access (#1281): a report only — `|| true` keeps
+        # preflight's exit code meaning "tmux rules missing" and nothing else.
+        # Callers read the plugin_dir_status= line. Kept out of preflight() so
+        # `launch` does not repeat it on every dispatch.
+        plugin_dir_cmd check || true
         preflight
+        ;;
+    plugin-dir)
+        plugin_dir_cmd "${2:-check}"
+        exit $?
         ;;
     print)
         N="${2:-}"
@@ -785,7 +843,7 @@ case "$cmd" in
         command echo "golem-launch: started golem-$N in $wt"
         ;;
     *)
-        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M]}" >&2
+        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M] | plugin-dir [check|decline|undecline]}" >&2
         exit 2
         ;;
 esac

@@ -53,6 +53,13 @@ For 2+ issues in parallel, or detached/headless work, use **`/workflow:orchestra
    means the primary checkout — the same idiom `ship-issue/execute-protocol.md`
    uses.)
 
+1. **Plugin-root read access (#1281).** Run
+   `${CLAUDE_PLUGIN_ROOT}/scripts/golem-launch.sh plugin-dir`. If it reports
+   `plugin_dir_status=missing`, ask the operator to choose one of: add globally,
+   add for this project, or decline and remember. `unverifiable` is a loud
+   warning, never a pass. The full rule is in `orchestrate/dispatch-protocol.md`,
+   in the preflight step.
+
 1. **Detect platform** from `git remote -v` (same table `/workflow:next-issue` uses):
    `github.com`/`ghe.` → GitHub (`gh`); `gitlab.com`/`gitlab.` → GitLab (`glab`).
 
