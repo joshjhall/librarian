@@ -998,10 +998,22 @@ test_solo_golem_transcript_under_launch_dir_slug() {
     assert_contains "$RUN_OUT" "context_tokens=200100" "reads the session's own transcript"
     assert_contains "$RUN_OUT" "verdict=handoff" "so the handoff can fire"
 
+    # The absolute spelling of the caller's own cwd is a self-check too.
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "$sb/.worktrees/issue-42" CLAUDE_CODE_SESSION_ID=sid-1278
+    assert_contains "$RUN_OUT" "context_tokens=200100" "an absolute arg equal to cwd also resolves by id"
+
     # Control: the same layout WITHOUT the id is the original bug (exit 2), so
     # the case above passes only because of the id lookup.
     run_ctx_self "$sb" "$sb/.worktrees/issue-42" "."
     assert_exit 2 "$RUN_RC" "without the id the worktree slug dir is missing (the #1278 bug)"
+
+    # The same id under a SECOND project dir: the newest by mtime wins. The
+    # launch-dir copy is backdated so the ordering is unambiguous.
+    command mkdir -p "$sb/projects/other"
+    command printf '%s\n' "$TRANSCRIPT_CTX_OK" >"$sb/projects/other/sid-1278.jsonl"
+    command touch -t 202001010000 "$launch/sid-1278.jsonl"
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "." CLAUDE_CODE_SESSION_ID=sid-1278
+    assert_contains "$RUN_OUT" "context_tokens=20000" "with the id under two dirs, the newest file wins"
 }
 
 # Several sessions sharing a dir: "newest file" picks a sibling, the id does not.
