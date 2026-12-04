@@ -301,6 +301,14 @@ shopt -s nullglob
 # It also settles which session to read when several share one launch dir,
 # where "newest file" can pick a sibling's transcript.
 #
+# THE ID FOLLOWS /clear, so a handoff still drops back to the floor. The
+# newest-file rule below exists so a post-handoff session reads its NEW file;
+# an id fixed at process start would pin the OLD one and loop on `handoff`.
+# Measured in the Claude Code 2.1.335 binary: the /clear path re-sets
+# CLAUDE_CODE_SESSION_ID to the new session's id, and the Bash tool builds its
+# env per command from the CURRENT session id. Re-check this if a handoff ever
+# reads back above the floor.
+#
 # ONLY WHEN THE CALLER ASKS ABOUT ITS OWN CWD. The id in the environment is the
 # CALLER's session. golem-status.sh and golem-handoff-relaunch.sh are observers:
 # they check ANOTHER golem's worktree, often from inside an orchestrator's Bash
@@ -310,8 +318,10 @@ shopt -s nullglob
 # (`command pwd` never ends in `/` or `/.`, so it compares directly against the
 # normalized abs.) Both observers also scrub the id when they call this script.
 #
-# The id becomes a glob component, so only a plain [A-Za-z0-9-] value is used.
-# Anything else (`/`, `..`, `*`) is ignored rather than trusted. A miss (no id,
+# The id becomes a path component, so only a plain [A-Za-z0-9-] value is used:
+# a `/` or `..` would walk out of the projects dir. (A `*` is already literal,
+# because the id is double-quoted inside the glob; the guard is a second layer
+# for it, not the only one.) Anything else is ignored rather than trusted. A miss (no id,
 # an observer arg, or no matching file) falls through to the slug path below,
 # unchanged, with its fail-loud exit 2 intact.
 newest=""
@@ -347,7 +357,7 @@ if [ -z "$newest" ]; then
     done
 
     if [ -z "$newest" ]; then
-        command echo "context-budget: no *.jsonl session transcript in $project_dir" >&2
+        command echo "context-budget: no *.jsonl session transcript in $project_dir$_cb_tried" >&2
         exit 2
     fi
 fi

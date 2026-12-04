@@ -1007,13 +1007,17 @@ test_solo_golem_transcript_under_launch_dir_slug() {
     run_ctx_self "$sb" "$sb/.worktrees/issue-42" "."
     assert_exit 2 "$RUN_RC" "without the id the worktree slug dir is missing (the #1278 bug)"
 
-    # The same id under a SECOND project dir: the newest by mtime wins. The
-    # launch-dir copy is backdated so the ordering is unambiguous.
-    command mkdir -p "$sb/projects/other"
-    command printf '%s\n' "$TRANSCRIPT_CTX_OK" >"$sb/projects/other/sid-1278.jsonl"
-    command touch -t 202001010000 "$launch/sid-1278.jsonl"
+    # The same id under THREE project dirs: the newest by mtime wins. The newest
+    # copy sits in the MIDDLE of glob order, so both a "take the first match"
+    # and a "take the last match" regression read a backdated copy instead. The
+    # names hold that order in C and en_US collation alike: `-0-` < `-5-` <
+    # the launch slug (`-tmp…`/`-var…`), whether or not the `-` is ignored.
+    command mkdir -p "$sb/projects/-0-first" "$sb/projects/-5-mid"
+    command printf '%s\n' "$TRANSCRIPT_CTX_HANDOFF" >"$sb/projects/-0-first/sid-1278.jsonl"
+    command printf '%s\n' "$TRANSCRIPT_CTX_OK" >"$sb/projects/-5-mid/sid-1278.jsonl"
+    command touch -t 202001010000 "$launch/sid-1278.jsonl" "$sb/projects/-0-first/sid-1278.jsonl"
     run_ctx_self "$sb" "$sb/.worktrees/issue-42" "." CLAUDE_CODE_SESSION_ID=sid-1278
-    assert_contains "$RUN_OUT" "context_tokens=20000" "with the id under two dirs, the newest file wins"
+    assert_contains "$RUN_OUT" "context_tokens=20000" "with the id under several dirs, the newest file wins"
 }
 
 # Several sessions sharing a dir: "newest file" picks a sibling, the id does not.
@@ -1072,6 +1076,14 @@ test_unsafe_session_id_is_ignored() {
     run_ctx_self "$sb" "$wt" "." CLAUDE_CODE_SESSION_ID=../elsewhere/evil
     assert_exit 0 "$RUN_RC" "an unsafe id falls back to the slug path"
     assert_contains "$RUN_OUT" "context_tokens=200100" "the traversal target is never read"
+
+    # A glob id. Two layers keep it literal: the charset guard rejects it, and the
+    # id is double-quoted inside the lookup glob anyway. Pinned so that losing
+    # BOTH (which would match every transcript and take the newest, the
+    # elsewhere/evil.jsonl decoy) shows up as a wrong reading.
+    command touch -t 202001010000 "$sb/projects/$(slug_for "$wt")/session.jsonl"
+    run_ctx_self "$sb" "$wt" "." "CLAUDE_CODE_SESSION_ID=*"
+    assert_contains "$RUN_OUT" "context_tokens=200100" "a glob id is never expanded"
 }
 
 # An id with no matching file falls back to the slug path; with no slug dir
@@ -1092,6 +1104,11 @@ test_unmatched_session_id_falls_back_to_slug() {
     run_ctx_self "$sb" "$sb/.worktrees/issue-99" "." CLAUDE_CODE_SESSION_ID=sid-absent
     assert_exit 2 "$RUN_RC" "no id match and no slug dir still fails loud"
     assert_contains "$RUN_OUT" "no sid-absent.jsonl under" "the message names the session lookup too"
+    # Same on the other exit-2 path: the slug dir exists but holds no transcript.
+    command mkdir -p "$sb/projects/$(slug_for "$sb/.worktrees/issue-77")"
+    run_ctx_self "$sb" "$sb/.worktrees/issue-77" "." CLAUDE_CODE_SESSION_ID=sid-absent
+    assert_exit 2 "$RUN_RC" "an empty slug dir with no id match fails loud"
+    assert_contains "$RUN_OUT" "no sid-absent.jsonl under" "and that message names the session lookup too"
 }
 
 run_test test_reads_last_toplevel_record_not_a_sum "reads the last top-level record, not a sum"
