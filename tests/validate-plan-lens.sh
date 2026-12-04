@@ -828,6 +828,49 @@ test_plan_lens_new_file_band_boundaries() {
     assert_contains "$PLAN_OUT" "HIGH" "one over the high budget is HIGH"
 }
 
+# An engine that is PRESENT but FAILS is distinct from an absent one (pinned by
+# test_plan_lens_fails_loud_without_engine). plan-lens.sh now captures the
+# engine's output; a failed run must exit 2 with no rows in BOTH runtimes, never
+# an empty scan at exit 0.
+test_plan_lens_fails_loud_when_engine_fails() {
+    local iso="$WORKDIR/iso-failing" rc=0 out
+    command mkdir -p "$iso"
+    setup_near_budget
+    command cp "$PLAN_SH" "$iso/"
+    command printf '#!/usr/bin/env bash\necho "stub engine failure" >&2\nexit 3\n' >"$iso/sizing.sh"
+    out="$(PLAN_LENS_FORCE_BASH=1 command bash "$iso/plan-lens.sh" "$PLAN_LIST" 2>/dev/null)" || rc=$?
+    assert_equals "2" "$rc" "bash: a failing engine exits 2"
+    assert_equals "" "$out" "bash: a failing engine emits no rows"
+    if [ "$HAVE_PY" = "1" ]; then
+        command cp "$PLAN_PY" "$iso/"
+        command printf 'import sys\nsys.stderr.write("stub engine failure\\n")\nsys.exit(3)\n' >"$iso/sizing.py"
+        rc=0
+        out="$(command python3 "$iso/plan-lens.py" "$PLAN_LIST" 2>/dev/null)" || rc=$?
+        assert_equals "2" "$rc" "python: a failing engine exits 2"
+        assert_equals "" "$out" "python: a failing engine emits no rows"
+    fi
+}
+
+# The "not sized" note reflects a caller-supplied path to the terminal, so it is
+# sanitized like the shape guard: control bytes and bidi overrides are stripped,
+# identically in both runtimes (parity compares the interleaved stderr).
+test_plan_lens_unsized_note_is_sanitized() {
+    local rtlo esc bad list="$WORKDIR/hostile-list.txt"
+    rtlo="$(command printf '\342\200\256')"
+    esc="$(command printf '\033')"
+    bad="$WORKDIR/evil${rtlo}yp.${esc}[31mnew.py"
+    # An existing (silent, no-estimate) file keeps the shape guard quiet: its
+    # warning names its own file, which differs by runtime by design.
+    setup_near_budget
+    command printf '%s\n%s\n' "$NEAR_FILE" "$bad" >"$list"
+    run_plan "$list"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "does not exist and has no estimate" \
+        "the hostile unsized path still gets its note"
+    assert_not_contains "$PLAN_OUT" "$rtlo" "the bidi override is stripped from the note"
+    assert_not_contains "$PLAN_OUT" "$esc" "the ESC byte is stripped from the note"
+}
+
 # The guard's widening is scoped to ESTIMATED paths: a list of missing paths
 # with no estimate still warns that nothing resolves, and still exits 0.
 test_plan_lens_unestimated_missing_list_still_warns() {
@@ -898,4 +941,6 @@ run_test test_plan_lens_new_file_warning_band_and_floor "#1279: a new file in th
 run_test test_plan_lens_unestimated_missing_list_still_warns "#1279: unestimated missing paths still trip the nothing-resolves warning"
 run_test test_measure_mode_skips_a_directory "#1279: a listed directory is skipped, not measured as a new file"
 run_test test_plan_lens_new_file_band_boundaries "#1279: the new-file arm's warn/high boundaries are exact in both runtimes"
+run_test test_plan_lens_fails_loud_when_engine_fails "#1279: a present-but-failing engine exits 2 with no rows in both runtimes"
+run_test test_plan_lens_unsized_note_is_sanitized "#1279: the 'not sized' note strips control and bidi bytes identically"
 generate_report
