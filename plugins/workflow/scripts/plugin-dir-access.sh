@@ -68,6 +68,8 @@ _pda_normalize() {
 }
 
 # _pda_path_under <path> <dir> — 0 when <path> equals <dir> or lies beneath it.
+# An entry of "/" therefore covers every root. That is accurate, not lax: this
+# file only REPORTS what the operator's settings already grant, it grants nothing.
 _pda_path_under() {
     local path="$1" dir="$2"
     [ -n "$dir" ] || return 1
@@ -78,12 +80,16 @@ _pda_path_under() {
 }
 
 # plugin_dir_covered <settings_file> <root> — 0 when the file's
-# permissions.additionalDirectories lists <root> or an ancestor of it. A missing
-# file is "not covered"; the caller checks for jq first (absent jq is a loud
-# `unverifiable`, never a silent "not covered").
+# permissions.additionalDirectories lists <root> or an ancestor of it; 1 when it
+# does not (or the file is absent); 2 when jq cannot read it (malformed JSON, a
+# non-array value) — the caller reports that loudly rather than as "missing",
+# which would recommend adding what may already be listed. The caller checks
+# for jq first (absent jq is a loud `unverifiable` too).
 plugin_dir_covered() {
-    local file="$1" root="$2" entry resolved
+    local file="$1" root="$2" entry resolved list
     [ -f "$file" ] || return 1
+    list="$(jq -r '(.permissions.additionalDirectories // [])[] | strings' "$file" 2>/dev/null)" ||
+        return 2
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         entry="$(_pda_normalize "$entry")"
@@ -94,7 +100,7 @@ plugin_dir_covered() {
         [ -n "$resolved" ] && entry="$resolved"
         _pda_path_under "$root" "$entry" && return 0
     done <<EOF
-$(jq -r '(.permissions.additionalDirectories // [])[] | strings' "$file" 2>/dev/null || true)
+$list
 EOF
     return 1
 }
@@ -159,15 +165,34 @@ golem-launch: WARNING — cannot check permissions.additionalDirectories: jq is 
 EOF
         return 3
     fi
-    if plugin_dir_covered "$proj" "$root" || plugin_dir_covered "$global" "$root"; then
-        command printf 'plugin_dir_status=covered\n'
-        return 0
+    local f rc unreadable=""
+    for f in "$proj" "$global"; do
+        rc=0
+        plugin_dir_covered "$f" "$root" || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            command printf 'plugin_dir_status=covered\n'
+            return 0
+        fi
+        [ "$rc" -eq 2 ] && unreadable="$unreadable $f"
+    done
+    if [ -n "$unreadable" ]; then
+        command printf 'plugin_dir_status=unverifiable\n'
+        command cat >&2 <<EOF
+golem-launch: WARNING — cannot read permissions.additionalDirectories (malformed JSON?) in:
+ $unreadable
+  Fix the file, then re-run preflight. Until then whether the plugin root
+    $root
+  is covered is unknown — golems may stop at an outside-read prompt.
+EOF
+        return 3
     fi
     if plugin_dir_declined "$root"; then
         command printf 'plugin_dir_status=declined\n'
         return 0
     fi
-    local json="\"permissions\": { \"additionalDirectories\": [\"$root\"] }"
+    # jq builds the snippet so a root with a quote or backslash stays valid JSON.
+    local json
+    json="$(jq -cn --arg r "$root" '{permissions: {additionalDirectories: [$r]}}')"
     command printf 'plugin_dir_status=missing\n'
     command printf 'plugin_dir_add_global=%s\n' "$json"
     command printf 'plugin_dir_add_project=%s\n' "$json"

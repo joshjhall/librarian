@@ -133,9 +133,9 @@ test_plugin_dir_missing_recommends_and_never_writes() {
     after="$(command cksum "$sb/proj-settings.json" "$sb/global-settings.json")"
     assert_exit 3 "$RUN_RC" "a missing root exits 3"
     assert_contains "$RUN_OUT" "plugin_dir_status=missing" "status is missing"
-    assert_contains "$RUN_OUT" "plugin_dir_add_global=\"permissions\": { \"additionalDirectories\": [\"$root\"] }" \
+    assert_contains "$RUN_OUT" "plugin_dir_add_global={\"permissions\":{\"additionalDirectories\":[\"$root\"]}}" \
         "exact global JSON carries the root"
-    assert_contains "$RUN_OUT" "plugin_dir_add_project=\"permissions\": { \"additionalDirectories\": [\"$root\"] }" \
+    assert_contains "$RUN_OUT" "plugin_dir_add_project={\"permissions\":{\"additionalDirectories\":[\"$root\"]}}" \
         "exact project JSON carries the root"
     assert_contains "$RUN_ERR" "plugin-dir decline" "guidance names how to decline"
     assert_contains "$RUN_ERR" "plugin-dir undecline" "and how to undo a decline"
@@ -232,6 +232,79 @@ test_plugin_dir_decline_round_trip() {
     assert_exit 0 "$RUN_RC" "undecline exits 0"
     _pda_run "$sb" "$launcher" -- plugin-dir
     assert_contains "$RUN_OUT" "plugin_dir_status=missing" "undecline brings the recommendation back"
+}
+
+# A root whose path holds a double quote and a backslash still yields VALID JSON
+# that round-trips to the exact root — the snippet is built by jq, not by string
+# interpolation.
+test_plugin_dir_recommendation_json_escapes_root() {
+    _pda_need_jq || return 0
+    local sb tree launcher root line
+    new_sandbox sb
+    tree="$(_pda_tree)"
+    command mkdir -p "$tree/we\"ird\\dir"
+    launcher="$(_pda_dir_install "$tree/we\"ird\\dir")"
+    root="$tree/we\"ird\\dir/mkt"
+    _pda_settings "$sb/proj-settings.json"
+    _pda_settings "$sb/global-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    line="$(command printf '%s\n' "$RUN_OUT" | command grep '^plugin_dir_add_global=' || true)"
+    assert_equals "$root" \
+        "$(command printf '%s' "${line#plugin_dir_add_global=}" | jq -r '.permissions.additionalDirectories[0]' 2>/dev/null)" \
+        "the recommended JSON parses and names the exact root"
+}
+
+# No cache shape and no marketplace.json above it (a --plugin-dir style install):
+# the root is the plugin root itself — never an unrelated ancestor or `/`.
+test_plugin_dir_fallback_root_is_plugin_root() {
+    _pda_need_jq || return 0
+    local sb tree launcher
+    new_sandbox sb
+    tree="$(_pda_tree)"
+    _pda_install "$tree/plain/workflow"
+    launcher="$tree/plain/workflow/scripts/golem-launch.sh"
+    _pda_settings "$sb/proj-settings.json"
+    _pda_settings "$sb/global-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_root=$tree/plain/workflow" "the root is the plugin root"
+    assert_contains "$RUN_OUT" "plugin_dir_status=missing" "and it is checked like any other root"
+}
+
+# A settings file jq cannot read is LOUD (unverifiable, exit 3, names the file),
+# never a silent "missing" — unless the OTHER scope covers the root.
+test_plugin_dir_malformed_settings_is_loud() {
+    _pda_need_jq || return 0
+    local sb tree launcher root
+    new_sandbox sb
+    tree="$(_pda_tree)"
+    launcher="$(_pda_dir_install "$tree")"
+    root="$tree/mkt"
+    command printf '{ "permissions": { "additionalDirectories": [ \n' >"$sb/proj-settings.json"
+    _pda_settings "$sb/global-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_exit 3 "$RUN_RC" "an unreadable settings file exits 3"
+    assert_contains "$RUN_OUT" "plugin_dir_status=unverifiable" "status is unverifiable"
+    assert_not_contains "$RUN_OUT" "plugin_dir_status=missing" "never a silent missing"
+    assert_contains "$RUN_ERR" "proj-settings.json" "the warning names the unreadable file"
+
+    _pda_settings "$sb/global-settings.json" "$root"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_status=covered" "the other scope's coverage still wins"
+}
+
+# undecline removes ONLY its own root; another root's decline survives.
+test_plugin_dir_undecline_keeps_other_roots() {
+    _pda_need_jq || return 0
+    local sb tree launcher root
+    new_sandbox sb
+    tree="$(_pda_tree)"
+    launcher="$(_pda_dir_install "$tree")"
+    root="$tree/mkt"
+    command printf '%s\n' "/other/root" >"$sb/declined"
+    _pda_run "$sb" "$launcher" -- plugin-dir decline
+    _pda_run "$sb" "$launcher" -- plugin-dir undecline
+    assert_equals "/other/root" "$(command cat "$sb/declined")" \
+        "the other root's decline is kept, this root's is gone"
 }
 
 # A root inside the working directory is already readable: in-workdir, exit 0.
