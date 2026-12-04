@@ -9,7 +9,11 @@
 #   prose like `run(s):`                      -> 0   (type whitelist)
 #   marker-exempted literal                   -> 0
 #   zero markdown files under the root        -> 1   (floor, never vacuous)
-#   live plugins/workflow tree                -> 0
+#   marked + unmarked hit in one file         -> 1, only the unmarked named
+#   live plugins/workflow tree                -> 0, AND the rule the gate's
+#     message points at still exists, AND the templates still carry `{scope}`
+#     (a renamed section or a template that dropped its header would otherwise
+#     leave the gate green with a dangling pointer)
 
 set -uo pipefail
 
@@ -67,6 +71,14 @@ test_marker_exempts() {
     assert_equals "0" "$RC" "a marked line is exempt"
 }
 
+test_marker_exempts_only_its_own_line() {
+    run_case '`fix(review): x` <!-- lint-allow-literal-scope: quoted -->
+`fix(ci): y`'
+    assert_equals "1" "$RC" "an unmarked hit still fails beside a marked one"
+    assert_contains "$OUT" "SKILL.md:2:" "the unmarked line is named"
+    assert_not_contains "$OUT" "SKILL.md:1:" "the marked line is not"
+}
+
 test_empty_root_fails() {
     local root
     root="$(command mktemp -d "$WORKDIR/empty.XXXXXX")"
@@ -82,12 +94,33 @@ test_live_tree_clean() {
     assert_equals "0" "$RC" "live plugins/workflow has no hardcoded scopes"
 }
 
+# has_fixed <file> <literal>: fixed-string match. The needles carry `*`, `{`
+# and `(`, which BRE, ERE and ugrep each read differently — `-F` means no reader
+# can turn a renamed section into a vacuous match or a regex error.
+has_fixed() {
+    if command grep -F -- "$2" "$1" >/dev/null 2>&1; then echo yes; else echo no; fi
+}
+
+test_live_rule_and_placeholders_present() {
+    local wf="$SCRIPT_DIR/../plugins/workflow/skills"
+    assert_equals "yes" "$(has_fixed "$wf/ship-issue/execute-protocol.md" '**Resolving `{scope}`**')" \
+        "the rule the gate points at still exists"
+    assert_equals "yes" "$(has_fixed "$wf/ship-issue/ci-review-protocol.md" 'fix({scope}): address review')" \
+        "review-fix template carries the placeholder"
+    assert_equals "yes" "$(has_fixed "$wf/ship-issue/ci-monitor-protocol.md" 'fix({scope}): {summary}')" \
+        "CI-fix template carries the placeholder"
+    assert_equals "yes" "$(has_fixed "$wf/orchestrate/merge-legacy.md" 'fix({scope}): {summary of corrections}')" \
+        "legacy correction template carries the placeholder"
+}
+
 run_test test_literal_scopes_fire "fix(review)/fix(ci) -> 1, both named"
 run_test test_breaking_bang_fires "feat(x)!: -> 1"
 run_test test_placeholder_passes "{scope} / scope-less -> 0"
 run_test test_prose_parens_pass "run(s): prose -> 0"
 run_test test_marker_exempts "lint-allow-literal-scope -> 0"
+run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
 run_test test_empty_root_fails "0 files -> 1"
 run_test test_live_tree_clean "live tree -> 0"
+run_test test_live_rule_and_placeholders_present "live rule section + {scope} templates present"
 
 generate_report
