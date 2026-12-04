@@ -537,6 +537,10 @@ make_race() {
     echo base >"$SB/race/seed/other.txt"
     git -C "$SB/race/seed" add -A
     git -C "$SB/race/seed" commit -q -m base
+    # A second upstream commit BEFORE the fork point, touching the PR's file:
+    # what a stale tracking ref would wrongly drag into the PR's range.
+    sed_line 5 "upstream before fork" "$SB/race/seed/shared.txt"
+    git -C "$SB/race/seed" commit -q -am "base 2"
     git -C "$SB/race/seed" push -q origin main 2>/dev/null
 
     git clone -q "$SB/race/origin.git" "$SB/race/pr" 2>/dev/null
@@ -631,6 +635,29 @@ test_rebase_refuses_option_shaped_args() {
     (cd "$SB/race/pr" && mq rebase "--upload-pack=$evil") >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an option-shaped base is a usage error"
     [ ! -e "$SB/pwned" ] && assert_true true "nothing executed" || _fail "an injected option ran"
+}
+
+# The fork point is read AFTER the fetch. With a stale tracking ref (older than
+# the fork point) a pre-fetch merge-base would count "base 2" — which touched
+# shared.txt — as part of the base advance and report a false overlap.
+test_rebase_ignores_a_stale_tracking_ref() {
+    local out root
+    make_race other
+    root="$(git -C "$SB/race/pr" rev-list --max-parents=0 HEAD)"
+    git -C "$SB/race/pr" update-ref refs/remotes/origin/main "$root"
+    out="$(cd "$SB/race/pr" && mq rebase main)"
+    assert_equals rebased "$(kv "$out" result)" "rebases"
+    assert_equals no "$(kv "$out" overlap)" "a stale tracking ref does not fake an overlap"
+}
+
+test_rebase_refuses_whitespace_args() {
+    local rc=0
+    make_race other
+    (cd "$SB/race/pr" && mq rebase "main x") >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "whitespace in base is a usage error"
+    rc=0
+    (cd "$SB/race/pr" && mq rebase main --remote "origin x") >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "whitespace in --remote is a usage error"
 }
 
 test_rebase_refuses_a_dirty_tree() {
@@ -783,6 +810,8 @@ run_test test_rebase_reports_overlap "rebase: overlap with the PR's files"
 run_test test_rebase_conflict_aborts_cleanly "rebase: conflict aborts cleanly"
 run_test test_rebase_lease_refuses_a_foreign_push "rebase: lease refuses a foreign push"
 run_test test_rebase_refuses_option_shaped_args "rebase: option-shaped remote/base refused"
+run_test test_rebase_ignores_a_stale_tracking_ref "rebase: fork point read after fetch (stale ref)"
+run_test test_rebase_refuses_whitespace_args "rebase: whitespace in base/remote refused"
 run_test test_rebase_refuses_a_dirty_tree "rebase: dirty tree refused"
 run_test test_rebase_guards_signatures "rebase: signature loss pushes nothing"
 run_test test_arm_reads_back_and_rearms_once "arm (GitHub): read-back + one re-arm"

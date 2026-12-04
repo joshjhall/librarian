@@ -730,14 +730,18 @@ cmd_rebase() {
         die "working tree has uncommitted changes; refusing to rebase"
     fi
     pre="$(command git rev-parse HEAD)" || die "cannot read HEAD"
-    old_base="$(command git merge-base HEAD "$remote/$base" 2>/dev/null)" || old_base=""
     command git fetch --quiet "$remote" "$base" >/dev/null 2>&1 || {
         printf 'result=fetch-failed\n'
         die "git fetch $remote $base failed"
     }
     new_base="$(command git rev-parse "$remote/$base" 2>/dev/null)" ||
         die "cannot resolve $remote/$base after fetch"
-    [ -n "$old_base" ] || old_base="$(command git merge-base HEAD "$new_base")" ||
+    # The fork point, read AFTER the fetch. An un-rebased branch's merge-base
+    # with the fresh base IS its fork point; a pre-fetch read of a stale
+    # tracking ref lands earlier and drags upstream commits into the PR's
+    # range — inflating overlap, and (upstream squash commits are often
+    # forge-signed) faking signed_before=yes into a false signature-lost.
+    old_base="$(command git merge-base HEAD "$new_base")" ||
         die "no merge base between HEAD and $remote/$base"
     printf 'branch=%s\npre=%s\nbase_head=%s\n' "$branch" "$pre" "$new_base"
 
