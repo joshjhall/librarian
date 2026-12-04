@@ -233,7 +233,8 @@ tests/z.sh" "a rename lists both the old and the new path"
 
 test_empty_range_still_runs_the_runner() {
     # A decidable range with no changed paths (remote == local) hands the
-    # runner an empty list; narrow_init fails that open to the full suite.
+    # runner an empty list. Only the hand-off is pinned here; narrow_init's
+    # empty-list fail-open is test_empty_list_forces_full_suite (narrowing suite).
     local out
     out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C4
 ")"
