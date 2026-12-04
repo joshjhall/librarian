@@ -93,6 +93,10 @@ plugin_dir_covered() {
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         entry="$(_pda_normalize "$entry")"
+        # A relative entry is never counted as covering: resolving it here would
+        # be against the LAUNCHER's cwd, which need not be what Claude Code
+        # resolves it against — a false `covered` would skip the recommendation.
+        case "$entry" in /*) ;; *) continue ;; esac
         # Resolve an entry that exists the same way the root was resolved
         # (`pwd -P`), so a symlink to the root covers it; an entry that does not
         # exist keeps its raw (~-expanded) string.

@@ -319,6 +319,41 @@ test_plugin_dir_entry_shapes() {
     assert_contains "$RUN_OUT" "plugin_dir_status=unverifiable" "a non-array value is unverifiable"
 }
 
+# A RELATIVE entry never covers, even when it would resolve to an ancestor of
+# the root from the launcher's cwd (here `..` from the sandbox is the shared
+# parent of the sandbox and the install tree).
+test_plugin_dir_relative_entry_never_covers() {
+    _pda_need_jq || return 0
+    local sb tree launcher
+    new_sandbox sb
+    tree="$(_pda_tree)"
+    launcher="$(_pda_dir_install "$tree")"
+    _pda_settings "$sb/proj-settings.json" ".."
+    _pda_settings "$sb/global-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_status=missing" "a relative entry is not coverage"
+    _pda_settings "$sb/proj-settings.json" "$(cd "$sb/.." && command pwd -P)"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_status=covered" "control: the same dir spelled absolute covers"
+}
+
+# A decline does not silence an unreadable settings file: unverifiable is
+# checked first, so the operator still hears about the broken file.
+test_plugin_dir_decline_does_not_hide_unverifiable() {
+    _pda_need_jq || return 0
+    local sb tree launcher
+    new_sandbox sb
+    tree="$(_pda_tree)"
+    launcher="$(_pda_dir_install "$tree")"
+    _pda_settings "$sb/global-settings.json"
+    _pda_settings "$sb/proj-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir decline
+    command printf '{ not json\n' >"$sb/proj-settings.json"
+    _pda_run "$sb" "$launcher" -- plugin-dir
+    assert_exit 3 "$RUN_RC" "declined + unreadable settings exits 3"
+    assert_contains "$RUN_OUT" "plugin_dir_status=unverifiable" "unverifiable outranks declined"
+}
+
 # A decline record that cannot be written fails LOUD (exit 1, names the file),
 # never a silent success that keeps the operator being asked.
 test_plugin_dir_decline_write_failure() {
