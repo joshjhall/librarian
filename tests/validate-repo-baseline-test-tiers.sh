@@ -107,6 +107,20 @@ $CONTRACT_RULES
 EOF
     [[ "$rules" == *"#1277"* ]] ||
         command printf 'contract does not cross-reference #1277\n'
+    # AC: the Rust selector stays PROVISIONAL until its slice (#1214) exists.
+    local chunk rust=""
+    while IFS= read -r chunk; do
+        case "$chunk" in *"**rust**"*) rust="$chunk" ;; esac
+    done <<EOF
+$(text_chunks "$(section_body "$file" "Per-language selectors")")
+EOF
+    case "$rust" in
+        *provisional*"#1214"* | *"#1214"*provisional*) ;;
+        *) command printf 'rust selector is not marked provisional pending #1214\n' ;;
+    esac
+    # AC: narrow.sh is NAMED as the reference implementation.
+    [[ "$(section_body "$file" "Reference implementation")" == *'`tests/lib/narrow.sh`'* ]] ||
+        command printf 'reference implementation does not name tests/lib/narrow.sh\n'
     return 0
 }
 
@@ -131,56 +145,84 @@ core_problems() {
         command printf 'core.md § 8 has no tiering checklist row\n'
     has_line_prefix "$eight" "- [ ] one selector" ||
         command printf 'core.md § 8 has no selector checklist row\n'
+    # The selector row's substance, not just its opening words: #1218's audit
+    # keys on the deleted-path, cross-cutting, and label-override clauses.
+    local chunk row="" word
+    while IFS= read -r chunk; do
+        case "$chunk" in "- [ ] one selector"*) row="$chunk" ;; esac
+    done <<EOF
+$(text_chunks "$eight")
+EOF
+    if [ -n "$row" ]; then
+        for word in deleted cross-cutting label; do
+            [[ "$row" == *"$word"* ]] ||
+                command printf 'core.md § 8 selector row lacks "%s"\n' "$word"
+        done
+    fi
     return 0
 }
 
-# list_items <text> — one line per markdown list item, its wrapped
-# continuation lines joined on, lowercased. Non-list lines are dropped.
-list_items() {
-    local line item="" on=0
+# text_chunks <text> — one lowercased line per list item OR paragraph. A chunk
+# starts at a `- ` line or after a blank line; every other non-blank line is a
+# continuation, joined with its indent stripped so a wrapped phrase ("open" /
+# "gap") rejoins with a single space.
+_text_chunks_raw() {
+    local line chunk="" on=0
     while IFS= read -r line; do
         case "$line" in
+            '')
+                [ "$on" -eq 1 ] && command printf '%s\n' "$chunk"
+                chunk=""
+                on=0
+                ;;
             '- '*)
-                [ "$on" -eq 1 ] && command printf '%s\n' "$item"
-                item="$line"
+                [ "$on" -eq 1 ] && command printf '%s\n' "$chunk"
+                chunk="$line"
                 on=1
                 ;;
-            '  '*)
-                # Strip the continuation indent so a wrapped phrase
-                # ("open" / "gap") rejoins with a single space.
-                [ "$on" -eq 1 ] && item="$item ${line#"${line%%[! ]*}"}"
-                ;;
             *)
-                [ "$on" -eq 1 ] && command printf '%s\n' "$item"
-                item=""
-                on=0
+                if [ "$on" -eq 1 ]; then
+                    chunk="$chunk ${line#"${line%%[! ]*}"}"
+                else
+                    chunk="$line"
+                    on=1
+                fi
                 ;;
         esac
     done <<EOF
-$text
+$1
 EOF
-    [ "$on" -eq 1 ] && command printf '%s\n' "$item"
+    [ "$on" -eq 1 ] && command printf '%s\n' "$chunk"
     return 0
 }
 
-# gap_problems <label> <text> — the deleted-path fallback is an open gap
-# citing #1296, never described as pinned. Keyed on a POSITIVE marker rather
-# than a list of forbidden phrasings: every list item that cites #1296 must
-# call it an "open gap", so any rewording that drops the marker fails.
+text_chunks() {
+    _text_chunks_raw "$1" | command tr '[:upper:]' '[:lower:]'
+}
+
+# gap_problems <label> <text> [require-cite] — the deleted-path fallback is an
+# open gap citing #1296, never described as pinned. Keyed on a POSITIVE marker
+# rather than a list of forbidden phrasings: every list item or paragraph that
+# cites #1296 must call it an "open gap", and a NEGATED marker ("not an open
+# gap", "no longer an open gap") is rejected — a substring match alone would
+# accept wording that says the opposite. With require-cite=1 (the default) the
+# text must cite #1296 at all; a slice passes 0, since it need not cite it.
 gap_problems() {
-    local label="$1" text="$2" items item cited=0
-    items="$(list_items "$text" | command tr '[:upper:]' '[:lower:]')"
-    while IFS= read -r item; do
-        case "$item" in *"#1296"*) ;; *) continue ;; esac
+    local label="$1" text="$2" require="${3:-1}" chunk cited=0
+    while IFS= read -r chunk; do
+        case "$chunk" in *"#1296"*) ;; *) continue ;; esac
         cited=1
-        case "$item" in
+        case "$chunk" in
+            *"not an open gap"* | *"no longer an open gap"* | *"isn't an open gap"*)
+                command printf '%s: an item cites #1296 with a negated open-gap marker\n' "$label"
+                ;;
             *"open gap"*) ;;
             *) command printf '%s: an item cites #1296 without calling it an open gap\n' "$label" ;;
         esac
     done <<EOF
-$items
+$(text_chunks "$text")
 EOF
-    [ "$cited" -eq 1 ] ||
+    [ "$require" -eq 0 ] || [ "$cited" -eq 1 ] ||
         command printf '%s: deleted-path gap does not cite #1296\n' "$label"
     return 0
 }
@@ -222,6 +264,17 @@ test_deleted_path_gap_is_open() {
         "test-tiers.md reports the deleted-path fallback as an open gap"
     assert_equals "" "$(gap_problems core.md "$(section_body "$CORE" "9. Status in librarian (as of this spec)")")" \
         "core.md § 9 reports the deleted-path fallback as an open gap"
+    # A slice need not cite #1296, but any slice that does is held to the same
+    # marker — otherwise it is an unchecked third place to make the claim.
+    local f problems=""
+    for f in "$SLICES_DIR"/*.md; do
+        [ -f "$f" ] || continue
+        problems="$problems$(gap_problems "$(command basename "$f")" \
+            "$(section_body "$f" "Test framework & runner")" 0)"
+    done
+    assert_equals "" "$problems" "Every slice that cites #1296 calls it an open gap"
+    assert_contains "$(section_body "$SLICES_DIR/shell.md" "Test framework & runner")" "#1296" \
+        "The shell slice cites #1296, so the slice check above is not vacuous"
 }
 
 # --- fixtures: every check fires ---------------------------------------------
@@ -296,6 +349,41 @@ test_fixture_gap_claimed_pinned_fires() {
     assert_equals "" "$(gap_problems x "- the fallback is an open
   gap, not pinned (#1296).")" \
         "A wrapped open-gap item is accepted (joined across lines)"
+    for p in "- the fallback is not an open gap (#1296)" \
+        "- it is no longer an open gap; now pinned (#1296)"; do
+        assert_contains "$(gap_problems x "$p")" "negated open-gap marker" \
+            "A negated open-gap marker is reported: $p"
+    done
+}
+
+test_fixture_slice_paragraph_gap_fires() {
+    local para="**Selector.** The reference is narrow.sh,
+which covers deletions (#1296)."
+    assert_contains "$(gap_problems shell.md "$para" 0)" "without calling it an open gap" \
+        "A slice PARAGRAPH (not a list item) citing #1296 is checked"
+    assert_equals "" "$(gap_problems shell.md "**Selector.** text match, no citation." 0)" \
+        "A slice that does not cite #1296 passes with require-cite off"
+}
+
+test_fixture_selector_row_clause_missing_fires() {
+    local f="$WORKDIR/core-clause.md"
+    command sed 's/unmapped, deleted, or cross-cutting/unmapped or cross-cutting/' "$CORE" >"$f"
+    assert_contains "$(core_problems "$f")" 'selector row lacks "deleted"' \
+        "A selector row that drops the deleted-path clause is reported"
+}
+
+test_fixture_rust_not_provisional_fires() {
+    local f="$WORKDIR/tiers-rust.md"
+    command sed 's/Provisional until the Rust slice (#1214) adopts it\./The Rust slice uses it./' "$TIERS" >"$f"
+    assert_contains "$(tiers_problems "$f")" "not marked provisional pending #1214" \
+        "A Rust selector no longer marked provisional is reported"
+}
+
+test_fixture_reference_unnamed_fires() {
+    local f="$WORKDIR/tiers-ref.md"
+    command sed 's/`tests\/lib\/narrow\.sh`/the narrowing library/g' "$TIERS" >"$f"
+    assert_contains "$(tiers_problems "$f")" "does not name tests/lib/narrow.sh" \
+        "A reference section that stops naming narrow.sh is reported"
 }
 
 run_test test_tiers_file_conforms "test-tiers.md has every tier row and contract rule"
@@ -310,6 +398,10 @@ run_test test_fixture_fenced_heading_does_not_open_section "Fixture: a fenced he
 run_test test_fixture_core_row_missing_fires "Fixture: a missing checklist row is reported"
 run_test test_fixture_core_selector_row_missing_fires "Fixture: a missing selector checklist row is reported"
 run_test test_fixture_core_pointer_missing_fires "Fixture: a missing § 6 companion pointer is reported"
-run_test test_fixture_gap_claimed_pinned_fires "Fixture: a pinned or uncited deleted-path claim is reported"
+run_test test_fixture_gap_claimed_pinned_fires "Fixture: an unmarked, negated, or uncited #1296 claim is reported"
+run_test test_fixture_slice_paragraph_gap_fires "Fixture: a slice paragraph citing #1296 is checked"
+run_test test_fixture_selector_row_clause_missing_fires "Fixture: a selector row missing a clause is reported"
+run_test test_fixture_rust_not_provisional_fires "Fixture: a Rust selector not marked provisional is reported"
+run_test test_fixture_reference_unnamed_fires "Fixture: an unnamed reference implementation is reported"
 
 generate_report
