@@ -656,13 +656,20 @@ test_stale_head_with_green_checks_is_pending() {
     local notes
     notes="$(command printf '%s\n' "$OUT" | command grep -c 'waiting for it to catch up' || true)"
     assert_equals "1" "$notes" "the mismatch note is printed once, not every poll"
+    # A stale head's RED checks are about another commit too: pending, not fail.
+    reset '[]'
+    command printf '%s\n' '[{"bucket":"fail"}]' >"$SB/checks.$SHA_A"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "the old head's red checks never fail the expected head"
+    assert_equals "pending" "$(val result "$OUT")" "stale red -> result=pending"
 }
 
-# The new head with ZERO registered checks is pending, while the old one is green.
+# The PR catches up to B, whose checks have not registered: A's green checks
+# are read on poll 1 (and overridden), then B's ZERO checks stay pending.
 test_new_head_with_no_checks_is_pending() {
     need_jq || return 0
     reset '[]'
-    command printf '%s\n' "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$SHA_A" "$SHA_A" "$SHA_B" >"$SB/heads"
     command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
     command printf '[]\n' >"$SB/checks.$SHA_B"
     run_cw 7 --level 2 --expect-head "$SHA_B"
@@ -724,7 +731,7 @@ test_every_verdict_names_its_head() {
 
 test_expect_head_must_be_a_sha() {
     local bad
-    for bad in nope "${SHA_A%a}" "${SHA_A}a" "$(command printf '%s' "$SHA_A" | command tr a A)"; do
+    for bad in '' nope "${SHA_A%a}" "${SHA_A}a" "$(command printf '%s' "$SHA_A" | command tr a A)"; do
         reset '[]'
         run_cw 7 --level 3 --expect-head "$bad"
         assert_exit 2 "$RC" "--expect-head '$bad' is a usage error"
@@ -751,6 +758,7 @@ test_checks_path_head_errors_fail_loud() {
     command printf '[]\n' >"$SB/checks.$SHA_A"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "a head read failing on a LATER poll -> exit 3"
+    assert_not_contains "$OUT" "result=" "no result when a later poll's head read fails"
 }
 
 # Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;

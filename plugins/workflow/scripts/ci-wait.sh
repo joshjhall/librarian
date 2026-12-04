@@ -128,6 +128,7 @@ ext_used="0"
 interval="30"
 repo=""
 expect_head=""
+expect_head_set=0
 require_checks="${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}"
 
 while [ "$#" -gt 0 ]; do
@@ -140,7 +141,10 @@ while [ "$#" -gt 0 ]; do
                 --extensions-used) ext_used="$2" ;;
                 --interval) interval="$2" ;;
                 --repo) repo="$2" ;;
-                --expect-head) expect_head="$2" ;;
+                --expect-head)
+                    expect_head="$2"
+                    expect_head_set=1
+                    ;;
             esac
             shift 2
             ;;
@@ -167,7 +171,9 @@ is_nonneg_int "$pr" || die_usage "PR must be a number, got '$pr'"
 is_nonneg_int "$carried_min" || die_usage "--elapsed-min must be a non-negative integer, got '$carried_min'"
 is_nonneg_int "$ext_used" || die_usage "--extensions-used must be a non-negative integer, got '$ext_used'"
 is_nonneg_int "$interval" || die_usage "--interval must be a non-negative integer, got '$interval'"
-[ -z "$expect_head" ] || is_sha "$expect_head" ||
+# An explicitly passed but EMPTY value is a failed substitution, not an opt-out:
+# reading it as "no flag" would run unpinned — the race this flag exists to stop.
+[ "$expect_head_set" = 0 ] || is_sha "$expect_head" ||
     die_usage "--expect-head must be a full 40-char lowercase hex SHA, got '$expect_head'"
 case "$require_checks" in
     0 | 1) ;;
