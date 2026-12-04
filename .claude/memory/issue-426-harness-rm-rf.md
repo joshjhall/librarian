@@ -76,7 +76,6 @@ Interactive with operator, scope = "belt + scope-lock code-reviewer":**
 - **Deferred → #448** (`type/feature`, Contributes to #426): tool-level lock for
   checker/audit-*/default-orchestrate-agent + a PreToolUse Bash-matcher sandbox
   hook (the fail-loud pre-execution guard #426 item 4). NOT closing #426 until
-
   #448 or an explicit operator call — the class isn't fully closed.
 
 **#448 — PreToolUse bash-guard hook (MERGED PR #450 → main `09cd74e`, closed #448

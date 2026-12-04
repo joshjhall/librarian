@@ -273,7 +273,9 @@ read_context_budget() {
         # has no transcript yet — but the stderr MESSAGE is redirected in the same
         # breath, deliberately: without the 2>/dev/null it would interleave raw
         # into the rendered table (the redirect-order-leaks-the-diagnostic class).
-        _rcb_out="$("$ctxbudget" check "$_rcb_wt" 2>/dev/null || true)"
+        # `env -u` drops the observer's own CLAUDE_CODE_SESSION_ID: this asks about
+        # ANOTHER golem's session, never the caller's (#1278).
+        _rcb_out="$(command env -uCLAUDE_CODE_SESSION_ID "$ctxbudget" check "$_rcb_wt" 2>/dev/null || true)"
     fi
     if [ -z "$_rcb_out" ]; then
         command printf 'unknown\t\t\n'

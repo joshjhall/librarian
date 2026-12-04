@@ -79,6 +79,10 @@
 #   CONTEXT_BUDGET_FLOOR      Measured session floor, tokens.   Default: 104000
 #   CLAUDE_PROJECTS_DIR       Base dir holding per-project transcript dirs.
 #                             Default: $HOME/.claude/projects
+#   CLAUDE_CODE_SESSION_ID    Set by Claude Code, never by an operator. When the
+#                             worktree arg is the caller's own cwd, the transcript
+#                             is found as <base>/*/<id>.jsonl before the slug dir
+#                             is tried (#1278; see SESSION-ID RESOLUTION below).
 #
 # Usage:
 #   context-budget.sh check <worktree-dir>
@@ -136,6 +140,11 @@ Prints the session's current context size and a bounded-length verdict as
 Exits non-zero (with a message) when the transcript is missing/unreadable or jq
 is unavailable, so the caller renders "context unknown" rather than acting on a
 bogus reading.
+
+When <worktree-dir> is the caller's own cwd and CLAUDE_CODE_SESSION_ID is set,
+the CALLER's session transcript is read. To inspect ANOTHER session's worktree
+from inside a Claude Code session, unset it:
+  env -uCLAUDE_CODE_SESSION_ID context-budget.sh check <worktree-dir>
 EOF
 }
 
@@ -284,27 +293,85 @@ slug="${abs//[\/.]/-}"
 base="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
 project_dir="$base/$slug"
 
-if [ ! -d "$project_dir" ]; then
-    command echo "context-budget: no transcript dir for $worktree ($project_dir)" >&2
-    exit 2
+shopt -s nullglob
+
+# SESSION-ID RESOLUTION FIRST (#1278). The slug above names the dir of a session
+# that STARTED in the worktree. A solo /workflow:golem does not: it enters the
+# worktree with EnterWorktree from a session opened elsewhere (a repo root, a
+# multi-repo workspace), and Claude Code keeps that session's transcript under
+# the LAUNCH cwd's slug, so the worktree slug dir never exists and every check
+# exits 2. The size-triggered handoff then never fires. Claude Code exports
+# CLAUDE_CODE_SESSION_ID into the Bash tool's environment, and the transcript
+# file is named `<session-id>.jsonl`, so the id finds it under any project dir.
+# It also settles which session to read when several share one launch dir,
+# where "newest file" can pick a sibling's transcript.
+#
+# THE ID FOLLOWS /clear, so a handoff still drops back to the floor. The
+# newest-file rule below exists so a post-handoff session reads its NEW file;
+# an id fixed at process start would pin the OLD one and loop on `handoff`.
+# Measured in the Claude Code 2.1.335 binary: the /clear path re-sets
+# CLAUDE_CODE_SESSION_ID to the new session's id, and the Bash tool builds its
+# env per command from the CURRENT session id. Re-check this if a handoff ever
+# reads back above the floor.
+#
+# ONLY WHEN THE CALLER ASKS ABOUT ITS OWN CWD. The id in the environment is the
+# CALLER's session. golem-status.sh and golem-handoff-relaunch.sh are observers:
+# they check ANOTHER golem's worktree, often from inside an orchestrator's Bash
+# tool. If they took the ambient id they would report the orchestrator's context
+# as the golem's, a silent wrong reading. So the lookup is gated on abs == pwd:
+# an arg naming the caller's own cwd is read as "me". (`command pwd` never ends
+# in `/` or `/.`, so it compares directly against the normalized abs.)
+#
+# THE GATE IS AN ASSUMPTION, NOT AN IDENTITY CHECK. A Claude session that `cd`s
+# INTO another golem's worktree and runs `check .` there passes the gate and
+# reads its OWN transcript. Nothing in-process can tell that apart: the env id is
+# the caller's, and the transcript's recorded `cwd` follows the Bash tool's `cd`
+# (measured), so a cwd cross-check passes too. The contract is therefore stated,
+# not detected: an observer must call with the id unset (`env
+# -uCLAUDE_CODE_SESSION_ID`). Both bundled observers do, and usage() says so.
+#
+# The id becomes a path component, so only a plain [A-Za-z0-9-] value is used:
+# a `/` or `..` would walk out of the projects dir. (A `*` is already literal,
+# because the id is double-quoted inside the glob; the guard is a second layer
+# for it, not the only one.) Anything else is ignored rather than trusted. A miss (no id,
+# an observer arg, or no matching file) falls through to the slug path below,
+# unchanged, with its fail-loud exit 2 intact.
+newest=""
+_cb_tried=""
+_cb_sid="${CLAUDE_CODE_SESSION_ID:-}"
+case "$_cb_sid" in
+    '' | *[!A-Za-z0-9-]*) _cb_sid="" ;;
+esac
+if [ -n "$_cb_sid" ] && [ "$abs" = "$(command pwd)" ]; then
+    _cb_tried="; no $_cb_sid.jsonl under $base either"
+    for f in "$base"/*/"$_cb_sid".jsonl; do
+        if [ -z "$newest" ] || [ "$f" -nt "$newest" ]; then
+            newest="$f"
+        fi
+    done
 fi
 
-# Newest-mtime *.jsonl is the active session — and for THIS script that choice is
-# load-bearing in a way it is not for the cumulative scraper: after a handoff the
-# fresh session is a new file, so reading the newest is what makes the context
-# size DROP back to the floor. Reading an older file would report the pre-handoff
-# size forever and re-trigger a handoff that already happened.
-shopt -s nullglob
-newest=""
-for f in "$project_dir"/*.jsonl; do
-    if [ -z "$newest" ] || [ "$f" -nt "$newest" ]; then
-        newest="$f"
-    fi
-done
-
 if [ -z "$newest" ]; then
-    command echo "context-budget: no *.jsonl session transcript in $project_dir" >&2
-    exit 2
+    if [ ! -d "$project_dir" ]; then
+        command echo "context-budget: no transcript dir for $worktree ($project_dir)$_cb_tried" >&2
+        exit 2
+    fi
+
+    # Newest-mtime *.jsonl is the active session — and for THIS script that choice
+    # is load-bearing in a way it is not for the cumulative scraper: after a
+    # handoff the fresh session is a new file, so reading the newest is what makes
+    # the context size DROP back to the floor. Reading an older file would report
+    # the pre-handoff size forever and re-trigger a handoff that already happened.
+    for f in "$project_dir"/*.jsonl; do
+        if [ -z "$newest" ] || [ "$f" -nt "$newest" ]; then
+            newest="$f"
+        fi
+    done
+
+    if [ -z "$newest" ]; then
+        command echo "context-budget: no *.jsonl session transcript in $project_dir$_cb_tried" >&2
+        exit 2
+    fi
 fi
 
 # The LAST top-level record carrying an input side. `-R` + `fromjson?` reads
