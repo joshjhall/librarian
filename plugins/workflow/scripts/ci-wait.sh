@@ -255,11 +255,26 @@ resolve_head() {
         command printf 'ci-wait: gh pr view %s failed (exit %s): %s\n' "$pr" "$rc" "$sha" >&2
         return 3
     fi
-    is_sha "$sha" || {
+    # bounded_run merges gh's stderr into this capture, and gh >= 2.106 appends
+    # a `hint:` block to `pr view` there. So pick the line that IS a full SHA,
+    # rather than requiring the whole capture to be one: zero such lines, or
+    # two different ones, is still exit 3.
+    local line found=""
+    while IFS= read -r line; do
+        is_sha "$line" || continue
+        if [ -n "$found" ] && [ "$found" != "$line" ]; then
+            command printf 'ci-wait: gh pr view %s returned two head SHAs: %s\n' "$pr" "$sha" >&2
+            return 3
+        fi
+        found="$line"
+    done <<EOF
+$sha
+EOF
+    [ -n "$found" ] || {
         command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$sha" >&2
         return 3
     }
-    command printf '%s' "$sha"
+    command printf '%s' "$found"
 }
 
 # poll_checks — one read of the checks API, pinned to the PR head. Prints

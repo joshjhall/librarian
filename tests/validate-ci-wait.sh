@@ -79,6 +79,17 @@ case "$1 $2" in
         [ "$n" -le "$total" ] || n="$total"
         h="$(sed -n "${n}p" "$sb/heads")"
         [ "$h" = VIEWERR ] && { echo "HTTP 404: Not Found" >&2; exit 1; }
+        # HINT:<sha> answers <sha> then gh 2.106's stderr hint block; TWO:<a>:<b>
+        # answers two SHA lines. (cur below keys checks on the bare SHA.)
+        case "$h" in
+            HINT:*)
+                echo "${h#HINT:}"
+                printf '%s\n' "hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:" \
+                    "    gh event listen --resource https://github.com/o/r/pull/7 --event x" >&2
+                exit 0
+                ;;
+            TWO:*) h="${h#TWO:}"; echo "${h%%:*}"; echo "${h#*:}"; exit 0 ;;
+        esac
         echo "$h"
         exit 0
         ;;
@@ -108,6 +119,7 @@ vt="$(wc -l <"$sb/heads")"; vt=$((vt))
 [ "$v" -le "$vt" ] || v="$vt"
 [ "$v" -ge 1 ] || v=1
 cur="$(sed -n "${v}p" "$sb/heads")"
+cur="${cur#HINT:}"
 [ -f "$sb/checks.$cur" ] && line="$(cat "$sb/checks.$cur")"
 case "$line" in
     ERROR) echo "HTTP 502: bad gateway" >&2; exit 1 ;;
@@ -788,6 +800,30 @@ test_checks_path_head_errors_fail_loud() {
     assert_not_contains "$OUT" "result=" "no result when a later poll's head read fails"
 }
 
+# gh >= 2.106 appends a `hint:` block to `pr view` on stderr, which bounded_run
+# merges into the capture. Seen live on PR #1293: every poll died at exit 3.
+test_gh_hint_does_not_break_head_reads() {
+    need_jq || return 0
+    reset "$GREEN"
+    command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "a hinted head read still passes (checks path)"
+    assert_equals "$SHA_A" "$(val head "$OUT")" "head= is the SHA, not the hint"
+    reset 'PAT403'
+    command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "a hinted head read still passes (actions fallback)"
+    assert_equals "$SHA_A" "$(command head -n 1 "$SB/runs.log" | command cut -d' ' -f1)" "runs queried for the bare SHA"
+    # Two DIFFERENT SHAs in one answer cannot be pinned: fail loud.
+    reset "$GREEN"
+    command printf '%s\n' "TWO:$SHA_A:$SHA_B" >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "two different head SHAs -> exit 3"
+    assert_contains "$OUT" "two head SHAs" "the ambiguity is named"
+    assert_not_contains "$OUT" "result=" "no result on an ambiguous head"
+}
+
 # Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;
 # with it, never. Exit codes are identical either way.
 test_unpinned_warning_once_without_flag() {
@@ -852,6 +888,7 @@ run_test test_every_verdict_names_its_head "every verdict carries head="
 run_test test_pat_transition_pins_the_fallback_head "PAT switch pins head= to the fallback's read"
 run_test test_expect_head_must_be_a_sha "--expect-head must be a full SHA"
 run_test test_checks_path_head_errors_fail_loud "checks-path head read errors (either bracket read) -> exit 3"
+run_test test_gh_hint_does_not_break_head_reads "gh's stderr hint on pr view does not break head reads"
 run_test test_unpinned_warning_once_without_flag "unpinned warning: once without --expect-head, never with"
 
 generate_report
