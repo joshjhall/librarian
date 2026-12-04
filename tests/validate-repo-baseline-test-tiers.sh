@@ -12,7 +12,8 @@
 #   - core.md points § 6 at the companion and its § 8 checklist has the
 #     tiering rows;
 #   - librarian's own deleted-path fallback is reported as an OPEN gap citing
-#     #1296, never as pinned — the standard must not overstate its reference.
+#     #1296 in every list item that cites it — never as pinned; the standard
+#     must not overstate its reference.
 #
 # Each check is a *_problems function that prints one line per problem, so the
 # fixtures below can prove every check fires. Fails closed on a vacuous corpus:
@@ -133,17 +134,54 @@ core_problems() {
     return 0
 }
 
+# list_items <text> — one line per markdown list item, its wrapped
+# continuation lines joined on, lowercased. Non-list lines are dropped.
+list_items() {
+    local line item="" on=0
+    while IFS= read -r line; do
+        case "$line" in
+            '- '*)
+                [ "$on" -eq 1 ] && command printf '%s\n' "$item"
+                item="$line"
+                on=1
+                ;;
+            '  '*)
+                # Strip the continuation indent so a wrapped phrase
+                # ("open" / "gap") rejoins with a single space.
+                [ "$on" -eq 1 ] && item="$item ${line#"${line%%[! ]*}"}"
+                ;;
+            *)
+                [ "$on" -eq 1 ] && command printf '%s\n' "$item"
+                item=""
+                on=0
+                ;;
+        esac
+    done <<EOF
+$text
+EOF
+    [ "$on" -eq 1 ] && command printf '%s\n' "$item"
+    return 0
+}
+
 # gap_problems <label> <text> — the deleted-path fallback is an open gap
-# citing #1296, never described as pinned.
+# citing #1296, never described as pinned. Keyed on a POSITIVE marker rather
+# than a list of forbidden phrasings: every list item that cites #1296 must
+# call it an "open gap", so any rewording that drops the marker fails.
 gap_problems() {
-    local label="$1" text="$2"
-    [[ "$text" == *"#1296"* ]] ||
+    local label="$1" text="$2" items item cited=0
+    items="$(list_items "$text" | command tr '[:upper:]' '[:lower:]')"
+    while IFS= read -r item; do
+        case "$item" in *"#1296"*) ;; *) continue ;; esac
+        cited=1
+        case "$item" in
+            *"open gap"*) ;;
+            *) command printf '%s: an item cites #1296 without calling it an open gap\n' "$label" ;;
+        esac
+    done <<EOF
+$items
+EOF
+    [ "$cited" -eq 1 ] ||
         command printf '%s: deleted-path gap does not cite #1296\n' "$label"
-    case "$text" in
-        *"pinned in #1296"* | *"pinned by #1296"* | *"pinned (#1296)"*)
-            command printf '%s: describes the #1296 fallback as pinned\n' "$label"
-            ;;
-    esac
     return 0
 }
 
@@ -230,11 +268,34 @@ test_fixture_core_row_missing_fires() {
         "A dropped checklist row is reported"
 }
 
+test_fixture_core_selector_row_missing_fires() {
+    local f="$WORKDIR/core-selector.md"
+    command sed '/^- \[ \] one selector/d' "$CORE" >"$f"
+    assert_contains "$(core_problems "$f")" "no selector checklist row" \
+        "A dropped selector checklist row is reported"
+}
+
+test_fixture_core_pointer_missing_fires() {
+    local f="$WORKDIR/core-pointer.md"
+    command sed 's/`test-tiers\.md`/the companion/g' "$CORE" >"$f"
+    assert_contains "$(core_problems "$f")" "does not point at test-tiers.md" \
+        "A § 6 without the companion pointer is reported"
+}
+
 test_fixture_gap_claimed_pinned_fires() {
-    assert_contains "$(gap_problems x "deleted-path fallback pinned in #1296")" "describes the #1296 fallback as pinned" \
-        "Calling the open #1296 fallback pinned is reported"
-    assert_contains "$(gap_problems x "deleted paths fall back")" "does not cite #1296" \
+    local p
+    for p in "- deleted-path fallback pinned in #1296" \
+        "- deleted paths fall back to full; see #1296 which pins it" \
+        "- the fallback is covered by tests
+  (#1296)."; do
+        assert_contains "$(gap_problems x "$p")" "without calling it an open gap" \
+            "A #1296 citation not marked as an open gap is reported: $p"
+    done
+    assert_contains "$(gap_problems x "- deleted paths fall back")" "does not cite #1296" \
         "An uncited deleted-path claim is reported"
+    assert_equals "" "$(gap_problems x "- the fallback is an open
+  gap, not pinned (#1296).")" \
+        "A wrapped open-gap item is accepted (joined across lines)"
 }
 
 run_test test_tiers_file_conforms "test-tiers.md has every tier row and contract rule"
@@ -247,6 +308,8 @@ run_test test_fixture_contract_without_1277_fires "Fixture: a missing #1277 cros
 run_test test_fixture_slice_without_selector_fires "Fixture: a misplaced selector is reported"
 run_test test_fixture_fenced_heading_does_not_open_section "Fixture: a fenced heading opens no section"
 run_test test_fixture_core_row_missing_fires "Fixture: a missing checklist row is reported"
+run_test test_fixture_core_selector_row_missing_fires "Fixture: a missing selector checklist row is reported"
+run_test test_fixture_core_pointer_missing_fires "Fixture: a missing § 6 companion pointer is reported"
 run_test test_fixture_gap_claimed_pinned_fires "Fixture: a pinned or uncited deleted-path claim is reported"
 
 generate_report
