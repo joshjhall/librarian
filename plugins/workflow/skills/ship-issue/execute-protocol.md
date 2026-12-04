@@ -111,13 +111,13 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    runs before any merge — there is no path that skips it. In brief:
 
    - **Monitor CI and remediate failures** (advisory; `ci-fixer` caps fixes at 3
-     attempts per check). An L3–L4 run always waits. Run
-     `scripts/ci-wait.sh {pr} --level {N}` as a `run_in_background` Bash task —
-     the bounded poll loop as one isolation-safe command, calling
-     `scripts/ci-wait-timeout.sh` each poll (L3–L4 auto-extends, then STOPs at
-     the ceiling) (#1244). Never hand-write the loop or use `--watch` alone. It
-     is background work: `golem-work.sh register monitor "CI wait"` before it,
-     `finish` once it exits (#1203).
+     attempts per check). An L3–L4 run always waits. Run `scripts/ci-wait.sh
+     {pr} --level {N} --expect-head {sha}` (the literal pushed SHA, #1271) as a
+     `run_in_background` Bash task: one isolation-safe bounded poll loop calling
+     `ci-wait-timeout.sh` each poll (#1244). Its `head=` is the only commit to
+     merge (`--match-head-commit`; ci-monitor-protocol.md). Never hand-write the
+     loop or use `--watch` alone. It is background work: `golem-work.sh register
+     monitor "CI wait"` before it, `finish` once it exits (#1203).
      On failure, **triage
      infra-flake vs real first** (classify by failing-step name vs the diff;
      auto-retry an infra flake once via `gh run rerun --failed`; collapse cascade

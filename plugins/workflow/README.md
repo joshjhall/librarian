@@ -129,7 +129,7 @@ them as `${CLAUDE_PLUGIN_ROOT}/scripts/<name>.sh`.
 | `review-convergence.sh check …` | Decide whether the review loop has converged or should run another cycle — the ordered rule list that replaced the bare `REVIEW_MAX_CYCLES` counter (#596) |
 | `review-engagement.sh <transcript-dir> <result.json>` | Measure each review dimension's tool calls and output tokens from the Workflow transcript and mark a code-reading dimension that answered `findings: []` without investigating as unengaged, so the cycle cannot read clean (#1111) |
 | `review-route.sh check …` | Decide whether a review cycle needs the full fan-out or the cheap doc-only path — an ordered rule list whose every ambiguity resolves to `full` (#550). Inert until a caller passes its verdict to the harness |
-| `ci-wait.sh <pr> --level L` | The bounded CI-wait poll loop as one worktree-isolation-safe command: polls `gh pr checks` and calls `ci-wait-timeout.sh` each poll; exits 0 pass / 1 fail / 8 checkpoint / 9 stop (#1244) |
+| `ci-wait.sh <pr> --level L [--expect-head SHA]` | The bounded CI-wait poll loop as one worktree-isolation-safe command: polls `gh pr checks` and calls `ci-wait-timeout.sh` each poll; exits 0 pass / 1 fail / 8 checkpoint / 9 stop (#1244). Every verdict prints `head=<sha>`; with `--expect-head` a PR head that has not caught up to the push stays pending (#1271) |
 | `ci-wait-timeout.sh check …` | Decide whether to keep polling pending CI, extend, checkpoint, or stop — mechanizes the `LIBRARIAN_CI_WAIT_*` bound that was prose-only until #588 |
 | `workflow-wall-timeout.sh check …` | The same decision for one bounded `Workflow` invocation, over `LIBRARIAN_WORKFLOW_WALL_*` (#327) |
 | `threshold-check.sh` | Shared verdict arithmetic behind the two above (sourced) |

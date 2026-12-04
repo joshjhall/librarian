@@ -79,6 +79,17 @@ case "$1 $2" in
         [ "$n" -le "$total" ] || n="$total"
         h="$(sed -n "${n}p" "$sb/heads")"
         [ "$h" = VIEWERR ] && { echo "HTTP 404: Not Found" >&2; exit 1; }
+        # HINT:<sha> answers <sha> then gh 2.106's stderr hint block; TWO:<a>:<b>
+        # answers two SHA lines. (cur below keys checks on the bare SHA.)
+        case "$h" in
+            HINT:*)
+                echo "${h#HINT:}"
+                printf '%s\n' "hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:" \
+                    "    gh event listen --resource https://github.com/o/r/pull/7 --event x" >&2
+                exit 0
+                ;;
+            TWO:*) h="${h#TWO:}"; echo "${h%%:*}"; echo "${h#*:}"; exit 0 ;;
+        esac
         echo "$h"
         exit 0
         ;;
@@ -100,6 +111,16 @@ n="$(wc -l <"$sb/gh.log")"; n=$((n))
 total="$(wc -l <"$sb/states")"; total=$((total))
 [ "$n" -le "$total" ] || n="$total"
 line="$(sed -n "${n}p" "$sb/states")"
+# Head-keyed checks (#1271): when $sb/checks.<sha> exists for the head the last
+# `pr view` answered, it replaces the states sequence — so an old head can be
+# green while the new head has no checks, exactly the post-push race.
+v="$(wc -l <"$sb/view.log")"; v=$((v))
+vt="$(wc -l <"$sb/heads")"; vt=$((vt))
+[ "$v" -le "$vt" ] || v="$vt"
+[ "$v" -ge 1 ] || v=1
+cur="$(sed -n "${v}p" "$sb/heads")"
+cur="${cur#HINT:}"
+[ -f "$sb/checks.$cur" ] && line="$(cat "$sb/checks.$cur")"
 case "$line" in
     ERROR) echo "HTTP 502: bad gateway" >&2; exit 1 ;;
     NOCHECKS) echo "no checks reported on the 'feature/x' branch" >&2; exit 1 ;;
@@ -140,7 +161,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.*
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.*
     : >"$SB/gh.log"
     : >"$SB/view.log"
     : >"$SB/runs.log"
@@ -566,18 +587,21 @@ test_fallback_trigger_is_narrow() {
 
 test_fallback_head_errors_fail_loud() {
     need_jq || return 0
+    # Read 1 is the checks path's pre-read (#1271); it must SUCCEED so the PAT
+    # refusal is reached and read 2 — the fallback's own — is the one that fails.
     reset 'PAT403'
-    command printf 'VIEWERR\n' >"$SB/heads"
+    command printf '%s\n' "$SHA_A" VIEWERR >"$SB/heads"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "gh pr view failing -> exit 3"
     assert_not_contains "$OUT" "result=" "no result on a head-resolution error"
+    assert_contains "$OUT" "falling back to GitHub Actions runs" "the failing read was the fallback's, after the switch"
     reset 'PAT403'
-    command printf 'not-a-sha\n' >"$SB/heads"
+    command printf '%s\n' "$SHA_A" not-a-sha >"$SB/heads"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "a malformed head SHA -> exit 3"
     assert_equals "0" "$(runs_calls)" "no runs query against a malformed SHA"
     reset 'PAT403'
-    command printf '%s\n' "${SHA_A%a}" >"$SB/heads"
+    command printf '%s\n' "$SHA_A" "${SHA_A%a}" >"$SB/heads"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "a 39-char hex SHA -> exit 3 (length guard)"
     assert_equals "0" "$(runs_calls)" "no runs query against a short SHA"
@@ -630,6 +654,198 @@ test_fallback_forwards_repo() {
     assert_equals "$SHA_A octo/demo" "$(command head -n 1 "$SB/runs.log")" "--repo reaches gh run list"
 }
 
+# --- 6. Head pinning (#1271) ----------------------------------------------------------
+GREEN='[{"bucket":"pass"}]'
+
+# The race itself: the push landed (B) but GitHub's PR head still names the old
+# green commit (A). Unpinned, poll 1 reads A's checks and passes at elapsed 0.
+test_stale_head_with_green_checks_is_pending() {
+    need_jq || return 0
+    reset '[]'
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "the old head's green checks never pass the expected head"
+    assert_equals "pending" "$(val result "$OUT")" "result=pending, not pass"
+    assert_equals "$SHA_A" "$(val head "$OUT")" "head= names the commit actually read"
+    assert_contains "$OUT" "not the expected $SHA_B" "the mismatch is named"
+    local notes
+    notes="$(command printf '%s\n' "$OUT" | command grep -c 'waiting for it to catch up' || true)"
+    assert_equals "1" "$notes" "the mismatch note is printed once, not every poll"
+    assert_true "[ $(polls) -ge 2 ]" "once-only is measured over several polls"
+    # A stale head's RED checks are about another commit too: pending, not fail.
+    reset '[]'
+    command printf '%s\n' '[{"bucket":"fail"}]' >"$SB/checks.$SHA_A"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "the old head's red checks never fail the expected head"
+    assert_equals "pending" "$(val result "$OUT")" "stale red -> result=pending"
+}
+
+# The PR catches up to B, whose checks have not registered: A's green checks
+# are read on poll 1 (and overridden), then B's ZERO checks stay pending.
+test_new_head_with_no_checks_is_pending() {
+    need_jq || return 0
+    reset '[]'
+    command printf '%s\n' "$SHA_A" "$SHA_A" "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '[]\n' >"$SB/checks.$SHA_B"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "0 check runs on the head SHA is pending"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "head=B"
+}
+
+# The PR head catches up mid-wait: pending while A, pass once B is green.
+test_head_catches_up_then_passes() {
+    need_jq || return 0
+    reset '[]'
+    # Two head reads per poll: poll 1 sees A, A; poll 2 onward sees B.
+    command printf '%s\n' "$SHA_A" "$SHA_A" "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_B"
+    run_cw 7 --level 3 --expect-head "$SHA_B"
+    assert_exit 0 "$RC" "pass once the expected head is green"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "the pass is for B"
+    assert_equals "2" "$(polls)" "poll 1 (stale head) did not decide"
+}
+
+# The head moves between the two bracket reads: the checks state may be
+# either commit's, so it is pending — even with no --expect-head.
+test_head_moving_mid_read_is_pending() {
+    need_jq || return 0
+    reset '[]'
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '[]\n' >"$SB/checks.$SHA_B"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "A's green checks read while the head moved to B never pass"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "head= is the post-read head"
+    # Pinned: the post-read head MATCHES --expect-head, so only the bracket
+    # rule stands between A's green checks and a pass for B.
+    reset '[]'
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '[]\n' >"$SB/checks.$SHA_B"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "pinned: a head that moved mid-read never passes"
+    assert_equals "pending" "$(val result "$OUT")" "pinned: result=pending"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "pinned: head=B"
+}
+
+# Every verdict names its head, on both sources and every exit that emits one.
+test_every_verdict_names_its_head() {
+    need_jq || return 0
+    local spec want lvl
+    for spec in "0:3:$GREEN" '1:3:[{"bucket":"fail"}]' '8:2:[]' '9:3:[]'; do
+        want="${spec%%:*}"
+        lvl="${spec#*:}"
+        lvl="${lvl%%:*}"
+        reset "${spec#*:*:}"
+        run_cw 7 --level "$lvl" --expect-head "$SHA_A"
+        assert_exit "$want" "$RC" "checks source, exit $want"
+        assert_equals "$SHA_A" "$(val head "$OUT")" "checks source, exit $want carries head="
+    done
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "actions source passes"
+    assert_equals "$SHA_A" "$(val head "$OUT")" "actions source carries head="
+    # The fallback honors --expect-head too.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "actions source: a stale head's green runs never pass"
+}
+
+# The PAT switch re-resolves the head: the checks pre-read saw A, the fallback
+# reads B, and the verdict is pinned to B — the commit it actually judged.
+test_pat_transition_pins_the_fallback_head() {
+    need_jq || return 0
+    reset 'PAT403'
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/heads"
+    runs "$SHA_B" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --expect-head "$SHA_B"
+    assert_exit 0 "$RC" "B's green runs pass once the fallback reads B"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "head= is the fallback's head, not the pre-read's"
+    assert_equals "actions" "$(val source "$OUT")" "source=actions"
+}
+
+test_expect_head_must_be_a_sha() {
+    local bad
+    for bad in '' nope "${SHA_A%a}" "${SHA_A}a" "$(command printf '%s' "$SHA_A" | command tr a A)"; do
+        reset '[]'
+        run_cw 7 --level 3 --expect-head "$bad"
+        assert_exit 2 "$RC" "--expect-head '$bad' is a usage error"
+        assert_equals "0" "$(polls)" "no poll on a bad --expect-head"
+    done
+}
+
+# The checks path resolves the head twice per poll; a failure at EITHER read is
+# exit 3 with no result — an unpinned state must never stand in for a pinned one.
+test_checks_path_head_errors_fail_loud() {
+    need_jq || return 0
+    local heads
+    for heads in 'VIEWERR' 'not-a-sha' "$SHA_A VIEWERR" "$SHA_A not-a-sha"; do
+        reset "$GREEN"
+        # shellcheck disable=SC2086 # word-split on purpose: one head per line
+        command printf '%s\n' $heads >"$SB/heads"
+        run_cw 7 --level 3
+        assert_exit 3 "$RC" "head read sequence '$heads' on the checks path -> exit 3"
+        assert_not_contains "$OUT" "result=" "no result for head sequence '$heads'"
+    done
+    reset "$GREEN"
+    command printf '%s\n' "$SHA_A" "$SHA_A" "VIEWERR" >"$SB/heads"
+    # Make poll 1 pending so a poll 2 happens and its first read is the one that fails.
+    command printf '[]\n' >"$SB/checks.$SHA_A"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a head read failing on a LATER poll -> exit 3"
+    assert_not_contains "$OUT" "result=" "no result when a later poll's head read fails"
+}
+
+# gh >= 2.106 appends a `hint:` block to `pr view` on stderr, which bounded_run
+# merges into the capture. Seen live on PR #1293: every poll died at exit 3.
+test_gh_hint_does_not_break_head_reads() {
+    need_jq || return 0
+    reset "$GREEN"
+    command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "a hinted head read still passes (checks path)"
+    assert_equals "$SHA_A" "$(val head "$OUT")" "head= is the SHA, not the hint"
+    reset 'PAT403'
+    command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "a hinted head read still passes (actions fallback)"
+    assert_equals "$SHA_A" "$(command head -n 1 "$SB/runs.log" | command cut -d' ' -f1)" "runs queried for the bare SHA"
+    # Two DIFFERENT SHAs in one answer cannot be pinned: fail loud.
+    reset "$GREEN"
+    command printf '%s\n' "TWO:$SHA_A:$SHA_B" >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "two different head SHAs -> exit 3"
+    assert_contains "$OUT" "two head SHAs" "the ambiguity is named"
+    assert_not_contains "$OUT" "result=" "no result on an ambiguous head"
+}
+
+# Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;
+# with it, never. Exit codes are identical either way.
+test_unpinned_warning_once_without_flag() {
+    need_jq || return 0
+    local n
+    reset '[]' '[]' "$GREEN"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "unpinned run still passes with exit 0"
+    n="$(command printf '%s\n' "$OUT" | command grep -c 'not pinned to a pushed SHA' || true)"
+    assert_equals "1" "$n" "the unpinned warning appears exactly once over a 3-poll wait"
+    reset '[]' '[]' "$GREEN"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "pinned run passes with the same exit 0"
+    assert_not_contains "$OUT" "not pinned to a pushed SHA" "no unpinned warning with --expect-head"
+    reset '[]'
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "unpinned checkpoint exit unchanged"
+    reset '[]'
+    run_cw 7 --level 2 --expect-head "$SHA_A"
+    assert_exit 8 "$RC" "pinned checkpoint exit unchanged"
+}
+
 run_test test_all_pass_exits_0 "all checks pass -> exit 0"
 run_test test_fail_exits_1 "a failed check -> exit 1"
 run_test test_cancel_is_a_fail "a cancelled check -> exit 1"
@@ -664,5 +880,15 @@ run_test test_fallback_trigger_is_narrow "only the PAT refusal at exit 1 trigger
 run_test test_fallback_head_errors_fail_loud "head-SHA errors fail loud"
 run_test test_fallback_full_page_fails_loud "a full page of runs fails loud (truncation)"
 run_test test_fallback_forwards_repo "--repo reaches the fallback calls"
+run_test test_stale_head_with_green_checks_is_pending "stale PR head with green checks -> pending (#1271)"
+run_test test_new_head_with_no_checks_is_pending "new head with 0 checks -> pending"
+run_test test_head_catches_up_then_passes "head catches up mid-wait -> pass for B"
+run_test test_head_moving_mid_read_is_pending "head moving between reads -> pending"
+run_test test_every_verdict_names_its_head "every verdict carries head="
+run_test test_pat_transition_pins_the_fallback_head "PAT switch pins head= to the fallback's read"
+run_test test_expect_head_must_be_a_sha "--expect-head must be a full SHA"
+run_test test_checks_path_head_errors_fail_loud "checks-path head read errors (either bracket read) -> exit 3"
+run_test test_gh_hint_does_not_break_head_reads "gh's stderr hint on pr view does not break head reads"
+run_test test_unpinned_warning_once_without_flag "unpinned warning: once without --expect-head, never with"
 
 generate_report
