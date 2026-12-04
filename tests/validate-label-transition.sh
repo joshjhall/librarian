@@ -255,15 +255,20 @@ test_usage_errors_exit_2() {
 # them would make the sandbox's `git remote` read the CALLING repo instead.
 GIT_SCRUB=(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_CEILING_DIRECTORIES)
 
+# Hermetic git config: a host `url.<base>.insteadOf` rewrite in ~/.gitconfig or
+# the system config would change the URL the detector sees, making the verdict
+# depend on the developer's machine rather than on the fixture.
+GIT_HERMETIC=(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null)
+
 # make_remote_repo <sandbox> <name=url>... — a sandbox repo carrying exactly
 # those remotes. Echoes nothing; the repo is <sandbox>/repo.
 make_remote_repo() {
     _sb="$1"
     shift
     command mkdir -p "$_sb/repo"
-    command env "${GIT_SCRUB[@]/#/-u}" git -C "$_sb/repo" init -q
+    command env "${GIT_SCRUB[@]/#/-u}" "${GIT_HERMETIC[@]}" git -C "$_sb/repo" init -q
     for _pair in "$@"; do
-        command env "${GIT_SCRUB[@]/#/-u}" \
+        command env "${GIT_SCRUB[@]/#/-u}" "${GIT_HERMETIC[@]}" \
             git -C "$_sb/repo" remote add "${_pair%%=*}" "${_pair#*=}"
     done
 }
@@ -279,7 +284,7 @@ run_lt_detect() {
     plant_label_stub "$_sb" gh status/pr-pending
     plant_label_stub "$_sb" glab status/pr-pending
     RUN_OUT="$(cd "$_sb/repo" && command env -uBASH_ENV "${GIT_SCRUB[@]/#/-u}" \
-        "PATH=$_sb/bin:$PATH" "$REAL_BASH" "$LT" set 1311 \
+        "${GIT_HERMETIC[@]}" "PATH=$_sb/bin:$PATH" "$REAL_BASH" "$LT" set 1311 \
         --add status/pr-pending 2>&1)" && RUN_RC=0 || RUN_RC=$?
 }
 
@@ -325,19 +330,35 @@ test_detect_github_origin_with_gitlab_mirror() {
     command rm -rf "$sb"
 }
 
-# No origin at all: the first-remote fallback still decides. Without this the
-# fallback branch could be deleted (always gh) and every case above stay green.
-test_detect_falls_back_without_origin() {
+# No origin at all: the fallback reads the FIRST `git remote -v` line, which is
+# the alphabetically-first remote. Two remotes on different forges, in both
+# sort orders, pin "first" — a single remote would pass a last-line or
+# any-line-matches read just as well, and would not catch the fallback being
+# deleted to an always-gh default in the gh-first order either.
+test_detect_falls_back_to_first_remote_without_origin() {
     local sb
     sb="$(new_sandbox)"
-    make_remote_repo "$sb" "upstream=https://gitlab.com/example/project.git"
-
+    make_remote_repo "$sb" \
+        "aaa=https://gitlab.com/example/project.git" \
+        "zzz=git@github.com:example/project.git"
     run_lt_detect "$sb"
-
-    assert_equals "0" "$RUN_RC" "The autodetected add exits 0"
+    assert_equals "0" "$RUN_RC" "The autodetected add exits 0 (gitlab first)"
     assert_contains "$(calls_log "$sb")" "issue update 1311 --label" \
-        "With no origin, the sole gitlab remote is detected as glab"
+        "With no origin, the first-sorted gitlab remote decides: glab"
+    assert_not_contains "$(calls_log "$sb")" "issue edit" \
+        "gh is never called when the first-sorted remote is gitlab"
+    command rm -rf "$sb"
 
+    sb="$(new_sandbox)"
+    make_remote_repo "$sb" \
+        "aaa=git@github.com:example/project.git" \
+        "zzz=https://gitlab.com/example/project.git"
+    run_lt_detect "$sb"
+    assert_equals "0" "$RUN_RC" "The autodetected add exits 0 (github first)"
+    assert_contains "$(calls_log "$sb")" "issue edit 1311 --add-label" \
+        "With no origin, the first-sorted github remote decides: gh"
+    assert_not_contains "$(calls_log "$sb")" "issue update" \
+        "glab is never called when the first-sorted remote is github"
     command rm -rf "$sb"
 }
 
@@ -352,7 +373,7 @@ run_test test_add_precedes_remove "The add is issued before the remove"
 run_test test_failed_remove_reports_stuck_label "Failed remove reports a stuck label (exit 3)"
 run_test test_detect_prefers_origin_over_sorted_first_remote "Autodetect reads origin, not the first-sorted remote"
 run_test test_detect_github_origin_with_gitlab_mirror "Autodetect: GitHub origin beats a gitlab mirror"
-run_test test_detect_falls_back_without_origin "Autodetect falls back to the first remote without origin"
+run_test test_detect_falls_back_to_first_remote_without_origin "Autodetect falls back to the first-sorted remote without origin"
 run_test test_absent_cli_exits_77 "Absent CLI exits the 77 sentinel"
 run_test test_usage_errors_exit_2 "Usage errors exit 2"
 

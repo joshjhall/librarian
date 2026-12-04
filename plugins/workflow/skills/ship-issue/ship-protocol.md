@@ -98,7 +98,8 @@ state from the branch + issue before giving up:
    not a live ship target); fall through to the stop.
 
 1. **Write the reconstructed state.** Detect the platform **now** with the
-   Step 2 rule (`git remote get-url origin` → `github`/`gitlab`) — Step 2 has not run yet
+   Step 2 rule (`git remote get-url origin`, else the first `git remote -v` line
+   → `github`/`gitlab`) — Step 2 has not run yet
    and there is no state file to read it from, so resolve it inline here. Then
    write all schema-required fields
    (`next-issue/schemas/next-issue-state.schema.json`): `version: 2`,

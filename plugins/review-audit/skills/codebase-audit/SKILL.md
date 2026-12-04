@@ -65,8 +65,8 @@ as `args`:
    - Otherwise **ask** with `AskUserQuestion`: **File issues** (create tracker
      issues) vs **Generate files** (write `./audit/{timestamp}/`). Offer the
      `issues` option **only** when a tracker platform exists — detect it with
-     `git remote get-url origin` (`github.com`/`ghe.` → GitHub; `gitlab.com`/`gitlab.` →
-     GitLab). With no platform, don't offer `issues`; use `files`.
+     `git remote get-url origin`, or with no origin the first `git remote -v` line
+     (`github.com`/`ghe.` → GitHub; `gitlab.com`/`gitlab.` → GitLab). With no platform, don't offer `issues`; use `files`.
    - In a **non-interactive / headless** context (no TTY to ask), default to
      `files` — never mutate a tracker unprompted.
 2. **Timestamp** — compute a filesystem-safe run stamp via Bash, e.g.

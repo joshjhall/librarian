@@ -233,7 +233,7 @@ or has no `files_planned` (nothing to re-present).
 
 ## Phase 1 — Select
 
-1. **Detect platform** from `git remote get-url origin`:
+1. **Detect platform** from `git remote get-url origin` (no origin: the first `git remote -v` line):
 
    - `github.com` or `ghe.` → GitHub (`gh`)
    - `gitlab.com` or `gitlab.` → GitLab (`glab`)
@@ -404,7 +404,8 @@ turn end while the work continues, which the liveness read used to report as
 
 ## Platform Detection
 
-Detect from the first `origin` remote URL:
+Detect from the `origin` remote URL (`git remote get-url origin`); with no
+`origin`, from the first `git remote -v` line:
 
 | Pattern in remote URL     | Platform | CLI    |
 | ------------------------- | -------- | ------ |

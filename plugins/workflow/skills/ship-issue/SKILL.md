@@ -178,7 +178,7 @@ governs.
 ## Step 2 — Detect Platform
 
 Use the `platform` field from the state file. If missing, detect from
-`git remote get-url origin`:
+`git remote get-url origin` (no origin: the first `git remote -v` line):
 
 | Pattern in remote URL     | Platform | CLI    |
 | ------------------------- | -------- | ------ |

@@ -16,7 +16,7 @@ and component convention — load when assigning labels.
 
 ## Platform Detection
 
-Detect from `git remote get-url origin`:
+Detect from `git remote get-url origin` (no origin: the first `git remote -v` line):
 
 | Pattern in remote URL     | Platform | CLI    |
 | ------------------------- | -------- | ------ |
