@@ -143,21 +143,21 @@ plugin_dir_undecline() {
     command mv -f "$tmp" "$f"
 }
 
-# plugin_dir_check <plugin_root> <proj_settings> <global_settings> <workdir> —
+# plugin_dir_check <plugin_root> <proj_settings> <global_settings> —
 # print key=value lines (plugin_dir_root, plugin_dir_status, and on `missing`
 # one plugin_dir_add_<scope> JSON line per scope); human guidance on stderr.
-# Returns 0 for covered / in-workdir / declined, 3 for missing / unverifiable.
+# Returns 0 for covered / declined, 3 for missing / unverifiable.
+#
+# There is deliberately NO "inside the working directory" short-circuit: the
+# reader is a GOLEM, whose working directory is its own worktree
+# (.worktrees/issue-N), not the checkout this runs from. A plugin root inside
+# the repo (a directory-marketplace dev install) is still outside every golem's
+# worktree, so it is checked like any other root.
 plugin_dir_check() {
-    local root proj="$2" global="$3" workdir
+    local root proj="$2" global="$3"
     root="$(plugin_stable_root "$1")"
-    workdir="$(_pda_physical "$4")"
-    [ -n "$workdir" ] || workdir="$4"
     command printf 'plugin_dir_root=%s\n' "$root"
 
-    if _pda_path_under "$root" "$workdir"; then
-        command printf 'plugin_dir_status=in-workdir\n'
-        return 0
-    fi
     if ! command -v jq >/dev/null 2>&1; then
         command printf 'plugin_dir_status=unverifiable\n'
         command cat >&2 <<EOF

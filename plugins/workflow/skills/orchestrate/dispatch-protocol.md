@@ -86,7 +86,8 @@ dispatch is sequential and cheap — **not** workflow-driven.
    allow rule does not. Read the `plugin_dir_status=` line (also available
    standalone as `golem-launch.sh plugin-dir`):
 
-   - `covered`, `in-workdir`, or `declined`: say nothing.
+   - `covered` or `declined`: say nothing. A root inside the repo is still
+     checked: each golem's working directory is its own worktree.
 
    - `missing`: ask the operator with `AskUserQuestion`. This is a human gate at
      every level, so wait for the answer however long it takes. Offer three

@@ -222,7 +222,7 @@ run_fragment_test test_plugin_dir_relative_entry_never_covers "golem-launch plug
 run_fragment_test test_plugin_dir_decline_does_not_hide_unverifiable "golem-launch plugin-dir: a decline does not silence unreadable settings (#1281)"
 run_fragment_test test_plugin_dir_decline_write_failure "golem-launch plugin-dir: an unwritable decline record fails loud (#1281)"
 run_fragment_test test_plugin_dir_undecline_keeps_other_roots "golem-launch plugin-dir: undecline removes only its own root (#1281)"
-run_fragment_test test_plugin_dir_root_inside_workdir "golem-launch plugin-dir: a root inside the working dir is in-workdir (#1281)"
+run_fragment_test test_plugin_dir_root_inside_repo_still_checked "golem-launch plugin-dir: a root inside the repo is still checked, golems work in worktrees (#1281)"
 run_fragment_test test_plugin_dir_no_jq_is_loud "golem-launch plugin-dir: no jq is unverifiable and loud, never covered (#1281)"
 run_fragment_test test_plugin_dir_preflight_reports_without_changing_exit "golem-launch plugin-dir: preflight reports the status without changing its exit (#1281)"
 run_fragment_test test_plugin_dir_bad_action_exits_2 "golem-launch plugin-dir: an unknown action exits 2 (#1281)"

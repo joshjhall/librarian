@@ -8,9 +8,8 @@
 # (new_sandbox) BEFORE this file. This fragment only DEFINES test functions; the
 # entry point dispatches them.
 #
-# Each case copies the scripts dir into a fabricated install shape OUTSIDE the
-# sandbox repo (a root inside the repo is `in-workdir`, which is its own case),
-# so the root under test is one the fixture controls — never the real host's.
+# Each case copies the scripts dir into a fabricated install shape the fixture
+# controls — never the real host's install.
 
 # _pda_tree — a fresh directory outside every sandbox repo, printed physically
 # (`pwd -P`), since the helper reports physical roots.
@@ -379,16 +378,18 @@ test_plugin_dir_undecline_keeps_other_roots() {
         "the other root's decline is kept, this root's is gone"
 }
 
-# A root inside the working directory is already readable: in-workdir, exit 0.
-test_plugin_dir_root_inside_workdir() {
+# A root INSIDE the repo the check runs from is still checked: a golem's working
+# directory is its own worktree, so the repo's plugin dir is outside it.
+test_plugin_dir_root_inside_repo_still_checked() {
+    _pda_need_jq || return 0
     local sb launcher
     new_sandbox sb
     launcher="$(_pda_dir_install "$sb")"
     _pda_settings "$sb/proj-settings.json"
     _pda_settings "$sb/global-settings.json"
     _pda_run "$sb" "$launcher" -- plugin-dir
-    assert_exit 0 "$RUN_RC" "a root inside the repo exits 0"
-    assert_contains "$RUN_OUT" "plugin_dir_status=in-workdir" "status is in-workdir"
+    assert_exit 3 "$RUN_RC" "an uncovered root inside the repo exits 3"
+    assert_contains "$RUN_OUT" "plugin_dir_status=missing" "it is recommended like any other root"
 }
 
 # _pda_nojq_bin <dir> — a link farm of every PATH executable EXCEPT jq, so the
@@ -443,6 +444,14 @@ EOF
     _pda_run "$sb" "$launcher" -- preflight
     assert_exit 0 "$RUN_RC" "preflight still exits 0 on present tmux rules"
     assert_contains "$RUN_OUT" "plugin_dir_status=missing" "preflight reports the plugin-dir status"
+
+    # tmux rules missing too: preflight's 3 is the tmux verdict, and the
+    # plugin-dir line is still reported alongside it.
+    _pda_settings "$sb/proj-settings.json"
+    _pda_run "$sb" "$launcher" -- preflight
+    assert_exit 3 "$RUN_RC" "missing tmux rules still exit 3"
+    assert_contains "$RUN_ERR" "NOT authorized" "the tmux remediation is printed"
+    assert_contains "$RUN_OUT" "plugin_dir_status=missing" "and the plugin-dir status too"
 }
 
 # A bad plugin-dir action is a usage error.

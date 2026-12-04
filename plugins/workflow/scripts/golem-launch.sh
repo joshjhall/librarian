@@ -206,7 +206,7 @@ plugin_dir_cmd() {
     resolve_settings_paths
     case "${1:-check}" in
         check)
-            plugin_dir_check "$SCRIPT_DIR/.." "$PROJ_SETTINGS" "$GLOBAL_SETTINGS" "$SETTINGS_ROOT"
+            plugin_dir_check "$SCRIPT_DIR/.." "$PROJ_SETTINGS" "$GLOBAL_SETTINGS"
             ;;
         decline)
             local root
