@@ -8,7 +8,10 @@
 #   `{scope}` placeholder / scope-less `fix:` -> 0   (the control)
 #   prose like `run(s):`                      -> 0   (type whitelist)
 #   marker-exempted literal                   -> 0
+#   uppercase / digit-leading literal scope   -> 1   (not just lowercase)
 #   zero markdown files under the root        -> 1   (floor, never vacuous)
+#   nonexistent scan root                     -> 1, root named
+#   grep absent from PATH                     -> 77  (skip sentinel, never 0)
 #   marked + unmarked hit in one file         -> 1, only the unmarked named
 #   live plugins/workflow tree                -> 0, AND the rule the gate's
 #     message points at still exists, AND the templates still carry `{scope}`
@@ -79,6 +82,34 @@ test_marker_exempts_only_its_own_line() {
     assert_not_contains "$OUT" "SKILL.md:1:" "the marked line is not"
 }
 
+test_non_lowercase_scope_fires() {
+    run_case '`fix(Review): x`
+`chore(1243): y`'
+    assert_equals "1" "$RC" "an uppercase or digit-leading literal scope fails too"
+    assert_contains "$OUT" "SKILL.md:1:" "uppercase scope is named"
+    assert_contains "$OUT" "SKILL.md:2:" "digit-leading scope is named"
+}
+
+test_missing_root_fails() {
+    RC=0
+    OUT="$(COMMIT_SCOPE_LINT_ROOT="$WORKDIR/does-not-exist" bash "$GATE" 2>&1)" || RC=$?
+    assert_equals "1" "$RC" "a nonexistent scan root fails, never passes"
+    assert_contains "$OUT" "scan root not found" "the cause is named"
+}
+
+test_missing_tool_skips_77() {
+    # A PATH holding only `dirname` (the gate's one external before the tool
+    # probe): grep and find are absent, so the probe must exit the 77 sentinel.
+    # BASH_ENV unset so no profile can restore PATH behind the test's back.
+    local bin
+    bin="$(command mktemp -d "$WORKDIR/bin.XXXXXX")"
+    command ln -s "$(command -v dirname)" "$bin/dirname"
+    RC=0
+    OUT="$(env -uBASH_ENV PATH="$bin" "$BASH" "$GATE" 2>&1)" || RC=$?
+    assert_equals "77" "$RC" "an absent tool exits the 77 skip sentinel, not 0"
+    assert_contains "$OUT" "[SKIP]" "the skip is announced"
+}
+
 test_empty_root_fails() {
     local root
     root="$(command mktemp -d "$WORKDIR/empty.XXXXXX")"
@@ -119,7 +150,10 @@ run_test test_placeholder_passes "{scope} / scope-less -> 0"
 run_test test_prose_parens_pass "run(s): prose -> 0"
 run_test test_marker_exempts "lint-allow-literal-scope -> 0"
 run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
+run_test test_non_lowercase_scope_fires "fix(Review)/chore(1243) -> 1"
 run_test test_empty_root_fails "0 files -> 1"
+run_test test_missing_root_fails "nonexistent root -> 1"
+run_test test_missing_tool_skips_77 "grep absent -> 77"
 run_test test_live_tree_clean "live tree -> 0"
 run_test test_live_rule_and_placeholders_present "live rule section + {scope} templates present"
 

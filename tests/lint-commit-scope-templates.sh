@@ -15,7 +15,8 @@
 # stops a future edit from re-typing a literal.
 #
 # WHAT IT MATCHES: a Conventional-Commit type followed by a parenthesised scope
-# that starts with a lowercase letter, then `:` (optionally `!:`). A `{scope}`
+# that starts with a letter or digit (either case — `fix(Review):` is as
+# hardcoded as `fix(review):`), then `:` (optionally `!:`). A `{scope}`
 # placeholder starts with `{`, so it never matches; neither does a scope-less
 # `fix: …`. The type list is a WHITELIST so prose like `run(s):` or
 # `dimension(s):` is not mistaken for a commit header.
@@ -56,7 +57,7 @@ if [ ! -d "$SCAN_ROOT" ]; then
 fi
 
 TYPES='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
-PATTERN="(^|[^[:alnum:]_])(${TYPES})\\([a-z][a-z0-9_./-]*\\)!?:"
+PATTERN="(^|[^[:alnum:]_])(${TYPES})\\([[:alnum:]][[:alnum:]_./-]*\\)!?:"
 MARKER='lint-allow-literal-scope:'
 
 FILES=0
