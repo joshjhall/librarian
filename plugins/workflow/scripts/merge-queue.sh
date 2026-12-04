@@ -745,6 +745,14 @@ cmd_rebase() {
         die "no merge base between HEAD and $remote/$base"
     printf 'branch=%s\npre=%s\nbase_head=%s\n' "$branch" "$pre" "$new_base"
 
+    if [ "$old_base" = "$pre" ]; then
+        # HEAD is an ancestor of the fetched base: the branch has no commits of
+        # its own (merged upstream by another route). Nothing to rebase or push
+        # — a human's call, and not a signature problem.
+        printf 'result=empty-branch\nhead=%s\noverlap=no\n' "$pre"
+        return 1
+    fi
+
     if [ "$(command git merge-base HEAD "$new_base")" = "$new_base" ]; then
         printf 'result=up-to-date\nhead=%s\noverlap=no\n' "$pre"
         return 0

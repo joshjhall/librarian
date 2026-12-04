@@ -664,6 +664,17 @@ test_rebase_refuses_whitespace_args() {
     assert_exit 2 "$rc" "whitespace in --remote is a usage error"
 }
 
+# A branch with no commits of its own (HEAD an ancestor of the fetched base)
+# reports empty-branch — not signature-unreadable, which names the wrong cause.
+test_rebase_empty_branch() {
+    local out rc=0
+    make_race other
+    git -C "$SB/race/pr" reset -q --hard origin/main
+    out="$(cd "$SB/race/pr" && mq rebase main 2>/dev/null)" || rc=$?
+    assert_exit 1 "$rc" "an empty branch exits 1"
+    assert_equals empty-branch "$(kv "$out" result)" "result=empty-branch"
+}
+
 test_rebase_refuses_a_dirty_tree() {
     local rc=0
     make_race other
@@ -816,6 +827,7 @@ run_test test_rebase_lease_refuses_a_foreign_push "rebase: lease refuses a forei
 run_test test_rebase_refuses_option_shaped_args "rebase: option-shaped remote/base refused"
 run_test test_rebase_ignores_a_stale_tracking_ref "rebase: fork point read after fetch (stale ref)"
 run_test test_rebase_refuses_whitespace_args "rebase: whitespace in base/remote refused"
+run_test test_rebase_empty_branch "rebase: no commits of its own -> empty-branch"
 run_test test_rebase_refuses_a_dirty_tree "rebase: dirty tree refused"
 run_test test_rebase_guards_signatures "rebase: signature loss pushes nothing"
 run_test test_arm_reads_back_and_rearms_once "arm (GitHub): read-back + one re-arm"
