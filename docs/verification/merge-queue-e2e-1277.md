@@ -50,7 +50,8 @@ Recipe:
    4. Run `ci-wait.sh {B} --level 3 --expect-head {head}`. Expect B to merge on
       green.
    5. Run `release {issue}`.
-5. Record the outputs here and flip this section to VERIFIED.
+5. Record the outputs here and flip this section to VERIFIED. Tracked in
+   [#1316](https://github.com/joshjhall/librarian/issues/1316).
 
 Also outstanding:
 
