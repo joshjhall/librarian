@@ -151,7 +151,9 @@ assert_file_list_shape() {
                 exit 1
                 ;;
         esac
-        if [ -e "$line" ]; then
+        # A path with a positive estimate is a planned NEW file, sized from
+        # that estimate (#1279) -- it resolves. Mirrors `planned` in plan-lens.py.
+        if [ -e "$line" ] || [ "$(estimate_for "$line")" -gt 0 ]; then
             resolved=$((resolved + 1))
         fi
     done <"$list"
@@ -161,40 +163,6 @@ assert_file_list_shape() {
         echo "  A stale list or a wrong working directory yields an empty scan that reads as clean. Findings below (if any) are from a partial view." >&2
     fi
 }
-
-assert_file_list_shape "$FILE_LIST"
-
-# Headroom band — mirrors DEFAULT_MIN_ESTIMATE in plan-lens.py and
-# thresholds.yml § plan_size_thresholds. The floor exists so a file one line
-# under budget does not fire on a 1-line estimate; that is noise, and noise is
-# how a lens gets turned off.
-PLAN_HEADROOM_MIN_ESTIMATE="${PLAN_HEADROOM_MIN_ESTIMATE:-25}"
-# Validated, not merely defaulted — mirrors _int_env() in plan-lens.py, which
-# falls back on a non-integer AND on a negative. Without this the bash twin
-# passes any string straight to awk, where a non-numeric compares as 0 (so every
-# estimate clears the floor) and a negative does the same — the floor silently
-# inverts instead of being ignored, and the two impls disagree about what a
-# malformed override means.
-case "$PLAN_HEADROOM_MIN_ESTIMATE" in
-    '' | *[!0-9]*) PLAN_HEADROOM_MIN_ESTIMATE=25 ;;
-esac
-
-# --- fail loud when the LOC engine is missing --------------------------------
-# A scanner with no engine must NOT exit 0 with no findings: a clean "no
-# findings" is indistinguishable from "everything is fine" and lets the gate sit
-# inert unnoticed (the #538/#571 sentinel discipline). The PLANNER's tolerance
-# for this failure is separate — it catches the non-zero exit and proceeds with
-# a note (#756 AC12) — but the scanner itself refuses.
-_ENGINE="${_here}/sizing.sh"
-if [ ! -f "$_ENGINE" ]; then
-    echo "Error: plan-lens requires the sibling sizing.sh LOC engine; not found." >&2
-    echo "  This scanner refuses to report 'no findings' when it cannot scan." >&2
-    exit 2
-fi
-if ! command -v awk >/dev/null 2>&1; then
-    echo "Error: plan-lens requires either python3>=3.11 or awk; found neither." >&2
-    exit 2
-fi
 
 # estimate_for PATH — estimated added lines for PATH, or 0.
 #
@@ -233,11 +201,58 @@ estimate_for() {
     ' "$ESTIMATES"
 }
 
+assert_file_list_shape "$FILE_LIST"
+
+# Headroom band — mirrors DEFAULT_MIN_ESTIMATE in plan-lens.py and
+# thresholds.yml § plan_size_thresholds. The floor exists so a file one line
+# under budget does not fire on a 1-line estimate; that is noise, and noise is
+# how a lens gets turned off.
+PLAN_HEADROOM_MIN_ESTIMATE="${PLAN_HEADROOM_MIN_ESTIMATE:-25}"
+# Validated, not merely defaulted — mirrors _int_env() in plan-lens.py, which
+# falls back on a non-integer AND on a negative. Without this the bash twin
+# passes any string straight to awk, where a non-numeric compares as 0 (so every
+# estimate clears the floor) and a negative does the same — the floor silently
+# inverts instead of being ignored, and the two impls disagree about what a
+# malformed override means.
+case "$PLAN_HEADROOM_MIN_ESTIMATE" in
+    '' | *[!0-9]*) PLAN_HEADROOM_MIN_ESTIMATE=25 ;;
+esac
+
+# --- fail loud when the LOC engine is missing --------------------------------
+# A scanner with no engine must NOT exit 0 with no findings: a clean "no
+# findings" is indistinguishable from "everything is fine" and lets the gate sit
+# inert unnoticed (the #538/#571 sentinel discipline). The PLANNER's tolerance
+# for this failure is separate — it catches the non-zero exit and proceeds with
+# a note (#756 AC12) — but the scanner itself refuses.
+_ENGINE="${_here}/sizing.sh"
+if [ ! -f "$_ENGINE" ]; then
+    echo "Error: plan-lens requires the sibling sizing.sh LOC engine; not found." >&2
+    echo "  This scanner refuses to report 'no findings' when it cannot scan." >&2
+    exit 2
+fi
+if ! command -v awk >/dev/null 2>&1; then
+    echo "Error: plan-lens requires either python3>=3.11 or awk; found neither." >&2
+    exit 2
+fi
+
 HAVE_ESTIMATE=0
 if [ -n "$ESTIMATES" ] && [ -f "$ESTIMATES" ] &&
     LC_ALL=C command awk -F'\t' 'NF >= 2 && $1 ~ /^[0-9]+$/ { found = 1; exit } END { exit !found }' "$ESTIMATES"; then
     HAVE_ESTIMATE=1
 fi
+
+# Captured, mirroring measure_all() in plan-lens.py: a FAILED engine is fatal
+# (exit 2, never a silent empty scan), while a SUCCESSFUL engine's stderr is
+# dropped. The engine re-runs the shape guard on the same list, and its "no path
+# listed exists" warning is false for a list of planned new files (#1279) --
+# this scanner's own guard, above, is the one that knows about them.
+_engine_rc=0
+_measured="$(command bash "$_ENGINE" --measure "$FILE_LIST" 2>/dev/null)" || _engine_rc=$?
+if [ "$_engine_rc" -ne 0 ]; then
+    echo "Error: plan-lens could not run the sizing engine (exit ${_engine_rc}); rerun sizing.sh --measure on the list to see why." >&2
+    exit 2
+fi
+[ -n "$_measured" ] || exit 0
 
 # Measure every candidate once through the shared engine, then project.
 # `comment_pct` and `generated` are POSITIONAL PLACEHOLDERS, not dead variables:
@@ -247,12 +262,28 @@ fi
 # rename to `_unused` would be a lie about the contract; dropping them would
 # silently shift `lang` into `generated`.
 # shellcheck disable=SC2034
-command bash "$_ENGINE" --measure "$FILE_LIST" | while IFS="$(printf '\t')" read -r \
+command printf '%s\n' "$_measured" | while IFS="$(printf '\t')" read -r \
     path total production units comment_pct generated lang \
     loc_warn loc_high b_warn b_high b_type b_cat; do
 
     [ -n "$path" ] || continue
     estimate="$(estimate_for "$path")"
+
+    # A planned NEW file (#1279): sizing's measure mode reports it as a zero-line
+    # record. With no estimate it cannot be sized at all -- say so on stderr, so
+    # "not sized" never reads as "under budget". Mirrors scan_record() in
+    # plan-lens.py; the path is sanitized exactly as the shape guard does.
+    missing=0
+    if [ ! -e "$path" ]; then
+        missing=1
+        if [ "$estimate" -le 0 ]; then
+            _safe_path="$(command printf '%s' "$path" |
+                command tr -d '\000-\010\013-\037\177' |
+                command sed -E "s/(${_PRESCAN_BIDI_BYTES})//g")"
+            echo "Note: plan-lens: ${_safe_path} does not exist and has no estimate -- not sized" >&2
+            continue
+        fi
+    fi
 
     LC_ALL=C command awk \
         -v path="$path" -v total="$total" -v production="$production" \
@@ -261,6 +292,7 @@ command bash "$_ENGINE" --measure "$FILE_LIST" | while IFS="$(printf '\t')" read
         -v b_warn="$b_warn" -v b_high="$b_high" \
         -v b_type="$b_type" -v b_cat="$b_cat" \
         -v estimate="$estimate" -v have_estimate="$HAVE_ESTIMATE" \
+        -v missing="$missing" \
         -v min_estimate="$PLAN_HEADROOM_MIN_ESTIMATE" '
     function emit(line_no, category, evidence, certainty) {
         printf "%s\t%d\t%s\t%s\t%s\n", path, line_no, category, evidence, certainty
@@ -278,6 +310,19 @@ command bash "$_ENGINE" --measure "$FILE_LIST" | while IFS="$(printf '\t')" read
             category = "file-length"
             label = (lang != "") ? lang : "this file"
             unit = "production LOC"
+        }
+
+        # ---- a planned NEW file (#1279) -- the estimate IS the projection.
+        # Under budget stays silent; that one genuinely is fine.
+        if (missing == 1) {
+            if (estimate < min_estimate || estimate <= warn) exit 0
+            band = (estimate > high) ? "high" : "warning"
+            limit = (estimate > high) ? high : warn
+            certainty = (estimate > high) ? "HIGH" : "MEDIUM"
+            evidence = sprintf("new file (%s): this plan adds ~%d %s, over the %d %s budget. Split it before creating it — plan it as several files", \
+                label, estimate, unit, limit, band)
+            emit(1, "size-headroom", evidence, certainty)
+            exit 0
         }
 
         # ---- already over budget today (AC3) ----------------------------

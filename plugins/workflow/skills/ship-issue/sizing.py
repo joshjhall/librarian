@@ -680,7 +680,18 @@ def main(argv: list[str]) -> int:
     with open(file_list, encoding="utf-8", errors="replace") as fh:
         for raw in fh:
             path = raw.rstrip("\n")
-            if not path or not os.path.isfile(path):
+            if not path:
+                continue
+            # MEASURE MODE sizes a missing path as an EMPTY file (#1279). The
+            # plan lens hands this list PLANNED files, and a planned NEW file
+            # does not exist yet; skipping it dropped the planner's estimate for
+            # it on the floor, so a 1500-line new file passed the plan lens clean.
+            # Language, budget and prose class are facts about the PATH, so a
+            # zero-line record still carries the budget the estimate is graded
+            # against. Review mode is unchanged: a missing path there is a
+            # deleted file, and there is nothing to size.
+            missing = not os.path.isfile(path)
+            if missing and not measure_only:
                 continue
             low = path.lower()
             if (
@@ -690,7 +701,7 @@ def main(argv: list[str]) -> int:
             ):
                 continue
             try:
-                lines = read_lines(path)
+                lines = [] if missing else read_lines(path)
             except OSError:
                 continue
             if measure_only:

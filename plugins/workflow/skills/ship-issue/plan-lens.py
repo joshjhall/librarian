@@ -256,6 +256,37 @@ def scan_record(fields: list[str], estimate: int, have_estimate: bool) -> None:
 
     min_estimate = _int_env("PLAN_HEADROOM_MIN_ESTIMATE", DEFAULT_MIN_ESTIMATE)
 
+    # ---- a planned NEW file (#1279) ----------------------------------------
+    # sizing's measure mode reports a missing path as a zero-line record, so the
+    # estimate IS the projection. Silence here used to mean "skipped", which
+    # reads exactly like "under budget" -- the #538/#571 inert-gate shape, on the
+    # file a decomposition plan is most likely to create. Under budget stays
+    # silent (that one genuinely is fine); NO estimate says so on stderr, because
+    # an unsized file must never read as a clean one.
+    if not os.path.exists(path):
+        if estimate <= 0:
+            # Flush first: stdout is block-buffered under a pipe, and without it
+            # the note jumps ahead of earlier rows -- the bash twin emits in
+            # record order, and parity compares the interleaved stream.
+            sys.stdout.flush()
+            sys.stderr.write(
+                f"Note: plan-lens: {_strip_control(path)} does not exist and has "
+                f"no estimate -- not sized\n"
+            )
+            return
+        if estimate < min_estimate or estimate <= warn:
+            return
+        band = "high" if estimate > high else "warning"
+        limit = high if estimate > high else warn
+        certainty = "HIGH" if estimate > high else "MEDIUM"
+        evidence = (
+            f"new file ({label}): this plan adds ~{estimate} {unit}, over the "
+            f"{limit} {band} budget. Split it before creating it — plan it as "
+            f"several files"
+        )
+        emit(path, 1, "size-headroom", evidence, certainty)
+        return
+
     # ---- already over budget today (AC3) -----------------------------------
     if current > warn:
         band = "high" if current > high else "warning"
@@ -335,9 +366,12 @@ def _strip_control(text: str) -> str:
 _DIFF_PREFIXES = ("diff --git ", "--- ", "+++ ", "@@ ")
 
 
-def assert_file_list_shape(paths: list[str], list_path: str, tool: str) -> int:
+def assert_file_list_shape(
+    paths: list[str], list_path: str, tool: str, planned: dict[str, int] | None = None
+) -> int:
     """Return 1 when PATHS is a diff (caller must exit), else 0. Warns on stderr
-    when nothing in a non-empty list resolves."""
+    when nothing in a non-empty list resolves. A path with a positive estimate in
+    PLANNED resolves too: it is a planned new file, sized from that estimate."""
     total = 0
     resolved = 0
     for line in paths:
@@ -359,7 +393,7 @@ def assert_file_list_shape(paths: list[str], list_path: str, tool: str) -> int:
                 + " scan.\n"
             )
             return 1
-        if os.path.exists(line):
+        if os.path.exists(line) or (planned or {}).get(line, 0) > 0:
             resolved += 1
 
     if total > 0 and resolved == 0:
@@ -387,12 +421,17 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(f"Error: file list not found: {file_list}\n")
         return 1
 
+    # Estimates are read BEFORE the shape guard: a planned new file named in the
+    # sidecar is sized from its estimate (#1279), so it counts as resolved.
+    estimates = read_estimates(argv[2]) if len(argv) > 2 else {}
+
     with open(file_list, encoding="utf-8", errors="replace") as _fh:
         _paths = [ln.rstrip("\n") for ln in _fh]
-    if assert_file_list_shape(_paths, file_list, os.path.basename(__file__)):
+    if assert_file_list_shape(
+        _paths, file_list, os.path.basename(__file__), planned=estimates
+    ):
         return 1
 
-    estimates = read_estimates(argv[2]) if len(argv) > 2 else {}
     have_estimate = bool(estimates)
 
     for fields in measure_all(file_list):
