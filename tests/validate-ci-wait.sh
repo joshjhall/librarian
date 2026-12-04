@@ -732,6 +732,27 @@ test_expect_head_must_be_a_sha() {
     done
 }
 
+# The checks path resolves the head twice per poll; a failure at EITHER read is
+# exit 3 with no result — an unpinned state must never stand in for a pinned one.
+test_checks_path_head_errors_fail_loud() {
+    need_jq || return 0
+    local heads
+    for heads in 'VIEWERR' 'not-a-sha' "$SHA_A VIEWERR" "$SHA_A not-a-sha"; do
+        reset "$GREEN"
+        # shellcheck disable=SC2086 # word-split on purpose: one head per line
+        command printf '%s\n' $heads >"$SB/heads"
+        run_cw 7 --level 3
+        assert_exit 3 "$RC" "head read sequence '$heads' on the checks path -> exit 3"
+        assert_not_contains "$OUT" "result=" "no result for head sequence '$heads'"
+    done
+    reset "$GREEN"
+    command printf '%s\n' "$SHA_A" "$SHA_A" "VIEWERR" >"$SB/heads"
+    # Make poll 1 pending so a poll 2 happens and its first read is the one that fails.
+    command printf '[]\n' >"$SB/checks.$SHA_A"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a head read failing on a LATER poll -> exit 3"
+}
+
 # Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;
 # with it, never. Exit codes are identical either way.
 test_unpinned_warning_once_without_flag() {
@@ -794,6 +815,7 @@ run_test test_head_catches_up_then_passes "head catches up mid-wait -> pass for 
 run_test test_head_moving_mid_read_is_pending "head moving between reads -> pending"
 run_test test_every_verdict_names_its_head "every verdict carries head="
 run_test test_expect_head_must_be_a_sha "--expect-head must be a full SHA"
+run_test test_checks_path_head_errors_fail_loud "checks-path head read errors (either bracket read) -> exit 3"
 run_test test_unpinned_warning_once_without_flag "unpinned warning: once without --expect-head, never with"
 
 generate_report
