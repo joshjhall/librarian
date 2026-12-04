@@ -100,6 +100,15 @@ n="$(wc -l <"$sb/gh.log")"; n=$((n))
 total="$(wc -l <"$sb/states")"; total=$((total))
 [ "$n" -le "$total" ] || n="$total"
 line="$(sed -n "${n}p" "$sb/states")"
+# Head-keyed checks (#1271): when $sb/checks.<sha> exists for the head the last
+# `pr view` answered, it replaces the states sequence — so an old head can be
+# green while the new head has no checks, exactly the post-push race.
+v="$(wc -l <"$sb/view.log")"; v=$((v))
+vt="$(wc -l <"$sb/heads")"; vt=$((vt))
+[ "$v" -le "$vt" ] || v="$vt"
+[ "$v" -ge 1 ] || v=1
+cur="$(sed -n "${v}p" "$sb/heads")"
+[ -f "$sb/checks.$cur" ] && line="$(cat "$sb/checks.$cur")"
 case "$line" in
     ERROR) echo "HTTP 502: bad gateway" >&2; exit 1 ;;
     NOCHECKS) echo "no checks reported on the 'feature/x' branch" >&2; exit 1 ;;
@@ -140,7 +149,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.*
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.*
     : >"$SB/gh.log"
     : >"$SB/view.log"
     : >"$SB/runs.log"
@@ -630,6 +639,121 @@ test_fallback_forwards_repo() {
     assert_equals "$SHA_A octo/demo" "$(command head -n 1 "$SB/runs.log")" "--repo reaches gh run list"
 }
 
+# --- 6. Head pinning (#1271) ----------------------------------------------------------
+GREEN='[{"bucket":"pass"}]'
+
+# The race itself: the push landed (B) but GitHub's PR head still names the old
+# green commit (A). Unpinned, poll 1 reads A's checks and passes at elapsed 0.
+test_stale_head_with_green_checks_is_pending() {
+    need_jq || return 0
+    reset '[]'
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "the old head's green checks never pass the expected head"
+    assert_equals "pending" "$(val result "$OUT")" "result=pending, not pass"
+    assert_equals "$SHA_A" "$(val head "$OUT")" "head= names the commit actually read"
+    assert_contains "$OUT" "not the expected $SHA_B" "the mismatch is named"
+    local notes
+    notes="$(command printf '%s\n' "$OUT" | command grep -c 'waiting for it to catch up' || true)"
+    assert_equals "1" "$notes" "the mismatch note is printed once, not every poll"
+}
+
+# The new head with ZERO registered checks is pending, while the old one is green.
+test_new_head_with_no_checks_is_pending() {
+    need_jq || return 0
+    reset '[]'
+    command printf '%s\n' "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '[]\n' >"$SB/checks.$SHA_B"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "0 check runs on the head SHA is pending"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "head=B"
+}
+
+# The PR head catches up mid-wait: pending while A, pass once B is green.
+test_head_catches_up_then_passes() {
+    need_jq || return 0
+    reset '[]'
+    # Two head reads per poll: poll 1 sees A, A; poll 2 onward sees B.
+    command printf '%s\n' "$SHA_A" "$SHA_A" "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_B"
+    run_cw 7 --level 3 --expect-head "$SHA_B"
+    assert_exit 0 "$RC" "pass once the expected head is green"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "the pass is for B"
+    assert_equals "2" "$(polls)" "poll 1 (stale head) did not decide"
+}
+
+# The head moves between the two bracket reads: the checks state may be
+# either commit's, so it is pending — even with no --expect-head.
+test_head_moving_mid_read_is_pending() {
+    need_jq || return 0
+    reset '[]'
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/heads"
+    command printf '%s\n' "$GREEN" >"$SB/checks.$SHA_A"
+    command printf '[]\n' >"$SB/checks.$SHA_B"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "A's green checks read while the head moved to B never pass"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "head= is the post-read head"
+}
+
+# Every verdict names its head, on both sources and every exit that emits one.
+test_every_verdict_names_its_head() {
+    need_jq || return 0
+    local spec want lvl
+    for spec in "0:3:$GREEN" '1:3:[{"bucket":"fail"}]' '8:2:[]' '9:3:[]'; do
+        want="${spec%%:*}"
+        lvl="${spec#*:}"
+        lvl="${lvl%%:*}"
+        reset "${spec#*:*:}"
+        run_cw 7 --level "$lvl" --expect-head "$SHA_A"
+        assert_exit "$want" "$RC" "checks source, exit $want"
+        assert_equals "$SHA_A" "$(val head "$OUT")" "checks source, exit $want carries head="
+    done
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "actions source passes"
+    assert_equals "$SHA_A" "$(val head "$OUT")" "actions source carries head="
+    # The fallback honors --expect-head too.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "actions source: a stale head's green runs never pass"
+}
+
+test_expect_head_must_be_a_sha() {
+    local bad
+    for bad in nope "${SHA_A%a}" "${SHA_A}a" "$(command printf '%s' "$SHA_A" | command tr a A)"; do
+        reset '[]'
+        run_cw 7 --level 3 --expect-head "$bad"
+        assert_exit 2 "$RC" "--expect-head '$bad' is a usage error"
+        assert_equals "0" "$(polls)" "no poll on a bad --expect-head"
+    done
+}
+
+# Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;
+# with it, never. Exit codes are identical either way.
+test_unpinned_warning_once_without_flag() {
+    need_jq || return 0
+    local n
+    reset '[]' '[]' "$GREEN"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "unpinned run still passes with exit 0"
+    n="$(command printf '%s\n' "$OUT" | command grep -c 'not pinned to a pushed SHA' || true)"
+    assert_equals "1" "$n" "the unpinned warning appears exactly once over a 3-poll wait"
+    reset '[]' '[]' "$GREEN"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "pinned run passes with the same exit 0"
+    assert_not_contains "$OUT" "not pinned to a pushed SHA" "no unpinned warning with --expect-head"
+    reset '[]'
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "unpinned checkpoint exit unchanged"
+    reset '[]'
+    run_cw 7 --level 2 --expect-head "$SHA_A"
+    assert_exit 8 "$RC" "pinned checkpoint exit unchanged"
+}
+
 run_test test_all_pass_exits_0 "all checks pass -> exit 0"
 run_test test_fail_exits_1 "a failed check -> exit 1"
 run_test test_cancel_is_a_fail "a cancelled check -> exit 1"
@@ -664,5 +788,12 @@ run_test test_fallback_trigger_is_narrow "only the PAT refusal at exit 1 trigger
 run_test test_fallback_head_errors_fail_loud "head-SHA errors fail loud"
 run_test test_fallback_full_page_fails_loud "a full page of runs fails loud (truncation)"
 run_test test_fallback_forwards_repo "--repo reaches the fallback calls"
+run_test test_stale_head_with_green_checks_is_pending "stale PR head with green checks -> pending (#1271)"
+run_test test_new_head_with_no_checks_is_pending "new head with 0 checks -> pending"
+run_test test_head_catches_up_then_passes "head catches up mid-wait -> pass for B"
+run_test test_head_moving_mid_read_is_pending "head moving between reads -> pending"
+run_test test_every_verdict_names_its_head "every verdict carries head="
+run_test test_expect_head_must_be_a_sha "--expect-head must be a full SHA"
+run_test test_unpinned_warning_once_without_flag "unpinned warning: once without --expect-head, never with"
 
 generate_report

@@ -52,15 +52,23 @@ slow CI run never blocks indefinitely):
 
   ```bash
   # substitute <skill-base-dir>: next-issue/worktree-safe-recipes.md (#815)
-  <skill-base-dir>/../../scripts/ci-wait.sh {pr_number} --level {N}
+  <skill-base-dir>/../../scripts/ci-wait.sh {pr_number} --level {N} --expect-head {sha}
   ```
+
+  `{sha}` is the commit you just pushed: run `git rev-parse HEAD` as its **own**
+  command and paste the literal 40-char value, because a `$(…)` in the recipe is
+  refused (#815). **Without `--expect-head` a just-pushed head can pass on the
+  previous commit's green checks** (#1271). GitHub's PR head lags the push, so
+  the waiter warns once on stderr that the result is unpinned. Every verdict
+  prints `head=<sha>`. Merge only that commit, with
+  `gh pr merge {pr_number} --match-head-commit {head}`.
 
   **Do not hand-write the loop, and never use `gh pr checks --watch` alone.**
   A loop that reads the check state into a variable (`s=$(gh pr checks …)`)
   is refused in a worktree-isolated session, and `--watch` is accepted but has
   **no ceiling** — it never consults `ci-wait-timeout.sh`, which is the #327
   wedge shape. Read the waiter's exit code and its `key=value` output
-  (`result`, `verdict`, `elapsed_min`, `extensions_used`, `ceiling_min`):
+  (`result`, `verdict`, `elapsed_min`, `extensions_used`, `ceiling_min`, `head`):
 
   | exit | Do |
   | --- | --- |

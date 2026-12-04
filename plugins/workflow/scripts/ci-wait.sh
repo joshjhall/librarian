@@ -20,10 +20,13 @@
 # Usage:
 #   ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
 #              [--interval S] [--repo OWNER/NAME] [--require-checks-api]
+#              [--expect-head SHA]
 #
 #   --elapsed-min / --extensions-used resume an earlier wait (after an L1-L2
 #   checkpoint "Extend", re-invoke with the values this script printed).
 #   --interval defaults to 30 s.
+#   --expect-head is the 40-hex SHA the caller just pushed (#1271): until the
+#   PR's head IS that commit, every poll is pending (see "Head pinning" below).
 #
 # Stdout: `key=value` lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   result           pass | fail | pending
@@ -33,6 +36,8 @@
 #   extensions_used  K after any auto-granted (L3-L4) extensions
 #   ceiling_min      the hard cap ci-wait-timeout.sh reported
 #   source           checks | actions — which API decided `result` (below)
+#   head             the PR head SHA `result` was computed for — compare it
+#                    with the SHA you merge (`gh pr merge --match-head-commit`)
 #
 # Exit codes — each one a distinct next action for the caller:
 #   0  CI passed             -> proceed to the review loop
@@ -47,6 +52,16 @@
 # What counts as pending: any check in bucket `pending`, AND an EMPTY check list.
 # A PR whose workflows have not registered yet reports zero checks; reading that
 # as green would merge on CI that never ran — silence reading as a pass.
+#
+# Head pinning (#1271). Right after a push, GitHub's PR head can still name the
+# PREVIOUS commit, and `gh pr checks` then reports that commit's green checks:
+# a pass at elapsed 0, for a commit nobody is about to merge. Reading the PR's
+# headRefOid cannot see this — it is stale in the same way — so only the caller,
+# which knows what it pushed, can: with --expect-head, any other head is
+# pending (still bounded by the ceiling, so a SHA that never arrives ends at
+# exit 8/9, never 0). Every checks read is also bracketed by two headRefOid
+# reads; a head that moved between them is pending, since the state may
+# describe either commit. `head=` names the commit the verdict covers.
 #
 # Fine-grained PAT fallback (#1272): `gh pr checks` needs `checks=read`, which
 # GitHub grants only to GitHub Apps — a fine-grained PAT can never hold it, so
@@ -80,6 +95,7 @@ POLL_TIMEOUT_SECS="${LIBRARIAN_CI_WAIT_POLL_TIMEOUT:-60}"
 
 USAGE="Usage: ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
                   [--interval S] [--repo OWNER/NAME] [--require-checks-api]
+                  [--expect-head SHA]
 env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      (read by ci-wait-timeout.sh), LIBRARIAN_CI_WAIT_POLL_TIMEOUT,
      LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API"
@@ -96,6 +112,14 @@ is_nonneg_int() {
     esac
 }
 
+# is_sha <s> — a full 40-char lowercase hex commit SHA.
+is_sha() {
+    case "$1" in
+        '' | *[!0-9a-f]*) return 1 ;;
+    esac
+    [ "${#1}" -eq 40 ]
+}
+
 # --- Arguments -----------------------------------------------------------------
 pr=""
 level=""
@@ -103,11 +127,12 @@ carried_min="0"
 ext_used="0"
 interval="30"
 repo=""
+expect_head=""
 require_checks="${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}"
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --level | --elapsed-min | --extensions-used | --interval | --repo)
+        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --level) level="$2" ;;
@@ -115,6 +140,7 @@ while [ "$#" -gt 0 ]; do
                 --extensions-used) ext_used="$2" ;;
                 --interval) interval="$2" ;;
                 --repo) repo="$2" ;;
+                --expect-head) expect_head="$2" ;;
             esac
             shift 2
             ;;
@@ -141,6 +167,8 @@ is_nonneg_int "$pr" || die_usage "PR must be a number, got '$pr'"
 is_nonneg_int "$carried_min" || die_usage "--elapsed-min must be a non-negative integer, got '$carried_min'"
 is_nonneg_int "$ext_used" || die_usage "--extensions-used must be a non-negative integer, got '$ext_used'"
 is_nonneg_int "$interval" || die_usage "--interval must be a non-negative integer, got '$interval'"
+[ -z "$expect_head" ] || is_sha "$expect_head" ||
+    die_usage "--expect-head must be a full 40-char lowercase hex SHA, got '$expect_head'"
 case "$require_checks" in
     0 | 1) ;;
     *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$require_checks'" ;;
@@ -207,9 +235,46 @@ gh_bounded() {
     bounded_run "$POLL_TIMEOUT_SECS" gh "$@"
 }
 
-# poll_checks — one read of the checks API. Prints `checks <word>`, or the bare
-# token `pat-refused` when the token cannot read checks at all.
+# resolve_head — print the PR's current head SHA (gh pr view headRefOid). Any
+# failure, or an answer that is not a full SHA, is exit 3: an unpinned verdict
+# must never stand in for a pinned one.
+resolve_head() {
+    local rc=0 sha
+    sha="$(gh_bounded pr view "$pr" ${repo_args[@]+"${repo_args[@]}"} \
+        --json headRefOid --jq .headRefOid)" || rc=$?
+    if [ "$rc" -eq 124 ]; then
+        command printf 'ci-wait: gh pr view %s did not answer within %ss\n' "$pr" "$POLL_TIMEOUT_SECS" >&2
+        return 3
+    elif [ "$rc" -ne 0 ]; then
+        command printf 'ci-wait: gh pr view %s failed (exit %s): %s\n' "$pr" "$rc" "$sha" >&2
+        return 3
+    fi
+    is_sha "$sha" || {
+        command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$sha" >&2
+        return 3
+    }
+    command printf '%s' "$sha"
+}
+
+# poll_checks — one read of the checks API, pinned to the PR head. Prints
+# `checks <word> <sha>`, or the bare token `pat-refused` when the token cannot
+# read checks at all. The checks read sits between two head reads: if the head
+# moved in between, the state may be either commit's, so it is pending.
 poll_checks() {
+    local before after word
+    before="$(resolve_head)" || return 3
+    word="$(read_checks)" || return 3
+    if [ "$word" = pat-refused ]; then
+        command printf 'pat-refused'
+        return 0
+    fi
+    after="$(resolve_head)" || return 3
+    [ "$before" = "$after" ] || word="pending"
+    command printf 'checks %s %s' "$word" "$after"
+}
+
+# read_checks — the bare checks-API word: pass | fail | pending | pat-refused.
+read_checks() {
     local rc=0 out
     out="$(gh_bounded pr checks "$pr" ${repo_args[@]+"${repo_args[@]}"} \
         --json bucket --jq "$JQ_REDUCE")" || rc=$?
@@ -229,12 +294,12 @@ poll_checks() {
             ;;
     esac
     case "$out" in
-        pass | fail | pending) command printf 'checks %s' "$out" ;;
+        pass | fail | pending) command printf '%s' "$out" ;;
         # A PR whose workflows have not registered yet makes gh exit 1 with this
         # diagnostic instead of printing `[]`. It is the same race the empty-list
         # rule covers, so it is pending, never a hard failure on poll 1.
         "no checks reported on the "*)
-            [ "$rc" -eq 1 ] && command printf 'checks pending' && return 0
+            [ "$rc" -eq 1 ] && command printf 'pending' && return 0
             command printf 'ci-wait: unexpected gh output (exit %s): %s\n' "$rc" "$out" >&2
             return 3
             ;;
@@ -261,25 +326,7 @@ poll_checks() {
 # about the new one.
 poll_actions() {
     local rc=0 sha out
-    sha="$(gh_bounded pr view "$pr" ${repo_args[@]+"${repo_args[@]}"} \
-        --json headRefOid --jq .headRefOid)" || rc=$?
-    if [ "$rc" -eq 124 ]; then
-        command printf 'ci-wait: gh pr view %s did not answer within %ss\n' "$pr" "$POLL_TIMEOUT_SECS" >&2
-        return 3
-    elif [ "$rc" -ne 0 ]; then
-        command printf 'ci-wait: gh pr view %s failed (exit %s): %s\n' "$pr" "$rc" "$sha" >&2
-        return 3
-    fi
-    case "$sha" in
-        *[!0-9a-f]* | '')
-            command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$sha" >&2
-            return 3
-            ;;
-    esac
-    [ "${#sha}" -eq 40 ] || {
-        command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$sha" >&2
-        return 3
-    }
+    sha="$(resolve_head)" || return 3
     out="$(gh_bounded run list --commit "$sha" ${repo_args[@]+"${repo_args[@]}"} \
         --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,createdAt,status,conclusion --jq "$JQ_RUNS")" || rc=$?
     if [ "$rc" -eq 124 ]; then
@@ -319,16 +366,22 @@ EOF
 }
 
 emit() {
-    command printf 'result=%s\nverdict=%s\nelapsed_min=%s\nextensions_used=%s\nceiling_min=%s\nsource=%s\n' \
-        "$1" "$verdict" "$elapsed" "$ext_used" "$ceiling" "$source"
+    command printf 'result=%s\nverdict=%s\nelapsed_min=%s\nextensions_used=%s\nceiling_min=%s\nsource=%s\nhead=%s\n' \
+        "$1" "$verdict" "$elapsed" "$ext_used" "$ceiling" "$source" "$head"
 }
 
 # --- Loop -----------------------------------------------------------------------
+# Without --expect-head the verdict is pinned only to whatever GitHub calls the
+# PR head, which lags a push. Say so once, on stderr: exit codes are unchanged.
+[ -n "$expect_head" ] || command printf '%s\n' "ci-wait: warning: no --expect-head, so this result is not pinned to a pushed SHA — a just-pushed head can read the previous commit's green checks (#1271)" >&2
+
 start="$(command date +%s)"
 verdict="-"
 elapsed="$carried_min"
 ceiling="-"
 source="checks"
+head="-"
+head_noted=0
 
 while :; do
     if [ "$source" = checks ]; then
@@ -341,9 +394,17 @@ while :; do
     if [ "$source" = actions ]; then
         polled="$(poll_actions)" || exit 3
     fi
-    # `<source> <word> [sha]` — the word is the second field.
+    # `<source> <word> <sha>` — the word is the second field, the SHA the third.
     state="${polled#* }"
+    head="${state#* }"
     state="${state%% *}"
+    # The PR has not caught up to the caller's push: whatever its checks say,
+    # they are about another commit.
+    if [ -n "$expect_head" ] && [ "$head" != "$expect_head" ]; then
+        state="pending"
+        [ "$head_noted" = 1 ] || command printf 'ci-wait: PR head is %s, not the expected %s — waiting for it to catch up\n' "$head" "$expect_head" >&2
+        head_noted=1
+    fi
     now="$(command date +%s)"
     elapsed=$((carried_min + (now - start) / 60))
 
