@@ -7,6 +7,7 @@
 #   `!:` breaking-change header               -> 1
 #   `{scope}` placeholder / scope-less `fix:` -> 0   (the control)
 #   prose like `run(s):`                      -> 0   (type whitelist)
+#   plural `test(s):` / `fix(es):`            -> 0; beside a literal -> 1
 #   marker-exempted literal                   -> 0
 #   uppercase / digit-leading literal scope   -> 1   (not just lowercase)
 #   zero markdown files under the root        -> 1   (floor, never vacuous)
@@ -67,6 +68,17 @@ or scope-less `fix: …`, or `{type}({scope}): {description}`'
 test_prose_parens_pass() {
     run_case 'the non-opus run(s): the sonnet result; unknown key(s): x'
     assert_equals "0" "$RC" "non-commit-type prose with (s): is not a header"
+}
+
+test_plural_prose_passes() {
+    run_case 'rerun the failing test(s): then any fix(es): land'
+    assert_equals "0" "$RC" "a plural suffix on a type word is prose, not a scope"
+}
+
+test_plural_beside_literal_fires() {
+    run_case 'the test(s): and then commit `fix(review): x`'
+    assert_equals "1" "$RC" "a real literal on a line with plural prose still fails"
+    assert_contains "$OUT" "SKILL.md:1:" "the line is named"
 }
 
 test_marker_exempts() {
@@ -148,6 +160,8 @@ run_test test_literal_scopes_fire "fix(review)/fix(ci) -> 1, both named"
 run_test test_breaking_bang_fires "feat(x)!: -> 1"
 run_test test_placeholder_passes "{scope} / scope-less -> 0"
 run_test test_prose_parens_pass "run(s): prose -> 0"
+run_test test_plural_prose_passes "test(s)/fix(es) prose -> 0"
+run_test test_plural_beside_literal_fires "plural + literal on one line -> 1"
 run_test test_marker_exempts "lint-allow-literal-scope -> 0"
 run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
 run_test test_non_lowercase_scope_fires "fix(Review)/chore(1243) -> 1"

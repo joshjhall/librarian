@@ -19,7 +19,8 @@
 # hardcoded as `fix(review):`), then `:` (optionally `!:`). A `{scope}`
 # placeholder starts with `{`, so it never matches; neither does a scope-less
 # `fix: …`. The type list is a WHITELIST so prose like `run(s):` or
-# `dimension(s):` is not mistaken for a commit header.
+# `dimension(s):` is not mistaken for a commit header, and a bare plural suffix
+# on a whitelisted word (`test(s):`, `fix(es):`) is erased before matching.
 #
 # WHY plugins/workflow ONLY: that plugin is what golems execute. dev-core's
 # git-workflow style guide quotes `fix(auth): …` as an EXAMPLE of a well-formed
@@ -65,8 +66,12 @@ HITS=""
 while IFS= read -r md; do
     [ -n "$md" ] || continue
     FILES=$((FILES + 1))
+    # Plural prose — `test(s):`, `fix(es):` — reads as a header to PATTERN, so
+    # erase those suffixes first. Rewriting rather than skipping the line keeps a
+    # real literal on the same line visible; sed preserves line numbering.
     # `|| true`: grep exits 1 on no match, which `set -e` would treat as fatal.
-    matches="$({ command grep -nE -- "$PATTERN" "$md" 2>/dev/null || true; })"
+    matches="$({ command sed -E "s/(${TYPES})\\((e?s)\\)(!?:)/\\1\\3/g" "$md" 2>/dev/null |
+        command grep -nE -- "$PATTERN" || true; })"
     [ -n "$matches" ] || continue
     while IFS= read -r hit; do
         [ -n "$hit" ] || continue

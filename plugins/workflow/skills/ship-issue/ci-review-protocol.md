@@ -267,8 +267,8 @@ The instrument itself is permanent: every harness result still reports
 time should a cycle ever raise a real suspicion about how `nature` is assigned.
 
 e. **If any fixes were applied this cycle**: commit `fix({scope}): address review
-cycle {cycle} findings` (`{scope}` per `execute-protocol.md` § *Resolving
-`{scope}`*), `git push`, and re-run the CI-monitor sub-step above.
+cycle {cycle} findings` (scope: `execute-protocol.md` § *Resolving `{scope}`*),
+`git push`, re-run the CI-monitor sub-step (wait for green, auto-fix via `ci-fixer`).
 
 <!-- budget-check-site: review-cycle -->
 **Context budget, every cycle (#1057)** — the loop is where a golem grows most:
