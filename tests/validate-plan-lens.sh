@@ -813,14 +813,22 @@ test_plan_lens_unestimated_missing_list_still_warns() {
 # A listed DIRECTORY exists but is not a file: measure mode skips it (it is not
 # a planned new file), so it is neither sized as 0 lines nor called "new".
 test_measure_mode_skips_a_directory() {
-    local dir="$WORKDIR/a_dir.py" list="$WORKDIR/dir-list.txt" m_out
+    # A regular file rides in the same list as the POSITIVE CONTROL: without it,
+    # an engine that crashed or never ran would also emit nothing for the
+    # directory, and the assertion could not tell a correct skip from no scan.
+    local dir="$WORKDIR/a_dir.py" ctl="$WORKDIR/ctl.py" list="$WORKDIR/dir-list.txt"
+    local m_out rc=0
     command mkdir -p "$dir"
-    command printf '%s\n' "$dir" >"$list"
-    m_out="$(SIZING_FORCE_BASH=1 command bash "$SIZING_SH" --measure "$list" 2>/dev/null || true)"
-    assert_equals "" "$m_out" "measure mode emits no record for a directory (bash)"
+    make_py_file "$ctl" 3
+    command printf '%s\n%s\n' "$dir" "$ctl" >"$list"
+    m_out="$(SIZING_FORCE_BASH=1 command bash "$SIZING_SH" --measure "$list" 2>/dev/null)" || rc=$?
+    assert_equals "0" "$rc" "measure mode exits 0 on a list holding a directory (bash)"
+    assert_contains "$m_out" "$(command printf '%s\t' "$ctl")" \
+        "the regular file in the same list IS measured (the scan ran)"
+    assert_not_contains "$m_out" "$dir" "measure mode emits no record for a directory (bash)"
     if [ "$HAVE_PY" = "1" ]; then
-        assert_equals "" "$(command python3 "$SIZING_PY" --measure "$list" 2>/dev/null || true)" \
-            "measure mode emits no record for a directory (python)"
+        assert_equals "$m_out" "$(command python3 "$SIZING_PY" --measure "$list" 2>/dev/null || true)" \
+            "the directory is skipped identically in python"
     fi
 }
 
