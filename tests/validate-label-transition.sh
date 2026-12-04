@@ -399,6 +399,30 @@ test_detect_no_remotes_defaults_to_gh() {
     command rm -rf "$sb"
 }
 
+# Outside any git repo: both git reads FAIL rather than print nothing, and the
+# transition must still land on the gh default with exit 0 — a detector that
+# returned non-zero here would abort the whole script under `set -e` at its
+# `_lt_platform="$(lt_detect_platform)"` call site (mutation-checked). NOT
+# pinned: the `|| true` guards inside the detector. errexit is off inside a
+# command substitution without `inherit_errexit`, so removing them changes
+# nothing observable. GIT_CEILING_DIRECTORIES stops discovery from climbing
+# into an enclosing repo above the sandbox.
+test_detect_outside_a_repo_defaults_to_gh() {
+    local sb
+    sb="$(new_sandbox)"
+    command mkdir -p "$sb/norepo"
+    plant_label_stub "$sb" gh status/pr-pending
+    plant_label_stub "$sb" glab status/pr-pending
+    RUN_OUT="$(cd "$sb/norepo" && command env -uBASH_ENV "${GIT_SCRUB[@]/#/-u}" \
+        "${GIT_HERMETIC[@]}" "GIT_CEILING_DIRECTORIES=$sb" \
+        "PATH=$sb/bin:$PATH" "$REAL_BASH" "$LT" set 1311 \
+        --add status/pr-pending 2>&1)" && RUN_RC=0 || RUN_RC=$?
+    assert_equals "0" "$RUN_RC" "Autodetect outside a repo still exits 0"
+    assert_contains "$(calls_log "$sb")" "issue edit 1311 --add-label" \
+        "Outside a repo, the gh default answers"
+    command rm -rf "$sb"
+}
+
 # --- Dispatch ---------------------------------------------------------------
 
 test_suite "label-transition.sh (#636/#921)"
@@ -413,6 +437,7 @@ run_test test_detect_github_origin_with_gitlab_mirror "Autodetect: GitHub origin
 run_test test_detect_falls_back_to_first_remote_without_origin "Autodetect falls back to the first-sorted remote without origin"
 run_test test_detect_unrecognised_origin_is_final "Autodetect: an unrecognised origin is still final"
 run_test test_detect_no_remotes_defaults_to_gh "Autodetect: no remotes takes the gh default"
+run_test test_detect_outside_a_repo_defaults_to_gh "Autodetect outside a git repo takes the gh default"
 run_test test_absent_cli_exits_77 "Absent CLI exits the 77 sentinel"
 run_test test_usage_errors_exit_2 "Usage errors exit 2"
 
