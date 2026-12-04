@@ -394,6 +394,15 @@ verify_text() {
     # refusal rather than a clear-and-continue: whatever is already queued is
     # someone's input, and this helper must not silently discard it.
     #
+    # `suggestion` does NOT block (#1223). A dim next-prompt suggestion is ghost
+    # text, not queued input: a printable character REPLACES it rather than
+    # appending, and `Enter` does not submit it — both measured in #995
+    # (docs/verification/phantom-suggestion-e2e-995.md). So the merged-directive
+    # hazard above cannot arise from it. Refusing on it stranded exactly the
+    # golems golem-handoff-relaunch.sh exists to relaunch: one that ends its turn
+    # on a handoff gets a suggestion painted into its composer, and no keystroke
+    # clears it (Esc re-renders it), so the refusal never lifted.
+    #
     # `unknown` does NOT block here — the composer is unreadable on a pane that
     # has not repainted, and refusing on it would make the relay unusable exactly
     # when a golem is busy. The submit-side check below is what actually
@@ -403,7 +412,7 @@ verify_text() {
     # failure message tells the operator not to re-send the payload, which is
     # exactly the wrong advice when the payload never went out.
     case "$(_composer_class "$_vt_sess")" in
-        input | suggestion) return 3 ;;
+        input) return 3 ;;
     esac
 
     # Payload first, on its own — never combined with the submit.
@@ -650,7 +659,7 @@ if [ "${1:-}" = "verify-text" ]; then
         exit 0
     fi
     if [ "$vt_rc" -eq 3 ]; then
-        command echo "$vt_sess — NOT SENT: the composer already holds text." >&2
+        command echo "$vt_sess — NOT SENT: the composer already holds typed input." >&2
         command echo "  Typing appends, so relaying now would submit ONE merged directive the" >&2
         command echo "  operator never wrote. Nothing was sent. Attach and clear the prompt," >&2
         command echo "  then retry: golem-attach.sh ${vt_sess#golem-}" >&2
