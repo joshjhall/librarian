@@ -267,6 +267,14 @@ make_remote_repo() {
     shift
     command mkdir -p "$_sb/repo"
     command env "${GIT_SCRUB[@]/#/-u}" "${GIT_HERMETIC[@]}" git -C "$_sb/repo" init -q
+    # The repo must exist IN the sandbox. Without this a failed init reads as
+    # "0 remotes" below, which the zero-remote case would accept vacuously.
+    # A directory test, not a `rev-parse --absolute-git-dir` string compare: git
+    # resolves symlinks, and macOS's $TMPDIR (/var -> /private/var) would fail
+    # the compare on a repo that initialised fine.
+    _gd=false
+    [ -d "$_sb/repo/.git" ] && _gd=true
+    assert_equals "true" "$_gd" "Sandbox repo initialised inside the sandbox"
     for _pair in "$@"; do
         command env "${GIT_SCRUB[@]/#/-u}" "${GIT_HERMETIC[@]}" \
             git -C "$_sb/repo" remote add "${_pair%%=*}" "${_pair#*=}"
@@ -290,7 +298,8 @@ run_lt_detect() {
     plant_label_stub "$_sb" gh status/pr-pending
     plant_label_stub "$_sb" glab status/pr-pending
     RUN_OUT="$(cd "$_sb/repo" && command env -uBASH_ENV "${GIT_SCRUB[@]/#/-u}" \
-        "${GIT_HERMETIC[@]}" "PATH=$_sb/bin:$PATH" "$REAL_BASH" "$LT" set 1311 \
+        "${GIT_HERMETIC[@]}" "GIT_CEILING_DIRECTORIES=$_sb" \
+        "PATH=$_sb/bin:$PATH" "$REAL_BASH" "$LT" set 1311 \
         --add status/pr-pending 2>&1)" && RUN_RC=0 || RUN_RC=$?
 }
 
