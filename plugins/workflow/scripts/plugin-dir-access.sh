@@ -56,13 +56,17 @@ plugin_stable_root() {
 }
 
 # _pda_normalize <path> — expand a leading `~` to $HOME and strip trailing `/`
-# so a settings entry compares against a physical root.
+# so a settings entry compares against a physical root. With HOME unset or
+# empty the `~` is left as-is — expanding it would turn `~/x` into `/x`, which
+# could "cover" an unrelated root — and the caller skips it as non-absolute.
 _pda_normalize() {
     local p="$1"
-    case "$p" in
-        \~) p="${HOME:-}" ;;
-        \~/*) p="${HOME:-}/${p#\~/}" ;;
-    esac
+    if [ -n "${HOME:-}" ]; then
+        case "$p" in
+            \~) p="$HOME" ;;
+            \~/*) p="$HOME/${p#\~/}" ;;
+        esac
+    fi
     while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
     command printf '%s\n' "$p"
 }

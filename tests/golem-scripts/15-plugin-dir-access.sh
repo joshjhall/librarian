@@ -181,6 +181,13 @@ test_plugin_dir_covered_tilde_and_ancestor() {
     _pda_run "$sb" "$launcher" -- plugin-dir
     assert_contains "$RUN_OUT" "plugin_dir_status=covered" "an ancestor entry covers the root"
 
+    # HOME empty: `~/<rest>` must NOT collapse to `/<rest>` — here that would be
+    # the root's own absolute path, so a collapse would wrongly read as covered.
+    # shellcheck disable=SC2088  # a LITERAL ~ entry is the subject under test
+    _pda_settings "$sb/global-settings.json" "~${tree}/.claude/plugins/cache/librarian"
+    _pda_run "$sb" "$launcher" HOME= -- plugin-dir
+    assert_contains "$RUN_OUT" "plugin_dir_status=missing" "an empty HOME leaves ~ unexpanded, not covering"
+
     _pda_settings "$sb/global-settings.json" "$tree/.claude/plugins/cache/librar"
     _pda_run "$sb" "$launcher" -- plugin-dir
     assert_contains "$RUN_OUT" "plugin_dir_status=missing" "a string-prefix sibling does not cover it"
