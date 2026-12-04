@@ -792,6 +792,36 @@ test_plan_lens_new_file_warning_band_and_floor() {
         "a new-file estimate under PLAN_HEADROOM_MIN_ESTIMATE stays silent"
 }
 
+# The new-file arm's exact boundaries, against the py 500/800 budgets: AT the
+# warning budget is silent (`<= warn`), one over is MEDIUM; AT the high budget
+# is still MEDIUM (`> high`), one over is HIGH. Parity pins both runtimes.
+test_plan_lens_new_file_band_boundaries() {
+    local new="$WORKDIR/edge_new.py" list="$WORKDIR/edge-list.txt" est="$WORKDIR/est-edge.tsv"
+    command printf '%s\n' "$new" >"$list"
+
+    make_estimate "$est" "$new" 500
+    run_plan "$list" "$est"
+    assert_plan_parity
+    assert_equals "" "$PLAN_OUT" "an estimate AT the warning budget is silent"
+
+    make_estimate "$est" "$new" 501
+    run_plan "$list" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "over the 500 warning budget" "one over the warning budget fires"
+    assert_contains "$PLAN_OUT" "MEDIUM" "one over the warning budget is MEDIUM"
+
+    make_estimate "$est" "$new" 800
+    run_plan "$list" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "MEDIUM" "an estimate AT the high budget is still MEDIUM"
+
+    make_estimate "$est" "$new" 801
+    run_plan "$list" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "over the 800 high budget" "one over the high budget is graded HIGH"
+    assert_contains "$PLAN_OUT" "HIGH" "one over the high budget is HIGH"
+}
+
 # The guard's widening is scoped to ESTIMATED paths: a list of missing paths
 # with no estimate still warns that nothing resolves, and still exits 0.
 test_plan_lens_unestimated_missing_list_still_warns() {
@@ -861,4 +891,5 @@ run_test test_measure_mode_records_a_missing_path "#1279: measure mode records a
 run_test test_plan_lens_new_file_warning_band_and_floor "#1279: a new file in the warning band is MEDIUM; the min-estimate floor still silences"
 run_test test_plan_lens_unestimated_missing_list_still_warns "#1279: unestimated missing paths still trip the nothing-resolves warning"
 run_test test_measure_mode_skips_a_directory "#1279: a listed directory is skipped, not measured as a new file"
+run_test test_plan_lens_new_file_band_boundaries "#1279: the new-file arm's warn/high boundaries are exact in both runtimes"
 generate_report
