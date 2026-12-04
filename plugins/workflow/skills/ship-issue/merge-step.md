@@ -187,9 +187,10 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    | `rebased` | step 5 with `head=` |
    | `up-to-date` | step 5 with `head=` (the forge's view was stale) |
    | `conflict` | release, dead-end — a real conflict is a human's call |
+   | `empty-after-rebase` | release, dead-end — every commit is already upstream |
    | `push-refused` | release, dead-end — someone else pushed to this branch |
    | `signature-lost` | release, dead-end — nothing was pushed; fix signing |
-   | `dirty`, `fetch-failed` | release, dead-end with the message |
+   | `dirty`, `fetch-failed`, `signature-unreadable` | release, dead-end with the message |
 
 1. **Re-arm auto-merge and confirm it took:**
 

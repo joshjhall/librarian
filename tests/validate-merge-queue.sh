@@ -366,19 +366,31 @@ test_ownerless_lock_grace() {
 }
 
 test_release_and_reentry() {
-    local L out rc=0
+    local L out rc=0 a b
     L="$(new_lock)"
-    mq acquire 80 --lock-dir "$L" --wait 0 >/dev/null
-    out="$(mq acquire 80 --lock-dir "$L" --wait 0)"
+    command sleep 30 &
+    a=$!
+    command sleep 30 &
+    b=$!
+    mq acquire 80 --lock-dir "$L" --owner-pid "$a" --wait 0 >/dev/null
+    out="$(mq acquire 80 --lock-dir "$L" --owner-pid "$a" --wait 0)"
     assert_equals true "$(kv "$out" reentrant)" "the holder re-acquiring is re-entrant"
-    out="$(mq release 81 --lock-dir "$L")" || rc=$?
+    out="$(mq release 81 --lock-dir "$L" --owner-pid "$a")" || rc=$?
     assert_exit 1 "$rc" "a non-owner release exits 1"
     assert_equals refused "$(kv "$out" released)" "a non-owner release is refused"
     [ -d "$L" ] && assert_true true "lock still present" || _fail "non-owner release removed the lock"
-    out="$(mq release 80 --lock-dir "$L")"
+    # A peer session on the SAME issue must not drop the live holder's lock.
+    rc=0
+    out="$(mq release 80 --lock-dir "$L" --owner-pid "$b")" || rc=$?
+    assert_exit 1 "$rc" "same issue, different owner pid -> release refused"
+    assert_equals owner-pid-mismatch "$(kv "$out" reason)" "and says why"
+    [ -d "$L" ] && assert_true true "lock survives the peer" || _fail "a same-issue peer released a live lock"
+    out="$(mq release 80 --lock-dir "$L" --owner-pid "$a")"
     assert_equals true "$(kv "$out" released)" "the owner releases"
-    out="$(mq release 80 --lock-dir "$L")"
+    out="$(mq release 80 --lock-dir "$L" --owner-pid "$a")"
     assert_equals absent "$(kv "$out" released)" "a second release is idempotent"
+    kill "$a" "$b" 2>/dev/null || true
+    wait "$a" "$b" 2>/dev/null || true
     rc=0
     mq acquire 82 --lock-dir "$L" --owner-pid 999999 >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "a dead --owner-pid is refused up front"
@@ -477,6 +489,34 @@ STUB
     assert_exit 3 "$rc" "an unreadable commit range is exit 3"
     assert_equals signature-unreadable "$(kv "$out" result)" "result=signature-unreadable"
     assert_equals "$pre" "$(git -C "$SB/race/origin.git" rev-parse feature/x)" "nothing was pushed"
+}
+
+# A pid-0 owner identifies no session, so "re-entry" on it would let every
+# unidentified session on that issue share the lock. It must read busy.
+test_pid0_owner_is_never_reentrant() {
+    local L out rc=0
+    L="$(new_lock)"
+    PATH="$SB/noclaude:$PATH" mq acquire 120 --lock-dir "$L" --wait 0 >/dev/null
+    assert_equals 0 "$(owner_of "$L" pid)" "recorded pid 0"
+    out="$(PATH="$SB/noclaude:$PATH" mq acquire 120 --lock-dir "$L" --wait 0)" || rc=$?
+    assert_exit 1 "$rc" "a second pid-0 session on the same issue is busy"
+    assert_not_contains "$out" "reentrant=true" "never re-entrant on pid 0"
+}
+
+# Every PR commit already upstream: the rebase succeeds but leaves nothing.
+# That is a human's call, never an "unreadable signatures" environment error.
+test_rebase_empty_after_rebase() {
+    local out rc=0 pre
+    make_race other
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
+    sed_line 1 "pr change" "$SB/race/seed/shared.txt"
+    git -C "$SB/race/seed" commit -q -am "same change lands upstream"
+    git -C "$SB/race/seed" push -q origin main 2>/dev/null
+    out="$(cd "$SB/race/pr" && mq rebase main)" || rc=$?
+    assert_exit 1 "$rc" "an emptied PR exits 1"
+    assert_equals empty-after-rebase "$(kv "$out" result)" "result=empty-after-rebase"
+    assert_equals "$pre" "$(git -C "$SB/race/pr" rev-parse HEAD)" "HEAD restored"
+    assert_equals "$pre" "$(git -C "$SB/race/origin.git" rev-parse feature/x)" "nothing pushed"
 }
 
 # ---------------------------------------------------------------------------
@@ -718,6 +758,8 @@ run_test test_waiter_acquires_after_release "lock: a waiter acquires after relea
 run_test test_reentry_requires_same_owner "lock: re-entry needs the same owner, not just the issue"
 run_test test_reapers_serialize "lock: reapers serialize on a mutex"
 run_test test_rebase_signature_read_fails_closed "rebase: unreadable commits fail closed"
+run_test test_pid0_owner_is_never_reentrant "lock: a pid-0 owner is never re-entrant"
+run_test test_rebase_empty_after_rebase "rebase: all commits upstream -> empty-after-rebase"
 run_test test_rebase_moved_base "rebase: moved base -> rebased + leased push"
 run_test test_rebase_reports_overlap "rebase: overlap with the PR's files"
 run_test test_rebase_conflict_aborts_cleanly "rebase: conflict aborts cleanly"

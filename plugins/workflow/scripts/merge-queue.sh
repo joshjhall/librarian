@@ -18,7 +18,7 @@
 #   classify <pr> [--platform P]       why is this PR not merged?
 #   native <base> [--platform P]       does the forge serialize for us?
 #   acquire <issue> [--owner-pid N] [--wait S] [--poll S] [--lock-dir D]
-#   release <issue> [--lock-dir D]
+#   release <issue> [--owner-pid N] [--lock-dir D]
 #   status [--lock-dir D]
 #   rebase <base> [--remote R]         local rebase + --force-with-lease push
 #   arm <pr> --head SHA [--platform P]  enable auto-merge, then READ IT BACK
@@ -89,7 +89,7 @@ usage: merge-queue.sh <subcommand> [args]
   classify <pr> [--platform github|gitlab]
   native <base> [--platform github|gitlab]
   acquire <issue> [--owner-pid N] [--wait S] [--poll S] [--lock-dir D]
-  release <issue> [--lock-dir D]
+  release <issue> [--owner-pid N] [--lock-dir D]
   status [--lock-dir D]
   rebase <base> [--remote R]
   arm <pr> --head SHA [--platform github|gitlab]
@@ -463,6 +463,37 @@ reap_lock() {
     "$RM" -rf "$mutex"
 }
 
+# resolve_owner [explicit-pid] — sets OWNER_PID / OWNER_SRC (flag |
+# claude-ancestor | none, pid 0). Shared by acquire and release so both ask the
+# same question about who the caller is.
+resolve_owner() {
+    if [ -n "$1" ]; then
+        is_uint "$1" || usage
+        pid_alive "$1" || die "--owner-pid $1 is not a live process" 2
+        OWNER_PID="$1"
+        OWNER_SRC=flag
+        return 0
+    fi
+    OWNER_PID="$(find_claude_ancestor)"
+    if [ -n "$OWNER_PID" ]; then
+        OWNER_SRC=claude-ancestor
+    else
+        OWNER_PID=0
+        OWNER_SRC=none
+    fi
+}
+
+# owned_by_caller <lock> <issue> <owner-pid> — the lock is the caller's: same
+# issue, same host, and the same NONZERO owner pid. A pid-0 owner identifies no
+# session, so it can never be matched — otherwise every unidentified session on
+# that issue would "own" it.
+owned_by_caller() {
+    [ "$(owner_field "$1/owner" issue)" = "$2" ] || return 1
+    [ "$3" != 0 ] || return 1
+    [ "$(owner_field "$1/owner" pid)" = "$3" ] || return 1
+    [ "$(owner_field "$1/owner" host)" = "$(host_id)" ]
+}
+
 try_acquire() {
     local lock="$1" issue="$2" pid="$3" src="$4" now tmp
     "$MKDIR" "$lock" 2>/dev/null || return 1
@@ -511,19 +542,9 @@ cmd_acquire() {
     is_uint "$wait" || usage
     is_uint "$poll" || usage
     [ "$poll" -gt 0 ] || poll=1
-    if [ -n "$owner_pid" ]; then
-        is_uint "$owner_pid" || usage
-        pid_alive "$owner_pid" || die "--owner-pid $owner_pid is not a live process" 2
-        src=flag
-    else
-        owner_pid="$(find_claude_ancestor)"
-        if [ -n "$owner_pid" ]; then
-            src=claude-ancestor
-        else
-            owner_pid=0
-            src=none
-        fi
-    fi
+    resolve_owner "$owner_pid"
+    owner_pid="$OWNER_PID"
+    src="$OWNER_SRC"
     lock="$(resolve_lock_dir "$lockdir")" || exit $?
     "$MKDIR" -p "$("$DIRNAME" "$lock")" 2>/dev/null || die "cannot create $("$DIRNAME" "$lock")"
     start="$("$DATE" +%s)"
@@ -532,11 +553,9 @@ cmd_acquire() {
         # lock refreshes the owner IN PLACE (never rm + mkdir, which would open
         # a window for another golem to take it between the two calls).
         # Same issue alone is not ownership: a second session on the same issue
-        # (or a leftover run) would take over a live peer's lock. Re-entry also
-        # needs the same recorded owner pid on this host.
-        if [ -d "$lock" ] && [ "$(owner_field "$lock/owner" issue)" = "$issue" ] &&
-            [ "$(owner_field "$lock/owner" pid)" = "$owner_pid" ] &&
-            [ "$(owner_field "$lock/owner" host)" = "$(host_id)" ]; then
+        # (or a leftover run) would take over a live peer's lock. Re-entry needs
+        # the same NONZERO owner pid on this host (owned_by_caller).
+        if [ -d "$lock" ] && owned_by_caller "$lock" "$issue" "$owner_pid"; then
             printf 'issue=%s\npid=%s\npid_source=%s\nhost=%s\nepoch=%s\n' \
                 "$issue" "$owner_pid" "$src" "$(host_id)" "$("$DATE" +%s)" >"$lock/owner.tmp" &&
                 "$MV" "$lock/owner.tmp" "$lock/owner" || die "cannot refresh lock owner under $lock"
@@ -567,9 +586,13 @@ cmd_acquire() {
 }
 
 cmd_release() {
-    local issue="" lockdir="" lock holder
+    local issue="" lockdir="" lock holder owner_pid="" rec_pid rec_host
     while [ $# -gt 0 ]; do
         case "$1" in
+            --owner-pid)
+                owner_pid="${2:-}"
+                shift 2 || usage
+                ;;
             --lock-dir)
                 lockdir="${2:-}"
                 shift 2 || usage
@@ -591,6 +614,18 @@ cmd_release() {
     if [ "$holder" != "$issue" ]; then
         printf 'released=refused\nholder=%s\n' "${holder:--}"
         return 1
+    fi
+    # A lock that records a live identity on this host is released only by
+    # that identity — a peer session on the same issue must not drop it. A
+    # pid-0 (unidentified) or foreign-host lock can only be matched by issue.
+    rec_pid="$(owner_field "$lock/owner" pid)"
+    rec_host="$(owner_field "$lock/owner" host)"
+    if is_uint "$rec_pid" && [ "$rec_pid" -gt 0 ] && [ "$rec_host" = "$(host_id)" ]; then
+        resolve_owner "$owner_pid"
+        if [ "$OWNER_PID" != "$rec_pid" ]; then
+            printf 'released=refused\nholder=%s\nreason=owner-pid-mismatch\n' "$holder"
+            return 1
+        fi
     fi
     "$RM" -rf "$lock" || die "cannot remove $lock"
     printf 'released=true\n'
@@ -719,6 +754,13 @@ cmd_rebase() {
         return 1
     fi
     head="$(command git rev-parse HEAD)"
+    if [ "$head" = "$new_base" ]; then
+        # Every PR commit was already upstream (patch-equivalent commits are
+        # dropped). Pushing would empty the PR — a human's call, not a retry.
+        command git reset --quiet --hard "$pre" >/dev/null 2>&1
+        printf 'result=empty-after-rebase\nhead=%s\noverlap=%s\n' "$pre" "$overlap"
+        return 1
+    fi
     sig_line="$(signed_summary "$new_base..$head")" || {
         command git reset --quiet --hard "$pre" >/dev/null 2>&1
         printf 'result=signature-unreadable\nhead=%s\n' "$pre"
