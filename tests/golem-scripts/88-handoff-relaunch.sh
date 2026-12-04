@@ -253,6 +253,30 @@ test_relaunch_sends_clear_then_resume() {
     assert_true "[ -f \"$sb/.worktrees/.status/handoff-relaunched-golem-42\" ]" "the relaunch is stamped"
 }
 
+# #1223: a golem that ends its turn on a handoff gets a DIM next-prompt
+# suggestion painted into its composer (no keystroke clears it). That is the
+# normal shape of a due golem, so relaunch must send /clear over it rather than
+# refuse it as an occupied composer — refusing stranded the golem forever. The
+# check half is asserted too: the relaunch is only reachable if `check` still
+# reads this pane as due.
+test_relaunch_sends_clear_over_dim_suggestion() {
+    _hr_need_jq || return 0
+    local sb
+    new_sandbox sb
+    _hr_golem "$sb" 42 "$_HR_IDLE_HANDOFF" "$(_hr_state_open 42)"
+    plant_relaunch_tmux "$sb"
+    command printf 'work output\n\n\342\235\257\302\240\033[2m/workflow:golem 42\033[0m\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$sb/pane.txt"
+    run_relaunch "$sb" check 42
+    assert_contains "$RUN_OUT" "state=due" "a dim suggestion does not veto the due verdict"
+    run_relaunch "$sb" relaunch 42
+    assert_exit 0 "$RUN_RC" "a due golem with a dim suggestion relaunches"
+    assert_not_contains "$RUN_OUT" "NOT SENT" "the suggestion is not refused as occupied"
+    local log
+    log="$(command cat "$sb/send-keys.log" 2>/dev/null || true)"
+    assert_contains "$log" "-l -- /clear" "/clear was sent over the suggestion"
+    assert_contains "$log" "-l -- /workflow:next-issue 42 --level 3" "the resume followed"
+}
+
 # Idempotence: a second sweep before the fresh session's first request must not
 # re-send — typing /clear into the freshly resumed session would wipe it.
 test_relaunch_is_idempotent_per_handoff() {

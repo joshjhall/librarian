@@ -660,6 +660,27 @@ test_mode_verify_text_refuses_occupied_composer() {
         "SECOND DIRECTIVE" "the payload never reached tmux"
 }
 
+# THE #1223 CASE: a DIM next-prompt suggestion is not queued input. #995 measured
+# that a printable character REPLACES ghost text and Enter never submits it, so
+# there is no merged directive to guard against — and refusing here stranded
+# every golem that ended its turn on a handoff, because the suggestion is painted
+# right after and nothing clears it. The SGR 2 run is a real ESC byte: the
+# classifier strips SGR and keys `suggestion` on the dim attribute, so a fixture
+# without it would classify `input` and this test would pass for the wrong
+# reason (relayed nothing, asserted on a refusal).
+test_mode_verify_text_relays_over_suggestion() {
+    local sb
+    new_sandbox sb
+    _pane_composer $'\033[2m/workflow:golem 1328\033[0m' >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 0 "$RUN_RC" "a composer holding only a dim suggestion is relayed into"
+    assert_contains "$RUN_OUT" "composer empty" "the submit is confirmed by the composer emptying"
+    assert_not_contains "$RUN_OUT" "NOT SENT" "a suggestion is not refused as occupied"
+    assert_contains "$(command cat "$sb/send-keys.log" 2>/dev/null || true)" "-l -- /clear" \
+        "the payload reached tmux"
+}
+
 # Arity is exact: the directive is ONE quoted argument. An unquoted multi-word
 # directive would otherwise arrive as N arguments and silently relay only the
 # first word — a wrong directive delivered confidently.
