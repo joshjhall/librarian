@@ -41,7 +41,7 @@ fi
 ```
 
 **Pinning the head (#1291).** Without `--match-head-commit`, a commit pushed
-between the CI verdict and the merge — a late `fix(ci):`, a peer's push — would
+between the CI verdict and the merge — a late CI-fix commit, a peer's push — would
 merge without CI ever judging it. A pin refusal means **the head moved**: re-run
 `ci-wait.sh` with `--expect-head` set to the new head and merge on *its* `head=`.
 Never drop the pin to get past the refusal. (GitLab: `glab mr merge {pr} --sha
@@ -205,10 +205,11 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    auto-merge): fall through to the pinned merge after step 6.
 
 1. **Re-check, then wait on the new head.** Re-run the cheap base-dependent
-   gates (`pre-review-gates.sh`). Re-run the adversarial review **only on
-   `overlap=yes`** — the base advance touched a file this PR changes, so the
-   reviewed diff may mean something new; on `overlap=no` the prior clean
-   verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`.
+   gates (`pre-review-gates.sh`). Re-run the adversarial review — the
+   **Workflow tool** with `ship-issue/workflow.js`, per
+   `adversarial-review-step.md` — **only on `overlap=yes`**: the base advance
+   touched a file this PR changes, so the reviewed diff may mean something
+   new; on `overlap=no` the prior clean verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`.
 
 1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` with
    `armed=false` → the pinned merge above with the new `head=`. `MERGED` →
