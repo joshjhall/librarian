@@ -690,7 +690,12 @@ def main(argv: list[str]) -> int:
             # zero-line record still carries the budget the estimate is graded
             # against. Review mode is unchanged: a missing path there is a
             # deleted file, and there is nothing to size.
-            missing = not os.path.isfile(path)
+            # MISSING means "does not exist" -- the same predicate plan-lens
+            # uses for "new file". A path that exists but is not a regular file
+            # (a directory, a FIFO) is skipped in both modes, as before.
+            missing = not os.path.exists(path)
+            if not missing and not os.path.isfile(path):
+                continue
             if missing and not measure_only:
                 continue
             low = path.lower()

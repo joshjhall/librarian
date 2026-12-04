@@ -773,6 +773,57 @@ test_plan_lens_new_prose_file_is_classified() {
         "a new agent definition is classified by type, not sized as generic md"
 }
 
+# The new-file arm's other two outcomes: an estimate between the warn and high
+# budgets is the MEDIUM warning band, and the min-estimate floor still silences.
+test_plan_lens_new_file_warning_band_and_floor() {
+    local new="$WORKDIR/mid_new.py" list="$WORKDIR/mid-list.txt" est="$WORKDIR/est-mid.tsv"
+    command printf '%s\n' "$new" >"$list"
+    make_estimate "$est" "$new" 600
+
+    run_plan "$list" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "over the 500 warning budget" \
+        "an estimate between warn and high is graded against the WARNING budget"
+    assert_contains "$PLAN_OUT" "MEDIUM" "the warning band is MEDIUM"
+
+    PLAN_HEADROOM_MIN_ESTIMATE=700 run_plan "$list" "$est"
+    assert_plan_parity
+    assert_equals "" "$PLAN_OUT" \
+        "a new-file estimate under PLAN_HEADROOM_MIN_ESTIMATE stays silent"
+}
+
+# The guard's widening is scoped to ESTIMATED paths: a list of missing paths
+# with no estimate still warns that nothing resolves, and still exits 0.
+test_plan_lens_unestimated_missing_list_still_warns() {
+    local list="$WORKDIR/gone-list.txt" rc=0
+    command printf '%s\n' "$WORKDIR/gone_a.py" "$WORKDIR/gone_b.py" >"$list"
+    # No parity assertion: the guard names its own file (plan-lens.sh vs
+    # plan-lens.py), so the warning differs by design -- assert it in each.
+    run_plan "$list"
+    assert_contains "$PLAN_OUT" "no path listed" \
+        "missing paths with no estimate are not counted as resolved (bash)"
+    if [ "$HAVE_PY" = "1" ]; then
+        assert_contains "$PLAN_PY_OUT" "no path listed" \
+            "missing paths with no estimate are not counted as resolved (python)"
+    fi
+    PLAN_LENS_FORCE_BASH=1 command bash "$PLAN_SH" "$list" >/dev/null 2>&1 || rc=$?
+    assert_equals "0" "$rc" "the nothing-resolves warning leaves the exit code at 0"
+}
+
+# A listed DIRECTORY exists but is not a file: measure mode skips it (it is not
+# a planned new file), so it is neither sized as 0 lines nor called "new".
+test_measure_mode_skips_a_directory() {
+    local dir="$WORKDIR/a_dir.py" list="$WORKDIR/dir-list.txt" m_out
+    command mkdir -p "$dir"
+    command printf '%s\n' "$dir" >"$list"
+    m_out="$(SIZING_FORCE_BASH=1 command bash "$SIZING_SH" --measure "$list" 2>/dev/null || true)"
+    assert_equals "" "$m_out" "measure mode emits no record for a directory (bash)"
+    if [ "$HAVE_PY" = "1" ]; then
+        assert_equals "" "$(command python3 "$SIZING_PY" --measure "$list" 2>/dev/null || true)" \
+            "measure mode emits no record for a directory (python)"
+    fi
+}
+
 # The seam itself: measure mode emits a zero-line record for a missing path, in
 # both runtimes, while the REVIEW lens still skips it (a deleted file there).
 test_measure_mode_records_a_missing_path() {
@@ -799,4 +850,7 @@ run_test test_plan_lens_sizes_a_planned_new_file "#1279: a planned new file over
 run_test test_plan_lens_new_file_under_budget_or_unsized "#1279: a new file under budget is silent; one with no estimate says 'not sized'"
 run_test test_plan_lens_new_prose_file_is_classified "#1279: a new prose file is classified by its path"
 run_test test_measure_mode_records_a_missing_path "#1279: measure mode records a missing path; review mode still skips it"
+run_test test_plan_lens_new_file_warning_band_and_floor "#1279: a new file in the warning band is MEDIUM; the min-estimate floor still silences"
+run_test test_plan_lens_unestimated_missing_list_still_warns "#1279: unestimated missing paths still trip the nothing-resolves warning"
+run_test test_measure_mode_skips_a_directory "#1279: a listed directory is skipped, not measured as a new file"
 generate_report
