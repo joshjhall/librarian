@@ -713,10 +713,11 @@ cmd_rebase() {
     [ -n "$base" ] || usage
     # Both reach git as positionals: a leading `-` would parse as an option
     # (`--upload-pack=<cmd>` on fetch runs a command). Refuse, don't escape.
+    # A `-`-led <base> never gets here — the parser's `-*) usage` arm rejects
+    # it — so only --remote, whose VALUE is taken verbatim, needs the check.
     case "$base$remote" in
         *[[:space:]]*) usage ;;
     esac
-    case "$base" in -*) usage ;; esac
     case "$remote" in '' | -*) usage ;; esac
     branch="$(command git symbolic-ref --quiet --short HEAD 2>/dev/null)" ||
         die "detached HEAD — check out the PR branch first"

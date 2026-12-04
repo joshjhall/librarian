@@ -618,12 +618,17 @@ test_rebase_lease_refuses_a_foreign_push() {
 # A remote or base starting with `-` would reach git as an OPTION
 # (`--upload-pack=<cmd>` runs a command on fetch): refused before any git call.
 test_rebase_refuses_option_shaped_args() {
-    local rc=0
+    local rc=0 evil="$SB/evil.sh"
     make_race other
-    (cd "$SB/race/pr" && mq rebase main --remote "--upload-pack=touch $SB/pwned") >/dev/null 2>&1 || rc=$?
+    # Space-free payload: a whitespace guard must not be what catches it, or
+    # the leading-`-` check is never exercised (an earlier draft's mutation
+    # survived for exactly that reason).
+    printf '#!/bin/sh\ntouch "%s/pwned"\nexit 1\n' "$SB" >"$evil"
+    command chmod +x "$evil"
+    (cd "$SB/race/pr" && mq rebase main --remote "--upload-pack=$evil") >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an option-shaped --remote is a usage error"
     rc=0
-    (cd "$SB/race/pr" && mq rebase "--upload-pack=touch $SB/pwned") >/dev/null 2>&1 || rc=$?
+    (cd "$SB/race/pr" && mq rebase "--upload-pack=$evil") >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an option-shaped base is a usage error"
     [ ! -e "$SB/pwned" ] && assert_true true "nothing executed" || _fail "an injected option ran"
 }
