@@ -511,7 +511,11 @@ try_acquire() {
         ! "$MV" "$lock/owner.tmp" "$lock/owner" 2>/dev/null; then
         "$RM" -f "$lock/owner.tmp" 2>/dev/null
         command rmdir "$lock" 2>/dev/null
+        # Gone, or now holding SOMEONE's owner file: a race lost to a reaper
+        # restore or another acquirer — retry. Only a lock dir still empty
+        # after our failed write is a genuine environment failure.
         [ -d "$lock" ] || return 1
+        [ ! -f "$lock/owner" ] || return 1
         die "cannot publish lock owner under $lock"
     fi
     # Verify the published owner is ours: the write succeeding proves only
