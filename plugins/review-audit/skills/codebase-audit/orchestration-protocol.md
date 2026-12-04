@@ -83,7 +83,7 @@ bundle is configured and no file takes this label.
    env files are local-only and not a repository risk)
 5. Detect language(s) from config files (`package.json`, `pyproject.toml`,
    `Cargo.toml`, `go.mod`, `Gemfile`, `build.gradle`, etc.)
-6. Detect platform (GitHub or GitLab) from `git remote -v`. Beyond selecting the
+6. Detect platform (GitHub or GitLab) from `git remote get-url origin`. Beyond selecting the
    `gh`/`glab` CLI, this gates the **objective**: the `issues` output is offered
    only when a tracker platform exists (otherwise the run uses `files`). Platform
    detection is the seam for a future explicit project-management config (e.g. a

@@ -178,7 +178,7 @@ governs.
 ## Step 2 — Detect Platform
 
 Use the `platform` field from the state file. If missing, detect from
-`git remote -v`:
+`git remote get-url origin`:
 
 | Pattern in remote URL     | Platform | CLI    |
 | ------------------------- | -------- | ------ |
@@ -237,11 +237,15 @@ mode, run these safety checks in order:
 1. **Run test suite** (auto-detect runner) — blocking for Option 1 / L3–L4
    (never open a PR with red tests; an L3–L4 run attempts a capped 3-fix loop
    then STOPs with a completion summary); advisory for Options 2/3.
+
 1. **Verify git status** — warn on untracked source/test files that look stageable.
+
 1. **Check branch freshness** (Option 1) — warn if `origin/main` has advanced;
    advisory (an L3–L4 run records a note and proceeds).
+
 1. **Check for plan drift** (optional) — compare planned vs actual files +
    acceptance criteria; advisory (an L3–L4 run records notes and proceeds).
+
 1. **Pre-review gates** — run `pre-review-gates.sh` over the diff, passing the
    `git diff --numstat` sidecar as its second argument so the **review-lens
    sizing** rows stay growth-graded (#695); advisory by default, HIGH-certainty
@@ -250,6 +254,7 @@ mode, run these safety checks in order:
    plugin, so the gate resolves it at runtime and **exits non-zero** if it cannot
    run — a refusal means "not scanned", never "nothing found". Capture the exit
    code rather than piping (#854), which discards it.
+
 1. **Adversarial pre-PR review** (all modes) — run the `workflow.js` harness
    (`phase: "pre-pr"`) on the committed diff regardless of shipping mode; fix
    `blocking` findings in a loop that stops on the convergence predicate and is

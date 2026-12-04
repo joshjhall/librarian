@@ -249,6 +249,98 @@ test_usage_errors_exit_2() {
     command rm -rf "$sb"
 }
 
+# --- Cases: platform autodetection (#1311) ----------------------------------
+
+# Git vars a parent git process (a hook, a worktree session) may export. Any of
+# them would make the sandbox's `git remote` read the CALLING repo instead.
+GIT_SCRUB=(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_CEILING_DIRECTORIES)
+
+# make_remote_repo <sandbox> <name=url>... — a sandbox repo carrying exactly
+# those remotes. Echoes nothing; the repo is <sandbox>/repo.
+make_remote_repo() {
+    _sb="$1"
+    shift
+    command mkdir -p "$_sb/repo"
+    command env "${GIT_SCRUB[@]/#/-u}" git -C "$_sb/repo" init -q
+    for _pair in "$@"; do
+        command env "${GIT_SCRUB[@]/#/-u}" \
+            git -C "$_sb/repo" remote add "${_pair%%=*}" "${_pair#*=}"
+    done
+}
+
+# run_lt_detect <sandbox> — run an add WITHOUT --platform, from inside the
+# sandbox repo, with BOTH stubs planted. Which stub answered is read from the
+# argv shape in the shared call log: gh is `issue edit … --add-label`, glab is
+# `issue update … --label`. Planting both is what makes a wrong pick visible —
+# with only the right stub present, a wrong pick would surface as exit 77
+# rather than as the wrong forge.
+run_lt_detect() {
+    _sb="$1"
+    plant_label_stub "$_sb" gh status/pr-pending
+    plant_label_stub "$_sb" glab status/pr-pending
+    RUN_OUT="$(cd "$_sb/repo" && command env -uBASH_ENV "${GIT_SCRUB[@]/#/-u}" \
+        "PATH=$_sb/bin:$PATH" "$REAL_BASH" "$LT" set 1311 \
+        --add status/pr-pending 2>&1)" && RUN_RC=0 || RUN_RC=$?
+}
+
+# THE #1311 case: `git remote -v` lists `github` before `origin`, so the old
+# first-line read picked gh for a GitLab-origin repo with a GitHub mirror.
+test_detect_prefers_origin_over_sorted_first_remote() {
+    local sb log
+    sb="$(new_sandbox)"
+    make_remote_repo "$sb" \
+        "github=git@github.com:example/mirror.git" \
+        "origin=git@gitlab.example.org:example/project.git"
+
+    run_lt_detect "$sb"
+
+    assert_equals "0" "$RUN_RC" "The autodetected add exits 0"
+    log="$(calls_log "$sb")"
+    assert_contains "$log" "issue update 1311 --label status/pr-pending" \
+        "A GitLab origin is detected as glab despite a github mirror sorting first"
+    assert_not_contains "$log" "issue edit" \
+        "gh is never called for a GitLab origin"
+
+    command rm -rf "$sb"
+}
+
+# The inverse — a gitlab mirror sorting ahead of a GitHub origin — pins that
+# the fix reads origin, rather than merely preferring glab whenever one appears.
+test_detect_github_origin_with_gitlab_mirror() {
+    local sb log
+    sb="$(new_sandbox)"
+    make_remote_repo "$sb" \
+        "gitlab=git@gitlab.com:example/mirror.git" \
+        "origin=git@github.com:example/project.git"
+
+    run_lt_detect "$sb"
+
+    assert_equals "0" "$RUN_RC" "The autodetected add exits 0"
+    log="$(calls_log "$sb")"
+    assert_contains "$log" "issue edit 1311 --add-label status/pr-pending" \
+        "A GitHub origin is detected as gh despite a gitlab mirror sorting first"
+    assert_not_contains "$log" "issue update" \
+        "glab is never called for a GitHub origin"
+
+    command rm -rf "$sb"
+}
+
+# No origin at all: the first-remote fallback still decides. Without this the
+# fallback branch could be deleted (always gh) and every case above stay green.
+test_detect_falls_back_without_origin() {
+    local sb
+    sb="$(new_sandbox)"
+    make_remote_repo "$sb" "upstream=https://gitlab.com/example/project.git"
+
+    run_lt_detect "$sb"
+
+    assert_equals "0" "$RUN_RC" "The autodetected add exits 0"
+    assert_contains "$(calls_log "$sb")" "issue update 1311 --label" \
+        "With no origin, the sole gitlab remote is detected as glab"
+
+    command rm -rf "$sb"
+}
+
 # --- Dispatch ---------------------------------------------------------------
 
 test_suite "label-transition.sh (#636/#921)"
@@ -258,6 +350,9 @@ run_test test_failed_add_does_not_unlabel_gitlab "Failed glab add does NOT unlab
 run_test test_successful_add_then_removes "Successful add is followed by the remove"
 run_test test_add_precedes_remove "The add is issued before the remove"
 run_test test_failed_remove_reports_stuck_label "Failed remove reports a stuck label (exit 3)"
+run_test test_detect_prefers_origin_over_sorted_first_remote "Autodetect reads origin, not the first-sorted remote"
+run_test test_detect_github_origin_with_gitlab_mirror "Autodetect: GitHub origin beats a gitlab mirror"
+run_test test_detect_falls_back_without_origin "Autodetect falls back to the first remote without origin"
 run_test test_absent_cli_exits_77 "Absent CLI exits the 77 sentinel"
 run_test test_usage_errors_exit_2 "Usage errors exit 2"
 

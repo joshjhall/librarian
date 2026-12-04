@@ -46,7 +46,7 @@ Denied:
 
 ## Workflow
 
-1. **Detect platform** from `git remote -v`:
+1. **Detect platform** from `git remote get-url origin`:
 
    - `github.com` or `ghe.` → GitHub (`gh`)
    - `gitlab.com` or `gitlab.` → GitLab (`glab`)

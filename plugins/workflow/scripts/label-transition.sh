@@ -69,8 +69,9 @@
 #   an add-only call is a plain add, a remove-only call is a plain remove.
 #   Omitting both is a usage error (nothing to do is never intended).
 #
-#   --platform defaults to autodetection from `git remote -v` (github -> gh,
-#   gitlab -> glab), falling back to gh.
+#   --platform defaults to autodetection from `git remote get-url origin`
+#   (github -> gh, gitlab -> glab; the first `git remote -v` line when there is
+#   no origin), falling back to gh.
 #
 # Exit codes:
 #   0 = the transition completed (or the add-only / remove-only op succeeded)
@@ -110,8 +111,16 @@ lt_is_issue_number() {
 # lt_detect_platform — echo gh or glab, derived from the origin remote.
 # Mirrors the table in next-issue/SKILL.md § Platform Detection. Falls back to
 # gh when the remote matches neither, which is what the skills already do.
+#
+# Read `origin` BY NAME (#1311). `git remote -v` lists remotes alphabetically,
+# so a `github` mirror sorts ahead of a GitLab `origin` and its first line names
+# the wrong forge. The first-line read survives only as the fallback for a repo
+# that has no `origin` at all.
 lt_detect_platform() {
-    _lt_remote="$(command git remote -v 2>/dev/null | command head -n1 || true)"
+    _lt_remote="$(command git remote get-url origin 2>/dev/null || true)"
+    if [ -z "$_lt_remote" ]; then
+        _lt_remote="$(command git remote -v 2>/dev/null | command head -n1 || true)"
+    fi
     case "$_lt_remote" in
         *gitlab.com* | *gitlab.*) command printf 'glab' ;;
         *) command printf 'gh' ;;
