@@ -316,7 +316,21 @@ if [ -n "$NUMSTAT" ] && [ -f "$NUMSTAT" ] &&
 fi
 
 while IFS= read -r file; do
-    [ -f "$file" ] || continue
+    [ -n "$file" ] || continue
+    # MEASURE MODE sizes a missing path as an EMPTY file (#1279) -- mirrors
+    # main() in sizing.py. A planned NEW file does not exist yet; skipping it
+    # dropped the planner's estimate, so an oversized new file passed the plan
+    # lens clean. Review mode keeps the skip: there a missing path is a deleted
+    # file. `src` is what awk reads; `path` (the -v) stays the listed name.
+    # MISSING means "does not exist" (`-e`), the predicate plan-lens uses for
+    # "new file"; an existing non-regular path (a directory) is skipped as before.
+    src="$file"
+    if [ -e "$file" ]; then
+        [ -f "$file" ] || continue
+    else
+        [ "$MEASURE_ONLY" = "1" ] || continue
+        src=/dev/null
+    fi
 
     # Skip non-source files (lock files before generic extensions). Markdown is
     # deliberately NOT skipped — prose is this repo's largest surface (#589).
@@ -1140,6 +1154,6 @@ while IFS= read -r file; do
                 reason, production, prod_units), "LOW")
         }
     }
-    ' "$file" || true
+    ' "$src" || true
 
 done <"$FILE_LIST"

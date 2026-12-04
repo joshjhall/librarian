@@ -31,7 +31,9 @@ review lens rejecting finished implementations.
 1. **Estimate added lines per file.** This is a guess, and it is allowed to be
    rough: it decides whether a row is raised, not what the plan says. Write
    `added<TAB>path` rows (the same shape `git diff --numstat` uses, so a real
-   numstat file is accepted unchanged).
+   numstat file is accepted unchanged). A file the plan **creates** needs an
+   estimate too: it is sized from 0, so the estimate is the whole projection
+   (#1279). Without one, the lens prints `not sized` to stderr.
 
 1. **Run the lens** — bundled with `ship-issue`, a sibling skill in this same
    plugin, so the path resolves wherever `workflow` is installed (it must not
@@ -50,7 +52,7 @@ review lens rejecting finished implementations.
 
    | Category | Meaning |
    | -------- | ------- |
-   | `size-headroom` | UNDER budget today, but your estimate projects it over |
+   | `size-headroom` | UNDER budget today (or a new file), but your estimate projects it over |
    | `file-length` | Code file already over its production-LOC budget |
    | `ai-file-bloat` / `doc-file-bloat` | Prose file already over its per-type budget |
 
