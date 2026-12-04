@@ -220,7 +220,10 @@ plugin_dir_cmd() {
         undecline)
             local root
             root="$(plugin_stable_root "$SCRIPT_DIR/..")"
-            plugin_dir_undecline "$root" || return 1
+            plugin_dir_undecline "$root" || {
+                command echo "golem-launch: could not rewrite the decline record $(plugin_dir_decline_file)" >&2
+                return 1
+            }
             command echo "golem-launch: un-declined $root — preflight recommends it again while uncovered"
             ;;
         *)

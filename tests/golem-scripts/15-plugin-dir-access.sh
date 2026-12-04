@@ -353,6 +353,28 @@ test_plugin_dir_decline_does_not_hide_unverifiable() {
     assert_contains "$RUN_OUT" "plugin_dir_status=unverifiable" "unverifiable outranks declined"
 }
 
+# undecline with no record file is a no-op success; an UNREADABLE record makes
+# it fail loud and leaves the record untouched — never replaced by an empty or
+# partial copy that would silently drop other roots' declines.
+test_plugin_dir_undecline_edges() {
+    local sb before
+    new_sandbox sb
+    _pda_run "$sb" "$LAUNCH" -- plugin-dir undecline
+    assert_exit 0 "$RUN_RC" "undecline with no record file exits 0"
+    if [ "$(command id -u)" = "0" ]; then
+        skip_test "running as root: chmod 000 does not make the record unreadable"
+        return 0
+    fi
+    command printf '%s\n' "/other/root" "/another/root" >"$sb/declined"
+    command chmod 000 "$sb/declined"
+    _pda_run "$sb" "$LAUNCH" -- plugin-dir undecline
+    command chmod 600 "$sb/declined"
+    before="$(command printf '%s\n' "/other/root" "/another/root")"
+    assert_exit 1 "$RUN_RC" "an unreadable record makes undecline exit 1"
+    assert_contains "$RUN_ERR" "could not rewrite the decline record" "the failure is named"
+    assert_equals "$before" "$(command cat "$sb/declined")" "the record is left intact"
+}
+
 # A decline record that cannot be written fails LOUD (exit 1, names the file),
 # never a silent success that keeps the operator being asked.
 test_plugin_dir_decline_write_failure() {

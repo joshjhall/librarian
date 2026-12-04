@@ -135,11 +135,19 @@ plugin_dir_decline() {
 
 # plugin_dir_undecline <root> — remove a decline so preflight recommends again.
 plugin_dir_undecline() {
-    local root="$1" f tmp
+    local root="$1" f tmp rc
     f="$(plugin_dir_decline_file)"
     [ -f "$f" ] || return 0
     tmp="$(command mktemp "$f.XXXXXX")" || return 1
-    command grep -Fxv -- "$root" "$f" >"$tmp" || true
+    # grep exits 1 when no line survives (this root was the only one) — that is
+    # a valid empty record. Exit 2 is an ERROR (e.g. unreadable file): keep the
+    # record intact rather than replacing it with a partial copy.
+    rc=0
+    command grep -Fxv -- "$root" "$f" >"$tmp" || rc=$?
+    if [ "$rc" -gt 1 ]; then
+        command rm -f "$tmp"
+        return 1
+    fi
     command mv -f "$tmp" "$f"
 }
 
@@ -205,6 +213,8 @@ golem-launch: the plugin root is NOT in permissions.additionalDirectories:
   $root
 Golems read their skill docs from there and will stop at "Allow this read
 outside the working directories?" (a Read(...) allow rule does not lift it).
+Note: an additionalDirectories entry widens the session's WORKING-directory
+scope, which covers edits under the active permission mode, not only reads.
 
 Add it to ONE scope's settings (this script does NOT write settings for you):
   global        : $global   (all repos on this host)

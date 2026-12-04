@@ -99,7 +99,9 @@ dispatch is sequential and cheap — **not** workflow-driven.
 
      For either add option, the agent makes the settings edit itself, using the
      `plugin_dir_add_*` JSON line. The edit is permission-gated, and preflight
-     never writes settings. The recommended root is the **stable** one (the
+     never writes settings. Say in the question that an `additionalDirectories`
+     entry widens the working-directory scope, so edits are covered too, not
+     only reads. The recommended root is the **stable** one (the
      marketplace directory, or `…/plugins/cache/<mkt>`), never a `<version>`
      folder.
 

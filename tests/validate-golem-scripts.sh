@@ -221,6 +221,7 @@ run_fragment_test test_plugin_dir_entry_shapes "golem-launch plugin-dir: / cover
 run_fragment_test test_plugin_dir_relative_entry_never_covers "golem-launch plugin-dir: a relative entry never counts as coverage (#1281)"
 run_fragment_test test_plugin_dir_decline_does_not_hide_unverifiable "golem-launch plugin-dir: a decline does not silence unreadable settings (#1281)"
 run_fragment_test test_plugin_dir_decline_write_failure "golem-launch plugin-dir: an unwritable decline record fails loud (#1281)"
+run_fragment_test test_plugin_dir_undecline_edges "golem-launch plugin-dir: undecline with no record is a no-op; an unreadable record fails loud and stays intact (#1281)"
 run_fragment_test test_plugin_dir_undecline_keeps_other_roots "golem-launch plugin-dir: undecline removes only its own root (#1281)"
 run_fragment_test test_plugin_dir_root_inside_repo_still_checked "golem-launch plugin-dir: a root inside the repo is still checked, golems work in worktrees (#1281)"
 run_fragment_test test_plugin_dir_no_jq_is_loud "golem-launch plugin-dir: no jq is unverifiable and loud, never covered (#1281)"
