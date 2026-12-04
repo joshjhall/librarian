@@ -615,6 +615,19 @@ test_rebase_lease_refuses_a_foreign_push() {
     assert_contains "$(git -C "$SB/race/origin.git" log --format=%s feature/x)" foreign "the foreign commit survives"
 }
 
+# A remote or base starting with `-` would reach git as an OPTION
+# (`--upload-pack=<cmd>` runs a command on fetch): refused before any git call.
+test_rebase_refuses_option_shaped_args() {
+    local rc=0
+    make_race other
+    (cd "$SB/race/pr" && mq rebase main --remote "--upload-pack=touch $SB/pwned") >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "an option-shaped --remote is a usage error"
+    rc=0
+    (cd "$SB/race/pr" && mq rebase "--upload-pack=touch $SB/pwned") >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "an option-shaped base is a usage error"
+    [ ! -e "$SB/pwned" ] && assert_true true "nothing executed" || _fail "an injected option ran"
+}
+
 test_rebase_refuses_a_dirty_tree() {
     local rc=0
     make_race other
@@ -764,6 +777,7 @@ run_test test_rebase_moved_base "rebase: moved base -> rebased + leased push"
 run_test test_rebase_reports_overlap "rebase: overlap with the PR's files"
 run_test test_rebase_conflict_aborts_cleanly "rebase: conflict aborts cleanly"
 run_test test_rebase_lease_refuses_a_foreign_push "rebase: lease refuses a foreign push"
+run_test test_rebase_refuses_option_shaped_args "rebase: option-shaped remote/base refused"
 run_test test_rebase_refuses_a_dirty_tree "rebase: dirty tree refused"
 run_test test_rebase_guards_signatures "rebase: signature loss pushes nothing"
 run_test test_arm_reads_back_and_rearms_once "arm (GitHub): read-back + one re-arm"

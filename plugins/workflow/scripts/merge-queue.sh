@@ -495,19 +495,28 @@ owned_by_caller() {
 }
 
 try_acquire() {
-    local lock="$1" issue="$2" pid="$3" src="$4" now tmp
+    local lock="$1" issue="$2" pid="$3" src="$4" now body
     "$MKDIR" "$lock" 2>/dev/null || return 1
     now="$("$DATE" +%s)"
-    tmp="$lock/owner.tmp"
-    printf 'issue=%s\npid=%s\npid_source=%s\nhost=%s\nepoch=%s\n' \
-        "$issue" "$pid" "$src" "$(host_id)" "$now" >"$tmp" || {
-        "$RM" -rf "$lock"
-        die "cannot write lock owner under $lock"
-    }
-    "$MV" "$tmp" "$lock/owner" || {
-        "$RM" -rf "$lock"
+    body="$(printf 'issue=%s\npid=%s\npid_source=%s\nhost=%s\nepoch=%s' \
+        "$issue" "$pid" "$src" "$(host_id)" "$now")"
+    # A reaper may rename the directory between our mkdir and the owner
+    # publish (it judged a lock stale; ours, owner-less, reads as "not the
+    # judged one" and is restored). Either write can then fail or land in the
+    # moved directory. So: never `rm -rf "$lock"` here — that path may by now
+    # be a restored LIVE lock — only `rmdir`, which removes an EMPTY directory
+    # (our own fresh one) and nothing else; and treat a vanished lock as a lost
+    # race to retry, not an environment failure.
+    if ! printf '%s\n' "$body" >"$lock/owner.tmp" 2>/dev/null ||
+        ! "$MV" "$lock/owner.tmp" "$lock/owner" 2>/dev/null; then
+        "$RM" -f "$lock/owner.tmp" 2>/dev/null
+        command rmdir "$lock" 2>/dev/null
+        [ -d "$lock" ] || return 1
         die "cannot publish lock owner under $lock"
-    }
+    fi
+    # Verify the published owner is ours: the write succeeding proves only
+    # that SOME directory got it.
+    [ "$(owner_blob "$lock")" = "$body" ] || return 1
     return 0
 }
 
@@ -702,6 +711,13 @@ cmd_rebase() {
         esac
     done
     [ -n "$base" ] || usage
+    # Both reach git as positionals: a leading `-` would parse as an option
+    # (`--upload-pack=<cmd>` on fetch runs a command). Refuse, don't escape.
+    case "$base$remote" in
+        *[[:space:]]*) usage ;;
+    esac
+    case "$base" in -*) usage ;; esac
+    case "$remote" in '' | -*) usage ;; esac
     branch="$(command git symbolic-ref --quiet --short HEAD 2>/dev/null)" ||
         die "detached HEAD — check out the PR branch first"
     if [ -n "$(command git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
