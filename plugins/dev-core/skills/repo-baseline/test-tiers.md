@@ -72,9 +72,10 @@ Each slice's `## Test framework & runner` names its concrete selector in a
   (`cargo nextest run -E 'test(/^parser::/) + rdeps(mycrate)'`). Crate-level
   selection buys nothing in the common one-large-crate repo, so map paths to
   module prefixes. Provisional until the Rust slice (#1214) adopts it.
-- **Python** — pytest node selection by package: map `src/<pkg>/…` to
-  `tests/<pkg>/` and pass those paths (or `-k`) to the single entry point. A
-  change to `conftest.py`, `pyproject.toml`, or the lockfile is cross-cutting.
+- **Python** — pytest node selection: in a package, map `src/<pkg>/…` to
+  `tests/<pkg>/`; in a flat scripts repo, select the tests whose text loads the
+  changed script. Pass the result to the single entry point. A change to
+  `conftest.py`, `pyproject.toml`, or the lockfile is cross-cutting.
 - **Shell** — stage selection by text match, librarian's pattern below.
 
 ---
@@ -93,9 +94,11 @@ librarian's own pre-push narrowing is the reference for the shell slice:
 - **Fail-open paths** — `tests/lib/`, `tests/shards/`, `bin/`, the runner and
   the hook config, and any unmapped path, fall back to the full suite.
   **Open gap:** the contract's *deleted*-path fallback is neither implemented as
-  a distinct rule nor pinned by a test — a deleted path reaches the selector only
-  as an ordinary unmapped one, if at all. Tracked in #1296; until it closes, do
-  not cite this implementation as covering deletions.
+  a distinct rule nor pinned by a test. `git diff --name-only` does list a
+  deleted path, but `narrow.sh` treats it as an ordinary one: a gate whose text
+  still names it is selected, and only a path no gate names falls back to the
+  full suite. Tracked in #1296; until it closes, do not cite this implementation
+  as covering deletions.
 - **Visible narrowing** — `[NARROWED]` per skipped stage and a closing
   `NARROWED RUN … NOT a full pass` banner; `LIBRARIAN_PREPUSH_FULL=1` forces
   everything.
