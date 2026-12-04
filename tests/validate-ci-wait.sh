@@ -575,18 +575,21 @@ test_fallback_trigger_is_narrow() {
 
 test_fallback_head_errors_fail_loud() {
     need_jq || return 0
+    # Read 1 is the checks path's pre-read (#1271); it must SUCCEED so the PAT
+    # refusal is reached and read 2 — the fallback's own — is the one that fails.
     reset 'PAT403'
-    command printf 'VIEWERR\n' >"$SB/heads"
+    command printf '%s\n' "$SHA_A" VIEWERR >"$SB/heads"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "gh pr view failing -> exit 3"
     assert_not_contains "$OUT" "result=" "no result on a head-resolution error"
+    assert_contains "$OUT" "falling back to GitHub Actions runs" "the failing read was the fallback's, after the switch"
     reset 'PAT403'
-    command printf 'not-a-sha\n' >"$SB/heads"
+    command printf '%s\n' "$SHA_A" not-a-sha >"$SB/heads"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "a malformed head SHA -> exit 3"
     assert_equals "0" "$(runs_calls)" "no runs query against a malformed SHA"
     reset 'PAT403'
-    command printf '%s\n' "${SHA_A%a}" >"$SB/heads"
+    command printf '%s\n' "$SHA_A" "${SHA_A%a}" >"$SB/heads"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "a 39-char hex SHA -> exit 3 (length guard)"
     assert_equals "0" "$(runs_calls)" "no runs query against a short SHA"
@@ -729,6 +732,19 @@ test_every_verdict_names_its_head() {
     assert_exit 8 "$RC" "actions source: a stale head's green runs never pass"
 }
 
+# The PAT switch re-resolves the head: the checks pre-read saw A, the fallback
+# reads B, and the verdict is pinned to B — the commit it actually judged.
+test_pat_transition_pins_the_fallback_head() {
+    need_jq || return 0
+    reset 'PAT403'
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/heads"
+    runs "$SHA_B" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --expect-head "$SHA_B"
+    assert_exit 0 "$RC" "B's green runs pass once the fallback reads B"
+    assert_equals "$SHA_B" "$(val head "$OUT")" "head= is the fallback's head, not the pre-read's"
+    assert_equals "actions" "$(val source "$OUT")" "source=actions"
+}
+
 test_expect_head_must_be_a_sha() {
     local bad
     for bad in '' nope "${SHA_A%a}" "${SHA_A}a" "$(command printf '%s' "$SHA_A" | command tr a A)"; do
@@ -822,6 +838,7 @@ run_test test_new_head_with_no_checks_is_pending "new head with 0 checks -> pend
 run_test test_head_catches_up_then_passes "head catches up mid-wait -> pass for B"
 run_test test_head_moving_mid_read_is_pending "head moving between reads -> pending"
 run_test test_every_verdict_names_its_head "every verdict carries head="
+run_test test_pat_transition_pins_the_fallback_head "PAT switch pins head= to the fallback's read"
 run_test test_expect_head_must_be_a_sha "--expect-head must be a full SHA"
 run_test test_checks_path_head_errors_fail_loud "checks-path head read errors (either bracket read) -> exit 3"
 run_test test_unpinned_warning_once_without_flag "unpinned warning: once without --expect-head, never with"
