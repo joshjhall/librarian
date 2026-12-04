@@ -85,6 +85,10 @@ fmt:
 test:
     bash tests/run-all.sh
 
+# Same full suite, every shard at once (the CI matrix's shape, on one box)
+test-parallel:
+    bash tests/run-all.sh --parallel
+
 # Generate coverage reports for the instrumented runtimes — Python patterns.py
 # ports (coverage.xml) + the .mjs validators (coverage/lcov.info). Mirrors CI's
 # `coverage` job; additive and non-blocking (NOT part of `just test`). The bash

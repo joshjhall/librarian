@@ -81,6 +81,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   observed. State-file paths stay bare — write `/next-issue-queue.json` and
   `/next-issue-{N}.json` exactly as-is, since they are filenames rather than
   commands; the gate's trailing-`-` boundary exempts them automatically.
+
 - **Bundled scripts, never `just`.** The `workflow` plugin's skills call their
   shell scripts via `${CLAUDE_PLUGIN_ROOT}/scripts/...`, NOT via `just`, so they
   run on host / bare-linux / container identically. Env-overridable config
@@ -104,12 +105,14 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   recipe in `next-issue/`, `ship-issue/`, or `golem/`, and do not re-derive the
   rule from memory. `tests/lint-worktree-recipes.sh` (run by `tests/run-all.sh`,
   so it gates CI and pre-push) enforces it.
+
 - **Versions are semver.** `marketplace.json` and each `plugin.json` must agree
   on name + version; `tests/validate-manifests.mjs` enforces it. Two distinct
   version concepts: **per-plugin** semver (each `plugin.json`, consumed by
   `claude plugin update`) and the **repo-level release tag** (`vX.Y.Z`, what
   containers' `LIBRARIAN_REF` pins to). `bin/release.sh` re-aligns all plugin
   versions to the repo version on each release — see **Releases** below.
+
 - **Runtime policy: Python 3.11 floor, bash-3.2-clean fallback, fail loud.**
   The skill code tools (`patterns.sh` pre-scan family) run on host / bare-linux /
   container / **base macOS**, whose stock `/bin/bash` is 3.2 and which ships no
@@ -166,6 +169,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   (`file\tline\tcategory\tevidence\tcertainty`) is the language boundary — a port
   is a drop-in as long as its output matches. See `dev-core`'s `shell-scripting`
   skill for the portable idioms and the fail-loud version-gate template.
+
 - **The big test suites are SPLIT: thin entry point + sourced fragments** (#564).
   Six suites (`validate-golem-scripts`, `golem-gate-watch`, `validate-release`,
   `validate-golem-notify`, `validate-worktree-guard`, plus the `coverage-python`
@@ -204,6 +208,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   per area so a throw outside an assertion cannot mask its siblings. When adding
   a new `.mjs` module directory, add it to `tests/coverage-mjs.sh`'s `--include`
   list or its lines silently vanish from Codecov.
+
 - **Scanner exclusions ARE project-configurable — via `.claude/pre-review.yml`,
   and only after the scanner is right** (#894). `ship-issue`'s pre-review
   pre-scan merges that file over its bundled `test-skip-patterns.default`. It
@@ -232,6 +237,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   `tests/validate-post-create.sh`, not an entry here.) Verify a change to that file by A/B: scan
   `git ls-files '*.sh'` before and after and confirm only the intended rows
   moved.
+
 - **The two biggest `workflow.js` harnesses are GENERATED — edit the fragment,
   never the artifact** (#806). `ship-issue/workflow.js` and
   `codebase-audit/workflow.js` are the byte concatenation of the ordered
@@ -261,6 +267,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   `ship-issue/plan-lens.sh` before enrolling another. Note the `@generated`
   banner does **not** silence the size row (verified) — this convention is
   justified by editing ergonomics, not by quieting the lens.
+
 - **`ship-issue`'s review step runs the Workflow harness — it is not optional,
   and it overrides a general "don't use workflows" default.** `ci-review-protocol.md`
   step (c) and `pre-ship-validation.md` check #6 both say to invoke the **Workflow
@@ -284,6 +291,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   still spawning subagents, which takes the cost of both and the benefit of
   neither. Also honor the narrowing: after cycle 1, review the **fix delta**
   (#492), not the full diff.
+
 - **The `containers` submodule is pinned** (`update = none`). It builds the
   devcontainer (`build.context: ../containers`), and its `<TOOL>_VERSION`
   defaults are the reference for the `repo-baseline` template tool pins: a
@@ -292,6 +300,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   `tests/lint-containers-tool-pins.sh` enforces it against the exact recorded
   submodule commit (77 in CI, which has no submodule). Bump the submodule
   deliberately, and move the template pins with it in the same PR.
+
 - **A gitleaks hit on prose is a false positive with a sanctioned fix** (#872).
   The pre-commit `gitleaks protect --staged` auto-discovers the root
   `.gitleaks.toml`, which extends the stock rules with **one** allowlist:
@@ -306,6 +315,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   than by path (`tests/` holds the fake-token fixtures), and let the hook run to
   completion: the fix belongs in the config or at the line, never in a
   `--no-verify` bypass.
+
 - **GitHub Actions are SHA-pinned with a version comment.** Every `uses:` in
   `.github/workflows/*.yml` pins a full 40-char commit SHA followed by a
   `# vX.Y.Z` comment (`actions/checkout@<sha> # v4.3.1`). The SHA and the
@@ -315,6 +325,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   (run by `tests/run-all.sh`, so it gates CI and pre-push) enforces the
   pinned-SHA + version-comment **format** offline. Dependabot's PRs commit as
   `ci(deps): …` to satisfy the `conform` scope enum (`.conform.yaml`).
+
 - **Plugin prose has a size budget, ratcheted** (#589). Markdown is the largest
   surface here (~20.6k lines, more than the shell and JS combined) and grows
   faster than either, so `tests/lint-prose-budget.sh` (run by `tests/run-all.sh`,
@@ -395,8 +406,10 @@ license: only the captured form gives a caller an exit code it can trust.
 `tests/shards/NN-<area>.sh` fragments named by a `SHARDS` manifest, the same
 explicit-and-ordered shape (and for the same reason) as `tests/lib/fragments.sh`
 and the `workflow.src/` manifests. A bare `bash tests/run-all.sh` still runs
-**everything**, so `just test` and the pre-push hook are unchanged;
-`--shard 10-portability` runs one leg. Four things to know:
+**everything**, so `just test` is unchanged; `--shard 10-portability` runs one
+leg, `--parallel` runs every leg at once on this box (`just test-parallel`), and
+`--changed-files FILE` narrows the run (the pre-push hook's mode, below). Four
+things to know:
 (1) **Add a stage to exactly one shard**, never to `run-all.sh`.
 (2) **`tests/validate-shards.sh` fails closed in four directions** — an unlisted
 shard on disk, a listed shard that is missing, a stage claimed twice, and any
@@ -431,25 +444,57 @@ rebalance is an ordinary three-way comparison, bounded only by the
 Shell-portability stage being indivisible. If a shard nears its `timeout-minutes`,
 re-balance or add a shard — do **not** raise the cap, which is what #834
 and #932 each did before this split.
-(4) **Four gates `sed`-slice functions out of `run-all.sh`** by the anchor
+(4) **Six gates `sed`-slice functions out of `run-all.sh`** by the anchor
 `/^name() {/,/^}/` (`validate-lint-gates`, `validate-skip-visibility`,
-`validate-run-all-reporting`, `validate-okf-bundle-gate`). `run_stage`,
-`note_skip_in_step_summary`, `print_summary`, `emit_summary` and the bare
-`SKIP_EXIT_CODE=` / `_skips_header_written=` assignments must stay at **column
-0** in that file.
+`validate-run-all-reporting`, `validate-okf-bundle-gate`,
+`validate-prepush-narrowing`, `validate-run-all-parallel`). `run_stage`,
+`note_skip_in_step_summary`, `print_summary`, `emit_summary`,
+`run_shards_parallel`, `_par_cleanup` and the bare `SKIP_EXIT_CODE=` /
+`_skips_header_written=` assignments must stay at **column 0** in that file.
 
-**`git push` already runs the full suite — do not run it by hand first.**
-lefthook's **pre-push** `quality-gates` step is `bash tests/run-all.sh`, globbed
-to `plugins/**`, `tests/**`, and `.github/workflows/**`, so nearly every change
-here triggers it. Running `just test` (or `just lint`, whose `typos`/
-`dprint-check`/`taplo-check` the hook also repeats) before pushing pays the same
-~5-9 minutes twice on the same tree, and buys no safety: the hook runs *after*
-the manual pass and is what actually blocks the push. Measured on a one-line
-codeql SHA pin: ~300 s local + 516 s hook, for a line no test in the suite
-exercises. Instead, run the **targeted** gate for what changed when it is cheap
-(`tests/lint-action-pins.sh` is 2 s for a pinned `uses:`), then push with a
-600 s timeout. Reach for the full local suite only while iterating on a failure,
-or when a late failure is expensive - mid-release, or before pushing a tag.
+**`git push` already runs the suite — narrowed and in parallel — so do not run
+it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step is
+`bin/prepush-quality-gates.sh`, globbed to `plugins/**`, `tests/**`, and
+`.github/workflows/**`. It reads the pushed refs from git's stdin, lists the
+paths the push changes, and runs `tests/run-all.sh --parallel --changed-files
+<list>`: only the stages those paths can affect, with all three shards at once.
+
+**Narrowing is a text-match approximation, not a coverage guarantee.** A stage
+is selected when its gate (or a fragment dir it names) mentions a changed path,
+its basename, or its owning skill directory. It cannot follow indirect
+dependencies: change a sourced helper `lib/foo.sh` whose consumer is the only
+file a gate names, and the gate that really exercises `foo.sh` is narrowed out —
+and if `foo.sh`'s basename appears in some unrelated gate, the path even reads as
+mapped. **CI's full shard matrix plus the merge invariant is the actual coverage
+guarantee; the narrowed hook is a fast early signal.** Every narrowed run says
+`NARROWED RUN … NOT a full pass` at the end, and prints `[NARROWED]` per stage it
+skipped. The rules, all in `tests/lib/narrow.sh`:
+(1) **always run** — every `lint-*` gate, `validate-shards`, manifest validation,
+`probe-bsd-regex`, and any gate whose text walks the tree (`git ls-files`, a
+`find` over `plugins`/`REPO_ROOT`/the memory dir); the two per-file lints
+(shell portability, shellcheck) scan only the changed scripts but still run their
+own negative fixtures; (2) **fall back to the full suite** for any path under
+`tests/lib/`, `tests/shards/`, `bin/`, for `tests/run-all.sh` and `lefthook.yml`,
+for any path **no** stage maps, and whenever the pushed range is undecidable;
+(3) `LIBRARIAN_PREPUSH_FULL=1` forces the full suite and
+`LIBRARIAN_PREPUSH_SERIAL=1` runs the shards one after another (memory-tight
+host); the #1054 branch-delete short-circuit still skips everything.
+
+**Measured** (#1020, one box, sequential runs, load average ~11): the old hook —
+the full suite, serial — took **1666 s**; a push touching one plugin script
+(`plugins/workflow/scripts/context-budget.sh`) now takes **273 s** (65 stages
+ran, 76 narrowed out); the full-suite fallback, in parallel, takes **513 s**.
+Absolute numbers swing with host load (the serial run measured 1006 s earlier
+the same day), so compare within one session. The narrowed floor is
+`golem/worktree helper scripts` (~250 s): it greps all of `plugins/` and so
+always runs. **Push with a 900 s timeout** — it covers the full parallel
+fallback with headroom — or 1800 s under `LIBRARIAN_PREPUSH_SERIAL=1`. Running
+`just test` or `just lint` first pays for the same gates twice and buys no
+safety: the hook runs *after* and is what blocks the push. Run the **targeted**
+gate for what changed when it is cheap (`tests/lint-action-pins.sh` is 2 s for a
+pinned `uses:`), and reach for the full local suite (`just test-parallel`) only
+while iterating on a failure, or when a late failure is expensive - mid-release,
+or before pushing a tag.
 
 **Linting is language-by-language and gated in CI + pre-push.** Formatting/lint
 for JSON/YAML/TOML/markdown is dprint/taplo/rumdl (via `just lint`). The two

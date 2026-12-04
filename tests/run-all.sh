@@ -145,6 +145,13 @@ note_skip_in_step_summary() {
 run_stage() {
     local label="$1"
     shift
+    # Pre-push narrowing (#1020). NARROW_ACTIVE is set only by a run that was
+    # given --changed-files AND passed every fail-open check (tests/lib/narrow.sh);
+    # unset — CI, `just test`, and every sed-sliced copy of this function — it is
+    # a no-op, so narrow_gate is never called where it is not defined.
+    if [ -n "${NARROW_ACTIVE:-}" ] && ! narrow_gate "$label"; then
+        return 0
+    fi
     printf '\n========================================\n'
     printf '  %s\n' "$label"
     printf '========================================\n'
@@ -192,31 +199,228 @@ SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh"
 source "$SCRIPT_DIR/lib/shards.sh"
 
 # WHICH SHARDS THIS INVOCATION RUNS. Default: all of them, in order — so `just
-# test`, the lefthook pre-push hook, and a bare `bash tests/run-all.sh` are
-# unchanged in behaviour, which is AC1. `--shard NN-name.sh` (or a bare prefix
+# test` and a bare `bash tests/run-all.sh` are unchanged in behaviour, which is
+# AC1. (The pre-push hook adds --parallel and --changed-files; see
+# bin/prepush-quality-gates.sh.) `--shard NN-name.sh` (or a bare prefix
 # like `10`) runs exactly one, which is what the CI matrix passes.
 #
 # An unknown shard is a HARD ERROR, not an empty run. A typo'd matrix entry that
 # silently ran nothing would report success for a shard that never executed —
 # the #906 failure this whole issue is trying not to reproduce.
 SELECTED="$SHARDS"
-if [ "${1:-}" = "--shard" ]; then
-    [ "$#" -ge 2 ] || {
-        command printf 'FATAL: --shard needs a shard name\n' >&2
-        exit 2
-    }
-    SELECTED=""
-    for _s in $SHARDS; do
-        case "$_s" in
-            "$2" | "$2".sh | "$2"-*) SELECTED="$_s" ;;
-        esac
+PARALLEL=""
+CHANGED_FILES=""
+_shard_flag=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --shard)
+            [ "$#" -ge 2 ] || {
+                command printf 'FATAL: --shard needs a shard name\n' >&2
+                exit 2
+            }
+            SELECTED=""
+            for _s in $SHARDS; do
+                case "$_s" in
+                    "$2" | "$2".sh | "$2"-*) SELECTED="$_s" ;;
+                esac
+            done
+            [ -n "$SELECTED" ] || {
+                command printf 'FATAL: unknown shard %s (have: %s)\n' "$2" "$SHARDS" >&2
+                exit 2
+            }
+            _shard_flag=1
+            command printf 'Running shard: %s\n' "$SELECTED"
+            shift 2
+            ;;
+        --parallel)
+            PARALLEL=1
+            shift
+            ;;
+        --changed-files)
+            [ "$#" -ge 2 ] || {
+                command printf 'FATAL: --changed-files needs a file listing changed paths\n' >&2
+                exit 2
+            }
+            CHANGED_FILES="$2"
+            shift 2
+            ;;
+        *)
+            # An unknown flag is a hard error for the same reason an unknown
+            # shard is: silently ignoring `--bogus-flag` would run something other
+            # than what the caller asked for and still report on it.
+            command printf 'FATAL: unknown argument %s (have: --shard NAME, --parallel, --changed-files FILE)\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+done
+if [ -n "$PARALLEL" ] && [ -n "$_shard_flag" ]; then
+    command printf 'FATAL: --parallel runs every shard; it cannot be combined with --shard\n' >&2
+    exit 2
+fi
+
+# --- Pre-push narrowing (#1020) ----------------------------------------------
+# `--changed-files FILE` narrows the run to the stages those paths can affect.
+# It is a TEXT-MATCH APPROXIMATION and a fast early signal only — CI's full
+# matrix is the coverage guarantee. The mapping, the always-run set, and the
+# fall-back-to-full rules live in tests/lib/narrow.sh (read its header).
+# shellcheck source=tests/lib/narrow.sh
+. "$SCRIPT_DIR/lib/narrow.sh"
+if [ -n "$CHANGED_FILES" ]; then
+    # shellcheck disable=SC2086  # SELECTED is a list
+    narrow_init "$CHANGED_FILES" "$(cd "$SCRIPT_DIR/.." && pwd)" "$SCRIPT_DIR" \
+        "$SCRIPT_DIR/shards" $SELECTED
+    if [ -n "$NARROW_ACTIVE" ]; then
+        # The two per-file lints scan only the changed scripts (they still run
+        # their own negative fixtures). Unset — every non-narrowed run — they
+        # scan the whole corpus exactly as before.
+        PREPUSH_CHANGED_FILES="$CHANGED_FILES"
+        export PREPUSH_CHANGED_FILES
+    fi
+fi
+
+# --- Parallel shards (#1020) --------------------------------------------------
+# `--parallel` runs every shard as its own child `run-all.sh --shard X`, all at
+# once, the way the CI matrix does — so the local cost is the slowest leg, not
+# the sum of all three.
+#
+# WHY IT IS SAFE TO SHARE ONE CHECKOUT: every stage scratches in mktemp, and the
+# only suites that mutate shared state (golem-sandbox.sh creates and removes git
+# worktrees) are confined to ONE shard, 20-golem, where they stay sequential.
+# validate-shards.sh::test_worktree_mutating_stages_share_one_shard enforces
+# that confinement; this mode depends on it. Never move such a suite out.
+#
+# WHY `set -m` AROUND THE LAUNCH. Job control puts each shard in its OWN process
+# group. That is what lets cleanup kill a shard's whole tree — the stage it is
+# running included — with one `kill -- -PGID`; without it only the shard's
+# wrapper subshell dies and the running stage is orphaned, still burning CPU
+# after the hook was interrupted. It also keeps a stage's group signal (the
+# golem-watch tests deliver `kill -INT -<pgid>`) inside its own shard, never
+# reaching this parent or a sibling. Secondary: with job control off, a bare
+# `cmd &` starts with SIGINT IGNORED (measured, SigIgn bit 2), and a signal
+# ignored on entry can never be re-trapped; the `( ... ) &` form used here does
+# not inherit that on bash 5, but `set -m` makes it hold by construction rather
+# than by launch shape.
+#
+# THE VERDICT WAITS FOR EVERY SHARD. bash 3.2 has no `wait -n`, so it waits on
+# each PID in manifest order and only then decides: one red shard never hides
+# another (CI's `fail-fast: false`, for the same reason). Each shard's output
+# goes to its own log and is printed whole, in manifest order — three
+# interleaved streams of thousands of lines would be unreadable.
+_PAR_LOGDIR=""
+_PAR_PIDS=""
+_par_cleanup() {
+    local _p
+    for _p in ${_PAR_PIDS:-}; do
+        kill -TERM -- "-$_p" 2>/dev/null || kill -TERM "$_p" 2>/dev/null || true
     done
-    [ -n "$SELECTED" ] || {
-        command printf 'FATAL: unknown shard %s (have: %s)\n' "$2" "$SHARDS" >&2
-        exit 2
+    [ -z "${_PAR_LOGDIR:-}" ] || command rm -rf "$_PAR_LOGDIR"
+    _PAR_PIDS=""
+    _PAR_LOGDIR=""
+}
+
+run_shards_parallel() {
+    local runner="$1"
+    shift
+    local s pid prc secs log failed="" i=0 overall=0 started ended narrowed=0 n
+    local pids="" names=""
+    _PAR_LOGDIR="$(command mktemp -d "${TMPDIR:-/tmp}/run-all-parallel.XXXXXX")" || {
+        command printf 'FATAL: cannot create a log directory for --parallel\n' >&2
+        return 1
     }
-    command printf 'Running shard: %s\n' "$SELECTED"
-    shift 2
+    trap '_par_cleanup' EXIT
+    trap '_par_cleanup; trap - EXIT; exit 130' INT
+    trap '_par_cleanup; trap - EXIT; exit 143' TERM
+    started="$(date +%s 2>/dev/null || echo 0)"
+    set -m
+    for s in "$@"; do
+        log="$_PAR_LOGDIR/$s.log"
+        (
+            _t0="$(date +%s 2>/dev/null || echo 0)"
+            bash "$runner" --shard "$s" \
+                ${PAR_CHANGED_FILES:+--changed-files "$PAR_CHANGED_FILES"} </dev/null
+            _r=$?
+            _t1="$(date +%s 2>/dev/null || echo 0)"
+            command printf '%s\n' "$((_t1 - _t0))" >"$_PAR_LOGDIR/$s.secs"
+            exit "$_r"
+        ) >"$log" 2>&1 &
+        pids="$pids $!"
+        _PAR_PIDS="$pids"
+        names="$names $s"
+        command printf '[>>] shard %s started (pid %s)\n' "$s" "$!"
+    done
+    set +m
+    set -- $names
+    for pid in $pids; do
+        prc=0
+        wait "$pid" || prc=$?
+        eval "_par_rc_$i=$prc"
+        i=$((i + 1))
+    done
+    ended="$(date +%s 2>/dev/null || echo 0)"
+    _PAR_PIDS=""
+
+    i=0
+    for s in "$@"; do
+        eval "prc=\$_par_rc_$i"
+        command printf '\n################################################################\n'
+        command printf '##  shard %s — full log\n' "$s"
+        command printf '################################################################\n'
+        command cat "$_PAR_LOGDIR/$s.log" 2>/dev/null
+        i=$((i + 1))
+    done
+
+    command printf '\n========================================\n'
+    command printf '  Parallel shards (%ss wall clock)\n' "$((ended - started))"
+    command printf '========================================\n'
+    i=0
+    for s in "$@"; do
+        eval "prc=\$_par_rc_$i"
+        secs="$(command cat "$_PAR_LOGDIR/$s.secs" 2>/dev/null || echo '?')"
+        if [ "$prc" -eq 0 ]; then
+            command printf '  [ok]   %s (%ss)\n' "$s" "$secs"
+        else
+            command printf '  [FAIL] %s (%ss, exit %s)\n' "$s" "$secs" "$prc"
+            failed="$failed$s
+"
+            overall=1
+        fi
+        n="$(command grep -c '^\[NARROWED\]' "$_PAR_LOGDIR/$s.log" 2>/dev/null)" || n=0
+        narrowed=$((narrowed + ${n:-0}))
+        i=$((i + 1))
+    done
+    if [ "$narrowed" -gt 0 ]; then
+        command printf '  NARROWED RUN — %s stage(s) were narrowed out; NOT a full pass\n' "$narrowed"
+        command printf '  (text-match approximation; CI runs the full suite)\n'
+    fi
+    if [ "$overall" -ne 0 ]; then
+        # The failed-shard names again on stderr, which a stdout-only pipe
+        # cannot swallow (#854's reasoning, one level up).
+        failed="$(
+            command printf '\n  One or more shards FAILED (see each shard log above):\n'
+            command printf '%s' "$failed" | while IFS= read -r s; do
+                [ -n "$s" ] && command printf '  [FAIL] %s\n' "$s"
+            done
+        )"
+        command printf '%s\n' "$failed"
+        command printf '%s\n' "$failed" >&2
+    else
+        command printf '  All shards passed\n'
+    fi
+    _par_cleanup
+    trap - EXIT INT TERM
+    return "$overall"
+}
+
+if [ -n "$PARALLEL" ]; then
+    PAR_CHANGED_FILES=""
+    if [ -n "$NARROW_ACTIVE" ]; then
+        # The parent already decided narrowing is sound; the children re-derive
+        # the same selection from the same list (2-3s each) to gate their stages.
+        PAR_CHANGED_FILES="$CHANGED_FILES"
+    fi
+    # shellcheck disable=SC2086  # SHARDS is a list
+    run_shards_parallel "$SCRIPT_DIR/run-all.sh" $SHARDS
+    exit $?
 fi
 
 # THE PARTITION GATE RUNS FIRST, AND IN EVERY SHARD.
@@ -267,6 +471,11 @@ print_summary() {
     local _line
     printf '\n========================================\n'
     if [ "$rc" -eq 0 ]; then
+        if [ -n "${NARROW_ACTIVE:-}" ]; then
+            printf '  All SELECTED test stages passed (NARROWED RUN — not a full pass)\n'
+            printf '========================================\n'
+            return 0
+        fi
         printf '  All test stages passed\n'
         printf '========================================\n'
         return 0
@@ -294,6 +503,7 @@ emit_summary() {
     [ "$rc" -eq 0 ] || print_summary >&2
 }
 
+narrow_banner
 emit_summary
 
 exit "$rc"

@@ -422,7 +422,11 @@ EOF
     # R1 must fire on BOTH literals — the prose one and the fenced one. Counting
     # is what proves the fence does not suppress it, which a `contains R1` cannot.
     local r1count
-    r1count="$(command printf '%s\n' "$CUR_VIOLATIONS" | command grep -c 'R1' || true)"
+    # Anchored on the RULE FIELD (`: R1 `), not a bare `R1`: every row starts
+    # with the fixture's mktemp path, and a random name containing "R1" made
+    # all five rows (R2 included) count — a ~0.2%-per-run flake, reproduced
+    # with TMPDIR=<dir named ...R1...> (#1020).
+    r1count="$(command printf '%s\n' "$CUR_VIOLATIONS" | command grep -c ': R1 ' || true)"
     assert_equals "2" "$r1count" \
         "R1 fires on both literals, in prose and inside a fence (found ${r1count})"
 

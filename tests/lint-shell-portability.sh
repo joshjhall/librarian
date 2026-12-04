@@ -1315,6 +1315,15 @@ test_markdown_embedded_bash_has_no_pipe_grep_q() {
 # Discover the corpus.
 scripts_list="$(list_shell_scripts)"
 
+# Pre-push narrowing (#1020): a narrowed run-all.sh exports PREPUSH_CHANGED_FILES
+# and this lint then scans only the changed scripts. The corpus guard below still
+# checks the FULL discovery list, and every negative fixture still runs, so the
+# gate proves itself on every run. Unset (CI, `just test`) it scans everything.
+# shellcheck source=tests/lib/narrow.sh
+. "$SCRIPT_DIR/lib/narrow.sh"
+scan_list="$(narrow_scope_scripts "$REPO_ROOT" "$scripts_list")"
+narrow_scope_note "$scripts_list" "$scan_list"
+
 # Guard: the suite must actually inspect something. A gate that silently checks
 # zero files (dir moved, find regressed) is worse than no gate.
 test_corpus_non_empty() {
@@ -1343,6 +1352,6 @@ while IFS= read -r f; do
     run_test test_file_no_gnu_flags "${f#"$REPO_ROOT"/}: no GNU-only coreutils flags (#932)"
     run_test test_file_parses "${f#"$REPO_ROOT"/}: parses under bash -n (#906)"
     run_test test_file_no_pipe_grep_q "${f#"$REPO_ROOT"/}: no \`| grep -q\` under pipefail (#928)"
-done <<<"$scripts_list"
+done <<<"$scan_list"
 
 generate_report

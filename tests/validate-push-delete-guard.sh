@@ -36,6 +36,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GUARD="$REPO_ROOT/bin/push-is-pure-delete.sh"
 LEFTHOOK="$REPO_ROOT/lefthook.yml"
+PREPUSH="$REPO_ROOT/bin/prepush-quality-gates.sh"
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
@@ -153,8 +154,13 @@ test_lefthook_passes_stdin() {
 }
 
 test_lefthook_invokes_the_guard() {
-    assert_true "command grep -q 'push-is-pure-delete.sh' '$LEFTHOOK'" \
-        "quality-gates actually calls the guard"
+    # Two hops since #1020: lefthook runs the pre-push wrapper, and the wrapper
+    # runs the guard before anything else. Each hop is pinned at its own call
+    # site, so dropping either one fails here rather than in a comment match.
+    assert_true "command grep -qE '^[[:space:]]*run: bash bin/prepush-quality-gates\.sh' '$LEFTHOOK'" \
+        "quality-gates runs the pre-push wrapper"
+    assert_true "command grep -qE '^if .*bash \"\\\$ROOT/bin/push-is-pure-delete\.sh\"; then' '$PREPUSH'" \
+        "the wrapper actually calls the guard"
 }
 
 test_guard_is_executable() {
@@ -172,7 +178,7 @@ run_test test_delete_marker_with_nonzero_sha_rejected "(delete) with a non-zero 
 run_test test_empty_stdin_fails_closed "empty stdin fails closed"
 run_test test_garbage_stdin_fails_closed "garbage stdin fails closed"
 run_test test_lefthook_passes_stdin "lefthook passes stdin to the guard"
-run_test test_lefthook_invokes_the_guard "lefthook invokes the guard"
+run_test test_lefthook_invokes_the_guard "lefthook -> wrapper -> guard wiring is intact"
 run_test test_guard_is_executable "the guard is executable"
 
 generate_report
