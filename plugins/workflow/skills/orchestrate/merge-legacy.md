@@ -112,13 +112,15 @@ git diff --name-only "${MERGE_COMMIT}^1" "${MERGE_COMMIT}"
 All review fixes go into a **single correction commit** per review cycle:
 
 ```text
-fix(review): {summary of corrections}
+fix({scope}): {summary of corrections}
 
 {bullet list of changes made}
 
 Reviewed-by: orchestrate Phase 3
 ```
 
+- `{scope}` follows `ship-issue/execute-protocol.md` § *Resolving `{scope}`* —
+  from the files changed, never a literal `review`
 - One commit per review — do not create multiple fixup commits
 - The `Reviewed-by` trailer provides traceability
 

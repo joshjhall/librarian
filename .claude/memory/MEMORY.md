@@ -115,7 +115,7 @@
 
 ## This repo's conventions
 
-- [Conform scope enum](conform-scope-enum.md) — `fix(review):` is rejected; generic skill scopes ≠ this repo's enum
+- [Conform scope enum](conform-scope-enum.md) — scope = files changed, never `review`/`ci`; templates use `{scope}` (#1243)
 - [Release process](release-process.md) — how to cut a repo-level vX.Y.Z release; what containers#608's LIBRARIAN_REF pins to
 - [Two-runtime model](two-runtime-model.md) — workflow.js is sandboxed (no shell/fs); only Bash-tool subagents reach host tools
 - [Harness format is neither module nor script](harness-format-is-neither-module-nor-script.md) — workflow.js can never import; no bundler emits its format (#712)

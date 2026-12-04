@@ -196,7 +196,8 @@ iteration counter by hand.
   STOP note. Agents never push — applying the commits is your job:
 
   - For each result with `fixed: true`: stage its `files_changed`, then make
-    one commit `fix(ci): {summary}` (combine multiple fixed checks into a
+    one commit `fix({scope}): {summary}` (`{scope}` per `execute-protocol.md`
+    § *Resolving `{scope}`* — never a literal `ci`; combine multiple fixed checks into a
     single commit when convenient), `git push`, and go back to (a) to
     re-check CI. **Before staging, hard-filter `files_changed` against the
     CI-config denylist** — drop any path matching `.github/workflows/`,
