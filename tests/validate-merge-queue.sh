@@ -401,6 +401,84 @@ test_worktrees_share_one_lock() {
     assert_equals 9 "$(kv "$out1" holder)" "naming the worktree's issue"
 }
 
+# The waiting path is the actual serialization: a waiter blocks, then wins once
+# the holder releases. And a bounded wait that never frees ends busy.
+test_waiter_acquires_after_release() {
+    local L out rc=0
+    L="$(new_lock)"
+    mq acquire 90 --lock-dir "$L" --wait 0 >/dev/null
+    mq acquire 91 --lock-dir "$L" --wait 20 --poll 1 >"$SB/waiter.out" 2>&1 &
+    local wpid=$!
+    command sleep 2
+    mq release 90 --lock-dir "$L" >/dev/null
+    wait "$wpid" || rc=$?
+    out="$(command cat "$SB/waiter.out")"
+    assert_exit 0 "$rc" "the waiter exits 0"
+    assert_equals acquired "$(kv "$out" lock)" "the waiter acquires after the holder releases"
+    assert_equals 91 "$(owner_of "$L" issue)" "and is recorded as owner"
+    rc=0
+    out="$(mq acquire 92 --lock-dir "$L" --wait 2 --poll 1)" || rc=$?
+    assert_exit 1 "$rc" "a bounded wait on a held lock ends busy"
+    assert_equals busy "$(kv "$out" lock)" "lock=busy after the wait"
+}
+
+# Same issue number is not ownership: another live session on that issue must
+# not take over the lock by "re-entering".
+test_reentry_requires_same_owner() {
+    local L out a b rc=0
+    L="$(new_lock)"
+    command sleep 30 &
+    a=$!
+    command sleep 30 &
+    b=$!
+    mq acquire 100 --lock-dir "$L" --owner-pid "$a" --wait 0 >/dev/null
+    out="$(mq acquire 100 --lock-dir "$L" --owner-pid "$b" --wait 0)" || rc=$?
+    assert_exit 1 "$rc" "same issue, different live owner -> busy"
+    assert_equals "$a" "$(owner_of "$L" pid)" "the original owner is untouched"
+    out="$(mq acquire 100 --lock-dir "$L" --owner-pid "$a" --wait 0)"
+    assert_equals true "$(kv "$out" reentrant)" "the same owner re-enters"
+    kill "$a" "$b" 2>/dev/null || true
+    wait "$a" "$b" 2>/dev/null || true
+}
+
+# Reapers serialize: while another reaper holds <lock>.reaping, a stale lock is
+# left alone (busy), and a reaping mutex abandoned for over a minute is cleared.
+test_reapers_serialize() {
+    local L out
+    L="$(new_lock)"
+    command mkdir -p "$L"
+    printf 'issue=110\npid=0\npid_source=none\nhost=x\nepoch=1\n' >"$L/owner"
+    command mkdir -p "$L.reaping"
+    out="$(mq acquire 111 --lock-dir "$L" --wait 0 || true)"
+    assert_contains "$out" "reap=deferred-other-reaper" "an active reaper defers this one"
+    assert_equals busy "$(kv "$out" lock)" "and the stale lock is not taken mid-reap"
+    command touch -t 202001010000 "$L.reaping"
+    mq acquire 111 --lock-dir "$L" --wait 0 >/dev/null 2>&1 || true
+    out="$(mq acquire 111 --lock-dir "$L" --wait 0)"
+    assert_equals acquired "$(kv "$out" lock)" "an abandoned reaping mutex is cleared, then the reap proceeds"
+    [ ! -d "$L.reaping" ] && assert_true true "mutex released" || _fail "reaping mutex left behind"
+}
+
+# Fail closed: when the branch's commits cannot be read, the signature guard
+# must refuse — never push on a "0 0" that reads as unsigned/fully-signed.
+test_rebase_signature_read_fails_closed() {
+    local out rc=0 pre real
+    make_race other
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
+    real="$(command -v git)"
+    command mkdir -p "$SB/gitfail"
+    command cat >"$SB/gitfail/git" <<STUB
+#!/usr/bin/env bash
+[ "\$1" = rev-list ] && exit 128
+exec "$real" "\$@"
+STUB
+    command chmod +x "$SB/gitfail/git"
+    out="$(cd "$SB/race/pr" && PATH="$SB/gitfail:$PATH" mq rebase main 2>/dev/null)" || rc=$?
+    assert_exit 3 "$rc" "an unreadable commit range is exit 3"
+    assert_equals signature-unreadable "$(kv "$out" result)" "result=signature-unreadable"
+    assert_equals "$pre" "$(git -C "$SB/race/origin.git" rev-parse feature/x)" "nothing was pushed"
+}
+
 # ---------------------------------------------------------------------------
 # 4. rebase
 # ---------------------------------------------------------------------------
@@ -566,19 +644,28 @@ test_arm_reads_back_and_rearms_once() {
 
     reset_logs
     arm_states unarmed
-    out="$(mq arm 7 --platform github)" || rc=$?
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
     assert_exit 1 "$rc" "never armed -> exit 1"
     assert_equals false "$(kv "$out" armed)" "armed=false"
     assert_equals unarmed "$(kv "$out" read_back)" "with the read-back that proved it"
 
     reset_logs
     arm_states queued
-    out="$(mq arm 7 --platform github)"
+    out="$(mq arm 7 --platform github --head "$HEAD40")"
     assert_equals queued "$(kv "$out" mode)" "in a merge queue counts as armed"
 
     rc=0
     mq arm 7 --platform github --head abc >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "a short --head is a usage error"
+    rc=0
+    mq arm 7 --platform github >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "an unpinned arm (no --head) is refused — never merge an unjudged commit"
+    reset_logs
+    arm_states armed
+    out="$(mq arm 7 --platform github --head "$HEAD40$HEAD40" 2>&1 || true)"
+    assert_contains "$out" "usage" "an 80-hex head is refused"
+    out="$(mq arm 7 --platform github --head "${HEAD40}0123456789abcdef01234567")"
+    assert_equals true "$(kv "$out" armed)" "a 64-hex SHA-256 head is accepted"
 }
 
 test_arm_gitlab_reads_merge_when_pipeline_succeeds() {
@@ -598,8 +685,11 @@ test_never_server_side_rebase() {
     reset_logs
     arm_states armed
     printf '%s\n' '{"state":"opened","merge_when_pipeline_succeeds":true}' >"$SB/glab_mr"
-    mq arm 7 --platform github >/dev/null
-    mq arm 7 --platform gitlab >/dev/null
+    mq arm 7 --platform github --head "$HEAD40" >/dev/null
+    mq arm 7 --platform gitlab --head "$HEAD40" >/dev/null
+    # Non-vacuity: the logs must actually hold the arm calls being inspected.
+    assert_contains "$(command cat "$SB/gh.log")" "pr merge 7 --auto" "gh log captured the arm"
+    assert_contains "$(command cat "$SB/glab.log")" "mr merge 7 --auto-merge" "glab log captured the arm"
     assert_not_contains "$(command cat "$SB/gh.log")" "update-branch" "gh: never update-branch"
     assert_not_contains "$(command cat "$SB/glab.log")" "rebase" "glab: never rebase"
     # Executable lines only — the header deliberately NAMES the forbidden calls.
@@ -624,6 +714,10 @@ run_test test_aged_lock_is_reaped "lock: aged lock is reaped"
 run_test test_ownerless_lock_grace "lock: owner-less lock gets a grace minute"
 run_test test_release_and_reentry "lock: release ownership + re-entry"
 run_test test_worktrees_share_one_lock "lock: worktrees share one lock"
+run_test test_waiter_acquires_after_release "lock: a waiter acquires after release; bounded wait ends busy"
+run_test test_reentry_requires_same_owner "lock: re-entry needs the same owner, not just the issue"
+run_test test_reapers_serialize "lock: reapers serialize on a mutex"
+run_test test_rebase_signature_read_fails_closed "rebase: unreadable commits fail closed"
 run_test test_rebase_moved_base "rebase: moved base -> rebased + leased push"
 run_test test_rebase_reports_overlap "rebase: overlap with the PR's files"
 run_test test_rebase_conflict_aborts_cleanly "rebase: conflict aborts cleanly"

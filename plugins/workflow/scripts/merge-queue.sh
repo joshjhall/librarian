@@ -21,7 +21,7 @@
 #   release <issue> [--lock-dir D]
 #   status [--lock-dir D]
 #   rebase <base> [--remote R]         local rebase + --force-with-lease push
-#   arm <pr> [--head SHA] [--platform P]  enable auto-merge, then READ IT BACK
+#   arm <pr> --head SHA [--platform P]  enable auto-merge, then READ IT BACK
 #
 # --platform is github|gitlab; omitted, it is detected from the origin URL.
 #
@@ -57,6 +57,7 @@ _bin() {
 CAT="$(_bin cat)"
 DATE="$(_bin date)"
 DIRNAME="$(_bin dirname)"
+BASENAME="$(_bin basename)"
 MKDIR="$(_bin mkdir)"
 MV="$(_bin mv)"
 RM="$(_bin rm)"
@@ -91,7 +92,7 @@ usage: merge-queue.sh <subcommand> [args]
   release <issue> [--lock-dir D]
   status [--lock-dir D]
   rebase <base> [--remote R]
-  arm <pr> [--head SHA] [--platform github|gitlab]
+  arm <pr> --head SHA [--platform github|gitlab]
 EOF
     exit 2
 }
@@ -404,20 +405,62 @@ lock_stale_reason() {
     fi
 }
 
-# reap_lock <lock> <reason> — rename aside (atomic), then verify we moved the
-# lock we judged stale and not a fresh one another reaper+acquirer created in
-# between; if we did, put it back.
+# owner_blob <lock-or-aside> — the whole owner file (issue, pid, host, epoch)
+# as one comparison token; "-" when absent. Comparing the epoch alone was not
+# unique enough: two locks created in the same second compared equal.
+owner_blob() {
+    if [ -f "$1/owner" ]; then "$CAT" "$1/owner" 2>/dev/null; else printf -- '-'; fi
+}
+
+# reap_lock <lock> <judged-blob> — remove a lock judged stale, and NEVER a lock
+# that was not the one judged.
+#
+# Two layers. (1) Reapers serialize on a sibling mutex `<lock>.reaping`
+# (atomic mkdir), so two reapers cannot each move the other's fresh lock. A
+# mutex older than a minute belongs to a reaper that died mid-reap; it is
+# cleared. (2) Under the mutex the lock is renamed aside (atomic) and its owner
+# compared with what was judged. Equal: delete. Different — the judged holder
+# released and a fresh golem acquired in between — then the aside is a LIVE
+# lock: it is restored when the path is free, and otherwise (a third acquirer
+# already re-created it) it is left aside, never deleted. `mv` onto an existing
+# directory nests rather than failing, so a nested restore is detected and
+# undone instead of being swallowed. Prints `reap=` for the caller's log.
 reap_lock() {
-    local lock="$1" judged_epoch aside moved_epoch
-    judged_epoch="$(owner_field "$lock/owner" epoch)"
-    aside="$lock.reaped.$$"
-    "$MV" "$lock" "$aside" 2>/dev/null || return 0
-    moved_epoch="$(owner_field "$aside/owner" epoch)"
-    if [ "$moved_epoch" != "$judged_epoch" ] && [ ! -e "$lock" ]; then
-        "$MV" "$aside" "$lock" 2>/dev/null || true
+    local lock="$1" judged="$2" mutex="$1.reaping" aside moved name
+    if ! "$MKDIR" "$mutex" 2>/dev/null; then
+        if [ -n "$("$FIND" "$mutex" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+            "$RM" -rf "$mutex"
+        fi
+        printf 'reap=deferred-other-reaper\n'
         return 0
     fi
-    "$RM" -rf "$aside"
+    aside="$lock.reaped.$$"
+    if ! "$MV" "$lock" "$aside" 2>/dev/null; then
+        "$RM" -rf "$mutex"
+        printf 'reap=gone\n'
+        return 0
+    fi
+    moved="$(owner_blob "$aside")"
+    if [ "$moved" = "$judged" ]; then
+        "$RM" -rf "$aside"
+        printf 'reap=removed\n'
+    elif [ ! -e "$lock" ] && "$MV" "$aside" "$lock" 2>/dev/null; then
+        name="$("$BASENAME" "$aside")"
+        if [ -d "$lock/$name" ]; then
+            # Lost the race to a new acquirer: mv nested the live lock INSIDE
+            # its directory. Pull it back out and leave it for age reaping.
+            "$MV" "$lock/$name" "$aside.displaced" 2>/dev/null || true
+            printf 'reap=displaced path=%s\n' "$aside.displaced"
+            printf 'merge-queue: WARNING: a live lock was displaced to %s while reaping\n' "$aside.displaced" >&2
+        else
+            printf 'reap=restored-live\n'
+        fi
+    else
+        "$MV" "$aside" "$aside.displaced" 2>/dev/null || true
+        printf 'reap=displaced path=%s\n' "$aside.displaced"
+        printf 'merge-queue: WARNING: a live lock was displaced to %s while reaping\n' "$aside.displaced" >&2
+    fi
+    "$RM" -rf "$mutex"
 }
 
 try_acquire() {
@@ -438,7 +481,7 @@ try_acquire() {
 }
 
 cmd_acquire() {
-    local issue="" owner_pid="" wait="$MERGE_QUEUE_WAIT" poll=10 lockdir="" lock src start reason holder
+    local issue="" owner_pid="" wait="$MERGE_QUEUE_WAIT" poll=10 lockdir="" lock src start reason holder judged
     while [ $# -gt 0 ]; do
         case "$1" in
             --owner-pid)
@@ -488,7 +531,12 @@ cmd_acquire() {
         # Re-entrant for the same issue: a retry attempt re-acquiring its own
         # lock refreshes the owner IN PLACE (never rm + mkdir, which would open
         # a window for another golem to take it between the two calls).
-        if [ -d "$lock" ] && [ "$(owner_field "$lock/owner" issue)" = "$issue" ]; then
+        # Same issue alone is not ownership: a second session on the same issue
+        # (or a leftover run) would take over a live peer's lock. Re-entry also
+        # needs the same recorded owner pid on this host.
+        if [ -d "$lock" ] && [ "$(owner_field "$lock/owner" issue)" = "$issue" ] &&
+            [ "$(owner_field "$lock/owner" pid)" = "$owner_pid" ] &&
+            [ "$(owner_field "$lock/owner" host)" = "$(host_id)" ]; then
             printf 'issue=%s\npid=%s\npid_source=%s\nhost=%s\nepoch=%s\n' \
                 "$issue" "$owner_pid" "$src" "$(host_id)" "$("$DATE" +%s)" >"$lock/owner.tmp" &&
                 "$MV" "$lock/owner.tmp" "$lock/owner" || die "cannot refresh lock owner under $lock"
@@ -496,10 +544,13 @@ cmd_acquire() {
                 "$issue" "$owner_pid" "$src" "$lock"
             return 0
         fi
+        # Snapshot the owner BEFORE judging, so reap compares against exactly
+        # the state that was judged stale.
+        judged="$(owner_blob "$lock")"
         reason="$(lock_stale_reason "$lock")"
         if [ -d "$lock" ] && [ -n "$reason" ]; then
             printf 'reaped=%s holder=%s\n' "$reason" "$(owner_field "$lock/owner" issue)"
-            reap_lock "$lock"
+            reap_lock "$lock" "$judged"
         fi
         if try_acquire "$lock" "$issue" "$owner_pid" "$src"; then
             printf 'lock=acquired\nissue=%s\nowner_pid=%s\npid_source=%s\npath=%s\n' \
@@ -585,9 +636,15 @@ commit_signed() {
 }
 
 # signed_summary <range> — prints "<signed> <total>" for the commits in range.
+#
+# FAILS CLOSED: a rev-list error or an empty range returns non-zero. Reading
+# "0 0" there would make a failed pre-read look unsigned (guard off) and a
+# failed post-read look fully signed — the guard's only job, done backwards.
 signed_summary() {
-    local c signed=0 total=0
-    for c in $(command git rev-list "$1" 2>/dev/null); do
+    local c revs signed=0 total=0
+    revs="$(command git rev-list "$1" 2>/dev/null)" || return 1
+    [ -n "$revs" ] || return 1
+    for c in $revs; do
         total=$((total + 1))
         if commit_signed "$c"; then signed=$((signed + 1)); fi
     done
@@ -595,7 +652,7 @@ signed_summary() {
 }
 
 cmd_rebase() {
-    local base="" remote=origin branch pre old_base new_base tmp overlap n sb sa head sig_n sig_t
+    local base="" remote=origin branch pre old_base new_base tmp overlap n sb sa head sig_n sig_t sig_line
     while [ $# -gt 0 ]; do
         case "$1" in
             --remote)
@@ -650,7 +707,11 @@ cmd_rebase() {
     # Signed-before = ANY commit of the branch was signed: a branch with even
     # one signature is one the author signs, so an unsigned rebase result is a
     # loss. (A wholly unsigned branch has nothing to lose.)
-    read -r sig_n sig_t <<<"$(signed_summary "$old_base..$pre")"
+    sig_line="$(signed_summary "$old_base..$pre")" || {
+        printf 'result=signature-unreadable\n'
+        die "cannot read the branch's commits ($old_base..$pre); refusing to rebase"
+    }
+    read -r sig_n sig_t <<<"$sig_line"
     if [ "${sig_n:-0}" -gt 0 ]; then sb=yes; else sb=no; fi
     if ! command git rebase --quiet "$new_base" >/dev/null 2>&1; then
         command git rebase --abort >/dev/null 2>&1 || true
@@ -658,7 +719,12 @@ cmd_rebase() {
         return 1
     fi
     head="$(command git rev-parse HEAD)"
-    read -r sig_n sig_t <<<"$(signed_summary "$new_base..$head")"
+    sig_line="$(signed_summary "$new_base..$head")" || {
+        command git reset --quiet --hard "$pre" >/dev/null 2>&1
+        printf 'result=signature-unreadable\nhead=%s\n' "$pre"
+        die "cannot read the rebased commits; nothing pushed, HEAD restored"
+    }
+    read -r sig_n sig_t <<<"$sig_line"
     if [ "${sig_n:-0}" -eq "${sig_t:-0}" ]; then sa=yes; else sa=no; fi
     printf 'signed_before=%s\nsigned_after=%s\n' "$sb" "$sa"
     if [ "$sb" = yes ] && [ "$sa" = no ]; then
@@ -721,28 +787,20 @@ cmd_arm() {
         esac
     done
     is_uint "$pr" || usage
-    if [ -n "$head" ]; then
-        case "$head" in
-            *[!0-9a-f]*) usage ;;
-        esac
-        [ "${#head}" -eq 40 ] || usage
-    fi
+    # --head is REQUIRED: an unpinned arm would let auto-merge land a commit CI
+    # never judged (#1291). SHA-1 (40) or SHA-256 (64) object ids.
+    case "$head" in
+        '' | *[!0-9a-f]*) usage ;;
+    esac
+    [ "${#head}" -eq 40 ] || [ "${#head}" -eq 64 ] || usage
     platform="$(resolve_platform "$platform")" || exit $?
     while [ "$attempt" -lt 2 ]; do
         attempt=$((attempt + 1))
         if [ "$platform" = github ]; then
-            if [ -n "$head" ]; then
-                command gh pr merge "$pr" --auto --squash --match-head-commit "$head" >/dev/null 2>&1 || true
-            else
-                command gh pr merge "$pr" --auto --squash >/dev/null 2>&1 || true
-            fi
+            command gh pr merge "$pr" --auto --squash --match-head-commit "$head" >/dev/null 2>&1 || true
             read_back="$(armed_github "$pr")" || read_back=""
         else
-            if [ -n "$head" ]; then
-                command glab mr merge "$pr" --auto-merge --yes --sha "$head" >/dev/null 2>&1 || true
-            else
-                command glab mr merge "$pr" --auto-merge --yes >/dev/null 2>&1 || true
-            fi
+            command glab mr merge "$pr" --auto-merge --yes --sha "$head" >/dev/null 2>&1 || true
             read_back="$(armed_gitlab "$pr")" || read_back=""
         fi
         case "$read_back" in

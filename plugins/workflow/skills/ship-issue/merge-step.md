@@ -149,7 +149,10 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
    On `native=github-merge-queue` or `native=gitlab-merge-train`, skip the lock
    and the local rebase — the queue rebases and tests each entry itself. Arm
-   (step 5), wait (step 6), re-classify, and stop there.
+   (step 5) with the current `head=`, wait (step 6), re-classify, and stop
+   there. If that arm reads back `armed=false`, the forge did not enqueue the
+   PR: fall back to step 3 (the lock path) rather than waiting on a queue the
+   PR is not in.
 
 1. **Take the per-repo merge lock** (`native=none`; a failed probe also answers
    `none` — falling back to the lock is the safe direction):
