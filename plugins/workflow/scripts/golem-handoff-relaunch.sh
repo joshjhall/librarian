@@ -261,8 +261,10 @@ detect() {
 
     # (1) budget verdict. The script's own exit code is the fail-loud signal: a
     # non-zero exit is an UNKNOWN budget, never `ok`.
+    # The session-id scrub (#1278): this reads ANOTHER session's budget, so the
+    # caller's own CLAUDE_CODE_SESSION_ID must never steer the lookup.
     _cb_rc=0
-    _cb="$("$ctxbudget" check "$_wt" 2>/dev/null)" || _cb_rc=$?
+    _cb="$(command env -uCLAUDE_CODE_SESSION_ID "$ctxbudget" check "$_wt" 2>/dev/null)" || _cb_rc=$?
     _v="$(_kv "$_cb" verdict)"
     if [ "$_cb_rc" -ne 0 ] || [ -z "$_v" ]; then
         _reason="context budget unreadable (context-budget.sh exit $_cb_rc)"

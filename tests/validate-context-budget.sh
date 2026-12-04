@@ -55,6 +55,11 @@ source "$SCRIPT_DIR/lib/golem-sandbox.sh"
 
 test_suite "context-budget.sh (#784)"
 
+# The running Claude Code session exports its own id, and context-budget.sh
+# resolves a self-check by it (#1278). Unset suite-wide so every inline
+# invocation below is hermetic; the session-id cases set it explicitly.
+unset CLAUDE_CODE_SESSION_ID
+
 jq_missing() { ! command -v jq >/dev/null 2>&1; }
 
 # --- the point-reading contract ---------------------------------------------
@@ -953,6 +958,130 @@ test_reads_the_newest_session_transcript() {
     assert_contains "$RUN_OUT" "verdict=ok" "a post-handoff session reads back at the floor"
 }
 
+# --- session-id resolution (#1278) --------------------------------------------
+#
+# A solo /workflow:golem enters its worktree with EnterWorktree from a session
+# launched ELSEWHERE, so its transcript sits under the LAUNCH dir's slug and the
+# worktree slug dir never exists. Each fixture gives every transcript a distinct
+# reading (200100 / 20000), so reading the wrong file changes the number.
+
+# run_ctx_self <sb> <cwd> <arg> [VAR=VAL...] — run from <cwd> (created), so a
+# `.` arg or an arg equal to <cwd> is a self-check. Captures RUN_RC/RUN_OUT.
+run_ctx_self() {
+    local sb="$1" cwd="$2" arg="$3"
+    shift 3
+    command mkdir -p "$cwd"
+    RUN_RC=0
+    RUN_OUT="$(cd "$cwd" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uCONTEXT_BUDGET_FLOOR -uCONTEXT_BUDGET_THRESHOLD \
+            -uCLAUDE_CODE_SESSION_ID \
+            HOME="$sb" \
+            CLAUDE_PROJECTS_DIR="$sb/projects" \
+            "$@" \
+            "$REAL_BASH" "$CTX_BUDGET" check "$arg" 2>&1)" || RUN_RC=$?
+}
+
+# The issue's layout: transcript under the ANCESTOR's slug, none under the
+# worktree's. Without session-id resolution this is exit 2.
+test_solo_golem_transcript_under_launch_dir_slug() {
+    if jq_missing; then
+        skip_test "jq not available (context-budget needs jq)"
+        return 0
+    fi
+    local sb launch
+    new_sandbox sb
+    launch="$sb/projects/$(slug_for "$sb")"
+    command mkdir -p "$launch"
+    command printf '%s\n' "$TRANSCRIPT_CTX_HANDOFF" >"$launch/sid-1278.jsonl"
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "." CLAUDE_CODE_SESSION_ID=sid-1278
+    assert_exit 0 "$RUN_RC" "a solo golem's self-check finds its transcript by session id"
+    assert_contains "$RUN_OUT" "context_tokens=200100" "reads the session's own transcript"
+    assert_contains "$RUN_OUT" "verdict=handoff" "so the handoff can fire"
+
+    # Control: the same layout WITHOUT the id is the original bug (exit 2), so
+    # the case above passes only because of the id lookup.
+    run_ctx_self "$sb" "$sb/.worktrees/issue-42" "."
+    assert_exit 2 "$RUN_RC" "without the id the worktree slug dir is missing (the #1278 bug)"
+}
+
+# Several sessions sharing a dir: "newest file" picks a sibling, the id does not.
+test_session_id_beats_the_newest_file() {
+    if jq_missing; then
+        skip_test "jq not available (context-budget needs jq)"
+        return 0
+    fi
+    local sb wt dir
+    new_sandbox sb
+    wt="$sb/.worktrees/issue-42"
+    dir="$sb/projects/$(slug_for "$wt")"
+    command mkdir -p "$dir"
+    command printf '%s\n' "$TRANSCRIPT_CTX_HANDOFF" >"$dir/sid-mine.jsonl"
+    command printf '%s\n' "$TRANSCRIPT_CTX_OK" >"$dir/zz-other.jsonl"
+    # Backdate the session's own file so the sibling is unambiguously newer.
+    command touch -t 202001010000 "$dir/sid-mine.jsonl"
+    run_ctx_self "$sb" "$wt" "." CLAUDE_CODE_SESSION_ID=sid-mine
+    assert_contains "$RUN_OUT" "context_tokens=200100" "the id picks the session's file over a newer sibling"
+    run_ctx_self "$sb" "$wt" "."
+    assert_contains "$RUN_OUT" "context_tokens=20000" "control: without the id the newest file wins"
+}
+
+# An OBSERVER (golem-status, handoff-relaunch) asks about ANOTHER worktree while
+# carrying its own session id. It must read the golem's transcript, never its own.
+test_observer_ignores_its_own_session_id() {
+    if jq_missing; then
+        skip_test "jq not available (context-budget needs jq)"
+        return 0
+    fi
+    local sb launch
+    new_sandbox sb
+    plant_transcript "$sb" 42 "$TRANSCRIPT_CTX_HANDOFF"
+    launch="$sb/projects/$(slug_for "$sb")"
+    command mkdir -p "$launch"
+    command printf '%s\n' "$TRANSCRIPT_CTX_OK" >"$launch/sid-orch.jsonl"
+    run_ctx_self "$sb" "$sb" "$sb/.worktrees/issue-42" CLAUDE_CODE_SESSION_ID=sid-orch
+    assert_exit 0 "$RUN_RC" "an observer check reads cleanly"
+    assert_contains "$RUN_OUT" "context_tokens=200100" "reads the GOLEM's transcript"
+    assert_not_contains "$RUN_OUT" "context_tokens=20000" "never the observer's own session"
+}
+
+# The id becomes a glob component, so a value with `/` must not be followed.
+test_unsafe_session_id_is_ignored() {
+    if jq_missing; then
+        skip_test "jq not available (context-budget needs jq)"
+        return 0
+    fi
+    local sb wt
+    new_sandbox sb
+    wt="$sb/.worktrees/issue-42"
+    plant_transcript "$sb" 42 "$TRANSCRIPT_CTX_HANDOFF"
+    # Reachable as $base/<any dir>/../elsewhere/evil.jsonl if the id were trusted.
+    command mkdir -p "$sb/projects/elsewhere"
+    command printf '%s\n' "$TRANSCRIPT_CTX_OK" >"$sb/projects/elsewhere/evil.jsonl"
+    run_ctx_self "$sb" "$wt" "." CLAUDE_CODE_SESSION_ID=../elsewhere/evil
+    assert_exit 0 "$RUN_RC" "an unsafe id falls back to the slug path"
+    assert_contains "$RUN_OUT" "context_tokens=200100" "the traversal target is never read"
+}
+
+# An id with no matching file falls back to the slug path; with no slug dir
+# either, the exit-2 message names both lookups.
+test_unmatched_session_id_falls_back_to_slug() {
+    if jq_missing; then
+        skip_test "jq not available (context-budget needs jq)"
+        return 0
+    fi
+    local sb wt
+    new_sandbox sb
+    wt="$sb/.worktrees/issue-42"
+    plant_transcript "$sb" 42 "$TRANSCRIPT_CTX_HANDOFF"
+    run_ctx_self "$sb" "$wt" "." CLAUDE_CODE_SESSION_ID=sid-absent
+    assert_exit 0 "$RUN_RC" "an unmatched id falls back to the slug dir"
+    assert_contains "$RUN_OUT" "context_tokens=200100" "and reads it"
+
+    run_ctx_self "$sb" "$sb/.worktrees/issue-99" "." CLAUDE_CODE_SESSION_ID=sid-absent
+    assert_exit 2 "$RUN_RC" "no id match and no slug dir still fails loud"
+    assert_contains "$RUN_OUT" "no sid-absent.jsonl under" "the message names the session lookup too"
+}
+
 run_test test_reads_last_toplevel_record_not_a_sum "reads the last top-level record, not a sum"
 run_test test_a_smaller_last_record_wins "a smaller last record wins over a larger earlier one"
 run_test test_excludes_sidechain_records "excludes sub-workflow records"
@@ -986,6 +1115,11 @@ run_test test_missing_jq_exits_3 "an absent jq exits 3 (absence forced, not obse
 run_test test_config_export_propagates_to_the_subprocess "config.sh export propagates to the subprocess"
 run_test test_defaults_match_config_sh "defaults match config.sh (drift guard)"
 run_test test_reads_the_newest_session_transcript "reads the newest session transcript"
+run_test test_solo_golem_transcript_under_launch_dir_slug "solo golem: transcript under the launch dir's slug, found by session id (#1278)"
+run_test test_session_id_beats_the_newest_file "the session id beats a newer sibling transcript (#1278)"
+run_test test_observer_ignores_its_own_session_id "an observer check ignores its own session id (#1278)"
+run_test test_unsafe_session_id_is_ignored "an unsafe session id is never used as a path (#1278)"
+run_test test_unmatched_session_id_falls_back_to_slug "an unmatched session id falls back to the slug dir (#1278)"
 run_test test_checkpoint_marker_keys_are_all_schema_declared "handoff_marker keys are all schema-declared (#1056)"
 run_test test_wellformed_marker_instance_validates "a well-formed marker instance validates (control)"
 run_test test_checkpoint_rejects_undeclared_properties "an undeclared nested key is rejected (instance-level)"

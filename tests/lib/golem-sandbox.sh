@@ -597,7 +597,11 @@ run_status_scrape() {
         # wins over the script's `:=` default and fails the default-value
         # assertions locally only. Scrubbed so a case sets them explicitly via
         # its trailing VAR=VAL args, which are applied after these unsets.
+        # CLAUDE_CODE_SESSION_ID is scrubbed for the same reason (#1278): the
+        # running session exports its own, which would steer a self-check toward
+        # a real transcript under ~/.claude rather than the sandbox's.
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uCONTEXT_BUDGET_FLOOR -uCONTEXT_BUDGET_THRESHOLD \
+            -uCLAUDE_CODE_SESSION_ID \
             HOME="$sb" \
             GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" \
             TMUX= TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" \
@@ -688,7 +692,11 @@ run_ctx_budget() {
         # wins over the script's `:=` default and fails the default-value
         # assertions locally only. Scrubbed so a case sets them explicitly via
         # its trailing VAR=VAL args, which are applied after these unsets.
+        # CLAUDE_CODE_SESSION_ID is scrubbed for the same reason (#1278): the
+        # running session exports its own, which would steer a self-check toward
+        # a real transcript under ~/.claude rather than the sandbox's.
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uCONTEXT_BUDGET_FLOOR -uCONTEXT_BUDGET_THRESHOLD \
+            -uCLAUDE_CODE_SESSION_ID \
             HOME="$sb" \
             GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" \
             CLAUDE_PROJECTS_DIR="$sb/projects" \
