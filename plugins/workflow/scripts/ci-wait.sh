@@ -169,13 +169,16 @@ JQ_REDUCE='map(.bucket) | if length == 0 then "pending"
 # cancel — and an older red run beside a newer green one must not fail the PR.
 # Then the same precedence as JQ_REDUCE: a red run is final, anything
 # unfinished is pending, and ZERO runs is pending — a head commit whose
-# workflows have not started yet must never read as green.
+# workflows have not started yet must never read as green. Green is an
+# ALLOWLIST (success/skipped/neutral): a conclusion this file does not know
+# (`stale`, or one GitHub adds later) waits rather than passes.
 JQ_RUNS='group_by(.workflowName) | map(max_by(.createdAt))
   | if length == 0 then "pending"
   elif any(.[]; .conclusion == "failure" or .conclusion == "cancelled"
     or .conclusion == "timed_out" or .conclusion == "action_required"
     or .conclusion == "startup_failure") then "fail"
-  elif any(.[]; .status != "completed") then "pending"
+  elif any(.[]; .status != "completed" or (.conclusion != "success"
+    and .conclusion != "skipped" and .conclusion != "neutral")) then "pending"
   else "pass" end'
 
 # The exact refusal gh relays when a fine-grained PAT reads the checks API. The

@@ -86,6 +86,7 @@ case "$1 $2" in
         echo "$commit $repo" >>"$sb/runs.log"
         f="$sb/runs.$commit"
         [ -f "$f" ] || f="$sb/runs.none"
+        [ "$(cat "$f")" = RUNERR ] && { echo "HTTP 500: Internal Server Error" >&2; exit 1; }
         printf '%s' "$(cat "$f")" | jq -r "$expr" || exit 4
         exit 0
         ;;
@@ -418,10 +419,13 @@ test_pat_fallback_fail_and_cancel() {
     run_cw 7 --level 3
     assert_exit 1 "$RC" "a failed Actions run -> exit 1"
     assert_equals "fail" "$(val result "$OUT")" "result=fail"
-    reset 'PAT403'
-    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed cancelled)]"
-    run_cw 7 --level 3
-    assert_exit 1 "$RC" "a cancelled Actions run -> exit 1"
+    local c
+    for c in cancelled timed_out action_required startup_failure; do
+        reset 'PAT403'
+        runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed "$c")]"
+        run_cw 7 --level 3
+        assert_exit 1 "$RC" "a '$c' Actions run -> exit 1"
+    done
     reset 'PAT403'
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z in_progress),$(run_json Lint 2026-01-01T00:00:00Z completed timed_out)]"
     run_cw 7 --level 3
@@ -435,6 +439,15 @@ test_pat_fallback_in_progress_is_pending() {
     run_cw 7 --level 2
     assert_exit 8 "$RC" "an in-progress run is pending (L2 reaches the checkpoint)"
     assert_equals "pending" "$(val result "$OUT")" "result=pending"
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z queued)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "a queued run is pending"
+    # Green is an allowlist: an unknown conclusion waits, never passes.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed stale)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "an unknown conclusion (stale) is pending, not pass"
 }
 
 test_pat_fallback_zero_runs_is_pending() {
@@ -552,6 +565,17 @@ test_fallback_head_errors_fail_loud() {
     run_cw 7 --level 3
     assert_exit 3 "$RC" "a malformed head SHA -> exit 3"
     assert_equals "0" "$(runs_calls)" "no runs query against a malformed SHA"
+    reset 'PAT403'
+    command printf '%s\n' "${SHA_A%a}" >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a 39-char hex SHA -> exit 3 (length guard)"
+    assert_equals "0" "$(runs_calls)" "no runs query against a short SHA"
+    reset 'PAT403'
+    runs "$SHA_A" 'RUNERR'
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "gh run list failing -> exit 3, never a pass"
+    assert_contains "$OUT" "Internal Server Error" "gh's own error is relayed"
+    assert_not_contains "$OUT" "result=" "no result on a runs-API error"
 }
 
 test_fallback_forwards_repo() {
