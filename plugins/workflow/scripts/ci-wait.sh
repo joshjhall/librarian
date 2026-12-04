@@ -19,7 +19,7 @@
 #
 # Usage:
 #   ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
-#              [--interval S] [--repo OWNER/NAME]
+#              [--interval S] [--repo OWNER/NAME] [--require-checks-api]
 #
 #   --elapsed-min / --extensions-used resume an earlier wait (after an L1-L2
 #   checkpoint "Extend", re-invoke with the values this script printed).
@@ -32,6 +32,7 @@
 #   elapsed_min      cumulative minutes, including any --elapsed-min carried in
 #   extensions_used  K after any auto-granted (L3-L4) extensions
 #   ceiling_min      the hard cap ci-wait-timeout.sh reported
+#   source           checks | actions — which API decided `result` (below)
 #
 # Exit codes — each one a distinct next action for the caller:
 #   0  CI passed             -> proceed to the review loop
@@ -47,8 +48,21 @@
 # A PR whose workflows have not registered yet reports zero checks; reading that
 # as green would merge on CI that never ran — silence reading as a pass.
 #
-# Env: LIBRARIAN_CI_WAIT_POLL_TIMEOUT — seconds one `gh pr checks` call may
-#   take (default 60); a call past it fails loud (exit 3).
+# Fine-grained PAT fallback (#1272): `gh pr checks` needs `checks=read`, which
+# GitHub grants only to GitHub Apps — a fine-grained PAT can never hold it, so
+# every poll answered "Resource not accessible by personal access token" and the
+# wait died at exit 3. On exactly that answer the waiter switches to the GitHub
+# Actions runs for the PR's head commit (`Actions: Read` suffices), re-resolving
+# the head SHA EVERY poll so a push mid-wait is never judged by a stale commit's
+# runs. The switch is sticky for the rest of this invocation (the token cannot
+# gain the permission mid-wait) and is announced once on stderr, because Actions
+# runs do NOT cover commit statuses or third-party app checks. Any other gh
+# error — a 502, a rate-limit 403, a hang — still fails loud. Repos that gate
+# on external checks opt out with --require-checks-api (or the env below).
+#
+# Env: LIBRARIAN_CI_WAIT_POLL_TIMEOUT — seconds one `gh` call may take
+#   (default 60); a call past it fails loud (exit 3).
+#   LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1 — same as --require-checks-api.
 #
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
@@ -65,9 +79,10 @@ TIMEOUT_HELPER="$SCRIPT_DIR/ci-wait-timeout.sh"
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_WAIT_POLL_TIMEOUT:-60}"
 
 USAGE="Usage: ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
-                  [--interval S] [--repo OWNER/NAME]
+                  [--interval S] [--repo OWNER/NAME] [--require-checks-api]
 env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
-     (read by ci-wait-timeout.sh)"
+     (read by ci-wait-timeout.sh), LIBRARIAN_CI_WAIT_POLL_TIMEOUT,
+     LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API"
 
 die_usage() {
     command printf 'ci-wait: %s\n%s\n' "$1" "$USAGE" >&2
@@ -88,6 +103,7 @@ carried_min="0"
 ext_used="0"
 interval="30"
 repo=""
+require_checks="${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}"
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -101,6 +117,10 @@ while [ "$#" -gt 0 ]; do
                 --repo) repo="$2" ;;
             esac
             shift 2
+            ;;
+        --require-checks-api)
+            require_checks=1
+            shift
             ;;
         -h | --help)
             command printf '%s\n' "$USAGE"
@@ -121,6 +141,10 @@ is_nonneg_int "$pr" || die_usage "PR must be a number, got '$pr'"
 is_nonneg_int "$carried_min" || die_usage "--elapsed-min must be a non-negative integer, got '$carried_min'"
 is_nonneg_int "$ext_used" || die_usage "--extensions-used must be a non-negative integer, got '$ext_used'"
 is_nonneg_int "$interval" || die_usage "--interval must be a non-negative integer, got '$interval'"
+case "$require_checks" in
+    0 | 1) ;;
+    *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$require_checks'" ;;
+esac
 is_nonneg_int "$POLL_TIMEOUT_SECS" && [ "$POLL_TIMEOUT_SECS" -ge 1 ] ||
     die_usage "LIBRARIAN_CI_WAIT_POLL_TIMEOUT must be an integer >= 1, got '$POLL_TIMEOUT_SECS'"
 bounded_run_available || {
@@ -139,15 +163,56 @@ JQ_REDUCE='map(.bucket) | if length == 0 then "pending"
   elif any(.[]; . == "pending") then "pending"
   else "pass" end'
 
-poll_state() {
+# Actions-runs reduction for the fallback. First keep only the LATEST run per
+# workflow (by createdAt): one SHA routinely carries several runs of the same
+# workflow — a push + pull_request double trigger, or a re-dispatch after a
+# cancel — and an older red run beside a newer green one must not fail the PR.
+# "Same workflow" is name AND workflowDatabaseId: two workflow FILES may share a
+# `name:`, and keying on the name alone would let one file's newer green run
+# hide the other file's red one.
+# Then the same precedence as JQ_REDUCE: a red run is final, anything
+# unfinished is pending, and ZERO runs is pending — a head commit whose
+# workflows have not started yet must never read as green. Green is an
+# ALLOWLIST (success/skipped/neutral): a conclusion this file does not know
+# (`stale`, or one GitHub adds later) waits rather than passes.
+#
+# The read is ONE page of RUNS_LIMIT runs. A full page may be truncated, and a
+# workflow whose latest run failed could then sit past it — the reduction would
+# never see the failure and read green. So a full page is the word `truncated`,
+# which fails loud: an incomplete read must never look like a complete one.
+RUNS_LIMIT=1000
+JQ_RUNS='if length >= '"$RUNS_LIMIT"' then "truncated" else
+  group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
+  | if length == 0 then "pending"
+  elif any(.[]; .conclusion == "failure" or .conclusion == "cancelled"
+    or .conclusion == "timed_out" or .conclusion == "action_required"
+    or .conclusion == "startup_failure") then "fail"
+  elif any(.[]; .status != "completed" or (.conclusion != "success"
+    and .conclusion != "skipped" and .conclusion != "neutral")) then "pending"
+  else "pass" end end'
+
+# The exact refusal gh relays when a fine-grained PAT reads the checks API. The
+# fallback keys on THIS phrase only — a bare "403" also matches a rate limit,
+# which the Actions API would hit just the same.
+PAT_REFUSAL="Resource not accessible by personal access token"
+
+# --repo forwarded to every gh call. The `+` expansion keeps an empty array safe
+# under `set -u` on bash 3.2.
+repo_args=()
+[ -z "$repo" ] || repo_args=(--repo "$repo")
+
+# gh_bounded <gh args>… — run one bounded gh call; prints its merged output and
+# returns its exit code (124 = no answer in time).
+gh_bounded() {
+    bounded_run "$POLL_TIMEOUT_SECS" gh "$@"
+}
+
+# poll_checks — one read of the checks API. Prints `checks <word>`, or the bare
+# token `pat-refused` when the token cannot read checks at all.
+poll_checks() {
     local rc=0 out
-    if [ -n "$repo" ]; then
-        out="$(bounded_run "$POLL_TIMEOUT_SECS" gh pr checks "$pr" --repo "$repo" \
-            --json bucket --jq "$JQ_REDUCE")" || rc=$?
-    else
-        out="$(bounded_run "$POLL_TIMEOUT_SECS" gh pr checks "$pr" \
-            --json bucket --jq "$JQ_REDUCE")" || rc=$?
-    fi
+    out="$(gh_bounded pr checks "$pr" ${repo_args[@]+"${repo_args[@]}"} \
+        --json bucket --jq "$JQ_REDUCE")" || rc=$?
     # gh signals the check state in its exit code too (8 = pending, 1 = a check
     # failed), so 0/1/8 are all readable answers — provided the output is one of
     # the three words below. A real gh error also exits 1, but then the output is
@@ -164,17 +229,74 @@ poll_state() {
             ;;
     esac
     case "$out" in
-        pass | fail | pending) command printf '%s' "$out" ;;
+        pass | fail | pending) command printf 'checks %s' "$out" ;;
         # A PR whose workflows have not registered yet makes gh exit 1 with this
         # diagnostic instead of printing `[]`. It is the same race the empty-list
         # rule covers, so it is pending, never a hard failure on poll 1.
         "no checks reported on the "*)
-            [ "$rc" -eq 1 ] && command printf 'pending' && return 0
+            [ "$rc" -eq 1 ] && command printf 'checks pending' && return 0
             command printf 'ci-wait: unexpected gh output (exit %s): %s\n' "$rc" "$out" >&2
+            return 3
+            ;;
+        *"$PAT_REFUSAL"*)
+            if [ "$rc" -eq 1 ] && [ "$require_checks" = 0 ]; then
+                command printf 'pat-refused'
+                return 0
+            fi
+            command printf 'ci-wait: the checks API refused this token (a fine-grained PAT cannot hold checks=read)%s: %s\n' \
+                "$([ "$require_checks" = 1 ] && command printf ', and --require-checks-api forbids the Actions fallback')" \
+                "$out" >&2
             return 3
             ;;
         *)
             command printf 'ci-wait: unreadable check state from gh: %s\n' "$out" >&2
+            return 3
+            ;;
+    esac
+}
+
+# poll_actions — one read of the Actions runs for the PR's CURRENT head. Prints
+# `actions <word> <sha>`. The SHA is resolved afresh on every call, never
+# cached: a push mid-wait moves the head, and the old commit's runs say nothing
+# about the new one.
+poll_actions() {
+    local rc=0 sha out
+    sha="$(gh_bounded pr view "$pr" ${repo_args[@]+"${repo_args[@]}"} \
+        --json headRefOid --jq .headRefOid)" || rc=$?
+    if [ "$rc" -eq 124 ]; then
+        command printf 'ci-wait: gh pr view %s did not answer within %ss\n' "$pr" "$POLL_TIMEOUT_SECS" >&2
+        return 3
+    elif [ "$rc" -ne 0 ]; then
+        command printf 'ci-wait: gh pr view %s failed (exit %s): %s\n' "$pr" "$rc" "$sha" >&2
+        return 3
+    fi
+    case "$sha" in
+        *[!0-9a-f]* | '')
+            command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$sha" >&2
+            return 3
+            ;;
+    esac
+    [ "${#sha}" -eq 40 ] || {
+        command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$sha" >&2
+        return 3
+    }
+    out="$(gh_bounded run list --commit "$sha" ${repo_args[@]+"${repo_args[@]}"} \
+        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,createdAt,status,conclusion --jq "$JQ_RUNS")" || rc=$?
+    if [ "$rc" -eq 124 ]; then
+        command printf 'ci-wait: gh run list --commit %s did not answer within %ss\n' "$sha" "$POLL_TIMEOUT_SECS" >&2
+        return 3
+    elif [ "$rc" -ne 0 ]; then
+        command printf 'ci-wait: gh run list --commit %s failed (exit %s): %s\n' "$sha" "$rc" "$out" >&2
+        return 3
+    fi
+    case "$out" in
+        pass | fail | pending) command printf 'actions %s %s' "$out" "$sha" ;;
+        truncated)
+            command printf 'ci-wait: %s has %s+ Actions runs — the read may be truncated, so it cannot be judged; check CI by hand\n' "$sha" "$RUNS_LIMIT" >&2
+            return 3
+            ;;
+        *)
+            command printf 'ci-wait: unreadable Actions run state from gh: %s\n' "$out" >&2
             return 3
             ;;
     esac
@@ -197,8 +319,8 @@ EOF
 }
 
 emit() {
-    command printf 'result=%s\nverdict=%s\nelapsed_min=%s\nextensions_used=%s\nceiling_min=%s\n' \
-        "$1" "$verdict" "$elapsed" "$ext_used" "$ceiling"
+    command printf 'result=%s\nverdict=%s\nelapsed_min=%s\nextensions_used=%s\nceiling_min=%s\nsource=%s\n' \
+        "$1" "$verdict" "$elapsed" "$ext_used" "$ceiling" "$source"
 }
 
 # --- Loop -----------------------------------------------------------------------
@@ -206,9 +328,22 @@ start="$(command date +%s)"
 verdict="-"
 elapsed="$carried_min"
 ceiling="-"
+source="checks"
 
 while :; do
-    state="$(poll_state)" || exit 3
+    if [ "$source" = checks ]; then
+        polled="$(poll_checks)" || exit 3
+        if [ "$polled" = pat-refused ]; then
+            source="actions"
+            command printf '%s\n' "ci-wait: checks API refused this token (fine-grained PAT: checks=read is App-only); falling back to GitHub Actions runs on the PR head — commit statuses and third-party app checks are NOT covered (--require-checks-api disables this)" >&2
+        fi
+    fi
+    if [ "$source" = actions ]; then
+        polled="$(poll_actions)" || exit 3
+    fi
+    # `<source> <word> [sha]` — the word is the second field.
+    state="${polled#* }"
+    state="${state%% *}"
     now="$(command date +%s)"
     elapsed=$((carried_min + (now - start) / 60))
 

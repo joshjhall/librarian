@@ -14,7 +14,10 @@
 #      extensions are carried between polls, L1-L2 exits at the checkpoint;
 #   3. delegation — the verdict comes from ci-wait-timeout.sh, not a private
 #      copy of its arithmetic (a poisoned env var must surface through it);
-#   4. fail-loud — a gh error or a hung gh is exit 3, never a pass.
+#   4. fail-loud — a gh error or a hung gh is exit 3, never a pass;
+#   5. the fine-grained-PAT fallback (#1272) — only the PAT refusal triggers it,
+#      runs are read for the CURRENT head, the latest run per workflow decides,
+#      and zero runs is pending.
 #
 # `gh`, `date` and `sleep` are stubbed on PATH. The `date` stub advances a
 # file-backed clock 5 minutes per call, so a 45-minute ceiling is crossed in a
@@ -55,19 +58,44 @@ command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 sb="${CIW_SB:?}"
 repo=""
+expr=""
+commit=""
 p=""
 for a in "$@"; do
     [ "$p" = "--repo" ] && repo="$a"
+    [ "$p" = "--jq" ] && expr="$a"
+    [ "$p" = "--commit" ] && commit="$a"
     p="$a"
 done
-echo "call $1 $2 $3" >>"$sb/gh.log" # one line per call; --jq is multi-line
+# Fallback surface (#1272). `pr view` answers the next line of $sb/heads (last
+# repeats) — or the control word VIEWERR — and logs to view.log; `run list`
+# logs its --commit to runs.log and runs $sb/runs.<sha> (default `[]`) through
+# the SCRIPT'S OWN --jq, for the same reason the checks arrays are.
+case "$1 $2" in
+    "pr view")
+        echo "view $repo" >>"$sb/view.log"
+        n="$(wc -l <"$sb/view.log")"; n=$((n))
+        total="$(wc -l <"$sb/heads")"; total=$((total))
+        [ "$n" -le "$total" ] || n="$total"
+        h="$(sed -n "${n}p" "$sb/heads")"
+        [ "$h" = VIEWERR ] && { echo "HTTP 404: Not Found" >&2; exit 1; }
+        echo "$h"
+        exit 0
+        ;;
+    "run list")
+        echo "$commit $repo" >>"$sb/runs.log"
+        f="$sb/runs.$commit"
+        [ -f "$f" ] || f="$sb/runs.none"
+        case "$(head -c 7 "$f")" in
+            RUNERR) echo "HTTP 500: Internal Server Error" >&2; exit 1 ;;
+            RUNHANG) exec sleep 600 ;;
+        esac
+        printf '%s' "$(cat "$f")" | jq -r "$expr" || exit 4
+        exit 0
+        ;;
+esac
+echo "call $1 $2 $3" >>"$sb/gh.log" # one line per checks call; --jq is multi-line
 printf '%s\n' "$repo" >"$sb/gh.repo" # the last call's --repo value, alone on a line
-expr=""
-prev=""
-for a in "$@"; do
-    [ "$prev" = "--jq" ] && expr="$a"
-    prev="$a"
-done
 n="$(wc -l <"$sb/gh.log")"; n=$((n))
 total="$(wc -l <"$sb/states")"; total=$((total))
 [ "$n" -le "$total" ] || n="$total"
@@ -78,6 +106,8 @@ case "$line" in
     NOCHECKS_RC2) echo "no checks reported on the 'feature/x' branch" >&2; exit 2 ;;
     EMBEDDED) echo "HTTP 500: upstream said no checks reported on the branch" >&2; exit 1 ;;
     HANG) exec sleep 600 ;;
+    PAT403) echo "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup.nodes.0.commit.statusCheckRollup.contexts.nodes.0)" >&2; exit 1 ;;
+    PAT403_RC2) echo "GraphQL: Resource not accessible by personal access token" >&2; exit 2 ;;
 esac
 out="$(printf '%s' "$line" | jq -r "$expr")" || exit 4
 echo "$out"
@@ -105,10 +135,17 @@ exec "$REAL_SLEEP" "\$@"
 STUB
 command chmod +x "$STUB_BIN/gh" "$STUB_BIN/date" "$STUB_BIN/sleep"
 
+SHA_A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock"
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.*
     : >"$SB/gh.log"
+    : >"$SB/view.log"
+    : >"$SB/runs.log"
+    command printf '[]\n' >"$SB/runs.none"
+    command printf '%s\n' "$SHA_A" >"$SB/heads"
     command printf '%s\n' "$@" >"$SB/states"
 }
 
@@ -349,6 +386,250 @@ test_bad_poll_timeout_env_fails_loud() {
     assert_exit 2 "$RC" "a zero poll timeout is refused, not run unbounded"
 }
 
+# --- 5. Fine-grained PAT -> Actions-runs fallback (#1272) ---------------------------
+
+# runs <sha> <json-array> — script the Actions runs `gh run list` sees for a SHA.
+runs() {
+    command printf '%s\n' "$2" >"$SB/runs.$1"
+}
+
+# run_json <workflow> <createdAt> <status> [conclusion] [workflow-id] — one run
+# object. The id defaults to 1: runs of one name are one workflow file unless a
+# test says otherwise.
+run_json() {
+    command printf '{"workflowName":"%s","workflowDatabaseId":%s,"createdAt":"%s","status":"%s","conclusion":"%s"}' \
+        "$1" "${5:-1}" "$2" "$3" "${4:-}"
+}
+
+runs_calls() {
+    command wc -l <"$SB/runs.log" | command tr -d ' '
+}
+
+test_pat_fallback_pass() {
+    need_jq || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success),$(run_json Lint 2026-01-01T00:00:00Z completed skipped),$(run_json Docs 2026-01-01T00:00:00Z completed neutral)]"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "a fine-grained PAT reads green Actions runs -> exit 0, not exit 3"
+    assert_equals "pass" "$(val result "$OUT")" "result=pass"
+    assert_equals "actions" "$(val source "$OUT")" "source=actions names the surface that decided"
+    assert_contains "$OUT" "falling back to GitHub Actions runs" "the fallback is announced"
+    assert_contains "$OUT" "NOT covered" "the announcement names what the fallback cannot see"
+}
+
+test_pat_fallback_fail_and_cancel() {
+    need_jq || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success),$(run_json Lint 2026-01-01T00:00:00Z completed failure)]"
+    run_cw 7 --level 3
+    assert_exit 1 "$RC" "a failed Actions run -> exit 1"
+    assert_equals "fail" "$(val result "$OUT")" "result=fail"
+    local c
+    for c in cancelled timed_out action_required startup_failure; do
+        reset 'PAT403'
+        runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed "$c")]"
+        run_cw 7 --level 3
+        assert_exit 1 "$RC" "a '$c' Actions run -> exit 1"
+    done
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z in_progress),$(run_json Lint 2026-01-01T00:00:00Z completed timed_out)]"
+    run_cw 7 --level 3
+    assert_exit 1 "$RC" "a red run is final even while another is in progress"
+}
+
+test_pat_fallback_in_progress_is_pending() {
+    need_jq || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z in_progress)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "an in-progress run is pending (L2 reaches the checkpoint)"
+    assert_equals "pending" "$(val result "$OUT")" "result=pending"
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z queued)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "a queued run is pending"
+    # Green is an allowlist: an unknown conclusion waits, never passes.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed stale)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "an unknown conclusion (stale) is pending, not pass"
+}
+
+test_pat_fallback_zero_runs_is_pending() {
+    need_jq || return 0
+    reset 'PAT403'
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "zero runs on the head is pending, never pass"
+    assert_true "[ $(runs_calls) -ge 2 ]" "it kept polling the runs API"
+}
+
+test_pat_fallback_latest_run_per_workflow_wins() {
+    need_jq || return 0
+    # One SHA, one workflow, two runs: an older failure (e.g. the push trigger,
+    # or a run cancelled and re-dispatched) and a newer success. The newer run
+    # is the workflow's verdict — the PR is green.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed failure),$(run_json CI 2026-01-01T00:05:00Z completed success)]"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "an older red run of the same workflow is superseded by a newer green one"
+    # And the reverse order must still fail: the dedup keeps the LATEST, not
+    # the greenest.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:05:00Z completed failure),$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3
+    assert_exit 1 "$RC" "a newer red run beats an older green one"
+    # A different workflow's failure is NOT superseded by CI's success.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json Lint 2026-01-01T00:00:00Z completed failure),$(run_json CI 2026-01-01T00:05:00Z completed success)]"
+    run_cw 7 --level 3
+    assert_exit 1 "$RC" "dedup is per workflow, never across workflows"
+    # Two workflow FILES sharing a name are two workflows: the newer green run
+    # of one must not hide the older red run of the other.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed failure 1),$(run_json CI 2026-01-01T00:05:00Z completed success 2)]"
+    run_cw 7 --level 3
+    assert_exit 1 "$RC" "a same-named workflow in another file is not deduped away"
+}
+
+test_pat_fallback_follows_the_current_head() {
+    need_jq || return 0
+    # Poll 1 sees head A (in progress); a push moves the head to B, whose run
+    # failed. A cached SHA would watch A forever and stop at the ceiling.
+    reset 'PAT403'
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/heads"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z in_progress)]"
+    runs "$SHA_B" "[$(run_json CI 2026-01-01T00:10:00Z completed failure)]"
+    run_cw 7 --level 3
+    assert_exit 1 "$RC" "the new head's red run is read -> exit 1"
+    assert_equals "$SHA_B" "$(command tail -n 1 "$SB/runs.log" | command cut -d' ' -f1)" \
+        "the last runs query used the CURRENT head SHA"
+    assert_equals "2" "$(command wc -l <"$SB/view.log" | command tr -d ' ')" "the head was re-resolved every poll"
+    # And a stale green head never passes the new one.
+    reset 'PAT403'
+    command printf '%s\n' "$SHA_B" >"$SB/heads"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "the old head's green runs say nothing about the new head"
+}
+
+test_pat_fallback_is_sticky() {
+    need_jq || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z in_progress)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "pending until the checkpoint"
+    assert_equals "1" "$(polls)" "the checks API was asked once, then skipped"
+    assert_true "[ $(runs_calls) -ge 2 ]" "later polls went straight to the runs API"
+    local notes
+    notes="$(command printf '%s\n' "$OUT" | command grep -c 'falling back to GitHub Actions runs' || true)"
+    assert_equals "1" "$notes" "the fallback is announced once, not every poll"
+}
+
+test_checks_readable_stays_primary() {
+    need_jq || return 0
+    reset '[{"bucket":"pass"}]'
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "a token that can read checks still uses them"
+    assert_equals "checks" "$(val source "$OUT")" "source=checks"
+    assert_equals "0" "$(runs_calls)" "the runs API was never touched"
+    assert_not_contains "$OUT" "falling back" "no fallback announcement"
+}
+
+test_require_checks_api_disables_fallback() {
+    reset 'PAT403'
+    run_cw 7 --level 3 --require-checks-api
+    assert_exit 3 "$RC" "--require-checks-api keeps the PAT refusal fail-loud"
+    assert_contains "$OUT" "--require-checks-api forbids" "the refusal names the opt-out"
+    assert_equals "0" "$(runs_calls)" "no runs query under --require-checks-api"
+    reset 'PAT403'
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1 \
+        "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "the env var opts out the same way"
+    reset 'PAT403'
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=yes \
+        "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 2 "$RC" "a non-0/1 opt-out value is a usage error"
+}
+
+test_fallback_trigger_is_narrow() {
+    reset 'ERROR'
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a non-PAT gh error still fails loud"
+    assert_equals "0" "$(runs_calls)" "and never reaches the fallback"
+    reset 'PAT403_RC2'
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "the PAT phrase at an exit other than 1 fails loud"
+    assert_equals "0" "$(runs_calls)" "no fallback off a non-1 exit"
+}
+
+test_fallback_head_errors_fail_loud() {
+    need_jq || return 0
+    reset 'PAT403'
+    command printf 'VIEWERR\n' >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "gh pr view failing -> exit 3"
+    assert_not_contains "$OUT" "result=" "no result on a head-resolution error"
+    reset 'PAT403'
+    command printf 'not-a-sha\n' >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a malformed head SHA -> exit 3"
+    assert_equals "0" "$(runs_calls)" "no runs query against a malformed SHA"
+    reset 'PAT403'
+    command printf '%s\n' "${SHA_A%a}" >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a 39-char hex SHA -> exit 3 (length guard)"
+    assert_equals "0" "$(runs_calls)" "no runs query against a short SHA"
+    reset 'PAT403'
+    runs "$SHA_A" 'RUNERR'
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "gh run list failing -> exit 3, never a pass"
+    assert_contains "$OUT" "Internal Server Error" "gh's own error is relayed"
+    assert_not_contains "$OUT" "result=" "no result on a runs-API error"
+    reset 'PAT403'
+    runs "$SHA_A" 'RUNHANG'
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 \
+        "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "a hung gh run list is bounded -> exit 3"
+    assert_contains "$OUT" "gh run list --commit $SHA_A did not answer" "the bound is what fired, and it is named"
+}
+
+test_fallback_full_page_fails_loud() {
+    need_jq || return 0
+    # A full page of runs may be truncated: a failing workflow's latest run
+    # could sit past it. 1000 green runs of distinct workflows must NOT pass —
+    # while 999 (one under the page) are still judged normally.
+    local i body=""
+    i=0
+    while [ "$i" -lt 999 ]; do
+        body="$body${body:+,}$(run_json "W$i" 2026-01-01T00:00:00Z completed success)"
+        i=$((i + 1))
+    done
+    reset 'PAT403'
+    runs "$SHA_A" "[$body]"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "999 runs (one under the page) are judged, not refused"
+    body="$body,$(run_json W999 2026-01-01T00:00:00Z completed success)"
+    reset 'PAT403'
+    runs "$SHA_A" "[$body]"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "a full page of runs fails loud, never reads green"
+    assert_contains "$OUT" "may be truncated" "the truncation is named"
+    assert_not_contains "$OUT" "result=pass" "no pass on a possibly-truncated read"
+}
+
+test_fallback_forwards_repo() {
+    need_jq || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --repo octo/demo
+    assert_exit 0 "$RC" "--repo fallback run passes"
+    assert_equals "view octo/demo" "$(command head -n 1 "$SB/view.log")" "--repo reaches gh pr view"
+    assert_equals "$SHA_A octo/demo" "$(command head -n 1 "$SB/runs.log")" "--repo reaches gh run list"
+}
+
 run_test test_all_pass_exits_0 "all checks pass -> exit 0"
 run_test test_fail_exits_1 "a failed check -> exit 1"
 run_test test_cancel_is_a_fail "a cancelled check -> exit 1"
@@ -370,5 +651,18 @@ run_test test_repo_flag_reaches_gh "--repo is forwarded to gh"
 run_test test_extend_without_numeric_k_fails_loud "extend with no numeric K -> exit 3"
 run_test test_usage_errors "usage errors -> exit 2 before any poll"
 run_test test_bad_poll_timeout_env_fails_loud "bad LIBRARIAN_CI_WAIT_POLL_TIMEOUT -> exit 2"
+run_test test_pat_fallback_pass "PAT 403 -> Actions runs green -> exit 0"
+run_test test_pat_fallback_fail_and_cancel "PAT 403 -> failed/cancelled run -> exit 1"
+run_test test_pat_fallback_in_progress_is_pending "PAT 403 -> in-progress run is pending"
+run_test test_pat_fallback_zero_runs_is_pending "PAT 403 -> zero runs is pending"
+run_test test_pat_fallback_latest_run_per_workflow_wins "PAT 403 -> latest run per workflow decides"
+run_test test_pat_fallback_follows_the_current_head "PAT 403 -> runs matched to the CURRENT head SHA"
+run_test test_pat_fallback_is_sticky "PAT 403 -> fallback is sticky and announced once"
+run_test test_checks_readable_stays_primary "readable checks API stays primary"
+run_test test_require_checks_api_disables_fallback "--require-checks-api disables the fallback"
+run_test test_fallback_trigger_is_narrow "only the PAT refusal at exit 1 triggers the fallback"
+run_test test_fallback_head_errors_fail_loud "head-SHA errors fail loud"
+run_test test_fallback_full_page_fails_loud "a full page of runs fails loud (truncation)"
+run_test test_fallback_forwards_repo "--repo reaches the fallback calls"
 
 generate_report
