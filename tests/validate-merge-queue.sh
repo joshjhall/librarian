@@ -115,7 +115,10 @@ case "$1 $2" in
         printf '%s' "$src" | jq -r "$jqexpr"
         ;;
     "pr merge") exit 0 ;;
-    "repo view") printf 'acme/widgets\n' ;;
+    "repo view")
+        [ -f "$sb/repo_view_fail" ] && exit 1
+        printf 'acme/widgets\n'
+        ;;
     "api graphql")
         [ -f "$sb/graphql_fail" ] && exit 1
         case "$*" in
@@ -145,6 +148,17 @@ case "$1 $2" in
     *) exit 1 ;;
 esac
 STUB
+# sleep stub: logs its argument, then execs the real sleep (same pid, so the
+# lock tests' `sleep 30 &` owner pids are unaffected). Lets the UNKNOWN re-read
+# test assert the configured interval actually reaches $SLEEP.
+command cat >"$STUB_BIN/sleep" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${MQ_SB:?}/sleep.log"
+for d in /bin /usr/bin; do
+    [ -x "$d/sleep" ] && exec "$d/sleep" "$@"
+done
+exit 1
+STUB
 command chmod +x "$STUB_BIN"/*
 
 export MQ_SB="$SB"
@@ -154,7 +168,7 @@ export PATH="$STUB_BIN:$PATH"
 
 reset_logs() {
     command rm -f "$SB/gh.log" "$SB/glab.log" "$SB/gh_fail" "$SB/graphql_fail" \
-        "$SB/glab_project" "$SB/gh_pr_seq"
+        "$SB/glab_project" "$SB/gh_pr_seq" "$SB/repo_view_fail" "$SB/sleep.log"
     : >"$SB/gh.log"
     : >"$SB/glab.log"
 }
@@ -210,6 +224,8 @@ test_classify_rereads_lazy_unknown() {
     assert_equals behind "$(kv "$out" state)" "UNKNOWN that settles to BEHIND -> behind"
     assert_equals 2 "$(kv "$out" unknown_polls)" "after two re-reads"
     assert_equals OPEN/BEHIND/MERGEABLE "$(kv "$out" raw)" "raw is the settled read, not the first"
+    assert_equals "0 0" "$(command paste -sd' ' "$SB/sleep.log")" \
+        "each re-read waits MERGE_QUEUE_UNKNOWN_SLEEP (0 here) via \$SLEEP"
 
     reset_logs
     printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
@@ -223,10 +239,17 @@ test_classify_rereads_lazy_unknown() {
     out="$(gh_classify MERGED UNKNOWN UNKNOWN)"
     assert_equals merged "$(kv "$out" state)" "MERGED/UNKNOWN -> merged"
     assert_equals 0 "$(kv "$out" unknown_polls)" "with no re-read"
+    reset_logs
+    out="$(gh_classify CLOSED UNKNOWN UNKNOWN)"
+    assert_equals blocked "$(kv "$out" state)" "CLOSED/UNKNOWN -> blocked"
+    assert_equals 0 "$(kv "$out" unknown_polls)" "only OPEN+UNKNOWN is re-read"
 
     local rc=0
     MERGE_QUEUE_UNKNOWN_POLLS=x mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "a poisoned poll count fails loud"
+    rc=0
+    MERGE_QUEUE_UNKNOWN_SLEEP=3s mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a poisoned poll interval fails loud"
 }
 
 test_classify_fails_loud() {
@@ -878,6 +901,14 @@ test_arm_reads_back_and_rearms_once() {
     out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
     assert_exit 1 "$rc" "a null pullRequest (wrong PR/repo) is not armed"
     assert_equals unreadable "$(kv "$out" read_back)" "and reads back unreadable, never unarmed"
+    reset_logs
+    : >"$SB/repo_view_fail"
+    arm_states armed
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "an unresolvable repo slug is not armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "it reads back unreadable"
+    assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "and never queries GraphQL blind"
     reset_logs
     : >"$SB/graphql_fail"
     arm_states armed
