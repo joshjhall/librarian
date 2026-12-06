@@ -1,0 +1,229 @@
+# Ship Issue — L3–L4 Merge Step
+
+Companion to `execute-protocol.md` (Option 1, step *Merge gate*). Load it at the
+**L3–L4** dispatch, once the merge invariant is satisfied. It carries the merge
+itself (head-pinned, #1291), the **rebase-retry loop** for a base that moved
+under a green PR (#1277), and the worktree-aware prune (#653). It was split out
+of `execute-protocol.md` to keep that file inside its prose budget; the
+post-merge label/comment cleanup (steps a and b) stays there.
+
+## Merge, then prune
+
+Merge the PR yourself (squash), then do the cleanup inline.
+
+**Decide `--delete-branch` on whether a worktree HOLDS the branch — not on
+where this session is (#653).** `--delete-branch` makes `gh` prune the local
+branch, and git refuses to delete a branch that any worktree has checked
+out. That is a fact about **the branch**, not about the caller: merging from
+the **primary checkout** while the golem worktree still exists fails exactly
+the same way. Keying off session location misses that combination — and it
+is now the *routine* one, since #640 made golem Phase D park the session in
+the main checkout (`ExitWorktree keep`) **before** `worktree-rm.sh` prunes.
+
+```bash
+BRANCH="$(gh pr view "$PR_NUM" --json headRefName -q .headRefName)"
+
+# Does ANY worktree hold this branch? (`--porcelain` prints one
+# `branch refs/heads/<name>` line per worktree.) Match with `-F -x`, never a
+# bare `-x`: `-x` anchors the whole line so `feature/issue-6` cannot match
+# `feature/issue-65`, and `-F` makes the branch name a LITERAL. Git allows
+# `.`, `[`, `*`, `^`, `$` in a branch name, all of which are regex
+# metacharacters — an unescaped `fix/v1.2` would match `fix/v1X2` and could
+# withhold `--delete-branch` on a branch no worktree actually holds.
+wt_list="$(git worktree list --porcelain)"
+# {head} is the LITERAL `head=` value ci-wait.sh printed with its pass verdict
+# (#1291) — the one commit CI judged. Never a `$(…)`, never omitted.
+if command grep -qFx "branch refs/heads/$BRANCH" <<<"$wt_list"; then
+    gh pr merge "$PR_NUM" --squash --match-head-commit {head}   # a worktree holds it: local prune would fail
+else
+    gh pr merge "$PR_NUM" --squash --delete-branch --match-head-commit {head}
+fi
+```
+
+**Pinning the head (#1291).** Without `--match-head-commit`, a commit pushed
+between the CI verdict and the merge — a late CI-fix commit, a peer's push — would
+merge without CI ever judging it. A pin refusal means **the head moved**: re-run
+`ci-wait.sh` with `--expect-head` set to the new head and merge on *its* `head=`.
+Never drop the pin to get past the refusal. (GitLab: `glab mr merge {pr} --sha
+{head}`.)
+
+**Next, establish the PR's REAL state — before touching any branch.** Do
+this whatever `gh pr merge` returned, because its exit code answers a
+different question than "did the merge land":
+
+```bash
+PR_STATE="$(gh pr view "$PR_NUM" --json state -q .state)"
+```
+
+- **`MERGED`** — the merge landed. A non-zero exit here was a post-merge
+  **cleanup** failure (e.g. the local `checkout main` in a worktree), NOT a
+  merge refusal, so it is **not** a dead-end: proceed to the prune below and
+  the cleanup steps.
+- **Any other state** (`OPEN`, blank) — **classify the refusal before
+  anything else** (§ *Rebase-retry on a moved base* below). Only `state=behind`
+  — the base moved under a green PR — enters the retry loop. Every other
+  refusal (branch protection needs a human approval the golem can't supply,
+  merge is disabled, a real conflict, an unreadable answer) is a **dead-end**:
+  log the error, leave the PR open + labeled, emit the dead-end summary, and
+  STOP for a human. **Do NOT run the prune below** — deleting the source branch
+  of an unmerged PR is destructive and hard to recover once `worktree-rm.sh`
+  has torn the worktree down. Never loop-retry anything but a moved base.
+
+**Then, on the `MERGED` path only, prune the remote and VERIFY it is gone
+(#653 AC2 + AC3):**
+
+```bash
+git push origin --delete "$BRANCH" 2>/dev/null || true   # tolerate "remote ref does not exist"
+
+# AC3 — RC is not proof of cleanup. VERIFY, don't infer.
+if [ -n "$(git ls-remote --heads origin "$BRANCH")" ]; then
+    echo "WARNING: remote branch $BRANCH still present after prune" >&2
+fi
+if [ -n "$(git branch --list "$BRANCH")" ]; then
+    # Do not ASSERT the reason — check it. A surviving local branch is
+    # benign only if a worktree actually holds it; after the
+    # `--delete-branch` arm it is the #652 bug itself.
+    wt_list="$(git worktree list --porcelain)"
+    if command grep -qFx "branch refs/heads/$BRANCH" <<<"$wt_list"; then
+        echo "NOTE: local branch $BRANCH still present — a worktree holds it; worktree-rm.sh deletes it at teardown" >&2
+    else
+        echo "WARNING: local branch $BRANCH still present and NO worktree holds it — the local prune silently failed" >&2
+    fi
+fi
+```
+
+**"Unconditional" means "not gated on `gh`'s exit code" — not "regardless of
+whether the merge landed".** Those differ, and only the first is safe. Within
+the `MERGED` path the prune must **never** be gated on RC: when `gh` fails
+the local branch delete it **aborts the rest of its cleanup** — including the
+remote delete — while still **exiting 0**. Observed on PR #652:
+`state: MERGED`, `RC=0`, and `feature/issue-640` still on the remote
+afterward. A caller trusting `RC` alone concludes the branch was pruned when
+it was not — which is exactly why AC3 demands a **verify** rather than an
+inference, and why the check above reads the actual ref instead of an exit
+code. The prune is idempotent: on the `--delete-branch` arm the ref is
+already gone and the `|| true` absorbs the "remote ref does not exist".
+
+A **local** branch surviving is expected only when a worktree still holds it
+(the AC1 arm above) — `worktree-rm.sh` deletes it during teardown. So the
+check **re-tests that condition** rather than assuming it: after the
+`--delete-branch` arm no worktree holds the branch, and a survivor there is
+the #652 bug on the local side, not a benign leftover. Reporting it as a
+reassuring NOTE in both cases would tell the operator the one thing that
+hides the failure — a message must not assert a cause it did not verify.
+
+> **Why this block is prose and not a tested script.** It runs as the
+> agent's own live `gh`/`git` calls against a real PR, so there is nothing
+> for `tests/` to invoke — unlike `bash-guard.sh`, whose logic is a script
+> and is pinned by `validate-bash-guard-worktree.sh`. That is a real
+> tradeoff, not an oversight: a future edit that reorders the prune before
+> the state check, or drops the `-F` from the `grep`, would not fail any
+> test. Per this repo's convention for logic that cannot be exercised
+> in-session, the backstop is `docs/verification/` evidence from a live run
+> plus PR review. Treat edits here with the care that implies.
+
+## Rebase-retry on a moved base (#1277)
+
+When `main` only takes up-to-date merges, every merge by one golem leaves every
+other open PR **behind**. Without this loop that was a dead-end; in octarine
+!832 it cost four manual rebase → push → full-CI cycles, each lost to a
+different golem's merge. All mechanics live in one bundled script, run bare with
+literal arguments — read its `key=value` lines (`worktree-safe-recipes.md`,
+Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
+
+1. **Classify.** Never retry on a guess:
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh classify {pr}
+   ```
+
+   `state=merged` → the prune above. `state=behind` → continue here.
+   `conflict`, `blocked`, `clean`, `unknown` → the dead-end above (a `clean`
+   PR that still refused is a refusal we cannot name). Note `max_attempts=`.
+
+1. **Ask whether the forge serializes for you:**
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh native {base}
+   ```
+
+   On `native=github-merge-queue` or `native=gitlab-merge-train`, skip the lock
+   and the local rebase — the queue rebases and tests each entry itself. Arm
+   (step 5) with the current `head=`, wait (step 6), re-classify, and stop
+   there. If that arm reads back `armed=false`, the forge did not enqueue the
+   PR: fall back to step 3 (the lock path) rather than waiting on a queue the
+   PR is not in.
+
+1. **Take the per-repo merge lock** (`native=none`; a failed probe also answers
+   `none` — falling back to the lock is the safe direction):
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh acquire {N}
+   ```
+
+   `lock=busy` → re-invoke the same command (each call waits up to
+   `MERGE_QUEUE_WAIT`); the holder is running its final pipeline, so rebasing
+   now would only burn CI on a base about to move. The lock lives under the
+   **main checkout's** status dir, so every worktree of the repo shares it. Its
+   owner pid is the nearest `claude` ancestor — the golem session, which lives
+   for the whole attempt — never the short-lived `acquire` process (whose pid
+   would be dead on return, letting the next golem steal the lock at once); with
+   no such ancestor only `MERGE_QUEUE_LOCK_MAX_AGE` reaps it. Pass
+   `--owner-pid {pid}` only for a pid that outlives this attempt.
+
+1. **Rebase locally and push with a lease:**
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh rebase {base}
+   ```
+
+   The push runs the pre-push suite — run this with `run_in_background` and
+   register it (`golem/background-work.md`). It is a **local** rebase:
+   `commit.gpgsign` re-signs and no server-side rebase is ever requested
+   (`gh pr update-branch` / `glab mr rebase` strip signatures). Read `result=`:
+
+   | `result=` | Next |
+   | --------- | ---- |
+   | `rebased` | step 5 with `head=` |
+   | `up-to-date` | step 5 with `head=` (the forge's view was stale) |
+   | `conflict` | release, dead-end — a real conflict is a human's call |
+   | `empty-after-rebase`, `empty-branch` | release, dead-end — every commit is already upstream |
+   | `push-refused` | release, dead-end — someone else pushed to this branch |
+   | `signature-lost` | release, dead-end — nothing was pushed; fix signing |
+   | `dirty`, `fetch-failed`, `signature-unreadable` | release, dead-end with the message |
+
+1. **Re-arm auto-merge and confirm it took:**
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head}
+   ```
+
+   The script reads the armed state back (GitHub `autoMergeRequest` /
+   merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
+   once on a false read — a re-arm right after a push was observed to no-op
+   silently. `armed=false` is not a dead-end on its own (the repo may not allow
+   auto-merge): fall through to the pinned merge after step 6.
+
+1. **Re-check, then wait on the new head.** Re-run the cheap base-dependent
+   gates (`pre-review-gates.sh`). Re-run the adversarial review — the
+   **Workflow tool** with `ship-issue/workflow.js`, per
+   `adversarial-review-step.md` — **only on `overlap=yes`**: the base advance
+   touched a file this PR changes, so the reviewed diff may mean something
+   new; on `overlap=no` the prior clean verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`.
+
+1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` with
+   `armed=false` → the pinned merge above with the new `head=`. `MERGED` →
+   release, then the prune. Still `behind` (another golem's merge won after the
+   pipeline started) → release and go again from step 1, up to `max_attempts`.
+   A CI failure is the ordinary CI path (`ci-monitor-protocol.md`), lock released.
+
+1. **Always release** on every exit — merged, dead-end, or cap reached:
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh release {N}
+   ```
+
+   Hitting the cap is a **dead-end** carrying the attempt history (each
+   attempt's `base_head=`, how far `main` moved, which step lost the race).
+   The live behaviour against a real forge is tracked in
+   `docs/verification/merge-queue-e2e-1277.md`.

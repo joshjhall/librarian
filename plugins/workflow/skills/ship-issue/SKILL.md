@@ -52,7 +52,7 @@ removed in #215 (and GitHub's `gh pr merge --auto` / the harness's
 
 | Level | Shipping mode (Step 3) | CI | Merge (Step 4) |
 | ----- | ---------------------- | -- | -------------- |
-| **L3–L4** | no prompt — always Branch + PR (Option 1) | always wait + auto-fix | **auto-merge** squash (+`--delete-branch` unless a worktree holds the branch), prune remote, then prune |
+| **L3–L4** | no prompt — always Branch + PR (Option 1) | always wait + auto-fix | **auto-merge** squash pinned to the CI-judged head (+`--delete-branch` unless a worktree holds the branch); a base that moved under a green PR is rebased + retried (`merge-step.md`, #1277); prune remote, then prune |
 | **L1–L2** | prompt for mode | wait | **stop** at green+clean with the completion summary — human merges |
 
 <!-- contract: ship-merge-invariant -->
@@ -298,7 +298,8 @@ same file continues straight into the post-PR half below.
    before any merge) → the **level-aware merge gate** (the merge invariant is
    checked first at every level incl. L4 — a not-green-and-clean loop is a
    **dead-end** that parks the PR and waits for a human; with the invariant
-   satisfied, **L3–L4** auto-merge squash then prune inline —
+   satisfied, **L3–L4** load `merge-step.md`: head-pinned squash, rebase-retry
+   on a moved base (#1277), then prune —
    **worktree-aware**: `--delete-branch` is withheld when **any worktree holds
    the PR branch** (not merely when the session sits in one, #653); the PR's real
    state is then read via `gh pr view --json state`, and **only on `MERGED`** is

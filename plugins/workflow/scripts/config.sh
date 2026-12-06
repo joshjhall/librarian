@@ -20,6 +20,16 @@
 #   GOLEM_WORK_MAX_AGE   Seconds a background-work registry entry may sit before
 #                        it is reaped as leaked (#949). Deliberately distinct
 #                        from GOLEM_STALL_THRESHOLD.       Default: 3600
+#   MERGE_QUEUE_MAX_ATTEMPTS
+#                        Rebase-retry cap for ship-issue's L3-L4 merge on a
+#                        moved base (merge-queue.sh, #1277).      Default: 3
+#   MERGE_QUEUE_LOCK_MAX_AGE
+#                        Seconds the per-repo merge lock may be held before
+#                        any golem may reap it. Must cover one final pipeline
+#                        plus the pre-push suite.               Default: 7200
+#   MERGE_QUEUE_WAIT     Seconds one `merge-queue.sh acquire` call waits for a
+#                        busy lock; under the Bash tool's 600s per-call cap,
+#                        the caller re-invokes on lock=busy.     Default: 300
 #   GOLEM_EVENT_SINKS    Space/comma-separated list of http(s):// endpoints the
 #                        golem-notify.sh Notification hook POSTs each classified
 #                        event to, IN ADDITION to feed.jsonl (which is always
@@ -332,6 +342,15 @@
 # `idle` that #890 exists to remove. A dead PID is reaped immediately and does
 # not wait for this.
 : "${GOLEM_WORK_MAX_AGE:=3600}"
+
+# Merge queue (merge-queue.sh, #1277) — see the header entries. The lock age is
+# the ONLY reaper when no live owner pid could be recorded, so it is sized to a
+# whole attempt (pre-push suite ~10 min + a ~40 min pipeline, with headroom),
+# not to GOLEM_WORK_MAX_AGE's background-item question.
+: "${MERGE_QUEUE_MAX_ATTEMPTS:=3}"
+: "${MERGE_QUEUE_LOCK_MAX_AGE:=7200}"
+: "${MERGE_QUEUE_WAIT:=300}"
+export MERGE_QUEUE_MAX_ATTEMPTS MERGE_QUEUE_LOCK_MAX_AGE MERGE_QUEUE_WAIT
 
 # Orchestrator-brokered gate reverse channel (golem-inbox.sh, #227): the
 # per-call ceiling and poll interval of `consume`'s bounded-blocking read. The
