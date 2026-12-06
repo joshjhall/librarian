@@ -74,7 +74,8 @@ SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/config.sh"
 
 # Fail loud on a poisoned tunable rather than letting arithmetic misread it.
-for _v in MERGE_QUEUE_MAX_ATTEMPTS MERGE_QUEUE_LOCK_MAX_AGE MERGE_QUEUE_WAIT; do
+for _v in MERGE_QUEUE_MAX_ATTEMPTS MERGE_QUEUE_LOCK_MAX_AGE MERGE_QUEUE_WAIT \
+    MERGE_QUEUE_UNKNOWN_POLLS MERGE_QUEUE_UNKNOWN_SLEEP; do
     case "${!_v}" in
         '' | *[!0-9]*)
             printf 'merge-queue: %s must be a non-negative integer, got %s\n' "$_v" "${!_v}" >&2
@@ -153,15 +154,27 @@ json_field() {
 # is deliberately NOT behind: retrying on a guess would rebase and force-push a
 # branch for a refusal we never identified.
 
+# GitHub computes mergeStateStatus lazily: the first read after the base moves
+# answers UNKNOWN, and a read seconds later answers BEHIND (measured live,
+# #1316 — the race's very first classify read OPEN/UNKNOWN/UNKNOWN). Routing
+# that first read to the dead-end would stop a golem on exactly the mechanical
+# event this script exists to absorb, so an OPEN+UNKNOWN answer is re-read a
+# bounded number of times. Only once the polls run out does it stay `unknown`.
 classify_github() {
-    local pr="$1" out state mss mergeable
-    out="$(command gh pr view "$pr" --json state,mergeStateStatus,mergeable \
-        --jq '.state + " " + .mergeStateStatus + " " + .mergeable' 2>/dev/null)" ||
-        die "gh pr view $pr failed"
-    state="$(printf '%s' "$out" | command awk '{print $1}')"
-    mss="$(printf '%s' "$out" | command awk '{print $2}')"
-    mergeable="$(printf '%s' "$out" | command awk '{print $3}')"
-    printf 'raw=%s/%s/%s\n' "${state:--}" "${mss:--}" "${mergeable:--}"
+    local pr="$1" out state mss mergeable polls=0
+    while :; do
+        out="$(command gh pr view "$pr" --json state,mergeStateStatus,mergeable \
+            --jq '.state + " " + .mergeStateStatus + " " + .mergeable' 2>/dev/null)" ||
+            die "gh pr view $pr failed"
+        state="$(printf '%s' "$out" | command awk '{print $1}')"
+        mss="$(printf '%s' "$out" | command awk '{print $2}')"
+        mergeable="$(printf '%s' "$out" | command awk '{print $3}')"
+        [ "$state" = OPEN ] && [ "$mss" = UNKNOWN ] || break
+        [ "$polls" -lt "$MERGE_QUEUE_UNKNOWN_POLLS" ] || break
+        polls=$((polls + 1))
+        "$SLEEP" "$MERGE_QUEUE_UNKNOWN_SLEEP"
+    done
+    printf 'raw=%s/%s/%s\nunknown_polls=%s\n' "${state:--}" "${mss:--}" "${mergeable:--}" "$polls"
     case "$state" in
         MERGED)
             printf 'state=merged\n'
@@ -837,10 +850,28 @@ cmd_rebase() {
 # false until a second call — so the exit code of the arm call is not evidence.
 # One re-arm on a false read-back, then armed=false and exit 1.
 
+# The read-back goes through GraphQL, not `gh pr view --json`: gh exposes no
+# merge-queue field at all, and asking for `isInMergeQueue` there fails with
+# "Unknown JSON field" — so every GitHub arm read back as unreadable and
+# reported armed=false while auto-merge WAS armed (measured live, gh 2.106,
+# #1316). The offline stub answered the invented field, which hid it; it now
+# rejects any field real gh does not list. Same owner/name resolution as
+# cmd_native.
 armed_github() {
-    command gh pr view "$1" --json state,autoMergeRequest,isInMergeQueue \
-        --jq 'if .state == "MERGED" then "merged" elif .isInMergeQueue then "queued" elif .autoMergeRequest != null then "armed" else "unarmed" end' \
+    local slug
+    slug="$(command gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" || return 1
+    case "$slug" in
+        */*) ;;
+        *) return 1 ;;
+    esac
+    # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
+    command gh api graphql \
+        -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){state isInMergeQueue autoMergeRequest{enabledAt}}}}' \
+        -f o="${slug%%/*}" -f n="${slug#*/}" -F p="$1" \
+        --jq '.data.repository.pullRequest | if . == null then empty elif .state == "MERGED" then "merged" elif .isInMergeQueue then "queued" elif .autoMergeRequest != null then "armed" else "unarmed" end' \
         2>/dev/null
+    # A null pullRequest (wrong number, wrong repo) projects to nothing: it is
+    # an unread PR, so it must read back `unreadable`, never `unarmed`.
 }
 
 armed_gitlab() {

@@ -76,29 +76,66 @@ STUB
 
 # gh stub. Logs every call. `--jq` expressions are evaluated with real jq
 # against canned JSON, so the script's own projection is what runs.
+#
+# `pr view --json` REJECTS any field real gh does not list, exactly as gh does
+# ("Unknown JSON field", exit 1). #1277's stub answered an invented
+# `isInMergeQueue` field, so every GitHub arm passed offline while it could
+# never succeed live (#1316). GH_PR_VIEW_FIELDS is gh 2.106's `--json` list
+# verbatim; a field the script needs that is missing here is the bug report.
 command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 sb="${MQ_SB:?}"
 printf '%s\n' "$*" >>"$sb/gh.log"
+GH_PR_VIEW_FIELDS=" additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url "
 jqexpr=""
+fields=""
 prev=""
 for a in "$@"; do
     [ "$prev" = "--jq" ] && jqexpr="$a"
+    [ "$prev" = "--json" ] && fields="$a"
     prev="$a"
 done
 case "$1 $2" in
     "pr view")
-        case "$*" in
-            *autoMergeRequest*) src="$("$sb/bin/_pop" "$sb/arm_states")" || exit 1 ;;
-            *) [ -f "$sb/gh_fail" ] && exit 1; src="$(cat "$sb/gh_pr_json")" ;;
-        esac
+        for f in $(printf '%s' "$fields" | tr ',' ' '); do
+            case "$GH_PR_VIEW_FIELDS" in
+                *" $f "*) ;;
+                *)
+                    printf 'Unknown JSON field: "%s"\n' "$f" >&2
+                    exit 1
+                    ;;
+            esac
+        done
+        [ -f "$sb/gh_fail" ] && exit 1
+        # gh_fail_after: N successful `pr view` reads, then every later one
+        # fails — a forge error PART-WAY through a re-read loop.
+        if [ -f "$sb/gh_fail_after" ]; then
+            n="$(cat "$sb/gh_fail_after")"
+            [ "$n" -le 0 ] && exit 1
+            printf '%s\n' "$((n - 1))" >"$sb/gh_fail_after"
+        fi
+        if [ -f "$sb/gh_pr_seq" ]; then
+            src="$("$sb/bin/_pop" "$sb/gh_pr_seq")" || exit 1
+        else
+            src="$(cat "$sb/gh_pr_json")"
+        fi
         printf '%s' "$src" | jq -r "$jqexpr"
         ;;
     "pr merge") exit 0 ;;
-    "repo view") printf 'acme/widgets\n' ;;
+    "repo view")
+        [ -f "$sb/repo_view_fail" ] && exit 1
+        # repo_view_out: a successful answer with arbitrary content (e.g. a
+        # slash-less slug) — the zero-exit-but-unusable shape.
+        if [ -f "$sb/repo_view_out" ]; then cat "$sb/repo_view_out"; else printf 'acme/widgets\n'; fi
+        ;;
     "api graphql")
         [ -f "$sb/graphql_fail" ] && exit 1
-        cat "$sb/graphql_json" | jq -r "$jqexpr"
+        case "$*" in
+            # the arm read-back's pullRequest query pops one state per call
+            *pullRequest*) src="$("$sb/bin/_pop" "$sb/arm_states")" || exit 1 ;;
+            *) src="$(cat "$sb/graphql_json")" ;;
+        esac
+        printf '%s' "$src" | jq -r "$jqexpr"
         ;;
     *) exit 1 ;;
 esac
@@ -120,14 +157,30 @@ case "$1 $2" in
     *) exit 1 ;;
 esac
 STUB
+# sleep stub: logs its argument, then execs the real sleep (same pid, so the
+# lock tests' `sleep 30 &` owner pids are unaffected). With MQ_SLEEP_NOEXEC=1
+# it only logs, so a test can configure a NON-zero interval and assert that
+# exact value reached $SLEEP without waiting for it.
+command cat >"$STUB_BIN/sleep" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${MQ_SB:?}/sleep.log"
+[ "${MQ_SLEEP_NOEXEC:-}" = 1 ] && exit 0
+for d in /bin /usr/bin; do
+    [ -x "$d/sleep" ] && exec "$d/sleep" "$@"
+done
+exit 1
+STUB
 command chmod +x "$STUB_BIN"/*
 
 export MQ_SB="$SB"
+# No real sleeping between UNKNOWN re-reads; the poll COUNT is still asserted.
+export MERGE_QUEUE_UNKNOWN_SLEEP=0
 export PATH="$STUB_BIN:$PATH"
 
 reset_logs() {
     command rm -f "$SB/gh.log" "$SB/glab.log" "$SB/gh_fail" "$SB/graphql_fail" \
-        "$SB/glab_project"
+        "$SB/glab_project" "$SB/gh_pr_seq" "$SB/repo_view_fail" "$SB/sleep.log" \
+        "$SB/repo_view_out" "$SB/gh_fail_after"
     : >"$SB/gh.log"
     : >"$SB/glab.log"
 }
@@ -165,8 +218,84 @@ test_classify_github() {
     assert_equals blocked "$(kv "$out" state)" "BLOCKED -> blocked (needs a human)"
     out="$(gh_classify OPEN UNKNOWN UNKNOWN)"
     assert_equals unknown "$(kv "$out" state)" "not-yet-computed -> unknown, never behind"
+    assert_equals 3 "$(kv "$out" unknown_polls)" "but only after the bounded re-reads ran out"
     out="$(gh_classify OPEN CLEAN MERGEABLE)"
     assert_equals clean "$(kv "$out" state)" "CLEAN -> clean"
+}
+
+# #1316, measured live: the first read after a sibling's merge answered
+# OPEN/UNKNOWN/UNKNOWN and one 3s later OPEN/BEHIND/MERGEABLE. The re-read is
+# what turns that into a retry instead of a dead-end.
+test_classify_rereads_lazy_unknown() {
+    reset_logs
+    local out
+    printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
+        '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
+        '{"state":"OPEN","mergeStateStatus":"BEHIND","mergeable":"MERGEABLE"}' >"$SB/gh_pr_seq"
+    out="$(mq classify 7 --platform github)"
+    assert_equals behind "$(kv "$out" state)" "UNKNOWN that settles to BEHIND -> behind"
+    assert_equals 2 "$(kv "$out" unknown_polls)" "after two re-reads"
+    assert_equals OPEN/BEHIND/MERGEABLE "$(kv "$out" raw)" "raw is the settled read, not the first"
+    assert_equals 2 "$(command grep -c . "$SB/sleep.log")" "one wait per re-read"
+
+    # The configured interval itself must reach $SLEEP: with the suite-wide 0 a
+    # hard-coded `sleep 0` would pass, so use a distinctive non-zero value.
+    reset_logs
+    printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
+        '{"state":"OPEN","mergeStateStatus":"BEHIND","mergeable":"MERGEABLE"}' >"$SB/gh_pr_seq"
+    out="$(MQ_SLEEP_NOEXEC=1 MERGE_QUEUE_UNKNOWN_SLEEP=7 mq classify 7 --platform github)"
+    assert_equals behind "$(kv "$out" state)" "settles to behind"
+    assert_equals 7 "$(command paste -sd' ' "$SB/sleep.log")" \
+        "the wait is exactly MERGE_QUEUE_UNKNOWN_SLEEP (7), passed to \$SLEEP"
+
+    reset_logs
+    printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
+        '{"state":"OPEN","mergeStateStatus":"BEHIND","mergeable":"MERGEABLE"}' >"$SB/gh_pr_seq"
+    out="$(MERGE_QUEUE_UNKNOWN_POLLS=0 mq classify 7 --platform github)"
+    assert_equals unknown "$(kv "$out" state)" "polls=0 disables the re-read"
+    assert_equals 1 "$(command grep -c '^pr view 7' "$SB/gh.log")" "and reads exactly once"
+
+    # A MERGED PR reports UNKNOWN too (seen live) — that is an answer, not a wait.
+    reset_logs
+    out="$(gh_classify MERGED UNKNOWN UNKNOWN)"
+    assert_equals merged "$(kv "$out" state)" "MERGED/UNKNOWN -> merged"
+    assert_equals 0 "$(kv "$out" unknown_polls)" "with no re-read"
+    reset_logs
+    out="$(gh_classify CLOSED UNKNOWN UNKNOWN)"
+    assert_equals blocked "$(kv "$out" state)" "CLOSED/UNKNOWN -> blocked"
+    assert_equals 0 "$(kv "$out" unknown_polls)" "only OPEN+UNKNOWN is re-read"
+
+    # Each poison case seeds its OWN healthy fixture (an OPEN/UNKNOWN read that
+    # would otherwise poll and succeed) and asserts the diagnostic naming the
+    # tunable — exit 2 alone could come from leftover state on another route.
+    local rc=0 err
+    poison_case() {
+        reset_logs
+        printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
+            '{"state":"OPEN","mergeStateStatus":"BEHIND","mergeable":"MERGEABLE"}' >"$SB/gh_pr_seq"
+        rc=0
+        err="$(env "$1=$2" "$MQ" classify 7 --platform github 2>&1 >/dev/null)" || rc=$?
+    }
+    poison_case MERGE_QUEUE_UNKNOWN_POLLS x
+    assert_exit 2 "$rc" "a poisoned poll count fails loud"
+    assert_contains "$err" "MERGE_QUEUE_UNKNOWN_POLLS must be a non-negative integer" \
+        "and names the poisoned tunable"
+    assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "before reading the forge at all"
+    # A forge error on a RE-read is still a forge error: exit 3 with no
+    # verdict, never the previous read's answer or a fallback `unknown`.
+    reset_logs
+    printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' >"$SB/gh_pr_seq"
+    printf '1\n' >"$SB/gh_fail_after"
+    rc=0
+    out="$(mq classify 7 --platform github 2>/dev/null)" || rc=$?
+    assert_exit 3 "$rc" "a gh failure mid-re-read fails loud"
+    assert_equals "" "$(kv "$out" state)" "and prints no state= verdict"
+
+    poison_case MERGE_QUEUE_UNKNOWN_SLEEP 3s
+    assert_exit 2 "$rc" "a poisoned poll interval fails loud"
+    assert_contains "$err" "MERGE_QUEUE_UNKNOWN_SLEEP must be a non-negative integer" \
+        "and names the poisoned tunable"
+    assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "before reading the forge at all"
 }
 
 test_classify_fails_loud() {
@@ -759,9 +888,10 @@ arm_states() {
     : >"$SB/arm_states"
     for s in "$@"; do
         case "$s" in
-            unarmed) printf '{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":false}\n' ;;
-            armed) printf '{"state":"OPEN","autoMergeRequest":{"mergeMethod":"SQUASH"},"isInMergeQueue":false}\n' ;;
-            queued) printf '{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":true}\n' ;;
+            unarmed) printf '{"data":{"repository":{"pullRequest":{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":false}}}}\n' ;;
+            armed) printf '{"data":{"repository":{"pullRequest":{"state":"OPEN","autoMergeRequest":{"enabledAt":"t"},"isInMergeQueue":false}}}}\n' ;;
+            queued) printf '{"data":{"repository":{"pullRequest":{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":true}}}}\n' ;;
+            merged) printf '{"data":{"repository":{"pullRequest":{"state":"MERGED","autoMergeRequest":null,"isInMergeQueue":false}}}}\n' ;;
         esac >>"$SB/arm_states"
     done
 }
@@ -789,6 +919,61 @@ test_arm_reads_back_and_rearms_once() {
     arm_states queued
     out="$(mq arm 7 --platform github --head "$HEAD40")"
     assert_equals queued "$(kv "$out" mode)" "in a merge queue counts as armed"
+
+    # #1316: the read-back must use a query real gh answers. The stub's
+    # `pr view` refuses unlisted fields, so a read-back that drifts back to
+    # `gh pr view --json isInMergeQueue` reads unreadable and fails above; this
+    # pins the route and the variables it needs.
+    reset_logs
+    arm_states merged
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 0 "$rc" "merged on arm is a success"
+    assert_equals merged "$(kv "$out" mode)" "a PR that merged on arm reads back merged"
+    assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "the read-back never asks gh pr view"
+    rc=0
+    gh pr view 7 --json state,isInMergeQueue >/dev/null 2>&1 || rc=$?
+    assert_exit 1 "$rc" "the stub refuses a field real gh does not list (the guard that was missing)"
+    assert_contains "$(command cat "$SB/gh.log")" "-f o=acme -f n=widgets -F p=7" \
+        "it queries GraphQL for this repo's PR 7"
+    # The stub projects canned JSON through the script's jq whatever the query
+    # selects, so pin the selection itself: a query that stopped asking for a
+    # field the projection reads would otherwise pass offline (#1316 review).
+    local q
+    q="$(command grep -m1 '^api graphql' "$SB/gh.log")"
+    assert_contains "$q" "pullRequest(number:\$p){state isInMergeQueue autoMergeRequest{enabledAt}}" \
+        "the query selects exactly the fields the read-back projects"
+    reset_logs
+    printf '{"data":{"repository":{"pullRequest":null}}}\n' >"$SB/arm_states"
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "a null pullRequest (wrong PR/repo) is not armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "and reads back unreadable, never unarmed"
+    reset_logs
+    : >"$SB/repo_view_fail"
+    arm_states armed
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "an unresolvable repo slug is not armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "it reads back unreadable"
+    assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "and never queries GraphQL blind"
+    local bad
+    for bad in widgets ''; do
+        reset_logs
+        printf '%s\n' "$bad" >"$SB/repo_view_out"
+        arm_states armed
+        rc=0
+        out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+        assert_exit 1 "$rc" "a slash-less slug ('$bad') is not armed"
+        assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "nor queried blind ('$bad')"
+    done
+    reset_logs
+    : >"$SB/graphql_fail"
+    arm_states armed
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "an unreadable read-back is never read as armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "and says so"
 
     rc=0
     mq arm 7 --platform github --head abc >/dev/null 2>&1 || rc=$?
@@ -838,6 +1023,7 @@ test_never_server_side_rebase() {
 setup_ps_stubs
 
 run_test test_classify_github "classify (GitHub): only BEHIND is behind"
+run_test test_classify_rereads_lazy_unknown "classify (GitHub): lazy UNKNOWN is re-read (#1316)"
 run_test test_classify_fails_loud "classify: gh failure / bad input fail loud"
 run_test test_classify_gitlab "classify (GitLab): detailed_merge_status mapping"
 run_test test_native_queue_detection "native: queue/train detection, failed probe -> none"
