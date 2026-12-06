@@ -93,12 +93,12 @@ librarian's own pre-push narrowing is the reference for the shell slice:
   whose text walks the tree, runs on every push.
 - **Fail-open paths** — `tests/lib/`, `tests/shards/`, `bin/`, the runner and
   the hook config, and any unmapped path, fall back to the full suite.
-  **Open gap:** the contract's *deleted*-path fallback is neither implemented as
-  a distinct rule nor pinned by a test. `git diff --name-only` does list a
-  deleted path, but `narrow.sh` treats it as an ordinary one: a gate whose text
-  still names it is selected, and only a path no gate names falls back to the
-  full suite. Tracked in #1296; until it closes, do not cite this implementation
-  as covering deletions.
+  The contract's *deleted*-path fallback is an open gap (#1296): it is neither
+  implemented as a distinct rule nor pinned by a test. `git diff --name-only`
+  does list a deleted path, but `narrow.sh` treats it as an ordinary one: a gate
+  whose text still names it is selected, and only a path no gate names falls
+  back to the full suite. Until that issue closes, do not cite this
+  implementation as covering deletions.
 - **Visible narrowing** — `[NARROWED]` per skipped stage and a closing
   `NARROWED RUN … NOT a full pass` banner; `LIBRARIAN_PREPUSH_FULL=1` forces
   everything.

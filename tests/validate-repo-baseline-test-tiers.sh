@@ -11,9 +11,9 @@
 #     inside `## Test framework & runner` (slice-contract.md);
 #   - core.md points § 6 at the companion and its § 8 checklist has the
 #     tiering rows;
-#   - librarian's own deleted-path fallback is reported as an OPEN gap citing
-#     #1296 in every list item that cites it — never as pinned; the standard
-#     must not overstate its reference.
+#   - librarian's own deleted-path fallback is reported as an OPEN gap: every
+#     list item or paragraph citing #1296, in test-tiers.md, core.md and every
+#     slice, uses the canonical marker (see gap_problems) — never "pinned".
 #
 # Each check is a *_problems function that prints one line per problem, so the
 # fixtures below can prove every check fires. Fails closed on a vacuous corpus:
@@ -163,28 +163,32 @@ EOF
 }
 
 # text_chunks <text> — one lowercased line per list item OR paragraph. A chunk
-# starts at a `- ` line or after a blank line; every other non-blank line is a
-# continuation, joined with its indent stripped so a wrapped phrase ("open" /
-# "gap") rejoins with a single space.
+# starts at a list marker (`- `, at ANY indent, so a nested sub-bullet is its
+# own chunk rather than borrowing its parent's wording) or after a blank line
+# (whitespace-only counts as blank). Every other line is a continuation, joined
+# with its indent stripped so a wrapped phrase ("open" / "gap") rejoins with a
+# single space.
 _text_chunks_raw() {
-    local line chunk="" on=0
+    local line body chunk="" on=0
     while IFS= read -r line; do
-        case "$line" in
-            '')
-                [ "$on" -eq 1 ] && command printf '%s\n' "$chunk"
-                chunk=""
-                on=0
-                ;;
+        body="${line#"${line%%[![:space:]]*}"}"
+        if [ -z "$body" ]; then
+            [ "$on" -eq 1 ] && command printf '%s\n' "$chunk"
+            chunk=""
+            on=0
+            continue
+        fi
+        case "$body" in
             '- '*)
                 [ "$on" -eq 1 ] && command printf '%s\n' "$chunk"
-                chunk="$line"
+                chunk="$body"
                 on=1
                 ;;
             *)
                 if [ "$on" -eq 1 ]; then
-                    chunk="$chunk ${line#"${line%%[! ]*}"}"
+                    chunk="$chunk $body"
                 else
-                    chunk="$line"
+                    chunk="$body"
                     on=1
                 fi
                 ;;
@@ -196,29 +200,47 @@ EOF
     return 0
 }
 
+# count_of <haystack> <needle> — non-overlapping occurrences, pure bash.
+count_of() {
+    local s="$1" n="$2" c=0
+    while [[ "$s" == *"$n"* ]]; do
+        s="${s#*"$n"}"
+        c=$((c + 1))
+    done
+    command printf '%s' "$c"
+}
+
 text_chunks() {
     _text_chunks_raw "$1" | command tr '[:upper:]' '[:lower:]'
 }
 
+# GAP_MARKER — the one canonical spelling of the #1296 status.
+GAP_MARKER="is an open gap (#1296)"
+
 # gap_problems <label> <text> [require-cite] — the deleted-path fallback is an
-# open gap citing #1296, never described as pinned. Keyed on a POSITIVE marker
-# rather than a list of forbidden phrasings: every list item or paragraph that
-# cites #1296 must call it an "open gap", and a NEGATED marker ("not an open
-# gap", "no longer an open gap") is rejected — a substring match alone would
-# accept wording that says the opposite. With require-cite=1 (the default) the
-# text must cite #1296 at all; a slice passes 0, since it need not cite it.
+# open gap citing #1296, never described as pinned.
+#
+# This pins a CANONICAL SPELLING, not a meaning: every list item or paragraph
+# that mentions #1296 must contain "$GAP_MARKER", and every "#1296" in it must
+# be that marker's own. Two review cycles showed a negation denylist does not
+# converge ("was an open gap", "formerly…", "the open gap is closed" each
+# slipped past the last list). An exact affirmative present-tense marker
+# rejects all of them at once, because none contains it, and the
+# every-citation-is-the-marker count rejects a second "pinned (#1296)" in the
+# same chunk. It is still a string check: a sentence can be built to pass.
+# Its job is to make the ordinary edit — rewording the gap when #1296 closes —
+# fail here, so that closing it is a deliberate change to this gate too.
+# With require-cite=1 (the default) the text must cite #1296; a slice passes 0.
 gap_problems() {
     local label="$1" text="$2" require="${3:-1}" chunk cited=0
     while IFS= read -r chunk; do
         case "$chunk" in *"#1296"*) ;; *) continue ;; esac
         cited=1
-        case "$chunk" in
-            *"not an open gap"* | *"no longer an open gap"* | *"isn't an open gap"*)
-                command printf '%s: an item cites #1296 with a negated open-gap marker\n' "$label"
-                ;;
-            *"open gap"*) ;;
-            *) command printf '%s: an item cites #1296 without calling it an open gap\n' "$label" ;;
-        esac
+        if [[ "$chunk" != *"$GAP_MARKER"* ]]; then
+            command printf '%s: an item cites #1296 without "%s"\n' "$label" "$GAP_MARKER"
+        elif [ "$(count_of "$chunk" "#1296")" != "$(count_of "$chunk" "$GAP_MARKER")" ]; then
+            command printf '%s: an item cites #1296 outside "%s"\n' "$label" "$GAP_MARKER"
+        fi
     done <<EOF
 $(text_chunks "$text")
 EOF
@@ -260,20 +282,26 @@ test_core_points_at_tiers() {
 }
 
 test_deleted_path_gap_is_open() {
-    assert_equals "" "$(gap_problems test-tiers.md "$(section_body "$TIERS" "Reference implementation")")" \
+    # WHOLE files, not one section each: a #1296 citation anywhere in them is
+    # held to the marker, so there is no unchecked section to make the claim in.
+    assert_equals "" "$(gap_problems test-tiers.md "$(command cat "$TIERS")")" \
         "test-tiers.md reports the deleted-path fallback as an open gap"
-    assert_equals "" "$(gap_problems core.md "$(section_body "$CORE" "9. Status in librarian (as of this spec)")")" \
-        "core.md § 9 reports the deleted-path fallback as an open gap"
+    assert_equals "" "$(gap_problems core.md "$(command cat "$CORE")")" \
+        "core.md reports the deleted-path fallback as an open gap"
+    # Each file's required citation sits where the reader looks for it.
+    assert_contains "$(section_body "$TIERS" "Reference implementation")" "$GAP_MARKER" \
+        "test-tiers.md § Reference implementation carries the gap"
+    assert_contains "$(section_body "$CORE" "9. Status in librarian (as of this spec)")" "$GAP_MARKER" \
+        "core.md § 9 carries the gap"
     # A slice need not cite #1296, but any slice that does is held to the same
     # marker — otherwise it is an unchecked third place to make the claim.
     local f problems=""
     for f in "$SLICES_DIR"/*.md; do
         [ -f "$f" ] || continue
-        problems="$problems$(gap_problems "$(command basename "$f")" \
-            "$(section_body "$f" "Test framework & runner")" 0)"
+        problems="$problems$(gap_problems "$(command basename "$f")" "$(command cat "$f")" 0)"
     done
     assert_equals "" "$problems" "Every slice that cites #1296 calls it an open gap"
-    assert_contains "$(section_body "$SLICES_DIR/shell.md" "Test framework & runner")" "#1296" \
+    assert_contains "$(command cat "$SLICES_DIR/shell.md")" "#1296" \
         "The shell slice cites #1296, so the slice check above is not vacuous"
 }
 
@@ -337,29 +365,48 @@ test_fixture_core_pointer_missing_fires() {
 
 test_fixture_gap_claimed_pinned_fires() {
     local p
+    # Every rewording review cycles found past an earlier version, plus the
+    # plain ones. None carries the canonical marker, so all must fire.
     for p in "- deleted-path fallback pinned in #1296" \
         "- deleted paths fall back to full; see #1296 which pins it" \
         "- the fallback is covered by tests
-  (#1296)."; do
-        assert_contains "$(gap_problems x "$p")" "without calling it an open gap" \
-            "A #1296 citation not marked as an open gap is reported: $p"
+  (#1296)." \
+        "- the fallback is not an open gap (#1296)" \
+        "- it is no longer an open gap; now pinned (#1296)" \
+        "- the fallback isn't an open gap (#1296)" \
+        "- it was an open gap until #1296 pinned it" \
+        "- formerly an open gap, now pinned (#1296)" \
+        "- the open gap is closed (#1296)"; do
+        assert_contains "$(gap_problems x "$p")" "without \"$GAP_MARKER\"" \
+            "A #1296 citation without the canonical marker is reported: $p"
     done
+    assert_contains "$(gap_problems x "- the fallback is an open gap (#1296), now pinned by #1296")" \
+        "outside \"$GAP_MARKER\"" \
+        "A second #1296 citation beside the marker is reported"
     assert_contains "$(gap_problems x "- deleted paths fall back")" "does not cite #1296" \
         "An uncited deleted-path claim is reported"
     assert_equals "" "$(gap_problems x "- the fallback is an open
-  gap, not pinned (#1296).")" \
-        "A wrapped open-gap item is accepted (joined across lines)"
-    for p in "- the fallback is not an open gap (#1296)" \
-        "- it is no longer an open gap; now pinned (#1296)"; do
-        assert_contains "$(gap_problems x "$p")" "negated open-gap marker" \
-            "A negated open-gap marker is reported: $p"
-    done
+  gap (#1296): not pinned.")" \
+        "A wrapped marker is accepted (joined across lines)"
+}
+
+test_fixture_chunking_isolates_items() {
+    # A nested sub-bullet is its own chunk: the parent's marker must not
+    # satisfy the child's contrary claim.
+    assert_contains "$(gap_problems x "- the fallback is an open gap (#1296).
+  - but it is pinned (#1296)")" "without \"$GAP_MARKER\"" \
+        "A nested sub-bullet citing #1296 is checked on its own"
+    # A whitespace-only line separates paragraphs like an empty one.
+    assert_contains "$(gap_problems x "The fallback is an open gap (#1296).
+   
+It is pinned (#1296).")" "without \"$GAP_MARKER\"" \
+        "A whitespace-only line separates paragraphs"
 }
 
 test_fixture_slice_paragraph_gap_fires() {
     local para="**Selector.** The reference is narrow.sh,
 which covers deletions (#1296)."
-    assert_contains "$(gap_problems shell.md "$para" 0)" "without calling it an open gap" \
+    assert_contains "$(gap_problems shell.md "$para" 0)" "without \"$GAP_MARKER\"" \
         "A slice PARAGRAPH (not a list item) citing #1296 is checked"
     assert_equals "" "$(gap_problems shell.md "**Selector.** text match, no citation." 0)" \
         "A slice that does not cite #1296 passes with require-cite off"
@@ -399,6 +446,7 @@ run_test test_fixture_core_row_missing_fires "Fixture: a missing checklist row i
 run_test test_fixture_core_selector_row_missing_fires "Fixture: a missing selector checklist row is reported"
 run_test test_fixture_core_pointer_missing_fires "Fixture: a missing § 6 companion pointer is reported"
 run_test test_fixture_gap_claimed_pinned_fires "Fixture: an unmarked, negated, or uncited #1296 claim is reported"
+run_test test_fixture_chunking_isolates_items "Fixture: nested bullets and whitespace-only lines split chunks"
 run_test test_fixture_slice_paragraph_gap_fires "Fixture: a slice paragraph citing #1296 is checked"
 run_test test_fixture_selector_row_clause_missing_fires "Fixture: a selector row missing a clause is reported"
 run_test test_fixture_rust_not_provisional_fires "Fixture: a Rust selector not marked provisional is reported"

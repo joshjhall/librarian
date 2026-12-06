@@ -393,5 +393,5 @@ answer rather than a false green:
 - **Test tiering is pre-push only.** `tests/lib/narrow.sh` selects at pre-push;
   CI always runs the full shard matrix (conforming — a tier may run more). There
   is no label override and no patch-identical rebase skip. The **deleted-path**
-  fallback is an open gap: not implemented as its own rule and not pinned by a
-  test (#1296).
+  fallback is an open gap (#1296): not implemented as its own rule and not
+  pinned by a test.

@@ -292,8 +292,9 @@ layout: the tests are flat with no pinned naming rule, so a changed
 `load_script("<name>")`, which is a text match like the shell slice's. Package variant: a
 changed `src/<pkg>/…` selects `tests/<pkg>/`. `conftest.py`, `pyproject.toml`,
 `uv.lock`, and `tests/requirements.txt` are cross-cutting and select the full
-suite, as does any path the mapping does not cover (`test-tiers.md` § The
-selector contract).
+suite, as do a deleted path and any path the mapping does not cover
+(`test-tiers.md` § The selector contract). A deleted script must not narrow to
+the tests that load it, since those are exactly the tests it breaks.
 
 **Legacy exception — librarian itself.** The reference repo has no pytest: its
 Python is the `patterns.py` pre-scan ports, tested through the bash harness and
