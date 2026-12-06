@@ -723,6 +723,12 @@ cmd_rebase() {
         *[[:space:]]*) usage ;;
     esac
     case "$remote" in '' | -*) usage ;; esac
+    # <base> reaches `git fetch` as a REFSPEC: `main:refs/heads/x` or `+main:…`
+    # would write or force-update a local ref before anything else fails. It
+    # must be a plain branch name — check-ref-format rejects `:`, `^`, `~`,
+    # `?`, `*`, `[` — and a leading `+` (force) is refused on top.
+    case "$base" in +*) usage ;; esac
+    command git check-ref-format --branch "$base" >/dev/null 2>&1 || usage
     # And it must NAME a configured remote: a URL or transport-helper form
     # (`ext::<cmd>`) would otherwise reach `fetch` and the force-push verbatim,
     # sending the rewritten branch to an arbitrary destination.

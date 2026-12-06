@@ -667,12 +667,32 @@ test_rebase_refuses_whitespace_args() {
 # A branch with no commits of its own (HEAD an ancestor of the fetched base)
 # reports empty-branch — not signature-unreadable, which names the wrong cause.
 test_rebase_empty_branch() {
-    local out rc=0
+    local out rc=0 pre
     make_race other
+    # Strict ancestor — the realistic case: the branch has no commits of its
+    # own AND main has moved past it ("main moves" was pushed after the fork).
     git -C "$SB/race/pr" reset -q --hard origin/main
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
     out="$(cd "$SB/race/pr" && mq rebase main 2>/dev/null)" || rc=$?
     assert_exit 1 "$rc" "an empty branch exits 1"
     assert_equals empty-branch "$(kv "$out" result)" "result=empty-branch"
+    assert_equals no "$(kv "$out" overlap)" "overlap=no"
+    assert_equals "$pre" "$(git -C "$SB/race/pr" rev-parse HEAD)" "HEAD unchanged"
+    assert_not_contains "$(git -C "$SB/race/origin.git" log --format=%H feature/x)" \
+        "$(git -C "$SB/race/origin.git" rev-parse main)" "nothing pushed to the PR branch"
+}
+
+# <base> is a refspec to `git fetch`: a `src:dst` or `+src:dst` form would
+# write a local ref. Refused before any git call; the target ref never appears.
+test_rebase_refuses_refspec_shaped_base() {
+    local rc=0 b
+    make_race other
+    for b in "main:refs/heads/hijack" "+main:refs/heads/hijack" "+main" "main~1" "ma*n"; do
+        rc=0
+        (cd "$SB/race/pr" && mq rebase "$b") >/dev/null 2>&1 || rc=$?
+        assert_exit 2 "$rc" "refspec-shaped base '$b' is a usage error"
+    done
+    assert_equals "" "$(git -C "$SB/race/pr" for-each-ref refs/heads/hijack)" "no ref was written"
 }
 
 # --remote must name a CONFIGURED remote: a URL would send the force-push to an
@@ -843,6 +863,7 @@ run_test test_rebase_lease_refuses_a_foreign_push "rebase: lease refuses a forei
 run_test test_rebase_refuses_option_shaped_args "rebase: option-shaped remote/base refused"
 run_test test_rebase_ignores_a_stale_tracking_ref "rebase: fork point read after fetch (stale ref)"
 run_test test_rebase_refuses_whitespace_args "rebase: whitespace in base/remote refused"
+run_test test_rebase_refuses_refspec_shaped_base "rebase: refspec-shaped base refused"
 run_test test_rebase_empty_branch "rebase: no commits of its own -> empty-branch"
 run_test test_rebase_requires_a_configured_remote "rebase: --remote must be a configured remote"
 run_test test_rebase_refuses_a_dirty_tree "rebase: dirty tree refused"
