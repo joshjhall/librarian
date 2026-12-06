@@ -66,7 +66,10 @@ The literal job(s) for **both** GitHub Actions and GitLab CI, each in a fenced
 
 The test framework, the command that runs the slice's tests, and how that
 command is invoked **from** the repo's single test entry point (`core.md` § 6)
-— never as a second entry point beside it.
+— never as a second entry point beside it. It also names the slice's test
+selector in a paragraph that opens `**Selector.**`: how a changed path maps to a
+subset of tests, and which paths are cross-cutting and select the full suite
+(`test-tiers.md` § The selector contract).
 
 ### Size-budget override
 
