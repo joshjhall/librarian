@@ -723,6 +723,13 @@ cmd_rebase() {
         *[[:space:]]*) usage ;;
     esac
     case "$remote" in '' | -*) usage ;; esac
+    # And it must NAME a configured remote: a URL or transport-helper form
+    # (`ext::<cmd>`) would otherwise reach `fetch` and the force-push verbatim,
+    # sending the rewritten branch to an arbitrary destination.
+    command git remote get-url "$remote" >/dev/null 2>&1 || {
+        printf 'result=unknown-remote\n'
+        die "--remote '$remote' is not a configured remote of this repository" 2
+    }
     branch="$(command git symbolic-ref --quiet --short HEAD 2>/dev/null)" ||
         die "detached HEAD — check out the PR branch first"
     if [ -n "$(command git status --porcelain --untracked-files=no 2>/dev/null)" ]; then

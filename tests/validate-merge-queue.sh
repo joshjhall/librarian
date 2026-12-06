@@ -675,6 +675,22 @@ test_rebase_empty_branch() {
     assert_equals empty-branch "$(kv "$out" result)" "result=empty-branch"
 }
 
+# --remote must name a CONFIGURED remote: a URL would send the force-push to an
+# arbitrary destination. Uses a real, pushable bare repo so the refusal is the
+# guard's doing, not a failed fetch.
+test_rebase_requires_a_configured_remote() {
+    local out rc=0 pre
+    make_race other
+    pre="$(git -C "$SB/race/pr" rev-parse HEAD)"
+    git init -q --bare "$SB/race/elsewhere.git"
+    git -C "$SB/race/elsewhere.git" fetch -q "$SB/race/origin.git" "+refs/heads/*:refs/heads/*" 2>/dev/null
+    out="$(cd "$SB/race/pr" && mq rebase main --remote "$SB/race/elsewhere.git" 2>/dev/null)" || rc=$?
+    assert_exit 2 "$rc" "a URL/path --remote is refused"
+    assert_equals unknown-remote "$(kv "$out" result)" "result=unknown-remote"
+    assert_equals "$pre" "$(git -C "$SB/race/elsewhere.git" rev-parse feature/x)" "nothing pushed to the unconfigured destination"
+    assert_equals "$pre" "$(git -C "$SB/race/pr" rev-parse HEAD)" "HEAD untouched"
+}
+
 test_rebase_refuses_a_dirty_tree() {
     local rc=0
     make_race other
@@ -828,6 +844,7 @@ run_test test_rebase_refuses_option_shaped_args "rebase: option-shaped remote/ba
 run_test test_rebase_ignores_a_stale_tracking_ref "rebase: fork point read after fetch (stale ref)"
 run_test test_rebase_refuses_whitespace_args "rebase: whitespace in base/remote refused"
 run_test test_rebase_empty_branch "rebase: no commits of its own -> empty-branch"
+run_test test_rebase_requires_a_configured_remote "rebase: --remote must be a configured remote"
 run_test test_rebase_refuses_a_dirty_tree "rebase: dirty tree refused"
 run_test test_rebase_guards_signatures "rebase: signature loss pushes nothing"
 run_test test_arm_reads_back_and_rearms_once "arm (GitHub): read-back + one re-arm"
