@@ -158,11 +158,13 @@ case "$1 $2" in
 esac
 STUB
 # sleep stub: logs its argument, then execs the real sleep (same pid, so the
-# lock tests' `sleep 30 &` owner pids are unaffected). Lets the UNKNOWN re-read
-# test assert the configured interval actually reaches $SLEEP.
+# lock tests' `sleep 30 &` owner pids are unaffected). With MQ_SLEEP_NOEXEC=1
+# it only logs, so a test can configure a NON-zero interval and assert that
+# exact value reached $SLEEP without waiting for it.
 command cat >"$STUB_BIN/sleep" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${MQ_SB:?}/sleep.log"
+[ "${MQ_SLEEP_NOEXEC:-}" = 1 ] && exit 0
 for d in /bin /usr/bin; do
     [ -x "$d/sleep" ] && exec "$d/sleep" "$@"
 done
@@ -234,8 +236,17 @@ test_classify_rereads_lazy_unknown() {
     assert_equals behind "$(kv "$out" state)" "UNKNOWN that settles to BEHIND -> behind"
     assert_equals 2 "$(kv "$out" unknown_polls)" "after two re-reads"
     assert_equals OPEN/BEHIND/MERGEABLE "$(kv "$out" raw)" "raw is the settled read, not the first"
-    assert_equals "0 0" "$(command paste -sd' ' "$SB/sleep.log")" \
-        "each re-read waits MERGE_QUEUE_UNKNOWN_SLEEP (0 here) via \$SLEEP"
+    assert_equals 2 "$(command grep -c . "$SB/sleep.log")" "one wait per re-read"
+
+    # The configured interval itself must reach $SLEEP: with the suite-wide 0 a
+    # hard-coded `sleep 0` would pass, so use a distinctive non-zero value.
+    reset_logs
+    printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
+        '{"state":"OPEN","mergeStateStatus":"BEHIND","mergeable":"MERGEABLE"}' >"$SB/gh_pr_seq"
+    out="$(MQ_SLEEP_NOEXEC=1 MERGE_QUEUE_UNKNOWN_SLEEP=7 mq classify 7 --platform github)"
+    assert_equals behind "$(kv "$out" state)" "settles to behind"
+    assert_equals 7 "$(command paste -sd' ' "$SB/sleep.log")" \
+        "the wait is exactly MERGE_QUEUE_UNKNOWN_SLEEP (7), passed to \$SLEEP"
 
     reset_logs
     printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
@@ -900,7 +911,9 @@ test_arm_reads_back_and_rearms_once() {
     # pins the route and the variables it needs.
     reset_logs
     arm_states merged
-    out="$(mq arm 7 --platform github --head "$HEAD40")"
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 0 "$rc" "merged on arm is a success"
     assert_equals merged "$(kv "$out" mode)" "a PR that merged on arm reads back merged"
     assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "the read-back never asks gh pr view"
     rc=0
