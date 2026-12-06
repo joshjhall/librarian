@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-06
+
+### Added
+
+- Narrow pre-push to the pushed change, run shards in parallel (#1294)
+- Preflight recommends additionalDirectories for the plugin root (#1295)
+- Standardize tiered, diff-aware test selection in repo-baseline (#1315)
+- Rebase-retry merge queue for L3-L4 ship (#1321)
+
+### CI/CD
+
+- Bump the actions group across 1 directory with 2 updates (#1276)
+
+### Documentation
+
+- Parsed output must not merge stderr (gh 2.106 hint) (#1303)
+
+### Fixed
+
+- Judge memory staleness on a schedule, never at commit time (#1264)
+- Gate test-script exec bit; unset BASH_ENV + env git config suite-wide (#1275)
+- Ci-wait falls back to Actions runs for a fine-grained PAT (#1285)
+- Resolve commit scope instead of hardcoding fix(review) (#1283)
+- Resolve context-budget transcript by session id for solo golems (#1284)
+- Pin every ci-wait verdict to a head SHA (#1293)
+- Relay verify-text over a dim suggestion, not just an empty composer (#1305)
+- Size planned new files in the plan lens (#1306)
+- Dedup re-anchored whole-file review findings in convergence (#1304)
+- Detect the forge from origin, not the first remote -v line (#1317)
+- Make merge-queue arm and classify work against live GitHub (#1323)
+
+### Miscellaneous
+
+- Consolidated dependency sweep + containers v4.22.1 (#1265)
+- Local compose override + containers v4.23.1 (#1273)
+- Bump containers submodule to v4.23.2 (#1280)
+
+### Testing
+
+- Pin golem-work's writer identity ladder (salvaged from #890) (#1268)
+
 ## [0.18.0] - 2026-10-28
 
 ### Added
@@ -1096,6 +1137,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.19.0]: https://github.com/joshjhall/librarian/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/joshjhall/librarian/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/joshjhall/librarian/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/joshjhall/librarian/compare/v0.15.0...v0.16.0
