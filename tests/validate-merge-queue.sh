@@ -265,9 +265,22 @@ test_classify_rereads_lazy_unknown() {
     assert_equals blocked "$(kv "$out" state)" "CLOSED/UNKNOWN -> blocked"
     assert_equals 0 "$(kv "$out" unknown_polls)" "only OPEN+UNKNOWN is re-read"
 
-    local rc=0
-    MERGE_QUEUE_UNKNOWN_POLLS=x mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
+    # Each poison case seeds its OWN healthy fixture (an OPEN/UNKNOWN read that
+    # would otherwise poll and succeed) and asserts the diagnostic naming the
+    # tunable — exit 2 alone could come from leftover state on another route.
+    local rc=0 err
+    poison_case() {
+        reset_logs
+        printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' \
+            '{"state":"OPEN","mergeStateStatus":"BEHIND","mergeable":"MERGEABLE"}' >"$SB/gh_pr_seq"
+        rc=0
+        err="$(env "$1=$2" "$MQ" classify 7 --platform github 2>&1 >/dev/null)" || rc=$?
+    }
+    poison_case MERGE_QUEUE_UNKNOWN_POLLS x
     assert_exit 2 "$rc" "a poisoned poll count fails loud"
+    assert_contains "$err" "MERGE_QUEUE_UNKNOWN_POLLS must be a non-negative integer" \
+        "and names the poisoned tunable"
+    assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "before reading the forge at all"
     # A forge error on a RE-read is still a forge error: exit 3 with no
     # verdict, never the previous read's answer or a fallback `unknown`.
     reset_logs
@@ -278,9 +291,11 @@ test_classify_rereads_lazy_unknown() {
     assert_exit 3 "$rc" "a gh failure mid-re-read fails loud"
     assert_equals "" "$(kv "$out" state)" "and prints no state= verdict"
 
-    rc=0
-    MERGE_QUEUE_UNKNOWN_SLEEP=3s mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
+    poison_case MERGE_QUEUE_UNKNOWN_SLEEP 3s
     assert_exit 2 "$rc" "a poisoned poll interval fails loud"
+    assert_contains "$err" "MERGE_QUEUE_UNKNOWN_SLEEP must be a non-negative integer" \
+        "and names the poisoned tunable"
+    assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "before reading the forge at all"
 }
 
 test_classify_fails_loud() {
