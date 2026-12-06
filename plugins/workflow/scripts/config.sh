@@ -30,6 +30,12 @@
 #   MERGE_QUEUE_WAIT     Seconds one `merge-queue.sh acquire` call waits for a
 #                        busy lock; under the Bash tool's 600s per-call cap,
 #                        the caller re-invokes on lock=busy.     Default: 300
+#   MERGE_QUEUE_UNKNOWN_POLLS
+#                        Extra reads `merge-queue.sh classify` makes while
+#                        GitHub still reports mergeStateStatus UNKNOWN (it is
+#                        computed lazily after a base moves, #1316). Default: 3
+#   MERGE_QUEUE_UNKNOWN_SLEEP
+#                        Seconds between those reads.            Default: 3
 #   GOLEM_EVENT_SINKS    Space/comma-separated list of http(s):// endpoints the
 #                        golem-notify.sh Notification hook POSTs each classified
 #                        event to, IN ADDITION to feed.jsonl (which is always
@@ -350,7 +356,10 @@
 : "${MERGE_QUEUE_MAX_ATTEMPTS:=3}"
 : "${MERGE_QUEUE_LOCK_MAX_AGE:=7200}"
 : "${MERGE_QUEUE_WAIT:=300}"
-export MERGE_QUEUE_MAX_ATTEMPTS MERGE_QUEUE_LOCK_MAX_AGE MERGE_QUEUE_WAIT
+: "${MERGE_QUEUE_UNKNOWN_POLLS:=3}"
+: "${MERGE_QUEUE_UNKNOWN_SLEEP:=3}"
+export MERGE_QUEUE_MAX_ATTEMPTS MERGE_QUEUE_LOCK_MAX_AGE MERGE_QUEUE_WAIT \
+    MERGE_QUEUE_UNKNOWN_POLLS MERGE_QUEUE_UNKNOWN_SLEEP
 
 # Orchestrator-brokered gate reverse channel (golem-inbox.sh, #227): the
 # per-call ceiling and poll interval of `consume`'s bounded-blocking read. The
