@@ -126,11 +126,22 @@ EOF
 
 # slice_selector_problems <slice file>
 slice_selector_problems() {
-    local file="$1" body
+    local file="$1" body name chunk sel=""
+    name="$(command basename "$file")"
     body="$(section_body "$file" "Test framework & runner")"
-    has_line_prefix "$body" "**Selector.**" ||
-        command printf '%s: no **Selector.** paragraph in Test framework & runner\n' \
-            "$(command basename "$file")"
+    if ! has_line_prefix "$body" "**Selector.**"; then
+        command printf '%s: no **Selector.** paragraph in Test framework & runner\n' "$name"
+        return 0
+    fi
+    # Substance, like the § 8 row: the contract's deleted-path rule must be
+    # named, so a slice cannot silently drop it from its selector.
+    while IFS= read -r chunk; do
+        case "$chunk" in "**selector.**"*) sel="$chunk" ;; esac
+    done <<EOF
+$(text_chunks "$body")
+EOF
+    [[ "$sel" == *deleted* ]] ||
+        command printf '%s: **Selector.** paragraph does not name the deleted-path rule\n' "$name"
     return 0
 }
 
@@ -163,8 +174,9 @@ EOF
 }
 
 # text_chunks <text> — one lowercased line per list item OR paragraph. A chunk
-# starts at a list marker (`- `, at ANY indent, so a nested sub-bullet is its
-# own chunk rather than borrowing its parent's wording) or after a blank line
+# starts at a list marker (`- `, `* `, `+ `, or `1. `, at ANY indent, so a
+# nested sub-bullet or a numbered item is its own chunk rather than borrowing
+# a neighbour's wording) or after a blank line
 # (whitespace-only counts as blank). Every other line is a continuation, joined
 # with its indent stripped so a wrapped phrase ("open" / "gap") rejoins with a
 # single space.
@@ -179,7 +191,7 @@ _text_chunks_raw() {
             continue
         fi
         case "$body" in
-            '- '*)
+            '- '* | '* '* | '+ '* | [0-9]'. '* | [0-9][0-9]'. '*)
                 [ "$on" -eq 1 ] && command printf '%s\n' "$chunk"
                 chunk="$body"
                 on=1
@@ -403,6 +415,20 @@ It is pinned (#1296).")" "without \"$GAP_MARKER\"" \
         "A whitespace-only line separates paragraphs"
 }
 
+test_fixture_selector_without_deleted_fires() {
+    local f="$WORKDIR/slice-nodel.md"
+    command printf '## Test framework & runner\n\n**Selector.** text match on the changed\npath; cross-cutting paths select everything.\n' >"$f"
+    assert_contains "$(slice_selector_problems "$f")" "does not name the deleted-path rule" \
+        "A Selector paragraph without the deleted-path rule is reported"
+}
+
+test_fixture_numbered_items_split() {
+    # A numbered item is its own chunk: a neighbour's marker must not cover it.
+    assert_contains "$(gap_problems x "1. the fallback is an open gap (#1296).
+2. but it is pinned (#1296).")" "without \"$GAP_MARKER\"" \
+        "A numbered item citing #1296 is checked on its own"
+}
+
 test_fixture_slice_paragraph_gap_fires() {
     local para="**Selector.** The reference is narrow.sh,
 which covers deletions (#1296)."
@@ -447,6 +473,8 @@ run_test test_fixture_core_selector_row_missing_fires "Fixture: a missing select
 run_test test_fixture_core_pointer_missing_fires "Fixture: a missing § 6 companion pointer is reported"
 run_test test_fixture_gap_claimed_pinned_fires "Fixture: an unmarked, negated, or uncited #1296 claim is reported"
 run_test test_fixture_chunking_isolates_items "Fixture: nested bullets and whitespace-only lines split chunks"
+run_test test_fixture_selector_without_deleted_fires "Fixture: a Selector without the deleted-path rule is reported"
+run_test test_fixture_numbered_items_split "Fixture: numbered list items split chunks"
 run_test test_fixture_slice_paragraph_gap_fires "Fixture: a slice paragraph citing #1296 is checked"
 run_test test_fixture_selector_row_clause_missing_fires "Fixture: a selector row missing a clause is reported"
 run_test test_fixture_rust_not_provisional_fires "Fixture: a Rust selector not marked provisional is reported"
