@@ -868,8 +868,10 @@ armed_github() {
     command gh api graphql \
         -f query='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){state isInMergeQueue autoMergeRequest{enabledAt}}}}' \
         -f o="${slug%%/*}" -f n="${slug#*/}" -F p="$1" \
-        --jq '.data.repository.pullRequest | if .state == "MERGED" then "merged" elif .isInMergeQueue then "queued" elif .autoMergeRequest != null then "armed" else "unarmed" end' \
+        --jq '.data.repository.pullRequest | if . == null then empty elif .state == "MERGED" then "merged" elif .isInMergeQueue then "queued" elif .autoMergeRequest != null then "armed" else "unarmed" end' \
         2>/dev/null
+    # A null pullRequest (wrong number, wrong repo) projects to nothing: it is
+    # an unread PR, so it must read back `unreadable`, never `unarmed`.
 }
 
 armed_gitlab() {

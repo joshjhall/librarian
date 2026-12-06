@@ -865,6 +865,19 @@ test_arm_reads_back_and_rearms_once() {
     assert_exit 1 "$rc" "the stub refuses a field real gh does not list (the guard that was missing)"
     assert_contains "$(command cat "$SB/gh.log")" "-f o=acme -f n=widgets -F p=7" \
         "it queries GraphQL for this repo's PR 7"
+    # The stub projects canned JSON through the script's jq whatever the query
+    # selects, so pin the selection itself: a query that stopped asking for a
+    # field the projection reads would otherwise pass offline (#1316 review).
+    local q
+    q="$(command grep -m1 '^api graphql' "$SB/gh.log")"
+    assert_contains "$q" "pullRequest(number:\$p){state isInMergeQueue autoMergeRequest{enabledAt}}" \
+        "the query selects exactly the fields the read-back projects"
+    reset_logs
+    printf '{"data":{"repository":{"pullRequest":null}}}\n' >"$SB/arm_states"
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "a null pullRequest (wrong PR/repo) is not armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "and reads back unreadable, never unarmed"
     reset_logs
     : >"$SB/graphql_fail"
     arm_states armed

@@ -138,6 +138,31 @@ Mutation check: reverting `armed_github` to the `gh pr view` read-back turns
 `arm (GitHub): read-back + one re-arm` red, and removing the re-read loop turns
 both classify cases red. With both fixes in place the suite is 35/35.
 
+### Every other `gh --json` field, checked live once
+
+The stub hid an invented field, so every `gh … --json` field list under
+`plugins/` was run once against the real gh 2.106.0. The targets were read-only:
+`joshjhall/librarian` PR #1321, its CI run, and issue #1316.
+
+| Command | Fields | Result |
+| ------- | ------ | ------ |
+| `pr view` | `headRefName,state,mergeStateStatus,mergeable,headRefOid` | OK |
+| `pr view` | `reviews,comments` / `files,reviewDecision,url` | OK |
+| `repo view` | `nameWithOwner` | OK |
+| `pr checks` | `bucket` (ci-wait.sh) | OK |
+| `pr checks` | `name,state,conclusion,link` (ci-monitor-protocol.md) | **FAIL** `Unknown JSON field: "conclusion"` |
+| `run list` | `workflowName,workflowDatabaseId,createdAt,status,conclusion` | OK |
+| `run view` | `jobs` | OK |
+| `issue view` | `number,title,state,labels` / `title,body,labels` / `blockedBy` | OK |
+| `issue list` / `pr list` | `number,title,state,url` / `number,headRefName,body,title,state` | OK |
+
+`gh pr checks` has `bucket` (`pass`/`fail`/`pending`/`skipping`/`cancel`) and no
+`conclusion`. The ci-monitor recipe that collects failing checks for
+`ci-fixer` therefore died before `jq` ran. It now reads
+`--json name,state,bucket,link | jq '[.[] | select(.bucket == "fail")]'`. That
+form was run live against PR #1321: it parsed, its buckets were `["pass"]`, and
+it selected 0 checks.
+
 ### Run 2: the fixed script (PRs #3 and #4)
 
 ```text

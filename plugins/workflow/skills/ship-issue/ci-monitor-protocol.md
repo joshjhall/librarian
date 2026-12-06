@@ -120,8 +120,8 @@ cause:
 - **Fetch the failing STEP name and the PR's changed-file set:**
 
   ```bash
-  gh pr checks {pr_number} --json name,state,conclusion,link \
-    | jq '[.[] | select(.conclusion == "failure")]'
+  gh pr checks {pr_number} --json name,state,bucket,link \
+    | jq '[.[] | select(.bucket == "fail")]'
   gh run view {run_id} --json jobs \
     --jq '.jobs[] | select(.conclusion=="failure")
           | {job:.name, step:([.steps[] | select(.conclusion=="failure") | .name] | first)}'
@@ -168,8 +168,8 @@ iteration counter by hand.
   name and its run-failed logs:
 
   ```bash
-  gh pr checks {pr_number} --json name,state,conclusion,link \
-    | jq '[.[] | select(.conclusion == "failure")]'
+  gh pr checks {pr_number} --json name,state,bucket,link \
+    | jq '[.[] | select(.bucket == "fail")]'
   gh run view {run_id} --log-failed 2>&1 | tail -200   # one per failing check
   ```
 
