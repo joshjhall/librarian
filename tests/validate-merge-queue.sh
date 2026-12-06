@@ -107,6 +107,13 @@ case "$1 $2" in
             esac
         done
         [ -f "$sb/gh_fail" ] && exit 1
+        # gh_fail_after: N successful `pr view` reads, then every later one
+        # fails — a forge error PART-WAY through a re-read loop.
+        if [ -f "$sb/gh_fail_after" ]; then
+            n="$(cat "$sb/gh_fail_after")"
+            [ "$n" -le 0 ] && exit 1
+            printf '%s\n' "$((n - 1))" >"$sb/gh_fail_after"
+        fi
         if [ -f "$sb/gh_pr_seq" ]; then
             src="$("$sb/bin/_pop" "$sb/gh_pr_seq")" || exit 1
         else
@@ -117,7 +124,9 @@ case "$1 $2" in
     "pr merge") exit 0 ;;
     "repo view")
         [ -f "$sb/repo_view_fail" ] && exit 1
-        printf 'acme/widgets\n'
+        # repo_view_out: a successful answer with arbitrary content (e.g. a
+        # slash-less slug) — the zero-exit-but-unusable shape.
+        if [ -f "$sb/repo_view_out" ]; then cat "$sb/repo_view_out"; else printf 'acme/widgets\n'; fi
         ;;
     "api graphql")
         [ -f "$sb/graphql_fail" ] && exit 1
@@ -168,7 +177,8 @@ export PATH="$STUB_BIN:$PATH"
 
 reset_logs() {
     command rm -f "$SB/gh.log" "$SB/glab.log" "$SB/gh_fail" "$SB/graphql_fail" \
-        "$SB/glab_project" "$SB/gh_pr_seq" "$SB/repo_view_fail" "$SB/sleep.log"
+        "$SB/glab_project" "$SB/gh_pr_seq" "$SB/repo_view_fail" "$SB/sleep.log" \
+        "$SB/repo_view_out" "$SB/gh_fail_after"
     : >"$SB/gh.log"
     : >"$SB/glab.log"
 }
@@ -247,6 +257,16 @@ test_classify_rereads_lazy_unknown() {
     local rc=0
     MERGE_QUEUE_UNKNOWN_POLLS=x mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "a poisoned poll count fails loud"
+    # A forge error on a RE-read is still a forge error: exit 3 with no
+    # verdict, never the previous read's answer or a fallback `unknown`.
+    reset_logs
+    printf '%s\n' '{"state":"OPEN","mergeStateStatus":"UNKNOWN","mergeable":"UNKNOWN"}' >"$SB/gh_pr_seq"
+    printf '1\n' >"$SB/gh_fail_after"
+    rc=0
+    out="$(mq classify 7 --platform github 2>/dev/null)" || rc=$?
+    assert_exit 3 "$rc" "a gh failure mid-re-read fails loud"
+    assert_equals "" "$(kv "$out" state)" "and prints no state= verdict"
+
     rc=0
     MERGE_QUEUE_UNKNOWN_SLEEP=3s mq classify 7 --platform github >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "a poisoned poll interval fails loud"
@@ -909,6 +929,16 @@ test_arm_reads_back_and_rearms_once() {
     assert_exit 1 "$rc" "an unresolvable repo slug is not armed"
     assert_equals unreadable "$(kv "$out" read_back)" "it reads back unreadable"
     assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "and never queries GraphQL blind"
+    local bad
+    for bad in widgets ''; do
+        reset_logs
+        printf '%s\n' "$bad" >"$SB/repo_view_out"
+        arm_states armed
+        rc=0
+        out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+        assert_exit 1 "$rc" "a slash-less slug ('$bad') is not armed"
+        assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "nor queried blind ('$bad')"
+    done
     reset_logs
     : >"$SB/graphql_fail"
     arm_states armed
