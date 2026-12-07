@@ -175,15 +175,18 @@ added below as a comment."
         # The labels are hard-coded; a renamed or deleted label fails the whole
         # create and files NOTHING (#1337). Retry once unlabelled on ANY failure —
         # gh's wording for a missing label is not a stable contract to match —
-        # and say so in the body. Still loud (exit 2) if the retry fails too.
+        # and say so in the body, worded as "the labelled create failed" rather
+        # than "the labels are missing", since the cause is not parsed. Still
+        # loud (exit 2) if the retry fails too.
         local label_err
         label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
         command printf 'WARNING: gh issue create with labels %s failed (%s); retrying unlabelled\n' \
             "$TRACKING_LABELS" "$label_err" >&2
         body="${body}
 
-> Note: labels \`${TRACKING_LABELS}\` could not be applied (gh: ${label_err}).
-> Re-create them or label this issue by hand."
+> Note: creating this issue with labels \`${TRACKING_LABELS}\` failed
+> (gh: ${label_err}), so it was opened unlabelled. If a label was renamed or
+> deleted, re-create it; either way, label this issue by hand."
         if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
             --body "$body" 2>&1)"; then
             command printf 'ERROR: gh issue create failed, labelled (%s) and unlabelled: %s\n' \

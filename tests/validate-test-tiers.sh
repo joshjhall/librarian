@@ -333,8 +333,15 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_not_contains "$(command sed -n "${second},\$p" "$d/calls.log")" "--label" \
         "the retry carries no labels"
     assert_contains "$(command sed -n "${second},\$p" "$d/calls.log")" \
-        "labels \`type/chore,component/tests\` could not be applied" \
+        "creating this issue with labels \`type/chore,component/tests\` failed" \
         "the retried body notes the label failure"
+    assert_contains "$(command sed -n "${second},\$p" "$d/calls.log")" \
+        "(gh: could not add label: 'type/chore' not found)" \
+        "and quotes gh's own error, so the operator sees which label"
+    assert_not_contains "$(command sed -n "${first},$((second - 1))p" "$d/calls.log")" \
+        "opened unlabelled" "the first (labelled) attempt carries no fallback note"
+    assert_contains "$RP_OUT" "WARNING: gh issue create with labels type/chore,component/tests failed (could not add label" \
+        "the retry is announced on stderr with gh's error"
     assert_contains "$RP_OUT" "opened tracking issue (unlabelled)" "and reports it opened unlabelled"
 }
 
