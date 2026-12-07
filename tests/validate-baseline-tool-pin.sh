@@ -136,6 +136,30 @@ test_live_rumdl_pin_resolves() {
     done
 }
 
+# Every pinned tool has a well-formed version AND a sha row for both arches the
+# template installer downloads. This is the offline half of the drift check:
+# a row that is missing or malformed fails here. Only a network re-hash can
+# catch a STALE row (#1339, which would have caught the 10 #1289 corrected).
+test_every_pinned_tool_has_both_sha_rows() {
+    local versions="$REPO_ROOT/plugins/dev-core/skills/repo-baseline/templates/core/tools.versions"
+    local tools tool arch rc n=0
+    tools="$(command awk -F= '/^[[:space:]]*#/ { next } NF >= 2 { print $1 }' "$versions")"
+    for tool in $tools; do
+        n=$((n + 1))
+        rc=0
+        bash "$READER" version "$tool" >/dev/null 2>&1 || rc=$?
+        assert_exit 0 "$rc" "tools.versions pins $tool to a well-formed version"
+        for arch in x86_64 aarch64; do
+            rc=0
+            bash "$READER" sha256 "$tool-$arch" >/dev/null 2>&1 || rc=$?
+            assert_exit 0 "$rc" "tools.sha256 has a well-formed $tool-$arch row"
+        done
+    done
+    # Vacuity guard: zero tools parsed means the awk stopped matching, not that
+    # nothing is pinned. A loop over nothing would otherwise pass in silence.
+    assert_true "[ '$n' -ge 9 ]" "parsed every pinned tool from tools.versions (got $n)"
+}
+
 test_workflows_install_the_pinned_rumdl() {
     local w b
     for w in "$CI_YML" "$REL_YML"; do
@@ -150,9 +174,12 @@ test_workflows_install_the_pinned_rumdl() {
             "$b refuses a rumdl that is not the pinned version"
 
         # ORDER: the verify must come before the extract. A grep for each line
-        # alone passes even if someone moves `tar` above `sha256sum -c`.
+        # alone passes even if someone moves `tar` above `sha256sum -c`. Both
+        # patterns name the rumdl tarball: a generic `sha256sum -c -` would match
+        # another tool's verify step placed earlier in the file (#1226 will add
+        # some), and the check would then pass on the wrong line.
         local verify_ln extract_ln
-        verify_ln="$(command grep -n 'sha256sum -c -' "$w" | command head -1 | command cut -d: -f1)"
+        verify_ln="$(command grep -n '"$tmp/rumdl.tar.gz" | sha256sum -c -' "$w" | command head -1 | command cut -d: -f1)"
         extract_ln="$(command grep -n 'tar -xzf "$tmp/rumdl.tar.gz"' "$w" | command head -1 | command cut -d: -f1)"
         assert_not_empty "$verify_ln" "$b has a sha256 verify line"
         assert_not_empty "$extract_ln" "$b has a rumdl extract line"
@@ -172,6 +199,7 @@ run_test test_malformed_values_fail_loud "a malformed version or sha fails loud"
 run_test test_missing_file_fails_loud "a missing pin file fails loud"
 run_test test_bad_usage_fails "bad usage exits 2"
 run_test test_live_rumdl_pin_resolves "the repo's live rumdl pins resolve"
+run_test test_every_pinned_tool_has_both_sha_rows "every pinned tool has a version and both arch sha rows"
 run_test test_workflows_install_the_pinned_rumdl "ci.yml + release.yml install the pinned, verified rumdl"
 
 generate_report
