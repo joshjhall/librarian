@@ -81,16 +81,72 @@ EOF
 # A malformed bound warns and falls back to the default rather than handing a
 # non-integer to sleep (which would make the watcher bail and the fetch run
 # unbounded). The remote refuses every transport, so the fetch fails fast.
+#
+# Table-driven over the boundary shapes the `^[1-9][0-9]*$` guard exists for:
+# zero (sleep 0 would fire the bound instantly), a negative, a leading zero, and
+# a word. Each run also asserts the FAST failure is not misreported as a timeout
+# — the note is reserved for rc 124, never any non-zero fetch.
 test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults() {
-    local sb
+    local sb val n=92
+    for val in abc 0 -5 08; do
+        new_sandbox sb
+        _fetch_set_remote "$sb"
+
+        _fetch_run "$sb" "$n" "$val"
+
+        assert_exit 0 "$RUN_RC" "GOLEM_BASE_FETCH_TIMEOUT='$val' does not abort"
+        assert_contains "$RUN_OUT" "GOLEM_BASE_FETCH_TIMEOUT='$val'" \
+            "the malformed value '$val' is named in the warning"
+        assert_contains "$RUN_OUT" "using 30" \
+            "the warning for '$val' names the default it falls back to"
+        assert_not_contains "$RUN_OUT" "timed out" \
+            "a fast-failing fetch under '$val' is not reported as a timeout"
+        assert_true "[ -d \"$sb/.worktrees/issue-$n\" ]" \
+            "the worktree is still created under '$val'"
+        n=$((n + 1))
+    done
+}
+
+# The UNBOUNDED fallback (#1358 review): where bounded_run cannot bound (no
+# sleep/mktemp/cat), the fetch must still RUN and the run must SAY it is
+# unbounded — a silent skip would read exactly like a fetch that found nothing
+# new. bounded_run_available probes with `command -v`, so a stub dir AHEAD of
+# PATH cannot hide a tool; this builds a symlink FARM of the real PATH minus
+# `sleep` (the probe's only tool nothing else on this path uses — measured by
+# grep over worktree-new.sh and what it sources) and runs under it alone.
+test_worktree_new_base_fetch_unbounded_fallback_warns() {
+    local sb farm _uf_d _uf_f _uf_t
     new_sandbox sb
     _fetch_set_remote "$sb"
+    farm="$sb/no-sleep-bin"
+    command mkdir -p "$farm"
+    for _uf_d in $(command printf '%s\n' "$PATH" | command tr ':' ' '); do
+        [ -d "$_uf_d" ] || continue
+        for _uf_f in "$_uf_d"/*; do
+            [ -x "$_uf_f" ] || continue
+            _uf_t="${_uf_f##*/}"
+            [ "$_uf_t" = sleep ] && continue
+            [ -e "$farm/$_uf_t" ] || command ln -sf "$_uf_f" "$farm/$_uf_t"
+        done
+    done
+    command ln -sf "$REAL_BASH" "$farm/bash"
 
-    _fetch_run "$sb" 92 abc
+    RUN_RC=0
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" PATH="$farm" \
+            TMUX= TMUX_TMPDIR="$sb/.tmux" \
+            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_BASE_REF=origin/main \
+            GOLEM_WORKTREE_LOCAL_FILES="" \
+            "$REAL_BASH" "$WT_NEW" 97 2>&1)" || RUN_RC=$?
 
-    assert_exit 0 "$RUN_RC" "a malformed GOLEM_BASE_FETCH_TIMEOUT does not abort"
-    assert_contains "$RUN_OUT" "GOLEM_BASE_FETCH_TIMEOUT='abc'" \
-        "the malformed value is named in the warning"
-    assert_contains "$RUN_OUT" "using 30" "the warning names the default it falls back to"
-    assert_true "[ -d \"$sb/.worktrees/issue-92\" ]" "the worktree is still created"
+    assert_exit 0 "$RUN_RC" "the unbounded fallback does not abort the worktree"
+    assert_contains "$RUN_OUT" "cannot bound the base-ref fetch" \
+        "the missing bound is announced, never silent"
+    assert_not_contains "$RUN_OUT" "timed out" \
+        "an unbounded fetch never claims a timeout"
+    assert_true "[ -d \"$sb/.worktrees/issue-97\" ]" \
+        "the worktree is still created on the unbounded path"
 }
