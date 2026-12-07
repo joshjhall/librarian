@@ -862,7 +862,7 @@ test_post_rerun_shape_keeps_waiting() {
     run_cw 7 --level 2 --expect-head "$SHA_A"
     assert_exit 8 "$RC" "a queued rerun on the same head keeps the wait going"
     assert_equals "pending" "$(val result "$OUT")" "result=pending, never pass"
-    assert_true "[ $(runs_calls) -ge 1 ]" "the cross-check read the runs for the head"
+    assert_equals "$(polls)" "$(runs_calls)" "one cross-check read per would-be-pass poll"
     assert_equals "$SHA_A" "$(command head -n 1 "$SB/runs.log" | command cut -d' ' -f1)" "runs read for the pinned head"
     # The rerun finishes: the same checks now pass.
     reset "$POST_RERUN_CHECKS"
@@ -953,6 +953,16 @@ test_missing_required_check_is_pending() {
     reset '[{"bucket":"fail","name":"Merge gate"}]'
     run_cw 7 --level 3 --require-check "Merge gate"
     assert_exit 1 "$RC" "a listed required check that failed is a fail"
+    # Listed but still running: pending, like any other pending check.
+    reset '[{"bucket":"pass","name":"lint"},{"bucket":"pending","name":"Merge gate"}]'
+    run_cw 7 --level 2 --require-check "Merge gate"
+    assert_exit 8 "$RC" "a listed required check still pending keeps the wait going"
+    # Flag and env are a union: the env's name is still required with a flag set.
+    reset '[{"bucket":"pass","name":"Merge gate"}]'
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='Deploy' \
+        "$CW" 7 --level 2 --interval 0 --require-check "Merge gate" 2>&1)" || RC=$?
+    assert_exit 8 "$RC" "the env name is required alongside the flag's"
 }
 
 test_require_check_usage_errors() {
@@ -963,6 +973,8 @@ test_require_check_usage_errors() {
     assert_exit 2 "$RC" "a quote in a check name is refused (it would break the jq literal)"
     run_cw 7 --level 3 --require-check 'a\b'
     assert_exit 2 "$RC" "a backslash in a check name is refused"
+    run_cw 7 --level 3 --require-check "$(command printf 'a\nb')"
+    assert_exit 2 "$RC" "a newline in a check name is refused"
     RC=0
     OUT="$(cw_env LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='ok,,x' "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
     assert_exit 2 "$RC" "an empty name in the env list is a usage error"
