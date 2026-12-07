@@ -215,6 +215,31 @@ jobs:
           url="https://github.com/crate-ci/typos/releases/download/v${typos_version}/typos-v${typos_version}-x86_64-unknown-linux-musl.tar.gz"
           curl -fsSL "$url" | sudo tar -xz -C /usr/local/bin ./typos
 
+      # rumdl powers tests/lint-markdown.sh (`Markdown lint (.claude/memory/)`).
+      # Without this step that gate exits 77 and renders `[SKIP]` here, so a
+      # rumdl bump, or tracked markdown the new version flags, could break every
+      # local pre-push while main stayed green (#1289, after #1280/#1284).
+      #
+      # PINNED to the repo-baseline pin through bin/baseline-tool-pin.sh, the same
+      # source the devcontainer image agrees with (lint-containers-tool-pins.sh),
+      # and VERIFIED against templates/core/tools.sha256 before anything is
+      # extracted. A version pin alone does not stop a re-tagged release. Each
+      # value is resolved on its own line with `|| exit 1`, as for ruff: an inline
+      # `$(...)` failure does not abort under `set -e`. The last line refuses a
+      # binary that does not report the pinned version.
+      - name: Install rumdl
+        run: |
+          rumdl_version="$(bash bin/baseline-tool-pin.sh version rumdl)" || exit 1
+          rumdl_sha256="$(bash bin/baseline-tool-pin.sh sha256 rumdl-x86_64)" || exit 1
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$tmp/rumdl.tar.gz" \
+            "https://github.com/rvben/rumdl/releases/download/v${rumdl_version}/rumdl-v${rumdl_version}-x86_64-unknown-linux-musl.tar.gz"
+          printf '%s  %s\n' "$rumdl_sha256" "$tmp/rumdl.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/rumdl.tar.gz" -C "$tmp" rumdl
+          sudo install -m 0755 "$tmp/rumdl" /usr/local/bin/rumdl
+          rm -rf "$tmp"
+          [ "$(rumdl --version)" = "rumdl $rumdl_version" ] || { echo "rumdl on PATH is '$(rumdl --version)', not the pinned $rumdl_version"; exit 1; }
+
       # agnix powers tests/lint-agnix-clean.sh, which asserts the repo's own
       # AI-config artifacts stay error-free (#734). That gate skips with sentinel
       # 77 when agnix is absent, so without this step it would sit inert here —
@@ -671,9 +696,11 @@ jobs:
           command -v shellcheck >/dev/null || { echo "shellcheck missing on PATH"; exit 1; }
           command -v ruff >/dev/null || { echo "ruff missing on PATH"; exit 1; }
           command -v typos >/dev/null || { echo "typos missing on PATH"; exit 1; }
+          command -v rumdl >/dev/null || { echo "rumdl missing on PATH"; exit 1; }
           shellcheck --version | head -1
           ruff --version
           typos --version
+          rumdl --version
 
       # Single entry point — tests/run-all.sh owns the stage list (structural
       # lint, contract validation, behavioral gates, action-pin format, and a

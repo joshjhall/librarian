@@ -535,8 +535,11 @@ grep/sed/env target); **Python** →
 `tests/lint-python.sh` (`ruff check` +
 `ruff format --check`, config in `ruff.toml`, py311 target). CI installs
 `shellcheck`/`ruff` (and asserts they are on PATH) so they genuinely run there —
-see `.github/workflows/ci.yml`. `ruff`, `shellcheck`, and `shfmt` also run in the
-lefthook pre-commit hook.
+see `.github/workflows/ci.yml`. It installs `rumdl` too (#1289), at the
+repo-baseline `tools.versions` pin read through `bin/baseline-tool-pin.sh` and
+sha-verified against `tools.sha256`. Without it the `.claude/memory/` markdown
+gate skips in CI, and a rumdl bump breaks local pushes while main stays green.
+`ruff`, `shellcheck`, and `shfmt` also run in the lefthook pre-commit hook.
 
 **A gate whose tool is absent exits the reserved sentinel 77 — never 0.**
 `run-all.sh` renders 77 as `[SKIP] … did not run` rather than `[ok]`, because a
