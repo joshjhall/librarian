@@ -232,7 +232,7 @@ jobs:
           rumdl_version="$(bash bin/baseline-tool-pin.sh version rumdl)" || exit 1
           rumdl_sha256="$(bash bin/baseline-tool-pin.sh sha256 rumdl-x86_64)" || exit 1
           tmp="$(mktemp -d)"
-          curl -fsSL --retry 3 -o "$tmp/rumdl.tar.gz" \
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$tmp/rumdl.tar.gz" \
             "https://github.com/rvben/rumdl/releases/download/v${rumdl_version}/rumdl-v${rumdl_version}-x86_64-unknown-linux-musl.tar.gz"
           printf '%s  %s\n' "$rumdl_sha256" "$tmp/rumdl.tar.gz" | sha256sum -c -
           tar -xzf "$tmp/rumdl.tar.gz" -C "$tmp" rumdl

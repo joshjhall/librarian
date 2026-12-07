@@ -98,7 +98,9 @@ test_malformed_values_fail_loud() {
     assert_exit 1 "$RC" "a short sha fails"
     assert_contains "$ERR" "malformed: abc123" "names the malformed sha"
 
-    # sha256sum prints lowercase, so an uppercase pin would never verify.
+    # Policy, not necessity: `sha256sum -c` accepts an uppercase digest (measured,
+    # GNU coreutils). Pins stay canonical lowercase, matching sha256sum output
+    # and upstream sidecars, so the shape check enforces one spelling.
     run_reader sha256 upper-x86_64
     assert_exit 1 "$RC" "an uppercase sha fails"
     assert_contains "$ERR" "malformed: 0123456789ABCDEF" \
@@ -142,17 +144,22 @@ test_live_rumdl_pin_resolves() {
 # catch a STALE row (#1339, which would have caught the 10 #1289 corrected).
 test_every_pinned_tool_has_both_sha_rows() {
     local versions="$REPO_ROOT/plugins/dev-core/skills/repo-baseline/templates/core/tools.versions"
-    local tools tool arch rc n=0
+    local tools tool arch rc out want n=0
     tools="$(command awk -F= '/^[[:space:]]*#/ { next } NF >= 2 { print $1 }' "$versions")"
     for tool in $tools; do
         n=$((n + 1))
         rc=0
-        bash "$READER" version "$tool" >/dev/null 2>&1 || rc=$?
+        out="$(bash "$READER" version "$tool" 2>/dev/null)" || rc=$?
         assert_exit 0 "$rc" "tools.versions pins $tool to a well-formed version"
+        # The value, not just the status: a reader that exits 0 with the wrong
+        # field would otherwise pass.
+        want="$(command awk -F= -v k="$tool" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$versions")"
+        assert_equals "$want" "$out" "the reader returns $tool's pinned version"
         for arch in x86_64 aarch64; do
             rc=0
-            bash "$READER" sha256 "$tool-$arch" >/dev/null 2>&1 || rc=$?
+            out="$(bash "$READER" sha256 "$tool-$arch" 2>/dev/null)" || rc=$?
             assert_exit 0 "$rc" "tools.sha256 has a well-formed $tool-$arch row"
+            assert_equals "64" "${#out}" "the $tool-$arch sha is 64 hex characters"
         done
     done
     # Vacuity guard: zero tools parsed means the awk stopped matching, not that
