@@ -122,7 +122,10 @@ case "$GOLEM_BASE_REF" in
         ;;
 esac
 
-command git worktree add "$wt" -b "$br" "$GOLEM_BASE_REF"
+# `--` (#1363): the same config value as the fetch above. Without it a
+# slash-less dash-led ref (`-f`, `--orphan`) skips the fetch arm and parses as
+# a SWITCH here, silently forking from HEAD at exit 0.
+command git worktree add "$wt" -b "$br" -- "$GOLEM_BASE_REF"
 
 # Populate submodules the worktree's checkout references (e.g. a `containers`
 # submodule whose bin/fix-*.sh the root lefthook pre-commit hook calls). Plain
