@@ -297,6 +297,21 @@ tests/y.sh" "a stale origin/main widens the list to include main's newer commit"
     assert_not_contains "$out" "b.txt" "commits at or below the stale base are still excluded"
 }
 
+test_rewritten_push_replaces_not_unions() {
+    # The rewritten tip C3' drops c4, so tests/y.sh — changed by the OLD tip C4
+    # — no longer differs from base. The merge-base REPLACES the old tip as the
+    # range start; a union with C4..C3' would list y.sh again.
+    local out c3r
+    rebase_fixture
+    c3r="$(g rev-parse "$C4R^")"
+    out="$(wrap "refs/heads/feature $c3r refs/heads/feature $C4
+")"
+    g update-ref refs/remotes/origin/main "$C2"
+    assert_contains "$out" "LIST:
+plugins/x.sh" "the rewritten tip's own path is listed"
+    assert_not_contains "$out" "tests/y.sh" "a path only the old tip changed is NOT listed"
+}
+
 test_non_ancestor_without_base_runs_full() {
     local out
     rebase_fixture
@@ -343,6 +358,7 @@ run_test test_rename_lists_both_paths "rename: both the old and the new path are
 run_test test_empty_range_still_runs_the_runner "empty range: the runner still runs"
 run_test test_rebased_force_push_diffs_from_merge_base "rebased force-push: the list is merge-base..local, not old-tip..local (#1318)"
 run_test test_rebase_past_a_stale_origin_main_only_widens "rebase past a stale origin/main: the list only widens"
+run_test test_rewritten_push_replaces_not_unions "rewritten push: the merge-base replaces the old tip, never unions with it"
 run_test test_non_ancestor_without_base_runs_full "non-ancestor remote sha with no resolvable base: full suite"
 run_test test_non_ancestor_honours_base_ref "non-ancestor remote sha: PREPUSH_BASE_REF overrides the merge-base ref"
 run_test test_wrapper_is_executable "the wrapper is executable"
