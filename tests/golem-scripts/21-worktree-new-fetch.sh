@@ -27,25 +27,49 @@ _fetch_set_remote() {
         git -C "$sb" config --local protocol.allow never
 }
 
-# _fetch_run <sandbox> <n> <timeout> [path-prefix] — run worktree-new with
-# GOLEM_BASE_REF=origin/main and the given GOLEM_BASE_FETCH_TIMEOUT, optionally
-# with a stub dir ahead of PATH. Sets RUN_RC / RUN_OUT / RUN_SECS.
+# _fetch_rec_stub <file> <realgit> <log> — a git stub whose `fetch` RECORDS
+# its environment and argv to <log> as `GIT_TERMINAL_PROMPT|argv` (#1363), then
+# prints a marker to stderr and succeeds; every other call reaches the real git.
+# The record is what pins GIT_TERMINAL_PROMPT=0 and the argument order: a stub
+# that only branched on `$1 = fetch` let both regress unnoticed.
+_fetch_rec_stub() {
+    command cat >"$1" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = fetch ]; then
+    printf '%s|%s\n' "\${GIT_TERMINAL_PROMPT:-unset}" "\$*" >"$3"
+    echo "stub-fetch-ran-ok" >&2
+    exit 0
+fi
+exec "$2" "\$@"
+EOF
+    command chmod +x "$1"
+}
+
+# _fetch_run <sandbox> <n> <timeout> [path-prefix] [base-ref] — run
+# worktree-new with GOLEM_BASE_REF (default origin/main) and the given
+# GOLEM_BASE_FETCH_TIMEOUT, optionally with a stub dir ahead of PATH. Sets
+# RUN_RC / RUN_SECS, RUN_STDOUT and RUN_STDERR apart (#1363: a merged capture
+# cannot tell which stream a line went to), and RUN_OUT as both together.
 _fetch_run() {
-    local sb="$1" n="$2" t="$3" pre="${4:-}" _fr_path="$PATH" _fr_start
+    local sb="$1" n="$2" t="$3" pre="${4:-}" base="${5:-origin/main}"
+    local _fr_path="$PATH" _fr_start
     [ -n "$pre" ] && _fr_path="$pre:$PATH"
     RUN_RC=0
     _fr_start=$SECONDS
-    RUN_OUT="$(cd "$sb" &&
+    RUN_STDOUT="$(cd "$sb" &&
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
             HOME="$sb" PATH="$_fr_path" \
             TMUX= TMUX_TMPDIR="$sb/.tmux" \
             GOLEM_WORKTREE_DIR=.worktrees \
             GOLEM_STATUS_DIR=.worktrees/.status \
-            GOLEM_BASE_REF=origin/main \
+            GOLEM_BASE_REF="$base" \
             GOLEM_BASE_FETCH_TIMEOUT="$t" \
             GOLEM_WORKTREE_LOCAL_FILES="" \
-            "$REAL_BASH" "$WT_NEW" "$n" 2>&1)" || RUN_RC=$?
+            "$REAL_BASH" "$WT_NEW" "$n" 2>"$sb/run.err")" || RUN_RC=$?
     RUN_SECS=$((SECONDS - _fr_start))
+    RUN_STDERR="$(command cat "$sb/run.err")"
+    RUN_OUT="$RUN_STDOUT
+$RUN_STDERR"
 }
 
 # A HANGING fetch is bounded (#1358). `|| true` absorbed a fetch that failed but
@@ -90,18 +114,22 @@ test_worktree_new_base_fetch_success_is_quiet() {
     realgit="$(command -v git)"
     _fetch_set_remote "$sb"
     command mkdir -p "$sb/ok-bin"
-    command cat >"$sb/ok-bin/git" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = fetch ]; then echo "stub-fetch-ran-ok" >&2; exit 0; fi
-exec "$realgit" "\$@"
-EOF
-    command chmod +x "$sb/ok-bin/git"
+    _fetch_rec_stub "$sb/ok-bin/git" "$realgit" "$sb/fetch.log"
 
     _fetch_run "$sb" 90 "" "$sb/ok-bin"
 
     assert_exit 0 "$RUN_RC" "a successful bounded fetch exits 0"
-    assert_contains "$RUN_OUT" "stub-fetch-ran-ok" \
-        "the fetch ran under the bound and its output was relayed"
+    # #1363: env + argv exactly as git received them. Dropping
+    # GIT_TERMINAL_PROMPT=0 (-> `unset|...`), swapping remote/branch, or losing
+    # `--` each fails here.
+    assert_equals "0|fetch --quiet -- origin main" \
+        "$(command cat "$sb/fetch.log" 2>/dev/null)" \
+        "the bounded fetch runs with GIT_TERMINAL_PROMPT=0 and remote before branch"
+    # bounded_run merges the fetch's streams; the arm relays them with >&2.
+    assert_contains "$RUN_STDERR" "stub-fetch-ran-ok" \
+        "the fetch ran under the bound and its output was relayed to stderr"
+    assert_not_contains "$RUN_STDOUT" "stub-fetch-ran-ok" \
+        "the fetch's output never reaches stdout (the bounded arm's >&2)"
     assert_not_contains "$RUN_OUT" "timed out" \
         "a successful fetch is never reported as a timeout"
     assert_not_contains "$RUN_OUT" "did not complete" \
@@ -208,6 +236,10 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
         done
     done
     command ln -sf "$REAL_BASH" "$farm/bash"
+    # Swap the farm's git for the recording stub (#1363), so the fallback's env
+    # and argv are pinned exactly as the bounded arm's are.
+    command rm -f "$farm/git"
+    _fetch_rec_stub "$farm/git" "$(command -v git)" "$sb/fetch.log"
 
     RUN_RC=0
     RUN_OUT="$(cd "$sb" &&
@@ -226,10 +258,32 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
     assert_not_contains "$RUN_OUT" "timed out" \
         "an unbounded fetch never claims a timeout"
     # The worktree forks from the LOCAL origin/main whether or not the fetch
-    # ran, so existence proves nothing; git's own refusal (the remote allows no
-    # transport) is the evidence the fallback still invoked `git fetch`.
-    assert_contains "$RUN_OUT" "transport 'https' not allowed" \
-        "the fallback still ran the fetch rather than skipping it"
+    # ran, so existence proves nothing; the stub's record is the evidence the
+    # fallback still invoked `git fetch`, and with which env and argv. Losing
+    # GIT_TERMINAL_PROMPT=0 HERE is the indefinite credential-prompt hang #1358
+    # exists to remove, with no bound to cap it.
+    assert_equals "0|fetch --quiet -- origin main" \
+        "$(command cat "$sb/fetch.log" 2>/dev/null)" \
+        "the unbounded fetch runs with GIT_TERMINAL_PROMPT=0 and remote before branch"
     assert_true "[ -d \"$sb/.worktrees/issue-97\" ]" \
         "the worktree is still created on the unbounded path"
+}
+
+# A GOLEM_BASE_REF whose remote part starts with `-` (#1363) must reach git
+# fetch as a REPOSITORY, after `--`, never as an option — `--upload-pack=` is
+# exactly that shape. Operator-controlled config, so low severity. Only the fetch
+# is in scope: `git worktree add` later rejects the ref by itself, so the run's
+# exit status is deliberately not asserted.
+test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
+    local sb
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    command mkdir -p "$sb/rec-bin"
+    _fetch_rec_stub "$sb/rec-bin/git" "$(command -v git)" "$sb/fetch.log"
+
+    _fetch_run "$sb" 99 5 "$sb/rec-bin" "-evil/main"
+
+    assert_equals "0|fetch --quiet -- -evil main" \
+        "$(command cat "$sb/fetch.log" 2>/dev/null)" \
+        "a dash-led remote is passed after --, as a repository, not an option"
 }

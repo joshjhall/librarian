@@ -94,10 +94,12 @@ case "$GOLEM_BASE_REF" in
                 "is not a positive integer; using 30" >&2
             fetch_timeout=30
         fi
+        # `--` (#1363): GOLEM_BASE_REF is config, but a remote part starting
+        # with `-` must reach git as a repository, never parse as an option.
         fetch_rc=0
         if bounded_run_available; then
             bounded_run "$fetch_timeout" env GIT_TERMINAL_PROMPT=0 \
-                git fetch "$base_remote" "$base_branch" --quiet >&2 || fetch_rc=$?
+                git fetch --quiet -- "$base_remote" "$base_branch" >&2 || fetch_rc=$?
             if [ "$fetch_rc" -eq 124 ]; then
                 command echo "worktree-new: note — fetch of $base_remote/$base_branch timed" \
                     "out after ${fetch_timeout}s; forking from the local $GOLEM_BASE_REF" \
@@ -114,8 +116,8 @@ case "$GOLEM_BASE_REF" in
             # Unbounded, never skipped — the worktree-rm.sh post-remove-hook rule.
             command echo "worktree-new: WARNING: cannot bound the base-ref fetch" \
                 "(sleep/mktemp/cat missing); running it unbounded" >&2
-            GIT_TERMINAL_PROMPT=0 command git fetch "$base_remote" "$base_branch" \
-                --quiet </dev/null || true
+            GIT_TERMINAL_PROMPT=0 command git fetch --quiet -- "$base_remote" \
+                "$base_branch" </dev/null || true
         fi
         ;;
 esac
