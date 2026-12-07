@@ -127,6 +127,14 @@ test_missing_file_fails_loud() {
     ERR="$(command cat "$WORK/err")"
     assert_exit 1 "$RC" "a missing versions file fails"
     assert_contains "$ERR" "$WORK/absent not found" "names the missing file"
+
+    # The sha256 verb has its own require_file call; without it awk would still
+    # fail non-zero, but the actionable "not found" message would be lost.
+    RC=0
+    OUT="$(BASELINE_TOOL_SHA256="$WORK/absent.sha" bash "$READER" sha256 alpha-x86_64 2>"$WORK/err")" || RC=$?
+    ERR="$(command cat "$WORK/err")"
+    assert_exit 1 "$RC" "a missing sha256 file fails"
+    assert_contains "$ERR" "$WORK/absent.sha not found" "names the missing sha256 file"
 }
 
 test_bad_usage_fails() {
