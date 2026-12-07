@@ -43,9 +43,10 @@
 #
 # TIERED (#1331): on a narrowed pre-push the stage runs its SMOKE subset
 # (changed scripts + canaries + every negative fixture, ~5s vs ~300s full; see
-# tests/lib/tier.sh). CI never narrows, so the CI floor above is unchanged until
-# #1329 narrows PR runs — re-measure the leg balance then. The full sweep also
-# runs weekly in .github/workflows/regression-tier.yml.
+# tests/lib/tier.sh). A narrowed PR leg under CI tiering (#1329) runs smoke too,
+# but the full run of every merge head, main and tags still pay the floor
+# above. Those runs bound merge latency, so the balance still matters there. The
+# full sweep also runs weekly in .github/workflows/regression-tier.yml.
 #
 # SO: prefer 30-scanners for a new gate unless it genuinely needs to sit beside
 # Shell portability. Either way measure all three sums within one run first. From

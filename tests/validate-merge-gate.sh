@@ -17,6 +17,14 @@
 # exists, not that Actions evaluates them as expected. The end-to-end proof is
 # the PR's own merge-gate run, which consumes the new result for real.
 #
+# THE SCRIPT ITSELF IS EXECUTED, THOUGH (#1329). Only the `needs.*` values are
+# runner-supplied. The step's `run:` body is plain bash that reads them from env.
+# So the second half of this gate extracts that body and runs it under every
+# result/mode combination that matters. Above all it checks that a NARROWED run
+# is refused, the property "full once per merge" rests on for human merges too.
+# The structural half still pins the env bindings, the half no local run can
+# reach.
+#
 # COMMENTS ARE EXCLUDED FROM EVERY MATCH. This file's prose names every symbol it
 # checks — as does ci.yml's own rationale block, at length. A raw file-contains
 # check would therefore pass with the actual wiring deleted, the prose alone
@@ -37,7 +45,7 @@ CI="$REPO_ROOT/.github/workflows/ci.yml"
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
 
-test_suite "merge-gate composition (#947)"
+test_suite "merge-gate composition (#947, #1329)"
 
 # --- helpers ----------------------------------------------------------------
 
@@ -75,6 +83,27 @@ count_exit_zero() {
         command grep -cE '(^|[;&|)]|[[:space:]](then|else))[[:space:]]*exit[[:space:]]+0([[:space:]]|[;&|]|$)' || true
 }
 
+# merge_gate_script — the merge-gate step's `run: |` body, dedented. Read from
+# merge_gate_block, so shell comments are already stripped (harmless to run).
+merge_gate_script() {
+    merge_gate_block |
+        command awk '
+            /^[[:space:]]*run:[[:space:]]*\|[[:space:]]*$/ { inb = 1; next }
+            inb && ind == "" && NF { match($0, /^[[:space:]]*/); ind = RLENGTH }
+            inb { print substr($0, ind + 1) }'
+}
+
+# run_gate <manifests> <select> <mode> <quality> <bsd> <fork> — execute the real
+# step body with the runner's values stood in by env; print its output, then
+# `rc=<exit>`.
+run_gate() {
+    local rc=0 out
+    out="$(env MANIFESTS_RESULT="$1" SELECT_RESULT="$2" CI_MODE="$3" CI_REASON="test reason" \
+        QUALITY_RESULT="$4" BSD_RESULT="$5" IS_FORK_PR="$6" \
+        bash -c "$(merge_gate_script)" 2>&1)" || rc=$?
+    command printf '%s\nrc=%s\n' "$out" "$rc"
+}
+
 # --- cases ------------------------------------------------------------------
 
 # The vacuity guard, first and on its own. Every other case scopes to
@@ -108,6 +137,8 @@ test_bsd_probe_is_in_needs() {
         "merge-gate's needs: still includes validate-manifests"
     assert_contains "$needs_line" "quality-gates" \
         "merge-gate's needs: still includes quality-gates"
+    assert_contains "$needs_line" "select" \
+        "merge-gate's needs: includes select — the #1329 full/narrowed verdict"
 }
 
 # A needs: entry alone does not gate anything — Actions would still run the job
@@ -198,13 +229,15 @@ test_both_gates_are_checked_before_any_exit() {
 
     calls="$(printf '%s\n' "$block" |
         command grep -cE '^[[:space:]]*check_gate[[:space:]]' || true)"
-    assert_equals "2" "$calls" \
-        "check_gate is invoked exactly twice — once per fork-skippable gate"
+    assert_equals "3" "$calls" \
+        "check_gate is invoked exactly three times — once per fork-skippable gate"
 
     assert_contains "$block" 'check_gate "quality-gates"' \
         "quality-gates is evaluated through the shared helper"
     assert_contains "$block" 'check_gate "bsd-probe"' \
         "bsd-probe is evaluated through the shared helper"
+    assert_contains "$block" 'check_gate "select"' \
+        "select is evaluated through the shared helper"
 
     exit_zeroes="$(printf '%s\n' "$block" | count_exit_zero)"
     assert_equals "0" "$exit_zeroes" \
@@ -250,6 +283,70 @@ test_exit_zero_detector_catches_all_shapes() {
         "Near-misses are NOT flagged: exit 01, exit 0x, exit 1, a mention in a string, a commented-out line"
 }
 
+# --- executed: the step body under each result/mode (#1329) -------------------
+
+test_select_outputs_are_bound_from_needs() {
+    local block
+    block="$(merge_gate_block)"
+    assert_contains "$block" 'SELECT_RESULT: ${{ needs.select.result }}' "SELECT_RESULT is bound from needs.select.result"
+    assert_contains "$block" 'CI_MODE: ${{ needs.select.outputs.mode }}' "CI_MODE is bound from select's mode output"
+}
+
+test_script_extraction_is_not_vacuous() {
+    local body
+    body="$(merge_gate_script)"
+    assert_contains "$body" "check_gate()" "the extracted run body defines the helper"
+    assert_contains "$body" "All required gates passed." "the extracted run body reaches the success line"
+}
+
+test_full_green_run_passes() {
+    local out
+    out="$(run_gate success success full success success false)"
+    assert_contains "$out" "rc=0" "a full, all-green run passes"
+    assert_contains "$out" "All required gates passed." "and says so"
+}
+
+test_narrowed_run_is_refused() {
+    local out
+    out="$(run_gate success success narrowed success success false)"
+    assert_contains "$out" "rc=1" "a NARROWED run is red even with every job green — a narrowed-only head cannot merge"
+    assert_contains "$out" "not full (test reason)" "the refusal names the mode and select's reason"
+    assert_contains "$out" "ci::full-tests" "the refusal says how to get a full run"
+    assert_not_contains "$out" "All required gates passed." "no success line on a refusal"
+}
+
+test_missing_mode_is_refused() {
+    local out
+    out="$(run_gate success success "" success success false)"
+    assert_contains "$out" "rc=1" "a select that reported no mode is refused"
+    out="$(run_gate success failure "" skipped success false)"
+    assert_contains "$out" "rc=1" "a failed select (legs skipped) is refused"
+    assert_contains "$out" "select result 'failure'" "naming select"
+}
+
+test_fork_pr_still_passes_on_skips() {
+    local out
+    out="$(run_gate success skipped "" skipped skipped true)"
+    assert_contains "$out" "rc=0" "a fork PR (select + suite withheld by design) still passes"
+}
+
+test_upstream_failure_still_refused_on_full() {
+    local out
+    out="$(run_gate success success full failure success false)"
+    assert_contains "$out" "rc=1" "a full run with a red shard is refused"
+    out="$(run_gate failure success full success success false)"
+    assert_contains "$out" "rc=1" "a failed manifest gate is refused"
+}
+
+# A required check means nothing to a merge that bypasses it. `gh pr merge
+# --admin` does exactly that, so no plugin prose or script may spell it (#1329).
+# A golem that hit the red gate must get the full run, never route around it.
+test_no_admin_bypass_merge_in_plugins() {
+    local hits
+    hits="$(command grep -rnE -- 'gh pr merge[^#]*--admin' "$REPO_ROOT/plugins" 2>/dev/null || true)"
+    assert_equals "" "$hits" "no plugin file spells 'gh pr merge --admin' (it would bypass the required Merge gate)"
+}
+
 run_test test_anchor_is_not_vacuous "merge-gate anchor resolves (vacuity guard)"
 run_test test_bsd_probe_is_in_needs "bsd-probe is in merge-gate's needs:"
 run_test test_bsd_result_is_bound_from_needs "BSD_RESULT is bound from needs.bsd-probe.result"
@@ -257,5 +354,13 @@ run_test test_skip_is_tolerated_only_on_a_fork_pr "A skip is tolerated only on a
 run_test test_unacceptable_result_fails_closed "An unacceptable result fails closed"
 run_test test_both_gates_are_checked_before_any_exit "Both gates are checked before any exit"
 run_test test_exit_zero_detector_catches_all_shapes "The exit-0 detector catches every shape (and no near-miss)"
+run_test test_select_outputs_are_bound_from_needs "select's result and mode are bound from needs (#1329)"
+run_test test_script_extraction_is_not_vacuous "the step body extracts (vacuity guard)"
+run_test test_full_green_run_passes "executed: a full, all-green run passes"
+run_test test_narrowed_run_is_refused "executed: a NARROWED run is refused (#1329)"
+run_test test_missing_mode_is_refused "executed: a missing mode or failed select is refused"
+run_test test_fork_pr_still_passes_on_skips "executed: a fork PR still passes on its by-design skips"
+run_test test_no_admin_bypass_merge_in_plugins "no plugin spells gh pr merge --admin (#1329)"
+run_test test_upstream_failure_still_refused_on_full "executed: an upstream failure is refused on a full run"
 
 generate_report

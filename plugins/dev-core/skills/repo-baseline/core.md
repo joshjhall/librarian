@@ -390,10 +390,11 @@ answer rather than a false green:
 - **CI is not split into lint/test/security stages** — every gate runs inside
   `tests/run-all.sh`, sharded as a matrix, behind a single merge gate.
 - **No trailing-whitespace, EOF-newline, or large-file hook.**
-- **Test tiering is pre-push plus weekly.** Pre-push narrows stages
-  (`narrow.sh`) and runs the sweep-heavy gates' smoke subset (`tier.sh`); their
-  full sweeps run weekly (`test-tiers.md` § Scheduled tier). **PR CI stays full
-  until #1329 wires the narrowed PR run**; main stays full. No label override,
-  no patch-identical rebase skip. The **deleted-path**
-  fallback is an open gap (#1296): not implemented as its own rule and not
-  pinned by a test.
+- **Test tiering is pre-push, PR, plus weekly.** Pre-push and PR CI (#1329,
+  behind the `CI_TIERING` variable, via `bin/ci-select.sh`) narrow stages with
+  `narrow.sh`; the sweep-heavy gates run a smoke subset (`tier.sh`) and their full
+  sweeps run weekly (`test-tiers.md` § Scheduled tier). The full matrix runs once
+  per merge: the Merge gate is red on a non-full run, the ship merge step
+  dispatches it (`ci-full-run.sh`), and `ci::full-tests` forces it. No
+  patch-identical rebase skip. The **deleted-path** fallback is an open gap
+  (#1296): not implemented as its own rule and not pinned by a test.

@@ -50,9 +50,9 @@ The selector is where repos get tiering wrong, so its guarantees are fixed:
   what it narrowed out, and — on a full-suite fallback — which path or condition
   forced it. A narrowed run says it is narrowed, so it is never read as a full
   pass.
-- **An override forces the full suite.** An MR/PR label (`ci::full-tests` on
-  GitLab, `full-tests` on GitHub) at the MR gate, and an environment variable at
-  pre-push, each select everything.
+- **An override forces the full suite.** An MR/PR label, `ci::full-tests` on
+  both forges, at the MR gate, and an environment variable at pre-push, each
+  select everything.
 - **A patch-identical rebase may skip, and records it.** When every pushed
   commit's `git patch-id --stable` matches a commit already tested, pre-push may
   skip the tests; it prints the skip, and still runs the lints.

@@ -21,6 +21,7 @@
 #   ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
 #              [--interval S] [--repo OWNER/NAME] [--require-checks-api]
 #              [--expect-head SHA] [--require-check NAME]...
+#              [--ignore-check NAME]...
 #
 #   --elapsed-min / --extensions-used resume an earlier wait (after an L1-L2
 #   checkpoint "Extend", re-invoke with the values this script printed).
@@ -29,6 +30,8 @@
 #   PR's head IS that commit, every poll is pending (see "Head pinning" below).
 #   --require-check names a check that must be LISTED before a pass counts
 #   (repeatable; see "Same head after a rerun" below).
+#   --ignore-check names a check whose result does not count (repeatable; see
+#   "Tiered CI" below).
 #
 # Stdout: `key=value` lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   result           pass | fail | pending
@@ -78,6 +81,17 @@
 # not listed is pending, never pass. The Actions fallback cannot see job names,
 # so there it is announced as unverifiable rather than faked.
 #
+# Tiered CI (#1329). A repo that narrows PR runs makes its aggregate Merge gate
+# RED on every narrowed run, by design: only a full run may satisfy the required
+# check. To a review cycle that red is not a failure, so the caller names it
+# with --ignore-check (or LIBRARIAN_CI_WAIT_IGNORED_CHECKS) and the waiter
+# judges the rest. Names match EXACTLY, never as substrings, so "Merge" cannot
+# excuse "Merge gate". An ignored check is still pending until the others
+# settle; it is merely not allowed to fail the wait. In the Actions fallback, a
+# FAILED run is excused only when it has at least one failing job and every
+# failing job is ignored: a run that failed with no failing job (a startup
+# failure) is not excusable. A name both required and ignored is a usage error.
+#
 # Fine-grained PAT fallback (#1272): `gh pr checks` needs `checks=read`, which
 # GitHub grants only to GitHub Apps — a fine-grained PAT can never hold it, so
 # every poll answered "Resource not accessible by personal access token" and the
@@ -95,6 +109,7 @@
 #   LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1 — same as --require-checks-api.
 #   LIBRARIAN_CI_WAIT_REQUIRED_CHECKS=a,b — same as --require-check a
 #   --require-check b (added to any flags given).
+#   LIBRARIAN_CI_WAIT_IGNORED_CHECKS=a,b — same, for --ignore-check.
 #
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
@@ -113,9 +128,11 @@ POLL_TIMEOUT_SECS="${LIBRARIAN_CI_WAIT_POLL_TIMEOUT:-60}"
 USAGE="Usage: ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
                   [--interval S] [--repo OWNER/NAME] [--require-checks-api]
                   [--expect-head SHA] [--require-check NAME]...
+                  [--ignore-check NAME]...
 env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      (read by ci-wait-timeout.sh), LIBRARIAN_CI_WAIT_POLL_TIMEOUT,
-     LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS"
+     LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS,
+     LIBRARIAN_CI_WAIT_IGNORED_CHECKS"
 
 die_usage() {
     command printf 'ci-wait: %s\n%s\n' "$1" "$USAGE" >&2
@@ -150,6 +167,16 @@ require_checks="${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}"
 # required_jq: the declared check names as a jq array body of string literals.
 required_jq=""
 required_n=0
+# ignored_gen: the ignored check names as a jq GENERATOR ("a","b"), or `empty`.
+# A generator for any(gen; . == $n), which is exact equality. `inside`/`contains`
+# would match substrings.
+ignored_gen=""
+ignored_n=0
+# Newline-framed name lists, for the required-and-ignored conflict check.
+required_names="
+"
+ignored_names="
+"
 
 # add_required <name> — append one declared check name. gh's --jq has no --arg,
 # so the name is spliced into the expression as a "..." literal: a quote or a
@@ -162,11 +189,26 @@ add_required() {
     esac
     required_jq="$required_jq${required_jq:+,}\"$1\""
     required_n=$((required_n + 1))
+    required_names="$required_names$1
+"
+}
+
+# add_ignored <name> — append one ignored check name; same splice rules.
+add_ignored() {
+    case "$1" in
+        '') die_usage "an ignored check name is empty" ;;
+        *'"'* | *'\'* | *"
+"*) die_usage "ignored check name may not contain a quote, backslash or newline: '$1'" ;;
+    esac
+    ignored_gen="$ignored_gen${ignored_gen:+,}\"$1\""
+    ignored_n=$((ignored_n + 1))
+    ignored_names="$ignored_names$1
+"
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head | --require-check)
+        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head | --require-check | --ignore-check)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --level) level="$2" ;;
@@ -179,6 +221,7 @@ while [ "$#" -gt 0 ]; do
                     expect_head_set=1
                     ;;
                 --require-check) add_required "$2" ;;
+                --ignore-check) add_ignored "$2" ;;
             esac
             shift 2
             ;;
@@ -218,6 +261,25 @@ if [ -n "${LIBRARIAN_CI_WAIT_REQUIRED_CHECKS:-}" ]; then
         rest="${rest#*,}"
     done
 fi
+if [ -n "${LIBRARIAN_CI_WAIT_IGNORED_CHECKS:-}" ]; then
+    rest="$LIBRARIAN_CI_WAIT_IGNORED_CHECKS,"
+    while [ -n "$rest" ]; do
+        add_ignored "${rest%%,*}"
+        rest="${rest#*,}"
+    done
+fi
+# A check both required and ignored asks for two contradictory things.
+while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    case "$required_names" in
+        *"
+$name
+"*) die_usage "check '$name' is both required and ignored" ;;
+    esac
+done <<EOF
+$ignored_names
+EOF
+[ -n "$ignored_gen" ] || ignored_gen="empty"
 case "$require_checks" in
     0 | 1) ;;
     *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$require_checks'" ;;
@@ -237,7 +299,8 @@ bounded_run_available || {
 # what is still running), and the empty list is pending, never pass.
 # A declared required check (#1338) that is not listed at all is pending: the
 # failure rule still comes first, so a red listed check stays final.
-JQ_REDUCE='. as $all | map(.bucket) | if length == 0 then "pending"
+JQ_REDUCE='map(select(.name as $n | any('"$ignored_gen"'; . == $n) | not))
+  | . as $all | map(.bucket) | if length == 0 then "pending"
   elif any(.[]; . == "fail" or . == "cancel") then "fail"
   elif any(.[]; . == "pending") then "pending"
   elif ['"$required_jq"'] - ($all | map(.name)) | length > 0 then "pending"
@@ -270,6 +333,18 @@ JQ_RUNS='if length >= '"$RUNS_LIMIT"' then "truncated" else
   elif any(.[]; .status != "completed" or (.conclusion != "success"
     and .conclusion != "skipped" and .conclusion != "neutral")) then "pending"
   else "pass" end end'
+
+# Tiered CI in the Actions fallback (#1329): the latest run per workflow that
+# FAILED, one id per line, so its jobs can be read. And the excusal read of one
+# such run: `excused` only when it has a failing job and every failing job is
+# ignored. A run that failed with no failing job stays a failure.
+JQ_RUNS_FAILED='group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
+  | .[] | select(.conclusion == "failure") | .databaseId'
+JQ_JOBS_EXCUSED='[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled"
+    or .conclusion == "timed_out" or .conclusion == "action_required"
+    or .conclusion == "startup_failure") | .name] as $bad
+  | if ($bad | length) > 0 and all($bad[]; . as $n | any('"$ignored_gen"'; . == $n))
+    then "excused" else "failed" end'
 
 # Cross-check for a checks-mode pass (#1338): `active` when the latest run of
 # any workflow on the head is unfinished (a rerun re-queues its run), else
@@ -432,10 +507,17 @@ read_checks() {
 # cached: a push mid-wait moves the head, and the old commit's runs say nothing
 # about the new one.
 poll_actions() {
-    local rc=0 sha out
+    local rc=0 sha out excused=""
     sha="$(resolve_head)" || return 3
+    if [ "$ignored_n" -gt 0 ]; then
+        excused="$(excused_runs "$sha")" || return 3
+    fi
+    # An excused run reads as success, keyed on its id AND its failure: a rerun
+    # in the meantime resets the conclusion and is judged afresh.
     out="$(gh_bounded run list --commit "$sha" ${repo_args[@]+"${repo_args[@]}"} \
-        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,createdAt,status,conclusion --jq "$JQ_RUNS")" || rc=$?
+        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,databaseId,createdAt,status,conclusion \
+        --jq "map(if (.databaseId as \$i | any(${excused:-empty}; . == \$i)) and .conclusion == \"failure\"
+            then .conclusion = \"success\" else . end) | $JQ_RUNS")" || rc=$?
     if [ "$rc" -eq 124 ]; then
         command printf 'ci-wait: gh run list --commit %s did not answer within %ss\n' "$sha" "$POLL_TIMEOUT_SECS" >&2
         return 3
@@ -454,6 +536,44 @@ poll_actions() {
             return 3
             ;;
     esac
+}
+
+# excused_runs <sha> — print the failed latest-per-workflow run ids whose every
+# failing job is ignored, as a jq generator body ("1,2"), or nothing. Returns 3
+# on any read failure: an excusal that could not be read excuses nothing.
+excused_runs() {
+    local rc=0 ids id word list=""
+    ids="$(gh_bounded run list --commit "$1" ${repo_args[@]+"${repo_args[@]}"} \
+        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,databaseId,createdAt,conclusion \
+        --jq "$JQ_RUNS_FAILED")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        command printf 'ci-wait: gh run list --commit %s (ignored-check excusal) failed (exit %s): %s\n' "$1" "$rc" "$ids" >&2
+        return 3
+    fi
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        is_nonneg_int "$id" || {
+            command printf 'ci-wait: unreadable run id from gh (ignored-check excusal): %s\n' "$id" >&2
+            return 3
+        }
+        rc=0
+        word="$(gh_bounded run view "$id" ${repo_args[@]+"${repo_args[@]}"} --json jobs --jq "$JQ_JOBS_EXCUSED")" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            command printf 'ci-wait: gh run view %s (ignored-check excusal) failed (exit %s): %s\n' "$id" "$rc" "$word" >&2
+            return 3
+        fi
+        case "$word" in
+            excused) list="$list${list:+,}$id" ;;
+            failed) ;;
+            *)
+                command printf 'ci-wait: unreadable job state for run %s: %s\n' "$id" "$word" >&2
+                return 3
+                ;;
+        esac
+    done <<EOF
+$ids
+EOF
+    command printf '%s' "$list"
 }
 
 # val <key> <text> — the value of a `key=value` line. Pure bash: no sed/grep.

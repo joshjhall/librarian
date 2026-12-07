@@ -1,0 +1,55 @@
+name: CI full run on label
+
+# The `ci::full-tests` label forces the full matrix on a PR (#1329).
+#
+# ci.yml reads the label itself on every pull_request run, so once a PR carries
+# it, each later push runs full. This workflow covers the moment the label is
+# ADDED: it dispatches ci.yml on the PR's branch, and workflow_dispatch always
+# runs full. Check runs attach to the branch's head SHA, so the full run's Merge
+# gate lands on the same commit the narrowed one did.
+#
+# WHY NOT `labeled` ON ci.yml ITSELF. Every label event on the PR would then
+# start a fresh ci.yml run: `status/pr-pending`, `type/*`, and any other label a
+# golem or a human adds. Each one is a new narrowed run, so its Merge gate is
+# red, on a head that may already have passed full. That is noise at best. At
+# worst it is a red latest Merge gate on a head that was green. Here, only this
+# one label starts a run, and the run it starts is full.
+#
+# A workflow_dispatch from GITHUB_TOKEN DOES start a run. It is one of the two
+# documented exceptions to the "a GITHUB_TOKEN event triggers no workflow" rule.
+#
+# No checkout, so no PR code runs here. The fork guard is still needed, because
+# a fork PR's token cannot dispatch, and the dispatch would fail confusingly.
+# Gated on vars.CI_TIERING like the narrowing itself. With tiering off, every PR
+# run is already full and a dispatch would only duplicate it.
+
+on:
+  pull_request:
+    types: [labeled]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-full:
+    name: Dispatch the full matrix
+    if: >-
+      github.event.label.name == 'ci::full-tests' &&
+      vars.CI_TIERING == 'on' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch ci.yml on the PR branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          gh workflow run ci.yml --repo "$REPO" --ref "$REF"
+          echo "Dispatched a full ci.yml run on ${REF}."
+          echo "### Full CI run dispatched" >>"$GITHUB_STEP_SUMMARY"
+          echo "\`ci::full-tests\` was added, so ci.yml was dispatched on \`${REF}\` (workflow_dispatch always runs the full matrix)." >>"$GITHUB_STEP_SUMMARY"
