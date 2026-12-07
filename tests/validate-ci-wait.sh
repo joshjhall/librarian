@@ -953,6 +953,11 @@ test_missing_required_check_is_pending() {
     reset '[{"bucket":"fail","name":"Merge gate"}]'
     run_cw 7 --level 3 --require-check "Merge gate"
     assert_exit 1 "$RC" "a listed required check that failed is a fail"
+    # A red check is final even while a required one is still unlisted: the
+    # fail rule precedes the missing-required rule (reordered, this is exit 8).
+    reset '[{"bucket":"fail","name":"lint"}]'
+    run_cw 7 --level 2 --require-check "Merge gate"
+    assert_exit 1 "$RC" "a red check beats a missing required check"
     # Listed but still running: pending, like any other pending check.
     reset '[{"bucket":"pass","name":"lint"},{"bucket":"pending","name":"Merge gate"}]'
     run_cw 7 --level 2 --require-check "Merge gate"
