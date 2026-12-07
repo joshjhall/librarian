@@ -101,6 +101,8 @@ test_malformed_values_fail_loud() {
     # sha256sum prints lowercase, so an uppercase pin would never verify.
     run_reader sha256 upper-x86_64
     assert_exit 1 "$RC" "an uppercase sha fails"
+    assert_contains "$ERR" "malformed: 0123456789ABCDEF" \
+        "the uppercase refusal comes from the shape check, not another path"
 }
 
 test_missing_file_fails_loud() {
