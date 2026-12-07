@@ -101,6 +101,10 @@ test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults() {
             "the warning for '$val' names the default it falls back to"
         assert_not_contains "$RUN_OUT" "timed out" \
             "a fast-failing fetch under '$val' is not reported as a timeout"
+        # git's own refusal proves the fetch RAN and its stderr was relayed
+        # through bounded_run's merged capture, not swallowed by it.
+        assert_contains "$RUN_OUT" "transport 'https' not allowed" \
+            "the bounded fetch ran under '$val' and its error reached stderr"
         assert_true "[ -d \"$sb/.worktrees/issue-$n\" ]" \
             "the worktree is still created under '$val'"
         n=$((n + 1))
@@ -147,6 +151,11 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
         "the missing bound is announced, never silent"
     assert_not_contains "$RUN_OUT" "timed out" \
         "an unbounded fetch never claims a timeout"
+    # The worktree forks from the LOCAL origin/main whether or not the fetch
+    # ran, so existence proves nothing; git's own refusal (the remote allows no
+    # transport) is the evidence the fallback still invoked `git fetch`.
+    assert_contains "$RUN_OUT" "transport 'https' not allowed" \
+        "the fallback still ran the fetch rather than skipping it"
     assert_true "[ -d \"$sb/.worktrees/issue-97\" ]" \
         "the worktree is still created on the unbounded path"
 }
