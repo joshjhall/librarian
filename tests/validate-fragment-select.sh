@@ -93,6 +93,12 @@ fx_select() {
     (
         # shellcheck source=tests/lib/fragment-select.sh
         . "$SELECT_LIB"
+        # FX_STUB: a file sourced AFTER the lib, to replace one of its helpers
+        # and drive select_fragments' own error branches end to end.
+        if [ -n "${FX_STUB:-}" ]; then
+            # shellcheck source=/dev/null
+            . "$FX_STUB"
+        fi
         _FRAG_DIR="$FX_FRAGS"
         _FRAG_DECLARED="$FX_DECLARED"
         out="$(
@@ -133,6 +139,20 @@ test_sourcing_closure_is_followed() {
     local out
     out="$(fx_select plugins/p/scripts/base.sh)"
     assert_contains "$out" "SEL:30-c.sh|" "base.sh selects the fragment of gamma.sh, which sources it"
+}
+
+# Two hops: delta sources gamma sources base. A one-pass closure would stop at
+# gamma and miss 70-g.sh, which only names delta.
+test_sourcing_closure_is_transitive() {
+    local out
+    # shellcheck disable=SC2016  # fixture text, never expanded here
+    command printf '%s\n' '. "$SCRIPT_DIR/gamma.sh"' >"$FX_SCRIPTS/delta.sh"
+    # shellcheck disable=SC2016
+    command printf '%s\n' 'test_g() { bash "$SCRIPTS/delta.sh"; }' >"$FX_FRAGS/70-g.sh"
+    out="$(FX_DECLARED="$FX_DECLARED
+70-g.sh" fx_select plugins/p/scripts/base.sh)"
+    command rm -f "$FX_SCRIPTS/delta.sh" "$FX_FRAGS/70-g.sh"
+    assert_contains "$out" "SEL:30-c.sh 70-g.sh|" "base.sh reaches delta.sh's fragment through gamma.sh"
 }
 
 test_fragment_file_selects_itself() {
@@ -206,6 +226,39 @@ test_matcher_error_is_not_no_match() {
         _frag_lib_expand '(' "$FX_LIB" >/dev/null
     ) || rc=$?
     assert_equals "2" "$rc" "a shared-lib matcher error forces ALL, never reads as no helper"
+}
+
+test_unreadable_file_is_not_no_match() {
+    local rc=0 unreadable="$SANDBOX/unreadable.sh"
+    command printf '%s\n' 'test_u() { run_alpha; }' >"$unreadable"
+    command chmod 000 "$unreadable"
+    if [ -r "$unreadable" ]; then # root reads through mode 000
+        command chmod 644 "$unreadable"
+        skip_test "running as root: mode 000 does not make a file unreadable"
+        return 0
+    fi
+    (
+        . "$SELECT_LIB"
+        _frag_names 'run_alpha' "$unreadable"
+    ) || rc=$?
+    assert_equals "2" "$rc" "an unreadable fragment reports 2, never a clean no-match"
+    rc=0
+    (
+        . "$SELECT_LIB"
+        _frag_lib_expand 'run_alpha' "$unreadable" >/dev/null
+    ) || rc=$?
+    command chmod 644 "$unreadable"
+    assert_equals "2" "$rc" "an unreadable shared lib forces ALL, never reads as no helper"
+}
+
+test_matcher_error_reaches_select_fragments() {
+    local stub="$SANDBOX/stub.sh"
+    command printf '%s\n' '_frag_names() { return 2; }' >"$stub"
+    assert_all "$(FX_STUB="$stub" fx_select plugins/p/scripts/alpha.sh)" \
+        "matching plugins/p/scripts/alpha.sh against" "a per-fragment matcher error inside select_fragments"
+    command printf '%s\n' '_frag_lib_expand() { return 2; }' >"$stub"
+    assert_all "$(FX_STUB="$stub" fx_select plugins/p/scripts/alpha.sh)" \
+        "or the match failed" "a shared-lib matcher error inside select_fragments"
 }
 
 test_never_runs_zero() {
@@ -322,6 +375,7 @@ run_test test_alias_selects_its_fragment "mapping: an entry-point alias maps a s
 run_test test_alias_is_word_bounded "mapping: an alias token is word-bounded (\$WORK is not \$WORKDIR)"
 run_test test_shared_lib_helper_is_followed "mapping: a shared-lib helper that drives the script selects its callers, transitively"
 run_test test_sourcing_closure_is_followed "mapping: a sourced script selects its sourcers' fragments"
+run_test test_sourcing_closure_is_transitive "mapping: the sourcing closure is transitive (two hops)"
 run_test test_fragment_file_selects_itself "mapping: an edited fragment selects itself"
 run_test test_union_over_paths "mapping: several paths select the union"
 run_test test_fragment_comment_is_not_a_dependency "mapping: a fragment comment is not a dependency"
@@ -332,6 +386,8 @@ run_test test_shared_plumbing_forces_all "fail-toward-all: tests/lib/** or the e
 run_test test_undeclared_fragment_forces_all "fail-toward-all: an undeclared fragment"
 run_test test_unsafe_path_characters_force_all "fail-toward-all: a path the token escaper cannot trust"
 run_test test_matcher_error_is_not_no_match "fail-toward-all: a matcher error is not a no-match"
+run_test test_unreadable_file_is_not_no_match "fail-toward-all: an unreadable file is not a no-match"
+run_test test_matcher_error_reaches_select_fragments "fail-toward-all: a matcher error inside select_fragments selects ALL"
 run_test test_never_runs_zero "fail-toward-all: an empty selection never runs zero"
 run_test test_unset_or_unreadable_list "inactive unless PREPUSH_CHANGED_FILES is set and readable"
 run_test test_run_fragment_test_filters_and_notes_once "dispatch: run_fragment_test skips unselected fragments, notes each once"

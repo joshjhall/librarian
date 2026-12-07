@@ -142,10 +142,14 @@ $s"
 # for both GNU and BSD grep -E. Captured, then matched from a here-string, never
 # `| grep -q` (#928).
 _frag_names() {
-    local pats="$1" code
+    local pats="$1" code rc=0
     shift
     [ -n "$pats" ] || return 1
-    code="$(command grep -hv '^[[:space:]]*#' "$@" 2>/dev/null)" || true
+    # The extraction obeys the same 1-vs-2 rule: grep exits 1 when every line
+    # is a comment (genuinely nothing to name) but 2 on an unreadable file,
+    # whose empty capture would otherwise read as a clean no-match below.
+    code="$(command grep -hv '^[[:space:]]*#' "$@" 2>/dev/null)" || rc=$?
+    [ "$rc" -le 1 ] || return 2
     command grep -qE -- "$pats" <<<"$code" 2>/dev/null
 }
 
@@ -173,6 +177,10 @@ _frag_lib_expand() {
     local pats="$1" lib fn line extra="" seen="" added=1 hits top rc
     shift
     for lib in "$@"; do
+        # An unreadable lib yields no lines from _frag_lib_lines, which every
+        # grep below would read as "names nothing" — a matcher error, not a
+        # no-match, so it forces ALL.
+        [ -r "$lib" ] || return 2
         # Captured, then matched from a here-string: a `| grep -q` would SIGPIPE
         # the writer on a match and, under pipefail, invert the verdict (#928).
         # A matcher error (2) forces ALL exactly as a match (0) does.
