@@ -20,13 +20,15 @@
 # Usage:
 #   ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
 #              [--interval S] [--repo OWNER/NAME] [--require-checks-api]
-#              [--expect-head SHA]
+#              [--expect-head SHA] [--require-check NAME]...
 #
 #   --elapsed-min / --extensions-used resume an earlier wait (after an L1-L2
 #   checkpoint "Extend", re-invoke with the values this script printed).
 #   --interval defaults to 30 s.
 #   --expect-head is the 40-hex SHA the caller just pushed (#1271): until the
 #   PR's head IS that commit, every poll is pending (see "Head pinning" below).
+#   --require-check names a check that must be LISTED before a pass counts
+#   (repeatable; see "Same head after a rerun" below).
 #
 # Stdout: `key=value` lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   result           pass | fail | pending
@@ -63,6 +65,19 @@
 # reads; a head that moved between them is pending, since the state may
 # describe either commit. `head=` names the commit the verdict covers.
 #
+# Same head after a rerun (#1338). `gh run rerun --failed` leaves the head
+# alone, so head pinning cannot help: `gh pr checks` lists the attempt-1 jobs
+# carried over green while the rerun job — and any aggregate gate that `needs:`
+# it — has not been created yet. That list reduces to pass at elapsed 0. Two
+# guards: (1) a checks-mode pass is cross-checked against the head's GitHub
+# Actions runs, latest per workflow — a rerun puts its run back to queued at
+# once, so any unfinished run turns the pass into pending. Zero runs adds no
+# information (CI may be external) and keeps the pass; a cross-check that could
+# not be read, or a full page, is exit 3. (2) --require-check NAME (or
+# LIBRARIAN_CI_WAIT_REQUIRED_CHECKS, comma-separated): a named check that is
+# not listed is pending, never pass. The Actions fallback cannot see job names,
+# so there it is announced as unverifiable rather than faked.
+#
 # Fine-grained PAT fallback (#1272): `gh pr checks` needs `checks=read`, which
 # GitHub grants only to GitHub Apps — a fine-grained PAT can never hold it, so
 # every poll answered "Resource not accessible by personal access token" and the
@@ -78,6 +93,8 @@
 # Env: LIBRARIAN_CI_WAIT_POLL_TIMEOUT — seconds one `gh` call may take
 #   (default 60); a call past it fails loud (exit 3).
 #   LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1 — same as --require-checks-api.
+#   LIBRARIAN_CI_WAIT_REQUIRED_CHECKS=a,b — same as --require-check a
+#   --require-check b (added to any flags given).
 #
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
@@ -95,10 +112,10 @@ POLL_TIMEOUT_SECS="${LIBRARIAN_CI_WAIT_POLL_TIMEOUT:-60}"
 
 USAGE="Usage: ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
                   [--interval S] [--repo OWNER/NAME] [--require-checks-api]
-                  [--expect-head SHA]
+                  [--expect-head SHA] [--require-check NAME]...
 env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      (read by ci-wait-timeout.sh), LIBRARIAN_CI_WAIT_POLL_TIMEOUT,
-     LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API"
+     LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS"
 
 die_usage() {
     command printf 'ci-wait: %s\n%s\n' "$1" "$USAGE" >&2
@@ -130,10 +147,26 @@ repo=""
 expect_head=""
 expect_head_set=0
 require_checks="${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}"
+# required_jq: the declared check names as a jq array body of string literals.
+required_jq=""
+required_n=0
+
+# add_required <name> — append one declared check name. gh's --jq has no --arg,
+# so the name is spliced into the expression as a "..." literal: a quote or a
+# backslash would break out of it, and an empty name is a failed substitution.
+add_required() {
+    case "$1" in
+        '') die_usage "a required check name is empty" ;;
+        *'"'* | *'\'* | *"
+"*) die_usage "required check name may not contain a quote, backslash or newline: '$1'" ;;
+    esac
+    required_jq="$required_jq${required_jq:+,}\"$1\""
+    required_n=$((required_n + 1))
+}
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head)
+        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head | --require-check)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --level) level="$2" ;;
@@ -145,6 +178,7 @@ while [ "$#" -gt 0 ]; do
                     expect_head="$2"
                     expect_head_set=1
                     ;;
+                --require-check) add_required "$2" ;;
             esac
             shift 2
             ;;
@@ -175,6 +209,15 @@ is_nonneg_int "$interval" || die_usage "--interval must be a non-negative intege
 # reading it as "no flag" would run unpinned — the race this flag exists to stop.
 [ "$expect_head_set" = 0 ] || is_sha "$expect_head" ||
     die_usage "--expect-head must be a full 40-char lowercase hex SHA, got '$expect_head'"
+if [ -n "${LIBRARIAN_CI_WAIT_REQUIRED_CHECKS:-}" ]; then
+    # Split on commas by hand: IFS splitting would drop an empty field (`a,,b`),
+    # and an empty name is a usage error, not a no-op.
+    rest="$LIBRARIAN_CI_WAIT_REQUIRED_CHECKS,"
+    while [ -n "$rest" ]; do
+        add_required "${rest%%,*}"
+        rest="${rest#*,}"
+    done
+fi
 case "$require_checks" in
     0 | 1) ;;
     *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$require_checks'" ;;
@@ -192,9 +235,12 @@ bounded_run_available || {
 # Reduce every check to one word with gh's own --jq, so no jq binary is needed.
 # Order matters: a failure wins over pending (a red check is final regardless of
 # what is still running), and the empty list is pending, never pass.
-JQ_REDUCE='map(.bucket) | if length == 0 then "pending"
+# A declared required check (#1338) that is not listed at all is pending: the
+# failure rule still comes first, so a red listed check stays final.
+JQ_REDUCE='. as $all | map(.bucket) | if length == 0 then "pending"
   elif any(.[]; . == "fail" or . == "cancel") then "fail"
   elif any(.[]; . == "pending") then "pending"
+  elif ['"$required_jq"'] - ($all | map(.name)) | length > 0 then "pending"
   else "pass" end'
 
 # Actions-runs reduction for the fallback. First keep only the LATEST run per
@@ -224,6 +270,14 @@ JQ_RUNS='if length >= '"$RUNS_LIMIT"' then "truncated" else
   elif any(.[]; .status != "completed" or (.conclusion != "success"
     and .conclusion != "skipped" and .conclusion != "neutral")) then "pending"
   else "pass" end end'
+
+# Cross-check for a checks-mode pass (#1338): `active` when the latest run of
+# any workflow on the head is unfinished (a rerun re-queues its run), else
+# `idle` — including zero runs, which says nothing about external CI. A full
+# page is `truncated`, for the same reason as JQ_RUNS.
+JQ_RUNS_ACTIVE='if length >= '"$RUNS_LIMIT"' then "truncated" else
+  group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
+  | if any(.[]; .status != "completed") then "active" else "idle" end end'
 
 # The exact refusal gh relays when a fine-grained PAT reads the checks API. The
 # fallback keys on THIS phrase only — a bare "403" also matches a rate limit,
@@ -291,14 +345,46 @@ poll_checks() {
     fi
     after="$(resolve_head)" || return 3
     [ "$before" = "$after" ] || word="pending"
+    if [ "$word" = pass ]; then
+        runs_active "$after" || return 3
+        [ "$RUNS_WORD" = idle ] || word="pending"
+    fi
     command printf 'checks %s %s' "$word" "$after"
+}
+
+# runs_active <sha> — set RUNS_WORD to active | idle for the head's Actions
+# runs. Returns 3 on any read failure: a cross-check that could not run must
+# never confirm a pass.
+RUNS_WORD=""
+runs_active() {
+    local rc=0 out
+    out="$(gh_bounded run list --commit "$1" ${repo_args[@]+"${repo_args[@]}"} \
+        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,createdAt,status --jq "$JQ_RUNS_ACTIVE")" || rc=$?
+    if [ "$rc" -eq 124 ]; then
+        command printf 'ci-wait: gh run list --commit %s (rerun cross-check) did not answer within %ss\n' "$1" "$POLL_TIMEOUT_SECS" >&2
+        return 3
+    elif [ "$rc" -ne 0 ]; then
+        command printf 'ci-wait: gh run list --commit %s (rerun cross-check) failed (exit %s): %s\n' "$1" "$rc" "$out" >&2
+        return 3
+    fi
+    case "$out" in
+        active | idle) RUNS_WORD="$out" ;;
+        truncated)
+            command printf 'ci-wait: %s has %s+ Actions runs — the read may be truncated, so it cannot be judged; check CI by hand\n' "$1" "$RUNS_LIMIT" >&2
+            return 3
+            ;;
+        *)
+            command printf 'ci-wait: unreadable Actions run state from gh (rerun cross-check): %s\n' "$out" >&2
+            return 3
+            ;;
+    esac
 }
 
 # read_checks — the bare checks-API word: pass | fail | pending | pat-refused.
 read_checks() {
     local rc=0 out
     out="$(gh_bounded pr checks "$pr" ${repo_args[@]+"${repo_args[@]}"} \
-        --json bucket --jq "$JQ_REDUCE")" || rc=$?
+        --json bucket,name --jq "$JQ_REDUCE")" || rc=$?
     # gh signals the check state in its exit code too (8 = pending, 1 = a check
     # failed), so 0/1/8 are all readable answers — provided the output is one of
     # the three words below. A real gh error also exits 1, but then the output is
@@ -410,6 +496,8 @@ while :; do
         if [ "$polled" = pat-refused ]; then
             source="actions"
             command printf '%s\n' "ci-wait: checks API refused this token (fine-grained PAT: checks=read is App-only); falling back to GitHub Actions runs on the PR head — commit statuses and third-party app checks are NOT covered (--require-checks-api disables this)" >&2
+            [ "$required_n" -eq 0 ] ||
+                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only\n' "$required_n" >&2
         fi
     fi
     if [ "$source" = actions ]; then
