@@ -258,7 +258,8 @@ test_run_forces_full_and_clears_inherited_scope() {
 
 # gh_stub <dir> <list-behaviour> <write-behaviour> — a gh that logs its argv.
 #   list: "none" (no match) | "<N>" (open issue N) | "fail" | "junk"
-#   write: "ok" | "fail"
+#   write: "ok" | "fail" | "nolabel" (a create carrying --label fails, as when a
+#          hard-coded label was renamed or deleted; an unlabelled one succeeds)
 gh_stub() {
     command mkdir -p "$1"
     command cat >"$1/gh" <<EOF
@@ -273,6 +274,12 @@ case "\$1 \$2" in
             *) echo "$2"; exit 0 ;;
         esac ;;
     "issue create"|"issue comment")
+        if [ "$3" = nolabel ]; then
+            case " \$* " in
+                *" --label "*) echo "could not add label: 'type/chore' not found" >&2; exit 1 ;;
+            esac
+            echo "https://example.invalid/issues/99"; exit 0
+        fi
         [ "$3" = ok ] || { echo "HTTP 403" >&2; exit 1; }
         echo "https://example.invalid/issues/99"; exit 0 ;;
 esac
@@ -310,6 +317,27 @@ test_report_opens_then_comments() {
     assert_contains "$RP_OUT" "commented on tracking issue #42" "and reports what it did"
 }
 
+# A renamed/deleted hard-coded label must not stop the red week being filed
+# (#1337): the reporter retries unlabelled and says why in the body.
+test_report_falls_back_when_labels_are_rejected() {
+    local d="$WORKDIR/gh-nolabel" first second
+    gh_stub "$d" none nolabel
+    report "$d"
+    assert_equals "0" "$RP_RC" "rejected labels -> the issue is still opened"
+    assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "one labelled attempt, then one unlabelled retry"
+    first="$(command grep -n '^issue create' "$d/calls.log" | command head -n1 | command cut -d: -f1)"
+    second="$(command grep -n '^issue create' "$d/calls.log" | command tail -n1 | command cut -d: -f1)"
+    assert_contains "$(command sed -n "${first}p" "$d/calls.log")" "--label type/chore,component/tests" \
+        "the first attempt carries the labels"
+    assert_not_contains "$(command sed -n "${second},\$p" "$d/calls.log")" "--label" \
+        "the retry carries no labels"
+    assert_contains "$(command sed -n "${second},\$p" "$d/calls.log")" \
+        "labels \`type/chore,component/tests\` could not be applied" \
+        "the retried body notes the label failure"
+    assert_contains "$RP_OUT" "opened tracking issue (unlabelled)" "and reports it opened unlabelled"
+}
+
 test_report_fails_loud_when_gh_fails() {
     local d
     for mode in "fail ok" "junk ok" "none fail" "7 fail"; do
@@ -318,6 +346,10 @@ test_report_fails_loud_when_gh_fails() {
         gh_stub "$d" $mode
         report "$d"
         assert_equals "2" "$RP_RC" "gh failure ($mode) exits 2, never a silent 'reported'"
+        if [ "$mode" = "none fail" ]; then
+            assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+                "a rejected create is retried unlabelled once before failing loud"
+        fi
     done
     d="$WORKDIR/gh-usage"
     gh_stub "$d" none ok
@@ -351,6 +383,7 @@ run_test test_lint_gates_escalate_on_a_changed_subject "AC2: a change to a lint-
 run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green only for a FULL sweep with nothing skipped"
 run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
+run_test test_report_falls_back_when_labels_are_rejected "regression-tier report: rejected labels still open the issue, unlabelled"
 run_test test_report_fails_loud_when_gh_fails "regression-tier report: fails loud on any gh failure"
 run_test test_workflow_wires_every_tiered_gate "the weekly workflow runs every tiered gate and files on red"
 

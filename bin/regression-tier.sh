@@ -32,8 +32,10 @@
 # Exit codes:
 #   run:    0 = the sweep ran full and passed; 1 = it failed, skipped, or did
 #           not run full; 2 = usage / the gate script is missing
-#   report: 0 = the tracking issue was opened or commented; 1 = usage;
-#           2 = gh failed (lookup, create, or comment) — never a silent "reported"
+#   report: 0 = the tracking issue was opened or commented — opened UNLABELLED,
+#           with a note in its body, if the hard-coded labels were rejected;
+#           1 = usage; 2 = gh failed (lookup, comment, or create both with and
+#           without labels) — never a silent "reported"
 #
 # bash-3.2 clean and BSD clean per CLAUDE.md § Runtime policy.
 set -uo pipefail
@@ -165,12 +167,30 @@ added below as a comment."
         fi
         command printf 'commented on tracking issue #%s: %s\n' "$existing" "$out"
     else
-        if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
+        if out="$(command gh issue create --title "$TRACKING_TITLE" \
             --label "$TRACKING_LABELS" --body "$body" 2>&1)"; then
-            command printf 'ERROR: gh issue create failed: %s\n' "$out" >&2
+            command printf 'opened tracking issue: %s\n' "$out"
+            return 0
+        fi
+        # The labels are hard-coded; a renamed or deleted label fails the whole
+        # create and files NOTHING (#1337). Retry once unlabelled on ANY failure —
+        # gh's wording for a missing label is not a stable contract to match —
+        # and say so in the body. Still loud (exit 2) if the retry fails too.
+        local label_err
+        label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
+        command printf 'WARNING: gh issue create with labels %s failed (%s); retrying unlabelled\n' \
+            "$TRACKING_LABELS" "$label_err" >&2
+        body="${body}
+
+> Note: labels \`${TRACKING_LABELS}\` could not be applied (gh: ${label_err}).
+> Re-create them or label this issue by hand."
+        if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
+            --body "$body" 2>&1)"; then
+            command printf 'ERROR: gh issue create failed, labelled (%s) and unlabelled: %s\n' \
+                "$label_err" "$out" >&2
             exit 2
         fi
-        command printf 'opened tracking issue: %s\n' "$out"
+        command printf 'opened tracking issue (unlabelled): %s\n' "$out"
     fi
 }
 
