@@ -168,6 +168,32 @@ test_unmapped_path_among_mapped_ones_forces_full_suite() {
         "plugins/p/scripts/nobody-knows.sh is mapped by no stage" "one unmapped path among mapped ones"
 }
 
+# A push that DELETES a file lists that path (the wrapper diffs with
+# --no-renames, pinned by test_deleted_file_is_listed in
+# validate-prepush-quality-gates.sh). The mapping is textual and must stay so:
+# an "absent from the tree, so ignore it" shortcut would turn a deletion nobody
+# maps into a narrowed run — the same fail-closed-to-less shape as the cycle-4
+# rename bug (#1294). Each case first proves the path really is absent, so the
+# fixture cannot drift into a present-path test.
+test_deleted_unmapped_path_forces_full_suite() {
+    local p=plugins/p/scripts/retired-and-gone.sh
+    assert_true "[ ! -e '$FX/$p' ]" "the deleted path is absent from the fixture tree"
+    assert_full "$(narrow_fx "$p")" "$p is mapped by no stage" "deleted unmapped path"
+    assert_full "$(narrow_fx plugins/p/scripts/alpha.sh "$p")" \
+        "$p is mapped by no stage" "deleted unmapped path among mapped ones"
+}
+
+test_deleted_mapped_path_selects_its_gate() {
+    # validate-alpha.sh names alpha.sh, which the fixture never creates: the
+    # gate naming a deleted file is exactly the one the deletion can break.
+    local p=plugins/p/scripts/alpha.sh out
+    assert_true "[ ! -e '$FX/$p' ]" "the deleted path is absent from the fixture tree"
+    out="$(narrow_fx "$p")"
+    assert_contains "$out" "ACTIVE=1" "a deleted but mapped path narrows"
+    assert_contains "$out" "RUN:Alpha	covers: $p" "the gate naming the deleted path runs"
+    assert_contains "$out" "SKIP:Unrelated" "an unrelated gate is still narrowed out"
+}
+
 test_shared_plumbing_forces_full_suite() {
     # Each path is named by a fixture gate (validate-plumbing.sh), so it is
     # MAPPED: the full suite here can only come from the plumbing rule, and the
@@ -461,6 +487,8 @@ run_test test_lint_gates_always_run "always-run: lint-* gates"
 run_test test_tree_walking_gates_always_run "always-run: tree-walking gates"
 run_test test_unmapped_path_forces_full_suite "fail-open: an UNMAPPED path forces the full suite (negative fixture)"
 run_test test_unmapped_path_among_mapped_ones_forces_full_suite "fail-open: one unmapped path among mapped ones forces the full suite"
+run_test test_deleted_unmapped_path_forces_full_suite "fail-open: a DELETED path no stage maps forces the full suite, naming it"
+run_test test_deleted_mapped_path_selects_its_gate "mapping: a deleted path a gate still names selects that gate"
 run_test test_shared_plumbing_forces_full_suite "fail-open: tests/lib, tests/shards, run-all.sh, lefthook.yml, bin/ force the full suite"
 run_test test_empty_list_forces_full_suite "fail-open: an empty change list forces the full suite"
 run_test test_unreadable_list_forces_full_suite "fail-open: an unreadable change list forces the full suite"

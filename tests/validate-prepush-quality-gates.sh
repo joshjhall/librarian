@@ -234,6 +234,23 @@ tests/y.sh
 tests/z.sh" "a rename lists both the old and the new path"
 }
 
+test_deleted_file_is_listed() {
+    # A deleted FILE (not a deleted ref — that is test_pure_delete_runs_nothing,
+    # #1054) must reach the list: narrow_init then maps it or, if no stage
+    # names it, falls back to the full suite (validate-prepush-narrowing.sh).
+    local out c6
+    g checkout -q -b deleted "$C4"
+    g rm -q plugins/x.sh
+    g commit -qm c6
+    c6="$(g rev-parse HEAD)"
+    g checkout -q feature
+    out="$(wrap "refs/heads/deleted $c6 refs/heads/deleted $C4
+")"
+    assert_contains "$out" "--changed-files" "a delete-only push still hands the runner a list"
+    assert_contains "$out" "LIST:
+plugins/x.sh" "the deleted file's path is listed"
+}
+
 test_empty_range_still_runs_the_runner() {
     # A decidable range with no changed paths (remote == local) hands the
     # runner an empty list. Only the hand-off is pinned here; narrow_init's
@@ -355,6 +372,7 @@ run_test test_serial_override_drops_parallel "LIBRARIAN_PREPUSH_SERIAL=1 runs se
 run_test test_runner_exit_code_propagates "the runner's failure fails the hook"
 run_test test_multi_ref_push_unions_and_skips_deletes "multi-ref push: union of ranges, deletes contribute nothing"
 run_test test_rename_lists_both_paths "rename: both the old and the new path are listed"
+run_test test_deleted_file_is_listed "deleted file: its path is listed"
 run_test test_empty_range_still_runs_the_runner "empty range: the runner still runs"
 run_test test_rebased_force_push_diffs_from_merge_base "rebased force-push: the list is merge-base..local, not old-tip..local (#1318)"
 run_test test_rebase_past_a_stale_origin_main_only_widens "rebase past a stale origin/main: the list only widens"
