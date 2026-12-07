@@ -109,6 +109,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     14-launch-tmux-version.sh \
     15-plugin-dir-access.sh \
     20-worktree-new.sh \
+    21-worktree-new-fetch.sh \
     25-worktree-new-cargo.sh \
     26-worktree-uv-venv.sh \
     27-cache-entry.sh \
@@ -300,6 +301,8 @@ run_fragment_test test_worktree_new_credential_helper_identical_existing_is_sile
 run_fragment_test test_worktree_new_credential_helper_multivalued_existing_is_preserved "worktree-new: a multi-valued helper reads as configured and survives whole (#877)"
 run_fragment_test test_worktree_new_credential_helper_multivalued_ending_in_ours_is_preserved "worktree-new: a multi-valued helper whose last value is ours is still preserved — pins --get-all (#877)"
 run_fragment_test test_worktree_new_credential_helper_global_scope_does_not_suppress_seed "worktree-new: a GLOBAL-scope helper does not suppress the local seed — read scope matches write (#877 review)"
+run_fragment_test test_worktree_new_base_fetch_is_bounded "worktree-new: a hanging base-ref fetch is bounded; worktree still created, timeout reported (#1358)"
+run_fragment_test test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults "worktree-new: a malformed GOLEM_BASE_FETCH_TIMEOUT warns and uses 30 (#1358)"
 run_fragment_test test_worktree_new_cargo_seeds_target_dir "worktree-new: seeds a per-worktree CARGO_TARGET_DIR into settings.local.json (#944)"
 run_fragment_test test_worktree_new_cargo_target_is_per_worktree "worktree-new: two worktrees get DISTINCT cargo target dirs — no shared cargo lock (#944)"
 run_fragment_test test_worktree_new_cargo_absent_cache_is_noop "worktree-new: an absent cache location leaves behaviour unchanged (#944)"
