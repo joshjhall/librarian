@@ -303,6 +303,8 @@ test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
     assert_true "[ $RUN_RC -ne 0 ]" "bounded arm: a dash-led base ref fails the run"
     assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
         "bounded arm: no worktree is forked from a dash-led base ref"
+    assert_contains "$RUN_OUT" "invalid reference: -evil/main" \
+        "bounded arm: the failure is worktree add refusing the ref after --"
 
     new_sandbox sb
     _fetch_set_remote "$sb"
@@ -313,6 +315,11 @@ test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
     assert_equals "0|fetch --quiet -- -evil main" \
         "$(command cat "$sb/fetch.log" 2>/dev/null)" \
         "unbounded arm: a dash-led remote is passed after --, not as an option"
+    assert_true "[ $RUN_RC -ne 0 ]" "unbounded arm: a dash-led base ref fails the run"
+    assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
+        "unbounded arm: no worktree is forked from a dash-led base ref"
+    assert_contains "$RUN_OUT" "invalid reference: -evil/main" \
+        "unbounded arm: the failure is worktree add refusing the ref after --"
 
     new_sandbox sb
     _fetch_set_remote "$sb"
