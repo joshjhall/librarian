@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-07
+
+### Added
+
+- Weekly regression tier with smoke subsets for sweep-heavy gates (#1336)
+
+### Fixed
+
+- Diff a rebased force-push from the merge-base, not the old tip (#1334)
+- Keep ci-wait pending after gh run rerun on the same head (#1344)
+
+### Improved
+
+- Select golem-scripts fragments per changed path on pre-push (#1335)
+
 ## [0.19.0] - 2026-12-06
 
 ### Added
@@ -1137,6 +1152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.20.0]: https://github.com/joshjhall/librarian/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/joshjhall/librarian/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/joshjhall/librarian/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/joshjhall/librarian/compare/v0.16.0...v0.17.0
