@@ -48,6 +48,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #                list call late (absent: the dispatch never appears)
 #   view.<id>    one JSON object per `run view <id>` call (last repeats)
 #   fail.<verb>  present: that gh verb exits 1
+#   fail-at.run-list  K: only the Kth `run list` call exits 1 (a transient)
 # Every call is logged to gh.log.
 command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -66,6 +67,12 @@ for a in "$@"; do
     prev="$a"
 done
 [ ! -e "$sb/fail.$1-$2" ] || { echo "stub: $verb failed" >&2; exit 1; }
+if [ "$verb" = "run list" ] && [ -e "$sb/fail-at.run-list" ]; then
+    k="$(cat "$sb/run-list.calls" 2>/dev/null || echo 0)"
+    k=$((k + 1))
+    echo "$k" >"$sb/run-list.calls"
+    [ "$k" -ne "$(cat "$sb/fail-at.run-list")" ] || { echo "stub: run list #$k failed" >&2; exit 1; }
+fi
 # next_line <file> — consume one line; the last line repeats.
 next_line() {
     local n
@@ -289,6 +296,30 @@ test_gh_failures_are_exit_3() {
     done
 }
 
+# The first listing failing is not the only case. The join listing and the
+# post-dispatch poll were each parsed through a here-string, where a failed
+# substitution read as "no runs": a transient failure on the join dispatched a
+# DUPLICATE of an in-flight run, and one on the poll was silently retried.
+# Run-list calls: #1 the reuse listing, #2 the join, #3 the first poll.
+test_a_transient_join_or_poll_failure_is_exit_3() {
+    need_jq || return 0
+    local inflight
+    inflight="$(run_json 150 in_progress "" workflow_dispatch 2026-12-07T10:30:00Z)"
+    reset "[$NARROWED_RED,$inflight]"
+    command printf '2\n' >"$SB/state/fail-at.run-list"
+    run_cfr
+    assert_exit 3 "$RC" "a transient failure on the join listing is exit 3"
+    assert_not_contains "$(gh_log)" "workflow run" "a failed join listing never dispatches a duplicate"
+
+    reset "[$NARROWED_RED]"
+    command printf '%s\n' "$(run_json 200 queued "" workflow_dispatch 2026-12-07T11:00:00Z)" >"$SB/state/dispatch"
+    view_json completed success >"$SB/state/view.200"
+    command printf '3\n' >"$SB/state/fail-at.run-list"
+    run_cfr
+    assert_exit 3 "$RC" "a transient failure on the dispatch poll is exit 3"
+    assert_not_contains "$OUT" "result=pass" "a failed poll listing is never a pass"
+}
+
 test_usage_errors_exit_2() {
     local rc
     for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1"; do
@@ -312,6 +343,7 @@ run_test test_dispatch_that_never_appears_fails_loud "pin: a dispatch that never
 run_test test_run_for_another_sha_fails_loud "pin: a run for another SHA is exit 3"
 run_test test_still_running_at_the_bound_is_exit_9 "bound: still running at --timeout-min is exit 9"
 run_test test_gh_failures_are_exit_3 "gh: every failed gh call is exit 3, never a pass"
+run_test test_a_transient_join_or_poll_failure_is_exit_3 "gh: a failed join or poll listing is exit 3, not \"no runs\""
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
 
 generate_report

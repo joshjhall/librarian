@@ -187,7 +187,11 @@ fi
 # --- 2. Reuse / 3. Join ------------------------------------------------------------
 run_id=""
 src=""
-latest="$(runs_on_sha | command sed -n 1p)"
+# Each listing is captured on its own line so a gh failure (die_gh, exit 3)
+# propagates: inside a pipeline, an awk/sed tail, or a here-string, the
+# substitution's status is lost and a failed lookup reads as "no runs".
+listing="$(runs_on_sha)" || exit $?
+latest="${listing%%$'\n'*}"
 if [ -n "$latest" ]; then
     read -r l_id l_status l_concl _ <<<"$latest"
     if [ "$l_status" = "completed" ] && [ "$l_concl" = "success" ]; then
@@ -195,6 +199,7 @@ if [ -n "$latest" ]; then
         emit pass reused "$l_id" 0
     fi
 fi
+dispatched="$(runs_on_sha workflow_dispatch)" || exit $?
 while read -r r_id r_status _ _; do
     [ -n "${r_id:-}" ] || continue
     if [ "$r_status" != "completed" ]; then
@@ -202,15 +207,16 @@ while read -r r_id r_status _ _; do
         src=joined
         break
     fi
-done <<<"$(runs_on_sha workflow_dispatch)"
+done <<<"$dispatched"
 
 # --- 4. Dispatch -------------------------------------------------------------------
 if [ -z "$run_id" ]; then
-    before=" $(runs_on_sha workflow_dispatch | command awk '{ printf "%s ", $1 }')"
+    before=" $(command printf '%s\n' "$dispatched" | command awk '{ printf "%s ", $1 }')"
     gh_q workflow run "$workflow" --ref "$branch" >/dev/null
     command printf 'ci-full-run: dispatched %s on %s for %s\n' "$workflow" "$branch" "$head" >&2
     waited=0
     while [ -z "$run_id" ]; do
+        dispatched="$(runs_on_sha workflow_dispatch)" || exit $?
         while read -r r_id _ _ _; do
             [ -n "${r_id:-}" ] || continue
             case "$before" in
@@ -220,10 +226,11 @@ if [ -z "$run_id" ]; then
                     break
                     ;;
             esac
-        done <<<"$(runs_on_sha workflow_dispatch)"
+        done <<<"$dispatched"
         [ -z "$run_id" ] || break
         if [ "$waited" -ge "$dispatch_wait" ]; then
-            read -r cur _ <<<"$(current_head)" || true
+            cur_line="$(current_head)" || exit $?
+            read -r cur _ <<<"$cur_line" || true
             if [ "${cur:-}" != "$head" ]; then
                 command printf 'ci-full-run: the branch moved to %s while the dispatch registered\n' "${cur:-?}" >&2
                 emit head-moved dispatched "" 4
