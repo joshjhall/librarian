@@ -85,7 +85,9 @@ EOF
 # Table-driven over the boundary shapes the `^[1-9][0-9]*$` guard exists for:
 # zero (sleep 0 would fire the bound instantly), a negative, a leading zero, and
 # a word. Each run also asserts the FAST failure is not misreported as a timeout
-# — the note is reserved for rc 124, never any non-zero fetch.
+# — the timeout note is reserved for rc 124 — and that it gets the generic
+# "did not complete (rc 128)" note instead, pinning that branch apart from
+# bounded_run's own rc 2 (covered below).
 test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults() {
     local sb val n=92
     for val in abc 0 -5 08; do
@@ -101,6 +103,8 @@ test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults() {
             "the warning for '$val' names the default it falls back to"
         assert_not_contains "$RUN_OUT" "timed out" \
             "a fast-failing fetch under '$val' is not reported as a timeout"
+        assert_contains "$RUN_OUT" "did not complete (rc 128)" \
+            "a fetch that ran and failed under '$val' is reported with git's rc"
         # git's own refusal proves the fetch RAN and its stderr was relayed
         # through bounded_run's merged capture, not swallowed by it.
         assert_contains "$RUN_OUT" "transport 'https' not allowed" \
