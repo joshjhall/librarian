@@ -24,7 +24,8 @@
 #   bash bin/baseline-tool-pin.sh sha256  <tool>-<arch>   e.g. sha256 rumdl-x86_64
 #
 # Output: the bare value plus one newline. FAILS LOUD (non-zero, message on
-# stderr) on a missing file, a missing key, a malformed value, or a bad verb.
+# stderr) on a missing file, a missing or duplicated key, a malformed value, or
+# a bad verb.
 # An empty answer would degrade a caller to an unpinned or unverified download,
 # which is the bug this exists to prevent (CLAUDE.md § Runtime policy). As with
 # bin/ruff-version.sh, resolve the value on its own line with `|| exit 1`. An
@@ -64,7 +65,7 @@ case "$verb" in
         # Literal key equality, not a regex, so a tool name is never a pattern.
         value="$(command awk -F= -v k="$key" '
             /^[[:space:]]*#/ { next }
-            $1 == k { sub(/^[^=]*=/, ""); print; exit }
+            $1 == k { sub(/^[^=]*=/, ""); print }
         ' "$VERSIONS_FILE")"
         src="$VERSIONS_FILE"
         # X.Y.Z with an optional pre-release (conform pins 0.1.0-alpha.33).
@@ -74,7 +75,7 @@ case "$verb" in
         require_file "$SHA256_FILE"
         value="$(command awk -v k="$key" '
             /^[[:space:]]*#/ { next }
-            $1 == k { print $2; exit }
+            $1 == k { print $2 }
         ' "$SHA256_FILE")"
         src="$SHA256_FILE"
         shape='^[0-9a-f]{64}$'
@@ -88,6 +89,17 @@ if [ -z "$value" ]; then
     command printf 'ERROR: no %s entry for %s in %s.\n' "$verb" "$key" "$src" >&2
     exit 1
 fi
+
+# Both lookups print EVERY matching row, so two rows for one key arrive as two
+# lines. Refuse that. Taking the first would silently pick one: a hand bump that
+# appends a new `rumdl=` line without deleting the old one would install the
+# stale version, and its own sha row would still verify.
+case "$value" in
+    *$'\n'*)
+        command printf 'ERROR: duplicate %s entry for %s in %s.\n' "$verb" "$key" "$src" >&2
+        exit 1
+        ;;
+esac
 
 # A here-string, not a pipe: `grep -q` under pipefail can invert a match (#932).
 if ! command grep -qE "$shape" <<<"$value"; then

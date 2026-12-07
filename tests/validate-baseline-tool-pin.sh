@@ -38,9 +38,10 @@ GOOD_SHA="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 WORK="$(command mktemp -d)" || exit 2
 trap 'command rm -rf "$WORK"' EXIT
 
-command printf '# comment\nalpha=1.2.3\nbeta=0.1.0-alpha.33\nbad=1.2\nempty=\n' >"$WORK/versions"
-command printf '# comment\nalpha-x86_64 %s\nshort-x86_64 abc123\nupper-x86_64 %s\n' \
-    "$GOOD_SHA" "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF" >"$WORK/sha"
+command printf '# comment\nalpha=1.2.3\nbeta=0.1.0-alpha.33\nbad=1.2\nempty=\ndup=1.0.0\ndup=2.0.0\n' >"$WORK/versions"
+command printf '# comment\nalpha-x86_64 %s\nshort-x86_64 abc123\nupper-x86_64 %s\ndup-x86_64 %s\ndup-x86_64 %s\n' \
+    "$GOOD_SHA" "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF" \
+    "$GOOD_SHA" "$GOOD_SHA" >"$WORK/sha"
 
 # run_reader <args...>: runs the reader on the fixtures and sets OUT, ERR and RC.
 # The status is absorbed explicitly because the harness turns on `set -e`.
@@ -81,6 +82,19 @@ test_missing_key_fails_loud() {
     run_reader version empty
     assert_exit 1 "$RC" "an empty value fails"
     assert_contains "$ERR" "no version entry for empty" "an empty value reads as missing"
+}
+
+test_duplicate_key_fails_loud() {
+    # Two rows for one key must refuse, never pick one. Even IDENTICAL sha rows
+    # refuse: the reader cannot tell a harmless repeat from a half-done bump.
+    run_reader version dup
+    assert_exit 1 "$RC" "a duplicated version key fails"
+    assert_output_empty "$OUT" "nothing on stdout for a duplicated key"
+    assert_contains "$ERR" "duplicate version entry for dup" "names the duplicated key"
+
+    run_reader sha256 dup-x86_64
+    assert_exit 1 "$RC" "a duplicated sha key fails"
+    assert_contains "$ERR" "duplicate sha256 entry for dup-x86_64" "names the duplicated sha key"
 }
 
 test_key_is_literal_not_a_pattern() {
@@ -201,6 +215,7 @@ test_workflows_install_the_pinned_rumdl() {
 run_test test_version_happy_path "version resolves X.Y.Z and pre-release pins"
 run_test test_sha256_happy_path "sha256 resolves a 64-hex pin"
 run_test test_missing_key_fails_loud "a missing or empty key fails loud"
+run_test test_duplicate_key_fails_loud "a duplicated key fails loud"
 run_test test_key_is_literal_not_a_pattern "the key is matched literally"
 run_test test_malformed_values_fail_loud "a malformed version or sha fails loud"
 run_test test_missing_file_fails_loud "a missing pin file fails loud"
