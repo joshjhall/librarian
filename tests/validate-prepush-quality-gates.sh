@@ -7,11 +7,14 @@
 # suite, never less. So every undecidable input below is a required full run,
 # and the decidable ones must produce exactly the right list.
 #
-#   - existing remote branch    -> diff <remote-sha> <local-sha>
+#   - fast-forward push         -> diff <remote-sha> <local-sha>
+#   - rewritten push (remote sha not an ancestor: rebase + force-push)
+#                               -> diff from the merge-base with the base ref,
+#                                  so main's commits never widen the list (#1318)
 #   - new branch (zero sha)     -> diff from the merge-base with the base ref
 #   - pure delete               -> nothing runs (#1054 short-circuit kept)
 #   - empty / garbage stdin, an unknown local or remote sha, a new ref with no
-#     resolvable base           -> FULL suite, with the reason printed
+#     resolvable base (new or rewritten) -> FULL suite, with the reason printed
 #   - LIBRARIAN_PREPUSH_FULL=1  -> FULL suite
 #   - LIBRARIAN_PREPUSH_SERIAL=1 -> no --parallel
 #
@@ -242,6 +245,67 @@ test_empty_range_still_runs_the_runner() {
     assert_not_contains "$out" "skipped" "an empty range is not treated as a pure delete"
 }
 
+# rebase_fixture — main gains a commit touching tests/lib/ (shared plumbing that
+# forces the FULL suite), origin/main moves to it, and feature is rebased onto
+# it. Sets C_MAIN and C4R (the rebased feature tip). Rebuilt from C2 on every
+# call so each test gets a fresh, identical shape. Restore with
+# `g update-ref refs/remotes/origin/main "$C2"` when done.
+rebase_fixture() {
+    g checkout -q -B main "$C2"
+    command mkdir -p "$R/tests/lib"
+    echo m >"$R/tests/lib/m.sh"
+    g add -A && g commit -qm c_main
+    C_MAIN="$(g rev-parse HEAD)"
+    g update-ref refs/remotes/origin/main "$C_MAIN"
+    g checkout -q -B rebased "$C_MAIN"
+    g cherry-pick "$C3" "$C4" >/dev/null
+    C4R="$(g rev-parse HEAD)"
+    g checkout -q feature
+}
+
+test_rebased_force_push_diffs_from_merge_base() {
+    # #1318: rebase onto main, then force-push. The remote sha (C4) is the OLD
+    # tip on the old base; diffing C4..C4R would pull in main's c2 and c_main,
+    # and c_main's tests/lib/ path would force the full suite for work that is
+    # not on this branch. The list must be the branch's own paths only.
+    local out
+    rebase_fixture
+    out="$(wrap "refs/heads/feature $C4R refs/heads/feature $C4
+")"
+    g update-ref refs/remotes/origin/main "$C2"
+    assert_contains "$out" "ARGS: --parallel --changed-files" "a rebased force-push is narrowed, not run full"
+    assert_contains "$out" "LIST:
+plugins/x.sh
+tests/y.sh" "the list is the branch's own paths since the new merge-base"
+    assert_not_contains "$out" "tests/lib/m.sh" "main's commit landed during the rebase is NOT listed"
+    assert_not_contains "$out" "b.txt" "main's earlier commit is NOT listed"
+}
+
+test_non_ancestor_without_base_runs_full() {
+    local out
+    rebase_fixture
+    g update-ref -d refs/remotes/origin/main
+    out="$(wrap "refs/heads/feature $C4R refs/heads/feature $C4
+")"
+    g update-ref refs/remotes/origin/main "$C2"
+    assert_full_run "$out" "non-fast-forward push of refs/heads/feature has no resolvable base" \
+        "non-ancestor remote sha, no base ref"
+}
+
+test_non_ancestor_honours_base_ref() {
+    # The rewritten-push base comes from the same chain as a new ref's, so
+    # PREPUSH_BASE_REF wins over origin/main: basing on C3' leaves only y.sh.
+    local out c3r
+    rebase_fixture
+    c3r="$(g rev-parse "$C4R^")"
+    out="$(wrap "refs/heads/feature $C4R refs/heads/feature $C4
+" PREPUSH_BASE_REF="$c3r")"
+    g update-ref refs/remotes/origin/main "$C2"
+    assert_contains "$out" "LIST:
+tests/y.sh" "PREPUSH_BASE_REF picks the rewritten push's merge-base"
+    assert_not_contains "$out" "plugins/x.sh" "paths below the override base are not listed"
+}
+
 test_wrapper_is_executable() {
     assert_true "[ -x '$WRAPPER' ]" "bin/prepush-quality-gates.sh is executable"
 }
@@ -261,6 +325,9 @@ run_test test_runner_exit_code_propagates "the runner's failure fails the hook"
 run_test test_multi_ref_push_unions_and_skips_deletes "multi-ref push: union of ranges, deletes contribute nothing"
 run_test test_rename_lists_both_paths "rename: both the old and the new path are listed"
 run_test test_empty_range_still_runs_the_runner "empty range: the runner still runs"
+run_test test_rebased_force_push_diffs_from_merge_base "rebased force-push: the list is merge-base..local, not old-tip..local (#1318)"
+run_test test_non_ancestor_without_base_runs_full "non-ancestor remote sha with no resolvable base: full suite"
+run_test test_non_ancestor_honours_base_ref "non-ancestor remote sha: PREPUSH_BASE_REF overrides the merge-base ref"
 run_test test_wrapper_is_executable "the wrapper is executable"
 
 generate_report
