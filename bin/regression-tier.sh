@@ -180,6 +180,9 @@ added below as a comment."
         # loud (exit 2) if the retry fails too.
         local label_err
         label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
+        # This lands in a possibly public issue body: one line, bounded length.
+        # ${v:0:N} is character-safe under a UTF-8 locale, unlike cut/awk on BSD.
+        [ "${#label_err}" -le 200 ] || label_err="${label_err:0:200}..."
         command printf 'WARNING: gh issue create with labels %s failed (%s); retrying unlabelled\n' \
             "$TRACKING_LABELS" "$label_err" >&2
         body="${body}

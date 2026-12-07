@@ -343,6 +343,17 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_contains "$RP_OUT" "WARNING: gh issue create with labels type/chore,component/tests failed (could not add label" \
         "the retry is announced on stderr with gh's error"
     assert_contains "$RP_OUT" "opened tracking issue (unlabelled)" "and reports it opened unlabelled"
+
+    # gh's error is quoted into the issue body, so a runaway line is capped.
+    local long
+    long="$(command printf 'x%.0s' $(command seq 1 500))"
+    d="$WORKDIR/gh-nolabel-long"
+    gh_stub "$d" none nolabel
+    command sed -i.bak "s/could not add label: 'type\/chore' not found/$long/" "$d/gh"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a long gh error still opens the issue"
+    assert_not_contains "$(command cat "$d/calls.log")" "$long" "the quoted gh error is not embedded whole"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: ${long:0:200}...)" "it is capped at 200 chars, marked"
 }
 
 test_report_fails_loud_when_gh_fails() {
