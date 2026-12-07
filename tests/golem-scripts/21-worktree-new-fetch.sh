@@ -27,8 +27,9 @@ _fetch_set_remote() {
         git -C "$sb" config --local protocol.allow never
 }
 
-# _fetch_rec_stub <file> <realgit> <log> — a git stub whose `fetch` RECORDS
-# its environment and argv to <log> as `GIT_TERMINAL_PROMPT|argv` (#1363), then
+# _fetch_rec_stub <file> <realgit> <log> — a git stub whose `fetch` APPENDS
+# one `GIT_TERMINAL_PROMPT|argv` line to <log> (#1363) — appended, so an
+# exact-match assertion on the whole log also catches a second fetch — then
 # prints a marker to stderr and succeeds; every other call reaches the real git.
 # The record is what pins GIT_TERMINAL_PROMPT=0 and the argument order: a stub
 # that only branched on `$1 = fetch` let both regress unnoticed.
@@ -36,7 +37,7 @@ _fetch_rec_stub() {
     command cat >"$1" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = fetch ]; then
-    printf '%s|%s\n' "\${GIT_TERMINAL_PROMPT:-unset}" "\$*" >"$3"
+    printf '%s|%s\n' "\${GIT_TERMINAL_PROMPT:-unset}" "\$*" >>"$3"
     echo "stub-fetch-ran-ok" >&2
     exit 0
 fi
