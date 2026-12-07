@@ -94,7 +94,27 @@ A bare comment mention does not count. Two new fixtures cover it:
 
 ## AC1: live forced failure
 
-**DEFERRED (post-merge).** Recipe:
+**VERIFIED — live, 2026-12-07**, by the orchestrator after PR #1336 merged. All
+three dispatches ran on `main`.
+
+| Step | Run | Commit | Result |
+| ---- | --- | ------ | ------ |
+| 1. Seeded dispatch | [47886616311](https://github.com/joshjhall/librarian/actions/runs/47886616311) | `a7d07e4` | `regression` **failure**; `report` **success**; opened #1340 with the run URL and the failed gates |
+| 4. Second seeded dispatch | [47888830161](https://github.com/joshjhall/librarian/actions/runs/47888830161) | `812f764` | `regression` **failure**; `report` **success**; **commented on #1340**, and #1340 stayed the only open tracker (no duplicate) |
+| 5. Clean dispatch, after closing #1340 | [47892137102](https://github.com/joshjhall/librarian/actions/runs/47892137102) | `812f764` | `regression` **success**; `report` **skipped**; no tracker opened |
+
+One difference from the expectation in step 2 below. The seeded runs failed
+**two** sweeps, not one: `lint-shell-portability(failure) validate-lint-gates(failure)`.
+The second is the whole-tree shellcheck arm (`the shell gate really runs when
+shellcheck is present (#571)`). It flagged the seeded file's `declare -A seeded=()`
+as SC2034 (unused variable, warning severity). That was reproduced locally:
+`shellcheck --severity=warning` on the same two-line file exits 1 with SC2034.
+It is the seed, not a defect on `main`, as the clean step-5 run on the same
+commit shows. It also shows that the full sweep catches what the smoke subset
+does not. Step 3's verdict-step wording is still accurate, because it names
+`lint-shell-portability(failure)`.
+
+The recipe follows, unchanged, so it can be re-run.
 
 1. Dispatch with the seeded defect. The input plants a `declare -A` script
    before the sweeps run:
