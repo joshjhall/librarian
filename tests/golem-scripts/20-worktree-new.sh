@@ -535,6 +535,16 @@ _cred_set_remote() {
         git -C "$sb" remote add "$name" "$url"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
         git -C "$sb" update-ref "refs/remotes/$name/main" HEAD
+    # Keep the fixture OFF the network (#1341). worktree-new.sh's best-effort
+    # `git fetch <remote> <branch> || true` otherwise dials the real host: the
+    # github.com:8443 fixture sat in curl's 75 s connect timeout (75 of the
+    # fragment's 83 s, measured), and every other remote here made a live
+    # https/ssh round trip. Refusing every transport makes the fetch fail in ~1 ms
+    # down the same `|| true` arm it already took. It is LOCAL config, so the
+    # script's env scrub cannot drop it, and `git remote get-url`, the input the
+    # credential-host derivation reads, is unaffected.
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sb" config --local protocol.allow never
 }
 
 # --local ON BOTH READS, matching the scope worktree-new.sh writes (#932).
