@@ -1,0 +1,399 @@
+#!/usr/bin/env bash
+# Per-fragment selection inside a split suite (#1330): tests/lib/fragment-select.sh
+# and the dispatch filter it feeds in tests/lib/fragments.sh's run_fragment_test.
+#
+# A fixture tree pins each mapping rule and each fail-toward-all rule with a
+# case that would select the WRONG set if the rule were missing — the alias case
+# fails without alias tokens, the `$WORKDIR` case fails with a substring match,
+# the helper case fails without the shared-library indirection, and so on. Then
+# the real tree: a golem-launch.sh push selects the launch fragments and not the
+# work-registry one, and a real narrowed run of validate-golem-scripts.sh
+# dispatches one fragment, says so, and still exits 0.
+#
+# Lives in shard 20-golem beside validate-golem-scripts.sh: its real-run case
+# sources golem-sandbox.sh, which must stay in that one sequential shard.
+#
+# Pure bash + coreutils; bash-3.2 clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SELECT_LIB="$SCRIPT_DIR/lib/fragment-select.sh"
+FRAGMENTS_LIB="$SCRIPT_DIR/lib/fragments.sh"
+GOLEM_SUITE="$SCRIPT_DIR/validate-golem-scripts.sh"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "per-fragment selection in a split suite (#1330)"
+
+SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/frag-select-test.XXXXXX")"
+trap 'command rm -rf "$SANDBOX"' EXIT
+
+# --- Fixture tree ------------------------------------------------------------
+# root/tests/validate-x.sh            entry: SCRIPTS + four aliases
+# root/tests/x-frags/NN-*.sh          five fragments
+# root/tests/lib/x-sandbox.sh         shared lib: two helpers + one top-level line
+# root/plugins/p/scripts/*.sh         gamma sources base; the rest stand alone
+FX="$SANDBOX/root"
+FX_ENTRY="$FX/tests/validate-x.sh"
+FX_FRAGS="$FX/tests/x-frags"
+FX_LIB="$FX/tests/lib/x-sandbox.sh"
+FX_SCRIPTS="$FX/plugins/p/scripts"
+
+build_fixture() {
+    command mkdir -p "$FX_FRAGS" "$FX/tests/lib" "$FX_SCRIPTS"
+    # shellcheck disable=SC2016  # fixture text, never expanded here
+    {
+        command printf '%s\n' 'SCRIPTS="$REPO_ROOT/plugins/p/scripts"'
+        command printf '%s\n' '    ALPHA="$SCRIPTS/alpha.sh"'
+        command printf '%s\n' '    WORK="$SCRIPTS/work.sh"'
+        command printf '%s\n' '    ORPHAN="$SCRIPTS/orphan.sh"'
+    } >"$FX_ENTRY"
+    # shellcheck disable=SC2016
+    command printf '%s\n' 'test_a() { "$REAL_BASH" "$ALPHA"; }' >"$FX_FRAGS/10-a.sh"
+    # shellcheck disable=SC2016
+    command printf '%s\n' 'test_b() { cd "$WORKDIR"; run_beta; }' >"$FX_FRAGS/20-b.sh"
+    # shellcheck disable=SC2016
+    command printf '%s\n' 'test_c() { bash "$SCRIPTS/gamma.sh"; }' >"$FX_FRAGS/30-c.sh"
+    # shellcheck disable=SC2016
+    command printf '%s\n' 'test_d() { "$REAL_BASH" "${WORK}" list; }' >"$FX_FRAGS/40-d.sh"
+    command printf '%s\n' 'test_e() { helper2; }' >"$FX_FRAGS/50-e.sh"
+    # shellcheck disable=SC2016
+    {
+        command printf '%s\n' '# alpha.sh is only mentioned in this comment'
+        command printf '%s\n' 'TOPVAR="$SCRIPTS/top.sh"'
+        command printf '%s\n' 'run_beta() {'
+        command printf '%s\n' '    "$REAL_BASH" "$SCRIPTS/beta.sh"'
+        command printf '%s\n' '}'
+        command printf '%s\n' 'helper2() {'
+        command printf '%s\n' '    run_beta x'
+        command printf '%s\n' '}'
+    } >"$FX_LIB"
+    local s
+    for s in alpha beta base work orphan top; do
+        command printf '%s\n' ': fixture script' >"$FX_SCRIPTS/$s.sh"
+    done
+    # shellcheck disable=SC2016
+    command printf '%s\n' '. "$SCRIPT_DIR/base.sh"' >"$FX_SCRIPTS/gamma.sh"
+}
+build_fixture
+
+FX_DECLARED="$(command printf '%s\n' 10-a.sh 20-b.sh 30-c.sh 40-d.sh 50-e.sh)"
+
+# fx_select <path...> — run select_fragments over the fixture with the given
+# changed paths. Prints `SEL:<sorted selection, space-joined>|` (empty = ALL)
+# followed by the function's own line. The `|` makes every assertion EXACT:
+# without it `SEL:10-a.sh` is a prefix of `SEL:10-a.sh 60-f.sh`, and an
+# over-selection passes.
+fx_select() {
+    local list="$SANDBOX/changed.$$.$RANDOM"
+    command printf '%s\n' "$@" >"$list"
+    (
+        # shellcheck source=tests/lib/fragment-select.sh
+        . "$SELECT_LIB"
+        # FX_STUB: a file sourced AFTER the lib, to replace one of its helpers
+        # and drive select_fragments' own error branches end to end.
+        if [ -n "${FX_STUB:-}" ]; then
+            # shellcheck source=/dev/null
+            . "$FX_STUB"
+        fi
+        _FRAG_DIR="$FX_FRAGS"
+        _FRAG_DECLARED="$FX_DECLARED"
+        out="$(
+            PREPUSH_CHANGED_FILES="$list" select_fragments "$FX" "$FX_ENTRY" "$FX_SCRIPTS" "$FX_LIB" 2>&1
+            command printf '\n#SEL#%s' "$_FRAG_SELECTED"
+        )"
+        sel="${out##*#SEL#}"
+        command printf 'SEL:%s|\n%s\n' \
+            "$(command printf '%s\n' "$sel" | command awk 'NF' | LC_ALL=C command sort | command tr '\n' ' ' | command sed 's/ $//')" \
+            "${out%%#SEL#*}"
+    )
+}
+
+# --- Mapping rules -----------------------------------------------------------
+
+test_alias_selects_its_fragment() {
+    local out
+    out="$(fx_select plugins/p/scripts/alpha.sh)"
+    assert_contains "$out" "SEL:10-a.sh|" "alpha.sh selects the fragment that says \$ALPHA, only"
+    assert_contains "$out" "running 1 of 5 fragments" "and reports the narrowing"
+}
+
+test_alias_is_word_bounded() {
+    local out
+    out="$(fx_select plugins/p/scripts/work.sh)"
+    assert_contains "$out" "SEL:40-d.sh|" \
+        "work.sh selects \${WORK}, not the fragment that only says \$WORKDIR"
+}
+
+test_shared_lib_helper_is_followed() {
+    local out
+    out="$(fx_select plugins/p/scripts/beta.sh)"
+    assert_contains "$out" "SEL:20-b.sh 50-e.sh|" \
+        "beta.sh selects the fragment calling run_beta AND the one calling helper2 (transitive)"
+}
+
+test_sourcing_closure_is_followed() {
+    local out
+    out="$(fx_select plugins/p/scripts/base.sh)"
+    assert_contains "$out" "SEL:30-c.sh|" "base.sh selects the fragment of gamma.sh, which sources it"
+}
+
+# Two hops: delta sources gamma sources base. A one-pass closure would stop at
+# gamma and miss 70-g.sh, which only names delta.
+test_sourcing_closure_is_transitive() {
+    local out
+    # shellcheck disable=SC2016  # fixture text, never expanded here
+    command printf '%s\n' '. "$SCRIPT_DIR/gamma.sh"' >"$FX_SCRIPTS/delta.sh"
+    # shellcheck disable=SC2016
+    command printf '%s\n' 'test_g() { bash "$SCRIPTS/delta.sh"; }' >"$FX_FRAGS/70-g.sh"
+    out="$(FX_DECLARED="$FX_DECLARED
+70-g.sh" fx_select plugins/p/scripts/base.sh)"
+    command rm -f "$FX_SCRIPTS/delta.sh" "$FX_FRAGS/70-g.sh"
+    assert_contains "$out" "SEL:30-c.sh 70-g.sh|" "base.sh reaches delta.sh's fragment through gamma.sh"
+}
+
+test_fragment_file_selects_itself() {
+    local out
+    out="$(fx_select tests/x-frags/30-c.sh)"
+    assert_contains "$out" "SEL:30-c.sh|" "an edited fragment selects exactly itself"
+}
+
+test_union_over_paths() {
+    local out
+    out="$(fx_select plugins/p/scripts/alpha.sh tests/x-frags/40-d.sh)"
+    assert_contains "$out" "SEL:10-a.sh 40-d.sh|" "two changed paths select the union"
+}
+
+test_fragment_comment_is_not_a_dependency() {
+    local out
+    command printf '%s\n' '# alpha.sh is discussed here, never run' 'test_f() { :; }' >"$FX_FRAGS/60-f.sh"
+    out="$(FX_DECLARED="$FX_DECLARED
+60-f.sh" fx_select plugins/p/scripts/alpha.sh)"
+    command rm -f "$FX_FRAGS/60-f.sh"
+    assert_contains "$out" "SEL:10-a.sh|" "a fragment that only MENTIONS alpha.sh in a comment is not selected"
+}
+
+test_lib_comment_does_not_force_all() {
+    local out
+    out="$(fx_select plugins/p/scripts/alpha.sh)"
+    assert_not_contains "$out" "ALL" "a shared-lib COMMENT naming alpha.sh runs nothing, so forces nothing"
+}
+
+# --- Fail toward running more ------------------------------------------------
+
+assert_all() { # <out> <why-substring> <label>
+    assert_contains "$1" "SEL:|" "$3: nothing is filtered"
+    assert_contains "$1" "ALL 5 fragments" "$3: reported as ALL"
+    assert_contains "$1" "$2" "$3: with the reason"
+}
+
+test_top_level_lib_line_forces_all() {
+    assert_all "$(fx_select plugins/p/scripts/top.sh)" "top level of a shared library" "top.sh"
+}
+
+test_entry_only_name_forces_all() {
+    assert_all "$(fx_select plugins/p/scripts/orphan.sh)" "but by no fragment" "an alias no fragment uses"
+}
+
+test_shared_plumbing_forces_all() {
+    assert_all "$(fx_select tests/lib/harness.sh)" "shared suite plumbing" "tests/lib/**"
+    assert_all "$(fx_select tests/validate-x.sh)" "shared suite plumbing" "the entry point"
+    assert_all "$(fx_select plugins/p/scripts/alpha.sh tests/lib/x-sandbox.sh)" \
+        "shared suite plumbing" "plumbing among mapped paths"
+}
+
+test_undeclared_fragment_forces_all() {
+    assert_all "$(fx_select tests/x-frags/99-new.sh)" "not declared" "an undeclared fragment"
+}
+
+test_unsafe_path_characters_force_all() {
+    assert_all "$(fx_select 'plugins/p/scripts/al|pha.sh')" "characters outside" "a path with a sed/ERE metachar"
+}
+
+test_matcher_error_is_not_no_match() {
+    local rc=0
+    (
+        . "$SELECT_LIB"
+        _frag_names '(' "$FX_FRAGS/10-a.sh"
+    ) || rc=$?
+    assert_equals "2" "$rc" "an invalid ERE reports 2 (error), distinct from 1 (no match)"
+    rc=0
+    (
+        . "$SELECT_LIB"
+        _frag_lib_expand '(' "$FX_LIB" >/dev/null
+    ) || rc=$?
+    assert_equals "2" "$rc" "a shared-lib matcher error forces ALL, never reads as no helper"
+}
+
+test_unreadable_file_is_not_no_match() {
+    local rc=0 unreadable="$SANDBOX/unreadable.sh"
+    command printf '%s\n' 'test_u() { run_alpha; }' >"$unreadable"
+    command chmod 000 "$unreadable"
+    if [ -r "$unreadable" ]; then # root reads through mode 000
+        command chmod 644 "$unreadable"
+        skip_test "running as root: mode 000 does not make a file unreadable"
+        return 0
+    fi
+    (
+        . "$SELECT_LIB"
+        _frag_names 'run_alpha' "$unreadable"
+    ) || rc=$?
+    assert_equals "2" "$rc" "an unreadable fragment reports 2, never a clean no-match"
+    rc=0
+    (
+        . "$SELECT_LIB"
+        _frag_lib_expand 'run_alpha' "$unreadable" >/dev/null
+    ) || rc=$?
+    command chmod 644 "$unreadable"
+    assert_equals "2" "$rc" "an unreadable shared lib forces ALL, never reads as no helper"
+}
+
+test_matcher_error_reaches_select_fragments() {
+    local stub="$SANDBOX/stub.sh"
+    command printf '%s\n' '_frag_names() { return 2; }' >"$stub"
+    assert_all "$(FX_STUB="$stub" fx_select plugins/p/scripts/alpha.sh)" \
+        "matching plugins/p/scripts/alpha.sh against" "a per-fragment matcher error inside select_fragments"
+    command printf '%s\n' '_frag_lib_expand() { return 2; }' >"$stub"
+    assert_all "$(FX_STUB="$stub" fx_select plugins/p/scripts/alpha.sh)" \
+        "or the match failed" "a shared-lib matcher error inside select_fragments"
+}
+
+test_never_runs_zero() {
+    assert_all "$(fx_select README.md)" "never run zero" "a path no fragment names"
+}
+
+test_unset_or_unreadable_list() {
+    local out
+    out="$(
+        . "$SELECT_LIB"
+        _FRAG_DIR="$FX_FRAGS" _FRAG_DECLARED="$FX_DECLARED"
+        unset PREPUSH_CHANGED_FILES
+        select_fragments "$FX" "$FX_ENTRY" "$FX_SCRIPTS" "$FX_LIB"
+        command printf 'SEL:%s|' "$_FRAG_SELECTED"
+    )"
+    assert_equals "SEL:|" "$out" "unset: silent, and nothing is filtered (CI / just test)"
+    out="$(
+        . "$SELECT_LIB"
+        _FRAG_DIR="$FX_FRAGS" _FRAG_DECLARED="$FX_DECLARED"
+        PREPUSH_CHANGED_FILES="$SANDBOX/does-not-exist" \
+            select_fragments "$FX" "$FX_ENTRY" "$FX_SCRIPTS" "$FX_LIB"
+        command printf 'SEL:%s|' "$_FRAG_SELECTED"
+    )"
+    assert_contains "$out" "ALL fragments — changed-file list unreadable" "unreadable: says ALL"
+    assert_contains "$out" "SEL:|" "unreadable: nothing is filtered"
+}
+
+# --- The dispatch filter in fragments.sh -------------------------------------
+
+test_run_fragment_test_filters_and_notes_once() {
+    local out
+    out="$(
+        run_test() { command printf 'RAN:%s\n' "$1"; }
+        # shellcheck source=tests/lib/fragments.sh
+        . "$FRAGMENTS_LIB"
+        _FRAG_OWNERS="test_a	10-a.sh
+test_b	20-b.sh
+test_b2	20-b.sh
+"
+        _FRAG_SELECTED="10-a.sh"
+        run_fragment_test test_a "a"
+        run_fragment_test test_b "b"
+        run_fragment_test test_b2 "b2"
+        run_fragment_test test_unowned "no owner"
+    )"
+    assert_contains "$out" "RAN:test_a" "a selected fragment's test is dispatched"
+    assert_not_contains "$out" "RAN:test_b" "an unselected fragment's tests are not"
+    assert_contains "$out" "RAN:test_unowned" "a test with no owning fragment always runs"
+    assert_equals "1" "$(command printf '%s\n' "$out" | command grep -c '^\[narrowed fragment\] 20-b.sh')" \
+        "the narrowed note is printed once per fragment, not once per test"
+    assert_not_contains "$out" "[NARROWED]" "and never with run-all's stage prefix, which its summary counts"
+}
+
+test_run_fragment_test_unfiltered_by_default() {
+    local out
+    out="$(
+        run_test() { command printf 'RAN:%s\n' "$1"; }
+        . "$FRAGMENTS_LIB"
+        _FRAG_OWNERS="test_a	10-a.sh
+test_b	20-b.sh
+"
+        run_fragment_test test_a "a"
+        run_fragment_test test_b "b"
+    )"
+    assert_contains "$out" "RAN:test_a" "no selection: test_a runs"
+    assert_contains "$out" "RAN:test_b" "no selection: test_b runs"
+    assert_not_contains "$out" "narrowed fragment" "no selection: nothing is noted"
+}
+
+# --- Real tree ---------------------------------------------------------------
+
+real_select() { # <changed path> — select over the real golem-scripts suite
+    local list="$SANDBOX/real.$RANDOM"
+    command printf '%s\n' "$1" >"$list"
+    (
+        . "$SELECT_LIB"
+        _FRAG_DIR="$SCRIPT_DIR/golem-scripts"
+        _FRAG_DECLARED="$(command find "$_FRAG_DIR" -maxdepth 1 -name '*.sh' | command sed 's|.*/||' | LC_ALL=C command sort)"
+        PREPUSH_CHANGED_FILES="$list" select_fragments "$REPO_ROOT" "$GOLEM_SUITE" \
+            "$REPO_ROOT/plugins/workflow/scripts" "$SCRIPT_DIR/lib/golem-sandbox.sh" >/dev/null
+        command printf '%s\n' "$_FRAG_SELECTED"
+    )
+}
+
+test_real_launch_push_selects_launch_fragments() {
+    local sel
+    sel="$(real_select plugins/workflow/scripts/golem-launch.sh)"
+    assert_not_empty "$sel" "a golem-launch.sh push narrows (not ALL)"
+    assert_contains "$sel" "10-launch.sh" "it selects the launch fragment"
+    assert_contains "$sel" "12-launch-auth.sh" "and the launch-auth fragment"
+    assert_not_contains "$sel" "95-work-registry.sh" "and not the unrelated work-registry fragment"
+}
+
+test_real_config_push_reaches_its_sourcers() {
+    local sel
+    sel="$(real_select plugins/workflow/scripts/golem-auth.sh)"
+    assert_contains "$sel" "12-launch-auth.sh" \
+        "golem-auth.sh (sourced by golem-launch.sh) selects the launch-auth fragment"
+    assert_contains "$sel" "10-launch.sh" "and, through its sourcer, the launch fragment"
+}
+
+test_real_narrowed_run_dispatches_one_fragment() {
+    local list="$SANDBOX/real-run" out rc=0
+    command printf '%s\n' tests/golem-scripts/105-collision-guard-contract.sh >"$list"
+    out="$(PREPUSH_CHANGED_FILES="$list" bash "$GOLEM_SUITE" 2>&1)" || rc=$?
+    assert_exit 0 "$rc" "a narrowed real run passes"
+    assert_contains "$out" "running 1 of " "it reports the narrowing"
+    assert_contains "$out" "[narrowed fragment] 10-launch.sh" "and names what it skipped"
+    assert_contains "$out" "fragment wiring: every golem-scripts/*.sh is sourced" \
+        "the manifest wiring guard still runs on a narrowed run"
+}
+
+run_test test_alias_selects_its_fragment "mapping: an entry-point alias maps a script to its fragment"
+run_test test_alias_is_word_bounded "mapping: an alias token is word-bounded (\$WORK is not \$WORKDIR)"
+run_test test_shared_lib_helper_is_followed "mapping: a shared-lib helper that drives the script selects its callers, transitively"
+run_test test_sourcing_closure_is_followed "mapping: a sourced script selects its sourcers' fragments"
+run_test test_sourcing_closure_is_transitive "mapping: the sourcing closure is transitive (two hops)"
+run_test test_fragment_file_selects_itself "mapping: an edited fragment selects itself"
+run_test test_union_over_paths "mapping: several paths select the union"
+run_test test_fragment_comment_is_not_a_dependency "mapping: a fragment comment is not a dependency"
+run_test test_lib_comment_does_not_force_all "mapping: a shared-lib comment is not a dependency"
+run_test test_top_level_lib_line_forces_all "fail-toward-all: a top-level shared-lib line"
+run_test test_entry_only_name_forces_all "fail-toward-all: named by the entry point but no fragment"
+run_test test_shared_plumbing_forces_all "fail-toward-all: tests/lib/** or the entry point itself"
+run_test test_undeclared_fragment_forces_all "fail-toward-all: an undeclared fragment"
+run_test test_unsafe_path_characters_force_all "fail-toward-all: a path the token escaper cannot trust"
+run_test test_matcher_error_is_not_no_match "fail-toward-all: a matcher error is not a no-match"
+run_test test_unreadable_file_is_not_no_match "fail-toward-all: an unreadable file is not a no-match"
+run_test test_matcher_error_reaches_select_fragments "fail-toward-all: a matcher error inside select_fragments selects ALL"
+run_test test_never_runs_zero "fail-toward-all: an empty selection never runs zero"
+run_test test_unset_or_unreadable_list "inactive unless PREPUSH_CHANGED_FILES is set and readable"
+run_test test_run_fragment_test_filters_and_notes_once "dispatch: run_fragment_test skips unselected fragments, notes each once"
+run_test test_run_fragment_test_unfiltered_by_default "dispatch: no selection dispatches everything"
+run_test test_real_launch_push_selects_launch_fragments "real tree: a golem-launch.sh push selects the launch fragments only"
+run_test test_real_config_push_reaches_its_sourcers "real tree: a sourced helper reaches its sourcer's fragments"
+run_test test_real_narrowed_run_dispatches_one_fragment "real tree: a narrowed run dispatches one fragment and still checks wiring"
+
+generate_report

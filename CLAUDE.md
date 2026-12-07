@@ -509,10 +509,15 @@ the full suite, serial — took **1666 s**; a push touching one plugin script
 (`plugins/workflow/scripts/context-budget.sh`) now takes **273 s** (65 stages
 ran, 76 narrowed out); the full-suite fallback, in parallel, takes **513 s**.
 Absolute numbers swing with host load (the serial run measured 1006 s earlier
-the same day), so compare within one session. The narrowed floor is
-`golem/worktree helper scripts` (~250 s): it greps all of `plugins/` and so
-always runs. **Push with a 900 s timeout** — it covers the full parallel
-fallback with headroom — or 1800 s under `LIBRARIAN_PREPUSH_SERIAL=1`. Running
+the same day), so compare within one session. `golem/worktree helper scripts`
+used to be the narrowed floor (~250 s, always-run because one fragment walked
+`plugins/`). Since #1330 its tree scans are their own always-run stage
+(`validate-golem-tree-invariants.sh`). The suite itself is path-mapped and runs
+**per fragment**: `tests/lib/fragment-select.sh` picks the fragments whose code
+names a changed path. A one-script `golem-launch.sh` push measured 263 s → 150 s.
+Add a new `plugins/`-wide scan to that gate, never to a fragment.
+**Push with a 900 s timeout** — it covers the full parallel fallback with
+headroom — or 1800 s under `LIBRARIAN_PREPUSH_SERIAL=1`. Running
 `just test` or `just lint` first pays for the same gates twice and buys no
 safety: the hook runs *after* and is what blocks the push. Run the **targeted**
 gate for what changed when it is cheap (`tests/lint-action-pins.sh` is 2 s for a

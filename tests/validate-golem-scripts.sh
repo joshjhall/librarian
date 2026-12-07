@@ -135,6 +135,15 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     105-collision-guard-contract.sh \
     110-tracks-runbook.sh
 
+# On a narrowed pre-push run only, dispatch just the fragments whose text names
+# a changed path (#1330); every other run dispatches all of them. The manifest
+# above and its wiring guard are untouched — this filters run_fragment_test.
+# golem-sandbox.sh is the shared library: a script it drives selects everything.
+# shellcheck source=tests/lib/fragment-select.sh
+source "$SCRIPT_DIR/lib/fragment-select.sh"
+select_fragments "$REPO_ROOT" "$SCRIPT_DIR/validate-golem-scripts.sh" "$SCRIPTS" \
+    "$SCRIPT_DIR/lib/golem-sandbox.sh"
+
 # --- Run all tests ----------------------------------------------------------
 
 # Every sandbox is built with `git init` + a commit, so the whole suite needs
@@ -379,7 +388,6 @@ run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_roo
 run_fragment_test test_config_git_env_scrub_vars_single_source "config.sh: GIT_ENV_SCRUB_VARS is the single source for the git-env scrub list (#356)"
 run_fragment_test test_config_golem_join_status_dir "config.sh: golem_join_status_dir joins relative, multi-segment and absolute status dirs (#1179, #949)"
 run_fragment_test test_config_golem_join_status_dir_single_source "config.sh: golem-work.sh and worktree-rm.sh share golem_join_status_dir, no inline copy (#1179)"
-run_fragment_test test_no_hand_built_status_dir_join "config.sh: no plugins/ script hand-builds \$root/\$GOLEM_STATUS_DIR; every join goes through golem_join_status_dir (#1188)"
 run_fragment_test test_worktree_rm_non_integer_exits_2 "worktree-rm: an argument that is neither a number nor a name exits 2 (#1005)"
 run_fragment_test test_worktree_rm_absent_is_noop "worktree-rm: absent issue is a clean no-op (exit 0)"
 run_fragment_test test_worktree_rm_round_trip "worktree-rm: round-trip removes worktree + branch"
@@ -642,8 +650,7 @@ run_fragment_test test_work_complete_closes_item "golem-work: complete closes th
 run_fragment_test test_work_complete_unknown_id_is_idempotent "golem-work: completing an unknown id is an idempotent no-op (#949)"
 run_fragment_test test_work_finish_closes_item "golem-work: finish closes the named item with the same on-disk event (#1209)"
 run_fragment_test test_work_finish_unknown_id_is_idempotent "golem-work: finish on an unknown id is an idempotent no-op (#1209)"
-run_fragment_test test_work_docs_never_show_refused_verb "golem-work: no workflow doc shows the worktree-refused completion verb (#1209)"
-run_fragment_test test_work_docs_never_show_git_in_description "golem-work: no workflow doc shows a register description naming a git command (#1241)"
+run_fragment_test test_work_usage_advertises_finish "golem-work: usage advertises finish, never the refused complete command (#1209)"
 run_fragment_test test_work_multiple_items_counted_independently "golem-work: items are counted and closed independently (#949)"
 run_fragment_test test_work_dead_pid_is_reaped "golem-work: bound 1 — an entry whose pid is gone is reaped on read (#949)"
 run_fragment_test test_work_live_pid_is_not_reaped "golem-work: bound 1 — an entry whose pid is alive is kept (#949)"

@@ -2,7 +2,11 @@
 # Golem, worktree, hook and workflow-decision stages (#960, re-balanced #964).
 #
 # Carries the second-largest stage: golem/worktree helper scripts, 234s after
-# #961 fixed the unbounded capture that had it reading as 1175s. Grouped by
+# #961 fixed the unbounded capture that had it reading as 1175s, and 474s on CI
+# by 2026-12-06 — growth, 362 -> 616 tests (#1330, per-fragment table in
+# docs/verification/golem-scripts-narrowing-e2e-1330.md). On a narrowed push it
+# now runs only the fragments naming a changed path (tests/lib/fragment-select.sh);
+# its plugins/-walking checks live in the always-run tree-invariants stage. Grouped by
 # area — the golem lifecycle, the PreToolUse hooks, the stop/route decision
 # helpers and the release toolchain all exercise the same sandbox machinery in
 # tests/lib/golem-sandbox.sh.
@@ -51,6 +55,8 @@ run_stage "pre-push pure-delete guard" bash "$SCRIPT_DIR/validate-push-delete-gu
 run_stage "Release toolchain coverage" bash "$SCRIPT_DIR/validate-release.sh"
 run_stage "seed-worktree-trust path validation" bash "$SCRIPT_DIR/validate-seed-worktree-trust.sh"
 run_stage "golem/worktree helper scripts" bash "$SCRIPT_DIR/validate-golem-scripts.sh"
+run_stage "golem tree-walking invariants" bash "$SCRIPT_DIR/validate-golem-tree-invariants.sh"
+run_stage "golem-scripts per-fragment selection" bash "$SCRIPT_DIR/validate-fragment-select.sh"
 run_stage "journal partial-recovery helper" bash "$SCRIPT_DIR/validate-recover-journal-partials.sh"
 run_stage "workflow wall-time stop decision" bash "$SCRIPT_DIR/validate-workflow-wall-timeout.sh"
 run_stage "CI-wait stop decision" bash "$SCRIPT_DIR/validate-ci-wait-timeout.sh"
