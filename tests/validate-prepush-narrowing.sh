@@ -452,6 +452,63 @@ test_ambient_scope_is_cleared_before_narrowing() {
         "the clear happens before narrowing decides"
 }
 
+# build_ambient_tree <dir> <run-all source> — a runnable copy of the suite entry
+# point over fixture shards (#1297). lib/ is the REAL tests/lib, so narrow.sh,
+# shards.sh and hermetic-env.sh are the code under test; only the stages are
+# fake. SHARDS is hard-coded in run-all.sh, so all three listed files must exist
+# (source_shards fails on a listed-but-missing one), and the partition gate is
+# stubbed because the real one validates the real tree, not this fixture.
+build_ambient_tree() {
+    local t="$1/tests"
+    command mkdir -p "$t/shards"
+    command cp "$2" "$t/run-all.sh"
+    command ln -s "$SCRIPT_DIR/lib" "$t/lib"
+    command printf '#!/usr/bin/env bash\nexit 0\n' >"$t/validate-shards.sh"
+    command printf '# shellcheck shell=bash\nrun_stage "Stub scoped lint" bash "$SCRIPT_DIR/lint-stub.sh"\n' \
+        >"$t/shards/10-portability.sh"
+    command printf '# shellcheck shell=bash\n' >"$t/shards/20-golem.sh"
+    command printf '# shellcheck shell=bash\n' >"$t/shards/30-scanners.sh"
+    # Scopes itself exactly as lint-shellcheck.sh does, through the REAL helpers,
+    # so the note asserted below is the one a real per-file lint would print.
+    cat >"$t/lint-stub.sh" <<'STUB_EOF'
+#!/usr/bin/env bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+. "$SCRIPT_DIR/lib/narrow.sh"
+corpus="$REPO_ROOT/tests/lint-stub.sh"
+scan="$(narrow_scope_scripts "$REPO_ROOT" "$corpus")"
+narrow_scope_note "$corpus" "$scan"
+echo "STUB-LINT-RAN"
+STUB_EOF
+}
+
+test_ambient_scope_cannot_narrow_a_full_run() {
+    # Behavioural twin of the layout check above (#1297): a FULL run (no
+    # --changed-files) with a stale PREPUSH_CHANGED_FILES exported must not scope
+    # its per-file lints. The mutant (the unset line deleted) is the in-test
+    # mutation control: it proves the stub really reads the variable, so the
+    # real copy's silence is the unset's doing and not a vacuous pass.
+    local real="$SANDBOX/ambient-real" mutant="$SANDBOX/ambient-mutant" list out rc
+    build_ambient_tree "$real" "$RUN_ALL"
+    command sed -e '/^unset PREPUSH_CHANGED_FILES$/d' "$RUN_ALL" >"$SANDBOX/run-all.mutant"
+    assert_equals "0" "$(command grep -c '^unset PREPUSH_CHANGED_FILES$' "$SANDBOX/run-all.mutant" || true)" \
+        "the mutant really lacks the unset line (non-vacuity)"
+    build_ambient_tree "$mutant" "$SANDBOX/run-all.mutant"
+    list="$SANDBOX/ambient-list.txt"
+    command printf 'tests/lint-stub.sh\n' >"$list"
+
+    rc=0
+    out="$(PREPUSH_CHANGED_FILES="$list" "$REAL_BASH" "$real/tests/run-all.sh" --shard 10 2>&1)" || rc=$?
+    assert_equals "0" "$rc" "the fixture full run passes"
+    assert_contains "$out" "STUB-LINT-RAN" "the stub lint ran (non-vacuity)"
+    assert_not_contains "$out" "NARROWED: scoped to" \
+        "an inherited PREPUSH_CHANGED_FILES does not scope a full run's lint"
+
+    out="$(PREPUSH_CHANGED_FILES="$list" "$REAL_BASH" "$mutant/tests/run-all.sh" --shard 10 2>&1)" || true
+    assert_contains "$out" "NARROWED: scoped to 1 changed script(s) of 1" \
+        "mutation control: without the unset, the inherited value scopes the lint"
+}
+
 test_real_lints_scan_only_the_listed_script() {
     # End to end through the REAL per-file lints: scoped to one script, each
     # inspects that script, says so, and still passes. ~2s each. Neither
@@ -507,5 +564,6 @@ run_test test_both_lints_are_wired_to_the_scope "lint scope: both per-file lints
 run_test test_real_lints_scan_only_the_listed_script "lint scope: the real lints scan only the listed script"
 run_test test_path_mapped_only_in_a_sibling_shard_still_narrows "a path mapped only in a sibling shard narrows (whole-manifest enumeration)"
 run_test test_ambient_scope_is_cleared_before_narrowing "an inherited PREPUSH_CHANGED_FILES is cleared before narrowing"
+run_test test_ambient_scope_cannot_narrow_a_full_run "behaviour: an inherited PREPUSH_CHANGED_FILES cannot scope a full run (#1297)"
 
 generate_report
