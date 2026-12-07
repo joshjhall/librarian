@@ -111,6 +111,40 @@ test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults() {
     done
 }
 
+# bounded_run's OWN failure (#1358 PR review): it returns 2 before running the
+# command when `mktemp -d` fails (full or unwritable TMPDIR), so the fetch never
+# runs and prints nothing. The probe only checks mktemp EXISTS, so it cannot
+# catch this. A stub `mktemp` ahead of PATH fails ONLY bounded_run's exact call
+# shape (a bare `-d`) and passes every other call to the real mktemp, because
+# seed-worktree-trust.sh later needs `mktemp <file>.XXXXXX` to succeed. The run
+# must still exit 0 and create the worktree, but must SAY the fetch did not
+# complete — not stay silent and not call it a timeout.
+test_worktree_new_base_fetch_bounded_run_failure_is_reported() {
+    local sb realmktemp
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    realmktemp="$(command -v mktemp)"
+    command mkdir -p "$sb/broken-mktemp-bin"
+    command cat >"$sb/broken-mktemp-bin/mktemp" <<EOF
+#!/bin/sh
+[ "\$#" -eq 1 ] && [ "\$1" = -d ] && exit 1
+exec "$realmktemp" "\$@"
+EOF
+    command chmod +x "$sb/broken-mktemp-bin/mktemp"
+
+    _fetch_run "$sb" 98 5 "$sb/broken-mktemp-bin"
+
+    assert_exit 0 "$RUN_RC" "a bounded_run that could not start does not abort the worktree"
+    assert_contains "$RUN_OUT" "did not complete (rc 2)" \
+        "bounded_run's own failure is reported, never read as a clean fetch"
+    assert_not_contains "$RUN_OUT" "timed out" \
+        "bounded_run's own failure is not misreported as a timeout"
+    assert_not_contains "$RUN_OUT" "transport 'https' not allowed" \
+        "the fixture really took the could-not-start path (git fetch never ran)"
+    assert_true "[ -d \"$sb/.worktrees/issue-98\" ]" \
+        "the worktree is still created when bounded_run could not start"
+}
+
 # The UNBOUNDED fallback (#1358 review): where bounded_run cannot bound (no
 # sleep/mktemp/cat), the fetch must still RUN and the run must SAY it is
 # unbounded — a silent skip would read exactly like a fetch that found nothing

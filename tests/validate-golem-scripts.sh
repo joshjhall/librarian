@@ -303,6 +303,7 @@ run_fragment_test test_worktree_new_credential_helper_multivalued_ending_in_ours
 run_fragment_test test_worktree_new_credential_helper_global_scope_does_not_suppress_seed "worktree-new: a GLOBAL-scope helper does not suppress the local seed — read scope matches write (#877 review)"
 run_fragment_test test_worktree_new_base_fetch_is_bounded "worktree-new: a hanging base-ref fetch is bounded; worktree still created, timeout reported (#1358)"
 run_fragment_test test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults "worktree-new: a malformed GOLEM_BASE_FETCH_TIMEOUT (abc/0/-5/08) warns, uses 30, never claims a timeout (#1358)"
+run_fragment_test test_worktree_new_base_fetch_bounded_run_failure_is_reported "worktree-new: bounded_run's own failure (rc 2, fetch never ran) is reported, not silent and not a timeout (#1358 PR review)"
 run_fragment_test test_worktree_new_base_fetch_unbounded_fallback_warns "worktree-new: where bounded_run cannot bound, the fetch runs unbounded and says so (#1358 review)"
 run_fragment_test test_worktree_new_cargo_seeds_target_dir "worktree-new: seeds a per-worktree CARGO_TARGET_DIR into settings.local.json (#944)"
 run_fragment_test test_worktree_new_cargo_target_is_per_worktree "worktree-new: two worktrees get DISTINCT cargo target dirs — no shared cargo lock (#944)"

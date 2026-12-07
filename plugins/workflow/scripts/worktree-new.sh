@@ -102,6 +102,13 @@ case "$GOLEM_BASE_REF" in
                 command echo "worktree-new: note — fetch of $base_remote/$base_branch timed" \
                     "out after ${fetch_timeout}s; forking from the local $GOLEM_BASE_REF" \
                     "(may be stale)" >&2
+            elif [ "$fetch_rc" -ne 0 ]; then
+                # Any other non-zero, including bounded_run's own rc 2 (mktemp
+                # -d failed, so the fetch never ran and printed nothing): say
+                # so, or a skipped fetch reads exactly like a clean one.
+                command echo "worktree-new: note — fetch of $base_remote/$base_branch did" \
+                    "not complete (rc $fetch_rc); forking from the local $GOLEM_BASE_REF" \
+                    "(may be stale)" >&2
             fi
         else
             # Unbounded, never skipped — the worktree-rm.sh post-remove-hook rule.
