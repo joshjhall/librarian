@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Gate: bin/baseline-tool-pin.sh, and the CI installs that read it (#1289).
+#
+# CI used to install no rumdl, so `Markdown lint (.claude/memory/)` exited 77 and
+# rendered `[SKIP]` on every leg. A rumdl bump could then break every local
+# pre-push while main stayed green. ci.yml and release.yml now install the
+# repo-baseline pin, verified against templates/core/tools.sha256, through this
+# one reader.
+#
+# Two halves:
+#   1. The reader's contract. It must fail LOUD, because an empty answer degrades
+#      the caller to an unpinned or unverified download. Each refusal is pinned by
+#      exit code AND message, so a refusal that prints nothing cannot pass.
+#   2. The workflows' wiring. They run only in CI, so what is checkable here is
+#      their content: each resolves the pin through the reader with an explicit
+#      `|| exit 1` and verifies the sha before extracting. Definitions use
+#      assert_file_defines (#830), so the prose comments that quote these lines
+#      can never satisfy the assertion.
+#
+# The step's BEHAVIOR (download, verify, refuse on a bad hash) was exercised by
+# hand when the step landed. It needs the network, so it is not repeated here.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "baseline tool-pin reader + CI rumdl install (#1289)"
+
+READER="$REPO_ROOT/bin/baseline-tool-pin.sh"
+CI_YML="$REPO_ROOT/.github/workflows/ci.yml"
+REL_YML="$REPO_ROOT/.github/workflows/release.yml"
+GOOD_SHA="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+WORK="$(command mktemp -d)" || exit 2
+trap 'command rm -rf "$WORK"' EXIT
+
+command printf '# comment\nalpha=1.2.3\nbeta=0.1.0-alpha.33\nbad=1.2\nempty=\n' >"$WORK/versions"
+command printf '# comment\nalpha-x86_64 %s\nshort-x86_64 abc123\nupper-x86_64 %s\n' \
+    "$GOOD_SHA" "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF" >"$WORK/sha"
+
+# run_reader <args...>: runs the reader on the fixtures and sets OUT, ERR and RC.
+# The status is absorbed explicitly because the harness turns on `set -e`.
+run_reader() {
+    RC=0
+    OUT="$(BASELINE_TOOL_VERSIONS="$WORK/versions" BASELINE_TOOL_SHA256="$WORK/sha" \
+        bash "$READER" "$@" 2>"$WORK/err")" || RC=$?
+    ERR="$(command cat "$WORK/err")"
+}
+
+test_version_happy_path() {
+    run_reader version alpha
+    assert_exit 0 "$RC" "a well-formed version resolves"
+    assert_equals "1.2.3" "$OUT" "prints the bare version"
+
+    run_reader version beta
+    assert_exit 0 "$RC" "a pre-release version resolves"
+    assert_equals "0.1.0-alpha.33" "$OUT" "prints the pre-release version intact"
+}
+
+test_sha256_happy_path() {
+    run_reader sha256 alpha-x86_64
+    assert_exit 0 "$RC" "a well-formed sha resolves"
+    assert_equals "$GOOD_SHA" "$OUT" "prints the bare sha"
+}
+
+test_missing_key_fails_loud() {
+    run_reader version gamma
+    assert_exit 1 "$RC" "a missing version key fails"
+    assert_output_empty "$OUT" "nothing on stdout for a missing key"
+    assert_contains "$ERR" "no version entry for gamma" "names the missing key"
+
+    run_reader sha256 alpha-aarch64
+    assert_exit 1 "$RC" "a missing sha key fails"
+    assert_contains "$ERR" "no sha256 entry for alpha-aarch64" "names the missing sha key"
+
+    # An empty value is a missing pin, not a pin to the empty string.
+    run_reader version empty
+    assert_exit 1 "$RC" "an empty value fails"
+    assert_contains "$ERR" "no version entry for empty" "an empty value reads as missing"
+}
+
+test_key_is_literal_not_a_pattern() {
+    # The tool name is never a regex, so `alp.a` must not match `alpha`.
+    run_reader version 'alp.a'
+    assert_exit 1 "$RC" "a regex-shaped key matches nothing"
+}
+
+test_malformed_values_fail_loud() {
+    run_reader version bad
+    assert_exit 1 "$RC" "a non-X.Y.Z version fails"
+    assert_contains "$ERR" "malformed: 1.2" "names the malformed version"
+
+    run_reader sha256 short-x86_64
+    assert_exit 1 "$RC" "a short sha fails"
+    assert_contains "$ERR" "malformed: abc123" "names the malformed sha"
+
+    # sha256sum prints lowercase, so an uppercase pin would never verify.
+    run_reader sha256 upper-x86_64
+    assert_exit 1 "$RC" "an uppercase sha fails"
+}
+
+test_missing_file_fails_loud() {
+    RC=0
+    OUT="$(BASELINE_TOOL_VERSIONS="$WORK/absent" bash "$READER" version alpha 2>"$WORK/err")" || RC=$?
+    ERR="$(command cat "$WORK/err")"
+    assert_exit 1 "$RC" "a missing versions file fails"
+    assert_contains "$ERR" "$WORK/absent not found" "names the missing file"
+}
+
+test_bad_usage_fails() {
+    run_reader bogus alpha
+    assert_exit 2 "$RC" "an unknown verb is a usage error"
+    assert_contains "$ERR" "usage:" "prints usage"
+
+    run_reader version
+    assert_exit 2 "$RC" "a missing key is a usage error"
+}
+
+test_live_rumdl_pin_resolves() {
+    local v s rc=0
+    v="$(bash "$READER" version rumdl)" || rc=$?
+    assert_exit 0 "$rc" "the repo's rumdl version pin resolves"
+    assert_not_empty "$v" "the rumdl version is non-empty"
+    local arch
+    for arch in x86_64 aarch64; do
+        rc=0
+        s="$(bash "$READER" sha256 "rumdl-$arch")" || rc=$?
+        assert_exit 0 "$rc" "the repo's rumdl-$arch sha resolves"
+        assert_equals "64" "${#s}" "the rumdl-$arch sha is 64 hex characters"
+    done
+}
+
+test_workflows_install_the_pinned_rumdl() {
+    local w b
+    for w in "$CI_YML" "$REL_YML"; do
+        b="$(command basename "$w")"
+        assert_file_defines "$w" 'rumdl_version="$(bash bin/baseline-tool-pin.sh version rumdl)" || exit 1' \
+            "$b resolves the rumdl version through the reader with an explicit failure check"
+        assert_file_defines "$w" 'rumdl_sha256="$(bash bin/baseline-tool-pin.sh sha256 rumdl-x86_64)" || exit 1' \
+            "$b resolves the rumdl sha through the reader with an explicit failure check"
+        assert_file_contains "$w" '"$rumdl_sha256" "$tmp/rumdl.tar.gz" | sha256sum -c -' \
+            "$b verifies the download against the pinned sha"
+        assert_file_contains "$w" '[ "$(rumdl --version)" = "rumdl $rumdl_version" ]' \
+            "$b refuses a rumdl that is not the pinned version"
+
+        # ORDER: the verify must come before the extract. A grep for each line
+        # alone passes even if someone moves `tar` above `sha256sum -c`.
+        local verify_ln extract_ln
+        verify_ln="$(command grep -n 'sha256sum -c -' "$w" | command head -1 | command cut -d: -f1)"
+        extract_ln="$(command grep -n 'tar -xzf "$tmp/rumdl.tar.gz"' "$w" | command head -1 | command cut -d: -f1)"
+        assert_not_empty "$verify_ln" "$b has a sha256 verify line"
+        assert_not_empty "$extract_ln" "$b has a rumdl extract line"
+        assert_true "[ '${verify_ln:-0}' -lt '${extract_ln:-0}' ]" \
+            "$b verifies the sha before extracting the tarball"
+    done
+
+    assert_file_contains "$CI_YML" 'command -v rumdl >/dev/null || { echo "rumdl missing on PATH"; exit 1; }' \
+        "ci.yml's PATH check names rumdl"
+}
+
+run_test test_version_happy_path "version resolves X.Y.Z and pre-release pins"
+run_test test_sha256_happy_path "sha256 resolves a 64-hex pin"
+run_test test_missing_key_fails_loud "a missing or empty key fails loud"
+run_test test_key_is_literal_not_a_pattern "the key is matched literally"
+run_test test_malformed_values_fail_loud "a malformed version or sha fails loud"
+run_test test_missing_file_fails_loud "a missing pin file fails loud"
+run_test test_bad_usage_fails "bad usage exits 2"
+run_test test_live_rumdl_pin_resolves "the repo's live rumdl pins resolve"
+run_test test_workflows_install_the_pinned_rumdl "ci.yml + release.yml install the pinned, verified rumdl"
+
+generate_report
