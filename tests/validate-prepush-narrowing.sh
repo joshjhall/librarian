@@ -300,12 +300,29 @@ test_real_walkers_always_run() {
     for g in validate-contracts.sh validate-prescans.sh validate-prescan-differential.sh \
         validate-scanner-category-parity.sh validate-python-ports.sh validate-prelude-sync.sh \
         validate-label-lifecycle.sh validate-next-issue-handoff.sh validate-review-authority.sh \
-        validate-bash-guard.sh validate-okf-authoring.sh validate-okf-bundle.sh; do
+        validate-bash-guard.sh validate-okf-authoring.sh validate-okf-bundle.sh \
+        validate-golem-tree-invariants.sh; do
         label="$(label_of "$g")"
         assert_not_empty "$label" "$g is still dispatched by a shard"
         [ -n "$label" ] || continue
         assert_contains "$out" "RUN:$label	always-run:" "$g ($label) always runs"
     done
+}
+
+test_real_golem_suite_is_path_mapped() {
+    # #1330: the golem helper suite was always-run only because one fragment
+    # walked plugins/. That scan moved to validate-golem-tree-invariants.sh
+    # (always-run, above); the suite itself must now map by path, or every push
+    # pays its 4-8 minutes again. A new tree scan added to a fragment fails here.
+    local out label
+    label="$(label_of validate-golem-scripts.sh)"
+    assert_not_empty "$label" "validate-golem-scripts.sh is still dispatched by a shard"
+    out="$(narrow_real plugins/workflow/scripts/golem-launch.sh)"
+    assert_contains "$out" "RUN:$label	covers: plugins/workflow/scripts/golem-launch.sh" \
+        "a golem-launch.sh push selects the golem suite by path, not as always-run"
+    out="$(real_out)"
+    assert_not_contains "$out" "RUN:$label	always-run:" \
+        "the golem suite is no longer classified always-run"
 }
 
 test_real_repo_wide_gates_always_run() {
@@ -441,6 +458,7 @@ run_test test_narrowed_banner_carries_the_caveat "loud: the banner says NOT a fu
 run_test test_unnarrowed_run_is_unchanged "an un-narrowed run is byte-for-byte the old behaviour"
 run_test test_real_tree_narrows_a_one_script_push "real tree: a one-script push narrows and selects its suite"
 run_test test_real_walkers_always_run "real tree: every surveyed tree-walking gate always runs"
+run_test test_real_golem_suite_is_path_mapped "real tree: the golem helper suite maps by path, not always-run (#1330)"
 run_test test_real_repo_wide_gates_always_run "real tree: manifest, exec-bit and portability gates always run"
 run_test test_real_template_maps_through_its_skill_dir "real tree: a template edit maps through its skill dir"
 run_test test_lint_scope_filters_to_changed_scripts "lint scope: only changed scripts are scanned"

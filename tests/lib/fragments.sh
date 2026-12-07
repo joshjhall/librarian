@@ -104,6 +104,34 @@ fragment_of() {
 run_fragment_test() {
     local fn="$1" desc="${2:-$1}" owner
     owner="$(fragment_of "$fn")"
+    # Per-fragment narrowing (#1330): _FRAG_SELECTED is set only by
+    # select_fragments (tests/lib/fragment-select.sh) on a narrowed pre-push run;
+    # empty — every other run — dispatches everything. The note uses its own
+    # prefix: run-all's parallel summary counts `[NARROWED]` lines as STAGES.
+    if [ -n "${_FRAG_SELECTED:-}" ] && [ -n "$owner" ]; then
+        case "
+$_FRAG_SELECTED
+" in
+            *"
+$owner
+"*) ;;
+            *)
+                case "
+${_FRAG_NARROWED_SEEN:-}
+" in
+                    *"
+$owner
+"*) ;;
+                    *)
+                        _FRAG_NARROWED_SEEN="${_FRAG_NARROWED_SEEN:-}
+$owner"
+                        command printf '[narrowed fragment] %s — no changed path maps to it (not run)\n' "$owner"
+                        ;;
+                esac
+                return 0
+                ;;
+        esac
+    fi
     if [ -n "$owner" ]; then
         run_test "$fn" "$desc  [$owner]"
     else
