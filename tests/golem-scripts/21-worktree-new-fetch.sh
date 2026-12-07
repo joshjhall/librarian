@@ -78,6 +78,42 @@ EOF
         "the hanging fetch was cut short (took ${RUN_SECS}s; stub sleeps 30s)"
 }
 
+# The HAPPY path (#1358 PR review): a bounded fetch that succeeds must stay
+# quiet — no timeout note, no "did not complete" note, no malformed-bound
+# warning — while bounded_run's merged output still reaches the caller. Every
+# other case here is a failure, so a regression that printed a note on EVERY
+# run would pass them all. The timeout is passed EMPTY, which config.sh's `:=`
+# treats as unset: the default applies silently rather than tripping the guard.
+test_worktree_new_base_fetch_success_is_quiet() {
+    local sb realgit
+    new_sandbox sb
+    realgit="$(command -v git)"
+    _fetch_set_remote "$sb"
+    command mkdir -p "$sb/ok-bin"
+    command cat >"$sb/ok-bin/git" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = fetch ]; then echo "stub-fetch-ran-ok" >&2; exit 0; fi
+exec "$realgit" "\$@"
+EOF
+    command chmod +x "$sb/ok-bin/git"
+
+    _fetch_run "$sb" 90 "" "$sb/ok-bin"
+
+    assert_exit 0 "$RUN_RC" "a successful bounded fetch exits 0"
+    assert_contains "$RUN_OUT" "stub-fetch-ran-ok" \
+        "the fetch ran under the bound and its output was relayed"
+    assert_not_contains "$RUN_OUT" "timed out" \
+        "a successful fetch is never reported as a timeout"
+    assert_not_contains "$RUN_OUT" "did not complete" \
+        "a successful fetch is never reported as incomplete"
+    assert_not_contains "$RUN_OUT" "GOLEM_BASE_FETCH_TIMEOUT" \
+        "an unset bound takes the config.sh default without a warning"
+    assert_not_contains "$RUN_OUT" "cannot bound" \
+        "the bounded path was taken, not the unbounded fallback"
+    assert_true "[ -d \"$sb/.worktrees/issue-90\" ]" \
+        "the worktree is created after a successful fetch"
+}
+
 # A malformed bound warns and falls back to the default rather than handing a
 # non-integer to sleep (which would make the watcher bail and the fetch run
 # unbounded). The remote refuses every transport, so the fetch fails fast.
