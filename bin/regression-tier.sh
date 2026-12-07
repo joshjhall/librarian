@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Weekly regression tier: run one full sweep, or report a red run (issue #1331).
+#
+# WHY THIS EXISTS. A few gates are mostly regression sweeps — every file in the
+# tree re-checked against a rule only a change can break. Per-change runs keep a
+# SMOKE subset of each (tests/lib/tier.sh); the FULL sweep runs here, weekly, from
+# .github/workflows/regression-tier.yml. A scheduled run notifies nobody in
+# particular: no PR carries it and no author waits on it. Left at that, the
+# weekly tier would be a gate whose failure reads exactly like its silence — the
+# #538/#571 shape this repo keeps filing. So:
+#
+#   run     refuses to call a sweep green unless it PROVABLY ran full: exit 0,
+#           a `[FULL]` tier line (a smoke run must never pass as the weekly
+#           sweep), and zero skipped cases (a python-less runner skipping the
+#           differential is a red week, not a green one).
+#   report  opens a tracking issue for a red run, or comments on the one already
+#           open, so the failure lands on the board rather than on an Actions
+#           page nobody opens.
+#
+# ONE TRACKING ISSUE, NOT ONE PER RUN. The issue is found by its EXACT title
+# among open issues; a second red week comments on it. Closing the issue (after
+# fixing the sweep) re-arms the next red run to open a fresh one.
+#
+# ALL LOGIC LIVES HERE so tests/validate-test-tiers.sh can execute it with
+# stub gates and a stub `gh` — the workflow only passes values in.
+#
+# Usage:
+#   bin/regression-tier.sh run <gate-script>
+#   bin/regression-tier.sh report --run-url URL --failed "gate ..." \
+#       [--ref REF] [--sha SHA] [--event EVENT]
+#
+# Exit codes:
+#   run:    0 = the sweep ran full and passed; 1 = it failed, skipped, or did
+#           not run full; 2 = usage / the gate script is missing
+#   report: 0 = the tracking issue was opened or commented; 1 = usage;
+#           2 = gh failed (lookup, create, or comment) — never a silent "reported"
+#
+# bash-3.2 clean and BSD clean per CLAUDE.md § Runtime policy.
+set -uo pipefail
+
+TRACKING_TITLE="Weekly regression tier is red"
+TRACKING_LABELS="type/chore,component/tests"
+
+usage() {
+    command printf 'usage: %s run <gate-script>\n       %s report --run-url URL --failed "gate ..." [--ref REF] [--sha SHA] [--event EVENT]\n' \
+        "${0##*/}" "${0##*/}" >&2
+    exit "${1:-1}"
+}
+
+# --- run ----------------------------------------------------------------------
+
+cmd_run() {
+    [ $# -eq 1 ] || usage 2
+    local gate="$1" log rc=0 skipped
+    [ -f "$gate" ] || {
+        command printf 'ERROR: gate script not found: %s\n' "$gate" >&2
+        exit 2
+    }
+    log="$(command mktemp)"
+    # shellcheck disable=SC2064  # expand now: the path is fixed
+    trap "command rm -f '$log'" EXIT
+    # Clear every narrowing/override input, then force full: the weekly sweep
+    # must not inherit a scope from the runner's environment.
+    command env -uPREPUSH_CHANGED_FILES -uLIBRARIAN_PREPUSH_FULL LIBRARIAN_TEST_TIER=full \
+        bash "$gate" >"$log" 2>&1 || rc=$?
+    command cat "$log"
+
+    if [ "$rc" -ne 0 ]; then
+        command printf '::error::%s failed (exit %s)\n' "${gate##*/}" "$rc"
+        exit 1
+    fi
+    if ! command grep -E '^\[FULL\] ' "$log" >/dev/null; then
+        command printf '::error::%s printed no [FULL] tier line — it did not run the full sweep\n' "${gate##*/}"
+        exit 1
+    fi
+    skipped="$(command sed -n 's/^[[:space:]]*Skipped:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$log" | command tail -n1)"
+    if [ -z "$skipped" ]; then
+        command printf '::error::%s printed no Skipped: count — cannot prove nothing was skipped\n' "${gate##*/}"
+        exit 1
+    fi
+    if [ "$skipped" -ne 0 ]; then
+        command printf '::error::%s skipped %s case(s) — a skipped sweep is not a passed sweep\n' \
+            "${gate##*/}" "$skipped"
+        exit 1
+    fi
+    command printf 'regression tier: %s ran full and passed\n' "${gate##*/}"
+}
+
+# --- report -------------------------------------------------------------------
+
+cmd_report() {
+    local run_url="" failed="" ref="" sha="" event="" existing out body
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --run-url)
+                [ $# -ge 2 ] || usage
+                run_url="$2"
+                shift 2
+                ;;
+            --failed)
+                [ $# -ge 2 ] || usage
+                failed="$2"
+                shift 2
+                ;;
+            --ref)
+                [ $# -ge 2 ] || usage
+                ref="$2"
+                shift 2
+                ;;
+            --sha)
+                [ $# -ge 2 ] || usage
+                sha="$2"
+                shift 2
+                ;;
+            --event)
+                [ $# -ge 2 ] || usage
+                event="$2"
+                shift 2
+                ;;
+            *) usage ;;
+        esac
+    done
+    [ -n "$run_url" ] || usage
+    # An empty --failed would file an issue naming nothing; the workflow computes
+    # it from step outcomes, so empty means the caller is broken.
+    [ -n "$failed" ] || usage
+
+    command -v gh >/dev/null 2>&1 || {
+        command printf 'ERROR: gh not on PATH — cannot report the red regression tier\n' >&2
+        exit 2
+    }
+
+    body="The weekly regression tier failed.
+
+- Run: ${run_url}
+- Failed gate(s): ${failed}
+- Ref: ${ref:-unknown} @ ${sha:-unknown}
+- Trigger: ${event:-unknown}
+
+These are the FULL sweeps that per-change runs only smoke-test
+(\`tests/lib/tier.sh\`, #1331). Reproduce locally with
+\`LIBRARIAN_TEST_TIER=full tests/<gate>.sh\`, fix, and close this issue; the
+next red run opens a fresh one. A further red run while this stays open is
+added below as a comment."
+
+    if ! existing="$(command gh issue list --state open --limit 200 \
+        --search "in:title \"$TRACKING_TITLE\"" --json number,title \
+        --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>&1)"; then
+        command printf 'ERROR: gh issue list failed: %s\n' "$existing" >&2
+        exit 2
+    fi
+    existing="$(command printf '%s\n' "$existing" | command awk 'NF' | command head -n1)"
+    case "$existing" in
+        "") ;;
+        *[!0-9]*)
+            command printf 'ERROR: unexpected issue lookup output: %s\n' "$existing" >&2
+            exit 2
+            ;;
+    esac
+
+    if [ -n "$existing" ]; then
+        if ! out="$(command gh issue comment "$existing" --body "$body" 2>&1)"; then
+            command printf 'ERROR: gh issue comment #%s failed: %s\n' "$existing" "$out" >&2
+            exit 2
+        fi
+        command printf 'commented on tracking issue #%s: %s\n' "$existing" "$out"
+    else
+        if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
+            --label "$TRACKING_LABELS" --body "$body" 2>&1)"; then
+            command printf 'ERROR: gh issue create failed: %s\n' "$out" >&2
+            exit 2
+        fi
+        command printf 'opened tracking issue: %s\n' "$out"
+    fi
+}
+
+[ $# -ge 1 ] || usage
+sub="$1"
+shift
+case "$sub" in
+    run) cmd_run "$@" ;;
+    report) cmd_report "$@" ;;
+    *) usage ;;
+esac

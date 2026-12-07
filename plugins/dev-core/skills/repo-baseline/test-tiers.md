@@ -102,9 +102,27 @@ librarian's own pre-push narrowing is the reference for the shell slice:
 - **Visible narrowing** — `[NARROWED]` per skipped stage and a closing
   `NARROWED RUN … NOT a full pass` banner; `LIBRARIAN_PREPUSH_FULL=1` forces
   everything.
+- **Smoke subsets inside a gate** — narrowing picks *stages*; a gate whose cost
+  is a whole-tree regression sweep also needs a *smoke* subset of itself.
+  `tests/lib/tier.sh` resolves `LIBRARIAN_TEST_TIER`: smoke on a narrowed run,
+  full otherwise, `LIBRARIAN_TEST_TIER=full` or `LIBRARIAN_PREPUSH_FULL=1`
+  force full, and an unknown value fails loud. Smoke keeps every negative
+  fixture, the changed files, and a fixed canary set. A changed *subject* of the
+  sweep (a scanner, the gate itself) escalates it to full.
 
 It is a **text-match approximation**: it cannot follow an indirect dependency
 (a sourced helper whose only consumer is the file a gate names). That is
 acceptable only because the tiers above it run more. Where librarian itself falls
 short of this contract is recorded in `core.md` § 9; extracting the selector into
 a script the scaffold renders is future work.
+
+### Scheduled tier
+
+librarian's `scheduled` row is `.github/workflows/regression-tier.yml`: weekly
+cron plus `workflow_dispatch`, running the full sweeps of the three tiered gates
+(shell portability, the bash↔python pre-scan differential, lint-gate
+integrity). A gate moves there only if it is regression-only for unchanged
+inputs. The macOS `bsd-probe` job stays per-PR: it costs no wall clock and is a
+merge-gate component. A red run must not read as silence. `bin/regression-tier.sh`
+refuses to call a sweep green unless it ran **full** with **nothing skipped**,
+and on red it opens a tracking issue or comments on the open one.

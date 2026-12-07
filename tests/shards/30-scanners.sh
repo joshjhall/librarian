@@ -246,6 +246,10 @@ run_stage "Memory baseline pre-commit guard" bash "$SCRIPT_DIR/validate-check-me
 run_stage "Python-port contract + bash parity" bash "$SCRIPT_DIR/validate-python-ports.sh"
 run_stage "Pre-scan bash<->python differential" bash "$SCRIPT_DIR/validate-prescan-differential.sh"
 run_stage "Shellcheck (bundled shell scripts)" bash "$SCRIPT_DIR/lint-shellcheck.sh"
+# Test tiers (#1331): tests/lib/tier.sh resolution, that each tiered gate's SMOKE
+# subset still fires on a defect seeded in a changed file, and the weekly
+# regression-tier.yml's run/report logic (bin/regression-tier.sh).
+run_stage "Test tiers (smoke/full + weekly regression tier)" bash "$SCRIPT_DIR/validate-test-tiers.sh"
 # The BEHAVIOR of bounded_run, not just the byte-sync of its two copies (#961).
 # `bounded-run.sh copy sync` (still in 10-portability) pins that the copies match
 # and depend on no GNU coreutils; neither is a claim that the bound works. That

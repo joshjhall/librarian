@@ -361,9 +361,13 @@ c" "b"' _ "$NARROW_LIB")"
 
 test_both_lints_are_wired_to_the_scope() {
     local f
+    # lint-shellcheck scopes through narrow_scope_scripts; lint-shell-portability
+    # scopes through the test tier (#1331): smoke = changed scripts + canaries.
+    assert_true "command grep -q '^scan_list=\"\$(narrow_scope_scripts ' '$SCRIPT_DIR/lint-shellcheck.sh'" \
+        "lint-shellcheck.sh builds its scan list through narrow_scope_scripts"
+    assert_true "command grep -qE '^tier_smoke_corpus ' '$SCRIPT_DIR/lint-shell-portability.sh'" \
+        "lint-shell-portability.sh builds its smoke scan list through tier_smoke_corpus"
     for f in lint-shell-portability.sh lint-shellcheck.sh; do
-        assert_true "command grep -q '^scan_list=\"\$(narrow_scope_scripts ' '$SCRIPT_DIR/$f'" \
-            "$f builds its scan list through narrow_scope_scripts"
         assert_true "command grep -q '^done <<<\"\$scan_list\"' '$SCRIPT_DIR/$f'" \
             "$f iterates the SCOPED list"
     done
@@ -407,7 +411,9 @@ test_ambient_scope_is_cleared_before_narrowing() {
 
 test_real_lints_scan_only_the_listed_script() {
     # End to end through the REAL per-file lints: scoped to one script, each
-    # inspects that script and no other, says so, and still passes. ~2s each.
+    # inspects that script, says so, and still passes. ~2s each. Neither
+    # inspects run-all.sh; the portability smoke tier also scans its fixed
+    # canaries (#1331), so "no other script" is not asserted for it.
     local f out rc
     command printf 'tests/lib/narrow.sh\n' >"$SANDBOX/one.txt"
     for f in lint-shell-portability.sh lint-shellcheck.sh; do
@@ -416,7 +422,12 @@ test_real_lints_scan_only_the_listed_script() {
         # 77: the linter binary is absent on this host, so that gate skips.
         [ "$rc" -ne 77 ] || continue
         assert_equals "0" "$rc" "$f passes when scoped to one clean script"
-        assert_contains "$out" "NARROWED: scoped to 1 changed script(s) of" "$f reports its scope"
+        case "$f" in
+            lint-shell-portability.sh)
+                assert_contains "$out" "[SMOKE] Shell portability:" "$f reports its smoke scope (#1331)"
+                ;;
+            *) assert_contains "$out" "NARROWED: scoped to 1 changed script(s) of" "$f reports its scope" ;;
+        esac
         assert_contains "$out" "tests/lib/narrow.sh:" "$f inspects the listed script"
         assert_not_contains "$out" "tests/run-all.sh:" "$f inspects no unlisted script"
     done

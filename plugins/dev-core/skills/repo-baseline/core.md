@@ -390,8 +390,10 @@ answer rather than a false green:
 - **CI is not split into lint/test/security stages** — every gate runs inside
   `tests/run-all.sh`, sharded as a matrix, behind a single merge gate.
 - **No trailing-whitespace, EOF-newline, or large-file hook.**
-- **Test tiering is pre-push only.** `tests/lib/narrow.sh` selects at pre-push;
-  CI always runs the full shard matrix (conforming — a tier may run more). There
-  is no label override and no patch-identical rebase skip. The **deleted-path**
+- **Test tiering is pre-push plus weekly.** Pre-push narrows stages
+  (`narrow.sh`) and runs the sweep-heavy gates' smoke subset (`tier.sh`); their
+  full sweeps run weekly (`test-tiers.md` § Scheduled tier). **PR CI stays full
+  until #1329 wires the narrowed PR run**; main stays full. No label override,
+  no patch-identical rebase skip. The **deleted-path**
   fallback is an open gap (#1296): not implemented as its own rule and not
   pinned by a test.
