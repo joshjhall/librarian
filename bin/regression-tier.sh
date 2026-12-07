@@ -90,6 +90,28 @@ cmd_run() {
 
 # --- report -------------------------------------------------------------------
 
+# find_tracking_issue — set TRACKING_EXISTING to the open tracking issue's
+# number, or empty if none. Exits 2 on a failed or malformed lookup. Sets a
+# global rather than printing, so its exit is not swallowed by a $(...).
+find_tracking_issue() {
+    local found
+    if ! found="$(command gh issue list --state open --limit 200 \
+        --search "in:title \"$TRACKING_TITLE\"" --json number,title \
+        --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>&1)"; then
+        command printf 'ERROR: gh issue list failed: %s\n' "$found" >&2
+        exit 2
+    fi
+    found="$(command printf '%s\n' "$found" | command awk 'NF' | command head -n1)"
+    case "$found" in
+        "") ;;
+        *[!0-9]*)
+            command printf 'ERROR: unexpected issue lookup output: %s\n' "$found" >&2
+            exit 2
+            ;;
+    esac
+    TRACKING_EXISTING="$found"
+}
+
 cmd_report() {
     local run_url="" failed="" ref="" sha="" event="" existing out body
     while [ $# -gt 0 ]; do
@@ -145,20 +167,8 @@ These are the FULL sweeps that per-change runs only smoke-test
 next red run opens a fresh one. A further red run while this stays open is
 added below as a comment."
 
-    if ! existing="$(command gh issue list --state open --limit 200 \
-        --search "in:title \"$TRACKING_TITLE\"" --json number,title \
-        --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>&1)"; then
-        command printf 'ERROR: gh issue list failed: %s\n' "$existing" >&2
-        exit 2
-    fi
-    existing="$(command printf '%s\n' "$existing" | command awk 'NF' | command head -n1)"
-    case "$existing" in
-        "") ;;
-        *[!0-9]*)
-            command printf 'ERROR: unexpected issue lookup output: %s\n' "$existing" >&2
-            exit 2
-            ;;
-    esac
+    find_tracking_issue
+    existing="$TRACKING_EXISTING"
 
     if [ -n "$existing" ]; then
         if ! out="$(command gh issue comment "$existing" --body "$body" 2>&1)"; then
@@ -181,8 +191,24 @@ added below as a comment."
         local label_err
         label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
         # This lands in a possibly public issue body: one line, bounded length.
-        # ${v:0:N} is character-safe under a UTF-8 locale, unlike cut/awk on BSD.
+        # ${v:0:N} counts characters under a UTF-8 locale; the runner's locale is
+        # not forced, so under C/POSIX it counts bytes and may split a multibyte
+        # character. Cosmetic only: the cap exists to bound size, not to parse.
         [ "${#label_err}" -le 200 ] || label_err="${label_err:0:200}..."
+        # A failure reported AFTER the server created the issue (a timeout on the
+        # response) would make the retry a duplicate, so look again first; if it
+        # landed, comment there instead of opening a second one.
+        find_tracking_issue
+        if [ -n "$TRACKING_EXISTING" ]; then
+            command printf 'WARNING: gh issue create reported failure (%s) but #%s now exists; commenting instead\n' \
+                "$label_err" "$TRACKING_EXISTING" >&2
+            if ! out="$(command gh issue comment "$TRACKING_EXISTING" --body "$body" 2>&1)"; then
+                command printf 'ERROR: gh issue comment #%s failed: %s\n' "$TRACKING_EXISTING" "$out" >&2
+                exit 2
+            fi
+            command printf 'commented on tracking issue #%s: %s\n' "$TRACKING_EXISTING" "$out"
+            return 0
+        fi
         command printf 'WARNING: gh issue create with labels %s failed (%s); retrying unlabelled\n' \
             "$TRACKING_LABELS" "$label_err" >&2
         body="${body}

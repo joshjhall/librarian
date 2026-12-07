@@ -258,8 +258,12 @@ test_run_forces_full_and_clears_inherited_scope() {
 
 # gh_stub <dir> <list-behaviour> <write-behaviour> — a gh that logs its argv.
 #   list: "none" (no match) | "<N>" (open issue N) | "fail" | "junk"
+#         | "late:<N>" (no match on the first lookup, issue N on every later one:
+#           a create that landed server-side but reported failure)
 #   write: "ok" | "fail" | "nolabel" (a create carrying --label fails, as when a
 #          hard-coded label was renamed or deleted; an unlabelled one succeeds)
+#          | "nolabel-multi" (as nolabel, but gh's error is a blank line then
+#          two lines)
 gh_stub() {
     command mkdir -p "$1"
     command cat >"$1/gh" <<EOF
@@ -271,9 +275,18 @@ case "\$1 \$2" in
             none) exit 0 ;;
             fail) echo "HTTP 502" >&2; exit 1 ;;
             junk) echo "not-a-number"; exit 0 ;;
+            late:*)
+                if [ -f "$1/listed" ]; then echo "${2#late:}"; else : >"$1/listed"; fi
+                exit 0 ;;
             *) echo "$2"; exit 0 ;;
         esac ;;
     "issue create"|"issue comment")
+        if [ "$3" = nolabel-multi ]; then
+            case " \$* " in
+                *" --label "*) printf '\nfirst-err-line\nsecond-err-line\n' >&2; exit 1 ;;
+            esac
+            echo "https://example.invalid/issues/99"; exit 0
+        fi
         if [ "$3" = nolabel ]; then
             case " \$* " in
                 *" --label "*) echo "could not add label: 'type/chore' not found" >&2; exit 1 ;;
@@ -354,6 +367,29 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_equals "0" "$RP_RC" "a long gh error still opens the issue"
     assert_not_contains "$(command cat "$d/calls.log")" "$long" "the quoted gh error is not embedded whole"
     assert_contains "$(command cat "$d/calls.log")" "(gh: ${long:0:200}...)" "it is capped at 200 chars, marked"
+
+    # A multi-line gh error is reduced to its first non-blank line.
+    d="$WORKDIR/gh-nolabel-multi"
+    gh_stub "$d" none nolabel-multi
+    report "$d"
+    assert_equals "0" "$RP_RC" "a multi-line gh error still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: first-err-line)" "only the first non-blank line is quoted"
+    assert_not_contains "$(command cat "$d/calls.log")" "second-err-line" "and the rest is not embedded"
+}
+
+# A labelled create that LANDED server-side but reported failure (a timeout on
+# the response) must not be retried into a duplicate: the reporter looks again
+# and comments on the issue it finds.
+test_report_rechecks_before_retrying() {
+    local d="$WORKDIR/gh-late"
+    gh_stub "$d" late:77 nolabel
+    report "$d"
+    assert_equals "0" "$RP_RC" "the issue that landed is used -> reported"
+    assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "no unlabelled retry once the lookup finds the issue"
+    assert_equals "2" "$(command grep -c '^issue list' "$d/calls.log")" "it looked up the title twice"
+    assert_contains "$RP_LOG" "issue comment 77 --body" "it comments on the issue that landed"
+    assert_contains "$RP_OUT" "commented on tracking issue #77" "and reports what it did"
 }
 
 test_report_fails_loud_when_gh_fails() {
@@ -402,6 +438,7 @@ run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green on
 run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
 run_test test_report_falls_back_when_labels_are_rejected "regression-tier report: rejected labels still open the issue, unlabelled"
+run_test test_report_rechecks_before_retrying "regression-tier report: a create that landed despite failing is commented on, not duplicated"
 run_test test_report_fails_loud_when_gh_fails "regression-tier report: fails loud on any gh failure"
 run_test test_workflow_wires_every_tiered_gate "the weekly workflow runs every tiered gate and files on red"
 
