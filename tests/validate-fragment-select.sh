@@ -189,6 +189,25 @@ test_undeclared_fragment_forces_all() {
     assert_all "$(fx_select tests/x-frags/99-new.sh)" "not declared" "an undeclared fragment"
 }
 
+test_unsafe_path_characters_force_all() {
+    assert_all "$(fx_select 'plugins/p/scripts/al|pha.sh')" "characters outside" "a path with a sed/ERE metachar"
+}
+
+test_matcher_error_is_not_no_match() {
+    local rc=0
+    (
+        . "$SELECT_LIB"
+        _frag_names '(' "$FX_FRAGS/10-a.sh"
+    ) || rc=$?
+    assert_equals "2" "$rc" "an invalid ERE reports 2 (error), distinct from 1 (no match)"
+    rc=0
+    (
+        . "$SELECT_LIB"
+        _frag_lib_expand '(' "$FX_LIB" >/dev/null
+    ) || rc=$?
+    assert_equals "2" "$rc" "a shared-lib matcher error forces ALL, never reads as no helper"
+}
+
 test_never_runs_zero() {
     assert_all "$(fx_select README.md)" "never run zero" "a path no fragment names"
 }
@@ -311,6 +330,8 @@ run_test test_top_level_lib_line_forces_all "fail-toward-all: a top-level shared
 run_test test_entry_only_name_forces_all "fail-toward-all: named by the entry point but no fragment"
 run_test test_shared_plumbing_forces_all "fail-toward-all: tests/lib/** or the entry point itself"
 run_test test_undeclared_fragment_forces_all "fail-toward-all: an undeclared fragment"
+run_test test_unsafe_path_characters_force_all "fail-toward-all: a path the token escaper cannot trust"
+run_test test_matcher_error_is_not_no_match "fail-toward-all: a matcher error is not a no-match"
 run_test test_never_runs_zero "fail-toward-all: an empty selection never runs zero"
 run_test test_unset_or_unreadable_list "inactive unless PREPUSH_CHANGED_FILES is set and readable"
 run_test test_run_fragment_test_filters_and_notes_once "dispatch: run_fragment_test skips unselected fragments, notes each once"

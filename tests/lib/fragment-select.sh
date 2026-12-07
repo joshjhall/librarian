@@ -133,8 +133,10 @@ $s"
     done <<<"$bases"
 }
 
-# _frag_names <patterns> <file...> — true when any ERE occurs on a CODE line of
-# any file. Full-line comments are skipped: a comment explaining that some other
+# _frag_names <patterns> <file...> — exit 0 when any ERE occurs on a CODE line
+# of any file, 1 when none does, 2 when the match itself failed. Callers MUST
+# tell 1 from 2: reading a matcher error as "no fragment names this" narrows
+# away the very fragment that exercises the file. Full-line comments are skipped: a comment explaining that some other
 # script stamps a value runs nothing, and matching it turned a golem-launch.sh
 # push into a work-registry run. Newline-separated patterns are an alternation
 # for both GNU and BSD grep -E. Captured, then matched from a here-string, never
@@ -165,25 +167,31 @@ _frag_lib_lines() {
 # FUNCTION whose body matches a pattern stands between the changed path and the
 # fragments that call it, so its name joins the patterns — transitively, since
 # one helper calls another. Prints the extra patterns. Returns 2 when a TOP-LEVEL
-# lib line matches: that code runs for every fragment, so all must run.
+# lib line matches — that code runs for every fragment, so all must run — and
+# on any matcher error.
 _frag_lib_expand() {
-    local pats="$1" lib fn line extra="" seen="" added=1 hits top
+    local pats="$1" lib fn line extra="" seen="" added=1 hits top rc
     shift
     for lib in "$@"; do
         # Captured, then matched from a here-string: a `| grep -q` would SIGPIPE
         # the writer on a match and, under pipefail, invert the verdict (#928).
+        # A matcher error (2) forces ALL exactly as a match (0) does.
         top="$(_frag_lib_lines "$lib" | command awk -F'\t' '$1 == "-"' | command cut -f2-)"
-        if command grep -qE -- "$pats" <<<"$top" 2>/dev/null; then
-            return 2
-        fi
+        rc=0
+        command grep -qE -- "$pats" <<<"$top" 2>/dev/null || rc=$?
+        [ "$rc" -eq 1 ] || return 2
     done
     while [ -n "$added" ]; do
         added=""
         for lib in "$@"; do
+            # Same 1-vs-2 rule: grep's status survives the pipe through
+            # pipefail, and an error here would silently drop helpers.
             hits="$(_frag_lib_lines "$lib" |
                 command awk -F'\t' '$1 != "-"' |
                 command grep -E -- "$pats${extra:+
-$extra}" 2>/dev/null | command cut -f1 | command sort -u)"
+$extra}" 2>/dev/null | command cut -f1 | command sort -u)" || rc=$?
+            [ "${rc:-0}" -ne 2 ] || return 2
+            rc=0
             while IFS= read -r fn; do
                 [ -n "$fn" ] || continue
                 _frag_in_set "$seen" "$fn" && continue
@@ -223,6 +231,14 @@ select_fragments() {
         p="${p#./}"
         [ -n "$p" ] || continue
         case "$p" in
+            *[!A-Za-z0-9._/-]*)
+                # Tokens are built by splicing the name into sed and ERE text;
+                # a metachar the escaper or sed's `|` delimiter mishandles would
+                # drop tokens silently. No tracked path has one, so refuse
+                # rather than trust the escaping.
+                all="$p has characters outside [A-Za-z0-9._/-]"
+                break
+                ;;
             tests/lib/* | "$erel")
                 all="$p is shared suite plumbing"
                 break
@@ -242,7 +258,7 @@ select_fragments() {
             rc=0
             extra="$(_frag_lib_expand "$toks" "$@")" || rc=$?
             if [ "$rc" -ne 0 ]; then
-                all="$p is named at the top level of a shared library"
+                all="$p is named at the top level of a shared library (or the match failed)"
                 break
             fi
             [ -z "$extra" ] || toks="$toks
@@ -251,15 +267,29 @@ $extra"
         hit=""
         while IFS= read -r f; do
             [ -n "$f" ] || continue
-            if _frag_names "$toks" "$_FRAG_DIR/$f"; then
-                hit=1
-                _frag_in_set "$sel" "$f" || sel="$sel${sel:+
+            rc=0
+            _frag_names "$toks" "$_FRAG_DIR/$f" || rc=$?
+            case "$rc" in
+                0)
+                    hit=1
+                    _frag_in_set "$sel" "$f" || sel="$sel${sel:+
 }$f"
-            fi
+                    ;;
+                1) ;;
+                *)
+                    all="matching $p against $f failed"
+                    break
+                    ;;
+            esac
         done <<<"$_FRAG_DECLARED"
-        if [ -z "$hit" ] && _frag_names "$toks" "$entry" "$@"; then
-            all="$p is named by the entry point or a shared library but by no fragment"
-            break
+        [ -z "$all" ] || break
+        if [ -z "$hit" ]; then
+            rc=0
+            _frag_names "$toks" "$entry" "$@" || rc=$?
+            if [ "$rc" -ne 1 ]; then
+                all="$p is named by the entry point or a shared library but by no fragment (or the match failed)"
+                break
+            fi
         fi
     done <"$PREPUSH_CHANGED_FILES"
     if [ -z "$all" ] && [ -z "$sel" ]; then
