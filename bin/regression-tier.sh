@@ -90,13 +90,22 @@ cmd_run() {
 
 # --- report -------------------------------------------------------------------
 
-# find_tracking_issue — set TRACKING_EXISTING to the open tracking issue's
-# number, or empty if none. Exits 2 on a failed or malformed lookup. Sets a
-# global rather than printing, so its exit is not swallowed by a $(...).
+# find_tracking_issue [direct] — set TRACKING_EXISTING to the open tracking
+# issue's number, or empty if none. Exits 2 on a failed or malformed lookup.
+# Sets a global rather than printing, so its exit is not swallowed by a $(...).
+#
+# The default narrows with --search, which goes through GitHub's eventually
+# consistent search index. `direct` skips it and filters the newest open issues
+# client-side (list's default order is newest first): use it right after a
+# create, when an issue made seconds ago may not be indexed yet.
 find_tracking_issue() {
     local found
-    if ! found="$(command gh issue list --state open --limit 200 \
-        --search "in:title \"$TRACKING_TITLE\"" --json number,title \
+    if [ "${1:-}" = direct ]; then
+        set -- --limit 200
+    else
+        set -- --limit 200 --search "in:title \"$TRACKING_TITLE\""
+    fi
+    if ! found="$(command gh issue list --state open "$@" --json number,title \
         --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>&1)"; then
         command printf 'ERROR: gh issue list failed: %s\n' "$found" >&2
         exit 2
@@ -195,10 +204,15 @@ added below as a comment."
         # not forced, so under C/POSIX it counts bytes and may split a multibyte
         # character. Cosmetic only: the cap exists to bound size, not to parse.
         [ "${#label_err}" -le 200 ] || label_err="${label_err:0:200}..."
+        # Quoted inside a code span in the body, so a stray @name or markdown in
+        # gh's text renders inert; a backtick would close the span early.
+        local tick='`' quote="'"
+        label_err="${label_err//$tick/$quote}"
         # A failure reported AFTER the server created the issue (a timeout on the
         # response) would make the retry a duplicate, so look again first; if it
-        # landed, comment there instead of opening a second one.
-        find_tracking_issue
+        # landed, comment there instead of opening a second one. `direct`, since
+        # the search index may not have caught up with a seconds-old issue.
+        find_tracking_issue direct
         if [ -n "$TRACKING_EXISTING" ]; then
             command printf 'WARNING: gh issue create reported failure (%s) but #%s now exists; commenting instead\n' \
                 "$label_err" "$TRACKING_EXISTING" >&2
@@ -214,7 +228,7 @@ added below as a comment."
         body="${body}
 
 > Note: creating this issue with labels \`${TRACKING_LABELS}\` failed
-> (gh: ${label_err}), so it was opened unlabelled. If a label was renamed or
+> (gh: \`${label_err}\`), so it was opened unlabelled. If a label was renamed or
 > deleted, re-create it; either way, label this issue by hand."
         if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
             --body "$body" 2>&1)"; then
