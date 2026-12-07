@@ -62,6 +62,9 @@ slow CI run never blocks indefinitely):
   the waiter warns once on stderr that the result is unpinned. Every verdict
   prints `head=<sha>`. Merge only that commit, with
   `gh pr merge {pr_number} --match-head-commit {head}`.
+  A repo with an aggregate gate job declares it with `--require-check "{name}"`
+  (repeatable) or `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`. An unlisted declared
+  check is pending, never pass (#1338).
 
   **Do not hand-write the loop, and never use `gh pr checks --watch` alone.**
   A loop that reads the check state into a variable (`s=$(gh pr checks …)`)
@@ -135,7 +138,10 @@ cause:
     `Set up Docker Buildx|Checkout|checkout|Login|login|cache|Cache|Set up job`),
     OR the failing job type cannot be affected by the PR's changed files
     (e.g. a Docker `Build` job on a docs/tests-only diff). → **auto-retry
-    once**: `gh run rerun --failed`, then re-poll from (a) and re-evaluate;
+    once**: `gh run rerun --failed`, then re-poll from (a) — `ci-wait.sh` with
+    the **same** `--expect-head` — and re-evaluate. The head is unchanged, so
+    the waiter's Actions-runs cross-check is what keeps the queued rerun pending
+    rather than passing on the carried-over green jobs (#1338);
     escalate only if it **re-fails**. This auto-retry is bounded by
     `LIBRARIAN_CI_INFRA_RETRIES` (default `1`, also agent-interpreted) and is
     INDEPENDENT of — it does not consume or duplicate — the `ci-fixer` 3-attempt
