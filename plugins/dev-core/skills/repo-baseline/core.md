@@ -396,5 +396,5 @@ answer rather than a false green:
   sweeps run weekly (`test-tiers.md` § Scheduled tier). The full matrix runs once
   per merge: the Merge gate is red on a non-full run, the ship merge step
   dispatches it (`ci-full-run.sh`), and `ci::full-tests` forces it. No
-  patch-identical rebase skip. The **deleted-path** fallback is an open gap
-  (#1296): not implemented as its own rule and not pinned by a test.
+  patch-identical rebase skip. The **deleted-path** fallback
+  is an open gap (#1296): not implemented as its own rule and not pinned by a test.
