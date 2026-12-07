@@ -208,14 +208,19 @@ added below as a comment."
         # gh's text renders inert; a backtick would close the span early.
         local tick='`' quote="'"
         label_err="${label_err//$tick/$quote}"
+        # Announce the failed create BEFORE the re-check: a failing re-check
+        # exits 2 from inside find_tracking_issue, and the create error (the
+        # first failure, and likely the cause) must already be in the log.
+        command printf 'WARNING: gh issue create with labels %s failed (%s)\n' \
+            "$TRACKING_LABELS" "$label_err" >&2
         # A failure reported AFTER the server created the issue (a timeout on the
         # response) would make the retry a duplicate, so look again first; if it
         # landed, comment there instead of opening a second one. `direct`, since
         # the search index may not have caught up with a seconds-old issue.
         find_tracking_issue direct
         if [ -n "$TRACKING_EXISTING" ]; then
-            command printf 'WARNING: gh issue create reported failure (%s) but #%s now exists; commenting instead\n' \
-                "$label_err" "$TRACKING_EXISTING" >&2
+            command printf 'WARNING: #%s exists despite the failed create; commenting instead\n' \
+                "$TRACKING_EXISTING" >&2
             if ! out="$(command gh issue comment "$TRACKING_EXISTING" --body "$body" 2>&1)"; then
                 command printf 'ERROR: gh issue comment #%s failed: %s\n' "$TRACKING_EXISTING" "$out" >&2
                 exit 2
@@ -223,8 +228,7 @@ added below as a comment."
             command printf 'commented on tracking issue #%s: %s\n' "$TRACKING_EXISTING" "$out"
             return 0
         fi
-        command printf 'WARNING: gh issue create with labels %s failed (%s); retrying unlabelled\n' \
-            "$TRACKING_LABELS" "$label_err" >&2
+        command printf 'WARNING: no tracking issue landed; retrying unlabelled\n' >&2
         body="${body}
 
 > Note: creating this issue with labels \`${TRACKING_LABELS}\` failed

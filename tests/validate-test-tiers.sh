@@ -366,7 +366,8 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_not_contains "$(command sed -n "${first},$((second - 1))p" "$d/calls.log")" \
         "opened unlabelled" "the first (labelled) attempt carries no fallback note"
     assert_contains "$RP_OUT" "WARNING: gh issue create with labels type/chore,component/tests failed (could not add label" \
-        "the retry is announced on stderr with gh's error"
+        "the failed create is announced on stderr with gh's error"
+    assert_contains "$RP_OUT" "retrying unlabelled" "and so is the retry"
     assert_contains "$RP_OUT" "opened tracking issue (unlabelled)" "and reports it opened unlabelled"
 
     # gh's error is quoted into the issue body, so a runaway line is capped.
@@ -403,14 +404,23 @@ test_report_rechecks_before_retrying() {
     assert_equals "2" "$(command grep -c '^issue list' "$d/calls.log")" "it looked up the title twice"
     assert_contains "$RP_LOG" "issue comment 77 --body" "it comments on the issue that landed"
     assert_contains "$RP_OUT" "commented on tracking issue #77" "and reports what it did"
+    assert_contains "$(command grep '^issue list' "$d/calls.log" | command head -n1)" "--search" \
+        "the first lookup narrows by search"
     assert_not_contains "$(command grep '^issue list' "$d/calls.log" | command tail -n1)" "--search" \
         "the re-check bypasses the eventually consistent search index"
+    assert_contains "$RP_OUT" "#77 exists despite the failed create; commenting instead" \
+        "the switch to commenting is announced on stderr"
+    assert_not_contains "$RP_OUT" "retrying unlabelled" "and no retry is announced"
+    assert_not_contains "$(command sed -n '/^issue comment/,$p' "$d/calls.log")" "opened unlabelled" \
+        "the comment on the landed issue carries no unlabelled-fallback note"
 
     # The re-check's own failures stay loud and never fall through to a retry.
     d="$WORKDIR/gh-latefail"
     gh_stub "$d" latefail nolabel
     report "$d"
     assert_equals "2" "$RP_RC" "a failed re-check exits 2"
+    assert_contains "$RP_OUT" "failed (could not add label: 'type/chore' not found)" \
+        "and the create error is logged before the re-check's own failure"
     assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" "and does not retry blind"
     d="$WORKDIR/gh-late-nocomment"
     gh_stub "$d" late:77 nolabel-nocomment
