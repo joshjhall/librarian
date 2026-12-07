@@ -192,12 +192,17 @@ _frag_lib_expand() {
     while [ -n "$added" ]; do
         added=""
         for lib in "$@"; do
-            # Same 1-vs-2 rule: grep's status survives the pipe through
-            # pipefail, and an error here would silently drop helpers.
-            hits="$(_frag_lib_lines "$lib" |
-                command awk -F'\t' '$1 != "-"' |
-                command grep -E -- "$pats${extra:+
-$extra}" 2>/dev/null | command cut -f1 | command sort -u)" || rc=$?
+            # Same 1-vs-2 rule: an error here would silently drop helpers.
+            # pipefail is set INSIDE the substitution, never inherited from the
+            # caller (#1345): without it the pipeline reports sort's 0. grep is
+            # the rightmost stage that can fail — cut and sort read everything.
+            hits="$(
+                set -o pipefail
+                _frag_lib_lines "$lib" |
+                    command awk -F'\t' '$1 != "-"' |
+                    command grep -E -- "$pats${extra:+
+$extra}" 2>/dev/null | command cut -f1 | command sort -u
+            )" || rc=$?
             [ "${rc:-0}" -ne 2 ] || return 2
             rc=0
             while IFS= read -r fn; do

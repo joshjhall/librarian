@@ -228,6 +228,33 @@ test_matcher_error_is_not_no_match() {
     assert_equals "2" "$rc" "a shared-lib matcher error forces ALL, never reads as no helper"
 }
 
+# The transitive phase reads grep's status out of a pipeline. It must surface a
+# matcher error even when the CALLER has pipefail off (#1345) — without it the
+# pipeline reports `sort`'s 0 and helpers are silently dropped. A PATH stub
+# errors only on the transitive call (`grep -E --`, the one spelled with a bare
+# `-E`); every other grep passes through to the real one.
+test_transitive_matcher_error_without_caller_pipefail() {
+    local rc=0 stub="$SANDBOX/stub-grep" real_grep mode
+    real_grep="$(command -v grep)"
+    command mkdir -p "$stub"
+    {
+        command printf '%s\n' '#!/usr/bin/env bash'
+        command printf '%s\n' 'if [ "$1" = "-E" ]; then cat >/dev/null; exit 2; fi'
+        command printf 'exec "%s" "$@"\n' "$real_grep"
+    } >"$stub/grep"
+    command chmod +x "$stub/grep"
+    for mode in +o -o; do
+        rc=0
+        (
+            set "$mode" pipefail
+            PATH="$stub:$PATH"
+            . "$SELECT_LIB"
+            _frag_lib_expand 'beta\.sh' "$FX_LIB" >/dev/null
+        ) || rc=$?
+        assert_equals "2" "$rc" "a transitive-phase matcher error forces ALL (caller: set $mode pipefail)"
+    done
+}
+
 test_unreadable_file_is_not_no_match() {
     local rc=0 unreadable="$SANDBOX/unreadable.sh"
     command printf '%s\n' 'test_u() { run_alpha; }' >"$unreadable"
@@ -386,6 +413,7 @@ run_test test_shared_plumbing_forces_all "fail-toward-all: tests/lib/** or the e
 run_test test_undeclared_fragment_forces_all "fail-toward-all: an undeclared fragment"
 run_test test_unsafe_path_characters_force_all "fail-toward-all: a path the token escaper cannot trust"
 run_test test_matcher_error_is_not_no_match "fail-toward-all: a matcher error is not a no-match"
+run_test test_transitive_matcher_error_without_caller_pipefail "fail-toward-all: a transitive-phase matcher error needs no caller pipefail"
 run_test test_unreadable_file_is_not_no_match "fail-toward-all: an unreadable file is not a no-match"
 run_test test_matcher_error_reaches_select_fragments "fail-toward-all: a matcher error inside select_fragments selects ALL"
 run_test test_never_runs_zero "fail-toward-all: an empty selection never runs zero"
