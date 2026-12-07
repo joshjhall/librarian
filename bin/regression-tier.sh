@@ -32,8 +32,10 @@
 # Exit codes:
 #   run:    0 = the sweep ran full and passed; 1 = it failed, skipped, or did
 #           not run full; 2 = usage / the gate script is missing
-#   report: 0 = the tracking issue was opened or commented; 1 = usage;
-#           2 = gh failed (lookup, create, or comment) — never a silent "reported"
+#   report: 0 = the tracking issue was opened or commented — opened UNLABELLED,
+#           with a note in its body, if the hard-coded labels were rejected;
+#           1 = usage; 2 = gh failed (lookup, comment, or create both with and
+#           without labels) — never a silent "reported"
 #
 # bash-3.2 clean and BSD clean per CLAUDE.md § Runtime policy.
 set -uo pipefail
@@ -87,6 +89,37 @@ cmd_run() {
 }
 
 # --- report -------------------------------------------------------------------
+
+# find_tracking_issue [direct] — set TRACKING_EXISTING to the open tracking
+# issue's number, or empty if none. Exits 2 on a failed or malformed lookup.
+# Sets a global rather than printing, so its exit is not swallowed by a $(...).
+#
+# The default narrows with --search, which goes through GitHub's eventually
+# consistent search index. `direct` skips it and filters the newest open issues
+# client-side (list's default order is newest first): use it right after a
+# create, when an issue made seconds ago may not be indexed yet.
+find_tracking_issue() {
+    local found
+    if [ "${1:-}" = direct ]; then
+        set -- --limit 200
+    else
+        set -- --limit 200 --search "in:title \"$TRACKING_TITLE\""
+    fi
+    if ! found="$(command gh issue list --state open "$@" --json number,title \
+        --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>&1)"; then
+        command printf 'ERROR: gh issue list failed: %s\n' "$found" >&2
+        exit 2
+    fi
+    found="$(command printf '%s\n' "$found" | command awk 'NF' | command head -n1)"
+    case "$found" in
+        "") ;;
+        *[!0-9]*)
+            command printf 'ERROR: unexpected issue lookup output: %s\n' "$found" >&2
+            exit 2
+            ;;
+    esac
+    TRACKING_EXISTING="$found"
+}
 
 cmd_report() {
     local run_url="" failed="" ref="" sha="" event="" existing out body
@@ -143,20 +176,8 @@ These are the FULL sweeps that per-change runs only smoke-test
 next red run opens a fresh one. A further red run while this stays open is
 added below as a comment."
 
-    if ! existing="$(command gh issue list --state open --limit 200 \
-        --search "in:title \"$TRACKING_TITLE\"" --json number,title \
-        --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>&1)"; then
-        command printf 'ERROR: gh issue list failed: %s\n' "$existing" >&2
-        exit 2
-    fi
-    existing="$(command printf '%s\n' "$existing" | command awk 'NF' | command head -n1)"
-    case "$existing" in
-        "") ;;
-        *[!0-9]*)
-            command printf 'ERROR: unexpected issue lookup output: %s\n' "$existing" >&2
-            exit 2
-            ;;
-    esac
+    find_tracking_issue
+    existing="$TRACKING_EXISTING"
 
     if [ -n "$existing" ]; then
         if ! out="$(command gh issue comment "$existing" --body "$body" 2>&1)"; then
@@ -165,12 +186,61 @@ added below as a comment."
         fi
         command printf 'commented on tracking issue #%s: %s\n' "$existing" "$out"
     else
-        if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
+        if out="$(command gh issue create --title "$TRACKING_TITLE" \
             --label "$TRACKING_LABELS" --body "$body" 2>&1)"; then
-            command printf 'ERROR: gh issue create failed: %s\n' "$out" >&2
+            command printf 'opened tracking issue: %s\n' "$out"
+            return 0
+        fi
+        # The labels are hard-coded; a renamed or deleted label fails the whole
+        # create and files NOTHING (#1337). Retry once unlabelled on ANY failure —
+        # gh's wording for a missing label is not a stable contract to match —
+        # and say so in the body, worded as "the labelled create failed" rather
+        # than "the labels are missing", since the cause is not parsed. Still
+        # loud (exit 2) if the retry fails too.
+        local label_err
+        label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
+        # This lands in a possibly public issue body: one line, bounded length.
+        # ${v:0:N} counts characters under a UTF-8 locale; the runner's locale is
+        # not forced, so under C/POSIX it counts bytes and may split a multibyte
+        # character. Cosmetic only: the cap exists to bound size, not to parse.
+        [ "${#label_err}" -le 200 ] || label_err="${label_err:0:200}..."
+        # Quoted inside a code span in the body, so a stray @name or markdown in
+        # gh's text renders inert; a backtick would close the span early.
+        local tick='`' quote="'"
+        label_err="${label_err//$tick/$quote}"
+        # Announce the failed create BEFORE the re-check: a failing re-check
+        # exits 2 from inside find_tracking_issue, and the create error (the
+        # first failure, and likely the cause) must already be in the log.
+        command printf 'WARNING: gh issue create with labels %s failed (%s)\n' \
+            "$TRACKING_LABELS" "$label_err" >&2
+        # A failure reported AFTER the server created the issue (a timeout on the
+        # response) would make the retry a duplicate, so look again first; if it
+        # landed, comment there instead of opening a second one. `direct`, since
+        # the search index may not have caught up with a seconds-old issue.
+        find_tracking_issue direct
+        if [ -n "$TRACKING_EXISTING" ]; then
+            command printf 'WARNING: #%s exists despite the failed create; commenting instead\n' \
+                "$TRACKING_EXISTING" >&2
+            if ! out="$(command gh issue comment "$TRACKING_EXISTING" --body "$body" 2>&1)"; then
+                command printf 'ERROR: gh issue comment #%s failed: %s\n' "$TRACKING_EXISTING" "$out" >&2
+                exit 2
+            fi
+            command printf 'commented on tracking issue #%s: %s\n' "$TRACKING_EXISTING" "$out"
+            return 0
+        fi
+        command printf 'WARNING: no tracking issue landed; retrying unlabelled\n' >&2
+        body="${body}
+
+> Note: creating this issue with labels \`${TRACKING_LABELS}\` failed
+> (gh: \`${label_err}\`), so it was opened unlabelled. If a label was renamed or
+> deleted, re-create it; either way, label this issue by hand."
+        if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
+            --body "$body" 2>&1)"; then
+            command printf 'ERROR: gh issue create failed, labelled (%s) and unlabelled: %s\n' \
+                "$label_err" "$out" >&2
             exit 2
         fi
-        command printf 'opened tracking issue: %s\n' "$out"
+        command printf 'opened tracking issue (unlabelled): %s\n' "$out"
     fi
 }
 

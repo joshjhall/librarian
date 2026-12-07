@@ -258,7 +258,14 @@ test_run_forces_full_and_clears_inherited_scope() {
 
 # gh_stub <dir> <list-behaviour> <write-behaviour> — a gh that logs its argv.
 #   list: "none" (no match) | "<N>" (open issue N) | "fail" | "junk"
-#   write: "ok" | "fail"
+#         | "late:<N>" (no match on the first lookup, issue N on every later one:
+#           a create that landed server-side but reported failure)
+#         | "latefail" (no match on the first lookup, a gh error on every later one)
+#   write: "ok" | "fail" | "nolabel" (a create carrying --label fails, as when a
+#          hard-coded label was renamed or deleted; an unlabelled one succeeds)
+#          | "nolabel-multi" (as nolabel, but gh's error is a blank line then
+#          two lines, the first carrying a backtick and an @mention)
+#          | "nolabel-nocomment" (as nolabel, and every comment fails too)
 gh_stub() {
     command mkdir -p "$1"
     command cat >"$1/gh" <<EOF
@@ -270,9 +277,34 @@ case "\$1 \$2" in
             none) exit 0 ;;
             fail) echo "HTTP 502" >&2; exit 1 ;;
             junk) echo "not-a-number"; exit 0 ;;
+            late:*)
+                if [ -f "$1/listed" ]; then echo "${2#late:}"; else : >"$1/listed"; fi
+                exit 0 ;;
+            latefail)
+                if [ -f "$1/listed" ]; then echo "HTTP 502" >&2; exit 1; fi
+                : >"$1/listed"; exit 0 ;;
             *) echo "$2"; exit 0 ;;
         esac ;;
     "issue create"|"issue comment")
+        if [ "$3" = nolabel-multi ]; then
+            case " \$* " in
+                *" --label "*) printf '\nfirst \`@someone\` line\nsecond-err-line\n' >&2; exit 1 ;;
+            esac
+            echo "https://example.invalid/issues/99"; exit 0
+        fi
+        if [ "$3" = nolabel-nocomment ]; then
+            [ "\$2" = comment ] && { echo "HTTP 500" >&2; exit 1; }
+            case " \$* " in
+                *" --label "*) echo "could not add label: 'type/chore' not found" >&2; exit 1 ;;
+            esac
+            echo "https://example.invalid/issues/99"; exit 0
+        fi
+        if [ "$3" = nolabel ]; then
+            case " \$* " in
+                *" --label "*) echo "could not add label: 'type/chore' not found" >&2; exit 1 ;;
+            esac
+            echo "https://example.invalid/issues/99"; exit 0
+        fi
         [ "$3" = ok ] || { echo "HTTP 403" >&2; exit 1; }
         echo "https://example.invalid/issues/99"; exit 0 ;;
 esac
@@ -310,6 +342,93 @@ test_report_opens_then_comments() {
     assert_contains "$RP_OUT" "commented on tracking issue #42" "and reports what it did"
 }
 
+# A renamed/deleted hard-coded label must not stop the red week being filed
+# (#1337): the reporter retries unlabelled and says why in the body.
+test_report_falls_back_when_labels_are_rejected() {
+    local d="$WORKDIR/gh-nolabel" first second
+    gh_stub "$d" none nolabel
+    report "$d"
+    assert_equals "0" "$RP_RC" "rejected labels -> the issue is still opened"
+    assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "one labelled attempt, then one unlabelled retry"
+    first="$(command grep -n '^issue create' "$d/calls.log" | command head -n1 | command cut -d: -f1)"
+    second="$(command grep -n '^issue create' "$d/calls.log" | command tail -n1 | command cut -d: -f1)"
+    assert_contains "$(command sed -n "${first}p" "$d/calls.log")" "--label type/chore,component/tests" \
+        "the first attempt carries the labels"
+    assert_not_contains "$(command sed -n "${second},\$p" "$d/calls.log")" "--label" \
+        "the retry carries no labels"
+    assert_contains "$(command sed -n "${second},\$p" "$d/calls.log")" \
+        "creating this issue with labels \`type/chore,component/tests\` failed" \
+        "the retried body notes the label failure"
+    assert_contains "$(command sed -n "${second},\$p" "$d/calls.log")" \
+        "(gh: \`could not add label: 'type/chore' not found\`)" \
+        "and quotes gh's own error, so the operator sees which label"
+    assert_not_contains "$(command sed -n "${first},$((second - 1))p" "$d/calls.log")" \
+        "opened unlabelled" "the first (labelled) attempt carries no fallback note"
+    assert_contains "$RP_OUT" "WARNING: gh issue create with labels type/chore,component/tests failed (could not add label" \
+        "the failed create is announced on stderr with gh's error"
+    assert_contains "$RP_OUT" "retrying unlabelled" "and so is the retry"
+    assert_contains "$RP_OUT" "opened tracking issue (unlabelled)" "and reports it opened unlabelled"
+
+    # gh's error is quoted into the issue body, so a runaway line is capped.
+    local long
+    long="$(command printf 'x%.0s' $(command seq 1 500))"
+    d="$WORKDIR/gh-nolabel-long"
+    gh_stub "$d" none nolabel
+    command sed -i.bak "s/could not add label: 'type\/chore' not found/$long/" "$d/gh"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a long gh error still opens the issue"
+    assert_not_contains "$(command cat "$d/calls.log")" "$long" "the quoted gh error is not embedded whole"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`${long:0:200}...\`)" "it is capped at 200 chars, marked"
+
+    # A multi-line gh error is reduced to its first non-blank line.
+    d="$WORKDIR/gh-nolabel-multi"
+    gh_stub "$d" none nolabel-multi
+    report "$d"
+    assert_equals "0" "$RP_RC" "a multi-line gh error still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`first '@someone' line\`)" \
+        "only the first non-blank line is quoted, in a code span its backticks cannot close"
+    assert_not_contains "$(command cat "$d/calls.log")" "second-err-line" "and the rest is not embedded"
+}
+
+# A labelled create that LANDED server-side but reported failure (a timeout on
+# the response) must not be retried into a duplicate: the reporter looks again
+# and comments on the issue it finds.
+test_report_rechecks_before_retrying() {
+    local d="$WORKDIR/gh-late"
+    gh_stub "$d" late:77 nolabel
+    report "$d"
+    assert_equals "0" "$RP_RC" "the issue that landed is used -> reported"
+    assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "no unlabelled retry once the lookup finds the issue"
+    assert_equals "2" "$(command grep -c '^issue list' "$d/calls.log")" "it looked up the title twice"
+    assert_contains "$RP_LOG" "issue comment 77 --body" "it comments on the issue that landed"
+    assert_contains "$RP_OUT" "commented on tracking issue #77" "and reports what it did"
+    assert_contains "$(command grep '^issue list' "$d/calls.log" | command head -n1)" "--search" \
+        "the first lookup narrows by search"
+    assert_not_contains "$(command grep '^issue list' "$d/calls.log" | command tail -n1)" "--search" \
+        "the re-check bypasses the eventually consistent search index"
+    assert_contains "$RP_OUT" "#77 exists despite the failed create; commenting instead" \
+        "the switch to commenting is announced on stderr"
+    assert_not_contains "$RP_OUT" "retrying unlabelled" "and no retry is announced"
+    assert_not_contains "$(command sed -n '/^issue comment/,$p' "$d/calls.log")" "opened unlabelled" \
+        "the comment on the landed issue carries no unlabelled-fallback note"
+
+    # The re-check's own failures stay loud and never fall through to a retry.
+    d="$WORKDIR/gh-latefail"
+    gh_stub "$d" latefail nolabel
+    report "$d"
+    assert_equals "2" "$RP_RC" "a failed re-check exits 2"
+    assert_contains "$RP_OUT" "failed (could not add label: 'type/chore' not found)" \
+        "and the create error is logged before the re-check's own failure"
+    assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" "and does not retry blind"
+    d="$WORKDIR/gh-late-nocomment"
+    gh_stub "$d" late:77 nolabel-nocomment
+    report "$d"
+    assert_equals "2" "$RP_RC" "a failed comment on the issue that landed exits 2"
+    assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" "and does not retry into a duplicate"
+}
+
 test_report_fails_loud_when_gh_fails() {
     local d
     for mode in "fail ok" "junk ok" "none fail" "7 fail"; do
@@ -318,6 +437,10 @@ test_report_fails_loud_when_gh_fails() {
         gh_stub "$d" $mode
         report "$d"
         assert_equals "2" "$RP_RC" "gh failure ($mode) exits 2, never a silent 'reported'"
+        if [ "$mode" = "none fail" ]; then
+            assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+                "a rejected create is retried unlabelled once before failing loud"
+        fi
     done
     d="$WORKDIR/gh-usage"
     gh_stub "$d" none ok
@@ -351,6 +474,8 @@ run_test test_lint_gates_escalate_on_a_changed_subject "AC2: a change to a lint-
 run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green only for a FULL sweep with nothing skipped"
 run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
+run_test test_report_falls_back_when_labels_are_rejected "regression-tier report: rejected labels still open the issue, unlabelled"
+run_test test_report_rechecks_before_retrying "regression-tier report: a create that landed despite failing is commented on, not duplicated"
 run_test test_report_fails_loud_when_gh_fails "regression-tier report: fails loud on any gh failure"
 run_test test_workflow_wires_every_tiered_gate "the weekly workflow runs every tiered gate and files on red"
 
