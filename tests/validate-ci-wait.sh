@@ -915,6 +915,27 @@ test_cross_check_errors_fail_loud() {
     assert_contains "$OUT" "may be truncated" "the truncation is named"
 }
 
+# Only the LATEST run per workflow counts: an old attempt left in_progress beside
+# a newer completed one must not hold the pass, and a newer queued run beside an
+# older completed one must. Same name AND id, so the grouping is what decides.
+test_cross_check_latest_run_per_workflow_wins() {
+    need_jq || return 0
+    reset "$GREEN"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z in_progress),$(run_json CI 2026-01-01T01:00:00Z completed success)]"
+    run_cw 7 --level 2
+    assert_exit 0 "$RC" "an older unfinished run beside a newer completed one does not block the pass"
+    reset "$GREEN"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T01:00:00Z queued),$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "a newer queued run beside an older completed one keeps it pending"
+    # Two workflow FILES sharing a name are two groups: the other file's
+    # unfinished run is not hidden by this file's newer completed one.
+    reset "$GREEN"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z in_progress '' 2),$(run_json CI 2026-01-01T01:00:00Z completed success 1)]"
+    run_cw 7 --level 2
+    assert_exit 8 "$RC" "same name, different workflow id: grouped apart"
+}
+
 test_missing_required_check_is_pending() {
     need_jq || return 0
     reset "$POST_RERUN_CHECKS" "$POST_RERUN_CHECKS" \
@@ -1005,6 +1026,7 @@ run_test test_post_rerun_shape_keeps_waiting "post-rerun shape (same head, rerun
 run_test test_cross_check_zero_runs_keeps_pass "cross-check: zero Actions runs keeps a pass"
 run_test test_cross_check_only_on_a_pass "cross-check runs only on a would-be pass"
 run_test test_cross_check_errors_fail_loud "cross-check errors / hang / full page -> exit 3"
+run_test test_cross_check_latest_run_per_workflow_wins "cross-check: latest run per workflow decides"
 run_test test_missing_required_check_is_pending "missing required check -> pending, not pass"
 run_test test_require_check_usage_errors "bad --require-check / env names -> exit 2"
 run_test test_required_checks_noted_in_fallback "required checks are named as unverifiable in the fallback"
