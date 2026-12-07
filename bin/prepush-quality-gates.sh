@@ -23,9 +23,21 @@
 # `git diff HEAD @{push}` and never looks at the ref actually being pushed (the
 # same blind spot #1054 hit). Per ref line `<local-ref> <local-sha> <remote-ref>
 # <remote-sha>`:
-#   - remote sha non-zero -> git diff <remote-sha> <local-sha>
-#   - remote sha all-zero (new branch/tag) -> diff from the merge-base with
-#     PREPUSH_BASE_REF, else origin/HEAD, else origin/main
+#   - remote sha an ancestor of local sha (fast-forward)
+#       -> git diff <remote-sha> <local-sha>
+#   - remote sha NOT an ancestor (rewritten push: rebase + --force-with-lease),
+#     or remote sha all-zero (new branch/tag)
+#       -> diff from the merge-base of <local-sha> with PREPUSH_BASE_REF, else
+#          origin/HEAD, else origin/main (#1318)
+# The rewritten case must not diff from <remote-sha>: that is the old tip on
+# the OLD base, so the range would carry every commit main gained meanwhile —
+# often a bin/ or tests/lib/ path that forces the full suite for work that is
+# not on this branch and that CI already tested on main. Two consequences:
+#   - REPLACE, not union: a path the old tip changed and the new tip reverted
+#     no longer differs from base, so not running its gates is correct.
+#   - A stale local origin/main (the rebase used a newer main than was fetched)
+#     yields an OLDER merge-base, so the list is WIDER — it runs more, never
+#     less.
 # Any step that cannot be resolved FAILS OPEN to the full suite — never to
 # running less.
 #
@@ -110,7 +122,16 @@ changed_paths() {
                 why="remote sha $rsha for $rref is not present locally"
                 return 1
             fi
-            base="$rsha"
+            if git -C "$ROOT" merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then
+                base="$rsha"
+            else
+                # Rewritten push (rebase + force-push): rsha is the OLD tip on
+                # the OLD base, so rsha..lsha would carry main's commits too.
+                base="$(base_for_new_ref "$lsha")" || {
+                    why="non-fast-forward push of $rref has no resolvable base (set PREPUSH_BASE_REF)"
+                    return 1
+                }
+            fi
         fi
         # --no-renames: a rename must list its OLD path too, so a gate that
         # still names the old file is selected (or the path falls back to full).

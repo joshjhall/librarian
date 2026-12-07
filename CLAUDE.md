@@ -458,6 +458,12 @@ it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step is
 `.github/workflows/**`. It reads the pushed refs from git's stdin, lists the
 paths the push changes, and runs `tests/run-all.sh --parallel --changed-files
 <list>`: only the stages those paths can affect, with all three shards at once.
+The range is `<remote-sha>..<local-sha>` only for a **fast-forward**. A
+rewritten push (rebase + `--force-with-lease`, so the remote tip is not an
+ancestor) diffs from the merge-base with the base ref, like a new branch does
+(#1318). Diffing from the old tip would pull in every commit main gained since,
+and one `bin/` or `tests/lib/` path among them forces the full suite. A stale
+local `origin/main` only widens the list, never narrows it.
 
 **Narrowing is a text-match approximation, not a coverage guarantee.** A stage
 is selected when its gate (or a fragment dir it names) mentions a changed path,
