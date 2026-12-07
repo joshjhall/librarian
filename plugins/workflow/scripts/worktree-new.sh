@@ -12,6 +12,7 @@
 #   GOLEM_WORKTREE_DIR  (.worktrees)  GOLEM_BRANCH_PREFIX (feature/issue-)
 #   GOLEM_BASE_REF      (origin/main) GOLEM_WORKTREE_LOCAL_FILES
 #   GOLEM_CARGO_CACHE_DIR (/cache/target) GOLEM_UV_CACHE_DIR (/cache/venv)
+#   GOLEM_BASE_FETCH_TIMEOUT (30) — bounds the best-effort base-ref fetch (#1358)
 #
 # Usage: worktree-new.sh <issue-number>
 set -euo pipefail
@@ -21,6 +22,8 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/config.sh"
 # shellcheck source=./cache-entry.sh
 . "$SCRIPT_DIR/cache-entry.sh"
+# shellcheck source=./bounded-run.sh
+. "$SCRIPT_DIR/bounded-run.sh"
 
 # Scrub git's hook-exported environment process-wide (#328). repo_root()
 # (config.sh) already scrubs its OWN rev-parse subshell (#279), but this script
@@ -79,7 +82,41 @@ case "$GOLEM_BASE_REF" in
     */*)
         base_remote="${GOLEM_BASE_REF%%/*}"
         base_branch="${GOLEM_BASE_REF#*/}"
-        command git fetch "$base_remote" "$base_branch" --quiet || true
+        # Bounded (#1358): `|| true` absorbs a fetch that FAILS but not one that
+        # HANGS — a dead remote held dispatch for curl's ~75 s connect timeout.
+        # bounded_run (plugin-bundled; never GNU `timeout`, absent on macOS)
+        # merges the fetch's stdout+stderr, so relay it to stderr where fetch
+        # errors always went. A timeout takes the same best-effort arm as a
+        # failure, but says so: a silently stale base is the thing to avoid.
+        fetch_timeout="$GOLEM_BASE_FETCH_TIMEOUT"
+        if ! [[ "$fetch_timeout" =~ ^[1-9][0-9]*$ ]]; then
+            command echo "worktree-new: WARNING: GOLEM_BASE_FETCH_TIMEOUT='$fetch_timeout'" \
+                "is not a positive integer; using 30" >&2
+            fetch_timeout=30
+        fi
+        fetch_rc=0
+        if bounded_run_available; then
+            bounded_run "$fetch_timeout" env GIT_TERMINAL_PROMPT=0 \
+                git fetch "$base_remote" "$base_branch" --quiet >&2 || fetch_rc=$?
+            if [ "$fetch_rc" -eq 124 ]; then
+                command echo "worktree-new: note — fetch of $base_remote/$base_branch timed" \
+                    "out after ${fetch_timeout}s; forking from the local $GOLEM_BASE_REF" \
+                    "(may be stale)" >&2
+            elif [ "$fetch_rc" -ne 0 ]; then
+                # Any other non-zero, including bounded_run's own rc 2 (mktemp
+                # -d failed, so the fetch never ran and printed nothing): say
+                # so, or a skipped fetch reads exactly like a clean one.
+                command echo "worktree-new: note — fetch of $base_remote/$base_branch did" \
+                    "not complete (rc $fetch_rc); forking from the local $GOLEM_BASE_REF" \
+                    "(may be stale)" >&2
+            fi
+        else
+            # Unbounded, never skipped — the worktree-rm.sh post-remove-hook rule.
+            command echo "worktree-new: WARNING: cannot bound the base-ref fetch" \
+                "(sleep/mktemp/cat missing); running it unbounded" >&2
+            GIT_TERMINAL_PROMPT=0 command git fetch "$base_remote" "$base_branch" \
+                --quiet </dev/null || true
+        fi
         ;;
 esac
 

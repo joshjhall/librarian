@@ -326,6 +326,12 @@
 # fallback (#1096). A timeout is reported, never read as the path being freed.
 : "${GOLEM_RENAME_TIMEOUT:=30}"
 
+# Bound (seconds) on worktree-new.sh's best-effort fetch of GOLEM_BASE_REF's
+# remote (#1358). A dead or stalling remote used to hold a dispatch for curl's
+# ~75 s connect timeout (or longer). A timeout takes the same best-effort arm as
+# a failed fetch: the worktree forks from the local ref, with a stderr note.
+: "${GOLEM_BASE_FETCH_TIMEOUT:=30}"
+
 # Liveness/heartbeat (SOFT, advisory — never auto-kills a golem):
 # how long a golem may show no progress before it is flagged a possible stall,
 # and the poll interval of the liveness stream.
@@ -404,6 +410,7 @@ export CONTEXT_BUDGET_THRESHOLD CONTEXT_BUDGET_FLOOR
 export GOLEM_WORKTREE_DIR GOLEM_STATUS_DIR GOLEM_BRANCH_PREFIX GOLEM_LEVEL \
     GOLEM_MODEL GOLEM_BASE_REF GOLEM_WORKTREE_LOCAL_FILES GOLEM_CARGO_CACHE_DIR \
     GOLEM_POST_REMOVE_HOOK GOLEM_POST_REMOVE_HOOK_TIMEOUT GOLEM_RENAME_TIMEOUT \
+    GOLEM_BASE_FETCH_TIMEOUT \
     GOLEM_STALL_THRESHOLD \
     GOLEM_HEARTBEAT_INTERVAL GOLEM_LIVENESS_SUMMARY_INTERVAL \
     GOLEM_INBOX_WAIT GOLEM_INBOX_POLL GOLEM_WORK_MAX_AGE \

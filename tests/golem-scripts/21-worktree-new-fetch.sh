@@ -1,0 +1,235 @@
+# shellcheck shell=bash
+# worktree-new.sh — the bound on the best-effort base-ref fetch (issue #1358).
+#
+# worktree-new.sh fetches GOLEM_BASE_REF's remote before `git worktree add`,
+# under bounded_run and GOLEM_BASE_FETCH_TIMEOUT. These cases pin that bound
+# hermetically: no fixture dials a real host.
+#
+# Its own area file rather than growth in 20-worktree-new.sh, which sits at the
+# 700-LOC production budget. Self-contained on purpose: a narrowed pre-push run
+# sources only the fragments it selects (tests/lib/fragment-select.sh), so this
+# file must not lean on 20-worktree-new.sh's _cred_* helpers.
+#
+# Sourced by tests/validate-golem-scripts.sh, which defines the path consts
+# (WT_NEW / REAL_BASH / GIT_SCRUB) and sources tests/lib/golem-sandbox.sh BEFORE
+# this file.
+
+# _fetch_set_remote <sandbox> — an `origin` remote with a local origin/main ref,
+# so GOLEM_BASE_REF=origin/main resolves with no network, and protocol.allow
+# never so a fetch that reaches the real git fails in ~1 ms (#1341's idiom).
+_fetch_set_remote() {
+    local sb="$1"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sb" remote add origin "https://github.com/acme/widget.git"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sb" update-ref refs/remotes/origin/main HEAD
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sb" config --local protocol.allow never
+}
+
+# _fetch_run <sandbox> <n> <timeout> [path-prefix] — run worktree-new with
+# GOLEM_BASE_REF=origin/main and the given GOLEM_BASE_FETCH_TIMEOUT, optionally
+# with a stub dir ahead of PATH. Sets RUN_RC / RUN_OUT / RUN_SECS.
+_fetch_run() {
+    local sb="$1" n="$2" t="$3" pre="${4:-}" _fr_path="$PATH" _fr_start
+    [ -n "$pre" ] && _fr_path="$pre:$PATH"
+    RUN_RC=0
+    _fr_start=$SECONDS
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" PATH="$_fr_path" \
+            TMUX= TMUX_TMPDIR="$sb/.tmux" \
+            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_BASE_REF=origin/main \
+            GOLEM_BASE_FETCH_TIMEOUT="$t" \
+            GOLEM_WORKTREE_LOCAL_FILES="" \
+            "$REAL_BASH" "$WT_NEW" "$n" 2>&1)" || RUN_RC=$?
+    RUN_SECS=$((SECONDS - _fr_start))
+}
+
+# A HANGING fetch is bounded (#1358). `|| true` absorbed a fetch that failed but
+# not one that hung: a dead remote held dispatch for curl's ~75 s connect
+# timeout. The stub's `fetch` sleeps 30 s with no network at all; under a 1 s
+# bound the run must finish well inside that, still exit 0, still create the
+# worktree from the local origin/main, and SAY the base may be stale. Remove the
+# bound and this takes 30 s and loses the note — both assertions fire.
+test_worktree_new_base_fetch_is_bounded() {
+    local sb realgit
+    new_sandbox sb
+    realgit="$(command -v git)"
+    _fetch_set_remote "$sb"
+    command mkdir -p "$sb/hang-bin"
+    command cat >"$sb/hang-bin/git" <<EOF
+#!/usr/bin/env bash
+[ "\${1:-}" = fetch ] && exec sleep 30
+exec "$realgit" "\$@"
+EOF
+    command chmod +x "$sb/hang-bin/git"
+
+    _fetch_run "$sb" 91 1 "$sb/hang-bin"
+
+    assert_exit 0 "$RUN_RC" "a timed-out base fetch does not abort the worktree"
+    assert_true "[ -d \"$sb/.worktrees/issue-91\" ]" \
+        "the worktree is created from the local base ref after the timeout"
+    assert_contains "$RUN_OUT" "timed out after 1s" \
+        "the timeout is reported, not silently absorbed"
+    assert_true "[ $RUN_SECS -lt 15 ]" \
+        "the hanging fetch was cut short (took ${RUN_SECS}s; stub sleeps 30s)"
+}
+
+# The HAPPY path (#1358 PR review): a bounded fetch that succeeds must stay
+# quiet — no timeout note, no "did not complete" note, no malformed-bound
+# warning — while bounded_run's merged output still reaches the caller. Every
+# other case here is a failure, so a regression that printed a note on EVERY
+# run would pass them all. The timeout is passed EMPTY, which config.sh's `:=`
+# treats as unset: the default applies silently rather than tripping the guard.
+test_worktree_new_base_fetch_success_is_quiet() {
+    local sb realgit
+    new_sandbox sb
+    realgit="$(command -v git)"
+    _fetch_set_remote "$sb"
+    command mkdir -p "$sb/ok-bin"
+    command cat >"$sb/ok-bin/git" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = fetch ]; then echo "stub-fetch-ran-ok" >&2; exit 0; fi
+exec "$realgit" "\$@"
+EOF
+    command chmod +x "$sb/ok-bin/git"
+
+    _fetch_run "$sb" 90 "" "$sb/ok-bin"
+
+    assert_exit 0 "$RUN_RC" "a successful bounded fetch exits 0"
+    assert_contains "$RUN_OUT" "stub-fetch-ran-ok" \
+        "the fetch ran under the bound and its output was relayed"
+    assert_not_contains "$RUN_OUT" "timed out" \
+        "a successful fetch is never reported as a timeout"
+    assert_not_contains "$RUN_OUT" "did not complete" \
+        "a successful fetch is never reported as incomplete"
+    assert_not_contains "$RUN_OUT" "GOLEM_BASE_FETCH_TIMEOUT" \
+        "an unset bound takes the config.sh default without a warning"
+    assert_not_contains "$RUN_OUT" "cannot bound" \
+        "the bounded path was taken, not the unbounded fallback"
+    assert_true "[ -d \"$sb/.worktrees/issue-90\" ]" \
+        "the worktree is created after a successful fetch"
+}
+
+# A malformed bound warns and falls back to the default rather than handing a
+# non-integer to sleep (which would make the watcher bail and the fetch run
+# unbounded). The remote refuses every transport, so the fetch fails fast.
+#
+# Table-driven over the boundary shapes the `^[1-9][0-9]*$` guard exists for:
+# zero (sleep 0 would fire the bound instantly), a negative, a leading zero, and
+# a word. Each run also asserts the FAST failure is not misreported as a timeout
+# — the timeout note is reserved for rc 124 — and that it gets the generic
+# "did not complete (rc 128)" note instead, pinning that branch apart from
+# bounded_run's own rc 2 (covered below).
+test_worktree_new_invalid_base_fetch_timeout_warns_and_defaults() {
+    local sb val n=92
+    for val in abc 0 -5 08; do
+        new_sandbox sb
+        _fetch_set_remote "$sb"
+
+        _fetch_run "$sb" "$n" "$val"
+
+        assert_exit 0 "$RUN_RC" "GOLEM_BASE_FETCH_TIMEOUT='$val' does not abort"
+        assert_contains "$RUN_OUT" "GOLEM_BASE_FETCH_TIMEOUT='$val'" \
+            "the malformed value '$val' is named in the warning"
+        assert_contains "$RUN_OUT" "using 30" \
+            "the warning for '$val' names the default it falls back to"
+        assert_not_contains "$RUN_OUT" "timed out" \
+            "a fast-failing fetch under '$val' is not reported as a timeout"
+        assert_contains "$RUN_OUT" "did not complete (rc 128)" \
+            "a fetch that ran and failed under '$val' is reported with git's rc"
+        # git's own refusal proves the fetch RAN and its stderr was relayed
+        # through bounded_run's merged capture, not swallowed by it.
+        assert_contains "$RUN_OUT" "transport 'https' not allowed" \
+            "the bounded fetch ran under '$val' and its error reached stderr"
+        assert_true "[ -d \"$sb/.worktrees/issue-$n\" ]" \
+            "the worktree is still created under '$val'"
+        n=$((n + 1))
+    done
+}
+
+# bounded_run's OWN failure (#1358 PR review): it returns 2 before running the
+# command when `mktemp -d` fails (full or unwritable TMPDIR), so the fetch never
+# runs and prints nothing. The probe only checks mktemp EXISTS, so it cannot
+# catch this. A stub `mktemp` ahead of PATH fails ONLY bounded_run's exact call
+# shape (a bare `-d`) and passes every other call to the real mktemp, because
+# seed-worktree-trust.sh later needs `mktemp <file>.XXXXXX` to succeed. The run
+# must still exit 0 and create the worktree, but must SAY the fetch did not
+# complete — not stay silent and not call it a timeout.
+test_worktree_new_base_fetch_bounded_run_failure_is_reported() {
+    local sb realmktemp
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    realmktemp="$(command -v mktemp)"
+    command mkdir -p "$sb/broken-mktemp-bin"
+    command cat >"$sb/broken-mktemp-bin/mktemp" <<EOF
+#!/bin/sh
+[ "\$#" -eq 1 ] && [ "\$1" = -d ] && exit 1
+exec "$realmktemp" "\$@"
+EOF
+    command chmod +x "$sb/broken-mktemp-bin/mktemp"
+
+    _fetch_run "$sb" 98 5 "$sb/broken-mktemp-bin"
+
+    assert_exit 0 "$RUN_RC" "a bounded_run that could not start does not abort the worktree"
+    assert_contains "$RUN_OUT" "did not complete (rc 2)" \
+        "bounded_run's own failure is reported, never read as a clean fetch"
+    assert_not_contains "$RUN_OUT" "timed out" \
+        "bounded_run's own failure is not misreported as a timeout"
+    assert_not_contains "$RUN_OUT" "transport 'https' not allowed" \
+        "the fixture really took the could-not-start path (git fetch never ran)"
+    assert_true "[ -d \"$sb/.worktrees/issue-98\" ]" \
+        "the worktree is still created when bounded_run could not start"
+}
+
+# The UNBOUNDED fallback (#1358 review): where bounded_run cannot bound (no
+# sleep/mktemp/cat), the fetch must still RUN and the run must SAY it is
+# unbounded — a silent skip would read exactly like a fetch that found nothing
+# new. bounded_run_available probes with `command -v`, so a stub dir AHEAD of
+# PATH cannot hide a tool; this builds a symlink FARM of the real PATH minus
+# `sleep` (the probe's only tool nothing else on this path uses — measured by
+# grep over worktree-new.sh and what it sources) and runs under it alone.
+test_worktree_new_base_fetch_unbounded_fallback_warns() {
+    local sb farm _uf_d _uf_f _uf_t
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    farm="$sb/no-sleep-bin"
+    command mkdir -p "$farm"
+    for _uf_d in $(command printf '%s\n' "$PATH" | command tr ':' ' '); do
+        [ -d "$_uf_d" ] || continue
+        for _uf_f in "$_uf_d"/*; do
+            [ -x "$_uf_f" ] || continue
+            _uf_t="${_uf_f##*/}"
+            [ "$_uf_t" = sleep ] && continue
+            [ -e "$farm/$_uf_t" ] || command ln -sf "$_uf_f" "$farm/$_uf_t"
+        done
+    done
+    command ln -sf "$REAL_BASH" "$farm/bash"
+
+    RUN_RC=0
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" PATH="$farm" \
+            TMUX= TMUX_TMPDIR="$sb/.tmux" \
+            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_BASE_REF=origin/main \
+            GOLEM_WORKTREE_LOCAL_FILES="" \
+            "$REAL_BASH" "$WT_NEW" 97 2>&1)" || RUN_RC=$?
+
+    assert_exit 0 "$RUN_RC" "the unbounded fallback does not abort the worktree"
+    assert_contains "$RUN_OUT" "cannot bound the base-ref fetch" \
+        "the missing bound is announced, never silent"
+    assert_not_contains "$RUN_OUT" "timed out" \
+        "an unbounded fetch never claims a timeout"
+    # The worktree forks from the LOCAL origin/main whether or not the fetch
+    # ran, so existence proves nothing; git's own refusal (the remote allows no
+    # transport) is the evidence the fallback still invoked `git fetch`.
+    assert_contains "$RUN_OUT" "transport 'https' not allowed" \
+        "the fallback still ran the fetch rather than skipping it"
+    assert_true "[ -d \"$sb/.worktrees/issue-97\" ]" \
+        "the worktree is still created on the unbounded path"
+}
