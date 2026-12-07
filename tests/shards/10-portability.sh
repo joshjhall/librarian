@@ -41,6 +41,12 @@
 # three legs are 337 / 350 / 260s, within ~90s of each other instead of ~347s,
 # and CI wall clock went 542s -> 370s.
 #
+# TIERED (#1331): on a narrowed pre-push the stage runs its SMOKE subset
+# (changed scripts + canaries + every negative fixture, ~5s vs ~300s full; see
+# tests/lib/tier.sh). CI never narrows, so the CI floor above is unchanged until
+# #1329 narrows PR runs — re-measure the leg balance then. The full sweep also
+# runs weekly in .github/workflows/regression-tier.yml.
+#
 # SO: prefer 30-scanners for a new gate unless it genuinely needs to sit beside
 # Shell portability. Either way measure all three sums within one run first. From
 # run 34187725583 (337 / 350 / 260s): only 13s separates the top two legs, so a

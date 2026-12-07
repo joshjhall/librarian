@@ -92,6 +92,43 @@ done
 command find "${search_dirs[@]}" -type f 2>/dev/null |
     command grep -vE '__pycache__|/\.git/' | command sort >"$REPO_CORPUS" || true
 
+# --- Test tier (#1331, tests/lib/tier.sh) -----------------------------------
+# Diffing every scanner over the WHOLE tree is a regression sweep: on unchanged
+# scanners it re-asks a question already answered. FULL (CI, `just test`, the
+# weekly regression-tier.yml) diffs the whole tree. SMOKE (a narrowed pre-push,
+# or LIBRARIAN_TEST_TIER=smoke) diffs the changed files plus the canaries below
+# — a changed file is exactly the new input the scanners have never seen.
+# Every synthetic corpus, the coverage arms, the non-vacuity mutation and
+# drift-detect run in BOTH tiers; only test_repo_corpus is scoped.
+#
+# Escalates to full when anything in a scanner's directory changed (patterns.sh,
+# patterns.py, and the siblings they source/read): a scanner change must be
+# diffed over the whole corpus, never just over itself.
+#
+# Canaries span the languages the scanners branch on (py, sh, js, md, yml).
+DIFF_CANARIES="plugins/review-audit/skills/check-security/patterns.py plugins/workflow/scripts/autonomy-resolve.sh plugins/workflow/skills/ship-issue/workflow.js plugins/workflow/skills/next-issue/SKILL.md .github/workflows/ci.yml"
+# shellcheck source=tests/lib/tier.sh
+. "$SCRIPT_DIR/lib/tier.sh"
+tier_resolve || exit 2
+scanner_dir_globs=()
+while IFS= read -r _d; do
+    [ -n "$_d" ] || continue
+    _d="${_d#"$REPO_ROOT"/}"
+    scanner_dir_globs+=("${_d%/patterns.sh}/*")
+done < <(command find "$REPO_ROOT/plugins" -type f -name 'patterns.sh' 2>/dev/null | command sort)
+tier_escalate_on 'tests/validate-prescan-differential.sh' 'tests/lib/tier.sh' "${scanner_dir_globs[@]}"
+REPO_DIFF_CORPUS="$REPO_CORPUS"
+# Computed in BOTH tiers so a renamed canary fails the full run too.
+# shellcheck disable=SC2086  # canary list is space-separated on purpose
+tier_smoke_corpus "$REPO_ROOT" "$(command cat "$REPO_CORPUS")" $DIFF_CANARIES
+if [ "$TEST_TIER" = smoke ]; then
+    REPO_DIFF_CORPUS="$WORKDIR/repo-corpus-smoke.txt"
+    command printf '%s' "$TIER_SCOPED" >"$REPO_DIFF_CORPUS"
+    tier_note "Pre-scan differential" "repo-tree diff scoped to changed files + canaries"
+else
+    tier_note "Pre-scan differential" "repo-tree diff over the whole tree"
+fi
+
 # --- Corpus 2: the synthetic per-category / per-language fixture library -----
 # Written under $WORKDIR/fixtures so paths are stable and self-contained. Each
 # file targets branches the repo tree may not exercise. Keep additions here as
@@ -417,8 +454,8 @@ test_repo_corpus() {
     local sh
     while IFS= read -r sh; do
         [ -n "$sh" ] || continue
-        CUR_LABEL="$(command basename "$(command dirname "$sh")") [repo tree]"
-        diff_one_arg "$sh" "$REPO_CORPUS"
+        CUR_LABEL="$(command basename "$(command dirname "$sh")") [repo tree, $TEST_TIER tier]"
+        diff_one_arg "$sh" "$REPO_DIFF_CORPUS"
     done < <(single_arg_tools)
 }
 
@@ -459,6 +496,11 @@ test_corpora_non_empty() {
     assert_true "[ -s '$REPO_CORPUS' ]" "repo corpus is non-empty"
     assert_true "[ -s '$FIX_CORPUS' ]" "fixture corpus is non-empty"
     assert_true "[ -s '$SHAPE_CORPUS' ]" "path-shape corpus is non-empty"
+    # Smoke diffs a subset; it must still diff SOMETHING (the canaries at least),
+    # and a renamed canary must fail loud rather than quietly shrink it (#1331).
+    assert_true "[ -s '$REPO_DIFF_CORPUS' ]" "repo diff corpus ($TEST_TIER tier) is non-empty"
+    assert_equals "" "$TIER_MISSING_CANARIES" \
+        "every smoke canary is in the repo corpus (missing: ${TIER_MISSING_CANARIES:-none})"
 }
 
 # --- Path-shape coverage (#867) ---------------------------------------------
@@ -709,7 +751,7 @@ test_trailing_ws_preserved() {
 }
 
 run_test test_corpora_non_empty "Differential corpora are non-empty (gate is not a no-op)"
-run_test test_repo_corpus "Every tool: bash==python over the whole repo tree"
+run_test test_repo_corpus "Every tool: bash==python over the repo tree ($TEST_TIER tier)"
 run_test test_fixture_corpus "Every tool: bash==python over the per-category fixtures"
 run_test test_shape_corpus "Every tool: bash==python over the path-shape corpus (#867)"
 run_test test_shape_corpus_covers_every_arm "Path-shape corpus reaches every classification arm (#867)"

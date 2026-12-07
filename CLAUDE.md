@@ -472,13 +472,31 @@ skipped. The rules, all in `tests/lib/narrow.sh`:
 (1) **always run** — every `lint-*` gate, `validate-shards`, manifest validation,
 `probe-bsd-regex`, and any gate whose text walks the tree (`git ls-files`, a
 `find` over `plugins`/`REPO_ROOT`/the memory dir); the two per-file lints
-(shell portability, shellcheck) scan only the changed scripts but still run their
-own negative fixtures; (2) **fall back to the full suite** for any path under
+(shell portability, shellcheck) scan only the changed scripts (portability adds
+its smoke canaries) but still run their own
+negative fixtures; (2) **fall back to the full suite** for any path under
 `tests/lib/`, `tests/shards/`, `bin/`, for `tests/run-all.sh` and `lefthook.yml`,
 for any path **no** stage maps, and whenever the pushed range is undecidable;
 (3) `LIBRARIAN_PREPUSH_FULL=1` forces the full suite and
 `LIBRARIAN_PREPUSH_SERIAL=1` runs the shards one after another (memory-tight
 host); the #1054 branch-delete short-circuit still skips everything.
+
+**Three sweep-heavy gates also have a SMOKE tier, and the full sweep runs
+weekly** (#1331). Those gates are shell portability, the pre-scan differential,
+and lint-gate integrity. They resolve `LIBRARIAN_TEST_TIER` through
+`tests/lib/tier.sh`:
+
+- **Smoke** on a narrowed run. It keeps the negative fixtures, the changed files,
+  and a canary set, and escalates to full when a sweep's own subject changed.
+- **Full** otherwise. `LIBRARIAN_TEST_TIER=full` and `LIBRARIAN_PREPUSH_FULL=1`
+  also force full, and an unknown value fails loud.
+- **Where each tier runs.** CI never narrows, so PR and main CI stay full until
+  #1329. `.github/workflows/regression-tier.yml` runs the full sweeps weekly.
+  When red, it opens or comments on a tracking issue through
+  `bin/regression-tier.sh`.
+- **Adding a gate to the weekly tier.** Wire it as `bin/regression-tier.sh run
+  tests/<gate>.sh` there. `validate-shards.sh` accepts that spelling as a
+  dispatch, so a gate in no shard and no schedule still fails.
 
 **Measured** (#1020, one box, sequential runs, load average ~11): the old hook —
 the full suite, serial — took **1666 s**; a push touching one plugin script

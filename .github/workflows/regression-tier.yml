@@ -1,0 +1,149 @@
+name: regression tier
+
+# The WEEKLY regression tier (#1331). A few gates are mostly regression sweeps:
+# every file in the tree re-checked against a rule that only a change can break.
+# Per-change runs keep a SMOKE subset of each (tests/lib/tier.sh — changed files
+# + canaries + every negative fixture); this workflow runs the FULL sweeps on a
+# schedule, so a sweep that only a whole-tree pass can catch (a runner-image
+# tool upgrade, a rule that grew stricter) is found within a week.
+#
+# Per-gate decisions (also in plugins/dev-core/skills/repo-baseline/test-tiers.md):
+#   tests/lint-shell-portability.sh        per-file sweep    -> smoke + weekly
+#   tests/validate-prescan-differential.sh repo-tree diff    -> smoke + weekly
+#   tests/validate-lint-gates.sh           whole-tree shellcheck arm -> smoke + weekly
+#   bsd-probe (ci.yml)                     STAYS per-PR: parallel (no wall
+#     clock), the only macOS signal, and a merge-gate component (#947).
+#
+# Until #1329 lands a merge-queue full run, CI on PRs and on main still runs
+# every gate FULL (CI never sets PREPUSH_CHANGED_FILES), so today only the
+# narrowed pre-push takes the smoke path; this tier is the backstop that lets
+# #1329 narrow PR CI without the full sweep going unrun.
+#
+# A RED RUN IS NOT SILENT. The `report` job opens a tracking issue — or comments
+# on the open one — via bin/regression-tier.sh, and the run stays red on the
+# Actions page. ALL LOGIC LIVES IN THE SCRIPT so
+# tests/validate-test-tiers.sh can execute it against stubs.
+#
+# NOT A MERGE GATE: not in ci.yml's merge-gate aggregation and cannot red a PR.
+
+on:
+  schedule:
+    # 07:07 UTC Mondays: weekly, off the hour, after memory-staleness (06:41).
+    - cron: "7 7 * * 1"
+  # The schedule fires only on the default branch; this runs it from a branch,
+  # and `seed_failure` proves the red path end to end (#1331 AC1).
+  workflow_dispatch:
+    inputs:
+      seed_failure:
+        description: "Plant a bash-4 construct so the sweep goes red and the tracking issue is filed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Schedules coalesce; a dispatch someone is waiting on is never cancelled (see
+# label-vocab-reconcile.yml for the full reasoning).
+concurrency:
+  group: regression-tier-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'schedule' }}
+
+jobs:
+  regression:
+    name: full regression sweeps
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Forks inherit the schedule; filing issues here is ours to do, not theirs.
+    if: github.repository == 'joshjhall/librarian'
+    outputs:
+      failed: ${{ steps.verdict.outputs.failed }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The lint-gates sweep runs the real shellcheck gate and checks the
+      # installed ruff against the pin; without these its cases would skip, and
+      # `run` treats any skipped case as a red week.
+      - name: Install jq + shellcheck
+        run: bash bin/apt-install.sh jq shellcheck
+
+      - name: Install ruff
+        run: |
+          ruff_version="$(bash bin/ruff-version.sh)" || exit 1
+          pipx install "ruff==$ruff_version"
+
+      - name: Seed a defect (dispatch with seed_failure only)
+        if: ${{ inputs.seed_failure }}
+        run: printf '#!/usr/bin/env bash\ndeclare -A seeded=()\n' >plugins/zz-seeded-regression-defect.sh
+
+      # Each sweep runs even when an earlier one failed, so one red week names
+      # every broken sweep rather than the first.
+      - name: Shell portability (full)
+        id: portability
+        if: ${{ !cancelled() }}
+        run: bash bin/regression-tier.sh run tests/lint-shell-portability.sh
+
+      - name: Pre-scan bash<->python differential (full)
+        id: differential
+        if: ${{ !cancelled() }}
+        run: bash bin/regression-tier.sh run tests/validate-prescan-differential.sh
+
+      - name: Lint-gate integrity (full)
+        id: lintgates
+        if: ${{ !cancelled() }}
+        run: bash bin/regression-tier.sh run tests/validate-lint-gates.sh
+
+      # Outcomes go through env, never interpolated into the shell.
+      - name: Verdict
+        id: verdict
+        if: ${{ !cancelled() }}
+        env:
+          PORTABILITY: ${{ steps.portability.outcome }}
+          DIFFERENTIAL: ${{ steps.differential.outcome }}
+          LINTGATES: ${{ steps.lintgates.outcome }}
+        run: |
+          failed=""
+          [ "$PORTABILITY" = success ] || failed="$failed lint-shell-portability($PORTABILITY)"
+          [ "$DIFFERENTIAL" = success ] || failed="$failed validate-prescan-differential($DIFFERENTIAL)"
+          [ "$LINTGATES" = success ] || failed="$failed validate-lint-gates($LINTGATES)"
+          failed="${failed# }"
+          echo "failed=$failed" >>"$GITHUB_OUTPUT"
+          if [ -n "$failed" ]; then
+            echo "::error::regression tier red: $failed"
+            exit 1
+          fi
+          echo "regression tier green: every sweep ran full and passed"
+
+  report:
+    name: file or update the tracking issue
+    needs: regression
+    # Only a real failure files; a cancelled or fork-skipped run does not.
+    if: ${{ always() && needs.regression.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open or comment on the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED: ${{ needs.regression.outputs.failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        # A job that died before the verdict step leaves FAILED empty; still
+        # report, naming the job, rather than staying silent.
+        run: |
+          bash bin/regression-tier.sh report --run-url "$RUN_URL" \
+            --failed "${FAILED:-regression job failed before its verdict step}" \
+            --ref "$REF" --sha "$SHA" --event "$EVENT"

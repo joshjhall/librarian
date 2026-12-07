@@ -1318,14 +1318,31 @@ test_markdown_embedded_bash_has_no_pipe_grep_q() {
 # Discover the corpus.
 scripts_list="$(list_shell_scripts)"
 
-# Pre-push narrowing (#1020): a narrowed run-all.sh exports PREPUSH_CHANGED_FILES
-# and this lint then scans only the changed scripts. The corpus guard below still
-# checks the FULL discovery list, and every negative fixture still runs, so the
-# gate proves itself on every run. Unset (CI, `just test`) it scans everything.
-# shellcheck source=tests/lib/narrow.sh
-. "$SCRIPT_DIR/lib/narrow.sh"
-scan_list="$(narrow_scope_scripts "$REPO_ROOT" "$scripts_list")"
-narrow_scope_note "$scripts_list" "$scan_list"
+# Test tier (#1331, tests/lib/tier.sh). The per-file loop below is a regression
+# sweep: every script x 8 subprocess scans, ~all of this stage's runtime. FULL
+# (CI, `just test`, the weekly regression-tier.yml) scans every script. SMOKE (a
+# narrowed pre-push, or LIBRARIAN_TEST_TIER=smoke) scans the changed scripts
+# plus the canaries below. Either way the corpus guard checks the FULL discovery
+# list and every negative fixture runs, so the gate proves itself on every run.
+# A change to this gate or to the tier helper escalates to full.
+#
+# Canaries: one per area the rules bite hardest — plugin script, test harness,
+# release tooling, a patterns.sh pre-scan, a ship-issue gate. Missing => FAIL.
+TIER_CANARIES="plugins/workflow/scripts/autonomy-resolve.sh tests/lib/harness.sh bin/release.sh plugins/review-audit/skills/check-security/patterns.sh plugins/workflow/skills/ship-issue/pre-review-gates.sh"
+# shellcheck source=tests/lib/tier.sh
+. "$SCRIPT_DIR/lib/tier.sh"
+tier_resolve || exit 2
+tier_escalate_on 'tests/lint-shell-portability.sh' 'tests/lib/tier.sh'
+# Computed in BOTH tiers so a renamed canary fails the full run too.
+# shellcheck disable=SC2086  # canary list is space-separated on purpose
+tier_smoke_corpus "$REPO_ROOT" "$scripts_list" $TIER_CANARIES
+if [ "$TEST_TIER" = smoke ]; then
+    scan_list="$TIER_SCOPED"
+    tier_note "Shell portability" "per-file sweep scoped to changed scripts + canaries"
+else
+    scan_list="$scripts_list"
+    tier_note "Shell portability" "per-file sweep over every script"
+fi
 
 # Guard: the suite must actually inspect something. A gate that silently checks
 # zero files (dir moved, find regressed) is worse than no gate.
@@ -1333,7 +1350,14 @@ test_corpus_non_empty() {
     assert_not_empty "$scripts_list" "At least one shell script must be found to lint"
 }
 
+# A renamed canary must fail loud, not quietly shrink smoke to the diff.
+test_tier_canaries_present() {
+    assert_equals "" "$TIER_MISSING_CANARIES" \
+        "every smoke canary is in the corpus (missing: ${TIER_MISSING_CANARIES:-none})"
+}
+
 run_test test_corpus_non_empty "Shell-script corpus is non-empty (gate is not a no-op)"
+run_test test_tier_canaries_present "smoke-tier canaries all exist (#1331)"
 run_test test_negative_case_fires "scan_file flags every forbidden construct (violation path)"
 run_test test_negative_case_paths_fire "scan_file_paths flags hardcoded /usr/bin//bin paths (#443)"
 run_test test_negative_case_gnu_regex_fires "scan_file_gnu_regex flags GNU-only regex constructs (#679)"

@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# Test tiers: smoke vs full, and the weekly regression tier (issue #1331).
+#
+# THREE THINGS UNDER TEST, each of which fails SILENTLY if wrong:
+#
+#   1. tests/lib/tier.sh — resolution. A typo'd tier must fail loud, never become
+#      smoke; an unreadable changed-file list must fail OPEN to full; the two
+#      force-full switches must beat an explicit smoke. A wrong answer here makes
+#      a gate run LESS than it should while still printing a pass.
+#
+#   2. Smoke still FIRES. A smoke subset that cannot see a defect in the file
+#      that changed is a gate that went inert on exactly the runs it now owns.
+#      So each tiered gate is run, for real, in a sandbox copy, at the smoke
+#      tier, with a defect seeded in a CHANGED file — and must go red naming
+#      that file. The portability case also seeds an identical defect in an
+#      UNCHANGED file and asserts smoke did NOT scan it: that is what proves the
+#      run was smoke and not a full sweep that happened to pass the assertion.
+#      The lint-gates suite has no per-file input; its "defect" is a change to
+#      one of its own subjects, which must escalate it to full.
+#
+#   3. bin/regression-tier.sh — the weekly workflow's logic. `run` must refuse
+#      to call a sweep green unless it ran FULL with nothing skipped; `report`
+#      must open the tracking issue, or comment on the open one, and fail loud
+#      when gh fails. A reporter that swallows a gh error is a red week nobody
+#      hears about — the #538/#571 shape the weekly tier exists to avoid.
+#
+# bash-3.2 clean (CLAUDE.md § Runtime policy).
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+TIER_LIB="$SCRIPT_DIR/lib/tier.sh"
+REGRESSION="$REPO_ROOT/bin/regression-tier.sh"
+REAL_BASH="$(command -v bash)"
+
+WORKDIR="$(command mktemp -d)"
+WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
+trap 'command rm -rf "$WORKDIR"' EXIT
+
+test_suite "Test tiers: smoke vs full + weekly regression tier (#1331)"
+
+# resolve <env assignments...> — run tier_resolve under a CLEAN env plus the
+# given assignments; prints "TIER rc" (rc is tier_resolve's status).
+resolve() {
+    command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL -uPREPUSH_CHANGED_FILES "$@" \
+        "$REAL_BASH" -c '. "$1"; rc=0; tier_resolve 2>/dev/null || rc=$?; printf "%s %s" "$TEST_TIER" "$rc"' \
+        _ "$TIER_LIB"
+}
+
+# --- 1. resolution ------------------------------------------------------------
+
+test_resolution_table() {
+    local list="$WORKDIR/changed.txt"
+    command printf 'README.md\n' >"$list"
+    assert_equals "full 0" "$(resolve)" "no signal -> full (just test, CI)"
+    assert_equals "smoke 0" "$(resolve PREPUSH_CHANGED_FILES="$list")" "a narrowed run -> smoke"
+    assert_equals "smoke 0" "$(resolve LIBRARIAN_TEST_TIER=smoke)" "explicit smoke -> smoke"
+    assert_equals "full 0" "$(resolve LIBRARIAN_TEST_TIER=full PREPUSH_CHANGED_FILES="$list")" \
+        "explicit full beats a narrowed run"
+    assert_equals "full 0" "$(resolve LIBRARIAN_PREPUSH_FULL=1 LIBRARIAN_TEST_TIER=smoke)" \
+        "LIBRARIAN_PREPUSH_FULL=1 beats an explicit smoke"
+    assert_equals "full 0" "$(resolve PREPUSH_CHANGED_FILES="$WORKDIR/no-such-list.txt")" \
+        "an unreadable changed-file list fails OPEN to full"
+}
+
+test_unknown_tier_fails_loud() {
+    local err rc=0
+    err="$(command env LIBRARIAN_TEST_TIER=smok "$REAL_BASH" -c '. "$1"; tier_resolve' _ "$TIER_LIB" 2>&1)" || rc=$?
+    assert_equals "2" "$rc" "a typo'd tier exits 2, never silently smoke"
+    assert_contains "$err" 'LIBRARIAN_TEST_TIER must be "smoke" or "full", got "smok"' "and names the bad value"
+}
+
+# escalate <changed path> <glob...> — TEST_TIER after a smoke resolve + escalate.
+escalate() {
+    local list="$WORKDIR/esc.txt"
+    command printf '%s\n' "$1" >"$list"
+    shift
+    command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$list" \
+        "$REAL_BASH" -c '. "$1"; shift; tier_resolve; tier_escalate_on "$@"; printf "%s" "$TEST_TIER"' \
+        _ "$TIER_LIB" "$@"
+}
+
+test_escalation_on_a_changed_subject() {
+    assert_equals "full" "$(escalate plugins/a/skills/s/patterns.py 'plugins/a/skills/s/*')" \
+        "a changed subject escalates smoke to full"
+    assert_equals "full" "$(escalate plugins/a/skills/s/deep/x.py 'plugins/a/skills/s/*')" \
+        "the subject glob crosses directories"
+    assert_equals "smoke" "$(escalate plugins/b/other.sh 'plugins/a/skills/s/*')" \
+        "an unrelated change stays smoke"
+}
+
+test_smoke_corpus_is_changed_plus_canaries() {
+    local out
+    out="$("$REAL_BASH" -c '
+        . "$1"
+        printf "b/changed.sh\n" >"$2/sc.txt"
+        PREPUSH_CHANGED_FILES="$2/sc.txt"
+        corpus="/r/a/canary.sh
+/r/b/changed.sh
+/r/c/unchanged.sh"
+        tier_smoke_corpus /r "$corpus" a/canary.sh gone/renamed.sh
+        printf "%s|%s" "$(printf "%s" "$TIER_SCOPED" | tr "\n" ,)" "$TIER_MISSING_CANARIES"
+    ' _ "$TIER_LIB" "$WORKDIR")"
+    assert_equals "/r/a/canary.sh,/r/b/changed.sh,|gone/renamed.sh " "$out" \
+        "smoke = changed + canaries, unchanged excluded, a missing canary recorded"
+}
+
+# --- 2. smoke still fires on a seeded defect -----------------------------------
+
+# sandbox — a copy of the tree the gates read (plugins/, bin/, tests/lib/, the
+# gate scripts, and the .github canary). Built once; each case seeds its own
+# files under plugins/zz-seed-<case>/.
+SANDBOX=""
+sandbox() {
+    [ -z "$SANDBOX" ] || return 0
+    SANDBOX="$WORKDIR/repo"
+    command mkdir -p "$SANDBOX/tests/lib" "$SANDBOX/.github/workflows"
+    command cp -R "$REPO_ROOT/plugins" "$REPO_ROOT/bin" "$SANDBOX/"
+    command cp "$SCRIPT_DIR"/lib/*.sh "$SANDBOX/tests/lib/"
+    command cp "$SCRIPT_DIR/lint-shell-portability.sh" "$SCRIPT_DIR/validate-prescan-differential.sh" \
+        "$SANDBOX/tests/"
+    command cp "$REPO_ROOT/.github/workflows/ci.yml" "$SANDBOX/.github/workflows/"
+    command find "$SANDBOX" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+}
+
+test_portability_smoke_fires_on_a_changed_file() {
+    sandbox
+    local seed="$SANDBOX/plugins/zz-seed-port" list="$WORKDIR/port-changed.txt" out rc=0
+    command mkdir -p "$seed"
+    # The seed is a GNU-only regex (BSD grep has no -P), via the gate's own
+    # documented exemption marker on THIS line — the seeded file carries none.
+    command printf '#!/usr/bin/env bash\ngrep -P "x" "$1"\n' >"$seed/changed-defect.sh"   # lint-allow-gnu-regex: seeded fixture content, not executed
+    command printf '#!/usr/bin/env bash\ngrep -P "x" "$1"\n' >"$seed/unchanged-defect.sh" # lint-allow-gnu-regex: seeded fixture content, not executed
+    command printf 'plugins/zz-seed-port/changed-defect.sh\n' >"$list"
+    out="$(command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$list" \
+        "$REAL_BASH" "$SANDBOX/tests/lint-shell-portability.sh" 2>&1)" || rc=$?
+    assert_equals "1" "$rc" "smoke portability goes red on the seeded defect"
+    assert_contains "$out" "[SMOKE] Shell portability:" "the run was smoke"
+    assert_true "command grep -E 'plugins/zz-seed-port/changed-defect\\.sh: no GNU-only regex constructs .*FAIL' >/dev/null <<<\"\$out\"" \
+        "the FAIL names the changed file"
+    assert_not_contains "$out" "unchanged-defect.sh" \
+        "smoke did NOT scan the unchanged defect (proves the scope, not a full sweep)"
+    assert_contains "$out" "tests/lib/harness.sh: bash-3.2 clean" "the canaries were scanned too"
+}
+
+test_differential_smoke_fires_on_a_changed_file() {
+    command -v python3 >/dev/null 2>&1 &&
+        python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null || {
+        skip_test "python3>=3.11 not available — the differential skips itself"
+        return 0
+    }
+    sandbox
+    # A python port that agrees with bash everywhere EXCEPT on a file carrying
+    # the marker: a divergence only an input in the diff corpus can expose. The
+    # scanner's own dir is not on the changed list, so this stays smoke.
+    local tool="$SANDBOX/plugins/review-audit/skills/check-docs-deadlinks"
+    command cat >"$tool/patterns.py" <<'PY'
+import os, subprocess, sys
+here = os.path.dirname(os.path.abspath(__file__))
+env = dict(os.environ, PATTERNS_FORCE_BASH="1")
+sys.stdout.write(subprocess.run(["bash", os.path.join(here, "patterns.sh")] + sys.argv[1:],
+                                env=env, capture_output=True, text=True).stdout)
+for path in open(sys.argv[1]).read().split("\n"):
+    try:
+        if "SEEDED_DIVERGENCE_1331" in open(path).read():
+            print(path + "\t1\tseeded\tdivergence\tHIGH")
+    except OSError:
+        pass
+PY
+    local seed="$SANDBOX/plugins/zz-seed-diff" list="$WORKDIR/diff-changed.txt" out rc=0
+    command mkdir -p "$seed"
+    command printf 'SEEDED_DIVERGENCE_1331\n' >"$seed/changed.md"
+    command printf 'SEEDED_DIVERGENCE_1331\n' >"$seed/unchanged.md"
+    command printf 'plugins/zz-seed-diff/changed.md\n' >"$list"
+    out="$(command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$list" \
+        "$REAL_BASH" "$SANDBOX/tests/validate-prescan-differential.sh" 2>&1)" || rc=$?
+    assert_equals "1" "$rc" "smoke differential goes red on the seeded divergence"
+    assert_contains "$out" "[SMOKE] Pre-scan differential:" "the run was smoke"
+    assert_contains "$out" "zz-seed-diff/changed.md" "the diff names the changed file"
+    assert_not_contains "$out" "zz-seed-diff/unchanged.md" \
+        "smoke did NOT diff the unchanged file (proves the scope, not a full sweep)"
+}
+
+# The lint-gates suite has no per-file input: its smoke drops only the
+# whole-tree shellcheck sweep. Its "seeded defect" is a change to one of its own
+# subjects, which must escalate it to full. Asserted against the gate's REAL
+# escalate call, sliced from its source, so a glob dropped there fails here.
+test_lint_gates_escalate_on_a_changed_subject() {
+    local call subj tier
+    call="$(command sed -n '/^tier_escalate_on /,/[^\\]$/p' "$SCRIPT_DIR/validate-lint-gates.sh")"
+    assert_contains "$call" "tests/lint-shellcheck.sh" "the escalate call was sliced (non-vacuity)"
+    for subj in tests/lint-shellcheck.sh tests/lint-python.sh justfile ruff.toml bin/ruff-version.sh \
+        .devcontainer/post-create.sh tests/validate-lint-gates.sh; do
+        command printf '%s\n' "$subj" >"$WORKDIR/lg.txt"
+        tier="$(command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$WORKDIR/lg.txt" \
+            "$REAL_BASH" -c '. "$1"; tier_resolve; eval "$2"; printf "%s" "$TEST_TIER"' _ "$TIER_LIB" "$call")"
+        assert_equals "full" "$tier" "a change to $subj escalates lint-gate integrity to full"
+    done
+    command printf 'plugins/x/unrelated.sh\n' >"$WORKDIR/lg.txt"
+    tier="$(command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$WORKDIR/lg.txt" \
+        "$REAL_BASH" -c '. "$1"; tier_resolve; eval "$2"; printf "%s" "$TEST_TIER"' _ "$TIER_LIB" "$call")"
+    assert_equals "smoke" "$tier" "an unrelated change keeps lint-gate integrity smoke"
+}
+
+# --- 3. bin/regression-tier.sh ------------------------------------------------
+
+# stub_gate <name> <body> — a fake gate script.
+stub_gate() {
+    command printf '#!/usr/bin/env bash\n%s\n' "$2" >"$WORKDIR/$1"
+    command printf '%s' "$WORKDIR/$1"
+}
+
+run_tier() {
+    RT_RC=0
+    RT_OUT="$("$REAL_BASH" "$REGRESSION" run "$1" 2>&1)" || RT_RC=$?
+}
+
+test_run_accepts_only_a_full_clean_sweep() {
+    local g
+    g="$(stub_gate ok.sh 'echo "[FULL] x: y"; echo "  Skipped: 0"')"
+    run_tier "$g"
+    assert_equals "0" "$RT_RC" "a full sweep with nothing skipped is green"
+
+    g="$(stub_gate red.sh 'echo "[FULL] x: y"; echo "  Skipped: 0"; exit 1')"
+    run_tier "$g"
+    assert_equals "1" "$RT_RC" "a failing sweep is red"
+
+    g="$(stub_gate smoke.sh 'echo "[SMOKE] x: y"; echo "  Skipped: 0"')"
+    run_tier "$g"
+    assert_equals "1" "$RT_RC" "a sweep that ran SMOKE is red, never the weekly pass"
+    assert_contains "$RT_OUT" "no [FULL] tier line" "and says why"
+
+    g="$(stub_gate skip.sh 'echo "[FULL] x: y"; echo "  Skipped: 2"')"
+    run_tier "$g"
+    assert_equals "1" "$RT_RC" "a sweep with skipped cases is red"
+
+    g="$(stub_gate nocount.sh 'echo "[FULL] x: y"')"
+    run_tier "$g"
+    assert_equals "1" "$RT_RC" "a sweep with no Skipped: count is red"
+
+    run_tier "$WORKDIR/does-not-exist.sh"
+    assert_equals "2" "$RT_RC" "a missing gate script is a hard error"
+}
+
+test_run_forces_full_and_clears_inherited_scope() {
+    local g out
+    g="$(stub_gate env.sh 'echo "TIER=${LIBRARIAN_TEST_TIER:-} SCOPE=${PREPUSH_CHANGED_FILES:-none} PF=${LIBRARIAN_PREPUSH_FULL:-none}"; echo "[FULL] x"; echo "Skipped: 0"')"
+    out="$(LIBRARIAN_TEST_TIER=smoke PREPUSH_CHANGED_FILES=/tmp/x LIBRARIAN_PREPUSH_FULL=0 \
+        "$REAL_BASH" "$REGRESSION" run "$g" 2>&1)"
+    assert_contains "$out" "TIER=full SCOPE=none PF=none" \
+        "run forces LIBRARIAN_TEST_TIER=full and clears every inherited scope input"
+}
+
+# gh_stub <dir> <list-behaviour> <write-behaviour> — a gh that logs its argv.
+#   list: "none" (no match) | "<N>" (open issue N) | "fail" | "junk"
+#   write: "ok" | "fail"
+gh_stub() {
+    command mkdir -p "$1"
+    command cat >"$1/gh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$1/calls.log"
+case "\$1 \$2" in
+    "issue list")
+        case "$2" in
+            none) exit 0 ;;
+            fail) echo "HTTP 502" >&2; exit 1 ;;
+            junk) echo "not-a-number"; exit 0 ;;
+            *) echo "$2"; exit 0 ;;
+        esac ;;
+    "issue create"|"issue comment")
+        [ "$3" = ok ] || { echo "HTTP 403" >&2; exit 1; }
+        echo "https://example.invalid/issues/99"; exit 0 ;;
+esac
+exit 3
+EOF
+    command chmod +x "$1/gh"
+    : >"$1/calls.log"
+}
+
+report() {
+    RP_RC=0
+    RP_OUT="$(PATH="$1:$PATH" "$REAL_BASH" "$REGRESSION" report --run-url https://run/1 \
+        --failed "validate-x(failure)" --ref main --sha abc --event schedule 2>&1)" || RP_RC=$?
+    RP_LOG="$(command cat "$1/calls.log")"
+}
+
+test_report_opens_then_comments() {
+    local d="$WORKDIR/gh-open"
+    gh_stub "$d" none ok
+    report "$d"
+    assert_equals "0" "$RP_RC" "no open tracking issue -> opened"
+    assert_contains "$RP_LOG" "issue create --title Weekly regression tier is red --label type/chore,component/tests" \
+        "it creates the issue with the fixed title and labels"
+    assert_contains "$RP_LOG" "validate-x(failure)" "the body names the failed gate"
+    assert_contains "$RP_LOG" "https://run/1" "the body links the run"
+    assert_not_contains "$RP_LOG" "issue comment" "and does not also comment"
+    assert_contains "$RP_OUT" "opened tracking issue" "and reports what it did"
+
+    d="$WORKDIR/gh-comment"
+    gh_stub "$d" 42 ok
+    report "$d"
+    assert_equals "0" "$RP_RC" "an open tracking issue -> commented"
+    assert_contains "$RP_LOG" "issue comment 42 --body" "it comments on #42"
+    assert_not_contains "$RP_LOG" "issue create" "and never opens a duplicate"
+    assert_contains "$RP_OUT" "commented on tracking issue #42" "and reports what it did"
+}
+
+test_report_fails_loud_when_gh_fails() {
+    local d
+    for mode in "fail ok" "junk ok" "none fail" "7 fail"; do
+        d="$WORKDIR/gh-${mode// /-}"
+        # shellcheck disable=SC2086  # two words on purpose
+        gh_stub "$d" $mode
+        report "$d"
+        assert_equals "2" "$RP_RC" "gh failure ($mode) exits 2, never a silent 'reported'"
+    done
+    d="$WORKDIR/gh-usage"
+    gh_stub "$d" none ok
+    RP_RC=0
+    PATH="$d:$PATH" "$REAL_BASH" "$REGRESSION" report --run-url https://run/1 --failed "" >/dev/null 2>&1 || RP_RC=$?
+    assert_equals "1" "$RP_RC" "an empty --failed is a usage error, not an issue naming nothing"
+}
+
+# The workflow must dispatch every tiered gate through `run`, and file through
+# `report` — otherwise the schedule runs nothing, or goes red silently.
+test_workflow_wires_every_tiered_gate() {
+    local wf="$REPO_ROOT/.github/workflows/regression-tier.yml" g
+    assert_file_exists "$wf" "the weekly workflow exists"
+    for g in lint-shell-portability.sh validate-prescan-differential.sh validate-lint-gates.sh; do
+        assert_file_contains "$wf" "bin/regression-tier.sh run tests/$g" "the weekly tier runs $g"
+        assert_file_contains "$SCRIPT_DIR/$g" '. "$SCRIPT_DIR/lib/tier.sh"' "$g sources the tier helper"
+    done
+    assert_file_contains "$wf" "bin/regression-tier.sh report" "a red run files the tracking issue"
+    assert_file_contains "$wf" "issues: write" "the report job can write issues"
+    assert_file_contains "$wf" "workflow_dispatch:" "it can be dispatched from a branch"
+    assert_file_contains "$wf" "cron:" "it is scheduled"
+}
+
+run_test test_resolution_table "tier resolution: default full, narrowed smoke, force-full wins, fail open"
+run_test test_unknown_tier_fails_loud "an unknown LIBRARIAN_TEST_TIER fails loud (exit 2)"
+run_test test_escalation_on_a_changed_subject "a changed subject escalates smoke to full"
+run_test test_smoke_corpus_is_changed_plus_canaries "smoke corpus = changed + canaries; a missing canary is recorded"
+run_test test_portability_smoke_fires_on_a_changed_file "AC2: smoke portability fires on a defect in a changed file, and only there"
+run_test test_differential_smoke_fires_on_a_changed_file "AC2: smoke differential fires on a divergence in a changed file, and only there"
+run_test test_lint_gates_escalate_on_a_changed_subject "AC2: a change to a lint-gates subject escalates it to full"
+run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green only for a FULL sweep with nothing skipped"
+run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
+run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
+run_test test_report_fails_loud_when_gh_fails "regression-tier report: fails loud on any gh failure"
+run_test test_workflow_wires_every_tiered_gate "the weekly workflow runs every tiered gate and files on red"
+
+generate_report

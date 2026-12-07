@@ -171,9 +171,26 @@ test_missing_shard_aborts_loudly() {
 # suite is supposed to run must be named by some shard. A gate file that no shard
 # mentions is either unwired or deliberately excluded, and the exclusions are
 # explicit and few.
-test_every_gate_script_is_dispatched_by_a_shard() {
-    local f base undispatched=""
-    for f in "$SCRIPT_DIR"/*.sh; do
+#
+# SCHEDULE-DISPATCHED GATES (#1331). A gate may legitimately run only in the
+# weekly regression tier (.github/workflows/regression-tier.yml) rather than in
+# a shard. It counts as dispatched there only through the workflow's real
+# dispatch spelling, `bin/regression-tier.sh run tests/<gate>.sh` — a bare
+# mention in a comment does not dispatch anything. A gate in NEITHER place is
+# still reported, and a schedule file that is missing aborts loudly: a renamed
+# workflow must not turn every schedule check into "nothing to look at".
+
+# undispatched_gates <tests dir> <shard dir> <schedule workflow> — print every
+# tests/*.sh gate dispatched by no shard and no schedule, one per line. Returns 2
+# (with an error) when the schedule workflow is missing.
+undispatched_gates() {
+    local tdir="$1" sdir="$2" sched="$3" f base
+    if [ ! -f "$sched" ]; then
+        command printf 'ERROR: schedule workflow not found: %s\n' "$sched" >&2
+        return 2
+    fi
+    for f in "$tdir"/*.sh; do
+        [ -e "$f" ] || continue
         base="${f##*/}"
         case "$base" in
             # EXPLICIT and FEW, each for a structural reason — never "we chose
@@ -190,11 +207,51 @@ test_every_gate_script_is_dispatched_by_a_shard() {
             #                       regression must not block a merge (#186).
             run-all.sh | validate-shards.sh | coverage-python.sh | coverage-mjs.sh) continue ;;
         esac
-        command grep -rq -- "$base" "$SHARD_DIR" || undispatched="$undispatched$base
-"
+        command grep -rqF -- "$base" "$sdir" && continue
+        command grep -qF -- "regression-tier.sh run tests/$base" "$sched" && continue
+        command printf '%s\n' "$base"
     done
+}
+
+SCHEDULE_WORKFLOW="$REPO_ROOT/.github/workflows/regression-tier.yml"
+
+test_every_gate_script_is_dispatched_by_a_shard() {
+    local undispatched rc=0
+    undispatched="$(undispatched_gates "$SCRIPT_DIR" "$SHARD_DIR" "$SCHEDULE_WORKFLOW")" || rc=$?
+    assert_equals "0" "$rc" "the gate sweep ran (schedule workflow present)"
     assert_equals "" "$undispatched" \
-        "every tests/*.sh gate is dispatched by some shard (an undispatched gate runs NOWHERE, with all shards green)"
+        "every tests/*.sh gate is dispatched by some shard or the weekly schedule (an undispatched gate runs NOWHERE, with all shards green)"
+}
+
+# Fixture: tests/ with three gates — one in a shard, one only in the schedule's
+# dispatch spelling, one only MENTIONED in a schedule comment.
+make_dispatch_fixture() {
+    local fx="$WORKDIR/dispatch"
+    command rm -rf "$fx"
+    command mkdir -p "$fx/tests/shards" "$fx/wf"
+    : >"$fx/tests/validate-in-shard.sh"
+    : >"$fx/tests/validate-in-schedule.sh"
+    : >"$fx/tests/validate-in-neither.sh"
+    command printf 'run_stage "A" bash "$SCRIPT_DIR/validate-in-shard.sh"\n' >"$fx/tests/shards/10-a.sh"
+    command printf '        run: bash bin/regression-tier.sh run tests/validate-in-schedule.sh\n# validate-in-neither.sh is only mentioned here\n' \
+        >"$fx/wf/regression-tier.yml"
+    command printf '%s' "$fx"
+}
+
+test_gate_in_no_shard_and_no_schedule_is_reported() {
+    local fx out
+    fx="$(make_dispatch_fixture)"
+    out="$(undispatched_gates "$fx/tests" "$fx/tests/shards" "$fx/wf/regression-tier.yml")"
+    assert_equals "validate-in-neither.sh" "$out" \
+        "a gate in no shard and no schedule dispatch is reported (a comment mention does not dispatch)"
+}
+
+test_missing_schedule_workflow_aborts_loudly() {
+    local fx rc=0 err
+    fx="$(make_dispatch_fixture)"
+    err="$(undispatched_gates "$fx/tests" "$fx/tests/shards" "$fx/wf/renamed.yml" 2>&1 >/dev/null)" || rc=$?
+    assert_equals "2" "$rc" "a missing schedule workflow is a hard error, not an empty sweep"
+    assert_contains "$err" "schedule workflow not found" "and it says why"
 }
 
 # Non-vacuity for the sweep above: it must actually have inspected a real corpus.
@@ -401,8 +458,10 @@ test_shard_flag_without_value_is_a_hard_error() {
 run_test test_unlisted_shard_is_reported "direction 1: an unlisted shard file on disk is reported"
 run_test test_complete_manifest_reports_no_unwired "direction 1 non-vacuity: a complete manifest flags nothing"
 run_test test_missing_shard_aborts_loudly "direction 2: a manifest entry with no file aborts loudly"
-run_test test_every_gate_script_is_dispatched_by_a_shard "direction 3: every tests/*.sh gate is dispatched by some shard"
+run_test test_every_gate_script_is_dispatched_by_a_shard "direction 3: every tests/*.sh gate is dispatched by some shard or the weekly schedule"
 run_test test_gate_sweep_corpus_is_non_empty "direction 3 non-vacuity: the sweep inspected a real corpus"
+run_test test_gate_in_no_shard_and_no_schedule_is_reported "direction 3 (#1331): a gate in no shard and no schedule is reported; schedule-only passes"
+run_test test_missing_schedule_workflow_aborts_loudly "direction 3 (#1331): a missing schedule workflow aborts loudly"
 run_test test_duplicate_stage_is_reported "direction 4: a stage claimed by two shards is reported"
 run_test test_clean_partition_reports_no_duplicates "direction 4 non-vacuity: a clean partition flags nothing"
 run_test test_real_shards_have_no_duplicate_stages "the real manifest has no duplicate stage"

@@ -80,6 +80,27 @@ WORKDIR="$(command mktemp -d)"
 WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
 trap 'command rm -rf "$WORKDIR"' EXIT
 
+# --- Test tier (#1331, tests/lib/tier.sh) -----------------------------------
+# Measured: ~90% of this suite's runtime is ONE case,
+# test_shellcheck_gate_runs_when_available, which runs the real shellcheck gate
+# over every script in the tree — a regression sweep that duplicates the
+# `Shellcheck` stage. FULL (CI, `just test`, the weekly regression-tier.yml)
+# keeps it whole-tree. SMOKE (a narrowed pre-push, or LIBRARIAN_TEST_TIER=smoke)
+# still proves the ran-for-real arm end to end, scoped to one canary script, so
+# "really runs" and "Passed: >=1" are asserted on every tier. Every other case
+# (resolution, sentinel, hang bounds, pins) is cheap and runs in both.
+#
+# Escalates to full when a subject of this suite changed: the gates and helpers
+# it exercises, not the scripts they happen to lint.
+SHELLCHECK_CANARY="tests/lib/harness.sh"
+# shellcheck source=tests/lib/tier.sh
+. "$SCRIPT_DIR/lib/tier.sh"
+tier_resolve || exit 2
+tier_escalate_on 'tests/validate-lint-gates.sh' 'tests/lib/tier.sh' 'tests/lint-shellcheck.sh' \
+    'tests/lint-python.sh' 'tests/lib/narrow.sh' 'tests/lib/harness.sh' 'tests/run-all.sh' \
+    'justfile' 'ruff.toml' 'bin/ruff-version.sh' 'bin/bounded-run.sh' '.devcontainer/post-create.sh'
+tier_note "Lint-gate integrity" "shellcheck ran-for-real arm scoped to $SHELLCHECK_CANARY"
+
 # stub_dir <varname> — a fresh empty dir to hold PATH stubs, plus the coreutils
 # the gate itself needs (find/sort). Those are symlinked rather than inherited,
 # because the stub dir becomes the ENTIRE PATH: a resolution case must not be
@@ -491,10 +512,23 @@ test_shellcheck_gate_runs_when_available() {
         return 0
     }
 
-    out="$(/usr/bin/env -uBASH_ENV "${GIT_SCRUB[@]/#/-u}" \
+    # FULL: the whole tree (an inherited PREPUSH_CHANGED_FILES is cleared, so
+    # the sweep is never silently narrowed). SMOKE: one canary, via the gate's
+    # own narrowing input — the same code path a narrowed pre-push takes.
+    local scope_env="-uPREPUSH_CHANGED_FILES"
+    if [ "$TEST_TIER" = smoke ]; then
+        command printf '%s\n' "$SHELLCHECK_CANARY" >"$WORKDIR/shellcheck-canary.txt"
+        scope_env="PREPUSH_CHANGED_FILES=$WORKDIR/shellcheck-canary.txt"
+    fi
+    out="$(/usr/bin/env -uBASH_ENV "${GIT_SCRUB[@]/#/-u}" "$scope_env" \
         "$REAL_BASH" "$LINT_SHELLCHECK" 2>&1)" || rc=$?
 
-    assert_equals "0" "$rc" "the gate passes on this repo's scripts"
+    assert_equals "0" "$rc" "the gate passes on this repo's scripts ($TEST_TIER tier)"
+    if [ "$TEST_TIER" = smoke ]; then
+        assert_contains "$out" "$SHELLCHECK_CANARY" "smoke: the canary was actually linted"
+    else
+        assert_not_contains "$out" "NARROWED:" "full: the sweep was not narrowed"
+    fi
     assert_true "! command grep -q 'GATE DID NOT RUN' <<<\"$out\"" \
         "a real run does not report itself as skipped"
     assert_true "command grep -qE 'Passed:  [1-9]' <<<\"$out\"" \
