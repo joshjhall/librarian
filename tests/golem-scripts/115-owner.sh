@@ -449,8 +449,14 @@ test_owner_prose_writes_name_the_guard() {
         assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "a guard that cannot run" \
             "$f says a guard that cannot run stops the write"
     done
-    assert_contains "$(command cat "$skills/pool-train-protocol.md")" "--action rebase|train-merge" \
-        "the pool names the concrete actions, not a placeholder"
+    # Each action as its own token: `rebase|train-merge` would read as a shell
+    # PIPE to an agent copying it, and the pipe's 127 masks the guard's exit 4.
+    assert_contains "$(command cat "$skills/pool-train-protocol.md")" '`--action rebase`' \
+        "the pool names the rebase action as its own runnable token"
+    assert_contains "$(command cat "$skills/pool-train-protocol.md")" '`--action train-merge`' \
+        "the pool names the train-merge action as its own runnable token"
+    assert_not_contains "$(command cat "$skills/pool-train-protocol.md")" "rebase|train-merge" \
+        "no pipe-shaped alternation an agent could run literally"
     assert_contains "$(command cat "$skills/SKILL.md")" "--action rebase" "Phase R guards the rebase dispatch"
     assert_contains "$(command cat "$skills/train-protocol.md")" "--action train-merge" "the train guards each merge"
 }
