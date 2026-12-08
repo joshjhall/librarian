@@ -191,12 +191,33 @@ added below as a comment."
             command printf 'opened tracking issue: %s\n' "$out"
             return 0
         fi
+        # An auth or permission failure (bad token, no `issues: write`, issues
+        # disabled) fails every create alike, so a retry cannot succeed and a
+        # label-shaped message would point the operator at the wrong cause
+        # (#1364). Fail loud now, before any label wording is printed. Matched
+        # on the whole output; an error matching none of these still retries,
+        # where a miss costs only one redundant call. A rate limit is checked
+        # first: GitHub reports its primary and secondary rate limits (and the
+        # older "abuse detection" wording for the secondary one) as an HTTP 403
+        # too, but they are transient, so they take the retry path like any
+        # other failure. Deliberately the broad "rate limit", not
+        # "secondary rate limit": narrowing it would send a primary limit to
+        # the auth arm, the misattribution this block exists to prevent.
+        case "$out" in
+            *"rate limit"* | *"Rate limit"* | *"abuse detection"*) ;;
+            *"HTTP 401"* | *"HTTP 403"* | *"Bad credentials"* | *"gh auth login"* | \
+                *"Resource not accessible"* | *"disabled issues"*)
+                command printf 'ERROR: gh issue create failed with an auth/permission error (not retried; the labels are not the cause): %s\n' \
+                    "$out" >&2
+                exit 2
+                ;;
+        esac
         # The labels are hard-coded; a renamed or deleted label fails the whole
-        # create and files NOTHING (#1337). Retry once unlabelled on ANY failure —
-        # gh's wording for a missing label is not a stable contract to match —
-        # and say so in the body, worded as "the labelled create failed" rather
-        # than "the labels are missing", since the cause is not parsed. Still
-        # loud (exit 2) if the retry fails too.
+        # create and files NOTHING (#1337). Retry once unlabelled on any other
+        # failure — gh's wording for a missing label is not a stable contract to
+        # match — and say so in the body, worded as "the labelled create failed"
+        # rather than "the labels are missing", since the cause is not parsed.
+        # Still loud (exit 2) if the retry fails too.
         local label_err
         label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
         # This lands in a possibly public issue body: one line, bounded length.
@@ -236,7 +257,7 @@ added below as a comment."
 > deleted, re-create it; either way, label this issue by hand."
         if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
             --body "$body" 2>&1)"; then
-            command printf 'ERROR: gh issue create failed, labelled (%s) and unlabelled: %s\n' \
+            command printf 'ERROR: gh issue create failed twice (with and without labels); first error: %s; retry error: %s\n' \
                 "$label_err" "$out" >&2
             exit 2
         fi
