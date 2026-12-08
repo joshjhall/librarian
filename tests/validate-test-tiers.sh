@@ -496,7 +496,8 @@ test_report_does_not_retry_an_auth_failure() {
     i=0
     for msg in "HTTP 403: You have exceeded a secondary rate limit." \
         "HTTP 403: API rate limit exceeded for installation ID 1." \
-        "HTTP 403: Rate limit exceeded"; do
+        "HTTP 403: Rate limit exceeded" \
+        "HTTP 403: You have triggered an abuse detection mechanism."; do
         i=$((i + 1))
         d="$WORKDIR/gh-ratelimit-$i"
         gh_stub "$d" none nolabel-msg
@@ -506,6 +507,8 @@ test_report_does_not_retry_an_auth_failure() {
         assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
             "rate limit '$msg' is retried unlabelled"
         assert_not_contains "$RP_OUT" "auth/permission error" "rate limit '$msg' is not reported as auth"
+        assert_equals "2" "$(command grep -c '^issue list' "$d/calls.log")" \
+            "rate limit '$msg' still re-checks for a landed issue before retrying"
     done
 
     # The likely real outcome inside a rate-limit window: the immediate retry

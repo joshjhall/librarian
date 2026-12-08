@@ -197,13 +197,14 @@ added below as a comment."
         # (#1364). Fail loud now, before any label wording is printed. Matched
         # on the whole output; an error matching none of these still retries,
         # where a miss costs only one redundant call. A rate limit is checked
-        # first: GitHub reports both its primary and secondary rate limits as
-        # an HTTP 403 too, but they are transient, so they take the retry path
-        # like any other failure. Deliberately the broad "rate limit", not
+        # first: GitHub reports its primary and secondary rate limits (and the
+        # older "abuse detection" wording for the secondary one) as an HTTP 403
+        # too, but they are transient, so they take the retry path like any
+        # other failure. Deliberately the broad "rate limit", not
         # "secondary rate limit": narrowing it would send a primary limit to
         # the auth arm, the misattribution this block exists to prevent.
         case "$out" in
-            *"rate limit"* | *"Rate limit"*) ;;
+            *"rate limit"* | *"Rate limit"* | *"abuse detection"*) ;;
             *"HTTP 401"* | *"HTTP 403"* | *"Bad credentials"* | *"gh auth login"* | \
                 *"Resource not accessible"* | *"disabled issues"*)
                 command printf 'ERROR: gh issue create failed with an auth/permission error (not retried; the labels are not the cause): %s\n' \
