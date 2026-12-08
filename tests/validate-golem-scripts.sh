@@ -820,5 +820,7 @@ run_fragment_test test_owner_mode_fix_skips_unknown_golem "golem-mode-check: --f
 run_fragment_test test_owner_mode_fix_corrects_own_golem "golem-mode-check: --fix still corrects my own golem (#1360)"
 run_fragment_test test_owner_override_action_sanitized_without_jq "ownership (#1360): a quote-bearing --action cannot forge or break a no-jq override feed line"
 run_fragment_test test_owner_invalid_identity_fails_closed "ownership (#1360): a set-but-invalid identity fails closed, never reads as a human"
+run_fragment_test test_owner_prose_writes_name_the_guard "ownership (#1360): rebase, train-merge and pool-prune protocol steps run the owner guard first"
+run_fragment_test test_owner_require_refuses_invalid_identity "ownership (#1360): owner_require refuses a set-but-invalid identity on owned and unknown golems"
 
 generate_report

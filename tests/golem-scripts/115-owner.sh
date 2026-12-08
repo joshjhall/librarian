@@ -432,3 +432,34 @@ test_owner_invalid_identity_fails_closed() {
     assert_equals "2" "$rc" "launch print refuses to stamp an invalid identity"
     assert_not_contains "$out" "!invalid" "the sentinel never reaches a printed launch line"
 }
+
+# The prose-only writes (#1360 AC2): rebase dispatch, train merges and the pool
+# prune act through gh/git/the Workflow tool, so no script can refuse them —
+# the protocol step that drives each one must run `golem-owner.sh require`
+# first. A structural gate: dropping the step from any of these docs fails here,
+# instead of silently turning that write back into an unguarded one.
+test_owner_prose_writes_name_the_guard() {
+    local skills="$SCRIPTS/../skills/orchestrate" f
+    for f in SKILL.md train-protocol.md pool-train-protocol.md; do
+        assert_file_exists "$skills/$f" "the protocol doc $f exists"
+        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "golem-owner.sh require {N} --action" \
+            "$f runs the owner guard before its prose-only golem write"
+    done
+    assert_contains "$(command cat "$skills/SKILL.md")" "--action rebase" "Phase R guards the rebase dispatch"
+    assert_contains "$(command cat "$skills/train-protocol.md")" "--action train-merge" "the train guards each merge"
+}
+
+# owner_require itself under a set-but-invalid identity: the refusal path, not
+# just the sentinel. It must refuse (exit 4) on a real-owner golem AND on an
+# unknown one, and say why — a broken sentinel compare would read as a human.
+test_owner_require_refuses_invalid_identity() {
+    local sb OW_SESSIONS OW_OWNERS OW_GOLEM_ID="" OW_PIN='$$$'
+    for OW_OWNERS in "golem-7=orch-B" ""; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        OW_SESSIONS="golem-7"
+        _ow_run "$sb" "" "$OWNER_CLI" require 7 --action probe
+        assert_exit 4 "$RUN_RC" "an invalid identity is refused (owners: '${OW_OWNERS:-unknown}')"
+        assert_contains "$RUN_OUT" "no valid id characters" "the refusal names the invalid identity"
+    done
+}
