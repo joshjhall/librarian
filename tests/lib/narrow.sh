@@ -9,8 +9,10 @@
 # whose only consumer `bar.sh` is the one a gate names — the gate that actually
 # exercises foo.sh is narrowed out, and if foo.sh's basename happens to appear
 # in some UNRELATED gate, the path even reads as "mapped". So a narrowed pass is
-# a FAST EARLY SIGNAL, never a coverage guarantee: CI's full shard matrix plus
-# the merge invariant (green CI before any merge) is the guarantee. Every
+# a FAST EARLY SIGNAL, never a coverage guarantee: a FULL shard-matrix run of
+# the merge head plus the merge invariant (green CI before any merge) is the
+# guarantee. PR CI may itself be narrowed (#1329, behind vars.CI_TIERING); the
+# full run then happens once per merge, and the Merge gate refuses without it. Every
 # narrowed run says so in its banner, and `LIBRARIAN_PREPUSH_FULL=1` (read by
 # bin/prepush-quality-gates.sh) forces the full suite.
 #
@@ -67,6 +69,7 @@ narrow_failopen_reason() {
         tests/run-all.sh) command printf 'the suite runner itself' ;;
         lefthook.yml) command printf 'the hook definition' ;;
         bin/*) command printf 'repo tooling (bin/**) used across gates' ;;
+        .github/*) command printf 'CI/forge definitions (.github/**) decide what runs' ;;
     esac
 }
 
@@ -381,6 +384,7 @@ $1
 "*)
             _NARROW_SKIPPED=$((_NARROW_SKIPPED + 1))
             command printf '[NARROWED] %s — no changed path maps to it (not run)\n' "$1"
+            narrow_step_summary_skip "$1"
             return 1
             ;;
     esac
@@ -389,17 +393,38 @@ $1
     return 0
 }
 
+# The GitHub job summary half of the narrowed-run statement (#1329). A narrowed
+# CI run must say so where a reviewer looks, not only in a log nobody opens: the
+# header is written lazily on the first narrowed-out stage, one bullet per stage,
+# and narrow_banner closes it with the counts. A no-op off CI (the variable is
+# unset), and a write failure never fails the run — the log still carries every
+# [NARROWED] line, so the summary is a second channel, not the only one.
+_narrow_summary_header_written=""
+narrow_step_summary_skip() {
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
+    if [ -z "$_narrow_summary_header_written" ]; then
+        command printf '\n### NARROWED — not a full pass\n\nStages narrowed out (no changed path maps to them):\n\n' \
+            >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || return 0
+        _narrow_summary_header_written=1
+    fi
+    command printf -- '- %s\n' "$1" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || return 0
+}
+
 # narrow_banner — the end-of-run statement that this was NOT a full pass.
 narrow_banner() {
     [ -n "${NARROW_ACTIVE:-}" ] || return 0
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        command printf '\n**NARROWED RUN** — %s stage(s) ran, %s narrowed out. This is NOT a full pass; the full matrix runs once per merge, as the merge-queue step.\n' \
+            "$_NARROW_RAN" "$_NARROW_SKIPPED" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || :
+    fi
     command printf '\n========================================\n'
     command printf '  NARROWED RUN — %s stage(s) ran, %s narrowed out\n' \
         "$_NARROW_RAN" "$_NARROW_SKIPPED"
     command printf '  This is NOT a full pass. Narrowing is a text-match\n'
     command printf '  approximation that cannot follow indirect dependencies\n'
     command printf '  (a sourced helper whose consumer is what a gate names).\n'
-    command printf '  CI runs the full suite; it plus the merge invariant is the\n'
-    command printf '  coverage guarantee. LIBRARIAN_PREPUSH_FULL=1 forces it here.\n'
+    command printf '  A full run of the merge head plus the merge invariant is\n'
+    command printf '  the coverage guarantee. LIBRARIAN_PREPUSH_FULL=1 forces it here.\n'
     command printf '========================================\n'
 }
 
@@ -432,6 +457,6 @@ narrow_scope_note() {
     local full=0 scoped=0
     [ -z "$1" ] || full="$(command printf '%s\n' "$1" | command awk 'NF' | command wc -l | command tr -d ' ')"
     [ -z "$2" ] || scoped="$(command printf '%s\n' "$2" | command awk 'NF' | command wc -l | command tr -d ' ')"
-    command printf 'NARROWED: scoped to %s changed script(s) of %s (PREPUSH_CHANGED_FILES; CI scans all)\n' \
+    command printf 'NARROWED: scoped to %s changed script(s) of %s (PREPUSH_CHANGED_FILES; a full run scans all)\n' \
         "$scoped" "$full"
 }

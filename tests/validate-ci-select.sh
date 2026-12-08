@@ -1,0 +1,399 @@
+#!/usr/bin/env bash
+# CI run selection — bin/ci-select.sh (#1329).
+#
+# ci-select decides whether a CI run is FULL or NARROWED, and the Merge gate
+# trusts its verdict, so this gate pins the two properties that guarantee rests on:
+#
+#   - the RANGE is merge-base form (`base...head`): a change that landed on main
+#     after the PR forked is NOT the PR's change. The fixture makes the two-dot
+#     reading observably wrong: main's post-fork commit touches an UNMAPPED
+#     path, so a two-dot diff would force full where merge-base narrows;
+#   - every undecidable or forcing input FAILS TO FULL: tiering off, a forced
+#     full run, a non-PR event, empty/absent SHAs, an empty range, shared
+#     plumbing (.github/**, tests/lib/**), an unmapped path, a manifest it
+#     cannot read. A full verdict also leaves the change list EMPTY, so a
+#     workflow that passed it anyway still could not narrow.
+#
+# The fixture copies the REAL tests/lib/narrow.sh, so a fail-open rule added
+# there is inherited, not restated.
+#
+# Pure bash + git + coreutils; bash-3.2 clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SELECT="$REPO_ROOT/bin/ci-select.sh"
+NARROW_LIB="$SCRIPT_DIR/lib/narrow.sh"
+REAL_BASH="$(command -v bash)"
+
+GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
+    GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "CI run selection (#1329)"
+
+SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/ci-select-test.XXXXXX")"
+trap 'command rm -rf "$SANDBOX"' EXIT
+
+# --- Fixture repo --------------------------------------------------------------
+R="$SANDBOX/repo"
+g() {
+    env "${GIT_SCRUB[@]/#/-u}" git -C "$R" -c user.name=t -c user.email=t@example.invalid \
+        -c commit.gpgsign=false "$@"
+}
+command mkdir -p "$R/tests/lib" "$R/tests/shards" "$R/plugins/p/scripts" "$R/docs"
+env "${GIT_SCRUB[@]/#/-u}" git init -q -b main "$R" 2>/dev/null ||
+    env "${GIT_SCRUB[@]/#/-u}" git init -q "$R"
+g checkout -q -B main
+command cp "$NARROW_LIB" "$R/tests/lib/narrow.sh"
+command printf '#!/usr/bin/env bash\nSHARDS="10-a.sh"\n' >"$R/tests/run-all.sh"
+command printf '#!/usr/bin/env bash\nS="$REPO_ROOT/plugins/p/scripts/alpha.sh"\n' >"$R/tests/validate-alpha.sh"
+# Names only the delimiter-shaped root file the forgery case creates.
+command printf '#!/usr/bin/env bash\nF="$REPO_ROOT/CI_SELECT_EOF"\n' >"$R/tests/validate-other.sh"
+command printf '%s\n' \
+    'run_stage "Alpha" bash "$SCRIPT_DIR/validate-alpha.sh"' \
+    'run_stage "Other" bash "$SCRIPT_DIR/validate-other.sh"' \
+    >"$R/tests/shards/10-a.sh"
+echo a >"$R/plugins/p/scripts/alpha.sh"
+g add -A && g commit -qm base
+FORK="$(g rev-parse HEAD)"
+
+# main moves on AFTER the fork, touching a path no stage maps.
+echo later >"$R/docs/unmapped-on-main.md"
+g add -A && g commit -qm main-later
+MAIN="$(g rev-parse HEAD)"
+
+# The PR: one mapped plugin script.
+g checkout -q -b pr "$FORK"
+echo a2 >"$R/plugins/p/scripts/alpha.sh"
+g add -A && g commit -qm pr-change
+PR="$(g rev-parse HEAD)"
+
+# branch_with <name> <path> — a branch off FORK changing <path>; prints its SHA.
+branch_with() {
+    g checkout -q -b "$1" "$FORK"
+    command mkdir -p "$R/$(dirname "$2")"
+    echo "$1" >>"$R/$2"
+    g add -A && g commit -qm "$1"
+    g rev-parse HEAD
+}
+GH_HEAD="$(branch_with gh .github/workflows/ci.yml)"
+LIB_HEAD="$(branch_with lib tests/lib/narrow.sh)"
+UNMAPPED_HEAD="$(branch_with unmapped docs/nobody-names-this.md)"
+g checkout -q pr
+
+OUT="$SANDBOX/changed.txt"
+
+# sel <args...> — run ci-select over the fixture with Actions env scrubbed;
+# prints its stdout, then `rc=<exit>`.
+sel() {
+    local rc=0 o
+    o="$(env -uGITHUB_OUTPUT -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" \
+        "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" "$@" 2>&1)" || rc=$?
+    command printf '%s\nrc=%s\n' "$o" "$rc"
+}
+
+pr_sel() { # pr_sel <base> <head> [extra args...]
+    local b="$1" h="$2"
+    shift 2
+    sel --event pull_request --tiering on --base "$b" --head "$h" "$@"
+}
+
+# --- The range -------------------------------------------------------------------
+
+test_pr_touching_one_mapped_script_narrows() {
+    local out
+    out="$(pr_sel "$MAIN" "$PR")"
+    assert_contains "$out" "mode=narrowed" "a one-script PR narrows"
+    assert_contains "$out" "1 of 2 stage(s) narrowed out" "the verdict counts the narrowed-out stage"
+    assert_contains "$out" "rc=0" "a verdict exits 0"
+    assert_equals "plugins/p/scripts/alpha.sh" "$(command cat "$OUT")" "the change list is exactly the PR's path"
+}
+
+test_range_is_merge_base_form() {
+    local out
+    out="$(pr_sel "$MAIN" "$PR")"
+    # Two-dot MAIN..PR would carry docs/unmapped-on-main.md (main's post-fork
+    # change), which no stage maps, and force full. Merge-base form must not.
+    assert_not_contains "$(command cat "$OUT")" "unmapped-on-main" "main's post-fork change is not the PR's"
+    assert_contains "$out" "$FORK...$PR" "the reported range starts at the merge-base, not the base tip"
+}
+
+test_empty_range_is_full() {
+    local out
+    out="$(pr_sel "$PR" "$PR")"
+    assert_contains "$out" "mode=full" "an empty range runs full"
+    assert_contains "$out" "empty change range" "and says why"
+}
+
+# --- Fail to full ------------------------------------------------------------------
+
+# expect_full <label> <reason fragment> <sel output>
+expect_full() {
+    assert_contains "$3" "mode=full" "$1: runs full"
+    assert_contains "$3" "$2" "$1: names the reason"
+    assert_contains "$3" "rc=0" "$1: a verdict, not an error"
+    assert_equals "" "$(command cat "$OUT")" "$1: the change list is left empty"
+}
+
+test_tiering_off_is_full() {
+    expect_full "tiering unset" "CI tiering is off" "$(sel --event pull_request --base "$MAIN" --head "$PR")"
+    expect_full "tiering=off" "CI tiering is off" "$(sel --event pull_request --tiering off --base "$MAIN" --head "$PR")"
+}
+
+test_forced_full_is_full() {
+    expect_full "ci::full-tests label" "label ci::full-tests" \
+        "$(pr_sel "$MAIN" "$PR" --full-reason "label ci::full-tests forces the full matrix")"
+}
+
+test_non_pr_events_are_full() {
+    local ev
+    for ev in push workflow_dispatch merge_group; do
+        expect_full "event $ev" "event '$ev' always runs the full matrix" \
+            "$(sel --event "$ev" --tiering on --base "$MAIN" --head "$PR")"
+    done
+}
+
+test_undecidable_shas_are_full() {
+    expect_full "empty base" "base or head SHA is empty" "$(pr_sel "" "$PR")"
+    expect_full "empty head" "base or head SHA is empty" "$(pr_sel "$MAIN" "")"
+    expect_full "absent base" "is not a commit in this checkout" \
+        "$(pr_sel 1111111111111111111111111111111111111111 "$PR")"
+    expect_full "absent head" "is not a commit in this checkout" \
+        "$(pr_sel "$MAIN" 2222222222222222222222222222222222222222)"
+}
+
+test_unrelated_histories_are_full() {
+    local orphan
+    orphan="$(env "${GIT_SCRUB[@]/#/-u}" git -C "$R" -c user.name=t -c user.email=t@example.invalid \
+        commit-tree -m orphan "$(g rev-parse "$PR^{tree}")")"
+    expect_full "no merge-base" "no merge-base" "$(pr_sel "$orphan" "$PR")"
+}
+
+test_github_path_is_full() {
+    expect_full ".github change" ".github/workflows/ci.yml is CI/forge definitions" "$(pr_sel "$MAIN" "$GH_HEAD")"
+}
+
+test_shared_plumbing_is_full() {
+    expect_full "tests/lib change" "tests/lib/narrow.sh is" "$(pr_sel "$MAIN" "$LIB_HEAD")"
+}
+
+test_unmapped_path_is_full() {
+    expect_full "unmapped path" "mapped by no stage" "$(pr_sel "$MAIN" "$UNMAPPED_HEAD")"
+}
+
+test_unreadable_manifest_is_full() {
+    local saved="$SANDBOX/run-all.saved"
+    command cp "$R/tests/run-all.sh" "$saved"
+    command printf '#!/usr/bin/env bash\n  SHARDS="10-a.sh"  # indented: not the column-0 line\n' >"$R/tests/run-all.sh"
+    expect_full "no column-0 SHARDS" "no column-0 SHARDS" "$(pr_sel "$MAIN" "$PR")"
+    command rm -f "$R/tests/run-all.sh"
+    expect_full "run-all.sh missing" "cannot read" "$(pr_sel "$MAIN" "$PR")"
+    command cp "$saved" "$R/tests/run-all.sh"
+}
+
+# --- Actions plumbing ------------------------------------------------------------
+
+test_writes_github_output_and_summary() {
+    local o="$SANDBOX/gh-output" s="$SANDBOX/gh-summary"
+    : >"$o"
+    : >"$s"
+    env "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" GITHUB_STEP_SUMMARY="$s" \
+        "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event pull_request \
+        --tiering on --base "$MAIN" --head "$PR" >/dev/null 2>&1
+    assert_contains "$(command cat "$o")" "mode=narrowed" "GITHUB_OUTPUT carries mode"
+    assert_contains "$(command cat "$o")" "reason=1 changed path(s)" "GITHUB_OUTPUT carries a one-line reason"
+    assert_contains "$(command cat "$s")" "CI selection: NARROWED" "the job summary says NARROWED"
+
+    : >"$o"
+    : >"$s"
+    env "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" GITHUB_STEP_SUMMARY="$s" \
+        "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event push --tiering on >/dev/null 2>&1
+    assert_contains "$(command cat "$o")" "mode=full" "a full verdict reaches GITHUB_OUTPUT too"
+    assert_contains "$(command cat "$s")" "CI selection: FULL" "and the job summary"
+}
+
+# A GITHUB_OUTPUT heredoc parser: print the value of multi-line key $2 in file $1.
+gh_multiline() {
+    command awk -v k="$2" '
+        !inb && index($0, k "<<") == 1 { d = substr($0, length(k) + 3); inb = 1; next }
+        inb && $0 == d { exit }
+        inb { print }' "$1"
+}
+
+test_narrowed_writes_the_change_list_output() {
+    local o="$SANDBOX/gh-output-list"
+    : >"$o"
+    env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" \
+        "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event pull_request \
+        --tiering on --base "$MAIN" --head "$PR" >/dev/null 2>&1
+    assert_equals "plugins/p/scripts/alpha.sh" "$(gh_multiline "$o" changed)" \
+        "the legs receive exactly the change list"
+
+    : >"$o"
+    env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" \
+        "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event push --tiering on >/dev/null 2>&1
+    assert_not_contains "$(command cat "$o")" "changed<<" "a full verdict writes no change list"
+}
+
+test_delimiter_cannot_be_forged_by_a_path() {
+    local o="$SANDBOX/gh-output-forge" head list
+    # A MAPPED path whose name is exactly the base delimiter, on its own line in
+    # the list: a fixed delimiter would end the block there and let the next
+    # line be read as a key.
+    g checkout -q -b forge "$FORK"
+    echo x >"$R/CI_SELECT_EOF"
+    echo x >"$R/plugins/p/scripts/alpha.sh"
+    g add -A && g commit -qm forge
+    head="$(g rev-parse HEAD)"
+    g checkout -q pr
+    : >"$o"
+    env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" \
+        "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event pull_request \
+        --tiering on --base "$MAIN" --head "$head" >/dev/null 2>&1
+    assert_contains "$(command cat "$o")" "mode=narrowed" "fixture: both paths are mapped, so the run narrows"
+    assert_contains "$(command cat "$o")" "changed<<CI_SELECT_EOF_" "the delimiter grew past the colliding path"
+    list="$(gh_multiline "$o" changed)"
+    assert_equals "CI_SELECT_EOF
+plugins/p/scripts/alpha.sh" "$list" "the block carries BOTH paths, the colliding one included"
+}
+
+test_multiline_reason_stays_one_output_line() {
+    local o="$SANDBOX/gh-output-ml"
+    : >"$o"
+    env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" \
+        "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event pull_request --tiering on \
+        --full-reason "line one
+line two" >/dev/null 2>&1
+    assert_equals "2" "$(command awk 'END { print NR }' "$o")" "a newline in the reason cannot inject a second output key"
+}
+
+test_usage_errors_exit_2() {
+    local rc=0
+    "$REAL_BASH" "$SELECT" --event pull_request >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "missing --out is a usage error"
+    rc=0
+    "$REAL_BASH" "$SELECT" --out "$OUT" >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "missing --event is a usage error"
+    rc=0
+    "$REAL_BASH" "$SELECT" --event push --out "$OUT" --bogus x >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "an unknown flag is a usage error"
+    rc=0
+    "$REAL_BASH" "$SELECT" --event push --out "$SANDBOX/no-such-dir/x" >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "an unwritable change list is fatal, not a silent full"
+}
+
+# --- The workflow wiring, executed (#1329) ----------------------------------------
+# The select step and the leg's run step are short `run:` bodies whose
+# regressions (a dropped label check, a leg that narrows on a full verdict) are
+# exactly what a grep of the YAML survives. So both bodies are extracted and RUN.
+
+CI_YML="$REPO_ROOT/.github/workflows/ci.yml"
+LABEL_YML="$REPO_ROOT/.github/workflows/ci-full-label.yml"
+
+# step_body <workflow> <step name> — the `run: |` body of the named step, dedented.
+step_body() {
+    command awk -v want="- name: $2" '
+        !found { t = $0; sub(/^[[:space:]]+/, "", t); if (t == want) { found = 1; sind = index($0, "-") }; next }
+        found && !inb && /^[[:space:]]*run:[[:space:]]*\|[[:space:]]*$/ { inb = 1; next }
+        found && !inb && /^[[:space:]]*- / { match($0, /^[[:space:]]*/); if (RLENGTH < sind) exit }
+        inb && NF { match($0, /^[[:space:]]*/); if (ind == "") ind = RLENGTH; if (RLENGTH < ind) exit }
+        inb { print substr($0, ind + 1) }' "$1"
+}
+
+test_step_extraction_is_not_vacuous() {
+    assert_contains "$(step_body "$CI_YML" "Select full or narrowed")" "bin/ci-select.sh" \
+        "the select step body extracts"
+    assert_contains "$(step_body "$CI_YML" 'Run test suite (shard ${{ matrix.shard }})')" "tests/run-all.sh" \
+        "the leg's run step body extracts"
+}
+
+# select_step <FULL_LABEL> — run the REAL select step body from the real tree.
+select_step() {
+    local body tmp="$SANDBOX/runner-temp"
+    command mkdir -p "$tmp"
+    body="$(step_body "$CI_YML" "Select full or narrowed")"
+    (cd "$REPO_ROOT" && env -uGITHUB_OUTPUT -uGITHUB_STEP_SUMMARY RUNNER_TEMP="$tmp" \
+        EVENT=pull_request BASE_SHA="" HEAD_SHA="" TIERING=on FULL_LABEL="$1" \
+        "$REAL_BASH" -c "$body" 2>&1)
+}
+
+test_label_forces_full_through_the_real_step() {
+    local out
+    out="$(select_step true)"
+    assert_contains "$out" "mode=full" "the ci::full-tests label forces full through the real select step"
+    assert_contains "$out" "label ci::full-tests" "and names the label as the reason"
+    out="$(select_step false)"
+    assert_not_contains "$out" "label ci::full-tests" "without the label the reason is something else"
+}
+
+# leg_step <mode> <changed> — run the REAL leg body against a run-all.sh stub
+# that records its arguments and the list it was handed.
+leg_step() {
+    local body fake="$SANDBOX/leg" tmp="$SANDBOX/leg-temp"
+    command rm -rf "$fake" "$tmp"
+    command mkdir -p "$fake/tests" "$tmp"
+    command printf '#!/usr/bin/env bash\necho "ARGS: $*"\nfor a in "$@"; do [ -f "$a" ] && { echo "LIST:"; cat "$a"; }; done\n' \
+        >"$fake/tests/run-all.sh"
+    body="$(step_body "$CI_YML" 'Run test suite (shard ${{ matrix.shard }})')"
+    (cd "$fake" && env RUNNER_TEMP="$tmp" SHARD=30-scanners CI_MODE="$1" CI_CHANGED="$2" \
+        "$REAL_BASH" -c "$body" 2>&1)
+}
+
+test_leg_narrows_only_on_a_narrowed_verdict() {
+    local out
+    out="$(leg_step narrowed "plugins/a.sh
+plugins/b.sh")"
+    assert_contains "$out" "ARGS: --shard 30-scanners --changed-files" "a narrowed verdict narrows the leg"
+    assert_contains "$out" "LIST:
+plugins/a.sh
+plugins/b.sh" "the leg hands run-all.sh exactly the list select chose"
+
+    out="$(leg_step full "")"
+    assert_contains "$out" "ARGS: --shard 30-scanners" "a full verdict runs the whole shard"
+    assert_not_contains "$out" "--changed-files" "a full verdict never narrows"
+
+    out="$(leg_step narrowed "")"
+    assert_not_contains "$out" "--changed-files" "narrowed with an EMPTY list runs full"
+    out="$(leg_step "" "plugins/a.sh")"
+    assert_not_contains "$out" "--changed-files" "a list with no mode (select output lost) runs full"
+}
+
+test_label_workflow_dispatches_only_on_its_label() {
+    local cond
+    cond="$(command grep -v '^[[:space:]]*#' "$LABEL_YML" | command awk '/^[[:space:]]+if:/ { inb = 1 } inb { print } inb && /runs-on:/ { exit }')"
+    assert_contains "$cond" "github.event.label.name == 'ci::full-tests'" "the dispatch is keyed on exactly this label"
+    assert_contains "$cond" "vars.CI_TIERING == 'on'" "and gated on tiering"
+    assert_contains "$cond" "head.repo.full_name == github.repository" "and fork-guarded"
+    assert_contains "$(step_body "$LABEL_YML" "Dispatch ci.yml on the PR branch")" 'gh workflow run ci.yml --repo "$REPO" --ref "$REF"' \
+        "it dispatches ci.yml on the PR branch (workflow_dispatch runs full)"
+    assert_not_contains "$(command grep -v '^[[:space:]]*#' "$CI_YML" | command sed -n '1,/^jobs:/p')" "labeled" \
+        "ci.yml itself does not trigger on labeled (every label would start a red narrowed run)"
+}
+
+run_test test_pr_touching_one_mapped_script_narrows "range: a one-script PR narrows and lists exactly its path"
+run_test test_range_is_merge_base_form "range: merge-base form — main's post-fork change is not the PR's"
+run_test test_empty_range_is_full "range: an empty range runs full"
+run_test test_tiering_off_is_full "full: tiering off (the default) always runs full"
+run_test test_forced_full_is_full "full: a forced full run (label / dispatch input) runs full"
+run_test test_non_pr_events_are_full "full: push, workflow_dispatch, merge_group always run full"
+run_test test_undecidable_shas_are_full "full: empty or absent base/head SHAs run full"
+run_test test_unrelated_histories_are_full "full: no merge-base runs full"
+run_test test_github_path_is_full "full: a .github/** path runs full"
+run_test test_shared_plumbing_is_full "full: a tests/lib/** path runs full"
+run_test test_unmapped_path_is_full "full: a path no stage maps runs full"
+run_test test_unreadable_manifest_is_full "full: an unreadable shard manifest runs full"
+run_test test_writes_github_output_and_summary "actions: verdict reaches GITHUB_OUTPUT and the job summary"
+run_test test_narrowed_writes_the_change_list_output "actions: a narrowed verdict hands the legs exactly the change list"
+run_test test_delimiter_cannot_be_forged_by_a_path "actions: a delimiter-shaped path cannot close the change-list block early"
+run_test test_multiline_reason_stays_one_output_line "actions: a multi-line reason cannot inject an output key"
+run_test test_step_extraction_is_not_vacuous "wiring: the select and leg step bodies extract (vacuity guard)"
+run_test test_label_forces_full_through_the_real_step "wiring: the ci::full-tests label forces full through the real select step"
+run_test test_leg_narrows_only_on_a_narrowed_verdict "wiring: a leg narrows only on mode=narrowed with a non-empty list"
+run_test test_label_workflow_dispatches_only_on_its_label "wiring: ci-full-label.yml dispatches only on its label; ci.yml ignores labeled"
+run_test test_usage_errors_exit_2 "usage: a malformed invocation exits 2"
+
+generate_report
