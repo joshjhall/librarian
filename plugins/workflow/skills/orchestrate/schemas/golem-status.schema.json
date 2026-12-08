@@ -19,6 +19,11 @@
       "type": "string",
       "description": "Docker container name for container golems (e.g., 'project-agent01-1')."
     },
+    "orchestrator": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]+$",
+      "description": "Id of the orchestrator session that owns this golem (#1360; see orchestrate/ownership-protocol.md). The FALLBACK owner record — golem-owner.sh reads the tmux session option @golem_orchestrator first and this field only when no session carries one (a container golem, or a session already gone). Absent ⇒ owner `unknown` (a legacy golem): shown on read views, and every write on it still needs the human-approved --cross-owner override."
+    },
     "issue": {
       "type": "integer",
       "minimum": 1,

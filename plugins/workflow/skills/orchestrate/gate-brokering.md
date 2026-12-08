@@ -14,6 +14,11 @@ the **data-only invariant** that keeps a plan-gate off the inbox path.
 Load it when a golem is BLOCKED and you are answering it. For the sweep itself,
 stay in `monitor-protocol.md`.
 
+**Answer only gates on golems you own** (#1360). Every send, inbox answer and
+resolve here is owner-guarded and exits 4 on a peer's golem. Tell the human who
+owns it; pass `--cross-owner "<reason>"` only on their approval or direction —
+`ownership-protocol.md`.
+
 **Resolve a brokered gate centrally (the inbox — #227).** For an **escalation**
 or **dead-end** line (not a routine permission `gate`, and not a plan-gate — see
 the data-only invariant below), you can relay the decision back into the golem

@@ -327,6 +327,11 @@ test_normalization_defaults() {
     line="$(feed_of "$dir")"
     assert_contains "$line" 'awaiting decision' "null message falls back to default"
     assert_not_contains "$line" '"message":"None"' "null message is not the literal None"
+    assert_not_contains "$line" '"orchestrator"' "an unowned event gains no orchestrator key (#1360)"
+    # The owner field (#1360) survives the hop, reduced to the id alphabet.
+    post "$port" "/" '{"golem":"golem-5","event":"gate","message":"m","orchestrator":"orch-a\" x"}' >/dev/null
+    line="$(feed_of "$dir")"
+    assert_contains "$line" '"orchestrator":"orch-ax"' "a POSTed owner is kept, sanitized (#1360)"
     stop_listener
 }
 

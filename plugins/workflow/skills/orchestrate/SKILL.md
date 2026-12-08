@@ -38,6 +38,9 @@ merge anything a golem leaves for them.
   escalation, and a dead-end at any level — **waits indefinitely; never
   lapse-and-default because the operator stepped away.** Full rule:
   `autonomy-levels.md` § *Standing rule: wait indefinitely at a human gate*.
+- **Act only on golems you own** (#1360). Pin `GOLEM_ORCHESTRATOR` at start; a
+  non-owned golem is read-only unless a human approved or directed a logged
+  `--cross-owner "<reason>"` override. Full rule: `ownership-protocol.md`.
 
 **Companion files** (load before the matching phase):
 
@@ -49,6 +52,8 @@ merge anything a golem leaves for them.
   sweep, slow-review posture
 - `gate-brokering.md` — relaying a human decision back into a BLOCKED golem:
   the central inbox (#227), the plan-gate send-keys broker, multi-question forms
+- `ownership-protocol.md` — which golems are yours, the owner guard on every
+  write, and the human-approved `--cross-owner` override (#1360)
 - `pool-train-protocol.md` — Phase P (worker pool) full step-by-step protocol
 - `train-protocol.md` — Phase T (integration train) full step-by-step protocol
 - `merge-protocol.md` — cross-PR rebase conflict classification + test-runner
@@ -125,6 +130,9 @@ Authoritative status comes from **PR + issue-label state**; the
 
 When an earlier PR merges, later PRs touching the same files fall behind base.
 Detect and rebase them — without merging anything into the orchestrator branch.
+Rebase only golems you own: per PR, run
+`${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action rebase` first;
+exit 4, or a guard that cannot run, drops that PR (`ownership-protocol.md`).
 
 1. **Resolve each PR's worktree** before invoking the harness. The rebase-agent
    must be told an explicit working directory — it must never improvise a

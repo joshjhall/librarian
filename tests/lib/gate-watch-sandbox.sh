@@ -27,6 +27,18 @@
 # shellcheck source=bin/bounded-run.sh
 . "$(cd "$(command dirname "${BASH_SOURCE[0]}")/../.." && command pwd)/bin/bounded-run.sh"
 
+# Orchestrator identity scrub (#1360). Every mode now scopes its output to the
+# golems the CALLER owns, keyed on GOLEM_ORCHESTRATOR then CLAUDE_CODE_SESSION_ID
+# — and the Claude Code Bash tool exports the latter into every command, so a
+# suite run from a session inherits a real id. With an id, a fixture golem that
+# has no stamped owner reads `owner: unknown` and gains a ` [owner: unknown]`
+# tag, and a driver whose PATH reaches the host's tmux would look up a REAL
+# session's owner. Unset here, in the suite shell, rather than per invocation:
+# the area fragments run the script directly too (40-stream-dedup,
+# 50-prompt-line), and one scrub covers every path. A case that needs an
+# identity passes it explicitly on its own `env` line (90-owner-filter).
+unset GOLEM_ORCHESTRATOR CLAUDE_CODE_SESSION_ID
+
 # Stream-mode knobs for the two snapshot drivers below (#1090). Both default to
 # the snapshot mode, so every pre-#1090 caller is unchanged:
 #   GW_MODE   the script's argument string (default --once / --once-panes);

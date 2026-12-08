@@ -30,9 +30,12 @@
 #       synthesized ESCALATION:/DEAD-END: feed message, its issue comment, and
 #       its own later `consume` call — one id, three carriers, guaranteed
 #       consistent, no feed-schema change.
-#   answer <golem> <gate-id> <option> [--note "text"]
+#   answer <golem> <gate-id> <option> [--note "text"] [--cross-owner <reason>]
 #       Orchestrator-side WRITE. Append one answer line to inbox-<golem>.jsonl.
-#       <option> is the chosen option label/index (opaque data).
+#       <option> is the chosen option label/index (opaque data). Refused with
+#       exit 4 on a golem another orchestrator owns (golem-owner.sh, #1360)
+#       unless --cross-owner gives a reason, which is logged to both feeds.
+#       The golem-side subcommands below are deliberately unguarded.
 #   consume <golem> <gate-id>
 #       Golem-side bounded-blocking READ. Poll for a matching un-consumed answer
 #       up to GOLEM_INBOX_WAIT seconds (default 300, under the Bash tool's 600s
@@ -91,6 +94,8 @@ SLEEP="$(_bin sleep)"
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
+# shellcheck source=./golem-owner.sh
+. "$SCRIPT_DIR/golem-owner.sh"
 
 # Resolve the MAIN checkout's status dir (the inbox lives there even when a
 # subcommand runs from inside a worktree, exactly like the feed). repo_root
@@ -145,8 +150,9 @@ usage: golem-inbox.sh <subcommand> [args]
 
   gateid
       Print a fresh correlation id (gate-<epoch>-<rand4>).
-  answer  <golem> <gate-id> <option> [--note "text"]
-      Write the operator's decision into the golem's inbox.
+  answer  <golem> <gate-id> <option> [--note "text"] [--cross-owner <reason>]
+      Write the operator's decision into the golem's inbox. Refused (exit 4)
+      on a golem another orchestrator owns unless --cross-owner says why.
   consume <golem> <gate-id>
       Bounded-blocking read; print "DECISION: <option>" or "NO-DECISION".
   state   <golem> <gate-id>
@@ -173,16 +179,22 @@ cmd_gateid() {
 # --- answer -----------------------------------------------------------------
 
 cmd_answer() {
-    local golem="" gate="" option="" note=""
-    # Positional golem/gate/option, then an optional --note "text". Parse
-    # positionally so an option string that starts with '-' still works when it
-    # is the 3rd positional (only --note is a recognized flag).
+    local golem="" gate="" option="" note="" xo_reason="" xo_set=0
+    # Positional golem/gate/option, then an optional --note "text" and
+    # --cross-owner <reason>. Parse positionally so an option string that starts
+    # with '-' still works when it is the 3rd positional (only --note and
+    # --cross-owner are recognized flags).
     local seen=0
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --note)
                 shift
                 note="${1:-}"
+                ;;
+            --cross-owner)
+                shift
+                xo_reason="${1:-}"
+                xo_set=1
                 ;;
             *)
                 case "$seen" in
@@ -211,6 +223,20 @@ cmd_answer() {
     if ! inbox_valid_gate "$gate"; then
         command echo "golem-inbox answer: invalid gate id '$gate'" >&2
         return 2
+    fi
+    if [ "$xo_set" -eq 1 ] && [ -z "$xo_reason" ]; then
+        command echo "golem-inbox answer: --cross-owner needs a non-empty reason" >&2
+        return 2
+    fi
+
+    # OWNERSHIP (#1360): an answer unblocks a golem's gate, so only its owning
+    # orchestrator writes one. Checked before the inbox is even resolved, so a
+    # refusal writes nothing. Only a numeric golem-N can be owned (golem-launch
+    # stamps those); any other well-formed id names no tmux golem to guard.
+    if owner_normalize_golem "$golem" >/dev/null 2>&1; then
+        local own_rc=0
+        owner_require "$golem" answer "$xo_reason" || own_rc=$?
+        [ "$own_rc" -eq 0 ] || return "$own_rc"
     fi
 
     local inbox status_dir ts

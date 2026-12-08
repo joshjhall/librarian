@@ -48,7 +48,8 @@ never detects a freed slot:
 
 1. **Free slots.** The Phase M sweep already detects merged PRs; for each merged
    golem, prune its worktree (`${CLAUDE_PLUGIN_ROOT}/scripts/worktree-rm.sh {N}`, which also deletes the
-   branch). That frees a slot.
+   branch). That frees a slot. Own golems only: before a rebase or merge run `${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh
+   require {N}` with `--action rebase` or `--action train-merge`; exit 4 or a guard that cannot run = stop.
 
 1. **Refill decision.** If `pool.queue == "accepting"` **and** a slot is
    free **and** the backlog is non-empty, compute the refill plan. Gather:

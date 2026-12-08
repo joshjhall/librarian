@@ -76,12 +76,21 @@
 # that branch only when it is merged into GOLEM_BASE_REF. Every refusal above is
 # shared verbatim by both modes, so the name path is not a #662 bypass.
 #
-# Usage: worktree-rm.sh <issue-number|worktree-name>
+# OWNERSHIP (#1360): in issue mode the teardown kills tmux session golem-N, so
+# it passes golem-owner.sh's owner_require BEFORE any destructive step — a
+# golem another orchestrator owns (or one with no recorded owner) is refused
+# with exit 4 and nothing is removed, unless `--cross-owner <reason>` is given,
+# which is logged to both owners' feeds. Name mode names no numeric golem
+# session, so it has no owner to check.
+#
+# Usage: worktree-rm.sh [--cross-owner <reason>] <issue-number|worktree-name>
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
+# shellcheck source=./golem-owner.sh
+. "$SCRIPT_DIR/golem-owner.sh"
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
 # shellcheck source=./worktree-rm-leftover.sh
@@ -135,7 +144,28 @@ unset $(_git_env_scrub_names)
 # that class and are excluded explicitly: `$GOLEM_WORKTREE_DIR/..` is the repo
 # root itself and `$GOLEM_WORKTREE_DIR/.` the worktree dir, so either would aim
 # the whole teardown at a directory full of real work.
-N="${1:-}"
+# `--cross-owner <reason>` may come before or after the one positional.
+N=""
+xo_reason=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --cross-owner)
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+                command echo "worktree-rm: --cross-owner needs a non-empty reason" >&2
+                exit 2
+            fi
+            xo_reason="$2"
+            shift 2
+            continue
+            ;;
+    esac
+    if [ -n "$N" ]; then
+        command echo "worktree-rm: one issue number or worktree name, got '$N' and '$1'" >&2
+        exit 2
+    fi
+    N="$1"
+    shift
+done
 case "$N" in
     "" | "." | "..")
         command echo "worktree-rm: need an issue number or a worktree name, got '$N'" >&2
@@ -168,6 +198,17 @@ else
     command echo "  A name is one path segment of [A-Za-z0-9._-] — no '/', so teardown" >&2
     command echo "  cannot be aimed outside the worktree directory." >&2
     exit 2
+fi
+
+# OWNERSHIP GATE (#1360) — before the first probe, mutation or kill, so a
+# refusal exits 4 with the worktree, branch and session all untouched.
+if [ "$wt_mode" = "issue" ]; then
+    owner_rc=0
+    owner_require "$N" worktree-rm "$xo_reason" || owner_rc=$?
+    if [ "$owner_rc" -ne 0 ]; then
+        command echo "worktree-rm: nothing removed for issue $N." >&2
+        exit "$owner_rc"
+    fi
 fi
 
 # symlink_is_false_dirty <worktree> <path> — true when <path> is a SYMLINK that

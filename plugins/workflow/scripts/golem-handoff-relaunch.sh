@@ -67,7 +67,11 @@
 #   relaunch <N>   check, and when `due`: send `/clear`, then
 #                  `/workflow:next-issue N --level L` (L from the state file),
 #                  each via `golem-mode-check.sh verify-text`, and write the stamp.
-#                  Exit 0 relaunched · 1 not due / not delivered · 2 usage/env.
+#                  Exit 0 relaunched · 1 not due / not delivered · 2 usage/env
+#                  · 4 not your golem (golem-owner.sh, #1360).
+#   relaunch <N> --cross-owner <reason>
+#                  relaunch a golem another orchestrator owns: logged to both
+#                  owners' feeds, and forwarded to every verify-text send.
 #
 # Config (env-overridable; defaults in config.sh):
 #   GOLEM_WORKTREE_DIR (.worktrees)   GOLEM_STATUS_DIR (.worktrees/.status)
@@ -79,6 +83,8 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
+# shellcheck source=./golem-owner.sh
+. "$SCRIPT_DIR/golem-owner.sh"
 
 ctxbudget="$SCRIPT_DIR/context-budget.sh"
 liveness="$SCRIPT_DIR/golem-transcript-liveness.sh"
@@ -87,7 +93,7 @@ modecheck="$SCRIPT_DIR/golem-mode-check.sh"
 usage() {
     command cat >&2 <<'EOF'
 usage: golem-handoff-relaunch.sh check <N>
-       golem-handoff-relaunch.sh relaunch <N>
+       golem-handoff-relaunch.sh relaunch <N> [--cross-owner <reason>]
 
   Detect a golem that acted on a context-budget handoff and is idle at its
   prompt, and (relaunch) start its fresh session: /clear, then
@@ -365,6 +371,15 @@ if [ "${BASH_SOURCE[0]}" != "${0}" ]; then
     return 0
 fi
 
+xo_reason=""
+if [ "$#" -eq 4 ] && [ "$1" = relaunch ] && [ "$3" = "--cross-owner" ]; then
+    xo_reason="$4"
+    if [ -z "$xo_reason" ]; then
+        command echo "golem-handoff-relaunch: --cross-owner needs a non-empty reason" >&2
+        exit 2
+    fi
+    set -- "$1" "$2"
+fi
 if [ "$#" -ne 2 ]; then
     usage
     exit 2
@@ -384,6 +399,21 @@ case "$n" in
         exit 2
         ;;
 esac
+
+# OWNERSHIP (#1360) — relaunch sends /clear and a resume into the golem, so it
+# is refused up front (exit 4, before detection or any send) on a golem another
+# orchestrator owns. `check` is read-only and stays unguarded.
+xo_args=()
+if [ "$cmd" = relaunch ]; then
+    own_rc=0
+    owner_require "$n" relaunch "$xo_reason" || own_rc=$?
+    if [ "$own_rc" -eq "$OWNER_REFUSED_RC" ]; then
+        command echo "golem-handoff-relaunch: NOT YOURS — golem-$n belongs to another orchestrator; nothing sent." >&2
+        exit "$OWNER_REFUSED_RC"
+    fi
+    [ "$own_rc" -eq 0 ] || exit 2
+    [ -n "$xo_reason" ] && xo_args=(--cross-owner "$xo_reason")
+fi
 
 root="$(repo_root)" || {
     command echo "golem-handoff-relaunch: not inside a git repository" >&2
@@ -420,7 +450,7 @@ if [ "$_state" = "due" ]; then
         command echo "golem-handoff-relaunch: cannot write $stamp — refusing to /clear without a stamp" >&2
         exit 1
     fi
-    if ! "$modecheck" verify-text "$n" "/clear"; then
+    if ! "$modecheck" verify-text ${xo_args[@]+"${xo_args[@]}"} "$n" "/clear"; then
         command echo "golem-handoff-relaunch: /clear not confirmed for golem-$n — not sending the resume" >&2
         exit 1
     fi
@@ -430,7 +460,7 @@ if [ "$_state" = "due" ]; then
         command echo "golem-handoff-relaunch: /clear landed but $stamp could not be updated — if the resume below fails, golem-$n is stranded: attach and resume it by hand" >&2
     fi
 fi
-if ! "$modecheck" verify-text "$n" "/workflow:next-issue $n --level $_level"; then
+if ! "$modecheck" verify-text ${xo_args[@]+"${xo_args[@]}"} "$n" "/workflow:next-issue $n --level $_level"; then
     command echo "golem-handoff-relaunch: resume command not confirmed for golem-$n — next sweep reports resume-due" >&2
     exit 1
 fi

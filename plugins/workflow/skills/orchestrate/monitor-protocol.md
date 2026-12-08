@@ -10,6 +10,10 @@ channels).
 **Brokering a human answer back to a blocked golem is a separate file** —
 `gate-brokering.md` (#973). This one surfaces gates; that one resolves them.
 
+**Every surface here shows only your golems plus `owner: unknown` ones** (#1360).
+`--all` is a read-only view of the whole host. A problem in a peer's golem is
+reported to the human with its owner, never acted on — `ownership-protocol.md`.
+
 ## Phase M — Monitor
 
 Authoritative status comes from **PR + issue-label state**. The

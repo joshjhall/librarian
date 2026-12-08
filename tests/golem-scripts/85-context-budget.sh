@@ -239,6 +239,9 @@ EOF
     # block under test never renders at all.
     command cp "$REPO_ROOT/plugins/workflow/scripts/golem-status-signals.sh" \
         "$shadow/golem-status-signals.sh"
+    # …and the ownership filter (#1360), sourced the same way.
+    command cp "$REPO_ROOT/plugins/workflow/scripts/golem-owner.sh" \
+        "$shadow/golem-owner.sh"
     # THE GUARDS ARE ORDERED, so each needs a stub that SATISFIES the preceding
     # ones and trips only its own — a single all-garbage stub trips the first
     # guard and leaves the later two unexercised (they survived mutation that
@@ -333,6 +336,9 @@ EOF
     # block under test never renders at all.
     command cp "$REPO_ROOT/plugins/workflow/scripts/golem-status-signals.sh" \
         "$shadow/golem-status-signals.sh"
+    # …and the ownership filter (#1360), sourced the same way.
+    command cp "$REPO_ROOT/plugins/workflow/scripts/golem-owner.sh" \
+        "$shadow/golem-owner.sh"
     # Deliberately NO context-budget.sh beside it.
     RUN_OUT="$(cd "$sb" &&
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
@@ -389,6 +395,9 @@ EOF
     # block under test never renders at all.
     command cp "$REPO_ROOT/plugins/workflow/scripts/golem-status-signals.sh" \
         "$shadow/golem-status-signals.sh"
+    # …and the ownership filter (#1360), sourced the same way.
+    command cp "$REPO_ROOT/plugins/workflow/scripts/golem-owner.sh" \
+        "$shadow/golem-owner.sh"
     command cp "$REPO_ROOT/plugins/workflow/scripts/context-budget.sh" \
         "$shadow/context-budget.sh"
     command chmod -x "$shadow/context-budget.sh"

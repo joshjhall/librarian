@@ -173,8 +173,8 @@ dispatch is sequential and cheap — **not** workflow-driven.
    that does NOT match `Bash(tmux new-session:*)` → re-denied by the classifier.
    To dispatch a batch, call `golem-launch.sh launch {N} --level {L}` once per
    issue (one Bash tool call each), never a single looping call.
-   (`golem-launch.sh print {N} --level {L}` emits just the launch line if you
-   want to run the bare `tmux new-session` yourself.)
+   (`golem-launch.sh print {N} --level {L}` emits just the launch line, with the
+   owner stamps chained as `&& tmux set-option …` — `ownership-protocol.md`.)
 
    **Plan gate (from the golem's autonomy level).** Whether a golem stops for
    plan approval is set by its **level**, not its effort labels: an **L4** golem
@@ -188,8 +188,9 @@ dispatch is sequential and cheap — **not** workflow-driven.
 
    Plan approval is **broker → human decides → orchestrator sends the keystroke**:
    present the plan in-session, and once the operator approves run
-   `tmux send-keys -t golem-{N} 1 Enter` (option 1 — the SAME-session auto-mode
-   continuation), then `${CLAUDE_PLUGIN_ROOT}/scripts/golem-resolve.sh {N}` to
+   `${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-send {N} 1 Enter`
+   (option 1 — the SAME-session auto-mode continuation; owner-guarded), then
+   `${CLAUDE_PLUGIN_ROOT}/scripts/golem-resolve.sh {N}` to
    clear the now-stale BLOCKED gate. The full broker-send contract — the
    option-1-vs-option-2 classifier divergence, the `#29`/#281/#282 non-determinism
    and the attach-and-press fallback — lives in `mode-protocol.md` § *Plan gate by
@@ -220,7 +221,9 @@ dispatch is sequential and cheap — **not** workflow-driven.
    status-checkpoint table (`golem-status.sh --checkpoint`, #283); a worktree
    (Mode 2) golem has no other writer for it, so an omitted `started` renders
    ELAPSED as `—`. The Mode-3 container entrypoint already sets it in its
-   `write_status` (`provision-agent/provision-protocol.md`).
+   `write_status` (`provision-agent/provision-protocol.md`). Also write
+   `"orchestrator": "<id>"` (`golem-owner.sh self`): the owner fallback when no
+   tmux session carries `@golem_orchestrator` (`ownership-protocol.md`, #1360).
 
 1. **Report** the dispatch table: golem → issue → branch → mode → access
    command (for container golems, the `docker exec … tmux attach` line).

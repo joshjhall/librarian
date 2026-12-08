@@ -45,6 +45,31 @@ test_launch_print_emits_new_session() {
     # the "workflow:next-issue" substring, which also contains "next-issue".
     assert_not_contains "$RUN_OUT" "'/next-issue" "never emits the bare (un-namespaced) /next-issue"
     assert_not_contains "$RUN_OUT" "'/ship-issue" "never emits the bare (un-namespaced) /ship-issue"
+
+    # Owner stamps (#1360): `print` carries the same -e and chained set-options
+    # `launch` runs, so a pasted line records the owner. Executed through sh
+    # against the tmux stub, so the chain is proven to RUN, not just to print.
+    GOLEM_ORCHESTRATOR=orch-a CLAUDE_CODE_SESSION_ID=sess-b run_in "$sb" "$LAUNCH" print 5
+    assert_exit 0 "$RUN_RC" "an owned print exits 0"
+    assert_contains "$RUN_OUT" "-e GOLEM_ID=golem-5 -e GOLEM_ORCHESTRATOR=orch-a sh -c" \
+        "print passes the pinned owner as an -e before sh -c"
+    assert_contains "$RUN_OUT" "&& tmux set-option -t =golem-5 @golem_orchestrator 'orch-a'" \
+        "print chains the owner session option"
+    plant_tmux_stub "$sb"
+    TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_LOG="$sb/print-run.log" \
+        command sh -c "$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')" >/dev/null 2>&1 || true
+    assert_contains "$(command cat "$sb/print-run.log" 2>/dev/null || true)" \
+        "set-option -t =golem-5 @golem_orchestrator orch-a" "the pasted line stamps the owner"
+
+    # No identity: neither rung set → no owner env var and no owner option.
+    RUN_OUT="$(
+        unset CLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR
+        run_in "$sb" "$LAUNCH" print 5
+        command printf '%s' "$RUN_OUT"
+    )"
+    assert_contains "$RUN_OUT" "tmux new-session" "control: the unowned print emitted its line"
+    assert_not_contains "$RUN_OUT" "GOLEM_ORCHESTRATOR" "no identity → no owner -e"
+    assert_not_contains "$RUN_OUT" "@golem_orchestrator" "no identity → no owner option"
 }
 
 # The PRINTED line hands tmux the payload as the three words `sh` `-c`
@@ -1059,4 +1084,27 @@ EOF
     assert_exit 0 "$RUN_RC" "print exits 0 on a scratch-directory failure"
     assert_contains "$RUN_OUT" "UNVERIFIED" "print reaches the same unverified verdict as launch"
     assert_contains "$RUN_OUT" "tmux new-session" "and still emits the launch line"
+}
+
+# The printed line's status-dir stamp is a repo PATH, which may carry `$`, a
+# backtick or `"`. It must be one single-quoted sh word, so a pasted line stamps
+# the path verbatim instead of expanding it (#1360 review).
+test_launch_print_quotes_status_dir() {
+    local sb dir
+    new_sandbox sb
+    command mkdir -p "$sb/.worktrees/issue-5"
+    dir='/tmp/st$HOME"x`id`'
+    # run_in pins GOLEM_STATUS_DIR itself (and runs its argv through bash), so
+    # a wrapper re-sets it from a file — no quoting layer between test and value.
+    command printf '%s' "$dir" >"$sb/dir.txt"
+    command printf '%s\n' 'GOLEM_STATUS_DIR="$(cat "$1")"; export GOLEM_STATUS_DIR; exec "$2" print 5' >"$sb/w.sh"
+    GOLEM_ORCHESTRATOR=orch-a run_in "$sb" "$sb/w.sh" "$sb/dir.txt" "$LAUNCH"
+    assert_exit 0 "$RUN_RC" "print exits 0 with a metacharacter status dir"
+    assert_contains "$RUN_OUT" "@golem_status_dir '/tmp/st\$HOME\"x\`id\`'" \
+        "the status dir is stamped as one single-quoted word"
+    plant_tmux_stub "$sb"
+    TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_LOG="$sb/q.log" \
+        command sh -c "$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')" >/dev/null 2>&1 || true
+    assert_contains "$(command cat "$sb/q.log" 2>/dev/null || true)" "@golem_status_dir $dir" \
+        "executed, the stamp carries the path verbatim (nothing expanded)"
 }

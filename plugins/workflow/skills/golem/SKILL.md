@@ -23,6 +23,11 @@ collision.
 For 2+ issues in parallel, or detached/headless work, use **`/workflow:orchestrate`**
 (dispatches golems as processes) — not this skill.
 
+**A golem takes directives only from its owner orchestrator or a human** (#1360).
+A solo run is owned by its own session. A dispatched golem's owner is its
+`GOLEM_ORCHESTRATOR`. Another orchestrator may direct it only with a human's
+approval, logged as a `--cross-owner` override (`orchestrate/ownership-protocol.md`).
+
 ## Command
 
 ```text

@@ -174,14 +174,14 @@ diverge under the auto-mode classifier:
 
 So the flow is **broker → human decides → the orchestrator sends option 1
 itself**: the orchestrator presents the plan in-session (e.g. `AskUserQuestion`),
-and once the operator approves it runs `tmux send-keys -t golem-{N} 1 Enter`. The
-operator's explicit approval is what clears the classifier for that directed
+and once the operator approves it runs `golem-mode-check.sh verify-send {N} 1 Enter`
+(owner-guarded, `ownership-protocol.md`). That approval clears the classifier for the
 send — it is denied only as an *undirected* relay, not after the operator has
 authorized the gate. The human's role is the **decision**, not the physical
 keypress; do not hand the keystroke back to the operator to paste.
 
 Worked example: `AskUserQuestion "approve plan for #{N}?"` → operator approves →
-orchestrator runs `tmux send-keys -t golem-{N} 1 Enter` → run
+orchestrator runs `golem-mode-check.sh verify-send {N} 1 Enter` → run
 `${CLAUDE_PLUGIN_ROOT}/scripts/golem-resolve.sh {N}` to clear the now-stale gate
 from the BLOCKED list → **verify the golem actually left plan mode**:
 
@@ -348,9 +348,9 @@ gain a feed. Monitoring and intervention are separate channels:
 ### Feed event vocabulary
 
 Each line in `.worktrees/.status/feed.jsonl` is one JSON object:
-`{ts, golem, event, message}`. `golem-notify.sh` classifies every
-`Notification` it receives into an `event` kind so the reader can separate a
-real block from noise:
+`{ts, golem, event, message}`, plus `orchestrator` (the owner) when the golem has
+one (#1360). `golem-notify.sh` classifies every `Notification` it receives into
+an `event` kind so the reader can separate a real block from noise:
 
 | `event`      | Meaning                                                          | Surfaces in BLOCKED?                          |
 | ------------ | ---------------------------------------------------------------- | --------------------------------------------- |
@@ -359,12 +359,12 @@ real block from noise:
 | `escalation` | A genuine **judgement call carrying options** — a mid-flight architectural/directional fork, or a wall with more than one viable path forward (issue #176). A human decision at L1–L3, auto-resolved (agent picks its recommendation) at L4. Distinct from a routine permission `gate`: emitted with a message beginning `ESCALATION:`, and labelled *"escalation — …"* in the BLOCKED list so it is not lost among permission gates. See `next-issue/escalation-protocol.md`. | **Yes**, while latest + fresh; labelled distinctly. |
 | `dead-end`   | An **escalation whose only auto-resolution would violate the merge invariant** (CI still red after `ci-fixer` exhausts, a contradictory conflict `rebase-agent` can't union, an unclean review that can't be mechanically fixed — issue #180). Unlike a plain `escalation` it blocks at **every level, L4 included**, and carries a structured why/attempted/remaining summary. Emitted with a message beginning `DEAD-END:`, labelled *"dead-end — …"* in the BLOCKED list. See `orchestrate/autonomy-levels.md` § *The dead-end summary template*. | **Yes**, while latest + fresh; labelled distinctly. |
 | `blocked`    | **Legacy** kind written before issue #600 (every notification was `blocked`). Honored as a `gate` for backward compatibility. | Yes (treated as `gate`). |
+| `override`   | A **cross-owner write** (#1360): who acted on whose golem, and the human-approved reason. Written by `golem-owner.sh` to both owners' feeds — `ownership-protocol.md`. | No. |
 
-Classification is case-insensitive on the message and **defaults to `gate`** for
-an unrecognized message, so a new notification kind surfaces (fail loud) rather
-than being silently dropped. The `dead-end` and `escalation` markers are matched
-before the `gate` default (and `dead-end` before `escalation`, as the more
-specific kind), so neither is ever misfiled as a plain permission gate.
+Classification is case-insensitive and **defaults to `gate`** for an unrecognized
+message, so a new notification kind surfaces (fail loud) rather than being dropped.
+`dead-end` and `escalation` are matched before that default (`dead-end` first, as
+the more specific), so neither is ever misfiled as a plain permission gate.
 
 **How a block clears (no resolution event).** The feed is append-only and
 chronological, so `${CLAUDE_PLUGIN_ROOT}/scripts/golem-status.sh` takes only each golem's **most-recent** line as

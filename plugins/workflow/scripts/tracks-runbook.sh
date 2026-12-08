@@ -305,8 +305,17 @@ render_lane() {
         # important line is missing, reported as success. That is precisely the
         # "clean report of nothing" this file's header rules out, and the same
         # standard already applied to the jq and gh paths.
-        local head_cmd head_rc
-        head_cmd="$("$LAUNCH" print "$head_issue" --level "$level")"
+        # The plan's owner (#1360): a lane hand-launched from a banked plan takes
+        # on the orchestrator that composed it, so the printed line stamps THAT
+        # id, not whoever happens to read the runbook. Lane beats plan; absent
+        # both, print falls back to the reader's own identity.
+        local head_cmd head_rc plan_owner
+        plan_owner="$(tr_jq ".tracks[$idx].orchestrator // .orchestrator // empty")"
+        if [ -n "$plan_owner" ]; then
+            head_cmd="$(GOLEM_ORCHESTRATOR="$plan_owner" "$LAUNCH" print "$head_issue" --level "$level")"
+        else
+            head_cmd="$("$LAUNCH" print "$head_issue" --level "$level")"
+        fi
         head_rc=$?
         if [ "$head_rc" -ne 0 ] || [ -z "$head_cmd" ]; then
             command echo "  #$head_issue — LAUNCH COMMAND UNAVAILABLE"

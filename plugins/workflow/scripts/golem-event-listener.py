@@ -92,6 +92,10 @@ _DEFAULT_MESSAGE = "awaiting decision"
 # golem-attach target — and the feed reader drops it anyway, so we do not append
 # it (avoids feed noise) while still ACKing the POST so a client never error-loops.
 _ORPHAN_GOLEM = "golem-?"
+# golem-owner.sh's owner_sanitize alphabet (#1360).
+_ORCH_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:-"
+)
 
 # Serialize feed appends across handler threads (ThreadingHTTPServer runs each
 # request on its own thread). A single line write() in append mode is effectively
@@ -190,7 +194,16 @@ def normalize_event(payload: dict) -> dict | None:
     ts = str(payload.get("ts", "")).strip()
     if not _valid_ts(ts):
         ts = _iso_now()
-    return {"ts": ts, "golem": golem, "event": event, "message": message}
+    record = {"ts": ts, "golem": golem, "event": event, "message": message}
+    # The owning orchestrator (#1360) rides along when the emitter stamped one,
+    # reduced to golem-owner.sh's id alphabet; absent/empty stays absent, exactly
+    # as golem-notify.sh omits it, so an unowned line keeps its four keys.
+    orch = "".join(
+        c for c in str(payload.get("orchestrator") or "") if c in _ORCH_CHARS
+    )
+    if orch:
+        record["orchestrator"] = orch
+    return record
 
 
 def append_feed_line(feed_path: str, record: dict) -> None:
