@@ -52,6 +52,13 @@ REAL_ENV="$(command -v env)"
 GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
     GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
 
+# The caller's orchestrator identity (golem-owner.sh, #1360). `answer` is
+# ownership-guarded, and a Claude Code Bash tool exports CLAUDE_CODE_SESSION_ID —
+# inherited, it would judge every sandbox golem against the operator's real
+# session. Scrubbed, the caller is a human (never refused); the ownership cases
+# below set an identity explicitly.
+OWNER_SCRUB=(CLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR GOLEM_ID)
+
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
 
@@ -77,7 +84,7 @@ new_sandbox() {
     dir="$(command mktemp -d "$WORKDIR/sandbox.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
         git -C "$dir" init -q 2>/dev/null || return 1
-    command mkdir -p "$dir/.worktrees/.status"
+    command mkdir -p "$dir/.worktrees/.status" "$dir/.tmux"
     printf -v "$__out" '%s' "$dir"
 }
 
@@ -95,8 +102,9 @@ run_inbox() {
     INBOX_RC=0
     INBOX_OUT="$(
         cd "$dir" &&
-            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${OWNER_SCRUB[@]/#/-u}" \
                 HOME="$dir" \
+                TMUX= TMUX_TMPDIR="$dir/.tmux" \
                 GOLEM_WORKTREE_DIR=.worktrees \
                 GOLEM_STATUS_DIR=.worktrees/.status \
                 GOLEM_INBOX_WAIT=0 GOLEM_INBOX_POLL=1 \
@@ -121,8 +129,45 @@ run_inbox_nojq() {
     INBOX_RC=0
     INBOX_OUT="$(
         cd "$dir" &&
-            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${OWNER_SCRUB[@]/#/-u}" -uBASH_ENV \
                 PATH="$stub" HOME="$dir" \
+                GOLEM_WORKTREE_DIR=.worktrees \
+                GOLEM_STATUS_DIR=.worktrees/.status \
+                GOLEM_INBOX_WAIT=0 GOLEM_INBOX_POLL=1 \
+                "$REAL_BASH" "$INBOX" "$@" 2>&1
+    )" || INBOX_RC=$?
+}
+
+# run_inbox_owned <sandbox> <me> <owner> <arg...>
+# Run the script as orchestrator <me> against a stub tmux on which golem-3 is a
+# live session owned by <owner> (`-` = no recorded owner: a legacy golem). The
+# golem's @golem_status_dir is <sandbox>/peer-status, so a cross-owner override
+# must land in BOTH that feed and the sandbox's own. Real tmux is never reached.
+run_inbox_owned() {
+    local dir="$1" me="$2" owner="$3"
+    shift 3
+    command mkdir -p "$dir/bin" "$dir/peer-status"
+    command cat >"$dir/bin/tmux" <<'EOF'
+#!/usr/bin/env bash
+# Test stub: golem-3 exists; show-options answers the owner knobs.
+case "$1" in
+    has-session) [ "$3" = "=golem-3" ] ;;
+    show-options)
+        case "$*" in
+            *@golem_orchestrator*) [ "$STUB_OWNER" = - ] || printf '%s\n' "$STUB_OWNER" ;;
+            *@golem_status_dir*) printf '%s\n' "$STUB_STATUS_DIR" ;;
+        esac
+        ;;
+esac
+EOF
+    command chmod +x "$dir/bin/tmux"
+    INBOX_RC=0
+    INBOX_OUT="$(
+        cd "$dir" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${OWNER_SCRUB[@]/#/-u}" -uBASH_ENV \
+                PATH="$dir/bin:$PATH" HOME="$dir" \
+                CLAUDE_CODE_SESSION_ID="$me" \
+                STUB_OWNER="$owner" STUB_STATUS_DIR="$dir/peer-status" \
                 GOLEM_WORKTREE_DIR=.worktrees \
                 GOLEM_STATUS_DIR=.worktrees/.status \
                 GOLEM_INBOX_WAIT=0 GOLEM_INBOX_POLL=1 \
@@ -524,6 +569,68 @@ test_rejects_non_golem_id() {
     assert_exit 2 "$INBOX_RC" "non-golem id is rejected (exit 2)"
 }
 
+# --- ownership guard on `answer` (#1360) -----------------------------------
+
+# A peer orchestrator's golem: refused with exit 4 and NOTHING written — the
+# inbox file is the consequence that matters, not just the status.
+test_answer_refused_on_peer_golem() {
+    local sb
+    new_sandbox sb
+    run_inbox_owned "$sb" orch-A orch-B answer golem-3 "$GATE" B
+    assert_exit 4 "$INBOX_RC" "answer on a peer's golem exits 4"
+    assert_contains "$INBOX_OUT" "REFUSED answer on golem-3" "the refusal names the action and golem"
+    assert_true "[ ! -e '$sb/.worktrees/.status/inbox-golem-3.jsonl' ]" "a refused answer writes no inbox"
+}
+
+# A legacy golem with no recorded owner is refused too: unknown is shown on read
+# views but never written to without the override.
+test_answer_refused_on_unknown_golem() {
+    local sb
+    new_sandbox sb
+    run_inbox_owned "$sb" orch-A - answer golem-3 "$GATE" B
+    assert_exit 4 "$INBOX_RC" "answer on an unknown-owner golem exits 4"
+    assert_contains "$INBOX_OUT" "owner: unknown" "the refusal says the owner is unknown"
+    assert_true "[ ! -e '$sb/.worktrees/.status/inbox-golem-3.jsonl' ]" "a refused answer writes no inbox"
+}
+
+test_answer_allowed_on_own_golem() {
+    local sb
+    new_sandbox sb
+    run_inbox_owned "$sb" orch-A orch-A answer golem-3 "$GATE" B
+    assert_exit 0 "$INBOX_RC" "answer on my own golem exits 0"
+    assert_file_exists "$sb/.worktrees/.status/inbox-golem-3.jsonl" "my answer is written"
+}
+
+# --cross-owner with a reason writes the answer AND logs the override to both
+# owners' feeds; an empty reason is a usage error that writes nothing.
+test_answer_cross_owner_override_logged() {
+    local sb
+    new_sandbox sb
+    run_inbox_owned "$sb" orch-A orch-B answer golem-3 "$GATE" B --cross-owner "operator asked"
+    assert_exit 0 "$INBOX_RC" "answer --cross-owner on a peer's golem exits 0"
+    assert_file_exists "$sb/.worktrees/.status/inbox-golem-3.jsonl" "the overridden answer is written"
+    assert_contains "$(command cat "$sb/.worktrees/.status/feed.jsonl" 2>/dev/null)" \
+        "operator asked" "the override is logged to the caller's feed"
+    assert_contains "$(command cat "$sb/peer-status/feed.jsonl" 2>/dev/null)" \
+        "operator asked" "the override is logged to the owner's feed"
+
+    new_sandbox sb
+    run_inbox_owned "$sb" orch-A orch-B answer golem-3 "$GATE" B --cross-owner ""
+    assert_exit 2 "$INBOX_RC" "--cross-owner with an empty reason is rejected"
+    assert_true "[ ! -e '$sb/.worktrees/.status/inbox-golem-3.jsonl' ]" "an empty-reason override writes nothing"
+}
+
+# The golem-side read is NOT guarded: a golem consuming its own inbox from any
+# identity must keep working.
+test_consume_is_unguarded() {
+    local sb
+    new_sandbox sb
+    run_inbox "$sb" answer golem-3 "$GATE" B
+    run_inbox_owned "$sb" orch-A orch-B consume golem-3 "$GATE"
+    assert_exit 0 "$INBOX_RC" "consume on a peer's golem is not refused"
+    assert_contains "$INBOX_OUT" "DECISION: B" "consume still reads the decision"
+}
+
 # --- no-jq degraded path ----------------------------------------------------
 
 # With jq stubbed off PATH, `answer` still writes valid JSON for an adversarial
@@ -596,5 +703,10 @@ run_test test_unknown_subcommand "usage: unknown subcommand → stderr usage + e
 run_test test_rejects_bad_golem_id "validation: traversal-shaped golem id rejected"
 run_test test_rejects_non_golem_id "validation: non-golem id rejected"
 run_test test_no_jq_roundtrip_adversarial "no-jq: adversarial option round-trips as valid JSON"
+run_test test_answer_refused_on_peer_golem "owner: answer on a peer's golem → exit 4, nothing written (#1360)"
+run_test test_answer_refused_on_unknown_golem "owner: answer on an unknown-owner golem → exit 4 (#1360)"
+run_test test_answer_allowed_on_own_golem "owner: answer on my own golem is written (#1360)"
+run_test test_answer_cross_owner_override_logged "owner: --cross-owner writes + logs both feeds; empty reason rejected (#1360)"
+run_test test_consume_is_unguarded "owner: golem-side consume stays unguarded (#1360)"
 
 generate_report

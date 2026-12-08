@@ -28,6 +28,12 @@
 #                                          superseded by #485). --checkpoint
 #                                          selects the compact render for the
 #                                          sweep; without it the sweep is verbose.
+#   golem-status.sh ... --all              every golem on the host, each row
+#                                          tagged ` [owner: <id>]` (#1360). The
+#                                          default shows only the golems this
+#                                          orchestrator owns plus legacy ones
+#                                          tagged ` [owner: unknown]`; a caller
+#                                          with no identity sees everything.
 #
 # --watch interval precedence (first present wins):
 #   --interval S  >  GOLEM_SWEEP_INTERVAL  >  autonomy-resolve sweep-interval
@@ -99,7 +105,62 @@ ctxbudget="$SCRIPT_DIR/context-budget.sh"
 # must come after those assignments.
 # shellcheck source=./golem-status-signals.sh
 . "$SCRIPT_DIR/golem-status-signals.sh"
+# shellcheck source=./golem-owner.sh
+. "$SCRIPT_DIR/golem-owner.sh"
 shopt -s nullglob
+
+# Ownership scope (#1360). By default both renders show only the golems this
+# orchestrator owns plus legacy `owner: unknown` ones (tagged); --all shows the
+# whole host with every golem tagged by owner. The rule itself lives in
+# golem-owner.sh (owner_visible / owner_of); this script only applies it. The
+# owner lookup's cache fallback reads the same status dir this script does.
+OWNER_ALL=0
+owner_all_arg="" # "--all" when set, forwarded to the gate-watch delegations
+OWNER_STATUS_DIR="${OWNER_STATUS_DIR:-$status_dir}"
+
+# _status_golem_of <cache-file> — the golem id a cache file is keyed on
+# (`golem-N.json` / `issue-N.json` -> golem-N), or empty for any other name
+# (a container's `agentNN.json`), which has no tmux owner and is never filtered.
+_status_golem_of() {
+    local b="${1##*/}"
+    b="${b%.json}"
+    b="${b#golem-}"
+    b="${b#issue-}"
+    case "$b" in
+        '' | *[!0-9]*) return 0 ;;
+    esac
+    command printf 'golem-%s' "$b"
+}
+
+# _owner_tag <golem-id> — the owner suffix a row carries: ` [owner: <id>]` under
+# --all, ` [owner: unknown]` in the default view for a legacy golem, else empty
+# — so a row for a golem I own (or any row, for a caller with no identity) is
+# byte-identical to the pre-#1360 render. Same convention as gate-watch's lines.
+_owner_tag() {
+    case "$1" in
+        golem-*) ;;
+        *) return 0 ;;
+    esac
+    if [ "$OWNER_ALL" = 1 ]; then
+        command printf ' [owner: %s]' "$(owner_of "$1")"
+    elif [ -n "$(owner_self)" ] && [ "$(owner_of "$1")" = unknown ]; then
+        command printf ' [owner: unknown]'
+    fi
+}
+
+# status_sessions — live golem-N sessions in this caller's view, one per line.
+# Not golem-owner.sh's owner_list_sessions: that reaches grep via `command
+# grep`, which this script's stripped-PATH envelope (#443) cannot resolve, and
+# it would then list nothing. The listing uses the resolved $GREP; the verdict
+# is delegated to owner_visible, so the rule stays in one copy.
+status_sessions() {
+    command -v tmux >/dev/null 2>&1 || return 0
+    local s
+    tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' | while IFS= read -r s; do
+        owner_visible "$s" "$OWNER_ALL" && command echo "$s"
+    done
+    return 0
+}
 
 # Checkpoint change-suppression state (#488). In a long-lived `--watch` loop the
 # same process re-invokes render_checkpoint every sweep; these carry the prior
@@ -174,7 +235,7 @@ _gate_age_suffix() {
     command -v jq >/dev/null 2>&1 || return 0
     _gas_ts="$("$TAIL" -n 200 "$_gas_feed" 2>/dev/null |
         jq -rs --arg g "$_gas_golem" '
-            [ .[] | select(.golem == $g) ] | last | (.ts // "")
+            [ .[] | select(.golem == $g and .event != "override") ] | last | (.ts // "")
           ' 2>/dev/null)"
     [ -n "$_gas_ts" ] || return 0
     _gas_epoch="$(_iso_to_epoch "$_gas_ts")"
@@ -192,11 +253,21 @@ _gate_age_suffix() {
 # spurious tracks row. pool.json is surfaced in the pool header; tracks.json is
 # the --checkpoint grouping key. Shared by render_status and render_checkpoint so
 # the exclusion set lives in ONE place (a future sibling singleton lands here).
+#
+# Also the ownership filter's cache half (#1360): a row keyed on another
+# orchestrator's golem is dropped here, so every consumer of `cache` — both
+# tables, the BLOCKED list, the token and context-budget sections — is scoped
+# by the one loop.
 collect_cache() {
+    local _cc_g
     cache=()
     for f in "$status_dir"/*.json; do
         [ "$f" = "$pool" ] && continue
         [ "$f" = "$tracks" ] && continue
+        _cc_g="$(_status_golem_of "$f")"
+        if [ -n "$_cc_g" ] && ! owner_visible "$_cc_g" "$OWNER_ALL"; then
+            continue
+        fi
         cache+=("$f")
     done
 }
@@ -208,7 +279,7 @@ collect_cache() {
 render_status() {
     collect_cache
 
-    sessions="$(tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' || true)"
+    sessions="$(status_sessions)"
     if [ "${#cache[@]}" -eq 0 ] && [ -z "$sessions" ] && [ ! -f "$pool" ]; then
         command echo "No active golems (no $status_dir/*.json, no golem-* tmux sessions)."
         return 0
@@ -225,6 +296,7 @@ render_status() {
     command printf '%-10s %-6s %-22s %-5s %-12s %-10s %-8s\n' \
         GOLEM ISSUE BRANCH PR STATE PHASE BLOCKING
     for f in "${cache[@]}"; do
+        tag="$(_owner_tag "$(_status_golem_of "$f")")"
         jq -r '[
             (.golem // "?"),
             (.issue // "?" | tostring),
@@ -235,7 +307,7 @@ render_status() {
             (if .blocking then "YES" else "-" end)
         ] | @tsv' "$f" 2>/dev/null |
             while IFS=$'\t' read -r g i b p s ph bl; do
-                command printf '%-10s %-6s %-22s %-5s %-12s %-10s %-8s\n' "$g" "$i" "$b" "$p" "$s" "$ph" "$bl"
+                command printf '%-10s %-6s %-22s %-5s %-12s %-10s %-8s%s\n' "$g" "$i" "$b" "$p" "$s" "$ph" "$bl" "$tag"
             done
     done
 
@@ -243,8 +315,8 @@ render_status() {
     for sess in $sessions; do
         n="${sess#golem-}"
         if [ ! -e "$status_dir/golem-$n.json" ] && [ ! -e "$status_dir/issue-$n.json" ]; then
-            command printf '%-10s %-6s %-22s %-5s %-12s %-10s %-8s\n' \
-                "$sess" "$n" "-" "-" "(live)" "-" "-"
+            command printf '%-10s %-6s %-22s %-5s %-12s %-10s %-8s%s\n' \
+                "$sess" "$n" "-" "-" "(live)" "-" "-" "$(_owner_tag "$sess")"
         fi
     done
 
@@ -254,7 +326,7 @@ render_status() {
     for f in "${cache[@]}"; do
         if [ "$(jq -r '.blocking // false' "$f" 2>/dev/null)" = "true" ]; then
             n="$(jq -r '.issue // empty' "$f" 2>/dev/null)"
-            command echo "  golem-$n — golem-attach.sh $n"
+            command echo "  golem-$n — golem-attach.sh $n$(_owner_tag "$(_status_golem_of "$f")")"
             blocked=1
         fi
     done
@@ -279,7 +351,9 @@ render_status() {
     # #29 data-only invariant). Use a bash while-loop, not awk: awk cannot shell
     # out to `state` per line (same reason the TOP-LEVEL TOKENS loop below is bash).
     if [ -f "$feed" ] && [ -x "$SCRIPT_DIR/golem-gate-watch.sh" ]; then
-        feed_out="$("$SCRIPT_DIR/golem-gate-watch.sh" --once 2>/dev/null)"
+        # --all forwarded (#1360): gate-watch applies the same scope and tags
+        # its own lines, so the feed half of this list needs no second filter.
+        feed_out="$("$SCRIPT_DIR/golem-gate-watch.sh" --once ${owner_all_arg:+"$owner_all_arg"} 2>/dev/null)"
         if [ -n "$feed_out" ]; then
             command printf '%s\n' "$feed_out" |
                 while IFS=$'\t' read -r g msg; do
@@ -344,7 +418,7 @@ render_status() {
         command echo ""
         command echo "LIVENESS (advisory — heartbeat / possible stall):"
         liveness="$(
-            "$SCRIPT_DIR/golem-gate-watch.sh" --once-liveness 2>/dev/null |
+            "$SCRIPT_DIR/golem-gate-watch.sh" --once-liveness ${owner_all_arg:+"$owner_all_arg"} 2>/dev/null |
                 "$AWK" -F'\t' 'NF { printf "  %s — %s\n", $1, $2 }'
         )"
         if [ -n "$liveness" ]; then
@@ -573,10 +647,13 @@ emit_checkpoint_row() {
             ;;
     esac
 
+    # The owner tag (#1360) rides the last column for display only: it is stable
+    # per golem, so keeping it out of cp_sig changes nothing about suppression.
     # shellcheck disable=SC2059  # CHECKPOINT_ROW_FMT is a trusted constant format
     printf -v _ecr_line "$CHECKPOINT_ROW_FMT" \
         "$_ecr_track" "$_ecr_g" "$_ecr_issue" "$_ecr_stage" "$_ecr_elapsed" \
-        "$_ecr_tok" "$_ecr_pr" "$_ecr_ci" "$_ecr_review" "$_ecr_statecol"
+        "$_ecr_tok" "$_ecr_pr" "$_ecr_ci" "$_ecr_review" \
+        "$_ecr_statecol$(_owner_tag "$(_status_golem_of "$_ecr_f")")"
     cp_body="${cp_body}${_ecr_line}"
     # Signature: golem + its STATE cell only. ELAPSED advances and TOKENS(Δ) burns
     # every sweep, so folding them in would defeat suppression for every working
@@ -597,7 +674,7 @@ emit_checkpoint_row() {
 render_checkpoint() {
     _rc_interval="${1:-}"
     collect_cache
-    cp_sessions="$( (tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' | "$TR" '\n' ' ') || true)"
+    cp_sessions="$( (status_sessions | "$TR" '\n' ' ') || true)"
 
     # Both early returns below clear the prior signature (#488). A sweep that
     # renders no table is a GAP in the operator's view: if we left cp_prev_sig
@@ -738,7 +815,7 @@ ${_rc_hdr}"
         if [ ! -e "$status_dir/golem-$n.json" ] && [ ! -e "$status_dir/issue-$n.json" ]; then
             # shellcheck disable=SC2059  # CHECKPOINT_ROW_FMT is a trusted constant format
             printf -v _rc_liverow "$CHECKPOINT_ROW_FMT" \
-                "—" "$sess" "$n" "(live)" "—" "—" "—" "—" "—" "(live)"
+                "—" "$sess" "$n" "(live)" "—" "—" "—" "—" "—" "(live)$(_owner_tag "$sess")"
             cp_body="${cp_body}${_rc_liverow}"
             cp_sig="${cp_sig}${sess}|(live)
 "
@@ -845,6 +922,10 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --watch) watch=1 ;;
         --checkpoint) checkpoint=1 ;;
+        --all)
+            OWNER_ALL=1
+            owner_all_arg="--all"
+            ;;
         --level)
             [ "$#" -ge 2 ] || {
                 command echo "golem-status: --level needs a value (1-4)" >&2
@@ -862,7 +943,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         *)
-            command echo "golem-status: unknown argument '$1' (want [--checkpoint] [--watch] [--level N] [--interval S])" >&2
+            command echo "golem-status: unknown argument '$1' (want [--checkpoint] [--all] [--watch] [--level N] [--interval S])" >&2
             exit 2
             ;;
     esac

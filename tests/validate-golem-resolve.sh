@@ -41,7 +41,12 @@ REAL_BASH="$(command -v bash)"
 
 GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
     GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
-GOLEM_SCRUB=(GOLEM_STATUS_DIR GOLEM_WORKTREE_DIR GOLEM_ID)
+# CLAUDE_CODE_SESSION_ID / GOLEM_ORCHESTRATOR are the caller's orchestrator
+# identity (golem-owner.sh, #1360). Inherited from a Claude Code Bash tool, they
+# would make the helper's ownership guard judge the sandbox golem against the
+# operator's real session; scrubbed, the caller is a human and is never refused.
+GOLEM_SCRUB=(GOLEM_STATUS_DIR GOLEM_WORKTREE_DIR GOLEM_ID
+    CLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR)
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
@@ -57,6 +62,10 @@ test_suite "golem-resolve.sh clearing-signal helper (#422)"
 WORKDIR="$(command mktemp -d)"
 WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
 trap 'command rm -rf "$WORKDIR"' EXIT
+# An empty tmux socket dir: the helper's ownership guard asks tmux whether the
+# golem exists, and must never reach the operator's REAL tmux server.
+NO_TMUX_DIR="$WORKDIR/.tmux"
+command mkdir -p "$NO_TMUX_DIR"
 
 # new_sandbox <varname> — a fresh `git init` repo with a `.worktrees/.status/`
 # dir. The hook resolves its feed under <repo-root>/.worktrees/.status via
@@ -91,6 +100,7 @@ run_resolve() {
         cd "$dir" &&
             /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
                 "${GOLEM_SCRUB[@]/#/-u}" \
+                TMUX= TMUX_TMPDIR="$NO_TMUX_DIR" \
                 HOME="$dir" \
                 "$REAL_BASH" "$RESOLVE" "$@"
     ) >/dev/null 2>&1 || RESOLVE_RC=$?
@@ -125,6 +135,11 @@ resolve_tree() {
     dir="$(command mktemp -d "$WORKDIR/tree.XXXXXX")" || return 1
     command mkdir -p "$dir/scripts" "$dir/hooks"
     command cp "$RESOLVE" "$dir/scripts/golem-resolve.sh"
+    # Its ownership guard (#1360) and that guard's config, which the helper
+    # fails CLOSED without — so a tree lacking them would exit 1 before ever
+    # reaching the escaper or the hook check these cases exist to observe.
+    command cp "$(command dirname "$RESOLVE")/golem-owner.sh" \
+        "$(command dirname "$RESOLVE")/config.sh" "$dir/scripts/"
     command chmod +x "$dir/scripts/golem-resolve.sh"
     case "$hook_kind" in
         sink)
@@ -171,6 +186,7 @@ run_resolve_tree() {
             cd "$dir" &&
                 /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
                     "${GOLEM_SCRUB[@]/#/-u}" -uBASH_ENV \
+                    TMUX= TMUX_TMPDIR="$NO_TMUX_DIR" \
                     PATH="$stub" HOME="$dir" \
                     "$REAL_BASH" "$script" "$@"
         ) >/dev/null 2>&1 || RESOLVE_RC=$?
@@ -179,6 +195,7 @@ run_resolve_tree() {
             cd "$dir" &&
                 /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
                     "${GOLEM_SCRUB[@]/#/-u}" \
+                    TMUX= TMUX_TMPDIR="$NO_TMUX_DIR" \
                     HOME="$dir" \
                     "$REAL_BASH" "$script" "$@"
         ) >/dev/null 2>&1 || RESOLVE_RC=$?

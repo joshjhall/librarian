@@ -88,9 +88,13 @@ GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
 # satisfy rung 3 and derive `agentNN` where a test expects the `golem-?`
 # placeholder — a real assertion failing on environment alone. The AGENT_ID
 # cases below set it explicitly after this scrub, so they are unaffected.
+#
+# GOLEM_ORCHESTRATOR (#1360) for the same reason: inside a golem it is exported,
+# and the hook copies it onto every line, so an ambient owner would add a key the
+# unowned-shape case pins as absent. 60-orchestrator.sh sets it after the scrub.
 # shellcheck disable=SC2034  # consumed by the sourced drivers/fragments, not by this file
 GOLEM_SCRUB=(GOLEM_STATUS_DIR GOLEM_WORKTREE_DIR GOLEM_EVENT_SINKS GOLEM_EVENT_SINK_TIMEOUT
-    AGENT_ID)
+    AGENT_ID GOLEM_ORCHESTRATOR)
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
@@ -109,7 +113,8 @@ source_fragments "$SCRIPT_DIR/golem-notify" \
     20-no-jq-escaper.sh \
     30-status-dir.sh \
     40-http-sinks.sh \
-    50-golem-id.sh
+    50-golem-id.sh \
+    60-orchestrator.sh
 
 # --- Run all tests ----------------------------------------------------------
 
@@ -168,5 +173,8 @@ run_fragment_test test_golemid_worktree_outranks_agent_id "golem-id: issue-N roo
 run_fragment_test test_golemid_golem_basename_outranks_agent_id "golem-id: golem-* root (rung 2) outranks AGENT_ID (rung 3) (#744)"
 run_fragment_test test_golemid_empty_agent_id_falls_through "golem-id: empty AGENT_ID falls through to golem-? (#744)"
 run_fragment_test test_golemid_agent_id_nojq_sanitized "golem-id: no-jq escaper sanitizes a hostile AGENT_ID (#744)"
+run_fragment_test test_orchestrator_field_when_set "orchestrator: GOLEM_ORCHESTRATOR lands on the line on both encoder paths (#1360)"
+run_fragment_test test_orchestrator_field_omitted_when_unset "orchestrator: unset/empty owner omits the key, keeping the pre-#1360 shape (#1360)"
+run_fragment_test test_orchestrator_field_sanitized "orchestrator: a hostile owner is reduced to the id alphabet on both paths (#1360)"
 
 generate_report

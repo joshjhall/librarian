@@ -18,10 +18,18 @@
 # in the BLOCKED set, so as the golem's most-recent line it supersedes the stale
 # gate on the very next sweep (no reader change needed).
 #
-# Usage:  golem-resolve.sh <N|golem-N> [message]
+# Usage:  golem-resolve.sh <N|golem-N> [message] [--cross-owner <reason>]
 #   <N|golem-N>  the golem/issue number, bare (7) or prefixed (golem-7).
 #   [message]    optional human-readable reason; defaults to
 #                "plan gate approved via send-keys".
+#   --cross-owner <reason>
+#                post into a golem another orchestrator owns (#1360). Without
+#                it that is refused with exit 4 (golem-owner.sh): a RESOLVED
+#                line clears the owner's BLOCKED row, so only the owner posts it.
+#                The override is logged to both owners' feeds.
+#
+# golem-owner.sh (which pulls in config.sh) is sourced LAZILY, inside
+# resolve_main, so sourcing this file for its helpers stays config-free.
 #
 # Why this is a script and not a one-liner in the broker prose: the resolution
 # runs in the ORCHESTRATOR's session and cwd (the main checkout), NOT inside the
@@ -67,7 +75,7 @@ NOTIFY_HOOK="$SCRIPT_DIR/../hooks/golem-notify.sh"
 
 usage() {
     command cat >&2 <<'EOF'
-usage: golem-resolve.sh <N|golem-N> [message]
+usage: golem-resolve.sh <N|golem-N> [message] [--cross-owner <reason>]
 
   Emit a `resolved` feed line for a golem so its stale plan gate is cleared from
   the BLOCKED list on the next sweep. Call it right after the plan-approval
@@ -107,6 +115,30 @@ resolve_main() {
             ;;
     esac
 
+    # Pull `--cross-owner <reason>` out wherever it sits; the rest stay
+    # positional (<N|golem-N> [message]).
+    local xo_reason="" xo_set=0 args=()
+    while [ "$#" -gt 0 ]; do
+        if [ "$1" = "--cross-owner" ]; then
+            xo_set=1
+            xo_reason="${2:-}"
+            [ "$#" -ge 2 ] && shift
+            shift
+            continue
+        fi
+        args+=("$1")
+        shift
+    done
+    set -- ${args[@]+"${args[@]}"}
+    if [ "$xo_set" -eq 1 ] && [ -z "$xo_reason" ]; then
+        command echo "golem-resolve: --cross-owner needs a non-empty reason" >&2
+        return 2
+    fi
+    if [ "$#" -eq 0 ]; then
+        usage
+        return 2
+    fi
+
     local golem
     if ! golem="$(resolve_normalize_golem "$1")"; then
         command echo "golem-resolve: invalid golem id '$1' (want N or golem-N)" >&2
@@ -115,6 +147,21 @@ resolve_main() {
     shift
 
     local message="${1:-plan gate approved via send-keys}"
+
+    # OWNERSHIP (#1360). Fail CLOSED on a missing guard library: this posts into
+    # a feed the owning orchestrator reads, and an unguarded post is exactly the
+    # cross-talk the guard exists to stop. Only a numeric golem-N can be owned.
+    if [ ! -f "$SCRIPT_DIR/golem-owner.sh" ]; then
+        command echo "golem-resolve: ownership guard not found at $SCRIPT_DIR/golem-owner.sh — refusing to post" >&2
+        return 1
+    fi
+    # shellcheck source=./golem-owner.sh
+    . "$SCRIPT_DIR/golem-owner.sh"
+    if owner_normalize_golem "$golem" >/dev/null 2>&1; then
+        local own_rc=0
+        owner_require "$golem" resolve "$xo_reason" || own_rc=$?
+        [ "$own_rc" -eq 0 ] || return "$own_rc"
+    fi
 
     if [ ! -x "$NOTIFY_HOOK" ]; then
         command echo "golem-resolve: notify hook not found/executable at $NOTIFY_HOOK" >&2

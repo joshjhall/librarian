@@ -71,6 +71,17 @@ export GOLEM_UV_CACHE_DIR="$WORKDIR/no-uv-cache"
 # sandbox teardown — against a sandbox root it was never written for. Cases that
 # exercise the hook set it per call.
 export GOLEM_POST_REMOVE_HOOK=""
+# The caller's orchestrator identity (golem-owner.sh, #1360). Every write a
+# golem script makes is ownership-guarded, and a Claude Code Bash tool EXPORTS
+# CLAUDE_CODE_SESSION_ID — so a suite run from a session would judge each
+# sandbox golem against the operator's real id: any stubbed `has-session`, or a
+# planted golem-N.json cache with no `orchestrator`, reads as an unknown-owner
+# golem and every guarded write is refused (exit 4). Red locally, green in CI,
+# which never exports it. Unset ONCE, here, rather than `-u`'d in the run
+# helpers: a case that wants an identity passes it as a call prefix
+# (`GOLEM_ORCHESTRATOR=orch-a run_in ...`), and a per-call `env -u` inside the
+# helper would silently strip exactly that.
+unset CLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR
 
 # new_sandbox <varname>
 # Creates a fresh git repo sandbox with one seed commit (so HEAD exists and can
@@ -154,6 +165,7 @@ inbox_in() {
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
             HOME="$dir" \
             GOLEM_PLUGIN_PROBE="$dir/no-plugin-probe" \
+            TMUX= TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$dir/.tmux}" \
             GOLEM_WORKTREE_DIR=.worktrees \
             GOLEM_STATUS_DIR=.worktrees/.status \
             GOLEM_INBOX_WAIT=0 GOLEM_INBOX_POLL=1 \
@@ -174,7 +186,11 @@ inbox_in() {
 # `tmux -V` reports after `tmux `; default 3.5a, #1177), TMUX_STUB_VERSION_RC
 # (`-V` exits with this status, printing nothing), TMUX_STUB_VERSION_MODE
 # (`hang` = a `-V` that never returns, for the time bound, #1201), TMUX_STUB_RC
-# (exit with this status instead of 0).
+# (exit with this status instead of 0). Ownership (#1360): TMUX_STUB_SESSIONS
+# (space-separated golem-N names; when set, `has-session -t =<name>` succeeds
+# only for those and `ls` lists them), TMUX_STUB_OWNER (what
+# `show-options -qv @golem_orchestrator` prints) and TMUX_STUB_STATUS_DIR (what
+# `@golem_status_dir` prints). Unset, those calls fall through as before.
 plant_tmux_stub() {
     local sb="$1"
     command mkdir -p "$sb/bin"
@@ -207,6 +223,24 @@ if [ "${1:-}" = show-environment ]; then
     esac
     [ -n "${TMUX_STUB_SHOW_ENV:-}" ] || exit 1
     printf '%s\n' "$TMUX_STUB_SHOW_ENV"
+    exit 0
+fi
+# Ownership lookups (golem-owner.sh, #1360) — answered only when a knob is set.
+if [ "${1:-}" = has-session ] && [ -n "${TMUX_STUB_SESSIONS:-}" ]; then
+    for s in $TMUX_STUB_SESSIONS; do
+        [ "${3:-}" = "=$s" ] && exit 0
+    done
+    exit 1
+fi
+if [ "${1:-}" = ls ] && [ -n "${TMUX_STUB_SESSIONS:-}" ]; then
+    for s in $TMUX_STUB_SESSIONS; do printf '%s: 1 windows\n' "$s"; done
+    exit 0
+fi
+if [ "${1:-}" = show-options ] && [ -n "${TMUX_STUB_OWNER:-}${TMUX_STUB_STATUS_DIR:-}" ]; then
+    case "$*" in
+        *@golem_orchestrator*) [ -n "${TMUX_STUB_OWNER:-}" ] && printf '%s\n' "$TMUX_STUB_OWNER" ;;
+        *@golem_status_dir*) [ -n "${TMUX_STUB_STATUS_DIR:-}" ] && printf '%s\n' "$TMUX_STUB_STATUS_DIR" ;;
+    esac
     exit 0
 fi
 exit "${TMUX_STUB_RC:-0}"

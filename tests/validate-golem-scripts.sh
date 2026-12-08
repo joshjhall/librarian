@@ -134,7 +134,8 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     95-work-registry.sh \
     100-mode-check.sh \
     105-collision-guard-contract.sh \
-    110-tracks-runbook.sh
+    110-tracks-runbook.sh \
+    115-owner.sh
 
 # On a narrowed pre-push run only, dispatch just the fragments whose text names
 # a changed path (#1330); every other run dispatches all of them. The manifest
@@ -250,6 +251,7 @@ run_fragment_test test_launch_auth_url_only_chmod_failure_warns_and_dispatches "
 run_fragment_test test_launch_auth_url_only_write_failure_warns_and_dispatches "golem-launch: a failed URL-only file write removes the partial file, warns and dispatches (#1170, #1196)"
 run_fragment_test test_launch_auth_tmux_failure_without_token_exits_1 "golem-launch: a failed tokenless tmux new-session still exits 1 (#1161)"
 run_fragment_test test_launch_auth_no_source_no_injection "golem-launch: no token source → no injection, no warning (#244)"
+run_fragment_test test_launch_stamps_owner "golem-launch: launch stamps the owner as -e GOLEM_ORCHESTRATOR + @golem_orchestrator; the pin outranks the session id (#1360)"
 run_fragment_test test_launch_auth_op_hang_is_bounded "golem-launch: a hanging op read is time-bounded, dispatch completes (#244)"
 run_fragment_test test_launch_auth_cache_marker_no_token_warns "golem-launch: cache marker but no token warns, still dispatches — with or without a URL-only file (#244, #1170)"
 run_fragment_test test_launch_does_not_leak_config_defaults "golem-launch: config.sh defaults are not frozen into the tmux server env (#1125)"
@@ -720,6 +722,10 @@ run_fragment_test test_status_checkpoint_derive_stage_fallbacks "golem-status: -
 run_fragment_test test_status_checkpoint_container_never_gone "golem-status: --checkpoint never flags a container golem ⚠ gone (#415)"
 run_fragment_test test_status_checkpoint_issueless_row_not_gone "golem-status: --checkpoint issue-less (?) row is not wildcard-matched ⚠ gone (#415)"
 run_fragment_test test_status_checkpoint_double_lane_claim_dedup "golem-status: --checkpoint dedups a double-lane-claimed golem — one row, tokens once (#415)"
+run_fragment_test test_status_owner_default_view "golem-status: default view = mine + tagged unknown, other owners hidden (#1360)"
+run_fragment_test test_status_owner_all_view "golem-status --all: whole host, owner-tagged, forwarded to BLOCKED (#1360)"
+run_fragment_test test_status_checkpoint_owner_scope "golem-status --checkpoint: owner scope + --all tags (#1360)"
+run_fragment_test test_status_unknown_arg_names_all "golem-status: unknown-argument message lists --all (#1360)"
 run_fragment_test test_provision_write_status_started_idempotent "provision-agent: write_status() stamps started once and preserves it + sibling fields on same-issue writes (#415/#428)"
 run_fragment_test test_provision_write_status_issue_reassignment_resets_stale_fields "provision-agent: write_status() clears issue-scoped fields but preserves container/branch identity on issue reassignment (#428)"
 run_fragment_test test_mode_class_plan "golem-mode-check: the plan-mode footer classifies as plan (#659)"
@@ -763,6 +769,7 @@ run_fragment_test test_runbook_bad_flag_exits_2 "tracks-runbook: an unknown flag
 run_fragment_test test_runbook_missing_tracks_exits_3 "tracks-runbook: a missing tracks.json exits 3 with an actionable message (#673)"
 run_fragment_test test_runbook_render_dispatches_nothing "tracks-runbook: render dispatches NOTHING (instrumented tmux stub) (#673)"
 run_fragment_test test_runbook_head_command_matches_golem_launch_print "tracks-runbook: the head command is byte-identical to golem-launch.sh print (#673)"
+run_fragment_test test_runbook_lane_takes_plan_owner "tracks-runbook: a lane launched from a banked plan is stamped with the plan's owner, lane beats plan (#1360)"
 run_fragment_test test_runbook_threads_per_lane_level "tracks-runbook: each lane's own autonomy_level reaches its command (#673)"
 run_fragment_test test_runbook_renders_lane_serially "tracks-runbook: only the lane head is runnable; the rest queue behind it (#673)"
 run_fragment_test test_runbook_carries_composition_context "tracks-runbook: rationale/deferred/overlap/deps_honored reach the runbook (#673)"
@@ -795,5 +802,20 @@ run_fragment_test test_collision_guard_requires_branch_match "golem SKILL: colli
 run_fragment_test test_collision_guard_requires_state_file "golem SKILL: collision guard auto-resume needs the next-issue state file (#1119)"
 run_fragment_test test_collision_guard_mismatch_still_asks "golem SKILL: collision guard mismatch still asks at every level (#1119)"
 run_fragment_test test_collision_guard_rule_is_not_widened "golem SKILL: collision guard rule is pinned exactly, so an insertion fails (#1119)"
+run_fragment_test test_owner_identity_ladder "golem-owner: identity is GOLEM_ORCHESTRATOR, else CLAUDE_CODE_SESSION_ID, else empty (#1360)"
+run_fragment_test test_owner_lookup_order "golem-owner: owner is the tmux option, else the status cache, else unknown (#1360)"
+run_fragment_test test_owner_list_default_vs_all "golem-owner: list shows mine + unknown by default, every golem under --all (#1360)"
+run_fragment_test test_owner_guard_owner_require "golem-owner: require — refuse peer/unknown, allow own/override/exemptions (#1360)"
+run_fragment_test test_owner_guard_verify_send "golem-mode-check: verify-send is ownership-guarded (#1360)"
+run_fragment_test test_owner_guard_verify_text "golem-mode-check: verify-text is ownership-guarded (#1360)"
+run_fragment_test test_owner_guard_inbox_answer "golem-inbox: answer is ownership-guarded (#1360)"
+run_fragment_test test_owner_guard_worktree_rm "worktree-rm: teardown is ownership-guarded (#1360)"
+run_fragment_test test_owner_guard_handoff_relaunch "golem-handoff-relaunch: relaunch is ownership-guarded (#1360)"
+run_fragment_test test_owner_guard_golem_resolve "golem-resolve: the RESOLVED post is ownership-guarded (#1360)"
+run_fragment_test test_owner_worktree_rm_refusal_touches_nothing "worktree-rm: a refusal leaves worktree, branch and session; the flag may precede N (#1360)"
+run_fragment_test test_owner_relaunch_forwards_cross_owner "golem-handoff-relaunch: --cross-owner is forwarded to verify-text (#1360)"
+run_fragment_test test_owner_mode_fix_skips_peer_golem "golem-mode-check: --fix never corrects a peer's golem, by default or under --all (#1360)"
+run_fragment_test test_owner_mode_fix_skips_unknown_golem "golem-mode-check: --fix reports, never corrects, an unknown-owner golem (#1360)"
+run_fragment_test test_owner_mode_fix_corrects_own_golem "golem-mode-check: --fix still corrects my own golem (#1360)"
 
 generate_report

@@ -220,6 +220,47 @@ test_runbook_head_command_matches_golem_launch_print() {
     assert_exit 0 "$RUN_RC" "render exits 0"
     assert_contains "$RUN_OUT" "$expected" \
         "the runbook's head command is byte-identical to golem-launch.sh print"
+
+    # The owner stamps (#1360) ride the same line: a runbook rendered by an
+    # orchestrator carries its pin, so a pasted lane is owned, not `unknown`.
+    GOLEM_ORCHESTRATOR=orch-a run_in "$sb" "$LAUNCH" print 77 --level 2
+    expected="$RUN_OUT"
+    assert_contains "$expected" "@golem_orchestrator \"orch-a\"" "control: the reference line is owned"
+    GOLEM_ORCHESTRATOR=orch-a run_runbook "$sb" render --no-staleness
+    assert_contains "$RUN_OUT" "$expected" \
+        "an owned runbook line is byte-identical to golem-launch.sh print, owner stamps included"
+}
+
+# PLAN OWNER (#1360): a banked plan records the orchestrator that composed it;
+# a lane hand-launched from it takes on THAT owner, not the runbook reader's.
+# Lane-level `orchestrator` beats plan-level; the reader's own id is the fallback.
+test_runbook_lane_takes_plan_owner() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb
+    new_sandbox sb
+    command mkdir -p "$sb/.worktrees/.status"
+    command cat >"$sb/.worktrees/.status/tracks.json" <<'EOF'
+{
+  "orchestrator": "orch-plan",
+  "tracks": [
+    { "lane": 0, "autonomy_level": 3, "issues": [77], "dispatched": false },
+    { "lane": 1, "autonomy_level": 3, "issues": [91], "dispatched": false,
+      "orchestrator": "orch-lane" }
+  ],
+  "dispatched": false
+}
+EOF
+    GOLEM_ORCHESTRATOR=orch-reader run_runbook "$sb" render --no-staleness
+    assert_exit 0 "$RUN_RC" "render exits 0"
+    assert_contains "$RUN_OUT" "GOLEM_ORCHESTRATOR=orch-plan" \
+        "lane 0 is stamped with the plan's owner"
+    assert_contains "$RUN_OUT" "GOLEM_ORCHESTRATOR=orch-lane" \
+        "lane 1's own owner beats the plan's"
+    assert_not_contains "$RUN_OUT" "orch-reader" \
+        "the reader's identity does not leak onto a plan that names its owner"
 }
 
 # LEVEL THREADING: each lane's own autonomy_level reaches its command.

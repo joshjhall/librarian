@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# golem-owner.sh — which orchestrator owns a golem, and the guard every write
+# action on a golem passes through (#1360).
+#
+# Several /workflow:orchestrate sessions can share one host (one per repo or
+# area), and every golem is a host-global `golem-N` tmux session. Without an
+# owner, one orchestrator's gate-watch surfaces another's gates, and nothing
+# stops it answering them, sending keys, or tearing the session down. Full rule:
+# skills/orchestrate/ownership-protocol.md.
+#
+# Usage (executed):
+#   golem-owner.sh self                       print my orchestrator id (may be empty)
+#   golem-owner.sh of <N|golem-N>             print the owner id, or `unknown`
+#   golem-owner.sh require <N|golem-N> --action <name> [--cross-owner <reason>]
+#                                             exit 0 if I may act, 4 if refused
+#   golem-owner.sh list [--all]               live golem sessions I may see,
+#                                             one `golem-N<TAB>owner` per line
+#
+# Sourced, it provides the same as functions (owner_self, owner_of,
+# owner_visible, owner_require, owner_list_sessions, owner_normalize_golem) so
+# the read-side tools filter and the write-side tools guard through ONE copy.
+#
+# IDENTITY. My id is, first match wins:
+#   1. GOLEM_ORCHESTRATOR      an explicit pin (survives /clear; see the protocol)
+#   2. CLAUDE_CODE_SESSION_ID  exported into every Claude Code Bash tool call
+#   3. empty                   a human at a plain terminal — a human is the
+#                              authority the override exists for, so a human is
+#                              never refused (a one-line note says so).
+# A golem's own session also exports these, so owner_require exempts a golem
+# acting on ITSELF (GOLEM_ID == golem-N) before comparing ids.
+#
+# WHERE THE OWNER LIVES (stamped by golem-launch.sh): the tmux session option
+# @golem_orchestrator is the source of truth; the status cache's `orchestrator`
+# field is the fallback (a container golem, or a session already gone). Neither
+# present ⇒ `unknown` — a legacy golem launched before #1360. Unknown is SHOWN on
+# read views (hiding it would make a live golem silently vanish) but every write
+# on it still needs the override.
+#
+# EXIT 4 is the refusal, distinct from every other failure, so a wrapper
+# (golem-handoff-relaunch.sh) can tell "not yours" from "not confirmed".
+
+OWNER_REFUSED_RC=4
+
+if [ -z "${SCRIPT_DIR:-}" ] || [ ! -f "$SCRIPT_DIR/config.sh" ]; then
+    _owner_src="${BASH_SOURCE[0]}"
+    case "$_owner_src" in */*) ;; *) _owner_src="./$_owner_src" ;; esac
+    _owner_dir="$(cd "${_owner_src%/*}" && pwd)"
+else
+    _owner_dir="$SCRIPT_DIR"
+fi
+if ! command -v golem_join_status_dir >/dev/null 2>&1; then
+    # shellcheck source=./config.sh
+    . "$_owner_dir/config.sh"
+fi
+
+# owner_sanitize <s> — an id becomes a tmux option value, a JSON string and a
+# log token; keep it to a safe alphabet so none of those can be broken out of.
+#
+# Pure bash, deliberately: a `tr` missing from a stripped PATH would return
+# EMPTY, and an empty self id reads as "a human" — the guard would switch
+# itself off silently. Parameter expansion cannot be absent.
+owner_sanitize() {
+    local s="$1"
+    command printf '%s' "${s//[!A-Za-z0-9_.:-]/}"
+}
+
+owner_self() {
+    local id="${GOLEM_ORCHESTRATOR:-${CLAUDE_CODE_SESSION_ID:-}}"
+    owner_sanitize "$id"
+}
+
+# owner_normalize_golem <N|golem-N> — print golem-N, or return 1.
+owner_normalize_golem() {
+    case "$1" in
+        golem-*) set -- "${1#golem-}" ;;
+    esac
+    case "$1" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    command printf 'golem-%s\n' "$1"
+}
+
+owner_status_dir() {
+    if [ -n "${OWNER_STATUS_DIR:-}" ]; then
+        command echo "$OWNER_STATUS_DIR"
+        return 0
+    fi
+    local root
+    root="$(repo_root 2>/dev/null)" || return 1
+    [ -n "$root" ] || return 1
+    golem_join_status_dir "$root"
+}
+
+owner_session_exists() {
+    command -v tmux >/dev/null 2>&1 || return 1
+    tmux has-session -t "=$1" >/dev/null 2>&1
+}
+
+# owner_tmux_opt <golem> <@option> — print a session option value, or nothing.
+owner_tmux_opt() {
+    command -v tmux >/dev/null 2>&1 || return 0
+    tmux show-options -qv -t "=$1" "$2" 2>/dev/null || true
+}
+
+owner_cache_file() {
+    local sd
+    sd="$(owner_status_dir)" || return 1
+    if [ -f "$sd/$1.json" ]; then
+        command echo "$sd/$1.json"
+    elif [ -f "$sd/issue-${1#golem-}.json" ]; then
+        command echo "$sd/issue-${1#golem-}.json"
+    else
+        return 1
+    fi
+}
+
+# owner_of <golem-N> — print the owner id, or `unknown`.
+owner_of() {
+    local g="$1" o f
+    o="$(owner_sanitize "$(owner_tmux_opt "$g" @golem_orchestrator)")"
+    if [ -z "$o" ] && command -v jq >/dev/null 2>&1; then
+        if f="$(owner_cache_file "$g")"; then
+            o="$(owner_sanitize "$(jq -r '.orchestrator // empty' "$f" 2>/dev/null)")"
+        fi
+    fi
+    command echo "${o:-unknown}"
+}
+
+# owner_exists <golem-N> — a live session or a cache entry.
+owner_exists() {
+    owner_session_exists "$1" && return 0
+    owner_cache_file "$1" >/dev/null 2>&1
+}
+
+# owner_visible <golem-N> <all:0|1> — default read view: mine + unknown.
+owner_visible() {
+    [ "${2:-0}" = 1 ] && return 0
+    local me o
+    me="$(owner_self)"
+    [ -z "$me" ] && return 0 # a human sees the whole host
+    o="$(owner_of "$1")"
+    [ "$o" = "$me" ] || [ "$o" = unknown ]
+}
+
+# owner_list_sessions [all:0|1] — the ONE enumerator of live golem sessions,
+# filtered to the default read view unless all=1. Prints one golem-N per line.
+owner_list_sessions() {
+    local all="${1:-0}" s
+    command -v tmux >/dev/null 2>&1 || return 0
+    # Pure-bash parse (no grep): callers run on stripped PATHs in tests, and a
+    # missing grep would list nothing — which reads as "no golems".
+    tmux ls 2>/dev/null | while IFS= read -r s; do
+        s="${s%%:*}"
+        case "$s" in
+            golem-*) case "${s#golem-}" in '' | *[!0-9]*) continue ;; esac ;;
+            *) continue ;;
+        esac
+        if owner_visible "$s" "$all"; then command echo "$s"; fi
+    done
+    return 0
+}
+
+# owner_feed_line <golem> <message> — one feed.jsonl `override` event.
+owner_feed_line() {
+    local ts me
+    ts="$(command date -u +%Y-%m-%dT%H:%M:%SZ)"
+    me="$(owner_self)"
+    if command -v jq >/dev/null 2>&1; then
+        jq -cn --arg ts "$ts" --arg g "$1" --arg m "$2" --arg o "$me" \
+            '{ts:$ts, golem:$g, event:"override", message:$m, orchestrator:$o}'
+    else
+        # Message is built from sanitized ids plus a reason stripped of every
+        # JSON-significant and control character, so no escaping is needed.
+        command printf '{"ts":"%s","golem":"%s","event":"override","message":"%s","orchestrator":"%s"}\n' \
+            "$ts" "$1" "$2" "$me"
+    fi
+}
+
+# owner_log_override <golem-N> <owner> <action> <reason> — append the override
+# to BOTH owners' feeds: mine (the caller's status dir) and the golem's
+# (@golem_status_dir), so the owning orchestrator sees who touched its golem.
+owner_log_override() {
+    local g="$1" owner="$2" action="$3" reason line mine theirs
+    reason="${4//[![:print:]]/}"
+    reason="${reason//[\"\\]/}"
+    line="$(owner_feed_line "$g" "CROSS-OWNER: $(owner_self) did $action on $g owned by $owner — $reason")"
+    mine="$(owner_status_dir 2>/dev/null || true)"
+    theirs="$(owner_tmux_opt "$g" @golem_status_dir)"
+    if [ -n "$mine" ] && command mkdir -p "$mine" 2>/dev/null; then
+        command printf '%s\n' "$line" >>"$mine/feed.jsonl"
+    fi
+    if [ -n "$theirs" ] && [ "$theirs" != "$mine" ] && [ -d "$theirs" ]; then
+        command printf '%s\n' "$line" >>"$theirs/feed.jsonl"
+    fi
+    return 0
+}
+
+# owner_require <N|golem-N> <action> [reason] — 0 if I may act, 4 if refused.
+owner_require() {
+    local g action="$2" reason="${3:-}" me o
+    g="$(owner_normalize_golem "$1")" || {
+        command echo "golem-owner: not a golem id: '$1'" >&2
+        return 2
+    }
+    [ "${GOLEM_ID:-}" = "$g" ] && return 0 # a golem acting on itself
+    owner_exists "$g" || return 0          # nothing there to own
+    me="$(owner_self)"
+    if [ -z "$me" ]; then
+        command echo "golem-owner: no orchestrator identity — treating the caller as a human operator ($action on $g)" >&2
+        return 0
+    fi
+    o="$(owner_of "$g")"
+    [ "$o" = "$me" ] && return 0
+    if [ -n "$reason" ]; then
+        owner_log_override "$g" "$o" "$action" "$reason"
+        command echo "golem-owner: CROSS-OWNER $action on $g (owner: $o) — logged: $reason" >&2
+        return 0
+    fi
+    command echo "golem-owner: REFUSED $action on $g — owner: $o, you: $me." >&2
+    command echo "  Act only on golems you own. With human approval or direction, re-run with --cross-owner \"<reason>\" (logged to both owners' feeds)." >&2
+    return "$OWNER_REFUSED_RC"
+}
+
+owner_main() {
+    local cmd="${1:-}" g action="" reason="" all=0 s
+    [ $# -gt 0 ] && shift
+    case "$cmd" in
+        self) owner_self && command echo ;;
+        of)
+            g="$(owner_normalize_golem "${1:-}")" || {
+                command echo "usage: golem-owner.sh of <N|golem-N>" >&2
+                return 2
+            }
+            owner_of "$g"
+            ;;
+        require)
+            g="${1:-}"
+            [ $# -gt 0 ] && shift
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --action)
+                        action="${2:-}"
+                        shift 2 || return 2
+                        ;;
+                    --cross-owner)
+                        reason="${2:-}"
+                        if [ -z "$reason" ]; then
+                            command echo "golem-owner: --cross-owner needs a reason" >&2
+                            return 2
+                        fi
+                        shift 2
+                        ;;
+                    *)
+                        command echo "golem-owner: unknown flag '$1'" >&2
+                        return 2
+                        ;;
+                esac
+            done
+            [ -n "$action" ] || action="unspecified"
+            owner_require "$g" "$action" "$reason"
+            ;;
+        list)
+            [ "${1:-}" = --all ] && all=1
+            owner_list_sessions "$all" | while IFS= read -r s; do
+                command printf '%s\t%s\n' "$s" "$(owner_of "$s")"
+            done
+            ;;
+        *)
+            command echo "usage: golem-owner.sh self | of <N> | require <N> --action <a> [--cross-owner <reason>] | list [--all]" >&2
+            return 2
+            ;;
+    esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    set -euo pipefail
+    owner_main "$@"
+fi

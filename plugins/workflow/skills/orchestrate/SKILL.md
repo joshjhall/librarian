@@ -38,6 +38,9 @@ merge anything a golem leaves for them.
   escalation, and a dead-end at any level — **waits indefinitely; never
   lapse-and-default because the operator stepped away.** Full rule:
   `autonomy-levels.md` § *Standing rule: wait indefinitely at a human gate*.
+- **Act only on golems you own** (#1360). Pin `GOLEM_ORCHESTRATOR` at start; a
+  non-owned golem is read-only unless a human approved or directed a logged
+  `--cross-owner "<reason>"` override. Full rule: `ownership-protocol.md`.
 
 **Companion files** (load before the matching phase):
 
@@ -49,6 +52,8 @@ merge anything a golem leaves for them.
   sweep, slow-review posture
 - `gate-brokering.md` — relaying a human decision back into a BLOCKED golem:
   the central inbox (#227), the plan-gate send-keys broker, multi-question forms
+- `ownership-protocol.md` — which golems are yours, the owner guard on every
+  write, and the human-approved `--cross-owner` override (#1360)
 - `pool-train-protocol.md` — Phase P (worker pool) full step-by-step protocol
 - `train-protocol.md` — Phase T (integration train) full step-by-step protocol
 - `merge-protocol.md` — cross-PR rebase conflict classification + test-runner

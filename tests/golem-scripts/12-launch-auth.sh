@@ -596,18 +596,41 @@ test_launch_auth_tmux_failure_without_token_exits_1() {
     assert_equals "" "$(command ls "$sb"/golem-auth.* 2>/dev/null)" "no token file is left"
 }
 
+# _run_launch_unowned <sandbox> [env...] — run_launch_auth with NO orchestrator
+# identity (#1360): both rungs of golem-owner.sh's ladder truly unset, not
+# empty, in a subshell — the Claude Code Bash tool exports CLAUDE_CODE_SESSION_ID,
+# so an unscrubbed run would stamp the test host's own session as the owner.
+_run_launch_unowned() {
+    local _rc=0
+    RUN_OUT="$(
+        unset CLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR
+        run_launch_auth "$@"
+        command printf '%s' "$RUN_OUT"
+        exit "$RUN_RC"
+    )" || _rc=$?
+    RUN_RC=$_rc
+}
+
 # No cache, no op, no ref → no injection, no warning, exit 0. The dispatch is
-# byte-identical to pre-#244 (only GOLEM_ID in the env args).
+# byte-identical to pre-#244 (only GOLEM_ID in the env args) when there is no
+# orchestrator identity either (#1360).
 test_launch_auth_no_source_no_injection() {
-    local sb log
+    local sb log argv
     new_sandbox sb
     # Point the cache default at a nonexistent path so /dev/shm is never read.
-    run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache"
+    _run_launch_unowned "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_ARGV_LOG="$sb/argv.log"
     assert_exit 0 "$RUN_RC" "launch with no token source dispatches (exit 0)"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
+    argv="$(command cat "$sb/argv.log" 2>/dev/null || true)"
     assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "no token file is handed to tmux when none resolves"
     assert_not_contains "$RUN_OUT" "WARNING" "no warning when there is no cache marker"
+    assert_equals "1" "$(command printf '%s\n' "$argv" | command grep -c '^-e$')" \
+        "exactly one -e (GOLEM_ID) with no identity and no token (#1360)"
+    assert_not_contains "$log" "GOLEM_ORCHESTRATOR" "no owner env var with no identity (#1360)"
+    assert_not_contains "$log" "@golem_orchestrator" "no owner option with no identity (#1360)"
+    assert_contains "$log" "set-option -t =golem-7 @golem_status_dir " \
+        "the status dir is stamped even without an owner (#1360)"
 
     # A SET-but-empty launcher URL is no URL (#1170): the `:-` test must not read
     # it as one, or a tokenless launch would write an empty-URL file.
@@ -618,6 +641,44 @@ test_launch_auth_no_source_no_injection() {
     assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "an empty launcher URL writes no file"
     assert_not_contains "$RUN_OUT" "WARNING" "an empty launcher URL warns about nothing"
+}
+
+# OWNER STAMPS (#1360). With an orchestrator identity, launch passes it as an
+# explicit `-e GOLEM_ORCHESTRATOR=<id>` (asserted as two adjacent argv WORDS, which
+# a joined-log substring cannot show) and stamps @golem_orchestrator on the
+# session golem-owner.sh reads. The pin outranks CLAUDE_CODE_SESSION_ID (set to a
+# DIFFERENT id, so the ladder's order is what is under test), and the pin never
+# reaches the env a server-starting new-session would freeze (#1125's shape).
+test_launch_stamps_owner() {
+    local sb log argv envlog
+    new_sandbox sb
+    run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" \
+        GOLEM_ORCHESTRATOR=orch-a CLAUDE_CODE_SESSION_ID=sess-b \
+        TMUX_STUB_ARGV_LOG="$sb/argv.log" TMUX_STUB_ENV_LOG="$sb/env.log"
+    assert_exit 0 "$RUN_RC" "an owned launch dispatches (exit 0)"
+    log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
+    argv="$(command cat "$sb/argv.log" 2>/dev/null || true)"
+    envlog="$(command cat "$sb/env.log" 2>/dev/null || true)"
+    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$(command printf '%s\n' "$argv" | command grep -A1 '^-e$')" \
+        "GOLEM_ORCHESTRATOR=orch-a" "-e GOLEM_ORCHESTRATOR=orch-a is one -e pair"
+    assert_contains "$log" "set-option -t =golem-7 @golem_orchestrator orch-a" \
+        "the owner is stamped as a session option"
+    assert_not_contains "$log" "sess-b" "the explicit pin outranks CLAUDE_CODE_SESSION_ID"
+    assert_contains "$log" "set-option -t =golem-7 @golem_status_dir " "the status dir is stamped"
+    assert_not_empty "$envlog" "control: the new-session env was captured"
+    assert_not_contains "$envlog" "GOLEM_ORCHESTRATOR=" \
+        "the pin is un-exported before tmux, so no server env can freeze it"
+
+    # Second rung: no pin, a session id → the session id owns the golem.
+    new_sandbox sb
+    (
+        unset GOLEM_ORCHESTRATOR
+        run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" CLAUDE_CODE_SESSION_ID=sess-b
+    )
+    log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
+    assert_contains "$log" "-e GOLEM_ORCHESTRATOR=sess-b" "with no pin, the session id is the owner"
+    assert_contains "$log" "@golem_orchestrator sess-b" "and is stamped on the session"
 }
 
 # `op read` hangs → the time-bounded wrapper kills it and dispatch still

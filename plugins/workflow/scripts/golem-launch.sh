@@ -30,6 +30,12 @@
 #                    command a for-loop STRING that does NOT match the rule and
 #                    is re-denied (#29). To dispatch a batch, call `launch <N>`
 #                    once per issue — never loop inside one Bash invocation.
+#                    It also stamps the golem's OWNER (#1360): `-e
+#                    GOLEM_ORCHESTRATOR=<id>` plus the session options
+#                    @golem_orchestrator / @golem_status_dir (golem-owner.sh).
+#                    `print` chains the same stamps as `&& tmux set-option …`, so
+#                    a pasted line records the owner; that chained line is no
+#                    longer bare, so an agent dispatches with `launch`.
 #
 #   3. auth inject — before dispatch, resolve ANTHROPIC_AUTH_TOKEN (plus any
 #                    ANTHROPIC_BASE_URL, launcher's over cache's) and hand it to the
@@ -167,6 +173,8 @@ unset _pre_config_exports _name
 . "$SCRIPT_DIR/golem-auth.sh"
 # shellcheck source=./plugin-dir-access.sh
 . "$SCRIPT_DIR/plugin-dir-access.sh"
+# shellcheck source=./golem-owner.sh
+. "$SCRIPT_DIR/golem-owner.sh"
 
 # The three rules the documented golem launch path needs under auto mode.
 REQUIRED_RULES=(
@@ -673,10 +681,34 @@ launch_line() {
     # SKILL.md Phase D / mode-protocol.md § Supervised launch. `sh -c` as its
     # own argv words: tmux execs a multi-word command directly but hands a
     # single string to the operator's default-shell, which may be fish/csh (#1159).
-    local model_flag
+    local model_flag id orch_env="" stamps="" opt val
     model_flag="$(golem_model_flag)"
+    # Owner stamps (#1360): the same -e and session options `launch` sets,
+    # chained after the new-session so a pasted runbook line records the owner
+    # too. `id` is owner_sanitize'd to a shell-safe alphabet, so it is unquoted.
+    id="$(owner_self)"
+    [ -n "$id" ] && orch_env=" -e GOLEM_ORCHESTRATOR=$id"
+    while IFS="$_TAB" read -r opt val; do
+        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =golem-$n $opt \"$val\""
+    done < <(golem_stamps "$id" "$root")
     command printf '%s' \
-        "tmux new-session -d -s golem-$n -c \"$wt\" -e GOLEM_ID=golem-$n sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\""
+        "tmux new-session -d -s golem-$n -c \"$wt\" -e GOLEM_ID=golem-$n$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
+}
+
+# golem_stamps <id> <root> — the tmux session options a golem is stamped with
+# right after its new-session (#1360), one `<option><TAB><value>` per line. ONE
+# list for `launch` (runs them) and `print` (chains them), so the two agree.
+# @golem_orchestrator is golem-owner.sh's source of truth for the owner, omitted
+# with no identity (the golem then reads as `unknown`); @golem_status_dir is the
+# absolute status dir a cross-owner override is logged into.
+_TAB="$(command printf '\t')"
+golem_stamps() {
+    local sd
+    [ -n "$1" ] && command printf '@golem_orchestrator%s%s\n' "$_TAB" "$1"
+    if sd="$(golem_join_status_dir "$2")" && [ -n "$sd" ]; then
+        command printf '@golem_status_dir%s%s\n' "$_TAB" "$sd"
+    fi
+    return 0
 }
 
 cmd="${1:-}"
@@ -781,6 +813,10 @@ case "$cmd" in
         resolve_auth_token
         auth_url="${ANTHROPIC_BASE_URL:-$RESOLVED_BASE_URL}"
         env_args=(-e "GOLEM_ID=golem-$N")
+        # The owning orchestrator (#1360, golem-owner.sh) rides an explicit -e so
+        # the golem's own feed events carry it. No identity (a human) ⇒ no var.
+        orch_id="$(owner_self)"
+        [ -n "$orch_id" ] && env_args+=(-e "GOLEM_ORCHESTRATOR=$orch_id")
         auth_file=""
         auth_prefix=""
         if [ -n "$RESOLVED_AUTH_TOKEN" ] || [ -n "$auth_url" ]; then
@@ -836,6 +872,9 @@ case "$cmd" in
         # arm 1): un-export it so it never reaches the server's global env
         # (#1153). The golem gets it from the file above instead.
         export -n ANTHROPIC_AUTH_TOKEN 2>/dev/null || true
+        # Likewise the owner pin (#1360): it rides -e above, and frozen into the
+        # server's global env it would mis-attribute a later human-launched golem.
+        export -n GOLEM_ORCHESTRATOR 2>/dev/null || true
         if ! tmux new-session -d -s "golem-$N" -c "$wt" "${env_args[@]}" sh -c \
             "${auth_prefix}claude$MODEL_FLAG --permission-mode auto '/workflow:next-issue $N --level $LEVEL' ; claude$MODEL_FLAG --permission-mode auto '/workflow:ship-issue'"; then
             # The session never ran, so nothing will source-and-delete the file.
@@ -843,6 +882,15 @@ case "$cmd" in
             command echo "golem-launch: tmux new-session failed for golem-$N" >&2
             exit 1
         fi
+        # Stamp the owner on the session (#1360). Warn-only: the golem is already
+        # running, and an unstamped golem reads as `owner: unknown`, which every
+        # write still guards — failing a live dispatch over a label would be worse.
+        while IFS="$_TAB" read -r opt val; do
+            [ -n "$opt" ] || continue
+            if ! tmux set-option -t "=golem-$N" "$opt" "$val" >/dev/null 2>&1; then
+                command echo "golem-launch: WARNING could not set $opt on golem-$N (#1360); without @golem_orchestrator it reads as owner: unknown" >&2
+            fi
+        done < <(golem_stamps "$orch_id" "$root")
         command echo "golem-launch: started golem-$N in $wt"
         ;;
     *)

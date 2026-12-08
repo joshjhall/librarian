@@ -1,0 +1,390 @@
+# shellcheck shell=bash
+# golem-owner.sh and every write it guards — golem helper-script tests (#1360).
+#
+# Several /workflow:orchestrate sessions can share one host, and every golem is a
+# host-global `golem-N` tmux session. golem-owner.sh records which orchestrator
+# owns each golem and is the ONE guard every write on a golem passes through.
+# These cases pin three things:
+#
+#   1. The library itself — the identity ladder (GOLEM_ORCHESTRATOR →
+#      CLAUDE_CODE_SESSION_ID → empty), the owner lookup (tmux option → status
+#      cache → `unknown`), and the read view (`list` shows mine + unknown by
+#      default, everything under --all).
+#   2. A MATRIX over every guarded write (mode-check verify-send / verify-text,
+#      inbox answer, worktree-rm, handoff-relaunch relaunch, golem-resolve, and
+#      golem-owner.sh require): refused with exit 4 on a peer's golem AND on an
+#      unknown-owner one, allowed on my own, allowed with `--cross-owner
+#      <reason>` with the override logged to BOTH feeds, an empty reason
+#      rejected, and the three exemptions (a human caller, a golem acting on
+#      itself, a golem that does not exist). Every refusal is asserted by its
+#      CONSEQUENCE — nothing sent, nothing written, the worktree still there —
+#      not by the exit code alone.
+#   3. mode-check's --fix sweep never corrects a golem it does not own.
+#
+# Sourced by tests/validate-golem-scripts.sh, which defines the script consts /
+# REAL_BASH / GIT_SCRUB and sources tests/lib/golem-sandbox.sh (which unsets
+# the ambient orchestrator identity) first. The --fix cases borrow 100-mode-check.sh's _mode_worktree / pane
+# footers and the relaunch case 88-handoff-relaunch.sh's due-golem fixtures,
+# all sourced into the same shell. This fragment only DEFINES test functions.
+
+OWNER_CLI="$SCRIPTS/golem-owner.sh"
+RESOLVE_SCRIPT="$SCRIPTS/golem-resolve.sh"
+_OW_REASON="ow-test-reason"
+_OW_GATE="gate-1784398516-abcd"
+
+# _ow_tmux <sandbox> — an owner-aware tmux stub. Knobs, read at call time:
+#   OW_SESSIONS  space-separated live sessions (`ls`, `has-session`, kill)
+#   OW_OWNERS    space-separated golem-N=<owner> (`@golem_orchestrator`)
+#   OW_SB        the sandbox; `@golem_status_dir` answers $OW_SB/peer-status
+# capture-pane prints $OW_SB/pane.txt. Every send-keys is logged to
+# send-keys.log and repaints the pane with a fresh counter line: a `-l` payload
+# fills the composer, anything else empties it — so verify-send sees the pane
+# change and verify-text sees the composer empty, the healthy-golem shape.
+_ow_tmux() {
+    local sb="$1"
+    command mkdir -p "$sb/bin" "$sb/peer-status"
+    command printf 'work output 0\n\n\342\235\257\302\240\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$sb/pane.txt"
+    command cat >"$sb/bin/tmux" <<'EOF'
+#!/usr/bin/env bash
+# Test stub (#1360): sessions and owners from env knobs; never a real server.
+sb="$OW_SB"
+_owner() {
+    for kv in $OW_OWNERS; do
+        [ "${kv%%=*}" = "$1" ] && printf '%s\n' "${kv#*=}"
+    done
+    return 0
+}
+_live() {
+    for s in $OW_SESSIONS; do [ "=$s" = "$1" ] && return 0; done
+    return 1
+}
+_repaint() {
+    n=$(($(cat "$sb/ow-sends" 2>/dev/null || echo 0) + 1))
+    printf '%s\n' "$n" >"$sb/ow-sends"
+    printf 'work output %s\n\n\342\235\257\302\240%s\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' "$n" "$1" >"$sb/pane.txt"
+}
+case "$1" in
+    ls) for s in $OW_SESSIONS; do printf '%s: 1 windows\n' "$s"; done ;;
+    has-session) _live "$3" || exit 1 ;;
+    show-options)
+        case "$5" in
+            @golem_orchestrator) _owner "${4#=}" ;;
+            @golem_status_dir) printf '%s\n' "$sb/peer-status" ;;
+        esac
+        ;;
+    capture-pane) cat "$sb/pane.txt" ;;
+    send-keys)
+        printf '%s\n' "$*" >>"$sb/send-keys.log"
+        case " $* " in
+            *" -l "*) _repaint typed ;;
+            *) _repaint "" ;;
+        esac
+        ;;
+    kill-session)
+        printf '%s\n' "$*" >>"$sb/kill.log"
+        _live "$3" && exit 0
+        printf "can't find session: %s\n" "${3#=}" >&2
+        exit 1
+        ;;
+esac
+exit 0
+EOF
+    command chmod +x "$sb/bin/tmux"
+}
+
+# _ow_run <sandbox> <me> <script> [args...] — run <script> in the sandbox as
+# orchestrator <me> (empty = no identity: a human) with the stub tmux on PATH.
+# Identity is scrubbed first, so only what the case sets reaches the child:
+# OW_PIN → GOLEM_ORCHESTRATOR, OW_GOLEM_ID → GOLEM_ID. OWNER_STATUS_DIR is left
+# unset so the caller's feed resolves through the real status-dir join.
+_ow_run() {
+    local sb="$1" me="$2" script="$3"
+    shift 3
+    local idv=()
+    [ -n "$me" ] && idv+=("CLAUDE_CODE_SESSION_ID=$me")
+    [ -n "${OW_PIN:-}" ] && idv+=("GOLEM_ORCHESTRATOR=$OW_PIN")
+    [ -n "${OW_GOLEM_ID:-}" ] && idv+=("GOLEM_ID=$OW_GOLEM_ID")
+    RUN_RC=0
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uCLAUDE_CODE_SESSION_ID -uGOLEM_ORCHESTRATOR \
+            -uBASH_ENV -uGOLEM_ID -uOWNER_STATUS_DIR \
+            HOME="$sb" PATH="$sb/bin:$PATH" TMUX= \
+            GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" \
+            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_BASE_REF="${OW_BASE_REF:-HEAD}" \
+            GOLEM_WORKTREE_LOCAL_FILES="" \
+            GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
+            GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
+            CLAUDE_PROJECTS_DIR="$sb/projects" \
+            OW_SB="$sb" OW_SESSIONS="${OW_SESSIONS:-}" OW_OWNERS="${OW_OWNERS:-}" \
+            ${idv[@]+"${idv[@]}"} \
+            "$REAL_BASH" "$script" "$@" 2>&1)" || RUN_RC=$?
+}
+
+# _ow_feeds_have <sandbox> <text> <label> — the override reached BOTH feeds: the
+# caller's (the sandbox status dir) and the owner's (@golem_status_dir).
+_ow_feeds_have() {
+    local sb="$1" text="$2" label="$3"
+    assert_contains "$(command cat "$sb/.worktrees/.status/feed.jsonl" 2>/dev/null)" \
+        "$text" "$label: override logged to the caller's feed"
+    assert_contains "$(command cat "$sb/peer-status/feed.jsonl" 2>/dev/null)" \
+        "$text" "$label: override logged to the owner's feed"
+}
+
+# --- the library: identity, owner lookup, read view -------------------------
+
+test_owner_identity_ladder() {
+    local sb
+    new_sandbox sb
+    _ow_tmux "$sb"
+    local OW_PIN=pin-1
+    _ow_run "$sb" sess-1 "$OWNER_CLI" self
+    assert_equals "pin-1" "$RUN_OUT" "GOLEM_ORCHESTRATOR beats CLAUDE_CODE_SESSION_ID"
+    OW_PIN=""
+    _ow_run "$sb" sess-1 "$OWNER_CLI" self
+    assert_equals "sess-1" "$RUN_OUT" "CLAUDE_CODE_SESSION_ID is the fallback"
+    _ow_run "$sb" "" "$OWNER_CLI" self
+    assert_equals "" "$RUN_OUT" "no identity at all is empty (a human)"
+    _ow_run "$sb" 'a b;c$(x)' "$OWNER_CLI" self
+    assert_equals "abcx" "$RUN_OUT" "an id is sanitized to the safe alphabet"
+}
+
+test_owner_lookup_order() {
+    local sb OW_SESSIONS OW_OWNERS
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
+    _ow_run "$sb" orch-A "$OWNER_CLI" of 7
+    assert_equals "orch-B" "$RUN_OUT" "the tmux session option is the owner"
+    OW_OWNERS=""
+    _ow_run "$sb" orch-A "$OWNER_CLI" of golem-7
+    assert_equals "unknown" "$RUN_OUT" "no option and no cache reads unknown"
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available — the status-cache fallback needs it"
+        return 0
+    fi
+    command printf '{"orchestrator":"orch-C"}\n' >"$sb/.worktrees/.status/golem-7.json"
+    _ow_run "$sb" orch-A "$OWNER_CLI" of 7
+    assert_equals "orch-C" "$RUN_OUT" "the status cache is the fallback"
+    OW_OWNERS="golem-7=orch-B"
+    _ow_run "$sb" orch-A "$OWNER_CLI" of 7
+    assert_equals "orch-B" "$RUN_OUT" "the tmux option beats the cache"
+}
+
+test_owner_list_default_vs_all() {
+    local sb OW_SESSIONS OW_OWNERS
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_SESSIONS="golem-7 golem-8 golem-9" OW_OWNERS="golem-7=orch-A golem-8=orch-B"
+    _ow_run "$sb" orch-A "$OWNER_CLI" list
+    assert_contains "$RUN_OUT" "golem-7" "default view lists my golem"
+    assert_contains "$RUN_OUT" "golem-9	unknown" "default view lists an unknown-owner golem"
+    assert_not_contains "$RUN_OUT" "golem-8" "default view hides a peer's golem"
+    _ow_run "$sb" orch-A "$OWNER_CLI" list --all
+    assert_contains "$RUN_OUT" "golem-8	orch-B" "--all lists a peer's golem with its owner"
+    _ow_run "$sb" "" "$OWNER_CLI" list
+    assert_contains "$RUN_OUT" "golem-8" "a human sees the whole host"
+}
+
+# --- the guarded-write matrix -----------------------------------------------
+#
+# Each _ow_do_<x> <sandbox> <me> [--cross-owner <reason>] performs one guarded
+# write against golem-7 (setting up whatever the write needs first), and each
+# _ow_effect_<x> <sandbox> is true iff that write actually happened.
+
+_ow_do_owner() { _ow_run "$1" "$2" "$OWNER_CLI" require 7 --action probe "${@:3}"; }
+_ow_effect_owner() { [ "$RUN_RC" -eq 0 ]; }
+
+_ow_do_send() { _ow_run "$1" "$2" "$MODE_CHECK" verify-send "${@:3}" 7 1 Enter; }
+_ow_effect_send() { [ -s "$1/send-keys.log" ]; }
+
+# Flag AFTER <N> here; _ow_do_send covers the before-<N> spelling.
+_ow_do_text() { _ow_run "$1" "$2" "$MODE_CHECK" verify-text 7 "${@:3}" "go on"; }
+_ow_effect_text() { [ -s "$1/send-keys.log" ]; }
+
+_ow_do_answer() { _ow_run "$1" "$2" "$INBOX" answer golem-7 "$_OW_GATE" B "${@:3}"; }
+_ow_effect_answer() { [ -f "$1/.worktrees/.status/inbox-golem-7.jsonl" ]; }
+
+_ow_do_rm() {
+    [ -d "$1/.worktrees/issue-7" ] || run_in "$1" "$WT_NEW" 7
+    _ow_run "$1" "$2" "$WT_RM" 7 "${@:3}"
+}
+_ow_effect_rm() { [ ! -d "$1/.worktrees/issue-7" ]; }
+
+# Not due (no worktree), so an allowed relaunch only reports its state; the
+# printed `state=` line is the proof the guard let detection run at all.
+_ow_do_relaunch() { _ow_run "$1" "$2" "$HANDOFF_RELAUNCH" relaunch 7 "${@:3}"; }
+_ow_effect_relaunch() {
+    case "$RUN_OUT" in *state=*) return 0 ;; esac
+    return 1
+}
+
+_ow_do_resolve() { _ow_run "$1" "$2" "$RESOLVE_SCRIPT" 7 "${@:3}"; }
+_ow_effect_resolve() { command grep -q 'RESOLVED:' "$1/.worktrees/.status/feed.jsonl" 2>/dev/null; }
+
+# _ow_matrix <x> — the eight ownership scenarios against one guarded write.
+_ow_matrix() {
+    local x="$1" do="_ow_do_$1" effect="_ow_effect_$1" sb
+    local OW_SESSIONS OW_OWNERS OW_GOLEM_ID=""
+
+    # A peer's golem: refused, exit 4, nothing done.
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
+    "$do" "$sb" orch-A
+    assert_exit 4 "$RUN_RC" "$x: a peer's golem is refused with exit 4"
+    assert_contains "$RUN_OUT" "REFUSED" "$x: the refusal says so"
+    assert_true "! $effect '$sb'" "$x: a refused write does nothing"
+
+    # An unknown-owner (legacy) golem: refused too.
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_SESSIONS="golem-7" OW_OWNERS=""
+    "$do" "$sb" orch-A
+    assert_exit 4 "$RUN_RC" "$x: an unknown-owner golem is refused with exit 4"
+    assert_contains "$RUN_OUT" "owner: unknown" "$x: the refusal names the owner as unknown"
+    assert_true "! $effect '$sb'" "$x: a refused write on an unknown golem does nothing"
+
+    # My own golem: allowed.
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-A"
+    "$do" "$sb" orch-A
+    assert_true "[ $RUN_RC -ne 4 ]" "$x: my own golem is not refused (rc=$RUN_RC)"
+    assert_true "$effect '$sb'" "$x: the write on my own golem happens"
+
+    # A peer's golem WITH an override: allowed and logged to both feeds.
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
+    "$do" "$sb" orch-A --cross-owner "$_OW_REASON"
+    assert_true "[ $RUN_RC -ne 4 ]" "$x: --cross-owner lifts the refusal (rc=$RUN_RC)"
+    assert_true "$effect '$sb'" "$x: the overridden write happens"
+    _ow_feeds_have "$sb" "$_OW_REASON" "$x"
+
+    # An override with no reason is a usage error, and does nothing.
+    new_sandbox sb
+    _ow_tmux "$sb"
+    "$do" "$sb" orch-A --cross-owner ""
+    assert_exit 2 "$RUN_RC" "$x: --cross-owner with an empty reason is rejected"
+    assert_true "! $effect '$sb'" "$x: an empty-reason override does nothing"
+
+    # Exemption: a human (no identity) is never refused.
+    new_sandbox sb
+    _ow_tmux "$sb"
+    "$do" "$sb" ""
+    assert_true "[ $RUN_RC -ne 4 ]" "$x: a human caller is not refused (rc=$RUN_RC)"
+    assert_true "$effect '$sb'" "$x: the human's write happens"
+
+    # Exemption: a golem acting on ITSELF.
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_GOLEM_ID=golem-7
+    "$do" "$sb" orch-A
+    assert_true "[ $RUN_RC -ne 4 ]" "$x: golem-7 acting on itself is not refused (rc=$RUN_RC)"
+    assert_true "$effect '$sb'" "$x: the golem's write on itself happens"
+    OW_GOLEM_ID=""
+
+    # Exemption: a golem that does not exist (no session, no cache).
+    new_sandbox sb
+    _ow_tmux "$sb"
+    OW_SESSIONS="" OW_OWNERS=""
+    "$do" "$sb" orch-A
+    assert_true "[ $RUN_RC -ne 4 ]" "$x: a nonexistent golem is not refused (rc=$RUN_RC)"
+}
+
+test_owner_guard_owner_require() { _ow_matrix owner; }
+test_owner_guard_verify_send() { _ow_matrix send; }
+test_owner_guard_verify_text() { _ow_matrix text; }
+test_owner_guard_inbox_answer() { _ow_matrix answer; }
+test_owner_guard_worktree_rm() { _ow_matrix rm; }
+test_owner_guard_handoff_relaunch() { _ow_matrix relaunch; }
+test_owner_guard_golem_resolve() { _ow_matrix resolve; }
+
+# worktree-rm accepts the flag BEFORE <N> too, and its refusal leaves the branch
+# and the session alone, not just the directory.
+test_owner_worktree_rm_refusal_touches_nothing() {
+    local sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
+    new_sandbox sb
+    _ow_tmux "$sb"
+    run_in "$sb" "$WT_NEW" 7
+    _ow_run "$sb" orch-A "$WT_RM" 7
+    assert_exit 4 "$RUN_RC" "worktree-rm on a peer's golem exits 4"
+    assert_contains "$RUN_OUT" "nothing removed" "the refusal says nothing was removed"
+    assert_true "[ -d '$sb/.worktrees/issue-7' ]" "the worktree directory still exists"
+    assert_not_empty "$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" branch --list feature/issue-7)" \
+        "the branch still exists"
+    assert_true "[ ! -e '$sb/kill.log' ]" "no kill-session was attempted"
+    _ow_run "$sb" orch-A "$WT_RM" --cross-owner "$_OW_REASON" 7
+    assert_exit 0 "$RUN_RC" "the before-<N> --cross-owner spelling tears it down"
+    assert_true "[ ! -d '$sb/.worktrees/issue-7' ]" "the overridden teardown removed the worktree"
+    assert_contains "$(command cat "$sb/kill.log" 2>/dev/null)" "=golem-7" "the overridden teardown killed the session"
+}
+
+# relaunch FORWARDS --cross-owner to its verify-text sends: on a due peer golem
+# the override is the only way both sends can land, since verify-text applies
+# the same guard. Without forwarding, /clear is refused and relaunch exits 1.
+test_owner_relaunch_forwards_cross_owner() {
+    _hr_need_jq || return 0
+    local sb OW_SESSIONS="golem-42" OW_OWNERS="golem-42=orch-B"
+    new_sandbox sb
+    _ow_tmux "$sb"
+    _hr_golem "$sb" 42 "$_HR_IDLE_HANDOFF" "$(_hr_state_open 42)"
+    _ow_run "$sb" orch-A "$HANDOFF_RELAUNCH" relaunch 42
+    assert_exit 4 "$RUN_RC" "relaunch of a due peer golem is refused with exit 4"
+    assert_contains "$RUN_OUT" "NOT YOURS" "the relaunch refusal has its own message"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "a refused relaunch sends nothing"
+    _ow_run "$sb" orch-A "$HANDOFF_RELAUNCH" relaunch 42 --cross-owner "$_OW_REASON"
+    assert_exit 0 "$RUN_RC" "relaunch --cross-owner relaunches a due peer golem"
+    assert_contains "$(command cat "$sb/send-keys.log" 2>/dev/null)" "-l -- /clear" "/clear was sent"
+    assert_contains "$(command cat "$sb/send-keys.log" 2>/dev/null)" "/workflow:next-issue 42" "the resume was sent"
+    assert_contains "$(command cat "$sb/peer-status/feed.jsonl" 2>/dev/null)" "did verify-text on golem-42" \
+        "the override was forwarded to verify-text and logged there"
+}
+
+# --- mode-check --fix never corrects a golem it does not own ---------------
+
+# _ow_drift <sandbox> — golem-7 in plan mode past its planning phase.
+_ow_drift() {
+    _mode_worktree "$1" 7 2
+    _pane_footer "$(_footer_plan)" >"$1/pane.txt"
+}
+
+test_owner_mode_fix_skips_peer_golem() {
+    local sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_BASE_REF=main
+    new_sandbox sb
+    _ow_tmux "$sb"
+    _ow_drift "$sb"
+    _ow_run "$sb" orch-A "$MODE_CHECK" --once --fix
+    assert_contains "$RUN_OUT" "No live golem-* tmux sessions" "the default sweep does not even list a peer's golem"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "default sweep: no keystroke to a peer's golem"
+    _ow_run "$sb" orch-A "$MODE_CHECK" --once --fix --all
+    assert_exit 1 "$RUN_RC" "--all --fix: a peer's uncorrected drift is unresolved (exit 1)"
+    assert_contains "$RUN_OUT" "NOT corrected: owner is orch-B" "--all --fix reports the peer's drift instead of fixing it"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "--all --fix: no keystroke to a peer's golem"
+}
+
+test_owner_mode_fix_skips_unknown_golem() {
+    local sb OW_SESSIONS="golem-7" OW_OWNERS="" OW_BASE_REF=main
+    new_sandbox sb
+    _ow_tmux "$sb"
+    _ow_drift "$sb"
+    _ow_run "$sb" orch-A "$MODE_CHECK" --once --fix
+    assert_exit 1 "$RUN_RC" "an unknown golem's uncorrected drift is unresolved (exit 1)"
+    assert_contains "$RUN_OUT" "NOT corrected: owner is unknown" "the default sweep lists the unknown golem and reports it"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "no keystroke to an unknown-owner golem"
+}
+
+# The control: the same fixture, owned by me, IS corrected — so the two cases
+# above fail for the owner reason and not because the stub cannot fix.
+test_owner_mode_fix_corrects_own_golem() {
+    local sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-A" OW_BASE_REF=main
+    new_sandbox sb
+    _ow_tmux "$sb"
+    _ow_drift "$sb"
+    _ow_run "$sb" orch-A "$MODE_CHECK" --once --fix
+    assert_exit 0 "$RUN_RC" "my own drifting golem is corrected (exit 0)"
+    assert_contains "$RUN_OUT" "auto-corrected" "the correction is reported"
+    assert_contains "$(command cat "$sb/send-keys.log" 2>/dev/null)" "BTab" "the mode-cycle keystroke was sent"
+}

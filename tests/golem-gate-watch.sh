@@ -60,7 +60,8 @@ source_fragments "$SCRIPT_DIR/gate-watch" \
     50-prompt-line.sh \
     60-pane-registry.sh \
     70-classifiers-load.sh \
-    80-idle-activity.sh
+    80-idle-activity.sh \
+    90-owner-filter.sh
 
 # --- Run all tests ----------------------------------------------------------
 
@@ -183,5 +184,13 @@ run_fragment_test test_idle_activity_stale_golem_still_alerts "idle activity (#1
 run_fragment_test test_idle_activity_window_off_or_malformed_alerts "idle activity (#1203): window 0 or malformed fails open to the alert"
 run_fragment_test test_idle_activity_liveness_pane_arm "idle activity (#1203): liveness pane-idle arm honors the gate"
 run_fragment_test test_idle_activity_liveness_transcript_arms "idle activity (#1203): liveness transcript idle/errored arms honor the gate"
+run_fragment_test test_owner_feed_default_view "ownership (#1360): feed default view shows mine + marked unknown, hides another owner's"
+run_fragment_test test_owner_feed_all_view "ownership (#1360): feed --all shows every golem tagged with its owner"
+run_fragment_test test_owner_panes_default_and_all "ownership (#1360): panes default view vs --all"
+run_fragment_test test_owner_liveness_default_and_all "ownership (#1360): liveness scopes live sessions AND the cache glob"
+run_fragment_test test_owner_human_sees_all_unmarked "ownership (#1360): no identity sees the whole host, unmarked"
+run_fragment_test test_owner_stream_panes_scoped "ownership (#1360): --stream-panes scopes its pushes; --all accepted mid-argv"
+run_fragment_test test_owner_all_keeps_arg_errors "ownership (#1360): --all keeps unknown-argument exit 2"
+run_fragment_test test_owner_override_does_not_hide_gate "ownership (#1360): an override feed line does not hide a pending gate"
 
 generate_report

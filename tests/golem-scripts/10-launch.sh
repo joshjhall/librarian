@@ -45,6 +45,31 @@ test_launch_print_emits_new_session() {
     # the "workflow:next-issue" substring, which also contains "next-issue".
     assert_not_contains "$RUN_OUT" "'/next-issue" "never emits the bare (un-namespaced) /next-issue"
     assert_not_contains "$RUN_OUT" "'/ship-issue" "never emits the bare (un-namespaced) /ship-issue"
+
+    # Owner stamps (#1360): `print` carries the same -e and chained set-options
+    # `launch` runs, so a pasted line records the owner. Executed through sh
+    # against the tmux stub, so the chain is proven to RUN, not just to print.
+    GOLEM_ORCHESTRATOR=orch-a CLAUDE_CODE_SESSION_ID=sess-b run_in "$sb" "$LAUNCH" print 5
+    assert_exit 0 "$RUN_RC" "an owned print exits 0"
+    assert_contains "$RUN_OUT" "-e GOLEM_ID=golem-5 -e GOLEM_ORCHESTRATOR=orch-a sh -c" \
+        "print passes the pinned owner as an -e before sh -c"
+    assert_contains "$RUN_OUT" "&& tmux set-option -t =golem-5 @golem_orchestrator \"orch-a\"" \
+        "print chains the owner session option"
+    plant_tmux_stub "$sb"
+    TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_LOG="$sb/print-run.log" \
+        command sh -c "$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')" >/dev/null 2>&1 || true
+    assert_contains "$(command cat "$sb/print-run.log" 2>/dev/null || true)" \
+        "set-option -t =golem-5 @golem_orchestrator orch-a" "the pasted line stamps the owner"
+
+    # No identity: neither rung set → no owner env var and no owner option.
+    RUN_OUT="$(
+        unset CLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR
+        run_in "$sb" "$LAUNCH" print 5
+        command printf '%s' "$RUN_OUT"
+    )"
+    assert_contains "$RUN_OUT" "tmux new-session" "control: the unowned print emitted its line"
+    assert_not_contains "$RUN_OUT" "GOLEM_ORCHESTRATOR" "no identity → no owner -e"
+    assert_not_contains "$RUN_OUT" "@golem_orchestrator" "no identity → no owner option"
 }
 
 # The PRINTED line hands tmux the payload as the three words `sh` `-c`

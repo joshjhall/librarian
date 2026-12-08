@@ -70,6 +70,8 @@
 #   golem-mode-check.sh --fix              report + bounded auto-correct
 #   golem-mode-check.sh --watch [--fix]    poll until killed
 #   golem-mode-check.sh --interval S       override the --watch cadence
+#   golem-mode-check.sh --all              sweep EVERY golem on the host, not
+#                                          just mine + unknown-owner (#1360)
 #   golem-mode-check.sh verify-send <N> <keys...>
 #                                          send keys to golem-N and CONFIRM the
 #                                          pane changed (the swallowed-send guard)
@@ -77,6 +79,9 @@
 #                                          relay a free-text directive to golem-N
 #                                          as payload-then-submit, and CONFIRM the
 #                                          composer emptied (the unsubmitted guard)
+#   Both verify-* subcommands accept `--cross-owner <reason>` (before or right
+#   after <N>): without it they refuse, exit 4, on a golem another orchestrator
+#   owns (golem-owner.sh, #1360); with it the send is logged to both owners' feeds.
 #
 # Exit status (one-shot): 0 no drift · 1 drift found (report mode) or a golem
 # could not be corrected (--fix) · 2 usage/environment error (fail-loud).
@@ -110,6 +115,10 @@ TAIL="$(_bin tail)"
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
+# Ownership guard (#1360): every keystroke this script sends to a golem passes
+# owner_require, and the sweep enumerates through owner_list_sessions.
+# shellcheck source=./golem-owner.sh
+. "$SCRIPT_DIR/golem-owner.sh"
 
 root="$(repo_root)"
 resolver="$SCRIPT_DIR/autonomy-resolve.sh"
@@ -468,7 +477,9 @@ report_correction() {
 check_once() {
     _co_fix="$1"
     _co_unresolved=0
-    _co_sessions="$(tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' || true)"
+    # The ONE enumerator (golem-owner.sh): mine + unknown-owner by default, the
+    # whole host under --all. A peer orchestrator's golem is not swept at all.
+    _co_sessions="$(owner_list_sessions "$all_owners")"
     if [ -z "$_co_sessions" ]; then
         command echo "No live golem-* tmux sessions."
         return 0
@@ -498,6 +509,20 @@ check_once() {
             # Report mode: drift itself is the unresolved condition.
             _co_unresolved=1
             command echo "$_co_sess — DRIFT: $_co_detail — rerun with --fix to correct"
+            continue
+        fi
+
+        # NOT MINE, NOT FIXED (#1360). The listing includes unknown-owner golems
+        # (and every peer's under --all) so drift on them is still SEEN, but a
+        # correction is a write: it goes through owner_require like every other
+        # keystroke. A refusal reports the drift and latches unresolved — the
+        # golem is still drifting — rather than silently skipping it.
+        _co_own_rc=0
+        owner_require "$_co_sess" mode-fix 2>/dev/null || _co_own_rc=$?
+        if [ "$_co_own_rc" -ne 0 ]; then
+            _co_unresolved=1
+            command echo "$_co_sess — DRIFT: $_co_detail — NOT corrected: owner is $(owner_of "$_co_sess"), not you;" \
+                "only its owner fixes it (or: verify-send $_co_n --cross-owner \"<reason>\" BTab)"
             continue
         fi
 
@@ -563,6 +588,11 @@ require_tmux() {
 # and the parent sails on with an empty session name — a rejected id would then
 # be sent to `tmux -t ""`. Assign-and-return keeps the refusal in the one process
 # that can act on it.
+#
+# It is also the OWNERSHIP choke point (#1360): given an <action>, the resolved
+# session must pass owner_require before the caller sends anything. Returns 4
+# (OWNER_REFUSED_RC) on a refusal — distinct from the 1 of a bad id — so the
+# caller exits 4 having sent nothing. [reason] is the --cross-owner override.
 resolve_golem_session() {
     case "$1" in
         golem-*) _rgs_sess="$1" ;;
@@ -574,14 +604,55 @@ resolve_golem_session() {
             return 1
             ;;
     esac
+    [ -n "${2:-}" ] || return 0
+    _rgs_rc=0
+    owner_require "$_rgs_sess" "$2" "${3:-}" || _rgs_rc=$?
+    case "$_rgs_rc" in
+        0) return 0 ;;
+        "$OWNER_REFUSED_RC") return "$OWNER_REFUSED_RC" ;;
+        *) return 1 ;;
+    esac
+}
+
+# _strip_cross_owner <max-pos> <args...> — pull `--cross-owner <reason>` out of a
+# verify-* argument list into _xo_reason, leaving the rest in _xo_args. The flag
+# is recognized only while at most <max-pos> positionals precede it, so a
+# verify-send KEY that happens to read `--cross-owner` is never eaten. Returns 2
+# (after a loud message) on a missing or empty reason: an override must say why.
+_strip_cross_owner() {
+    _xo_max="$1"
+    shift
+    _xo_reason=""
+    _xo_args=()
+    while [ "$#" -gt 0 ]; do
+        if [ "$1" = "--cross-owner" ] && [ "${#_xo_args[@]}" -le "$_xo_max" ]; then
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+                command echo "golem-mode-check: --cross-owner needs a non-empty reason" >&2
+                return 2
+            fi
+            _xo_reason="$2"
+            shift 2
+            continue
+        fi
+        _xo_args+=("$1")
+        shift
+    done
     return 0
+}
+
+# _exit_guarded <rc> — exit on a resolve_golem_session failure: 4 for an
+# ownership refusal, 2 for anything else. Returns only on success.
+_exit_guarded() {
+    [ "$1" -eq 0 ] && return 0
+    [ "$1" -eq "$OWNER_REFUSED_RC" ] && exit "$OWNER_REFUSED_RC"
+    exit 2
 }
 
 usage() {
     command cat >&2 <<'EOF'
-usage: golem-mode-check.sh [--once|--watch] [--fix] [--interval S]
-       golem-mode-check.sh verify-send <N|golem-N> <keys...>
-       golem-mode-check.sh verify-text <N|golem-N> <text>
+usage: golem-mode-check.sh [--once|--watch] [--fix] [--interval S] [--all]
+       golem-mode-check.sh verify-send [--cross-owner <reason>] <N|golem-N> <keys...>
+       golem-mode-check.sh verify-text [--cross-owner <reason>] <N|golem-N> <text>
 
   Detect golems left in plan mode past their planning phase (#659), and with
   --fix correct them (bounded by GOLEM_MODE_FIX_ATTEMPTS, verified by re-scrape).
@@ -593,6 +664,11 @@ usage: golem-mode-check.sh [--once|--watch] [--fix] [--interval S]
   (combined, the trailing Enter is read as a newline and the text sits unsent),
   confirmed by the composer emptying rather than by the pane merely changing
   (#974). Use it for every brokered text directive.
+
+  Ownership (#1360): the sweep covers your golems plus unknown-owner ones
+  (--all: every golem); --fix corrects only golems you own. verify-send and
+  verify-text refuse a golem you do not own with exit 4 unless given
+  --cross-owner "<reason>", which is logged to both owners' feeds.
 EOF
 }
 
@@ -606,11 +682,14 @@ fi
 
 watch=0
 fix=0
+all_owners=0
 interval=""
 
 # `verify-send` is a subcommand, not a flag — handle it before the flag loop.
 if [ "${1:-}" = "verify-send" ]; then
     shift
+    _strip_cross_owner 1 "$@" || exit 2
+    set -- ${_xo_args[@]+"${_xo_args[@]}"}
     if [ "$#" -lt 2 ]; then
         command echo "golem-mode-check: verify-send needs <N|golem-N> and at least one key" >&2
         exit 2
@@ -618,7 +697,10 @@ if [ "${1:-}" = "verify-send" ]; then
     require_tmux || exit 2
     vs_arg="$1"
     shift
-    resolve_golem_session "$vs_arg" || exit 2
+    # Guarded BEFORE the first capture or send: a refusal sends nothing.
+    vs_own_rc=0
+    resolve_golem_session "$vs_arg" verify-send "$_xo_reason" || vs_own_rc=$?
+    _exit_guarded "$vs_own_rc"
     vs_sess="$_rgs_sess"
     # Confirm the pane simply CHANGED — the generic swallowed-send guard, with no
     # opinion about what the keys were meant to do.
@@ -639,19 +721,24 @@ fi
 # emptied, not merely that the pane changed).
 if [ "${1:-}" = "verify-text" ]; then
     shift
+    _strip_cross_owner 2 "$@" || exit 2
+    set -- ${_xo_args[@]+"${_xo_args[@]}"}
     if [ "$#" -ne 2 ]; then
         command echo "golem-mode-check: verify-text needs <N|golem-N> and exactly one <text> argument" >&2
         command echo "  Quote the whole directive as ONE argument: verify-text 7 \"OPERATOR DIRECTIVE ...\"" >&2
         exit 2
     fi
     require_tmux || exit 2
-    resolve_golem_session "$1" || exit 2
-    vt_sess="$_rgs_sess"
     vt_text="$2"
     if [ -z "$vt_text" ]; then
         command echo "golem-mode-check: verify-text needs a non-empty directive" >&2
         exit 2
     fi
+    # Guarded BEFORE the composer probe or any send: a refusal sends nothing.
+    vt_own_rc=0
+    resolve_golem_session "$1" verify-text "$_xo_reason" || vt_own_rc=$?
+    _exit_guarded "$vt_own_rc"
+    vt_sess="$_rgs_sess"
     vt_rc=0
     verify_text "$vt_sess" "$vt_text" || vt_rc=$?
     if [ "$vt_rc" -eq 0 ]; then
@@ -677,6 +764,7 @@ while [ "$#" -gt 0 ]; do
         --once) watch=0 ;;
         --watch) watch=1 ;;
         --fix) fix=1 ;;
+        --all) all_owners=1 ;;
         --interval)
             [ "$#" -ge 2 ] || {
                 command echo "golem-mode-check: --interval needs a value (seconds)" >&2
@@ -690,7 +778,7 @@ while [ "$#" -gt 0 ]; do
             exit 0
             ;;
         *)
-            command echo "golem-mode-check: unknown argument '$1' (want [--once|--watch] [--fix] [--interval S])" >&2
+            command echo "golem-mode-check: unknown argument '$1' (want [--once|--watch] [--fix] [--interval S] [--all])" >&2
             exit 2
             ;;
     esac

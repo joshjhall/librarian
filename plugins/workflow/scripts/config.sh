@@ -71,6 +71,14 @@
 #                        byte-identical to the pre-knob behavior. Set (e.g.
 #                        `GOLEM_MODEL=sonnet`) to run the whole multi-hour
 #                        pipeline on a cheaper model.     Default: (unset)
+#   GOLEM_ORCHESTRATOR   This orchestrator's owner id (#1360, golem-owner.sh):
+#                        golem-launch.sh stamps it on every golem it starts, and
+#                        every write on a golem is refused unless the ids match.
+#                        Pin it at /workflow:orchestrate start — /clear can mint
+#                        a new CLAUDE_CODE_SESSION_ID. Deliberately has NO `:=`
+#                        default line below: unset must fall through to
+#                        CLAUDE_CODE_SESSION_ID, then to empty (a human).
+#                                                          Default: (unset)
 #   GOLEM_BASE_REF       The ref new worktree branches fork from.
 #                        Default: origin/main
 #   LIBRARIAN_HARNESS_<ID>

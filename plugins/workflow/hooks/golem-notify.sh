@@ -18,6 +18,7 @@
 #
 # Input  (stdin):  Notification hook JSON, e.g. {"message":"...", ...}
 # Output (feed):   {"ts","golem","event":"gate|idle|escalation|dead-end|resolved|reaped","message"}
+#                  plus "orchestrator" when GOLEM_ORCHESTRATOR is set (#1360)
 #
 # The `event` kind separates a real permission gate (a human decision the
 # orchestrator must surface) from a transient between-turn idle: Claude Code
@@ -291,9 +292,18 @@ ts="$("$DATE" -u +%FT%TZ)"
 # "defensively" sanitized: rung 3 of the ladder above interpolates `$AGENT_ID`
 # with NO format check (unlike rung 1's `golem-*` / rung 2's `issue-*` shape
 # guards), so a crafted AGENT_ID reaches the encoder verbatim (#744).
+#
+# `orchestrator` (#1360): the golem's owning orchestrator, stamped into its env as
+# GOLEM_ORCHESTRATOR by golem-launch.sh. Reduced to golem-owner.sh's id alphabet
+# (so neither path needs to escape it) and OMITTED when empty, keeping an unowned
+# golem's line byte-identical to the pre-#1360 shape. Inline, not sourced from
+# golem-owner.sh: this hook sources nothing (it must never block the golem).
+orch="$(printf '%s' "${GOLEM_ORCHESTRATOR:-}" | LC_ALL=C "$TR" -cd 'A-Za-z0-9_.:-')"
 if command -v jq >/dev/null 2>&1; then
     line="$(jq -cn --arg ts "$ts" --arg golem "$golem" --arg event "$event" --arg message "$message" \
-        '{ts: $ts, golem: $golem, event: $event, message: $message}' 2>/dev/null || true)"
+        --arg orch "$orch" \
+        '{ts: $ts, golem: $golem, event: $event, message: $message}
+         + (if $orch == "" then {} else {orchestrator: $orch} end)' 2>/dev/null || true)"
 else
     # No jq: hand-roll the JSON. The message / golem id originate from the
     # Notification payload / environment, so sanitize before interpolating: drop
@@ -308,6 +318,8 @@ else
     # interpolate it directly.
     line="$(printf '{"ts":"%s","golem":"%s","event":"%s","message":"%s"}' \
         "$ts" "${golem_safe//\"/\\\"}" "$event" "${message_safe//\"/\\\"}")"
+    # $orch is already reduced to a quote-free alphabet above.
+    [ -n "$orch" ] && line="${line%\}},\"orchestrator\":\"$orch\"}"
 fi
 
 # If the line failed to build (jq present but errored — essentially never for

@@ -151,6 +151,7 @@ them as `${CLAUDE_PLUGIN_ROOT}/scripts/<name>.sh`.
 | `GOLEM_EVENT_MAX_BODY` | `65536` | Max accepted request-body size (bytes) for the listener; an oversized POST is rejected, not buffered |
 | `GOLEM_BRANCH_PREFIX` | `feature/issue-` | Branch for issue N is `<prefix><N>` |
 | `GOLEM_BASE_REF` | `origin/main` | Ref new worktree branches fork from |
+| `GOLEM_ORCHESTRATOR` | (unset ⇒ `CLAUDE_CODE_SESSION_ID`, then none) | This orchestrator's owner id. `golem-launch.sh` stamps it on each golem, and writes on a golem it does not match are refused (#1360, `skills/orchestrate/ownership-protocol.md`). Pin it at orchestrate start, since `/clear` can change the session id |
 | `GOLEM_WORKTREE_LOCAL_FILES` | `.env .claude/settings.local.json` | Gitignored files copied into a fresh worktree |
 | `GOLEM_BLOCK_TTL` | `3600` | Feed gate-freshness window (seconds) |
 | `GOLEM_WATCH_INTERVAL` | `5` | `--stream*` poll interval (seconds) |

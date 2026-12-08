@@ -1432,3 +1432,170 @@ EOF
     assert_contains "$RUN_OUT" "no change since" \
         "later no-op sweeps still collapse to a heartbeat under the fallback (proves >=2 sweeps)"
 }
+
+# --- golem-status.sh ownership scope (#1360) ----------------------------------
+# Fixture, mirroring tests/gate-watch/90-owner-filter.sh:
+#   golem-1  live session + cache, tmux owner `me`
+#   golem-2  live session + cache, tmux owner `other`, with a fresh feed gate
+#   golem-3  live session, no cache, no owner          -> `unknown`, a (live) row
+#   golem-4  cache only, cache owner `other`
+#   golem-5  cache only, cache owner `me`
+# The default view must drop golem-2/golem-4 and tag golem-3; --all must show
+# every row tagged, and must reach the BLOCKED list, which is gate-watch's
+# output (the forwarded flag, not a second filter here).
+
+# _status_owner_sandbox <outvar> — the fixture sandbox above, with a tmux stub
+# under <sb>/bin answering `ls`, `has-session` and the owner option.
+# Internals are `_sos_`-prefixed: printf -v into the caller's name would land in
+# a same-named local here instead (the caller passes `sb`).
+_status_owner_sandbox() {
+    local __out="$1" _sos_sb sd
+    new_sandbox _sos_sb
+    sd="$_sos_sb/.worktrees/.status"
+    command printf '%s\n' '{"golem":"golem-1","issue":1,"state":"impl","orchestrator":"me"}' >"$sd/golem-1.json"
+    command printf '%s\n' '{"golem":"golem-2","issue":2,"state":"impl","orchestrator":"other"}' >"$sd/golem-2.json"
+    command printf '%s\n' '{"golem":"golem-4","issue":4,"state":"impl","orchestrator":"other"}' >"$sd/golem-4.json"
+    command printf '%s\n' '{"golem":"golem-5","issue":5,"state":"impl","orchestrator":"me"}' >"$sd/golem-5.json"
+    command printf '%s\n' '{"golem":"golem-2","event":"gate","message":"g2 push"}' >"$sd/feed.jsonl"
+    command mkdir -p "$_sos_sb/bin"
+    command cat >"$_sos_sb/bin/tmux" <<'EOF'
+#!/usr/bin/env bash
+_t=""
+_want=""
+for _a in "$@"; do
+    if [ -n "$_want" ] && [ -z "$_t" ]; then _t="${_a#=}"; fi
+    [ "$_a" = "-t" ] && _want=1
+done
+case "$1" in
+    ls) printf '%s\n' 'golem-1: 1 windows' 'golem-2: 1 windows' 'golem-3: 1 windows' ;;
+    has-session)
+        case "$_t" in golem-1 | golem-2 | golem-3) exit 0 ;; esac
+        exit 1
+        ;;
+    show-options)
+        case "$*" in
+            *@golem_orchestrator*)
+                case "$_t" in
+                    golem-1) printf 'me\n' ;;
+                    golem-2) printf 'other\n' ;;
+                esac
+                ;;
+        esac
+        ;;
+esac
+exit 0
+EOF
+    command chmod +x "$_sos_sb/bin/tmux"
+    printf -v "$__out" '%s' "$_sos_sb"
+}
+
+# _status_owner_run <sb> <self> <status-args...> — run golem-status as
+# orchestrator <self> (empty = no identity, a human). Both identity rungs are
+# set or scrubbed HERE: the Bash tool exports CLAUDE_CODE_SESSION_ID into the
+# suite, and a stray one would decide the view instead of <self>.
+_status_owner_run() {
+    local sb="$1" self="$2"
+    shift 2
+    local id_env=(-uGOLEM_ORCHESTRATOR -uCLAUDE_CODE_SESSION_ID)
+    [ -n "$self" ] && id_env=(-uCLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR="$self")
+    RUN_RC=0
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uOWNER_STATUS_DIR \
+            "${id_env[@]}" \
+            HOME="$sb" \
+            PATH="$sb/bin:$PATH" \
+            TMUX= TMUX_TMPDIR="$sb/.tmux" \
+            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_BLOCK_TTL=3600 \
+            CLAUDE_PROJECTS_DIR="$sb/projects" \
+            "$REAL_BASH" "$STATUS" "$@" 2>/dev/null)" || RUN_RC=$?
+}
+
+# _status_owner_row <golem> — the verbose table row for <golem> (rows start at
+# column 0 with the id; the BLOCKED/LIVENESS lines are indented). Empty if none.
+_status_owner_row() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            "$1 "*)
+                command printf '%s' "$line"
+                return 0
+                ;;
+        esac
+    done <<<"$RUN_OUT"
+}
+
+test_status_owner_default_view() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (golem-status table + cache owner need jq)"
+        return 0
+    fi
+    local sb human_row1
+    _status_owner_sandbox sb
+    _status_owner_run "$sb" "" # a human: the unscoped baseline
+    human_row1="$(_status_owner_row golem-1)"
+    assert_not_empty "$human_row1" "baseline: golem-1 renders a row"
+    assert_not_empty "$(_status_owner_row golem-2)" "a human sees another orchestrator's golem"
+    assert_not_contains "$RUN_OUT" "[owner:" "a human's view carries no owner tags"
+
+    _status_owner_run "$sb" me
+    assert_exit 0 "$RUN_RC" "golem-status exits 0 as orchestrator me"
+    assert_equals "$human_row1" "$(_status_owner_row golem-1)" \
+        "my golem's row is byte-identical to the unscoped render"
+    assert_not_empty "$(_status_owner_row golem-5)" "my cache-only golem renders"
+    assert_equals "" "$(_status_owner_row golem-2)" "another orchestrator's live golem is hidden"
+    assert_equals "" "$(_status_owner_row golem-4)" "another orchestrator's cache-only golem is hidden"
+    assert_contains "$(_status_owner_row golem-3)" "(live)" "the owner-unknown session renders its (live) row"
+    assert_contains "$(_status_owner_row golem-3)" "[owner: unknown]" "…tagged owner: unknown"
+    assert_not_contains "$RUN_OUT" "g2 push" \
+        "another orchestrator's feed gate stays out of BLOCKED (gate-watch scoped it)"
+}
+
+test_status_owner_all_view() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (golem-status table + cache owner need jq)"
+        return 0
+    fi
+    local sb
+    _status_owner_sandbox sb
+    _status_owner_run "$sb" me --all
+    assert_exit 0 "$RUN_RC" "golem-status --all exits 0"
+    assert_contains "$(_status_owner_row golem-1)" "[owner: me]" "--all tags my golem"
+    assert_contains "$(_status_owner_row golem-2)" "[owner: other]" "--all shows another owner's live golem, tagged"
+    assert_contains "$(_status_owner_row golem-4)" "[owner: other]" "--all shows another owner's cache-only golem, tagged"
+    assert_contains "$(_status_owner_row golem-3)" "[owner: unknown]" "--all tags the unknown golem"
+    assert_contains "$RUN_OUT" "golem-2 — g2 push [owner: other]" \
+        "--all is forwarded to gate-watch: another owner's gate reaches BLOCKED, tagged"
+}
+
+test_status_checkpoint_owner_scope() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (golem-status --checkpoint needs jq)"
+        return 0
+    fi
+    local sb
+    _status_owner_sandbox sb
+    _status_owner_run "$sb" me --checkpoint
+    assert_exit 0 "$RUN_RC" "--checkpoint exits 0 as orchestrator me"
+    assert_contains "$RUN_OUT" "golem-1 " "checkpoint: my golem renders"
+    assert_contains "$RUN_OUT" "golem-5 " "checkpoint: my cache-only golem renders"
+    assert_not_contains "$RUN_OUT" "golem-2 " "checkpoint: another owner's live golem hidden"
+    assert_not_contains "$RUN_OUT" "golem-4 " "checkpoint: another owner's cache-only golem hidden"
+    assert_contains "$RUN_OUT" "(live) [owner: unknown]" "checkpoint: unknown (live) row tagged"
+    assert_not_contains "$RUN_OUT" "[owner: me]" "checkpoint default view does not tag my own rows"
+
+    _status_owner_run "$sb" me --checkpoint --all
+    assert_exit 0 "$RUN_RC" "--checkpoint --all exits 0"
+    assert_contains "$RUN_OUT" "[owner: other]" "checkpoint --all shows another owner's rows, tagged"
+    assert_contains "$RUN_OUT" "golem-4 " "checkpoint --all includes the cache-only golem of another owner"
+    assert_contains "$RUN_OUT" "[owner: me]" "checkpoint --all tags my rows too"
+}
+
+test_status_unknown_arg_names_all() {
+    local sb
+    new_sandbox sb
+    run_in "$sb" "$STATUS" --bogus
+    assert_exit 2 "$RUN_RC" "an unknown argument still exits 2"
+    assert_contains "$RUN_OUT" "[--all]" "the usage message lists --all"
+}

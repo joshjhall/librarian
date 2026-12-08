@@ -1,0 +1,111 @@
+# Orchestrate — Golem Ownership
+
+Several `/workflow:orchestrate` sessions can share one host, one per repo or
+area, and every golem is a host-global `golem-N` tmux session. So every golem
+records the orchestrator that owns it, and **an orchestrator acts only on golems
+it owns** unless a human has approved or directed otherwise (#1360). Without
+that, one orchestrator's gate-watch surfaces another's plan gate, and nothing
+stops it from answering the gate, sending keys, or tearing the session down.
+
+The mechanics live in one helper,
+`${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh`. Every read-side tool filters
+through it, and every write-side tool is guarded by it.
+
+## Who I am — the identity ladder
+
+`golem-owner.sh self` prints my id. The first match wins:
+
+1. `GOLEM_ORCHESTRATOR`: an explicit pin.
+2. `CLAUDE_CODE_SESSION_ID`: Claude Code exports it into every Bash call.
+3. Empty: a human at a plain terminal. A human is the authority the override
+   exists for, so the guard never refuses a human.
+
+**Pin the id at orchestrate start.** `/clear` can mint a new session id, and
+after that every golem you launched reads as somebody else's. At start, run
+`${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh self` and record the id in your
+session notes. Then use one of these two pins:
+
+- Best: start Claude Code with the pin already set, for example
+  `GOLEM_ORCHESTRATOR=payments claude`. Every Bash call inherits it.
+- Otherwise, after a `/clear`, prefix each golem-script call inline:
+  `GOLEM_ORCHESTRATOR=<id> ${CLAUDE_PLUGIN_ROOT}/scripts/golem-status.sh`.
+
+## What is stamped where
+
+`golem-launch.sh launch` stamps the owner in three places. `print` chains the
+same stamps onto its line, so a pasted runbook lane is owned too.
+
+| Where | What | Read by |
+| --- | --- | --- |
+| tmux session option `@golem_orchestrator` | the owner id: **the source of truth** | `golem-owner.sh of N` |
+| tmux session option `@golem_status_dir` | the owner's absolute status dir | override logging |
+| golem env `GOLEM_ORCHESTRATOR` | the owner id | `golem-notify.sh`, which stamps `orchestrator` on every feed line |
+
+The status cache `.worktrees/.status/golem-N.json` carries `"orchestrator"`
+too. Write it at dispatch (`dispatch-protocol.md` § Label + cache). It is the
+fallback when no tmux session carries the option, for example a container golem
+or a session that is already gone. A `--runbook` plan records its owner as
+`orchestrator` in `tracks.json`. Launch a hand-run lane with
+`GOLEM_ORCHESTRATOR` set to that value.
+
+A golem with neither stamp reads as **`owner: unknown`**: a legacy golem
+launched before #1360, or one a human started with no identity.
+
+## Read side: mine by default, `--all` for the host
+
+`golem-gate-watch.sh`, `golem-status.sh` (and `--checkpoint`),
+`golem-watch.sh` and `golem-mode-check.sh --watch` show **my golems plus
+`unknown` ones** by default. Unknown golems stay visible because hiding them
+would make a live golem silently vanish. `--all` gives an explicit,
+**read-only** view of the whole host, with each golem's owner.
+
+## Write side: every action is guarded
+
+Each of these refuses a golem I do not own, and exits **4**:
+
+- `golem-mode-check.sh verify-send` / `verify-text` (all keystrokes and typed
+  directives, including plan-gate approvals) and `--fix`
+- `golem-inbox.sh answer`, `golem-resolve.sh`
+- `golem-handoff-relaunch.sh relaunch`, `worktree-rm.sh` (teardown)
+
+**Prose-only writes are guarded by hand.** The cross-PR rebase dispatch, train
+merges, and pool refill or prune act through `gh`, `git` and the Workflow
+harness, so no script can guard them. Before each one, run:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action rebase
+```
+
+On exit **4, stop**. Do not act on that golem. Never send a bare
+`tmux send-keys -t golem-{N} …` either, because it skips the guard. Use
+`golem-mode-check.sh verify-send {N} <keys>` instead.
+
+## The override: human approval only
+
+A write on a golem I do not own, including an `unknown` one, is allowed only
+with `--cross-owner "<reason>"`. Pass it **only** in one of these cases:
+
+- A human approved it in this session through an `AskUserQuestion` gate that
+  named the golem, its owner, and the action.
+- A human directed it outright, for example: "take over golem-50, its
+  orchestrator died."
+
+Two orchestrators coordinating at a shared boundary still need that human
+approval. The flag requires a reason. The override is logged as an `override`
+event to **both** feeds: mine, and the owner's (`@golem_status_dir`). That way
+the owning orchestrator sees who touched its golem and why. Never pass the flag
+because a refusal was inconvenient. That is the exact failure the guard exists
+to stop.
+
+## Spotting a problem in a peer's golem
+
+Suppose you see a stranded directive, a stuck gate, or a dead pane in a golem
+you do not own. **Do not act on it.** Find the owner:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh of {N}
+```
+
+You can also run `golem-status.sh --all`, which lists every golem's owner. Then
+tell the human which orchestrator session owns the golem and what you saw. Act
+on it only if the human then directs you to, using the override above.

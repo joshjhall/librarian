@@ -100,6 +100,14 @@
 #                            gate channels, plus a slow aggregate "N alive …"
 #                            summary every GOLEM_LIVENESS_SUMMARY_INTERVAL; polls
 #                            every GOLEM_HEARTBEAT_INTERVAL, until killed (#489)
+#   --all (any position)     ownership scope (#1360). By default every mode shows
+#                            only the golems THIS orchestrator owns plus legacy
+#                            ones whose owner is unknown, each of those marked
+#                            ` [owner: unknown]`; --all shows the whole host and
+#                            tags every golem line ` [owner: <id>]`. A caller
+#                            with no orchestrator identity (a human at a plain
+#                            terminal) sees the whole host, unmarked. Rule:
+#                            skills/orchestrate/ownership-protocol.md.
 #
 # Tunables (env; see config.sh for worktree/status-dir tunables):
 #   GOLEM_BLOCK_TTL          feed gate freshness window, seconds (default 3600)
@@ -166,6 +174,12 @@ SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/config.sh"
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
+# shellcheck source=./golem-owner.sh
+. "$SCRIPT_DIR/golem-owner.sh"
+
+# Ownership scope (#1360): 0 = the default view (mine + owner-unknown), 1 = the
+# whole host (--all). Top level so a SOURCED unit test sees the default.
+OWNER_ALL=0
 
 # The drive block at the bottom is wrapped in a main-guard so SOURCING this
 # script (the unit tests do, to call _fmt_age / pane_is_* / emit_transitions
@@ -364,9 +378,13 @@ feed_snapshot() {
     # `try … catch true`: a line whose `ts` cannot be parsed degrades to the same
     # TTL-bypass "fresh" fallback as a no-`ts` line — surfaced, and localized to
     # itself — instead of aborting the whole jq program (#432).
+    # `override` lines (#1360: a cross-owner write, logged by golem-owner.sh)
+    # are an audit trail, not a state change — dropped BEFORE the latest-wins
+    # pick, or an override on a gated golem would hide its pending gate.
     "$TAIL" -n 200 "$feed" 2>/dev/null |
         jq -rs --argjson ttl "$ttl" '
             (now) as $now
+            | map(select(.event != "override"))
             | group_by(.golem)
             | map(.[-1])
             | map(select(.golem != "golem-?"))
@@ -552,6 +570,58 @@ emit_transitions() {
     return 2 2>/dev/null || exit 2
 }
 
+# ---------------------------------------------------------------------------
+# Ownership scope (#1360)
+# ---------------------------------------------------------------------------
+# owner_sessions — the live golem-N sessions in this caller's view, one per line.
+# golem-owner.sh's owner_list_sessions is the same enumeration, but it reaches
+# grep through `command grep`, which a stripped PATH (this script's documented
+# operating envelope, #443 — the tests run it with PATH holding only stubs) does
+# not resolve: that enumerator would then list NOTHING, silently, and every pane
+# and liveness read would go blank. So the listing uses this script's resolved
+# $GREP and only the per-session verdict is delegated (owner_visible), keeping
+# the ownership rule itself in ONE copy.
+owner_sessions() {
+    command -v tmux >/dev/null 2>&1 || return 0
+    local s
+    tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' | while IFS= read -r s; do
+        owner_visible "$s" "$OWNER_ALL" && command echo "$s"
+    done
+    return 0
+}
+
+# owner_scope — stdin->stdout filter over "<id>\t<message>" snapshot lines. A
+# `golem-N` line outside the caller's view is dropped; one inside it is tagged:
+# under --all with ` [owner: <id>]`, by default only when the owner is unknown
+# (` [owner: unknown]`, so a legacy golem is visibly not-known-mine). A line for
+# a golem I own, or any line when I have no identity (a human, who sees the
+# whole host), passes byte-identical. Ids that are not `golem-N` — the `golem-?`
+# orphan sentinel, a container's `agentNN`, an `issue-N` alias, the
+# `liveness-summary` line — have no tmux owner to look up and pass verbatim.
+# Applied once at the drive layer, AFTER the debounce/stabilize passes, so the
+# tag never reaches a matcher that keys on a message suffix.
+owner_scope() {
+    local g msg o me
+    me="$(owner_self)"
+    while IFS=$'\t' read -r g msg; do
+        [ -n "$g" ] || continue
+        case "$g" in
+            golem- | golem-*[!0-9]*) ;;
+            golem-*)
+                owner_visible "$g" "$OWNER_ALL" || continue
+                if [ "$OWNER_ALL" = 1 ]; then
+                    msg="$msg [owner: $(owner_of "$g")]"
+                elif [ -n "$me" ]; then
+                    o="$(owner_of "$g")"
+                    [ "$o" = unknown ] && msg="$msg [owner: unknown]"
+                fi
+                ;;
+        esac
+        command printf '%s\t%s\n' "$g" "$msg"
+    done
+    return 0
+}
+
 # Print the current set of live golem-* sessions sitting at a prompt overlay,
 # one "<golem>\t<message>" line each. No-op (success) when tmux is absent.
 #
@@ -572,7 +642,7 @@ emit_transitions() {
 panes_snapshot() {
     command -v tmux >/dev/null 2>&1 || return 0
     local sessions sess pane root
-    sessions="$(tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' || true)"
+    sessions="$(owner_sessions)"
     [ -z "$sessions" ] && return 0
     # Empty root just disables the #1203 activity gate (fail open to the alert).
     root="$(repo_root 2>/dev/null || true)"
@@ -887,7 +957,7 @@ liveness_snapshot() {
             [ -z "$sess" ] && continue
             n="${sess#golem-}"
             _set_has "$golems" "$n" || golems="${golems}${n} "
-        done < <(tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' || true)
+        done < <(owner_sessions)
     fi
     if [ -n "$status_dir" ] && [ -d "$status_dir" ]; then
         for f in "$status_dir"/golem-*.json "$status_dir"/issue-*.json; do
@@ -898,8 +968,12 @@ liveness_snapshot() {
             n="${n%.json}"
             case "$n" in
                 '' | *[!0-9]*) continue ;;
-                *) _set_has "$golems" "$n" || golems="${golems}${n} " ;;
             esac
+            _set_has "$golems" "$n" && continue
+            # #1360: a cache-only golem (headless, or its session gone) is
+            # scoped like a live one — another orchestrator's stays out.
+            owner_visible "golem-$n" "$OWNER_ALL" || continue
+            golems="${golems}${n} "
         done
     fi
     # Empty set is exactly the sentinel single space.
@@ -1155,6 +1229,22 @@ liveness_summary() {
 # test never triggers the snapshot loops or the `exit` calls below.
 if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
 
+    # --all (#1360) is accepted in any position and stripped before the
+    # positional parse below, so `<mode> [--emit-existing]` keeps its shape. The
+    # rotate-through-`set --` form avoids an array, whose empty expansion trips
+    # `set -u` on bash 3.2.
+    _argc=$#
+    while [ "$_argc" -gt 0 ]; do
+        _a="$1"
+        shift
+        _argc=$((_argc - 1))
+        if [ "$_a" = --all ]; then
+            OWNER_ALL=1
+        else
+            set -- "$@" "$_a"
+        fi
+    done
+
     mode="--once"
     case "${1:-}" in
         --once | --stream | --once-panes | --stream-panes | --once-liveness | --stream-liveness) mode="$1" ;;
@@ -1194,14 +1284,17 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
 
     status_dir="$(resolve_status_dir || true)"
     feed="${status_dir:+$status_dir/feed.jsonl}"
+    # The owner lookup's cache fallback reads the same status dir; resolve it
+    # once here instead of once per golem per poll.
+    OWNER_STATUS_DIR="${OWNER_STATUS_DIR:-$status_dir}"
 
     case "$mode" in
         --once)
-            [ -n "$feed" ] && feed_snapshot_live "$feed"
+            [ -n "$feed" ] && feed_snapshot_live "$feed" | owner_scope
             exit 0
             ;;
         --once-panes)
-            panes_snapshot
+            panes_snapshot | owner_scope
             exit 0
             ;;
         --stream)
@@ -1210,10 +1303,10 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             # only genuine transitions thereafter. feed_snapshot_live
             # applies the #446 ghost filter so a torn-down golem never streams as a
             # fresh transition.
-            [ -n "$feed" ] && emit_transitions "$(feed_snapshot_live "$feed")" "$prime"
+            [ -n "$feed" ] && emit_transitions "$(feed_snapshot_live "$feed" | owner_scope)" "$prime"
             while :; do
                 "$SLEEP" "$interval"
-                [ -n "$feed" ] && emit_transitions "$(feed_snapshot_live "$feed")" 0
+                [ -n "$feed" ] && emit_transitions "$(feed_snapshot_live "$feed" | owner_scope)" 0
             done
             ;;
         --stream-panes)
@@ -1233,15 +1326,15 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             # a subshell. confirm_turn_end writes CONFIRMED_SNAPSHOT; emit_transitions
             # reads it.
             confirm_turn_end "$(panes_snapshot)"
-            emit_transitions "$CONFIRMED_SNAPSHOT" "$prime"
+            emit_transitions "$(owner_scope <<<"$CONFIRMED_SNAPSHOT")" "$prime"
             while :; do
                 "$SLEEP" "$interval"
                 confirm_turn_end "$(panes_snapshot)"
-                emit_transitions "$CONFIRMED_SNAPSHOT" 0
+                emit_transitions "$(owner_scope <<<"$CONFIRMED_SNAPSHOT")" 0
             done
             ;;
         --once-liveness)
-            liveness_snapshot "$status_dir" "$feed"
+            liveness_snapshot "$status_dir" "$feed" | owner_scope
             exit 0
             ;;
         --stream-liveness)
@@ -1261,13 +1354,13 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             # --stream / --stream-panes arms — it MUST run in THIS shell, not a
             # subshell; only the inner liveness_snapshot capture is a subshell.
             snap="$(liveness_snapshot "$status_dir" "$feed")"
-            emit_transitions "$(liveness_stabilize "$snap")" 1
+            emit_transitions "$(liveness_stabilize "$snap" | owner_scope)" 1
             summary_enabled "$summary_interval" && liveness_summary "$snap"
             since_summary=0
             while :; do
                 "$SLEEP" "$heartbeat_interval"
                 snap="$(liveness_snapshot "$status_dir" "$feed")"
-                emit_transitions "$(liveness_stabilize "$snap")" 0
+                emit_transitions "$(liveness_stabilize "$snap" | owner_scope)" 0
                 since_summary=$((since_summary + heartbeat_interval))
                 if summary_due "$since_summary" "$summary_interval"; then
                     liveness_summary "$snap"
