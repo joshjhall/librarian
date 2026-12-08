@@ -490,16 +490,36 @@ test_report_does_not_retry_an_auth_failure() {
         assert_contains "$RP_OUT" "auth/permission error" "auth signal '$msg' names the real cause"
     done
 
-    # A secondary rate limit is ALSO an HTTP 403, but transient: it must take
-    # the retry path, and here the unlabelled retry lands.
-    d="$WORKDIR/gh-ratelimit"
-    gh_stub "$d" none nolabel-msg
+    # A rate limit is ALSO an HTTP 403, but transient: it must take the retry
+    # path. Primary, secondary and capitalised wordings each, so narrowing the
+    # arm to one of them fails here; in this stub the unlabelled retry lands.
+    i=0
+    for msg in "HTTP 403: You have exceeded a secondary rate limit." \
+        "HTTP 403: API rate limit exceeded for installation ID 1." \
+        "HTTP 403: Rate limit exceeded"; do
+        i=$((i + 1))
+        d="$WORKDIR/gh-ratelimit-$i"
+        gh_stub "$d" none nolabel-msg
+        printf '%s\n' "$msg" >"$d/err"
+        report "$d"
+        assert_equals "0" "$RP_RC" "rate limit '$msg' is retried and the issue still opens"
+        assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+            "rate limit '$msg' is retried unlabelled"
+        assert_not_contains "$RP_OUT" "auth/permission error" "rate limit '$msg' is not reported as auth"
+    done
+
+    # The likely real outcome inside a rate-limit window: the immediate retry
+    # is limited too. Still loud, still no auth or label blame.
+    d="$WORKDIR/gh-ratelimit-twice"
+    gh_stub "$d" none msg
     printf '%s\n' "HTTP 403: You have exceeded a secondary rate limit." >"$d/err"
     report "$d"
-    assert_equals "0" "$RP_RC" "a rate-limit 403 is retried and the issue still opens"
+    assert_equals "2" "$RP_RC" "a rate limit on both creates exits 2"
     assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
-        "a rate-limit 403 is retried unlabelled"
-    assert_not_contains "$RP_OUT" "auth/permission error" "a rate limit is not reported as auth"
+        "a rate-limited create is retried once"
+    assert_contains "$RP_OUT" "failed twice (with and without labels)" \
+        "and the final error says both attempts failed"
+    assert_not_contains "$RP_OUT" "auth/permission error" "and does not call it auth"
 }
 
 test_report_fails_loud_when_gh_fails() {
