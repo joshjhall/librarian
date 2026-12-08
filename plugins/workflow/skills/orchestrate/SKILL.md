@@ -130,7 +130,9 @@ Authoritative status comes from **PR + issue-label state**; the
 
 When an earlier PR merges, later PRs touching the same files fall behind base.
 Detect and rebase them — without merging anything into the orchestrator branch.
-Rebase only golems you own: run `golem-owner.sh require {N} --action rebase` per PR first and drop any that exit 4 (`ownership-protocol.md`).
+Rebase only golems you own: per PR, run
+`${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action rebase` first;
+exit 4, or a guard that cannot run, drops that PR (`ownership-protocol.md`).
 
 1. **Resolve each PR's worktree** before invoking the harness. The rebase-agent
    must be told an explicit working directory — it must never improvise a

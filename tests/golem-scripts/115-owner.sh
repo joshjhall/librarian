@@ -442,9 +442,15 @@ test_owner_prose_writes_name_the_guard() {
     local skills="$SCRIPTS/../skills/orchestrate" f
     for f in SKILL.md train-protocol.md pool-train-protocol.md; do
         assert_file_exists "$skills/$f" "the protocol doc $f exists"
-        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "golem-owner.sh require {N} --action" \
-            "$f runs the owner guard before its prose-only golem write"
+        # The full plugin-root path: a bare `golem-owner.sh` is not on PATH in a
+        # marketplace install, so an agent following the step would skip it.
+        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" '${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh' \
+            "$f spells the guard with its resolvable plugin-root path"
+        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "a guard that cannot run" \
+            "$f says a guard that cannot run stops the write"
     done
+    assert_contains "$(command cat "$skills/pool-train-protocol.md")" "--action rebase|train-merge" \
+        "the pool names the concrete actions, not a placeholder"
     assert_contains "$(command cat "$skills/SKILL.md")" "--action rebase" "Phase R guards the rebase dispatch"
     assert_contains "$(command cat "$skills/train-protocol.md")" "--action train-merge" "the train guards each merge"
 }
