@@ -117,6 +117,8 @@ run_fragment_test test_cross_check_errors_fail_loud "cross-check errors / hang /
 run_fragment_test test_cross_check_latest_run_per_workflow_wins "cross-check: latest run per workflow decides"
 run_fragment_test test_missing_required_check_is_pending "missing required check -> pending, not pass"
 run_fragment_test test_require_check_usage_errors "bad --require-check / env names -> exit 2"
-run_fragment_test test_required_checks_noted_in_fallback "required checks are named as unverifiable in the fallback"
+run_fragment_test test_required_checks_fail_closed_in_fallback "declared required checks fail closed under the PAT fallback (#1347)"
+run_fragment_test test_allow_unverified_required_opt_in "--allow-unverified-required / env opt-in -> required_verified=0"
+run_fragment_test test_required_verified_on_checks_path "checks-API pass -> required_verified=1, none declared -> -"
 
 generate_report

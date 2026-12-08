@@ -22,6 +22,7 @@
 #              [--interval S] [--repo OWNER/NAME] [--require-checks-api]
 #              [--expect-head SHA] [--require-check NAME]...
 #              [--ignore-check NAME]...
+#              [--allow-unverified-required]
 #
 #   --elapsed-min / --extensions-used resume an earlier wait (after an L1-L2
 #   checkpoint "Extend", re-invoke with the values this script printed).
@@ -32,6 +33,8 @@
 #   (repeatable; see "Same head after a rerun" below).
 #   --ignore-check names a check whose result does not count (repeatable; see
 #   "Tiered CI" below).
+#   --allow-unverified-required lets the Actions fallback judge a wait that
+#   declared required checks it cannot see (#1347; refused by default).
 #
 # Stdout: `key=value` lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   result           pass | fail | pending
@@ -43,6 +46,10 @@
 #   source           checks | actions — which API decided `result` (below)
 #   head             the PR head SHA `result` was computed for — compare it
 #                    with the SHA you merge (`gh pr merge --match-head-commit`)
+#   required_verified  1 — the declared required checks were checked;
+#                    0 — they were NOT (Actions fallback, only reachable with
+#                    --allow-unverified-required); `-` — none were declared.
+#                    Never merge on 0 as if the gate had passed.
 #
 # Exit codes — each one a distinct next action for the caller:
 #   0  CI passed             -> proceed to the review loop
@@ -79,7 +86,13 @@
 # not be read, or a full page, is exit 3. (2) --require-check NAME (or
 # LIBRARIAN_CI_WAIT_REQUIRED_CHECKS, comma-separated): a named check that is
 # not listed is pending, never pass. The Actions fallback cannot see job names,
-# so there it is announced as unverifiable rather than faked.
+# so a declared gate there FAILS CLOSED (#1347): exit 3 at the switch, before any
+# run is read — the switch is sticky, so the gate can never become verifiable in
+# this invocation and waiting out CI first would only spend the budget. Reporting
+# it on stderr alone (the #1338 shape) let a caller reading only the exit code
+# and stdout treat an unchecked gate as passed. --allow-unverified-required (or
+# the env below) restores judging by runs, and the result then carries
+# required_verified=0 so the gap is on stdout, not just stderr.
 #
 # Tiered CI (#1329). A repo that narrows PR runs makes its aggregate Merge gate
 # RED on every narrowed run, by design: only a full run may satisfy the required
@@ -110,6 +123,8 @@
 #   LIBRARIAN_CI_WAIT_REQUIRED_CHECKS=a,b — same as --require-check a
 #   --require-check b (added to any flags given).
 #   LIBRARIAN_CI_WAIT_IGNORED_CHECKS=a,b — same, for --ignore-check.
+#   LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 — same as
+#   --allow-unverified-required.
 #
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
@@ -129,10 +144,11 @@ USAGE="Usage: ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
                   [--interval S] [--repo OWNER/NAME] [--require-checks-api]
                   [--expect-head SHA] [--require-check NAME]...
                   [--ignore-check NAME]...
+                  [--allow-unverified-required]
 env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      (read by ci-wait-timeout.sh), LIBRARIAN_CI_WAIT_POLL_TIMEOUT,
      LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS,
-     LIBRARIAN_CI_WAIT_IGNORED_CHECKS"
+     LIBRARIAN_CI_WAIT_IGNORED_CHECKS, LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED"
 
 die_usage() {
     command printf 'ci-wait: %s\n%s\n' "$1" "$USAGE" >&2
@@ -164,6 +180,7 @@ repo=""
 expect_head=""
 expect_head_set=0
 require_checks="${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}"
+allow_unverified="${LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED:-0}"
 # required_jq: the declared check names as a jq array body of string literals.
 required_jq=""
 required_n=0
@@ -229,6 +246,10 @@ while [ "$#" -gt 0 ]; do
             require_checks=1
             shift
             ;;
+        --allow-unverified-required)
+            allow_unverified=1
+            shift
+            ;;
         -h | --help)
             command printf '%s\n' "$USAGE"
             exit 0
@@ -283,6 +304,10 @@ EOF
 case "$require_checks" in
     0 | 1) ;;
     *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$require_checks'" ;;
+esac
+case "$allow_unverified" in
+    0 | 1) ;;
+    *) die_usage "LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED must be 0 or 1, got '$allow_unverified'" ;;
 esac
 is_nonneg_int "$POLL_TIMEOUT_SECS" && [ "$POLL_TIMEOUT_SECS" -ge 1 ] ||
     die_usage "LIBRARIAN_CI_WAIT_POLL_TIMEOUT must be an integer >= 1, got '$POLL_TIMEOUT_SECS'"
@@ -593,8 +618,15 @@ EOF
 }
 
 emit() {
-    command printf 'result=%s\nverdict=%s\nelapsed_min=%s\nextensions_used=%s\nceiling_min=%s\nsource=%s\nhead=%s\n' \
-        "$1" "$verdict" "$elapsed" "$ext_used" "$ceiling" "$source" "$head"
+    # required_verified (#1347): `-` with nothing declared, else 1 only when the
+    # checks API — the one source that sees check names — decided the result.
+    local rv="-"
+    if [ "$required_n" -gt 0 ]; then
+        rv=0
+        [ "$source" = checks ] && rv=1
+    fi
+    command printf 'result=%s\nverdict=%s\nelapsed_min=%s\nextensions_used=%s\nceiling_min=%s\nsource=%s\nhead=%s\nrequired_verified=%s\n' \
+        "$1" "$verdict" "$elapsed" "$ext_used" "$ceiling" "$source" "$head" "$rv"
 }
 
 # --- Loop -----------------------------------------------------------------------
@@ -616,8 +648,15 @@ while :; do
         if [ "$polled" = pat-refused ]; then
             source="actions"
             command printf '%s\n' "ci-wait: checks API refused this token (fine-grained PAT: checks=read is App-only); falling back to GitHub Actions runs on the PR head — commit statuses and third-party app checks are NOT covered (--require-checks-api disables this)" >&2
+            if [ "$required_n" -gt 0 ] && [ "$allow_unverified" = 0 ]; then
+                # Fail closed (#1347): a declared gate that cannot be seen must
+                # not read as passed. Exit 3 is "never a green" to every caller.
+                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) (%s) cannot be verified — refusing rather than judging by workflow runs; pass --allow-unverified-required (or LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1) to accept an unverified result, which then prints required_verified=0\n' \
+                    "$required_n" "$required_jq" >&2
+                exit 3
+            fi
             [ "$required_n" -eq 0 ] ||
-                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only\n' "$required_n" >&2
+                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only (--allow-unverified-required); the result carries required_verified=0\n' "$required_n" >&2
         fi
     fi
     if [ "$source" = actions ]; then

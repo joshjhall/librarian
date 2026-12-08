@@ -14,6 +14,8 @@
 #     job is ignored. A startup failure (no failing job) is never excused, and a
 #     job read that fails excuses nothing (exit 3);
 #   - a name both required and ignored, or an empty/quoted name, is a usage error.
+#   - under the PAT fallback, how --ignore-check meets #1347's fail-closed
+#     required checks (see the section header below).
 #
 # A separate suite from validate-ci-wait.sh, which is over its size budget. Its
 # own gh stub applies the SCRIPT'S jq with a real jq, as that suite does.
@@ -107,6 +109,7 @@ RC=0
 run_cw() {
     RC=0
     OUT="$(command env -uBASH_ENV -uLIBRARIAN_CI_WAIT_IGNORED_CHECKS -uLIBRARIAN_CI_WAIT_REQUIRED_CHECKS \
+        -uLIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED \
         CWI_SB="$SB/state" CWI_JQ="$JQ" CWI_SHA="$SHA" PATH="$STUB_BIN:$PATH" \
         "$CW" 7 --level 4 --interval 0 --expect-head "$SHA" "$@" 2>&1)" || RC=$?
 }
@@ -234,6 +237,94 @@ test_actions_unreadable_jobs_fail_loud() {
     assert_not_contains "$OUT" "result=pass" "never a pass"
 }
 
+# --- Ignore x require under the PAT fallback (#1347) --------------------------------
+# #1347 made a declared required check fail closed (exit 3) when the Actions
+# fallback engages, since that fallback cannot see job names. These pin how
+# that meets --ignore-check, the flag a tiered repo's review wait passes:
+#   - --ignore-check alone (what merge-step.md runs) declares nothing, so the
+#     fallback and its job-level excusal run exactly as before;
+#   - one name both ignored and required is #1329's usage error (exit 2), decided
+#     at parse time, so it precedes the fail-closed exit and no gh call is made;
+#   - a DIFFERENT required name still fails closed: ignoring one check does not
+#     make another visible, and no run or job is read;
+#   - with --allow-unverified-required the excusal decides, marked unverified.
+
+# kv <key> — the value of OUT's `key=value` line, matched as a WHOLE line.
+# OUT merges stderr, and the opt-in's stderr note itself says
+# "required_verified=0", so a substring assertion passed even with the stdout key
+# mutated to 1 (caught by mutation testing).
+kv() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in "$1="*) command printf '%s' "${line#"$1"=}" && return 0 ;; esac
+    done <<KV
+$OUT
+KV
+    return 1
+}
+
+# excused_fixture — one failed run whose only failing job is the Merge gate.
+excused_fixture() {
+    reset PAT403 "[$(run 5 CI completed failure)]"
+    command printf '{"jobs":[%s,%s]}\n' "$(job 'Skill/agent quality gates (30-scanners)' success)" "$(job 'Merge gate' failure)" >"$SB/state/jobs.5"
+}
+
+# run_cw_required <required-env> <args>... — run_cw with LIBRARIAN_CI_WAIT_REQUIRED_CHECKS set.
+run_cw_required() {
+    local req="$1"
+    shift
+    RC=0
+    OUT="$(command env -uBASH_ENV -uLIBRARIAN_CI_WAIT_IGNORED_CHECKS -uLIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED \
+        LIBRARIAN_CI_WAIT_REQUIRED_CHECKS="$req" \
+        CWI_SB="$SB/state" CWI_JQ="$JQ" CWI_SHA="$SHA" PATH="$STUB_BIN:$PATH" \
+        "$CW" 7 --level 4 --interval 0 --expect-head "$SHA" "$@" 2>&1)" || RC=$?
+}
+
+test_pat_merge_step_ignore_alone_is_unaffected() {
+    need_jq || return 0
+    excused_fixture
+    run_cw --ignore-check "Merge gate"
+    assert_exit 0 "$RC" "merge-step's --ignore-check alone still passes on an excused run under a PAT"
+    assert_equals "-" "$(kv required_verified)" "nothing declared, so nothing is unverified"
+    assert_contains "$(command cat "$SB/state/gh.log")" "run view" "the excusal really ran"
+}
+
+test_pat_same_name_required_and_ignored_is_usage() {
+    need_jq || return 0
+    excused_fixture
+    run_cw --ignore-check "Merge gate" --require-check "Merge gate"
+    assert_exit 2 "$RC" "flag: same name required + ignored under a PAT is the usage error, not exit 3"
+    assert_contains "$OUT" "both required and ignored" "the usage message, not the #1347 refusal"
+    assert_equals "" "$(command cat "$SB/state/gh.log")" "decided before any gh call"
+    excused_fixture
+    run_cw_required "Merge gate" --ignore-check "Merge gate"
+    assert_exit 2 "$RC" "env: an exported required Merge gate + merge-step's --ignore-check is the same usage error"
+    assert_equals "" "$(command cat "$SB/state/gh.log")" "env spelling: decided before any gh call"
+}
+
+test_pat_disjoint_required_still_fails_closed() {
+    need_jq || return 0
+    excused_fixture
+    run_cw --ignore-check "Merge gate" --require-check "Deploy"
+    assert_exit 3 "$RC" "flag: a different required check fails closed under a PAT despite --ignore-check"
+    assert_contains "$OUT" "allow-unverified-required" "the refusal names the opt-in"
+    assert_not_contains "$OUT" "result=pass" "never a pass"
+    assert_not_contains "$(command cat "$SB/state/gh.log")" "run " "refused before any run or job read"
+    excused_fixture
+    run_cw_required "Deploy" --ignore-check "Merge gate"
+    assert_exit 3 "$RC" "env: a different required check fails closed the same way"
+    assert_not_contains "$(command cat "$SB/state/gh.log")" "run " "env spelling: no run or job read"
+}
+
+test_pat_disjoint_required_with_opt_in_uses_excusal() {
+    need_jq || return 0
+    excused_fixture
+    run_cw --ignore-check "Merge gate" --require-check "Deploy" --allow-unverified-required
+    assert_exit 0 "$RC" "opt-in: the excusal decides the fallback wait"
+    assert_equals "0" "$(kv required_verified)" "and the unchecked gate is on stdout"
+    assert_contains "$(command cat "$SB/state/gh.log")" "run view" "the excusal really ran"
+}
+
 # --- Usage ------------------------------------------------------------------------
 
 test_usage_errors() {
@@ -258,6 +349,10 @@ run_test test_actions_other_failing_job_is_not_excused "actions: another failing
 run_test test_actions_failure_without_failing_job_is_not_excused "actions: a failure with no failing job is never excused"
 run_test test_actions_only_the_excused_run_is_excused "actions: only the excused run is excused"
 run_test test_actions_unreadable_jobs_fail_loud "actions: an unreadable job list is exit 3"
+run_test test_pat_merge_step_ignore_alone_is_unaffected "PAT: merge-step's --ignore-check alone is unaffected by #1347"
+run_test test_pat_same_name_required_and_ignored_is_usage "PAT: same name required + ignored -> exit 2 before any gh call"
+run_test test_pat_disjoint_required_still_fails_closed "PAT: a different required check still fails closed (#1347)"
+run_test test_pat_disjoint_required_with_opt_in_uses_excusal "PAT: opt-in -> excusal decides, required_verified=0"
 run_test test_usage_errors "usage: conflicting, empty or quoted names exit 2"
 
 generate_report

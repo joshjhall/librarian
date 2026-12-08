@@ -142,11 +142,82 @@ test_require_check_usage_errors() {
     assert_equals "0" "$(polls)" "usage errors stop before any poll"
 }
 
-test_required_checks_noted_in_fallback() {
+# run_scrubbed <env-assignments>... -- <args>... — run_cw with the opt-in env
+# scrubbed first, so an operator's exported opt-in cannot turn a fail-closed
+# assertion green. Assignments before `--` are applied after the scrub.
+run_scrubbed() {
+    local envs=()
+    while [ "$1" != -- ]; do
+        envs+=("$1")
+        shift
+    done
+    shift
+    RC=0
+    OUT="$(cw_env env -uLIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED -uLIBRARIAN_CI_WAIT_REQUIRED_CHECKS \
+        ${envs[@]+"${envs[@]}"} "$CW" "$@" --interval 0 2>&1)" || RC=$?
+}
+
+# #1347: under the PAT fallback a declared required check cannot be seen, so the
+# wait refuses (exit 3) BEFORE reading any run — a green run must not pass it.
+test_required_checks_fail_closed_in_fallback() {
     need_jq || return 0
     reset 'PAT403'
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
-    run_cw 7 --level 3 --require-check "Merge gate"
-    assert_exit 0 "$RC" "the fallback still judges by Actions runs"
-    assert_contains "$OUT" "cannot see job names" "the unverifiable required check is named, not faked"
+    run_scrubbed -- 7 --level 3 --require-check "Merge gate"
+    assert_exit 3 "$RC" "--require-check under the Actions fallback fails closed"
+    assert_contains "$OUT" "cannot be verified" "the refusal names why"
+    assert_contains "$OUT" "--allow-unverified-required" "the refusal names the opt-in"
+    assert_not_contains "$OUT" "result=pass" "no pass verdict reaches stdout"
+    assert_equals "0" "$(runs_calls)" "refused at the switch, before any run is read"
+    # The env spelling is the same declaration and refuses the same way.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_scrubbed LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='Merge gate,Deploy' -- 7 --level 3
+    assert_exit 3 "$RC" "LIBRARIAN_CI_WAIT_REQUIRED_CHECKS under the fallback fails closed"
+    assert_contains "$OUT" "2 required check(s)" "both env names are counted"
+    # No declaration: the fallback still passes on green runs, unchanged.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_scrubbed -- 7 --level 3
+    assert_exit 0 "$RC" "nothing declared: the fallback judges by runs as before"
+    assert_equals "-" "$(val required_verified "$OUT")" "nothing declared -> required_verified=-"
+}
+
+# The opt-in (flag or env) restores judging by runs, and says so on STDOUT.
+test_allow_unverified_required_opt_in() {
+    need_jq || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_scrubbed -- 7 --level 3 --require-check "Merge gate" --allow-unverified-required
+    assert_exit 0 "$RC" "the flag opt-in judges by Actions runs"
+    assert_equals "0" "$(val required_verified "$OUT")" "an opted-in fallback pass is required_verified=0"
+    assert_equals "actions" "$(val source "$OUT")" "and names its source"
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='Merge gate' -- 7 --level 3
+    assert_exit 0 "$RC" "the env opt-in judges by Actions runs"
+    assert_equals "0" "$(val required_verified "$OUT")" "env opt-in pass is required_verified=0"
+    # The opt-in does not soften a red run.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed failure)]"
+    run_scrubbed -- 7 --level 3 --require-check "Merge gate" --allow-unverified-required
+    assert_exit 1 "$RC" "an opted-in fallback still fails on a red run"
+    # A value other than 0/1 is a usage error, before any poll.
+    reset "$GREEN"
+    run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=yes -- 7 --level 3
+    assert_exit 2 "$RC" "a non-0/1 opt-in env is a usage error"
+    assert_equals "0" "$(polls)" "and stops before polling"
+}
+
+# The checks API sees names, so a declared gate it passed is verified.
+test_required_verified_on_checks_path() {
+    need_jq || return 0
+    reset '[{"bucket":"pass","name":"lint"},{"bucket":"pass","name":"Merge gate"}]'
+    run_scrubbed -- 7 --level 3 --require-check "Merge gate"
+    assert_exit 0 "$RC" "required check listed green -> pass"
+    assert_equals "1" "$(val required_verified "$OUT")" "checks-API pass with a declared gate -> required_verified=1"
+    reset '[{"bucket":"pass","name":"lint"}]'
+    run_scrubbed -- 7 --level 3
+    assert_exit 0 "$RC" "nothing declared -> pass"
+    assert_equals "-" "$(val required_verified "$OUT")" "nothing declared -> required_verified=-"
 }
