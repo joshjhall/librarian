@@ -268,6 +268,8 @@ test_run_forces_full_and_clears_inherited_scope() {
 #          | "nolabel-nocomment" (as nolabel, and every comment fails too)
 #          | "fail" is an HTTP 403 on every write (auth/permission: never retried);
 #            "fail500" an HTTP 500 on every write (non-auth: retried once)
+#          | "msg" (every write fails with the text of <dir>/err)
+#          | "nolabel-msg" (a labelled create fails with <dir>/err; the rest succeed)
 gh_stub() {
     command mkdir -p "$1"
     command cat >"$1/gh" <<EOF
@@ -288,6 +290,13 @@ case "\$1 \$2" in
             *) echo "$2"; exit 0 ;;
         esac ;;
     "issue create"|"issue comment")
+        [ "$3" = msg ] && { cat "$1/err" >&2; exit 1; }
+        if [ "$3" = nolabel-msg ]; then
+            case " \$* " in
+                *" --label "*) cat "$1/err" >&2; exit 1 ;;
+            esac
+            echo "https://example.invalid/issues/99"; exit 0
+        fi
         if [ "$3" = nolabel-multi ]; then
             case " \$* " in
                 *" --label "*) printf '\nfirst \`@someone\` line\nsecond-err-line\n' >&2; exit 1 ;;
@@ -462,6 +471,35 @@ test_report_does_not_retry_an_auth_failure() {
         "the final error says both attempts failed and quotes the first"
     assert_contains "$RP_OUT" "retry error: HTTP 500" "and quotes the retry's error"
     assert_not_contains "$RP_OUT" "labelled (" "and drops the label-blaming framing"
+
+    # Every auth/permission signal, one message per pattern, so dropping or
+    # mistyping any single arm fails here (gh's real wording where known).
+    local i=0 msg
+    for msg in "HTTP 401" "Bad credentials" \
+        "To get started with GitHub CLI, please run:  gh auth login" \
+        "GraphQL: Resource not accessible by integration (createIssue)" \
+        "the 'o/r' repository has disabled issues"; do
+        i=$((i + 1))
+        d="$WORKDIR/gh-auth-$i"
+        gh_stub "$d" none msg
+        printf '%s\n' "$msg" >"$d/err"
+        report "$d"
+        assert_equals "2" "$RP_RC" "auth signal '$msg' exits 2"
+        assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" \
+            "auth signal '$msg' is not retried"
+        assert_contains "$RP_OUT" "auth/permission error" "auth signal '$msg' names the real cause"
+    done
+
+    # A secondary rate limit is ALSO an HTTP 403, but transient: it must take
+    # the retry path, and here the unlabelled retry lands.
+    d="$WORKDIR/gh-ratelimit"
+    gh_stub "$d" none nolabel-msg
+    printf '%s\n' "HTTP 403: You have exceeded a secondary rate limit." >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a rate-limit 403 is retried and the issue still opens"
+    assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "a rate-limit 403 is retried unlabelled"
+    assert_not_contains "$RP_OUT" "auth/permission error" "a rate limit is not reported as auth"
 }
 
 test_report_fails_loud_when_gh_fails() {

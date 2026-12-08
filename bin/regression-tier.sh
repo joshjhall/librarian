@@ -196,8 +196,11 @@ added below as a comment."
         # label-shaped message would point the operator at the wrong cause
         # (#1364). Fail loud now, before any label wording is printed. Matched
         # on the whole output; an error matching none of these still retries,
-        # where a miss costs only one redundant call.
+        # where a miss costs only one redundant call. A rate limit is checked
+        # first: GitHub reports a secondary rate limit as an HTTP 403 too, but
+        # it is transient, so it takes the retry path like any other failure.
         case "$out" in
+            *"rate limit"*) ;;
             *"HTTP 401"* | *"HTTP 403"* | *"Bad credentials"* | *"gh auth login"* | \
                 *"Resource not accessible"* | *"disabled issues"*)
                 command printf 'ERROR: gh issue create failed with an auth/permission error (not retried; the labels are not the cause): %s\n' \
