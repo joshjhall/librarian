@@ -171,6 +171,7 @@ fi
 run_fragment_test test_launch_no_arg_exits_2 "golem-launch: no subcommand exits 2"
 run_fragment_test test_launch_bad_subcommand_exits_2 "golem-launch: unknown subcommand exits 2"
 run_fragment_test test_launch_print_emits_new_session "golem-launch: print <N> emits a tmux new-session line"
+run_fragment_test test_launch_print_quotes_status_dir "golem-launch print: the status-dir stamp is one single-quoted word, never expanded (#1360)"
 run_fragment_test test_launch_print_payload_is_argv_sh_c "golem-launch: the printed line hands tmux argv sh -c, never a one-string command (#1159)"
 run_fragment_test test_launch_print_non_numeric_exits_2 "golem-launch: print with a non-numeric issue exits 2"
 run_fragment_test test_launcher_stderr_namespaces_orchestrate "golem-launch: operator-facing stderr namespaces /orchestrate (#584)"
@@ -817,5 +818,6 @@ run_fragment_test test_owner_relaunch_forwards_cross_owner "golem-handoff-relaun
 run_fragment_test test_owner_mode_fix_skips_peer_golem "golem-mode-check: --fix never corrects a peer's golem, by default or under --all (#1360)"
 run_fragment_test test_owner_mode_fix_skips_unknown_golem "golem-mode-check: --fix reports, never corrects, an unknown-owner golem (#1360)"
 run_fragment_test test_owner_mode_fix_corrects_own_golem "golem-mode-check: --fix still corrects my own golem (#1360)"
+run_fragment_test test_owner_override_action_sanitized_without_jq "ownership (#1360): a quote-bearing --action cannot forge or break a no-jq override feed line"
 
 generate_report

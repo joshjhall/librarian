@@ -180,7 +180,11 @@ owner_feed_line() {
 # to BOTH owners' feeds: mine (the caller's status dir) and the golem's
 # (@golem_status_dir), so the owning orchestrator sees who touched its golem.
 owner_log_override() {
-    local g="$1" owner="$2" action="$3" reason line mine theirs
+    local g="$1" owner="$2" action reason line mine theirs
+    # The action reaches the no-jq hand-built JSON too: sanitize it like the ids,
+    # or a quote in it forges/breaks a feed line, and one bad line makes the
+    # whole `jq -rs` feed read fail — every pending gate vanishes from BLOCKED.
+    action="$(owner_sanitize "$3")"
     reason="${4//[![:print:]]/}"
     reason="${reason//[\"\\]/}"
     line="$(owner_feed_line "$g" "CROSS-OWNER: $(owner_self) did $action on $g owned by $owner — $reason")"

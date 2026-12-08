@@ -388,3 +388,26 @@ test_owner_mode_fix_corrects_own_golem() {
     assert_contains "$RUN_OUT" "auto-corrected" "the correction is reported"
     assert_contains "$(command cat "$sb/send-keys.log" 2>/dev/null)" "BTab" "the mode-cycle keystroke was sent"
 }
+
+# A quote-bearing --action must not reach the no-jq hand-built feed line raw:
+# one malformed line makes gate-watch's whole `jq -rs` feed read fail, so every
+# pending gate drops off BLOCKED. Run the override with jq OFF the PATH and
+# require each written line to parse.
+test_owner_override_action_sanitized_without_jq() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq needed to PARSE the written line (the writer runs without it)"
+        return 0
+    fi
+    local sb bin t line
+    new_sandbox sb
+    bin="$sb/nojq-bin"
+    command mkdir -p "$bin" "$sb/feeds"
+    for t in date mkdir; do command ln -s "$(command -v "$t")" "$bin/$t"; done
+    /usr/bin/env -uBASH_ENV PATH="$bin" OWNER_STATUS_DIR="$sb/feeds" GOLEM_ORCHESTRATOR=me \
+        "$BASH" -c '. "$1"; owner_log_override golem-7 peer "$2" "why"' _ \
+        "$OWNER_CLI" 'x","event":"gate","y":"\' 2>/dev/null
+    assert_file_exists "$sb/feeds/feed.jsonl" "the override was logged without jq"
+    line="$(command cat "$sb/feeds/feed.jsonl" 2>/dev/null)"
+    assert_equals "override" "$(command printf '%s' "$line" | jq -r '.event' 2>/dev/null)" \
+        "the line parses and its event is NOT forged to gate"
+}

@@ -689,7 +689,9 @@ launch_line() {
     id="$(owner_self)"
     [ -n "$id" ] && orch_env=" -e GOLEM_ORCHESTRATOR=$id"
     while IFS="$_TAB" read -r opt val; do
-        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =golem-$n $opt \"$val\""
+        # _sh_quote, not literal "…": the status dir is a repo PATH, which may
+        # carry `$`, a backtick or `"` that a pasted line would expand.
+        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =golem-$n $opt $(_sh_quote "$val")"
     done < <(golem_stamps "$id" "$root")
     command printf '%s' \
         "tmux new-session -d -s golem-$n -c \"$wt\" -e GOLEM_ID=golem-$n$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"

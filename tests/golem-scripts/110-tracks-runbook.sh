@@ -225,7 +225,7 @@ test_runbook_head_command_matches_golem_launch_print() {
     # orchestrator carries its pin, so a pasted lane is owned, not `unknown`.
     GOLEM_ORCHESTRATOR=orch-a run_in "$sb" "$LAUNCH" print 77 --level 2
     expected="$RUN_OUT"
-    assert_contains "$expected" "@golem_orchestrator \"orch-a\"" "control: the reference line is owned"
+    assert_contains "$expected" "@golem_orchestrator 'orch-a'" "control: the reference line is owned"
     GOLEM_ORCHESTRATOR=orch-a run_runbook "$sb" render --no-staleness
     assert_contains "$RUN_OUT" "$expected" \
         "an owned runbook line is byte-identical to golem-launch.sh print, owner stamps included"
