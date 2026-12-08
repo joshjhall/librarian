@@ -1,0 +1,197 @@
+# shellcheck shell=bash
+# Shared sandbox plumbing for the ci-wait.sh test fragments (issue #1290 —
+# extracted from tests/validate-ci-wait.sh). Sourced, not executed.
+#
+# Sourced by tests/validate-ci-wait.sh BEFORE its area fragments under
+# tests/ci-wait/. Only helpers used by two or more fragments live here; a
+# single-area helper stays in its fragment so this library does not accrete
+# single-use code. (runs/run_json/runs_calls began as fallback-only helpers in
+# #1272; head pinning (#1271) and the rerun cross-check (#1338) reuse them.)
+#
+# CW is defined by the entry point before it sources this file.
+
+# shellcheck disable=SC2034  # SHA_*/GREEN/OUT/RC are read by the area fragments
+
+SB="$(command mktemp -d)"
+trap 'command rm -rf "$SB"' EXIT
+STUB_BIN="$SB/bin"
+command mkdir -p "$STUB_BIN"
+REAL_SLEEP="$(command -v sleep)"
+
+# gh stub: answers each `gh pr checks` call with the next line of $SB/states
+# (the last line repeats forever). A line is a JSON check array, or one of the
+# control words `ERROR` (exit 1) / `HANG` (never answers). The array is run
+# through the SCRIPT'S OWN `--jq` expression with a real jq — an earlier draft
+# reduced the arrays in the stub itself, and mutation testing showed the
+# reduction under test was then never exercised (flip "empty -> pending" to
+# "pass" and every case stayed green). Exit codes mirror gh: 8 when the reduced
+# state is pending, 1 when it is fail. Every call is logged so a test can count
+# polls.
+command cat >"$STUB_BIN/gh" <<'STUB'
+#!/usr/bin/env bash
+sb="${CIW_SB:?}"
+repo=""
+expr=""
+commit=""
+p=""
+for a in "$@"; do
+    [ "$p" = "--repo" ] && repo="$a"
+    [ "$p" = "--jq" ] && expr="$a"
+    [ "$p" = "--commit" ] && commit="$a"
+    p="$a"
+done
+# Fallback surface (#1272). `pr view` answers the next line of $sb/heads (last
+# repeats) — or the control word VIEWERR — and logs to view.log; `run list`
+# logs its --commit to runs.log and runs $sb/runs.<sha> (default `[]`) through
+# the SCRIPT'S OWN --jq, for the same reason the checks arrays are.
+case "$1 $2" in
+    "pr view")
+        echo "view $repo" >>"$sb/view.log"
+        n="$(wc -l <"$sb/view.log")"; n=$((n))
+        total="$(wc -l <"$sb/heads")"; total=$((total))
+        [ "$n" -le "$total" ] || n="$total"
+        h="$(sed -n "${n}p" "$sb/heads")"
+        [ "$h" = VIEWERR ] && { echo "HTTP 404: Not Found" >&2; exit 1; }
+        # HINT:<sha> answers <sha> then gh 2.106's stderr hint block; TWO:<a>:<b>
+        # answers two SHA lines. (cur below keys checks on the bare SHA.)
+        case "$h" in
+            HINT:*)
+                echo "${h#HINT:}"
+                printf '%s\n' "hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:" \
+                    "    gh event listen --resource https://github.com/o/r/pull/7 --event x" >&2
+                exit 0
+                ;;
+            TWO:*) h="${h#TWO:}"; echo "${h%%:*}"; echo "${h#*:}"; exit 0 ;;
+        esac
+        echo "$h"
+        exit 0
+        ;;
+    "run list")
+        echo "$commit $repo" >>"$sb/runs.log"
+        f="$sb/runs.$commit"
+        [ -f "$f" ] || f="$sb/runs.none"
+        case "$(head -c 7 "$f")" in
+            RUNERR) echo "HTTP 500: Internal Server Error" >&2; exit 1 ;;
+            RUNHANG) exec sleep 600 ;;
+        esac
+        printf '%s' "$(cat "$f")" | jq -r "$expr" || exit 4
+        exit 0
+        ;;
+esac
+echo "call $1 $2 $3" >>"$sb/gh.log" # one line per checks call; --jq is multi-line
+printf '%s\n' "$repo" >"$sb/gh.repo" # the last call's --repo value, alone on a line
+n="$(wc -l <"$sb/gh.log")"; n=$((n))
+total="$(wc -l <"$sb/states")"; total=$((total))
+[ "$n" -le "$total" ] || n="$total"
+line="$(sed -n "${n}p" "$sb/states")"
+# Head-keyed checks (#1271): when $sb/checks.<sha> exists for the head the last
+# `pr view` answered, it replaces the states sequence — so an old head can be
+# green while the new head has no checks, exactly the post-push race.
+v="$(wc -l <"$sb/view.log")"; v=$((v))
+vt="$(wc -l <"$sb/heads")"; vt=$((vt))
+[ "$v" -le "$vt" ] || v="$vt"
+[ "$v" -ge 1 ] || v=1
+cur="$(sed -n "${v}p" "$sb/heads")"
+cur="${cur#HINT:}"
+[ -f "$sb/checks.$cur" ] && line="$(cat "$sb/checks.$cur")"
+case "$line" in
+    ERROR) echo "HTTP 502: bad gateway" >&2; exit 1 ;;
+    NOCHECKS) echo "no checks reported on the 'feature/x' branch" >&2; exit 1 ;;
+    NOCHECKS_RC2) echo "no checks reported on the 'feature/x' branch" >&2; exit 2 ;;
+    EMBEDDED) echo "HTTP 500: upstream said no checks reported on the branch" >&2; exit 1 ;;
+    HANG) exec sleep 600 ;;
+    PAT403) echo "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup.nodes.0.commit.statusCheckRollup.contexts.nodes.0)" >&2; exit 1 ;;
+    PAT403_RC2) echo "GraphQL: Resource not accessible by personal access token" >&2; exit 2 ;;
+esac
+out="$(printf '%s' "$line" | jq -r "$expr")" || exit 4
+echo "$out"
+case "$out" in
+    pending) exit 8 ;;
+    fail) exit 1 ;;
+esac
+STUB
+
+# date stub: `date +%s` returns a clock that advances 300 s per call.
+command cat >"$STUB_BIN/date" <<'STUB'
+#!/usr/bin/env bash
+sb="${CIW_SB:?}"
+t="$(cat "$sb/clock" 2>/dev/null || echo 1000000)"
+echo "$t"
+echo $((t + 300)) >"$sb/clock"
+STUB
+
+# sleep stub: the poll interval (0 in these tests) returns at once; anything
+# else (bounded-run's watcher) gets the real sleep so the bound still fires.
+command cat >"$STUB_BIN/sleep" <<STUB
+#!/usr/bin/env bash
+[ "\$1" = "0" ] && exit 0
+exec "$REAL_SLEEP" "\$@"
+STUB
+command chmod +x "$STUB_BIN/gh" "$STUB_BIN/date" "$STUB_BIN/sleep"
+
+SHA_A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+# reset <state-line>... — fresh gh log, clock, and scripted state sequence.
+reset() {
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.*
+    : >"$SB/gh.log"
+    : >"$SB/view.log"
+    : >"$SB/runs.log"
+    command printf '[]\n' >"$SB/runs.none"
+    command printf '%s\n' "$SHA_A" >"$SB/heads"
+    command printf '%s\n' "$@" >"$SB/states"
+}
+
+# cw_env [VAR=val]... <cmd>... — run under the stubs. -uBASH_ENV is
+# load-bearing: in the devcontainer BASH_ENV sources a profile that rebuilds
+# PATH, which silently drops $STUB_BIN and lets the REAL gh answer — every case
+# then reads a live PR (same reason as tests/lib/golem-sandbox.sh).
+cw_env() {
+    command env -uBASH_ENV CIW_SB="$SB" PATH="$STUB_BIN:$PATH" "$@"
+}
+
+# run_cw <args>... — run the waiter under the stubs; sets OUT and RC.
+OUT=""
+RC=0
+run_cw() {
+    RC=0
+    OUT="$(cw_env "$CW" "$@" --interval 0 2>&1)" || RC=$?
+}
+
+val() {
+    command printf '%s\n' "$2" | command grep "^$1=" | command sed "s/^$1=//"
+}
+
+polls() {
+    command wc -l <"$SB/gh.log" | command tr -d ' '
+}
+
+# Every case that feeds the stub a check array needs jq, because the stub applies
+# the script's own reduction with it. Without jq they skip VISIBLY, never pass.
+need_jq() {
+    command -v jq >/dev/null 2>&1 && return 0
+    skip_test "jq not installed — the gh stub cannot apply ci-wait.sh's --jq"
+    return 1
+}
+
+# runs <sha> <json-array> — script the Actions runs `gh run list` sees for a SHA.
+runs() {
+    command printf '%s\n' "$2" >"$SB/runs.$1"
+}
+
+# run_json <workflow> <createdAt> <status> [conclusion] [workflow-id] — one run
+# object. The id defaults to 1: runs of one name are one workflow file unless a
+# test says otherwise.
+run_json() {
+    command printf '{"workflowName":"%s","workflowDatabaseId":%s,"createdAt":"%s","status":"%s","conclusion":"%s"}' \
+        "$1" "${5:-1}" "$2" "$3" "${4:-}"
+}
+
+runs_calls() {
+    command wc -l <"$SB/runs.log" | command tr -d ' '
+}
+
+# A green check list — head pinning (#1271) and the rerun cross-check (#1338)
+# both script it per head.
+GREEN='[{"bucket":"pass"}]'
