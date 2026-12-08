@@ -27,25 +27,50 @@ _fetch_set_remote() {
         git -C "$sb" config --local protocol.allow never
 }
 
-# _fetch_run <sandbox> <n> <timeout> [path-prefix] — run worktree-new with
-# GOLEM_BASE_REF=origin/main and the given GOLEM_BASE_FETCH_TIMEOUT, optionally
-# with a stub dir ahead of PATH. Sets RUN_RC / RUN_OUT / RUN_SECS.
+# _fetch_rec_stub <file> <realgit> <log> — a git stub whose `fetch` APPENDS
+# one `GIT_TERMINAL_PROMPT|argv` line to <log> (#1363) — appended, so an
+# exact-match assertion on the whole log also catches a second fetch — then
+# prints a marker to stderr and succeeds; every other call reaches the real git.
+# The record is what pins GIT_TERMINAL_PROMPT=0 and the argument order: a stub
+# that only branched on `$1 = fetch` let both regress unnoticed.
+_fetch_rec_stub() {
+    command cat >"$1" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = fetch ]; then
+    printf '%s|%s\n' "\${GIT_TERMINAL_PROMPT:-unset}" "\$*" >>"$3"
+    echo "stub-fetch-ran-ok" >&2
+    exit 0
+fi
+exec "$2" "\$@"
+EOF
+    command chmod +x "$1"
+}
+
+# _fetch_run <sandbox> <n> <timeout> [path-prefix] [base-ref] — run
+# worktree-new with GOLEM_BASE_REF (default origin/main) and the given
+# GOLEM_BASE_FETCH_TIMEOUT, optionally with a stub dir ahead of PATH. Sets
+# RUN_RC / RUN_SECS, RUN_STDOUT and RUN_STDERR apart (#1363: a merged capture
+# cannot tell which stream a line went to), and RUN_OUT as both together.
 _fetch_run() {
-    local sb="$1" n="$2" t="$3" pre="${4:-}" _fr_path="$PATH" _fr_start
+    local sb="$1" n="$2" t="$3" pre="${4:-}" base="${5:-origin/main}"
+    local _fr_path="$PATH" _fr_start
     [ -n "$pre" ] && _fr_path="$pre:$PATH"
     RUN_RC=0
     _fr_start=$SECONDS
-    RUN_OUT="$(cd "$sb" &&
+    RUN_STDOUT="$(cd "$sb" &&
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
             HOME="$sb" PATH="$_fr_path" \
             TMUX= TMUX_TMPDIR="$sb/.tmux" \
             GOLEM_WORKTREE_DIR=.worktrees \
             GOLEM_STATUS_DIR=.worktrees/.status \
-            GOLEM_BASE_REF=origin/main \
+            GOLEM_BASE_REF="$base" \
             GOLEM_BASE_FETCH_TIMEOUT="$t" \
             GOLEM_WORKTREE_LOCAL_FILES="" \
-            "$REAL_BASH" "$WT_NEW" "$n" 2>&1)" || RUN_RC=$?
+            "$REAL_BASH" "$WT_NEW" "$n" 2>"$sb/run.err")" || RUN_RC=$?
     RUN_SECS=$((SECONDS - _fr_start))
+    RUN_STDERR="$(command cat "$sb/run.err")"
+    RUN_OUT="$RUN_STDOUT
+$RUN_STDERR"
 }
 
 # A HANGING fetch is bounded (#1358). `|| true` absorbed a fetch that failed but
@@ -90,18 +115,22 @@ test_worktree_new_base_fetch_success_is_quiet() {
     realgit="$(command -v git)"
     _fetch_set_remote "$sb"
     command mkdir -p "$sb/ok-bin"
-    command cat >"$sb/ok-bin/git" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = fetch ]; then echo "stub-fetch-ran-ok" >&2; exit 0; fi
-exec "$realgit" "\$@"
-EOF
-    command chmod +x "$sb/ok-bin/git"
+    _fetch_rec_stub "$sb/ok-bin/git" "$realgit" "$sb/fetch.log"
 
     _fetch_run "$sb" 90 "" "$sb/ok-bin"
 
     assert_exit 0 "$RUN_RC" "a successful bounded fetch exits 0"
-    assert_contains "$RUN_OUT" "stub-fetch-ran-ok" \
-        "the fetch ran under the bound and its output was relayed"
+    # #1363: env + argv exactly as git received them. Dropping
+    # GIT_TERMINAL_PROMPT=0 (-> `unset|...`), swapping remote/branch, or losing
+    # `--` each fails here.
+    assert_equals "0|fetch --quiet -- origin main" \
+        "$(command cat "$sb/fetch.log" 2>/dev/null)" \
+        "the bounded fetch runs with GIT_TERMINAL_PROMPT=0 and remote before branch"
+    # bounded_run merges the fetch's streams; the arm relays them with >&2.
+    assert_contains "$RUN_STDERR" "stub-fetch-ran-ok" \
+        "the fetch ran under the bound and its output was relayed to stderr"
+    assert_not_contains "$RUN_STDOUT" "stub-fetch-ran-ok" \
+        "the fetch's output never reaches stdout (the bounded arm's >&2)"
     assert_not_contains "$RUN_OUT" "timed out" \
         "a successful fetch is never reported as a timeout"
     assert_not_contains "$RUN_OUT" "did not complete" \
@@ -185,18 +214,14 @@ EOF
         "the worktree is still created when bounded_run could not start"
 }
 
-# The UNBOUNDED fallback (#1358 review): where bounded_run cannot bound (no
-# sleep/mktemp/cat), the fetch must still RUN and the run must SAY it is
-# unbounded — a silent skip would read exactly like a fetch that found nothing
-# new. bounded_run_available probes with `command -v`, so a stub dir AHEAD of
-# PATH cannot hide a tool; this builds a symlink FARM of the real PATH minus
-# `sleep` (the probe's only tool nothing else on this path uses — measured by
-# grep over worktree-new.sh and what it sources) and runs under it alone.
-test_worktree_new_base_fetch_unbounded_fallback_warns() {
-    local sb farm _uf_d _uf_f _uf_t
-    new_sandbox sb
-    _fetch_set_remote "$sb"
-    farm="$sb/no-sleep-bin"
+# _fetch_nosleep_farm <sandbox> — build "$sb/no-sleep-bin", a symlink FARM of
+# the real PATH minus `sleep`, with the recording git stub (logging to
+# "$sb/fetch.log") in place of git. bounded_run_available probes with
+# `command -v`, so a stub dir AHEAD of PATH cannot hide a tool; `sleep` is the
+# probe's only tool nothing else on this path uses (measured by grep over
+# worktree-new.sh and what it sources).
+_fetch_nosleep_farm() {
+    local sb="$1" farm="$1/no-sleep-bin" _uf_d _uf_f _uf_t
     command mkdir -p "$farm"
     for _uf_d in $(command printf '%s\n' "$PATH" | command tr ':' ' '); do
         [ -d "$_uf_d" ] || continue
@@ -208,17 +233,37 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
         done
     done
     command ln -sf "$REAL_BASH" "$farm/bash"
+    command rm -f "$farm/git"
+    _fetch_rec_stub "$farm/git" "$(command -v git)" "$sb/fetch.log"
+}
 
+# _fetch_run_unbounded <sandbox> <n> [base-ref] — run worktree-new under the
+# no-sleep farm ALONE, so the unbounded fallback arm runs. Sets RUN_RC/RUN_OUT.
+_fetch_run_unbounded() {
+    local sb="$1" n="$2" base="${3:-origin/main}"
     RUN_RC=0
     RUN_OUT="$(cd "$sb" &&
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
-            HOME="$sb" PATH="$farm" \
+            HOME="$sb" PATH="$sb/no-sleep-bin" \
             TMUX= TMUX_TMPDIR="$sb/.tmux" \
             GOLEM_WORKTREE_DIR=.worktrees \
             GOLEM_STATUS_DIR=.worktrees/.status \
-            GOLEM_BASE_REF=origin/main \
+            GOLEM_BASE_REF="$base" \
             GOLEM_WORKTREE_LOCAL_FILES="" \
-            "$REAL_BASH" "$WT_NEW" 97 2>&1)" || RUN_RC=$?
+            "$REAL_BASH" "$WT_NEW" "$n" 2>&1)" || RUN_RC=$?
+}
+
+# The UNBOUNDED fallback (#1358 review): where bounded_run cannot bound (no
+# sleep/mktemp/cat), the fetch must still RUN and the run must SAY it is
+# unbounded — a silent skip would read exactly like a fetch that found nothing
+# new.
+test_worktree_new_base_fetch_unbounded_fallback_warns() {
+    local sb
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    _fetch_nosleep_farm "$sb"
+
+    _fetch_run_unbounded "$sb" 97
 
     assert_exit 0 "$RUN_RC" "the unbounded fallback does not abort the worktree"
     assert_contains "$RUN_OUT" "cannot bound the base-ref fetch" \
@@ -226,10 +271,62 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
     assert_not_contains "$RUN_OUT" "timed out" \
         "an unbounded fetch never claims a timeout"
     # The worktree forks from the LOCAL origin/main whether or not the fetch
-    # ran, so existence proves nothing; git's own refusal (the remote allows no
-    # transport) is the evidence the fallback still invoked `git fetch`.
-    assert_contains "$RUN_OUT" "transport 'https' not allowed" \
-        "the fallback still ran the fetch rather than skipping it"
+    # ran, so existence proves nothing; the stub's record is the evidence the
+    # fallback still invoked `git fetch`, and with which env and argv. Losing
+    # GIT_TERMINAL_PROMPT=0 HERE is the indefinite credential-prompt hang #1358
+    # exists to remove, with no bound to cap it.
+    assert_equals "0|fetch --quiet -- origin main" \
+        "$(command cat "$sb/fetch.log" 2>/dev/null)" \
+        "the unbounded fetch runs with GIT_TERMINAL_PROMPT=0 and remote before branch"
     assert_true "[ -d \"$sb/.worktrees/issue-97\" ]" \
         "the worktree is still created on the unbounded path"
+}
+
+# A dash-led GOLEM_BASE_REF (#1363) must reach git as an OPERAND, never parse
+# as an option — `--upload-pack=` is exactly that shape. Operator-controlled
+# config, so low severity. Three runs:
+#   - `-evil/main` on the BOUNDED and the UNBOUNDED arm: each fetch records the
+#     remote after `--`, and `worktree add -- -evil/main` then refuses it as an
+#     invalid reference, so the run fails and no worktree appears;
+#   - slash-less `-f`, which skips the fetch arm entirely: without `--` on
+#     `worktree add` it parsed as --force and forked from HEAD at exit 0.
+test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
+    local sb
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    command mkdir -p "$sb/rec-bin"
+    _fetch_rec_stub "$sb/rec-bin/git" "$(command -v git)" "$sb/fetch.log"
+    _fetch_run "$sb" 99 5 "$sb/rec-bin" "-evil/main"
+    assert_equals "0|fetch --quiet -- -evil main" \
+        "$(command cat "$sb/fetch.log" 2>/dev/null)" \
+        "bounded arm: a dash-led remote is passed after --, not as an option"
+    assert_true "[ $RUN_RC -ne 0 ]" "bounded arm: a dash-led base ref fails the run"
+    assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
+        "bounded arm: no worktree is forked from a dash-led base ref"
+    assert_contains "$RUN_OUT" "invalid reference: -evil/main" \
+        "bounded arm: the failure is worktree add refusing the ref after --"
+
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    _fetch_nosleep_farm "$sb"
+    _fetch_run_unbounded "$sb" 99 "-evil/main"
+    assert_contains "$RUN_OUT" "cannot bound the base-ref fetch" \
+        "unbounded arm: the fixture really took the fallback"
+    assert_equals "0|fetch --quiet -- -evil main" \
+        "$(command cat "$sb/fetch.log" 2>/dev/null)" \
+        "unbounded arm: a dash-led remote is passed after --, not as an option"
+    assert_true "[ $RUN_RC -ne 0 ]" "unbounded arm: a dash-led base ref fails the run"
+    assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
+        "unbounded arm: no worktree is forked from a dash-led base ref"
+    assert_contains "$RUN_OUT" "invalid reference: -evil/main" \
+        "unbounded arm: the failure is worktree add refusing the ref after --"
+
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    _fetch_run "$sb" 99 5 "" "-f"
+    assert_true "[ $RUN_RC -ne 0 ]" "a slash-less dash-led base ref (-f) fails the run"
+    assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
+        "-f is never read as worktree add's --force (no worktree forked from HEAD)"
+    assert_contains "$RUN_OUT" "invalid reference: -f" \
+        "worktree add received -f as a REF operand, after --"
 }
