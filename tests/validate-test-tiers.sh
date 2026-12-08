@@ -266,6 +266,8 @@ test_run_forces_full_and_clears_inherited_scope() {
 #          | "nolabel-multi" (as nolabel, but gh's error is a blank line then
 #          two lines, the first carrying a backtick and an @mention)
 #          | "nolabel-nocomment" (as nolabel, and every comment fails too)
+#          | "fail" is an HTTP 403 on every write (auth/permission: never retried);
+#            "fail500" an HTTP 500 on every write (non-auth: retried once)
 gh_stub() {
     command mkdir -p "$1"
     command cat >"$1/gh" <<EOF
@@ -305,6 +307,7 @@ case "\$1 \$2" in
             esac
             echo "https://example.invalid/issues/99"; exit 0
         fi
+        [ "$3" = fail500 ] && { echo "HTTP 500: Internal Server Error" >&2; exit 1; }
         [ "$3" = ok ] || { echo "HTTP 403" >&2; exit 1; }
         echo "https://example.invalid/issues/99"; exit 0 ;;
 esac
@@ -429,17 +432,49 @@ test_report_rechecks_before_retrying() {
     assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" "and does not retry into a duplicate"
 }
 
+# An auth/permission failure fails every create alike (#1364): no re-check, no
+# retry, and nothing in the error that points the operator at the labels.
+test_report_does_not_retry_an_auth_failure() {
+    local d="$WORKDIR/gh-auth"
+    gh_stub "$d" none fail
+    report "$d"
+    assert_equals "2" "$RP_RC" "an HTTP 403 create exits 2"
+    assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "an auth failure is not retried"
+    assert_equals "1" "$(command grep -c '^issue list' "$d/calls.log")" \
+        "and runs no duplicate re-check lookup"
+    assert_contains "$RP_OUT" "auth/permission error" "the error names the real cause"
+    assert_contains "$RP_OUT" "HTTP 403" "and quotes gh's own error"
+    assert_contains "$RP_OUT" "the labels are not the cause" "and clears the labels explicitly"
+    assert_not_contains "$RP_OUT" "with labels" "no label-failure warning is printed"
+    assert_not_contains "$RP_OUT" "retrying unlabelled" "no retry is announced"
+    assert_not_contains "$RP_OUT" "labelled (" "no labelled/unlabelled framing"
+
+    # Any OTHER failure still retries, and the twice-failed error blames neither
+    # attempt's labels.
+    d="$WORKDIR/gh-500"
+    gh_stub "$d" none fail500
+    report "$d"
+    assert_equals "2" "$RP_RC" "an HTTP 500 on both creates exits 2"
+    assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "a non-auth failure is still retried unlabelled"
+    assert_contains "$RP_OUT" "failed twice (with and without labels); first error: HTTP 500" \
+        "the final error says both attempts failed and quotes the first"
+    assert_contains "$RP_OUT" "retry error: HTTP 500" "and quotes the retry's error"
+    assert_not_contains "$RP_OUT" "labelled (" "and drops the label-blaming framing"
+}
+
 test_report_fails_loud_when_gh_fails() {
     local d
-    for mode in "fail ok" "junk ok" "none fail" "7 fail"; do
+    for mode in "fail ok" "junk ok" "none fail" "none fail500" "7 fail"; do
         d="$WORKDIR/gh-${mode// /-}"
         # shellcheck disable=SC2086  # two words on purpose
         gh_stub "$d" $mode
         report "$d"
         assert_equals "2" "$RP_RC" "gh failure ($mode) exits 2, never a silent 'reported'"
-        if [ "$mode" = "none fail" ]; then
+        if [ "$mode" = "none fail500" ]; then
             assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
-                "a rejected create is retried unlabelled once before failing loud"
+                "a non-auth rejected create is retried unlabelled once before failing loud"
         fi
     done
     d="$WORKDIR/gh-usage"
@@ -476,6 +511,7 @@ run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: f
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
 run_test test_report_falls_back_when_labels_are_rejected "regression-tier report: rejected labels still open the issue, unlabelled"
 run_test test_report_rechecks_before_retrying "regression-tier report: a create that landed despite failing is commented on, not duplicated"
+run_test test_report_does_not_retry_an_auth_failure "regression-tier report: an auth failure is not retried and does not blame the labels"
 run_test test_report_fails_loud_when_gh_fails "regression-tier report: fails loud on any gh failure"
 run_test test_workflow_wires_every_tiered_gate "the weekly workflow runs every tiered gate and files on red"
 
