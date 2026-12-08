@@ -410,4 +410,25 @@ test_owner_override_action_sanitized_without_jq() {
     line="$(command cat "$sb/feeds/feed.jsonl" 2>/dev/null)"
     assert_equals "override" "$(command printf '%s' "$line" | jq -r '.event' 2>/dev/null)" \
         "the line parses and its event is NOT forged to gate"
+    assert_contains "$(command printf '%s' "$line" | jq -r '.message' 2>/dev/null)" "did xevent:gatey: on golem-7" \
+        "the action is reduced to its safe alphabet, not partially stripped"
+}
+
+# An identity that is SET but sanitizes to nothing must fail CLOSED (#1360
+# review cycle 2): empty means "a human", which would switch the guard off.
+test_owner_invalid_identity_fails_closed() {
+    local out rc
+    out="$(/usr/bin/env -uBASH_ENV -uCLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR='$$$' \
+        "$BASH" -c '. "$1"; owner_self' _ "$OWNER_CLI" 2>/dev/null)"
+    assert_equals '!invalid' "$out" "a set-but-invalid pin yields the invalid sentinel, not empty"
+    out="$(/usr/bin/env -uBASH_ENV -uGOLEM_ORCHESTRATOR CLAUDE_CODE_SESSION_ID='"/;' \
+        "$BASH" -c '. "$1"; owner_self' _ "$OWNER_CLI" 2>/dev/null)"
+    assert_equals '!invalid' "$out" "a set-but-invalid session id yields the invalid sentinel"
+    local sb
+    new_sandbox sb
+    rc=0
+    out="$(cd "$sb" && /usr/bin/env -uBASH_ENV -uCLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR='$$$' \
+        "$LAUNCH" print 5 2>&1)" || rc=$?
+    assert_equals "2" "$rc" "launch print refuses to stamp an invalid identity"
+    assert_not_contains "$out" "!invalid" "the sentinel never reaches a printed launch line"
 }

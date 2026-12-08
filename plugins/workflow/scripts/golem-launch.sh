@@ -714,6 +714,16 @@ golem_stamps() {
 }
 
 cmd="${1:-}"
+# require_valid_owner — refuse to stamp a golem with an identity that is set but
+# malformed (#1360): owner_self returns OWNER_INVALID_ID for it, which must never
+# reach a tmux option, an -e, or a printed runbook line.
+require_valid_owner() {
+    if [ "$(owner_self)" = "$OWNER_INVALID_ID" ]; then
+        command echo "golem-launch: GOLEM_ORCHESTRATOR/CLAUDE_CODE_SESSION_ID is set but holds no valid id characters [A-Za-z0-9_.:-] — refusing to stamp an owner" >&2
+        exit 2
+    fi
+}
+
 case "$cmd" in
     preflight)
         # Report plugin resolvability first, warn-only, so the operator sees BOTH
@@ -733,6 +743,7 @@ case "$cmd" in
         exit $?
         ;;
     print)
+        require_valid_owner
         N="${2:-}"
         if ! [[ "$N" =~ ^[0-9]+$ ]]; then
             command echo "golem-launch: print needs an issue number, got '$N'" >&2
@@ -749,6 +760,7 @@ case "$cmd" in
         command echo ""
         ;;
     launch)
+        require_valid_owner
         N="${2:-}"
         if ! [[ "$N" =~ ^[0-9]+$ ]]; then
             command echo "golem-launch: launch needs an issue number, got '$N'" >&2

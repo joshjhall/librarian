@@ -64,9 +64,20 @@ owner_sanitize() {
     command printf '%s' "${s//[!A-Za-z0-9_.:-]/}"
 }
 
+# OWNER_INVALID_ID — printed when an identity IS set but sanitizes to nothing.
+# Empty would read as "a human" and switch the guard off (fail-open on a
+# malformed value); `!` is outside owner_sanitize's alphabet, so this can never
+# equal a real owner and every write on another's golem is refused.
+OWNER_INVALID_ID='!invalid'
+
 owner_self() {
-    local id="${GOLEM_ORCHESTRATOR:-${CLAUDE_CODE_SESSION_ID:-}}"
-    owner_sanitize "$id"
+    local raw="${GOLEM_ORCHESTRATOR:-${CLAUDE_CODE_SESSION_ID:-}}" id
+    id="$(owner_sanitize "$raw")"
+    if [ -n "$raw" ] && [ -z "$id" ]; then
+        command printf '%s' "$OWNER_INVALID_ID"
+        return 0
+    fi
+    command printf '%s' "$id"
 }
 
 # owner_normalize_golem <N|golem-N> — print golem-N, or return 1.
@@ -219,6 +230,9 @@ owner_require() {
         owner_log_override "$g" "$o" "$action" "$reason"
         command echo "golem-owner: CROSS-OWNER $action on $g (owner: $o) — logged: $reason" >&2
         return 0
+    fi
+    if [ "$me" = "$OWNER_INVALID_ID" ]; then
+        command echo "golem-owner: REFUSED $action on $g — GOLEM_ORCHESTRATOR/CLAUDE_CODE_SESSION_ID is set but holds no valid id characters [A-Za-z0-9_.:-]." >&2
     fi
     command echo "golem-owner: REFUSED $action on $g — owner: $o, you: $me." >&2
     command echo "  Act only on golems you own. With human approval or direction, re-run with --cross-owner \"<reason>\" (logged to both owners' feeds)." >&2
