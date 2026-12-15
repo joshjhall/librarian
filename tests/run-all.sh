@@ -193,6 +193,10 @@ run_stage() {
 # the suite in BOTH directions (a shard on disk nobody listed, a listed shard
 # that is missing), because a glob would let a whole area of the suite stop
 # running while every shard still reported green.
+#
+# Keep this a column-0, double-quoted one-liner: bin/ci-select.sh (#1329) READS
+# it to enumerate the manifest the way run-all.sh does, and fails to full when
+# it cannot find it.
 SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh"
 
 # shellcheck source=tests/lib/shards.sh
@@ -401,7 +405,7 @@ run_shards_parallel() {
     done
     if [ "$narrowed" -gt 0 ]; then
         command printf '  NARROWED RUN — %s stage(s) were narrowed out; NOT a full pass\n' "$narrowed"
-        command printf '  (text-match approximation; CI runs the full suite)\n'
+        command printf '  (text-match approximation; a full run of the merge head is the guarantee)\n'
     fi
     if [ "$overall" -ne 0 ]; then
         # The failed-shard names again on stderr, which a stdout-only pipe

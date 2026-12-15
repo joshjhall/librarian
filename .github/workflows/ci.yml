@@ -70,10 +70,69 @@ jobs:
       - name: Validate action pins
         run: bash tests/lint-action-pins.sh
 
+  # CI TIERING (#1329): full or narrowed. A PR goes through 3-8 review-cycle
+  # pushes, and each full matrix costs 11-14 min. With tiering on, a PR push runs
+  # only the stages its changes can affect, chosen by tests/lib/narrow.sh (the
+  # same mapping the pre-push hook uses) over the merge-base range. The full
+  # matrix then proves the PR ONCE, as the merge-queue step: the ship merge step
+  # dispatches this workflow on the post-rebase head (workflow_dispatch is always
+  # full), or a human adds the `ci::full-tests` label (ci-full-label.yml).
+  #
+  # The guarantee does not rest on golems behaving. merge-gate below is RED on
+  # any run that was not full, so a narrowed-only head cannot satisfy the
+  # required check. That holds for a human merge too.
+  #
+  # Gated on the repository variable CI_TIERING == 'on'. Unset (the default),
+  # bin/ci-select.sh answers `full` and every job behaves exactly as before.
+  # Everything the selection cannot decide fails toward FULL. See ci-select.sh's
+  # header; tests/validate-ci-select.sh pins every case.
+  #
+  # Same fork guard as quality-gates: this job executes the PR's own
+  # bin/ci-select.sh and tests/lib/narrow.sh. A fork PR skips it, which skips the
+  # legs too. That is the existing fork behaviour, and merge-gate accepts it only
+  # on a fork.
+  select:
+    name: Select CI tier (full / narrowed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      reason: ${{ steps.select.outputs.reason }}
+      changed: ${{ steps.select.outputs.changed }}
+    steps:
+      # Full history: the merge-base of the PR's base and head must be present,
+      # or the range is undecidable and the run goes full (correct, but it would
+      # make tiering a no-op).
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Event data reaches the script through env, never interpolated into the
+      # shell. A label NAME is attacker-influenced text on some repos.
+      - name: Select full or narrowed
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TIERING: ${{ vars.CI_TIERING }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci::full-tests') }}
+        run: |
+          full_reason=""
+          if [ "$FULL_LABEL" = "true" ]; then
+            full_reason="label ci::full-tests forces the full matrix"
+          fi
+          bash bin/ci-select.sh --event "$EVENT" --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --tiering "$TIERING" --full-reason "$full_reason" --out "$RUNNER_TEMP/changed.txt"
+
   quality-gates:
     name: Skill/agent quality gates (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    needs: validate-manifests
+    needs: [validate-manifests, select]
     # SHARDED (#960). This job ran tests/run-all.sh's ~96 stages strictly in
     # sequence on one runner and was 97% of CI wall clock — 22m03s of a 22m47s
     # run, against 41s for the next-slowest job. The stages are single-threaded
@@ -707,8 +766,24 @@ jobs:
       # re-run of manifest validation). Calling it here instead of re-listing
       # each gate keeps CI from drifting out of sync with the local `just test`
       # suite when a stage is added or renamed.
+      #
+      # Narrowed ONLY when `select` said so AND handed over a non-empty list.
+      # Every other state (full, an empty list, an output that never arrived)
+      # runs the whole shard. run-all.sh re-applies narrow.sh's fail-open rules
+      # to the list it is given, so a leg can only ever run MORE than select
+      # chose, never less.
       - name: Run test suite (shard ${{ matrix.shard }})
-        run: bash tests/run-all.sh --shard ${{ matrix.shard }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          CI_MODE: ${{ needs.select.outputs.mode }}
+          CI_CHANGED: ${{ needs.select.outputs.changed }}
+        run: |
+          if [ "$CI_MODE" = "narrowed" ] && [ -n "$CI_CHANGED" ]; then
+            printf '%s\n' "$CI_CHANGED" >"$RUNNER_TEMP/changed.txt"
+            bash tests/run-all.sh --shard "$SHARD" --changed-files "$RUNNER_TEMP/changed.txt"
+          else
+            bash tests/run-all.sh --shard "$SHARD"
+          fi
 
       # DID THE agnix GATE ACTUALLY RUN? (#766)
       #
@@ -957,7 +1032,11 @@ jobs:
   #     this is a fork PR (the shell suite is withheld from forks by design;
   #     it runs on maintainer push to an in-repo branch and at release time); AND
   #   - bsd-probe must have succeeded, OR been skipped on that same fork-PR
-  #     boundary (#947 — see the rationale above the job for why it now blocks).
+  #     boundary (#947 — see the rationale above the job for why it now blocks);
+  #     AND
+  #   - select must have succeeded AND reported mode=full, OR been skipped on
+  #     that same fork-PR boundary (#1329). A narrowed run is red here by
+  #     design: the full matrix proves each PR once, as the merge-queue step.
   # Any other state — a real failure, a cancellation, or either job skipped
   # on a NON-fork event — fails the gate.
   #
@@ -996,7 +1075,7 @@ jobs:
   merge-gate:
     name: Merge gate
     runs-on: ubuntu-latest
-    needs: [validate-manifests, quality-gates, bsd-probe]
+    needs: [validate-manifests, select, quality-gates, bsd-probe]
     if: always()
     timeout-minutes: 5
     steps:
@@ -1007,6 +1086,9 @@ jobs:
           MANIFESTS_RESULT: ${{ needs.validate-manifests.result }}
           QUALITY_RESULT: ${{ needs.quality-gates.result }}
           BSD_RESULT: ${{ needs.bsd-probe.result }}
+          SELECT_RESULT: ${{ needs.select.result }}
+          CI_MODE: ${{ needs.select.outputs.mode }}
+          CI_REASON: ${{ needs.select.outputs.reason }}
           IS_FORK_PR: >-
             ${{ github.event_name == 'pull_request' &&
                 github.event.pull_request.head.repo.full_name != github.repository }}
@@ -1015,6 +1097,7 @@ jobs:
           echo "validate-manifests: ${MANIFESTS_RESULT}"
           echo "quality-gates:      ${QUALITY_RESULT}"
           echo "bsd-probe:          ${BSD_RESULT}"
+          echo "select:             ${SELECT_RESULT} (mode=${CI_MODE:-none})"
           echo "fork PR:            ${IS_FORK_PR}"
 
           if [ "${MANIFESTS_RESULT}" != "success" ]; then
@@ -1051,6 +1134,22 @@ jobs:
 
           check_gate "bsd-probe" "${BSD_RESULT}" \
             "bsd-probe is skipped for fork PRs by design (#684); checkout pulls the PR HEAD, so the probe would be untrusted contributor code on the runner. It runs on maintainer push to an in-repo branch."
+
+          check_gate "select" "${SELECT_RESULT}" \
+            "select is skipped for fork PRs by design, alongside the shell suite it chooses for (#1329)."
+
+          # ONLY A FULL RUN PASSES (#1329). A narrowed run is a fast early
+          # signal, never a coverage guarantee: it is a text-match approximation
+          # that cannot follow indirect dependencies (tests/lib/narrow.sh). So it
+          # must not satisfy the required check. Otherwise "full once per merge"
+          # holds only for merges that remember to ask for it, and a human merge
+          # of a narrowed-only head would bypass it. An empty mode (select failed
+          # or never ran) is refused just the same, except on a fork PR, where
+          # the whole shell suite is withheld by design.
+          if [ "${IS_FORK_PR}" != "true" ] && [ "${CI_MODE}" != "full" ]; then
+            echo "::error::This run was '${CI_MODE:-unknown}', not full (${CI_REASON:-no reason recorded}). The Merge gate passes only on a FULL run of this head. The ship merge step dispatches one (plugins/workflow/scripts/ci-full-run.sh); by hand, add the ci::full-tests label or run 'gh workflow run ci.yml --ref <branch>'."
+            rc=1
+          fi
 
           if [ "$rc" -ne 0 ]; then
             exit 1

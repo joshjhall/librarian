@@ -1,0 +1,13 @@
+# Code owners (#1329, activated by ruleset R2 in
+# docs/verification/ci-tiering-tally-1329.md).
+#
+# CI installs binaries from these pins (bin/baseline-tool-pin.sh, #1289/#1343):
+# the version AND the sha256 it verifies against. A PR that moves both together
+# can swap the binary every CI run executes, and a narrowed PR run would still
+# be green. So a change to either file needs the owner's review. That holds even
+# once the full run passes, because a full run proves the binary runs, not that
+# it is the intended one.
+#
+# Inert until ruleset R2 (require_code_owner_review on main) is applied.
+/plugins/dev-core/skills/repo-baseline/templates/*/tools.versions @joshjhall
+/plugins/dev-core/skills/repo-baseline/templates/*/tools.sha256 @joshjhall

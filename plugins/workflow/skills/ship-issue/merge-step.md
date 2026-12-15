@@ -7,6 +7,33 @@ under a green PR (#1277), and the worktree-aware prune (#653). It was split out
 of `execute-protocol.md` to keep that file inside its prose budget; the
 post-merge label/comment cleanup (steps a and b) stays there.
 
+## Full run first (tiered CI, #1329)
+
+A repo carrying `.claude/ci-tiering.yml` runs a **narrowed** CI selection on
+each PR push and proves the PR with the **full** matrix once, here, before it
+merges. Its required gate is red until the merge head has a passed full run,
+so a narrowed-only head cannot merge, by a golem or a human. Before **every**
+merge or `arm` below, on the exact head you will merge:
+
+```bash
+<skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --workflow {full_run_workflow}
+```
+
+`{full_run_workflow}` is the file's value (default `ci.yml`). The script reuses a
+head whose latest run already passed, joins an in-flight dispatch, or dispatches
+one, then waits on **that run's ID** (~12 min). Run it with `run_in_background`
+and register it (`golem/background-work.md`). Read `result=` and `head=`:
+
+| exit | Do |
+| --- | --- |
+| `0` | Merge (or `arm`) on its `head=`. |
+| `1` | The full run failed: CI triage (`ci-monitor-protocol.md` § c), lock released. A narrowed run cannot see indirect dependencies, so this is a real finding. |
+| `4` | Head moved: `ci-wait.sh --expect-head` on the new head, then this step again. |
+| `9` | Still running at its bound: re-invoke, which joins the same run. |
+| `2` / `3` | Report it, never read it as green. |
+
+No file means CI is not tiered: skip this section.
+
 ## Merge, then prune
 
 Merge the PR yourself (squash), then do the cleanup inline.
@@ -192,7 +219,9 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    | `signature-lost` | release, dead-end — nothing was pushed; fix signing |
    | `dirty`, `fetch-failed`, `signature-unreadable` | release, dead-end with the message |
 
-1. **Re-arm auto-merge and confirm it took:**
+1. **Re-arm auto-merge and confirm it took.** On a tiered repo, the full run of
+   the post-rebase `head=` comes FIRST (§ *Full run first*). `arm` is only
+   reached on its exit 0, pinned to the same `head=`:
 
    ```bash
    <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head}
@@ -209,7 +238,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    **Workflow tool** with `ship-issue/workflow.js`, per
    `adversarial-review-step.md` — **only on `overlap=yes`**: the base advance
    touched a file this PR changes, so the reviewed diff may mean something
-   new; on `overlap=no` the prior clean verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`.
+   new; on `overlap=no` the prior clean verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`
+   (with `--ignore-check` on a tiered repo, `ci-monitor-protocol.md`).
 
 1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` with
    `armed=false` → the pinned merge above with the new `head=`. `MERGED` →

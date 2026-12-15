@@ -471,8 +471,8 @@ its basename, or its owning skill directory. It cannot follow indirect
 dependencies: change a sourced helper `lib/foo.sh` whose consumer is the only
 file a gate names, and the gate that really exercises `foo.sh` is narrowed out —
 and if `foo.sh`'s basename appears in some unrelated gate, the path even reads as
-mapped. **CI's full shard matrix plus the merge invariant is the actual coverage
-guarantee; the narrowed hook is a fast early signal.** Every narrowed run says
+mapped. **A full shard-matrix run of the merge head plus the merge invariant is
+the actual coverage guarantee; a narrowed run is a fast early signal.** Every narrowed run says
 `NARROWED RUN … NOT a full pass` at the end, and prints `[NARROWED]` per stage it
 skipped. The rules, all in `tests/lib/narrow.sh`:
 (1) **always run** — every `lint-*` gate, `validate-shards`, manifest validation,
@@ -481,11 +481,34 @@ skipped. The rules, all in `tests/lib/narrow.sh`:
 (shell portability, shellcheck) scan only the changed scripts (portability adds
 its smoke canaries) but still run their own
 negative fixtures; (2) **fall back to the full suite** for any path under
-`tests/lib/`, `tests/shards/`, `bin/`, for `tests/run-all.sh` and `lefthook.yml`,
-for any path **no** stage maps, and whenever the pushed range is undecidable;
+`tests/lib/`, `tests/shards/`, `bin/`, `.github/`, for `tests/run-all.sh` and
+`lefthook.yml`, for any path **no** stage maps, and whenever the pushed range is
+undecidable;
 (3) `LIBRARIAN_PREPUSH_FULL=1` forces the full suite and
 `LIBRARIAN_PREPUSH_SERIAL=1` runs the shards one after another (memory-tight
 host); the #1054 branch-delete short-circuit still skips everything.
+
+**PR CI narrows too, and the full matrix runs once per merge** (#1329), behind
+the repository variable `CI_TIERING` (unset means every run is full, as before).
+Four things to know:
+(1) **One selector.** `ci.yml`'s `select` job runs `bin/ci-select.sh`, which
+feeds `narrow_init` the PR's merge-base range (`base...head`). Each shard leg
+gets `--changed-files` only on `mode=narrowed`. Anything undecidable, the
+`ci::full-tests` label, and every non-PR event run full.
+(2) **The Merge gate is red on any run that was not full.** A narrowed pass must
+not satisfy the required check, or a human merge of a narrowed-only head would
+bypass the full run. `tests/validate-merge-gate.sh` executes the gate's `run:`
+body to pin it.
+(3) **The ship merge step supplies the full run.** `ci-full-run.sh` (workflow
+plugin) runs before every merge or `arm`, pinned to the head about to merge. It
+reuses a head whose latest run passed, or joins or dispatches a
+`workflow_dispatch` run and waits on that run's ID. The PR's check rollup then
+holds two same-named Merge gate checks, so the script never reads the rollup.
+Review-cycle waits pass `ci-wait.sh --ignore-check "Merge gate"`. Both read
+`.claude/ci-tiering.yml`, which is committed only when tiering is switched on.
+(4) **Activation is ordered and operator-gated**:
+`docs/verification/ci-tiering-tally-1329.md` carries the runbook (rulesets,
+release, variable, config file) and the before/after CI-minute tally.
 
 **Three sweep-heavy gates also have a SMOKE tier, and the full sweep runs
 weekly** (#1331). Those gates are shell portability, the pre-scan differential,
@@ -496,8 +519,9 @@ and lint-gate integrity. They resolve `LIBRARIAN_TEST_TIER` through
   and a canary set, and escalates to full when a sweep's own subject changed.
 - **Full** otherwise. `LIBRARIAN_TEST_TIER=full` and `LIBRARIAN_PREPUSH_FULL=1`
   also force full, and an unknown value fails loud.
-- **Where each tier runs.** CI never narrows, so PR and main CI stay full until
-  #1329. `.github/workflows/regression-tier.yml` runs the full sweeps weekly.
+- **Where each tier runs.** A narrowed PR leg (CI tiering on, #1329) runs smoke.
+  The merge head's full run, main, and tags run full.
+  `.github/workflows/regression-tier.yml` runs the full sweeps weekly.
   When red, it opens or comments on a tracking issue through
   `bin/regression-tier.sh`.
 - **Adding a gate to the weekly tier.** Wire it as `bin/regression-tier.sh run

@@ -18,9 +18,10 @@
 #   PREPUSH_CHANGED_FILES set (a narrowed run-all) -> smoke
 #   otherwise                                      -> full
 #
-# So `just test`, a bare `run-all.sh`, and CI (which never narrows) all stay
-# FULL. Only the narrowed pre-push run gets smoke. PR CI stays full until #1329
-# wires a narrowed PR run backed by a merge-queue full run.
+# So `just test`, a bare `run-all.sh`, and every full CI run stay FULL. Smoke
+# goes to the narrowed pre-push run and, with CI tiering on (#1329), to a
+# narrowed PR leg. Either way the merge head's full run, main, and release
+# tags run every sweep.
 #
 # FAIL OPEN, ALWAYS TOWARD MORE. Smoke may only ever run LESS than full when it
 # knows what changed: a PREPUSH_CHANGED_FILES naming an unreadable list

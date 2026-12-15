@@ -10,7 +10,8 @@
 #
 # WHEN. Only when PREPUSH_CHANGED_FILES is set and readable. run-all.sh unsets
 # any inherited value and exports it ONLY on a narrowed run that passed every
-# fail-open check, so CI, `just test` and a bare run never narrow here.
+# fail-open check, so a full CI run, `just test` and a bare run never narrow
+# here (a narrowed PR leg under CI tiering does, #1329).
 #
 # HOW A FRAGMENT IS SELECTED. For each changed path the token set is the path,
 # its basename and narrow_tokens' skill dir, plus two indirections a plain text

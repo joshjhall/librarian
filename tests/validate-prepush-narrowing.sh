@@ -55,7 +55,7 @@ fx_gate validate-unrelated.sh '# names nothing'
 # Names every shared-plumbing path, so each one is MAPPED — otherwise the
 # unmapped-path rule would force the full suite on its own and shadow the
 # plumbing rule the fail-open test is trying to pin.
-fx_gate validate-plumbing.sh 'tests/lib/harness.sh tests/shards/10-a.sh tests/run-all.sh lefthook.yml bin/tool.sh'
+fx_gate validate-plumbing.sh 'tests/lib/harness.sh tests/shards/10-a.sh tests/run-all.sh lefthook.yml bin/tool.sh .github/workflows/ci.yml'
 command printf '%s\n' \
     'run_stage "Lint foo" bash "$SCRIPT_DIR/lint-foo.sh"' \
     'run_stage "Walker" bash "$SCRIPT_DIR/validate-walker.sh"' \
@@ -207,6 +207,7 @@ tests/shards/10-a.sh|the shard manifest
 tests/run-all.sh|the suite runner
 lefthook.yml|the hook definition
 bin/tool.sh|repo tooling
+.github/workflows/ci.yml|CI/forge definitions
 ROWS
 }
 
@@ -224,7 +225,8 @@ test_unreadable_list_forces_full_suite() {
 # mini_run <narrow-active 0|1> — the real run_stage (sliced from run-all.sh)
 # over two stages, one of which is in the skip table.
 mini_run() {
-    RUN_ALL_PATH="$RUN_ALL" NARROW_LIB_PATH="$NARROW_LIB" ACT="$1" MARK="$SANDBOX/ran" "$REAL_BASH" -c '
+    RUN_ALL_PATH="$RUN_ALL" NARROW_LIB_PATH="$NARROW_LIB" ACT="$1" MARK="$SANDBOX/ran" \
+        GITHUB_STEP_SUMMARY="${MINI_SUMMARY:-}" "$REAL_BASH" -c '
         set -uo pipefail
         rc=0
         failed_stages=""
@@ -269,6 +271,42 @@ test_narrowed_banner_carries_the_caveat() {
     assert_contains "$out" "All SELECTED test stages passed (NARROWED RUN" \
         "the verdict line does not claim a full pass"
     assert_not_contains "$out" "All test stages passed" "the full-pass line is not printed"
+}
+
+# --- The GitHub job summary (#1329) -----------------------------------------
+# A narrowed CI run must say NARROWED where a reviewer looks. Driven through the
+# REAL run_stage, so a summary writer that is defined but never called fails.
+
+test_narrowed_run_writes_the_job_summary() {
+    local sum="$SANDBOX/summary-narrowed.md" body
+    : >"$sum"
+    MINI_SUMMARY="$sum" mini_run 1 >/dev/null
+    body="$(command cat "$sum")"
+    assert_contains "$body" "### NARROWED — not a full pass" "the summary carries the NARROWED heading"
+    assert_contains "$body" "- Skipped stage" "the summary lists the narrowed-out stage"
+    assert_not_contains "$body" "- Kept stage" "a stage that ran is not listed as skipped"
+    assert_contains "$body" "1 stage(s) ran, 1 narrowed out" "the summary closes with both counts"
+}
+
+test_full_run_writes_no_narrowed_summary() {
+    local sum="$SANDBOX/summary-full.md"
+    : >"$sum"
+    MINI_SUMMARY="$sum" mini_run 0 >/dev/null
+    assert_equals "" "$(command cat "$sum")" "an un-narrowed run writes nothing NARROWED to the summary"
+}
+
+test_summary_is_a_noop_off_ci() {
+    local out
+    out="$(MINI_SUMMARY="" mini_run 1)"
+    assert_contains "$out" "[NARROWED] Skipped stage" "off CI the log still names the stage"
+    assert_not_contains "$out" "GITHUB_STEP_SUMMARY" "no unbound-variable noise when the summary is unset"
+}
+
+test_unwritable_summary_never_fails_the_run() {
+    local out
+    out="$(MINI_SUMMARY="$SANDBOX/no-such-dir/summary.md" mini_run 1)"
+    assert_contains "$out" "[narrow] Kept stage — runs" "the run continues past an unwritable summary"
+    assert_contains "$out" "All SELECTED test stages passed" "an unwritable summary does not fail the run"
 }
 
 test_unnarrowed_run_is_unchanged() {
@@ -546,11 +584,15 @@ run_test test_unmapped_path_forces_full_suite "fail-open: an UNMAPPED path force
 run_test test_unmapped_path_among_mapped_ones_forces_full_suite "fail-open: one unmapped path among mapped ones forces the full suite"
 run_test test_deleted_unmapped_path_forces_full_suite "fail-open: a DELETED path no stage maps forces the full suite, naming it"
 run_test test_deleted_mapped_path_selects_its_gate "mapping: a deleted path a gate still names selects that gate"
-run_test test_shared_plumbing_forces_full_suite "fail-open: tests/lib, tests/shards, run-all.sh, lefthook.yml, bin/ force the full suite"
+run_test test_shared_plumbing_forces_full_suite "fail-open: tests/lib, tests/shards, run-all.sh, lefthook.yml, bin/, .github/ force the full suite"
 run_test test_empty_list_forces_full_suite "fail-open: an empty change list forces the full suite"
 run_test test_unreadable_list_forces_full_suite "fail-open: an unreadable change list forces the full suite"
 run_test test_narrowed_stage_does_not_run_and_says_so "loud: a narrowed stage is named and not executed"
 run_test test_narrowed_banner_carries_the_caveat "loud: the banner says NOT a full pass, and why"
+run_test test_narrowed_run_writes_the_job_summary "summary: a narrowed run writes NARROWED + the skipped stages (#1329)"
+run_test test_full_run_writes_no_narrowed_summary "summary: an un-narrowed run writes nothing NARROWED"
+run_test test_summary_is_a_noop_off_ci "summary: a no-op when GITHUB_STEP_SUMMARY is unset"
+run_test test_unwritable_summary_never_fails_the_run "summary: an unwritable summary never fails the run"
 run_test test_unnarrowed_run_is_unchanged "an un-narrowed run is byte-for-byte the old behaviour"
 run_test test_real_tree_narrows_a_one_script_push "real tree: a one-script push narrows and selects its suite"
 run_test test_real_walkers_always_run "real tree: every surveyed tree-walking gate always runs"

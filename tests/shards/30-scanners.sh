@@ -309,3 +309,11 @@ run_stage "gitleaks config allowlist" bash "$SCRIPT_DIR/validate-gitleaks-config
 run_stage "pre-push stage narrowing" bash "$SCRIPT_DIR/validate-prepush-narrowing.sh"
 run_stage "run-all --parallel shard runner" bash "$SCRIPT_DIR/validate-run-all-parallel.sh"
 run_stage "pre-push quality-gates wrapper" bash "$SCRIPT_DIR/validate-prepush-quality-gates.sh"
+# The CI-side twin of the pre-push narrowing (#1329): bin/ci-select.sh decides a
+# PR run's full/narrowed mode from the merge-base range via narrow.sh. ~1s.
+run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"
+# Its merge-queue half: plugins/workflow/scripts/ci-full-run.sh, the full run the
+# ship merge step requires on the merge head. Thematically a 20-golem gate (beside
+# the CI-wait loop), placed here for balance like the stages above: 20-golem
+# is the slower leg.
+run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-run.sh"

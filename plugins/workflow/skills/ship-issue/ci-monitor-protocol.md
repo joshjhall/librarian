@@ -66,6 +66,15 @@ slow CI run never blocks indefinitely):
   (repeatable) or `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`. An unlisted declared
   check is pending, never pass (#1338).
 
+  **Tiered CI (#1329).** A repo carrying `.claude/ci-tiering.yml` narrows its
+  PR runs, and its aggregate gate (the file's `merge_gate_check`, e.g.
+  `Merge gate`) is **red on every narrowed run by design**: only a full run may
+  satisfy the required check. On every review-cycle wait, add
+  `--ignore-check "{merge_gate_check}"` so that red is not read as a failure.
+  Every other check still counts, and names match exactly. Never ignore a
+  check for any other reason: the excuse exists for this one designed red. The
+  full run is the merge step's job (`merge-step.md` § *Full run first*).
+
   **Do not hand-write the loop, and never use `gh pr checks --watch` alone.**
   A loop that reads the check state into a variable (`s=$(gh pr checks …)`)
   is refused in a worktree-isolated session, and `--watch` is accepted but has
