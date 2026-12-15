@@ -334,19 +334,45 @@ config_file=""
 # is also how a YAML list form starts) is returned as empty for the caller to
 # reject: a declaration that cannot be read must not read as "none".
 yaml_scalar() {
-    local key="$1" file="$2" line v
+    local key="$1" file="$2" line v q body tail
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
             "$key:"*) ;;
             *) continue ;;
         esac
         v="${line#"$key:"}"
+        v="${v#"${v%%[![:space:]]*}"}"
+        # A quoted value is closed BEFORE the comment strip, so a `#` inside the
+        # quotes (`"Build #1"`) is part of the value, as in YAML (PR #1403
+        # review). Anything but a comment after the closing quote, or an
+        # unterminated quote, keeps the quotes: add_required / the boolean
+        # check then reject it at exit 2. Never die in here — this runs in a
+        # $( ), where an exit would read to the caller as "key absent".
+        case "$v" in
+            \"* | \'*)
+                q="${v%"${v#?}"}"
+                body="${v#?}"
+                tail=""
+                case "$body" in
+                    *"$q"*)
+                        tail="${body#*"$q"}"
+                        tail="${tail%%[[:space:]]#*}"
+                        tail="${tail%"${tail##*[![:space:]]}"}"
+                        ;;
+                    *) tail="unterminated" ;;
+                esac
+                if [ -z "$tail" ]; then
+                    command printf '%s\n' "${body%%"$q"*}"
+                    return 0
+                fi
+                ;;
+        esac
+        # Unquoted: strip the comment from the value as written, so a bare
+        # `key:   # note` is empty (rejected by the caller), not "# note".
+        v="${line#"$key:"}"
         v="${v%%[[:space:]]#*}"
         v="${v#"${v%%[![:space:]]*}"}"
         v="${v%"${v##*[![:space:]]}"}"
-        case "$v" in
-            \"*\" | \'*\') v="${v#?}" v="${v%?}" ;;
-        esac
         command printf '%s\n' "$v"
         return 0
     done <"$file"
@@ -433,6 +459,9 @@ if [ -n "$config_file" ]; then
             name="${name%"${name##*[![:space:]]}"}"
             [ -n "$name" ] ||
                 die_usage ".claude/ci-wait.yml: required_checks has an empty name in '$v'"
+            case "$name" in
+                *\"* | *\'*) die_usage ".claude/ci-wait.yml: required_checks has an unbalanced or stray quote in '$v' — quote the whole value, not each name" ;;
+            esac
             case "$ignored_names" in
                 *"
 $name
@@ -813,6 +842,9 @@ while :; do
                 # not read as passed. Exit 3 is "never a green" to every caller.
                 command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) (%s) cannot be verified — refusing rather than judging by workflow runs; pass --allow-unverified-required (or LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1) to accept an unverified result, which then prints required_verified=0\n' \
                     "$required_n" "$required_jq" >&2
+                # File-only declarations have a repo-level opt-in too; say so.
+                [ "$cli_required_n" -gt 0 ] ||
+                    command printf 'ci-wait: every declaration here comes from .claude/ci-wait.yml — its allow_unverified_required: true opts in for its own names\n' >&2
                 exit 3
             fi
             # Name the opt-in that actually applied, so a required_verified=0

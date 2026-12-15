@@ -145,6 +145,8 @@ test_repo_config_pat_fallback() {
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_refused "file declaration, key absent"
+    assert_contains "$OUT" "its allow_unverified_required: true opts in" \
+        "a file-only refusal names the file's opt-in too"
     mk_cfg "required_checks: Merge gate
 allow_unverified_required: false" || return 0
     reset 'PAT403'
@@ -173,6 +175,8 @@ allow_unverified_required: true" || return 0
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
     run_cfg "$CFG_WT" -- 7 --level 3 --require-check "Deploy"
     assert_refused "key true + a flag name"
+    assert_not_contains "$OUT" "every declaration here comes from" \
+        "a flag name is not told the file's key would cover it"
     reset 'PAT403'
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
     run_cfg "$CFG_WT" LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='Deploy' -- 7 --level 3
@@ -188,7 +192,8 @@ allow_unverified_required: maybe" 'required_check: Merge gate' \
         'required_checks : Merge gate' '  required_checks: Merge gate' "ci:
   required_checks: Deploy" "$(command printf '\357\273\277required_checks: Merge gate')" \
         "required_checks: Merge gate
-required_checks: Deploy"; do
+required_checks: Deploy" 'required_checks: "Merge gate' \
+        'required_checks: "Merge gate" junk' 'allow_unverified_required: "true" x'; do
         mk_cfg "$body" || return 0
         reset "$ONLY_BUILD"
         run_cfg "$CFG_WT" -- 7 --level 3
@@ -276,6 +281,17 @@ test_repo_config_parser_shapes() {
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "a single-quoted name is declared (Deploy unlisted: pending)"
     assert_contains "$OUT" "requires: Deploy" "the quotes are stripped"
+    # A '#' inside quotes is part of the value (PR #1403 review).
+    mk_cfg 'required_checks: "Build #1, Deploy"   # two names' || return 0
+    reset '[{"bucket":"pass","name":"Build #1"},{"bucket":"pass","name":"Deploy"}]'
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "a quoted value keeps its ' #' and the comment after it is dropped"
+    assert_contains "$OUT" "requires: Build #1" "the quoted '#' survives"
+    mk_cfg "required_checks: 'Build #1'" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 2
+    assert_exit 8 "$RC" "single quotes keep '#' too (Build #1 unlisted: pending)"
+    assert_contains "$OUT" "requires: Build #1" "the single-quoted '#' survives"
     mk_cfg 'allow_unverified_required: true' || return 0
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
