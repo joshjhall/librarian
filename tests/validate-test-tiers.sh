@@ -406,10 +406,11 @@ test_report_falls_back_when_labels_are_rejected() {
     # quoting (#1365). The fixture is generated as REAL bytes by printf from octal
     # escapes, never written as backslash text, which could not match itself.
     # It contains: a CR-only line (must count as blank); a CR and a TAB between
-    # words (each becomes a space, so the words stay apart); BS, VT, FF, SO, ESC
-    # and DEL (deleted; BS, VT, FF and SO are the edges of the tr class's gaps
-    # around TAB/LF and CR); EVERY multi-byte sequence the strip enumerates
-    # (C1 U+0080-009F, zero-width U+200B-200F, bidi U+202A-202E, isolates
+    # words (each becomes a space, so the words stay apart); BS, VT, FF, SO,
+    # ESC, US and DEL (deleted; BS, VT, FF, SO and US are the edges of the tr
+    # class's ranges around TAB/LF and CR; NUL cannot be held in a shell
+    # variable); EVERY multi-byte sequence the strip enumerates (C1
+    # U+0080-009F, zero-width U+200B-200F, bidi U+202A-202E, isolates
     # U+2066-2069, BOM U+FEFF), written out here independently of the script,
     # so dropping or mistyping any one entry fails; and two characters that
     # must survive: e-acute (\303\251) and U+00A0 NBSP (\302\240), the
@@ -427,7 +428,7 @@ test_report_falls_back_when_labels_are_rejected() {
     for seq in $stripped; do fix="${fix}${seq}"; done
     d="$WORKDIR/gh-nolabel-ctrl"
     gh_stub "$d" none nolabel-msg
-    command printf "\\r\\nbad\\rlabel\\tnot\\010\\013\\014\\016\\177 \\033[31mred\\033[0m caf\\303\\251${fix}\\302\\240end\\n" >"$d/err"
+    command printf "\\r\\nbad\\rlabel\\tnot\\010\\013\\014\\016\\037\\177 \\033[31mred\\033[0m caf\\303\\251${fix}\\302\\240end\\n" >"$d/err"
     report "$d"
     assert_equals "0" "$RP_RC" "a gh error carrying control characters still opens the issue"
     assert_contains "$(command cat "$d/calls.log")" "(gh: \`bad label not [31mred[0m caf${eacute}${nbsp}end\`)" \
@@ -445,6 +446,7 @@ test_report_falls_back_when_labels_are_rejected() {
     _assert_stripped FF "$(command printf '\014')"
     _assert_stripped SO "$(command printf '\016')"
     _assert_stripped ESC "$(command printf '\033')"
+    _assert_stripped US "$(command printf '\037')"
     _assert_stripped DEL "$(command printf '\177')"
     for seq in $stripped; do
         _assert_stripped "$seq" "$(command printf "$seq")"
