@@ -384,7 +384,37 @@ if [ -z "$repo" ]; then
             die_config "$config_file exists but is not a readable file"
     fi
 fi
+# yaml_check_keys FILE — the file holds ONLY the two known keys, unindented,
+# each at most once (blank and `#` lines aside). A typo'd, indented, ` :`-spaced
+# or BOM-prefixed key would otherwise read as absent: a present declaration
+# silently treated as "none" (cycle-3 review, #1342).
+yaml_check_keys() {
+    local line t key seen=" "
+    while IFS= read -r line || [ -n "$line" ]; do
+        t="${line#"${line%%[![:space:]]*}"}"
+        case "$t" in
+            '' | '#'*) continue ;;
+        esac
+        case "$line" in
+            required_checks:*) key=required_checks ;;
+            allow_unverified_required:*) key=allow_unverified_required ;;
+            [[:space:]]*)
+                case "$t" in
+                    -*) die_usage ".claude/ci-wait.yml: required_checks needs a comma-separated value on the same line (a YAML list is not read)" ;;
+                esac
+                die_usage ".claude/ci-wait.yml: indented line '$line' — keys are read only at column 0"
+                ;;
+            *) die_usage ".claude/ci-wait.yml: unrecognised line '$line' — the known keys are required_checks and allow_unverified_required, written 'key: value'" ;;
+        esac
+        case "$seen" in
+            *" $key "*) die_usage ".claude/ci-wait.yml: $key is set more than once" ;;
+        esac
+        seen="$seen$key "
+    done <"$1"
+}
+
 if [ -n "$config_file" ]; then
+    yaml_check_keys "$config_file"
     if v="$(yaml_scalar allow_unverified_required "$config_file")"; then
         case "$v" in
             true) file_allow_unverified=1 ;;
@@ -785,8 +815,13 @@ while :; do
                     "$required_n" "$required_jq" >&2
                 exit 3
             fi
+            # Name the opt-in that actually applied, so a required_verified=0
+            # is traced to the flag/env or to the checked-in file.
+            opt_in_by="--allow-unverified-required"
+            [ "$allow_unverified" = 1 ] ||
+                opt_in_by=".claude/ci-wait.yml allow_unverified_required: true"
             [ "$required_n" -eq 0 ] ||
-                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only (--allow-unverified-required); the result carries required_verified=0\n' "$required_n" >&2
+                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only (%s); the result carries required_verified=0\n' "$required_n" "$opt_in_by" >&2
         fi
     fi
     if [ "$source" = actions ]; then

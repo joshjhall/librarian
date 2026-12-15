@@ -156,6 +156,7 @@ allow_unverified_required: false" || return 0
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
     run_cfg "$CFG_WT" -- 7 --level 3 --allow-unverified-required
     assert_exit 0 "$RC" "key false + flag opt-in judges by runs"
+    assert_contains "$OUT" "judging by workflow runs only (--allow-unverified-required)" "the notice names the flag"
     assert_equals "0" "$(val required_verified "$OUT")" "and says required_verified=0"
     mk_cfg "required_checks: Merge gate
 allow_unverified_required: true" || return 0
@@ -165,6 +166,8 @@ allow_unverified_required: true" || return 0
     assert_exit 0 "$RC" "key true: the file's own names are judged by runs"
     assert_equals "0" "$(val required_verified "$OUT")" "key true pass is required_verified=0"
     assert_equals "actions" "$(val source "$OUT")" "decided by the Actions fallback"
+    assert_contains "$OUT" "judging by workflow runs only (.claude/ci-wait.yml allow_unverified_required: true)" \
+        "the notice names the file as the opt-in, not a flag nobody passed"
     # The file's key does not opt in a flag/env name.
     reset 'PAT403'
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
@@ -181,7 +184,11 @@ test_repo_config_malformed_is_usage_error() {
     local body
     for body in 'required_checks:' 'required_checks:   # none' "required_checks:
   - Merge gate" 'required_checks: Merge gate,' "required_checks: Merge gate
-allow_unverified_required: maybe"; do
+allow_unverified_required: maybe" 'required_check: Merge gate' \
+        'required_checks : Merge gate' '  required_checks: Merge gate' "ci:
+  required_checks: Deploy" "$(command printf '\357\273\277required_checks: Merge gate')" \
+        "required_checks: Merge gate
+required_checks: Deploy"; do
         mk_cfg "$body" || return 0
         reset "$ONLY_BUILD"
         run_cfg "$CFG_WT" -- 7 --level 3
@@ -218,6 +225,15 @@ STUB
     assert_contains "$OUT" "dubious ownership" "the git error is quoted"
     assert_not_contains "$OUT" "result=" "no verdict reaches stdout"
     assert_equals "0" "$(polls)" "and stops before polling"
+    # git succeeding with a toplevel that is not a directory.
+    command cat >"$gitstub/git" <<STUB
+#!/usr/bin/env bash
+echo "$SB/no-such-dir"
+STUB
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" PATH="$gitstub:$STUB_BIN:$PATH" -- 7 --level 3
+    assert_exit 3 "$RC" "a non-directory toplevel fails closed"
+    assert_contains "$OUT" "not a directory" "the error says why"
     # A directory where the file should be.
     command rm -f "$CFG_WT/.claude/ci-wait.yml"
     command mkdir "$CFG_WT/.claude/ci-wait.yml"
@@ -260,12 +276,6 @@ test_repo_config_parser_shapes() {
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "a single-quoted name is declared (Deploy unlisted: pending)"
     assert_contains "$OUT" "requires: Deploy" "the quotes are stripped"
-    mk_cfg "ci:
-  required_checks: Deploy" || return 0
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_WT" -- 7 --level 3
-    assert_exit 0 "$RC" "an indented key is not a top-level declaration"
-    assert_not_contains "$OUT" "requires:" "nothing is announced"
     mk_cfg 'allow_unverified_required: true' || return 0
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
