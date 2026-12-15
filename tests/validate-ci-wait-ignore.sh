@@ -302,18 +302,27 @@ test_pat_same_name_required_and_ignored_is_usage() {
     assert_equals "" "$(command cat "$SB/state/gh.log")" "env spelling: decided before any gh call"
 }
 
+# assert_refused_here <label> — the exit 3 is #1347's refusal at the switch, not
+# another exit-3 path (a poll_checks failure also exits 3 with no run read):
+# the refusal's own text, no verdict on stdout, the switch reached (one
+# `pr checks`), and no run or job read.
+assert_refused_here() {
+    assert_exit 3 "$RC" "$1: a different required check fails closed under a PAT despite --ignore-check"
+    assert_contains "$OUT" "cannot be verified — refusing" "$1: it is the #1347 refusal"
+    assert_contains "$OUT" "allow-unverified-required" "$1: the refusal names the opt-in"
+    assert_not_contains "$OUT" "result=" "$1: no verdict reaches stdout"
+    assert_equals "1" "$(command grep -c '^pr checks' "$SB/state/gh.log")" "$1: the switch was reached (one checks read)"
+    assert_not_contains "$(command cat "$SB/state/gh.log")" "run " "$1: refused before any run or job read"
+}
+
 test_pat_disjoint_required_still_fails_closed() {
     need_jq || return 0
     excused_fixture
     run_cw --ignore-check "Merge gate" --require-check "Deploy"
-    assert_exit 3 "$RC" "flag: a different required check fails closed under a PAT despite --ignore-check"
-    assert_contains "$OUT" "allow-unverified-required" "the refusal names the opt-in"
-    assert_not_contains "$OUT" "result=pass" "never a pass"
-    assert_not_contains "$(command cat "$SB/state/gh.log")" "run " "refused before any run or job read"
+    assert_refused_here "flag"
     excused_fixture
     run_cw_required "Deploy" --ignore-check "Merge gate"
-    assert_exit 3 "$RC" "env: a different required check fails closed the same way"
-    assert_not_contains "$(command cat "$SB/state/gh.log")" "run " "env spelling: no run or job read"
+    assert_refused_here "env"
 }
 
 test_pat_disjoint_required_with_opt_in_uses_excusal() {

@@ -147,10 +147,14 @@ test_require_check_usage_errors() {
 # assertion green. Assignments before `--` are applied after the scrub.
 run_scrubbed() {
     local envs=()
-    while [ "$1" != -- ]; do
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
         envs+=("$1")
         shift
     done
+    [ "$#" -gt 0 ] || {
+        command printf 'run_scrubbed: missing the -- separator\n' >&2
+        return 2
+    }
     shift
     RC=0
     OUT="$(cw_env env -uLIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED -uLIBRARIAN_CI_WAIT_REQUIRED_CHECKS \
@@ -209,6 +213,12 @@ test_allow_unverified_required_opt_in() {
     run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='Merge gate' -- 7 --level 3
     assert_exit 0 "$RC" "the env opt-in judges by Actions runs"
     assert_equals "0" "$(val required_verified "$OUT")" "env opt-in pass is required_verified=0"
+    # The flag opts in even when the env says 0: the flag is the explicit ask.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=0 -- 7 --level 3 --require-check "Merge gate" --allow-unverified-required
+    assert_exit 0 "$RC" "the flag opts in over an env of 0"
+    assert_equals "0" "$(val required_verified "$OUT")" "flag over env=0 -> required_verified=0"
     # The opt-in does not soften a red run.
     reset 'PAT403'
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed failure)]"
@@ -240,6 +250,11 @@ test_required_verified_on_checks_path() {
     run_scrubbed -- 7 --level 3 --require-check "Merge gate"
     assert_exit 0 "$RC" "required check listed green -> pass"
     assert_equals "1" "$(val required_verified "$OUT")" "checks-API pass with a declared gate -> required_verified=1"
+    # The opt-in is a no-op while the checks API answers: still verified.
+    run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 -- 7 --level 3 --require-check "Merge gate"
+    assert_exit 0 "$RC" "opt-in exported, checks API readable -> pass"
+    assert_equals "checks" "$(val source "$OUT")" "the checks API still decides"
+    assert_equals "1" "$(val required_verified "$OUT")" "the opt-in does not demote a checks-API verdict"
     reset '[{"bucket":"fail","name":"Merge gate"}]'
     run_scrubbed -- 7 --level 3 --require-check "Merge gate"
     assert_exit 1 "$RC" "required check listed red -> fail"
