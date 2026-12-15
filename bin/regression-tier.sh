@@ -218,8 +218,59 @@ added below as a comment."
         # match — and say so in the body, worded as "the labelled create failed"
         # rather than "the labels are missing", since the cause is not parsed.
         # Still loud (exit 2) if the retry fails too.
-        local label_err
-        label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
+        # Strip control and invisible format characters before choosing the line
+        # (#1365). label_err is quoted into a possibly public issue body and
+        # printed in the WARNING/ERROR lines below. Those ERROR lines still print
+        # the raw "$out" beside it, so only label_err is sanitized. The cleaning
+        # runs before line selection, which then takes the first line holding a
+        # visible ASCII character (below). Two passes, because neither tool can
+        # do both:
+        # (1) tr turns TAB and CR into a space, so the words either side stay
+        #     apart. It then deletes the other single-byte C0 controls and DEL,
+        #     keeping \n so the first-line selection still works.
+        # (2) sed removes the multi-byte characters tr cannot express: the C1
+        #     controls (U+0080-009F), the zero-width family (U+200B-200F), bidi
+        #     embeddings/overrides (U+202A-202E), isolates (U+2066-2069) and the
+        #     BOM (U+FEFF). The pattern is an alternation of LITERAL UTF-8
+        #     bytes built by printf.
+        #     It does not use \xNN, which BSD sed reads as text, making the strip
+        #     a silent no-op. It is not a bracket class, which matches byte-wise
+        #     and can split a character. sed runs under LC_ALL=C so that invalid
+        #     UTF-8 cannot make BSD sed fail with "illegal byte sequence". In
+        #     valid UTF-8, \302 is always a lead byte, so a C1 match never splits
+        #     another character. The same byte set is used by
+        #     plugins/workflow/skills/ship-issue/pre-review-gates.sh, plus C1.
+        #     sed runs again until the text stops changing. A single pass does
+        #     not rescan, so deleting one sequence can rejoin the bytes either
+        #     side into another (\342\200 + C1 + \213 leaves U+200B). Each
+        #     pass that changes anything makes the text shorter, so the loop
+        #     ends.
+        local label_err strip_mb='' b cleaned prev
+        for b in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
+            220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
+            strip_mb="${strip_mb}$(command printf "\\302\\${b}")|"
+        done
+        strip_mb="${strip_mb}$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
+        strip_mb="${strip_mb}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
+        strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
+        cleaned="$(command printf '%s\n' "$out" |
+            LC_ALL=C command tr '\011\015' '  ' |
+            LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177')"
+        prev=''
+        while [ "$cleaned" != "$prev" ]; do
+            prev="$cleaned"
+            cleaned="$(command printf '%s\n' "$prev" | LC_ALL=C command sed -E "s/(${strip_mb})//g")"
+        done
+        # Take the first line holding a visible ASCII character, not merely the
+        # first non-blank one: awk 'NF' treats only space/tab/newline as blank,
+        # so a line of a kept invisible character (NBSP, other Unicode spaces)
+        # would win over the real error and quote as an empty-looking span. gh's
+        # errors are ASCII text, so a line without any is never the message.
+        label_err="$(command printf '%s\n' "$cleaned" | LC_ALL=C command awk '/[!-~]/' | command head -n1)"
+        # gh failed, so it said something. If no such line is left (all of it
+        # stripped or invisible, or a strip stage failed and emptied the text),
+        # quote a placeholder rather than an empty span that reads as "no error".
+        [ -n "$label_err" ] || label_err='(no printable text in gh error)'
         # This lands in a possibly public issue body: one line, bounded length.
         # ${v:0:N} counts characters under a UTF-8 locale; the runner's locale is
         # not forced, so under C/POSIX it counts bytes and may split a multibyte

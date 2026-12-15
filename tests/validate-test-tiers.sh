@@ -401,6 +401,96 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_contains "$(command cat "$d/calls.log")" "(gh: \`first '@someone' line\`)" \
         "only the first non-blank line is quoted, in a code span its backticks cannot close"
     assert_not_contains "$(command cat "$d/calls.log")" "second-err-line" "and the rest is not embedded"
+
+    # Control characters and invisible format characters are stripped before
+    # quoting (#1365). The fixture is generated as REAL bytes by printf from octal
+    # escapes, never written as backslash text, which could not match itself.
+    # It contains: a CR-only line (must count as blank); a CR and a TAB between
+    # words (each becomes a space, so the words stay apart); SOH, BS, VT, FF,
+    # SO, ESC, US and DEL (deleted; SOH, BS, VT, FF, SO and US are the edges of
+    # the tr class's ranges around NUL, TAB/LF and CR; NUL itself cannot be
+    # held in a shell variable); two invalid-UTF-8 splices that rejoin into
+    # U+200B once their inner sequence is deleted, so a single sed pass would
+    # leak it; a lone invalid byte \377, which must not empty the line; EVERY
+    # multi-byte sequence the strip enumerates (C1 U+0080-009F, zero-width
+    # U+200B-200F, bidi U+202A-202E, isolates U+2066-2069, BOM U+FEFF),
+    # written out here independently of the script, so dropping or mistyping
+    # any one entry fails; and two characters that must survive: e-acute
+    # (\303\251) and U+00A0 NBSP (\302\240), the neighbour just past the C1
+    # range.
+    local stripped='' o
+    for o in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
+        220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
+        stripped="${stripped} \\302\\${o}"
+    done
+    stripped="${stripped} \\342\\200\\213 \\342\\200\\214 \\342\\200\\215 \\342\\200\\216 \\342\\200\\217"
+    stripped="${stripped} \\342\\200\\252 \\342\\200\\253 \\342\\200\\254 \\342\\200\\255 \\342\\200\\256"
+    stripped="${stripped} \\342\\201\\246 \\342\\201\\247 \\342\\201\\250 \\342\\201\\251 \\357\\273\\277"
+    local seq fix='' eacute nbsp ff
+    eacute="$(command printf '\303\251')" nbsp="$(command printf '\302\240')"
+    ff="$(command printf '\377')"
+    for seq in $stripped; do fix="${fix}${seq}"; done
+    d="$WORKDIR/gh-nolabel-ctrl"
+    gh_stub "$d" none nolabel-msg
+    command printf "\\r\\nbad\\rlabel\\tnot\\001\\010\\013\\014\\016\\037\\177 \\033[31mred\\033[0m caf\\303\\251${fix}\\342\\200\\302\\200\\213\\342\\342\\200\\213\\200\\213\\302\\240end \\377 tail\\n" >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error carrying control characters still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`bad label not [31mred[0m caf${eacute}${nbsp}end ${ff} tail\`)" \
+        "CR-only line skipped; CR/TAB become spaces; C0, DEL and every enumerated sequence stripped; e-acute and NBSP survive"
+    assert_contains "$RP_OUT" "failed (bad label not [31mred[0m caf${eacute}${nbsp}end ${ff} tail)" \
+        "the stderr warning quotes the same stripped line"
+    _assert_stripped() { # <label> <char>
+        assert_not_contains "$(command cat "$d/calls.log")" "$2" "no $1 reaches the issue body"
+        assert_not_contains "$RP_OUT" "$2" "no $1 reaches the CI log"
+    }
+    _assert_stripped CR "$(command printf '\r')"
+    _assert_stripped TAB "$(command printf '\t')"
+    _assert_stripped SOH "$(command printf '\001')"
+    _assert_stripped BS "$(command printf '\010')"
+    _assert_stripped VT "$(command printf '\013')"
+    _assert_stripped FF "$(command printf '\014')"
+    _assert_stripped SO "$(command printf '\016')"
+    _assert_stripped ESC "$(command printf '\033')"
+    _assert_stripped US "$(command printf '\037')"
+    _assert_stripped DEL "$(command printf '\177')"
+    for seq in $stripped; do
+        _assert_stripped "$seq" "$(command printf "$seq")"
+    done
+
+    # A gh error with no visible ASCII text quotes a placeholder, never an empty
+    # code span that reads as "no error". This pins the placeholder only: none
+    # of these bytes is in [!-~], so line selection rejects them whether or not
+    # the strip ran. The stripping itself is pinned by the case above.
+    d="$WORKDIR/gh-nolabel-allctrl"
+    gh_stub "$d" none nolabel-msg
+    command printf '\r\n\033\357\273\277\342\200\256\t\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error with no printable text still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`(no printable text in gh error)\`)" \
+        "an all-stripped gh error is quoted as a placeholder"
+    assert_not_contains "$(command cat "$d/calls.log")" "(gh: \`\`)" "never as an empty code span"
+
+    # A first line of only kept invisible characters (NBSP, U+3000 ideographic
+    # space) is not the message: the first line with visible text is quoted.
+    d="$WORKDIR/gh-nolabel-nbsp"
+    gh_stub "$d" none nolabel-msg
+    command printf '\302\240 \343\200\200\nreal label error\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error led by an invisible-only line still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`real label error\`)" \
+        "an invisible-only first line is skipped for the first visible one"
+
+    # The accepted trade-off of that selection, pinned so it cannot change by
+    # accident: a line of visible text with no visible ASCII character (a
+    # localized error) is not selected, so the placeholder is quoted. gh's
+    # errors are ASCII, so this costs a message gh does not emit.
+    d="$WORKDIR/gh-nolabel-nonascii"
+    gh_stub "$d" none nolabel-msg
+    command printf '\303\251\303\251\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error with only non-ASCII text still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`(no printable text in gh error)\`)" \
+        "a non-ASCII-only gh error is quoted as the placeholder"
 }
 
 # A labelled create that LANDED server-side but reported failure (a timeout on
