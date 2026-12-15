@@ -240,7 +240,12 @@ added below as a comment."
         #     valid UTF-8, \302 is always a lead byte, so a C1 match never splits
         #     another character. The same byte set is used by
         #     plugins/workflow/skills/ship-issue/pre-review-gates.sh, plus C1.
-        local label_err strip_mb='' b
+        #     sed runs again until the text stops changing. A single pass does
+        #     not rescan, so deleting one sequence can rejoin the bytes either
+        #     side into another (\342\200 + C1 + \213 leaves U+200B). Each
+        #     pass that changes anything makes the text shorter, so the loop
+        #     ends.
+        local label_err strip_mb='' b cleaned prev
         for b in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
             220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
             strip_mb="${strip_mb}$(command printf "\\302\\${b}")|"
@@ -248,11 +253,15 @@ added below as a comment."
         strip_mb="${strip_mb}$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
         strip_mb="${strip_mb}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
         strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
-        label_err="$(command printf '%s\n' "$out" |
+        cleaned="$(command printf '%s\n' "$out" |
             LC_ALL=C command tr '\011\015' '  ' |
-            LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177' |
-            LC_ALL=C command sed -E "s/(${strip_mb})//g" |
-            command awk 'NF' | command head -n1)"
+            LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177')"
+        prev=''
+        while [ "$cleaned" != "$prev" ]; do
+            prev="$cleaned"
+            cleaned="$(command printf '%s\n' "$prev" | LC_ALL=C command sed -E "s/(${strip_mb})//g")"
+        done
+        label_err="$(command printf '%s\n' "$cleaned" | command awk 'NF' | command head -n1)"
         # This lands in a possibly public issue body: one line, bounded length.
         # ${v:0:N} counts characters under a UTF-8 locale; the runner's locale is
         # not forced, so under C/POSIX it counts bytes and may split a multibyte
