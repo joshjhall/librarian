@@ -218,8 +218,35 @@ added below as a comment."
         # match — and say so in the body, worded as "the labelled create failed"
         # rather than "the labels are missing", since the cause is not parsed.
         # Still loud (exit 2) if the retry fails too.
-        local label_err
-        label_err="$(command printf '%s\n' "$out" | command awk 'NF' | command head -n1)"
+        # Strip control and invisible format characters before choosing the line
+        # (#1365): this text lands in a possibly public issue body and the CI log.
+        # Stripping first means a CR-only line counts as blank, since awk does
+        # not treat CR as whitespace. Two passes, because neither tool can do both:
+        # (1) tr removes the single-byte C0 controls and DEL. It keeps \n so the
+        #     first-line selection still works.
+        # (2) sed removes the multi-byte characters tr cannot express: the C1
+        #     controls (U+0080-009F), the zero-width family (U+200B-200F), bidi
+        #     embeddings/overrides (U+202A-202E) and isolates (U+2066-2069). The
+        #     pattern is an alternation of LITERAL UTF-8 bytes built by printf.
+        #     It does not use \xNN, which BSD sed reads as text, making the strip
+        #     a silent no-op. It is not a bracket class, which matches byte-wise
+        #     and can split a character. sed runs under LC_ALL=C so that invalid
+        #     UTF-8 cannot make BSD sed fail with "illegal byte sequence". In
+        #     valid UTF-8, \302 is always a lead byte, so a C1 match never splits
+        #     another character. The same byte set is used by
+        #     plugins/workflow/skills/ship-issue/pre-review-gates.sh, plus C1.
+        local label_err strip_mb='' b
+        for b in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
+            220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
+            strip_mb="${strip_mb}$(command printf "\\302\\${b}")|"
+        done
+        strip_mb="${strip_mb}$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
+        strip_mb="${strip_mb}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
+        strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251')"
+        label_err="$(command printf '%s\n' "$out" |
+            LC_ALL=C command tr -d '\000-\011\013-\037\177' |
+            LC_ALL=C command sed -E "s/(${strip_mb})//g" |
+            command awk 'NF' | command head -n1)"
         # This lands in a possibly public issue body: one line, bounded length.
         # ${v:0:N} counts characters under a UTF-8 locale; the runner's locale is
         # not forced, so under C/POSIX it counts bytes and may split a multibyte

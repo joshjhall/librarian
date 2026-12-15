@@ -401,6 +401,34 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_contains "$(command cat "$d/calls.log")" "(gh: \`first '@someone' line\`)" \
         "only the first non-blank line is quoted, in a code span its backticks cannot close"
     assert_not_contains "$(command cat "$d/calls.log")" "second-err-line" "and the rest is not embedded"
+
+    # Control characters and invisible format characters are stripped before
+    # quoting (#1365). The fixture is generated as REAL bytes by printf from octal
+    # escapes, never written as backslash text, which could not match itself.
+    # It contains: a CR-only line (must count as blank), CR and ESC (C0),
+    # U+0085 NEL (C1, \302\205), U+202E RLO (bidi override, \342\200\256), and
+    # e-acute (\303\251), an ordinary non-ASCII character that must survive.
+    local cr esc nel rlo eacute
+    cr="$(command printf '\r')" esc="$(command printf '\033')"
+    nel="$(command printf '\302\205')" rlo="$(command printf '\342\200\256')"
+    eacute="$(command printf '\303\251')"
+    d="$WORKDIR/gh-nolabel-ctrl"
+    gh_stub "$d" none nolabel-msg
+    command printf '\r\nbad\r label \033[31mred\033[0m \302\205caf\303\251 \342\200\256end\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error carrying control characters still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`bad label [31mred[0m caf${eacute} end\`)" \
+        "the CR-only line is skipped; CR, ESC, C1 NEL and RLO are stripped; e-acute survives"
+    _assert_stripped() { # <name> <char>
+        assert_not_contains "$(command cat "$d/calls.log")" "$2" "no $1 reaches the issue body"
+        assert_not_contains "$RP_OUT" "$2" "no $1 reaches the CI log"
+    }
+    _assert_stripped CR "$cr"
+    _assert_stripped ESC "$esc"
+    _assert_stripped "C1 NEL" "$nel"
+    _assert_stripped RLO "$rlo"
+    assert_contains "$RP_OUT" "failed (bad label [31mred[0m caf${eacute} end)" \
+        "the stderr warning quotes the same stripped line"
 }
 
 # A labelled create that LANDED server-side but reported failure (a timeout on
