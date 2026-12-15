@@ -14,7 +14,7 @@
 
 ## Operator directives
 
-- [Workflow harness is pre-authorized](workflow-harness-standing-authorization.md) — a `/workflow:` invocation IS the opt-in
+- [Workflow harness is pre-authorized](workflow-harness-standing-authorization.md) — a `/workflow:` invocation IS the opt-in; don't re-ask each session
 - [No --no-verify: fix the lint](no-noverify-fix-the-lint.md) — never skip rumdl/typos; don't `rumdl fmt` blind; only indexes are exempt
 - [Librarian runs outside containers](librarian-runs-outside-containers.md) — Mac/bare-linux/container alike; never hard-depend on the submodule
 - [Librarian adapts to repo policy via config](librarian-adapts-to-repo-policy-via-config.md) — policy is setup-time TOML read by scripts, never prose
@@ -120,7 +120,7 @@
 - [Release process](release-process.md) — cutting a repo-level vX.Y.Z release
 - [Two-runtime model](two-runtime-model.md) — workflow.js is sandboxed; only Bash-tool subagents reach the host
 - [Harness format is neither module nor script](harness-format-is-neither-module-nor-script.md) — workflow.js can never import; no bundler emits its format
-- [Auto-mode blocks self-merge](auto-mode-blocks-self-merge.md) — `gh pr merge` on a self-authored PR is denied; retry once, then hand over
+- [Auto-mode blocks self-merge](auto-mode-blocks-self-merge.md) — `gh pr merge` on a self-authored PR is denied, even with a human go-ahead; retry once, then hand over
 - [Verify before reporting an action blocked](verify-blocked-action-before-reporting-it-blocked.md) — the denial may be on the VERIFY step; the merge had already landed
 - [Read access is not write access](read-access-is-not-write-access.md) — a 200 on `gh api` isn't write access; probe the real verb
 - [Edits landed in main not worktree](edits-landed-in-main-not-worktree.md) — main-checkout abs paths from a worktree land in MAIN
