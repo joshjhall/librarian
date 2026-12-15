@@ -261,15 +261,18 @@ test_run_forces_full_and_clears_inherited_scope() {
 #         | "late:<N>" (no match on the first lookup, issue N on every later one:
 #           a create that landed server-side but reported failure)
 #         | "latefail" (no match on the first lookup, a gh error on every later one)
-#   write: "ok" | "fail" | "nolabel" (a create carrying --label fails, as when a
-#          hard-coded label was renamed or deleted; an unlabelled one succeeds)
+#   write: "ok" (every write succeeds)
+#          | "fail" (an HTTP 403 on every write: auth/permission, never retried)
+#          | "fail500" (an HTTP 500 on every write: non-auth, retried once)
+#          | "nolabel" (a create carrying --label fails, as when a hard-coded
+#            label was renamed or deleted; an unlabelled one succeeds)
 #          | "nolabel-multi" (as nolabel, but gh's error is a blank line then
-#          two lines, the first carrying a backtick and an @mention)
+#            two lines, the first carrying a backtick and an @mention)
 #          | "nolabel-nocomment" (as nolabel, and every comment fails too)
-#          | "fail" is an HTTP 403 on every write (auth/permission: never retried);
-#            "fail500" an HTTP 500 on every write (non-auth: retried once)
 #          | "msg" (every write fails with the text of <dir>/err)
 #          | "nolabel-msg" (a labelled create fails with <dir>/err; the rest succeed)
+# The dir also gets a `sleep` that logs "sleep <args>" to calls.log and returns
+# at once, so the rate-limit backoff is asserted without waiting for it.
 gh_stub() {
     command mkdir -p "$1"
     command cat >"$1/gh" <<EOF
@@ -322,7 +325,8 @@ case "\$1 \$2" in
 esac
 exit 3
 EOF
-    command chmod +x "$1/gh"
+    command printf '#!/usr/bin/env bash\nprintf "sleep %%s\\n" "$*" >>"%s/calls.log"\n' "$1" >"$1/sleep"
+    command chmod +x "$1/gh" "$1/sleep"
     : >"$1/calls.log"
 }
 
@@ -375,6 +379,10 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_contains "$(command sed -n "${second},\$p" "$d/calls.log")" \
         "(gh: \`could not add label: 'type/chore' not found\`)" \
         "and quotes gh's own error, so the operator sees which label"
+    assert_contains "$(command sed -n "${second},\$p" "$d/calls.log")" "re-create it" \
+        "a non-rate-limit failure keeps the label advice (#1337)"
+    assert_equals "0" "$(command grep -c '^sleep' "$d/calls.log")" \
+        "a non-rate-limit failure retries without a backoff"
     assert_not_contains "$(command sed -n "${first},$((second - 1))p" "$d/calls.log")" \
         "opened unlabelled" "the first (labelled) attempt carries no fallback note"
     assert_contains "$RP_OUT" "WARNING: gh issue create with labels type/chore,component/tests failed (could not add label" \
@@ -561,6 +569,8 @@ test_report_does_not_retry_an_auth_failure() {
         "the final error says both attempts failed and quotes the first"
     assert_contains "$RP_OUT" "retry error: HTTP 500" "and quotes the retry's error"
     assert_not_contains "$RP_OUT" "labelled (" "and drops the label-blaming framing"
+    assert_equals "0" "$(command grep -c '^sleep' "$d/calls.log")" \
+        "and an HTTP 500 is retried without the rate-limit backoff"
 
     # Every auth/permission signal, one message per pattern, so dropping or
     # mistyping any single arm fails here (gh's real wording where known).
@@ -577,17 +587,46 @@ test_report_does_not_retry_an_auth_failure() {
         assert_equals "2" "$RP_RC" "auth signal '$msg' exits 2"
         assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" \
             "auth signal '$msg' is not retried"
+        assert_equals "1" "$(command grep -c '^issue list' "$d/calls.log")" \
+            "auth signal '$msg' runs no re-check lookup"
         assert_contains "$RP_OUT" "auth/permission error" "auth signal '$msg' names the real cause"
+        assert_not_contains "$RP_OUT" "with labels" "auth signal '$msg' prints no label-failure warning"
+        assert_equals "0" "$(command grep -c '^sleep' "$d/calls.log")" \
+            "auth signal '$msg' does not wait"
     done
 
+    # Matched on the WHOLE output, not the quoted first line (#1378). An auth
+    # signal below a preamble still fails at once; and a rate limit on line 2
+    # beats the HTTP 403 on line 1, so precedence is judged on every line.
+    d="$WORKDIR/gh-auth-line2"
+    gh_stub "$d" none msg
+    printf '%s\n' "Error creating issue:" "GraphQL: Resource not accessible by integration (createIssue)" >"$d/err"
+    report "$d"
+    assert_equals "2" "$RP_RC" "an auth signal on line 2 exits 2"
+    assert_equals "1" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "an auth signal on line 2 is not retried"
+    assert_contains "$RP_OUT" "auth/permission error" "an auth signal on line 2 names the real cause"
+    d="$WORKDIR/gh-ratelimit-line2"
+    gh_stub "$d" none nolabel-msg
+    printf '%s\n' "HTTP 403" "You have exceeded a secondary rate limit." >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "HTTP 403 then a rate limit on line 2 is retried and opens"
+    assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "a rate limit on line 2 outranks the HTTP 403 on line 1"
+    assert_not_contains "$RP_OUT" "auth/permission error" "and is not reported as auth"
+
     # A rate limit is ALSO an HTTP 403, but transient: it must take the retry
-    # path. Primary, secondary and capitalised wordings each, so narrowing the
-    # arm to one of them fails here; in this stub the unlabelled retry lands.
+    # path, after a backoff. Primary, secondary, abuse, any capitalisation, and
+    # the wording that never says "rate limit", so narrowing the arm (or
+    # matching case-sensitively) fails here; in this stub the retry lands.
+    unset REGRESSION_TIER_RATELIMIT_WAIT
     i=0
     for msg in "HTTP 403: You have exceeded a secondary rate limit." \
         "HTTP 403: API rate limit exceeded for installation ID 1." \
         "HTTP 403: Rate limit exceeded" \
-        "HTTP 403: You have triggered an abuse detection mechanism."; do
+        "HTTP 403: API Rate Limit Exceeded" \
+        "HTTP 403: You have triggered an Abuse Detection mechanism." \
+        "HTTP 403: Please wait a few minutes before you try again."; do
         i=$((i + 1))
         d="$WORKDIR/gh-ratelimit-$i"
         gh_stub "$d" none nolabel-msg
@@ -599,6 +638,31 @@ test_report_does_not_retry_an_auth_failure() {
         assert_not_contains "$RP_OUT" "auth/permission error" "rate limit '$msg' is not reported as auth"
         assert_equals "2" "$(command grep -c '^issue list' "$d/calls.log")" \
             "rate limit '$msg' still re-checks for a landed issue before retrying"
+        assert_equals "1" "$(command grep -c '^sleep 60$' "$d/calls.log")" \
+            "rate limit '$msg' waits the default 60s once"
+        assert_equals "sleep" "$(command grep -E '^(sleep|issue list)' "$d/calls.log" | command sed -n 2p | command cut -d' ' -f1)" \
+            "rate limit '$msg' waits BEFORE the re-check and retry"
+        assert_contains "$RP_LOG" "(gh: \`$msg\`)" "rate limit '$msg': the filed body quotes gh's error"
+        assert_contains "$RP_LOG" "hit a GitHub" "rate limit '$msg': the note names the rate limit"
+        assert_not_contains "$RP_LOG" "re-create it" "rate limit '$msg': the note does not blame the labels"
+    done
+
+    # The wait is env-tunable, bounded, and a bad value falls back to 60.
+    local spec val want
+    for spec in "5:5" "0900:300" "007:7" "99999999999999999999:300" "junk:60" ":60"; do
+        val="${spec%%:*}" want="${spec#*:}"
+        d="$WORKDIR/gh-ratelimit-wait-${val:-empty}"
+        gh_stub "$d" none nolabel-msg
+        printf '%s\n' "HTTP 403: You have exceeded a secondary rate limit." >"$d/err"
+        export REGRESSION_TIER_RATELIMIT_WAIT="$val"
+        report "$d"
+        unset REGRESSION_TIER_RATELIMIT_WAIT
+        assert_equals "0" "$RP_RC" "WAIT='$val' still files the issue"
+        assert_equals "sleep $want" "$(command grep '^sleep' "$d/calls.log")" "WAIT='$val' sleeps ${want}s"
+        case "$val" in
+            junk) assert_contains "$RP_OUT" "is not a whole number of seconds" "WAIT='$val' is warned about" ;;
+            *) assert_not_contains "$RP_OUT" "is not a whole number" "WAIT='$val' is accepted silently" ;;
+        esac
     done
 
     # The likely real outcome inside a rate-limit window: the immediate retry
