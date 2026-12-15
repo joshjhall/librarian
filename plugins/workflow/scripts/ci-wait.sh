@@ -311,9 +311,11 @@ case "$require_checks" in
     0 | 1) ;;
     *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$require_checks'" ;;
 esac
-case "$allow_unverified" in
+# Validate the env value itself, not $allow_unverified: the flag overwrites that
+# with 1, which would let a malformed env value pass unreported.
+case "${LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED:-0}" in
     0 | 1) ;;
-    *) die_usage "LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED must be 0 or 1, got '$allow_unverified'" ;;
+    *) die_usage "LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED must be 0 or 1, got '$LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED'" ;;
 esac
 is_nonneg_int "$POLL_TIMEOUT_SECS" && [ "$POLL_TIMEOUT_SECS" -ge 1 ] ||
     die_usage "LIBRARIAN_CI_WAIT_POLL_TIMEOUT must be an integer >= 1, got '$POLL_TIMEOUT_SECS'"
