@@ -37,6 +37,10 @@ source "$SCRIPT_DIR/lib/harness.sh"
 TIER_LIB="$SCRIPT_DIR/lib/tier.sh"
 REGRESSION="$REPO_ROOT/bin/regression-tier.sh"
 REAL_BASH="$(command -v bash)"
+# `report` runs regression-tier.sh with this suite's environment. Scrub the
+# rate-limit wait so a caller who exported it cannot bend the default-60s
+# assertions; the cases that exercise it set and unset it themselves.
+unset REGRESSION_TIER_RATELIMIT_WAIT
 
 WORKDIR="$(command mktemp -d)"
 WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
@@ -627,7 +631,6 @@ test_report_does_not_retry_an_auth_failure() {
     # path, after a backoff. Primary, secondary, abuse, any capitalisation, and
     # the wording that never says "rate limit", so narrowing the arm (or
     # matching case-sensitively) fails here; in this stub the retry lands.
-    unset REGRESSION_TIER_RATELIMIT_WAIT
     i=0
     for msg in "HTTP 403: You have exceeded a secondary rate limit." \
         "HTTP 403: API rate limit exceeded for installation ID 1." \
@@ -691,6 +694,26 @@ test_report_does_not_retry_an_auth_failure() {
     assert_contains "$RP_OUT" "failed twice (with and without labels)" \
         "and the final error says both attempts failed"
     assert_not_contains "$RP_OUT" "auth/permission error" "and does not call it auth"
+    # One wait only, by design (#1378): no second backoff before giving up,
+    # and the retry's own rate-limit error is quoted.
+    assert_equals "1" "$(command grep -c '^sleep' "$d/calls.log")" \
+        "a rate limit on both creates waits exactly once"
+    assert_contains "$RP_OUT" "retry error: HTTP 403: You have exceeded a secondary rate limit." \
+        "and quotes the retry's rate-limit error"
+
+    # The accepted trade-off of the broad "try again" arm: an auth error that
+    # says it is retried after the wait, but still fails loud - delayed, never
+    # missed.
+    d="$WORKDIR/gh-auth-tryagain"
+    gh_stub "$d" none msg
+    printf '%s\n' "HTTP 401: Bad credentials, try again" >"$d/err"
+    report "$d"
+    assert_equals "2" "$RP_RC" "an auth error saying 'try again' still exits 2"
+    assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+        "after one redundant retry"
+    assert_equals "1" "$(command grep -c '^sleep' "$d/calls.log")" "and one wait"
+    assert_contains "$RP_OUT" "failed twice (with and without labels)" \
+        "and the final error says both attempts failed"
 }
 
 test_report_fails_loud_when_gh_fails() {
