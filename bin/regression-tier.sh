@@ -219,11 +219,15 @@ added below as a comment."
         # rather than "the labels are missing", since the cause is not parsed.
         # Still loud (exit 2) if the retry fails too.
         # Strip control and invisible format characters before choosing the line
-        # (#1365): this text lands in a possibly public issue body and the CI log.
-        # Stripping first means a CR-only line counts as blank, since awk does
-        # not treat CR as whitespace. Two passes, because neither tool can do both:
-        # (1) tr removes the single-byte C0 controls and DEL. It keeps \n so the
-        #     first-line selection still works.
+        # (#1365). label_err is quoted into a possibly public issue body and
+        # printed in the WARNING/ERROR lines below. Those ERROR lines still print
+        # the raw "$out" beside it, so only label_err is sanitized. The cleaning
+        # runs before line selection so that a CR-only line counts as blank,
+        # since awk does not treat CR as whitespace. Two passes, because neither
+        # tool can do both:
+        # (1) tr turns TAB and CR into a space, so the words either side stay
+        #     apart. It then deletes the other single-byte C0 controls and DEL,
+        #     keeping \n so the first-line selection still works.
         # (2) sed removes the multi-byte characters tr cannot express: the C1
         #     controls (U+0080-009F), the zero-width family (U+200B-200F), bidi
         #     embeddings/overrides (U+202A-202E) and isolates (U+2066-2069). The
@@ -244,7 +248,8 @@ added below as a comment."
         strip_mb="${strip_mb}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
         strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251')"
         label_err="$(command printf '%s\n' "$out" |
-            LC_ALL=C command tr -d '\000-\011\013-\037\177' |
+            LC_ALL=C command tr '\011\015' '  ' |
+            LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177' |
             LC_ALL=C command sed -E "s/(${strip_mb})//g" |
             command awk 'NF' | command head -n1)"
         # This lands in a possibly public issue body: one line, bounded length.

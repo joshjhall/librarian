@@ -405,30 +405,36 @@ test_report_falls_back_when_labels_are_rejected() {
     # Control characters and invisible format characters are stripped before
     # quoting (#1365). The fixture is generated as REAL bytes by printf from octal
     # escapes, never written as backslash text, which could not match itself.
-    # It contains: a CR-only line (must count as blank), CR and ESC (C0),
-    # U+0085 NEL (C1, \302\205), U+202E RLO (bidi override, \342\200\256), and
-    # e-acute (\303\251), an ordinary non-ASCII character that must survive.
-    local cr esc nel rlo eacute
-    cr="$(command printf '\r')" esc="$(command printf '\033')"
-    nel="$(command printf '\302\205')" rlo="$(command printf '\342\200\256')"
-    eacute="$(command printf '\303\251')"
+    # It contains: a CR-only line (must count as blank); a CR and a TAB between
+    # words (each becomes a space, so the words stay apart); ESC (deleted); the
+    # first and last character of every multi-byte range the strip enumerates
+    # (C1 U+0080/U+009F, zero-width U+200B/U+200F, bidi U+202A/U+202E, isolates
+    # U+2066/U+2069), so a typo in any range's end entry fails; and two
+    # characters that must survive: e-acute (\303\251) and U+00A0 NBSP
+    # (\302\240), the neighbour just past the C1 range.
+    local stripped='\302\200 \302\237 \342\200\213 \342\200\217 \342\200\252 \342\200\256 \342\201\246 \342\201\251'
+    local seq fix='' eacute nbsp
+    eacute="$(command printf '\303\251')" nbsp="$(command printf '\302\240')"
+    for seq in $stripped; do fix="${fix}${seq}"; done
     d="$WORKDIR/gh-nolabel-ctrl"
     gh_stub "$d" none nolabel-msg
-    command printf '\r\nbad\r label \033[31mred\033[0m \302\205caf\303\251 \342\200\256end\n' >"$d/err"
+    command printf "\\r\\nbad\\rlabel\\tnot \\033[31mred\\033[0m caf\\303\\251${fix}\\302\\240end\\n" >"$d/err"
     report "$d"
     assert_equals "0" "$RP_RC" "a gh error carrying control characters still opens the issue"
-    assert_contains "$(command cat "$d/calls.log")" "(gh: \`bad label [31mred[0m caf${eacute} end\`)" \
-        "the CR-only line is skipped; CR, ESC, C1 NEL and RLO are stripped; e-acute survives"
-    _assert_stripped() { # <name> <char>
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`bad label not [31mred[0m caf${eacute}${nbsp}end\`)" \
+        "CR-only line skipped; CR/TAB become spaces; ESC and every range end stripped; e-acute and NBSP survive"
+    assert_contains "$RP_OUT" "failed (bad label not [31mred[0m caf${eacute}${nbsp}end)" \
+        "the stderr warning quotes the same stripped line"
+    _assert_stripped() { # <label> <char>
         assert_not_contains "$(command cat "$d/calls.log")" "$2" "no $1 reaches the issue body"
         assert_not_contains "$RP_OUT" "$2" "no $1 reaches the CI log"
     }
-    _assert_stripped CR "$cr"
-    _assert_stripped ESC "$esc"
-    _assert_stripped "C1 NEL" "$nel"
-    _assert_stripped RLO "$rlo"
-    assert_contains "$RP_OUT" "failed (bad label [31mred[0m caf${eacute} end)" \
-        "the stderr warning quotes the same stripped line"
+    _assert_stripped CR "$(command printf '\r')"
+    _assert_stripped TAB "$(command printf '\t')"
+    _assert_stripped ESC "$(command printf '\033')"
+    for seq in $stripped; do
+        _assert_stripped "$seq" "$(command printf "$seq")"
+    done
 }
 
 # A labelled create that LANDED server-side but reported failure (a timeout on
