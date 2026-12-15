@@ -208,11 +208,15 @@ added below as a comment."
         # secondary limit's "Please wait a few minutes before you try again"
         # when worded without "rate limit". An auth error that happened to say
         # it would cost one redundant call plus the backoff wait below, then
-        # still exit 2: a delayed failure, never a missed one.
-        local out_lc rate_limited=0
+        # still exit 2: a delayed failure, never a missed one. "try again" earns
+        # the backoff only: other transient errors (a 502 "try again later")
+        # say it too, so only gh's own "rate limit"/"abuse detection" wording
+        # sets rate_limit_named, which is what lets the filed note name one.
+        local out_lc rate_limited=0 rate_limit_named=0
         out_lc="$(command printf '%s' "$out" | LC_ALL=C command tr '[:upper:]' '[:lower:]')"
         case "$out_lc" in
-            *"rate limit"* | *"abuse detection"* | *"try again"*) rate_limited=1 ;;
+            *"rate limit"* | *"abuse detection"*) rate_limited=1 rate_limit_named=1 ;;
+            *"try again"*) rate_limited=1 ;;
             *"http 401"* | *"http 403"* | *"bad credentials"* | *"gh auth login"* | \
                 *"resource not accessible"* | *"disabled issues"*)
                 command printf 'ERROR: gh issue create failed with an auth/permission error (not retried; the labels are not the cause): %s\n' \
@@ -336,7 +340,9 @@ added below as a comment."
         command printf 'WARNING: no tracking issue landed; retrying unlabelled\n' >&2
         # The note's advice follows the cause: a rate limit says nothing about
         # the labels, so it must not send the reader to re-create one (#1378).
-        if [ "$rate_limited" = 1 ]; then
+        # Only a NAMED rate limit gets that note; a bare "try again" is an
+        # unknown cause, so it keeps the neutral #1337 wording below.
+        if [ "$rate_limit_named" = 1 ]; then
             body="${body}
 
 > Note: creating this issue with labels \`${TRACKING_LABELS}\` hit a GitHub

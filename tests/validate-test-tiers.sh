@@ -636,8 +636,7 @@ test_report_does_not_retry_an_auth_failure() {
         "HTTP 403: API rate limit exceeded for installation ID 1." \
         "HTTP 403: Rate limit exceeded" \
         "HTTP 403: API Rate Limit Exceeded" \
-        "HTTP 403: You have triggered an Abuse Detection mechanism." \
-        "HTTP 403: Please wait a few minutes before you try again."; do
+        "HTTP 403: You have triggered an Abuse Detection mechanism."; do
         i=$((i + 1))
         d="$WORKDIR/gh-ratelimit-$i"
         gh_stub "$d" none nolabel-msg
@@ -658,6 +657,28 @@ test_report_does_not_retry_an_auth_failure() {
         assert_contains "$RP_LOG" "(gh: \`$msg\`)" "rate limit '$msg': the filed body quotes gh's error"
         assert_contains "$RP_LOG" "hit a GitHub" "rate limit '$msg': the note names the rate limit"
         assert_not_contains "$RP_LOG" "re-create it" "rate limit '$msg': the note does not blame the labels"
+    done
+
+    # A bare "try again" (no "rate limit" wording) earns the backoff, but is an
+    # unknown cause: the filed note must not claim a rate limit, and keeps the
+    # neutral #1337 label advice. GitHub's own secondary-limit phrasing and a
+    # 5xx "try again later" both take this path.
+    for msg in "HTTP 403: Please wait a few minutes before you try again." \
+        "HTTP 502: Server Error. Please Try Again later."; do
+        i=$((i + 1))
+        d="$WORKDIR/gh-tryagain-$i"
+        gh_stub "$d" none nolabel-msg
+        printf '%s\n' "$msg" >"$d/err"
+        report "$d"
+        assert_equals "0" "$RP_RC" "'$msg' is retried and the issue still opens"
+        assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
+            "'$msg' is retried unlabelled"
+        assert_not_contains "$RP_OUT" "auth/permission error" "'$msg' is not reported as auth"
+        assert_equals "1" "$(command grep -c '^sleep 60$' "$d/calls.log")" \
+            "'$msg' waits the default 60s once"
+        assert_contains "$RP_LOG" "(gh: \`$msg\`)" "'$msg': the filed body quotes gh's error"
+        assert_not_contains "$RP_LOG" "hit a GitHub" "'$msg': the note does not claim a rate limit"
+        assert_contains "$RP_LOG" "re-create it" "'$msg': the note keeps the neutral label advice"
     done
 
     # The wait is env-tunable and bounded (boundaries 0 and 300/301 included),
