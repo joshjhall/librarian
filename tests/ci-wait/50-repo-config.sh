@@ -1,0 +1,197 @@
+# shellcheck shell=bash
+# ci-wait.sh repo config: .claude/ci-wait.yml (#1342).
+#
+# Sourced, not executed: dispatched by tests/validate-ci-wait.sh, which sources
+# the shared stubs/helpers (tests/lib/ci-wait-sandbox.sh) first.
+#
+# The declaration has to reach the waiter with NO recipe change, from inside a
+# linked worktree (where a golem runs), so the fixture commits the file to a
+# sandbox repo and runs ci-wait.sh from a `git worktree add` of it.
+
+ONLY_BUILD='[{"bucket":"pass","name":"build"}]'
+WITH_GATE='[{"bucket":"pass","name":"build"},{"bucket":"pass","name":"Merge gate"}]'
+
+# mk_config_repo <yml-body> — a sandbox repo with .claude/ci-wait.yml committed,
+# plus a linked worktree of it. Sets CFG_MAIN and CFG_WT.
+mk_config_repo() {
+    CFG_MAIN="$(command mktemp -d "$SB/cfg.XXXXXX")"
+    CFG_WT="$CFG_MAIN.wt"
+    command mkdir -p "$CFG_MAIN/.claude"
+    command printf '%s\n' "$1" >"$CFG_MAIN/.claude/ci-wait.yml"
+    cfg_git init -q &&
+        cfg_git add .claude/ci-wait.yml &&
+        cfg_git -c user.name=t -c user.email=t@t commit -q -m cfg &&
+        cfg_git worktree add -q -b wt "$CFG_WT"
+}
+
+# mk_cfg <yml-body> — mk_config_repo, asserting it worked: a sandbox that could
+# not be built must FAIL the case, never return early as a silent pass.
+mk_cfg() {
+    local rc=0
+    mk_config_repo "$1" || rc=$?
+    assert_exit 0 "$rc" "sandbox repo + linked worktree built"
+    return "$rc"
+}
+
+cfg_git() {
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$CFG_MAIN" "$@" >/dev/null 2>&1
+}
+
+# run_cfg <cwd> <env-assignments>... -- <args>... — run_cw from <cwd>, with the
+# opt-in and declaration envs scrubbed so an operator's exports cannot decide.
+run_cfg() {
+    local cwd="$1" envs=()
+    shift
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        envs+=("$1")
+        shift
+    done
+    [ "$#" -gt 0 ] || {
+        command printf 'run_cfg: missing the -- separator\n' >&2
+        return 2
+    }
+    shift
+    RC=0
+    OUT="$(CIW_CWD="$cwd" cw_env env -uLIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED \
+        -uLIBRARIAN_CI_WAIT_REQUIRED_CHECKS -uLIBRARIAN_CI_WAIT_IGNORED_CHECKS \
+        ${envs[@]+"${envs[@]}"} "$CW" "$@" --interval 0 2>&1)" || RC=$?
+}
+
+# AC3: the committed file reaches the waiter from inside a linked worktree.
+test_repo_config_reaches_worktree() {
+    need_jq || return 0
+    mk_cfg 'required_checks: Merge gate' || return 0
+    assert_file_exists "$CFG_WT/.claude/ci-wait.yml" "the worktree carries the committed file"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 2
+    assert_exit 8 "$RC" "an unlisted file-declared check is pending, never pass"
+    assert_equals "pending" "$(val result "$OUT")" "result=pending"
+    assert_equals "1" "$(val required_verified "$OUT")" "the checks API judged a declared gate"
+    assert_contains "$OUT" ".claude/ci-wait.yml requires: Merge gate" "the declaration is announced"
+    reset "$WITH_GATE"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "passes once the declared check is listed green"
+    # The primary checkout reads it the same way.
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_MAIN" -- 7 --level 2
+    assert_exit 8 "$RC" "the primary checkout applies it too"
+}
+
+# AC2: no file, no repo, or --repo -> exactly the pre-#1342 behaviour.
+test_repo_config_absent_is_unchanged() {
+    need_jq || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3
+    assert_exit 0 "$RC" "not a git repo: nothing declared"
+    assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- outside a repo"
+    assert_not_contains "$OUT" "ci-wait.yml" "no announcement outside a repo"
+    mk_cfg 'required_checks: Merge gate' || return 0
+    command rm -f "$CFG_WT/.claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "a repo with no file: nothing declared"
+    assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- with no file"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_MAIN" -- 7 --level 3 --repo o/r
+    assert_exit 0 "$RC" "--repo names another repository: the file is not read"
+    assert_not_contains "$OUT" "ci-wait.yml" "no announcement under --repo"
+}
+
+test_repo_config_comma_list() {
+    need_jq || return 0
+    mk_cfg 'required_checks: "Merge gate, Deploy"   # both' || return 0
+    reset "$WITH_GATE"
+    run_cfg "$CFG_WT" -- 7 --level 2
+    assert_exit 8 "$RC" "Deploy is unlisted: pending"
+    assert_contains "$OUT" "requires: Deploy" "the second name is declared"
+    reset '[{"bucket":"pass","name":"Merge gate"},{"bucket":"pass","name":"Deploy"}]'
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "both listed: pass"
+    # A name also passed as a flag is declared once, not twice.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3 --require-check "Deploy"
+    assert_contains "$OUT" "2 required check(s)" "a flag-and-file name counts once"
+}
+
+# A tiered review wait ignores the gate; a file name gives way, a flag name doesn't.
+test_repo_config_ignored_name_is_dropped() {
+    need_jq || return 0
+    mk_cfg 'required_checks: Merge gate' || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3 --ignore-check "Merge gate"
+    assert_exit 0 "$RC" "a file name the caller ignores is not a usage error"
+    assert_contains "$OUT" "but this wait ignores it" "the drop is announced"
+    assert_equals "-" "$(val required_verified "$OUT")" "nothing left declared"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" LIBRARIAN_CI_WAIT_IGNORED_CHECKS='Merge gate' -- 7 --level 3
+    assert_exit 0 "$RC" "the env spelling of the ignore drops it too"
+    # Dropped means no #1347 refusal under the PAT fallback either.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3 --ignore-check "Merge gate"
+    assert_exit 0 "$RC" "an ignored file name does not fail closed on the fallback"
+    # A flag name in the same conflict keeps #1329's usage error.
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3 --require-check "Merge gate" --ignore-check "Merge gate"
+    assert_exit 2 "$RC" "flag required + ignored stays a usage error"
+}
+
+# #1347 interaction: allow_unverified_required covers the FILE's names only.
+test_repo_config_pat_fallback() {
+    need_jq || return 0
+    mk_cfg 'required_checks: Merge gate' || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_refused "file declaration, key absent"
+    mk_cfg "required_checks: Merge gate
+allow_unverified_required: false" || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_refused "file declaration, key false"
+    # The flag opt-in still covers a file declaration.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3 --allow-unverified-required
+    assert_exit 0 "$RC" "key false + flag opt-in judges by runs"
+    assert_equals "0" "$(val required_verified "$OUT")" "and says required_verified=0"
+    mk_cfg "required_checks: Merge gate
+allow_unverified_required: true" || return 0
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "key true: the file's own names are judged by runs"
+    assert_equals "0" "$(val required_verified "$OUT")" "key true pass is required_verified=0"
+    assert_equals "actions" "$(val source "$OUT")" "decided by the Actions fallback"
+    # The file's key does not opt in a flag/env name.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3 --require-check "Deploy"
+    assert_refused "key true + a flag name"
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='Deploy' -- 7 --level 3
+    assert_refused "key true + an env name"
+}
+
+# A declaration that cannot be read must not read as "nothing declared".
+test_repo_config_malformed_is_usage_error() {
+    local body
+    for body in 'required_checks:' 'required_checks:   # none' "required_checks:
+  - Merge gate" 'required_checks: Merge gate,' "required_checks: Merge gate
+allow_unverified_required: maybe"; do
+        mk_cfg "$body" || return 0
+        reset "$ONLY_BUILD"
+        run_cfg "$CFG_WT" -- 7 --level 3
+        assert_exit 2 "$RC" "malformed ci-wait.yml is a usage error: $(command printf '%s' "$body" | command tr '\n' '|')"
+        assert_contains "$OUT" "ci-wait: .claude/ci-wait.yml:" "the error names the file to fix"
+        assert_equals "0" "$(polls)" "and stops before polling"
+    done
+    # The list form gets the hint that names its fix, not just "empty".
+    mk_cfg "required_checks:
+  - Merge gate" || return 0
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_contains "$OUT" "a YAML list is not read" "the list form is told how to fix it"
+}

@@ -161,17 +161,6 @@ run_scrubbed() {
         ${envs[@]+"${envs[@]}"} "$CW" "$@" --interval 0 2>&1)" || RC=$?
 }
 
-# assert_refused <label> — the run was #1347's refusal, not some other exit 3:
-# exit 3, the refusal's own message naming the opt-in, no verdict on stdout,
-# and no Actions run read (it refuses at the switch).
-assert_refused() {
-    assert_exit 3 "$RC" "$1: fails closed"
-    assert_contains "$OUT" "cannot be verified — refusing" "$1: it is the #1347 refusal"
-    assert_contains "$OUT" "--allow-unverified-required" "$1: the refusal names the opt-in"
-    assert_not_contains "$OUT" "result=" "$1: no verdict reaches stdout"
-    assert_equals "0" "$(runs_calls)" "$1: refused at the switch, before any run is read"
-}
-
 # #1347: under the PAT fallback a declared required check cannot be seen, so the
 # wait refuses (exit 3) BEFORE reading any run — a green run must not pass it.
 test_required_checks_fail_closed_in_fallback() {

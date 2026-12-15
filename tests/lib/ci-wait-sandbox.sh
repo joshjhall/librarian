@@ -147,8 +147,18 @@ reset() {
 # load-bearing: in the devcontainer BASH_ENV sources a profile that rebuilds
 # PATH, which silently drops $STUB_BIN and lets the REAL gh answer — every case
 # then reads a live PR (same reason as tests/lib/golem-sandbox.sh).
+#
+# It runs from CIW_CWD (default $SB, not a git repo): ci-wait.sh reads
+# <git toplevel of cwd>/.claude/ci-wait.yml (#1342), so inheriting the runner's
+# cwd would apply THIS repo's declaration to every case.
+# The GIT_* scrub matters for the same reason: a hook-exported GIT_DIR would
+# point that lookup at the repo running the suite, whatever the cwd.
+CIW_CWD=""
+CIW_GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
+    GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
 cw_env() {
-    command env -uBASH_ENV CIW_SB="$SB" PATH="$STUB_BIN:$PATH" "$@"
+    (cd "${CIW_CWD:-$SB}" && command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" \
+        CIW_SB="$SB" PATH="$STUB_BIN:$PATH" "$@")
 }
 
 # run_cw <args>... — run the waiter under the stubs; sets OUT and RC.
@@ -190,6 +200,17 @@ run_json() {
 
 runs_calls() {
     command wc -l <"$SB/runs.log" | command tr -d ' '
+}
+
+# assert_refused <label> — (shared by 40-rerun-cross-check and 50-repo-config) the run was #1347's refusal, not some other exit 3:
+# exit 3, the refusal's own message naming the opt-in, no verdict on stdout,
+# and no Actions run read (it refuses at the switch).
+assert_refused() {
+    assert_exit 3 "$RC" "$1: fails closed"
+    assert_contains "$OUT" "cannot be verified — refusing" "$1: it is the #1347 refusal"
+    assert_contains "$OUT" "--allow-unverified-required" "$1: the refusal names the opt-in"
+    assert_not_contains "$OUT" "result=" "$1: no verdict reaches stdout"
+    assert_equals "0" "$(runs_calls)" "$1: refused at the switch, before any run is read"
 }
 
 # A green check list — head pinning (#1271) and the rerun cross-check (#1338)

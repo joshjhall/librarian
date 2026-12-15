@@ -1,0 +1,8 @@
+# Read by plugins/workflow/scripts/ci-wait.sh (#1342): checks that must be LISTED
+# on the PR before a CI wait may pass. Comma-separated, like
+# LIBRARIAN_CI_WAIT_REQUIRED_CHECKS.
+required_checks: Merge gate
+# false (the default): a fine-grained PAT that falls back to Actions runs cannot
+# see check names, so the wait exits 3 rather than pass unverified (#1347).
+# Measured 2026-12-15: this repo's token reads the checks API (source=checks).
+allow_unverified_required: false

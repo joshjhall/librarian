@@ -35,6 +35,9 @@ test_suite "ci-wait.sh --ignore-check (#1329)"
 
 SB="$(command mktemp -d "${TMPDIR:-/tmp}/ci-wait-ignore-test.XXXXXX")"
 trap 'command rm -rf "$SB"' EXIT
+# ci-wait.sh reads <git toplevel of cwd>/.claude/ci-wait.yml (#1342); run from a
+# non-git dir so the repo's own declaration cannot leak into these cases.
+cd "$SB"
 STUB_BIN="$SB/bin"
 command mkdir -p "$STUB_BIN"
 JQ="$(command -v jq || true)"

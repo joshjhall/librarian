@@ -132,6 +132,15 @@
 #   LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 — same as
 #   --allow-unverified-required.
 #
+# Repo config (#1342): <git toplevel of cwd>/.claude/ci-wait.yml, unless --repo
+# names a repository (the file describes this checkout, not that one).
+#   required_checks: A, B — declared like LIBRARIAN_CI_WAIT_REQUIRED_CHECKS, each
+#     announced on stderr. A file name the caller ignores is DROPPED with a note
+#     (a tiered review wait, #1329), not the usage error a flag/env name gets.
+#   allow_unverified_required: true|false (default false) — the #1347 opt-in for
+#     the file's OWN names only; a flag/env name still needs the flag/env opt-in.
+#   An empty value or a YAML list form is a usage error, never "nothing declared".
+#
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
 set -euo pipefail
@@ -306,6 +315,87 @@ $name
 done <<EOF
 $ignored_names
 EOF
+
+# --- Repo config: .claude/ci-wait.yml (#1342) ------------------------------------
+# A repo declares its aggregate gate ONCE, in a checked-in file this script reads
+# itself, so the bare recipe needs no substitution a worktree-isolated session
+# could refuse. Read after the flags/env so it can see what the caller ignored.
+cli_required_n=$required_n
+file_required_n=0
+file_allow_unverified=0
+config_file=""
+
+# yaml_scalar KEY FILE — print the value of top-level `KEY: value`; exit 1 when
+# the key is absent. Pure bash (#679): strips an inline ` #` comment, the
+# surrounding whitespace, and one pair of matching quotes. An empty value (which
+# is also how a YAML list form starts) is returned as empty for the caller to
+# reject: a declaration that cannot be read must not read as "none".
+yaml_scalar() {
+    local key="$1" file="$2" line v
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "$key:"*) ;;
+            *) continue ;;
+        esac
+        v="${line#"$key:"}"
+        v="${v%%[[:space:]]#*}"
+        v="${v#"${v%%[![:space:]]*}"}"
+        v="${v%"${v##*[![:space:]]}"}"
+        case "$v" in
+            \"*\" | \'*\') v="${v#?}" v="${v%?}" ;;
+        esac
+        command printf '%s\n' "$v"
+        return 0
+    done <"$file"
+    return 1
+}
+
+# --repo may name another repository; the file describes THIS checkout's.
+if [ -z "$repo" ] && top="$(command git rev-parse --show-toplevel 2>/dev/null)" &&
+    [ -f "$top/.claude/ci-wait.yml" ]; then
+    config_file="$top/.claude/ci-wait.yml"
+fi
+if [ -n "$config_file" ]; then
+    if v="$(yaml_scalar allow_unverified_required "$config_file")"; then
+        case "$v" in
+            true) file_allow_unverified=1 ;;
+            false) ;;
+            *) die_usage ".claude/ci-wait.yml: allow_unverified_required must be true or false, got '$v'" ;;
+        esac
+    fi
+    if v="$(yaml_scalar required_checks "$config_file")"; then
+        [ -n "$v" ] ||
+            die_usage ".claude/ci-wait.yml: required_checks needs a comma-separated value on the same line (a YAML list is not read)"
+        rest="$v,"
+        while [ -n "$rest" ]; do
+            name="${rest%%,*}"
+            rest="${rest#*,}"
+            name="${name#"${name%%[![:space:]]*}"}"
+            name="${name%"${name##*[![:space:]]}"}"
+            [ -n "$name" ] ||
+                die_usage ".claude/ci-wait.yml: required_checks has an empty name in '$v'"
+            case "$ignored_names" in
+                *"
+$name
+"*)
+                    # The caller excused it (a tiered review wait, #1329): the
+                    # full run, not this wait, proves that gate. Flag/env names
+                    # in the same conflict stay a usage error above.
+                    command printf "ci-wait: .claude/ci-wait.yml requires '%s', but this wait ignores it — not required here\n" "$name" >&2
+                    continue
+                    ;;
+            esac
+            case "$required_names" in
+                *"
+$name
+"*) continue ;;
+            esac
+            add_required "$name"
+            file_required_n=$((file_required_n + 1))
+            command printf "ci-wait: .claude/ci-wait.yml requires: %s\n" "$name" >&2
+        done
+    fi
+fi
 [ -n "$ignored_gen" ] || ignored_gen="empty"
 case "$require_checks" in
     0 | 1) ;;
@@ -656,7 +746,10 @@ while :; do
         if [ "$polled" = pat-refused ]; then
             source="actions"
             command printf '%s\n' "ci-wait: checks API refused this token (fine-grained PAT: checks=read is App-only); falling back to GitHub Actions runs on the PR head — commit statuses and third-party app checks are NOT covered (--require-checks-api disables this)" >&2
-            if [ "$required_n" -gt 0 ] && [ "$allow_unverified" = 0 ]; then
+            # The file's allow_unverified_required covers only its OWN
+            # declarations (#1342); a flag/env name needs the flag/env opt-in.
+            if [ "$allow_unverified" = 0 ] && { [ "$cli_required_n" -gt 0 ] ||
+                { [ "$file_required_n" -gt 0 ] && [ "$file_allow_unverified" = 0 ]; }; }; then
                 # Fail closed (#1347): a declared gate that cannot be seen must
                 # not read as passed. Exit 3 is "never a green" to every caller.
                 command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) (%s) cannot be verified — refusing rather than judging by workflow runs; pass --allow-unverified-required (or LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1) to accept an unverified result, which then prints required_verified=0\n' \

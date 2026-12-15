@@ -62,13 +62,16 @@ slow CI run never blocks indefinitely):
   the waiter warns once on stderr that the result is unpinned. Every verdict
   prints `head=<sha>`. Merge only that commit, with
   `gh pr merge {pr_number} --match-head-commit {head}`.
-  A repo with an aggregate gate job declares it with `--require-check "{name}"`
-  (repeatable) or `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`. An unlisted declared
+  A repo with an aggregate gate job declares it once in a checked-in
+  `.claude/ci-wait.yml` (`required_checks: Merge gate`), which the waiter reads
+  itself, so this recipe stays as written (#1342). `--require-check "{name}"`
+  (repeatable) and `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS` add more. An unlisted declared
   check is pending, never pass (#1338). Under the PAT fallback below, which
   cannot see check names, a declared check **fails closed at exit 3** (#1347).
   `--allow-unverified-required` accepts the fallback's verdict instead, and
   `required_verified=0` marks it as unchecked. Never merge on `0` as if the gate
-  had passed.
+  had passed. The file's `allow_unverified_required: true` makes the same choice,
+  but only for the file's own names.
 
   **Tiered CI (#1329).** A repo carrying `.claude/ci-tiering.yml` narrows its
   PR runs, and its aggregate gate (the file's `merge_gate_check`, e.g.

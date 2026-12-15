@@ -62,7 +62,8 @@ source_fragments "$SCRIPT_DIR/ci-wait" \
     10-checks-api.sh \
     20-actions-fallback.sh \
     30-head-pinning.sh \
-    40-rerun-cross-check.sh
+    40-rerun-cross-check.sh \
+    50-repo-config.sh
 
 # --- Run all tests ----------------------------------------------------------
 
@@ -120,5 +121,11 @@ run_fragment_test test_require_check_usage_errors "bad --require-check / env nam
 run_fragment_test test_required_checks_fail_closed_in_fallback "declared required checks fail closed under the PAT fallback (#1347)"
 run_fragment_test test_allow_unverified_required_opt_in "--allow-unverified-required / env opt-in -> required_verified=0"
 run_fragment_test test_required_verified_on_checks_path "checks-API pass -> required_verified=1, none declared -> -"
+run_fragment_test test_repo_config_reaches_worktree ".claude/ci-wait.yml reaches the waiter from a linked worktree (#1342)"
+run_fragment_test test_repo_config_absent_is_unchanged "no file / no repo / --repo -> unchanged"
+run_fragment_test test_repo_config_comma_list "ci-wait.yml comma list declares every name, once"
+run_fragment_test test_repo_config_ignored_name_is_dropped "a file name the caller ignores is dropped, a flag name is not"
+run_fragment_test test_repo_config_pat_fallback "allow_unverified_required covers the file's names only (#1347)"
+run_fragment_test test_repo_config_malformed_is_usage_error "a malformed ci-wait.yml is exit 2, never 'none declared'"
 
 generate_report
