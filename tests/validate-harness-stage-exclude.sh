@@ -77,7 +77,7 @@ run_stage() {
 # aborting the suite (it then shows up as a non-empty mismatch instead).
 porcelain() { git -C "$1" status --porcelain 2>&1 || true; }
 
-count_rule() { command grep -c '^\.claude/tmp/$' "$1" 2>/dev/null || true; }
+count_rule() { command grep -c '^\*\*/\.claude/tmp/$' "$1" 2>/dev/null || true; }
 
 # Precondition every case leans on: the harness really is unreachable from a
 # sandbox repo, so `stage` copies (staged=true). Otherwise nothing is created
@@ -95,7 +95,7 @@ test_consumer_repo_status_stays_clean() {
     run_stage "$r"
     assert_staged
     assert_equals "" "$(porcelain "$r")" "git status --porcelain is empty after staging"
-    assert_equals "1" "$(count_rule "$r/.git/info/exclude")" "info/exclude carries .claude/tmp/"
+    assert_equals "1" "$(count_rule "$r/.git/info/exclude")" "info/exclude carries **/.claude/tmp/"
     assert_equals "" "$LAST_ERR" "no warning on the success path"
 }
 
@@ -121,7 +121,7 @@ test_restaging_adds_no_duplicate_rule() {
     run_stage "$r"
     run_stage "$r"
     assert_staged
-    assert_equals "1" "$(count_rule "$r/.git/info/exclude")" "exactly one .claude/tmp/ line after two stages"
+    assert_equals "1" "$(count_rule "$r/.git/info/exclude")" "exactly one **/.claude/tmp/ line after two stages"
 }
 
 test_already_ignored_leaves_exclude_untouched() {
@@ -180,14 +180,45 @@ test_unwritable_exclude_warns_and_keeps_contract() {
 
 # An inherited GIT_DIR must not redirect the stager to another repo's exclude.
 test_inherited_git_dir_is_ignored() {
-    local r other
+    local r other before
     r="$(new_repo subject)"
     other="$(new_repo bystander)"
+    before="$(command cat "$other/.git/info/exclude")"
     LAST_OUT="$(GIT_DIR="$other/.git" "$STAGER" stage ship-issue --dir "$r" 2>/dev/null)" &&
         LAST_RC=0 || LAST_RC=$?
     assert_staged
-    assert_equals "0" "$(count_rule "$other/.git/info/exclude")" "the bystander repo's exclude is untouched"
+    assert_equals "$before" "$(command cat "$other/.git/info/exclude")" \
+        "the bystander repo's exclude is byte-for-byte untouched"
     assert_equals "" "$(porcelain "$r")" "the subject repo is clean"
+}
+
+# A stage rooted BELOW the work-tree top (`--dir` a subdirectory, or a session
+# cwd inside the repo). An unanchored-looking `.claude/tmp/` is in fact anchored
+# to the top by its interior slash and would miss this (review of #1382).
+test_subdirectory_root_stays_clean() {
+    local r
+    r="$(new_repo subdir)"
+    command mkdir -p "$r/pkg/app"
+    run_stage "$r/pkg/app"
+    assert_staged
+    assert_equals "" "$(porcelain "$r")" "status is clean for a stage under a subdirectory"
+    assert_equals "" "$LAST_ERR" "no warning: the rule matched at depth"
+}
+
+# Root-safe failure: `.git/info` as a regular FILE makes the write impossible
+# for any uid (the chmod case above skips under root), while git itself still
+# runs and reports the stage as not ignored.
+test_impossible_exclude_write_warns_any_uid() {
+    local r
+    r="$(new_repo infofile)"
+    command rm -rf "$r/.git/info"
+    : >"$r/.git/info"
+    run_stage "$r"
+    assert_staged
+    assert_contains "$LAST_ERR" "is not git-ignored" "the warning fires"
+    assert_contains "$LAST_ERR" "worktree-rm.sh will refuse" "the warning names the consequence"
+    assert_not_contains "$LAST_ERR" "Not a directory" "the raw mkdir/redirect diagnostic is absorbed"
+    assert_not_contains "$LAST_OUT" "warning" "stdout keeps the three-key contract"
 }
 
 run_test test_consumer_repo_status_stays_clean "a consumer repo with no ignore rule stays clean"
@@ -198,5 +229,7 @@ run_test test_non_git_dir_is_a_quiet_noop "a non-git --dir stages quietly"
 run_test test_unterminated_exclude_is_not_corrupted "an unterminated info/exclude is not corrupted"
 run_test test_unwritable_exclude_warns_and_keeps_contract "an unwritable info/exclude warns, exit 0"
 run_test test_inherited_git_dir_is_ignored "an inherited GIT_DIR cannot redirect the write"
+run_test test_subdirectory_root_stays_clean "a stage rooted in a subdirectory stays clean"
+run_test test_impossible_exclude_write_warns_any_uid "an impossible exclude write warns for any uid"
 
 generate_report

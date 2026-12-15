@@ -89,7 +89,7 @@
 # harness left `?? .claude/` behind, and worktree-rm.sh (rightly) refused to
 # tear down a worktree with untracked files, so each teardown needed a manual
 # `rm -r`. So after staging, `_ensure_ignored` asks `git check-ignore` and, only
-# when the staged file is NOT ignored, appends `.claude/tmp/` to the repo's
+# when the staged file is NOT ignored, appends `**/.claude/tmp/` to the repo's
 # `info/exclude`. Two choices worth stating:
 #
 #   - info/exclude, not .gitignore: it is untracked, so no golem's diff ever
@@ -616,6 +616,11 @@ _ensure_ignored() {
     # --git-path maps info/exclude to the COMMON dir from a linked worktree, and
     # needs no git>=2.31 (--path-format). Its output is relative to <root>.
     _ei_ex="$(_git "$_ei_root" rev-parse --git-path info/exclude 2>/dev/null)" || _ei_ex=""
+    # The pattern is `**/.claude/tmp/`, not `.claude/tmp/`: a slash in the
+    # MIDDLE of a gitignore pattern anchors it to the work-tree top, so the
+    # bare form would miss a stage rooted at a subdirectory (`--dir`, or a
+    # session whose cwd is below the top). `**/` matches at every depth,
+    # including the top.
     if [ -n "$_ei_ex" ]; then
         case "$_ei_ex" in
             /*) ;;
@@ -630,7 +635,7 @@ _ensure_ignored() {
                     fi
                     command printf '%s\n%s\n' \
                         '# librarian: staged workflow.js harnesses (harness-stage.sh, #1382)' \
-                        '.claude/tmp/'
+                        '**/.claude/tmp/'
                 } >>"$_ei_ex"
         } 2>/dev/null
     fi
@@ -639,9 +644,9 @@ _ensure_ignored() {
     _git "$_ei_root" check-ignore -q -- "$_ei_file" >/dev/null 2>&1 && return 0
     command printf '%s\n' \
         "warning: harness-stage: the staged harness is not git-ignored: $_ei_file" \
-        "  Could not add '.claude/tmp/' to ${_ei_ex:-info/exclude (its path did not resolve)}." \
+        "  Could not add '**/.claude/tmp/' to ${_ei_ex:-info/exclude (its path did not resolve)}." \
         "  'git status' will show '.claude/' and worktree-rm.sh will refuse teardown;" \
-        "  add '.claude/tmp/' to .git/info/exclude (or .gitignore) by hand." >&2
+        "  add '**/.claude/tmp/' to .git/info/exclude (or .gitignore) by hand." >&2
     return 0
 }
 
