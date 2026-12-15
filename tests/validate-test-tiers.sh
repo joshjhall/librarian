@@ -383,6 +383,7 @@ test_report_falls_back_when_labels_are_rejected() {
         "a non-rate-limit failure keeps the label advice (#1337)"
     assert_equals "0" "$(command grep -c '^sleep' "$d/calls.log")" \
         "a non-rate-limit failure retries without a backoff"
+    assert_not_contains "$RP_OUT" "rate limited; waiting" "and announces no wait"
     assert_not_contains "$(command sed -n "${first},$((second - 1))p" "$d/calls.log")" \
         "opened unlabelled" "the first (labelled) attempt carries no fallback note"
     assert_contains "$RP_OUT" "WARNING: gh issue create with labels type/chore,component/tests failed (could not add label" \
@@ -571,6 +572,7 @@ test_report_does_not_retry_an_auth_failure() {
     assert_not_contains "$RP_OUT" "labelled (" "and drops the label-blaming framing"
     assert_equals "0" "$(command grep -c '^sleep' "$d/calls.log")" \
         "and an HTTP 500 is retried without the rate-limit backoff"
+    assert_not_contains "$RP_OUT" "rate limited; waiting" "or announces one"
 
     # Every auth/permission signal, one message per pattern, so dropping or
     # mistyping any single arm fails here (gh's real wording where known).
@@ -614,6 +616,12 @@ test_report_does_not_retry_an_auth_failure() {
     assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
         "a rate limit on line 2 outranks the HTTP 403 on line 1"
     assert_not_contains "$RP_OUT" "auth/permission error" "and is not reported as auth"
+    assert_equals "1" "$(command grep -c '^sleep 60$' "$d/calls.log")" \
+        "a rate limit on line 2 still sets the backoff"
+    # The note names the rate limit; the quoted gh text is the first visible
+    # line (label_err's rule), so here it is the bare "HTTP 403".
+    assert_contains "$RP_LOG" "hit a GitHub" "a rate limit on line 2 gets the rate-limit note"
+    assert_contains "$RP_LOG" "(gh: \`HTTP 403\`)" "and quotes gh's first line"
 
     # A rate limit is ALSO an HTTP 403, but transient: it must take the retry
     # path, after a backoff. Primary, secondary, abuse, any capitalisation, and
@@ -640,6 +648,8 @@ test_report_does_not_retry_an_auth_failure() {
             "rate limit '$msg' still re-checks for a landed issue before retrying"
         assert_equals "1" "$(command grep -c '^sleep 60$' "$d/calls.log")" \
             "rate limit '$msg' waits the default 60s once"
+        assert_contains "$RP_OUT" "WARNING: rate limited; waiting 60s before retrying" \
+            "rate limit '$msg' announces the wait"
         assert_equals "sleep" "$(command grep -E '^(sleep|issue list)' "$d/calls.log" | command sed -n 2p | command cut -d' ' -f1)" \
             "rate limit '$msg' waits BEFORE the re-check and retry"
         assert_contains "$RP_LOG" "(gh: \`$msg\`)" "rate limit '$msg': the filed body quotes gh's error"
@@ -661,6 +671,8 @@ test_report_does_not_retry_an_auth_failure() {
         unset REGRESSION_TIER_RATELIMIT_WAIT
         assert_equals "0" "$RP_RC" "WAIT='$val' still files the issue"
         assert_equals "sleep $want" "$(command grep '^sleep' "$d/calls.log")" "WAIT='$val' sleeps ${want}s"
+        assert_contains "$RP_OUT" "rate limited; waiting ${want}s before retrying" \
+            "WAIT='$val' announces the wait it actually takes"
         case "$val" in
             junk | '') assert_contains "$RP_OUT" "is not a whole number of seconds" "WAIT='$val' is warned about" ;;
             *) assert_not_contains "$RP_OUT" "is not a whole number" "WAIT='$val' is accepted silently" ;;

@@ -206,8 +206,9 @@ added below as a comment."
         # narrowing it would send a primary limit to the auth arm, the
         # misattribution this block exists to prevent. "try again" catches the
         # secondary limit's "Please wait a few minutes before you try again"
-        # when worded without "rate limit"; an auth error that happened to say
-        # it would cost one redundant call, the same trade as the default arm.
+        # when worded without "rate limit". An auth error that happened to say
+        # it would cost one redundant call plus the backoff wait below, then
+        # still exit 2: a delayed failure, never a missed one.
         local out_lc rate_limited=0
         out_lc="$(command printf '%s' "$out" | LC_ALL=C command tr '[:upper:]' '[:lower:]')"
         case "$out_lc" in
@@ -299,7 +300,8 @@ added below as a comment."
         # at 300; a set-but-empty or non-integer value warns and falls back to
         # the default, since refusing would file nothing). Retry-After is not
         # honoured because gh does not print response headers in its error
-        # text, so there is nothing to read.
+        # text, so there is nothing to read. One wait only, by design: a limit
+        # that outlasts it fails the retry, which exits 2 quoting both errors.
         if [ "$rate_limited" = 1 ]; then
             local wait="${REGRESSION_TIER_RATELIMIT_WAIT-60}"
             case "$wait" in
