@@ -352,4 +352,30 @@ test_repo_config_bare_and_git_dir() {
     reset "$ONLY_BUILD"
     run_cfg "$CFG_MAIN/.git/worktrees/$(command basename "$CFG_WT")" -- 7 --level 2
     assert_exit 8 "$RC" "a linked worktree's gitdir reads the main work tree's declaration"
+    # Inside a plain .git with NO declaration: unchanged (AC2).
+    command rm -f "$CFG_MAIN/.claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_MAIN/.git" -- 7 --level 3
+    assert_exit 0 "$RC" "inside a .git whose work tree declares nothing: unchanged"
+    assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- there"
+}
+
+# A gitdir that is NOT a plain <worktree>/.git (here --separate-git-dir) does not
+# name its work tree by position: refuse rather than guess (PR #1403 review).
+test_repo_config_unusual_gitdir_fails_closed() {
+    need_jq || return 0
+    local wt="$SB/sep-wt" gd="$SB/sep-gd"
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git init -q --separate-git-dir "$gd" "$wt" >/dev/null 2>&1
+    assert_file_exists "$gd/HEAD" "a --separate-git-dir sandbox was built"
+    command mkdir -p "$wt/.claude"
+    command printf 'required_checks: Merge gate\n' >"$wt/.claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$gd" -- 7 --level 3
+    assert_exit 3 "$RC" "inside a separate gitdir the work tree is unknown: fail closed"
+    assert_contains "$OUT" "not a <worktree>/.git layout" "the refusal says why"
+    assert_not_contains "$OUT" "result=" "no verdict reaches stdout"
+    # From the work tree itself the declaration is read normally.
+    reset "$ONLY_BUILD"
+    run_cfg "$wt" -- 7 --level 2
+    assert_exit 8 "$RC" "from the separate-gitdir work tree the declaration applies"
 }
