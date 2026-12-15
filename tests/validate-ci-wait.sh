@@ -129,5 +129,7 @@ run_fragment_test test_repo_config_pat_fallback "allow_unverified_required cover
 run_fragment_test test_repo_config_malformed_is_usage_error "a malformed ci-wait.yml is exit 2, never 'none declared'"
 run_fragment_test test_repo_config_unreadable_fails_closed "an unreadable ci-wait.yml or a git failure is exit 3, never 'none declared'"
 run_fragment_test test_repo_config_parser_shapes "ci-wait.yml parser: CRLF, quotes, column-0 keys, opt-in alone"
+run_fragment_test test_repo_config_git_warning_on_success "a git warning on success does not drop the declaration"
+run_fragment_test test_repo_config_librarian_declares_merge_gate "librarian's committed ci-wait.yml declares Merge gate (AC1)"
 
 generate_report

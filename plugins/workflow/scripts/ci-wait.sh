@@ -364,13 +364,18 @@ die_config() {
 # Only "not a git repository" means there is no checkout to configure; any other
 # git failure (dubious ownership, no git) could be hiding a declaration (#1342).
 if [ -z "$repo" ]; then
+    # stdout only: a warning git prints on SUCCESS must not corrupt the path.
+    # stderr is re-read only on failure, to tell "not a repo" from the rest.
     top_rc=0
-    top="$(command env LC_ALL=C git rev-parse --show-toplevel 2>&1)" || top_rc=$?
+    top="$(command env LC_ALL=C git rev-parse --show-toplevel 2>/dev/null)" || top_rc=$?
     if [ "$top_rc" -ne 0 ]; then
-        case "$top" in
+        top_err="$(command env LC_ALL=C git rev-parse --show-toplevel 2>&1 >/dev/null)" || :
+        case "$top_err" in
             *"not a git repository"*) top="" ;;
-            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top)" ;;
+            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top_err)" ;;
         esac
+    elif [ ! -d "$top" ]; then
+        die_config "git rev-parse --show-toplevel printed '$top', not a directory"
     fi
     # -L too: a dangling symlink fails -e but is still a declaration gone wrong.
     if [ -n "$top" ] && { [ -e "$top/.claude/ci-wait.yml" ] || [ -L "$top/.claude/ci-wait.yml" ]; }; then

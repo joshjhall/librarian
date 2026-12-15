@@ -272,3 +272,35 @@ test_repo_config_parser_shapes() {
     assert_exit 0 "$RC" "an opt-in alone declares nothing"
     assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- with no names"
 }
+
+# A git that SUCCEEDS but warns on stderr must not corrupt the toplevel path
+# (cycle-2 review): the declaration is still read.
+test_repo_config_git_warning_on_success() {
+    need_jq || return 0
+    local gitstub
+    mk_cfg 'required_checks: Merge gate' || return 0
+    gitstub="$SB/gitwarn"
+    command mkdir -p "$gitstub"
+    command cat >"$gitstub/git" <<STUB
+#!/usr/bin/env bash
+echo "warning: some advisory" >&2
+echo "$CFG_WT"
+STUB
+    command chmod +x "$gitstub/git"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" PATH="$gitstub:$STUB_BIN:$PATH" -- 7 --level 2
+    assert_exit 8 "$RC" "a warning on success still reads the declaration (pending)"
+    assert_contains "$OUT" "requires: Merge gate" "the declaration is announced"
+}
+
+# AC1: librarian's OWN committed file declares the gate — every other case here
+# uses a synthetic fixture, so this is what fails if the real file regresses.
+test_repo_config_librarian_declares_merge_gate() {
+    need_jq || return 0
+    assert_file_exists "$REPO_ROOT/.claude/ci-wait.yml" "librarian commits .claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$REPO_ROOT" -- 7 --level 2
+    assert_exit 8 "$RC" "with only 'build' listed, librarian's wait is pending"
+    assert_contains "$OUT" ".claude/ci-wait.yml requires: Merge gate" "it declares Merge gate"
+    assert_equals "1" "$(val required_verified "$OUT")" "judged by the checks API"
+}
