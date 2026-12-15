@@ -230,8 +230,9 @@ added below as a comment."
         #     keeping \n so the first-line selection still works.
         # (2) sed removes the multi-byte characters tr cannot express: the C1
         #     controls (U+0080-009F), the zero-width family (U+200B-200F), bidi
-        #     embeddings/overrides (U+202A-202E) and isolates (U+2066-2069). The
-        #     pattern is an alternation of LITERAL UTF-8 bytes built by printf.
+        #     embeddings/overrides (U+202A-202E), isolates (U+2066-2069) and the
+        #     BOM (U+FEFF). The pattern is an alternation of LITERAL UTF-8
+        #     bytes built by printf.
         #     It does not use \xNN, which BSD sed reads as text, making the strip
         #     a silent no-op. It is not a bracket class, which matches byte-wise
         #     and can split a character. sed runs under LC_ALL=C so that invalid
@@ -246,7 +247,7 @@ added below as a comment."
         done
         strip_mb="${strip_mb}$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
         strip_mb="${strip_mb}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
-        strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251')"
+        strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
         label_err="$(command printf '%s\n' "$out" |
             LC_ALL=C command tr '\011\015' '  ' |
             LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177' |

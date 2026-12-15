@@ -406,23 +406,32 @@ test_report_falls_back_when_labels_are_rejected() {
     # quoting (#1365). The fixture is generated as REAL bytes by printf from octal
     # escapes, never written as backslash text, which could not match itself.
     # It contains: a CR-only line (must count as blank); a CR and a TAB between
-    # words (each becomes a space, so the words stay apart); ESC (deleted); the
-    # first and last character of every multi-byte range the strip enumerates
-    # (C1 U+0080/U+009F, zero-width U+200B/U+200F, bidi U+202A/U+202E, isolates
-    # U+2066/U+2069), so a typo in any range's end entry fails; and two
-    # characters that must survive: e-acute (\303\251) and U+00A0 NBSP
-    # (\302\240), the neighbour just past the C1 range.
-    local stripped='\302\200 \302\237 \342\200\213 \342\200\217 \342\200\252 \342\200\256 \342\201\246 \342\201\251'
+    # words (each becomes a space, so the words stay apart); BS, VT, FF, SO, ESC
+    # and DEL (deleted; BS, VT, FF and SO are the edges of the tr class's gaps
+    # around TAB/LF and CR); EVERY multi-byte sequence the strip enumerates
+    # (C1 U+0080-009F, zero-width U+200B-200F, bidi U+202A-202E, isolates
+    # U+2066-2069, BOM U+FEFF), written out here independently of the script,
+    # so dropping or mistyping any one entry fails; and two characters that
+    # must survive: e-acute (\303\251) and U+00A0 NBSP (\302\240), the
+    # neighbour just past the C1 range.
+    local stripped='' o
+    for o in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
+        220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
+        stripped="${stripped} \\302\\${o}"
+    done
+    stripped="${stripped} \\342\\200\\213 \\342\\200\\214 \\342\\200\\215 \\342\\200\\216 \\342\\200\\217"
+    stripped="${stripped} \\342\\200\\252 \\342\\200\\253 \\342\\200\\254 \\342\\200\\255 \\342\\200\\256"
+    stripped="${stripped} \\342\\201\\246 \\342\\201\\247 \\342\\201\\250 \\342\\201\\251 \\357\\273\\277"
     local seq fix='' eacute nbsp
     eacute="$(command printf '\303\251')" nbsp="$(command printf '\302\240')"
     for seq in $stripped; do fix="${fix}${seq}"; done
     d="$WORKDIR/gh-nolabel-ctrl"
     gh_stub "$d" none nolabel-msg
-    command printf "\\r\\nbad\\rlabel\\tnot \\033[31mred\\033[0m caf\\303\\251${fix}\\302\\240end\\n" >"$d/err"
+    command printf "\\r\\nbad\\rlabel\\tnot\\010\\013\\014\\016\\177 \\033[31mred\\033[0m caf\\303\\251${fix}\\302\\240end\\n" >"$d/err"
     report "$d"
     assert_equals "0" "$RP_RC" "a gh error carrying control characters still opens the issue"
     assert_contains "$(command cat "$d/calls.log")" "(gh: \`bad label not [31mred[0m caf${eacute}${nbsp}end\`)" \
-        "CR-only line skipped; CR/TAB become spaces; ESC and every range end stripped; e-acute and NBSP survive"
+        "CR-only line skipped; CR/TAB become spaces; C0, DEL and every enumerated sequence stripped; e-acute and NBSP survive"
     assert_contains "$RP_OUT" "failed (bad label not [31mred[0m caf${eacute}${nbsp}end)" \
         "the stderr warning quotes the same stripped line"
     _assert_stripped() { # <label> <char>
@@ -431,7 +440,12 @@ test_report_falls_back_when_labels_are_rejected() {
     }
     _assert_stripped CR "$(command printf '\r')"
     _assert_stripped TAB "$(command printf '\t')"
+    _assert_stripped BS "$(command printf '\010')"
+    _assert_stripped VT "$(command printf '\013')"
+    _assert_stripped FF "$(command printf '\014')"
+    _assert_stripped SO "$(command printf '\016')"
     _assert_stripped ESC "$(command printf '\033')"
+    _assert_stripped DEL "$(command printf '\177')"
     for seq in $stripped; do
         _assert_stripped "$seq" "$(command printf "$seq")"
     done
