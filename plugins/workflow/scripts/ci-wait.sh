@@ -46,8 +46,11 @@
 #   source           checks | actions — which API decided `result` (below)
 #   head             the PR head SHA `result` was computed for — compare it
 #                    with the SHA you merge (`gh pr merge --match-head-commit`)
-#   required_verified  1 — the declared required checks were checked;
-#                    0 — they were NOT (Actions fallback, only reachable with
+#   required_verified  1 — the checks API, which sees check names, decided
+#                    this result (on a pass, every declared check was listed;
+#                    on a pending one it may still be missing);
+#                    0 — the Actions fallback decided it, so the declared
+#                    checks were NOT seen (only reachable with
 #                    --allow-unverified-required); `-` — none were declared.
 #                    Never merge on 0 as if the gate had passed.
 #
@@ -55,7 +58,10 @@
 #   0  CI passed             -> proceed to the review loop
 #   1  a check failed        -> triage (ci-monitor-protocol.md § c)
 #   2  usage error
-#   3  gh/timeout helper failed — fail loud; NEVER read as a pass
+#   3  gh/timeout helper failed — fail loud; NEVER read as a pass.
+#      Also: a declared required check under the PAT Actions fallback
+#      (#1347) — deterministic for the token, so a retry cannot pass;
+#      use a token that can read checks, or --allow-unverified-required
 #   8  checkpoint (L1-L2)    -> ask the human: cut short, or extend by
 #                               re-invoking with --extensions-used K+1
 #                               (8 mirrors `gh pr checks`' own "pending" code)

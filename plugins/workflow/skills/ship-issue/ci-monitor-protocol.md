@@ -96,7 +96,7 @@ slow CI run never blocks indefinitely):
   | `1` | A check failed (or was cancelled) — triage in step c. |
   | `8` | `checkpoint` (L1–L2 only): prompt — **Cut short** (stop waiting; proceed to labeling, noting CI was still pending) or **Extend** (re-run with `--elapsed-min {elapsed_min} --extensions-used {extensions_used+1}`). |
   | `9` | `stop` at the ceiling — proceed to the completion summary with a STOP note ("CI still pending after `{ceiling_min}` min — not waited further"), mirroring the L3–L4 CI-failure STOP below. |
-  | `2` / `3` | Usage error / `gh` failed or hung past `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` (default 60 s per call). Report it; **never** read it as green. |
+  | `2` / `3` | Usage error / `gh` failed or hung past `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` (default 60 s per call), or a declared required check the PAT fallback cannot verify (#1347: deterministic, so do not retry). Report it; **never** read it as green. |
 
   **Fine-grained PAT (#1272).** `gh pr checks` needs `checks=read`, which only
   GitHub Apps can hold, so a fine-grained PAT gets `Resource not accessible by

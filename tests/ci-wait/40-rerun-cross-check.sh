@@ -175,6 +175,11 @@ test_required_checks_fail_closed_in_fallback() {
     run_scrubbed LIBRARIAN_CI_WAIT_REQUIRED_CHECKS='Merge gate,Deploy' -- 7 --level 3
     assert_exit 3 "$RC" "LIBRARIAN_CI_WAIT_REQUIRED_CHECKS under the fallback fails closed"
     assert_contains "$OUT" "2 required check(s)" "both env names are counted"
+    # An explicit opt-in of 0 is the default, not an opt-in: still refused.
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=0 -- 7 --level 3 --require-check "Merge gate"
+    assert_exit 3 "$RC" "LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=0 still fails closed"
     # No declaration: the fallback still passes on green runs, unchanged.
     reset 'PAT403'
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
@@ -216,6 +221,10 @@ test_required_verified_on_checks_path() {
     run_scrubbed -- 7 --level 3 --require-check "Merge gate"
     assert_exit 0 "$RC" "required check listed green -> pass"
     assert_equals "1" "$(val required_verified "$OUT")" "checks-API pass with a declared gate -> required_verified=1"
+    reset '[{"bucket":"fail","name":"Merge gate"}]'
+    run_scrubbed -- 7 --level 3 --require-check "Merge gate"
+    assert_exit 1 "$RC" "required check listed red -> fail"
+    assert_equals "1" "$(val required_verified "$OUT")" "a checks-API fail is decided by the source that sees names -> 1"
     reset '[{"bucket":"pass","name":"lint"}]'
     run_scrubbed -- 7 --level 3
     assert_exit 0 "$RC" "nothing declared -> pass"
