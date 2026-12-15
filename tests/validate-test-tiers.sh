@@ -575,7 +575,7 @@ test_report_does_not_retry_an_auth_failure() {
     # Every auth/permission signal, one message per pattern, so dropping or
     # mistyping any single arm fails here (gh's real wording where known).
     local i=0 msg
-    for msg in "HTTP 401" "Bad credentials" \
+    for msg in "HTTP 401" "Bad credentials" "BAD CREDENTIALS" \
         "To get started with GitHub CLI, please run:  gh auth login" \
         "GraphQL: Resource not accessible by integration (createIssue)" \
         "the 'o/r' repository has disabled issues"; do
@@ -647,9 +647,11 @@ test_report_does_not_retry_an_auth_failure() {
         assert_not_contains "$RP_LOG" "re-create it" "rate limit '$msg': the note does not blame the labels"
     done
 
-    # The wait is env-tunable, bounded, and a bad value falls back to 60.
+    # The wait is env-tunable and bounded (boundaries 0 and 300/301 included),
+    # and a set-but-empty or non-integer value warns and falls back to 60.
     local spec val want
-    for spec in "5:5" "0900:300" "007:7" "99999999999999999999:300" "junk:60" ":60"; do
+    for spec in "5:5" "0:0" "300:300" "301:300" "0900:300" "007:7" \
+        "99999999999999999999:300" "junk:60" ":60"; do
         val="${spec%%:*}" want="${spec#*:}"
         d="$WORKDIR/gh-ratelimit-wait-${val:-empty}"
         gh_stub "$d" none nolabel-msg
@@ -660,7 +662,7 @@ test_report_does_not_retry_an_auth_failure() {
         assert_equals "0" "$RP_RC" "WAIT='$val' still files the issue"
         assert_equals "sleep $want" "$(command grep '^sleep' "$d/calls.log")" "WAIT='$val' sleeps ${want}s"
         case "$val" in
-            junk) assert_contains "$RP_OUT" "is not a whole number of seconds" "WAIT='$val' is warned about" ;;
+            junk | '') assert_contains "$RP_OUT" "is not a whole number of seconds" "WAIT='$val' is warned about" ;;
             *) assert_not_contains "$RP_OUT" "is not a whole number" "WAIT='$val' is accepted silently" ;;
         esac
     done

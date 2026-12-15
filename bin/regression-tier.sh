@@ -295,12 +295,13 @@ added below as a comment."
         # Inside a rate-limit window an immediate retry almost certainly fails
         # too, and the red week goes unfiled (#1378). Wait first, on this path
         # only, and before the re-check, which is an API call as well. Bounded:
-        # REGRESSION_TIER_RATELIMIT_WAIT seconds (default 60, capped at 300; a
-        # non-integer falls back to the default, since refusing would file
-        # nothing). Retry-After is not honoured because gh does not print
-        # response headers in its error text, so there is nothing to read.
+        # REGRESSION_TIER_RATELIMIT_WAIT seconds (default 60 when unset, capped
+        # at 300; a set-but-empty or non-integer value warns and falls back to
+        # the default, since refusing would file nothing). Retry-After is not
+        # honoured because gh does not print response headers in its error
+        # text, so there is nothing to read.
         if [ "$rate_limited" = 1 ]; then
-            local wait="${REGRESSION_TIER_RATELIMIT_WAIT:-60}"
+            local wait="${REGRESSION_TIER_RATELIMIT_WAIT-60}"
             case "$wait" in
                 '' | *[!0-9]*)
                     command printf 'WARNING: REGRESSION_TIER_RATELIMIT_WAIT=%s is not a whole number of seconds; using 60\n' \
