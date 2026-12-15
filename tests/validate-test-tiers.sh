@@ -456,6 +456,17 @@ test_report_falls_back_when_labels_are_rejected() {
     for seq in $stripped; do
         _assert_stripped "$seq" "$(command printf "$seq")"
     done
+
+    # A gh error made only of stripped bytes leaves nothing printable: the body
+    # quotes a placeholder, never an empty code span that reads as "no error".
+    d="$WORKDIR/gh-nolabel-allctrl"
+    gh_stub "$d" none nolabel-msg
+    command printf '\r\n\033\357\273\277\342\200\256\t\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error with no printable text still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`(no printable text in gh error)\`)" \
+        "an all-stripped gh error is quoted as a placeholder"
+    assert_not_contains "$(command cat "$d/calls.log")" "(gh: \`\`)" "never as an empty code span"
 }
 
 # A labelled create that LANDED server-side but reported failure (a timeout on

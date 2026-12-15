@@ -262,6 +262,10 @@ added below as a comment."
             cleaned="$(command printf '%s\n' "$prev" | LC_ALL=C command sed -E "s/(${strip_mb})//g")"
         done
         label_err="$(command printf '%s\n' "$cleaned" | command awk 'NF' | command head -n1)"
+        # gh failed, so it said something. If nothing printable is left (all of it
+        # stripped, or a strip stage failed and emptied the text), quote a
+        # placeholder rather than an empty code span that reads as "no error".
+        [ -n "$label_err" ] || label_err='(no printable text in gh error)'
         # This lands in a possibly public issue body: one line, bounded length.
         # ${v:0:N} counts characters under a UTF-8 locale; the runner's locale is
         # not forced, so under C/POSIX it counts bytes and may split a multibyte
