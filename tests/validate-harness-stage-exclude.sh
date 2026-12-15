@@ -242,6 +242,22 @@ test_relative_dir_is_judged_at_the_real_path() {
     assert_equals "" "$(porcelain "$r")" "status is clean"
 }
 
+# The same relative `--dir` with NO rule: pins the append path end to end
+# (one rule, no warning, clean status). It does NOT discriminate the
+# relativization of the post-write check — measured: `**/.claude/tmp/` also
+# matches the doubled spelling, so that mutation survives here. The case above
+# is the one that pins relativization.
+test_relative_dir_append_is_verified() {
+    local r
+    r="$(new_repo relative-bare)"
+    (cd "$FIXTURE" && run_stage relative-bare &&
+        command printf '%s\n%s\n' "$LAST_RC" "$LAST_ERR" >"$FIXTURE/relb.out")
+    assert_equals "0" "$(command sed -n 1p "$FIXTURE/relb.out")" "stage exits 0"
+    assert_equals "" "$(command sed -n '2,$p' "$FIXTURE/relb.out")" "no warning after a successful append"
+    assert_equals "1" "$(count_rule "$r/.git/info/exclude")" "exactly one rule appended"
+    assert_equals "" "$(porcelain "$r")" "status is clean"
+}
+
 run_test test_consumer_repo_status_stays_clean "a consumer repo with no ignore rule stays clean"
 run_test test_linked_worktree_status_stays_clean "a linked worktree (golem shape) stays clean"
 run_test test_restaging_adds_no_duplicate_rule "re-staging adds no duplicate rule"
@@ -253,5 +269,6 @@ run_test test_inherited_git_dir_is_ignored "an inherited GIT_DIR cannot redirect
 run_test test_subdirectory_root_stays_clean "a stage rooted in a subdirectory stays clean"
 run_test test_impossible_exclude_write_warns_any_uid "an impossible exclude write warns for any uid"
 run_test test_relative_dir_is_judged_at_the_real_path "a relative --dir is judged at the real path"
+run_test test_relative_dir_append_is_verified "a relative --dir append is verified without a false warning"
 
 generate_report
