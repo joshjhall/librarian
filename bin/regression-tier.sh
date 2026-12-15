@@ -222,9 +222,9 @@ added below as a comment."
         # (#1365). label_err is quoted into a possibly public issue body and
         # printed in the WARNING/ERROR lines below. Those ERROR lines still print
         # the raw "$out" beside it, so only label_err is sanitized. The cleaning
-        # runs before line selection so that a CR-only line counts as blank,
-        # since awk does not treat CR as whitespace. Two passes, because neither
-        # tool can do both:
+        # runs before line selection, which then takes the first line holding a
+        # visible ASCII character (below). Two passes, because neither tool can
+        # do both:
         # (1) tr turns TAB and CR into a space, so the words either side stay
         #     apart. It then deletes the other single-byte C0 controls and DEL,
         #     keeping \n so the first-line selection still works.
@@ -261,10 +261,15 @@ added below as a comment."
             prev="$cleaned"
             cleaned="$(command printf '%s\n' "$prev" | LC_ALL=C command sed -E "s/(${strip_mb})//g")"
         done
-        label_err="$(command printf '%s\n' "$cleaned" | command awk 'NF' | command head -n1)"
-        # gh failed, so it said something. If nothing printable is left (all of it
-        # stripped, or a strip stage failed and emptied the text), quote a
-        # placeholder rather than an empty code span that reads as "no error".
+        # Take the first line holding a visible ASCII character, not merely the
+        # first non-blank one: awk 'NF' treats only space/tab/newline as blank,
+        # so a line of a kept invisible character (NBSP, other Unicode spaces)
+        # would win over the real error and quote as an empty-looking span. gh's
+        # errors are ASCII text, so a line without any is never the message.
+        label_err="$(command printf '%s\n' "$cleaned" | LC_ALL=C command awk '/[!-~]/' | command head -n1)"
+        # gh failed, so it said something. If no such line is left (all of it
+        # stripped or invisible, or a strip stage failed and emptied the text),
+        # quote a placeholder rather than an empty span that reads as "no error".
         [ -n "$label_err" ] || label_err='(no printable text in gh error)'
         # This lands in a possibly public issue body: one line, bounded length.
         # ${v:0:N} counts characters under a UTF-8 locale; the runner's locale is

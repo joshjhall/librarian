@@ -467,6 +467,16 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_contains "$(command cat "$d/calls.log")" "(gh: \`(no printable text in gh error)\`)" \
         "an all-stripped gh error is quoted as a placeholder"
     assert_not_contains "$(command cat "$d/calls.log")" "(gh: \`\`)" "never as an empty code span"
+
+    # A first line of only kept invisible characters (NBSP, U+3000 ideographic
+    # space) is not the message: the first line with visible text is quoted.
+    d="$WORKDIR/gh-nolabel-nbsp"
+    gh_stub "$d" none nolabel-msg
+    command printf '\302\240 \343\200\200\nreal label error\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error led by an invisible-only line still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`real label error\`)" \
+        "an invisible-only first line is skipped for the first visible one"
 }
 
 # A labelled create that LANDED server-side but reported failure (a timeout on
