@@ -140,6 +140,8 @@
 #   allow_unverified_required: true|false (default false) — the #1347 opt-in for
 #     the file's OWN names only; a flag/env name still needs the flag/env opt-in.
 #   An empty value or a YAML list form is a usage error, never "nothing declared".
+#   A file that exists but cannot be read, or a git failure other than "not a
+#   git repository" while locating it, is exit 3 — it could hide a declaration.
 #
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
@@ -327,7 +329,8 @@ config_file=""
 
 # yaml_scalar KEY FILE — print the value of top-level `KEY: value`; exit 1 when
 # the key is absent. Pure bash (#679): strips an inline ` #` comment, the
-# surrounding whitespace, and one pair of matching quotes. An empty value (which
+# surrounding whitespace ([:space:], so a CRLF line's CR too), and one pair of
+# matching quotes. An empty value (which
 # is also how a YAML list form starts) is returned as empty for the caller to
 # reject: a declaration that cannot be read must not read as "none".
 yaml_scalar() {
@@ -350,10 +353,31 @@ yaml_scalar() {
     return 1
 }
 
+# die_config MSG — the declaration exists but could not be READ: exit 3, never a
+# green. Distinct from die_usage, which is a file that was read and is wrong.
+die_config() {
+    command printf 'ci-wait: %s — refusing rather than wait with nothing declared\n' "$1" >&2
+    exit 3
+}
+
 # --repo may name another repository; the file describes THIS checkout's.
-if [ -z "$repo" ] && top="$(command git rev-parse --show-toplevel 2>/dev/null)" &&
-    [ -f "$top/.claude/ci-wait.yml" ]; then
-    config_file="$top/.claude/ci-wait.yml"
+# Only "not a git repository" means there is no checkout to configure; any other
+# git failure (dubious ownership, no git) could be hiding a declaration (#1342).
+if [ -z "$repo" ]; then
+    top_rc=0
+    top="$(command env LC_ALL=C git rev-parse --show-toplevel 2>&1)" || top_rc=$?
+    if [ "$top_rc" -ne 0 ]; then
+        case "$top" in
+            *"not a git repository"*) top="" ;;
+            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top)" ;;
+        esac
+    fi
+    # -L too: a dangling symlink fails -e but is still a declaration gone wrong.
+    if [ -n "$top" ] && { [ -e "$top/.claude/ci-wait.yml" ] || [ -L "$top/.claude/ci-wait.yml" ]; }; then
+        config_file="$top/.claude/ci-wait.yml"
+        { [ -f "$config_file" ] && [ -r "$config_file" ]; } ||
+            die_config "$config_file exists but is not a readable file"
+    fi
 fi
 if [ -n "$config_file" ]; then
     if v="$(yaml_scalar allow_unverified_required "$config_file")"; then

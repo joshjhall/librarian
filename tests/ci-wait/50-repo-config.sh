@@ -195,3 +195,80 @@ allow_unverified_required: maybe"; do
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_contains "$OUT" "a YAML list is not read" "the list form is told how to fix it"
 }
+
+# A declaration that exists but cannot be READ fails closed at exit 3 (#1342
+# review): a git that cannot locate the checkout, or a file that is not a
+# readable regular file, must not read as "nothing declared".
+test_repo_config_unreadable_fails_closed() {
+    need_jq || return 0
+    local gitstub
+    mk_cfg 'required_checks: Merge gate' || return 0
+    # git refusing the checkout for a reason other than "not a repo".
+    gitstub="$SB/gitstub"
+    command mkdir -p "$gitstub"
+    command cat >"$gitstub/git" <<'STUB'
+#!/usr/bin/env bash
+echo "fatal: detected dubious ownership in repository" >&2
+exit 128
+STUB
+    command chmod +x "$gitstub/git"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" PATH="$gitstub:$STUB_BIN:$PATH" -- 7 --level 3
+    assert_exit 3 "$RC" "a git failure other than 'not a repo' fails closed"
+    assert_contains "$OUT" "dubious ownership" "the git error is quoted"
+    assert_not_contains "$OUT" "result=" "no verdict reaches stdout"
+    assert_equals "0" "$(polls)" "and stops before polling"
+    # A directory where the file should be.
+    command rm -f "$CFG_WT/.claude/ci-wait.yml"
+    command mkdir "$CFG_WT/.claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 3 "$RC" "a non-file ci-wait.yml fails closed"
+    assert_contains "$OUT" "is not a readable file" "the error names the problem"
+    # A dangling symlink is still a declaration gone wrong.
+    command rmdir "$CFG_WT/.claude/ci-wait.yml"
+    command ln -s "$SB/no-such-file" "$CFG_WT/.claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 3 "$RC" "a dangling ci-wait.yml symlink fails closed"
+    # An unreadable file — only meaningful when not root (root reads anything).
+    command rm -f "$CFG_WT/.claude/ci-wait.yml"
+    command printf 'required_checks: Merge gate\n' >"$CFG_WT/.claude/ci-wait.yml"
+    command chmod 000 "$CFG_WT/.claude/ci-wait.yml"
+    if [ -r "$CFG_WT/.claude/ci-wait.yml" ]; then
+        command chmod 644 "$CFG_WT/.claude/ci-wait.yml"
+        skip_test "chmod 000 case: running as root, every file is readable"
+        return 0
+    fi
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    command chmod 644 "$CFG_WT/.claude/ci-wait.yml"
+    assert_exit 3 "$RC" "an unreadable ci-wait.yml fails closed"
+}
+
+# The pure-bash parser's other branches: CRLF, single quotes, column-0 keys,
+# and an opt-in with nothing declared.
+test_repo_config_parser_shapes() {
+    need_jq || return 0
+    mk_cfg "$(command printf 'required_checks: Merge gate\r\nallow_unverified_required: false\r')" || return 0
+    reset "$WITH_GATE"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "a CRLF file declares 'Merge gate', not 'Merge gate<CR>'"
+    assert_equals "1" "$(val required_verified "$OUT")" "and the gate was verified"
+    mk_cfg "required_checks: 'Deploy'" || return 0
+    reset "$WITH_GATE"
+    run_cfg "$CFG_WT" -- 7 --level 2
+    assert_exit 8 "$RC" "a single-quoted name is declared (Deploy unlisted: pending)"
+    assert_contains "$OUT" "requires: Deploy" "the quotes are stripped"
+    mk_cfg "ci:
+  required_checks: Deploy" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "an indented key is not a top-level declaration"
+    assert_not_contains "$OUT" "requires:" "nothing is announced"
+    mk_cfg 'allow_unverified_required: true' || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "an opt-in alone declares nothing"
+    assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- with no names"
+}

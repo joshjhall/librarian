@@ -127,5 +127,7 @@ run_fragment_test test_repo_config_comma_list "ci-wait.yml comma list declares e
 run_fragment_test test_repo_config_ignored_name_is_dropped "a file name the caller ignores is dropped, a flag name is not"
 run_fragment_test test_repo_config_pat_fallback "allow_unverified_required covers the file's names only (#1347)"
 run_fragment_test test_repo_config_malformed_is_usage_error "a malformed ci-wait.yml is exit 2, never 'none declared'"
+run_fragment_test test_repo_config_unreadable_fails_closed "an unreadable ci-wait.yml or a git failure is exit 3, never 'none declared'"
+run_fragment_test test_repo_config_parser_shapes "ci-wait.yml parser: CRLF, quotes, column-0 keys, opt-in alone"
 
 generate_report
