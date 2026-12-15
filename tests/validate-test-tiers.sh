@@ -457,8 +457,10 @@ test_report_falls_back_when_labels_are_rejected() {
         _assert_stripped "$seq" "$(command printf "$seq")"
     done
 
-    # A gh error made only of stripped bytes leaves nothing printable: the body
-    # quotes a placeholder, never an empty code span that reads as "no error".
+    # A gh error with no visible ASCII text quotes a placeholder, never an empty
+    # code span that reads as "no error". This pins the placeholder only: none
+    # of these bytes is in [!-~], so line selection rejects them whether or not
+    # the strip ran. The stripping itself is pinned by the case above.
     d="$WORKDIR/gh-nolabel-allctrl"
     gh_stub "$d" none nolabel-msg
     command printf '\r\n\033\357\273\277\342\200\256\t\n' >"$d/err"
@@ -477,6 +479,18 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_equals "0" "$RP_RC" "a gh error led by an invisible-only line still opens the issue"
     assert_contains "$(command cat "$d/calls.log")" "(gh: \`real label error\`)" \
         "an invisible-only first line is skipped for the first visible one"
+
+    # The accepted trade-off of that selection, pinned so it cannot change by
+    # accident: a line of visible text with no visible ASCII character (a
+    # localized error) is not selected, so the placeholder is quoted. gh's
+    # errors are ASCII, so this costs a message gh does not emit.
+    d="$WORKDIR/gh-nolabel-nonascii"
+    gh_stub "$d" none nolabel-msg
+    command printf '\303\251\303\251\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error with only non-ASCII text still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`(no printable text in gh error)\`)" \
+        "a non-ASCII-only gh error is quoted as the placeholder"
 }
 
 # A labelled create that LANDED server-side but reported failure (a timeout on
