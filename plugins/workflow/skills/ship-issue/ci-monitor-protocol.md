@@ -64,7 +64,11 @@ slow CI run never blocks indefinitely):
   `gh pr merge {pr_number} --match-head-commit {head}`.
   A repo with an aggregate gate job declares it with `--require-check "{name}"`
   (repeatable) or `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`. An unlisted declared
-  check is pending, never pass (#1338).
+  check is pending, never pass (#1338). Under the PAT fallback below, which
+  cannot see check names, a declared check **fails closed at exit 3** (#1347).
+  `--allow-unverified-required` accepts the fallback's verdict instead, and
+  `required_verified=0` marks it as unchecked. Never merge on `0` as if the gate
+  had passed.
 
   **Tiered CI (#1329).** A repo carrying `.claude/ci-tiering.yml` narrows its
   PR runs, and its aggregate gate (the file's `merge_gate_check`, e.g.
@@ -74,6 +78,10 @@ slow CI run never blocks indefinitely):
   Every other check still counts, and names match exactly. Never ignore a
   check for any other reason: the excuse exists for this one designed red. The
   full run is the merge step's job (`merge-step.md` § *Full run first*).
+  Do not also require the ignored name, by flag or by an exported
+  `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`: that is a usage error (exit 2). Under a
+  fine-grained PAT, `--ignore-check` does not lift #1347's fail-closed exit 3
+  for a *different* required check.
 
   **Do not hand-write the loop, and never use `gh pr checks --watch` alone.**
   A loop that reads the check state into a variable (`s=$(gh pr checks …)`)
@@ -88,7 +96,7 @@ slow CI run never blocks indefinitely):
   | `1` | A check failed (or was cancelled) — triage in step c. |
   | `8` | `checkpoint` (L1–L2 only): prompt — **Cut short** (stop waiting; proceed to labeling, noting CI was still pending) or **Extend** (re-run with `--elapsed-min {elapsed_min} --extensions-used {extensions_used+1}`). |
   | `9` | `stop` at the ceiling — proceed to the completion summary with a STOP note ("CI still pending after `{ceiling_min}` min — not waited further"), mirroring the L3–L4 CI-failure STOP below. |
-  | `2` / `3` | Usage error / `gh` failed or hung past `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` (default 60 s per call). Report it; **never** read it as green. |
+  | `2` / `3` | Usage error / `gh` failed or hung past `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` (default 60 s per call), or a declared required check the PAT fallback cannot verify (#1347: deterministic, so do not retry). Report it; **never** read it as green. |
 
   **Fine-grained PAT (#1272).** `gh pr checks` needs `checks=read`, which only
   GitHub Apps can hold, so a fine-grained PAT gets `Resource not accessible by
