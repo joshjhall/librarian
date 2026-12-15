@@ -605,12 +605,17 @@ _git() {
 _ensure_ignored() {
     _ei_root="$1"
     _ei_file="$2"
+    # git runs with `-C <root>`, so it must be handed the path RELATIVE to that
+    # root. `--dir` may be relative to the caller's cwd, and passing <file> as
+    # given would make git resolve it twice (<root>/<root>/.claude/…), judging
+    # a path that does not exist. The staged file is always <root>/<rest>.
+    _ei_rel="${_ei_file#"$_ei_root"/}"
 
     command -v git >/dev/null 2>&1 || return 0
     # check-ignore: 0 ignored, 1 not ignored, 128 not a repo / error. Only 1
     # means there is something to fix; anything else is left alone.
     _ei_rc=0
-    _git "$_ei_root" check-ignore -q -- "$_ei_file" >/dev/null 2>&1 || _ei_rc=$?
+    _git "$_ei_root" check-ignore -q -- "$_ei_rel" >/dev/null 2>&1 || _ei_rc=$?
     [ "$_ei_rc" -eq 1 ] || return 0
 
     # --git-path maps info/exclude to the COMMON dir from a linked worktree, and
@@ -641,7 +646,7 @@ _ensure_ignored() {
     fi
 
     # Judge by the outcome, not by the write's exit status.
-    _git "$_ei_root" check-ignore -q -- "$_ei_file" >/dev/null 2>&1 && return 0
+    _git "$_ei_root" check-ignore -q -- "$_ei_rel" >/dev/null 2>&1 && return 0
     command printf '%s\n' \
         "warning: harness-stage: the staged harness is not git-ignored: $_ei_file" \
         "  Could not add '**/.claude/tmp/' to ${_ei_ex:-info/exclude (its path did not resolve)}." \

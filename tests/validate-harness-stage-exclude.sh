@@ -221,6 +221,27 @@ test_impossible_exclude_write_warns_any_uid() {
     assert_not_contains "$LAST_OUT" "warning" "stdout keeps the three-key contract"
 }
 
+# A RELATIVE `--dir`. git runs with `-C <root>`, so a path still spelled
+# relative to the caller's cwd is resolved twice (<root>/<root>/.claude/…). A
+# ROOT-ANCHORED rule (`/.claude/tmp/`) is what tells the two apart: it covers
+# the real stage but not the doubled path, so a doubled check misreads the stage
+# as unignored and appends a redundant rule (review of #1382).
+test_relative_dir_is_judged_at_the_real_path() {
+    local r before
+    r="$(new_repo relative)"
+    command printf '/.claude/tmp/\n' >"$r/.gitignore"
+    git -C "$r" add .gitignore
+    git -C "$r" commit -q -m anchored
+    before="$(command cat "$r/.git/info/exclude")"
+    (cd "$FIXTURE" && run_stage relative && command printf '%s\n%s\n' "$LAST_RC" "$LAST_OUT" >"$FIXTURE/rel.out")
+    LAST_RC="$(command sed -n 1p "$FIXTURE/rel.out")"
+    LAST_OUT="$(command sed -n '2,$p' "$FIXTURE/rel.out")"
+    assert_staged
+    assert_equals "$before" "$(command cat "$r/.git/info/exclude")" \
+        "an anchored rule that covers the real stage is honored — no redundant append"
+    assert_equals "" "$(porcelain "$r")" "status is clean"
+}
+
 run_test test_consumer_repo_status_stays_clean "a consumer repo with no ignore rule stays clean"
 run_test test_linked_worktree_status_stays_clean "a linked worktree (golem shape) stays clean"
 run_test test_restaging_adds_no_duplicate_rule "re-staging adds no duplicate rule"
@@ -231,5 +252,6 @@ run_test test_unwritable_exclude_warns_and_keeps_contract "an unwritable info/ex
 run_test test_inherited_git_dir_is_ignored "an inherited GIT_DIR cannot redirect the write"
 run_test test_subdirectory_root_stays_clean "a stage rooted in a subdirectory stays clean"
 run_test test_impossible_exclude_write_warns_any_uid "an impossible exclude write warns for any uid"
+run_test test_relative_dir_is_judged_at_the_real_path "a relative --dir is judged at the real path"
 
 generate_report
