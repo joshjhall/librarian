@@ -330,3 +330,26 @@ test_repo_config_librarian_declares_merge_gate() {
     assert_contains "$OUT" ".claude/ci-wait.yml requires: Merge gate" "it declares Merge gate"
     assert_equals "1" "$(val required_verified "$OUT")" "judged by the checks API"
 }
+
+# A bare repo or a cwd inside .git: git says "must be run in a work tree", but
+# gh still resolves the PR there (measured on PR #1403), so the waiter must not
+# newly refuse (AC2). A bare repo has no file; inside .git, the main work tree's
+# declaration applies — including from a linked worktree's gitdir.
+test_repo_config_bare_and_git_dir() {
+    need_jq || return 0
+    local bare="$SB/bare.git"
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git init -q --bare "$bare" >/dev/null 2>&1
+    assert_file_exists "$bare/HEAD" "a bare sandbox repo was built"
+    reset "$ONLY_BUILD"
+    run_cfg "$bare" -- 7 --level 3
+    assert_exit 0 "$RC" "a bare repo declares nothing: unchanged, not exit 3"
+    assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- in a bare repo"
+    mk_cfg 'required_checks: Merge gate' || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_MAIN/.git" -- 7 --level 2
+    assert_exit 8 "$RC" "inside a non-bare .git, the main work tree's declaration applies"
+    assert_contains "$OUT" "requires: Merge gate" "the declaration is announced"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_MAIN/.git/worktrees/$(command basename "$CFG_WT")" -- 7 --level 2
+    assert_exit 8 "$RC" "a linked worktree's gitdir reads the main work tree's declaration"
+}

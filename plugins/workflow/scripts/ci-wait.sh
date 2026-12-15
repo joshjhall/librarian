@@ -387,7 +387,8 @@ die_config() {
 }
 
 # --repo may name another repository; the file describes THIS checkout's.
-# Only "not a git repository" means there is no checkout to configure; any other
+# Only "not a git repository" (or a bare repo) means there is no checkout to
+# configure; inside a non-bare .git dir the main work tree is read. Any other
 # git failure (dubious ownership, no git) could be hiding a declaration (#1342).
 if [ -z "$repo" ]; then
     # stdout only: a warning git prints on SUCCESS must not corrupt the path.
@@ -398,6 +399,22 @@ if [ -z "$repo" ]; then
         top_err="$(command env LC_ALL=C git rev-parse --show-toplevel 2>&1 >/dev/null)" || :
         case "$top_err" in
             *"not a git repository"*) top="" ;;
+            *"must be run in a work tree"*)
+                # A bare repo or a cwd inside .git — gh still resolves the PR
+                # there (measured), so this must not newly refuse (AC2). A bare
+                # repo has no work tree, hence no file; inside a non-bare
+                # repo's .git, the declaration lives in its main work tree.
+                case "$(command env LC_ALL=C git rev-parse --is-bare-repository 2>/dev/null)" in
+                    true) top="" ;;
+                    false)
+                        top="$(command env LC_ALL=C git rev-parse --git-common-dir 2>/dev/null)" &&
+                            top="$(cd "$top" 2>/dev/null && command pwd -P)" && top="${top%/*}" &&
+                            [ -n "$top" ] && [ -d "$top" ] ||
+                            die_config "cannot locate the work tree that owns this .git dir to read .claude/ci-wait.yml"
+                        ;;
+                    *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top_err)" ;;
+                esac
+                ;;
             *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top_err)" ;;
         esac
     elif [ ! -d "$top" ]; then

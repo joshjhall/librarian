@@ -131,5 +131,6 @@ run_fragment_test test_repo_config_unreadable_fails_closed "an unreadable ci-wai
 run_fragment_test test_repo_config_parser_shapes "ci-wait.yml parser: CRLF, quotes, column-0 keys, opt-in alone"
 run_fragment_test test_repo_config_git_warning_on_success "a git warning on success does not drop the declaration"
 run_fragment_test test_repo_config_librarian_declares_merge_gate "librarian's committed ci-wait.yml declares Merge gate (AC1)"
+run_fragment_test test_repo_config_bare_and_git_dir "a bare repo or a cwd inside .git is not newly refused (AC2)"
 
 generate_report
