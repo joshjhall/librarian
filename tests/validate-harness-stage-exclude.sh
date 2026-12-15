@@ -47,6 +47,10 @@ trap 'command chmod -R u+w "$FIXTURE" 2>/dev/null; command rm -rf "$FIXTURE"' EX
 export HOME="$FIXTURE/home"
 export GIT_CONFIG_NOSYSTEM=1
 export XDG_CONFIG_HOME="$FIXTURE/home/.config"
+# Stop git's repository discovery at the fixture: a TMPDIR that sits inside
+# some checkout would otherwise make the "non-git" case run against THAT repo
+# (and let the stager, which inherits this, write its exclude file).
+export GIT_CEILING_DIRECTORIES="$FIXTURE"
 command mkdir -p "$HOME"
 
 # new_repo <name> — a consumer repo with one commit and NO ignore rules.
@@ -90,8 +94,9 @@ assert_staged() {
 test_consumer_repo_status_stays_clean() {
     local r
     r="$(new_repo consumer)"
-    assert_equals "" "$(git -C "$r" check-ignore .claude/tmp/x || true)" \
-        "control: the fresh repo does NOT ignore .claude/tmp"
+    local ci_rc=0
+    git -C "$r" check-ignore -q .claude/tmp/x || ci_rc=$?
+    assert_equals "1" "$ci_rc" "control: the fresh repo does NOT ignore .claude/tmp (exit 1, not an error)"
     run_stage "$r"
     assert_staged
     assert_equals "" "$(porcelain "$r")" "git status --porcelain is empty after staging"
@@ -139,8 +144,10 @@ test_already_ignored_leaves_exclude_untouched() {
 }
 
 test_non_git_dir_is_a_quiet_noop() {
-    local d="$FIXTURE/plain"
+    local d="$FIXTURE/plain" in_repo=0
     command mkdir -p "$d"
+    git -C "$d" rev-parse --git-dir >/dev/null 2>&1 && in_repo=1
+    assert_equals "0" "$in_repo" "precondition: the dir is NOT inside any git repository"
     run_stage "$d"
     assert_staged
     assert_equals "" "$LAST_ERR" "no git noise outside a repository"
@@ -233,10 +240,13 @@ test_relative_dir_is_judged_at_the_real_path() {
     git -C "$r" add .gitignore
     git -C "$r" commit -q -m anchored
     before="$(command cat "$r/.git/info/exclude")"
-    (cd "$FIXTURE" && run_stage relative && command printf '%s\n%s\n' "$LAST_RC" "$LAST_OUT" >"$FIXTURE/rel.out")
+    (cd "$FIXTURE" && run_stage relative &&
+        command printf '%s\n' "$LAST_ERR" >"$FIXTURE/rel.err" &&
+        command printf '%s\n%s\n' "$LAST_RC" "$LAST_OUT" >"$FIXTURE/rel.out")
     LAST_RC="$(command sed -n 1p "$FIXTURE/rel.out")"
     LAST_OUT="$(command sed -n '2,$p' "$FIXTURE/rel.out")"
     assert_staged
+    assert_equals "" "$(command cat "$FIXTURE/rel.err")" "no spurious warning"
     assert_equals "$before" "$(command cat "$r/.git/info/exclude")" \
         "an anchored rule that covers the real stage is honored — no redundant append"
     assert_equals "" "$(porcelain "$r")" "status is clean"
