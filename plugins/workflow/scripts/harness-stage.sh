@@ -80,10 +80,28 @@
 # one this script fixes, because it is invisible. Hence: reachable => print it,
 # do not copy.
 #
-# The staging directory is `.claude/tmp/harness/` under cwd, which .gitignore
-# already covers via its bare `tmp/` rule (verified with `git check-ignore`) —
-# no .gitignore change, and no chance of committing a copied harness. A staged
-# copy is `cmp`-verified against its source before its path is printed (#1174).
+# The staging directory is `.claude/tmp/harness/` under cwd. A staged copy is
+# `cmp`-verified against its source before its path is printed (#1174).
+#
+# KEEPING THE STAGE INVISIBLE TO GIT (#1382). Librarian's own .gitignore covers
+# the stage through its bare `tmp/` rule — but that is a property of THIS repo,
+# and the repos golems actually work in have no such rule. There every staged
+# harness left `?? .claude/` behind, and worktree-rm.sh (rightly) refused to
+# tear down a worktree with untracked files, so each teardown needed a manual
+# `rm -r`. So after staging, `_ensure_ignored` asks `git check-ignore` and, only
+# when the staged file is NOT ignored, appends `**/.claude/tmp/` to the repo's
+# `info/exclude`. Two choices worth stating:
+#
+#   - info/exclude, not .gitignore: it is untracked, so no golem's diff ever
+#     carries an edit nobody asked for; and it lives in the COMMON git dir, so
+#     one write covers every worktree of that repo.
+#   - here, not as a residue rule in worktree-rm.sh: that guard decides whether
+#     work is about to be destroyed, and widening what it may ignore is the
+#     riskier edit. Keeping the stage invisible at its source needs no exception.
+#
+# A failed exclude write WARNS on stderr and keeps exit 0: the harness was
+# staged and verified, so the review is sound; the cost is a visible residue,
+# and the warning names it rather than letting teardown fail mysteriously.
 #
 # ---------------------------------------------------------------------------
 # ABSENCE FAILS LOUD (#973 AC5). Exit 3 with every probe listed, never exit 0
@@ -565,7 +583,76 @@ cmd_stage() {
             "Refusing to hand unverified bytes to the Workflow tool as a scriptPath."
     fi
 
+    _ensure_ignored "$_cs_root" "$_cs_dst"
+
     command printf 'path=%s\nsource=%s\nstaged=true\n' "$_cs_dst" "$_cs_src"
+}
+
+# _git <root> <args…> — git scoped to <root> ONLY. An inherited GIT_DIR (a git
+# hook, a caller's environment) would otherwise pin every call to some other
+# repository and write ITS exclude file. `-uVAR`, never `--unset=` (BSD env).
+_git() {
+    _g_root="$1"
+    shift
+    command env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE -uGIT_COMMON_DIR \
+        -uGIT_PREFIX git -C "$_g_root" "$@"
+}
+
+# _ensure_ignored <root> <staged-file> — make the stage invisible to
+# `git status` in a repo whose ignore rules do not already cover it (#1382; see
+# the header). A no-op outside a git work tree and when already ignored.
+# Never fails the stage: a write that does not take effect warns on stderr.
+_ensure_ignored() {
+    _ei_root="$1"
+    _ei_file="$2"
+    # git runs with `-C <root>`, so it must be handed the path RELATIVE to that
+    # root. `--dir` may be relative to the caller's cwd, and passing <file> as
+    # given would make git resolve it twice (<root>/<root>/.claude/…), judging
+    # a path that does not exist. The staged file is always <root>/<rest>.
+    _ei_rel="${_ei_file#"$_ei_root"/}"
+
+    command -v git >/dev/null 2>&1 || return 0
+    # check-ignore: 0 ignored, 1 not ignored, 128 not a repo / error. Only 1
+    # means there is something to fix; anything else is left alone.
+    _ei_rc=0
+    _git "$_ei_root" check-ignore -q -- "$_ei_rel" >/dev/null 2>&1 || _ei_rc=$?
+    [ "$_ei_rc" -eq 1 ] || return 0
+
+    # --git-path maps info/exclude to the COMMON dir from a linked worktree, and
+    # needs no git>=2.31 (--path-format). Its output is relative to <root>.
+    _ei_ex="$(_git "$_ei_root" rev-parse --git-path info/exclude 2>/dev/null)" || _ei_ex=""
+    # The pattern is `**/.claude/tmp/`, not `.claude/tmp/`: a slash in the
+    # MIDDLE of a gitignore pattern anchors it to the work-tree top, so the
+    # bare form would miss a stage rooted at a subdirectory (`--dir`, or a
+    # session whose cwd is below the top). `**/` matches at every depth,
+    # including the top.
+    if [ -n "$_ei_ex" ]; then
+        case "$_ei_ex" in
+            /*) ;;
+            *) _ei_ex="$_ei_root/$_ei_ex" ;;
+        esac
+        {
+            command mkdir -p "$(command dirname "$_ei_ex")" &&
+                {
+                    # Never glue the new pattern onto an unterminated last line.
+                    if [ -s "$_ei_ex" ] && [ -n "$(command tail -c 1 "$_ei_ex")" ]; then
+                        command printf '\n'
+                    fi
+                    command printf '%s\n%s\n' \
+                        '# librarian: staged workflow.js harnesses (harness-stage.sh, #1382)' \
+                        '**/.claude/tmp/'
+                } >>"$_ei_ex"
+        } 2>/dev/null
+    fi
+
+    # Judge by the outcome, not by the write's exit status.
+    _git "$_ei_root" check-ignore -q -- "$_ei_rel" >/dev/null 2>&1 && return 0
+    command printf '%s\n' \
+        "warning: harness-stage: the staged harness is not git-ignored: $_ei_file" \
+        "  Could not add '**/.claude/tmp/' to ${_ei_ex:-info/exclude (its path did not resolve)}." \
+        "  'git status' will show '.claude/' and worktree-rm.sh will refuse teardown;" \
+        "  add '**/.claude/tmp/' to .git/info/exclude (or .gitignore) by hand." >&2
+    return 0
 }
 
 # --- Dispatch ---------------------------------------------------------------

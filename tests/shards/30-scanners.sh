@@ -104,6 +104,9 @@ run_stage "Adversarial-review harness refs" bash "$SCRIPT_DIR/lint-harness-refs.
 # is what makes this assert truth rather than self-consistency.
 run_stage "Harness-path reachability" bash "$SCRIPT_DIR/lint-harness-paths.sh"
 run_stage "harness-stage.sh units" bash "$SCRIPT_DIR/validate-harness-stage.sh"
+# #1382: in a CONSUMER repo (no `tmp/` ignore rule) the stage must leave
+# `git status` clean, or worktree-rm.sh refuses every golem teardown.
+run_stage "harness-stage.sh git-ignore" bash "$SCRIPT_DIR/validate-harness-stage-exclude.sh"
 # The same prose-drift class as the line above (#890): background-work.md named
 # ship-issue/ as a consumer while ship-issue referenced it ZERO times, and all
 # five measured false-idles happened there. The classifier fix (#954) and the
