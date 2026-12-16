@@ -133,5 +133,6 @@ run_fragment_test test_repo_config_git_warning_on_success "a git warning on succ
 run_fragment_test test_repo_config_librarian_declares_merge_gate "librarian's committed ci-wait.yml declares Merge gate (AC1)"
 run_fragment_test test_repo_config_bare_and_git_dir "a bare repo or a cwd inside .git is not newly refused (AC2)"
 run_fragment_test test_repo_config_unusual_gitdir_fails_closed "a gitdir that is not <worktree>/.git fails closed, never guesses"
+run_fragment_test test_repo_config_core_worktree_reads_configured_tree "core.worktree: the configured work tree's declaration is read"
 
 generate_report

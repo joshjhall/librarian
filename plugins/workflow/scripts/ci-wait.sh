@@ -411,15 +411,16 @@ if [ -z "$repo" ]; then
                             common="$(cd "$common" 2>/dev/null && command pwd -P)" ||
                             die_config "cannot resolve the common git dir to read .claude/ci-wait.yml"
                         # Only a plain <worktree>/.git names its work tree by
-                        # position. A submodule gitdir, --separate-git-dir or
-                        # core.worktree does not, and a guess there could miss a
-                        # declaration (PR #1403 review) — fail closed instead.
+                        # position. A submodule gitdir or --separate-git-dir
+                        # does not, and a guess there could miss a declaration
+                        # (PR #1403 review) — fail closed instead. A repo with
+                        # core.worktree never reaches here: --show-toplevel
+                        # succeeds from inside its .git (measured) and names
+                        # the configured work tree, which is read above.
                         case "$common" in
                             */.git) top="${common%/*}" ;;
                             *) die_config "cannot tell which work tree owns $common (not a <worktree>/.git layout) to read .claude/ci-wait.yml" ;;
                         esac
-                        [ -z "$(command env LC_ALL=C git --git-dir="$common" config --get core.worktree 2>/dev/null)" ] ||
-                            die_config "$common sets core.worktree, so its work tree is not its parent — cannot read .claude/ci-wait.yml"
                         [ -n "$top" ] && [ -d "$top" ] ||
                             die_config "cannot locate the work tree that owns $common to read .claude/ci-wait.yml"
                         ;;

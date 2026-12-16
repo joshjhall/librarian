@@ -379,3 +379,30 @@ test_repo_config_unusual_gitdir_fails_closed() {
     run_cfg "$wt" -- 7 --level 2
     assert_exit 8 "$RC" "from the separate-gitdir work tree the declaration applies"
 }
+
+# core.worktree: from inside the .git, `git rev-parse --show-toplevel` SUCCEEDS
+# and names the configured work tree (measured on PR #1403), so the waiter reads
+# THAT tree's declaration, not the .git's parent. Pins the path cycle 6 asked
+# about: a guess at the parent here would read the wrong file.
+test_repo_config_core_worktree_reads_configured_tree() {
+    need_jq || return 0
+    local repo="$SB/cwt-repo" elsewhere="$SB/cwt-elsewhere"
+    command mkdir -p "$repo" "$elsewhere/.claude"
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git init -q "$repo" >/dev/null 2>&1
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$repo" config core.worktree "$elsewhere" >/dev/null 2>&1
+    assert_file_exists "$repo/.git/HEAD" "a core.worktree sandbox repo was built"
+    command printf 'required_checks: Deploy\n' >"$elsewhere/.claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$repo/.git" -- 7 --level 2
+    assert_exit 8 "$RC" "the configured work tree's declaration applies (Deploy unlisted: pending)"
+    assert_contains "$OUT" "requires: Deploy" "it is the configured tree's file that was read"
+    # A declaration beside the .git, outside the configured tree, is NOT git's
+    # work tree and is not read.
+    command rm -f "$elsewhere/.claude/ci-wait.yml"
+    command mkdir -p "$repo/.claude"
+    command printf 'required_checks: Merge gate\n' >"$repo/.claude/ci-wait.yml"
+    reset "$ONLY_BUILD"
+    run_cfg "$repo/.git" -- 7 --level 3
+    assert_exit 0 "$RC" "the .git's parent is not the work tree here: nothing declared"
+    assert_not_contains "$OUT" "requires:" "the parent's file is not read"
+}
