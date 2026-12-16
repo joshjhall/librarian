@@ -195,18 +195,30 @@ added below as a comment."
         # disabled) fails every create alike, so a retry cannot succeed and a
         # label-shaped message would point the operator at the wrong cause
         # (#1364). Fail loud now, before any label wording is printed. Matched
-        # on the whole output; an error matching none of these still retries,
-        # where a miss costs only one redundant call. A rate limit is checked
-        # first: GitHub reports its primary and secondary rate limits (and the
-        # older "abuse detection" wording for the secondary one) as an HTTP 403
-        # too, but they are transient, so they take the retry path like any
-        # other failure. Deliberately the broad "rate limit", not
-        # "secondary rate limit": narrowing it would send a primary limit to
-        # the auth arm, the misattribution this block exists to prevent.
-        case "$out" in
-            *"rate limit"* | *"Rate limit"* | *"abuse detection"*) ;;
-            *"HTTP 401"* | *"HTTP 403"* | *"Bad credentials"* | *"gh auth login"* | \
-                *"Resource not accessible"* | *"disabled issues"*)
+        # on the whole output (every line, not just the quoted first one), and
+        # case-insensitively: a lowercased copy, since bash 3.2 has no ${v,,}
+        # (#1378). An error matching none of these still retries, where a miss
+        # costs only one redundant call. A rate limit is checked first: GitHub
+        # reports its primary and secondary rate limits (and the older "abuse
+        # detection" wording for the secondary one) as an HTTP 403 too, but they
+        # are transient, so they take the retry path, after a backoff below.
+        # Deliberately the broad "rate limit", not "secondary rate limit":
+        # narrowing it would send a primary limit to the auth arm, the
+        # misattribution this block exists to prevent. "try again" catches the
+        # secondary limit's "Please wait a few minutes before you try again"
+        # when worded without "rate limit". An auth error that happened to say
+        # it would cost one redundant call plus the backoff wait below, then
+        # still exit 2: a delayed failure, never a missed one. "try again" earns
+        # the backoff only: other transient errors (a 502 "try again later")
+        # say it too, so only gh's own "rate limit"/"abuse detection" wording
+        # sets rate_limit_named, which is what lets the filed note name one.
+        local out_lc rate_limited=0 rate_limit_named=0
+        out_lc="$(command printf '%s' "$out" | LC_ALL=C command tr '[:upper:]' '[:lower:]')"
+        case "$out_lc" in
+            *"rate limit"* | *"abuse detection"*) rate_limited=1 rate_limit_named=1 ;;
+            *"try again"*) rate_limited=1 ;;
+            *"http 401"* | *"http 403"* | *"bad credentials"* | *"gh auth login"* | \
+                *"resource not accessible"* | *"disabled issues"*)
                 command printf 'ERROR: gh issue create failed with an auth/permission error (not retried; the labels are not the cause): %s\n' \
                     "$out" >&2
                 exit 2
@@ -285,6 +297,31 @@ added below as a comment."
         # first failure, and likely the cause) must already be in the log.
         command printf 'WARNING: gh issue create with labels %s failed (%s)\n' \
             "$TRACKING_LABELS" "$label_err" >&2
+        # Inside a rate-limit window an immediate retry almost certainly fails
+        # too, and the red week goes unfiled (#1378). Wait first, on this path
+        # only, and before the re-check, which is an API call as well. Bounded:
+        # REGRESSION_TIER_RATELIMIT_WAIT seconds (default 60 when unset, capped
+        # at 300; a set-but-empty or non-integer value warns and falls back to
+        # the default, since refusing would file nothing). Retry-After is not
+        # honoured because gh does not print response headers in its error
+        # text, so there is nothing to read. One wait only, by design: a limit
+        # that outlasts it fails the retry, which exits 2 quoting both errors.
+        if [ "$rate_limited" = 1 ]; then
+            local wait="${REGRESSION_TIER_RATELIMIT_WAIT-60}"
+            case "$wait" in
+                '' | *[!0-9]*)
+                    command printf 'WARNING: REGRESSION_TIER_RATELIMIT_WAIT=%s is not a whole number of seconds; using 60\n' \
+                        "$wait" >&2
+                    wait=60
+                    ;;
+            esac
+            # Strip leading zeros (0900 is decimal, not octal), then cap by
+            # length before comparing, so a huge digit run cannot overflow.
+            while [ "${#wait}" -gt 1 ] && [ "${wait#0}" != "$wait" ]; do wait="${wait#0}"; done
+            if [ "${#wait}" -gt 3 ] || [ "$wait" -gt 300 ]; then wait=300; fi
+            command printf 'WARNING: rate limited; waiting %ss before retrying\n' "$wait" >&2
+            command sleep "$wait"
+        fi
         # A failure reported AFTER the server created the issue (a timeout on the
         # response) would make the retry a duplicate, so look again first; if it
         # landed, comment there instead of opening a second one. `direct`, since
@@ -301,11 +338,23 @@ added below as a comment."
             return 0
         fi
         command printf 'WARNING: no tracking issue landed; retrying unlabelled\n' >&2
-        body="${body}
+        # The note's advice follows the cause: a rate limit says nothing about
+        # the labels, so it must not send the reader to re-create one (#1378).
+        # Only a NAMED rate limit gets that note; a bare "try again" is an
+        # unknown cause, so it keeps the neutral #1337 wording below.
+        if [ "$rate_limit_named" = 1 ]; then
+            body="${body}
+
+> Note: creating this issue with labels \`${TRACKING_LABELS}\` hit a GitHub
+> rate limit (gh: \`${label_err}\`), so it was opened unlabelled. The labels are
+> likely fine; label this issue by hand."
+        else
+            body="${body}
 
 > Note: creating this issue with labels \`${TRACKING_LABELS}\` failed
 > (gh: \`${label_err}\`), so it was opened unlabelled. If a label was renamed or
 > deleted, re-create it; either way, label this issue by hand."
+        fi
         if ! out="$(command gh issue create --title "$TRACKING_TITLE" \
             --body "$body" 2>&1)"; then
             command printf 'ERROR: gh issue create failed twice (with and without labels); first error: %s; retry error: %s\n' \
