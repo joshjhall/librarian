@@ -932,6 +932,12 @@ jobs:
       - name: mjs coverage
         run: bash tests/coverage-mjs.sh
 
+      # disable_search: true on all three uploads (#1409). Without it the action
+      # ALSO globs the workspace for coverage files, so every upload carried all
+      # three reports and each flag was attributed every other flag's lines —
+      # the `python-unit` flag would have meant nothing. Measured on run
+      # 49991099583: "Found 3 coverage files to report" under each flag.
+      #
       # Upload the Python report under the `python` flag. fail_ci_if_error:false
       # so a missing token / transient Codecov error stays non-fatal (#186
       # acceptance: informational until a baseline lands). The token is a repo
@@ -941,6 +947,7 @@ jobs:
         with:
           files: ./coverage.xml
           flags: python
+          disable_search: true
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -950,6 +957,7 @@ jobs:
         with:
           files: ./coverage-pytest.xml
           flags: python-unit
+          disable_search: true
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -959,6 +967,7 @@ jobs:
         with:
           files: ./coverage/lcov.info
           flags: javascript
+          disable_search: true
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
