@@ -181,7 +181,9 @@ test_negative_session_targets_fire() {
         'tmux has-session -t "golem-$N" 2>/dev/null' \
         'tmux kill-session -t golem-{N}' \
         'exec tmux attach -t "$sess"' \
-        'tmux has-session -t "$golem"'; do
+        'tmux has-session -t "$golem"' \
+        'tmux has-session -t "=golem-$n" && tmux kill-session -t golem-$n' \
+        'tmux list-panes -t "=$s:" | tmux kill-session -t "$s"'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "session-target violation not detected: $c"; fi
     done
