@@ -215,7 +215,7 @@ that the TSV contract is shared with.
   whose module now exists, a stale entry, and a baselined port. The baseline
   only shrinks.
 - **Pins.** Versions are read through `bin/python-test-pin.sh`, and
-  `validate-python-test-pins.sh` pins pytest to the repo-baseline slice.
+  `validate-python-test-pin.sh` pins pytest to the repo-baseline slice.
 - **Coverage.** The CI `coverage` job runs the suite with
   `PYTEST_COVERAGE_XML` and uploads `coverage-pytest.xml` under the Codecov
   `python-unit` flag. A tool with a module leaves `coverage-python.sh`'s

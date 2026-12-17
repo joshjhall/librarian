@@ -10,7 +10,7 @@
 #                        devcontainer image ships (lint-containers-tool-pins.sh)
 #
 # Consumers: .github/workflows/ci.yml (setup-uv `version:`),
-# tests/validate-python-test-pins.sh. tests/validate-pytest.sh needs no version:
+# tests/validate-python-test-pin.sh. tests/validate-pytest.sh needs no version:
 # it hands tests/requirements.txt itself to `uv run --with-requirements`.
 #
 # Output: the bare version plus one newline. FAILS LOUD (non-zero, message on

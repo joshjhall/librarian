@@ -324,4 +324,4 @@ run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-ru
 # plus the runner's resolution self-tests. Placed in the lightest leg (260s vs
 # 337/350s, run 34187725583); measured locally ~2s with a warm uv cache.
 run_stage "Python unit tests (pytest)" bash "$SCRIPT_DIR/validate-pytest.sh"
-run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pins.sh"
+run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pin.sh"
