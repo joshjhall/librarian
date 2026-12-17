@@ -643,9 +643,12 @@ gh_bounded() {
     errd="$(command mktemp -d 2>/dev/null)" ||
         gh_not_run "cannot create a temp dir for gh's stderr"
     GH_OUT="$(bounded_run "$POLL_TIMEOUT_SECS" _gh_split "$errd/err" "$@")" || rc=$?
-    # No stderr file: _gh_split never ran. bounded_run refused before starting
-    # it (its own `mktemp -d` failed, returned 2) — that 2 is not gh's.
-    if [ ! -e "$errd/err" ]; then
+    # No stderr file means _gh_split never reached its redirect. On a 124 that
+    # is the watcher firing first (a loaded host): still a timeout, so fall
+    # through and let the caller report "did not answer". Any other rc is
+    # bounded_run refusing before it started the subject (its own `mktemp -d`
+    # failed, returned 2) — that rc is not gh's.
+    if [ ! -e "$errd/err" ] && [ "$rc" -ne 124 ]; then
         command rm -rf "$errd"
         gh_not_run "bounded_run could not start gh (exit $rc)"
     fi

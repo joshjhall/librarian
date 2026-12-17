@@ -312,17 +312,23 @@ test_gh_stderr_temp_files_are_removed() {
     assert_equals "0" "$(command wc -l <"$SB/view.log" | command tr -d ' ')" "gh pr view was never invoked"
     assert_equals "0" "$(polls)" "gh pr checks was never invoked"
     # gh_bounded's temp dir succeeds but bounded_run's own `mktemp -d` fails:
-    # its rc 2 must not be reported as gh's. The mktemp stub fails every
-    # EVEN call — each gh_bounded makes the odd one, bounded_run the even one.
+    # its rc 2 must not be reported as gh's. The mktemp stub fails exactly call
+    # #2 — gh_bounded makes #1, bounded_run #2 — and the count is asserted, so
+    # a new mktemp call anywhere earlier shows up as a red count, not a pass
+    # for the wrong reason.
     local mkbin="$SB/mkbin"
     command mkdir -p "$mkbin"
-    command printf '#!/usr/bin/env bash\nn=$(( $(cat "%s/mk.count" 2>/dev/null || echo 0) + 1 ))\necho "$n" >"%s/mk.count"\n[ $((n %% 2)) -eq 0 ] && exit 1\nexec %s "$@"\n' \
+    command printf '#!/usr/bin/env bash\nn=$(( $(cat "%s/mk.count" 2>/dev/null || echo 0) + 1 ))\necho "$n" >"%s/mk.count"\n[ "$n" -eq 2 ] && exit 1\nexec %s "$@"\n' \
         "$SB" "$SB" "$(command -v mktemp)" >"$mkbin/mktemp"
     command chmod +x "$mkbin/mktemp"
     command rm -f "$SB/mk.count"
+    command rm -rf "$tdir"
+    command mkdir -p "$tdir"
     reset "$GREEN"
     RC=0
-    OUT="$(cw_env PATH="$mkbin:$STUB_BIN:$PATH" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    OUT="$(cw_env TMPDIR="$tdir" PATH="$mkbin:$STUB_BIN:$PATH" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_equals "2" "$(command cat "$SB/mk.count" 2>/dev/null)" "exactly two mktemp calls: gh_bounded's, then bounded_run's"
+    assert_equals "" "$(command ls -A "$tdir")" "gh_bounded's temp dir is removed on this early exit too"
     assert_exit 3 "$RC" "bounded_run's own setup failure -> exit 3"
     assert_contains "$OUT" "bounded_run could not start gh" "the real cause is named"
     assert_not_contains "$OUT" "failed (exit" "its rc 2 is not credited to gh"
