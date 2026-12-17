@@ -49,6 +49,8 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #   view.<id>    one JSON object per `run view <id>` call (last repeats)
 #   fail.<verb>  present: that gh verb exits 1
 #   fail-at.run-list  K: only the Kth `run list` call exits 1 (a transient)
+#   hint.<fd>    present: `pr view` prints gh 2.106's `gh event listen` hint
+#                block on fd 2 (stderr, as measured on an open PR) or fd 1
 # Every call is logged to gh.log.
 command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -84,6 +86,15 @@ next_line() {
 }
 case "$verb" in
     "pr view")
+        for fd in 1 2; do
+            [ -e "$sb/hint.$fd" ] || continue
+            {
+                echo "hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:"
+                echo "    gh event listen --resource https://github.com/o/r/pull/7 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1"
+                echo "  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one."
+                echo "  - Add \`--timeout\` to stop waiting after a while, for example \`--timeout 30m\`; it then exits with status 8."
+            } >&"$fd"
+        done
         h="$(next_line "$sb/heads")"
         printf '{"headRefOid":"%s","headRefName":"feature/x"}\n' "$h" | "$jq" -r "$jqx"
         ;;
@@ -320,6 +331,24 @@ test_a_transient_join_or_poll_failure_is_exit_3() {
     assert_not_contains "$OUT" "result=pass" "a failed poll listing is never a pass"
 }
 
+# gh 2.106 prints a `gh event listen` hint block on `pr view` for an OPEN PR,
+# on stderr. bounded_run used to merge stderr into the capture, so the head
+# read as `hint:` and every tiered merge died exit 3 (#1424). The stdout case
+# pins current_head's SHA-line pick, so a future gh moving the hint cannot
+# regress it.
+test_gh_hint_block_does_not_become_the_head() {
+    need_jq || return 0
+    local fd
+    for fd in 2 1; do
+        reset "[$(run_json 101 completed success pull_request 2026-12-07T10:00:00Z)]"
+        : >"$SB/state/hint.$fd"
+        run_cfr
+        assert_exit 0 "$RC" "a hint on fd $fd still resolves the head and reuses its green run"
+        assert_contains "$OUT" "result=pass" "hint on fd $fd: pass"
+        assert_not_contains "$OUT" "returned no head SHA" "hint on fd $fd: the hint is never parsed as the head"
+    done
+}
+
 test_usage_errors_exit_2() {
     local rc
     for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1"; do
@@ -344,6 +373,7 @@ run_test test_run_for_another_sha_fails_loud "pin: a run for another SHA is exit
 run_test test_still_running_at_the_bound_is_exit_9 "bound: still running at --timeout-min is exit 9"
 run_test test_gh_failures_are_exit_3 "gh: every failed gh call is exit 3, never a pass"
 run_test test_a_transient_join_or_poll_failure_is_exit_3 "gh: a failed join or poll listing is exit 3, not \"no runs\""
+run_test test_gh_hint_block_does_not_become_the_head "gh: a gh 2.106 hint block (stderr or stdout) never becomes the head (#1424)"
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
 
 generate_report

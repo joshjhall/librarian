@@ -135,7 +135,9 @@ repo_args=()
 [ -z "$repo" ] || repo_args=(--repo "$repo")
 
 # gh_q <gh args>... — one bounded gh call; stdout only on success, exit 3 on any
-# failure. stderr is kept apart so gh's `hint:` blocks never reach a parse.
+# failure. stderr goes to $GH_ERR, so gh's `hint:` blocks (stderr, gh >= 2.106)
+# never reach a parse. That holds only because bounded_run keeps the streams
+# apart; before #1424 it merged them, and this redirect received nothing.
 GH_ERR="$(command mktemp "${TMPDIR:-/tmp}/ci-full-run.XXXXXX")"
 trap 'command rm -f "$GH_ERR"' EXIT
 gh_q() {
@@ -159,9 +161,16 @@ emit() { # emit <result> <source> <run_id> <exit>
     exit "$4"
 }
 
-# current_head — "<headRefOid> <headRefName>" of the PR.
+# current_head — "<headRefOid> <headRefName>" of the PR: the first line whose
+# first field is a full SHA. gh's hint goes to stderr today; picking the line
+# keeps a future hint on stdout from becoming the head (#1424).
 current_head() {
-    gh_q pr view "$pr" --json headRefOid,headRefName --jq '.headRefOid + " " + .headRefName'
+    local out line
+    out="$(gh_q pr view "$pr" --json headRefOid,headRefName --jq '.headRefOid + " " + .headRefName')" || return $?
+    while IFS= read -r line; do
+        is_sha "${line%% *}" && command printf '%s\n' "$line" && return 0
+    done <<<"$out"
+    return 0
 }
 
 # runs_on_sha [event] — "<id> <status> <conclusion> <event>" per run of the
