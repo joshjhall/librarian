@@ -5,11 +5,54 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-17
+
+### Added
+
+- Golems record an owning orchestrator; writes need ownership (#1375)
+- Tier PR runs — narrowed per push, full suite once per merge (#1366)
+- Declare librarian's Merge gate to ci-wait via .claude/ci-wait.yml (#1403)
+
+### CI/CD
+
+- Bump actions/setup-node (#1333)
+- Bump github/codeql-action/upload-sarif (#1380)
+
+### Documentation
+
+- Record the adapt-to-repo-policy directive; compact the memory index (#1389)
+
+### Fixed
+
+- Set pipefail inside _frag_lib_expand's transitive grep step (#1353)
+- Install the pinned, sha-verified rumdl in CI and release (#1343)
+- Bound worktree-new.sh's best-effort base-ref fetch (#1361)
+- File the regression-tier issue unlabelled when its labels are gone (#1362)
+- Fail an auth-rejected regression-tier create without retrying (#1377)
+- Fail closed on declared required checks under the PAT Actions fallback (#1391)
+- Strip control chars from the gh error quoted into the tracking issue (#1390)
+- Keep the staged harness git-ignored in consumer repos (#1400)
+- Harden regression-tier report's create-failure classification (#1398)
+
+### Improved
+
+- Keep 20-worktree-new.sh's credential fixtures off the network (#1359)
+
+### Testing
+
+- Behaviourally pin that an inherited scope list is cleared (#1354)
+- Pin worktree-new's fetch env, arguments and stderr routing (#1367)
+- Split validate-ci-wait.sh into a thin entry point + fragments (#1376)
+
 ## [0.20.0] - 2026-12-07
 
 ### Added
 
 - Weekly regression tier with smoke subsets for sweep-heavy gates (#1336)
+
+### Documentation
+
+- Record #1331 AC1 live verification of the weekly regression tier (#1346)
 
 ### Fixed
 
@@ -19,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Improved
 
 - Select golem-scripts fragments per changed path on pre-push (#1335)
+
+### Testing
+
+- Pin that a deleted unmapped path forces the full pre-push suite (#1350)
 
 ## [0.19.0] - 2026-12-06
 
@@ -1152,6 +1199,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.21.0]: https://github.com/joshjhall/librarian/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/joshjhall/librarian/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/joshjhall/librarian/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/joshjhall/librarian/compare/v0.17.0...v0.18.0
