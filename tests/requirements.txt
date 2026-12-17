@@ -1,0 +1,8 @@
+# Python unit-test harness pins (#1409). DEV tooling only: nothing under
+# plugins/ may import these. Every consumer reads a version through
+# bin/python-test-pin.sh, or passes this file to `uv run --with-requirements`.
+# pytest MUST equal the repo-baseline python slice's pin
+# (plugins/dev-core/skills/repo-baseline/templates/python/requirements.txt);
+# tests/validate-python-test-pin.sh enforces it.
+pytest==9.2.0
+pytest-cov==7.1.0

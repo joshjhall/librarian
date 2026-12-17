@@ -87,6 +87,13 @@ narrow_always_reason() {
             command printf 'always-run: repo-wide gate'
             return 0
             ;;
+        validate-pytest.sh)
+            # tests/python/ modules load plugin tools that import their own
+            # siblings (prose_spec -> loc_engine); a text match of changed paths
+            # cannot follow that, so any .py change must run the whole set (#1409).
+            command printf 'always-run: pytest over plugin tools (sibling imports)'
+            return 0
+            ;;
     esac
     if command grep -Eq "$_NARROW_WALK_RE" "$gate" "$@" 2>/dev/null; then
         command printf 'always-run: walks the tree'

@@ -18,6 +18,12 @@
 # So this gate re-keys the check on "every Python file we ship" and asserts
 #
 #     { plugins/**/*.py }  ==  { patterns.py ports }  ∪  { NON_PATTERNS_TOOLS }
+#                              ∪  { IMPORTED_MODULES }  ∪  { pytest-tested tools }
+#
+# The last set (#1409): a tool with a tests/python/test_<stem>.py module is
+# measured by pytest-cov (Codecov flag `python-unit`), so epic #1408's children
+# RETIRE it from NON_PATTERNS_TOOLS as its module lands — and must: a tool in both
+# is double-measured, and fails test_no_double_measurement below.
 #
 # in BOTH directions:
 #
@@ -70,6 +76,9 @@ COV_LISTENER_SH="$SCRIPT_DIR/lib/cov-listener.sh"
 
 test_suite "Coverage corpus completeness (#748)"
 
+WORKDIR_CC="$(command mktemp -d)"
+trap 'command rm -rf "$WORKDIR_CC"' EXIT
+
 # --- readers -----------------------------------------------------------------
 
 # shipped_python_files — every .py under plugins/, repo-relative, sorted.
@@ -98,6 +107,25 @@ declared_tools() {
 # measured transitively through an importer that IS driven. Same parse.
 imported_modules() {
     _parse_list 'IMPORTED_MODULES="'
+}
+
+# pytest_tested_tools [test-dir] — shipped tools with a pytest module, by the
+# stem rule tests/lint-python-unit-tests.sh enforces (basename minus .py, `-`
+# mapped to `_`). The dir argument exists for the load-bearing check below.
+pytest_tested_tools() {
+    local test_dir="${1:-$REPO_ROOT/tests/python}" path stem
+    shipped_python_files | while IFS= read -r path; do
+        stem="${path##*/}"
+        stem="$(printf '%s' "${stem%.py}" | command tr '-' '_')"
+        [ ! -f "$test_dir/test_${stem}.py" ] || printf '%s\n' "$path"
+    done
+}
+
+# accounted_files [test-dir] — the union every shipped .py must fall in.
+accounted_files() {
+    printf '%s\n%s\n%s\n%s\n' "$(patterns_ports)" "$(declared_tools)" \
+        "$(imported_modules)" "$(pytest_tested_tools "$@")" |
+        command grep -v '^[[:space:]]*$' | command sort -u
 }
 
 # _parse_list <opening-token> — shared walker for both declarations.
@@ -144,21 +172,41 @@ test_inputs_non_empty() {
 # THE POINT OF THE GATE. A shipped .py that is neither a patterns.py port nor a
 # declared tool is measured by nothing.
 test_no_undriven_python_file() {
-    local shipped ports declared imported covered undriven
+    local shipped covered undriven
     shipped="$(shipped_python_files)"
-    ports="$(patterns_ports)"
-    declared="$(declared_tools)"
-    imported="$(imported_modules)"
-    covered="$(printf '%s\n%s\n%s\n' "$ports" "$declared" "$imported" |
-        command grep -v '^[[:space:]]*$' | command sort -u)"
+    covered="$(accounted_files)"
     undriven="$(command comm -23 <(printf '%s\n' "$shipped") <(printf '%s\n' "$covered"))"
 
     assert_equals "" "$undriven" \
-        "Every shipped Python file is accounted for (patterns.py port, NON_PATTERNS_TOOLS, or IMPORTED_MODULES)"
+        "Every shipped Python file is accounted for (patterns.py port, NON_PATTERNS_TOOLS, IMPORTED_MODULES, or a tests/python/ module)"
     if [ -n "$undriven" ]; then
         printf '    unaccounted (give it a driver + NON_PATTERNS_TOOLS entry, or list it in IMPORTED_MODULES if a driven tool imports it):\n' >&2
         printf '      %s\n' $undriven >&2
     fi
+}
+
+# The pytest arm must be LOAD-BEARING, not decorative (#1409): with no test
+# modules at all, the retired tool must read as undriven. Otherwise the arm could
+# be silently empty (a broken stem rule, a moved tests/python) while every tool
+# it should account for still passed through some other set.
+test_pytest_arm_is_load_bearing() {
+    local tested without empty="$WORKDIR_CC/no-tests"
+    command mkdir -p "$empty"
+    tested="$(pytest_tested_tools)"
+    assert_contains "$tested" "plugins/workflow/scripts/autonomy-resolve.py" \
+        "the seed tool is found through its pytest module (hyphen maps to _)"
+    without="$(command comm -23 <(shipped_python_files) <(accounted_files "$empty"))"
+    assert_contains "$without" "plugins/workflow/scripts/autonomy-resolve.py" \
+        "with no test modules, the retired tool is undriven (the arm is what accounts for it)"
+}
+
+# A tool measured by BOTH a corpus driver and a pytest module is double-counted:
+# its child of #1408 retires the driver and its NON_PATTERNS_TOOLS entry together.
+test_no_double_measurement() {
+    local both
+    both="$(command comm -12 <(declared_tools) <(pytest_tested_tools | command sort))"
+    assert_equals "" "$both" \
+        "No NON_PATTERNS_TOOLS entry also has a tests/python/ module (retire its driver)"
 }
 
 # The other direction: a declaration pointing at a file that no longer exists.
@@ -328,6 +376,8 @@ test_workflow_fragment_is_wired() {
 
 run_test test_inputs_non_empty "Gate inputs are non-empty"
 run_test test_no_undriven_python_file "No shipped Python file is undriven"
+run_test test_pytest_arm_is_load_bearing "The pytest-module arm is load-bearing"
+run_test test_no_double_measurement "No tool is measured by both a driver and pytest"
 run_test test_no_stale_declaration "No stale NON_PATTERNS_TOOLS declaration"
 run_test test_declared_are_not_patterns_ports "Declared tools exclude patterns.py ports"
 run_test test_declared_tools_have_drivers "Declared tools have drivers"

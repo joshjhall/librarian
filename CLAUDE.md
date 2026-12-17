@@ -187,15 +187,29 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   format) and one end-to-end path. Don't grow a function-level shell suite for
   Python, and don't count `tests/python-corpus/` coverage as testing, because
   that corpus asserts nothing by design.
-  **New tools follow this from day one.** #1409 lands the harness and a ratchet
-  gate that fails a new non-port `.py` with no test module, against a baseline
-  of today's untested tools that may only shrink. Until it lands, ship a new
-  tool's pytest module anyway, run it in the PR with the `uv run` command above,
-  and paste the result into the PR body. Until `tests/requirements.txt` exists,
-  swap `--with-requirements …` for `--with pytest==<pin>`, using the
-  repo-baseline slice's pin. No gate runs it yet, so that pasted run
-  is the evidence. The gate picks the module up when #1409 lands, so the tool
-  never joins the baseline. Children #1410–#1414 migrate the existing tools.
+  **The harness (#1409).** The pins live in `tests/requirements.txt` (pytest
+  equals the repo-baseline slice's pin), and every consumer reads a version
+  through `bin/python-test-pin.sh <pytest|pytest-cov|uv>`, never a copy.
+  `tests/python/conftest.py` provides `load_tool("plugins/…/x.py")`, which
+  handles hyphenated names and sibling imports, and `synced_copies(basename)`
+  for parametrizing a synced pair. `bin/run-pytest.sh` (`just pytest`) resolves
+  its runner in this order: a bounded-probe `uv run`, then python3 ≥ 3.11 with
+  pytest, then exit 77. Two gates enforce the convention:
+  - **`tests/validate-pytest.sh`** runs the suite. It fails on pytest exit 5 (no
+    tests collected) and when nothing passed. It skips with 77 only when there is
+    no runner, and CI sets `LIBRARIAN_PYTEST_REQUIRED=1`, which turns that skip
+    into a failure.
+  - **`tests/lint-python-unit-tests.sh`** is the ratchet. Every tracked non-port
+    `plugins/**/*.py` needs a `tests/python/test_<stem>.py`, where the stem is
+    the basename with `-` mapped to `_`. The only exception is a tool listed in
+    `tests/python-unit.baseline`, and that list may only shrink: an entry whose
+    module now exists fails, and so does a stale entry.
+
+  So a new tool lands with its module, and never with a baseline line. Coverage
+  goes to Codecov under the `python-unit` flag. When a tool's module lands,
+  retire the tool from `tests/coverage-python.sh`'s `NON_PATTERNS_TOOLS` and
+  delete its corpus driver; `validate-coverage-corpus.sh` fails on a tool it
+  measures both ways. Children #1410–#1414 migrate the remaining tools.
 
 - **The big test suites are SPLIT: thin entry point + sourced fragments** (#564).
   Split suites (among them `validate-golem-scripts`, `golem-gate-watch`, `validate-release`,
@@ -386,6 +400,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
 just              # list recipes
 just validate     # validate manifests
 just test         # run the full local test suite (tests/run-all.sh; mirrors CI)
+just pytest       # plugin tools' pytest unit tests (tests/python/, pinned via uv)
 just lint         # dprint + taplo + rumdl + ruff (check + format) + manifests
 just fmt          # format JSON/YAML/TOML/markdown/Python
 just install-hooks

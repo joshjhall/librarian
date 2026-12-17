@@ -190,6 +190,38 @@ session log to satisfy a linter.
 Corpus verification, including the candidates that did not survive it, is in
 `docs/verification/corpora-pinning-e2e-1075.md`.
 
+## Python unit tests (pytest)
+
+A Python tool with no bash twin is tested by pytest, at the function level
+(epic #1408, harness #1409). A `patterns.py` port is not. It keeps its CLI TSV
+parity gate, `validate-python-ports.sh`, because base macOS runs the bash fallback
+that the TSV contract is shared with.
+
+- **Layout.** There is one module per tool, `tests/python/test_<stem>.py`, where
+  the stem is the basename minus `.py`, with `-` mapped to `_`. A synced pair
+  gets one module parametrized over `conftest.synced_copies()`. Tools are loaded
+  by path with `conftest.load_tool()`, never imported as packages.
+- **Runner.** `bin/run-pytest.sh` runs the pinned `uv run --no-project
+  --with-requirements tests/requirements.txt` path first. Its probe is bounded
+  with `bin/bounded-run.sh`, so a stalled network skips instead of wedging the
+  suite. Next it tries python3 ≥ 3.11 with pytest importable. With no runner it
+  exits 77.
+- **Gate.** `validate-pytest.sh` (shard `30-scanners`, always-run when narrowed)
+  fails on exit 5 (no tests collected) and on a run where no test passed. A 77
+  is a skip locally but a failure in CI, where `LIBRARIAN_PYTEST_REQUIRED=1` is
+  set.
+- **Ratchet.** `lint-python-unit-tests.sh` (shard `10-portability`) fails a new
+  non-port tool that has no module, or whose module defines no test. It also
+  fails a `python-unit.baseline` entry whose module now exists, a stale entry,
+  and a baselined port. The baseline only shrinks.
+- **Pins.** Versions are read through `bin/python-test-pin.sh`, and
+  `validate-python-test-pin.sh` pins pytest to the repo-baseline slice.
+- **Coverage.** The CI `coverage` job runs the suite with
+  `PYTEST_COVERAGE_XML` and uploads `coverage-pytest.xml` under the Codecov
+  `python-unit` flag. A tool with a module leaves `coverage-python.sh`'s
+  `NON_PATTERNS_TOOLS`, and `validate-coverage-corpus.sh` counts the module as
+  accounting for it.
+
 ## Conventions for new validators
 
 - **Location.** New gates live in `tests/` as `*.sh` (or `*.mjs` for node-only,

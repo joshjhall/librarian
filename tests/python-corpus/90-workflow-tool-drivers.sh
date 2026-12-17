@@ -1,15 +1,19 @@
 # shellcheck shell=bash
 # workflow Python tools DRIVERS — python coverage invocations (issue #779).
 #
-# The `coverage run` driver blocks for the five shipped Python tools that are not
+# The `coverage run` driver blocks for the shipped Python tools that are not
 # named patterns.py, and so are not reached by the glob-driven loop in
 # tests/coverage-python.sh:
 #
 #   ship-issue/sizing.py             the review-lens size scanner
 #   ship-issue/plan-lens.py          the plan-lens projection scanner (#756)
 #   ship-issue/split-verify.py       proves a decomposition lost nothing
-#   scripts/autonomy-resolve.py      resolves L1-L4 + the critical cap
 #   scripts/golem-event-listener.py  the orchestrate feed receiver
+#
+# scripts/autonomy-resolve.py was RETIRED from here by #1409: its coverage now
+# comes from its pytest module (tests/python/test_autonomy_resolve.py, uploaded
+# under the Codecov `python-unit` flag). Epic #1408's children retire the rest
+# the same way as their modules land.
 #
 # WHY THIS FILE EXISTS. #748 added these drivers straight into the entry point,
 # which had declared itself a THIN ENTRY POINT under the #564 split-suite
@@ -36,8 +40,8 @@
 #
 # NOTE: nothing here asserts — coverage-python.sh is a Codecov driver, not a test
 # suite. The behavioural gates for these tools are tests/validate-sizing-scanner.sh,
-# tests/validate-plan-lens.sh, tests/validate-split-verify.sh,
-# tests/validate-autonomy-resolve.sh and tests/validate-golem-event-listener.sh.
+# tests/validate-plan-lens.sh, tests/validate-split-verify.sh and
+# tests/validate-golem-event-listener.sh.
 #
 # tests/validate-coverage-corpus.sh's test_declared_tools_have_drivers searches
 # THIS FILE as well as the entry point — a declared tool whose driver block is
@@ -47,8 +51,8 @@
 # Each is declared in NON_PATTERNS_TOOLS above and driven here. Neither of the
 # first two is file-list shaped in the way the glob loop assumes, which is
 # exactly why they fell out of that loop in the first place: split-verify.py
-# takes <original> <post-split> [results...] and autonomy-resolve.py takes
-# subcommands. Driving them means writing their real CLI, not extending a glob.
+# takes <original> <post-split> [results...]. Driving them means writing their
+# real CLI, not extending a glob.
 
 # --- ship-issue/sizing.py — the review-lens size scanner ---------------------
 SIZING_PY="$PLUGINS_DIR/workflow/skills/ship-issue/sizing.py"
@@ -191,69 +195,6 @@ if [ -f "$SPLITV_PY" ]; then
         "$SPLITV_PY" "$SPLIT_GHOST" "$SPLIT_KEPT" >/dev/null 2>&1 || true
     run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
         "$SPLITV_PY" "$SPLIT_ORIG" "$SPLIT_GHOST" >/dev/null 2>&1 || true
-    run_count=$((run_count + 1))
-fi
-
-# --- scripts/autonomy-resolve.py — subcommand shaped, not file-list shaped ---
-AUTONOMY_PY="$PLUGINS_DIR/workflow/scripts/autonomy-resolve.py"
-if [ -f "$AUTONOMY_PY" ]; then
-    # `level`: each input route (a --level flag inside --from-args, a
-    # --chosen-level from an orchestrator or the operator's setup answer, and no
-    # signal at all -> the L1 fallback).
-    for _lvl in 1 2 3 4; do
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$AUTONOMY_PY" level --from-args "123 --level $_lvl" >/dev/null 2>&1 || true
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$AUTONOMY_PY" level --chosen-level "$_lvl" >/dev/null 2>&1 || true
-    done
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" level >/dev/null 2>&1 || true
-    # The severity/critical CAP (L4 -> L3, capped=true) in both label spellings,
-    # and a non-critical severity that must NOT cap. This is the arm that decides
-    # whether a plan gate is kept or auto-passed, so both sides are driven.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" level --chosen-level 4 --severity critical >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" level --chosen-level 4 --severity severity/critical >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" level --chosen-level 4 --severity low >/dev/null 2>&1 || true
-    # `gate`: routine vs escalation at every level, plus the --dead-end override
-    # that defers to a human at L4 too.
-    for _lvl in 1 2 3 4; do
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$AUTONOMY_PY" gate routine --level "$_lvl" >/dev/null 2>&1 || true
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$AUTONOMY_PY" gate escalation --level "$_lvl" >/dev/null 2>&1 || true
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$AUTONOMY_PY" gate escalation --level "$_lvl" --dead-end >/dev/null 2>&1 || true
-        # `sweep-interval` and `read` across the same level range.
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$AUTONOMY_PY" sweep-interval --level "$_lvl" >/dev/null 2>&1 || true
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$AUTONOMY_PY" read --state-level "$_lvl" >/dev/null 2>&1 || true
-    done
-    # `read` with no state level -> the L1 default.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" read >/dev/null 2>&1 || true
-    # Usage-error arms (exit 2): no subcommand, unknown subcommand, unknown gate
-    # kind, out-of-range level, non-numeric level, missing required flag.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" bogus-subcommand >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" gate bogus-kind --level 2 >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" gate routine --level 9 >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" gate routine --level abc >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" gate routine >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" sweep-interval >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AUTONOMY_PY" level --chosen-level 7 >/dev/null 2>&1 || true
-    unset _lvl
     run_count=$((run_count + 1))
 fi
 

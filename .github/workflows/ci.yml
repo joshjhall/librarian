@@ -265,6 +265,23 @@ jobs:
           ruff_version="$(bash bin/ruff-version.sh)" || exit 1
           pipx install "ruff==$ruff_version"
 
+      # uv runs the pytest harness (#1409): tests/validate-pytest.sh resolves
+      # `uv run --with-requirements tests/requirements.txt` first. The uv version
+      # is the repo-baseline python slice's pin (the devcontainer's too), read
+      # through bin/python-test-pin.sh on its own line so a broken pin fails here
+      # with its own diagnostic instead of installing a floating uv.
+      - name: Resolve uv pin
+        id: uv-pin
+        run: |
+          uv_version="$(bash bin/python-test-pin.sh uv)" || exit 1
+          printf 'version=%s\n' "$uv_version" >>"$GITHUB_OUTPUT"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ steps.uv-pin.outputs.version }}
+          cache-dependency-glob: tests/requirements.txt
+
       # typos powers tests/lint-typos.sh. It was previously wired only into the
       # lefthook pre-push hook, so CI never spell-checked at all and a typo could
       # reach main by any path that skipped a local pre-push. Installed from the
@@ -759,10 +776,12 @@ jobs:
           command -v ruff >/dev/null || { echo "ruff missing on PATH"; exit 1; }
           command -v typos >/dev/null || { echo "typos missing on PATH"; exit 1; }
           command -v rumdl >/dev/null || { echo "rumdl missing on PATH"; exit 1; }
+          command -v uv >/dev/null || { echo "uv missing on PATH"; exit 1; }
           shellcheck --version | head -1
           ruff --version
           typos --version
           rumdl --version
+          uv --version
 
       # Single entry point — tests/run-all.sh owns the stage list (structural
       # lint, contract validation, behavioral gates, action-pin format, and a
@@ -775,9 +794,15 @@ jobs:
       # runs the whole shard. run-all.sh re-applies narrow.sh's fail-open rules
       # to the list it is given, so a leg can only ever run MORE than select
       # chose, never less.
+      #
+      # LIBRARIAN_PYTEST_REQUIRED=1 (#1409): uv is installed above, so a pytest
+      # gate that finds no runner is a broken runner, not an unequipped host —
+      # bin/run-pytest.sh fails instead of returning the 77 skip. A skip here
+      # would be the inert-gate shape (#538/#571): green CI, no test run.
       - name: Run test suite (shard ${{ matrix.shard }})
         env:
           SHARD: ${{ matrix.shard }}
+          LIBRARIAN_PYTEST_REQUIRED: "1"
           CI_MODE: ${{ needs.select.outputs.mode }}
           CI_CHANGED: ${{ needs.select.outputs.changed }}
         run: |
@@ -863,6 +888,20 @@ jobs:
       - name: Install coverage.py
         run: pipx install coverage
 
+      # uv for the pytest coverage run below (#1409); same pin, same reader as
+      # the quality-gates job.
+      - name: Resolve uv pin
+        id: uv-pin
+        run: |
+          uv_version="$(bash bin/python-test-pin.sh uv)" || exit 1
+          printf 'version=%s\n' "$uv_version" >>"$GITHUB_OUTPUT"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ steps.uv-pin.outputs.version }}
+          cache-dependency-glob: tests/requirements.txt
+
       # coverage.xml — every Python file we ship, under coverage.py. The count is
       # NOT restated here: the script prints `N ports run` and
       # tests/validate-coverage-corpus.sh enforces that N is all of them. A number
@@ -881,10 +920,27 @@ jobs:
           COVERAGE_PYTHON_REQUIRED: "1"
         run: bash tests/coverage-python.sh
 
+      # coverage-pytest.xml — the tests/python/ unit tests under pytest-cov
+      # (#1409), Cobertura over plugins/. A separate file and flag: coverage.xml
+      # above is the corpus drivers' report, and the two measure different
+      # things — the corpus executes code, pytest asserts on it. REQUIRED=1 for
+      # the same reason as COVERAGE_PYTHON_REQUIRED: uv is installed one step up.
+      - name: Python unit-test coverage (pytest)
+        env:
+          LIBRARIAN_PYTEST_REQUIRED: "1"
+          PYTEST_COVERAGE_XML: ${{ github.workspace }}/coverage-pytest.xml
+        run: bash bin/run-pytest.sh
+
       # coverage/lcov.info — the two .mjs validators via `npx c8`.
       - name: mjs coverage
         run: bash tests/coverage-mjs.sh
 
+      # disable_search: true on all three uploads (#1409). Without it the action
+      # ALSO globs the workspace for coverage files, so every upload carried all
+      # three reports and each flag was attributed every other flag's lines —
+      # the `python-unit` flag would have meant nothing. Measured on run
+      # 49991099583: "Found 3 coverage files to report" under each flag.
+      #
       # Upload the Python report under the `python` flag. fail_ci_if_error:false
       # so a missing token / transient Codecov error stays non-fatal (#186
       # acceptance: informational until a baseline lands). The token is a repo
@@ -894,6 +950,17 @@ jobs:
         with:
           files: ./coverage.xml
           flags: python
+          disable_search: true
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Upload Python unit-test coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ./coverage-pytest.xml
+          flags: python-unit
+          disable_search: true
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -903,6 +970,7 @@ jobs:
         with:
           files: ./coverage/lcov.info
           flags: javascript
+          disable_search: true
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
