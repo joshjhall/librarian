@@ -4,8 +4,8 @@ Companion to `ship-issue/ci-review-protocol.md`, split out of it in #973 when
 that file passed its prose budget. It carries the **first half** of the Option 1
 post-creation sequence: monitoring CI checks after the PR is created, triaging
 failures, and driving the `ci-fixer` harness. The **second half** — the
-multi-cycle PR review loop, finding classification, and filing deferred findings
-— stays in `ci-review-protocol.md`.
+multi-cycle PR review loop and finding classification — stays in
+`ci-review-protocol.md`; filing deferred findings is `deferred-findings.md`.
 
 The split is along the seam the protocol already had: CI must be green *before*
 the review loop starts, so the two halves are sequential phases that share only

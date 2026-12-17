@@ -603,48 +603,8 @@ the rule order without updating that gate fails the suite.
 
 ## File deferred review findings
 
-For each deferrable finding collected in the pre-PR pass (Step 3.5 item 6) and
-every loop cycle above:
-
-- Preferred: invoke **`/workflow:file-issue`** with the finding's title, severity,
-  category, and description as the seed (its auto-labeling and scope checks
-  apply). In autonomous mode, pre-answer `/workflow:file-issue`'s questions from the
-  finding fields so it does not prompt.
-
-- Autonomous fallback (to avoid a nested interactive skill): create the
-  issue directly with the same label taxonomy `/workflow:file-issue` uses. Pass the
-  body via `--body-file`, **never** by interpolating `{finding.description}`
-  into a `--body "..."` argument: the description is LLM-generated and may
-  contain backticks, `$(...)`, quotes, or newlines that would break out of
-  the quoted string and execute in the shell — and this path runs unattended
-  at **L4** with no human gate. Use the **`Write` tool** to write the
-  body to a temp file (so the content never passes through a shell at all),
-  then reference it:
-
-  1. `Write` the body to `/tmp/deferred-finding-{n}.md` — the finding's
-     description followed by `\n\nDeferred from PR #{pr_number} (review
-     finding).`
-
-  2. Create the issue from that file:
-
-     ```bash
-     gh issue create --title "{finding.title}" \
-       --body-file /tmp/deferred-finding-{n}.md \
-       --label "type/{type},severity/{sev},component/{comp}"
-     ```
-
-Keep `--title` short and free of shell metacharacters (it is a finding
-name); if a title could contain them, write it into the body and use a
-generic title.
-
-- After filing, link the deferred issues on the PR in one comment:
-
-  ```bash
-  gh pr comment {pr_number} --body "Deferred review findings filed: #{A}, #{B}. Addressed on this PR: {count} blocking finding(s) across {cycles} review cycle(s)."
-  ```
-
-- Append a "Review findings" section to the PR body (mirrors the
-  "Pre-review findings" convention), listing fixed-on-PR vs deferred-to-#.
-
-Nothing is silently dropped: every confirmed finding is either fixed on the
-PR or filed as a linked issue.
+Load **`deferred-findings.md`** in this skill directory and follow it for every
+deferrable finding from the pre-PR pass and each loop cycle above. It carries
+the `/workflow:file-issue` path, the autonomous `--body-file` fallback with its
+worktree-local body file and the before/after-create checks (#1425), and the PR
+comment that links what was filed. Nothing is silently dropped.

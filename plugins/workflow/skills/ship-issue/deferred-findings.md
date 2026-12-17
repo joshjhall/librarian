@@ -1,0 +1,103 @@
+# Ship Issue — File Deferred Review Findings
+
+Companion to `ship-issue/ci-review-protocol.md`, split out of it in #1425 when
+that file reached its prose budget. Load it when a review cycle (or the pre-PR
+pass, Step 3.5 item 6) leaves `deferrable` findings to file.
+
+For each deferrable finding collected in the pre-PR pass and every loop cycle:
+
+- Preferred: invoke **`/workflow:file-issue`** with the finding's title, severity,
+  category, and description as the seed (its auto-labeling and scope checks
+  apply). In autonomous mode, pre-answer `/workflow:file-issue`'s questions from the
+  finding fields so it does not prompt.
+
+- Autonomous fallback (to avoid a nested interactive skill): create the issue
+  directly with the same label taxonomy `/workflow:file-issue` uses. Pass the
+  body via `--body-file`, **never** by interpolating `{finding.description}`
+  into a `--body "..."` argument: the description is LLM-generated and may
+  contain backticks, `$(...)`, quotes, or newlines that would break out of the
+  quoted string and execute in the shell — and this path runs unattended at
+  **L4** with no human gate. Write the body with the **`Write` tool**, so the
+  content never passes through a shell at all.
+
+## The body file: unique, in the worktree, checked twice
+
+The body file lives in **this worktree**, never in host `/tmp` (#1425). A fixed
+`/tmp/deferred-finding-{n}.md` is shared by every golem and every repo on the
+host; the `Write` tool refuses to overwrite a file it has not read, so the write
+fails and `gh issue create` posts **another golem's stale body** — at exit 0.
+`mktemp` does not fix it: an existing unread file fails `Write` the same way.
+`tests/lint-shared-tmp-body.sh` fails any recipe that publishes a body file
+from host `/tmp`.
+
+Spell every path literally — this runs worktree-isolated
+(`next-issue/worktree-safe-recipes.md`). With `{pr_number}`, the review
+`{cycle}` (`0` for the pre-PR pass), and the finding's index `{n}` substituted:
+
+1. `Write` the body to `.claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md`
+   — the finding's description, a blank line, then exactly this trailer line:
+   `Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).`
+   `.claude/tmp/` is the git-ignored scratch directory the review harness
+   staging already excludes (`**/.claude/tmp/`), so the file never dirties the
+   worktree. **If `Write` errors for any reason, do not create the issue** —
+   record the finding as **NOT filed** and go to the next one.
+
+2. **Check before creating** — THIS finding's trailer must be the file's last
+   line (last, so a description that quotes a trailer cannot satisfy it):
+
+   ```bash
+   tail -n 1 .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md | command grep -Fx 'Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).'
+   ```
+
+   Non-zero → **NOT filed**, same as a failed write. Never fall through to
+   `gh issue create` on a body you have not just verified.
+
+3. Create the issue from that file:
+
+   ```bash
+   gh issue create --title "{finding.title}" \
+     --body-file .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md \
+     --label "type/{type},severity/{sev},component/{comp}"
+   ```
+
+   It prints the new issue's URL (`…/issues/1430`); its trailing number is
+   `{issue_number}` below. Non-zero exit, or no URL → **NOT filed (state
+   unknown)**: `gh` can fail after the server created the issue, so keep the
+   body file and never retry blind — a human checks for the issue, then
+   removes the file. Never guess the number.
+
+4. **Check after creating** — the published body must carry the trailer:
+
+   ```bash
+   gh issue view {issue_number} --json body --jq .body | command grep -Fx 'Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).'
+   ```
+
+   Non-zero → report **mis-filed #{issue_number}** (or **unverified** when
+   `gh issue view` itself errored) and keep the body file as evidence; do not
+   delete it. A kept file makes step 1's `Write` fail on a
+   re-run of the same `{cycle}`/`{n}` — that finding then reads NOT filed until
+   a human reads the evidence and removes it, never silently overwritten.
+
+5. Only after step 4 passes, remove the body file:
+
+   ```bash
+   rm .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md
+   ```
+
+Keep `--title` short and free of shell metacharacters (it is a finding name);
+if a title could contain them, write it into the body and use a generic title.
+
+## Report on the PR
+
+- After filing, link the deferred issues on the PR in one comment, naming any
+  finding that was NOT filed or mis-filed rather than omitting it:
+
+  ```bash
+  gh pr comment {pr_number} --body "Deferred review findings filed: #{A}, #{B}. Not filed: {titles or none}. Mis-filed: {#N or none}. Addressed on this PR: {count} blocking finding(s) across {cycles} review cycle(s)."
+  ```
+
+- Append a "Review findings" section to the PR body (mirrors the
+  "Pre-review findings" convention), listing fixed-on-PR vs deferred-to-#.
+
+Nothing is silently dropped: every confirmed finding is either fixed on the PR,
+filed as a linked issue, or named on the PR as not filed.
