@@ -148,28 +148,106 @@ test_checks_path_head_errors_fail_loud() {
     assert_not_contains "$OUT" "result=" "no result when a later poll's head read fails"
 }
 
-# gh >= 2.106 appends a `hint:` block to `pr view` on stderr, which bounded_run
-# merges into the capture. Seen live on PR #1293: every poll died at exit 3.
-test_gh_hint_does_not_break_head_reads() {
+# gh >= 2.106 prints `hint:` blocks on stderr, and gh_bounded used to merge
+# stderr into every parsed capture. Seen live on PR #1293 (every poll died at
+# exit 3); #1418 split the streams. With the stub's hint mode on, EVERY gh call
+# hints, so each verdict path below has to read its answer from stdout alone —
+# while the two arms that classify gh's stderr on purpose keep firing.
+test_gh_hint_on_every_verb() {
     need_jq || return 0
+    local spec want
+    # Checks path: pass / fail (rc 1 + word) / pending-then-pass.
+    for spec in "0:$GREEN" '1:[{"bucket":"fail"}]'; do
+        want="${spec%%:*}"
+        reset "${spec#*:}"
+        : >"$SB/hint"
+        run_cw 7 --level 3 --expect-head "$SHA_A"
+        assert_exit "$want" "$RC" "hinted checks read -> exit $want"
+        assert_equals "$SHA_A" "$(val head "$OUT")" "head= is the SHA, not the hint (exit $want)"
+    done
+    reset '[{"bucket":"pending"}]' "$GREEN"
+    : >"$SB/hint"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "hinted pending then pass -> exit 0"
+    assert_equals "2" "$(polls)" "the hinted pending poll was read as pending"
+    # stderr-classified arm 1: `no checks reported` (rc 1) is still pending.
+    reset 'NOCHECKS' "$GREEN"
+    : >"$SB/hint"
+    run_cw 7 --level 3
+    assert_exit 0 "$RC" "hinted 'no checks reported' is still pending, then passes"
+    # ...and still anchored: a different error containing the phrase fails loud.
+    reset 'EMBEDDED'
+    : >"$SB/hint"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "hinted embedded phrase still fails loud"
+    # stderr-classified arm 2: the PAT refusal still enters the Actions fallback.
+    reset 'PAT403'
+    : >"$SB/hint"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "hinted PAT refusal -> Actions fallback passes"
+    assert_equals "actions" "$(val source "$OUT")" "decided by the fallback"
+    assert_equals "$SHA_A" "$(command head -n 1 "$SB/runs.log" | command cut -d' ' -f1)" "runs queried for the bare SHA"
+    # ...and still fails closed where the fallback is forbidden.
+    reset 'PAT403'
+    : >"$SB/hint"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --require-checks-api
+    assert_exit 3 "$RC" "hinted PAT refusal + --require-checks-api -> exit 3"
+    assert_contains "$OUT" "forbids the Actions fallback" "the refusal is named"
+    assert_contains "$OUT" "Resource not accessible" "gh's diagnostic is quoted"
+    reset 'PAT403'
+    : >"$SB/hint"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cw 7 --level 3 --require-check "Merge gate"
+    assert_exit 3 "$RC" "hinted PAT refusal + a declared required check -> exit 3 (#1347)"
+    assert_contains "$OUT" "cannot be verified — refusing" "it is the #1347 refusal"
+    # Rerun cross-check (runs_active): a queued rerun still holds a pass.
+    reset "$GREEN"
+    : >"$SB/hint"
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z queued)]"
+    run_cw 7 --level 2 --expect-head "$SHA_A"
+    assert_exit 8 "$RC" "hinted cross-check still reads the queued rerun"
+    # A real error still quotes gh's own diagnostic past the hint.
+    reset 'ERROR'
+    : >"$SB/hint"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "hinted gh error -> exit 3"
+    assert_contains "$OUT" "bad gateway" "gh's diagnostic is still quoted"
+    # The heads-file HINT: spelling (pr view only) keeps working.
     reset "$GREEN"
     command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
     run_cw 7 --level 3 --expect-head "$SHA_A"
-    assert_exit 0 "$RC" "a hinted head read still passes (checks path)"
-    assert_equals "$SHA_A" "$(val head "$OUT")" "head= is the SHA, not the hint"
-    reset 'PAT403'
-    command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
-    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
-    run_cw 7 --level 3 --expect-head "$SHA_A"
-    assert_exit 0 "$RC" "a hinted head read still passes (actions fallback)"
-    assert_equals "$SHA_A" "$(command head -n 1 "$SB/runs.log" | command cut -d' ' -f1)" "runs queried for the bare SHA"
-    # Two DIFFERENT SHAs in one answer cannot be pinned: fail loud.
+    assert_exit 0 "$RC" "a pr-view-only hint still passes"
+    # stdout is the whole answer now: two SHA lines cannot be pinned.
     reset "$GREEN"
     command printf '%s\n' "TWO:$SHA_A:$SHA_B" >"$SB/heads"
     run_cw 7 --level 3
-    assert_exit 3 "$RC" "two different head SHAs -> exit 3"
-    assert_contains "$OUT" "two head SHAs" "the ambiguity is named"
+    assert_exit 3 "$RC" "two head SHAs on stdout -> exit 3"
+    assert_contains "$OUT" "no usable head SHA" "the unusable answer is named"
     assert_not_contains "$OUT" "result=" "no result on an ambiguous head"
+}
+
+# gh_bounded parks gh's stderr in a temp file; none may outlive the call, on a
+# normal answer or on a 124 timeout (#1418). TMPDIR points mktemp at a private
+# dir so "nothing left" is checkable.
+test_gh_stderr_temp_files_are_removed() {
+    need_jq || return 0
+    local tdir="$SB/tmpdir"
+    command rm -rf "$tdir"
+    command mkdir -p "$tdir"
+    reset "$GREEN"
+    : >"$SB/hint"
+    RC=0
+    OUT="$(cw_env TMPDIR="$tdir" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 0 "$RC" "a hinted pass under a private TMPDIR"
+    assert_equals "" "$(command ls -A "$tdir")" "no temp file left after a normal run"
+    reset 'HANG'
+    RC=0
+    OUT="$(cw_env TMPDIR="$tdir" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "a hung gh is still bounded"
+    assert_contains "$OUT" "did not answer" "the timeout is named"
+    assert_equals "" "$(command ls -A "$tdir")" "no temp file left after a 124"
 }
 
 # Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;

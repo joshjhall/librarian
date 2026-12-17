@@ -604,46 +604,81 @@ PAT_REFUSAL="Resource not accessible by personal access token"
 repo_args=()
 [ -z "$repo" ] || repo_args=(--repo "$repo")
 
-# gh_bounded <gh args>… — run one bounded gh call; prints its merged output and
-# returns its exit code (124 = no answer in time).
+# gh_bounded <gh args>… — run one bounded gh call. Sets GH_OUT to gh's STDOUT
+# (the answer every caller parses) and GH_ERR to its STDERR (diagnostics), and
+# returns gh's exit code (124 = no answer in time). Call it bare, never inside
+# `$( )`: the two globals are how stderr survives the call.
+#
+# The split exists because bounded_run merges the two streams (its note 4), and
+# gh >= 2.106 prints multi-line `hint:` blocks on stderr for some verbs. Merged,
+# that text broke every parse in this file (#1418; the PR #1293 incident). gh's
+# stderr goes to a private temp file instead, removed before return on every
+# path — bounded_run always returns, including on a 124.
+#
+# _gh_split EXECs gh, so the pid bounded_run signals on a timeout IS gh, not a
+# subshell that would leave gh running after the kill.
+GH_OUT=""
+GH_ERR=""
+_gh_split() {
+    local f="$1"
+    shift
+    exec gh "$@" 2>"$f"
+}
 gh_bounded() {
-    bounded_run "$POLL_TIMEOUT_SECS" gh "$@"
+    local errf rc=0
+    GH_OUT=""
+    GH_ERR=""
+    errf="$(command mktemp 2>/dev/null)" || {
+        GH_ERR="ci-wait: cannot create a temp file for gh's stderr"
+        return 2
+    }
+    GH_OUT="$(bounded_run "$POLL_TIMEOUT_SECS" _gh_split "$errf" "$@")" || rc=$?
+    GH_ERR="$(command cat "$errf" 2>/dev/null)" || :
+    command rm -f "$errf"
+    return "$rc"
+}
+
+# gh_diag — what an error message quotes: gh's stdout, then its stderr, so a
+# failure names gh's own diagnostic whichever stream carried it.
+gh_diag() {
+    command printf '%s%s' "$GH_OUT" "${GH_ERR:+${GH_OUT:+; }gh stderr: $GH_ERR}"
+}
+
+# stderr_line_starts <prefix> — true when a line of GH_ERR begins with prefix.
+# Per line, not a substring: a hint block may sit beside the diagnostic, and a
+# different error that merely CONTAINS the phrase must not match.
+stderr_line_starts() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in "$1"*) return 0 ;; esac
+    done <<EOF
+$GH_ERR
+EOF
+    return 1
 }
 
 # resolve_head — print the PR's current head SHA (gh pr view headRefOid). Any
 # failure, or an answer that is not a full SHA, is exit 3: an unpinned verdict
 # must never stand in for a pinned one.
 resolve_head() {
-    local rc=0 sha
-    sha="$(gh_bounded pr view "$pr" ${repo_args[@]+"${repo_args[@]}"} \
-        --json headRefOid --jq .headRefOid)" || rc=$?
+    local rc=0
+    gh_bounded pr view "$pr" ${repo_args[@]+"${repo_args[@]}"} \
+        --json headRefOid --jq .headRefOid || rc=$?
     if [ "$rc" -eq 124 ]; then
         command printf 'ci-wait: gh pr view %s did not answer within %ss\n' "$pr" "$POLL_TIMEOUT_SECS" >&2
         return 3
     elif [ "$rc" -ne 0 ]; then
-        command printf 'ci-wait: gh pr view %s failed (exit %s): %s\n' "$pr" "$rc" "$sha" >&2
+        command printf 'ci-wait: gh pr view %s failed (exit %s): %s\n' "$pr" "$rc" "$(gh_diag)" >&2
         return 3
     fi
-    # bounded_run merges gh's stderr into this capture, and gh >= 2.106 appends
-    # a `hint:` block to `pr view` there. So pick the line that IS a full SHA,
-    # rather than requiring the whole capture to be one: zero such lines, or
-    # two different ones, is still exit 3.
-    local line found=""
-    while IFS= read -r line; do
-        is_sha "$line" || continue
-        if [ -n "$found" ] && [ "$found" != "$line" ]; then
-            command printf 'ci-wait: gh pr view %s returned two head SHAs: %s\n' "$pr" "$sha" >&2
-            return 3
-        fi
-        found="$line"
-    done <<EOF
-$sha
-EOF
-    [ -n "$found" ] || {
-        command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$sha" >&2
+    # stdout alone is the answer, so it must BE one full SHA. #1271's pick-the-
+    # SHA-line workaround is gone with its cause (a stderr hint merged into the
+    # capture, #1418): anything else on stdout now fails closed.
+    is_sha "$GH_OUT" || {
+        command printf 'ci-wait: gh pr view %s returned no usable head SHA: %s\n' "$pr" "$(gh_diag)" >&2
         return 3
     }
-    command printf '%s' "$found"
+    command printf '%s' "$GH_OUT"
 }
 
 # poll_checks — one read of the checks API, pinned to the PR head. Prints
@@ -673,13 +708,14 @@ poll_checks() {
 RUNS_WORD=""
 runs_active() {
     local rc=0 out
-    out="$(gh_bounded run list --commit "$1" ${repo_args[@]+"${repo_args[@]}"} \
-        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,createdAt,status --jq "$JQ_RUNS_ACTIVE")" || rc=$?
+    gh_bounded run list --commit "$1" ${repo_args[@]+"${repo_args[@]}"} \
+        --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,createdAt,status --jq "$JQ_RUNS_ACTIVE" || rc=$?
+    out="$GH_OUT"
     if [ "$rc" -eq 124 ]; then
         command printf 'ci-wait: gh run list --commit %s (rerun cross-check) did not answer within %ss\n' "$1" "$POLL_TIMEOUT_SECS" >&2
         return 3
     elif [ "$rc" -ne 0 ]; then
-        command printf 'ci-wait: gh run list --commit %s (rerun cross-check) failed (exit %s): %s\n' "$1" "$rc" "$out" >&2
+        command printf 'ci-wait: gh run list --commit %s (rerun cross-check) failed (exit %s): %s\n' "$1" "$rc" "$(gh_diag)" >&2
         return 3
     fi
     case "$out" in
@@ -689,7 +725,7 @@ runs_active() {
             return 3
             ;;
         *)
-            command printf 'ci-wait: unreadable Actions run state from gh (rerun cross-check): %s\n' "$out" >&2
+            command printf 'ci-wait: unreadable Actions run state from gh (rerun cross-check): %s\n' "$(gh_diag)" >&2
             return 3
             ;;
     esac
@@ -698,8 +734,9 @@ runs_active() {
 # read_checks — the bare checks-API word: pass | fail | pending | pat-refused.
 read_checks() {
     local rc=0 out
-    out="$(gh_bounded pr checks "$pr" ${repo_args[@]+"${repo_args[@]}"} \
-        --json bucket,name --jq "$JQ_REDUCE")" || rc=$?
+    gh_bounded pr checks "$pr" ${repo_args[@]+"${repo_args[@]}"} \
+        --json bucket,name --jq "$JQ_REDUCE" || rc=$?
+    out="$GH_OUT"
     # gh signals the check state in its exit code too (8 = pending, 1 = a check
     # failed), so 0/1/8 are all readable answers — provided the output is one of
     # the three words below. A real gh error also exits 1, but then the output is
@@ -711,20 +748,32 @@ read_checks() {
             return 3
             ;;
         *)
-            command printf 'ci-wait: gh pr checks %s failed (exit %s): %s\n' "$pr" "$rc" "$out" >&2
+            command printf 'ci-wait: gh pr checks %s failed (exit %s): %s\n' "$pr" "$rc" "$(gh_diag)" >&2
             return 3
             ;;
     esac
+    # The answer word is read from STDOUT only (#1418): a gh `hint:` block on
+    # stderr must not turn a readable state into exit 3.
     case "$out" in
-        pass | fail | pending) command printf '%s' "$out" ;;
-        # A PR whose workflows have not registered yet makes gh exit 1 with this
-        # diagnostic instead of printing `[]`. It is the same race the empty-list
-        # rule covers, so it is pending, never a hard failure on poll 1.
-        "no checks reported on the "*)
-            [ "$rc" -eq 1 ] && command printf 'pending' && return 0
-            command printf 'ci-wait: unexpected gh output (exit %s): %s\n' "$rc" "$out" >&2
-            return 3
+        pass | fail | pending)
+            command printf '%s' "$out"
+            return 0
             ;;
+    esac
+    # The two arms below read STDERR on purpose — gh prints these diagnostics
+    # there, not on stdout. Dropping stderr would make both stop firing silently.
+    #
+    # A PR whose workflows have not registered yet makes gh exit 1 with this
+    # diagnostic instead of printing `[]`. It is the same race the empty-list
+    # rule covers, so it is pending, never a hard failure on poll 1. Anchored to
+    # the START of a stderr line, so a different error that merely contains the
+    # phrase still fails loud.
+    if stderr_line_starts "no checks reported on the "; then
+        [ "$rc" -eq 1 ] && command printf 'pending' && return 0
+        command printf 'ci-wait: unexpected gh output (exit %s): %s\n' "$rc" "$(gh_diag)" >&2
+        return 3
+    fi
+    case "$GH_ERR" in
         *"$PAT_REFUSAL"*)
             if [ "$rc" -eq 1 ] && [ "$require_checks" = 0 ]; then
                 command printf 'pat-refused'
@@ -732,14 +781,12 @@ read_checks() {
             fi
             command printf 'ci-wait: the checks API refused this token (a fine-grained PAT cannot hold checks=read)%s: %s\n' \
                 "$([ "$require_checks" = 1 ] && command printf ', and --require-checks-api forbids the Actions fallback')" \
-                "$out" >&2
-            return 3
-            ;;
-        *)
-            command printf 'ci-wait: unreadable check state from gh: %s\n' "$out" >&2
+                "$(gh_diag)" >&2
             return 3
             ;;
     esac
+    command printf 'ci-wait: unreadable check state from gh: %s\n' "$(gh_diag)" >&2
+    return 3
 }
 
 # poll_actions — one read of the Actions runs for the PR's CURRENT head. Prints
@@ -754,15 +801,16 @@ poll_actions() {
     fi
     # An excused run reads as success, keyed on its id AND its failure: a rerun
     # in the meantime resets the conclusion and is judged afresh.
-    out="$(gh_bounded run list --commit "$sha" ${repo_args[@]+"${repo_args[@]}"} \
+    gh_bounded run list --commit "$sha" ${repo_args[@]+"${repo_args[@]}"} \
         --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,databaseId,createdAt,status,conclusion \
         --jq "map(if (.databaseId as \$i | any(${excused:-empty}; . == \$i)) and .conclusion == \"failure\"
-            then .conclusion = \"success\" else . end) | $JQ_RUNS")" || rc=$?
+            then .conclusion = \"success\" else . end) | $JQ_RUNS" || rc=$?
+    out="$GH_OUT"
     if [ "$rc" -eq 124 ]; then
         command printf 'ci-wait: gh run list --commit %s did not answer within %ss\n' "$sha" "$POLL_TIMEOUT_SECS" >&2
         return 3
     elif [ "$rc" -ne 0 ]; then
-        command printf 'ci-wait: gh run list --commit %s failed (exit %s): %s\n' "$sha" "$rc" "$out" >&2
+        command printf 'ci-wait: gh run list --commit %s failed (exit %s): %s\n' "$sha" "$rc" "$(gh_diag)" >&2
         return 3
     fi
     case "$out" in
@@ -772,7 +820,7 @@ poll_actions() {
             return 3
             ;;
         *)
-            command printf 'ci-wait: unreadable Actions run state from gh: %s\n' "$out" >&2
+            command printf 'ci-wait: unreadable Actions run state from gh: %s\n' "$(gh_diag)" >&2
             return 3
             ;;
     esac
@@ -783,11 +831,12 @@ poll_actions() {
 # on any read failure: an excusal that could not be read excuses nothing.
 excused_runs() {
     local rc=0 ids id word list=""
-    ids="$(gh_bounded run list --commit "$1" ${repo_args[@]+"${repo_args[@]}"} \
+    gh_bounded run list --commit "$1" ${repo_args[@]+"${repo_args[@]}"} \
         --limit "$RUNS_LIMIT" --json workflowName,workflowDatabaseId,databaseId,createdAt,conclusion \
-        --jq "$JQ_RUNS_FAILED")" || rc=$?
+        --jq "$JQ_RUNS_FAILED" || rc=$?
+    ids="$GH_OUT"
     if [ "$rc" -ne 0 ]; then
-        command printf 'ci-wait: gh run list --commit %s (ignored-check excusal) failed (exit %s): %s\n' "$1" "$rc" "$ids" >&2
+        command printf 'ci-wait: gh run list --commit %s (ignored-check excusal) failed (exit %s): %s\n' "$1" "$rc" "$(gh_diag)" >&2
         return 3
     fi
     while IFS= read -r id; do
@@ -797,16 +846,17 @@ excused_runs() {
             return 3
         }
         rc=0
-        word="$(gh_bounded run view "$id" ${repo_args[@]+"${repo_args[@]}"} --json jobs --jq "$JQ_JOBS_EXCUSED")" || rc=$?
+        gh_bounded run view "$id" ${repo_args[@]+"${repo_args[@]}"} --json jobs --jq "$JQ_JOBS_EXCUSED" || rc=$?
+        word="$GH_OUT"
         if [ "$rc" -ne 0 ]; then
-            command printf 'ci-wait: gh run view %s (ignored-check excusal) failed (exit %s): %s\n' "$id" "$rc" "$word" >&2
+            command printf 'ci-wait: gh run view %s (ignored-check excusal) failed (exit %s): %s\n' "$id" "$rc" "$(gh_diag)" >&2
             return 3
         fi
         case "$word" in
             excused) list="$list${list:+,}$id" ;;
             failed) ;;
             *)
-                command printf 'ci-wait: unreadable job state for run %s: %s\n' "$id" "$word" >&2
+                command printf 'ci-wait: unreadable job state for run %s: %s\n' "$id" "$(gh_diag)" >&2
                 return 3
                 ;;
         esac
