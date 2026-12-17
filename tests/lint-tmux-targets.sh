@@ -109,6 +109,25 @@ scan_file() {
             }
             return out
         }
+        # mask_quoted_seps / unmask_seps — hide ; | & inside quotes from the
+        # segment split, then restore them for the per-command parse.
+        function mask_quoted_seps(str,   out, k, ch, q) {
+            out = ""; q = ""
+            for (k = 1; k <= length(str); k++) {
+                ch = substr(str, k, 1)
+                if (q == "" && (ch == "\"" || ch == "\047")) q = ch
+                else if (ch == q) q = ""
+                else if (q != "" && ch == ";") ch = "\003"
+                else if (q != "" && ch == "|") ch = "\004"
+                else if (q != "" && ch == "&") ch = "\005"
+                out = out ch
+            }
+            return out
+        }
+        function unmask_seps(str) {
+            gsub(/\003/, ";", str); gsub(/\004/, "|", str); gsub(/\005/, "\\&", str)
+            return str
+        }
         # judge_segment — judge every `tmux` COMMAND WORD in the segment, each
         # on its own words only. A bare index() would stop at the first
         # substring, which can sit inside an identifier
@@ -187,7 +206,10 @@ scan_file() {
             # Judge every command on the line: `a && tmux b -t x; tmux c -t y`
             # holds two tmux commands, and a bare target in the second must not
             # hide behind an exact one in the first.
-            nseg = split($0, segs, /&&|\|\||;|\|/)
+            # Split outside quotes only: a quoted `;` or `|` (a -F format, a
+            # send-keys string) must not cut a command and strand its -t.
+            nseg = split(mask_quoted_seps($0), segs, /&&|\|\||;|\|/)
+            for (k = 1; k <= nseg; k++) segs[k] = unmask_seps(segs[k])
             for (k = 1; k <= nseg; k++) judge_segment(segs[k])
         }
         END { printf "#checked %d %d %d\n", checked, cpane, csess }
@@ -285,6 +307,8 @@ test_negative_pane_targets_fire() {
         'tmux capture-pane -pt"$sess"' \
         'tmux capture-pane -p -S -"$n" -t golem-7' \
         'tmux capture-pane -p -e -t "$sess"' \
+        'tmux display-message -p -F "#{?x,a|b}" -t golem-7' \
+        'tmux send-keys -l "a; b" && tmux send-keys -t golem-7 Enter' \
         'tmux new-window & tmux send-keys -t golem-7 Enter'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "pane-target violation not detected: $c"; fi
@@ -333,10 +357,33 @@ test_positive_controls_pass() {
     done
 }
 
+# One bare and one exact fixture per modelled subcommand, so a typo in any
+# table entry (a command dropped from the pane or session list, a wrong VAL
+# string) turns red here instead of silently judging nothing.
+test_every_modelled_command() {
+    local c out
+    for c in capture-pane send-keys set-option show-options display-message display \
+        select-pane select-window respawn-pane respawn-window pipe-pane kill-pane \
+        kill-window new-window split-window resize-pane list-panes list-windows \
+        rename-window; do
+        out="$(fixture_violations "tmux $c -t golem-7")"
+        case "$out" in *"pane/window target"*) ;; *) _fail "pane command $c: bare -t golem-7 not flagged as a pane target" "$out" ;; esac
+        out="$(fixture_violations "tmux $c -t =golem-7:")"
+        [ -z "$out" ] || _fail "pane command $c: exact -t =golem-7: flagged" "$out"
+    done
+    for c in has-session kill-session attach attach-session rename-session switch-client; do
+        out="$(fixture_violations "tmux $c -t golem-7")"
+        case "$out" in *"session target"*) ;; *) _fail "session command $c: bare -t golem-7 not flagged as a session target" "$out" ;; esac
+        out="$(fixture_violations "tmux $c -t =golem-7")"
+        [ -z "$out" ] || _fail "session command $c: exact -t =golem-7 flagged" "$out"
+    done
+}
+
 run_test test_plugins_tree_clean "no bare golem tmux targets under plugins/"
 run_test test_corpus_non_empty "the scan judged real tmux call sites (not vacuous)"
 run_test test_negative_pane_targets_fire "negative fixtures: bare pane/window targets fire"
 run_test test_negative_session_targets_fire "negative fixtures: bare golem/variable session targets fire"
+run_test test_every_modelled_command "every modelled subcommand: bare target fires with its class, exact passes"
 run_test test_positive_controls_pass "positive controls: exact, container-literal, and exempt spellings pass"
 
 generate_report
