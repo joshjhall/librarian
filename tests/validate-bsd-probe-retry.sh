@@ -47,7 +47,7 @@ case "$1" in
         done
         jq -r "$expr" <"$FIXTURE"
         ;;
-    run) exit 0 ;;
+    run) [ "${GH_STUB_RERUN_FAIL:-}" = "1" ] && { echo "gh: HTTP 403" >&2; exit 1; }; exit 0 ;;
     *) echo "unexpected gh call: $*" >&2; exit 64 ;;
 esac
 STUB
@@ -83,7 +83,7 @@ retry() {
     local rc=0 out
     : >"$GH_LOG"
     out="$(env PATH="$STUB_DIR:$PATH" GH_LOG="$GH_LOG" FIXTURE="$FIXTURE" \
-        GH_STUB_FAIL="${GH_STUB_FAIL:-}" bash "$RETRY" "$@" 2>&1)" || rc=$?
+        GH_STUB_FAIL="${GH_STUB_FAIL:-}" GH_STUB_RERUN_FAIL="${GH_STUB_RERUN_FAIL:-}" bash "$RETRY" "$@" 2>&1)" || rc=$?
     printf '%s\nrc=%s\n' "$out" "$rc"
 }
 
@@ -167,8 +167,12 @@ test_gh_error_is_loud() {
     local out
     fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)"
     out="$(GH_STUB_FAIL=1 retry 777 1)"
-    assert_not_contains "$out" "rc=0" "an unreadable API exits non-zero"
+    assert_contains "$out" "rc=1" "an unreadable API exits with gh's own status"
     assert_equals "0" "$(reran)" "and never re-runs blind"
+
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    out="$(GH_STUB_RERUN_FAIL=1 retry 777 1)"
+    assert_contains "$out" "rc=1" "a refused re-run (e.g. a missing actions: write) is loud, not a silent no-op"
 }
 
 test_bad_arguments_are_refused() {
@@ -177,6 +181,10 @@ test_bad_arguments_are_refused() {
     assert_contains "$out" "rc=2" "one argument is a usage error"
     out="$(retry 777 abc)"
     assert_contains "$out" "rc=2" "a non-integer attempt is refused"
+    out="$(BSD_RETRY_MAX_ATTEMPTS=abc retry 777 1)"
+    assert_contains "$out" "rc=2" "a non-integer bound is refused"
+    out="$(BSD_RETRY_MAX_ATTEMPTS='' retry 777 1)"
+    assert_contains "$out" "rc=0" "an EMPTY bound falls back to the default (the :- expansion), not an error"
     out="$(retry "" 1)"
     assert_contains "$out" "rc=2" "an empty run id is refused"
 }
