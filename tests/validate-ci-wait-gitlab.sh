@@ -343,6 +343,8 @@ test_usage_errors_exit_2() {
     RC=0
     LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=101 bash "$CWG" 7 --level 3 >/dev/null 2>&1 || RC=$?
     assert_exit 2 "$RC" "a page size over GitLab's 100 cap is a usage error (it would read page 1 as the whole list)"
+    # The boundary 100 itself is accepted: run_cwg passes PAGE_SIZE=100 to every
+    # end-to-end case above, so an off-by-one (-lt 100) fails all of them.
 }
 
 test_bad_level_is_helpers_exit_2() {

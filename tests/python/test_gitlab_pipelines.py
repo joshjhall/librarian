@@ -260,6 +260,10 @@ def test_rows_unreadable_is_exit_3(tmp_path, run_main):
         ["reduce", "--sha", HEAD, "--max-pages", "x", "--chain", "a.json"],
         ["reduce", "--sha", HEAD, "--bogus", "1", "--chain", "a.json"],
         ["reduce", "--sha"],
+        # Non-ASCII digits: "²" passes isdigit() but crashes int(), and "٣" would
+        # silently read as 3. Both are usage errors (exit 2), never a crash.
+        ["reduce", "--sha", HEAD, "--page-size", "\u00b2", "--chain", "a.json"],
+        ["rows", "--page-size", "\u0663", "x.json"],
     ],
 )
 def test_usage_errors_are_exit_2(run_main, argv):

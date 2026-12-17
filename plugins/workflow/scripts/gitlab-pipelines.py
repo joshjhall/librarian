@@ -200,7 +200,9 @@ def cmd_head(args: list[str]) -> list[str]:
 
 
 def positive_int(flag: str, v: str) -> int:
-    if not v.isdigit() or int(v) < 1:
+    # isdigit() alone admits Unicode digits ("²") that int() then rejects with
+    # an uncaught ValueError, i.e. exit 1 — the waiter's "a pipeline failed".
+    if not (v.isascii() and v.isdigit()) or int(v) < 1:
         raise UsageError(f"{flag} must be a positive integer, got {v!r}")
     return int(v)
 
