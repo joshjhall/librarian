@@ -60,6 +60,9 @@ Spell every path literally — this runs worktree-isolated
      --label "type/{type},severity/{sev},component/{comp}"
    ```
 
+   It prints the new issue's URL (`…/issues/1430`); its trailing number is
+   `{issue_number}` below. No URL printed → treat as **NOT filed**; never guess.
+
 4. **Check after creating** — the published body must carry the trailer:
 
    ```bash
