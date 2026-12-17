@@ -105,6 +105,7 @@ cur="${cur#HINT:}"
 [ -f "$sb/checks.$cur" ] && line="$(cat "$sb/checks.$cur")"
 case "$line" in
     ERROR) echo "HTTP 502: bad gateway" >&2; exit 1 ;;
+    BOTH) echo "not-a-word"; echo "HTTP 500: upstream exploded" >&2; exit 1 ;; # text on both streams
     NOCHECKS) echo "no checks reported on the 'feature/x' branch" >&2; exit 1 ;;
     NOCHECKS_RC2) echo "no checks reported on the 'feature/x' branch" >&2; exit 2 ;;
     EMBEDDED) echo "HTTP 500: upstream said no checks reported on the branch" >&2; exit 1 ;;

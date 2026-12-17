@@ -310,6 +310,13 @@ test_pat_excusal_survives_gh_hint() {
     run_cw --ignore-check "Merge gate"
     assert_exit 0 "$RC" "a hinted excusal still excuses the run"
     assert_contains "$(command cat "$SB/state/gh.log")" "run view" "the excusal really ran"
+    # A hinted `run view` failure still fails loud and names gh's diagnostic.
+    excused_fixture
+    : >"$SB/state/hint"
+    command printf 'ERR\n' >"$SB/state/jobs.5"
+    run_cw --ignore-check "Merge gate"
+    assert_exit 3 "$RC" "a hinted run view failure -> exit 3"
+    assert_contains "$OUT" "HTTP 502" "gh's run-view diagnostic is quoted past the hint"
 }
 
 test_pat_same_name_required_and_ignored_is_usage() {

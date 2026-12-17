@@ -225,6 +225,19 @@ test_gh_hint_on_every_verb() {
     run_cw 7 --level 3
     assert_exit 3 "$RC" "hinted gh error -> exit 3"
     assert_contains "$OUT" "bad gateway" "gh's diagnostic is still quoted"
+    # gh_diag quotes BOTH streams when both carry text: the unreadable stdout
+    # and gh's own stderr diagnostic.
+    reset 'BOTH'
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "junk stdout + stderr diagnostic -> exit 3"
+    assert_contains "$OUT" "not-a-word; gh stderr: HTTP 500: upstream exploded" "both streams are quoted"
+    # A hinted run-list failure (Actions fallback) still names gh's diagnostic.
+    reset 'PAT403'
+    : >"$SB/hint"
+    runs "$SHA_A" 'RUNERR'
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "hinted run list failure -> exit 3"
+    assert_contains "$OUT" "Internal Server Error" "gh's run-list diagnostic is quoted past the hint"
     # The heads-file HINT: spelling (pr view only) keeps working.
     reset "$GREEN"
     command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
