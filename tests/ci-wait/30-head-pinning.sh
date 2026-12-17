@@ -248,6 +248,13 @@ test_gh_stderr_temp_files_are_removed() {
     assert_exit 3 "$RC" "a hung gh is still bounded"
     assert_contains "$OUT" "did not answer" "the timeout is named"
     assert_equals "" "$(command ls -A "$tdir")" "no temp file left after a 124"
+    # No temp file can be made at all: fail loud, naming why — never a pass.
+    reset "$GREEN"
+    RC=0
+    OUT="$(cw_env TMPDIR="$SB/no-such-dir" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "an unusable TMPDIR -> exit 3"
+    assert_contains "$OUT" "cannot create a temp file" "the cause is named"
+    assert_not_contains "$OUT" "result=" "no result when gh could not be called"
 }
 
 # Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;

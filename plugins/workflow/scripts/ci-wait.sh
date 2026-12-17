@@ -613,7 +613,9 @@ repo_args=()
 # gh >= 2.106 prints multi-line `hint:` blocks on stderr for some verbs. Merged,
 # that text broke every parse in this file (#1418; the PR #1293 incident). gh's
 # stderr goes to a private temp file instead, removed before return on every
-# path — bounded_run always returns, including on a 124.
+# path — bounded_run always returns, including on a 124. (A signal that kills
+# this script mid-call is the one path not covered: no trap, the same as
+# bounded_run's own marker dir. The file is mktemp's 0600.)
 #
 # _gh_split EXECs gh, so the pid bounded_run signals on a timeout IS gh, not a
 # subshell that would leave gh running after the kill.
