@@ -130,6 +130,8 @@ run_stage "Status-label refs + transition shape" bash "$SCRIPT_DIR/lint-status-l
 # review-fix commit rejected. The behavior suite proves the gate fires.
 run_stage "Commit-scope templates" bash "$SCRIPT_DIR/lint-commit-scope-templates.sh"
 run_stage "Commit-scope template gate behavior" bash "$SCRIPT_DIR/validate-commit-scope-templates.sh"
+run_stage "No publish body from shared host /tmp" bash "$SCRIPT_DIR/lint-shared-tmp-body.sh"
+run_stage "Shared-/tmp body gate behavior" bash "$SCRIPT_DIR/validate-shared-tmp-body.sh"
 # The ONLINE half of that same contract (#938). The gate above is offline by
 # construction and therefore blind to the drift that CAUSED #921 — a label deleted
 # or renamed in the repo changes nothing under plugins/**. That direction needs

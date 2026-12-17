@@ -151,8 +151,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
 
    Every sub-step degrades gracefully (a missing harness/`gh` is skipped with a
    note, never a hard-fail) and never prompts at L3–L4. See
-   `ci-review-protocol.md` for the commands, the failure-triage classifier, the
-   loop-termination rule, and the deferred-filing safety contract.
+   `ci-review-protocol.md` for the commands, triage, and loop-termination rule,
+   and `deferred-findings.md` for the deferred-filing safety contract.
 
 1. **Merge gate — level-aware, merge on green CI + clean review.** Reached only
    once the loop above **terminated green + clean** (CI green, `clean` true, every
