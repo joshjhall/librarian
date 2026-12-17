@@ -645,12 +645,13 @@ gh_bounded() {
     GH_OUT="$(bounded_run "$POLL_TIMEOUT_SECS" _gh_split "$errd/err" "$@")" || rc=$?
     # No stderr file means _gh_split never reached its redirect. On a 124 that
     # is the watcher firing first (a loaded host): still a timeout, so fall
-    # through and let the caller report "did not answer". Any other rc is
-    # bounded_run refusing before it started the subject (its own `mktemp -d`
-    # failed, returned 2) — that rc is not gh's.
+    # through and let the caller report "did not answer". Any other rc means gh
+    # was never started — bounded_run refused (its own `mktemp -d` failed,
+    # returned 2) or the redirect itself failed — and that rc is not gh's.
+    # tests/ci-wait/30-head-pinning.sh pins both arms by slicing this function.
     if [ ! -e "$errd/err" ] && [ "$rc" -ne 124 ]; then
         command rm -rf "$errd"
-        gh_not_run "bounded_run could not start gh (exit $rc)"
+        gh_not_run "gh could not be started (exit $rc)"
     fi
     GH_ERR="$(command cat "$errd/err" 2>/dev/null)" || :
     command rm -rf "$errd"

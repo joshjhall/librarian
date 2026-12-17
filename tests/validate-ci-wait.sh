@@ -111,6 +111,7 @@ run_fragment_test test_expect_head_must_be_a_sha "--expect-head must be a full S
 run_fragment_test test_checks_path_head_errors_fail_loud "checks-path head read errors (either bracket read) -> exit 3"
 run_fragment_test test_gh_hint_on_every_verb "gh's stderr hint on every verb leaves every verdict intact (#1418)"
 run_fragment_test test_gh_stderr_temp_files_are_removed "gh stderr temp files are removed, incl. on a 124"
+run_fragment_test test_gh_bounded_missing_stderr_file_by_rc "no stderr file: 124 stays a timeout, other rc is not-started"
 run_fragment_test test_unpinned_warning_once_without_flag "unpinned warning: once without --expect-head, never with"
 run_fragment_test test_post_rerun_shape_keeps_waiting "post-rerun shape (same head, rerun queued) -> pending (#1338)"
 run_fragment_test test_cross_check_zero_runs_keeps_pass "cross-check: zero Actions runs keeps a pass"

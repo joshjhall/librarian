@@ -330,10 +330,56 @@ test_gh_stderr_temp_files_are_removed() {
     assert_equals "2" "$(command cat "$SB/mk.count" 2>/dev/null)" "exactly two mktemp calls: gh_bounded's, then bounded_run's"
     assert_equals "" "$(command ls -A "$tdir")" "gh_bounded's temp dir is removed on this early exit too"
     assert_exit 3 "$RC" "bounded_run's own setup failure -> exit 3"
-    assert_contains "$OUT" "bounded_run could not start gh" "the real cause is named"
+    assert_contains "$OUT" "gh could not be started" "the real cause is named"
     assert_not_contains "$OUT" "failed (exit" "its rc 2 is not credited to gh"
     assert_equals "0" "$(command wc -l <"$SB/view.log" | command tr -d ' ')" "gh was never invoked"
     assert_not_contains "$OUT" "result=" "no result when gh could not be called"
+}
+
+# gh_bounded's no-stderr-file branch, driven directly: the function (and the
+# two it calls) are sliced out of ci-wait.sh, bounded_run is replaced by a stub
+# that returns a chosen rc WITHOUT starting its subject. A 124 there is the
+# watcher firing before _gh_split's redirect: still a timeout, never "gh could
+# not be started". Any other rc is the not-started report. The race itself
+# cannot be forced end to end; this pins the guard that handles it.
+test_gh_bounded_missing_stderr_file_by_rc() {
+    local tdir="$SB/tmpdir-slice" body rc out
+    body="$(command sed -n -e '/^_gh_split() {/,/^}/p' -e '/^gh_not_run() {/,/^}/p' \
+        -e '/^gh_bounded() {/,/^}/p' "$CW")"
+    assert_contains "$body" "gh_bounded() {" "gh_bounded was sliced out of ci-wait.sh"
+    assert_contains "$body" "gh_not_run() {" "gh_not_run was sliced out of ci-wait.sh"
+    for rc in 124 2; do
+        command rm -f "$SB/slice.errpath"
+        command rm -rf "$tdir"
+        command mkdir -p "$tdir"
+        out="$(
+            {
+                export TMPDIR="$tdir" # exported: mktemp reads it from the env
+                # shellcheck disable=SC2034 # read by the eval'd gh_bounded
+                POLL_TIMEOUT_SECS=1
+                eval "$body"
+                # shellcheck disable=SC2317 # called by gh_bounded via the eval'd body
+                bounded_run() {
+                    command printf '%s\n' "$3" >"$SB/slice.errpath" # _gh_split's stderr path
+                    return "$STUB_RC"
+                }
+                STUB_RC="$rc"
+                gh_bounded pr view 7 && echo "rc=0" || echo "rc=$?"
+            } 2>&1
+        )" || :
+        if [ "$rc" = 124 ]; then
+            assert_contains "$out" "rc=124" "no stderr file + 124 returns the timeout to the caller"
+            assert_not_contains "$out" "could not be started" "a pre-redirect timeout is not a not-started report"
+        else
+            assert_contains "$out" "gh could not be started (exit 2)" "no stderr file + rc 2 is the not-started report"
+            assert_not_contains "$out" "rc=2" "it exits rather than handing rc 2 to a caller as gh's"
+        fi
+        assert_equals "" "$(command ls -A "$tdir")" "the temp dir is removed (rc $rc)"
+        case "$(command cat "$SB/slice.errpath" 2>/dev/null)" in
+            "$tdir"/*) assert_equals "under" "under" "gh_bounded used the private TMPDIR (rc $rc)" ;;
+            *) assert_equals "under $tdir" "$(command cat "$SB/slice.errpath" 2>/dev/null)" "gh_bounded used the private TMPDIR (rc $rc)" ;;
+        esac
+    done
 }
 
 # Operator rule: without --expect-head, warn ONCE that the verdict is unpinned;
