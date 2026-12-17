@@ -50,14 +50,18 @@ SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 # gh stub, state in $CWI_SB:
 #   checks      JSON check array for `pr checks`, or PAT403 (fine-grained PAT)
-#   runs.json   JSON run array for `run list`
+#   runs.json   JSON run array for `run list`, or ERR
 #   jobs.<id>   JSON {"jobs":[...]} for `run view <id>`, or ERR
+#   hint        present: every call also writes a `hint:` block to stderr
 # The PR head is always $SHA. Every call is logged.
 command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 sb="${CWI_SB:?}"
 jq="${CWI_JQ:?}"
 echo "$1 $2 $3" >>"$sb/gh.log"
+# hint: gh >= 2.106's stderr `hint:` block on every call (#1418).
+[ -f "$sb/hint" ] && printf '%s\n' "hint: use 'gh event listen' instead of polling:" \
+    "    gh event listen --resource https://github.com/o/r/pull/7 --event x" >&2
 expr="."
 p=""
 for a in "$@"; do
@@ -73,7 +77,10 @@ case "$1 $2" in
         echo "$out"
         case "$out" in pending) exit 8 ;; fail) exit 1 ;; esac
         ;;
-    "run list") "$jq" -r "$expr" "$sb/runs.json" || exit 4 ;;
+    "run list")
+        [ "$(cat "$sb/runs.json")" = ERR ] && { echo "HTTP 503: Service Unavailable" >&2; exit 1; }
+        "$jq" -r "$expr" "$sb/runs.json" || exit 4
+        ;;
     "run view")
         f="$sb/jobs.$3"
         [ "$(cat "$f")" = ERR ] && { echo "HTTP 502" >&2; exit 1; }
@@ -297,6 +304,32 @@ test_pat_merge_step_ignore_alone_is_unaffected() {
     assert_contains "$(command cat "$SB/state/gh.log")" "run view" "the excusal really ran"
 }
 
+# The excusal reads `run list` ids and `run view` words; a gh stderr hint on
+# every call must not turn either into "unreadable" (#1418).
+test_pat_excusal_survives_gh_hint() {
+    need_jq || return 0
+    excused_fixture
+    : >"$SB/state/hint"
+    run_cw --ignore-check "Merge gate"
+    assert_exit 0 "$RC" "a hinted excusal still excuses the run"
+    assert_contains "$(command cat "$SB/state/gh.log")" "run view" "the excusal really ran"
+    # A hinted `run view` failure still fails loud and names gh's diagnostic.
+    excused_fixture
+    : >"$SB/state/hint"
+    command printf 'ERR\n' >"$SB/state/jobs.5"
+    run_cw --ignore-check "Merge gate"
+    assert_exit 3 "$RC" "a hinted run view failure -> exit 3"
+    assert_contains "$OUT" "HTTP 502" "gh's run-view diagnostic is quoted past the hint"
+    assert_contains "$OUT" "gh stderr: hint:" "hint mode is live: the hint really reached ci-wait"
+    # ...and a hinted `run list` failure (the excusal's first read) likewise.
+    reset PAT403 ERR
+    : >"$SB/state/hint"
+    run_cw --ignore-check "Merge gate"
+    assert_exit 3 "$RC" "a hinted excusal run list failure -> exit 3"
+    assert_contains "$OUT" "(ignored-check excusal)" "the excusal read is named"
+    assert_contains "$OUT" "HTTP 503" "gh's run-list diagnostic is quoted past the hint"
+}
+
 test_pat_same_name_required_and_ignored_is_usage() {
     need_jq || return 0
     excused_fixture
@@ -367,6 +400,7 @@ run_test test_actions_failure_without_failing_job_is_not_excused "actions: a fai
 run_test test_actions_only_the_excused_run_is_excused "actions: only the excused run is excused"
 run_test test_actions_unreadable_jobs_fail_loud "actions: an unreadable job list is exit 3"
 run_test test_pat_merge_step_ignore_alone_is_unaffected "PAT: merge-step's --ignore-check alone is unaffected by #1347"
+run_test test_pat_excusal_survives_gh_hint "PAT: a gh stderr hint on every call leaves the excusal intact (#1418)"
 run_test test_pat_same_name_required_and_ignored_is_usage "PAT: same name required + ignored -> exit 2 before any gh call"
 run_test test_pat_disjoint_required_still_fails_closed "PAT: a different required check still fails closed (#1347)"
 run_test test_pat_disjoint_required_with_opt_in_uses_excusal "PAT: opt-in -> excusal decides, required_verified=0"

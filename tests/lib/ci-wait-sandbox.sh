@@ -30,6 +30,15 @@ REAL_SLEEP="$(command -v sleep)"
 command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 sb="${CIW_SB:?}"
+# Hint mode (#1418): with $sb/hint present, EVERY call first writes gh >= 2.106's
+# multi-line `hint:` block to stderr — on success, on rc 8/1 answers, and before
+# an error diagnostic alike. Real gh varies by version and verb in which ones
+# hint; the stub otherwise never writes stderr on success, which is how a merged
+# capture went unseen.
+[ -f "$sb/hint" ] && printf '%s\n' \
+    "hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:" \
+    "    gh event listen --resource https://github.com/o/r/pull/7 --event x" \
+    "hint: run 'gh help event' for more" >&2
 repo=""
 expr=""
 commit=""
@@ -96,10 +105,11 @@ cur="${cur#HINT:}"
 [ -f "$sb/checks.$cur" ] && line="$(cat "$sb/checks.$cur")"
 case "$line" in
     ERROR) echo "HTTP 502: bad gateway" >&2; exit 1 ;;
+    BOTH) echo "not-a-word"; echo "HTTP 500: upstream exploded" >&2; exit 1 ;; # text on both streams
     NOCHECKS) echo "no checks reported on the 'feature/x' branch" >&2; exit 1 ;;
     NOCHECKS_RC2) echo "no checks reported on the 'feature/x' branch" >&2; exit 2 ;;
     EMBEDDED) echo "HTTP 500: upstream said no checks reported on the branch" >&2; exit 1 ;;
-    HANG) exec sleep 600 ;;
+    HANG) echo "$$" >"$sb/hang.pid"; exec sleep 600 ;; # pid kept across exec: a test can check it was killed
     PAT403) echo "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup.nodes.0.commit.statusCheckRollup.contexts.nodes.0)" >&2; exit 1 ;;
     PAT403_RC2) echo "GraphQL: Resource not accessible by personal access token" >&2; exit 2 ;;
 esac
@@ -134,7 +144,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.*
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid"
     : >"$SB/gh.log"
     : >"$SB/view.log"
     : >"$SB/runs.log"
