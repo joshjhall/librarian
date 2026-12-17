@@ -184,6 +184,8 @@ env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
 # also UTF-8 continuation bytes, so it would corrupt valid text (this file's own
 # em-dash is \342\200\224). UTF-8 terminals do not honour a lone one.
 EXCERPT_CTL=()
+# Assigned by `printf -v`, which shellcheck (CI's apt build) cannot see through `command`.
+_c=""
 for _o in 001 002 003 004 005 006 007 010 013 014 016 017 020 021 022 023 \
     024 025 026 027 030 031 032 033 034 035 036 037 177; do
     # shellcheck disable=SC2059 # the format IS the octal escape being built
