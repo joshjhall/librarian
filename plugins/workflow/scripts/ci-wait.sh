@@ -132,6 +132,17 @@
 #   LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 — same as
 #   --allow-unverified-required.
 #
+# Repo config (#1342): <git toplevel of cwd>/.claude/ci-wait.yml, unless --repo
+# names a repository (the file describes this checkout, not that one).
+#   required_checks: A, B — declared like LIBRARIAN_CI_WAIT_REQUIRED_CHECKS, each
+#     announced on stderr. A file name the caller ignores is DROPPED with a note
+#     (a tiered review wait, #1329), not the usage error a flag/env name gets.
+#   allow_unverified_required: true|false (default false) — the #1347 opt-in for
+#     the file's OWN names only; a flag/env name still needs the flag/env opt-in.
+#   An empty value or a YAML list form is a usage error, never "nothing declared".
+#   A file that exists but cannot be read, or a git failure other than "not a
+#   git repository" while locating it, is exit 3 — it could hide a declaration.
+#
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
 set -euo pipefail
@@ -306,6 +317,202 @@ $name
 done <<EOF
 $ignored_names
 EOF
+
+# --- Repo config: .claude/ci-wait.yml (#1342) ------------------------------------
+# A repo declares its aggregate gate ONCE, in a checked-in file this script reads
+# itself, so the bare recipe needs no substitution a worktree-isolated session
+# could refuse. Read after the flags/env so it can see what the caller ignored.
+cli_required_n=$required_n
+file_required_n=0
+file_allow_unverified=0
+config_file=""
+
+# yaml_scalar KEY FILE — print the value of top-level `KEY: value`; exit 1 when
+# the key is absent. Pure bash (#679): strips an inline ` #` comment, the
+# surrounding whitespace ([:space:], so a CRLF line's CR too), and one pair of
+# matching quotes. An empty value (which
+# is also how a YAML list form starts) is returned as empty for the caller to
+# reject: a declaration that cannot be read must not read as "none".
+yaml_scalar() {
+    local key="$1" file="$2" line v q body tail
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "$key:"*) ;;
+            *) continue ;;
+        esac
+        v="${line#"$key:"}"
+        v="${v#"${v%%[![:space:]]*}"}"
+        # A quoted value is closed BEFORE the comment strip, so a `#` inside the
+        # quotes (`"Build #1"`) is part of the value, as in YAML (PR #1403
+        # review). Anything but a comment after the closing quote, or an
+        # unterminated quote, keeps the quotes: add_required / the boolean
+        # check then reject it at exit 2. Never die in here — this runs in a
+        # $( ), where an exit would read to the caller as "key absent".
+        case "$v" in
+            \"* | \'*)
+                q="${v%"${v#?}"}"
+                body="${v#?}"
+                tail=""
+                case "$body" in
+                    *"$q"*)
+                        tail="${body#*"$q"}"
+                        tail="${tail%%[[:space:]]#*}"
+                        tail="${tail%"${tail##*[![:space:]]}"}"
+                        ;;
+                    *) tail="unterminated" ;;
+                esac
+                if [ -z "$tail" ]; then
+                    command printf '%s\n' "${body%%"$q"*}"
+                    return 0
+                fi
+                ;;
+        esac
+        # Unquoted: strip the comment from the value as written, so a bare
+        # `key:   # note` is empty (rejected by the caller), not "# note".
+        v="${line#"$key:"}"
+        v="${v%%[[:space:]]#*}"
+        v="${v#"${v%%[![:space:]]*}"}"
+        v="${v%"${v##*[![:space:]]}"}"
+        command printf '%s\n' "$v"
+        return 0
+    done <"$file"
+    return 1
+}
+
+# die_config MSG — the declaration exists but could not be READ: exit 3, never a
+# green. Distinct from die_usage, which is a file that was read and is wrong.
+die_config() {
+    command printf 'ci-wait: %s — refusing rather than wait with nothing declared\n' "$1" >&2
+    exit 3
+}
+
+# --repo may name another repository; the file describes THIS checkout's.
+# Only "not a git repository" (or a bare repo) means there is no checkout to
+# configure; inside a non-bare .git dir the main work tree is read. Any other
+# git failure (dubious ownership, no git) could be hiding a declaration (#1342).
+if [ -z "$repo" ]; then
+    # stdout only: a warning git prints on SUCCESS must not corrupt the path.
+    # stderr is re-read only on failure, to tell "not a repo" from the rest.
+    top_rc=0
+    top="$(command env LC_ALL=C git rev-parse --show-toplevel 2>/dev/null)" || top_rc=$?
+    if [ "$top_rc" -ne 0 ]; then
+        top_err="$(command env LC_ALL=C git rev-parse --show-toplevel 2>&1 >/dev/null)" || :
+        case "$top_err" in
+            *"not a git repository"*) top="" ;;
+            *"must be run in a work tree"*)
+                # A bare repo or a cwd inside .git — gh still resolves the PR
+                # there (measured), so this must not newly refuse (AC2). A bare
+                # repo has no work tree, hence no file; inside a non-bare
+                # repo's .git, the declaration lives in its main work tree.
+                case "$(command env LC_ALL=C git rev-parse --is-bare-repository 2>/dev/null)" in
+                    true) top="" ;;
+                    false)
+                        common="$(command env LC_ALL=C git rev-parse --git-common-dir 2>/dev/null)" &&
+                            common="$(cd "$common" 2>/dev/null && command pwd -P)" ||
+                            die_config "cannot resolve the common git dir to read .claude/ci-wait.yml"
+                        # Only a plain <worktree>/.git names its work tree by
+                        # position. A submodule gitdir or --separate-git-dir
+                        # does not, and a guess there could miss a declaration
+                        # (PR #1403 review) — fail closed instead. A repo with
+                        # core.worktree never reaches here: --show-toplevel
+                        # succeeds from inside its .git (measured) and names
+                        # the configured work tree, which is read above.
+                        case "$common" in
+                            */.git) top="${common%/*}" ;;
+                            *) die_config "cannot tell which work tree owns $common (not a <worktree>/.git layout) to read .claude/ci-wait.yml" ;;
+                        esac
+                        [ -n "$top" ] && [ -d "$top" ] ||
+                            die_config "cannot locate the work tree that owns $common to read .claude/ci-wait.yml"
+                        ;;
+                    *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top_err)" ;;
+                esac
+                ;;
+            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top_err)" ;;
+        esac
+    elif [ ! -d "$top" ]; then
+        die_config "git rev-parse --show-toplevel printed '$top', not a directory"
+    fi
+    # -L too: a dangling symlink fails -e but is still a declaration gone wrong.
+    if [ -n "$top" ] && { [ -e "$top/.claude/ci-wait.yml" ] || [ -L "$top/.claude/ci-wait.yml" ]; }; then
+        config_file="$top/.claude/ci-wait.yml"
+        { [ -f "$config_file" ] && [ -r "$config_file" ]; } ||
+            die_config "$config_file exists but is not a readable file"
+    fi
+fi
+# yaml_check_keys FILE — the file holds ONLY the two known keys, unindented,
+# each at most once (blank and `#` lines aside). A typo'd, indented, ` :`-spaced
+# or BOM-prefixed key would otherwise read as absent: a present declaration
+# silently treated as "none" (cycle-3 review, #1342).
+yaml_check_keys() {
+    local line t key seen=" "
+    while IFS= read -r line || [ -n "$line" ]; do
+        t="${line#"${line%%[![:space:]]*}"}"
+        case "$t" in
+            '' | '#'*) continue ;;
+        esac
+        case "$line" in
+            required_checks:*) key=required_checks ;;
+            allow_unverified_required:*) key=allow_unverified_required ;;
+            [[:space:]]*)
+                case "$t" in
+                    -*) die_usage ".claude/ci-wait.yml: required_checks needs a comma-separated value on the same line (a YAML list is not read)" ;;
+                esac
+                die_usage ".claude/ci-wait.yml: indented line '$line' — keys are read only at column 0"
+                ;;
+            *) die_usage ".claude/ci-wait.yml: unrecognised line '$line' — the known keys are required_checks and allow_unverified_required, written 'key: value'" ;;
+        esac
+        case "$seen" in
+            *" $key "*) die_usage ".claude/ci-wait.yml: $key is set more than once" ;;
+        esac
+        seen="$seen$key "
+    done <"$1"
+}
+
+if [ -n "$config_file" ]; then
+    yaml_check_keys "$config_file"
+    if v="$(yaml_scalar allow_unverified_required "$config_file")"; then
+        case "$v" in
+            true) file_allow_unverified=1 ;;
+            false) ;;
+            *) die_usage ".claude/ci-wait.yml: allow_unverified_required must be true or false, got '$v'" ;;
+        esac
+    fi
+    if v="$(yaml_scalar required_checks "$config_file")"; then
+        [ -n "$v" ] ||
+            die_usage ".claude/ci-wait.yml: required_checks needs a comma-separated value on the same line (a YAML list is not read)"
+        rest="$v,"
+        while [ -n "$rest" ]; do
+            name="${rest%%,*}"
+            rest="${rest#*,}"
+            name="${name#"${name%%[![:space:]]*}"}"
+            name="${name%"${name##*[![:space:]]}"}"
+            [ -n "$name" ] ||
+                die_usage ".claude/ci-wait.yml: required_checks has an empty name in '$v'"
+            case "$name" in
+                *\"* | *\'*) die_usage ".claude/ci-wait.yml: required_checks has an unbalanced or stray quote in '$v' — quote the whole value, not each name" ;;
+            esac
+            case "$ignored_names" in
+                *"
+$name
+"*)
+                    # The caller excused it (a tiered review wait, #1329): the
+                    # full run, not this wait, proves that gate. Flag/env names
+                    # in the same conflict stay a usage error above.
+                    command printf "ci-wait: .claude/ci-wait.yml requires '%s', but this wait ignores it — not required here\n" "$name" >&2
+                    continue
+                    ;;
+            esac
+            case "$required_names" in
+                *"
+$name
+"*) continue ;;
+            esac
+            add_required "$name"
+            file_required_n=$((file_required_n + 1))
+            command printf "ci-wait: .claude/ci-wait.yml requires: %s\n" "$name" >&2
+        done
+    fi
+fi
 [ -n "$ignored_gen" ] || ignored_gen="empty"
 case "$require_checks" in
     0 | 1) ;;
@@ -656,15 +863,26 @@ while :; do
         if [ "$polled" = pat-refused ]; then
             source="actions"
             command printf '%s\n' "ci-wait: checks API refused this token (fine-grained PAT: checks=read is App-only); falling back to GitHub Actions runs on the PR head — commit statuses and third-party app checks are NOT covered (--require-checks-api disables this)" >&2
-            if [ "$required_n" -gt 0 ] && [ "$allow_unverified" = 0 ]; then
+            # The file's allow_unverified_required covers only its OWN
+            # declarations (#1342); a flag/env name needs the flag/env opt-in.
+            if [ "$allow_unverified" = 0 ] && { [ "$cli_required_n" -gt 0 ] ||
+                { [ "$file_required_n" -gt 0 ] && [ "$file_allow_unverified" = 0 ]; }; }; then
                 # Fail closed (#1347): a declared gate that cannot be seen must
                 # not read as passed. Exit 3 is "never a green" to every caller.
                 command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) (%s) cannot be verified — refusing rather than judging by workflow runs; pass --allow-unverified-required (or LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1) to accept an unverified result, which then prints required_verified=0\n' \
                     "$required_n" "$required_jq" >&2
+                # File-only declarations have a repo-level opt-in too; say so.
+                [ "$cli_required_n" -gt 0 ] ||
+                    command printf 'ci-wait: every declaration here comes from .claude/ci-wait.yml — its allow_unverified_required: true opts in for its own names\n' >&2
                 exit 3
             fi
+            # Name the opt-in that actually applied, so a required_verified=0
+            # is traced to the flag/env or to the checked-in file.
+            opt_in_by="--allow-unverified-required"
+            [ "$allow_unverified" = 1 ] ||
+                opt_in_by=".claude/ci-wait.yml allow_unverified_required: true"
             [ "$required_n" -eq 0 ] ||
-                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only (--allow-unverified-required); the result carries required_verified=0\n' "$required_n" >&2
+                command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only (%s); the result carries required_verified=0\n' "$required_n" "$opt_in_by" >&2
         fi
     fi
     if [ "$source" = actions ]; then

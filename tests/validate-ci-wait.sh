@@ -62,7 +62,8 @@ source_fragments "$SCRIPT_DIR/ci-wait" \
     10-checks-api.sh \
     20-actions-fallback.sh \
     30-head-pinning.sh \
-    40-rerun-cross-check.sh
+    40-rerun-cross-check.sh \
+    50-repo-config.sh
 
 # --- Run all tests ----------------------------------------------------------
 
@@ -120,5 +121,18 @@ run_fragment_test test_require_check_usage_errors "bad --require-check / env nam
 run_fragment_test test_required_checks_fail_closed_in_fallback "declared required checks fail closed under the PAT fallback (#1347)"
 run_fragment_test test_allow_unverified_required_opt_in "--allow-unverified-required / env opt-in -> required_verified=0"
 run_fragment_test test_required_verified_on_checks_path "checks-API pass -> required_verified=1, none declared -> -"
+run_fragment_test test_repo_config_reaches_worktree ".claude/ci-wait.yml reaches the waiter from a linked worktree (#1342)"
+run_fragment_test test_repo_config_absent_is_unchanged "no file / no repo / --repo -> unchanged"
+run_fragment_test test_repo_config_comma_list "ci-wait.yml comma list declares every name, once"
+run_fragment_test test_repo_config_ignored_name_is_dropped "a file name the caller ignores is dropped, a flag name is not"
+run_fragment_test test_repo_config_pat_fallback "allow_unverified_required covers the file's names only (#1347)"
+run_fragment_test test_repo_config_malformed_is_usage_error "a malformed ci-wait.yml is exit 2, never 'none declared'"
+run_fragment_test test_repo_config_unreadable_fails_closed "an unreadable ci-wait.yml or a git failure is exit 3, never 'none declared'"
+run_fragment_test test_repo_config_parser_shapes "ci-wait.yml parser: CRLF, quotes, column-0 keys, opt-in alone"
+run_fragment_test test_repo_config_git_warning_on_success "a git warning on success does not drop the declaration"
+run_fragment_test test_repo_config_librarian_declares_merge_gate "librarian's committed ci-wait.yml declares Merge gate (AC1)"
+run_fragment_test test_repo_config_bare_and_git_dir "a bare repo or a cwd inside .git is not newly refused (AC2)"
+run_fragment_test test_repo_config_unusual_gitdir_fails_closed "a gitdir that is not <worktree>/.git fails closed, never guesses"
+run_fragment_test test_repo_config_core_worktree_reads_configured_tree "core.worktree: the configured work tree's declaration is read"
 
 generate_report
