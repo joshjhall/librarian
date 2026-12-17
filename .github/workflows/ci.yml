@@ -1218,20 +1218,24 @@ jobs:
           check_gate "bsd-probe" "${BSD_RESULT}" \
             "bsd-probe is skipped for fork PRs by design (#684); checkout pulls the PR HEAD, so the probe would be untrusted contributor code on the runner. It runs on maintainer push to an in-repo branch."
 
-          # A bsd-probe CANCELLED WITH ZERO STEPS never got a macOS runner (#1431):
+          # A bsd-probe that ended with ZERO STEPS never got a macOS runner (#1431):
           # every one measured ended exactly 15m02s after creation, a queue
-          # ceiling, not this job's timeout. check_gate above has ALREADY set
+          # ceiling, not this job's timeout. `needs` reports that as
+          # `abandoned` (the jobs API says `cancelled`), measured on every
+          # historical case and on PR #1439's own run, so both trigger the
+          # lookup; the step count, not the label, decides the wording.
+          # A `failure` never does: it ran. check_gate above has ALREADY set
           # rc=1 for it and this block never touches rc: it only names the
           # cause and the retry, so a cancellation still cannot pass. If the
           # API is unreadable, the generic refusal stands unexplained.
-          if [ "${BSD_RESULT}" = "cancelled" ]; then
+          if [ "${BSD_RESULT}" = "abandoned" ] || [ "${BSD_RESULT}" = "cancelled" ]; then
             bsd_steps="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
               --jq '[.jobs[] | select(.name == env.BSD_JOB_NAME) | (.steps | length)] | first // "unknown"' 2>/dev/null)" ||
               bsd_steps="unknown"
             if [ "${bsd_steps}" = "0" ]; then
               echo "::error::bsd-probe was cancelled before any step ran: no macOS runner was assigned within the queue limit. That is infrastructure, not a BSD failure, but it is still refused. bsd-probe-retry.yml may re-run it automatically (bounded in bin/bsd-probe-retry.sh); by hand: gh run rerun ${GITHUB_RUN_ID} --failed"
             else
-              echo "::notice::bsd-probe's cancellation is not the no-runner shape (steps: ${bsd_steps:-unknown}); treat it as a real cancellation."
+              echo "::notice::bsd-probe's '${BSD_RESULT}' result is not the no-runner shape (steps: ${bsd_steps:-unknown}); treat it as a real cancellation."
             fi
           fi
 

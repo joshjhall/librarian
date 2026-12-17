@@ -52,6 +52,16 @@ attempts in the same window sometimes queued 5–10 minutes. Back-to-back retrie
 both hit the ceiling (49595914560 a1+a2, 50007624003 a1+a2), which is why the
 automatic retry is bounded rather than assumed to work.
 
+### `needs` calls it `abandoned`, not `cancelled`
+
+The jobs API reports these jobs as `conclusion: cancelled`. Inside the workflow,
+`needs.bsd-probe.result` reports **`abandoned`**: `bsd-probe: abandoned` in the
+Merge gate log of runs 49941604650, 50005849474 and 50007624003. The first version
+of the gate classifier keyed on `cancelled` and so never fired. PR #1439's own run
+(50100147437, 2026-12-17 16:23, abandoned after 15m02s, 0 steps) exposed it. The
+gate now looks up the step count for both labels. `bin/bsd-probe-retry.sh` reads the
+jobs API, so `cancelled` is correct there.
+
 ## Change under measurement
 
 - `merge-gate` still refuses a cancellation. It now names it as a missing runner and

@@ -427,6 +427,15 @@ test_zero_step_cancellation_is_named_and_still_red() {
         return 0
     }
     local out
+    # `abandoned` is what `needs.bsd-probe.result` actually reports for a job
+    # that never got a runner: measured on every historical case and on PR
+    # #1439's own run, while the jobs API calls the same job `cancelled`. A
+    # classifier keyed on `cancelled` alone shipped and never fired.
+    out="$(GH_STUB_MODE=steps:0 run_gate success success full success abandoned false)"
+    assert_contains "$out" "rc=1" "a 0-step ABANDONED bsd-probe is still refused"
+    assert_contains "$out" "before any step ran" "and named as no-runner: the shape needs really reports"
+    assert_contains "$out" "bsd-probe result 'abandoned'" "with the generic refusal too"
+
     out="$(GH_STUB_MODE=steps:0 run_gate success success full success cancelled false)"
     assert_contains "$out" "rc=1" "a 0-step cancellation is STILL refused — never a silent pass"
     assert_contains "$out" "before any step ran" "the refusal names the no-runner cause"
@@ -447,6 +456,8 @@ test_cancellation_with_steps_is_not_called_no_runner() {
     assert_contains "$out" "rc=1" "a cancellation after steps ran is refused"
     assert_not_contains "$out" "before any step ran" "and is NOT described as a missing runner"
     assert_contains "$out" "steps: 3" "the notice records the step count it saw"
+    out="$(GH_STUB_MODE=steps:3 run_gate success success full success abandoned false)"
+    assert_not_contains "$out" "before any step ran" "nor an abandoned job whose steps ran"
 
     out="$(GH_STUB_MODE=other:0 run_gate success success full success cancelled false)"
     assert_contains "$out" "rc=1" "a job-name mismatch is refused"
@@ -505,7 +516,7 @@ run_test test_no_admin_bypass_merge_in_plugins "no plugin spells gh pr merge --a
 run_test test_upstream_failure_still_refused_on_full "executed: an upstream failure is refused on a full run"
 run_test test_bsd_job_name_binding_matches_the_job "BSD_JOB_NAME matches bsd-probe's display name (#1431)"
 run_test test_actions_read_is_job_scoped "actions: read is scoped to merge-gate only (#1431)"
-run_test test_zero_step_cancellation_is_named_and_still_red "executed: a 0-step bsd-probe cancellation is named, with its retry, and still red"
+run_test test_zero_step_cancellation_is_named_and_still_red "executed: a 0-step abandoned/cancelled bsd-probe is named, with its retry, and still red"
 run_test test_cancellation_with_steps_is_not_called_no_runner "executed: a cancellation after steps ran is not called no-runner"
 run_test test_unreadable_api_keeps_the_generic_refusal "executed: an unreadable API keeps the generic refusal"
 run_test test_real_bsd_failure_still_reds_the_gate "executed: a real bsd-probe failure still reds the gate (AC2)"
