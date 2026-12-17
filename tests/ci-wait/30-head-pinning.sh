@@ -180,7 +180,18 @@ test_gh_hint_on_every_verb() {
     : >"$SB/hint"
     run_cw 7 --level 3
     assert_exit 3 "$RC" "hinted embedded phrase still fails loud"
-    # stderr-classified arm 2: the PAT refusal still enters the Actions fallback.
+    # ...and still rc-gated: the phrase at an exit other than 1 fails loud.
+    reset 'NOCHECKS_RC2'
+    : >"$SB/hint"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "hinted 'no checks reported' at rc 2 still fails loud"
+    # stderr-classified arm 2: the PAT refusal still enters the Actions fallback,
+    # and only at rc 1.
+    reset 'PAT403_RC2'
+    : >"$SB/hint"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "hinted PAT refusal at rc 2 still fails loud"
+    assert_equals "0" "$(runs_calls)" "no fallback off a hinted non-1 exit"
     reset 'PAT403'
     : >"$SB/hint"
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
@@ -249,7 +260,9 @@ test_gh_stderr_temp_files_are_removed() {
     assert_contains "$OUT" "did not answer" "the timeout is named"
     assert_equals "" "$(command ls -A "$tdir")" "no temp file left after a 124"
     # _gh_split EXECs gh so the pid bounded_run kills IS gh: the hung call must
-    # be gone, not orphaned behind a killed subshell.
+    # be gone, not orphaned behind a killed subshell. No race: bounded_run
+    # `wait`s on that pid before returning, which reaps it, so a live pid here
+    # is a process that survived the kill.
     if [ -s "$SB/hang.pid" ]; then
         if command kill -0 "$(command cat "$SB/hang.pid")" 2>/dev/null; then
             command kill -KILL "$(command cat "$SB/hang.pid")" 2>/dev/null || :
