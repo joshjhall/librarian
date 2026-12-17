@@ -110,7 +110,7 @@ pane_is_fork() {
 # WHY IT EARNS ITS OWN CLASS. This widget takes DIFFERENT keystrokes from the
 # single-question prompt, and the documented brokers fail on it in ways that
 # RESOLVE THE GATE WRONG rather than merely failing:
-#   - The plan-gate broker (`tmux send-keys -t golem-{N} 1 Enter`) assumes one
+#   - The plan-gate broker (`tmux send-keys -t =golem-{N}: 1 Enter`) assumes one
 #     question. Observed live: a digit did nothing in one incident and landed on
 #     the WRONG question in another (the widget needs `↑/↓`+`Enter`), and after
 #     an out-of-order answer `Tab` cycled between the answered question and the
@@ -284,7 +284,7 @@ pane_is_multi_question_form() {
     # entirely, so prefer a scrollback read when the caller named a session.
     window=""
     if [ -n "$sess" ] && command -v tmux >/dev/null 2>&1; then
-        wide="$(tmux capture-pane -p -S -"$pane_scrollback_lines" -t "$sess" 2>/dev/null || true)"
+        wide="$(tmux capture-pane -p -S -"$pane_scrollback_lines" -t "=$sess:" 2>/dev/null || true)"
         [ -n "$wide" ] && window="$wide"
     fi
     # Fallback (and the no-session path): today's visible-pane tail.
@@ -533,7 +533,7 @@ pane_prompt_line_class() {
         command echo "unknown"
         return 0
     }
-    pane="$(tmux capture-pane -p -e -t "$sess" 2>/dev/null || true)"
+    pane="$(tmux capture-pane -p -e -t "=$sess:" 2>/dev/null || true)"
     if [ -z "$pane" ]; then
         command echo "unknown"
         return 0

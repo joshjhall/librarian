@@ -636,7 +636,7 @@ holds (any one missing ⇒ keep waiting and keep surfacing):
 First **stop the golem** — this step is realization-specific (mirroring
 `container-protocol.md` § Teardown):
 
-- **Worktree golem (Mode 2)** — `tmux kill-session -t golem-{N}`. (This is the
+- **Worktree golem (Mode 2)** — `tmux kill-session -t =golem-{N}`. (This is the
   mid-flight takeover, before merge/prune, so kill the `golem-{N}` session
   directly rather than via `worktree-rm.sh`.)
 - **Container golem (Mode 3)** — there is **no** host `golem-{N}` session to
