@@ -630,9 +630,14 @@ gh_bounded() {
     local errf rc=0
     GH_OUT=""
     GH_ERR=""
+    # No temp file means gh is never run, so report it here, not through a
+    # caller's "gh … failed (exit N): <gh stderr>" line, which would credit gh
+    # with a failure it never had. `exit 3`, not a return: every call sits in a
+    # poll's `$( )`, so it ends that poll and the run exits 3 — the same code it
+    # would reach called directly.
     errf="$(command mktemp 2>/dev/null)" || {
-        GH_ERR="ci-wait: cannot create a temp file for gh's stderr"
-        return 2
+        command printf 'ci-wait: cannot create a temp file for gh'"'"'s stderr (TMPDIR=%s) — gh was not run\n' "${TMPDIR:-/tmp}" >&2
+        exit 3
     }
     GH_OUT="$(bounded_run "$POLL_TIMEOUT_SECS" _gh_split "$errf" "$@")" || rc=$?
     GH_ERR="$(command cat "$errf" 2>/dev/null)" || :

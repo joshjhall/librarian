@@ -225,6 +225,7 @@ test_gh_hint_on_every_verb() {
     run_cw 7 --level 3
     assert_exit 3 "$RC" "hinted gh error -> exit 3"
     assert_contains "$OUT" "bad gateway" "gh's diagnostic is still quoted"
+    assert_contains "$OUT" "gh stderr: hint:" "hint mode is live: the hint really reached ci-wait"
     # gh_diag quotes BOTH streams when both carry text: the unreadable stdout
     # and gh's own stderr diagnostic.
     reset 'BOTH'
@@ -266,6 +267,12 @@ test_gh_stderr_temp_files_are_removed() {
     OUT="$(cw_env TMPDIR="$tdir" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
     assert_exit 0 "$RC" "a hinted pass under a private TMPDIR"
     assert_equals "" "$(command ls -A "$tdir")" "no temp file left after a normal run"
+    reset 'ERROR'
+    : >"$SB/hint"
+    RC=0
+    OUT="$(cw_env TMPDIR="$tdir" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "a hinted gh failure under a private TMPDIR"
+    assert_equals "" "$(command ls -A "$tdir")" "no temp file left after a gh failure"
     reset 'HANG'
     RC=0
     OUT="$(cw_env TMPDIR="$tdir" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
@@ -292,6 +299,9 @@ test_gh_stderr_temp_files_are_removed() {
     OUT="$(cw_env TMPDIR="$SB/no-such-dir" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
     assert_exit 3 "$RC" "an unusable TMPDIR -> exit 3"
     assert_contains "$OUT" "cannot create a temp file" "the cause is named"
+    assert_contains "$OUT" "gh was not run" "it says gh never ran"
+    assert_not_contains "$OUT" "gh stderr:" "the failure is not credited to gh's stderr"
+    assert_not_contains "$OUT" "failed (exit" "nor to a gh exit code"
     assert_not_contains "$OUT" "result=" "no result when gh could not be called"
 }
 

@@ -317,6 +317,7 @@ test_pat_excusal_survives_gh_hint() {
     run_cw --ignore-check "Merge gate"
     assert_exit 3 "$RC" "a hinted run view failure -> exit 3"
     assert_contains "$OUT" "HTTP 502" "gh's run-view diagnostic is quoted past the hint"
+    assert_contains "$OUT" "gh stderr: hint:" "hint mode is live: the hint really reached ci-wait"
 }
 
 test_pat_same_name_required_and_ignored_is_usage() {
