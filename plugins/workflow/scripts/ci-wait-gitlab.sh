@@ -197,8 +197,9 @@ reducer() {
 }
 
 # glab_capture OUT ERR ARGS… — glab with stdout and stderr in SEPARATE files.
-# bounded_run merges its subject's streams; capturing inside the subject keeps
-# glab's stderr warnings out of the JSON the reducer parses (#1424's shape).
+# Capturing inside the subject puts each stream in its own file, so glab's
+# stderr warnings never reach the JSON the reducer parses (#1424's shape), and
+# bounded_run's own relay, discarded by glab_get, carries nothing it needs.
 glab_capture() {
     local out="$1" err="$2"
     shift 2

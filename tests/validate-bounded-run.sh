@@ -145,7 +145,7 @@ test_stderr_is_relayed() {
         skip_test "timeout(1) unavailable to bound the TEST itself"
         return 0
     fi
-    # The relay merges stdout and stderr; callers in this repo all use 2>&1.
+    # A 2>&1 caller still gets both streams, concatenated rather than interleaved.
     local out
     out="$(outer_bound 20 "
         source '$BR'
@@ -153,6 +153,52 @@ test_stderr_is_relayed() {
         printf 'out=%s\n' \"\$captured\"
     ")"
     assert_contains "$out" "out=oops" "the subject's stderr reaches a 2>&1 caller"
+
+    # A subject writing BOTH streams: a 2>&1 caller gets every byte, stdout
+    # first then stderr (the order both headers document), never a dropped half.
+    out="$(outer_bound 20 "
+        source '$BR'
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf A; printf B >&2; printf C' 2>&1)\"
+        printf 'both=[%s]\n' \"\$captured\"
+    ")"
+    assert_contains "$out" "both=[ACB]" "a 2>&1 caller gets all of stdout, then all of stderr"
+}
+
+# The relay keeps stdout and stderr APART (#1424). A merged relay put gh 2.106's
+# stderr `hint:` block into ci-full-run.sh's parsed PR head, because the caller's
+# `2>"$GH_ERR"` applied to bounded_run, not to the subject. Both halves are
+# asserted: stdout carries no stderr text, and the caller's stderr gets it.
+test_streams_stay_apart() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local out errf
+    errf="$(command mktemp)" || return 1
+    out="$(outer_bound 20 "
+        source '$BR'
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf hint >&2; printf value' 2>'$errf')\"
+        printf 'out=[%s]\n' \"\$captured\"
+        printf 'null=[%s]\n' \"\$(bounded_run 10 $REAL_BASH -c 'printf hint >&2; printf value' 2>/dev/null)\"
+    ")"
+    assert_contains "$out" "out=[value]" "a 2>file caller's capture is the subject's stdout alone"
+    assert_contains "$out" "null=[value]" "a 2>/dev/null caller's capture is the subject's stdout alone"
+    assert_equals "hint" "$(command cat "$errf")" "the subject's stderr reaches the caller's stderr"
+
+    # The same split on the two non-success paths, where a diagnostic matters
+    # most: a nonzero exit, and the bound firing (rc 124).
+    out="$(outer_bound 30 "
+        source '$BR'
+        rc=0
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf hint >&2; printf value; exit 3' 2>'$errf')\" || rc=\$?
+        printf 'fail=[%s] rc=%s err=[%s]\n' \"\$captured\" \"\$rc\" \"\$(command cat '$errf')\"
+        rc=0
+        captured=\"\$(bounded_run 2 $REAL_BASH -c 'printf hint >&2; printf value; sleep 30' 2>'$errf')\" || rc=\$?
+        printf 'bound=[%s] rc=%s err=[%s]\n' \"\$captured\" \"\$rc\" \"\$(command cat '$errf')\"
+    ")"
+    assert_contains "$out" "fail=[value] rc=3 err=[hint]" "a failing subject: stdout alone captured, stderr relayed, rc kept"
+    assert_contains "$out" "bound=[value] rc=124 err=[hint]" "a bounded-out subject: stdout alone captured, stderr relayed, rc 124"
+    command rm -f "$errf"
 }
 
 # bounded_run relays the subject's output with `cat`. Without `cat` the capture
@@ -195,6 +241,8 @@ run_test test_exit_status_is_the_subjects \
     "the subject's own exit status is returned"
 run_test test_stderr_is_relayed \
     "the subject's stderr is relayed to a 2>&1 caller"
+run_test test_streams_stay_apart \
+    "stdout and stderr are relayed apart, never merged (#1424)"
 run_test test_available_requires_the_relay \
     "bounded_run_available is false when cat (the output relay) is missing (#1097)"
 

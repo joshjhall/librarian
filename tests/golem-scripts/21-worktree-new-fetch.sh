@@ -126,7 +126,8 @@ test_worktree_new_base_fetch_success_is_quiet() {
     assert_equals "0|fetch --quiet -- origin main" \
         "$(command cat "$sb/fetch.log" 2>/dev/null)" \
         "the bounded fetch runs with GIT_TERMINAL_PROMPT=0 and remote before branch"
-    # bounded_run merges the fetch's streams; the arm relays them with >&2.
+    # bounded_run relays the fetch's stdout and stderr; the arm sends both to
+    # stderr with >&2.
     assert_contains "$RUN_STDERR" "stub-fetch-ran-ok" \
         "the fetch ran under the bound and its output was relayed to stderr"
     assert_not_contains "$RUN_STDOUT" "stub-fetch-ran-ok" \

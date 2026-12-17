@@ -61,8 +61,8 @@
 #      does not have — which is the same defect #961 was filed about, one layer
 #      down.
 #
-#      THE FIX: run the subject with its stdout/stderr on a TEMP FILE rather
-#      than on the caller's descriptors, then relay the file after the wait. No
+#      THE FIX: run the subject with its stdout and stderr on TEMP FILES rather
+#      than on the caller's descriptors, then relay them after the wait. No
 #      descendant ever holds the caller's pipe, so the substitution returns as
 #      soon as bounded_run itself is done — whatever survives the signal.
 #
@@ -75,16 +75,19 @@
 #      needs no signal topology at all, which is why it is the safe half of
 #      #961's suggested direction.
 #
-#      The relay preserves interleaving of stdout and stderr (both land in one
-#      file, in write order) but NOT their separation: a caller that redirects
-#      the two streams differently sees both on stdout. Every caller in this
-#      repo captures `2>&1`, so this is a no-op for them — but it is a real
-#      contract change, stated here rather than discovered.
+#      The relay keeps the streams APART: stdout to stdout, stderr to stderr,
+#      the same as the unbounded branch every caller falls back to. It used to
+#      merge them into one file on the claim that "every caller in this repo
+#      captures `2>&1`". That was false: ci-full-run.sh's `2>"$GH_ERR"` got
+#      nothing, and gh 2.106's stderr `hint:` block landed in the parsed PR head,
+#      which failed every tiered merge (#1424). What a `2>&1` caller loses is
+#      interleaving. It now gets all of stdout and then all of stderr.
 #
 # bash-3.2 clean, per CLAUDE.md § Runtime policy.
 
 # bounded_run SECONDS COMMAND [ARG...]
-#   Runs COMMAND with the caller's stdin/stdout/stderr. Returns the command's
+#   Runs COMMAND with stdin closed, relaying its stdout to stdout and its
+#   stderr to stderr once it exits. Returns the command's
 #   exit status, or 124 if SECONDS elapsed first.
 bounded_run() {
     local secs="$1"
@@ -93,17 +96,20 @@ bounded_run() {
 
     # The marker lives in a private temp dir so concurrent bounded_run calls in
     # one shell cannot read each other's verdict.
-    local mark_dir mark out rc=0 pid watcher
+    local mark_dir mark out err rc=0 pid watcher
     mark_dir="$(command mktemp -d 2>/dev/null)" || return 2
     mark="$mark_dir/fired"
     out="$mark_dir/out"
+    err="$mark_dir/err"
 
-    # See note (4). The subject's stdout/stderr go to a FILE, not to the
+    # See note (4). The subject's stdout and stderr go to two FILES, not to the
     # caller's descriptors, so no descendant of it can hold a command
-    # substitution's pipe open past the bound. stdin is closed for the same
-    # reason in reverse: a subject that inherits and blocks on the caller's
-    # stdin is a second way to outlive the bound.
-    "$@" >"$out" 2>&1 </dev/null &
+    # substitution's pipe open past the bound. Two files, not one: a caller that
+    # routes the streams apart (`2>/dev/null`, `2>"$err_file"`) must get them
+    # apart, or a diagnostic lands in the parsed value (#1424). stdin is closed
+    # for the same reason in reverse: a subject that inherits and blocks on the
+    # caller's stdin is a second way to outlive the bound.
+    "$@" >"$out" 2>"$err" </dev/null &
     pid=$!
 
     # See note (1): the redirect is what keeps a fast command fast.
@@ -137,6 +143,7 @@ bounded_run() {
     # output is complete and the exit status is already decided — and `cat`
     # cannot block, because the file has no writer left that we care about.
     [ -s "$out" ] && command cat "$out"
+    [ -s "$err" ] && command cat "$err" >&2
 
     command rm -rf "$mark_dir" 2>/dev/null
 
