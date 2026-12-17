@@ -58,7 +58,7 @@ It kills `golem-{N}` idempotently (ignore-if-absent), so a finished golem no
 longer lingers in `tmux ls` / `${CLAUDE_PLUGIN_ROOT}/scripts/golem-status.sh`
 after a merge+prune. The Phase P refill loop already calls `worktree-rm.sh` when
 a slot frees, so pooled golems get their sessions reaped automatically — no
-separate manual `tmux kill-session -t golem-{N}` is needed. A leftover
+separate manual `tmux kill-session -t =golem-{N}` is needed. A leftover
 `golem-*` session whose worktree is already gone is still cleaned by re-running
 `worktree-rm.sh {N}` (the worktree/branch steps no-op; the session is killed).
 

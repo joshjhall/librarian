@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Exact tmux targets gate (issue #1417).
+#
+# THE BUG THIS EXISTS FOR. tmux resolves a bare `-t name` by UNIQUE PREFIX when
+# no session has exactly that name. With golem-14 gone and golem-1409 alive,
+# `tmux capture-pane -t golem-14` reads golem-1409's pane (its state is then
+# attributed to golem-14), and `tmux send-keys -t golem-14` types into the WRONG
+# golem. Measured on tmux 3.5a by #1416/#1417. The exact forms never
+# prefix-match:
+#
+#   pane/window commands   -t "=golem-N:"   (#1416: a colonless `=name` is
+#                                            rejected here as "can't find pane")
+#   session commands       -t "=golem-N"
+#
+# WHY A GATE. ~15 call sites across scripts AND prose (an agent copies the
+# spelling it reads), so a per-site fixture cannot scale — this is a structural,
+# source-reading gate (memory: structural-gate-where-fixtures-dont-scale).
+#
+# THE RULES, applied per line of every tracked text file under plugins/:
+#   1. A line naming `tmux` and a PANE/WINDOW command (capture-pane, send-keys,
+#      set-option, show-options, display-message, select-pane, respawn-pane,
+#      pipe-pane, kill-pane, kill-window, new-window, split-window, resize-pane)
+#      must give `-t` a target starting with `=` and containing `:`.
+#   2. A line naming `tmux` and a SESSION command (has-session, kill-session,
+#      attach, attach-session) must give `-t` a target starting with `=` WHEN the
+#      target names a golem or is a shell variable. A literal non-golem name is
+#      out of scope by construction: the container docs' `docker exec … tmux
+#      attach -t claude` address the only session in a single-session container.
+#   A line carrying `lint-allow-tmux-target: <reason>` is exempt (e.g. a comment
+#   quoting the OLD spelling as history).
+#
+# LIMITS. Same-line only: a `-t` continued onto the next line is not seen. The
+# command word must appear on the line with `tmux`. Both hold for the corpus at
+# introduction; test_corpus_non_empty pins that the scan saw real call sites.
+#
+# Detection is awk (POSIX classes only, same on BSD and GNU). bash-3.2 clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "Exact tmux targets (#1417)"
+
+# Reserved "did not run" sentinel (#538, #571) — never a bare exit 0.
+SKIP_EXIT_CODE=77
+
+if ! command -v awk >/dev/null 2>&1; then
+    skip_test "GATE DID NOT RUN — awk not available (install awk to check tmux targets)"
+    generate_report
+    return "$SKIP_EXIT_CODE" 2>/dev/null || exit "$SKIP_EXIT_CODE"
+fi
+
+# scan_file <path> — print `path:line: reason: text` for every violation.
+# Also prints `#checked <n>` (the number of tmux -t lines judged) as the last
+# line, so callers can prove the scan was not vacuous.
+scan_file() {
+    awk -v path="$1" '
+        BEGIN { checked = 0 }
+        function target_after_t(s,   i, rest, tok) {
+            # first `-t` used as a flag: preceded by start or whitespace
+            if (!match(s, /(^|[[:space:]])-t[[:space:]]+/)) return "\001"
+            rest = substr(s, RSTART + RLENGTH)
+            if (match(rest, /^[^[:space:]]+/)) tok = substr(rest, 1, RLENGTH)
+            else tok = ""
+            # strip quoting and markdown backticks around the token
+            gsub(/^[`"\047]+/, "", tok)
+            gsub(/[`"\047,.;)]+$/, "", tok)
+            return tok
+        }
+        /lint-allow-tmux-target:/ { next }
+        /tmux/ {
+            line = $0
+            kind = ""
+            if (line ~ /tmux[^|;&]*(capture-pane|send-keys|set-option|show-options|display-message|select-pane|respawn-pane|pipe-pane|kill-pane|kill-window|new-window|split-window|resize-pane)/) kind = "pane"
+            else if (line ~ /tmux[^|;&]*(has-session|kill-session|attach-session|attach)/) kind = "session"
+            if (kind == "") next
+            # only the text after `tmux`, so a `-t` earlier on the line (another
+            # command) is not mistaken for this one
+            idx = index(line, "tmux")
+            tail = substr(line, idx)
+            t = target_after_t(tail)
+            if (t == "\001") next
+            checked++
+            if (kind == "pane") {
+                if (t !~ /^=/ || t !~ /:/)
+                    printf "%s:%d: pane/window target not =…: anchored (%s): %s\n", path, NR, t, line
+            } else {
+                if ((t ~ /golem/ || t ~ /\$/) && t !~ /^=/)
+                    printf "%s:%d: session target not =-anchored (%s): %s\n", path, NR, t, line
+            }
+        }
+        END { printf "#checked %d\n", checked }
+    ' "$1"
+}
+
+# corpus — tracked text files under plugins/ that mention tmux.
+corpus() {
+    (cd "$REPO_ROOT" && git ls-files -- plugins/ | while IFS= read -r f; do
+        case "$f" in *.sh | *.md | *.bash | *.yml | *.yaml | *.txt) ;; *) continue ;; esac
+        if command grep -l 'tmux' "$f" >/dev/null 2>&1; then printf '%s\n' "$f"; fi
+    done)
+}
+
+# scan_corpus — every violation across the corpus; sets SCAN_CHECKED.
+SCAN_CHECKED=0
+scan_corpus() {
+    local f out violations=""
+    SCAN_CHECKED=0
+    while IFS= read -r f; do
+        out="$(cd "$REPO_ROOT" && scan_file "$f")"
+        SCAN_CHECKED=$((SCAN_CHECKED + ${out##*#checked }))
+        out="$(printf '%s\n' "$out" | command sed '$d')"
+        [ -n "$out" ] && violations="${violations}${out}"$'\n'
+    done <<EOF
+$(corpus)
+EOF
+    SCAN_VIOLATIONS="$violations"
+}
+
+# fixture_violations <content> — scan a planted file, print its violations.
+fixture_violations() {
+    local tmp
+    tmp="$(mktemp)"
+    printf '%s\n' "$1" >"$tmp"
+    scan_file "$tmp" | command sed '$d'
+    rm -f "$tmp"
+}
+
+test_plugins_tree_clean() {
+    scan_corpus
+    if [ -n "$SCAN_VIOLATIONS" ]; then
+        _fail "bare tmux golem targets in plugins/ — spell -t \"=golem-N:\" (pane/window) or -t \"=golem-N\" (session); see this file's header" "$SCAN_VIOLATIONS"
+    fi
+}
+
+test_corpus_non_empty() {
+    scan_corpus
+    # 20+ judged call sites at introduction; a floor well under that still
+    # catches a broken matcher that judges nothing.
+    if [ "$SCAN_CHECKED" -lt 10 ]; then
+        _fail "only $SCAN_CHECKED tmux -t lines judged — the matcher is not seeing the corpus (vacuous scan)"
+    fi
+}
+
+test_negative_pane_targets_fire() {
+    local c out
+    for c in \
+        'tmux capture-pane -p -t "$sess" 2>/dev/null' \
+        'tmux send-keys -t "golem-$n" Enter' \
+        'tmux send-keys -t golem-{N} 1 Enter' \
+        '`tmux send-keys -t golem-{N} …`' \
+        'tmux capture-pane -p -t "=golem-$n" 2>/dev/null' \
+        'tmux set-option -t "$sess" @x y' \
+        'tmux display-message -p -t claude "#S"'; do
+        out="$(fixture_violations "$c")"
+        if [ -z "$out" ]; then _fail "pane-target violation not detected: $c"; fi
+    done
+}
+
+test_negative_session_targets_fire() {
+    local c out
+    for c in \
+        'tmux has-session -t "golem-$N" 2>/dev/null' \
+        'tmux kill-session -t golem-{N}' \
+        'exec tmux attach -t "$sess"' \
+        'tmux has-session -t "$golem"'; do
+        out="$(fixture_violations "$c")"
+        if [ -z "$out" ]; then _fail "session-target violation not detected: $c"; fi
+    done
+}
+
+test_positive_controls_pass() {
+    local c out
+    for c in \
+        'tmux capture-pane -p -S -"$n" -t "=$sess:" 2>/dev/null' \
+        'tmux send-keys -t "=golem-$n:" -l -- "$text"' \
+        '`tmux send-keys -t =golem-{N}: 1 Enter`' \
+        'tmux set-option -t =golem-$n: $opt val' \
+        'tmux has-session -t "=golem-$N" 2>/dev/null' \
+        'tmux kill-session -t =golem-{N}' \
+        'docker exec -it ctr tmux attach -t claude' \
+        'tmux has-session -t claude 2>/dev/null' \
+        'tmux new-session -d -s golem-$n' \
+        '# `tmux has-session -t "$sess"` was the old guard  # lint-allow-tmux-target: history'; do
+        out="$(fixture_violations "$c")"
+        if [ -n "$out" ]; then _fail "false positive on a correct/exempt spelling: $c" "$out"; fi
+    done
+}
+
+run_test test_plugins_tree_clean "no bare golem tmux targets under plugins/"
+run_test test_corpus_non_empty "the scan judged real tmux call sites (not vacuous)"
+run_test test_negative_pane_targets_fire "negative fixtures: bare pane/window targets fire"
+run_test test_negative_session_targets_fire "negative fixtures: bare golem/variable session targets fire"
+run_test test_positive_controls_pass "positive controls: exact, container-literal, and exempt spellings pass"
+
+generate_report

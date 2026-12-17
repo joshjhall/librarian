@@ -926,7 +926,7 @@ tmux_kill_outcome() {
 # ignore-if-absent: a missing session (or no tmux at all) is a clean no-op.
 #
 # Kill UNCONDITIONALLY rather than has-session-then-kill (#486): the old guard
-# `tmux has-session -t "$sess"` raced the golem's own `claude … ; claude …`
+# `tmux has-session -t "$sess"` raced the golem's own `claude … ; claude …`  # lint-allow-tmux-target: quotes the removed guard
 # self-teardown and intermittently reported the session absent while it lingered
 # a beat longer, so the kill was skipped and the session leaked. `kill-session`
 # is the very operation the guard protected and is already a safe no-op on a

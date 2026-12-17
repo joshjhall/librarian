@@ -171,7 +171,9 @@ case "$1" in
         # WRONG session — a hardcoded literal, an off-by-one in a multi-session
         # loop — would pass every assertion. $MQ_STUB_SESSION names the session
         # that owns the text (default golem-9).
-        if [ "$_target" != "${MQ_STUB_SESSION:-golem-9}" ]; then
+        # The target arrives in the exact pane form `=name:` (#1417); a bare
+        # name would prefix-match a sibling on real tmux, so it gets nothing.
+        if [ "$_target" != "=${MQ_STUB_SESSION:-golem-9}:" ]; then
             exit 0
         fi
         # Reject a malformed `-S` depth the way real tmux does. The matcher
@@ -765,7 +767,8 @@ case "$1" in
                 # session it is iterating rather than a stale or hardcoded one —
                 # which a single-session harness could never catch (#1010
                 # review cycle 2).
-                if [ "$_target" != "${FAKE_PANE_TEXT_S_SESSION:-golem-9}" ]; then
+                # The target is the exact pane form `=name:` (#1417).
+                if [ "$_target" != "=${FAKE_PANE_TEXT_S_SESSION:-golem-9}:" ]; then
                     exit 0
                 fi
                 command printf '%s\n' "${FAKE_PANE_TEXT_S-${FAKE_PANE_TEXT:-}}"
