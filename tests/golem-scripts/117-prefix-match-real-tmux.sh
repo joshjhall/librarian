@@ -6,9 +6,11 @@
 # reads 1409's pane and a bare send-keys types into 1409. The scripts now spell
 # pane targets `=golem-N:` and session targets `=golem-N`. These cases plant
 # exactly that topology on a private tmux server and drive the real script
-# functions: each must refuse golem-14 rather than act on golem-1409. A control
-# per case runs the OLD bare spelling and proves it DID resolve to 1409, so the
-# fixture really is the prefix-match shape and not a vacuous dead target.
+# functions: each must refuse golem-14 rather than act on golem-1409. The first
+# case runs the OLD bare spelling and proves it DID resolve to 1409, so the
+# fixture really is the prefix-match shape and not a vacuous dead target; each
+# later case also aims the same function at the LIVE golem-1409 and proves it
+# acts there, so a function that failed to load cannot pass by doing nothing.
 #
 # Isolation and the tmux-absent policy (skip on a dev box, FAIL under CI) are
 # 116-owner-real-tmux.sh's: this fragment reuses its _rt_need_tmux and _rt_tmux,
@@ -104,6 +106,18 @@ test_prefix_real_tmux_mode_check_send_does_not_hit_sibling() {
     assert_contains "$pane" "MARKER-1409" "control: golem-1409's pane is still readable"
     assert_not_contains "$pane" "SENT-BY-VERIFY-SEND" "verify_send for golem-14 typed nothing into golem-1409"
     assert_not_contains "$pane" "SENT-BY-VERIFY-TEXT" "verify_text for golem-14 typed nothing into golem-1409"
+    # Positive control: the same calls aimed at the LIVE golem-1409 do type into
+    # it. Without this, a source failure (function undefined, exit 127) would pass
+    # every assertion above while sending nothing anywhere.
+    _pm_call "$sb" "$SCRIPTS/golem-mode-check.sh" \
+        'SLEEP=true; _pm_ok() { return 0; }; verify_send golem-1409 _pm_ok CONTROL-VERIFY-SEND Enter'
+    assert_exit 0 "$PM_RC" "control: verify_send golem-1409 succeeds on the live session"
+    _pm_call "$sb" "$SCRIPTS/golem-mode-check.sh" \
+        'SLEEP=true; verify_text golem-1409 CONTROL-VERIFY-TEXT'
+    command sleep 0.3
+    pane="$(_pm_capture "$sb" =golem-1409:)"
+    assert_contains "$pane" "CONTROL-VERIFY-SEND" "control: verify_send typed into the live golem-1409"
+    assert_contains "$pane" "CONTROL-VERIFY-TEXT" "control: verify_text typed into the live golem-1409"
     _pm_teardown "$sb"
 }
 
