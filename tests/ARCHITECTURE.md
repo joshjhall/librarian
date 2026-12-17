@@ -211,9 +211,9 @@ that the TSV contract is shared with.
   is a skip locally but a failure in CI, where `LIBRARIAN_PYTEST_REQUIRED=1` is
   set.
 - **Ratchet.** `lint-python-unit-tests.sh` (shard `10-portability`) fails a new
-  non-port tool that has no module, or whose module defines no test. It also fails a `python-unit.baseline` entry
-  whose module now exists, a stale entry, and a baselined port. The baseline
-  only shrinks.
+  non-port tool that has no module, or whose module defines no test. It also
+  fails a `python-unit.baseline` entry whose module now exists, a stale entry,
+  and a baselined port. The baseline only shrinks.
 - **Pins.** Versions are read through `bin/python-test-pin.sh`, and
   `validate-python-test-pin.sh` pins pytest to the repo-baseline slice.
 - **Coverage.** The CI `coverage` job runs the suite with
