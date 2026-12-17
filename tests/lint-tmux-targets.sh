@@ -119,13 +119,19 @@ scan_file() {
             else return
             found = 0
             for (i = i + 1; i <= n; i++) {
-                tok = w[i]
+                tok = clean(w[i])
+                # `--` ends option parsing: what follows is send-keys TEXT, never
+                # a target, however dash-led it is (`-- -test`).
+                if (tok == "--") break
                 if (tok ~ /^-[[:alpha:]]*t$/) {
                     if (i < n) { t = clean(w[i + 1]); found = 1 }
                     break
                 }
-                if (tok ~ /^-[[:alpha:]]*t[^[:space:]]/ && tok !~ /^--/) {
-                    t = clean(substr(tok, index(tok, "t") + 1))
+                # Attached value only on a bare `-t` (`-tX`, `-t"$x"`): a letter
+                # cluster with trailing characters (`-latest`, `-state`) is
+                # text or another option, not a target.
+                if (tok ~ /^-t[^[:space:]]/) {
+                    t = clean(substr(tok, 3))
                     found = 1
                     break
                 }
@@ -238,6 +244,9 @@ test_negative_pane_targets_fire() {
         'tmux capture-pane -p -tgolem-7' \
         'tmux send-keys -t"$sess" Enter' \
         'tmux -L sock capture-pane -p -t golem-7' \
+        'tmux -S /tmp/s capture-pane -p -t golem-7' \
+        'tmux -f /dev/null -L x send-keys -t golem-7 Enter' \
+        'tmux -2 -u capture-pane -p -t "$sess"' \
         'tmux new-window & tmux send-keys -t golem-7 Enter'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "pane-target violation not detected: $c"; fi
@@ -272,6 +281,9 @@ test_positive_controls_pass() {
         'tmux has-session -t claude 2>/dev/null' \
         'tmux new-session -d -s golem-$n' \
         'tmux capture-pane -pt "=golem-$n:"' \
+        'tmux -2 -L x capture-pane -p -t "=golem-1:"' \
+        'tmux send-keys -t "=golem-1:" -- -latest -state -test' \
+        'tmux send-keys -l -latest' \
         'tmux send-keys -t"=$sess:" Enter' \
         'tmux new-window -d & tmux kill-session -t =golem-1' \
         'tmux has-session -t "=golem-$n" 2>/dev/null && tmux capture-pane -p -t "=golem-$n:" || true' \
