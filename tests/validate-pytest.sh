@@ -115,6 +115,26 @@ test_hanging_uv_probe_is_bounded() {
     assert_true "[ $elapsed -lt 15 ]" "the probe was bounded (took ${elapsed}s, stub sleeps 30s)"
 }
 
+# A REAL python3 >= 3.11 cut off from site-packages (-I -S), so pytest is NOT
+# importable. The stub above exits 1 unconditionally and so could not catch a
+# probe that passes without importing anything; this one can (#1409 review).
+test_real_python3_without_pytest_is_no_runner() {
+    local sb real
+    real="$(command -v python3 2>/dev/null)" || {
+        skip_test "no python3 on this host"
+        return 0
+    }
+    if ! "$real" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        skip_test "python3 is older than 3.11"
+        return 0
+    fi
+    stub_dir sb
+    plant "$sb" python3 "exec '$real' -I -S \"\$@\""
+    run_stubbed "$sb"
+    assert_equals "$SKIP_EXIT_CODE" "$RUN_RC" \
+        "python3>=3.11 with no importable pytest is not a runner (the probe imports it)"
+}
+
 # --- the real run ------------------------------------------------------------
 
 REAL_RC=0
@@ -143,6 +163,7 @@ run_test test_required_turns_skip_into_failure "LIBRARIAN_PYTEST_REQUIRED=1 make
 run_test test_failing_uv_probe_falls_through "a failing uv probe falls through to the skip"
 run_test test_python3_without_pytest_is_no_runner "python3 without pytest is not a runner"
 run_test test_hanging_uv_probe_is_bounded "a hanging uv probe is bounded"
+run_test test_real_python3_without_pytest_is_no_runner "a real python3 without pytest is not a runner"
 
 if [ "$REAL_RC" -eq "$SKIP_EXIT_CODE" ]; then
     skip_test "GATE DID NOT RUN — no pytest runner (install uv, or pytest under python3>=3.11)"

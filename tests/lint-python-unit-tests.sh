@@ -13,6 +13,9 @@
 #   retire         a baselined tool's module now exists (delete the entry)
 #   stale          a baselined path is no longer tracked
 #   port           a baselined path is a patterns.py port (never needs a module)
+#   empty          a module exists but defines no test (`def test_*` or
+#                  `class Test*`): existence alone would let a zero-byte file
+#                  retire a tool with no coverage at all
 # plus a non-vacuity floor: a corpus of zero tools fails rather than reading clean.
 #
 # A lint-* gate, so tests/lib/narrow.sh always runs it on narrowed pushes.
@@ -36,6 +39,12 @@ module_for() {
     command printf '%s/test_%s.py\n' "$TEST_DIR_REL" "$(command printf '%s' "$base" | command tr '-' '_')"
 }
 
+# has_tests <file> — true when the module defines at least one pytest test.
+# A FILE grep, not a pipe, so -q is safe under pipefail.
+has_tests() {
+    command grep -Eq '^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test_|^[[:space:]]*class[[:space:]]+Test' "$1"
+}
+
 # scan <root> — print one `<direction>\t<path>\t<detail>` row per violation and
 # a trailing `corpus\t<N>` row. Returns 1 on any violation, including N == 0.
 scan() {
@@ -51,8 +60,12 @@ scan() {
         [ -n "$path" ] || continue
         n=$((n + 1))
         module="$(module_for "$path")"
-        if [ ! -f "$root/$module" ] &&
-            ! command printf '%s\n' "$baseline" | command grep -Fx -- "$path" >/dev/null; then
+        if [ -f "$root/$module" ]; then
+            if ! has_tests "$root/$module"; then
+                command printf 'empty\t%s\t%s defines no test_ function or Test class\n' "$path" "$module"
+                bad=1
+            fi
+        elif ! command printf '%s\n' "$baseline" | command grep -Fx -- "$path" >/dev/null; then
             command printf 'untested\t%s\tno %s (and not in %s)\n' "$path" "$module" "$BASELINE_REL"
             bad=1
         fi
@@ -135,6 +148,12 @@ fixture() {
     printf -v "$__out" '%s' "$dir"
 }
 
+# module <dir> <name> — a test module that defines one test.
+module() {
+    command mkdir -p "$1/tests/python"
+    command printf 'def test_it():\n    assert True\n' >"$1/tests/python/$2"
+}
+
 # baseline <dir> [path...] — write a baseline with a comment header, a blank
 # line (both must be ignored), and the given entries.
 baseline() {
@@ -160,8 +179,7 @@ test_repo_is_clean() {
 test_green_control() {
     local fx
     fixture fx plugins/a/tools/new-tool.py plugins/a/tools/old.py plugins/a/x/patterns.py
-    command mkdir -p "$fx/tests/python"
-    : >"$fx/tests/python/test_new_tool.py"
+    module "$fx" test_new_tool.py
     baseline "$fx" plugins/a/tools/old.py
     run_scan "$fx"
     assert_equals "0" "$SCAN_RC" "tested tool + baselined tool + exempt port is clean (hyphen maps to _)"
@@ -180,8 +198,7 @@ test_new_untested_tool_fails() {
 test_baselined_tool_with_module_fails() {
     local fx
     fixture fx plugins/a/tools/old.py
-    command mkdir -p "$fx/tests/python"
-    : >"$fx/tests/python/test_old.py"
+    module "$fx" test_old.py
     baseline "$fx" plugins/a/tools/old.py
     run_scan "$fx"
     assert_equals "1" "$SCAN_RC" "a baseline entry whose module now exists fails"
@@ -191,8 +208,7 @@ test_baselined_tool_with_module_fails() {
 test_stale_baseline_entry_fails() {
     local fx
     fixture fx plugins/a/tools/kept.py
-    command mkdir -p "$fx/tests/python"
-    : >"$fx/tests/python/test_kept.py"
+    module "$fx" test_kept.py
     baseline "$fx" plugins/a/tools/deleted.py
     run_scan "$fx"
     assert_equals "1" "$SCAN_RC" "a baseline entry for an untracked path fails"
@@ -216,11 +232,21 @@ test_empty_corpus_fails() {
     assert_contains "$SCAN_OUT" "corpus	0" "and reports the empty corpus"
 }
 
+test_empty_module_fails() {
+    local fx
+    fixture fx plugins/a/tools/hollow.py
+    command mkdir -p "$fx/tests/python"
+    command printf '"""docstring only, no tests."""\nimport os\n' >"$fx/tests/python/test_hollow.py"
+    baseline "$fx"
+    run_scan "$fx"
+    assert_equals "1" "$SCAN_RC" "a module that defines no test does not count as coverage"
+    assert_contains "$SCAN_OUT" "empty	plugins/a/tools/hollow.py" "and names it"
+}
+
 test_untracked_tool_is_ignored() {
     local fx
     fixture fx plugins/a/tools/tracked.py
-    command mkdir -p "$fx/tests/python"
-    : >"$fx/tests/python/test_tracked.py"
+    module "$fx" test_tracked.py
     : >"$fx/plugins/a/tools/scratch.py"
     baseline "$fx"
     run_scan "$fx"
@@ -234,6 +260,7 @@ run_test test_baselined_tool_with_module_fails "(b) a baseline entry whose modul
 run_test test_stale_baseline_entry_fails "a stale baseline entry fails"
 run_test test_baselined_port_fails "a baselined patterns.py port fails"
 run_test test_empty_corpus_fails "an empty corpus fails"
+run_test test_empty_module_fails "a module with no test function fails"
 run_test test_untracked_tool_is_ignored "untracked .py files are ignored"
 
 generate_report

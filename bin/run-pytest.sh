@@ -54,8 +54,12 @@ probe_uv() {
 
 probe_python3() {
     command -v python3 >/dev/null 2>&1 || return 1
-    python3 -c "import sys; sys.exit(sys.version_info < (3, 11)); import $modules" \
-        >/dev/null 2>&1
+    # Version check and import as SEPARATE statements: `sys.exit(cond); import x`
+    # on one line exits before the import ever runs, so it never tested pytest.
+    python3 -c "import sys
+if sys.version_info < (3, 11):
+    sys.exit(1)
+import $modules" >/dev/null 2>&1
 }
 
 if probe_uv; then
