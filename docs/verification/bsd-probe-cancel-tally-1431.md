@@ -57,7 +57,10 @@ automatic retry is bounded rather than assumed to work.
 - `merge-gate` still refuses a cancellation. It now names it as a missing runner and
   prints `gh run rerun <id> --failed`.
 - `.github/workflows/bsd-probe-retry.yml` → `bin/bsd-probe-retry.sh` re-runs a run
-  whose only red is a 0-step bsd-probe cancellation, at most twice (attempt < 3).
+  whose only red is a 0-step bsd-probe cancellation, **once** (from attempt 1). One
+  because the re-run uses `GITHUB_TOKEN`, and whether its completion fires
+  `workflow_run` again is unverified. Record that on the first live firing (does an
+  attempt-2 completion produce a bsd-probe-retry run?) before raising the bound.
 - It runs from the default branch, so it is live only after merge. Its first real
   firing is the end-to-end proof, and it belongs in the table below.
 

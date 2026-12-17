@@ -147,12 +147,12 @@ test_attempt_bound_stops_the_loop() {
     local out
     fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
     out="$(retry 777 2)"
-    assert_equals "1" "$(reran)" "attempt 2 still retries"
-    out="$(retry 777 3)"
-    assert_equals "0" "$(reran)" "attempt 3 is the last automatic one: no retry"
+    assert_equals "0" "$(reran)" "attempt 2 is past the default bound: exactly ONE automatic retry"
     assert_contains "$out" "gh run rerun 777 --failed" "and names the manual retry"
-    out="$(BSD_RETRY_MAX_ATTEMPTS=2 retry 777 2)"
-    assert_equals "0" "$(reran)" "the bound is configurable"
+    out="$(retry 777 5)"
+    assert_equals "0" "$(reran)" "any later attempt is refused too"
+    out="$(BSD_RETRY_MAX_ATTEMPTS=3 retry 777 2)"
+    assert_equals "1" "$(reran)" "the bound is configurable"
 }
 
 test_missing_job_is_a_noop() {

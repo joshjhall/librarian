@@ -15,20 +15,25 @@
 #     a real BSD result: neither is retried);
 #   - no other job except the Merge gate is red (when something else failed, a
 #     re-run cannot make the run green, so it would only burn a queue slot);
-#   - attempt < BSD_RETRY_MAX_ATTEMPTS (default 3, so at most two automatic
-#     retries: a persistent outage still ends red, and the Merge gate's message
-#     names the manual retry).
+#   - attempt < BSD_RETRY_MAX_ATTEMPTS (default 2: ONE automatic retry, from
+#     attempt 1 only). A persistent outage still ends red, and the Merge gate's
+#     message names the manual retry. The default is deliberately one, not
+#     more: the re-run is started with GITHUB_TOKEN, and whether its completion
+#     fires workflow_run again is not established (GitHub suppresses most
+#     GITHUB_TOKEN-caused events). With a bound of 2 the behavior is the same
+#     either way: if the chain does fire for attempt 2, it stops here. Measure
+#     before raising it (docs/verification/bsd-probe-cancel-tally-1431.md).
 # Every other case prints why it did nothing and exits 0. A gh error exits
 # non-zero: loud in the retry workflow, and never able to turn a gate green.
 #
 # Env: GH_REPO (or a git checkout) for gh's repo resolution;
 #      BSD_JOB_NAME (default "BSD/macOS regex probe", the bsd-probe display name);
-#      BSD_RETRY_MAX_ATTEMPTS (default 3).
+#      BSD_RETRY_MAX_ATTEMPTS (default 2).
 set -euo pipefail
 
 BSD_JOB_NAME="${BSD_JOB_NAME:-BSD/macOS regex probe}"
 GATE_JOB_NAME="Merge gate"
-max_attempts="${BSD_RETRY_MAX_ATTEMPTS:-3}"
+max_attempts="${BSD_RETRY_MAX_ATTEMPTS:-2}"
 
 say() { command printf 'bsd-probe-retry: %s\n' "$*"; }
 

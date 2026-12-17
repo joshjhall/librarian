@@ -4,8 +4,9 @@ name: bsd-probe no-runner retry
 # (#1431). The macOS queue drops a job that waits too long: it ends `cancelled`
 # with 0 steps, and merge-gate refuses it exactly like a real BSD failure. That
 # refusal stays (#947). This workflow only types the `gh run rerun --failed` an
-# operator would. bin/bsd-probe-retry.sh decides; at most two automatic retries,
-# so a persistent outage still ends red.
+# operator would. bin/bsd-probe-retry.sh decides; exactly one automatic retry
+# (from attempt 1), so a persistent outage still ends red. One, because a
+# GITHUB_TOKEN re-run may not fire workflow_run again; see that script's header.
 #
 # workflow_run executes THIS file from the default branch and checks out the
 # default branch, never the PR's code, so `actions: write` is never exposed to
