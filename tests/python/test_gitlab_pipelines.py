@@ -306,17 +306,39 @@ def test_page_cap_applies_per_chain(tmp_path, run_main):
 def test_undecodable_or_deep_input_is_exit_3(tmp_path, run_main, raw, needle):
     f = tmp_path / "p.json"
     f.write_bytes(raw)
-    for argv in (["rows", "--page-size", "3", str(f)], ["head", str(f)]):
+    for argv in (
+        ["rows", "--page-size", "3", str(f)],
+        ["head", str(f)],
+        ["reduce", "--sha", HEAD, "--chain", str(f)],
+    ):
         rc, out, err = run_main(gp, argv)
         assert rc == 3, f"{argv[0]}: never a traceback (exit 1 means 'pipeline failed')"
         assert out == ""
         assert needle in err
 
 
-def test_overlong_digit_run_is_usage_error(run_main):
-    rc, _, err = run_main(gp, ["rows", "--page-size", "9" * 5000, "x.json"])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["rows", "--page-size", "9" * 5000, "x.json"],
+        ["reduce", "--sha", HEAD, "--max-pages", "9" * 5000, "--chain", "x.json"],
+    ],
+)
+def test_overlong_digit_run_is_usage_error(run_main, argv):
+    rc, _, err = run_main(gp, argv)
     assert rc == 2
     assert len(err) < 2000, "the bad value is truncated in the message"
+
+
+def test_head_sha_with_trailing_newline_is_exit_3(tmp_path, run_main):
+    f = write(tmp_path, "mr.json", {"sha": HEAD + "\n"})
+    rc, out, _ = run_main(gp, ["head", f])
+    assert (rc, out) == (3, "")
+
+
+def test_sha_arg_with_trailing_newline_is_usage_error(run_main):
+    rc, _, _ = run_main(gp, ["reduce", "--sha", HEAD + "\n", "--chain", "x.json"])
+    assert rc == 2
 
 
 def test_unexpected_exception_is_exit_3(monkeypatch, run_main):

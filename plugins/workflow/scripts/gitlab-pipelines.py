@@ -63,7 +63,8 @@ from collections.abc import Iterable
 
 GREEN = frozenset({"success", "skipped"})
 RED = frozenset({"failed", "canceled"})
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# Applied with fullmatch: `$` would also accept a trailing newline.
+SHA_RE = re.compile(r"[0-9a-f]{40}")
 DEFAULT_PAGE_SIZE = 100
 DEFAULT_MAX_PAGES = 10
 
@@ -112,7 +113,7 @@ def head_sha(doc: object, where: str = "merge request") -> str:
     if not isinstance(doc, dict):
         raise InputError(f"{where}: expected a JSON object, got {type(doc).__name__}")
     sha = require(doc, "sha", str, where)
-    if not SHA_RE.match(sha):
+    if not SHA_RE.fullmatch(sha):
         raise InputError(f"{where}: sha is not a 40-char hex commit: {sha!r}")
     return sha
 
@@ -250,7 +251,7 @@ def cmd_reduce(args: list[str]) -> list[str]:
     if files:
         raise UsageError(f"unexpected argument {files[0]!r}; pass pages with --chain")
     sha = flags.get("--sha", [None])[-1]
-    if sha is None or not SHA_RE.match(sha):
+    if sha is None or not SHA_RE.fullmatch(sha):
         raise UsageError(f"--sha must be a 40-char lowercase hex sha, got {sha!r}")
     size_arg = flags.get("--page-size", [str(DEFAULT_PAGE_SIZE)])[-1]
     pages_arg = flags.get("--max-pages", [str(DEFAULT_MAX_PAGES)])[-1]
