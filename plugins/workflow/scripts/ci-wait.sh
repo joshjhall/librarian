@@ -179,7 +179,10 @@ env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
 # holds, as literal byte strings, every C0 control but TAB/LF/CR, DEL, the
 # UTF-8 C1 controls, and the zero-width/bidi/isolate/BOM set #1390 strips. Pure
 # bash on purpose: no tr/sed that a stripped PATH could remove, no bracket class
-# whose meaning moves with the locale.
+# whose meaning moves with the locale. A RAW 8-bit C1 byte (a lone 0x9B) is
+# deliberately not listed: under LC_ALL=C bash matches bytes, and 0x80-0x9F are
+# also UTF-8 continuation bytes, so it would corrupt valid text (this file's own
+# em-dash is \342\200\224). UTF-8 terminals do not honour a lone one.
 EXCERPT_CTL=()
 for _o in 001 002 003 004 005 006 007 010 013 014 016 017 020 021 022 023 \
     024 025 026 027 030 031 032 033 034 035 036 037 177; do

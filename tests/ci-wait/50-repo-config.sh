@@ -242,8 +242,22 @@ test_repo_config_excerpts_are_sanitized() {
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_exit 2 "$RC" "a long unknown line is a usage error"
-    assert_contains "$OUT" "..." "the excerpt marks its cut"
-    assert_not_contains "$OUT" "unknown_$long" "the whole line is not echoed"
+    # The exact cut: 200 characters, then `...`, then the closing quote. USAGE
+    # holds `NAME]...` too, so a bare "..." would pass with no truncation at all.
+    long="unknown_$long"
+    assert_contains "$OUT" "'${long:0:200}...'" "the excerpt is cut at 200 chars and marked"
+    assert_not_contains "$OUT" "'${long:0:201}" "and not one character later"
+    # DEL and a BOM mid-line, and an ESC inside a declared check name, which is
+    # announced on stderr rather than refused.
+    mk_cfg "$(command printf 'odd: a\177b\357\273\277c')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_contains "$OUT" "'odd: a?b?c'" "DEL and a BOM are shown as '?'"
+    mk_cfg "$(command printf 'required_checks: Bu\033ild')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 2
+    assert_not_contains "$OUT" "$esc" "no ESC byte from an announced check name"
+    assert_contains "$OUT" "requires: Bu?ild" "the announced name is neutralised"
     # git stderr quoted by die_config: an ESC there is neutralised as well.
     mk_cfg 'required_checks: Merge gate' || return 0
     gitstub="$SB/gitstub-esc"
