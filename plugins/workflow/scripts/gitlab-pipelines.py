@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""gitlab-pipelines — parse raw `glab api` JSON for ci-wait-gitlab.sh (#1432).
+
+The GitLab waiter's bash loop owns the clock, the bounded `glab` calls and the
+ci-wait-timeout.sh verdicts; every JSON parse lives HERE, where it is unit
+tested (tests/python/test_gitlab_pipelines.py). `glab api` has no `--jq`, and a
+caller-supplied `python3 -c` one-liner is the exact shape that broke: on
+2026-12-17 a SyntaxError on every poll read as "pending" until the ceiling.
+So any input this module cannot read with certainty is exit 3, NEVER pending.
+
+Subcommands (stdout is bare `key=value` lines):
+
+  head FILE
+      FILE is `glab api projects/:id/merge_requests/<iid>`. Prints
+      `sha=<40-hex>` — the MR's current head commit.
+
+  rows --page-size N FILE
+      FILE is one raw pipeline-list page. Prints `rows=<n>` and `full=0|1`
+      (full = the page holds page-size rows, so another page may follow). The
+      waiter's paging loop decides whether to fetch page N+1 from this.
+
+  reduce --sha SHA [--page-size N] [--max-pages M] --chain F1[,F2...]...
+      Each --chain is ONE endpoint's pages, in page order (repeatable; one per
+      endpoint read). Prints `result=pass|fail|pending`, `pipelines=<n>` and
+      `summary=<...>`.
+
+Pagination (#1432 amendment): the MR pipeline list is not sha-filterable, so a
+long-lived MR can exceed one page. Every chain must be COMPLETE before it is
+reduced: each page but the last is full, and the last is short (an empty page
+after an exactly-full one counts). A chain whose last page is still full is
+incomplete — exit 3, and when it already holds M pages that is the page cap.
+Only a read that could not be completed is exit 3; a long list is not.
+
+Reduction rules:
+  * Pipelines from every FILE are unioned by `id`, then only those whose `sha`
+    equals SHA are kept: the list endpoints also return pipelines for earlier
+    shas after a fix push, and those say nothing about this head.
+  * The latest pipeline (highest id) per `ref` is kept. One push routinely
+    creates a branch `push` pipeline AND a `merge_request_event` pipeline on
+    `refs/merge-requests/<iid>/head` — different refs, so BOTH must be green;
+    reading only one of them can pass while the other runs or has failed. A
+    newer pipeline on the SAME ref (a re-run) supersedes the older one.
+  * zero pipelines -> pending (CI has not registered yet; never a pass);
+    any failed/canceled -> fail (a failure beats pending);
+    any status outside the green ALLOWLIST (success, skipped) -> pending,
+    which covers running/created/manual and any status GitLab adds later;
+    otherwise -> pass.
+
+Limit: merged-results pipelines run on a merge commit, so their `sha` is not
+the head sha and they are ignored. An MR whose only pipelines are merged-results
+ends pending at the ceiling — the safe direction, never a false pass.
+
+Exit codes: 0 ok; 2 usage; 3 unreadable input (bad JSON, wrong shape, a missing
+or mistyped field, or a page chain that is incomplete or hit the page cap).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections.abc import Iterable
+
+GREEN = frozenset({"success", "skipped"})
+RED = frozenset({"failed", "canceled"})
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+DEFAULT_PAGE_SIZE = 100
+DEFAULT_MAX_PAGES = 10
+
+USAGE = """Usage: gitlab-pipelines.py head FILE
+       gitlab-pipelines.py rows --page-size N FILE
+       gitlab-pipelines.py reduce --sha SHA [--page-size N] [--max-pages M]
+                                  --chain F1[,F2...] [--chain ...]"""
+
+
+class InputError(Exception):
+    """Input that cannot be read with certainty: always exit 3."""
+
+
+class UsageError(Exception):
+    """Bad arguments: exit 2."""
+
+
+def load_json(path: str) -> object:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        raise InputError(f"cannot read {path}: {exc}") from exc
+    if not text.strip():
+        raise InputError(f"{path}: empty response")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise InputError(f"{path}: not JSON ({exc.msg} at line {exc.lineno})") from exc
+
+
+def require(obj: dict, key: str, kind: type, where: str) -> object:
+    if key not in obj:
+        raise InputError(f"{where}: missing field '{key}'")
+    value = obj[key]
+    # bool is an int subclass; an id of `true` is not an id.
+    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+        got = type(value).__name__
+        raise InputError(f"{where}: field '{key}' is {got}, expected {kind.__name__}")
+    return value
+
+
+def head_sha(doc: object, where: str = "merge request") -> str:
+    if not isinstance(doc, dict):
+        raise InputError(f"{where}: expected a JSON object, got {type(doc).__name__}")
+    sha = require(doc, "sha", str, where)
+    if not SHA_RE.match(sha):
+        raise InputError(f"{where}: sha is not a 40-char hex commit: {sha!r}")
+    return sha
+
+
+def as_page(doc: object, where: str) -> list:
+    if not isinstance(doc, list):
+        raise InputError(f"{where}: expected a JSON array, got {type(doc).__name__}")
+    return doc
+
+
+def parse_pipelines(doc: object, where: str) -> list[dict]:
+    out = []
+    for i, item in enumerate(as_page(doc, where)):
+        at = f"{where}[{i}]"
+        if not isinstance(item, dict):
+            raise InputError(f"{at}: expected an object, got {type(item).__name__}")
+        out.append(
+            {
+                "id": require(item, "id", int, at),
+                "sha": require(item, "sha", str, at),
+                "ref": require(item, "ref", str, at),
+                "status": require(item, "status", str, at),
+            }
+        )
+    return out
+
+
+def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
+    """Parse one endpoint's pages; exit-3 unless the chain is provably complete."""
+    if len(files) > max_pages:
+        raise InputError(f"{len(files)} pages exceeds the {max_pages}-page cap")
+    out: list[dict] = []
+    for n, f in enumerate(files, 1):
+        page = as_page(load_json(f), f)
+        last = n == len(files)
+        rows = len(page)
+        if not last and rows < page_size:
+            raise InputError(
+                f"{f}: page {n} holds {rows} < {page_size} rows but more pages follow"
+            )
+        if last and rows >= page_size:
+            if n >= max_pages:
+                raise InputError(
+                    f"page cap hit: {n} full pages of {page_size}; "
+                    "the list may continue past it"
+                )
+            raise InputError(
+                f"{f}: last page {n} is full ({rows} rows); "
+                "the list may continue — incomplete read"
+            )
+        out.extend(parse_pipelines(page, f))
+    return out
+
+
+def select(pipelines: Iterable[dict], sha: str) -> list[dict]:
+    """Union by id, keep `sha`, then the latest pipeline per ref; sorted by id."""
+    by_id = {p["id"]: p for p in pipelines}
+    latest: dict[str, dict] = {}
+    for p in by_id.values():
+        if p["sha"] != sha:
+            continue
+        cur = latest.get(p["ref"])
+        if cur is None or p["id"] > cur["id"]:
+            latest[p["ref"]] = p
+    return sorted(latest.values(), key=lambda p: p["id"])
+
+
+def reduce_state(pipelines: list[dict]) -> str:
+    if not pipelines:
+        return "pending"
+    statuses = [p["status"] for p in pipelines]
+    if any(s in RED for s in statuses):
+        return "fail"
+    if any(s not in GREEN for s in statuses):
+        return "pending"
+    return "pass"
+
+
+def summary(pipelines: list[dict]) -> str:
+    return ",".join(f"{p['id']}:{p['ref']}:{p['status']}" for p in pipelines) or "-"
+
+
+def cmd_head(args: list[str]) -> list[str]:
+    if len(args) != 1:
+        raise UsageError("head takes exactly one FILE")
+    return [f"sha={head_sha(load_json(args[0]), args[0])}"]
+
+
+def positive_int(flag: str, v: str) -> int:
+    if not v.isdigit() or int(v) < 1:
+        raise UsageError(f"{flag} must be a positive integer, got {v!r}")
+    return int(v)
+
+
+Flags = dict[str, list[str]]
+
+
+def parse_flags(args: list[str], allowed: set[str]) -> tuple[Flags, list[str]]:
+    flags: dict[str, list[str]] = {}
+    files: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in allowed:
+            if i + 1 >= len(args):
+                raise UsageError(f"{a} needs a value")
+            flags.setdefault(a, []).append(args[i + 1])
+            i += 2
+        elif a.startswith("-"):
+            raise UsageError(f"unknown flag {a!r}")
+        else:
+            files.append(a)
+            i += 1
+    return flags, files
+
+
+def cmd_rows(args: list[str]) -> list[str]:
+    flags, files = parse_flags(args, {"--page-size"})
+    if "--page-size" not in flags or len(files) != 1:
+        raise UsageError("rows takes --page-size N and exactly one FILE")
+    size = positive_int("--page-size", flags["--page-size"][-1])
+    page = as_page(load_json(files[0]), files[0])
+    return [f"rows={len(page)}", f"full={1 if len(page) >= size else 0}"]
+
+
+def cmd_reduce(args: list[str]) -> list[str]:
+    flags, files = parse_flags(args, {"--sha", "--page-size", "--max-pages", "--chain"})
+    if files:
+        raise UsageError(f"unexpected argument {files[0]!r}; pass pages with --chain")
+    sha = flags.get("--sha", [None])[-1]
+    if sha is None or not SHA_RE.match(sha):
+        raise UsageError(f"--sha must be a 40-char lowercase hex sha, got {sha!r}")
+    size_arg = flags.get("--page-size", [str(DEFAULT_PAGE_SIZE)])[-1]
+    pages_arg = flags.get("--max-pages", [str(DEFAULT_MAX_PAGES)])[-1]
+    page_size = positive_int("--page-size", size_arg)
+    max_pages = positive_int("--max-pages", pages_arg)
+    chains = flags.get("--chain", [])
+    if not chains:
+        raise UsageError("reduce needs at least one --chain")
+    pipelines: list[dict] = []
+    for chain in chains:
+        pages = chain.split(",")
+        if any(not f for f in pages):
+            raise UsageError(f"--chain has an empty page path: {chain!r}")
+        pipelines.extend(read_chain(pages, page_size, max_pages))
+    kept = select(pipelines, sha)
+    return [
+        f"result={reduce_state(kept)}",
+        f"pipelines={len(kept)}",
+        f"summary={summary(kept)}",
+    ]
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv else 2
+    cmd, rest = argv[0], argv[1:]
+    try:
+        if cmd == "head":
+            lines = cmd_head(rest)
+        elif cmd == "rows":
+            lines = cmd_rows(rest)
+        elif cmd == "reduce":
+            lines = cmd_reduce(rest)
+        else:
+            raise UsageError(f"unknown subcommand {cmd!r}")
+    except UsageError as exc:
+        print(f"gitlab-pipelines: {exc}\n{USAGE}", file=sys.stderr)
+        return 2
+    except InputError as exc:
+        print(f"gitlab-pipelines: {exc}", file=sys.stderr)
+        return 3
+    for line in lines:
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,404 @@
+#!/usr/bin/env bash
+# CLI contract + end-to-end paths for plugins/workflow/scripts/ci-wait-gitlab.sh
+# (#1432). The reducer's rules are unit tested in
+# tests/python/test_gitlab_pipelines.py (#1408 convention); this suite pins what
+# only the shell entry point can get wrong: arguments, exit codes, the stdout
+# block, every glab call bounded, pagination, and tool errors reaching exit 3.
+#
+# The glab stub serves RAW glab output (JSON text, stderr noise, exit codes) per
+# endpoint, so every case runs through the script's own parsing — a stub that
+# pre-reduced the answer would leave the reduction untested (#1245's
+# mutation-testing note). The mutation cases at the end prove it: turning a tool
+# error into "pending", in either the shell or the reducer, flips the exit-3
+# cases.
+#
+# bash-3.2 clean; coreutils via `command`.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPTS="$REPO_ROOT/plugins/workflow/scripts"
+CWG="$SCRIPTS/ci-wait-gitlab.sh"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "ci-wait-gitlab.sh (#1432)"
+
+if ! command -v python3 >/dev/null 2>&1 ||
+    ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    skip_test "python3 >= 3.11 unavailable — the waiter's reducer cannot run"
+    generate_report
+    exit 77
+fi
+
+SB="$(command mktemp -d)"
+trap 'command rm -rf "$SB"' EXIT
+STUB_BIN="$SB/bin"
+command mkdir -p "$STUB_BIN"
+
+HEAD="$(command printf 'a%.0s' $(command seq 1 40))"
+OLD="$(command printf 'b%.0s' $(command seq 1 40))"
+MR=7
+MR_EP="projects/:id/merge_requests/$MR"
+MRP_EP="projects/:id/merge_requests/$MR/pipelines"
+
+# glab stub. `glab api ENDPOINT` answers from $CWG_FX/<key>, where <key> is the
+# endpoint with every non-alnum byte mapped to `_`. Per-call sequences: when
+# <key>.N exists for this key's Nth call it wins, so a head can move between
+# polls. Siblings: <key>.rc (exit code), <key>.err (stderr text), <key>.hang
+# (never answers). An endpoint with no fixture is exit 1, so an unexpected call
+# is loud. Every call is logged to $CWG_FX/calls.
+command cat >"$STUB_BIN/glab" <<'STUB'
+#!/usr/bin/env bash
+fx="${CWG_FX:?}"
+[ "$1" = api ] || { echo "stub: only 'glab api' is stubbed, got: $*" >&2; exit 64; }
+ep="$2"
+echo "$ep" >>"$fx/calls"
+key="$(printf '%s' "$ep" | tr -c 'A-Za-z0-9' '_')"
+n="$(grep -cxF "$ep" "$fx/calls")"
+[ -e "$fx/$key.hang" ] && exec sleep 5
+[ -e "$fx/$key.err" ] && cat "$fx/$key.err" >&2
+src="$fx/$key"
+[ -e "$fx/$key.$n" ] && src="$fx/$key.$n"
+if [ ! -e "$src" ]; then
+    echo "stub: no fixture for $ep" >&2
+    exit 1
+fi
+cat "$src"
+[ -e "$fx/$key.rc" ] && exit "$(cat "$fx/$key.rc")"
+exit 0
+STUB
+command chmod +x "$STUB_BIN/glab"
+
+key() { command printf '%s' "$1" | command tr -c 'A-Za-z0-9' '_'; }
+
+# new_case — a fresh fixture dir for one case.
+new_case() {
+    FX="$SB/fx.$RANDOM$RANDOM"
+    command mkdir -p "$FX"
+    : >"$FX/calls"
+}
+
+# fx ENDPOINT CONTENT [SUFFIX] — the raw answer for one endpoint.
+fx() { command printf '%s' "$2" >"$FX/$(key "$1")${3:-}"; }
+
+page_ep() { command printf '%s%sper_page=%s&page=%s' "$1" "$2" "${3:-100}" "$4"; }
+mrp() { page_ep "$MRP_EP" '?' "${2:-100}" "$1"; }
+shap() { page_ep "projects/:id/pipelines?sha=${3:-$HEAD}" '&' "${2:-100}" "$1"; }
+
+pl() { command printf '{"id":%s,"sha":"%s","ref":"%s","status":"%s","source":"push"}' "$1" "${4:-$HEAD}" "$3" "$2"; }
+
+# mr_case STATUS_JSON_FOR_MRP STATUS_JSON_FOR_SHAP — the MR at HEAD with the
+# two pipeline lists.
+mr_case() {
+    new_case
+    fx "$MR_EP" "{\"iid\":$MR,\"sha\":\"$HEAD\"}"
+    fx "$(mrp 1)" "$1"
+    fx "$(shap 1)" "$2"
+}
+
+# run_cwg ARGS… — run the waiter against the current fixtures; sets OUT, ERR, RC.
+run_cwg() {
+    RC=0
+    OUT="$(PATH="$STUB_BIN:$PATH" CWG_FX="$FX" LIBRARIAN_CI_WAIT_POLL_TIMEOUT="${POLL:-10}" \
+        bash "${CWG_UNDER_TEST:-$CWG}" "$@" 2>"$SB/err")" || RC=$?
+    ERR="$(command cat "$SB/err")"
+}
+
+val() {
+    command printf '%s\n' "$2" | command sed -n "s/^$1=//p"
+}
+
+PUSH_OK="$(pl 11 success feature/x)"
+MRE_OK="$(pl 12 success "refs/merge-requests/$MR/head")"
+
+# --- pass / fail / pending / no pipeline -----------------------------------------
+
+test_pass_prints_full_block() {
+    mr_case "[$MRE_OK]" "[$PUSH_OK,$MRE_OK]"
+    run_cwg "$MR" --level 3 --expect-head "$HEAD" --interval 0
+    assert_exit 0 "$RC" "every pipeline green -> exit 0"
+    assert_equals "pass" "$(val result "$OUT")" "result=pass"
+    assert_equals "$HEAD" "$(val head "$OUT")" "head= names the sha judged"
+    assert_equals "2" "$(val pipelines "$OUT")" "both refs counted, union deduped by id"
+    assert_equals "-" "$(val verdict "$OUT")" "no timing decision was needed"
+    for k in elapsed_min extensions_used ceiling_min; do
+        assert_contains "$OUT" "$k=" "stdout carries $k="
+    done
+    assert_contains "$ERR" "ci-wait-gitlab: pipelines 11:feature/x:success,12:" \
+        "one stderr line names the pipeline state"
+}
+
+test_fail_exit_1() {
+    mr_case "[$(pl 12 failed "refs/merge-requests/$MR/head")]" "[$PUSH_OK]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "a failed pipeline -> exit 1"
+    assert_equals "fail" "$(val result "$OUT")" "result=fail"
+}
+
+test_pending_stops_at_ceiling() {
+    mr_case "[]" "[$(pl 11 running feature/x)]"
+    run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+    assert_exit 9 "$RC" "still running at the ceiling -> exit 9"
+    assert_equals "pending" "$(val result "$OUT")" "result=pending"
+    assert_equals "stop" "$(val verdict "$OUT")" "the verdict came from ci-wait-timeout.sh"
+    assert_equals "45" "$(val ceiling_min "$OUT")" "ceiling_min is the helper's"
+}
+
+test_pending_checkpoint_at_l1() {
+    mr_case "[]" "[$(pl 11 running feature/x)]"
+    run_cwg "$MR" --level 1 --elapsed-min 15 --interval 0
+    assert_exit 8 "$RC" "L1 at the first checkpoint -> exit 8"
+}
+
+test_no_pipeline_yet_is_pending() {
+    mr_case "[]" "[]"
+    run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+    assert_exit 9 "$RC" "zero pipelines is pending, never pass"
+    assert_equals "0" "$(val pipelines "$OUT")" "pipelines=0"
+}
+
+test_two_pipelines_one_running_not_pass() {
+    mr_case "[$(pl 12 running "refs/merge-requests/$MR/head")]" "[$PUSH_OK]"
+    run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+    assert_exit 9 "$RC" "push green + MR pipeline running -> not pass"
+}
+
+test_two_pipelines_one_failed_not_pass() {
+    mr_case "[$MRE_OK]" "[$(pl 11 failed feature/x),$MRE_OK]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "MR pipeline green + push failed -> fail"
+}
+
+test_older_sha_ignored() {
+    mr_case "[$(pl 5 failed feature/x "$OLD"),$MRE_OK]" "[$PUSH_OK]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 0 "$RC" "an earlier sha's red pipeline does not fail this head"
+}
+
+test_sha_mode() {
+    new_case
+    fx "$(shap 1)" "[$PUSH_OK]"
+    run_cwg --sha "$HEAD" --level 3 --interval 0
+    assert_exit 0 "$RC" "--sha mode reads the sha's pipelines"
+    assert_equals "1" "$(command wc -l <"$FX/calls" | command tr -d ' ')" \
+        "--sha mode makes exactly one glab call (no MR reads)"
+}
+
+test_expect_head_lag_waits() {
+    mr_case "[$MRE_OK]" "[$PUSH_OK]"
+    fx "$MR_EP" "{\"iid\":$MR,\"sha\":\"$OLD\"}" .1
+    fx "$(shap 1 100 "$OLD")" "[$(pl 3 success feature/x "$OLD")]"
+    run_cwg "$MR" --level 3 --expect-head "$HEAD" --interval 0
+    assert_exit 0 "$RC" "passes once the MR head catches up"
+    assert_equals "$HEAD" "$(val head "$OUT")" "head= is the pinned sha, not the stale one"
+    assert_contains "$ERR" "not the expected $HEAD" "the lag is announced"
+}
+
+test_glab_stderr_noise_does_not_break_parsing() {
+    mr_case "[$MRE_OK]" "[$PUSH_OK]"
+    command printf 'A new version of glab is available\nwarning: deprecated\n' \
+        >"$FX/$(key "$(mrp 1)").err"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 0 "$RC" "glab's stderr is kept out of the parsed JSON"
+}
+
+# --- pagination ------------------------------------------------------------------
+
+test_two_page_mr_list() {
+    new_case
+    fx "$MR_EP" "{\"iid\":$MR,\"sha\":\"$HEAD\"}"
+    fx "$(mrp 1 2)" "[$(pl 1 success a "$OLD"),$(pl 2 success b "$OLD")]"
+    fx "$(mrp 2 2)" "[$(pl 12 failed "refs/merge-requests/$MR/head")]"
+    fx "$(shap 1 2)" "[$PUSH_OK]"
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "the head's failure on page 2 is seen"
+    assert_true "command grep -qxF '$(mrp 2 2)' '$FX/calls'" "Page 2 of the MR list was requested"
+}
+
+test_page_cap_is_exit_3() {
+    new_case
+    fx "$MR_EP" "{\"iid\":$MR,\"sha\":\"$HEAD\"}"
+    fx "$(mrp 1 2)" "[$(pl 1 success a "$OLD"),$(pl 2 success b "$OLD")]"
+    fx "$(mrp 2 2)" "[$(pl 3 success c "$OLD"),$(pl 4 success d "$OLD")]"
+    fx "$(shap 1 2)" "[$PUSH_OK]"
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=2 \
+        run_cwg "$MR" --level 3 --interval 0
+    assert_exit 3 "$RC" "a list running past the page cap is an incomplete read -> 3"
+    assert_contains "$ERR" "page cap hit" "the cap is named"
+    assert_true "! command grep -qxF '$(mrp 3 2)' '$FX/calls'" "No page past the cap is fetched"
+}
+
+# --- tool errors: exit 3, never pending ------------------------------------------
+# Each case is a function so the mutation tests below can replay it against a
+# mutant. They leave the fixtures in place and run the waiter at the ceiling, so
+# a tool error misread as pending would come back as 9, not 3.
+
+case_glab_nonzero() {
+    mr_case "[$MRE_OK]" "[$PUSH_OK]"
+    command printf '1' >"$FX/$(key "$(mrp 1)").rc"
+}
+case_unparseable() {
+    new_case
+    fx "$(shap 1)" "<html>502 Bad Gateway</html>"
+}
+case_missing_field() {
+    new_case
+    fx "$(shap 1)" '[{"id":11,"sha":"'"$HEAD"'","ref":"feature/x"}]'
+}
+case_auth_error_nonzero() {
+    mr_case "[$MRE_OK]" "[$PUSH_OK]"
+    command printf 'glab: 401 Unauthorized\n' >"$FX/$(key "$MR_EP").err"
+    command printf '1' >"$FX/$(key "$MR_EP").rc"
+}
+case_auth_error_body() {
+    new_case
+    fx "$(shap 1)" '{"message":"401 Unauthorized"}'
+}
+
+# run_tool_case NAME — set the case's fixtures up and run the waiter at the
+# ceiling. MR-mode cases have an MR fixture; the rest run in --sha mode.
+run_tool_case() {
+    "$1"
+    if [ -e "$FX/$(key "$MR_EP")" ]; then
+        run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+    else
+        run_cwg --sha "$HEAD" --level 3 --elapsed-min 45 --interval 0
+    fi
+}
+
+TOOL_CASES="case_glab_nonzero case_unparseable case_missing_field case_auth_error_nonzero case_auth_error_body"
+
+test_tool_errors_exit_3() {
+    local c
+    for c in $TOOL_CASES; do
+        run_tool_case "$c"
+        assert_exit 3 "$RC" "$c -> exit 3 (tool error, never pending)"
+        assert_equals "" "$OUT" "$c prints no result block"
+    done
+    run_tool_case case_auth_error_nonzero
+    assert_contains "$ERR" "401 Unauthorized" "glab's own error reaches stderr"
+}
+
+test_hang_is_bounded_exit_3() {
+    mr_case "[$MRE_OK]" "[$PUSH_OK]"
+    : >"$FX/$(key "$MR_EP").hang"
+    POLL=1 run_cwg "$MR" --level 3 --interval 0
+    assert_exit 3 "$RC" "a glab call past LIBRARIAN_CI_WAIT_POLL_TIMEOUT -> exit 3"
+    assert_contains "$ERR" "no answer within 1s" "the bound is named"
+}
+
+test_missing_python_exit_3() {
+    local nopy="$SB/nopy" t
+    command mkdir -p "$nopy"
+    for t in dirname mktemp sleep cat rm date; do
+        command ln -sf "$(command -v "$t")" "$nopy/$t"
+    done
+    command ln -sf "$STUB_BIN/glab" "$nopy/glab"
+    new_case
+    RC=0
+    OUT="$(PATH="$nopy" CWG_FX="$FX" "$BASH" "$CWG" --sha "$HEAD" --level 3 2>"$SB/err")" || RC=$?
+    assert_exit 3 "$RC" "no python3 -> exit 3, never a silent pending"
+    assert_contains "$(command cat "$SB/err")" "python3 not found" "the message is actionable"
+}
+
+# --- usage -----------------------------------------------------------------------
+
+test_usage_errors_exit_2() {
+    new_case
+    local args
+    for args in "" "--level 3" "7 --sha $HEAD --level 3" "--sha short --level 3" \
+        "--sha $HEAD --expect-head $HEAD --level 3" "x7 --level 3" \
+        "7 --level 3 --expect-head nope" "7 --level 3 --bogus" "7 8 --level 3"; do
+        RC=0
+        # shellcheck disable=SC2086  # word-split on purpose: each case is an argv
+        bash "$CWG" $args >/dev/null 2>&1 || RC=$?
+        assert_exit 2 "$RC" "usage error -> exit 2: '$args'"
+    done
+    RC=0
+    LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=0 bash "$CWG" 7 --level 3 >/dev/null 2>&1 || RC=$?
+    assert_exit 2 "$RC" "a zero page cap is a usage error"
+}
+
+test_bad_level_is_helpers_exit_2() {
+    mr_case "[]" "[]"
+    run_cwg "$MR" --level 7 --interval 0
+    assert_exit 2 "$RC" "ci-wait-timeout.sh owns --level; its usage error is ours"
+}
+
+# --- mutation: a tool error turned into "pending" must fail these cases ---------
+
+MUT="$SB/mut"
+command mkdir -p "$MUT"
+command cp "$SCRIPTS/ci-wait-gitlab.sh" "$SCRIPTS/gitlab-pipelines.py" \
+    "$SCRIPTS/bounded-run.sh" "$SCRIPTS/ci-wait-timeout.sh" \
+    "$SCRIPTS/threshold-check.sh" "$MUT/"
+
+# mutant_exits SCRIPT — the exit code of every tool case under SCRIPT.
+mutant_exits() {
+    local c codes=""
+    for c in $TOOL_CASES; do
+        CWG_UNDER_TEST="$1" run_tool_case "$c"
+        codes="$codes $RC"
+    done
+    command printf '%s' "${codes# }"
+}
+
+test_mutation_shell_tool_error_to_pending() {
+    local m="$MUT/shell"
+    command mkdir -p "$m"
+    command cp "$MUT"/* "$m/" 2>/dev/null || true
+    command sed 's/^    polled="\$(poll)" || exit 3$/    polled="$(poll)" || polled="result=pending\nhead=-"; polled="$(printf "%b" "$polled")"/' \
+        "$CWG" >"$m/ci-wait-gitlab.sh"
+    if command cmp -s "$CWG" "$m/ci-wait-gitlab.sh"; then
+        _fail "shell mutation did not apply — the anchor line moved"
+        return 0
+    fi
+    local codes
+    codes="$(mutant_exits "$m/ci-wait-gitlab.sh")"
+    assert_equals "9 9 9 9 9" "$codes" \
+        "mutant shell: every tool case reads as pending to the ceiling (exit 9), proving the exit-3 assertion bites"
+}
+
+test_mutation_reducer_tool_error_to_pending() {
+    local m="$MUT/py"
+    command mkdir -p "$m"
+    command cp "$MUT"/* "$m/" 2>/dev/null || true
+    # main()'s InputError arm is the only `return 3`.
+    if [ "$(command grep -c '^        return 3$' "$SCRIPTS/gitlab-pipelines.py")" != 1 ]; then
+        _fail "reducer mutation anchor is not unique — update the mutation"
+        return 0
+    fi
+    command sed 's/^        return 3$/        print("result=pending\\npipelines=0\\nsummary=-\\nsha=-\\nrows=0\\nfull=0"); return 0/' \
+        "$SCRIPTS/gitlab-pipelines.py" >"$m/gitlab-pipelines.py"
+    local c
+    for c in case_unparseable case_missing_field case_auth_error_body; do
+        CWG_UNDER_TEST="$m/ci-wait-gitlab.sh" run_tool_case "$c"
+        assert_exit 9 "$RC" "mutant reducer: $c reads as pending (proves the exit-3 assertion bites)"
+    done
+}
+
+run_test test_pass_prints_full_block "pass: exit 0 + the full key=value block + stderr state line"
+run_test test_fail_exit_1 "a failed pipeline -> exit 1"
+run_test test_pending_stops_at_ceiling "pending at the ceiling -> exit 9 (helper's verdict)"
+run_test test_pending_checkpoint_at_l1 "pending at an L1 checkpoint -> exit 8"
+run_test test_no_pipeline_yet_is_pending "no pipeline yet -> pending, never pass"
+run_test test_two_pipelines_one_running_not_pass "two pipelines on one sha, one running -> not pass"
+run_test test_two_pipelines_one_failed_not_pass "two pipelines on one sha, one failed -> fail"
+run_test test_older_sha_ignored "an older sha's pipeline is ignored"
+run_test test_sha_mode "--sha mode reads only the sha's pipelines"
+run_test test_expect_head_lag_waits "--expect-head: a lagging MR head is pending"
+run_test test_glab_stderr_noise_does_not_break_parsing "glab stderr warnings do not reach the parser"
+run_test test_two_page_mr_list "a 2-page MR pipeline list is read in full"
+run_test test_page_cap_is_exit_3 "the page cap -> exit 3, no page past it"
+run_test test_tool_errors_exit_3 "glab non-zero / unparseable / missing field / auth error -> exit 3"
+run_test test_hang_is_bounded_exit_3 "a hung glab call is bounded -> exit 3"
+run_test test_missing_python_exit_3 "no python3 -> exit 3"
+run_test test_usage_errors_exit_2 "usage errors -> exit 2"
+run_test test_bad_level_is_helpers_exit_2 "bad --level -> exit 2 from ci-wait-timeout.sh"
+run_test test_mutation_shell_tool_error_to_pending "mutation: shell tool error -> pending flips the exit-3 cases"
+run_test test_mutation_reducer_tool_error_to_pending "mutation: reducer tool error -> pending flips the exit-3 cases"
+
+generate_report
