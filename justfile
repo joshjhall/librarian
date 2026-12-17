@@ -82,8 +82,11 @@ fmt:
     ruff format plugins tests/python
 
 # Run the plugin tools' pytest unit tests (tests/python/, pinned via uv, #1409)
+# positional-arguments: "$@" keeps each argument intact (`-k "a and b"`), where
+# a {{ARGS}} interpolation would be re-split by the shell.
+[positional-arguments]
 pytest *ARGS:
-    bin/run-pytest.sh {{ARGS}}
+    bin/run-pytest.sh "$@"
 
 # Run the full local check suite (no network) — mirrors CI's gate jobs
 test:
