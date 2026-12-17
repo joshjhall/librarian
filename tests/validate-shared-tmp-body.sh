@@ -70,6 +70,18 @@ test_quoted_path_fires() {
     assert_contains "$OUT" "SKILL.md:2:" "single-quoted hit is named"
 }
 
+test_other_shared_scratch_fires() {
+    run_case 'gh issue create --body-file /var/tmp/a.md
+gh issue create -F /dev/shm/b.md
+gh issue create --body-file "$TMPDIR/c.md"
+gh issue create --body-file ${TMPDIR}/d.md'
+    assert_equals "1" "$RC" "/var/tmp, /dev/shm and TMPDIR bodies fail too"
+    assert_contains "$OUT" "SKILL.md:1:" "/var/tmp hit is named"
+    assert_contains "$OUT" "SKILL.md:2:" "/dev/shm hit is named"
+    assert_contains "$OUT" "SKILL.md:3:" "\$TMPDIR hit is named"
+    assert_contains "$OUT" "SKILL.md:4:" "\${TMPDIR} hit is named"
+}
+
 test_worktree_path_passes() {
     run_case 'gh issue create --body-file .claude/tmp/deferred-finding-1420-c1-1.md
 gh issue create -F ./tmp/x.md'
@@ -145,8 +157,8 @@ test_live_protocol_checks_present() {
     local df="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/deferred-findings.md"
     assert_equals "yes" "$(has_fixed "$df" '--body-file .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md')" \
         "the fallback publishes from the worktree-local body path"
-    assert_equals "yes" "$(has_fixed "$df" "command grep -Fx 'Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).' .claude/tmp/")" \
-        "the before-create check reads the body file"
+    assert_equals "yes" "$(has_fixed "$df" "tail -n 1 .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md | command grep -Fx 'Deferred from PR #{pr_number}")" \
+        "the before-create check reads the body file's LAST line"
     assert_equals "yes" "$(has_fixed "$df" "gh issue view {issue_number} --json body --jq .body | command grep -Fx")" \
         "the after-create check reads the published issue body"
 }
@@ -154,6 +166,7 @@ test_live_protocol_checks_present() {
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"
 run_test test_short_and_equals_forms_fire "-F / --body-file= -> 1, both named"
 run_test test_quoted_path_fires "quoted --notes-file / --body-file -> 1"
+run_test test_other_shared_scratch_fires "/var/tmp, /dev/shm, \$TMPDIR -> 1, all named"
 run_test test_worktree_path_passes ".claude/tmp body path -> 0"
 run_test test_non_publish_tmp_passes "/tmp redirect, no flag -> 0"
 run_test test_flag_inside_word_passes "flag fused into a word -> 0"

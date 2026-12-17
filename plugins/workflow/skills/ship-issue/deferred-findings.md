@@ -42,10 +42,11 @@ Spell every path literally — this runs worktree-isolated
    worktree. **If `Write` errors for any reason, do not create the issue** —
    record the finding as **NOT filed** and go to the next one.
 
-2. **Check before creating** — the file must hold THIS finding's trailer:
+2. **Check before creating** — THIS finding's trailer must be the file's last
+   line (last, so a description that quotes a trailer cannot satisfy it):
 
    ```bash
-   command grep -Fx 'Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).' .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md
+   tail -n 1 .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md | command grep -Fx 'Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).'
    ```
 
    Non-zero → **NOT filed**, same as a failed write. Never fall through to
@@ -66,7 +67,9 @@ Spell every path literally — this runs worktree-isolated
    ```
 
    Non-zero → report **mis-filed #{issue_number}** and keep the body file as
-   evidence; do not delete it.
+   evidence; do not delete it. A kept file makes step 1's `Write` fail on a
+   re-run of the same `{cycle}`/`{n}` — that finding then reads NOT filed until
+   a human reads the evidence and removes it, never silently overwritten.
 
 5. Only after step 4 passes, remove the body file:
 

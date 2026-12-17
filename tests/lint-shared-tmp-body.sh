@@ -14,8 +14,9 @@
 #
 # WHAT IT MATCHES: a publish-from-file flag — `--body-file`, `--notes-file`, or
 # gh's short `-F` — followed by whitespace or `=`, an optional quote or
-# backtick, and a literal `/tmp/` path. ANY /tmp path fires, not only a fixed
-# name: every host-/tmp body path is shared. A worktree-relative path such as
+# backtick, and a shared host scratch path: `/tmp/`, `/var/tmp/`, `/dev/shm/`,
+# or `$TMPDIR` / `${TMPDIR}`. ANY such path fires, not only a fixed name: every
+# host-scratch body path is shared. A worktree-relative path such as
 # `.claude/tmp/…` does not start with `/tmp/`, so it never matches.
 #
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
@@ -50,7 +51,7 @@ if [ ! -d "$SCAN_ROOT" ]; then
     exit 1
 fi
 
-PATTERN="(^|[^[:alnum:]_-])(--body-file|--notes-file|-F)([[:space:]]+|=)[\"'\`]?/tmp/"
+PATTERN="(^|[^[:alnum:]_-])(--body-file|--notes-file|-F)([[:space:]]+|=)[\"'\`]?((/var)?/tmp/|/dev/shm/|\\\$\\{?TMPDIR)"
 MARKER='lint-allow-shared-tmp-body:'
 
 FILES=0
