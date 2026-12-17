@@ -670,9 +670,12 @@ repo_args=()
 # returns gh's exit code (124 = no answer in time). Call it bare, never inside
 # `$( )`: the two globals are how stderr survives the call.
 #
-# The split exists because bounded_run merges the two streams (its note 4), and
-# gh >= 2.106 prints multi-line `hint:` blocks on stderr for some verbs. Merged,
-# that text broke every parse in this file (#1418; the PR #1293 incident). gh's
+# bounded_run keeps the streams apart (its note 4, since #1424): it relays the
+# subject's stdout to stdout and its stderr to stderr. So `$( )` already
+# captures stdout alone, and gh >= 2.106's multi-line stderr `hint:` blocks can
+# no longer break a parse here (#1418; the PR #1293 incident). What `$( )`
+# cannot do is capture stderr, and callers need it: the PAT refusal is matched
+# on it, and gh_diag quotes it. Relayed, it would only reach the terminal. gh's
 # stderr goes to a file in a private temp dir instead, removed before return on
 # every path — bounded_run always returns, including on a 124. (A signal that
 # kills this script mid-call is the one path not covered: no trap, the same as
