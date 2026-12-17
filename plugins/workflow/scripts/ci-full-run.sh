@@ -163,14 +163,16 @@ emit() { # emit <result> <source> <run_id> <exit>
 
 # current_head — "<headRefOid> <headRefName>" of the PR: the first line whose
 # first field is a full SHA. gh's hint goes to stderr today; picking the line
-# keeps a future hint on stdout from becoming the head (#1424).
+# keeps a future hint on stdout from becoming the head (#1424). No such line is
+# exit 3, never an empty head, which the post-dispatch caller would misreport as
+# the branch having moved.
 current_head() {
     local out line
     out="$(gh_q pr view "$pr" --json headRefOid,headRefName --jq '.headRefOid + " " + .headRefName')" || return $?
     while IFS= read -r line; do
         is_sha "${line%% *}" && command printf '%s\n' "$line" && return 0
     done <<<"$out"
-    return 0
+    die_gh "gh pr view $pr returned no head SHA"
 }
 
 # runs_on_sha [event] — "<id> <status> <conclusion> <event>" per run of the

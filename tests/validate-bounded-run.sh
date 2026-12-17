@@ -175,6 +175,20 @@ test_streams_stay_apart() {
     assert_contains "$out" "out=[value]" "a 2>file caller's capture is the subject's stdout alone"
     assert_contains "$out" "null=[value]" "a 2>/dev/null caller's capture is the subject's stdout alone"
     assert_equals "hint" "$(command cat "$errf")" "the subject's stderr reaches the caller's stderr"
+
+    # The same split on the two non-success paths, where a diagnostic matters
+    # most: a nonzero exit, and the bound firing (rc 124).
+    out="$(outer_bound 30 "
+        source '$BR'
+        rc=0
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf hint >&2; printf value; exit 3' 2>'$errf')\" || rc=\$?
+        printf 'fail=[%s] rc=%s err=[%s]\n' \"\$captured\" \"\$rc\" \"\$(command cat '$errf')\"
+        rc=0
+        captured=\"\$(bounded_run 2 $REAL_BASH -c 'printf hint >&2; printf value; sleep 30' 2>'$errf')\" || rc=\$?
+        printf 'bound=[%s] rc=%s err=[%s]\n' \"\$captured\" \"\$rc\" \"\$(command cat '$errf')\"
+    ")"
+    assert_contains "$out" "fail=[value] rc=3 err=[hint]" "a failing subject: stdout alone captured, stderr relayed, rc kept"
+    assert_contains "$out" "bound=[value] rc=124 err=[hint]" "a bounded-out subject: stdout alone captured, stderr relayed, rc 124"
     command rm -f "$errf"
 }
 
