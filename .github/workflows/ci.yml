@@ -1123,8 +1123,10 @@ jobs:
   # (org membership lookup) and is out of scope. A maintainer revalidates such a
   # PR by pushing the branch into this repo, which runs the full suite.
   #
-  # No checkout / no actions are used here on purpose: the job only reads
-  # `needs.*.result`, so it adds no new `uses:` ref for the action-pin gate.
+  # No checkout / no actions are used here on purpose: the verdict reads only
+  # `needs.*.result`, so it adds no new `uses:` ref for the action-pin gate. The
+  # one API call (preinstalled `gh`, #1431) only explains a bsd-probe
+  # cancellation and never changes the verdict.
   #
   # QUALITY-GATES IS NOW A MATRIX (#960), AND THIS NEEDS NO NEW LOGIC — but the
   # reason is worth stating, because "it still works" is doing real work here.
@@ -1149,6 +1151,12 @@ jobs:
     needs: [validate-manifests, select, quality-gates, bsd-probe]
     if: always()
     timeout-minutes: 5
+    # actions: read lets the step count bsd-probe's steps to tell a runner that
+    # was never assigned from a real cancellation (#1431). Job-scoped, so no
+    # other job gains it; read-only, so the gate can classify but never re-run.
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Require upstream gates to have passed (or legitimately skipped)
         # Pass results through env, never interpolated into the shell, to keep
@@ -1160,6 +1168,10 @@ jobs:
           SELECT_RESULT: ${{ needs.select.result }}
           CI_MODE: ${{ needs.select.outputs.mode }}
           CI_REASON: ${{ needs.select.outputs.reason }}
+          # The bsd-probe job's display NAME, which is what the jobs API returns.
+          # validate-merge-gate.sh pins it equal to that job's `name:`.
+          BSD_JOB_NAME: BSD/macOS regex probe
+          GH_TOKEN: ${{ github.token }}
           IS_FORK_PR: >-
             ${{ github.event_name == 'pull_request' &&
                 github.event.pull_request.head.repo.full_name != github.repository }}
@@ -1205,6 +1217,23 @@ jobs:
 
           check_gate "bsd-probe" "${BSD_RESULT}" \
             "bsd-probe is skipped for fork PRs by design (#684); checkout pulls the PR HEAD, so the probe would be untrusted contributor code on the runner. It runs on maintainer push to an in-repo branch."
+
+          # A bsd-probe CANCELLED WITH ZERO STEPS never got a macOS runner (#1431):
+          # every one measured ended exactly 15m02s after creation, a queue
+          # ceiling, not this job's timeout. check_gate above has ALREADY set
+          # rc=1 for it and this block never touches rc: it only names the
+          # cause and the retry, so a cancellation still cannot pass. If the
+          # API is unreadable, the generic refusal stands unexplained.
+          if [ "${BSD_RESULT}" = "cancelled" ]; then
+            bsd_steps="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == env.BSD_JOB_NAME) | (.steps | length)] | first // "unknown"' 2>/dev/null)" ||
+              bsd_steps="unknown"
+            if [ "${bsd_steps}" = "0" ]; then
+              echo "::error::bsd-probe was cancelled before any step ran: no macOS runner was assigned within the queue limit. That is infrastructure, not a BSD failure, but it is still refused. bsd-probe-retry.yml re-runs it automatically (at most twice); by hand: gh run rerun ${GITHUB_RUN_ID} --failed"
+            else
+              echo "::notice::bsd-probe's cancellation is not the no-runner shape (steps: ${bsd_steps:-unknown}); treat it as a real cancellation."
+            fi
+          fi
 
           check_gate "select" "${SELECT_RESULT}" \
             "select is skipped for fork PRs by design, alongside the shell suite it chooses for (#1329)."

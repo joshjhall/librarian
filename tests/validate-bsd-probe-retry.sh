@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# bin/bsd-probe-retry.sh behavior (#1431).
+#
+# The script re-runs a CI run only when bsd-probe never got a macOS runner
+# (cancelled, 0 steps), nothing else is red, and the attempt is under the bound.
+# Each guard has a case here where it alone must hold the line. The cases
+# matter most where a retry would be WRONG: a real BSD failure, a cancellation
+# after steps ran, another red job, the last attempt. A retry there would hide a
+# real result behind a fresh attempt, or loop forever on an outage.
+#
+# `gh` is a PATH stub. `api` returns a fixture jobs payload filtered through the
+# script's OWN --jq expression by real jq (so the filter is exercised, not
+# copied), and `run rerun` is only recorded. Offline; jq is the one dependency.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+RETRY="$REPO_ROOT/bin/bsd-probe-retry.sh"
+WORKFLOW="$REPO_ROOT/.github/workflows/bsd-probe-retry.yml"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "bsd-probe no-runner retry (#1431)"
+
+if ! command -v jq >/dev/null 2>&1; then
+    printf 'jq not installed; the gh stub filters through it\n' >&2
+    exit 77
+fi
+
+STUB_DIR="$(mktemp -d)"
+trap 'rm -rf "$STUB_DIR"' EXIT
+GH_LOG="$STUB_DIR/gh.log"
+FIXTURE="$STUB_DIR/jobs.json"
+
+cat >"$STUB_DIR/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_LOG"
+case "$1" in
+    api)
+        [ "${GH_STUB_FAIL:-}" = "1" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+        expr=""
+        while [ $# -gt 0 ]; do
+            if [ "$1" = "--jq" ]; then expr="$2"; shift; fi
+            shift
+        done
+        jq -r "$expr" <"$FIXTURE"
+        ;;
+    run) exit 0 ;;
+    *) echo "unexpected gh call: $*" >&2; exit 64 ;;
+esac
+STUB
+chmod +x "$STUB_DIR/gh"
+
+# job <name> <conclusion|null> <steps> — one job object.
+job() {
+    local steps="" i=0 concl
+    while [ "$i" -lt "$3" ]; do
+        steps="${steps:+$steps,}{\"name\":\"s$i\"}"
+        i=$((i + 1))
+    done
+    if [ "$2" = "null" ]; then concl=null; else concl="\"$2\""; fi
+    printf '{"name":"%s","conclusion":%s,"steps":[%s]}' "$1" "$concl" "$steps"
+}
+
+# fixture <job-json>... — write the jobs payload.
+fixture() {
+    local IFS=,
+    printf '{"jobs":[%s]}\n' "$*" >"$FIXTURE"
+}
+
+# The green-elsewhere baseline: every job passed except the two under test.
+green_others() {
+    printf '%s,%s,%s' \
+        "$(job "Validate manifests + action pins" success 4)" \
+        "$(job "Skill/agent quality gates (10-portability)" success 6)" \
+        "$(job "Coverage (python + mjs) → Codecov" success 5)"
+}
+
+# retry <run_id> <attempt> — run the script; print output then rc=<exit>.
+retry() {
+    local rc=0 out
+    : >"$GH_LOG"
+    out="$(env PATH="$STUB_DIR:$PATH" GH_LOG="$GH_LOG" FIXTURE="$FIXTURE" \
+        GH_STUB_FAIL="${GH_STUB_FAIL:-}" bash "$RETRY" "$@" 2>&1)" || rc=$?
+    printf '%s\nrc=%s\n' "$out" "$rc"
+}
+
+reran() { command grep -c '^run rerun' "$GH_LOG" || true; }
+
+# --- cases ------------------------------------------------------------------
+
+test_no_runner_cancellation_is_retried() {
+    local out
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    out="$(retry 777 1)"
+    assert_contains "$out" "rc=0" "exits 0"
+    assert_equals "1" "$(reran)" "re-runs exactly once"
+    assert_contains "$(cat "$GH_LOG")" "run rerun 777 --failed" "re-runs THIS run's failed jobs only"
+    assert_contains "$(cat "$GH_LOG")" "runs/777/attempts/1/jobs" "reads the jobs of THIS attempt"
+}
+
+test_cancellation_after_steps_is_not_retried() {
+    local out
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 3)" "$(job "Merge gate" failure 1)"
+    out="$(retry 777 1)"
+    assert_contains "$out" "rc=0" "exits 0"
+    assert_equals "0" "$(reran)" "a cancellation after steps ran is not retried"
+    assert_contains "$out" "after 3 step(s)" "and says why"
+}
+
+test_real_bsd_failure_is_never_retried() {
+    local out
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" failure 0)" "$(job "Merge gate" failure 1)"
+    out="$(retry 777 1)"
+    assert_equals "0" "$(reran)" "a bsd-probe FAILURE is never retried, even with 0 steps"
+    assert_contains "$out" "concluded 'failure'" "and says why"
+}
+
+test_other_red_job_blocks_the_retry() {
+    local out
+    fixture "$(green_others)" "$(job "Skill/agent quality gates (20-golem)" failure 7)" \
+        "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    out="$(retry 777 1)"
+    assert_equals "0" "$(reran)" "another red job means no retry"
+    assert_contains "$out" "Skill/agent quality gates (20-golem) (failure)" "naming the other red job"
+
+    # A missing conclusion (still running, or null from the API) is red too: the
+    # sentinel must not collapse the tab-split and slip past as green.
+    fixture "$(green_others)" "$(job "Skill/agent quality gates (20-golem)" null 0)" \
+        "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    out="$(retry 777 1)"
+    assert_equals "0" "$(reran)" "a job with no conclusion blocks the retry"
+    assert_contains "$out" "(none)" "and is reported with the none sentinel"
+}
+
+# A skipped job (a fork-only or tier-gated leg) is not red and must not block.
+test_skipped_job_does_not_block_the_retry() {
+    fixture "$(green_others)" "$(job "Skill/agent quality gates (20-golem)" skipped 0)" \
+        "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    retry 777 1 >/dev/null
+    assert_equals "1" "$(reran)" "a skipped job elsewhere still lets the retry fire"
+}
+
+test_attempt_bound_stops_the_loop() {
+    local out
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    out="$(retry 777 2)"
+    assert_equals "1" "$(reran)" "attempt 2 still retries"
+    out="$(retry 777 3)"
+    assert_equals "0" "$(reran)" "attempt 3 is the last automatic one: no retry"
+    assert_contains "$out" "gh run rerun 777 --failed" "and names the manual retry"
+    out="$(BSD_RETRY_MAX_ATTEMPTS=2 retry 777 2)"
+    assert_equals "0" "$(reran)" "the bound is configurable"
+}
+
+test_missing_job_is_a_noop() {
+    local out
+    fixture "$(green_others)" "$(job "Merge gate" failure 1)"
+    out="$(retry 777 1)"
+    assert_contains "$out" "rc=0" "exits 0"
+    assert_equals "0" "$(reran)" "no bsd-probe job (renamed?) means no retry"
+}
+
+test_gh_error_is_loud() {
+    local out
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)"
+    out="$(GH_STUB_FAIL=1 retry 777 1)"
+    assert_not_contains "$out" "rc=0" "an unreadable API exits non-zero"
+    assert_equals "0" "$(reran)" "and never re-runs blind"
+}
+
+test_bad_arguments_are_refused() {
+    local out
+    out="$(retry 777)"
+    assert_contains "$out" "rc=2" "one argument is a usage error"
+    out="$(retry 777 abc)"
+    assert_contains "$out" "rc=2" "a non-integer attempt is refused"
+    out="$(retry "" 1)"
+    assert_contains "$out" "rc=2" "an empty run id is refused"
+}
+
+# The script's default job name must be bsd-probe's display name in ci.yml,
+# or every real no-runner cancellation reads as "no such job" and is skipped.
+test_default_job_name_matches_ci() {
+    local actual
+    actual="$(command grep -v '^[[:space:]]*#' "$REPO_ROOT/.github/workflows/ci.yml" |
+        command awk '
+            /^[[:space:]]{2}bsd-probe:[[:space:]]*$/ { inb = 1; next }
+            inb && /^[[:space:]]{2}[a-zA-Z_-]+:[[:space:]]*$/ { exit }
+            inb && /^[[:space:]]{4}name:/ { sub(/^[[:space:]]{4}name:[[:space:]]*/, ""); print; exit }')"
+    assert_not_empty "$actual" "bsd-probe's name: is found (vacuity guard)"
+    assert_file_contains "$RETRY" "BSD_JOB_NAME=\"\${BSD_JOB_NAME:-$actual}\"" \
+        "the script's default job name equals bsd-probe's display name"
+}
+
+# The workflow is what gives the script `actions: write`; pin its trust shape.
+test_workflow_wiring() {
+    local body
+    body="$(command grep -v '^[[:space:]]*#' "$WORKFLOW")"
+    assert_contains "$body" "workflows: [CI]" "triggered by the CI workflow"
+    assert_contains "$body" "types: [completed]" "on completion"
+    assert_contains "$body" "github.event.workflow_run.conclusion == 'failure'" "only for a failed run"
+    assert_contains "$body" "head_repository.full_name == github.repository" "never for a fork's run"
+    assert_contains "$body" "persist-credentials: false" "no persisted token in .git/config"
+    assert_contains "$(printf '%s\n' "$body" | command awk '/^jobs:/ { inb = 1 } inb { print }')" \
+        "actions: write" "the retry job grants itself actions: write (gh run rerun needs it)"
+    assert_contains "$body" 'bin/bsd-probe-retry.sh "$RUN_ID" "$RUN_ATTEMPT"' "passes the run id and attempt"
+    assert_contains "$body" 'RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}' "the attempt comes from the event"
+    assert_not_contains "$(printf '%s\n' "$body" | command awk '/^jobs:/ { exit } { print }')" "actions: write" \
+        "actions: write is job-scoped, not workflow-level"
+}
+
+run_test test_no_runner_cancellation_is_retried "a 0-step cancellation, only red job, is retried"
+run_test test_cancellation_after_steps_is_not_retried "a cancellation after steps ran is not retried"
+run_test test_real_bsd_failure_is_never_retried "a real bsd-probe failure is never retried"
+run_test test_other_red_job_blocks_the_retry "another red job blocks the retry"
+run_test test_skipped_job_does_not_block_the_retry "a skipped job does not block the retry"
+run_test test_attempt_bound_stops_the_loop "the attempt bound stops the loop"
+run_test test_missing_job_is_a_noop "no bsd-probe job is a no-op"
+run_test test_gh_error_is_loud "a gh error is loud and never re-runs"
+run_test test_bad_arguments_are_refused "bad arguments are refused"
+run_test test_default_job_name_matches_ci "the default job name matches ci.yml"
+run_test test_workflow_wiring "the retry workflow's trigger and trust shape"
+
+generate_report

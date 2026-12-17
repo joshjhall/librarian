@@ -325,3 +325,10 @@ run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-ru
 # 337/350s, run 34187725583); measured locally ~2s with a warm uv cache.
 run_stage "Python unit tests (pytest)" bash "$SCRIPT_DIR/validate-pytest.sh"
 run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pin.sh"
+
+# bsd-probe no-runner retry (#1431). Pins bin/bsd-probe-retry.sh's guards (a
+# 0-step cancellation is retried; a real failure, a cancellation after steps
+# ran, another red job, or the last attempt is not) and its workflow's trust
+# shape. Offline with a stubbed gh, ~1s. Its thematic home is 10-portability
+# beside validate-merge-gate, but that is the heaviest leg; this one is lightest.
+run_stage "bsd-probe no-runner retry" bash "$SCRIPT_DIR/validate-bsd-probe-retry.sh"

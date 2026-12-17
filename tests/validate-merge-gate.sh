@@ -45,7 +45,7 @@ CI="$REPO_ROOT/.github/workflows/ci.yml"
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
 
-test_suite "merge-gate composition (#947, #1329)"
+test_suite "merge-gate composition (#947, #1329, #1431)"
 
 # --- helpers ----------------------------------------------------------------
 
@@ -93,15 +93,70 @@ merge_gate_script() {
             inb { print substr($0, ind + 1) }'
 }
 
+# A `gh` stub on PATH for every executed case (#1431). Every call is appended
+# to $GH_STUB_LOG, so a case can assert the API was (or was NOT) consulted.
+# GH_STUB_MODE picks the reply:
+#   fail      — exit 1, as on a 403 or a network error
+#   steps:N   — a jobs payload whose bsd-probe job has N steps, filtered through
+#               the step's OWN --jq expression by real jq, so the filter is
+#               exercised, not mirrored by a copy
+#   other:N   — the same payload with bsd-probe RENAMED, the drifted-name shape
+#   (unset)   — exit 1; a case that never sets a mode must never need one
+STUB_DIR="$(mktemp -d)"
+trap 'rm -rf "$STUB_DIR"' EXIT
+GH_STUB_LOG="$STUB_DIR/gh.log"
+cat >"$STUB_DIR/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_STUB_LOG"
+expr=""
+while [ $# -gt 0 ]; do
+    if [ "$1" = "--jq" ]; then expr="$2"; shift; fi
+    shift
+done
+case "${GH_STUB_MODE:-}" in
+    steps:*) name="$BSD_JOB_NAME"; n="${GH_STUB_MODE#steps:}" ;;
+    other:*) name="Some renamed probe"; n="${GH_STUB_MODE#other:}" ;;
+    *) echo "gh: HTTP 403" >&2; exit 1 ;;
+esac
+steps=""
+i=0
+while [ "$i" -lt "$n" ]; do
+    steps="${steps:+$steps,}{\"name\":\"s$i\"}"
+    i=$((i + 1))
+done
+printf '{"jobs":[{"name":"Validate manifests + action pins","steps":[{"name":"x"}]},{"name":"%s","steps":[%s]}]}\n' \
+    "$name" "$steps" | jq -r "$expr"
+STUB
+chmod +x "$STUB_DIR/gh"
+
 # run_gate <manifests> <select> <mode> <quality> <bsd> <fork> — execute the real
 # step body with the runner's values stood in by env; print its output, then
-# `rc=<exit>`.
+# `rc=<exit>`. GH_STUB_MODE in the caller's env selects the stubbed API reply.
 run_gate() {
     local rc=0 out
+    : >"$GH_STUB_LOG"
     out="$(env MANIFESTS_RESULT="$1" SELECT_RESULT="$2" CI_MODE="$3" CI_REASON="test reason" \
         QUALITY_RESULT="$4" BSD_RESULT="$5" IS_FORK_PR="$6" \
+        BSD_JOB_NAME="$(bsd_job_name_binding)" GH_STUB_LOG="$GH_STUB_LOG" \
+        GITHUB_REPOSITORY="o/r" GITHUB_RUN_ID="4242" GITHUB_RUN_ATTEMPT="1" \
+        PATH="$STUB_DIR:$PATH" \
         bash -c "$(merge_gate_script)" 2>&1)" || rc=$?
     command printf '%s\nrc=%s\n' "$out" "$rc"
+}
+
+# bsd_job_name_binding — the value merge-gate binds BSD_JOB_NAME to.
+bsd_job_name_binding() {
+    merge_gate_block |
+        command sed -n 's/^[[:space:]]*BSD_JOB_NAME:[[:space:]]*//p' | command head -1
+}
+
+# bsd_probe_display_name — the `name:` of the bsd-probe job itself.
+bsd_probe_display_name() {
+    command grep -v '^[[:space:]]*#' "$CI" |
+        command awk '
+            /^[[:space:]]{2}bsd-probe:[[:space:]]*$/ { inb = 1; next }
+            inb && /^[[:space:]]{2}[a-zA-Z_-]+:[[:space:]]*$/ { exit }
+            inb && /^[[:space:]]{4}name:/ { sub(/^[[:space:]]{4}name:[[:space:]]*/, ""); print; exit }'
 }
 
 # --- cases ------------------------------------------------------------------
@@ -338,6 +393,92 @@ test_upstream_failure_still_refused_on_full() {
     assert_contains "$out" "rc=1" "a failed manifest gate is refused"
 }
 
+# --- bsd-probe cancellation classification (#1431) ----------------------------
+#
+# A bsd-probe that never got a macOS runner ends `cancelled` with 0 steps. The
+# gate must NAME that and the retry command, and must still be red: the
+# classifier explains a refusal, it never decides one.
+
+# The classifier filters the jobs API by display name. A renamed job would make
+# it silently fall back to the generic message, so the two are pinned equal.
+test_bsd_job_name_binding_matches_the_job() {
+    local bound actual
+    bound="$(bsd_job_name_binding)"
+    actual="$(bsd_probe_display_name)"
+    assert_not_empty "$actual" "bsd-probe's own name: is found (vacuity guard)"
+    assert_equals "$actual" "$bound" \
+        "merge-gate's BSD_JOB_NAME equals bsd-probe's display name"
+}
+
+# actions: read is granted to merge-gate ONLY. Workflow-level would hand it to
+# every job, including the ones that run PR code.
+test_actions_read_is_job_scoped() {
+    local block top
+    block="$(merge_gate_block)"
+    assert_contains "$block" "actions: read" "merge-gate grants itself actions: read"
+    assert_not_contains "$block" "actions: write" "and never write: the gate classifies, it cannot re-run"
+    top="$(command awk '/^jobs:/ { exit } { print }' "$CI" | command grep -v '^[[:space:]]*#')"
+    assert_not_contains "$top" "actions:" "no workflow-level actions: permission"
+}
+
+test_zero_step_cancellation_is_named_and_still_red() {
+    command -v jq >/dev/null 2>&1 || {
+        skip_test "jq not installed"
+        return 0
+    }
+    local out
+    out="$(GH_STUB_MODE=steps:0 run_gate success success full success cancelled false)"
+    assert_contains "$out" "rc=1" "a 0-step cancellation is STILL refused — never a silent pass"
+    assert_contains "$out" "before any step ran" "the refusal names the no-runner cause"
+    assert_contains "$out" "gh run rerun 4242 --failed" "and the exact retry command, with this run's id"
+    assert_contains "$out" "bsd-probe result 'cancelled'" "the generic refusal is still emitted"
+    assert_not_contains "$out" "All required gates passed." "no success line"
+    assert_contains "$(cat "$GH_STUB_LOG")" "runs/4242/attempts/1/jobs" \
+        "the API is read for THIS run attempt"
+}
+
+test_cancellation_with_steps_is_not_called_no_runner() {
+    command -v jq >/dev/null 2>&1 || {
+        skip_test "jq not installed"
+        return 0
+    }
+    local out
+    out="$(GH_STUB_MODE=steps:3 run_gate success success full success cancelled false)"
+    assert_contains "$out" "rc=1" "a cancellation after steps ran is refused"
+    assert_not_contains "$out" "before any step ran" "and is NOT described as a missing runner"
+    assert_contains "$out" "steps: 3" "the notice records the step count it saw"
+
+    out="$(GH_STUB_MODE=other:0 run_gate success success full success cancelled false)"
+    assert_contains "$out" "rc=1" "a job-name mismatch is refused"
+    assert_not_contains "$out" "before any step ran" "and a name it cannot find is never read as 0 steps"
+}
+
+test_unreadable_api_keeps_the_generic_refusal() {
+    local out
+    out="$(GH_STUB_MODE=fail run_gate success success full success cancelled false)"
+    assert_contains "$out" "rc=1" "an unreadable API still refuses"
+    assert_contains "$out" "bsd-probe result 'cancelled'" "with the generic message"
+    assert_contains "$out" "steps: unknown" "and says the cause is unknown"
+    assert_not_contains "$out" "before any step ran" "never guessing the no-runner cause"
+}
+
+# AC2: a REAL step failure stays blocking, and is not routed to the classifier.
+test_real_bsd_failure_still_reds_the_gate() {
+    local out
+    out="$(GH_STUB_MODE=steps:0 run_gate success success full success failure false)"
+    assert_contains "$out" "rc=1" "a real bsd-probe failure reds the Merge gate"
+    assert_contains "$out" "bsd-probe result 'failure'" "naming bsd-probe"
+    assert_not_contains "$out" "before any step ran" "a failure is never relabelled as infrastructure"
+    assert_equals "" "$(cat "$GH_STUB_LOG")" "and the API is not consulted for a failure"
+}
+
+test_green_run_makes_no_api_call() {
+    local out
+    out="$(run_gate success success full success success false)"
+    assert_contains "$out" "rc=0" "a green run passes"
+    assert_equals "" "$(cat "$GH_STUB_LOG")" "without touching the API"
+}
+
 # A required check means nothing to a merge that bypasses it. `gh pr merge
 # --admin` does exactly that, so no plugin prose or script may spell it (#1329).
 # A golem that hit the red gate must get the full run, never route around it.
@@ -362,5 +503,12 @@ run_test test_missing_mode_is_refused "executed: a missing mode or failed select
 run_test test_fork_pr_still_passes_on_skips "executed: a fork PR still passes on its by-design skips"
 run_test test_no_admin_bypass_merge_in_plugins "no plugin spells gh pr merge --admin (#1329)"
 run_test test_upstream_failure_still_refused_on_full "executed: an upstream failure is refused on a full run"
+run_test test_bsd_job_name_binding_matches_the_job "BSD_JOB_NAME matches bsd-probe's display name (#1431)"
+run_test test_actions_read_is_job_scoped "actions: read is scoped to merge-gate only (#1431)"
+run_test test_zero_step_cancellation_is_named_and_still_red "executed: a 0-step bsd-probe cancellation is named, with its retry, and still red"
+run_test test_cancellation_with_steps_is_not_called_no_runner "executed: a cancellation after steps ran is not called no-runner"
+run_test test_unreadable_api_keeps_the_generic_refusal "executed: an unreadable API keeps the generic refusal"
+run_test test_real_bsd_failure_still_reds_the_gate "executed: a real bsd-probe failure still reds the gate (AC2)"
+run_test test_green_run_makes_no_api_call "executed: a green run makes no API call"
 
 generate_report
