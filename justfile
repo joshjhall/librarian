@@ -69,7 +69,7 @@ lint:
     if command -v ruff >/dev/null 2>&1; then RUFF="ruff"; \
     elif command -v uvx >/dev/null 2>&1 && bounded_run "${UVX_PROBE_TIMEOUT:-60}" uvx "ruff@$RUFF_PIN" --version >/dev/null 2>&1; then RUFF="uvx ruff@$RUFF_PIN"; \
     else echo "[skip] Python lint did NOT run — no ruff runner (install ruff, or uv for 'uvx ruff')"; exit 0; fi; \
-    $RUFF check plugins && $RUFF format --check plugins
+    $RUFF check plugins tests/python && $RUFF format --check plugins tests/python
     @if command -v typos >/dev/null 2>&1; then typos .; \
     else echo "[skip] spell check did NOT run — typos is not installed (cargo install typos-cli)"; fi
     node tests/validate-manifests.mjs
@@ -79,7 +79,11 @@ fmt:
     dprint fmt
     taplo fmt
     rumdl fmt .
-    ruff format plugins
+    ruff format plugins tests/python
+
+# Run the plugin tools' pytest unit tests (tests/python/, pinned via uv, #1409)
+pytest *ARGS:
+    bin/run-pytest.sh {{ARGS}}
 
 # Run the full local check suite (no network) — mirrors CI's gate jobs
 test:

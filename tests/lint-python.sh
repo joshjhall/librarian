@@ -118,10 +118,12 @@ run_ruff() {
     fi
 }
 
-# List every Python file under plugins/ (absolute paths, sorted). Currently the
-# patterns.py ports; a find keeps new Python covered automatically.
+# List every Python file under plugins/ and the pytest modules under
+# tests/python/ (#1409) — absolute paths, sorted. A find keeps new Python covered
+# automatically.
 list_python_files() {
-    command find "$PLUGINS_DIR" -type f -name '*.py' 2>/dev/null | command sort
+    command find "$PLUGINS_DIR" "$REPO_ROOT/tests/python" -type f -name '*.py' 2>/dev/null |
+        command sort
 }
 
 py_files="$(list_python_files)"
@@ -135,17 +137,17 @@ test_corpus_non_empty() {
 # `ruff check` — lint rules from ruff.toml (real bugs + import order + style).
 test_ruff_check() {
     local out rc=0
-    out="$(cd "$REPO_ROOT" && run_ruff check plugins 2>&1)" || rc=$?
-    assert_equals "0" "$rc" "ruff check must pass over plugins/ (see output below)
+    out="$(cd "$REPO_ROOT" && run_ruff check plugins tests/python 2>&1)" || rc=$?
+    assert_equals "0" "$rc" "ruff check must pass over plugins/ and tests/python/ (see output below)
 $out"
 }
 
 # `ruff format --check` — no formatting drift. Reports the files that would be
-# reformatted; `ruff format plugins` (or `just fmt`) fixes them.
+# reformatted; `ruff format plugins tests/python` (or `just fmt`) fixes them.
 test_ruff_format_check() {
     local out rc=0
-    out="$(cd "$REPO_ROOT" && run_ruff format --check plugins 2>&1)" || rc=$?
-    assert_equals "0" "$rc" "ruff format --check must pass over plugins/ — run 'ruff format plugins' to fix
+    out="$(cd "$REPO_ROOT" && run_ruff format --check plugins tests/python 2>&1)" || rc=$?
+    assert_equals "0" "$rc" "ruff format --check must pass over plugins/ and tests/python/ — run 'ruff format plugins tests/python' to fix
 $out"
 }
 

@@ -1,14 +1,15 @@
 # shellcheck shell=bash
 # workflow Python tools corpus — python coverage fixtures (issue #748).
 #
-# Fixtures for the five shipped Python tools that are NOT named patterns.py and
-# so were never reached by the glob-driven corpus:
+# Fixtures for the shipped Python tools that are NOT named patterns.py and so
+# were never reached by the glob-driven corpus:
 #
 #   ship-issue/sizing.py             the review-lens size scanner
 #   ship-issue/plan-lens.py          the plan-lens projection scanner (#756)
 #   ship-issue/split-verify.py       proves a decomposition lost nothing
-#   scripts/autonomy-resolve.py      resolves L1-L4 + the critical cap
 #   scripts/golem-event-listener.py  the orchestrate feed receiver
+#
+# (scripts/autonomy-resolve.py needed no fixture; it moved to pytest in #1409.)
 #
 # Sourced by tests/coverage-python.sh, which creates WORKDIR and its EXIT trap
 # BEFORE this file. This fragment only BUILDS FIXTURES and exports the path-list
@@ -25,9 +26,8 @@
 # NOTE: unlike the tests/ fragments, nothing here asserts — coverage-python.sh is
 # a Codecov driver, not a test suite. The behavioural gates for these tools are
 # tests/validate-sizing-scanner.sh, tests/validate-plan-lens.sh,
-# tests/validate-split-verify.sh, tests/validate-autonomy-resolve.sh and
-# tests/validate-golem-event-listener.sh; this corpus is kept in lockstep with
-# them.
+# tests/validate-split-verify.sh and tests/validate-golem-event-listener.sh;
+# this corpus is kept in lockstep with them.
 
 # The path-list / fixture-path variables below are the corpus's EXPORT surface:
 # they are read by the driver loop in tests/coverage-python.sh, which sources

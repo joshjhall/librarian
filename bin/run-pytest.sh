@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Run the plugin tools' pytest unit tests (#1409) via the first usable runner.
+#
+# Runner order:
+#   1. uv run --no-project --with-requirements tests/requirements.txt
+#      (the pinned path; PROBED first, bounded, so an offline host with a cold
+#      uv cache degrades to the next runner instead of hanging or hard-failing)
+#   2. python3 >= 3.11 with pytest importable (unpinned; a host convenience)
+#   3. none -> exit 77, the reserved "did not run" sentinel
+#
+# Exit codes: pytest's own (0 pass; 1 failures; 2-4 usage/internal; 5 NO TESTS
+# COLLECTED), or 77 when no runner resolved. A caller must treat 5 as a FAILURE:
+# an empty collection is the vacuous-green shape (#538/#571).
+# tests/validate-pytest.sh does, and owns the CI "a skip is red" rule.
+#
+# Environment:
+#   PYTEST_TEST_DIR      test dir (default tests/python) — for the gate's own
+#                        negative fixtures
+#   PYTEST_COVERAGE_XML  also write Cobertura coverage of plugins/ to this path.
+#                        Needs pytest-cov: the uv path has it pinned; the python3
+#                        fallback must have it importable, or it is not used.
+#   UV_PROBE_TIMEOUT     bound on the uv probe, seconds (default 60)
+#   LIBRARIAN_PYTEST_REQUIRED=1
+#                        no runner is a FAILURE (exit 1), not a 77 skip. CI sets
+#                        it: a skip there is the inert-gate shape (#538/#571).
+#
+# Extra arguments are passed through to pytest. bash-3.2 / BSD clean.
+
+set -euo pipefail
+
+BIN_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(command dirname "$BIN_DIR")"
+
+# shellcheck source=bin/bounded-run.sh
+source "$BIN_DIR/bounded-run.sh"
+
+REQUIREMENTS="$REPO_ROOT/tests/requirements.txt"
+TEST_DIR="${PYTEST_TEST_DIR:-$REPO_ROOT/tests/python}"
+UV_PROBE_TIMEOUT="${UV_PROBE_TIMEOUT:-60}"
+COVERAGE_XML="${PYTEST_COVERAGE_XML:-}"
+
+# Importing tools would otherwise drop __pycache__/ beside them in plugins/.
+export PYTHONDONTWRITEBYTECODE=1
+
+modules="pytest"
+[ -z "$COVERAGE_XML" ] || modules="pytest, pytest_cov"
+
+UV_RUN=(uv run --no-project --python '>=3.11' --with-requirements "$REQUIREMENTS" python)
+
+probe_uv() {
+    command -v uv >/dev/null 2>&1 || return 1
+    bounded_run "$UV_PROBE_TIMEOUT" "${UV_RUN[@]}" -c "import $modules" >/dev/null 2>&1
+}
+
+probe_python3() {
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 -c "import sys; sys.exit(sys.version_info < (3, 11)); import $modules" \
+        >/dev/null 2>&1
+}
+
+if probe_uv; then
+    runner=("${UV_RUN[@]}")
+    command printf 'Runner: uv run --with-requirements tests/requirements.txt (pinned)\n' >&2
+elif probe_python3; then
+    runner=(python3)
+    command printf 'Runner: python3 with an importable pytest (UNPINNED — install uv for the pinned run)\n' >&2
+else
+    command printf 'run-pytest: no runner — install uv (pinned path) or pytest under python3>=3.11 (needs: %s)\n' \
+        "$modules" >&2
+    if [ "${LIBRARIAN_PYTEST_REQUIRED:-}" = "1" ]; then
+        command printf 'run-pytest: LIBRARIAN_PYTEST_REQUIRED=1 — a skip here is a FAILURE\n' >&2
+        exit 1
+    fi
+    exit 77
+fi
+
+args=(-m pytest "$TEST_DIR" -p no:cacheprovider -q)
+if [ -n "$COVERAGE_XML" ]; then
+    args+=(--cov="$REPO_ROOT/plugins" --cov-report="xml:$COVERAGE_XML" --cov-report=term)
+fi
+
+rc=0
+(cd "$REPO_ROOT" && "${runner[@]}" "${args[@]}" "$@") || rc=$?
+if [ "$rc" -eq 5 ]; then
+    command printf 'run-pytest: NO TESTS COLLECTED under %s — that is a failure, not a pass\n' \
+        "$TEST_DIR" >&2
+fi
+exit "$rc"

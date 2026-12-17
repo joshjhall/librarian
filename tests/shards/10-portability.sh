@@ -83,5 +83,8 @@ run_stage "Regex dialect probe (POSIX baseline)" bash "$SCRIPT_DIR/probe-bsd-reg
 run_stage "Regex-probe reporting integrity" bash "$SCRIPT_DIR/validate-regex-probe.sh"
 run_stage "Source-level category-slug parity" bash "$SCRIPT_DIR/validate-scanner-category-parity.sh"
 run_stage "Python lint + format (ruff)" bash "$SCRIPT_DIR/lint-python.sh"
+# Ratchet: every non-port plugin .py has a tests/python/ module unless baselined
+# (#1409). git ls-files + a few greps, ~1s.
+run_stage "Python tools have pytest modules (ratchet)" bash "$SCRIPT_DIR/lint-python-unit-tests.sh"
 run_stage "Spell check (typos)" bash "$SCRIPT_DIR/lint-typos.sh"
 run_stage "bounded-run.sh copy sync" bash "$SCRIPT_DIR/lint-bounded-run-sync.sh"

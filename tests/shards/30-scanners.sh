@@ -320,3 +320,8 @@ run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"
 # the CI-wait loop), placed here for balance like the stages above: 20-golem
 # is the slower leg.
 run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-run.sh"
+# Python unit tests (#1409): pytest over tests/python/ via the pinned uv path,
+# plus the runner's resolution self-tests. Placed in the lightest leg (260s vs
+# 337/350s, run 34187725583); measured locally ~2s with a warm uv cache.
+run_stage "Python unit tests (pytest)" bash "$SCRIPT_DIR/validate-pytest.sh"
+run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pins.sh"

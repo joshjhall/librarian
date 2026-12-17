@@ -638,7 +638,7 @@ test_justfile_recipe_body_executes() {
 
     # Replace the real lint invocations with an echo so the case asserts on
     # RESOLUTION, not on ruff's verdict over plugins/.
-    local probe="${body//\$RUFF check plugins \&\& \$RUFF format --check plugins/echo \"RESOLVED=\$RUFF\"}"
+    local probe="${body//\$RUFF check plugins tests\/python \&\& \$RUFF format --check plugins tests\/python/echo \"RESOLVED=\$RUFF\"}"
 
     # Same env scrubbing as run_gate: BASH_ENV must be unset or the
     # devcontainer's /etc/bash_env resets PATH and the REAL ruff outranks the
@@ -708,7 +708,7 @@ test_justfile_hanging_uvx_is_bounded() {
     local body
     body="$(extract_lint_recipe_body)"
     assert_not_empty "$body" "recipe body extracted for the hang case"
-    local probe="${body//\$RUFF check plugins \&\& \$RUFF format --check plugins/echo \"RESOLVED=\$RUFF\"}"
+    local probe="${body//\$RUFF check plugins tests\/python \&\& \$RUFF format --check plugins tests\/python/echo \"RESOLVED=\$RUFF\"}"
 
     local sb
     stub_dir sb || return 1

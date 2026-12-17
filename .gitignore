@@ -130,3 +130,5 @@ tools/api-capture/
 # Local-only devcontainer wiring (e.g. drumknott: `dk container-mount <profile>`).
 # Machine-specific paths; never committed.
 .devcontainer/docker-compose.override.yml
+# pytest-cov Cobertura from bin/run-pytest.sh (PYTEST_COVERAGE_XML, #1409)
+coverage-pytest.xml
