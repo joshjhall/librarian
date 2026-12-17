@@ -87,6 +87,10 @@ def test_is_critical(severity, expected):
         (["--chosen-level", "4", "--severity", "severity/critical"], "3", "true"),
         # Below L4 a critical issue is untouched, so not "capped".
         (["--from-args", "--level 3", "--severity", "critical"], "3", "false"),
+        # A NON-critical severity at L4 must not cap (a cap firing on any
+        # severity would pass every row above).
+        (["--chosen-level", "4", "--severity", "low"], "4", "false"),
+        (["--chosen-level", "4", "--severity", "severity/high"], "4", "false"),
     ],
 )
 def test_level_selection_and_cap(run_main, argv, level, capped):
@@ -130,6 +134,7 @@ def test_level_output_key_order_is_the_contract(run_main):
         ["--from-args", "--level 5"],
         ["--from-args", "--level"],
         ["--chosen-level", "0"],
+        ["--from-args", "--level abc"],
     ],
 )
 def test_level_rejects_out_of_range(run_main, argv):
