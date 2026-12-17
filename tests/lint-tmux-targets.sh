@@ -29,6 +29,9 @@
 #   A line carrying `lint-allow-tmux-target: <reason>` is exempt (e.g. a comment
 #   quoting the OLD spelling as history).
 #
+# Each line is split at `&&`, `||`, `;` and `|`, and every tmux command in it is
+# judged on its own `-t`.
+#
 # LIMITS. Same-line only: a `-t` continued onto the next line is not seen. The
 # command word must appear on the line with `tmux`. Both hold for the corpus at
 # introduction; test_corpus_non_empty pins that the scan saw real call sites.
@@ -71,27 +74,34 @@ scan_file() {
             gsub(/[`"\047,.;)]+$/, "", tok)
             return tok
         }
-        /lint-allow-tmux-target:/ { next }
-        /tmux/ {
-            line = $0
+        function judge(seg,   idx, tail, kind, t) {
+            idx = index(seg, "tmux")
+            if (idx == 0) return
+            # only the text after `tmux`, so a `-t` earlier in the segment is
+            # not mistaken for this command
+            tail = substr(seg, idx)
             kind = ""
-            if (line ~ /tmux[^|;&]*(capture-pane|send-keys|set-option|show-options|display-message|select-pane|respawn-pane|pipe-pane|kill-pane|kill-window|new-window|split-window|resize-pane)/) kind = "pane"
-            else if (line ~ /tmux[^|;&]*(has-session|kill-session|attach-session|attach)/) kind = "session"
-            if (kind == "") next
-            # only the text after `tmux`, so a `-t` earlier on the line (another
-            # command) is not mistaken for this one
-            idx = index(line, "tmux")
-            tail = substr(line, idx)
+            if (tail ~ /^tmux[[:space:]].*(capture-pane|send-keys|set-option|show-options|display-message|display[[:space:]]|select-pane|select-window|respawn-pane|respawn-window|pipe-pane|kill-pane|kill-window|new-window|split-window|resize-pane|list-panes|list-windows|rename-window)/) kind = "pane"
+            else if (tail ~ /^tmux[[:space:]].*(has-session|kill-session|attach-session|attach|rename-session|switch-client)/) kind = "session"
+            if (kind == "") return
             t = target_after_t(tail)
-            if (t == "\001") next
+            if (t == "\001") return
             checked++
             if (kind == "pane") {
                 if (t !~ /^=/ || t !~ /:/)
-                    printf "%s:%d: pane/window target not =…: anchored (%s): %s\n", path, NR, t, line
+                    printf "%s:%d: pane/window target not =…: anchored (%s): %s\n", path, NR, t, $0
             } else {
                 if ((t ~ /golem/ || t ~ /\$/) && t !~ /^=/)
-                    printf "%s:%d: session target not =-anchored (%s): %s\n", path, NR, t, line
+                    printf "%s:%d: session target not =-anchored (%s): %s\n", path, NR, t, $0
             }
+        }
+        /lint-allow-tmux-target:/ { next }
+        /tmux/ {
+            # Judge every command on the line: `a && tmux b -t x; tmux c -t y`
+            # holds two tmux commands, and a bare target in the second must not
+            # hide behind an exact one in the first.
+            nseg = split($0, segs, /&&|\|\||;|\|/)
+            for (k = 1; k <= nseg; k++) judge(segs[k])
         }
         END { printf "#checked %d\n", checked }
     ' "$1"
@@ -155,7 +165,11 @@ test_negative_pane_targets_fire() {
         '`tmux send-keys -t golem-{N} …`' \
         'tmux capture-pane -p -t "=golem-$n" 2>/dev/null' \
         'tmux set-option -t "$sess" @x y' \
-        'tmux display-message -p -t claude "#S"'; do
+        'tmux display-message -p -t claude "#S"' \
+        'tmux has-session -t "=golem-$n" && tmux send-keys -t "golem-$n" Enter' \
+        'tmux capture-pane -p -t "=$s:" 2>/dev/null; tmux capture-pane -p -t "$s"' \
+        'tmux select-window -t "$sess"' \
+        'tmux list-panes -t golem-7'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "pane-target violation not detected: $c"; fi
     done
@@ -185,6 +199,7 @@ test_positive_controls_pass() {
         'docker exec -it ctr tmux attach -t claude' \
         'tmux has-session -t claude 2>/dev/null' \
         'tmux new-session -d -s golem-$n' \
+        'tmux has-session -t "=golem-$n" 2>/dev/null && tmux capture-pane -p -t "=golem-$n:" || true' \
         '# `tmux has-session -t "$sess"` was the old guard  # lint-allow-tmux-target: history'; do
         out="$(fixture_violations "$c")"
         if [ -n "$out" ]; then _fail "false positive on a correct/exempt spelling: $c" "$out"; fi
