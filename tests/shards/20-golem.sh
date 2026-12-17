@@ -62,6 +62,7 @@ run_stage "workflow wall-time stop decision" bash "$SCRIPT_DIR/validate-workflow
 run_stage "CI-wait stop decision" bash "$SCRIPT_DIR/validate-ci-wait-timeout.sh"
 run_stage "CI-wait bounded poll loop" bash "$SCRIPT_DIR/validate-ci-wait.sh"
 run_stage "CI-wait ignored checks (tiered CI)" bash "$SCRIPT_DIR/validate-ci-wait-ignore.sh"
+run_stage "CI-wait GitLab pipeline waiter" bash "$SCRIPT_DIR/validate-ci-wait-gitlab.sh"
 run_stage "merge-queue rebase-retry + lock" bash "$SCRIPT_DIR/validate-merge-queue.sh"
 run_stage "shared threshold-check library units" bash "$SCRIPT_DIR/validate-threshold-check.sh"
 run_stage "review convergence stop decision" bash "$SCRIPT_DIR/validate-review-convergence.sh"

@@ -118,17 +118,24 @@ slow CI run never blocks indefinitely):
   `stop` verdict is a machine timer for **pending CI**, not a human gate — the
   never-time-out rule governs human gates, not this bounded wait.
 
-- **GitLab** — no bundled waiter yet: poll `glab ci status` every 30 s and call
-  the verdict helper by hand each poll. Do **not** re-derive the
-  threshold/extension arithmetic in your head (that drift wedged three golems on
-  the sibling wall-timeout, #327). Act on its `verdict` as the table above does
-  (`continue`/`extend` → keep polling, carrying `extensions_used`):
+- **GitLab — run the bundled pipeline waiter (#1432).** Same contract, exit
+  codes and background-task registration as the GitHub waiter above; `{sha}` is
+  the literal pushed SHA, for the same reason:
 
   ```bash
   # substitute <skill-base-dir>: next-issue/worktree-safe-recipes.md (#815)
-  <skill-base-dir>/../../scripts/ci-wait-timeout.sh check \
-      --elapsed-min {cumulative} --level {N} --extensions-used {K}
+  <skill-base-dir>/../../scripts/ci-wait-gitlab.sh {mr_iid} --level {N} --expect-head {sha}
   ```
+
+  **Every** pipeline for the MR's head sha must pass, the latest one per ref,
+  because one push can start both a branch `push` pipeline and a
+  `merge_request_event` pipeline, so `head_pipeline` alone can pass while the
+  other is red. Earlier shas' pipelines are ignored, and no pipeline yet is
+  pending. Exit `3` also covers unparseable `glab` output, a missing field, an
+  auth error, and a pipeline list past `LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES`
+  pages (default 10). It needs `python3` ≥ 3.11 and exits 3 without it.
+  **Never hand-write a `glab` poll loop**: each one hand-rolled so far broke on
+  quoting, and one read a parse error as "pending" until the ceiling.
 
 b. **If all checks pass** (CI green): inform the user and proceed to the
 multi-cycle review loop below; green CI is one half of the merge invariant, and

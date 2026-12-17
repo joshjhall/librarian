@@ -1,0 +1,352 @@
+"""Unit tests for plugins/workflow/scripts/gitlab-pipelines.py (#1432).
+
+The reducer is the only place ci-wait-gitlab.sh parses glab JSON, so its
+contract is: every unreadable input is exit 3, never pending. The waiter's own
+CLI contract and end-to-end paths (stubbed glab) live in
+tests/validate-ci-wait-gitlab.sh.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from conftest import load_tool
+
+gp = load_tool("plugins/workflow/scripts/gitlab-pipelines.py")
+
+HEAD = "a" * 40
+OLD = "b" * 40
+BRANCH = "feature/x"
+MR_REF = "refs/merge-requests/7/head"
+
+
+def pl(pid, status, ref=BRANCH, sha=HEAD):
+    return {"id": pid, "sha": sha, "ref": ref, "status": status}
+
+
+def kv(stdout: str) -> dict[str, str]:
+    return dict(line.split("=", 1) for line in stdout.splitlines())
+
+
+def write(tmp_path, name, doc):
+    path = tmp_path / name
+    path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    return str(path)
+
+
+# --- reduce_state / select ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pipelines", "expected"),
+    [
+        ([], "pending"),
+        ([pl(1, "success")], "pass"),
+        ([pl(1, "skipped")], "pass"),
+        ([pl(1, "failed")], "fail"),
+        ([pl(1, "canceled")], "fail"),
+        ([pl(1, "running")], "pending"),
+        ([pl(1, "created")], "pending"),
+        ([pl(1, "manual")], "pending"),
+        ([pl(1, "some_future_status")], "pending"),
+        # Two pipelines for one sha (push + MR event): BOTH must be green.
+        ([pl(1, "success"), pl(2, "running", MR_REF)], "pending"),
+        ([pl(1, "success"), pl(2, "failed", MR_REF)], "fail"),
+        # A failure beats pending.
+        ([pl(1, "running"), pl(2, "failed", MR_REF)], "fail"),
+        ([pl(1, "success"), pl(2, "success", MR_REF)], "pass"),
+    ],
+)
+def test_reduce_state(pipelines, expected):
+    assert gp.reduce_state(gp.select(pipelines, HEAD)) == expected
+
+
+def test_select_ignores_older_sha():
+    kept = gp.select([pl(1, "failed", sha=OLD), pl(2, "success")], HEAD)
+    assert [p["id"] for p in kept] == [2]
+
+
+def test_select_only_older_sha_is_no_pipeline_yet():
+    assert gp.select([pl(1, "success", sha=OLD)], HEAD) == []
+
+
+def test_select_latest_per_ref_supersedes_rerun():
+    kept = gp.select([pl(5, "failed"), pl(9, "success")], HEAD)
+    assert [(p["id"], p["status"]) for p in kept] == [(9, "success")]
+
+
+def test_select_unions_by_id():
+    kept = gp.select(
+        [pl(3, "success"), pl(3, "success"), pl(4, "running", MR_REF)], HEAD
+    )
+    assert [p["id"] for p in kept] == [3, 4]
+
+
+def test_summary():
+    assert gp.summary([]) == "-"
+    assert gp.summary([pl(1, "success"), pl(2, "running", MR_REF)]) == (
+        f"1:{BRANCH}:success,2:{MR_REF}:running"
+    )
+
+
+# --- head -----------------------------------------------------------------------
+
+
+def test_head_prints_sha(tmp_path, run_main):
+    f = write(tmp_path, "mr.json", {"iid": 7, "sha": HEAD})
+    rc, out, _ = run_main(gp, ["head", f])
+    assert (rc, kv(out)) == (0, {"sha": HEAD})
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "{not json",
+        "",
+        "[]",
+        {"iid": 7},
+        {"sha": None},
+        {"sha": "short"},
+        {"message": "401 Unauthorized"},
+    ],
+)
+def test_head_unreadable_is_exit_3(tmp_path, run_main, doc):
+    f = write(tmp_path, "mr.json", doc)
+    rc, out, err = run_main(gp, ["head", f])
+    assert rc == 3
+    assert out == ""
+    assert "gitlab-pipelines:" in err
+
+
+# --- reduce CLI -----------------------------------------------------------------
+
+
+def reduce(run_main, *chains, extra=()):
+    argv = ["reduce", "--sha", HEAD, *extra]
+    for c in chains:
+        argv += ["--chain", ",".join(c)]
+    return run_main(gp, argv)
+
+
+def test_reduce_two_chains(tmp_path, run_main):
+    a = write(
+        tmp_path, "mrp.json", [pl(2, "success", MR_REF), pl(1, "failed", sha=OLD)]
+    )
+    b = write(tmp_path, "shap.json", [pl(3, "success")])
+    rc, out, _ = reduce(run_main, [a], [b])
+    assert rc == 0
+    assert kv(out) == {
+        "result": "pass",
+        "pipelines": "2",
+        "summary": f"2:{MR_REF}:success,3:{BRANCH}:success",
+    }
+
+
+@pytest.mark.parametrize(
+    ("doc", "needle"),
+    [
+        ("not json at all", "not JSON"),
+        ("", "empty response"),
+        ({"message": "401 Unauthorized"}, "expected a JSON array"),
+        ([{"id": 1, "sha": HEAD, "ref": BRANCH}], "missing field 'status'"),
+        ([{"id": 1, "sha": HEAD, "status": "success"}], "missing field 'ref'"),
+        ([{"id": "1", "sha": HEAD, "ref": BRANCH, "status": "success"}], "is str"),
+        ([{"id": True, "sha": HEAD, "ref": BRANCH, "status": "success"}], "is bool"),
+        ([["not", "an", "object"]], "expected an object"),
+    ],
+)
+def test_reduce_unreadable_is_exit_3(tmp_path, run_main, doc, needle):
+    f = write(tmp_path, "p.json", doc)
+    rc, out, err = reduce(run_main, [f])
+    assert rc == 3, "an unreadable answer must be a tool error, never pending"
+    assert out == ""
+    assert needle in err
+
+
+def test_reduce_missing_file_is_exit_3(tmp_path, run_main):
+    rc, _, err = reduce(run_main, [str(tmp_path / "absent.json")])
+    assert rc == 3
+    assert "cannot read" in err
+
+
+# --- pagination -----------------------------------------------------------------
+
+
+def page(start, n, status="success", sha=OLD):
+    return [pl(start + i, status, ref=f"r{start + i}", sha=sha) for i in range(n)]
+
+
+def test_two_page_chain_reads_both_pages(tmp_path, run_main):
+    # The head's failing pipeline sits on page 2: a one-page read would pass.
+    p1 = write(tmp_path, "p1.json", page(100, 3))
+    p2 = write(tmp_path, "p2.json", [pl(1, "failed")])
+    rc, out, _ = reduce(run_main, [p1, p2], extra=["--page-size", "3"])
+    assert rc == 0
+    assert kv(out)["result"] == "fail"
+
+
+def test_exactly_full_page_then_empty_page_is_complete(tmp_path, run_main):
+    p1 = write(tmp_path, "p1.json", page(100, 2, sha=HEAD))
+    p2 = write(tmp_path, "p2.json", [])
+    rc, out, _ = reduce(run_main, [p1, p2], extra=["--page-size", "2"])
+    assert (rc, kv(out)["result"], kv(out)["pipelines"]) == (0, "pass", "2")
+
+
+def test_page_cap_hit_is_exit_3(tmp_path, run_main):
+    p1 = write(tmp_path, "p1.json", page(100, 2))
+    p2 = write(tmp_path, "p2.json", page(200, 2))
+    rc, out, err = reduce(
+        run_main, [p1, p2], extra=["--page-size", "2", "--max-pages", "2"]
+    )
+    assert rc == 3
+    assert out == ""
+    assert "page cap hit" in err
+
+
+def test_single_full_page_is_incomplete(tmp_path, run_main):
+    p1 = write(tmp_path, "p1.json", page(100, 2))
+    rc, _, err = reduce(run_main, [p1], extra=["--page-size", "2", "--max-pages", "5"])
+    assert rc == 3
+    assert "incomplete read" in err
+
+
+def test_short_page_before_the_last_is_exit_3(tmp_path, run_main):
+    p1 = write(tmp_path, "p1.json", page(100, 1))
+    p2 = write(tmp_path, "p2.json", [])
+    rc, _, err = reduce(run_main, [p1, p2], extra=["--page-size", "2"])
+    assert rc == 3
+    assert "more pages follow" in err
+
+
+def test_more_pages_than_cap_is_exit_3(tmp_path, run_main):
+    files = [write(tmp_path, f"p{i}.json", page(i * 10, 2)) for i in range(3)]
+    files.append(write(tmp_path, "last.json", []))
+    rc, _, err = reduce(run_main, files, extra=["--page-size", "2", "--max-pages", "3"])
+    assert rc == 3
+    assert "exceeds the 3-page cap" in err
+
+
+@pytest.mark.parametrize(("n", "full"), [(0, "0"), (2, "0"), (3, "1")])
+def test_rows(tmp_path, run_main, n, full):
+    f = write(tmp_path, "p.json", page(1, n))
+    rc, out, _ = run_main(gp, ["rows", "--page-size", "3", f])
+    assert (rc, kv(out)) == (0, {"rows": str(n), "full": full})
+
+
+def test_rows_unreadable_is_exit_3(tmp_path, run_main):
+    f = write(tmp_path, "p.json", "<html>502 Bad Gateway</html>")
+    rc, _, _ = run_main(gp, ["rows", "--page-size", "3", f])
+    assert rc == 3
+
+
+# --- usage ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["bogus"],
+        ["head"],
+        ["head", "a", "b"],
+        ["rows", "x.json"],
+        ["rows", "--page-size", "0", "x.json"],
+        ["reduce", "--chain", "x.json"],
+        ["reduce", "--sha", "short", "--chain", "x.json"],
+        ["reduce", "--sha", HEAD],
+        ["reduce", "--sha", HEAD, "loose.json"],
+        ["reduce", "--sha", HEAD, "--chain", "a.json,,b.json"],
+        ["reduce", "--sha", HEAD, "--max-pages", "x", "--chain", "a.json"],
+        ["reduce", "--sha", HEAD, "--bogus", "1", "--chain", "a.json"],
+        ["reduce", "--sha"],
+        # Non-ASCII digits: "²" passes isdigit() but crashes int(), and "٣" would
+        # silently read as 3. Both are usage errors (exit 2), never a crash.
+        ["reduce", "--sha", HEAD, "--page-size", "\u00b2", "--chain", "a.json"],
+        ["rows", "--page-size", "\u0663", "x.json"],
+    ],
+)
+def test_usage_errors_are_exit_2(run_main, argv):
+    rc, _, _ = run_main(gp, argv)
+    assert rc == 2
+
+
+def test_help_is_exit_0(run_main):
+    rc, out, _ = run_main(gp, ["--help"])
+    assert rc == 0
+    assert "Usage" in out
+
+
+def test_page_cap_of_one_on_a_full_page_is_exit_3(tmp_path, run_main):
+    p1 = write(tmp_path, "p1.json", page(100, 2))
+    rc, _, err = reduce(run_main, [p1], extra=["--page-size", "2", "--max-pages", "1"])
+    assert rc == 3
+    assert "page cap hit" in err
+
+
+def test_page_cap_applies_per_chain(tmp_path, run_main):
+    ok = write(tmp_path, "ok.json", [pl(1, "success")])
+    c1 = write(tmp_path, "c1.json", page(100, 2))
+    c2 = write(tmp_path, "c2.json", page(200, 2))
+    rc, out, err = reduce(
+        run_main, [ok], [c1, c2], extra=["--page-size", "2", "--max-pages", "2"]
+    )
+    assert rc == 3, "one capped chain makes the whole read incomplete"
+    assert out == ""
+    assert "page cap hit" in err
+
+
+@pytest.mark.parametrize(
+    ("raw", "needle"),
+    [
+        (b"\xff\xfe<html>proxy error</html>", "cannot read"),
+        (b"[" * 200_000 + b"]" * 200_000, "nested too deeply"),
+    ],
+)
+def test_undecodable_or_deep_input_is_exit_3(tmp_path, run_main, raw, needle):
+    f = tmp_path / "p.json"
+    f.write_bytes(raw)
+    for argv in (
+        ["rows", "--page-size", "3", str(f)],
+        ["head", str(f)],
+        ["reduce", "--sha", HEAD, "--chain", str(f)],
+    ):
+        rc, out, err = run_main(gp, argv)
+        assert rc == 3, f"{argv[0]}: never a traceback (exit 1 means 'pipeline failed')"
+        assert out == ""
+        assert needle in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["rows", "--page-size", "9" * 5000, "x.json"],
+        ["reduce", "--sha", HEAD, "--max-pages", "9" * 5000, "--chain", "x.json"],
+    ],
+)
+def test_overlong_digit_run_is_usage_error(run_main, argv):
+    rc, _, err = run_main(gp, argv)
+    assert rc == 2
+    assert len(err) < 2000, "the bad value is truncated in the message"
+
+
+def test_head_sha_with_trailing_newline_is_exit_3(tmp_path, run_main):
+    f = write(tmp_path, "mr.json", {"sha": HEAD + "\n"})
+    rc, out, _ = run_main(gp, ["head", f])
+    assert (rc, out) == (3, "")
+
+
+def test_sha_arg_with_trailing_newline_is_usage_error(run_main):
+    rc, _, _ = run_main(gp, ["reduce", "--sha", HEAD + "\n", "--chain", "x.json"])
+    assert rc == 2
+
+
+def test_unexpected_exception_is_exit_3(monkeypatch, run_main):
+    def boom(_args):
+        raise KeyError("surprise")
+
+    monkeypatch.setattr(gp, "cmd_rows", boom)
+    rc, out, err = run_main(gp, ["rows"])
+    assert rc == 3
+    assert out == ""
+    assert "unexpected error" in err
