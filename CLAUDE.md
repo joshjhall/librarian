@@ -170,6 +170,33 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   is a drop-in as long as its output matches. See `dev-core`'s `shell-scripting`
   skill for the portable idioms and the fail-loud version-gate template.
 
+- **A Python tool with no bash twin gets pytest unit tests. Shell tests only
+  its CLI contract** (epic #1408). Production code stays dependency-free: nothing
+  under `plugins/` may import pytest. The **test harness** is a dev tool, though,
+  like the pinned ruff and shellcheck. So pytest is pinned in
+  `tests/requirements.txt` and run with no venv via
+  `uv run --no-project --with-requirements tests/requirements.txt python -m pytest`,
+  the same pattern `dev-core`'s `repo-baseline` Python slice prescribes to other
+  repos. Two kinds of Python get two harnesses:
+  (1) a **`patterns.py` port** stays under `tests/validate-python-ports.sh`. Its
+  contract is the CLI TSV it shares with the `patterns.sh` fallback that base
+  macOS runs, so shell is the right harness;
+  (2) **every other Python tool** gets `tests/python/test_<stem>.py` with
+  function-level cases (`parametrize` for tables, `tmp_path` for file I/O). Its
+  shell suite keeps only the CLI contract (arguments, exit codes, output
+  format) and one end-to-end path. Don't grow a function-level shell suite for
+  Python, and don't count `tests/python-corpus/` coverage as testing, because
+  that corpus asserts nothing by design.
+  **New tools follow this from day one.** #1409 lands the harness and a ratchet
+  gate that fails a new non-port `.py` with no test module, against a baseline
+  of today's untested tools that may only shrink. Until it lands, ship a new
+  tool's pytest module anyway, run it in the PR with the `uv run` command above,
+  and paste the result into the PR body. Until `tests/requirements.txt` exists,
+  swap `--with-requirements …` for `--with pytest==<pin>`, using the
+  repo-baseline slice's pin. No gate runs it yet, so that pasted run
+  is the evidence. The gate picks the module up when #1409 lands, so the tool
+  never joins the baseline. Children #1410–#1414 migrate the existing tools.
+
 - **The big test suites are SPLIT: thin entry point + sourced fragments** (#564).
   Split suites (among them `validate-golem-scripts`, `golem-gate-watch`, `validate-release`,
   `validate-golem-notify`, `validate-worktree-guard`, `validate-ci-wait`, plus the `coverage-python`
