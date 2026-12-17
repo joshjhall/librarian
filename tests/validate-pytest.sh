@@ -107,7 +107,8 @@ test_python3_without_pytest_is_no_runner() {
 test_hanging_uv_probe_is_bounded() {
     local sb start elapsed
     stub_dir sb
-    plant "$sb" uv 'sleep 30'
+    # exec, so the watchdog's kill lands on the sleep itself, not an orphan's parent.
+    plant "$sb" uv 'exec sleep 30'
     start="$(command date +%s)"
     run_stubbed "$sb" UV_PROBE_TIMEOUT=1
     elapsed=$(($(command date +%s) - start))

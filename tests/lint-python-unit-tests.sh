@@ -243,6 +243,18 @@ test_empty_module_fails() {
     assert_contains "$SCAN_OUT" "empty	plugins/a/tools/hollow.py" "and names it"
 }
 
+# The two non-`def` spellings has_tests accepts: a Test class and an async test.
+test_class_and_async_tests_count() {
+    local fx
+    fixture fx plugins/a/tools/klass.py plugins/a/tools/aio.py
+    command mkdir -p "$fx/tests/python"
+    command printf 'class TestKlass:\n    def it(self):\n        pass\n' >"$fx/tests/python/test_klass.py"
+    command printf 'async def test_aio():\n    pass\n' >"$fx/tests/python/test_aio.py"
+    baseline "$fx"
+    run_scan "$fx"
+    assert_equals "0" "$SCAN_RC" "a Test class and an async def test_ both count as tests"
+}
+
 test_untracked_tool_is_ignored() {
     local fx
     fixture fx plugins/a/tools/tracked.py
@@ -261,6 +273,7 @@ run_test test_stale_baseline_entry_fails "a stale baseline entry fails"
 run_test test_baselined_port_fails "a baselined patterns.py port fails"
 run_test test_empty_corpus_fails "an empty corpus fails"
 run_test test_empty_module_fails "a module with no test function fails"
+run_test test_class_and_async_tests_count "a Test class or async test counts as a test"
 run_test test_untracked_tool_is_ignored "untracked .py files are ignored"
 
 generate_report
