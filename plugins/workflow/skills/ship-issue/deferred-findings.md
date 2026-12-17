@@ -61,10 +61,10 @@ Spell every path literally — this runs worktree-isolated
    ```
 
    It prints the new issue's URL (`…/issues/1430`); its trailing number is
-   `{issue_number}` below. Non-zero exit → **NOT filed**, and `rm` the body
-   file (nothing was published, so it is not evidence, and a kept file would
-   block a retry). Exit 0 but no URL → **NOT filed**, keep the file (an issue
-   may exist); never guess the number.
+   `{issue_number}` below. Non-zero exit, or no URL → **NOT filed (state
+   unknown)**: `gh` can fail after the server created the issue, so keep the
+   body file and never retry blind — a human checks for the issue, then
+   removes the file. Never guess the number.
 
 4. **Check after creating** — the published body must carry the trailer:
 
@@ -72,8 +72,9 @@ Spell every path literally — this runs worktree-isolated
    gh issue view {issue_number} --json body --jq .body | command grep -Fx 'Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).'
    ```
 
-   Non-zero → report **mis-filed #{issue_number}** and keep the body file as
-   evidence; do not delete it. A kept file makes step 1's `Write` fail on a
+   Non-zero → report **mis-filed #{issue_number}** (or **unverified** when
+   `gh issue view` itself errored) and keep the body file as evidence; do not
+   delete it. A kept file makes step 1's `Write` fail on a
    re-run of the same `{cycle}`/`{n}` — that finding then reads NOT filed until
    a human reads the evidence and removes it, never silently overwritten.
 
