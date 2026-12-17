@@ -144,3 +144,30 @@ test_owner_real_tmux_rejects_colonless_exact_target() {
     assert_exit 0 "$rc" "control: set-option -t =golem-5: is accepted"
     _rt_tmux "$sb" kill-server >/dev/null 2>&1 || true
 }
+
+# The `print` runbook line, pasted and run against a real server: its chained
+# `&& tmux set-option -t =golem-N: …` stamps must land, or (with `&&`) the
+# chain's own exit status is the failure. Only a real tmux can show that; the
+# stub case in 10-launch.sh proves the chain runs, not that tmux accepts it.
+test_owner_real_tmux_print_line_stamps() {
+    local sb line rc=0 opt
+    _rt_need_tmux || return 0
+    new_sandbox sb
+    command mkdir -p "$sb/bin" "$sb/.tmux" "$sb/.worktrees/issue-9"
+    command chmod 700 "$sb/.tmux"
+    command printf '#!/bin/sh\nexec sleep 60\n' >"$sb/bin/claude" # lint-allow-path: shebang in generated fixture-script data
+    command chmod +x "$sb/bin/claude"
+    GOLEM_ORCHESTRATOR=orch-print run_in "$sb" "$LAUNCH" print 9
+    assert_exit 0 "$RUN_RC" "print 9 exits 0"
+    line="$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session' || true)"
+    assert_contains "$line" "&& tmux set-option -t =golem-9: @golem_orchestrator" \
+        "control: the printed line chains the owner stamp"
+    (cd "$sb" && /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$sb/.tmux" PATH="$sb/bin:$PATH" \
+        sh -c "$line") >/dev/null 2>&1 || rc=$?
+    assert_exit 0 "$rc" "the pasted line, stamps included, exits 0 on a real tmux"
+    opt="$(_rt_tmux "$sb" show-options -qv -t =golem-9: @golem_orchestrator 2>/dev/null || true)"
+    assert_equals "orch-print" "$opt" "the pasted line stamped @golem_orchestrator"
+    _rt_owner_of "$sb" 9
+    assert_equals "orch-print" "$RT_OWNER" "golem-owner.sh of 9 reads the pasted line's owner"
+    _rt_tmux "$sb" kill-server >/dev/null 2>&1 || true
+}

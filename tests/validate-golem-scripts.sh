@@ -828,5 +828,6 @@ run_fragment_test test_owner_require_refuses_invalid_identity "ownership (#1360)
 run_fragment_test test_owner_real_tmux_launch_stamps_and_reads_back "ownership (#1416): on a real tmux, launch stamps both options and golem-owner.sh of reads the owner with no cache file"
 run_fragment_test test_owner_real_tmux_exact_match_not_prefix "ownership (#1416): on a real tmux, of 14 does not resolve a live golem-1409 (=name: keeps exact matching)"
 run_fragment_test test_owner_real_tmux_rejects_colonless_exact_target "ownership (#1416): real tmux rejects set-option -t =name without the colon (the premise the stubs mirror)"
+run_fragment_test test_owner_real_tmux_print_line_stamps "ownership (#1416): on a real tmux, the pasted print line's chained stamps land and of reads the owner"
 
 generate_report
