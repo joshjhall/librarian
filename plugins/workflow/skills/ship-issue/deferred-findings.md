@@ -61,7 +61,10 @@ Spell every path literally — this runs worktree-isolated
    ```
 
    It prints the new issue's URL (`…/issues/1430`); its trailing number is
-   `{issue_number}` below. No URL printed → treat as **NOT filed**; never guess.
+   `{issue_number}` below. Non-zero exit → **NOT filed**, and `rm` the body
+   file (nothing was published, so it is not evidence, and a kept file would
+   block a retry). Exit 0 but no URL → **NOT filed**, keep the file (an issue
+   may exist); never guess the number.
 
 4. **Check after creating** — the published body must carry the trailer:
 
