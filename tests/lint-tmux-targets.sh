@@ -74,12 +74,20 @@ scan_file() {
             gsub(/[`"\047,.;)]+$/, "", tok)
             return tok
         }
-        function judge(seg,   idx, tail, kind, t) {
-            idx = index(seg, "tmux")
-            if (idx == 0) return
-            # only the text after `tmux`, so a `-t` earlier in the segment is
-            # not mistaken for this command
-            tail = substr(seg, idx)
+        # judge_segment — judge every `tmux` COMMAND WORD in the segment. A bare
+        # index() would stop at the first substring, which can sit inside an
+        # identifier (`tmux_err="$(tmux kill-session …)"`) and hide the real
+        # command behind it.
+        function judge_segment(seg,   rest, off) {
+            rest = seg
+            while (match(rest, /(^|[^[:alnum:]_])tmux[[:space:]]/)) {
+                off = RSTART
+                if (substr(rest, off, 4) != "tmux") off++
+                judge(substr(rest, off))
+                rest = substr(rest, off + 4)
+            }
+        }
+        function judge(tail,   kind, t) {
             kind = ""
             if (tail ~ /^tmux[[:space:]].*(capture-pane|send-keys|set-option|show-options|display-message|display[[:space:]]|select-pane|select-window|respawn-pane|respawn-window|pipe-pane|kill-pane|kill-window|new-window|split-window|resize-pane|list-panes|list-windows|rename-window)/) kind = "pane"
             else if (tail ~ /^tmux[[:space:]].*(has-session|kill-session|attach-session|attach|rename-session|switch-client)/) kind = "session"
@@ -101,7 +109,7 @@ scan_file() {
             # holds two tmux commands, and a bare target in the second must not
             # hide behind an exact one in the first.
             nseg = split($0, segs, /&&|\|\||;|\|/)
-            for (k = 1; k <= nseg; k++) judge(segs[k])
+            for (k = 1; k <= nseg; k++) judge_segment(segs[k])
         }
         END { printf "#checked %d\n", checked }
     ' "$1"
@@ -149,9 +157,11 @@ test_plugins_tree_clean() {
 
 test_corpus_non_empty() {
     scan_corpus
-    # 20+ judged call sites at introduction; a floor well under that still
-    # catches a broken matcher that judges nothing.
-    if [ "$SCAN_CHECKED" -lt 10 ]; then
+    # 45 judged call sites at #1417 review; the floor sits a margin under that
+    # so a matcher that silently stops seeing a whole class (an identifier
+    # hiding the command, a dropped command word) fails here, while ordinary
+    # churn in the corpus does not.
+    if [ "$SCAN_CHECKED" -lt 35 ]; then
         _fail "only $SCAN_CHECKED tmux -t lines judged — the matcher is not seeing the corpus (vacuous scan)"
     fi
 }
@@ -183,7 +193,9 @@ test_negative_session_targets_fire() {
         'exec tmux attach -t "$sess"' \
         'tmux has-session -t "$golem"' \
         'tmux has-session -t "=golem-$n" && tmux kill-session -t golem-$n' \
-        'tmux list-panes -t "=$s:" | tmux kill-session -t "$s"'; do
+        'tmux list-panes -t "=$s:" | tmux kill-session -t "$s"' \
+        'tmux_err="$(LC_ALL=C tmux kill-session -t "$sess" 2>&1)" || tmux_rc=$?' \
+        'out="$(tmux capture-pane -p -t golem-$n)"'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "session-target violation not detected: $c"; fi
     done

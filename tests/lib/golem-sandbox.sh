@@ -244,6 +244,19 @@ case "${1:-}" in
             _prev="$_a"
         done
         ;;
+    # Session commands prefix-match a bare name too (#1417): demand the `=`.
+    has-session | kill-session | attach | attach-session)
+        _prev=""
+        for _a in "$@"; do
+            if [ "$_prev" = -t ]; then
+                case "$_a" in
+                    =*) ;;
+                    *) printf "stub: bare -t %s prefix-matches; use =name (#1417)\n" "$_a" >&2; exit 1 ;;
+                esac
+            fi
+            _prev="$_a"
+        done
+        ;;
 esac
 # Ownership lookups (golem-owner.sh, #1360) — answered only when a knob is set.
 if [ "${1:-}" = has-session ] && [ -n "${TMUX_STUB_SESSIONS:-}" ]; then
