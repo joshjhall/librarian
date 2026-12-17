@@ -304,6 +304,9 @@ test_gh_failures_are_exit_3() {
         run_cfr
         assert_exit 3 "$RC" "a failed gh ${verb/-/ } is exit 3"
         assert_not_contains "$OUT" "result=pass" "gh ${verb/-/ } failing is never a pass"
+        # gh's own stderr reaches $GH_ERR and so the exit-3 message. A merged
+        # bounded_run relay (#1424) left GH_ERR empty and this diagnostic blank.
+        assert_contains "$OUT" "stub: ${verb/-/ } failed" "gh ${verb/-/ } failing: its stderr is in the exit-3 message"
     done
 }
 
@@ -333,9 +336,11 @@ test_a_transient_join_or_poll_failure_is_exit_3() {
 
 # gh 2.106 prints a `gh event listen` hint block on `pr view` for an OPEN PR,
 # on stderr. bounded_run used to merge stderr into the capture, so the head
-# read as `hint:` and every tiered merge died exit 3 (#1424). The stdout case
-# pins current_head's SHA-line pick, so a future gh moving the hint cannot
-# regress it.
+# read as `hint:` and every tiered merge died exit 3 (#1424). Two layers fix
+# it, so neither iteration alone pins the stream split: current_head's SHA-line
+# pick would survive a merged relay. The split is pinned here by
+# test_gh_failures_are_exit_3's GH_ERR assertion; these iterations pin that a
+# hint on either stream still resolves the head end to end.
 test_gh_hint_block_does_not_become_the_head() {
     need_jq || return 0
     local fd
