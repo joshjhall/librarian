@@ -50,7 +50,7 @@ SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 # gh stub, state in $CWI_SB:
 #   checks      JSON check array for `pr checks`, or PAT403 (fine-grained PAT)
-#   runs.json   JSON run array for `run list`
+#   runs.json   JSON run array for `run list`, or ERR
 #   jobs.<id>   JSON {"jobs":[...]} for `run view <id>`, or ERR
 #   hint        present: every call also writes a `hint:` block to stderr
 # The PR head is always $SHA. Every call is logged.
@@ -77,7 +77,10 @@ case "$1 $2" in
         echo "$out"
         case "$out" in pending) exit 8 ;; fail) exit 1 ;; esac
         ;;
-    "run list") "$jq" -r "$expr" "$sb/runs.json" || exit 4 ;;
+    "run list")
+        [ "$(cat "$sb/runs.json")" = ERR ] && { echo "HTTP 503: Service Unavailable" >&2; exit 1; }
+        "$jq" -r "$expr" "$sb/runs.json" || exit 4
+        ;;
     "run view")
         f="$sb/jobs.$3"
         [ "$(cat "$f")" = ERR ] && { echo "HTTP 502" >&2; exit 1; }
@@ -318,6 +321,13 @@ test_pat_excusal_survives_gh_hint() {
     assert_exit 3 "$RC" "a hinted run view failure -> exit 3"
     assert_contains "$OUT" "HTTP 502" "gh's run-view diagnostic is quoted past the hint"
     assert_contains "$OUT" "gh stderr: hint:" "hint mode is live: the hint really reached ci-wait"
+    # ...and a hinted `run list` failure (the excusal's first read) likewise.
+    reset PAT403 ERR
+    : >"$SB/state/hint"
+    run_cw --ignore-check "Merge gate"
+    assert_exit 3 "$RC" "a hinted excusal run list failure -> exit 3"
+    assert_contains "$OUT" "(ignored-check excusal)" "the excusal read is named"
+    assert_contains "$OUT" "HTTP 503" "gh's run-list diagnostic is quoted past the hint"
 }
 
 test_pat_same_name_required_and_ignored_is_usage() {
