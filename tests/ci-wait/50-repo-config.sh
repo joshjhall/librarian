@@ -247,17 +247,28 @@ test_repo_config_excerpts_are_sanitized() {
     long="unknown_$long"
     assert_contains "$OUT" "'${long:0:200}...'" "the excerpt is cut at 200 chars and marked"
     assert_not_contains "$OUT" "'${long:0:201}" "and not one character later"
-    # DEL and a BOM mid-line, and an ESC inside a declared check name, which is
-    # announced on stderr rather than refused.
+    # DEL and a BOM mid-line, and an ESC inside a declared check name: refused
+    # (it can match no real check, and required_jq is printed raw later).
     mk_cfg "$(command printf 'odd: a\177b\357\273\277c')" || return 0
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_contains "$OUT" "'odd: a?b?c'" "DEL and a BOM are shown as '?'"
     mk_cfg "$(command printf 'required_checks: Bu\033ild')" || return 0
     reset "$ONLY_BUILD"
-    run_cfg "$CFG_WT" -- 7 --level 2
-    assert_not_contains "$OUT" "$esc" "no ESC byte from an announced check name"
-    assert_contains "$OUT" "requires: Bu?ild" "the announced name is neutralised"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "a file check name with an ESC is a usage error"
+    assert_contains "$OUT" "control or invisible character: 'Bu?ild'" "the refusal names it, neutralised"
+    assert_not_contains "$OUT" "$esc" "no ESC byte from a declared check name"
+    assert_equals "0" "$(polls)" "and stops before polling"
+    # The same rule for the flag forms, required and ignored (a TAB included).
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --require-check "$(command printf 'a\033b')"
+    assert_exit 2 "$RC" "a --require-check name with an ESC is a usage error"
+    assert_not_contains "$OUT" "$esc" "no ESC byte from a --require-check name"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\tb')"
+    assert_exit 2 "$RC" "an --ignore-check name with a TAB is a usage error"
+    assert_contains "$OUT" "ignored check name may not contain a control" "the ignored rule fires"
     # git stderr quoted by die_config: an ESC there is neutralised as well.
     mk_cfg 'required_checks: Merge gate' || return 0
     gitstub="$SB/gitstub-esc"

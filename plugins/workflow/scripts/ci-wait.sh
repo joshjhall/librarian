@@ -284,6 +284,11 @@ add_required() {
         *'"'* | *'\'* | *"
 "*) die_usage "required check name may not contain a quote, backslash or newline: '$1'" ;;
     esac
+    # A control or invisible byte (safe_text would change it) cannot match a
+    # real check, and the name is printed later unexcerpted (the fallback's
+    # refusal quotes required_jq): refuse it here, once, for flag/env/file (#1404).
+    [ "$(safe_text "$1")" = "$1" ] ||
+        die_usage "required check name may not contain a control or invisible character: '$(excerpt "$1")'"
     required_jq="$required_jq${required_jq:+,}\"$1\""
     required_n=$((required_n + 1))
     required_names="$required_names$1
@@ -297,6 +302,8 @@ add_ignored() {
         *'"'* | *'\'* | *"
 "*) die_usage "ignored check name may not contain a quote, backslash or newline: '$1'" ;;
     esac
+    [ "$(safe_text "$1")" = "$1" ] ||
+        die_usage "ignored check name may not contain a control or invisible character: '$(excerpt "$1")'"
     ignored_gen="$ignored_gen${ignored_gen:+,}\"$1\""
     ignored_n=$((ignored_n + 1))
     ignored_names="$ignored_names$1
