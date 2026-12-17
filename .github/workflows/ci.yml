@@ -238,8 +238,11 @@ jobs:
       # corrupt Chrome index once took three shards red before a test ran. The
       # script disables those sources first. tests/lint-apt-hardening.sh fails
       # the tree if a workflow step calls apt-get directly again.
-      - name: Install jq + shellcheck
-        run: bash bin/apt-install.sh jq shellcheck
+      # tmux: the real-tmux owner cases (tests/golem-scripts/116-owner-real-tmux.sh,
+      # #1416) FAIL rather than skip under CI, so a missing tmux cannot read as
+      # green. They exist because every other golem test runs a tmux stub.
+      - name: Install jq + shellcheck + tmux
+        run: bash bin/apt-install.sh jq shellcheck tmux
 
       # ruff powers tests/lint-python.sh (lint + format check of the Python
       # pre-scan tools). pipx is pre-installed on ubuntu-latest and puts ruff on

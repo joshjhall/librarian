@@ -53,13 +53,13 @@ test_launch_print_emits_new_session() {
     assert_exit 0 "$RUN_RC" "an owned print exits 0"
     assert_contains "$RUN_OUT" "-e GOLEM_ID=golem-5 -e GOLEM_ORCHESTRATOR=orch-a sh -c" \
         "print passes the pinned owner as an -e before sh -c"
-    assert_contains "$RUN_OUT" "&& tmux set-option -t =golem-5 @golem_orchestrator 'orch-a'" \
+    assert_contains "$RUN_OUT" "&& tmux set-option -t =golem-5: @golem_orchestrator 'orch-a'" \
         "print chains the owner session option"
     plant_tmux_stub "$sb"
     TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_LOG="$sb/print-run.log" \
         command sh -c "$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')" >/dev/null 2>&1 || true
     assert_contains "$(command cat "$sb/print-run.log" 2>/dev/null || true)" \
-        "set-option -t =golem-5 @golem_orchestrator orch-a" "the pasted line stamps the owner"
+        "set-option -t =golem-5: @golem_orchestrator orch-a" "the pasted line stamps the owner"
 
     # No identity: neither rung set → no owner env var and no owner option.
     RUN_OUT="$(

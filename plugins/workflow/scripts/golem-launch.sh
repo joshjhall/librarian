@@ -691,7 +691,7 @@ launch_line() {
     while IFS="$_TAB" read -r opt val; do
         # _sh_quote, not literal "…": the status dir is a repo PATH, which may
         # carry `$`, a backtick or `"` that a pasted line would expand.
-        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =golem-$n $opt $(_sh_quote "$val")"
+        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =golem-$n: $opt $(_sh_quote "$val")"
     done < <(golem_stamps "$id" "$root")
     command printf '%s' \
         "tmux new-session -d -s golem-$n -c \"$wt\" -e GOLEM_ID=golem-$n$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
@@ -896,12 +896,14 @@ case "$cmd" in
             command echo "golem-launch: tmux new-session failed for golem-$N" >&2
             exit 1
         fi
+        # `=golem-N:` (#1416): set-option resolves -t as a PANE target, where a
+        # bare `=golem-N` fails "no such session"; the colon keeps exact matching.
         # Stamp the owner on the session (#1360). Warn-only: the golem is already
         # running, and an unstamped golem reads as `owner: unknown`, which every
         # write still guards — failing a live dispatch over a label would be worse.
         while IFS="$_TAB" read -r opt val; do
             [ -n "$opt" ] || continue
-            if ! tmux set-option -t "=golem-$N" "$opt" "$val" >/dev/null 2>&1; then
+            if ! tmux set-option -t "=golem-$N:" "$opt" "$val" >/dev/null 2>&1; then
                 command echo "golem-launch: WARNING could not set $opt on golem-$N (#1360); without @golem_orchestrator it reads as owner: unknown" >&2
             fi
         done < <(golem_stamps "$orch_id" "$root")
