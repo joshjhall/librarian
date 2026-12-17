@@ -758,9 +758,10 @@ read_checks() {
         --json bucket,name --jq "$JQ_REDUCE" || rc=$?
     out="$GH_OUT"
     # gh signals the check state in its exit code too (8 = pending, 1 = a check
-    # failed), so 0/1/8 are all readable answers — provided the output is one of
-    # the three words below. A real gh error also exits 1, but then the output is
-    # gh's diagnostic, which the word check rejects: the WORD is authoritative.
+    # failed), so 0/1/8 are all readable answers — provided STDOUT is one of the
+    # three words below. A real gh error also exits 1, but then stdout is empty
+    # or not a word, so the word check rejects it and the stderr arms below
+    # classify the diagnostic: the WORD is authoritative.
     case "$rc" in
         0 | 1 | 8) ;;
         124)

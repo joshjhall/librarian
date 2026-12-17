@@ -246,6 +246,20 @@ test_gh_hint_on_every_verb() {
     run_cw 7 --level 3
     assert_exit 3 "$RC" "hinted run list failure -> exit 3"
     assert_contains "$OUT" "Internal Server Error" "gh's run-list diagnostic is quoted past the hint"
+    # resolve_head's failure branches (where #1418 began) quote gh past a hint.
+    reset "$GREEN"
+    : >"$SB/hint"
+    command printf 'VIEWERR\n' >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "hinted pr view failure -> exit 3"
+    assert_contains "$OUT" "HTTP 404: Not Found" "gh's pr-view diagnostic is quoted past the hint"
+    assert_contains "$OUT" "gh stderr: hint:" "the hint reached ci-wait on pr view"
+    reset "$GREEN"
+    : >"$SB/hint"
+    command printf 'not-a-sha\n' >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "hinted non-SHA head -> exit 3"
+    assert_contains "$OUT" "no usable head SHA: not-a-sha" "the unusable answer is quoted"
     # The heads-file HINT: spelling (pr view only) keeps working.
     reset "$GREEN"
     command printf '%s\n' "HINT:$SHA_A" >"$SB/heads"
@@ -258,6 +272,13 @@ test_gh_hint_on_every_verb() {
     assert_exit 3 "$RC" "two head SHAs on stdout -> exit 3"
     assert_contains "$OUT" "no usable head SHA" "the unusable answer is named"
     assert_not_contains "$OUT" "result=" "no result on an ambiguous head"
+    # Even the SAME SHA twice — which #1271's line picker accepted — fails
+    # closed now: stdout must be exactly one SHA.
+    reset "$GREEN"
+    command printf '%s\n' "TWO:$SHA_A:$SHA_A" >"$SB/heads"
+    run_cw 7 --level 3
+    assert_exit 3 "$RC" "the same head SHA twice on stdout -> exit 3"
+    assert_contains "$OUT" "no usable head SHA" "the duplicated answer is refused"
 }
 
 # gh_bounded parks gh's stderr in a temp file; none may outlive the call, on a
