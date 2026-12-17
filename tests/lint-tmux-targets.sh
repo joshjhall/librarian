@@ -72,12 +72,42 @@ scan_file() {
             for (i = 1; i <= np; i++) PANE[pl[i]] = 1
             ns = split("has-session kill-session attach attach-session rename-session switch-client", sl, " ")
             for (i = 1; i <= ns; i++) SESS[sl[i]] = 1
+            # Per command, the flag letters that take a VALUE (from its getopt
+            # string); every other letter is boolean. Per command, not a union:
+            # -e is boolean for capture-pane but takes a value for new-window,
+            # and a union let capture-pane -p -e swallow the -t that followed.
+            VAL["capture-pane"] = "bESt"; VAL["send-keys"] = "cNt"
+            VAL["set-option"] = "t"; VAL["show-options"] = "t"
+            VAL["display-message"] = "cdFt"; VAL["display"] = "cdFt"
+            VAL["select-pane"] = "Tt"; VAL["select-window"] = "t"
+            VAL["respawn-pane"] = "cet"; VAL["respawn-window"] = "cet"
+            VAL["pipe-pane"] = "t"; VAL["kill-pane"] = "t"; VAL["kill-window"] = "t"
+            VAL["new-window"] = "ceFnt"; VAL["split-window"] = "ceFlt"
+            VAL["resize-pane"] = "txy"; VAL["list-panes"] = "Fft"
+            VAL["list-windows"] = "Fft"; VAL["rename-window"] = "t"
+            VAL["has-session"] = "t"; VAL["kill-session"] = "t"
+            VAL["attach"] = "cft"; VAL["attach-session"] = "cft"
+            VAL["rename-session"] = "t"; VAL["switch-client"] = "ctT"
         }
         function clean(tok) {
             # strip quoting and markdown backticks around a token
             gsub(/^[`"\047]+/, "", tok)
             gsub(/[`"\047,.;)]+$/, "", tok)
             return tok
+        }
+        # unquote_spaces — a space inside "..." or \047...\047 is part of one
+        # word (a -F format, a send-keys string), so hide it from the split;
+        # the placeholder never matters, since only flags and targets are read.
+        function unquote_spaces(str,   out, k, ch, q) {
+            out = ""; q = ""
+            for (k = 1; k <= length(str); k++) {
+                ch = substr(str, k, 1)
+                if (q == "" && (ch == "\"" || ch == "\047")) q = ch
+                else if (ch == q) q = ""
+                else if (q != "" && ch ~ /[[:space:]]/) ch = "\002"
+                out = out ch
+            }
+            return out
         }
         # judge_segment — judge every `tmux` COMMAND WORD in the segment, each
         # on its own words only. A bare index() would stop at the first
@@ -105,8 +135,8 @@ scan_file() {
         # (after the global tmux flags), and the target from a real flag
         # parse: `-t X`, a cluster ending in t (`-pt X`), or an attached value
         # (`-tX`, `-t"$x"`).
-        function judge(cmd,   n, w, i, sub_, kind, t, found, tok) {
-            n = split(cmd, w, /[[:space:]]+/)
+        function judge(cmd,   n, w, i, j, c, rest, val, sub_, kind, t, found, tok) {
+            n = split(unquote_spaces(cmd), w, /[[:space:]]+/)
             i = 2
             while (i <= n && w[i] ~ /^-/) {
                 if (w[i] ~ /^-[LSfc]$/) i++
@@ -117,24 +147,28 @@ scan_file() {
             if (sub_ in PANE) kind = "pane"
             else if (sub_ in SESS) kind = "session"
             else return
+            # getopt walk, the way tmux itself reads the words: each option
+            # word is a cluster of flag letters; a VALUE-taking letter (VAL, per
+            # subcommand) consumes
+            # the rest of its word, or the next word when nothing is left; `t`
+            # is the target. Parsing ends at `--` or at the first word that is
+            # not an option (send-keys text, a set-option value). So
+            # `-ptgolem-7` is -p -t golem-7, exactly as tmux would read it.
             found = 0
-            for (i = i + 1; i <= n; i++) {
+            i++
+            while (i <= n && !found) {
                 tok = clean(w[i])
-                # `--` ends option parsing: what follows is send-keys TEXT, never
-                # a target, however dash-led it is (`-- -test`).
-                if (tok == "--") break
-                if (tok ~ /^-[[:alpha:]]*t$/) {
-                    if (i < n) { t = clean(w[i + 1]); found = 1 }
+                if (tok == "--" || tok !~ /^-./) break
+                for (j = 2; j <= length(tok); j++) {
+                    c = substr(tok, j, 1)
+                    if (!index(VAL[sub_], c)) continue
+                    rest = substr(tok, j + 1)
+                    if (rest == "") { i++; val = (i <= n) ? clean(w[i]) : "" }
+                    else val = clean(rest)
+                    if (c == "t") { t = val; found = 1 }
                     break
                 }
-                # Attached value only on a bare `-t` (`-tX`, `-t"$x"`): a letter
-                # cluster with trailing characters (`-latest`, `-state`) is
-                # text or another option, not a target.
-                if (tok ~ /^-t[^[:space:]]/) {
-                    t = clean(substr(tok, 3))
-                    found = 1
-                    break
-                }
+                i++
             }
             if (!found) return
             checked++
@@ -247,6 +281,10 @@ test_negative_pane_targets_fire() {
         'tmux -S /tmp/s capture-pane -p -t golem-7' \
         'tmux -f /dev/null -L x send-keys -t golem-7 Enter' \
         'tmux -2 -u capture-pane -p -t "$sess"' \
+        'tmux capture-pane -ptgolem-7' \
+        'tmux capture-pane -pt"$sess"' \
+        'tmux capture-pane -p -S -"$n" -t golem-7' \
+        'tmux capture-pane -p -e -t "$sess"' \
         'tmux new-window & tmux send-keys -t golem-7 Enter'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "pane-target violation not detected: $c"; fi
@@ -283,7 +321,9 @@ test_positive_controls_pass() {
         'tmux capture-pane -pt "=golem-$n:"' \
         'tmux -2 -L x capture-pane -p -t "=golem-1:"' \
         'tmux send-keys -t "=golem-1:" -- -latest -state -test' \
-        'tmux send-keys -l -latest' \
+        'tmux capture-pane -pt=golem-7:' \
+        'tmux display-message -p -F "#S -t golem-7" -t "=golem-1:"' \
+        'tmux set-option -t "=golem-1:" @x -t' \
         'tmux send-keys -t"=$sess:" Enter' \
         'tmux new-window -d & tmux kill-session -t =golem-1' \
         'tmux has-session -t "=golem-$n" 2>/dev/null && tmux capture-pane -p -t "=golem-$n:" || true' \
