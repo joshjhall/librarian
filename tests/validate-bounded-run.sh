@@ -153,6 +153,15 @@ test_stderr_is_relayed() {
         printf 'out=%s\n' \"\$captured\"
     ")"
     assert_contains "$out" "out=oops" "the subject's stderr reaches a 2>&1 caller"
+
+    # A subject writing BOTH streams: a 2>&1 caller gets every byte, stdout
+    # first then stderr (the order both headers document), never a dropped half.
+    out="$(outer_bound 20 "
+        source '$BR'
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf A; printf B >&2; printf C' 2>&1)\"
+        printf 'both=[%s]\n' \"\$captured\"
+    ")"
+    assert_contains "$out" "both=[ACB]" "a 2>&1 caller gets all of stdout, then all of stderr"
 }
 
 # The relay keeps stdout and stderr APART (#1424). A merged relay put gh 2.106's
