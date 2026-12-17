@@ -74,7 +74,7 @@ run_stage "Shell portability (bash 3.2 clean)" bash "$SCRIPT_DIR/lint-shell-port
 # Regex-dialect probe (#684). Here it asserts only the POSIX baseline — the
 # spellings #679 migrated TO — which must hold on every host; its word-boundary
 # rows are informational and never fail. The answer it exists to produce comes
-# from the macos-latest `bsd-probe` job in ci.yml, since this host is GNU. Run
+# from the macOS `bsd-probe` job in ci.yml, since this host is GNU. Run
 # locally too so the probe cannot rot unnoticed between macOS runs.
 run_stage "Regex dialect probe (POSIX baseline)" bash "$SCRIPT_DIR/probe-bsd-regex.sh"
 # ...and the probe's own reporting logic. Running the probe above exercises only

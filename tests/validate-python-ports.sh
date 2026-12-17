@@ -37,7 +37,7 @@
 #      Python `re` implements `\s`/`\w`/`\b` natively, while the bash fallback
 #      inherits the host's grep/sed dialect — so the two can agree perfectly on a
 #      GNU host and disagree on macOS, and this gate cannot tell. Closing that
-#      needs a BSD userland, which is what the `bsd-probe` job on macos-latest
+#      needs a BSD userland, which is what the `bsd-probe` job on macOS
 #      (ci.yml) and tests/probe-bsd-regex.sh provide; this suite runs there too,
 #      so a BSD-only parity break surfaces in that job rather than here.
 #

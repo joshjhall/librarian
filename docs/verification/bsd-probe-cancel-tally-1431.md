@@ -62,8 +62,25 @@ of the gate classifier keyed on `cancelled` and so never fired. PR #1439's own r
 gate now looks up the step count for both labels. `bin/bsd-probe-retry.sh` reads the
 jobs API, so `cancelled` is correct there.
 
+### Root cause: macOS arm64 capacity (GitHub-side)
+
+The abandoned job on PR #1439 (run 50100147437, job 154469438938) carries two check-run
+annotations, read via `gh api repos/{owner}/{repo}/check-runs/<job-id>/annotations`:
+
+- `failure`: *The job was not acquired by Runner of type hosted even after multiple attempts*
+- `notice`: *Due to capacity constraints, jobs targeting macOS arm64 runners may
+  experience longer queue times.*
+
+`macos-latest` maps to the macOS 26 **arm64** image (actions/runner-images README, 2026-12-17).
+The operator reported that no bsd-probe passed on that pool after about 07:45 UTC on
+2026-12-17. In this window, PR #1439's later run (50105228462, 16:4x UTC) did get an arm64
+runner and passed, so the outage was heavy but not total. The fix moves the job to
+`macos-15-intel`, which the same README lists as the standard macOS 15 **x64** label. The
+probe tests the BSD userland, which is identical on x64. The job stays **blocking**.
+
 ## Change under measurement
 
+- `bsd-probe` `runs-on: macos-latest` (arm64) → `macos-15-intel` (x64). Still blocking.
 - `merge-gate` still refuses a cancellation. It now names it as a missing runner and
   prints `gh run rerun <id> --failed`.
 - `.github/workflows/bsd-probe-retry.yml` → `bin/bsd-probe-retry.sh` re-runs a run
@@ -81,6 +98,7 @@ jobs API, so `cancelled` is correct there.
 |        |      |          |                     |              |                  |                       |
 
 Verdict criteria: the cancellation **rate** is infrastructure and is not expected to
-move. The fix is judged by the **manual re-runs avoided**, that is, auto-retries that
-went green. If "still red after bound" is common, revisit option 3 (pin `macos-14`/
-`macos-15` and measure that queue).
+move on the same pool. With the move to Intel, compare the after-rate against the 18% arm64
+baseline. The retry is judged by the **manual re-runs avoided**, that is, auto-retries that
+went green. If "still red after bound" stays common on the Intel pool, measure
+`macos-26-intel` as the alternative x64 label.

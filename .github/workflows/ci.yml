@@ -1057,9 +1057,20 @@ jobs:
   # time any step can decide to skip. So if the calculus ever does change (this
   # repo going private, or the probe growing far beyond seconds of compute), the
   # fix is that separate workflow file — not a step-level guard.
+  #
+  # INTEL, NOT macos-latest (#1431). macos-latest is arm64, and GitHub's arm64
+  # macOS pool hit a capacity shortage. Jobs went unassigned for 15 minutes,
+  # with the annotations "The job was not acquired by Runner of type hosted
+  # even after multiple attempts" and "Due to capacity constraints, jobs
+  # targeting macOS arm64 runners may experience longer queue times". `needs`
+  # then reports `abandoned`, which reds the Merge gate. The probe tests the
+  # BSD userland (grep/sed/env), which is the same on x64, so the Intel pool
+  # loses no coverage. `macos-15-intel` is the standard macOS 15 x64 label in
+  # actions/runner-images' README. It stays BLOCKING: changing the runner
+  # changes where the probe runs, never whether its failure gates the merge.
   bsd-probe:
     name: BSD/macOS regex probe
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     needs: validate-manifests
     timeout-minutes: 5
     if: >-
