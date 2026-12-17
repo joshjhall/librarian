@@ -1,0 +1,8 @@
+# Opts this repo into tiered CI (#1329). Read by the workflow plugin's
+# ship-issue skill: merge-step.md § "Full run first" passes full_run_workflow
+# to ci-full-run.sh before every merge, and ci-monitor-protocol.md passes
+# merge_gate_check to ci-wait.sh --ignore-check on review-cycle waits. That
+# gate is red by design on a narrowed run. The CI_TIERING repo variable turns
+# narrowing on; activation order is in docs/verification/ci-tiering-tally-1329.md.
+full_run_workflow: ci.yml
+merge_gate_check: Merge gate
