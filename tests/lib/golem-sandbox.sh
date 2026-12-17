@@ -225,6 +225,20 @@ if [ "${1:-}" = show-environment ]; then
     printf '%s\n' "$TMUX_STUB_SHOW_ENV"
     exit 0
 fi
+# Mirror real tmux (#1416): pane/window-target commands reject an exact-session
+# `=name` without the trailing colon. A stub that accepted it is how #1360's
+# stamps shipped broken against every real tmux.
+case "${1:-}" in
+    set-option | show-options | display-message | send-keys | capture-pane)
+        _prev=""
+        for _a in "$@"; do
+            if [ "$_prev" = -t ]; then
+                case "$_a" in =*:*) ;; =*) printf "can't find pane: %s\n" "$_a" >&2; exit 1 ;; esac
+            fi
+            _prev="$_a"
+        done
+        ;;
+esac
 # Ownership lookups (golem-owner.sh, #1360) — answered only when a knob is set.
 if [ "${1:-}" = has-session ] && [ -n "${TMUX_STUB_SESSIONS:-}" ]; then
     for s in $TMUX_STUB_SESSIONS; do

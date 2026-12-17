@@ -150,6 +150,19 @@ run_inbox_owned() {
     command cat >"$dir/bin/tmux" <<'EOF'
 #!/usr/bin/env bash
 # Test stub: golem-3 exists; show-options answers the owner knobs.
+# Pane/window-target commands reject `=name` without the colon, as real tmux
+# does (#1416).
+case "$1" in
+    set-option | show-options | display-message | send-keys | capture-pane)
+        _prev=""
+        for _a in "$@"; do
+            if [ "$_prev" = -t ]; then
+                case "$_a" in =*:*) ;; =*) printf "can't find pane: %s\n" "$_a" >&2; exit 1 ;; esac
+            fi
+            _prev="$_a"
+        done
+        ;;
+esac
 case "$1" in
     has-session) [ "$3" = "=golem-3" ] ;;
     show-options)

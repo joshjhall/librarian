@@ -76,8 +76,11 @@ jobs:
       # Routed through bin/apt-install.sh (#983) for the same reason as ci.yml's
       # copy: a bundled third-party source in the runner image must not be able
       # to fail an install of packages that do not come from it.
-      - name: Install jq + shellcheck
-        run: bash bin/apt-install.sh jq shellcheck
+      # tmux: the real-tmux owner cases (tests/golem-scripts/116-owner-real-tmux.sh,
+      # #1416) FAIL rather than skip under CI, so a missing tmux cannot read as
+      # green. They exist because every other golem test runs a tmux stub.
+      - name: Install jq + shellcheck + tmux
+        run: bash bin/apt-install.sh jq shellcheck tmux
 
       # PINNED (#542) from ruff.toml's required-version via bin/ruff-version.sh,
       # same as ci.yml — a release must not be gated by a different ruff than the

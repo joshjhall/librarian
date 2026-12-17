@@ -629,7 +629,7 @@ test_launch_auth_no_source_no_injection() {
         "exactly one -e (GOLEM_ID) with no identity and no token (#1360)"
     assert_not_contains "$log" "GOLEM_ORCHESTRATOR" "no owner env var with no identity (#1360)"
     assert_not_contains "$log" "@golem_orchestrator" "no owner option with no identity (#1360)"
-    assert_contains "$log" "set-option -t =golem-7 @golem_status_dir " \
+    assert_contains "$log" "set-option -t =golem-7: @golem_status_dir " \
         "the status dir is stamped even without an owner (#1360)"
 
     # A SET-but-empty launcher URL is no URL (#1170): the `:-` test must not read
@@ -662,10 +662,10 @@ test_launch_stamps_owner() {
     assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
     assert_contains "$(command printf '%s\n' "$argv" | command grep -A1 '^-e$')" \
         "GOLEM_ORCHESTRATOR=orch-a" "-e GOLEM_ORCHESTRATOR=orch-a is one -e pair"
-    assert_contains "$log" "set-option -t =golem-7 @golem_orchestrator orch-a" \
+    assert_contains "$log" "set-option -t =golem-7: @golem_orchestrator orch-a" \
         "the owner is stamped as a session option"
     assert_not_contains "$log" "sess-b" "the explicit pin outranks CLAUDE_CODE_SESSION_ID"
-    assert_contains "$log" "set-option -t =golem-7 @golem_status_dir " "the status dir is stamped"
+    assert_contains "$log" "set-option -t =golem-7: @golem_status_dir " "the status dir is stamped"
     assert_not_empty "$envlog" "control: the new-session env was captured"
     assert_not_contains "$envlog" "GOLEM_ORCHESTRATOR=" \
         "the pin is un-exported before tmux, so no server env can freeze it"

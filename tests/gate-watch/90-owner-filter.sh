@@ -81,7 +81,17 @@ _target=""
 _want_t=""
 for _a in "$@"; do
     if [ -n "$_want_t" ] && [ -z "$_target" ]; then
+        # Pane/window-target commands reject `=name` without the colon, as
+        # real tmux does (#1416); has-session takes a session target.
+        case "$1:$_a" in
+            set-option:=*:* | show-options:=*:* | display-message:=*:* | send-keys:=*:* | capture-pane:=*:*) ;;
+            set-option:=* | show-options:=* | display-message:=* | send-keys:=* | capture-pane:=*)
+                command printf "can't find pane: %s\n" "$_a" >&2
+                exit 1
+                ;;
+        esac
         _target="${_a#=}"
+        _target="${_target%:}"
     fi
     [ "$_a" = "-t" ] && _want_t=1
 done

@@ -108,9 +108,14 @@ owner_session_exists() {
 }
 
 # owner_tmux_opt <golem> <@option> — print a session option value, or nothing.
+# `=name:`, not `=name` (#1416): show-options resolves -t as a PANE target, where
+# a bare `=name` is "no such session" (tmux 3.5a) and the `|| true` below turned
+# that into an empty owner for every golem. The trailing colon keeps exact
+# matching, so `=golem-14:` never resolves a live golem-1409. has-session above
+# takes a SESSION target, where `=name` is correct.
 owner_tmux_opt() {
     command -v tmux >/dev/null 2>&1 || return 0
-    tmux show-options -qv -t "=$1" "$2" 2>/dev/null || true
+    tmux show-options -qv -t "=$1:" "$2" 2>/dev/null || true
 }
 
 owner_cache_file() {

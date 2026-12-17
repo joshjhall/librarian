@@ -63,12 +63,25 @@ _repaint() {
     printf '%s\n' "$n" >"$sb/ow-sends"
     printf 'work output %s\n\n\342\235\257\302\240%s\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' "$n" "$1" >"$sb/pane.txt"
 }
+# Pane/window-target commands reject `=name` without the colon, as real tmux
+# does (#1416).
+case "$1" in
+    set-option | show-options | display-message | send-keys | capture-pane)
+        _prev=""
+        for _a in "$@"; do
+            if [ "$_prev" = -t ]; then
+                case "$_a" in =*:*) ;; =*) printf "can't find pane: %s\n" "$_a" >&2; exit 1 ;; esac
+            fi
+            _prev="$_a"
+        done
+        ;;
+esac
 case "$1" in
     ls) for s in $OW_SESSIONS; do printf '%s: 1 windows\n' "$s"; done ;;
     has-session) _live "$3" || exit 1 ;;
     show-options)
         case "$5" in
-            @golem_orchestrator) _owner "${4#=}" ;;
+            @golem_orchestrator) t="${4#=}" && _owner "${t%:}" ;;
             @golem_status_dir) printf '%s\n' "$sb/peer-status" ;;
         esac
         ;;

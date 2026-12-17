@@ -135,7 +135,8 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     100-mode-check.sh \
     105-collision-guard-contract.sh \
     110-tracks-runbook.sh \
-    115-owner.sh
+    115-owner.sh \
+    116-owner-real-tmux.sh
 
 # On a narrowed pre-push run only, dispatch just the fragments whose text names
 # a changed path (#1330); every other run dispatches all of them. The manifest
@@ -822,5 +823,10 @@ run_fragment_test test_owner_override_action_sanitized_without_jq "ownership (#1
 run_fragment_test test_owner_invalid_identity_fails_closed "ownership (#1360): a set-but-invalid identity fails closed, never reads as a human"
 run_fragment_test test_owner_prose_writes_name_the_guard "ownership (#1360): rebase, train-merge and pool-prune protocol steps run the owner guard first"
 run_fragment_test test_owner_require_refuses_invalid_identity "ownership (#1360): owner_require refuses a set-but-invalid identity on owned and unknown golems"
+
+# 116-owner-real-tmux.sh (#1416)
+run_fragment_test test_owner_real_tmux_launch_stamps_and_reads_back "ownership (#1416): on a real tmux, launch stamps both options and golem-owner.sh of reads the owner with no cache file"
+run_fragment_test test_owner_real_tmux_exact_match_not_prefix "ownership (#1416): on a real tmux, of 14 does not resolve a live golem-1409 (=name: keeps exact matching)"
+run_fragment_test test_owner_real_tmux_rejects_colonless_exact_target "ownership (#1416): real tmux rejects set-option -t =name without the colon (the premise the stubs mirror)"
 
 generate_report
