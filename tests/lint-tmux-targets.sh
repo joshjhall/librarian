@@ -32,6 +32,10 @@
 # Each line is split at `&&`, `||`, `;` and `|`, and every tmux command in it is
 # judged on its own `-t`.
 #
+# Each tmux command is parsed by word: its kind comes from the subcommand
+# (after any global flags such as `-L sock`), and its target from `-t X`, a flag
+# cluster ending in t (`-pt X`), or an attached value (`-tX`, `-t"$x"`).
+#
 # LIMITS. Same-line only: a `-t` continued onto the next line is not seen. The
 # command word must appear on the line with `tmux`. Both hold for the corpus at
 # introduction; test_corpus_non_empty pins that the scan saw real call sites.
@@ -62,43 +66,78 @@ fi
 # line, so callers can prove the scan was not vacuous.
 scan_file() {
     awk -v path="$1" '
-        BEGIN { checked = 0 }
-        function target_after_t(s,   i, rest, tok) {
-            # first `-t` used as a flag: preceded by start or whitespace
-            if (!match(s, /(^|[[:space:]])-t[[:space:]]+/)) return "\001"
-            rest = substr(s, RSTART + RLENGTH)
-            if (match(rest, /^[^[:space:]]+/)) tok = substr(rest, 1, RLENGTH)
-            else tok = ""
-            # strip quoting and markdown backticks around the token
+        BEGIN {
+            checked = 0; cpane = 0; csess = 0
+            np = split("capture-pane send-keys set-option show-options display-message display select-pane select-window respawn-pane respawn-window pipe-pane kill-pane kill-window new-window split-window resize-pane list-panes list-windows rename-window", pl, " ")
+            for (i = 1; i <= np; i++) PANE[pl[i]] = 1
+            ns = split("has-session kill-session attach attach-session rename-session switch-client", sl, " ")
+            for (i = 1; i <= ns; i++) SESS[sl[i]] = 1
+        }
+        function clean(tok) {
+            # strip quoting and markdown backticks around a token
             gsub(/^[`"\047]+/, "", tok)
             gsub(/[`"\047,.;)]+$/, "", tok)
             return tok
         }
-        # judge_segment — judge every `tmux` COMMAND WORD in the segment. A bare
-        # index() would stop at the first substring, which can sit inside an
-        # identifier (`tmux_err="$(tmux kill-session …)"`) and hide the real
-        # command behind it.
-        function judge_segment(seg,   rest, off) {
+        # judge_segment — judge every `tmux` COMMAND WORD in the segment, each
+        # on its own words only. A bare index() would stop at the first
+        # substring, which can sit inside an identifier
+        # (`tmux_err="$(tmux kill-session …)"`) and hide the real command; and a
+        # tail that ran to the segment end would let one command borrow the
+        # next command `-t` value.
+        function judge_segment(seg,   rest, off, cmd, nxt) {
             rest = seg
             while (match(rest, /(^|[^[:alnum:]_])tmux[[:space:]]/)) {
                 off = RSTART
                 if (substr(rest, off, 4) != "tmux") off++
-                judge(substr(rest, off))
-                rest = substr(rest, off + 4)
+                rest = substr(rest, off)
+                cmd = rest
+                if (match(substr(rest, 5), /[^[:alnum:]_]tmux[[:space:]]/)) {
+                    nxt = RSTART + 5
+                    cmd = substr(rest, 1, nxt - 1)
+                } else nxt = 0
+                judge(cmd)
+                if (nxt == 0) return
+                rest = substr(rest, nxt)
             }
         }
-        function judge(tail,   kind, t) {
-            kind = ""
-            if (tail ~ /^tmux[[:space:]].*(capture-pane|send-keys|set-option|show-options|display-message|display[[:space:]]|select-pane|select-window|respawn-pane|respawn-window|pipe-pane|kill-pane|kill-window|new-window|split-window|resize-pane|list-panes|list-windows|rename-window)/) kind = "pane"
-            else if (tail ~ /^tmux[[:space:]].*(has-session|kill-session|attach-session|attach|rename-session|switch-client)/) kind = "session"
-            if (kind == "") return
-            t = target_after_t(tail)
-            if (t == "\001") return
+        # judge <one tmux command> — the kind comes from the SUBCOMMAND word
+        # (after the global tmux flags), and the target from a real flag
+        # parse: `-t X`, a cluster ending in t (`-pt X`), or an attached value
+        # (`-tX`, `-t"$x"`).
+        function judge(cmd,   n, w, i, sub_, kind, t, found, tok) {
+            n = split(cmd, w, /[[:space:]]+/)
+            i = 2
+            while (i <= n && w[i] ~ /^-/) {
+                if (w[i] ~ /^-[LSfc]$/) i++
+                i++
+            }
+            if (i > n) return
+            sub_ = clean(w[i])
+            if (sub_ in PANE) kind = "pane"
+            else if (sub_ in SESS) kind = "session"
+            else return
+            found = 0
+            for (i = i + 1; i <= n; i++) {
+                tok = w[i]
+                if (tok ~ /^-[[:alpha:]]*t$/) {
+                    if (i < n) { t = clean(w[i + 1]); found = 1 }
+                    break
+                }
+                if (tok ~ /^-[[:alpha:]]*t[^[:space:]]/ && tok !~ /^--/) {
+                    t = clean(substr(tok, index(tok, "t") + 1))
+                    found = 1
+                    break
+                }
+            }
+            if (!found) return
             checked++
             if (kind == "pane") {
+                cpane++
                 if (t !~ /^=/ || t !~ /:/)
                     printf "%s:%d: pane/window target not =…: anchored (%s): %s\n", path, NR, t, $0
             } else {
+                csess++
                 if ((t ~ /golem/ || t ~ /\$/) && t !~ /^=/)
                     printf "%s:%d: session target not =-anchored (%s): %s\n", path, NR, t, $0
             }
@@ -111,7 +150,7 @@ scan_file() {
             nseg = split($0, segs, /&&|\|\||;|\|/)
             for (k = 1; k <= nseg; k++) judge_segment(segs[k])
         }
-        END { printf "#checked %d\n", checked }
+        END { printf "#checked %d %d %d\n", checked, cpane, csess }
     ' "$1"
 }
 
@@ -123,14 +162,23 @@ corpus() {
     done)
 }
 
-# scan_corpus — every violation across the corpus; sets SCAN_CHECKED.
+# scan_corpus — every violation across the corpus; sets SCAN_CHECKED and the
+# per-class SCAN_PANE / SCAN_SESSION counts.
 SCAN_CHECKED=0
+SCAN_PANE=0
+SCAN_SESSION=0
 scan_corpus() {
-    local f out violations=""
+    local f out last _tag c p ss violations=""
     SCAN_CHECKED=0
+    SCAN_PANE=0
+    SCAN_SESSION=0
     while IFS= read -r f; do
         out="$(cd "$REPO_ROOT" && scan_file "$f")"
-        SCAN_CHECKED=$((SCAN_CHECKED + ${out##*#checked }))
+        last="${out##*$'\n'}"
+        read -r _tag c p ss <<<"$last"
+        SCAN_CHECKED=$((SCAN_CHECKED + c))
+        SCAN_PANE=$((SCAN_PANE + p))
+        SCAN_SESSION=$((SCAN_SESSION + ss))
         out="$(printf '%s\n' "$out" | command sed '$d')"
         [ -n "$out" ] && violations="${violations}${out}"$'\n'
     done <<EOF
@@ -157,12 +205,16 @@ test_plugins_tree_clean() {
 
 test_corpus_non_empty() {
     scan_corpus
-    # 45 judged call sites at #1417 review; the floor sits a margin under that
-    # so a matcher that silently stops seeing a whole class (an identifier
-    # hiding the command, a dropped command word) fails here, while ordinary
-    # churn in the corpus does not.
-    if [ "$SCAN_CHECKED" -lt 35 ]; then
-        _fail "only $SCAN_CHECKED tmux -t lines judged — the matcher is not seeing the corpus (vacuous scan)"
+    # Per class, not just a total (#1417 review): 20 pane and 25 session call
+    # sites were judged at #1417. A single aggregate floor would let one whole
+    # class (an identifier hiding the command, a dropped command word) stop
+    # being judged and still clear the total. Each floor sits a margin under
+    # its measured count, so ordinary corpus churn does not trip it.
+    if [ "$SCAN_PANE" -lt 15 ]; then
+        _fail "only $SCAN_PANE pane/window tmux targets judged (20 at #1417) — the matcher is not seeing the corpus"
+    fi
+    if [ "$SCAN_SESSION" -lt 18 ]; then
+        _fail "only $SCAN_SESSION session tmux targets judged (25 at #1417) — the matcher is not seeing the corpus"
     fi
 }
 
@@ -179,7 +231,14 @@ test_negative_pane_targets_fire() {
         'tmux has-session -t "=golem-$n" && tmux send-keys -t "golem-$n" Enter' \
         'tmux capture-pane -p -t "=$s:" 2>/dev/null; tmux capture-pane -p -t "$s"' \
         'tmux select-window -t "$sess"' \
-        'tmux list-panes -t golem-7'; do
+        'tmux list-panes -t golem-7' \
+        'out="$(tmux capture-pane -p -t golem-$n)"' \
+        'tmux_out="$(tmux capture-pane -p -t "$sess")"' \
+        'tmux capture-pane -pt golem-7' \
+        'tmux capture-pane -p -tgolem-7' \
+        'tmux send-keys -t"$sess" Enter' \
+        'tmux -L sock capture-pane -p -t golem-7' \
+        'tmux new-window & tmux send-keys -t golem-7 Enter'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "pane-target violation not detected: $c"; fi
     done
@@ -194,8 +253,7 @@ test_negative_session_targets_fire() {
         'tmux has-session -t "$golem"' \
         'tmux has-session -t "=golem-$n" && tmux kill-session -t golem-$n' \
         'tmux list-panes -t "=$s:" | tmux kill-session -t "$s"' \
-        'tmux_err="$(LC_ALL=C tmux kill-session -t "$sess" 2>&1)" || tmux_rc=$?' \
-        'out="$(tmux capture-pane -p -t golem-$n)"'; do
+        'tmux_err="$(LC_ALL=C tmux kill-session -t "$sess" 2>&1)" || tmux_rc=$?'; do
         out="$(fixture_violations "$c")"
         if [ -z "$out" ]; then _fail "session-target violation not detected: $c"; fi
     done
@@ -213,6 +271,9 @@ test_positive_controls_pass() {
         'docker exec -it ctr tmux attach -t claude' \
         'tmux has-session -t claude 2>/dev/null' \
         'tmux new-session -d -s golem-$n' \
+        'tmux capture-pane -pt "=golem-$n:"' \
+        'tmux send-keys -t"=$sess:" Enter' \
+        'tmux new-window -d & tmux kill-session -t =golem-1' \
         'tmux has-session -t "=golem-$n" 2>/dev/null && tmux capture-pane -p -t "=golem-$n:" || true' \
         '# `tmux has-session -t "$sess"` was the old guard  # lint-allow-tmux-target: history'; do
         out="$(fixture_violations "$c")"
