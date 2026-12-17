@@ -354,15 +354,17 @@ test_gh_hint_block_does_not_become_the_head() {
     done
 }
 
-# An answer with no SHA line is a gh failure (exit 3) at BOTH reads of the head.
-# The second read, after a dispatch that never registered, used to get an empty
-# head and report the branch as moved (exit 4, "moved to ?").
-test_a_head_with_no_sha_is_exit_3_at_both_reads() {
+# An answer with no SHA line is a gh failure (exit 3), never a moved branch.
+# The post-dispatch read (second half) is the regression test: it used to get
+# an empty head and report head-moved (exit 4, "moved to ?"). The pin read
+# (first half) is only a lock, since its older is_sha guard says the same
+# thing whether or not current_head dies first.
+test_a_head_with_no_sha_is_exit_3_never_head_moved() {
     need_jq || return 0
     reset "[$NARROWED_RED]"
     command printf 'not-a-sha\n' >"$SB/state/heads"
     run_cfr
-    assert_exit 3 "$RC" "the pin read: no SHA line is exit 3"
+    assert_exit 3 "$RC" "the pin read (lock): no SHA line is exit 3"
     assert_contains "$OUT" "returned no head SHA" "the pin read says so"
 
     reset "[$NARROWED_RED]"
@@ -398,7 +400,7 @@ run_test test_still_running_at_the_bound_is_exit_9 "bound: still running at --ti
 run_test test_gh_failures_are_exit_3 "gh: every failed gh call is exit 3, never a pass"
 run_test test_a_transient_join_or_poll_failure_is_exit_3 "gh: a failed join or poll listing is exit 3, not \"no runs\""
 run_test test_gh_hint_block_does_not_become_the_head "gh: a gh 2.106 hint block (stderr or stdout) never becomes the head (#1424)"
-run_test test_a_head_with_no_sha_is_exit_3_at_both_reads "gh: a head answer with no SHA line is exit 3 at both reads, never head-moved"
+run_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer with no SHA line is exit 3, never head-moved"
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
 
 generate_report
