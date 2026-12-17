@@ -199,7 +199,7 @@ test_default_job_name_matches_ci() {
             inb && /^[[:space:]]{2}[a-zA-Z_-]+:[[:space:]]*$/ { exit }
             inb && /^[[:space:]]{4}name:/ { sub(/^[[:space:]]{4}name:[[:space:]]*/, ""); print; exit }')"
     assert_not_empty "$actual" "bsd-probe's name: is found (vacuity guard)"
-    assert_file_contains "$RETRY" "BSD_JOB_NAME=\"\${BSD_JOB_NAME:-$actual}\"" \
+    assert_file_defines "$RETRY" "BSD_JOB_NAME=\"\${BSD_JOB_NAME:-$actual}\"" \
         "the script's default job name equals bsd-probe's display name"
 }
 
