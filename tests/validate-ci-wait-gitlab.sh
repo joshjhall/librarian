@@ -76,6 +76,7 @@ key() { command printf '%s' "$1" | command tr -c 'A-Za-z0-9' '_'; }
 
 # new_case — a fresh fixture dir for one case.
 new_case() {
+    PAGE=100
     FX="$SB/fx.$RANDOM$RANDOM"
     command mkdir -p "$FX"
     : >"$FX/calls"
@@ -103,6 +104,7 @@ mr_case() {
 run_cwg() {
     RC=0
     OUT="$(PATH="$STUB_BIN:$PATH" CWG_FX="$FX" LIBRARIAN_CI_WAIT_POLL_TIMEOUT="${POLL:-10}" \
+        LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE="${PAGE:-100}" \
         bash "${CWG_UNDER_TEST:-$CWG}" "$@" 2>"$SB/err")" || RC=$?
     ERR="$(command cat "$SB/err")"
 }
@@ -213,7 +215,7 @@ test_two_page_mr_list() {
     fx "$(mrp 1 2)" "[$(pl 1 success a "$OLD"),$(pl 2 success b "$OLD")]"
     fx "$(mrp 2 2)" "[$(pl 12 failed "refs/merge-requests/$MR/head")]"
     fx "$(shap 1 2)" "[$PUSH_OK]"
-    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 run_cwg "$MR" --level 3 --interval 0
+    PAGE=2 run_cwg "$MR" --level 3 --interval 0
     assert_exit 1 "$RC" "the head's failure on page 2 is seen"
     assert_true "command grep -qxF '$(mrp 2 2)' '$FX/calls'" "Page 2 of the MR list was requested"
 }
@@ -224,7 +226,7 @@ test_page_cap_is_exit_3() {
     fx "$(mrp 1 2)" "[$(pl 1 success a "$OLD"),$(pl 2 success b "$OLD")]"
     fx "$(mrp 2 2)" "[$(pl 3 success c "$OLD"),$(pl 4 success d "$OLD")]"
     fx "$(shap 1 2)" "[$PUSH_OK]"
-    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=2 \
+    PAGE=2 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=2 \
         run_cwg "$MR" --level 3 --interval 0
     assert_exit 3 "$RC" "a list running past the page cap is an incomplete read -> 3"
     assert_contains "$ERR" "page cap hit" "the cap is named"
@@ -257,6 +259,24 @@ case_auth_error_body() {
     new_case
     fx "$(shap 1)" '{"message":"401 Unauthorized"}'
 }
+# A failure on page 2 of the MR list goes through the paging loop's own `rows`
+# read and the next-page fetch, not the page-1 path the cases above take.
+mr_page1_full() {
+    new_case
+    PAGE=2
+    fx "$MR_EP" "{\"iid\":$MR,\"sha\":\"$HEAD\"}"
+    fx "$(mrp 1 2)" "[$(pl 1 success a "$OLD"),$(pl 2 success b "$OLD")]"
+    fx "$(shap 1 2)" "[$PUSH_OK]"
+}
+case_page2_glab_error() {
+    mr_page1_full
+    fx "$(mrp 2 2)" "[]"
+    command printf '1' >"$FX/$(key "$(mrp 2 2)").rc"
+}
+case_page2_garbage() {
+    mr_page1_full
+    fx "$(mrp 2 2)" "<html>502 Bad Gateway</html>"
+}
 
 # run_tool_case NAME — set the case's fixtures up and run the waiter at the
 # ceiling. MR-mode cases have an MR fixture; the rest run in --sha mode.
@@ -269,7 +289,7 @@ run_tool_case() {
     fi
 }
 
-TOOL_CASES="case_glab_nonzero case_unparseable case_missing_field case_auth_error_nonzero case_auth_error_body"
+TOOL_CASES="case_glab_nonzero case_unparseable case_missing_field case_auth_error_nonzero case_auth_error_body case_page2_glab_error case_page2_garbage"
 
 test_tool_errors_exit_3() {
     local c
@@ -320,6 +340,9 @@ test_usage_errors_exit_2() {
     RC=0
     LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=0 bash "$CWG" 7 --level 3 >/dev/null 2>&1 || RC=$?
     assert_exit 2 "$RC" "a zero page cap is a usage error"
+    RC=0
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=101 bash "$CWG" 7 --level 3 >/dev/null 2>&1 || RC=$?
+    assert_exit 2 "$RC" "a page size over GitLab's 100 cap is a usage error (it would read page 1 as the whole list)"
 }
 
 test_bad_level_is_helpers_exit_2() {
@@ -358,7 +381,7 @@ test_mutation_shell_tool_error_to_pending() {
     fi
     local codes
     codes="$(mutant_exits "$m/ci-wait-gitlab.sh")"
-    assert_equals "9 9 9 9 9" "$codes" \
+    assert_equals "9 9 9 9 9 9 9" "$codes" \
         "mutant shell: every tool case reads as pending to the ceiling (exit 9), proving the exit-3 assertion bites"
 }
 

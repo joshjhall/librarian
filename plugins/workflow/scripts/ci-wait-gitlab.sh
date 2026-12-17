@@ -36,7 +36,7 @@
 #
 # Pagination: the MR pipeline list is not sha-filterable, so a long-lived MR can
 # run past one page. Every list is read page by page (page size
-# LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE, default 100) until a short page, up to
+# LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE, default and max 100) until a short page, up to
 # LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES pages (default 10). A chain the reducer
 # cannot prove complete — the cap hit, or a page that failed — is exit 3.
 #
@@ -170,6 +170,11 @@ for v in "$POLL_TIMEOUT_SECS" "$PAGE_SIZE" "$MAX_PAGES"; do
     is_nonneg_int "$v" && [ "$v" -gt 0 ] ||
         die_usage "LIBRARIAN_CI_WAIT_POLL_TIMEOUT / _GITLAB_PAGE_SIZE / _GITLAB_MAX_PAGES must be positive integers, got '$v'"
 done
+# GitLab silently caps per_page at 100. A larger value would make every page
+# look short (rows < PAGE_SIZE), so page 1 would read as the WHOLE list — a
+# truncated read accepted as complete, the exact failure paging exists to stop.
+[ "$PAGE_SIZE" -le 100 ] ||
+    die_usage "LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE must be 1-100 (GitLab caps per_page at 100), got '$PAGE_SIZE'"
 # --level is validated by ci-wait-timeout.sh, the one owner of that rule.
 
 # --- Runtime -------------------------------------------------------------------

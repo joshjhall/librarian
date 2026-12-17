@@ -271,3 +271,22 @@ def test_help_is_exit_0(run_main):
     rc, out, _ = run_main(gp, ["--help"])
     assert rc == 0
     assert "Usage" in out
+
+
+def test_page_cap_of_one_on_a_full_page_is_exit_3(tmp_path, run_main):
+    p1 = write(tmp_path, "p1.json", page(100, 2))
+    rc, _, err = reduce(run_main, [p1], extra=["--page-size", "2", "--max-pages", "1"])
+    assert rc == 3
+    assert "page cap hit" in err
+
+
+def test_page_cap_applies_per_chain(tmp_path, run_main):
+    ok = write(tmp_path, "ok.json", [pl(1, "success")])
+    c1 = write(tmp_path, "c1.json", page(100, 2))
+    c2 = write(tmp_path, "c2.json", page(200, 2))
+    rc, out, err = reduce(
+        run_main, [ok], [c1, c2], extra=["--page-size", "2", "--max-pages", "2"]
+    )
+    assert rc == 3, "one capped chain makes the whole read incomplete"
+    assert out == ""
+    assert "page cap hit" in err
