@@ -294,3 +294,37 @@ def test_page_cap_applies_per_chain(tmp_path, run_main):
     assert rc == 3, "one capped chain makes the whole read incomplete"
     assert out == ""
     assert "page cap hit" in err
+
+
+@pytest.mark.parametrize(
+    ("raw", "needle"),
+    [
+        (b"\xff\xfe<html>proxy error</html>", "cannot read"),
+        (b"[" * 200_000 + b"]" * 200_000, "nested too deeply"),
+    ],
+)
+def test_undecodable_or_deep_input_is_exit_3(tmp_path, run_main, raw, needle):
+    f = tmp_path / "p.json"
+    f.write_bytes(raw)
+    for argv in (["rows", "--page-size", "3", str(f)], ["head", str(f)]):
+        rc, out, err = run_main(gp, argv)
+        assert rc == 3, f"{argv[0]}: never a traceback (exit 1 means 'pipeline failed')"
+        assert out == ""
+        assert needle in err
+
+
+def test_overlong_digit_run_is_usage_error(run_main):
+    rc, _, err = run_main(gp, ["rows", "--page-size", "9" * 5000, "x.json"])
+    assert rc == 2
+    assert len(err) < 2000, "the bad value is truncated in the message"
+
+
+def test_unexpected_exception_is_exit_3(monkeypatch, run_main):
+    def boom(_args):
+        raise KeyError("surprise")
+
+    monkeypatch.setattr(gp, "cmd_rows", boom)
+    rc, out, err = run_main(gp, ["rows"])
+    assert rc == 3
+    assert out == ""
+    assert "unexpected error" in err

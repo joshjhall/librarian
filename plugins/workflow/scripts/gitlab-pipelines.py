@@ -85,7 +85,7 @@ def load_json(path: str) -> object:
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise InputError(f"cannot read {path}: {exc}") from exc
     if not text.strip():
         raise InputError(f"{path}: empty response")
@@ -93,6 +93,8 @@ def load_json(path: str) -> object:
         return json.loads(text)
     except json.JSONDecodeError as exc:
         raise InputError(f"{path}: not JSON ({exc.msg} at line {exc.lineno})") from exc
+    except RecursionError as exc:
+        raise InputError(f"{path}: JSON nested too deeply to parse") from exc
 
 
 def require(obj: dict, key: str, kind: type, where: str) -> object:
@@ -202,9 +204,14 @@ def cmd_head(args: list[str]) -> list[str]:
 def positive_int(flag: str, v: str) -> int:
     # isdigit() alone admits Unicode digits ("²") that int() then rejects with
     # an uncaught ValueError, i.e. exit 1 — the waiter's "a pipeline failed".
-    if not (v.isascii() and v.isdigit()) or int(v) < 1:
-        raise UsageError(f"{flag} must be a positive integer, got {v!r}")
-    return int(v)
+    # A digit run past int()'s 4300-char limit also raises ValueError.
+    try:
+        n = int(v) if v.isascii() and v.isdigit() else 0
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise UsageError(f"{flag} must be a positive integer, got {v[:40]!r}")
+    return n
 
 
 Flags = dict[str, list[str]]
@@ -285,6 +292,12 @@ def main(argv: list[str]) -> int:
         return 2
     except InputError as exc:
         print(f"gitlab-pipelines: {exc}", file=sys.stderr)
+        return 3
+    except Exception as exc:  # noqa: BLE001 — the exit-code contract is the point
+        # Backstop: an exception nobody anticipated must still be exit 3. An
+        # uncaught one exits 1, which the waiter's contract reads as "a pipeline
+        # failed" — three review cycles each found a new path to it (#1432).
+        print(f"gitlab-pipelines: unexpected error: {exc!r}", file=sys.stderr)
         return 3
     for line in lines:
         print(line)

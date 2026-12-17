@@ -391,13 +391,23 @@ test_mutation_reducer_tool_error_to_pending() {
     local m="$MUT/py"
     command mkdir -p "$m"
     command cp "$MUT"/* "$m/" 2>/dev/null || true
-    # main()'s InputError arm is the only `return 3`.
-    if [ "$(command grep -c '^        return 3$' "$SCRIPTS/gitlab-pipelines.py")" != 1 ]; then
+    # The InputError arm: the `return 3` right after its stderr print. (The
+    # backstop arm below it also returns 3, so anchor on the print, not on
+    # `return 3` alone.)
+    local anchor='        print(f"gitlab-pipelines: {exc}", file=sys.stderr)'
+    if [ "$(command grep -cxF "$anchor" "$SCRIPTS/gitlab-pipelines.py")" != 1 ]; then
         _fail "reducer mutation anchor is not unique — update the mutation"
         return 0
     fi
-    command sed 's/^        return 3$/        print("result=pending\\npipelines=0\\nsummary=-\\nsha=-\\nrows=0\\nfull=0"); return 0/' \
-        "$SCRIPTS/gitlab-pipelines.py" >"$m/gitlab-pipelines.py"
+    # One sed program per line: BSD sed needs a newline (or `;`) before `}`.
+    command sed '/^        print(f"gitlab-pipelines: {exc}", file=sys.stderr)$/{
+n
+s/^        return 3$/        print("result=pending\\npipelines=0\\nsummary=-\\nsha=-\\nrows=0\\nfull=0"); return 0/
+}' "$SCRIPTS/gitlab-pipelines.py" >"$m/gitlab-pipelines.py"
+    if command cmp -s "$SCRIPTS/gitlab-pipelines.py" "$m/gitlab-pipelines.py"; then
+        _fail "reducer mutation did not apply — the InputError arm moved"
+        return 0
+    fi
     local c
     for c in case_unparseable case_missing_field case_auth_error_body; do
         CWG_UNDER_TEST="$m/ci-wait-gitlab.sh" run_tool_case "$c"
