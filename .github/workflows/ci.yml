@@ -1229,7 +1229,7 @@ jobs:
               --jq '[.jobs[] | select(.name == env.BSD_JOB_NAME) | (.steps | length)] | first // "unknown"' 2>/dev/null)" ||
               bsd_steps="unknown"
             if [ "${bsd_steps}" = "0" ]; then
-              echo "::error::bsd-probe was cancelled before any step ran: no macOS runner was assigned within the queue limit. That is infrastructure, not a BSD failure, but it is still refused. bsd-probe-retry.yml re-runs it automatically once, from attempt 1; by hand: gh run rerun ${GITHUB_RUN_ID} --failed"
+              echo "::error::bsd-probe was cancelled before any step ran: no macOS runner was assigned within the queue limit. That is infrastructure, not a BSD failure, but it is still refused. bsd-probe-retry.yml may re-run it automatically (bounded in bin/bsd-probe-retry.sh); by hand: gh run rerun ${GITHUB_RUN_ID} --failed"
             else
               echo "::notice::bsd-probe's cancellation is not the no-runner shape (steps: ${bsd_steps:-unknown}); treat it as a real cancellation."
             fi
