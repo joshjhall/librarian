@@ -108,7 +108,7 @@ case "$line" in
     NOCHECKS) echo "no checks reported on the 'feature/x' branch" >&2; exit 1 ;;
     NOCHECKS_RC2) echo "no checks reported on the 'feature/x' branch" >&2; exit 2 ;;
     EMBEDDED) echo "HTTP 500: upstream said no checks reported on the branch" >&2; exit 1 ;;
-    HANG) exec sleep 600 ;;
+    HANG) echo "$$" >"$sb/hang.pid"; exec sleep 600 ;; # pid kept across exec: a test can check it was killed
     PAT403) echo "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup.nodes.0.commit.statusCheckRollup.contexts.nodes.0)" >&2; exit 1 ;;
     PAT403_RC2) echo "GraphQL: Resource not accessible by personal access token" >&2; exit 2 ;;
 esac
@@ -143,7 +143,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint"
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid"
     : >"$SB/gh.log"
     : >"$SB/view.log"
     : >"$SB/runs.log"

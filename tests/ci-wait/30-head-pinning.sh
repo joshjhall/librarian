@@ -248,6 +248,18 @@ test_gh_stderr_temp_files_are_removed() {
     assert_exit 3 "$RC" "a hung gh is still bounded"
     assert_contains "$OUT" "did not answer" "the timeout is named"
     assert_equals "" "$(command ls -A "$tdir")" "no temp file left after a 124"
+    # _gh_split EXECs gh so the pid bounded_run kills IS gh: the hung call must
+    # be gone, not orphaned behind a killed subshell.
+    if [ -s "$SB/hang.pid" ]; then
+        if command kill -0 "$(command cat "$SB/hang.pid")" 2>/dev/null; then
+            command kill -KILL "$(command cat "$SB/hang.pid")" 2>/dev/null || :
+            assert_equals "killed" "still running" "the timed-out gh is killed, not orphaned"
+        else
+            assert_equals "killed" "killed" "the timed-out gh is killed, not orphaned"
+        fi
+    else
+        assert_equals "pid recorded" "no pid" "the HANG stub recorded its pid"
+    fi
     # No temp file can be made at all: fail loud, naming why — never a pass.
     reset "$GREEN"
     RC=0
