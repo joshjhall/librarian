@@ -142,6 +142,12 @@
 #   An empty value or a YAML list form is a usage error, never "nothing declared".
 #   A file that exists but cannot be read, or a git failure other than "not a
 #   git repository" while locating it, is exit 3 — it could hide a declaration.
+#   So without --repo the lookup needs a working git checkout: git missing from
+#   PATH or a refused one (dubious ownership) is exit 3. That adds no failure:
+#   `gh pr checks` without --repo needs the same checkout and fails there too
+#   (measured 2026-12-17, #1404). With --repo neither needs git. A bare repo or
+#   a cwd inside .git is "no file", not a failure. Quoted file lines and git
+#   errors are stripped of control characters and bounded (excerpt, below).
 #
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
@@ -167,8 +173,67 @@ env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS,
      LIBRARIAN_CI_WAIT_IGNORED_CHECKS, LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED"
 
+# Messages quote bytes this script does not control: a .claude/ci-wait.yml line
+# comes from the PR branch, git's stderr names paths (#1404). A terminal escape
+# there would reach the operator's terminal or an agent transcript. EXCERPT_CTL
+# holds, as literal byte strings, every C0 control but TAB/LF/CR, DEL, the
+# UTF-8 C1 controls, and the zero-width/bidi/isolate/BOM set #1390 strips. Pure
+# bash on purpose: no tr/sed that a stripped PATH could remove, no bracket class
+# whose meaning moves with the locale. A RAW 8-bit C1 byte (a lone 0x9B) is
+# deliberately not listed: under LC_ALL=C bash matches bytes, and 0x80-0x9F are
+# also UTF-8 continuation bytes, so it would corrupt valid text (this file's own
+# em-dash is \342\200\224). UTF-8 terminals do not honour a lone one.
+EXCERPT_CTL=()
+# Assigned by `printf -v`, which shellcheck (CI's apt build) cannot see through `command`.
+_c=""
+for _o in 001 002 003 004 005 006 007 010 013 014 016 017 020 021 022 023 \
+    024 025 026 027 030 031 032 033 034 035 036 037 177; do
+    # shellcheck disable=SC2059 # the format IS the octal escape being built
+    command printf -v _c "\\$_o"
+    EXCERPT_CTL+=("$_c")
+done
+for _o in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
+    220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
+    # shellcheck disable=SC2059 # as above: a UTF-8 C1 control, \302 + byte
+    command printf -v _c "\\302\\$_o"
+    EXCERPT_CTL+=("$_c")
+done
+for _o in '\342\200\213' '\342\200\214' '\342\200\215' '\342\200\216' \
+    '\342\200\217' '\342\200\252' '\342\200\253' '\342\200\254' '\342\200\255' \
+    '\342\200\256' '\342\201\246' '\342\201\247' '\342\201\250' '\342\201\251' \
+    '\357\273\277'; do
+    # shellcheck disable=SC2059 # as above: a zero-width/bidi/BOM character
+    command printf -v _c "$_o"
+    EXCERPT_CTL+=("$_c")
+done
+unset _o _c
+
+# safe_text TEXT — TAB/LF/CR become a space (one line, words kept apart); every
+# EXCERPT_CTL sequence becomes `?`, so the reader sees something was there.
+# Replacing, never deleting: a deletion can rejoin the bytes either side into a
+# new sequence (#1390's rescan loop); a `?` cannot.
+safe_text() {
+    local s="$1" c
+    s="${s//$'\t'/ }"
+    s="${s//$'\n'/ }"
+    s="${s//$'\r'/ }"
+    for c in "${EXCERPT_CTL[@]}"; do
+        s="${s//"$c"/?}"
+    done
+    command printf '%s' "$s"
+}
+
+# excerpt TEXT [MAX] — safe_text, bounded to MAX characters (default 200) with
+# `...` marking the cut: a quoted line or git error is evidence, not a dump.
+excerpt() {
+    local s max="${2:-200}"
+    s="$(safe_text "$1")"
+    [ "${#s}" -le "$max" ] || s="${s:0:max}..."
+    command printf '%s' "$s"
+}
+
 die_usage() {
-    command printf 'ci-wait: %s\n%s\n' "$1" "$USAGE" >&2
+    command printf 'ci-wait: %s\n%s\n' "$(safe_text "$1")" "$USAGE" >&2
     exit 2
 }
 
@@ -221,6 +286,11 @@ add_required() {
         *'"'* | *'\'* | *"
 "*) die_usage "required check name may not contain a quote, backslash or newline: '$1'" ;;
     esac
+    # A control or invisible byte (safe_text would change it) cannot match a
+    # real check, and the name is printed later unexcerpted (the fallback's
+    # refusal quotes required_jq): refuse it here, once, for flag/env/file (#1404).
+    [ "$(safe_text "$1")" = "$1" ] ||
+        die_usage "required check name may not contain a control or invisible character: '$(excerpt "$1")'"
     required_jq="$required_jq${required_jq:+,}\"$1\""
     required_n=$((required_n + 1))
     required_names="$required_names$1
@@ -234,6 +304,8 @@ add_ignored() {
         *'"'* | *'\'* | *"
 "*) die_usage "ignored check name may not contain a quote, backslash or newline: '$1'" ;;
     esac
+    [ "$(safe_text "$1")" = "$1" ] ||
+        die_usage "ignored check name may not contain a control or invisible character: '$(excerpt "$1")'"
     ignored_gen="$ignored_gen${ignored_gen:+,}\"$1\""
     ignored_n=$((ignored_n + 1))
     ignored_names="$ignored_names$1
@@ -382,14 +454,15 @@ yaml_scalar() {
 # die_config MSG — the declaration exists but could not be READ: exit 3, never a
 # green. Distinct from die_usage, which is a file that was read and is wrong.
 die_config() {
-    command printf 'ci-wait: %s — refusing rather than wait with nothing declared\n' "$1" >&2
+    command printf 'ci-wait: %s — refusing rather than wait with nothing declared\n' "$(safe_text "$1")" >&2
     exit 3
 }
 
 # --repo may name another repository; the file describes THIS checkout's.
 # Only "not a git repository" (or a bare repo) means there is no checkout to
 # configure; inside a non-bare .git dir the main work tree is read. Any other
-# git failure (dubious ownership, no git) could be hiding a declaration (#1342).
+# git failure (dubious ownership, no git) could be hiding a declaration (#1342);
+# gh needs the same checkout, so that exit 3 is no new failure (#1404, header).
 if [ -z "$repo" ]; then
     # stdout only: a warning git prints on SUCCESS must not corrupt the path.
     # stderr is re-read only on failure, to tell "not a repo" from the rest.
@@ -424,10 +497,10 @@ if [ -z "$repo" ]; then
                         [ -n "$top" ] && [ -d "$top" ] ||
                             die_config "cannot locate the work tree that owns $common to read .claude/ci-wait.yml"
                         ;;
-                    *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top_err)" ;;
+                    *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $(excerpt "$top_err"))" ;;
                 esac
                 ;;
-            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $top_err)" ;;
+            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $(excerpt "$top_err"))" ;;
         esac
     elif [ ! -d "$top" ]; then
         die_config "git rev-parse --show-toplevel printed '$top', not a directory"
@@ -457,9 +530,9 @@ yaml_check_keys() {
                 case "$t" in
                     -*) die_usage ".claude/ci-wait.yml: required_checks needs a comma-separated value on the same line (a YAML list is not read)" ;;
                 esac
-                die_usage ".claude/ci-wait.yml: indented line '$line' — keys are read only at column 0"
+                die_usage ".claude/ci-wait.yml: indented line '$(excerpt "$line")' — keys are read only at column 0"
                 ;;
-            *) die_usage ".claude/ci-wait.yml: unrecognised line '$line' — the known keys are required_checks and allow_unverified_required, written 'key: value'" ;;
+            *) die_usage ".claude/ci-wait.yml: unrecognised line '$(excerpt "$line")' — the known keys are required_checks and allow_unverified_required, written 'key: value'" ;;
         esac
         case "$seen" in
             *" $key "*) die_usage ".claude/ci-wait.yml: $key is set more than once" ;;
@@ -474,7 +547,7 @@ if [ -n "$config_file" ]; then
         case "$v" in
             true) file_allow_unverified=1 ;;
             false) ;;
-            *) die_usage ".claude/ci-wait.yml: allow_unverified_required must be true or false, got '$v'" ;;
+            *) die_usage ".claude/ci-wait.yml: allow_unverified_required must be true or false, got '$(excerpt "$v")'" ;;
         esac
     fi
     if v="$(yaml_scalar required_checks "$config_file")"; then
@@ -487,9 +560,9 @@ if [ -n "$config_file" ]; then
             name="${name#"${name%%[![:space:]]*}"}"
             name="${name%"${name##*[![:space:]]}"}"
             [ -n "$name" ] ||
-                die_usage ".claude/ci-wait.yml: required_checks has an empty name in '$v'"
+                die_usage ".claude/ci-wait.yml: required_checks has an empty name in '$(excerpt "$v")'"
             case "$name" in
-                *\"* | *\'*) die_usage ".claude/ci-wait.yml: required_checks has an unbalanced or stray quote in '$v' — quote the whole value, not each name" ;;
+                *\"* | *\'*) die_usage ".claude/ci-wait.yml: required_checks has an unbalanced or stray quote in '$(excerpt "$v")' — quote the whole value, not each name" ;;
             esac
             case "$ignored_names" in
                 *"
@@ -498,7 +571,7 @@ $name
                     # The caller excused it (a tiered review wait, #1329): the
                     # full run, not this wait, proves that gate. Flag/env names
                     # in the same conflict stay a usage error above.
-                    command printf "ci-wait: .claude/ci-wait.yml requires '%s', but this wait ignores it — not required here\n" "$name" >&2
+                    command printf "ci-wait: .claude/ci-wait.yml requires '%s', but this wait ignores it — not required here\n" "$(excerpt "$name")" >&2
                     continue
                     ;;
             esac
@@ -509,7 +582,7 @@ $name
             esac
             add_required "$name"
             file_required_n=$((file_required_n + 1))
-            command printf "ci-wait: .claude/ci-wait.yml requires: %s\n" "$name" >&2
+            command printf "ci-wait: .claude/ci-wait.yml requires: %s\n" "$(excerpt "$name")" >&2
         done
     fi
 fi
@@ -609,9 +682,12 @@ repo_args=()
 # returns gh's exit code (124 = no answer in time). Call it bare, never inside
 # `$( )`: the two globals are how stderr survives the call.
 #
-# The split exists because bounded_run merges the two streams (its note 4), and
-# gh >= 2.106 prints multi-line `hint:` blocks on stderr for some verbs. Merged,
-# that text broke every parse in this file (#1418; the PR #1293 incident). gh's
+# bounded_run keeps the streams apart (its note 4, since #1424): it relays the
+# subject's stdout to stdout and its stderr to stderr. So `$( )` already
+# captures stdout alone, and gh >= 2.106's multi-line stderr `hint:` blocks can
+# no longer break a parse here (#1418; the PR #1293 incident). What `$( )`
+# cannot do is capture stderr, and callers need it: the PAT refusal is matched
+# on it, and gh_diag quotes it. Relayed, it would only reach the terminal. gh's
 # stderr goes to a file in a private temp dir instead, removed before return on
 # every path — bounded_run always returns, including on a 124. (A signal that
 # kills this script mid-call is the one path not covered: no trap, the same as

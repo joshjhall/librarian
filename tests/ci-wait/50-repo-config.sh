@@ -208,6 +208,84 @@ required_checks: Deploy" 'required_checks: "Merge gate' \
     assert_contains "$OUT" "a YAML list is not read" "the list form is told how to fix it"
 }
 
+# A quoted ci-wait.yml line or git error reaches a terminal: control bytes are
+# shown as `?`, never emitted, and the excerpt is bounded (#1404).
+test_repo_config_excerpts_are_sanitized() {
+    local esc c1 rlo long gitstub
+    esc="$(command printf '\033')"
+    c1="$(command printf '\302\233')"
+    rlo="$(command printf '\342\200\256')"
+    # An unknown-key line carrying a colour escape.
+    mk_cfg "$(command printf 'evil: \033[31mred\033[0m')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "an escape-bearing unknown line is still a usage error"
+    assert_not_contains "$OUT" "$esc" "no ESC byte reaches the output"
+    assert_contains "$OUT" "'evil: ?[31mred?[0m'" "the escape is shown as '?'"
+    # An indented line carrying a UTF-8 C1 CSI and a bidi override.
+    mk_cfg "$(command printf '  x\302\233y\342\200\256z')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "an indented C1/bidi line is a usage error"
+    assert_not_contains "$OUT" "$c1" "no C1 control reaches the output"
+    assert_not_contains "$OUT" "$rlo" "no bidi override reaches the output"
+    assert_contains "$OUT" "x?y?z" "each is shown as '?'"
+    # A bad value in a known key: the `got '...'` quote is sanitized too.
+    mk_cfg "$(command printf 'allow_unverified_required: t\033rue')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "an escape in a value is a usage error"
+    assert_not_contains "$OUT" "$esc" "no ESC byte from a quoted value"
+    # A 1000-character line is quoted to the bound, not whole.
+    long="$(command printf 'x%.0s' $(command seq 1 1000))"
+    mk_cfg "unknown_$long" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "a long unknown line is a usage error"
+    # The exact cut: 200 characters, then `...`, then the closing quote. USAGE
+    # holds `NAME]...` too, so a bare "..." would pass with no truncation at all.
+    long="unknown_$long"
+    assert_contains "$OUT" "'${long:0:200}...'" "the excerpt is cut at 200 chars and marked"
+    assert_not_contains "$OUT" "'${long:0:201}" "and not one character later"
+    # DEL and a BOM mid-line, and an ESC inside a declared check name: refused
+    # (it can match no real check, and required_jq is printed raw later).
+    mk_cfg "$(command printf 'odd: a\177b\357\273\277c')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_contains "$OUT" "'odd: a?b?c'" "DEL and a BOM are shown as '?'"
+    mk_cfg "$(command printf 'required_checks: Bu\033ild')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "a file check name with an ESC is a usage error"
+    assert_contains "$OUT" "control or invisible character: 'Bu?ild'" "the refusal names it, neutralised"
+    assert_not_contains "$OUT" "$esc" "no ESC byte from a declared check name"
+    assert_equals "0" "$(polls)" "and stops before polling"
+    # The same rule for the flag forms, required and ignored (a TAB included).
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --require-check "$(command printf 'a\033b')"
+    assert_exit 2 "$RC" "a --require-check name with an ESC is a usage error"
+    assert_not_contains "$OUT" "$esc" "no ESC byte from a --require-check name"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\tb')"
+    assert_exit 2 "$RC" "an --ignore-check name with a TAB is a usage error"
+    assert_contains "$OUT" "ignored check name may not contain a control" "the ignored rule fires"
+    # git stderr quoted by die_config: an ESC there is neutralised as well.
+    mk_cfg 'required_checks: Merge gate' || return 0
+    gitstub="$SB/gitstub-esc"
+    command mkdir -p "$gitstub"
+    command cat >"$gitstub/git" <<'STUB'
+#!/usr/bin/env bash
+printf 'fatal: refused \033]0;pwned\007 here\n' >&2
+exit 128
+STUB
+    command chmod +x "$gitstub/git"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" PATH="$gitstub:$STUB_BIN:$PATH" -- 7 --level 3
+    assert_exit 3 "$RC" "a git failure still fails closed"
+    assert_not_contains "$OUT" "$esc" "no ESC byte from git's stderr"
+    assert_contains "$OUT" "fatal: refused ?]0;pwned? here" "git's error is quoted, neutralised"
+}
+
 # A declaration that exists but cannot be READ fails closed at exit 3 (#1342
 # review): a git that cannot locate the checkout, or a file that is not a
 # readable regular file, must not read as "nothing declared".
