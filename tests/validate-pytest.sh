@@ -113,6 +113,8 @@ test_hanging_uv_probe_is_bounded() {
     run_stubbed "$sb" UV_PROBE_TIMEOUT=1
     elapsed=$(($(command date +%s) - start))
     assert_equals "$SKIP_EXIT_CODE" "$RUN_RC" "a stalled uv probe degrades to the skip"
+    assert_contains "$RUN_OUT" "exceeded UV_PROBE_TIMEOUT=1s" \
+        "the message names the probe timeout, not just 'no runner'"
     assert_true "[ $elapsed -lt 15 ]" "the probe was bounded (took ${elapsed}s, stub sleeps 30s)"
 }
 

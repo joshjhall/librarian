@@ -143,19 +143,35 @@ def test_level_rejects_out_of_range(run_main, argv):
 # --- gate --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("level", [1, 2, 3, 4])
-@pytest.mark.parametrize("gate_class", ["routine", "escalation"])
-@pytest.mark.parametrize("dead_end", [False, True])
-def test_gate_table(run_main, level, gate_class, dead_end):
+# A LITERAL table, not logic recomputed in the test: a re-derivation could share
+# a mistake with the tool and pass all 16 cases while pinning nothing.
+# (level, gate class, dead_end) -> disposition
+GATE_TABLE = [
+    (1, "routine", False, "human"),
+    (2, "routine", False, "human"),
+    (3, "routine", False, "auto"),
+    (4, "routine", False, "auto"),
+    (1, "escalation", False, "human"),
+    (2, "escalation", False, "human"),
+    (3, "escalation", False, "human"),
+    (4, "escalation", False, "auto"),
+    # A dead-end defers to a human at every level, L4 included.
+    (1, "routine", True, "human"),
+    (2, "routine", True, "human"),
+    (3, "routine", True, "human"),
+    (4, "routine", True, "human"),
+    (1, "escalation", True, "human"),
+    (2, "escalation", True, "human"),
+    (3, "escalation", True, "human"),
+    (4, "escalation", True, "human"),
+]
+
+
+@pytest.mark.parametrize(("level", "gate_class", "dead_end", "expected"), GATE_TABLE)
+def test_gate_table(run_main, level, gate_class, dead_end, expected):
     argv = ["ar", "gate", gate_class, "--level", str(level)]
     if dead_end:
         argv.append("--dead-end")
-    if dead_end:
-        expected = "human"  # a dead-end defers to a human at every level
-    elif gate_class == "routine":
-        expected = "auto" if level >= 3 else "human"
-    else:
-        expected = "auto" if level == 4 else "human"
     rc, out, _ = run_main(ar, argv)
     assert rc == 0
     assert out == f"disposition={expected}\n"

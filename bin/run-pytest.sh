@@ -47,9 +47,15 @@ modules="pytest"
 
 UV_RUN=(uv run --no-project --python '>=3.11' --with-requirements "$REQUIREMENTS" python)
 
+# uv_note — why the uv runner was not used, for the no-runner message.
+uv_note="uv not on PATH"
 probe_uv() {
     command -v uv >/dev/null 2>&1 || return 1
-    bounded_run "$UV_PROBE_TIMEOUT" "${UV_RUN[@]}" -c "import $modules" >/dev/null 2>&1
+    if bounded_run "$UV_PROBE_TIMEOUT" "${UV_RUN[@]}" -c "import $modules" >/dev/null 2>&1; then
+        return 0
+    fi
+    uv_note="uv present, but its probe failed or exceeded UV_PROBE_TIMEOUT=${UV_PROBE_TIMEOUT}s (offline? cold cache?)"
+    return 1
 }
 
 probe_python3() {
@@ -71,6 +77,7 @@ elif probe_python3; then
 else
     command printf 'run-pytest: no runner — install uv (pinned path) or pytest under python3>=3.11 (needs: %s)\n' \
         "$modules" >&2
+    command printf 'run-pytest: uv: %s\n' "$uv_note" >&2
     if [ "${LIBRARIAN_PYTEST_REQUIRED:-}" = "1" ]; then
         command printf 'run-pytest: LIBRARIAN_PYTEST_REQUIRED=1 — a skip here is a FAILURE\n' >&2
         exit 1
