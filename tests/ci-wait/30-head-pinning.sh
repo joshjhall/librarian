@@ -219,6 +219,13 @@ test_gh_hint_on_every_verb() {
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z queued)]"
     run_cw 7 --level 2 --expect-head "$SHA_A"
     assert_exit 8 "$RC" "hinted cross-check still reads the queued rerun"
+    reset "$GREEN"
+    : >"$SB/hint"
+    runs "$SHA_A" 'RUNERR'
+    run_cw 7 --level 2 --expect-head "$SHA_A"
+    assert_exit 3 "$RC" "hinted cross-check failure -> exit 3"
+    assert_contains "$OUT" "rerun cross-check" "the cross-check is named"
+    assert_contains "$OUT" "Internal Server Error" "gh's diagnostic is quoted past the hint"
     # A real error still quotes gh's own diagnostic past the hint.
     reset 'ERROR'
     : >"$SB/hint"
@@ -298,10 +305,28 @@ test_gh_stderr_temp_files_are_removed() {
     RC=0
     OUT="$(cw_env TMPDIR="$SB/no-such-dir" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
     assert_exit 3 "$RC" "an unusable TMPDIR -> exit 3"
-    assert_contains "$OUT" "cannot create a temp file" "the cause is named"
+    assert_contains "$OUT" "cannot create a temp dir" "the cause is named"
     assert_contains "$OUT" "gh was not run" "it says gh never ran"
     assert_not_contains "$OUT" "gh stderr:" "the failure is not credited to gh's stderr"
     assert_not_contains "$OUT" "failed (exit" "nor to a gh exit code"
+    assert_equals "0" "$(command wc -l <"$SB/view.log" | command tr -d ' ')" "gh pr view was never invoked"
+    assert_equals "0" "$(polls)" "gh pr checks was never invoked"
+    # gh_bounded's temp dir succeeds but bounded_run's own `mktemp -d` fails:
+    # its rc 2 must not be reported as gh's. The mktemp stub fails every
+    # EVEN call — each gh_bounded makes the odd one, bounded_run the even one.
+    local mkbin="$SB/mkbin"
+    command mkdir -p "$mkbin"
+    command printf '#!/usr/bin/env bash\nn=$(( $(cat "%s/mk.count" 2>/dev/null || echo 0) + 1 ))\necho "$n" >"%s/mk.count"\n[ $((n %% 2)) -eq 0 ] && exit 1\nexec %s "$@"\n' \
+        "$SB" "$SB" "$(command -v mktemp)" >"$mkbin/mktemp"
+    command chmod +x "$mkbin/mktemp"
+    command rm -f "$SB/mk.count"
+    reset "$GREEN"
+    RC=0
+    OUT="$(cw_env PATH="$mkbin:$STUB_BIN:$PATH" "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "bounded_run's own setup failure -> exit 3"
+    assert_contains "$OUT" "bounded_run could not start gh" "the real cause is named"
+    assert_not_contains "$OUT" "failed (exit" "its rc 2 is not credited to gh"
+    assert_equals "0" "$(command wc -l <"$SB/view.log" | command tr -d ' ')" "gh was never invoked"
     assert_not_contains "$OUT" "result=" "no result when gh could not be called"
 }
 

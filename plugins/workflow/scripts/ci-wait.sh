@@ -612,13 +612,14 @@ repo_args=()
 # The split exists because bounded_run merges the two streams (its note 4), and
 # gh >= 2.106 prints multi-line `hint:` blocks on stderr for some verbs. Merged,
 # that text broke every parse in this file (#1418; the PR #1293 incident). gh's
-# stderr goes to a private temp file instead, removed before return on every
-# path — bounded_run always returns, including on a 124. (A signal that kills
-# this script mid-call is the one path not covered: no trap, the same as
-# bounded_run's own marker dir. The file is mktemp's 0600.)
+# stderr goes to a file in a private temp dir instead, removed before return on
+# every path — bounded_run always returns, including on a 124. (A signal that
+# kills this script mid-call is the one path not covered: no trap, the same as
+# bounded_run's own marker dir. The dir is mktemp's 0700.)
 #
 # _gh_split EXECs gh, so the pid bounded_run signals on a timeout IS gh, not a
-# subshell that would leave gh running after the kill.
+# subshell that would leave gh running after the kill. Its `2>` redirect is
+# also the proof gh was started: the stderr file exists only once _gh_split ran.
 GH_OUT=""
 GH_ERR=""
 _gh_split() {
@@ -626,22 +627,30 @@ _gh_split() {
     shift
     exec gh "$@" 2>"$f"
 }
+# gh_not_run <why> — gh was never started, so say so here rather than let a
+# caller's "gh … failed (exit N): <gh stderr>" line credit gh with a failure it
+# never had. `exit 3`, not a return: every call sits in a poll's `$( )`, so it
+# ends that poll and the run exits 3 — the same code it would reach called
+# directly.
+gh_not_run() {
+    command printf 'ci-wait: %s (TMPDIR=%s) — gh was not run\n' "$1" "${TMPDIR:-/tmp}" >&2
+    exit 3
+}
 gh_bounded() {
-    local errf rc=0
+    local errd rc=0
     GH_OUT=""
     GH_ERR=""
-    # No temp file means gh is never run, so report it here, not through a
-    # caller's "gh … failed (exit N): <gh stderr>" line, which would credit gh
-    # with a failure it never had. `exit 3`, not a return: every call sits in a
-    # poll's `$( )`, so it ends that poll and the run exits 3 — the same code it
-    # would reach called directly.
-    errf="$(command mktemp 2>/dev/null)" || {
-        command printf 'ci-wait: cannot create a temp file for gh'"'"'s stderr (TMPDIR=%s) — gh was not run\n' "${TMPDIR:-/tmp}" >&2
-        exit 3
-    }
-    GH_OUT="$(bounded_run "$POLL_TIMEOUT_SECS" _gh_split "$errf" "$@")" || rc=$?
-    GH_ERR="$(command cat "$errf" 2>/dev/null)" || :
-    command rm -f "$errf"
+    errd="$(command mktemp -d 2>/dev/null)" ||
+        gh_not_run "cannot create a temp dir for gh's stderr"
+    GH_OUT="$(bounded_run "$POLL_TIMEOUT_SECS" _gh_split "$errd/err" "$@")" || rc=$?
+    # No stderr file: _gh_split never ran. bounded_run refused before starting
+    # it (its own `mktemp -d` failed, returned 2) — that 2 is not gh's.
+    if [ ! -e "$errd/err" ]; then
+        command rm -rf "$errd"
+        gh_not_run "bounded_run could not start gh (exit $rc)"
+    fi
+    GH_ERR="$(command cat "$errd/err" 2>/dev/null)" || :
+    command rm -rf "$errd"
     return "$rc"
 }
 
