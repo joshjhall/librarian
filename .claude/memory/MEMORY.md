@@ -18,6 +18,7 @@
 - [No --no-verify: fix the lint](no-noverify-fix-the-lint.md) — never skip rumdl/typos; don't `rumdl fmt` blind; only indexes are exempt
 - [Librarian runs outside containers](librarian-runs-outside-containers.md) — Mac/bare-linux/container alike; never hard-depend on the submodule
 - [Librarian adapts to repo policy via config](librarian-adapts-to-repo-policy-via-config.md) — policy is setup-time TOML read by scripts, never prose
+- [Python tools get pytest unit tests](python-tools-get-pytest-unit-tests.md) — no bash twin → pytest via uv (dev dep OK); shell tests only the CLI contract; ports keep the parity gate
 - [Never time out a human gate](never-timeout-human-gate.md) — WAIT indefinitely for the answer; never lapse and decide alone
 - [Ask before choosing the issue repo](ask-before-choosing-issue-repo.md) — a cross-repo follow-up is the user's call; don't default
 - [Surface follow-ups before declaring done](surface-followups-before-declaring-done.md) — list every deferred finding + a recommendation, and ASK
