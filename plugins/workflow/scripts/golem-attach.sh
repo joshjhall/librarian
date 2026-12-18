@@ -23,8 +23,8 @@ if ! [[ "$N" =~ ^[0-9]+$ ]]; then
     exit 2
 fi
 
-if tmux has-session -t "golem-$N" 2>/dev/null; then
-    exec tmux attach -t "golem-$N"
+if tmux has-session -t "=golem-$N" 2>/dev/null; then
+    exec tmux attach -t "=golem-$N"
 fi
 
 root="$(repo_root)"

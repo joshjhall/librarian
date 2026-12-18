@@ -268,12 +268,12 @@ verify_send() {
     _vs_sess="$1"
     _vs_expect="$2"
     shift 2
-    tmux send-keys -t "$_vs_sess" "$@" 2>/dev/null || return 1
+    tmux send-keys -t "=$_vs_sess:" "$@" 2>/dev/null || return 1
     # Give the pane a moment to repaint before re-scraping; a same-instant
     # capture races the redraw and would read the PRE-send footer, reporting a
     # false "did not land" for a send that actually worked.
     "$SLEEP" 1
-    _vs_pane="$(tmux capture-pane -p -t "$_vs_sess" 2>/dev/null || true)"
+    _vs_pane="$(tmux capture-pane -p -t "=$_vs_sess:" 2>/dev/null || true)"
     [ -n "$_vs_pane" ] || return 1
     "$_vs_expect" "$_vs_pane"
 }
@@ -309,7 +309,7 @@ _expect_not_plan() {
 # above, and verify_send cannot cover it.
 #
 # MEASURED CAUSE (tmux 3.5a, raw-mode reader behind the pane, logging read()):
-# `tmux send-keys -t golem-N "<text>" Enter` delivers the payload and the CR in
+# `tmux send-keys -t =golem-N: "<text>" Enter` delivers the payload and the CR in
 # ONE read() — 200 bytes ending \r. The composer's paste heuristic treats a CR
 # arriving inside a single input chunk as a newline WITHIN the message rather
 # than a submit, so the text sits in the composer and the golem idles until a
@@ -425,12 +425,12 @@ verify_text() {
     esac
 
     # Payload first, on its own — never combined with the submit.
-    tmux send-keys -t "$_vt_sess" -l -- "$_vt_text" 2>/dev/null || return 1
+    tmux send-keys -t "=$_vt_sess:" -l -- "$_vt_text" 2>/dev/null || return 1
     "$SLEEP" 1
 
     while [ "$_vt_attempt" -lt "$GOLEM_MODE_FIX_ATTEMPTS" ]; do
         _vt_attempt=$((_vt_attempt + 1))
-        tmux send-keys -t "$_vt_sess" Enter 2>/dev/null || return 1
+        tmux send-keys -t "=$_vt_sess:" Enter 2>/dev/null || return 1
         # Let the pane repaint before re-scraping; a same-instant capture races
         # the redraw and would read the PRE-submit composer, reporting a false
         # "not submitted" for a send that actually worked.
@@ -487,7 +487,7 @@ check_once() {
 
     for _co_sess in $_co_sessions; do
         _co_n="${_co_sess#golem-}"
-        _co_pane="$(tmux capture-pane -p -t "$_co_sess" 2>/dev/null || true)"
+        _co_pane="$(tmux capture-pane -p -t "=$_co_sess:" 2>/dev/null || true)"
         if [ -z "$_co_pane" ]; then
             command echo "$_co_sess — pane unreadable (cannot classify mode)"
             continue
@@ -704,7 +704,7 @@ if [ "${1:-}" = "verify-send" ]; then
     vs_sess="$_rgs_sess"
     # Confirm the pane simply CHANGED — the generic swallowed-send guard, with no
     # opinion about what the keys were meant to do.
-    vs_before="$(tmux capture-pane -p -t "$vs_sess" 2>/dev/null || true)"
+    vs_before="$(tmux capture-pane -p -t "=$vs_sess:" 2>/dev/null || true)"
     _expect_changed() { [ "$1" != "$vs_before" ]; }
     if verify_send "$vs_sess" _expect_changed "$@"; then
         command echo "$vs_sess — send confirmed (pane changed)"

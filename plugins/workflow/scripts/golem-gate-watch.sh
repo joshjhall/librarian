@@ -421,7 +421,7 @@ golem_has_live_trace() {
     local golem="$1" n status_dir root
     # 1. Live tmux session — the session name IS the golem id, so this works for
     #    any id shape (numeric or otherwise).
-    if command -v tmux >/dev/null 2>&1 && tmux has-session -t "$golem" 2>/dev/null; then
+    if command -v tmux >/dev/null 2>&1 && tmux has-session -t "=$golem" 2>/dev/null; then
         return 0
     fi
     status_dir="$(resolve_status_dir 2>/dev/null || true)"
@@ -647,7 +647,7 @@ panes_snapshot() {
     # Empty root just disables the #1203 activity gate (fail open to the alert).
     root="$(repo_root 2>/dev/null || true)"
     for sess in $sessions; do
-        pane="$(tmux capture-pane -p -t "$sess" 2>/dev/null || true)"
+        pane="$(tmux capture-pane -p -t "=$sess:" 2>/dev/null || true)"
         [ -z "$pane" ] && continue
         if pane_is_plan_gate "$pane"; then
             command printf '%s\t%s\n' "$sess" "plan gate — ExitPlanMode awaiting approval"
@@ -1004,8 +1004,8 @@ liveness_snapshot() {
         # the mtime proxy cannot. Best-effort — a headless/container golem with
         # no host-visible tmux session yields no class and falls through to the
         # transcript tier below.
-        if command -v tmux >/dev/null 2>&1 && tmux has-session -t "golem-$n" 2>/dev/null; then
-            pane="$(tmux capture-pane -p -t "golem-$n" 2>/dev/null || true)"
+        if command -v tmux >/dev/null 2>&1 && tmux has-session -t "=golem-$n" 2>/dev/null; then
+            pane="$(tmux capture-pane -p -t "=golem-$n:" 2>/dev/null || true)"
             if [ -n "$pane" ]; then
                 pclass="$(pane_liveness_class "$pane")"
                 # #1097: open registered work is not idle — fall through to the

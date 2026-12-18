@@ -56,6 +56,9 @@ run_stage "Release toolchain coverage" bash "$SCRIPT_DIR/validate-release.sh"
 run_stage "seed-worktree-trust path validation" bash "$SCRIPT_DIR/validate-seed-worktree-trust.sh"
 run_stage "golem/worktree helper scripts" bash "$SCRIPT_DIR/validate-golem-scripts.sh"
 run_stage "golem tree-walking invariants" bash "$SCRIPT_DIR/validate-golem-tree-invariants.sh"
+# Golem tmux targets must be exact (#1417): a bare `-t golem-N` prefix-matches a
+# live golem-N… sibling when golem-N is gone, so send-keys can hit the wrong golem.
+run_stage "Exact tmux golem targets" bash "$SCRIPT_DIR/lint-tmux-targets.sh"
 run_stage "golem-scripts per-fragment selection" bash "$SCRIPT_DIR/validate-fragment-select.sh"
 run_stage "journal partial-recovery helper" bash "$SCRIPT_DIR/validate-recover-journal-partials.sh"
 run_stage "workflow wall-time stop decision" bash "$SCRIPT_DIR/validate-workflow-wall-timeout.sh"
