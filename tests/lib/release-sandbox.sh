@@ -27,6 +27,14 @@ WORKDIR="$(command mktemp -d)"
 WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
 trap 'command rm -rf "$WORKDIR"' EXIT
 
+# Hermetic against the operator's shell. RELEASE_VERIFY_REQUIRE_COSIGN=1 is the
+# kind of knob someone exports in a profile, and it turned 7 cosign-absent cases
+# red on that host only, while CI stayed green (#1480). Every case starts from
+# the verifier's defaults; a case that needs a knob sets it for its own call.
+unset RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_CALL_BOUND \
+    RELEASE_VERIFY_SKEW RELEASE_VERIFY_COSIGN_BOUND RELEASE_VERIFY_COSIGN \
+    RELEASE_VERIFY_REQUIRE_COSIGN
+
 # make_bin_sandbox <varname>
 # Creates a fresh sandbox subdir with a copy of bin/ and a synthetic VERSION
 # (1.2.3), and assigns its path to the caller's named variable. Enough for

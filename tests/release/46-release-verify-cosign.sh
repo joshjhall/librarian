@@ -285,9 +285,12 @@ test_release_verify_require_cosign_observed_failure_wins() {
     out="$(RELEASE_VERIFY_REQUIRE_COSIGN=1 run_verify "$sb")" || rc=$?
     assert_exit 1 "$rc" "missing bundle with the knob set → still exit 1"
     assert_contains "$out" "assets are missing: librarian-9.9.9.tar.gz.sigstore.json" "names the missing asset"
+    assert_not_contains "$out" "RELEASE_VERIFY_REQUIRE_COSIGN=1, but cosign" "the knob's message never replaces the observed failure"
 }
 
 # Unset, empty, and 0 keep today's behaviour: exit 0 with the "NOT verified" line.
+# release-sandbox.sh unsets the knob at load, so "unset" here is the verifier's
+# default rather than whatever the operator's shell exported.
 test_release_verify_require_cosign_off_unchanged() {
     need_jq || return 0
     local sb out rc mode
