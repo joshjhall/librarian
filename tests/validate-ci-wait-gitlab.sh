@@ -509,6 +509,22 @@ test_stub_refuses_unmeasured_endpoint() {
     assert_exit 0 "$rc" "a non-JSON fixture passes through (the garbage cases need it)"
 }
 
+test_stub_error_body_and_crash_path() {
+    # GitLab's error body is valid on every endpoint (the `error` row union).
+    new_case
+    fx "$MR_EP" '{"message":"404 Not found"}'
+    local rc=0
+    CWG_FX="$FX" CWG_FIELDS="$FIELDS" "$STUB_BIN/glab" api "$MR_EP" >/dev/null 2>&1 || rc=$?
+    assert_exit 0 "$rc" "an error body is served on the mr endpoint"
+    assert_equals "" "$(command cat "$FX/field-violations" 2>/dev/null)" "and records no violation"
+    # The check itself failing must be loud AND recorded, never a silent serve.
+    rc=0
+    CWG_FX="$FX" CWG_FIELDS="$FX/no-such.tsv" "$STUB_BIN/glab" api "$MR_EP" >/dev/null 2>&1 || rc=$?
+    assert_exit 70 "$rc" "an unreadable allowlist crashes the check -> exit 70"
+    assert_contains "$(command cat "$FX/field-violations" 2>/dev/null)" "<field check crashed>" \
+        "the crash is recorded, so run_cwg's guard would catch it"
+}
+
 test_reducer_reads_only_real_fields() {
     # Structural pin: every field the reducer requires must be one GitLab
     # returns, on every endpoint it parses. head_sha reads the MR object
@@ -556,6 +572,7 @@ run_test test_mutation_reducer_tool_error_to_pending "mutation: reducer tool err
 run_test test_stub_refuses_unreal_field "stub: a fixture field real GitLab does not return is refused (#1324)"
 run_test test_stub_lists_are_per_endpoint "stub: allowlists are per endpoint (name is pipelines-only)"
 run_test test_stub_refuses_unmeasured_endpoint "stub: an unmeasured endpoint's JSON is refused; non-JSON passes"
+run_test test_stub_error_body_and_crash_path "stub: an error body is served; a crashed check is exit 70 and recorded"
 run_test test_reducer_reads_only_real_fields "every field the reducer requires is one GitLab returns"
 
 generate_report
