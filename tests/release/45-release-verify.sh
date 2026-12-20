@@ -566,7 +566,7 @@ test_release_verify_cosign_no_error_line_unverified() {
 # fixture means the same thing under every printf (byte-tool-cannot-strip-multibyte).
 test_release_verify_cosign_output_sanitised() {
     need_jq || return 0
-    local sb out rc=0
+    local sb out rc=0 line present ascii
     make_bin_sandbox sb
     gh_fixture_published "$sb" 9.9.9
     command printf 'Error: failed to verify certificate identity: expected SAN value "x", got "\033[2J\033]0;spoofed\007evil\302\2332J\342\200\256lave"\n' >"$sb/ghfx/cosign.out"
@@ -574,7 +574,14 @@ test_release_verify_cosign_output_sanitised() {
     out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
     assert_exit 1 "$rc" "a recognised verdict with controls still exits 1"
     assert_contains "$out" 'got "?[2J?]0;spoofed?evil??2J???lave"' "each non-printable byte is replaced with ?, the text kept"
-    assert_true "! printf '%s' \"\$out\" | grep '^  cosign said: ' | LC_ALL=C grep '[^ -~]' >/dev/null" "the quoted line is pure printable ASCII"
+    # Capture the line first and require it, or an absent line would let the
+    # negated grep below pass on empty input.
+    line="$(command printf '%s\n' "$out" | command grep '^  cosign said: ')"
+    present=no ascii=yes
+    [ -n "$line" ] && present=yes
+    command printf '%s' "$line" | LC_ALL=C command grep '[^ -~]' >/dev/null && ascii=no
+    assert_equals yes "$present" "the quoted cosign line is present"
+    assert_equals yes "$ascii" "the quoted line is pure printable ASCII"
 }
 
 test_release_verify_cosign_times_out() {
