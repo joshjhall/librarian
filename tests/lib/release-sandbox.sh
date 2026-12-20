@@ -4,7 +4,8 @@
 #
 # Sourced by tests/validate-release.sh BEFORE its group fragments under
 # tests/release/. Only helpers used by more than one group live here: the two
-# sandbox constructors and the gh release-verification stub (#1065). A group's
+# sandbox constructors, the gh/cosign release-verification stubs (#1065), and
+# the run_verify/need_jq runner the two verify-publish groups share. A group's
 # own stubs (gc_stub_curl, run_git_automation, ...) stay in that group's fragment.
 #
 # Each sandbox is a fresh subdir under the module-level WORKDIR, so a per-helper
@@ -60,8 +61,9 @@ make_full_sandbox() {
 
 # --- gh stub for the release-publish verification (#1065) -------------------
 #
-# Used by 40-git-automation.sh (the --full-auto defer path end to end) and
-# 45-release-verify.sh (verify_ci_release directly), so it lives here.
+# Used by 40-git-automation.sh (the --full-auto defer path end to end),
+# 45-release-verify.sh and 46-release-verify-cosign.sh (verify_ci_release
+# directly), so it lives here.
 
 # A fixed 40-hex commit the git stubs report for `rev-parse v<tag>^{commit}`.
 # shellcheck disable=SC2034  # read by the fragments
@@ -188,4 +190,44 @@ if [ -f "\$fx/cosign.out" ]; then cat "\$fx/cosign.out" >&2; else echo "Verified
 exit "\$(cat "\$fx/cosign.rc" 2>/dev/null || echo 0)"
 EOF
     command chmod +x "$stub/cosign"
+}
+
+# run_verify <sandbox> [timeout]
+# Sources verify-publish.sh in a subshell with stub gh/git first on PATH and runs
+# verify_ci_release 9.9.9. Echoes stdout+stderr and keeps the exit code.
+# A sandbox file named `no_tag` makes the git stub resolve the tag to nothing.
+# RV_EPOCH, when set, is passed as the push epoch (the creation floor's base).
+# RV_COSIGN=stub points RELEASE_VERIFY_COSIGN at write_cosign_stub's stub;
+# otherwise it names a command that does not exist, so the real cosign a host
+# may have on PATH never runs against stub data (cosign absent).
+run_verify() {
+    local sb="$1" tmo="${2:-2}" stub="$1/stubbin" cosign="cosign-absent-in-tests"
+    write_gh_release_stub "$stub" "$sb"
+    if [ "${RV_COSIGN:-}" = stub ]; then
+        write_cosign_stub "$stub" "$sb"
+        cosign="$stub/cosign"
+    fi
+    command cat >"$stub/git" <<EOF
+#!/bin/sh
+[ -e "$sb/no_tag" ] && exit 128
+[ "\$1" = rev-parse ] && echo "$RELEASE_TAG_SHA"
+exit 0
+EOF
+    command chmod +x "$stub/git"
+    (
+        PATH="$stub:$PATH" GH_REPO="joshjhall/librarian"
+        RELEASE_VERIFY_TIMEOUT="$tmo" RELEASE_VERIFY_INTERVAL="${RV_INTERVAL:-1}"
+        RELEASE_VERIFY_COSIGN="$cosign"
+        export PATH GH_REPO RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_COSIGN
+        # shellcheck source=bin/lib/release/verify-publish.sh
+        source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
+        verify_ci_release 9.9.9 "${RV_EPOCH:-}"
+    ) 2>&1
+}
+
+# need_jq — skip the case when jq is absent. CI installs it (ci.yml).
+need_jq() {
+    command -v jq >/dev/null 2>&1 && return 0
+    skip_test "jq not installed (the gh stub applies the real --jq filters)"
+    return 1
 }

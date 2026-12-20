@@ -51,6 +51,7 @@ source_fragments "$SCRIPT_DIR/release" \
     30-release-notes.sh \
     40-git-automation.sh \
     45-release-verify.sh \
+    46-release-verify-cosign.sh \
     50-changelog.sh \
     60-git-cliff-install.sh \
     70-stamp-versions.sh \
