@@ -15,6 +15,7 @@
 # Sources verify-publish.sh in a subshell with stub gh/git first on PATH and runs
 # verify_ci_release 9.9.9. Echoes stdout+stderr and keeps the exit code.
 # A sandbox file named `no_tag` makes the git stub resolve the tag to nothing.
+# RV_EPOCH, when set, is passed as the push epoch (the creation floor's base).
 run_verify() {
     local sb="$1" tmo="${2:-2}" stub="$1/stubbin"
     write_gh_release_stub "$stub" "$sb"
@@ -31,7 +32,7 @@ EOF
         export PATH GH_REPO RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL
         # shellcheck source=bin/lib/release/verify-publish.sh
         source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
-        verify_ci_release 9.9.9
+        verify_ci_release 9.9.9 "${RV_EPOCH:-}"
     ) 2>&1
 }
 
@@ -267,4 +268,56 @@ test_release_verify_waits_past_stale_run_at_same_commit() {
     out="$(run_verify "$sb" 2)" || rc=$?
     assert_exit 2 "$rc" "only a stale same-commit run → exit 2, not its verdict"
     assert_not_contains "$out" "concluded 'cancelled'" "the stale run's conclusion is not reported"
+}
+
+test_release_verify_gh_fails_after_run_found() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # The run is found in progress, then every `run view` fails. Its state is
+    # unknown, so the message must not claim it is "still running".
+    gh_fixture_run "$sb" in_progress ""
+    command printf 'HTTP 401: Bad credentials\n' >"$sb/ghfx/run_view.err"
+    command printf '1\n' >"$sb/ghfx/run_view.rc"
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "gh failing after the run was found → exit 2"
+    assert_not_contains "$out" "STILL RUNNING" "an unobserved run is not claimed to be running"
+    assert_contains "$out" "gh stopped answering about run 42" "says the run could not be observed"
+    assert_contains "$out" "Last gh error: HTTP 401: Bad credentials" "carries the last gh error"
+}
+
+# A run created 2026-01-01T00:00:00Z = epoch 1767225600. The default skew is 60.
+test_release_verify_floor_boundary_accepts() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
+    # pushed 1767225660, skew 60 → floor 1767225600 == createdAt: accepted (>=).
+    out="$(RV_EPOCH=1767225660 run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "a run created exactly at the floor is accepted"
+    rc=0
+    gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
+    out="$(RV_EPOCH=1767225600 RELEASE_VERIFY_SKEW=0 run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "with RELEASE_VERIFY_SKEW=0 a run created at the push second is accepted"
+}
+
+test_release_verify_floor_boundary_rejects() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
+    # pushed 1767225661 → floor 1767225601: the run is one second too old.
+    out="$(RV_EPOCH=1767225661 run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "a run created one second before the floor is ignored"
+    assert_contains "$out" "created since the push" "reports no qualifying run"
+}
+
+test_release_verify_bad_push_epoch() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    out="$(RV_EPOCH=yesterday run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a non-numeric push epoch → exit 2"
+    assert_contains "$out" "no usable push time" "names the bad push time"
 }

@@ -106,6 +106,10 @@ run_fragment_test test_release_verify_gh_never_answers "verify-publish: gh faili
 run_fragment_test test_release_verify_release_view_error_unverified "verify-publish: a non-not-found release-view error exits 2"
 run_fragment_test test_release_verify_ignores_stale_run_at_same_commit "verify-publish: a stale same-commit run from an earlier push is ignored"
 run_fragment_test test_release_verify_waits_past_stale_run_at_same_commit "verify-publish: only a stale same-commit run exits 2, not its verdict"
+run_fragment_test test_release_verify_gh_fails_after_run_found "verify-publish: gh failing after the run is found never claims still-running"
+run_fragment_test test_release_verify_floor_boundary_accepts "verify-publish: a run created exactly at the creation floor is accepted"
+run_fragment_test test_release_verify_floor_boundary_rejects "verify-publish: a run created one second before the floor is ignored"
+run_fragment_test test_release_verify_bad_push_epoch "verify-publish: a non-numeric push epoch exits 2"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
 run_fragment_test test_changelog_git_cliff_absent_returns_1_untouched "changelog: git-cliff unavailable returns 1 and leaves CHANGELOG.md untouched"

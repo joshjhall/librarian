@@ -110,7 +110,7 @@ verify_ci_release() (
 
     command echo "Waiting for release.yml to publish $tag (up to ${timeout}s)..."
     start=$SECONDS
-    run_id="" status="" conclusion="" run_url="" last_err=""
+    run_id="" status="" conclusion="" run_url="" last_err="" last_ok=false
     while :; do
         row="" rc=0
         if [ -z "$run_id" ]; then
@@ -121,6 +121,8 @@ verify_ci_release() (
             row="$(gh_call run view "$run_id" --repo "$GH_REPO" \
                 --json databaseId,status,conclusion,url --jq "$jq_row")" || rc=$?
         fi
+        last_ok=false
+        [ "$rc" -eq 0 ] && last_ok=true
         if [ "$rc" -eq 0 ] && [ -n "$row" ]; then
             IFS="$(command printf '\t')" read -r run_id status conclusion run_url <<EOF
 $row
@@ -130,6 +132,14 @@ EOF
             last_err="$(command head -n 3 "$errf" 2>/dev/null)"
         fi
         if [ $((SECONDS - start)) -ge "$timeout" ]; then
+            if [ -n "$run_id" ] && [ "$last_ok" = false ]; then
+                # The run was found, but the latest polls failed, so its current
+                # state is unknown. Do not claim it is still running.
+                command echo "✗ Tag $tag was pushed, but the release is NOT verified: gh stopped answering about run $run_id (last observed status: $status)." >&2
+                command echo "  Last gh error: ${last_err:-unknown}" >&2
+                command echo "  Check it: gh run view $run_id --repo $GH_REPO   ($run_url)" >&2
+                exit 2
+            fi
             if [ -n "$run_id" ]; then
                 command echo "… release.yml run for $tag is STILL RUNNING after ${timeout}s (status: $status). It has NOT failed." >&2
                 command echo "  The tag exists. The release is not verified yet." >&2
