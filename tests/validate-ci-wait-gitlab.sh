@@ -519,6 +519,10 @@ test_reducer_reads_only_real_fields() {
     item_f="$(command sed -n 's/.*require(item, "\([a-z_]*\)".*/\1/p' "$red")"
     assert_not_empty "$mr_f" "the reducer's MR reads were found"
     assert_not_empty "$item_f" "the reducer's pipeline reads were found"
+    # The extraction sees require() only, so pin that assumption: a raw
+    # `item.get("x")` / `doc["x"]` read would bypass this check silently.
+    assert_equals "" "$(command grep -nE '(item|doc)(\.get\(|\[)' "$red" || true)" \
+        "the reducer reads raw glab objects through require() only"
     for f in $mr_f; do
         assert_contains " $(fields_of mr | command tr '\n' ' ') " " $f " "MR field '$f' is real"
     done
