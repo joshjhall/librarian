@@ -109,6 +109,8 @@ test_platform_equals_form_and_eq_flags() {
     assert_contains "$ERR" "--platform needs a value" "the empty = value is named"
     run_disp "$SB" -- 7 --platform "" --level 3
     assert_exit 2 "$RC" "an empty --platform \"\" (two args) is a usage error, not autodetect"
+    assert_contains "$ERR" "--platform needs a value" "the empty two-arg value is named"
+    assert_equals "<not called>" "$(waiter_argv)" "an empty two-arg --platform never reaches the waiter"
     run_disp "$SB" -- 7 --platform --level 3
     assert_exit 2 "$RC" "--platform swallowing --level -> exit 2"
     assert_equals "<not called>" "$(waiter_argv)" "a swallowed --platform never reaches the waiter"
