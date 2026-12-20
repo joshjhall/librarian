@@ -1,0 +1,191 @@
+# shellcheck shell=bash
+# ci-wait.sh forge dispatch: a GitLab remote runs ci-wait-gitlab.sh (#1450).
+#
+# Sourced, not executed: dispatched by tests/validate-ci-wait.sh, which sources
+# the shared stubs/helpers (tests/lib/ci-wait-sandbox.sh) first.
+#
+# The GitLab waiter has its own suite (tests/validate-ci-wait-gitlab.sh); what
+# only this one can get wrong is the HAND-OFF: which forge, which arguments
+# reach it, that its stdout and exit code come back untouched, and that a
+# GitHub-only declaration is refused rather than dropped. So the dispatcher runs
+# from a copy of the scripts dir whose ci-wait-gitlab.sh is a stub recording its
+# argv and answering a scripted stdout + exit code.
+
+DISP_DIR="$SB/disp"
+DISP_CW="$DISP_DIR/ci-wait.sh"
+command mkdir -p "$DISP_DIR"
+command cp "$(command dirname "$CW")"/{ci-wait.sh,ci-wait-platform.sh,ci-wait-timeout.sh,bounded-run.sh} "$DISP_DIR/"
+command cat >"$DISP_DIR/ci-wait-gitlab.sh" <<'STUB'
+#!/usr/bin/env bash
+: >"${CIW_SB:?}/glab-waiter.argv"
+for a in "$@"; do printf '%s\n' "$a" >>"$CIW_SB/glab-waiter.argv"; done
+printf 'result=stub\nhead=%s\n' "${STUB_HEAD:-none}"
+exit "${STUB_RC:-0}"
+STUB
+command chmod +x "$DISP_DIR/ci-wait-gitlab.sh"
+
+# mk_forge_repo <origin-url> — a sandbox git repo with that origin; prints its path.
+mk_forge_repo() {
+    local d
+    d="$(command mktemp -d "$SB/forge.XXXXXX")"
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" init -q &&
+        command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" remote add origin "$1" &&
+        command printf '%s' "$d"
+}
+
+# run_disp <cwd> [VAR=val]... -- <args>... — run the copied dispatcher from cwd;
+# sets OUT (stdout only), ERR, RC. The stub's argv log is reset first.
+run_disp() {
+    local cwd="$1" envs=()
+    shift
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        envs+=("$1")
+        shift
+    done
+    [ "$#" -gt 0 ] && shift
+    command rm -f "$SB/glab-waiter.argv"
+    RC=0
+    OUT="$(CIW_CWD="$cwd" cw_env ${envs[@]+"${envs[@]}"} "$DISP_CW" "$@" 2>"$SB/disp.err")" || RC=$?
+    ERR="$(command cat "$SB/disp.err")"
+}
+
+waiter_argv() {
+    [ -f "$SB/glab-waiter.argv" ] || {
+        command printf '<not called>'
+        return 0
+    }
+    command tr '\n' ' ' <"$SB/glab-waiter.argv"
+}
+
+test_gitlab_remote_dispatches_verbatim() {
+    local repo rc
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    for rc in 0 1 8 9 3; do
+        run_disp "$repo" STUB_RC="$rc" STUB_HEAD="$SHA_A" -- 7 --level 3 --expect-head "$SHA_A" --interval 0
+        assert_exit "$rc" "$RC" "GitLab origin: the waiter's exit $rc passes through"
+        assert_equals "result=stub
+head=$SHA_A" "$OUT" "GitLab origin: the waiter's stdout passes through untouched (rc $rc)"
+    done
+    assert_equals "7 --level 3 --expect-head $SHA_A --interval 0 " "$(waiter_argv)" \
+        "GitLab origin: the arguments reach ci-wait-gitlab.sh unchanged"
+    run_disp "$repo" -- --sha "$SHA_B" --level 4
+    assert_equals "--sha $SHA_B --level 4 " "$(waiter_argv)" "the GitLab waiter's --sha mode is reachable"
+}
+
+test_platform_override() {
+    local gl
+    run_disp "$SB" -- 7 --platform glab --level 3
+    assert_exit 0 "$RC" "--platform glab from a non-git cwd dispatches"
+    assert_equals "7 --level 3 " "$(waiter_argv)" "--platform is consumed, never forwarded"
+    run_disp "$SB" -- 7 --level 3 --platform
+    assert_exit 2 "$RC" "--platform with no value -> exit 2"
+    run_disp "$SB" -- 7 --level 3 --platform gitlab
+    assert_exit 2 "$RC" "--platform must be gh or glab"
+    assert_contains "$ERR" "--platform must be gh or glab" "the bad value is named"
+    assert_equals "<not called>" "$(waiter_argv)" "a bad --platform never reaches the waiter"
+
+    need_jq || return 0
+    gl="$(mk_forge_repo "https://gitlab.com/o/r.git")"
+    reset "$GREEN"
+    run_disp "$gl" -- 7 --level 3 --platform gh
+    assert_exit 0 "$RC" "--platform gh in a GitLab checkout runs the GitHub waiter"
+    assert_contains "$OUT" "source=checks" "--platform gh: the GitHub path decided"
+    assert_equals "<not called>" "$(waiter_argv)" "--platform gh: the GitLab waiter is never called"
+}
+
+test_github_and_no_repo_stay_on_github() {
+    need_jq || return 0
+    local gh_repo
+    gh_repo="$(mk_forge_repo "git@github.com:o/r.git")"
+    reset "$GREEN"
+    run_disp "$gh_repo" -- 7 --level 3 --repo o/r
+    assert_exit 0 "$RC" "GitHub origin: unchanged GitHub path"
+    assert_equals "<not called>" "$(waiter_argv)" "GitHub origin: the GitLab waiter is never called"
+    reset "$GREEN"
+    run_disp "$SB" -- 7 --level 3
+    assert_exit 0 "$RC" "no repo at all: GitHub path"
+    assert_equals "<not called>" "$(waiter_argv)" "no repo: the GitLab waiter is never called"
+}
+
+test_github_only_declarations_refused_on_gitlab() {
+    local repo flag
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    for flag in "--require-check build" "--ignore-check build" "--repo o/r" \
+        --require-checks-api --allow-unverified-required; do
+        # shellcheck disable=SC2086 # the flag and its value split on purpose
+        run_disp "$repo" -- 7 --level 3 $flag
+        assert_exit 2 "$RC" "GitLab + ${flag%% *} -> exit 2, never dropped"
+        assert_contains "$ERR" "${flag%% *} has no GitLab meaning" "the refusal names ${flag%% *}"
+        assert_equals "<not called>" "$(waiter_argv)" "${flag%% *}: refused before the waiter runs"
+    done
+    run_disp "$repo" LIBRARIAN_CI_WAIT_REQUIRED_CHECKS=build -- 7 --level 3
+    assert_exit 2 "$RC" "GitLab + LIBRARIAN_CI_WAIT_REQUIRED_CHECKS -> exit 2"
+    assert_contains "$ERR" "LIBRARIAN_CI_WAIT_REQUIRED_CHECKS has no GitLab meaning" "the env refusal names it"
+    run_disp "$repo" LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1 -- 7 --level 3
+    assert_exit 2 "$RC" "GitLab + LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1 -> exit 2"
+    run_disp "$repo" LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=0 -- 7 --level 3
+    assert_exit 0 "$RC" "REQUIRE_CHECKS_API=0 is not a declaration"
+    if need_jq; then
+        reset '[{"bucket":"pass","name":"build"}]'
+        run_disp "$repo" -- 7 --level 3 --platform gh --require-check build
+        assert_exit 0 "$RC" "--platform gh keeps the GitHub-only flags legal"
+        assert_contains "$OUT" "source=checks" "--platform gh + --require-check: the GitHub path decided"
+        assert_equals "<not called>" "$(waiter_argv)" "--platform gh + --require-check: the GitLab waiter is never called"
+    fi
+    run_disp "$repo" LIBRARIAN_CI_WAIT_IGNORED_CHECKS="Merge gate" -- 7 --level 3
+    assert_exit 0 "$RC" "a loosening env var does not block the GitLab wait"
+    assert_contains "$ERR" "do not apply on GitLab; ignored" "...but it is noted on stderr"
+    assert_equals "7 --level 3 " "$(waiter_argv)" "...and nothing extra is forwarded"
+    run_disp "$repo" LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 -- 7 --level 3
+    assert_exit 0 "$RC" "ALLOW_UNVERIFIED_REQUIRED=1 does not block the GitLab wait"
+    assert_contains "$ERR" "do not apply on GitLab; ignored" "...and is noted too"
+    run_disp "$repo" LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=0 -- 7 --level 3
+    assert_not_contains "$ERR" "do not apply on GitLab" "ALLOW_UNVERIFIED_REQUIRED=0 is not noted"
+}
+
+test_repo_config_required_checks_refused_on_gitlab() {
+    local repo
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    command mkdir -p "$repo/.claude"
+    command printf 'required_checks: Merge gate\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 2 "$RC" "GitLab + ci-wait.yml required_checks -> exit 2, never dropped"
+    assert_contains "$ERR" ".claude/ci-wait.yml declares required_checks" "the refusal names the file and key"
+    assert_equals "<not called>" "$(waiter_argv)" "ci-wait.yml: refused before the waiter runs"
+    command printf 'required_checks:\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 2 "$RC" "an EMPTY required_checks on GitLab is still exit 2"
+    command printf 'allow_unverified_required: true\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "a ci-wait.yml without required_checks does not block"
+    # Unreadable: fail closed at exit 3. Root reads a mode-000 file anyway, so
+    # the case is skipped visibly there rather than passing vacuously.
+    command printf 'required_checks: x\n' >"$repo/.claude/ci-wait.yml"
+    command chmod 000 "$repo/.claude/ci-wait.yml"
+    if [ -r "$repo/.claude/ci-wait.yml" ]; then
+        skip_test "running as root: a mode-000 ci-wait.yml is still readable"
+    else
+        run_disp "$repo" -- 7 --level 3
+        assert_exit 3 "$RC" "an unreadable ci-wait.yml on GitLab is exit 3, never 'none declared'"
+        assert_equals "<not called>" "$(waiter_argv)" "unreadable ci-wait.yml: refused before the waiter runs"
+    fi
+    command chmod 644 "$repo/.claude/ci-wait.yml"
+}
+
+test_flag_shaped_value_is_not_a_flag() {
+    local repo
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    run_disp "$repo" -- 7 --level 3 --expect-head --repo
+    assert_exit 0 "$RC" "--expect-head's value '--repo' is not read as the --repo flag"
+    assert_equals "7 --level 3 --expect-head --repo " "$(waiter_argv)" \
+        "the value is forwarded for the GitLab waiter to validate"
+}
+
+test_no_origin_falls_back_to_first_remote() {
+    local repo
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$repo" remote rename origin lab
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "no origin: the first 'git remote -v' line decides"
+    assert_equals "7 --level 3 " "$(waiter_argv)" "no origin + a GitLab remote: dispatched to the GitLab waiter"
+}

@@ -22,8 +22,11 @@
 #              [--interval S] [--repo OWNER/NAME] [--require-checks-api]
 #              [--expect-head SHA] [--require-check NAME]...
 #              [--ignore-check NAME]...
-#              [--allow-unverified-required]
+#              [--allow-unverified-required] [--platform gh|glab]
 #
+#   On a GitLab remote (or --platform glab) this execs ci-wait-gitlab.sh with
+#   the same arguments (#1450; ci-wait-platform.sh). Flags and declarations with
+#   no GitLab meaning (--require-check, --ignore-check, --repo, ...) exit 2 there.
 #   --elapsed-min / --extensions-used resume an earlier wait (after an L1-L2
 #   checkpoint "Extend", re-invoke with the values this script printed).
 #   --interval defaults to 30 s.
@@ -167,7 +170,7 @@ USAGE="Usage: ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
                   [--interval S] [--repo OWNER/NAME] [--require-checks-api]
                   [--expect-head SHA] [--require-check NAME]...
                   [--ignore-check NAME]...
-                  [--allow-unverified-required]
+                  [--allow-unverified-required] [--platform gh|glab]
 env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      (read by ci-wait-timeout.sh), LIBRARIAN_CI_WAIT_POLL_TIMEOUT,
      LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS,
@@ -252,6 +255,11 @@ is_sha() {
     [ "${#1}" -eq 40 ]
 }
 
+# GitLab remote: hand off to ci-wait-gitlab.sh before any GitHub-only read (#1450).
+# shellcheck source=./ci-wait-platform.sh
+. "$SCRIPT_DIR/ci-wait-platform.sh"
+cw_platform_dispatch "$@"
+
 # --- Arguments -----------------------------------------------------------------
 pr=""
 level=""
@@ -314,9 +322,10 @@ add_ignored() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head | --require-check | --ignore-check)
+        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head | --require-check | --ignore-check | --platform)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
+                --platform) ;; # resolved by cw_platform_dispatch (gh here)
                 --level) level="$2" ;;
                 --elapsed-min) carried_min="$2" ;;
                 --extensions-used) ext_used="$2" ;;

@@ -241,7 +241,9 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    `adversarial-review-step.md` — **only on `overlap=yes`**: the base advance
    touched a file this PR changes, so the reviewed diff may mean something
    new; on `overlap=no` the prior clean verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`
-   (with `--ignore-check` on a tiered repo, `ci-monitor-protocol.md`).
+   (with `--ignore-check` on a tiered repo, `ci-monitor-protocol.md`). On
+   GitLab the same command waits on the MR's pipelines, pinned to `{head}`
+   (#1450); tiering is GitHub-only, so add no `--ignore-check` there (exit 2).
 
 1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` with
    `armed=false` → the pinned merge above with the new `head=`. `MERGED` →

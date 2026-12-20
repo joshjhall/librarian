@@ -177,7 +177,8 @@ test_extend_without_numeric_k_fails_loud() {
     # SCRIPT_DIR resolves the sibling, so no test-only override is needed.
     local d="$SB/badhelper"
     command mkdir -p "$d"
-    command cp "$CW" "$REPO_ROOT/plugins/workflow/scripts/bounded-run.sh" "$d/"
+    command cp "$CW" "$REPO_ROOT/plugins/workflow/scripts/bounded-run.sh" \
+        "$REPO_ROOT/plugins/workflow/scripts/ci-wait-platform.sh" "$d/"
     command printf '#!/usr/bin/env bash\necho verdict=extend\necho ceiling_min=45\necho extensions_used=\n' \
         >"$d/ci-wait-timeout.sh"
     command chmod +x "$d/ci-wait-timeout.sh" "$d/ci-wait.sh"
