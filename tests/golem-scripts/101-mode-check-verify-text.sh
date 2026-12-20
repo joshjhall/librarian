@@ -507,6 +507,31 @@ test_mode_verify_text_unreadable_gate_watch_fails() {
     command rm -rf "$tmp"
 }
 
+# A pre-send EMPTY composer with no queued block anywhere is positively clear:
+# a queued result after it skips the echo match. The directive deliberately
+# differs from the stub's echo, so requiring the match here would fail. The
+# second half fails the pre-send echo read (read 2): with no baseline, the skip
+# is refused and the mismatched echo cannot pass.
+test_mode_verify_text_queued_after_empty() {
+    local sb
+    new_sandbox sb
+    _pane_composer "" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 queued
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 0 "$RUN_RC" "queued after a clear pre-send empty is delivery, no echo match"
+    assert_contains "$RUN_OUT" "directive queued" "reported as queued"
+
+    new_sandbox sb
+    _pane_composer "" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 queued
+    command printf '2\n' >"$sb/capfail-at"
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 1 "$RUN_RC" "pre-send empty + unreadable pre-send echo does not skip the match"
+    assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without a baseline"
+    assert_equals "1" "$([ "$(command cat "$sb/captures" 2>/dev/null || echo 0)" -ge 2 ] && echo 1 || echo 0)" \
+        "Vacuity guard: the injected failure on read 2 was reached"
+}
+
 # #974 survives: typed text left in the composer still fails, even with a stale
 # Queued line from an earlier message on screen.
 test_mode_verify_text_stale_queued_line_stuck_composer_fails() {

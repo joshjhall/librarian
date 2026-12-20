@@ -779,6 +779,7 @@ run_fragment_test test_mode_verify_text_stale_queue_own_echo_passes "golem-mode-
 run_fragment_test test_mode_verify_text_queued_echo_match "golem-mode-check: verify-text needs a NEW, symmetrically-matching queued echo over a stale queue (#1464)"
 run_fragment_test test_mode_verify_text_queued_after_unknown "golem-mode-check: verify-text requires the echo after an unknown pre-send (#1464)"
 run_fragment_test test_mode_verify_text_queued_after_suggestion "golem-mode-check: verify-text accepts queued after a pre-send suggestion without the echo match (#1464)"
+run_fragment_test test_mode_verify_text_queued_after_empty "golem-mode-check: verify-text skips the echo match only after a readable, clear pre-send empty (#1476)"
 run_fragment_test test_mode_verify_text_unreadable_pre_echo_fails "golem-mode-check: verify-text refuses a queued pass when the pre-send echo was unreadable (#1476)"
 run_fragment_test test_mode_verify_text_suggestion_beside_stale_queue_fails "golem-mode-check: verify-text matches the echo after a pre-send suggestion beside a stale queue (#1476)"
 run_fragment_test test_mode_verify_text_empty_beside_hidden_queue_fails "golem-mode-check: verify-text matches the echo after a pre-send empty that hides a queue (#1476)"

@@ -488,12 +488,12 @@ test_pane_prompt_line_class_queued() {
         "$(_pane_e_class "${glyph} an earlier message"$'\n'"${queued_line}"$'\n'"${esc}[39m${glyph}${nbsp} typed directive")" \
         "marker B beside typed input stays input"
 
-    # Footer anchoring: the Queued text scrolled ABOVE the window (a transcript
-    # quoting it) does not count; the control proves the fixture is matchable.
+    # A Queued line far above the composer, with transcript lines between
+    # (e.g. a quote of the marker scrolled up), is not adjacent, so not queued.
     filler=$'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8'
     assert_equals "empty" \
         "$(_pane_e_class "${queued_line}"$'\n'"$filler"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
-        "a Queued line scrolled above the footer window does not fake queued"
+        "a Queued line with transcript lines before the composer does not fake queued"
     # Adjacency (#1476): transcript output BETWEEN the Queued line and the
     # composer means it is not this composer's queue — e.g. a delivered
     # message's Queued line that lingered. Not queued, even inside the window.
