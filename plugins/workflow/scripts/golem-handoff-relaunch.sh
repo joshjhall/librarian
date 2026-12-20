@@ -127,9 +127,12 @@ pane_has_gate() {
 # no gate; otherwise sets _state/_reason (not-due on a gate, unknown on an
 # unreadable pane — fail CLOSED, never a pass) and returns 1.
 _check_pane() {
-    _pane="$(tmux capture-pane -p -t "=golem-$_n:" 2>/dev/null || true)"
+    # The repo-scoped session (#1357), never a hand-built `golem-N`.
+    _sess="$(golem_session_for "$_n" 2>/dev/null)" || _sess=""
+    _pane=""
+    [ -n "$_sess" ] && _pane="$(tmux capture-pane -p -t "=$_sess:" 2>/dev/null || true)"
     if [ -z "$_pane" ]; then
-        _reason="pane unreadable (tmux capture-pane golem-$_n) — cannot rule out an open gate"
+        _reason="pane unreadable (tmux capture-pane ${_sess:-golem-$_n}) — cannot rule out an open gate"
         return 1
     fi
     if pane_has_gate "$_pane"; then

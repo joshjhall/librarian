@@ -30,7 +30,8 @@
 # a human). Sets OWN_RC / OWN_OUT.
 #
 # The stub tmux answers only from builtins (PATH holds nothing but the stubs):
-# `ls` lists golem-1..3, `has-session` succeeds for those, `capture-pane` paints
+# `ls` lists golem-1..3 under their repo-scoped names (#1357, FAKE_SESS_PFX;
+# targets are mapped back to ids), `has-session` succeeds for those, `capture-pane` paints
 # a permission gate, and `show-options ... @golem_orchestrator` answers from the
 # golem-1/golem-2 owner table. `tr` is linked in because golem-owner.sh's id
 # sanitizer reaches it through `command tr`; jq because the feed and the cache
@@ -92,11 +93,13 @@ for _a in "$@"; do
         esac
         _target="${_a#=}"
         _target="${_target%:}"
+        # A repo-scoped session (#1357) maps back to its golem id.
+        case "$_target" in "$FAKE_SESS_PFX"*) _target="golem-${_target#"$FAKE_SESS_PFX"}" ;; esac
     fi
     [ "$_a" = "-t" ] && _want_t=1
 done
 case "$1" in
-    ls) command printf '%s\n' 'golem-1: 1 windows' 'golem-2: 1 windows' 'golem-3: 1 windows' ;;
+    ls) command printf '%s\n' "${FAKE_SESS_PFX}1: 1 windows" "${FAKE_SESS_PFX}2: 1 windows" "${FAKE_SESS_PFX}3: 1 windows" ;;
     has-session)
         case "$_target" in
             golem-1 | golem-2 | golem-3) exit 0 ;;
@@ -131,6 +134,7 @@ TMUX_STUB
             bounded_run 30 /usr/bin/env "${git_scrub[@]/#/-u}" -uBASH_ENV \
                 -uOWNER_STATUS_DIR "${id_env[@]}" \
                 PATH="$stub_bin" \
+                FAKE_SESS_PFX="$(_gw_session_prefix "$tmp")" \
                 GOLEM_BLOCK_TTL=3600 GOLEM_STALL_THRESHOLD=3600 \
                 GOLEM_WORKTREE_DIR=.worktrees \
                 GOLEM_STATUS_DIR=.worktrees/.status \
@@ -279,4 +283,38 @@ test_owner_override_does_not_hide_gate() {
     assert_equals "0" "$SNAP_RC" "Snapshot exits 0"
     assert_contains "$SNAP_OUT" "golem-ov" "The gate stays BLOCKED after an override line"
     assert_contains "$SNAP_OUT" "approve plan?" "The gate's own message is surfaced, not the override"
+}
+
+# A listed golem whose repo-scoped tmux session cannot be derived (#1357) gets an
+# explicit row from panes_snapshot, never a silent skip that reads as "no gate".
+# golem_has_live_trace likewise skips the tmux probe instead of asking about "=".
+test_owner_panes_unresolvable_session_reported() {
+    local tmp out rc=0
+    tmp="$(command mktemp -d)" || return 1
+    command printf '#!/usr/bin/env sh\necho "$*" >>"%s/tmux.log"\nexit 0\n' "$tmp" >"$tmp/tmux"
+    command chmod +x "$tmp/tmux"
+    out="$( (
+        PATH="$tmp:$PATH"
+        source "$GATE_WATCH"
+        owner_sessions() { command printf '%s\n' golem-5; }
+        golem_session_for() { return 1; }
+        panes_snapshot
+    ))" && rc=0 || rc=$?
+    assert_equals "0" "$rc" "panes_snapshot exits 0 with an unresolvable session"
+    assert_contains "$out" "golem-5" "The unresolvable golem is named, not skipped"
+    assert_contains "$out" "tmux session unresolvable" "The row says why its gate is unknown"
+    rc=0
+    (
+        cd "$tmp" || exit 9
+        PATH="$tmp:$PATH"
+        source "$GATE_WATCH"
+        golem_session_for() { return 1; }
+        resolve_status_dir() { return 1; }
+        golem_has_live_trace golem-5
+    ) && rc=0 || rc=$?
+    assert_equals "1" "$rc" "No trace is claimed for an unresolvable session"
+    local probed=no
+    [ -e "$tmp/tmux.log" ] && probed=yes
+    assert_equals "no" "$probed" "tmux is never asked about an empty target"
+    command rm -rf "$tmp"
 }

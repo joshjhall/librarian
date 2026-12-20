@@ -309,7 +309,7 @@ _expect_not_plan() {
 # above, and verify_send cannot cover it.
 #
 # MEASURED CAUSE (tmux 3.5a, raw-mode reader behind the pane, logging read()):
-# `tmux send-keys -t =golem-N: "<text>" Enter` delivers the payload and the CR in
+# `tmux send-keys -t =$sess: "<text>" Enter` delivers the payload and the CR in
 # ONE read() — 200 bytes ending \r. The composer's paste heuristic treats a CR
 # arriving inside a single input chunk as a newline WITHIN the message rather
 # than a submit, so the text sits in the composer and the golem idles until a
@@ -487,7 +487,14 @@ check_once() {
 
     for _co_sess in $_co_sessions; do
         _co_n="${_co_sess#golem-}"
-        _co_pane="$(tmux capture-pane -p -t "=$_co_sess:" 2>/dev/null || true)"
+        # The listing yields golem IDs; the pane lives in the id's repo-scoped
+        # tmux session (#1357), so every tmux target below uses _co_tsess. An
+        # unresolvable session is reported, never guessed as the bare golem-N.
+        if ! _co_tsess="$(golem_session_for "$_co_sess" 2>/dev/null)" || [ -z "$_co_tsess" ]; then
+            command echo "$_co_sess — tmux session unresolvable (cannot classify mode)"
+            continue
+        fi
+        _co_pane="$(tmux capture-pane -p -t "=$_co_tsess:" 2>/dev/null || true)"
         if [ -z "$_co_pane" ]; then
             command echo "$_co_sess — pane unreadable (cannot classify mode)"
             continue
@@ -543,7 +550,7 @@ check_once() {
             # actually have fixed. This is the same "the keystroke did not do
             # what was assumed" trap the check exists to close — which is why the
             # verification below is what catches it rather than the send's rc.
-            if verify_send "$_co_sess" _expect_not_plan BTab; then
+            if verify_send "$_co_tsess" _expect_not_plan BTab; then
                 report_correction "$_co_sess" \
                     "auto-corrected out of plan mode on attempt $_co_attempt ($_co_detail)"
                 _co_fixed=1
@@ -578,7 +585,9 @@ require_tmux() {
     return 0
 }
 
-# resolve_golem_session <N|golem-N> — set _rgs_sess to the tmux session name;
+# resolve_golem_session <N|golem-N> — set _rgs_id to the golem id (`golem-N`)
+# and _rgs_sess to its LIVE tmux session (golem_session_for, #1357: the session
+# name is repo-scoped, so it is no longer the id itself);
 # return 1 (after a loud message) when the id is not a safe session name. Shared
 # by the verify-send and verify-text arms so the two cannot drift apart on what
 # counts as a valid golem id.
@@ -595,18 +604,31 @@ require_tmux() {
 # caller exits 4 having sent nothing. [reason] is the --cross-owner override.
 resolve_golem_session() {
     case "$1" in
-        golem-*) _rgs_sess="$1" ;;
-        *) _rgs_sess="golem-$1" ;;
+        golem-*) _rgs_id="$1" ;;
+        *) _rgs_id="golem-$1" ;;
     esac
-    case "$_rgs_sess" in
+    case "$_rgs_id" in
         *[!A-Za-z0-9_.-]*)
             command echo "golem-mode-check: invalid golem id '$1'" >&2
             return 1
             ;;
     esac
+    # A numeric id maps to this repo's session; any other shape has no
+    # repo-scoped form and is addressed by its id, as before. A numeric id whose
+    # session cannot be resolved FAILS CLOSED: falling back to the bare,
+    # host-global `golem-N` could address another repo's golem (#1357).
+    case "${_rgs_id#golem-}" in
+        '' | *[!0-9]*) _rgs_sess="$_rgs_id" ;;
+        *)
+            if ! _rgs_sess="$(golem_session_for "$_rgs_id")" || [ -z "$_rgs_sess" ]; then
+                command echo "golem-mode-check: cannot resolve $_rgs_id's tmux session (repo root unresolvable?); sent nothing" >&2
+                return 1
+            fi
+            ;;
+    esac
     [ -n "${2:-}" ] || return 0
     _rgs_rc=0
-    owner_require "$_rgs_sess" "$2" "${3:-}" || _rgs_rc=$?
+    owner_require "$_rgs_id" "$2" "${3:-}" || _rgs_rc=$?
     case "$_rgs_rc" in
         0) return 0 ;;
         "$OWNER_REFUSED_RC") return "$OWNER_REFUSED_RC" ;;

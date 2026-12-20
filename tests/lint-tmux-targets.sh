@@ -76,7 +76,7 @@ fi
 scan_file() {
     awk -v path="$1" '
         BEGIN {
-            checked = 0; cpane = 0; csess = 0
+            checked = 0; cpane = 0; csess = 0; cname = 0
             np = split("capture-pane send-keys set-option show-options display-message display select-pane select-window respawn-pane respawn-window pipe-pane kill-pane kill-window new-window split-window resize-pane list-panes list-windows rename-window", pl, " ")
             for (i = 1; i <= np; i++) PANE[pl[i]] = 1
             ns = split("has-session kill-session attach attach-session rename-session switch-client", sl, " ")
@@ -97,6 +97,9 @@ scan_file() {
             VAL["has-session"] = "t"; VAL["kill-session"] = "t"
             VAL["attach"] = "cft"; VAL["attach-session"] = "cft"
             VAL["rename-session"] = "t"; VAL["switch-client"] = "ctT"
+            # Rule 3 only: new-session NAMES a session with -s (its -t is a
+            # group target), so its "target" letter is s.
+            VAL["new-session"] = "ceFfnstxy"
         }
         function clean(tok) {
             # strip quoting and markdown backticks around a token
@@ -173,7 +176,7 @@ scan_file() {
         # (after the global tmux flags), and the target from a real flag
         # parse: `-t X`, a cluster ending in t (`-pt X`), or an attached value
         # (`-tX`, `-t"$x"`).
-        function judge(cmd,   n, w, i, j, c, rest, val, sub_, kind, t, found, tok) {
+        function judge(cmd,   n, w, i, j, c, rest, val, sub_, kind, t, found, tok, tl, name) {
             n = split(unquote_spaces(cmd), w, /[[:space:]]+/)
             i = 2
             while (i <= n && w[i] ~ /^-/) {
@@ -184,7 +187,9 @@ scan_file() {
             sub_ = clean(w[i])
             if (sub_ in PANE) kind = "pane"
             else if (sub_ in SESS) kind = "session"
+            else if (sub_ == "new-session") kind = "new"
             else return
+            tl = (kind == "new") ? "s" : "t"
             # getopt walk, the way tmux itself reads the words: each option
             # word is a cluster of flag letters; a VALUE-taking letter (VAL, per
             # subcommand) consumes
@@ -203,12 +208,20 @@ scan_file() {
                     rest = substr(tok, j + 1)
                     if (rest == "") { i++; val = (i <= n) ? clean(w[i]) : "" }
                     else val = clean(rest)
-                    if (c == "t") { t = val; found = 1 }
+                    if (c == tl) { t = val; found = 1 }
                     break
                 }
                 i++
             }
             if (!found) return
+            # Rule 3 (#1357): a session NAME built by hand. Session names are
+            # repo-scoped (config.sh golem_session_name); a literal `golem-…`
+            # target names another repo golem as readily as this one.
+            name = t; sub(/^=/, "", name); sub(/:.*/, "", name)
+            cname++
+            if (name ~ /^golem-/ && !allow_name)
+                printf "%s:%d: hand-built golem session name (%s) — use golem_session_for / golem-launch.sh session: %s\n", path, NR, t, $0
+            if (kind == "new") return
             checked++
             if (kind == "pane") {
                 cpane++
@@ -222,6 +235,7 @@ scan_file() {
         }
         /lint-allow-tmux-target:/ { next }
         /tmux/ {
+            allow_name = ($0 ~ /lint-allow-golem-session-name:/)
             # Judge every command on the line: `a && tmux b -t x; tmux c -t y`
             # holds two tmux commands, and a bare target in the second must not
             # hide behind an exact one in the first.
@@ -231,7 +245,7 @@ scan_file() {
             for (k = 1; k <= nseg; k++) segs[k] = unmask_seps(segs[k])
             for (k = 1; k <= nseg; k++) judge_segment(segs[k])
         }
-        END { printf "#checked %d %d %d\n", checked, cpane, csess }
+        END { printf "#checked %d %d %d %d\n", checked, cpane, csess, cname }
     ' "$1"
 }
 
@@ -248,18 +262,21 @@ corpus() {
 SCAN_CHECKED=0
 SCAN_PANE=0
 SCAN_SESSION=0
+SCAN_NAMES=0
 scan_corpus() {
-    local f out last _tag c p ss violations=""
+    local f out last _tag c p ss nm violations=""
     SCAN_CHECKED=0
     SCAN_PANE=0
     SCAN_SESSION=0
+    SCAN_NAMES=0
     while IFS= read -r f; do
         out="$(cd "$REPO_ROOT" && scan_file "$f")"
         last="${out##*$'\n'}"
-        read -r _tag c p ss <<<"$last"
+        read -r _tag c p ss nm <<<"$last"
         SCAN_CHECKED=$((SCAN_CHECKED + c))
         SCAN_PANE=$((SCAN_PANE + p))
         SCAN_SESSION=$((SCAN_SESSION + ss))
+        SCAN_NAMES=$((SCAN_NAMES + nm))
         out="$(printf '%s\n' "$out" | command sed '$d')"
         [ -n "$out" ] && violations="${violations}${out}"$'\n'
     done <<EOF
@@ -268,8 +285,8 @@ EOF
     SCAN_VIOLATIONS="$violations"
 }
 
-# fixture_violations <content> — scan a planted file, print its violations.
-fixture_violations() {
+# fixture_all_violations <content> — scan a planted file, print every violation.
+fixture_all_violations() {
     local tmp
     tmp="$(mktemp)"
     printf '%s\n' "$1" >"$tmp"
@@ -277,10 +294,22 @@ fixture_violations() {
     rm -f "$tmp"
 }
 
+# fixture_violations <content> — rules 1-2 only (exactness). Their fixtures use
+# `golem-7` as a sample target, which rule 3 flags on its own; filtering its rows
+# keeps each fixture judging the one rule it was written for.
+fixture_violations() {
+    fixture_all_violations "$1" | command grep -v 'hand-built golem session name' || true
+}
+
+# fixture_name_violations <content> — rule 3 (hand-built session names) only.
+fixture_name_violations() {
+    fixture_all_violations "$1" | command grep 'hand-built golem session name' || true
+}
+
 test_plugins_tree_clean() {
     scan_corpus
     if [ -n "$SCAN_VIOLATIONS" ]; then
-        _fail "bare tmux golem targets in plugins/ — spell -t \"=golem-N:\" (pane/window) or -t \"=golem-N\" (session); see this file's header" "$SCAN_VIOLATIONS"
+        _fail "bad tmux golem targets in plugins/ — spell -t \"=\$sess:\" (pane/window) or -t \"=\$sess\" (session), with \$sess from golem_session_for / golem-launch.sh session N; see this file's header" "$SCAN_VIOLATIONS"
     fi
 }
 
@@ -297,6 +326,48 @@ test_corpus_non_empty() {
     if [ "$SCAN_SESSION" -lt 18 ]; then
         _fail "only $SCAN_SESSION session tmux targets judged (25 at #1417) — the matcher is not seeing the corpus"
     fi
+    # Rule 3 judges every target AND every new-session -s name: 56 at #1357.
+    if [ "$SCAN_NAMES" -lt 40 ]; then
+        _fail "only $SCAN_NAMES session names judged by rule 3 (56 at #1357) — the matcher is not seeing the corpus"
+    fi
+}
+
+# Rule 3 (#1357): a hand-built golem session name, in any tmux target or a
+# new-session -s, fires — exact-anchored or not, literal, variable or placeholder.
+test_negative_hand_built_names_fire() {
+    local c out
+    for c in \
+        'tmux new-session -d -s golem-$n -c "$wt"' \
+        'tmux new-session -d -s "golem-$N" -c "$wt" "${env_args[@]}" sh -c x' \
+        'tmux new-session -ds golem-7' \
+        'tmux kill-session -t =golem-{N}' \
+        'tmux_err="$(LC_ALL=C tmux kill-session -t "=golem-$N" 2>&1)"' \
+        'tmux has-session -t "=golem-$n" 2>/dev/null' \
+        'tmux send-keys -t "=golem-$n:" -l -- "$text"' \
+        '`tmux send-keys -t =golem-{N}: 1 Enter`' \
+        'tmux capture-pane -p -t "=golem-$_n:" 2>/dev/null' \
+        'tmux set-option -t =golem-$n: $opt val' \
+        'tmux -L sock attach -t =golem-7' \
+        'tmux has-session -t "=$s" && tmux kill-session -t =golem-7'; do
+        out="$(fixture_name_violations "$c")"
+        if [ -z "$out" ]; then _fail "hand-built session name not detected: $c"; fi
+    done
+}
+
+test_hand_built_name_positive_controls() {
+    local c out
+    for c in \
+        'tmux new-session -d -s "$SESS" -c "$wt"' \
+        'tmux new-session -d -s $sess -c "$wt" -e GOLEM_ID=golem-$n sh -c x' \
+        'tmux kill-session -t "=$sess"' \
+        'tmux send-keys -t ={SESSION}: 1 Enter' \
+        'tmux capture-pane -p -t "=$(golem_session_for "$n"):"' \
+        'tmux has-session -t "=$legacy" 2>/dev/null # lint-allow-golem-session-name: probe' \
+        'tmux kill-session -t =golem-7 # lint-allow-golem-session-name: legacy, ownership-checked' \
+        'docker exec -it ctr tmux attach -t claude'; do
+        out="$(fixture_name_violations "$c")"
+        if [ -n "$out" ]; then _fail "rule 3 false positive: $c" "$out"; fi
+    done
 }
 
 test_negative_pane_targets_fire() {
@@ -411,5 +482,7 @@ run_test test_negative_pane_targets_fire "negative fixtures: bare pane/window ta
 run_test test_negative_session_targets_fire "negative fixtures: bare golem/variable session targets fire"
 run_test test_every_modelled_command "every modelled subcommand: bare target fires with its class, exact passes"
 run_test test_positive_controls_pass "positive controls: exact, container-literal, and exempt spellings pass"
+run_test test_negative_hand_built_names_fire "rule 3: hand-built golem session names fire (#1357)"
+run_test test_hand_built_name_positive_controls "rule 3: helper-built, placeholder and exempt names pass"
 
 generate_report

@@ -116,6 +116,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     28-uv-foreign-owner.sh \
     29-worktree-rm-cargo.sh \
     30-config-repo-root.sh \
+    31-config-session-name.sh \
     40-worktree-rm.sh \
     42-worktree-rm-wedged.sh \
     43-worktree-rm-deregistered.sh \
@@ -137,7 +138,8 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     110-tracks-runbook.sh \
     115-owner.sh \
     116-owner-real-tmux.sh \
-    117-prefix-match-real-tmux.sh
+    117-prefix-match-real-tmux.sh \
+    118-session-name-real-tmux.sh
 
 # On a narrowed pre-push run only, dispatch just the fragments whose text names
 # a changed path (#1330); every other run dispatches all of them. The manifest
@@ -176,6 +178,7 @@ run_fragment_test test_launch_print_emits_new_session "golem-launch: print <N> e
 run_fragment_test test_launch_print_quotes_status_dir "golem-launch print: the status-dir stamp is one single-quoted word, never expanded (#1360)"
 run_fragment_test test_launch_print_payload_is_argv_sh_c "golem-launch: the printed line hands tmux argv sh -c, never a one-string command (#1159)"
 run_fragment_test test_launch_print_non_numeric_exits_2 "golem-launch: print with a non-numeric issue exits 2"
+run_fragment_test test_launch_session_subcommand "golem-launch: session <N> prints the scoped name; a bad N exits 2 (#1357)"
 run_fragment_test test_launcher_stderr_namespaces_orchestrate "golem-launch: operator-facing stderr namespaces /orchestrate (#584)"
 run_fragment_test test_launch_print_level_flag_substituted "golem-launch: print <N> --level 3 substitutes the level, not hardcoded 4 (#301)"
 run_fragment_test test_launch_print_level_defaults_to_4 "golem-launch: print <N> with no level defaults to 4 (#301)"
@@ -397,13 +400,25 @@ run_fragment_test test_config_repo_root_submodule_superproject "config.sh: repo_
 run_fragment_test test_config_repo_root_submodule_superproject_scrubs_tainted_git_env "config.sh: repo_root scrubs a tainted GIT_DIR in the super_root probe inside a submodule (#337, #279)"
 run_fragment_test test_config_repo_root_submodule_superproject_scrubs_readonly_tainted_git_env "config.sh: repo_root scrubs a READONLY tainted GIT_DIR in the super_root probe inside a submodule (#363, #337, #328)"
 run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_root absolutizes a relative --show-superproject-working-tree via command pwd (#336)"
+
+# 31-config-session-name.sh (#1357)
+run_fragment_test test_config_session_name_shape "config.sh: golem_session_name is golem-<repo-key>-N, deterministic (#1357)"
+run_fragment_test test_config_session_name_same_basename_distinct "config.sh: two roots sharing a basename get distinct session names (#1357)"
+run_fragment_test test_config_session_name_sanitized_for_tmux "config.sh: the session name carries no . or : tmux would rewrite (#1357)"
+run_fragment_test test_config_session_name_defaults_to_repo_root "config.sh: golem_session_name defaults to repo_root (#1357)"
+run_fragment_test test_config_session_owned_decisions "config.sh: golem_session_owned — owned by path or stamp, foreign, unreadable (#1357)"
+run_fragment_test test_config_session_for_resolution "config.sh: golem_session_for never returns another repo's legacy golem-N (#1357)"
+run_fragment_test test_config_list_sessions_this_repo_only "config.sh: golem_list_sessions lists only this repo's golems (#1357)"
+run_fragment_test test_config_session_helpers_fail_without_root "config.sh: session helpers fail loudly with no repo root (#1357)"
 run_fragment_test test_config_git_env_scrub_vars_single_source "config.sh: GIT_ENV_SCRUB_VARS is the single source for the git-env scrub list (#356)"
 run_fragment_test test_config_golem_join_status_dir "config.sh: golem_join_status_dir joins relative, multi-segment and absolute status dirs (#1179, #949)"
 run_fragment_test test_config_golem_join_status_dir_single_source "config.sh: golem-work.sh and worktree-rm.sh share golem_join_status_dir, no inline copy (#1179)"
 run_fragment_test test_worktree_rm_non_integer_exits_2 "worktree-rm: an argument that is neither a number nor a name exits 2 (#1005)"
 run_fragment_test test_worktree_rm_absent_is_noop "worktree-rm: absent issue is a clean no-op (exit 0)"
 run_fragment_test test_worktree_rm_round_trip "worktree-rm: round-trip removes worktree + branch"
-run_fragment_test test_worktree_rm_kills_session_despite_has_session_false "worktree-rm: kills golem-N unconditionally despite a racy has-session false (#486)"
+run_fragment_test test_worktree_rm_kills_session_despite_has_session_false "worktree-rm: kills the golem session unconditionally despite a racy has-session false (#486)"
+run_fragment_test test_worktree_rm_scoped_kill_ignores_a_foreign_looking_path "worktree-rm: the repo-scoped session is killed whatever its path reads (#486, #1357)"
+run_fragment_test test_worktree_rm_unreadable_legacy_is_refused "worktree-rm: a legacy golem-N with an unreadable owner is refused, loudly (#1357)"
 run_fragment_test test_worktree_rm_kill_session_failure_is_quiet_noop "worktree-rm: a failed kill-session stays a quiet exit-0 no-op, no phantom removal (#486)"
 run_fragment_test test_worktree_rm_no_tmux_server_is_quiet_noop "worktree-rm: a host with no tmux server stays a silent exit-0 no-op (#533)"
 run_fragment_test test_worktree_rm_kill_session_classifier "worktree-rm: tmux_kill_outcome separates an absent session from a real failure (#533)"
@@ -750,6 +765,7 @@ run_fragment_test test_mode_fix_sends_backtab_not_s_tab "golem-mode-check: the m
 run_fragment_test test_mode_fix_unknown_pane_is_not_a_confirmed_fix "golem-mode-check: an unknown pane after the send is not a confirmed fix (#659)"
 run_fragment_test test_mode_multi_golem_escalation_is_sticky "golem-mode-check: a later golem's fix does not clear an earlier escalation (#659)"
 run_fragment_test test_mode_multi_golem_all_healthy_exits_zero "golem-mode-check: a healthy multi-golem fleet still exits 0 (#659)"
+run_fragment_test test_mode_verify_send_unresolvable_session_fails_closed "golem-mode-check: an unresolvable session fails closed, types nothing (#1357)"
 run_fragment_test test_mode_verify_send_confirms_delivery "golem-mode-check: verify-send confirms a delivered send by re-scrape (#659)"
 run_fragment_test test_mode_verify_send_detects_swallowed "golem-mode-check: verify-send detects a send swallowed by an open modal (#659)"
 run_fragment_test test_mode_verify_text_retries_second_enter "golem-mode-check: verify-text sends a second Enter when the first does not submit (#974)"
@@ -835,5 +851,11 @@ run_fragment_test test_owner_real_tmux_print_line_stamps "ownership (#1416): on 
 run_fragment_test test_prefix_real_tmux_bare_target_resolves_sibling "prefix-match (#1417): on a real tmux, a bare -t golem-14 resolves a live golem-1409 (the premise)"
 run_fragment_test test_prefix_real_tmux_mode_check_send_does_not_hit_sibling "prefix-match (#1417): mode-check verify_send/verify_text for a dead golem-14 type nothing into golem-1409"
 run_fragment_test test_prefix_real_tmux_classifier_does_not_read_sibling "prefix-match (#1417): the gate-watch form classifier for golem-14 does not read golem-1409's pane"
+
+# 118-session-name-real-tmux.sh (#1357)
+run_fragment_test test_session_real_tmux_two_repos_same_issue "session names (#1357): on a real tmux, two repos each run golem #7 at once"
+run_fragment_test test_session_real_tmux_decoy_legacy_survives_teardown "session names (#1357): worktree-rm 7 never kills another directory's legacy golem-7, and warns"
+run_fragment_test test_session_real_tmux_owned_legacy_is_recognised_and_killed "session names (#1357): this worktree's own legacy golem-7 is resolved, blocks a relaunch, and is killed"
+run_fragment_test test_session_real_tmux_teardown_kills_only_own_scoped_session "session names (#1357): one repo's teardown leaves the other repo's golem #7 running"
 
 generate_report

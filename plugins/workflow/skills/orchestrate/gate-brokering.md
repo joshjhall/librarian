@@ -115,7 +115,7 @@ spelling is wrong:
 
 ```bash
 # WRONG — the directive lands in the composer UNSUBMITTED.
-tmux send-keys -t =golem-{N}: "OPERATOR DIRECTIVE: ..." Enter
+tmux send-keys -t ={SESSION}: "OPERATOR DIRECTIVE: ..." Enter
 ```
 
 Combined, the payload and the trailing CR arrive in the **same** `read()`, and

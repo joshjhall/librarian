@@ -49,7 +49,7 @@ plant_mode_tmux() {
 #!/usr/bin/env bash
 # Test stub: a scriptable tmux for the mode-check tests.
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
     capture-pane) command cat "$panefile" ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
@@ -82,17 +82,17 @@ plant_mode_tmux2() {
 #!/usr/bin/env bash
 # Test stub: two golem sessions with independent panes.
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\ngolem-8: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' '$(sb_session "$sb" 8)' ;;
     capture-pane)
         case "\$*" in
-            *golem-8*) command cat "$paneB" ;;
+            *'$(sb_session "$sb" 8)'*) command cat "$paneB" ;;
             *) command cat "$paneA" ;;
         esac
         ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
         case "\$*" in
-            *golem-8*)
+            *'$(sb_session "$sb" 8)'*)
                 if [ -n "$flipB" ] && [ -f "$flipB" ]; then
                     printf 'work\n\n> \n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$paneB"
                     command rm -f "$flipB"
@@ -414,7 +414,7 @@ test_mode_fix_unknown_pane_is_not_a_confirmed_fix() {
     command cat >"$sb/bin/tmux" <<EOF
 #!/usr/bin/env bash
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
     capture-pane) command cat "$sb/pane.txt" ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
@@ -472,6 +472,27 @@ test_mode_multi_golem_all_healthy_exits_zero() {
 }
 
 # --- verify-send (the #659 rider) -------------------------------------------
+
+# Fail closed (#1357): when golem 7's session cannot be resolved (no repo root,
+# so no repo key), verify-send refuses and types nothing. Falling back to the
+# bare, host-global `golem-7` could address another repo's golem.
+test_mode_verify_send_unresolvable_session_fails_closed() {
+    local nr
+    nr="$(command mktemp -d "$WORKDIR/norepo.XXXXXX")"
+    command mkdir -p "$nr/bin"
+    command printf '#!/usr/bin/env bash\nLOG=%s\n' "'$nr/send-keys.log'" >"$nr/bin/tmux"
+    command cat >>"$nr/bin/tmux" <<'STUB'
+case "$1" in
+    send-keys) printf '%s\n' "$*" >>"$LOG" ;;
+esac
+exit 0
+STUB
+    command chmod +x "$nr/bin/tmux"
+    run_mode_check "$nr" verify-send 7 1 Enter
+    assert_true "[ $RUN_RC -ne 0 ]" "an unresolvable session is a failure (rc=$RUN_RC)"
+    assert_true "[ ! -e '$nr/send-keys.log' ]" "no keystroke reached any session"
+    assert_contains "$RUN_OUT" "cannot resolve golem-7's tmux session" "the refusal says why"
+}
 
 # A send that changes the pane is CONFIRMED.
 test_mode_verify_send_confirms_delivery() {
@@ -534,7 +555,7 @@ plant_text_tmux() {
 #!/usr/bin/env bash
 # Test stub: a composer that needs <needed> Enters before it submits.
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
     capture-pane) command cat "$panefile" ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"

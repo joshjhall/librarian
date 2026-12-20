@@ -52,16 +52,18 @@ _rt_owner_of() {
             "$REAL_BASH" "$SCRIPTS/golem-owner.sh" of "$n" 2>&1)" || true
 }
 
-# _rt_launch_real <sandbox> <N> — `golem-launch.sh launch N` with the REAL tmux
-# on PATH (no stub planted) and a `claude` stub that sleeps, so the session
-# stays alive long enough to be stamped and read back. Mirrors
-# run_launch_auth's env scrub (see its -uBASH_ENV note). Sets RUN_RC / RUN_OUT.
+# _rt_launch_real <sandbox> <N> [server-dir] — `golem-launch.sh launch N` with
+# the REAL tmux on PATH (no stub planted) and a `claude` stub that sleeps, so the
+# session stays alive long enough to be stamped and read back. Mirrors
+# run_launch_auth's env scrub (see its -uBASH_ENV note). [server-dir] is the
+# TMUX_TMPDIR (default <sandbox>/.tmux); two sandboxes passing the same one share
+# a server, as two repos on one host do (#1357). Sets RUN_RC / RUN_OUT.
 _rt_launch_real() {
-    local sb="$1" n="$2"
-    command mkdir -p "$sb/bin" "$sb/.tmux" "$sb/.worktrees/issue-$n"
+    local sb="$1" n="$2" srv="${3:-$1/.tmux}"
+    command mkdir -p "$sb/bin" "$srv" "$sb/.worktrees/issue-$n"
     command printf '#!/bin/sh\nexec sleep 60\n' >"$sb/bin/claude" # lint-allow-path: shebang in generated fixture-script data
     command chmod +x "$sb/bin/claude"
-    command chmod 700 "$sb/.tmux"
+    command chmod 700 "$srv"
     command printf '{ "permissions": { "allow": ["Bash(tmux new-session:*)", "Bash(tmux ls:*)", "Bash(tmux kill-session:*)"] } }\n' >"$sb/proj-settings.json"
     command printf '{}\n' >"$sb/global-settings.json"
     RUN_RC=0
@@ -73,7 +75,7 @@ _rt_launch_real() {
             HOME="$sb" \
             GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" \
             PATH="$sb/bin:$PATH" \
-            TMUX= TMUX_TMPDIR="$sb/.tmux" \
+            TMUX= TMUX_TMPDIR="$srv" \
             TMPDIR="$sb" \
             OP_SECRETS_CACHE="$sb/no-such-cache" \
             GOLEM_ORCHESTRATOR=orch-real \
@@ -97,11 +99,11 @@ test_owner_real_tmux_launch_stamps_and_reads_back() {
     assert_contains "$RUN_OUT" "started golem-7" "control: the launcher reached the stamp step"
     assert_not_contains "$RUN_OUT" "WARNING could not set" \
         "both owner stamps land on a real tmux (no #1360 warning)"
-    assert_true "_rt_tmux '$sb' has-session -t =golem-7" \
+    assert_true "_rt_tmux '$sb' has-session -t =$(sb_session "$sb" 7)" \
         "control: the golem-7 session is alive on the private server"
-    opt="$(_rt_tmux "$sb" show-options -qv -t =golem-7: @golem_orchestrator 2>/dev/null || true)"
+    opt="$(_rt_tmux "$sb" show-options -qv -t "=$(sb_session "$sb" 7):" @golem_orchestrator 2>/dev/null || true)"
     assert_equals "orch-real" "$opt" "@golem_orchestrator is set on the real session"
-    opt="$(_rt_tmux "$sb" show-options -qv -t =golem-7: @golem_status_dir 2>/dev/null || true)"
+    opt="$(_rt_tmux "$sb" show-options -qv -t "=$(sb_session "$sb" 7):" @golem_status_dir 2>/dev/null || true)"
     assert_not_empty "$opt" "@golem_status_dir is set on the real session"
     assert_true "[ ! -e '$sb/.worktrees/.status/golem-7.json' ] && [ ! -e '$sb/.worktrees/.status/issue-7.json' ]" \
         "control: no status cache file exists, so only tmux can answer"
@@ -118,8 +120,8 @@ test_owner_real_tmux_exact_match_not_prefix() {
     new_sandbox sb
     command mkdir -p "$sb/.tmux"
     command chmod 700 "$sb/.tmux"
-    _rt_tmux "$sb" new-session -d -s golem-1409 sleep 60
-    _rt_tmux "$sb" set-option -t =golem-1409: @golem_orchestrator orch-1409
+    _rt_tmux "$sb" new-session -d -s "$(sb_session "$sb" 1409)" sleep 60
+    _rt_tmux "$sb" set-option -t "=$(sb_session "$sb" 1409):" @golem_orchestrator orch-1409
     _rt_owner_of "$sb" 1409
     assert_equals "orch-1409" "$RT_OWNER" "control: of 1409 reads its own owner"
     _rt_owner_of "$sb" 14
@@ -160,12 +162,12 @@ test_owner_real_tmux_print_line_stamps() {
     GOLEM_ORCHESTRATOR=orch-print run_in "$sb" "$LAUNCH" print 9
     assert_exit 0 "$RUN_RC" "print 9 exits 0"
     line="$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session' || true)"
-    assert_contains "$line" "&& tmux set-option -t =golem-9: @golem_orchestrator" \
+    assert_contains "$line" "&& tmux set-option -t =$(sb_session "$sb" 9): @golem_orchestrator" \
         "control: the printed line chains the owner stamp"
     (cd "$sb" && /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$sb/.tmux" PATH="$sb/bin:$PATH" \
         sh -c "$line") >/dev/null 2>&1 || rc=$?
     assert_exit 0 "$rc" "the pasted line, stamps included, exits 0 on a real tmux"
-    opt="$(_rt_tmux "$sb" show-options -qv -t =golem-9: @golem_orchestrator 2>/dev/null || true)"
+    opt="$(_rt_tmux "$sb" show-options -qv -t "=$(sb_session "$sb" 9):" @golem_orchestrator 2>/dev/null || true)"
     assert_equals "orch-print" "$opt" "the pasted line stamped @golem_orchestrator"
     _rt_owner_of "$sb" 9
     assert_equals "orch-print" "$RT_OWNER" "golem-owner.sh of 9 reads the pasted line's owner"

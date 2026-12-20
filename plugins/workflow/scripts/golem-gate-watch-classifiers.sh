@@ -110,7 +110,7 @@ pane_is_fork() {
 # WHY IT EARNS ITS OWN CLASS. This widget takes DIFFERENT keystrokes from the
 # single-question prompt, and the documented brokers fail on it in ways that
 # RESOLVE THE GATE WRONG rather than merely failing:
-#   - The plan-gate broker (`tmux send-keys -t =golem-{N}: 1 Enter`) assumes one
+#   - The plan-gate broker (`tmux send-keys -t ={SESSION}: 1 Enter`) assumes one
 #     question. Observed live: a digit did nothing in one incident and landed on
 #     the WRONG question in another (the widget needs `↑/↓`+`Enter`), and after
 #     an out-of-order answer `Tab` cycled between the answered question and the

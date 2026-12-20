@@ -53,13 +53,15 @@ test_launch_print_emits_new_session() {
     assert_exit 0 "$RUN_RC" "an owned print exits 0"
     assert_contains "$RUN_OUT" "-e GOLEM_ID=golem-5 -e GOLEM_ORCHESTRATOR=orch-a sh -c" \
         "print passes the pinned owner as an -e before sh -c"
-    assert_contains "$RUN_OUT" "&& tmux set-option -t =golem-5: @golem_orchestrator 'orch-a'" \
+    s5="$(sb_session "$sb" 5)"
+    assert_contains "$RUN_OUT" "-s $s5 -c" "print names the repo-scoped session (#1357)"
+    assert_contains "$RUN_OUT" "&& tmux set-option -t =$s5: @golem_orchestrator 'orch-a'" \
         "print chains the owner session option"
     plant_tmux_stub "$sb"
     TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_LOG="$sb/print-run.log" \
         command sh -c "$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')" >/dev/null 2>&1 || true
     assert_contains "$(command cat "$sb/print-run.log" 2>/dev/null || true)" \
-        "set-option -t =golem-5: @golem_orchestrator orch-a" "the pasted line stamps the owner"
+        "set-option -t =$s5: @golem_orchestrator orch-a" "the pasted line stamps the owner"
 
     # No identity: neither rung set → no owner env var and no owner option.
     RUN_OUT="$(
@@ -131,6 +133,22 @@ test_launch_print_non_numeric_exits_2() {
     run_in "$sb" "$LAUNCH" print abc
     assert_exit 2 "$RUN_RC" "print with a non-numeric issue exits 2"
     assert_contains "$RUN_OUT" "issue number" "explains an issue number is required"
+}
+
+# `session <N>` (#1357) is the CLI spelling of a golem's tmux session: with no
+# live session it prints this repo's scoped name, and a non-numeric or missing N
+# is a usage error, never a name built from garbage.
+test_launch_session_subcommand() {
+    local sb
+    new_sandbox sb
+    run_in "$sb" "$LAUNCH" session 7
+    assert_exit 0 "$RUN_RC" "session 7 exits 0"
+    assert_equals "$(sb_session "$sb" 7)" "$RUN_OUT" "session 7 prints this repo's scoped name"
+    run_in "$sb" "$LAUNCH" session abc
+    assert_exit 2 "$RUN_RC" "session with a non-numeric N exits 2"
+    assert_contains "$RUN_OUT" "needs an issue number" "the refusal says why"
+    run_in "$sb" "$LAUNCH" session
+    assert_exit 2 "$RUN_RC" "session with no N exits 2"
 }
 
 # --- golem-launch.sh autonomy-level threading (#301) ------------------------

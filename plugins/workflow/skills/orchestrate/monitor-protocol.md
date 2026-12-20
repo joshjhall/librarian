@@ -256,7 +256,7 @@ TTY-free instead — `${CLAUDE_PLUGIN_ROOT}/scripts/golem-status.sh` renders the
 (phase/branch/commits) and surfaces which golems are **BLOCKED** on a permission
 decision, fed by the `Notification` hook (`.claude/hooks/golem-notify.sh` →
 `.worktrees/.status/feed.jsonl`). When one is flagged, `${CLAUDE_PLUGIN_ROOT}/scripts/golem-attach.sh {N}`
-attaches its real TTY (worktree session `golem-{N}`, or a container golem's
+attaches its real TTY (the worktree golem's repo-scoped tmux session, or a container golem's
 `claude` session via `docker exec`) so the human answers the prompt and
 detaches. Golems run interactive under `auto` mode — never headless
 `claude -p` (no TTY = cannot answer prompts) and never

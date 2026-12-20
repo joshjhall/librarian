@@ -316,6 +316,9 @@ MULTI_Q_MSG="escalation (multi-question form) — forward-order only, never a di
 # retriable/terminal classification so an orchestrator can auto-resume a transient
 # death vs escalate a terminal one.
 DIED_MSG_PREFIX="⚠ died — API error"
+# panes_snapshot's row for a listed golem whose repo-scoped tmux session cannot
+# be derived (#1357): its gate state is unknown, so say so instead of omitting it.
+UNRESOLVED_SESS_MSG="tmux session unresolvable — gate state unknown (repo root?)"
 
 # Resolve the MAIN checkout's status dir (the feed lives there even when invoked
 # from a worktree). repo_root (from config.sh) is bare-repo-safe.
@@ -402,7 +405,7 @@ feed_snapshot() {
 }
 
 # golem_has_live_trace <golem-id> — true when ANY on-disk/tmux trace of the golem
-# still exists: a live `golem-N` tmux session, an `issue-N` worktree dir, or a
+# still exists: its live tmux session (golem_session_for), an `issue-N` worktree dir, or a
 # `golem-N.json` / `issue-N.json` status-cache file. Defense-in-depth for #446's
 # ghost bug: a golem torn down WITHOUT worktree-rm.sh (killed by hand, or a stale
 # pre-existing feed line) emits no terminal `reaped` line, so its last `gate`
@@ -418,10 +421,13 @@ feed_snapshot() {
 # gate may be real. Only a golem with ZERO traces is dropped. bash-3.2 clean.
 # Requires the golem id already normalized to `golem-N`; extracts N internally.
 golem_has_live_trace() {
-    local golem="$1" n status_dir root
-    # 1. Live tmux session — the session name IS the golem id, so this works for
-    #    any id shape (numeric or otherwise).
-    if command -v tmux >/dev/null 2>&1 && tmux has-session -t "=$golem" 2>/dev/null; then
+    local golem="$1" n status_dir root tsess
+    # 1. Live tmux session — this repo's session for the id (golem_session_for,
+    #    #1357; the session name is repo-scoped, no longer the id itself). An
+    #    unresolvable name skips the probe rather than asking tmux about "=".
+    tsess="$(golem_session_for "$golem" 2>/dev/null)" || tsess=""
+    if [ -n "$tsess" ] && command -v tmux >/dev/null 2>&1 &&
+        tmux has-session -t "=$tsess" 2>/dev/null; then
         return 0
     fi
     status_dir="$(resolve_status_dir 2>/dev/null || true)"
@@ -573,21 +579,14 @@ emit_transitions() {
 # ---------------------------------------------------------------------------
 # Ownership scope (#1360)
 # ---------------------------------------------------------------------------
-# owner_sessions — the live golem-N sessions in this caller's view, one per line.
-# golem-owner.sh's owner_list_sessions is the same enumeration, but it reaches
-# grep through `command grep`, which a stripped PATH (this script's documented
-# operating envelope, #443 — the tests run it with PATH holding only stubs) does
-# not resolve: that enumerator would then list NOTHING, silently, and every pane
-# and liveness read would go blank. So the listing uses this script's resolved
-# $GREP and only the per-session verdict is delegated (owner_visible), keeping
-# the ownership rule itself in ONE copy.
+# owner_sessions — the live golem-N ids in this caller's view, one per line.
+# golem-owner.sh's owner_list_sessions: its enumerator is config.sh's pure-bash
+# golem_list_sessions (#1357), so it needs no external grep that a stripped PATH
+# (this script's documented operating envelope, #443) could fail to resolve, and
+# it lists only THIS repo's golems. These are golem IDS; a tmux read maps each to
+# its repo-scoped session through golem_session_for.
 owner_sessions() {
-    command -v tmux >/dev/null 2>&1 || return 0
-    local s
-    tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' | while IFS= read -r s; do
-        owner_visible "$s" "$OWNER_ALL" && command echo "$s"
-    done
-    return 0
+    owner_list_sessions "$OWNER_ALL"
 }
 
 # owner_scope — stdin->stdout filter over "<id>\t<message>" snapshot lines. A
@@ -641,19 +640,28 @@ owner_scope() {
 # test in tests/gate-watch/30-helpers-and-modes.sh is what pins it.
 panes_snapshot() {
     command -v tmux >/dev/null 2>&1 || return 0
-    local sessions sess pane root
+    local sessions sess tsess pane root
     sessions="$(owner_sessions)"
     [ -z "$sessions" ] && return 0
     # Empty root just disables the #1203 activity gate (fail open to the alert).
     root="$(repo_root 2>/dev/null || true)"
     for sess in $sessions; do
-        pane="$(tmux capture-pane -p -t "=$sess:" 2>/dev/null || true)"
+        # $sess is a golem ID (it labels the line); every tmux read goes to its
+        # repo-scoped session, $tsess (#1357).
+        # An unresolvable session is reported, never skipped: a silent skip
+        # would read as "no gate" for a golem that may be holding one.
+        tsess="$(golem_session_for "$sess" "$root" 2>/dev/null)" || tsess=""
+        if [ -z "$tsess" ]; then
+            command printf '%s\t%s\n' "$sess" "$UNRESOLVED_SESS_MSG"
+            continue
+        fi
+        pane="$(tmux capture-pane -p -t "=$tsess:" 2>/dev/null || true)"
         [ -z "$pane" ] && continue
         if pane_is_plan_gate "$pane"; then
             command printf '%s\t%s\n' "$sess" "plan gate — ExitPlanMode awaiting approval"
         elif pane_is_gate "$pane"; then
             command printf '%s\t%s\n' "$sess" "permission gate — awaiting decision"
-        elif pane_is_multi_question_form "$pane" "$sess"; then
+        elif pane_is_multi_question_form "$pane" "$tsess"; then
             command printf '%s\t%s\n' "$sess" "$MULTI_Q_MSG"
         elif pane_is_fork "$pane"; then
             command printf '%s\t%s\n' "$sess" "escalation — awaiting decision (carries options)"
@@ -671,7 +679,7 @@ panes_snapshot() {
             # #977: annotate when the prompt is showing a suggestion, so the
             # operator is not left reading it as something someone queued.
             command printf '%s\t%s%s\n' "$sess" "$TURN_END_MSG" \
-                "$(pane_suggestion_suffix "$sess")"
+                "$(pane_suggestion_suffix "$tsess")"
         fi
     done
 }
@@ -990,7 +998,7 @@ liveness_snapshot() {
         done < <(feed_snapshot "$feed")
     fi
 
-    local now act age pane pclass tclass _bg_n
+    local now act age pane pclass tclass _bg_n n_sess
     now="$("$DATE" +%s)"
     # Stable numeric order so successive snapshots line up for the operator.
     for n in $(command echo "$golems" | "$TR" ' ' '\n' | "$SORT" -n); do
@@ -1004,8 +1012,9 @@ liveness_snapshot() {
         # the mtime proxy cannot. Best-effort — a headless/container golem with
         # no host-visible tmux session yields no class and falls through to the
         # transcript tier below.
-        if command -v tmux >/dev/null 2>&1 && tmux has-session -t "=golem-$n" 2>/dev/null; then
-            pane="$(tmux capture-pane -p -t "=golem-$n:" 2>/dev/null || true)"
+        n_sess="$(golem_session_for "$n" 2>/dev/null)" || n_sess=""
+        if [ -n "$n_sess" ] && command -v tmux >/dev/null 2>&1 && tmux has-session -t "=$n_sess" 2>/dev/null; then
+            pane="$(tmux capture-pane -p -t "=$n_sess:" 2>/dev/null || true)"
             if [ -n "$pane" ]; then
                 pclass="$(pane_liveness_class "$pane")"
                 # #1097: open registered work is not idle — fall through to the
@@ -1031,7 +1040,7 @@ liveness_snapshot() {
                         # #977 suggestion annotation, as in panes_snapshot().
                         command printf '%s\t%s%s\n' "golem-$n" \
                             "⚠ idle at prompt — process up, not advancing (check pane)" \
-                            "$(pane_suggestion_suffix "golem-$n")"
+                            "$(pane_suggestion_suffix "$n_sess")"
                         continue
                         ;;
                 esac
