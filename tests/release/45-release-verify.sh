@@ -615,3 +615,31 @@ test_release_verify_download_empty_unverified() {
         assert_true "[ ! -e '$sb/cosign_calls' ]" "$which: cosign never runs on an empty download"
     done
 }
+
+# The download dir is a later mktemp -d, after errf's mktemp succeeded. Its
+# failure is "could not check" (2), and cosign never runs. bounded_run also
+# calls mktemp -d once per gh call (run list, release view), so the stub fails
+# only the THIRD -d call, which is the verifier's own.
+test_release_verify_download_dir_mktemp_fails() {
+    need_jq || return 0
+    local sb out rc=0 real
+    real="$(command -v mktemp)"
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    command mkdir -p "$sb/stubbin"
+    command cat >"$sb/stubbin/mktemp" <<EOF
+#!/bin/sh
+if [ "\$1" = -d ]; then
+    n=\$((\$(cat "$sb/mktemp_d.count" 2>/dev/null || echo 0) + 1))
+    echo "\$n" >"$sb/mktemp_d.count"
+    [ "\$n" -eq 3 ] && exit 1
+fi
+exec "$real" "\$@"
+EOF
+    command chmod +x "$sb/stubbin/mktemp"
+    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "mktemp -d failing → exit 2"
+    assert_contains "$out" "mktemp -d failed, so the assets could not be downloaded for cosign" "names the failure"
+    assert_true "grep -q 'release view v9.9.9' '$sb/gh_calls'" "it got past the first mktemp"
+    assert_true "[ ! -e '$sb/cosign_calls' ]" "cosign never runs"
+}
