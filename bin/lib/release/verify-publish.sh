@@ -201,6 +201,10 @@ EOF
         exit 1
     fi
 
-    command echo "✓ Release $tag published and verified (signed tarball + sigstore bundle): $release_url"
+    # Say exactly what was observed. The asset NAMES are checked, not the
+    # signature: verifying the bundle is `cosign verify-blob` (README §
+    # "Verifying a release"), which this step does not run.
+    command echo "✓ Release $tag published and verified: release.yml succeeded and the Release lists librarian-$v.tar.gz + its .sigstore.json"
+    command echo "  (asset names checked; the signature itself is not verified here): $release_url"
     exit 0
 )
