@@ -143,6 +143,7 @@ run_fragment_test test_platform_override "--platform gh|glab overrides detection
 run_fragment_test test_github_and_no_repo_stay_on_github "GitHub origin / no repo stay on the GitHub path"
 run_fragment_test test_github_only_declarations_refused_on_gitlab "GitHub-only flags/env on GitLab -> exit 2, never dropped"
 run_fragment_test test_repo_config_required_checks_refused_on_gitlab "ci-wait.yml required_checks on GitLab -> exit 2"
+run_fragment_test test_repo_config_layouts_on_gitlab "GitLab ci-wait.yml check shares the locator: indent, .git cwd, dangling symlink"
 run_fragment_test test_flag_shaped_value_is_not_a_flag "a flag-shaped value is forwarded, not classified"
 run_fragment_test test_no_origin_falls_back_to_first_remote "no origin: the first remote decides the forge"
 

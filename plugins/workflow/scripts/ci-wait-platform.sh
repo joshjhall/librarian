@@ -15,7 +15,7 @@
 # only LOOSEN the wait (the ignore/unverified env vars) are dropped with a note:
 # GitLab waits on every pipeline, which is already the stricter reading.
 #
-# Needs ci-wait.sh's die_usage. bash-3.2 clean; coreutils via `command`.
+# Needs ci-wait.sh's die_usage, safe_text and excerpt. bash-3.2 clean; coreutils via `command`.
 
 # cw_detect_platform — echo gh or glab from the origin remote. Same rule as
 # label-transition.sh's lt_detect_platform: `origin` BY NAME (#1311), the first
@@ -32,24 +32,85 @@ cw_detect_platform() {
     esac
 }
 
-# cw_config_requires_checks — exit 0 when <git toplevel>/.claude/ci-wait.yml has
-# a column-0 `required_checks:` key (any value: an empty one is ci-wait.sh's
-# usage error too). Exit 3 via die when the file exists but cannot be read,
-# since it could hide a declaration. No checkout or no file: exit 1.
-cw_config_requires_checks() {
-    local top file line
-    top="$(command git rev-parse --show-toplevel 2>/dev/null)" || return 1
-    file="$top/.claude/ci-wait.yml"
-    [ -e "$file" ] || return 1
-    if [ ! -r "$file" ]; then
-        command printf 'ci-wait: cannot read %s to check it on GitLab\n' "$file" >&2
-        exit 3
-    fi
-    while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            required_checks:*) return 0 ;;
+# die_config MSG — the declaration exists but could not be READ: exit 3, never a
+# green. Distinct from die_usage, which is a file that was read and is wrong.
+die_config() {
+    command printf 'ci-wait: %s — refusing rather than wait with nothing declared\n' "$(safe_text "$1")" >&2
+    exit 3
+}
+
+# cw_locate_config — set config_file to <checkout>/.claude/ci-wait.yml, or ""
+# when there is no checkout or no file (moved from ci-wait.sh, #1450).
+# Only "not a git repository" (or a bare repo) means there is no checkout to
+# configure; inside a non-bare .git dir the main work tree is read. Any other
+# git failure (dubious ownership, no git) could be hiding a declaration (#1342);
+# gh needs the same checkout, so that exit 3 is no new failure (#1404, header).
+cw_locate_config() {
+    local top top_rc top_err common
+    config_file=""
+    # stdout only: a warning git prints on SUCCESS must not corrupt the path.
+    # stderr is re-read only on failure, to tell "not a repo" from the rest.
+    top_rc=0
+    top="$(command env LC_ALL=C git rev-parse --show-toplevel 2>/dev/null)" || top_rc=$?
+    if [ "$top_rc" -ne 0 ]; then
+        top_err="$(command env LC_ALL=C git rev-parse --show-toplevel 2>&1 >/dev/null)" || :
+        case "$top_err" in
+            *"not a git repository"*) top="" ;;
+            *"must be run in a work tree"*)
+                # A bare repo or a cwd inside .git — gh still resolves the PR
+                # there (measured), so this must not newly refuse (AC2). A bare
+                # repo has no work tree, hence no file; inside a non-bare
+                # repo's .git, the declaration lives in its main work tree.
+                case "$(command env LC_ALL=C git rev-parse --is-bare-repository 2>/dev/null)" in
+                    true) top="" ;;
+                    false)
+                        common="$(command env LC_ALL=C git rev-parse --git-common-dir 2>/dev/null)" &&
+                            common="$(cd "$common" 2>/dev/null && command pwd -P)" ||
+                            die_config "cannot resolve the common git dir to read .claude/ci-wait.yml"
+                        # Only a plain <worktree>/.git names its work tree by
+                        # position. A submodule gitdir or --separate-git-dir
+                        # does not, and a guess there could miss a declaration
+                        # (PR #1403 review) — fail closed instead. A repo with
+                        # core.worktree never reaches here: --show-toplevel
+                        # succeeds from inside its .git (measured) and names
+                        # the configured work tree, which is read above.
+                        case "$common" in
+                            */.git) top="${common%/*}" ;;
+                            *) die_config "cannot tell which work tree owns $common (not a <worktree>/.git layout) to read .claude/ci-wait.yml" ;;
+                        esac
+                        [ -n "$top" ] && [ -d "$top" ] ||
+                            die_config "cannot locate the work tree that owns $common to read .claude/ci-wait.yml"
+                        ;;
+                    *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $(excerpt "$top_err"))" ;;
+                esac
+                ;;
+            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $(excerpt "$top_err"))" ;;
         esac
-    done <"$file"
+    elif [ ! -d "$top" ]; then
+        die_config "git rev-parse --show-toplevel printed '$top', not a directory"
+    fi
+    # -L too: a dangling symlink fails -e but is still a declaration gone wrong.
+    if [ -n "$top" ] && { [ -e "$top/.claude/ci-wait.yml" ] || [ -L "$top/.claude/ci-wait.yml" ]; }; then
+        config_file="$top/.claude/ci-wait.yml"
+        { [ -f "$config_file" ] && [ -r "$config_file" ]; } ||
+            die_config "$config_file exists but is not a readable file"
+    fi
+}
+
+# cw_config_requires_checks — exit 0 when the located ci-wait.yml names
+# required_checks on any non-comment line, at any indent: on GitLab even a
+# malformed declaration is one that must not be dropped (#1450 review).
+cw_config_requires_checks() {
+    local line t
+    cw_locate_config
+    [ -n "$config_file" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        t="${line#"${line%%[![:space:]]*}"}"
+        case "$t" in
+            '#'*) continue ;;
+            *required_checks*) return 0 ;;
+        esac
+    done <"$config_file"
     return 1
 }
 

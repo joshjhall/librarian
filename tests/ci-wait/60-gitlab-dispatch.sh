@@ -172,6 +172,33 @@ test_repo_config_required_checks_refused_on_gitlab() {
     command chmod 644 "$repo/.claude/ci-wait.yml"
 }
 
+# The GitLab check shares ci-wait.sh's locator (cw_locate_config), so the
+# layouts that locator reads or refuses are read or refused here too — a
+# separate, weaker copy failed open on them (#1450 review, cycle 3).
+test_repo_config_layouts_on_gitlab() {
+    local repo
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    command mkdir -p "$repo/.claude"
+    command printf '  required_checks: Merge gate\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 2 "$RC" "an INDENTED required_checks on GitLab is still a declaration (exit 2)"
+    command printf '# required_checks: Merge gate\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "a commented-out required_checks is not a declaration"
+
+    command printf 'required_checks: Merge gate\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo/.git" -- 7 --level 3
+    assert_exit 2 "$RC" "cwd inside .git: the main work tree's declaration is still refused"
+    assert_equals "<not called>" "$(waiter_argv)" "cwd inside .git: refused before the waiter runs"
+
+    command rm -f "$repo/.claude/ci-wait.yml"
+    command ln -s "$repo/.claude/missing.yml" "$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 3 "$RC" "a dangling ci-wait.yml symlink on GitLab is exit 3, never 'none declared'"
+    assert_contains "$ERR" "not a readable file" "the dangling symlink is named"
+    assert_equals "<not called>" "$(waiter_argv)" "dangling symlink: refused before the waiter runs"
+}
+
 test_flag_shaped_value_is_not_a_flag() {
     local repo
     repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
