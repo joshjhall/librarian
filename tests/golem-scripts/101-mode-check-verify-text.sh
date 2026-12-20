@@ -86,7 +86,20 @@ plant_text_tmux() {
 # Test stub: a composer that needs <needed> Enters before it submits.
 case "\$1" in
     ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
-    capture-pane) command cat "$panefile" ;;
+    capture-pane)
+        # Numbered reads (#1476): "\$sb/capfail-at" fails read N (a transient
+        # capture error); "\$sb/rm-at" (N, then a path) deletes the path DURING
+        # read N, after that read's own caller has already loaded it.
+        c=\$(( \$(command cat "$sb/captures" 2>/dev/null || echo 0) + 1 ))
+        printf '%s\n' "\$c" >"$sb/captures"
+        if [ -f "$sb/capfail-at" ] && [ "\$c" = "\$(command cat "$sb/capfail-at")" ]; then
+            exit 1
+        fi
+        if [ -f "$sb/rm-at" ] && [ "\$c" = "\$(command sed -n 1p "$sb/rm-at")" ]; then
+            command rm -f "\$(command sed -n 2p "$sb/rm-at")"
+        fi
+        command cat "$panefile"
+        ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
         case "\$*" in
@@ -359,6 +372,88 @@ test_mode_verify_text_queued_after_suggestion() {
     run_mode_check "$sb" verify-text 7 "/clear"
     assert_exit 0 "$RUN_RC" "queued after a pre-send suggestion is delivery"
     assert_contains "$RUN_OUT" "directive queued" "reported as queued"
+}
+
+# (1) #1476: an UNREADABLE pre-send echo must not lower the bar. The pre-send
+# pane already holds THIS directive's text, queued earlier; the payload is
+# swallowed. Read 1 is the pre-send composer, read 2 the pre-send echo. Failing
+# read 2 used to leave an empty baseline, so the unchanged stale echo read as
+# "new" and matched — a false delivery. Control: the same run with read 2
+# succeeding is rejected by the unchanged-echo rule.
+test_mode_verify_text_unreadable_pre_echo_fails() {
+    local sb
+    new_sandbox sb
+    _pane_queued "OPERATOR DIRECTIVE: ship it" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
+    command printf '2\n' >"$sb/capfail-at"
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "an unreadable pre-send echo refuses the queued pass"
+    assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
+    assert_not_contains "$RUN_OUT" "directive queued" "the stale echo is NOT read as this directive"
+    assert_file_exists "$sb/captures" "Vacuity guard: the stub counted its reads"
+
+    new_sandbox sb
+    _pane_queued "OPERATOR DIRECTIVE: ship it" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "control: a readable baseline rejects the unchanged echo too"
+}
+
+# (2) #1476: a pre-send SUGGESTION beside a stale queued block. Marker B only
+# reads an otherwise-empty composer, so this pane classifies `suggestion`, not
+# `queued`. The payload is swallowed and the repaint shows only the EARLIER
+# queue; skipping the echo match for `suggestion` passed that as delivery.
+# (The positive control is test_mode_verify_text_queued_after_suggestion: no
+# queued block on screen, so the match is still skipped.)
+test_mode_verify_text_suggestion_beside_stale_queue_fails() {
+    local sb
+    new_sandbox sb
+    {
+        _queued_block "an earlier directive"
+        command printf '\n\n\342\235\257\302\240\033[2m/workflow:golem 1328\033[0m\n  %s\n' "$(_footer_auto)"
+    } >"$sb/pane.txt"
+    _queued_pane "$(_queued_block "an earlier directive")" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 1 "$RUN_RC" "suggestion + stale queued block + swallowed payload is not delivery"
+    assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
+    assert_not_contains "$RUN_OUT" "directive queued" "the earlier queue is not read as this directive"
+}
+
+# (4) #1476: _queued_echo_matches's UNREADABLE-gate-watch path fails closed. A
+# sandbox copy of the scripts dir; the stub deletes its golem-gate-watch.sh
+# during read 3 — the first post-submit composer read, whose subshell has
+# already loaded it and so still classifies `queued` — so the echo match that
+# follows cannot load it. The repaint shows THIS directive's own new echo, so
+# the control (nothing deleted) passes: only the unreadable load fails it.
+test_mode_verify_text_unreadable_gate_watch_fails() {
+    local sb tmp saved="$MODE_CHECK"
+    tmp="$(command mktemp -d)" || return 1
+    command cp -R "$REPO_ROOT/plugins/workflow/scripts" "$tmp/scripts"
+    MODE_CHECK="$tmp/scripts/golem-mode-check.sh"
+
+    new_sandbox sb
+    _pane_queued "an earlier directive" >"$sb/pane.txt"
+    _queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "OPERATOR DIRECTIVE: ship it")" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    command printf '3\n%s\n' "$tmp/scripts/golem-gate-watch.sh" >"$sb/rm-at"
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "an unreadable gate-watch at the echo match is not delivery"
+    assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
+    assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without the echo read"
+    assert_equals "0" "$([ -e "$tmp/scripts/golem-gate-watch.sh" ] && echo 1 || echo 0)" \
+        "Vacuity guard: the stub really deleted gate-watch mid-run"
+
+    command cp "$REPO_ROOT/plugins/workflow/scripts/golem-gate-watch.sh" "$tmp/scripts/"
+    new_sandbox sb
+    _pane_queued "an earlier directive" >"$sb/pane.txt"
+    _queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "OPERATOR DIRECTIVE: ship it")" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "control: the same run with gate-watch readable is delivery"
+
+    MODE_CHECK="$saved"
+    command rm -rf "$tmp"
 }
 
 # #974 survives: typed text left in the composer still fails, even with a stale

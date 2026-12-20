@@ -149,8 +149,14 @@ verify_text() {
     # typing cannot merge. But it is REMEMBERED: see the submit loop.
     _vt_pre="$(_composer_class "$_vt_sess")"
     # The newest queued echo BEFORE the send, so a post-submit `queued` can be
-    # required to show a NEW block (see _queued_echo_matches).
-    _vt_pre_echo="$(_queued_last_echo "$_vt_sess" 2>/dev/null || true)"
+    # required to show a NEW block (see _queued_echo_matches). Its READABILITY
+    # is kept too (#1476): an unreadable pre-send pane yields an empty echo, and
+    # an empty baseline would make ANY readable stale echo afterwards look
+    # "changed" — lowering the bar to a bare text match. No post-send read can
+    # recover the pre-send baseline, so an unreadable one refuses the queued
+    # pass outright (fail-closed: a false NOT SUBMITTED, never a false delivery).
+    _vt_pre_echo_ok=1
+    _vt_pre_echo="$(_queued_last_echo "$_vt_sess" 2>/dev/null)" || _vt_pre_echo_ok=0
     case "$_vt_pre" in
         input) return 3 ;;
     esac
@@ -175,19 +181,32 @@ verify_text() {
         # `queued` (#1464) returns 5 — delivered, at the next turn boundary — and
         # stops the Enter presses: the composer has nothing left to submit. But
         # the indicator persists while ANY message is queued, so unless the
-        # pre-send composer was POSITIVELY free of a queue (`empty`/`suggestion`),
+        # pre-send composer was POSITIVELY free of a queue (`empty`, or a
+        # `suggestion` with no queued block on screen — see below),
         # a swallowed payload (a modal ate it) over an earlier queued message
         # would read exactly like success. A pre-send `queued` is that case, and
         # so is `unknown`: an unrepainted pane may hide a queue it could not read.
         # Then only accept `queued` when a NEW queued echo is THIS directive;
         # otherwise fall through to the retry and, at the bound, NOT SUBMITTED.
+        #
+        # A pre-send `suggestion` is positively clear only when no queued block
+        # was on screen (#1476): marker B reads the composer only when it is
+        # otherwise empty, so a dim suggestion beside a stale Queued line
+        # classifies `suggestion`, not `queued`. Whether the TUI ever paints that
+        # is unverified, so it needs a READABLE, EMPTY pre-send echo to skip the
+        # match; with a queued block (or an unreadable read) it is matched like
+        # `queued`/`unknown`.
         case "$(_composer_class "$_vt_sess")" in
             empty) return 0 ;;
             queued)
                 case "$_vt_pre" in
-                    empty | suggestion) return 5 ;;
+                    empty) return 5 ;;
+                    suggestion)
+                        [ "$_vt_pre_echo_ok" = "1" ] && [ -z "$_vt_pre_echo" ] && return 5
+                        ;;
                 esac
-                _queued_echo_matches "$_vt_sess" "$_vt_text" "$_vt_pre_echo" && return 5
+                [ "$_vt_pre_echo_ok" = "1" ] &&
+                    _queued_echo_matches "$_vt_sess" "$_vt_text" "$_vt_pre_echo" && return 5
                 ;;
         esac
     done
@@ -205,11 +224,14 @@ verify_text() {
 #
 # A `( ... )` body, not `{ ... }`: it sources gate-watch for _strip_sgr and the
 # markers, and that load must stay out of verify_text's shell (see above).
-# Unreadable gate-watch -> prints nothing, status 1.
+# Unreadable gate-watch or a FAILED capture -> prints nothing, status 1 (#1476):
+# "no queued block" and "could not look" must stay distinguishable, because
+# verify_text treats an empty pre-send echo as a baseline. A readable pane with
+# no queued block prints nothing, status 0.
 _queued_last_echo() (
     _mc_load_gate_watch || return 1
     local pane l s collecting=0 cand="" last=""
-    pane="$(tmux capture-pane -p -e -t "=$1:" 2>/dev/null || true)"
+    pane="$(tmux capture-pane -p -e -t "=$1:" 2>/dev/null)" || return 1
     # One pass: every glyph line restarts the candidate echo; the Queued line
     # freezes it. The last Queued block in the pane wins.
     while IFS= read -r l; do

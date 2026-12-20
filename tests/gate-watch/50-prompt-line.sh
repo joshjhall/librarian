@@ -494,9 +494,33 @@ test_pane_prompt_line_class_queued() {
     assert_equals "empty" \
         "$(_pane_e_class "${queued_line}"$'\n'"$filler"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
         "a Queued line scrolled above the footer window does not fake queued"
-    assert_equals "queued" \
+    # Adjacency (#1476): transcript output BETWEEN the Queued line and the
+    # composer means it is not this composer's queue — e.g. a delivered
+    # message's Queued line that lingered. Not queued, even inside the window.
+    assert_equals "empty" \
         "$(_pane_e_class "${queued_line}"$'\n'$'l1\nl2'$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
-        "...and the same line inside the window is detected (anchor, not blindness)"
+        "a Queued line followed by transcript output is not adjacent, so not queued"
+
+    # The layout captured LIVE from golem panes (#1476): blank, spinner, Tip,
+    # blank and a rule sit between the Queued line and the composer, and the
+    # Queued line is 9 lines up — outside the 8-line footer. Blank/rule-only
+    # adjacency, or footer anchoring, would read this `empty` (#1464's false
+    # NOT SUBMITTED). The placeholder is swapped for a bare composer so marker
+    # B is the only thing that can classify it.
+    local star tip rule live
+    star="$(command printf '\342\234\273')"
+    tip="  ${hook}  Tip: Use /btw to ask a side question without interrupting Claude"
+    rule="$(command printf '\342\224\200\342\224\200\342\224\200\342\224\200') feature/issue-1476 $(command printf '\342\224\200')"
+    live="${glyph} OPERATOR DIRECTIVE (plan approved with 2 notes): (1) In verify_ci_release"
+    live="$live"$'\n'"  … +2 lines"$'\n'"${queued_line}"$'\n'
+    live="$live"$'\n'"${star} Working… (1m 30s ${dot} ↓ 7.9k tokens)"$'\n'"$tip"$'\n'$'\n'"$rule"
+    assert_equals "queued" \
+        "$(_pane_e_class "$live"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"$rule"$'\n'"  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt")" \
+        "marker B: the live-captured layout (spinner + Tip + rule between) is queued"
+    # ...and with ordinary transcript output after the Queued line instead.
+    assert_equals "empty" \
+        "$(_pane_e_class "${glyph} an earlier message"$'\n'"${queued_line}"$'\n'"Ran 3 tests, all passed"$'\n'$'\n'"$rule"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"$rule")" \
+        "marker B: transcript output after the Queued line breaks adjacency"
 
     # The unrelated classes are unchanged.
     assert_equals "empty" "$(_pane_e_class "${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
