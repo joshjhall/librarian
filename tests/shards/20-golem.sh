@@ -106,6 +106,10 @@ run_stage "status-label transition ordering" bash "$SCRIPT_DIR/validate-label-tr
 # Its fixtures stub `gh` rather than querying the live backlog, so the closed-hit
 # case (#860) stays a fixed reproduction instead of drifting with the tracker.
 run_stage "escalation premise checker" bash "$SCRIPT_DIR/validate-premise-check.sh"
+# The one gh/glab detector (#1471): every forge-picking script sources
+# forge-platform.sh, and a GitHub repo whose PATH holds `gitlab.` must stay on gh
+# in all of them — labels and the CI wait can never split across two forges.
+run_stage "shared forge platform detector" bash "$SCRIPT_DIR/validate-forge-platform.sh"
 # The main-checkout stale index.lock detector (#1193): a ghost lock the
 # bindfs mount leaves behind must read stale+identical, and a check that could
 # not look must say unavailable, never none. Read-only by assertion.
