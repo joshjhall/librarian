@@ -21,7 +21,7 @@ esac
 unset _ga_dir
 
 perform_git_automation() {
-    local new_version="$1"
+    local new_version="$1" tag_pushed_epoch=""
 
     if [ ! -e .git ]; then
         command echo "Not a git repository - manual commit required"
@@ -56,6 +56,9 @@ perform_git_automation() {
         if [ "$AUTO_TAG" = "true" ]; then
             command echo "Creating annotated tag v$new_version..."
             git tag -a "v$new_version" -m "Release version $new_version"
+            # Taken BEFORE the push: the release.yml run it starts is created
+            # after this, so verify_ci_release can ignore runs from earlier pushes.
+            tag_pushed_epoch="$(command date +%s 2>/dev/null)"
             if ! git push origin "v$new_version"; then
                 command echo "✗ Failed to push tag" >&2
                 exit 1
@@ -87,7 +90,7 @@ perform_git_automation() {
     if [ "$AUTO_GITHUB_RELEASE" = "true" ] && [ "$AUTO_PUSH" = "true" ] && [ "$AUTO_TAG" = "true" ]; then
         command echo "Tag v$new_version pushed — release.yml owns the signed publish."
         command echo "  Track it: https://github.com/${GH_REPO}/actions/workflows/release.yml"
-        verify_ci_release "$new_version" || exit $?
+        verify_ci_release "$new_version" "${tag_pushed_epoch:-}" || exit $?
     elif [ "$AUTO_GITHUB_RELEASE" = "true" ] && [ "$AUTO_TAG" = "true" ]; then
         # A tag exists locally but was NOT pushed: CI won't fire, so create an
         # unsigned local release as a fallback. Signed assets require the
@@ -144,7 +147,9 @@ perform_git_automation() {
         command echo "Pushing the v$new_version tag starts release.yml, which validates the tagged"
         command echo "tree and publishes the signed GitHub Release. The release does NOT exist"
         command echo "until that run succeeds, so watch it and confirm:"
-        command echo "  gh run watch --repo ${GH_REPO} \$(gh run list --repo ${GH_REPO} --workflow release.yml --branch v$new_version --limit 1 --json databaseId --jq '.[0].databaseId')"
+        command echo "  git rev-parse v$new_version^{commit}   # the commit the run must be for"
+        command echo "  gh run list --repo ${GH_REPO} --workflow release.yml --branch v$new_version --json databaseId,headSha,createdAt,status"
+        command echo "  gh run watch <databaseId> --repo ${GH_REPO}   # the run at that headSha, created after your push"
         command echo "  gh release view v$new_version --repo ${GH_REPO}   # must list librarian-$new_version.tar.gz + .sigstore.json"
         command echo "containers' LIBRARIAN_REF resolves releases/latest, so it moves only once the release exists."
     fi

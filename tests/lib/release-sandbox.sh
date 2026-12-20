@@ -109,16 +109,18 @@ EOF
     command chmod +x "$stub/gh"
 }
 
-# gh_fixture_run <sandbox> <status> <conclusion> [sha]
+# gh_fixture_run <sandbox> <status> <conclusion> [sha] [createdAt]
 # One release.yml run (id 42) at <sha> (default RELEASE_TAG_SHA), served by both
-# `run list` and `run view`. A failed conclusion gives it a failed `validate`
+# `run list` and `run view`. createdAt defaults to 2099-01-01, which is always
+# after the push, so it clears verify_ci_release's creation floor. Pass a past
+# date for a run left over from an earlier push. A failed conclusion gives it a failed `validate`
 # job and a skipped `publish` job, which is the v0.15.0 shape.
 gh_fixture_run() {
-    local sb="$1" st="$2" concl="$3" sha="${4:-$RELEASE_TAG_SHA}"
+    local sb="$1" st="$2" concl="$3" sha="${4:-$RELEASE_TAG_SHA}" created="${5:-2099-01-01T00:00:00Z}"
     local jobs='[{"name":"validate","conclusion":"success"},{"name":"publish","conclusion":"success"}]'
     [ "$concl" = success ] || [ -z "$concl" ] ||
         jobs='[{"name":"Validate tagged tree (10-portability)","conclusion":"'"$concl"'"},{"name":"Publish GitHub Release","conclusion":"skipped"}]'
-    local run='{"databaseId":42,"headSha":"'"$sha"'","status":"'"$st"'","conclusion":"'"$concl"'","url":"https://github.com/joshjhall/librarian/actions/runs/42","jobs":'"$jobs"'}'
+    local run='{"databaseId":42,"headSha":"'"$sha"'","createdAt":"'"$created"'","status":"'"$st"'","conclusion":"'"$concl"'","url":"https://github.com/joshjhall/librarian/actions/runs/42","jobs":'"$jobs"'}'
     command mkdir -p "$sb/ghfx"
     command printf '[%s]\n' "$run" >"$sb/ghfx/run_list.json"
     command printf '%s\n' "$run" >"$sb/ghfx/run_view.json"

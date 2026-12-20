@@ -104,6 +104,8 @@ run_fragment_test test_release_verify_polls_until_complete "verify-publish: a ru
 run_fragment_test test_release_verify_gh_error_then_recovers "verify-publish: a transient gh failure is retried"
 run_fragment_test test_release_verify_gh_never_answers "verify-publish: gh failing to the deadline exits 2 with the last error"
 run_fragment_test test_release_verify_release_view_error_unverified "verify-publish: a non-not-found release-view error exits 2"
+run_fragment_test test_release_verify_ignores_stale_run_at_same_commit "verify-publish: a stale same-commit run from an earlier push is ignored"
+run_fragment_test test_release_verify_waits_past_stale_run_at_same_commit "verify-publish: only a stale same-commit run exits 2, not its verdict"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
 run_fragment_test test_changelog_git_cliff_absent_returns_1_untouched "changelog: git-cliff unavailable returns 1 and leaves CHANGELOG.md untouched"

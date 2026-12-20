@@ -142,7 +142,7 @@ test_release_verify_ignores_run_at_other_commit() {
     # The NEWEST listed run is green but at a different commit. The run at the
     # tag's commit failed. Selecting by name and --limit 1 would report the stale
     # green run. Selecting by headSha must report the failure.
-    local stale='{"databaseId":7,"headSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","status":"completed","conclusion":"success","url":"https://github.com/joshjhall/librarian/actions/runs/7"}'
+    local stale='{"databaseId":7,"headSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","createdAt":"2099-01-02T00:00:00Z","status":"completed","conclusion":"success","url":"https://github.com/joshjhall/librarian/actions/runs/7"}'
     gh_fixture_run "$sb" completed failure
     gh_fixture_release "$sb" 9.9.9 "librarian-9.9.9.tar.gz" "librarian-9.9.9.tar.gz.sigstore.json"
     command printf '[%s,%s]\n' "$stale" "$(command cat "$sb/ghfx/run_view.json")" >"$sb/ghfx/run_list.json"
@@ -212,6 +212,7 @@ test_release_verify_gh_error_then_recovers() {
     command printf '1\n' >"$sb/ghfx/run_list.1.rc"
     out="$(run_verify "$sb" 30)" || rc=$?
     assert_exit 0 "$rc" "one transient gh failure is retried, then verifies"
+    assert_true "[ \"\$(grep -c '^run list' '$sb/gh_calls')\" -ge 2 ]" "the failed poll was actually retried"
 }
 
 test_release_verify_gh_never_answers() {
@@ -239,4 +240,31 @@ test_release_verify_release_view_error_unverified() {
     out="$(run_verify "$sb")" || rc=$?
     assert_exit 2 "$rc" "a non-'not found' release-view error → exit 2"
     assert_contains "$out" "could not be read (HTTP 503" "carries the gh error"
+}
+
+test_release_verify_ignores_stale_run_at_same_commit() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # The tag was deleted and re-pushed at the SAME commit after a failure, so the
+    # commit pin alone cannot tell the runs apart. The old cancelled run is listed
+    # first. Only the run created since the push may decide.
+    local stale='{"databaseId":7,"headSha":"'"$RELEASE_TAG_SHA"'","createdAt":"2000-01-01T00:00:00Z","status":"completed","conclusion":"cancelled","url":"https://github.com/joshjhall/librarian/actions/runs/7"}'
+    gh_fixture_published "$sb" 9.9.9
+    command printf '[%s,%s]\n' "$stale" "$(command cat "$sb/ghfx/run_view.json")" >"$sb/ghfx/run_list.json"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "a stale run at the same commit does not decide the outcome"
+    assert_not_contains "$out" "actions/runs/7" "never reports the stale run"
+}
+
+test_release_verify_waits_past_stale_run_at_same_commit() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # Right after the re-push only the stale run is listed. That is "not yet
+    # observed" (2), never the stale run's 'cancelled' (1).
+    gh_fixture_run "$sb" completed cancelled "$RELEASE_TAG_SHA" "2000-01-01T00:00:00Z"
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "only a stale same-commit run → exit 2, not its verdict"
+    assert_not_contains "$out" "concluded 'cancelled'" "the stale run's conclusion is not reported"
 }

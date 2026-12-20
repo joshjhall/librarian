@@ -16,8 +16,9 @@
 #                              + publish 10m + runner queue)
 #   RELEASE_VERIFY_INTERVAL    pause between polls (default 20)
 #   RELEASE_VERIFY_CALL_BOUND  bound on ONE gh call (default 60)
+#   RELEASE_VERIFY_SKEW        clock-skew allowance on the creation floor (default 60)
 #
-# verify_ci_release <version> — exit status:
+# verify_ci_release <version> [pushed_epoch] — exit status:
 #   0  the run succeeded AND the Release exists with both expected assets
 #   1  a failure was OBSERVED: the run failed, was cancelled, or timed out, or it
 #      was green but the Release or an asset is missing
@@ -43,10 +44,12 @@ unset _vp_dir
 # this call, and every `exit` below is this function's return status.
 verify_ci_release() (
     v="$1"
+    pushed_epoch="${2:-}"
     tag="v$v"
     timeout="${RELEASE_VERIFY_TIMEOUT:-2700}"
     interval="${RELEASE_VERIFY_INTERVAL:-20}"
     call_bound="${RELEASE_VERIFY_CALL_BOUND:-60}"
+    skew="${RELEASE_VERIFY_SKEW:-60}"
     actions_url="https://github.com/${GH_REPO}/actions/workflows/release.yml"
     release_url="https://github.com/${GH_REPO}/releases/tag/$tag"
 
@@ -58,13 +61,26 @@ verify_ci_release() (
         exit 2
     }
 
-    for knob in "$timeout" "$interval" "$call_bound"; do
+    for knob in "$timeout" "$interval" "$call_bound" "$skew"; do
         case "$knob" in
             '' | *[!0-9]*) not_verified "RELEASE_VERIFY_* must be integer seconds, got '$knob'" ;;
         esac
     done
     command -v gh >/dev/null 2>&1 || not_verified "gh CLI not found, so release.yml's outcome cannot be observed"
     bounded_run_available || not_verified "sleep/mktemp/cat unavailable, so gh calls cannot be bounded"
+
+    # Creation floor. Pinning to the commit (below) does not exclude an OLD run
+    # at the SAME commit, which is what a delete-and-re-push of an unchanged tag
+    # leaves behind. GitHub may not list the new run yet, so the first poll would
+    # return the stale completed run and report its verdict. Only a run created
+    # at or after the push (minus a clock-skew allowance) counts. The caller
+    # passes the epoch it took just before `git push origin <tag>`. Without it,
+    # "now" is the floor.
+    [ -n "$pushed_epoch" ] || pushed_epoch="$(command date +%s 2>/dev/null)"
+    case "$pushed_epoch" in
+        '' | *[!0-9]*) not_verified "no usable push time for the run creation floor (got '$pushed_epoch')" ;;
+    esac
+    floor=$((pushed_epoch - skew))
 
     # Pin the run to the tag's COMMIT, not just the tag name. If a tag is deleted
     # and re-pushed (the remedy this file's own failure message suggests), the
@@ -99,8 +115,8 @@ verify_ci_release() (
         row="" rc=0
         if [ -z "$run_id" ]; then
             row="$(gh_call run list --repo "$GH_REPO" --workflow release.yml --branch "$tag" \
-                --event push --limit 20 --json databaseId,headSha,status,conclusion,url \
-                --jq "[.[] | select(.headSha == \"$sha\")][0] | select(. != null) | $jq_row")" || rc=$?
+                --event push --limit 20 --json databaseId,headSha,createdAt,status,conclusion,url \
+                --jq "[.[] | select(.headSha == \"$sha\" and ((.createdAt | fromdateiso8601) >= $floor))][0] | select(. != null) | $jq_row")" || rc=$?
         else
             row="$(gh_call run view "$run_id" --repo "$GH_REPO" \
                 --json databaseId,status,conclusion,url --jq "$jq_row")" || rc=$?
@@ -120,7 +136,7 @@ EOF
                 command echo "  Watch it: gh run watch $run_id --repo $GH_REPO   ($run_url)" >&2
                 exit 2
             fi
-            not_verified "no release.yml run for $tag at ${sha} observed within ${timeout}s${last_err:+ (last gh error: $last_err)}"
+            not_verified "no release.yml run for $tag at ${sha}, created since the push, observed within ${timeout}s${last_err:+ (last gh error: $last_err)}"
         fi
         command sleep "$interval"
     done
