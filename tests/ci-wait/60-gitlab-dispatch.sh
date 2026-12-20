@@ -107,6 +107,8 @@ test_platform_equals_form_and_eq_flags() {
     run_disp "$SB" -- 7 --platform= --level 3
     assert_exit 2 "$RC" "an empty --platform= is a usage error, not autodetect"
     assert_contains "$ERR" "--platform needs a value" "the empty = value is named"
+    run_disp "$SB" -- 7 --platform "" --level 3
+    assert_exit 2 "$RC" "an empty --platform \"\" (two args) is a usage error, not autodetect"
     run_disp "$SB" -- 7 --platform --level 3
     assert_exit 2 "$RC" "--platform swallowing --level -> exit 2"
     assert_equals "<not called>" "$(waiter_argv)" "a swallowed --platform never reaches the waiter"
@@ -241,6 +243,12 @@ test_repo_config_required_checks_refused_on_gitlab() {
         assert_exit 2 "$RC" "malformed/duplicate required_checks ($(command printf '%s' "$shape" | command tr '\n' '|')) -> exit 2"
         assert_equals "<not called>" "$(waiter_argv)" "malformed required_checks: refused before the waiter runs"
     done
+    command printf 'required_checks:\r\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "a CRLF empty required_checks declares nothing"
+    command printf 'required_checks:\n\tBuild\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 2 "$RC" "a tab-indented continuation is still a declaration -> exit 2"
     command printf 'allow_unverified_required: false\nrequired_checks:\n' >"$repo/.claude/ci-wait.yml"
     run_disp "$repo" -- 7 --level 3
     assert_exit 0 "$RC" "an empty required_checks at EOF declares nothing"

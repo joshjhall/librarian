@@ -199,6 +199,9 @@ cw_platform_dispatch() {
             --platform)
                 [ "$#" -ge 2 ] || die_usage "--platform needs a value"
                 platform="$2"
+                # An empty value is a failed substitution (`--platform "$P"`),
+                # never a request to autodetect — same as `--platform=`.
+                [ -n "$platform" ] || die_usage "--platform needs a value"
                 shift 2
                 continue
                 ;;
