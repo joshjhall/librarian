@@ -4,24 +4,32 @@ name: CI full run on label
 #
 # ci.yml reads the label itself on every pull_request run, so once a PR carries
 # it, each later push runs full. This workflow covers the moment the label is
-# ADDED: it dispatches ci.yml on the PR's branch, and workflow_dispatch always
-# runs full. Check runs attach to the branch's head SHA, so the full run's Merge
-# gate lands on the same commit the narrowed one did.
+# ADDED, on a head whose run was narrowed: it RE-RUNS that head's own
+# pull_request ci.yml run, and any attempt after the first runs full (ci.yml's
+# select step reads github.run_attempt).
+#
+# WHY A RE-RUN AND NOT A DISPATCH (#1456). This used to dispatch ci.yml, and the
+# required-check ruleset does not accept a workflow_dispatch run's Merge gate.
+# Measured on PR #1454: a newer, green, dispatched Merge gate sat beside the red
+# narrowed one, and the merge was refused even with --admin. A re-run replaces
+# the narrowed check inside the PR's own pull_request check suite. The label
+# cannot reach that re-run through the payload (a re-run replays the original
+# one), which is why the attempt number is the signal.
 #
 # WHY NOT `labeled` ON ci.yml ITSELF. Every label event on the PR would then
 # start a fresh ci.yml run: `status/pr-pending`, `type/*`, and any other label a
-# golem or a human adds. Each one is a new narrowed run, so its Merge gate is
-# red, on a head that may already have passed full. That is noise at best. At
-# worst it is a red latest Merge gate on a head that was green. Here, only this
-# one label starts a run, and the run it starts is full.
+# golem or a human adds. A skipped Merge gate reads as a pass, so skipping those
+# runs would be a bypass; running them narrowed would put a red latest Merge gate
+# on a head that may already have passed full.
 #
-# A workflow_dispatch from GITHUB_TOKEN DOES start a run. It is one of the two
-# documented exceptions to the "a GITHUB_TOKEN event triggers no workflow" rule.
+# An in-flight run is waited on first: it cannot be re-run until it completes,
+# and it may already be full and green, in which case nothing is re-run. A run
+# that was full and failed is not re-run either (its leg names say full).
 #
 # No checkout, so no PR code runs here. The fork guard is still needed, because
-# a fork PR's token cannot dispatch, and the dispatch would fail confusingly.
-# Gated on vars.CI_TIERING like the narrowing itself. With tiering off, every PR
-# run is already full and a dispatch would only duplicate it.
+# a fork PR's token cannot re-run, and the call would fail confusingly. Gated on
+# vars.CI_TIERING like the narrowing itself. With tiering off, every PR run is
+# already full.
 
 on:
   pull_request:
@@ -32,24 +40,70 @@ permissions:
   contents: read
 
 jobs:
-  dispatch-full:
-    name: Dispatch the full matrix
+  rerun-full:
+    name: Re-run the PR's CI as the full matrix
     if: >-
       github.event.label.name == 'ci::full-tests' &&
       vars.CI_TIERING == 'on' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Bounds the wait on an in-flight narrowed run (a few minutes) plus the
+    # re-run call. The full re-run itself is NOT waited on here.
+    timeout-minutes: 30
     permissions:
       actions: write
     steps:
-      - name: Dispatch ci.yml on the PR branch
+      - name: Re-run the head's pull_request ci.yml run
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          gh workflow run ci.yml --repo "$REPO" --ref "$REF"
-          echo "Dispatched a full ci.yml run on ${REF}."
-          echo "### Full CI run dispatched" >>"$GITHUB_STEP_SUMMARY"
-          echo "\`ci::full-tests\` was added, so ci.yml was dispatched on \`${REF}\` (workflow_dispatch always runs the full matrix)." >>"$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          run_id="$(gh run list --repo "$REPO" --workflow ci.yml --event pull_request \
+            --commit "$HEAD_SHA" --limit 50 --json databaseId,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[0].databaseId // empty')"
+          if [ -z "$run_id" ]; then
+            echo "::error::No pull_request ci.yml run on ${HEAD_SHA}: nothing for the required Merge gate to come from. Push to the branch to start one."
+            exit 1
+          fi
+          # Wait out an in-flight attempt; --exit-status is off on purpose, a
+          # red narrowed run is exactly what gets re-run. A watch that errored
+          # leaves the run unfinished, so completion is checked, not assumed.
+          gh run watch "$run_id" --repo "$REPO" --interval 30 >/dev/null || true
+          state="$(gh run view "$run_id" --repo "$REPO" --json status,conclusion --jq '"\(.status) \(.conclusion)"')"
+          if [ "${state%% *}" != "completed" ]; then
+            echo "::error::Run ${run_id} is still '${state%% *}' after the watch; not re-running an in-flight run. Re-add the label once it finishes."
+            exit 1
+          fi
+          if [ "${state#* }" = "success" ]; then
+            echo "Run ${run_id} on ${HEAD_SHA} already passed; nothing to re-run."
+            echo "### Full CI run not needed" >>"$GITHUB_STEP_SUMMARY"
+            echo "Run ${run_id} on \`${HEAD_SHA}\` already passed (the Merge gate passes only on full)." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Re-run only what ci-full-run.sh's run_mode would (#1456): the leg
+          # names carry select's mode (ci.yml). Narrowed (any leg) is re-run.
+          # Full (every leg, at least one) is a real failure and is NOT re-run,
+          # which would hide a flake. Unknown (no leg, or no readable mode) gets
+          # one re-run on attempt 1 only, so repeated labels cannot loop.
+          # shellcheck disable=SC2016 # $m is a jq variable, not a shell one
+          verdict="$(gh run view "$run_id" --repo "$REPO" --json jobs,attempt --jq '
+            [.jobs[].name | select(startswith("Skill/agent quality gates ("))
+             | (capture(", (?<m>[^,]*)\\)$").m // "?")] as $m
+            | (if any($m[]; . == "narrowed") then "narrowed"
+               elif ($m | length) > 0 and all($m[]; . == "full") then "full"
+               else "unknown" end) + " " + (.attempt | tostring)')"
+          mode="${verdict%% *}"
+          attempt="${verdict#* }"
+          if [ "$mode" = "unknown" ] && [ "$attempt" != "1" ]; then
+            mode=full
+          fi
+          if [ "$mode" = "full" ]; then
+            echo "::error::Run ${run_id} on ${HEAD_SHA} (attempt ${attempt}) was not narrowed and failed; that is a real failure, not re-run."
+            exit 1
+          fi
+          gh run rerun "$run_id" --repo "$REPO"
+          echo "Re-ran run ${run_id} (all jobs) on ${HEAD_SHA}; the new attempt runs full."
+          echo "### Full CI run started" >>"$GITHUB_STEP_SUMMARY"
+          echo "\`ci::full-tests\` was added, so pull_request run ${run_id} on \`${HEAD_SHA}\` was re-run. Any attempt after the first runs the full matrix (#1456)." >>"$GITHUB_STEP_SUMMARY"

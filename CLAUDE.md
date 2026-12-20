@@ -543,9 +543,13 @@ bypass the full run. `tests/validate-merge-gate.sh` executes the gate's `run:`
 body to pin it.
 (3) **The ship merge step supplies the full run.** `ci-full-run.sh` (workflow
 plugin) runs before every merge or `arm`, pinned to the head about to merge. It
-reuses a head whose latest run passed, or joins or dispatches a
-`workflow_dispatch` run and waits on that run's ID. The PR's check rollup then
-holds two same-named Merge gate checks, so the script never reads the rollup.
+works on the head's own `pull_request` run: it reuses it if it passed, joins it
+in flight, or re-runs all its jobs, and ci.yml's `select` treats any attempt
+after the first as full. It re-runs only a narrowed run, read from the leg job
+names, which carry select's mode. A full run that failed is a real failure. It
+never dispatches. The ruleset ignores a
+`workflow_dispatch` run's Merge gate, even a newer green one (#1456, measured on
+PR #1454). It waits on the run's ID and never reads the check rollup.
 Review-cycle waits pass `ci-wait.sh --ignore-check "Merge gate"`. Both read
 `.claude/ci-tiering.yml`, which is committed only when tiering is switched on.
 (4) **Activation is ordered and operator-gated**:
