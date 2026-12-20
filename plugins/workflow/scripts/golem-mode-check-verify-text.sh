@@ -231,9 +231,15 @@ verify_text() {
 # "no queued block" and "could not look" must stay distinguishable, because
 # verify_text treats an empty pre-send echo as a baseline. A readable pane with
 # no queued block prints nothing, status 0.
+#
+# An ORPHAN Queued line — one with no prompt-glyph line above it, because its
+# echo scrolled off the top of the visible screen (`capture-pane -p` reads the
+# screen only) — is a queue whose echo cannot be read. When no whole block
+# exists either, that is NOT "no queued block": prints nothing, status 2, so a
+# caller fails closed instead of taking it as a clear baseline.
 _queued_last_echo() (
     _mc_load_gate_watch || return 1
-    local pane l s collecting=0 cand="" last=""
+    local pane l s collecting=0 cand="" last="" orphan=0
     pane="$(tmux capture-pane -p -e -t "=$1:" 2>/dev/null)" || return 1
     # One pass: every glyph line restarts the candidate echo; the Queued line
     # freezes it. The last Queued block in the pane wins.
@@ -243,7 +249,7 @@ _queued_last_echo() (
         s="$(command printf '%s' "$s" | "$TR" -d '[:space:]')"
         case "$s" in
             "$QUEUED_MARKER"*)
-                [ "$collecting" = "1" ] && last="$cand"
+                if [ "$collecting" = "1" ]; then last="$cand"; else orphan=1; fi
                 collecting=0
                 ;;
             "$PROMPT_GLYPH"*)
@@ -253,6 +259,7 @@ _queued_last_echo() (
             *) [ "$collecting" = "1" ] && cand="$cand$s" ;;
         esac
     done <<<"$pane"
+    [ "$orphan" = "1" ] && [ -z "$last" ] && return 2
     command printf '%s' "$last"
 )
 
@@ -267,8 +274,8 @@ _queued_last_echo() (
 #      chars must EQUAL the echo (so `yes` never matches a queued
 #      `yes, but hold the merge`); a longer one must agree on its first 40.
 #
-# Fail-closed: an unreadable pane or gate-watch yields no echo, which matches
-# nothing. A golem that drains its queue and re-queues the identical text in
+# Fail-closed: an unreadable pane or gate-watch, or a queue whose only Queued
+# line is an orphan, yields no echo, which matches nothing. A golem that drains its queue and re-queues the identical text in
 # between reads as unchanged — a false NOT SUBMITTED, never a false delivery.
 _queued_echo_matches() {
     local want last

@@ -93,6 +93,7 @@ case "\$1" in
         c=\$(( \$(command cat "$sb/captures" 2>/dev/null || echo 0) + 1 ))
         printf '%s\n' "\$c" >"$sb/captures"
         if [ -f "$sb/capfail-at" ] && [ "\$c" = "\$(command cat "$sb/capfail-at")" ]; then
+            : >"$sb/capfail-fired"
             exit 1
         fi
         if [ -f "$sb/rm-at" ] && [ "\$c" = "\$(command sed -n 1p "$sb/rm-at")" ]; then
@@ -397,8 +398,7 @@ test_mode_verify_text_unreadable_pre_echo_fails() {
     assert_exit 1 "$RUN_RC" "an unreadable pre-send echo refuses the queued pass"
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
     assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without a baseline"
-    assert_equals "1" "$([ "$(command cat "$_VT_SB/captures" 2>/dev/null || echo 0)" -ge 2 ] && echo 1 || echo 0)" \
-        "Vacuity guard: the injected failure on read 2 was reached"
+    assert_file_exists "$_VT_SB/capfail-fired" "Vacuity guard: the injected read-2 failure actually fired"
 }
 
 # (2) #1476: a pre-send SUGGESTION beside a stale queued block. Marker B only
@@ -470,6 +470,31 @@ test_mode_verify_text_empty_beside_hidden_queue_fails() {
     assert_exit 0 "$RUN_RC" "control: own new block after a pre-send empty beside a hidden queue passes"
 }
 
+# PR review: an ORPHAN Queued line — its echo scrolled off the top of the
+# screen — is a pending queue, not a clear baseline. Pre-send: the orphan line,
+# then a dim suggestion composer. The payload is swallowed and the repaint shows
+# a queued pane; the orphan's echo is unreadable, so this must not pass.
+# Control: the same run with the orphan line removed passes, so the orphan
+# line is what fails it.
+test_mode_verify_text_orphan_queued_line_fails() {
+    local sb pre
+    pre="$(command printf '  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240\033[2m/workflow:golem 1328\033[0m\n  %s' "$(_footer_auto)")"
+    new_sandbox sb
+    command printf '%s\n' "$pre" >"$sb/pane.txt"
+    command printf '  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' "$(_footer_auto)" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 1 "$RUN_RC" "an orphan Queued line beside a suggestion is not a clear queue"
+    assert_not_contains "$RUN_OUT" "directive queued" "no queued pass over an unreadable pending queue"
+
+    new_sandbox sb
+    command printf '%s\n' "${pre#*$'\n'}" >"$sb/pane.txt"
+    command printf '  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' "$(_footer_auto)" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 0 "$RUN_RC" "control: without the orphan line the pre-send suggestion is clear and passes"
+}
+
 # (4) #1476: _queued_echo_matches's UNREADABLE-gate-watch path fails closed. A
 # sandbox copy of the scripts dir; the stub deletes its golem-gate-watch.sh
 # during read 3 — the first post-submit composer read, whose subshell has
@@ -528,8 +553,7 @@ test_mode_verify_text_queued_after_empty() {
     run_mode_check "$sb" verify-text 7 "/clear"
     assert_exit 1 "$RUN_RC" "pre-send empty + unreadable pre-send echo does not skip the match"
     assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without a baseline"
-    assert_equals "1" "$([ "$(command cat "$sb/captures" 2>/dev/null || echo 0)" -ge 2 ] && echo 1 || echo 0)" \
-        "Vacuity guard: the injected failure on read 2 was reached"
+    assert_file_exists "$sb/capfail-fired" "Vacuity guard: the injected read-2 failure actually fired"
 }
 
 # #974 survives: typed text left in the composer still fails, even with a stale
