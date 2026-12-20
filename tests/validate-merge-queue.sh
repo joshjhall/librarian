@@ -1099,9 +1099,10 @@ test_glab_stub_check_crash_is_loud() {
     # The check failing to run must refuse AND record, never serve unchecked.
     reset_logs
     printf '{"iid":7,"state":"opened","detailed_merge_status":"mergeable"}\n' >"$SB/glab_mr"
-    local rc=0
-    MQ_FIELDS="$SB/no-such.tsv" "$STUB_BIN/glab" api "projects/:id/merge_requests/7" >/dev/null 2>&1 || rc=$?
+    local rc=0 served
+    served="$(MQ_FIELDS="$SB/no-such.tsv" "$STUB_BIN/glab" api "projects/:id/merge_requests/7" 2>/dev/null)" || rc=$?
     assert_exit 70 "$rc" "an unreadable allowlist crashes the check -> exit 70"
+    assert_equals "" "$served" "and the unchecked fixture is never served"
     assert_contains "$(command cat "$SB/field-violations" 2>/dev/null)" "<field check crashed>" \
         "the crash is recorded"
     : >"$SB/field-violations"
