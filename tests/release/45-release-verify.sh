@@ -303,16 +303,22 @@ test_release_verify_gh_fails_after_run_found() {
 test_release_verify_floor_boundary_accepts() {
     need_jq || return 0
     local sb out rc=0
+    # Each half gets its own sandbox, so the exit-0 check pins the floor
+    # comparison and not fixture state left over from the other half.
     make_bin_sandbox sb
     gh_fixture_published "$sb" 9.9.9
     gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
     # pushed 1767225660, skew 60 → floor 1767225600 == createdAt: accepted (>=).
     out="$(RV_EPOCH=1767225660 run_verify "$sb")" || rc=$?
     assert_exit 0 "$rc" "a run created exactly at the floor is accepted"
+    assert_contains "$out" "published and verified" "the at-floor run decided the outcome"
     rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
     gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
     out="$(RV_EPOCH=1767225600 RELEASE_VERIFY_SKEW=0 run_verify "$sb")" || rc=$?
     assert_exit 0 "$rc" "with RELEASE_VERIFY_SKEW=0 a run created at the push second is accepted"
+    assert_contains "$out" "published and verified" "the push-second run decided the outcome"
 }
 
 test_release_verify_floor_boundary_rejects() {
@@ -333,4 +339,41 @@ test_release_verify_bad_push_epoch() {
     out="$(RV_EPOCH=yesterday run_verify "$sb")" || rc=$?
     assert_exit 2 "$rc" "a non-numeric push epoch → exit 2"
     assert_contains "$out" "no usable push time" "names the bad push time"
+}
+
+test_release_verify_cannot_bound_gh() {
+    local sb out rc=0 stub
+    make_bin_sandbox sb
+    stub="$sb/stubbin"
+    write_gh_release_stub "$stub" "$sb"
+    # PATH has gh but no sleep/mktemp/cat, so gh calls could not be bounded.
+    # The verifier must refuse (2) rather than poll unbounded or claim success.
+    out="$( (
+        # shellcheck disable=SC2123  # deliberately stripped PATH
+        PATH="$stub" GH_REPO="joshjhall/librarian"
+        export PATH GH_REPO
+        # shellcheck source=bin/lib/release/verify-publish.sh
+        source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
+        verify_ci_release 9.9.9 1767225600
+    ) 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "no way to bound gh calls → exit 2"
+    assert_contains "$out" "gh calls cannot be bounded" "says why it could not verify"
+    assert_true "[ ! -e '$sb/gh_calls' ]" "no gh call was made unbounded"
+}
+
+test_release_verify_mktemp_fails() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A failing mktemp must stop the verifier at exit 2, not let it poll with
+    # nowhere to capture gh's errors.
+    command mkdir -p "$sb/stubbin"
+    command cat >"$sb/stubbin/mktemp" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+    command chmod +x "$sb/stubbin/mktemp"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "mktemp failing → exit 2"
+    assert_contains "$out" "mktemp failed" "names the failure"
+    assert_true "[ ! -e '$sb/gh_calls' ]" "no gh call was made"
 }

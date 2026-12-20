@@ -111,6 +111,8 @@ run_fragment_test test_release_verify_gh_fails_after_run_found "verify-publish: 
 run_fragment_test test_release_verify_floor_boundary_accepts "verify-publish: a run created exactly at the creation floor is accepted"
 run_fragment_test test_release_verify_floor_boundary_rejects "verify-publish: a run created one second before the floor is ignored"
 run_fragment_test test_release_verify_bad_push_epoch "verify-publish: a non-numeric push epoch exits 2"
+run_fragment_test test_release_verify_cannot_bound_gh "verify-publish: no sleep/mktemp/cat to bound gh exits 2"
+run_fragment_test test_release_verify_mktemp_fails "verify-publish: a failing mktemp exits 2"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
 run_fragment_test test_changelog_git_cliff_absent_returns_1_untouched "changelog: git-cliff unavailable returns 1 and leaves CHANGELOG.md untouched"
