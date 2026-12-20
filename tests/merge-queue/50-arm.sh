@@ -1,0 +1,133 @@
+# shellcheck shell=bash
+# merge-queue.sh arm (GitHub side) and the no-server-side-rebase pin (AC5).
+#
+# Sourced, not executed: dispatched by tests/validate-merge-queue.sh, which
+# sources the shared stubs/helpers (tests/lib/merge-queue-sandbox.sh) first.
+# HEAD40 is defined here and reused by 60-gitlab.sh, which is sourced after.
+
+# ---------------------------------------------------------------------------
+# 5. arm
+# ---------------------------------------------------------------------------
+
+arm_states() {
+    local s
+    : >"$SB/arm_states"
+    for s in "$@"; do
+        case "$s" in
+            unarmed) printf '{"data":{"repository":{"pullRequest":{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":false}}}}\n' ;;
+            armed) printf '{"data":{"repository":{"pullRequest":{"state":"OPEN","autoMergeRequest":{"enabledAt":"t"},"isInMergeQueue":false}}}}\n' ;;
+            queued) printf '{"data":{"repository":{"pullRequest":{"state":"OPEN","autoMergeRequest":null,"isInMergeQueue":true}}}}\n' ;;
+            merged) printf '{"data":{"repository":{"pullRequest":{"state":"MERGED","autoMergeRequest":null,"isInMergeQueue":false}}}}\n' ;;
+        esac >>"$SB/arm_states"
+    done
+}
+
+HEAD40="0123456789abcdef0123456789abcdef01234567"
+
+test_arm_reads_back_and_rearms_once() {
+    local out rc=0
+    reset_logs
+    arm_states unarmed armed
+    out="$(mq arm 7 --platform github --head "$HEAD40")"
+    assert_equals true "$(kv "$out" armed)" "a silent first arm is caught and re-armed"
+    assert_equals 2 "$(kv "$out" attempts)" "on the second attempt"
+    assert_equals 2 "$(command grep -c '^pr merge 7 --auto --squash --match-head-commit' "$SB/gh.log")" \
+        "both arms pinned the head"
+
+    reset_logs
+    arm_states unarmed
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "never armed -> exit 1"
+    assert_equals false "$(kv "$out" armed)" "armed=false"
+    assert_equals unarmed "$(kv "$out" read_back)" "with the read-back that proved it"
+
+    reset_logs
+    arm_states queued
+    out="$(mq arm 7 --platform github --head "$HEAD40")"
+    assert_equals queued "$(kv "$out" mode)" "in a merge queue counts as armed"
+
+    # #1316: the read-back must use a query real gh answers. The stub's
+    # `pr view` refuses unlisted fields, so a read-back that drifts back to
+    # `gh pr view --json isInMergeQueue` reads unreadable and fails above; this
+    # pins the route and the variables it needs.
+    reset_logs
+    arm_states merged
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 0 "$rc" "merged on arm is a success"
+    assert_equals merged "$(kv "$out" mode)" "a PR that merged on arm reads back merged"
+    assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "the read-back never asks gh pr view"
+    rc=0
+    gh pr view 7 --json state,isInMergeQueue >/dev/null 2>&1 || rc=$?
+    assert_exit 1 "$rc" "the stub refuses a field real gh does not list (the guard that was missing)"
+    assert_contains "$(command cat "$SB/gh.log")" "-f o=acme -f n=widgets -F p=7" \
+        "it queries GraphQL for this repo's PR 7"
+    # The stub projects canned JSON through the script's jq whatever the query
+    # selects, so pin the selection itself: a query that stopped asking for a
+    # field the projection reads would otherwise pass offline (#1316 review).
+    local q
+    q="$(command grep -m1 '^api graphql' "$SB/gh.log")"
+    assert_contains "$q" "pullRequest(number:\$p){state isInMergeQueue autoMergeRequest{enabledAt}}" \
+        "the query selects exactly the fields the read-back projects"
+    reset_logs
+    printf '{"data":{"repository":{"pullRequest":null}}}\n' >"$SB/arm_states"
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "a null pullRequest (wrong PR/repo) is not armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "and reads back unreadable, never unarmed"
+    reset_logs
+    : >"$SB/repo_view_fail"
+    arm_states armed
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "an unresolvable repo slug is not armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "it reads back unreadable"
+    assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "and never queries GraphQL blind"
+    local bad
+    for bad in widgets ''; do
+        reset_logs
+        printf '%s\n' "$bad" >"$SB/repo_view_out"
+        arm_states armed
+        rc=0
+        out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+        assert_exit 1 "$rc" "a slash-less slug ('$bad') is not armed"
+        assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "nor queried blind ('$bad')"
+    done
+    reset_logs
+    : >"$SB/graphql_fail"
+    arm_states armed
+    rc=0
+    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    assert_exit 1 "$rc" "an unreadable read-back is never read as armed"
+    assert_equals unreadable "$(kv "$out" read_back)" "and says so"
+
+    rc=0
+    mq arm 7 --platform github --head abc >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a short --head is a usage error"
+    rc=0
+    mq arm 7 --platform github >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "an unpinned arm (no --head) is refused — never merge an unjudged commit"
+    reset_logs
+    arm_states armed
+    out="$(mq arm 7 --platform github --head "$HEAD40$HEAD40" 2>&1 || true)"
+    assert_contains "$out" "usage" "an 80-hex head is refused"
+    out="$(mq arm 7 --platform github --head "${HEAD40}0123456789abcdef01234567")"
+    assert_equals true "$(kv "$out" armed)" "a 64-hex SHA-256 head is accepted"
+}
+
+# AC5 (GitHub half): no server-side rebase is requested. The GitLab half is
+# test_never_server_side_rebase_gitlab in 60-gitlab.sh, so this one still runs
+# on a host whose glab cases skip for want of python3.
+test_never_server_side_rebase() {
+    reset_logs
+    arm_states armed
+    mq arm 7 --platform github --head "$HEAD40" >/dev/null
+    # Non-vacuity: the log must actually hold the arm call being inspected.
+    assert_contains "$(command cat "$SB/gh.log")" "pr merge 7 --auto" "gh log captured the arm"
+    assert_not_contains "$(command cat "$SB/gh.log")" "update-branch" "gh: never update-branch"
+    # Executable lines only — the header deliberately NAMES the forbidden calls.
+    assert_not_contains "$(command grep -vE '^[[:space:]]*#' "$MQ")" "update-branch" \
+        "merge-queue.sh never runs update-branch"
+    assert_not_contains "$(command grep -vE '^[[:space:]]*#' "$MQ")" "--rebase" \
+        "merge-queue.sh never passes --rebase to a forge merge"
+}
