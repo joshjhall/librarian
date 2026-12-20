@@ -42,17 +42,19 @@ If the user chooses to wait:
 a. **Poll for check completion** against a wait threshold (so a stuck or
 slow CI run never blocks indefinitely):
 
-- **GitHub — run the bundled waiter (#1244).** It is the whole poll loop as one
-  plain command: it polls `gh pr checks` every 30 s and calls
-  `scripts/ci-wait-timeout.sh` each poll for the continue/extend/checkpoint/stop
-  verdict, so the `LIBRARIAN_CI_WAIT_*` ceiling (default 45 min) is enforced in
-  code. Run it as a **`run_in_background` Bash task**, registered as background
-  work (`golem-work.sh register monitor "CI wait"` before it, `finish` after;
+- **Run the bundled waiter (#1244) — one recipe for GitHub and GitLab.** It is
+  the whole poll loop as one plain command: it polls `gh pr checks` every 30 s
+  and calls `scripts/ci-wait-timeout.sh` each poll for the
+  continue/extend/checkpoint/stop verdict, so the `LIBRARIAN_CI_WAIT_*` ceiling
+  (default 45 min) is enforced in code. On a GitLab remote the same command
+  hands off to the pipeline waiter (see **GitLab** below). Run it as a
+  **`run_in_background` Bash task**, registered as background work
+  (`golem-work.sh register monitor "CI wait"` before it, `finish` after;
   `golem/background-work.md`):
 
   ```bash
   # substitute <skill-base-dir>: next-issue/worktree-safe-recipes.md (#815)
-  <skill-base-dir>/../../scripts/ci-wait.sh {pr_number} --level {N} --expect-head {sha}
+  <skill-base-dir>/../../scripts/ci-wait.sh {pr_or_mr} --level {N} --expect-head {sha}
   ```
 
   `{sha}` is the commit you just pushed: run `git rev-parse HEAD` as its **own**
@@ -118,20 +120,18 @@ slow CI run never blocks indefinitely):
   `stop` verdict is a machine timer for **pending CI**, not a human gate — the
   never-time-out rule governs human gates, not this bounded wait.
 
-- **GitLab — run the bundled pipeline waiter (#1432).** Same contract, exit
-  codes and background-task registration as the GitHub waiter above; `{sha}` is
-  the literal pushed SHA, for the same reason:
-
-  ```bash
-  # substitute <skill-base-dir>: next-issue/worktree-safe-recipes.md (#815)
-  <skill-base-dir>/../../scripts/ci-wait-gitlab.sh {mr_iid} --level {N} --expect-head {sha}
-  ```
-
-  **Every** pipeline for the MR's head sha must pass, the latest one per ref,
-  because one push can start both a branch `push` pipeline and a
-  `merge_request_event` pipeline, so `head_pipeline` alone can pass while the
-  other is red. Earlier shas' pipelines are ignored, and no pipeline yet is
-  pending. Exit `3` also covers unparseable `glab` output, a missing field, an
+- **GitLab — the same recipe (#1450).** On a GitLab `origin` (or with
+  `--platform glab`), `ci-wait.sh` execs `ci-wait-gitlab.sh` (#1432) with the
+  same arguments; stdout, exit codes and the table above are unchanged, with
+  `{mr_iid}` as the number. **Every** pipeline for the MR's head sha must pass,
+  the latest one per ref, because one push can start both a branch `push`
+  pipeline and a `merge_request_event` pipeline, so `head_pipeline` alone can
+  pass while the other is red. Earlier shas' pipelines are ignored, and no
+  pipeline yet is pending. The GitHub-only knobs (`--require-check`,
+  `--ignore-check`, `--require-checks-api`, `--allow-unverified-required`,
+  `--repo`, the matching env vars, and a `required_checks:` in
+  `.claude/ci-wait.yml`) are a usage error (exit 2) there, never silently
+  dropped. Exit `3` also covers unparseable `glab` output, a missing field, an
   auth error, and a pipeline list past `LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES`
   pages (default 10). It needs `python3` ≥ 3.11 and exits 3 without it.
   **Never hand-write a `glab` poll loop**: each one hand-rolled so far broke on

@@ -63,7 +63,8 @@ source_fragments "$SCRIPT_DIR/ci-wait" \
     20-actions-fallback.sh \
     30-head-pinning.sh \
     40-rerun-cross-check.sh \
-    50-repo-config.sh
+    50-repo-config.sh \
+    60-gitlab-dispatch.sh
 
 # --- Run all tests ----------------------------------------------------------
 
@@ -137,5 +138,17 @@ run_fragment_test test_repo_config_librarian_declares_merge_gate "librarian's co
 run_fragment_test test_repo_config_bare_and_git_dir "a bare repo or a cwd inside .git is not newly refused (AC2)"
 run_fragment_test test_repo_config_unusual_gitdir_fails_closed "a gitdir that is not <worktree>/.git fails closed, never guesses"
 run_fragment_test test_repo_config_core_worktree_reads_configured_tree "core.worktree: the configured work tree's declaration is read"
+run_fragment_test test_gitlab_remote_dispatches_verbatim "GitLab remote -> ci-wait-gitlab.sh, args/stdout/exit verbatim (#1450)"
+run_fragment_test test_platform_override "--platform gh|glab overrides detection; bad value -> exit 2"
+run_fragment_test test_github_and_no_repo_stay_on_github "GitHub origin / no repo stay on the GitHub path"
+run_fragment_test test_github_only_declarations_refused_on_gitlab "GitHub-only flags/env on GitLab -> exit 2, never dropped"
+run_fragment_test test_repo_config_required_checks_refused_on_gitlab "ci-wait.yml required_checks on GitLab -> exit 2"
+run_fragment_test test_repo_config_layouts_on_gitlab "GitLab ci-wait.yml check shares the locator: indent, .git cwd, dangling symlink"
+run_fragment_test test_flag_shaped_value_is_not_a_flag "a flag-shaped value is forwarded, not classified"
+run_fragment_test test_no_origin_falls_back_to_first_remote "no origin: the first remote decides the forge"
+run_fragment_test test_detection_matches_the_host_only "gitlab. is matched on the URL host, never the path"
+run_fragment_test test_real_gitlab_waiter_accepts_the_recipe "end to end: the real GitLab waiter accepts the forwarded recipe"
+run_fragment_test test_missing_gitlab_waiter_is_exit_3 "a missing or non-executable GitLab waiter -> exit 3"
+run_fragment_test test_repo_config_bare_and_separate_gitdir_on_gitlab "GitLab: bare repo dispatches, separate gitdir fails closed"
 
 generate_report

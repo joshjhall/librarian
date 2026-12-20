@@ -115,7 +115,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      {pr} --level {N} --expect-head {sha}` (the literal pushed SHA, #1271) as a
      `run_in_background` Bash task: one isolation-safe bounded poll loop calling
      `ci-wait-timeout.sh` each poll (#1244). Its `head=` is the only commit to
-     merge (`--match-head-commit`; ci-monitor-protocol.md; GitLab: `ci-wait-gitlab.sh`).
+     merge (`--match-head-commit`; ci-monitor-protocol.md).
      Never hand-write the loop or use `--watch` alone. It is background work: `golem-work.sh register
      monitor "CI wait"` before it, `finish` once it exits (#1203).
      On failure, **triage

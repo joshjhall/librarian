@@ -22,8 +22,11 @@
 #              [--interval S] [--repo OWNER/NAME] [--require-checks-api]
 #              [--expect-head SHA] [--require-check NAME]...
 #              [--ignore-check NAME]...
-#              [--allow-unverified-required]
+#              [--allow-unverified-required] [--platform gh|glab]
 #
+#   On a GitLab remote (or --platform glab) this execs ci-wait-gitlab.sh with
+#   the same arguments (#1450; ci-wait-platform.sh). Flags and declarations with
+#   no GitLab meaning (--require-check, --ignore-check, --repo, ...) exit 2 there.
 #   --elapsed-min / --extensions-used resume an earlier wait (after an L1-L2
 #   checkpoint "Extend", re-invoke with the values this script printed).
 #   --interval defaults to 30 s.
@@ -167,7 +170,7 @@ USAGE="Usage: ci-wait.sh <pr> --level L [--elapsed-min N] [--extensions-used K]
                   [--interval S] [--repo OWNER/NAME] [--require-checks-api]
                   [--expect-head SHA] [--require-check NAME]...
                   [--ignore-check NAME]...
-                  [--allow-unverified-required]
+                  [--allow-unverified-required] [--platform gh|glab]
 env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      (read by ci-wait-timeout.sh), LIBRARIAN_CI_WAIT_POLL_TIMEOUT,
      LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS,
@@ -252,6 +255,11 @@ is_sha() {
     [ "${#1}" -eq 40 ]
 }
 
+# GitLab remote: hand off to ci-wait-gitlab.sh before any GitHub-only read (#1450).
+# shellcheck source=./ci-wait-platform.sh
+. "$SCRIPT_DIR/ci-wait-platform.sh"
+cw_platform_dispatch "$@"
+
 # --- Arguments -----------------------------------------------------------------
 pr=""
 level=""
@@ -314,9 +322,10 @@ add_ignored() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head | --require-check | --ignore-check)
+        --level | --elapsed-min | --extensions-used | --interval | --repo | --expect-head | --require-check | --ignore-check | --platform)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
+                --platform) ;; # resolved by cw_platform_dispatch (gh here)
                 --level) level="$2" ;;
                 --elapsed-min) carried_min="$2" ;;
                 --extensions-used) ext_used="$2" ;;
@@ -451,67 +460,10 @@ yaml_scalar() {
     return 1
 }
 
-# die_config MSG — the declaration exists but could not be READ: exit 3, never a
-# green. Distinct from die_usage, which is a file that was read and is wrong.
-die_config() {
-    command printf 'ci-wait: %s — refusing rather than wait with nothing declared\n' "$(safe_text "$1")" >&2
-    exit 3
-}
-
 # --repo may name another repository; the file describes THIS checkout's.
-# Only "not a git repository" (or a bare repo) means there is no checkout to
-# configure; inside a non-bare .git dir the main work tree is read. Any other
-# git failure (dubious ownership, no git) could be hiding a declaration (#1342);
-# gh needs the same checkout, so that exit 3 is no new failure (#1404, header).
-if [ -z "$repo" ]; then
-    # stdout only: a warning git prints on SUCCESS must not corrupt the path.
-    # stderr is re-read only on failure, to tell "not a repo" from the rest.
-    top_rc=0
-    top="$(command env LC_ALL=C git rev-parse --show-toplevel 2>/dev/null)" || top_rc=$?
-    if [ "$top_rc" -ne 0 ]; then
-        top_err="$(command env LC_ALL=C git rev-parse --show-toplevel 2>&1 >/dev/null)" || :
-        case "$top_err" in
-            *"not a git repository"*) top="" ;;
-            *"must be run in a work tree"*)
-                # A bare repo or a cwd inside .git — gh still resolves the PR
-                # there (measured), so this must not newly refuse (AC2). A bare
-                # repo has no work tree, hence no file; inside a non-bare
-                # repo's .git, the declaration lives in its main work tree.
-                case "$(command env LC_ALL=C git rev-parse --is-bare-repository 2>/dev/null)" in
-                    true) top="" ;;
-                    false)
-                        common="$(command env LC_ALL=C git rev-parse --git-common-dir 2>/dev/null)" &&
-                            common="$(cd "$common" 2>/dev/null && command pwd -P)" ||
-                            die_config "cannot resolve the common git dir to read .claude/ci-wait.yml"
-                        # Only a plain <worktree>/.git names its work tree by
-                        # position. A submodule gitdir or --separate-git-dir
-                        # does not, and a guess there could miss a declaration
-                        # (PR #1403 review) — fail closed instead. A repo with
-                        # core.worktree never reaches here: --show-toplevel
-                        # succeeds from inside its .git (measured) and names
-                        # the configured work tree, which is read above.
-                        case "$common" in
-                            */.git) top="${common%/*}" ;;
-                            *) die_config "cannot tell which work tree owns $common (not a <worktree>/.git layout) to read .claude/ci-wait.yml" ;;
-                        esac
-                        [ -n "$top" ] && [ -d "$top" ] ||
-                            die_config "cannot locate the work tree that owns $common to read .claude/ci-wait.yml"
-                        ;;
-                    *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $(excerpt "$top_err"))" ;;
-                esac
-                ;;
-            *) die_config "cannot locate the repo to read .claude/ci-wait.yml (git rev-parse exit $top_rc: $(excerpt "$top_err"))" ;;
-        esac
-    elif [ ! -d "$top" ]; then
-        die_config "git rev-parse --show-toplevel printed '$top', not a directory"
-    fi
-    # -L too: a dangling symlink fails -e but is still a declaration gone wrong.
-    if [ -n "$top" ] && { [ -e "$top/.claude/ci-wait.yml" ] || [ -L "$top/.claude/ci-wait.yml" ]; }; then
-        config_file="$top/.claude/ci-wait.yml"
-        { [ -f "$config_file" ] && [ -r "$config_file" ]; } ||
-            die_config "$config_file exists but is not a readable file"
-    fi
-fi
+# Located by cw_locate_config (ci-wait-platform.sh), shared with the GitLab
+# dispatch so neither can drop a declaration the other would see (#1450).
+[ -n "$repo" ] || cw_locate_config
 # yaml_check_keys FILE — the file holds ONLY the two known keys, unindented,
 # each at most once (blank and `#` lines aside). A typo'd, indented, ` :`-spaced
 # or BOM-prefixed key would otherwise read as absent: a present declaration
