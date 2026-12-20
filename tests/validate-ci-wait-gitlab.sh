@@ -20,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SCRIPTS="$REPO_ROOT/plugins/workflow/scripts"
 CWG="$SCRIPTS/ci-wait-gitlab.sh"
+FIELDS="$SCRIPT_DIR/lib/glab-api-fields.tsv"
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
@@ -50,6 +51,16 @@ MRP_EP="projects/:id/merge_requests/$MR/pipelines"
 # polls. Siblings: <key>.rc (exit code), <key>.err (stderr text), <key>.hang
 # (never answers). An endpoint with no fixture is exit 1, so an unexpected call
 # is loud. Every call is logged to $CWG_FX/calls.
+#
+# The stub REFUSES a JSON fixture carrying a top-level key real GitLab does not
+# return for that endpoint (#1324, the #1316 lesson: a stub answering an
+# invented field lets code read it, pass offline, and fail live). The allowlist
+# is tests/lib/glab-api-fields.tsv, measured live; a JSON fixture for an endpoint
+# it has no row for is refused too, so a new endpoint forces a measurement.
+# Non-JSON fixtures (the garbage cases) pass through, and a MISSING key is fine
+# (the missing-field case). A refusal is exit 1 AND a line in
+# $CWG_FX/field-violations, which run_cwg asserts empty — a stub refusal must
+# never be what makes an exit-3 case pass.
 command cat >"$STUB_BIN/glab" <<'STUB'
 #!/usr/bin/env bash
 fx="${CWG_FX:?}"
@@ -64,6 +75,42 @@ src="$fx/$key"
 [ -e "$fx/$key.$n" ] && src="$fx/$key.$n"
 if [ ! -e "$src" ]; then
     echo "stub: no fixture for $ep" >&2
+    exit 1
+fi
+case "${ep%%\?*}" in
+    projects/:id/merge_requests/*/pipelines) kind=mr_pipelines ;;
+    projects/:id/merge_requests/*) kind=mr ;;
+    projects/:id/pipelines) kind=pipelines ;;
+    *) kind=- ;;
+esac
+bad="$(python3 -I - "${CWG_FIELDS:?}" "$kind" "$src" <<'PY'
+import json, sys
+fields, kind, src = sys.argv[1:]
+rows = {}
+for line in open(fields, encoding="utf-8"):
+    if line.strip() and not line.startswith("#"):
+        k, _, keys = line.rstrip("\n").partition("\t")
+        rows[k] = set(keys.split())
+try:
+    doc = json.loads(open(src, "rb").read())
+except ValueError:
+    sys.exit(0)  # not JSON: a garbage fixture, served as-is
+objs = doc if isinstance(doc, list) else [doc]
+keys = sorted({k for o in objs if isinstance(o, dict) for k in o})
+if kind not in rows:
+    print(f"<no measured row for this endpoint> {' '.join(keys)}")
+    sys.exit(0)
+allowed = rows[kind] | rows["error"]
+print(" ".join(k for k in keys if k not in allowed))
+PY
+)" || {
+    echo "$ep [$kind]: <field check crashed>" >>"$fx/field-violations"
+    echo "stub: field check crashed for $ep" >&2
+    exit 70
+}
+if [ -n "$bad" ]; then
+    echo "$ep [$kind]: $bad" >>"$fx/field-violations"
+    echo "stub: field(s) '$bad' not returned by real GitLab for $kind (tests/lib/glab-api-fields.tsv)" >&2
     exit 1
 fi
 cat "$src"
@@ -105,8 +152,13 @@ run_cwg() {
     RC=0
     OUT="$(PATH="$STUB_BIN:$PATH" CWG_FX="$FX" LIBRARIAN_CI_WAIT_POLL_TIMEOUT="${POLL:-10}" \
         LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE="${PAGE:-100}" \
-        bash "${CWG_UNDER_TEST:-$CWG}" "$@" 2>"$SB/err")" || RC=$?
+        CWG_FIELDS="$FIELDS" bash "${CWG_UNDER_TEST:-$CWG}" "$@" 2>"$SB/err")" || RC=$?
     ERR="$(command cat "$SB/err")"
+    # A stub refusal is exit 1 -> the waiter's exit 3, so an exit-3 case could
+    # pass on the refusal alone. Every run must have served only real fields.
+    # CWG_EXPECT_VIOLATION is set only by the cases that test the refusal.
+    [ -n "${CWG_EXPECT_VIOLATION:-}" ] || [ ! -s "$FX/field-violations" ] ||
+        _fail "fixture served a field real GitLab does not return: $(command cat "$FX/field-violations")"
 }
 
 val() {
@@ -415,6 +467,88 @@ s/^        return 3$/        print("result=pending\\npipelines=0\\nsummary=-\\ns
     done
 }
 
+# --- the stub's field check (#1324) ------------------------------------------------
+
+# fields_of KIND — the allowlist row for KIND, one key per line.
+fields_of() {
+    command awk -F '\t' -v k="$1" '$1 == k { print $2 }' "$FIELDS" | command tr ' ' '\n'
+}
+
+test_stub_refuses_unreal_field() {
+    mr_case "[$MRE_OK]" "[$PUSH_OK]"
+    fx "$MR_EP" "{\"iid\":$MR,\"sha\":\"$HEAD\",\"head_sha\":\"$HEAD\"}"
+    CWG_EXPECT_VIOLATION=1 run_cwg "$MR" --level 3 --interval 0
+    assert_exit 3 "$RC" "a refused fixture reaches the waiter as a glab failure"
+    assert_contains "$ERR" "'head_sha' not returned by real GitLab for mr" "the refusal names the invented field"
+    assert_contains "$(command cat "$FX/field-violations" 2>/dev/null)" "[mr]: head_sha" \
+        "the refusal is recorded, so run_cwg's guard would catch it"
+}
+
+test_stub_lists_are_per_endpoint() {
+    # `name` is real on the project pipelines list and absent from the MR one.
+    local named="{\"id\":11,\"sha\":\"$HEAD\",\"ref\":\"feature/x\",\"status\":\"success\",\"name\":\"n\"}"
+    mr_case "[$MRE_OK]" "[$named]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 0 "$RC" "control: name on the project pipelines list is served"
+    mr_case "[$named]" "[$PUSH_OK]"
+    CWG_EXPECT_VIOLATION=1 run_cwg "$MR" --level 3 --interval 0
+    assert_contains "$(command cat "$FX/field-violations" 2>/dev/null)" "[mr_pipelines]: name" \
+        "name on the MR pipelines list is refused"
+}
+
+test_stub_refuses_unmeasured_endpoint() {
+    new_case
+    fx "projects/:id/jobs" '[{"id":1}]'
+    local rc=0
+    CWG_FX="$FX" CWG_FIELDS="$FIELDS" "$STUB_BIN/glab" api "projects/:id/jobs" >/dev/null 2>&1 || rc=$?
+    assert_exit 1 "$rc" "a JSON fixture for an endpoint with no measured row is refused"
+    assert_contains "$(command cat "$FX/field-violations")" "no measured row" "and recorded"
+    fx "projects/:id/jobs" 'not json'
+    rc=0
+    CWG_FX="$FX" CWG_FIELDS="$FIELDS" "$STUB_BIN/glab" api "projects/:id/jobs" >/dev/null 2>&1 || rc=$?
+    assert_exit 0 "$rc" "a non-JSON fixture passes through (the garbage cases need it)"
+}
+
+test_stub_error_body_and_crash_path() {
+    # GitLab's error body is valid on every endpoint (the `error` row union).
+    new_case
+    fx "$MR_EP" '{"message":"404 Not found"}'
+    local rc=0
+    CWG_FX="$FX" CWG_FIELDS="$FIELDS" "$STUB_BIN/glab" api "$MR_EP" >/dev/null 2>&1 || rc=$?
+    assert_exit 0 "$rc" "an error body is served on the mr endpoint"
+    assert_equals "" "$(command cat "$FX/field-violations" 2>/dev/null)" "and records no violation"
+    # The check itself failing must be loud AND recorded, never a silent serve.
+    rc=0
+    CWG_FX="$FX" CWG_FIELDS="$FX/no-such.tsv" "$STUB_BIN/glab" api "$MR_EP" >/dev/null 2>&1 || rc=$?
+    assert_exit 70 "$rc" "an unreadable allowlist crashes the check -> exit 70"
+    assert_contains "$(command cat "$FX/field-violations" 2>/dev/null)" "<field check crashed>" \
+        "the crash is recorded, so run_cwg's guard would catch it"
+}
+
+test_reducer_reads_only_real_fields() {
+    # Structural pin: every field the reducer requires must be one GitLab
+    # returns, on every endpoint it parses. head_sha reads the MR object
+    # (`require(doc, …)`); parse_pipelines reads both pipeline lists
+    # (`require(item, …)`). Non-empty first, or the pin is vacuous.
+    local red="$SCRIPTS/gitlab-pipelines.py" f kind mr_f item_f
+    mr_f="$(command sed -n 's/.*require(doc, "\([a-z_]*\)".*/\1/p' "$red")"
+    item_f="$(command sed -n 's/.*require(item, "\([a-z_]*\)".*/\1/p' "$red")"
+    assert_not_empty "$mr_f" "the reducer's MR reads were found"
+    assert_not_empty "$item_f" "the reducer's pipeline reads were found"
+    # The extraction sees require() only, so pin that assumption: a raw
+    # `item.get("x")` / `doc["x"]` read would bypass this check silently.
+    assert_equals "" "$(command grep -nE '(item|doc)(\.get\(|\[)' "$red" || true)" \
+        "the reducer reads raw glab objects through require() only"
+    for f in $mr_f; do
+        assert_contains " $(fields_of mr | command tr '\n' ' ') " " $f " "MR field '$f' is real"
+    done
+    for kind in mr_pipelines pipelines; do
+        for f in $item_f; do
+            assert_contains " $(fields_of "$kind" | command tr '\n' ' ') " " $f " "$kind field '$f' is real"
+        done
+    done
+}
+
 run_test test_pass_prints_full_block "pass: exit 0 + the full key=value block + stderr state line"
 run_test test_fail_exit_1 "a failed pipeline -> exit 1"
 run_test test_pending_stops_at_ceiling "pending at the ceiling -> exit 9 (helper's verdict)"
@@ -435,5 +569,10 @@ run_test test_usage_errors_exit_2 "usage errors -> exit 2"
 run_test test_bad_level_is_helpers_exit_2 "bad --level -> exit 2 from ci-wait-timeout.sh"
 run_test test_mutation_shell_tool_error_to_pending "mutation: shell tool error -> pending flips the exit-3 cases"
 run_test test_mutation_reducer_tool_error_to_pending "mutation: reducer tool error -> pending flips the exit-3 cases"
+run_test test_stub_refuses_unreal_field "stub: a fixture field real GitLab does not return is refused (#1324)"
+run_test test_stub_lists_are_per_endpoint "stub: allowlists are per endpoint (name is pipelines-only)"
+run_test test_stub_refuses_unmeasured_endpoint "stub: an unmeasured endpoint's JSON is refused; non-JSON passes"
+run_test test_stub_error_body_and_crash_path "stub: an error body is served; a crashed check is exit 70 and recorded"
+run_test test_reducer_reads_only_real_fields "every field the reducer requires is one GitLab returns"
 
 generate_report
