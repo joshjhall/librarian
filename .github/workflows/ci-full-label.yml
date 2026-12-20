@@ -82,18 +82,27 @@ jobs:
             echo "Run ${run_id} on \`${HEAD_SHA}\` already passed (the Merge gate passes only on full)." >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # Re-run only a NARROWED run (or one whose mode is unreadable). The
-          # leg names carry select's mode (ci.yml, #1456); a full run that
-          # failed is a real failure, and re-running it would hide a flake.
-          legs="$(gh run view "$run_id" --repo "$REPO" --json jobs \
-            --jq '[.jobs[].name | select(startswith("Skill/agent quality gates ("))] | join("\n")')"
-          case "$legs" in
-            *", narrowed)"* | *", no-mode)"* | "") ;;
-            *)
-              echo "::error::Run ${run_id} on ${HEAD_SHA} was already full and failed; that is a real failure, not re-run."
-              exit 1
-              ;;
-          esac
+          # Re-run only what ci-full-run.sh's run_mode would (#1456): the leg
+          # names carry select's mode (ci.yml). Narrowed (any leg) is re-run.
+          # Full (every leg, at least one) is a real failure and is NOT re-run,
+          # which would hide a flake. Unknown (no leg, or no readable mode) gets
+          # one re-run on attempt 1 only, so repeated labels cannot loop.
+          # shellcheck disable=SC2016 # $m is a jq variable, not a shell one
+          verdict="$(gh run view "$run_id" --repo "$REPO" --json jobs,attempt --jq '
+            [.jobs[].name | select(startswith("Skill/agent quality gates ("))
+             | (capture(", (?<m>[^,]*)\\)$").m // "?")] as $m
+            | (if ($m | index("narrowed")) then "narrowed"
+               elif ($m | length) > 0 and all($m[]; . == "full") then "full"
+               else "unknown" end) + " " + (.attempt | tostring)')"
+          mode="${verdict%% *}"
+          attempt="${verdict#* }"
+          if [ "$mode" = "unknown" ] && [ "$attempt" != "1" ]; then
+            mode=full
+          fi
+          if [ "$mode" = "full" ]; then
+            echo "::error::Run ${run_id} on ${HEAD_SHA} (attempt ${attempt}) was not narrowed and failed; that is a real failure, not re-run."
+            exit 1
+          fi
           gh run rerun "$run_id" --repo "$REPO"
           echo "Re-ran run ${run_id} (all jobs) on ${HEAD_SHA}; the new attempt runs full."
           echo "### Full CI run started" >>"$GITHUB_STEP_SUMMARY"

@@ -322,6 +322,36 @@ test_unknown_mode_gets_one_rerun() {
     assert_not_contains "$(gh_log)" "run rerun" "no further re-run"
 }
 
+# run_mode reads EVERY leg, not the first or last: one narrowed leg makes the
+# run narrowed, and one leg with no mode makes it unknown even beside full ones.
+test_mixed_legs_are_classified_by_every_leg() {
+    need_jq || return 0
+    reset "[$NARROWED_RED]"
+    view_json completed failure 2 >"$SB/state/view.100"
+    view_json completed success 3 >"$SB/state/view.100.rerun"
+    command printf '%s\n' "Skill/agent quality gates (10-portability, full)" \
+        "Skill/agent quality gates (20-golem, full)" "Skill/agent quality gates (30-scanners, narrowed)" \
+        "Merge gate" >"$SB/state/jobs.100"
+    run_cfr
+    assert_contains "$(gh_log)" "run rerun 100" "full, full, narrowed (last) is narrowed: re-run"
+
+    reset "[$NARROWED_RED]"
+    view_json completed failure 2 >"$SB/state/view.100"
+    command printf '%s\n' "Skill/agent quality gates (10-portability, narrowed)" \
+        "Skill/agent quality gates (20-golem, full)" "Merge gate" >"$SB/state/jobs.100"
+    view_json completed success 3 >"$SB/state/view.100.rerun"
+    run_cfr
+    assert_contains "$(gh_log)" "run rerun 100" "narrowed (first), full is narrowed: re-run"
+
+    reset "[$NARROWED_RED]"
+    view_json completed failure 1 >"$SB/state/view.100"
+    view_json completed success 2 >"$SB/state/view.100.rerun"
+    command printf '%s\n' "Skill/agent quality gates (10-portability, full)" \
+        "Skill/agent quality gates (20-golem, no-mode)" "Merge gate" >"$SB/state/jobs.100"
+    run_cfr
+    assert_contains "$(gh_log)" "run rerun 100" "full beside no-mode is unknown, not full: one re-run on attempt 1"
+}
+
 # The label workflow and this script can both re-run the same run. The loser's
 # refusal is fine once the attempt has moved: it joins that attempt.
 test_lost_rerun_race_joins_the_new_attempt() {
@@ -494,6 +524,7 @@ run_test test_failed_rerun_is_exit_1 "fail: a failed full re-run is exit 1"
 run_test test_failed_full_attempt_is_exit_1_without_rerun "fail: a FULL run's failure (attempt 1 or 2) is exit 1, never re-run"
 run_test test_failed_jobs_only_rerun_is_rerun_in_full "re-run: a narrowed attempt 2 (re-run failed jobs) is re-run in full"
 run_test test_unknown_mode_gets_one_rerun "re-run: an unknown mode gets one re-run on attempt 1, none after"
+run_test test_mixed_legs_are_classified_by_every_leg "re-run: mixed legs are classified by every leg, not the first or last"
 run_test test_lost_rerun_race_joins_the_new_attempt "re-run: losing a re-run race joins the winner's attempt"
 run_test test_in_flight_run_is_joined "join: an in-flight run is waited on, not duplicated"
 run_test test_joined_attempt_1_failure_is_rerun "join: a joined attempt-1 failure is re-run"
