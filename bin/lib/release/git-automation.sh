@@ -9,10 +9,16 @@
 #   . "${BIN_DIR}/lib/release/git-automation.sh"
 #   perform_git_automation "$NEW_VERSION"
 
-# shellcheck source=bin/lib/release/verify-publish.sh
 # Resolved in pure bash (no dirname/pwd): a caller may run under a stripped PATH,
 # and a failed source here would abort the release before it starts.
-. "${BASH_SOURCE[0]%/*}/verify-publish.sh"
+_ga_dir="${BASH_SOURCE[0]}"
+case "$_ga_dir" in
+    */*) _ga_dir="${_ga_dir%/*}" ;;
+    *) _ga_dir=. ;; # sourced by a slash-less name: `%/*` would return it unchanged
+esac
+# shellcheck source=bin/lib/release/verify-publish.sh
+. "$_ga_dir/verify-publish.sh"
+unset _ga_dir
 
 perform_git_automation() {
     local new_version="$1"

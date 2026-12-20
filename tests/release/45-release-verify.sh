@@ -14,18 +14,20 @@
 # run_verify <sandbox> [timeout]
 # Sources verify-publish.sh in a subshell with stub gh/git first on PATH and runs
 # verify_ci_release 9.9.9. Echoes stdout+stderr and keeps the exit code.
+# A sandbox file named `no_tag` makes the git stub resolve the tag to nothing.
 run_verify() {
     local sb="$1" tmo="${2:-2}" stub="$1/stubbin"
     write_gh_release_stub "$stub" "$sb"
     command cat >"$stub/git" <<EOF
 #!/bin/sh
+[ -e "$sb/no_tag" ] && exit 128
 [ "\$1" = rev-parse ] && echo "$RELEASE_TAG_SHA"
 exit 0
 EOF
     command chmod +x "$stub/git"
     (
         PATH="$stub:$PATH" GH_REPO="joshjhall/librarian"
-        RELEASE_VERIFY_TIMEOUT="$tmo" RELEASE_VERIFY_INTERVAL=1
+        RELEASE_VERIFY_TIMEOUT="$tmo" RELEASE_VERIFY_INTERVAL="${RV_INTERVAL:-1}"
         export PATH GH_REPO RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL
         # shellcheck source=bin/lib/release/verify-publish.sh
         source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
@@ -160,4 +162,81 @@ test_release_verify_no_run_at_tag_commit() {
     out="$(run_verify "$sb" 2)" || rc=$?
     assert_exit 2 "$rc" "no run at the tag's commit → exit 2"
     assert_contains "$out" "no release.yml run for v9.9.9 at $RELEASE_TAG_SHA" "names the commit it waited for"
+}
+
+test_release_verify_bad_knob() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A mistyped knob must not read as a pass, and must not crash in arithmetic.
+    out="$(RV_INTERVAL=abc run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a non-integer RELEASE_VERIFY_INTERVAL → exit 2"
+    assert_contains "$out" "must be integer seconds, got 'abc'" "names the bad value"
+    assert_true "[ ! -e '$sb/gh_calls' ]" "a bad knob fails before any gh call"
+}
+
+test_release_verify_unresolvable_tag() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    : >"$sb/no_tag"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a tag that resolves to no commit → exit 2"
+    assert_contains "$out" "cannot resolve v9.9.9 to a commit" "says the tag could not be resolved"
+}
+
+test_release_verify_polls_until_complete() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # Polling path: the run is not listed on the first poll, then appears in
+    # progress, then `run view` reports it completed. Every other case starts
+    # with a static, already-final fixture and never takes this path.
+    gh_fixture_published "$sb" 9.9.9
+    command cp "$sb/ghfx/run_view.json" "$sb/ghfx/done.json"
+    command printf '[]\n' >"$sb/ghfx/run_list.1.json"
+    command sed 's/"status":"completed","conclusion":"success"/"status":"in_progress","conclusion":""/' \
+        "$sb/ghfx/done.json" >"$sb/ghfx/run_view.1.json"
+    command sed 's/^/[/; s/$/]/' "$sb/ghfx/run_view.1.json" >"$sb/ghfx/run_list.2.json"
+    out="$(run_verify "$sb" 30)" || rc=$?
+    assert_exit 0 "$rc" "a run that completes on a later poll verifies"
+    assert_contains "$out" "published and verified" "reports the verified release"
+    assert_true "grep -q '^run view 42' '$sb/gh_calls'" "switched from run list to run view once the run was found"
+}
+
+test_release_verify_gh_error_then_recovers() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A transient gh failure is retried, not treated as an outcome.
+    gh_fixture_published "$sb" 9.9.9
+    command printf 'HTTP 502: Bad Gateway\n' >"$sb/ghfx/run_list.1.err"
+    command printf '1\n' >"$sb/ghfx/run_list.1.rc"
+    out="$(run_verify "$sb" 30)" || rc=$?
+    assert_exit 0 "$rc" "one transient gh failure is retried, then verifies"
+}
+
+test_release_verify_gh_never_answers() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # gh fails on every poll: the deadline report must carry the last error.
+    gh_fixture_published "$sb" 9.9.9
+    command printf 'HTTP 502: Bad Gateway\n' >"$sb/ghfx/run_list.err"
+    command printf '1\n' >"$sb/ghfx/run_list.rc"
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "gh failing until the deadline → exit 2"
+    assert_contains "$out" "last gh error: HTTP 502: Bad Gateway" "the last gh error is reported"
+}
+
+test_release_verify_release_view_error_unverified() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A release lookup that fails for any reason other than "not found" is
+    # unobserved (2), not proof the release is missing (1).
+    gh_fixture_run "$sb" completed success
+    command printf 'HTTP 503: Service Unavailable\n' >"$sb/ghfx/release_view.err"
+    command printf '1\n' >"$sb/ghfx/release_view.rc"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a non-'not found' release-view error → exit 2"
+    assert_contains "$out" "could not be read (HTTP 503" "carries the gh error"
 }

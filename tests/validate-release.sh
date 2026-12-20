@@ -98,6 +98,12 @@ run_fragment_test test_release_verify_gh_absent "verify-publish: gh absent exits
 run_fragment_test test_release_verify_timeout_still_running "verify-publish: deadline mid-run exits 2 as still running"
 run_fragment_test test_release_verify_ignores_run_at_other_commit "verify-publish: selects the run at the tag's commit, not the newest"
 run_fragment_test test_release_verify_no_run_at_tag_commit "verify-publish: no run at the tag's commit exits 2"
+run_fragment_test test_release_verify_bad_knob "verify-publish: a non-integer RELEASE_VERIFY_* knob exits 2"
+run_fragment_test test_release_verify_unresolvable_tag "verify-publish: a tag with no commit exits 2"
+run_fragment_test test_release_verify_polls_until_complete "verify-publish: a run listed late and completing later verifies"
+run_fragment_test test_release_verify_gh_error_then_recovers "verify-publish: a transient gh failure is retried"
+run_fragment_test test_release_verify_gh_never_answers "verify-publish: gh failing to the deadline exits 2 with the last error"
+run_fragment_test test_release_verify_release_view_error_unverified "verify-publish: a non-not-found release-view error exits 2"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
 run_fragment_test test_changelog_git_cliff_absent_returns_1_untouched "changelog: git-cliff unavailable returns 1 and leaves CHANGELOG.md untouched"

@@ -28,10 +28,16 @@
 # Every gh call is bounded with bin/bounded-run.sh, never GNU timeout (CLAUDE.md
 # § Runtime policy). bash-3.2 clean.
 
-# shellcheck source=bin/bounded-run.sh
 # Pure bash path math (no dirname): this must load even under a stripped PATH,
 # so the gh-absent case can still report "not verified" instead of crashing.
-. "${BASH_SOURCE[0]%/*}/../../bounded-run.sh"
+_vp_dir="${BASH_SOURCE[0]}"
+case "$_vp_dir" in
+    */*) _vp_dir="${_vp_dir%/*}" ;;
+    *) _vp_dir=. ;; # sourced by a slash-less name: `%/*` would return it unchanged
+esac
+# shellcheck source=bin/bounded-run.sh
+. "$_vp_dir/../../bounded-run.sh"
+unset _vp_dir
 
 # Subshell body: the stderr temp file is cleaned up by an EXIT trap scoped to
 # this call, and every `exit` below is this function's return status.
