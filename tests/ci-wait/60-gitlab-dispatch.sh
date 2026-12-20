@@ -254,4 +254,12 @@ test_real_gitlab_waiter_accepts_the_recipe() {
     OUT="$(CIW_CWD="$SB" cw_env PATH="$d:$STUB_BIN:$PATH" "$CW" --platform glab --sha "$SHA_A" --level 3 \
         --interval 0 2>&1)" || RC=$?
     assert_exit 3 "$RC" "--sha mode: the real GitLab waiter parsed every forwarded flag"
+    assert_contains "$OUT" "ci-wait-gitlab:" "--sha mode: the real GitLab waiter ran (not a dispatcher exit 3)"
+    # A GitHub-only flag spelled --flag=value is not classified by the
+    # dispatcher; it still fails closed, because the real waiter refuses it.
+    RC=0
+    OUT="$(CIW_CWD="$SB" cw_env PATH="$d:$STUB_BIN:$PATH" "$CW" 7 --platform glab --level 3 \
+        --require-check=build 2>&1)" || RC=$?
+    assert_exit 2 "$RC" "--require-check=build on GitLab is still a usage error, never dropped"
+    assert_contains "$OUT" "unknown flag '--require-check=build'" "...refused by the real GitLab waiter"
 }
