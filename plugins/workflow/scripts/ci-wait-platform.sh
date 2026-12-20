@@ -144,18 +144,19 @@ yaml_scalar() {
     return 1
 }
 
-# cw_config_requires_checks — exit 0 when the located ci-wait.yml really
-# declares required_checks, read by yaml_scalar exactly as ci-wait.sh reads it
-# (#1471): a column-0 key with a non-empty value. A commented-out key, or an
-# empty value with nothing under it, declares nothing and no longer refuses.
-# Two malformed shapes still count, because ci-wait.sh rejects both at exit 2
-# rather than read them as absent, and on GitLab a declaration must never be
-# silently dropped (#1450):
-#   * an INDENTED non-comment line naming the key;
-#   * an empty column-0 value whose next non-blank, non-comment line is
-#     indented: the YAML list/block form (`required_checks:` then `  - Build`).
+# cw_config_requires_checks — exit 0 when the located ci-wait.yml declares
+# required_checks in any shape ci-wait.sh would honour OR reject (#1450: on
+# GitLab a declaration, even a malformed one, is never silently dropped).
+#
+# The rule is inverted on purpose (#1471): every non-comment line naming the
+# key refuses — indented, ` :`-spaced, BOM-prefixed, quoted, duplicated — except
+# the ONE shape that declares nothing: a single column-0 `required_checks:`
+# whose value yaml_scalar (ci-wait.sh's own reader) reads as empty, with no
+# continuation under it. A continuation is the next non-blank, non-comment line
+# when it is indented or starts with `-` (the YAML list/block forms, which
+# ci-wait.sh rejects). A commented-out key is skipped like every comment.
 cw_config_requires_checks() {
-    local line t v after_empty=0
+    local line t u v after_empty=0 seen=0
     cw_locate_config
     [ -n "$config_file" ] || return 1
     if v="$(yaml_scalar required_checks "$config_file")"; then
@@ -166,20 +167,25 @@ cw_config_requires_checks() {
         case "$t" in
             '' | '#'*) continue ;;
         esac
-        case "$line" in
-            [[:space:]]*)
-                [ "$after_empty" = 1 ] && return 0
-                case "$t" in
-                    *required_checks*) return 0 ;;
-                esac
-                ;;
+        if [ "$after_empty" = 1 ]; then
+            case "$line" in
+                [[:space:]]* | -*) return 0 ;;
+            esac
+            after_empty=0
+        fi
+        # The key named only inside an inline comment on ANOTHER key's line
+        # (`allow_unverified_required: false # not required_checks`) is prose.
+        u="${line%%[[:space:]]#*}"
+        case "$u" in
             required_checks:*)
-                # yaml_scalar already said this key's value is empty.
+                # yaml_scalar read the FIRST such line as empty; a second one
+                # is a duplicate ci-wait.sh rejects, whatever its value.
+                [ "$seen" = 0 ] || return 0
+                seen=1
                 after_empty=1
-                continue
                 ;;
+            *required_checks*) return 0 ;;
         esac
-        after_empty=0
     done <"$config_file"
     return 1
 }
@@ -198,6 +204,7 @@ cw_platform_dispatch() {
                 ;;
             --platform=*)
                 platform="${a#--platform=}"
+                [ -n "$platform" ] || die_usage "--platform needs a value"
                 shift
                 continue
                 ;;
