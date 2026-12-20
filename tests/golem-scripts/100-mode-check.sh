@@ -724,9 +724,9 @@ test_mode_verify_text_stale_queue_own_echo_passes() {
 # composer line at all) is treated like a stale queue: the echo is required.
 test_mode_verify_text_queued_echo_prefix_and_wrap() {
     local sb long='OPERATOR DIRECTIVE (plan approved with 2 notes): (1) In verify_ci_release keep the bound'
-    # Own long echo, wrapped mid-word after "approved" — passes.
+    # Own long echo, wrapped after "approved" — passes. The pre-send composer
+    # already shows the placeholder, so the echo match is required.
     new_sandbox sb
-    _pane_queued "an earlier directive" >"$sb/pane.txt"
     plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
     command printf '\342\235\257 OPERATOR DIRECTIVE (plan approved\n  with 2 notes): (1) In verify_ci_release keep the bound\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' "$(_footer_auto)" >"$sb/pane.txt"
     run_mode_check "$sb" verify-text 7 "$long"
