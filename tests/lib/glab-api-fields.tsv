@@ -11,6 +11,12 @@
 # endpoint on purpose. `error` is GitLab's error body, valid on any endpoint
 # (measured: an unauthenticated GET /api/v4/user answers {"message":"401 Unauthorized"}).
 #
+# `project` (#1479) is GET projects/gitlab-org%2Fcli, measured 2026-12-20 with
+# glab 1.133.0 against gitlab.com, AUTHENTICATED as a non-member (123 keys). The
+# keys vary with the caller: an anonymous read returns 20 (so measure signed in,
+# and never narrow the row from an anonymous run), and a maintainer may see
+# settings keys this view lacks — add one when a fixture needs it, measured.
+#
 # Re-measure (any readable project/MR; widen, never narrow, on a new field):
 #   k() { python3 -c 'import json,sys;d=json.load(sys.stdin);d=d[0] if isinstance(d,list) else d;print(" ".join(sorted(d)))'; }
 #   glab api 'projects/gitlab-org%2Fcli/merge_requests/4798' | k

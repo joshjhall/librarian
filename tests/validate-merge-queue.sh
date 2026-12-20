@@ -40,6 +40,10 @@ if ! command -v jq >/dev/null 2>&1; then
     echo "jq not found — the gh stub evaluates the script's own --jq with it" >&2
     exit 77
 fi
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "python3 not found — the glab stub checks its fixtures with it (tests/lib/glab-fields.sh)" >&2
+    exit 77
+fi
 
 SB="$(command mktemp -d)"
 trap 'command rm -rf "$SB"' EXIT
@@ -149,10 +153,13 @@ STUB
 # ci-wait-gitlab): a fixture key real GitLab does not return is REFUSED — exit 1
 # plus a line in $SB/field-violations. reset_logs never clears that file and
 # assert_no_field_violations reads it, so a refusal cannot be what makes a
-# failure-expecting case (exit 3, probe=failed) pass.
+# failure-expecting case (exit 3, probe=failed) pass. Only the cases that TEST
+# the refusal set MQ_VIOLATIONS, routing their expected lines to a private file
+# so they never touch (and so never wipe) the shared one.
 command cat >"$STUB_BIN/glab" <<'STUB'
 #!/usr/bin/env bash
 sb="${MQ_SB:?}"
+viol="${MQ_VIOLATIONS:-$sb/field-violations}"
 printf '%s\n' "$*" >>"$sb/glab.log"
 # serve EP SRC — check SRC's keys against EP's measured row, then print it.
 serve() {
@@ -161,12 +168,12 @@ serve() {
     local kind bad
     kind="$(glab_field_kind "$1")"
     bad="$(glab_field_check "${MQ_FIELDS:?}" "$kind" "$2")" || {
-        echo "$1 [$kind]: <field check crashed>" >>"$sb/field-violations"
+        echo "$1 [$kind]: <field check crashed>" >>"$viol"
         echo "stub: field check crashed for $1" >&2
         exit 70
     }
     if [ -n "$bad" ]; then
-        echo "$1 [$kind]: $bad" >>"$sb/field-violations"
+        echo "$1 [$kind]: $bad" >>"$viol"
         echo "stub: field(s) '$bad' not returned by real GitLab for $kind (tests/lib/glab-api-fields.tsv)" >&2
         exit 1
     fi
@@ -219,9 +226,9 @@ mq() { "$MQ" "$@"; }
 
 # assert_no_field_violations — no glab fixture served since the last call
 # carried a key real GitLab does not return (#1479). reset_logs never clears the
-# file, so a case that forgets this call is still caught by the next caller (and
-# by the suite's last case); the call then consumes the file, so one leak fails
-# one case rather than every case after it.
+# file and nothing else truncates it, so a case that forgets this call is still
+# caught by the next caller (and by the suite's last case); the call then
+# consumes the file, so one leak fails one case rather than every case after it.
 assert_no_field_violations() {
     assert_equals "" "$(command cat "$SB/field-violations" 2>/dev/null)" \
         "every glab fixture served only fields real GitLab returns"
@@ -1071,21 +1078,21 @@ test_never_server_side_rebase() {
 
 test_glab_stub_refuses_unreal_field() {
     reset_logs
-    local out rc=0
+    local out rc=0 viol="$SB/expected-violations"
+    command rm -f "$viol"
     # head_sha: an invented field (GitLab spells the MR head `sha`).
     printf '{"iid":7,"state":"opened","detailed_merge_status":"mergeable","head_sha":"x"}\n' >"$SB/glab_mr"
-    mq classify 7 --platform gitlab >/dev/null 2>&1 || rc=$?
+    MQ_VIOLATIONS="$viol" mq classify 7 --platform gitlab >/dev/null 2>&1 || rc=$?
     assert_exit 3 "$rc" "a refused MR fixture reaches classify as a glab failure"
-    assert_contains "$(command cat "$SB/field-violations" 2>/dev/null)" "[mr]: head_sha" \
+    assert_contains "$(command cat "$viol" 2>/dev/null)" "[mr]: head_sha" \
         "the refused MR key is named and recorded"
     printf '{"id":1,"merge_trains_enabled":true,"merge_train_enabled":true}' >"$SB/glab_project"
-    out="$(mq native main --platform gitlab)"
+    out="$(MQ_VIOLATIONS="$viol" mq native main --platform gitlab)"
     assert_equals failed "$(kv "$out" probe)" "a refused project fixture is a failed probe"
-    assert_contains "$(command cat "$SB/field-violations" 2>/dev/null)" "[project]: merge_train_enabled" \
+    assert_contains "$(command cat "$viol" 2>/dev/null)" "[project]: merge_train_enabled" \
         "the misspelled project key is named and recorded"
-    # Consume the expected refusals: the backstop case reads this file last.
-    : >"$SB/field-violations"
-    # Control: real keys from both measured rows are served, and record nothing.
+    # Control: real keys from both measured rows are served, and record nothing
+    # (these go to the shared file, which assert_no_field_violations reads).
     printf '{"id":1,"merge_trains_enabled":true,"merge_method":"merge"}' >"$SB/glab_project"
     out="$(mq native main --platform gitlab)"
     assert_equals gitlab-merge-train "$(kv "$out" native)" "a real project key is served"
@@ -1099,13 +1106,14 @@ test_glab_stub_check_crash_is_loud() {
     # The check failing to run must refuse AND record, never serve unchecked.
     reset_logs
     printf '{"iid":7,"state":"opened","detailed_merge_status":"mergeable"}\n' >"$SB/glab_mr"
-    local rc=0 served
-    served="$(MQ_FIELDS="$SB/no-such.tsv" "$STUB_BIN/glab" api "projects/:id/merge_requests/7" 2>/dev/null)" || rc=$?
+    local rc=0 served viol="$SB/expected-violations"
+    command rm -f "$viol"
+    served="$(MQ_VIOLATIONS="$viol" MQ_FIELDS="$SB/no-such.tsv" \
+        "$STUB_BIN/glab" api "projects/:id/merge_requests/7" 2>/dev/null)" || rc=$?
     assert_exit 70 "$rc" "an unreadable allowlist crashes the check -> exit 70"
     assert_equals "" "$served" "and the unchecked fixture is never served"
-    assert_contains "$(command cat "$SB/field-violations" 2>/dev/null)" "<field check crashed>" \
+    assert_contains "$(command cat "$viol" 2>/dev/null)" "<field check crashed>" \
         "the crash is recorded"
-    : >"$SB/field-violations"
 }
 
 # Backstop: runs LAST, so a case that forgot assert_no_field_violations still
