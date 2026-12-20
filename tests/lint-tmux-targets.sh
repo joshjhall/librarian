@@ -36,8 +36,17 @@
 # (after any global flags such as `-L sock`), and its target from `-t X`, a flag
 # cluster ending in t (`-pt X`), or an attached value (`-tX`, `-t"$x"`).
 #
-# LIMITS. Same-line only: a `-t` continued onto the next line is not seen. The
-# command word must appear on the line with `tmux`. Both hold for the corpus at
+# LIMITS — this is a source-text approximation of shell + tmux parsing, not a
+# shell parser. Known blind spots, each accepted rather than modelled:
+#   - same-line only: a `-t` continued onto the next line is not seen, and the
+#     command word must appear on the line with `tmux`;
+#   - quoting follows double/single quotes and backslash escapes outside single
+#     quotes; `$'...'` strings, heredocs and nested `$( "..." )` quoting are not
+#     modelled, and an unbalanced quote leaves the rest of the line quoted;
+#   - value-taking flags come from a per-command table (VAL): a subcommand alias
+#     or abbreviation other than `display` is not judged at all;
+#   - a target built at runtime (`-t "$(pick)"`) is judged only by its text.
+# The per-class non-vacuity floors catch a matcher that stops seeing the corpus. Both hold for the corpus at
 # introduction; test_corpus_non_empty pins that the scan saw real call sites.
 #
 # Detection is awk (POSIX classes only, same on BSD and GNU). bash-3.2 clean.
@@ -102,6 +111,11 @@ scan_file() {
             out = ""; q = ""
             for (k = 1; k <= length(str); k++) {
                 ch = substr(str, k, 1)
+                # A backslash outside single quotes makes the next character
+                # literal (shell rules), so an escaped quote never toggles state.
+                if (ch == "\\" && q != "\047" && k < length(str)) {
+                    out = out ch substr(str, k + 1, 1); k++; continue
+                }
                 if (q == "" && (ch == "\"" || ch == "\047")) q = ch
                 else if (ch == q) q = ""
                 else if (q != "" && ch ~ /[[:space:]]/) ch = "\002"
@@ -115,6 +129,11 @@ scan_file() {
             out = ""; q = ""
             for (k = 1; k <= length(str); k++) {
                 ch = substr(str, k, 1)
+                # A backslash outside single quotes makes the next character
+                # literal (shell rules), so an escaped quote never toggles state.
+                if (ch == "\\" && q != "\047" && k < length(str)) {
+                    out = out ch substr(str, k + 1, 1); k++; continue
+                }
                 if (q == "" && (ch == "\"" || ch == "\047")) q = ch
                 else if (ch == q) q = ""
                 else if (q != "" && ch == ";") ch = "\003"
@@ -308,6 +327,9 @@ test_negative_pane_targets_fire() {
         'tmux capture-pane -p -S -"$n" -t golem-7' \
         'tmux capture-pane -p -e -t "$sess"' \
         'tmux display-message -p -F "#{?x,a|b}" -t golem-7' \
+        "tmux display-message -p -F '#{?x,a|b}' -t golem-7" \
+        'tmux send-keys -l "a && b" ; tmux send-keys -t golem-7 Enter' \
+        'tmux send-keys -l "say \"a; b\"" && tmux send-keys -t golem-7 Enter' \
         'tmux send-keys -l "a; b" && tmux send-keys -t golem-7 Enter' \
         'tmux new-window & tmux send-keys -t golem-7 Enter'; do
         out="$(fixture_violations "$c")"
@@ -345,6 +367,7 @@ test_positive_controls_pass() {
         'tmux capture-pane -pt "=golem-$n:"' \
         'tmux -2 -L x capture-pane -p -t "=golem-1:"' \
         'tmux send-keys -t "=golem-1:" -- -latest -state -test' \
+        'tmux send-keys -l "a; b | c && d" && tmux send-keys -t "=golem-1:" Enter' \
         'tmux capture-pane -pt=golem-7:' \
         'tmux display-message -p -F "#S -t golem-7" -t "=golem-1:"' \
         'tmux set-option -t "=golem-1:" @x -t' \
@@ -357,9 +380,12 @@ test_positive_controls_pass() {
     done
 }
 
-# One bare and one exact fixture per modelled subcommand, so a typo in any
-# table entry (a command dropped from the pane or session list, a wrong VAL
-# string) turns red here instead of silently judging nothing.
+# One bare and one exact fixture per modelled subcommand, so a command dropped
+# from the pane or session list (or filed under the wrong one) turns red here
+# instead of silently judging nothing. This pins table MEMBERSHIP only, not each
+# VAL string: a fixture with no other flags cannot tell a wrong value-taking
+# letter apart. The VAL strings are pinned by the flag-shape fixtures above
+# (-p -e -t, -p -S -N -t, -F fmt -t) for the commands that carry such flags.
 test_every_modelled_command() {
     local c out
     for c in capture-pane send-keys set-option show-options display-message display \
