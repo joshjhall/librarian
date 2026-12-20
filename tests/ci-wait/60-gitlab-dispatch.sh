@@ -283,3 +283,30 @@ test_missing_gitlab_waiter_is_exit_3() {
     command mv "$DISP_DIR/ci-wait-gitlab.sh.off" "$DISP_DIR/ci-wait-gitlab.sh"
     assert_exit 3 "$RC" "a missing ci-wait-gitlab.sh -> exit 3"
 }
+
+# The locator's other two layouts, on the GitLab path: a bare repo has no work
+# tree, so nothing is declared and the wait dispatches; a --separate-git-dir
+# gitdir cannot name its work tree, so the check fails closed (exit 3) instead
+# of guessing "none declared" and handing off.
+test_repo_config_bare_and_separate_gitdir_on_gitlab() {
+    local g=(command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git)
+    local bare="$SB/gl-bare.git" wt="$SB/gl-sep-wt" gd="$SB/gl-sep-gd"
+    "${g[@]}" init -q --bare "$bare" >/dev/null 2>&1
+    "${g[@]}" -C "$bare" remote add origin "git@gitlab.example.com:o/r.git"
+    assert_file_exists "$bare/HEAD" "a bare GitLab sandbox repo was built"
+    run_disp "$bare" -- 7 --level 3
+    assert_exit 0 "$RC" "a bare GitLab repo declares nothing: dispatched"
+    assert_equals "7 --level 3 " "$(waiter_argv)" "bare repo: the GitLab waiter ran"
+
+    "${g[@]}" init -q --separate-git-dir "$gd" "$wt" >/dev/null 2>&1
+    "${g[@]}" -C "$wt" remote add origin "git@gitlab.example.com:o/r.git"
+    assert_file_exists "$gd/HEAD" "a --separate-git-dir GitLab sandbox was built"
+    command mkdir -p "$wt/.claude"
+    command printf 'required_checks: Merge gate\n' >"$wt/.claude/ci-wait.yml"
+    run_disp "$gd" -- 7 --level 3
+    assert_exit 3 "$RC" "inside a separate gitdir on GitLab: fail closed, never 'none declared'"
+    assert_contains "$ERR" "not a <worktree>/.git layout" "the refusal says why"
+    assert_equals "<not called>" "$(waiter_argv)" "separate gitdir: refused before the waiter runs"
+    run_disp "$wt" -- 7 --level 3
+    assert_exit 2 "$RC" "from the separate-gitdir work tree the declaration is refused (exit 2)"
+}

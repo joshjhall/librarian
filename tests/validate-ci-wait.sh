@@ -149,5 +149,6 @@ run_fragment_test test_no_origin_falls_back_to_first_remote "no origin: the firs
 run_fragment_test test_detection_matches_the_host_only "gitlab. is matched on the URL host, never the path"
 run_fragment_test test_real_gitlab_waiter_accepts_the_recipe "end to end: the real GitLab waiter accepts the forwarded recipe"
 run_fragment_test test_missing_gitlab_waiter_is_exit_3 "a missing or non-executable GitLab waiter -> exit 3"
+run_fragment_test test_repo_config_bare_and_separate_gitdir_on_gitlab "GitLab: bare repo dispatches, separate gitdir fails closed"
 
 generate_report
