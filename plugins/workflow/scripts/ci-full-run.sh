@@ -221,28 +221,34 @@ run_state() {
 #   full      at least one leg, and every leg says full
 #   unknown   no leg, or a leg with no mode (select failed or never ran)
 run_mode() {
-    local names line mode="" m
+    local names line m seen=0 unknown=0
     names="$(gh_q run view "$1" --json jobs --jq '.jobs[].name')" || exit $?
+    # Scan EVERY leg before deciding, like ci-full-label.yml's jq: a narrowed
+    # leg wins wherever it sits, and a leg with no readable mode blocks "full".
     while IFS= read -r line; do
         case "$line" in
-            "Skill/agent quality gates ("*", "*")") ;;
+            "Skill/agent quality gates ("*")") ;;
             *) continue ;;
         esac
-        m="${line##*, }"
-        m="${m%)}"
+        seen=1
+        case "$line" in
+            *", "*")") m="${line##*, }" && m="${m%)}" ;;
+            *) m="" ;;
+        esac
         case "$m" in
             narrowed)
                 command printf 'narrowed\n'
                 return 0
                 ;;
-            full) mode=full ;;
-            *)
-                command printf 'unknown\n'
-                return 0
-                ;;
+            full) ;;
+            *) unknown=1 ;;
         esac
     done <<<"$names"
-    command printf '%s\n' "${mode:-unknown}"
+    if [ "$seen" -eq 1 ] && [ "$unknown" -eq 0 ]; then
+        command printf 'full\n'
+    else
+        command printf 'unknown\n'
+    fi
 }
 
 # rerun <id> <attempt> — re-run ALL jobs of the run (never --failed: select must

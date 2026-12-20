@@ -350,6 +350,25 @@ test_mixed_legs_are_classified_by_every_leg() {
         "Skill/agent quality gates (20-golem, no-mode)" "Merge gate" >"$SB/state/jobs.100"
     run_cfr
     assert_contains "$(gh_log)" "run rerun 100" "full beside no-mode is unknown, not full: one re-run on attempt 1"
+
+    # A narrowed leg AFTER an unreadable one still wins, as in the label
+    # workflow's jq: on attempt 2 an unknown run is a failure, a narrowed one
+    # is re-run. A leg with no ", mode" at all is unreadable, never skipped.
+    reset "[$NARROWED_RED]"
+    view_json completed failure 2 >"$SB/state/view.100"
+    view_json completed success 3 >"$SB/state/view.100.rerun"
+    command printf '%s\n' "Skill/agent quality gates (10-portability, no-mode)" \
+        "Skill/agent quality gates (20-golem, narrowed)" "Merge gate" >"$SB/state/jobs.100"
+    run_cfr
+    assert_contains "$(gh_log)" "run rerun 100" "unreadable then narrowed is narrowed (parity with the label jq)"
+
+    reset "[$NARROWED_RED]"
+    view_json completed failure 1 >"$SB/state/view.100"
+    view_json completed success 2 >"$SB/state/view.100.rerun"
+    command printf '%s\n' "Skill/agent quality gates (10-portability)" \
+        "Skill/agent quality gates (20-golem, full)" "Merge gate" >"$SB/state/jobs.100"
+    run_cfr
+    assert_contains "$(gh_log)" "run rerun 100" "a leg with no ', mode' beside full is unknown, not skipped: one re-run on attempt 1"
 }
 
 # The label workflow and this script can both re-run the same run. The loser's
