@@ -105,12 +105,12 @@ EOF
             "$REAL_BASH" "$WT_RM" 62 2>&1)" || RUN_RC=$?
 
     assert_exit 0 "$RUN_RC" "worktree-rm exits 0 with the tmux stub"
-    assert_contains "$RUN_OUT" "killed tmux session golem-62" \
+    assert_contains "$RUN_OUT" "killed tmux session $(sb_session "$sb" 62)" \
         "kills the session even though has-session would report it absent"
     local killlog
     killlog="$(command cat "$log" 2>/dev/null || true)"
-    assert_contains "$killlog" "kill-session -t =golem-62" \
-        "invokes kill-session with the exact-name =golem-N target"
+    assert_contains "$killlog" "kill-session -t =$(sb_session "$sb" 62)" \
+        "invokes kill-session with the exact-name =<session> target"
 }
 
 # Regression companion (#486): the OTHER branch of the unconditional kill — tmux
@@ -168,7 +168,7 @@ EOF
         "an ordinary absent-session teardown warns about nothing (#533)"
     local killlog
     killlog="$(command cat "$log" 2>/dev/null || true)"
-    assert_contains "$killlog" "kill-session -t =golem-63" \
+    assert_contains "$killlog" "kill-session -t =$(sb_session "$sb" 63)" \
         "still attempts the exact-name kill-session before treating it as a no-op"
 }
 
@@ -340,7 +340,7 @@ EOF
 
     assert_exit 0 "$RUN_RC" \
         "teardown still exits 0 after a failed kill (worktree removal already happened)"
-    assert_contains "$RUN_OUT" "WARNING: tmux kill-session failed for golem-64" \
+    assert_contains "$RUN_OUT" "WARNING: tmux kill-session failed for $(sb_session "$sb" 64)" \
         "the operator is told the session was NOT killed"
     assert_contains "$RUN_OUT" "server exited unexpectedly" \
         "tmux's own error text is carried through, not swallowed"
@@ -388,7 +388,7 @@ EOF
             "$REAL_BASH" "$WT_RM" 66 2>&1)" || RUN_RC=$?
 
     assert_exit 0 "$RUN_RC" "a locked socket still exits 0 (teardown already happened)"
-    assert_contains "$RUN_OUT" "WARNING: tmux kill-session failed for golem-66" \
+    assert_contains "$RUN_OUT" "WARNING: tmux kill-session failed for $(sb_session "$sb" 66)" \
         "a locked socket warns — the session may still be running"
     assert_contains "$RUN_OUT" "Permission denied" \
         "tmux's own EACCES text reaches the operator"
@@ -431,7 +431,7 @@ EOF
             "$REAL_BASH" "$WT_RM" 68 2>&1)" || RUN_RC=$?
 
     assert_exit 0 "$RUN_RC" "an unexplained kill failure still exits 0"
-    assert_contains "$RUN_OUT" "WARNING: tmux kill-session failed for golem-68" \
+    assert_contains "$RUN_OUT" "WARNING: tmux kill-session failed for $(sb_session "$sb" 68)" \
         "an empty-stderr failure still warns"
     # Assert the CONCRETE expected suffix. An earlier version of this used
     # assert_not_contains with a needle ending in `$`, intending an end-of-string

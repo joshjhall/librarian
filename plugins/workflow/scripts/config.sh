@@ -484,6 +484,173 @@ golem_join_status_dir() {
     esac
 }
 
+# ---------------------------------------------------------------------------
+# Golem tmux session names (#1357) — THE ONE CONSTRUCTOR.
+#
+# tmux sessions are global to the host's tmux server; issue numbers are unique
+# only per repo. Named `golem-N`, two repos' golem #16 collided: the second
+# launch failed `duplicate session`, and — worse — `worktree-rm.sh 16` in one
+# repo killed the OTHER repo's live golem (its kill is unconditional, #486).
+# So the session is `golem-<repo-key>-<N>`: the root's basename for legibility,
+# sanitized for tmux (which rewrites `.` and `:`), plus a hash of the full root
+# path, so two clones sharing a basename still differ.
+#
+# Only the SESSION name is repo-scoped. The golem ID (`GOLEM_ID`, feed ids,
+# `.status/golem-N.json`) stays `golem-N`: it is repo-local. Callers that hold
+# an id resolve its live session through golem_session_for.
+#
+# Legacy `golem-N` sessions (launched before #1357) are recognised for a
+# transition window, but only once golem_session_owned proves they are ours.
+# tests/lint-tmux-targets.sh (rule 3) fails any hand-built `golem-…` tmux
+# target outside a `lint-allow-golem-session-name` line. All pure bash: the
+# status/gate-watch readers run on a stripped PATH (#443).
+# ---------------------------------------------------------------------------
+
+# _golem_str_hash <s> — print a 32-bit djb2 hash of <s> in decimal. Pure bash,
+# NOT golem_repo_key's cksum: the session name is read by the status and
+# gate-watch readers under a stripped PATH (#443), where a missing `cksum` would
+# yield no name, list no sessions, and read as "no golems". LC_ALL=C pins the
+# byte-wise walk, so every caller hashes a non-ASCII root to the same value.
+_golem_str_hash() {
+    local LC_ALL=C s="$1" h=5381 i c
+    for ((i = 0; i < ${#s}; i++)); do
+        printf -v c '%d' "'${s:i:1}"
+        h=$(((h * 33 + (c & 255)) & 4294967295))
+    done
+    command printf '%s\n' "$h"
+}
+
+# golem_session_name <N> [root] — print this repo's session name for golem N.
+# N is an issue number or a named-worktree token; root defaults to repo_root.
+golem_session_name() {
+    local n="$1" root="${2:-}" key
+    n="${n//[!A-Za-z0-9_-]/_}"
+    [ -n "$n" ] || return 1
+    if [ -z "$root" ]; then
+        root="$(repo_root)" || return 1
+    fi
+    [ -n "$root" ] || return 1
+    root="${root%/}"
+    key="${root##*/}"
+    key="${key//[!A-Za-z0-9_-]/_}-$(_golem_str_hash "$root")"
+    command printf 'golem-%s-%s\n' "$key" "$n" # lint-allow-golem-session-name: the one constructor
+}
+
+# _golem_path_at_or_under <path> <base> — 0 when path is base or inside it.
+_golem_path_at_or_under() {
+    [ -n "$1" ] && [ -n "$2" ] || return 1
+    case "$1" in
+        "$2" | "$2"/*) return 0 ;;
+    esac
+    return 1
+}
+
+# golem_session_owned <session> <worktree> <root> — does this live session
+# belong to <worktree> of the repo at <root>?
+#   0  owned: its session_path or pane_current_path is the worktree (or under
+#      it), or its @golem_status_dir stamp (#1360) is this repo's status dir
+#   1  foreign: a session path was read, and neither path nor stamp matches
+#   2  unreadable: no tmux, no such session, or no path could be read
+# The PATH decides "foreign"; the stamp can only prove "owned". A stamp naming
+# another status dir is not foreign by itself: a peer orchestrator on the same
+# repo (#1360) may run with its own GOLEM_STATUS_DIR.
+# <worktree> may be root-relative. The worktree may already be deleted (teardown
+# kills after the git removal), so paths are compared textually, against both
+# the logical and the physical (`pwd -P`) spelling of the root — tmux reports
+# pane_current_path physically (/private/tmp on macOS, a resolved symlink).
+golem_session_owned() {
+    local sess="$1" wt="$2" root="$3" sp pp sd phys rel base
+    command -v tmux >/dev/null 2>&1 || return 2
+    case "$wt" in
+        /*) ;;
+        *) wt="$root/$wt" ;;
+    esac
+    sp="$(tmux display-message -p -t "=$sess:" '#{session_path}' 2>/dev/null)" || sp=""
+    pp="$(tmux display-message -p -t "=$sess:" '#{pane_current_path}' 2>/dev/null)" || pp=""
+    sd="$(tmux show-options -qv -t "=$sess:" @golem_status_dir 2>/dev/null)" || sd=""
+    [ -n "$sd" ] && [ "$sd" = "$(golem_join_status_dir "$root")" ] && return 0
+    [ -n "$sp$pp" ] || return 2
+    phys="$(cd "$root" 2>/dev/null && pwd -P)" || phys=""
+    for base in "$wt" ""; do
+        if [ -z "$base" ]; then
+            # The physical spelling of the same worktree, when it sits under root.
+            case "$wt" in
+                "$root"/*) rel="${wt#"$root"/}" ;;
+                *) continue ;;
+            esac
+            [ -n "$phys" ] || continue
+            base="$phys/$rel"
+        fi
+        _golem_path_at_or_under "$sp" "$base" && return 0
+        _golem_path_at_or_under "$pp" "$base" && return 0
+    done
+    return 1
+}
+
+# golem_session_for <N|golem-N> [root] — print the LIVE session of this repo's
+# golem N: the repo-scoped name when it is live, else a legacy `golem-N` that is
+# live AND owned (#1357 transition window), else the repo-scoped name (absent).
+# Never prints another repo's legacy session.
+golem_session_for() {
+    local n="${1#golem-}" root="${2:-}" sess legacy
+    if [ -z "$root" ]; then
+        root="$(repo_root)" || return 1
+    fi
+    sess="$(golem_session_name "$n" "$root")" || return 1
+    if command -v tmux >/dev/null 2>&1 && ! tmux has-session -t "=$sess" 2>/dev/null; then
+        legacy="golem-$n" # lint-allow-golem-session-name: the legacy name, ownership-checked next
+        if tmux has-session -t "=$legacy" 2>/dev/null &&
+            golem_session_owned "$legacy" "$GOLEM_WORKTREE_DIR/issue-$n" "$root"; then
+            sess="$legacy"
+        fi
+    fi
+    command printf '%s\n' "$sess"
+}
+
+# golem_list_sessions [root] — the live golems of THIS repo, one golem ID
+# (`golem-N`, numeric N) per line: every `golem-<key>-<N>` session, plus each
+# legacy `golem-<N>` that golem_session_owned proves is ours. Another repo's
+# sessions — scoped or legacy — are never listed.
+golem_list_sessions() {
+    local root="${1:-}" prefix s n names legacy="" seen=" "
+    command -v tmux >/dev/null 2>&1 || return 0
+    if [ -z "$root" ]; then
+        root="$(repo_root 2>/dev/null)" || return 0
+    fi
+    [ -n "$root" ] || return 0
+    prefix="$(golem_session_name 0 "$root")" || return 0
+    prefix="${prefix%0}"
+    names="$(tmux ls 2>/dev/null)" || return 0
+    while IFS= read -r s; do
+        s="${s%%:*}"
+        case "$s" in
+            "$prefix"*)
+                n="${s#"$prefix"}"
+                case "$n" in '' | *[!0-9]*) continue ;; esac
+                case "$seen" in *" $n "*) continue ;; esac
+                seen="$seen$n "
+                command echo "golem-$n"
+                ;;
+            golem-*)
+                n="${s#golem-}"
+                case "$n" in '' | *[!0-9]*) continue ;; esac
+                legacy="$legacy $n"
+                ;;
+        esac
+    done <<EOF
+$names
+EOF
+    for n in $legacy; do
+        case "$seen" in *" $n "*) continue ;; esac
+        # A legacy name is listed only once it is proven ours.
+        if golem_session_owned "golem-$n" "$GOLEM_WORKTREE_DIR/issue-$n" "$root"; then
+            seen="$seen$n "
+            command echo "golem-$n"
+        fi
+    done
+    return 0
+}
+
 # golem_model_flag — print ` --model "<GOLEM_MODEL>"` when GOLEM_MODEL is set,
 # else nothing. SINGLE SOURCE OF TRUTH for the model-flag shape: golem-launch.sh
 # (both the `print`/launch_line and the `launch` tmux string) splices its

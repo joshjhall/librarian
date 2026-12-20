@@ -99,7 +99,7 @@ plant_relaunch_tmux() {
     command cat >"$sb/bin/tmux" <<EOF
 #!/usr/bin/env bash
 case "\$1" in
-    ls) printf 'golem-42: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 42)' ;;
     capture-pane) command cat "$sb/pane.txt" ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"

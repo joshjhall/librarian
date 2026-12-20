@@ -70,6 +70,17 @@ STUB
     command chmod +x "$1/sleep"
 }
 
+# _gw_session_prefix <root> — the repo-scoped tmux session prefix (#1357) the
+# script derives for a fixture repo: config.sh's own golem_session_name for
+# golem 0, minus the 0. Stubs export it as FAKE_SESS_PFX and translate between
+# it and the `golem-N` ids their knobs use, so a fixture keeps naming golems by
+# id while the script addresses their real, repo-scoped sessions.
+_gw_session_prefix() {
+    local p
+    p="$(. "${GATE_WATCH%/*}/config.sh" && golem_session_name 0 "$1")" || return 1
+    command printf '%s\n' "${p%0}"
+}
+
 # _pane_rc <function-name> <text> — source the script (the main-guard makes it
 # sourceable without running the drive block) in a subshell and call one of its
 # prompt-overlay matchers, echoing the function's exit code. The subshell
@@ -731,6 +742,12 @@ _run_panes_snapshot_tmux() {
     command mkdir -p "$stub_bin"
     real_bash="$(command -v bash)"
     command ln -s "$real_bash" "$stub_bin/bash"
+    # A real repo with git on PATH: the script lists only THIS repo's sessions,
+    # which needs repo_root (#1357).
+    local git_scrub=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
+        GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
+    command ln -s "$(command -v git)" "$stub_bin/git"
+    /usr/bin/env "${git_scrub[@]/#/-u}" git -C "$tmp" init -q 2>/dev/null || return 1
     # Fake tmux: `ls` -> one live golem session; `capture-pane` -> the canned
     # pane text; anything else -> success no-op. Kept bash-3.2 clean.
     #
@@ -745,7 +762,12 @@ _run_panes_snapshot_tmux() {
     command cat >"$stub_bin/tmux" <<'TMUX_STUB'
 #!/usr/bin/env bash
 case "$1" in
-    ls) command printf '%s\n' "${FAKE_TMUX_LS:-golem-9: 1 windows}" ;;
+    # `golem-N:` lines become this repo's scoped sessions (#1357).
+    ls)
+        command printf '%s\n' "${FAKE_TMUX_LS:-golem-9: 1 windows}" | while IFS= read -r _l; do
+            command printf '%s%s\n' "${FAKE_SESS_PFX:-golem-}" "${_l#golem-}"
+        done
+        ;;
     capture-pane)
         _want_t=""
         _target=""
@@ -768,7 +790,8 @@ case "$1" in
                 # which a single-session harness could never catch (#1010
                 # review cycle 2).
                 # The target is the exact pane form `=name:` (#1417).
-                if [ "$_target" != "=${FAKE_PANE_TEXT_S_SESSION:-golem-9}:" ]; then
+                _s_id="${FAKE_PANE_TEXT_S_SESSION:-golem-9}"
+                if [ "$_target" != "=${FAKE_SESS_PFX:-golem-}${_s_id#golem-}:" ]; then
                     exit 0
                 fi
                 command printf '%s\n' "${FAKE_PANE_TEXT_S-${FAKE_PANE_TEXT:-}}"
@@ -789,7 +812,8 @@ TMUX_STUB
     PANES_RC=0
     (
         cd "$tmp" &&
-            bounded_run 30 /usr/bin/env -uBASH_ENV PATH="$stub_bin" \
+            bounded_run 30 /usr/bin/env "${git_scrub[@]/#/-u}" -uBASH_ENV PATH="$stub_bin" \
+                FAKE_SESS_PFX="$(_gw_session_prefix "$tmp")" \
                 FAKE_PANE_TEXT="$pane_text" \
                 FAKE_PANE_TEXT_E="${PANE_TEXT_E-$pane_text}" \
                 FAKE_PANE_TEXT_S="${PANE_TEXT_S-$pane_text}" \
@@ -897,7 +921,7 @@ _run_panes_registry() {
     command cat >"$stub_bin/tmux" <<'TMUX_STUB'
 #!/usr/bin/env bash
 case "$1" in
-    ls) command printf '%s\n' "golem-9: 1 windows" ;;
+    ls) command printf '%s9: 1 windows\n' "$FAKE_SESS_PFX" ;;
     capture-pane) command printf '%s\n' "$FAKE_PANE_TEXT" ;;
     *) exit 0 ;;
 esac
@@ -909,6 +933,7 @@ TMUX_STUB
         cd "$tmp" &&
             bounded_run 60 /usr/bin/env "${git_scrub[@]/#/-u}" -uBASH_ENV \
                 PATH="$stub_bin" FAKE_PANE_TEXT="$pane" \
+                FAKE_SESS_PFX="$(_gw_session_prefix "$tmp")" \
                 GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
                 GOLEM_BLOCK_TTL=3600 GOLEM_STALL_THRESHOLD=1200 \
                 GOLEM_IDLE_ACTIVITY_WINDOW="${GOLEM_IDLE_ACTIVITY_WINDOW:-0}" \

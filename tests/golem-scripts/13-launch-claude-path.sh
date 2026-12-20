@@ -43,7 +43,7 @@ test_launch_claude_path_server_env_missing_warns() {
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" GOLEM_SKIP_CLAUDE_PATH_CHECK= \
         PATH="$sb/bin:$sb/fakebin:$(_path_without_claude)" TMUX_STUB_SHOW_ENV="PATH=$sb/srvbin"
     assert_exit 0 "$RUN_RC" "warn-only: the launch still dispatches (exit 0)"
-    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$sb" 7)" \
         "and new-session is still reached"
     assert_contains "$RUN_OUT" "WARNING \`claude\` is not on the PATH golem-7 will inherit" \
         "a server PATH without claude is announced"
@@ -183,7 +183,7 @@ test_launch_claude_path_probe_hang_is_bounded() {
     assert_exit 0 "$RUN_RC" "a hanging probe still dispatches (exit 0)"
     assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "show-environment -g PATH" \
         "control: the hanging probe was actually reached"
-    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$sb" 7)" \
         "and new-session is reached after it"
     assert_true "[ $elapsed -lt 20 ]" "the probe is bounded (${elapsed}s, stub hangs 30s)"
     assert_contains "$RUN_OUT" "no tmux server answered" \

@@ -4,7 +4,8 @@
 # Replaces the containers `golem-attach` just recipe so the golem flow runs
 # WITHOUT `just`, on host / bare Linux / inside a devcontainer.
 #
-# Tries the golem-N worktree tmux session first; else the container golem's
+# Tries this repo's worktree golem session first (golem_session_for, #1357: the
+# name is repo-scoped, `golem-N` alone may be another repo's); else the container golem's
 # `claude` session via `docker exec` (clean failure if neither exists).
 #
 # Config (env-overridable; defaults in config.sh):
@@ -23,8 +24,10 @@ if ! [[ "$N" =~ ^[0-9]+$ ]]; then
     exit 2
 fi
 
-if tmux has-session -t "=golem-$N" 2>/dev/null; then
-    exec tmux attach -t "=golem-$N"
+# The repo-scoped session (#1357): `golem-N` alone may be another repo's golem.
+sess="$(golem_session_for "$N")" || sess=""
+if [ -n "$sess" ] && tmux has-session -t "=$sess" 2>/dev/null; then
+    exec tmux attach -t "=$sess"
 fi
 
 root="$(repo_root)"

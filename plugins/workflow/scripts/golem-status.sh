@@ -149,17 +149,12 @@ _owner_tag() {
 }
 
 # status_sessions — live golem-N sessions in this caller's view, one per line.
-# Not golem-owner.sh's owner_list_sessions: that reaches grep via `command
-# grep`, which this script's stripped-PATH envelope (#443) cannot resolve, and
-# it would then list nothing. The listing uses the resolved $GREP; the verdict
-# is delegated to owner_visible, so the rule stays in one copy.
+# golem-owner.sh's owner_list_sessions, now that its enumerator is config.sh's
+# pure-bash golem_list_sessions (#1357): it no longer reaches an external grep
+# this script's stripped-PATH envelope (#443) could not resolve, and it lists
+# only THIS repo's golems — another repo's same-numbered session is not ours.
 status_sessions() {
-    command -v tmux >/dev/null 2>&1 || return 0
-    local s
-    tmux ls 2>/dev/null | "$GREP" -oE '^golem-[0-9]+' | while IFS= read -r s; do
-        owner_visible "$s" "$OWNER_ALL" && command echo "$s"
-    done
-    return 0
+    owner_list_sessions "$OWNER_ALL"
 }
 
 # Checkpoint change-suppression state (#488). In a long-lived `--watch` loop the

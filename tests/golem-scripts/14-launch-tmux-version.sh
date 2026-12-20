@@ -53,7 +53,7 @@ test_launch_tmux_version_at_floor_dispatches() {
         new_sandbox sb
         run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_VERSION="$v"
         assert_exit 0 "$RUN_RC" "tmux $v dispatches (exit 0)"
-        assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+        assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$sb" 7)" \
             "tmux $v reaches new-session"
         assert_not_contains "$RUN_OUT" "REFUSING" "tmux $v raises no refusal"
     done
@@ -66,12 +66,12 @@ test_launch_tmux_version_unreadable_fails_open() {
     new_sandbox sb
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_VERSION=openbsd-7.4
     assert_exit 0 "$RUN_RC" "an unparseable version dispatches (exit 0)"
-    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$sb" 7)" \
         "and reaches new-session"
     new_sandbox sb
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_VERSION_RC=1
     assert_exit 0 "$RUN_RC" "a failing tmux -V dispatches (exit 0)"
-    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$sb" 7)" \
         "and reaches new-session"
 }
 
@@ -87,7 +87,7 @@ test_launch_tmux_version_hang_is_bounded() {
     assert_exit 0 "$RUN_RC" "a hanging tmux -V still dispatches (exit 0)"
     assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "-V" \
         "control: the hanging -V was actually reached"
-    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$sb" 7)" \
         "and new-session is reached after it"
     assert_not_contains "$RUN_OUT" "REFUSING" "a timed-out -V raises no refusal"
     assert_true "[ $elapsed -lt 20 ]" "the -V probe is bounded (${elapsed}s, stub hangs 30s)"

@@ -1,7 +1,7 @@
 # Orchestrate — Golem Ownership
 
 Several `/workflow:orchestrate` sessions can share one host, one per repo or
-area, and every golem is a host-global `golem-N` tmux session. So every golem
+area, and every golem is a tmux session on the one host server. So every golem
 records the orchestrator that owns it, and **an orchestrator acts only on golems
 it owns** unless a human has approved or directed otherwise (#1360). Without
 that, one orchestrator's gate-watch surfaces another's plan gate, and nothing
@@ -77,7 +77,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action rebase
 ```
 
 On exit **4, stop**. Do not act on that golem. Never send a bare
-`tmux send-keys -t =golem-{N}: …` either, because it skips the guard. Use
+`tmux send-keys -t ={SESSION}: …` either, because it skips the guard. Use
 `golem-mode-check.sh verify-send {N} <keys>` instead.
 
 ## The override: human approval only

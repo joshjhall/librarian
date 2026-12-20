@@ -66,6 +66,10 @@
 #                    read prompt. Recommends the exact JSON per scope, remembers
 #                    a decline, NEVER writes settings. See plugin-dir-access.sh.
 #
+#   5. session <N> — print the tmux session of this repo's golem N (#1357). The
+#                    name is repo-scoped, `golem-<repo-key>-<N>`, because tmux
+#                    sessions are host-global while issue numbers are per repo.
+#
 # Required launch permission rules (all three — dispatch, list, teardown):
 #   Bash(tmux new-session:*)   Bash(tmux ls:*)   Bash(tmux kill-session:*)
 #
@@ -681,7 +685,9 @@ launch_line() {
     # SKILL.md Phase D / mode-protocol.md § Supervised launch. `sh -c` as its
     # own argv words: tmux execs a multi-word command directly but hands a
     # single string to the operator's default-shell, which may be fish/csh (#1159).
-    local model_flag id orch_env="" stamps="" opt val
+    local model_flag id orch_env="" stamps="" opt val sess
+    # Repo-scoped session name (#1357): `golem-N` alone collided across repos.
+    sess="$(golem_session_name "$n" "$root")"
     model_flag="$(golem_model_flag)"
     # Owner stamps (#1360): the same -e and session options `launch` sets,
     # chained after the new-session so a pasted runbook line records the owner
@@ -691,10 +697,10 @@ launch_line() {
     while IFS="$_TAB" read -r opt val; do
         # _sh_quote, not literal "…": the status dir is a repo PATH, which may
         # carry `$`, a backtick or `"` that a pasted line would expand.
-        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =golem-$n: $opt $(_sh_quote "$val")"
+        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =$sess: $opt $(_sh_quote "$val")"
     done < <(golem_stamps "$id" "$root")
     command printf '%s' \
-        "tmux new-session -d -s golem-$n -c \"$wt\" -e GOLEM_ID=golem-$n$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
+        "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
 }
 
 # golem_stamps <id> <root> — the tmux session options a golem is stamped with
@@ -737,6 +743,19 @@ case "$cmd" in
         # `launch` does not repeat it on every dispatch.
         plugin_dir_cmd check || true
         preflight
+        ;;
+    session)
+        # The ONE CLI spelling of a golem's tmux session (#1357), for prose and
+        # agents: prints the live session of this repo's golem N (the scoped
+        # name, or a legacy `golem-N` proven ours). Address it as `={SESSION}`
+        # (session commands) or `={SESSION}:` (pane commands).
+        N="${2:-}"
+        if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            command echo "golem-launch: session needs an issue number, got '$N'" >&2
+            exit 2
+        fi
+        golem_session_for "$N"
+        exit $?
         ;;
     plugin-dir)
         plugin_dir_cmd "${2:-check}"
@@ -789,6 +808,16 @@ case "$cmd" in
         wt="$root/$GOLEM_WORKTREE_DIR/issue-$N"
         if [ ! -d "$wt" ]; then
             command echo "golem-launch: worktree $wt missing — run worktree-new.sh $N first" >&2
+            exit 2
+        fi
+        # Repo-scoped session name (#1357). A pre-#1357 `golem-N` that is live
+        # AND proven ours is this same golem still running: refuse rather than
+        # start a second one under the new name. Another repo's legacy session
+        # resolves to the scoped name here, so it no longer blocks this launch.
+        SESS="$(golem_session_name "$N" "$root")"
+        live_sess="$(golem_session_for "$N" "$root")"
+        if [ "$live_sess" != "$SESS" ]; then
+            command echo "golem-launch: REFUSING golem-$N — this worktree's golem is already running in legacy tmux session $live_sess (#1357); let it finish or tear it down with worktree-rm.sh $N" >&2
             exit 2
         fi
         # Resolve the auth token (#244) and write it to a private file the
@@ -889,28 +918,28 @@ case "$cmd" in
         # Likewise the owner pin (#1360): it rides -e above, and frozen into the
         # server's global env it would mis-attribute a later human-launched golem.
         export -n GOLEM_ORCHESTRATOR 2>/dev/null || true
-        if ! tmux new-session -d -s "golem-$N" -c "$wt" "${env_args[@]}" sh -c \
+        if ! tmux new-session -d -s "$SESS" -c "$wt" "${env_args[@]}" sh -c \
             "${auth_prefix}claude$MODEL_FLAG --permission-mode auto '/workflow:next-issue $N --level $LEVEL' ; claude$MODEL_FLAG --permission-mode auto '/workflow:ship-issue'"; then
             # The session never ran, so nothing will source-and-delete the file.
             [ -n "$auth_file" ] && command rm -f "$auth_file"
             command echo "golem-launch: tmux new-session failed for golem-$N" >&2
             exit 1
         fi
-        # `=golem-N:` (#1416): set-option resolves -t as a PANE target, where a
-        # bare `=golem-N` fails "no such session"; the colon keeps exact matching.
+        # `=<session>:` (#1416): set-option resolves -t as a PANE target, where a
+        # bare `=<session>` fails "no such session"; the colon keeps exact matching.
         # Stamp the owner on the session (#1360). Warn-only: the golem is already
         # running, and an unstamped golem reads as `owner: unknown`, which every
         # write still guards — failing a live dispatch over a label would be worse.
         while IFS="$_TAB" read -r opt val; do
             [ -n "$opt" ] || continue
-            if ! tmux set-option -t "=golem-$N:" "$opt" "$val" >/dev/null 2>&1; then
+            if ! tmux set-option -t "=$SESS:" "$opt" "$val" >/dev/null 2>&1; then
                 command echo "golem-launch: WARNING could not set $opt on golem-$N (#1360); without @golem_orchestrator it reads as owner: unknown" >&2
             fi
         done < <(golem_stamps "$orch_id" "$root")
-        command echo "golem-launch: started golem-$N in $wt"
+        command echo "golem-launch: started golem-$N (tmux session $SESS) in $wt"
         ;;
     *)
-        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M] | plugin-dir [check|decline|undecline]}" >&2
+        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M] | session <N> | plugin-dir [check|decline|undecline]}" >&2
         exit 2
         ;;
 esac

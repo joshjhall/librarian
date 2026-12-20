@@ -172,6 +172,15 @@ inbox_in() {
             "$REAL_BASH" "$INBOX" "$@" >/dev/null 2>&1) || true
 }
 
+# sb_session <sandbox> <N> — the repo-scoped tmux session name (#1357) the
+# scripts under test derive for golem N of <sandbox>: config.sh's own
+# golem_session_name, run from inside the sandbox so repo_root resolves exactly
+# as theirs does. The SHAPE is pinned separately (31-config-session-name.sh);
+# fixtures use this so they address the session the scripts really target.
+sb_session() {
+    (cd "$1" && . "$SCRIPTS/config.sh" && golem_session_name "$2")
+}
+
 # plant_tmux_stub <sandbox> — write $sb/bin/tmux that appends its args to
 # $sb/tmux-args.log then exits 0 (never spawns a session). Returns the dir to
 # prepend to PATH via stdout is unnecessary; callers use "$sb/bin".

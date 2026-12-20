@@ -49,7 +49,7 @@ plant_mode_tmux() {
 #!/usr/bin/env bash
 # Test stub: a scriptable tmux for the mode-check tests.
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
     capture-pane) command cat "$panefile" ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
@@ -82,17 +82,17 @@ plant_mode_tmux2() {
 #!/usr/bin/env bash
 # Test stub: two golem sessions with independent panes.
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\ngolem-8: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' '$(sb_session "$sb" 8)' ;;
     capture-pane)
         case "\$*" in
-            *golem-8*) command cat "$paneB" ;;
+            *'$(sb_session "$sb" 8)'*) command cat "$paneB" ;;
             *) command cat "$paneA" ;;
         esac
         ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
         case "\$*" in
-            *golem-8*)
+            *'$(sb_session "$sb" 8)'*)
                 if [ -n "$flipB" ] && [ -f "$flipB" ]; then
                     printf 'work\n\n> \n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$paneB"
                     command rm -f "$flipB"
@@ -414,7 +414,7 @@ test_mode_fix_unknown_pane_is_not_a_confirmed_fix() {
     command cat >"$sb/bin/tmux" <<EOF
 #!/usr/bin/env bash
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
     capture-pane) command cat "$sb/pane.txt" ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
@@ -534,7 +534,7 @@ plant_text_tmux() {
 #!/usr/bin/env bash
 # Test stub: a composer that needs <needed> Enters before it submits.
 case "\$1" in
-    ls) printf 'golem-7: 1 windows\n' ;;
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
     capture-pane) command cat "$panefile" ;;
     send-keys)
         printf '%s\n' "\$*" >>"$sb/send-keys.log"

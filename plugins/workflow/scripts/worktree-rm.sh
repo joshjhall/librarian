@@ -6,7 +6,8 @@
 # runs WITHOUT `just`, on host / bare Linux / inside a devcontainer.
 #
 # Removes <GOLEM_WORKTREE_DIR>/issue-N, deletes branch <GOLEM_BRANCH_PREFIX>N,
-# and kills the golem's tmux session golem-N (idempotent — ignore-if-absent),
+# and kills the golem's repo-scoped tmux session (golem_session_name, #1357;
+# idempotent — ignore-if-absent; never a session another worktree owns),
 # so worktree teardown and session teardown are ONE step and finished golems
 # don't linger in `tmux ls` / golem-status.sh after a merge+prune (#27).
 # Refuses to remove a worktree with uncommitted changes (re-run after
@@ -76,7 +77,7 @@
 # that branch only when it is merged into GOLEM_BASE_REF. Every refusal above is
 # shared verbatim by both modes, so the name path is not a #662 bypass.
 #
-# OWNERSHIP (#1360): in issue mode the teardown kills tmux session golem-N, so
+# OWNERSHIP (#1360): in issue mode the teardown kills the golem's session, so
 # it passes golem-owner.sh's owner_require BEFORE any destructive step — a
 # golem another orchestrator owns (or one with no recorded owner) is refused
 # with exit 4 and nothing is removed, unless `--cross-owner <reason>` is given,
@@ -945,8 +946,23 @@ tmux_kill_outcome() {
 # strand a removed worktree behind a non-zero exit. The `*)` arm is reserved for
 # an internal-contract violation — never a duplicate of a real outcome, so a
 # future typo in the helper cannot masquerade as one (#542).
-sess="golem-$N"
-if command -v tmux >/dev/null 2>&1; then
+#
+# Repo-scoped name, ownership-checked (#1357). tmux sessions are global to the
+# host, so a bare `golem-$N` named ANOTHER repo's golem for the same issue number
+# and this unconditional kill took it down mid-run. The session is now
+# `golem_session_name` (repo key + N), and before any kill golem_session_owned
+# reads who it belongs to:
+#   - the repo-scoped name is killed unless the probe READS a foreign owner.
+#     Absent or unreadable still kills unconditionally — the #486 race is about
+#     exactly a session the probe cannot see yet, and the name itself already
+#     embeds this repo's key;
+#   - a legacy `golem-N` (launched before #1357) is killed ONLY on a positive
+#     ownership match. Foreign or unverifiable, it is refused with a WARNING:
+#     a leaked session is recoverable, another repo's killed golem is not.
+#
+# kill_golem_session <session> — the unconditional, classified kill.
+kill_golem_session() {
+    local sess="$1" tmux_rc tmux_err tmux_err_safe
     # LC_ALL=C so the `(<strerror>)` parenthetical tmux appends to a connect
     # failure is guaranteed English — it is libc-translated, and the classifier's
     # no-such-file match would miss under a non-English locale, warning on every
@@ -1014,6 +1030,31 @@ if command -v tmux >/dev/null 2>&1; then
             ;;
         *)
             command echo "worktree-rm: ERROR: internal — tmux_kill_outcome returned an unknown outcome" >&2
+            ;;
+    esac
+}
+
+sess="$(golem_session_name "$N" "$root")"
+if command -v tmux >/dev/null 2>&1; then
+    own_rc=0
+    golem_session_owned "$sess" "$wt" "$root" || own_rc=$?
+    if [ "$own_rc" -eq 1 ]; then
+        command echo "worktree-rm: WARNING: not killing tmux session $sess — it is not $wt's golem (its session path points elsewhere)" >&2
+    else
+        kill_golem_session "$sess"
+    fi
+    legacy_sess="golem-$N" # lint-allow-golem-session-name: the pre-#1357 name, ownership-checked
+    own_rc=0
+    golem_session_owned "$legacy_sess" "$wt" "$root" || own_rc=$?
+    case "$own_rc" in
+        0) kill_golem_session "$legacy_sess" ;;
+        1)
+            command echo "worktree-rm: WARNING: not killing legacy tmux session $legacy_sess — it belongs to another worktree or repo (#1357)" >&2
+            ;;
+        *)
+            if tmux has-session -t "=$legacy_sess" 2>/dev/null; then
+                command echo "worktree-rm: WARNING: not killing legacy tmux session $legacy_sess — its owner could not be read (#1357); kill it by hand if it is this golem" >&2
+            fi
             ;;
     esac
 fi

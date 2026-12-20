@@ -51,7 +51,7 @@ test_launch_auth_cache_injects_token() {
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
     # Control: the stub really logged this dispatch, so the absences below
     # cannot pass on an empty log.
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "sk-secret-tok-244" "the token is in NO tmux argv (#1153)"
     assert_not_contains "$log" "ANTHROPIC_AUTH_TOKEN" "no -e ANTHROPIC_AUTH_TOKEN arg (#1153)"
     assert_contains "$log" "golem-auth." "the argv carries only the token file's path"
@@ -102,7 +102,7 @@ test_launch_auth_inherited_base_url_survives_stale_server_env() {
         ANTHROPIC_AUTH_TOKEN=sk-inherited-1163 ANTHROPIC_BASE_URL=https://launcher.example # gitleaks:allow (fake fixture token)
     assert_exit 0 "$RUN_RC" "launch with an inherited token + base URL dispatches (exit 0)"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "launcher.example" "the base URL is in no tmux argv"
     _run_session_cmd "$sb" ANTHROPIC_BASE_URL=https://stale.example
     assert_equals "sk-inherited-1163|https://launcher.example" \
@@ -174,7 +174,7 @@ test_launch_auth_base_url_quoting_and_no_token_boundary() {
     assert_exit 0 "$RUN_RC" "URL-only launch dispatches (exit 0)"
     assert_not_contains "$RUN_OUT" "WARNING" "a written URL-only file warns about nothing"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_contains "$log" "golem-auth." "no token + launcher URL → a URL-only file is sourced (#1170)"
     assert_not_contains "$log" "launcher.example" "the URL rides the file, never argv"
     local authf
@@ -411,7 +411,7 @@ test_launch_auth_unwritable_tmpdir_refuses_launch() {
     run_launch_auth "$ctl" OP_SECRETS_CACHE="$ctl/no-such-cache" \
         ANTHROPIC_AUTH_TOKEN=sk-nowhere-1160 # gitleaks:allow (fake fixture token)
     assert_exit 0 "$RUN_RC" "control: a writable TMPDIR dispatches (exit 0)"
-    assert_contains "$(command cat "$ctl/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+    assert_contains "$(command cat "$ctl/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$ctl" 7)" \
         "control: the tmux stub logs a dispatch in this sandbox shape"
     new_sandbox sb
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMPDIR="$sb/no-such-dir" \
@@ -421,8 +421,9 @@ test_launch_auth_unwritable_tmpdir_refuses_launch() {
     assert_contains "$RUN_OUT" "TMPDIR" "points the operator at TMPDIR"
     assert_not_contains "$RUN_OUT" "started golem-7" "a refused launch does not claim it started"
     assert_not_contains "$RUN_OUT" "sk-nowhere-1160" "the refusal does not echo the token"
-    log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_equals "" "$log" "tmux is never invoked, so no session starts tokenless"
+    # The read-only `has-session` legacy-name probe (#1357) starts no server.
+    log="$(command grep -v -e '^has-session ' "$sb/tmux-args.log" 2>/dev/null || true)"
+    assert_equals "" "$log" "tmux is never invoked beyond probes, so no session starts tokenless"
     assert_not_contains "$log" "sk-nowhere-1160" "no argv fallback for the token"
 }
 
@@ -434,7 +435,7 @@ test_launch_auth_unwritable_tmpdir_without_token_still_dispatches() {
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMPDIR="$sb/no-such-dir"
     assert_exit 0 "$RUN_RC" "no token + unwritable TMPDIR still dispatches (exit 0)"
     assert_not_contains "$RUN_OUT" "REFUSING" "nothing resolved, so nothing to refuse over"
-    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s golem-7" \
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "new-session -d -s $(sb_session "$sb" 7)" \
         "the dispatch reaches tmux"
 }
 
@@ -451,7 +452,7 @@ test_launch_auth_url_only_unwritable_tmpdir_warns_and_dispatches() {
     assert_contains "$RUN_OUT" "ANTHROPIC_BASE_URL" "the warning names what was not delivered"
     assert_not_contains "$RUN_OUT" "REFUSING" "a URL-only write failure never refuses"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "the dispatch reaches tmux"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "the dispatch reaches tmux"
     assert_not_contains "$log" "golem-auth." "no file was written, so none is sourced"
     assert_not_contains "$log" "launcher.example" "no argv fallback for the URL"
 }
@@ -504,9 +505,10 @@ _assert_refused_without_token_file() {
         "$arm control: the stub ran on the created token file"
     assert_equals "" "$(command ls "$sb"/golem-auth.* 2>/dev/null)" \
         "$arm: the partial token file is removed"
-    # The read-only `-V` probe (#1177) starts no server; anything else would.
-    log="$(command grep -v -x -e '-V' "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_equals "" "$log" "$arm: tmux is never invoked beyond the -V probe"
+    # The read-only `-V` (#1177) and `has-session` (#1357) probes start no
+    # server; anything else would.
+    log="$(command grep -v -x -e '-V' -e 'has-session -t =.*' "$sb/tmux-args.log" 2>/dev/null || true)"
+    assert_equals "" "$log" "$arm: tmux is never invoked beyond the -V and has-session probes"
     assert_not_contains "$RUN_OUT" "$token" "$arm: the refusal does not echo the token"
 }
 
@@ -551,7 +553,7 @@ _assert_url_only_warned_without_file() {
     assert_equals "" "$(command ls "$sb"/golem-auth.* 2>/dev/null)" \
         "$arm: the partial URL-only file is removed"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "$arm: the dispatch reaches tmux"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "$arm: the dispatch reaches tmux"
     assert_not_contains "$log" "golem-auth." "$arm: no file was written, so none is sourced"
     assert_not_contains "$log" "launcher.example" "$arm: no argv fallback for the URL"
 }
@@ -591,7 +593,7 @@ test_launch_auth_tmux_failure_without_token_exits_1() {
     assert_contains "$RUN_OUT" "tmux new-session failed for golem-7" "names the failed dispatch"
     assert_not_contains "$RUN_OUT" "started golem-7" "a failed dispatch does not claim it started"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: tmux was invoked"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: tmux was invoked"
     assert_not_contains "$log" "golem-auth." "control: no token file was handed to tmux"
     assert_equals "" "$(command ls "$sb"/golem-auth.* 2>/dev/null)" "no token file is left"
 }
@@ -622,14 +624,14 @@ test_launch_auth_no_source_no_injection() {
     assert_exit 0 "$RUN_RC" "launch with no token source dispatches (exit 0)"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
     argv="$(command cat "$sb/argv.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "no token file is handed to tmux when none resolves"
     assert_not_contains "$RUN_OUT" "WARNING" "no warning when there is no cache marker"
     assert_equals "1" "$(command printf '%s\n' "$argv" | command grep -c '^-e$')" \
         "exactly one -e (GOLEM_ID) with no identity and no token (#1360)"
     assert_not_contains "$log" "GOLEM_ORCHESTRATOR" "no owner env var with no identity (#1360)"
     assert_not_contains "$log" "@golem_orchestrator" "no owner option with no identity (#1360)"
-    assert_contains "$log" "set-option -t =golem-7: @golem_status_dir " \
+    assert_contains "$log" "set-option -t =$(sb_session "$sb" 7): @golem_status_dir " \
         "the status dir is stamped even without an owner (#1360)"
 
     # A SET-but-empty launcher URL is no URL (#1170): the `:-` test must not read
@@ -638,7 +640,7 @@ test_launch_auth_no_source_no_injection() {
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" ANTHROPIC_BASE_URL=
     assert_exit 0 "$RUN_RC" "an empty launcher URL with no token dispatches (exit 0)"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "an empty launcher URL writes no file"
     assert_not_contains "$RUN_OUT" "WARNING" "an empty launcher URL warns about nothing"
 }
@@ -659,13 +661,13 @@ test_launch_stamps_owner() {
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
     argv="$(command cat "$sb/argv.log" 2>/dev/null || true)"
     envlog="$(command cat "$sb/env.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_contains "$(command printf '%s\n' "$argv" | command grep -A1 '^-e$')" \
         "GOLEM_ORCHESTRATOR=orch-a" "-e GOLEM_ORCHESTRATOR=orch-a is one -e pair"
-    assert_contains "$log" "set-option -t =golem-7: @golem_orchestrator orch-a" \
+    assert_contains "$log" "set-option -t =$(sb_session "$sb" 7): @golem_orchestrator orch-a" \
         "the owner is stamped as a session option"
     assert_not_contains "$log" "sess-b" "the explicit pin outranks CLAUDE_CODE_SESSION_ID"
-    assert_contains "$log" "set-option -t =golem-7: @golem_status_dir " "the status dir is stamped"
+    assert_contains "$log" "set-option -t =$(sb_session "$sb" 7): @golem_status_dir " "the status dir is stamped"
     assert_not_empty "$envlog" "control: the new-session env was captured"
     assert_not_contains "$envlog" "GOLEM_ORCHESTRATOR=" \
         "the pin is un-exported before tmux, so no server env can freeze it"
@@ -708,7 +710,7 @@ EOF
         OP_ANTHROPIC_AUTH_TOKEN_REF="op://vault/anthropic/token"
     assert_exit 0 "$RUN_RC" "a hanging op read is bounded — dispatch still completes (exit 0)"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "a timed-out op read hands tmux no token file"
 }
 
@@ -723,7 +725,7 @@ test_launch_auth_cache_marker_no_token_warns() {
     assert_exit 0 "$RUN_RC" "an empty cache still dispatches (exit 0)"
     assert_contains "$RUN_OUT" "WARNING" "warns when a cache marker is present but no token resolves"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "no token file for an empty token"
 
     # With a launcher URL the URL-only file is written (#1170), and the token
@@ -744,7 +746,7 @@ test_launch_auth_cache_marker_no_token_warns() {
     assert_exit 0 "$RUN_RC" "a URL-only cache still dispatches (exit 0)"
     assert_contains "$RUN_OUT" "no ANTHROPIC_AUTH_TOKEN resolvable" "control: the cache was read and yielded no token"
     log="$(command cat "$sb/tmux-args.log" 2>/dev/null || true)"
-    assert_contains "$log" "new-session -d -s golem-7" "control: the tmux argv was logged"
+    assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "a tokenless cache's URL never produces a file"
 }
 

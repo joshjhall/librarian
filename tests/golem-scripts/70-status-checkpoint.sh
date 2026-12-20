@@ -516,10 +516,12 @@ EOF
     # golem-status.sh scans `tmux ls | grep -oE '^golem-[0-9]+'`, so the stub
     # prints one matching line for `ls` and nothing for other subcommands.
     command mkdir -p "$sb/bin"
-    command cat >"$sb/bin/tmux" <<'EOF'
+    # The repo-scoped session name (#1357) golem-status resolves for golem-42.
+    s42="$(sb_session "$sb" 42)"
+    command cat >"$sb/bin/tmux" <<EOF
 #!/usr/bin/env bash
-case "$1" in
-    ls) printf 'golem-42: 1 windows\n' ;;
+case "\$1" in
+    ls) printf '%s: 1 windows\n' '$s42' ;;
 esac
 exit 0
 EOF
@@ -892,10 +894,12 @@ test_status_checkpoint_live_tail_row() {
 EOF
     # A tmux stub listing golem-77 alive (no cache file for it → a (live) row).
     command mkdir -p "$sb/bin"
-    command cat >"$sb/bin/tmux" <<'EOF'
+    # The repo-scoped session name (#1357) golem-status resolves for golem-77.
+    s77="$(sb_session "$sb" 77)"
+    command cat >"$sb/bin/tmux" <<EOF
 #!/usr/bin/env bash
-case "$1" in
-    ls) printf 'golem-77: 1 windows\n' ;;
+case "\$1" in
+    ls) printf '%s: 1 windows\n' '$s77' ;;
 esac
 exit 0
 EOF
@@ -1016,10 +1020,12 @@ test_status_checkpoint_container_never_gone() {
     # reachable) — the condition under which session_gone would fire for a row
     # with no matching session. The container must be exempt regardless.
     command mkdir -p "$sb/bin"
-    command cat >"$sb/bin/tmux" <<'EOF'
+    # The repo-scoped session name (#1357) golem-status resolves for golem-42.
+    s42="$(sb_session "$sb" 42)"
+    command cat >"$sb/bin/tmux" <<EOF
 #!/usr/bin/env bash
-case "$1" in
-    ls) printf 'golem-42: 1 windows\n' ;;
+case "\$1" in
+    ls) printf '%s: 1 windows\n' '$s42' ;;
 esac
 exit 0
 EOF
@@ -1084,10 +1090,12 @@ EOF
     # A tmux stub with a live sibling golem-42 — the exact condition under which
     # the "?"-as-wildcard glob would false-match and flag the issue-less row gone.
     command mkdir -p "$sb/bin"
-    command cat >"$sb/bin/tmux" <<'EOF'
+    # The repo-scoped session name (#1357) golem-status resolves for golem-42.
+    s42="$(sb_session "$sb" 42)"
+    command cat >"$sb/bin/tmux" <<EOF
 #!/usr/bin/env bash
-case "$1" in
-    ls) printf 'golem-42: 1 windows\n' ;;
+case "\$1" in
+    ls) printf '%s: 1 windows\n' '$s42' ;;
 esac
 exit 0
 EOF
@@ -1449,7 +1457,7 @@ EOF
 # Internals are `_sos_`-prefixed: printf -v into the caller's name would land in
 # a same-named local here instead (the caller passes `sb`).
 _status_owner_sandbox() {
-    local __out="$1" _sos_sb sd
+    local __out="$1" _sos_sb sd _sos_pfx
     new_sandbox _sos_sb
     sd="$_sos_sb/.worktrees/.status"
     command printf '%s\n' '{"golem":"golem-1","issue":1,"state":"impl","orchestrator":"me"}' >"$sd/golem-1.json"
@@ -1458,16 +1466,21 @@ _status_owner_sandbox() {
     command printf '%s\n' '{"golem":"golem-5","issue":5,"state":"impl","orchestrator":"me"}' >"$sd/golem-5.json"
     command printf '%s\n' '{"golem":"golem-2","event":"gate","message":"g2 push"}' >"$sd/feed.jsonl"
     command mkdir -p "$_sos_sb/bin"
-    command cat >"$_sos_sb/bin/tmux" <<'EOF'
-#!/usr/bin/env bash
+    # Sessions carry the repo-scoped name (#1357); the stub maps a target back
+    # to its golem id, so the cases below stay keyed on golem-N.
+    _sos_pfx="$(sb_session "$_sos_sb" 0)"
+    _sos_pfx="${_sos_pfx%0}"
+    command printf '#!/usr/bin/env bash\nP=%s\n' "'$_sos_pfx'" >"$_sos_sb/bin/tmux"
+    command cat >>"$_sos_sb/bin/tmux" <<'EOF'
 _t=""
 _want=""
 for _a in "$@"; do
-    if [ -n "$_want" ] && [ -z "$_t" ]; then _t="${_a#=}"; fi
+    if [ -n "$_want" ] && [ -z "$_t" ]; then _t="${_a#=}"; _t="${_t%:}"; fi
     [ "$_a" = "-t" ] && _want=1
 done
+case "$_t" in "$P"*) _t="golem-${_t#"$P"}" ;; esac
 case "$1" in
-    ls) printf '%s\n' 'golem-1: 1 windows' 'golem-2: 1 windows' 'golem-3: 1 windows' ;;
+    ls) printf '%s\n' "${P}1: 1 windows" "${P}2: 1 windows" "${P}3: 1 windows" ;;
     has-session)
         case "$_t" in golem-1 | golem-2 | golem-3) exit 0 ;; esac
         exit 1

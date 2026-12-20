@@ -270,11 +270,11 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/golem-launch.sh launch {N} --level {L}
 
 where `{L}` is the run's chosen autonomy level (L1–L4). Omit `--level` and the
 launcher defaults to `4` (`GOLEM_LEVEL` is the env fallback). It runs exactly
-the bare new-session below (one issue per call), with `{L}` substituted for the
-level:
+the bare new-session below (one issue per call), `{L}` the level and `{SESSION}`
+the repo-scoped name `golem-launch.sh session {N}` prints (#1357):
 
 ```bash
-tmux new-session -d -s golem-{N} -c .worktrees/issue-{N} -e GOLEM_ID=golem-{N} \
+tmux new-session -d -s {SESSION} -c .worktrees/issue-{N} -e GOLEM_ID=golem-{N} \
   sh -c "claude --permission-mode auto '/workflow:next-issue {N} --level {L}' ; claude --permission-mode auto '/workflow:ship-issue'"
 ```
 
@@ -340,7 +340,7 @@ gain a feed. Monitoring and intervention are separate channels:
   alt-screen and `tmux capture-pane` returns it reliably. That makes pane-state a
   legitimate co-equal gate channel — see **Gate-watch contract** below.
 - **Intervene (on demand):** when `${CLAUDE_PLUGIN_ROOT}/scripts/golem-status.sh` flags a golem BLOCKED, run
-  `${CLAUDE_PLUGIN_ROOT}/scripts/golem-attach.sh {N}` to attach its real TTY (worktree session `golem-{N}`,
+  `${CLAUDE_PLUGIN_ROOT}/scripts/golem-attach.sh {N}` to attach its real TTY (its repo-scoped tmux session,
   or a container golem's `claude` session via `docker exec`), answer the
   high-risk prompt — **or, for a plan-gated golem (medium+/critical), review,
   refine, and approve the plan at its `ExitPlanMode` checkpoint** — and detach.
@@ -636,9 +636,9 @@ holds (any one missing ⇒ keep waiting and keep surfacing):
 First **stop the golem** — this step is realization-specific (mirroring
 `container-protocol.md` § Teardown):
 
-- **Worktree golem (Mode 2)** — `tmux kill-session -t =golem-{N}`. (This is the
-  mid-flight takeover, before merge/prune, so kill the `golem-{N}` session
-  directly rather than via `worktree-rm.sh`.)
+- **Worktree golem (Mode 2)** — `tmux kill-session -t ={SESSION}` (from
+  `golem-launch.sh session {N}`). This is the mid-flight takeover, before
+  merge/prune, so kill it directly rather than via `worktree-rm.sh`.
 - **Container golem (Mode 3)** — there is **no** host `golem-{N}` session to
   kill (its Claude session is `claude` inside the container, reached via
   `docker exec`). Stop the container instead:

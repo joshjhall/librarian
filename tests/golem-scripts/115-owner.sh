@@ -36,6 +36,8 @@ _OW_GATE="gate-1784398516-abcd"
 #   OW_SESSIONS  space-separated live sessions (`ls`, `has-session`, kill)
 #   OW_OWNERS    space-separated golem-N=<owner> (`@golem_orchestrator`)
 #   OW_SB        the sandbox; `@golem_status_dir` answers $OW_SB/peer-status
+# Knobs name golem IDs (`golem-7`); the stub lists and answers them under the
+# sandbox's repo-scoped session names (#1357), the names the scripts target.
 # capture-pane prints $OW_SB/pane.txt. Every send-keys is logged to
 # send-keys.log and repaints the pane with a fresh counter line: a `-l` payload
 # fills the composer, anything else empties it — so verify-send sees the pane
@@ -44,10 +46,20 @@ _ow_tmux() {
     local sb="$1"
     command mkdir -p "$sb/bin" "$sb/peer-status"
     command printf 'work output 0\n\n\342\235\257\302\240\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$sb/pane.txt"
+    local pfx
+    pfx="$(sb_session "$sb" 0)"
+    command printf '%s\n' "${pfx%0}" >"$sb/ow-pfx"
     command cat >"$sb/bin/tmux" <<'EOF'
 #!/usr/bin/env bash
 # Test stub (#1360): sessions and owners from env knobs; never a real server.
 sb="$OW_SB"
+P="$(cat "$sb/ow-pfx")"
+# _id <target> — the golem ID a `=<session>[:]` target addresses, or "".
+_id() {
+    t="${1#=}"
+    t="${t%:}"
+    case "$t" in "$P"*) printf 'golem-%s\n' "${t#"$P"}" ;; esac
+}
 _owner() {
     for kv in $OW_OWNERS; do
         [ "${kv%%=*}" = "$1" ] && printf '%s\n' "${kv#*=}"
@@ -55,7 +67,7 @@ _owner() {
     return 0
 }
 _live() {
-    for s in $OW_SESSIONS; do [ "=$s" = "$1" ] && return 0; done
+    for s in $OW_SESSIONS; do [ "$s" = "$(_id "$1")" ] && return 0; done
     return 1
 }
 _repaint() {
@@ -77,11 +89,11 @@ case "$1" in
         ;;
 esac
 case "$1" in
-    ls) for s in $OW_SESSIONS; do printf '%s: 1 windows\n' "$s"; done ;;
+    ls) for s in $OW_SESSIONS; do printf '%s%s: 1 windows\n' "$P" "${s#golem-}"; done ;;
     has-session) _live "$3" || exit 1 ;;
     show-options)
         case "$5" in
-            @golem_orchestrator) t="${4#=}" && _owner "${t%:}" ;;
+            @golem_orchestrator) _owner "$(_id "$4")" ;;
             @golem_status_dir) printf '%s\n' "$sb/peer-status" ;;
         esac
         ;;
@@ -332,7 +344,7 @@ test_owner_worktree_rm_refusal_touches_nothing() {
     _ow_run "$sb" orch-A "$WT_RM" --cross-owner "$_OW_REASON" 7
     assert_exit 0 "$RUN_RC" "the before-<N> --cross-owner spelling tears it down"
     assert_true "[ ! -d '$sb/.worktrees/issue-7' ]" "the overridden teardown removed the worktree"
-    assert_contains "$(command cat "$sb/kill.log" 2>/dev/null)" "=golem-7" "the overridden teardown killed the session"
+    assert_contains "$(command cat "$sb/kill.log" 2>/dev/null)" "=$(sb_session "$sb" 7)" "the overridden teardown killed the session"
 }
 
 # relaunch FORWARDS --cross-owner to its verify-text sends: on a due peer golem

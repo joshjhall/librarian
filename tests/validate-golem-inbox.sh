@@ -143,9 +143,13 @@ run_inbox_nojq() {
 # live session owned by <owner> (`-` = no recorded owner: a legacy golem). The
 # golem's @golem_status_dir is <sandbox>/peer-status, so a cross-owner override
 # must land in BOTH that feed and the sandbox's own. Real tmux is never reached.
+# The live session carries golem-3's repo-scoped name (#1357), derived by
+# config.sh's own golem_session_name from inside the sandbox.
 run_inbox_owned() {
-    local dir="$1" me="$2" owner="$3"
+    local dir="$1" me="$2" owner="$3" sess
     shift 3
+    sess="$(cd "$dir" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+        "$REAL_BASH" -c '. "$1" && golem_session_name 3' _ "${INBOX%/*}/config.sh")"
     command mkdir -p "$dir/bin" "$dir/peer-status"
     command cat >"$dir/bin/tmux" <<'EOF'
 #!/usr/bin/env bash
@@ -164,7 +168,7 @@ case "$1" in
         ;;
 esac
 case "$1" in
-    has-session) [ "$3" = "=golem-3" ] ;;
+    has-session) [ "$3" = "=$STUB_SESS" ] ;;
     show-options)
         case "$*" in
             *@golem_orchestrator*) [ "$STUB_OWNER" = - ] || printf '%s\n' "$STUB_OWNER" ;;
@@ -180,7 +184,7 @@ EOF
             /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${OWNER_SCRUB[@]/#/-u}" -uBASH_ENV \
                 PATH="$dir/bin:$PATH" HOME="$dir" \
                 CLAUDE_CODE_SESSION_ID="$me" \
-                STUB_OWNER="$owner" STUB_STATUS_DIR="$dir/peer-status" \
+                STUB_OWNER="$owner" STUB_STATUS_DIR="$dir/peer-status" STUB_SESS="$sess" \
                 GOLEM_WORKTREE_DIR=.worktrees \
                 GOLEM_STATUS_DIR=.worktrees/.status \
                 GOLEM_INBOX_WAIT=0 GOLEM_INBOX_POLL=1 \
