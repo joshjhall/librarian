@@ -147,5 +147,6 @@ run_fragment_test test_repo_config_layouts_on_gitlab "GitLab ci-wait.yml check s
 run_fragment_test test_flag_shaped_value_is_not_a_flag "a flag-shaped value is forwarded, not classified"
 run_fragment_test test_no_origin_falls_back_to_first_remote "no origin: the first remote decides the forge"
 run_fragment_test test_detection_matches_the_host_only "gitlab. is matched on the URL host, never the path"
+run_fragment_test test_real_gitlab_waiter_accepts_the_recipe "end to end: the real GitLab waiter accepts the forwarded recipe"
 
 generate_report

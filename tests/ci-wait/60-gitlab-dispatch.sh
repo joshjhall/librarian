@@ -235,3 +235,23 @@ test_detection_matches_the_host_only() {
         assert_equals "7 --level 3 " "$(waiter_argv)" "GitLab host dispatches: $url"
     done
 }
+
+# End to end: the REAL ci-wait-gitlab.sh behind the real dispatcher accepts every
+# argument the recipe forwards. A glab stub that always fails takes the run to
+# the waiter's tool-error exit (3); a usage error (2) would mean a forwarded
+# flag the real waiter does not know — which the argv-recording stub cannot see.
+test_real_gitlab_waiter_accepts_the_recipe() {
+    local d="$SB/real-gl"
+    command mkdir -p "$d"
+    command printf '#!/usr/bin/env bash\necho "glab stub: refused" >&2\nexit 1\n' >"$d/glab"
+    command chmod +x "$d/glab"
+    RC=0
+    OUT="$(CIW_CWD="$SB" cw_env PATH="$d:$STUB_BIN:$PATH" "$CW" 7 --platform glab --level 3 \
+        --expect-head "$SHA_A" --interval 0 --elapsed-min 0 --extensions-used 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "MR recipe: the real GitLab waiter parsed every forwarded flag (tool error, not usage)"
+    assert_contains "$OUT" "ci-wait-gitlab:" "MR recipe: the real GitLab waiter ran"
+    RC=0
+    OUT="$(CIW_CWD="$SB" cw_env PATH="$d:$STUB_BIN:$PATH" "$CW" --platform glab --sha "$SHA_A" --level 3 \
+        --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "--sha mode: the real GitLab waiter parsed every forwarded flag"
+}
