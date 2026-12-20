@@ -216,3 +216,22 @@ test_no_origin_falls_back_to_first_remote() {
     assert_exit 0 "$RC" "no origin: the first 'git remote -v' line decides"
     assert_equals "7 --level 3 " "$(waiter_argv)" "no origin + a GitLab remote: dispatched to the GitLab waiter"
 }
+
+# gitlab. is matched on the HOST: a GitHub repo whose path holds it stays on gh,
+# and every URL shape git accepts still finds a GitLab host.
+test_detection_matches_the_host_only() {
+    local url repo
+    for url in "https://github.com/o/gitlab.tools" "git@github.com:o/gitlab.js.git" \
+        "ssh://git@github.com/o/my-gitlab.mirror.git"; do
+        repo="$(mk_forge_repo "$url")"
+        run_disp "$repo" -- 7 --level 3 --require-check build
+        assert_equals "<not called>" "$(waiter_argv)" "GitHub host, gitlab. in the path stays on gh: $url"
+        assert_not_contains "$ERR" "has no GitLab meaning" "no GitLab refusal for $url"
+    done
+    for url in "https://gitlab.com/o/r.git" "git@gitlab.example.com:o/r.git" \
+        "ssh://git@gitlab.corp.example:2222/o/r.git" "https://user@gitlab.example.com/o/r"; do
+        repo="$(mk_forge_repo "$url")"
+        run_disp "$repo" -- 7 --level 3
+        assert_equals "7 --level 3 " "$(waiter_argv)" "GitLab host dispatches: $url"
+    done
+}

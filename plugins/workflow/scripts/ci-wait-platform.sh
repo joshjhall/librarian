@@ -17,17 +17,37 @@
 #
 # Needs ci-wait.sh's die_usage, safe_text and excerpt. bash-3.2 clean; coreutils via `command`.
 
+# cw_remote_host URL — the host of a remote URL: scheme://[user@]host[:port]/…
+# or the scp-like [user@]host:path. Pure bash, so no sed/regex dialect applies.
+cw_remote_host() {
+    local rest="$1" lead
+    case "$rest" in
+        *://*) rest="${rest#*://}" ;;
+    esac
+    lead="${rest%%/*}"
+    case "$lead" in
+        *@*) rest="${rest#*@}" ;;
+    esac
+    command printf '%s' "${rest%%[/:]*}"
+}
+
 # cw_detect_platform — echo gh or glab from the origin remote. Same rule as
-# label-transition.sh's lt_detect_platform: `origin` BY NAME (#1311), the first
-# `git remote -v` line only when there is no origin, gh when neither matches.
+# label-transition.sh's lt_detect_platform — `origin` BY NAME (#1311), the first
+# `git remote -v` line only when there is no origin, gh when neither matches —
+# except that `gitlab.` is matched against the HOST only. A misroute here skips
+# the GitHub gates, so a GitHub repo whose PATH holds `gitlab.` (github.com/o/
+# gitlab.tools) must stay on gh (#1450 review).
 cw_detect_platform() {
-    local remote
+    local remote host
     remote="$(command git remote get-url origin 2>/dev/null || true)"
     if [ -z "$remote" ]; then
         remote="$(command git remote -v 2>/dev/null | command head -n1 || true)"
+        remote="${remote#*$'\t'}"
+        remote="${remote%% *}"
     fi
-    case "$remote" in
-        *gitlab.com* | *gitlab.*) command printf 'glab' ;;
+    host="$(cw_remote_host "$remote")"
+    case "$host" in
+        *gitlab.*) command printf 'glab' ;;
         *) command printf 'gh' ;;
     esac
 }
