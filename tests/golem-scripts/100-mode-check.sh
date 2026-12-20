@@ -751,6 +751,41 @@ test_mode_verify_text_queued_echo_prefix_and_wrap() {
     assert_not_contains "$RUN_OUT" "directive queued" "queued-ness alone does not pass after an unknown pre-send"
 }
 
+# A pre-send dim SUGGESTION is a positively clear composer (#1223): a queued
+# result after it is this directive's, with NO echo match required. The
+# directive deliberately differs from the stub's echo, so narrowing the
+# `empty | suggestion` guard to `empty` alone fails here.
+test_mode_verify_text_queued_after_suggestion() {
+    local sb
+    new_sandbox sb
+    _pane_composer $'\033[2m/workflow:golem 1328\033[0m' >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 queued
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 0 "$RUN_RC" "queued after a pre-send suggestion is delivery"
+    assert_contains "$RUN_OUT" "directive queued" "reported as queued"
+}
+
+# Several queued blocks: the LAST one is the newest message. Own echo below a
+# stale one passes; own echo ABOVE a newer foreign one does not (last wins).
+test_mode_verify_text_queued_last_block_wins() {
+    local sb blk_own blk_old
+    blk_own=$'\342\235\257 OPERATOR DIRECTIVE: ship it\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now'
+    blk_old=$'\342\235\257 an earlier directive\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now'
+    new_sandbox sb
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
+    command printf '%s\n%s\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' \
+        "$blk_old" "$blk_own" "$(_footer_auto)" >"$sb/pane.txt"
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "own echo as the LAST queued block passes"
+
+    new_sandbox sb
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
+    command printf '%s\n%s\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' \
+        "$blk_own" "$blk_old" "$(_footer_auto)" >"$sb/pane.txt"
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "own echo above a newer foreign block does not pass (last block wins)"
+}
+
 # #974 survives: typed text left in the composer still fails, even with a stale
 # Queued line from an earlier message on screen.
 test_mode_verify_text_stale_queued_line_stuck_composer_fails() {
