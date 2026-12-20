@@ -587,12 +587,13 @@ $name
     fi
 fi
 [ -n "$ignored_gen" ] || ignored_gen="empty"
-case "$require_checks" in
+# Validate each env value itself, not $require_checks / $allow_unverified: the
+# twin flag overwrites those with 1, which would let a malformed env value pass
+# unreported (#1391, #1393).
+case "${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}" in
     0 | 1) ;;
-    *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$require_checks'" ;;
+    *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API'" ;;
 esac
-# Validate the env value itself, not $allow_unverified: the flag overwrites that
-# with 1, which would let a malformed env value pass unreported.
 case "${LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED:-0}" in
     0 | 1) ;;
     *) die_usage "LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED must be 0 or 1, got '$LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED'" ;;
