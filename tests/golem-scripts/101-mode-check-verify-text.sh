@@ -374,30 +374,31 @@ test_mode_verify_text_queued_after_suggestion() {
     assert_contains "$RUN_OUT" "directive queued" "reported as queued"
 }
 
-# (1) #1476: an UNREADABLE pre-send echo must not lower the bar. The pre-send
-# pane already holds THIS directive's text, queued earlier; the payload is
-# swallowed. Read 1 is the pre-send composer, read 2 the pre-send echo. Failing
-# read 2 used to leave an empty baseline, so the unchanged stale echo read as
-# "new" and matched — a false delivery. Control: the same run with read 2
-# succeeding is rejected by the unchanged-echo rule.
+# (1) #1476: an UNREADABLE pre-send echo must not lower the bar. An earlier
+# directive is queued before the send, and the repaint shows THIS directive's
+# own NEW block. Read 1 is the pre-send composer, read 2 the pre-send echo. The
+# two runs differ ONLY in read 2: readable, the new block is proven new and
+# passes; unreadable, there is no baseline to prove it against, so it must not
+# pass (the old empty baseline made any readable echo look "new").
+_vt_new_block_over_queue() {
+    new_sandbox _VT_SB
+    _pane_queued "an earlier directive" >"$_VT_SB/pane.txt"
+    _queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "OPERATOR DIRECTIVE: ship it")" >"$_VT_SB/after.txt"
+    plant_text_tmux "$_VT_SB" "$_VT_SB/pane.txt" 1 paint
+}
 test_mode_verify_text_unreadable_pre_echo_fails() {
-    local sb
-    new_sandbox sb
-    _pane_queued "OPERATOR DIRECTIVE: ship it" >"$sb/pane.txt"
-    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
-    command printf '2\n' >"$sb/capfail-at"
-    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    _vt_new_block_over_queue
+    run_mode_check "$_VT_SB" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "control: a readable baseline proves the own new block and passes"
+
+    _vt_new_block_over_queue
+    command printf '2\n' >"$_VT_SB/capfail-at"
+    run_mode_check "$_VT_SB" verify-text 7 "OPERATOR DIRECTIVE: ship it"
     assert_exit 1 "$RUN_RC" "an unreadable pre-send echo refuses the queued pass"
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
-    assert_not_contains "$RUN_OUT" "directive queued" "the stale echo is NOT read as this directive"
-    assert_equals "1" "$([ "$(command cat "$sb/captures" 2>/dev/null || echo 0)" -ge 2 ] && echo 1 || echo 0)" \
+    assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without a baseline"
+    assert_equals "1" "$([ "$(command cat "$_VT_SB/captures" 2>/dev/null || echo 0)" -ge 2 ] && echo 1 || echo 0)" \
         "Vacuity guard: the injected failure on read 2 was reached"
-
-    new_sandbox sb
-    _pane_queued "OPERATOR DIRECTIVE: ship it" >"$sb/pane.txt"
-    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
-    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
-    assert_exit 1 "$RUN_RC" "control: a readable baseline rejects the unchanged echo too"
 }
 
 # (2) #1476: a pre-send SUGGESTION beside a stale queued block. Marker B only
@@ -420,6 +421,19 @@ test_mode_verify_text_suggestion_beside_stale_queue_fails() {
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
     assert_not_contains "$RUN_OUT" "directive queued" "the earlier queue is not read as this directive"
 
+    # Positive control: same pre-send pane, but the repaint shows THIS
+    # directive's own new block — the arm reaches the echo match, not a refusal.
+    new_sandbox sb
+    {
+        _queued_block "an earlier directive"
+        command printf '\n\n\342\235\257\302\240\033[2m/workflow:golem 1328\033[0m\n  %s\n' "$(_footer_auto)"
+    } >"$sb/pane.txt"
+    _queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "/clear")" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 0 "$RUN_RC" "suggestion beside a stale queue + own new echo is delivery"
+    assert_contains "$RUN_OUT" "directive queued" "reported as queued"
+
     # ...and a pre-send suggestion whose echo read FAILED (read 2) is not
     # positively queue-free either: no queued pass, even with no queued block.
     new_sandbox sb
@@ -429,6 +443,31 @@ test_mode_verify_text_suggestion_beside_stale_queue_fails() {
     run_mode_check "$sb" verify-text 7 "/clear"
     assert_exit 1 "$RUN_RC" "suggestion + unreadable pre-send echo does not skip the match"
     assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without a readable baseline"
+}
+
+# #1476 cycle 4: a pre-send `empty` is not proof of a clear queue either. Marker
+# B is adjacency-anchored, so a queued block separated from the composer by an
+# unlisted line (a todo item) reads `empty`. The payload is swallowed and the
+# repaint shows only that earlier queue: not delivery. Control: the same pane
+# with this directive's own new block painted passes.
+test_mode_verify_text_empty_beside_hidden_queue_fails() {
+    local sb pre
+    pre="$(_queued_block "an earlier directive")"$'\n'"  \342\216\277  \342\230\220 run the tests"
+    pre="$(command printf '%b' "$pre")"
+    new_sandbox sb
+    command printf '%s\n\n\342\235\257\302\240\n  %s\n' "$pre" "$(_footer_auto)" >"$sb/pane.txt"
+    _queued_pane "$(_queued_block "an earlier directive")" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "pre-send empty beside a hidden queue + swallowed payload is not delivery"
+    assert_not_contains "$RUN_OUT" "directive queued" "the earlier queue is not read as this directive"
+
+    new_sandbox sb
+    command printf '%s\n\n\342\235\257\302\240\n  %s\n' "$pre" "$(_footer_auto)" >"$sb/pane.txt"
+    _queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "OPERATOR DIRECTIVE: ship it")" >"$sb/after.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "control: own new block after a pre-send empty beside a hidden queue passes"
 }
 
 # (4) #1476: _queued_echo_matches's UNREADABLE-gate-watch path fails closed. A

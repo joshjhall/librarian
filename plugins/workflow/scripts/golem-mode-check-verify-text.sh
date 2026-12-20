@@ -181,7 +181,7 @@ verify_text() {
         # `queued` (#1464) returns 5 — delivered, at the next turn boundary — and
         # stops the Enter presses: the composer has nothing left to submit. But
         # the indicator persists while ANY message is queued, so unless the
-        # pre-send composer was POSITIVELY free of a queue (`empty`, or a
+        # pre-send composer was POSITIVELY free of a queue (`empty` or
         # `suggestion` with no queued block on screen — see below),
         # a swallowed payload (a modal ate it) over an earlier queued message
         # would read exactly like success. A pre-send `queued` is that case, and
@@ -189,19 +189,22 @@ verify_text() {
         # Then only accept `queued` when a NEW queued echo is THIS directive;
         # otherwise fall through to the retry and, at the bound, NOT SUBMITTED.
         #
-        # A pre-send `suggestion` is positively clear only when no queued block
-        # was on screen (#1476): marker B reads the composer only when it is
-        # otherwise empty, so a dim suggestion beside a stale Queued line
-        # classifies `suggestion`, not `queued`. Whether the TUI ever paints that
-        # is unverified, so it needs a READABLE, EMPTY pre-send echo to skip the
-        # match; with a queued block (or an unreadable read) it is matched like
-        # `queued`/`unknown`.
+        # Neither pre-send `empty` nor `suggestion` proves the queue was clear by
+        # itself (#1476), so each skips the match only with a READABLE, EMPTY
+        # pre-send echo (no queued block anywhere in the pane):
+        #   * `suggestion` — marker B reads the composer only when it is
+        #     otherwise empty, so a dim suggestion beside a stale Queued line
+        #     classifies `suggestion`, not `queued`.
+        #   * `empty` — marker B is ADJACENCY-anchored, so a real queued block
+        #     separated from the composer by chrome it does not list (a todo
+        #     line, a spinner variant) classifies `empty`.
+        # Otherwise (a queued block on screen, or an unreadable read) they are
+        # matched like `queued`/`unknown`.
         case "$(_composer_class "$_vt_sess")" in
             empty) return 0 ;;
             queued)
                 case "$_vt_pre" in
-                    empty) return 5 ;;
-                    suggestion)
+                    empty | suggestion)
                         [ "$_vt_pre_echo_ok" = "1" ] && [ -z "$_vt_pre_echo" ] && return 5
                         ;;
                 esac

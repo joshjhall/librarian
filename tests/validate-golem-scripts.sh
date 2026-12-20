@@ -781,6 +781,7 @@ run_fragment_test test_mode_verify_text_queued_after_unknown "golem-mode-check: 
 run_fragment_test test_mode_verify_text_queued_after_suggestion "golem-mode-check: verify-text accepts queued after a pre-send suggestion without the echo match (#1464)"
 run_fragment_test test_mode_verify_text_unreadable_pre_echo_fails "golem-mode-check: verify-text refuses a queued pass when the pre-send echo was unreadable (#1476)"
 run_fragment_test test_mode_verify_text_suggestion_beside_stale_queue_fails "golem-mode-check: verify-text matches the echo after a pre-send suggestion beside a stale queue (#1476)"
+run_fragment_test test_mode_verify_text_empty_beside_hidden_queue_fails "golem-mode-check: verify-text matches the echo after a pre-send empty that hides a queue (#1476)"
 run_fragment_test test_mode_verify_text_unreadable_gate_watch_fails "golem-mode-check: verify-text fails closed when gate-watch is unreadable at the echo match (#1476)"
 run_fragment_test test_mode_verify_text_stale_queued_line_stuck_composer_fails "golem-mode-check: verify-text still fails a stuck composer beside a stale Queued line (#1464)"
 run_fragment_test test_mode_verify_send_blind_to_unsubmitted_text "golem-mode-check: verify-send's pane-changed predicate cannot see unsubmitted text (#974)"
