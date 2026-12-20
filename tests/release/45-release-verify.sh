@@ -377,3 +377,41 @@ EOF
     assert_contains "$out" "mktemp failed" "names the failure"
     assert_true "[ ! -e '$sb/gh_calls' ]" "no gh call was made"
 }
+
+test_release_verify_gh_call_times_out() {
+    need_jq || return 0
+    local sb out rc=0 t0 took
+    make_bin_sandbox sb
+    # gh hangs on `run list` past RELEASE_VERIFY_CALL_BOUND. bounded_run returns
+    # 124 and gh_call rewrites that into a readable error, which must reach the
+    # deadline report. The stub would answer green after its sleep, so a bound
+    # that never fired shows up as exit 0, and as a ~10s case.
+    gh_fixture_published "$sb" 9.9.9
+    command printf '10\n' >"$sb/ghfx/run_list.sleep"
+    t0=$SECONDS
+    out="$(RELEASE_VERIFY_CALL_BOUND=1 run_verify "$sb" 1)" || rc=$?
+    took=$((SECONDS - t0))
+    assert_exit 2 "$rc" "a gh call past the bound, then the deadline → exit 2"
+    assert_contains "$out" "last gh error: gh run list did not answer within 1s" "the 124 is rewritten into the reported gh error"
+    assert_not_contains "$out" "published and verified" "a hung gh never reads as verified"
+    assert_true "[ $took -lt 8 ]" "the bound cut the 10s call short (took ${took}s)"
+}
+
+test_release_verify_failed_jobs_unlistable() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # The run is listed already completed, so the only `run view` call is the
+    # failed-jobs lookup. When it fails, the failure must still be reported
+    # (exit 1), with a fallback line instead of a job list.
+    gh_fixture_run "$sb" completed failure
+    command printf 'HTTP 502: Bad Gateway\n' >"$sb/ghfx/run_view.err"
+    command printf '1\n' >"$sb/ghfx/run_view.rc"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "failed run whose jobs cannot be listed → still exit 1"
+    assert_contains "$out" "concluded 'failure'" "names the conclusion"
+    assert_contains "$out" "Failing job(s): could not be listed. Open the run URL above." "says the jobs could not be listed"
+    assert_true "grep -q '^run view 42 .*--json jobs' '$sb/gh_calls'" "the fallback came from a failed jobs call, not a skipped one"
+    assert_not_contains "$out" "Validate tagged tree (10-portability) (failure)" "no job list is invented"
+    assert_contains "$out" "gh run rerun 42 --failed" "the remediation survives the fallback"
+}

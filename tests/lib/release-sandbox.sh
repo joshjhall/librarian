@@ -75,8 +75,10 @@ RELEASE_TAG_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #   A_B.json the response. The caller's --jq filter is applied with REAL jq, so
 #            the production filter (run selection by headSha, the TSV row, the
 #            failing-job list) is under test, not echoed back by the stub.
-# Sequenced fixtures: on the Kth call of a key, A_B.K.{json,rc,err} wins over the
-# plain file when it exists. This lets one case script a run that is listed late,
+#   A_B.sleep  seconds to sleep before answering, so a case can push a call past
+#            RELEASE_VERIFY_CALL_BOUND and exercise the bounded_run timeout path.
+# Sequenced fixtures: on the Kth call of a key, A_B.K.{json,rc,err,sleep} wins over
+# the plain file when it exists. This lets one case script a run that is listed late,
 # goes in_progress -> completed, or has gh fail once and then recover.
 write_gh_release_stub() {
     local stub="$1" sb="$2"
@@ -99,6 +101,8 @@ n="\$(cat "\$fx/\$key.count" 2>/dev/null || echo 0)"
 n=\$((n + 1))
 echo "\$n" >"\$fx/\$key.count"
 pick() { if [ -f "\$fx/\$key.\$n.\$1" ]; then echo "\$fx/\$key.\$n.\$1"; else echo "\$fx/\$key.\$1"; fi; }
+s="\$(pick sleep)"
+[ -f "\$s" ] && sleep "\$(cat "\$s")"
 [ -f "\$(pick err)" ] && cat "\$(pick err)" >&2
 rc="\$(cat "\$(pick rc)" 2>/dev/null || echo 0)"
 [ "\$rc" = 0 ] || exit "\$rc"
