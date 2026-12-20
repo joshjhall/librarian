@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Group D3 — verify-publish.sh asset and signature integrity (#1470).
+# Group D3 — verify-publish.sh asset and signature integrity (#1470), and the
+# RELEASE_VERIFY_REQUIRE_COSIGN knob (#1480).
 #
 # Split out of 45-release-verify.sh (#1481). 45- pins how verify_ci_release finds
 # and polls the release run; these cases pin what it checks once the Release
@@ -251,4 +252,80 @@ test_release_verify_cosign_output_capped() {
     line="$(command printf '%s\n' "$out" | command grep '^  cosign said: ')"
     # "  cosign said: " is 15 characters; the verdict after it is capped at 400.
     assert_true "[ ${#line} -eq $((15 + 400)) ]" "the quoted verdict is exactly 400 characters (line is ${#line})"
+}
+
+# --- RELEASE_VERIFY_REQUIRE_COSIGN (#1480) -------------------------------------
+
+# The --full-auto caller reads only the exit code, so with the knob set a missing
+# cosign must be exit 2 (not verified), never the exit 0 that reads as a pass.
+test_release_verify_require_cosign_absent() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    # run_verify's default RELEASE_VERIFY_COSIGN names a command that does not exist.
+    out="$(RELEASE_VERIFY_REQUIRE_COSIGN=1 run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "knob set + cosign absent → exit 2"
+    assert_contains "$out" "RELEASE_VERIFY_REQUIRE_COSIGN=1, but cosign ('cosign-absent-in-tests') was not found" \
+        "names the knob and the cosign command that was looked for"
+    assert_contains "$out" "the signature was NOT verified" "states the signature was not checked"
+    assert_not_contains "$out" "Release v9.9.9 published:" "never prints the success line"
+    assert_true "grep -q 'release view v9.9.9' '$sb/gh_calls'" "the asset checks still ran first"
+    assert_true "! grep -q 'release download' '$sb/gh_calls'" "nothing is downloaded without cosign"
+}
+
+# An observed failure still outranks "could not check": a missing asset is exit
+# 1 even with the knob set and cosign absent.
+test_release_verify_require_cosign_observed_failure_wins() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_run "$sb" completed success
+    gh_fixture_release "$sb" 9.9.9 "librarian-9.9.9.tar.gz"
+    out="$(RELEASE_VERIFY_REQUIRE_COSIGN=1 run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "missing bundle with the knob set → still exit 1"
+    assert_contains "$out" "assets are missing: librarian-9.9.9.tar.gz.sigstore.json" "names the missing asset"
+}
+
+# Unset, empty, and 0 keep today's behaviour: exit 0 with the "NOT verified" line.
+test_release_verify_require_cosign_off_unchanged() {
+    need_jq || return 0
+    local sb out rc mode
+    for mode in unset empty 0; do
+        make_bin_sandbox sb
+        gh_fixture_published "$sb" 9.9.9
+        rc=0
+        out="$(
+            case "$mode" in
+                unset) unset RELEASE_VERIFY_REQUIRE_COSIGN && run_verify "$sb" ;;
+                empty) RELEASE_VERIFY_REQUIRE_COSIGN='' run_verify "$sb" ;;
+                *) RELEASE_VERIFY_REQUIRE_COSIGN="$mode" run_verify "$sb" ;;
+            esac
+        )" || rc=$?
+        assert_exit 0 "$rc" "knob $mode + cosign absent → exit 0, as before"
+        assert_contains "$out" "cosign not found, so the signature was NOT verified" "knob $mode: still says not verified"
+    done
+}
+
+test_release_verify_require_cosign_present() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    out="$(RELEASE_VERIFY_REQUIRE_COSIGN=1 RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "knob set + cosign accepts the bundle → exit 0"
+    assert_contains "$out" "signature verified with cosign verify-blob" "states the signature was verified"
+}
+
+# Only 0 and 1 are accepted. A typo must not silently read as "off".
+test_release_verify_require_cosign_bad_value() {
+    local sb out rc val
+    for val in yes true 2 ' 1' 01; do
+        make_bin_sandbox sb
+        rc=0
+        out="$(RELEASE_VERIFY_REQUIRE_COSIGN="$val" run_verify "$sb")" || rc=$?
+        assert_exit 2 "$rc" "RELEASE_VERIFY_REQUIRE_COSIGN='$val' → exit 2"
+        assert_contains "$out" "RELEASE_VERIFY_REQUIRE_COSIGN must be 0 or 1, got '$val'" "'$val': names the bad value"
+        assert_true "[ ! -e '$sb/gh_calls' ]" "'$val': fails before any gh call"
+    done
 }
