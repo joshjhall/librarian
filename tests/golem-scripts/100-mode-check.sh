@@ -558,6 +558,7 @@ _pane_composer() {
 #                the pane never changes from what the test planted
 #   unknown-stale  the pre-send pane is unreadable; the payload is swallowed and
 #                the repaint shows an EARLIER message queued (foreign echo)
+#   paint        the submit paints "\$sb/after.txt" (a test-built queued pane)
 #   stale        the typed payload sits beside a STALE Queued line from an
 #                earlier message, and the composer never empties
 plant_text_tmux() {
@@ -596,6 +597,7 @@ case "\$1" in
                 if [ "\$n" -ge "$needed" ]; then
                     case "$mode" in
                         swallow | stale | unknown-stale) ;;
+                        paint) command cat "$sb/after.txt" >"$panefile" ;;
                         queued)
                             printf '\342\235\257 OPERATOR DIRECTIVE: ship it\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
                             ;;
@@ -718,37 +720,94 @@ test_mode_verify_text_stale_queue_own_echo_passes() {
     assert_contains "$RUN_OUT" "directive queued" "reported as queued"
 }
 
-# The echo match is a 40-char PREFIX over a WRAPPED echo. A directive longer
-# than 40 non-space chars, wrapped across two pane lines, must still match; a
-# stale echo sharing only a short prefix must not. A pre-send `unknown` (no
-# composer line at all) is treated like a stale queue: the echo is required.
-test_mode_verify_text_queued_echo_prefix_and_wrap() {
-    local sb long='OPERATOR DIRECTIVE (plan approved with 2 notes): (1) In verify_ci_release keep the bound'
-    # Own long echo, wrapped after "approved" — passes. The pre-send composer
-    # already shows the placeholder, so the echo match is required.
-    new_sandbox sb
-    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
-    command printf '\342\235\257 OPERATOR DIRECTIVE (plan approved\n  with 2 notes): (1) In verify_ci_release keep the bound\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' "$(_footer_auto)" >"$sb/pane.txt"
-    run_mode_check "$sb" verify-text 7 "$long"
-    assert_exit 0 "$RUN_RC" "a long directive's wrapped echo matches on its 40-char prefix"
+# _queued_block <echo> — one queued block: the echo line(s) and its Queued line.
+# <echo> may contain newlines to model the TUI wrapping it. Real bytes.
+_queued_block() {
+    command printf '\342\235\257 %s\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now' "$1"
+}
+
+# _queued_pane <block>... — the blocks, then the placeholder composer + footer.
+_queued_pane() {
+    local b
+    for b in "$@"; do command printf '%s\n' "$b"; done
+    command printf '\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' "$(_footer_auto)"
+}
+
+# _vt_over_queue <stale-echo> <after-pane-or-"swallow"> <directive> — run
+# verify-text over a pane where <stale-echo> is ALREADY queued (so the echo
+# match is required), then either swallow the payload or paint <after-pane>.
+_vt_over_queue() {
+    local stale="$1" after="$2" directive="$3"
+    new_sandbox _VT_SB
+    _queued_pane "$(_queued_block "$stale")" >"$_VT_SB/pane.txt"
+    if [ "$after" = "swallow" ]; then
+        plant_text_tmux "$_VT_SB" "$_VT_SB/pane.txt" 1 swallow
+    else
+        command printf '%s' "$after" >"$_VT_SB/after.txt"
+        plant_text_tmux "$_VT_SB" "$_VT_SB/pane.txt" 1 paint
+    fi
+    run_mode_check "$_VT_SB" verify-text 7 "$directive"
+}
+
+# The echo match over a stale queue (#1464 review). Each case names the false
+# pass it closes; every NEGATIVE case is one the first (40-char glob) version
+# accepted.
+test_mode_verify_text_queued_echo_match() {
+    local long='OPERATOR DIRECTIVE (plan approved with 2 notes): (1) In verify_ci_release keep the bound'
+    local long_b='OPERATOR DIRECTIVE (plan approved with 2 notes): (1) In golem-launch drop the retry'
+    local wrapped
+    wrapped="$(_queued_block $'OPERATOR DIRECTIVE (plan approved\n  with 2 notes): (1) In verify_ci_release keep the bound')"
+
+    # Own long echo, WRAPPED across two lines, as a new block — passes.
+    _vt_over_queue "an earlier directive" "$(_queued_pane "$(_queued_block "an earlier directive")" "$wrapped")" "$long"
+    assert_exit 0 "$RUN_RC" "a long directive's wrapped echo, newly queued, matches"
     assert_contains "$RUN_OUT" "directive queued" "reported as queued"
 
-    # Stale echo sharing only "OPERATOR DIRECTIVE" (17 chars) — fails.
-    new_sandbox sb
-    _pane_queued "OPERATOR DIRECTIVE: something else entirely, from before" >"$sb/pane.txt"
-    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
-    run_mode_check "$sb" verify-text 7 "$long"
-    assert_exit 1 "$RUN_RC" "a stale echo sharing only a short prefix is not this directive"
+    # Same-TEMPLATE stale queue (shares 40+ chars), payload swallowed: the
+    # newest block did not change, so it is not this directive.
+    _vt_over_queue "$long" swallow "$long_b"
+    assert_exit 1 "$RUN_RC" "a swallowed directive over a same-template queue is NOT delivered"
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
 
-    # Pre-send `unknown` (no composer line), then a stale queue appears with a
-    # foreign echo — must NOT pass on queued-ness alone.
+    # Short directive vs a newer foreign echo it is a PREFIX of — no match.
+    _vt_over_queue "an earlier directive" \
+        "$(_queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "yes, but hold the merge")")" "yes"
+    assert_exit 1 "$RUN_RC" "'yes' does not match a queued 'yes, but hold the merge'"
+
+    # ...and the short directive's OWN echo does match (equality, not blindness).
+    _vt_over_queue "an earlier directive" \
+        "$(_queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "yes")")" "yes"
+    assert_exit 0 "$RUN_RC" "a short directive equal to the newest echo matches"
+
+    # A stale echo sharing only a short prefix (17 chars) — no match.
+    _vt_over_queue "OPERATOR DIRECTIVE: something else entirely, from before" swallow "$long"
+    assert_exit 1 "$RUN_RC" "a stale echo sharing only a short prefix is not this directive"
+
+    # Several blocks: own echo ABOVE a newer foreign one does not pass.
+    _vt_over_queue "an earlier directive" \
+        "$(_queued_pane "$(_queued_block "OPERATOR DIRECTIVE: ship it")" "$(_queued_block "a newer foreign directive")")" \
+        "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "own echo above a newer foreign block does not pass (last block wins)"
+}
+
+# Pre-send `unknown` (no composer line at all) is treated like a stale queue:
+# the echo is required. Negative: a foreign queued echo appears. Positive
+# control: the directive's own echo appears.
+test_mode_verify_text_queued_after_unknown() {
+    local sb
     new_sandbox sb
     command printf 'repainting...\n' >"$sb/pane.txt"
     plant_text_tmux "$sb" "$sb/pane.txt" 1 unknown-stale
     run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
     assert_exit 1 "$RUN_RC" "pre-send unknown + a foreign queued echo is not delivery"
     assert_not_contains "$RUN_OUT" "directive queued" "queued-ness alone does not pass after an unknown pre-send"
+
+    new_sandbox sb
+    command printf 'repainting...\n' >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 queued
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "pre-send unknown + this directive's own new echo is delivery"
+    assert_contains "$RUN_OUT" "directive queued" "reported as queued"
 }
 
 # A pre-send dim SUGGESTION is a positively clear composer (#1223): a queued
@@ -763,27 +822,6 @@ test_mode_verify_text_queued_after_suggestion() {
     run_mode_check "$sb" verify-text 7 "/clear"
     assert_exit 0 "$RUN_RC" "queued after a pre-send suggestion is delivery"
     assert_contains "$RUN_OUT" "directive queued" "reported as queued"
-}
-
-# Several queued blocks: the LAST one is the newest message. Own echo below a
-# stale one passes; own echo ABOVE a newer foreign one does not (last wins).
-test_mode_verify_text_queued_last_block_wins() {
-    local sb blk_own blk_old
-    blk_own=$'\342\235\257 OPERATOR DIRECTIVE: ship it\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now'
-    blk_old=$'\342\235\257 an earlier directive\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now'
-    new_sandbox sb
-    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
-    command printf '%s\n%s\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' \
-        "$blk_old" "$blk_own" "$(_footer_auto)" >"$sb/pane.txt"
-    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
-    assert_exit 0 "$RUN_RC" "own echo as the LAST queued block passes"
-
-    new_sandbox sb
-    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
-    command printf '%s\n%s\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' \
-        "$blk_own" "$blk_old" "$(_footer_auto)" >"$sb/pane.txt"
-    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
-    assert_exit 1 "$RUN_RC" "own echo above a newer foreign block does not pass (last block wins)"
 }
 
 # #974 survives: typed text left in the composer still fails, even with a stale

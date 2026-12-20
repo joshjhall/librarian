@@ -429,6 +429,9 @@ verify_text() {
     # `queued` does not block either — the composer holds no typed text, so
     # typing cannot merge. But it is REMEMBERED: see the submit loop.
     _vt_pre="$(_composer_class "$_vt_sess")"
+    # The newest queued echo BEFORE the send, so a post-submit `queued` can be
+    # required to show a NEW block (see _queued_echo_matches).
+    _vt_pre_echo="$(_queued_last_echo "$_vt_sess" 2>/dev/null || true)"
     case "$_vt_pre" in
         input) return 3 ;;
     esac
@@ -457,7 +460,7 @@ verify_text() {
         # a swallowed payload (a modal ate it) over an earlier queued message
         # would read exactly like success. A pre-send `queued` is that case, and
         # so is `unknown`: an unrepainted pane may hide a queue it could not read.
-        # Then only accept `queued` when the queued echo is THIS directive;
+        # Then only accept `queued` when a NEW queued echo is THIS directive;
         # otherwise fall through to the retry and, at the bound, NOT SUBMITTED.
         case "$(_composer_class "$_vt_sess")" in
             empty) return 0 ;;
@@ -465,32 +468,29 @@ verify_text() {
                 case "$_vt_pre" in
                     empty | suggestion) return 5 ;;
                 esac
-                _queued_echo_matches "$_vt_sess" "$_vt_text" && return 5
+                _queued_echo_matches "$_vt_sess" "$_vt_text" "$_vt_pre_echo" && return 5
                 ;;
         esac
     done
     return 1
 }
 
-# _queued_echo_matches <session> <text> — 0 when the message echoed just above
-# the LAST `⎿ Queued ·` line in the pane starts with <text>'s first 40 chars.
+# _queued_last_echo <session> — print the whitespace-stripped echo of the LAST
+# queued block in the pane (the newest queued message), or nothing if none.
 #
-# Whitespace-normalised by DELETION on both sides, so the TUI's wrapping, its
-# indent and the NBSP pad cannot cause a miss; the echo is read from its
-# glyph-bearing first line down to the Queued line, so a directive wrapped
-# before char 40 is still compared whole. Reads the FULL pane, not the footer:
-# a long queued echo can push its first line above the footer window.
+# Whitespace-normalised by DELETION, so the TUI's wrapping, its indent and the
+# NBSP pad cannot cause a miss; the echo is read from its glyph-bearing first
+# line down to the `⎿ Queued` line, so a wrapped directive is compared whole.
+# Reads the FULL pane, not the footer: a long queued echo can push its first
+# line above the footer window.
 #
 # A `( ... )` body, not `{ ... }`: it sources gate-watch for _strip_sgr and the
 # markers, and that load must stay out of verify_text's shell (see above).
-# Unreadable gate-watch -> 1: no match is the fail-closed answer.
-_queued_echo_matches() (
+# Unreadable gate-watch -> prints nothing, status 1.
+_queued_last_echo() (
     _mc_load_gate_watch || return 1
-    local pane l s collecting=0 want cand="" last=""
+    local pane l s collecting=0 cand="" last=""
     pane="$(tmux capture-pane -p -e -t "=$1:" 2>/dev/null || true)"
-    want="$(command printf '%s' "$2" | "$TR" -d '[:space:]')"
-    want="${want:0:40}"
-    [ -n "$want" ] || return 1
     # One pass: every glyph line restarts the candidate echo; the Queued line
     # freezes it. The last Queued block in the pane wins.
     while IFS= read -r l; do
@@ -509,11 +509,36 @@ _queued_echo_matches() (
             *) [ "$collecting" = "1" ] && cand="$cand$s" ;;
         esac
     done <<<"$pane"
-    case "$last" in
-        "$want"*) return 0 ;;
-    esac
-    return 1
+    command printf '%s' "$last"
 )
+
+# _queued_echo_matches <session> <text> <pre-send-echo> — 0 when the newest
+# queued block is THIS directive. Two conditions, each closing a false pass:
+#
+#   1. The newest echo CHANGED since before the send. A swallowed payload over
+#      a queue leaves the newest block as it was — and brokered directives share
+#      long templates (`OPERATOR DIRECTIVE (plan approved with N notes): ...`),
+#      so a prefix alone cannot tell two of them apart.
+#   2. It matches the directive SYMMETRICALLY: a directive of <=40 stripped
+#      chars must EQUAL the echo (so `yes` never matches a queued
+#      `yes, but hold the merge`); a longer one must agree on its first 40.
+#
+# Fail-closed: an unreadable pane or gate-watch yields no echo, which matches
+# nothing. A golem that drains its queue and re-queues the identical text in
+# between reads as unchanged — a false NOT SUBMITTED, never a false delivery.
+_queued_echo_matches() {
+    local want last
+    want="${2//[[:space:]]/}"
+    [ -n "$want" ] || return 1
+    last="$(_queued_last_echo "$1")" || return 1
+    [ -n "$last" ] || return 1
+    [ "$last" != "$3" ] || return 1
+    if [ "${#want}" -le 40 ]; then
+        [ "$last" = "$want" ]
+    else
+        [ "${last:0:40}" = "${want:0:40}" ]
+    fi
+}
 
 # ---------------------------------------------------------------------------
 # Check + correct
