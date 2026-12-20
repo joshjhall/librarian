@@ -280,15 +280,20 @@ EOF
     #   offline         … tuf refresh failed: Get "https://tuf-repo-cdn…": … connection refused
     # Quote the line that decided it, not line 1: cosign may print a warning
     # before its error. `grep -m 1` reads a file, so no SIGPIPE/pipefail risk.
+    # The quoted line can carry values from the downloaded certificate (the
+    # `got "<SAN>"` of an identity mismatch), so control characters are stripped
+    # and the length capped before it reaches the operator's terminal.
+    printable() { LC_ALL=C command tr -d '\000-\010\013-\037\177' | command cut -c 1-400; }
     if [ "$rc" -ne 0 ]; then
         verdict="$(command grep -F -m 1 \
             -e 'failed to verify signature' \
             -e 'failed to verify certificate identity' \
             -e 'bundle does not contain cert' \
-            "$errf" 2>/dev/null)"
+            "$errf" 2>/dev/null | printable)"
         if [ -z "$verdict" ]; then
-            reason="$(command grep -m 1 '^Error:' "$errf" 2>/dev/null)"
-            [ -n "$reason" ] || reason="$(command head -n 1 "$errf" 2>/dev/null)"
+            reason="$(command grep -m 1 '^Error:' "$errf" 2>/dev/null | printable)"
+            [ -n "$reason" ] || reason="$(command head -n 1 "$errf" 2>/dev/null | printable)"
+            [ -n "$reason" ] || reason="(cosign printed nothing)"
             not_verified "cosign verify-blob could not reach a verdict (exit $rc), so the signature was NOT verified: $reason"
         fi
         command echo "✗ release.yml run for $tag succeeded and both assets exist, but signature verification FAILED (cosign verify-blob exit $rc)." >&2

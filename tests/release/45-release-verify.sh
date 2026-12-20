@@ -540,6 +540,40 @@ test_release_verify_cosign_unknown_error_unverified() {
     assert_contains "$out" "could not reach a verdict (exit 3)" "names cosign's exit code"
 }
 
+# No recognised verdict and no `Error:` line (a panic, a bare message, or no
+# output at all): still unobserved (2), quoting what there is.
+test_release_verify_cosign_no_error_line_unverified() {
+    need_jq || return 0
+    local sb out rc body want
+    for body in 'panic: runtime error: index out of range' ''; do
+        make_bin_sandbox sb
+        gh_fixture_published "$sb" 9.9.9
+        command printf '%s' "$body" >"$sb/ghfx/cosign.out"
+        command printf '2\n' >"$sb/ghfx/cosign.rc"
+        rc=0
+        out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+        want="${body:-(cosign printed nothing)}"
+        assert_exit 2 "$rc" "'$want' → exit 2"
+        assert_contains "$out" "could not reach a verdict (exit 2), so the signature was NOT verified: $want" "quotes '$want'"
+    done
+}
+
+# The verdict line can carry certificate values from the downloaded bundle.
+# An escape sequence in them must not reach the terminal.
+test_release_verify_cosign_output_sanitised() {
+    need_jq || return 0
+    local sb out rc=0 esc
+    esc="$(command printf '\033')"
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    command printf 'Error: failed to verify certificate identity: expected SAN value "x", got "%s[2J%s]0;spoofed\007evil"\n' "$esc" "$esc" >"$sb/ghfx/cosign.out"
+    command printf '1\n' >"$sb/ghfx/cosign.rc"
+    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "a recognised verdict with escapes still exits 1"
+    assert_contains "$out" 'got "[2J]0;spoofedevil"' "control characters are stripped, the text kept"
+    assert_true "! printf '%s' \"\$out\" | LC_ALL=C grep '$esc' >/dev/null" "no ESC byte reaches the output"
+}
+
 test_release_verify_cosign_times_out() {
     need_jq || return 0
     local sb out rc=0

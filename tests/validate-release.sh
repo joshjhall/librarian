@@ -121,6 +121,8 @@ run_fragment_test test_release_verify_cosign_verified "verify-publish: cosign ac
 run_fragment_test test_release_verify_cosign_rejects "verify-publish: each recognised cosign rejection exits 1"
 run_fragment_test test_release_verify_cosign_network_error_unverified "verify-publish: cosign offline exits 2, not a failed release"
 run_fragment_test test_release_verify_cosign_unknown_error_unverified "verify-publish: an unrecognised cosign failure exits 2"
+run_fragment_test test_release_verify_cosign_no_error_line_unverified "verify-publish: a cosign failure with no Error: line exits 2 quoting it"
+run_fragment_test test_release_verify_cosign_output_sanitised "verify-publish: control characters in cosign output never reach the terminal"
 run_fragment_test test_release_verify_cosign_times_out "verify-publish: cosign past its bound exits 2"
 run_fragment_test test_release_verify_download_fails_unverified "verify-publish: a failed asset download exits 2"
 run_fragment_test test_release_verify_download_empty_unverified "verify-publish: a download that leaves an empty asset exits 2"
