@@ -5,7 +5,7 @@
 # --once snapshot it delegates to) drops a golem only when its MOST-RECENT feed
 # line stops being a fresh `gate`/`escalation`/`dead-end` — normally an `idle`
 # emitted once the golem moves on supersedes the stale gate. But the compliant
-# plan-approval broker resolves a plan gate with `tmux send-keys -t golem-{N} 1
+# plan-approval broker resolves a plan gate with `tmux send-keys -t =golem-{N}: 1
 # Enter`, which fires NO Notification, so golem-notify.sh writes no superseding
 # line and the stale `gate` keeps rendering BLOCKED for the whole
 # GOLEM_BLOCK_TTL window (default 3600s). That trains the operator to treat the
@@ -79,7 +79,7 @@ usage: golem-resolve.sh <N|golem-N> [message] [--cross-owner <reason>]
 
   Emit a `resolved` feed line for a golem so its stale plan gate is cleared from
   the BLOCKED list on the next sweep. Call it right after the plan-approval
-  `tmux send-keys -t golem-{N} 1 Enter`.
+  `tmux send-keys -t =golem-{N}: 1 Enter`.
 EOF
     return 0
 }

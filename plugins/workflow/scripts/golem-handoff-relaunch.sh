@@ -127,7 +127,7 @@ pane_has_gate() {
 # no gate; otherwise sets _state/_reason (not-due on a gate, unknown on an
 # unreadable pane — fail CLOSED, never a pass) and returns 1.
 _check_pane() {
-    _pane="$(tmux capture-pane -p -t "golem-$_n" 2>/dev/null || true)"
+    _pane="$(tmux capture-pane -p -t "=golem-$_n:" 2>/dev/null || true)"
     if [ -z "$_pane" ]; then
         _reason="pane unreadable (tmux capture-pane golem-$_n) — cannot rule out an open gate"
         return 1

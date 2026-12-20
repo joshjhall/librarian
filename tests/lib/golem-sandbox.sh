@@ -227,13 +227,32 @@ if [ "${1:-}" = show-environment ]; then
 fi
 # Mirror real tmux (#1416): pane/window-target commands reject an exact-session
 # `=name` without the trailing colon. A stub that accepted it is how #1360's
-# stamps shipped broken against every real tmux.
+# stamps shipped broken against every real tmux. A bare name (#1417) is refused
+# too: real tmux accepts it but prefix-matches a sibling golem when the named
+# session is gone, so the stub treats it as the defect it is.
 case "${1:-}" in
     set-option | show-options | display-message | send-keys | capture-pane)
         _prev=""
         for _a in "$@"; do
             if [ "$_prev" = -t ]; then
-                case "$_a" in =*:*) ;; =*) printf "can't find pane: %s\n" "$_a" >&2; exit 1 ;; esac
+                case "$_a" in
+                    =*:*) ;;
+                    =*) printf "can't find pane: %s\n" "$_a" >&2; exit 1 ;;
+                    *) printf "stub: bare -t %s prefix-matches; use =name: (#1417)\n" "$_a" >&2; exit 1 ;;
+                esac
+            fi
+            _prev="$_a"
+        done
+        ;;
+    # Session commands prefix-match a bare name too (#1417): demand the `=`.
+    has-session | kill-session | attach | attach-session)
+        _prev=""
+        for _a in "$@"; do
+            if [ "$_prev" = -t ]; then
+                case "$_a" in
+                    =*) ;;
+                    *) printf "stub: bare -t %s prefix-matches; use =name (#1417)\n" "$_a" >&2; exit 1 ;;
+                esac
             fi
             _prev="$_a"
         done
