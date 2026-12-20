@@ -537,6 +537,16 @@ test_pane_prompt_line_class_queued() {
     assert_equals "empty" \
         "$(_pane_e_class "${queued_line}"$'\n'"${dot} item (x)""$composer_tail")" \
         "a middle-dot bullet with parens is not the spinner (breaks adjacency)"
+    # The scan's two ends. A Queued line BELOW the composer (stale chrome) is not
+    # above it, so it cannot count; and a queued block whose separators reach an
+    # OLDER transcript prompt line, not the composer, is reset by the last-glyph
+    # rule (`at_glyph` is taken at the composer, the pane's LAST glyph line).
+    assert_equals "empty" \
+        "$(_pane_e_class "${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"${queued_line}"$'\n'"  ⏵⏵ auto mode on (shift+tab to cycle)")" \
+        "a Queued line below the composer does not count"
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'$'\n'"$rule"$'\n'"${glyph} an older prompt"$'\n'"some output""$composer_tail")" \
+        "a queued block adjacent to an OLDER prompt line, not the composer, does not count"
     # ...and with ordinary transcript output after the Queued line instead.
     assert_equals "empty" \
         "$(_pane_e_class "${glyph} an earlier message"$'\n'"${queued_line}"$'\n'"Ran 3 tests, all passed"$'\n'$'\n'"$rule"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"$rule")" \
