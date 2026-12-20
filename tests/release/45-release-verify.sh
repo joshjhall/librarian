@@ -559,19 +559,22 @@ test_release_verify_cosign_no_error_line_unverified() {
 }
 
 # The verdict line can carry certificate values from the downloaded bundle.
-# An escape sequence in them must not reach the terminal.
+# No terminal control may reach the operator: not an ESC sequence, not a BEL,
+# and not the MULTIBYTE ones a byte deny-list misses, a UTF-8 C1 CSI (U+009B,
+# bytes C2 9B) or a bidi override (U+202E, bytes E2 80 AE). Every byte outside
+# printable ASCII becomes '?'. Literal UTF-8 bytes, never a \xNN escape, so the
+# fixture means the same thing under every printf (byte-tool-cannot-strip-multibyte).
 test_release_verify_cosign_output_sanitised() {
     need_jq || return 0
-    local sb out rc=0 esc
-    esc="$(command printf '\033')"
+    local sb out rc=0
     make_bin_sandbox sb
     gh_fixture_published "$sb" 9.9.9
-    command printf 'Error: failed to verify certificate identity: expected SAN value "x", got "%s[2J%s]0;spoofed\007evil"\n' "$esc" "$esc" >"$sb/ghfx/cosign.out"
+    command printf 'Error: failed to verify certificate identity: expected SAN value "x", got "\033[2J\033]0;spoofed\007evil\302\2332J\342\200\256lave"\n' >"$sb/ghfx/cosign.out"
     command printf '1\n' >"$sb/ghfx/cosign.rc"
     out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
-    assert_exit 1 "$rc" "a recognised verdict with escapes still exits 1"
-    assert_contains "$out" 'got "[2J]0;spoofedevil"' "control characters are stripped, the text kept"
-    assert_true "! printf '%s' \"\$out\" | LC_ALL=C grep '$esc' >/dev/null" "no ESC byte reaches the output"
+    assert_exit 1 "$rc" "a recognised verdict with controls still exits 1"
+    assert_contains "$out" 'got "?[2J?]0;spoofed?evil??2J???lave"' "each non-printable byte is replaced with ?, the text kept"
+    assert_true "! printf '%s' \"\$out\" | grep '^  cosign said: ' | LC_ALL=C grep '[^ -~]' >/dev/null" "the quoted line is pure printable ASCII"
 }
 
 test_release_verify_cosign_times_out() {

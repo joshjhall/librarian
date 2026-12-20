@@ -281,9 +281,13 @@ EOF
     # Quote the line that decided it, not line 1: cosign may print a warning
     # before its error. `grep -m 1` reads a file, so no SIGPIPE/pipefail risk.
     # The quoted line can carry values from the downloaded certificate (the
-    # `got "<SAN>"` of an identity mismatch), so control characters are stripped
-    # and the length capped before it reaches the operator's terminal.
-    printable() { LC_ALL=C command tr -d '\000-\010\013-\037\177' | command cut -c 1-400; }
+    # `got "<SAN>"` of an identity mismatch), so it is reduced to printable
+    # ASCII before it reaches the operator's terminal. An allow-list, not a
+    # deny-list: a byte tool cannot strip a MULTIBYTE control (a UTF-8 C1 CSI
+    # such as U+009B, a bidi override such as U+202E), but it can replace every
+    # byte outside 0x20-0x7E with '?'. Pure ASCII also keeps the 400 cap from
+    # splitting a character.
+    printable() { LC_ALL=C command tr -d '\n' | LC_ALL=C command tr -c '\040-\176' '?' | command cut -c 1-400; }
     if [ "$rc" -ne 0 ]; then
         verdict="$(command grep -F -m 1 \
             -e 'failed to verify signature' \
