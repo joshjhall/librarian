@@ -141,6 +141,8 @@ run_fragment_test test_repo_config_core_worktree_reads_configured_tree "core.wor
 run_fragment_test test_gitlab_remote_dispatches_verbatim "GitLab remote -> ci-wait-gitlab.sh, args/stdout/exit verbatim (#1450)"
 run_fragment_test test_platform_override "--platform gh|glab overrides detection; bad value -> exit 2"
 run_fragment_test test_github_and_no_repo_stay_on_github "GitHub origin / no repo stay on the GitHub path"
+run_fragment_test test_platform_equals_form_and_eq_flags "--platform=glab dispatches; GitHub-only --flag=value refused; swallowed --platform -> exit 2"
+run_fragment_test test_zero_remotes_stays_on_github "a repo with zero remotes stays on the GitHub path"
 run_fragment_test test_github_only_declarations_refused_on_gitlab "GitHub-only flags/env on GitLab -> exit 2, never dropped"
 run_fragment_test test_repo_config_required_checks_refused_on_gitlab "ci-wait.yml required_checks on GitLab -> exit 2"
 run_fragment_test test_repo_config_layouts_on_gitlab "GitLab ci-wait.yml check shares the locator: indent, .git cwd, dangling symlink"

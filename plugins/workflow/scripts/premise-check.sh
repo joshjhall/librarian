@@ -119,16 +119,23 @@ die() {
     exit 2
 }
 
+# Pure-bash dirname: this must resolve under a stripped PATH too (the 77-sentinel
+# path runs with no coreutils reachable).
+case "${BASH_SOURCE[0]}" in
+    */*) _pc_dir="${BASH_SOURCE[0]%/*}" ;;
+    *) _pc_dir="." ;;
+esac
+# shellcheck source=./forge-platform.sh
+. "$_pc_dir/forge-platform.sh"
+
 # --- platform detection -----------------------------------------------------
 
-# detect_platform — echo github|gitlab from the origin remote, defaulting to
-# github when the remote is unreadable. Same table as next-issue/SKILL.md
-# § Platform Detection; kept in sync by reading the remote rather than a config.
+# detect_platform — echo github|gitlab for this checkout, via forge-platform.sh's
+# fp_detect: origin by name, host-only `gitlab.` match, github when nothing
+# matches or there is no remote (#1471).
 detect_platform() {
-    _dp_remote="$(command git remote get-url origin 2>/dev/null || true)"
-    case "$_dp_remote" in
-        *github.com* | *ghe.*) command echo "github" ;;
-        *gitlab.com* | *gitlab.*) command echo "gitlab" ;;
+    case "$(fp_detect)" in
+        glab) command echo "gitlab" ;;
         *) command echo "github" ;;
     esac
 }

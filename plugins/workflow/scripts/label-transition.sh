@@ -70,8 +70,8 @@
 #   Omitting both is a usage error (nothing to do is never intended).
 #
 #   --platform defaults to autodetection from `git remote get-url origin`
-#   (github -> gh, gitlab -> glab; the first `git remote -v` line when there is
-#   no origin), falling back to gh.
+#   (a `gitlab.` HOST -> glab, else gh; the first `git remote -v` line when
+#   there is no origin) — forge-platform.sh's fp_detect (#1471).
 #
 # Exit codes:
 #   0 = the transition completed (or the add-only / remove-only op succeeded)
@@ -86,6 +86,15 @@
 # rather than performing a partial transition. See CLAUDE.md § Key conventions.
 
 set -euo pipefail
+
+# Pure-bash dirname: this must resolve under a stripped PATH too (the 77-sentinel
+# path runs with no coreutils reachable).
+case "${BASH_SOURCE[0]}" in
+    */*) _lt_dir="${BASH_SOURCE[0]%/*}" ;;
+    *) _lt_dir="." ;;
+esac
+# shellcheck source=./forge-platform.sh
+. "$_lt_dir/forge-platform.sh"
 
 USAGE='Usage: label-transition.sh set <issue> --add <label> --remove <label> [--platform gh|glab]'
 
@@ -108,23 +117,11 @@ lt_is_issue_number() {
     esac
 }
 
-# lt_detect_platform — echo gh or glab, derived from the origin remote.
-# Mirrors the table in next-issue/SKILL.md § Platform Detection. Falls back to
-# gh when the remote matches neither, which is what the skills already do.
-#
-# Read `origin` BY NAME (#1311). `git remote -v` lists remotes alphabetically,
-# so a `github` mirror sorts ahead of a GitLab `origin` and its first line names
-# the wrong forge. The first-line read survives only as the fallback for a repo
-# that has no `origin` at all.
+# lt_detect_platform — echo gh or glab for this checkout. The rule (origin by
+# name, host-only `gitlab.` match, gh default) is forge-platform.sh's fp_detect,
+# shared with every workflow script that picks a forge (#1471).
 lt_detect_platform() {
-    _lt_remote="$(command git remote get-url origin 2>/dev/null || true)"
-    if [ -z "$_lt_remote" ]; then
-        _lt_remote="$(command git remote -v 2>/dev/null | command head -n1 || true)"
-    fi
-    case "$_lt_remote" in
-        *gitlab.com* | *gitlab.*) command printf 'glab' ;;
-        *) command printf 'gh' ;;
-    esac
+    fp_detect
 }
 
 lt_set() {

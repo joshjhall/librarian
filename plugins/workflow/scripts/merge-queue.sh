@@ -23,7 +23,8 @@
 #   rebase <base> [--remote R]         local rebase + --force-with-lease push
 #   arm <pr> --head SHA [--platform P]  enable auto-merge, then READ IT BACK
 #
-# --platform is github|gitlab; omitted, it is detected from the origin URL.
+# --platform is github|gitlab; omitted, it is detected by forge-platform.sh's
+# fp_detect (host-only `gitlab.` match); no remote at all is exit 2.
 #
 # Exit codes: 0 success; 1 the negative answer the caller branches on (lock
 # busy, rebase conflict, release refused, auto-merge not armed); 2 usage error;
@@ -72,6 +73,8 @@ TR="$(_bin tr)"
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
+# shellcheck source=./forge-platform.sh
+. "$SCRIPT_DIR/forge-platform.sh"
 
 # Fail loud on a poisoned tunable rather than letting arithmetic misread it.
 for _v in MERGE_QUEUE_MAX_ATTEMPTS MERGE_QUEUE_LOCK_MAX_AGE MERGE_QUEUE_WAIT \
@@ -112,13 +115,25 @@ is_uint() {
 
 # --- platform ----------------------------------------------------------------
 
+# detect_platform — github|gitlab via forge-platform.sh's fp_detect (#1471):
+# origin by name, else the first `git remote -v` line; host-only `gitlab.`.
+# No remote at all prints nothing (resolve_platform then dies, exit 2): there is
+# nothing to merge against. An unrecognised host assumes GitHub, but says so on
+# stderr, so a self-hosted GitLab whose host lacks `gitlab.` is diagnosable.
 detect_platform() {
-    local url
-    url="$(command git remote get-url origin 2>/dev/null || true)"
-    case "$url" in
-        *github.com* | *ghe.*) printf 'github' ;;
-        *gitlab.com* | *gitlab.*) printf 'gitlab' ;;
-        *) printf '' ;;
+    local url host
+    url="$(fp_remote_url)"
+    [ -n "$url" ] || return 0
+    host="$(fp_remote_host "$url")"
+    case "$(fp_detect)" in
+        glab) printf 'gitlab' ;;
+        *)
+            case "$host" in
+                github.com | *.github.com | ghe.* | *.ghe.*) ;;
+                *) printf 'merge-queue: unrecognised forge host %s; assuming GitHub (gh)\n' "$host" >&2 ;;
+            esac
+            printf 'github'
+            ;;
     esac
 }
 
@@ -127,7 +142,7 @@ resolve_platform() {
     [ -n "$p" ] || p="$(detect_platform)"
     case "$p" in
         github | gitlab) printf '%s' "$p" ;;
-        *) die "cannot detect platform from origin; pass --platform github|gitlab" 2 ;;
+        *) die "cannot detect platform: no git remote; pass --platform github|gitlab" 2 ;;
     esac
 }
 

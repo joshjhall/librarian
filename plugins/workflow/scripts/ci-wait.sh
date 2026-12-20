@@ -348,6 +348,9 @@ while [ "$#" -gt 0 ]; do
             allow_unverified=1
             shift
             ;;
+        --platform=*) # resolved by cw_platform_dispatch (gh here)
+            shift
+            ;;
         -h | --help)
             command printf '%s\n' "$USAGE"
             exit 0
@@ -408,62 +411,14 @@ file_required_n=0
 file_allow_unverified=0
 config_file=""
 
-# yaml_scalar KEY FILE — print the value of top-level `KEY: value`; exit 1 when
-# the key is absent. Pure bash (#679): strips an inline ` #` comment, the
-# surrounding whitespace ([:space:], so a CRLF line's CR too), and one pair of
-# matching quotes. An empty value (which
-# is also how a YAML list form starts) is returned as empty for the caller to
-# reject: a declaration that cannot be read must not read as "none".
-yaml_scalar() {
-    local key="$1" file="$2" line v q body tail
-    while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            "$key:"*) ;;
-            *) continue ;;
-        esac
-        v="${line#"$key:"}"
-        v="${v#"${v%%[![:space:]]*}"}"
-        # A quoted value is closed BEFORE the comment strip, so a `#` inside the
-        # quotes (`"Build #1"`) is part of the value, as in YAML (PR #1403
-        # review). Anything but a comment after the closing quote, or an
-        # unterminated quote, keeps the quotes: add_required / the boolean
-        # check then reject it at exit 2. Never die in here — this runs in a
-        # $( ), where an exit would read to the caller as "key absent".
-        case "$v" in
-            \"* | \'*)
-                q="${v%"${v#?}"}"
-                body="${v#?}"
-                tail=""
-                case "$body" in
-                    *"$q"*)
-                        tail="${body#*"$q"}"
-                        tail="${tail%%[[:space:]]#*}"
-                        tail="${tail%"${tail##*[![:space:]]}"}"
-                        ;;
-                    *) tail="unterminated" ;;
-                esac
-                if [ -z "$tail" ]; then
-                    command printf '%s\n' "${body%%"$q"*}"
-                    return 0
-                fi
-                ;;
-        esac
-        # Unquoted: strip the comment from the value as written, so a bare
-        # `key:   # note` is empty (rejected by the caller), not "# note".
-        v="${line#"$key:"}"
-        v="${v%%[[:space:]]#*}"
-        v="${v#"${v%%[![:space:]]*}"}"
-        v="${v%"${v##*[![:space:]]}"}"
-        command printf '%s\n' "$v"
-        return 0
-    done <"$file"
-    return 1
-}
-
 # --repo may name another repository; the file describes THIS checkout's.
 # Located by cw_locate_config (ci-wait-platform.sh), shared with the GitLab
 # dispatch so neither can drop a declaration the other would see (#1450).
 [ -n "$repo" ] || cw_locate_config
+
+# yaml_scalar lives in ci-wait-platform.sh, so the GitLab required_checks guard
+# reads the key with this same parser (#1471).
+
 # yaml_check_keys FILE — the file holds ONLY the two known keys, unindented,
 # each at most once (blank and `#` lines aside). A typo'd, indented, ` :`-spaced
 # or BOM-prefixed key would otherwise read as absent: a present declaration

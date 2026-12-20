@@ -20,40 +20,11 @@
 #
 # Needs ci-wait.sh's die_usage, safe_text and excerpt. bash-3.2 clean; coreutils via `command`.
 
-# cw_remote_host URL — the host of a remote URL: scheme://[user@]host[:port]/…
-# or the scp-like [user@]host:path. Pure bash, so no sed/regex dialect applies.
-cw_remote_host() {
-    local rest="$1" lead
-    case "$rest" in
-        *://*) rest="${rest#*://}" ;;
-    esac
-    lead="${rest%%/*}"
-    case "$lead" in
-        *@*) rest="${rest#*@}" ;;
-    esac
-    command printf '%s' "${rest%%[/:]*}"
-}
-
-# cw_detect_platform — echo gh or glab from the origin remote. Same rule as
-# label-transition.sh's lt_detect_platform — `origin` BY NAME (#1311), the first
-# `git remote -v` line only when there is no origin, gh when neither matches —
-# except that `gitlab.` is matched against the HOST only. A misroute here skips
-# the GitHub gates, so a GitHub repo whose PATH holds `gitlab.` (github.com/o/
-# gitlab.tools) must stay on gh (#1450 review).
-cw_detect_platform() {
-    local remote host
-    remote="$(command git remote get-url origin 2>/dev/null || true)"
-    if [ -z "$remote" ]; then
-        remote="$(command git remote -v 2>/dev/null | command head -n1 || true)"
-        remote="${remote#*$'\t'}"
-        remote="${remote%% *}"
-    fi
-    host="$(cw_remote_host "$remote")"
-    case "$host" in
-        *gitlab.*) command printf 'glab' ;;
-        *) command printf 'gh' ;;
-    esac
-}
+# The gh/glab rule (origin by name, host-only `gitlab.` match, gh default)
+# lives in forge-platform.sh, shared with label-transition, premise-check and
+# merge-queue so one checkout never gets two answers (#1471).
+# shellcheck source=./forge-platform.sh
+. "$SCRIPT_DIR/forge-platform.sh"
 
 # die_config MSG — the declaration exists but could not be READ: exit 3, never a
 # green. Distinct from die_usage, which is a file that was read and is wrong.
@@ -120,14 +91,77 @@ cw_locate_config() {
     fi
 }
 
-# cw_config_requires_checks — exit 0 when the located ci-wait.yml names
-# required_checks on any non-comment line, at any indent: on GitLab even a
-# malformed declaration is one that must not be dropped (#1450 review).
+# yaml_scalar KEY FILE (moved from ci-wait.sh, #1471: the GitLab guard below
+# reads the key with the same parser) — print the value of top-level `KEY: value`; exit 1 when
+# the key is absent. Pure bash (#679): strips an inline ` #` comment, the
+# surrounding whitespace ([:space:], so a CRLF line's CR too), and one pair of
+# matching quotes. An empty value (which
+# is also how a YAML list form starts) is returned as empty for the caller to
+# reject: a declaration that cannot be read must not read as "none".
+yaml_scalar() {
+    local key="$1" file="$2" line v q body tail
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "$key:"*) ;;
+            *) continue ;;
+        esac
+        v="${line#"$key:"}"
+        v="${v#"${v%%[![:space:]]*}"}"
+        # A quoted value is closed BEFORE the comment strip, so a `#` inside the
+        # quotes (`"Build #1"`) is part of the value, as in YAML (PR #1403
+        # review). Anything but a comment after the closing quote, or an
+        # unterminated quote, keeps the quotes: add_required / the boolean
+        # check then reject it at exit 2. Never die in here — this runs in a
+        # $( ), where an exit would read to the caller as "key absent".
+        case "$v" in
+            \"* | \'*)
+                q="${v%"${v#?}"}"
+                body="${v#?}"
+                tail=""
+                case "$body" in
+                    *"$q"*)
+                        tail="${body#*"$q"}"
+                        tail="${tail%%[[:space:]]#*}"
+                        tail="${tail%"${tail##*[![:space:]]}"}"
+                        ;;
+                    *) tail="unterminated" ;;
+                esac
+                if [ -z "$tail" ]; then
+                    command printf '%s\n' "${body%%"$q"*}"
+                    return 0
+                fi
+                ;;
+        esac
+        # Unquoted: strip the comment from the value as written, so a bare
+        # `key:   # note` is empty (rejected by the caller), not "# note".
+        v="${line#"$key:"}"
+        v="${v%%[[:space:]]#*}"
+        v="${v#"${v%%[![:space:]]*}"}"
+        v="${v%"${v##*[![:space:]]}"}"
+        command printf '%s\n' "$v"
+        return 0
+    done <"$file"
+    return 1
+}
+
+# cw_config_requires_checks — exit 0 when the located ci-wait.yml really
+# declares required_checks: a column-0 key with a non-empty value, read by
+# yaml_scalar exactly as ci-wait.sh reads it, so a commented-out key or an empty
+# value no longer refuses (#1471). An INDENTED non-comment line naming the key
+# still counts: ci-wait.sh rejects it at exit 2 rather than read it as absent,
+# and on GitLab a malformed declaration must not be dropped either (#1450).
 cw_config_requires_checks() {
-    local line t
+    local line t v
     cw_locate_config
     [ -n "$config_file" ] || return 1
+    if v="$(yaml_scalar required_checks "$config_file")"; then
+        [ -n "$v" ] && return 0
+    fi
     while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            [[:space:]]*) ;;
+            *) continue ;;
+        esac
         t="${line#"${line%%[![:space:]]*}"}"
         case "$t" in
             '#'*) continue ;;
@@ -149,8 +183,16 @@ cw_platform_dispatch() {
                 shift 2
                 continue
                 ;;
+            --platform=*)
+                platform="${a#--platform=}"
+                shift
+                continue
+                ;;
             --require-check | --ignore-check | --repo)
                 [ -n "$gh_only" ] || gh_only="$a"
+                ;;
+            --require-check=* | --ignore-check=* | --repo=*)
+                [ -n "$gh_only" ] || gh_only="${a%%=*}"
                 ;;
             --require-checks-api | --allow-unverified-required)
                 [ -n "$gh_only" ] || gh_only="$a"
@@ -172,7 +214,7 @@ cw_platform_dispatch() {
     done
 
     case "$platform" in
-        '') platform="$(cw_detect_platform)" ;;
+        '') platform="$(fp_detect)" ;;
         gh | glab) ;;
         *) die_usage "--platform must be gh or glab, got '$platform'" ;;
     esac

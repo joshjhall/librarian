@@ -14,7 +14,7 @@
 DISP_DIR="$SB/disp"
 DISP_CW="$DISP_DIR/ci-wait.sh"
 command mkdir -p "$DISP_DIR"
-command cp "$(command dirname "$CW")"/{ci-wait.sh,ci-wait-platform.sh,ci-wait-timeout.sh,bounded-run.sh} "$DISP_DIR/"
+command cp "$(command dirname "$CW")"/{ci-wait.sh,ci-wait-platform.sh,forge-platform.sh,ci-wait-timeout.sh,bounded-run.sh} "$DISP_DIR/"
 command cat >"$DISP_DIR/ci-wait-gitlab.sh" <<'STUB'
 #!/usr/bin/env bash
 : >"${CIW_SB:?}/glab-waiter.argv"
@@ -93,6 +93,50 @@ test_platform_override() {
     assert_equals "<not called>" "$(waiter_argv)" "--platform gh: the GitLab waiter is never called"
 }
 
+# The `=` spellings (#1471): --platform=glab dispatches like --platform glab,
+# and a GitHub-only --flag=value is refused by name like its two-word form.
+# A --platform that swallows the next flag as its value is a usage error.
+test_platform_equals_form_and_eq_flags() {
+    local repo flag
+    run_disp "$SB" -- 7 --platform=glab --level 3
+    assert_exit 0 "$RC" "--platform=glab from a non-git cwd dispatches"
+    assert_equals "7 --level 3 " "$(waiter_argv)" "--platform=glab is consumed, never forwarded"
+    run_disp "$SB" -- 7 --platform=gitlab --level 3
+    assert_exit 2 "$RC" "--platform=gitlab is a bad value -> exit 2"
+    assert_contains "$ERR" "--platform must be gh or glab, got 'gitlab'" "the bad = value is named"
+    run_disp "$SB" -- 7 --platform --level 3
+    assert_exit 2 "$RC" "--platform swallowing --level -> exit 2"
+    assert_equals "<not called>" "$(waiter_argv)" "a swallowed --platform never reaches the waiter"
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    for flag in --require-check=build --ignore-check=x --repo=o/r; do
+        run_disp "$repo" -- 7 --level 3 "$flag"
+        assert_exit 2 "$RC" "GitLab + $flag -> exit 2, never dropped"
+        assert_contains "$ERR" "${flag%%=*} has no GitLab meaning" "the refusal names ${flag%%=*}"
+        assert_equals "<not called>" "$(waiter_argv)" "$flag: refused before the waiter runs"
+    done
+    need_jq || return 0
+    repo="$(mk_forge_repo "https://gitlab.com/o/r.git")"
+    reset "$GREEN"
+    run_disp "$repo" -- 7 --level 3 --platform=gh
+    assert_exit 0 "$RC" "--platform=gh in a GitLab checkout runs the GitHub waiter"
+    assert_contains "$OUT" "source=checks" "--platform=gh: ci-wait.sh's own parser accepts the = form"
+    assert_equals "<not called>" "$(waiter_argv)" "--platform=gh: the GitLab waiter is never called"
+}
+
+# A git repo with ZERO remotes stays on gh (#1471, PR #1465 review gap): an
+# empty remote must not read as an unknown forge or reach the GitLab waiter.
+test_zero_remotes_stays_on_github() {
+    need_jq || return 0
+    local d
+    d="$(command mktemp -d "$SB/noremote.XXXXXX")"
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" init -q
+    reset "$GREEN"
+    run_disp "$d" -- 7 --level 3
+    assert_exit 0 "$RC" "zero remotes: GitHub path"
+    assert_contains "$OUT" "source=checks" "zero remotes: the GitHub path decided"
+    assert_equals "<not called>" "$(waiter_argv)" "zero remotes: the GitLab waiter is never called"
+}
+
 test_github_and_no_repo_stay_on_github() {
     need_jq || return 0
     local gh_repo
@@ -156,9 +200,27 @@ test_repo_config_required_checks_refused_on_gitlab() {
     assert_exit 2 "$RC" "GitLab + ci-wait.yml required_checks -> exit 2, never dropped"
     assert_contains "$ERR" ".claude/ci-wait.yml declares required_checks" "the refusal names the file and key"
     assert_equals "<not called>" "$(waiter_argv)" "ci-wait.yml: refused before the waiter runs"
+    # Parsed by yaml_scalar, ci-wait.sh's own reader (#1471): only a real,
+    # non-empty declaration refuses. An empty value declares nothing.
     command printf 'required_checks:\n' >"$repo/.claude/ci-wait.yml"
     run_disp "$repo" -- 7 --level 3
-    assert_exit 2 "$RC" "an EMPTY required_checks on GitLab is still exit 2"
+    assert_exit 0 "$RC" "an EMPTY required_checks declares nothing on GitLab"
+    assert_equals "7 --level 3 " "$(waiter_argv)" "empty required_checks: the waiter runs"
+    command printf 'required_checks: ""\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "a quoted-empty required_checks declares nothing on GitLab"
+    command printf 'required_checks:   # TODO list the gate\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "a value that is only an inline comment declares nothing"
+    command printf '# required_checks: Merge gate\nallow_unverified_required: false\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "a commented-out required_checks beside a live key declares nothing"
+    command printf 'allow_unverified_required: false # not required_checks\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "the word required_checks in another key's comment is no declaration"
+    command printf 'required_checks: "Build #1"\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 2 "$RC" "a quoted value holding # is still a declaration -> exit 2"
     command printf 'allow_unverified_required: true\n' >"$repo/.claude/ci-wait.yml"
     run_disp "$repo" -- 7 --level 3
     assert_exit 0 "$RC" "a ci-wait.yml without required_checks does not block"
@@ -259,13 +321,13 @@ test_real_gitlab_waiter_accepts_the_recipe() {
         --interval 0 2>&1)" || RC=$?
     assert_exit 3 "$RC" "--sha mode: the real GitLab waiter parsed every forwarded flag"
     assert_contains "$OUT" "ci-wait-gitlab:" "--sha mode: the real GitLab waiter ran (not a dispatcher exit 3)"
-    # A GitHub-only flag spelled --flag=value is not classified by the
-    # dispatcher; it still fails closed, because the real waiter refuses it.
+    # A GitHub-only flag spelled --flag=value is classified by the dispatcher
+    # too (#1471), so it is refused by name before the real waiter runs.
     RC=0
     OUT="$(CIW_CWD="$SB" cw_env PATH="$d:$STUB_BIN:$PATH" "$CW" 7 --platform glab --level 3 \
         --require-check=build 2>&1)" || RC=$?
     assert_exit 2 "$RC" "--require-check=build on GitLab is still a usage error, never dropped"
-    assert_contains "$OUT" "unknown flag '--require-check=build'" "...refused by the real GitLab waiter"
+    assert_contains "$OUT" "--require-check has no GitLab meaning" "...refused by name by the dispatcher"
 }
 
 # A missing or non-executable GitLab waiter is a tool error (3), never the
