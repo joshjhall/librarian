@@ -172,10 +172,20 @@ test_consumers_agree() {
         "gh=ssh://git@github.com/o/gitlab.tools.git" \
         "glab=https://gitlab.com/o/r.git" \
         "glab=git@gitlab.example.com:o/r.git" \
-        "glab=ssh://git@gitlab.example.com:2222/o/r.git"; do
+        "glab=ssh://git@gitlab.example.com:2222/o/r.git" \
+        "glab=multi:aaa=https://github.com/o/r.git origin=git@gitlab.example.com:o/r.git" \
+        "gh=multi:aaa=https://gitlab.com/o/r.git origin=https://github.com/o/gitlab.tools" \
+        "glab=multi:zzz=https://github.com/o/r.git aaa=https://gitlab.com/o/r.git" \
+        "gh=multi:zzz=https://gitlab.com/o/r.git aaa=git@github.com:o/gitlab.js.git"; do
         want="${want_url%%=*}"
         url="${want_url#*=}"
-        repo="$(mk_repo "origin=$url")"
+        case "$url" in
+            multi:*) # remote-selection rows: NAME=URL pairs after `multi:`
+                # shellcheck disable=SC2086 # the pairs split on purpose
+                repo="$(mk_repo ${url#multi:})"
+                ;;
+            *) repo="$(mk_repo "origin=$url")" ;;
+        esac
         while IFS= read -r line; do
             script="${line%% *}"
             args="${line#* }"
@@ -198,6 +208,11 @@ test_merge_queue_unrecognised_host_is_named() {
     assert_equals "gh" "$CALLED" "merge-queue: an unrecognised host assumes GitHub"
     assert_contains "$ERR" "merge-queue: unrecognised forge host code.acme.io; assuming GitHub (gh)" \
         "merge-queue: the assumption is named on stderr"
+    # A crafted remote cannot write terminal escapes through the note.
+    repo="$(mk_repo "origin=https://code$(command printf '\033')[31m.acme.io/o/r.git")"
+    run_consumer "$repo" merge-queue.sh classify 5
+    assert_contains "$ERR" "unrecognised forge host code?[31m.acme.io" "merge-queue: control bytes in the host are replaced"
+    assert_not_contains "$ERR" "$(command printf '\033')" "merge-queue: no raw ESC reaches stderr"
     repo="$(mk_repo "origin=git@github.com:o/gitlab.js.git")"
     run_consumer "$repo" merge-queue.sh classify 5
     assert_not_contains "$ERR" "unrecognised forge host" "merge-queue: github.com is recognised, no note"

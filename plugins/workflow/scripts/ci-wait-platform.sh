@@ -145,28 +145,41 @@ yaml_scalar() {
 }
 
 # cw_config_requires_checks — exit 0 when the located ci-wait.yml really
-# declares required_checks: a column-0 key with a non-empty value, read by
-# yaml_scalar exactly as ci-wait.sh reads it, so a commented-out key or an empty
-# value no longer refuses (#1471). An INDENTED non-comment line naming the key
-# still counts: ci-wait.sh rejects it at exit 2 rather than read it as absent,
-# and on GitLab a malformed declaration must not be dropped either (#1450).
+# declares required_checks, read by yaml_scalar exactly as ci-wait.sh reads it
+# (#1471): a column-0 key with a non-empty value. A commented-out key, or an
+# empty value with nothing under it, declares nothing and no longer refuses.
+# Two malformed shapes still count, because ci-wait.sh rejects both at exit 2
+# rather than read them as absent, and on GitLab a declaration must never be
+# silently dropped (#1450):
+#   * an INDENTED non-comment line naming the key;
+#   * an empty column-0 value whose next non-blank, non-comment line is
+#     indented: the YAML list/block form (`required_checks:` then `  - Build`).
 cw_config_requires_checks() {
-    local line t v
+    local line t v after_empty=0
     cw_locate_config
     [ -n "$config_file" ] || return 1
     if v="$(yaml_scalar required_checks "$config_file")"; then
         [ -n "$v" ] && return 0
     fi
     while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            [[:space:]]*) ;;
-            *) continue ;;
-        esac
         t="${line#"${line%%[![:space:]]*}"}"
         case "$t" in
-            '#'*) continue ;;
-            *required_checks*) return 0 ;;
+            '' | '#'*) continue ;;
         esac
+        case "$line" in
+            [[:space:]]*)
+                [ "$after_empty" = 1 ] && return 0
+                case "$t" in
+                    *required_checks*) return 0 ;;
+                esac
+                ;;
+            required_checks:*)
+                # yaml_scalar already said this key's value is empty.
+                after_empty=1
+                continue
+                ;;
+        esac
+        after_empty=0
     done <"$config_file"
     return 1
 }

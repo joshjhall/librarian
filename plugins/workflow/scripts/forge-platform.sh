@@ -24,7 +24,10 @@ fp_remote_url() {
     local remote
     remote="$(command git remote get-url origin 2>/dev/null || true)"
     if [ -z "$remote" ]; then
-        remote="$(command git remote -v 2>/dev/null | command head -n1 || true)"
+        # First line in pure bash: no `head`, so a stripped PATH (merge-queue
+        # resolves its coreutils through _bin) cannot empty the fallback.
+        remote="$(command git remote -v 2>/dev/null || true)"
+        remote="${remote%%$'\n'*}"
         remote="${remote#*$'\t'}"
         remote="${remote%% *}"
     fi
@@ -45,12 +48,15 @@ fp_remote_host() {
     command printf '%s' "${rest%%[/:]*}"
 }
 
-# fp_detect — echo gh or glab for the current repository's forge.
-fp_detect() {
-    local host
-    host="$(fp_remote_host "$(fp_remote_url)")"
-    case "$host" in
+# fp_platform_of_host HOST — echo gh or glab for an already-parsed host.
+fp_platform_of_host() {
+    case "$1" in
         *gitlab.*) command printf 'glab' ;;
         *) command printf 'gh' ;;
     esac
+}
+
+# fp_detect — echo gh or glab for the current repository's forge.
+fp_detect() {
+    fp_platform_of_host "$(fp_remote_host "$(fp_remote_url)")"
 }

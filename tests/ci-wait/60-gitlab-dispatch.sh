@@ -218,6 +218,18 @@ test_repo_config_required_checks_refused_on_gitlab() {
     command printf 'allow_unverified_required: false # not required_checks\n' >"$repo/.claude/ci-wait.yml"
     run_disp "$repo" -- 7 --level 3
     assert_exit 0 "$RC" "the word required_checks in another key's comment is no declaration"
+    # The YAML list/block form reads as an EMPTY scalar, but ci-wait.sh rejects
+    # it at exit 2, so on GitLab it is still a declaration, never "none".
+    command printf 'required_checks:\n  - Build\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 2 "$RC" "a list-form required_checks on GitLab is still a declaration -> exit 2"
+    assert_equals "<not called>" "$(waiter_argv)" "list-form required_checks: refused before the waiter runs"
+    command printf 'required_checks:\n# the gates\n\n    Build, Test\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 2 "$RC" "a block-form value after a comment line is still a declaration -> exit 2"
+    command printf 'required_checks:\nallow_unverified_required: false\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" -- 7 --level 3
+    assert_exit 0 "$RC" "an empty required_checks followed by another column-0 key declares nothing"
     command printf 'required_checks: "Build #1"\n' >"$repo/.claude/ci-wait.yml"
     run_disp "$repo" -- 7 --level 3
     assert_exit 2 "$RC" "a quoted value holding # is still a declaration -> exit 2"

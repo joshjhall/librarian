@@ -125,12 +125,14 @@ detect_platform() {
     url="$(fp_remote_url)"
     [ -n "$url" ] || return 0
     host="$(fp_remote_host "$url")"
-    case "$(fp_detect)" in
+    case "$(fp_platform_of_host "$host")" in
         glab) printf 'gitlab' ;;
         *)
             case "$host" in
                 github.com | *.github.com | ghe.* | *.ghe.*) ;;
-                *) printf 'merge-queue: unrecognised forge host %s; assuming GitHub (gh)\n' "$host" >&2 ;;
+                # The host comes from git config: strip control bytes so a
+                # crafted remote cannot write terminal escapes to stderr.
+                *) printf 'merge-queue: unrecognised forge host %s; assuming GitHub (gh)\n' "${host//[[:cntrl:]]/?}" >&2 ;;
             esac
             printf 'github'
             ;;
