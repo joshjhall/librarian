@@ -11,32 +11,42 @@
 #
 # Usage:
 #   ci-full-run.sh <pr> --head SHA [--workflow FILE] [--repo OWNER/NAME]
-#                  [--interval S] [--timeout-min M] [--dispatch-wait S]
+#                  [--interval S] [--timeout-min M] [--rerun-wait S]
+#
+# THE FULL RUN IS A RE-RUN OF THE PR'S OWN pull_request RUN (#1456). The
+# required-check ruleset reads the Merge gate of the PR's pull_request check
+# suite. A workflow_dispatch run's Merge gate does not satisfy it: measured on
+# PR #1454, a newer green dispatched gate sat beside the older red narrowed one,
+# both suites linked to the PR, and the merge was refused even with --admin. So
+# this script re-runs ALL jobs of that pull_request run. The workflow treats any
+# attempt after the first as full (ci.yml's select step), and the re-run's
+# Merge gate replaces the narrowed one inside the same suite.
 #
 # What it does, in order:
 #   1. Pin: the PR's head must BE --head. Otherwise it reports result=head-moved,
 #      because a full run of any other commit proves nothing about this merge.
-#   2. Reuse: when the LATEST run of the workflow on that SHA concluded success,
-#      the head already has its full run (the gate passes only on full), so
-#      nothing is dispatched. With tiering off, the PR's own run is full, and
-#      this answers at once.
-#   3. Join: when a workflow_dispatch run on the SHA is still in flight (a
-#      retried merge step, the ci::full-tests label), wait on THAT run rather
-#      than start a second one.
-#   4. Dispatch: otherwise `gh workflow run FILE --ref <head branch>`, then
-#      find the new run by ID: a workflow_dispatch run on the SHA that was not
-#      there before. A dispatch that never shows up within --dispatch-wait is
-#      result=head-moved when the branch moved meanwhile, else exit 3.
-#   5. Wait on that run ID until it completes, bounded by --timeout-min.
+#   2. Find the LATEST pull_request run of the workflow on that SHA. None is
+#      exit 3: there is nothing the ruleset reads, and nothing to re-run.
+#   3. Reuse: that run concluded success, so the head already has its full run
+#      (the gate passes only on full). A green run of any OTHER event is never
+#      reused: the ruleset ignores it (the #1454 shape).
+#   4. Join: that run is still in flight (a retried merge step, the
+#      ci::full-tests label, a review-cycle push): wait on it, never start a
+#      second one. If it then fails on attempt 1, fall through to 5.
+#   5. Re-run: it failed on attempt 1, so it is presumed narrowed (by the merge
+#      step, ci-wait has already surfaced any real leg failure). `gh run rerun`
+#      it, all jobs, and wait until its attempt number moves past the old one,
+#      bounded by --rerun-wait. A failure on attempt 2 or later was already a
+#      full run: exit 1, no second re-run.
+#   6. Wait on that run ID until it completes, bounded by --timeout-min.
 #
-# Why wait on a run ID, not on the PR's checks: the head carries TWO "Merge
-# gate" check runs by then, the narrowed (red) one and the full one. How the
-# forge's check rollup orders same-named checks is exactly what this design
-# must not lean on, so the wait reads the one run it is about.
+# Why wait on a run ID, not on the PR's checks: how the forge's check rollup
+# orders same-named checks is exactly what #1456 found unreliable, so the wait
+# reads the one run it is about.
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   result    pass | fail | timeout | head-moved
-#   source    reused | joined | dispatched
+#   source    reused | joined | rerun
 #   run_id    the run the verdict is for (absent on head-moved before a run)
 #   head      the SHA the verdict covers. Merge on THIS.
 #   elapsed_s seconds spent waiting
@@ -45,8 +55,8 @@
 #   0  the full run passed       -> arm / the pinned merge with head=
 #   1  the full run failed       -> ci-monitor-protocol.md triage, lock released
 #   2  usage error
-#   3  gh failed or answered nonsense, or the dispatch never appeared. Fail
-#      loud, NEVER read as a pass.
+#   3  gh failed or answered nonsense, no pull_request run exists on the head,
+#      or the re-run never registered. Fail loud, NEVER read as a pass.
 #   4  head moved                -> re-run ci-wait.sh --expect-head on the new head
 #   9  still running at --timeout-min -> re-invoke (it joins the same run)
 #
@@ -63,7 +73,7 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT:-60}"
 USAGE="Usage: ci-full-run.sh <pr> --head SHA [--workflow FILE] [--repo OWNER/NAME]
-                     [--interval S] [--timeout-min M] [--dispatch-wait S]"
+                     [--interval S] [--timeout-min M] [--rerun-wait S]"
 
 die_usage() {
     command printf 'ci-full-run: %s\n%s\n' "$1" "$USAGE" >&2
@@ -92,10 +102,10 @@ workflow="ci.yml"
 repo=""
 interval=30
 timeout_min=45
-dispatch_wait=120
+rerun_wait=120
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --head | --workflow | --repo | --interval | --timeout-min | --dispatch-wait)
+        --head | --workflow | --repo | --interval | --timeout-min | --rerun-wait | --dispatch-wait)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --head) head="$2" ;;
@@ -103,7 +113,9 @@ while [ "$#" -gt 0 ]; do
                 --repo) repo="$2" ;;
                 --interval) interval="$2" ;;
                 --timeout-min) timeout_min="$2" ;;
-                --dispatch-wait) dispatch_wait="$2" ;;
+                # --dispatch-wait: the pre-#1456 name, kept so an older caller
+                # still parses.
+                --rerun-wait | --dispatch-wait) rerun_wait="$2" ;;
             esac
             shift 2
             ;;
@@ -126,7 +138,7 @@ is_sha "$head" || die_usage "--head must be a full 40-char lowercase hex SHA, go
 [ -n "$workflow" ] || die_usage "--workflow is empty"
 is_nonneg_int "$interval" || die_usage "--interval must be a non-negative integer"
 is_nonneg_int "$timeout_min" || die_usage "--timeout-min must be a non-negative integer"
-is_nonneg_int "$dispatch_wait" || die_usage "--dispatch-wait must be a non-negative integer"
+is_nonneg_int "$rerun_wait" || die_usage "--rerun-wait must be a non-negative integer"
 is_nonneg_int "$POLL_TIMEOUT_SECS" && [ "$POLL_TIMEOUT_SECS" -ge 1 ] ||
     die_usage "LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT must be an integer >= 1"
 bounded_run_available || die_gh "cannot bound gh calls on this host (bounded_run unavailable)"
@@ -195,72 +207,84 @@ if [ "$cur" != "$head" ]; then
     emit head-moved - "" 4
 fi
 
-# --- 2. Reuse / 3. Join ------------------------------------------------------------
-run_id=""
-src=""
-# Each listing is captured on its own line so a gh failure (die_gh, exit 3)
-# propagates: inside a pipeline, an awk/sed tail, or a here-string, the
-# substitution's status is lost and a failed lookup reads as "no runs".
-listing="$(runs_on_sha)" || exit $?
-latest="${listing%%$'\n'*}"
-if [ -n "$latest" ]; then
-    read -r l_id l_status l_concl _ <<<"$latest"
-    if [ "$l_status" = "completed" ] && [ "$l_concl" = "success" ]; then
-        command printf 'ci-full-run: the latest %s run on %s (%s) already passed\n' "$workflow" "$head" "$l_id" >&2
-        emit pass reused "$l_id" 0
-    fi
-fi
-dispatched="$(runs_on_sha workflow_dispatch)" || exit $?
-while read -r r_id r_status _ _; do
-    [ -n "${r_id:-}" ] || continue
-    if [ "$r_status" != "completed" ]; then
-        run_id="$r_id"
-        src=joined
-        break
-    fi
-done <<<"$dispatched"
+# run_state <id> — "<status> <conclusion> <headSha> <attempt>" of one run (its
+# LATEST attempt). A conclusion is `-` while unset.
+run_state() {
+    gh_q run view "$1" --json status,conclusion,headSha,attempt \
+        --jq '"\(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.headSha) \(.attempt)"'
+}
 
-# --- 4. Dispatch -------------------------------------------------------------------
-if [ -z "$run_id" ]; then
-    before=" $(command printf '%s\n' "$dispatched" | command awk '{ printf "%s ", $1 }')"
-    gh_q workflow run "$workflow" --ref "$branch" >/dev/null
-    command printf 'ci-full-run: dispatched %s on %s for %s\n' "$workflow" "$branch" "$head" >&2
-    waited=0
-    while [ -z "$run_id" ]; do
-        dispatched="$(runs_on_sha workflow_dispatch)" || exit $?
-        while read -r r_id _ _ _; do
-            [ -n "${r_id:-}" ] || continue
-            case "$before" in
-                *" $r_id "*) ;;
-                *)
-                    run_id="$r_id"
-                    break
-                    ;;
-            esac
-        done <<<"$dispatched"
-        [ -z "$run_id" ] || break
-        if [ "$waited" -ge "$dispatch_wait" ]; then
-            cur_line="$(current_head)" || exit $?
-            read -r cur _ <<<"$cur_line" || true
-            if [ "${cur:-}" != "$head" ]; then
-                command printf 'ci-full-run: the branch moved to %s while the dispatch registered\n' "${cur:-?}" >&2
-                emit head-moved dispatched "" 4
-            fi
-            die_gh "dispatched $workflow on $branch, but no workflow_dispatch run on $head appeared within ${dispatch_wait}s"
+# rerun <id> <attempt> — re-run ALL jobs of the run (never --failed: select must
+# run again to see the new attempt number), then wait until the attempt moves.
+rerun() {
+    local id="$1" old="$2" waited=0 st r_att
+    gh_q run rerun "$id" >/dev/null
+    command printf 'ci-full-run: re-ran run %s (attempt %s) for %s\n' "$id" "$old" "$head" >&2
+    while :; do
+        st="$(run_state "$id")" || exit $?
+        read -r _ _ _ r_att <<<"$st" || true
+        is_nonneg_int "${r_att:-}" || die_gh "run $id reported no attempt number"
+        [ "$r_att" -le "$old" ] || return 0
+        if [ "$waited" -ge "$rerun_wait" ]; then
+            die_gh "re-ran run $id, but its attempt was still $r_att after ${rerun_wait}s"
         fi
         command sleep 5
         waited=$((waited + 5))
     done
-    src=dispatched
+}
+
+# --- 2. Find -----------------------------------------------------------------------
+# Captured on its own line so a gh failure (die_gh, exit 3) propagates: inside a
+# pipeline or a here-string the substitution's status is lost, and a failed
+# lookup would read as "no runs".
+listing="$(runs_on_sha pull_request)" || exit $?
+latest="${listing%%$'\n'*}"
+run_id=""
+read -r run_id _ _ _ <<<"$latest" || true
+[ -n "$run_id" ] ||
+    die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run"
+
+# --- 3. Reuse / 4. Join ------------------------------------------------------------
+src=""
+state="$(run_state "$run_id")" || exit $?
+read -r s_status s_concl s_sha s_att <<<"$state" || true
+[ "${s_sha:-}" = "$head" ] || die_gh "run $run_id is for ${s_sha:-?}, not $head"
+is_nonneg_int "${s_att:-}" || die_gh "run $run_id reported no attempt number"
+if [ "$s_status" = "completed" ] && [ "$s_concl" = "success" ]; then
+    command printf 'ci-full-run: the latest pull_request %s run on %s (%s) already passed\n' "$workflow" "$head" "$run_id" >&2
+    emit pass reused "$run_id" 0
 fi
+deadline=$((start + timeout_min * 60))
+if [ "$s_status" != "completed" ]; then
+    src=joined
+    command printf 'ci-full-run: joining in-flight run %s (attempt %s)\n' "$run_id" "$s_att" >&2
+    while [ "$s_status" != "completed" ]; do
+        if [ "$(command date +%s)" -ge "$deadline" ]; then
+            command printf 'ci-full-run: run %s still %s after %s min; re-invoke to keep waiting (it joins the same run)\n' \
+                "$run_id" "$s_status" "$timeout_min" >&2
+            emit timeout "$src" "$run_id" 9
+        fi
+        command sleep "$interval"
+        state="$(run_state "$run_id")" || exit $?
+        read -r s_status s_concl s_sha s_att <<<"$state" || true
+    done
+    [ "$s_concl" != "success" ] || emit pass joined "$run_id" 0
+fi
+
+# --- 5. Re-run ---------------------------------------------------------------------
+if [ "$s_att" -ge 2 ]; then
+    # Attempt 2+ was already full (ci.yml's select step): a real failure.
+    command printf 'ci-full-run: run %s attempt %s (full) concluded %s\n' "$run_id" "$s_att" "$s_concl" >&2
+    emit fail "${src:-reused}" "$run_id" 1
+fi
+rerun "$run_id" "$s_att"
+src=rerun
 command printf 'ci-full-run: waiting on run %s (%s)\n' "$run_id" "$src" >&2
 
-# --- 5. Wait ----------------------------------------------------------------------
-deadline=$((start + timeout_min * 60))
+# --- 6. Wait ----------------------------------------------------------------------
 while :; do
-    state="$(gh_q run view "$run_id" --json status,conclusion,headSha \
-        --jq '"\(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.headSha)"')"
-    read -r s_status s_concl s_sha <<<"$state" || true
+    state="$(run_state "$run_id")" || exit $?
+    read -r s_status s_concl s_sha _ <<<"$state" || true
     # A run of another commit can never stand in for this one.
     [ "${s_sha:-}" = "$head" ] || die_gh "run $run_id is for ${s_sha:-?}, not $head"
     if [ "$s_status" = "completed" ]; then

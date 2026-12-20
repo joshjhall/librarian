@@ -71,14 +71,62 @@ with the run URL, when it is exercised.
 | --- | --- | --- |
 | D1 | A PR push touching one plugin script runs narrowed. Each leg's job summary says `NARROWED` and lists its skipped stages. | 1 |
 | D2 | On that narrowed head, `Merge gate` is red. With R1 active, a human `gh pr merge` is refused. | 2 |
-| D3 | The ruleset reads the **latest** `Merge gate` run on a SHA. After `ci-full-run.sh` passes, the same head merges, even though the narrowed (red) run of the same name still exists. | 2, 3 |
-| D4 | A `workflow_dispatch` from `ci-full-label.yml` (`GITHUB_TOKEN`) starts a `ci.yml` run. GitHub suppresses most events that `GITHUB_TOKEN` triggers, but it exempts `workflow_dispatch`. Confirm that live. | 4 |
-| D5 | A golem merge on an activated repo runs `ci-full-run.sh` with `source=dispatched`, waits for that run ID, and merges on `head=`. | 3 |
+| D3 | ~~The ruleset reads the **latest** `Merge gate` run on a SHA.~~ **FALSIFIED — live, 2026-12-17/19 (#1456).** See below. | 2, 3 |
+| D4 | ~~A `workflow_dispatch` from `ci-full-label.yml` starts a `ci.yml` run.~~ It does (PR #1454, run 50531320305), but #1456 showed that run cannot satisfy R1. Superseded by D8. | 4 |
+| D5 | A golem merge on an activated repo runs `ci-full-run.sh` with `source=rerun`, waits for that run ID, and merges on `head=`. (Was `source=dispatched` before #1456.) | 3 |
+| D6 | **#1456 AC1.** On the first narrowed PR after #1456 merges (and its plugin release is installed): `ci-full-run.sh <pr> --head <sha>` reports `source=rerun`, the re-run attempt's select step says `re-run (attempt 2) runs the full matrix`, and `gh pr merge <pr> --squash --match-head-commit <sha>` succeeds with **no `--admin` and no new commit**. Record the run URL, the attempt number, and the merge SHA. | #1456 AC1 |
+| D7 | **#1456 AC2, live half.** On a narrowed head that was **not** re-run, `gh pr merge --squash --match-head-commit` is still refused with `Required status check "Merge gate" is failing`. Also check that "Re-run failed jobs" (not all jobs) leaves select's attempt-1 `narrowed` output in place and the gate red. | #1456 AC2 |
+| D8 | A `GITHUB_TOKEN` re-run from `ci-full-label.yml` starts a new attempt. Re-running is an API action, not an event, so the `GITHUB_TOKEN` event suppression should not apply. Confirm it live: add `ci::full-tests` to a narrowed PR and watch for attempt 2 of its `pull_request` run. | #1456 AC3 |
 
-If D3 fails, so that a red narrowed run blocks the merge even after a green full
-run, the design needs one more step. The full run must then be the only run
-that writes the `Merge gate` check on that head. Reopen #1329 rather than
-weakening R1.
+### D3, falsified (#1456)
+
+PR #1454, head `a18753f`, was the first narrowed-only head to reach the merge
+step:
+
+| run | event | mode | Merge gate check run | suite | completed |
+| --- | --- | --- | --- | --- | --- |
+| 50176553416 | `pull_request` | narrowed | 154740313094 **failure** | 135614105880 | 2026-12-17 22:51:43Z |
+| 50177368387 | `workflow_dispatch` | full | 154748816142 **success** | 135616224205 | 2026-12-17 23:06:02Z |
+
+`gh pr merge 1454 --squash --admin --match-head-commit a18753f…` was refused:
+`Required status check "Merge gate" is failing.` The check-suites API listed
+**both** suites with `pull_requests: [1454]`, so two explanations are ruled out:
+
+- "The latest same-named check wins": the newer check was green.
+- "The dispatch suite isn't linked to the PR": it was linked.
+
+R1 kept the `pull_request` suite's red result.
+
+The workaround was to add `ci::full-tests`, then close and reopen the PR. The
+`reopened` event carried the label, so the PR's own `pull_request` run went
+full on the same head. The label also dispatched another run, so the head then
+carried two more green gates:
+
+| run | event | Merge gate | completed |
+| --- | --- | --- | --- |
+| 50531320305 | `workflow_dispatch` | success | 2026-12-19 19:55:24Z |
+| 50531314038 | `pull_request` | success | 2026-12-19 19:56:05Z |
+
+The PR merged at **19:56:43Z**, which is 38 s after the `pull_request` gate went
+green and 79 s after the dispatched one. This is consistent with R1 reading
+only the `pull_request` suite, but it does not prove it, because the merge time
+was set by whoever merged.
+
+**What #1456 changed.** The full run now lands where R1 reads it, in the PR's
+own `pull_request` suite, instead of in a dispatch suite R1 ignores. R1 was not
+weakened:
+
+- **`ci-full-run.sh`** no longer dispatches. It re-runs **all jobs** of the
+  head's latest `pull_request` run.
+- **`ci-full-label.yml`** does the same re-run.
+- **ci.yml's `select`** treats `github.run_attempt > 1` as full. A re-run
+  replays the original payload, so a label added since is invisible to it.
+
+R1 is unchanged. A narrowed attempt is still red, so a narrowed-only head still
+cannot merge. That is pinned offline by `tests/validate-merge-gate.sh`, and D7
+covers it live. D6–D8 can only run after #1456 merges: its own PR touches
+`.github/`, so that PR's run is full, and pull_request runs use the PR's merge
+ref's ci.yml.
 
 ## Measurement recipe
 
@@ -93,7 +141,9 @@ gh api repos/joshjhall/librarian/actions/runs/<ID>/jobs \
   -q '[.jobs[] | ((.completed_at|fromdate) - (.started_at|fromdate))] | add / 60'
 ```
 
-After activation, include the merge step's dispatched full run. That run is the
+After activation, include the merge step's full run: since #1456 that is the
+re-run attempt of the PR's own `pull_request` run, so sum **every attempt**
+(`/actions/runs/<ID>/attempts/<N>/jobs`), not just the latest. That run is the
 cost tiering adds back, and leaving it out would flatter the result.
 
 ## Before (tiering off)

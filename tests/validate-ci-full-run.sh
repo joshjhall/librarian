@@ -2,15 +2,19 @@
 # ci-full-run.sh — the merge-queue step's full CI run (#1329).
 #
 # The merge step trusts this script's exit 0 to mean "the head about to merge
-# has a passed FULL run". So the cases below pin every way that could be false:
+# has a passed FULL run that the required check accepts". Since #1456 that run
+# is a RE-RUN of the PR's own pull_request run: the ruleset ignored a
+# workflow_dispatch run's Merge gate (PR #1454). The cases below pin every way
+# exit 0 could be false:
 #
-#   - REUSE only when the LATEST run on the SHA passed. An older green run under
-#     a newer red one (the narrowed run) is not a full pass;
-#   - JOIN an in-flight dispatch rather than start a second one;
-#   - DISPATCH on the head branch, then wait on the NEW run's ID. A run that was
-#     already there is not the one just requested;
-#   - the PIN: a PR head other than --head, a run for another SHA, a dispatch
-#     that never appears. None of them may read as a pass;
+#   - REUSE only the LATEST pull_request run, and only when it passed. A green
+#     run of another event (the #1454 dispatch) is never reused;
+#   - JOIN an in-flight pull_request run rather than start a second one;
+#   - RE-RUN an attempt-1 failure (presumed narrowed), all jobs, and wait until
+#     the attempt number moves. A failure on attempt 2+ was full: exit 1;
+#   - the PIN: a PR head other than --head, a run for another SHA, no
+#     pull_request run at all, a re-run that never registers. None of them may
+#     read as a pass;
 #   - the BOUND: a run still going at --timeout-min is exit 9, never 0.
 #
 # `gh`, `date` and `sleep` are stubbed on PATH. The gh stub applies the
@@ -29,7 +33,7 @@ CFR="$REPO_ROOT/plugins/workflow/scripts/ci-full-run.sh"
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
 
-test_suite "ci-full-run.sh (#1329)"
+test_suite "ci-full-run.sh (#1329, #1456)"
 
 SB="$(command mktemp -d "${TMPDIR:-/tmp}/ci-full-run-test.XXXXXX")"
 trap 'command rm -rf "$SB"' EXIT
@@ -42,15 +46,14 @@ SHA_A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # gh stub. State lives in $CFR_SB:
-#   heads        one "<sha>" per `pr view` call (the last line repeats)
-#   runs.json    the workflow's runs on the SHA (JSON array)
-#   dispatch     JSON run object that `workflow run` adds to runs.json, one
-#                list call late (absent: the dispatch never appears)
-#   view.<id>    one JSON object per `run view <id>` call (last repeats)
-#   fail.<verb>  present: that gh verb exits 1
-#   fail-at.run-list  K: only the Kth `run list` call exits 1 (a transient)
-#   hint.<fd>    present: `pr view` prints gh 2.106's `gh event listen` hint
-#                block on fd 2 (stderr, as measured on an open PR) or fd 1
+#   heads           one "<sha>" per `pr view` call (the last line repeats)
+#   runs.json       the workflow's runs on the SHA (JSON array)
+#   view.<id>       one JSON object per `run view <id>` call (last repeats)
+#   view.<id>.rerun the same, consumed instead once `run rerun <id>` was called
+#                   (absent: the re-run never registers, view.<id> keeps going)
+#   fail.<verb>     present: that gh verb exits 1
+#   hint.<fd>       present: `pr view` prints gh 2.106's `gh event listen` hint
+#                   block on fd 2 (stderr, as measured on an open PR) or fd 1
 # Every call is logged to gh.log.
 command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -69,12 +72,6 @@ for a in "$@"; do
     prev="$a"
 done
 [ ! -e "$sb/fail.$1-$2" ] || { echo "stub: $verb failed" >&2; exit 1; }
-if [ "$verb" = "run list" ] && [ -e "$sb/fail-at.run-list" ]; then
-    k="$(cat "$sb/run-list.calls" 2>/dev/null || echo 0)"
-    k=$((k + 1))
-    echo "$k" >"$sb/run-list.calls"
-    [ "$k" -ne "$(cat "$sb/fail-at.run-list")" ] || { echo "stub: run list #$k failed" >&2; exit 1; }
-fi
 # next_line <file> — consume one line; the last line repeats.
 next_line() {
     local n
@@ -99,35 +96,26 @@ case "$verb" in
         printf '{"headRefOid":"%s","headRefName":"feature/x"}\n' "$h" | "$jq" -r "$jqx"
         ;;
     "run list")
-        # A dispatch registers LATE: it joins the list only on the second list
-        # call after `workflow run`, as on the real forge.
-        if [ -e "$sb/dispatch.pending" ]; then
-            if [ -e "$sb/dispatch.seen" ]; then
-                "$jq" --slurpfile d "$sb/dispatch" '. + $d' "$sb/runs.json" >"$sb/runs.tmp"
-                mv "$sb/runs.tmp" "$sb/runs.json"
-                rm -f "$sb/dispatch.pending" "$sb/dispatch.seen"
-            else
-                : >"$sb/dispatch.seen"
-            fi
-        fi
         if [ -n "$ev" ]; then
             "$jq" -r --arg ev "$ev" "map(select(.event == \$ev)) | $jqx" "$sb/runs.json"
         else
             "$jq" -r "$jqx" "$sb/runs.json"
         fi
         ;;
-    "workflow run")
-        [ ! -e "$sb/dispatch" ] || : >"$sb/dispatch.pending"
+    "run rerun")
+        : >"$sb/rerun.$3"
         ;;
     "run view")
-        next_line "$sb/view.$3" | "$jq" -r "$jqx"
+        f="$sb/view.$3"
+        [ ! -e "$sb/rerun.$3" ] || [ ! -e "$f.rerun" ] || f="$f.rerun"
+        next_line "$f" | "$jq" -r "$jqx"
         ;;
     *) echo "stub: unexpected gh $*" >&2; exit 1 ;;
 esac
 STUB
 
 # date: a clock advancing 60 s per call. sleep: instant for the poll and the
-# dispatch-registration nap; bounded-run's watcher keeps the real one.
+# re-run-registration nap; bounded-run's watcher keeps the real one.
 command cat >"$STUB_BIN/date" <<'STUB'
 #!/usr/bin/env bash
 sb="${CFR_SB:?}"
@@ -146,8 +134,9 @@ command chmod +x "$STUB_BIN/gh" "$STUB_BIN/date" "$STUB_BIN/sleep"
 run_json() {
     command printf '{"databaseId":%s,"status":"%s","conclusion":"%s","event":"%s","createdAt":"%s"}' "$@"
 }
-view_json() { # view_json <status> <conclusion> [sha]
-    command printf '{"status":"%s","conclusion":"%s","headSha":"%s"}\n' "$1" "$2" "${3:-$SHA_A}"
+view_json() { # view_json <status> <conclusion> [attempt] [sha]
+    command printf '{"status":"%s","conclusion":"%s","headSha":"%s","attempt":%s}\n' \
+        "$1" "$2" "${4:-$SHA_A}" "${3:-1}"
 }
 
 # reset <runs json array> — fresh state, PR head = SHA_A.
@@ -164,7 +153,7 @@ RC=0
 run_cfr() {
     RC=0
     OUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
-        "$CFR" 7 --head "$SHA_A" --interval 0 --dispatch-wait 10 "$@" 2>&1)" || RC=$?
+        "$CFR" 7 --head "$SHA_A" --interval 0 --rerun-wait 10 "$@" 2>&1)" || RC=$?
 }
 gh_log() { command cat "$SB/state/gh.log"; }
 
@@ -174,104 +163,160 @@ need_jq() {
     return 1
 }
 
+# The PR's own run, narrowed and therefore red, on attempt 1.
 NARROWED_RED="$(run_json 100 completed failure pull_request 2026-12-07T10:00:00Z)"
+# narrowed_then <view lines after the re-run...> — run 100 failed on attempt 1;
+# once re-run, its views come from the arguments.
+narrowed_then() {
+    reset "[$NARROWED_RED]"
+    view_json completed failure 1 >"$SB/state/view.100"
+    : >"$SB/state/view.100.rerun"
+    local l
+    for l in "$@"; do command printf '%s\n' "$l" >>"$SB/state/view.100.rerun"; done
+}
 
-# --- Reuse / join / dispatch -------------------------------------------------------
+# --- Reuse / join / re-run ---------------------------------------------------------
 
 test_latest_green_run_is_reused() {
     need_jq || return 0
     reset "[$(run_json 101 completed success pull_request 2026-12-07T10:00:00Z)]"
+    view_json completed success >"$SB/state/view.101"
     run_cfr
-    assert_exit 0 "$RC" "a head whose latest run passed needs no new run"
+    assert_exit 0 "$RC" "a head whose latest pull_request run passed needs no new run"
     assert_contains "$OUT" "result=pass" "pass"
     assert_contains "$OUT" "source=reused" "reported as reused"
     assert_contains "$OUT" "run_id=101" "naming the run"
-    assert_not_contains "$(gh_log)" "workflow run" "nothing was dispatched"
+    assert_not_contains "$(gh_log)" "run rerun" "nothing was re-run"
+}
+
+# The #1454 regression. A NEWER green workflow_dispatch run sat beside the red
+# narrowed pull_request run, and the ruleset still refused the merge. Reusing
+# it would report a pass the forge then rejects.
+test_green_dispatch_run_is_not_reused() {
+    need_jq || return 0
+    reset "[$NARROWED_RED,$(run_json 200 completed success workflow_dispatch 2026-12-07T11:00:00Z)]"
+    view_json completed failure 1 >"$SB/state/view.100"
+    {
+        view_json queued "" 2
+        view_json completed success 2
+    } >"$SB/state/view.100.rerun"
+    run_cfr
+    assert_exit 0 "$RC" "the re-run passed"
+    assert_not_contains "$OUT" "run_id=200" "a green DISPATCH run is never the verdict (#1454)"
+    assert_contains "$OUT" "source=rerun" "the PR's own run was re-run instead"
+    assert_not_contains "$(gh_log)" "workflow run" "nothing is dispatched: the ruleset ignores a dispatch"
 }
 
 test_older_green_under_newer_red_is_not_reused() {
     need_jq || return 0
     reset "[$(run_json 90 completed success pull_request 2026-12-07T09:00:00Z),$NARROWED_RED]"
-    command printf '%s\n' "$(run_json 200 queued "" workflow_dispatch 2026-12-07T11:00:00Z)" >"$SB/state/dispatch"
-    view_json completed success >"$SB/state/view.200"
+    view_json completed failure 1 >"$SB/state/view.100"
+    view_json completed success 2 >"$SB/state/view.100.rerun"
     run_cfr
-    assert_contains "$OUT" "source=dispatched" "only the LATEST run counts: a newer red run forces a dispatch"
+    assert_contains "$OUT" "source=rerun" "only the LATEST pull_request run counts: a newer red run is re-run"
+    assert_contains "$OUT" "run_id=100" "the run re-run is the latest one"
 }
 
-test_narrowed_head_dispatches_and_waits_on_the_new_run() {
+test_narrowed_head_reruns_and_waits_on_the_new_attempt() {
     need_jq || return 0
-    # A dispatch run from an EARLIER attempt is already there and completed, and
-    # the new one registers a poll late. So a waiter that took "the newest
-    # dispatch run" instead of "a run that was not there before" picks 150 and
-    # reports its failure.
-    reset "[$(run_json 150 completed failure workflow_dispatch 2026-12-07T09:30:00Z),$NARROWED_RED]"
-    command printf '%s\n' "$(run_json 200 queued "" workflow_dispatch 2026-12-07T11:00:00Z)" >"$SB/state/dispatch"
-    {
-        view_json in_progress ""
-        view_json in_progress ""
-        view_json completed success
-    } >"$SB/state/view.200"
+    # The first TWO post-rerun views still show attempt 1: the re-run has not
+    # registered yet. A waiter that read "completed" there would report attempt
+    # 1's narrowed failure. Two, because the registration wait itself consumes
+    # one before it compares attempts; a waiter that skipped the comparison
+    # would read the second.
+    narrowed_then "$(view_json completed failure 1)" "$(view_json completed failure 1)" "$(view_json queued "" 2)" \
+        "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
     run_cfr
-    assert_exit 0 "$RC" "the dispatched full run passed"
+    assert_exit 0 "$RC" "the re-run full attempt passed"
     assert_contains "$OUT" "result=pass" "pass"
-    assert_contains "$OUT" "source=dispatched" "reported as dispatched"
-    assert_contains "$OUT" "run_id=200" "the verdict is for the NEW run, not the earlier dispatch"
+    assert_contains "$OUT" "source=rerun" "reported as a re-run"
+    assert_contains "$OUT" "run_id=100" "the verdict is for the PR's own run"
     assert_contains "$OUT" "head=$SHA_A" "the verdict names the head"
-    assert_contains "$(gh_log)" "workflow run ci.yml --ref feature/x" "dispatched on the PR's head branch"
-    assert_equals "3" "$(command grep -c '^run view 200' "$SB/state/gh.log")" "polled the run until it completed"
+    assert_contains "$(gh_log)" "run rerun 100" "re-ran the PR's own run"
+    assert_not_contains "$(gh_log)" "--failed" "ALL jobs: select must run again to go full"
 }
 
-test_in_flight_dispatch_is_joined() {
+test_failed_rerun_is_exit_1() {
     need_jq || return 0
-    reset "[$NARROWED_RED,$(run_json 300 in_progress "" workflow_dispatch 2026-12-07T11:00:00Z)]"
-    view_json completed success >"$SB/state/view.300"
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed failure 2)"
     run_cfr
-    assert_exit 0 "$RC" "the joined run passed"
-    assert_contains "$OUT" "source=joined" "reported as joined"
-    assert_contains "$OUT" "run_id=300" "the in-flight run"
-    assert_not_contains "$(gh_log)" "workflow run" "no second full run was started"
-}
-
-test_failed_full_run_is_exit_1() {
-    need_jq || return 0
-    reset "[$NARROWED_RED]"
-    command printf '%s\n' "$(run_json 200 queued "" workflow_dispatch 2026-12-07T11:00:00Z)" >"$SB/state/dispatch"
-    view_json completed failure >"$SB/state/view.200"
-    run_cfr
-    assert_exit 1 "$RC" "a failed full run is exit 1"
+    assert_exit 1 "$RC" "a failed full re-run is exit 1"
     assert_contains "$OUT" "result=fail" "result=fail"
     assert_not_contains "$OUT" "result=pass" "never a pass"
 }
 
+test_failed_full_attempt_is_exit_1_without_rerun() {
+    need_jq || return 0
+    reset "[$NARROWED_RED]"
+    view_json completed failure 2 >"$SB/state/view.100"
+    run_cfr
+    assert_exit 1 "$RC" "a failure on attempt 2 was already full: exit 1"
+    assert_contains "$OUT" "result=fail" "result=fail"
+    assert_not_contains "$(gh_log)" "run rerun" "no second re-run of a real failure"
+}
+
+test_in_flight_run_is_joined() {
+    need_jq || return 0
+    reset "[$(run_json 300 in_progress "" pull_request 2026-12-07T11:00:00Z)]"
+    {
+        view_json in_progress "" 2
+        view_json completed success 2
+    } >"$SB/state/view.300"
+    run_cfr
+    assert_exit 0 "$RC" "the joined run passed"
+    assert_contains "$OUT" "source=joined" "reported as joined"
+    assert_contains "$OUT" "run_id=300" "the in-flight run"
+    assert_not_contains "$(gh_log)" "run rerun" "no second full run was started"
+}
+
+test_joined_attempt_1_failure_is_rerun() {
+    need_jq || return 0
+    reset "[$(run_json 300 in_progress "" pull_request 2026-12-07T11:00:00Z)]"
+    {
+        view_json in_progress "" 1
+        view_json completed failure 1
+    } >"$SB/state/view.300"
+    view_json completed success 2 >"$SB/state/view.300.rerun"
+    run_cfr
+    assert_exit 0 "$RC" "a joined narrowed run that failed is re-run full"
+    assert_contains "$OUT" "source=rerun" "reported as a re-run"
+    assert_contains "$(gh_log)" "run rerun 300" "the joined run was re-run"
+}
+
 # --- The pin -----------------------------------------------------------------------
 
-test_moved_head_is_exit_4_without_dispatch() {
+test_moved_head_is_exit_4_without_rerun() {
     need_jq || return 0
     reset "[$NARROWED_RED]"
     command printf '%s\n' "$SHA_B" >"$SB/state/heads"
     run_cfr
     assert_exit 4 "$RC" "a PR head other than --head is exit 4"
     assert_contains "$OUT" "result=head-moved" "result=head-moved"
-    assert_not_contains "$(gh_log)" "workflow run" "nothing is dispatched for a commit that will not merge"
+    assert_not_contains "$(gh_log)" "run rerun" "nothing is re-run for a commit that will not merge"
 }
 
-test_dispatch_that_never_appears_fails_loud() {
+test_no_pull_request_run_fails_loud() {
+    need_jq || return 0
+    reset "[$(run_json 200 completed success workflow_dispatch 2026-12-07T11:00:00Z)]"
+    run_cfr
+    assert_exit 3 "$RC" "no pull_request run on the head is exit 3, never a pass"
+    assert_contains "$OUT" "no pull_request run" "and says so"
+}
+
+test_rerun_that_never_registers_fails_loud() {
     need_jq || return 0
     reset "[$NARROWED_RED]"
+    view_json completed failure 1 >"$SB/state/view.100"
     run_cfr
-    assert_exit 3 "$RC" "a dispatch that never registers is exit 3, never a pass"
-    assert_contains "$OUT" "no workflow_dispatch run" "and says so"
-
-    reset "[$NARROWED_RED]"
-    command printf '%s\n%s\n' "$SHA_A" "$SHA_B" >"$SB/state/heads"
-    run_cfr
-    assert_exit 4 "$RC" "a dispatch lost because the branch moved is exit 4"
+    assert_exit 3 "$RC" "a re-run whose attempt never moves is exit 3"
+    assert_contains "$OUT" "attempt was still 1" "and says so"
+    assert_not_contains "$OUT" "result=fail" "attempt 1's narrowed failure is never reported as the full verdict"
 }
 
 test_run_for_another_sha_fails_loud() {
     need_jq || return 0
-    reset "[$NARROWED_RED,$(run_json 300 in_progress "" workflow_dispatch 2026-12-07T11:00:00Z)]"
-    view_json completed success "$SHA_B" >"$SB/state/view.300"
+    reset "[$NARROWED_RED]"
+    view_json completed success 1 "$SHA_B" >"$SB/state/view.100"
     run_cfr
     assert_exit 3 "$RC" "a green run of ANOTHER commit is exit 3"
     assert_not_contains "$OUT" "result=pass" "never a pass"
@@ -281,25 +326,32 @@ test_run_for_another_sha_fails_loud() {
 
 test_still_running_at_the_bound_is_exit_9() {
     need_jq || return 0
-    reset "[$NARROWED_RED,$(run_json 300 in_progress "" workflow_dispatch 2026-12-07T11:00:00Z)]"
-    view_json in_progress "" >"$SB/state/view.300"
-    run_cfr --timeout-min 3
-    assert_exit 9 "$RC" "a run still going at --timeout-min is exit 9"
-    assert_contains "$OUT" "result=timeout" "result=timeout"
-    assert_contains "$OUT" "run_id=300" "naming the run to rejoin"
-    # The stub clock moves 60 s per read, so a 3-min bound allows a handful of
-    # polls. A bound that never fired would poll until the clock wrapped past it.
-    assert_true "[ \"\$(command grep -c '^run view 300' \"$SB/state/gh.log\")\" -le 5 ]" \
-        "the bound fired after a few polls, not eventually"
+    local mode
+    for mode in join rerun; do
+        if [ "$mode" = join ]; then
+            reset "[$(run_json 300 in_progress "" pull_request 2026-12-07T11:00:00Z)]"
+            view_json in_progress "" 1 >"$SB/state/view.300"
+        else
+            reset "[$(run_json 300 completed failure pull_request 2026-12-07T11:00:00Z)]"
+            view_json completed failure 1 >"$SB/state/view.300"
+            view_json in_progress "" 2 >"$SB/state/view.300.rerun"
+        fi
+        run_cfr --timeout-min 3
+        assert_exit 9 "$RC" "$mode: a run still going at --timeout-min is exit 9"
+        assert_contains "$OUT" "result=timeout" "$mode: result=timeout"
+        assert_contains "$OUT" "run_id=300" "$mode: naming the run to rejoin"
+        # The stub clock moves 60 s per read, so a 3-min bound allows a handful
+        # of polls. A bound that never fired would poll until the clock wrapped.
+        assert_true "[ \"\$(command grep -c '^run view 300' \"$SB/state/gh.log\")\" -le 6 ]" \
+            "$mode: the bound fired after a few polls, not eventually"
+    done
 }
 
 test_gh_failures_are_exit_3() {
     need_jq || return 0
     local verb
-    for verb in pr-view run-list workflow-run run-view; do
-        reset "[$NARROWED_RED]"
-        command printf '%s\n' "$(run_json 200 queued "" workflow_dispatch 2026-12-07T11:00:00Z)" >"$SB/state/dispatch"
-        view_json completed success >"$SB/state/view.200"
+    for verb in pr-view run-list run-view run-rerun; do
+        narrowed_then "$(view_json completed success 2)"
         : >"$SB/state/fail.$verb"
         run_cfr
         assert_exit 3 "$RC" "a failed gh ${verb/-/ } is exit 3"
@@ -308,30 +360,6 @@ test_gh_failures_are_exit_3() {
         # bounded_run relay (#1424) left GH_ERR empty and this diagnostic blank.
         assert_contains "$OUT" "stub: ${verb/-/ } failed" "gh ${verb/-/ } failing: its stderr is in the exit-3 message"
     done
-}
-
-# The first listing failing is not the only case. The join listing and the
-# post-dispatch poll were each parsed through a here-string, where a failed
-# substitution read as "no runs": a transient failure on the join dispatched a
-# DUPLICATE of an in-flight run, and one on the poll was silently retried.
-# Run-list calls: #1 the reuse listing, #2 the join, #3 the first poll.
-test_a_transient_join_or_poll_failure_is_exit_3() {
-    need_jq || return 0
-    local inflight
-    inflight="$(run_json 150 in_progress "" workflow_dispatch 2026-12-07T10:30:00Z)"
-    reset "[$NARROWED_RED,$inflight]"
-    command printf '2\n' >"$SB/state/fail-at.run-list"
-    run_cfr
-    assert_exit 3 "$RC" "a transient failure on the join listing is exit 3"
-    assert_not_contains "$(gh_log)" "workflow run" "a failed join listing never dispatches a duplicate"
-
-    reset "[$NARROWED_RED]"
-    command printf '%s\n' "$(run_json 200 queued "" workflow_dispatch 2026-12-07T11:00:00Z)" >"$SB/state/dispatch"
-    view_json completed success >"$SB/state/view.200"
-    command printf '3\n' >"$SB/state/fail-at.run-list"
-    run_cfr
-    assert_exit 3 "$RC" "a transient failure on the dispatch poll is exit 3"
-    assert_not_contains "$OUT" "result=pass" "a failed poll listing is never a pass"
 }
 
 # gh 2.106 prints a `gh event listen` hint block on `pr view` for an OPEN PR,
@@ -346,6 +374,7 @@ test_gh_hint_block_does_not_become_the_head() {
     local fd
     for fd in 2 1; do
         reset "[$(run_json 101 completed success pull_request 2026-12-07T10:00:00Z)]"
+        view_json completed success >"$SB/state/view.101"
         : >"$SB/state/hint.$fd"
         run_cfr
         assert_exit 0 "$RC" "a hint on fd $fd still resolves the head and reuses its green run"
@@ -355,29 +384,19 @@ test_gh_hint_block_does_not_become_the_head() {
 }
 
 # An answer with no SHA line is a gh failure (exit 3), never a moved branch.
-# The post-dispatch read (second half) is the regression test: it used to get
-# an empty head and report head-moved (exit 4, "moved to ?"). The pin read
-# (first half) is only a lock, since its older is_sha guard says the same
-# thing whether or not current_head dies first.
 test_a_head_with_no_sha_is_exit_3_never_head_moved() {
     need_jq || return 0
     reset "[$NARROWED_RED]"
     command printf 'not-a-sha\n' >"$SB/state/heads"
     run_cfr
-    assert_exit 3 "$RC" "the pin read (lock): no SHA line is exit 3"
-    assert_contains "$OUT" "returned no head SHA" "the pin read says so"
-
-    reset "[$NARROWED_RED]"
-    command printf '%s\nnot-a-sha\n' "$SHA_A" >"$SB/state/heads"
-    run_cfr
-    assert_exit 3 "$RC" "the post-dispatch read: no SHA line is exit 3, not head-moved"
+    assert_exit 3 "$RC" "no SHA line is exit 3"
     assert_not_contains "$OUT" "result=head-moved" "a garbled answer is never reported as a moved branch"
-    assert_contains "$OUT" "returned no head SHA" "the post-dispatch read says so"
+    assert_contains "$OUT" "returned no head SHA" "and says so"
 }
 
 test_usage_errors_exit_2() {
     local rc
-    for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1"; do
+    for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1" "7 --head $SHA_A --rerun-wait x"; do
         rc=0
         # shellcheck disable=SC2086  # deliberate word splitting of the case
         "$CFR" $args >/dev/null 2>&1 || rc=$?
@@ -388,19 +407,34 @@ test_usage_errors_exit_2() {
     assert_exit 2 "$rc" "an EMPTY --head is a failed substitution, never an unpinned run"
 }
 
-run_test test_latest_green_run_is_reused "reuse: a head whose latest run passed dispatches nothing"
+# The pre-#1456 flag name still parses, so an older merge-step caller works.
+test_dispatch_wait_alias_still_parses() {
+    need_jq || return 0
+    reset "[$(run_json 101 completed success pull_request 2026-12-07T10:00:00Z)]"
+    view_json completed success >"$SB/state/view.101"
+    RC=0
+    OUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
+        "$CFR" 7 --head "$SHA_A" --interval 0 --dispatch-wait 10 2>&1)" || RC=$?
+    assert_exit 0 "$RC" "--dispatch-wait is accepted as --rerun-wait"
+}
+
+run_test test_latest_green_run_is_reused "reuse: a head whose latest pull_request run passed re-runs nothing"
+run_test test_green_dispatch_run_is_not_reused "reuse: a green workflow_dispatch run is never reused (#1454, #1456)"
 run_test test_older_green_under_newer_red_is_not_reused "reuse: an older green run under a newer red one is not reused"
-run_test test_narrowed_head_dispatches_and_waits_on_the_new_run "dispatch: on the head branch, waiting on the NEW run's ID"
-run_test test_in_flight_dispatch_is_joined "join: an in-flight dispatch is waited on, not duplicated"
-run_test test_failed_full_run_is_exit_1 "fail: a failed full run is exit 1"
-run_test test_moved_head_is_exit_4_without_dispatch "pin: a moved PR head is exit 4 and dispatches nothing"
-run_test test_dispatch_that_never_appears_fails_loud "pin: a dispatch that never appears is exit 3 (4 if the branch moved)"
+run_test test_narrowed_head_reruns_and_waits_on_the_new_attempt "re-run: all jobs of the PR's own run, waiting on the NEW attempt"
+run_test test_failed_rerun_is_exit_1 "fail: a failed full re-run is exit 1"
+run_test test_failed_full_attempt_is_exit_1_without_rerun "fail: an attempt-2 failure is exit 1 with no second re-run"
+run_test test_in_flight_run_is_joined "join: an in-flight run is waited on, not duplicated"
+run_test test_joined_attempt_1_failure_is_rerun "join: a joined attempt-1 failure is re-run"
+run_test test_moved_head_is_exit_4_without_rerun "pin: a moved PR head is exit 4 and re-runs nothing"
+run_test test_no_pull_request_run_fails_loud "pin: no pull_request run on the head is exit 3"
+run_test test_rerun_that_never_registers_fails_loud "pin: a re-run that never registers is exit 3"
 run_test test_run_for_another_sha_fails_loud "pin: a run for another SHA is exit 3"
-run_test test_still_running_at_the_bound_is_exit_9 "bound: still running at --timeout-min is exit 9"
+run_test test_still_running_at_the_bound_is_exit_9 "bound: still running at --timeout-min is exit 9 (join and re-run)"
 run_test test_gh_failures_are_exit_3 "gh: every failed gh call is exit 3, never a pass"
-run_test test_a_transient_join_or_poll_failure_is_exit_3 "gh: a failed join or poll listing is exit 3, not \"no runs\""
 run_test test_gh_hint_block_does_not_become_the_head "gh: a gh 2.106 hint block (stderr or stdout) never becomes the head (#1424)"
 run_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer with no SHA line is exit 3, never head-moved"
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
+run_test test_dispatch_wait_alias_still_parses "usage: the pre-#1456 --dispatch-wait name still parses"
 
 generate_report

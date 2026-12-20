@@ -75,8 +75,17 @@ jobs:
   # only the stages its changes can affect, chosen by tests/lib/narrow.sh (the
   # same mapping the pre-push hook uses) over the merge-base range. The full
   # matrix then proves the PR ONCE, as the merge-queue step: the ship merge step
-  # dispatches this workflow on the post-rebase head (workflow_dispatch is always
-  # full), or a human adds the `ci::full-tests` label (ci-full-label.yml).
+  # RE-RUNS the PR's own pull_request run on the post-rebase head (any attempt
+  # after the first is full), or a human adds the `ci::full-tests` label
+  # (ci-full-label.yml, which re-runs the same way).
+  #
+  # WHY A RE-RUN AND NOT A DISPATCH (#1456). The required-check ruleset does not
+  # accept a workflow_dispatch run's Merge gate. Measured on PR #1454: the head
+  # carried a red narrowed Merge gate and a NEWER green dispatched one, both
+  # suites linked to the PR, and the merge was still refused, even with --admin.
+  # A re-run replaces the narrowed check inside the PR's own check suite.
+  # `workflow_dispatch` stays as a trigger (always full, useful by hand), but it
+  # cannot satisfy the ruleset.
   #
   # The guarantee does not rest on golems behaving. merge-gate below is RED on
   # any run that was not full, so a narrowed-only head cannot satisfy the
@@ -121,10 +130,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           TIERING: ${{ vars.CI_TIERING }}
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci::full-tests') }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           full_reason=""
           if [ "$FULL_LABEL" = "true" ]; then
             full_reason="label ci::full-tests forces the full matrix"
+          elif [ "${RUN_ATTEMPT:-1}" -gt 1 ] 2>/dev/null; then
+            # A RE-RUN IS FULL (#1456). The ruleset ignores a dispatched run's
+            # Merge gate, so the merge step re-runs the PR's OWN pull_request
+            # run instead. A re-run replays the old payload, so a label added
+            # since is invisible here; the attempt number is the signal.
+            full_reason="re-run (attempt ${RUN_ATTEMPT}) runs the full matrix (#1456)"
           fi
           bash bin/ci-select.sh --event "$EVENT" --base "$BASE_SHA" --head "$HEAD_SHA" \
             --tiering "$TIERING" --full-reason "$full_reason" --out "$RUNNER_TEMP/changed.txt"
@@ -1262,7 +1278,7 @@ jobs:
           # or never ran) is refused just the same, except on a fork PR, where
           # the whole shell suite is withheld by design.
           if [ "${IS_FORK_PR}" != "true" ] && [ "${CI_MODE}" != "full" ]; then
-            echo "::error::This run was '${CI_MODE:-unknown}', not full (${CI_REASON:-no reason recorded}). The Merge gate passes only on a FULL run of this head. The ship merge step dispatches one (plugins/workflow/scripts/ci-full-run.sh); by hand, add the ci::full-tests label or run 'gh workflow run ci.yml --ref <branch>'."
+            echo "::error::This run was '${CI_MODE:-unknown}', not full (${CI_REASON:-no reason recorded}). The Merge gate passes only on a FULL run of this head. The ship merge step gets one by re-running this pull_request run (plugins/workflow/scripts/ci-full-run.sh; any re-run of all jobs is full, #1456); by hand, 'gh run rerun ${GITHUB_RUN_ID}' or add the ci::full-tests label. A workflow_dispatch run does NOT satisfy the required check."
             rc=1
           fi
 

@@ -311,14 +311,15 @@ test_step_extraction_is_not_vacuous() {
         "the leg's run step body extracts"
 }
 
-# select_step <FULL_LABEL> — run the REAL select step body from the real tree.
+# select_step <FULL_LABEL> [RUN_ATTEMPT] — run the REAL select step body from
+# the real tree. RUN_ATTEMPT defaults to 1, a first run.
 select_step() {
     local body tmp="$SANDBOX/runner-temp"
     command mkdir -p "$tmp"
     body="$(step_body "$CI_YML" "Select full or narrowed")"
     (cd "$REPO_ROOT" && env -uGITHUB_OUTPUT -uGITHUB_STEP_SUMMARY RUNNER_TEMP="$tmp" \
         EVENT=pull_request BASE_SHA="" HEAD_SHA="" TIERING=on FULL_LABEL="$1" \
-        "$REAL_BASH" -c "$body" 2>&1)
+        RUN_ATTEMPT="${2:-1}" "$REAL_BASH" -c "$body" 2>&1)
 }
 
 test_label_forces_full_through_the_real_step() {
@@ -362,14 +363,37 @@ plugins/b.sh" "the leg hands run-all.sh exactly the list select chose"
     assert_not_contains "$out" "--changed-files" "a list with no mode (select output lost) runs full"
 }
 
-test_label_workflow_dispatches_only_on_its_label() {
-    local cond
+# THE FULL RUN IS A RE-RUN (#1456). R1 ignored a workflow_dispatch run's Merge
+# gate on PR #1454, so the merge step and the label re-run the PR's OWN
+# pull_request run. A re-run replays the original payload (no new label), so
+# the attempt number is select's signal. With no BASE/HEAD a first attempt goes
+# full on "undecidable range", which is why the case asserts the REASON.
+test_rerun_forces_full_through_the_real_step() {
+    local out
+    assert_contains "$(command grep -v '^[[:space:]]*#' "$CI_YML")" 'RUN_ATTEMPT: ${{ github.run_attempt }}' \
+        "select binds RUN_ATTEMPT from github.run_attempt"
+    out="$(select_step false 2)"
+    assert_contains "$out" "mode=full" "a re-run (attempt 2) runs full through the real select step"
+    assert_contains "$out" "re-run (attempt 2)" "and names the re-run as the reason"
+    out="$(select_step false 1)"
+    assert_not_contains "$out" "re-run (attempt" "a first attempt forces nothing"
+    out="$(select_step true 2)"
+    assert_contains "$out" "label ci::full-tests" "the label reason still wins when both apply"
+}
+
+test_label_workflow_reruns_only_on_its_label() {
+    local cond body
     cond="$(command grep -v '^[[:space:]]*#' "$LABEL_YML" | command awk '/^[[:space:]]+if:/ { inb = 1 } inb { print } inb && /runs-on:/ { exit }')"
-    assert_contains "$cond" "github.event.label.name == 'ci::full-tests'" "the dispatch is keyed on exactly this label"
+    assert_contains "$cond" "github.event.label.name == 'ci::full-tests'" "the re-run is keyed on exactly this label"
     assert_contains "$cond" "vars.CI_TIERING == 'on'" "and gated on tiering"
     assert_contains "$cond" "head.repo.full_name == github.repository" "and fork-guarded"
-    assert_contains "$(step_body "$LABEL_YML" "Dispatch ci.yml on the PR branch")" 'gh workflow run ci.yml --repo "$REPO" --ref "$REF"' \
-        "it dispatches ci.yml on the PR branch (workflow_dispatch runs full)"
+    body="$(step_body "$LABEL_YML" "Re-run the head's pull_request ci.yml run")"
+    assert_contains "$body" 'gh run rerun "$run_id" --repo "$REPO"' "it re-runs the run (all jobs)"
+    assert_contains "$body" "--event pull_request" "it picks the head's own pull_request run"
+    assert_not_contains "$body" "--failed" "never --failed: select must run again to go full"
+    assert_not_contains "$(command grep -v '^[[:space:]]*#' "$LABEL_YML")" "gh workflow run" \
+        "it never dispatches: R1 ignores a dispatched run's Merge gate"
+    assert_contains "$(command grep -v '^[[:space:]]*#' "$LABEL_YML")" "actions: write" "with the scope a re-run needs"
     assert_not_contains "$(command grep -v '^[[:space:]]*#' "$CI_YML" | command sed -n '1,/^jobs:/p')" "labeled" \
         "ci.yml itself does not trigger on labeled (every label would start a red narrowed run)"
 }
@@ -393,7 +417,8 @@ run_test test_multiline_reason_stays_one_output_line "actions: a multi-line reas
 run_test test_step_extraction_is_not_vacuous "wiring: the select and leg step bodies extract (vacuity guard)"
 run_test test_label_forces_full_through_the_real_step "wiring: the ci::full-tests label forces full through the real select step"
 run_test test_leg_narrows_only_on_a_narrowed_verdict "wiring: a leg narrows only on mode=narrowed with a non-empty list"
-run_test test_label_workflow_dispatches_only_on_its_label "wiring: ci-full-label.yml dispatches only on its label; ci.yml ignores labeled"
+run_test test_rerun_forces_full_through_the_real_step "wiring: a re-run (attempt 2) runs full through the real select step (#1456)"
+run_test test_label_workflow_reruns_only_on_its_label "wiring: ci-full-label.yml re-runs (never dispatches) only on its label; ci.yml ignores labeled"
 run_test test_usage_errors_exit_2 "usage: a malformed invocation exits 2"
 
 generate_report
