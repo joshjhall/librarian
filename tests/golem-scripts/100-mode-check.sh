@@ -764,7 +764,8 @@ test_mode_verify_text_queued_echo_match() {
     assert_contains "$RUN_OUT" "directive queued" "reported as queued"
 
     # Same-TEMPLATE stale queue (shares 40+ chars), payload swallowed: the
-    # newest block did not change, so it is not this directive.
+    # newest block did not change, so it is not this directive (the
+    # unchanged-echo rule decides this one, not the prefix).
     _vt_over_queue "$long" swallow "$long_b"
     assert_exit 1 "$RUN_RC" "a swallowed directive over a same-template queue is NOT delivered"
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
@@ -779,9 +780,29 @@ test_mode_verify_text_queued_echo_match() {
         "$(_queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "yes")")" "yes"
     assert_exit 0 "$RUN_RC" "a short directive equal to the newest echo matches"
 
-    # A stale echo sharing only a short prefix (17 chars) — no match.
-    _vt_over_queue "OPERATOR DIRECTIVE: something else entirely, from before" swallow "$long"
-    assert_exit 1 "$RUN_RC" "a stale echo sharing only a short prefix is not this directive"
+    # The long-directive PREFIX branch, decided on a NEW block (so the
+    # unchanged-echo rule cannot be what rejects it): a foreign echo that
+    # diverges inside the first 40 chars does not match...
+    _vt_over_queue "an earlier directive" \
+        "$(_queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "OPERATOR DIRECTIVE: something else entirely, from before")")" "$long"
+    assert_exit 1 "$RUN_RC" "a NEW echo diverging inside the first 40 chars is not this long directive"
+    # ...while one agreeing on the first 40 and differing after does (the
+    # intended acceptance: the TUI's echo of a long message need not be whole).
+    _vt_over_queue "an earlier directive" \
+        "$(_queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "$long_b")")" "$long"
+    assert_exit 0 "$RUN_RC" "a NEW echo agreeing on the first 40 stripped chars matches a long directive"
+
+    # The 40/41 boundary: exactly 40 stripped chars is the EQUALITY branch, so a
+    # longer echo sharing all 40 does not match; 41 is the PREFIX branch.
+    local d40 d41
+    d40="aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd" # 40 chars
+    d41="${d40}a"
+    _vt_over_queue "an earlier directive" \
+        "$(_queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "${d40}b")")" "$d40"
+    assert_exit 1 "$RUN_RC" "a 40-char directive must EQUAL the echo (equality branch)"
+    _vt_over_queue "an earlier directive" \
+        "$(_queued_pane "$(_queued_block "an earlier directive")" "$(_queued_block "${d41}zz")")" "$d41"
+    assert_exit 0 "$RUN_RC" "a 41-char directive matches on its first 40 (prefix branch)"
 
     # Several blocks: own echo ABOVE a newer foreign one does not pass.
     _vt_over_queue "an earlier directive" \
