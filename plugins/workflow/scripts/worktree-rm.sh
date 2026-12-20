@@ -950,12 +950,11 @@ tmux_kill_outcome() {
 # Repo-scoped name, ownership-checked (#1357). tmux sessions are global to the
 # host, so a bare `golem-$N` named ANOTHER repo's golem for the same issue number
 # and this unconditional kill took it down mid-run. The session is now
-# `golem_session_name` (repo key + N), and before any kill golem_session_owned
-# reads who it belongs to:
-#   - the repo-scoped name is killed unless the probe READS a foreign owner.
-#     Absent or unreadable still kills unconditionally — the #486 race is about
-#     exactly a session the probe cannot see yet, and the name itself already
-#     embeds this repo's key;
+# `golem_session_name` (repo key + N):
+#   - the repo-scoped name is killed unconditionally, exactly as before (#486).
+#     The name embeds this repo's key, so it cannot be another repo's golem; a
+#     probe here could only add false refusals (a worktree dir reached through a
+#     symlink reads as foreign) and would leave a live golem running;
 #   - a legacy `golem-N` (launched before #1357) is killed ONLY on a positive
 #     ownership match. Foreign or unverifiable, it is refused with a WARNING:
 #     a leaked session is recoverable, another repo's killed golem is not.
@@ -1034,14 +1033,12 @@ kill_golem_session() {
     esac
 }
 
-sess="$(golem_session_name "$N" "$root")"
+sess="$(golem_session_name "$N" "$root")" || sess=""
 if command -v tmux >/dev/null 2>&1; then
-    own_rc=0
-    golem_session_owned "$sess" "$wt" "$root" || own_rc=$?
-    if [ "$own_rc" -eq 1 ]; then
-        command echo "worktree-rm: WARNING: not killing tmux session $sess — it is not $wt's golem (its session path points elsewhere)" >&2
-    else
+    if [ -n "$sess" ]; then
         kill_golem_session "$sess"
+    else
+        command echo "worktree-rm: WARNING: could not derive golem $N's tmux session name from $root; no session killed (#1357)" >&2
     fi
     legacy_sess="golem-$N" # lint-allow-golem-session-name: the pre-#1357 name, ownership-checked
     own_rc=0

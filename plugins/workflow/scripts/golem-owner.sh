@@ -103,14 +103,19 @@ owner_status_dir() {
 }
 
 # _owner_session <golem-N> — the LIVE tmux session for a golem id (#1357): the
-# session name is repo-scoped, so it is no longer the id itself.
+# session name is repo-scoped, so it is no longer the id itself. Prints nothing
+# when it cannot be resolved: the bare `golem-N` could be another repo's golem,
+# so a failure reads as "no session", never as that guess.
 _owner_session() {
-    golem_session_for "$1" 2>/dev/null || command printf '%s\n' "$1"
+    golem_session_for "$1" 2>/dev/null || true
 }
 
 owner_session_exists() {
+    local s
     command -v tmux >/dev/null 2>&1 || return 1
-    tmux has-session -t "=$(_owner_session "$1")" >/dev/null 2>&1
+    s="$(_owner_session "$1")"
+    [ -n "$s" ] || return 1
+    tmux has-session -t "=$s" >/dev/null 2>&1
 }
 
 # owner_tmux_opt <golem> <@option> — print a session option value, or nothing.
@@ -121,7 +126,10 @@ owner_session_exists() {
 # takes a SESSION target, where `=name` is correct.
 owner_tmux_opt() {
     command -v tmux >/dev/null 2>&1 || return 0
-    tmux show-options -qv -t "=$(_owner_session "$1"):" "$2" 2>/dev/null || true
+    local s
+    s="$(_owner_session "$1")"
+    [ -n "$s" ] || return 0
+    tmux show-options -qv -t "=$s:" "$2" 2>/dev/null || true
 }
 
 owner_cache_file() {
@@ -169,8 +177,9 @@ owner_visible() {
 owner_list_sessions() {
     local all="${1:-0}" s
     command -v tmux >/dev/null 2>&1 || return 0
-    # config.sh's golem_list_sessions is the enumerator (#1357): pure bash, and
-    # only THIS repo's golems — another repo's same-numbered session is not ours.
+    # config.sh's golem_list_sessions is the enumerator (#1357). It lists only
+    # THIS repo's golems (another repo's same-numbered session is not ours), and
+    # warns on stderr when it cannot resolve the repo root rather than going quiet.
     golem_list_sessions | while IFS= read -r s; do
         if owner_visible "$s" "$all"; then command echo "$s"; fi
     done

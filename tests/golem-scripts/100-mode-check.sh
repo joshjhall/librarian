@@ -473,6 +473,27 @@ test_mode_multi_golem_all_healthy_exits_zero() {
 
 # --- verify-send (the #659 rider) -------------------------------------------
 
+# Fail closed (#1357): when golem 7's session cannot be resolved (no repo root,
+# so no repo key), verify-send refuses and types nothing. Falling back to the
+# bare, host-global `golem-7` could address another repo's golem.
+test_mode_verify_send_unresolvable_session_fails_closed() {
+    local nr
+    nr="$(command mktemp -d "$WORKDIR/norepo.XXXXXX")"
+    command mkdir -p "$nr/bin"
+    command printf '#!/usr/bin/env bash\nLOG=%s\n' "'$nr/send-keys.log'" >"$nr/bin/tmux"
+    command cat >>"$nr/bin/tmux" <<'STUB'
+case "$1" in
+    send-keys) printf '%s\n' "$*" >>"$LOG" ;;
+esac
+exit 0
+STUB
+    command chmod +x "$nr/bin/tmux"
+    run_mode_check "$nr" verify-send 7 1 Enter
+    assert_true "[ $RUN_RC -ne 0 ]" "an unresolvable session is a failure (rc=$RUN_RC)"
+    assert_true "[ ! -e '$nr/send-keys.log' ]" "no keystroke reached any session"
+    assert_contains "$RUN_OUT" "cannot resolve golem-7's tmux session" "the refusal says why"
+}
+
 # A send that changes the pane is CONFIRMED.
 test_mode_verify_send_confirms_delivery() {
     local sb

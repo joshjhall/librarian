@@ -113,6 +113,76 @@ EOF
         "invokes kill-session with the exact-name =<session> target"
 }
 
+# _rm_owner_stub <sandbox> <session-path> — a tmux stub for the #1357 teardown
+# cases: has-session answers true for a LEGACY golem-<digits> only,
+# display-message prints <session-path> (empty = an unreadable owner), and every
+# call is logged to $TMUX_STUB_LOG.
+_rm_owner_stub() {
+    local sb="$1" sp="$2"
+    command mkdir -p "$sb/bin"
+    command printf '#!/usr/bin/env bash\nSP=%s\n' "'$sp'" >"$sb/bin/tmux"
+    command cat >>"$sb/bin/tmux" <<'STUB'
+printf '%s\n' "$*" >>"$TMUX_STUB_LOG"
+case "$1" in
+    has-session)
+        t="${3#=golem-}"
+        case "$3" in =golem-*) ;; *) exit 1 ;; esac
+        case "$t" in '' | *[!0-9]*) exit 1 ;; esac
+        exit 0
+        ;;
+    display-message) [ -n "$SP" ] && printf '%s\n' "$SP" ;;
+esac
+exit 0
+STUB
+    command chmod +x "$sb/bin/tmux"
+}
+
+# _rm_with_stub <sandbox> <N> — worktree-rm.sh N with the stub tmux on PATH, as
+# a human (no orchestrator identity), so only #1357's session logic decides.
+_rm_with_stub() {
+    local sb="$1" n="$2"
+    RUN_RC=0
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uCLAUDE_CODE_SESSION_ID -uGOLEM_ORCHESTRATOR \
+            HOME="$sb" PATH="$sb/bin:$PATH" TMUX= TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" \
+            TMUX_STUB_LOG="$sb/tmux-stub.log" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_BASE_REF=HEAD GOLEM_WORKTREE_LOCAL_FILES="" \
+            "$REAL_BASH" "$WT_RM" "$n" 2>&1)" || RUN_RC=$?
+}
+
+# #1357 keeps #486: the repo-scoped session is killed unconditionally, even when
+# its path reads as somewhere else (a symlinked worktree dir spells differently).
+# The name embeds this repo's key, so a probe there could only refuse wrongly.
+test_worktree_rm_scoped_kill_ignores_a_foreign_looking_path() {
+    local sb
+    new_sandbox sb
+    run_in "$sb" "$WT_NEW" 71
+    _rm_owner_stub "$sb" /elsewhere/.worktrees/issue-71
+    _rm_with_stub "$sb" 71
+    assert_exit 0 "$RUN_RC" "teardown exits 0"
+    assert_contains "$(command cat "$sb/tmux-stub.log" 2>/dev/null)" "kill-session -t =$(sb_session "$sb" 71)" \
+        "the scoped session is killed whatever its path reads"
+    assert_not_contains "$RUN_OUT" "not killing tmux session" "no refusal on the scoped name"
+}
+
+# A live legacy golem-N whose owner cannot be read is NOT killed: unverifiable
+# means it may be another repo's golem (#1357). The refusal is loud.
+test_worktree_rm_unreadable_legacy_is_refused() {
+    local sb
+    new_sandbox sb
+    run_in "$sb" "$WT_NEW" 72
+    _rm_owner_stub "$sb" ""
+    _rm_with_stub "$sb" 72
+    assert_exit 0 "$RUN_RC" "teardown still exits 0"
+    assert_not_contains "$(command cat "$sb/tmux-stub.log" 2>/dev/null)" "kill-session -t =golem-72" \
+        "an unverifiable legacy golem-72 is never killed"
+    assert_contains "$RUN_OUT" "not killing legacy tmux session golem-72 — its owner could not be read" \
+        "the refusal names the unreadable owner"
+    assert_contains "$(command cat "$sb/tmux-stub.log" 2>/dev/null)" "has-session -t =golem-72" \
+        "control: the live legacy session was probed, so the refusal is not vacuous"
+}
+
 # Regression companion (#486): the OTHER branch of the unconditional kill — tmux
 # present but `kill-session` genuinely fails (no such session) — must stay a quiet
 # exit-0 no-op: NO "killed tmux session" line and removed stays 0 (so a torn-down

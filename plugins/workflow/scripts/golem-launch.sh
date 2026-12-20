@@ -687,7 +687,7 @@ launch_line() {
     # single string to the operator's default-shell, which may be fish/csh (#1159).
     local model_flag id orch_env="" stamps="" opt val sess
     # Repo-scoped session name (#1357): `golem-N` alone collided across repos.
-    sess="$(golem_session_name "$n" "$root")"
+    sess="$(golem_session_name "$n" "$root")" || return 1
     model_flag="$(golem_model_flag)"
     # Owner stamps (#1360): the same -e and session options `launch` sets,
     # chained after the new-session so a pasted runbook line records the owner
@@ -775,7 +775,10 @@ case "$cmd" in
         # if the plugin the line invokes is not resolvable at all (#946).
         check_version_skew print
         check_plugin_resolvable print
-        launch_line "$N" "$LEVEL"
+        if ! launch_line "$N" "$LEVEL"; then
+            command echo "golem-launch: could not build golem-$N's launch line (tmux session name underivable, #1357)" >&2
+            exit 1
+        fi
         command echo ""
         ;;
     launch)
@@ -814,8 +817,11 @@ case "$cmd" in
         # AND proven ours is this same golem still running: refuse rather than
         # start a second one under the new name. Another repo's legacy session
         # resolves to the scoped name here, so it no longer blocks this launch.
-        SESS="$(golem_session_name "$N" "$root")"
-        live_sess="$(golem_session_for "$N" "$root")"
+        if ! SESS="$(golem_session_name "$N" "$root")"; then
+            command echo "golem-launch: could not derive golem-$N's tmux session name from $root (#1357)" >&2
+            exit 2
+        fi
+        live_sess="$(golem_session_for "$N" "$root")" || live_sess="$SESS"
         if [ "$live_sess" != "$SESS" ]; then
             command echo "golem-launch: REFUSING golem-$N — this worktree's golem is already running in legacy tmux session $live_sess (#1357); let it finish or tear it down with worktree-rm.sh $N" >&2
             exit 2

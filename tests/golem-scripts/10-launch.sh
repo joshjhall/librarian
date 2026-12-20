@@ -135,6 +135,22 @@ test_launch_print_non_numeric_exits_2() {
     assert_contains "$RUN_OUT" "issue number" "explains an issue number is required"
 }
 
+# `session <N>` (#1357) is the CLI spelling of a golem's tmux session: with no
+# live session it prints this repo's scoped name, and a non-numeric or missing N
+# is a usage error, never a name built from garbage.
+test_launch_session_subcommand() {
+    local sb
+    new_sandbox sb
+    run_in "$sb" "$LAUNCH" session 7
+    assert_exit 0 "$RUN_RC" "session 7 exits 0"
+    assert_equals "$(sb_session "$sb" 7)" "$RUN_OUT" "session 7 prints this repo's scoped name"
+    run_in "$sb" "$LAUNCH" session abc
+    assert_exit 2 "$RUN_RC" "session with a non-numeric N exits 2"
+    assert_contains "$RUN_OUT" "needs an issue number" "the refusal says why"
+    run_in "$sb" "$LAUNCH" session
+    assert_exit 2 "$RUN_RC" "session with no N exits 2"
+}
+
 # --- golem-launch.sh autonomy-level threading (#301) ------------------------
 # golem-launch.sh must carry the operator's CHOSEN level into the launch line's
 # `/workflow:next-issue <N> --level M`, not a hardcoded 4. Exercised on the pure

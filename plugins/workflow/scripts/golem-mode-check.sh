@@ -488,8 +488,12 @@ check_once() {
     for _co_sess in $_co_sessions; do
         _co_n="${_co_sess#golem-}"
         # The listing yields golem IDs; the pane lives in the id's repo-scoped
-        # tmux session (#1357), so every tmux target below uses _co_tsess.
-        _co_tsess="$(golem_session_for "$_co_sess" 2>/dev/null)" || _co_tsess="$_co_sess"
+        # tmux session (#1357), so every tmux target below uses _co_tsess. An
+        # unresolvable session is reported, never guessed as the bare golem-N.
+        if ! _co_tsess="$(golem_session_for "$_co_sess" 2>/dev/null)" || [ -z "$_co_tsess" ]; then
+            command echo "$_co_sess — tmux session unresolvable (cannot classify mode)"
+            continue
+        fi
         _co_pane="$(tmux capture-pane -p -t "=$_co_tsess:" 2>/dev/null || true)"
         if [ -z "$_co_pane" ]; then
             command echo "$_co_sess — pane unreadable (cannot classify mode)"
@@ -610,10 +614,17 @@ resolve_golem_session() {
             ;;
     esac
     # A numeric id maps to this repo's session; any other shape has no
-    # repo-scoped form and is addressed by its id, as before.
+    # repo-scoped form and is addressed by its id, as before. A numeric id whose
+    # session cannot be resolved FAILS CLOSED: falling back to the bare,
+    # host-global `golem-N` could address another repo's golem (#1357).
     case "${_rgs_id#golem-}" in
         '' | *[!0-9]*) _rgs_sess="$_rgs_id" ;;
-        *) _rgs_sess="$(golem_session_for "$_rgs_id")" || _rgs_sess="$_rgs_id" ;;
+        *)
+            if ! _rgs_sess="$(golem_session_for "$_rgs_id")" || [ -z "$_rgs_sess" ]; then
+                command echo "golem-mode-check: cannot resolve $_rgs_id's tmux session (repo root unresolvable?); sent nothing" >&2
+                return 1
+            fi
+            ;;
     esac
     [ -n "${2:-}" ] || return 0
     _rgs_rc=0

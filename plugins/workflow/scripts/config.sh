@@ -502,8 +502,11 @@ golem_join_status_dir() {
 # Legacy `golem-N` sessions (launched before #1357) are recognised for a
 # transition window, but only once golem_session_owned proves they are ours.
 # tests/lint-tmux-targets.sh (rule 3) fails any hand-built `golem-…` tmux
-# target outside a `lint-allow-golem-session-name` line. All pure bash: the
-# status/gate-watch readers run on a stripped PATH (#443).
+# target outside a `lint-allow-golem-session-name` line. The NAME is derived in
+# pure bash once the root is known (no cksum: the status/gate-watch readers run
+# on a stripped PATH, #443), but finding the root is repo_root, i.e. git: a
+# caller with no root argument and no git cannot name, resolve or list a golem.
+# Each helper then fails (or, listing, warns) rather than guessing `golem-N`.
 # ---------------------------------------------------------------------------
 
 # _golem_str_hash <s> — print a 32-bit djb2 hash of <s> in decimal. Pure bash,
@@ -615,10 +618,14 @@ golem_list_sessions() {
     local root="${1:-}" prefix s n names legacy="" seen=" "
     command -v tmux >/dev/null 2>&1 || return 0
     if [ -z "$root" ]; then
-        root="$(repo_root 2>/dev/null)" || return 0
+        root="$(repo_root 2>/dev/null)" || root=""
     fi
-    [ -n "$root" ] || return 0
-    prefix="$(golem_session_name 0 "$root")" || return 0
+    if [ -z "$root" ]; then
+        # Loud, not empty-and-quiet: listing nothing here reads as "no golems".
+        command echo "config.sh: golem_list_sessions cannot resolve the repo root (is git on PATH?); listing no golem sessions (#1357)" >&2
+        return 1
+    fi
+    prefix="$(golem_session_name 0 "$root")" || return 1
     prefix="${prefix%0}"
     names="$(tmux ls 2>/dev/null)" || return 0
     while IFS= read -r s; do
