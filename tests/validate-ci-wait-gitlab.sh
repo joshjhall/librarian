@@ -21,6 +21,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SCRIPTS="$REPO_ROOT/plugins/workflow/scripts"
 CWG="$SCRIPTS/ci-wait-gitlab.sh"
 FIELDS="$SCRIPT_DIR/lib/glab-api-fields.tsv"
+# The stub sources the shared field check (one copy, #1479).
+export CWG_FIELDS_LIB="$SCRIPT_DIR/lib/glab-fields.sh"
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
@@ -55,7 +57,8 @@ MRP_EP="projects/:id/merge_requests/$MR/pipelines"
 # The stub REFUSES a JSON fixture carrying a top-level key real GitLab does not
 # return for that endpoint (#1324, the #1316 lesson: a stub answering an
 # invented field lets code read it, pass offline, and fail live). The allowlist
-# is tests/lib/glab-api-fields.tsv, measured live; a JSON fixture for an endpoint
+# is tests/lib/glab-api-fields.tsv, measured live, checked by the shared
+# tests/lib/glab-fields.sh; a JSON fixture for an endpoint
 # it has no row for is refused too, so a new endpoint forces a measurement.
 # Non-JSON fixtures (the garbage cases) pass through, and a MISSING key is fine
 # (the missing-field case). A refusal is exit 1 AND a line in
@@ -77,33 +80,10 @@ if [ ! -e "$src" ]; then
     echo "stub: no fixture for $ep" >&2
     exit 1
 fi
-case "${ep%%\?*}" in
-    projects/:id/merge_requests/*/pipelines) kind=mr_pipelines ;;
-    projects/:id/merge_requests/*) kind=mr ;;
-    projects/:id/pipelines) kind=pipelines ;;
-    *) kind=- ;;
-esac
-bad="$(python3 -I - "${CWG_FIELDS:?}" "$kind" "$src" <<'PY'
-import json, sys
-fields, kind, src = sys.argv[1:]
-rows = {}
-for line in open(fields, encoding="utf-8"):
-    if line.strip() and not line.startswith("#"):
-        k, _, keys = line.rstrip("\n").partition("\t")
-        rows[k] = set(keys.split())
-try:
-    doc = json.loads(open(src, "rb").read())
-except ValueError:
-    sys.exit(0)  # not JSON: a garbage fixture, served as-is
-objs = doc if isinstance(doc, list) else [doc]
-keys = sorted({k for o in objs if isinstance(o, dict) for k in o})
-if kind not in rows:
-    print(f"<no measured row for this endpoint> {' '.join(keys)}")
-    sys.exit(0)
-allowed = rows[kind] | rows["error"]
-print(" ".join(k for k in keys if k not in allowed))
-PY
-)" || {
+# shellcheck source=tests/lib/glab-fields.sh
+. "${CWG_FIELDS_LIB:?}"
+kind="$(glab_field_kind "$ep")"
+bad="$(glab_field_check "${CWG_FIELDS:?}" "$kind" "$src")" || {
     echo "$ep [$kind]: <field check crashed>" >>"$fx/field-violations"
     echo "stub: field check crashed for $ep" >&2
     exit 70

@@ -143,15 +143,43 @@ STUB
 
 # glab stub: `api projects/:id/merge_requests/N` pops $SB/glab_mr (one JSON per
 # line), `api projects/:id` reads $SB/glab_project, `mr merge` just logs.
+#
+# Each answer is checked against tests/lib/glab-api-fields.tsv by the shared
+# tests/lib/glab-fields.sh before it is served (#1479, as #1324 did for
+# ci-wait-gitlab): a fixture key real GitLab does not return is REFUSED — exit 1
+# plus a line in $SB/field-violations. reset_logs never clears that file and
+# assert_no_field_violations reads it, so a refusal cannot be what makes a
+# failure-expecting case (exit 3, probe=failed) pass.
 command cat >"$STUB_BIN/glab" <<'STUB'
 #!/usr/bin/env bash
 sb="${MQ_SB:?}"
 printf '%s\n' "$*" >>"$sb/glab.log"
+# serve EP SRC — check SRC's keys against EP's measured row, then print it.
+serve() {
+    # shellcheck source=tests/lib/glab-fields.sh
+    . "${MQ_FIELDS_LIB:?}"
+    local kind bad
+    kind="$(glab_field_kind "$1")"
+    bad="$(glab_field_check "${MQ_FIELDS:?}" "$kind" "$2")" || {
+        echo "$1 [$kind]: <field check crashed>" >>"$sb/field-violations"
+        echo "stub: field check crashed for $1" >&2
+        exit 70
+    }
+    if [ -n "$bad" ]; then
+        echo "$1 [$kind]: $bad" >>"$sb/field-violations"
+        echo "stub: field(s) '$bad' not returned by real GitLab for $kind (tests/lib/glab-api-fields.tsv)" >&2
+        exit 1
+    fi
+    cat "$2"
+}
 case "$1 $2" in
-    "api projects/:id/merge_requests/"*) "$sb/bin/_pop" "$sb/glab_mr" ;;
+    "api projects/:id/merge_requests/"*)
+        "$sb/bin/_pop" "$sb/glab_mr" >"$sb/glab_mr.served" || exit 1
+        serve "$2" "$sb/glab_mr.served"
+        ;;
     "api projects/:id")
         [ -f "$sb/glab_project" ] || exit 1
-        cat "$sb/glab_project"
+        serve "$2" "$sb/glab_project"
         ;;
     "mr merge") exit 0 ;;
     *) exit 1 ;;
@@ -173,6 +201,8 @@ STUB
 command chmod +x "$STUB_BIN"/*
 
 export MQ_SB="$SB"
+export MQ_FIELDS="$SCRIPT_DIR/lib/glab-api-fields.tsv"
+export MQ_FIELDS_LIB="$SCRIPT_DIR/lib/glab-fields.sh"
 # No real sleeping between UNKNOWN re-reads; the poll COUNT is still asserted.
 export MERGE_QUEUE_UNKNOWN_SLEEP=0
 export PATH="$STUB_BIN:$PATH"
@@ -186,6 +216,17 @@ reset_logs() {
 }
 
 mq() { "$MQ" "$@"; }
+
+# assert_no_field_violations — no glab fixture served since the last call
+# carried a key real GitLab does not return (#1479). reset_logs never clears the
+# file, so a case that forgets this call is still caught by the next caller (and
+# by the suite's last case); the call then consumes the file, so one leak fails
+# one case rather than every case after it.
+assert_no_field_violations() {
+    assert_equals "" "$(command cat "$SB/field-violations" 2>/dev/null)" \
+        "every glab fixture served only fields real GitLab returns"
+    : >"$SB/field-violations"
+}
 
 # kv <output> <key> — the value of key= in key=value output.
 kv() {
@@ -329,6 +370,7 @@ test_classify_gitlab() {
     printf '{"iid":7,"state":"merged","detailed_merge_status":"not_open"}\n' >"$SB/glab_mr"
     out="$(mq classify 7 --platform gitlab)"
     assert_equals merged "$(kv "$out" state)" "GitLab merged -> merged"
+    assert_no_field_violations
 }
 
 # ---------------------------------------------------------------------------
@@ -359,6 +401,7 @@ test_native_queue_detection() {
     command rm -f "$SB/glab_project"
     out="$(mq native main --platform gitlab)"
     assert_equals failed "$(kv "$out" probe)" "GitLab probe failure -> probe=failed"
+    assert_no_field_violations
 }
 
 # ---------------------------------------------------------------------------
@@ -999,6 +1042,7 @@ test_arm_gitlab_reads_merge_when_pipeline_succeeds() {
     assert_equals 2 "$(kv "$out" attempts)" "after one re-arm"
     assert_contains "$(command cat "$SB/glab.log")" "mr merge 7 --auto-merge --yes --sha $HEAD40" \
         "GitLab arm pins the head with --sha"
+    assert_no_field_violations
 }
 
 # AC5: across every call this suite made, no server-side rebase was requested.
@@ -1018,6 +1062,55 @@ test_never_server_side_rebase() {
         "merge-queue.sh never runs update-branch"
     assert_not_contains "$(command grep -vE '^[[:space:]]*#' "$MQ")" "--rebase" \
         "merge-queue.sh never passes --rebase to a forge merge"
+    assert_no_field_violations
+}
+
+# ---------------------------------------------------------------------------
+# 7. the glab stub's field check (#1479)
+# ---------------------------------------------------------------------------
+
+test_glab_stub_refuses_unreal_field() {
+    reset_logs
+    local out rc=0
+    # head_sha: an invented field (GitLab spells the MR head `sha`).
+    printf '{"iid":7,"state":"opened","detailed_merge_status":"mergeable","head_sha":"x"}\n' >"$SB/glab_mr"
+    mq classify 7 --platform gitlab >/dev/null 2>&1 || rc=$?
+    assert_exit 3 "$rc" "a refused MR fixture reaches classify as a glab failure"
+    assert_contains "$(command cat "$SB/field-violations" 2>/dev/null)" "[mr]: head_sha" \
+        "the refused MR key is named and recorded"
+    printf '{"id":1,"merge_trains_enabled":true,"merge_train_enabled":true}' >"$SB/glab_project"
+    out="$(mq native main --platform gitlab)"
+    assert_equals failed "$(kv "$out" probe)" "a refused project fixture is a failed probe"
+    assert_contains "$(command cat "$SB/field-violations" 2>/dev/null)" "[project]: merge_train_enabled" \
+        "the misspelled project key is named and recorded"
+    # Consume the expected refusals: the backstop case reads this file last.
+    : >"$SB/field-violations"
+    # Control: real keys from both measured rows are served, and record nothing.
+    printf '{"id":1,"merge_trains_enabled":true,"merge_method":"merge"}' >"$SB/glab_project"
+    out="$(mq native main --platform gitlab)"
+    assert_equals gitlab-merge-train "$(kv "$out" native)" "a real project key is served"
+    printf '{"iid":7,"state":"opened","detailed_merge_status":"mergeable","sha":"x"}\n' >"$SB/glab_mr"
+    out="$(mq classify 7 --platform gitlab)"
+    assert_equals clean "$(kv "$out" state)" "a real MR key is served"
+    assert_no_field_violations
+}
+
+test_glab_stub_check_crash_is_loud() {
+    # The check failing to run must refuse AND record, never serve unchecked.
+    reset_logs
+    printf '{"iid":7,"state":"opened","detailed_merge_status":"mergeable"}\n' >"$SB/glab_mr"
+    local rc=0
+    MQ_FIELDS="$SB/no-such.tsv" "$STUB_BIN/glab" api "projects/:id/merge_requests/7" >/dev/null 2>&1 || rc=$?
+    assert_exit 70 "$rc" "an unreadable allowlist crashes the check -> exit 70"
+    assert_contains "$(command cat "$SB/field-violations" 2>/dev/null)" "<field check crashed>" \
+        "the crash is recorded"
+    : >"$SB/field-violations"
+}
+
+# Backstop: runs LAST, so a case that forgot assert_no_field_violations still
+# cannot pass on a refused fixture.
+test_no_case_served_an_unreal_field() {
+    assert_no_field_violations
 }
 
 setup_ps_stubs
@@ -1057,5 +1150,8 @@ run_test test_rebase_guards_signatures "rebase: signature loss pushes nothing"
 run_test test_arm_reads_back_and_rearms_once "arm (GitHub): read-back + one re-arm"
 run_test test_arm_gitlab_reads_merge_when_pipeline_succeeds "arm (GitLab): merge_when_pipeline_succeeds read-back"
 run_test test_never_server_side_rebase "no server-side rebase anywhere (AC5)"
+run_test test_glab_stub_refuses_unreal_field "glab stub: a fixture key real GitLab does not return is refused (#1479)"
+run_test test_glab_stub_check_crash_is_loud "glab stub: a field check that cannot run refuses and records"
+run_test test_no_case_served_an_unreal_field "glab stub: no case served a field real GitLab does not return"
 
 generate_report
