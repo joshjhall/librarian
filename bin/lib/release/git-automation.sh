@@ -9,8 +9,19 @@
 #   . "${BIN_DIR}/lib/release/git-automation.sh"
 #   perform_git_automation "$NEW_VERSION"
 
+# Resolved in pure bash (no dirname/pwd): a caller may run under a stripped PATH,
+# and a failed source here would abort the release before it starts.
+_ga_dir="${BASH_SOURCE[0]}"
+case "$_ga_dir" in
+    */*) _ga_dir="${_ga_dir%/*}" ;;
+    *) _ga_dir=. ;; # sourced by a slash-less name: `%/*` would return it unchanged
+esac
+# shellcheck source=bin/lib/release/verify-publish.sh
+. "$_ga_dir/verify-publish.sh"
+unset _ga_dir
+
 perform_git_automation() {
-    local new_version="$1"
+    local new_version="$1" tag_pushed_epoch=""
 
     if [ ! -e .git ]; then
         command echo "Not a git repository - manual commit required"
@@ -45,6 +56,9 @@ perform_git_automation() {
         if [ "$AUTO_TAG" = "true" ]; then
             command echo "Creating annotated tag v$new_version..."
             git tag -a "v$new_version" -m "Release version $new_version"
+            # Taken BEFORE the push: the release.yml run it starts is created
+            # after this, so verify_ci_release can ignore runs from earlier pushes.
+            tag_pushed_epoch="$(command date +%s 2>/dev/null)"
             if ! git push origin "v$new_version"; then
                 command echo "✗ Failed to push tag" >&2
                 exit 1
@@ -67,9 +81,16 @@ perform_git_automation() {
     # and README ## Verifying a release). A local `gh release create` here can't
     # do keyless signing (no GitHub OIDC token off-CI) and would race CI to
     # publish an UNSIGNED release, so skip it and let CI own the signed release.
+    #
+    # Deferring to CI is not the same as CI succeeding (#1065): for v0.15.0 the
+    # tag pushed, validate timed out, publish was skipped, and no Release existed,
+    # while this branch printed a success line and exited 0. So the branch now
+    # waits for the run and checks the Release and both assets. Exit 1 means a
+    # failure was observed; exit 2 means the outcome could not be observed.
     if [ "$AUTO_GITHUB_RELEASE" = "true" ] && [ "$AUTO_PUSH" = "true" ] && [ "$AUTO_TAG" = "true" ]; then
-        command echo "Tag v$new_version pushed — release.yml will publish the signed GitHub release."
+        command echo "Tag v$new_version pushed — release.yml owns the signed publish."
         command echo "  Track it: https://github.com/${GH_REPO}/actions/workflows/release.yml"
+        verify_ci_release "$new_version" "${tag_pushed_epoch:-}" || exit $?
     elif [ "$AUTO_GITHUB_RELEASE" = "true" ] && [ "$AUTO_TAG" = "true" ]; then
         # A tag exists locally but was NOT pushed: CI won't fire, so create an
         # unsigned local release as a fallback. Signed assets require the
@@ -123,8 +144,13 @@ perform_git_automation() {
             command echo "  git push origin v$new_version"
         fi
         command echo ""
-        command echo "Pushing the v$new_version tag triggers GitHub Actions to validate the"
-        command echo "tagged tree and publish the GitHub Release. The tag is what"
-        command echo "containers' LIBRARIAN_REF pins to."
+        command echo "Pushing the v$new_version tag starts release.yml, which validates the tagged"
+        command echo "tree and publishes the signed GitHub Release. The release does NOT exist"
+        command echo "until that run succeeds, so watch it and confirm:"
+        command echo "  git rev-parse v$new_version^{commit}   # the commit the run must be for"
+        command echo "  gh run list --repo ${GH_REPO} --workflow release.yml --branch v$new_version --json databaseId,headSha,createdAt,status"
+        command echo "  gh run watch <databaseId> --repo ${GH_REPO}   # the run at that headSha, created after your push"
+        command echo "  gh release view v$new_version --repo ${GH_REPO}   # must list librarian-$new_version.tar.gz + .sigstore.json"
+        command echo "containers' LIBRARIAN_REF resolves releases/latest, so it moves only once the release exists."
     fi
 }

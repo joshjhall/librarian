@@ -1,0 +1,379 @@
+# shellcheck shell=bash
+# Group D2 — verify-publish.sh — release toolchain tests (#1065).
+#
+# verify_ci_release is what keeps `release.sh --full-auto` from exiting 0 while
+# release.yml publishes nothing. Before #1065 the script printed a prediction and
+# exited 0, and v0.15.0 shipped no Release. These cases pin the three outcomes
+# the function must keep apart: verified (0), observed failure (1), and could
+# not observe (2).
+#
+# Sourced by tests/validate-release.sh after tests/lib/release-sandbox.sh, which
+# provides write_gh_release_stub and the gh_fixture_* helpers. The stub applies
+# the production --jq filters with REAL jq, so every case needs jq.
+
+# run_verify <sandbox> [timeout]
+# Sources verify-publish.sh in a subshell with stub gh/git first on PATH and runs
+# verify_ci_release 9.9.9. Echoes stdout+stderr and keeps the exit code.
+# A sandbox file named `no_tag` makes the git stub resolve the tag to nothing.
+# RV_EPOCH, when set, is passed as the push epoch (the creation floor's base).
+run_verify() {
+    local sb="$1" tmo="${2:-2}" stub="$1/stubbin"
+    write_gh_release_stub "$stub" "$sb"
+    command cat >"$stub/git" <<EOF
+#!/bin/sh
+[ -e "$sb/no_tag" ] && exit 128
+[ "\$1" = rev-parse ] && echo "$RELEASE_TAG_SHA"
+exit 0
+EOF
+    command chmod +x "$stub/git"
+    (
+        PATH="$stub:$PATH" GH_REPO="joshjhall/librarian"
+        RELEASE_VERIFY_TIMEOUT="$tmo" RELEASE_VERIFY_INTERVAL="${RV_INTERVAL:-1}"
+        export PATH GH_REPO RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL
+        # shellcheck source=bin/lib/release/verify-publish.sh
+        source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
+        verify_ci_release 9.9.9 "${RV_EPOCH:-}"
+    ) 2>&1
+}
+
+# need_jq — skip the case when jq is absent. CI installs it (ci.yml).
+need_jq() {
+    command -v jq >/dev/null 2>&1 && return 0
+    skip_test "jq not installed (the gh stub applies the real --jq filters)"
+    return 1
+}
+
+test_release_verify_success() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "green run + both assets → exit 0"
+    assert_contains "$out" "Release v9.9.9 published and verified" "success names the verified release"
+    assert_true "grep -q 'release view v9.9.9' '$sb/gh_calls'" "the assets were actually checked, not just the run"
+}
+
+test_release_verify_run_failed() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_run "$sb" completed failure
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "failed run → exit 1"
+    assert_contains "$out" "concluded 'failure'" "names the conclusion"
+    assert_contains "$out" "Tag v9.9.9 EXISTS, but the GitHub Release does NOT" "states tag exists, release does not"
+    assert_contains "$out" "actions/runs/42" "names the run URL"
+    assert_contains "$out" "Validate tagged tree (10-portability) (failure)" "names the failing job"
+    assert_not_contains "$out" "Publish GitHub Release (skipped)" "a skipped job is not listed as failing"
+    assert_contains "$out" "gh run rerun 42 --failed" "says what to do about it"
+}
+
+test_release_verify_run_cancelled() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_run "$sb" completed cancelled
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "cancelled run (the v0.15.0 shape) → exit 1"
+    assert_contains "$out" "concluded 'cancelled'" "names the cancelled conclusion"
+    assert_true "! grep -q 'release view' '$sb/gh_calls'" "a non-green run fails before any release lookup"
+}
+
+test_release_verify_assets_missing_despite_green() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # The case that motivated verifying ARTIFACTS: green run, signature absent.
+    gh_fixture_run "$sb" completed success
+    gh_fixture_release "$sb" 9.9.9 "librarian-9.9.9.tar.gz"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "green run with a missing asset → exit 1"
+    assert_contains "$out" "assets are missing: librarian-9.9.9.tar.gz.sigstore.json" "names the missing asset"
+    assert_not_contains "$out" "published and verified" "never claims success"
+}
+
+test_release_verify_release_missing_despite_green() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_run "$sb" completed success
+    command printf 'release not found\n' >"$sb/ghfx/release_view.err"
+    command printf '1\n' >"$sb/ghfx/release_view.rc"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "green run with no Release object → exit 1"
+    assert_contains "$out" "NO GitHub Release exists" "states the release is absent"
+}
+
+test_release_verify_gh_absent() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    # PATH holds only a dir with no gh. verify-publish.sh must give up BEFORE it
+    # needs anything else and report rc 2: unobserved, not success (AC4).
+    command mkdir -p "$sb/empty"
+    out="$( (
+        # shellcheck disable=SC2123  # deliberately gh-less PATH
+        PATH="$sb/empty" GH_REPO="joshjhall/librarian"
+        export PATH GH_REPO
+        # shellcheck source=bin/lib/release/verify-publish.sh
+        source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
+        verify_ci_release 9.9.9
+    ) 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "gh absent → exit 2"
+    assert_contains "$out" "release is NOT verified: gh CLI not found" "says it could not observe, and why"
+}
+
+test_release_verify_timeout_still_running() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_run "$sb" in_progress ""
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "deadline passes mid-run → exit 2, not 1"
+    assert_contains "$out" "STILL RUNNING" "says the run is still running"
+    assert_contains "$out" "It has NOT failed" "distinguishes still-running from failed"
+    assert_contains "$out" "gh run watch 42" "says how to keep watching"
+}
+
+test_release_verify_ignores_run_at_other_commit() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A deleted and re-pushed tag leaves an older run under the same tag name.
+    # The NEWEST listed run is green but at a different commit. The run at the
+    # tag's commit failed. Selecting by name and --limit 1 would report the stale
+    # green run. Selecting by headSha must report the failure.
+    local stale='{"databaseId":7,"headSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","createdAt":"2099-01-02T00:00:00Z","status":"completed","conclusion":"success","url":"https://github.com/joshjhall/librarian/actions/runs/7"}'
+    gh_fixture_run "$sb" completed failure
+    gh_fixture_release "$sb" 9.9.9 "librarian-9.9.9.tar.gz" "librarian-9.9.9.tar.gz.sigstore.json"
+    command printf '[%s,%s]\n' "$stale" "$(command cat "$sb/ghfx/run_view.json")" >"$sb/ghfx/run_list.json"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "the run at the tag's commit (failed) decides, not the newest run"
+    assert_contains "$out" "actions/runs/42" "reports the run at the tag's commit"
+    assert_not_contains "$out" "actions/runs/7" "never reports the stale run"
+}
+
+test_release_verify_no_run_at_tag_commit() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # Only a run at another commit exists, and none appears for this one: that
+    # is unobserved (rc 2), never a borrowed verdict.
+    gh_fixture_run "$sb" completed success "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "no run at the tag's commit → exit 2"
+    assert_contains "$out" "no release.yml run for v9.9.9 at $RELEASE_TAG_SHA" "names the commit it waited for"
+}
+
+test_release_verify_bad_knob() {
+    local sb out rc knob
+    # Every knob goes through the same integer guard. A mistyped knob must not
+    # read as a pass or crash in arithmetic. Table-driven so a knob dropped from
+    # the guard's loop is caught by name.
+    for knob in RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_CALL_BOUND RELEASE_VERIFY_SKEW; do
+        make_bin_sandbox sb
+        rc=0
+        out="$(
+            # run_verify sets TIMEOUT/INTERVAL itself, so route those two
+            # through its parameters and export the other two directly.
+            case "$knob" in
+                RELEASE_VERIFY_TIMEOUT) run_verify "$sb" abc ;;
+                RELEASE_VERIFY_INTERVAL) RV_INTERVAL=abc run_verify "$sb" ;;
+                *) export "$knob=abc" && run_verify "$sb" ;;
+            esac
+        )" || rc=$?
+        assert_exit 2 "$rc" "$knob=abc → exit 2"
+        assert_contains "$out" "must be integer seconds, got 'abc'" "$knob: names the bad value"
+        assert_true "[ ! -e '$sb/gh_calls' ]" "$knob: a bad knob fails before any gh call"
+    done
+}
+
+test_release_verify_unresolvable_tag() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    : >"$sb/no_tag"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a tag that resolves to no commit → exit 2"
+    assert_contains "$out" "cannot resolve v9.9.9 to a commit" "says the tag could not be resolved"
+}
+
+test_release_verify_polls_until_complete() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # Polling path: the run is not listed on the first poll, then appears in
+    # progress, then `run view` reports it completed. Every other case starts
+    # with a static, already-final fixture and never takes this path.
+    gh_fixture_published "$sb" 9.9.9
+    command cp "$sb/ghfx/run_view.json" "$sb/ghfx/done.json"
+    command printf '[]\n' >"$sb/ghfx/run_list.1.json"
+    command sed 's/"status":"completed","conclusion":"success"/"status":"in_progress","conclusion":""/' \
+        "$sb/ghfx/done.json" >"$sb/ghfx/run_view.1.json"
+    command sed 's/^/[/; s/$/]/' "$sb/ghfx/run_view.1.json" >"$sb/ghfx/run_list.2.json"
+    out="$(run_verify "$sb" 30)" || rc=$?
+    assert_exit 0 "$rc" "a run that completes on a later poll verifies"
+    assert_contains "$out" "published and verified" "reports the verified release"
+    assert_true "grep -q '^run view 42' '$sb/gh_calls'" "switched from run list to run view once the run was found"
+}
+
+test_release_verify_gh_error_then_recovers() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A transient gh failure is retried, not treated as an outcome.
+    gh_fixture_published "$sb" 9.9.9
+    command printf 'HTTP 502: Bad Gateway\n' >"$sb/ghfx/run_list.1.err"
+    command printf '1\n' >"$sb/ghfx/run_list.1.rc"
+    out="$(run_verify "$sb" 30)" || rc=$?
+    assert_exit 0 "$rc" "one transient gh failure is retried, then verifies"
+    assert_true "[ \"\$(grep -c '^run list' '$sb/gh_calls')\" -ge 2 ]" "the failed poll was actually retried"
+}
+
+test_release_verify_gh_never_answers() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # gh fails on every poll: the deadline report must carry the last error.
+    gh_fixture_published "$sb" 9.9.9
+    command printf 'HTTP 502: Bad Gateway\n' >"$sb/ghfx/run_list.err"
+    command printf '1\n' >"$sb/ghfx/run_list.rc"
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "gh failing until the deadline → exit 2"
+    assert_contains "$out" "last gh error: HTTP 502: Bad Gateway" "the last gh error is reported"
+}
+
+test_release_verify_release_view_error_unverified() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A release lookup that fails for any reason other than "not found" is
+    # unobserved (2), not proof the release is missing (1).
+    gh_fixture_run "$sb" completed success
+    command printf 'HTTP 503: Service Unavailable\n' >"$sb/ghfx/release_view.err"
+    command printf '1\n' >"$sb/ghfx/release_view.rc"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a non-'not found' release-view error → exit 2"
+    assert_contains "$out" "could not be read (HTTP 503" "carries the gh error"
+}
+
+test_release_verify_ignores_stale_run_at_same_commit() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # The tag was deleted and re-pushed at the SAME commit after a failure, so the
+    # commit pin alone cannot tell the runs apart. The old cancelled run is listed
+    # first. Only the run created since the push may decide.
+    local stale='{"databaseId":7,"headSha":"'"$RELEASE_TAG_SHA"'","createdAt":"2000-01-01T00:00:00Z","status":"completed","conclusion":"cancelled","url":"https://github.com/joshjhall/librarian/actions/runs/7"}'
+    gh_fixture_published "$sb" 9.9.9
+    command printf '[%s,%s]\n' "$stale" "$(command cat "$sb/ghfx/run_view.json")" >"$sb/ghfx/run_list.json"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "a stale run at the same commit does not decide the outcome"
+    assert_not_contains "$out" "actions/runs/7" "never reports the stale run"
+}
+
+test_release_verify_waits_past_stale_run_at_same_commit() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # Right after the re-push only the stale run is listed. That is "not yet
+    # observed" (2), never the stale run's 'cancelled' (1).
+    gh_fixture_run "$sb" completed cancelled "$RELEASE_TAG_SHA" "2000-01-01T00:00:00Z"
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "only a stale same-commit run → exit 2, not its verdict"
+    assert_not_contains "$out" "concluded 'cancelled'" "the stale run's conclusion is not reported"
+}
+
+test_release_verify_gh_fails_after_run_found() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    # The run is found in progress, then every `run view` fails. Its state is
+    # unknown, so the message must not claim it is "still running".
+    gh_fixture_run "$sb" in_progress ""
+    command printf 'HTTP 401: Bad credentials\n' >"$sb/ghfx/run_view.err"
+    command printf '1\n' >"$sb/ghfx/run_view.rc"
+    out="$(run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "gh failing after the run was found → exit 2"
+    assert_not_contains "$out" "STILL RUNNING" "an unobserved run is not claimed to be running"
+    assert_contains "$out" "gh stopped answering about run 42" "says the run could not be observed"
+    assert_contains "$out" "Last gh error: HTTP 401: Bad credentials" "carries the last gh error"
+}
+
+# A run created 2026-01-01T00:00:00Z = epoch 1767225600. The default skew is 60.
+test_release_verify_floor_boundary_accepts() {
+    need_jq || return 0
+    local sb out rc=0
+    # Each half gets its own sandbox, so the exit-0 check pins the floor
+    # comparison and not fixture state left over from the other half.
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
+    # pushed 1767225660, skew 60 → floor 1767225600 == createdAt: accepted (>=).
+    out="$(RV_EPOCH=1767225660 run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "a run created exactly at the floor is accepted"
+    assert_contains "$out" "published and verified" "the at-floor run decided the outcome"
+    rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
+    out="$(RV_EPOCH=1767225600 RELEASE_VERIFY_SKEW=0 run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "with RELEASE_VERIFY_SKEW=0 a run created at the push second is accepted"
+    assert_contains "$out" "published and verified" "the push-second run decided the outcome"
+}
+
+test_release_verify_floor_boundary_rejects() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
+    # pushed 1767225661 → floor 1767225601: the run is one second too old.
+    out="$(RV_EPOCH=1767225661 run_verify "$sb" 2)" || rc=$?
+    assert_exit 2 "$rc" "a run created one second before the floor is ignored"
+    assert_contains "$out" "created since the push" "reports no qualifying run"
+}
+
+test_release_verify_bad_push_epoch() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    out="$(RV_EPOCH=yesterday run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a non-numeric push epoch → exit 2"
+    assert_contains "$out" "no usable push time" "names the bad push time"
+}
+
+test_release_verify_cannot_bound_gh() {
+    local sb out rc=0 stub
+    make_bin_sandbox sb
+    stub="$sb/stubbin"
+    write_gh_release_stub "$stub" "$sb"
+    # PATH has gh but no sleep/mktemp/cat, so gh calls could not be bounded.
+    # The verifier must refuse (2) rather than poll unbounded or claim success.
+    out="$( (
+        # shellcheck disable=SC2123  # deliberately stripped PATH
+        PATH="$stub" GH_REPO="joshjhall/librarian"
+        export PATH GH_REPO
+        # shellcheck source=bin/lib/release/verify-publish.sh
+        source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
+        verify_ci_release 9.9.9 1767225600
+    ) 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "no way to bound gh calls → exit 2"
+    assert_contains "$out" "gh calls cannot be bounded" "says why it could not verify"
+    assert_true "[ ! -e '$sb/gh_calls' ]" "no gh call was made unbounded"
+}
+
+test_release_verify_mktemp_fails() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    # A failing mktemp must stop the verifier at exit 2, not let it poll with
+    # nowhere to capture gh's errors.
+    command mkdir -p "$sb/stubbin"
+    command cat >"$sb/stubbin/mktemp" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+    command chmod +x "$sb/stubbin/mktemp"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "mktemp failing → exit 2"
+    assert_contains "$out" "mktemp failed" "names the failure"
+    assert_true "[ ! -e '$sb/gh_calls' ]" "no gh call was made"
+}
