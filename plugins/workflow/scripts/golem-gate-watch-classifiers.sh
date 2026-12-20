@@ -526,7 +526,14 @@ _strip_sgr() {
     command printf '%s' "$v"
 }
 
-# pane_prompt_line_class <session> — echo suggestion | input | empty | unknown.
+# The whitespace-stripped head of the `⎿  Queued · ctrl+x ctrl+s to send now`
+# line Claude Code paints under a message queued mid-turn (#1464). Real bytes:
+# ⎿ = e28ebf, · = c2b7.
+QUEUED_MARKER="$(command printf '\342\216\277Queued\302\267')"
+
+# pane_prompt_line_class <session> — echo suggestion | input | empty | queued |
+# unknown. `queued` = the composer holds no typed text because a message was
+# queued for the next turn boundary (see the markers below).
 pane_prompt_line_class() {
     local sess="$1" pane footer l line rest visible
     command -v tmux >/dev/null 2>&1 || {
@@ -578,7 +585,35 @@ pane_prompt_line_class() {
     visible="$(_strip_sgr "$rest")"
     visible="${visible//$PROMPT_NBSP/ }"
     visible="$(command printf '%s' "$visible" | "$TR" -d '[:space:]')"
+    # `queued` (#1464): a directive submitted while the golem is MID-TURN is not
+    # left in the composer — Claude Code queues it for the next turn boundary.
+    # Two independent markers, each pinned on its own by a fixture so a TUI
+    # wording change fails a test instead of silently regressing:
+    #   A. the composer placeholder `Press up to edit queued messages`. Checked
+    #      BEFORE the dim test: the placeholder is ghost text, and reading it as
+    #      `suggestion` would hide the queue.
+    #   B. a `⎿  Queued · ...` line under the echoed message — but ONLY with an
+    #      otherwise-empty composer. Typed input beside a stale Queued line
+    #      (an EARLIER queued message) stays `input`, so a prior queue can never
+    #      false-pass a directive still sitting unsent. Footer-anchored like
+    #      every sibling matcher (#246), so transcript text quoting the marker
+    #      (this comment, the issue body) above the footer cannot trip it.
+    if [ "$visible" = "Pressuptoeditqueuedmessages" ]; then
+        command echo "queued"
+        return 0
+    fi
     if [ -z "$visible" ]; then
+        while IFS= read -r l; do
+            l="$(_strip_sgr "$l")"
+            l="${l//$PROMPT_NBSP/ }"
+            l="$(command printf '%s' "$l" | "$TR" -d '[:space:]')"
+            case "$l" in
+                "$QUEUED_MARKER"*)
+                    command echo "queued"
+                    return 0
+                    ;;
+            esac
+        done <<<"$footer"
         command echo "empty"
         return 0
     fi

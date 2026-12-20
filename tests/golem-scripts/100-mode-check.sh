@@ -547,8 +547,19 @@ _pane_composer() {
 # appended to send-keys.log as "$*", so a test can assert the payload and the
 # submit went out as SEPARATE invocations — the property that actually fixes
 # this, and the one a single combined call would silently lose.
+#
+# Optional <mode> (#1464) models a golem that is MID-TURN, where Claude Code
+# queues the message rather than leaving the composer empty:
+#   normal       (default) the submit empties the composer
+#   queued       the submit paints the echoed directive + `⎿ Queued ·` line + the
+#                `Press up to edit queued messages` placeholder (marker A)
+#   queued-line  the same echo + Queued line, with a bare composer (marker B)
+#   swallow      the payload AND every Enter are swallowed (a modal ate them):
+#                the pane never changes from what the test planted
+#   stale        the typed payload sits beside a STALE Queued line from an
+#                earlier message, and the composer never empties
 plant_text_tmux() {
-    local sb="$1" panefile="$2" needed="$3"
+    local sb="$1" panefile="$2" needed="$3" mode="${4:-normal}"
     command mkdir -p "$sb/bin"
     command printf '0\n' >"$sb/submits"
     command cat >"$sb/bin/tmux" <<EOF
@@ -561,14 +572,33 @@ case "\$1" in
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
         case "\$*" in
             *-l*)
-                # The payload is typed into the composer — visible, unsubmitted.
-                printf 'work output\n\n\342\235\257\302\240typed directive\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                case "$mode" in
+                    swallow) ;;
+                    stale)
+                        printf '\342\235\257 an earlier directive\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\342\235\257\302\240typed directive\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                        ;;
+                    *)
+                        # The payload is typed into the composer — visible, unsubmitted.
+                        printf 'work output\n\n\342\235\257\302\240typed directive\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                        ;;
+                esac
                 ;;
             *Enter*)
                 n=\$(( \$(command cat "$sb/submits") + 1 ))
                 printf '%s\n' "\$n" >"$sb/submits"
                 if [ "\$n" -ge "$needed" ]; then
-                    printf 'work output\n\n\342\235\257\302\240\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                    case "$mode" in
+                        swallow | stale) ;;
+                        queued)
+                            printf '\342\235\257 OPERATOR DIRECTIVE: ship it\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                            ;;
+                        queued-line)
+                            printf '\342\235\257 OPERATOR DIRECTIVE: ship it\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                            ;;
+                        *)
+                            printf 'work output\n\n\342\235\257\302\240\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                            ;;
+                    esac
                 fi
                 ;;
         esac
@@ -625,6 +655,72 @@ test_mode_verify_text_unsubmitted_fails_loud() {
     assert_exit 1 "$RUN_RC" "a directive that never submits exits non-zero"
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "the stall is reported, not assumed delivered"
     assert_not_contains "$RUN_OUT" "composer empty" "it must NOT claim the composer emptied"
+}
+
+# --- verify-text: a directive QUEUED mid-turn (#1464) ------------------------
+
+# _pane_queued <earlier-text> — a pane where <earlier-text> is ALREADY queued:
+# its echo, the `⎿ Queued ·` line, and the placeholder composer. Real bytes:
+# ⎿ = e28ebf, · = c2b7.
+_pane_queued() {
+    command printf '\342\235\257 %s\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' "$1" "$(_footer_auto)"
+}
+
+# THE REPORTED BUG: a golem mid-turn queues the directive. That is delivery, so
+# exit 0 with distinct wording, and NO further Enter once the queue is seen.
+# Run once per marker so each is pinned end-to-end on its own.
+test_mode_verify_text_queued_mid_turn() {
+    local sb mode
+    for mode in queued queued-line; do
+        new_sandbox sb
+        _pane_composer "" >"$sb/pane.txt"
+        plant_text_tmux "$sb" "$sb/pane.txt" 1 "$mode"
+        run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+        assert_exit 0 "$RUN_RC" "[$mode] a directive queued mid-turn is delivered"
+        assert_contains "$RUN_OUT" "directive queued" "[$mode] reported as queued"
+        assert_not_contains "$RUN_OUT" "composer empty" "[$mode] NOT reported as submitted"
+        assert_not_contains "$RUN_OUT" "NOT SUBMITTED" "[$mode] no false stall"
+        assert_equals 1 "$(command grep -c 'Enter' "$sb/send-keys.log")" \
+            "[$mode] no further Enter is sent once queued is seen"
+    done
+}
+
+# A STALE queue: an earlier message is still queued, so the placeholder and the
+# Queued line are on screen BEFORE this send. If the payload is swallowed (a
+# modal ate it), the pane still reads queued — and must NOT pass as delivery.
+test_mode_verify_text_stale_queue_swallowed_fails() {
+    local sb
+    new_sandbox sb
+    _pane_queued "an earlier directive" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "a swallowed payload over a stale queue exits 1"
+    assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
+    assert_not_contains "$RUN_OUT" "directive queued" "the stale queue is NOT read as this directive"
+}
+
+# ...and the control: over the same stale queue, a directive whose OWN echo is
+# the newest queued message passes — the echo match, not mere queued-ness.
+test_mode_verify_text_stale_queue_own_echo_passes() {
+    local sb
+    new_sandbox sb
+    _pane_queued "an earlier directive" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 queued
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "this directive's own queued echo is accepted"
+    assert_contains "$RUN_OUT" "directive queued" "reported as queued"
+}
+
+# #974 survives: typed text left in the composer still fails, even with a stale
+# Queued line from an earlier message on screen.
+test_mode_verify_text_stale_queued_line_stuck_composer_fails() {
+    local sb
+    new_sandbox sb
+    _pane_composer "" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 99 stale
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "a directive left in the composer still exits 1"
+    assert_contains "$RUN_OUT" "NOT SUBMITTED" "the #974 stall is still reported"
 }
 
 # THE CONTROL, and the reason verify-text exists as a separate subcommand.

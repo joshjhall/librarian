@@ -452,3 +452,59 @@ test_pane_prompt_line_class_glyph_in_text() {
         "$(_pane_e_class "${esc}[38;5;153m${glyph}${esc}[39m Yes, proceed")" \
         "A glyph+SPACE line (menu shape, no NBSP) still classifies via the fallback"
 }
+
+# `queued` (#1464): a directive sent while the golem is MID-TURN is queued by
+# Claude Code, not left in the composer. Shapes from the issue's captured pane:
+#   ❯ OPERATOR DIRECTIVE ...
+#     ⎿  Queued · ctrl+x ctrl+s to send now
+#   ❯ Press up to edit queued messages
+# EACH MARKER IS PINNED ON ITS OWN, so a TUI wording change that kills one of
+# them fails here instead of silently degrading verify-text back to a false
+# NOT SUBMITTED. Real bytes: ⎿ = e28ebf, · = c2b7.
+test_pane_prompt_line_class_queued() {
+    local esc glyph nbsp hook dot queued_line filler
+    esc="$(command printf '\033')"
+    glyph="$(command printf '\342\235\257')"
+    nbsp="$(command printf '\302\240')"
+    hook="$(command printf '\342\216\277')"
+    dot="$(command printf '\302\267')"
+    queued_line="  ${hook}  Queued ${dot} ctrl+x ctrl+s to send now"
+
+    # Marker A alone — the composer placeholder, no Queued line in view.
+    assert_equals "queued" \
+        "$(_pane_e_class "${esc}[39m${glyph}${nbsp}Press up to edit queued messages")" \
+        "marker A: the queued-messages placeholder classifies queued"
+    assert_equals "queued" \
+        "$(_pane_e_class "${esc}[39m${glyph}${nbsp}${esc}[2mPress up to edit queued messages${esc}[0m")" \
+        "marker A rendered DIM is queued, not suggestion (placeholder checked first)"
+
+    # Marker B alone — the Queued line, with an empty composer.
+    assert_equals "queued" \
+        "$(_pane_e_class "${glyph} OPERATOR DIRECTIVE: ship it"$'\n'"${esc}[2m${queued_line}${esc}[0m"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
+        "marker B: a Queued line over an EMPTY composer classifies queued"
+    # ...but never over typed text: a stale Queued line from an EARLIER message
+    # must not make an unsent directive look delivered.
+    assert_equals "input" \
+        "$(_pane_e_class "${glyph} an earlier message"$'\n'"${queued_line}"$'\n'"${esc}[39m${glyph}${nbsp} typed directive")" \
+        "marker B beside typed input stays input"
+
+    # Footer anchoring: the Queued text scrolled ABOVE the window (a transcript
+    # quoting it) does not count; the control proves the fixture is matchable.
+    filler=$'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8'
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'"$filler"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
+        "a Queued line scrolled above the footer window does not fake queued"
+    assert_equals "queued" \
+        "$(_pane_e_class "${queued_line}"$'\n'$'l1\nl2'$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
+        "...and the same line inside the window is detected (anchor, not blindness)"
+
+    # The unrelated classes are unchanged.
+    assert_equals "empty" "$(_pane_e_class "${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
+        "a bare prompt with no queued marker is still empty"
+    assert_equals "suggestion" \
+        "$(_pane_e_class "${esc}[39m${glyph}${nbsp} ${esc}[2mopen the PR once it lands${esc}[0m")" \
+        "a dim suggestion is still suggestion"
+    assert_equals "input" \
+        "$(_pane_e_class "${esc}[39m${glyph}${nbsp} press up to edit the queue later")" \
+        "typed text merely resembling the placeholder is input"
+}

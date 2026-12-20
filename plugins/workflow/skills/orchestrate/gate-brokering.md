@@ -141,7 +141,8 @@ failure. Two refusals to read correctly, because they call for opposite moves:
 `NOT SUBMITTED` means the text **was** typed and is sitting unsent — attach and
 press Enter, do **not** re-send the payload (it would double). `NOT SENT` means
 the composer already held text so nothing was typed at all — attach, clear the
-prompt, then retry.
+prompt, then retry. `directive queued` (exit 0) is **success**: the golem was
+mid-turn and gets it at the next turn boundary — do not re-send (#1464).
 
 **What actually breaks — the constraints both paths are built on.** Backward
 navigation is the move that fails, not keystrokes in general:
