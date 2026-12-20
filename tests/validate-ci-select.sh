@@ -392,7 +392,8 @@ test_leg_names_carry_the_mode_both_readers_parse() {
     lab="$(command grep -v '^[[:space:]]*#' "$LABEL_YML")"
     assert_contains "$ci" "name: Skill/agent quality gates (\${{ matrix.shard }}, \${{ needs.select.outputs.mode || 'no-mode' }})" \
         "ci.yml puts select's mode (or no-mode) in each leg's name"
-    assert_contains "$cfr" '"Skill/agent quality gates ("*", "*")")' "ci-full-run.sh matches that leg-name shape"
+    assert_contains "$cfr" '"Skill/agent quality gates ("*")")' "ci-full-run.sh selects the same legs"
+    assert_contains "$cfr" '*", "*")") m="${line##*, }"' "and reads the mode after the last ', '"
     assert_contains "$lab" 'startswith("Skill/agent quality gates (")' "ci-full-label.yml selects the same legs"
     assert_contains "$lab" 'all($m[]; . == "full")' "it refuses only a POSITIVE full verdict, as run_mode does"
     assert_contains "$lab" '[ "$mode" = "unknown" ] && [ "$attempt" != "1" ]' "and caps an unknown mode at one re-run, as run_mode does"
