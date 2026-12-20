@@ -409,6 +409,7 @@ run_fragment_test test_config_session_name_defaults_to_repo_root "config.sh: gol
 run_fragment_test test_config_session_owned_decisions "config.sh: golem_session_owned — owned by path or stamp, foreign, unreadable (#1357)"
 run_fragment_test test_config_session_for_resolution "config.sh: golem_session_for never returns another repo's legacy golem-N (#1357)"
 run_fragment_test test_config_list_sessions_this_repo_only "config.sh: golem_list_sessions lists only this repo's golems (#1357)"
+run_fragment_test test_config_session_helpers_fail_without_root "config.sh: session helpers fail loudly with no repo root (#1357)"
 run_fragment_test test_config_git_env_scrub_vars_single_source "config.sh: GIT_ENV_SCRUB_VARS is the single source for the git-env scrub list (#356)"
 run_fragment_test test_config_golem_join_status_dir "config.sh: golem_join_status_dir joins relative, multi-segment and absolute status dirs (#1179, #949)"
 run_fragment_test test_config_golem_join_status_dir_single_source "config.sh: golem-work.sh and worktree-rm.sh share golem_join_status_dir, no inline copy (#1179)"

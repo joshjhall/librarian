@@ -284,3 +284,37 @@ test_owner_override_does_not_hide_gate() {
     assert_contains "$SNAP_OUT" "golem-ov" "The gate stays BLOCKED after an override line"
     assert_contains "$SNAP_OUT" "approve plan?" "The gate's own message is surfaced, not the override"
 }
+
+# A listed golem whose repo-scoped tmux session cannot be derived (#1357) gets an
+# explicit row from panes_snapshot, never a silent skip that reads as "no gate".
+# golem_has_live_trace likewise skips the tmux probe instead of asking about "=".
+test_owner_panes_unresolvable_session_reported() {
+    local tmp out rc=0
+    tmp="$(command mktemp -d)" || return 1
+    command printf '#!/usr/bin/env sh\necho "$*" >>"%s/tmux.log"\nexit 0\n' "$tmp" >"$tmp/tmux"
+    command chmod +x "$tmp/tmux"
+    out="$( (
+        PATH="$tmp:$PATH"
+        source "$GATE_WATCH"
+        owner_sessions() { command printf '%s\n' golem-5; }
+        golem_session_for() { return 1; }
+        panes_snapshot
+    ))" && rc=0 || rc=$?
+    assert_equals "0" "$rc" "panes_snapshot exits 0 with an unresolvable session"
+    assert_contains "$out" "golem-5" "The unresolvable golem is named, not skipped"
+    assert_contains "$out" "tmux session unresolvable" "The row says why its gate is unknown"
+    rc=0
+    (
+        cd "$tmp" || exit 9
+        PATH="$tmp:$PATH"
+        source "$GATE_WATCH"
+        golem_session_for() { return 1; }
+        resolve_status_dir() { return 1; }
+        golem_has_live_trace golem-5
+    ) && rc=0 || rc=$?
+    assert_equals "1" "$rc" "No trace is claimed for an unresolvable session"
+    local probed=no
+    [ -e "$tmp/tmux.log" ] && probed=yes
+    assert_equals "no" "$probed" "tmux is never asked about an empty target"
+    command rm -rf "$tmp"
+}

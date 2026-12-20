@@ -184,3 +184,31 @@ test_config_list_sessions_this_repo_only() {
     assert_equals "golem-3
 golem-4" "$out" "lists this repo's scoped #3 once and owned legacy #4; not #5, not other repos"
 }
+
+# Outside any repo the root is unresolvable: every session helper fails loudly
+# (non-zero) instead of returning a name or an empty "no golems" list.
+test_config_session_helpers_fail_without_root() {
+    local tmp out err rc fn
+    tmp="$(command mktemp -d)" || return 1
+    # A no-op tmux: golem_list_sessions returns early when tmux is absent.
+    command printf '#!/usr/bin/env sh\nexit 0\n' >"$tmp/tmux" && command chmod +x "$tmp/tmux"
+    for fn in golem_list_sessions "golem_session_for 3" "golem_session_name 3"; do
+        rc=0
+        # shellcheck disable=SC2086 # $fn is a function name plus its argument
+        out="$(cd "$tmp" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV PATH="$tmp:$PATH" \
+            GIT_CEILING_DIRECTORIES="$tmp" "$REAL_BASH" -c '. "$1"; shift; "$@"' \
+            _ "$CONFIG" $fn 2>/dev/null)" && rc=0 || rc=$?
+        [ "$rc" -ne 0 ] && rc=failed
+        assert_equals "failed" "$rc" "$fn fails with no repo root"
+        assert_equals "" "$out" "$fn prints no session name with no repo root"
+    done
+    command rm -rf "$tmp"
+    tmp="$(command mktemp -d)" || return 1
+    # A no-op tmux: golem_list_sessions returns early when tmux is absent.
+    command printf '#!/usr/bin/env sh\nexit 0\n' >"$tmp/tmux" && command chmod +x "$tmp/tmux"
+    err="$(cd "$tmp" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV PATH="$tmp:$PATH" \
+        GIT_CEILING_DIRECTORIES="$tmp" "$REAL_BASH" -c '. "$1"; golem_list_sessions' \
+        _ "$CONFIG" 2>&1 >/dev/null)" || true
+    command rm -rf "$tmp"
+    assert_contains "$err" "cannot resolve the repo root" "golem_list_sessions warns on stderr"
+}

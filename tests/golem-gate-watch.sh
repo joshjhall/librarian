@@ -192,5 +192,6 @@ run_fragment_test test_owner_human_sees_all_unmarked "ownership (#1360): no iden
 run_fragment_test test_owner_stream_panes_scoped "ownership (#1360): --stream-panes scopes its pushes; --all accepted mid-argv"
 run_fragment_test test_owner_all_keeps_arg_errors "ownership (#1360): --all keeps unknown-argument exit 2"
 run_fragment_test test_owner_override_does_not_hide_gate "ownership (#1360): an override feed line does not hide a pending gate"
+run_fragment_test test_owner_panes_unresolvable_session_reported "#1357: an unresolvable golem session is reported, never skipped"
 
 generate_report

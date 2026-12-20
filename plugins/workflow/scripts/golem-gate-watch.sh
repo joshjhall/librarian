@@ -316,6 +316,9 @@ MULTI_Q_MSG="escalation (multi-question form) — forward-order only, never a di
 # retriable/terminal classification so an orchestrator can auto-resume a transient
 # death vs escalate a terminal one.
 DIED_MSG_PREFIX="⚠ died — API error"
+# panes_snapshot's row for a listed golem whose repo-scoped tmux session cannot
+# be derived (#1357): its gate state is unknown, so say so instead of omitting it.
+UNRESOLVED_SESS_MSG="tmux session unresolvable — gate state unknown (repo root?)"
 
 # Resolve the MAIN checkout's status dir (the feed lives there even when invoked
 # from a worktree). repo_root (from config.sh) is bare-repo-safe.
@@ -418,11 +421,13 @@ feed_snapshot() {
 # gate may be real. Only a golem with ZERO traces is dropped. bash-3.2 clean.
 # Requires the golem id already normalized to `golem-N`; extracts N internally.
 golem_has_live_trace() {
-    local golem="$1" n status_dir root
+    local golem="$1" n status_dir root tsess
     # 1. Live tmux session — this repo's session for the id (golem_session_for,
-    #    #1357; the session name is repo-scoped, no longer the id itself).
-    if command -v tmux >/dev/null 2>&1 &&
-        tmux has-session -t "=$(golem_session_for "$golem" 2>/dev/null)" 2>/dev/null; then
+    #    #1357; the session name is repo-scoped, no longer the id itself). An
+    #    unresolvable name skips the probe rather than asking tmux about "=".
+    tsess="$(golem_session_for "$golem" 2>/dev/null)" || tsess=""
+    if [ -n "$tsess" ] && command -v tmux >/dev/null 2>&1 &&
+        tmux has-session -t "=$tsess" 2>/dev/null; then
         return 0
     fi
     status_dir="$(resolve_status_dir 2>/dev/null || true)"
@@ -643,7 +648,13 @@ panes_snapshot() {
     for sess in $sessions; do
         # $sess is a golem ID (it labels the line); every tmux read goes to its
         # repo-scoped session, $tsess (#1357).
-        tsess="$(golem_session_for "$sess" "$root" 2>/dev/null)" || continue
+        # An unresolvable session is reported, never skipped: a silent skip
+        # would read as "no gate" for a golem that may be holding one.
+        tsess="$(golem_session_for "$sess" "$root" 2>/dev/null)" || tsess=""
+        if [ -z "$tsess" ]; then
+            command printf '%s\t%s\n' "$sess" "$UNRESOLVED_SESS_MSG"
+            continue
+        fi
         pane="$(tmux capture-pane -p -t "=$tsess:" 2>/dev/null || true)"
         [ -z "$pane" ] && continue
         if pane_is_plan_gate "$pane"; then
