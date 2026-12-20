@@ -78,7 +78,9 @@ RELEASE_TAG_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #   A_B.sleep  seconds to sleep before answering, so a case can push a call past
 #            RELEASE_VERIFY_CALL_BOUND and exercise the bounded_run timeout path.
 # `release download` writes each --pattern as a 1-byte file into --dir, unless
-# ghfx/release_download.rc is non-zero (a failed download writes nothing).
+# ghfx/release_download.rc is non-zero (a failed download writes nothing). A
+# pattern named in ghfx/release_download.empty is written as a 0-byte file: a
+# download that "succeeds" without the bytes.
 # Sequenced fixtures: on the Kth call of a key, A_B.K.{json,rc,err,sleep} wins over
 # the plain file when it exists. This lets one case script a run that is listed late,
 # goes in_progress -> completed, or has gh fail once and then recover.
@@ -105,7 +107,9 @@ if [ "\$key" = release_download ]; then
     [ -f "\$fx/release_download.err" ] && cat "\$fx/release_download.err" >&2
     rc="\$(cat "\$fx/release_download.rc" 2>/dev/null || echo 0)"
     [ "\$rc" = 0 ] || exit "\$rc"
-    for p in \$pats; do printf x >"\$dir/\$p"; done
+    for p in \$pats; do
+        if grep -Fx "\$p" "\$fx/release_download.empty" >/dev/null 2>&1; then : >"\$dir/\$p"; else printf x >"\$dir/\$p"; fi
+    done
     exit 0
 fi
 n="\$(cat "\$fx/\$key.count" 2>/dev/null || echo 0)"

@@ -278,16 +278,21 @@ EOF
     #   wrong issuer    (same line, "expected issuer value …")
     #   cert-less bundle  bundle does not contain cert for verification …
     #   offline         … tuf refresh failed: Get "https://tuf-repo-cdn…": … connection refused
-    if [ "$rc" -ne 0 ] && ! command grep -F \
-        -e 'failed to verify signature' \
-        -e 'failed to verify certificate identity' \
-        -e 'bundle does not contain cert' \
-        "$errf" >/dev/null 2>&1; then
-        not_verified "cosign verify-blob could not reach a verdict (exit $rc), so the signature was NOT verified: $(command head -n 1 "$errf" 2>/dev/null)"
-    fi
+    # Quote the line that decided it, not line 1: cosign may print a warning
+    # before its error. `grep -m 1` reads a file, so no SIGPIPE/pipefail risk.
     if [ "$rc" -ne 0 ]; then
+        verdict="$(command grep -F -m 1 \
+            -e 'failed to verify signature' \
+            -e 'failed to verify certificate identity' \
+            -e 'bundle does not contain cert' \
+            "$errf" 2>/dev/null)"
+        if [ -z "$verdict" ]; then
+            reason="$(command grep -m 1 '^Error:' "$errf" 2>/dev/null)"
+            [ -n "$reason" ] || reason="$(command head -n 1 "$errf" 2>/dev/null)"
+            not_verified "cosign verify-blob could not reach a verdict (exit $rc), so the signature was NOT verified: $reason"
+        fi
         command echo "✗ release.yml run for $tag succeeded and both assets exist, but signature verification FAILED (cosign verify-blob exit $rc)." >&2
-        command echo "  cosign said: $(command head -n 1 "$errf" 2>/dev/null)" >&2
+        command echo "  cosign said: $verdict" >&2
         command echo "  Expected signer: $identity" >&2
         command echo "  Release: $release_url" >&2
         command echo "  Run: $run_url" >&2

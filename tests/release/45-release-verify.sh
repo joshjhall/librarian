@@ -490,6 +490,7 @@ test_release_verify_cosign_verified() {
 test_release_verify_cosign_rejects() {
     need_jq || return 0
     local sb out rc msg i=0
+    # A leading warning line must not displace the verdict in the message.
     for msg in \
         'Error: failed to verify signature: could not verify message: invalid signature when validating ASN.1 encoded signature' \
         'Error: failed to verify certificate identity: no matching CertificateIdentity found, last error: expected SAN value "https://github.com/joshjhall/librarian/.github/workflows/release.yml@refs/tags/v9.9.9", got "https://github.com/joshjhall/librarian/.github/workflows/release.yml@refs/tags/v0.22.0"' \
@@ -498,13 +499,13 @@ test_release_verify_cosign_rejects() {
         i=$((i + 1))
         make_bin_sandbox sb
         gh_fixture_published "$sb" 9.9.9
-        command printf '%s\nerror during command execution: …\n' "$msg" >"$sb/ghfx/cosign.out"
+        command printf 'WARNING: Skipping tlog verification is an insecure practice\n%s\nerror during command execution: …\n' "$msg" >"$sb/ghfx/cosign.out"
         command printf '1\n' >"$sb/ghfx/cosign.rc"
         rc=0
         out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
         assert_exit 1 "$rc" "verdict $i: a recognised cosign rejection → exit 1"
         assert_contains "$out" "signature verification FAILED" "verdict $i: states the signature failed"
-        assert_contains "$out" "$msg" "verdict $i: quotes cosign's reason"
+        assert_contains "$out" "cosign said: $msg" "verdict $i: quotes the verdict line, not the warning before it"
         assert_not_contains "$out" "Release v9.9.9 published:" "verdict $i: never claims success"
     done
 }
@@ -517,12 +518,12 @@ test_release_verify_cosign_network_error_unverified() {
     local sb out rc=0
     make_bin_sandbox sb
     gh_fixture_published "$sb" 9.9.9
-    command printf '%s\n' 'Error: setting trusted material: getting trusted root from TUF for new bundle verification: error getting live trusted root: failed to create TUF client failed to load metadata: tuf refresh failed: Get "https://tuf-repo-cdn.sigstore.dev/17.root.json": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused' >"$sb/ghfx/cosign.out"
+    command printf 'WARNING: something unrelated\n%s\n' 'Error: setting trusted material: getting trusted root from TUF for new bundle verification: error getting live trusted root: failed to create TUF client failed to load metadata: tuf refresh failed: Get "https://tuf-repo-cdn.sigstore.dev/17.root.json": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused' >"$sb/ghfx/cosign.out"
     command printf '1\n' >"$sb/ghfx/cosign.rc"
     out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
     assert_exit 2 "$rc" "cosign offline → exit 2, not a failed release"
     assert_contains "$out" "could not reach a verdict (exit 1), so the signature was NOT verified" "states the signature was not checked"
-    assert_contains "$out" "tuf refresh failed" "quotes cosign's own error"
+    assert_contains "$out" "tuf refresh failed" "quotes cosign's Error line past a leading warning"
     assert_not_contains "$out" "signature verification FAILED" "a network error never reads as a bad signature"
 }
 
@@ -562,4 +563,21 @@ test_release_verify_download_fails_unverified() {
     assert_contains "$out" "could not be downloaded for cosign verify-blob" "states why it is unverified"
     assert_contains "$out" "HTTP 502" "quotes gh's error"
     assert_true "[ ! -e '$sb/cosign_calls' ]" "cosign never runs without the assets"
+}
+
+# gh says the download succeeded, but a file is empty. cosign must never run on
+# it, and the outcome is unobserved (2), not a bad signature.
+test_release_verify_download_empty_unverified() {
+    need_jq || return 0
+    local sb out rc which
+    for which in librarian-9.9.9.tar.gz librarian-9.9.9.tar.gz.sigstore.json; do
+        make_bin_sandbox sb
+        gh_fixture_published "$sb" 9.9.9
+        command printf '%s\n' "$which" >"$sb/ghfx/release_download.empty"
+        rc=0
+        out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+        assert_exit 2 "$rc" "$which downloaded empty → exit 2"
+        assert_contains "$out" "could not be downloaded for cosign verify-blob (rc 0" "$which: states why it is unverified"
+        assert_true "[ ! -e '$sb/cosign_calls' ]" "$which: cosign never runs on an empty download"
+    done
 }

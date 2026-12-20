@@ -123,6 +123,7 @@ run_fragment_test test_release_verify_cosign_network_error_unverified "verify-pu
 run_fragment_test test_release_verify_cosign_unknown_error_unverified "verify-publish: an unrecognised cosign failure exits 2"
 run_fragment_test test_release_verify_cosign_times_out "verify-publish: cosign past its bound exits 2"
 run_fragment_test test_release_verify_download_fails_unverified "verify-publish: a failed asset download exits 2"
+run_fragment_test test_release_verify_download_empty_unverified "verify-publish: a download that leaves an empty asset exits 2"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
 run_fragment_test test_changelog_git_cliff_absent_returns_1_untouched "changelog: git-cliff unavailable returns 1 and leaves CHANGELOG.md untouched"
