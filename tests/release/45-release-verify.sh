@@ -166,13 +166,26 @@ test_release_verify_no_run_at_tag_commit() {
 }
 
 test_release_verify_bad_knob() {
-    local sb out rc=0
-    make_bin_sandbox sb
-    # A mistyped knob must not read as a pass, and must not crash in arithmetic.
-    out="$(RV_INTERVAL=abc run_verify "$sb")" || rc=$?
-    assert_exit 2 "$rc" "a non-integer RELEASE_VERIFY_INTERVAL → exit 2"
-    assert_contains "$out" "must be integer seconds, got 'abc'" "names the bad value"
-    assert_true "[ ! -e '$sb/gh_calls' ]" "a bad knob fails before any gh call"
+    local sb out rc knob
+    # Every knob goes through the same integer guard. A mistyped knob must not
+    # read as a pass or crash in arithmetic. Table-driven so a knob dropped from
+    # the guard's loop is caught by name.
+    for knob in RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_CALL_BOUND RELEASE_VERIFY_SKEW; do
+        make_bin_sandbox sb
+        rc=0
+        out="$(
+            # run_verify sets TIMEOUT/INTERVAL itself, so route those two
+            # through its parameters and export the other two directly.
+            case "$knob" in
+                RELEASE_VERIFY_TIMEOUT) run_verify "$sb" abc ;;
+                RELEASE_VERIFY_INTERVAL) RV_INTERVAL=abc run_verify "$sb" ;;
+                *) export "$knob=abc" && run_verify "$sb" ;;
+            esac
+        )" || rc=$?
+        assert_exit 2 "$rc" "$knob=abc → exit 2"
+        assert_contains "$out" "must be integer seconds, got 'abc'" "$knob: names the bad value"
+        assert_true "[ ! -e '$sb/gh_calls' ]" "$knob: a bad knob fails before any gh call"
+    done
 }
 
 test_release_verify_unresolvable_tag() {

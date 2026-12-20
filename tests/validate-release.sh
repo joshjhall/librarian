@@ -88,6 +88,7 @@ run_fragment_test test_git_automation_not_a_git_repo "git-automation: missing .g
 run_fragment_test test_git_automation_pushed_tag_unverified_exits_nonzero "git-automation: --full-auto exits 1 when release.yml was cancelled"
 run_fragment_test test_git_automation_pushed_tag_gh_missing_not_verified "git-automation: --full-auto without gh exits 2, never claims success"
 run_fragment_test test_git_automation_manual_path_instructs "git-automation: the manual path instructs the operator to confirm the release"
+run_fragment_test test_git_automation_forwards_pre_push_epoch "git-automation: the epoch taken before the tag push reaches the verifier"
 
 run_fragment_test test_release_verify_success "verify-publish: green run + both assets verifies (exit 0)"
 run_fragment_test test_release_verify_run_failed "verify-publish: failed run exits 1 naming the run and failing job"
@@ -98,7 +99,7 @@ run_fragment_test test_release_verify_gh_absent "verify-publish: gh absent exits
 run_fragment_test test_release_verify_timeout_still_running "verify-publish: deadline mid-run exits 2 as still running"
 run_fragment_test test_release_verify_ignores_run_at_other_commit "verify-publish: selects the run at the tag's commit, not the newest"
 run_fragment_test test_release_verify_no_run_at_tag_commit "verify-publish: no run at the tag's commit exits 2"
-run_fragment_test test_release_verify_bad_knob "verify-publish: a non-integer RELEASE_VERIFY_* knob exits 2"
+run_fragment_test test_release_verify_bad_knob "verify-publish: each non-integer RELEASE_VERIFY_* knob exits 2"
 run_fragment_test test_release_verify_unresolvable_tag "verify-publish: a tag with no commit exits 2"
 run_fragment_test test_release_verify_polls_until_complete "verify-publish: a run listed late and completing later verifies"
 run_fragment_test test_release_verify_gh_error_then_recovers "verify-publish: a transient gh failure is retried"

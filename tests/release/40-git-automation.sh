@@ -48,7 +48,9 @@ run_git_automation() {
 case "\$1" in
     push)
         case "\$3" in
-            v*) exit $tag_push_rc ;;
+            v*)
+                [ -f "$sb/on_tag_push" ] && sh "$sb/on_tag_push"
+                exit $tag_push_rc ;;
             *) exit $push_rc ;;
         esac ;;
     rev-parse)
@@ -268,4 +270,31 @@ test_git_automation_manual_path_instructs() {
     out="$(run_git_automation "$sb" false false false true)"
     assert_contains "$out" "The release does NOT exist" "the manual path says the release does not exist yet"
     assert_contains "$out" "gh release view v9.9.9" "the manual path gives the confirm command"
+}
+
+test_git_automation_forwards_pre_push_epoch() {
+    command -v jq >/dev/null 2>&1 || {
+        skip_test "jq not installed (the gh stub applies the real --jq filters)"
+        return 0
+    }
+    local sb out rc=0
+    make_bin_sandbox sb
+    # The integration seam for the creation floor. The stubbed tag push stamps
+    # the run's createdAt with the push's own second, then takes 3s. With
+    # RELEASE_VERIFY_SKEW=0, the run clears the floor only if git-automation
+    # took the epoch BEFORE the push and passed it on. If the epoch were dropped
+    # (the verifier falls back to "now") or taken after the push, the floor would
+    # pass createdAt and the run would be ignored (exit 2).
+    command mkdir -p "$sb/ghfx"
+    gh_fixture_published "$sb" 9.9.9
+    command cat >"$sb/on_tag_push" <<EOF
+now="\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+sed "s/2099-01-01T00:00:00Z/\$now/" "$sb/ghfx/run_list.json" >"$sb/ghfx/run_list.tmp"
+mv "$sb/ghfx/run_list.tmp" "$sb/ghfx/run_list.json"
+sleep 3
+EOF
+    out="$(RELEASE_VERIFY_SKEW=0 run_git_automation "$sb" true true true true)" || rc=$?
+    assert_true "! grep -q 2099 '$sb/ghfx/run_list.json'" "the tag-push hook stamped the run's createdAt"
+    assert_exit 0 "$rc" "a run created at the push clears the floor the caller handed over"
+    assert_contains "$out" "published and verified" "verifies against the pre-push epoch"
 }
