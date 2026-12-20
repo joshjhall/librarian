@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-12-20
+
+### Added
+
+- Pytest harness via uv: gate, CI, coverage, and an untested-tool ratchet (#1420)
+- GitLab pipeline waiter with the ci-wait contract (#1444)
+
+### Documentation
+
+- Python tools with no bash twin get pytest unit tests (#1415)
+
+### Fixed
+
+- Golem owner tmux option targets need the =golem-N: form (#1419)
+- Run bsd-probe on macOS Intel, name and retry a no-runner abandon (#1439)
+- File deferred findings from a unique worktree body, not shared /tmp (#1435)
+- Split gh stdout from stderr in ci-wait's gh_bounded (#1421)
+- Keep bounded_run stdout and stderr apart so gh hints never parse (#1447)
+- Sanitize ci-wait.yml and git excerpts; keep git exit 3, documented (#1454)
+- Exact =golem-N: tmux targets so a dead golem never hits a sibling (#1443)
+- Validate the REQUIRE_CHECKS_API env before its flag overrides it (#1458)
+- Get tiering's full run by re-running the PR's own CI run (#1459)
+
+### Miscellaneous
+
+- Opt librarian into tiered CI via .claude/ci-tiering.yml (#1407)
+
 ## [0.21.0] - 2026-12-17
 
 ### Added
@@ -1199,6 +1226,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.22.0]: https://github.com/joshjhall/librarian/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/joshjhall/librarian/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/joshjhall/librarian/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/joshjhall/librarian/compare/v0.18.0...v0.19.0
