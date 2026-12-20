@@ -16,9 +16,16 @@
 # verify_ci_release 9.9.9. Echoes stdout+stderr and keeps the exit code.
 # A sandbox file named `no_tag` makes the git stub resolve the tag to nothing.
 # RV_EPOCH, when set, is passed as the push epoch (the creation floor's base).
+# RV_COSIGN=stub points RELEASE_VERIFY_COSIGN at write_cosign_stub's stub;
+# otherwise it names a command that does not exist, so the real cosign a host
+# may have on PATH never runs against stub data (cosign absent).
 run_verify() {
-    local sb="$1" tmo="${2:-2}" stub="$1/stubbin"
+    local sb="$1" tmo="${2:-2}" stub="$1/stubbin" cosign="cosign-absent-in-tests"
     write_gh_release_stub "$stub" "$sb"
+    if [ "${RV_COSIGN:-}" = stub ]; then
+        write_cosign_stub "$stub" "$sb"
+        cosign="$stub/cosign"
+    fi
     command cat >"$stub/git" <<EOF
 #!/bin/sh
 [ -e "$sb/no_tag" ] && exit 128
@@ -29,7 +36,8 @@ EOF
     (
         PATH="$stub:$PATH" GH_REPO="joshjhall/librarian"
         RELEASE_VERIFY_TIMEOUT="$tmo" RELEASE_VERIFY_INTERVAL="${RV_INTERVAL:-1}"
-        export PATH GH_REPO RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL
+        RELEASE_VERIFY_COSIGN="$cosign"
+        export PATH GH_REPO RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_COSIGN
         # shellcheck source=bin/lib/release/verify-publish.sh
         source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
         verify_ci_release 9.9.9 "${RV_EPOCH:-}"
@@ -50,8 +58,13 @@ test_release_verify_success() {
     gh_fixture_published "$sb" 9.9.9
     out="$(run_verify "$sb")" || rc=$?
     assert_exit 0 "$rc" "green run + both assets → exit 0"
-    assert_contains "$out" "Release v9.9.9 published and verified" "success names the verified release"
+    assert_contains "$out" "Release v9.9.9 published:" "success names the verified release"
     assert_true "grep -q 'release view v9.9.9' '$sb/gh_calls'" "the assets were actually checked, not just the run"
+    # cosign is absent here (run_verify's default): exit 0 must say the
+    # signature was not checked, never imply it was (#1470 AC2).
+    assert_contains "$out" "cosign not found, so the signature was NOT verified" "cosign absence is reported"
+    assert_not_contains "$out" "signature verified with cosign" "never claims a signature check"
+    assert_true "! grep -q 'release download' '$sb/gh_calls'" "nothing is downloaded without cosign"
 }
 
 test_release_verify_run_failed() {
@@ -90,7 +103,7 @@ test_release_verify_assets_missing_despite_green() {
     out="$(run_verify "$sb")" || rc=$?
     assert_exit 1 "$rc" "green run with a missing asset → exit 1"
     assert_contains "$out" "assets are missing: librarian-9.9.9.tar.gz.sigstore.json" "names the missing asset"
-    assert_not_contains "$out" "published and verified" "never claims success"
+    assert_not_contains "$out" "Release v9.9.9 published:" "never claims success"
 }
 
 test_release_verify_release_missing_despite_green() {
@@ -170,12 +183,12 @@ test_release_verify_bad_knob() {
     # Every knob goes through the same integer guard. A mistyped knob must not
     # read as a pass or crash in arithmetic. Table-driven so a knob dropped from
     # the guard's loop is caught by name.
-    for knob in RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_CALL_BOUND RELEASE_VERIFY_SKEW; do
+    for knob in RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_CALL_BOUND RELEASE_VERIFY_SKEW RELEASE_VERIFY_COSIGN_BOUND; do
         make_bin_sandbox sb
         rc=0
         out="$(
             # run_verify sets TIMEOUT/INTERVAL itself, so route those two
-            # through its parameters and export the other two directly.
+            # through its parameters and export the others directly.
             case "$knob" in
                 RELEASE_VERIFY_TIMEOUT) run_verify "$sb" abc ;;
                 RELEASE_VERIFY_INTERVAL) RV_INTERVAL=abc run_verify "$sb" ;;
@@ -212,7 +225,7 @@ test_release_verify_polls_until_complete() {
     command sed 's/^/[/; s/$/]/' "$sb/ghfx/run_view.1.json" >"$sb/ghfx/run_list.2.json"
     out="$(run_verify "$sb" 30)" || rc=$?
     assert_exit 0 "$rc" "a run that completes on a later poll verifies"
-    assert_contains "$out" "published and verified" "reports the verified release"
+    assert_contains "$out" "Release v9.9.9 published:" "reports the verified release"
     assert_true "grep -q '^run view 42' '$sb/gh_calls'" "switched from run list to run view once the run was found"
 }
 
@@ -311,14 +324,14 @@ test_release_verify_floor_boundary_accepts() {
     # pushed 1767225660, skew 60 → floor 1767225600 == createdAt: accepted (>=).
     out="$(RV_EPOCH=1767225660 run_verify "$sb")" || rc=$?
     assert_exit 0 "$rc" "a run created exactly at the floor is accepted"
-    assert_contains "$out" "published and verified" "the at-floor run decided the outcome"
+    assert_contains "$out" "Release v9.9.9 published:" "the at-floor run decided the outcome"
     rc=0
     make_bin_sandbox sb
     gh_fixture_published "$sb" 9.9.9
     gh_fixture_run "$sb" completed success "$RELEASE_TAG_SHA" "2026-01-01T00:00:00Z"
     out="$(RV_EPOCH=1767225600 RELEASE_VERIFY_SKEW=0 run_verify "$sb")" || rc=$?
     assert_exit 0 "$rc" "with RELEASE_VERIFY_SKEW=0 a run created at the push second is accepted"
-    assert_contains "$out" "published and verified" "the push-second run decided the outcome"
+    assert_contains "$out" "Release v9.9.9 published:" "the push-second run decided the outcome"
 }
 
 test_release_verify_floor_boundary_rejects() {
@@ -393,7 +406,7 @@ test_release_verify_gh_call_times_out() {
     took=$((SECONDS - t0))
     assert_exit 2 "$rc" "a gh call past the bound, then the deadline → exit 2"
     assert_contains "$out" "last gh error: gh run list did not answer within 1s" "the 124 is rewritten into the reported gh error"
-    assert_not_contains "$out" "published and verified" "a hung gh never reads as verified"
+    assert_not_contains "$out" "Release v9.9.9 published:" "a hung gh never reads as verified"
     assert_true "[ $took -lt 8 ]" "the bound cut the 10s call short (took ${took}s)"
 }
 
@@ -414,4 +427,139 @@ test_release_verify_failed_jobs_unlistable() {
     assert_true "grep -q '^run view 42 .*--json jobs' '$sb/gh_calls'" "the fallback came from a failed jobs call, not a skipped one"
     assert_not_contains "$out" "Validate tagged tree (10-portability) (failure)" "no job list is invented"
     assert_contains "$out" "gh run rerun 42 --failed" "the remediation survives the fallback"
+}
+
+# --- asset sizes and the sigstore bundle (#1470) ------------------------------
+
+# The two zero-size shapes: a 0-byte tarball and a 0-byte bundle. Each carries
+# the right NAME, which is all the check looked at before #1470.
+test_release_verify_zero_size_asset() {
+    need_jq || return 0
+    local sb out rc which
+    for which in tarball bundle; do
+        make_bin_sandbox sb
+        gh_fixture_run "$sb" completed success
+        if [ "$which" = tarball ]; then
+            gh_fixture_release "$sb" 9.9.9 "librarian-9.9.9.tar.gz=0" "librarian-9.9.9.tar.gz.sigstore.json"
+        else
+            gh_fixture_release "$sb" 9.9.9 "librarian-9.9.9.tar.gz" "librarian-9.9.9.tar.gz.sigstore.json=0"
+        fi
+        rc=0
+        out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+        assert_exit 1 "$rc" "zero-size $which → exit 1"
+        assert_contains "$out" "assets are empty:" "$which: states an asset is empty"
+        assert_contains "$out" "(0 bytes)" "$which: names the size"
+        assert_not_contains "$out" "Release v9.9.9 published:" "$which: never claims success"
+        assert_true "[ ! -e '$sb/cosign_calls' ]" "$which: an empty asset fails before cosign runs"
+    done
+}
+
+test_release_verify_size_field_absent() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_run "$sb" completed success
+    # No size field at all: unknown is not "non-empty".
+    gh_fixture_release "$sb" 9.9.9 "librarian-9.9.9.tar.gz=" "librarian-9.9.9.tar.gz.sigstore.json"
+    out="$(run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "an asset with no size → exit 1"
+    assert_contains "$out" "librarian-9.9.9.tar.gz (- bytes)" "names the sizeless asset"
+}
+
+test_release_verify_cosign_verified() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 0 "$rc" "cosign accepts the bundle → exit 0"
+    assert_contains "$out" "signature verified with cosign verify-blob" "states the signature was verified"
+    assert_true "grep -q 'release download v9.9.9' '$sb/gh_calls'" "both assets were downloaded"
+    # The README § "Verifying a release" recipe, with the concrete tag.
+    assert_true "grep -F -- '--certificate-identity https://github.com/joshjhall/librarian/.github/workflows/release.yml@refs/tags/v9.9.9 ' '$sb/cosign_calls' >/dev/null" \
+        "pins release.yml at the exact tag as the signer"
+    assert_true "grep -F -- '--certificate-oidc-issuer https://token.actions.githubusercontent.com ' '$sb/cosign_calls' >/dev/null" \
+        "pins the GitHub Actions OIDC issuer"
+    assert_true "grep -E -- '--bundle [^ ]*/librarian-9\\.9\\.9\\.tar\\.gz\\.sigstore\\.json .*/librarian-9\\.9\\.9\\.tar\\.gz\$' '$sb/cosign_calls' >/dev/null" \
+        "verifies the downloaded tarball against the downloaded bundle"
+}
+
+# Each recognised verdict, verbatim from cosign v3 run against a real release
+# (v0.22.0) with a tampered blob, a wrong identity, a wrong issuer, and a
+# cert-less bundle. Each must read as an OBSERVED failure: exit 1.
+test_release_verify_cosign_rejects() {
+    need_jq || return 0
+    local sb out rc msg i=0
+    for msg in \
+        'Error: failed to verify signature: could not verify message: invalid signature when validating ASN.1 encoded signature' \
+        'Error: failed to verify certificate identity: no matching CertificateIdentity found, last error: expected SAN value "https://github.com/joshjhall/librarian/.github/workflows/release.yml@refs/tags/v9.9.9", got "https://github.com/joshjhall/librarian/.github/workflows/release.yml@refs/tags/v0.22.0"' \
+        'Error: failed to verify certificate identity: no matching CertificateIdentity found, last error: expected issuer value "https://token.actions.githubusercontent.com", got "https://accounts.google.com"' \
+        'Error: bundle does not contain cert for verification, please provide public key'; do
+        i=$((i + 1))
+        make_bin_sandbox sb
+        gh_fixture_published "$sb" 9.9.9
+        command printf '%s\nerror during command execution: …\n' "$msg" >"$sb/ghfx/cosign.out"
+        command printf '1\n' >"$sb/ghfx/cosign.rc"
+        rc=0
+        out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+        assert_exit 1 "$rc" "verdict $i: a recognised cosign rejection → exit 1"
+        assert_contains "$out" "signature verification FAILED" "verdict $i: states the signature failed"
+        assert_contains "$out" "$msg" "verdict $i: quotes cosign's reason"
+        assert_not_contains "$out" "Release v9.9.9 published:" "verdict $i: never claims success"
+    done
+}
+
+# cosign exits 1 when it cannot reach the TUF CDN too, with the same rc as a
+# tampered blob. Measured with a dead proxy and an empty TUF cache. That is
+# "could not check" (2), never "the release is bad" (1).
+test_release_verify_cosign_network_error_unverified() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    command printf '%s\n' 'Error: setting trusted material: getting trusted root from TUF for new bundle verification: error getting live trusted root: failed to create TUF client failed to load metadata: tuf refresh failed: Get "https://tuf-repo-cdn.sigstore.dev/17.root.json": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused' >"$sb/ghfx/cosign.out"
+    command printf '1\n' >"$sb/ghfx/cosign.rc"
+    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "cosign offline → exit 2, not a failed release"
+    assert_contains "$out" "could not reach a verdict (exit 1), so the signature was NOT verified" "states the signature was not checked"
+    assert_contains "$out" "tuf refresh failed" "quotes cosign's own error"
+    assert_not_contains "$out" "signature verification FAILED" "a network error never reads as a bad signature"
+}
+
+test_release_verify_cosign_unknown_error_unverified() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    # An unrecognised message at an unexpected rc: no verdict was observed.
+    command printf 'Error: something new\n' >"$sb/ghfx/cosign.out"
+    command printf '3\n' >"$sb/ghfx/cosign.rc"
+    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "an unrecognised cosign failure → exit 2"
+    assert_contains "$out" "could not reach a verdict (exit 3)" "names cosign's exit code"
+}
+
+test_release_verify_cosign_times_out() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    command printf '5\n' >"$sb/ghfx/cosign.sleep"
+    out="$(RV_COSIGN=stub RELEASE_VERIFY_COSIGN_BOUND=1 run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "cosign past its bound → exit 2"
+    assert_contains "$out" "cosign verify-blob did not finish within 1s" "names the bound"
+}
+
+test_release_verify_download_fails_unverified() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    command printf 'HTTP 502: Bad Gateway\n' >"$sb/ghfx/release_download.err"
+    command printf '1\n' >"$sb/ghfx/release_download.rc"
+    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 2 "$rc" "a failed asset download → exit 2"
+    assert_contains "$out" "could not be downloaded for cosign verify-blob" "states why it is unverified"
+    assert_contains "$out" "HTTP 502" "quotes gh's error"
+    assert_true "[ ! -e '$sb/cosign_calls' ]" "cosign never runs without the assets"
 }

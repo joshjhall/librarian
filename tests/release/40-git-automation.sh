@@ -104,8 +104,10 @@ EOF
         GH_REPO="joshjhall/librarian"
         AUTO_COMMIT="$ac" AUTO_TAG="$at" AUTO_PUSH="$ap" AUTO_GITHUB_RELEASE="$agr"
         RELEASE_VERIFY_TIMEOUT=2 RELEASE_VERIFY_INTERVAL=1
+        # A real cosign may be on the host PATH; never run it against stub data.
+        RELEASE_VERIFY_COSIGN="cosign-absent-in-tests"
         export PATH BIN_DIR GH_REPO AUTO_COMMIT AUTO_TAG AUTO_PUSH AUTO_GITHUB_RELEASE
-        export RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL
+        export RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_COSIGN
         cd "$sb" || exit 1
         # shellcheck source=bin/lib/release/git-automation.sh
         source "$REPO_ROOT/bin/lib/release/git-automation.sh"
@@ -126,7 +128,7 @@ test_git_automation_pushed_tag_defers_to_ci() {
     assert_true "[ ! -e '$sb/gh_called' ]" "gh release create is NOT invoked when the tag was pushed"
     # #1065: the defer path now OBSERVES the publish rather than predicting it.
     assert_not_contains "$out" "release.yml will publish" "the old predictive sentence is gone"
-    assert_contains "$out" "Release v9.9.9 published and verified" "a verified publish is reported as verified"
+    assert_contains "$out" "Release v9.9.9 published:" "a verified publish is reported as verified"
     assert_exit 0 "$rc" "a verified publish exits 0"
 }
 
@@ -154,7 +156,7 @@ test_git_automation_pushed_tag_gh_missing_not_verified() {
     out="$(run_git_automation "$sb" true true true true missing)" || rc=$?
     assert_exit 2 "$rc" "gh absent on the defer path exits 2 (unverified)"
     assert_contains "$out" "release is NOT verified" "gh absent says the release is not verified"
-    assert_not_contains "$out" "published and verified" "gh absent never claims success"
+    assert_not_contains "$out" "Release v9.9.9 published:" "gh absent never claims success"
 }
 
 test_git_automation_unpushed_tag_creates_unsigned() {
@@ -296,5 +298,5 @@ EOF
     out="$(RELEASE_VERIFY_SKEW=0 run_git_automation "$sb" true true true true)" || rc=$?
     assert_true "! grep -q 2099 '$sb/ghfx/run_list.json'" "the tag-push hook stamped the run's createdAt"
     assert_exit 0 "$rc" "a run created at the push clears the floor the caller handed over"
-    assert_contains "$out" "published and verified" "verifies against the pre-push epoch"
+    assert_contains "$out" "Release v9.9.9 published:" "verifies against the pre-push epoch"
 }
