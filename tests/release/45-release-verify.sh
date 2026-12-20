@@ -643,3 +643,21 @@ EOF
     assert_true "grep -q 'release view v9.9.9' '$sb/gh_calls'" "it got past the first mktemp"
     assert_true "[ ! -e '$sb/cosign_calls' ]" "cosign never runs"
 }
+
+# printable() also caps the quoted line at 400 characters, so a flooded SAN in
+# the certificate cannot flood the operator's terminal.
+test_release_verify_cosign_output_capped() {
+    need_jq || return 0
+    local sb out rc=0 pad line
+    pad="$(command printf '%0500d' 0)"
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    command printf 'Error: failed to verify certificate identity: got "%sTAILMARK"\n' "$pad" >"$sb/ghfx/cosign.out"
+    command printf '1\n' >"$sb/ghfx/cosign.rc"
+    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "an over-long verdict still exits 1"
+    assert_not_contains "$out" "TAILMARK" "the line is cut before its tail"
+    line="$(command printf '%s\n' "$out" | command grep '^  cosign said: ')"
+    # "  cosign said: " is 15 characters; the verdict after it is capped at 400.
+    assert_true "[ ${#line} -eq $((15 + 400)) ]" "the quoted verdict is exactly 400 characters (line is ${#line})"
+}
