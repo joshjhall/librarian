@@ -1,0 +1,24 @@
+# Top-level keys real GitLab returns per `glab api` endpoint — the allowlist a
+# glab stub checks its fixtures against (#1324, the #1316 lesson). A stub that
+# serves a field GitLab never returns lets code read it, pass offline, and fail
+# on the first live run; `glab api` has no `--json` selection to refuse it, so
+# the FIXTURE is what must be checked.
+#
+# Measured 2026-12-20 with glab 1.133.0 against gitlab.com, project
+# gitlab-org/cli: `mr` is the union over MRs 4798 (merged), 4808 and 4809 (open;
+# allow_collaboration / allow_maintainer_to_push appear on fork MRs only). Note
+# `mr_pipelines` has NO `name` while `pipelines` does — the lists are per
+# endpoint on purpose. `error` is GitLab's error body, valid on any endpoint
+# (measured: an unauthenticated GET /api/v4/user answers {"message":"401 Unauthorized"}).
+#
+# Re-measure (any readable project/MR; widen, never narrow, on a new field):
+#   k() { python3 -c 'import json,sys;d=json.load(sys.stdin);d=d[0] if isinstance(d,list) else d;print(" ".join(sorted(d)))'; }
+#   glab api 'projects/gitlab-org%2Fcli/merge_requests/4798' | k
+#   glab api 'projects/gitlab-org%2Fcli/merge_requests/4798/pipelines?per_page=1' | k
+#   glab api 'projects/gitlab-org%2Fcli/pipelines?per_page=1' | k
+#
+# Format: <kind><TAB><space-separated keys>. Lines starting with # are comments.
+mr	allow_collaboration allow_maintainer_to_push approvals_before_merge assignee assignees author blocking_discussions_resolved changes_count closed_at closed_by created_at description detailed_merge_status diff_refs discussion_locked downvotes draft first_contribution first_deployed_to_production_at force_remove_source_branch has_conflicts head_pipeline id iid imported imported_from labels latest_build_finished_at latest_build_started_at lock_version merge_after merge_commit_sha merge_error merge_status merge_user merge_when_pipeline_succeeds merged_at merged_by milestone pipeline prepared_at project_id reference references reviewers sha should_remove_source_branch source_branch source_project_id squash squash_commit_sha squash_on_merge state subscribed target_branch target_project_id task_completion_status time_stats title updated_at upvotes user user_notes_count web_url work_in_progress
+mr_pipelines	created_at id iid project_id ref sha source status updated_at web_url
+pipelines	created_at id iid name project_id ref sha source status updated_at web_url
+error	message
