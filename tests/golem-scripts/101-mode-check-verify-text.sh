@@ -390,7 +390,8 @@ test_mode_verify_text_unreadable_pre_echo_fails() {
     assert_exit 1 "$RUN_RC" "an unreadable pre-send echo refuses the queued pass"
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
     assert_not_contains "$RUN_OUT" "directive queued" "the stale echo is NOT read as this directive"
-    assert_file_exists "$sb/captures" "Vacuity guard: the stub counted its reads"
+    assert_equals "1" "$([ "$(command cat "$sb/captures" 2>/dev/null || echo 0)" -ge 2 ] && echo 1 || echo 0)" \
+        "Vacuity guard: the injected failure on read 2 was reached"
 
     new_sandbox sb
     _pane_queued "OPERATOR DIRECTIVE: ship it" >"$sb/pane.txt"
@@ -418,6 +419,16 @@ test_mode_verify_text_suggestion_beside_stale_queue_fails() {
     assert_exit 1 "$RUN_RC" "suggestion + stale queued block + swallowed payload is not delivery"
     assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
     assert_not_contains "$RUN_OUT" "directive queued" "the earlier queue is not read as this directive"
+
+    # ...and a pre-send suggestion whose echo read FAILED (read 2) is not
+    # positively queue-free either: no queued pass, even with no queued block.
+    new_sandbox sb
+    _pane_composer $'\033[2m/workflow:golem 1328\033[0m' >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 queued
+    command printf '2\n' >"$sb/capfail-at"
+    run_mode_check "$sb" verify-text 7 "/clear"
+    assert_exit 1 "$RUN_RC" "suggestion + unreadable pre-send echo does not skip the match"
+    assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without a readable baseline"
 }
 
 # (4) #1476: _queued_echo_matches's UNREADABLE-gate-watch path fails closed. A
@@ -427,10 +438,13 @@ test_mode_verify_text_suggestion_beside_stale_queue_fails() {
 # follows cannot load it. The repaint shows THIS directive's own new echo, so
 # the control (nothing deleted) passes: only the unreadable load fails it.
 test_mode_verify_text_unreadable_gate_watch_fails() {
-    local sb tmp saved="$MODE_CHECK"
+    local sb tmp
     tmp="$(command mktemp -d)" || return 1
     command cp -R "$REPO_ROOT/plugins/workflow/scripts" "$tmp/scripts"
-    MODE_CHECK="$tmp/scripts/golem-mode-check.sh"
+    # Dynamically scoped: run_mode_check sees the copy, and the suite's own
+    # MODE_CHECK comes back on ANY return from this function.
+    # shellcheck disable=SC2034  # read by run_mode_check (dynamic scope)
+    local MODE_CHECK="$tmp/scripts/golem-mode-check.sh"
 
     new_sandbox sb
     _pane_queued "an earlier directive" >"$sb/pane.txt"
@@ -451,8 +465,6 @@ test_mode_verify_text_unreadable_gate_watch_fails() {
     plant_text_tmux "$sb" "$sb/pane.txt" 1 paint
     run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
     assert_exit 0 "$RUN_RC" "control: the same run with gate-watch readable is delivery"
-
-    MODE_CHECK="$saved"
     command rm -rf "$tmp"
 }
 

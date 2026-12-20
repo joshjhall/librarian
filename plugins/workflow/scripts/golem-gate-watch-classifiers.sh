@@ -547,7 +547,10 @@ QUEUED_MARKER="$(command printf '\342\216\277Queued\302\267')"
 #   ❯ Press up to edit queued messages the composer
 #
 # So the allowed separators are exactly: blank, a rule (starts with `─`), the
-# spinner (a spinner glyph first, a `(...)` run after it) and a `⎿ Tip:` line.
+# spinner and a `⎿ Tip:` line. The spinner is matched by SHAPE, not by "has
+# parens": a frame glyph first, then the verb's ellipsis directly before the
+# `(...)` run (`✻Working…(1m30s…)` once stripped). So a transcript bullet such as
+# `* note (see above)` or `· item (x)` is NOT a spinner and breaks adjacency.
 # Blank/rule alone would reject the real case and bring back #1464's false NOT
 # SUBMITTED. Anything else — ordinary transcript output — breaks adjacency, so a
 # delivered message's Queued line that lingered in the transcript, or transcript
@@ -573,9 +576,9 @@ _queued_adjacent() {
             *)
                 spin=0
                 case "$s" in
-                    "$_SPIN_STAR"*"("*")"* | "$_SPIN_FOUR"*"("*")"* | "$_SPIN_SIX"*"("*")"*) spin=1 ;;
-                    "$_SPIN_EIGHT"*"("*")"* | "$_SPIN_FLOWER"*"("*")"* | "$_SPIN_DOT"*"("*")"*) spin=1 ;;
-                    "*"*"("*")"*) spin=1 ;;
+                    "$_SPIN_STAR"*"$_SPIN_ELLIPSIS("*")"* | "$_SPIN_FOUR"*"$_SPIN_ELLIPSIS("*")"*) spin=1 ;;
+                    "$_SPIN_SIX"*"$_SPIN_ELLIPSIS("*")"* | "$_SPIN_EIGHT"*"$_SPIN_ELLIPSIS("*")"*) spin=1 ;;
+                    "$_SPIN_FLOWER"*"$_SPIN_ELLIPSIS("*")"* | "$_SPIN_DOT"*"$_SPIN_ELLIPSIS("*")"*) spin=1 ;;
                 esac
                 [ "$spin" = "1" ] || q=0
                 ;;
@@ -584,8 +587,8 @@ _queued_adjacent() {
     [ "$at_glyph" = "1" ]
 }
 
-# The whitespace-stripped `⎿ Tip:` head, and the run-spinner's frame glyphs
-# (✻ ✢ ✶ ✳ ✽ · and ASCII `*`). Real bytes.
+# The whitespace-stripped `⎿ Tip:` head, the run-spinner's frame glyphs
+# (✻ ✢ ✶ ✳ ✽ ·) and the `…` its verb ends in. Real bytes.
 _TIP_MARKER="$(command printf '\342\216\277Tip:')"
 _SPIN_STAR="$(command printf '\342\234\273')"
 _SPIN_FOUR="$(command printf '\342\234\242')"
@@ -593,6 +596,7 @@ _SPIN_SIX="$(command printf '\342\234\266')"
 _SPIN_EIGHT="$(command printf '\342\234\263')"
 _SPIN_FLOWER="$(command printf '\342\234\275')"
 _SPIN_DOT="$(command printf '\302\267')"
+_SPIN_ELLIPSIS="$(command printf '\342\200\246')"
 
 # pane_prompt_line_class <session> — echo suggestion | input | empty | queued |
 # unknown. `queued` = the composer holds no typed text because a message was

@@ -517,6 +517,26 @@ test_pane_prompt_line_class_queued() {
     assert_equals "queued" \
         "$(_pane_e_class "$live"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"$rule"$'\n'"  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt")" \
         "marker B: the live-captured layout (spinner + Tip + rule between) is queued"
+    # Every spinner frame glyph is a separator; the spinner is matched by its
+    # SHAPE (glyph, then `…(`), so a frame with no `(...)` run, or a transcript
+    # BULLET that merely starts with `*`/`·` and has parens, breaks adjacency.
+    local frame sep composer_tail
+    composer_tail=$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"
+    for frame in '\342\234\273' '\342\234\242' '\342\234\266' '\342\234\263' '\342\234\275' '\302\267'; do
+        sep="$(command printf "$frame") Thinking… (12s ${dot} esc to interrupt)"
+        assert_equals "queued" \
+            "$(_pane_e_class "${queued_line}"$'\n'"$sep"$'\n'"$tip""$composer_tail")" \
+            "marker B: spinner frame $frame between Queued and composer is a separator"
+    done
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'"${star} Working…""$composer_tail")" \
+        "a spinner-glyph line with no (...) run is not the spinner"
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'"* note (see above)""$composer_tail")" \
+        "a markdown bullet with parens is not the spinner (breaks adjacency)"
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'"${dot} item (x)""$composer_tail")" \
+        "a middle-dot bullet with parens is not the spinner (breaks adjacency)"
     # ...and with ordinary transcript output after the Queued line instead.
     assert_equals "empty" \
         "$(_pane_e_class "${glyph} an earlier message"$'\n'"${queued_line}"$'\n'"Ran 3 tests, all passed"$'\n'$'\n'"$rule"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"$rule")" \
