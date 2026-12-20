@@ -51,6 +51,13 @@ test_skip_patterns:
   # which source or execute the parent.
   - "plugins/workflow/scripts/golem-gate-watch-classifiers.sh"
 
+  # golem-mode-check.sh's free-text directive relay (verify_text and friends),
+  # extracted as a sourced fragment (#1477). Sourced in place by
+  # golem-mode-check.sh, which fails loud if it is missing; covered through
+  # tests/golem-scripts/101-mode-check-verify-text.sh, which sources or
+  # executes the parent.
+  - "plugins/workflow/scripts/golem-mode-check-verify-text.sh"
+
   # worktree-rm.sh's leftover-directory cluster, extracted as a sourced fragment
   # (#1096). Covered through validate-golem-scripts.sh's worktree-rm areas.
   - "plugins/workflow/scripts/worktree-rm-leftover.sh"
