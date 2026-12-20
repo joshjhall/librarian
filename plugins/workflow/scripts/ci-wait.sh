@@ -592,11 +592,11 @@ fi
 # unreported (#1391, #1393).
 case "${LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API:-0}" in
     0 | 1) ;;
-    *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API'" ;;
+    *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got '$(excerpt "$LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API")'" ;;
 esac
 case "${LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED:-0}" in
     0 | 1) ;;
-    *) die_usage "LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED must be 0 or 1, got '$LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED'" ;;
+    *) die_usage "LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED must be 0 or 1, got '$(excerpt "$LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED")'" ;;
 esac
 is_nonneg_int "$POLL_TIMEOUT_SECS" && [ "$POLL_TIMEOUT_SECS" -ge 1 ] ||
     die_usage "LIBRARIAN_CI_WAIT_POLL_TIMEOUT must be an integer >= 1, got '$POLL_TIMEOUT_SECS'"
