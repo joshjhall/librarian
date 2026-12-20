@@ -774,6 +774,7 @@ run_fragment_test test_mode_verify_text_unsubmitted_fails_loud "golem-mode-check
 run_fragment_test test_mode_verify_text_queued_mid_turn "golem-mode-check: verify-text reports a directive queued mid-turn as delivered, one Enter (#1464)"
 run_fragment_test test_mode_verify_text_stale_queue_swallowed_fails "golem-mode-check: verify-text does not read a stale queue as this directive (#1464)"
 run_fragment_test test_mode_verify_text_stale_queue_own_echo_passes "golem-mode-check: verify-text accepts its own queued echo over a stale queue (#1464)"
+run_fragment_test test_mode_verify_text_queued_echo_prefix_and_wrap "golem-mode-check: verify-text echo match is a 40-char prefix over a wrapped echo; unknown pre-send needs it (#1464)"
 run_fragment_test test_mode_verify_text_stale_queued_line_stuck_composer_fails "golem-mode-check: verify-text still fails a stuck composer beside a stale Queued line (#1464)"
 run_fragment_test test_mode_verify_send_blind_to_unsubmitted_text "golem-mode-check: verify-send's pane-changed predicate cannot see unsubmitted text (#974)"
 run_fragment_test test_mode_verify_text_dash_payload_is_literal "golem-mode-check: verify-text relays a dash-leading directive literally (#974)"

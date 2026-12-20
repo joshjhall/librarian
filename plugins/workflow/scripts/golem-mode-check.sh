@@ -452,18 +452,20 @@ verify_text() {
         #
         # `queued` (#1464) returns 5 — delivered, at the next turn boundary — and
         # stops the Enter presses: the composer has nothing left to submit. But
-        # the indicator persists while ANY message is queued, so when one was
-        # already queued BEFORE this send, a swallowed payload (a modal ate it)
-        # would read exactly like success. In that case only accept `queued` when
-        # the queued echo is THIS directive; otherwise fall through to the retry
-        # and, at the bound, NOT SUBMITTED.
+        # the indicator persists while ANY message is queued, so unless the
+        # pre-send composer was POSITIVELY free of a queue (`empty`/`suggestion`),
+        # a swallowed payload (a modal ate it) over an earlier queued message
+        # would read exactly like success. A pre-send `queued` is that case, and
+        # so is `unknown`: an unrepainted pane may hide a queue it could not read.
+        # Then only accept `queued` when the queued echo is THIS directive;
+        # otherwise fall through to the retry and, at the bound, NOT SUBMITTED.
         case "$(_composer_class "$_vt_sess")" in
             empty) return 0 ;;
             queued)
-                if [ "$_vt_pre" != "queued" ] ||
-                    _queued_echo_matches "$_vt_sess" "$_vt_text"; then
-                    return 5
-                fi
+                case "$_vt_pre" in
+                    empty | suggestion) return 5 ;;
+                esac
+                _queued_echo_matches "$_vt_sess" "$_vt_text" && return 5
                 ;;
         esac
     done

@@ -556,6 +556,8 @@ _pane_composer() {
 #   queued-line  the same echo + Queued line, with a bare composer (marker B)
 #   swallow      the payload AND every Enter are swallowed (a modal ate them):
 #                the pane never changes from what the test planted
+#   unknown-stale  the pre-send pane is unreadable; the payload is swallowed and
+#                the repaint shows an EARLIER message queued (foreign echo)
 #   stale        the typed payload sits beside a STALE Queued line from an
 #                earlier message, and the composer never empties
 plant_text_tmux() {
@@ -574,6 +576,11 @@ case "\$1" in
             *-l*)
                 case "$mode" in
                     swallow) ;;
+                    unknown-stale)
+                        # Pre-send pane was unreadable; the payload is swallowed
+                        # and the repaint reveals an EARLIER queued message.
+                        printf '\342\235\257 an earlier directive\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
+                        ;;
                     stale)
                         printf '\342\235\257 an earlier directive\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\342\235\257\302\240typed directive\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
                         ;;
@@ -588,7 +595,7 @@ case "\$1" in
                 printf '%s\n' "\$n" >"$sb/submits"
                 if [ "\$n" -ge "$needed" ]; then
                     case "$mode" in
-                        swallow | stale) ;;
+                        swallow | stale | unknown-stale) ;;
                         queued)
                             printf '\342\235\257 OPERATOR DIRECTIVE: ship it\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  \342\217\265\342\217\265 auto mode on (shift+tab to cycle)\n' >"$panefile"
                             ;;
@@ -709,6 +716,39 @@ test_mode_verify_text_stale_queue_own_echo_passes() {
     run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
     assert_exit 0 "$RUN_RC" "this directive's own queued echo is accepted"
     assert_contains "$RUN_OUT" "directive queued" "reported as queued"
+}
+
+# The echo match is a 40-char PREFIX over a WRAPPED echo. A directive longer
+# than 40 non-space chars, wrapped across two pane lines, must still match; a
+# stale echo sharing only a short prefix must not. A pre-send `unknown` (no
+# composer line at all) is treated like a stale queue: the echo is required.
+test_mode_verify_text_queued_echo_prefix_and_wrap() {
+    local sb long='OPERATOR DIRECTIVE (plan approved with 2 notes): (1) In verify_ci_release keep the bound'
+    # Own long echo, wrapped mid-word after "approved" — passes.
+    new_sandbox sb
+    _pane_queued "an earlier directive" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
+    command printf '\342\235\257 OPERATOR DIRECTIVE (plan approved\n  with 2 notes): (1) In verify_ci_release keep the bound\n  \342\216\277  Queued \302\267 ctrl+x ctrl+s to send now\n\n\342\235\257\302\240Press up to edit queued messages\n  %s\n' "$(_footer_auto)" >"$sb/pane.txt"
+    run_mode_check "$sb" verify-text 7 "$long"
+    assert_exit 0 "$RUN_RC" "a long directive's wrapped echo matches on its 40-char prefix"
+    assert_contains "$RUN_OUT" "directive queued" "reported as queued"
+
+    # Stale echo sharing only "OPERATOR DIRECTIVE" (17 chars) — fails.
+    new_sandbox sb
+    _pane_queued "OPERATOR DIRECTIVE: something else entirely, from before" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 swallow
+    run_mode_check "$sb" verify-text 7 "$long"
+    assert_exit 1 "$RUN_RC" "a stale echo sharing only a short prefix is not this directive"
+    assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
+
+    # Pre-send `unknown` (no composer line), then a stale queue appears with a
+    # foreign echo — must NOT pass on queued-ness alone.
+    new_sandbox sb
+    command printf 'repainting...\n' >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 1 unknown-stale
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "pre-send unknown + a foreign queued echo is not delivery"
+    assert_not_contains "$RUN_OUT" "directive queued" "queued-ness alone does not pass after an unknown pre-send"
 }
 
 # #974 survives: typed text left in the composer still fails, even with a stale
