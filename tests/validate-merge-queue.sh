@@ -40,8 +40,10 @@ if ! command -v jq >/dev/null 2>&1; then
     echo "jq not found — the gh stub evaluates the script's own --jq with it" >&2
     exit 77
 fi
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "python3 not found — the glab stub checks its fixtures with it (tests/lib/glab-fields.sh)" >&2
+# Probe that python3 RUNS, not just resolves: base macOS ships a /usr/bin/python3
+# shim that is on PATH but unusable without the Xcode CLT.
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import json' >/dev/null 2>&1; then
+    echo "no usable python3 — the glab stub checks its fixtures with it (tests/lib/glab-fields.sh)" >&2
     exit 77
 fi
 
@@ -1116,6 +1118,23 @@ test_glab_stub_check_crash_is_loud() {
         "the crash is recorded"
 }
 
+test_glab_stub_default_records_to_shared_file() {
+    # Non-vacuity of the backstop: with MQ_VIOLATIONS unset, a refusal must land
+    # in <MQ_SB>/field-violations — the file assert_no_field_violations reads. A
+    # private MQ_SB keeps this case off the suite's own shared file.
+    local alt="$SB/default-viol" rc=0
+    command rm -rf "$alt"
+    command mkdir -p "$alt"
+    printf '{"id":1,"merge_train_enabled":true}' >"$alt/glab_project"
+    (
+        unset MQ_VIOLATIONS
+        MQ_SB="$alt" "$STUB_BIN/glab" api "projects/:id"
+    ) >/dev/null 2>&1 || rc=$?
+    assert_exit 1 "$rc" "an unreal project key is refused on the default path"
+    assert_contains "$(command cat "$alt/field-violations" 2>/dev/null)" "[project]: merge_train_enabled" \
+        "and recorded in MQ_SB's field-violations, where the backstop looks"
+}
+
 # Backstop: runs LAST, so a case that forgot assert_no_field_violations still
 # cannot pass on a refused fixture.
 test_no_case_served_an_unreal_field() {
@@ -1161,6 +1180,7 @@ run_test test_arm_gitlab_reads_merge_when_pipeline_succeeds "arm (GitLab): merge
 run_test test_never_server_side_rebase "no server-side rebase anywhere (AC5)"
 run_test test_glab_stub_refuses_unreal_field "glab stub: a fixture key real GitLab does not return is refused (#1479)"
 run_test test_glab_stub_check_crash_is_loud "glab stub: a field check that cannot run refuses and records"
+run_test test_glab_stub_default_records_to_shared_file "glab stub: with MQ_VIOLATIONS unset a refusal lands in the shared file"
 run_test test_no_case_served_an_unreal_field "glab stub: no case served a field real GitLab does not return"
 
 generate_report
