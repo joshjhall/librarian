@@ -113,6 +113,8 @@ run_fragment_test test_release_verify_floor_boundary_rejects "verify-publish: a 
 run_fragment_test test_release_verify_bad_push_epoch "verify-publish: a non-numeric push epoch exits 2"
 run_fragment_test test_release_verify_cannot_bound_gh "verify-publish: no sleep/mktemp/cat to bound gh exits 2"
 run_fragment_test test_release_verify_mktemp_fails "verify-publish: a failing mktemp exits 2"
+run_fragment_test test_release_verify_gh_call_times_out "verify-publish: a gh call past the bound reports the rewritten timeout error"
+run_fragment_test test_release_verify_failed_jobs_unlistable "verify-publish: a failed run whose jobs cannot be listed still exits 1 with a fallback"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
 run_fragment_test test_changelog_git_cliff_absent_returns_1_untouched "changelog: git-cliff unavailable returns 1 and leaves CHANGELOG.md untouched"
