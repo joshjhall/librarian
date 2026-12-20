@@ -1,4 +1,4 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
 # ci-wait-platform — the forge dispatch for ci-wait.sh (#1450). Sourced, not
 # executed: ci-wait.sh calls cw_platform_dispatch "$@" before it reads its own
 # arguments, env, or .claude/ci-wait.yml.
