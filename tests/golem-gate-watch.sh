@@ -149,6 +149,7 @@ run_fragment_test test_pane_prompt_line_class "pane_prompt_line_class: dim=sugge
 run_fragment_test test_pane_prompt_line_class_unknown_not_empty "pane_prompt_line_class: unreadable/glyph-less pane is unknown, NOT empty (#977)"
 run_fragment_test test_pane_prompt_line_class_footer_anchored "pane_prompt_line_class is footer-anchored (no self-trip on scrolled text) (#977)"
 run_fragment_test test_pane_prompt_line_class_last_line_wins "pane_prompt_line_class reads the LAST prompt line, not a submitted history one (#977)"
+run_fragment_test test_pane_prompt_line_class_queued "pane_prompt_line_class: each queued marker classifies queued on its own (#1464)"
 run_fragment_test test_panes_snapshot_suggestion_annotation "panes_snapshot annotates a suggestion; plain idle line byte-identical (#977)"
 run_fragment_test test_liveness_stabilize_strips_suggestion_annotation "liveness_stabilize strips the volatile suggestion annotation (#977)"
 

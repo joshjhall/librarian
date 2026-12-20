@@ -325,7 +325,7 @@ _expect_not_plan() {
 # the only read that distinguishes "submitted" from "typed"; that is the AC's
 # "not merely that the pane changed".
 #
-# _composer_class <session> — echo empty | input | suggestion | unknown for the
+# _composer_class <session> — echo empty | input | suggestion | queued | unknown for the
 # golem's live composer line.
 #
 # The classifier is BORROWED, not re-derived: golem-gate-watch.sh's
@@ -356,23 +356,28 @@ _expect_not_plan() {
 #
 # gate-watch is main-guarded, has no side effects at load, and costs ~25ms.
 _composer_class() {
-    if [ "${_MC_GATE_WATCH_LOADED:-0}" != "1" ]; then
-        if [ ! -r "$SCRIPT_DIR/golem-gate-watch.sh" ]; then
-            command echo "unknown"
-            return 0
-        fi
-        # shellcheck source=./golem-gate-watch.sh
-        . "$SCRIPT_DIR/golem-gate-watch.sh" || {
-            command echo "unknown"
-            return 0
-        }
-        _MC_GATE_WATCH_LOADED=1
-    fi
+    _mc_load_gate_watch || {
+        command echo "unknown"
+        return 0
+    }
     pane_prompt_line_class "$1"
 }
 
+# _mc_load_gate_watch — source golem-gate-watch.sh once per shell; 1 when it is
+# unreadable. Every caller runs in a SUBSHELL (`$(...)` or a `( ... )` body), so
+# the load — and gate-watch's clobbering globals — never reach the caller.
+_mc_load_gate_watch() {
+    [ "${_MC_GATE_WATCH_LOADED:-0}" = "1" ] && return 0
+    [ -r "$SCRIPT_DIR/golem-gate-watch.sh" ] || return 1
+    # shellcheck source=./golem-gate-watch.sh
+    . "$SCRIPT_DIR/golem-gate-watch.sh" || return 1
+    _MC_GATE_WATCH_LOADED=1
+}
+
 # verify_text <session> <text> — relay a free-text directive and CONFIRM it was
-# submitted. Returns 0 once the composer is empty, 1 when it never emptied.
+# submitted. Returns 0 once the composer is empty, 5 when the golem QUEUED it
+# mid-turn (#1464), 3 when it refused an occupied composer, 1 when it never
+# emptied.
 #
 # The payload goes out with `-l --`: `-l` sends it LITERALLY, so a word like
 # "Enter" inside the prose is not resolved as a key name, and `--` ends option
@@ -420,7 +425,14 @@ verify_text() {
     # Returns 3, not 1, so the caller can say "nothing was sent" — the generic
     # failure message tells the operator not to re-send the payload, which is
     # exactly the wrong advice when the payload never went out.
-    case "$(_composer_class "$_vt_sess")" in
+    #
+    # `queued` does not block either — the composer holds no typed text, so
+    # typing cannot merge. But it is REMEMBERED: see the submit loop.
+    _vt_pre="$(_composer_class "$_vt_sess")"
+    # The newest queued echo BEFORE the send, so a post-submit `queued` can be
+    # required to show a NEW block (see _queued_echo_matches).
+    _vt_pre_echo="$(_queued_last_echo "$_vt_sess" 2>/dev/null || true)"
+    case "$_vt_pre" in
         input) return 3 ;;
     esac
 
@@ -440,9 +452,92 @@ verify_text() {
         # reading it as success would confirm a directive that was never
         # submitted — the assume-the-keystroke-worked failure this whole file
         # exists to close. Same rule as _expect_not_plan above.
-        [ "$(_composer_class "$_vt_sess")" = "empty" ] && return 0
+        #
+        # `queued` (#1464) returns 5 — delivered, at the next turn boundary — and
+        # stops the Enter presses: the composer has nothing left to submit. But
+        # the indicator persists while ANY message is queued, so unless the
+        # pre-send composer was POSITIVELY free of a queue (`empty`/`suggestion`),
+        # a swallowed payload (a modal ate it) over an earlier queued message
+        # would read exactly like success. A pre-send `queued` is that case, and
+        # so is `unknown`: an unrepainted pane may hide a queue it could not read.
+        # Then only accept `queued` when a NEW queued echo is THIS directive;
+        # otherwise fall through to the retry and, at the bound, NOT SUBMITTED.
+        case "$(_composer_class "$_vt_sess")" in
+            empty) return 0 ;;
+            queued)
+                case "$_vt_pre" in
+                    empty | suggestion) return 5 ;;
+                esac
+                _queued_echo_matches "$_vt_sess" "$_vt_text" "$_vt_pre_echo" && return 5
+                ;;
+        esac
     done
     return 1
+}
+
+# _queued_last_echo <session> — print the whitespace-stripped echo of the LAST
+# queued block in the pane (the newest queued message), or nothing if none.
+#
+# Whitespace-normalised by DELETION, so the TUI's wrapping, its indent and the
+# NBSP pad cannot cause a miss; the echo is read from its glyph-bearing first
+# line down to the `⎿ Queued` line, so a wrapped directive is compared whole.
+# Reads the FULL pane, not the footer: a long queued echo can push its first
+# line above the footer window.
+#
+# A `( ... )` body, not `{ ... }`: it sources gate-watch for _strip_sgr and the
+# markers, and that load must stay out of verify_text's shell (see above).
+# Unreadable gate-watch -> prints nothing, status 1.
+_queued_last_echo() (
+    _mc_load_gate_watch || return 1
+    local pane l s collecting=0 cand="" last=""
+    pane="$(tmux capture-pane -p -e -t "=$1:" 2>/dev/null || true)"
+    # One pass: every glyph line restarts the candidate echo; the Queued line
+    # freezes it. The last Queued block in the pane wins.
+    while IFS= read -r l; do
+        s="$(_strip_sgr "$l")"
+        s="${s//$PROMPT_NBSP/ }"
+        s="$(command printf '%s' "$s" | "$TR" -d '[:space:]')"
+        case "$s" in
+            "$QUEUED_MARKER"*)
+                [ "$collecting" = "1" ] && last="$cand"
+                collecting=0
+                ;;
+            "$PROMPT_GLYPH"*)
+                cand="${s#"$PROMPT_GLYPH"}"
+                collecting=1
+                ;;
+            *) [ "$collecting" = "1" ] && cand="$cand$s" ;;
+        esac
+    done <<<"$pane"
+    command printf '%s' "$last"
+)
+
+# _queued_echo_matches <session> <text> <pre-send-echo> — 0 when the newest
+# queued block is THIS directive. Two conditions, each closing a false pass:
+#
+#   1. The newest echo CHANGED since before the send. A swallowed payload over
+#      a queue leaves the newest block as it was — and brokered directives share
+#      long templates (`OPERATOR DIRECTIVE (plan approved with N notes): ...`),
+#      so a prefix alone cannot tell two of them apart.
+#   2. It matches the directive SYMMETRICALLY: a directive of <=40 stripped
+#      chars must EQUAL the echo (so `yes` never matches a queued
+#      `yes, but hold the merge`); a longer one must agree on its first 40.
+#
+# Fail-closed: an unreadable pane or gate-watch yields no echo, which matches
+# nothing. A golem that drains its queue and re-queues the identical text in
+# between reads as unchanged — a false NOT SUBMITTED, never a false delivery.
+_queued_echo_matches() {
+    local want last
+    want="${2//[[:space:]]/}"
+    [ -n "$want" ] || return 1
+    last="$(_queued_last_echo "$1")" || return 1
+    [ -n "$last" ] || return 1
+    [ "$last" != "$3" ] || return 1
+    if [ "${#want}" -le 40 ]; then
+        [ "$last" = "$want" ]
+    else
+        [ "${last:0:40}" = "${want:0:40}" ]
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -685,7 +780,9 @@ usage: golem-mode-check.sh [--once|--watch] [--fix] [--interval S] [--all]
   verify-text relays a free-text directive: payload and submit as SEPARATE sends
   (combined, the trailing Enter is read as a newline and the text sits unsent),
   confirmed by the composer emptying rather than by the pane merely changing
-  (#974). Use it for every brokered text directive.
+  (#974). A golem mid-turn QUEUES the directive instead; that is reported as
+  "directive queued" and is also success (#1464). Use it for every brokered
+  text directive.
 
   Ownership (#1360): the sweep covers your golems plus unknown-owner ones
   (--all: every golem); --fix corrects only golems you own. verify-send and
@@ -765,6 +862,10 @@ if [ "${1:-}" = "verify-text" ]; then
     verify_text "$vt_sess" "$vt_text" || vt_rc=$?
     if [ "$vt_rc" -eq 0 ]; then
         command echo "$vt_sess — directive submitted (composer empty)"
+        exit 0
+    fi
+    if [ "$vt_rc" -eq 5 ]; then
+        command echo "$vt_sess — directive queued (golem mid-turn; delivered at next turn boundary)"
         exit 0
     fi
     if [ "$vt_rc" -eq 3 ]; then
