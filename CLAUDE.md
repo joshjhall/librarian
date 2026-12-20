@@ -675,8 +675,13 @@ signed publisher; `bin/release.sh --full-auto` deliberately skips its local
 `bin/lib/release/git-automation.sh`) so it never races an unsigned release past
 CI. Deferring to CI is not the same as CI succeeding (#1065), so after the push
 it **waits for that run** and checks that the Release and both assets exist
-(`bin/lib/release/verify-publish.sh`). It exits 1 on an observed failure and 2
+and are non-empty (`bin/lib/release/verify-publish.sh`). When `cosign` is on
+PATH it also runs the README `verify-blob` recipe; a recognised signature,
+identity or bundle rejection is exit 1, while cosign failing without a verdict
+(offline, TUF/Rekor fetch) is exit 2, and without cosign the success line says
+the signature was NOT verified (#1470). It exits 1 on an observed failure and 2
 when it cannot observe the outcome (no `gh`, or the run is still going at
-`RELEASE_VERIFY_TIMEOUT`). Only a verified release exits 0. That published tag is what
+`RELEASE_VERIFY_TIMEOUT`). Only a published release exits 0, and its success
+line says whether cosign verified the signature or was absent. That published tag is what
 [containers#608](https://github.com/joshjhall/containers/issues/608)'s
 `LIBRARIAN_REF` discovers via `releases/latest`.

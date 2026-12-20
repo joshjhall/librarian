@@ -17,13 +17,24 @@
 #   RELEASE_VERIFY_INTERVAL    pause between polls (default 20)
 #   RELEASE_VERIFY_CALL_BOUND  bound on ONE gh call (default 60)
 #   RELEASE_VERIFY_SKEW        clock-skew allowance on the creation floor (default 60)
+#   RELEASE_VERIFY_COSIGN_BOUND bound on the cosign verify-blob call (default 120:
+#                              a first run also fetches the Sigstore TUF root)
+#   RELEASE_VERIFY_COSIGN      the cosign command (default `cosign`). When it is
+#                              not found the signature is NOT verified, and the
+#                              success line says so (#1470).
 #
 # verify_ci_release <version> [pushed_epoch] — exit status:
-#   0  the run succeeded AND the Release exists with both expected assets
+#   0  the run succeeded AND the Release exists with both expected assets, each
+#      non-empty, AND (when cosign is available) `cosign verify-blob` accepts the
+#      bundle for the tarball under release.yml's identity (README § "Verifying a
+#      release"). Without cosign, exit 0 says the signature was NOT verified.
 #   1  a failure was OBSERVED: the run failed, was cancelled, or timed out, or it
-#      was green but the Release or an asset is missing
+#      was green but the Release or an asset is missing or empty, or cosign
+#      printed a recognised verification failure (signature, identity, bundle)
 #   2  the outcome could NOT be observed: gh is absent, the deadline passed while
-#      the run was still running, or gh never answered. This is not a pass and
+#      the run was still running, gh never answered, the assets could not be
+#      downloaded for verification, or cosign hit its bound or failed without
+#      a verdict (offline, TUF/Rekor fetch, TLS, anything unrecognised). This is not a pass and
 #      not a fail, and the message says which case it is.
 #
 # Every gh call is bounded with bin/bounded-run.sh, never GNU timeout (CLAUDE.md
@@ -50,6 +61,8 @@ verify_ci_release() (
     interval="${RELEASE_VERIFY_INTERVAL:-20}"
     call_bound="${RELEASE_VERIFY_CALL_BOUND:-60}"
     skew="${RELEASE_VERIFY_SKEW:-60}"
+    cosign_bound="${RELEASE_VERIFY_COSIGN_BOUND:-120}"
+    cosign="${RELEASE_VERIFY_COSIGN:-cosign}"
     actions_url="https://github.com/${GH_REPO}/actions/workflows/release.yml"
     release_url="https://github.com/${GH_REPO}/releases/tag/$tag"
 
@@ -61,7 +74,7 @@ verify_ci_release() (
         exit 2
     }
 
-    for knob in "$timeout" "$interval" "$call_bound" "$skew"; do
+    for knob in "$timeout" "$interval" "$call_bound" "$skew" "$cosign_bound"; do
         case "$knob" in
             '' | *[!0-9]*) not_verified "RELEASE_VERIFY_* must be integer seconds, got '$knob'" ;;
         esac
@@ -92,7 +105,8 @@ verify_ci_release() (
     esac
 
     errf="$(command mktemp)" || not_verified "mktemp failed"
-    trap 'command rm -f "$errf"' EXIT
+    dl=""
+    trap 'command rm -f "$errf"; [ -z "$dl" ] || command rm -rf "$dl"' EXIT
 
     # gh_call ARGS... — one bounded gh call; stdout to stdout, stderr kept in
     # $errf. A timeout (124) is rewritten into a readable error.
@@ -173,7 +187,10 @@ EOF
     # The run succeeded, but a green run that published nothing is exactly the
     # case #1065 was filed for, so check the Release object and its assets.
     rc=0
-    assets="$(gh_call release view "$tag" --repo "$GH_REPO" --json assets --jq '.assets[].name')" || rc=$?
+    # One `name<TAB>size` row per asset. A missing size prints "-" (an empty
+    # TSV column would collapse under read) and is treated as not-positive.
+    assets="$(gh_call release view "$tag" --repo "$GH_REPO" --json assets \
+        --jq '.assets[] | "\(.name)\t\(.size // "-")"')" || rc=$?
     if [ "$rc" -ne 0 ]; then
         if command grep -i 'not found' "$errf" >/dev/null 2>&1; then
             command echo "✗ release.yml run for $tag succeeded, but NO GitHub Release exists for the tag." >&2
@@ -183,15 +200,26 @@ EOF
         fi
         not_verified "run succeeded but the Release could not be read ($(command head -n 3 "$errf" 2>/dev/null))"
     fi
-    missing=""
-    for want in "librarian-$v.tar.gz" "librarian-$v.tar.gz.sigstore.json"; do
-        found=false
-        while IFS= read -r name; do
-            [ "$name" = "$want" ] && found=true
+    tarball="librarian-$v.tar.gz"
+    bundle="$tarball.sigstore.json"
+    missing="" empty=""
+    for want in "$tarball" "$bundle"; do
+        found=false size=""
+        while IFS="$(command printf '\t')" read -r name sz; do
+            [ "$name" = "$want" ] && found=true size="$sz"
         done <<EOF
 $assets
 EOF
-        [ "$found" = true ] || missing="$missing $want"
+        if [ "$found" != true ]; then
+            missing="$missing $want"
+            continue
+        fi
+        # A zero-byte asset (a misconfigured publish, or a hand upload) carries
+        # the right name and nothing else. Any size that is not a positive
+        # integer counts as empty: the name alone proves nothing (#1470).
+        case "$size" in
+            '' | *[!0-9]* | 0) empty="$empty $want ($size bytes)" ;;
+        esac
     done
     if [ -n "$missing" ]; then
         command echo "✗ release.yml run for $tag succeeded and the Release exists, but assets are missing:$missing" >&2
@@ -200,11 +228,87 @@ EOF
         command echo "  The release is unsigned or incomplete. Re-run the publish job: gh run rerun $run_id --repo $GH_REPO" >&2
         exit 1
     fi
+    if [ -n "$empty" ]; then
+        command echo "✗ release.yml run for $tag succeeded and the Release exists, but assets are empty:$empty" >&2
+        command echo "  Release: $release_url" >&2
+        command echo "  Run: $run_url" >&2
+        command echo "  The release is unsigned or incomplete. Re-run the publish job: gh run rerun $run_id --repo $GH_REPO" >&2
+        exit 1
+    fi
 
-    # Say exactly what was observed. The asset NAMES are checked, not the
-    # signature: verifying the bundle is `cosign verify-blob` (README §
-    # "Verifying a release"), which this step does not run.
-    command echo "✓ Release $tag published and verified: release.yml succeeded and the Release lists librarian-$v.tar.gz + its .sigstore.json"
-    command echo "  (asset names checked; the signature itself is not verified here): $release_url"
+    published="✓ Release $tag published: release.yml succeeded and the Release lists non-empty $tarball + its .sigstore.json"
+
+    # Without cosign the bundle cannot be checked. Say so: the names and sizes
+    # are all that was observed, and exit 0 must not read as a verified signature.
+    if ! command -v "$cosign" >/dev/null 2>&1; then
+        command echo "$published"
+        command echo "  (asset names and sizes checked; cosign not found, so the signature was NOT verified): $release_url"
+        exit 0
+    fi
+
+    # Verify the bundle exactly as README § "Verifying a release" tells a
+    # consumer to: same identity (release.yml at this tag) and OIDC issuer.
+    dl="$(command mktemp -d)" || {
+        dl=""
+        not_verified "mktemp -d failed, so the assets could not be downloaded for cosign"
+    }
+    rc=0
+    gh_call release download "$tag" --repo "$GH_REPO" --dir "$dl" \
+        --pattern "$tarball" --pattern "$bundle" >/dev/null || rc=$?
+    if [ "$rc" -ne 0 ] || [ ! -s "$dl/$tarball" ] || [ ! -s "$dl/$bundle" ]; then
+        not_verified "the assets could not be downloaded for cosign verify-blob (rc $rc: $(command head -n 3 "$errf" 2>/dev/null))"
+    fi
+    identity="https://github.com/${GH_REPO}/.github/workflows/release.yml@refs/tags/$tag"
+    rc=0
+    bounded_run "$cosign_bound" "$cosign" verify-blob \
+        --bundle "$dl/$bundle" \
+        --certificate-identity "$identity" \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        "$dl/$tarball" >"$errf" 2>&1 || rc=$?
+    if [ "$rc" -eq 124 ]; then
+        not_verified "cosign verify-blob did not finish within ${cosign_bound}s"
+    fi
+    # cosign exits 1 for a bad signature AND for a network failure (no TUF
+    # root, no Rekor, a proxy or TLS error), so the exit code cannot tell a
+    # tampered release from an offline host. Only a message cosign prints for a
+    # verification verdict is an observed failure; anything else is "could not
+    # check". Messages measured on cosign v3 against a real release (#1470):
+    #   tampered blob   failed to verify signature: … invalid signature …
+    #   wrong identity  failed to verify certificate identity: no matching CertificateIdentity found …
+    #   wrong issuer    (same line, "expected issuer value …")
+    #   cert-less bundle  bundle does not contain cert for verification …
+    #   offline         … tuf refresh failed: Get "https://tuf-repo-cdn…": … connection refused
+    # Quote the line that decided it, not line 1: cosign may print a warning
+    # before its error. `grep -m 1` reads a file, so no SIGPIPE/pipefail risk.
+    # The quoted line can carry values from the downloaded certificate (the
+    # `got "<SAN>"` of an identity mismatch), so it is reduced to printable
+    # ASCII before it reaches the operator's terminal. An allow-list, not a
+    # deny-list: a byte tool cannot strip a MULTIBYTE control (a UTF-8 C1 CSI
+    # such as U+009B, a bidi override such as U+202E), but it can replace every
+    # byte outside 0x20-0x7E with '?'. Pure ASCII also keeps the 400 cap from
+    # splitting a character.
+    printable() { LC_ALL=C command tr -d '\n' | LC_ALL=C command tr -c '\040-\176' '?' | command cut -c 1-400; }
+    if [ "$rc" -ne 0 ]; then
+        verdict="$(command grep -F -m 1 \
+            -e 'failed to verify signature' \
+            -e 'failed to verify certificate identity' \
+            -e 'bundle does not contain cert' \
+            "$errf" 2>/dev/null | printable)"
+        if [ -z "$verdict" ]; then
+            reason="$(command grep -m 1 '^Error:' "$errf" 2>/dev/null | printable)"
+            [ -n "$reason" ] || reason="$(command head -n 1 "$errf" 2>/dev/null | printable)"
+            [ -n "$reason" ] || reason="(cosign printed nothing)"
+            not_verified "cosign verify-blob could not reach a verdict (exit $rc), so the signature was NOT verified: $reason"
+        fi
+        command echo "✗ release.yml run for $tag succeeded and both assets exist, but signature verification FAILED (cosign verify-blob exit $rc)." >&2
+        command echo "  cosign said: $verdict" >&2
+        command echo "  Expected signer: $identity" >&2
+        command echo "  Release: $release_url" >&2
+        command echo "  Run: $run_url" >&2
+        command echo "  Do NOT announce this release: its bundle does not verify the tarball." >&2
+        exit 1
+    fi
+    command echo "$published"
+    command echo "  (signature verified with cosign verify-blob against $identity): $release_url"
     exit 0
 )

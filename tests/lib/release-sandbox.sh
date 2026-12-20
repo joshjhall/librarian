@@ -77,6 +77,10 @@ RELEASE_TAG_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #            failing-job list) is under test, not echoed back by the stub.
 #   A_B.sleep  seconds to sleep before answering, so a case can push a call past
 #            RELEASE_VERIFY_CALL_BOUND and exercise the bounded_run timeout path.
+# `release download` writes each --pattern as a 1-byte file into --dir, unless
+# ghfx/release_download.rc is non-zero (a failed download writes nothing). A
+# pattern named in ghfx/release_download.empty is written as a 0-byte file: a
+# download that "succeeds" without the bytes.
 # Sequenced fixtures: on the Kth call of a key, A_B.K.{json,rc,err,sleep} wins over
 # the plain file when it exists. This lets one case script a run that is listed late,
 # goes in_progress -> completed, or has gh fail once and then recover.
@@ -92,11 +96,22 @@ if [ "\$key" = release_create ]; then
     touch "$sb/gh_called"
     exit "\$(cat "\$fx/release_create.rc" 2>/dev/null || echo 0)"
 fi
-q="" prev=""
+q="" prev="" dir="" pats=""
 for a in "\$@"; do
     [ "\$prev" = "--jq" ] && q="\$a"
+    [ "\$prev" = "--dir" ] && dir="\$a"
+    [ "\$prev" = "--pattern" ] && pats="\$pats \$a"
     prev="\$a"
 done
+if [ "\$key" = release_download ]; then
+    [ -f "\$fx/release_download.err" ] && cat "\$fx/release_download.err" >&2
+    rc="\$(cat "\$fx/release_download.rc" 2>/dev/null || echo 0)"
+    [ "\$rc" = 0 ] || exit "\$rc"
+    for p in \$pats; do
+        if grep -Fx "\$p" "\$fx/release_download.empty" >/dev/null 2>&1; then : >"\$dir/\$p"; else printf x >"\$dir/\$p"; fi
+    done
+    exit 0
+fi
 n="\$(cat "\$fx/\$key.count" 2>/dev/null || echo 0)"
 n=\$((n + 1))
 echo "\$n" >"\$fx/\$key.count"
@@ -130,12 +145,21 @@ gh_fixture_run() {
     command printf '%s\n' "$run" >"$sb/ghfx/run_view.json"
 }
 
-# gh_fixture_release <sandbox> <version> <asset-name...>
-# The Release object for v<version> with exactly the named assets.
+# gh_fixture_release <sandbox> <version> <asset...>
+# The Release object for v<version> with exactly the named assets. An asset is
+# `name` (size 1024), `name=N` (size N), or `name=` (no size field at all).
 gh_fixture_release() {
-    local sb="$1" v="$2" assets="" a
+    local sb="$1" v="$2" assets="" a n sz
     shift 2
-    for a in "$@"; do assets="$assets${assets:+,}{\"name\":\"$a\"}"; done
+    for a in "$@"; do
+        n="${a%%=*}" sz=1024
+        case "$a" in *=*) sz="${a#*=}" ;; esac
+        if [ -n "$sz" ]; then
+            assets="$assets${assets:+,}{\"name\":\"$n\",\"size\":$sz}"
+        else
+            assets="$assets${assets:+,}{\"name\":\"$n\"}"
+        fi
+    done
     command mkdir -p "$sb/ghfx"
     command printf '{"tagName":"v%s","assets":[%s]}\n' "$v" "$assets" >"$sb/ghfx/release_view.json"
 }
@@ -145,4 +169,23 @@ gh_fixture_release() {
 gh_fixture_published() {
     gh_fixture_run "$1" completed success
     gh_fixture_release "$1" "$2" "librarian-$2.tar.gz" "librarian-$2.tar.gz.sigstore.json"
+}
+
+# write_cosign_stub <stubdir> <sandbox>
+# Writes <stubdir>/cosign. Each call's arguments go to <sandbox>/cosign_calls.
+# It sleeps ghfx/cosign.sleep seconds if present, prints ghfx/cosign.out (default
+# "Verified OK") to stderr like the real cosign, and exits ghfx/cosign.rc
+# (default 0).
+write_cosign_stub() {
+    local stub="$1" sb="$2"
+    command mkdir -p "$stub" "$sb/ghfx"
+    command cat >"$stub/cosign" <<EOF
+#!/bin/sh
+fx="$sb/ghfx"
+printf '%s\n' "\$*" >>"$sb/cosign_calls"
+[ -f "\$fx/cosign.sleep" ] && sleep "\$(cat "\$fx/cosign.sleep")"
+if [ -f "\$fx/cosign.out" ]; then cat "\$fx/cosign.out" >&2; else echo "Verified OK" >&2; fi
+exit "\$(cat "\$fx/cosign.rc" 2>/dev/null || echo 0)"
+EOF
+    command chmod +x "$stub/cosign"
 }
