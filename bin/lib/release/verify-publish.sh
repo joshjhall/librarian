@@ -22,18 +22,25 @@
 #   RELEASE_VERIFY_COSIGN      the cosign command (default `cosign`). When it is
 #                              not found the signature is NOT verified, and the
 #                              success line says so (#1470).
+#   RELEASE_VERIFY_REQUIRE_COSIGN  0 (default) or 1. The caller reads only the
+#                              exit code, so with cosign absent exit 0 cannot
+#                              say "NOT verified". Set 1 and a missing cosign
+#                              is exit 2 instead (#1480). Any other value fails
+#                              loud (exit 2) before the first gh call.
 #
 # verify_ci_release <version> [pushed_epoch] — exit status:
 #   0  the run succeeded AND the Release exists with both expected assets, each
 #      non-empty, AND (when cosign is available) `cosign verify-blob` accepts the
 #      bundle for the tarball under release.yml's identity (README § "Verifying a
-#      release"). Without cosign, exit 0 says the signature was NOT verified.
+#      release"). Without cosign, exit 0 says the signature was NOT verified,
+#      unless RELEASE_VERIFY_REQUIRE_COSIGN=1, which makes that case exit 2.
 #   1  a failure was OBSERVED: the run failed, was cancelled, or timed out, or it
 #      was green but the Release or an asset is missing or empty, or cosign
 #      printed a recognised verification failure (signature, identity, bundle)
 #   2  the outcome could NOT be observed: gh is absent, the deadline passed while
 #      the run was still running, gh never answered, the assets could not be
-#      downloaded for verification, or cosign hit its bound or failed without
+#      downloaded for verification, cosign is absent while
+#      RELEASE_VERIFY_REQUIRE_COSIGN=1, or cosign hit its bound or failed without
 #      a verdict (offline, TUF/Rekor fetch, TLS, anything unrecognised). This is not a pass and
 #      not a fail, and the message says which case it is.
 #
@@ -63,6 +70,7 @@ verify_ci_release() (
     skew="${RELEASE_VERIFY_SKEW:-60}"
     cosign_bound="${RELEASE_VERIFY_COSIGN_BOUND:-120}"
     cosign="${RELEASE_VERIFY_COSIGN:-cosign}"
+    require_cosign="${RELEASE_VERIFY_REQUIRE_COSIGN:-0}"
     actions_url="https://github.com/${GH_REPO}/actions/workflows/release.yml"
     release_url="https://github.com/${GH_REPO}/releases/tag/$tag"
 
@@ -79,6 +87,10 @@ verify_ci_release() (
             '' | *[!0-9]*) not_verified "RELEASE_VERIFY_* must be integer seconds, got '$knob'" ;;
         esac
     done
+    case "$require_cosign" in
+        0 | 1) ;;
+        *) not_verified "RELEASE_VERIFY_REQUIRE_COSIGN must be 0 or 1, got '$require_cosign'" ;;
+    esac
     command -v gh >/dev/null 2>&1 || not_verified "gh CLI not found, so release.yml's outcome cannot be observed"
     bounded_run_available || not_verified "sleep/mktemp/cat unavailable, so gh calls cannot be bounded"
 
@@ -240,7 +252,11 @@ EOF
 
     # Without cosign the bundle cannot be checked. Say so: the names and sizes
     # are all that was observed, and exit 0 must not read as a verified signature.
+    # With RELEASE_VERIFY_REQUIRE_COSIGN=1 the caller has said exit 0 must mean
+    # a verified signature, so a missing cosign is "could not check" (2) (#1480).
     if ! command -v "$cosign" >/dev/null 2>&1; then
+        [ "$require_cosign" = 1 ] &&
+            not_verified "RELEASE_VERIFY_REQUIRE_COSIGN=1, but cosign ('$cosign') was not found, so the signature was NOT verified (the assets exist and are non-empty)"
         command echo "$published"
         command echo "  (asset names and sizes checked; cosign not found, so the signature was NOT verified): $release_url"
         exit 0
