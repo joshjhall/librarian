@@ -91,7 +91,7 @@ jobs:
           verdict="$(gh run view "$run_id" --repo "$REPO" --json jobs,attempt --jq '
             [.jobs[].name | select(startswith("Skill/agent quality gates ("))
              | (capture(", (?<m>[^,]*)\\)$").m // "?")] as $m
-            | (if ($m | index("narrowed")) then "narrowed"
+            | (if any($m[]; . == "narrowed") then "narrowed"
                elif ($m | length) > 0 and all($m[]; . == "full") then "full"
                else "unknown" end) + " " + (.attempt | tostring)')"
           mode="${verdict%% *}"
