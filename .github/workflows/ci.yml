@@ -146,7 +146,13 @@ jobs:
             --tiering "$TIERING" --full-reason "$full_reason" --out "$RUNNER_TEMP/changed.txt"
 
   quality-gates:
-    name: Skill/agent quality gates (${{ matrix.shard }})
+    # The MODE is in the name on purpose (#1456): it is the one place the run's
+    # full/narrowed verdict is readable from outside (`gh run view --json
+    # jobs`). ci-full-run.sh and ci-full-label.yml read it to tell a narrowed
+    # red run (re-run it full) from a full one that really failed (don't).
+    # "Re-run failed jobs" reuses select's attempt-1 output, so its legs still
+    # say narrowed; the attempt number alone would have said full.
+    name: Skill/agent quality gates (${{ matrix.shard }}, ${{ needs.select.outputs.mode || 'no-mode' }})
     runs-on: ubuntu-latest
     needs: [validate-manifests, select]
     # SHARDED (#960). This job ran tests/run-all.sh's ~96 stages strictly in

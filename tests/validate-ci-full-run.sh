@@ -10,8 +10,9 @@
 #   - REUSE only the LATEST pull_request run, and only when it passed. A green
 #     run of another event (the #1454 dispatch) is never reused;
 #   - JOIN an in-flight pull_request run rather than start a second one;
-#   - RE-RUN an attempt-1 failure (presumed narrowed), all jobs, and wait until
-#     the attempt number moves. A failure on attempt 2+ was full: exit 1;
+#   - RE-RUN a failure whose legs say narrowed, all jobs, and wait until the
+#     attempt number moves. A failure whose legs say full is exit 1, whatever
+#     the attempt number ("Re-run failed jobs" keeps attempt 2 narrowed);
 #   - the PIN: a PR head other than --head, a run for another SHA, no
 #     pull_request run at all, a re-run that never registers. None of them may
 #     read as a pass;
@@ -51,6 +52,10 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #   view.<id>       one JSON object per `run view <id>` call (last repeats)
 #   view.<id>.rerun the same, consumed instead once `run rerun <id>` was called
 #                   (absent: the re-run never registers, view.<id> keeps going)
+#   jobs.<id>       job names for `run view <id> --json jobs`, one per line
+#                   (absent: three NARROWED quality-gates legs + Merge gate)
+#   raced.<id>      present: `run rerun <id>` is refused because someone else
+#                   re-ran it first (the attempt still moves: view.<id>.rerun)
 #   fail.<verb>     present: that gh verb exits 1
 #   hint.<fd>       present: `pr view` prints gh 2.106's `gh event listen` hint
 #                   block on fd 2 (stderr, as measured on an open PR) or fd 1
@@ -104,8 +109,20 @@ case "$verb" in
         ;;
     "run rerun")
         : >"$sb/rerun.$3"
+        [ ! -e "$sb/raced.$3" ] || { echo "stub: run $3 cannot be rerun; it is already running" >&2; exit 1; }
         ;;
     "run view")
+        if [ "$jqx" = '.jobs[].name' ]; then
+            if [ -e "$sb/jobs.$3" ]; then
+                cat "$sb/jobs.$3"
+            else
+                for sh in 10-portability 20-golem 30-scanners; do
+                    echo "Skill/agent quality gates ($sh, narrowed)"
+                done
+                echo "Merge gate"
+            fi
+            exit 0
+        fi
         f="$sb/view.$3"
         [ ! -e "$sb/rerun.$3" ] || [ ! -e "$f.rerun" ] || f="$f.rerun"
         next_line "$f" | "$jq" -r "$jqx"
@@ -161,6 +178,17 @@ need_jq() {
     [ -n "$JQ" ] && return 0
     skip_test "jq not installed — the gh stub applies ci-full-run.sh's --jq with it"
     return 1
+}
+
+# legs <id> <mode> — the run's job names, every quality-gates leg in <mode>
+# ("" = select reported no mode, ci.yml's 'no-mode').
+legs() {
+    local sh
+    : >"$SB/state/jobs.$1"
+    for sh in 10-portability 20-golem 30-scanners; do
+        command printf 'Skill/agent quality gates (%s, %s)\n' "$sh" "${2:-no-mode}" >>"$SB/state/jobs.$1"
+    done
+    command printf 'Merge gate\n' >>"$SB/state/jobs.$1"
 }
 
 # The PR's own run, narrowed and therefore red, on attempt 1.
@@ -247,12 +275,63 @@ test_failed_rerun_is_exit_1() {
 
 test_failed_full_attempt_is_exit_1_without_rerun() {
     need_jq || return 0
+    local att
+    # Attempt 2 of an all-jobs re-run, and attempt 1 of a run that was full
+    # from the start (the label at push, tiering off): both really failed.
+    for att in 2 1; do
+        reset "[$NARROWED_RED]"
+        view_json completed failure "$att" >"$SB/state/view.100"
+        legs 100 full
+        run_cfr
+        assert_exit 1 "$RC" "attempt $att, full legs: a real failure is exit 1"
+        assert_contains "$OUT" "result=fail" "attempt $att: result=fail"
+        assert_contains "$OUT" "source=existing" "attempt $att: named as the existing run, not 'reused'"
+        assert_not_contains "$(gh_log)" "run rerun" "attempt $att: a full failure is never re-run (flake-masking, cost)"
+    done
+}
+
+# "Re-run failed jobs" reuses select's attempt-1 output: the attempt reads 2,
+# but the legs ran narrowed and the gate is still red. That is not a full run.
+test_failed_jobs_only_rerun_is_rerun_in_full() {
+    need_jq || return 0
     reset "[$NARROWED_RED]"
     view_json completed failure 2 >"$SB/state/view.100"
+    view_json completed success 3 >"$SB/state/view.100.rerun"
+    legs 100 narrowed
     run_cfr
-    assert_exit 1 "$RC" "a failure on attempt 2 was already full: exit 1"
-    assert_contains "$OUT" "result=fail" "result=fail"
-    assert_not_contains "$(gh_log)" "run rerun" "no second re-run of a real failure"
+    assert_exit 0 "$RC" "a narrowed attempt 2 is re-run, all jobs, and passes"
+    assert_contains "$OUT" "source=rerun" "reported as a re-run"
+    assert_contains "$(gh_log)" "run rerun 100" "re-ran it"
+}
+
+test_unknown_mode_gets_one_rerun() {
+    need_jq || return 0
+    reset "[$NARROWED_RED]"
+    view_json completed failure 1 >"$SB/state/view.100"
+    view_json completed success 2 >"$SB/state/view.100.rerun"
+    legs 100 ""
+    run_cfr
+    assert_exit 0 "$RC" "attempt 1 with no readable mode gets one re-run"
+    assert_contains "$(gh_log)" "run rerun 100" "re-ran it"
+
+    reset "[$NARROWED_RED]"
+    view_json completed failure 2 >"$SB/state/view.100"
+    : >"$SB/state/jobs.100"
+    run_cfr
+    assert_exit 1 "$RC" "attempt 2 with no readable mode is a failure, so invocations never loop"
+    assert_not_contains "$(gh_log)" "run rerun" "no further re-run"
+}
+
+# The label workflow and this script can both re-run the same run. The loser's
+# refusal is fine once the attempt has moved: it joins that attempt.
+test_lost_rerun_race_joins_the_new_attempt() {
+    need_jq || return 0
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
+    : >"$SB/state/raced.100"
+    run_cfr
+    assert_exit 0 "$RC" "a re-run refused because someone else re-ran it joins their attempt"
+    assert_contains "$OUT" "already re-run" "and says so"
+    assert_contains "$OUT" "result=pass" "pass"
 }
 
 test_in_flight_run_is_joined() {
@@ -396,7 +475,7 @@ test_a_head_with_no_sha_is_exit_3_never_head_moved() {
 
 test_usage_errors_exit_2() {
     local rc
-    for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1" "7 --head $SHA_A --rerun-wait x"; do
+    for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1" "7 --head $SHA_A --rerun-wait x" "7 --head $SHA_A --dispatch-wait 5"; do
         rc=0
         # shellcheck disable=SC2086  # deliberate word splitting of the case
         "$CFR" $args >/dev/null 2>&1 || rc=$?
@@ -407,23 +486,15 @@ test_usage_errors_exit_2() {
     assert_exit 2 "$rc" "an EMPTY --head is a failed substitution, never an unpinned run"
 }
 
-# The pre-#1456 flag name still parses, so an older merge-step caller works.
-test_dispatch_wait_alias_still_parses() {
-    need_jq || return 0
-    reset "[$(run_json 101 completed success pull_request 2026-12-07T10:00:00Z)]"
-    view_json completed success >"$SB/state/view.101"
-    RC=0
-    OUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
-        "$CFR" 7 --head "$SHA_A" --interval 0 --dispatch-wait 10 2>&1)" || RC=$?
-    assert_exit 0 "$RC" "--dispatch-wait is accepted as --rerun-wait"
-}
-
 run_test test_latest_green_run_is_reused "reuse: a head whose latest pull_request run passed re-runs nothing"
 run_test test_green_dispatch_run_is_not_reused "reuse: a green workflow_dispatch run is never reused (#1454, #1456)"
 run_test test_older_green_under_newer_red_is_not_reused "reuse: an older green run under a newer red one is not reused"
 run_test test_narrowed_head_reruns_and_waits_on_the_new_attempt "re-run: all jobs of the PR's own run, waiting on the NEW attempt"
 run_test test_failed_rerun_is_exit_1 "fail: a failed full re-run is exit 1"
-run_test test_failed_full_attempt_is_exit_1_without_rerun "fail: an attempt-2 failure is exit 1 with no second re-run"
+run_test test_failed_full_attempt_is_exit_1_without_rerun "fail: a FULL run's failure (attempt 1 or 2) is exit 1, never re-run"
+run_test test_failed_jobs_only_rerun_is_rerun_in_full "re-run: a narrowed attempt 2 (re-run failed jobs) is re-run in full"
+run_test test_unknown_mode_gets_one_rerun "re-run: an unknown mode gets one re-run on attempt 1, none after"
+run_test test_lost_rerun_race_joins_the_new_attempt "re-run: losing a re-run race joins the winner's attempt"
 run_test test_in_flight_run_is_joined "join: an in-flight run is waited on, not duplicated"
 run_test test_joined_attempt_1_failure_is_rerun "join: a joined attempt-1 failure is re-run"
 run_test test_moved_head_is_exit_4_without_rerun "pin: a moved PR head is exit 4 and re-runs nothing"
@@ -435,6 +506,5 @@ run_test test_gh_failures_are_exit_3 "gh: every failed gh call is exit 3, never 
 run_test test_gh_hint_block_does_not_become_the_head "gh: a gh 2.106 hint block (stderr or stdout) never becomes the head (#1424)"
 run_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer with no SHA line is exit 3, never head-moved"
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
-run_test test_dispatch_wait_alias_still_parses "usage: the pre-#1456 --dispatch-wait name still parses"
 
 generate_report

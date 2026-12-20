@@ -545,7 +545,9 @@ body to pin it.
 plugin) runs before every merge or `arm`, pinned to the head about to merge. It
 works on the head's own `pull_request` run: it reuses it if it passed, joins it
 in flight, or re-runs all its jobs, and ci.yml's `select` treats any attempt
-after the first as full. It never dispatches. The ruleset ignores a
+after the first as full. It re-runs only a narrowed run, read from the leg job
+names, which carry select's mode. A full run that failed is a real failure. It
+never dispatches. The ruleset ignores a
 `workflow_dispatch` run's Merge gate, even a newer green one (#1456, measured on
 PR #1454). It waits on the run's ID and never reads the check rollup.
 Review-cycle waits pass `ci-wait.sh --ignore-check "Merge gate"`. Both read

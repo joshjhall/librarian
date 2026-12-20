@@ -33,11 +33,11 @@
 #   4. Join: that run is still in flight (a retried merge step, the
 #      ci::full-tests label, a review-cycle push): wait on it, never start a
 #      second one. If it then fails on attempt 1, fall through to 5.
-#   5. Re-run: it failed on attempt 1, so it is presumed narrowed (by the merge
-#      step, ci-wait has already surfaced any real leg failure). `gh run rerun`
-#      it, all jobs, and wait until its attempt number moves past the old one,
-#      bounded by --rerun-wait. A failure on attempt 2 or later was already a
-#      full run: exit 1, no second re-run.
+#   5. Re-run: it failed, so read its MODE from the leg job names (run_mode).
+#      Narrowed: `gh run rerun` it, all jobs, and wait until its attempt number
+#      moves past the old one, bounded by --rerun-wait. Full: a real failure,
+#      exit 1 with no re-run. Unknown: one re-run on attempt 1, else exit 1.
+#      If someone else re-ran it first, join their attempt.
 #   6. Wait on that run ID until it completes, bounded by --timeout-min.
 #
 # Why wait on a run ID, not on the PR's checks: how the forge's check rollup
@@ -46,7 +46,7 @@
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   result    pass | fail | timeout | head-moved
-#   source    reused | joined | rerun
+#   source    reused | joined | rerun | existing (a full run that had already failed)
 #   run_id    the run the verdict is for (absent on head-moved before a run)
 #   head      the SHA the verdict covers. Merge on THIS.
 #   elapsed_s seconds spent waiting
@@ -105,7 +105,7 @@ timeout_min=45
 rerun_wait=120
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --head | --workflow | --repo | --interval | --timeout-min | --rerun-wait | --dispatch-wait)
+        --head | --workflow | --repo | --interval | --timeout-min | --rerun-wait)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --head) head="$2" ;;
@@ -113,9 +113,7 @@ while [ "$#" -gt 0 ]; do
                 --repo) repo="$2" ;;
                 --interval) interval="$2" ;;
                 --timeout-min) timeout_min="$2" ;;
-                # --dispatch-wait: the pre-#1456 name, kept so an older caller
-                # still parses.
-                --rerun-wait | --dispatch-wait) rerun_wait="$2" ;;
+                --rerun-wait) rerun_wait="$2" ;;
             esac
             shift 2
             ;;
@@ -214,11 +212,59 @@ run_state() {
         --jq '"\(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.headSha) \(.attempt)"'
 }
 
+# run_mode <id> — full | narrowed | unknown, read from the quality-gates leg
+# names of the run's latest attempt. ci.yml puts select's mode in each leg's
+# name, "(<shard>, <mode>)", because job names are the one place a run's mode is
+# readable from outside (#1456). The attempt number is not that signal: "Re-run
+# failed jobs" reuses attempt 1's narrowed select output on attempt 2.
+#   narrowed  any leg says narrowed
+#   full      at least one leg, and every leg says full
+#   unknown   no leg, or a leg with no mode (select failed or never ran)
+run_mode() {
+    local names line mode="" m
+    names="$(gh_q run view "$1" --json jobs --jq '.jobs[].name')" || exit $?
+    while IFS= read -r line; do
+        case "$line" in
+            "Skill/agent quality gates ("*", "*")") ;;
+            *) continue ;;
+        esac
+        m="${line##*, }"
+        m="${m%)}"
+        case "$m" in
+            narrowed)
+                command printf 'narrowed\n'
+                return 0
+                ;;
+            full) mode=full ;;
+            *)
+                command printf 'unknown\n'
+                return 0
+                ;;
+        esac
+    done <<<"$names"
+    command printf '%s\n' "${mode:-unknown}"
+}
+
 # rerun <id> <attempt> — re-run ALL jobs of the run (never --failed: select must
 # run again to see the new attempt number), then wait until the attempt moves.
 rerun() {
-    local id="$1" old="$2" waited=0 st r_att
-    gh_q run rerun "$id" >/dev/null
+    local id="$1" old="$2" waited=0 st r_att rc=0 err
+    # A refused re-run is fine ONLY when someone else re-ran it first (the
+    # ci::full-tests label workflow, a human): the attempt has then moved, and
+    # the wait below joins that attempt. Any other refusal is exit 3.
+    bounded_run "$POLL_TIMEOUT_SECS" gh run rerun "$id" ${repo_args[@]+"${repo_args[@]}"} >/dev/null 2>"$GH_ERR" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # Keep gh's reason now: the state read below reuses (and truncates) GH_ERR.
+        err="$(command cat "$GH_ERR")"
+        st="$(run_state "$id")" || exit $?
+        read -r _ _ _ r_att <<<"$st" || true
+        if ! is_nonneg_int "${r_att:-}" || [ "$r_att" -le "$old" ]; then
+            [ "$rc" -ne 124 ] || die_gh "gh run rerun did not answer within ${POLL_TIMEOUT_SECS}s"
+            die_gh "gh run rerun failed (exit $rc): $err"
+        fi
+        command printf 'ci-full-run: run %s was already re-run (attempt %s); joining it\n' "$id" "$r_att" >&2
+        return 0
+    fi
     command printf 'ci-full-run: re-ran run %s (attempt %s) for %s\n' "$id" "$old" "$head" >&2
     while :; do
         st="$(run_state "$id")" || exit $?
@@ -272,10 +318,18 @@ if [ "$s_status" != "completed" ]; then
 fi
 
 # --- 5. Re-run ---------------------------------------------------------------------
-if [ "$s_att" -ge 2 ]; then
-    # Attempt 2+ was already full (ci.yml's select step): a real failure.
-    command printf 'ci-full-run: run %s attempt %s (full) concluded %s\n' "$run_id" "$s_att" "$s_concl" >&2
-    emit fail "${src:-reused}" "$run_id" 1
+# Re-run only what was narrowed. A FULL run that failed is a real finding: a
+# second full run would cost a matrix and could turn a flake green untriaged.
+# An unknown mode (select failed) gets one re-run on attempt 1 and is a failure
+# after that, so no sequence of invocations loops.
+mode="$(run_mode "$run_id")" || exit $?
+case "$mode" in
+    narrowed) ;;
+    unknown) [ "$s_att" -lt 2 ] || mode=full ;;
+esac
+if [ "$mode" = full ]; then
+    command printf 'ci-full-run: run %s attempt %s was full and concluded %s\n' "$run_id" "$s_att" "$s_concl" >&2
+    emit fail "${src:-existing}" "$run_id" 1
 fi
 rerun "$run_id" "$s_att"
 src=rerun

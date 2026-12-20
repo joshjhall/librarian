@@ -381,6 +381,22 @@ test_rerun_forces_full_through_the_real_step() {
     assert_contains "$out" "label ci::full-tests" "the label reason still wins when both apply"
 }
 
+# ci-full-run.sh and ci-full-label.yml read a run's full/narrowed verdict from
+# the quality-gates LEG NAMES (#1456), since "Re-run failed jobs" keeps attempt
+# 2 narrowed and the attempt number cannot say. Three files share that format,
+# so a rename in ci.yml would make both readers see "unknown" forever.
+test_leg_names_carry_the_mode_both_readers_parse() {
+    local ci cfr lab
+    ci="$(command grep -v '^[[:space:]]*#' "$CI_YML")"
+    cfr="$(command grep -v '^[[:space:]]*#' "$REPO_ROOT/plugins/workflow/scripts/ci-full-run.sh")"
+    lab="$(command grep -v '^[[:space:]]*#' "$LABEL_YML")"
+    assert_contains "$ci" "name: Skill/agent quality gates (\${{ matrix.shard }}, \${{ needs.select.outputs.mode || 'no-mode' }})" \
+        "ci.yml puts select's mode (or no-mode) in each leg's name"
+    assert_contains "$cfr" '"Skill/agent quality gates ("*", "*")")' "ci-full-run.sh matches that leg-name shape"
+    assert_contains "$lab" 'startswith("Skill/agent quality gates (")' "ci-full-label.yml selects the same legs"
+    assert_contains "$lab" '*", narrowed)"* | *", no-mode)"*' "and re-runs only a narrowed or mode-less run"
+}
+
 test_label_workflow_reruns_only_on_its_label() {
     local cond body
     cond="$(command grep -v '^[[:space:]]*#' "$LABEL_YML" | command awk '/^[[:space:]]+if:/ { inb = 1 } inb { print } inb && /runs-on:/ { exit }')"
@@ -418,6 +434,7 @@ run_test test_step_extraction_is_not_vacuous "wiring: the select and leg step bo
 run_test test_label_forces_full_through_the_real_step "wiring: the ci::full-tests label forces full through the real select step"
 run_test test_leg_narrows_only_on_a_narrowed_verdict "wiring: a leg narrows only on mode=narrowed with a non-empty list"
 run_test test_rerun_forces_full_through_the_real_step "wiring: a re-run (attempt 2) runs full through the real select step (#1456)"
+run_test test_leg_names_carry_the_mode_both_readers_parse "wiring: leg names carry the mode that ci-full-run.sh and ci-full-label.yml parse (#1456)"
 run_test test_label_workflow_reruns_only_on_its_label "wiring: ci-full-label.yml re-runs (never dispatches) only on its label; ci.yml ignores labeled"
 run_test test_usage_errors_exit_2 "usage: a malformed invocation exits 2"
 

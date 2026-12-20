@@ -23,7 +23,8 @@ name: CI full run on label
 # on a head that may already have passed full.
 #
 # An in-flight run is waited on first: it cannot be re-run until it completes,
-# and it may already be full and green, in which case nothing is re-run.
+# and it may already be full and green, in which case nothing is re-run. A run
+# that was full and failed is not re-run either (its leg names say full).
 #
 # No checkout, so no PR code runs here. The fork guard is still needed, because
 # a fork PR's token cannot re-run, and the call would fail confusingly. Gated on
@@ -67,15 +68,32 @@ jobs:
             exit 1
           fi
           # Wait out an in-flight attempt; --exit-status is off on purpose, a
-          # red narrowed run is exactly what gets re-run.
+          # red narrowed run is exactly what gets re-run. A watch that errored
+          # leaves the run unfinished, so completion is checked, not assumed.
           gh run watch "$run_id" --repo "$REPO" --interval 30 >/dev/null || true
-          concl="$(gh run view "$run_id" --repo "$REPO" --json conclusion --jq '.conclusion')"
-          if [ "$concl" = "success" ]; then
+          state="$(gh run view "$run_id" --repo "$REPO" --json status,conclusion --jq '"\(.status) \(.conclusion)"')"
+          if [ "${state%% *}" != "completed" ]; then
+            echo "::error::Run ${run_id} is still '${state%% *}' after the watch; not re-running an in-flight run. Re-add the label once it finishes."
+            exit 1
+          fi
+          if [ "${state#* }" = "success" ]; then
             echo "Run ${run_id} on ${HEAD_SHA} already passed; nothing to re-run."
             echo "### Full CI run not needed" >>"$GITHUB_STEP_SUMMARY"
             echo "Run ${run_id} on \`${HEAD_SHA}\` already passed (the Merge gate passes only on full)." >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # Re-run only a NARROWED run (or one whose mode is unreadable). The
+          # leg names carry select's mode (ci.yml, #1456); a full run that
+          # failed is a real failure, and re-running it would hide a flake.
+          legs="$(gh run view "$run_id" --repo "$REPO" --json jobs \
+            --jq '[.jobs[].name | select(startswith("Skill/agent quality gates ("))] | join("\n")')"
+          case "$legs" in
+            *", narrowed)"* | *", no-mode)"* | "") ;;
+            *)
+              echo "::error::Run ${run_id} on ${HEAD_SHA} was already full and failed; that is a real failure, not re-run."
+              exit 1
+              ;;
+          esac
           gh run rerun "$run_id" --repo "$REPO"
           echo "Re-ran run ${run_id} (all jobs) on ${HEAD_SHA}; the new attempt runs full."
           echo "### Full CI run started" >>"$GITHUB_STEP_SUMMARY"
