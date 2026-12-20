@@ -13,7 +13,10 @@
 # a dropped --require-check (or REQUIRED_CHECKS env, or the repo file's
 # required_checks) would let a wait pass without the gate it named. Options that
 # only LOOSEN the wait (the ignore/unverified env vars) are dropped with a note:
-# GitLab waits on every pipeline, which is already the stricter reading.
+# GitLab waits on every pipeline, which is already the stricter reading. Flags
+# are stricter than env on purpose: an env var may be exported for every wait a
+# shell runs, while a flag on THIS command line is a request it cannot honour,
+# so every GitHub-only flag (--allow-unverified-required too) is exit 2.
 #
 # Needs ci-wait.sh's die_usage, safe_text and excerpt. bash-3.2 clean; coreutils via `command`.
 
@@ -189,6 +192,12 @@ cw_platform_dispatch() {
     a="${LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED:-0}"
     if [ -n "${LIBRARIAN_CI_WAIT_IGNORED_CHECKS:-}" ] || [ "$a" != 0 ]; then
         command printf '%s\n' "ci-wait: note: LIBRARIAN_CI_WAIT_IGNORED_CHECKS / LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED do not apply on GitLab; ignored" >&2
+    fi
+    # A partial install or a lost mode bit would make exec fail with 126/127,
+    # outside the 0/1/2/3/8/9 contract a caller reads: name it as a tool error.
+    if [ ! -x "$SCRIPT_DIR/ci-wait-gitlab.sh" ]; then
+        command printf 'ci-wait: GitLab remote, but %s is missing or not executable\n' "$SCRIPT_DIR/ci-wait-gitlab.sh" >&2
+        exit 3
     fi
     exec "$SCRIPT_DIR/ci-wait-gitlab.sh" ${fwd[@]+"${fwd[@]}"}
 }

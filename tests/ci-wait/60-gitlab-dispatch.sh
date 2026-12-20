@@ -125,6 +125,10 @@ test_github_only_declarations_refused_on_gitlab() {
     assert_exit 2 "$RC" "GitLab + LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=1 -> exit 2"
     run_disp "$repo" LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=0 -- 7 --level 3
     assert_exit 0 "$RC" "REQUIRE_CHECKS_API=0 is not a declaration"
+    run_disp "$repo" LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API= -- 7 --level 3
+    assert_exit 0 "$RC" "an EMPTY REQUIRE_CHECKS_API (VAR= in a profile) is not a declaration"
+    run_disp "$repo" LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=true -- 7 --level 3
+    assert_exit 2 "$RC" "REQUIRE_CHECKS_API=true is a declaration -> exit 2"
     if need_jq; then
         reset '[{"bucket":"pass","name":"build"}]'
         run_disp "$repo" -- 7 --level 3 --platform gh --require-check build
@@ -262,4 +266,20 @@ test_real_gitlab_waiter_accepts_the_recipe() {
         --require-check=build 2>&1)" || RC=$?
     assert_exit 2 "$RC" "--require-check=build on GitLab is still a usage error, never dropped"
     assert_contains "$OUT" "unknown flag '--require-check=build'" "...refused by the real GitLab waiter"
+}
+
+# A missing or non-executable GitLab waiter is a tool error (3), never the
+# 126/127 an exec would return outside the waiter contract.
+test_missing_gitlab_waiter_is_exit_3() {
+    local repo
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    command chmod 644 "$DISP_DIR/ci-wait-gitlab.sh"
+    run_disp "$repo" -- 7 --level 3
+    command chmod 755 "$DISP_DIR/ci-wait-gitlab.sh"
+    assert_exit 3 "$RC" "a non-executable ci-wait-gitlab.sh -> exit 3"
+    assert_contains "$ERR" "missing or not executable" "the missing waiter is named"
+    command mv "$DISP_DIR/ci-wait-gitlab.sh" "$DISP_DIR/ci-wait-gitlab.sh.off"
+    run_disp "$repo" -- 7 --level 3
+    command mv "$DISP_DIR/ci-wait-gitlab.sh.off" "$DISP_DIR/ci-wait-gitlab.sh"
+    assert_exit 3 "$RC" "a missing ci-wait-gitlab.sh -> exit 3"
 }
