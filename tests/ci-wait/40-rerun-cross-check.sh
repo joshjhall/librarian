@@ -230,6 +230,14 @@ test_allow_unverified_required_opt_in() {
     run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=yes -- 7 --level 3 --allow-unverified-required
     assert_exit 2 "$RC" "a malformed opt-in env is reported even with the flag"
     assert_equals "0" "$(polls)" "and stops before polling (flag + bad env)"
+    # The echoed value is an excerpt, bounded at 200 chars.
+    local long
+    long="$(command printf '%0300d' 0)"
+    reset "$GREEN"
+    run_scrubbed LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED="$long" -- 7 --level 3
+    assert_exit 2 "$RC" "a long malformed opt-in env is a usage error"
+    assert_contains "$OUT" "got '${long:0:200}...'" "the echoed opt-in value is cut at 200 chars"
+    assert_equals "0" "$(polls)" "and stops before polling (long bad env)"
 }
 
 # The checks API sees names, so a declared gate it passed is verified.

@@ -154,6 +154,27 @@ test_require_checks_api_disables_fallback() {
     OUT="$(cw_env LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=yes \
         "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
     assert_exit 2 "$RC" "a non-0/1 opt-out value is a usage error"
+    assert_equals "0" "$(polls)" "and stops before polling"
+    # The flag must not launder a malformed env value (#1393): it overwrites the
+    # variable with 1, so validating that instead of the env would pass 'yes'.
+    reset 'PAT403'
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API=yes \
+        "$CW" 7 --level 3 --require-checks-api --interval 0 2>&1)" || RC=$?
+    assert_exit 2 "$RC" "a malformed opt-out env is reported even with the flag"
+    assert_contains "$OUT" "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API must be 0 or 1, got 'yes'" \
+        "the usage error names the env value"
+    assert_equals "0" "$(polls)" "and stops before polling (flag + bad env)"
+    # The echoed value is an excerpt: bounded at 200 chars, like every other
+    # operator-supplied string in the waiter's messages.
+    local long
+    long="$(command printf '%0300d' 0)"
+    reset 'PAT403'
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API="$long" \
+        "$CW" 7 --level 3 --interval 0 2>&1)" || RC=$?
+    assert_exit 2 "$RC" "a long malformed opt-out env is a usage error"
+    assert_contains "$OUT" "got '${long:0:200}...'" "the echoed value is cut at 200 chars"
 }
 
 test_fallback_trigger_is_narrow() {
