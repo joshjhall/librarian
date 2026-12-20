@@ -134,6 +134,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     90-transcript-liveness.sh \
     95-work-registry.sh \
     100-mode-check.sh \
+    101-mode-check-verify-text.sh \
     105-collision-guard-contract.sh \
     110-tracks-runbook.sh \
     115-owner.sh \
@@ -768,6 +769,7 @@ run_fragment_test test_mode_multi_golem_all_healthy_exits_zero "golem-mode-check
 run_fragment_test test_mode_verify_send_unresolvable_session_fails_closed "golem-mode-check: an unresolvable session fails closed, types nothing (#1357)"
 run_fragment_test test_mode_verify_send_confirms_delivery "golem-mode-check: verify-send confirms a delivered send by re-scrape (#659)"
 run_fragment_test test_mode_verify_send_detects_swallowed "golem-mode-check: verify-send detects a send swallowed by an open modal (#659)"
+run_fragment_test test_mode_missing_verify_text_fragment_fails_loud "golem-mode-check: a missing verify-text fragment fails loud, executed and sourced (#1477)"
 run_fragment_test test_mode_verify_text_retries_second_enter "golem-mode-check: verify-text sends a second Enter when the first does not submit (#974)"
 run_fragment_test test_mode_verify_text_splits_payload_from_submit "golem-mode-check: verify-text sends payload and submit as separate send-keys calls (#974)"
 run_fragment_test test_mode_verify_text_unsubmitted_fails_loud "golem-mode-check: verify-text fails loud on a composer that never empties (#974)"
