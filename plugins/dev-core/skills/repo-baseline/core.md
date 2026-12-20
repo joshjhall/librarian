@@ -394,8 +394,7 @@ answer rather than a false green:
   behind the `CI_TIERING` variable, via `bin/ci-select.sh`) narrow stages with
   `narrow.sh`; the sweep-heavy gates run a smoke subset (`tier.sh`) and their full
   sweeps run weekly (`test-tiers.md` § Scheduled tier). The full matrix runs once
-  per merge: the Merge gate is red on a non-full run, the ship merge step
-  re-runs the PR's own run, which goes full (`ci-full-run.sh`; a dispatched run
-  does not satisfy the required check, #1456), and `ci::full-tests` forces it. No
+  per merge: the Merge gate is red on a non-full run; the merge step (`ci-full-run.sh`)
+  and `ci::full-tests` re-run the PR's own run full, never a dispatch (#1456). No
   patch-identical rebase skip. The **deleted-path** fallback
   is an open gap (#1296): not implemented as its own rule and not pinned by a test.
