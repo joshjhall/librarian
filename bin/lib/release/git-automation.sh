@@ -9,6 +9,11 @@
 #   . "${BIN_DIR}/lib/release/git-automation.sh"
 #   perform_git_automation "$NEW_VERSION"
 
+# shellcheck source=bin/lib/release/verify-publish.sh
+# Resolved in pure bash (no dirname/pwd): a caller may run under a stripped PATH,
+# and a failed source here would abort the release before it starts.
+. "${BASH_SOURCE[0]%/*}/verify-publish.sh"
+
 perform_git_automation() {
     local new_version="$1"
 
@@ -67,9 +72,16 @@ perform_git_automation() {
     # and README ## Verifying a release). A local `gh release create` here can't
     # do keyless signing (no GitHub OIDC token off-CI) and would race CI to
     # publish an UNSIGNED release, so skip it and let CI own the signed release.
+    #
+    # Deferring to CI is not the same as CI succeeding (#1065): for v0.15.0 the
+    # tag pushed, validate timed out, publish was skipped, and no Release existed,
+    # while this branch printed a success line and exited 0. So the branch now
+    # waits for the run and checks the Release and both assets. Exit 1 means a
+    # failure was observed; exit 2 means the outcome could not be observed.
     if [ "$AUTO_GITHUB_RELEASE" = "true" ] && [ "$AUTO_PUSH" = "true" ] && [ "$AUTO_TAG" = "true" ]; then
-        command echo "Tag v$new_version pushed — release.yml will publish the signed GitHub release."
+        command echo "Tag v$new_version pushed — release.yml owns the signed publish."
         command echo "  Track it: https://github.com/${GH_REPO}/actions/workflows/release.yml"
+        verify_ci_release "$new_version" || exit $?
     elif [ "$AUTO_GITHUB_RELEASE" = "true" ] && [ "$AUTO_TAG" = "true" ]; then
         # A tag exists locally but was NOT pushed: CI won't fire, so create an
         # unsigned local release as a fallback. Signed assets require the
@@ -123,8 +135,11 @@ perform_git_automation() {
             command echo "  git push origin v$new_version"
         fi
         command echo ""
-        command echo "Pushing the v$new_version tag triggers GitHub Actions to validate the"
-        command echo "tagged tree and publish the GitHub Release. The tag is what"
-        command echo "containers' LIBRARIAN_REF pins to."
+        command echo "Pushing the v$new_version tag starts release.yml, which validates the tagged"
+        command echo "tree and publishes the signed GitHub Release. The release does NOT exist"
+        command echo "until that run succeeds, so watch it and confirm:"
+        command echo "  gh run watch --repo ${GH_REPO} \$(gh run list --repo ${GH_REPO} --workflow release.yml --branch v$new_version --limit 1 --json databaseId --jq '.[0].databaseId')"
+        command echo "  gh release view v$new_version --repo ${GH_REPO}   # must list librarian-$new_version.tar.gz + .sigstore.json"
+        command echo "containers' LIBRARIAN_REF resolves releases/latest, so it moves only once the release exists."
     fi
 }

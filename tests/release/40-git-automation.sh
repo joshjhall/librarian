@@ -51,8 +51,12 @@ case "\$1" in
             v*) exit $tag_push_rc ;;
             *) exit $push_rc ;;
         esac ;;
-    *) exit 0 ;;
+    rev-parse)
+        case "\$2" in
+            v*) echo "$RELEASE_TAG_SHA" ;;
+        esac ;;
 esac
+exit 0
 EOF
     command chmod +x "$stub/git"
     # mktemp stub: delegates to the real mktemp but also records the created path
@@ -73,14 +77,12 @@ EOF
     command chmod +x "$stub/mktemp"
     command rm -f "$sb/gh_called"
     if [ "$gh_mode" = "ok" ] || [ "$gh_mode" = "fail" ]; then
-        local gh_rc=0
-        [ "$gh_mode" = "fail" ] && gh_rc=1
-        command cat >"$stub/gh" <<EOF
-#!/bin/sh
-touch "$sb/gh_called"
-exit $gh_rc
-EOF
-        command chmod +x "$stub/gh"
+        # The shared stub (tests/lib/release-sandbox.sh) answers the --full-auto
+        # verification calls from fixtures. Default fixtures: a published,
+        # verified release. A test may overwrite them before calling this.
+        write_gh_release_stub "$stub" "$sb"
+        [ -e "$sb/ghfx/run_list.json" ] || gh_fixture_published "$sb" 9.9.9
+        [ "$gh_mode" = "fail" ] && command printf '1\n' >"$sb/ghfx/release_create.rc"
     fi
     # A .git marker so the function's early "not a git repository" guard passes.
     command mkdir -p "$sb/.git"
@@ -99,7 +101,9 @@ EOF
         BIN_DIR="$sb/bin"
         GH_REPO="joshjhall/librarian"
         AUTO_COMMIT="$ac" AUTO_TAG="$at" AUTO_PUSH="$ap" AUTO_GITHUB_RELEASE="$agr"
+        RELEASE_VERIFY_TIMEOUT=2 RELEASE_VERIFY_INTERVAL=1
         export PATH BIN_DIR GH_REPO AUTO_COMMIT AUTO_TAG AUTO_PUSH AUTO_GITHUB_RELEASE
+        export RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL
         cd "$sb" || exit 1
         # shellcheck source=bin/lib/release/git-automation.sh
         source "$REPO_ROOT/bin/lib/release/git-automation.sh"
@@ -108,12 +112,47 @@ EOF
 }
 
 test_git_automation_pushed_tag_defers_to_ci() {
-    local sb out
+    local sb out rc=0
+    command -v jq >/dev/null 2>&1 || {
+        skip_test "jq not installed (the gh stub applies the real --jq filters)"
+        return 0
+    }
     make_bin_sandbox sb
-    out="$(run_git_automation "$sb" true true true true)"
-    assert_contains "$out" "release.yml will publish the signed GitHub release" \
+    out="$(run_git_automation "$sb" true true true true)" || rc=$?
+    assert_contains "$out" "Waiting for release.yml to publish v9.9.9" \
         "pushed tag defers to CI as the canonical signed publisher"
     assert_true "[ ! -e '$sb/gh_called' ]" "gh release create is NOT invoked when the tag was pushed"
+    # #1065: the defer path now OBSERVES the publish rather than predicting it.
+    assert_not_contains "$out" "release.yml will publish" "the old predictive sentence is gone"
+    assert_contains "$out" "Release v9.9.9 published and verified" "a verified publish is reported as verified"
+    assert_exit 0 "$rc" "a verified publish exits 0"
+}
+
+test_git_automation_pushed_tag_unverified_exits_nonzero() {
+    local sb out rc=0
+    command -v jq >/dev/null 2>&1 || {
+        skip_test "jq not installed (the gh stub applies the real --jq filters)"
+        return 0
+    }
+    make_bin_sandbox sb
+    # The v0.15.0 shape end to end: validate cancelled, publish skipped, no
+    # Release. --full-auto must NOT exit 0 here (#1065 AC1/AC2).
+    command mkdir -p "$sb/ghfx"
+    gh_fixture_run "$sb" completed cancelled
+    out="$(run_git_automation "$sb" true true true true)" || rc=$?
+    assert_exit 1 "$rc" "a cancelled release.yml run fails --full-auto with exit 1"
+    assert_contains "$out" "the GitHub Release does NOT" "the failure states the release does not exist"
+}
+
+test_git_automation_pushed_tag_gh_missing_not_verified() {
+    local sb out rc=0
+    make_bin_sandbox sb
+    # gh absent on the defer path: the outcome cannot be observed, so the run must
+    # say so and exit 2. It must never fall through to an optimistic line (AC4).
+    out="$(run_git_automation "$sb" true true true true missing)" || rc=$?
+    assert_exit 2 "$rc" "gh absent on the defer path exits 2 (unverified)"
+    assert_contains "$out" "release is NOT verified" "gh absent says the release is not verified"
+    assert_not_contains "$out" "published and verified" "gh absent never claims success"
 }
 
 test_git_automation_unpushed_tag_creates_unsigned() {
@@ -133,7 +172,7 @@ test_git_automation_no_tag_skips_release() {
     # should be emitted instead.
     out="$(run_git_automation "$sb" true false false true)"
     assert_true "[ ! -e '$sb/gh_called' ]" "no tag → gh release create is NOT invoked"
-    assert_not_contains "$out" "release.yml will publish" "no tag → does not claim CI will publish"
+    assert_not_contains "$out" "Waiting for release.yml" "no tag → does not wait on CI"
     assert_contains "$out" "To complete the release" "manual-steps header emitted when not fully automated"
     assert_contains "$out" "git tag -a v9.9.9" "manual-steps lists the tag command"
 }
@@ -145,7 +184,7 @@ test_git_automation_push_no_tag_skips_release() {
     # no release of any kind is created (distinct code path from no-push/no-tag).
     out="$(run_git_automation "$sb" true false true true)"
     assert_true "[ ! -e '$sb/gh_called' ]" "push without tag → gh release create is NOT invoked"
-    assert_not_contains "$out" "release.yml will publish" "push without tag → no CI-defer message"
+    assert_not_contains "$out" "Waiting for release.yml" "push without tag → no CI-defer message"
     assert_not_contains "$out" "UNSIGNED release" "push without tag → no unsigned-fallback message"
 }
 
@@ -154,7 +193,7 @@ test_git_automation_release_disabled() {
     make_bin_sandbox sb
     out="$(run_git_automation "$sb" true true true false)"
     assert_true "[ ! -e '$sb/gh_called' ]" "AUTO_GITHUB_RELEASE=false → gh is NOT invoked"
-    assert_not_contains "$out" "release.yml will publish" "AUTO_GITHUB_RELEASE=false → no CI-defer message"
+    assert_not_contains "$out" "Waiting for release.yml" "AUTO_GITHUB_RELEASE=false → no CI-defer message"
 }
 
 test_git_automation_unpushed_tag_gh_missing_degrades() {
@@ -219,4 +258,14 @@ test_git_automation_not_a_git_repo() {
     )" || rc=$?
     assert_exit 0 "$rc" "missing .git returns 0 (manual commit required)"
     assert_contains "$out" "Not a git repository" "missing .git prints the guard message"
+}
+
+test_git_automation_manual_path_instructs() {
+    local sb out
+    make_bin_sandbox sb
+    # AC5: without --full-auto the operator watches, so the closing text is an
+    # instruction to confirm, not a claim that publishing happens.
+    out="$(run_git_automation "$sb" false false false true)"
+    assert_contains "$out" "The release does NOT exist" "the manual path says the release does not exist yet"
+    assert_contains "$out" "gh release view v9.9.9" "the manual path gives the confirm command"
 }

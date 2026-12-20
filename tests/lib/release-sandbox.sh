@@ -3,9 +3,9 @@
 # (issue #564 — extracted from tests/validate-release.sh).
 #
 # Sourced by tests/validate-release.sh BEFORE its group fragments under
-# tests/release/. Only the two sandbox constructors used by more than one group
-# live here; a group's own stubs (gc_stub_curl, run_git_automation, ...) stay in
-# that group's fragment.
+# tests/release/. Only helpers used by more than one group live here: the two
+# sandbox constructors and the gh release-verification stub (#1065). A group's
+# own stubs (gc_stub_curl, run_git_automation, ...) stay in that group's fragment.
 #
 # Each sandbox is a fresh subdir under the module-level WORKDIR, so a per-helper
 # RETURN trap (which would fire when the helper returns, before the test body
@@ -56,4 +56,79 @@ make_full_sandbox() {
     command cp -R "$REPO_ROOT/plugins" "$dir/plugins"
     command printf '1.2.3\n' >"$dir/VERSION"
     printf -v "$__out" '%s' "$dir"
+}
+
+# --- gh stub for the release-publish verification (#1065) -------------------
+#
+# Used by 40-git-automation.sh (the --full-auto defer path end to end) and
+# 45-release-verify.sh (verify_ci_release directly), so it lives here.
+
+# A fixed 40-hex commit the git stubs report for `rev-parse v<tag>^{commit}`.
+# shellcheck disable=SC2034  # read by the fragments
+RELEASE_TAG_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+# write_gh_release_stub <stubdir> <sandbox>
+# Writes <stubdir>/gh. Each call is logged to <sandbox>/gh_calls. `release create`
+# touches <sandbox>/gh_called and exits with ghfx/release_create.rc (default 0).
+# Every other `gh A B` reads fixtures under <sandbox>/ghfx/ named A_B:
+#   A_B.err  copied to stderr     A_B.rc  exit status (default 0)
+#   A_B.json the response. The caller's --jq filter is applied with REAL jq, so
+#            the production filter (run selection by headSha, the TSV row, the
+#            failing-job list) is under test, not echoed back by the stub.
+write_gh_release_stub() {
+    local stub="$1" sb="$2"
+    command mkdir -p "$stub" "$sb/ghfx"
+    command cat >"$stub/gh" <<EOF
+#!/bin/sh
+fx="$sb/ghfx"
+printf '%s\n' "\$*" >>"$sb/gh_calls"
+key="\$1_\$2"
+if [ "\$key" = release_create ]; then
+    touch "$sb/gh_called"
+    exit "\$(cat "\$fx/release_create.rc" 2>/dev/null || echo 0)"
+fi
+q="" prev=""
+for a in "\$@"; do
+    [ "\$prev" = "--jq" ] && q="\$a"
+    prev="\$a"
+done
+[ -f "\$fx/\$key.err" ] && cat "\$fx/\$key.err" >&2
+rc="\$(cat "\$fx/\$key.rc" 2>/dev/null || echo 0)"
+[ "\$rc" = 0 ] || exit "\$rc"
+[ -f "\$fx/\$key.json" ] || exit 0
+if [ -n "\$q" ]; then jq -r "\$q" "\$fx/\$key.json"; else cat "\$fx/\$key.json"; fi
+EOF
+    command chmod +x "$stub/gh"
+}
+
+# gh_fixture_run <sandbox> <status> <conclusion> [sha]
+# One release.yml run (id 42) at <sha> (default RELEASE_TAG_SHA), served by both
+# `run list` and `run view`. A failed conclusion gives it a failed `validate`
+# job and a skipped `publish` job, which is the v0.15.0 shape.
+gh_fixture_run() {
+    local sb="$1" st="$2" concl="$3" sha="${4:-$RELEASE_TAG_SHA}"
+    local jobs='[{"name":"validate","conclusion":"success"},{"name":"publish","conclusion":"success"}]'
+    [ "$concl" = success ] || [ -z "$concl" ] ||
+        jobs='[{"name":"Validate tagged tree (10-portability)","conclusion":"'"$concl"'"},{"name":"Publish GitHub Release","conclusion":"skipped"}]'
+    local run='{"databaseId":42,"headSha":"'"$sha"'","status":"'"$st"'","conclusion":"'"$concl"'","url":"https://github.com/joshjhall/librarian/actions/runs/42","jobs":'"$jobs"'}'
+    command mkdir -p "$sb/ghfx"
+    command printf '[%s]\n' "$run" >"$sb/ghfx/run_list.json"
+    command printf '%s\n' "$run" >"$sb/ghfx/run_view.json"
+}
+
+# gh_fixture_release <sandbox> <version> <asset-name...>
+# The Release object for v<version> with exactly the named assets.
+gh_fixture_release() {
+    local sb="$1" v="$2" assets="" a
+    shift 2
+    for a in "$@"; do assets="$assets${assets:+,}{\"name\":\"$a\"}"; done
+    command mkdir -p "$sb/ghfx"
+    command printf '{"tagName":"v%s","assets":[%s]}\n' "$v" "$assets" >"$sb/ghfx/release_view.json"
+}
+
+# gh_fixture_published <sandbox> <version>
+# The happy path: a green run at the tag's commit plus both signed assets.
+gh_fixture_published() {
+    gh_fixture_run "$1" completed success
+    gh_fixture_release "$1" "$2" "librarian-$2.tar.gz" "librarian-$2.tar.gz.sigstore.json"
 }

@@ -50,6 +50,7 @@ source_fragments "$SCRIPT_DIR/release" \
     20-release-e2e.sh \
     30-release-notes.sh \
     40-git-automation.sh \
+    45-release-verify.sh \
     50-changelog.sh \
     60-git-cliff-install.sh \
     70-stamp-versions.sh \
@@ -84,6 +85,19 @@ run_fragment_test test_git_automation_gh_release_failure_degrades "git-automatio
 run_fragment_test test_git_automation_push_failure_aborts "git-automation: a failed branch push aborts with exit 1"
 run_fragment_test test_git_automation_tag_push_failure_aborts "git-automation: a failed tag push aborts with exit 1"
 run_fragment_test test_git_automation_not_a_git_repo "git-automation: missing .git returns 0 with a manual-commit notice"
+run_fragment_test test_git_automation_pushed_tag_unverified_exits_nonzero "git-automation: --full-auto exits 1 when release.yml was cancelled"
+run_fragment_test test_git_automation_pushed_tag_gh_missing_not_verified "git-automation: --full-auto without gh exits 2, never claims success"
+run_fragment_test test_git_automation_manual_path_instructs "git-automation: the manual path instructs the operator to confirm the release"
+
+run_fragment_test test_release_verify_success "verify-publish: green run + both assets verifies (exit 0)"
+run_fragment_test test_release_verify_run_failed "verify-publish: failed run exits 1 naming the run and failing job"
+run_fragment_test test_release_verify_run_cancelled "verify-publish: cancelled run exits 1"
+run_fragment_test test_release_verify_assets_missing_despite_green "verify-publish: green run with a missing asset exits 1"
+run_fragment_test test_release_verify_release_missing_despite_green "verify-publish: green run with no Release exits 1"
+run_fragment_test test_release_verify_gh_absent "verify-publish: gh absent exits 2 (unverified)"
+run_fragment_test test_release_verify_timeout_still_running "verify-publish: deadline mid-run exits 2 as still running"
+run_fragment_test test_release_verify_ignores_run_at_other_commit "verify-publish: selects the run at the tag's commit, not the newest"
+run_fragment_test test_release_verify_no_run_at_tag_commit "verify-publish: no run at the tag's commit exits 2"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
 run_fragment_test test_changelog_git_cliff_absent_returns_1_untouched "changelog: git-cliff unavailable returns 1 and leaves CHANGELOG.md untouched"

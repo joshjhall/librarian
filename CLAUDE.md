@@ -673,6 +673,10 @@ Because keyless signing needs the CI OIDC token, `release.yml` is the canonical
 signed publisher; `bin/release.sh --full-auto` deliberately skips its local
 `gh release create` once the tag is pushed (see
 `bin/lib/release/git-automation.sh`) so it never races an unsigned release past
-CI. That published tag is what
+CI. Deferring to CI is not the same as CI succeeding (#1065), so after the push
+it **waits for that run** and checks that the Release and both assets exist
+(`bin/lib/release/verify-publish.sh`). It exits 1 on an observed failure and 2
+when it cannot observe the outcome (no `gh`, or the run is still going at
+`RELEASE_VERIFY_TIMEOUT`). Only a verified release exits 0. That published tag is what
 [containers#608](https://github.com/joshjhall/containers/issues/608)'s
 `LIBRARIAN_REF` discovers via `releases/latest`.
