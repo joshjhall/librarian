@@ -80,8 +80,14 @@ if [ ! -e "$src" ]; then
     echo "stub: no fixture for $ep" >&2
     exit 1
 fi
+# An unset/unreadable lib is a recorded crash too, never a bare exit 1.
+[ -r "${CWG_FIELDS_LIB:-}" ] || {
+    echo "$ep [-]: <field check crashed> CWG_FIELDS_LIB unset or unreadable" >>"$fx/field-violations"
+    echo "stub: CWG_FIELDS_LIB unset or unreadable" >&2
+    exit 70
+}
 # shellcheck source=tests/lib/glab-fields.sh
-. "${CWG_FIELDS_LIB:?}"
+. "$CWG_FIELDS_LIB"
 kind="$(glab_field_kind "$ep")"
 bad="$(glab_field_check "${CWG_FIELDS:?}" "$kind" "$src")" || {
     echo "$ep [$kind]: <field check crashed>" >>"$fx/field-violations"

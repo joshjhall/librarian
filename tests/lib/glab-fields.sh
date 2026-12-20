@@ -10,10 +10,14 @@
 
 # glab_field_kind ENDPOINT — the allowlist row an `glab api` endpoint answers
 # with, or `-` for an endpoint with no row (whose JSON is then refused, so a new
-# endpoint forces a measurement). A query string is ignored.
+# endpoint forces a measurement). A query string is ignored. A `case` `*` also
+# matches `/`, so every MR sub-resource but the measured `pipelines` is caught
+# by its own arm BEFORE the bare-MR one — `merge_requests/7/approvals` is a new
+# endpoint, not an MR.
 glab_field_kind() {
     case "${1%%\?*}" in
         projects/:id/merge_requests/*/pipelines) printf 'mr_pipelines' ;;
+        projects/:id/merge_requests/*/*) printf '%s' - ;;
         projects/:id/merge_requests/*) printf 'mr' ;;
         projects/:id/pipelines) printf 'pipelines' ;;
         projects/:id) printf 'project' ;;

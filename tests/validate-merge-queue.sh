@@ -165,8 +165,15 @@ viol="${MQ_VIOLATIONS:-$sb/field-violations}"
 printf '%s\n' "$*" >>"$sb/glab.log"
 # serve EP SRC — check SRC's keys against EP's measured row, then print it.
 serve() {
+    # An unset/unreadable lib is a recorded crash too — a bare `:?` would exit 1,
+    # which merge-queue.sh reads as an ordinary glab failure.
+    [ -r "${MQ_FIELDS_LIB:-}" ] || {
+        echo "$1 [-]: <field check crashed> MQ_FIELDS_LIB unset or unreadable" >>"$viol"
+        echo "stub: MQ_FIELDS_LIB unset or unreadable" >&2
+        exit 70
+    }
     # shellcheck source=tests/lib/glab-fields.sh
-    . "${MQ_FIELDS_LIB:?}"
+    . "$MQ_FIELDS_LIB"
     local kind bad
     kind="$(glab_field_kind "$1")"
     bad="$(glab_field_check "${MQ_FIELDS:?}" "$kind" "$2")" || {
@@ -1116,6 +1123,27 @@ test_glab_stub_check_crash_is_loud() {
     assert_equals "" "$served" "and the unchecked fixture is never served"
     assert_contains "$(command cat "$viol" 2>/dev/null)" "<field check crashed>" \
         "the crash is recorded"
+    # An unset lib is the same recorded crash, never a bare exit 1.
+    command rm -f "$viol"
+    rc=0
+    MQ_VIOLATIONS="$viol" MQ_FIELDS_LIB="" "$STUB_BIN/glab" api "projects/:id/merge_requests/7" \
+        >/dev/null 2>&1 || rc=$?
+    assert_exit 70 "$rc" "an unset MQ_FIELDS_LIB -> exit 70"
+    assert_contains "$(command cat "$viol" 2>/dev/null)" "MQ_FIELDS_LIB unset" "and is recorded"
+}
+
+test_glab_stub_refuses_unmeasured_mr_subresource() {
+    # `case` `*` matches `/`: an MR sub-resource other than the measured
+    # pipelines list must read as a new endpoint, not as an MR (#1479 review).
+    reset_logs
+    local rc=0 viol="$SB/expected-violations"
+    command rm -f "$viol"
+    printf '{"iid":7,"state":"opened"}\n' >"$SB/glab_mr"
+    MQ_VIOLATIONS="$viol" "$STUB_BIN/glab" api "projects/:id/merge_requests/7/approvals" \
+        >/dev/null 2>&1 || rc=$?
+    assert_exit 1 "$rc" "MR-row keys on an unmeasured MR sub-resource are refused"
+    assert_contains "$(command cat "$viol" 2>/dev/null)" "[-]: <no measured row for this endpoint>" \
+        "as an endpoint with no measured row"
 }
 
 test_glab_stub_default_records_to_shared_file() {
@@ -1180,6 +1208,7 @@ run_test test_arm_gitlab_reads_merge_when_pipeline_succeeds "arm (GitLab): merge
 run_test test_never_server_side_rebase "no server-side rebase anywhere (AC5)"
 run_test test_glab_stub_refuses_unreal_field "glab stub: a fixture key real GitLab does not return is refused (#1479)"
 run_test test_glab_stub_check_crash_is_loud "glab stub: a field check that cannot run refuses and records"
+run_test test_glab_stub_refuses_unmeasured_mr_subresource "glab stub: an unmeasured MR sub-resource is not read as an MR"
 run_test test_glab_stub_default_records_to_shared_file "glab stub: with MQ_VIOLATIONS unset a refusal lands in the shared file"
 run_test test_no_case_served_an_unreal_field "glab stub: no case served a field real GitLab does not return"
 
