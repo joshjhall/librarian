@@ -93,20 +93,34 @@ test_release_verify_cosign_rejects() {
 }
 
 # cosign exits 1 when it cannot reach the TUF CDN too, with the same rc as a
-# tampered blob. Measured with a dead proxy and an empty TUF cache. That is
-# "could not check" (2), never "the release is bad" (1).
+# tampered blob. That is "could not check" (2), never "the release is bad" (1).
+# Each message is verbatim from cosign v3.1.6 against the real v0.22.0 (#1482):
+# a dead proxy, a 403 from the TUF CDN, and a proxy whose name does not resolve.
+# A good blob and a TAMPERED blob printed the same line in every case: the TUF
+# refresh runs before signature verification, so offline no verdict is reached.
+# With a bundle cosign contacts only the TUF CDN (never Rekor, Fulcio or the
+# TSA), so no other transport error exists to be wrapped in a verdict string.
+# docs/verification/cosign-transport-errors-e2e-1482.md holds the matrix.
 test_release_verify_cosign_network_error_unverified() {
     need_jq || return 0
-    local sb out rc=0
-    make_bin_sandbox sb
-    gh_fixture_published "$sb" 9.9.9
-    command printf 'WARNING: something unrelated\n%s\n' 'Error: setting trusted material: getting trusted root from TUF for new bundle verification: error getting live trusted root: failed to create TUF client failed to load metadata: tuf refresh failed: Get "https://tuf-repo-cdn.sigstore.dev/17.root.json": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused' >"$sb/ghfx/cosign.out"
-    command printf '1\n' >"$sb/ghfx/cosign.rc"
-    out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
-    assert_exit 2 "$rc" "cosign offline → exit 2, not a failed release"
-    assert_contains "$out" "could not reach a verdict (exit 1), so the signature was NOT verified" "states the signature was not checked"
-    assert_contains "$out" "tuf refresh failed" "quotes cosign's Error line past a leading warning"
-    assert_not_contains "$out" "signature verification FAILED" "a network error never reads as a bad signature"
+    local sb out rc msg i=0
+    local pfx='Error: setting trusted material: getting trusted root from TUF for new bundle verification: error getting live trusted root: failed to create TUF client failed to load metadata: tuf refresh failed: Get "https://tuf-repo-cdn.sigstore.dev/17.root.json": '
+    for msg in \
+        "${pfx}proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused" \
+        "${pfx}Forbidden" \
+        "${pfx}proxyconnect tcp: dial tcp: lookup nonexistent.invalid on 127.0.0.11:53: no such host"; do
+        i=$((i + 1))
+        make_bin_sandbox sb
+        gh_fixture_published "$sb" 9.9.9
+        command printf 'WARNING: something unrelated\n%s\nerror during command execution: …\n' "$msg" >"$sb/ghfx/cosign.out"
+        command printf '1\n' >"$sb/ghfx/cosign.rc"
+        rc=0
+        out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
+        assert_exit 2 "$rc" "transport $i: cosign offline → exit 2, not a failed release"
+        assert_contains "$out" "could not reach a verdict (exit 1), so the signature was NOT verified" "transport $i: states the signature was not checked"
+        assert_contains "$out" "tuf refresh failed" "transport $i: quotes cosign's Error line past a leading warning"
+        assert_not_contains "$out" "signature verification FAILED" "transport $i: a network error never reads as a bad signature"
+    done
 }
 
 test_release_verify_cosign_unknown_error_unverified() {

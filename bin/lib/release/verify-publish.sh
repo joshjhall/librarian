@@ -294,6 +294,13 @@ EOF
     #   wrong issuer    (same line, "expected issuer value …")
     #   cert-less bundle  bundle does not contain cert for verification …
     #   offline         … tuf refresh failed: Get "https://tuf-repo-cdn…": … connection refused
+    #                   (or "…: Forbidden", or "…: no such host")
+    # No transport error can arrive wrapped in a verdict (#1482, cosign v3.1.6).
+    # With a bundle, cosign contacts only the TUF CDN, never Rekor, Fulcio or the
+    # TSA. It refreshes TUF on every run, even with a fresh cache, in "setting
+    # trusted material", BEFORE it checks the signature. So offline, a tampered
+    # blob prints the same tuf line as a good one: docs/verification/
+    # cosign-transport-errors-e2e-1482.md.
     # Quote the line that decided it, not line 1: cosign may print a warning
     # before its error. `grep -m 1` reads a file, so no SIGPIPE/pipefail risk.
     # The quoted line can carry values from the downloaded certificate (the
