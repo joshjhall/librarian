@@ -620,6 +620,30 @@ test_suite_split_lost_test_at_nontest_paths() {
         "non-test paths: the report NAMES the lost test case (#1495)"
 }
 
+# The LEFT operand of the OR: the snapshot already sits at a test path (a copy
+# kept under tests/) while the results do not. Every other #1495 case has a
+# non-test snapshot, so dropping `is_test_file(original)` would pass them all.
+# With it, the original counts its test code (18); without it, the original
+# would classify by results[0] and read 6 with an "excluded" note.
+test_suite_split_snapshot_at_test_path() {
+    setup_suite_split_fixtures
+    local orig kept moved
+    orig="$SS_DIR/tests/snapshot-before.sh"
+    kept="$SS_DIR/snap/kept.sh"
+    moved="$SS_DIR/snap/moved.sh"
+    command cp "$SS_ORIG" "$orig"
+    command cp "$SS_KEPT" "$kept"
+    command cp "$SS_MOVED" "$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "18 -> 6 production LOC" \
+        "test-path snapshot: the original is classified by its own path (#1495)"
+    assert_not_contains "$VERIFY_OUT" "excluded from LOC" \
+        "test-path snapshot: no exclusion note when the original is a test file (#1495)"
+    assert_contains "$VERIFY_OUT" "all 5 top-level unit(s) preserved (3 test)" \
+        "test-path snapshot: every unit is still checked (#1495)"
+}
+
 test_rust_split_is_verified_by_unit_name() {
     local orig kept moved lossy
     orig="$WORKDIR/rs-orig.rs"
@@ -1182,6 +1206,7 @@ run_test test_non_testfile_suites_count_as_units_not_loc "Non-test path: describ
 run_test test_suite_split_counts_test_units "Suite split: test_* units counted; temp snapshot classified by real path (#1495)"
 run_test test_suite_split_lost_test_is_detected "Suite split: a dropped test_* case is named as lost (#1495)"
 run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test paths: a dropped test_* is still lost (#1495)"
+run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"
 run_test test_rust_midfile_test_region_in_production_loc "Check 1 (rust): a mid-file test module excludes only itself (#727)"
