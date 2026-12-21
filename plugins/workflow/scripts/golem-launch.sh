@@ -685,9 +685,12 @@ launch_line() {
     # SKILL.md Phase D / mode-protocol.md § Supervised launch. `sh -c` as its
     # own argv words: tmux execs a multi-word command directly but hands a
     # single string to the operator's default-shell, which may be fish/csh (#1159).
-    local model_flag id orch_env="" stamps="" opt val sess
+    local model_flag id orch_env="" stamps="" opt val sess repo
     # Repo-scoped session name (#1357): `golem-N` alone collided across repos.
     sess="$(golem_session_name "$n" "$root")" || return 1
+    # The same key rides GOLEM_REPO into every event the golem emits (#1467).
+    # golem_repo_id's alphabet is [A-Za-z0-9_-], so it is unquoted.
+    repo="$(golem_repo_id "$root")" || return 1
     model_flag="$(golem_model_flag)"
     # Owner stamps (#1360): the same -e and session options `launch` sets,
     # chained after the new-session so a pasted runbook line records the owner
@@ -700,7 +703,7 @@ launch_line() {
         [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =$sess: $opt $(_sh_quote "$val")"
     done < <(golem_stamps "$id" "$root")
     command printf '%s' \
-        "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
+        "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
 }
 
 # golem_stamps <id> <root> — the tmux session options a golem is stamped with
@@ -862,6 +865,12 @@ case "$cmd" in
         resolve_auth_token
         auth_url="${ANTHROPIC_BASE_URL:-$RESOLVED_BASE_URL}"
         env_args=(-e "GOLEM_ID=golem-$N")
+        # GOLEM_ID stays repo-local; GOLEM_REPO is the cross-repo half of the
+        # golem's identity, stamped as `repo` on every event it emits (#1467).
+        # The SAME constructor as the session name, so the two always agree.
+        if GOLEM_REPO_ID="$(golem_repo_id "$root")"; then
+            env_args+=(-e "GOLEM_REPO=$GOLEM_REPO_ID")
+        fi
         # The owning orchestrator (#1360, golem-owner.sh) rides an explicit -e so
         # the golem's own feed events carry it. No identity (a human) ⇒ no var.
         orch_id="$(owner_self)"

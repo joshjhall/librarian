@@ -4,7 +4,7 @@
 # golem-launch.sh stamps a golem's owning orchestrator into its env as
 # GOLEM_ORCHESTRATOR; the hook copies it onto every feed line as `orchestrator`,
 # so a reader can tell whose golem raised a gate. Unset, the field is OMITTED,
-# keeping an unowned golem's line exactly the pre-#1360 four keys.
+# keeping an unowned golem's line exactly the pre-#1360 keys (plus `repo`, #1467).
 #
 # Sourced by tests/validate-golem-notify.sh after tests/lib/golem-notify-sandbox.sh
 # (new_sandbox, assert_valid_json). This fragment only DEFINES test functions.
@@ -64,9 +64,9 @@ test_orchestrator_field_omitted_when_unset() {
     for mode in jq nojq; do
         _run_notify_orch "$sb" - "$mode"
         assert_valid_json "$NOTIFY_LINE" "$mode: control: an unowned line was written"
-        assert_equals "event,golem,message,ts" \
+        assert_equals "event,golem,message,repo,ts" \
             "$(command printf '%s' "$NOTIFY_LINE" | jq -r 'keys | join(",")')" \
-            "$mode: an unowned line has exactly the pre-#1360 keys"
+            "$mode: an unowned line has exactly the pre-#1360 keys plus repo (#1467)"
         _run_notify_orch "$sb" "" "$mode"
         assert_equals "false" "$(command printf '%s' "$NOTIFY_LINE" | jq 'has("orchestrator")')" \
             "$mode: a set-but-empty owner is omitted too"

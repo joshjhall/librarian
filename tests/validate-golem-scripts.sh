@@ -404,6 +404,7 @@ run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_roo
 
 # 31-config-session-name.sh (#1357)
 run_fragment_test test_config_session_name_shape "config.sh: golem_session_name is golem-<repo-key>-N, deterministic (#1357)"
+run_fragment_test test_config_repo_id_is_the_session_key "config.sh: golem_repo_id is the session name's key, basename-safe (#1467)"
 run_fragment_test test_config_session_name_same_basename_distinct "config.sh: two roots sharing a basename get distinct session names (#1357)"
 run_fragment_test test_config_session_name_sanitized_for_tmux "config.sh: the session name carries no . or : tmux would rewrite (#1357)"
 run_fragment_test test_config_session_name_defaults_to_repo_root "config.sh: golem_session_name defaults to repo_root (#1357)"
@@ -853,6 +854,7 @@ run_fragment_test test_owner_mode_fix_skips_peer_golem "golem-mode-check: --fix 
 run_fragment_test test_owner_mode_fix_skips_unknown_golem "golem-mode-check: --fix reports, never corrects, an unknown-owner golem (#1360)"
 run_fragment_test test_owner_mode_fix_corrects_own_golem "golem-mode-check: --fix still corrects my own golem (#1360)"
 run_fragment_test test_owner_override_action_sanitized_without_jq "ownership (#1360): a quote-bearing --action cannot forge or break a no-jq override feed line"
+run_fragment_test test_owner_override_line_carries_repo "ownership: an override feed line carries repo, the session key, on both encoders (#1467)"
 run_fragment_test test_owner_invalid_identity_fails_closed "ownership (#1360): a set-but-invalid identity fails closed, never reads as a human"
 run_fragment_test test_owner_prose_writes_name_the_guard "ownership (#1360): rebase, train-merge and pool-prune protocol steps run the owner guard first"
 run_fragment_test test_owner_require_refuses_invalid_identity "ownership (#1360): owner_require refuses a set-but-invalid identity on owned and unknown golems"

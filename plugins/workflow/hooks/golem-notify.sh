@@ -19,6 +19,8 @@
 # Input  (stdin):  Notification hook JSON, e.g. {"message":"...", ...}
 # Output (feed):   {"ts","golem","event":"gate|idle|escalation|dead-end|resolved|reaped","message"}
 #                  plus "orchestrator" when GOLEM_ORCHESTRATOR is set (#1360)
+#                  plus "repo" — the golem's repo key, unique across repos where
+#                  "golem" (golem-N) is not (#1467; see the `repo` block below)
 #
 # The `event` kind separates a real permission gate (a human decision the
 # orchestrator must surface) from a transient between-turn idle: Claude Code
@@ -281,6 +283,37 @@ if [ -z "$golem" ]; then
     esac
 fi
 
+# `repo` (#1467): the cross-repo half of the golem's identity. `golem` above is
+# `golem-N`, unique only per repo, so two repos' golem #16 POST identical ids to a
+# host-level sink or the event listener's merged feed. Every line therefore also
+# carries the repo key that names the golem's tmux session (config.sh
+# golem_repo_id: `<basename sanitized to [A-Za-z0-9_-]>-<djb2 of the root>`).
+#
+#   1. GOLEM_REPO, stamped by golem-launch.sh from that one constructor — so a
+#      launched golem's `repo` equals its session key exactly, even where this
+#      hook's root would resolve differently (a submodule checkout).
+#   2. Else derived from the main `root` resolved above: the INLINE TWIN of
+#      golem_repo_id + _golem_str_hash (this hook sources nothing). Covers a
+#      solo /workflow:golem and a container golem. Parity with config.sh is
+#      pinned by tests/golem-notify/70-repo-key.sh.
+#
+# Reduced to the key alphabet either way, so neither encoder path escapes it.
+_repo_hash() {
+    local LC_ALL=C s="$1" h=5381 i c
+    for ((i = 0; i < ${#s}; i++)); do
+        printf -v c '%d' "'${s:i:1}"
+        h=$(((h * 33 + (c & 255)) & 4294967295))
+    done
+    printf '%s' "$h"
+}
+repo="${GOLEM_REPO:-}"
+repo="${repo//[!A-Za-z0-9_-]/}"
+if [ -z "$repo" ]; then
+    _rr="${root%/}"
+    _rb="${_rr##*/}"
+    [ -n "$_rr" ] && repo="${_rb//[!A-Za-z0-9_-]/_}-$(_repo_hash "$_rr")"
+fi
+
 ts="$("$DATE" -u +%FT%TZ)"
 
 # Build the classified {ts, golem, event, message} JSON line ONCE, then fan the
@@ -295,14 +328,15 @@ ts="$("$DATE" -u +%FT%TZ)"
 #
 # `orchestrator` (#1360): the golem's owning orchestrator, stamped into its env as
 # GOLEM_ORCHESTRATOR by golem-launch.sh. Reduced to golem-owner.sh's id alphabet
-# (so neither path needs to escape it) and OMITTED when empty, keeping an unowned
-# golem's line byte-identical to the pre-#1360 shape. Inline, not sourced from
+# (so neither path needs to escape it) and OMITTED when empty, so an unowned
+# golem's line gains no `orchestrator` key (only `repo`, #1467). Inline, not sourced from
 # golem-owner.sh: this hook sources nothing (it must never block the golem).
 orch="$(printf '%s' "${GOLEM_ORCHESTRATOR:-}" | LC_ALL=C "$TR" -cd 'A-Za-z0-9_.:-')"
 if command -v jq >/dev/null 2>&1; then
     line="$(jq -cn --arg ts "$ts" --arg golem "$golem" --arg event "$event" --arg message "$message" \
-        --arg orch "$orch" \
+        --arg orch "$orch" --arg repo "$repo" \
         '{ts: $ts, golem: $golem, event: $event, message: $message}
+         + (if $repo == "" then {} else {repo: $repo} end)
          + (if $orch == "" then {} else {orchestrator: $orch} end)' 2>/dev/null || true)"
 else
     # No jq: hand-roll the JSON. The message / golem id originate from the
@@ -319,6 +353,7 @@ else
     line="$(printf '{"ts":"%s","golem":"%s","event":"%s","message":"%s"}' \
         "$ts" "${golem_safe//\"/\\\"}" "$event" "${message_safe//\"/\\\"}")"
     # $orch is already reduced to a quote-free alphabet above.
+    [ -n "$repo" ] && line="${line%\}},\"repo\":\"$repo\"}"
     [ -n "$orch" ] && line="${line%\}},\"orchestrator\":\"$orch\"}"
 fi
 

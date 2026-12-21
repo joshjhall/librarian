@@ -613,9 +613,9 @@ _run_launch_unowned() {
     RUN_RC=$_rc
 }
 
-# No cache, no op, no ref → no injection, no warning, exit 0. The dispatch is
-# byte-identical to pre-#244 (only GOLEM_ID in the env args) when there is no
-# orchestrator identity either (#1360).
+# No cache, no op, no ref → no injection, no warning, exit 0. The env args are
+# only the golem's identity — GOLEM_ID plus its repo key GOLEM_REPO (#1467) —
+# when there is no orchestrator identity either (#1360).
 test_launch_auth_no_source_no_injection() {
     local sb log argv
     new_sandbox sb
@@ -627,8 +627,10 @@ test_launch_auth_no_source_no_injection() {
     assert_contains "$log" "new-session -d -s $(sb_session "$sb" 7)" "control: the tmux argv was logged"
     assert_not_contains "$log" "golem-auth." "no token file is handed to tmux when none resolves"
     assert_not_contains "$RUN_OUT" "WARNING" "no warning when there is no cache marker"
-    assert_equals "1" "$(command printf '%s\n' "$argv" | command grep -c '^-e$')" \
-        "exactly one -e (GOLEM_ID) with no identity and no token (#1360)"
+    assert_equals "2" "$(command printf '%s\n' "$argv" | command grep -c '^-e$')" \
+        "exactly two -e (GOLEM_ID, GOLEM_REPO) with no identity and no token (#1360, #1467)"
+    assert_contains "$argv" "GOLEM_REPO=$(sb_repo_id "$sb")" \
+        "launch stamps the repo key golem_repo_id derives — the session name's key (#1467)"
     assert_not_contains "$log" "GOLEM_ORCHESTRATOR" "no owner env var with no identity (#1360)"
     assert_not_contains "$log" "@golem_orchestrator" "no owner option with no identity (#1360)"
     assert_contains "$log" "set-option -t =$(sb_session "$sb" 7): @golem_status_dir " \
