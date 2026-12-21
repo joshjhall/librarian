@@ -320,6 +320,23 @@ test_release_verify_require_cosign_present() {
     assert_contains "$out" "signature verified with cosign verify-blob" "states the signature was verified"
 }
 
+# The knob governs only a MISSING cosign. A cosign that ran and rejected the
+# bundle is an observed failure: exit 1 exactly as without the knob, never the
+# knob's "could not check" exit 2 (#1492).
+test_release_verify_require_cosign_rejected() {
+    need_jq || return 0
+    local sb out rc=0
+    make_bin_sandbox sb
+    gh_fixture_published "$sb" 9.9.9
+    command printf '%s\n' 'Error: failed to verify signature: could not verify message: invalid signature when validating ASN.1 encoded signature' >"$sb/ghfx/cosign.out"
+    command printf '1\n' >"$sb/ghfx/cosign.rc"
+    out="$(RELEASE_VERIFY_REQUIRE_COSIGN=1 RV_COSIGN=stub run_verify "$sb")" || rc=$?
+    assert_exit 1 "$rc" "knob set + cosign rejects the bundle → still exit 1"
+    assert_contains "$out" "signature verification FAILED" "states the signature failed"
+    assert_not_contains "$out" "RELEASE_VERIFY_REQUIRE_COSIGN=1, but cosign" "the knob's message never replaces the rejection"
+    assert_not_contains "$out" "Release v9.9.9 published:" "never claims success"
+}
+
 # Only 0 and 1 are accepted. A typo must not silently read as "off".
 test_release_verify_require_cosign_bad_value() {
     local sb out rc val

@@ -133,6 +133,7 @@ run_fragment_test test_release_verify_require_cosign_absent "verify-publish: REL
 run_fragment_test test_release_verify_require_cosign_observed_failure_wins "verify-publish: RELEASE_VERIFY_REQUIRE_COSIGN=1 keeps an observed failure at exit 1"
 run_fragment_test test_release_verify_require_cosign_off_unchanged "verify-publish: RELEASE_VERIFY_REQUIRE_COSIGN unset/empty/0 keeps exit 0"
 run_fragment_test test_release_verify_require_cosign_present "verify-publish: RELEASE_VERIFY_REQUIRE_COSIGN=1 with cosign verifying exits 0"
+run_fragment_test test_release_verify_require_cosign_rejected "verify-publish: RELEASE_VERIFY_REQUIRE_COSIGN=1 with cosign rejecting still exits 1"
 run_fragment_test test_release_verify_require_cosign_bad_value "verify-publish: a RELEASE_VERIFY_REQUIRE_COSIGN other than 0/1 exits 2"
 
 run_fragment_test test_changelog_skip_leaves_file_untouched "changelog: --skip-changelog returns 0 and leaves CHANGELOG.md untouched"
