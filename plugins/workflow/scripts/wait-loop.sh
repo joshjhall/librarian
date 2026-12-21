@@ -118,10 +118,14 @@ wl_python_reducer() {
 
 # wl_capture OUT ERR CMD… — CMD with stdout and stderr in SEPARATE files, so a
 # CLI's stderr warning never reaches the text a parser reads (#1424's shape).
+# `exec`, because bounded_run signals the pid it backgrounded: without it that
+# pid is this function's subshell, and a timed-out CMD would outlive the TERM and
+# keep running after the waiter reported a tool error. Only ever run it through
+# bounded_run, which backgrounds it.
 wl_capture() {
     local out="$1" err="$2"
     shift 2
-    "$@" >"$out" 2>"$err"
+    exec "$@" >"$out" 2>"$err"
 }
 
 # wl_bounded SECS OUT ERR CMD… — one bounded probe call (SECS is normally
@@ -139,12 +143,24 @@ wl_bounded() {
 # wl_validate — the shared knobs. Call after the waiter's own parse.
 wl_validate() {
     wl_is_pos_int "$WL_PROBE_TIMEOUT" || wl_die_usage "LIBRARIAN_WAIT_PROBE_TIMEOUT must be a positive integer, got '$WL_PROBE_TIMEOUT'"
+    local hrc=0 decision
     wl_is_nonneg_int "$WL_INTERVAL" || wl_die_usage "--interval must be a non-negative integer, got '$WL_INTERVAL'"
+    # 10# strips leading zeros: `$(( ))` reads 09 as bad octal, and dying there
+    # exits 1, which the contract says means "the thing failed".
+    WL_INTERVAL="$((10#$WL_INTERVAL))"
     if [ -n "$WL_LEVEL" ]; then
         wl_is_nonneg_int "$WL_CARRIED_MIN" || wl_die_usage "--elapsed-min must be a non-negative integer, got '$WL_CARRIED_MIN'"
         wl_is_nonneg_int "$WL_EXT_USED" || wl_die_usage "--extensions-used must be a non-negative integer, got '$WL_EXT_USED'"
+        WL_CARRIED_MIN="$((10#$WL_CARRIED_MIN))"
+        WL_EXT_USED="$((10#$WL_EXT_USED))"
+        # Ask the helper once up front: it owns the --level and env rules, and a
+        # bad value must be refused even when the first poll would pass.
+        decision="$("$WL_DIR/ci-wait-timeout.sh" check --elapsed-min 0 --level "$WL_LEVEL" 2>&1)" || hrc=$?
+        [ "$hrc" -ne 2 ] || wl_die_usage "$decision"
+        [ "$hrc" -eq 0 ] || wl_die_tool "ci-wait-timeout.sh failed (exit $hrc): $decision"
     else
         wl_is_pos_int "$WL_TIMEOUT" || wl_die_usage "--timeout must be a positive integer (seconds), got '$WL_TIMEOUT'"
+        WL_TIMEOUT="$((10#$WL_TIMEOUT))"
     fi
     bounded_run_available ||
         wl_die_tool "cannot bound probe calls on this host (bounded_run unavailable)"

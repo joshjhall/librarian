@@ -24,8 +24,9 @@ wc_inspect() {
 
 # wc_run ARGS… — run the waiter with the fast ceiling. Word-splits WC_FAST.
 wc_run() {
+    # WC_FAST first, so a case can override it: the last flag wins.
     # shellcheck disable=SC2086  # WC_FAST is two flag pairs
-    run_waiter wait-container.sh "$@" $WC_FAST
+    run_waiter wait-container.sh $WC_FAST "$@"
 }
 
 test_wait_container_healthy() {
@@ -75,7 +76,7 @@ test_wait_container_fail_beats_pending() {
 test_wait_container_starting() {
     new_case
     wfx "$WC_ARGV web" "$(wc_inspect web running starting)"
-    wc_run web
+    WF_FAST_CLOCK=1 wc_run web
     assert_exit 9 "$RC" "starting at the ceiling is exit 9 ($ERR)"
     assert_equals pending "$(val result)" "result=pending"
 }
@@ -84,18 +85,23 @@ test_wait_container_not_created_yet() {
     new_case
     wfx "$WC_ARGV web" 1 .rc
     wfx "$WC_ARGV web" 'Error: No such object: web' .err
-    wc_run web
+    WF_FAST_CLOCK=1 wc_run web
     assert_exit 9 "$RC" "not created yet is pending, exit 9 ($ERR)"
     assert_equals "web:absent" "$(val detail)" "detail says absent"
+    new_case
+    wfx "$WC_ARGV web" 1 .rc
+    wfx "$WC_ARGV web" 'Error response from daemon: No such container: web' .err
+    WF_FAST_CLOCK=1 wc_run web
+    assert_exit 9 "$RC" "the other 'No such container' wording is pending too ($ERR)"
 }
 
 test_wait_container_becomes_healthy() {
-    # A roomy ceiling: it returns on poll 2 (~1 s), and a loaded box must not
+    # A roomy ceiling: it returns on poll 2 at once, and a loaded box must not
     # reach the ceiling before that poll.
     new_case
     wfx "$WC_ARGV web" "$(wc_inspect web running starting)"
     wfx "$WC_ARGV web" "$(wc_inspect web running healthy)" .2
-    wc_run web --timeout 20
+    wc_run web --timeout 20 --interval 0
     assert_exit 0 "$RC" "starting then healthy is exit 0 ($ERR)"
     assert_equals 2 "$(val polls)" "passed on the second poll"
 }
@@ -127,6 +133,11 @@ test_wait_container_usage() {
     new_case
     run_waiter wait-container.sh web --incus ""
     assert_exit 2 "$RC" "empty --incus is exit 2 ($ERR)"
+    run_waiter wait-container.sh web --incus --project=x
+    assert_exit 2 "$RC" "an --incus value incus would read as an option is exit 2 ($ERR)"
+    run_waiter wait-container.sh web --incus "a b"
+    assert_exit 2 "$RC" "a space in the instance name is exit 2 ($ERR)"
+    assert_equals "" "$(command cat "$WF_FX/calls")" "a bad instance name calls no CLI"
     new_case
     run_waiter wait-container.sh "web;rm" --incus box
     assert_exit 2 "$RC" "a name with ';' is exit 2 ($ERR)"

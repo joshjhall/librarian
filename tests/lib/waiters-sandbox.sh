@@ -81,8 +81,9 @@ unset _wf_cli
 
 # A `date +%s` that advances one second per CALL. With WF_FAST_CLOCK=1 a
 # still-pending waiter reaches its real 1 s ceiling on the first poll instead of
-# sleeping to it. Only the mutation replays use it (they expect 9 from every
-# case); bounded_run reads no clock, so probe bounds stay real.
+# sleeping to it: for the cases that expect 9 and the mutation replays. The real
+# clock is pinned in 10-loop.sh; bounded_run reads none, so probe bounds stay
+# real.
 WF_CLOCK_BIN="$WF_SB/clock-bin"
 command mkdir -p "$WF_CLOCK_BIN"
 command cat >"$WF_CLOCK_BIN/date" <<'CLOCK'
@@ -108,8 +109,8 @@ new_case() {
 wfx() { command printf '%s' "$2" >"$WF_FX/$(wf_key "$1")${3:-}"; }
 
 # run_waiter SCRIPT ARGS… — run $WAITERS/SCRIPT against the current fixtures;
-# sets OUT, ERR, RC. The probe bound is 10 s so a loaded box never reads a slow
-# stub as a hang; a .hang case sets PROBE=1 and costs 1 s.
+# sets OUT, ERR, RC. The probe bound is 15 s so a loaded box never reads a slow
+# stub as a hang; a .hang case sets PROBE=1 (2 for wait-http) and costs that.
 run_waiter() {
     local script="$1"
     shift
@@ -117,8 +118,8 @@ run_waiter() {
     local path="$WF_STUB_BIN:$PATH"
     [ "${WF_FAST_CLOCK:-0}" = 0 ] || path="$WF_CLOCK_BIN:$path"
     OUT="$(PATH="$path" WF_FX="$WF_FX" \
-        LIBRARIAN_WAIT_PROBE_TIMEOUT="${PROBE:-10}" \
-        LIBRARIAN_CI_WAIT_POLL_TIMEOUT="${PROBE:-10}" \
+        LIBRARIAN_WAIT_PROBE_TIMEOUT="${PROBE:-15}" \
+        LIBRARIAN_CI_WAIT_POLL_TIMEOUT="${PROBE:-15}" \
         bash "$WAITERS/$script" "$@" 2>"$WF_FX/stderr")" || RC=$?
     ERR="$(command cat "$WF_FX/stderr")"
     if [ -s "$WF_FX/unexpected" ]; then

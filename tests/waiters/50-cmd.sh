@@ -36,7 +36,7 @@ test_wait_cmd_fail() {
 test_wait_cmd_pending_forever() {
     new_case
     wcmd_script s 'exit 1'
-    wcmd_run --done 0 --pending 1 --cmd "$WF_FX/s"
+    WF_FAST_CLOCK=1 wcmd_run --done 0 --pending 1 --cmd "$WF_FX/s"
     assert_exit 9 "$RC" "exit 1 until the ceiling: $ERR"
     assert_equals pending "$(val result)" "result=pending"
     assert_equals "exit 1" "$(val detail)" "detail names the code"
@@ -48,7 +48,7 @@ test_wait_cmd_pending_then_done() {
 echo \"\$n\" >'$WF_FX/n'
 [ \"\$n\" -ge 2 ] && exit 0
 exit 1"
-    run_waiter wait-cmd.sh --timeout 20 --interval 1 --done 0 --pending 1 --cmd "$WF_FX/s"
+    run_waiter wait-cmd.sh --timeout 20 --interval 0 --done 0 --pending 1 --cmd "$WF_FX/s"
     assert_exit 0 "$RC" "pending, then done on poll 2: $ERR"
     assert_equals 2 "$(val polls)" "passed on poll 2"
 }
@@ -125,6 +125,15 @@ test_wait_cmd_usage() {
 # wait_cmd_tool_error_cases EXPECT — every exit-3 case. The mutation fragment
 # calls it with 9: under a loop that reads a tool error as pending, each case
 # must instead reach the ceiling.
+test_wait_cmd_timeout_kills_the_command() {
+    new_case
+    wcmd_script s "sleep 2; touch '$WF_FX/survived'"
+    wcmd_run --done 0 --pending 1 --probe-timeout 1 --cmd "$WF_FX/s"
+    assert_exit 3 "$RC" "a run past the bound is a tool error: $ERR"
+    command sleep 2
+    [ ! -e "$WF_FX/survived" ] || _fail "the timed-out command kept running after exit 3"
+}
+
 wait_cmd_tool_error_cases() {
     local expect="$1"
 
@@ -143,6 +152,19 @@ wait_cmd_tool_error_cases() {
     new_case
     wcmd_run --done 0 --pending 1 --cmd no-such-program-1433
     assert_exit "$expect" "$RC" "a missing program on PATH is a tool error: $ERR"
+
+    # A function of the waiter itself, with its likely exit code mapped to done:
+    # only the resolve-to-a-file guard makes this a tool error.
+    new_case
+    wcmd_run --done 0 --pending 1 --cmd wl_is_pos_int 5
+    assert_exit "$expect" "$RC" "--cmd never runs a shell function: $ERR"
+
+    new_case
+    wcmd_script s 'exit 0'
+    command chmod -x "$WF_FX/s"
+    wcmd_run --done 0 --pending 1 --cmd "$WF_FX/s"
+    assert_exit "$expect" "$RC" "a file without the execute bit is a tool error: $ERR"
+    [ "$expect" != 3 ] || assert_contains "$ERR" "not executable" "names the cause"
 
     new_case
     wcmd_script s 'exec sleep 5'

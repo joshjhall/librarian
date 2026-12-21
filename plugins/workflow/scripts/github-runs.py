@@ -31,11 +31,14 @@ it already holds M pages that is the page cap.
 Reduction rules:
   * Runs from every page are unioned by `id`, then only those whose `head_sha`
     equals SHA are kept.
-  * The latest run (highest id) per `workflow_id` is kept. MEASURED on this
-    repo (2026-12-21): a `workflow_run`-triggered workflow puts several runs
-    with the same workflow_id on one sha, so an older failed run is superseded
-    by a newer one of the same workflow. (A re-run keeps its id and bumps
-    run_attempt, so it updates the same row.)
+  * Runs are grouped by (`workflow_id`, `event`), and the latest finished run
+    (highest id) that did work decides its group. MEASURED on this repo
+    (2026-12-21): a `workflow_run`-triggered workflow puts several runs with the
+    same workflow_id on one sha, so an older failed run is superseded by a newer
+    one. (A re-run keeps its id and bumps run_attempt, so it updates the same
+    row.) Two things never hide a sibling: a skipped or neutral run (its jobs
+    did nothing, so it cannot clear an earlier failure), and any finished run
+    while another in the group is unfinished (that one still counts, pending).
   * --workflow NAME (repeatable) matches a run's `name`: only the named
     workflows count, and a named workflow with no run yet is pending (it may
     not have been created yet — never a pass).
@@ -66,6 +69,8 @@ from collections.abc import Iterable
 
 PENDING_STATUS = frozenset({"requested", "queued", "pending", "waiting", "in_progress"})
 GREEN = frozenset({"success", "skipped", "neutral"})
+# Green, but the run did no work, so it cannot supersede one that did.
+NO_WORK = frozenset({"skipped", "neutral"})
 RED = frozenset(
     {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 )
@@ -197,16 +202,27 @@ def run_state(run: dict, where: str = "run") -> str:
 
 
 def select(runs: Iterable[dict], sha: str) -> list[dict]:
-    """Union by id, keep `sha`, then the latest run per workflow_id; sorted by id."""
-    by_id = {r["id"]: r for r in runs}
-    latest: dict[int, dict] = {}
-    for r in by_id.values():
-        if r["head_sha"] != sha:
-            continue
-        cur = latest.get(r["workflow_id"])
-        if cur is None or r["id"] > cur["id"]:
-            latest[r["workflow_id"]] = r
-    return sorted(latest.values(), key=lambda r: r["id"])
+    """The runs that decide `sha`, sorted by id (see the module's rules).
+
+    Per (workflow_id, event): every unfinished run, plus the latest finished run
+    that did work, unless a newer unfinished run is about to supersede it. A
+    skipped/neutral run counts only when nothing in its group did work.
+    """
+    by_id = {r["id"]: r for r in runs if r["head_sha"] == sha}
+    groups: dict[tuple[int, str], list[dict]] = {}
+    for rid in sorted(by_id):
+        r = by_id[rid]
+        groups.setdefault((r["workflow_id"], r["event"]), []).append(r)
+    kept: list[dict] = []
+    for group in groups.values():
+        unfinished = [r for r in group if r["status"] != "completed"]
+        finished = [r for r in group if r["status"] == "completed"]
+        worked = [r for r in finished if r["conclusion"] not in NO_WORK]
+        latest = (worked or finished)[-1:]
+        if latest and unfinished and unfinished[-1]["id"] > latest[0]["id"]:
+            latest = []
+        kept += unfinished + latest
+    return sorted(kept, key=lambda r: r["id"])
 
 
 def reduce_state(runs: list[dict], workflows: list[str]) -> tuple[str, list[str]]:

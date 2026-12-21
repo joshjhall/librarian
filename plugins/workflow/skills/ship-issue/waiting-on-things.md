@@ -54,7 +54,8 @@ ceiling. Stderr gets one line per change of `detail`.
 ## Per waiter
 
 - **`wait-merged.sh --sha SHA --level L [--workflow NAME]…`**: on GitHub, every
-  Actions run on the sha, keeping the latest per workflow. If no run exists yet,
+  Actions run on the sha, where a workflow's latest run that did work decides
+  it (a skipped run never clears an earlier failure). If no run exists yet,
   or a named `--workflow` has none yet, the result is pending. On GitLab it
   `exec`s `ci-wait-gitlab.sh --sha`, so every pipeline for the sha counts.
   `--workflow` is a usage error there. **Name the deploy workflow when you know
@@ -69,7 +70,8 @@ ceiling. Stderr gets one line per change of `detail`.
   `running`.
 - **`wait-http.sh URL [--status CODES] [--fail-status CODES] [--request-timeout S]`**:
   any other status is pending, and so are refused, timed-out, empty and reset
-  connections. A DNS, TLS or bad-URL error is exit 3. Keep `--request-timeout`
+  connections. A DNS, TLS or bad-URL error is exit 3, and so is a 401, 403 or 407
+  you did not list. Keep `--request-timeout`
   (default 10) below the probe bound.
 - **`wait-cmd.sh --done CODES --pending CODES [--fail CODES] --cmd PROG ARG…`**:
   runs the argv directly, never through a shell, and refuses `sh -c`. Any exit

@@ -135,6 +135,45 @@ def test_select_newer_failure_beats_older_success():
     assert gr.reduce_state(kept, [])[0] == "fail"
 
 
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        # A newer run that did nothing cannot clear an older failure.
+        (
+            [run(5, conclusion="failure", wid=9), run(7, conclusion="skipped", wid=9)],
+            "fail",
+        ),
+        (
+            [run(5, conclusion="failure", wid=9), run(7, conclusion="neutral", wid=9)],
+            "fail",
+        ),
+        # Only skipped runs: nothing to hide.
+        (
+            [run(5, conclusion="skipped", wid=9), run(7, conclusion="skipped", wid=9)],
+            "pass",
+        ),
+        # A still-running sibling is not hidden by a newer finished one.
+        ([run(5, "in_progress", None, wid=9), run(7, wid=9)], "pending"),
+        (
+            [run(5, "in_progress", None, wid=9), run(7, conclusion="failure", wid=9)],
+            "fail",
+        ),
+        # A newer unfinished run is about to supersede the old failure.
+        (
+            [run(5, conclusion="failure", wid=9), run(7, "queued", None, wid=9)],
+            "pending",
+        ),
+        # Another event's run of the same workflow is a separate question.
+        (
+            [run(5, conclusion="failure", wid=9), run(7, wid=9, event="schedule")],
+            "fail",
+        ),
+    ],
+)
+def test_select_never_hides_a_failure_or_a_running_sibling(runs, expected):
+    assert gr.reduce_state(gr.select(runs, SHA), [])[0] == expected
+
+
 def test_select_ignores_other_sha():
     kept = gr.select([run(1, conclusion="failure", sha=OLD), run(2)], SHA)
     assert [r["id"] for r in kept] == [2]

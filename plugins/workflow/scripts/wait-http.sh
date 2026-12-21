@@ -24,6 +24,7 @@
 # Each poll: `curl -sS -o /dev/null -w '%{http_code}' --max-time RT URL`.
 #   a --status code              pass
 #   a --fail-status code         fail
+#   401 / 403 / 407              tool error (waiting never fixes a refusal)
 #   any other code               pending (`status NNN`: the server is up, not ready)
 #   curl 7 / 28 / 52 / 56        pending (refused, timed out, empty reply, reset)
 #   any other curl exit (DNS 6, TLS 35/60, bad URL 3, …), or rc 0 with output
@@ -130,8 +131,15 @@ fi
 wl_validate
 # A request allowed to outlast the probe bound would be killed as a hang (exit
 # 3) when it is only a slow server (curl 28, pending).
-[ "$REQUEST_TIMEOUT_SET" = 0 ] || [ "$REQUEST_TIMEOUT" -lt "$WL_PROBE_TIMEOUT" ] ||
-    wl_die_usage "--request-timeout ($REQUEST_TIMEOUT) must be below LIBRARIAN_WAIT_PROBE_TIMEOUT ($WL_PROBE_TIMEOUT)"
+# The unset default is lowered to fit; an explicit value is refused, not changed.
+if [ "$REQUEST_TIMEOUT" -ge "$WL_PROBE_TIMEOUT" ]; then
+    [ "$REQUEST_TIMEOUT_SET" = 0 ] ||
+        wl_die_usage "--request-timeout ($REQUEST_TIMEOUT) must be below LIBRARIAN_WAIT_PROBE_TIMEOUT ($WL_PROBE_TIMEOUT)"
+    REQUEST_TIMEOUT=$((WL_PROBE_TIMEOUT - 1))
+    # curl reads --max-time 0 as "no limit".
+    [ "$REQUEST_TIMEOUT" -gt 0 ] ||
+        wl_die_usage "LIBRARIAN_WAIT_PROBE_TIMEOUT must be at least 2 for wait-http, got '$WL_PROBE_TIMEOUT'"
+fi
 
 probe() {
     local out="$WL_WORK/curl.out" err="$WL_WORK/curl.err" rc=0 code msg why
@@ -163,6 +171,11 @@ probe() {
     elif [ -n "$FAIL_STATUS" ] && wl_in_list "$code" "$FAIL_STATUS"; then
         command printf 'result=fail\ndetail=status %s\n' "$code"
     else
+        # An auth refusal never becomes ready by waiting: a tool error, like
+        # every waiter's, unless the caller listed the code.
+        case "$code" in
+            401 | 403 | 407) wl_die_tool "$URL refused the request (status $code): an auth error is not 'not ready yet'; list it in --status or --fail-status to accept it" ;;
+        esac
         command printf 'result=pending\ndetail=status %s\n' "$code"
     fi
 }

@@ -111,7 +111,7 @@ case "$sha" in
 esac
 [ "${#sha}" -eq 40 ] || wl_die_usage "--sha must be a full 40-char lowercase hex SHA, got '$sha'"
 [ -n "$WL_LEVEL" ] || wl_die_usage "needs --level L"
-# --level itself is validated by ci-wait-timeout.sh, the one owner of that rule.
+# --level itself is validated in wl_validate by ci-wait-timeout.sh, its one owner.
 if [ "$platform_set" = 1 ]; then
     case "$platform" in
         gh | glab) ;;

@@ -130,6 +130,19 @@ test_wait_merged_follow_ons_only() {
     assert_exit 0 "$RC" "a follow-on named with --workflow counts"
 }
 
+test_stub_refuses_invented_gh_fields() {
+    # The guard on this file's own fixtures: a field GitHub never returns must be
+    # refused by the stub, at both levels it checks.
+    local bad_run="${WM_OK/\"id\":/\"invented_run_key\":1,\"id\":}" body
+    for body in "$(wm_page 1 "$bad_run")" '{"total_count":0,"invented_top_key":1,"workflow_runs":[]}'; do
+        new_case
+        wfx "$(wm_ep 1)" "$body"
+        run_wm
+        assert_exit 99 "$RC" "an invented field is refused, not served"
+        assert_contains "$ERR" "invented field(s) invented_" "the refusal names the field"
+    done
+}
+
 test_wait_merged_multi_page() {
     new_case
     wfx "$(wm_ep 1 2)" "$(wm_page 3 "$WM_OK" "$WM_DEPLOY_OK")"
@@ -146,7 +159,7 @@ test_wait_merged_usage() {
     for a in "" "--level 3" "--sha abc --level 3" \
         "--sha ${WM_SHA}0 --level 3" "--sha 0123456789ABCDEF0123456789ABCDEF01234567 --level 3" \
         "--sha $WM_SHA" "--sha $WM_SHA --level 3 --platform bitbucket" \
-        "--sha $WM_SHA --level 3 --bogus" "--sha $WM_SHA --level 3 --interval x" \
+        "--sha $WM_SHA --level 3 --bogus" "--sha $WM_SHA --level 3 --interval x" "--sha $WM_SHA --level 9 --platform gh" \
         "--sha $WM_SHA --level 3 --platform glab --workflow Deploy"; do
         new_case
         # shellcheck disable=SC2086  # word-split on purpose: each case is an argv

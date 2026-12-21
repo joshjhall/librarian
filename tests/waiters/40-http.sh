@@ -45,7 +45,7 @@ test_wait_http_fail_status() {
 test_wait_http_not_ready_forever() {
     new_case
     wh_fx 503
-    wh_run
+    WF_FAST_CLOCK=1 wh_run
     assert_exit 9 "$RC" "503 (up, not ready) until the ceiling: $ERR"
     assert_equals pending "$(val result)" "result=pending"
     assert_equals "status 503" "$(val detail)" "detail names 503"
@@ -56,9 +56,45 @@ test_wait_http_refused_forever() {
     wh_fx 000
     wh_fx 7 .rc
     wh_fx 'curl: (7) Failed to connect to localhost port 8080' .err
-    wh_run
+    WF_FAST_CLOCK=1 wh_run
     assert_exit 9 "$RC" "connection refused is not-up-yet: $ERR"
     assert_contains "$(val detail)" "refused" "detail names the refusal"
+}
+
+test_wait_http_not_answering_yet() {
+    local rc why
+    for rc in 28 52 56; do
+        case "$rc" in
+            28) why="request timed out" ;;
+            52) why="empty reply" ;;
+            56) why="connection reset" ;;
+        esac
+        new_case
+        wh_fx 000
+        wh_fx "$rc" .rc
+        wh_fx "curl: ($rc) $why" .err
+        WF_FAST_CLOCK=1 wh_run
+        assert_exit 9 "$RC" "curl $rc is not-ready-yet: $ERR"
+        assert_contains "$(val detail)" "$why" "detail names curl $rc"
+    done
+}
+
+test_wait_http_auth_code_can_be_listed() {
+    new_case
+    wh_fx 401
+    wh_run --status 401
+    assert_exit 0 "$RC" "a listed 401 is ready: $ERR"
+    wh_run --fail-status 401
+    assert_exit 1 "$RC" "a 401 in --fail-status is a failure: $ERR"
+}
+
+test_wait_http_default_request_timeout_fits_the_bound() {
+    new_case
+    wfx "${WH_ARGV/--max-time 10/--max-time 4}" 200
+    PROBE=5 wh_run
+    assert_exit 0 "$RC" "the default max-time drops below a 5 s probe bound: $ERR"
+    PROBE=1 wh_run
+    assert_exit 2 "$RC" "a 1 s bound leaves no room for a request"
 }
 
 test_wait_http_not_ready_then_ready() {
@@ -66,7 +102,7 @@ test_wait_http_not_ready_then_ready() {
     wh_fx 503 .1
     wh_fx 200 .2
     wh_fx 503
-    wh_run --timeout 20
+    wh_run --timeout 20 --interval 0
     assert_exit 0 "$RC" "503 then 200 on the 2nd poll: $ERR"
     assert_equals 2 "$(val polls)" "passed on poll 2"
 }
@@ -90,8 +126,8 @@ CURL
     command chmod +x "$bin/curl"
     RC=0
     # shellcheck disable=SC2034  # OUT is read by the sandbox's val()
-    OUT="$(PATH="$bin:$PATH" LIBRARIAN_WAIT_PROBE_TIMEOUT=2 \
-        bash "$WAITERS/wait-http.sh" "$WH_URL" --timeout 20 --interval 1 2>"$WF_FX/stderr")" || RC=$?
+    OUT="$(PATH="$bin:$PATH" LIBRARIAN_WAIT_PROBE_TIMEOUT=15 \
+        bash "$WAITERS/wait-http.sh" "$WH_URL" --timeout 20 --interval 0 2>"$WF_FX/stderr")" || RC=$?
     ERR="$(command cat "$WF_FX/stderr")"
     assert_exit 0 "$RC" "refused, then 200 on the 2nd call: $ERR"
     assert_equals 2 "$(val polls)" "passed on poll 2"
@@ -116,8 +152,8 @@ test_wait_http_usage() {
     assert_exit 2 "$RC" "503 in both lists"
     wh_run --request-timeout 0
     assert_exit 2 "$RC" "--request-timeout 0"
-    wh_run --request-timeout 10
-    assert_exit 2 "$RC" "a request allowed to outlast the 10 s probe bound would read as a hang"
+    wh_run --request-timeout 15
+    assert_exit 2 "$RC" "a request allowed to outlast the 15 s probe bound would read as a hang"
     assert_contains "$ERR" "LIBRARIAN_WAIT_PROBE_TIMEOUT" "the refusal names the bound"
     wh_run --status
     assert_exit 2 "$RC" "--status without a value"
@@ -160,9 +196,17 @@ wait_http_tool_error_cases() {
     wh_run
     assert_exit "$expect" "$RC" "curl 0 with empty output: $ERR"
 
+    local code
+    for code in 401 403 407; do
+        new_case
+        wh_fx "$code"
+        wh_run
+        assert_exit "$expect" "$RC" "an auth refusal ($code) is a tool error: $ERR"
+    done
+
     new_case
-    wh_fx '' .hang
-    PROBE=1 wh_run
+    wfx "${WH_ARGV/--max-time 10/--max-time 1}" '' .hang
+    PROBE=2 wh_run
     assert_exit "$expect" "$RC" "a hung curl is a tool error: $ERR"
 }
 

@@ -24,6 +24,7 @@ while [ "$#" -gt 0 ]; do
         --interval) WL_INTERVAL="$2" ;;
         --level) WL_LEVEL="$2" ;;
         --elapsed-min) WL_CARRIED_MIN="$2" ;;
+        --extensions-used) WL_EXT_USED="$2" ;;
         *) wl_die_usage "unknown '$1'" ;;
     esac
     shift 2
@@ -132,6 +133,43 @@ test_loop_level_mode() {
     assert_equals "checkpoint" "$(val verdict)" "verdict=checkpoint"
 }
 
+test_loop_level_mode_repolls() {
+    fake_waiter
+    new_case
+    probe_says 'result=pending\ndetail=wait'
+    probe_says 'result=pass\ndetail=ok' .2
+    run_fake --level 3 --elapsed-min 15 --interval 0
+    assert_exit 0 "$RC" "L3 past a checkpoint extends and polls again: $ERR"
+    assert_equals "extend" "$(val verdict)" "verdict=extend"
+    assert_equals "1" "$(val extensions_used)" "the granted extension is carried"
+    command rm -f "$WF_FX/polls"
+    run_fake --level 1 --elapsed-min 0 --interval 0
+    assert_exit 0 "$RC" "continue polls again: $ERR"
+    assert_equals "continue" "$(val verdict)" "verdict=continue"
+    # 30 min is a checkpoint with 1 extension used and not with 2, so the flag
+    # must reach the helper for this to continue.
+    command rm -f "$WF_FX/polls"
+    run_fake --level 1 --elapsed-min 30 --extensions-used 2 --interval 0
+    assert_exit 0 "$RC" "--extensions-used 2 is inside the extended window: $ERR"
+    command rm -f "$WF_FX/polls"
+    run_fake --level 1 --elapsed-min 30 --extensions-used 1 --interval 0
+    assert_exit 8 "$RC" "--extensions-used 1 is at its checkpoint: $ERR"
+}
+
+test_loop_leading_zeros_are_decimal() {
+    fake_waiter
+    new_case
+    probe_says 'result=pending\ndetail=wait'
+    probe_says 'result=pass\ndetail=ok' .2
+    run_fake --timeout 09 --interval 00
+    assert_exit 0 "$RC" "--timeout 09 is 9 s, not bad octal (exit 1): $ERR"
+    assert_equals "9" "$(val ceiling_s)" "ceiling_s is decimal"
+    command rm -f "$WF_FX/polls"
+    run_fake --level 3 --elapsed-min 08 --interval 0
+    assert_exit 0 "$RC" "--elapsed-min 08 is 8: $ERR"
+    assert_equals "8" "$(val elapsed_min)" "elapsed_min is decimal"
+}
+
 test_loop_usage_errors() {
     fake_waiter
     new_case
@@ -144,6 +182,10 @@ test_loop_usage_errors() {
     assert_exit 2 "$RC" "--timeout '' (a failed substitution) -> 2"
     run_fake --interval -1
     assert_exit 2 "$RC" "--interval -1 -> 2"
+    run_fake --level 9
+    assert_exit 2 "$RC" "a bad --level -> 2 even though the probe would pass"
+    run_fake --level banana
+    assert_exit 2 "$RC" "a non-numeric --level -> 2"
     RC=0
     OUT="$(LIBRARIAN_WAIT_PROBE_TIMEOUT=0 FAKE_WL_DIR="$WAITERS" WF_FX="$WF_FX" bash "$WF_SB/fake-waiter.sh" 2>/dev/null)" || RC=$?
     assert_exit 2 "$RC" "LIBRARIAN_WAIT_PROBE_TIMEOUT=0 -> 2"
