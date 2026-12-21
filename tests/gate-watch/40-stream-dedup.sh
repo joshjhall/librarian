@@ -555,10 +555,9 @@ test_no_local_key_surfaces_qualified_gate() {
 # --git-common-dir probe fails, so only the repo_root key prints and the
 # hook-derived submodule alias is missing. The gate stamped with that alias is
 # then not provably local, so it must be SURFACED (the allowed direction), never
-# dropped. Old git cannot reach this path: repo_root needs --path-format too, so
-# a git without it fails both keys (path b). Only the submodule arm of repo_root
-# (--show-superproject-working-tree) can succeed while the common-dir probe
-# fails, so the stub answers that probe and fails the other.
+# dropped. The stub forces this state: it answers repo_root's superproject probe
+# (--show-superproject-working-tree) and fails --git-common-dir. Failing only the
+# latter in a plain repo would empty BOTH keys, since repo_root falls back to it.
 test_only_root_key_surfaces_alias_gate() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (feed_snapshot no-ops without jq)"
