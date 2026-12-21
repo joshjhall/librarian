@@ -449,13 +449,13 @@ kill_logged_pids() {
 
 # A watcher STOPPED before it publishes $ready answers `kill -0` forever. The
 # old spin had no other exit, so it busy-looped at 100% CPU until something
-# resumed the watcher. Now the wait yields after its fast spins and gives up at
-# the wall-clock cap, about the bound, then KILLs the watcher. That is the only
-# signal a stopped process acts on, and it runs no trap. Asserting the caller's
+# resumed the watcher. Now the wait yields after its fast spins and gives up
+# after a poll budget of about the bound, then KILLs the watcher. That is the
+# only signal a stopped process acts on, and it runs no trap. Asserting the caller's
 # own CPU time (`times`, first line) pins the yield as well as the cap. It is
 # read through a file: `$(times)` would report the fresh subshell's zero.
 #
-# MUTATION-VERIFIED: removing the `SECONDS -lt cap` break makes this case hit
+# MUTATION-VERIFIED: removing the poll-budget break makes this case hit
 # the outer bound, and so does dropping the capped KILL: a stopped watcher left
 # alive blocks `wait "$watcher"`. Replacing the yielding `sleep 0.01` with `:`
 # makes the caller burn about 2s of user CPU, against 0.07s with the yield.
@@ -492,13 +492,14 @@ test_watcher_stopped_before_ready_is_bounded() {
     command rm -f "$tf"
 }
 
-# The cap is integer arithmetic over a bound that `sleep` reads more loosely.
-# A `0.5` bound must reach the cap rather than abort on `SECONDS + 0.5`, and a
-# zero-padded `08` must not abort as an invalid octal constant. Each spelling
-# runs its own stopped-before-ready call and must return within about the cap.
+# The poll budget is integer arithmetic over a bound that `sleep` reads more
+# loosely. A `0.5` bound must reach the budget rather than abort on `0.5 + 1`,
+# and a zero-padded `08` must not abort as an invalid octal constant. Each
+# spelling runs its own stopped-before-ready call and must return within about
+# the bound: 100 polls of 10ms per second, plus one second, plus fork overhead.
 #
-# MUTATION-VERIFIED: using "$secs" unstripped as the cap fails the `0.5` row,
-# and dropping the `10#` fails the `08` row.
+# MUTATION-VERIFIED: using "$secs" unstripped fails the `0.5` row, and dropping
+# the leading-zero strip fails the `08` row.
 test_odd_bound_spellings_still_cap_the_wait() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -509,11 +510,11 @@ test_odd_bound_spellings_still_cap_the_wait() {
         return 0
     fi
     local bound limit log out elapsed
-    for bound in 0.5:2 08:10; do
+    for bound in 0.5:3 08:15; do
         limit="${bound#*:}"
         bound="${bound%%:*}"
         log="$(command mktemp)" || return 1
-        out="$(outer_bound 30 "$(stop_watcher_script 's=$!' "$log" "
+        out="$(outer_bound 40 "$(stop_watcher_script 's=$!' "$log" "
             start=\$SECONDS
             bounded_run $bound true
             printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
@@ -527,6 +528,31 @@ test_odd_bound_spellings_still_cap_the_wait() {
             "bound $bound caps the wait within ${limit}s (got: $out)"
         kill_logged_pids "$log"
     done
+}
+
+# The justfile sources bin/bounded-run.sh under POSIX sh, which is dash on
+# Debian and Ubuntu. A bashism in the function body ($SECONDS, `10#`) breaks
+# `just lint` there, and only the lint-gate suite would notice, far from here.
+# So the helper runs under `sh` directly: fast, zero-padded, and timed out.
+#
+# MUTATION-VERIFIED: a `10#$polls` in the budget arithmetic fails this case
+# under dash. Where sh is bash, as on macOS, the case passes either way.
+test_runs_under_posix_sh() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local out
+    out="$(command timeout 30 sh -c "
+        . '$BR'
+        bounded_run 5 echo fast; echo \"rc=\$?\"
+        bounded_run 08 echo padded; echo \"rc=\$?\"
+        bounded_run 1 sleep 5; echo \"rc=\$?\"
+    " 2>&1)"
+    assert_contains "$out" "fast" "a fast subject's output is relayed under sh (got: $out)"
+    assert_contains "$out" "padded" "a zero-padded bound runs under sh (got: $out)"
+    assert_equals "rc=0 rc=0 rc=124" "$(command printf '%s\n' "$out" | command grep '^rc=' | command tr '\n' ' ' | command sed 's/ $//')" \
+        "exit statuses under sh: 0, 0, then the timeout's 124 (got: $out)"
 }
 
 # A watcher STOPPED after $ready holds the TERM pending, so the parent's
@@ -639,7 +665,9 @@ run_test test_unwritable_ready_reaps_the_sleep_in_posix_mode \
 run_test test_watcher_stopped_before_ready_is_bounded \
     "a watcher stopped before \$ready neither spins nor holds the caller (#1508)"
 run_test test_odd_bound_spellings_still_cap_the_wait \
-    "fractional and zero-padded bounds still reach the wall-clock cap (#1508)"
+    "fractional and zero-padded bounds still reach the poll budget (#1508)"
+run_test test_runs_under_posix_sh \
+    "the helper sources and runs under POSIX sh, as the justfile uses it (#1508)"
 run_test test_watcher_stopped_after_ready_is_bounded \
     "a watcher stopped after \$ready is released by CONT (#1508)"
 run_test test_timeout_escalation_sleep_is_reaped \
