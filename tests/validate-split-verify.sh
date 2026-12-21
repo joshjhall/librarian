@@ -1341,6 +1341,123 @@ test_rust_inline_tests_moved_to_integration() {
         "rust: a name demanded twice verifies when both copies moved (#1510)"
 }
 
+test_nested_container_members_keep_their_parent() {
+    # #1510's nested keying is language-agnostic: py and Swift containers, a
+    # three-level Rust module, a deeper-before-first-level member, and a key
+    # that already existed before the split. Every counter keeps its body
+    # lines in the results, so only the parent-qualified key can fail it.
+    local dir="$WORKDIR/nested-keys"
+    command mkdir -p "$dir/src" "$dir/tests"
+
+    # py: a test method holding a nested helper def.
+    {
+        command printf 'class TestFoo:\n'
+        command printf '    def test_a(self):\n        def helper():\n            return 1\n'
+        command printf '        assert helper() == 1\n'
+    } >"$dir/before.py"
+    command printf 'def test_a():\n    def helper():\n        return 1\n    assert helper() == 1\n' \
+        >"$dir/tests/test_nested.py"
+    run_verify "$dir/before.py" "$dir/tests/test_nested.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a nested helper def moved inside its method verifies (#1510)"
+    command printf 'def helper():\n    return 1\n\n\ndef test_a():\n    assert helper() == 1\n' \
+        >"$dir/tests/test_hoisted.py"
+    run_verify "$dir/before.py" "$dir/tests/test_hoisted.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestFoo" \
+        "py: a nested helper hoisted to top level cannot vouch for itself (#1510)"
+
+    # Swift: an XCTestCase holding a nested helper type with a method.
+    {
+        command printf 'import XCTest\n\nfinal class FooTests: XCTestCase {\n'
+        command printf '    struct Fixture {\n        func make() -> Int {\n            return 1\n        }\n    }\n'
+        command printf '    func testA() {\n        XCTAssertEqual(Fixture().make(), 1)\n    }\n}\n'
+    } >"$dir/before.swift"
+    {
+        command printf 'import Testing\n\n'
+        command printf 'struct Fixture {\n    func make() -> Int {\n        return 1\n    }\n}\n'
+        command printf '@Test\nfunc testA() {\n    XCTAssertEqual(Fixture().make(), 1)\n}\n'
+    } >"$dir/tests/FooNested.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooNested.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a nested helper type moved intact verifies (#1510)"
+    {
+        command printf 'import Testing\n\n'
+        command printf 'struct Fixture {\n}\n'
+        command printf 'func make() -> Int {\n    return 1\n}\n'
+        command printf '@Test\nfunc testA() {\n    XCTAssertEqual(Fixture().make(), 1)\n}\n'
+    } >"$dir/tests/FooHoisted.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooHoisted.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: FooTests" \
+        "swift: a method hoisted out of its nested type keeps the class lost (#1510)"
+
+    # rust: three levels deep, flattened under the first-level parent.
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n' >"$dir/src/lib.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    mod helpers {\n        mod deep {\n            fn x() {}\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-deep.rs"
+    {
+        command printf 'mod helpers {\n    mod deep {\n        fn x() {}\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/deep.rs"
+    run_verify "$dir/before-deep.rs" "$dir/src/lib.rs" "$dir/tests/deep.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a three-level nested module moved intact verifies (#1510)"
+    {
+        command printf 'mod helpers {\n    mod deep {\n    }\n}\n'
+        command printf 'fn x() {}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/deep-hoisted.rs"
+    run_verify "$dir/before-deep.rs" "$dir/src/lib.rs" "$dir/tests/deep-hoisted.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a deep member hoisted to top level stays lost (#1510)"
+
+    # rust: a member deeper than one that FOLLOWS it has no parent yet, so it
+    # stays bare and is vouched for by a top-level unit (the pre-#1510 rule).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n        fn early() {}\n    fn t_one() {}\n}\n'
+    } >"$dir/before-early.rs"
+    command printf 'fn early() {}\nfn t_one() {}\n' >"$dir/tests/early.rs"
+    run_verify "$dir/before-early.rs" "$dir/src/lib.rs" "$dir/tests/early.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a deeper member before any first-level one stays bare (#1510)"
+
+    # rust: `Fixture` and `Fixture::new` already existed before the split (a
+    # production impl that stays in src/), so neither may vouch for the test
+    # module's own `impl Fixture { fn new }` even when it moves intact: an
+    # over-report, pinned. Note a pre-existing qualified key always implies its
+    # bare parent existed too, so the bare-name exclusion already blocks this;
+    # the orig_keys clause on qualified keys is defence in depth, not isolated
+    # by this case.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 2 }\n    }\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl Fixture {\n        fn new() -> Self {\n            Fixture { v: 1 }\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-collide.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 2 }\n    }\n}\n'
+    } >"$dir/src/collide.rs"
+    {
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/collide.rs"
+    run_verify "$dir/before-collide.rs" "$dir/src/collide.rs" "$dir/tests/collide.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a key that existed before the split never vouches (#1510)"
+}
+
 test_rust_split_is_verified_by_unit_name() {
     local orig kept moved lossy
     orig="$WORKDIR/rs-orig.rs"
@@ -1907,6 +2024,7 @@ run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test cod
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
+run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision (#1510)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
