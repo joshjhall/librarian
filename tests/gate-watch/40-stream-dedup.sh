@@ -391,6 +391,12 @@ test_foreign_qualified_gate_not_ghost_filtered() {
         command printf '{"ts":"%s","golem":"golem-5","repo":"repoX-9","event":"gate","message":"foreign gate"}\n' "$ts"
         command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"local ghost"}\n' "$ts"
     } >"$tmp/repo/.worktrees/.status/feed.jsonl"
+    # Membership is by whole key: a foreign key that is a strict suffix of the
+    # local one is still foreign, so its gate is surfaced, not trace-probed.
+    local local_key
+    local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/repo")" || return 1
+    command printf '{"ts":"%s","golem":"golem-4","repo":"%s","event":"gate","message":"suffix key"}\n' \
+        "$ts" "${local_key#?}" >>"$tmp/repo/.worktrees/.status/feed.jsonl"
     _gw_qual_stub_bin "$tmp/stub-bin"
 
     _gw_qual_run "$tmp/repo" "$tmp/stub-bin"
@@ -399,6 +405,8 @@ test_foreign_qualified_gate_not_ghost_filtered() {
         "another repo's gate with no local golem-5 trace stays BLOCKED (#1538)"
     assert_not_contains "$QUAL_OUT" "golem-8" \
         "a bare local gate with no trace is still dropped as a ghost (#446)"
+    assert_contains "$QUAL_OUT" "golem-4@${local_key#?}"$'\t'"suffix key" \
+        "a foreign key that is a suffix of the local key is not matched as local"
 }
 
 # AC2, on a REAL submodule: golem-notify.sh's inline key derives from
@@ -412,7 +420,7 @@ test_submodule_hook_key_keeps_ghost_filter() {
         skip_test "jq not available (feed_snapshot no-ops without jq)"
         return 0
     fi
-    local tmp ts sup sub common hook_key local_key g
+    local tmp ts sup sub hook_key local_key g
     tmp="$(command mktemp -d)" || return 1
     tmp="$(cd "$tmp" && command pwd -P)" || return 1
     # shellcheck disable=SC2064
@@ -438,10 +446,26 @@ test_submodule_hook_key_keeps_ghost_filter() {
     sup="$tmp/super"
     sub="$sup/sub"
 
-    # The hook's derivation, spelled as the hook spells it (golem-notify.sh).
-    common="$(cd "$sub" && "${g[@]}" rev-parse --git-common-dir)" || return 1
-    case "$common" in /*) ;; *) common="$sub/$common" ;; esac
-    hook_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$(command dirname "$common")")" || return 1
+    # Run the REAL hook from inside the submodule (GOLEM_REPO unset, so it takes
+    # its inline git-common-dir fallback) — a test that re-derived the key would
+    # share any drift with the reader and could not see it. The hook roots its
+    # feed at dirname(common-dir), i.e. <super>/.git/modules/.worktrees/.status.
+    local notify hook_feed n
+    notify="${GATE_WATCH%/*}/../hooks/golem-notify.sh"
+    for n in 7 6; do
+        (
+            cd "$sub" &&
+                command printf '%s' '{"message":"Claude needs your permission to use Bash"}' |
+                /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                    -uGIT_PREFIX -uBASH_ENV -uGOLEM_REPO -uAGENT_ID -uGOLEM_EVENT_SINKS \
+                    -uGOLEM_WORKTREE_DIR -uGOLEM_STATUS_DIR HOME="$tmp" GOLEM_ID="golem-$n" \
+                    bash "$notify"
+        ) >/dev/null 2>&1
+    done
+    hook_feed="$sup/.git/modules/.worktrees/.status/feed.jsonl"
+    hook_key="$(command head -n 1 "$hook_feed" 2>/dev/null | jq -r '.repo // empty' 2>/dev/null)"
+    assert_not_empty "$hook_key" "the real hook stamped a repo key from inside the submodule"
+    [ -n "$hook_key" ] || return 0
     local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$sup")" || return 1
     # Guard the premise: if the two keys agree, this case pins nothing.
     if [ "$hook_key" = "$local_key" ]; then
@@ -452,8 +476,7 @@ test_submodule_hook_key_keeps_ghost_filter() {
     command mkdir -p "$sup/.worktrees/.status"
     ts="$(command date -u +%FT%TZ)"
     {
-        command printf '{"ts":"%s","golem":"golem-7","repo":"%s","event":"gate","message":"ours, ghost"}\n' "$ts" "$hook_key"
-        command printf '{"ts":"%s","golem":"golem-6","repo":"%s","event":"gate","message":"ours, live"}\n' "$ts" "$hook_key"
+        command cat "$hook_feed"
         command printf '{"ts":"%s","golem":"golem-7","repo":"repoX-9","event":"gate","message":"foreign 7"}\n' "$ts"
     } >"$sup/.worktrees/.status/feed.jsonl"
     command printf '{"golem":"golem-6"}\n' >"$sup/.worktrees/.status/golem-6.json"
@@ -466,7 +489,7 @@ test_submodule_hook_key_keeps_ghost_filter() {
     # Not a branch discriminator (a foreign-path surface would also keep it):
     # it pins that the alias probe does not over-drop a golem with a trace.
     # The golem-7 ghost assertion above is the one that proves the probe ran.
-    assert_contains "$QUAL_OUT" "golem-6@$hook_key"$'\t'"ours, live" \
+    assert_contains "$QUAL_OUT" "golem-6@$hook_key" \
         "the same diverged key with a live local trace is kept"
     assert_contains "$QUAL_OUT" "golem-7@repoX-9"$'\t'"foreign 7" \
         "a foreign golem-7 is not judged by the local golem-7's (absent) trace"
