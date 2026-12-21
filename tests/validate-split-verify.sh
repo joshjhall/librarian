@@ -1200,7 +1200,10 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "absent after: proptests, tests" \
         "rust: a duplicated member name keeps every container holding it lost (#1497)"
 
-    # Same, within ONE container: two nested mods each define `setup`.
+    # Within ONE container: two nested mods each define `setup`. Since #1510
+    # those members are keyed `a::setup` and `b::setup`, so this case now fails
+    # on the parent-qualified keys (the results hold empty `mod a`/`mod b` and
+    # a bare `setup`), not on the count rule the #1497 wording described.
     {
         command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
         command printf '#[cfg(test)]\nmod tests {\n    mod a {\n        fn setup() {}\n    }\n    mod b {\n        fn setup() {}\n    }\n}\n'
@@ -1575,6 +1578,27 @@ test_nested_container_members_keep_their_parent() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: TestThing" \
         "py: a form-feed line ends the block in both runtimes (#1510)"
+
+    # A column-zero py `#` comment keeps the block open in both runtimes.
+    {
+        command printf 'class Fixture:\n    x = 2\n# note\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_comment.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_comment.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a column-zero comment keeps the block open (#1510)"
+
+    # CRLF line endings: blank lines are a lone CR and every header ends in
+    # one; both runtimes still read the same blocks and agree.
+    # awk, not `sed 's/$/\r/'`: BSD sed writes a literal `r` for `\r`.
+    command awk '{ printf "%s\r\n", $0 }' "$dir/before-block.py" >"$dir/before-crlf.py"
+    command awk '{ printf "%s\r\n", $0 }' "$dir/tests/test_block_ok.py" >"$dir/tests/test_crlf.py"
+    run_verify "$dir/before-crlf.py" "$dir/tests/test_crlf.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a CRLF nested move verifies in both runtimes (#1510)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
