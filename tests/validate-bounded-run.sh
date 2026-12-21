@@ -297,11 +297,12 @@ test_watcher_sleep_is_reaped() {
 # The watcher's TERM trap must not stretch a TIMED-OUT call. Bash runs a trap
 # only after the current foreground command, so an untracked `sleep 2` in the
 # escalation stage held every timeout for SECS+2 (measured: 3s for a 1s
-# bound). SECONDS has 1s resolution, so a 1s bound reads 1-2 and the bug reads
-# 3-4.
+# bound). SECONDS has 1s resolution, and a loaded host adds about a second, so
+# the case uses a 3s bound. Correct reads 3-4, and the bug reads 5-6. A 1s bound
+# would leave only one tick between a slow host and the regression.
 #
 # MUTATION-VERIFIED: an untracked foreground `command sleep 2` in the
-# escalation stage makes this case read 3s.
+# escalation stage makes this case read 5s.
 test_timeout_is_not_stretched_by_the_watcher() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -311,14 +312,56 @@ test_timeout_is_not_stretched_by_the_watcher() {
     out="$(outer_bound 30 "
         source '$BR'
         start=\$SECONDS
-        bounded_run 1 $REAL_BASH -c 'sleep 30'
+        bounded_run 3 $REAL_BASH -c 'sleep 30'
         printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
     ")"
     assert_contains "$out" "rc=124" "the bound fired"
     elapsed="${out##*elapsed=}"
     case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    assert_true "[ '$elapsed' -le 4 ]" \
+        "a 3s bound returns within 4s, not SECS+2 (got: $out)"
+}
+
+# If the watcher cannot write $ready, the parent's spin ends only when the
+# watcher dies. So the watcher must exit at once, not sleep out the bound. A
+# PATH-stubbed mktemp hands bounded_run a directory it cannot write into. The
+# subject's own redirect fails as well, so the call returns non-124 at once.
+# Without the guard it returns only after SECS. Root ignores directory
+# permissions, so the case skips there.
+#
+# MUTATION-VERIFIED: a bare `: >"$ready"` with no `|| { kill; exit 0; }` makes
+# this case take the full 5s bound.
+test_unwritable_ready_does_not_hold_the_bound() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if [ "$(command id -u)" = 0 ]; then
+        skip_test "root writes into a mode-500 directory, so the failure cannot be staged"
+        return 0
+    fi
+    local stub out elapsed
+    stub="$(command mktemp -d)" || return 1
+    command cat >"$stub/mktemp" <<STUB
+#!/bin/sh
+d="\$(PATH='$PATH' command mktemp "\$@")" || exit 1
+command chmod 500 "\$d"
+printf '%s\n' "\$d"
+STUB
+    command chmod +x "$stub/mktemp"
+    out="$(outer_bound 30 "
+        source '$BR'
+        PATH='$stub':\$PATH
+        start=\$SECONDS
+        bounded_run 5 true 2>/dev/null
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+    ")"
+    elapsed="${out##*elapsed=}"
+    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
     assert_true "[ '$elapsed' -le 2 ]" \
-        "a 1s bound returns within 2s, not SECS+2 (got: $out)"
+        "an unwritable ready file ends the call at once, not after the 5s bound (got: $out)"
+    command rm -rf "$stub"
 }
 
 run_test test_capture_returns_when_a_grandchild_survives \
@@ -341,5 +384,7 @@ run_test test_watcher_sleep_is_reaped \
     "the watcher's sleep is reaped, not orphaned (note 5, #1488)"
 run_test test_timeout_is_not_stretched_by_the_watcher \
     "a timed-out call is not held for the escalation sleep (note 5, #1488)"
+run_test test_unwritable_ready_does_not_hold_the_bound \
+    "an unwritable ready file ends the watcher, not the bound (note 5, #1488)"
 
 generate_report

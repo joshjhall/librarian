@@ -141,8 +141,12 @@ bounded_run() {
         # teardown leaves no orphan. It is armed, and the sleep started, BEFORE
         # $ready exists, and the parent never signals before $ready: a TERM
         # landing in the fork window would instead run the CALLER's inherited
-        # EXIT trap. `s` is cleared once wait has reaped the sleep, so the trap
-        # never signals a pid the system may have reused.
+        # EXIT trap. `s` is cleared the statement after wait reaps a sleep, so
+        # the trap signals only a live child it owns. The exception is a
+        # one-statement window: a sleep that ended on its own (the bound
+        # elapsed) at the instant the parent's TERM lands. The trap could then
+        # signal a just-freed pid, but only if the kernel reused it within that
+        # statement.
         s=""
         trap '[ -z "$s" ] || command kill -KILL "$s" 2>/dev/null; exit 0' TERM
         command sleep "$secs" &
