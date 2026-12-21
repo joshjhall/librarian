@@ -628,9 +628,9 @@ test_suite_split_lost_test_at_nontest_paths() {
 # reads 18 -> 14, and the 4 lost lines surface as drift.
 test_suite_split_loss_surfaces_as_loc_drift() {
     setup_suite_split_fixtures
-    export SPLIT_LOC_TOLERANCE=0
-    run_verify "$SS_ORIG" "$SS_KEPT" "$SS_LOSSY"
-    unset SPLIT_LOC_TOLERANCE
+    # Prefix assignment: bash scopes it to this one function call, so a
+    # caller's own SPLIT_LOC_TOLERANCE survives for the cases after this one.
+    SPLIT_LOC_TOLERANCE=0 run_verify "$SS_ORIG" "$SS_KEPT" "$SS_LOSSY"
     assert_parity
     assert_contains "$VERIFY_OUT" "split-loc-drift" \
         "suite split: a temp-path snapshot's lost test code is LOC drift (#1495)"
@@ -685,6 +685,33 @@ test_suite_split_snapshot_at_test_path() {
         "test-path snapshot: no exclusion note when the original is a test file (#1495)"
     assert_contains "$VERIFY_OUT" "all 5 top-level unit(s) preserved (3 test)" \
         "test-path snapshot: every unit is still checked (#1495)"
+    # The "loud direction" the comment above relies on, pinned rather than
+    # asserted: past the tolerance this shape reports drift, never a pass.
+    SPLIT_LOC_TOLERANCE=0 run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split lost 12 production LOC: 18 before, 6" \
+        "test-path snapshot: the accepted asymmetry is loud past the tolerance (#1495)"
+}
+
+# Since #1495 an inline `#[cfg(test)] mod tests { ... }` is a unit named
+# `tests`. The idiomatic extraction leaves `mod tests;` behind and moves the
+# body to tests.rs with no `mod tests` header, so the declaration form must
+# still define the name, or every such split reads as a lost unit.
+test_rust_mod_tests_extraction_verifies() {
+    local dir="$WORKDIR/rs-modtests"
+    command mkdir -p "$dir/src/lib"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before.rs"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests;\n' >"$dir/src/lib.rs"
+    command printf 'use super::*;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/src/lib/tests.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/src/lib/tests.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a mod tests; extraction to tests.rs verifies (#1495)"
+    assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved (1 test)" \
+        "rust: the declaration form keeps the tests unit defined (#1495)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
@@ -1251,6 +1278,7 @@ run_test test_suite_split_lost_test_is_detected "Suite split: a dropped test_* c
 run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test paths: a dropped test_* is still lost (#1495)"
 run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
+run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"
