@@ -3,8 +3,10 @@
 # golem-gate-watch.sh (pane_prompt_line_class and its SGR / queued-marker /
 # spinner readers), extracted as a sourced fragment (issue #1502).
 #
-# Sourced, not executed — hence no shebang and no exec bit. golem-gate-watch.sh
-# sources it IMMEDIATELY AFTER golem-gate-watch-classifiers.sh, so the two
+# Sourced, not executed — hence no shebang. (It keeps the exec bit anyway:
+# tests/lint-skills-agents.sh requires one on every bundled .sh, #604.)
+# golem-gate-watch.sh sources it IMMEDIATELY AFTER
+# golem-gate-watch-classifiers.sh, so the two
 # consts this cluster shares with the other classifiers (PROMPT_GLYPH,
 # PROMPT_NBSP, both defined there) are assigned before anything here runs:
 #
