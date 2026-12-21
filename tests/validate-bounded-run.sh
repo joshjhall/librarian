@@ -482,12 +482,43 @@ test_watcher_stopped_before_ready_is_bounded() {
         "staging: the watcher was stopped before \$ready (got: $out)"
     assert_contains "$out" "rc=0" "the call returned the subject's status, not a hang (got: $out)"
     assert_not_contains "$out" "TIMEDOUT" "a stopped watcher does not hold the caller indefinitely"
-    # Under half a second of user CPU over a ~3s wait. A spin reads 0m1.9s+.
+    # Under a second of user CPU over a ~3s wait: the yield measured 0.07s, a
+    # spin 1.8-2s. The margin both ways absorbs a loaded host.
     cpu="${out##*cpu=}"
-    assert_true "case '$cpu' in 0m0.[0-4]*s/*) true ;; *) false ;; esac" \
+    assert_true "case '$cpu' in 0m0.*s/*) true ;; *) false ;; esac" \
         "the wait yields instead of spinning (shell cpu user/sys: $cpu)"
     kill_logged_pids "$log"
     command rm -f "$tf"
+}
+
+# The cap takes the INTEGER part of a fractional bound, since $SECONDS and
+# shell arithmetic are integer-only. A `0.5` bound must still reach the cap
+# and return, rather than abort on `$((SECONDS + 0.5 + 1))`.
+#
+# MUTATION-VERIFIED: using "$secs" unstripped as the cap makes this case fail.
+test_fractional_bound_still_caps_the_wait() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if ! have_bashpid; then
+        skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
+        return 0
+    fi
+    local log out elapsed
+    log="$(command mktemp)" || return 1
+    out="$(outer_bound 20 "$(stop_watcher_script 's=$!' "$log" "
+        start=\$SECONDS
+        bounded_run 0.5 true
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+    ")")"
+    assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
+        "staging: the watcher was stopped before \$ready (got: $out)"
+    assert_contains "$out" "rc=0" "a fractional bound returns the subject's status (got: $out)"
+    elapsed="${out##*elapsed=}"
+    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    assert_true "[ '$elapsed' -le 2 ]" "a 0.5s bound caps the wait at about 1s (got: $out)"
+    kill_logged_pids "$log"
 }
 
 # A watcher STOPPED after $ready holds the TERM pending, so the parent's
@@ -599,6 +630,8 @@ run_test test_unwritable_ready_reaps_the_sleep_in_posix_mode \
     "under set -o posix, an unwritable ready file still reaps the sleep (note 5, #1488)"
 run_test test_watcher_stopped_before_ready_is_bounded \
     "a watcher stopped before \$ready neither spins nor holds the caller (#1508)"
+run_test test_fractional_bound_still_caps_the_wait \
+    "a fractional bound still reaches the integer wall-clock cap (#1508)"
 run_test test_watcher_stopped_after_ready_is_bounded \
     "a watcher stopped after \$ready is released by CONT (#1508)"
 run_test test_timeout_escalation_sleep_is_reaped \
