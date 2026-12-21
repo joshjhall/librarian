@@ -1,0 +1,368 @@
+# shellcheck shell=bash
+# bounded_run core behavior: the #961 capture bound, the stdout/stderr relay,
+# bounded_run_available, and the #1488 watcher fork-window teardown.
+#
+# Sourced, not executed: dispatched by tests/validate-bounded-run.sh, which
+# defines the shared outer_bound / have_outer_bound helpers and $BR first.
+
+# --- THE #961 CASE ----------------------------------------------------------
+
+# A subject that spawns a child outliving SIGTERM. Before the fix this hung
+# until the grandchild exited on its own; after it, the substitution returns as
+# soon as bounded_run does.
+#
+# MUTATION-VERIFIED (AC1): reverting the redirect in bin/bounded-run.sh to a
+# bare `"$@" &` makes this case report TIMEDOUT rather than passing — confirmed
+# by hand before this test was committed, and reproducible by making that one
+# edit. Without that check the case would be green against both the fixed and
+# the broken helper, which is the failure mode it exists to prevent.
+test_capture_returns_when_a_grandchild_survives() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself (see header)"
+        return 0
+    fi
+    local out
+    out="$(outer_bound 30 "
+        source '$BR'
+        # The subject ignores TERM and leaves a long-lived child behind.
+        captured=\"\$(bounded_run 2 $REAL_BASH -c 'sleep 300 & trap \"\" TERM; sleep 60' 2>&1)\"
+        printf 'rc=%s\n' \"\$?\"
+    ")"
+    assert_not_contains "$out" "TIMEDOUT" \
+        "the command substitution RETURNS when a grandchild outlives the bound (#961: this hung ~15 min on CI)"
+    # AC2: the 124-normalization is reached, not merely skipped past. It sits one
+    # line after the wait, so a hang means it never runs — asserting the code is
+    # what proves the branch is live.
+    assert_contains "$out" "rc=124" \
+        "the bound is reported as 124, proving the normalization after the wait is reachable"
+}
+
+# The orphan must not outlive the call either — every interrupted run used to
+# leave an hour-long `sleep 3600` behind, and a later suite inheriting that
+# descriptor stalled for the remainder of a sleep it had nothing to do with.
+test_no_long_lived_orphan_holds_the_pipe() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local out
+    out="$(outer_bound 30 "
+        source '$BR'
+        captured=\"\$(bounded_run 2 $REAL_BASH -c 'sleep 120 & sleep 30' 2>&1)\"
+        printf 'done\n'
+    ")"
+    assert_contains "$out" "done" \
+        "a backgrounded grandchild does not hold the capture open"
+    assert_not_contains "$out" "TIMEDOUT" "the call completes within the outer bound"
+}
+
+# --- the properties the fix must not break ----------------------------------
+
+test_fast_command_is_not_delayed() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    # The note-(1) property: a fast command must not be held for the full bound.
+    local out
+    out="$(outer_bound 20 "
+        source '$BR'
+        s=\$(date +%s)
+        captured=\"\$(bounded_run 15 $REAL_BASH -c 'printf hello' 2>&1)\"
+        e=\$(date +%s)
+        printf 'elapsed=%s out=%s\n' \"\$((e - s))\" \"\$captured\"
+    ")"
+    assert_not_contains "$out" "TIMEDOUT" "a fast command returns promptly"
+    assert_contains "$out" "out=hello" "the subject's stdout still reaches the caller"
+    assert_true "! command grep -qE 'elapsed=(1[0-9]|[2-9][0-9])' <<<\"$out\"" \
+        "a fast command is NOT held for the full bound (note 1)"
+}
+
+test_exit_status_is_the_subjects() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local out
+    out="$(outer_bound 20 "
+        source '$BR'
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf x; exit 3' 2>&1)\"
+        printf 'rc=%s out=%s\n' \"\$?\" \"\$captured\"
+    ")"
+    assert_contains "$out" "rc=3" "an unbounded command's own exit status is returned"
+    assert_contains "$out" "out=x" "its output is relayed"
+}
+
+test_stderr_is_relayed() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    # A 2>&1 caller still gets both streams, concatenated rather than interleaved.
+    local out
+    out="$(outer_bound 20 "
+        source '$BR'
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf oops >&2' 2>&1)\"
+        printf 'out=%s\n' \"\$captured\"
+    ")"
+    assert_contains "$out" "out=oops" "the subject's stderr reaches a 2>&1 caller"
+
+    # A subject writing BOTH streams: a 2>&1 caller gets every byte, stdout
+    # first then stderr (the order both headers document), never a dropped half.
+    out="$(outer_bound 20 "
+        source '$BR'
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf A; printf B >&2; printf C' 2>&1)\"
+        printf 'both=[%s]\n' \"\$captured\"
+    ")"
+    assert_contains "$out" "both=[ACB]" "a 2>&1 caller gets all of stdout, then all of stderr"
+}
+
+# The relay keeps stdout and stderr APART (#1424). A merged relay put gh 2.106's
+# stderr `hint:` block into ci-full-run.sh's parsed PR head, because the caller's
+# `2>"$GH_ERR"` applied to bounded_run, not to the subject. Both halves are
+# asserted: stdout carries no stderr text, and the caller's stderr gets it.
+test_streams_stay_apart() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local out errf
+    errf="$(command mktemp)" || return 1
+    out="$(outer_bound 20 "
+        source '$BR'
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf hint >&2; printf value' 2>'$errf')\"
+        printf 'out=[%s]\n' \"\$captured\"
+        printf 'null=[%s]\n' \"\$(bounded_run 10 $REAL_BASH -c 'printf hint >&2; printf value' 2>/dev/null)\"
+    ")"
+    assert_contains "$out" "out=[value]" "a 2>file caller's capture is the subject's stdout alone"
+    assert_contains "$out" "null=[value]" "a 2>/dev/null caller's capture is the subject's stdout alone"
+    assert_equals "hint" "$(command cat "$errf")" "the subject's stderr reaches the caller's stderr"
+
+    # The same split on the two non-success paths, where a diagnostic matters
+    # most: a nonzero exit, and the bound firing (rc 124).
+    out="$(outer_bound 30 "
+        source '$BR'
+        rc=0
+        captured=\"\$(bounded_run 10 $REAL_BASH -c 'printf hint >&2; printf value; exit 3' 2>'$errf')\" || rc=\$?
+        printf 'fail=[%s] rc=%s err=[%s]\n' \"\$captured\" \"\$rc\" \"\$(command cat '$errf')\"
+        rc=0
+        captured=\"\$(bounded_run 2 $REAL_BASH -c 'printf hint >&2; printf value; sleep 30' 2>'$errf')\" || rc=\$?
+        printf 'bound=[%s] rc=%s err=[%s]\n' \"\$captured\" \"\$rc\" \"\$(command cat '$errf')\"
+    ")"
+    assert_contains "$out" "fail=[value] rc=3 err=[hint]" "a failing subject: stdout alone captured, stderr relayed, rc kept"
+    assert_contains "$out" "bound=[value] rc=124 err=[hint]" "a bounded-out subject: stdout alone captured, stderr relayed, rc 124"
+    command rm -f "$errf"
+}
+
+# bounded_run relays the subject's output with `cat`. Without `cat` the capture
+# comes back EMPTY at rc 0 — indistinguishable from a subject that printed
+# nothing — so bounded_run_available must report false there, letting a caller
+# take its unbounded-but-correct path instead (#1097). Both halves are asserted:
+# the availability verdict, AND that the stripped PATH really does lose the
+# output (otherwise the first assertion guards a hazard that does not exist).
+test_available_requires_the_relay() {
+    local d out
+    d="$(command mktemp -d)" || return 1
+    command mkdir -p "$d/no-cat" "$d/with-cat"
+    for b in bash sleep mktemp; do
+        command ln -s "$(command -v "$b")" "$d/no-cat/$b"
+        command ln -s "$(command -v "$b")" "$d/with-cat/$b"
+    done
+    command ln -s "$(command -v cat)" "$d/with-cat/cat"
+    out="$(/usr/bin/env -uBASH_ENV PATH="$d/no-cat" "$REAL_BASH" -c "
+        source '$BR'
+        bounded_run_available && echo avail=yes || echo avail=no
+        printf 'out=[%s]\n' \"\$(bounded_run 5 bash -c 'echo 1' 2>/dev/null)\"
+    " 2>/dev/null)"
+    assert_contains "$out" "avail=no" "no cat on PATH: bounded_run_available is false"
+    assert_contains "$out" "out=[]" "...and bounded_run really does lose the output there"
+    out="$(/usr/bin/env -uBASH_ENV PATH="$d/with-cat" "$REAL_BASH" -c "
+        source '$BR'
+        bounded_run_available && echo avail=yes || echo avail=no
+    " 2>/dev/null)"
+    assert_contains "$out" "avail=yes" "with cat on PATH: bounded_run_available is true"
+    command rm -rf "$d"
+}
+
+# --- NOTE (5): THE WATCHER TEARDOWN (#1488) -----------------------------------
+
+# A watcher TERMed inside its fork window ran the CALLER's EXIT trap. In
+# verify_ci_release that trap deleted the downloaded assets and cosign's relayed
+# verdict, and the release suite flaked under the parallel pre-push. The race
+# hits about 1% of fast calls on an idle box, so 1500 calls make a miss
+# vanishingly unlikely (an expected ~15 hits before the fix). Each leak appends
+# the leaking child's pid. The subshell clears its trap before exiting, so its
+# own legitimate run never counts.
+#
+# MUTATION-VERIFIED: restoring the old teardown (an immediate
+# `kill -TERM "$watcher"` with no $ready wait) makes this case report leaked
+# trap runs.
+test_watcher_teardown_runs_no_inherited_exit_trap() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local log out
+    log="$(command mktemp)" || return 1
+    out="$(outer_bound 120 "
+        source '$BR'
+        (
+            trap 'echo \"leak \$BASHPID\" >>\"$log\"' EXIT
+            i=0
+            while [ \"\$i\" -lt 1500 ]; do bounded_run 30 true; i=\$((i + 1)); done
+            trap - EXIT
+        )
+        echo finished
+    ")"
+    assert_contains "$out" "finished" "1500 fast bounded_run calls completed"
+    assert_equals "0" "$(command wc -l <"$log" | command tr -d ' ')" \
+        "no watcher ran the caller's inherited EXIT trap"
+    command rm -f "$log"
+}
+
+# Each fast call used to leave its watcher's `sleep SECS` orphaned for the
+# full bound. 1500 calls left 496 live sleeps (246 with a bare KILL), which is
+# enough to pressure a per-user process limit. SECS mixes this shell's pid with
+# $RANDOM, so only this run's sleeps are counted and cleaned up. They are
+# listed with `ps -A -o args=`, which BSD and procps both support.
+#
+# MUTATION-VERIFIED: the old teardown leaves about a third of these sleeps alive.
+test_watcher_sleep_is_reaped() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local secs=$((100000 + ($$ % 1000) * 1000 + RANDOM % 1000)) out n
+    out="$(outer_bound 120 "
+        source '$BR'
+        i=0
+        while [ \"\$i\" -lt 300 ]; do bounded_run $secs true; i=\$((i + 1)); done
+        echo finished
+    ")"
+    assert_contains "$out" "finished" "300 fast bounded_run calls completed"
+    command sleep 1
+    n="$(command ps -A -o args= | command grep -cx "sleep $secs")"
+    assert_equals "0" "$n" "no watcher sleep outlives its bounded_run call"
+    # Clean up after a regression so the orphans do not outlive the suite.
+    [ "$n" = 0 ] || command pkill -fx "sleep $secs" 2>/dev/null || :
+}
+
+# The watcher's TERM trap must not stretch a TIMED-OUT call. Bash runs a trap
+# only after the current foreground command, so an untracked `sleep 2` in the
+# escalation stage held every timeout for SECS+2 (measured: 3s for a 1s
+# bound). SECONDS has 1s resolution, and a loaded host adds about a second, so
+# the case uses a 3s bound. Correct reads 3-4, and the bug reads 5-6. A 1s bound
+# would leave only one tick between a slow host and the regression.
+#
+# MUTATION-VERIFIED: an untracked foreground `command sleep 2` in the
+# escalation stage makes this case read 5s.
+test_timeout_is_not_stretched_by_the_watcher() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local out elapsed
+    out="$(outer_bound 30 "
+        source '$BR'
+        start=\$SECONDS
+        bounded_run 3 $REAL_BASH -c 'sleep 30'
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+    ")"
+    assert_contains "$out" "rc=124" "the bound fired"
+    elapsed="${out##*elapsed=}"
+    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    assert_true "[ '$elapsed' -le 4 ]" \
+        "a 3s bound returns within 4s, not SECS+2 (got: $out)"
+}
+
+# unwritable_mktemp_stub <dir> — write <dir>/mktemp, which calls the real
+# mktemp and then makes the directory mode 500, so bounded_run's private dir
+# exists but nothing can be written into it. Used by the two $ready cases.
+unwritable_mktemp_stub() {
+    command cat >"$1/mktemp" <<STUB
+#!/bin/sh
+d="\$(PATH='$PATH' command mktemp "\$@")" || exit 1
+command chmod 500 "\$d"
+printf '%s\n' "\$d"
+STUB
+    command chmod +x "$1/mktemp"
+}
+
+# If the watcher cannot write $ready, the parent's spin ends only when the
+# watcher dies. So the watcher must exit at once, not sleep out the bound. A
+# PATH-stubbed mktemp hands bounded_run a directory it cannot write into. The
+# subject's own redirect fails as well, so the call returns non-124 at once.
+# Without the guard it returns only after SECS. Root ignores directory
+# permissions, so the case skips there.
+#
+# MUTATION-VERIFIED: a bare `: >"$ready"` with no `|| { kill; exit 0; }` makes
+# this case take the full 5s bound.
+test_unwritable_ready_does_not_hold_the_bound() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if [ "$(command id -u)" = 0 ]; then
+        skip_test "root writes into a mode-500 directory, so the failure cannot be staged"
+        return 0
+    fi
+    local stub out elapsed
+    stub="$(command mktemp -d)" || return 1
+    unwritable_mktemp_stub "$stub"
+    out="$(outer_bound 30 "
+        source '$BR'
+        PATH='$stub':\$PATH
+        start=\$SECONDS
+        bounded_run 5 true 2>/dev/null
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+    ")"
+    elapsed="${out##*elapsed=}"
+    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    # Positive control: an unwritable private dir also fails the subject's own
+    # `>"$out"` redirect, so exactly rc=1 proves the failure was really staged.
+    # Without it, a stub that stopped taking effect would pass via the normal path.
+    assert_contains "$out" "rc=1 " "staging: bounded_run's private dir was unwritable (got: $out)"
+    assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
+    assert_true "[ '$elapsed' -le 2 ]" \
+        "an unwritable ready file ends the call at once, not after the 5s bound (got: $out)"
+    command rm -rf "$stub"
+}
+
+# The same failure under `set -o posix`. `:` is a POSIX special builtin, and in
+# posix mode a failed redirect on it EXITS the subshell before any `||` runs.
+# The watcher still dies, so the call returns at once either way. What tells
+# the two apart is the sleep: a bare `: >"$ready"` leaves the watcher's
+# `sleep SECS` orphaned, and the brace group lets the recovery kill it. So this
+# case counts sleeps by a SECS value unique to this run.
+#
+# MUTATION-VERIFIED: a bare `: >"$ready" || { ...; }` leaves one orphaned
+# sleep here, and the default-mode case above stays green.
+test_unwritable_ready_reaps_the_sleep_in_posix_mode() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if [ "$(command id -u)" = 0 ]; then
+        skip_test "root writes into a mode-500 directory, so the failure cannot be staged"
+        return 0
+    fi
+    local stub out n secs=$((200000 + ($$ % 1000) * 1000 + RANDOM % 1000))
+    stub="$(command mktemp -d)" || return 1
+    unwritable_mktemp_stub "$stub"
+    out="$(outer_bound 30 "
+        source '$BR'
+        set -o posix
+        PATH='$stub':\$PATH
+        bounded_run $secs true 2>/dev/null
+        printf 'rc=%s\\n' \"\$?\"
+    ")"
+    # Positive control, as in the case above: rc=1 proves the dir was unwritable.
+    # An exact match on the parsed code, since a substring would accept rc=127.
+    assert_equals "1" "${out##*rc=}" "staging: bounded_run's private dir was unwritable (got: $out)"
+    assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
+    command sleep 1
+    n="$(command ps -A -o args= | command grep -cx "sleep $secs")"
+    assert_equals "0" "$n" "posix mode: the failed-ready recovery reaps the watcher's sleep"
+    [ "$n" = 0 ] || command pkill -fx "sleep $secs" 2>/dev/null || :
+    command rm -rf "$stub"
+}
