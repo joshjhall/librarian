@@ -189,7 +189,7 @@ golem-4" "$out" "lists this repo's scoped #3 once and owned legacy #4; not #5, n
 # (non-zero) instead of returning a name or an empty "no golems" list.
 test_config_session_helpers_fail_without_root() {
     local tmp out err rc fn
-    tmp="$(command mktemp -d)" || return 1
+    tmp="$(command mktemp -d "$WORKDIR/no-root.XXXXXX")" || return 1
     # A no-op tmux: golem_list_sessions returns early when tmux is absent.
     command printf '#!/usr/bin/env sh\nexit 0\n' >"$tmp/tmux" && command chmod +x "$tmp/tmux"
     for fn in golem_list_sessions "golem_session_for 3" "golem_session_name 3"; do
@@ -203,7 +203,7 @@ test_config_session_helpers_fail_without_root() {
         assert_equals "" "$out" "$fn prints no session name with no repo root"
     done
     command rm -rf "$tmp"
-    tmp="$(command mktemp -d)" || return 1
+    tmp="$(command mktemp -d "$WORKDIR/no-root.XXXXXX")" || return 1
     # A no-op tmux: golem_list_sessions returns early when tmux is absent.
     command printf '#!/usr/bin/env sh\nexit 0\n' >"$tmp/tmux" && command chmod +x "$tmp/tmux"
     err="$(cd "$tmp" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV PATH="$tmp:$PATH" \
