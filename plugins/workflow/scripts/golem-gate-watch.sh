@@ -575,6 +575,14 @@ emit_transitions() {
     command echo "golem-gate-watch: cannot load $SCRIPT_DIR/golem-gate-watch-classifiers.sh" >&2
     return 2 2>/dev/null || exit 2
 }
+# The prompt-line classifier (pane_prompt_line_class and its readers) is a second
+# fragment (#1502). Its load order is explicit: AFTER the classifiers, which
+# define the PROMPT_GLYPH / PROMPT_NBSP it reads. Same loud failure, same reason.
+# shellcheck source=./golem-gate-watch-prompt-line.sh
+. "$SCRIPT_DIR/golem-gate-watch-prompt-line.sh" || {
+    command echo "golem-gate-watch: cannot load $SCRIPT_DIR/golem-gate-watch-prompt-line.sh" >&2
+    return 2 2>/dev/null || exit 2
+}
 
 # ---------------------------------------------------------------------------
 # Ownership scope (#1360)

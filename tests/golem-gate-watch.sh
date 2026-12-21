@@ -174,6 +174,7 @@ run_fragment_test test_pane_registry_mutation_removes_guard "pane registry (#109
 run_fragment_test test_pane_registry_bounded_read_fails_open "pane registry (#1097): a hung registry read is bounded and fails open"
 run_fragment_test test_pane_registry_garbage_answer_fails_open "pane registry (#1097): a non-numeric or failing registry answer fails open"
 run_fragment_test test_missing_classifiers_fails_loud "Missing classifiers fragment fails loud; handoff-relaunch refuses (#1109)"
+run_fragment_test test_missing_prompt_line_fails_loud "Missing prompt-line fragment fails loud; handoff-relaunch refuses (#1502)"
 run_fragment_test test_idle_activity_issue_footers_are_own_work "idle activity (#1203): every footer from the issue reads own work, not idle"
 run_fragment_test test_idle_activity_shell_arm_is_anchored "idle activity (#1203): shell prose without the footer bullet stays idle"
 run_fragment_test test_idle_activity_fresh_transcript_suppresses_push "idle activity (#1203): a fresh transcript suppresses the idle push"
