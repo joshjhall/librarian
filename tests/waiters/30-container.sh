@@ -122,6 +122,24 @@ test_wait_container_not_created_yet() {
     wfx "$WC_ARGV web" 'Error response from daemon: No such container: web' .err
     WF_FAST_CLOCK=1 wc_run web
     assert_exit 9 "$RC" "the other 'No such container' wording is pending too ($ERR)"
+    new_case
+    wfx "$WC_ARGV web" 1 .rc
+    wfx "$WC_ARGV web" 'error: no such object: web' .err
+    WF_FAST_CLOCK=1 wc_run web
+    assert_exit 9 "$RC" "a lowercase 'no such object' is pending too ($ERR)"
+}
+
+test_wait_container_missing_cli() {
+    # A CLI that is not installed must not read as "not created yet".
+    local p
+    new_case
+    p="$(wf_path_without docker)"
+    WF_PATH="$p" wc_run web
+    assert_exit 3 "$RC" "no docker on PATH -> 3: $ERR"
+    assert_equals "" "$OUT" "no result block without docker"
+    WF_PATH="$p" wc_run web --incus box
+    assert_exit 3 "$RC" "no incus on PATH -> 3: $ERR"
+    assert_equals "" "$OUT" "no result block without incus"
 }
 
 test_wait_container_becomes_healthy() {

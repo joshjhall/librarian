@@ -90,6 +90,15 @@ test_wait_http_not_answering_yet() {
     done
 }
 
+test_wait_http_missing_curl() {
+    local p
+    new_case
+    p="$(wf_path_without)" # never includes curl
+    WF_PATH="$p" wh_run
+    assert_exit 3 "$RC" "no curl on PATH -> 3: $ERR"
+    assert_equals "" "$OUT" "no result block without curl"
+}
+
 test_wait_http_auth_code_can_be_listed() {
     new_case
     wh_fx 401

@@ -116,8 +116,10 @@ probe_one() {
     fi
     if [ "$rc" -ne 0 ]; then
         msg="$(command cat "$err" 2>/dev/null || true)"
+        # Either capitalisation: the wording is docker's, and was not measured
+        # here (no docker on the authoring host).
         case "$msg" in
-            *"No such object"* | *"No such container"*)
+            *[Nn]"o such object"* | *[Nn]"o such container"*)
                 command printf 'result=pending\ndetail=%s:absent\n' "$name"
                 return 0
                 ;;

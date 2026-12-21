@@ -30,9 +30,10 @@ value that itself contains a single quote.
 <skill-base-dir>/../../scripts/wait-cmd.sh --done 0 --pending 1 --timeout 60 --cmd '{prog}' '{arg}'
 ```
 
-**Run every waiter as a `run_in_background` Bash task**, registered as
-`ci-monitor-protocol.md` does for `ci-wait.sh`. A foreground call is killed at
-120 s by default and 600 s at most, before the waiter prints a verdict.
+**Run every waiter as a `run_in_background` Bash task**, registered with
+`golem-work.sh register monitor` before it and `finish` after
+(`golem/background-work.md`). A foreground call is killed at 120 s by default and
+600 s at most, before the waiter prints a verdict.
 
 ## The shared contract
 
