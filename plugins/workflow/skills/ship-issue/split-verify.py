@@ -341,8 +341,9 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     The supply side of a test container's qualified members: a moved
     `impl Fixture { fn new }` yields `Fixture::new`, and a deeper header its
     full chain, `Outer::A::name`, matching the member keying above (#1536). A
-    list, so a key held twice is supplied twice. A unit whose block mixes tab
-    and space header indents supplies nothing: its chain cannot be trusted.
+    list, so a key held twice is supplied twice. Depth is ranked by indent, so
+    the chain assumes conventional formatting; a unit whose block mixes tab and
+    space header indents, the one mis-ranking shape detected, supplies nothing.
 
     Only the unit's OWN block supplies. A unit's span runs to the next unit
     header, so it can also hold top-level code that is not a unit (a py
@@ -389,9 +390,11 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
                     stack.pop()
                 keys.append("::".join([u.name] + [n for _, n in stack] + [name]))
                 stack.append((len(indent), name))
-        # Chain keys rank depth by character count, so MIXED tab/space header
-        # indents could credit a member to the wrong parent: such a unit
-        # supplies nothing (an over-report, never a hidden loss) (#1536).
+        # Chain keys rank depth by indent character count, which assumes
+        # conventionally formatted code: a brace-language member mis-indented
+        # under a closed sibling is still credited to that sibling (as the
+        # flat key was before #1536). MIXED tab/space header indents are the
+        # one shape detected: such a unit supplies nothing (an over-report).
         if not (tabs and spaces):
             out.extend(keys)
     return out

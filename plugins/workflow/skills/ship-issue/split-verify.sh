@@ -510,9 +510,10 @@ $SV_BOX_AWK"'
 # nested_units FILE LANG — `Top::name` for every indented unit header inside
 # each top-level unit's span, a deeper header keyed by its full chain
 # `Top::A::name` (#1510, #1536). The supply side of a test container's qualified
-# members: a moved `impl Fixture { fn new }` prints `Fixture::new`. A unit whose
-# block mixes tab and space header indents prints nothing, since its chain
-# cannot be trusted (an over-report, never a hidden loss). Mirrors nested_unit_keys()
+# members: a moved `impl Fixture { fn new }` prints `Fixture::new`. Depth is
+# ranked by indent, so the chain assumes conventional formatting; a unit whose
+# block mixes tab and space header indents (the one mis-ranking shape detected)
+# prints nothing, an over-report. Mirrors nested_unit_keys()
 # in the .py port; the top-level walk is the same as unit_names() above. Only
 # the unit's OWN block supplies: the first column-zero line that is not a new
 # header, blank, a comment, or a header continuation (`)`, `{`, `where`) closes
