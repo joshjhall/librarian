@@ -901,6 +901,18 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "rust: a moved macro-invocation test case verifies (#1497)"
 
+    # A statement starting with `*` (a dereference) is content, not a comment
+    # continuation: dropping it must keep the container reported.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {\n        let mut n = 0;\n        let c = &mut n;\n        *c += 1;\n    }\n}\n'
+    } >"$dir/before-deref.rs"
+    command printf '#[test]\nfn t_one() {\n    let mut n = 0;\n    let c = &mut n;\n}\n' >"$dir/tests/deref-dropped.rs"
+    run_verify "$dir/before-deref.rs" "$dir/src/lib.rs" "$dir/tests/deref-dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a dropped dereference statement keeps the container lost (#1497)"
+
     # KNOWN LIMIT, pinned so a change to it is deliberate: a module holding a
     # helper type with an impl is reported lost even when moved intact.
     # `new` stays nested in the moved impl and `Fixture` is counted twice;

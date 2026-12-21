@@ -447,7 +447,8 @@ function sig(line,   t) {
     sub(/[ \t\r]+$/, "", t)
     gsub(/\t/, " ", t)
     if (t == "" || t == "{" || t == "}" || t == "};") return ""
-    if (t ~ /^(\/\/|\/\*|\*|use |pub use )/) return ""
+    # Not a bare leading `*`: `*counter += 1;` is a statement (see the .py).
+    if (t ~ /^(\/\/|\/\*|use |pub use )/) return ""
     return t
 }'
 
