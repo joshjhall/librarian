@@ -73,7 +73,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from loc_engine import RESERVED_UNIT_NAME, UNIT_RE  # noqa: E402
+from loc_engine import RESERVED_UNIT_NAME, TEST_REGION_RE, UNIT_RE  # noqa: E402
 from sizing import (  # noqa: E402
     _bundle_root,
     _int_env,
@@ -188,44 +188,50 @@ PY_RECV_LINE = ("self", "self,")
 
 
 def test_containers(lines: list[str], lang: str, units: list) -> list:
-    """(unit, end) for each test CONTAINER (see TEST_CONTAINER_HEADER_RE).
+    """(unit, start, end) per test CONTAINER (see TEST_CONTAINER_HEADER_RE).
 
-    `end` is the exclusive line index its members and body stop at. A unit's
-    span runs to the next unit header, but a py class ENDS at the first
-    column-zero line that is not blank, a comment, or a closing bracket (a
-    wrapped `class TestFoo(` header's `):`) — Python scopes by indentation, so a
-    trailing `if __name__ == "__main__":` guard is not class content and must
-    not be demanded after a class-to-functions move. A column-zero line INSIDE a
-    triple-quoted string never ends it: ending there would stop demanding the
-    rest of the class, so a dropped test after the string would read as
-    preserved. String state flips on a line holding an odd number of
-    triple-quote delimiters (either kind), which a delimiter of one kind nested
-    in a string of the other can confuse; only such pathological input moves
-    the span end. rs/swift close with a brace, so their span is the unit's.
+    `start`..`end` is the half-open line-index range its members and body are
+    read from; for rs/swift it is the whole unit span. Two py adjustments, both
+    built to FAIL SAFE: every doubt widens what is demanded (an over-report,
+    loud) and never narrows it (a hidden loss).
+
+    END: a py class ends early only at a column-zero `if __name__` guard
+    (TEST_REGION_RE["py"], the same marker LOC exclusion uses), which the
+    unittest -> pytest move drops. It does NOT end there once any earlier line
+    in the span held an odd number of triple-quote delimiters: that line may
+    have opened a string the guard sits inside, and quote state cannot be
+    tracked by counting (a delimiter quoted as a one-line literal is odd too).
+    Any other column-zero line keeps the span open, so it stays demanded.
+
+    START: a formatter-wrapped header (`class TestFoo(` / bases / `):`) puts
+    its base list on indented lines that are header, not body, and the move
+    drops them. Reading starts after the first column-zero `)` line; with no
+    such line nothing is read, so the class vouches for nothing.
     """
     rx = TEST_CONTAINER_HEADER_RE.get(lang)
     if rx is None:
         return []
     out = []
     for u in units:
-        if not u.is_test or not rx.search(lines[u.start - 1]):
+        header = lines[u.start - 1]
+        if not u.is_test or not rx.search(header):
             continue
-        end = u.end
+        start, end = u.start, u.end
         if lang == "py":
-            in_str = False
+            odd_quote = False
             for i in range(u.start, u.end):
                 line = lines[i]
-                if (
-                    not in_str
-                    and not line[:1].isspace()
-                    and line.strip(" \t\r")
-                    and not line.startswith(("#", ")", "]"))
-                ):
+                if not odd_quote and TEST_REGION_RE["py"].match(line):
                     end = i
                     break
                 if (line.count('"""') + line.count("'''")) % 2:
-                    in_str = not in_str
-        out.append((u, end))
+                    odd_quote = True
+            if header.rstrip(" \t\r").endswith("("):
+                start = next(
+                    (i + 1 for i in range(u.start, end) if lines[i].startswith(")")),
+                    end,
+                )
+        out.append((u, start, end))
     return out
 
 
@@ -261,9 +267,9 @@ def test_container_members(
         return {}
     reserved = RESERVED_UNIT_NAME.get(lang, ())
     out: dict[str, list[str]] = {}
-    for u, end in test_containers(lines, lang, units):
+    for u, start, end in test_containers(lines, lang, units):
         members = out.setdefault(u.name, [])
-        for line in lines[u.start : end]:
+        for line in lines[start:end]:
             if not line[:1].isspace():
                 continue
             m = rx.match(line.lstrip(" \t"))
@@ -315,9 +321,9 @@ def test_container_body(
     the `self` parameter the method-to-function move removes.
     """
     out: dict[str, list[str]] = {}
-    for u, end in test_containers(lines, lang, units):
+    for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
-        for line in lines[u.start : end]:
+        for line in lines[start:end]:
             if not line[:1].isspace():
                 continue
             t = significant_line(line)
@@ -340,9 +346,9 @@ def container_view(lines: list[str], lang: str, units: list) -> list[str]:
         return lines
     rx = UNIT_RE["py"]
     out = list(lines)
-    for u, end in test_containers(lines, lang, units):
+    for _u, start, end in test_containers(lines, lang, units):
         wrapped = False
-        for i in range(u.start, end):
+        for i in range(start, end):
             line = out[i]
             if not line[:1].isspace():
                 wrapped = False

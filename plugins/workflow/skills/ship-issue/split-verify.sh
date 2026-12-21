@@ -411,22 +411,22 @@ function is_box(line, lang) {
     if (lang == "swift") return line ~ /(^|[ \t])class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase/
     return 0
 }
-# box_ends(): does LINE close the open py container? Call it on EVERY line while
-# a container is open: it also tracks triple-quoted-string state in the global
-# instr. A py class ends at the first column-zero line that is not blank, a
-# comment, or a closing bracket, outside a triple-quoted string, so a trailing
-# `if __name__` guard is not class content while a column-zero line inside a
-# docstring is. Mirrors the span end test_containers() computes in the .py
-# port; rs/swift close with a brace, so their span is the unit span. Whoever
-# opens a container resets instr.
+# box_ends(): does LINE end the open py container early? Call it on EVERY line
+# while a container is open; it records in the global qodd whether any line so
+# far held an odd number of triple-quote delimiters. Mirrors the END rule of
+# test_containers() in the .py port, which carries the full reasoning: a py
+# class ends early only at a column-zero `if __name__` guard, and never after an
+# odd-quote line (the guard might sit inside a string). Every doubt keeps the
+# span open, which over-reports and never hides a loss. rs/swift: never early.
+# The header handler resets qodd (and sets hdrwrap, the START rule) per box.
 function box_ends(line, lang,   closes, t, q) {
     if (lang != "py") return 0
-    closes = !instr && line !~ /^[ \t]/ && line !~ /^[ \t\r]*$/ && line !~ /^[])#]/
+    closes = !qodd && line ~ /^if[ \t]+__name__/
     t = line
     q = gsub(/"""/, "", t)
     t = line
     q += gsub(/[\047][\047][\047]/, "", t)
-    if (q % 2) instr = !instr
+    if (q % 2) qodd = 1
     return closes
 }'
 
@@ -447,6 +447,7 @@ $SV_BOX_AWK"'
     {
         if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
+            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             # Same top-level walk as unit_names() above, so the container span
             # ends exactly where the segmenter starts the next unit.
             is_hdr = is_unit_header($0, lang)
@@ -456,12 +457,14 @@ $SV_BOX_AWK"'
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
             box = ""
-            instr = 0
+            qodd = 0
             if ((pending || is_test_header($0, lang)) && is_box($0, lang)) box = nm
+            # START rule: the base list of a wrapped py header is not body.
+            hdrwrap = (box != "" && lang == "py" && $0 ~ /\([ \t\r]*$/)
             pending = 0
             next
         }
-        if (box == "") next
+        if (box == "" || hdrwrap) next
         s = $0
         sub(/^[ \t]+/, "", s)
         if (!is_unit_header(s, lang)) next
@@ -510,6 +513,7 @@ $SV_SIG_AWK"'
     {
         if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
+            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             is_hdr = is_unit_header($0, lang)
             if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
             if (!is_hdr) next
@@ -517,12 +521,14 @@ $SV_SIG_AWK"'
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
             box = ""
-            instr = 0
+            qodd = 0
             if ((pending || is_test_header($0, lang)) && is_box($0, lang)) box = nm
+            # START rule: the base list of a wrapped py header is not body.
+            hdrwrap = (box != "" && lang == "py" && $0 ~ /\([ \t\r]*$/)
             pending = 0
             next
         }
-        if (box == "") next
+        if (box == "" || hdrwrap) next
         t = sig($0)
         if (t != "") print box "\t" t
     }
@@ -549,17 +555,19 @@ $SV_BOX_AWK"'
         if ($0 !~ /^[ \t]/) {
             print
             wrapped = 0
+            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             is_hdr = is_unit_header($0, lang)
             if (!is_hdr) next
             nm = unit_name($0, lang)
             if (nm == "") next
             if (is_reserved_name(nm, lang)) next
-            instr = 0
+            qodd = 0
             box = (is_test_header($0, lang) && is_box($0, lang)) ? nm : ""
+            hdrwrap = (box != "" && $0 ~ /\([ \t\r]*$/)
             next
         }
         ln = $0
-        if (box != "") {
+        if (box != "" && !hdrwrap) {
             s = ln
             sub(/^[ \t]+/, "", s)
             t = ln

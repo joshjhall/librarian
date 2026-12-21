@@ -773,6 +773,83 @@ test_py_swift_test_class_moved_to_top_level() {
     assert_contains "$VERIFY_OUT" "absent after: TestDoc" \
         "py: a test dropped after a column-zero docstring line is still lost (#1509)"
 
+    # The reviewer's repro: a quoted '"""' literal is an odd-quote line, so it
+    # cannot flip any string state; a dropped test after a later docstring
+    # holding a column-zero line stays lost.
+    {
+        command printf "class TestQ:\n    def test_q(self):\n        assert x.count('\"\"\"') == 1\n\n"
+        command printf '    def test_s(self):\n        s = """\ncol zero\n"""\n        assert s\n\n'
+        command printf '    def test_t(self):\n        assert 2\n'
+    } >"$dir/before-q.py"
+    {
+        command printf "def test_q():\n    assert x.count('\"\"\"') == 1\n\n\n"
+        command printf 'def test_s():\n    s = """\ncol zero\n"""\n    assert s\n'
+    } >"$dir/tests/test_q.py"
+    run_verify "$dir/before-q.py" "$dir/tests/test_q.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestQ" \
+        "py: a quoted triple-quote literal cannot hide a dropped test (#1509)"
+
+    # A guard-shaped line INSIDE a string never ends the class: after an
+    # odd-quote line the span runs to the unit end, so a test dropped after it
+    # is still lost while the full move still verifies.
+    {
+        command printf 'class TestG2:\n    def test_s(self):\n        s = """\n'
+        command printf 'if __name__ == "__main__":\n"""\n        assert s\n\n'
+        command printf '    def test_t(self):\n        assert 2\n'
+    } >"$dir/before-g2.py"
+    {
+        command printf 'def test_s():\n    s = """\nif __name__ == "__main__":\n"""\n    assert s\n\n\n'
+        command printf 'def test_t():\n    assert 2\n'
+    } >"$dir/tests/test_g2.py"
+    run_verify "$dir/before-g2.py" "$dir/tests/test_g2.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a guard-shaped line inside a string is class content; the full move verifies (#1509)"
+    command printf 'def test_s():\n    s = """\nif __name__ == "__main__":\n"""\n    assert s\n' >"$dir/tests/test_g2_dropped.py"
+    run_verify "$dir/before-g2.py" "$dir/tests/test_g2_dropped.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestG2" \
+        "py: a guard-shaped line inside a string cannot hide a dropped test (#1509)"
+
+    # A one-line docstring (an EVEN delimiter count) keeps the guard rule live.
+    {
+        command printf 'import unittest\n\n\nclass TestOne(unittest.TestCase):\n'
+        command printf '    """Tests for one."""\n\n    def test_o(self):\n        assert 1\n\n\n'
+        command printf 'if __name__ == "__main__":\n    unittest.main()\n'
+    } >"$dir/before-one.py"
+    command printf '"""Tests for one."""\n\n\ndef test_o():\n    assert 1\n' >"$dir/tests/test_one.py"
+    run_verify "$dir/before-one.py" "$dir/tests/test_one.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a one-line docstring does not disable the guard span end (#1509)"
+
+    # Fail-safe direction, single-quote branch: after an odd ''' line the guard
+    # is no longer trusted, so its unittest.main() is demanded -- a loud
+    # over-report, never a hidden loss.
+    {
+        command printf "import unittest\n\n\nclass TestTri(unittest.TestCase):\n"
+        command printf "    def test_r(self):\n        s = '''\n        x\n        '''\n        assert s\n\n\n"
+        command printf 'if __name__ == "__main__":\n    unittest.main()\n'
+    } >"$dir/before-tri.py"
+    command printf "def test_r():\n    s = '''\n    x\n    '''\n    assert s\n" >"$dir/tests/test_tri.py"
+    run_verify "$dir/before-tri.py" "$dir/tests/test_tri.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestTri" \
+        "py: after an odd single-quote triple line the guard is demanded (fail-safe) (#1509)"
+
+    # A formatter-wrapped class header's base list is header, not body: the
+    # move that drops it verifies.
+    {
+        command printf 'import unittest\n\n\nclass TestWrapHdr(\n    unittest.TestCase,\n):\n'
+        command printf '    def test_a(self):\n        assert 1\n'
+    } >"$dir/before-whdr.py"
+    command printf 'def test_a():\n    assert 1\n' >"$dir/tests/test_whdr.py"
+    run_verify "$dir/before-whdr.py" "$dir/tests/test_whdr.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a wrapped class header's base list is not demanded as body (#1509)"
+
     # Counter: a column-zero comment and a wrapped `class X(` header's `):` do
     # NOT end the span, so the method after them is still demanded.
     {
