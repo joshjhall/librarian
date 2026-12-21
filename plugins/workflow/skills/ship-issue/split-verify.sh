@@ -405,7 +405,9 @@ unit_names() {
 # `#[cfg(test)]`-marked `mod NAME` header, its span runs to the next top-level
 # unit, and EVERY indented unit header in that span is a member (helpers too, so
 # a dropped helper keeps the container reported). A container with no members
-# prints nothing and so vouches for nothing.
+# prints nothing and so vouches for nothing. KNOWN LIMIT, deliberately loud
+# (see the .py docstring): members are collected at every depth, so a module
+# with a helper `struct X` + `impl X { fn new }` is never preserved.
 test_container_members() {
     [ "$2" = "rs" ] || return 0
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'

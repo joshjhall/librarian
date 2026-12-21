@@ -174,6 +174,16 @@ def test_container_members(
     out is lost content too, so it must keep the container reported. A container
     with no members maps to an empty list, which vouches for nothing. A list,
     not a set: a name repeated inside one container must stay countable.
+
+    KNOWN LIMIT, deliberately loud. Members are collected at EVERY depth, so a
+    module holding a helper type (`struct Fixture` + `impl Fixture { fn new }`)
+    is never preserved: `new` stays indented inside the moved impl and so is
+    never a top-level result unit, and `Fixture` is counted twice. Such a
+    split keeps reporting the container lost. Counting only first-level
+    members would clear it, but would stop checking what is inside a nested
+    `impl` or `mod`, so a gutted `impl Fixture {}` would verify; test lines
+    are excluded from LOC, so nothing else would catch that. Over-reporting is
+    the safe side of that trade.
     """
     if lang != "rs":
         return {}

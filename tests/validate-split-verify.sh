@@ -880,6 +880,27 @@ test_rust_inline_tests_moved_to_integration() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: the attributed container with a dropped member is lost (#1497)"
+
+    # KNOWN LIMIT, pinned so a change to it is deliberate: a module holding a
+    # helper type with an impl is reported lost even when moved intact.
+    # `new` stays nested in the moved impl and `Fixture` is counted twice;
+    # first-level-only members would clear this but stop checking what is
+    # inside a nested impl, so a gutted `impl Fixture {}` would verify.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    struct Fixture {\n        v: u32,\n    }\n'
+        command printf '    impl Fixture {\n        fn new() -> Self {\n            Fixture { v: 1 }\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {\n        assert_eq!(Fixture::new().v, 1);\n    }\n}\n'
+    } >"$dir/before-impl.rs"
+    {
+        command printf 'struct Fixture {\n    v: u32,\n}\n'
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {\n    assert_eq!(Fixture::new().v, 1);\n}\n'
+    } >"$dir/tests/impl.rs"
+    run_verify "$dir/before-impl.rs" "$dir/src/lib.rs" "$dir/tests/impl.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: known limit — a helper type with an impl keeps the container reported (#1497)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
