@@ -210,7 +210,7 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     tracked by counting (a delimiter quoted as a one-line literal is odd too).
     Any other column-zero line keeps the span open, so the members and body
     after it stay demanded, and the column-zero line itself is body too
-    (#1546; see test_container_body for the two shapes that are not).
+    (#1546; see test_container_body for the shapes that are not).
 
     START: a formatter-wrapped header (`class TestFoo(` / bases / `):`) puts
     its base list on indented lines that are header, not body, and the move
@@ -459,10 +459,8 @@ def scan_attributes(line: str, lang: str, depth: int) -> int:
             if m is None:
                 return -1
             i = m.end()
-            if line[i : i + 1] not in ("(", "["):
+            if lang != "rs" and line[i : i + 1] != "(":
                 continue
-            if line[i] == "[" and lang != "rs":
-                return -1
         if i >= len(line):
             return depth
         if line[i] in "([{":

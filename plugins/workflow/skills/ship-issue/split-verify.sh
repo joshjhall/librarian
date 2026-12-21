@@ -570,7 +570,7 @@ function sig(line,   t) {
     gsub(/\t/, " ", t)
     if (t == "" || t == "{" || t == "}" || t == "};") return ""
     # A lone form feed is the page-break convention, not content (#1546).
-    if (t ~ /^[ \r\f\v]*$/) return ""
+    if (t ~ /^[ \r\f\013]*$/) return ""
     # Not a bare leading `*`: `*counter += 1;` is a statement (see the .py).
     if (t ~ /^(\/\/|\/\*|use |pub use )/) return ""
     return t
@@ -593,9 +593,9 @@ line_counts() {
 # container_view()'s output, so a py member header is compared without `self`.
 # A column-zero line in the span is body too (#1546), except a unit header, a
 # lone test attribute, and an attribute run ending at a unit header; the .py
-# docstring has the rules. A run is buffered (held_box/held_line) while it lasts: a header
-# reached with its brackets balanced discards it, anything else (or EOF)
-# prints it under its container.
+# docstring has the rules. A run is buffered (held_box/held_line) while it
+# lasts: a header reached with its brackets balanced discards it, anything
+# else (or EOF) prints it under its container.
 test_container_body() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
@@ -617,9 +617,7 @@ $SV_SIG_AWK"'
                 } else {
                     if (!match(line, /^@[A-Za-z_][A-Za-z0-9_.]*/)) return -1
                     i = RLENGTH + 1
-                    c = substr(line, i, 1)
-                    if (c == "[") return -1
-                    if (c != "(") continue
+                    if (substr(line, i, 1) != "(") continue
                 }
             }
             if (i > length(line)) return d

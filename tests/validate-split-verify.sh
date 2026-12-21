@@ -1136,7 +1136,8 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: TestA" \
         "py: a run whose brackets do not balance is body as a whole (#1546)"
-    # The same for a surplus CLOSER: the count is negative, not zero.
+    # A surplus CLOSER: the quoted `)` closes the call, so what follows it is
+    # more than attributes. The line opens no run and is plain body.
     {
         command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n'
         command printf '@odd(")")\ndef other():\n    return 1\n'
@@ -1146,6 +1147,28 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: TestA" \
         "py: a run with a surplus closing bracket is body (#1546)"
+    # `@reg[0]` is not a plain dotted call, so it is body too (a KNOWN
+    # over-report); a line holding only `v` is content, not a vertical tab.
+    local plain_
+    for plain_ in '@reg[0]' 'v'; do
+        {
+            command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n'
+            command printf '%s\ndef other():\n    return 1\n' "$plain_"
+        } >"$dir/before-plain.py"
+        run_verify "$dir/before-plain.py" "$dir/tests/test_neg.py"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: TestA" \
+            "py: a dropped column-zero line is a loss: $plain_ (#1546)"
+    done
+    # A trailing `#` comment does not stop a line from being a decorator.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n'
+        command printf '@bare  # why\n@call(1)  # why\ndef other():\n    return 1\n'
+    } >"$dir/before-trail.py"
+    run_verify "$dir/before-trail.py" "$dir/tests/test_neg.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a commented decorator on the next unit is not body (#1546)"
     # A lone form feed (the page-break convention) carries no content.
     command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n\n\f\ndef other():\n    return 1\n' >"$dir/before-ff.py"
     run_verify "$dir/before-ff.py" "$dir/tests/test_neg.py"
