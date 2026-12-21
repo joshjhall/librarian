@@ -84,6 +84,10 @@
 #      the sleep as a tracked child, then touches $ready. The parent signals
 #      only after $ready exists, and the trap reaps the sleep. Measured after
 #      the fix: 0 leaked traps and 0 orphans. Full account in the repo copy.
+#      The $ready wait is bounded by the wall clock, not by `kill -0` (#1508):
+#      a stopped watcher answers it forever, and a reaped pid can be reused. It
+#      yields after 2000 spins and KILLs the watcher past about the bound. A
+#      CONT follows the TERM, so a watcher stopped after $ready still exits.
 #
 # bash-3.2 clean, per CLAUDE.md § Runtime policy.
 
@@ -169,10 +173,31 @@ bounded_run() {
     wait "$pid" 2>/dev/null || rc=$?
 
     # Note (5): signal the watcher only once it has published $ready. The wait is
-    # the watcher's fork-and-setup time (microseconds to a few ms). `kill -0`
-    # ends it if the watcher is already gone.
-    while [ ! -e "$ready" ] && command kill -0 "$watcher" 2>/dev/null; do :; done
-    command kill -TERM "$watcher" 2>/dev/null
+    # the watcher's fork-and-setup time: measured at most 44 spins idle and 1287
+    # under 16-way load, about 6us each. So the first 2000 spins are pure, and
+    # only a slower handshake starts yielding. The BOUND is wall-clock (#1508):
+    # `kill -0` is only a fast exit for a watcher that died, because a reaped pid
+    # can be reused, and a STOPPED watcher answers `kill -0` forever.
+    local spins=0 cap="${secs%%.*}"
+    case "$cap" in '' | *[!0-9]*) cap=1 ;; esac
+    cap=$((SECONDS + cap + 1))
+    while [ ! -e "$ready" ] && command kill -0 "$watcher" 2>/dev/null; do
+        spins=$((spins + 1))
+        [ "$spins" -gt 2000 ] || continue
+        [ "$SECONDS" -lt "$cap" ] || break
+        command sleep 0.01 2>/dev/null || command sleep 1
+    done
+    if [ -e "$ready" ]; then
+        # Setup is over, so the TERM trap is armed. CONT lets a STOPPED watcher
+        # act on that TERM; without it the wait below blocks until it resumes.
+        command kill -TERM "$watcher" 2>/dev/null
+        command kill -CONT "$watcher" 2>/dev/null
+    else
+        # Dead, or still not set up at the cap. KILL runs no trap, so it is
+        # safe in the fork window, and it ends a stopped watcher. The cost is
+        # that the watcher's sleep, if it started one, is orphaned.
+        command kill -KILL "$watcher" 2>/dev/null
+    fi
     wait "$watcher" 2>/dev/null || :
 
     [ -e "$mark" ] && rc=124

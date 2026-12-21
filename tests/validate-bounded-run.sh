@@ -414,6 +414,150 @@ test_unwritable_ready_reaps_the_sleep_in_posix_mode() {
     command rm -rf "$stub"
 }
 
+# stop_watcher_script <statement> <pidlog> <body> — a script that SIGSTOPs the
+# watcher subshell just before it runs <statement>, then runs <body>. `set -T`
+# makes the subshell inherit the DEBUG trap, and `$BASHPID != $$` restricts the
+# stop to a subshell. Within one call the only subshell that runs `s=$!` or
+# `wait "$s"` is the watcher. Each stopped pid goes to <pidlog>, so a regression that
+# leaves a stopped watcher behind can be cleaned up.
+stop_watcher_script() {
+    command printf '%s\n' "
+        source '$BR'
+        set -T
+        trap '[ \"\$BASHPID\" != \"\$\$\" ] && [ \"\$BASH_COMMAND\" = \"\$STOP_AT\" ] &&
+            echo \"\$BASHPID\" >>\"$2\" && kill -STOP \"\$BASHPID\"' DEBUG
+        STOP_AT='$1'
+        $3
+    "
+}
+
+# kill_logged_pids <pidlog> — KILL every pid in <pidlog>, then remove it.
+kill_logged_pids() {
+    local p
+    while read -r p; do
+        command kill -KILL "$p" 2>/dev/null || :
+    done <"$1"
+    command rm -f "$1"
+}
+
+# A watcher STOPPED before it publishes $ready answers `kill -0` forever. The
+# old spin had no other exit, so it busy-looped at 100% CPU until something
+# resumed the watcher. Now the wait yields after its fast spins and gives up at
+# the wall-clock cap, about the bound, then KILLs the watcher. That is the only
+# signal a stopped process acts on, and it runs no trap. Asserting the caller's
+# own CPU time (`times`, first line) pins the yield as well as the cap. It is
+# read through a file: `$(times)` would report the fresh subshell's zero.
+#
+# MUTATION-VERIFIED: removing the `SECONDS -lt cap` break makes this case hit
+# the outer bound. Replacing the yielding `sleep 0.01` with `:` makes the caller
+# burn about 2s of user CPU, against 0.07s with the yield.
+test_watcher_stopped_before_ready_is_bounded() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local log tf out cpu
+    log="$(command mktemp)" || return 1
+    tf="$(command mktemp)" || return 1
+    out="$(outer_bound 20 "$(stop_watcher_script 's=$!' "$log" "
+        start=\$SECONDS
+        bounded_run 2 true
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+        times >'$tf'
+        read -r u s <'$tf'
+        printf 'cpu=%s/%s\\n' \"\$u\" \"\$s\"
+    ")")"
+    assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
+        "staging: the watcher was stopped before \$ready (got: $out)"
+    assert_contains "$out" "rc=0" "the call returned the subject's status, not a hang (got: $out)"
+    assert_not_contains "$out" "TIMEDOUT" "a stopped watcher does not hold the caller indefinitely"
+    # Under half a second of user CPU over a ~3s wait. A spin reads 0m1.9s+.
+    cpu="${out##*cpu=}"
+    assert_true "case '$cpu' in 0m0.[0-4]*s/*) true ;; *) false ;; esac" \
+        "the wait yields instead of spinning (shell cpu user/sys: $cpu)"
+    kill_logged_pids "$log"
+    command rm -f "$tf"
+}
+
+# A watcher STOPPED after $ready holds the TERM pending, so the parent's
+# `wait "$watcher"` used to block until something resumed it. A CONT after the
+# TERM lets it run its trap. CONT does nothing to a watcher that is running.
+#
+# MUTATION-VERIFIED: removing the `kill -CONT` makes this case hit the outer
+# bound.
+test_watcher_stopped_after_ready_is_bounded() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local log out elapsed
+    log="$(command mktemp)" || return 1
+    # `wait "$s"` is the watcher's first statement after it publishes $ready.
+    # The 1s subject keeps the parent's TERM from racing the stop, so the
+    # watcher is always stopped, not exiting, when the teardown reaches it.
+    out="$(outer_bound 20 "$(stop_watcher_script 'wait "$s"' "$log" "
+        start=\$SECONDS
+        bounded_run 10 sleep 1
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+    ")")"
+    assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
+        "staging: the watcher was stopped after \$ready (got: $out)"
+    assert_contains "$out" "rc=0" "the call returned the subject's status (got: $out)"
+    elapsed="${out##*elapsed=}"
+    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    assert_true "[ '$elapsed' -le 2 ]" \
+        "a watcher stopped after \$ready is released at once (got: $out)"
+    kill_logged_pids "$log"
+}
+
+# The 2s escalation `sleep` on the TIMEOUT path must be reaped too.
+# test_watcher_sleep_is_reaped covers only the fast path, and a fixed `sleep 2`
+# cannot be counted by a unique value. So a PATH-stub `sleep` logs its own pid
+# and args, then execs the real sleep in place. The subject runs the real sleep
+# by absolute path, so only the watcher's sleeps are logged. It also lingers
+# 0.5s on TERM: a subject that dies at once lets the teardown KILL the stub
+# before it has logged anything, and the case would assert nothing.
+#
+# MUTATION-VERIFIED: a watcher trap of `exit 0`, with no KILL of `$s`, leaves the
+# escalation sleep alive here.
+test_timeout_escalation_sleep_is_reaped() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local stub real_sleep out pid stat alive=""
+    real_sleep="$(command -v sleep)"
+    stub="$(command mktemp -d)" || return 1
+    command cat >"$stub/sleep" <<STUB
+#!/bin/sh
+printf '%s %s\n' "\$\$" "\$*" >>'$stub/log'
+exec '$real_sleep' "\$@"
+STUB
+    command chmod +x "$stub/sleep"
+    command cat >"$stub/subject" <<SUBJECT
+trap '"$real_sleep" 0.5; exit 1' TERM
+'$real_sleep' 30 &
+wait
+SUBJECT
+    out="$(outer_bound 30 "
+        source '$BR'
+        PATH='$stub':\$PATH
+        bounded_run 1 '$REAL_BASH' '$stub/subject'
+        printf 'rc=%s\\n' \"\$?\"
+    ")"
+    assert_contains "$out" "rc=124" "staging: the bound fired (got: $out)"
+    pid="$(command awk '$2 == "2" && NF == 2 { print $1 }' "$stub/log" 2>/dev/null)"
+    assert_true "[ -n '$pid' ]" "staging: the escalation sleep ran and was logged"
+    command sleep 0.5
+    if [ -n "$pid" ]; then
+        stat="$(command ps -p "$pid" -o stat= 2>/dev/null)"
+        case "$stat" in '' | Z*) ;; *) alive="$pid" ;; esac
+    fi
+    assert_equals "" "$alive" "no escalation sleep outlives a timed-out call"
+    [ -z "$alive" ] || command kill -KILL "$alive" 2>/dev/null || :
+    command rm -rf "$stub"
+}
+
 run_test test_capture_returns_when_a_grandchild_survives \
     "the capture returns when a grandchild outlives the bound (#961)"
 run_test test_no_long_lived_orphan_holds_the_pipe \
@@ -438,5 +582,11 @@ run_test test_unwritable_ready_does_not_hold_the_bound \
     "an unwritable ready file ends the watcher, not the bound (note 5, #1488)"
 run_test test_unwritable_ready_reaps_the_sleep_in_posix_mode \
     "under set -o posix, an unwritable ready file still reaps the sleep (note 5, #1488)"
+run_test test_watcher_stopped_before_ready_is_bounded \
+    "a watcher stopped before \$ready neither spins nor holds the caller (#1508)"
+run_test test_watcher_stopped_after_ready_is_bounded \
+    "a watcher stopped after \$ready is released by CONT (#1508)"
+run_test test_timeout_escalation_sleep_is_reaped \
+    "a timed-out call leaves no escalation sleep behind (#1508)"
 
 generate_report
