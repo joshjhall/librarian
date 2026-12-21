@@ -609,6 +609,28 @@ test_only_root_key_surfaces_alias_gate() {
         "a local-key gate with no trace is still dropped as a ghost (the probe ran)"
 }
 
+# Old git (#1551): rev-parse echoes --path-format at exit 0. The echoed option used
+# to be hashed into a key (`--path-format_absolute-<hash>`), i.e. a "local" key no
+# golem can stamp. No key must print, which is the surface-everything direction.
+test_old_git_yields_no_local_key() {
+    local tmp out rc=0
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+        git init -q "$tmp/repo" || return 1
+    write_old_git_stub "$tmp/bin" || return 1
+    out="$(
+        cd "$tmp/repo" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uBASH_ENV -uGOLEM_REPO PATH="$tmp/bin:$PATH" GATE_WATCH="$GATE_WATCH" \
+                bash -c '. "$GATE_WATCH" && _local_repo_keys' 2>&1
+    )" || rc=$?
+    assert_equals "0" "$rc" "_local_repo_keys fails soft on an old git"
+    assert_equals "" "$out" "an old git yields no local key and no per-sweep noise"
+}
+
 # API-error death matcher (#446, Bug #4): pane_is_api_error matches the Claude Code
 # `API Error <4xx/5xx>` signature in the wider scrollback window, while an ACTIVE
 # run-spinner in the footer vetoes it (a working golem reading an old error is not

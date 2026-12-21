@@ -147,6 +147,9 @@ def resolve_feed_path() -> str:
 
     Falls back to a cwd-relative path when not inside a git repo, so the listener
     still starts (and a test can point it at a scratch dir) rather than aborting.
+    A git older than 2.31 takes the same fallback, with a warning: rev-parse
+    echoes the `--path-format` it does not know and exits 0, so its answer is not
+    a path (#1551; config.sh's _git_path_answer_ok is the shell twin).
     """
     worktree_dir = os.environ.get("GOLEM_WORKTREE_DIR", "").strip() or ".worktrees"
     status_dir = (
@@ -162,7 +165,14 @@ def resolve_feed_path() -> str:
             timeout=5,
             check=False,
         ).stdout.strip()
-        if common_dir:
+        if common_dir.startswith("--path-format") or "\n" in common_dir:
+            print(
+                "golem-event-listener: git too old: 'git rev-parse --path-format'"
+                " is unsupported (needs git >= 2.31); resolving the feed from the"
+                " current directory",
+                file=sys.stderr,
+            )
+        elif common_dir:
             root = os.path.dirname(common_dir)
     except (OSError, subprocess.SubprocessError):
         root = ""

@@ -308,6 +308,7 @@ work_status_dir_for_worktree() {
     [ -n "$wt" ] || return 1
     gitdir="$("$GIT" -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     [ -n "$gitdir" ] || return 1
+    _git_path_answer_ok "$gitdir" || return 1
     root="$("$DIRNAME" "$gitdir")"
     [ -n "$root" ] || return 1
     golem_join_status_dir "$root"

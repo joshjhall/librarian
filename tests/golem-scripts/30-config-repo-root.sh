@@ -171,6 +171,48 @@ test_config_repo_root_relative_super_root() {
         "repo_root absolutizes a relative --show-superproject-working-tree via command pwd"
 }
 
+# Old git (#1551): below 2.31, rev-parse echoes the unknown --path-format option and
+# exits 0, so repo_root used to return `<cwd>/--path-format=absolute` in a plain
+# repo and two lines in a submodule, both at exit 0, and callers placed worktrees
+# there. It must fail, name the cause, and print nothing on stdout. The non-repo
+# row pins that the ordinary diagnostic is not mislabelled as an old git.
+test_config_repo_root_rejects_git_without_path_format() {
+    local sb sub where out err rc
+    new_sandbox sb
+    new_sandbox sub
+    write_old_git_stub "$sb/bin" || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sub" -c user.name=T -c user.email=t@example.com \
+        -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
+    if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sb" -c protocol.file.allow=always \
+        submodule add -q "$sub" mod 2>/dev/null; then
+        skip_test "git submodule add unavailable — cannot build the fixture"
+        return 0
+    fi
+    command mkdir -p "$WORKDIR/nogit-1551"
+    for where in "$sb" "$sb/mod" "$WORKDIR/nogit-1551"; do
+        rc=0
+        out="$(cd "$where" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+                GIT_CEILING_DIRECTORIES="$WORKDIR" PATH="$sb/bin:$PATH" \
+                "$REAL_BASH" -c '. "$1"; repo_root' _ "$CONFIG" 2>"$sb/err")" || rc=$?
+        err="$(command cat "$sb/err")"
+        assert_exit 1 "$rc" "repo_root exits 1 on an old git (${where#"$WORKDIR"/})"
+        assert_output_empty "$out" "repo_root prints no path on an old git (${where#"$WORKDIR"/})"
+        case "$where" in
+            */nogit-1551)
+                assert_contains "$err" "not inside a git repository" \
+                    "outside a repo the ordinary diagnostic still applies"
+                ;;
+            *)
+                assert_contains "$err" "needs git >= 2.31" \
+                    "the error names the required git version (${where#"$WORKDIR"/})"
+                ;;
+        esac
+    done
+}
+
 # Security regression (#279): repo_root() scrubs git's hook-exported environment
 # for its own rev-parse, so a tainted GIT_DIR/GIT_COMMON_DIR (as leaks in from a
 # git hook or a wrapper forwarding the environment) cannot pin the resolved root

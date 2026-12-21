@@ -51,6 +51,8 @@ test_suite "golem-gate-watch feed snapshot + liveness + helpers (#24, #28, #38, 
 source "$SCRIPT_DIR/lib/fragments.sh"
 # shellcheck source=tests/lib/gate-watch-sandbox.sh
 source "$SCRIPT_DIR/lib/gate-watch-sandbox.sh"
+# shellcheck source=tests/lib/old-git-stub.sh
+source "$SCRIPT_DIR/lib/old-git-stub.sh"
 
 source_fragments "$SCRIPT_DIR/gate-watch" \
     10-feed-snapshot.sh \
@@ -145,6 +147,7 @@ run_fragment_test test_foreign_qualified_gate_not_ghost_filtered "Ghost filter: 
 run_fragment_test test_submodule_hook_key_keeps_ghost_filter "Ghost filter: a submodule's hook-derived local key keeps ghost filtering (#1538)"
 run_fragment_test test_no_local_key_surfaces_qualified_gate "Ghost filter: with no resolvable local key a qualified gate is surfaced (#1538)"
 run_fragment_test test_only_root_key_surfaces_alias_gate "Ghost filter: with only the repo_root key resolved, an alias-keyed gate is surfaced (#1544)"
+run_fragment_test test_old_git_yields_no_local_key "Ghost filter: a git without --path-format yields no local key, never a bogus one (#1551)"
 run_fragment_test test_pane_is_api_error "pane_is_api_error: matches API-error death, spinner vetoes, classifies retriable/terminal (#446)"
 run_fragment_test test_panes_snapshot_died_dispatch "panes_snapshot: died-on-API-error emits DIED before turn-end; modal gates still win (#446)"
 run_fragment_test test_stream_emit_existing_feed "--stream --emit-existing surfaces an open gate at startup; default primes quietly (#1090)"

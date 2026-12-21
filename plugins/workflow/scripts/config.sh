@@ -795,6 +795,24 @@ _repo_root_git() {
     fi
 }
 
+# _git_path_answer_ok <answer> — 0 when <answer>, the output of one
+# `rev-parse --path-format=absolute <probe>`, is usable; 1 plus an actionable
+# stderr line when it came from a git that lacks the option (#1551). rev-parse
+# ECHOES an option it does not know and still exits 0, so on git < 2.31 the
+# answer is `--path-format=absolute`, then the real (possibly relative) answer on
+# a second line. Status alone therefore cannot catch it. Empty is ok: it means
+# "not a repo" / "not a submodule", which each caller judges itself. Pure bash, so
+# it holds under the stripped PATH the gate-watch readers run with.
+_git_path_answer_ok() {
+    case "$1" in
+        --path-format* | *$'\n'*)
+            command echo "git too old: 'git rev-parse --path-format' is unsupported (needs git >= 2.31); cannot resolve the repo root" >&2
+            return 1
+            ;;
+    esac
+    return 0
+}
+
 # repo_root — print the main checkout's root directory, bare-repo-safe.
 #
 # `git rev-parse --show-toplevel` ABORTS in a bare repository (the worktree-host
@@ -804,7 +822,7 @@ _repo_root_git() {
 # common dir), which is what the scripts want.
 #
 # Prints the absolute root on stdout and returns 0; prints nothing and returns 1
-# when not inside a git repository.
+# when not inside a git repository, or when git is too old to answer (#1551).
 repo_root() {
     local super_root common_dir
     # Submodule case: when these scripts run from inside a git SUBMODULE working
@@ -825,6 +843,7 @@ repo_root() {
     super_root="$(
         _repo_root_git rev-parse --path-format=absolute --show-superproject-working-tree 2>/dev/null || true
     )"
+    _git_path_answer_ok "$super_root" || return 1
     if [ -n "$super_root" ]; then
         # --path-format=absolute should guarantee absolute, but stay defensive
         # (mirrors the common-dir arm below).
@@ -868,6 +887,7 @@ repo_root() {
     common_dir="$(
         _repo_root_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true
     )"
+    _git_path_answer_ok "$common_dir" || return 1
     if [ -z "$common_dir" ]; then
         command echo "repo-root: not inside a git repository" >&2
         return 1

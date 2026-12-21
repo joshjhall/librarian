@@ -97,6 +97,8 @@ test_suite "golem/worktree helper scripts (#82)"
 source "$SCRIPT_DIR/lib/fragments.sh"
 # shellcheck source=tests/lib/golem-sandbox.sh
 source "$SCRIPT_DIR/lib/golem-sandbox.sh"
+# shellcheck source=tests/lib/old-git-stub.sh
+source "$SCRIPT_DIR/lib/old-git-stub.sh"
 
 # Area fragments, in source order. The numeric prefixes mirror the subsystem
 # order the dispatch block below uses. Guarded by source_fragments: a *.sh in
@@ -401,6 +403,7 @@ run_fragment_test test_config_repo_root_submodule_superproject "config.sh: repo_
 run_fragment_test test_config_repo_root_submodule_superproject_scrubs_tainted_git_env "config.sh: repo_root scrubs a tainted GIT_DIR in the super_root probe inside a submodule (#337, #279)"
 run_fragment_test test_config_repo_root_submodule_superproject_scrubs_readonly_tainted_git_env "config.sh: repo_root scrubs a READONLY tainted GIT_DIR in the super_root probe inside a submodule (#363, #337, #328)"
 run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_root absolutizes a relative --show-superproject-working-tree via command pwd (#336)"
+run_fragment_test test_config_repo_root_rejects_git_without_path_format "config.sh: repo_root fails loud on a git without --path-format, plain repo and submodule (#1551)"
 
 # 31-config-session-name.sh (#1357)
 run_fragment_test test_config_session_name_shape "config.sh: golem_session_name is golem-<repo-key>-N, deterministic (#1357)"
@@ -700,6 +703,7 @@ run_fragment_test test_work_rejects_zero_and_padded_max_age "golem-work: --max-a
 run_fragment_test test_work_accepts_canonical_numeric_values "golem-work: canonical numeric values are still accepted (#949)"
 run_fragment_test test_work_rejects_non_numeric_pid "golem-work: a non-numeric or negative pid is rejected (#949)"
 run_fragment_test test_work_observer_reads_subject_across_both_knobs "golem-work: an observer reads the subject across BOTH env knobs (#949)"
+run_fragment_test test_work_observer_rejects_git_without_path_format "golem-work: the observer names a git without --path-format (#1551)"
 run_fragment_test test_work_writer_and_observer_agree_on_the_same_file "golem-work: writer and observer resolve the same registry file (#949)"
 run_fragment_test test_work_observer_ignores_ambient_golem_id "golem-work: a --worktree read ignores an ambient \$GOLEM_ID (#949)"
 run_fragment_test test_work_rejects_invalid_kind "golem-work: an unknown kind is rejected (#949)"
