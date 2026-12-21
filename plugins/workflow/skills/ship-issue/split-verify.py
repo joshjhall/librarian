@@ -467,8 +467,10 @@ def test_container_body(
     test attributes, and over ANY line while its brackets are unclosed (a
     multi-line argument list). It is excluded only when its brackets balance
     exactly at the header; otherwise every line of it is body. Brackets are
-    counted, not parsed, so one quoted in an argument can only leave the run
-    unbalanced, or end it early: both over-report.
+    counted, not parsed: one quoted in an argument normally leaves the run
+    unbalanced or ends it early, and both over-report. KNOWN LIMIT: a quoted
+    opener that a later quoted closer happens to rebalance right before a
+    header would hide the lines between them.
     KNOWN over-reports: a column-zero py `#` comment and an rs `} // end`
     line are body, since significant_line() keeps them (as it does indented
     ones), and a blank or comment line between a decorator and its header
