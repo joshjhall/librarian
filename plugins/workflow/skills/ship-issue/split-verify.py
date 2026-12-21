@@ -351,7 +351,10 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     out: list[str] = []
     for u in units:
         for line in lines[u.start : u.end]:
-            if not line[:1].isspace():
+            # Column zero means "not led by a space or tab", byte for byte the
+            # bash twin's `^[ \t]` test: str.isspace() would also count a
+            # form-feed or CR lead as indented and split the two runtimes.
+            if line[:1] not in (" ", "\t"):
                 if (
                     not line.strip(" \t\r")
                     or (comment is not None and comment.match(line))

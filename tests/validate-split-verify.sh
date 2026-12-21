@@ -1528,6 +1528,53 @@ test_nested_container_members_keep_their_parent() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a fn moved into a macro block after its emptied impl stays lost (#1510)"
+
+    # The block does NOT end at a header continuation or a column-zero
+    # comment: a wrapped py class header's `):`, a Rust `where` clause and its
+    # `{`, and a `//` line all keep the parent's block open, so each nested
+    # member moved intact behind one still verifies (#1510).
+    {
+        command printf 'class TestWrap:\n    class Fixture(\n        Base,\n    ):\n'
+        command printf '        def new():\n            return 1\n\n'
+        command printf '    def test_a(self):\n        assert 1 == 1\n'
+    } >"$dir/before-wrap.py"
+    {
+        command printf 'class Fixture(\n    Base,\n):\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_wrap.py"
+    run_verify "$dir/before-wrap.py" "$dir/tests/test_wrap.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a wrapped class header's ): keeps the block open (#1510)"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl<T> Fixture<T>\n    where\n        T: Copy,\n    {\n'
+        command printf '        // build one\n        fn new() -> u32 {\n            7\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-where.rs"
+    {
+        command printf 'impl<T> Fixture<T>\nwhere\n    T: Copy,\n{\n'
+        command printf '// build one\n    fn new() -> u32 {\n        7\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/where.rs"
+    run_verify "$dir/before-where.rs" "$dir/src/lib.rs" "$dir/tests/where.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a where clause, its { and a column-zero comment keep the block open (#1510)"
+
+    # A form-feed-led line is column zero in BOTH runtimes (bash reads `^[ \t]`,
+    # the .py the same two bytes), so it ends the block identically: parity,
+    # and the safe under-supply (#1510).
+    {
+        command printf 'class Fixture:\n    x = 2\n\f\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_formfeed.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_formfeed.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestThing" \
+        "py: a form-feed line ends the block in both runtimes (#1510)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
