@@ -13,7 +13,9 @@ split INTO, it mechanically checks four properties:
      defaults generously, because re-export scaffolding is real).
   2. UNIT PRESERVATION — every top-level unit present before is present after,
      TEST units included (#1495). This is the one that catches an actually-lost
-     function, and a lost test case is lost content just as much.
+     function, and a lost test case is lost content just as much. An inline
+     Rust test module whose members ALL survive at top level is preserved
+     (#1497) — its tests moved out of the module, not out of the codebase.
   3. FAN-IN RESOLUTION — every unit that was REFERENCED before is still
      referenced-or-defined somewhere in the result set, so a call site cannot
      dangle.
@@ -69,6 +71,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+from loc_engine import RESERVED_UNIT_NAME, UNIT_RE  # noqa: E402
 from sizing import (  # noqa: E402
     _bundle_root,
     _int_env,
@@ -151,6 +154,47 @@ def unit_names(lines: list[str], lang: str) -> tuple[set[str], set[str]]:
     return set(u.name for u in units), set(u.name for u in units if u.is_test)
 
 
+# A Rust inline test module's header: `mod NAME` with an optional visibility.
+# The `#[cfg(test)]` mark itself is read from Unit.is_test, not re-matched here.
+RS_MOD_HEADER_RE = re.compile(r"^(?:pub(?:\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+")
+
+
+def test_container_members(
+    lines: list[str], lang: str, units: list
+) -> dict[str, set[str]]:
+    """Nested unit names of each inline Rust test MODULE, keyed by its name (#1497).
+
+    An inline `#[cfg(test)] mod tests { ... }` is one top-level unit whose
+    members are indented, so the segmenter never sees them. When the idiomatic
+    restructure deletes the module and moves its `#[test] fn`s to an integration
+    file under `tests/`, the container name vanishes although nothing was lost.
+    These members are what can vouch for it.
+
+    EVERY nested unit counts, not only `#[test]` fns: a helper dropped on the way
+    out is lost content too, so it must keep the container reported. A container
+    with no members maps to an empty set, which vouches for nothing.
+    """
+    if lang != "rs":
+        return {}
+    rx = UNIT_RE["rs"]
+    reserved = RESERVED_UNIT_NAME.get("rs", ())
+    out: dict[str, set[str]] = {}
+    for u in units:
+        if not u.is_test or not RS_MOD_HEADER_RE.match(lines[u.start - 1]):
+            continue
+        members = out.setdefault(u.name, set())
+        for line in lines[u.start : u.end]:
+            if not line[:1].isspace():
+                continue
+            m = rx.match(line.lstrip(" \t"))
+            if not m:
+                continue
+            name = "_".join(g for g in m.groups() if g)
+            if name and name not in reserved:
+                members.add(name)
+    return out
+
+
 def referenced_tokens(lines: list[str]) -> set[str]:
     toks: set[str] = set()
     for line in lines:
@@ -199,6 +243,17 @@ def main(argv: list[str]) -> int:
         result_names |= unit_names(lines, lang)[0]
         result_tokens |= referenced_tokens(lines)
 
+    # A lost test container is PRESERVED when it has members and every one of
+    # them is a top-level unit in the results (#1497) — its tests moved out of
+    # the module rather than out of the codebase. Applies to checks 2 and 3.
+    preserved = {
+        name
+        for name, members in test_container_members(
+            orig_lines, orig_lang, orig_units
+        ).items()
+        if name not in result_names and members and members <= result_names
+    }
+
     findings = 0
 
     # --- 1. LOC conservation -------------------------------------------------
@@ -222,7 +277,7 @@ def main(argv: list[str]) -> int:
         )
 
     # --- 2. unit preservation ------------------------------------------------
-    lost = sorted(orig_names - result_names)
+    lost = sorted(orig_names - result_names - preserved)
     if lost:
         findings += 1
         shown = ", ".join(lost[:5])
@@ -249,7 +304,7 @@ def main(argv: list[str]) -> int:
     # incomplete one. It is reported IN ADDITION to check 2's lost-unit row,
     # because the two say different things to whoever fixes it.
     for name in sorted(orig_names):
-        if name in result_names:
+        if name in result_names or name in preserved:
             continue
         if name not in result_tokens:
             continue
@@ -412,6 +467,10 @@ def main(argv: list[str]) -> int:
             else ""
         )
         unit_note = f" ({n_test} test)" if n_test else ""
+        if preserved:
+            unit_note += (
+                f", {len(preserved)} test container(s) verified by their members"
+            )
         emit(
             original,
             1,

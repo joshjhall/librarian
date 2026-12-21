@@ -725,6 +725,47 @@ test_rust_mod_tests_extraction_verifies() {
         "rust: the declaration form keeps the tests unit defined (#1495)"
 }
 
+test_rust_inline_tests_moved_to_integration() {
+    # The other idiomatic restructure (#1497): the inline module is DELETED and
+    # its #[test] fns move to an integration file under tests/, so the unit
+    # `tests` vanishes although no test was lost. Its members vouch for it.
+    local dir="$WORKDIR/rs-integration"
+    command mkdir -p "$dir/src" "$dir/tests"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before.rs"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n' >"$dir/src/lib.rs"
+    command printf 'use mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/tests/integration.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: inline tests moved to tests/ verify (#1497)"
+    assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+        "rust: the evidence names the container its members vouched for (#1497)"
+
+    # Counter: t_one never reached the integration file -> still lost.
+    command printf 'use mycrate::alpha;\n' >"$dir/tests/dropped.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "rust: a dropped moved test still reports the container lost (#1497)"
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: the lost container is named (#1497)"
+
+    # Counter: EVERY member must survive, not only #[test] fns — a helper
+    # dropped on the way out keeps the container reported.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    fn helper() -> u32 {\n        1\n    }\n'
+        command printf '    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), helper());\n    }\n}\n'
+    } >"$dir/before-helper.rs"
+    run_verify "$dir/before-helper.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a dropped nested helper keeps the container lost (#1497)"
+}
+
 test_rust_split_is_verified_by_unit_name() {
     local orig kept moved lossy
     orig="$WORKDIR/rs-orig.rs"
@@ -1290,6 +1331,7 @@ run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test pa
 run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
+run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"

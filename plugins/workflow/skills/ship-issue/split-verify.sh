@@ -8,6 +8,8 @@
 #   1. LOC CONSERVATION  — production LOC across results ~= original, modulo new
 #      import/mod/__init__ boilerplate (SPLIT_LOC_TOLERANCE, default 40).
 #   2. UNIT PRESERVATION — every top-level unit present before is present after.
+#      An inline Rust test module whose members ALL survive at top level counts
+#      as preserved (#1497).
 #   3. FAN-IN RESOLUTION — a unit referenced before is still defined-or-referenced
 #      somewhere after, so no call site dangles.
 #   4. MARKDOWN REACHABILITY — every heading that MOVED out is reachable by a link
@@ -397,6 +399,42 @@ unit_names() {
     ' "$1"
 }
 
+# test_container_members FILE LANG — `container<TAB>member` for every unit
+# nested inside an inline Rust test MODULE (#1497). Mirrors
+# test_container_members() in the .py port: the container is a column-zero
+# `#[cfg(test)]`-marked `mod NAME` header, its span runs to the next top-level
+# unit, and EVERY indented unit header in that span is a member (helpers too, so
+# a dropped helper keeps the container reported). A container with no members
+# prints nothing and so vouches for nothing.
+test_container_members() {
+    [ "$2" = "rs" ] || return 0
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    {
+        if ($0 !~ /^[ \t]/) {
+            # Same top-level walk as unit_names() above, so the container span
+            # ends exactly where the segmenter starts the next unit.
+            is_hdr = is_unit_header($0, lang)
+            if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
+            if (!is_hdr) next
+            nm = unit_name($0, lang)
+            if (nm == "") next
+            if (is_reserved_name(nm, lang)) { pending = 0; next }
+            box = ""
+            if (pending && $0 ~ /^(pub(\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+/) box = nm
+            pending = 0
+            next
+        }
+        if (box == "") next
+        s = $0
+        sub(/^[ \t]+/, "", s)
+        if (!is_unit_header(s, lang)) next
+        m = unit_name(s, lang)
+        if (m == "" || is_reserved_name(m, lang)) next
+        print box "\t" m
+    }
+    ' "$1"
+}
+
 # md_headings FILE — heading texts outside fenced code blocks.
 md_headings() {
     LC_ALL=C command awk '
@@ -446,7 +484,8 @@ ORIG_UNITS_FILE="$(command mktemp)"
 ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE"' EXIT
+PRESERVED_FILE="$(command mktemp)"
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$PRESERVED_FILE"' EXIT
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
@@ -464,6 +503,17 @@ done
 command sort -u -o "$RESULT_UNITS_FILE" "$RESULT_UNITS_FILE"
 command sort -u -o "$RESULT_TOKENS_FILE" "$RESULT_TOKENS_FILE"
 
+# A lost test container is PRESERVED when it has members and every one of them
+# is a top-level unit in the results (#1497). Keyed on FILENAME, not NR==FNR:
+# an empty result-unit file would make NR==FNR true for the members file too.
+# A container whose own name survived is not "lost", so it is never listed.
+test_container_members "$ORIGINAL" "$ORIG_LANG" |
+    LC_ALL=C command awk -F '\t' '
+    FILENAME == ARGV[1] { have[$0] = 1; next }
+    { n[$1] = 1; if (!($2 in have)) bad[$1] = 1 }
+    END { for (c in n) if (!(c in bad) && !(c in have)) print c }
+    ' "$RESULT_UNITS_FILE" - | command sort -u >"$PRESERVED_FILE"
+
 FINDINGS=0
 
 # --- 1. LOC conservation -----------------------------------------------------
@@ -476,7 +526,7 @@ if [ "$DELTA" -lt "-$SPLIT_LOC_TOLERANCE" ]; then
 fi
 
 # --- 2. unit preservation ----------------------------------------------------
-LOST="$(command comm -23 "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE")"
+LOST="$(command comm -23 "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" | command comm -23 - "$PRESERVED_FILE")"
 if [ -n "$LOST" ]; then
     FINDINGS=$((FINDINGS + 1))
     lost_n="$(command printf '%s\n' "$LOST" | command wc -l | command tr -d ' ')"
@@ -501,6 +551,7 @@ fi
 while IFS= read -r name; do
     [ -n "$name" ] || continue
     command grep -qxF -- "$name" "$RESULT_UNITS_FILE" && continue
+    command grep -qxF -- "$name" "$PRESERVED_FILE" && continue
     command grep -qxF -- "$name" "$RESULT_TOKENS_FILE" || continue
     FINDINGS=$((FINDINGS + 1))
     emit "split-fanin-dangling" \
@@ -679,6 +730,8 @@ if [ "$FINDINGS" -eq 0 ]; then
         unit_note=" (${test_total} test)"
         [ "$ORIG_TEST_FILE" = "1" ] || loc_note=" (${test_total} test unit(s) excluded from LOC)"
     fi
+    preserved_n="$(command wc -l <"$PRESERVED_FILE" | command tr -d ' ')"
+    [ "$preserved_n" -gt 0 ] && unit_note="${unit_note}, ${preserved_n} test container(s) verified by their members"
     emit "split-verified" \
         "split is non-lossy: ${ORIG_PROD} -> ${RESULT_PROD} production LOC across ${RESULT_COUNT} file(s)${loc_note}, all ${unit_total} top-level unit(s) preserved${unit_note}, no dangling references" \
         "HIGH"
