@@ -14,10 +14,10 @@ split INTO, it mechanically checks four properties:
   2. UNIT PRESERVATION — every top-level unit present before is present after,
      TEST units included (#1495). This is the one that catches an actually-lost
      function, and a lost test case is lost content just as much. A test
-     CONTAINER whose members ALL survive at top level is preserved — an
-     inline Rust test module (#1497), a py `class Test…` or a Swift
-     XCTestCase class (#1509): its tests moved out of the container, not out
-     of the codebase.
+     CONTAINER whose members ALL survive is preserved — an inline Rust test
+     module (#1497), a py `class Test…` or a Swift XCTestCase class (#1509):
+     its tests moved out of the container, not out of the codebase. A nested
+     member must survive inside its moved parent (#1510).
   3. FAN-IN RESOLUTION — every unit that was REFERENCED before is still
      referenced-or-defined somewhere in the result set, so a call site cannot
      dangle.
@@ -253,15 +253,16 @@ def test_container_members(
     with no members maps to an empty list, which vouches for nothing. A list,
     not a set: a name repeated inside one container must stay countable.
 
-    KNOWN LIMIT, deliberately loud. Members are collected at EVERY depth, so a
-    module holding a helper type (`struct Fixture` + `impl Fixture { fn new }`)
-    is never preserved: `new` stays indented inside the moved impl and so is
-    never a top-level result unit, and `Fixture` is counted twice. Such a
-    split keeps reporting the container lost. Counting only first-level
-    members would clear it, but would stop checking what is inside a nested
-    `impl` or `mod`, so a gutted `impl Fixture {}` would verify; test lines
-    are excluded from LOC, so nothing else would catch that. Over-reporting is
-    the safe side of that trade.
+    NESTING IS KEPT (#1510). A member at the container's first level (the
+    smallest member indent) keeps its bare name: the move makes it top-level.
+    A deeper member is keyed `Parent::name` under the most recent first-level
+    member, every further depth flattened under that same parent, because it
+    stays nested inside the moved parent. So `struct Fixture` +
+    `impl Fixture { fn new }` yields `Fixture`, `Fixture`, `Fixture::new`, and
+    nested_unit_keys() supplies `Fixture::new` from the moved impl, while a
+    gutted `impl Fixture {}` supplies nothing and keeps the container lost.
+    Checking only first-level names would hide that gutting; test lines are
+    excluded from LOC, so nothing else would catch it.
     """
     rx = UNIT_RE.get(lang)
     if rx is None:
@@ -270,7 +271,47 @@ def test_container_members(
     out: dict[str, list[str]] = {}
     for u, start, end in test_containers(lines, lang, units):
         members = out.setdefault(u.name, [])
+        found: list[tuple[int, str]] = []
         for line in lines[start:end]:
+            if not line[:1].isspace():
+                continue
+            body = line.lstrip(" \t")
+            m = rx.match(body)
+            if not m:
+                continue
+            name = "_".join(g for g in m.groups() if g)
+            if name and name not in reserved:
+                found.append((len(line) - len(body), name))
+        if not found:
+            continue
+        top = min(indent for indent, _ in found)
+        parent = ""
+        for indent, name in found:
+            if indent == top:
+                parent = name
+                members.append(name)
+            else:
+                # A deeper member seen before any first-level one stays bare:
+                # it then needs a top-level voucher, the conservative side.
+                members.append(f"{parent}::{name}" if parent else name)
+    return out
+
+
+def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
+    """`Top::name` for every indented unit header inside each top-level unit (#1510).
+
+    The supply side of a test container's qualified members: a moved
+    `impl Fixture { fn new }` yields `Fixture::new`. Every depth is flattened
+    under the column-zero unit, matching the member keying above. A list, so a
+    key held twice is supplied twice.
+    """
+    rx = UNIT_RE.get(lang)
+    if rx is None or lang == "md":
+        return []
+    reserved = RESERVED_UNIT_NAME.get(lang, ())
+    out: list[str] = []
+    for u in units:
+        for line in lines[u.start : u.end]:
             if not line[:1].isspace():
                 continue
             m = rx.match(line.lstrip(" \t"))
@@ -278,7 +319,7 @@ def test_container_members(
                 continue
             name = "_".join(g for g in m.groups() if g)
             if name and name not in reserved:
-                members.append(name)
+                out.append(f"{u.name}::{name}")
     return out
 
 
@@ -406,6 +447,9 @@ def main(argv: list[str]) -> int:
     result_names: set[str] = set()
     result_tokens: set[str] = set()
     result_lines: dict[str, int] = {}
+    # Per-key counts of top-level names AND qualified nested keys (#1510): the
+    # supply a test container's members are matched against.
+    result_keys: dict[str, int] = {}
     for path in results:
         lines = read_lines(path)
         for t, n in line_counts(lines).items():
@@ -416,28 +460,36 @@ def main(argv: list[str]) -> int:
         result_production += measure(lines, lang, units, tf)["production"]
         result_names |= unit_names(lines, lang)[0]
         result_tokens |= referenced_tokens(lines)
+        if lang != "md":
+            for key in [u.name for u in units] + nested_unit_keys(lines, lang, units):
+                result_keys[key] = result_keys.get(key, 0) + 1
 
     # A lost test container is PRESERVED when it has members and every one of
-    # them is a top-level unit in the results (#1497) — its tests moved out of
-    # the module rather than out of the codebase. Applies to checks 2 and 3.
+    # them survives in the results (#1497) — its tests moved out of the module
+    # rather than out of the codebase. Applies to checks 2 and 3. A first-level
+    # member must be a top-level result unit; a deeper one (`Fixture::new`) must
+    # sit inside a same-named result unit (#1510, nested_unit_keys()).
     #
-    # Only a result name that was NOT already a top-level unit before the split
-    # may vouch. Names carry no location, so an unrelated top-level `helper`
-    # that merely survived would otherwise vouch for a nested `helper` that was
-    # dropped — reporting a loss as verified. A member that shares a name with
-    # an original top-level unit therefore keeps its container reported: an
-    # over-report, never a hidden loss.
+    # Only a key that did NOT already exist before the split may vouch. Names
+    # carry no location, so an unrelated top-level `helper` that merely
+    # survived would otherwise vouch for a nested `helper` that was dropped —
+    # reporting a loss as verified. A member that shares a key with an original
+    # top-level unit (or with an original nested key) keeps its container
+    # reported: an over-report, never a hidden loss.
     #
-    # A member name that occurs MORE THAN ONCE across all test containers (two
-    # modules that each define `setup`, or `mod a`/`mod b` nested in one) is
-    # never vouched for: names are matched as a set, so one surviving `setup`
-    # would otherwise vouch for both while the other was dropped.
-    vouchers = result_names - orig_names
+    # COUNTS, not a set (#1510): a key the containers hold N times needs N new
+    # copies in the results — two modules that each define `setup` need two
+    # surviving `setup`s, and `struct Fixture` + `impl Fixture` need both.
+    orig_keys = orig_names | set(nested_unit_keys(orig_lines, orig_lang, orig_units))
     containers = test_container_members(orig_lines, orig_lang, orig_units)
-    member_count: dict[str, int] = {}
+    demand: dict[str, int] = {}
     for members in containers.values():
         for m in members:
-            member_count[m] = member_count.get(m, 0) + 1
+            demand[m] = demand.get(m, 0) + 1
+
+    def supplied(key: str) -> bool:
+        return key not in orig_keys and result_keys.get(key, 0) >= demand[key]
+
     #
     # CONTENT, not only names: every significant body line must appear in the
     # results at least as often as in the WHOLE original. A line the original
@@ -453,7 +505,7 @@ def main(argv: list[str]) -> int:
         for name, members in containers.items()
         if name not in result_names
         and members
-        and all(m in vouchers and member_count[m] == 1 for m in members)
+        and all(supplied(m) for m in members)
         and all(
             result_lines.get(t, 0) >= orig_lines_count[t] for t in bodies.get(name, [])
         )
