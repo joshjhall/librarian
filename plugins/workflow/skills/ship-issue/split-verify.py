@@ -435,6 +435,11 @@ def line_counts(lines: list[str]) -> dict[str, int]:
 DECORATOR_PREFIX = {"py": "@", "swift": "@", "rs": "#["}
 
 
+def bracket_delta(line: str) -> int:
+    """Opening minus closing brackets in LINE (counted, not parsed)."""
+    return sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
+
+
 def test_container_body(
     lines: list[str], lang: str, units: list
 ) -> dict[str, list[str]]:
@@ -457,13 +462,17 @@ def test_container_body(
     which marks the NEXT unit and is dropped when an rs module is dissolved.
     A third shape follows from the same reason: a decorator run that ends
     directly at a unit header decorates THAT unit, so it is not this
-    container's body; a run ended by anything else (a blank line, a
-    statement, EOF) is. A run opens at a column-zero decorator
+    container's body. A run opens at a column-zero decorator
     (DECORATOR_PREFIX) and continues over further column-zero decorators and
-    over a multi-line decorator's argument list: indented lines and a
-    column-zero `)` or `]`. KNOWN over-report:
-    a column-zero py `#` comment and an rs `} // end` line are body, since
-    significant_line() keeps them (as it does indented ones).
+    test attributes, and over ANY line while its brackets are unclosed (a
+    multi-line argument list). It is excluded only when its brackets balance
+    exactly at the header; otherwise every line of it is body. Brackets are
+    counted, not parsed, so one quoted in an argument can only leave the run
+    unbalanced, or end it early: both over-report.
+    KNOWN over-reports: a column-zero py `#` comment and an rs `} // end`
+    line are body, since significant_line() keeps them (as it does indented
+    ones), and a blank or comment line between a decorator and its header
+    ends the run.
     Column zero is "not led by a space or tab", the bash `^[ \t]` byte for
     byte, never str.isspace() (#1536).
     """
@@ -482,35 +491,39 @@ def test_container_body(
         # A one-line `@MainActor class X` is a header, which ends the run.
         return bool(deco) and line.startswith(deco) and not is_header(line)
 
-    def run_end(i: int) -> int:
-        """Index of the first line after the decorator run opened at I."""
+    def is_attr(line: str) -> bool:
+        return attr_rx is not None and bool(attr_rx.search(line))
+
+    def scan_run(i: int, end: int) -> tuple[int, bool]:
+        """(first index after the run opened at I, does it decorate a unit)."""
+        depth = bracket_delta(lines[i])
         j = i + 1
-        while j < len(lines):
+        while j < end and not is_header(lines[j]):
             line = lines[j]
-            if not column_zero(line) or line[:1] in (")", "]") or is_deco(line):
-                j += 1
-                continue
-            break
-        return j
+            if depth <= 0 and not (
+                column_zero(line) and (is_deco(line) or is_attr(line))
+            ):
+                return j, False
+            depth += bracket_delta(line)
+            j += 1
+        return j, depth == 0 and j < len(lines) and is_header(lines[j])
 
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
         i = start
         while i < end:
-            line = lines[i]
-            if column_zero(line):
-                if is_header(line) or (attr_rx is not None and attr_rx.search(line)):
-                    i += 1
+            # A run is taken or dropped WHOLE, never re-opened at its second
+            # line, as the bash buffer does.
+            j, decorates = i + 1, False
+            if is_deco(lines[i]) and not is_attr(lines[i]):
+                j, decorates = scan_run(i, end)
+            for line in lines[i:j] if not decorates else []:
+                if column_zero(line) and (is_header(line) or is_attr(line)):
                     continue
-                if is_deco(line):
-                    j = run_end(i)
-                    if j < len(lines) and is_header(lines[j]):
-                        i = j  # the whole run decorates that header
-                        continue
-            t = significant_line(line)
-            if t is not None:
-                body.append(t)
-            i += 1
+                t = significant_line(line)
+                if t is not None:
+                    body.append(t)
+            i = j
     return out
 
 

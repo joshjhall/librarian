@@ -1103,6 +1103,39 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a multi-line decorator on the next unit is not body (#1546)"
+    # Inside unclosed brackets ANY line continues the run: a blank line, a
+    # column-zero comment, and a `])` closer.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n\n\n'
+        command printf '@pytest.mark.parametrize("n", [\n    1,\n\n# two\n    2,\n])\ndef test_n(n):\n    assert n\n'
+    } >"$dir/before-list.py"
+    run_verify "$dir/before-list.py" "$dir/tests/test_multi.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: blank, comment and ]) lines inside a decorator's brackets are not body (#1546)"
+    # HIDDEN-LOSS guard: a column-zero `@@` line inside a string looks like a
+    # decorator, but its brackets are closed, so the indented statements after
+    # it are NOT its arguments. They stay demanded.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        d = """\n@@ -1 +1 @@\n        """\n'
+        command printf '        check_one(d)\n        check_two(d)\ndef other():\n    return 1\n'
+    } >"$dir/before-hunk.py"
+    command printf 'def test_a():\n    d = """\n@@ -1 +1 @@\n    """\n    check_one(d)\ndef other():\n    return 1\n' >"$dir/tests/test_hunk.py"
+    run_verify "$dir/before-hunk.py" "$dir/tests/test_hunk.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestA" \
+        "py: statements after an @-led string line stay demanded (#1546)"
+    # An unbalanced run that reaches a header is doubt, so all of it is body,
+    # including the balanced decorator stacked under the unbalanced one.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n'
+        command printf '@odd("(")\n@even\ndef other():\n    return 1\n'
+    } >"$dir/before-odd.py"
+    command printf 'def test_a():\n    assert 1 == 1\n\n\n@odd("(")\ndef other():\n    return 1\n' >"$dir/tests/test_odd.py"
+    run_verify "$dir/before-odd.py" "$dir/tests/test_odd.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestA" \
+        "py: a run whose brackets do not balance is body as a whole (#1546)"
     # ...but a decorator run NOT ending at a header (a blank line breaks it)
     # is body, so dropping it is still a loss.
     {
@@ -1158,6 +1191,29 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "rust: the next module's non-test attribute is not body (#1546)"
+    # The #[cfg(test)] swallowed by that run must still mark tests_b as a
+    # container: a macro case dropped from it is a loss.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests_a {\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n\n'
+        command printf '#[allow(dead_code)]\n#[cfg(test)]\nmod tests_b {\n    check!(alpha, 2);\n    #[test]\n    fn t_two() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before-mark.rs"
+    run_verify "$dir/before-mark.rs" "$dir/src/lib.rs" "$dir/tests/two.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests_b" \
+        "rust: a test attribute inside a decorator run still marks its module (#1546)"
+    # A run holding #[cfg(test)] that ends at no header: the plain attribute
+    # is body, the test attribute never is.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+        command printf '#[allow(dead_code)]\n#[cfg(test)]\n'
+    } >"$dir/before-flushed.rs"
+    command printf '#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n#[allow(dead_code)]\n' >"$dir/tests/flushed.rs"
+    run_verify "$dir/before-flushed.rs" "$dir/src/lib.rs" "$dir/tests/flushed.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a test attribute in a flushed run is not body (#1546)"
     # ...but a stray attribute at EOF ends no header: body, so a loss.
     {
         command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
@@ -1186,6 +1242,16 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "swift: the next class's attribute lines are not body (#1546)"
+    # A one-line `@MainActor final class` header directly under an attribute
+    # line ends the run and opens its own container: its body stays demanded.
+    {
+        command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n'
+        command printf '@available(iOS 13, *)\n@MainActor final class BTests: XCTestCase {\n    func testB() {\n        XCTAssertEqual(2, 2)\n        extra(2)\n    }\n}\n'
+    } >"$dir/before-oneline.swift"
+    run_verify "$dir/before-oneline.swift" "$dir/tests/Attr.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: BTests" \
+        "swift: a one-line attributed header ends a run and keeps its body demanded (#1546)"
     # ...but a stray attribute followed by a statement is body, so a loss.
     {
         command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n'
