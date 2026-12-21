@@ -591,36 +591,59 @@ line_counts() {
 # test_container_members() above. Names alone cannot see content that is not a
 # unit (macro-invocation test cases), so the body lines close that gap. Pass
 # container_view()'s output, so a py member header is compared without `self`.
-# A column-zero line in the span is body too (#1546): only a unit header, a
-# test attribute, and a decorator run ending at a unit header (all of which
-# mark the NEXT unit) are not, as in the .py docstring. A decorator run is
-# buffered (db/dl) while it lasts: over further decorators, and over ANY line
-# while its brackets are unclosed. A header reached with the brackets balanced
-# discards it; anything else (or EOF) prints it under its container.
+# A column-zero line in the span is body too (#1546), except a unit header, a
+# lone test attribute, and an attribute run ending at a unit header; the .py
+# docstring has the rules. A run is buffered (db/dl) while it lasts: a header
+# reached with its brackets balanced discards it, anything else (or EOF)
+# prints it under its container.
 test_container_body() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK
 $SV_SIG_AWK"'
-    # is_deco(): mirrors DECORATOR_PREFIX in the .py port.
-    function is_deco(line, lang) {
-        if (lang == "rs") return substr(line, 1, 2) == "#["
-        return substr(line, 1, 1) == "@"
+    # scan_attributes(): mirrors the .py helper (depth after LINE, or -1 when
+    # it holds more than attributes). LINE and D are by-value copies.
+    function scan_attributes(line, lang, d,   i, c) {
+        i = 1
+        while (1) {
+            if (d == 0) {
+                line = substr(line, i)
+                sub(/^[ \t\r]+/, "", line)
+                if (line == "") return 0
+                if (lang == "py" ? line ~ /^#/ : line ~ /^\/\//) return 0
+                if (lang == "rs") {
+                    if (substr(line, 1, 2) != "#[") return -1
+                    i = 2
+                } else {
+                    if (!match(line, /^@[A-Za-z_][A-Za-z0-9_.]*/)) return -1
+                    i = RLENGTH + 1
+                    c = substr(line, i, 1)
+                    if (c == "[") return -1
+                    if (c != "(") continue
+                }
+            }
+            if (i > length(line)) return d
+            c = substr(line, i, 1)
+            if (index("([{", c)) d++
+            else if (index(")]}", c)) d--
+            i++
+        }
     }
-    # bracket_delta(): mirrors the .py helper. gsub on a parameter copy.
-    function bracket_delta(line) {
-        return gsub(/[[({]/, "", line) - gsub(/[])}]/, "", line)
+    function opens_run(line, lang) {
+        return line ~ /^(@|#\[)/ && scan_attributes(line, lang, 0) >= 0
     }
     # end_run(): close the open run, printing its lines unless DISCARD.
     function end_run(discard,   i) {
         if (!discard) for (i = 1; i <= nd; i++) print db[i] "\t" dl[i]
         nd = 0; run = 0; depth = 0
     }
-    # buffer_deco(): hold LINE for the open container until the run resolves.
-    # A column-zero test attribute is never body (the .py excludes it too).
-    function buffer_deco(line, lang,   t) {
-        depth += bracket_delta(line)
-        if (line !~ /^[ \t]/ && is_attr_test(line, lang)) { pending = 1; return }
+    # buffer_line(): hold LINE for the open container until the run resolves.
+    # A lone column-zero test attribute is never body, but always marks.
+    function buffer_line(line, lang,   t) {
+        if (line !~ /^[ \t]/ && is_attr_test(line, lang)) {
+            pending = 1
+            if (scan_attributes(line, lang, 0) == 0) return
+        }
         t = sig(line)
         if (t != "") { nd++; db[nd] = box; dl[nd] = t }
     }
@@ -629,18 +652,20 @@ $SV_SIG_AWK"'
         if (box != "" && box_ends($0, lang)) { end_run(0); box = "" }
         if (run) {
             if (is_unit_header($0, lang)) end_run(depth == 0)
-            else if (depth > 0 || ($0 !~ /^[ \t]/ && (is_deco($0, lang) || is_attr_test($0, lang)))) {
-                buffer_deco($0, lang)
-                next
-            } else end_run(0)
+            else {
+                after = (depth > 0 || opens_run($0, lang)) ? scan_attributes($0, lang, depth) : -1
+                if (after >= 0) { depth = after; buffer_line($0, lang); next }
+                end_run(0)
+            }
         }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             is_hdr = is_unit_header($0, lang)
-            if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
-            if (!is_hdr && is_deco($0, lang) && box != "" && !hdrwrap) {
+            if (is_attr_test($0, lang)) pending = 1
+            if (box != "" && !hdrwrap && opens_run($0, lang)) {
                 run = 1
-                buffer_deco($0, lang)
+                depth = scan_attributes($0, lang, 0)
+                buffer_line($0, lang)
                 next
             }
             if (!is_hdr) {

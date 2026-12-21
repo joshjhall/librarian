@@ -1274,6 +1274,47 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: BTests" \
         "swift: a one-line attributed header ends a run and keeps its body demanded (#1546)"
+    # An attribute sharing its line with a statement is that statement, not a
+    # decorator of the next unit: dropping it is a loss (swift, then rs).
+    {
+        command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n'
+        command printf '@MainActor var shared = Store()\nfunc helper() {\n    go()\n}\n'
+    } >"$dir/before-inline.swift"
+    command printf 'func testA() {\n    XCTAssertEqual(1, 1)\n}\nfunc helper() {\n    go()\n}\n' >"$dir/tests/Inline.swift"
+    run_verify "$dir/before-inline.swift" "$dir/tests/Inline.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: ATests" \
+        "swift: an attributed one-line statement before a header is body (#1546)"
+    local inline_
+    for inline_ in '#[rustfmt::skip] check!(alpha, 1);' '#[cfg(test)] check!(alpha, 1);'; do
+        {
+            command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+            command printf '%s\npub fn alpha() -> u32 {\n    1\n}\n' "$inline_"
+        } >"$dir/before-inline.rs"
+        run_verify "$dir/before-inline.rs" "$dir/src/lib.rs" "$dir/tests/dropped.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: tests" \
+            "rust: an attributed one-line statement is body: $inline_ (#1546)"
+    done
+    # A multi-line attribute, test or not, is one run: reformatting it with the
+    # next unit is not a loss for the previous container.
+    {
+        command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n'
+        command printf '@Test(arguments: [\n    1,\n]) // cases\nfunc testN(n: Int) {\n    go()\n}\n'
+    } >"$dir/before-targs.swift"
+    command printf 'func testA() {\n    XCTAssertEqual(1, 1)\n}\n@Test(arguments: [1])\nfunc testN(n: Int) {\n    go()\n}\n' >"$dir/tests/Targs.swift"
+    run_verify "$dir/before-targs.swift" "$dir/tests/Targs.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a multi-line @Test attribute on the next unit is not body (#1546)"
+    {
+        command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+        command printf '#[cfg_attr(\n    feature = "x",\n    inline\n)] #[must_use]\npub fn alpha() -> u32 {\n    1\n}\n'
+    } >"$dir/before-cfgattr.rs"
+    run_verify "$dir/before-cfgattr.rs" "$dir/src/lib.rs" "$dir/tests/dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a multi-line attribute on the next unit is not body (#1546)"
     # A header whose captured name is a reserved word opens no unit, so it sits
     # inside the span; it is still a header line, not body.
     {
