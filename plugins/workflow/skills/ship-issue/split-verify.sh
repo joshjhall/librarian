@@ -437,15 +437,35 @@ function box_ends(line, lang,   closes, t, q) {
 # test unit whose header is_box() accepts, its span runs to the next top-level
 # unit, and EVERY indented unit header in that span is a member (helpers too, so
 # a dropped helper keeps the container reported). A container with no members
-# prints nothing and so vouches for nothing. KNOWN LIMIT, deliberately loud
-# (see the .py docstring): members are collected at every depth, so a module
-# with a helper `struct X` + `impl X { fn new }` is never preserved.
+# prints nothing and so vouches for nothing. NESTING IS KEPT (#1510, see the .py
+# docstring): a member at the container's smallest member indent keeps its bare
+# name; a deeper one prints as `Parent::name` under the most recent first-level
+# member, so `struct X` + `impl X { fn new }` yields `X`, `X`, `X::new`.
 test_container_members() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK"'
+    # Members are buffered per container and keyed once its span closes: the
+    # first-level indent is the minimum over ALL its member headers. Mixed
+    # tab/space member indents make that character count unreliable, so such a
+    # container gets `::mixed-indent`, a key no unit can supply (mirrors
+    # MIXED_INDENT_MEMBER in the .py port): it stays reported.
+    function flush(   i, top, parent) {
+        if (nm_n == 0) return
+        if (mtab && msp) print mb "\t::mixed-indent"
+        mtab = 0; msp = 0
+        top = mi[1]
+        for (i = 2; i <= nm_n; i++) if (mi[i] < top) top = mi[i]
+        parent = ""
+        for (i = 1; i <= nm_n; i++) {
+            if (mi[i] == top) { parent = mn[i]; print mb "\t" mn[i] }
+            else if (parent != "") print mb "\t" parent "::" mn[i]
+            else print mb "\t" mn[i]
+        }
+        nm_n = 0
+    }
     {
-        if (box != "" && box_ends($0, lang)) box = ""
+        if (box != "" && box_ends($0, lang)) { flush(); box = "" }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             # Same top-level walk as unit_names() above, so the container span
@@ -456,6 +476,7 @@ $SV_BOX_AWK"'
             nm = unit_name($0, lang)
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
+            flush()
             box = ""
             qodd = 0
             if ((pending || is_test_header($0, lang)) && is_box($0, lang)) box = nm
@@ -470,7 +491,45 @@ $SV_BOX_AWK"'
         if (!is_unit_header(s, lang)) next
         m = unit_name(s, lang)
         if (m == "" || is_reserved_name(m, lang)) next
-        print box "\t" m
+        ind = substr($0, 1, length($0) - length(s))
+        if (ind ~ /\t/) mtab = 1
+        if (ind ~ / /) msp = 1
+        nm_n++; mi[nm_n] = length(ind); mn[nm_n] = m; mb = box
+    }
+    END { flush() }
+    ' "$1"
+}
+
+# nested_units FILE LANG — `Top::name` for every indented unit header inside
+# each top-level unit's span, every depth flattened under the column-zero unit
+# (#1510). The supply side of a test container's qualified members: a moved
+# `impl Fixture { fn new }` prints `Fixture::new`. Mirrors nested_unit_keys()
+# in the .py port; the top-level walk is the same as unit_names() above. Only
+# the unit's OWN block supplies: the first column-zero line that is not a new
+# header, blank, a comment, or a header continuation (`)`, `{`, `where`) closes
+# it, so a member hoisted into a top-level `if` block after the parent is not
+# credited to the parent (see the .py docstring).
+nested_units() {
+    [ -n "$2" ] && [ "$2" != "md" ] || return 0
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    {
+        if ($0 !~ /^[ \t]/) {
+            if (is_unit_header($0, lang)) {
+                nm = unit_name($0, lang)
+                if (nm != "" && !is_reserved_name(nm, lang)) { cur = nm; next }
+            }
+            if ($0 ~ /^[ \t\r]*$/ || is_comment($0, lang)) next
+            if ($0 ~ /^[){]/ || $0 ~ /^where([ \t]|$)/) next
+            cur = ""
+            next
+        }
+        if (cur == "") next
+        s = $0
+        sub(/^[ \t]+/, "", s)
+        if (!is_unit_header(s, lang)) next
+        m = unit_name(s, lang)
+        if (m == "" || is_reserved_name(m, lang)) next
+        print cur "::" m
     }
     ' "$1"
 }
@@ -637,10 +696,11 @@ ORIG_UNITS_FILE="$(command mktemp)"
 ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
+RESULT_KEYS_FILE="$(command mktemp)"
 PRESERVED_FILE="$(command mktemp)"
 LINES_FILE="$(command mktemp)"
 ORIG_VIEW_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$RESULT_KEYS_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
@@ -653,35 +713,42 @@ for f in "${RESULTS[@]}"; do
     RESULT_PROD=$((RESULT_PROD + p))
     RESULT_COUNT=$((RESULT_COUNT + 1))
     unit_names "$f" "$flang" | command cut -f1 >>"$RESULT_UNITS_FILE"
+    # NOT deduplicated (#1510): the per-key count is the supply a test
+    # container's members are matched against.
+    unit_names "$f" "$flang" | command cut -f1 >>"$RESULT_KEYS_FILE"
+    nested_units "$f" "$flang" >>"$RESULT_KEYS_FILE"
     tokens "$f" >>"$RESULT_TOKENS_FILE"
 done
 command sort -u -o "$RESULT_UNITS_FILE" "$RESULT_UNITS_FILE"
 command sort -u -o "$RESULT_TOKENS_FILE" "$RESULT_TOKENS_FILE"
 
 # A lost test container is PRESERVED when it has members and every one of them
-# is a top-level unit in the results (#1497). Only a result name that was NOT
-# already a top-level unit before the split may vouch: names carry no location,
-# so a surviving unrelated top-level `helper` would otherwise vouch for a nested
-# `helper` that was dropped. Mirrors `vouchers = result_names - orig_names` in
-# the .py port. Keyed on FILENAME, not NR==FNR: an empty unit file would make
+# survives in the results (#1497): a first-level member as a top-level unit, a
+# deeper one (`Fixture::new`) inside a same-named result unit (#1510). Only a
+# name that was NOT already a top-level unit before the split may vouch: names
+# carry no location, so a surviving unrelated top-level `helper` would otherwise
+# vouch for a nested `helper` that was dropped. A qualified `P::x` needs no
+# exclusion of its own: its bare parent `P` is always a member too (see the .py
+# port). COUNTS, not a set (#1510): a key the
+# containers hold N times needs N new copies in the results, so one surviving
+# `setup` cannot vouch for two. Mirrors orig_names / result_keys / demand in the
+# .py port. Keyed on FILENAME, not NR==FNR: an empty input file would make
 # NR==FNR true for the next file too. A container whose own name survived is
-# not "lost", so it is never listed. A member name occurring MORE THAN ONCE
-# across all test containers is never vouched for (mirrors member_count in the
-# .py port): names match as a set, so one surviving `setup` would otherwise
-# vouch for two while the other was dropped.
+# not "lost", so it is never listed.
 test_container_members "$ORIGINAL" "$ORIG_LANG" |
     LC_ALL=C command awk -F '\t' '
     FILENAME == ARGV[1] { orig[$0] = 1; next }
-    FILENAME == ARGV[2] { res[$0] = 1; next }
+    FILENAME == ARGV[2] { res[$0]++; next }
     { k++; box[k] = $1; mem[k] = $2; cnt[$2]++ }
     END {
         for (i = 1; i <= k; i++) {
             n[box[i]] = 1
-            if (!(mem[i] in res) || (mem[i] in orig) || cnt[mem[i]] > 1) bad[box[i]] = 1
+            have = (mem[i] in res) ? res[mem[i]] : 0
+            if ((mem[i] in orig) || have < cnt[mem[i]]) bad[box[i]] = 1
         }
         for (c in n) if (!(c in bad) && !(c in res)) print c
     }
-    ' "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" - | command sort -u >"$PRESERVED_FILE"
+    ' "$ORIG_UNITS_FILE" "$RESULT_KEYS_FILE" - | command sort -u >"$PRESERVED_FILE"
 
 # CONTENT, not only names (mirrors the body-line clause in the .py port): every
 # significant body line of a name-preserved container must appear in the

@@ -1200,7 +1200,10 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "absent after: proptests, tests" \
         "rust: a duplicated member name keeps every container holding it lost (#1497)"
 
-    # Same, within ONE container: two nested mods each define `setup`.
+    # Within ONE container: two nested mods each define `setup`. Since #1510
+    # those members are keyed `a::setup` and `b::setup`, so this case now fails
+    # on the parent-qualified keys (the results hold empty `mod a`/`mod b` and
+    # a bare `setup`), not on the count rule the #1497 wording described.
     {
         command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
         command printf '#[cfg(test)]\nmod tests {\n    mod a {\n        fn setup() {}\n    }\n    mod b {\n        fn setup() {}\n    }\n}\n'
@@ -1259,11 +1262,10 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a dropped dereference statement keeps the container lost (#1497)"
 
-    # KNOWN LIMIT, pinned so a change to it is deliberate: a module holding a
-    # helper type with an impl is reported lost even when moved intact.
-    # `new` stays nested in the moved impl and `Fixture` is counted twice;
-    # first-level-only members would clear this but stop checking what is
-    # inside a nested impl, so a gutted `impl Fixture {}` would verify.
+    # A module holding a helper type with an impl, moved intact, verifies
+    # (#1510; pinned lost under #1497). Members keep their nesting: `new` is
+    # keyed `Fixture::new` and is supplied by the moved impl, and the two
+    # `Fixture` units (struct + impl) are matched by count, not as one name.
     {
         command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
         command printf '#[cfg(test)]\nmod tests {\n    struct Fixture {\n        v: u32,\n    }\n'
@@ -1277,8 +1279,326 @@ test_rust_inline_tests_moved_to_integration() {
     } >"$dir/tests/impl.rs"
     run_verify "$dir/before-impl.rs" "$dir/src/lib.rs" "$dir/tests/impl.rs"
     assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a helper struct + impl moved intact verifies (#1510)"
+    assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+        "rust: the helper-type container is vouched for by its members (#1510)"
+
+    # Counter: `impl Fixture` moves gutted and `new` lands in a DIFFERENT impl,
+    # so every body line survives and only the parent-qualified key
+    # (`Fixture::new` vs `Other::new`) sees the loss. A plain gutting that drops
+    # `new` outright is also caught by the body-line clause alone; this case
+    # is built so only #1510's keying can fail it (#1510 AC2).
+    {
+        command printf 'struct Fixture {\n    v: u32,\n}\n'
+        command printf 'impl Fixture {\n}\n'
+        command printf 'impl Other {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {\n    assert_eq!(Fixture::new().v, 1);\n}\n'
+    } >"$dir/tests/impl-gutted.rs"
+    run_verify "$dir/before-impl.rs" "$dir/src/lib.rs" "$dir/tests/impl-gutted.rs"
+    assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
-        "rust: known limit — a helper type with an impl keeps the container reported (#1497)"
+        "rust: a gutted impl whose member moved to another parent stays lost (#1510)"
+
+    # Counter: `new` survives only as a bare top-level fn, outside the impl. Its
+    # body lines all survive, so only the qualified key can see that a bare
+    # name is not the nested member (#1510).
+    {
+        command printf 'struct Fixture {\n    v: u32,\n}\n'
+        command printf 'impl Fixture {\n}\n'
+        command printf 'fn new() -> Self {\n    Fixture { v: 1 }\n}\n'
+        command printf '#[test]\nfn t_one() {\n    assert_eq!(Fixture::new().v, 1);\n}\n'
+    } >"$dir/tests/impl-bare.rs"
+    run_verify "$dir/before-impl.rs" "$dir/src/lib.rs" "$dir/tests/impl-bare.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a bare top-level fn cannot vouch for a nested impl member (#1510)"
+
+    # Counter: the struct stops being a top-level unit (its lines survive inside
+    # `mod inner`), the impl moves intact -> lost. Body lines all survive, so
+    # only the count rule fails it: `Fixture` is demanded twice and one
+    # top-level copy cannot vouch for both (#1510).
+    {
+        command printf 'mod inner {\n    struct Fixture {\n        v: u32,\n    }\n}\n'
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {\n    assert_eq!(Fixture::new().v, 1);\n}\n'
+    } >"$dir/tests/impl-nostruct.rs"
+    run_verify "$dir/before-impl.rs" "$dir/src/lib.rs" "$dir/tests/impl-nostruct.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a same-named struct + impl pair needs both copies (#1510)"
+
+    # Count rule, positive side: two containers that each define `setup`
+    # verify when BOTH copies moved — the pre-#1510 rule never vouched for a
+    # repeated name at all (#1510).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    fn setup() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod proptests {\n    fn setup() {}\n}\n'
+    } >"$dir/before-dup2.rs"
+    command printf 'fn setup() {}\n' >"$dir/tests/dup-a.rs"
+    command printf 'fn setup() {}\n' >"$dir/tests/dup-b.rs"
+    run_verify "$dir/before-dup2.rs" "$dir/src/lib.rs" "$dir/tests/dup-a.rs" "$dir/tests/dup-b.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "2 test container(s) verified by their members" \
+        "rust: a name demanded twice verifies when both copies moved (#1510)"
+}
+
+test_nested_container_members_keep_their_parent() {
+    # #1510's nested keying is language-agnostic: py and Swift containers, a
+    # three-level Rust module, a deeper-before-first-level member, and a key
+    # that already existed before the split. Every counter keeps its body
+    # lines in the results, so only the parent-qualified key can fail it.
+    local dir="$WORKDIR/nested-keys"
+    command mkdir -p "$dir/src" "$dir/tests"
+
+    # py: a test method holding a nested helper def.
+    {
+        command printf 'class TestFoo:\n'
+        command printf '    def test_a(self):\n        def helper():\n            return 1\n'
+        command printf '        assert helper() == 1\n'
+    } >"$dir/before.py"
+    command printf 'def test_a():\n    def helper():\n        return 1\n    assert helper() == 1\n' \
+        >"$dir/tests/test_nested.py"
+    run_verify "$dir/before.py" "$dir/tests/test_nested.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a nested helper def moved inside its method verifies (#1510)"
+    command printf 'def helper():\n    return 1\n\n\ndef test_a():\n    assert helper() == 1\n' \
+        >"$dir/tests/test_hoisted.py"
+    run_verify "$dir/before.py" "$dir/tests/test_hoisted.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestFoo" \
+        "py: a nested helper hoisted to top level cannot vouch for itself (#1510)"
+
+    # Swift: an XCTestCase holding a nested helper type with a method.
+    {
+        command printf 'import XCTest\n\nfinal class FooTests: XCTestCase {\n'
+        command printf '    struct Fixture {\n        func make() -> Int {\n            return 1\n        }\n    }\n'
+        command printf '    func testA() {\n        XCTAssertEqual(Fixture().make(), 1)\n    }\n}\n'
+    } >"$dir/before.swift"
+    {
+        command printf 'import Testing\n\n'
+        command printf 'struct Fixture {\n    func make() -> Int {\n        return 1\n    }\n}\n'
+        command printf '@Test\nfunc testA() {\n    XCTAssertEqual(Fixture().make(), 1)\n}\n'
+    } >"$dir/tests/FooNested.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooNested.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a nested helper type moved intact verifies (#1510)"
+    {
+        command printf 'import Testing\n\n'
+        command printf 'struct Fixture {\n}\n'
+        command printf 'func make() -> Int {\n    return 1\n}\n'
+        command printf '@Test\nfunc testA() {\n    XCTAssertEqual(Fixture().make(), 1)\n}\n'
+    } >"$dir/tests/FooHoisted.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooHoisted.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: FooTests" \
+        "swift: a method hoisted out of its nested type keeps the class lost (#1510)"
+
+    # rust: three levels deep, flattened under the first-level parent.
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n' >"$dir/src/lib.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    mod helpers {\n        mod deep {\n            fn x() {}\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-deep.rs"
+    {
+        command printf 'mod helpers {\n    mod deep {\n        fn x() {}\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/deep.rs"
+    run_verify "$dir/before-deep.rs" "$dir/src/lib.rs" "$dir/tests/deep.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a three-level nested module moved intact verifies (#1510)"
+    {
+        command printf 'mod helpers {\n    mod deep {\n    }\n}\n'
+        command printf 'fn x() {}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/deep-hoisted.rs"
+    run_verify "$dir/before-deep.rs" "$dir/src/lib.rs" "$dir/tests/deep-hoisted.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a deep member hoisted to top level stays lost (#1510)"
+
+    # rust: a member deeper than one that FOLLOWS it has no parent yet, so it
+    # stays bare and is vouched for by a top-level unit (the pre-#1510 rule).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n        fn early() {}\n    fn t_one() {}\n}\n'
+    } >"$dir/before-early.rs"
+    command printf 'fn early() {}\nfn t_one() {}\n' >"$dir/tests/early.rs"
+    run_verify "$dir/before-early.rs" "$dir/src/lib.rs" "$dir/tests/early.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a deeper member before any first-level one stays bare (#1510)"
+
+    # rust: `Fixture` and `Fixture::new` already existed before the split (a
+    # production impl that stays in src/), so neither may vouch for the test
+    # module's own `impl Fixture { fn new }` even when it moves intact: an
+    # over-report, pinned. A pre-existing qualified key always implies its bare
+    # parent existed too, so the bare-name exclusion is what blocks this; no
+    # separate qualified-key exclusion exists (it could never fire).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 2 }\n    }\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl Fixture {\n        fn new() -> Self {\n            Fixture { v: 1 }\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-collide.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 2 }\n    }\n}\n'
+    } >"$dir/src/collide.rs"
+    {
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/collide.rs"
+    run_verify "$dir/before-collide.rs" "$dir/src/collide.rs" "$dir/tests/collide.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a key that existed before the split never vouches (#1510)"
+
+    # rust: MIXED tab/space member indents. Depth is a character count, so a
+    # one-tab `fn t_one` ranks first-level and the two-tab `fn new` and
+    # four-space `impl Fixture` both key bare; a gutted impl plus a hoisted
+    # bare `fn new` would then supply every key with every body line intact.
+    # A mixed container is never vouched for: it stays lost (#1510).
+    command printf 'impl Fixture {\n}\nfn new() -> Self {\n    Fixture { v: 1 }\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/mixed.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl Fixture {\n\t\tfn new() -> Self {\n\t\t\tFixture { v: 1 }\n\t\t}\n    }\n'
+        command printf '\t#[test]\n\tfn t_one() {}\n}\n'
+    } >"$dir/before-mixed.rs"
+    run_verify "$dir/before-mixed.rs" "$dir/src/lib.rs" "$dir/tests/mixed.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: mixed tab/space member indents never vouch (#1510)"
+
+    # Uniform tabs are fine: the same module tab-indented, moved intact, verifies.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n\timpl Fixture {\n\t\tfn new() -> Self {\n\t\t\tFixture { v: 1 }\n\t\t}\n\t}\n'
+        command printf '\t#[test]\n\tfn t_one() {}\n}\n'
+    } >"$dir/before-tabs.rs"
+    command printf 'impl Fixture {\n\tfn new() -> Self {\n\t\tFixture { v: 1 }\n\t}\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/tabs.rs"
+    run_verify "$dir/before-tabs.rs" "$dir/src/lib.rs" "$dir/tests/tabs.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a uniformly tab-indented module moved intact verifies (#1510)"
+
+    # Only the parent's OWN block supplies `Parent::name`. A unit's span runs to
+    # the next unit header, so a member hoisted out of its parent into a
+    # following top-level non-unit block (a py `if`, a Rust macro call) must
+    # not be credited to the parent; body lines survive, so only the span rule
+    # can fail these (#1510).
+    {
+        command printf 'class TestThing:\n    class Fixture:\n        x = 2\n\n'
+        command printf '        def new():\n            return 1\n\n'
+        command printf '    def test_a(self):\n        assert 1 == 1\n'
+    } >"$dir/before-block.py"
+    {
+        command printf 'import os\n\n\nclass Fixture:\n    x = 2\n\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_block_ok.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_block_ok.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a nested class moved intact with its method verifies (#1510)"
+    {
+        command printf 'import os\n\n\nclass Fixture:\n    x = 2\n\n\n'
+        command printf 'if os.environ:\n    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_block_if.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_block_if.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestThing" \
+        "py: a method hoisted into a top-level if block is not its class's (#1510)"
+    {
+        command printf 'impl Fixture {\n}\n'
+        command printf 'helpers! {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/block-macro.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl Fixture {\n        fn new() -> Self {\n            Fixture { v: 1 }\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-block.rs"
+    run_verify "$dir/before-block.rs" "$dir/src/lib.rs" "$dir/tests/block-macro.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a fn moved into a macro block after its emptied impl stays lost (#1510)"
+
+    # The block does NOT end at a header continuation or a column-zero
+    # comment: a wrapped py class header's `):`, a Rust `where` clause and its
+    # `{`, and a `//` line all keep the parent's block open, so each nested
+    # member moved intact behind one still verifies (#1510).
+    {
+        command printf 'class TestWrap:\n    class Fixture(\n        Base,\n    ):\n'
+        command printf '        def new():\n            return 1\n\n'
+        command printf '    def test_a(self):\n        assert 1 == 1\n'
+    } >"$dir/before-wrap.py"
+    {
+        command printf 'class Fixture(\n    Base,\n):\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_wrap.py"
+    run_verify "$dir/before-wrap.py" "$dir/tests/test_wrap.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a wrapped class header's ): keeps the block open (#1510)"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl<T> Fixture<T>\n    where\n        T: Copy,\n    {\n'
+        command printf '        // build one\n        fn new() -> u32 {\n            7\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-where.rs"
+    {
+        command printf 'impl<T> Fixture<T>\nwhere\n    T: Copy,\n{\n'
+        command printf '// build one\n    fn new() -> u32 {\n        7\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/where.rs"
+    run_verify "$dir/before-where.rs" "$dir/src/lib.rs" "$dir/tests/where.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a where clause, its { and a column-zero comment keep the block open (#1510)"
+
+    # A form-feed-led line is column zero in BOTH runtimes (bash reads `^[ \t]`,
+    # the .py the same two bytes), so it ends the block identically: parity,
+    # and the safe under-supply (#1510).
+    {
+        command printf 'class Fixture:\n    x = 2\n\f\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_formfeed.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_formfeed.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestThing" \
+        "py: a form-feed line ends the block in both runtimes (#1510)"
+
+    # A column-zero py `#` comment keeps the block open in both runtimes.
+    {
+        command printf 'class Fixture:\n    x = 2\n# note\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_comment.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_comment.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a column-zero comment keeps the block open (#1510)"
+
+    # CRLF line endings: blank lines are a lone CR and every header ends in
+    # one; both runtimes still read the same blocks and agree.
+    # awk, not `sed 's/$/\r/'`: BSD sed writes a literal `r` for `\r`.
+    command awk '{ printf "%s\r\n", $0 }' "$dir/before-block.py" >"$dir/before-crlf.py"
+    command awk '{ printf "%s\r\n", $0 }' "$dir/tests/test_block_ok.py" >"$dir/tests/test_crlf.py"
+    run_verify "$dir/before-crlf.py" "$dir/tests/test_crlf.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a CRLF nested move verifies in both runtimes (#1510)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
@@ -1847,6 +2167,7 @@ run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test cod
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
+run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision (#1510)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
