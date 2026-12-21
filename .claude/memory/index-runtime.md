@@ -18,6 +18,7 @@ to every task, not just this topic.
 
 - [set -e aborts untestable in run_test](set-e-abort-untestable-in-run-test.md) — `if "$fn"` suspends set -e; SLICE the fn + run at top level (#498)
 - [Octal month kills date arithmetic](octal-month-date-arithmetic.md) — `date +%m` in `$(( ))` = octal; aborts in Aug/Sep ONLY (#624)
+- [Sourced helper dialect is its strictest consumer](sourced-helper-dialect-is-its-strictest-consumer.md) — justfile sources bounded-run.sh under dash; no `10#`/$SECONDS (#1508)
 - [grep -c exits 1 on zero count](grep-c-zero-count-exit-1.md) — prints 0 but EXITS 1; `|| echo 0` double-appends; use `grep -o | wc -l`
 - [die inside $(...) is swallowed](die-inside-command-substitution-is-swallowed.md) — kills only the SUBSHELL; capture once + `|| die` (#596)
 - [Parsed output must not merge stderr](parsed-output-must-not-merge-stderr.md) — gh 2.106's stderr `hint:` broke every `bounded_run` capture of `pr view`; a stderr-silent stub hid it
