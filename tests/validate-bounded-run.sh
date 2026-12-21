@@ -231,6 +231,69 @@ test_available_requires_the_relay() {
     command rm -rf "$d"
 }
 
+# --- NOTE (5): THE WATCHER TEARDOWN (#1488) -----------------------------------
+
+# A watcher TERMed inside its fork window ran the CALLER's EXIT trap. In
+# verify_ci_release that trap deleted the downloaded assets and cosign's relayed
+# verdict, and the release suite flaked under the parallel pre-push. The race
+# hits about 1% of fast calls on an idle box, so 1500 calls make a miss
+# vanishingly unlikely (an expected ~15 hits before the fix). Each leak appends
+# the leaking child's pid. The subshell clears its trap before exiting, so its
+# own legitimate run never counts.
+#
+# MUTATION-VERIFIED: restoring the old teardown (an immediate
+# `kill -TERM "$watcher"` with no $ready wait) makes this case report leaked
+# trap runs.
+test_watcher_teardown_runs_no_inherited_exit_trap() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local log out
+    log="$(command mktemp)" || return 1
+    out="$(outer_bound 120 "
+        source '$BR'
+        (
+            trap 'echo \"leak \$BASHPID\" >>\"$log\"' EXIT
+            i=0
+            while [ \"\$i\" -lt 1500 ]; do bounded_run 30 true; i=\$((i + 1)); done
+            trap - EXIT
+        )
+        echo finished
+    ")"
+    assert_contains "$out" "finished" "1500 fast bounded_run calls completed"
+    assert_equals "0" "$(command wc -l <"$log" | command tr -d ' ')" \
+        "no watcher ran the caller's inherited EXIT trap"
+    command rm -f "$log"
+}
+
+# Each fast call used to leave its watcher's `sleep SECS` orphaned for the
+# full bound. 1500 calls left 496 live sleeps (246 with a bare KILL), which is
+# enough to pressure a per-user process limit. SECS is unique to this run, so
+# only this case's sleeps are counted. They are listed with `ps -A -o args=`,
+# which BSD and procps both support.
+#
+# MUTATION-VERIFIED: the old teardown leaves about a third of these sleeps alive.
+test_watcher_sleep_is_reaped() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local secs=$((7000 + $$ % 1000)) out n
+    out="$(outer_bound 120 "
+        source '$BR'
+        i=0
+        while [ \"\$i\" -lt 300 ]; do bounded_run $secs true; i=\$((i + 1)); done
+        echo finished
+    ")"
+    assert_contains "$out" "finished" "300 fast bounded_run calls completed"
+    command sleep 1
+    n="$(command ps -A -o args= | command grep -cx "sleep $secs")"
+    assert_equals "0" "$n" "no watcher sleep outlives its bounded_run call"
+    # Clean up after a regression so the orphans do not outlive the suite.
+    [ "$n" = 0 ] || command pkill -fx "sleep $secs" 2>/dev/null || :
+}
+
 run_test test_capture_returns_when_a_grandchild_survives \
     "the capture returns when a grandchild outlives the bound (#961)"
 run_test test_no_long_lived_orphan_holds_the_pipe \
@@ -245,5 +308,9 @@ run_test test_streams_stay_apart \
     "stdout and stderr are relayed apart, never merged (#1424)"
 run_test test_available_requires_the_relay \
     "bounded_run_available is false when cat (the output relay) is missing (#1097)"
+run_test test_watcher_teardown_runs_no_inherited_exit_trap \
+    "the watcher teardown never runs the caller's EXIT trap (note 5, #1488)"
+run_test test_watcher_sleep_is_reaped \
+    "the watcher's sleep is reaped, not orphaned (note 5, #1488)"
 
 generate_report
