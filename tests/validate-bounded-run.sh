@@ -418,8 +418,8 @@ test_unwritable_ready_reaps_the_sleep_in_posix_mode() {
 # watcher subshell just before it runs <statement>, then runs <body>. `set -T`
 # makes the subshell inherit the DEBUG trap, and `$BASHPID != $$` restricts the
 # stop to a subshell. Within one call the only subshell that runs `s=$!` or
-# `wait "$s"` is the watcher. Each stopped pid goes to <pidlog>, so a regression that
-# leaves a stopped watcher behind can be cleaned up.
+# `wait "$s"` is the watcher. Each stopped pid goes to <pidlog>, so a
+# regression that leaves a stopped watcher behind can be cleaned up.
 stop_watcher_script() {
     command printf '%s\n' "
         source '$BR'
@@ -429,6 +429,13 @@ stop_watcher_script() {
         STOP_AT='$1'
         $3
     "
+}
+
+# have_bashpid — true when $REAL_BASH has BASHPID (bash 4+). Base macOS bash
+# 3.2 does not, and without it the fixture cannot tell the watcher from the
+# caller, so the two stop cases skip there.
+have_bashpid() {
+    [ -n "$("$REAL_BASH" -c 'printf %s "$BASHPID"' 2>/dev/null)" ]
 }
 
 # kill_logged_pids <pidlog> — KILL every pid in <pidlog>, then remove it.
@@ -454,6 +461,10 @@ kill_logged_pids() {
 test_watcher_stopped_before_ready_is_bounded() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if ! have_bashpid; then
+        skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
         return 0
     fi
     local log tf out cpu
@@ -488,6 +499,10 @@ test_watcher_stopped_before_ready_is_bounded() {
 test_watcher_stopped_after_ready_is_bounded() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if ! have_bashpid; then
+        skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
         return 0
     fi
     local log out elapsed

@@ -206,14 +206,20 @@ bounded_run() {
     # under 16-way load, about 6us each. So the first 2000 spins are pure, and
     # only a slower handshake starts yielding. The BOUND is wall-clock (#1508):
     # `kill -0` is only a fast exit for a watcher that died, because a reaped pid
-    # can be reused, and a STOPPED watcher answers `kill -0` forever.
-    local spins=0 cap="${secs%%.*}"
+    # can be reused, and a STOPPED watcher answers `kill -0` forever. The bound
+    # does not need it. A reused pid is still followed until the cap and then
+    # KILLed; that needs the pid to wrap within the microseconds since the probe
+    # and the new process to outlive the bound, which is now bounded, not open.
+    local spins=0 capped="" cap="${secs%%.*}"
     case "$cap" in '' | *[!0-9]*) cap=1 ;; esac
     cap=$((SECONDS + cap + 1))
     while [ ! -e "$ready" ] && command kill -0 "$watcher" 2>/dev/null; do
         spins=$((spins + 1))
         [ "$spins" -gt 2000 ] || continue
-        [ "$SECONDS" -lt "$cap" ] || break
+        [ "$SECONDS" -lt "$cap" ] || {
+            capped=1
+            break
+        }
         command sleep 0.01 2>/dev/null || command sleep 1
     done
     if [ -e "$ready" ]; then
@@ -221,10 +227,12 @@ bounded_run() {
         # act on that TERM; without it the wait below blocks until it resumes.
         command kill -TERM "$watcher" 2>/dev/null
         command kill -CONT "$watcher" 2>/dev/null
-    else
-        # Dead, or still not set up at the cap. KILL runs no trap, so it is
+    elif [ -n "$capped" ]; then
+        # Alive but still not set up at the cap. KILL runs no trap, so it is
         # safe in the fork window, and it ends a stopped watcher. The cost is
-        # that the watcher's sleep, if it started one, is orphaned.
+        # that the watcher's sleep, if it started one, is orphaned. A watcher
+        # that `kill -0` found dead gets no signal: its pid may already be
+        # someone else's.
         command kill -KILL "$watcher" 2>/dev/null
     fi
     wait "$watcher" 2>/dev/null || :
