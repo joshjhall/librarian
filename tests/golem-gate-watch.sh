@@ -195,7 +195,7 @@ run_fragment_test test_idle_activity_liveness_pane_arm "idle activity (#1203): l
 run_fragment_test test_idle_activity_liveness_transcript_arms "idle activity (#1203): liveness transcript idle/errored arms honor the gate"
 run_fragment_test test_owner_feed_default_view "ownership (#1360): feed default view shows mine + marked unknown, hides another owner's"
 run_fragment_test test_owner_feed_all_view "ownership (#1360): feed --all shows every golem tagged with its owner"
-run_fragment_test test_owner_scope_qualified_id "Owner scope keys a golem-N@<repo> id by its bare id (#1527)"
+run_fragment_test test_owner_scope_qualified_id "Owner scope passes a golem-N@<repo> id verbatim, never hiding it (#1527)"
 run_fragment_test test_owner_panes_default_and_all "ownership (#1360): panes default view vs --all"
 run_fragment_test test_owner_liveness_default_and_all "ownership (#1360): liveness scopes live sessions AND the cache glob"
 run_fragment_test test_owner_human_sees_all_unmarked "ownership (#1360): no identity sees the whole host, unmarked"

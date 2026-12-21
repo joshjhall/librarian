@@ -648,20 +648,22 @@ owner_sessions() {
 # Applied once at the drive layer, AFTER the debounce/stabilize passes, so the
 # tag never reaches a matcher that keys on a message suffix.
 owner_scope() {
-    local g b msg o me
+    local g msg o me
     me="$(owner_self)"
     while IFS=$'\t' read -r g msg; do
         [ -n "$g" ] || continue
-        # Owner lookups key the bare id (#1527); the qualified id is printed.
-        b="$(_bare_golem "$g")"
-        case "$b" in
+        # A repo-qualified `golem-N@<repo>` (#1527) falls in the first arm and
+        # passes verbatim, like an agentNN id: its owner lives in another repo's
+        # tmux/cache, so a lookup here would judge it by this checkout's
+        # same-numbered golem and could hide a real gate.
+        case "$g" in
             golem- | golem-*[!0-9]*) ;;
             golem-*)
-                owner_visible "$b" "$OWNER_ALL" || continue
+                owner_visible "$g" "$OWNER_ALL" || continue
                 if [ "$OWNER_ALL" = 1 ]; then
-                    msg="$msg [owner: $(owner_of "$b")]"
+                    msg="$msg [owner: $(owner_of "$g")]"
                 elif [ -n "$me" ]; then
-                    o="$(owner_of "$b")"
+                    o="$(owner_of "$g")"
                     [ "$o" = unknown ] && msg="$msg [owner: unknown]"
                 fi
                 ;;

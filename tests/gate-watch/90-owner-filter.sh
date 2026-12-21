@@ -197,10 +197,10 @@ test_owner_feed_all_view() {
     assert_equals "agent07	a7 push" "$(_own_line agent07)" "agentNN still verbatim under --all"
 }
 
-# Another repo's golem prints as golem-N@<repo> (#1527), and owner_scope looks
-# its owner up by the BARE id: hidden when golem-4's owner is another
-# orchestrator, shown bare-tagged when golem-5 is mine, tagged under --all.
-# Unstripped, `golem-4@…` reads as a non-golem-N id and passes verbatim.
+# Another repo's golem prints as golem-N@<repo> (#1527). Its owner lives in
+# that repo, so owner_scope passes it verbatim, like an agentNN id, rather than
+# judging it by this checkout's same-numbered golem: keyed by the bare id,
+# golem-4@… would be hidden because the LOCAL golem-4's owner is `other`.
 test_owner_scope_qualified_id() {
     _own_needs_jq || return 0
     local OWN_EXTRA_FEED
@@ -208,13 +208,13 @@ test_owner_scope_qualified_id() {
 {"golem":"golem-5","repo":"repoX-9","event":"gate","message":"g5x push"}'
     _run_owner_view me --once
     assert_equals "0" "$OWN_RC" "--once exits 0 with qualified ids"
-    assert_equals "" "$(_own_line golem-4@repoX-9)" \
-        "another orchestrator's golem is hidden under its qualified id"
+    assert_equals "golem-4@repoX-9	g4x push" "$(_own_line golem-4@repoX-9)" \
+        "a qualified id is never hidden by the local same-numbered golem's owner"
     assert_equals "golem-5@repoX-9	g5x push" "$(_own_line golem-5@repoX-9)" \
-        "my golem is shown under its qualified id"
+        "a qualified id passes verbatim, untagged"
     _run_owner_view me --once --all
-    assert_equals "golem-4@repoX-9	g4x push [owner: other]" "$(_own_line golem-4@repoX-9)" \
-        "--all tags a qualified id with its bare id's owner"
+    assert_equals "golem-4@repoX-9	g4x push" "$(_own_line golem-4@repoX-9)" \
+        "--all does not tag a qualified id with a local owner"
 }
 
 test_owner_panes_default_and_all() {
