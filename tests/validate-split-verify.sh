@@ -799,6 +799,41 @@ test_rust_inline_tests_moved_to_integration() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: helpers" \
         "rust: a non-test module is not eligible for member vouching (#1497)"
+
+    # Check 3 (fan-in) honors preservation too. The result still MENTIONS the
+    # container name (`tests` in a comment), so the fan-in loop reaches the
+    # preserved skip; without it a fully-moved module reads as dangling.
+    # `pub(crate)` pins the visibility arm of the mod-header pattern as well.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\npub(crate) mod tests {\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before-pub.rs"
+    command printf '// moved from mod tests\nuse mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/tests/mentioned.rs"
+    run_verify "$dir/before-pub.rs" "$dir/src/lib.rs" "$dir/tests/mentioned.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a preserved pub(crate) container that is still mentioned verifies (#1497)"
+    assert_not_contains "$VERIFY_OUT" "split-fanin-dangling" \
+        "rust: a preserved container is exempt from the fan-in check (#1497)"
+
+    # Counter: the same mention with the member dropped dangles again.
+    command printf '// moved from mod tests\nuse mycrate::alpha;\n' >"$dir/tests/mentioned-dropped.rs"
+    run_verify "$dir/before-pub.rs" "$dir/src/lib.rs" "$dir/tests/mentioned-dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "unit 'tests' is still referenced after the split" \
+        "rust: an unpreserved container that is still mentioned dangles (#1497)"
+
+    # Containers are judged one at a time: a fully-moved `tests` must not
+    # vouch for a sibling `more` whose member was dropped.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod more {\n    #[test]\n    fn t_two() {}\n}\n'
+    } >"$dir/before-two.rs"
+    run_verify "$dir/before-two.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "1 top-level unit(s) present before the split are absent after: more" \
+        "rust: only the container with a dropped member is lost (#1497)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
