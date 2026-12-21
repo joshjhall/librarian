@@ -140,12 +140,12 @@ behavior is noted inline per check; environment variables referenced here
 
    The first argument is the **pre-split snapshot**, the second the **post-split
    original**, and the rest are the files content moved **into**. It checks
-   production-LOC conservation, unit preservation, dangling callers, and — for
-   markdown — that every moved heading is still reachable by a link from the
-   original. A `split-verified` row means the split is provably non-lossy; the
-   `split-*` rows name exactly what went missing otherwise. This is what makes a
-   suggested split cheap enough to accept, so cite it in the finding rather than
-   asserting the split looks fine.
+   production-LOC conservation, unit preservation (test cases included),
+   dangling callers, and — for markdown — that every moved heading is still
+   reachable by a link from the original. A `split-verified` row means the
+   split is provably non-lossy; the `split-*` rows name exactly what went
+   missing otherwise. This is what makes a suggested split cheap enough to
+   accept, so cite it in the finding rather than asserting the split looks fine.
 
    The last two come from the sizing scanner (#695) and are **growth-graded**,
    which is the whole point of the review lens: `HIGH`/`MEDIUM` means *this diff*

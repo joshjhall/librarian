@@ -271,14 +271,17 @@ awk_lib() {
 AWKLIB
 }
 
-# production_loc FILE LANG — production LOC (total minus blank/comment/test).
+# production_loc FILE LANG [CLASS_PATH] — production LOC (total minus
+# blank/comment/test). CLASS_PATH (#1495), when given, is the path that
+# is_test_file() classifies instead of FILE: the pre-split snapshot is usually a
+# temp path that is never a test path, while the same logical file is.
 production_loc() {
     # `-v path` (#851): is_test_file() decides whether test units SUBTRACT
     # from production LOC, and it keys off the PATH. Without it every file
     # would look like a non-test file here while sizing.sh saw the truth —
     # the two halves of one verification disagreeing, which is exactly what
     # the parity gate exists to catch.
-    LC_ALL=C command awk -v lang="$2" -v path="$1" "$(awk_lib)"'
+    LC_ALL=C command awk -v lang="$2" -v path="${3:-$1}" "$(awk_lib)"'
     { L[NR] = $0 }
     END {
         total = NR
@@ -356,11 +359,12 @@ production_loc() {
     ' "$1"
 }
 
-# unit_names FILE LANG — non-test top-level unit names, one per line.
+# unit_names FILE LANG — every top-level unit, one per line, as
+# `name<TAB>t` for a test unit and `name<TAB>p` otherwise. The test flag rides
+# on the SAME segmenter loop so the evidence count cannot drift from the set.
 unit_names() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
-    # `-v path` for is_test_file(), same reason as production_loc() above.
-    LC_ALL=C command awk -v lang="$2" -v path="$1" "$(awk_lib)"'
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
     {
         # SECOND segmenter loop in this file — production_loc() above has its
         # own. Both must apply the same rules or the two halves of one
@@ -382,16 +386,13 @@ unit_names() {
         # dropped header is what the attribute was marking, so leaving it set
         # would carry the mark onto the next genuine unit.
         if (is_reserved_name(nm, lang)) { pending = 0; next }
-        # `!tf` (#851): in a TEST FILE the suites ARE the units, so dropping
-        # them would compare an empty name set against an empty one — LOC
-        # conservation would flag a lost half while unit conservation reported
-        # nothing missing. Both halves of one verification must agree about
-        # what a unit is. Mirrors unit_names(lines, lang, test_file) in the
+        # TEST UNITS ARE UNITS, at every path (#1495): a deleted test case is
+        # lost content whether or not LOC counts it as production, so the path
+        # predicate governs LOC alone. Mirrors unit_names(lines, lang) in the
         # .py port.
-        tf = is_test_file(path)
-        if (pending) { pending = 0; if (!tf) next }
-        else if (is_test_header($0, lang) && !tf) next
-        print nm
+        if (pending) { pending = 0; print nm "\tt"; next }
+        if (is_test_header($0, lang)) { print nm "\tt"; next }
+        print nm "\tp"
     }
     ' "$1"
 }
@@ -423,13 +424,32 @@ emit() {
 }
 
 ORIG_LANG="$(lang_of "$ORIGINAL")"
-ORIG_PROD="$(production_loc "$ORIGINAL" "$ORIG_LANG")"
+# Classified on ORIGINAL or RESULTS[0] (#1495): the pre-split snapshot is
+# typically a temp path, never a test path, so a tests/ file measured 237 LOC
+# before and 945 after. RESULTS[0] is the same logical file at its REAL path.
+# Mirrors `is_test_file(original) or is_test_file(results[0])` in the .py port.
+# Pick the path to classify by: ORIGINAL when it is a test path, else
+# RESULTS[0]. Classifying that one path yields exactly the OR.
+sv_is_test_path() {
+    # The program starts on a NEW line: $(awk_lib) strips its trailing newline,
+    # so code appended on the same line lands inside the library's closing
+    # `# <<<` comment and never runs (every path then reads as a test path).
+    LC_ALL=C command awk -v p="$1" "$(awk_lib)"'
+    BEGIN { exit (is_test_file(p) ? 0 : 1) }' </dev/null
+}
+ORIG_CLASS_PATH="${RESULTS[0]}"
+sv_is_test_path "$ORIGINAL" && ORIG_CLASS_PATH="$ORIGINAL"
+ORIG_TEST_FILE=0
+sv_is_test_path "$ORIG_CLASS_PATH" && ORIG_TEST_FILE=1
+ORIG_PROD="$(production_loc "$ORIGINAL" "$ORIG_LANG" "$ORIG_CLASS_PATH")"
 ORIG_UNITS_FILE="$(command mktemp)"
+ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE"' EXIT
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE"' EXIT
 
-unit_names "$ORIGINAL" "$ORIG_LANG" | command sort -u >"$ORIG_UNITS_FILE"
+unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
+command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
 
 RESULT_PROD=0
 RESULT_COUNT=0
@@ -438,7 +458,7 @@ for f in "${RESULTS[@]}"; do
     p="$(production_loc "$f" "$flang")"
     RESULT_PROD=$((RESULT_PROD + p))
     RESULT_COUNT=$((RESULT_COUNT + 1))
-    unit_names "$f" "$flang" >>"$RESULT_UNITS_FILE"
+    unit_names "$f" "$flang" | command cut -f1 >>"$RESULT_UNITS_FILE"
     tokens "$f" >>"$RESULT_TOKENS_FILE"
 done
 command sort -u -o "$RESULT_UNITS_FILE" "$RESULT_UNITS_FILE"
@@ -649,7 +669,17 @@ fi
 
 if [ "$FINDINGS" -eq 0 ]; then
     unit_total="$(command wc -l <"$ORIG_UNITS_FILE" | command tr -d ' ')"
+    # The evidence names what it checked (#1495): a bare "237 LOC" was read as
+    # the whole file when it excluded 40 test functions. Same dedupe-by-name as
+    # the .py set comprehension.
+    test_total="$(LC_ALL=C command awk -F '\t' '$2 == "t" && !seen[$1]++ { n++ } END { print n + 0 }' "$ORIG_TEST_UNITS_FILE")"
+    loc_note=""
+    unit_note=""
+    if [ "$test_total" -gt 0 ]; then
+        unit_note=" (${test_total} test)"
+        [ "$ORIG_TEST_FILE" = "1" ] || loc_note=" (${test_total} test unit(s) excluded from LOC)"
+    fi
     emit "split-verified" \
-        "split is non-lossy: ${ORIG_PROD} -> ${RESULT_PROD} production LOC across ${RESULT_COUNT} file(s), all ${unit_total} top-level unit(s) preserved, no dangling references" \
+        "split is non-lossy: ${ORIG_PROD} -> ${RESULT_PROD} production LOC across ${RESULT_COUNT} file(s)${loc_note}, all ${unit_total} top-level unit(s) preserved${unit_note}, no dangling references" \
         "HIGH"
 fi

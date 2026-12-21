@@ -510,12 +510,13 @@ test_testfile_lost_suite_is_detected() {
 }
 
 # The COUNTERPART, and the reason the pair exists: the same content at a
-# NON-test path keeps the old disposition, where the suites are test units and
-# so are excluded from both LOC and the unit set. A regression dropping the path
-# predicate entirely — or dropping `-v path` from either awk invocation, which
-# makes is_test_file() see an empty string — turns exactly one of these two
-# cases red, which is what tells the two failures apart.
-test_non_testfile_suites_are_still_excluded() {
+# NON-test path keeps the suites out of LOC, where they are test units. Since
+# #1495 they are still UNITS — a dropped suite is lost content at any path — so
+# the path predicate governs LOC alone, and the evidence says what LOC excluded.
+# A regression dropping the path predicate entirely — or dropping `-v path` from
+# production_loc(), which makes is_test_file() see an empty string — turns
+# exactly one of these two cases red, which is what tells the two failures apart.
+test_non_testfile_suites_count_as_units_not_loc() {
     setup_testfile_fixtures
     local orig kept moved
     orig="$WORKDIR/tf-prod/helpers.ts"
@@ -527,8 +528,201 @@ test_non_testfile_suites_are_still_excluded() {
     command cp "$TF_MOVED" "$moved"
     run_verify "$orig" "$kept" "$moved"
     assert_parity
-    assert_contains "$VERIFY_OUT" "all 0 top-level unit(s) preserved" \
-        "non-test path: describe() suites stay test-classified and excluded (#851)"
+    assert_contains "$VERIFY_OUT" "(3 test unit(s) excluded from LOC)" \
+        "non-test path: describe() suites stay out of production LOC, and it says so (#1495)"
+    assert_contains "$VERIFY_OUT" "all 3 top-level unit(s) preserved (3 test)" \
+        "non-test path: describe() suites are still units for preservation (#1495)"
+}
+
+# --- #1495: a TEST-SUITE split verifies its test cases, not only its helpers ---
+# Two causes, both measured on tests/validate-merge-queue.sh before its split
+# (#1493): the unit set dropped `test_*` functions outside a test path, and the
+# pre-split snapshot is classified by its TEMP path (the documented recipe is
+# `git show HEAD:path > /tmp/before.sh`), which is never a test path. So the
+# tool reported "237 -> 945 production LOC, all 12 units" for a 52-function
+# file, and a deleted test case verified clean.
+setup_suite_split_fixtures() {
+    SS_DIR="$WORKDIR/ss"
+    command mkdir -p "$SS_DIR/snap" "$SS_DIR/tests/suite"
+
+    # The snapshot lives OUTSIDE any test path, as `git show … > /tmp/x` does.
+    SS_ORIG="$SS_DIR/snap/before.sh"
+    {
+        command printf 'make_sandbox() {\n    echo sandbox\n}\n\n'
+        command printf 'assert_ok() {\n    [ "$1" = ok ]\n}\n\n'
+        command printf 'test_alpha() {\n    make_sandbox\n    assert_ok ok\n}\n\n'
+        command printf 'test_beta() {\n    make_sandbox\n    assert_ok ok\n}\n\n'
+        command printf 'test_gamma() {\n    make_sandbox\n    assert_ok ok\n}\n'
+    } >"$SS_ORIG"
+
+    # Post-split: the entry point keeps the helpers and test_alpha, a fragment
+    # takes beta+gamma. Real test paths, as the split leaves them on disk.
+    SS_KEPT="$SS_DIR/tests/validate-suite.sh"
+    {
+        command printf 'make_sandbox() {\n    echo sandbox\n}\n\n'
+        command printf 'assert_ok() {\n    [ "$1" = ok ]\n}\n\n'
+        command printf 'test_alpha() {\n    make_sandbox\n    assert_ok ok\n}\n'
+    } >"$SS_KEPT"
+    SS_MOVED="$SS_DIR/tests/suite/10-rest.sh"
+    {
+        command printf 'test_beta() {\n    make_sandbox\n    assert_ok ok\n}\n\n'
+        command printf 'test_gamma() {\n    make_sandbox\n    assert_ok ok\n}\n'
+    } >"$SS_MOVED"
+    # Lossy: test_gamma is dropped on the way.
+    SS_LOSSY="$SS_DIR/tests/suite/10-rest-lossy.sh"
+    command printf 'test_beta() {\n    make_sandbox\n    assert_ok ok\n}\n' >"$SS_LOSSY"
+}
+
+test_suite_split_counts_test_units() {
+    setup_suite_split_fixtures
+    run_verify "$SS_ORIG" "$SS_KEPT" "$SS_MOVED"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "suite split: a sound split of a test suite verifies (#1495)"
+    # Every unit, test cases included — before #1495 this read "all 2".
+    assert_contains "$VERIFY_OUT" "all 5 top-level unit(s) preserved (3 test)" \
+        "suite split: test_* functions are counted as units (#1495)"
+    # The snapshot is classified by results[0]'s real path, so both sides count
+    # the test code. Before #1495 this read "6 -> 18": a phantom GAIN that
+    # would mask a real loss on the LOC check.
+    assert_contains "$VERIFY_OUT" "18 -> 18 production LOC" \
+        "suite split: a temp-path snapshot is measured like its real path (#1495)"
+    assert_not_contains "$VERIFY_OUT" "excluded from LOC" \
+        "suite split: nothing is excluded from LOC for a test file (#1495)"
+}
+
+test_suite_split_lost_test_is_detected() {
+    setup_suite_split_fixtures
+    run_verify "$SS_ORIG" "$SS_KEPT" "$SS_LOSSY"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "suite split: a dropped test_* case is a lost unit (#1495)"
+    assert_contains "$VERIFY_OUT" "test_gamma" \
+        "suite split: the report NAMES the test case that went missing (#1495)"
+    assert_not_contains "$VERIFY_OUT" "split-verified" \
+        "suite split: a lossy test-suite split is not reported as verified (#1495)"
+}
+
+# The issue's own repro shape: snapshot AND results at non-test paths. LOC
+# excludes the tests on both sides, but the unit check must still see them.
+test_suite_split_lost_test_at_nontest_paths() {
+    setup_suite_split_fixtures
+    local kept lossy
+    kept="$SS_DIR/snap/kept.sh"
+    lossy="$SS_DIR/snap/lossy.sh"
+    command cp "$SS_KEPT" "$kept"
+    command cp "$SS_LOSSY" "$lossy"
+    run_verify "$SS_ORIG" "$kept" "$lossy"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "non-test paths: a dropped test_* case is still a lost unit (#1495)"
+    assert_contains "$VERIFY_OUT" "test_gamma" \
+        "non-test paths: the report NAMES the lost test case (#1495)"
+}
+
+# The DRIFT VERDICT the reclassification exists for, not just the printed figure.
+# Every other fixture here moves under 40 LOC, so the default tolerance hides
+# LOC drift and only `split-unit-lost` fires. At tolerance 0 the pre-#1495 code
+# read the temp snapshot as 6 LOC against 14 after: a phantom GAIN, reported
+# `split-verified` with test_gamma gone. Classified by results[0] it
+# reads 18 -> 14, and the 4 lost lines surface as drift.
+test_suite_split_loss_surfaces_as_loc_drift() {
+    setup_suite_split_fixtures
+    # Prefix assignment: bash scopes it to this one function call, so a
+    # caller's own SPLIT_LOC_TOLERANCE survives for the cases after this one.
+    SPLIT_LOC_TOLERANCE=0 run_verify "$SS_ORIG" "$SS_KEPT" "$SS_LOSSY"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-loc-drift" \
+        "suite split: a temp-path snapshot's lost test code is LOC drift (#1495)"
+    assert_contains "$VERIFY_OUT" "split lost 4 production LOC: 18 before, 14" \
+        "suite split: drift is measured against the snapshot's real classification (#1495)"
+}
+
+# Duplicate unit names: two same-named suites are ONE name in the unit set, so
+# the test count must dedupe the same way in both runtimes (a python set vs the
+# bash `!seen[$1]++`). Parity alone cannot see a divergence no fixture triggers.
+test_duplicate_test_unit_names_count_once() {
+    local dir="$WORKDIR/dup"
+    command mkdir -p "$dir"
+    {
+        command printf 'describe("alpha", () => {\n  it("a", () => { expect(1).toBe(1); });\n});\n\n'
+        command printf 'describe("alpha", () => {\n  it("b", () => { expect(2).toBe(2); });\n});\n\n'
+        command printf 'describe("beta", () => {\n  it("c", () => { expect(3).toBe(3); });\n});\n'
+    } >"$dir/app.test.ts"
+    command cp "$dir/app.test.ts" "$dir/app-kept.test.ts"
+    run_verify "$dir/app.test.ts" "$dir/app-kept.test.ts"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved (2 test)" \
+        "duplicate names: a repeated suite name counts once, as units and as tests (#1495)"
+}
+
+# The LEFT operand of the OR: the snapshot already sits at a test path (a copy
+# kept under tests/) while the results do not. Every other #1495 case has a
+# non-test snapshot, so dropping `is_test_file(original)` would pass them all.
+# With it, the original counts its test code (18); without it, the original
+# would classify by results[0] and read 6 with an "excluded" note.
+#
+# The 18 -> 6 that follows is ACCEPTED, not desirable: each RESULT is classified
+# by its own path, so moving a test suite out of a test path drops its test code
+# from LOC on the result side. That shape is not a real split (tests leaving
+# tests/), and at a larger size it would report split-loc-drift, which is the
+# loud direction. It passes here only because 12 LOC is inside the default
+# tolerance of 40.
+test_suite_split_snapshot_at_test_path() {
+    setup_suite_split_fixtures
+    local orig kept moved
+    orig="$SS_DIR/tests/snapshot-before.sh"
+    kept="$SS_DIR/snap/kept.sh"
+    moved="$SS_DIR/snap/moved.sh"
+    command cp "$SS_ORIG" "$orig"
+    command cp "$SS_KEPT" "$kept"
+    command cp "$SS_MOVED" "$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "18 -> 6 production LOC" \
+        "test-path snapshot: the original is classified by its own path (#1495)"
+    assert_not_contains "$VERIFY_OUT" "excluded from LOC" \
+        "test-path snapshot: no exclusion note when the original is a test file (#1495)"
+    assert_contains "$VERIFY_OUT" "all 5 top-level unit(s) preserved (3 test)" \
+        "test-path snapshot: every unit is still checked (#1495)"
+    # The "loud direction" the comment above relies on, pinned rather than
+    # asserted: past the tolerance this shape reports drift, never a pass.
+    SPLIT_LOC_TOLERANCE=0 run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split lost 12 production LOC: 18 before, 6" \
+        "test-path snapshot: the accepted asymmetry is loud past the tolerance (#1495)"
+    # And a LOSSY split of the same shape, at the default tolerance, still
+    # names the dropped test case: the unit check does not depend on which
+    # operand of the classifier fired.
+    local lossy="$SS_DIR/snap/moved-lossy.sh"
+    command cp "$SS_LOSSY" "$lossy"
+    run_verify "$orig" "$kept" "$lossy"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "test-path snapshot: a dropped test_* case is still a lost unit (#1495)"
+    assert_contains "$VERIFY_OUT" "test_gamma" \
+        "test-path snapshot: the report NAMES the lost test case (#1495)"
+}
+
+# Since #1495 an inline `#[cfg(test)] mod tests { ... }` is a unit named
+# `tests`. The idiomatic extraction leaves `mod tests;` behind and moves the
+# body to tests.rs with no `mod tests` header, so the declaration form must
+# still define the name, or every such split reads as a lost unit.
+test_rust_mod_tests_extraction_verifies() {
+    local dir="$WORKDIR/rs-modtests"
+    command mkdir -p "$dir/src/lib"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before.rs"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n#[cfg(test)]\nmod tests;\n' >"$dir/src/lib.rs"
+    command printf 'use super::*;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/src/lib/tests.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/src/lib/tests.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a mod tests; extraction to tests.rs verifies (#1495)"
+    assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved (1 test)" \
+        "rust: the declaration form keeps the tests unit defined (#1495)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
@@ -655,7 +849,9 @@ test_rust_midfile_test_region_in_production_loc() {
     # verified here, and only the LOC figure tells them apart.
     assert_contains "$VERIFY_OUT" "9 -> 10 production LOC" \
         "rust: a mid-file test module excludes only itself in production_loc()"
-    assert_contains "$VERIFY_OUT" "all 3 top-level unit(s) preserved" \
+    # 4, not 3, since #1495: the `mod tests` module is a unit too. It moved
+    # intact here, so it counts toward the preserved set as a test unit.
+    assert_contains "$VERIFY_OUT" "all 4 top-level unit(s) preserved (1 test)" \
         "rust: units after a mid-file test module survive split verification"
 }
 
@@ -1087,7 +1283,14 @@ run_test test_ts_sound_split_verifies "ts: a sound types/ + barrel split verifie
 run_test test_ts_lost_unit_is_detected "ts: a dropped type alias is detected, named, and dangles (#755)"
 run_test test_testfile_sound_split_verifies "Test file: a sound by-suite split of a .test.ts verifies (#851)"
 run_test test_testfile_lost_suite_is_detected "Test file: a dropped describe() suite is named as lost (#851)"
-run_test test_non_testfile_suites_are_still_excluded "Non-test path: describe() suites stay excluded (#851)"
+run_test test_non_testfile_suites_count_as_units_not_loc "Non-test path: describe() suites are units, excluded from LOC only (#851/#1495)"
+run_test test_suite_split_counts_test_units "Suite split: test_* units counted; temp snapshot classified by real path (#1495)"
+run_test test_suite_split_lost_test_is_detected "Suite split: a dropped test_* case is named as lost (#1495)"
+run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test paths: a dropped test_* is still lost (#1495)"
+run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
+run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
+run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
+run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"
 run_test test_rust_midfile_test_region_in_production_loc "Check 1 (rust): a mid-file test module excludes only itself (#727)"
