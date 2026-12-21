@@ -714,6 +714,44 @@ test_py_swift_test_class_moved_to_top_level() {
     assert_contains "$VERIFY_OUT" "absent after: TestFoo" \
         "py: a moved header that lost a parameter keeps the test class lost (#1509)"
 
+    # A formatter-wrapped signature puts `self,` on its own line; it is blanked
+    # like an inline receiver, so the ruff/black-shaped move verifies.
+    {
+        command printf 'from foo import add\n\n\nclass TestWrap:\n'
+        command printf '    def test_w(\n        self,\n        tmp_path,\n    ):\n        assert add(1, 1) == 2\n'
+    } >"$dir/before-wrap.py"
+    {
+        command printf 'from foo import add\n\n\n'
+        command printf 'def test_w(\n    tmp_path,\n):\n    assert add(1, 1) == 2\n'
+    } >"$dir/tests/test_wrap.py"
+    run_verify "$dir/before-wrap.py" "$dir/tests/test_wrap.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a formatter-wrapped self, line is normalized like an inline one (#1509)"
+    # Counter: only the receiver line is blanked — a dropped wrapped parameter
+    # is still lost content.
+    {
+        command printf 'from foo import add\n\n\n'
+        command printf 'def test_w(\n):\n    assert add(1, 1) == 2\n'
+    } >"$dir/tests/test_wrap_dropped.py"
+    run_verify "$dir/before-wrap.py" "$dir/tests/test_wrap_dropped.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestWrap" \
+        "py: a wrapped parameter dropped by the move keeps the class lost (#1509)"
+
+    # A py class ENDS at a column-zero line: a trailing `if __name__` guard is
+    # not class content, so dropping it in the unittest -> pytest move verifies.
+    {
+        command printf 'import unittest\n\n\nclass TestGuard(unittest.TestCase):\n'
+        command printf '    def test_g(self):\n        assert 1 == 1\n\n\n'
+        command printf 'if __name__ == "__main__":\n    unittest.main()\n'
+    } >"$dir/before-guard.py"
+    command printf 'def test_g():\n    assert 1 == 1\n' >"$dir/tests/test_guard.py"
+    run_verify "$dir/before-guard.py" "$dir/tests/test_guard.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a trailing __main__ guard is outside the class span (#1509)"
+
     # Counter: only a TEST class is a container — a plain class is still lost.
     command printf 'class Helper:\n    def make(self):\n        return 1\n' >"$dir/before-plain.py"
     command printf 'def make():\n    return 1\n' >"$dir/tests/test_plain.py"
@@ -743,6 +781,26 @@ test_py_swift_test_class_moved_to_top_level() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: FooTests" \
         "swift: a dropped moved test keeps the XCTestCase class lost (#1509)"
+
+    # Counter: every name moved but an assertion changed -> the body rule fires
+    # for Swift too.
+    {
+        command printf 'import Testing\n\n@Test\n'
+        command printf 'func testA() {\n    XCTAssertEqual(add(1, 2), 99)\n}\n'
+    } >"$dir/tests/FooChanged.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooChanged.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: FooTests" \
+        "swift: a changed body line keeps the XCTestCase class lost (#1509)"
+
+    # Counter: `class` as a MODIFIER (`class func testX()`) is a test unit, not
+    # a container, so its nested helper cannot vouch for it.
+    command printf 'class func testX() {\n    func helper() {}\n}\n' >"$dir/before-classfunc.swift"
+    command printf 'func helper() {}\n' >"$dir/tests/ClassFunc.swift"
+    run_verify "$dir/before-classfunc.swift" "$dir/tests/ClassFunc.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: testX" \
+        "swift: a class func test is never a container (#1509)"
 
     # Counter: a Swift class that is not an XCTestCase is not a container.
     command printf 'final class Helpers {\n    func make() -> Int {\n        1\n    }\n}\n' >"$dir/before-plain.swift"

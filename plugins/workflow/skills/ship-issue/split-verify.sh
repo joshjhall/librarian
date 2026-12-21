@@ -410,6 +410,15 @@ function is_box(line, lang) {
     if (lang == "py") return line ~ /^class[ \t]/
     if (lang == "swift") return line ~ /(^|[ \t])class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase/
     return 0
+}
+# box_ends(): does a COLUMN-ZERO line close the open py container? A py class
+# ends at the first column-zero line that is not blank, a comment, or a closing
+# bracket, so a trailing `if __name__` guard is not class content. Mirrors the
+# span end test_containers() computes in the .py port; rs/swift close with a
+# brace, so their span is the unit span.
+function box_ends(line, lang) {
+    if (lang != "py") return 0
+    return line !~ /^[ \t\r]*$/ && line !~ /^[])#]/
 }'
 
 # test_container_members FILE LANG — `container<TAB>member` for every unit
@@ -428,6 +437,7 @@ test_container_members() {
 $SV_BOX_AWK"'
     {
         if ($0 !~ /^[ \t]/) {
+            if (box_ends($0, lang)) box = ""
             # Same top-level walk as unit_names() above, so the container span
             # ends exactly where the segmenter starts the next unit.
             is_hdr = is_unit_header($0, lang)
@@ -489,6 +499,7 @@ $SV_BOX_AWK
 $SV_SIG_AWK"'
     {
         if ($0 !~ /^[ \t]/) {
+            if (box_ends($0, lang)) box = ""
             is_hdr = is_unit_header($0, lang)
             if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
             if (!is_hdr) next
@@ -508,7 +519,9 @@ $SV_SIG_AWK"'
 }
 
 # container_view FILE LANG — FILE with each py test-container member header
-# minus `self` (#1509): a method moved to a top-level function loses it. Mirrors
+# minus `self` (#1509), including the lone `self,` line of a formatter-wrapped
+# signature: a method moved to a function loses it. KNOWN LIMITS as in the .py
+# PY_RECV_* note (annotated receiver, classmethod decorator). Mirrors
 # container_view() in the .py port. The ONE place the normalization happens:
 # the body rule reads BOTH the container body and the original's line counts
 # from this view, since normalizing only the body would demand the rewritten
@@ -523,6 +536,8 @@ $SV_BOX_AWK"'
     {
         if ($0 !~ /^[ \t]/) {
             print
+            wrapped = 0
+            if (box_ends($0, lang)) box = ""
             is_hdr = is_unit_header($0, lang)
             if (!is_hdr) next
             nm = unit_name($0, lang)
@@ -535,10 +550,18 @@ $SV_BOX_AWK"'
         if (box != "") {
             s = ln
             sub(/^[ \t]+/, "", s)
-            if (is_unit_header(s, lang)) {
+            t = ln
+            sub(/^[ \t\r]+/, "", t)
+            sub(/[ \t\r]+$/, "", t)
+            hdr = is_unit_header(s, lang)
+            # The receiver of a formatter-wrapped signature sits alone on the
+            # line DIRECTLY after a header ending in `(`; blank it there only.
+            if (wrapped && (t == "self" || t == "self,")) ln = ""
+            else if (hdr) {
                 sub(/\([ \t]*self[ \t]*\)/, "()", ln)
                 sub(/\([ \t]*self[ \t]*,[ \t]*/, "(", ln)
             }
+            wrapped = (hdr && t ~ /\($/) ? 1 : 0
         }
         print ln
     }

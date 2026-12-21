@@ -173,19 +173,49 @@ TEST_CONTAINER_HEADER_RE = {
     ),
 }
 
-# A py method moved to a top-level function loses its `self` parameter, so a
-# member header is compared with it removed (#1509). Only the signature line:
-# the body of a one-liner `def test_a(self): assert x` stays content-checked.
-PY_SELF_ONLY_RE = re.compile(r"\([ \t]*self[ \t]*\)")
-PY_SELF_FIRST_RE = re.compile(r"\([ \t]*self[ \t]*,[ \t]*")
+# A py method moved to a top-level function loses its `self` receiver, so a
+# member header is compared with it removed (#1509). Only the receiver: the body
+# of a one-liner `def test_a(self): assert x` stays content-checked. A
+# formatter-wrapped signature puts it on its own line (`def test_b(` / `self,` /
+# ...), so that lone line is blanked too.
+# KNOWN LIMIT, loud: an annotated receiver (`self: "TestFoo"`) is not
+# recognized, and a `@classmethod`/`@staticmethod` member's decorator line is
+# demanded as content although the move drops it, so such a class keeps
+# reporting lost. Normalizing `cls` alone would not change that.
+PY_RECV_ONLY_RE = re.compile(r"\([ \t]*self[ \t]*\)")
+PY_RECV_FIRST_RE = re.compile(r"\([ \t]*self[ \t]*,[ \t]*")
+PY_RECV_LINE = ("self", "self,")
 
 
 def test_containers(lines: list[str], lang: str, units: list) -> list:
-    """The units that are test CONTAINERS (see TEST_CONTAINER_HEADER_RE)."""
+    """(unit, end) for each test CONTAINER (see TEST_CONTAINER_HEADER_RE).
+
+    `end` is the exclusive line index its members and body stop at. A unit's
+    span runs to the next unit header, but a py class ENDS at the first
+    column-zero line that is not blank, a comment, or a closing bracket (a
+    wrapped `class TestFoo(` header's `):`) — Python scopes by indentation, so a
+    trailing `if __name__ == "__main__":` guard is not class content and must
+    not be demanded after a class-to-functions move. rs/swift close with a
+    brace, so their span is the unit's.
+    """
     rx = TEST_CONTAINER_HEADER_RE.get(lang)
     if rx is None:
         return []
-    return [u for u in units if u.is_test and rx.search(lines[u.start - 1])]
+    out = []
+    for u in units:
+        if not u.is_test or not rx.search(lines[u.start - 1]):
+            continue
+        end = u.end
+        if lang == "py":
+            for i in range(u.start, u.end):
+                line = lines[i]
+                if line[:1].isspace() or not line.strip(" \t\r"):
+                    continue
+                if not line.startswith(("#", ")", "]")):
+                    end = i
+                    break
+        out.append((u, end))
+    return out
 
 
 def test_container_members(
@@ -220,9 +250,9 @@ def test_container_members(
         return {}
     reserved = RESERVED_UNIT_NAME.get(lang, ())
     out: dict[str, list[str]] = {}
-    for u in test_containers(lines, lang, units):
+    for u, end in test_containers(lines, lang, units):
         members = out.setdefault(u.name, [])
-        for line in lines[u.start : u.end]:
+        for line in lines[u.start : end]:
             if not line[:1].isspace():
                 continue
             m = rx.match(line.lstrip(" \t"))
@@ -274,9 +304,9 @@ def test_container_body(
     the `self` parameter the method-to-function move removes.
     """
     out: dict[str, list[str]] = {}
-    for u in test_containers(lines, lang, units):
+    for u, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
-        for line in lines[u.start : u.end]:
+        for line in lines[u.start : end]:
             if not line[:1].isspace():
                 continue
             t = significant_line(line)
@@ -299,12 +329,22 @@ def container_view(lines: list[str], lang: str, units: list) -> list[str]:
         return lines
     rx = UNIT_RE["py"]
     out = list(lines)
-    for u in test_containers(lines, lang, units):
-        for i in range(u.start, u.end):
+    for u, end in test_containers(lines, lang, units):
+        wrapped = False
+        for i in range(u.start, end):
             line = out[i]
-            if line[:1].isspace() and rx.match(line.lstrip(" \t")):
-                line = PY_SELF_ONLY_RE.sub("()", line, count=1)
-                out[i] = PY_SELF_FIRST_RE.sub("(", line, count=1)
+            if not line[:1].isspace():
+                wrapped = False
+                continue
+            t = line.strip(" \t\r")
+            if wrapped and t in PY_RECV_LINE:
+                out[i] = ""
+            elif rx.match(line.lstrip(" \t")):
+                line = PY_RECV_ONLY_RE.sub("()", line, count=1)
+                out[i] = PY_RECV_FIRST_RE.sub("(", line, count=1)
+            # Only the line DIRECTLY after a header ending in `(` can hold the
+            # wrapped receiver; any other line closes the window.
+            wrapped = bool(rx.match(line.lstrip(" \t"))) and t.endswith("(")
     return out
 
 
