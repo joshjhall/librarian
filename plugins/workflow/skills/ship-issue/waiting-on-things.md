@@ -30,11 +30,9 @@ value that itself contains a single quote.
 <skill-base-dir>/../../scripts/wait-cmd.sh --done 0 --pending 1 --timeout 60 --cmd '{prog}' '{arg}'
 ```
 
-**Run it in the background if it can outlast the Bash tool.** A foreground call is
-killed at 120 s by default and 600 s at most, before the waiter prints a verdict.
-Run `wait-merged.sh` as a `run_in_background` task, registered as
-`ci-monitor-protocol.md` does for `ci-wait.sh`. Do the same for the others,
-unless you set the tool timeout above `--timeout` plus one probe bound (30 s).
+**Run every waiter as a `run_in_background` Bash task**, registered as
+`ci-monitor-protocol.md` does for `ci-wait.sh`. A foreground call is killed at
+120 s by default and 600 s at most, before the waiter prints a verdict.
 
 ## The shared contract
 
@@ -68,8 +66,9 @@ ceiling. Stderr gets one line per change of `detail`.
   `exec`s `ci-wait-gitlab.sh --sha`, so every pipeline for the sha counts.
   `--workflow` is a usage error there. **Name the deploy workflow when you know
   it**: a run that starts only after another finishes (`on: workflow_run`) does
-  not exist yet when CI goes green, so an unnamed wait can pass before it. Use
-  the file (`deploy.yml`) if the workflow sets `run-name`, which hides its name.
+  not exist yet when CI goes green, so an unnamed wait can pass before it. Give
+  the file (`deploy.yml`), not the display name: `run-name` hides a workflow's
+  name, and another workflow's `run-name` can spell it.
   Follow-on runs alone never pass an unnamed wait. **Limit:** a newer run
   replaces an older one of the same workflow, event and branch. If you dispatch
   one workflow twice on a sha (production, then staging), the second's success
