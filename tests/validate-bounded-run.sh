@@ -456,8 +456,9 @@ kill_logged_pids() {
 # read through a file: `$(times)` would report the fresh subshell's zero.
 #
 # MUTATION-VERIFIED: removing the `SECONDS -lt cap` break makes this case hit
-# the outer bound. Replacing the yielding `sleep 0.01` with `:` makes the caller
-# burn about 2s of user CPU, against 0.07s with the yield.
+# the outer bound, and so does dropping the capped KILL: a stopped watcher left
+# alive blocks `wait "$watcher"`. Replacing the yielding `sleep 0.01` with `:`
+# makes the caller burn about 2s of user CPU, against 0.07s with the yield.
 test_watcher_stopped_before_ready_is_bounded() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -491,12 +492,14 @@ test_watcher_stopped_before_ready_is_bounded() {
     command rm -f "$tf"
 }
 
-# The cap takes the INTEGER part of a fractional bound, since $SECONDS and
-# shell arithmetic are integer-only. A `0.5` bound must still reach the cap
-# and return, rather than abort on `$((SECONDS + 0.5 + 1))`.
+# The cap is integer arithmetic over a bound that `sleep` reads more loosely.
+# A `0.5` bound must reach the cap rather than abort on `SECONDS + 0.5`, and a
+# zero-padded `08` must not abort as an invalid octal constant. Each spelling
+# runs its own stopped-before-ready call and must return within about the cap.
 #
-# MUTATION-VERIFIED: using "$secs" unstripped as the cap makes this case fail.
-test_fractional_bound_still_caps_the_wait() {
+# MUTATION-VERIFIED: using "$secs" unstripped as the cap fails the `0.5` row,
+# and dropping the `10#` fails the `08` row.
+test_odd_bound_spellings_still_cap_the_wait() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
         return 0
@@ -505,20 +508,25 @@ test_fractional_bound_still_caps_the_wait() {
         skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
         return 0
     fi
-    local log out elapsed
-    log="$(command mktemp)" || return 1
-    out="$(outer_bound 20 "$(stop_watcher_script 's=$!' "$log" "
-        start=\$SECONDS
-        bounded_run 0.5 true
-        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
-    ")")"
-    assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
-        "staging: the watcher was stopped before \$ready (got: $out)"
-    assert_contains "$out" "rc=0" "a fractional bound returns the subject's status (got: $out)"
-    elapsed="${out##*elapsed=}"
-    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
-    assert_true "[ '$elapsed' -le 2 ]" "a 0.5s bound caps the wait at about 1s (got: $out)"
-    kill_logged_pids "$log"
+    local bound limit log out elapsed
+    for bound in 0.5:2 08:10; do
+        limit="${bound#*:}"
+        bound="${bound%%:*}"
+        log="$(command mktemp)" || return 1
+        out="$(outer_bound 30 "$(stop_watcher_script 's=$!' "$log" "
+            start=\$SECONDS
+            bounded_run $bound true
+            printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+        ")")"
+        assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
+            "staging [$bound]: the watcher was stopped before \$ready (got: $out)"
+        assert_contains "$out" "rc=0" "bound $bound returns the subject's status (got: $out)"
+        elapsed="${out##*elapsed=}"
+        case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+        assert_true "[ '$elapsed' -le $limit ]" \
+            "bound $bound caps the wait within ${limit}s (got: $out)"
+        kill_logged_pids "$log"
+    done
 }
 
 # A watcher STOPPED after $ready holds the TERM pending, so the parent's
@@ -630,8 +638,8 @@ run_test test_unwritable_ready_reaps_the_sleep_in_posix_mode \
     "under set -o posix, an unwritable ready file still reaps the sleep (note 5, #1488)"
 run_test test_watcher_stopped_before_ready_is_bounded \
     "a watcher stopped before \$ready neither spins nor holds the caller (#1508)"
-run_test test_fractional_bound_still_caps_the_wait \
-    "a fractional bound still reaches the integer wall-clock cap (#1508)"
+run_test test_odd_bound_spellings_still_cap_the_wait \
+    "fractional and zero-padded bounds still reach the wall-clock cap (#1508)"
 run_test test_watcher_stopped_after_ready_is_bounded \
     "a watcher stopped after \$ready is released by CONT (#1508)"
 run_test test_timeout_escalation_sleep_is_reaped \

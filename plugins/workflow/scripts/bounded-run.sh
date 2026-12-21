@@ -183,7 +183,8 @@ bounded_run() {
     # 10ms once yielding) and the new process to outlive the cap: bounded now.
     local spins=0 capped="" cap="${secs%%.*}"
     case "$cap" in '' | *[!0-9]*) cap=1 ;; esac
-    cap=$((SECONDS + cap + 1))
+    # 10#: a zero-padded bound (`08`, valid to sleep) is not an octal error.
+    cap=$((SECONDS + 10#$cap + 1))
     while [ ! -e "$ready" ] && command kill -0 "$watcher" 2>/dev/null; do
         spins=$((spins + 1))
         [ "$spins" -gt 2000 ] || continue
