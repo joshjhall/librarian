@@ -247,7 +247,7 @@ def test_follow_on_runs_alone_never_pass_an_unnamed_wait():
         ("v2.1 / production", "pass"),
         # GitHub reports the run-name, so the workflow's own name cannot match.
         ("Deployment", "pending"),
-        ("ment.yml", "pending"),
+        ("yment.yml", "pending"),
     ],
 )
 @pytest.mark.parametrize("ref", ["", "@refs/heads/main"])

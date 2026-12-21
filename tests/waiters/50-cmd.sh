@@ -135,8 +135,8 @@ test_wait_cmd_unstartable_bound_is_tool_error() {
     for list in "--done 0,2 --pending 1" "--done 0 --pending 1,2"; do
         new_case
         p="$(wf_path_without)"
-        command printf '#!/bin/sh\n[ ! -e "%s/broken" ] || exit 1\nexec "%s" "$@"\n' \
-            "$WF_FX" "$(type -P mktemp)" >"$p/mktemp"
+        command printf '#!%s\n[ ! -e "%s/broken" ] || exit 1\nexec "%s" "$@"\n' \
+            "$(type -P sh)" "$WF_FX" "$(type -P mktemp)" >"$p/mktemp"
         wcmd_script s ": >'$WF_FX/broken'; exit 1"
         # shellcheck disable=SC2086  # LIST is flag pairs
         WF_PATH="$p" run_waiter wait-cmd.sh --timeout 5 --interval 0 $list --cmd "$WF_FX/s"

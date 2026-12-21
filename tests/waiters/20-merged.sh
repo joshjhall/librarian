@@ -262,7 +262,7 @@ test_wait_merged_missing_runtime() {
     p="$(wf_path_without)"
     WF_PATH="$p" run_wm
     assert_exit 0 "$RC" "control: the same PATH with everything passes: $ERR"
-    command printf '#!/bin/sh\nexit 1\n' >"$p/python3"
+    command printf '#!%s\nexit 1\n' "$(type -P sh)" >"$p/python3"
     WF_PATH="$p" run_wm
     assert_exit 3 "$RC" "a python3 that fails the version probe -> 3"
     assert_contains "$ERR" "older than 3.11" "names the version"
