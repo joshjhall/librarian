@@ -504,8 +504,9 @@ _bare_golem() {
 #      submodule it is `<super>/.git/modules`, so a solo golem there stamps a
 #      key that prints QUALIFIED although the golem is ours.
 # Either may be absent (no git, no root, a git too old for --path-format, whose
-# echoed option would otherwise be hashed into a bogus key, #1551); an empty output means no key is
-# provably local, and feed_snapshot_live then surfaces every qualified gate.
+# echoed option would otherwise be hashed into a bogus key, #1551); an empty
+# output means no key is provably local, and feed_snapshot_live then surfaces
+# every qualified gate.
 _local_repo_keys() {
     local common
     golem_repo_id 2>/dev/null || true
