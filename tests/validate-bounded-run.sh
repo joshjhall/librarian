@@ -365,6 +365,10 @@ test_unwritable_ready_does_not_hold_the_bound() {
     ")"
     elapsed="${out##*elapsed=}"
     case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    # Positive control: an unwritable private dir also fails the subject's own
+    # `>"$out"` redirect, so exactly rc=1 proves the failure was really staged.
+    # Without it, a stub that stopped taking effect would pass via the normal path.
+    assert_contains "$out" "rc=1 " "staging: bounded_run's private dir was unwritable (got: $out)"
     assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
     assert_true "[ '$elapsed' -le 2 ]" \
         "an unwritable ready file ends the call at once, not after the 5s bound (got: $out)"
@@ -399,7 +403,8 @@ test_unwritable_ready_reaps_the_sleep_in_posix_mode() {
         bounded_run $secs true 2>/dev/null
         printf 'rc=%s\\n' \"\$?\"
     ")"
-    assert_contains "$out" "rc=" "bounded_run returned under set -o posix (got: $out)"
+    # Positive control, as in the case above: rc=1 proves the dir was unwritable.
+    assert_contains "$out" "rc=1" "staging: bounded_run's private dir was unwritable (got: $out)"
     assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
     command sleep 1
     n="$(command ps -A -o args= | command grep -cx "sleep $secs")"
