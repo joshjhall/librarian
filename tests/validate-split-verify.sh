@@ -1014,6 +1014,79 @@ test_py_swift_test_class_moved_to_top_level() {
 # tests/), and at a larger size it would report split-loc-drift, which is the
 # loud direction. It passes here only because 12 LOC is inside the default
 # tolerance of 40.
+test_column_zero_container_body_is_demanded() {
+    # #1546: a column-zero statement inside a test container's span is body,
+    # in both runtimes. Before, only a space/tab-led line was, so a split
+    # dropping a column-zero line verified under LOC conservation's tolerance.
+    # Each loss case also asserts NO split-loc-drift, so it is the body check
+    # that fires, not LOC conservation.
+    local dir="$WORKDIR/col-zero-body"
+    command mkdir -p "$dir/src" "$dir/tests"
+
+    # py: a module statement between the class and the next unit is in the
+    # class's span. Kept -> verifies (control); dropped -> the class is lost.
+    {
+        command printf 'class TestCol:\n    def test_a(self):\n        assert TABLE[1] == 2\n\n\n'
+        command printf 'TABLE = {1: 2}\n\n\ndef other():\n    return 1\n'
+    } >"$dir/before.py"
+    {
+        command printf 'TABLE = {1: 2}\n\n\ndef test_a():\n    assert TABLE[1] == 2\n\n\n'
+        command printf 'def other():\n    return 1\n'
+    } >"$dir/tests/test_kept.py"
+    run_verify "$dir/before.py" "$dir/tests/test_kept.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a kept column-zero statement in the span verifies (#1546)"
+    {
+        command printf 'def test_a():\n    assert TABLE[1] == 2\n\n\n'
+        command printf 'def other():\n    return 1\n'
+    } >"$dir/tests/test_dropped.py"
+    run_verify "$dir/before.py" "$dir/tests/test_dropped.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestCol" \
+        "py: a dropped column-zero statement in the span is a loss (#1546)"
+    assert_not_contains "$VERIFY_OUT" "split-loc-drift" \
+        "py: the body check catches it, not LOC conservation (#1546)"
+
+    # rs: a column-zero macro invocation after the module's closing brace is
+    # in its span (the brace itself is not significant).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+        command printf 'check!(alpha, 1);\n'
+    } >"$dir/before.rs"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n' >"$dir/src/lib.rs"
+    command printf 'use mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\ncheck!(alpha, 1);\n' >"$dir/tests/kept.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/kept.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a kept column-zero statement in the span verifies (#1546)"
+    command printf 'use mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/tests/dropped.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a dropped column-zero statement in the span is a loss (#1546)"
+    assert_not_contains "$VERIFY_OUT" "split-loc-drift" \
+        "rust: the body check catches it, not LOC conservation (#1546)"
+
+    # Negative control: the NEXT module's column-zero `#[cfg(test)]` sits in
+    # the first module's span, and dissolving both into tests/ drops it. It
+    # marks the next unit, so it is not body: the split still verifies.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests_a {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests_b {\n    use super::*;\n    #[test]\n    fn t_two() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before-two.rs"
+    {
+        command printf 'use mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n'
+        command printf '#[test]\nfn t_two() {\n    assert_eq!(alpha(), 1);\n}\n'
+    } >"$dir/tests/two.rs"
+    run_verify "$dir/before-two.rs" "$dir/src/lib.rs" "$dir/tests/two.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: the next unit's dropped #[cfg(test)] is not body (#1546)"
+}
+
 test_suite_split_snapshot_at_test_path() {
     setup_suite_split_fixtures
     local orig kept moved
@@ -1697,12 +1770,10 @@ test_nested_container_members_keep_their_parent() {
         "rust: the mixed-indent guard resets for the next unit (#1536)"
 
     # py: a form-feed-led line inside a test container is column zero in both
-    # runtimes, so it is not container body (#1536). Before the fix the .py
-    # read it as indented (str.isspace) and demanded it, so dropping it
-    # reported a loss only there: parity drift. KNOWN GAP, pinned: a dropped
-    # column-zero statement inside a container span is demanded by NEITHER
-    # runtime's body check (the pre-existing column-zero rule, now applied
-    # alike), only by LOC conservation and its tolerance, so this verifies.
+    # runtimes (#1536: the .py once read it as indented via str.isspace, a
+    # parity drift). Column zero no longer means "not body" (#1546): a
+    # dropped column-zero statement inside the span is demanded by BOTH
+    # runtimes' body check, not left to LOC conservation and its tolerance.
     {
         command printf 'class TestFeed:\n    def test_a(self):\n        assert 1 == 1\n'
         command printf '\fcheck(1)\n'
@@ -1710,8 +1781,8 @@ test_nested_container_members_keep_their_parent() {
     command printf 'def test_a():\n    assert 1 == 1\n' >"$dir/tests/test_feed.py"
     run_verify "$dir/before-feed.py" "$dir/tests/test_feed.py"
     assert_parity
-    assert_contains "$VERIFY_OUT" "split-verified" \
-        "py: a form-feed-led container line is not body in either runtime (#1536)"
+    assert_contains "$VERIFY_OUT" "absent after: TestFeed" \
+        "py: a dropped form-feed-led container line is a loss in both runtimes (#1546)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
@@ -2282,6 +2353,7 @@ run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction 
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
 run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision, chain, form feed (#1510, #1536)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
+run_test test_column_zero_container_body_is_demanded "column-zero statements in a test container span are body; a test attribute is not (#1546)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"

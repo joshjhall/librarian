@@ -74,6 +74,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from loc_engine import (  # noqa: E402
+    ATTR_TEST_RE,
     COMMENT_RE,
     RESERVED_UNIT_NAME,
     TEST_REGION_RE,
@@ -208,8 +209,8 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     have opened a string the guard sits inside, and quote state cannot be
     tracked by counting (a delimiter quoted as a one-line literal is odd too).
     Any other column-zero line keeps the span open, so the members and body
-    after it stay demanded (the column-zero line itself is not body: only a
-    space- or tab-led line is, in both runtimes).
+    after it stay demanded, and the column-zero line itself is body too
+    (#1546; see test_container_body for the two shapes that are not).
 
     START: a formatter-wrapped header (`class TestFoo(` / bases / `):`) puts
     its base list on indented lines that are header, not body, and the move
@@ -432,7 +433,7 @@ def line_counts(lines: list[str]) -> dict[str, int]:
 def test_container_body(
     lines: list[str], lang: str, units: list
 ) -> dict[str, list[str]]:
-    """Significant indented body lines of each test container (#1497, #1509).
+    """Significant body lines of each test container (#1497, #1509, #1546).
 
     Same container selection and span as test_container_members(). Names alone
     cannot see content that is not a unit — test cases written as macro
@@ -440,12 +441,28 @@ def test_container_body(
     named member moved would read as preserved. The body lines close that gap.
     Pass container_view()'s lines, so a py member header is compared without
     the `self` parameter the method-to-function move removes.
+
+    COLUMN-ZERO LINES ARE BODY TOO (#1546). A statement at column zero inside
+    the span (a module statement between a py class and the next unit, a
+    form-feed-led line) was demanded by neither runtime, so a split dropping
+    it verified under LOC conservation's tolerance: a hidden loss. Two
+    column-zero shapes stay out, exactly what the bash twin's column-zero
+    branch consumes: a unit-header line the span does not end at (nameless,
+    or a reserved name), and a test attribute (`#[cfg(test)]`, `@Test`),
+    which marks the NEXT unit and is dropped when an rs module is dissolved.
+    Column zero is "not led by a space or tab", the bash `^[ \t]` byte for
+    byte, never str.isspace() (#1536).
     """
     out: dict[str, list[str]] = {}
+    unit_rx = UNIT_RE.get(lang)
+    attr_rx = ATTR_TEST_RE.get(lang)
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
         for line in lines[start:end]:
-            if line[:1] not in (" ", "\t"):  # bash `^[ \t]`, not isspace (#1536)
+            if line[:1] not in (" ", "\t") and (
+                (unit_rx is not None and unit_rx.match(line))
+                or (attr_rx is not None and attr_rx.search(line))
+            ):
                 continue
             t = significant_line(line)
             if t is not None:
