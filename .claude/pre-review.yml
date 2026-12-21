@@ -51,6 +51,12 @@ test_skip_patterns:
   # which source or execute the parent.
   - "plugins/workflow/scripts/golem-gate-watch-classifiers.sh"
 
+  # The prompt-line classifier (pane_prompt_line_class and its readers), split
+  # out of the classifiers fragment over the same budget (#1502). Sourced by
+  # golem-gate-watch.sh right after the classifiers, failing loud if missing;
+  # covered through tests/gate-watch/50-prompt-line.sh and 70-classifiers-load.sh.
+  - "plugins/workflow/scripts/golem-gate-watch-prompt-line.sh"
+
   # golem-mode-check.sh's free-text directive relay (verify_text and friends),
   # extracted as a sourced fragment (#1477). Sourced in place by
   # golem-mode-check.sh, which fails loud if it is missing; covered through

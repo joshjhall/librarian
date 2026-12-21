@@ -48,3 +48,35 @@ pane_has_gate "plain idle text" && echo gate || echo no-gate'
         "Control: with the fragment present, plain text is not a gate"
     command rm -rf "$tmp"
 }
+
+# Missing prompt-line fragment (#1502): pane_prompt_line_class and its readers
+# live in a SECOND sourced fragment, golem-gate-watch-prompt-line.sh, loaded
+# right after the classifiers. Same contract as above: executed and sourced both
+# fail loud, and a sourcing caller (pane_has_gate) takes its refuse path rather
+# than continuing with half the matchers defined.
+test_missing_prompt_line_fails_loud() {
+    local tmp out rc=0 probe
+    tmp="$(command mktemp -d)" || return 1
+    command cp -R "$REPO_ROOT/plugins/workflow/scripts" "$tmp/scripts"
+    assert_file_exists "$tmp/scripts/golem-gate-watch-prompt-line.sh" \
+        "Vacuity guard: the fragment exists in the copy before removal"
+    command rm -f "$tmp/scripts/golem-gate-watch-prompt-line.sh"
+
+    out="$(bash "$tmp/scripts/golem-gate-watch.sh" --once-panes 2>&1)" && rc=0 || rc=$?
+    assert_equals "2" "$rc" "Executed without the fragment: exits 2"
+    assert_contains "$out" "golem-gate-watch-prompt-line.sh" "Executed without the fragment: names the missing file"
+
+    rc=0
+    bash -c '. "$1" 2>/dev/null' _ "$tmp/scripts/golem-gate-watch.sh" && rc=0 || rc=$?
+    assert_equals "2" "$rc" "Sourced without the fragment: the source itself fails"
+
+    # shellcheck disable=SC2016  # expanded by the inner bash, not here
+    probe='SCRIPT_DIR="$1"
+eval "$(command sed -n "/^pane_has_gate() {/,/^}/p" "$1/golem-handoff-relaunch.sh")"
+pane_has_gate "plain idle text" && echo gate || echo no-gate'
+    assert_equals "gate" "$(bash -c "$probe" _ "$tmp/scripts" 2>/dev/null)" \
+        "handoff-relaunch's pane_has_gate refuses (gate) when the fragment is missing"
+    assert_equals "no-gate" "$(bash -c "$probe" _ "$REPO_ROOT/plugins/workflow/scripts" 2>/dev/null)" \
+        "Control: with the fragment present, plain text is not a gate"
+    command rm -rf "$tmp"
+}
