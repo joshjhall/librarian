@@ -413,6 +413,9 @@ def significant_line(line: str) -> str | None:
     t = line.strip(" \t\r").replace("\t", " ")
     if not t or t in ("{", "}", "};"):
         return None
+    # A lone form feed is the page-break convention, not content (#1546).
+    if not t.strip(" \r\f\v"):
+        return None
     # A bare leading `*` is NOT a comment marker: `*counter += 1;` is a real
     # statement. Only `//` and `/*` open a comment; a block comment's `* ...`
     # continuation lines are compared as content, which can only over-report.

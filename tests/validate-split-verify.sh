@@ -1136,6 +1136,28 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: TestA" \
         "py: a run whose brackets do not balance is body as a whole (#1546)"
+    # The same for a surplus CLOSER: the count is negative, not zero.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n'
+        command printf '@odd(")")\ndef other():\n    return 1\n'
+    } >"$dir/before-neg.py"
+    command printf 'def test_a():\n    assert 1 == 1\n\n\ndef other():\n    return 1\n' >"$dir/tests/test_neg.py"
+    run_verify "$dir/before-neg.py" "$dir/tests/test_neg.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestA" \
+        "py: a run with a surplus closing bracket is body (#1546)"
+    # A lone form feed (the page-break convention) carries no content.
+    command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n\n\f\ndef other():\n    return 1\n' >"$dir/before-ff.py"
+    run_verify "$dir/before-ff.py" "$dir/tests/test_neg.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a dropped lone form-feed line is not a loss (#1546)"
+    # A column-zero line inside a wrapped header's base list is header.
+    command printf 'class TestA(\n# bases\n    Base,\n):\n    def test_a(self):\n        assert 1 == 1\n\n\ndef other():\n    return 1\n' >"$dir/before-wrap.py"
+    run_verify "$dir/before-wrap.py" "$dir/tests/test_neg.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a column-zero line in a wrapped class header is not body (#1546)"
     # ...but a decorator run NOT ending at a header (a blank line breaks it)
     # is body, so dropping it is still a loss.
     {
@@ -1252,6 +1274,17 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: BTests" \
         "swift: a one-line attributed header ends a run and keeps its body demanded (#1546)"
+    # A header whose captured name is a reserved word opens no unit, so it sits
+    # inside the span; it is still a header line, not body.
+    {
+        command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n'
+        command printf 'open class override Foo\n'
+    } >"$dir/before-reserved.swift"
+    command printf 'func testA() {\n    XCTAssertEqual(1, 1)\n}\n' >"$dir/tests/Reserved.swift"
+    run_verify "$dir/before-reserved.swift" "$dir/tests/Reserved.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a reserved-name header line in the span is not body (#1546)"
     # ...but a stray attribute followed by a statement is body, so a loss.
     {
         command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n'

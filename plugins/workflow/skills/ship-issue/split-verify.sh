@@ -569,6 +569,8 @@ function sig(line,   t) {
     sub(/[ \t\r]+$/, "", t)
     gsub(/\t/, " ", t)
     if (t == "" || t == "{" || t == "}" || t == "};") return ""
+    # A lone form feed is the page-break convention, not content (#1546).
+    if (t ~ /^[ \r\f\v]*$/) return ""
     # Not a bare leading `*`: `*counter += 1;` is a statement (see the .py).
     if (t ~ /^(\/\/|\/\*|use |pub use )/) return ""
     return t
