@@ -29,7 +29,7 @@
 # from the 128+SIGTERM wait status, because a command may legitimately die of
 # SIGTERM from elsewhere and the two cases call for different handling.
 #
-# THREE non-obvious details, each of which broke a draft of this:
+# FIVE non-obvious details, each of which broke a draft of this:
 #
 #   1. The watcher subshell MUST have stdout redirected away from the caller's.
 #      When bounded_run is used inside a command substitution — `out="$(bounded_run
@@ -42,10 +42,11 @@
 #      and a child that ignores TERM still cannot survive. Without the KILL
 #      escalation the bound is advisory.
 #
-#   3. Killing the watcher does NOT kill the `sleep` it is blocked in — the
-#      orphaned sleep lives out its remaining seconds. That is harmless (it holds
-#      no descriptors once (1) is in place, and its target pid is gone) but it is
-#      why the redirect in (1) is load-bearing rather than cosmetic.
+#   3. Killing the watcher does NOT kill the `sleep` it is blocked in. That
+#      sleep was orphaned to live out its remaining seconds, and note (5) now
+#      reaps it, along with the 2s escalation sleep on the timeout path. An
+#      orphan held no descriptors once (1) was in place, which is why the
+#      redirect in (1) is load-bearing rather than cosmetic.
 #
 #   4. THE BOUND MUST COVER THE CAPTURE, NOT ONLY THE PROCESS (#961). Note (1)
 #      closes the WATCHER's hold on the caller's stdout, and says nothing about
@@ -56,9 +57,9 @@
 #
 #      Measured on PR #963's CI: a `--watch` case PASSed at 20:01:27 and the
 #      next line appeared at 20:16:27 — fifteen minutes on an idle runner,
-#      ending in the job's timeout-minutes cap. Note (3)'s "harmless" was true
-#      of the watcher and false of the system: this helper's own watchdog is a
-#      grandchild of exactly that shape.
+#      ending in the job's timeout-minutes cap. Note (3) used to call the
+#      orphaned sleep "harmless": true of the watcher, false of the system.
+#      This helper's own watchdog is a grandchild of exactly that shape.
 #
 #      Fixed by giving the subject temp files for stdout and stderr and
 #      relaying them after the wait, so no descendant ever holds the caller's
@@ -74,6 +75,16 @@
 #      every tiered merge (#1424). What a `2>&1` caller loses is interleaving. It
 #      now gets all of stdout and then all of stderr.
 #
+#   5. NEVER SIGNAL THE WATCHER IN ITS FORK WINDOW (#1488). A watcher TERMed
+#      before bash finished its post-fork setup RAN THE CALLER'S EXIT TRAP.
+#      verify_ci_release's `rm -f "$errf"; rm -rf "$dl"` deleted its own
+#      evidence that way: 676 of 4800 calls under 16-way load, and about 1%
+#      unloaded. KILL alone would orphan the watcher's sleep: 246 of 1500, and
+#      the old TERM left 496. So the watcher arms its own TERM trap and starts
+#      the sleep as a tracked child, then touches $ready. The parent signals
+#      only after $ready exists, and the trap reaps the sleep. Measured after
+#      the fix: 0 leaked traps and 0 orphans. Full account in the repo copy.
+#
 # bash-3.2 clean, per CLAUDE.md § Runtime policy.
 
 # bounded_run SECONDS COMMAND [ARG...]
@@ -87,9 +98,10 @@ bounded_run() {
 
     # The marker lives in a private temp dir so concurrent bounded_run calls in
     # one shell cannot read each other's verdict.
-    local mark_dir mark out err rc=0 pid watcher
+    local mark_dir mark ready out err rc=0 pid watcher
     mark_dir="$(command mktemp -d 2>/dev/null)" || return 2
     mark="$mark_dir/fired"
+    ready="$mark_dir/ready"
     out="$mark_dir/out"
     err="$mark_dir/err"
 
@@ -105,6 +117,30 @@ bounded_run() {
 
     # See note (1): the redirect is what keeps a fast command fast.
     (
+        # See note (5). The watcher's OWN TERM trap reaps its sleep, so a
+        # teardown leaves no orphan. It is armed, and the sleep started, BEFORE
+        # $ready exists, and the parent never signals before $ready: a TERM
+        # landing in the fork window would instead run the CALLER's inherited
+        # EXIT trap. `s` is cleared the statement after wait reaps a sleep, so
+        # the trap signals only a live child it owns. The exception is a
+        # one-statement window: a sleep that ended on its own (the bound
+        # elapsed) at the instant the parent's TERM lands. The trap could then
+        # signal a just-freed pid, but only if the kernel reused it within that
+        # statement.
+        s=""
+        trap '[ -z "$s" ] || command kill -KILL "$s" 2>/dev/null; exit 0' TERM
+        command sleep "$secs" &
+        s=$!
+        # No $ready means the parent's spin below only ends when this watcher
+        # dies. So a failed write ends the watcher now, and degrades to
+        # unbounded-but-correct instead of holding the parent for the bound.
+        # A brace group, not a bare `: >file`: `:` is a POSIX special builtin, so
+        # under `set -o posix` its redirect failure would exit this subshell
+        # before the recovery below runs, orphaning the sleep.
+        { :; } >"$ready" || {
+            command kill -KILL "$s" 2>/dev/null
+            exit 0
+        }
         # `|| exit 0` is load-bearing, not defensive noise. If `sleep` is absent
         # or fails, it returns IMMEDIATELY — and without this guard the watcher
         # would fall straight through to mark-and-kill, so EVERY command would be
@@ -113,18 +149,29 @@ bounded_run() {
         # a spurious 124. Bailing out of the watcher instead degrades to
         # unbounded-but-correct, and bounded_run_available() below is how a
         # caller detects that condition up front rather than discovering it here.
-        command sleep "$secs" || exit 0
+        wait "$s" || exit 0
+        s=""
         # Record the verdict BEFORE signalling, so the waiting parent can never
         # observe the death without the reason.
-        : >"$mark"
+        { :; } >"$mark"
         command kill -TERM "$pid" 2>/dev/null
-        command sleep 2
+        # The escalation sleep is tracked too. Bash runs a trap only after the
+        # current FOREGROUND command, so a plain `sleep 2` here would make the
+        # parent's teardown TERM wait out the full 2s on every timed-out call.
+        command sleep 2 &
+        s=$!
+        wait "$s" || exit 0
+        s=""
         command kill -KILL "$pid" 2>/dev/null
     ) >/dev/null 2>&1 &
     watcher=$!
 
     wait "$pid" 2>/dev/null || rc=$?
 
+    # Note (5): signal the watcher only once it has published $ready. The wait is
+    # the watcher's fork-and-setup time (microseconds to a few ms). `kill -0`
+    # ends it if the watcher is already gone.
+    while [ ! -e "$ready" ] && command kill -0 "$watcher" 2>/dev/null; do :; done
     command kill -TERM "$watcher" 2>/dev/null
     wait "$watcher" 2>/dev/null || :
 
