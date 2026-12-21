@@ -850,6 +850,45 @@ test_py_swift_test_class_moved_to_top_level() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a wrapped class header's base list is not demanded as body (#1509)"
 
+    # One delimiter of EACH kind on a line totals 2, yet a string is open: the
+    # kinds are counted separately, so the guard inside it never ends the class
+    # and a test dropped after it stays lost.
+    {
+        command printf "class TestMix:\n    def test_s(self):\n        s = \"\"\" '''\n"
+        command printf 'if __name__ == "__main__":\n"""\n        assert s\n\n'
+        command printf '    def test_t(self):\n        assert 2\n'
+    } >"$dir/before-mix.py"
+    command printf "def test_s():\n    s = \"\"\" '''\nif __name__ == \"__main__\":\n\"\"\"\n    assert s\n" >"$dir/tests/test_mix.py"
+    run_verify "$dir/before-mix.py" "$dir/tests/test_mix.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestMix" \
+        "py: one delimiter of each triple-quote kind cannot hide a dropped test (#1509)"
+
+    # Fail-safe side of the START rule: a wrapped-header class still demands
+    # every test after its `):`, so a dropped one is lost.
+    {
+        command printf 'class TestWrapDrop(\n    object,\n):\n'
+        command printf '    def test_a(self):\n        assert 1\n\n    def test_b(self):\n        assert 2\n'
+    } >"$dir/before-wdrop.py"
+    command printf 'def test_a():\n    assert 1\n' >"$dir/tests/test_wdrop.py"
+    run_verify "$dir/before-wdrop.py" "$dir/tests/test_wdrop.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestWrapDrop" \
+        "py: a test dropped from a wrapped-header class is still lost (#1509)"
+
+    # Fail-safe side of the END rule: a class that ends at a trusted guard
+    # still demands every test before it.
+    {
+        command printf 'import unittest\n\n\nclass TestGDrop(unittest.TestCase):\n'
+        command printf '    def test_a(self):\n        assert 1\n\n    def test_b(self):\n        assert 2\n\n\n'
+        command printf 'if __name__ == "__main__":\n    unittest.main()\n'
+    } >"$dir/before-gdrop.py"
+    command printf 'def test_a():\n    assert 1\n' >"$dir/tests/test_gdrop.py"
+    run_verify "$dir/before-gdrop.py" "$dir/tests/test_gdrop.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestGDrop" \
+        "py: a test dropped from a guard-ended class is still lost (#1509)"
+
     # Counter: a column-zero comment and a wrapped `class X(` header's `):` do
     # NOT end the span, so the method after them is still demanded.
     {

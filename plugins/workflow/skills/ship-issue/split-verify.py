@@ -198,7 +198,8 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     END: a py class ends early only at a column-zero `if __name__` guard
     (TEST_REGION_RE["py"], the same marker LOC exclusion uses), which the
     unittest -> pytest move drops. It does NOT end there once any earlier line
-    in the span held an odd number of triple-quote delimiters: that line may
+    in the span held an odd number of either triple-quote kind (counted per
+    kind, so one of each still counts as odd): that line may
     have opened a string the guard sits inside, and quote state cannot be
     tracked by counting (a delimiter quoted as a one-line literal is odd too).
     Any other column-zero line keeps the span open, so it stays demanded.
@@ -224,7 +225,7 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
                 if not odd_quote and TEST_REGION_RE["py"].match(line):
                     end = i
                     break
-                if (line.count('"""') + line.count("'''")) % 2:
+                if line.count('"""') % 2 or line.count("'''") % 2:
                     odd_quote = True
             if header.rstrip(" \t\r").endswith("("):
                 start = next(

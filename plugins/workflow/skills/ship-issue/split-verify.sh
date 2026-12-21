@@ -413,11 +413,12 @@ function is_box(line, lang) {
 }
 # box_ends(): does LINE end the open py container early? Call it on EVERY line
 # while a container is open; it records in the global qodd whether any line so
-# far held an odd number of triple-quote delimiters. Mirrors the END rule of
-# test_containers() in the .py port, which carries the full reasoning: a py
-# class ends early only at a column-zero `if __name__` guard, and never after an
-# odd-quote line (the guard might sit inside a string). Every doubt keeps the
-# span open, which over-reports and never hides a loss. rs/swift: never early.
+# far held an odd number of either triple-quote kind, counted per kind. Mirrors
+# the END rule of test_containers() in the .py port, which carries the full
+# reasoning: a py class ends early only at a column-zero `if __name__` guard,
+# and never after an odd-quote line (the guard might sit inside a string).
+# Every doubt keeps the span open, which over-reports and never hides a loss.
+# rs/swift: never early.
 # The header handler resets qodd (and sets hdrwrap, the START rule) per box.
 function box_ends(line, lang,   closes, t, q) {
     if (lang != "py") return 0
@@ -425,8 +426,7 @@ function box_ends(line, lang,   closes, t, q) {
     t = line
     q = gsub(/"""/, "", t)
     t = line
-    q += gsub(/[\047][\047][\047]/, "", t)
-    if (q % 2) qodd = 1
+    if (q % 2 || gsub(/[\047][\047][\047]/, "", t) % 2) qodd = 1
     return closes
 }'
 
