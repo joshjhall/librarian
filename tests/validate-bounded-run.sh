@@ -542,8 +542,13 @@ test_odd_bound_spellings_still_cap_the_wait() {
 # PATH after the fixture sources $BR, and assigning PATH clears bash's command
 # hash, so bounded_run's `command sleep` resolves to it.
 #
+# A bound of 1 gives a budget of (1 + 1) * 100 = 200 polls, so a correct charge
+# of 100 per fallback allows exactly two fallback trips. Each trip is one
+# rejected `0.01`, so the case counts them.
+#
 # MUTATION-VERIFIED: charging `polls=$((polls - 1))` in the fallback arm makes
-# the 200-poll budget last ~200s, and this case hits the outer bound.
+# the 200-poll budget last ~200s, and this case hits the outer bound. Charging
+# `polls=$((polls - 200))` ends the wait after one trip, and the count fails.
 test_integer_only_sleep_fallback_is_charged_a_second() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -576,13 +581,13 @@ STUB
     ")")"
     assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
         "staging: the watcher was stopped before \$ready (got: $out)"
-    assert_true "command grep -qx '0.01' '$stub/rejected'" \
-        "staging: the stub rejected the fractional poll, so the fallback arm ran"
+    assert_equals "2" "$(command grep -cx '0.01' "$stub/rejected" 2>/dev/null)" \
+        "the 200-poll budget buys exactly two fallback trips at 100 polls each"
     assert_contains "$out" "rc=0" "the call returned the subject's status (got: $out)"
     assert_not_contains "$out" "TIMEDOUT" "an integer-only sleep does not stretch the wait ~100x"
     elapsed="${out##*elapsed=}"
     case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
-    # Budget 200 polls = two 1s fallback sleeps, plus fork slack.
+    # Two 1s fallback sleeps, plus fork slack.
     assert_true "[ '$elapsed' -le 5 ]" \
         "each fallback sleep is charged a second, capping the wait near the bound (got: $out)"
     kill_logged_pids "$log"
