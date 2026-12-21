@@ -439,8 +439,8 @@ function box_ends(line, lang,   closes, t, q) {
 # a dropped helper keeps the container reported). A container with no members
 # prints nothing and so vouches for nothing. NESTING IS KEPT (#1510, see the .py
 # docstring): a member at the container's smallest member indent keeps its bare
-# name; a deeper one prints as `Parent::name` under the most recent first-level
-# member, so `struct X` + `impl X { fn new }` yields `X`, `X`, `X::new`.
+# name; a deeper one prints its full ancestor chain, `Outer::A::name` (#1536),
+# so `struct X` + `impl X { fn new }` yields `X`, `X`, `X::new`.
 test_container_members() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
@@ -450,17 +450,24 @@ $SV_BOX_AWK"'
     # tab/space member indents make that character count unreliable, so such a
     # container gets `::mixed-indent`, a key no unit can supply (mirrors
     # MIXED_INDENT_MEMBER in the .py port): it stays reported.
-    function flush(   i, top, parent) {
+    # A deeper member is keyed by its full ancestor chain (#1536): sd/si/sn
+    # is the stack of open ancestors, outermost first, popped while the top
+    # is as deep or deeper than the member.
+    function flush(   i, j, top, key) {
         if (nm_n == 0) return
         if (mtab && msp) print mb "\t::mixed-indent"
         mtab = 0; msp = 0
         top = mi[1]
         for (i = 2; i <= nm_n; i++) if (mi[i] < top) top = mi[i]
-        parent = ""
+        sd = 0
         for (i = 1; i <= nm_n; i++) {
-            if (mi[i] == top) { parent = mn[i]; print mb "\t" mn[i] }
-            else if (parent != "") print mb "\t" parent "::" mn[i]
-            else print mb "\t" mn[i]
+            if (mi[i] == top) { sd = 1; si[1] = mi[i]; sn[1] = mn[i]; print mb "\t" mn[i]; continue }
+            while (sd > 0 && si[sd] >= mi[i]) sd--
+            if (sd == 0) { print mb "\t" mn[i]; continue }
+            key = sn[1]
+            for (j = 2; j <= sd; j++) key = key "::" sn[j]
+            print mb "\t" key "::" mn[i]
+            sd++; si[sd] = mi[i]; sn[sd] = mn[i]
         }
         nm_n = 0
     }
@@ -501,9 +508,11 @@ $SV_BOX_AWK"'
 }
 
 # nested_units FILE LANG — `Top::name` for every indented unit header inside
-# each top-level unit's span, every depth flattened under the column-zero unit
-# (#1510). The supply side of a test container's qualified members: a moved
-# `impl Fixture { fn new }` prints `Fixture::new`. Mirrors nested_unit_keys()
+# each top-level unit's span, a deeper header keyed by its full chain
+# `Top::A::name` (#1510, #1536). The supply side of a test container's qualified
+# members: a moved `impl Fixture { fn new }` prints `Fixture::new`. A unit whose
+# block mixes tab and space header indents prints nothing, since its chain
+# cannot be trusted (an over-report, never a hidden loss). Mirrors nested_unit_keys()
 # in the .py port; the top-level walk is the same as unit_names() above. Only
 # the unit's OWN block supplies: the first column-zero line that is not a new
 # header, blank, a comment, or a header continuation (`)`, `{`, `where`) closes
@@ -512,14 +521,21 @@ $SV_BOX_AWK"'
 nested_units() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    # Keys are buffered per unit and printed when its block closes, unless its
+    # header indents mixed tabs and spaces. sd/si/sn is the ancestor stack.
+    function flush(   i) {
+        if (!(utab && usp)) for (i = 1; i <= nk; i++) print kb[i]
+        nk = 0; sd = 0; utab = 0; usp = 0
+    }
     {
         if ($0 !~ /^[ \t]/) {
             if (is_unit_header($0, lang)) {
                 nm = unit_name($0, lang)
-                if (nm != "" && !is_reserved_name(nm, lang)) { cur = nm; next }
+                if (nm != "" && !is_reserved_name(nm, lang)) { flush(); cur = nm; next }
             }
             if ($0 ~ /^[ \t\r]*$/ || is_comment($0, lang)) next
             if ($0 ~ /^[){]/ || $0 ~ /^where([ \t]|$)/) next
+            flush()
             cur = ""
             next
         }
@@ -529,8 +545,16 @@ nested_units() {
         if (!is_unit_header(s, lang)) next
         m = unit_name(s, lang)
         if (m == "" || is_reserved_name(m, lang)) next
-        print cur "::" m
+        ind = substr($0, 1, length($0) - length(s))
+        if (ind ~ /\t/) utab = 1
+        if (ind ~ / /) usp = 1
+        while (sd > 0 && si[sd] >= length(ind)) sd--
+        key = cur
+        for (i = 1; i <= sd; i++) key = key "::" sn[i]
+        nk++; kb[nk] = key "::" m
+        sd++; si[sd] = length(ind); sn[sd] = m
     }
+    END { flush() }
     ' "$1"
 }
 

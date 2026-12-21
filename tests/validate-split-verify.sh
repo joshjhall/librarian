@@ -1599,6 +1599,55 @@ test_nested_container_members_keep_their_parent() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a CRLF nested move verifies in both runtimes (#1510)"
+
+    # rust: a level-3 member keeps its FULL chain (#1536). `fn x` moving from
+    # `outer::a` to `outer::b` keeps every body line and every unit name, so
+    # only the chain key `outer::a::x` can fail it; flattened under the
+    # first-level `outer` it read `outer::x` on both sides and verified.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    mod outer {\n        mod a {\n            fn x() {}\n        }\n'
+        command printf '        mod b {\n        }\n    }\n    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-reparent.rs"
+    command printf 'mod outer {\n    mod a {\n        fn x() {}\n    }\n    mod b {\n    }\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/reparent-ok.rs"
+    run_verify "$dir/before-reparent.rs" "$dir/src/lib.rs" "$dir/tests/reparent-ok.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a level-3 member moved with its level-2 parent verifies (#1536)"
+    command printf 'mod outer {\n    mod a {\n    }\n    mod b {\n        fn x() {}\n    }\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/reparent.rs"
+    run_verify "$dir/before-reparent.rs" "$dir/src/lib.rs" "$dir/tests/reparent.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a level-3 member re-parented under the same first-level member is lost (#1536)"
+
+    # rust: the supply chain ranks depth by character count, so a unit whose
+    # header indents MIX tabs and spaces supplies nothing (#1536). Here a
+    # five-tab `fn x` sits after `mod a` closed and would rank under it,
+    # supplying `outer::a::x` for a member that left `a`.
+    {
+        command printf 'mod outer {\n    mod a {\n    }\n\t\t\t\t\tfn x() {}\n    mod b {\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/reparent-mixed.rs"
+    run_verify "$dir/before-reparent.rs" "$dir/src/lib.rs" "$dir/tests/reparent-mixed.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a supplied unit with mixed tab/space header indents never vouches (#1536)"
+
+    # py: a form-feed-led line inside a test container is column zero in both
+    # runtimes, so it is not container body (#1536). Before the fix the .py
+    # read it as indented (str.isspace) and demanded it, so dropping it
+    # reported a loss only there: parity drift.
+    {
+        command printf 'class TestFeed:\n    def test_a(self):\n        assert 1 == 1\n'
+        command printf '\fcheck(1)\n'
+    } >"$dir/before-feed.py"
+    command printf 'def test_a():\n    assert 1 == 1\n' >"$dir/tests/test_feed.py"
+    run_verify "$dir/before-feed.py" "$dir/tests/test_feed.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a form-feed-led container line is not body in either runtime (#1536)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
@@ -2167,7 +2216,7 @@ run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test cod
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
-run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision (#1510)"
+run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision, chain, form feed (#1510, #1536)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"

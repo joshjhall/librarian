@@ -258,11 +258,12 @@ def test_container_members(
     with no members maps to an empty list, which vouches for nothing. A list,
     not a set: a name repeated inside one container must stay countable.
 
-    NESTING IS KEPT (#1510). A member at the container's first level (the
-    smallest member indent) keeps its bare name: the move makes it top-level.
-    A deeper member is keyed `Parent::name` under the most recent first-level
-    member, every further depth flattened under that same parent, because it
-    stays nested inside the moved parent. So `struct Fixture` +
+    NESTING IS KEPT (#1510, #1536). A member at the container's first level
+    (the smallest member indent) keeps its bare name: the move makes it
+    top-level. A deeper member is keyed by its FULL ancestor chain of member
+    headers, `Outer::A::name`, because it stays nested inside the moved
+    parent; flattening every depth under the first-level member would let a
+    level-3 member move from `Outer::A` to `Outer::B` unseen. So `struct Fixture` +
     `impl Fixture { fn new }` yields `Fixture`, `Fixture`, `Fixture::new`, and
     nested_unit_keys() supplies `Fixture::new` from the moved impl, while a
     gutted `impl Fixture {}` supplies nothing and keeps the container lost.
@@ -281,7 +282,9 @@ def test_container_members(
         found: list[tuple[int, str]] = []
         tabs = spaces = False
         for line in lines[start:end]:
-            if not line[:1].isspace():
+            # Indented means led by a space or tab, the bash twin's `^[ \t]`
+            # (#1536): str.isspace() would also take a form feed.
+            if line[:1] not in (" ", "\t"):
                 continue
             body = line.lstrip(" \t")
             m = rx.match(body)
@@ -302,15 +305,22 @@ def test_container_members(
         if tabs and spaces:
             members.append(MIXED_INDENT_MEMBER)
         top = min(indent for indent, _ in found)
-        parent = ""
+        # (indent, name) of the open ancestors, outermost first (#1536).
+        stack: list[tuple[int, str]] = []
         for indent, name in found:
             if indent == top:
-                parent = name
+                stack = [(indent, name)]
                 members.append(name)
-            else:
+                continue
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            if not stack:
                 # A deeper member seen before any first-level one stays bare:
                 # it then needs a top-level voucher, the conservative side.
-                members.append(f"{parent}::{name}" if parent else name)
+                members.append(name)
+                continue
+            members.append("::".join([n for _, n in stack] + [name]))
+            stack.append((indent, name))
     return out
 
 
@@ -329,9 +339,10 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     """`Top::name` for every indented unit header inside each top-level unit (#1510).
 
     The supply side of a test container's qualified members: a moved
-    `impl Fixture { fn new }` yields `Fixture::new`. Every depth is flattened
-    under the column-zero unit, matching the member keying above. A list, so a
-    key held twice is supplied twice.
+    `impl Fixture { fn new }` yields `Fixture::new`, and a deeper header its
+    full chain, `Outer::A::name`, matching the member keying above (#1536). A
+    list, so a key held twice is supplied twice. A unit whose block mixes tab
+    and space header indents supplies nothing: its chain cannot be trusted.
 
     Only the unit's OWN block supplies. A unit's span runs to the next unit
     header, so it can also hold top-level code that is not a unit (a py
@@ -350,6 +361,9 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     comment = COMMENT_RE.get(lang)
     out: list[str] = []
     for u in units:
+        keys: list[str] = []
+        stack: list[tuple[int, str]] = []
+        tabs = spaces = False
         for line in lines[u.start : u.end]:
             # Column zero means "not led by a space or tab", byte for byte the
             # bash twin's `^[ \t]` test: str.isspace() would also count a
@@ -362,12 +376,24 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
                 ):
                     continue
                 break
-            m = rx.match(line.lstrip(" \t"))
+            body = line.lstrip(" \t")
+            m = rx.match(body)
             if not m:
                 continue
             name = "_".join(g for g in m.groups() if g)
             if name and name not in reserved:
-                out.append(f"{u.name}::{name}")
+                indent = line[: len(line) - len(body)]
+                tabs = tabs or "\t" in indent
+                spaces = spaces or " " in indent
+                while stack and stack[-1][0] >= len(indent):
+                    stack.pop()
+                keys.append("::".join([u.name] + [n for _, n in stack] + [name]))
+                stack.append((len(indent), name))
+        # Chain keys rank depth by character count, so MIXED tab/space header
+        # indents could credit a member to the wrong parent: such a unit
+        # supplies nothing (an over-report, never a hidden loss) (#1536).
+        if not (tabs and spaces):
+            out.extend(keys)
     return out
 
 
@@ -414,7 +440,7 @@ def test_container_body(
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
         for line in lines[start:end]:
-            if not line[:1].isspace():
+            if line[:1] not in (" ", "\t"):  # bash `^[ \t]`, not isspace (#1536)
                 continue
             t = significant_line(line)
             if t is not None:
@@ -440,7 +466,7 @@ def container_view(lines: list[str], lang: str, units: list) -> list[str]:
         wrapped = False
         for i in range(start, end):
             line = out[i]
-            if not line[:1].isspace():
+            if line[:1] not in (" ", "\t"):  # bash `^[ \t]`, not isspace (#1536)
                 wrapped = False
                 continue
             t = line.strip(" \t\r")
