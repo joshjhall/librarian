@@ -463,6 +463,46 @@ test_submodule_hook_key_keeps_ghost_filter() {
         "a foreign golem-7 is not judged by the local golem-7's (absent) trace"
 }
 
+# AC2, no resolvable local key: from a cwd that is no git repo, golem_repo_id
+# fails, feed_snapshot prints every repo'd line qualified, and _local_repo_keys
+# is empty — no qualified id is provably ours, so each is surfaced (fail toward
+# surfacing) while a bare ghost is still dropped by the trace probe. The CLI
+# cannot reach this (with no root it resolves no feed at all), so the function
+# is called on an explicit feed path from the sourced script.
+test_no_local_key_surfaces_qualified_gate() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    command mkdir -p "$tmp/nogit"
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command printf '{"ts":"%s","golem":"golem-3","repo":"repoX-9","event":"gate","message":"keyless gate"}\n' "$ts"
+        command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"bare ghost"}\n' "$ts"
+    } >"$tmp/feed.jsonl"
+    _gw_qual_stub_bin "$tmp/stub-bin"
+    QUAL_RC=0
+    QUAL_OUT="$(
+        cd "$tmp/nogit" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uBASH_ENV -uGOLEM_REPO PATH="$tmp/stub-bin" \
+                GIT_CEILING_DIRECTORIES="$tmp" GATE_WATCH="$GATE_WATCH" \
+                GOLEM_BLOCK_TTL=999999999999 GOLEM_WORKTREE_DIR=.worktrees \
+                bash -c '. "$GATE_WATCH" && keys="$(_local_repo_keys)" &&
+                    [ -z "$keys" ] && feed_snapshot_live "$1"' _ "$tmp/feed.jsonl" 2>/dev/null
+    )" || QUAL_RC=$?
+    assert_equals "0" "$QUAL_RC" "no local key resolves outside a git repo, and the live snapshot runs"
+    assert_contains "$QUAL_OUT" "golem-3@repoX-9"$'\t'"keyless gate" \
+        "with no resolvable local key a qualified gate is surfaced, not ghost-dropped (#1538)"
+    assert_not_contains "$QUAL_OUT" "golem-8" \
+        "a bare gate with no trace is still dropped as a ghost (#446)"
+}
+
 # API-error death matcher (#446, Bug #4): pane_is_api_error matches the Claude Code
 # `API Error <4xx/5xx>` signature in the wider scrollback window, while an ACTIVE
 # run-spinner in the footer vetoes it (a working golem reading an old error is not
