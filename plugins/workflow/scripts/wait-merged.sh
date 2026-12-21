@@ -16,8 +16,9 @@
 #                branch moves, so the wait could pass on someone else's commit).
 #   --level      the autonomy level; ci-wait-timeout.sh owns the ceiling and the
 #                continue/extend/checkpoint/stop verdict, as for ci-wait.sh.
-#   --workflow   (gh only, repeatable) count only runs whose workflow `name`
-#                matches; a named workflow with no run yet is pending.
+#   --workflow   (gh only, repeatable) count only runs of the workflow with this
+#                name or file (`deploy.yml`; use the file if it sets `run-name`);
+#                a named workflow with no run yet is pending.
 #   --platform   gh | glab; default: forge-platform.sh's rule for this checkout.
 #   --elapsed-min / --extensions-used resume an L1-L2 checkpoint (exit 8).
 #

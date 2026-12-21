@@ -145,9 +145,10 @@ wl_validate() {
     wl_is_pos_int "$WL_PROBE_TIMEOUT" || wl_die_usage "LIBRARIAN_WAIT_PROBE_TIMEOUT must be a positive integer, got '$WL_PROBE_TIMEOUT'"
     local hrc=0 decision
     wl_is_nonneg_int "$WL_INTERVAL" || wl_die_usage "--interval must be a non-negative integer, got '$WL_INTERVAL'"
-    # 10# strips leading zeros: `$(( ))` reads 09 as bad octal, and dying there
+    # 10# strips leading zeros, here and below: `$(( ))` reads 09 as bad octal, and dying there
     # exits 1, which the contract says means "the thing failed".
     WL_INTERVAL="$((10#$WL_INTERVAL))"
+    WL_PROBE_TIMEOUT="$((10#$WL_PROBE_TIMEOUT))"
     if [ -n "$WL_LEVEL" ]; then
         wl_is_nonneg_int "$WL_CARRIED_MIN" || wl_die_usage "--elapsed-min must be a non-negative integer, got '$WL_CARRIED_MIN'"
         wl_is_nonneg_int "$WL_EXT_USED" || wl_die_usage "--extensions-used must be a non-negative integer, got '$WL_EXT_USED'"

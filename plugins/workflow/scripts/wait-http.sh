@@ -21,8 +21,9 @@
 #   --interval        seconds between polls (default 5)
 #   CODES are 3-digit HTTP codes 100-599; one code in both lists is exit 2.
 #
-# Each poll: `curl -g -sS -o /dev/null -w '%{http_code}' --max-time RT URL` (-g:
-# [] and {} in the URL are literal, not curl's glob syntax).
+# Each poll: `curl -q -g -sS -o /dev/null -w '%{http_code}' --max-time RT URL`
+# (-q, first: ignore ~/.curlrc, whose `insecure` or `location` would change the
+# verdict; -g: [] and {} in the URL are literal, not curl's glob syntax).
 #   a --status code              pass
 #   a --fail-status code         fail
 #   401 / 403 / 407              tool error (waiting never fixes a refusal)
@@ -148,7 +149,7 @@ fi
 probe() {
     local out="$WL_WORK/curl.out" err="$WL_WORK/curl.err" rc=0 code msg why
     wl_bounded "$WL_PROBE_TIMEOUT" "$out" "$err" \
-        curl -g -sS -o /dev/null -w '%{http_code}' --max-time "$REQUEST_TIMEOUT" "$URL" || rc=$?
+        curl -q -g -sS -o /dev/null -w '%{http_code}' --max-time "$REQUEST_TIMEOUT" "$URL" || rc=$?
     code="$(command cat "$out")"
     msg="$(command tr '\n' ' ' <"$err")"
     # The four curl failures that mean "nothing is answering YET".

@@ -42,9 +42,12 @@ Reduction rules:
     row.) Two things never hide a sibling: a skipped or neutral run (its jobs
     did nothing, so it cannot clear an earlier failure), and any finished run
     while another in the group is unfinished (that one still counts, pending).
-  * --workflow NAME (repeatable) matches a run's `name`: only the named
-    workflows count, and a named workflow with no run yet is pending (it may
-    not have been created yet — never a pass).
+  * --workflow NAME (repeatable) matches a run's `name`, or its workflow file
+    (`deploy.yml` or the full `path`). The file is the only spelling that works
+    for a workflow that sets `run-name`: MEASURED (2026-12-21, cli/cli's
+    deployment.yml), GitHub then reports the rendered run-name as `name`.
+    Only the named workflows count, and a named workflow with no run yet is
+    pending (it may not have been created yet — never a pass).
   * With no --workflow, green also needs at least one run whose `event` is not
     `workflow_run`. MEASURED (2026-12-21, main at b565f760): the only runs on a
     just-merged sha were follow-ons triggered by some OTHER run finishing, all
@@ -152,6 +155,7 @@ def parse_runs(page: list, where: str) -> list[dict]:
             "id": require(item, "id", int, at),
             "workflow_id": require(item, "workflow_id", int, at),
             "name": require(item, "name", str, at),
+            "path": require(item, "path", str, at),
             "event": require(item, "event", str, at),
             "head_branch": require(item, "head_branch", (str, type(None)), at),
             "head_sha": require(item, "head_sha", str, at),
@@ -235,12 +239,21 @@ def select(runs: Iterable[dict], sha: str) -> list[dict]:
     return sorted(kept, key=lambda r: r["id"])
 
 
+def is_workflow(run: dict, wanted: str) -> bool:
+    """`wanted` names this run's workflow: by name, file name, or full path."""
+    path = run["path"].partition("@")[0]  # a path may carry an `@ref`
+    return wanted in (run["name"], path, path.rpartition("/")[2])
+
+
 def reduce_state(runs: list[dict], workflows: list[str]) -> tuple[str, list[str]]:
     """The verdict and the detail entries for the runs that count."""
     if workflows:
-        counted = [r for r in runs if r["name"] in workflows]
-        seen = {r["name"] for r in runs}
-        missing = [w for w in dict.fromkeys(workflows) if w not in seen]
+        counted = [r for r in runs if any(is_workflow(r, w) for w in workflows)]
+        missing = [
+            w
+            for w in dict.fromkeys(workflows)
+            if not any(is_workflow(r, w) for r in runs)
+        ]
     else:
         counted, missing = runs, []
     states = [run_state(r) for r in counted] + ["pending"] * len(missing)

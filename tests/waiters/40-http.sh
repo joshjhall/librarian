@@ -2,14 +2,14 @@
 # 40-http.sh — wait-http.sh (#1433). Sourced by tests/validate-waiters.sh.
 #
 # curl is served by the shared PATH stub, keyed on the waiter's exact argv
-# (`curl -g -sS -o /dev/null -w %{http_code} --max-time 10 URL`), with the raw
+# (`curl -q -g -sS -o /dev/null -w %{http_code} --max-time 10 URL`), with the raw
 # stdout / stderr / exit code a real curl gives. Every case runs in timeout mode
 # (--timeout 1 --interval 1) so a pending answer reaches exit 9 in ~1 s — which
 # is also what lets the mutation fragment tell a tool error (3) from a mutant
 # that reads it as pending (9).
 
 WH_URL="http://localhost:8080/health"
-WH_ARGV="curl -g -sS -o /dev/null -w %{http_code} --max-time 10 $WH_URL"
+WH_ARGV="curl -q -g -sS -o /dev/null -w %{http_code} --max-time 10 $WH_URL"
 
 # wh_fx CONTENT [SUFFIX] — the curl answer for this file's URL.
 wh_fx() { wfx "$WH_ARGV" "$1" "${2:-}"; }
@@ -105,6 +105,9 @@ test_wait_http_default_request_timeout_fits_the_bound() {
     wfx "${WH_ARGV/--max-time 10/--max-time 4}" 200
     PROBE=5 wh_run
     assert_exit 0 "$RC" "the default max-time drops below a 5 s probe bound: $ERR"
+    wfx "${WH_ARGV/--max-time 10/--max-time 8}" 200
+    PROBE=09 wh_run
+    assert_exit 0 "$RC" "a 09 bound is nine, not bad octal (exit 1): $ERR"
     PROBE=1 wh_run
     assert_exit 2 "$RC" "a 1 s bound leaves no room for a request"
 }

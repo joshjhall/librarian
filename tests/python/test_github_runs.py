@@ -37,6 +37,7 @@ def run(
         "head_sha": sha,
         "status": status,
         "conclusion": conclusion,
+        "path": f".github/workflows/{(name or f'wf{wid}').lower()}.yml",
         "event": event,
         "head_branch": branch,
     }
@@ -238,6 +239,24 @@ def test_follow_on_runs_alone_never_pass_an_unnamed_wait():
     assert gr.reduce_state([green], ["retry"])[0] == "pass"
 
 
+@pytest.mark.parametrize(
+    ("wanted", "expected"),
+    [
+        ("deployment.yml", "pass"),
+        (".github/workflows/deployment.yml", "pass"),
+        ("v2.1 / production", "pass"),
+        # GitHub reports the run-name, so the workflow's own name cannot match.
+        ("Deployment", "pending"),
+        ("ment.yml", "pending"),
+    ],
+)
+@pytest.mark.parametrize("ref", ["", "@refs/heads/main"])
+def test_named_workflow_matches_name_or_file(wanted, expected, ref):
+    r = run(1, name="v2.1 / production")
+    r["path"] = f".github/workflows/deployment.yml{ref}"
+    assert gr.reduce_state([r], [wanted])[0] == expected
+
+
 def test_detail_names_missing_workflow():
     _, detail = gr.reduce_state(gr.select([run(1, name="CI")], SHA), ["CI", "Deploy"])
     assert detail == ["CI:completed/success", "Deploy:none"]
@@ -348,6 +367,7 @@ def test_main_garbage_is_3(tmp_path, capsys, doc):
         "id",
         "workflow_id",
         "name",
+        "path",
         "head_sha",
         "event",
         "head_branch",

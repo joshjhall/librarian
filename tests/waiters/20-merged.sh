@@ -21,8 +21,8 @@ wm_ep() {
 # wm_run ID WORKFLOW_ID NAME STATUS CONCLUSION [SHA] — one run object (real
 # fields only). CONCLUSION is a JSON literal: null or "success".
 wm_run() {
-    command printf '{"id":%s,"workflow_id":%s,"name":"%s","head_sha":"%s","status":"%s","conclusion":%s,"event":"push","head_branch":"main"}' \
-        "$1" "$2" "$3" "${6:-$WM_SHA}" "$4" "$5"
+    command printf '{"id":%s,"workflow_id":%s,"name":"%s","head_sha":"%s","status":"%s","conclusion":%s,"event":"push","head_branch":"main","path":".github/workflows/%s.yml"}' \
+        "$1" "$2" "$3" "${6:-$WM_SHA}" "$4" "$5" "$3"
 }
 
 # wm_page TOTAL RUN… — one runs page.
@@ -96,6 +96,18 @@ test_wait_merged_named_workflow_not_created() {
     wfx "$(wm_ep 1)" "$(wm_page 2 "$WM_OK" "$WM_DEPLOY_OK")"
     run_wm --workflow Deploy
     assert_exit 0 "$RC" "the named workflow, once green -> 0"
+}
+
+test_wait_merged_repeated_workflow_flags() {
+    # Every --workflow counts, not only the last: the bad one is named first.
+    new_case
+    wfx "$(wm_ep 1)" "$(wm_page 2 "$WM_OK" "$WM_FAILED")"
+    run_wm --workflow Deploy --workflow CI
+    assert_exit 1 "$RC" "the first-named workflow failed -> 1"
+    run_wm --workflow Pages --workflow CI
+    assert_exit 9 "$RC" "the first-named workflow has no run yet -> pending"
+    run_wm --workflow CI.yml
+    assert_exit 0 "$RC" "a workflow file name selects that workflow: $ERR"
 }
 
 test_wait_merged_l1_checkpoint() {

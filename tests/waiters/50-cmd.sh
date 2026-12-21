@@ -104,6 +104,8 @@ test_wait_cmd_usage() {
     assert_exit 2 "$RC" "an empty --done is not an opt-out"
     wcmd_run --done 0 --pending 1,0 --cmd "$WF_FX/s"
     assert_exit 2 "$RC" "0 in --done and --pending"
+    wcmd_run --done 0,2 --pending 1 --fail 2 --cmd "$WF_FX/s"
+    assert_exit 2 "$RC" "2 in --done and --fail"
     wcmd_run --done 0 --pending 1 --fail 01 --cmd "$WF_FX/s"
     assert_exit 2 "$RC" "1 and 01 are the same code"
     wcmd_run --done 256 --pending 1 --cmd "$WF_FX/s"

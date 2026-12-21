@@ -60,7 +60,8 @@ ceiling. Stderr gets one line per change of `detail`.
   `exec`s `ci-wait-gitlab.sh --sha`, so every pipeline for the sha counts.
   `--workflow` is a usage error there. **Name the deploy workflow when you know
   it**: a run that starts only after another finishes (`on: workflow_run`) does
-  not exist yet when CI goes green, so an unnamed wait can pass before it.
+  not exist yet when CI goes green, so an unnamed wait can pass before it. Use
+  the file (`deploy.yml`) if the workflow sets `run-name`, which hides its name.
   Follow-on runs alone never pass an unnamed wait.
 - **`wait-container.sh NAME… [--incus INSTANCE] [--allow-no-healthcheck]`**:
   `docker inspect`, or the same command through `incus exec`. "No such
