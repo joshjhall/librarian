@@ -32,6 +32,10 @@ Bash has no native namespacing. Prevent collisions:
 - Detect environment (test/CI/production) and adjust behavior
 - Clean up temporary resources on exit (use `trap`)
 - Never suppress all errors — log and handle appropriately
+- Never hand-roll an `until …; do sleep; done` poll: an unreadable answer gets
+  read as "pending" and nothing bounds the wait. The `workflow` plugin ships
+  bounded waiters (`ship-issue/waiting-on-things.md`), and their exit 3 means a
+  tool error, never pending
 
 ## Error Messages
 

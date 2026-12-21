@@ -137,6 +137,11 @@ slow CI run never blocks indefinitely):
   **Never hand-write a `glab` poll loop**: each one hand-rolled so far broke on
   quoting, and one read a parse error as "pending" until the ceiling.
 
+- **Anything else — never a hand-rolled loop (#1433).** The merge commit's
+  pipelines (the deploy), container health, an HTTP endpoint, or any
+  command-testable condition each have a bounded waiter with this same exit
+  contract: see `waiting-on-things.md`.
+
 b. **If all checks pass** (CI green): inform the user and proceed to the
 multi-cycle review loop below; green CI is one half of the merge invariant, and
 the merge gate (SKILL.md Step 4) fires only once the review loop is also clean.
