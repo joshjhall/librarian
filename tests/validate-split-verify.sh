@@ -1281,17 +1281,21 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
         "rust: the helper-type container is vouched for by its members (#1510)"
 
-    # Counter: the impl moves gutted, `new` dropped -> still lost. Checking only
-    # first-level names would let this verify (#1510 AC2).
+    # Counter: `impl Fixture` moves gutted and `new` lands in a DIFFERENT impl,
+    # so every body line survives and only the parent-qualified key
+    # (`Fixture::new` vs `Other::new`) sees the loss. A plain gutting that drops
+    # `new` outright is also caught by the body-line clause alone; this case
+    # is built so only #1510's keying can fail it (#1510 AC2).
     {
         command printf 'struct Fixture {\n    v: u32,\n}\n'
         command printf 'impl Fixture {\n}\n'
+        command printf 'impl Other {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
         command printf '#[test]\nfn t_one() {\n    assert_eq!(Fixture::new().v, 1);\n}\n'
     } >"$dir/tests/impl-gutted.rs"
     run_verify "$dir/before-impl.rs" "$dir/src/lib.rs" "$dir/tests/impl-gutted.rs"
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
-        "rust: a gutted impl (nested member dropped) keeps the container lost (#1510)"
+        "rust: a gutted impl whose member moved to another parent stays lost (#1510)"
 
     # Counter: `new` survives only as a bare top-level fn, outside the impl. Its
     # body lines all survive, so only the qualified key can see that a bare
@@ -1307,9 +1311,12 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a bare top-level fn cannot vouch for a nested impl member (#1510)"
 
-    # Counter: the struct is dropped, the impl moves intact -> lost. `Fixture`
-    # is demanded twice, so the impl alone cannot vouch for both (#1510).
+    # Counter: the struct stops being a top-level unit (its lines survive inside
+    # `mod inner`), the impl moves intact -> lost. Body lines all survive, so
+    # only the count rule fails it: `Fixture` is demanded twice and one
+    # top-level copy cannot vouch for both (#1510).
     {
+        command printf 'mod inner {\n    struct Fixture {\n        v: u32,\n    }\n}\n'
         command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
         command printf '#[test]\nfn t_one() {\n    assert_eq!(Fixture::new().v, 1);\n}\n'
     } >"$dir/tests/impl-nostruct.rs"
@@ -1317,6 +1324,21 @@ test_rust_inline_tests_moved_to_integration() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a same-named struct + impl pair needs both copies (#1510)"
+
+    # Count rule, positive side: two containers that each define `setup`
+    # verify when BOTH copies moved — the pre-#1510 rule never vouched for a
+    # repeated name at all (#1510).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    fn setup() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod proptests {\n    fn setup() {}\n}\n'
+    } >"$dir/before-dup2.rs"
+    command printf 'fn setup() {}\n' >"$dir/tests/dup-a.rs"
+    command printf 'fn setup() {}\n' >"$dir/tests/dup-b.rs"
+    run_verify "$dir/before-dup2.rs" "$dir/src/lib.rs" "$dir/tests/dup-a.rs" "$dir/tests/dup-b.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "2 test container(s) verified by their members" \
+        "rust: a name demanded twice verifies when both copies moved (#1510)"
 }
 
 test_rust_split_is_verified_by_unit_name() {

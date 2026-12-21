@@ -261,8 +261,10 @@ def test_container_members(
     `impl Fixture { fn new }` yields `Fixture`, `Fixture`, `Fixture::new`, and
     nested_unit_keys() supplies `Fixture::new` from the moved impl, while a
     gutted `impl Fixture {}` supplies nothing and keeps the container lost.
-    Checking only first-level names would hide that gutting; test lines are
-    excluded from LOC, so nothing else would catch it.
+    The body-line clause in main() already catches a member dropped outright;
+    the qualified key is what catches one whose lines SURVIVE outside its
+    parent (a bare top-level `fn new`, or `new` inside `impl Other`), which
+    the content check cannot see.
     """
     rx = UNIT_RE.get(lang)
     if rx is None:
