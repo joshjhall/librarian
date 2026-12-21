@@ -723,6 +723,9 @@ test_rust_mod_tests_extraction_verifies() {
         "rust: a mod tests; extraction to tests.rs verifies (#1495)"
     assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved (1 test)" \
         "rust: the declaration form keeps the tests unit defined (#1495)"
+    # The container's own name survived, so nothing needed vouching (#1497).
+    assert_not_contains "$VERIFY_OUT" "verified by their members" \
+        "rust: a surviving container name is not counted as member-vouched (#1497)"
 }
 
 test_rust_inline_tests_moved_to_integration() {
@@ -859,6 +862,24 @@ test_rust_inline_tests_moved_to_integration() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a name repeated inside one container is not vouched for twice (#1497)"
+
+    # Another attribute between #[cfg(test)] and `mod` still marks a container,
+    # and two fully-moved containers are both counted.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\n#[allow(unused_imports)]\nmod tests {\n    #[test]\n    fn t_one() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod more {\n    #[test]\n    fn t_two() {}\n}\n'
+    } >"$dir/before-attr.rs"
+    command printf '#[test]\nfn t_one() {}\n#[test]\nfn t_two() {}\n' >"$dir/tests/both.rs"
+    run_verify "$dir/before-attr.rs" "$dir/src/lib.rs" "$dir/tests/both.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "2 test container(s) verified by their members" \
+        "rust: an extra attribute before mod still marks a container; both counted (#1497)"
+    command printf '#[test]\nfn t_two() {}\n' >"$dir/tests/only-two.rs"
+    run_verify "$dir/before-attr.rs" "$dir/src/lib.rs" "$dir/tests/only-two.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: the attributed container with a dropped member is lost (#1497)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
