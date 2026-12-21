@@ -752,6 +752,48 @@ test_py_swift_test_class_moved_to_top_level() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a trailing __main__ guard is outside the class span (#1509)"
 
+    # A column-zero line INSIDE a triple-quoted string does not end the class:
+    # the test after it is still demanded. Ending there hid the loss below.
+    {
+        command printf 'class TestDoc:\n    def test_s(self):\n        s = """\n'
+        command printf 'col zero text\n"""\n        assert s\n\n'
+        command printf '    def test_t(self):\n        assert 2\n'
+    } >"$dir/before-doc.py"
+    {
+        command printf 'def test_s():\n    s = """\ncol zero text\n"""\n    assert s\n\n\n'
+        command printf 'def test_t():\n    assert 2\n'
+    } >"$dir/tests/test_doc.py"
+    run_verify "$dir/before-doc.py" "$dir/tests/test_doc.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a column-zero line in a docstring is class content; the full move verifies (#1509)"
+    command printf 'def test_s():\n    s = """\ncol zero text\n"""\n    assert s\n' >"$dir/tests/test_doc_dropped.py"
+    run_verify "$dir/before-doc.py" "$dir/tests/test_doc_dropped.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestDoc" \
+        "py: a test dropped after a column-zero docstring line is still lost (#1509)"
+
+    # Counter: a column-zero comment and a wrapped `class X(` header's `):` do
+    # NOT end the span, so the method after them is still demanded.
+    {
+        command printf 'class TestBase(\n    object,\n):\n    def test_a(self):\n        assert 1\n'
+        command printf '# a column-zero comment\n    def test_b(self):\n        assert 2\n'
+    } >"$dir/before-base.py"
+    command printf 'def test_a():\n    assert 1\n' >"$dir/tests/test_base.py"
+    run_verify "$dir/before-base.py" "$dir/tests/test_base.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestBase" \
+        "py: a column-zero comment or closing bracket keeps the class span open (#1509)"
+
+    # Counter: a lone `self` line NOT directly after a `(`-ending member header
+    # is ordinary content, never blanked.
+    command printf 'class TestSelf:\n    def test_s(self):\n        return (\n            self\n        )\n' >"$dir/before-self.py"
+    command printf 'def test_s():\n    return (\n    )\n' >"$dir/tests/test_self.py"
+    run_verify "$dir/before-self.py" "$dir/tests/test_self.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestSelf" \
+        "py: a self line outside the wrapped-receiver window is still demanded (#1509)"
+
     # Counter: only a TEST class is a container — a plain class is still lost.
     command printf 'class Helper:\n    def make(self):\n        return 1\n' >"$dir/before-plain.py"
     command printf 'def make():\n    return 1\n' >"$dir/tests/test_plain.py"

@@ -195,8 +195,13 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     column-zero line that is not blank, a comment, or a closing bracket (a
     wrapped `class TestFoo(` header's `):`) — Python scopes by indentation, so a
     trailing `if __name__ == "__main__":` guard is not class content and must
-    not be demanded after a class-to-functions move. rs/swift close with a
-    brace, so their span is the unit's.
+    not be demanded after a class-to-functions move. A column-zero line INSIDE a
+    triple-quoted string never ends it: ending there would stop demanding the
+    rest of the class, so a dropped test after the string would read as
+    preserved. String state flips on a line holding an odd number of
+    triple-quote delimiters (either kind), which a delimiter of one kind nested
+    in a string of the other can confuse; only such pathological input moves
+    the span end. rs/swift close with a brace, so their span is the unit's.
     """
     rx = TEST_CONTAINER_HEADER_RE.get(lang)
     if rx is None:
@@ -207,13 +212,19 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
             continue
         end = u.end
         if lang == "py":
+            in_str = False
             for i in range(u.start, u.end):
                 line = lines[i]
-                if line[:1].isspace() or not line.strip(" \t\r"):
-                    continue
-                if not line.startswith(("#", ")", "]")):
+                if (
+                    not in_str
+                    and not line[:1].isspace()
+                    and line.strip(" \t\r")
+                    and not line.startswith(("#", ")", "]"))
+                ):
                     end = i
                     break
+                if (line.count('"""') + line.count("'''")) % 2:
+                    in_str = not in_str
         out.append((u, end))
     return out
 

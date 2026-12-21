@@ -411,14 +411,23 @@ function is_box(line, lang) {
     if (lang == "swift") return line ~ /(^|[ \t])class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase/
     return 0
 }
-# box_ends(): does a COLUMN-ZERO line close the open py container? A py class
-# ends at the first column-zero line that is not blank, a comment, or a closing
-# bracket, so a trailing `if __name__` guard is not class content. Mirrors the
-# span end test_containers() computes in the .py port; rs/swift close with a
-# brace, so their span is the unit span.
-function box_ends(line, lang) {
+# box_ends(): does LINE close the open py container? Call it on EVERY line while
+# a container is open: it also tracks triple-quoted-string state in the global
+# instr. A py class ends at the first column-zero line that is not blank, a
+# comment, or a closing bracket, outside a triple-quoted string, so a trailing
+# `if __name__` guard is not class content while a column-zero line inside a
+# docstring is. Mirrors the span end test_containers() computes in the .py
+# port; rs/swift close with a brace, so their span is the unit span. Whoever
+# opens a container resets instr.
+function box_ends(line, lang,   closes, t, q) {
     if (lang != "py") return 0
-    return line !~ /^[ \t\r]*$/ && line !~ /^[])#]/
+    closes = !instr && line !~ /^[ \t]/ && line !~ /^[ \t\r]*$/ && line !~ /^[])#]/
+    t = line
+    q = gsub(/"""/, "", t)
+    t = line
+    q += gsub(/[\047][\047][\047]/, "", t)
+    if (q % 2) instr = !instr
+    return closes
 }'
 
 # test_container_members FILE LANG — `container<TAB>member` for every unit
@@ -436,8 +445,8 @@ test_container_members() {
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK"'
     {
+        if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
-            if (box_ends($0, lang)) box = ""
             # Same top-level walk as unit_names() above, so the container span
             # ends exactly where the segmenter starts the next unit.
             is_hdr = is_unit_header($0, lang)
@@ -447,6 +456,7 @@ $SV_BOX_AWK"'
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
             box = ""
+            instr = 0
             if ((pending || is_test_header($0, lang)) && is_box($0, lang)) box = nm
             pending = 0
             next
@@ -498,8 +508,8 @@ test_container_body() {
 $SV_BOX_AWK
 $SV_SIG_AWK"'
     {
+        if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
-            if (box_ends($0, lang)) box = ""
             is_hdr = is_unit_header($0, lang)
             if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
             if (!is_hdr) next
@@ -507,6 +517,7 @@ $SV_SIG_AWK"'
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
             box = ""
+            instr = 0
             if ((pending || is_test_header($0, lang)) && is_box($0, lang)) box = nm
             pending = 0
             next
@@ -534,15 +545,16 @@ container_view() {
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK"'
     {
+        if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
             print
             wrapped = 0
-            if (box_ends($0, lang)) box = ""
             is_hdr = is_unit_header($0, lang)
             if (!is_hdr) next
             nm = unit_name($0, lang)
             if (nm == "") next
             if (is_reserved_name(nm, lang)) next
+            instr = 0
             box = (is_test_header($0, lang) && is_box($0, lang)) ? nm : ""
             next
         }
