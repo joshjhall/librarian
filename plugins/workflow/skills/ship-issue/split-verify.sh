@@ -437,6 +437,58 @@ test_container_members() {
     ' "$1"
 }
 
+# SV_SIG_AWK — the awk twin of significant_line() in the .py port: trim space,
+# tab and CR, fold inner tabs to spaces, and drop blank, comment, `use`, and
+# lone-brace lines. Shared by the two helpers below so they cannot disagree.
+SV_SIG_AWK='
+function sig(line,   t) {
+    t = line
+    sub(/^[ \t\r]+/, "", t)
+    sub(/[ \t\r]+$/, "", t)
+    gsub(/\t/, " ", t)
+    if (t == "" || t == "{" || t == "}" || t == "};") return ""
+    if (t ~ /^(\/\/|\/\*|\*|use |pub use )/) return ""
+    return t
+}'
+
+# line_counts FILE... — `count<TAB>line` for every significant line across the
+# files, so a line held N times is demanded N times (mirrors line_counts()).
+line_counts() {
+    LC_ALL=C command awk "$SV_SIG_AWK"'
+    { t = sig($0); if (t != "") c[t]++ }
+    END { for (k in c) print c[k] "\t" k }
+    ' "$@"
+}
+
+# test_container_body FILE LANG — `container<TAB>line` for every significant
+# indented body line of an inline Rust test module (#1497). Mirrors
+# test_container_body() in the .py port; the container walk is the same as
+# test_container_members() above. Names alone cannot see content that is not a
+# unit (macro-invocation test cases), so the body lines close that gap.
+test_container_body() {
+    [ "$2" = "rs" ] || return 0
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)
+$SV_SIG_AWK"'
+    {
+        if ($0 !~ /^[ \t]/) {
+            is_hdr = is_unit_header($0, lang)
+            if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
+            if (!is_hdr) next
+            nm = unit_name($0, lang)
+            if (nm == "") next
+            if (is_reserved_name(nm, lang)) { pending = 0; next }
+            box = ""
+            if (pending && $0 ~ /^(pub(\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+/) box = nm
+            pending = 0
+            next
+        }
+        if (box == "") next
+        t = sig($0)
+        if (t != "") print box "\t" t
+    }
+    ' "$1"
+}
+
 # md_headings FILE — heading texts outside fenced code blocks.
 md_headings() {
     LC_ALL=C command awk '
@@ -487,7 +539,8 @@ ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
 PRESERVED_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$PRESERVED_FILE"' EXIT
+LINES_FILE="$(command mktemp)"
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$PRESERVED_FILE" "$LINES_FILE"' EXIT
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
@@ -529,6 +582,30 @@ test_container_members "$ORIGINAL" "$ORIG_LANG" |
         for (c in n) if (!(c in bad) && !(c in res)) print c
     }
     ' "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" - | command sort -u >"$PRESERVED_FILE"
+
+# CONTENT, not only names (mirrors the body-line clause in the .py port): every
+# significant body line of a name-preserved container must appear in the
+# results at least as often as in the WHOLE original, or the container is
+# dropped from PRESERVED_FILE. Rows are tagged o (original) / r (results) /
+# b (body) so one awk pass can compare the three counts.
+if [ -s "$PRESERVED_FILE" ]; then
+    {
+        line_counts "$ORIGINAL" | command sed 's/^/o\t/'
+        line_counts "${RESULTS[@]}" | command sed 's/^/r\t/'
+        test_container_body "$ORIGINAL" "$ORIG_LANG" | command sed 's/^/b\t/'
+    } >"$LINES_FILE"
+    LC_ALL=C command awk -F '\t' '
+    FILENAME == ARGV[1] { keep[$0] = 1; next }
+    $1 == "o" { o[substr($0, length($1 $2) + 3)] = $2; next }
+    $1 == "r" { r[substr($0, length($1 $2) + 3)] = $2; next }
+    $1 == "b" { k++; bx[k] = $2; ln[k] = substr($0, length($1 $2) + 3); next }
+    END {
+        for (i = 1; i <= k; i++) if ((r[ln[i]] + 0) < (o[ln[i]] + 0)) bad[bx[i]] = 1
+        for (c in keep) if (!(c in bad)) print c
+    }
+    ' "$PRESERVED_FILE" "$LINES_FILE" | command sort -u >"$PRESERVED_FILE.next"
+    command mv "$PRESERVED_FILE.next" "$PRESERVED_FILE"
+fi
 
 FINDINGS=0
 

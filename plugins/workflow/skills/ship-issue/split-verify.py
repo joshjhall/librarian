@@ -206,6 +206,56 @@ def test_container_members(
     return out
 
 
+def significant_line(line: str) -> str | None:
+    """LINE trimmed for content comparison, or None when it carries no content.
+
+    Blank lines, comments, `use` imports (rewritten by the move: `use super::*`
+    becomes `use mycrate::...`), and lone braces are dropped. Trims only space,
+    tab and CR so the bash twin's `[ \\t\\r]` trim agrees byte for byte.
+    """
+    t = line.strip(" \t\r").replace("\t", " ")
+    if not t or t in ("{", "}", "};"):
+        return None
+    if t.startswith(("//", "/*", "*", "use ", "pub use ")):
+        return None
+    return t
+
+
+def line_counts(lines: list[str]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for line in lines:
+        t = significant_line(line)
+        if t is not None:
+            out[t] = out.get(t, 0) + 1
+    return out
+
+
+def test_container_body(
+    lines: list[str], lang: str, units: list
+) -> dict[str, list[str]]:
+    """Significant indented body lines of each inline Rust test module (#1497).
+
+    Same container selection and span as test_container_members(). Names alone
+    cannot see content that is not a unit — test cases written as macro
+    invocations (`check!(a, 1);`) — so a split dropping those while every
+    named member moved would read as preserved. The body lines close that gap.
+    """
+    if lang != "rs":
+        return {}
+    out: dict[str, list[str]] = {}
+    for u in units:
+        if not u.is_test or not RS_MOD_HEADER_RE.match(lines[u.start - 1]):
+            continue
+        body = out.setdefault(u.name, [])
+        for line in lines[u.start : u.end]:
+            if not line[:1].isspace():
+                continue
+            t = significant_line(line)
+            if t is not None:
+                body.append(t)
+    return out
+
+
 def referenced_tokens(lines: list[str]) -> set[str]:
     toks: set[str] = set()
     for line in lines:
@@ -245,8 +295,11 @@ def main(argv: list[str]) -> int:
     result_production = 0
     result_names: set[str] = set()
     result_tokens: set[str] = set()
+    result_lines: dict[str, int] = {}
     for path in results:
         lines = read_lines(path)
+        for t, n in line_counts(lines).items():
+            result_lines[t] = result_lines.get(t, 0) + n
         lang = lang_of(path)
         units = find_units(lines, lang)
         tf = is_test_file(path)
@@ -275,12 +328,22 @@ def main(argv: list[str]) -> int:
     for members in containers.values():
         for m in members:
             member_count[m] = member_count.get(m, 0) + 1
+    #
+    # CONTENT, not only names: every significant body line must appear in the
+    # results at least as often as in the WHOLE original. A line the original
+    # held N times needs N copies after the split, so one surviving copy cannot
+    # vouch for a dropped one, and a dropped macro-invocation case is missed.
+    orig_lines_count = line_counts(orig_lines)
+    bodies = test_container_body(orig_lines, orig_lang, orig_units)
     preserved = {
         name
         for name, members in containers.items()
         if name not in result_names
         and members
         and all(m in vouchers and member_count[m] == 1 for m in members)
+        and all(
+            result_lines.get(t, 0) >= orig_lines_count[t] for t in bodies.get(name, [])
+        )
     }
 
     findings = 0

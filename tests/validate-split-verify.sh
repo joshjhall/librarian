@@ -826,8 +826,10 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "unit 'tests' is still referenced after the split" \
         "rust: an unpreserved container that is still mentioned dangles (#1497)"
 
-    # Containers are judged one at a time: a fully-moved `tests` must not
-    # vouch for a sibling `more` whose member was dropped.
+    # A fully-moved `tests` must not vouch for a sibling `more` whose member
+    # was dropped. Both are reported: their shared `#[test]` line is demanded
+    # once per occurrence in the original and the split left only one, so the
+    # content check cannot attribute the loss — an over-report, never a miss.
     {
         command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
         command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {}\n}\n\n'
@@ -835,8 +837,8 @@ test_rust_inline_tests_moved_to_integration() {
     } >"$dir/before-two.rs"
     run_verify "$dir/before-two.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
     assert_parity
-    assert_contains "$VERIFY_OUT" "1 top-level unit(s) present before the split are absent after: more" \
-        "rust: only the container with a dropped member is lost (#1497)"
+    assert_contains "$VERIFY_OUT" "absent after: more, tests" \
+        "rust: a dropped member in one container is reported, never hidden by a sibling (#1497)"
 
     # Counter: a member name repeated across containers cannot be vouched for
     # by ONE surviving unit. Both modules define `setup`; one moves, one is
@@ -878,8 +880,26 @@ test_rust_inline_tests_moved_to_integration() {
     command printf '#[test]\nfn t_two() {}\n' >"$dir/tests/only-two.rs"
     run_verify "$dir/before-attr.rs" "$dir/src/lib.rs" "$dir/tests/only-two.rs"
     assert_parity
-    assert_contains "$VERIFY_OUT" "absent after: tests" \
+    assert_contains "$VERIFY_OUT" "absent after: more, tests" \
         "rust: the attributed container with a dropped member is lost (#1497)"
+
+    # CONTENT, not only names: a test case written as a macro invocation is
+    # not a unit, so dropping it while every named member moved must still be
+    # reported. Its counter: the same split carrying the invocation verifies.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    fn helper() -> u32 {\n        1\n    }\n    check!(a, 1);\n}\n'
+    } >"$dir/before-macro.rs"
+    command printf 'fn helper() -> u32 {\n    1\n}\n' >"$dir/tests/macro-dropped.rs"
+    run_verify "$dir/before-macro.rs" "$dir/src/lib.rs" "$dir/tests/macro-dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a dropped macro-invocation test case keeps the container lost (#1497)"
+    command printf 'fn helper() -> u32 {\n    1\n}\ncheck!(a, 1);\n' >"$dir/tests/macro-kept.rs"
+    run_verify "$dir/before-macro.rs" "$dir/src/lib.rs" "$dir/tests/macro-kept.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a moved macro-invocation test case verifies (#1497)"
 
     # KNOWN LIMIT, pinned so a change to it is deliberate: a module holding a
     # helper type with an impl is reported lost even when moved intact.
