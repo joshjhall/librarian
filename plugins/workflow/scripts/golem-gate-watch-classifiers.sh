@@ -531,6 +531,73 @@ _strip_sgr() {
 # ⎿ = e28ebf, · = c2b7.
 QUEUED_MARKER="$(command printf '\342\216\277Queued\302\267')"
 
+# _queued_adjacent <pane> — 0 when the LAST `⎿ Queued ·` line before the
+# composer is separated from it only by the chrome Claude Code paints there
+# (marker B, #1476). The composer is the pane's last prompt-glyph line — the same
+# line pane_prompt_line_class reads, since the footer is the pane's tail.
+#
+# Layout captured live from golem panes (#1476), top to bottom:
+#   ❯ OPERATOR DIRECTIVE …            the echo (may wrap: `… +2 lines`)
+#     ⎿  Queued · ctrl+x ctrl+s …     <- marker B
+#                                      blank
+#   ✻ Working… (1m 30s · ↓ 7.9k tokens) the run spinner
+#     ⎿  Tip: Use /btw to ask …        a tip line
+#                                      blank
+#   ──── <branch> ─                    rule
+#   ❯ Press up to edit queued messages the composer
+#
+# So the allowed separators are exactly: blank, a rule (starts with `─`), the
+# spinner and a `⎿ Tip:` line. The spinner is matched by SHAPE, not by "has
+# parens": a frame glyph first, then the verb's ellipsis directly before the
+# `(...)` run (`✻Working…(1m30s…)` once stripped). So a transcript bullet such as
+# `* note (see above)` or `· item (x)` is NOT a spinner and breaks adjacency.
+# Blank/rule alone would reject the real case and bring back #1464's false NOT
+# SUBMITTED. Anything else — ordinary transcript output — breaks adjacency, so a
+# delivered message's Queued line that lingered in the transcript, or transcript
+# text quoting the marker, cannot fake `queued`.
+#
+# Scans the FULL pane rather than the footer: in the captured layout the Queued
+# line is 9 lines above the bottom, outside the 8-line footer window. Adjacency,
+# not the window, is what bounds the match.
+_queued_adjacent() {
+    local l s q=0 at_glyph=0 rule spin
+    rule="$(command printf '\342\224\200')"
+    while IFS= read -r l; do
+        s="$(_strip_sgr "$l")"
+        s="${s//$PROMPT_NBSP/ }"
+        s="$(command printf '%s' "$s" | "$TR" -d '[:space:]')"
+        case "$s" in
+            "$QUEUED_MARKER"*) q=1 ;;
+            "" | "$rule"* | "$_TIP_MARKER"*) ;;
+            *"$PROMPT_GLYPH"*)
+                at_glyph="$q"
+                q=0
+                ;;
+            *)
+                spin=0
+                case "$s" in
+                    "$_SPIN_STAR"*"$_SPIN_ELLIPSIS("*")"* | "$_SPIN_FOUR"*"$_SPIN_ELLIPSIS("*")"*) spin=1 ;;
+                    "$_SPIN_SIX"*"$_SPIN_ELLIPSIS("*")"* | "$_SPIN_EIGHT"*"$_SPIN_ELLIPSIS("*")"*) spin=1 ;;
+                    "$_SPIN_FLOWER"*"$_SPIN_ELLIPSIS("*")"* | "$_SPIN_DOT"*"$_SPIN_ELLIPSIS("*")"*) spin=1 ;;
+                esac
+                [ "$spin" = "1" ] || q=0
+                ;;
+        esac
+    done <<<"$1"
+    [ "$at_glyph" = "1" ]
+}
+
+# The whitespace-stripped `⎿ Tip:` head, the run-spinner's frame glyphs
+# (✻ ✢ ✶ ✳ ✽ ·) and the `…` its verb ends in. Real bytes.
+_TIP_MARKER="$(command printf '\342\216\277Tip:')"
+_SPIN_STAR="$(command printf '\342\234\273')"
+_SPIN_FOUR="$(command printf '\342\234\242')"
+_SPIN_SIX="$(command printf '\342\234\266')"
+_SPIN_EIGHT="$(command printf '\342\234\263')"
+_SPIN_FLOWER="$(command printf '\342\234\275')"
+_SPIN_DOT="$(command printf '\302\267')"
+_SPIN_ELLIPSIS="$(command printf '\342\200\246')"
+
 # pane_prompt_line_class <session> — echo suggestion | input | empty | queued |
 # unknown. `queued` = the composer holds no typed text because a message was
 # queued for the next turn boundary (see the markers below).
@@ -595,26 +662,18 @@ pane_prompt_line_class() {
     #   B. a `⎿  Queued · ...` line under the echoed message — but ONLY with an
     #      otherwise-empty composer. Typed input beside a stale Queued line
     #      (an EARLIER queued message) stays `input`, so a prior queue can never
-    #      false-pass a directive still sitting unsent. Footer-anchored like
-    #      every sibling matcher (#246), so transcript text quoting the marker
-    #      (this comment, the issue body) above the footer cannot trip it.
+    #      false-pass a directive still sitting unsent. ADJACENCY-anchored to
+    #      the composer (#1476), not footer-anchored: see _queued_adjacent.
     if [ "$visible" = "Pressuptoeditqueuedmessages" ]; then
         command echo "queued"
         return 0
     fi
     if [ -z "$visible" ]; then
-        while IFS= read -r l; do
-            l="$(_strip_sgr "$l")"
-            l="${l//$PROMPT_NBSP/ }"
-            l="$(command printf '%s' "$l" | "$TR" -d '[:space:]')"
-            case "$l" in
-                "$QUEUED_MARKER"*)
-                    command echo "queued"
-                    return 0
-                    ;;
-            esac
-        done <<<"$footer"
-        command echo "empty"
+        if _queued_adjacent "$pane"; then
+            command echo "queued"
+        else
+            command echo "empty"
+        fi
         return 0
     fi
     if _has_dim "$rest"; then

@@ -488,15 +488,69 @@ test_pane_prompt_line_class_queued() {
         "$(_pane_e_class "${glyph} an earlier message"$'\n'"${queued_line}"$'\n'"${esc}[39m${glyph}${nbsp} typed directive")" \
         "marker B beside typed input stays input"
 
-    # Footer anchoring: the Queued text scrolled ABOVE the window (a transcript
-    # quoting it) does not count; the control proves the fixture is matchable.
+    # A Queued line far above the composer, with transcript lines between
+    # (e.g. a quote of the marker scrolled up), is not adjacent, so not queued.
     filler=$'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8'
     assert_equals "empty" \
         "$(_pane_e_class "${queued_line}"$'\n'"$filler"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
-        "a Queued line scrolled above the footer window does not fake queued"
-    assert_equals "queued" \
+        "a Queued line with transcript lines before the composer does not fake queued"
+    # Adjacency (#1476): transcript output BETWEEN the Queued line and the
+    # composer means it is not this composer's queue — e.g. a delivered
+    # message's Queued line that lingered. Not queued, even inside the window.
+    assert_equals "empty" \
         "$(_pane_e_class "${queued_line}"$'\n'$'l1\nl2'$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
-        "...and the same line inside the window is detected (anchor, not blindness)"
+        "a Queued line followed by transcript output is not adjacent, so not queued"
+
+    # The layout captured LIVE from golem panes (#1476): blank, spinner, Tip,
+    # blank and a rule sit between the Queued line and the composer, and the
+    # Queued line is 9 lines up — outside the 8-line footer. Blank/rule-only
+    # adjacency, or footer anchoring, would read this `empty` (#1464's false
+    # NOT SUBMITTED). The placeholder is swapped for a bare composer so marker
+    # B is the only thing that can classify it.
+    local star tip rule live
+    star="$(command printf '\342\234\273')"
+    tip="  ${hook}  Tip: Use /btw to ask a side question without interrupting Claude"
+    rule="$(command printf '\342\224\200\342\224\200\342\224\200\342\224\200') feature/issue-1476 $(command printf '\342\224\200')"
+    live="${glyph} OPERATOR DIRECTIVE (plan approved with 2 notes): (1) In verify_ci_release"
+    live="$live"$'\n'"  … +2 lines"$'\n'"${queued_line}"$'\n'
+    live="$live"$'\n'"${star} Working… (1m 30s ${dot} ↓ 7.9k tokens)"$'\n'"$tip"$'\n'$'\n'"$rule"
+    assert_equals "queued" \
+        "$(_pane_e_class "$live"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"$rule"$'\n'"  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt")" \
+        "marker B: the live-captured layout (spinner + Tip + rule between) is queued"
+    # Every spinner frame glyph is a separator; the spinner is matched by its
+    # SHAPE (glyph, then `…(`), so a frame with no `(...)` run, or a transcript
+    # BULLET that merely starts with `*`/`·` and has parens, breaks adjacency.
+    local frame sep composer_tail
+    composer_tail=$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"
+    for frame in '\342\234\273' '\342\234\242' '\342\234\266' '\342\234\263' '\342\234\275' '\302\267'; do
+        sep="$(command printf "$frame") Thinking… (12s ${dot} esc to interrupt)"
+        assert_equals "queued" \
+            "$(_pane_e_class "${queued_line}"$'\n'"$sep"$'\n'"$tip""$composer_tail")" \
+            "marker B: spinner frame $frame between Queued and composer is a separator"
+    done
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'"${star} Working…""$composer_tail")" \
+        "a spinner-glyph line with no (...) run is not the spinner"
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'"* note (see above)""$composer_tail")" \
+        "a markdown bullet with parens is not the spinner (breaks adjacency)"
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'"${dot} item (x)""$composer_tail")" \
+        "a middle-dot bullet with parens is not the spinner (breaks adjacency)"
+    # The scan's two ends. A Queued line BELOW the composer (stale chrome) is not
+    # above it, so it cannot count; and a queued block whose separators reach an
+    # OLDER transcript prompt line, not the composer, is reset by the last-glyph
+    # rule (`at_glyph` is taken at the composer, the pane's LAST glyph line).
+    assert_equals "empty" \
+        "$(_pane_e_class "${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"${queued_line}"$'\n'"  ⏵⏵ auto mode on (shift+tab to cycle)")" \
+        "a Queued line below the composer does not count"
+    assert_equals "empty" \
+        "$(_pane_e_class "${queued_line}"$'\n'$'\n'"$rule"$'\n'"${glyph} an older prompt"$'\n'"some output""$composer_tail")" \
+        "a queued block adjacent to an OLDER prompt line, not the composer, does not count"
+    # ...and with ordinary transcript output after the Queued line instead.
+    assert_equals "empty" \
+        "$(_pane_e_class "${glyph} an earlier message"$'\n'"${queued_line}"$'\n'"Ran 3 tests, all passed"$'\n'$'\n'"$rule"$'\n'"${esc}[39m${glyph}${nbsp} ${esc}[39m"$'\n'"$rule")" \
+        "marker B: transcript output after the Queued line breaks adjacency"
 
     # The unrelated classes are unchanged.
     assert_equals "empty" "$(_pane_e_class "${esc}[39m${glyph}${nbsp} ${esc}[39m")" \
