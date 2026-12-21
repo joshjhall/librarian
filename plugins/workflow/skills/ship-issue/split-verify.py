@@ -74,6 +74,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from loc_engine import (  # noqa: E402
+    ATTR_TEST_RE,
     COMMENT_RE,
     RESERVED_UNIT_NAME,
     TEST_REGION_RE,
@@ -208,8 +209,8 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     have opened a string the guard sits inside, and quote state cannot be
     tracked by counting (a delimiter quoted as a one-line literal is odd too).
     Any other column-zero line keeps the span open, so the members and body
-    after it stay demanded (the column-zero line itself is not body: only a
-    space- or tab-led line is, in both runtimes).
+    after it stay demanded, and the column-zero line itself is body too
+    (#1546; see test_container_body for the shapes that are not).
 
     START: a formatter-wrapped header (`class TestFoo(` / bases / `):`) puts
     its base list on indented lines that are header, not body, and the move
@@ -412,6 +413,9 @@ def significant_line(line: str) -> str | None:
     t = line.strip(" \t\r").replace("\t", " ")
     if not t or t in ("{", "}", "};"):
         return None
+    # A lone form feed is the page-break convention, not content (#1546).
+    if not t.strip(" \r\f\v"):
+        return None
     # A bare leading `*` is NOT a comment marker: `*counter += 1;` is a real
     # statement. Only `//` and `/*` open a comment; a block comment's `* ...`
     # continuation lines are compared as content, which can only over-report.
@@ -429,10 +433,47 @@ def line_counts(lines: list[str]) -> dict[str, int]:
     return out
 
 
+# One attribute's opening, per language (#1546): a decorator NAME, or rs `#[`.
+ATTRIBUTE_RE = {
+    "py": re.compile(r"@[A-Za-z_][A-Za-z0-9_.]*"),
+    "swift": re.compile(r"@[A-Za-z_][A-Za-z0-9_.]*"),
+    "rs": re.compile(r"#(?=\[)"),
+}
+
+
+def scan_attributes(line: str, lang: str, depth: int) -> int:
+    """Bracket depth after LINE, or -1 when LINE holds more than attributes.
+
+    DEPTH is the depth LINE starts at. At depth zero only a further attribute
+    or a trailing comment may follow, so `@MainActor var x = f()` is -1.
+    Brackets are counted, not parsed. Mirrors scan_attributes() in the bash
+    twin.
+    """
+    i = 0
+    while True:
+        if depth == 0:
+            line = line[i:].lstrip(" \t\r")
+            if not line or line.startswith("#" if lang == "py" else "//"):
+                return 0
+            m = ATTRIBUTE_RE[lang].match(line)
+            if m is None:
+                return -1
+            i = m.end()
+            if lang != "rs" and line[i : i + 1] != "(":
+                continue
+        if i >= len(line):
+            return depth
+        if line[i] in "([{":
+            depth += 1
+        elif line[i] in ")]}":
+            depth -= 1
+        i += 1
+
+
 def test_container_body(
     lines: list[str], lang: str, units: list
 ) -> dict[str, list[str]]:
-    """Significant indented body lines of each test container (#1497, #1509).
+    """Significant body lines of each test container (#1497, #1509, #1546).
 
     Same container selection and span as test_container_members(). Names alone
     cannot see content that is not a unit — test cases written as macro
@@ -440,16 +481,81 @@ def test_container_body(
     named member moved would read as preserved. The body lines close that gap.
     Pass container_view()'s lines, so a py member header is compared without
     the `self` parameter the method-to-function move removes.
+
+    COLUMN-ZERO LINES ARE BODY TOO (#1546). A statement at column zero inside
+    the span (a module statement between a py class and the next unit, a
+    form-feed-led line) was demanded by neither runtime, so a split dropping
+    it verified under LOC conservation's tolerance: a hidden loss. Three
+    column-zero shapes stay out, as in the bash twin:
+    - a unit-header line the span does not end at (nameless, or a reserved
+      name);
+    - a line holding only a test attribute (`#[cfg(test)]`, `@Test`), which
+      marks the NEXT unit and is dropped when an rs module is dissolved;
+    - an ATTRIBUTE RUN that ends directly at a unit header, since it decorates
+      THAT unit. Its lines hold only attributes (scan_attributes); it
+      continues over any line while its brackets are unclosed, and it is
+      dropped only when they balance at the header. Otherwise every line of it
+      is body.
+    KNOWN over-reports: a column-zero py `#` comment and an rs `} // end`
+    line are body, since significant_line() keeps them (as it does indented
+    ones); a blank or comment line between a decorator and its header ends the
+    run; so does a decorator that is not a plain dotted call (`@a(b).c(d)`).
+    KNOWN LIMIT: a quoted opener that a later quoted closer happens to
+    rebalance right before a header would hide the lines between them.
+    Column zero is "not led by a space or tab", the bash `^[ \t]` byte for
+    byte, never str.isspace() (#1536).
     """
     out: dict[str, list[str]] = {}
+    unit_rx = UNIT_RE.get(lang)
+    attr_rx = ATTR_TEST_RE.get(lang)
+
+    def column_zero(line: str) -> bool:
+        return line[:1] not in (" ", "\t")
+
+    def is_header(line: str) -> bool:
+        return unit_rx is not None and bool(unit_rx.match(line))
+
+    def opens_run(line: str) -> bool:
+        # A one-line `@MainActor class X` holds more than attributes: -1.
+        return line.startswith(("@", "#[")) and scan_attributes(line, lang, 0) >= 0
+
+    def is_test_attribute(line: str) -> bool:
+        return (
+            attr_rx is not None
+            and bool(attr_rx.search(line))
+            and scan_attributes(line, lang, 0) == 0
+        )
+
+    def scan_run(i: int, end: int) -> tuple[int, bool]:
+        """(first index after the run opened at I, does it decorate a unit)."""
+        depth = scan_attributes(lines[i], lang, 0)
+        j = i + 1
+        while j < end and not is_header(lines[j]):
+            if depth == 0 and not opens_run(lines[j]):
+                return j, False
+            after = scan_attributes(lines[j], lang, depth)
+            if after < 0:
+                return j, False
+            depth = after
+            j += 1
+        return j, depth == 0 and j < len(lines) and is_header(lines[j])
+
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
-        for line in lines[start:end]:
-            if line[:1] not in (" ", "\t"):  # bash `^[ \t]`, not isspace (#1536)
-                continue
-            t = significant_line(line)
-            if t is not None:
-                body.append(t)
+        i = start
+        while i < end:
+            # A run is taken or dropped WHOLE, never re-opened at its second
+            # line, as the bash buffer does.
+            j, decorates = i + 1, False
+            if opens_run(lines[i]):
+                j, decorates = scan_run(i, end)
+            for line in lines[i:j] if not decorates else []:
+                if column_zero(line) and (is_header(line) or is_test_attribute(line)):
+                    continue
+                t = significant_line(line)
+                if t is not None:
+                    body.append(t)
+            i = j
     return out
 
 

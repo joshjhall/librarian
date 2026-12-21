@@ -569,6 +569,8 @@ function sig(line,   t) {
     sub(/[ \t\r]+$/, "", t)
     gsub(/\t/, " ", t)
     if (t == "" || t == "{" || t == "}" || t == "};") return ""
+    # A lone form feed is the page-break convention, not content (#1546).
+    if (t ~ /^[ \r\f\013]*$/) return ""
     # Not a bare leading `*`: `*counter += 1;` is a statement (see the .py).
     if (t ~ /^(\/\/|\/\*|use |pub use )/) return ""
     return t
@@ -584,23 +586,91 @@ line_counts() {
 }
 
 # test_container_body FILE LANG — `container<TAB>line` for every significant
-# indented body line of a test container (#1497, #1509). Mirrors
+# body line of a test container (#1497, #1509). Mirrors
 # test_container_body() in the .py port; the container walk is the same as
 # test_container_members() above. Names alone cannot see content that is not a
 # unit (macro-invocation test cases), so the body lines close that gap. Pass
 # container_view()'s output, so a py member header is compared without `self`.
+# A column-zero line in the span is body too (#1546), except a unit header, a
+# lone test attribute, and an attribute run ending at a unit header; the .py
+# docstring has the rules. A run is buffered (held_box/held_line) while it
+# lasts: a header reached with its brackets balanced discards it, anything
+# else (or EOF) prints it under its container.
 test_container_body() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK
 $SV_SIG_AWK"'
+    # scan_attributes(): mirrors the .py helper (depth after LINE, or -1 when
+    # it holds more than attributes). LINE and D are by-value copies.
+    function scan_attributes(line, lang, d,   i, c) {
+        i = 1
+        while (1) {
+            if (d == 0) {
+                line = substr(line, i)
+                sub(/^[ \t\r]+/, "", line)
+                if (line == "") return 0
+                if (lang == "py" ? line ~ /^#/ : line ~ /^\/\//) return 0
+                if (lang == "rs") {
+                    if (substr(line, 1, 2) != "#[") return -1
+                    i = 2
+                } else {
+                    if (!match(line, /^@[A-Za-z_][A-Za-z0-9_.]*/)) return -1
+                    i = RLENGTH + 1
+                    if (substr(line, i, 1) != "(") continue
+                }
+            }
+            if (i > length(line)) return d
+            c = substr(line, i, 1)
+            if (index("([{", c)) d++
+            else if (index(")]}", c)) d--
+            i++
+        }
+    }
+    function opens_run(line, lang) {
+        return line ~ /^(@|#\[)/ && scan_attributes(line, lang, 0) >= 0
+    }
+    # end_run(): close the open run, printing its lines unless DISCARD.
+    function end_run(discard,   i) {
+        if (!discard) for (i = 1; i <= held; i++) print held_box[i] "\t" held_line[i]
+        held = 0; run = 0; depth = 0
+    }
+    # buffer_line(): hold LINE for the open container until the run resolves.
+    # A lone column-zero test attribute is never body, but always marks.
+    function buffer_line(line, lang,   t) {
+        if (line !~ /^[ \t]/ && is_attr_test(line, lang)) {
+            pending = 1
+            if (scan_attributes(line, lang, 0) == 0) return
+        }
+        t = sig(line)
+        if (t != "") { held++; held_box[held] = box; held_line[held] = t }
+    }
+    END { end_run(0) }
     {
-        if (box != "" && box_ends($0, lang)) box = ""
+        if (box != "" && box_ends($0, lang)) { end_run(0); box = "" }
+        if (run) {
+            if (is_unit_header($0, lang)) end_run(depth == 0)
+            else {
+                after = (depth > 0 || opens_run($0, lang)) ? scan_attributes($0, lang, depth) : -1
+                if (after >= 0) { depth = after; buffer_line($0, lang); next }
+                end_run(0)
+            }
+        }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             is_hdr = is_unit_header($0, lang)
-            if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
-            if (!is_hdr) next
+            if (is_attr_test($0, lang)) pending = 1
+            if (box != "" && !hdrwrap && opens_run($0, lang)) {
+                run = 1
+                depth = scan_attributes($0, lang, 0)
+                buffer_line($0, lang)
+                next
+            }
+            if (!is_hdr) {
+                # Column-zero statement inside the span: body (#1546).
+                if (box != "" && !hdrwrap) { t = sig($0); if (t != "") print box "\t" t }
+                next
+            }
             nm = unit_name($0, lang)
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
