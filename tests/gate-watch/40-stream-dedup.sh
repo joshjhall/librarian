@@ -391,12 +391,17 @@ test_foreign_qualified_gate_not_ghost_filtered() {
         command printf '{"ts":"%s","golem":"golem-5","repo":"repoX-9","event":"gate","message":"foreign gate"}\n' "$ts"
         command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"local ghost"}\n' "$ts"
     } >"$tmp/repo/.worktrees/.status/feed.jsonl"
-    # Membership is by whole key: a foreign key that is a strict suffix of the
-    # local one is still foreign, so its gate is surfaced, not trace-probed.
+    # Membership is by whole key: a foreign key that is a strict suffix or a
+    # strict prefix of the local one is still foreign, so its gate is surfaced,
+    # not trace-probed (one per side of the space-delimited match).
     local local_key
     local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/repo")" || return 1
-    command printf '{"ts":"%s","golem":"golem-4","repo":"%s","event":"gate","message":"suffix key"}\n' \
-        "$ts" "${local_key#?}" >>"$tmp/repo/.worktrees/.status/feed.jsonl"
+    {
+        command printf '{"ts":"%s","golem":"golem-4","repo":"%s","event":"gate","message":"suffix key"}\n' \
+            "$ts" "${local_key#?}"
+        command printf '{"ts":"%s","golem":"golem-2","repo":"%s","event":"gate","message":"prefix key"}\n' \
+            "$ts" "${local_key%?}"
+    } >>"$tmp/repo/.worktrees/.status/feed.jsonl"
     _gw_qual_stub_bin "$tmp/stub-bin"
 
     _gw_qual_run "$tmp/repo" "$tmp/stub-bin"
@@ -407,6 +412,8 @@ test_foreign_qualified_gate_not_ghost_filtered() {
         "a bare local gate with no trace is still dropped as a ghost (#446)"
     assert_contains "$QUAL_OUT" "golem-4@${local_key#?}"$'\t'"suffix key" \
         "a foreign key that is a suffix of the local key is not matched as local"
+    assert_contains "$QUAL_OUT" "golem-2@${local_key%?}"$'\t'"prefix key" \
+        "a foreign key that is a prefix of the local key is not matched as local"
 }
 
 # AC2, on a REAL submodule: golem-notify.sh's inline key derives from
@@ -493,6 +500,15 @@ test_submodule_hook_key_keeps_ghost_filter() {
         "the same diverged key with a live local trace is kept"
     assert_contains "$QUAL_OUT" "golem-7@repoX-9"$'\t'"foreign 7" \
         "a foreign golem-7 is not judged by the local golem-7's (absent) trace"
+
+    # The alias derives from the READER's cwd: from the superproject root the
+    # common dir is <super>/.git, so the hook key is not provably local there and
+    # the same ghost is surfaced — the fail-toward-surfacing direction, pinned so
+    # a later change cannot flip it to a silent drop.
+    _gw_qual_run "$sup" "$tmp/stub-bin"
+    assert_equals "0" "$QUAL_RC" "--once exits 0 from the superproject root"
+    assert_contains "$QUAL_OUT" "golem-7@$hook_key" \
+        "from the superproject the submodule hook key is not local, so its gate is surfaced"
 }
 
 # AC2, no resolvable local key: from a cwd that is no git repo, golem_repo_id
