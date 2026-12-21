@@ -84,6 +84,10 @@
 #      the sleep as a tracked child, then touches $ready. The parent signals
 #      only after $ready exists, and the trap reaps the sleep. Measured after
 #      the fix: 0 leaked traps and 0 orphans. Full account in the repo copy.
+#      The $ready wait is bounded by a poll budget, not by `kill -0` (#1508):
+#      a stopped watcher answers it forever, and a reaped pid can be reused. It
+#      yields after 2000 spins and KILLs the watcher past about the bound. A
+#      CONT follows the TERM, so a watcher stopped after $ready still exits.
 #
 # bash-3.2 clean, per CLAUDE.md § Runtime policy.
 
@@ -169,10 +173,52 @@ bounded_run() {
     wait "$pid" 2>/dev/null || rc=$?
 
     # Note (5): signal the watcher only once it has published $ready. The wait is
-    # the watcher's fork-and-setup time (microseconds to a few ms). `kill -0`
-    # ends it if the watcher is already gone.
-    while [ ! -e "$ready" ] && command kill -0 "$watcher" 2>/dev/null; do :; done
-    command kill -TERM "$watcher" 2>/dev/null
+    # the watcher's fork-and-setup time: measured at most 44 spins idle and 1287
+    # under 16-way load, about 6us each. So the first 2000 spins are pure, and
+    # only a slower handshake starts yielding. The BOUND is a poll budget of
+    # about the bound (#1508): `kill -0` is only a fast exit for a watcher that
+    # died, because a reaped pid can be reused, and a STOPPED watcher answers
+    # `kill -0` forever. A reused pid is still followed until the budget runs
+    # out and then KILLed. That needs the pid to wrap between two probes and the
+    # new process to outlive the bound: bounded now, where it was open.
+    #
+    # POSIX sh on purpose: the justfile sources this file under dash. So no
+    # $SECONDS, which dash lacks, and no `10#`: the integer part's leading zeros
+    # are stripped instead, because `08` is a valid sleep but an octal error.
+    local spins=0 capped="" polls="${secs%%.*}"
+    polls="${polls#"${polls%%[!0]*}"}"
+    case "$polls" in '' | *[!0-9]*) polls=0 ;; esac
+    # 100 polls of 10ms per second of bound, plus one second of slack.
+    polls=$(((polls + 1) * 100))
+    while [ ! -e "$ready" ] && command kill -0 "$watcher" 2>/dev/null; do
+        spins=$((spins + 1))
+        [ "$spins" -gt 2000 ] || continue
+        [ "$polls" -gt 0 ] || {
+            capped=1
+            break
+        }
+        # A sleep with no fractional support costs a whole second, so it is
+        # charged as one.
+        if command sleep 0.01 2>/dev/null; then
+            polls=$((polls - 1))
+        else
+            command sleep 1
+            polls=$((polls - 100))
+        fi
+    done
+    if [ -e "$ready" ]; then
+        # Setup is over, so the TERM trap is armed. CONT lets a STOPPED watcher
+        # act on that TERM; without it the wait below blocks until it resumes.
+        command kill -TERM "$watcher" 2>/dev/null
+        command kill -CONT "$watcher" 2>/dev/null
+    elif [ -n "$capped" ]; then
+        # Alive but still not set up at the cap. KILL runs no trap, so it is
+        # safe in the fork window, and it ends a stopped watcher. The cost is
+        # that the watcher's sleep, if it started one, is orphaned. A watcher
+        # that `kill -0` found dead gets no signal: its pid may already be
+        # someone else's.
+        command kill -KILL "$watcher" 2>/dev/null
+    fi
     wait "$watcher" 2>/dev/null || :
 
     [ -e "$mark" ] && rc=124
