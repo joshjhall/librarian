@@ -44,8 +44,8 @@
 #
 #   3. Killing the watcher does NOT kill the `sleep` it is blocked in. That
 #      sleep was orphaned to live out its remaining seconds, and note (5) now
-#      reaps it. On the timeout path the 2s escalation sleep can still be
-#      orphaned. It holds no descriptors once (1) is in place, which is why the
+#      reaps it, along with the 2s escalation sleep on the timeout path. An
+#      orphan held no descriptors once (1) was in place, which is why the
 #      redirect in (1) is load-bearing rather than cosmetic.
 #
 #   4. THE BOUND MUST COVER THE CAPTURE, NOT ONLY THE PROCESS (#961). Note (1)
@@ -127,7 +127,13 @@ bounded_run() {
         trap '[ -z "$s" ] || command kill -KILL "$s" 2>/dev/null; exit 0' TERM
         command sleep "$secs" &
         s=$!
-        : >"$ready"
+        # No $ready means the parent's spin below only ends when this watcher
+        # dies. So a failed write ends the watcher now, and degrades to
+        # unbounded-but-correct instead of holding the parent for the bound.
+        : >"$ready" || {
+            command kill -KILL "$s" 2>/dev/null
+            exit 0
+        }
         # `|| exit 0` is load-bearing, not defensive noise. If `sleep` is absent
         # or fails, it returns IMMEDIATELY — and without this guard the watcher
         # would fall straight through to mark-and-kill, so EVERY command would be
@@ -142,7 +148,13 @@ bounded_run() {
         # observe the death without the reason.
         : >"$mark"
         command kill -TERM "$pid" 2>/dev/null
-        command sleep 2
+        # The escalation sleep is tracked too. Bash runs a trap only after the
+        # current FOREGROUND command, so a plain `sleep 2` here would make the
+        # parent's teardown TERM wait out the full 2s on every timed-out call.
+        command sleep 2 &
+        s=$!
+        wait "$s" || exit 0
+        s=""
         command kill -KILL "$pid" 2>/dev/null
     ) >/dev/null 2>&1 &
     watcher=$!

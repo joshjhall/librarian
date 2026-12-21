@@ -269,9 +269,9 @@ test_watcher_teardown_runs_no_inherited_exit_trap() {
 
 # Each fast call used to leave its watcher's `sleep SECS` orphaned for the
 # full bound. 1500 calls left 496 live sleeps (246 with a bare KILL), which is
-# enough to pressure a per-user process limit. SECS is unique to this run, so
-# only this case's sleeps are counted. They are listed with `ps -A -o args=`,
-# which BSD and procps both support.
+# enough to pressure a per-user process limit. SECS mixes this shell's pid with
+# $RANDOM, so only this run's sleeps are counted and cleaned up. They are
+# listed with `ps -A -o args=`, which BSD and procps both support.
 #
 # MUTATION-VERIFIED: the old teardown leaves about a third of these sleeps alive.
 test_watcher_sleep_is_reaped() {
@@ -279,7 +279,7 @@ test_watcher_sleep_is_reaped() {
         skip_test "timeout(1) unavailable to bound the TEST itself"
         return 0
     fi
-    local secs=$((7000 + $$ % 1000)) out n
+    local secs=$((100000 + ($$ % 1000) * 1000 + RANDOM % 1000)) out n
     out="$(outer_bound 120 "
         source '$BR'
         i=0
@@ -292,6 +292,33 @@ test_watcher_sleep_is_reaped() {
     assert_equals "0" "$n" "no watcher sleep outlives its bounded_run call"
     # Clean up after a regression so the orphans do not outlive the suite.
     [ "$n" = 0 ] || command pkill -fx "sleep $secs" 2>/dev/null || :
+}
+
+# The watcher's TERM trap must not stretch a TIMED-OUT call. Bash runs a trap
+# only after the current foreground command, so an untracked `sleep 2` in the
+# escalation stage held every timeout for SECS+2 (measured: 3s for a 1s
+# bound). SECONDS has 1s resolution, so a 1s bound reads 1-2 and the bug reads
+# 3-4.
+#
+# MUTATION-VERIFIED: an untracked foreground `command sleep 2` in the
+# escalation stage makes this case read 3s.
+test_timeout_is_not_stretched_by_the_watcher() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local out elapsed
+    out="$(outer_bound 30 "
+        source '$BR'
+        start=\$SECONDS
+        bounded_run 1 $REAL_BASH -c 'sleep 30'
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+    ")"
+    assert_contains "$out" "rc=124" "the bound fired"
+    elapsed="${out##*elapsed=}"
+    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    assert_true "[ '$elapsed' -le 2 ]" \
+        "a 1s bound returns within 2s, not SECS+2 (got: $out)"
 }
 
 run_test test_capture_returns_when_a_grandchild_survives \
@@ -312,5 +339,7 @@ run_test test_watcher_teardown_runs_no_inherited_exit_trap \
     "the watcher teardown never runs the caller's EXIT trap (note 5, #1488)"
 run_test test_watcher_sleep_is_reaped \
     "the watcher's sleep is reaped, not orphaned (note 5, #1488)"
+run_test test_timeout_is_not_stretched_by_the_watcher \
+    "a timed-out call is not held for the escalation sleep (note 5, #1488)"
 
 generate_report
