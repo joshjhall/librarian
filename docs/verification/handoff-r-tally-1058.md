@@ -35,6 +35,7 @@ reconstruct it afterwards.
 | ---------- | ----- | --------------------------- | -------------- | --- | ----------------------------------- |
 | 2026-09-16 | #1056 | —                           | —              | 3   | read state file, plan, and corpus   |
 | 2026-12-21 | #1552 | 185541                      | 106            | 4   | skills, state file, PR and CI state |
+| 2026-12-21 | #1551 | 187471                      | 107            | 3   | issue, state file, skill companions |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
