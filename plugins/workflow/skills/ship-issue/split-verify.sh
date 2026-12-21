@@ -593,7 +593,7 @@ line_counts() {
 # container_view()'s output, so a py member header is compared without `self`.
 # A column-zero line in the span is body too (#1546), except a unit header, a
 # lone test attribute, and an attribute run ending at a unit header; the .py
-# docstring has the rules. A run is buffered (db/dl) while it lasts: a header
+# docstring has the rules. A run is buffered (held_box/held_line) while it lasts: a header
 # reached with its brackets balanced discards it, anything else (or EOF)
 # prints it under its container.
 test_container_body() {
@@ -634,8 +634,8 @@ $SV_SIG_AWK"'
     }
     # end_run(): close the open run, printing its lines unless DISCARD.
     function end_run(discard,   i) {
-        if (!discard) for (i = 1; i <= nd; i++) print db[i] "\t" dl[i]
-        nd = 0; run = 0; depth = 0
+        if (!discard) for (i = 1; i <= held; i++) print held_box[i] "\t" held_line[i]
+        held = 0; run = 0; depth = 0
     }
     # buffer_line(): hold LINE for the open container until the run resolves.
     # A lone column-zero test attribute is never body, but always marks.
@@ -645,7 +645,7 @@ $SV_SIG_AWK"'
             if (scan_attributes(line, lang, 0) == 0) return
         }
         t = sig(line)
-        if (t != "") { nd++; db[nd] = box; dl[nd] = t }
+        if (t != "") { held++; held_box[held] = box; held_line[held] = t }
     }
     END { end_run(0) }
     {
