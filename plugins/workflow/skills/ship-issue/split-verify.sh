@@ -399,20 +399,55 @@ unit_names() {
     ' "$1"
 }
 
+# SV_BOX_AWK — is_box(): does a column-zero TEST unit header open a test
+# CONTAINER (#1497 rs, #1509 py/swift)? The awk twin of TEST_CONTAINER_HEADER_RE
+# in the .py port; the caller has already established the unit is a test (an
+# attribute, or is_test_header), so this reads the header SHAPE only. A Swift
+# name must be followed by `:`, so `class func testX()` is never a container.
+SV_BOX_AWK='
+function is_box(line, lang) {
+    if (lang == "rs") return line ~ /^(pub(\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+/
+    if (lang == "py") return line ~ /^class[ \t]/
+    if (lang == "swift") return line ~ /(^|[ \t])class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase/
+    return 0
+}
+# box_ends(): does LINE end the open py container early? Call it on EVERY line
+# while a container is open; it records in the global qodd whether any line so
+# far held an odd number of either triple-quote kind, counted per kind. Mirrors
+# the END rule of test_containers() in the .py port, which carries the full
+# reasoning: a py class ends early only at a column-zero `if __name__` guard,
+# and never after an odd-quote line (the guard might sit inside a string).
+# Every doubt keeps the span open, which over-reports and never hides a loss.
+# rs/swift: never early.
+# The header handler resets qodd (and sets hdrwrap, the START rule) per box.
+function box_ends(line, lang,   closes, t, q) {
+    if (lang != "py") return 0
+    closes = !qodd && line ~ /^if[ \t]+__name__/
+    t = line
+    q = gsub(/"""/, "", t)
+    t = line
+    if (q % 2 || gsub(/[\047][\047][\047]/, "", t) % 2) qodd = 1
+    return closes
+}'
+
 # test_container_members FILE LANG — `container<TAB>member` for every unit
-# nested inside an inline Rust test MODULE (#1497). Mirrors
+# nested inside a test CONTAINER: an inline Rust test MODULE (#1497), a py
+# `class Test…`, or a Swift XCTestCase class (#1509). Mirrors
 # test_container_members() in the .py port: the container is a column-zero
-# `#[cfg(test)]`-marked `mod NAME` header, its span runs to the next top-level
+# test unit whose header is_box() accepts, its span runs to the next top-level
 # unit, and EVERY indented unit header in that span is a member (helpers too, so
 # a dropped helper keeps the container reported). A container with no members
 # prints nothing and so vouches for nothing. KNOWN LIMIT, deliberately loud
 # (see the .py docstring): members are collected at every depth, so a module
 # with a helper `struct X` + `impl X { fn new }` is never preserved.
 test_container_members() {
-    [ "$2" = "rs" ] || return 0
-    LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    case "$2" in rs | py | swift) ;; *) return 0 ;; esac
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)
+$SV_BOX_AWK"'
     {
+        if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
+            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             # Same top-level walk as unit_names() above, so the container span
             # ends exactly where the segmenter starts the next unit.
             is_hdr = is_unit_header($0, lang)
@@ -422,11 +457,14 @@ test_container_members() {
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
             box = ""
-            if (pending && $0 ~ /^(pub(\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+/) box = nm
+            qodd = 0
+            if ((pending || is_test_header($0, lang)) && is_box($0, lang)) box = nm
+            # START rule: the base list of a wrapped py header is not body.
+            hdrwrap = (box != "" && lang == "py" && $0 ~ /\([ \t\r]*$/)
             pending = 0
             next
         }
-        if (box == "") next
+        if (box == "" || hdrwrap) next
         s = $0
         sub(/^[ \t]+/, "", s)
         if (!is_unit_header(s, lang)) next
@@ -462,16 +500,20 @@ line_counts() {
 }
 
 # test_container_body FILE LANG — `container<TAB>line` for every significant
-# indented body line of an inline Rust test module (#1497). Mirrors
+# indented body line of a test container (#1497, #1509). Mirrors
 # test_container_body() in the .py port; the container walk is the same as
 # test_container_members() above. Names alone cannot see content that is not a
-# unit (macro-invocation test cases), so the body lines close that gap.
+# unit (macro-invocation test cases), so the body lines close that gap. Pass
+# container_view()'s output, so a py member header is compared without `self`.
 test_container_body() {
-    [ "$2" = "rs" ] || return 0
+    case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
+$SV_BOX_AWK
 $SV_SIG_AWK"'
     {
+        if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
+            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             is_hdr = is_unit_header($0, lang)
             if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
             if (!is_hdr) next
@@ -479,13 +521,69 @@ $SV_SIG_AWK"'
             if (nm == "") next
             if (is_reserved_name(nm, lang)) { pending = 0; next }
             box = ""
-            if (pending && $0 ~ /^(pub(\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+/) box = nm
+            qodd = 0
+            if ((pending || is_test_header($0, lang)) && is_box($0, lang)) box = nm
+            # START rule: the base list of a wrapped py header is not body.
+            hdrwrap = (box != "" && lang == "py" && $0 ~ /\([ \t\r]*$/)
             pending = 0
             next
         }
-        if (box == "") next
+        if (box == "" || hdrwrap) next
         t = sig($0)
         if (t != "") print box "\t" t
+    }
+    ' "$1"
+}
+
+# container_view FILE LANG — FILE with each py test-container member header
+# minus `self` (#1509), including the lone `self,` line of a formatter-wrapped
+# signature: a method moved to a function loses it. KNOWN LIMITS as in the .py
+# PY_RECV_* note (annotated receiver, classmethod decorator). Mirrors
+# container_view() in the .py port. The ONE place the normalization happens:
+# the body rule reads BOTH the container body and the original's line counts
+# from this view, since normalizing only the body would demand the rewritten
+# header zero times — a vacuous check. Every other language prints FILE as-is.
+container_view() {
+    if [ "$2" != "py" ]; then
+        command cat "$1"
+        return
+    fi
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)
+$SV_BOX_AWK"'
+    {
+        if (box != "" && box_ends($0, lang)) box = ""
+        if ($0 !~ /^[ \t]/) {
+            print
+            wrapped = 0
+            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
+            is_hdr = is_unit_header($0, lang)
+            if (!is_hdr) next
+            nm = unit_name($0, lang)
+            if (nm == "") next
+            if (is_reserved_name(nm, lang)) next
+            qodd = 0
+            box = (is_test_header($0, lang) && is_box($0, lang)) ? nm : ""
+            hdrwrap = (box != "" && $0 ~ /\([ \t\r]*$/)
+            next
+        }
+        ln = $0
+        if (box != "" && !hdrwrap) {
+            s = ln
+            sub(/^[ \t]+/, "", s)
+            t = ln
+            sub(/^[ \t\r]+/, "", t)
+            sub(/[ \t\r]+$/, "", t)
+            hdr = is_unit_header(s, lang)
+            # The receiver of a formatter-wrapped signature sits alone on the
+            # line DIRECTLY after a header ending in `(`; blank it there only.
+            if (wrapped && (t == "self" || t == "self,")) ln = ""
+            else if (hdr) {
+                sub(/\([ \t]*self[ \t]*\)/, "()", ln)
+                sub(/\([ \t]*self[ \t]*,[ \t]*/, "(", ln)
+            }
+            wrapped = (hdr && t ~ /\($/) ? 1 : 0
+        }
+        print ln
     }
     ' "$1"
 }
@@ -541,7 +639,8 @@ RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
 PRESERVED_FILE="$(command mktemp)"
 LINES_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$PRESERVED_FILE" "$LINES_FILE"' EXIT
+ORIG_VIEW_FILE="$(command mktemp)"
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
@@ -591,9 +690,12 @@ test_container_members "$ORIGINAL" "$ORIG_LANG" |
 # b (body) so one awk pass can compare the three counts.
 if [ -s "$PRESERVED_FILE" ]; then
     {
-        line_counts "$ORIGINAL" | command sed 's/^/o\t/'
+        # Both sides from container_view() (#1509): a py header rewritten to
+        # drop `self` is demanded at its real count, not at zero.
+        container_view "$ORIGINAL" "$ORIG_LANG" >"$ORIG_VIEW_FILE"
+        line_counts "$ORIG_VIEW_FILE" | command sed 's/^/o\t/'
         line_counts "${RESULTS[@]}" | command sed 's/^/r\t/'
-        test_container_body "$ORIGINAL" "$ORIG_LANG" | command sed 's/^/b\t/'
+        test_container_body "$ORIG_VIEW_FILE" "$ORIG_LANG" | command sed 's/^/b\t/'
     } >"$LINES_FILE"
     LC_ALL=C command awk -F '\t' '
     FILENAME == ARGV[1] { keep[$0] = 1; next }
