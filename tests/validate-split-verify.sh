@@ -1136,6 +1136,18 @@ test_column_zero_container_body_is_demanded() {
             "py: a dropped decorator run not ending at a header is a loss: $tail_ (#1546)"
     done
 
+    # KNOWN over-report, pinned so it is a recorded choice and not drift: a
+    # column-zero `#` comment in the span is body (significant_line() drops
+    # only `//`/`/*` comments), so dropping one reads as a loss.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n\n\n'
+        command printf '# --- helpers ---\n\n\ndef other():\n    return 1\n'
+    } >"$dir/before-comment.py"
+    run_verify "$dir/before-comment.py" "$dir/tests/test_stray.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestA" \
+        "py: KNOWN over-report: a dropped column-zero # comment reads as a loss (#1546)"
+
     # rs: a non-test attribute stacked on the next module's #[cfg(test)].
     {
         command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
