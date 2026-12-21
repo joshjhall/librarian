@@ -76,6 +76,7 @@ run_fragment_test test_cross_repo_resolved_is_targeted "A resolved for repo A cl
 run_fragment_test test_repo_less_line_is_a_wildcard "Repo-less legacy lines match every repo of their golem (#1527)"
 run_fragment_test test_local_repo_prints_bare_id "This checkout's repo prints bare; another repo is qualified (#1527)"
 run_fragment_test test_hostile_repo_cannot_split_tsv "A hostile repo value cannot split the snapshot TSV (#1527)"
+run_fragment_test test_liveness_gated_by_qualified_id "Liveness: a gate under a non-local repo key still reads gated (#1527)"
 run_fragment_test test_golem_question_sentinel_excluded "Orphan golem-? sentinel is filtered while a real gate still surfaces (#323)"
 run_fragment_test test_jq_absent_is_silent_noop "jq absent from PATH: --once is a silent no-op despite a fresh gate"
 run_fragment_test test_liveness_fresh_is_alive "Liveness: fresh-activity golem reports alive (process up), not 'advancing'"

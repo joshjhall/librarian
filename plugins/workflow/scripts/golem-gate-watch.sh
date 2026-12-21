@@ -1043,7 +1043,12 @@ liveness_snapshot() {
         local g rest
         while IFS=$'\t' read -r g rest; do
             [ -z "$g" ] && continue
-            n="${g#golem-}"
+            # Bare id (#1527): a gate stamped with a key other than this
+            # checkout's (a submodule's hook-derived key, or no local key at
+            # all) is printed qualified, but still names a golem enumerated
+            # here — report it gated, never stalled, as before the qualifier.
+            n="$(_bare_golem "$g")"
+            n="${n#golem-}"
             _set_has "$gated" "$n" || gated="${gated}${n} "
         done < <(feed_snapshot "$feed")
     fi

@@ -291,3 +291,20 @@ test_hostile_repo_cannot_split_tsv() {
     assert_contains "$SNAP_OUT" "golem-8@evilxy	m8" "a tab/space in repo is stripped, keeping one TSV id column"
     assert_contains "$SNAP_OUT" "golem-9	m9" "a non-string repo reads as absent (bare id)"
 }
+
+# Liveness (#1527): a golem whose gate line carries a repo key other than this
+# checkout's prints qualified in the BLOCKED feed, but the liveness sweep must
+# still report the golem enumerated here as gated, never as a stall.
+test_liveness_gated_by_qualified_id() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    GW_MODE=--once-liveness _run_once_snapshot 999999999999 \
+        '{"golem":"golem-16","repo":"repoB-2","event":"gate","message":"push gate","ts":"2026-06-27T10:00:00Z"}'
+
+    assert_equals "0" "$SNAP_RC" "--once-liveness exits 0"
+    assert_contains "$SNAP_OUT" "golem-16"$'\t'"gated — awaiting decision (not a stall)" \
+        "a gate under a non-local repo key still marks the golem gated"
+}
