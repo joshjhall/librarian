@@ -194,15 +194,17 @@ reduce_chain() {
 # probe — one read, for wl_main. Runs inside `$(probe) || exit 3` where set -e
 # is OFF, so every step that can fail carries its own exit.
 probe() {
-    local chain polled result runs detail
+    local chain polled result runs detail rc=0
     chain="$(fetch_chain)" || exit 3
-    # A run created between two page reads shifts the list, so the chain comes up
-    # short of total_count. Read a multi-page chain once more before giving up.
-    if ! polled="$(reduce_chain "$chain")"; then
-        case "$chain" in *,*) ;; *) exit 3 ;; esac
+    polled="$(reduce_chain "$chain")" || rc=$?
+    # Reducer exit 4 is a chain short of total_count: a run created between two
+    # page reads shifts the list. Read it once more; any other failure is final.
+    if [ "$rc" -eq 4 ]; then
+        rc=0
         chain="$(fetch_chain)" || exit 3
-        polled="$(reduce_chain "$chain")" || exit 3
+        polled="$(reduce_chain "$chain")" || rc=$?
     fi
+    [ "$rc" -eq 0 ] || exit 3
     result="$(wl_val result "$polled")" || wl_die_tool "reducer printed no result"
     runs="$(wl_val runs "$polled" || true)"
     detail="$(wl_val detail "$polled" || true)"

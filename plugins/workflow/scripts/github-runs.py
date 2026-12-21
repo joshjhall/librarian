@@ -27,7 +27,8 @@ Pagination: the chain must be COMPLETE before it is reduced — each page but th
 last is full, and the last is short (an empty page after an exactly-full one
 counts). A chain whose last page is still full is incomplete: exit 3, and when
 it already holds M pages that is the page cap. A chain holding fewer distinct
-runs than its last page's `total_count` is incomplete too: exit 3.
+runs than its last page's `total_count` is incomplete too, but that one is exit
+4: a run created between two page reads causes it, so reading again can fix it.
 
 Reduction rules:
   * Runs from every page are unioned by `id`, then only those whose `head_sha`
@@ -63,7 +64,8 @@ Reduction rules:
 
 Exit codes: 0 ok; 2 usage; 3 unreadable input (bad JSON, an error body, wrong
 shape, a missing or mistyped field, an unknown status/conclusion, or a page
-chain that is incomplete or hit the page cap).
+chain that is incomplete or hit the page cap); 4 a chain short of `total_count`
+(also unreadable, but worth one more read).
 """
 
 from __future__ import annotations
@@ -93,7 +95,11 @@ USAGE = """Usage: github-runs.py rows --page-size N FILE
 
 
 class InputError(Exception):
-    """Input that cannot be read with certainty: always exit 3."""
+    """Input that cannot be read with certainty: exit 3 (ShortChainError: 4)."""
+
+
+class ShortChainError(InputError):
+    """Fewer runs than `total_count`: the list moved while it was being read."""
 
 
 class UsageError(Exception):
@@ -195,7 +201,7 @@ def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
         out.extend(parse_runs(page, f))
     seen = len({r["id"] for r in out})
     if seen < total:
-        raise InputError(f"read {seen} runs but total_count is {total}")
+        raise ShortChainError(f"read {seen} runs but total_count is {total}")
     return out
 
 
@@ -359,6 +365,9 @@ def main(argv: list[str]) -> int:
     except UsageError as exc:
         print(f"github-runs: {exc}\n{USAGE}", file=sys.stderr)
         return 2
+    except ShortChainError as exc:
+        print(f"github-runs: {exc}", file=sys.stderr)
+        return 4
     except Exception as exc:  # noqa: BLE001 — the exit-code contract is the point
         # InputError, and the backstop: an exception nobody anticipated must
         # still be exit 3, because an uncaught one exits 1, which the waiter

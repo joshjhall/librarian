@@ -176,6 +176,16 @@ test_wait_merged_multi_page() {
     wfx "$(wm_ep 1 2)" "$(wm_page 3 "$late" "$WM_DEPLOY_OK")" .2
     LIBRARIAN_WAIT_GH_PAGE_SIZE=2 run_wm
     assert_exit 0 "$RC" "a chain that is whole on the second read passes: $ERR"
+
+    # Only a short chain is read again: an unreadable one is final, even though
+    # a second read would pass here.
+    new_case
+    wfx "$(wm_ep 1 2)" "$(wm_page 3 "$WM_DEPLOY_OK" "$WM_OK")"
+    wfx "$(wm_ep 2 2)" "$(wm_page 3 "$(wm_run 104 12 Late melting null)")"
+    wfx "$(wm_ep 2 2)" "$(wm_page 3 "$late")" .2
+    LIBRARIAN_WAIT_GH_PAGE_SIZE=2 run_wm
+    assert_exit 3 "$RC" "an unknown status -> 3"
+    assert_equals 2 "$(command grep -c 'gh api' "$WF_FX/calls")" "... without a second read"
 }
 
 # --- usage ----------------------------------------------------------------------

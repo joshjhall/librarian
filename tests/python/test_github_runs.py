@@ -187,9 +187,9 @@ def test_select_keeps_refs_apart():
     )
 
 
-def test_main_fewer_runs_than_total_count_is_3(tmp_path, capsys):
+def test_main_fewer_runs_than_total_count_is_4(tmp_path, capsys):
     rc, out, err = reduce_main(tmp_path, capsys, [page([run(1)], total=2)])
-    assert (rc, out) == (3, "")
+    assert (rc, out) == (4, "")
     assert "read 1 runs but total_count is 2" in err
 
 

@@ -19,13 +19,15 @@ below share one loop (`scripts/wait-loop.sh`), so they cannot get either wrong.
 
 Substitute `<skill-base-dir>` per `next-issue/worktree-safe-recipes.md` (#815),
 run the recipe **bare**, and read its `key=value` lines. Never wrap it in
-`eval "$(…)"`.
+`eval "$(…)"`. Keep the single quotes when you substitute: an unquoted `&` in a
+URL backgrounds the waiter, and `;` or `$(…)` in a value would run. Refuse a
+value that itself contains a single quote.
 
 ```bash
 <skill-base-dir>/../../scripts/wait-merged.sh --sha {merge_sha} --level {N}
-<skill-base-dir>/../../scripts/wait-container.sh {name} --timeout 300
-<skill-base-dir>/../../scripts/wait-http.sh {url} --status 200,204 --timeout 120
-<skill-base-dir>/../../scripts/wait-cmd.sh --done 0 --pending 1 --timeout 60 --cmd {prog} {arg}
+<skill-base-dir>/../../scripts/wait-container.sh '{name}' --timeout 300
+<skill-base-dir>/../../scripts/wait-http.sh '{url}' --status 200,204 --timeout 120
+<skill-base-dir>/../../scripts/wait-cmd.sh --done 0 --pending 1 --timeout 60 --cmd '{prog}' '{arg}'
 ```
 
 ## The shared contract
