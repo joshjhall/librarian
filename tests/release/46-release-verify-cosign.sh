@@ -118,7 +118,9 @@ test_release_verify_cosign_network_error_unverified() {
         out="$(RV_COSIGN=stub run_verify "$sb")" || rc=$?
         assert_exit 2 "$rc" "transport $i: cosign offline → exit 2, not a failed release"
         assert_contains "$out" "could not reach a verdict (exit 1), so the signature was NOT verified" "transport $i: states the signature was not checked"
-        assert_contains "$out" "tuf refresh failed" "transport $i: quotes cosign's Error line past a leading warning"
+        # The whole line, variant suffix included: the shared prefix alone
+        # would pass all three cases even if the quote dropped the tail.
+        assert_contains "$out" "NOT verified: $msg" "transport $i: quotes cosign's full Error line past a leading warning"
         assert_not_contains "$out" "signature verification FAILED" "transport $i: a network error never reads as a bad signature"
     done
 }
