@@ -108,6 +108,9 @@ test_wait_http_default_request_timeout_fits_the_bound() {
     wfx "${WH_ARGV/--max-time 10/--max-time 8}" 200
     PROBE=09 wh_run
     assert_exit 0 "$RC" "a 09 bound is nine, not bad octal (exit 1): $ERR"
+    wfx "${WH_ARGV/--max-time 10/--max-time 3}" 204
+    wh_run --request-timeout 3 --status 204
+    assert_exit 0 "$RC" "an explicit --request-timeout reaches curl: $ERR"
     PROBE=1 wh_run
     assert_exit 2 "$RC" "a 1 s bound leaves no room for a request"
 }

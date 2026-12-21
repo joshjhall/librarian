@@ -114,6 +114,7 @@ run_fragment_test test_wait_cmd_pending_then_done "wait-cmd: pending then done -
 run_fragment_test test_wait_cmd_code_lists "wait-cmd: multi-code lists"
 run_fragment_test test_wait_cmd_argv_after_cmd "wait-cmd: everything after --cmd is argv, verbatim"
 run_fragment_test test_wait_cmd_usage "wait-cmd: usage errors incl. shell -c refusal -> 2"
+run_fragment_test test_wait_cmd_unstartable_bound_is_tool_error "wait-cmd: a command that was never run -> 3"
 run_fragment_test test_wait_cmd_script_args_are_not_shell_options "wait-cmd: a script keeps its own -c argument"
 run_fragment_test test_wait_cmd_timeout_kills_the_command "wait-cmd: a timed-out command does not survive exit 3"
 run_fragment_test test_wait_cmd_tool_errors "wait-cmd: unmapped code / missing prog / hang -> 3"

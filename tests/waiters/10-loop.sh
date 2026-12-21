@@ -228,6 +228,10 @@ test_loop_usage_errors() {
     assert_exit 2 "$RC" "--timeout '' (a failed substitution) -> 2"
     run_fake --interval -1
     assert_exit 2 "$RC" "--interval -1 -> 2"
+    run_fake --level 3 --elapsed-min x
+    assert_exit 2 "$RC" "--elapsed-min x -> 2"
+    run_fake --level 3 --extensions-used -1
+    assert_exit 2 "$RC" "--extensions-used -1 -> 2"
     run_fake --level 9
     assert_exit 2 "$RC" "a bad --level -> 2 even though the probe would pass"
     run_fake --level banana

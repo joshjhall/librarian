@@ -125,6 +125,7 @@ wl_python_reducer() {
 wl_capture() {
     local out="$1" err="$2"
     shift 2
+    { :; } >"$out.ran" || exit 1
     exec "$@" >"$out" 2>"$err"
 }
 
@@ -135,8 +136,12 @@ wl_capture() {
 wl_bounded() {
     local secs="$1" rc=0
     shift
+    command rm -f "$1.ran"
     bounded_run "$secs" wl_capture "$@" >/dev/null 2>&1 || rc=$?
     [ "$rc" -ne 124 ] || wl_die_tool "$3 gave no answer within ${secs}s"
+    # bounded_run fails with a status of its own (2) when it cannot start the
+    # command, and that must not be read as the command's exit code.
+    [ -e "$1.ran" ] || wl_die_tool "$3 was never run (bounded_run exit $rc; is TMPDIR full or unwritable?)"
     return "$rc"
 }
 

@@ -162,6 +162,20 @@ test_wait_merged_multi_page() {
     LIBRARIAN_WAIT_GH_PAGE_SIZE=2 run_wm
     assert_exit 1 "$RC" "a failure on page 2 is read -> 1"
     assert_contains "$(val detail)" "Pages:completed/failure" "page 2's run is in the detail"
+
+    # A run created between the two page reads: page 2 repeats a run and the
+    # union is short of total_count. The second read of the chain is whole.
+    new_case
+    local late
+    late="$(wm_run 104 12 Late completed '"success"')"
+    wfx "$(wm_ep 1 2)" "$(wm_page 2 "$WM_DEPLOY_OK" "$WM_OK")"
+    wfx "$(wm_ep 2 2)" "$(wm_page 3 "$WM_OK")"
+    LIBRARIAN_WAIT_GH_PAGE_SIZE=2 run_wm
+    assert_exit 3 "$RC" "a chain that stays short -> 3"
+    : >"$WF_FX/calls"
+    wfx "$(wm_ep 1 2)" "$(wm_page 3 "$late" "$WM_DEPLOY_OK")" .2
+    LIBRARIAN_WAIT_GH_PAGE_SIZE=2 run_wm
+    assert_exit 0 "$RC" "a chain that is whole on the second read passes: $ERR"
 }
 
 # --- usage ----------------------------------------------------------------------
@@ -266,6 +280,14 @@ test_wait_merged_platform_autodetect() {
     GIT_DIR="$repo/.git" run_waiter wait-merged.sh --sha "$WM_SHA" --level 3 --interval 1
     assert_exit 0 "$RC" "a GitLab origin dispatches to glab without --platform"
     assert_not_contains "$(command cat "$WF_FX/calls")" "gh api" "gh is never called on a GitLab remote"
+
+    # ... and a GitHub origin -> gh.
+    GIT_DIR="$repo/.git" command git remote set-url origin https://github.com/o/r.git
+    new_case
+    wfx "$(wm_ep 1)" "$(wm_page 1 "$WM_OK")"
+    GIT_DIR="$repo/.git" run_waiter wait-merged.sh --sha "$WM_SHA" --level 3 --interval 1
+    assert_exit 0 "$RC" "a GitHub origin dispatches to gh without --platform: $ERR"
+    assert_not_contains "$(command cat "$WF_FX/calls")" "glab" "glab is never called on a GitHub remote"
 }
 
 # --- tool errors: exit 3, never pending -------------------------------------------

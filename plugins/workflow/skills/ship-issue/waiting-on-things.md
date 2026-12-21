@@ -75,8 +75,9 @@ ceiling. Stderr gets one line per change of `detail`.
   you did not list. Keep `--request-timeout`
   (default 10) below the probe bound.
 - **`wait-cmd.sh --done CODES --pending CODES [--fail CODES] --cmd PROG ARG…`**:
-  runs the argv directly, never through a shell, and refuses `sh -c`. Any exit
-  code you did not map is exit 3.
+  runs the argv directly, never through a shell, and refuses the common `sh -c`
+  spelling (a nudge, not a security boundary: it runs any program you give it).
+  Any exit code you did not map is exit 3.
 
 Something none of these covers is a new waiter on `wait-loop.sh`, not a loop in
 a skill body.

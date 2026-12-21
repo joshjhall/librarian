@@ -22,6 +22,9 @@
 #                       given -c (`--cmd sh -c '…'`, `--cmd bash -ec …`) is
 #                       refused as a usage error: that is a shell string by
 #                       another name. Write a script and pass its path instead.
+#                       This catches the common spelling only (not `env sh -c`,
+#                       nor other shells): it is a nudge, not a security boundary.
+#                       wait-cmd runs whatever program it is given.
 #   One code in two lists is exit 2.
 #
 # Each poll runs the argv: a --done code is pass, --pending pending, --fail

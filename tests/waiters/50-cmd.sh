@@ -128,9 +128,23 @@ test_wait_cmd_usage() {
     [ ! -e "$WF_FX/ran" ] || _fail "a usage error ran the command"
 }
 
-# wait_cmd_tool_error_cases EXPECT — every exit-3 case. The mutation fragment
-# calls it with 9: under a loop that reads a tool error as pending, each case
-# must instead reach the ceiling.
+test_wait_cmd_unstartable_bound_is_tool_error() {
+    # bounded_run exits 2 itself when its mktemp fails, and 2 is mapped here: it
+    # must not be taken for the command's own code. mktemp breaks after poll 1.
+    local p list
+    for list in "--done 0,2 --pending 1" "--done 0 --pending 1,2"; do
+        new_case
+        p="$(wf_path_without)"
+        command printf '#!/bin/sh\n[ ! -e "%s/broken" ] || exit 1\nexec "%s" "$@"\n' \
+            "$WF_FX" "$(type -P mktemp)" >"$p/mktemp"
+        wcmd_script s ": >'$WF_FX/broken'; exit 1"
+        # shellcheck disable=SC2086  # LIST is flag pairs
+        WF_PATH="$p" run_waiter wait-cmd.sh --timeout 5 --interval 0 $list --cmd "$WF_FX/s"
+        assert_exit 3 "$RC" "a command that was never run is a tool error ($list): $ERR"
+        assert_contains "$ERR" "never run" "names the cause"
+    done
+}
+
 test_wait_cmd_script_args_are_not_shell_options() {
     new_case
     wcmd_script s '[ "$*" = "-c 3 -check" ]'
@@ -147,6 +161,9 @@ test_wait_cmd_timeout_kills_the_command() {
     [ ! -e "$WF_FX/survived" ] || _fail "the timed-out command kept running after exit 3"
 }
 
+# wait_cmd_tool_error_cases EXPECT — every exit-3 case. The mutation fragment
+# calls it with 9: under a loop that reads a tool error as pending, each case
+# must instead reach the ceiling.
 wait_cmd_tool_error_cases() {
     local expect="$1"
 

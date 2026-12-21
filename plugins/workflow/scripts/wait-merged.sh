@@ -185,13 +185,24 @@ fetch_chain() {
     command printf '%s' "$files"
 }
 
+# reduce_chain FILES — the reducer's verdict on one comma-joined page chain.
+reduce_chain() {
+    reducer reduce --sha "$sha" --page-size "$PAGE_SIZE" --max-pages "$MAX_PAGES" \
+        ${wf_args[@]+"${wf_args[@]}"} --chain "$1"
+}
+
 # probe — one read, for wl_main. Runs inside `$(probe) || exit 3` where set -e
 # is OFF, so every step that can fail carries its own exit.
 probe() {
     local chain polled result runs detail
     chain="$(fetch_chain)" || exit 3
-    polled="$(reducer reduce --sha "$sha" --page-size "$PAGE_SIZE" \
-        --max-pages "$MAX_PAGES" ${wf_args[@]+"${wf_args[@]}"} --chain "$chain")" || exit 3
+    # A run created between two page reads shifts the list, so the chain comes up
+    # short of total_count. Read a multi-page chain once more before giving up.
+    if ! polled="$(reduce_chain "$chain")"; then
+        case "$chain" in *,*) ;; *) exit 3 ;; esac
+        chain="$(fetch_chain)" || exit 3
+        polled="$(reduce_chain "$chain")" || exit 3
+    fi
     result="$(wl_val result "$polled")" || wl_die_tool "reducer printed no result"
     runs="$(wl_val runs "$polled" || true)"
     detail="$(wl_val detail "$polled" || true)"
