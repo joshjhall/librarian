@@ -762,6 +762,29 @@ test_worktree_rm_emits_reaped_feed_line() {
     assert_not_contains "$reaped" "golem-?" "the reaped line carries golem-51, not the golem-? sentinel"
 }
 
+# The reaped line carries config.sh golem_repo_id, the key golem-launch.sh
+# stamped on the golem's own gate: readers key BLOCKED by (repo, golem) (#1527),
+# so a reaped line under any other key would not supersede the gate. The run
+# inherits a STALE GOLEM_REPO, which the hook alone would have stamped.
+test_worktree_rm_reaped_carries_launch_repo_key() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed-line assertion needs jq)"
+        return 0
+    fi
+    local sb want reaped
+    new_sandbox sb
+    want="$(cd "$sb" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" -c \
+        '. "$1" && golem_repo_id' _ "${WT_RM%/*}/config.sh")"
+    assert_not_empty "$want" "golem_repo_id resolves in the sandbox (vacuity guard)"
+    run_in "$sb" "$WT_NEW" 52
+    assert_exit 0 "$RUN_RC" "worktree-new seeds the worktree to reap"
+    GOLEM_REPO=stale-key-1 run_in "$sb" "$WT_RM" 52
+    assert_exit 0 "$RUN_RC" "worktree-rm succeeds"
+    reaped="$(command grep '"golem":"golem-52"' "$sb/.worktrees/.status/feed.jsonl" 2>/dev/null | command tail -n1)"
+    assert_equals "$want" "$(command printf '%s' "$reaped" | jq -r '.repo' 2>/dev/null)" \
+        "the reaped line's repo is golem_repo_id, not the inherited GOLEM_REPO"
+}
+
 # Regression (#328): worktree-rm.sh runs its OWN destructive git mutations
 # (worktree remove / branch -D / config --unset core.worktree / worktree prune)
 # after repo_root(). Like worktree-new, a tainted GIT_DIR/GIT_COMMON_DIR

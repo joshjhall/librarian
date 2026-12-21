@@ -223,14 +223,28 @@ _mtime_epoch() {
 # and derives its `.ts`. A missing/empty/unparseable ts prints nothing (the
 # render falls back to the bare line — never an error, never a bogus "0s").
 # jq-gated like the rest of the feed read; a no-op without jq.
+#
+# The id may be gate-watch's repo-qualified `golem-N@<repo>` (#1527): the read
+# then keys (repo, golem) the way feed_snapshot groups — that repo's lines plus
+# repo-less (legacy) ones. A bare id reads this checkout's own repo key (or a
+# repo-less line), so a same-numbered golem from another repo in a merged feed
+# cannot lend it a wrong age.
 _gate_age_suffix() {
-    _gas_golem="$1"
+    _gas_golem="${1%%@*}"
+    _gas_repo=""
+    case "$1" in *@*) _gas_repo="${1#*@}" ;; esac
     _gas_feed="$2"
     [ -f "$_gas_feed" ] || return 0
     command -v jq >/dev/null 2>&1 || return 0
+    if [ -z "$_gas_repo" ]; then
+        _gas_repo="$(golem_repo_id 2>/dev/null)" || _gas_repo=""
+    fi
     _gas_ts="$("$TAIL" -n 200 "$_gas_feed" 2>/dev/null |
-        jq -rs --arg g "$_gas_golem" '
-            [ .[] | select(.golem == $g and .event != "override") ] | last | (.ts // "")
+        jq -rs --arg g "$_gas_golem" --arg r "$_gas_repo" '
+            [ .[] | select(.golem == $g and .event != "override")
+                  | select((.repo | if type == "string" then . else "" end) as $lr
+                           | $lr == "" or $lr == $r) ]
+            | last | (.ts // "")
           ' 2>/dev/null)"
     [ -n "$_gas_ts" ] || return 0
     _gas_epoch="$(_iso_to_epoch "$_gas_ts")"
@@ -374,7 +388,8 @@ render_status() {
                     # when the ts can't be derived (no jq / no ts) — never errors.
                     age="$(_gate_age_suffix "$g" "$feed")"
                     if [ -n "$gate_id" ] && [ -x "$SCRIPT_DIR/golem-inbox.sh" ]; then
-                        st="$("$SCRIPT_DIR/golem-inbox.sh" state "$g" "$gate_id" 2>/dev/null || true)"
+                        # The inbox is repo-local: key it by the bare id (#1527).
+                        st="$("$SCRIPT_DIR/golem-inbox.sh" state "${g%%@*}" "$gate_id" 2>/dev/null || true)"
                         case "$st" in
                             # Fail-safe: only annotate on a recognized state; any
                             # unexpected output falls through to the plain line, so

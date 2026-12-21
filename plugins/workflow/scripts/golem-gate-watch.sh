@@ -384,12 +384,44 @@ feed_snapshot() {
     # `override` lines (#1360: a cross-owner write, logged by golem-owner.sh)
     # are an audit trail, not a state change — dropped BEFORE the latest-wins
     # pick, or an override on a gated golem would hide its pending gate.
+    #
+    # Keyed by (repo, golem), not golem alone (#1527): `golem-N` is unique only
+    # per repo (#1467), so in a listener-merged feed repo B's `resolved` must not
+    # clear repo A's golem-16 gate. Within one golem's lines, each distinct `repo`
+    # takes the latest line that carries that repo OR no repo at all: a repo-less
+    # (legacy) line is a wildcard for its golem, so an old gate is still cleared
+    # by a new repo-stamped `resolved`, and a golem with no repo'd lines at all
+    # reduces to the old `map(.[-1])` exactly. `repo` is cut to golem_repo_id's
+    # alphabet first (explode/implode, not gsub: no oniguruma dependency) so a
+    # hostile value cannot split the TSV; a non-string reads as absent.
+    #
+    # The id column stays the bare `golem-N` for this checkout's own repo (and
+    # for repo-less lines), so local output is unchanged; another repo's golem is
+    # `golem-N@<repo>`. With no local key every repo'd line is qualified —
+    # failing toward keeping two golems apart. Consumers that probe this repo's
+    # own state (live trace, owner, inbox) strip the qualifier: _bare_golem.
+    local local_repo
+    local_repo="$(golem_repo_id 2>/dev/null)" || local_repo=""
     "$TAIL" -n 200 "$feed" 2>/dev/null |
-        jq -rs --argjson ttl "$ttl" '
+        jq -rs --argjson ttl "$ttl" --arg local "$local_repo" '
+            def rkey: .repo
+                | if type == "string" then
+                    explode
+                    | map(select((. >= 48 and . <= 57) or (. >= 65 and . <= 90)
+                                 or (. >= 97 and . <= 122) or . == 45 or . == 95))
+                    | implode
+                  else "" end;
             (now) as $now
             | map(select(.event != "override"))
             | group_by(.golem)
-            | map(.[-1])
+            | map(. as $g
+                  | ([$g[] | rkey | select(. != "")] | unique) as $rs
+                  | if ($rs | length) == 0 then [$g[-1] | . + {_id: .golem}]
+                    else [$rs[] as $r
+                          | [$g[] | select(rkey == $r or rkey == "")][-1]
+                          | . + {_id: (if $r != $local then "\(.golem)@\($r)" else .golem end)}]
+                    end)
+            | add // []
             | map(select(.golem != "golem-?"))
             | map(select((.event == "gate" or .event == "blocked" or .event == "escalation" or .event == "dead-end")
                          and (if (.ts | type) == "string" and .ts != ""
@@ -397,9 +429,9 @@ feed_snapshot() {
                               else true end)))
             | .[]
             | (.message // "awaiting decision") as $m
-            | if .event == "dead-end" then "\(.golem)\tdead-end — \($m)"
-              elif .event == "escalation" then "\(.golem)\tescalation — \($m)"
-              else "\(.golem)\t\($m)" end
+            | if .event == "dead-end" then "\(._id)\tdead-end — \($m)"
+              elif .event == "escalation" then "\(._id)\tescalation — \($m)"
+              else "\(._id)\t\($m)" end
           ' 2>/dev/null |
         "$SORT" -u
 }
@@ -455,6 +487,12 @@ golem_has_live_trace() {
     return 1
 }
 
+# _bare_golem <id> — the repo-local `golem-N` of a feed_snapshot id, dropping a
+# `@<repo>` qualifier (#1527). For probes of THIS repo's own state.
+_bare_golem() {
+    command printf '%s\n' "${1%%@*}"
+}
+
 # feed_snapshot_live <feed> — feed_snapshot filtered through golem_has_live_trace,
 # so a gated golem with no on-disk/tmux trace left (a ghost, #446) is dropped from
 # the BLOCKED set. This is the form the `--once` / `--stream` drive paths use
@@ -468,7 +506,9 @@ feed_snapshot_live() {
     feed_snapshot "$feed" |
         while IFS=$'\t' read -r g msg; do
             [ -n "$g" ] || continue
-            if golem_has_live_trace "$g"; then
+            # The trace probe reads this checkout's tmux/worktree/cache, keyed by
+            # the bare id — the same probe a qualified line got before #1527.
+            if golem_has_live_trace "$(_bare_golem "$g")"; then
                 command printf '%s\t%s\n' "$g" "$msg"
             fi
         done
@@ -608,18 +648,20 @@ owner_sessions() {
 # Applied once at the drive layer, AFTER the debounce/stabilize passes, so the
 # tag never reaches a matcher that keys on a message suffix.
 owner_scope() {
-    local g msg o me
+    local g b msg o me
     me="$(owner_self)"
     while IFS=$'\t' read -r g msg; do
         [ -n "$g" ] || continue
-        case "$g" in
+        # Owner lookups key the bare id (#1527); the qualified id is printed.
+        b="$(_bare_golem "$g")"
+        case "$b" in
             golem- | golem-*[!0-9]*) ;;
             golem-*)
-                owner_visible "$g" "$OWNER_ALL" || continue
+                owner_visible "$b" "$OWNER_ALL" || continue
                 if [ "$OWNER_ALL" = 1 ]; then
-                    msg="$msg [owner: $(owner_of "$g")]"
+                    msg="$msg [owner: $(owner_of "$b")]"
                 elif [ -n "$me" ]; then
-                    o="$(owner_of "$g")"
+                    o="$(owner_of "$b")"
                     [ "$o" = unknown ] && msg="$msg [owner: unknown]"
                 fi
                 ;;

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # feed_snapshot — golem-gate-watch tests (issue #564 split).
 #
-# Covers TTL/`.ts` guarding (#24), event-kind precedence, the `golem-?` orphan sentinel (#323), the #446 ghost filter, and the jq-absent silent no-op.
+# Covers TTL/`.ts` guarding (#24), event-kind precedence, the `golem-?` orphan sentinel (#323), the #446 ghost filter, the jq-absent silent no-op, and (repo, golem) keying (#1527).
 #
 # Sourced by tests/golem-gate-watch.sh, which defines GATE_WATCH and sources
 # tests/lib/gate-watch-sandbox.sh for the shared drivers BEFORE this file. This
@@ -185,4 +185,109 @@ test_jq_absent_is_silent_noop() {
 
     assert_equals "0" "$SNAP_RC" "Snapshot exits 0 when jq is absent"
     assert_output_empty "$SNAP_OUT" "Snapshot emits nothing when jq is absent, even with a fresh gate"
+}
+
+# --- (repo, golem) keying (#1527) -------------------------------------------
+# `golem-N` is unique only per repo (#1467), and the listener merges several
+# repos' lines into one feed. Fixture keys repoA-1/repoB-2 are never this
+# sandbox's own key, so both golems print qualified as golem-16@<repo>.
+
+# AC1: two repos' golem-16 at the same gate are two BLOCKED entries, even with a
+# byte-identical message (a golem-only key would collapse them under `sort -u`).
+test_cross_repo_same_id_two_entries() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    _run_once_snapshot 999999999999 \
+        '{"golem":"golem-16","repo":"repoA-1","event":"gate","message":"push gate","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-16","repo":"repoB-2","event":"gate","message":"push gate","ts":"2026-06-27T10:01:00Z"}'
+
+    assert_equals "0" "$SNAP_RC" "Snapshot exits 0 on a two-repo feed"
+    assert_contains "$SNAP_OUT" "golem-16@repoA-1	push gate" "repo A's golem-16 gate surfaces, qualified"
+    assert_contains "$SNAP_OUT" "golem-16@repoB-2	push gate" "repo B's golem-16 gate surfaces, qualified"
+    assert_equals "2" "$(command printf '%s\n' "$SNAP_OUT" | command grep -c .)" \
+        "exactly two BLOCKED entries, one per repo"
+}
+
+# AC2: a `resolved` for repo A clears only A's gate. The interleaving puts B's
+# gate BEFORE A's resolved, so a golem-only latest-wins would drop B as well.
+test_cross_repo_resolved_is_targeted() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    _run_once_snapshot 999999999999 \
+        '{"golem":"golem-16","repo":"repoA-1","event":"gate","message":"gate A","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-16","repo":"repoB-2","event":"gate","message":"gate B","ts":"2026-06-27T10:01:00Z"}' \
+        '{"golem":"golem-16","repo":"repoA-1","event":"resolved","message":"RESOLVED: A","ts":"2026-06-27T10:02:00Z"}'
+
+    assert_equals "0" "$SNAP_RC" "Snapshot exits 0"
+    assert_not_contains "$SNAP_OUT" "repoA-1" "A's resolved clears A's gate"
+    assert_contains "$SNAP_OUT" "golem-16@repoB-2	gate B" "B's gate survives A's resolved"
+
+    # The reverse order: B's resolved LAST must not clear A either.
+    _run_once_snapshot 999999999999 \
+        '{"golem":"golem-16","repo":"repoA-1","event":"gate","message":"gate A","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-16","repo":"repoB-2","event":"resolved","message":"RESOLVED: B","ts":"2026-06-27T10:02:00Z"}'
+    assert_contains "$SNAP_OUT" "golem-16@repoA-1	gate A" "a later resolved from repo B does not clear A"
+}
+
+# AC3: repo-less (legacy) lines are a wildcard for their golem. A legacy gate is
+# cleared by a newer repo-stamped resolved (the upgrade beat), and a legacy
+# resolved clears every repo's gate, exactly as it cleared the golem before.
+test_repo_less_line_is_a_wildcard() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    _run_once_snapshot 999999999999 \
+        '{"golem":"golem-3","event":"gate","message":"legacy gate","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-3","repo":"repoA-1","event":"resolved","message":"RESOLVED","ts":"2026-06-27T10:01:00Z"}' \
+        '{"golem":"golem-4","repo":"repoA-1","event":"gate","message":"gate A","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-4","repo":"repoB-2","event":"gate","message":"gate B","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-4","event":"resolved","message":"RESOLVED (legacy)","ts":"2026-06-27T10:01:00Z"}' \
+        '{"golem":"golem-5","event":"gate","message":"plain legacy","ts":"2026-06-27T10:00:00Z"}'
+
+    assert_equals "0" "$SNAP_RC" "Snapshot exits 0 on a mixed legacy/repo feed"
+    assert_not_contains "$SNAP_OUT" "golem-3" "a repo-stamped resolved clears a legacy repo-less gate"
+    assert_not_contains "$SNAP_OUT" "golem-4" "a legacy repo-less resolved clears every repo's gate"
+    assert_contains "$SNAP_OUT" "golem-5	plain legacy" "an all-legacy golem prints bare, as before"
+}
+
+# The id column stays bare for THIS checkout's own repo key, so local output is
+# unchanged by #1527; only another repo's golem is qualified.
+test_local_repo_prints_bare_id() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    _run_once_snapshot 999999999999 \
+        '{"golem":"golem-16","repo":"__LOCAL_REPO__","event":"gate","message":"local gate","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-16","repo":"repoB-2","event":"gate","message":"foreign gate","ts":"2026-06-27T10:00:00Z"}'
+
+    assert_equals "0" "$SNAP_RC" "Snapshot exits 0"
+    assert_contains "$SNAP_OUT" "golem-16	local gate" "the local repo's golem prints under its bare id"
+    assert_contains "$SNAP_OUT" "golem-16@repoB-2	foreign gate" "another repo's golem is qualified"
+}
+
+# A hostile `repo` must not split the TSV: a tab/space is cut to the key
+# alphabet, and a non-string `repo` reads as absent (repo-less, bare id).
+test_hostile_repo_cannot_split_tsv() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    _run_once_snapshot 999999999999 \
+        '{"golem":"golem-8","repo":"evil\tx y","event":"gate","message":"m8","ts":"2026-06-27T10:00:00Z"}' \
+        '{"golem":"golem-9","repo":{"a":1},"event":"gate","message":"m9","ts":"2026-06-27T10:00:00Z"}'
+
+    assert_equals "0" "$SNAP_RC" "Snapshot exits 0 on hostile repo values"
+    assert_contains "$SNAP_OUT" "golem-8@evilxy	m8" "a tab/space in repo is stripped, keeping one TSV id column"
+    assert_contains "$SNAP_OUT" "golem-9	m9" "a non-string repo reads as absent (bare id)"
 }

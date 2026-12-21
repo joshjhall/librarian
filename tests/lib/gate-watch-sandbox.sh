@@ -316,9 +316,20 @@ _run_once_snapshot() {
         status_env="$status_path"
     fi
     command mkdir -p "$status_path"
-    local line
+    # `__LOCAL_REPO__` in a fixture line becomes this sandbox repo's own
+    # golem_repo_id (#1527): the key gate-watch prints a golem bare under. Derived
+    # by the production constructor in a scrubbed child, never re-implemented.
+    local local_repo="" line
+    case "$*" in
+        *__LOCAL_REPO__*)
+            local_repo="$(/usr/bin/env "${git_scrub[@]/#/-u}" -uBASH_ENV \
+                bash -c 'cd "$1" && . "$2" && golem_repo_id' _ \
+                "$tmp" "${GATE_WATCH%/*}/config.sh" 2>/dev/null)" || return 1
+            [ -n "$local_repo" ] || return 1
+            ;;
+    esac
     for line in "$@"; do
-        command printf '%s\n' "$line"
+        command printf '%s\n' "${line//__LOCAL_REPO__/$local_repo}"
     done >"$status_path/feed.jsonl"
     _stamp_feed_traces "$status_path" "$@"
 

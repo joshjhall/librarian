@@ -542,6 +542,26 @@ test_stream_emit_existing_feed_emits_once() {
     assert_equals "1" "$((n + 0))" "Feed: the gate line appears exactly once across three polls"
 }
 
+# Two repos' golem-16 in one merged feed (#1527): emit_transitions keys its
+# dedup map on the id column, so a golem-only id would hold ONE slot for two
+# gates and flip between their messages, re-pushing each poll. Qualified ids give
+# each gate its own slot: both are emitted at startup, each exactly once.
+test_stream_cross_repo_same_id_dedup() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local a='{"golem":"golem-16","repo":"repoA-1","event":"gate","message":"gate A"}'
+    local b='{"golem":"golem-16","repo":"repoB-2","event":"gate","message":"gate B"}' n
+
+    GW_POLLS=3 GW_MODE="--stream --emit-existing" _run_once_snapshot 999999999999 "$a" "$b"
+    assert_contains "$SNAP_OUT" "[poll3]" "Feed run reached the third poll (vacuity guard)"
+    assert_contains "$SNAP_OUT" "golem-16@repoA-1"$'\t'"gate A" "repo A's gate is emitted"
+    assert_contains "$SNAP_OUT" "golem-16@repoB-2"$'\t'"gate B" "repo B's gate is emitted"
+    n="$(command printf '%s\n' "$SNAP_OUT" | command grep -o 'golem-16@' | command wc -l)"
+    assert_equals "2" "$((n + 0))" "each repo's gate appears exactly once across three polls"
+}
+
 # Pane channel: a plan gate (the golem-3 row of #1090) present at startup.
 test_stream_panes_emit_existing_plan_gate() {
     local plan="Would you like to proceed?"$'\n'"❯ 1. Yes, and use auto mode"

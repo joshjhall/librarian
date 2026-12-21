@@ -1242,7 +1242,14 @@ if [ "$removed" -eq 1 ]; then
         else
             reaped_payload="$(command printf '{"message":"%s"}' "$msg")"
         fi
-        command printf '%s' "$reaped_payload" | GOLEM_ID="golem-$N" "$notify_hook" || true
+        # GOLEM_REPO: the launch-time key, so the REAPED line supersedes the
+        # golem's gate under (repo, golem) keying (#1527; see golem-resolve.sh).
+        if reaped_repo="$(golem_repo_id "$root" 2>/dev/null)" && [ -n "$reaped_repo" ]; then
+            command printf '%s' "$reaped_payload" |
+                GOLEM_ID="golem-$N" GOLEM_REPO="$reaped_repo" "$notify_hook" || true
+        else
+            command printf '%s' "$reaped_payload" | GOLEM_ID="golem-$N" "$notify_hook" || true
+        fi
     fi
 fi
 

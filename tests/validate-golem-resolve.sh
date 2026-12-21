@@ -45,7 +45,7 @@ GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
 # identity (golem-owner.sh, #1360). Inherited from a Claude Code Bash tool, they
 # would make the helper's ownership guard judge the sandbox golem against the
 # operator's real session; scrubbed, the caller is a human and is never refused.
-GOLEM_SCRUB=(GOLEM_STATUS_DIR GOLEM_WORKTREE_DIR GOLEM_ID
+GOLEM_SCRUB=(GOLEM_STATUS_DIR GOLEM_WORKTREE_DIR GOLEM_ID GOLEM_REPO
     CLAUDE_CODE_SESSION_ID GOLEM_ORCHESTRATOR)
 
 # shellcheck source=tests/lib/harness.sh
@@ -231,6 +231,37 @@ test_bare_number_emits_resolved() {
         "Feed line is classified as the resolved event kind"
 }
 
+# The RESOLVED line carries config.sh golem_repo_id — the key golem-launch.sh
+# stamps on the golem's own gate — because the readers key a gate by
+# (repo, golem) (#1527). The caller here inherits a STALE GOLEM_REPO (an
+# orchestrator itself running inside a golem env): the hook alone would stamp
+# that, and the gate it means to clear would stay BLOCKED.
+test_resolved_carries_launch_repo_key() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed-line assertions need jq)"
+        return 0
+    fi
+    local sb want feed
+    new_sandbox sb
+    want="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" -c \
+        'cd "$1" && . "$2" && golem_repo_id' _ "$sb" "${RESOLVE%/*}/config.sh")"
+    assert_not_empty "$want" "golem_repo_id resolves in the sandbox (vacuity guard)"
+    feed="$sb/.worktrees/.status/feed.jsonl"
+    RESOLVE_RC=0
+    (
+        cd "$sb" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+                "${GOLEM_SCRUB[@]/#/-u}" \
+                TMUX= TMUX_TMPDIR="$NO_TMUX_DIR" HOME="$sb" \
+                GOLEM_REPO=stale-key-1 \
+                "$REAL_BASH" "$RESOLVE" 7
+    ) >/dev/null 2>&1 || RESOLVE_RC=$?
+    RESOLVE_LINE="$(command tail -n 1 "$feed" 2>/dev/null || true)"
+    assert_equals "0" "$RESOLVE_RC" "Helper exits 0"
+    assert_equals "$want" "$(printf '%s' "$RESOLVE_LINE" | jq -r '.repo')" \
+        "RESOLVED line's repo is golem_repo_id, not the inherited GOLEM_REPO"
+}
+
 # A prefixed `golem-7` is accepted and normalizes identically (no double prefix).
 test_prefixed_id_accepted() {
     if ! command -v jq >/dev/null 2>&1; then
@@ -344,6 +375,7 @@ test_non_exec_hook_exits_1() {
 
 run_test test_git_available "git is available (suite prerequisite)"
 run_test test_bare_number_emits_resolved "bare N → golem-N resolved feed line (#422)"
+run_test test_resolved_carries_launch_repo_key "resolved line carries golem_repo_id, overriding a stale GOLEM_REPO (#1527)"
 run_test test_prefixed_id_accepted "prefixed golem-N normalizes to golem-N"
 run_test test_custom_message_rides_through "custom message rides through under RESOLVED:"
 run_test test_invalid_id_rejected_no_feed "malformed id rejected (exit 2), feed untouched"

@@ -112,6 +112,31 @@ EOF
         "the BLOCKED render carries a (gated Nm ago) age suffix (#422)"
 }
 
+# (repo, golem) keying (#1527): gate-watch prints another repo's golem as
+# `golem-N@<repo>`, and its age must come from THAT repo's line. Repo A's gate is
+# dated; repo B's later line for the same id is not. A golem-only read would take
+# B's line (the latest) and print nothing; the bare id reads only this
+# checkout's key or a repo-less line, so it borrows neither repo's age.
+test_gate_age_suffix_keys_repo() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (_gate_age_suffix reads the feed with jq)"
+        return 0
+    fi
+    local sb ts out feed
+    new_sandbox sb
+    feed="$sb/.worktrees/.status/feed.jsonl"
+    ts="$(command date -u -d '130 seconds ago' +%FT%TZ 2>/dev/null || # lint-allow-gnu-flag: GNU form, BSD -v fallback on the next line
+        command date -u -v-130S +%FT%TZ 2>/dev/null)"
+    command cat >"$feed" <<EOF
+{"golem":"golem-3","repo":"repoA-1","event":"gate","message":"gate A","ts":"$ts"}
+{"golem":"golem-3","repo":"repoB-2","event":"gate","message":"gate B","ts":"not-a-date"}
+EOF
+    gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated 2m" "a qualified id reads its own repo's gate age"
+    gate_age_unit out "$sb" golem-3 "$feed" jq
+    assert_output_empty "$out" "a bare id borrows no other repo's gate age"
+}
+
 # --- _gate_age_suffix silent no-op arms (#432 gap 2) ------------------------
 #
 # _gate_age_suffix has three fall-through arms that each `return 0` with NO
