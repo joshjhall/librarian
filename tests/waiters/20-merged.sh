@@ -243,6 +243,23 @@ test_wait_merged_glab_dispatch() {
     run_waiter wait-merged.sh --sha "$WM_SHA" --platform glab --level 1 \
         --elapsed-min 30 --extensions-used 2 --interval 0
     assert_exit 0 "$RC" "glab: --extensions-used reaches ci-wait-gitlab.sh, which polls on"
+    new_case
+    wfx "$(wm_glab_ep)" 1 .rc
+    wfx "$(wm_glab_ep)" 'glab: 401 Unauthorized' .err
+    run_waiter wait-merged.sh --sha "$WM_SHA" --platform glab --level 3 --interval 1
+    assert_exit 3 "$RC" "glab: an auth error passes through as a tool error: $ERR"
+    new_case
+    wfx "$(wm_glab_ep)" '<html>502 Bad Gateway</html>'
+    run_waiter wait-merged.sh --sha "$WM_SHA" --platform glab --level 3 --interval 1
+    assert_exit 3 "$RC" "glab: unparseable output passes through as a tool error: $ERR"
+}
+
+test_wait_merged_stderr_warning_is_not_parsed() {
+    new_case
+    wfx "$(wm_ep 1)" "$(wm_page 1 "$WM_OK")"
+    wfx "$(wm_ep 1)" 'warning: a new release of gh is available' .err
+    run_wm
+    assert_exit 0 "$RC" "a warning beside good output still passes: $ERR"
 }
 
 test_wait_merged_missing_runtime() {

@@ -123,6 +123,8 @@ test_wait_cmd_usage() {
     assert_exit 2 "$RC" "-c after an option that takes a value is still refused"
     wcmd_run --done 0 --pending 1 --cmd bash --rcfile x -c 'exit 0'
     assert_exit 2 "$RC" "-c after --rcfile FILE is still refused"
+    wcmd_run --done 0 --pending 1 --cmd bash --norc -c 'exit 0'
+    assert_exit 2 "$RC" "-c after a plain long option is still refused"
     wcmd_run --done 0 --pending 1 --cmd "$WF_FX/dash" -xc 'exit 0'
     assert_exit 2 "$RC" "a shell is refused by basename, not only by bare name"
     [ ! -e "$WF_FX/ran" ] || _fail "a usage error ran the command"

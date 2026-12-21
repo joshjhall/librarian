@@ -62,7 +62,7 @@ test_wait_http_refused_forever() {
 }
 
 test_wait_http_not_answering_yet() {
-    local rc why
+    local rc why msg
     for rc in 28 52 56; do
         case "$rc" in
             28) why="request timed out" ;;
@@ -76,6 +76,17 @@ test_wait_http_not_answering_yet() {
         WF_FAST_CLOCK=1 wh_run
         assert_exit 9 "$RC" "curl $rc is not-ready-yet: $ERR"
         assert_contains "$(val detail)" "$why" "detail names curl $rc"
+    done
+    # A proxy whose backend is not listening yet drops the TLS handshake.
+    for msg in 'TLS connect error: error:0A000126:SSL routines::unexpected eof while reading' \
+        'Recv failure: Connection reset by peer' 'OpenSSL SSL_connect: SSL_ERROR_SYSCALL'; do
+        new_case
+        wh_fx 000
+        wh_fx 35 .rc
+        wh_fx "curl: (35) $msg" .err
+        WF_FAST_CLOCK=1 wh_run
+        assert_exit 9 "$RC" "a dropped handshake is not-ready-yet: $ERR"
+        assert_contains "$(val detail)" "TLS handshake dropped" "detail names the drop"
     done
 }
 
@@ -195,7 +206,7 @@ wait_http_tool_error_cases() {
     new_case
     wh_fx 000
     wh_fx 35 .rc
-    wh_fx 'curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL' .err
+    wh_fx 'curl: (35) TLS connect error: error:0A00010B:SSL routines::wrong version number' .err
     wh_run
     assert_exit "$expect" "$RC" "curl 35 (TLS) is a tool error: $ERR"
 

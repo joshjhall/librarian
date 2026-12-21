@@ -38,6 +38,14 @@ test_wait_container_healthy() {
     assert_equals "web:running/healthy" "$(val detail)" "detail names the container"
 }
 
+test_wait_container_stderr_warning_is_not_parsed() {
+    new_case
+    wfx "$WC_ARGV web" "$(wc_inspect web running healthy)"
+    wfx "$WC_ARGV web" 'WARNING: Error loading config file' .err
+    wc_run web
+    assert_exit 0 "$RC" "a warning beside good output still passes ($ERR)"
+}
+
 test_wait_container_two_healthy() {
     new_case
     wfx "$WC_ARGV web" "$(wc_inspect web running healthy)"

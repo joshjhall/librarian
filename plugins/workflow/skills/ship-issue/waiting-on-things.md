@@ -55,7 +55,10 @@ The waiters bound the wait in one of two ways:
 - **Polling.** `--interval SECS` sets the gap between polls.
 
 Stdout carries `result`, `polls` and `detail`, plus the elapsed time and the
-ceiling. Stderr gets one line per change of `detail`.
+ceiling. Stderr gets one line per change of `detail`. **On GitLab,
+`wait-merged.sh` prints `ci-wait-gitlab.sh`'s keys instead** (`pipelines` and
+`head`, no `polls` or `detail`), and `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` (default
+60 s) bounds each call.
 
 ## Per waiter
 
@@ -69,7 +72,7 @@ ceiling. Stderr gets one line per change of `detail`.
   not exist yet when CI goes green, so an unnamed wait can pass before it. Give
   the file (`deploy.yml`), not the display name: `run-name` hides a workflow's
   name, and another workflow's `run-name` can spell it.
-  Follow-on runs alone never pass an unnamed wait. **Limit:** a newer run
+  An unnamed wait passes only once the merge has a `push` run. **Limit:** a newer run
   replaces an older one of the same workflow, event and branch. If you dispatch
   one workflow twice on a sha (production, then staging), the second's success
   hides the first's failure. Check those runs yourself.
@@ -81,8 +84,8 @@ ceiling. Stderr gets one line per change of `detail`.
   `running`.
 - **`wait-http.sh URL [--status CODES] [--fail-status CODES] [--request-timeout S]`**:
   any other status is pending, and so are refused, timed-out, empty and reset
-  connections. A DNS, TLS or bad-URL error is exit 3, and so is a 401, 403 or 407
-  you did not list. Keep `--request-timeout`
+  connections, including one dropped during the TLS handshake. Any other TLS error, a DNS
+  error or a bad URL is exit 3, and so is a 401, 403 or 407 you did not list. Keep `--request-timeout`
   (default 10) below the probe bound.
 - **`wait-cmd.sh --done CODES --pending CODES [--fail CODES] --cmd PROG ARG…`**:
   runs the argv directly, never through a shell, and refuses the common `sh -c`

@@ -225,17 +225,18 @@ def test_reduce_state_named_workflows(runs, names, expected):
     assert gr.reduce_state(gr.select(runs, SHA), names)[0] == expected
 
 
-def test_follow_on_runs_alone_never_pass_an_unnamed_wait():
+@pytest.mark.parametrize("event", ["workflow_run", "schedule", "dynamic"])
+def test_an_unnamed_wait_needs_a_push_run(event):
     # Measured on main: only `workflow_run` follow-ons existed, all green, while
     # the merge's own CI had no run.
-    green = run(1, name="retry", event="workflow_run")
-    red = run(1, "completed", "failure", name="retry", event="workflow_run")
+    green = run(1, name="retry", event=event)
+    red = run(1, "completed", "failure", name="retry", event=event)
     result, detail = gr.reduce_state([green], [])
     assert result == "pending"
-    assert detail[-1] == "only workflow_run follow-ons so far"
+    assert detail[-1] == "no push run yet"
     assert gr.reduce_state([red], [])[0] == "fail"
     assert gr.reduce_state([green, run(2, name="CI")], [])[0] == "pass"
-    # Named explicitly, a follow-on deploy is what was asked for.
+    # Named explicitly, any event is what was asked for.
     assert gr.reduce_state([green], ["retry"])[0] == "pass"
 
 

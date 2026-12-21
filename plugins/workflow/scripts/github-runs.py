@@ -50,11 +50,12 @@ Reduction rules:
     A `.yml`/`.yaml` value is never compared with `name`.
     Only the named workflows count, and a named workflow with no run yet is
     pending (it may not have been created yet — never a pass).
-  * With no --workflow, green also needs at least one run whose `event` is not
-    `workflow_run`. MEASURED (2026-12-21, main at b565f760): the only runs on a
-    just-merged sha were follow-ons triggered by some OTHER run finishing, all
-    green while the merge's own CI had no run at all. Follow-ons alone say
-    nothing about the merge, so they are pending; a failed one still fails.
+  * With no --workflow, green also needs at least one `push` run, the merge's
+    own CI. MEASURED (2026-12-21, main at b565f760): the only runs on a
+    just-merged sha were `workflow_run` follow-ons triggered by some OTHER run
+    finishing, all green while the merge's own CI had no run at all. A
+    `schedule` or `dynamic` run on that sha says as little, so without a push
+    run the answer is pending; a failed run still fails.
   * zero runs -> pending (the deploy has not registered yet; never a pass);
     status other than `completed` (queued, in_progress, …) -> pending;
     completed + success/skipped/neutral -> pass;
@@ -83,8 +84,8 @@ NO_WORK = frozenset({"skipped", "neutral"})
 RED = frozenset(
     {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 )
-# A run some other workflow's completion triggered, not the merge itself.
-FOLLOW_ON_EVENT = "workflow_run"
+# The event of the runs the merge itself starts.
+MERGE_EVENT = "push"
 # Applied with fullmatch: `$` would also accept a trailing newline.
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 DEFAULT_PAGE_SIZE = 100
@@ -277,8 +278,8 @@ def reduce_state(runs: list[dict], workflows: list[str]) -> tuple[str, list[str]
         return "fail", detail
     if not states or "pending" in states:
         return "pending", detail
-    if not workflows and all(r["event"] == FOLLOW_ON_EVENT for r in counted):
-        return "pending", [*detail, "only workflow_run follow-ons so far"]
+    if not workflows and all(r["event"] != MERGE_EVENT for r in counted):
+        return "pending", [*detail, "no push run yet"]
     return "pass", detail
 
 

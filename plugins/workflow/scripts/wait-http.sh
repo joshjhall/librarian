@@ -31,8 +31,10 @@
 #   curl 7 / 28 / 52 / 56        pending (refused, timed out, empty reply, reset),
 #                                except a 56 that is a proxy's 401/403/407 or a
 #                                TLS alert: tool error
+#   curl 35 on a dropped         pending: a proxy whose backend is not up yet
+#   connection (EOF, reset)      closes the socket mid-handshake
 # No message prints the URL: it can carry credentials.
-#   any other curl exit (DNS 6, TLS 35/60, bad URL 3, …), or rc 0 with output
+#   any other curl exit (DNS 6, any other TLS 35, 60, bad URL 3, …), or rc 0 with output
 #   that is not a 3-digit code (or is 000)   tool error, exit 3
 #
 # Stdout / stderr / exit codes: wait-loop.sh's (0 pass, 1 fail, 2 usage,
@@ -152,7 +154,7 @@ probe() {
         curl -q -g -sS -o /dev/null -w '%{http_code}' --max-time "$REQUEST_TIMEOUT" "$URL" || rc=$?
     code="$(command cat "$out")"
     msg="$(command tr '\n' ' ' <"$err")"
-    # The four curl failures that mean "nothing is answering YET".
+    # The curl failures that mean "nothing is answering YET".
     why=""
     case "$rc" in
         0) ;;
@@ -165,6 +167,16 @@ probe() {
                 *CONNECT*40[137]* | *40[137]*CONNECT* | *alert*) wl_die_tool "curl exited 56: $msg" ;;
             esac
             why="connection reset"
+            ;;
+        35)
+            # MEASURED (curl + OpenSSL 3): a dropped handshake says "unexpected
+            # eof" or "Connection reset by peer"; a plain-HTTP port says "wrong
+            # version number". SSL_ERROR_SYSCALL is OpenSSL 1.1's and LibreSSL's
+            # wording for the drop.
+            case "$msg" in
+                *"unexpected eof"* | *"reset by peer"* | *SSL_ERROR_SYSCALL*) why="TLS handshake dropped" ;;
+                *) wl_die_tool "curl exited 35: ${msg:-no stderr}" ;;
+            esac
             ;;
         *) wl_die_tool "curl exited $rc: ${msg:-no stderr}" ;;
     esac
