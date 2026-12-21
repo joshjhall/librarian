@@ -1699,7 +1699,10 @@ test_nested_container_members_keep_their_parent() {
     # py: a form-feed-led line inside a test container is column zero in both
     # runtimes, so it is not container body (#1536). Before the fix the .py
     # read it as indented (str.isspace) and demanded it, so dropping it
-    # reported a loss only there: parity drift.
+    # reported a loss only there: parity drift. KNOWN GAP, pinned: a dropped
+    # column-zero statement inside a container span is demanded by NEITHER
+    # runtime's body check (the pre-existing column-zero rule, now applied
+    # alike), only by LOC conservation and its tolerance, so this verifies.
     {
         command printf 'class TestFeed:\n    def test_a(self):\n        assert 1 == 1\n'
         command printf '\fcheck(1)\n'

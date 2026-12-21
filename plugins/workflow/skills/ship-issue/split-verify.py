@@ -207,7 +207,9 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     kind, so one of each still counts as odd): that line may
     have opened a string the guard sits inside, and quote state cannot be
     tracked by counting (a delimiter quoted as a one-line literal is odd too).
-    Any other column-zero line keeps the span open, so it stays demanded.
+    Any other column-zero line keeps the span open, so the members and body
+    after it stay demanded (the column-zero line itself is not body: only a
+    space- or tab-led line is, in both runtimes).
 
     START: a formatter-wrapped header (`class TestFoo(` / bases / `):`) puts
     its base list on indented lines that are header, not body, and the move
