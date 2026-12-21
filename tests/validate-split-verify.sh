@@ -1073,6 +1073,61 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "rust: the next unit's dropped #[cfg(test)] is not body (#1546)"
+
+    # A decorator run ending at a unit header decorates THAT unit, so it is not
+    # the previous container's body: dissolving the next container drops it,
+    # and the previous one must not read as lost.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n\n\n'
+        command printf '@pytest.mark.slow\n@pytest.mark.usefixtures("db")\nclass TestB:\n    def test_b(self):\n        assert 2 == 2\n'
+    } >"$dir/before-deco.py"
+    {
+        command printf 'def test_a():\n    assert 1 == 1\n\n\n'
+        command printf 'def test_b():\n    assert 2 == 2\n'
+    } >"$dir/tests/test_deco.py"
+    run_verify "$dir/before-deco.py" "$dir/tests/test_deco.py"
+    assert_parity
+    assert_not_contains "$VERIFY_OUT" "TestA" \
+        "py: the next class's decorators are not the previous class's body (#1546)"
+    # ...but a decorator run NOT ending at a header (a blank line breaks it)
+    # is body, so dropping it is still a loss.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n'
+        command printf '@register\n\ndef other():\n    return 1\n'
+    } >"$dir/before-stray.py"
+    command printf 'def test_a():\n    assert 1 == 1\n\n\ndef other():\n    return 1\n' >"$dir/tests/test_stray.py"
+    run_verify "$dir/before-stray.py" "$dir/tests/test_stray.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestA" \
+        "py: a decorator run not ending at a header is body (#1546)"
+
+    # rs: a non-test attribute stacked on the next module's #[cfg(test)].
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests_a {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n\n'
+        command printf '#[allow(dead_code)]\n#[cfg(test)]\nmod tests_b {\n    use super::*;\n    #[test]\n    fn t_two() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before-attr.rs"
+    run_verify "$dir/before-attr.rs" "$dir/src/lib.rs" "$dir/tests/two.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: the next module's non-test attribute is not body (#1546)"
+
+    # swift: an attribute line before the next XCTestCase, and a one-line
+    # `@MainActor final class` header, which ends the run itself.
+    {
+        command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n\n'
+        command printf '@MainActor\nfinal class BTests: XCTestCase {\n    func testB() {\n        XCTAssertEqual(2, 2)\n    }\n}\n\n'
+        command printf '@MainActor final class CTests: XCTestCase {\n    func testC() {\n        XCTAssertEqual(3, 3)\n    }\n}\n'
+    } >"$dir/before-attr.swift"
+    {
+        command printf 'func testA() {\n    XCTAssertEqual(1, 1)\n}\n\n'
+        command printf 'func testB() {\n    XCTAssertEqual(2, 2)\n}\n\n'
+        command printf 'func testC() {\n    XCTAssertEqual(3, 3)\n}\n'
+    } >"$dir/tests/Attr.swift"
+    run_verify "$dir/before-attr.swift" "$dir/tests/Attr.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: the next class's attribute lines are not body (#1546)"
 }
 
 # The LEFT operand of the OR: the snapshot already sits at a test path (a copy

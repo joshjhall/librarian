@@ -430,6 +430,11 @@ def line_counts(lines: list[str]) -> dict[str, int]:
     return out
 
 
+# Column-zero prefixes of a line that decorates the unit header after it
+# (#1546). Mirrors is_deco() in the bash twin.
+DECORATOR_PREFIX = {"py": "@", "swift": "@", "rs": "#["}
+
+
 def test_container_body(
     lines: list[str], lang: str, units: list
 ) -> dict[str, list[str]]:
@@ -450,18 +455,46 @@ def test_container_body(
     branch consumes: a unit-header line the span does not end at (nameless,
     or a reserved name), and a test attribute (`#[cfg(test)]`, `@Test`),
     which marks the NEXT unit and is dropped when an rs module is dissolved.
+    A third shape follows from the same reason: a run of column-zero
+    decorators (DECORATOR_PREFIX) that ends directly at a unit header
+    decorates THAT unit, so it is not this container's body; a run followed
+    by anything else (a blank line, a statement, EOF) is. KNOWN over-report:
+    a column-zero py `#` comment and an rs `} // end` line are body, since
+    significant_line() keeps them (as it does indented ones).
     Column zero is "not led by a space or tab", the bash `^[ \t]` byte for
     byte, never str.isspace() (#1536).
     """
     out: dict[str, list[str]] = {}
     unit_rx = UNIT_RE.get(lang)
     attr_rx = ATTR_TEST_RE.get(lang)
+    deco = DECORATOR_PREFIX.get(lang)
+
+    def column_zero(line: str) -> bool:
+        return line[:1] not in (" ", "\t")
+
+    def is_header(line: str) -> bool:
+        return unit_rx is not None and bool(unit_rx.match(line))
+
+    def decorates_next_unit(i: int) -> bool:
+        # A one-line `@MainActor class X` is a header, which ends the run.
+        j = i
+        while (
+            j < len(lines)
+            and column_zero(lines[j])
+            and lines[j].startswith(deco)
+            and not is_header(lines[j])
+        ):
+            j += 1
+        return j < len(lines) and is_header(lines[j])
+
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
-        for line in lines[start:end]:
-            if line[:1] not in (" ", "\t") and (
-                (unit_rx is not None and unit_rx.match(line))
+        for i in range(start, end):
+            line = lines[i]
+            if column_zero(line) and (
+                is_header(line)
                 or (attr_rx is not None and attr_rx.search(line))
+                or (deco and line.startswith(deco) and decorates_next_unit(i))
             ):
                 continue
             t = significant_line(line)
