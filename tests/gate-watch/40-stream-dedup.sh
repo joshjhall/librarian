@@ -551,6 +551,64 @@ test_no_local_key_surfaces_qualified_gate() {
         "a bare gate with no trace is still dropped as a ghost (#446)"
 }
 
+# Path (c) of _local_repo_keys (#1544): golem_repo_id resolves but the
+# --git-common-dir probe fails, so only the repo_root key prints and the
+# hook-derived submodule alias is missing. The gate stamped with that alias is
+# then not provably local, so it must be SURFACED (the allowed direction), never
+# dropped. The stub forces this state: it answers repo_root's superproject probe
+# (--show-superproject-working-tree) and fails --git-common-dir. Failing only the
+# latter in a plain repo would empty BOTH keys, since repo_root falls back to it.
+test_only_root_key_surfaces_alias_gate() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts real_git local_key alias_key keys_out
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    command mkdir -p "$tmp/nogit" "$tmp/super"
+    real_git="$(command -v git)" || return 1
+    _gw_qual_stub_bin "$tmp/stub-bin"
+    command rm -f "$tmp/stub-bin/git"
+    command printf '%s\n' '#!/usr/bin/env bash' \
+        'case "$*" in' \
+        "    *--show-superproject-working-tree*) printf '%s\\n' '$tmp/super'; exit 0 ;;" \
+        '    *--git-common-dir*) exit 128 ;;' \
+        "    *) exec '$real_git' \"\$@\" ;;" \
+        'esac' >"$tmp/stub-bin/git"
+    command chmod +x "$tmp/stub-bin/git"
+
+    local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/super")" || return 1
+    alias_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/super/.git/modules")" || return 1
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command printf '{"ts":"%s","golem":"golem-7","repo":"%s","event":"gate","message":"alias gate"}\n' "$ts" "$alias_key"
+        command printf '{"ts":"%s","golem":"golem-8","repo":"%s","event":"gate","message":"local ghost"}\n' "$ts" "$local_key"
+    } >"$tmp/feed.jsonl"
+
+    QUAL_RC=0
+    QUAL_OUT="$(
+        cd "$tmp/nogit" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uBASH_ENV -uGOLEM_REPO PATH="$tmp/stub-bin" \
+                GIT_CEILING_DIRECTORIES="$tmp" GATE_WATCH="$GATE_WATCH" \
+                GOLEM_BLOCK_TTL=999999999999 GOLEM_WORKTREE_DIR=.worktrees \
+                GOLEM_STATUS_DIR=.worktrees/.status \
+                bash -c '. "$GATE_WATCH" && _local_repo_keys >"$2" &&
+                    feed_snapshot_live "$1"' _ "$tmp/feed.jsonl" "$tmp/keys" 2>/dev/null
+    )" || QUAL_RC=$?
+    keys_out="$(command cat "$tmp/keys" 2>/dev/null)"
+    assert_equals "0" "$QUAL_RC" "the live snapshot runs with only the repo_root key resolved"
+    assert_equals "$local_key" "$keys_out" \
+        "_local_repo_keys prints exactly the golem_repo_id key when --git-common-dir fails"
+    assert_contains "$QUAL_OUT" "golem-7@$alias_key"$'\t'"alias gate" \
+        "with the alias key unresolved, a gate under it is surfaced, not dropped (#1544)"
+    assert_not_contains "$QUAL_OUT" "golem-8" \
+        "a local-key gate with no trace is still dropped as a ghost (the probe ran)"
+}
+
 # API-error death matcher (#446, Bug #4): pane_is_api_error matches the Claude Code
 # `API Error <4xx/5xx>` signature in the wider scrollback window, while an ACTIVE
 # run-spinner in the footer vetoes it (a working golem reading an old error is not
