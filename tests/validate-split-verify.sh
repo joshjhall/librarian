@@ -1677,6 +1677,25 @@ test_nested_container_members_keep_their_parent() {
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a supplied unit with mixed tab/space header indents never vouches (#1536)"
 
+    # The guard is per UNIT: a conventionally indented unit AFTER the mixed one
+    # still supplies, so only the first of two test containers is lost (#1536).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests_a {\n    mod outer {\n        mod a {\n            fn x() {}\n        }\n'
+        command printf '        mod b {\n        }\n    }\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests_b {\n    mod helper {\n        fn h() {}\n    }\n}\n'
+    } >"$dir/before-mixed-two.rs"
+    {
+        command printf 'mod outer {\n    mod a {\n    }\n\t\t\t\t\tfn x() {}\n    mod b {\n    }\n}\n'
+        command printf 'mod helper {\n    fn h() {}\n}\n'
+    } >"$dir/tests/mixed-two.rs"
+    run_verify "$dir/before-mixed-two.rs" "$dir/src/lib.rs" "$dir/tests/mixed-two.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests_a" \
+        "rust: the mixed unit's container is lost (#1536)"
+    assert_not_contains "$VERIFY_OUT" "tests_b" \
+        "rust: the mixed-indent guard resets for the next unit (#1536)"
+
     # py: a form-feed-led line inside a test container is column zero in both
     # runtimes, so it is not container body (#1536). Before the fix the .py
     # read it as indented (str.isspace) and demanded it, so dropping it
