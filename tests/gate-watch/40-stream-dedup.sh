@@ -336,6 +336,133 @@ TMUX_STUB
         "A gated golem kept via an on-disk worktree dir trace is not dropped"
 }
 
+# Repo-keyed ghost filter (#1538): the #446 trace probe reads THIS checkout's
+# tmux/worktree/cache, so it may only judge a golem that is ours. _gw_qual_run
+# builds the stub-tmux PATH (no session ever live) and runs `--once` in <cwd>;
+# the feed lives at <status-dir>/feed.jsonl. Sets QUAL_OUT/QUAL_RC.
+QUAL_OUT=""
+QUAL_RC=0
+_gw_qual_run() {
+    local cwd="$1" stub_bin="$2" real_bash
+    real_bash="$(command -v bash)"
+    QUAL_RC=0
+    QUAL_OUT="$(
+        cd "$cwd" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uGIT_PREFIX -uGIT_OBJECT_DIRECTORY -uGIT_ALTERNATE_OBJECT_DIRECTORIES \
+                -uBASH_ENV -uGOLEM_REPO PATH="$stub_bin" \
+                GOLEM_BLOCK_TTL=999999999999 GOLEM_WORKTREE_DIR=.worktrees \
+                GOLEM_STATUS_DIR=.worktrees/.status \
+                "$real_bash" "$GATE_WATCH" --once 2>/dev/null
+    )" || QUAL_RC=$?
+}
+
+# _gw_qual_stub_bin <dir> — bash/git/jq symlinks plus a tmux reporting no sessions.
+_gw_qual_stub_bin() {
+    local stub_bin="$1"
+    command mkdir -p "$stub_bin"
+    command ln -s "$(command -v bash)" "$stub_bin/bash"
+    command ln -s "$(command -v git)" "$stub_bin/git"
+    command ln -s "$(command -v jq)" "$stub_bin/jq"
+    command printf '%s\n' '#!/usr/bin/env bash' \
+        'case "$1" in ls) exit 0 ;; has-session) exit 1 ;; *) exit 0 ;; esac' \
+        >"$stub_bin/tmux"
+    command chmod +x "$stub_bin/tmux"
+}
+
+# AC1: another repo's `golem-N@<repo>` gate is NOT dropped just because this
+# checkout has no golem-N — its traces live in a checkout we cannot probe. A
+# bare local ghost in the same feed is still dropped (the #446 filter holds).
+test_foreign_qualified_gate_not_ghost_filtered() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+        git init -q "$tmp/repo" 2>/dev/null || return 1
+    command mkdir -p "$tmp/repo/.worktrees/.status"
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command printf '{"ts":"%s","golem":"golem-5","repo":"repoX-9","event":"gate","message":"foreign gate"}\n' "$ts"
+        command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"local ghost"}\n' "$ts"
+    } >"$tmp/repo/.worktrees/.status/feed.jsonl"
+    _gw_qual_stub_bin "$tmp/stub-bin"
+
+    _gw_qual_run "$tmp/repo" "$tmp/stub-bin"
+    assert_equals "0" "$QUAL_RC" "--once exits 0"
+    assert_contains "$QUAL_OUT" "golem-5@repoX-9"$'\t'"foreign gate" \
+        "another repo's gate with no local golem-5 trace stays BLOCKED (#1538)"
+    assert_not_contains "$QUAL_OUT" "golem-8" \
+        "a bare local gate with no trace is still dropped as a ghost (#446)"
+}
+
+# AC2, on a REAL submodule: golem-notify.sh's inline key derives from
+# dirname(git-common-dir) = <super>/.git/modules, while repo_root (and so the
+# reader's local key) is the superproject. A solo golem there stamps a key that
+# prints QUALIFIED although the golem is ours, so its ghost must still be
+# filtered — and its live gate still kept. A plain repo cannot exercise this:
+# both derivations agree there, so the alias would never be consulted.
+test_submodule_hook_key_keeps_ghost_filter() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts sup sub common hook_key local_key g
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    g=(/usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR
+        -uGIT_PREFIX -uGIT_OBJECT_DIRECTORY -uGIT_ALTERNATE_OBJECT_DIRECTORIES
+        git -c user.name=t -c user.email=t@example.invalid -c protocol.file.allow=always
+        -c init.defaultBranch=main -c commit.gpgsign=false)
+    "${g[@]}" init -q "$tmp/subsrc" 2>/dev/null || return 1
+    "${g[@]}" -C "$tmp/subsrc" commit -q --allow-empty -m init 2>/dev/null || return 1
+    "${g[@]}" init -q "$tmp/super" 2>/dev/null || return 1
+    "${g[@]}" -C "$tmp/super" commit -q --allow-empty -m init 2>/dev/null || return 1
+    "${g[@]}" -C "$tmp/super" submodule add -q "$tmp/subsrc" sub >/dev/null 2>&1 || {
+        skip_test "git cannot add a local submodule here"
+        return 0
+    }
+    sup="$tmp/super"
+    sub="$sup/sub"
+
+    # The hook's derivation, spelled as the hook spells it (golem-notify.sh).
+    common="$(cd "$sub" && "${g[@]}" rev-parse --git-common-dir)" || return 1
+    case "$common" in /*) ;; *) common="$sub/$common" ;; esac
+    hook_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$(command dirname "$common")")" || return 1
+    local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$sup")" || return 1
+    # Guard the premise: if the two keys agree, this case pins nothing.
+    if [ "$hook_key" = "$local_key" ]; then
+        assert_equals "diverged" "same" "submodule fixture must yield a hook key ($hook_key) != local key"
+        return 0
+    fi
+
+    command mkdir -p "$sup/.worktrees/.status"
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command printf '{"ts":"%s","golem":"golem-7","repo":"%s","event":"gate","message":"ours, ghost"}\n' "$ts" "$hook_key"
+        command printf '{"ts":"%s","golem":"golem-6","repo":"%s","event":"gate","message":"ours, live"}\n' "$ts" "$hook_key"
+        command printf '{"ts":"%s","golem":"golem-7","repo":"repoX-9","event":"gate","message":"foreign 7"}\n' "$ts"
+    } >"$sup/.worktrees/.status/feed.jsonl"
+    command printf '{"golem":"golem-6"}\n' >"$sup/.worktrees/.status/golem-6.json"
+    _gw_qual_stub_bin "$tmp/stub-bin"
+
+    _gw_qual_run "$sub" "$tmp/stub-bin"
+    assert_equals "0" "$QUAL_RC" "--once exits 0 from inside a submodule"
+    assert_not_contains "$QUAL_OUT" "golem-7@$hook_key" \
+        "a local golem stamped with the hook-derived submodule key keeps the ghost filter (#1538)"
+    assert_contains "$QUAL_OUT" "golem-6@$hook_key"$'\t'"ours, live" \
+        "the same diverged key with a live local trace is kept"
+    assert_contains "$QUAL_OUT" "golem-7@repoX-9"$'\t'"foreign 7" \
+        "a foreign golem-7 is not judged by the local golem-7's (absent) trace"
+}
+
 # API-error death matcher (#446, Bug #4): pane_is_api_error matches the Claude Code
 # `API Error <4xx/5xx>` signature in the wider scrollback window, while an ACTIVE
 # run-spinner in the footer vetoes it (a working golem reading an old error is not
