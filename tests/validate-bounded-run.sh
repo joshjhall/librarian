@@ -534,6 +534,66 @@ test_odd_bound_spellings_still_cap_the_wait() {
     done
 }
 
+# POSIX `sleep` only guarantees integer seconds. Where `sleep 0.01` fails, the
+# $ready wait falls back to `sleep 1` and must charge that as 100 polls, or a
+# stopped watcher holds the caller ~100x past the bound. A PATH-stub `sleep`
+# rejects (and logs) any fractional argument and execs the real sleep
+# otherwise, so the watcher's own integer sleep is unaffected. The stub goes on
+# PATH after the fixture sources $BR, and assigning PATH clears bash's command
+# hash, so bounded_run's `command sleep` resolves to it.
+#
+# A bound of 1 gives a budget of (1 + 1) * 100 = 200 polls, so a correct charge
+# of 100 per fallback allows exactly two fallback trips. Each trip is one
+# rejected `0.01`, so the case counts them.
+#
+# MUTATION-VERIFIED: charging `polls=$((polls - 1))` in the fallback arm makes
+# the 200-poll budget last ~200s, and this case hits the outer bound. Charging
+# `polls=$((polls - 200))` ends the wait after one trip, and the count fails.
+test_integer_only_sleep_fallback_is_charged_a_second() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if ! have_bashpid; then
+        skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
+        return 0
+    fi
+    local stub real_sleep log out elapsed
+    real_sleep="$(command -v sleep)"
+    stub="$(command mktemp -d)" || return 1
+    log="$(command mktemp)" || return 1
+    command cat >"$stub/sleep" <<STUB
+#!/bin/sh
+case "\$*" in
+*.*)
+    printf '%s\n' "\$*" >>'$stub/rejected'
+    exit 1
+    ;;
+esac
+exec '$real_sleep' "\$@"
+STUB
+    command chmod +x "$stub/sleep"
+    out="$(outer_bound 20 "$(stop_watcher_script 's=$!' "$log" "
+        PATH='$stub':\$PATH
+        start=\$SECONDS
+        bounded_run 1 true
+        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+    ")")"
+    assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
+        "staging: the watcher was stopped before \$ready (got: $out)"
+    assert_equals "2" "$(command grep -cx '0.01' "$stub/rejected" 2>/dev/null)" \
+        "the 200-poll budget buys exactly two fallback trips at 100 polls each"
+    assert_contains "$out" "rc=0" "the call returned the subject's status (got: $out)"
+    assert_not_contains "$out" "TIMEDOUT" "an integer-only sleep does not stretch the wait ~100x"
+    elapsed="${out##*elapsed=}"
+    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
+    # Two 1s fallback sleeps, plus fork slack.
+    assert_true "[ '$elapsed' -le 5 ]" \
+        "each fallback sleep is charged a second, capping the wait near the bound (got: $out)"
+    kill_logged_pids "$log"
+    command rm -rf "$stub"
+}
+
 # The justfile sources bin/bounded-run.sh under POSIX sh, which is dash on
 # Debian and Ubuntu. A bashism in the function body ($SECONDS, `10#`) breaks
 # `just lint` there, and only the lint-gate suite would notice, far from here.
@@ -670,6 +730,8 @@ run_test test_watcher_stopped_before_ready_is_bounded \
     "a watcher stopped before \$ready neither spins nor holds the caller (#1508)"
 run_test test_odd_bound_spellings_still_cap_the_wait \
     "fractional and zero-padded bounds still reach the poll budget (#1508)"
+run_test test_integer_only_sleep_fallback_is_charged_a_second \
+    "an integer-only sleep's fallback is charged a full second of budget"
 run_test test_runs_under_posix_sh \
     "the helper sources and runs under POSIX sh, as the justfile uses it (#1508)"
 run_test test_watcher_stopped_after_ready_is_bounded \
