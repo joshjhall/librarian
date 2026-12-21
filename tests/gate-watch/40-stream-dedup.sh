@@ -425,10 +425,16 @@ test_submodule_hook_key_keeps_ghost_filter() {
     "${g[@]}" -C "$tmp/subsrc" commit -q --allow-empty -m init 2>/dev/null || return 1
     "${g[@]}" init -q "$tmp/super" 2>/dev/null || return 1
     "${g[@]}" -C "$tmp/super" commit -q --allow-empty -m init 2>/dev/null || return 1
-    "${g[@]}" -C "$tmp/super" submodule add -q "$tmp/subsrc" sub >/dev/null 2>&1 || {
-        skip_test "git cannot add a local submodule here"
+    # This is the only coverage of the hook-key alias, so on CI (whose git is
+    # known to support it) a failed add is a failure, never a quiet skip.
+    if ! "${g[@]}" -C "$tmp/super" submodule add -q "$tmp/subsrc" sub >/dev/null 2>&1; then
+        if [ -n "${CI:-}" ]; then
+            assert_equals "added" "failed" "git submodule add of a local repo must work on CI"
+        else
+            skip_test "git cannot add a local submodule here"
+        fi
         return 0
-    }
+    fi
     sup="$tmp/super"
     sub="$sup/sub"
 
@@ -457,6 +463,9 @@ test_submodule_hook_key_keeps_ghost_filter() {
     assert_equals "0" "$QUAL_RC" "--once exits 0 from inside a submodule"
     assert_not_contains "$QUAL_OUT" "golem-7@$hook_key" \
         "a local golem stamped with the hook-derived submodule key keeps the ghost filter (#1538)"
+    # Not a branch discriminator (a foreign-path surface would also keep it):
+    # it pins that the alias probe does not over-drop a golem with a trace.
+    # The golem-7 ghost assertion above is the one that proves the probe ran.
     assert_contains "$QUAL_OUT" "golem-6@$hook_key"$'\t'"ours, live" \
         "the same diverged key with a live local trace is kept"
     assert_contains "$QUAL_OUT" "golem-7@repoX-9"$'\t'"foreign 7" \
