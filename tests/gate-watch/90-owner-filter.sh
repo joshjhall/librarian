@@ -68,6 +68,8 @@ _run_owner_view() {
         command printf '%s\n' '{"golem":"golem-5","event":"gate","message":"g5 push"}'
         command printf '%s\n' '{"golem":"agent07","event":"gate","message":"a7 push"}'
         command printf '%s\n' '{"golem":"golem-?","event":"gate","message":"orphan"}'
+        # OWN_EXTRA_FEED: extra lines one case appends (#1527 qualified ids).
+        [ -z "${OWN_EXTRA_FEED:-}" ] || command printf '%s\n' "$OWN_EXTRA_FEED"
     } >"$sd/feed.jsonl"
 
     stub_bin="$tmp/stub-bin"
@@ -193,6 +195,26 @@ test_owner_feed_all_view() {
     assert_equals "golem-4	g4 push [owner: other]" "$(_own_line golem-4)" \
         "--all shows a cache-only golem of another owner"
     assert_equals "agent07	a7 push" "$(_own_line agent07)" "agentNN still verbatim under --all"
+}
+
+# Another repo's golem prints as golem-N@<repo> (#1527), and owner_scope looks
+# its owner up by the BARE id: hidden when golem-4's owner is another
+# orchestrator, shown bare-tagged when golem-5 is mine, tagged under --all.
+# Unstripped, `golem-4@…` reads as a non-golem-N id and passes verbatim.
+test_owner_scope_qualified_id() {
+    _own_needs_jq || return 0
+    local OWN_EXTRA_FEED
+    OWN_EXTRA_FEED='{"golem":"golem-4","repo":"repoX-9","event":"gate","message":"g4x push"}
+{"golem":"golem-5","repo":"repoX-9","event":"gate","message":"g5x push"}'
+    _run_owner_view me --once
+    assert_equals "0" "$OWN_RC" "--once exits 0 with qualified ids"
+    assert_equals "" "$(_own_line golem-4@repoX-9)" \
+        "another orchestrator's golem is hidden under its qualified id"
+    assert_equals "golem-5@repoX-9	g5x push" "$(_own_line golem-5@repoX-9)" \
+        "my golem is shown under its qualified id"
+    _run_owner_view me --once --all
+    assert_equals "golem-4@repoX-9	g4x push [owner: other]" "$(_own_line golem-4@repoX-9)" \
+        "--all tags a qualified id with its bare id's owner"
 }
 
 test_owner_panes_default_and_all() {
