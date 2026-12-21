@@ -494,12 +494,16 @@ test_watcher_stopped_before_ready_is_bounded() {
 
 # The poll budget is integer arithmetic over a bound that `sleep` reads more
 # loosely. A `0.5` bound must reach the budget rather than abort on `0.5 + 1`,
-# and a zero-padded `08` must not abort as an invalid octal constant. Each
+# a zero-padded `08` must not abort as an invalid octal constant, and a
+# suffixed `1m` (GNU sleep reads it) must fall back to the one-second slack
+# rather than abort on `1m + 1`. A bare word would prove nothing: arithmetic
+# reads `abc` as an unset variable, which is 0 either way. Each
 # spelling runs its own stopped-before-ready call and must return within about
 # the bound: 100 polls of 10ms per second, plus one second, plus fork overhead.
 #
-# MUTATION-VERIFIED: using "$secs" unstripped fails the `0.5` row, and dropping
-# the leading-zero strip fails the `08` row.
+# MUTATION-VERIFIED: using "$secs" unstripped fails the `0.5` row, dropping
+# the leading-zero strip fails the `08` row, and dropping the non-numeric
+# fallback fails the `1m` row.
 test_odd_bound_spellings_still_cap_the_wait() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -510,7 +514,7 @@ test_odd_bound_spellings_still_cap_the_wait() {
         return 0
     fi
     local bound limit log out elapsed
-    for bound in 0.5:3 08:15; do
+    for bound in 0.5:3 08:15 1m:3; do
         limit="${bound#*:}"
         bound="${bound%%:*}"
         log="$(command mktemp)" || return 1
