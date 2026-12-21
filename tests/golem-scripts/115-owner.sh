@@ -439,6 +439,38 @@ test_owner_override_action_sanitized_without_jq() {
         "the action is reduced to its safe alphabet, not partially stripped"
 }
 
+# An override line carries `repo` like every notify-hook line (#1467): `golem`
+# is golem-N, unique only per repo, so a cross-repo feed reader keys on
+# (repo, golem). The key is the session name's (golem_repo_id), on both encoders.
+test_owner_override_line_carries_repo() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq needed to PARSE the written line"
+        return 0
+    fi
+    local sb bin t want mode line path
+    new_sandbox sb
+    want="$(sb_repo_id "$sb")"
+    assert_not_empty "$want" "control: golem_repo_id resolved for the sandbox"
+    bin="$sb/nojq-bin"
+    command mkdir -p "$bin"
+    for t in date mkdir git dirname basename cat sed tr; do
+        command -v "$t" >/dev/null 2>&1 && command ln -sf "$(command -v "$t")" "$bin/$t"
+    done
+    for mode in jq nojq; do
+        command rm -rf "$sb/feeds" && command mkdir -p "$sb/feeds"
+        path="$PATH"
+        [ "$mode" = nojq ] && path="$bin"
+        (cd "$sb" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV PATH="$path" \
+            OWNER_STATUS_DIR="$sb/feeds" GOLEM_ORCHESTRATOR=me \
+            "$BASH" -c '. "$1"; owner_log_override golem-7 peer act "why"' _ "$OWNER_CLI") 2>/dev/null
+        line="$(command cat "$sb/feeds/feed.jsonl" 2>/dev/null)"
+        assert_equals "override" "$(command printf '%s' "$line" | jq -r '.event' 2>/dev/null)" \
+            "$mode: control: the override line was written and parses"
+        assert_equals "$want" "$(command printf '%s' "$line" | jq -r '.repo' 2>/dev/null)" \
+            "$mode: the override line's repo is golem_repo_id — the session key"
+    done
+}
+
 # An identity that is SET but sanitizes to nothing must fail CLOSED (#1360
 # review cycle 2): empty means "a human", which would switch the guard off.
 test_owner_invalid_identity_fails_closed() {

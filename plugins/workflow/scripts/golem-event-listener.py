@@ -212,8 +212,14 @@ def normalize_event(payload: dict) -> dict | None:
     # The golem's repo key (#1467). `golem` is golem-N, unique only per repo, and
     # this listener is exactly the host-level merge where two repos' golem-16
     # meet: dropping `repo` here would re-collide them in the merged feed.
-    # Reduced to golem_repo_id's alphabet; absent/empty stays absent.
-    repo = "".join(c for c in str(payload.get("repo") or "") if c in _REPO_CHARS)
+    # Reduced to golem_repo_id's alphabet; absent/empty stays absent, and so does a
+    # non-string value (str() would turn {"a": 1} or 123 into an invented key).
+    raw_repo = payload.get("repo")
+    repo = (
+        "".join(c for c in raw_repo if c in _REPO_CHARS)
+        if isinstance(raw_repo, str)
+        else ""
+    )
     if repo:
         record["repo"] = repo
     return record

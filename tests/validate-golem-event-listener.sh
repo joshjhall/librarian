@@ -331,6 +331,12 @@ test_repo_key_preserved_in_merged_feed() {
         "POST with a hostile repo → 204"
     assert_equals "204" "$(post "$port" "/" '{"golem":"golem-9","event":"gate","message":"m"}')" \
         "POST with no repo → 204"
+    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-8","event":"gate","message":"m","repo":"!!!"}')" \
+        "POST with a repo that sanitizes to empty → 204"
+    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-7","event":"gate","message":"m","repo":{"a":1}}')" \
+        "POST with an object repo → 204"
+    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-6","event":"gate","message":"m","repo":123}')" \
+        "POST with a numeric repo → 204"
     stop_listener
     feed="$(feed_of "$dir")"
     assert_equals "1" "$(command printf '%s\n' "$feed" | jq -s '[.[] | select(.golem == "golem-16") | .golem] | unique | length')" \
@@ -339,6 +345,11 @@ test_repo_key_preserved_in_merged_feed() {
         "each POST's repo survives the merge, hostile bytes reduced to the key alphabet"
     assert_equals "false" "$(command printf '%s\n' "$feed" | jq -s '.[] | select(.golem == "golem-9") | has("repo")')" \
         "a POST with no repo gains no repo key"
+    local g
+    for g in golem-8 golem-7 golem-6; do
+        assert_equals "false" "$(command printf '%s\n' "$feed" | jq -s --arg g "$g" '.[] | select(.golem == $g) | has("repo")')" \
+            "$g: an empty-after-sanitizing or non-string repo is dropped, not invented"
+    done
 }
 
 # Normalization: no `ts` re-stamped; absent `event` defaults to gate; a JSON
