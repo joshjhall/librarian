@@ -274,6 +274,7 @@ def test_container_members(
     for u, start, end in test_containers(lines, lang, units):
         members = out.setdefault(u.name, [])
         found: list[tuple[int, str]] = []
+        tabs = spaces = False
         for line in lines[start:end]:
             if not line[:1].isspace():
                 continue
@@ -283,9 +284,18 @@ def test_container_members(
                 continue
             name = "_".join(g for g in m.groups() if g)
             if name and name not in reserved:
-                found.append((len(line) - len(body), name))
+                indent = line[: len(line) - len(body)]
+                tabs = tabs or "\t" in indent
+                spaces = spaces or " " in indent
+                found.append((len(indent), name))
         if not found:
             continue
+        # Depth is a character count, so MIXED tab/space member indents can rank
+        # a nested member shallower than its parent and key it bare — letting a
+        # hoisted member vouch for itself (a hidden loss). Such a container gets
+        # MIXED_INDENT_MEMBER, which no unit can supply: it stays reported.
+        if tabs and spaces:
+            members.append(MIXED_INDENT_MEMBER)
         top = min(indent for indent, _ in found)
         parent = ""
         for indent, name in found:
@@ -297,6 +307,11 @@ def test_container_members(
                 # it then needs a top-level voucher, the conservative side.
                 members.append(f"{parent}::{name}" if parent else name)
     return out
+
+
+# A member key no unit can ever supply: every supplied key is a bare unit name
+# or `Top::name` with a non-empty Top, never a leading `::`.
+MIXED_INDENT_MEMBER = "::mixed-indent"
 
 
 def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:

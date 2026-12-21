@@ -446,9 +446,14 @@ test_container_members() {
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK"'
     # Members are buffered per container and keyed once its span closes: the
-    # first-level indent is the minimum over ALL its member headers.
+    # first-level indent is the minimum over ALL its member headers. Mixed
+    # tab/space member indents make that character count unreliable, so such a
+    # container gets `::mixed-indent`, a key no unit can supply (mirrors
+    # MIXED_INDENT_MEMBER in the .py port): it stays reported.
     function flush(   i, top, parent) {
         if (nm_n == 0) return
+        if (mtab && msp) print mb "\t::mixed-indent"
+        mtab = 0; msp = 0
         top = mi[1]
         for (i = 2; i <= nm_n; i++) if (mi[i] < top) top = mi[i]
         parent = ""
@@ -486,7 +491,10 @@ $SV_BOX_AWK"'
         if (!is_unit_header(s, lang)) next
         m = unit_name(s, lang)
         if (m == "" || is_reserved_name(m, lang)) next
-        nm_n++; mi[nm_n] = length($0) - length(s); mn[nm_n] = m; mb = box
+        ind = substr($0, 1, length($0) - length(s))
+        if (ind ~ /\t/) mtab = 1
+        if (ind ~ / /) msp = 1
+        nm_n++; mi[nm_n] = length(ind); mn[nm_n] = m; mb = box
     }
     END { flush() }
     ' "$1"

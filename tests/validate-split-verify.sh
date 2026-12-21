@@ -1455,6 +1455,36 @@ test_nested_container_members_keep_their_parent() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a key that existed before the split never vouches (#1510)"
+
+    # rust: MIXED tab/space member indents. Depth is a character count, so a
+    # one-tab `fn t_one` ranks first-level and the two-tab `fn new` and
+    # four-space `impl Fixture` both key bare; a gutted impl plus a hoisted
+    # bare `fn new` would then supply every key with every body line intact.
+    # A mixed container is never vouched for: it stays lost (#1510).
+    command printf 'impl Fixture {\n}\nfn new() -> Self {\n    Fixture { v: 1 }\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/mixed.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl Fixture {\n\t\tfn new() -> Self {\n\t\t\tFixture { v: 1 }\n\t\t}\n    }\n'
+        command printf '\t#[test]\n\tfn t_one() {}\n}\n'
+    } >"$dir/before-mixed.rs"
+    run_verify "$dir/before-mixed.rs" "$dir/src/lib.rs" "$dir/tests/mixed.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: mixed tab/space member indents never vouch (#1510)"
+
+    # Uniform tabs are fine: the same module tab-indented, moved intact, verifies.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n\timpl Fixture {\n\t\tfn new() -> Self {\n\t\t\tFixture { v: 1 }\n\t\t}\n\t}\n'
+        command printf '\t#[test]\n\tfn t_one() {}\n}\n'
+    } >"$dir/before-tabs.rs"
+    command printf 'impl Fixture {\n\tfn new() -> Self {\n\t\tFixture { v: 1 }\n\t}\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/tabs.rs"
+    run_verify "$dir/before-tabs.rs" "$dir/src/lib.rs" "$dir/tests/tabs.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a uniformly tab-indented module moved intact verifies (#1510)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
