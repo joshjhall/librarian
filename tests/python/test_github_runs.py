@@ -27,6 +27,7 @@ def run(
     name=None,
     sha=SHA,
     event="push",
+    branch="main",
 ):
     wid = rid if wid is None else wid
     return {
@@ -37,6 +38,7 @@ def run(
         "status": status,
         "conclusion": conclusion,
         "event": event,
+        "head_branch": branch,
     }
 
 
@@ -172,6 +174,22 @@ def test_select_newer_failure_beats_older_success():
 )
 def test_select_never_hides_a_failure_or_a_running_sibling(runs, expected):
     assert gr.reduce_state(gr.select(runs, SHA), [])[0] == expected
+
+
+def test_select_keeps_refs_apart():
+    # A green tag push on the merge commit must not hide main's failed push.
+    main = run(5, conclusion="failure", wid=9)
+    tag = run(7, wid=9, branch="v1.2.3")
+    assert gr.reduce_state(gr.select([main, tag], SHA), [])[0] == "fail"
+    assert (
+        gr.reduce_state(gr.select([run(5, wid=9, branch=None)], SHA), [])[0] == "pass"
+    )
+
+
+def test_main_fewer_runs_than_total_count_is_3(tmp_path, capsys):
+    rc, out, err = reduce_main(tmp_path, capsys, [page([run(1)], total=2)])
+    assert (rc, out) == (3, "")
+    assert "read 1 runs but total_count is 2" in err
 
 
 def test_select_ignores_other_sha():
@@ -325,7 +343,17 @@ def test_main_garbage_is_3(tmp_path, capsys, doc):
 
 
 @pytest.mark.parametrize(
-    "field", ["id", "workflow_id", "name", "head_sha", "event", "status", "conclusion"]
+    "field",
+    [
+        "id",
+        "workflow_id",
+        "name",
+        "head_sha",
+        "event",
+        "head_branch",
+        "status",
+        "conclusion",
+    ],
 )
 def test_main_missing_field_is_3(tmp_path, capsys, field):
     r = run(1)

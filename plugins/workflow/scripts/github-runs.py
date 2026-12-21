@@ -26,12 +26,15 @@ Subcommands (stdout is bare `key=value` lines):
 Pagination: the chain must be COMPLETE before it is reduced — each page but the
 last is full, and the last is short (an empty page after an exactly-full one
 counts). A chain whose last page is still full is incomplete: exit 3, and when
-it already holds M pages that is the page cap.
+it already holds M pages that is the page cap. A chain holding fewer distinct
+runs than its last page's `total_count` is incomplete too: exit 3.
 
 Reduction rules:
   * Runs from every page are unioned by `id`, then only those whose `head_sha`
     equals SHA are kept.
-  * Runs are grouped by (`workflow_id`, `event`), and the latest finished run
+  * Runs are grouped by (`workflow_id`, `event`, `head_branch`), because a tag
+    pushed on the merge commit is a second `push` run that says nothing about
+    main's (ci-wait-gitlab.sh keeps the latest per ref too), and the latest finished run
     (highest id) that did work decides its group. MEASURED on this repo
     (2026-12-21): a `workflow_run`-triggered workflow puts several runs with the
     same workflow_id on one sha, so an older failed run is superseded by a newer
@@ -124,14 +127,14 @@ def require(obj: dict, key: str, kind: type | tuple, where: str) -> object:
     return value
 
 
-def as_page(doc: object, where: str) -> list:
-    """The `workflow_runs` list of one page; an error body is unreadable."""
+def as_page(doc: object, where: str) -> tuple[list, int]:
+    """One page's `workflow_runs` and `total_count`; an error body is unreadable."""
     if not isinstance(doc, dict):
         raise InputError(f"{where}: expected a JSON object, got {type(doc).__name__}")
     if "message" in doc and "workflow_runs" not in doc:
         raise InputError(f"{where}: GitHub error: {clean(str(doc['message']))[:200]}")
-    require(doc, "total_count", int, where)
-    return require(doc, "workflow_runs", list, where)
+    total = require(doc, "total_count", int, where)
+    return require(doc, "workflow_runs", list, where), total
 
 
 def clean(text: str) -> str:
@@ -150,6 +153,7 @@ def parse_runs(page: list, where: str) -> list[dict]:
             "workflow_id": require(item, "workflow_id", int, at),
             "name": require(item, "name", str, at),
             "event": require(item, "event", str, at),
+            "head_branch": require(item, "head_branch", (str, type(None)), at),
             "head_sha": require(item, "head_sha", str, at),
             "status": require(item, "status", str, at),
             # Present on every run, null until it completes.
@@ -165,8 +169,9 @@ def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
     if len(files) > max_pages:
         raise InputError(f"{len(files)} pages exceeds the {max_pages}-page cap")
     out: list[dict] = []
+    total = 0
     for n, f in enumerate(files, 1):
-        page = as_page(load_json(f), f)
+        page, total = as_page(load_json(f), f)
         last = n == len(files)
         rows = len(page)
         if not last and rows < page_size:
@@ -184,6 +189,9 @@ def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
                 "the list may continue — incomplete read"
             )
         out.extend(parse_runs(page, f))
+    seen = len({r["id"] for r in out})
+    if seen < total:
+        raise InputError(f"read {seen} runs but total_count is {total}")
     return out
 
 
@@ -204,15 +212,17 @@ def run_state(run: dict, where: str = "run") -> str:
 def select(runs: Iterable[dict], sha: str) -> list[dict]:
     """The runs that decide `sha`, sorted by id (see the module's rules).
 
-    Per (workflow_id, event): every unfinished run, plus the latest finished run
-    that did work, unless a newer unfinished run is about to supersede it. A
-    skipped/neutral run counts only when nothing in its group did work.
+    Per (workflow_id, event, head_branch): every unfinished run, plus the latest
+    finished run that did work, unless a newer unfinished run is about to
+    supersede it. A skipped/neutral run counts only when nothing in its group
+    did work.
     """
     by_id = {r["id"]: r for r in runs if r["head_sha"] == sha}
-    groups: dict[tuple[int, str], list[dict]] = {}
+    groups: dict[tuple[int, str, str | None], list[dict]] = {}
     for rid in sorted(by_id):
         r = by_id[rid]
-        groups.setdefault((r["workflow_id"], r["event"]), []).append(r)
+        key = (r["workflow_id"], r["event"], r["head_branch"])
+        groups.setdefault(key, []).append(r)
     kept: list[dict] = []
     for group in groups.values():
         unfinished = [r for r in group if r["status"] != "completed"]
@@ -285,7 +295,7 @@ def cmd_rows(args: list[str]) -> list[str]:
     if "--page-size" not in flags or len(files) != 1:
         raise UsageError("rows takes --page-size N and exactly one FILE")
     size = positive_int("--page-size", flags["--page-size"][-1])
-    page = as_page(load_json(files[0]), files[0])
+    page, _ = as_page(load_json(files[0]), files[0])
     return [f"rows={len(page)}", f"full={1 if len(page) >= size else 0}"]
 
 

@@ -160,12 +160,24 @@ no_overlap --pending "$PENDING" --fail "$FAIL"
 # A shell handed -c is a shell string by another name: refuse it.
 case "${PROG##*/}" in
     sh | bash | zsh | dash | ksh)
+        # Only the shell's own options: they end at the script path, and what
+        # follows is the script's. An option that takes a value skips it.
+        skip=0
         for a in ${ARGS[@]+"${ARGS[@]}"}; do
+            if [ "$skip" = 1 ]; then
+                skip=0
+                continue
+            fi
             case "$a" in
+                --rcfile | --init-file) skip=1 ;;
+                --) break ;;
                 --*) ;;
                 -*c*)
                     wl_die_usage "refusing '${PROG##*/} $a': a shell string is not a command. Put it in a script and pass the script's path"
                     ;;
+                [-+]*[oO]) skip=1 ;;
+                [-+]*) ;;
+                *) break ;;
             esac
         done
         ;;

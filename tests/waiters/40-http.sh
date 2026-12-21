@@ -2,14 +2,14 @@
 # 40-http.sh — wait-http.sh (#1433). Sourced by tests/validate-waiters.sh.
 #
 # curl is served by the shared PATH stub, keyed on the waiter's exact argv
-# (`curl -sS -o /dev/null -w %{http_code} --max-time 10 URL`), with the raw
+# (`curl -g -sS -o /dev/null -w %{http_code} --max-time 10 URL`), with the raw
 # stdout / stderr / exit code a real curl gives. Every case runs in timeout mode
 # (--timeout 1 --interval 1) so a pending answer reaches exit 9 in ~1 s — which
 # is also what lets the mutation fragment tell a tool error (3) from a mutant
 # that reads it as pending (9).
 
 WH_URL="http://localhost:8080/health"
-WH_ARGV="curl -sS -o /dev/null -w %{http_code} --max-time 10 $WH_URL"
+WH_ARGV="curl -g -sS -o /dev/null -w %{http_code} --max-time 10 $WH_URL"
 
 # wh_fx CONTENT [SUFFIX] — the curl answer for this file's URL.
 wh_fx() { wfx "$WH_ARGV" "$1" "${2:-}"; }
@@ -86,6 +86,18 @@ test_wait_http_auth_code_can_be_listed() {
     assert_exit 0 "$RC" "a listed 401 is ready: $ERR"
     wh_run --fail-status 401
     assert_exit 1 "$RC" "a 401 in --fail-status is a failure: $ERR"
+}
+
+test_wait_http_never_prints_the_url() {
+    local url="https://user:s3cret@localhost/h?token=s3cret" # gitleaks:allow (fake credential the test asserts is never printed)
+    new_case
+    wfx "${WH_ARGV%"$WH_URL"}$url" 401
+    run_waiter wait-http.sh "$url" --timeout 1
+    assert_exit 3 "$RC" "401 is a tool error"
+    assert_not_contains "$ERR" "s3cret" "the refusal does not print the URL"
+    run_waiter wait-http.sh "$url" "$url"
+    assert_exit 2 "$RC" "two URLs"
+    assert_not_contains "$ERR" "s3cret" "a usage error does not print the URL"
 }
 
 test_wait_http_default_request_timeout_fits_the_bound() {
@@ -195,6 +207,17 @@ wait_http_tool_error_cases() {
     wh_fx ''
     wh_run
     assert_exit "$expect" "$RC" "curl 0 with empty output: $ERR"
+
+    local msg
+    for msg in 'CONNECT tunnel failed, response 407' 'Received HTTP code 403 from proxy after CONNECT' \
+        'OpenSSL SSL_read: tlsv13 alert certificate required'; do
+        new_case
+        wh_fx 000
+        wh_fx 56 .rc
+        wh_fx "curl: (56) $msg" .err
+        wh_run
+        assert_exit "$expect" "$RC" "a curl 56 that is a refusal is a tool error: $ERR"
+    done
 
     local code
     for code in 401 403 407; do

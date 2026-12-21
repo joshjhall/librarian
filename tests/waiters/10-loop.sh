@@ -156,6 +156,52 @@ test_loop_level_mode_repolls() {
     assert_exit 8 "$RC" "--extensions-used 1 is at its checkpoint: $ERR"
 }
 
+# helper_copy — a scripts copy whose ci-wait-timeout.sh answers the up-front
+# --elapsed-min 0 check normally, then prints $WF_FX/helper and exits with
+# $WF_FX/helper.rc. Prints the dir.
+helper_copy() {
+    local d="$WF_SB/helper-copy"
+    command rm -rf "$d"
+    command cp -R "$WAITERS" "$d"
+    command cat >"$d/ci-wait-timeout.sh" <<'HELPER'
+#!/usr/bin/env bash
+case "$*" in *"--elapsed-min 0 "*) [ ! -e "$WF_FX/helper.always" ] && exit 0 ;; esac
+cat "$WF_FX/helper"
+exit "$(cat "$WF_FX/helper.rc")"
+HELPER
+    command chmod +x "$d/ci-wait-timeout.sh"
+    command printf '%s' "$d"
+}
+
+test_loop_unreadable_verdict_is_tool_error() {
+    local WAITERS_REAL="$WAITERS" out rc
+    # shellcheck disable=SC2034  # WAITERS is read by run_fake (dynamic scope)
+    local WAITERS
+    WAITERS="$(WAITERS="$WAITERS_REAL" helper_copy)"
+    fake_waiter
+    while IFS='|' read -r rc out; do
+        new_case
+        probe_says 'result=pending\ndetail=wait'
+        command printf '%b' "$out" >"$WF_FX/helper"
+        echo "$rc" >"$WF_FX/helper.rc"
+        run_fake --level 3 --elapsed-min 5 --interval 0
+        assert_exit 3 "$RC" "helper exit $rc printing '$out' -> 3, never another poll"
+        assert_equals "" "$OUT" "no result block"
+    done <<'CASES'
+1|broken
+0|verdict=bogus\n
+0|verdict=extend\n
+0|
+CASES
+    new_case
+    probe_says 'result=pass\ndetail=ok'
+    command printf 'broken' >"$WF_FX/helper"
+    echo 1 >"$WF_FX/helper.rc"
+    : >"$WF_FX/helper.always"
+    run_fake --level 3
+    assert_exit 3 "$RC" "a helper that fails the up-front check -> 3"
+}
+
 test_loop_leading_zeros_are_decimal() {
     fake_waiter
     new_case

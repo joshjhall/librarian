@@ -21,7 +21,7 @@ wm_ep() {
 # wm_run ID WORKFLOW_ID NAME STATUS CONCLUSION [SHA] — one run object (real
 # fields only). CONCLUSION is a JSON literal: null or "success".
 wm_run() {
-    command printf '{"id":%s,"workflow_id":%s,"name":"%s","head_sha":"%s","status":"%s","conclusion":%s,"event":"push"}' \
+    command printf '{"id":%s,"workflow_id":%s,"name":"%s","head_sha":"%s","status":"%s","conclusion":%s,"event":"push","head_branch":"main"}' \
         "$1" "$2" "$3" "${6:-$WM_SHA}" "$4" "$5"
 }
 
@@ -198,6 +198,49 @@ test_wait_merged_glab_dispatch() {
     run_waiter wait-merged.sh --sha "$WM_SHA" --platform glab --level 3 \
         --elapsed-min 45 --interval 1
     assert_exit 9 "$RC" "glab: --elapsed-min reaches ci-wait-gitlab.sh (pending at the ceiling -> 9)"
+    # 30 min is an L1 checkpoint with 1 extension used and not with 2.
+    run_waiter wait-merged.sh --sha "$WM_SHA" --platform glab --level 1 \
+        --elapsed-min 30 --extensions-used 1 --interval 0
+    assert_exit 8 "$RC" "glab: a checkpoint with 1 extension used"
+    command rm -f "$WF_FX/calls"
+    wfx "$(wm_glab_ep)" "[{\"id\":11,\"sha\":\"$WM_SHA\",\"ref\":\"main\",\"status\":\"success\",\"source\":\"push\"}]" .2
+    run_waiter wait-merged.sh --sha "$WM_SHA" --platform glab --level 1 \
+        --elapsed-min 30 --extensions-used 2 --interval 0
+    assert_exit 0 "$RC" "glab: --extensions-used reaches ci-wait-gitlab.sh, which polls on"
+}
+
+test_wait_merged_missing_runtime() {
+    # Each missing piece is exit 3 with no result block, never a guess.
+    local what p
+    for what in gh python3; do
+        new_case
+        wfx "$(wm_ep 1)" "$(wm_page 1 "$WM_OK")"
+        p="$(wf_path_without "$what")"
+        WF_PATH="$p" run_wm
+        assert_exit 3 "$RC" "no $what on PATH -> 3: $ERR"
+        assert_contains "$ERR" "$what not found" "names $what"
+        assert_equals "" "$OUT" "no result block without $what"
+    done
+    new_case
+    wfx "$(wm_ep 1)" "$(wm_page 1 "$WM_OK")"
+    p="$(wf_path_without)"
+    WF_PATH="$p" run_wm
+    assert_exit 0 "$RC" "control: the same PATH with everything passes: $ERR"
+    command printf '#!/bin/sh\nexit 1\n' >"$p/python3"
+    WF_PATH="$p" run_wm
+    assert_exit 3 "$RC" "a python3 that fails the version probe -> 3"
+    assert_contains "$ERR" "older than 3.11" "names the version"
+
+    command rm -rf "$WF_SB/no-reducer"
+    command cp -R "$WAITERS" "$WF_SB/no-reducer"
+    command rm -f "$WF_SB/no-reducer/github-runs.py" "$WF_SB/no-reducer/container-health.py"
+    # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
+    local WAITERS="$WF_SB/no-reducer"
+    run_wm
+    assert_exit 3 "$RC" "wait-merged without its reducer -> 3"
+    run_waiter wait-container.sh web --timeout 1
+    assert_exit 3 "$RC" "wait-container without its reducer -> 3"
+    assert_contains "$ERR" "install is incomplete" "names the cause"
 }
 
 test_wait_merged_platform_autodetect() {

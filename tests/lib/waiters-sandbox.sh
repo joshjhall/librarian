@@ -31,6 +31,10 @@ WF_STUB_BIN="$WF_SB/bin"
 command mkdir -p "$WF_STUB_BIN"
 export WF_GH_FIELDS="$WF_LIB_DIR/gh-api-fields.tsv"
 export WF_GH_FIELDS_LIB="$WF_LIB_DIR/gh-fields.sh"
+# A caller's own tuning must not move the ceilings and page sizes cases rely on.
+unset LIBRARIAN_CI_WAIT_TIMEOUT LIBRARIAN_CI_WAIT_MAX_EXTENSIONS \
+    LIBRARIAN_WAIT_GH_PAGE_SIZE LIBRARIAN_WAIT_GH_MAX_PAGES \
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES
 # The scripts under test. The mutation fragment points this at a mutated copy.
 WAITERS="$WF_SCRIPTS"
 
@@ -95,6 +99,24 @@ echo "$t"
 CLOCK
 command chmod +x "$WF_CLOCK_BIN/date"
 
+# wf_path_without CLI… — print a PATH dir holding only what the waiters need,
+# minus each CLI, for the "not installed" cases (use as WF_PATH). Wrappers, not
+# symlinks: a python3 shim may resolve itself by its own location.
+wf_path_without() {
+    local dir="$WF_FX/path" t real
+    command mkdir -p "$dir"
+    for t in bash env dirname basename grep mktemp rm cat date sleep tr wc git python3 gh docker; do
+        case " $* " in *" $t "*) continue ;; esac
+        case "$t" in
+            gh | docker) real="$WF_STUB_BIN/$t" ;;
+            *) real="$(type -P "$t")" ;;
+        esac
+        command printf '#!%s\nexec "%s" "$@"\n' "$(type -P bash)" "$real" >"$dir/$t"
+        command chmod +x "$dir/$t"
+    done
+    command printf '%s' "$dir"
+}
+
 wf_key() { command printf '%s' "$1" | command tr -c 'A-Za-z0-9' '_'; }
 
 # new_case — a fresh fixture dir for one case.
@@ -117,6 +139,7 @@ run_waiter() {
     RC=0
     local path="$WF_STUB_BIN:$PATH"
     [ "${WF_FAST_CLOCK:-0}" = 0 ] || path="$WF_CLOCK_BIN:$path"
+    [ -z "${WF_PATH:-}" ] || path="$WF_PATH"
     OUT="$(PATH="$path" WF_FX="$WF_FX" \
         LIBRARIAN_WAIT_PROBE_TIMEOUT="${PROBE:-15}" \
         LIBRARIAN_CI_WAIT_POLL_TIMEOUT="${PROBE:-15}" \

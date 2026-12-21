@@ -21,12 +21,16 @@
 #   --interval        seconds between polls (default 5)
 #   CODES are 3-digit HTTP codes 100-599; one code in both lists is exit 2.
 #
-# Each poll: `curl -sS -o /dev/null -w '%{http_code}' --max-time RT URL`.
+# Each poll: `curl -g -sS -o /dev/null -w '%{http_code}' --max-time RT URL` (-g:
+# [] and {} in the URL are literal, not curl's glob syntax).
 #   a --status code              pass
 #   a --fail-status code         fail
 #   401 / 403 / 407              tool error (waiting never fixes a refusal)
 #   any other code               pending (`status NNN`: the server is up, not ready)
-#   curl 7 / 28 / 52 / 56        pending (refused, timed out, empty reply, reset)
+#   curl 7 / 28 / 52 / 56        pending (refused, timed out, empty reply, reset),
+#                                except a 56 that is a proxy's 401/403/407 or a
+#                                TLS alert: tool error
+# No message prints the URL: it can carry credentials.
 #   any other curl exit (DNS 6, TLS 35/60, bad URL 3, …), or rc 0 with output
 #   that is not a 3-digit code (or is 000)   tool error, exit 3
 #
@@ -105,7 +109,7 @@ while [ $# -gt 0 ]; do
             ;;
         -*) wl_die_usage "unknown flag: $1" ;;
         *)
-            [ -z "$URL" ] || wl_die_usage "one URL only, got '$URL' and '$1'"
+            [ -z "$URL" ] || wl_die_usage "one URL only"
             URL="$1"
             [ -n "$URL" ] || wl_die_usage "URL is empty"
             shift
@@ -116,7 +120,7 @@ done
 [ -n "$URL" ] || wl_die_usage "URL is required"
 case "$URL" in
     http://?* | https://?*) ;;
-    *) wl_die_usage "URL must start http:// or https://, got '$URL'" ;;
+    *) wl_die_usage "URL must start http:// or https://" ;;
 esac
 wl_is_pos_int "$REQUEST_TIMEOUT" ||
     wl_die_usage "--request-timeout must be a positive integer (seconds), got '$REQUEST_TIMEOUT'"
@@ -144,7 +148,7 @@ fi
 probe() {
     local out="$WL_WORK/curl.out" err="$WL_WORK/curl.err" rc=0 code msg why
     wl_bounded "$WL_PROBE_TIMEOUT" "$out" "$err" \
-        curl -sS -o /dev/null -w '%{http_code}' --max-time "$REQUEST_TIMEOUT" "$URL" || rc=$?
+        curl -g -sS -o /dev/null -w '%{http_code}' --max-time "$REQUEST_TIMEOUT" "$URL" || rc=$?
     code="$(command cat "$out")"
     msg="$(command tr '\n' ' ' <"$err")"
     # The four curl failures that mean "nothing is answering YET".
@@ -154,7 +158,13 @@ probe() {
         7) why="connection refused" ;;
         28) why="request timed out" ;;
         52) why="empty reply from server" ;;
-        56) why="connection reset" ;;
+        56)
+            # 56 is any receive failure, a refusal included.
+            case "$msg" in
+                *CONNECT*40[137]* | *40[137]*CONNECT* | *alert*) wl_die_tool "curl exited 56: $msg" ;;
+            esac
+            why="connection reset"
+            ;;
         *) wl_die_tool "curl exited $rc: ${msg:-no stderr}" ;;
     esac
     if [ -n "$why" ]; then
@@ -174,7 +184,7 @@ probe() {
         # An auth refusal never becomes ready by waiting: a tool error, like
         # every waiter's, unless the caller listed the code.
         case "$code" in
-            401 | 403 | 407) wl_die_tool "$URL refused the request (status $code): an auth error is not 'not ready yet'; list it in --status or --fail-status to accept it" ;;
+            401 | 403 | 407) wl_die_tool "the server refused the request (status $code): an auth error is not 'not ready yet'; list it in --status or --fail-status to accept it" ;;
         esac
         command printf 'result=pending\ndetail=status %s\n' "$code"
     fi

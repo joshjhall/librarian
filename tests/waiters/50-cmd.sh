@@ -117,6 +117,10 @@ test_wait_cmd_usage() {
     assert_contains "$ERR" "shell string" "the refusal says why"
     wcmd_run --done 0 --pending 1 --cmd bash -ec 'exit 0'
     assert_exit 2 "$RC" "bash -ec (combined flag) is refused too"
+    wcmd_run --done 0 --pending 1 --cmd bash -o pipefail -c 'exit 0'
+    assert_exit 2 "$RC" "-c after an option that takes a value is still refused"
+    wcmd_run --done 0 --pending 1 --cmd bash --rcfile x -c 'exit 0'
+    assert_exit 2 "$RC" "-c after --rcfile FILE is still refused"
     wcmd_run --done 0 --pending 1 --cmd "$WF_FX/dash" -xc 'exit 0'
     assert_exit 2 "$RC" "a shell is refused by basename, not only by bare name"
     [ ! -e "$WF_FX/ran" ] || _fail "a usage error ran the command"
@@ -125,6 +129,13 @@ test_wait_cmd_usage() {
 # wait_cmd_tool_error_cases EXPECT — every exit-3 case. The mutation fragment
 # calls it with 9: under a loop that reads a tool error as pending, each case
 # must instead reach the ceiling.
+test_wait_cmd_script_args_are_not_shell_options() {
+    new_case
+    wcmd_script s '[ "$*" = "-c 3 -check" ]'
+    wcmd_run --done 0 --pending 1 --cmd bash -e "$WF_FX/s" -c 3 -check
+    assert_exit 0 "$RC" "-c after the script path belongs to the script: $ERR"
+}
+
 test_wait_cmd_timeout_kills_the_command() {
     new_case
     wcmd_script s "sleep 2; touch '$WF_FX/survived'"
