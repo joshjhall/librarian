@@ -591,9 +591,10 @@ line_counts() {
 # container_view()'s output, so a py member header is compared without `self`.
 # A column-zero line in the span is body too (#1546): only a unit header, a
 # test attribute, and a decorator run ending at a unit header (all of which
-# mark the NEXT unit) are not, as in the .py docstring. A decorator run is
-# buffered (db/dl) until the line after it decides: a header discards it, any
-# other line (or EOF) prints it under the container that held it.
+# mark the NEXT unit) are not, as in the .py docstring. A decorator run (incl.
+# a multi-line decorator's indented args and column-zero `)`/`]`) is buffered
+# (db/dl) until the line after it decides: a header discards it, any other
+# line (or EOF) prints it under the container that held it.
 test_container_body() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
@@ -608,19 +609,37 @@ $SV_SIG_AWK"'
         for (i = 1; i <= nd; i++) print db[i] "\t" dl[i]
         nd = 0
     }
+    # buffer_deco(): hold LINE for the open container until the run resolves.
+    # A column-zero test attribute is never body (the .py excludes it too).
+    function buffer_deco(line, lang,   t) {
+        if (box == "" || hdrwrap) return
+        if (line !~ /^[ \t]/ && is_attr_test(line, lang)) return
+        t = sig(line)
+        if (t != "") { nd++; db[nd] = box; dl[nd] = t }
+    }
     END { flush_deco() }
     {
         if (box != "" && box_ends($0, lang)) box = ""
-        if ($0 ~ /^[ \t]/) flush_deco()
+        if (run) {
+            col0 = $0 !~ /^[ \t]/
+            if (!col0 || $0 ~ /^[])]/ || (is_deco($0, lang) && !is_unit_header($0, lang))) {
+                if (col0 && is_attr_test($0, lang)) pending = 1
+                buffer_deco($0, lang)
+                next
+            }
+            run = 0
+            if (col0 && is_unit_header($0, lang)) nd = 0
+            else flush_deco()
+        }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             is_hdr = is_unit_header($0, lang)
             if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
-            if (is_hdr) nd = 0
-            else if (is_deco($0, lang)) {
-                if (box != "" && !hdrwrap) { t = sig($0); if (t != "") { nd++; db[nd] = box; dl[nd] = t } }
+            if (!is_hdr && is_deco($0, lang) && !hdrwrap) {
+                run = 1
+                buffer_deco($0, lang)
                 next
-            } else flush_deco()
+            }
             if (!is_hdr) {
                 # Column-zero statement inside the span: body (#1546).
                 if (box != "" && !hdrwrap) { t = sig($0); if (t != "") print box "\t" t }

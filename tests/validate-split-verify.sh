@@ -1087,8 +1087,22 @@ test_column_zero_container_body_is_demanded() {
     } >"$dir/tests/test_deco.py"
     run_verify "$dir/before-deco.py" "$dir/tests/test_deco.py"
     assert_parity
-    assert_not_contains "$VERIFY_OUT" "TestA" \
+    assert_contains "$VERIFY_OUT" "split-verified" \
         "py: the next class's decorators are not the previous class's body (#1546)"
+    # A multi-line decorator: its indented args and column-zero `)` continue
+    # the run, so it still decorates the next unit.
+    {
+        command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n\n\n'
+        command printf '@pytest.mark.parametrize(\n    "n",\n    [1, 2],\n)\ndef test_n(n):\n    assert n\n'
+    } >"$dir/before-multi.py"
+    {
+        command printf 'def test_a():\n    assert 1 == 1\n\n\n'
+        command printf '@pytest.mark.parametrize("n", [1, 2])\ndef test_n(n):\n    assert n\n'
+    } >"$dir/tests/test_multi.py"
+    run_verify "$dir/before-multi.py" "$dir/tests/test_multi.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a multi-line decorator on the next unit is not body (#1546)"
     # ...but a decorator run NOT ending at a header (a blank line breaks it)
     # is body, so dropping it is still a loss.
     {
@@ -1100,6 +1114,27 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: TestA" \
         "py: a decorator run not ending at a header is body (#1546)"
+    # The other ways a run ends without a header, each a distinct flush path
+    # in the bash twin: EOF, a column-zero statement, and the line after a
+    # multi-line decorator's args. Dropping the run is a loss in every one.
+    command printf 'def test_a():\n    assert 1 == 1\n' >"$dir/tests/test_only_a.py"
+    local tail_
+    for tail_ in '@register\n' '@register\nX = 1\n' '@register(\n    1,\n)\nX = 1\n'; do
+        {
+            command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n'
+            # shellcheck disable=SC2059  # the fixture tail IS a format string
+            command printf "$tail_"
+        } >"$dir/before-flush.py"
+        if [ "$tail_" = '@register\n' ]; then
+            run_verify "$dir/before-flush.py" "$dir/tests/test_only_a.py"
+        else
+            command printf 'def test_a():\n    assert 1 == 1\n\n\nX = 1\n' >"$dir/tests/test_flush.py"
+            run_verify "$dir/before-flush.py" "$dir/tests/test_flush.py"
+        fi
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: TestA" \
+            "py: a dropped decorator run not ending at a header is a loss: $tail_ (#1546)"
+    done
 
     # rs: a non-test attribute stacked on the next module's #[cfg(test)].
     {
@@ -1111,6 +1146,17 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "rust: the next module's non-test attribute is not body (#1546)"
+    # ...but a stray attribute at EOF ends no header: body, so a loss.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+        command printf '#[allow(dead_code)]\n'
+    } >"$dir/before-stray.rs"
+    command printf 'use mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/tests/stray.rs"
+    run_verify "$dir/before-stray.rs" "$dir/src/lib.rs" "$dir/tests/stray.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a stray attribute ending no header is body (#1546)"
 
     # swift: an attribute line before the next XCTestCase, and a one-line
     # `@MainActor final class` header, which ends the run itself.
@@ -1128,6 +1174,16 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "swift: the next class's attribute lines are not body (#1546)"
+    # ...but a stray attribute followed by a statement is body, so a loss.
+    {
+        command printf 'final class ATests: XCTestCase {\n    func testA() {\n        XCTAssertEqual(1, 1)\n    }\n}\n'
+        command printf '@available(*, deprecated)\nlet kLimit = 3\n'
+    } >"$dir/before-stray.swift"
+    command printf 'func testA() {\n    XCTAssertEqual(1, 1)\n}\n\nlet kLimit = 3\n' >"$dir/tests/Stray.swift"
+    run_verify "$dir/before-stray.swift" "$dir/tests/Stray.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: ATests" \
+        "swift: a stray attribute ending no header is body (#1546)"
 }
 
 # The LEFT operand of the OR: the snapshot already sits at a test path (a copy

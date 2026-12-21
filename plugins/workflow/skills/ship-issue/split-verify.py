@@ -455,10 +455,13 @@ def test_container_body(
     branch consumes: a unit-header line the span does not end at (nameless,
     or a reserved name), and a test attribute (`#[cfg(test)]`, `@Test`),
     which marks the NEXT unit and is dropped when an rs module is dissolved.
-    A third shape follows from the same reason: a run of column-zero
-    decorators (DECORATOR_PREFIX) that ends directly at a unit header
-    decorates THAT unit, so it is not this container's body; a run followed
-    by anything else (a blank line, a statement, EOF) is. KNOWN over-report:
+    A third shape follows from the same reason: a decorator run that ends
+    directly at a unit header decorates THAT unit, so it is not this
+    container's body; a run ended by anything else (a blank line, a
+    statement, EOF) is. A run opens at a column-zero decorator
+    (DECORATOR_PREFIX) and continues over further column-zero decorators and
+    over a multi-line decorator's argument list: indented lines and a
+    column-zero `)` or `]`. KNOWN over-report:
     a column-zero py `#` comment and an rs `} // end` line are body, since
     significant_line() keeps them (as it does indented ones).
     Column zero is "not led by a space or tab", the bash `^[ \t]` byte for
@@ -475,31 +478,39 @@ def test_container_body(
     def is_header(line: str) -> bool:
         return unit_rx is not None and bool(unit_rx.match(line))
 
-    def decorates_next_unit(i: int) -> bool:
+    def is_deco(line: str) -> bool:
         # A one-line `@MainActor class X` is a header, which ends the run.
-        j = i
-        while (
-            j < len(lines)
-            and column_zero(lines[j])
-            and lines[j].startswith(deco)
-            and not is_header(lines[j])
-        ):
-            j += 1
-        return j < len(lines) and is_header(lines[j])
+        return bool(deco) and line.startswith(deco) and not is_header(line)
+
+    def run_end(i: int) -> int:
+        """Index of the first line after the decorator run opened at I."""
+        j = i + 1
+        while j < len(lines):
+            line = lines[j]
+            if not column_zero(line) or line[:1] in (")", "]") or is_deco(line):
+                j += 1
+                continue
+            break
+        return j
 
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
-        for i in range(start, end):
+        i = start
+        while i < end:
             line = lines[i]
-            if column_zero(line) and (
-                is_header(line)
-                or (attr_rx is not None and attr_rx.search(line))
-                or (deco and line.startswith(deco) and decorates_next_unit(i))
-            ):
-                continue
+            if column_zero(line):
+                if is_header(line) or (attr_rx is not None and attr_rx.search(line)):
+                    i += 1
+                    continue
+                if is_deco(line):
+                    j = run_end(i)
+                    if j < len(lines) and is_header(lines[j]):
+                        i = j  # the whole run decorates that header
+                        continue
             t = significant_line(line)
             if t is not None:
                 body.append(t)
+            i += 1
     return out
 
 
