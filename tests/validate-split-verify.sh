@@ -864,6 +864,39 @@ test_py_swift_test_class_moved_to_top_level() {
     assert_contains "$VERIFY_OUT" "absent after: TestMix" \
         "py: one delimiter of each triple-quote kind cannot hide a dropped test (#1509)"
 
+    # The verifying side of TestMix: the full move still verifies. An EVEN
+    # count of each kind on one line keeps the guard trusted.
+    command printf "def test_s():\n    s = \"\"\" '''\nif __name__ == \"__main__\":\n\"\"\"\n    assert s\n\n\ndef test_t():\n    assert 2\n" >"$dir/tests/test_mix_full.py"
+    run_verify "$dir/before-mix.py" "$dir/tests/test_mix_full.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: the full move of a mixed-delimiter class verifies (#1509)"
+    {
+        command printf 'import unittest\n\n\nclass TestEven(unittest.TestCase):\n'
+        command printf "    def test_e(self):\n        x = \"\"\"a\"\"\" + '''b'''\n        assert x\n\n\n"
+        command printf 'if __name__ == "__main__":\n    unittest.main()\n'
+    } >"$dir/before-even.py"
+    command printf "def test_e():\n    x = \"\"\"a\"\"\" + '''b'''\n    assert x\n" >"$dir/tests/test_even.py"
+    run_verify "$dir/before-even.py" "$dir/tests/test_even.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: an even count of each triple-quote kind keeps the guard trusted (#1509)"
+
+    # KNOWN LIMITs, pinned as loud over-reports: an annotated receiver and a
+    # classmethod member keep the class lost rather than normalizing guesses.
+    command printf 'class TestAnn:\n    def test_a(self: "TestAnn"):\n        assert 1\n' >"$dir/before-ann.py"
+    command printf 'def test_a():\n    assert 1\n' >"$dir/tests/test_ann.py"
+    run_verify "$dir/before-ann.py" "$dir/tests/test_ann.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestAnn" \
+        "py: an annotated self receiver stays a loud over-report (KNOWN LIMIT) (#1509)"
+    command printf 'class TestCls:\n    @classmethod\n    def test_c(cls):\n        assert 1\n' >"$dir/before-cls.py"
+    command printf 'def test_c():\n    assert 1\n' >"$dir/tests/test_cls.py"
+    run_verify "$dir/before-cls.py" "$dir/tests/test_cls.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestCls" \
+        "py: a classmethod member stays a loud over-report (KNOWN LIMIT) (#1509)"
+
     # Fail-safe side of the START rule: a wrapped-header class still demands
     # every test after its `):`, so a dropped one is lost.
     {
