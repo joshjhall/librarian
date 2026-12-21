@@ -497,7 +497,9 @@ golem_join_status_dir() {
 #
 # Only the SESSION name is repo-scoped. The golem ID (`GOLEM_ID`, feed ids,
 # `.status/golem-N.json`) stays `golem-N`: it is repo-local. Callers that hold
-# an id resolve its live session through golem_session_for.
+# an id resolve its live session through golem_session_for. An event that LEAVES
+# the repo (notify-hook sinks, the event listener's merged feed) is told apart
+# by its additive `repo` field instead — golem_repo_id below (#1467).
 #
 # Legacy `golem-N` sessions (launched before #1357) are recognised for a
 # transition window, but only once golem_session_owned proves they are ours.
@@ -523,19 +525,30 @@ _golem_str_hash() {
     command printf '%s\n' "$h"
 }
 
-# golem_session_name <N> [root] — print this repo's session name for golem N.
-# N is an issue number or a named-worktree token; root defaults to repo_root.
-golem_session_name() {
-    local n="$1" root="${2:-}" key
-    n="${n//[!A-Za-z0-9_-]/_}"
-    [ -n "$n" ] || return 1
+# golem_repo_id [root] — print this repo's cross-repo golem key (#1467):
+# `<basename sanitized to [A-Za-z0-9_-]>-<djb2 hash of the root>`. The ONE
+# constructor of the key the session name embeds AND every event line carries
+# as `repo` (golem-launch.sh exports it as GOLEM_REPO). hooks/golem-notify.sh
+# holds the one inline twin (it must not source this file); its parity is pinned
+# by tests/golem-notify/70-repo-key.sh. root defaults to repo_root.
+golem_repo_id() {
+    local root="${1:-}" key
     if [ -z "$root" ]; then
         root="$(repo_root)" || return 1
     fi
     [ -n "$root" ] || return 1
     root="${root%/}"
     key="${root##*/}"
-    key="${key//[!A-Za-z0-9_-]/_}-$(_golem_str_hash "$root")"
+    command printf '%s-%s\n' "${key//[!A-Za-z0-9_-]/_}" "$(_golem_str_hash "$root")"
+}
+
+# golem_session_name <N> [root] — print this repo's session name for golem N.
+# N is an issue number or a named-worktree token; root defaults to repo_root.
+golem_session_name() {
+    local n="$1" key
+    n="${n//[!A-Za-z0-9_-]/_}"
+    [ -n "$n" ] || return 1
+    key="$(golem_repo_id "${2:-}")" || return 1
     command printf 'golem-%s-%s\n' "$key" "$n" # lint-allow-golem-session-name: the one constructor
 }
 

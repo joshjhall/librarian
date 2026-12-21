@@ -12,7 +12,8 @@ filesystem (container golems), whose feed is otherwise trapped inside the
 container (the transport gap tracked in containers#735).
 
 The design turns on one fact: the #406 POST body is BYTE-IDENTICAL to a
-`feed.jsonl` line — `{ts, golem, event, message}` (see golem-notify.sh, which
+`feed.jsonl` line — `{ts, golem, event, message}` plus the optional
+`orchestrator`/`repo` keys (see golem-notify.sh, which
 builds the line ONCE and sends the same string to every sink). So the receiver
 needs NO new classification, golem-id attribution, or surfacing logic; it
 appends the received line into the feed and the unchanged floor does the rest.
@@ -95,6 +96,11 @@ _ORPHAN_GOLEM = "golem-?"
 # golem-owner.sh's owner_sanitize alphabet (#1360).
 _ORCH_CHARS = frozenset(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:-"
+)
+
+# config.sh golem_repo_id's key alphabet (#1467): `<basename>-<djb2 hash>`.
+_REPO_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 )
 
 # Serialize feed appends across handler threads (ThreadingHTTPServer runs each
@@ -203,6 +209,13 @@ def normalize_event(payload: dict) -> dict | None:
     )
     if orch:
         record["orchestrator"] = orch
+    # The golem's repo key (#1467). `golem` is golem-N, unique only per repo, and
+    # this listener is exactly the host-level merge where two repos' golem-16
+    # meet: dropping `repo` here would re-collide them in the merged feed.
+    # Reduced to golem_repo_id's alphabet; absent/empty stays absent.
+    repo = "".join(c for c in str(payload.get("repo") or "") if c in _REPO_CHARS)
+    if repo:
+        record["repo"] = repo
     return record
 
 

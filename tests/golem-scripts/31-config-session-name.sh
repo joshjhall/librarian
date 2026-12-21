@@ -74,6 +74,19 @@ test_config_session_name_shape() {
     assert_true "[ '$n1' != 'golem-7' ]" "the name is not the bare legacy golem-N"
 }
 
+# golem_repo_id (#1467) is the ONE key: the session name embeds it verbatim and
+# golem-launch.sh stamps it as GOLEM_REPO, so an event's `repo` names its session.
+test_config_repo_id_is_the_session_key() {
+    local id
+    id="$(_sn_cfg golem_repo_id /srv/repos/my.repo)"
+    assert_true "[[ '$id' =~ ^my_repo-[0-9]+\$ ]]" "shape is <sanitized basename>-<hash> ($id)"
+    assert_equals "golem-$id-7" "$(_sn_cfg golem_session_name 7 /srv/repos/my.repo)" \
+        "golem_session_name is golem-<golem_repo_id>-N"
+    assert_equals "$id" "$(_sn_cfg golem_repo_id /srv/repos/my.repo/)" "a trailing slash does not change the key"
+    assert_true "[ '$id' != '$(_sn_cfg golem_repo_id /srv/other/my.repo)' ]" \
+        "two roots sharing a basename get distinct keys"
+}
+
 # Two clones sharing a basename (the multi-host-checkout shape) still differ.
 test_config_session_name_same_basename_distinct() {
     local a b
@@ -192,7 +205,7 @@ test_config_session_helpers_fail_without_root() {
     tmp="$(command mktemp -d "$WORKDIR/no-root.XXXXXX")" || return 1
     # A no-op tmux: golem_list_sessions returns early when tmux is absent.
     command printf '#!/usr/bin/env sh\nexit 0\n' >"$tmp/tmux" && command chmod +x "$tmp/tmux"
-    for fn in golem_list_sessions "golem_session_for 3" "golem_session_name 3"; do
+    for fn in golem_list_sessions "golem_session_for 3" "golem_session_name 3" golem_repo_id; do
         rc=0
         # shellcheck disable=SC2086 # $fn is a function name plus its argument
         out="$(cd "$tmp" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV PATH="$tmp:$PATH" \

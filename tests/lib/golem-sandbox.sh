@@ -181,6 +181,12 @@ sb_session() {
     (cd "$1" && . "$SCRIPTS/config.sh" && golem_session_name "$2")
 }
 
+# sb_repo_id <sandbox> — the repo key golem-launch.sh stamps as GOLEM_REPO
+# (#1467): config.sh golem_repo_id resolved from inside <sandbox>.
+sb_repo_id() {
+    (cd "$1" && . "$SCRIPTS/config.sh" && golem_repo_id)
+}
+
 # plant_tmux_stub <sandbox> — write $sb/bin/tmux that appends its args to
 # $sb/tmux-args.log then exits 0 (never spawns a session). Returns the dir to
 # prepend to PATH via stdout is unnecessary; callers use "$sb/bin".

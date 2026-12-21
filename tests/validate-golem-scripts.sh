@@ -404,6 +404,7 @@ run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_roo
 
 # 31-config-session-name.sh (#1357)
 run_fragment_test test_config_session_name_shape "config.sh: golem_session_name is golem-<repo-key>-N, deterministic (#1357)"
+run_fragment_test test_config_repo_id_is_the_session_key "config.sh: golem_repo_id is the session name's key, basename-safe (#1467)"
 run_fragment_test test_config_session_name_same_basename_distinct "config.sh: two roots sharing a basename get distinct session names (#1357)"
 run_fragment_test test_config_session_name_sanitized_for_tmux "config.sh: the session name carries no . or : tmux would rewrite (#1357)"
 run_fragment_test test_config_session_name_defaults_to_repo_root "config.sh: golem_session_name defaults to repo_root (#1357)"

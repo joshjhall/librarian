@@ -94,7 +94,7 @@ GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
 # unowned-shape case pins as absent. 60-orchestrator.sh sets it after the scrub.
 # shellcheck disable=SC2034  # consumed by the sourced drivers/fragments, not by this file
 GOLEM_SCRUB=(GOLEM_STATUS_DIR GOLEM_WORKTREE_DIR GOLEM_EVENT_SINKS GOLEM_EVENT_SINK_TIMEOUT
-    AGENT_ID GOLEM_ORCHESTRATOR)
+    AGENT_ID GOLEM_ORCHESTRATOR GOLEM_REPO)
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
@@ -114,7 +114,8 @@ source_fragments "$SCRIPT_DIR/golem-notify" \
     30-status-dir.sh \
     40-http-sinks.sh \
     50-golem-id.sh \
-    60-orchestrator.sh
+    60-orchestrator.sh \
+    70-repo-key.sh
 
 # --- Run all tests ----------------------------------------------------------
 
@@ -176,5 +177,8 @@ run_fragment_test test_golemid_agent_id_nojq_sanitized "golem-id: no-jq escaper 
 run_fragment_test test_orchestrator_field_when_set "orchestrator: GOLEM_ORCHESTRATOR lands on the line on both encoder paths (#1360)"
 run_fragment_test test_orchestrator_field_omitted_when_unset "orchestrator: unset/empty owner omits the key, keeping the pre-#1360 shape (#1360)"
 run_fragment_test test_orchestrator_field_sanitized "orchestrator: a hostile owner is reduced to the id alphabet on both paths (#1360)"
+run_fragment_test test_repo_key_tells_two_repos_apart "repo key: two repos' golem-16 POST distinct (repo, golem) to one host sink (#1467)"
+run_fragment_test test_repo_key_derived_matches_config "repo key: the hook's derived repo equals config.sh golem_repo_id on both paths (#1467)"
+run_fragment_test test_repo_key_env_wins_and_is_sanitized "repo key: GOLEM_REPO wins and a hostile value is sanitized on both paths (#1467)"
 
 generate_report

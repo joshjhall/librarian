@@ -8,21 +8,6 @@
 # BEFORE this file. This fragment only DEFINES test functions; the entry point
 # dispatches them from its explicit ordered run_test list.
 
-# Local to this area: the sink fan-out is the only consumer of this poller.
-# poll_capture_count <capture_dir> <want> — bounded wait (~3s) for <want> stub
-# request files to appear. The hook backgrounds each POST, so the capture files
-# land asynchronously; this replaces a fixed sleep with a bounded poll.
-poll_capture_count() {
-    local capdir="$1" want="$2" tries=0 n
-    while [ "$tries" -lt 30 ]; do
-        n="$(command ls -1 "$capdir" 2>/dev/null | command wc -l | command tr -d ' ')"
-        [ "$n" -ge "$want" ] && return 0
-        sleep 0.1
-        tries=$((tries + 1))
-    done
-    return 0
-}
-
 # --- Multi-sink HTTP fan-out (GOLEM_EVENT_SINKS, #406) -----------------------
 
 # One emission fans to feed.jsonl ALWAYS plus each http(s) URL in

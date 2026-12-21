@@ -304,6 +304,43 @@ test_post_escalation_preserves_kind() {
     stop_listener
 }
 
+# Repo key (#1467): the listener is the host-level merge where two repos' golem-16
+# meet. It must keep each POST's `repo` (reduced to golem_repo_id's alphabet), so
+# the merged feed still tells them apart; a POST with no repo gains no key.
+test_repo_key_preserved_in_merged_feed() {
+    if python_unavailable || curl_unavailable; then
+        skip_test "python3>=3.11 / curl not available"
+        return 0
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (needed to read the merged feed)"
+        return 0
+    fi
+    local dir port feed
+    new_sandbox dir
+    with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
+        _fail "$(_port_attempts_msg)"
+        return 1
+    }
+    port="$FREE_PORT"
+    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-16","event":"gate","message":"m","repo":"proj-111"}')" \
+        "POST golem-16 from repo proj-111 → 204"
+    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-16","event":"gate","message":"m","repo":"proj-222"}')" \
+        "POST golem-16 from repo proj-222 → 204"
+    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-16","event":"gate","message":"m","repo":"x\"},y z"}')" \
+        "POST with a hostile repo → 204"
+    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-9","event":"gate","message":"m"}')" \
+        "POST with no repo → 204"
+    stop_listener
+    feed="$(feed_of "$dir")"
+    assert_equals "1" "$(command printf '%s\n' "$feed" | jq -s '[.[] | select(.golem == "golem-16") | .golem] | unique | length')" \
+        "control: the merged feed holds one golem id for both repos (the collision)"
+    assert_equals "proj-111|proj-222|xyz" "$(command printf '%s\n' "$feed" | jq -rs '[.[] | select(.golem == "golem-16") | .repo] | join("|")')" \
+        "each POST's repo survives the merge, hostile bytes reduced to the key alphabet"
+    assert_equals "false" "$(command printf '%s\n' "$feed" | jq -s '.[] | select(.golem == "golem-9") | has("repo")')" \
+        "a POST with no repo gains no repo key"
+}
+
 # Normalization: no `ts` re-stamped; absent `event` defaults to gate; a JSON
 # `null` message falls back to the default (not the literal "None").
 test_normalization_defaults() {
@@ -677,6 +714,7 @@ PY
 run_test test_prereqs "prerequisites: python3>=3.11 + curl + files present"
 run_test test_post_gate_surfaces_via_gatewatch "gate POST → feed → gate-watch --once surfaces it (AC1/AC3)"
 run_test test_post_escalation_preserves_kind "escalation POST keeps its kind in the feed"
+run_test test_repo_key_preserved_in_merged_feed "repo key: two repos' golem-16 keep distinct repo in the merged feed (#1467)"
 run_test test_normalization_defaults "normalization: absent ts re-stamped, absent event → gate, null message → default"
 run_test test_malformed_ts_does_not_blank_floor "malformed client ts re-stamped — does not blank the BLOCKED floor (correctness#2)"
 run_test test_orphan_sentinel_not_appended "orphan golem-? ACKed but not appended"

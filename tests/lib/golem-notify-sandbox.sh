@@ -108,6 +108,21 @@ run_notify_status_dir() {
     NOTIFY_LINE="$(command tail -n 1 "$feed" 2>/dev/null || true)"
 }
 
+# Shared by the sink fan-out (40) and repo-key (70, #1467) areas.
+# poll_capture_count <capture_dir> <want> — bounded wait (~3s) for <want> stub
+# request files to appear. The hook backgrounds each POST, so the capture files
+# land asynchronously; this replaces a fixed sleep with a bounded poll.
+poll_capture_count() {
+    local capdir="$1" want="$2" tries=0 n
+    while [ "$tries" -lt 30 ]; do
+        n="$(command ls -1 "$capdir" 2>/dev/null | command wc -l | command tr -d ' ')"
+        [ "$n" -ge "$want" ] && return 0
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    return 0
+}
+
 # write_curl_stub <stub-dir>
 # Drops a `curl` stub into <stub-dir> that the sink-fan-out tests prepend to PATH
 # (so real jq/coreutils stay reachable while `command curl` in the hook resolves

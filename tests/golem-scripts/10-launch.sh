@@ -51,8 +51,8 @@ test_launch_print_emits_new_session() {
     # against the tmux stub, so the chain is proven to RUN, not just to print.
     GOLEM_ORCHESTRATOR=orch-a CLAUDE_CODE_SESSION_ID=sess-b run_in "$sb" "$LAUNCH" print 5
     assert_exit 0 "$RUN_RC" "an owned print exits 0"
-    assert_contains "$RUN_OUT" "-e GOLEM_ID=golem-5 -e GOLEM_ORCHESTRATOR=orch-a sh -c" \
-        "print passes the pinned owner as an -e before sh -c"
+    assert_contains "$RUN_OUT" "-e GOLEM_ID=golem-5 -e GOLEM_REPO=$(sb_repo_id "$sb") -e GOLEM_ORCHESTRATOR=orch-a sh -c" \
+        "print passes the repo key (#1467) and the pinned owner as -e before sh -c"
     s5="$(sb_session "$sb" 5)"
     assert_contains "$RUN_OUT" "-s $s5 -c" "print names the repo-scoped session (#1357)"
     assert_contains "$RUN_OUT" "&& tmux set-option -t =$s5: @golem_orchestrator 'orch-a'" \
