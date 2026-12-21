@@ -1002,18 +1002,6 @@ test_py_swift_test_class_moved_to_top_level() {
         "swift: a non-XCTestCase class is not eligible for member vouching (#1509)"
 }
 
-# The LEFT operand of the OR: the snapshot already sits at a test path (a copy
-# kept under tests/) while the results do not. Every other #1495 case has a
-# non-test snapshot, so dropping `is_test_file(original)` would pass them all.
-# With it, the original counts its test code (18); without it, the original
-# would classify by results[0] and read 6 with an "excluded" note.
-#
-# The 18 -> 6 that follows is ACCEPTED, not desirable: each RESULT is classified
-# by its own path, so moving a test suite out of a test path drops its test code
-# from LOC on the result side. That shape is not a real split (tests leaving
-# tests/), and at a larger size it would report split-loc-drift, which is the
-# loud direction. It passes here only because 12 LOC is inside the default
-# tolerance of 40.
 test_column_zero_container_body_is_demanded() {
     # #1546: a column-zero statement inside a test container's span is body,
     # in both runtimes. Before, only a space/tab-led line was, so a split
@@ -1087,6 +1075,18 @@ test_column_zero_container_body_is_demanded() {
         "rust: the next unit's dropped #[cfg(test)] is not body (#1546)"
 }
 
+# The LEFT operand of the OR: the snapshot already sits at a test path (a copy
+# kept under tests/) while the results do not. Every other #1495 case has a
+# non-test snapshot, so dropping `is_test_file(original)` would pass them all.
+# With it, the original counts its test code (18); without it, the original
+# would classify by results[0] and read 6 with an "excluded" note.
+#
+# The 18 -> 6 that follows is ACCEPTED, not desirable: each RESULT is classified
+# by its own path, so moving a test suite out of a test path drops its test code
+# from LOC on the result side. That shape is not a real split (tests leaving
+# tests/), and at a larger size it would report split-loc-drift, which is the
+# loud direction. It passes here only because 12 LOC is inside the default
+# tolerance of 40.
 test_suite_split_snapshot_at_test_path() {
     setup_suite_split_fixtures
     local orig kept moved
