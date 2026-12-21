@@ -656,6 +656,103 @@ test_duplicate_test_unit_names_count_once() {
         "duplicate names: a repeated suite name counts once, as units and as tests (#1495)"
 }
 
+test_py_swift_test_class_moved_to_top_level() {
+    # #1509: a py `class Test...` and a Swift XCTestCase class are test
+    # CONTAINERS with the same shape as a Rust test module (#1497). Moving their
+    # methods to top-level functions (class -> pytest functions) must verify,
+    # under the same member and body-content rules.
+    local dir="$WORKDIR/class-containers"
+    command mkdir -p "$dir/tests"
+    {
+        command printf 'from foo import add\n\n\nclass TestFoo:\n'
+        command printf '    def test_a(self):\n        assert add(1, 2) == 3\n\n'
+        command printf '    def test_b(self, tmp_path):\n        assert add(2, 2) == 4\n'
+    } >"$dir/before.py"
+    {
+        command printf 'from foo import add\n\n\n'
+        command printf 'def test_a():\n    assert add(1, 2) == 3\n\n\n'
+        command printf 'def test_b(tmp_path):\n    assert add(2, 2) == 4\n'
+    } >"$dir/tests/test_foo.py"
+    run_verify "$dir/before.py" "$dir/tests/test_foo.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: test class methods moved to top-level functions verify (#1509)"
+    assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+        "py: the evidence names the class its members vouched for (#1509)"
+
+    # Counter (AC2): one moved method dropped -> the class is still lost.
+    {
+        command printf 'from foo import add\n\n\n'
+        command printf 'def test_a():\n    assert add(1, 2) == 3\n'
+    } >"$dir/tests/test_dropped.py"
+    run_verify "$dir/before.py" "$dir/tests/test_dropped.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestFoo" \
+        "py: a dropped moved method still reports the test class lost (#1509)"
+
+    # Counter: every name moved but an assertion changed -> the body rule fires.
+    {
+        command printf 'from foo import add\n\n\n'
+        command printf 'def test_a():\n    assert add(1, 2) == 99\n\n\n'
+        command printf 'def test_b(tmp_path):\n    assert add(2, 2) == 4\n'
+    } >"$dir/tests/test_body.py"
+    run_verify "$dir/before.py" "$dir/tests/test_body.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestFoo" \
+        "py: a changed body line keeps the test class lost (#1509)"
+
+    # Counter: the header ITSELF is content. Only `self` is normalized away, so
+    # a moved header that also lost `tmp_path` keeps the class lost — the
+    # rewritten header is demanded at its real count, never at zero.
+    {
+        command printf 'from foo import add\n\n\n'
+        command printf 'def test_a():\n    assert add(1, 2) == 3\n\n\n'
+        command printf 'def test_b():\n    assert add(2, 2) == 4\n'
+    } >"$dir/tests/test_header.py"
+    run_verify "$dir/before.py" "$dir/tests/test_header.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestFoo" \
+        "py: a moved header that lost a parameter keeps the test class lost (#1509)"
+
+    # Counter: only a TEST class is a container — a plain class is still lost.
+    command printf 'class Helper:\n    def make(self):\n        return 1\n' >"$dir/before-plain.py"
+    command printf 'def make():\n    return 1\n' >"$dir/tests/test_plain.py"
+    run_verify "$dir/before-plain.py" "$dir/tests/test_plain.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: Helper" \
+        "py: a non-test class is not eligible for member vouching (#1509)"
+
+    # Swift: an XCTestCase class whose test moved to a top-level @Test func.
+    {
+        command printf 'import XCTest\n\nfinal class FooTests: XCTestCase {\n'
+        command printf '    func testA() {\n        XCTAssertEqual(add(1, 2), 3)\n    }\n}\n'
+    } >"$dir/before.swift"
+    {
+        command printf 'import Testing\n\n@Test\n'
+        command printf 'func testA() {\n    XCTAssertEqual(add(1, 2), 3)\n}\n'
+    } >"$dir/tests/FooTests.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooTests.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: an XCTestCase test moved to a top-level @Test func verifies (#1509)"
+    assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+        "swift: the evidence names the XCTestCase class (#1509)"
+
+    command printf 'import Testing\n' >"$dir/tests/FooDropped.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooDropped.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: FooTests" \
+        "swift: a dropped moved test keeps the XCTestCase class lost (#1509)"
+
+    # Counter: a Swift class that is not an XCTestCase is not a container.
+    command printf 'final class Helpers {\n    func make() -> Int {\n        1\n    }\n}\n' >"$dir/before-plain.swift"
+    command printf 'func make() -> Int {\n    1\n}\n' >"$dir/tests/Plain.swift"
+    run_verify "$dir/before-plain.swift" "$dir/tests/Plain.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: Helpers" \
+        "swift: a non-XCTestCase class is not eligible for member vouching (#1509)"
+}
+
 # The LEFT operand of the OR: the snapshot already sits at a test path (a copy
 # kept under tests/) while the results do not. Every other #1495 case has a
 # non-test snapshot, so dropping `is_test_file(original)` would pass them all.
@@ -1501,6 +1598,7 @@ run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test cod
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
+run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"

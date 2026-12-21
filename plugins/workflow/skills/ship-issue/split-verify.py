@@ -13,9 +13,11 @@ split INTO, it mechanically checks four properties:
      defaults generously, because re-export scaffolding is real).
   2. UNIT PRESERVATION — every top-level unit present before is present after,
      TEST units included (#1495). This is the one that catches an actually-lost
-     function, and a lost test case is lost content just as much. An inline
-     Rust test module whose members ALL survive at top level is preserved
-     (#1497) — its tests moved out of the module, not out of the codebase.
+     function, and a lost test case is lost content just as much. A test
+     CONTAINER whose members ALL survive at top level is preserved — an
+     inline Rust test module (#1497), a py `class Test…` or a Swift
+     XCTestCase class (#1509): its tests moved out of the container, not out
+     of the codebase.
   3. FAN-IN RESOLUTION — every unit that was REFERENCED before is still
      referenced-or-defined somewhere in the result set, so a call site cannot
      dangle.
@@ -154,21 +156,49 @@ def unit_names(lines: list[str], lang: str) -> tuple[set[str], set[str]]:
     return set(u.name for u in units), set(u.name for u in units if u.is_test)
 
 
-# A Rust inline test module's header: `mod NAME` with an optional visibility.
-# The `#[cfg(test)]` mark itself is read from Unit.is_test, not re-matched here.
-RS_MOD_HEADER_RE = re.compile(r"^(?:pub(?:\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+")
+# A test CONTAINER's header, per language: one top-level test unit whose tests
+# are indented members (#1497 rs, #1509 py/swift). The test mark itself is read
+# from Unit.is_test (TEST_UNIT_RE / ATTR_TEST_RE), never re-matched here, so
+# "what is a test" stays single-sourced; these only say which test units hold
+# members rather than being one test.
+#   rs    — `#[cfg(test)] mod NAME`, with an optional visibility.
+#   py    — `class Test…:` (TEST_UNIT_RE["py"] already demands the Test prefix).
+#   swift — `class NAME: … XCTestCase`. The name must be followed by `:`, so a
+#           `class func testX()` modifier spelling is never a container.
+TEST_CONTAINER_HEADER_RE = {
+    "rs": re.compile(r"^(?:pub(?:\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+"),
+    "py": re.compile(r"^class[ \t]"),
+    "swift": re.compile(
+        r"(?:^|[ \t])class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase"
+    ),
+}
+
+# A py method moved to a top-level function loses its `self` parameter, so a
+# member header is compared with it removed (#1509). Only the signature line:
+# the body of a one-liner `def test_a(self): assert x` stays content-checked.
+PY_SELF_ONLY_RE = re.compile(r"\([ \t]*self[ \t]*\)")
+PY_SELF_FIRST_RE = re.compile(r"\([ \t]*self[ \t]*,[ \t]*")
+
+
+def test_containers(lines: list[str], lang: str, units: list) -> list:
+    """The units that are test CONTAINERS (see TEST_CONTAINER_HEADER_RE)."""
+    rx = TEST_CONTAINER_HEADER_RE.get(lang)
+    if rx is None:
+        return []
+    return [u for u in units if u.is_test and rx.search(lines[u.start - 1])]
 
 
 def test_container_members(
     lines: list[str], lang: str, units: list
 ) -> dict[str, list[str]]:
-    """Nested unit names of each inline Rust test MODULE, keyed by its name (#1497).
+    """Nested unit names of each test CONTAINER, keyed by its name (#1497, #1509).
 
-    An inline `#[cfg(test)] mod tests { ... }` is one top-level unit whose
-    members are indented, so the segmenter never sees them. When the idiomatic
-    restructure deletes the module and moves its `#[test] fn`s to an integration
-    file under `tests/`, the container name vanishes although nothing was lost.
-    These members are what can vouch for it.
+    An inline `#[cfg(test)] mod tests { ... }` — or a py `class TestFoo:`, or a
+    Swift `XCTestCase` subclass — is one top-level unit whose members are
+    indented, so the segmenter never sees them. When the idiomatic restructure
+    deletes the container and moves its tests to top level (an integration file
+    under `tests/`; pytest functions), the container name vanishes although
+    nothing was lost. These members are what can vouch for it.
 
     EVERY nested unit counts, not only `#[test]` fns: a helper dropped on the way
     out is lost content too, so it must keep the container reported. A container
@@ -185,14 +215,12 @@ def test_container_members(
     are excluded from LOC, so nothing else would catch that. Over-reporting is
     the safe side of that trade.
     """
-    if lang != "rs":
+    rx = UNIT_RE.get(lang)
+    if rx is None:
         return {}
-    rx = UNIT_RE["rs"]
-    reserved = RESERVED_UNIT_NAME.get("rs", ())
+    reserved = RESERVED_UNIT_NAME.get(lang, ())
     out: dict[str, list[str]] = {}
-    for u in units:
-        if not u.is_test or not RS_MOD_HEADER_RE.match(lines[u.start - 1]):
-            continue
+    for u in test_containers(lines, lang, units):
         members = out.setdefault(u.name, [])
         for line in lines[u.start : u.end]:
             if not line[:1].isspace():
@@ -236,19 +264,17 @@ def line_counts(lines: list[str]) -> dict[str, int]:
 def test_container_body(
     lines: list[str], lang: str, units: list
 ) -> dict[str, list[str]]:
-    """Significant indented body lines of each inline Rust test module (#1497).
+    """Significant indented body lines of each test container (#1497, #1509).
 
     Same container selection and span as test_container_members(). Names alone
     cannot see content that is not a unit — test cases written as macro
     invocations (`check!(a, 1);`) — so a split dropping those while every
     named member moved would read as preserved. The body lines close that gap.
+    Pass container_view()'s lines, so a py member header is compared without
+    the `self` parameter the method-to-function move removes.
     """
-    if lang != "rs":
-        return {}
     out: dict[str, list[str]] = {}
-    for u in units:
-        if not u.is_test or not RS_MOD_HEADER_RE.match(lines[u.start - 1]):
-            continue
+    for u in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
         for line in lines[u.start : u.end]:
             if not line[:1].isspace():
@@ -256,6 +282,29 @@ def test_container_body(
             t = significant_line(line)
             if t is not None:
                 body.append(t)
+    return out
+
+
+def container_view(lines: list[str], lang: str, units: list) -> list[str]:
+    """LINES with each py test-container member header minus `self` (#1509).
+
+    The ONE place the normalization happens, and the body rule reads BOTH of
+    its sides from this view: the container's body lines and the original's
+    line counts. Normalizing only the body would leave the rewritten header
+    with an original count of zero, so its demand could never fail — a
+    vacuous check, not a relaxed one. Line numbers are unchanged, so `units`
+    spans still apply. Every other language returns LINES as-is.
+    """
+    if lang != "py":
+        return lines
+    rx = UNIT_RE["py"]
+    out = list(lines)
+    for u in test_containers(lines, lang, units):
+        for i in range(u.start, u.end):
+            line = out[i]
+            if line[:1].isspace() and rx.match(line.lstrip(" \t")):
+                line = PY_SELF_ONLY_RE.sub("()", line, count=1)
+                out[i] = PY_SELF_FIRST_RE.sub("(", line, count=1)
     return out
 
 
@@ -336,8 +385,11 @@ def main(argv: list[str]) -> int:
     # results at least as often as in the WHOLE original. A line the original
     # held N times needs N copies after the split, so one surviving copy cannot
     # vouch for a dropped one, and a dropped macro-invocation case is missed.
-    orig_lines_count = line_counts(orig_lines)
-    bodies = test_container_body(orig_lines, orig_lang, orig_units)
+    # Both sides come from container_view() so a py header rewritten to drop
+    # `self` is demanded at its real count, not at zero (#1509).
+    orig_view = container_view(orig_lines, orig_lang, orig_units)
+    orig_lines_count = line_counts(orig_view)
+    bodies = test_container_body(orig_view, orig_lang, orig_units)
     preserved = {
         name
         for name, members in containers.items()
