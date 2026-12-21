@@ -1622,6 +1622,48 @@ test_nested_container_members_keep_their_parent() {
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a level-3 member re-parented under the same first-level member is lost (#1536)"
 
+    # The chain has no depth cap: a level-4 `fn x` moving from `outer::a::b`
+    # to `outer::a::c` is lost too, while the intact move verifies (#1536).
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    mod outer {\n        mod a {\n            mod b {\n                fn x() {}\n            }\n'
+        command printf '            mod c {\n            }\n        }\n    }\n    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-deep4.rs"
+    command printf 'mod outer {\n    mod a {\n        mod b {\n            fn x() {}\n        }\n        mod c {\n        }\n    }\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/deep4-ok.rs"
+    run_verify "$dir/before-deep4.rs" "$dir/src/lib.rs" "$dir/tests/deep4-ok.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a level-4 member moved with its parents verifies (#1536)"
+    command printf 'mod outer {\n    mod a {\n        mod b {\n        }\n        mod c {\n            fn x() {}\n        }\n    }\n}\n#[test]\nfn t_one() {}\n' \
+        >"$dir/tests/deep4.rs"
+    run_verify "$dir/before-deep4.rs" "$dir/src/lib.rs" "$dir/tests/deep4.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a level-4 member re-parented under the same level-2 member is lost (#1536)"
+
+    # py: the same re-parenting inside a test class (#1536).
+    {
+        command printf 'class TestChain:\n    class Outer:\n        class A:\n            def x():\n                return 1\n\n'
+        command printf '        class B:\n            y = 2\n\n    def test_a(self):\n        assert 1 == 1\n'
+    } >"$dir/before-chain.py"
+    {
+        command printf 'class Outer:\n    class A:\n        def x():\n            return 1\n\n'
+        command printf '    class B:\n        y = 2\n\n\ndef test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_chain_ok.py"
+    run_verify "$dir/before-chain.py" "$dir/tests/test_chain_ok.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a level-3 method moved with its level-2 class verifies (#1536)"
+    {
+        command printf 'class Outer:\n    class A:\n        z = 0\n\n'
+        command printf '    class B:\n        y = 2\n\n        def x():\n            return 1\n\n\ndef test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_chain.py"
+    run_verify "$dir/before-chain.py" "$dir/tests/test_chain.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestChain" \
+        "py: a level-3 method re-parented under the same first-level class is lost (#1536)"
+
     # rust: the supply chain ranks depth by character count, so a unit whose
     # header indents MIX tabs and spaces supplies nothing (#1536). Here a
     # five-tab `fn x` sits after `mod a` closed and would rank under it,
