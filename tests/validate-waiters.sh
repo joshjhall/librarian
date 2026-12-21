@@ -56,6 +56,7 @@ source_fragments "$SCRIPT_DIR/waiters" \
 # --- Run all tests ----------------------------------------------------------
 
 run_fragment_test test_loop_pass_block "loop: pass -> 0 with the full stdout block"
+run_fragment_test test_loop_setup_failures "loop: setup that cannot work -> 3"
 run_fragment_test test_loop_fail "loop: fail -> 1"
 run_fragment_test test_loop_pending_hits_ceiling_without_oversleeping "loop: pending -> 9 at the ceiling, nap clipped"
 run_fragment_test test_loop_pending_then_pass "loop: pending then pass -> 0"

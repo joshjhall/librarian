@@ -56,9 +56,13 @@ Reduction rules:
     finishing, all green while the merge's own CI had no run at all. A
     `schedule` or `dynamic` run on that sha says as little, so without a push
     run the answer is pending; a failed run still fails.
+  * A skipped or neutral run is green but proves nothing on its own: that push
+    run, and at least one run of each named workflow, must have done work. A
+    deploy on `workflow_run: [CI, Lint]` whose job runs only for CI leaves a
+    skipped run when Lint finishes first, before the real deploy run exists.
   * zero runs -> pending (the deploy has not registered yet; never a pass);
     status other than `completed` (queued, in_progress, …) -> pending;
-    completed + success/skipped/neutral -> pass;
+    completed + success/skipped/neutral -> pass (see the rule above);
     completed + failure/cancelled/timed_out/action_required/startup_failure/
     stale -> fail. Any OTHER status or conclusion value (a completed run with a
     null conclusion included) is unreadable: exit 3, not a guess.
@@ -278,8 +282,17 @@ def reduce_state(runs: list[dict], workflows: list[str]) -> tuple[str, list[str]
         return "fail", detail
     if not states or "pending" in states:
         return "pending", detail
-    if not workflows and all(r["event"] != MERGE_EVENT for r in counted):
-        return "pending", [*detail, "no push run yet"]
+    # Green so far, but a run that did no work proves nothing on its own.
+    worked = [r for r in counted if r["conclusion"] not in NO_WORK]
+    if not workflows and all(r["event"] != MERGE_EVENT for r in worked):
+        return "pending", [*detail, "no push run did work yet"]
+    idle = [
+        clean(w)
+        for w in dict.fromkeys(workflows)
+        if not any(is_workflow(r, w) for r in worked)
+    ]
+    if idle:
+        return "pending", [*detail, f"no work done yet by {' '.join(idle)}"]
     return "pass", detail
 
 

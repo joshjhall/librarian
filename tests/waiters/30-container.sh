@@ -153,7 +153,7 @@ test_wait_container_incus() {
 
 test_wait_container_usage() {
     local args
-    for args in "" "-web" "we/b" "--incus" "web --incus=box" "web --timeout 0" "web --bogus"; do
+    for args in "" "-web" "_web" ".web" "we/b" "--incus" "web --incus=box" "web --timeout 0" "web --bogus"; do
         new_case
         # shellcheck disable=SC2086  # each case is a word list
         run_waiter wait-container.sh $args

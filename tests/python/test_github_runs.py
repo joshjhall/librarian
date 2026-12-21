@@ -150,10 +150,10 @@ def test_select_newer_failure_beats_older_success():
             [run(5, conclusion="failure", wid=9), run(7, conclusion="neutral", wid=9)],
             "fail",
         ),
-        # Only skipped runs: nothing to hide.
+        # Only skipped runs: nothing failed, but nothing worked either.
         (
             [run(5, conclusion="skipped", wid=9), run(7, conclusion="skipped", wid=9)],
-            "pass",
+            "pending",
         ),
         # A still-running sibling is not hidden by a newer finished one.
         ([run(5, "in_progress", None, wid=9), run(7, wid=9)], "pending"),
@@ -233,7 +233,7 @@ def test_an_unnamed_wait_needs_a_push_run(event):
     red = run(1, "completed", "failure", name="retry", event=event)
     result, detail = gr.reduce_state([green], [])
     assert result == "pending"
-    assert detail[-1] == "no push run yet"
+    assert detail[-1] == "no push run did work yet"
     assert gr.reduce_state([red], [])[0] == "fail"
     assert gr.reduce_state([green, run(2, name="CI")], [])[0] == "pass"
     # Named explicitly, any event is what was asked for.
@@ -266,6 +266,23 @@ def test_run_name_never_matches_a_file(wanted):
     other = run(1, name="CI")
     other["name"] = wanted
     assert gr.reduce_state([other], [wanted]) == ("pending", [f"{wanted}:none"])
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "neutral"])
+def test_a_run_that_did_no_work_never_passes_alone(conclusion):
+    # A workflow_run deploy skipped for Lint, before CI has triggered the real one.
+    idle = run(1, conclusion=conclusion, name="Deploy", event="workflow_run")
+    result, detail = gr.reduce_state([idle], ["Deploy"])
+    assert result == "pending"
+    assert detail[-1] == "no work done yet by Deploy"
+    # Every named workflow needs its own run that worked.
+    ci = run(2, name="CI")
+    assert gr.reduce_state([idle, ci], ["CI", "Deploy"])[0] == "pending"
+    assert gr.reduce_state([idle, ci], ["CI"])[0] == "pass"
+    # Unnamed: the push run must have worked too.
+    push = run(3, conclusion=conclusion, name="Lint")
+    assert gr.reduce_state([push], [])[0] == "pending"
+    assert gr.reduce_state([push, idle, ci], [])[0] == "pass"
 
 
 def test_detail_names_missing_workflow():

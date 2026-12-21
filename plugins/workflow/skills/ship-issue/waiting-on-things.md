@@ -72,7 +72,9 @@ ceiling. Stderr gets one line per change of `detail`. **On GitLab,
   not exist yet when CI goes green, so an unnamed wait can pass before it. Give
   the file (`deploy.yml`), not the display name: `run-name` hides a workflow's
   name, and another workflow's `run-name` can spell it.
-  An unnamed wait passes only once the merge has a `push` run. **Limit:** a newer run
+  An unnamed wait passes only once a `push` run has done work, and a named one
+  once every named workflow has: a skipped run alone stays pending until the
+  ceiling, so a deploy skipped on purpose ends as exit 9. **Limit:** a newer run
   replaces an older one of the same workflow, event and branch. If you dispatch
   one workflow twice on a sha (production, then staging), the second's success
   hides the first's failure. Check those runs yourself.

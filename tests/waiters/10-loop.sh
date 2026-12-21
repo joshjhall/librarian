@@ -65,6 +65,27 @@ test_loop_pass_block() {
     assert_contains "$OUT" "elapsed_s=" "elapsed_s present"
 }
 
+test_loop_setup_failures() {
+    # Setup that cannot work is a tool error before the first poll, never exit 1.
+    local p
+    fake_waiter
+    new_case
+    probe_says 'result=pass\ndetail=ok'
+    p="$(wf_path_without sleep)"
+    PATH="$p" run_fake --timeout 1 --interval 1
+    assert_exit 3 "$RC" "no sleep on PATH -> 3: $ERR"
+    assert_contains "$ERR" "cannot bound probe calls" "names the cause"
+    assert_equals "" "$OUT" "no result block"
+    new_case
+    probe_says 'result=pass\ndetail=ok'
+    p="$(wf_path_without)"
+    command printf '#!%s\nexit 1\n' "$(type -P sh)" >"$p/mktemp"
+    PATH="$p" run_fake --timeout 1 --interval 1
+    assert_exit 3 "$RC" "mktemp failing -> 3: $ERR"
+    assert_contains "$ERR" "mktemp failed" "names the cause"
+    assert_equals "" "$OUT" "no result block"
+}
+
 test_loop_fail() {
     fake_waiter
     new_case
