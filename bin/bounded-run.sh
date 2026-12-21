@@ -208,8 +208,8 @@ bounded_run() {
     # `kill -0` is only a fast exit for a watcher that died, because a reaped pid
     # can be reused, and a STOPPED watcher answers `kill -0` forever. The bound
     # does not need it. A reused pid is still followed until the cap and then
-    # KILLed; that needs the pid to wrap within the microseconds since the probe
-    # and the new process to outlive the bound, which is now bounded, not open.
+    # KILLed. That needs the pid to wrap between two probes (microseconds, or
+    # 10ms once yielding) and the new process to outlive the cap: bounded now.
     local spins=0 capped="" cap="${secs%%.*}"
     case "$cap" in '' | *[!0-9]*) cap=1 ;; esac
     cap=$((SECONDS + cap + 1))
