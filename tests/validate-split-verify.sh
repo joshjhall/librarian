@@ -834,6 +834,31 @@ test_rust_inline_tests_moved_to_integration() {
     assert_parity
     assert_contains "$VERIFY_OUT" "1 top-level unit(s) present before the split are absent after: more" \
         "rust: only the container with a dropped member is lost (#1497)"
+
+    # Counter: a member name repeated across containers cannot be vouched for
+    # by ONE surviving unit. Both modules define `setup`; one moves, one is
+    # dropped. Set matching would vouch for both and hide the loss.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    fn setup() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod proptests {\n    fn setup() {}\n}\n'
+    } >"$dir/before-dup.rs"
+    command printf 'fn setup() {}\n' >"$dir/tests/a.rs"
+    run_verify "$dir/before-dup.rs" "$dir/src/lib.rs" "$dir/tests/a.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: proptests, tests" \
+        "rust: a duplicated member name keeps every container holding it lost (#1497)"
+
+    # Same, within ONE container: two nested mods each define `setup`.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    mod a {\n        fn setup() {}\n    }\n    mod b {\n        fn setup() {}\n    }\n}\n'
+    } >"$dir/before-dup1.rs"
+    command printf 'mod a {\n}\nmod b {\n}\nfn setup() {}\n' >"$dir/tests/b.rs"
+    run_verify "$dir/before-dup1.rs" "$dir/src/lib.rs" "$dir/tests/b.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a name repeated inside one container is not vouched for twice (#1497)"
 }
 
 test_rust_split_is_verified_by_unit_name() {

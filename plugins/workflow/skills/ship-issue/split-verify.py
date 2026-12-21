@@ -161,7 +161,7 @@ RS_MOD_HEADER_RE = re.compile(r"^(?:pub(?:\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+")
 
 def test_container_members(
     lines: list[str], lang: str, units: list
-) -> dict[str, set[str]]:
+) -> dict[str, list[str]]:
     """Nested unit names of each inline Rust test MODULE, keyed by its name (#1497).
 
     An inline `#[cfg(test)] mod tests { ... }` is one top-level unit whose
@@ -172,17 +172,18 @@ def test_container_members(
 
     EVERY nested unit counts, not only `#[test]` fns: a helper dropped on the way
     out is lost content too, so it must keep the container reported. A container
-    with no members maps to an empty set, which vouches for nothing.
+    with no members maps to an empty list, which vouches for nothing. A list,
+    not a set: a name repeated inside one container must stay countable.
     """
     if lang != "rs":
         return {}
     rx = UNIT_RE["rs"]
     reserved = RESERVED_UNIT_NAME.get("rs", ())
-    out: dict[str, set[str]] = {}
+    out: dict[str, list[str]] = {}
     for u in units:
         if not u.is_test or not RS_MOD_HEADER_RE.match(lines[u.start - 1]):
             continue
-        members = out.setdefault(u.name, set())
+        members = out.setdefault(u.name, [])
         for line in lines[u.start : u.end]:
             if not line[:1].isspace():
                 continue
@@ -191,7 +192,7 @@ def test_container_members(
                 continue
             name = "_".join(g for g in m.groups() if g)
             if name and name not in reserved:
-                members.add(name)
+                members.append(name)
     return out
 
 
@@ -253,13 +254,23 @@ def main(argv: list[str]) -> int:
     # dropped — reporting a loss as verified. A member that shares a name with
     # an original top-level unit therefore keeps its container reported: an
     # over-report, never a hidden loss.
+    #
+    # A member name that occurs MORE THAN ONCE across all test containers (two
+    # modules that each define `setup`, or `mod a`/`mod b` nested in one) is
+    # never vouched for: names are matched as a set, so one surviving `setup`
+    # would otherwise vouch for both while the other was dropped.
     vouchers = result_names - orig_names
+    containers = test_container_members(orig_lines, orig_lang, orig_units)
+    member_count: dict[str, int] = {}
+    for members in containers.values():
+        for m in members:
+            member_count[m] = member_count.get(m, 0) + 1
     preserved = {
         name
-        for name, members in test_container_members(
-            orig_lines, orig_lang, orig_units
-        ).items()
-        if name not in result_names and members and members <= vouchers
+        for name, members in containers.items()
+        if name not in result_names
+        and members
+        and all(m in vouchers and member_count[m] == 1 for m in members)
     }
 
     findings = 0

@@ -510,13 +510,22 @@ command sort -u -o "$RESULT_TOKENS_FILE" "$RESULT_TOKENS_FILE"
 # `helper` that was dropped. Mirrors `vouchers = result_names - orig_names` in
 # the .py port. Keyed on FILENAME, not NR==FNR: an empty unit file would make
 # NR==FNR true for the next file too. A container whose own name survived is
-# not "lost", so it is never listed.
+# not "lost", so it is never listed. A member name occurring MORE THAN ONCE
+# across all test containers is never vouched for (mirrors member_count in the
+# .py port): names match as a set, so one surviving `setup` would otherwise
+# vouch for two while the other was dropped.
 test_container_members "$ORIGINAL" "$ORIG_LANG" |
     LC_ALL=C command awk -F '\t' '
     FILENAME == ARGV[1] { orig[$0] = 1; next }
     FILENAME == ARGV[2] { res[$0] = 1; next }
-    { n[$1] = 1; if (!($2 in res) || ($2 in orig)) bad[$1] = 1 }
-    END { for (c in n) if (!(c in bad) && !(c in res)) print c }
+    { k++; box[k] = $1; mem[k] = $2; cnt[$2]++ }
+    END {
+        for (i = 1; i <= k; i++) {
+            n[box[i]] = 1
+            if (!(mem[i] in res) || (mem[i] in orig) || cnt[mem[i]] > 1) bad[box[i]] = 1
+        }
+        for (c in n) if (!(c in bad) && !(c in res)) print c
+    }
     ' "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" - | command sort -u >"$PRESERVED_FILE"
 
 FINDINGS=0
