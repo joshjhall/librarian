@@ -681,21 +681,14 @@ ORIG_UNITS_FILE="$(command mktemp)"
 ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
-ORIG_KEYS_FILE="$(command mktemp)"
 RESULT_KEYS_FILE="$(command mktemp)"
 PRESERVED_FILE="$(command mktemp)"
 LINES_FILE="$(command mktemp)"
 ORIG_VIEW_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$ORIG_KEYS_FILE" "$RESULT_KEYS_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$RESULT_KEYS_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
-# Every key that existed before the split, bare or nested (#1510): none of them
-# may vouch for a test container's member.
-{
-    command cat "$ORIG_UNITS_FILE"
-    nested_units "$ORIGINAL" "$ORIG_LANG"
-} >"$ORIG_KEYS_FILE"
 
 RESULT_PROD=0
 RESULT_COUNT=0
@@ -717,12 +710,14 @@ command sort -u -o "$RESULT_TOKENS_FILE" "$RESULT_TOKENS_FILE"
 # A lost test container is PRESERVED when it has members and every one of them
 # survives in the results (#1497): a first-level member as a top-level unit, a
 # deeper one (`Fixture::new`) inside a same-named result unit (#1510). Only a
-# key that did NOT already exist before the split may vouch: names carry no
-# location, so a surviving unrelated top-level `helper` would otherwise vouch
-# for a nested `helper` that was dropped. COUNTS, not a set (#1510): a key the
+# name that was NOT already a top-level unit before the split may vouch: names
+# carry no location, so a surviving unrelated top-level `helper` would otherwise
+# vouch for a nested `helper` that was dropped. A qualified `P::x` needs no
+# exclusion of its own: its bare parent `P` is always a member too (see the .py
+# port). COUNTS, not a set (#1510): a key the
 # containers hold N times needs N new copies in the results, so one surviving
-# `setup` cannot vouch for two. Mirrors orig_keys / result_keys / demand in the
-# .py port. Keyed on FILENAME, not NR==FNR: an empty keys file would make
+# `setup` cannot vouch for two. Mirrors orig_names / result_keys / demand in the
+# .py port. Keyed on FILENAME, not NR==FNR: an empty input file would make
 # NR==FNR true for the next file too. A container whose own name survived is
 # not "lost", so it is never listed.
 test_container_members "$ORIGINAL" "$ORIG_LANG" |
@@ -738,7 +733,7 @@ test_container_members "$ORIGINAL" "$ORIG_LANG" |
         }
         for (c in n) if (!(c in bad) && !(c in res)) print c
     }
-    ' "$ORIG_KEYS_FILE" "$RESULT_KEYS_FILE" - | command sort -u >"$PRESERVED_FILE"
+    ' "$ORIG_UNITS_FILE" "$RESULT_KEYS_FILE" - | command sort -u >"$PRESERVED_FILE"
 
 # CONTENT, not only names (mirrors the body-line clause in the .py port): every
 # significant body line of a name-preserved container must appear in the

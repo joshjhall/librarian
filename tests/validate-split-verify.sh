@@ -1434,10 +1434,9 @@ test_nested_container_members_keep_their_parent() {
     # rust: `Fixture` and `Fixture::new` already existed before the split (a
     # production impl that stays in src/), so neither may vouch for the test
     # module's own `impl Fixture { fn new }` even when it moves intact: an
-    # over-report, pinned. Note a pre-existing qualified key always implies its
-    # bare parent existed too, so the bare-name exclusion already blocks this;
-    # the orig_keys clause on qualified keys is defence in depth, not isolated
-    # by this case.
+    # over-report, pinned. A pre-existing qualified key always implies its bare
+    # parent existed too, so the bare-name exclusion is what blocks this; no
+    # separate qualified-key exclusion exists (it could never fire).
     {
         command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
         command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 2 }\n    }\n}\n\n'

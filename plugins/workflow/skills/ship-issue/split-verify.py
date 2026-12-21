@@ -472,17 +472,19 @@ def main(argv: list[str]) -> int:
     # member must be a top-level result unit; a deeper one (`Fixture::new`) must
     # sit inside a same-named result unit (#1510, nested_unit_keys()).
     #
-    # Only a key that did NOT already exist before the split may vouch. Names
-    # carry no location, so an unrelated top-level `helper` that merely
-    # survived would otherwise vouch for a nested `helper` that was dropped —
-    # reporting a loss as verified. A member that shares a key with an original
-    # top-level unit (or with an original nested key) keeps its container
-    # reported: an over-report, never a hidden loss.
+    # Only a name that was NOT already a top-level unit before the split may
+    # vouch. Names carry no location, so an unrelated top-level `helper` that
+    # merely survived would otherwise vouch for a nested `helper` that was
+    # dropped — reporting a loss as verified. A member that shares a name with
+    # an original top-level unit keeps its container reported: an
+    # over-report, never a hidden loss. Qualified keys need no exclusion of
+    # their own: a `P::x` member always comes with its bare parent `P` as a
+    # member, so an original top-level `P` (the only source of an original
+    # `P::x`) already keeps the container reported.
     #
     # COUNTS, not a set (#1510): a key the containers hold N times needs N new
     # copies in the results — two modules that each define `setup` need two
     # surviving `setup`s, and `struct Fixture` + `impl Fixture` need both.
-    orig_keys = orig_names | set(nested_unit_keys(orig_lines, orig_lang, orig_units))
     containers = test_container_members(orig_lines, orig_lang, orig_units)
     demand: dict[str, int] = {}
     for members in containers.values():
@@ -490,7 +492,7 @@ def main(argv: list[str]) -> int:
             demand[m] = demand.get(m, 0) + 1
 
     def supplied(key: str) -> bool:
-        return key not in orig_keys and result_keys.get(key, 0) >= demand[key]
+        return key not in orig_names and result_keys.get(key, 0) >= demand[key]
 
     #
     # CONTENT, not only names: every significant body line must appear in the
