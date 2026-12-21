@@ -322,6 +322,19 @@ test_timeout_is_not_stretched_by_the_watcher() {
         "a 3s bound returns within 4s, not SECS+2 (got: $out)"
 }
 
+# unwritable_mktemp_stub <dir> — write <dir>/mktemp, which calls the real
+# mktemp and then makes the directory mode 500, so bounded_run's private dir
+# exists but nothing can be written into it. Used by the two $ready cases.
+unwritable_mktemp_stub() {
+    command cat >"$1/mktemp" <<STUB
+#!/bin/sh
+d="\$(PATH='$PATH' command mktemp "\$@")" || exit 1
+command chmod 500 "\$d"
+printf '%s\n' "\$d"
+STUB
+    command chmod +x "$1/mktemp"
+}
+
 # If the watcher cannot write $ready, the parent's spin ends only when the
 # watcher dies. So the watcher must exit at once, not sleep out the bound. A
 # PATH-stubbed mktemp hands bounded_run a directory it cannot write into. The
@@ -342,13 +355,7 @@ test_unwritable_ready_does_not_hold_the_bound() {
     fi
     local stub out elapsed
     stub="$(command mktemp -d)" || return 1
-    command cat >"$stub/mktemp" <<STUB
-#!/bin/sh
-d="\$(PATH='$PATH' command mktemp "\$@")" || exit 1
-command chmod 500 "\$d"
-printf '%s\n' "\$d"
-STUB
-    command chmod +x "$stub/mktemp"
+    unwritable_mktemp_stub "$stub"
     out="$(outer_bound 30 "
         source '$BR'
         PATH='$stub':\$PATH
@@ -361,6 +368,43 @@ STUB
     assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
     assert_true "[ '$elapsed' -le 2 ]" \
         "an unwritable ready file ends the call at once, not after the 5s bound (got: $out)"
+    command rm -rf "$stub"
+}
+
+# The same failure under `set -o posix`. `:` is a POSIX special builtin, and in
+# posix mode a failed redirect on it EXITS the subshell before any `||` runs.
+# The watcher still dies, so the call returns at once either way. What tells
+# the two apart is the sleep: a bare `: >"$ready"` leaves the watcher's
+# `sleep SECS` orphaned, and the brace group lets the recovery kill it. So this
+# case counts sleeps by a SECS value unique to this run.
+#
+# MUTATION-VERIFIED: a bare `: >"$ready" || { ...; }` leaves one orphaned
+# sleep here, and the default-mode case above stays green.
+test_unwritable_ready_reaps_the_sleep_in_posix_mode() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if [ "$(command id -u)" = 0 ]; then
+        skip_test "root writes into a mode-500 directory, so the failure cannot be staged"
+        return 0
+    fi
+    local stub out n secs=$((200000 + ($$ % 1000) * 1000 + RANDOM % 1000))
+    stub="$(command mktemp -d)" || return 1
+    unwritable_mktemp_stub "$stub"
+    out="$(outer_bound 30 "
+        source '$BR'
+        set -o posix
+        PATH='$stub':\$PATH
+        bounded_run $secs true 2>/dev/null
+        printf 'rc=%s\\n' \"\$?\"
+    ")"
+    assert_contains "$out" "rc=" "bounded_run returned under set -o posix (got: $out)"
+    assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
+    command sleep 1
+    n="$(command ps -A -o args= | command grep -cx "sleep $secs")"
+    assert_equals "0" "$n" "posix mode: the failed-ready recovery reaps the watcher's sleep"
+    [ "$n" = 0 ] || command pkill -fx "sleep $secs" 2>/dev/null || :
     command rm -rf "$stub"
 }
 
@@ -386,5 +430,7 @@ run_test test_timeout_is_not_stretched_by_the_watcher \
     "a timed-out call is not held for the escalation sleep (note 5, #1488)"
 run_test test_unwritable_ready_does_not_hold_the_bound \
     "an unwritable ready file ends the watcher, not the bound (note 5, #1488)"
+run_test test_unwritable_ready_reaps_the_sleep_in_posix_mode \
+    "under set -o posix, an unwritable ready file still reaps the sleep (note 5, #1488)"
 
 generate_report
