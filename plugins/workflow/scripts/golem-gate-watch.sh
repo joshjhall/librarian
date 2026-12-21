@@ -399,7 +399,9 @@ feed_snapshot() {
     # for repo-less lines), so local output is unchanged; another repo's golem is
     # `golem-N@<repo>`. With no local key every repo'd line is qualified —
     # failing toward keeping two golems apart. Consumers that probe this repo's
-    # own state (live trace, owner, inbox) strip the qualifier: _bare_golem.
+    # own state (owner, inbox) strip the qualifier: _bare_golem. The live-trace
+    # filter does so only for a key it can prove is local (#1538,
+    # feed_snapshot_live).
     local local_repo
     local_repo="$(golem_repo_id 2>/dev/null)" || local_repo=""
     "$TAIL" -n 200 "$feed" 2>/dev/null |
@@ -493,6 +495,24 @@ _bare_golem() {
     command printf '%s\n' "${1%%@*}"
 }
 
+# _local_repo_keys — print every repo key this checkout's own golems can stamp
+# on a feed line, one per line (#1538). Two derivations exist:
+#   1. golem_repo_id (repo_root-based) — what golem-launch.sh exports as
+#      GOLEM_REPO, and what feed_snapshot compares against to print a bare id.
+#   2. The hook's inline fallback (hooks/golem-notify.sh): golem_repo_id of
+#      dirname(git-common-dir). In a plain repo it equals (1); inside a
+#      submodule it is `<super>/.git/modules`, so a solo golem there stamps a
+#      key that prints QUALIFIED although the golem is ours.
+# Either may be absent (no git, no root); an empty output means no key is
+# provably local, and feed_snapshot_live then surfaces every qualified gate.
+_local_repo_keys() {
+    local common
+    golem_repo_id 2>/dev/null || true
+    common="$(_repo_root_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
+    [ -n "$common" ] || return 0
+    golem_repo_id "$("$DIRNAME" "$common")" 2>/dev/null || true
+}
+
 # feed_snapshot_live <feed> — feed_snapshot filtered through golem_has_live_trace,
 # so a gated golem with no on-disk/tmux trace left (a ghost, #446) is dropped from
 # the BLOCKED set. This is the form the `--once` / `--stream` drive paths use
@@ -501,13 +521,33 @@ _bare_golem() {
 # itself stays PURE (unfiltered) so the unit tests can assert the raw feed
 # semantics (TTL, event-kind, orphan-drop) in isolation without standing up a
 # worktree/session for every fixture golem.
+#
+# The trace probe reads THIS checkout's tmux/worktree/cache, so it can only judge
+# a golem that is ours (#1538). A bare id is ours by construction. A qualified
+# `golem-N@<r>` is ours only when <r> is one of _local_repo_keys (a diverged but
+# local stamp — keeps the ghost filter); any other key names a golem whose traces
+# live in a checkout we cannot see, and probing this repo's same-numbered golem
+# would hide a real gate (no local golem-N) or keep a ghost (a live one). Such a
+# gate is surfaced unfiltered — failing toward showing it, including when no
+# local key resolves at all. A foreign ghost stays bounded by GOLEM_BLOCK_TTL and
+# by the `reaped` line its own repo emits into the merged feed.
 feed_snapshot_live() {
-    local feed="$1" g msg
+    local feed="$1" g msg keys
+    keys=" $(_local_repo_keys | "$TR" '\n' ' ')"
     feed_snapshot "$feed" |
         while IFS=$'\t' read -r g msg; do
             [ -n "$g" ] || continue
-            # The trace probe reads this checkout's tmux/worktree/cache, keyed by
-            # the bare id — the same probe a qualified line got before #1527.
+            case "$g" in
+                *@*)
+                    case "$keys" in
+                        *" ${g#*@} "*) ;;
+                        *)
+                            command printf '%s\t%s\n' "$g" "$msg"
+                            continue
+                            ;;
+                    esac
+                    ;;
+            esac
             if golem_has_live_trace "$(_bare_golem "$g")"; then
                 command printf '%s\t%s\n' "$g" "$msg"
             fi
