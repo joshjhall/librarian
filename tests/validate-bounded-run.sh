@@ -404,7 +404,8 @@ test_unwritable_ready_reaps_the_sleep_in_posix_mode() {
         printf 'rc=%s\\n' \"\$?\"
     ")"
     # Positive control, as in the case above: rc=1 proves the dir was unwritable.
-    assert_contains "$out" "rc=1" "staging: bounded_run's private dir was unwritable (got: $out)"
+    # An exact match on the parsed code, since a substring would accept rc=127.
+    assert_equals "1" "${out##*rc=}" "staging: bounded_run's private dir was unwritable (got: $out)"
     assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
     command sleep 1
     n="$(command ps -A -o args= | command grep -cx "sleep $secs")"
