@@ -127,9 +127,18 @@ test_repo_key_env_wins_and_is_sanitized() {
         skip_test "jq not available (needed to read the feed line)"
         return 0
     fi
-    local sb mode
+    local sb mode empty derived
     new_sandbox sb
+    derived="$(_config_repo_id "$sb")"
+    assert_not_empty "$derived" "control: config.sh golem_repo_id resolved for the sandbox"
     for mode in jq nojq; do
+        # A GOLEM_REPO that is empty, or that sanitizes to empty, must fall back
+        # to the derived key, never emit `"repo":""` (losing the discriminator).
+        for empty in "" '!!!'; do
+            _run_notify_repo "$sb" "$empty" "$mode"
+            assert_equals "$derived" "$(command printf '%s' "$NOTIFY_LINE" | jq -r '.repo')" \
+                "$mode: GOLEM_REPO='$empty' falls back to the derived golem_repo_id"
+        done
         _run_notify_repo "$sb" "stamped-123" "$mode"
         assert_equals "stamped-123" "$(command printf '%s' "$NOTIFY_LINE" | jq -r '.repo')" \
             "$mode: GOLEM_REPO is used verbatim when already in the alphabet"
