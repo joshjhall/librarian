@@ -16,7 +16,7 @@
 # from a dispatch arm that went ahead without its body.
 test_mode_missing_verify_text_fragment_fails_loud() {
     local tmp out rc=0
-    tmp="$(command mktemp -d)" || return 1
+    tmp="$(command mktemp -d "$WORKDIR/scripts-copy.XXXXXX")" || return 1
     command cp -R "$REPO_ROOT/plugins/workflow/scripts" "$tmp/scripts"
     assert_file_exists "$tmp/scripts/golem-mode-check-verify-text.sh" \
         "Vacuity guard: the fragment exists in the copy before removal"
@@ -503,7 +503,9 @@ test_mode_verify_text_orphan_queued_line_fails() {
 # the control (nothing deleted) passes: only the unreadable load fails it.
 test_mode_verify_text_unreadable_gate_watch_fails() {
     local sb tmp
-    tmp="$(command mktemp -d)" || return 1
+    # Under WORKDIR, so the suite's EXIT trap removes the copy on an early
+    # return or a harness abort too, not only via the trailing rm (#1503).
+    tmp="$(command mktemp -d "$WORKDIR/scripts-copy.XXXXXX")" || return 1
     command cp -R "$REPO_ROOT/plugins/workflow/scripts" "$tmp/scripts"
     # Dynamically scoped: run_mode_check sees the copy, and the suite's own
     # MODE_CHECK comes back on ANY return from this function.
