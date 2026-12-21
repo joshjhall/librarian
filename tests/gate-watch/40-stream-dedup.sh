@@ -596,6 +596,7 @@ test_only_root_key_surfaces_alias_gate() {
                 -uBASH_ENV -uGOLEM_REPO PATH="$tmp/stub-bin" \
                 GIT_CEILING_DIRECTORIES="$tmp" GATE_WATCH="$GATE_WATCH" \
                 GOLEM_BLOCK_TTL=999999999999 GOLEM_WORKTREE_DIR=.worktrees \
+                GOLEM_STATUS_DIR=.worktrees/.status \
                 bash -c '. "$GATE_WATCH" && _local_repo_keys >"$2" &&
                     feed_snapshot_live "$1"' _ "$tmp/feed.jsonl" "$tmp/keys" 2>/dev/null
     )" || QUAL_RC=$?
