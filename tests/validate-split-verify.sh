@@ -1485,6 +1485,49 @@ test_nested_container_members_keep_their_parent() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "rust: a uniformly tab-indented module moved intact verifies (#1510)"
+
+    # Only the parent's OWN block supplies `Parent::name`. A unit's span runs to
+    # the next unit header, so a member hoisted out of its parent into a
+    # following top-level non-unit block (a py `if`, a Rust macro call) must
+    # not be credited to the parent; body lines survive, so only the span rule
+    # can fail these (#1510).
+    {
+        command printf 'class TestThing:\n    class Fixture:\n        x = 2\n\n'
+        command printf '        def new():\n            return 1\n\n'
+        command printf '    def test_a(self):\n        assert 1 == 1\n'
+    } >"$dir/before-block.py"
+    {
+        command printf 'import os\n\n\nclass Fixture:\n    x = 2\n\n'
+        command printf '    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_block_ok.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_block_ok.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a nested class moved intact with its method verifies (#1510)"
+    {
+        command printf 'import os\n\n\nclass Fixture:\n    x = 2\n\n\n'
+        command printf 'if os.environ:\n    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_block_if.py"
+    run_verify "$dir/before-block.py" "$dir/tests/test_block_if.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestThing" \
+        "py: a method hoisted into a top-level if block is not its class's (#1510)"
+    {
+        command printf 'impl Fixture {\n}\n'
+        command printf 'helpers! {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/block-macro.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    impl Fixture {\n        fn new() -> Self {\n            Fixture { v: 1 }\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-block.rs"
+    run_verify "$dir/before-block.rs" "$dir/src/lib.rs" "$dir/tests/block-macro.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a fn moved into a macro block after its emptied impl stays lost (#1510)"
 }
 
 test_rust_split_is_verified_by_unit_name() {

@@ -504,16 +504,23 @@ $SV_BOX_AWK"'
 # each top-level unit's span, every depth flattened under the column-zero unit
 # (#1510). The supply side of a test container's qualified members: a moved
 # `impl Fixture { fn new }` prints `Fixture::new`. Mirrors nested_unit_keys()
-# in the .py port; the top-level walk is the same as unit_names() above.
+# in the .py port; the top-level walk is the same as unit_names() above. Only
+# the unit's OWN block supplies: the first column-zero line that is not a new
+# header, blank, a comment, or a header continuation (`)`, `{`, `where`) closes
+# it, so a member hoisted into a top-level `if` block after the parent is not
+# credited to the parent (see the .py docstring).
 nested_units() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
     {
         if ($0 !~ /^[ \t]/) {
-            if (!is_unit_header($0, lang)) next
-            nm = unit_name($0, lang)
-            if (nm == "" || is_reserved_name(nm, lang)) next
-            cur = nm
+            if (is_unit_header($0, lang)) {
+                nm = unit_name($0, lang)
+                if (nm != "" && !is_reserved_name(nm, lang)) { cur = nm; next }
+            }
+            if ($0 ~ /^[ \t\r]*$/ || is_comment($0, lang)) next
+            if ($0 ~ /^[){]/ || $0 ~ /^where([ \t]|$)/) next
+            cur = ""
             next
         }
         if (cur == "") next

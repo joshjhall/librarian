@@ -73,7 +73,12 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from loc_engine import RESERVED_UNIT_NAME, TEST_REGION_RE, UNIT_RE  # noqa: E402
+from loc_engine import (  # noqa: E402
+    COMMENT_RE,
+    RESERVED_UNIT_NAME,
+    TEST_REGION_RE,
+    UNIT_RE,
+)
 from sizing import (  # noqa: E402
     _bundle_root,
     _int_env,
@@ -313,6 +318,12 @@ def test_container_members(
 # or `Top::name` with a non-empty Top, never a leading `::`.
 MIXED_INDENT_MEMBER = "::mixed-indent"
 
+# A column-zero line that continues a unit's HEADER rather than closing its
+# block: the `):` of a wrapped py class header, a Rust `where` clause or the
+# `{` that follows it. Mirrors the `^[){]` / `^where` test in nested_units()
+# of the bash twin.
+BLOCK_CONTINUATION_RE = re.compile(r"^(?:[){]|where(?:[ \t]|$))")
+
 
 def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     """`Top::name` for every indented unit header inside each top-level unit (#1510).
@@ -321,16 +332,33 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     `impl Fixture { fn new }` yields `Fixture::new`. Every depth is flattened
     under the column-zero unit, matching the member keying above. A list, so a
     key held twice is supplied twice.
+
+    Only the unit's OWN block supplies. A unit's span runs to the next unit
+    header, so it can also hold top-level code that is not a unit (a py
+    `if ...:` block, a Rust macro call); a member hoisted out of its parent into
+    such a block has left the parent and must not be credited to it. The block
+    ends at the first column-zero line that is not blank, a comment, or a
+    header continuation (`)…`, `{…`, `where`: a wrapped py class header or a
+    Rust `where` clause), so a closing `}` or the next top-level statement
+    ends it. Every doubt ends the block early, which under-supplies: an
+    over-report, never a hidden loss.
     """
     rx = UNIT_RE.get(lang)
     if rx is None or lang == "md":
         return []
     reserved = RESERVED_UNIT_NAME.get(lang, ())
+    comment = COMMENT_RE.get(lang)
     out: list[str] = []
     for u in units:
         for line in lines[u.start : u.end]:
             if not line[:1].isspace():
-                continue
+                if (
+                    not line.strip(" \t\r")
+                    or (comment is not None and comment.match(line))
+                    or BLOCK_CONTINUATION_RE.match(line)
+                ):
+                    continue
+                break
             m = rx.match(line.lstrip(" \t"))
             if not m:
                 continue
