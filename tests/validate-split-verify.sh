@@ -691,6 +691,17 @@ test_suite_split_snapshot_at_test_path() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split lost 12 production LOC: 18 before, 6" \
         "test-path snapshot: the accepted asymmetry is loud past the tolerance (#1495)"
+    # And a LOSSY split of the same shape, at the default tolerance, still
+    # names the dropped test case: the unit check does not depend on which
+    # operand of the classifier fired.
+    local lossy="$SS_DIR/snap/moved-lossy.sh"
+    command cp "$SS_LOSSY" "$lossy"
+    run_verify "$orig" "$kept" "$lossy"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "test-path snapshot: a dropped test_* case is still a lost unit (#1495)"
+    assert_contains "$VERIFY_OUT" "test_gamma" \
+        "test-path snapshot: the report NAMES the lost test case (#1495)"
 }
 
 # Since #1495 an inline `#[cfg(test)] mod tests { ... }` is a unit named
