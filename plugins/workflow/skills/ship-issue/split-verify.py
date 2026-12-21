@@ -13,7 +13,9 @@ split INTO, it mechanically checks four properties:
      defaults generously, because re-export scaffolding is real).
   2. UNIT PRESERVATION — every top-level unit present before is present after,
      TEST units included (#1495). This is the one that catches an actually-lost
-     function, and a lost test case is lost content just as much.
+     function, and a lost test case is lost content just as much. An inline
+     Rust test module whose members ALL survive at top level is preserved
+     (#1497) — its tests moved out of the module, not out of the codebase.
   3. FAN-IN RESOLUTION — every unit that was REFERENCED before is still
      referenced-or-defined somewhere in the result set, so a call site cannot
      dangle.
@@ -69,6 +71,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+from loc_engine import RESERVED_UNIT_NAME, UNIT_RE  # noqa: E402
 from sizing import (  # noqa: E402
     _bundle_root,
     _int_env,
@@ -151,6 +154,111 @@ def unit_names(lines: list[str], lang: str) -> tuple[set[str], set[str]]:
     return set(u.name for u in units), set(u.name for u in units if u.is_test)
 
 
+# A Rust inline test module's header: `mod NAME` with an optional visibility.
+# The `#[cfg(test)]` mark itself is read from Unit.is_test, not re-matched here.
+RS_MOD_HEADER_RE = re.compile(r"^(?:pub(?:\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+")
+
+
+def test_container_members(
+    lines: list[str], lang: str, units: list
+) -> dict[str, list[str]]:
+    """Nested unit names of each inline Rust test MODULE, keyed by its name (#1497).
+
+    An inline `#[cfg(test)] mod tests { ... }` is one top-level unit whose
+    members are indented, so the segmenter never sees them. When the idiomatic
+    restructure deletes the module and moves its `#[test] fn`s to an integration
+    file under `tests/`, the container name vanishes although nothing was lost.
+    These members are what can vouch for it.
+
+    EVERY nested unit counts, not only `#[test]` fns: a helper dropped on the way
+    out is lost content too, so it must keep the container reported. A container
+    with no members maps to an empty list, which vouches for nothing. A list,
+    not a set: a name repeated inside one container must stay countable.
+
+    KNOWN LIMIT, deliberately loud. Members are collected at EVERY depth, so a
+    module holding a helper type (`struct Fixture` + `impl Fixture { fn new }`)
+    is never preserved: `new` stays indented inside the moved impl and so is
+    never a top-level result unit, and `Fixture` is counted twice. Such a
+    split keeps reporting the container lost. Counting only first-level
+    members would clear it, but would stop checking what is inside a nested
+    `impl` or `mod`, so a gutted `impl Fixture {}` would verify; test lines
+    are excluded from LOC, so nothing else would catch that. Over-reporting is
+    the safe side of that trade.
+    """
+    if lang != "rs":
+        return {}
+    rx = UNIT_RE["rs"]
+    reserved = RESERVED_UNIT_NAME.get("rs", ())
+    out: dict[str, list[str]] = {}
+    for u in units:
+        if not u.is_test or not RS_MOD_HEADER_RE.match(lines[u.start - 1]):
+            continue
+        members = out.setdefault(u.name, [])
+        for line in lines[u.start : u.end]:
+            if not line[:1].isspace():
+                continue
+            m = rx.match(line.lstrip(" \t"))
+            if not m:
+                continue
+            name = "_".join(g for g in m.groups() if g)
+            if name and name not in reserved:
+                members.append(name)
+    return out
+
+
+def significant_line(line: str) -> str | None:
+    """LINE trimmed for content comparison, or None when it carries no content.
+
+    Blank lines, comments, `use` imports (rewritten by the move: `use super::*`
+    becomes `use mycrate::...`), and lone braces are dropped. Trims only space,
+    tab and CR so the bash twin's `[ \\t\\r]` trim agrees byte for byte.
+    """
+    t = line.strip(" \t\r").replace("\t", " ")
+    if not t or t in ("{", "}", "};"):
+        return None
+    # A bare leading `*` is NOT a comment marker: `*counter += 1;` is a real
+    # statement. Only `//` and `/*` open a comment; a block comment's `* ...`
+    # continuation lines are compared as content, which can only over-report.
+    if t.startswith(("//", "/*", "use ", "pub use ")):
+        return None
+    return t
+
+
+def line_counts(lines: list[str]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for line in lines:
+        t = significant_line(line)
+        if t is not None:
+            out[t] = out.get(t, 0) + 1
+    return out
+
+
+def test_container_body(
+    lines: list[str], lang: str, units: list
+) -> dict[str, list[str]]:
+    """Significant indented body lines of each inline Rust test module (#1497).
+
+    Same container selection and span as test_container_members(). Names alone
+    cannot see content that is not a unit — test cases written as macro
+    invocations (`check!(a, 1);`) — so a split dropping those while every
+    named member moved would read as preserved. The body lines close that gap.
+    """
+    if lang != "rs":
+        return {}
+    out: dict[str, list[str]] = {}
+    for u in units:
+        if not u.is_test or not RS_MOD_HEADER_RE.match(lines[u.start - 1]):
+            continue
+        body = out.setdefault(u.name, [])
+        for line in lines[u.start : u.end]:
+            if not line[:1].isspace():
+                continue
+            t = significant_line(line)
+            if t is not None:
+                body.append(t)
+    return out
+
+
 def referenced_tokens(lines: list[str]) -> set[str]:
     toks: set[str] = set()
     for line in lines:
@@ -190,14 +298,56 @@ def main(argv: list[str]) -> int:
     result_production = 0
     result_names: set[str] = set()
     result_tokens: set[str] = set()
+    result_lines: dict[str, int] = {}
     for path in results:
         lines = read_lines(path)
+        for t, n in line_counts(lines).items():
+            result_lines[t] = result_lines.get(t, 0) + n
         lang = lang_of(path)
         units = find_units(lines, lang)
         tf = is_test_file(path)
         result_production += measure(lines, lang, units, tf)["production"]
         result_names |= unit_names(lines, lang)[0]
         result_tokens |= referenced_tokens(lines)
+
+    # A lost test container is PRESERVED when it has members and every one of
+    # them is a top-level unit in the results (#1497) — its tests moved out of
+    # the module rather than out of the codebase. Applies to checks 2 and 3.
+    #
+    # Only a result name that was NOT already a top-level unit before the split
+    # may vouch. Names carry no location, so an unrelated top-level `helper`
+    # that merely survived would otherwise vouch for a nested `helper` that was
+    # dropped — reporting a loss as verified. A member that shares a name with
+    # an original top-level unit therefore keeps its container reported: an
+    # over-report, never a hidden loss.
+    #
+    # A member name that occurs MORE THAN ONCE across all test containers (two
+    # modules that each define `setup`, or `mod a`/`mod b` nested in one) is
+    # never vouched for: names are matched as a set, so one surviving `setup`
+    # would otherwise vouch for both while the other was dropped.
+    vouchers = result_names - orig_names
+    containers = test_container_members(orig_lines, orig_lang, orig_units)
+    member_count: dict[str, int] = {}
+    for members in containers.values():
+        for m in members:
+            member_count[m] = member_count.get(m, 0) + 1
+    #
+    # CONTENT, not only names: every significant body line must appear in the
+    # results at least as often as in the WHOLE original. A line the original
+    # held N times needs N copies after the split, so one surviving copy cannot
+    # vouch for a dropped one, and a dropped macro-invocation case is missed.
+    orig_lines_count = line_counts(orig_lines)
+    bodies = test_container_body(orig_lines, orig_lang, orig_units)
+    preserved = {
+        name
+        for name, members in containers.items()
+        if name not in result_names
+        and members
+        and all(m in vouchers and member_count[m] == 1 for m in members)
+        and all(
+            result_lines.get(t, 0) >= orig_lines_count[t] for t in bodies.get(name, [])
+        )
+    }
 
     findings = 0
 
@@ -222,7 +372,7 @@ def main(argv: list[str]) -> int:
         )
 
     # --- 2. unit preservation ------------------------------------------------
-    lost = sorted(orig_names - result_names)
+    lost = sorted(orig_names - result_names - preserved)
     if lost:
         findings += 1
         shown = ", ".join(lost[:5])
@@ -249,7 +399,7 @@ def main(argv: list[str]) -> int:
     # incomplete one. It is reported IN ADDITION to check 2's lost-unit row,
     # because the two say different things to whoever fixes it.
     for name in sorted(orig_names):
-        if name in result_names:
+        if name in result_names or name in preserved:
             continue
         if name not in result_tokens:
             continue
@@ -412,6 +562,10 @@ def main(argv: list[str]) -> int:
             else ""
         )
         unit_note = f" ({n_test} test)" if n_test else ""
+        if preserved:
+            unit_note += (
+                f", {len(preserved)} test container(s) verified by their members"
+            )
         emit(
             original,
             1,

@@ -723,6 +723,216 @@ test_rust_mod_tests_extraction_verifies() {
         "rust: a mod tests; extraction to tests.rs verifies (#1495)"
     assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved (1 test)" \
         "rust: the declaration form keeps the tests unit defined (#1495)"
+    # The container's own name survived, so nothing needed vouching (#1497).
+    assert_not_contains "$VERIFY_OUT" "verified by their members" \
+        "rust: a surviving container name is not counted as member-vouched (#1497)"
+}
+
+test_rust_inline_tests_moved_to_integration() {
+    # The other idiomatic restructure (#1497): the inline module is DELETED and
+    # its #[test] fns move to an integration file under tests/, so the unit
+    # `tests` vanishes although no test was lost. Its members vouch for it.
+    local dir="$WORKDIR/rs-integration"
+    command mkdir -p "$dir/src" "$dir/tests"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before.rs"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n' >"$dir/src/lib.rs"
+    command printf 'use mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/tests/integration.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: inline tests moved to tests/ verify (#1497)"
+    assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+        "rust: the evidence names the container its members vouched for (#1497)"
+
+    # Counter: t_one never reached the integration file -> still lost.
+    command printf 'use mycrate::alpha;\n' >"$dir/tests/dropped.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "rust: a dropped moved test still reports the container lost (#1497)"
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: the lost container is named (#1497)"
+
+    # Counter: EVERY member must survive, not only #[test] fns — a helper
+    # dropped on the way out keeps the container reported.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    fn helper() -> u32 {\n        1\n    }\n'
+        command printf '    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), helper());\n    }\n}\n'
+    } >"$dir/before-helper.rs"
+    run_verify "$dir/before-helper.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a dropped nested helper keeps the container lost (#1497)"
+
+    # Counter: a name that was ALREADY top-level before the split cannot vouch.
+    # The nested `helper` is dropped while an unrelated top-level `helper`
+    # survives; a name-only match would report this loss as verified.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\npub fn helper() -> u32 {\n    2\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    fn helper() -> u32 {\n        1\n    }\n'
+        command printf '    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), helper());\n    }\n}\n'
+    } >"$dir/before-collide.rs"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n\npub fn helper() -> u32 {\n    2\n}\n' >"$dir/src/lib-collide.rs"
+    run_verify "$dir/before-collide.rs" "$dir/src/lib-collide.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a surviving same-named top-level unit cannot vouch for a dropped member (#1497)"
+
+    # Counter: an EMPTY test module has no members and vouches for nothing.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n}\n'
+    } >"$dir/before-empty.rs"
+    run_verify "$dir/before-empty.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: an empty test module removed is still reported lost (#1497)"
+
+    # Counter: only a #[cfg(test)] module is a test container — a plain
+    # `mod helpers` whose fn moved elsewhere is still a lost unit.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf 'mod helpers {\n    fn t_one() {}\n}\n'
+    } >"$dir/before-plain.rs"
+    run_verify "$dir/before-plain.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: helpers" \
+        "rust: a non-test module is not eligible for member vouching (#1497)"
+
+    # Check 3 (fan-in) honors preservation too. The result still MENTIONS the
+    # container name (`tests` in a comment), so the fan-in loop reaches the
+    # preserved skip; without it a fully-moved module reads as dangling.
+    # `pub(crate)` pins the visibility arm of the mod-header pattern as well.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\npub(crate) mod tests {\n    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), 1);\n    }\n}\n'
+    } >"$dir/before-pub.rs"
+    command printf '// moved from mod tests\nuse mycrate::alpha;\n#[test]\nfn t_one() {\n    assert_eq!(alpha(), 1);\n}\n' >"$dir/tests/mentioned.rs"
+    run_verify "$dir/before-pub.rs" "$dir/src/lib.rs" "$dir/tests/mentioned.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a preserved pub(crate) container that is still mentioned verifies (#1497)"
+    assert_not_contains "$VERIFY_OUT" "split-fanin-dangling" \
+        "rust: a preserved container is exempt from the fan-in check (#1497)"
+
+    # Counter: the same mention with the member dropped dangles again.
+    command printf '// moved from mod tests\nuse mycrate::alpha;\n' >"$dir/tests/mentioned-dropped.rs"
+    run_verify "$dir/before-pub.rs" "$dir/src/lib.rs" "$dir/tests/mentioned-dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "unit 'tests' is still referenced after the split" \
+        "rust: an unpreserved container that is still mentioned dangles (#1497)"
+
+    # A fully-moved `tests` must not vouch for a sibling `more` whose member
+    # was dropped. Both are reported: their shared `#[test]` line is demanded
+    # once per occurrence in the original and the split left only one, so the
+    # content check cannot attribute the loss — an over-report, never a miss.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod more {\n    #[test]\n    fn t_two() {}\n}\n'
+    } >"$dir/before-two.rs"
+    run_verify "$dir/before-two.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: more, tests" \
+        "rust: a dropped member in one container is reported, never hidden by a sibling (#1497)"
+
+    # Counter: a member name repeated across containers cannot be vouched for
+    # by ONE surviving unit. Both modules define `setup`; one moves, one is
+    # dropped. Set matching would vouch for both and hide the loss.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    fn setup() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod proptests {\n    fn setup() {}\n}\n'
+    } >"$dir/before-dup.rs"
+    command printf 'fn setup() {}\n' >"$dir/tests/a.rs"
+    run_verify "$dir/before-dup.rs" "$dir/src/lib.rs" "$dir/tests/a.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: proptests, tests" \
+        "rust: a duplicated member name keeps every container holding it lost (#1497)"
+
+    # Same, within ONE container: two nested mods each define `setup`.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    mod a {\n        fn setup() {}\n    }\n    mod b {\n        fn setup() {}\n    }\n}\n'
+    } >"$dir/before-dup1.rs"
+    command printf 'mod a {\n}\nmod b {\n}\nfn setup() {}\n' >"$dir/tests/b.rs"
+    run_verify "$dir/before-dup1.rs" "$dir/src/lib.rs" "$dir/tests/b.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a name repeated inside one container is not vouched for twice (#1497)"
+
+    # Another attribute between #[cfg(test)] and `mod` still marks a container,
+    # and two fully-moved containers are both counted.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\n#[allow(unused_imports)]\nmod tests {\n    #[test]\n    fn t_one() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod more {\n    #[test]\n    fn t_two() {}\n}\n'
+    } >"$dir/before-attr.rs"
+    command printf '#[test]\nfn t_one() {}\n#[test]\nfn t_two() {}\n' >"$dir/tests/both.rs"
+    run_verify "$dir/before-attr.rs" "$dir/src/lib.rs" "$dir/tests/both.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "2 test container(s) verified by their members" \
+        "rust: an extra attribute before mod still marks a container; both counted (#1497)"
+    command printf '#[test]\nfn t_two() {}\n' >"$dir/tests/only-two.rs"
+    run_verify "$dir/before-attr.rs" "$dir/src/lib.rs" "$dir/tests/only-two.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: more, tests" \
+        "rust: the attributed container with a dropped member is lost (#1497)"
+
+    # CONTENT, not only names: a test case written as a macro invocation is
+    # not a unit, so dropping it while every named member moved must still be
+    # reported. Its counter: the same split carrying the invocation verifies.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    fn helper() -> u32 {\n        1\n    }\n    check!(a, 1);\n}\n'
+    } >"$dir/before-macro.rs"
+    command printf 'fn helper() -> u32 {\n    1\n}\n' >"$dir/tests/macro-dropped.rs"
+    run_verify "$dir/before-macro.rs" "$dir/src/lib.rs" "$dir/tests/macro-dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a dropped macro-invocation test case keeps the container lost (#1497)"
+    command printf 'fn helper() -> u32 {\n    1\n}\ncheck!(a, 1);\n' >"$dir/tests/macro-kept.rs"
+    run_verify "$dir/before-macro.rs" "$dir/src/lib.rs" "$dir/tests/macro-kept.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a moved macro-invocation test case verifies (#1497)"
+
+    # A statement starting with `*` (a dereference) is content, not a comment
+    # continuation: dropping it must keep the container reported.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    #[test]\n    fn t_one() {\n        let mut n = 0;\n        let c = &mut n;\n        *c += 1;\n    }\n}\n'
+    } >"$dir/before-deref.rs"
+    command printf '#[test]\nfn t_one() {\n    let mut n = 0;\n    let c = &mut n;\n}\n' >"$dir/tests/deref-dropped.rs"
+    run_verify "$dir/before-deref.rs" "$dir/src/lib.rs" "$dir/tests/deref-dropped.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a dropped dereference statement keeps the container lost (#1497)"
+
+    # KNOWN LIMIT, pinned so a change to it is deliberate: a module holding a
+    # helper type with an impl is reported lost even when moved intact.
+    # `new` stays nested in the moved impl and `Fixture` is counted twice;
+    # first-level-only members would clear this but stop checking what is
+    # inside a nested impl, so a gutted `impl Fixture {}` would verify.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    struct Fixture {\n        v: u32,\n    }\n'
+        command printf '    impl Fixture {\n        fn new() -> Self {\n            Fixture { v: 1 }\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {\n        assert_eq!(Fixture::new().v, 1);\n    }\n}\n'
+    } >"$dir/before-impl.rs"
+    {
+        command printf 'struct Fixture {\n    v: u32,\n}\n'
+        command printf 'impl Fixture {\n    fn new() -> Self {\n        Fixture { v: 1 }\n    }\n}\n'
+        command printf '#[test]\nfn t_one() {\n    assert_eq!(Fixture::new().v, 1);\n}\n'
+    } >"$dir/tests/impl.rs"
+    run_verify "$dir/before-impl.rs" "$dir/src/lib.rs" "$dir/tests/impl.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: known limit — a helper type with an impl keeps the container reported (#1497)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
@@ -1290,6 +1500,7 @@ run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test pa
 run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
+run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"

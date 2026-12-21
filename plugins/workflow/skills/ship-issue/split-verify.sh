@@ -8,6 +8,8 @@
 #   1. LOC CONSERVATION  — production LOC across results ~= original, modulo new
 #      import/mod/__init__ boilerplate (SPLIT_LOC_TOLERANCE, default 40).
 #   2. UNIT PRESERVATION — every top-level unit present before is present after.
+#      An inline Rust test module whose members ALL survive at top level counts
+#      as preserved (#1497).
 #   3. FAN-IN RESOLUTION — a unit referenced before is still defined-or-referenced
 #      somewhere after, so no call site dangles.
 #   4. MARKDOWN REACHABILITY — every heading that MOVED out is reachable by a link
@@ -397,6 +399,97 @@ unit_names() {
     ' "$1"
 }
 
+# test_container_members FILE LANG — `container<TAB>member` for every unit
+# nested inside an inline Rust test MODULE (#1497). Mirrors
+# test_container_members() in the .py port: the container is a column-zero
+# `#[cfg(test)]`-marked `mod NAME` header, its span runs to the next top-level
+# unit, and EVERY indented unit header in that span is a member (helpers too, so
+# a dropped helper keeps the container reported). A container with no members
+# prints nothing and so vouches for nothing. KNOWN LIMIT, deliberately loud
+# (see the .py docstring): members are collected at every depth, so a module
+# with a helper `struct X` + `impl X { fn new }` is never preserved.
+test_container_members() {
+    [ "$2" = "rs" ] || return 0
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    {
+        if ($0 !~ /^[ \t]/) {
+            # Same top-level walk as unit_names() above, so the container span
+            # ends exactly where the segmenter starts the next unit.
+            is_hdr = is_unit_header($0, lang)
+            if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
+            if (!is_hdr) next
+            nm = unit_name($0, lang)
+            if (nm == "") next
+            if (is_reserved_name(nm, lang)) { pending = 0; next }
+            box = ""
+            if (pending && $0 ~ /^(pub(\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+/) box = nm
+            pending = 0
+            next
+        }
+        if (box == "") next
+        s = $0
+        sub(/^[ \t]+/, "", s)
+        if (!is_unit_header(s, lang)) next
+        m = unit_name(s, lang)
+        if (m == "" || is_reserved_name(m, lang)) next
+        print box "\t" m
+    }
+    ' "$1"
+}
+
+# SV_SIG_AWK — the awk twin of significant_line() in the .py port: trim space,
+# tab and CR, fold inner tabs to spaces, and drop blank, comment, `use`, and
+# lone-brace lines. Shared by the two helpers below so they cannot disagree.
+SV_SIG_AWK='
+function sig(line,   t) {
+    t = line
+    sub(/^[ \t\r]+/, "", t)
+    sub(/[ \t\r]+$/, "", t)
+    gsub(/\t/, " ", t)
+    if (t == "" || t == "{" || t == "}" || t == "};") return ""
+    # Not a bare leading `*`: `*counter += 1;` is a statement (see the .py).
+    if (t ~ /^(\/\/|\/\*|use |pub use )/) return ""
+    return t
+}'
+
+# line_counts FILE... — `count<TAB>line` for every significant line across the
+# files, so a line held N times is demanded N times (mirrors line_counts()).
+line_counts() {
+    LC_ALL=C command awk "$SV_SIG_AWK"'
+    { t = sig($0); if (t != "") c[t]++ }
+    END { for (k in c) print c[k] "\t" k }
+    ' "$@"
+}
+
+# test_container_body FILE LANG — `container<TAB>line` for every significant
+# indented body line of an inline Rust test module (#1497). Mirrors
+# test_container_body() in the .py port; the container walk is the same as
+# test_container_members() above. Names alone cannot see content that is not a
+# unit (macro-invocation test cases), so the body lines close that gap.
+test_container_body() {
+    [ "$2" = "rs" ] || return 0
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)
+$SV_SIG_AWK"'
+    {
+        if ($0 !~ /^[ \t]/) {
+            is_hdr = is_unit_header($0, lang)
+            if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
+            if (!is_hdr) next
+            nm = unit_name($0, lang)
+            if (nm == "") next
+            if (is_reserved_name(nm, lang)) { pending = 0; next }
+            box = ""
+            if (pending && $0 ~ /^(pub(\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+/) box = nm
+            pending = 0
+            next
+        }
+        if (box == "") next
+        t = sig($0)
+        if (t != "") print box "\t" t
+    }
+    ' "$1"
+}
+
 # md_headings FILE — heading texts outside fenced code blocks.
 md_headings() {
     LC_ALL=C command awk '
@@ -446,7 +539,9 @@ ORIG_UNITS_FILE="$(command mktemp)"
 ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE"' EXIT
+PRESERVED_FILE="$(command mktemp)"
+LINES_FILE="$(command mktemp)"
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$PRESERVED_FILE" "$LINES_FILE"' EXIT
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
@@ -464,6 +559,55 @@ done
 command sort -u -o "$RESULT_UNITS_FILE" "$RESULT_UNITS_FILE"
 command sort -u -o "$RESULT_TOKENS_FILE" "$RESULT_TOKENS_FILE"
 
+# A lost test container is PRESERVED when it has members and every one of them
+# is a top-level unit in the results (#1497). Only a result name that was NOT
+# already a top-level unit before the split may vouch: names carry no location,
+# so a surviving unrelated top-level `helper` would otherwise vouch for a nested
+# `helper` that was dropped. Mirrors `vouchers = result_names - orig_names` in
+# the .py port. Keyed on FILENAME, not NR==FNR: an empty unit file would make
+# NR==FNR true for the next file too. A container whose own name survived is
+# not "lost", so it is never listed. A member name occurring MORE THAN ONCE
+# across all test containers is never vouched for (mirrors member_count in the
+# .py port): names match as a set, so one surviving `setup` would otherwise
+# vouch for two while the other was dropped.
+test_container_members "$ORIGINAL" "$ORIG_LANG" |
+    LC_ALL=C command awk -F '\t' '
+    FILENAME == ARGV[1] { orig[$0] = 1; next }
+    FILENAME == ARGV[2] { res[$0] = 1; next }
+    { k++; box[k] = $1; mem[k] = $2; cnt[$2]++ }
+    END {
+        for (i = 1; i <= k; i++) {
+            n[box[i]] = 1
+            if (!(mem[i] in res) || (mem[i] in orig) || cnt[mem[i]] > 1) bad[box[i]] = 1
+        }
+        for (c in n) if (!(c in bad) && !(c in res)) print c
+    }
+    ' "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" - | command sort -u >"$PRESERVED_FILE"
+
+# CONTENT, not only names (mirrors the body-line clause in the .py port): every
+# significant body line of a name-preserved container must appear in the
+# results at least as often as in the WHOLE original, or the container is
+# dropped from PRESERVED_FILE. Rows are tagged o (original) / r (results) /
+# b (body) so one awk pass can compare the three counts.
+if [ -s "$PRESERVED_FILE" ]; then
+    {
+        line_counts "$ORIGINAL" | command sed 's/^/o\t/'
+        line_counts "${RESULTS[@]}" | command sed 's/^/r\t/'
+        test_container_body "$ORIGINAL" "$ORIG_LANG" | command sed 's/^/b\t/'
+    } >"$LINES_FILE"
+    LC_ALL=C command awk -F '\t' '
+    FILENAME == ARGV[1] { keep[$0] = 1; next }
+    $1 == "o" { o[substr($0, length($1 $2) + 3)] = $2; next }
+    $1 == "r" { r[substr($0, length($1 $2) + 3)] = $2; next }
+    $1 == "b" { k++; bx[k] = $2; ln[k] = substr($0, length($1 $2) + 3); next }
+    END {
+        for (i = 1; i <= k; i++) if ((r[ln[i]] + 0) < (o[ln[i]] + 0)) bad[bx[i]] = 1
+        for (c in keep) if (!(c in bad)) print c
+    }
+    ' "$PRESERVED_FILE" "$LINES_FILE" | command sort -u >"$PRESERVED_FILE.next"
+    command mv "$PRESERVED_FILE.next" "$PRESERVED_FILE"
+fi
+
 FINDINGS=0
 
 # --- 1. LOC conservation -----------------------------------------------------
@@ -476,7 +620,7 @@ if [ "$DELTA" -lt "-$SPLIT_LOC_TOLERANCE" ]; then
 fi
 
 # --- 2. unit preservation ----------------------------------------------------
-LOST="$(command comm -23 "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE")"
+LOST="$(command comm -23 "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" | command comm -23 - "$PRESERVED_FILE")"
 if [ -n "$LOST" ]; then
     FINDINGS=$((FINDINGS + 1))
     lost_n="$(command printf '%s\n' "$LOST" | command wc -l | command tr -d ' ')"
@@ -501,6 +645,7 @@ fi
 while IFS= read -r name; do
     [ -n "$name" ] || continue
     command grep -qxF -- "$name" "$RESULT_UNITS_FILE" && continue
+    command grep -qxF -- "$name" "$PRESERVED_FILE" && continue
     command grep -qxF -- "$name" "$RESULT_TOKENS_FILE" || continue
     FINDINGS=$((FINDINGS + 1))
     emit "split-fanin-dangling" \
@@ -679,6 +824,8 @@ if [ "$FINDINGS" -eq 0 ]; then
         unit_note=" (${test_total} test)"
         [ "$ORIG_TEST_FILE" = "1" ] || loc_note=" (${test_total} test unit(s) excluded from LOC)"
     fi
+    preserved_n="$(command wc -l <"$PRESERVED_FILE" | command tr -d ' ')"
+    [ "$preserved_n" -gt 0 ] && unit_note="${unit_note}, ${preserved_n} test container(s) verified by their members"
     emit "split-verified" \
         "split is non-lossy: ${ORIG_PROD} -> ${RESULT_PROD} production LOC across ${RESULT_COUNT} file(s)${loc_note}, all ${unit_total} top-level unit(s) preserved${unit_note}, no dangling references" \
         "HIGH"
