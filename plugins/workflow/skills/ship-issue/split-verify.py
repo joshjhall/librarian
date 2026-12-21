@@ -11,8 +11,9 @@ split INTO, it mechanically checks four properties:
   1. LOC CONSERVATION  — production LOC across the results ~= the original,
      modulo new import/mod/__init__ boilerplate (tolerance is configurable and
      defaults generously, because re-export scaffolding is real).
-  2. UNIT PRESERVATION — every top-level unit present before is present after.
-     This is the one that catches an actually-lost function.
+  2. UNIT PRESERVATION — every top-level unit present before is present after,
+     TEST units included (#1495). This is the one that catches an actually-lost
+     function, and a lost test case is lost content just as much.
   3. FAN-IN RESOLUTION — every unit that was REFERENCED before is still
      referenced-or-defined somewhere in the result set, so a call site cannot
      dangle.
@@ -126,8 +127,8 @@ def md_anchor(text: str) -> str:
     return slug.strip().replace(" ", "-")
 
 
-def unit_names(lines: list[str], lang: str, test_file: bool = False) -> set[str]:
-    """Non-test top-level unit names.
+def unit_names(lines: list[str], lang: str) -> tuple[set[str], set[str]]:
+    """(all top-level unit names, the subset that are test units).
 
     Markdown is EXCLUDED deliberately, and the reason OUTLIVED its original
     wording (#730). It used to be "find_units names every md unit 'section', so
@@ -139,13 +140,15 @@ def unit_names(lines: list[str], lang: str, test_file: bool = False) -> set[str]
     instead, which compares real heading TEXT against the links left behind.
     """
     if lang == "md":
-        return set()
-    # TEST_FILE (#851): in a separate-file test the suites ARE the units, so
-    # dropping them would compare an empty name set against an empty one — LOC
-    # conservation would flag a lost half while unit conservation reported
-    # nothing missing. Both halves of one verification must agree about what a
-    # unit is.
-    return set(u.name for u in find_units(lines, lang) if test_file or not u.is_test)
+        return set(), set()
+    # TEST UNITS ARE UNITS, at every path (#1495). Until then they were dropped
+    # unless the file was a test file by path (#851), so a test-suite split
+    # whose pre-split snapshot sat at a temp path verified only its helpers: a
+    # deleted `test_*` case reported `split-verified`. Whether LOC counts a test
+    # line as production is a sizing question; whether a function survived the
+    # split is not, so the path predicate governs LOC alone.
+    units = find_units(lines, lang)
+    return set(u.name for u in units), set(u.name for u in units if u.is_test)
 
 
 def referenced_tokens(lines: list[str]) -> set[str]:
@@ -173,9 +176,15 @@ def main(argv: list[str]) -> int:
     orig_lines = read_lines(original)
     orig_lang = lang_of(original)
     orig_units = find_units(orig_lines, orig_lang)
-    orig_test_file = is_test_file(original)
+    # CLASSIFIED ON original OR results[0] (#1495). `original` is the pre-split
+    # snapshot and is typically a temp path (`git show HEAD:path >
+    # /tmp/before.sh`), which is never a test path — so a tests/ file measured
+    # 237 production LOC before and 945 after, an asymmetry that hid any loss
+    # smaller than the excluded test code. results[0] is the same logical file
+    # at its REAL path; check 5 below makes the same call for the same reason.
+    orig_test_file = is_test_file(original) or is_test_file(results[0])
     orig_measure = measure(orig_lines, orig_lang, orig_units, orig_test_file)
-    orig_names = unit_names(orig_lines, orig_lang, orig_test_file)
+    orig_names, orig_test_names = unit_names(orig_lines, orig_lang)
 
     # --- gather the result side ---------------------------------------------
     result_production = 0
@@ -187,7 +196,7 @@ def main(argv: list[str]) -> int:
         units = find_units(lines, lang)
         tf = is_test_file(path)
         result_production += measure(lines, lang, units, tf)["production"]
-        result_names |= unit_names(lines, lang, tf)
+        result_names |= unit_names(lines, lang)[0]
         result_tokens |= referenced_tokens(lines)
 
     findings = 0
@@ -394,13 +403,22 @@ def main(argv: list[str]) -> int:
                 )
 
     if findings == 0:
+        # The evidence names what it checked (#1495): a bare "237 LOC" was read
+        # as the whole file when it excluded 40 test functions.
+        n_test = len(orig_test_names)
+        loc_note = (
+            f" ({n_test} test unit(s) excluded from LOC)"
+            if n_test and not orig_test_file
+            else ""
+        )
+        unit_note = f" ({n_test} test)" if n_test else ""
         emit(
             original,
             1,
             "split-verified",
             f"split is non-lossy: {orig_production} -> {result_production} production "
-            f"LOC across {len(results)} file(s), all {len(orig_names)} top-level "
-            f"unit(s) preserved, no dangling references",
+            f"LOC across {len(results)} file(s){loc_note}, all {len(orig_names)} "
+            f"top-level unit(s) preserved{unit_note}, no dangling references",
             "HIGH",
         )
     return 0

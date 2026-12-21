@@ -510,12 +510,13 @@ test_testfile_lost_suite_is_detected() {
 }
 
 # The COUNTERPART, and the reason the pair exists: the same content at a
-# NON-test path keeps the old disposition, where the suites are test units and
-# so are excluded from both LOC and the unit set. A regression dropping the path
-# predicate entirely — or dropping `-v path` from either awk invocation, which
-# makes is_test_file() see an empty string — turns exactly one of these two
-# cases red, which is what tells the two failures apart.
-test_non_testfile_suites_are_still_excluded() {
+# NON-test path keeps the suites out of LOC, where they are test units. Since
+# #1495 they are still UNITS — a dropped suite is lost content at any path — so
+# the path predicate governs LOC alone, and the evidence says what LOC excluded.
+# A regression dropping the path predicate entirely — or dropping `-v path` from
+# production_loc(), which makes is_test_file() see an empty string — turns
+# exactly one of these two cases red, which is what tells the two failures apart.
+test_non_testfile_suites_count_as_units_not_loc() {
     setup_testfile_fixtures
     local orig kept moved
     orig="$WORKDIR/tf-prod/helpers.ts"
@@ -527,8 +528,96 @@ test_non_testfile_suites_are_still_excluded() {
     command cp "$TF_MOVED" "$moved"
     run_verify "$orig" "$kept" "$moved"
     assert_parity
-    assert_contains "$VERIFY_OUT" "all 0 top-level unit(s) preserved" \
-        "non-test path: describe() suites stay test-classified and excluded (#851)"
+    assert_contains "$VERIFY_OUT" "(3 test unit(s) excluded from LOC)" \
+        "non-test path: describe() suites stay out of production LOC, and it says so (#1495)"
+    assert_contains "$VERIFY_OUT" "all 3 top-level unit(s) preserved (3 test)" \
+        "non-test path: describe() suites are still units for preservation (#1495)"
+}
+
+# --- #1495: a TEST-SUITE split verifies its test cases, not only its helpers ---
+# Two causes, both measured on tests/validate-merge-queue.sh before its split
+# (#1493): the unit set dropped `test_*` functions outside a test path, and the
+# pre-split snapshot is classified by its TEMP path (the documented recipe is
+# `git show HEAD:path > /tmp/before.sh`), which is never a test path. So the
+# tool reported "237 -> 945 production LOC, all 12 units" for a 52-function
+# file, and a deleted test case verified clean.
+setup_suite_split_fixtures() {
+    SS_DIR="$WORKDIR/ss"
+    command mkdir -p "$SS_DIR/snap" "$SS_DIR/tests/suite"
+
+    # The snapshot lives OUTSIDE any test path, as `git show … > /tmp/x` does.
+    SS_ORIG="$SS_DIR/snap/before.sh"
+    {
+        command printf 'make_sandbox() {\n    echo sandbox\n}\n\n'
+        command printf 'assert_ok() {\n    [ "$1" = ok ]\n}\n\n'
+        command printf 'test_alpha() {\n    make_sandbox\n    assert_ok ok\n}\n\n'
+        command printf 'test_beta() {\n    make_sandbox\n    assert_ok ok\n}\n\n'
+        command printf 'test_gamma() {\n    make_sandbox\n    assert_ok ok\n}\n'
+    } >"$SS_ORIG"
+
+    # Post-split: the entry point keeps the helpers and test_alpha, a fragment
+    # takes beta+gamma. Real test paths, as the split leaves them on disk.
+    SS_KEPT="$SS_DIR/tests/validate-suite.sh"
+    {
+        command printf 'make_sandbox() {\n    echo sandbox\n}\n\n'
+        command printf 'assert_ok() {\n    [ "$1" = ok ]\n}\n\n'
+        command printf 'test_alpha() {\n    make_sandbox\n    assert_ok ok\n}\n'
+    } >"$SS_KEPT"
+    SS_MOVED="$SS_DIR/tests/suite/10-rest.sh"
+    {
+        command printf 'test_beta() {\n    make_sandbox\n    assert_ok ok\n}\n\n'
+        command printf 'test_gamma() {\n    make_sandbox\n    assert_ok ok\n}\n'
+    } >"$SS_MOVED"
+    # Lossy: test_gamma is dropped on the way.
+    SS_LOSSY="$SS_DIR/tests/suite/10-rest-lossy.sh"
+    command printf 'test_beta() {\n    make_sandbox\n    assert_ok ok\n}\n' >"$SS_LOSSY"
+}
+
+test_suite_split_counts_test_units() {
+    setup_suite_split_fixtures
+    run_verify "$SS_ORIG" "$SS_KEPT" "$SS_MOVED"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "suite split: a sound split of a test suite verifies (#1495)"
+    # Every unit, test cases included — before #1495 this read "all 2".
+    assert_contains "$VERIFY_OUT" "all 5 top-level unit(s) preserved (3 test)" \
+        "suite split: test_* functions are counted as units (#1495)"
+    # The snapshot is classified by results[0]'s real path, so both sides count
+    # the test code. Before #1495 this read "6 -> 18": a phantom GAIN that
+    # would mask a real loss on the LOC check.
+    assert_contains "$VERIFY_OUT" "18 -> 18 production LOC" \
+        "suite split: a temp-path snapshot is measured like its real path (#1495)"
+    assert_not_contains "$VERIFY_OUT" "excluded from LOC" \
+        "suite split: nothing is excluded from LOC for a test file (#1495)"
+}
+
+test_suite_split_lost_test_is_detected() {
+    setup_suite_split_fixtures
+    run_verify "$SS_ORIG" "$SS_KEPT" "$SS_LOSSY"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "suite split: a dropped test_* case is a lost unit (#1495)"
+    assert_contains "$VERIFY_OUT" "test_gamma" \
+        "suite split: the report NAMES the test case that went missing (#1495)"
+    assert_not_contains "$VERIFY_OUT" "split-verified" \
+        "suite split: a lossy test-suite split is not reported as verified (#1495)"
+}
+
+# The issue's own repro shape: snapshot AND results at non-test paths. LOC
+# excludes the tests on both sides, but the unit check must still see them.
+test_suite_split_lost_test_at_nontest_paths() {
+    setup_suite_split_fixtures
+    local kept lossy
+    kept="$SS_DIR/snap/kept.sh"
+    lossy="$SS_DIR/snap/lossy.sh"
+    command cp "$SS_KEPT" "$kept"
+    command cp "$SS_LOSSY" "$lossy"
+    run_verify "$SS_ORIG" "$kept" "$lossy"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "non-test paths: a dropped test_* case is still a lost unit (#1495)"
+    assert_contains "$VERIFY_OUT" "test_gamma" \
+        "non-test paths: the report NAMES the lost test case (#1495)"
 }
 
 test_rust_split_is_verified_by_unit_name() {
@@ -655,7 +744,9 @@ test_rust_midfile_test_region_in_production_loc() {
     # verified here, and only the LOC figure tells them apart.
     assert_contains "$VERIFY_OUT" "9 -> 10 production LOC" \
         "rust: a mid-file test module excludes only itself in production_loc()"
-    assert_contains "$VERIFY_OUT" "all 3 top-level unit(s) preserved" \
+    # 4, not 3, since #1495: the `mod tests` module is a unit too. It moved
+    # intact here, so it counts toward the preserved set as a test unit.
+    assert_contains "$VERIFY_OUT" "all 4 top-level unit(s) preserved (1 test)" \
         "rust: units after a mid-file test module survive split verification"
 }
 
@@ -1087,7 +1178,10 @@ run_test test_ts_sound_split_verifies "ts: a sound types/ + barrel split verifie
 run_test test_ts_lost_unit_is_detected "ts: a dropped type alias is detected, named, and dangles (#755)"
 run_test test_testfile_sound_split_verifies "Test file: a sound by-suite split of a .test.ts verifies (#851)"
 run_test test_testfile_lost_suite_is_detected "Test file: a dropped describe() suite is named as lost (#851)"
-run_test test_non_testfile_suites_are_still_excluded "Non-test path: describe() suites stay excluded (#851)"
+run_test test_non_testfile_suites_count_as_units_not_loc "Non-test path: describe() suites are units, excluded from LOC only (#851/#1495)"
+run_test test_suite_split_counts_test_units "Suite split: test_* units counted; temp snapshot classified by real path (#1495)"
+run_test test_suite_split_lost_test_is_detected "Suite split: a dropped test_* case is named as lost (#1495)"
+run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test paths: a dropped test_* is still lost (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"
 run_test test_rust_midfile_test_region_in_production_loc "Check 1 (rust): a mid-file test module excludes only itself (#727)"
