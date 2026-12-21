@@ -56,11 +56,11 @@
 #      holders were three `sleep 3600` watchdogs reparented to init, identified
 #      by walking /proc/*/fd for the pipe's inode.
 #
-#      Note (3)'s "harmless" was therefore true of the watcher and false of the
-#      system: this helper's OWN watchdog is a grandchild of exactly the shape
-#      that hangs the capture. A comment asserting a safety property the code
-#      does not have — which is the same defect #961 was filed about, one layer
-#      down.
+#      Note (3) used to call the orphaned sleep "harmless". That was true of
+#      the watcher and false of the system: this helper's OWN watchdog is a
+#      grandchild of exactly the shape that hangs the capture. A comment
+#      asserting a safety property the code does not have — which is the same
+#      defect #961 was filed about, one layer down.
 #
 #      THE FIX: run the subject with its stdout and stderr on TEMP FILES rather
 #      than on the caller's descriptors, then relay them after the wait. No
@@ -154,7 +154,10 @@ bounded_run() {
         # No $ready means the parent's spin below only ends when this watcher
         # dies. So a failed write ends the watcher now, and degrades to
         # unbounded-but-correct instead of holding the parent for the bound.
-        : >"$ready" || {
+        # A brace group, not a bare `: >file`: `:` is a POSIX special builtin, so
+        # under `set -o posix` its redirect failure would exit this subshell
+        # before the recovery below runs, orphaning the sleep.
+        { :; } >"$ready" || {
             command kill -KILL "$s" 2>/dev/null
             exit 0
         }
@@ -170,7 +173,7 @@ bounded_run() {
         s=""
         # Record the verdict BEFORE signalling, so the waiting parent can never
         # observe the death without the reason.
-        : >"$mark"
+        { :; } >"$mark"
         command kill -TERM "$pid" 2>/dev/null
         # The escalation sleep is tracked too. Bash runs a trap only after the
         # current FOREGROUND command, so a plain `sleep 2` here would make the
