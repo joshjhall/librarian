@@ -257,6 +257,14 @@ def test_named_workflow_matches_name_or_file(wanted, expected, ref):
     assert gr.reduce_state([r], [wanted])[0] == expected
 
 
+@pytest.mark.parametrize("wanted", ["deploy.yml", ".github/workflows/deploy.yml"])
+def test_run_name_never_matches_a_file(wanted):
+    # Another workflow's rendered run-name spells the deploy file's name.
+    other = run(1, name="CI")
+    other["name"] = wanted
+    assert gr.reduce_state([other], [wanted]) == ("pending", [f"{wanted}:none"])
+
+
 def test_detail_names_missing_workflow():
     _, detail = gr.reduce_state(gr.select([run(1, name="CI")], SHA), ["CI", "Deploy"])
     assert detail == ["CI:completed/success", "Deploy:none"]

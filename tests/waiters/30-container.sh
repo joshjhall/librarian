@@ -57,6 +57,27 @@ test_wait_container_unhealthy() {
     assert_contains "$(val detail)" "db:running/unhealthy" "detail names the unhealthy one"
 }
 
+test_wait_container_combine_order() {
+    # The container that is not ready comes FIRST: the last one must not win.
+    # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
+    local WF_FAST_CLOCK=1
+    new_case
+    wfx "$WC_ARGV web" "$(wc_inspect web running starting)"
+    wfx "$WC_ARGV db" "$(wc_inspect db running healthy)"
+    wc_run web db
+    assert_exit 9 "$RC" "starting then healthy is still pending ($ERR)"
+    assert_equals pending "$(val result)" "result=pending"
+    new_case
+    wfx "$WC_ARGV web" "$(wc_inspect web running unhealthy)"
+    wfx "$WC_ARGV db" "$(wc_inspect db running healthy)"
+    wc_run web db
+    assert_exit 1 "$RC" "unhealthy then healthy is a failure ($ERR)"
+    new_case
+    wfx "$WC_ARGV web" "$(wc_inspect web exited)"
+    wfx "$WC_ARGV db" "$(wc_inspect db running starting)"
+    wc_run web db
+    assert_exit 1 "$RC" "a failure beats a later pending ($ERR)"
+}
 test_wait_container_exited() {
     new_case
     wfx "$WC_ARGV web" "$(wc_inspect web exited)"

@@ -30,6 +30,12 @@ value that itself contains a single quote.
 <skill-base-dir>/../../scripts/wait-cmd.sh --done 0 --pending 1 --timeout 60 --cmd '{prog}' '{arg}'
 ```
 
+**Run it in the background if it can outlast the Bash tool.** A foreground call is
+killed at 120 s by default and 600 s at most, before the waiter prints a verdict.
+Run `wait-merged.sh` as a `run_in_background` task, registered as
+`ci-monitor-protocol.md` does for `ci-wait.sh`. Do the same for the others,
+unless you set the tool timeout above `--timeout` plus one probe bound (30 s).
+
 ## The shared contract
 
 | Exit | Meaning |
@@ -64,7 +70,10 @@ ceiling. Stderr gets one line per change of `detail`.
   it**: a run that starts only after another finishes (`on: workflow_run`) does
   not exist yet when CI goes green, so an unnamed wait can pass before it. Use
   the file (`deploy.yml`) if the workflow sets `run-name`, which hides its name.
-  Follow-on runs alone never pass an unnamed wait.
+  Follow-on runs alone never pass an unnamed wait. **Limit:** a newer run
+  replaces an older one of the same workflow, event and branch. If you dispatch
+  one workflow twice on a sha (production, then staging), the second's success
+  hides the first's failure. Check those runs yourself.
 - **`wait-container.sh NAME… [--incus INSTANCE] [--allow-no-healthcheck]`**:
   `docker inspect`, or the same command through `incus exec`. "No such
   container" is pending, and so are `starting`, `created` and `restarting`.

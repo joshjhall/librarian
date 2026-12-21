@@ -47,6 +47,7 @@ Reduction rules:
     (`deploy.yml` or the full `path`). The file is the only spelling that works
     for a workflow that sets `run-name`: MEASURED (2026-12-21, cli/cli's
     deployment.yml), GitHub then reports the rendered run-name as `name`.
+    A `.yml`/`.yaml` value is never compared with `name`.
     Only the named workflows count, and a named workflow with no run yet is
     pending (it may not have been created yet — never a pass).
   * With no --workflow, green also needs at least one run whose `event` is not
@@ -246,9 +247,15 @@ def select(runs: Iterable[dict], sha: str) -> list[dict]:
 
 
 def is_workflow(run: dict, wanted: str) -> bool:
-    """`wanted` names this run's workflow: by name, file name, or full path."""
+    """`wanted` names this run's workflow: by name, file name, or full path.
+
+    A `.yml`/`.yaml` value matches the file only: with `run-name`, `name` is
+    rendered text (a commit title, say) that could spell another file's name.
+    """
     path = run["path"].partition("@")[0]  # a path may carry an `@ref`
-    return wanted in (run["name"], path, path.rpartition("/")[2])
+    if wanted in (path, path.rpartition("/")[2]):
+        return True
+    return not wanted.endswith((".yml", ".yaml")) and wanted == run["name"]
 
 
 def reduce_state(runs: list[dict], workflows: list[str]) -> tuple[str, list[str]]:

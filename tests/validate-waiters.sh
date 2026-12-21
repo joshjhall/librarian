@@ -85,6 +85,7 @@ run_fragment_test test_wait_merged_tool_errors "wait-merged: tool errors -> 3, n
 run_fragment_test test_wait_container_healthy "wait-container: healthy -> 0"
 run_fragment_test test_wait_container_two_healthy "wait-container: every named container healthy -> 0"
 run_fragment_test test_wait_container_unhealthy "wait-container: unhealthy -> 1"
+run_fragment_test test_wait_container_combine_order "wait-container: a ready last container never wins"
 run_fragment_test test_wait_container_exited "wait-container: exited -> 1"
 run_fragment_test test_wait_container_fail_beats_pending "wait-container: a failure beats a pending sibling"
 run_fragment_test test_wait_container_starting "wait-container: starting until the ceiling -> 9"
