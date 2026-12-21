@@ -183,7 +183,18 @@ resolve_main() {
 
     # Force GOLEM_ID so the hook stamps the correct golem id from the
     # orchestrator's cwd (see header). The hook always exits 0; swallow anyway.
-    command printf '%s' "$payload" | GOLEM_ID="$golem" "$NOTIFY_HOOK" || true
+    #
+    # Force GOLEM_REPO too (#1527): readers key a gate by (repo, golem), so the
+    # RESOLVED line must carry the key golem-launch.sh stamped on the golem's own
+    # gate — config.sh golem_repo_id, the one constructor. Left to derive it, the
+    # hook hashes dirname(git-common-dir), which differs from repo_root's key in a
+    # submodule, and the gate would never clear. Unresolvable: the hook derives.
+    local repo_key
+    if repo_key="$(golem_repo_id 2>/dev/null)" && [ -n "$repo_key" ]; then
+        command printf '%s' "$payload" | GOLEM_ID="$golem" GOLEM_REPO="$repo_key" "$NOTIFY_HOOK" || true
+    else
+        command printf '%s' "$payload" | GOLEM_ID="$golem" "$NOTIFY_HOOK" || true
+    fi
     return 0
 }
 
