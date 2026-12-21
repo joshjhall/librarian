@@ -620,11 +620,54 @@ test_suite_split_lost_test_at_nontest_paths() {
         "non-test paths: the report NAMES the lost test case (#1495)"
 }
 
+# The DRIFT VERDICT the reclassification exists for, not just the printed figure.
+# Every other fixture here moves under 40 LOC, so the default tolerance hides
+# LOC drift and only `split-unit-lost` fires. At tolerance 0 the pre-#1495 code
+# read the temp snapshot as 6 LOC against 14 after: a phantom GAIN, reported
+# `split-verified` with test_gamma gone. Classified by results[0] it
+# reads 18 -> 14, and the 4 lost lines surface as drift.
+test_suite_split_loss_surfaces_as_loc_drift() {
+    setup_suite_split_fixtures
+    export SPLIT_LOC_TOLERANCE=0
+    run_verify "$SS_ORIG" "$SS_KEPT" "$SS_LOSSY"
+    unset SPLIT_LOC_TOLERANCE
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-loc-drift" \
+        "suite split: a temp-path snapshot's lost test code is LOC drift (#1495)"
+    assert_contains "$VERIFY_OUT" "split lost 4 production LOC: 18 before, 14" \
+        "suite split: drift is measured against the snapshot's real classification (#1495)"
+}
+
+# Duplicate unit names: two same-named suites are ONE name in the unit set, so
+# the test count must dedupe the same way in both runtimes (a python set vs the
+# bash `!seen[$1]++`). Parity alone cannot see a divergence no fixture triggers.
+test_duplicate_test_unit_names_count_once() {
+    local dir="$WORKDIR/dup"
+    command mkdir -p "$dir"
+    {
+        command printf 'describe("alpha", () => {\n  it("a", () => { expect(1).toBe(1); });\n});\n\n'
+        command printf 'describe("alpha", () => {\n  it("b", () => { expect(2).toBe(2); });\n});\n\n'
+        command printf 'describe("beta", () => {\n  it("c", () => { expect(3).toBe(3); });\n});\n'
+    } >"$dir/app.test.ts"
+    command cp "$dir/app.test.ts" "$dir/app-kept.test.ts"
+    run_verify "$dir/app.test.ts" "$dir/app-kept.test.ts"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved (2 test)" \
+        "duplicate names: a repeated suite name counts once, as units and as tests (#1495)"
+}
+
 # The LEFT operand of the OR: the snapshot already sits at a test path (a copy
 # kept under tests/) while the results do not. Every other #1495 case has a
 # non-test snapshot, so dropping `is_test_file(original)` would pass them all.
 # With it, the original counts its test code (18); without it, the original
 # would classify by results[0] and read 6 with an "excluded" note.
+#
+# The 18 -> 6 that follows is ACCEPTED, not desirable: each RESULT is classified
+# by its own path, so moving a test suite out of a test path drops its test code
+# from LOC on the result side. That shape is not a real split (tests leaving
+# tests/), and at a larger size it would report split-loc-drift, which is the
+# loud direction. It passes here only because 12 LOC is inside the default
+# tolerance of 40.
 test_suite_split_snapshot_at_test_path() {
     setup_suite_split_fixtures
     local orig kept moved
@@ -1206,6 +1249,8 @@ run_test test_non_testfile_suites_count_as_units_not_loc "Non-test path: describ
 run_test test_suite_split_counts_test_units "Suite split: test_* units counted; temp snapshot classified by real path (#1495)"
 run_test test_suite_split_lost_test_is_detected "Suite split: a dropped test_* case is named as lost (#1495)"
 run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test paths: a dropped test_* is still lost (#1495)"
+run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
+run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"
 run_test test_rust_split_is_verified_by_unit_name "Check 2 (rust): impl moves as one unit, named by type (#727)"
 run_test test_go_method_split_is_verified_by_receiver_name "Check 2 (go): a lost receiver method is named Receiver_Method (#727)"
