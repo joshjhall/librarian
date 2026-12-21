@@ -401,6 +401,35 @@ test_mode_verify_text_unreadable_pre_echo_fails() {
     assert_file_exists "$_VT_SB/capfail-fired" "Vacuity guard: the injected read-2 failure actually fired"
 }
 
+# #1504: the POST-send echo read (read 4, inside _queued_echo_matches) fails.
+# Same pre-send `queued` pane, so the queued result must be echo-matched. With
+# one attempt, read 4 is the last read: readable it proves the own new block
+# and passes; unreadable it must not pass. GOLEM_MODE_FIX_ATTEMPTS=1 because the
+# default bound retries, and read 6 then recovers (the third leg pins that the
+# failure is per read, not terminal). The `captures` counts prove which reads ran.
+test_mode_verify_text_unreadable_post_echo_fails() {
+    _vt_new_block_over_queue
+    GOLEM_MODE_FIX_ATTEMPTS=1 run_mode_check "$_VT_SB" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "control: a readable post-send echo proves the own new block and passes"
+    assert_contains "$RUN_OUT" "directive queued" "control: reported as queued"
+
+    _vt_new_block_over_queue
+    command printf '4\n' >"$_VT_SB/capfail-at"
+    GOLEM_MODE_FIX_ATTEMPTS=1 run_mode_check "$_VT_SB" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 1 "$RUN_RC" "an unreadable post-send echo refuses the queued pass"
+    assert_contains "$RUN_OUT" "NOT SUBMITTED" "reported as not submitted"
+    assert_not_contains "$RUN_OUT" "directive queued" "no queued pass without the post-send echo"
+    assert_file_exists "$_VT_SB/capfail-fired" "Vacuity guard: the injected read-4 failure actually fired"
+    assert_equals "4" "$(command cat "$_VT_SB/captures")" \
+        "Vacuity guard: read 4 (the echo match) was the last read — one attempt, no retry"
+
+    _vt_new_block_over_queue
+    command printf '4\n' >"$_VT_SB/capfail-at"
+    run_mode_check "$_VT_SB" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "default bound: the retry's readable echo (read 6) recovers"
+    assert_equals "6" "$(command cat "$_VT_SB/captures")" "the recovery took exactly one retry"
+}
+
 # (2) #1476: a pre-send SUGGESTION beside a stale queued block. Marker B only
 # reads an otherwise-empty composer, so this pane classifies `suggestion`, not
 # `queued`. The payload is swallowed and the repaint shows only the EARLIER
