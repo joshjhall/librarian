@@ -764,6 +764,41 @@ test_rust_inline_tests_moved_to_integration() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: a dropped nested helper keeps the container lost (#1497)"
+
+    # Counter: a name that was ALREADY top-level before the split cannot vouch.
+    # The nested `helper` is dropped while an unrelated top-level `helper`
+    # survives; a name-only match would report this loss as verified.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\npub fn helper() -> u32 {\n    2\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n    fn helper() -> u32 {\n        1\n    }\n'
+        command printf '    #[test]\n    fn t_one() {\n        assert_eq!(alpha(), helper());\n    }\n}\n'
+    } >"$dir/before-collide.rs"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n\npub fn helper() -> u32 {\n    2\n}\n' >"$dir/src/lib-collide.rs"
+    run_verify "$dir/before-collide.rs" "$dir/src/lib-collide.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a surviving same-named top-level unit cannot vouch for a dropped member (#1497)"
+
+    # Counter: an EMPTY test module has no members and vouches for nothing.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    use super::*;\n}\n'
+    } >"$dir/before-empty.rs"
+    run_verify "$dir/before-empty.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: an empty test module removed is still reported lost (#1497)"
+
+    # Counter: only a #[cfg(test)] module is a test container — a plain
+    # `mod helpers` whose fn moved elsewhere is still a lost unit.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf 'mod helpers {\n    fn t_one() {}\n}\n'
+    } >"$dir/before-plain.rs"
+    run_verify "$dir/before-plain.rs" "$dir/src/lib.rs" "$dir/tests/integration.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: helpers" \
+        "rust: a non-test module is not eligible for member vouching (#1497)"
 }
 
 test_rust_split_is_verified_by_unit_name() {

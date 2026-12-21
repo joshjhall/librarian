@@ -504,15 +504,20 @@ command sort -u -o "$RESULT_UNITS_FILE" "$RESULT_UNITS_FILE"
 command sort -u -o "$RESULT_TOKENS_FILE" "$RESULT_TOKENS_FILE"
 
 # A lost test container is PRESERVED when it has members and every one of them
-# is a top-level unit in the results (#1497). Keyed on FILENAME, not NR==FNR:
-# an empty result-unit file would make NR==FNR true for the members file too.
-# A container whose own name survived is not "lost", so it is never listed.
+# is a top-level unit in the results (#1497). Only a result name that was NOT
+# already a top-level unit before the split may vouch: names carry no location,
+# so a surviving unrelated top-level `helper` would otherwise vouch for a nested
+# `helper` that was dropped. Mirrors `vouchers = result_names - orig_names` in
+# the .py port. Keyed on FILENAME, not NR==FNR: an empty unit file would make
+# NR==FNR true for the next file too. A container whose own name survived is
+# not "lost", so it is never listed.
 test_container_members "$ORIGINAL" "$ORIG_LANG" |
     LC_ALL=C command awk -F '\t' '
-    FILENAME == ARGV[1] { have[$0] = 1; next }
-    { n[$1] = 1; if (!($2 in have)) bad[$1] = 1 }
-    END { for (c in n) if (!(c in bad) && !(c in have)) print c }
-    ' "$RESULT_UNITS_FILE" - | command sort -u >"$PRESERVED_FILE"
+    FILENAME == ARGV[1] { orig[$0] = 1; next }
+    FILENAME == ARGV[2] { res[$0] = 1; next }
+    { n[$1] = 1; if (!($2 in res) || ($2 in orig)) bad[$1] = 1 }
+    END { for (c in n) if (!(c in bad) && !(c in res)) print c }
+    ' "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" - | command sort -u >"$PRESERVED_FILE"
 
 FINDINGS=0
 

@@ -246,12 +246,20 @@ def main(argv: list[str]) -> int:
     # A lost test container is PRESERVED when it has members and every one of
     # them is a top-level unit in the results (#1497) — its tests moved out of
     # the module rather than out of the codebase. Applies to checks 2 and 3.
+    #
+    # Only a result name that was NOT already a top-level unit before the split
+    # may vouch. Names carry no location, so an unrelated top-level `helper`
+    # that merely survived would otherwise vouch for a nested `helper` that was
+    # dropped — reporting a loss as verified. A member that shares a name with
+    # an original top-level unit therefore keeps its container reported: an
+    # over-report, never a hidden loss.
+    vouchers = result_names - orig_names
     preserved = {
         name
         for name, members in test_container_members(
             orig_lines, orig_lang, orig_units
         ).items()
-        if name not in result_names and members and members <= result_names
+        if name not in result_names and members and members <= vouchers
     }
 
     findings = 0
