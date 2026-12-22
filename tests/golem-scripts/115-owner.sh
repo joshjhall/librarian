@@ -540,15 +540,20 @@ test_owner_require_refuses_invalid_identity() {
 # judged by its effect. The real-git run in the same sandbox is the control: it
 # proves the golem was a peer's all along.
 test_owner_guard_refuses_when_git_cannot_resolve() {
-    local x sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""
-    for x in owner resolve rm; do
+    local x sb why OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""
+    for x in owner send text answer rm relaunch resolve; do
         new_sandbox sb
         _ow_tmux "$sb"
         [ "$x" != rm ] || run_in "$sb" "$WT_NEW" 7
         write_old_git_stub "$sb/bin" || return 1
         "_ow_do_$x" "$sb" orch-A
         assert_exit 2 "$RUN_RC" "$x: an old git is refused with exit 2"
-        assert_contains "$RUN_OUT" "cannot check who owns it" "$x: the refusal says ownership was not checked"
+        # The two keystroke writes stop one step earlier, at the session name.
+        case "$x" in
+            send | text) why="repo root unresolvable" ;;
+            *) why="cannot check who owns it" ;;
+        esac
+        assert_contains "$RUN_OUT" "$why" "$x: the refusal names the failed lookup"
         assert_true "! _ow_effect_$x '$sb'" "$x: a refused write does nothing on an old git"
         "_ow_do_$x" "$sb" orch-A --cross-owner "$_OW_REASON"
         assert_exit 2 "$RUN_RC" "$x: --cross-owner does not lift it"
@@ -577,6 +582,30 @@ test_owner_guard_refuses_when_git_is_missing() {
     assert_exit 4 "$RUN_RC" "control: with git the same cached golem is refused with exit 4"
 }
 
+# A current git can fail inside a repo too, and none of these may read as "outside
+# a repo" (#1554): a refusal such as dubious ownership, a git that dies silently,
+# and a damaged .git, for which git prints its ordinary not-a-repository message.
+test_owner_guard_refuses_when_git_fails_in_repo() {
+    local how sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
+    for how in dubious silent damaged; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        case "$how" in
+            dubious) command printf '#!%s\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n' "$REAL_BASH" >"$sb/bin/git" ;;
+            silent) command printf '#!%s\nexit 1\n' "$REAL_BASH" >"$sb/bin/git" ;;
+            damaged) command mv "$sb/.git/HEAD" "$sb/HEAD.saved" ;;
+        esac
+        [ "$how" = damaged ] || command chmod +x "$sb/bin/git"
+        _ow_do_owner "$sb" orch-A
+        assert_exit 2 "$RUN_RC" "$how: a git that fails inside a repo is refused with exit 2"
+        assert_contains "$RUN_OUT" "cannot read this repository" "$how: the refusal names the cause"
+        command rm -f "$sb/bin/git"
+        [ "$how" != damaged ] || command mv "$sb/HEAD.saved" "$sb/.git/HEAD"
+        _ow_do_owner "$sb" orch-A
+        assert_exit 4 "$RUN_RC" "$how: control: once git works the golem is refused as a peer's"
+    done
+}
+
 # The refusal must stay narrow: who was exempt before #1554 still is.
 test_owner_guard_old_git_keeps_exemptions() {
     local sb nogit OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""
@@ -593,4 +622,7 @@ test_owner_guard_old_git_keeps_exemptions() {
     write_old_git_stub "$nogit/bin" || return 1
     _ow_do_owner "$nogit" orch-A
     assert_exit 0 "$RUN_RC" "outside any repo there is nothing to own, even on an old git"
+    command rm -f "$nogit/bin/git"
+    _ow_do_owner "$nogit" orch-A
+    assert_exit 0 "$RUN_RC" "outside any repo there is nothing to own on the real git"
 }

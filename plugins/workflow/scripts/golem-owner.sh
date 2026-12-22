@@ -238,11 +238,25 @@ owner_log_override() {
 }
 
 # _owner_can_look — 0 when "no such golem" is an answer rather than a failed
-# lookup. Every lookup hides repo_root's error, so on a git that is missing or
-# predates --path-format each golem reads as absent (#1554). Outside a repo git
-# does answer, and there is nothing there to own.
+# lookup. Every lookup hides repo_root's error, so when git is missing, predates
+# --path-format or cannot read the repo, each golem reads as absent (#1554).
+# Outside a repo there is nothing to own, but that must be git's own answer, not
+# an empty one. A repo with a damaged .git gets that same answer, so a .git in any
+# parent directory also counts as "cannot look".
 _owner_can_look() {
-    command -v git >/dev/null 2>&1 && git_answers_path_format 2>/dev/null
+    local err d
+    repo_root >/dev/null 2>&1 && return 0
+    err="$(LC_ALL=C _repo_root_git rev-parse --git-dir 2>&1 >/dev/null)" && return 1
+    case "$err" in
+        *"not a git repository (or any"*) ;;
+        *) return 1 ;;
+    esac
+    d="$(command pwd -P)" || return 1
+    while [ -n "$d" ]; do
+        [ ! -e "$d/.git" ] || return 1
+        d="${d%/*}"
+    done
+    [ ! -e /.git ]
 }
 
 # owner_require <N|golem-N> <action> [reason] — 0 if I may act, 4 if refused,
@@ -259,7 +273,7 @@ owner_require() {
     if ! owner_exists "$g"; then
         # A human (no identity) is never refused, as below.
         if [ -n "$me" ] && ! _owner_can_look; then
-            command echo "golem-owner: REFUSED $action on $g — cannot check who owns it: git is missing, or git is older than 2.31." >&2
+            command echo "golem-owner: REFUSED $action on $g — cannot check who owns it: git is missing, is older than 2.31, or cannot read this repository." >&2
             return 2
         fi
         return 0 # nothing there to own
