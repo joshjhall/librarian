@@ -372,7 +372,7 @@ test_train_checks_before_its_only_merge() {
     assert_contains "$flat" 'asks the human whether to extend' "the L1-L2 CI checkpoint stays with the human"
     assert_contains "$flat" 'Drop a PR that is still `behind` after the `max_attempts=` rebases' "the rebase loop is bounded"
     assert_contains "$flat" 'Hold the PR, run the gate again once the golem is idle, and send this only if' "a review already running is not restarted"
-    assert_contains "$flat" 'still missing, unfinished or refused then will not appear by waiting: drop the PR' "an idle golem's PR is never held for good"
+    assert_contains "$flat" 'If you have sent the request since the last Phase R rebase, a review that is still missing, unfinished or refused then will not appear by waiting: drop the PR' "an idle golem's PR is never held for good"
     assert_contains "$flat" '**one at a time**, and land each before you rebase the next' "the train's own merges do not use up a PR's retries"
     assert_file_contains "$TRAIN" 'verify-text {N} "MERGE TRAIN REQUEST: ' "the request does not claim to be the operator"
     assert_file_contains "$TRAIN" "**Dropping a PR drops the rest of its chain:**" "a drop never orphans later links"

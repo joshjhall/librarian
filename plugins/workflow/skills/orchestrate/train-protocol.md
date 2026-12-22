@@ -257,8 +257,9 @@ reason. Once it is delivered, hold that chain and keep landing the others.
 push fixes, so the head, its CI and its evidence are all still moving, and a red
 CI run may be one the golem is about to repair. An open background item counts as
 working. Once the golem is idle, run the gate again from step 1. If you have sent
-the request, a review that is still missing, unfinished or refused then will not
-appear by waiting: drop the PR and report what the gate said.
+the request since the last Phase R rebase, a review that is still missing,
+unfinished or refused then will not appear by waiting: drop the PR and report what
+the gate said.
 
 Drop it too when the golem's session is gone, or runs in a container (its own
 `$HOME`, so its evidence is unreachable here). Never merge a dropped PR on the
