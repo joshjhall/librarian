@@ -13,6 +13,8 @@ below share one loop (`scripts/wait-loop.sh`), so they cannot get either wrong.
 | --- | --- |
 | PR / MR checks | `ci-wait.sh` (see `ci-monitor-protocol.md`) |
 | The merge commit's pipelines (the deploy) | `wait-merged.sh` |
+| A batch of GitLab MRs to be green, then merge each | `merge-when-green.sh` |
+| The deploys of a batch of GitLab merges | `wait-merged-batch.sh` |
 | Named containers to be healthy | `wait-container.sh` |
 | A URL to answer an expected status | `wait-http.sh` |
 | Anything else that a command can test | `wait-cmd.sh` |
@@ -25,6 +27,8 @@ value that itself contains a single quote.
 
 ```bash
 <skill-base-dir>/../../scripts/wait-merged.sh --sha {merge_sha} --level {N}
+<skill-base-dir>/../../scripts/merge-when-green.sh --file '{mrs}' --level {N} --merged-out '{merges}'
+<skill-base-dir>/../../scripts/wait-merged-batch.sh --file '{merges}' --level {N}
 <skill-base-dir>/../../scripts/wait-container.sh '{name}' --timeout 300
 <skill-base-dir>/../../scripts/wait-http.sh '{url}' --status 200,204 --timeout 120
 <skill-base-dir>/../../scripts/wait-cmd.sh --done 0 --pending 1 --timeout 60 --cmd '{prog}' '{arg}'
@@ -43,16 +47,16 @@ value that itself contains a single quote.
 | `1` | failed: a red run, an `unhealthy`/`exited` container, a `--fail-status` |
 | `2` | usage error, including an empty value from a failed substitution |
 | `3` | **tool error, never pending**: CLI non-zero, unparseable output, missing field, auth error, a probe hang (`LIBRARIAN_WAIT_PROBE_TIMEOUT`, default 30 s) |
-| `8` | checkpoint, `wait-merged.sh` at L1–L2: ask the human whether to extend |
+| `8` | checkpoint, the `--level` waiters at L1–L2: ask the human whether to extend |
 | `9` | still pending at the ceiling |
 
 Exit 3 is never a green and never a reason to keep waiting. Report it.
 
 The waiters bound the wait in one of two ways:
 
-- **Ceiling.** `wait-merged.sh` is a CI wait, so `--level` and
-  `ci-wait-timeout.sh` bound it, the same way they bound `ci-wait.sh`. The other
-  three take `--timeout SECS` (default 300) and never checkpoint.
+- **Ceiling.** `wait-merged.sh` and the two batch tools are CI waits, so
+  `--level` and `ci-wait-timeout.sh` bound them, the same way they bound
+  `ci-wait.sh`. The other three take `--timeout SECS` (default 300) and never checkpoint.
 - **Polling.** `--interval SECS` sets the gap between polls.
 
 Stdout carries `result`, `polls` and `detail`, plus the elapsed time and the
@@ -94,6 +98,37 @@ ceiling. Stderr gets one line per change of `detail`. **On GitLab,
   runs the argv directly, never through a shell, and refuses the common `sh -c`
   spelling (a nudge, not a security boundary: it runs any program you give it).
   Any exit code you did not map is exit 3.
+
+## A batch of GitLab MRs: wait, then merge (#1434)
+
+**GitLab only.** GitHub has no batch equivalent here: merge those PRs one at a
+time through `merge-step.md`. Both tools reach any project your `glab` login can
+read; set `GITLAB_HOST` for a self-hosted instance.
+
+- **`merge-when-green.sh --file FILE --level L [--merged-out FILE]`**: FILE has
+  one `project mr expected_sha` line per MR, where the sha is the commit you
+  **reviewed**. Any blank, malformed or duplicate line refuses the whole file.
+  **It merges**, so get the approval your level requires for every MR in the file
+  before you run it.
+  Each MR ends as `merged`, `skipped-red`, `skipped-blocked` (green, but it needs
+  a person or a new commit: a conflict, a rebase, an approval), `head-moved` or
+  `closed`. The merge is pinned to the expected sha, so GitLab refuses a head
+  that moved. Source branches are kept: delete them after the verifier passes.
+  Exit 1 means at least one MR was not merged. Read the lines and report which.
+- **`wait-merged-batch.sh --file FILE --level L [--deploy-stage NAME]
+  [--deploy-job NAME]… [--require-deploy]`**: FILE is what `--merged-out` wrote
+  (`project merge_sha`). It waits until **every** default-branch pipeline of each
+  sha has settled and prints each one's deploy jobs. A failed deploy job fails
+  the merge even when `allow_failure` left its pipeline green. A `manual`,
+  `skipped` or missing deploy (`deploy=none`) is reported, and fails only with
+  `--require-deploy`. **Limits:** a merge into another branch waits to the
+  ceiling, a deploy in a downstream pipeline is not seen, and a merge whose
+  pipeline a later merge auto-canceled is `failed`.
+
+Both print one line per state change and end with a `summary=batch …` line, even
+on exit 3. After any exit, re-run `merge-when-green.sh` with the **same file**:
+it recognizes what it already merged. If no MR merged, the `--merged-out` file is
+empty, and the verifier refuses it.
 
 Something none of these covers is a new waiter on `wait-loop.sh`, not a loop in
 a skill body.

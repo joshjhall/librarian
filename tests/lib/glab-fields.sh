@@ -15,12 +15,28 @@
 # by its own arm BEFORE the bare-MR one — `merge_requests/7/approvals` is a new
 # endpoint, not an MR.
 glab_field_kind() {
-    case "${1%%\?*}" in
-        projects/:id/merge_requests/*/pipelines) printf 'mr_pipelines' ;;
-        projects/:id/merge_requests/*/*) printf '%s' - ;;
-        projects/:id/merge_requests/*) printf 'mr' ;;
-        projects/:id/pipelines) printf 'pipelines' ;;
-        projects/:id) printf 'project' ;;
+    local path="${1%%\?*}"
+    # `:id`, a numeric id and a url-encoded path are all one segment.
+    case "$path" in
+        projects/?*) path="${path#projects/}" ;;
+        *)
+            printf '%s' -
+            return 0
+            ;;
+    esac
+    case "$path" in
+        */*) path="${path#*/}" ;;
+        *) path="" ;;
+    esac
+    case "$path" in
+        merge_requests/*/pipelines) printf 'mr_pipelines' ;;
+        # The merge PUT answers with the merge request itself.
+        merge_requests/*/merge) printf 'mr' ;;
+        merge_requests/*/*) printf '%s' - ;;
+        merge_requests/*) printf 'mr' ;;
+        pipelines) printf 'pipelines' ;;
+        pipelines/*/jobs) printf 'jobs' ;;
+        '') printf 'project' ;;
         *) printf '%s' - ;;
     esac
 }

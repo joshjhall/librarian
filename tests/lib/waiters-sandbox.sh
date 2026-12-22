@@ -21,7 +21,9 @@
 # gh JSON fixtures are checked against tests/lib/gh-api-fields.tsv through
 # tests/lib/gh-fields.sh (`gh_field_check FIELDS SRC` prints the invented keys):
 # a stub serving a field real GitHub never returns lets code read it and pass
-# offline (#1316). A refusal is logged to $WF_FX/unexpected too.
+# offline (#1316). A refusal is logged to $WF_FX/unexpected too. glab fixtures get
+# the same check from tests/lib/glab-fields.sh, keyed on the endpoint, so a
+# `glab api` call must put the endpoint right after `api`.
 #
 # bash-3.2 clean; coreutils via `command`.
 
@@ -31,10 +33,13 @@ WF_STUB_BIN="$WF_SB/bin"
 command mkdir -p "$WF_STUB_BIN"
 export WF_GH_FIELDS="$WF_LIB_DIR/gh-api-fields.tsv"
 export WF_GH_FIELDS_LIB="$WF_LIB_DIR/gh-fields.sh"
+export WF_GLAB_FIELDS="$WF_LIB_DIR/glab-api-fields.tsv"
+export WF_GLAB_FIELDS_LIB="$WF_LIB_DIR/glab-fields.sh"
 # A caller's own tuning must not move the ceilings and page sizes cases rely on.
 unset LIBRARIAN_CI_WAIT_TIMEOUT LIBRARIAN_CI_WAIT_MAX_EXTENSIONS \
     LIBRARIAN_WAIT_GH_PAGE_SIZE LIBRARIAN_WAIT_GH_MAX_PAGES \
-    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES \
+    LIBRARIAN_MERGE_TIMEOUT
 # The scripts under test. The mutation fragment points this at a mutated copy.
 WAITERS="$WF_SCRIPTS"
 
@@ -73,6 +78,23 @@ if [ "$cli" = gh ] && [ -e "$src" ]; then
         exit 1
     fi
 fi
+if [ "$cli" = glab ] && [ -e "$src" ]; then
+    if [ ! -r "${WF_GLAB_FIELDS_LIB:-}" ]; then
+        printf 'field check unavailable: %s\n' "$line" >>"$fx/unexpected"
+        exit 70
+    fi
+    # shellcheck source=tests/lib/glab-fields.sh
+    . "$WF_GLAB_FIELDS_LIB"
+    bad="$(glab_field_check "${WF_GLAB_FIELDS:?}" "$(glab_field_kind "${2:-}")" "$src")" || {
+        printf 'field check crashed: %s\n' "$line" >>"$fx/unexpected"
+        exit 70
+    }
+    if [ -n "$bad" ]; then
+        printf 'invented field(s) %s: %s\n' "$bad" "$line" >>"$fx/unexpected"
+        echo "stub: field(s) '$bad' not returned by real GitLab (tests/lib/glab-api-fields.tsv)" >&2
+        exit 1
+    fi
+fi
 [ ! -e "$src" ] || cat "$src"
 [ -e "$fx/$key.rc" ] && exit "$(cat "$fx/$key.rc")"
 exit 0
@@ -105,10 +127,10 @@ command chmod +x "$WF_CLOCK_BIN/date"
 wf_path_without() {
     local dir="$WF_FX/path" t real
     command mkdir -p "$dir"
-    for t in bash env dirname basename grep mktemp rm cat date sleep tr wc git python3 gh docker; do
+    for t in bash env dirname basename grep mktemp rm cat date sleep tr wc git python3 gh docker glab; do
         case " $* " in *" $t "*) continue ;; esac
         case "$t" in
-            gh | docker) real="$WF_STUB_BIN/$t" ;;
+            gh | docker | glab) real="$WF_STUB_BIN/$t" ;;
             *) real="$(type -P "$t")" ;;
         esac
         command printf '#!%s\nexec "%s" "$@"\n' "$(type -P bash)" "$real" >"$dir/$t"

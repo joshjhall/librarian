@@ -1,0 +1,124 @@
+# shellcheck shell=bash
+# 70-merged-batch.sh — wait-merged-batch.sh, the post-merge batch verifier
+# (#1434). Sourced by tests/validate-waiters.sh; uses
+# tests/lib/waiters-sandbox.sh.
+
+MB_SHA="0123456789abcdef0123456789abcdef01234567"
+MB_SHA2="1123456789abcdef0123456789abcdef01234567"
+
+mb_pipelines() { command printf 'glab api projects/grp%%2Fapp/pipelines?sha=%s&ref=release%%2F1&per_page=100&page=1' "${1:-$MB_SHA}"; }
+mb_jobs() { command printf 'glab api projects/grp%%2Fapp/pipelines/%s/jobs?per_page=100&page=1' "$1"; }
+mb_pl() { command printf '{"id":%s,"sha":"%s","ref":"release/1","status":"%s","source":"%s"}' "$1" "${3:-$MB_SHA}" "$2" "${4:-push}"; }
+mb_job() { command printf '{"name":"%s","stage":"%s","status":"%s"}' "$1" "$2" "$3"; }
+
+# mb_case PIPELINE_STATUS DEPLOY_STATUS — one merge whose pipeline 11 has a test
+# job and a deploy job. The default branch needs url-encoding on purpose.
+mb_case() {
+    new_case
+    command printf 'grp/app %s\n' "$MB_SHA" >"$WF_FX/batch"
+    wfx "glab api projects/grp%2Fapp" '{"default_branch":"release/1"}'
+    wfx "$(mb_pipelines)" "[$(mb_pl 11 "$1")]"
+    wfx "$(mb_jobs 11)" "[$(mb_job unit test success),$(mb_job "deploy prod" deploy "$2")]"
+}
+
+run_mb() {
+    run_waiter wait-merged-batch.sh --file "$WF_FX/batch" --level 3 --elapsed-min 45 --interval 0 "$@"
+}
+
+test_merged_batch_passed() {
+    mb_case success success
+    run_mb
+    assert_exit 0 "$RC" "pipeline and deploy green -> 0: $ERR"
+    assert_contains "$OUT" "project=grp/app sha=$MB_SHA state=passed deploy=success pipelines=11:success jobs=deploy_prod:success" \
+        "one line carries the pipeline and the deploy job"
+    assert_equals "summary=batch total=1 waiting=0 passed=1 failed=0" \
+        "$(command printf '%s\n' "$OUT" | command tail -n 1)" "the summary is the last line"
+}
+
+test_merged_batch_failed() {
+    mb_case failed skipped
+    run_mb
+    assert_exit 1 "$RC" "a red pipeline -> 1"
+    assert_contains "$OUT" "state=failed deploy=skipped" "with the deploy it prevented"
+    mb_case success failed
+    run_mb
+    assert_exit 1 "$RC" "a failed deploy with allow_failure leaves its pipeline green, and still -> 1"
+    assert_contains "$OUT" "state=failed deploy=failed" "deploy=failed"
+}
+
+test_merged_batch_waiting() {
+    mb_case running created
+    run_mb
+    assert_exit 9 "$RC" "a running pipeline at the ceiling -> 9"
+    mb_case success running
+    run_mb
+    assert_exit 9 "$RC" "a green pipeline with a running deploy -> 9"
+    mb_case success success
+    wfx "$(mb_pipelines)" "[]"
+    run_mb
+    assert_exit 9 "$RC" "no pipeline yet -> 9, never passed"
+    # ci-wait-gitlab.sh keeps the latest per ref; this must wait for all of them.
+    mb_case success success
+    wfx "$(mb_pipelines)" "[$(mb_pl 11 running),$(mb_pl 12 success "$MB_SHA" schedule)]"
+    run_mb
+    assert_exit 9 "$RC" "a later green run does not hide an unfinished one"
+}
+
+test_merged_batch_deploy_not_run() {
+    mb_case success manual
+    run_mb
+    assert_exit 0 "$RC" "a manual deploy is reported, not failed"
+    assert_contains "$OUT" "state=passed deploy=manual" "deploy=manual"
+    run_mb --require-deploy
+    assert_exit 1 "$RC" "--require-deploy: a manual deploy -> 1"
+    run_mb --require-deploy --deploy-stage ship
+    assert_exit 1 "$RC" "--require-deploy: no deploy job at all -> 1"
+    assert_contains "$OUT" "deploy=none" "deploy=none"
+    mb_case success success
+    run_mb --require-deploy --deploy-stage ship --deploy-job unit
+    assert_exit 0 "$RC" "--deploy-job names a deploy outside the stage"
+    assert_contains "$OUT" "jobs=unit:success" "and only that job counts"
+}
+
+test_merged_batch_two_merges() {
+    mb_case success success
+    command printf 'grp/app %s\n' "$MB_SHA2" >>"$WF_FX/batch"
+    wfx "$(mb_pipelines "$MB_SHA2")" "[$(mb_pl 21 canceled "$MB_SHA2")]"
+    wfx "$(mb_jobs 21)" "[]"
+    run_mb
+    assert_exit 1 "$RC" "one passed, one canceled -> 1: $ERR"
+    assert_contains "$OUT" "total=2 waiting=0 passed=1 failed=1" "both are counted"
+}
+
+merged_batch_tool_error_cases() {
+    local want="$1"
+    mb_case success success
+    wfx "$(mb_pipelines)" 1 .rc
+    wfx "$(mb_pipelines)" 'glab: 401 Unauthorized' .err
+    run_mb
+    assert_exit "$want" "$RC" "merged batch: an auth error"
+    mb_case success success
+    wfx "glab api projects/grp%2Fapp" '{"default_branch":null}'
+    run_mb
+    assert_exit "$want" "$RC" "merged batch: a project with no default branch"
+    mb_case success success
+    wfx "$(mb_jobs 11)" '<html>502</html>'
+    run_mb
+    assert_exit "$want" "$RC" "merged batch: an unparseable job list"
+}
+
+test_merged_batch_tool_errors() { merged_batch_tool_error_cases 3; }
+
+test_merged_batch_usage() {
+    mb_case success success
+    command printf '\n' >>"$WF_FX/batch"
+    run_mb
+    assert_exit 2 "$RC" "a blank line refuses the file"
+    assert_contains "$ERR" "line 2: blank line" "and is named"
+    mb_case success success
+    run_mb --deploy-job ""
+    assert_exit 2 "$RC" "an empty value is a failed substitution"
+    run_mb --nope
+    assert_exit 2 "$RC" "an unknown flag"
+    assert_output_empty "$(command cat "$WF_FX/calls")" "no usage error reaches GitLab"
+}

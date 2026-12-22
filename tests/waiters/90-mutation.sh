@@ -12,7 +12,7 @@
 #
 # Sourced, not executed: dispatched by tests/validate-waiters.sh.
 
-WF_TOOL_ERROR_SETS="wait_merged_tool_error_cases wait_container_tool_error_cases wait_http_tool_error_cases wait_cmd_tool_error_cases"
+WF_TOOL_ERROR_SETS="wait_merged_tool_error_cases wait_container_tool_error_cases wait_http_tool_error_cases wait_cmd_tool_error_cases merge_batch_tool_error_cases merged_batch_tool_error_cases"
 WF_REDUCER_ERROR_SETS="wait_merged_reducer_error_cases wait_container_reducer_error_cases"
 WF_REDUCERS="github-runs.py container-health.py"
 
@@ -74,4 +74,24 @@ test_mutation_reducer_tool_error_to_pending() {
     # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
     local WAITERS="$m"
     replay "$WF_REDUCER_ERROR_SETS"
+}
+
+# #1434's acceptance criterion: a merge that is not pinned to the expected sha
+# must fail the suite.
+test_mutation_unpinned_merge() {
+    local m="$WF_SB/mutant-pin"
+    mutant_copy "$m"
+    # shellcheck disable=SC2016  # the pattern is the literal source text
+    command sed 's/--raw-field "sha=\${GB_SHA\[\$i\]}" //' \
+        "$WF_SCRIPTS/merge-when-green.sh" >"$m/merge-when-green.sh"
+    ! command cmp -s "$WF_SCRIPTS/merge-when-green.sh" "$m/merge-when-green.sh" || {
+        _fail "the pin mutation did not apply — update the mutation"
+        return
+    }
+    # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
+    local WAITERS="$m"
+    mg_pinned_merge
+    assert_exit 99 "$RC" "an unpinned merge call is one the stub refuses"
+    assert_contains "$(mg_calls)" "/merge --method PUT --field" "and it was the merge call that lost its pin"
+    assert_not_contains "$OUT" "state=merged" "so the merged case cannot pass"
 }
