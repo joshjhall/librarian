@@ -85,7 +85,8 @@ SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/config.sh"
 
 # An empty root would read /.worktrees/.status and report an empty fleet at exit 0,
-# so "could not look" must stop here (#1554). `return` covers a sourcing test.
+# so "could not look" must stop here (#1554). An absolute GOLEM_STATUS_DIR does not
+# lift it: the session list needs the root too. `return` covers a sourcing test.
 root="$(repo_root)" || {
     command echo "golem-status: not inside a git repository, or git is older than 2.31" >&2
     return 2 2>/dev/null || exit 2

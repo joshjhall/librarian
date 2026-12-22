@@ -287,11 +287,14 @@ test_no_repo_root_is_not_an_empty_fleet() {
             assert_not_contains "$out" "No active golems" "$why: $row does not report an empty fleet"
             assert_not_contains "$out" "No live golem" "$why: $row does not report zero sessions"
         done
-        for row in "golem-attach.sh 987654" "worktree-rm.sh 7"; do
-            # shellcheck disable=SC2086 # a script name plus its arguments
-            _rootless_in "$sb" "$where" "$path" $row
-            assert_true "[ $rc -ne 0 ]" "$why: $row fails (rc=$rc)"
-        done
+        # attach exits 1 for an absent golem too, so the message is what tells a
+        # failed lookup from a finished one; the controls below print both.
+        _rootless_in "$sb" "$where" "$path" golem-attach.sh 987654
+        assert_exit 1 "$rc" "$why: golem-attach fails"
+        assert_not_contains "$out" "no golem-987654 tmux session" "$why: golem-attach does not report the golem absent"
+        _rootless_in "$sb" "$where" "$path" worktree-rm.sh 987654
+        assert_exit 1 "$rc" "$why: worktree-rm fails"
+        assert_not_contains "$out" "nothing to remove" "$why: worktree-rm does not report a finished teardown"
         _rootless_in "$sb" "$where" "$path" golem-mode-check.sh --help
         assert_exit 0 "$rc" "$why: golem-mode-check --help still works"
     done <<EOF
@@ -301,6 +304,11 @@ EOF
     _rootless_in "$sb" "$sb" "$PATH" golem-status.sh
     assert_exit 0 "$rc" "control: golem-status exits 0 in a real repo"
     assert_contains "$out" "No active golems" "control: a really empty fleet is still reported as one"
+    _rootless_in "$sb" "$sb" "$PATH" golem-attach.sh 987654
+    assert_contains "$out" "no golem-987654 tmux session" "control: golem-attach reports an absent golem in a real repo"
+    _rootless_in "$sb" "$sb" "$PATH" worktree-rm.sh 987654
+    assert_exit 0 "$rc" "control: worktree-rm exits 0 in a real repo"
+    assert_contains "$out" "nothing to remove" "control: worktree-rm reports a no-op teardown in a real repo"
 }
 
 # _rootless_in <sandbox> <cwd> <PATH> <script> [args...] — run a script with no

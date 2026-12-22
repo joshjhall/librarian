@@ -599,6 +599,10 @@ test_owner_guard_refuses_when_git_fails_in_repo() {
         _ow_do_owner "$sb" orch-A
         assert_exit 2 "$RUN_RC" "$how: a git that fails inside a repo is refused with exit 2"
         assert_contains "$RUN_OUT" "cannot read this repository" "$how: the refusal names the cause"
+        # From a subdirectory: only the walk up the parents finds a damaged .git.
+        command mkdir -p "$sb/sub/dir"
+        _ow_run "$sb" orch-A -c 'cd sub/dir && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
+        assert_exit 2 "$RUN_RC" "$how: refused from a subdirectory too"
         command rm -f "$sb/bin/git"
         [ "$how" != damaged ] || command mv "$sb/HEAD.saved" "$sb/.git/HEAD"
         _ow_do_owner "$sb" orch-A
