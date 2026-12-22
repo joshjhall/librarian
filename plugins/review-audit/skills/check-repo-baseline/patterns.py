@@ -286,15 +286,17 @@ _RECIPE_REF = re.compile(
 _SPEAK = r"^[ \t]*@?(?:command +)?(?:echo|printf) "
 _MESSAGE = re.compile(_SPEAK + r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*')*""")
 # The shell runs a `$(...)` inside a message unless single quotes or a backslash
-# protect it, so the text before one must be whole strings plus at most one open
-# double quote. Backticks stay text: in a message they are nearly always markdown
-# (run `just lint`).
-_SUBSTITUTION = re.compile(
-    "("
-    + _SPEAK
-    + r"""(?:>&|&>|\\.|[^"'|;&\\]|"(?:[^"\\]|\\.)*"|'[^']*')*"""
-    + r"""(?:"(?:[^"\\]|\\.)*)?)[$][(]([^()]*)[)](.*)$"""
+# protect it, so the text before one must be whole strings, then at most one open
+# double quote, then any substitutions this one is nested in. Backticks stay text:
+# in a message they are nearly always markdown (run `just lint`). The `(?>` stops
+# `>&>` from being split two ways, which would take exponential time on a long run
+# of them. Used only on lines that match _MESSAGE.
+_BEFORE = (
+    r"""(^[ \t]*@?[a-z]+ (?>>&|&>|\\.|[^"'|;&\\]|"(?:[^"\\]|\\.)*"|'[^']*')*"""
+    r"""(?:"(?:[^"\\]|\\.)*)?(?:[$][(][^()]*)*)[$][(]"""
 )
+_SUBSTITUTION = re.compile(_BEFORE + r"([^()]*)[)](.*)$")
+_OPEN_SUBSTITUTION = re.compile(_BEFORE + r"(.*)$")
 # Any other pair of parentheses, such as the inner one of `$((n + 1))`.
 _PLAIN_PAIR = re.compile(r"([^$])[(]([^()]*)[)]")
 _FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
@@ -326,6 +328,9 @@ def spoken(line: str) -> str:
         if not (m := _SUBSTITUTION.match(line)):
             break
         line = f"{m.group(1)}{m.group(3)};{m.group(2)}"
+    # What is still open continues on the next line, so the rest of this one runs.
+    if m := _OPEN_SUBSTITUTION.match(line):
+        return m.group(2)
     rest = _MESSAGE.sub("", line)
     # A quote left at the front never closed on this line, so it is all message.
     return "" if rest[:1] in ("'", '"') else rest

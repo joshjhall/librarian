@@ -185,6 +185,8 @@ echo 'use `just full`'
 echo 'use $(just full)' "or \$(just full)"
 echo it\'s "'" 'use $(just full)'
 echo "$((n + 1)) files left (of $(printf '(%s)' x)); just full"
+echo $(date; wc -l $(ls)) 'use $(just full)' just full
+echo >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> just full
 command echo 'first; just full'
 command printf 'first; just full\n'
 echo "$(date): install typos first"
@@ -201,15 +203,16 @@ printf '      - run: bash bin/checks.sh\n' >>"$CI"
 # A message that feeds or precedes a tool does not hide it.
 fixture ci-check-after-message ""
 without '(typos|dprint|taplo|rumdl|actionlint|shfmt|shellcheck|ruff)' bin/install-tools.sh justfile
-printf 'printf "%%s\\n" "a; b" | xargs typos\necho start && dprint check\necho "x | y"; taplo fmt\n%s\n' "$(
-    command cat <<'EOF'
+command cat >bin/checks.sh <<'EOF'
+printf "%s\n" "a; b" | xargs typos
+echo start && dprint check
+echo "x | y"; taplo fmt
 @echo 'a; b'; rumdl check .
 echo starting >&2; actionlint
-echo "result: $(shfmt -d .) done"
-printf '%s' "$(wc -l <<<"$(shellcheck)")"
+printf '%s' "$(grep -c '(' x; shellcheck)"
+echo "formatted: $(shfmt -d . |
 echo 'took:' "it's $((n + $(ruff check . | awk '{ print length($0) }'))) lines"
 EOF
-)" >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A script outside the repo is not read, so it cannot vouch for a tool. It leaves
