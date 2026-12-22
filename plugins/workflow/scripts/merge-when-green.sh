@@ -160,7 +160,7 @@ set_merged() {
 # end_mr I BLOCK — record the state a classified MR has reached. Returns 1 while
 # the MR is still open.
 end_mr() {
-    local landed how=already-merged
+    local landed head how=already-merged
     # Any read can be the one that finds an earlier, failed merge call landed.
     [ ! -e "$GB_STATE/$1.asked" ] || how=merged-after-this-run-asked
     landed="$(wl_val landed "$2")" || wl_die_tool "the parser printed no landed sha"
@@ -168,11 +168,13 @@ end_mr() {
         merged) set_merged "$1" "$landed" "$how" ;;
         closed) gb_set "$1" closed ;;
         moved)
+            head="head=$(wl_val head "$2" || true)"
+            # No merge_sha= at all unless it merged: callers read its presence.
             if [ "$landed" != - ]; then
-                landed="$landed detail=merged-at-another-head"
-                [ "$how" = already-merged ] || landed="$landed-after-this-run-asked"
+                head="$head merge_sha=$landed detail=merged-at-another-head"
+                [ "$how" = already-merged ] || head="$head-after-this-run-asked"
             fi
-            gb_set "$1" head-moved "head=$(wl_val head "$2" || true) merge_sha=$landed"
+            gb_set "$1" head-moved "$head"
             ;;
         locked) gb_set "$1" waiting "detail=merge-in-progress" ;;
         open) return 1 ;;

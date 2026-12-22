@@ -256,7 +256,8 @@ test_merge_batch_head_moved() {
     wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_OTHER")"
     run_mg
     assert_exit 1 "$RC" "head moved since review -> 1"
-    assert_contains "$OUT" "state=head-moved head=$MG_OTHER" "it names the new head"
+    assert_equals "project=grp/app mr=7 sha=$MG_SHA state=head-moved head=$MG_OTHER" \
+        "$(command printf '%s\n' "$OUT" | command head -n 1)" "it names the new head, and no merge_sha: nothing merged"
     assert_not_contains "$(mg_calls)" "--method PUT" "a moved head is never merged"
 }
 
