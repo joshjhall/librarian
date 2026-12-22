@@ -193,20 +193,30 @@ test_unreadable_evidence_is_exit_3() {
 }
 
 # The evidence is these two scripts' stdout, so read what their own emit prints.
+# produce <script> — what that script's own emit prints for a pass on $A.
+produce() {
+    (
+        # shellcheck disable=SC2034  # read by the sliced emit
+        verdict=- elapsed=7 ext_used=0 ceiling=45 source=checks head="$A" required_n=0 count=2
+        elapsed() { command printf 7; }
+        eval "$(command sed -n '/^emit() {/,/^}/p' "$REPO_ROOT/plugins/workflow/scripts/$1.sh")"
+        emit pass reused 1 0
+    )
+}
 test_reads_the_real_producers() {
     local s
-    for s in ci-wait ci-full-run; do
-        (
-            # shellcheck disable=SC2034  # read by the sliced emit
-            verdict=- elapsed=7 ext_used=0 ceiling=45 source=checks head="$A" required_n=0
-            elapsed() { command printf 7; }
-            eval "$(command sed -n '/^emit() {/,/^}/p' "$REPO_ROOT/plugins/workflow/scripts/$s.sh")"
-            emit pass reused 1 0
-        ) >"$CI"
-        review true false "$A"
+    review true false "$A"
+    for s in ci-wait ci-wait-gitlab; do
+        produce "$s" >"$CI"
         run --head "$A" --verdict stop
         assert_equals "0 true" "$RC $(val ready)" "$s.sh output is readable evidence"
     done
+    produce ci-full-run >"$CI.full"
+    run --head "$A" --verdict stop --ci-out "$CI.full"
+    assert_equals "0 true" "$RC $(val ready)" "ci-full-run.sh output beside a waiter's"
+    command cp "$CI.full" "$CI"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "a full run alone cannot show an unverified required check"
 }
 
 test_usage_errors_are_exit_2() {
@@ -228,6 +238,10 @@ test_usage_errors_are_exit_2() {
     assert_exit 2 "$RC" "a git option passed as the base"
     run --head "$A" --verdict stop --result "$SANDBOX/attempt1"
     assert_exit 2 "$RC" "a --result the .head path cannot be derived from"
+    RC=0
+    OUT="$("$MR" check --head "$A" --result "$RES" --verdict stop 2>&1)" || RC=$?
+    assert_exit 2 "$RC" "no --ci-out at all"
+    assert_not_contains "$OUT" "ready=true" "a clean review with no CI evidence is never ready"
     RC=0
     "$MR" --head "$A" >/dev/null 2>&1 || RC=$?
     assert_exit 2 "$RC" "no check subcommand"

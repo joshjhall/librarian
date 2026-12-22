@@ -14,8 +14,9 @@
 #
 #   --head     the commit about to be merged (full lowercase SHA-1 or SHA-256)
 #   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. Repeatable, and every
-#              file must be a pass on --head: a tiered repo passes both, because
-#              only ci-wait.sh reports an unverified required check. The background
+#              file must be a pass on --head. One must be ci-wait.sh's (exit 3
+#              without it), because only it reports an unverified required check;
+#              a tiered repo adds the full run's. The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -151,6 +152,7 @@ command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review
 ci_result=pass
 ci_head="$head"
 ci_unverified=false
+ci_waited=false
 for f in "${ci_outs[@]}"; do
     r="$(field result "$f")"
     h="$(field head "$f")"
@@ -158,7 +160,10 @@ for f in "${ci_outs[@]}"; do
     [ "$h" = "$head" ] || [ "$ci_head" != "$head" ] || ci_head="$h"
     # Only ci-wait.sh prints this line, and only its PAT fallback prints 0.
     if command grep -q '^required_verified=0$' "$f"; then ci_unverified=true; fi
+    # Both waiters (GitHub, GitLab) print verdict=; ci-full-run.sh does not.
+    if command grep -q '^verdict=' "$f"; then ci_waited=true; fi
 done
+[ "$ci_waited" = true ] || die_evidence "no --ci-out is ci-wait.sh output — a full run cannot show an unverified required check"
 review_head="$(command cat "$head_file")"
 is_sha "$review_head" || die_evidence "'$head_file' does not hold one full SHA"
 
