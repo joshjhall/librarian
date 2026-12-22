@@ -638,6 +638,17 @@ test_owner_guard_refuses_in_damaged_bare_repo() {
         _ow_run "$dir" orch-A -c 'cd host.git && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
         assert_exit 4 "$RUN_RC" "no $gone: control: once repaired the golem is refused as a peer's"
     done
+    # A dangling symlink still marks a bare repo, even with a second entry gone.
+    command rm -rf "$dir/host.git/HEAD" "$dir/host.git/refs"
+    command ln -s "$dir/gone" "$dir/host.git/HEAD"
+    _ow_run "$dir" orch-A -c 'cd host.git && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
+    assert_exit 2 "$RUN_RC" "a dangling HEAD plus objects is still a damaged bare repo"
+    # One entry alone is an ordinary directory, not a repo: still nothing to own.
+    for gone in HEAD objects refs; do
+        command mkdir -p "$dir/plain-$gone/$gone" "$dir/plain-$gone/sub"
+        _ow_run "$dir" orch-A -c 'cd "$2" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "plain-$gone/sub"
+        assert_exit 0 "$RUN_RC" "a directory holding only $gone is outside any repo"
+    done
 }
 
 # The refusal must stay narrow: who was exempt before #1554 still is.

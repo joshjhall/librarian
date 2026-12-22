@@ -255,11 +255,11 @@ _owner_can_look() {
     d="$(command pwd -P)" || return 1
     d="${d%/}" # "/" becomes "", whose .git the last pass checks
     while :; do
-        # -L too: -e is false for a dangling symlink.
+        # -L too, here and below: -e is false for a dangling symlink.
         if [ -e "$d/.git" ] || [ -L "$d/.git" ]; then return 1; fi
         n=0
         for e in HEAD objects refs; do
-            if [ -e "$d/$e" ]; then n=$((n + 1)); fi
+            if [ -e "$d/$e" ] || [ -L "$d/$e" ]; then n=$((n + 1)); fi
         done
         [ "$n" -lt 2 ] || return 1
         [ -n "$d" ] || return 0
