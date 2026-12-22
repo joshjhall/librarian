@@ -205,13 +205,34 @@ test_subject_wait_keeps_the_callers_stderr() {
     fi
     local dir out
     dir="$(command mktemp -d)" || return 1
-    out="$(outer_bound 30 "
-        source '$BR'
-        trap 'echo TERM-diag >&2; exit 3' TERM
-        trap 'echo EXIT-diag >&2' EXIT
-        (sleep 1; kill -TERM \$\$) >/dev/null 2>&1 &
-        bounded_run 20 sleep 3
-    ")"
+    # The subject sends TERM only once the caller has reached `wait "$pid"` and
+    # the watcher is set up, so the signal cannot land early on a slow host. The
+    # caller exits from its trap, past bounded_run's teardown. So that trap ends
+    # the watcher, and TMPDIR puts the leftover mark dir under $dir.
+    command cat >"$dir/case.sh" <<'CASE'
+source "$1"
+LOGS="$2" # the trap runs inside bounded_run, where $2 is that function's own
+export TMPDIR="$LOGS"
+set -T
+trap '[[ "$BASH_COMMAND" != "wait \"\$pid\""* ]] || : >"$LOGS/waiting"' DEBUG
+trap 'echo TERM-diag >&2; kill -TERM "$watcher"; exit 3' TERM
+trap 'echo EXIT-diag >&2' EXIT
+bounded_run 20 sh -c '
+    i=0
+    until [ -e "$1/waiting" ] && ls "$1"/*/ready >/dev/null 2>&1; do
+        i=$((i + 1))
+        [ "$i" -lt 150 ] || exit 1
+        sleep 0.1
+    done
+    sleep 0.3
+    : >"$1/signalled"
+    kill -TERM "$2"
+    sleep 1
+' sh "$LOGS" "$$"
+CASE
+    out="$(outer_bound 30 "source '$dir/case.sh' '$BR' '$dir'")"
+    assert_true "[ -e '$dir/signalled' ]" \
+        "staging: TERM was sent once the caller was waiting on the subject (got: $out)"
     assert_equals "TERM-diag EXIT-diag" "$(command printf '%s' "$out" | command tr '\n' ' ')" \
         "the caller's traps still reach its stderr when a signal lands during the wait"
     out="$(outer_bound 30 "
