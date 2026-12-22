@@ -319,6 +319,9 @@ test_swift_attribute_arguments() {
 @Test with an escaped quote in its title is a test unit|2|3|@Test("a \") b") func t()
 @Test with a string in a nested argument is a test unit|2|3|@Test(.disabled("flaky (CI)")) func t()
 @Test with a call in a nested argument is a test unit|2|3|@Test(.enabled(if: isOn("x"))) func t()
+@Test with arguments nested five deep is a test unit|2|3|@Test(.enabled(if: f(g(h(i("x)")))))) func t()
+@Test with a tuple table is a test unit|2|3|@Test(arguments: [(Foo(bar: Baz(at: P(1))), 2)]) func t()
+@Test with no space after its arguments is a test unit|2|3|@Test("n")func t()
 @Test after an attribute with arguments is a test unit|2|3|@available(iOS 17, *) @Test func t()
 an XCTest function after an attribute with arguments is a test unit|2|3|@available(iOS 17, *) func testIt()
 an XCTestCase class after an attribute with arguments is a test unit|2|3|@available(iOS 17, *) final class Foo: XCTestCase

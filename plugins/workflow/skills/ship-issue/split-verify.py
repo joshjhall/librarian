@@ -76,6 +76,7 @@ if _HERE not in sys.path:
 from loc_engine import (  # noqa: E402
     ATTR_TEST_RE,
     UNIT_RE,
+    bare_attributes,
 )
 from py_line_kinds import (  # noqa: E402
     TEXT,
@@ -293,7 +294,9 @@ def test_container_body(
 
     def is_header(i: int) -> bool:
         return (
-            unit_rx is not None and kinds[i] != TEXT and bool(unit_rx.match(lines[i]))
+            unit_rx is not None
+            and kinds[i] != TEXT
+            and bool(unit_rx.match(bare_attributes(lines[i], lang)))
         )
 
     def opens_run(line: str) -> bool:
@@ -303,7 +306,7 @@ def test_container_body(
     def is_test_attribute(line: str) -> bool:
         return (
             attr_rx is not None
-            and bool(attr_rx.search(line))
+            and bool(attr_rx.search(bare_attributes(line, lang)))
             and scan_attributes(line, lang, 0) == 0
         )
 

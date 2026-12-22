@@ -357,6 +357,16 @@ test_swift_attribute_arguments_name_the_unit() {
         "swift: a dropped unit with attribute arguments is lost (#1587)"
     assert_contains "$VERIFY_OUT" "ModernView" \
         "swift: the report names the unit past its attribute arguments (#1587)"
+
+    # An indented MEMBER of a test class is matched by the same patterns. Its
+    # body line survives elsewhere, so only the member's name can report it.
+    command printf 'final class FooTests: XCTestCase {\n    @available(iOS 17, *) func testOld() {\n        check()\n    }\n    func testNew() {\n        check()\n    }\n}\n' >"$orig"
+    command printf 'func keeper() {\n    work()\n}\n' >"$kept"
+    command printf '@Test func testNew() {\n    check()\n}\nfunc other() {\n    @available(iOS 17, *) func testOlder() {\n        check()\n    }\n}\n' >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "FooTests" \
+        "swift: a dropped test member with attribute arguments keeps its class lost (#1587)"
 }
 
 # --- TypeScript (#755) -------------------------------------------------------
