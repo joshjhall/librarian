@@ -111,10 +111,10 @@ authorization** layered over the existing pieces: the order is computed by
       § *Check before every push* says what each exit needs. Then run § *The
       merge gate* on the new head, with `--rebased origin/{base}`.
 
-   1. **Repeat** until every wave is merged. Re-poll between waves to confirm CI
+   1. **Repeat** until every PR in every wave is merged or dropped. Re-poll between waves to confirm CI
       stayed green and pick up any newly-behind PR.
 
-   1. **Land `unresolved` PRs last.** After every wave has merged, handle
+   1. **Land `unresolved` PRs last.** After the waves are done, handle
       `train.unresolved` (if non-empty) **one at a time**: re-fetch the PR's
       files (`gh pr view <N> --json files`) and re-run train to sequence it
       against `main` as it now stands, or, once it is
@@ -151,6 +151,9 @@ PR. The batch was assembled from a poll, which cannot say whether the review
 covered the commit you are about to merge (#1616). Run the scripts from the main
 checkout, and stop at the first step that does not pass.
 
+**Dropping a PR drops the rest of its chain:** later links were sequenced on top
+of it. Leave them open, and report each with the reason.
+
 1. **Pin the head.** `gh pr view {pr} --json headRefOid -q .headRefOid`. Use the
    literal SHA as `{head}` in every step below. If it changes, start over.
 
@@ -186,7 +189,7 @@ checkout, and stop at the first step that does not pass.
    After a Phase R rebase, run `git fetch origin` and add
    `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
    `review-*` reasons go to *A link that needs a new review*; any `ci-*` reason drops
-   the PR from the train. Exit `2` or `3` is never a pass: drop the PR and report
+   the PR. Exit `2` or `3` is never a pass: drop the PR and report
    the message.
 
 1. **Merge that head:**
@@ -203,9 +206,12 @@ checkout, and stop at the first step that does not pass.
 
    **Never enable auto-merge here.** The forge would do the merge, and it cannot
    run this check. The one exception is a native merge queue, which accepts
-   nothing else: if `merge-queue.sh native {base}` prints anything but `none`,
-   run `merge-queue.sh arm {pr} --head {head}` instead, only after `ready=true`,
-   and wait for `MERGED` before you advance that chain.
+   nothing else: if `merge-queue.sh native {base}` prints
+   `native=github-merge-queue` or `native=gitlab-merge-train`, run
+   `merge-queue.sh arm {pr} --head {head}` instead, only after `ready=true`,
+   and wait for `MERGED` before you advance that chain. If it prints
+   `armed=false`, or the queue ejects the PR, disarm it
+   (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it.
 
 ### A link that needs a new review
 
@@ -218,15 +224,21 @@ own working tree and yours is the main checkout. Ask the golem that owns it:
 ${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "OPERATOR DIRECTIVE: PR {pr} was rebased and your worktree is at its new head {head}. Run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
 ```
 
-Hold that chain and keep landing the others. On each re-poll run the gate again
-from step 1, because the review may have pushed fixes. If the golem's session is
-gone, or it runs in a container (its own `$HOME`, so its evidence is unreachable
-here), drop the link **and the rest of its chain** and report them to the human.
-Never merge them on the old review.
+**Send it once per rebase.** A second copy restarts the review and empties its
+evidence. Hold that chain and keep landing the others. On each re-poll run the
+gate again from step 1, because the review may have pushed fixes. While the golem
+is working, `review-*` or no evidence means keep holding, not send again. If it
+has gone idle and the gate still refuses, its review did not end clean: drop the
+link and report what the gate said.
+
+Drop it too when the golem's session is gone, or runs in a container (its own
+`$HOME`, so its evidence is unreachable here). Never merge a dropped link on the
+old review.
 
 ## Autonomous train
 
-When the orchestrator runs autonomously, skip the `AskUserQuestion` batch approval (the batch is authorized by the autonomous
-invocation) but keep every outward-action `ask` gate. A genuine conflict
+When the orchestrator runs autonomously, skip the `AskUserQuestion` batch
+approval (the batch is authorized by the autonomous invocation) but keep every
+outward-action `ask` gate. A genuine conflict
 escalation still stops the train for the human — the train automates the
 *sequencing*, not the judgment.

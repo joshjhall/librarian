@@ -172,6 +172,45 @@ test_foreign_or_missing_dir_is_refused() {
     refused "torn down" "no dir at all"
 }
 
+# One good dir does not excuse a bad one: the bad one may be the later run.
+test_one_bad_dir_refuses_a_good_one() {
+    local good bad
+    for good in golem-7 ""; do
+        # The other id: init_dir "" makes solo-7.
+        bad=""
+        [ -n "$good" ] || bad=golem-7
+        setup "$good"
+        cycle 1 stop
+        init_dir "$bad"
+        command rm -f "${DIR:?}/.scratch-stamp"
+        refused "no readable run stamp" "good='$good', the other dir unstamped"
+        command printf 'issue=7\nrun=short\n' >"$DIR/.scratch-stamp"
+        refused "malformed run stamp" "good='$good', the other dir malformed"
+    done
+}
+
+test_symlinked_repo_dir_is_refused() {
+    local key
+    setup
+    cycle 1 stop
+    key="$(command dirname "$DIR")"
+    command mv "$key" "$SANDBOX/home/elsewhere"
+    command ln -s "$SANDBOX/home/elsewhere" "$key"
+    refused "is a symlink" "a symlinked repo dir"
+}
+
+test_stray_attempt_names_are_ignored() {
+    local name
+    setup
+    cycle 1 stop
+    for name in 08 X 1234567 ''; do
+        command printf 'x\n' >"$DIR/attempt$name.head"
+        command printf 'x\n' >"$DIR/attempt$name.json"
+    done
+    evidence
+    assert_equals "0 1 stop" "$RC $(val attempt) $(val verdict)" "only canonical attempt numbers count"
+}
+
 test_evidence_changes_nothing() {
     local before
     setup
@@ -258,14 +297,21 @@ test_train_checks_before_its_only_merge() {
         assert_true "[ '${at:-0}' -gt '$prev' ]" "in order: $step"
         prev="${at:-0}"
     done
-    assert_equals "1" "$(command grep -c 'gh pr merge {pr}' "$TRAIN" || true)" "the gate holds the only merge command"
+    # Any spelling with an argument is a command; a bare `gh pr merge` is prose.
+    local f
+    assert_equals "1" "$(command grep -cE 'gh pr merge[[:space:]]+[^[:space:]]' "$TRAIN" || true)" \
+        "the gate holds the only merge command"
+    assert_equals "0" "$(command grep -cE 'gh pr merge[[:space:]]+[^[:space:]]' "$SKILLS/orchestrate/merge-protocol.md" || true)" \
+        "merge-protocol.md has no merge command of its own"
     # Each kind of merge goes through it.
     local loop
     loop="$(command sed -n '/^1\. \*\*Drive the loop/,/^1\. \*\*Bound CI cost/p' "$TRAIN" | command tr -s ' \n' ' ')"
     assert_contains "$loop" 'chain head. Each goes through § *The merge gate*' "wave 0"
     assert_contains "$loop" 'Then run § *The merge gate* on the new head, with `--rebased origin/{base}`' "a rebased link"
     assert_contains "$loop" 'land it through § *The merge gate*' "an unresolved PR"
-    assert_file_contains "$TRAIN" "Never merge them on the old review" "a link nobody can re-review is not merged"
+    assert_file_contains "$TRAIN" "Never merge a dropped link on the" "a link nobody can re-review is not merged"
+    assert_file_contains "$TRAIN" "**Send it once per rebase.**" "a re-poll does not restart the review"
+    assert_file_contains "$TRAIN" "**Dropping a PR drops the rest of its chain:**" "a drop never orphans later links"
 }
 
 test_no_protocol_hands_the_merge_to_the_forge() {
@@ -275,6 +321,11 @@ test_no_protocol_hands_the_merge_to_the_forge() {
         assert_file_not_contains "$SKILLS/orchestrate/$f" "--auto" "$f never enables auto-merge"
     done
     assert_file_contains "$TRAIN" 'instead, only after `ready=true`' "a native queue is armed only past the check"
+    # The exact values merge-queue.sh prints, so `native=none` never reads as a queue.
+    for f in github-merge-queue gitlab-merge-train; do
+        assert_file_contains "$TRAIN" "\`native=$f\`" "the protocol names native=$f"
+        assert_file_contains "$SCRIPTS/merge-queue.sh" "native=$f" "merge-queue.sh prints native=$f"
+    done
 }
 
 test_rebase_pushes_are_chained_on_armed() {
@@ -291,7 +342,7 @@ test_rebase_pushes_are_chained_on_armed() {
 
 test_ship_side_agrees() {
     assert_file_contains "$SKILLS/ship-issue/ci-review-protocol.md" \
-        '> "{dir}/attempt{attempt}.convergence"' "step (f) saves the verdict evidence reads"
+        '> "{dir}/attempt{attempt}.convergence" &&' "step (f) saves the verdict evidence reads"
     assert_file_not_contains "$SKILLS/ship-issue/ship-protocol.md" "does not run it yet" \
         "the merge invariant no longer excludes the train"
     assert_contains "$(command cat "$SKILLS/ship-issue/ship-protocol.md")" 'train-protocol.md` § *The merge gate*' \
@@ -304,6 +355,9 @@ run_test test_the_newer_run_wins "the newer of two runs wins"
 run_test test_unfinished_or_stale_evidence_is_refused "unfinished or stale evidence is refused"
 run_test test_ambiguous_verdict_is_refused "an ambiguous verdict is refused"
 run_test test_foreign_or_missing_dir_is_refused "a foreign or missing dir is refused"
+run_test test_one_bad_dir_refuses_a_good_one "one bad dir refuses a good one"
+run_test test_symlinked_repo_dir_is_refused "a symlinked repo dir is refused"
+run_test test_stray_attempt_names_are_ignored "stray attempt names are ignored"
 run_test test_evidence_changes_nothing "evidence is read-only"
 run_test test_reads_the_real_predicate_output "review-convergence.sh output is readable"
 run_test test_rebased_link_with_a_changed_diff_needs_a_review "a rebased link whose diff changed needs a review"

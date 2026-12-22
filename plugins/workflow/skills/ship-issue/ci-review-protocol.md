@@ -338,8 +338,8 @@ result printed; full contract in `review-engagement.md`:
   [--prev-delta-lines "$prev_delta_lines"] \
   [--delta-files "$delta_files_list"] \
   --partial "<true if budget_exhausted or wall-timed-out, else false>" \
-  > "{dir}/attempt{attempt}.convergence"
-cat "{dir}/attempt{attempt}.convergence"
+  > "{dir}/attempt{attempt}.convergence" &&
+  cat "{dir}/attempt{attempt}.convergence"
 # -> verdict=continue|stop  rule=C0-attempt-cap|…|C8-novel  capped_over=<rule|>
 #    reason=<slug>  findings=N novel=N duplicate=N refuted=N recursive=N
 #    next_scope=full|narrow  charged=true|false  warn=final-full-review|<empty>
