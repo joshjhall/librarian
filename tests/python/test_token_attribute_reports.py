@@ -113,6 +113,28 @@ def test_an_empty_root_exits_three(name, tmp_path):
     assert REPORTS[name](tmp_path, UTC, window()) == 3
 
 
+@pytest.mark.parametrize(
+    ("name", "column"),
+    [("debt", "tool"), ("growth", "model"), ("attachments", "attachment_type")],
+)
+def test_a_tab_in_a_name_cannot_shift_columns(name, column, tmp_path, report):
+    evil = "evil\tname"
+    call = assistant("m", [tool_use("a", evil)], model=evil, use=usage(10))
+    write_session(tmp_path, [attachment(evil), call, result("a", 12000)])
+    assert report(name)[0][column] == "evil name"
+
+
+@pytest.mark.parametrize(
+    ("name", "count"),
+    [("debt", "results"), ("growth", "turns"), ("bash-class", "calls")],
+)
+def test_main_session_reports_exclude_spawns(name, count, tmp_path, report):
+    call = assistant("m", [tool_use("a", command="ls")], use=usage(10))
+    for write in (write_session, write_spawn):
+        write(tmp_path, [call, result("a", 12000)])
+    assert sum(int(r[count]) for r in report(name)) == 1
+
+
 # --- debt ----------------------------------------------------------------------
 
 
@@ -200,13 +222,6 @@ def test_debt_excludes_out_of_window_sessions(tmp_path, report):
     assert pick(rows, "model") == [("new",)]
 
 
-def test_debt_tab_in_a_tool_name_cannot_shift_columns(tmp_path, report):
-    write_session(
-        tmp_path, [assistant("m", [tool_use("a", "evil\ttool")]), result("a", 12000)]
-    )
-    assert pick(report("debt"), "tool") == [("evil tool",)]
-
-
 # --- floor and attachments -----------------------------------------------------
 
 
@@ -290,11 +305,6 @@ def test_attachments_mean_and_untyped(tmp_path, report):
     ]
 
 
-def test_attachments_tab_in_a_type_cannot_shift_columns(tmp_path, report):
-    write_session(tmp_path, [attachment("evil\tname", p="x" * 40)])
-    assert pick(report("attachments"), "attachment_type") == [("evil name",)]
-
-
 # --- growth --------------------------------------------------------------------
 
 
@@ -345,10 +355,12 @@ def test_growth_empty_decile_is_a_sentinel_not_a_zero(tmp_path, report):
     assert pick(rows, *columns)[5] == ("1", "2000", "2.0")
 
 
-def test_growth_has_no_ratio_without_a_first_decile(tmp_path, report):
+def test_growth_has_no_ratio_without_a_first_decile_cost(tmp_path, report):
     write_session(tmp_path, billed(9) + billed(1, prefix="z", model="late"))
-    late = [r for r in report("growth") if r["model"] == "late"]
-    assert pick(late, "turns", "growth_vs_first")[9] == ("1", "-")
+    write_session(tmp_path, billed(10, model="free", step=0), name="free")
+    rows = pick(report("growth"), "model", "decile", "turns", "growth_vs_first")
+    assert ("late", "10", "1", "-") in rows  # no first decile at all
+    assert ("free", "1", "1", "-") in rows  # one whose context is zero
 
 
 def test_growth_context_sums_all_three_input_kinds(tmp_path, report):
@@ -361,20 +373,9 @@ def test_growth_context_sums_all_three_input_kinds(tmp_path, report):
     assert first["turns"] == "1"
 
 
-def test_growth_excludes_spawns(tmp_path, report):
-    write_session(tmp_path, billed(2))
-    write_spawn(tmp_path, billed(5, prefix="s"))
-    assert sum(int(r["turns"]) for r in report("growth")) == 2
-
-
 def test_growth_without_stamps_or_model_emits_sentinels(tmp_path, report):
     write_session(tmp_path, [assistant("m", ts=None, model=None, use=usage(10))])
     assert pick(report("growth"), "window_start", "model")[0] == ("-", "-")
-
-
-def test_growth_tab_in_a_model_cannot_shift_columns(tmp_path, report):
-    write_session(tmp_path, billed(1, model="evil\tmodel"))
-    assert report("growth")[0]["model"] == "evil model"
 
 
 # --- prefix --------------------------------------------------------------------
@@ -428,9 +429,8 @@ def test_prefix_window_tests_the_dispatch_turn(tmp_path, report):
 
 def test_prefix_groups_by_model(tmp_path, report):
     for model, size in (("beta", 200), ("alpha", 100)):
-        write_spawn(
-            tmp_path, [assistant("m", model=model, use=usage(size))], name=model
-        )
+        first = assistant("m", model=model, use=usage(size))
+        write_spawn(tmp_path, [first], name=model)
     assert pick(report("prefix"), "model", "median_prefix") == [
         ("alpha", "100"),
         ("beta", "200"),

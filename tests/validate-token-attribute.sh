@@ -87,7 +87,7 @@ unset _pad
 
 test_end_to_end_rows_are_exact() {
     # Through the shim, so its exec and argument pass-through are covered too.
-    local out rc first
+    local out rc first turns
     set +e
     out="$(command bash "$TA_SH" debt --root "$CORPUS" \
         --since 2026-08-23T00:00:00Z --until 2026-08-24T00:00:00Z 2>&1)"
@@ -103,7 +103,11 @@ test_end_to_end_rows_are_exact() {
     run_ta growth --root "$CORPUS"
     first="$(data_rows | command head -1)"
     assert_equals "2026-08-23T09:00:02+00:00	claude-opus-5	1	1	2010	50	20	1.0" "$first" \
-        "two lines of one turn are billed once, end to end"
+        "the growth row carries the turn's own usage"
+    # Summed over every decile: a second billed turn would land in decile 6 and
+    # leave the first row unchanged.
+    turns="$(data_rows | command awk -F'\t' '{n += $4} END {print n}')"
+    assert_equals "1" "$turns" "two lines of one turn are billed once, end to end"
 }
 
 # --- output format -----------------------------------------------------------
