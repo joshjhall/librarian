@@ -281,7 +281,11 @@ _RECIPE_REF = re.compile(
     r"|[;&|({!] *|(then|do|else|if) +)"
     r"@?(?P<tool>just|make) +[A-Za-z_][A-Za-z0-9_-]*"
 )
-_MESSAGE = re.compile(r"^[ \t]*@?(command +)?(echo|printf) ")
+# A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
+_MESSAGE = re.compile(
+    r"^[ \t]*@?(command +)?(echo|printf) "
+    r"""([^"'|;&]|"([^"\\]|\\.)*"|'[^']*')*"""
+)
 _FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
 
 
@@ -295,6 +299,13 @@ def refs(lines: list[str]) -> set[tuple[str, str]]:
         for m in _FILE_REF.finditer(ln):
             found.add(("file", m.group(0)))
     return found
+
+
+def spoken(line: str) -> str:
+    """LINE without the text it only prints; what that text feeds is kept."""
+    rest = _MESSAGE.sub("", line)
+    # A quote left at the front never closed on this line, so it is all message.
+    return "" if rest != line and rest[:1] in ("'", '"') else rest
 
 
 def script(path: str) -> list[str]:
@@ -333,7 +344,7 @@ class Repo:
         return script(name)
 
     def expand(self, lines: list[str]) -> tuple[list[str], bool]:
-        """What LINES run, two levels deep, minus lines that only print.
+        """What LINES run, two levels deep, minus what it only prints.
 
         The flag is True when that is not everything: a script of this repo that
         did not resolve, or something left to follow after the second level.
@@ -351,7 +362,7 @@ class Repo:
             for ref in sorted(new):
                 body = self.resolve(ref)
                 cut = cut or (lost(ref) and not any(map(str.strip, body)))
-                frontier += [ln for ln in body if not _MESSAGE.match(ln)]
+                frontier += map(spoken, body)
             out += frontier
         left = refs(frontier) - seen
         cut = cut or any(

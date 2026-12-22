@@ -301,8 +301,17 @@ lost() { # kind name: a script this repo has, or one reached through `..`
     return 1
 }
 
-# expand TEXT — sets EXPANDED to what TEXT runs, two levels deep, minus lines
-# that only print, and CUT=1 when that is not everything: a script of this repo
+# A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
+MESSAGE="^[ $TAB]*@?(command +)?(echo|printf) "
+MESSAGE_ARGS="([^\"'|;&]|\"([^\"\\\\]|\\\\.)*\"|'[^']*')*"
+
+spoken() { # stdin minus the text it only prints; what that text feeds is kept
+    # A quote left at the front never closed on its line, so it is all message.
+    command sed -E -e "/$MESSAGE/!b" -e "s/$MESSAGE$MESSAGE_ARGS//" -e "/^[\"']/d"
+}
+
+# expand TEXT — sets EXPANDED to what TEXT runs, two levels deep, minus what it
+# only prints, and CUT=1 when that is not everything: a script of this repo
 # that did not resolve, or something left to follow. Globals, because a subshell could return only one.
 expand() {
     local out="" frontier="$1" seen="$NL" new kind name body
@@ -319,8 +328,7 @@ expand() {
         done <<EOF
 $(refs "$frontier" | command sort -u)
 EOF
-        frontier="$(printf '%s\n' "$new" |
-            command grep -vE "^[ $TAB]*@?(command +)?(echo|printf) " || true)"
+        frontier="$(printf '%s\n' "$new" | spoken)"
         out="$out$NL$frontier"
     done
     while read -r kind name; do

@@ -136,6 +136,24 @@ done
 fixture tool-absent "missing-baseline-tool lefthook.yml HIGH"
 without gitleaks lefthook.yml "$CI" bin/install-tools.sh
 
+fixture tool-absent-extends "missing-baseline-tool lefthook.yml MEDIUM"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+printf 'extends:\n  - ../shared.yml\n' >>lefthook.yml
+
+fixture hook-script-too-deep "missing-baseline-tool lefthook.yml MEDIUM"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+edit lefthook.yml 's#bash tests/run_changed.sh#bash tests/run_changed.sh; bash bin/l1.sh#'
+printf 'bash bin/l2.sh\n' >bin/l1.sh
+printf 'bash bin/l3.sh\n' >bin/l2.sh
+printf 'gitleaks detect\n' >bin/l3.sh
+
+# Neither line runs scan.sh, and neither leaves the answer uncertain: one names
+# other files, the other downloads a script this repo does not have.
+fixture tool-absent-near-names "missing-baseline-tool lefthook.yml HIGH"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+printf 'gitleaks detect\n' >bin/scan.sh
+printf '      - run: cat bin/scan.sha256 bin/scan.sh_disabled\n      - run: curl https://example.com/setup.sh | bash\n' >>"$CI"
+
 fixture tool-in-comment-only "missing-baseline-tool lefthook.yml HIGH"
 without gitleaks lefthook.yml "$CI" bin/install-tools.sh
 printf '# gitleaks protect --staged\n' >>lefthook.yml
@@ -153,13 +171,19 @@ fixture ci-check-data-only "missing-ci-check $CI MEDIUM"
 command mv justfile justfile.old
 printf 'lint:\n    dprint check\n    taplo fmt\n    rumdl check .\n    actionlint\n    ruff check\n    shellcheck -x b\n    shfmt -d .\ntest:\n    bash tests/run.sh\nfull:\n    typos\n' >justfile
 without typos bin/install-tools.sh
-printf 'case "$t" in\n    typos) check "typos" ;;\n    typos|x) : ;;\nesac\necho "run just full"\nprintf typos now\nassert_has \\\n    "just full" x\n' >bin/versions.sh
+printf 'case "$t" in\n    typos) check "typos" ;;\n    typos|x) : ;;\nesac\necho "run just full"\necho "first; just full"\necho "a \\" | typos "\necho "open; just full\nprintf typos now\nassert_has \\\n    "just full" x\n' >bin/versions.sh
 printf '      - run: bash bin/versions.sh\n' >>"$CI"
 
 # The same tools really run, each followed by a shell terminator.
 fixture ci-check-terminators ""
 without '(typos|dprint|taplo)' bin/install-tools.sh justfile
 printf 'if true; then typos; fi\n(cd . && dprint)\ntaplo&\n' >bin/checks.sh
+printf '      - run: bash bin/checks.sh\n' >>"$CI"
+
+# A message that feeds or precedes a tool does not hide it.
+fixture ci-check-after-message ""
+without '(typos|dprint|taplo)' bin/install-tools.sh justfile
+printf 'printf "%%s\\n" "a; b" | xargs typos\necho start && dprint check\necho "x | y"; taplo fmt\n' >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A script outside the repo is not read, so it cannot vouch for a tool. It leaves
