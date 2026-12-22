@@ -44,13 +44,16 @@
 # --onto <remote-sha>, `write` adds what the existing record covers to what this
 # run covered, so a follow-up push can still cover the whole PR. A full pass stays
 # scope=full: every path is unchanged since it or in the range just tested.
-# It carries only when --onto is an ancestor of --sha AND the existing record is
-# for one of these two commits:
-#   - exactly --onto. An older ancestor is not enough: a push in between that
-#     left no record (skipped gate, dirty tree, --no-verify) changed paths no hook
-#     tested, and the old record may already list them.
-#   - --sha itself: the hook passed, the push then failed, and this is the retry.
-# So a rewritten push carries nothing, and an unrecorded push ends the chain. A
+# It carries only when the existing record's commit lies between --onto and --sha,
+# both included. Whatever changed after that commit is then in the range this run
+# tested. In practice the record is for:
+#   - --onto itself: the ordinary follow-up push.
+#   - a later commit: the hook passed, the push then failed, and this is the
+#     retry, with or without new commits on top.
+# A record OLDER than --onto is not enough: a push in between that left no record
+# (skipped gate, dirty tree, --no-verify) changed paths no hook tested, and the old
+# record may already list them. So an unrecorded push ends the chain, and a
+# rewritten push, where --onto is not an ancestor of --sha, carries nothing. A
 # record that is missing or cannot be read carries nothing either, and `write`
 # then records this run alone.
 # TRADE-OFF, accepted: stages mapped only to earlier paths are not re-run on later
@@ -245,8 +248,10 @@ carry() {
         return 1
     fi
     read_record || return 1
-    if [ "$REC_SHA" != "$ONTO" ] && [ "$REC_SHA" != "$SHA" ]; then
-        why="the record is for ${REC_SHA:-?}, not $ONTO"
+    if ! is_sha "$REC_SHA" ||
+        ! git -C "$ROOT" merge-base --is-ancestor "$ONTO" "$REC_SHA" 2>/dev/null ||
+        ! git -C "$ROOT" merge-base --is-ancestor "$REC_SHA" "$SHA" 2>/dev/null; then
+        why="the record is for ${REC_SHA:-?}, not between $ONTO and $SHA"
         return 1
     fi
     LC_ALL=C command sort -u "$WANT" "$REC_PATHS" >"$TMP/union" || {

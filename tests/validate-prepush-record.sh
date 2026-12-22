@@ -225,7 +225,7 @@ test_onto_carries_nothing_past_an_unrecorded_push() {
     write feature/x "$SHA1" narrowed "$AB" >/dev/null
     out="$(write feature/x "$SHA3" narrowed "$C" --onto "$SHA2")"
     assert_contains "$out" "rc=0" "the write succeeds"
-    assert_contains "$out" "nothing carried over: the record is for $SHA1, not $SHA2" "naming the gap"
+    assert_contains "$out" "nothing carried over: the record is for $SHA1, not between $SHA2 and $SHA3" "naming the gap"
     assert_contains "$(covers feature/x "$SHA3" "$C")" "rc=0" "this run's own paths are covered"
     assert_contains "$(covers feature/x "$SHA3" "$A")" "rc=1" "a path the older record lists is not"
     write feature/x "$SHA1" full "$EMPTY" >/dev/null
@@ -248,6 +248,17 @@ test_a_retried_push_keeps_its_coverage() {
     write feature/x "$SHA2" narrowed "$C" --onto "$SHA1" >/dev/null
     write feature/x "$SHA2" narrowed "$C" --onto "$SHA1" >/dev/null
     assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=0" "the retry does not lose what the first try carried"
+    # The same failed push, then a new commit before the next try.
+    write feature/x "$SHA3" narrowed "$C" --onto "$SHA1" >/dev/null
+    assert_contains "$(covers feature/x "$SHA3" "$ABC")" "rc=0" "nor does a retry with a commit on top"
+}
+
+test_onto_ignores_a_record_off_the_pushed_range() {
+    # Hook passed on SIDE, its push failed, and SHA2 is pushed instead.
+    write feature/x "$SIDE" full "$EMPTY" >/dev/null
+    assert_contains "$(write feature/x "$SHA2" narrowed "$C" --onto "$SHA1")" "nothing carried over: the record is for $SIDE" \
+        "a discarded sibling commit's record is refused"
+    assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=1" "and its full pass does not carry"
 }
 
 test_onto_an_unusable_record_records_this_run_alone() {
@@ -378,6 +389,7 @@ run_test test_onto_with_a_full_pass "write --onto: full and narrowed passes comb
 run_test test_onto_carries_nothing_past_an_unrecorded_push "write --onto: an unrecorded push in between ends the chain"
 run_test test_onto_carries_nothing_over_a_rewrite "write --onto: a rewritten push carries nothing"
 run_test test_a_retried_push_keeps_its_coverage "write --onto: a retried push keeps its coverage"
+run_test test_onto_ignores_a_record_off_the_pushed_range "write --onto: a discarded commit's record carries nothing"
 run_test test_onto_an_unusable_record_records_this_run_alone "write --onto: an unusable record falls back to this run alone"
 run_test test_write_does_not_run_the_pre_push_hook "write: does not re-enter the pre-push hook"
 run_test test_write_deletes_only_records_of_gone_branches "write: deletes records of gone branches, nothing else"
