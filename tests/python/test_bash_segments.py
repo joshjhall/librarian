@@ -100,7 +100,20 @@ def writes(command: str) -> bool:
             [["case", "x", "in"], ["c"], ["esac"], ["a", "$()"]],
         ),
         ("case x in esac; a", [["case", "x", "in"], ["esac"], ["a"]]),
-        ("case x in\na; b", [["case", "x", "in"], ["a"], ["b"]]),
+        (
+            "a $(case x in b) case y in c) d;; esac;; e) f;; esac) g",
+            [
+                ["case", "x", "in"],
+                ["case", "y", "in"],
+                ["d"],
+                ["esac"],
+                ["f"],
+                ["esac"],
+                ["a", "$()", "g"],
+            ],
+        ),
+        # Unterminated, and read only once.
+        ("case x in $(a b)", [["case", "x", "in"], ["a", "b"]]),
         (
             "for case in b; do c; done",
             [["for", "case", "in", "b"], ["do", "c"], ["done"]],
@@ -111,19 +124,21 @@ def writes(command: str) -> bool:
         # Operators inside a test do not start a command.
         ("[[ x =~ (a|b) && c ]] | d", [[*"[[ x =~ ( a | b ) & & c ]]".split()], ["d"]]),
         ("[[ x ||\n $(a) ]]; b", [["a"], ["[[", "x", "|", "|", "$()", "]]"], ["b"]]),
+        ("a $([[ (b) ]] && c) d", [[*"[[ ( b ) ]]".split()], ["c"], ["a", "$()", "d"]]),
         ("[[ a;\nb", [["[[", "a"], ["b"]]),
         # Array elements are data too.
         ("x=(a 'b)' # c)\n d); e", [["x="], ["e"]]),
         ("x=(# don't\n a#b); c", [["x="], ["c"]]),
         ("x=('' \"\" ')'); c", [["x="], ["c"]]),
         ("x=(''); c", [["x="], ["c"]]),
-        ("x+=($(a) <(b)) c", [["a"], ["b"], ["x+=", "c"]]),
+        ("x+=($(a) <(b) >(c)) d", [["a"], ["b"], ["c"], ["x+=", "d"]]),
         ("a $(b case) c", [["b", "case"], ["a", "$()", "c"]]),
         # Redirects leave no words behind.
         ("a 2>f b", [["a", "b"]]),
         ("a 2 >f", [["a", "2"]]),
         ("a <f b", [["a", "b"]]),
         ("a <<<'b c' d", [["a", "d"]]),
+        ("a <<<x\nb\n\nc", [["a"], ["b"], ["c"]]),
         # Unterminated input is read to its end.
         ("a 'b", [["a", "b"]]),
         ('a "b', [["a", "b"]]),
@@ -230,6 +245,8 @@ def test_not_a_file_write(command):
         ("a $(b <<E\nc > d\nE) e\nf", [["b"], ["a", "$()", "e"], ["f"]]),
         ("a $(b <<-E\nc\n\tE)\nf", [["b"], ["a", "$()"], ["f"]]),
         ("a `b <<E\nc\nE`\nf", [["b"], ["a", "$()"], ["f"]]),
+        # A closed heredoc does not start again.
+        ("a <<E\nb\nE\nc\nd\nE", [["a"], ["c"], ["d"], ["E"]]),
         # Without a delimiter line, `<<` was not a heredoc.
         ("a <<E\nb", [["a"], ["b"]]),
         ("let x<<=1\na", [["let", "x"], ["a"]]),
@@ -259,6 +276,13 @@ def test_the_write_belongs_to_its_own_command():
 def test_deep_nesting_does_not_overflow_the_stack(opener):
     # What precedes the deep part is still reported.
     assert ["first"] in words("first; " + opener * 5000)
+
+
+# Each once took time that doubled per level or grew with the square of the length.
+@pytest.mark.parametrize("opener", ["case x in $(", "case x in ", "a <<E\n", "((a) ("])
+def test_repeated_unterminated_openers_are_not_reread(opener):
+    segments = seg.split_commands(opener * 40)
+    assert 0 < len(segments) <= 80
 
 
 def test_ordinary_nesting_is_read_to_the_bottom():

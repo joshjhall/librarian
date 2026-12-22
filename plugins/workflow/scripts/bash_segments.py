@@ -59,6 +59,7 @@ class _Scanner:
         self.segments: list[Segment] = []
         self.not_arithmetic: set[int] = set()  # where a `((` is two subshells
         self.heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs)
+        self.unclosed: set[tuple[str, bool, str]] = set()  # heredocs with no end
 
     def at(self, prefix: str) -> bool:
         return self.text.startswith(prefix, self.pos)
@@ -274,7 +275,7 @@ class _Scanner:
         while self.pos < len(self.text) and not self.at(")"):
             if self.at("#"):
                 self.skip_comment()
-            elif self.at("<("):
+            elif self.at("<(") or self.at(">("):
                 self.redirect()
             elif self.text[self.pos] in WORD_BREAKS:
                 self.pos += 1
@@ -284,7 +285,11 @@ class _Scanner:
         self.pos += 1
 
     def skip_case_pattern(self) -> None:
-        """Skip a `case` pattern and its `)`. Stays put at `esac`, or with no `)`."""
+        """Skip a `case` pattern and its `)`, or nothing at `esac`.
+
+        With no `)` this reads to the end, never back: a rescan would double the
+        work at each nested `case`, and Bash rejects such a command anyway.
+        """
         while self.pos < len(self.text):
             if self.at("#"):
                 self.skip_comment()
@@ -292,15 +297,14 @@ class _Scanner:
                 self.pos += 1
             else:
                 break
-        start = self.pos
-        after = self.text[start + 4 : start + 5]
+        after = self.text[self.pos + 4 : self.pos + 5]
         if self.at("esac") and (after in WORD_BREAKS or after == self.closer):
             return
         if self.at("("):
             self.pos += 1
         while self.pos < len(self.text) and not self.at(")"):
             self.part([])
-        self.pos = self.pos + 1 if self.at(")") else start
+        self.pos += 1
 
     def skip_arithmetic(self) -> bool:
         """Skip a `((...))`, where `>` compares and `<<` shifts.
@@ -344,7 +348,8 @@ class _Scanner:
         probably a shift (`let x<<=1`), and skipping would hide all that follows.
         """
         for delimiter, strip_tabs in self.heredocs:
-            pos = self.pos
+            key = (delimiter, strip_tabs, self.closer)
+            pos = len(self.text) if key in self.unclosed else self.pos
             while pos < len(self.text):
                 end = self.find_or_end("\n", pos)
                 line = self.text[pos:end]
@@ -357,6 +362,8 @@ class _Scanner:
                     self.pos = end - len(body) + len(delimiter)
                     break
                 pos = end + 1
+            else:
+                self.unclosed.add(key)
         self.heredocs.clear()
 
     def find_or_end(self, needle: str, start: int | None = None) -> int:
