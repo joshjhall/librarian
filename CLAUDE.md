@@ -453,39 +453,32 @@ leg, `--parallel` runs every leg at once on this box (`just test-parallel`), and
 `--changed-files FILE` narrows the run (the pre-push hook's mode, below). Four
 things to know:
 (1) **Add a stage to exactly one shard**, never to `run-all.sh`.
-(2) **`tests/validate-shards.sh` fails closed in four directions** — an unlisted
-shard on disk, a listed shard that is missing, a stage claimed twice, and any
-`tests/*.sh` gate dispatched by **no** shard. The last is the one sharding
-newly makes possible: with N lists a renamed gate can stop running while every
-shard stays green, and each direction has a negative fixture proving it fires.
+(2) **`tests/validate-shards.sh` fails closed in five directions**: an unlisted
+shard on disk, a listed shard that is missing, a stage claimed twice, any
+`tests/*.sh` gate dispatched by **no** shard, and a `ci.yml` or `release.yml`
+matrix that differs from `SHARDS` (#1332). The last two are what sharding newly
+makes possible: a renamed gate or an unlisted leg can stop running while every
+shard stays green. Each direction has a negative fixture proving it fires.
 It runs as a stage in **every** shard, because the shard that owns a gate is
 exactly the shard that might not be running.
-(3) **The split is bounded by its largest stage, and #964 balanced it to that
-floor.** Shell portability is indivisible and is essentially its whole leg (335s
-of 337s in run 34187725583; every other stage in that leg costs 0–1s), so
-`10-portability` sets the floor no matter how the rest is arranged. That bound is
-**structural, not a number**: the stage's own runtime varies ~8% run to run on
-identical code, so never carry one figure forward as fixed — and never pair a
-stage time with a leg total from a *different* run, since the pre-#964 samples
-came from a leg that still held four more gates. (The 547s this file used to
-quote was the pre-sharding **serial** run — same stage, different context, not
-comparable either.) The three legs now sit within
-~90s of each other (337 / 350 / 260s measured post-move, run 34187725583; CI
-wall clock 542s → 370s) — absolute numbers are runner-dependent and swing ±30%
-between runs, so compare sums within one run, never across two. Which means
-`30-scanners` is **no longer the free slot for a new heavy gate**; re-measure all
-three sums before adding one, and note that five stages live there for balance
-rather than theme (tagged at their call sites). Two things #964 measured that are
-easy to re-derive wrongly: per-leg **setup is 17–22s, not ~120s** (the larger
-figure double-counts runner queue time, which is why per-shard conditional setup
-was rejected — it would save seconds and risks a shard silently losing a linter,
-the #538/#571 inert-gate shape); and **that** rebalance had to move stages out of
-`10-portability`, because while it held the 522s leg no change to the other two
-could move wall clock at all. That is spent now — the legs are close, so the next
-rebalance is an ordinary three-way comparison, bounded only by the
-Shell-portability stage being indivisible. If a shard nears its `timeout-minutes`,
-re-balance or add a shard — do **not** raise the cap, which is what #834
-and #932 each did before this split.
+(3) **The split is bounded by its largest stage.** Shell portability is
+indivisible and is essentially its whole leg (554s of 557s in run 50941280588),
+so `10-portability` sets the floor however the rest is arranged. That bound is
+**structural, not a number**: each leg gets its own runner, and the stage read
+464–704s across same-day runs. Compare sums within one run, never across two,
+and never pair a stage time with another run's leg total. #1332 added
+`40-delivery` when `20-golem` reached 1041s of its 1200s cap (run 50945669159);
+run 50941280588's stages, re-summed under the new split, give 557 / 594 / 606 /
+544s. Measured runs, before and after, are in
+`docs/verification/shard-balance-e2e-1332.md`. **No shard is a free slot for a
+heavy gate**: re-measure all four sums before adding one. Four stages live in
+`30-scanners` for balance rather than theme (tagged at their call sites). Setup is
+not the lever: #964 measured it at 17–22s per leg, not ~120s (the larger figure
+includes runner queue time), and per-shard conditional setup risks a shard
+silently losing a linter, the #538/#571 inert-gate shape. If a shard nears its
+`timeout-minutes`, re-balance or add a shard; do **not** raise the cap, which is
+what #834 and #932 each did before this split. A new shard needs its file, a
+`SHARDS` entry, and a line in both workflow matrices.
 (4) **Six gates `sed`-slice functions out of `run-all.sh`** by the anchor
 `/^name() {/,/^}/` (`validate-lint-gates`, `validate-skip-visibility`,
 `validate-run-all-reporting`, `validate-okf-bundle-gate`,
@@ -499,7 +492,7 @@ it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step is
 `bin/prepush-quality-gates.sh`, globbed to `plugins/**`, `tests/**`, and
 `.github/workflows/**`. It reads the pushed refs from git's stdin, lists the
 paths the push changes, and runs `tests/run-all.sh --parallel --changed-files
-<list>`: only the stages those paths can affect, with all three shards at once.
+<list>`: only the stages those paths can affect, with all the shards at once.
 The range is `<remote-sha>..<local-sha>` only for a **fast-forward**. A
 rewritten push (rebase + `--force-with-lease`, so the remote tip is not an
 ancestor) diffs from the merge-base with the base ref, like a new branch does

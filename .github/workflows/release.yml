@@ -53,9 +53,10 @@ jobs:
           - 10-portability
           - 20-golem
           - 30-scanners
-    # 20, mirroring ci.yml's per-shard cap and its derivation: the legs sit
-    # within ~90s of each other, so this is ~3x headroom on every leg. The cap
-    # bounds a HANG; it does not ration normal growth.
+          - 40-delivery
+    # 20, mirroring ci.yml's per-shard cap and its derivation. The cap bounds a
+    # HANG; it does not ration normal growth. validate-shards.sh fails if this
+    # list differs from run-all.sh's SHARDS manifest.
     timeout-minutes: 20
     permissions:
       contents: read

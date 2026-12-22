@@ -1,30 +1,16 @@
 # shellcheck shell=bash
-# Scanner, detector, contract and prose stages, plus five balance-motivated
-# arrivals (#960, re-balanced #964).
+# Scanner, detector, contract and prose stages, plus four balance-motivated
+# arrivals (#960, re-balanced #964 and #1332).
 #
-# The long tail: ~175s across the check-* detector fixtures, the skill and agent
-# structural gates, the doc/prose budgets and the manifest sync checks. No
-# single stage here dominates.
+# The long tail: the check-* detector fixtures, the skill and agent structural
+# gates, the doc/prose budgets and the manifest sync checks. The two largest
+# stages, shellcheck (145s) and the bash<->python differential (134s, both run
+# 50941280588), are here for balance, not theme.
 #
-# THIS SHARD NO LONGER ABSORBS NEW GATES FOR FREE. That was true when it ran
-# 175s against a 522s critical path; #964 spent that slack deliberately, moving
-# 157s off 10-portability and 21s off 20-golem. Measured after the move
-# (run 34187725583): 337 / 350 / 260s, i.e. the three legs within ~90s of each
-# other instead of ~347s. The headroom that made this the safe place to add a
-# gate is the same headroom the re-balance consumed — so measure the three sums
-# before adding anything substantial here, and do not treat this header's old
-# promise as still operative.
-#
-# TREAT ANY ABSOLUTE NUMBER HERE AS RUNNER-DEPENDENT. The same stages measured
-# 88s/52s pre-move and 59s/34s post-move (differential/shellcheck) with no code
-# change between them, so a ±30% swing between runs is normal. What is stable is
-# the ORDERING and the fact that no leg dominates; re-measure before concluding a
-# shard has grown, and compare sums within one run, never across two.
-#
-# FIVE STAGES BELOW ARE HERE FOR BALANCE, NOT THEME. They are tagged
-# individually at their call sites. Do not reunite them with their thematic
-# siblings in 10-portability without re-measuring: that grouping is exactly what
-# #964 traded away, and it cost ~157s of wall clock per CI run.
+# NO SHARD ABSORBS A HEAVY GATE FOR FREE. Measure all four leg sums within one
+# run before adding one, and never compare across runs: this shard's sum ranged
+# 580-852s over five pre-#1332 runs with little code change, because each leg
+# gets its own runner. Numbers: docs/verification/shard-balance-e2e-1332.md.
 #
 # SOURCED by tests/run-all.sh (and by tests/validate-shards.sh with a stub
 # run_stage), never executed — hence no shebang. Sourcing with a stub run_stage
@@ -213,7 +199,7 @@ run_stage "Prose classifier extension tables" bash "$SCRIPT_DIR/lint-classifier-
 # Deliberately stated as a shape rather than a number — measured 2026-09-17 it
 # ranged 6s idle to 36s under load (three concurrent sessions, load avg ~7) for
 # byte-identical code, so any single figure carried forward here would be wrong
-# most of the time. Re-measure all three legs, in one run, before adding another
+# most of the time. Re-measure all four legs, in one run, before adding another
 # heavy gate to this shard — per this shard's header.
 run_stage "Analyzer-crash guards on lint gates" bash "$SCRIPT_DIR/validate-analyzer-guards.sh"
 run_stage "check-* deterministic coverage tool" bash "$SCRIPT_DIR/validate-patterns-coverage.sh"
@@ -232,18 +218,11 @@ run_stage "Memory baseline pre-commit guard" bash "$SCRIPT_DIR/validate-check-me
 
 # --- Balance-motivated arrivals (#964) --------------------------------------
 #
-# The five stages below do NOT belong to this shard's theme. Four came from
-# 10-portability, where they sat beside the indivisible `Shell portability` stage
-# and made that leg the slowest at 522s; one came from 20-golem. Moving them cut
-# CI wall clock from 542s to 370s (measured, run 34187725583). What remains is
-# the Shell-portability floor, which no further rebalance beats.
-#
-# Each is thematically a language/runtime gate, and each will read as misplaced
-# here. That is the trade #964 made knowingly: theme lost to ~157s per run. If
-# you move one back, re-measure all three shard sums first — this shard has the
-# most slack of the three (260s against 337s and 350s in that run), so it can
-# absorb a stage the others cannot, and moving one OUT of here is the change most
-# likely to cost wall clock.
+# The four stages below do NOT belong to this shard's theme. Three came from
+# 10-portability, where they sat on top of the indivisible `Shell portability`
+# stage; one came from 20-golem. Each will read as misplaced here, and that is
+# the trade #964 made knowingly. If you move one back, re-measure all four leg
+# sums first. (A fifth, `bounded_run behavior`, moved on to 40-delivery in #1332.)
 #
 # None of these sources tests/lib/golem-sandbox.sh, which is why they were
 # eligible to move at all: the worktree-mutating suites must stay together in
@@ -252,17 +231,6 @@ run_stage "Memory baseline pre-commit guard" bash "$SCRIPT_DIR/validate-check-me
 run_stage "Python-port contract + bash parity" bash "$SCRIPT_DIR/validate-python-ports.sh"
 run_stage "Pre-scan bash<->python differential" bash "$SCRIPT_DIR/validate-prescan-differential.sh"
 run_stage "Shellcheck (bundled shell scripts)" bash "$SCRIPT_DIR/lint-shellcheck.sh"
-# Test tiers (#1331): tests/lib/tier.sh resolution, that each tiered gate's SMOKE
-# subset still fires on a defect seeded in a changed file, and the weekly
-# regression-tier.yml's run/report logic (bin/regression-tier.sh).
-run_stage "Test tiers (smoke/full + weekly regression tier)" bash "$SCRIPT_DIR/validate-test-tiers.sh"
-# The BEHAVIOR of bounded_run, not just the byte-sync of its two copies (#961).
-# `bounded-run.sh copy sync` (still in 10-portability) pins that the copies match
-# and depend on no GNU coreutils; neither is a claim that the bound works. That
-# gap is what let a bound that had stopped bounding the CAPTURE sit unnoticed
-# until it cost a 15-minute CI stall. The two are now in different shards — they
-# check different things and neither depends on the other's outcome.
-run_stage "bounded_run behavior (capture bound)" bash "$SCRIPT_DIR/validate-bounded-run.sh"
 run_stage "coverage-driver listener start attempt" bash "$SCRIPT_DIR/validate-cov-listener.sh"
 
 # apt hardening (#983). Two gates over one fix: the lint checks that every
@@ -291,8 +259,7 @@ run_stage "apt-install.sh behavior" bash "$SCRIPT_DIR/validate-apt-install.sh"
 # corpus-CONSUMING gates that #1069/#1071/#1072/#1074 will ship, which key it on
 # fetch-corpora.sh's corpora_present helper.
 #
-# ~1s each, so the three-way leg balance this shard's header warns about is
-# undisturbed.
+# ~1s each, so the leg balance this shard's header warns about is undisturbed.
 run_stage "Measurement corpus citations" bash "$SCRIPT_DIR/lint-measurement-citations.sh"
 run_stage "fetch-corpora.sh behavior" bash "$SCRIPT_DIR/validate-fetch-corpora.sh"
 # .devcontainer/post-create.sh's `.codegraph -> /cache/codegraph` link (#1173):
@@ -304,27 +271,9 @@ run_stage "devcontainer post-create .codegraph link" bash "$SCRIPT_DIR/validate-
 # is absent (CI does not install it; the hook is local). ~1s.
 run_stage "gitleaks config allowlist" bash "$SCRIPT_DIR/validate-gitleaks-config.sh"
 
-# The narrowed + parallel pre-push hook (#1020): the stage selection
-# (tests/lib/narrow.sh), the --parallel shard runner sliced out of run-all.sh,
-# and the bin/prepush-quality-gates.sh wrapper that turns git's pre-push stdin
-# into a change list. Thematically they sit beside 20-golem's run-all reporting
-# gates, but that is the slowest leg; together these cost ~25s, which this
-# shard's slack absorbs (see the header before moving them). None sources
-# golem-sandbox.sh.
-run_stage "pre-push stage narrowing" bash "$SCRIPT_DIR/validate-prepush-narrowing.sh"
-run_stage "run-all --parallel shard runner" bash "$SCRIPT_DIR/validate-run-all-parallel.sh"
-run_stage "pre-push quality-gates wrapper" bash "$SCRIPT_DIR/validate-prepush-quality-gates.sh"
-# The CI-side twin of the pre-push narrowing (#1329): bin/ci-select.sh decides a
-# PR run's full/narrowed mode from the merge-base range via narrow.sh. ~1s.
-run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"
-# Its merge-queue half: plugins/workflow/scripts/ci-full-run.sh, the full run the
-# ship merge step requires on the merge head. Thematically a 20-golem gate (beside
-# the CI-wait loop), placed here for balance like the stages above: 20-golem
-# is the slower leg.
-run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-run.sh"
 # Python unit tests (#1409): pytest over tests/python/ via the pinned uv path,
-# plus the runner's resolution self-tests. Placed in the lightest leg (260s vs
-# 337/350s, run 34187725583); measured locally ~2s with a warm uv cache.
+# plus the runner's resolution self-tests. Measured locally ~2s with a warm uv
+# cache.
 run_stage "Python unit tests (pytest)" bash "$SCRIPT_DIR/validate-pytest.sh"
 run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pin.sh"
 
@@ -332,5 +281,5 @@ run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pin.
 # 0-step cancellation is retried; a real failure, a cancellation after steps
 # ran, another red job, or the last attempt is not) and its workflow's trust
 # shape. Offline with a stubbed gh, ~1s. Its thematic home is 10-portability
-# beside validate-merge-gate, but that is the heaviest leg; this one is lightest.
+# beside validate-merge-gate, but that shard's header asks for no new gates.
 run_stage "bsd-probe no-runner retry" bash "$SCRIPT_DIR/validate-bsd-probe-retry.sh"

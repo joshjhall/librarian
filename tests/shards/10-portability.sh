@@ -1,45 +1,17 @@
 # shellcheck shell=bash
 # The Shell-portability shard: one indivisible stage, and whatever fits beside
-# it (#960, re-balanced #964).
+# it (#960, re-balanced #964 and #1332).
 #
 # THIS SHARD IS SIZED BY ITS FLOOR, NOT BY A THEME. `Shell portability` cannot
-# be subdivided and is essentially the whole leg, so it sets the matrix's LOWER
-# BOUND: no arrangement of the three shards makes the suite finish sooner than
-# that one stage. Every other stage in the leg costs 0-1s (eight of them: the
-# seven listed below plus `Shard partition`, which run-all.sh injects into every
-# shard rather than a shard file declaring it).
+# be subdivided and is essentially the whole leg (554s of 557s in run
+# 50941280588), so no arrangement of the shards finishes sooner than that one
+# stage. The bound is STRUCTURAL, not a number: on near-identical code the stage
+# read 464s, 554s and 704s in three same-day runs, because each leg gets its own
+# runner. Pair a stage time only with a leg total from the same run. Per-run
+# numbers: docs/verification/shard-balance-e2e-1332.md.
 #
-# The bound is STRUCTURAL, not a specific number, and the two must not be mixed.
-# In the post-move composition (run 34187725583) the stage was 335s of a 337s
-# leg — the only same-composition stage/leg pairing measured so far. Two earlier
-# samples, 364s (34166830481) and 357s (34165410091), predate the move and are
-# NOT comparable as a share: that leg still carried the four gates #964 shifted
-# out (+157s), so the stage was ~70% of a ~522s leg. Read across all three, the
-# stage's own runtime varies ~8% on identical code. So the durable claim is "this
-# stage is indivisible and dominates its leg", never "the floor is N seconds".
-# Re-derive per run from its `[ok] Shell portability … (Ns)` line, and pair it
-# only with a leg total from that same run.
-#
-# WHY THE OLDER 547s FIGURE IS NOT COMPARABLE: it came from the PRE-SHARDING
-# serial run, all ~96 stages on one runner. The stage did not get faster, and
-# nothing in #964 touched tests/lint-shell-portability.sh — the measurement
-# context changed, not the code.
-#
-# "Lower bound" is also not "the slowest leg". Post-#964 the legs are close
-# enough (337 / 350 / 260s in run 34187725583) that 20-golem finished last, and
-# which one leads varies with runner speed. This shard is the one that CANNOT get
-# faster; that is the property that matters here.
-#
-# #964 traded away the original grouping deliberately. This shard used to hold
-# every language-level gate (shellcheck, ruff, typos, the bash<->python
-# differential) because they share a theme and a toolchain — a real and readable
-# rationale, but it had this shard at 522s against 376s and 175s, which made the
-# theme cost ~157s of wall clock on every CI run. The four gates that left
-# (differential 88s, shellcheck 52s, python-port 11s, bounded_run 6s) are now in
-# 30-scanners, tagged there as balance-motivated so nobody reunites them by
-# theme without re-measuring. Measured after the move (run 34187725583): the
-# three legs are 337 / 350 / 260s, within ~90s of each other instead of ~347s,
-# and CI wall clock went 542s -> 370s.
+# The other language-level gates (shellcheck, the bash<->python differential,
+# python-port parity) live in 30-scanners for balance, not theme (#964).
 #
 # TIERED (#1331): on a narrowed pre-push the stage runs its SMOKE subset
 # (changed scripts + canaries + every negative fixture, ~5s vs ~300s full; see
@@ -48,12 +20,8 @@
 # above. Those runs bound merge latency, so the balance still matters there. The
 # full sweep also runs weekly in .github/workflows/regression-tier.yml.
 #
-# SO: prefer 30-scanners for a new gate unless it genuinely needs to sit beside
-# Shell portability. Either way measure all three sums within one run first. From
-# run 34187725583 (337 / 350 / 260s): only 13s separates the top two legs, so a
-# stage even that small changes which one finishes last, while 30-scanners sits
-# 77s below this leg and 90s below 20-golem — that gap is its headroom before it
-# becomes the leg that decides the matrix.
+# SO: add nothing heavy here. Any other shard is a better home for a new gate
+# unless it genuinely needs to sit beside Shell portability.
 #
 # SOURCED by tests/run-all.sh (and by tests/validate-shards.sh with a stub
 # run_stage), never executed — hence no shebang. Sourcing with a stub run_stage

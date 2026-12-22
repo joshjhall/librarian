@@ -164,8 +164,8 @@ jobs:
     # The stage list now lives in tests/shards/NN-<area>.sh and each shard runs
     # as its own matrix leg. tests/validate-shards.sh (a stage in EVERY shard)
     # fails the suite if a shard file is unlisted, a listed shard is missing, a
-    # stage is claimed twice, or any tests/*.sh gate is dispatched by no shard —
-    # so the split cannot silently stop running a gate.
+    # stage is claimed twice, any tests/*.sh gate is dispatched by no shard, or
+    # the matrix below (or release.yml's) differs from the SHARDS manifest — so the split cannot silently stop running a gate.
     #
     # fail-fast: false so one red shard does not cancel its siblings. A
     # cancelled leg reports `cancelled`, which merge-gate refuses — turning one
@@ -178,28 +178,20 @@ jobs:
           - 10-portability
           - 20-golem
           - 30-scanners
+          - 40-delivery
     # 20, RE-DERIVED for a shard rather than inherited from the serial job's 40
     # (#960 AC6). The 40 was sized for all ~96 stages on one runner (~22 min).
-    # After #964's re-balance the three legs are within ~90s of each other
-    # (337 / 350 / 260s of stage time, measured on run 34187725583; wall clock
-    # 542s -> 370s), so 20 is now ~3x headroom on every leg rather than ~2x on
-    # the worst one. Absolute stage times are runner-dependent — the same gates
-    # swung ~30% between the before and after runs with no code change — so
-    # re-measure within a single run before concluding a leg has grown.
-    # Left at 20 deliberately: the cap bounds a
-    # hang, and tightening it to track a balanced partition would convert normal
-    # growth into the opaque cancellation described below.
+    # Left at 20 deliberately. #1332 added 40-delivery when 20-golem reached
+    # 1041s of this cap (run 50945669159). The cap bounds a hang; tightening it
+    # to track a balanced partition would convert normal growth into the opaque
+    # cancellation described below.
     #
     # THE FLOOR IS `Shell portability` — indivisible, and essentially the whole
-    # 10-portability leg (335s of 337s in run 34187725583; every other stage in
-    # that leg costs 0-1s). No partition finishes sooner than that one stage, which is
-    # why that leg cannot be balanced DOWN and the other two are balanced up to
-    # it. That is a structural bound, not a fixed number: the stage's own runtime
-    # varies ~8% run to run on identical code. Do not compare a stage time against
-    # a leg total from a DIFFERENT run — the pre-#964 samples came from a leg that
-    # still held four more gates. It is also NOT the same claim as "the slowest
-    # leg": at these margins 20-golem finished last (350s vs 337s), and which leg
-    # leads varies with runner speed.
+    # 10-portability leg (554s of 557s in run 50941280588). No partition
+    # finishes sooner than that one stage. It is a structural bound, not a fixed
+    # number: the stage read 464-704s across same-day runs, since each leg gets
+    # its own runner. Compare legs within one run, never across two. Per-run
+    # numbers: docs/verification/shard-balance-e2e-1332.md.
     #
     # SETUP IS NOT THE LEVER — measured for #964 AC1, because the issue proposed
     # per-shard conditional setup on an estimate of ~120s/leg. Summing every
@@ -1060,7 +1052,8 @@ jobs:
   #
   #   - This job takes ~30-40s wall clock. merge-gate does not start until ~9
   #     MINUTES later, because it also waits on quality-gates, whose
-  #     `10-portability` shard alone is ~10-11 min. The probe finishes long
+  #     `10-portability` shard alone is ~8-12 min (481-730s, runs
+  #     50945669159 and 50945621877). The probe finishes long
   #     inside that window, so promoting it adds ZERO time to the critical path —
   #     a docs-only PR was already waiting on the shard matrix, which strictly
   #     dominates.
