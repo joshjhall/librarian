@@ -16,6 +16,9 @@ How the evidence is read, because it decides what a silent scan means:
   - In text reached by expansion the tool must look INVOKED. Scripts also hold
     tool names as data (a version table, a case label, a message), and those
     would hide a real gap.
+  - Expansion can stop short: a deeper chain, or a script path it cannot resolve
+    (`$SCRIPT_DIR/x.sh`). A tool absent from what WAS read is then MEDIUM. A name
+    the repo does not have (a downloaded installer) does not count as stopping.
 
 The sibling patterns.sh is the portable bash fallback and exec's this file when
 a python3>=3.11 is present. Both emit byte-identical findings.
@@ -271,13 +274,15 @@ def recipe(lines: list[str], tool: str, name: str) -> list[str]:
 
 
 _HOOK_REF = re.compile(r"lefthook run [a-z-]+")
-# Command position only: a message that says "run just lint" runs nothing.
+# Command position only: a message that says "run just lint" runs nothing. A quote
+# may open the command only after a YAML key or dash; in a script it opens data.
 _RECIPE_REF = re.compile(
-    r"(^[ \t]*(- +)?((run|script): *)?|[;&|({!] *|(then|do|else|if) +)"
-    r"@?(just|make) +[A-Za-z_][A-Za-z0-9_-]*"
+    r"(^[ \t]*(- +)?((run|script): *)?|^[ \t]*(- +|(- +)?(run|script): *)[\"']"
+    r"|[;&|({!] *|(then|do|else|if) +)"
+    r"@?(?P<tool>just|make) +[A-Za-z_][A-Za-z0-9_-]*"
 )
 _MESSAGE = re.compile(r"^[ \t]*@?(command +)?(echo|printf) ")
-_FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)")
+_FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
 
 
 def refs(lines: list[str]) -> set[tuple[str, str]]:
@@ -286,7 +291,7 @@ def refs(lines: list[str]) -> set[tuple[str, str]]:
         for m in _HOOK_REF.finditer(ln):
             found.add(("lefthook", m.group(0).split()[-1]))
         for m in _RECIPE_REF.finditer(ln):
-            found.add((m.group(6), m.group(0).split()[-1]))
+            found.add((m.group("tool"), m.group(0).split()[-1]))
         for m in _FILE_REF.finditer(ln):
             found.add(("file", m.group(0)))
     return found
@@ -309,7 +314,8 @@ def has_recipe(lines: list[str], tool: str, name: str) -> bool:
 
 
 class Repo:
-    def __init__(self) -> None:
+    def __init__(self, tracked: list[str]) -> None:
+        self.names = {p.rsplit("/", 1)[-1] for p in tracked}
         self.hook_file = next((f for f in HOOK_FILES if is_file(f)), "")
         self.hooks = clean(self.hook_file) if self.hook_file else []
         self.just = [ln for f in JUST_FILES for ln in clean(f)]
@@ -326,16 +332,32 @@ class Repo:
             return recipe(self.make, kind, name)
         return script(name)
 
-    def expand(self, lines: list[str]) -> list[str]:
-        """What LINES run, two levels deep, minus lines that only print."""
-        out, frontier, seen = [], lines, set()
+    def expand(self, lines: list[str]) -> tuple[list[str], bool]:
+        """What LINES run, two levels deep, minus lines that only print.
+
+        The flag is True when that is not everything: a script of this repo that
+        did not resolve, or something left to follow after the second level.
+        """
+
+        def lost(ref: tuple[str, str]) -> bool:
+            path = ref[1].split("/")
+            return ref[0] == "file" and (path[-1] in self.names or ".." in path)
+
+        out, frontier, seen, cut = [], lines, set(), False
         for _ in range(2):
             new = refs(frontier) - seen
             seen |= new
-            frontier = [ln for ref in sorted(new) for ln in self.resolve(ref)]
-            frontier = [ln for ln in frontier if not _MESSAGE.match(ln)]
+            frontier = []
+            for ref in sorted(new):
+                body = self.resolve(ref)
+                cut = cut or (lost(ref) and not any(map(str.strip, body)))
+                frontier += [ln for ln in body if not _MESSAGE.match(ln)]
             out += frontier
-        return out
+        left = refs(frontier) - seen
+        cut = cut or any(
+            lost(ref) or any(map(str.strip, self.resolve(ref))) for ref in left
+        )
+        return out, cut
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -386,9 +408,9 @@ def has_config(spec: str) -> bool:
 
 
 def scan(table: list[list[str]]) -> None:
-    repo = Repo()
     tracked = _git("-C", ROOT, *"ls-files -z".split()).replace("\0", "\n").split("\n")
     tracked = [p for p in tracked if p and not VENDORED.search(p)]
+    repo = Repo(tracked)
     own = [p for p in tracked if not SCAFFOLD.search(p)]
     slices = {"core"} | {n for n, rx in LANG.items() if any(map(rx.search, own))}
     has_code = any(map(CODE.search, own))
@@ -396,7 +418,7 @@ def scan(table: list[list[str]]) -> None:
     # --- hooks ---
     others = [f for f in OTHER_HOOKS if is_file(f)]
     hook_own = repo.hooks + [ln for f in others for ln in clean(f)]
-    hook_run = repo.expand(hook_own)
+    hook_run, hook_cut = repo.expand(hook_own)
     hook_target = repo.hook_file or "lefthook.yml"
     # `extends`/`remotes` pull in config this scan cannot see.
     hook_opaque = any(re.match(r"(extends|remotes?):", ln) for ln in repo.hooks)
@@ -436,12 +458,12 @@ def scan(table: list[list[str]]) -> None:
             f".github/actions/{name}/action.yaml",
         ]
     ci_own = [ln for f in ci_files + parts for ln in clean(f)]
-    ci_run = repo.expand(ci_own)
+    ci_run, ci_cut = repo.expand(ci_own)
     if has(ci_own + ci_run, PRE_COMMIT_RX):
         ci_own += clean(OTHER_HOOKS[0])
-        ci_run = repo.expand(ci_own)
+        ci_run, ci_cut = repo.expand(ci_own)
     ci_text = ci_own + ci_run
-    ci_opaque = any(
+    ci_opaque = ci_cut or any(
         re.match(r"include:", ln)
         or re.search(r"uses: *[^ .][^ ]*/[.]github/workflows/", ln)
         for ln in ci_own
@@ -482,7 +504,7 @@ def scan(table: list[list[str]]) -> None:
                     "missing-baseline-tool",
                     f"{tool} is in neither the hooks nor CI: add it to the {stage}"
                     f" stage of {hook_target} and to CI lint [{ref}]",
-                    "MEDIUM" if hook_opaque or ci_opaque else "HIGH",
+                    "MEDIUM" if hook_opaque or hook_cut or ci_opaque else "HIGH",
                 )
                 continue
             if ci_lint and not in_ci and where == "hooks+ci":
@@ -504,7 +526,7 @@ def scan(table: list[list[str]]) -> None:
 
     # --- tests ---
     prepush = section(repo.hooks, STAGES[2])
-    prepush += repo.expand(prepush)
+    prepush += repo.expand(prepush)[0]
     entry = next((f for f in TEST_ENTRIES if is_file(f)), "")
     if not entry and has_recipe(repo.just, "just", "test"):
         entry = "just test"

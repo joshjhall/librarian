@@ -256,8 +256,9 @@ has_recipe() { # text tool name: the recipe exists; a comment-only body does not
     matches "$(recipe "$1" "$2" "$3")" '[^[:space:]]'
 }
 
-# Command position only: a message that says "run just lint" runs nothing.
-RECIPE_REF="(^[ $TAB]*(- +)?((run|script): *)?|[;&|({!] *|(then|do|else|if) +)@?(just|make) +[A-Za-z_][A-Za-z0-9_-]*"
+# Command position only: a message that says "run just lint" runs nothing. A quote
+# may open the command only after a YAML key or dash; in a script it opens data.
+RECIPE_REF="(^[ $TAB]*(- +)?((run|script): *)?|^[ $TAB]*(- +|(- +)?(run|script): *)[\"']|[;&|({!] *|(then|do|else|if) +)@?(just|make) +[A-Za-z_][A-Za-z0-9_-]*"
 
 refs() { # text -> "kind name" per thing the text runs
     printf '%s\n' "$1" | command grep -oE 'lefthook run [a-z-]+' |
@@ -265,8 +266,8 @@ refs() { # text -> "kind name" per thing the text runs
     printf '%s\n' "$1" |
         command grep -oE "$RECIPE_REF" |
         command sed -E 's/^.*(just|make) +([^ ]*)$/\1 \2/' || true
-    printf '%s\n' "$1" | command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash)' |
-        command sed 's/^/file /' || true
+    printf '%s\n' "$1" | command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash)([^A-Za-z0-9_]|$)' |
+        command sed -E -e 's/[^A-Za-z0-9_]$//' -e 's/^/file /' || true
 }
 
 script() { # a repo script named as $1; `$ROOT/x.sh` arrives as `ROOT/x.sh`
@@ -293,15 +294,28 @@ resolve() { # kind name
     esac
 }
 
-expand() { # text -> what it runs, two levels deep, minus lines that only print
-    local out="" frontier="$1" seen="$NL" new kind name
+lost() { # kind name: a script this repo has, or one reached through `..`
+    [ "$1" = file ] || return 1
+    case "/$2/" in */../*) return 0 ;; esac
+    case "$NL$NAMES$NL" in *"$NL${2##*/}$NL"*) return 0 ;; esac
+    return 1
+}
+
+# expand TEXT — sets EXPANDED to what TEXT runs, two levels deep, minus lines
+# that only print, and CUT=1 when that is not everything: a script of this repo
+# that did not resolve, or something left to follow. Globals, because a subshell could return only one.
+expand() {
+    local out="" frontier="$1" seen="$NL" new kind name body
+    CUT=0
     for _ in 1 2; do
         new=""
         while read -r kind name; do
             [ -n "$name" ] || continue
             case "$seen" in *"$NL$kind $name$NL"*) continue ;; esac
             seen="$seen$kind $name$NL"
-            new="$new$NL$(resolve "$kind" "$name")"
+            body="$(resolve "$kind" "$name")"
+            case "$body" in *[![:space:]]*) ;; *) if lost "$kind" "$name"; then CUT=1; fi ;; esac
+            new="$new$NL$body"
         done <<EOF
 $(refs "$frontier" | command sort -u)
 EOF
@@ -309,7 +323,17 @@ EOF
             command grep -vE "^[ $TAB]*@?(command +)?(echo|printf) " || true)"
         out="$out$NL$frontier"
     done
-    printf '%s\n' "$out"
+    while read -r kind name; do
+        [ -n "$name" ] || continue
+        case "$seen" in *"$NL$kind $name$NL"*) continue ;; esac
+        if lost "$kind" "$name" || matches "$(resolve "$kind" "$name")" '[^[:space:]]'; then
+            CUT=1
+            break
+        fi
+    done <<EOF
+$(refs "$frontier" | command sort -u)
+EOF
+    EXPANDED="$out"
 }
 
 # A name can reach the `file` column, where a tab or newline in it would forge a
@@ -368,6 +392,7 @@ has_config() { # `a|b|file:text`
 # --- inventory ---------------------------------------------------------------
 TRACKED="$(command git -C "$ROOT" ls-files -z | command tr '\0' '\n' |
     command grep -vE '(^|/)(vendor|node_modules|third_party|[.]?venv|dist|build)/' || true)"
+NAMES="$(printf '%s\n' "$TRACKED" | command sed 's#.*/##')"
 # The baseline's own scaffold must not make a repo "a shell repo".
 OWN="$(printf '%s\n' "$TRACKED" |
     command grep -vE '^(tests/run[.]sh|tests/conftest[.]py|bin/install-tools[.]sh|bin/ruff-version[.]sh)$' || true)"
@@ -393,7 +418,9 @@ MAKE="$(clean Makefile makefile GNUmakefile)"
 # a missing tool.
 other_hook="$(first_file .pre-commit-config.yaml .husky/pre-commit .husky/commit-msg .husky/pre-push)"
 hook_own="$HOOKS$NL$(clean .pre-commit-config.yaml .husky/pre-commit .husky/commit-msg .husky/pre-push)"
-hook_run="$(expand "$hook_own")"
+expand "$hook_own"
+hook_run="$EXPANDED"
+hook_cut="$CUT"
 hook_target="${HOOK_FILE:-lefthook.yml}"
 # `extends`/`remotes` pull in config this scan cannot see.
 hook_cert=HIGH
@@ -436,14 +463,16 @@ for f in "$ROOT"/.github/actions/*/action.yml "$ROOT"/.github/actions/*/action.y
     parts="$parts$NL$f"
 done
 ci_own="$(clean_list "$ci_files$NL$parts")"
-ci_run="$(expand "$ci_own")"
-if has "$ci_own$NL$ci_run" "$PRE_COMMIT_RX"; then
+expand "$ci_own"
+if has "$ci_own$NL$EXPANDED" "$PRE_COMMIT_RX"; then
     ci_own="$ci_own$NL$(clean .pre-commit-config.yaml)"
-    ci_run="$(expand "$ci_own")"
+    expand "$ci_own"
 fi
+ci_run="$EXPANDED"
+ci_cut="$CUT"
 ci_text="$ci_own$NL$ci_run"
 ci_cert=HIGH
-if matches "$ci_own" '^include:|uses: *[^ .][^ ]*/[.]github/workflows/'; then ci_cert=MEDIUM; fi
+if [ "$ci_cut" -eq 1 ] || matches "$ci_own" '^include:|uses: *[^ .][^ ]*/[.]github/workflows/'; then ci_cert=MEDIUM; fi
 
 # Rows that apply to this repo: its slices, its CI platform.
 checked="$(
@@ -469,7 +498,7 @@ fi
 
 # --- tools --- (with neither hooks nor CI lint, the rows above say it once)
 tool_cert=HIGH
-if [ "$hook_cert" = MEDIUM ] || [ "$ci_cert" = MEDIUM ]; then tool_cert=MEDIUM; fi
+if [ "$hook_cut" -eq 1 ] || [ "$hook_cert" = MEDIUM ] || [ "$ci_cert" = MEDIUM ]; then tool_cert=MEDIUM; fi
 if [ -n "$HOOK_FILE$other_hook" ] || [ "$ci_lint" -eq 1 ]; then
     while IFS="$TAB" read -r tool pattern config need where stage ref; do
         in_hooks=0
@@ -497,7 +526,10 @@ fi
 
 # --- tests -------------------------------------------------------------------
 prepush="$(section "$HOOKS" pre-push)"
-[ -z "$prepush" ] || prepush="$prepush$NL$(expand "$prepush")"
+if [ -n "$prepush" ]; then
+    expand "$prepush"
+    prepush="$prepush$NL$EXPANDED"
+fi
 entry="$(first_file tests/run.sh tests/run-all.sh tests/run_all.sh test/run.sh test/run-all.sh test/run_all.sh)"
 if [ -z "$entry" ] && has_recipe "$JUST" just test; then entry="just test"; fi
 if [ -z "$entry" ] && has_recipe "$MAKE" make test; then entry="make test"; fi

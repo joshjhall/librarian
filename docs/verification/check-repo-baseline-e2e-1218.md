@@ -42,6 +42,14 @@ containers. Both runtimes agreed, so parity did not show it; the prediction did.
 
 The `ci-check-data-only` fixture pins both.
 
+## Re-run after review
+
+VERIFIED — live, 2026-12-22, after three review cycles changed the matching.
+Both repos give the same rows as above, from both runtimes. One draft fix did
+lose librarian's dprint and taplo rows: it read a quoted `"just lint"` in a
+script as a call. This run caught it, no fixture did, and `ci-check-data-only`
+now holds that case.
+
 ## Known silence
 
 The rendered scaffold installs conform in CI but never runs it there. An install

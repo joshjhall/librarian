@@ -219,8 +219,9 @@ prompt:
 
 When `create_label` is `true` (used for project-scanner labels not in
 metadata.yml, and for `audit/missing-baseline`), the issue-writer creates the label before filing:
-`gh label create <label> --color 1D76DB --force` (GitHub) or
-`glab label create <label> --color '#1D76DB'` (GitLab).
+`gh label create <label> --color 1D76DB` (GitHub) or
+`glab label create <label> --color '#1D76DB'` (GitLab). An "already exists"
+error is fine: the existing label keeps its color.
 
 ### Expected Output Format
 

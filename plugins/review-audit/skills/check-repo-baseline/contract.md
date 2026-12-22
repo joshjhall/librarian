@@ -15,9 +15,9 @@ compatible_with: "finding-schema.md >= 1.0"
 | Slug                    | Certainty Expectation                                       | Severity Range |
 | ----------------------- | ----------------------------------------------------------- | -------------- |
 | `missing-hook-config`   | HIGH; MEDIUM for a stage when lefthook extends other config | high, medium   |
-| `missing-baseline-tool` | HIGH; MEDIUM when hooks or CI include config not in the repo | high, medium  |
+| `missing-baseline-tool` | HIGH; MEDIUM when hooks or CI use config or scripts the scan could not read to the end | high, medium  |
 | `missing-tool-config`   | HIGH                                                        | low            |
-| `missing-ci-config`     | HIGH; MEDIUM for "no lint" when CI includes remote config   | high           |
+| `missing-ci-config`     | HIGH; MEDIUM for "no lint" on the same condition for CI | high           |
 | `missing-ci-check`      | MEDIUM (CI may reach the tool indirectly)                   | medium         |
 | `missing-test-entry`    | HIGH when absent; MEDIUM when apparently not called         | high, medium   |
 | `missing-baseline-docs` | HIGH when a file is absent; MEDIUM for missing commands     | low            |

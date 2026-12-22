@@ -46,7 +46,7 @@ trap 'command rm -rf "$WORKDIR"' EXIT
 FX="$WORKDIR/fx"
 OUT="$WORKDIR/out"
 command mkdir -p "$FX" "$OUT"
-printf 'README.md\n' >"$WORKDIR/list"
+printf 'README.md\njustfile\n' >"$WORKDIR/list"
 : >"$WORKDIR/empty"
 
 # --- fixtures ----------------------------------------------------------------
@@ -153,7 +153,7 @@ fixture ci-check-data-only "missing-ci-check $CI MEDIUM"
 command mv justfile justfile.old
 printf 'lint:\n    dprint check\n    taplo fmt\n    rumdl check .\n    actionlint\n    ruff check\n    shellcheck -x b\n    shfmt -d .\ntest:\n    bash tests/run.sh\nfull:\n    typos\n' >justfile
 without typos bin/install-tools.sh
-printf 'case "$t" in\n    typos) check "typos" ;;\n    typos|x) : ;;\nesac\necho "run just full"\nprintf typos now\n' >bin/versions.sh
+printf 'case "$t" in\n    typos) check "typos" ;;\n    typos|x) : ;;\nesac\necho "run just full"\nprintf typos now\nassert_has \\\n    "just full" x\n' >bin/versions.sh
 printf '      - run: bash bin/versions.sh\n' >>"$CI"
 
 # The same tools really run, each followed by a shell terminator.
@@ -162,11 +162,37 @@ without '(typos|dprint|taplo)' bin/install-tools.sh justfile
 printf 'if true; then typos; fi\n(cd . && dprint)\ntaplo&\n' >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
-# A script outside the repo is not read, so it cannot vouch for a tool.
-fixture ci-script-outside-repo "missing-baseline-tool lefthook.yml HIGH"
+# A script outside the repo is not read, so it cannot vouch for a tool. It leaves
+# the answer uncertain, as does a chain deeper than the scan follows.
+fixture ci-script-outside-repo "missing-baseline-tool lefthook.yml MEDIUM"
 without gitleaks lefthook.yml "$CI" bin/install-tools.sh
 printf 'gitleaks detect\n' >"$FX/outside.sh"
 printf '      - run: bash ../outside.sh\n' >>"$CI"
+
+fixture ci-script-too-deep "missing-baseline-tool lefthook.yml MEDIUM"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+printf '      - run: bash bin/l1.sh\n' >>"$CI"
+printf 'bash bin/l2.sh\n' >bin/l1.sh
+printf 'bash bin/l3.sh\n' >bin/l2.sh
+printf 'gitleaks detect\n' >bin/l3.sh
+
+# The path is relative to a variable the scan cannot evaluate.
+fixture ci-script-unresolved "missing-baseline-tool lefthook.yml MEDIUM"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+command mkdir -p ci/steps
+printf '      - run: bash ci/all.sh\n' >>"$CI"
+printf 'bash "$SCRIPT_DIR/steps/scan.sh"\n' >ci/all.sh
+printf 'gitleaks detect\n' >ci/steps/scan.sh
+
+fixture ci-no-lint-too-deep "missing-ci-config $CI MEDIUM"
+printf 'jobs:\n  all:\n    steps:\n      - run: bash tests/run.sh\n      - run: just l1\n' >"$CI"
+printf 'echo hi\n' >tests/run.sh
+printf 'l1: l2\nl2: l3\nl3: l4\nl4:\n    dprint check\n' >>justfile
+
+# A quote opens a command after a YAML key; ci-check-data-only has it as data.
+fixture ci-quoted-run ""
+without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh
+edit "$CI" 's/run: (just lint)/run: "\1"/' "s/run: (just test)/run: '\\1'/"
 
 fixture ci-through-just-dir ""
 without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh
@@ -313,6 +339,11 @@ fixture docs-no-test "missing-baseline-docs README.md MEDIUM"
 printf 'Run `just lint` and `just install-hooks`.\n' >README.md
 fixture docs-no-hook "missing-baseline-docs README.md MEDIUM"
 printf 'Run `just lint` and `just test`.\n' >README.md
+fixture docs-none "missing-baseline-docs CLAUDE.md HIGH"
+command rm README.md CLAUDE.md AGENTS.md
+# No README.md: the row goes to the agent doc.
+fixture docs-agent-only "missing-baseline-docs CLAUDE.md MEDIUM"
+command rm README.md
 fixture docs-blank "missing-baseline-docs README.md MEDIUM"
 printf '\n' >README.md
 : >CLAUDE.md
