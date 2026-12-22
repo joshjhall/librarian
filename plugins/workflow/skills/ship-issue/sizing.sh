@@ -645,9 +645,13 @@ while IFS= read -r file; do
     # marked_block_end: last line of the block a marked non-unit item at line
     # ITEM opens, or 0. The awk half of marked_block_end() in the .py primaries:
     # a test attribute over a block macro marks that block and nothing after it
-    # (#1511), up to the first column-zero closer at or before LIMIT.
-    function marked_block_end(src, item, limit,    n) {
-        if (src[item] !~ /[[({][ \t\r]*(\/\/.*)?$/) return 0
+    # (#1511), up to the first column-zero closer at or before LIMIT. Strings go
+    # first, then the comment, so a bracket inside either is not an opener.
+    function marked_block_end(src, item, limit,    n, code) {
+        code = src[item]
+        gsub(/"([^"\\]|\\.)*"/, "", code)
+        sub(/(\/\/|").*/, "", code)
+        if (code !~ /[[({][ \t\r]*$/) return 0
         for (n = item + 1; n <= limit; n++) if (src[n] ~ /^[\])}]/) return n
         return 0
     }

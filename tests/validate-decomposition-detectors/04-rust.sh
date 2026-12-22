@@ -613,6 +613,21 @@ EOF
     assert_fires "$(list_of "$f")" file-length "5 test-excluded" \
         "rust: a trailing marked macro block is test code, what follows is not (#1511)" DECOMP_LOC_WARN=1
 
+    # Which marked items open a block. An unmarked block follows and NO unit
+    # does, so an item misread as an opener takes that block with it.
+    while IFS='|' read -r label excluded between; do
+        command printf 'fn alpha() {}\n\n#[cfg(test)]\n%b\nthread_local! {\n    static X: u32 = 1;\n}\n' "$between" >"$f"
+        assert_fires "$(list_of "$f")" file-length "$excluded test-excluded" \
+            "rust: $label (#1511)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+a marked block in parentheses is excluded|4|lazy!(\n    X\n);
+a marked block in square brackets is excluded|4|table![\n    1,\n];
+a marked block opened after a string with slashes is excluded|4|check!("//", {\n    1\n});
+a marked one-line item leaves the next block alone|0|check!(alpha, 1);
+a bracket ending a trailing comment opens nothing|0|use x; // see (
+a bracket inside a string opens nothing|0|check!("(//");
+EOF
+
     # swift-testing shares the flag, so it shares the rule.
     f="$d/attr.swift"
     while IFS='|' read -r label units between; do
