@@ -55,6 +55,7 @@ def awk_kinds(src: str, tmp_path: Path) -> str:
         ("if X:\r\n\r\n    x = 'a'\r", "knk"),
         ("x = 1 + \\\r\n2", "kc"),
         ("x = 1\n    \f\n    \f# c\n  \v\n  \fy = 1", "knnnn"),
+        ("v = 1\nf = 1", "kk"),
     ],
 )
 def test_kinds(src: str, want: str, tmp_path: Path) -> None:

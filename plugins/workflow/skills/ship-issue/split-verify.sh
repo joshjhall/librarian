@@ -451,7 +451,7 @@ function kind_of(line,   n, i, c, k) {
     sub(/\r$/, "", line)
     if (kq != "") k = "s"
     else if (kd > 0 || kj) k = "c"
-    else k = (line ~ /^[ \t\r]*([#\f\v]|$)/) ? "n" : "k"
+    else k = (line ~ /^[ \t\r]*([#\013\014]|$)/) ? "n" : "k"
     kj = 0
     n = length(line)
     i = 1
