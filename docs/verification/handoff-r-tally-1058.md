@@ -49,6 +49,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1537 | 225858                      | 129            | 4   | state file, tally, ship protocols   |
 | 2026-12-22 | #1537 | 187473                      | 107            | 3   | state file, delta, review protocol  |
 | 2026-12-22 | #1561 | 220583                      | 126            | 5   | skills, state file, PR diff, tally  |
+| 2026-12-22 | #1561 | 175384                      | 100            | 3   | issue, state file, ship protocols   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
