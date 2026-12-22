@@ -30,7 +30,9 @@
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   ready    true | false
 #   reasons  comma-separated, every failed condition; empty when ready:
-#              ci-not-green | ci-other-head | review-not-clean | review-partial
+#              ci-not-green | ci-other-head | ci-required-unverified (ci-wait.sh
+#              passed without seeing a declared required check) | review-not-clean
+#              | review-partial
 #              | review-not-converged | review-other-head
 #   head, ci_head, review_head
 #   review   exact | rebased | none — how the review covers --head
@@ -138,6 +140,9 @@ head_file="${result%.json}.head"
 for f in "$ci_out" "$result" "$head_file"; do
     [ -f "$f" ] && [ -r "$f" ] || die_evidence "cannot read evidence file '$f'"
 done
+# The head is recorded before the cycle runs, so a newer one belongs to a re-run
+# that never wrote its result: this JSON judged some earlier commit.
+[ ! "$head_file" -nt "$result" ] || die_evidence "'$head_file' is newer than '$result' — that cycle has no result yet"
 command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review result"
 
 ci_result="$(field result "$ci_out")"
@@ -163,6 +168,8 @@ add() { reasons="${reasons:+$reasons,}$1"; }
 
 [ "$ci_result" = pass ] || add ci-not-green
 [ "$ci_head" = "$head" ] || add ci-other-head
+# ci-full-run.sh prints no such line; only ci-wait.sh's PAT fallback prints 0.
+if command grep -q '^required_verified=0$' "$ci_out"; then add ci-required-unverified; fi
 [ "${flags% *}" = true ] || add review-not-clean
 [ "${flags#* }" = false ] || add review-partial
 [ "$verdict" = stop ] || add review-not-converged

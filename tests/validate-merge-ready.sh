@@ -37,8 +37,8 @@ ci() {
 }
 # review <clean> <budget_exhausted> <head> [blocking-json]
 review() {
-    command printf '{"blocking":%s,"deferrable":[],"clean":%s,"budget_exhausted":%s}\n' "${4:-[]}" "$1" "$2" >"$RES"
     command printf '%s\n' "$3" >"$SANDBOX/attempt1.head"
+    command printf '{"blocking":%s,"deferrable":[],"clean":%s,"budget_exhausted":%s}\n' "${4:-[]}" "$1" "$2" >"$RES"
 }
 RC=0
 OUT=""
@@ -84,6 +84,10 @@ test_each_failed_half() {
         assert_equals "ci-not-green" "$(val reasons)" "CI result=$r names CI"
     done
     ci pass "$A"
+    command sed 's/^required_verified=-$/required_verified=0/' "$CI" >"$CI.0"
+    review true false "$A"
+    run --head "$A" --verdict stop --ci-out "$CI.0"
+    assert_equals "1 ci-required-unverified" "$RC $(val reasons)" "a pass that never saw the required check"
     review false false "$A"
     run --head "$A" --verdict stop
     assert_equals "1 review-not-clean" "$RC $(val reasons)" "an unclean review"
@@ -119,6 +123,10 @@ test_unreadable_evidence_is_exit_3() {
     command printf '%s\n' "$A" >"$SANDBOX/attempt9.head"
     run --head "$A" --verdict stop --result "$SANDBOX/attempt9.json"
     assert_exit 3 "$RC" "a cycle that wrote its head but no result"
+    review true false "$A"
+    command touch -t 202001010000 "$RES"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "a head recorded after the result was written: the re-run left a stale result"
     review true false "abc123"
     run --head "$A" --verdict stop
     assert_exit 3 "$RC" "an abbreviated reviewed head"
@@ -359,7 +367,10 @@ test_protocol_checks_before_merging() {
 test_protocol_never_arms_past_the_check() {
     local f="$SHIP/merge-step.md"
     assert_file_contains "$f" "Arm on a native queue only, never on the lock path" "the lock path uses the pinned merge"
-    assert_file_contains "$f" "scripts/merge-queue.sh armed {pr}" "a push to an armed PR is checked first"
+    local check push
+    check="$(line_of "$f" 'scripts/merge-queue.sh armed {pr}')"
+    push="$(line_of "$f" 'scripts/merge-queue.sh rebase {base}')"
+    assert_true "[ '${check:-0}' -gt 0 ] && [ '${check:-0}' -lt '${push:-0}' ]" "the rebase push is checked for an armed PR first"
     assert_file_not_contains "$f" '| step 5 with' "no rebase result leads to the arm step"
 }
 

@@ -214,10 +214,14 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    no such ancestor only `MERGE_QUEUE_LOCK_MAX_AGE` reaps it. Pass
    `--owner-pid {pid}` only for a pid that outlives this attempt.
 
-1. **Rebase locally and push with a lease:**
+1. **Check that nothing armed the PR, then rebase locally and push with a
+   lease.** An earlier session or a human may have armed it. Run `rebase` only
+   after `armed` exits `0`; otherwise disarm first (step 5), or on a second exit
+   `3` release and dead-end:
 
    ```bash
-   <skill-base-dir>/../../scripts/merge-queue.sh rebase {base}
+   <skill-base-dir>/../../scripts/merge-queue.sh armed {pr} &&
+     <skill-base-dir>/../../scripts/merge-queue.sh rebase {base}
    ```
 
    The push runs the pre-push suite — run this with `run_in_background` and

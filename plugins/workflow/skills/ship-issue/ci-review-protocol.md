@@ -480,6 +480,7 @@ Do not judge that list from memory. Run the check, which reads the evidence:
 `{head}` is the literal pushed SHA; `{ci_out}` is the output file of the
 background task that ran `ci-wait.sh`. Exit `0` → hand to the merge gate. Exit
 `1` → act on `reasons=`: `ci-*` means wait for or fix CI on this head;
+`ci-required-unverified` is a dead-end for a human, who can see the check;
 `review-other-head` means another trip. Exit `3` → the evidence is missing:
 re-run the wait or the cycle that should have produced it, never merge.
 
