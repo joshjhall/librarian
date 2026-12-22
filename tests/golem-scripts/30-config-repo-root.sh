@@ -287,6 +287,10 @@ test_no_repo_root_is_not_an_empty_fleet() {
             assert_not_contains "$out" "No active golems" "$why: $row does not report an empty fleet"
             assert_not_contains "$out" "No live golem" "$why: $row does not report zero sessions"
         done
+        # An absolute status dir can be read without a root, but the session list cannot.
+        ROOTLESS_STATUS_DIR="$sb/.worktrees/.status" _rootless_in "$sb" "$where" "$path" golem-status.sh
+        assert_exit 2 "$rc" "$why: golem-status exits 2 with an absolute status dir too"
+        assert_not_contains "$out" "No active golems" "$why: an absolute status dir does not report an empty fleet"
         # attach exits 1 for an absent golem too, so the message is what tells a
         # failed lookup from a finished one; the controls below print both.
         _rootless_in "$sb" "$where" "$path" golem-attach.sh 987654
@@ -313,6 +317,7 @@ EOF
 
 # _rootless_in <sandbox> <cwd> <PATH> <script> [args...] — run a script with no
 # orchestrator identity and no reachable tmux server. Sets the caller's out / rc.
+# ROOTLESS_STATUS_DIR overrides the status dir.
 _rootless_in() {
     local sb="$1" cwd="$2" path="$3" script="$4"
     shift 4
@@ -321,7 +326,7 @@ _rootless_in() {
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
             HOME="$sb" PATH="$path" GIT_CEILING_DIRECTORIES="$WORKDIR" \
             TMUX= TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" \
-            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR="${ROOTLESS_STATUS_DIR:-.worktrees/.status}" \
             "$REAL_BASH" "$SCRIPTS/$script" "$@" 2>&1)" || rc=$?
 }
 

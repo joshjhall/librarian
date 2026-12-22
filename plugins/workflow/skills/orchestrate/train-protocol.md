@@ -85,7 +85,7 @@ authorization** layered over the existing pieces: the order is computed by
 
 1. **Ownership.** Train only golems you own: per PR, before the first merge, run
    `${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action train-merge`;
-   exit 4, or a guard that cannot run, drops that PR (`ownership-protocol.md`).
+   any non-zero exit, or a guard that cannot run, drops that PR (`ownership-protocol.md`).
 
 1. **Drive the loop** (loop-until-dry, resumable):
 

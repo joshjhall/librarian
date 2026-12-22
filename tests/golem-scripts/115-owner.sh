@@ -505,6 +505,9 @@ test_owner_prose_writes_name_the_guard() {
             "$f spells the guard with its resolvable plugin-root path"
         assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "a guard that cannot run" \
             "$f says a guard that cannot run stops the write"
+        # Exit 2 (cannot check) must stop the step as well as exit 4 (#1554).
+        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "any non-zero exit" \
+            "$f stops on every non-zero exit, not on 4 alone"
     done
     # Each action as its own token: `rebase|train-merge` would read as a shell
     # PIPE to an agent copying it, and the pipe's 127 masks the guard's exit 4.
