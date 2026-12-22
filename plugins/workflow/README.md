@@ -159,6 +159,10 @@ golem that was running across the upgrade. Files the scripts read from the root
 move by hand too: `srv/.golem/post-remove` (or name it in
 `GOLEM_POST_REMOVE_HOOK`) and anything in `GOLEM_WORKTREE_LOCAL_FILES`.
 
+A checkout made with `--separate-git-dir` follows the same rule: its root is the
+git directory (`store/x.git`, before #1585 `store`), never the checkout. Keep its
+root-relative files there.
+
 ### Configuration (env-overridable; defaults in `scripts/config.sh`)
 
 | Variable | Default | Meaning |

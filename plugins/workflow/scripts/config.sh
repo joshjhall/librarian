@@ -865,7 +865,8 @@ _git_path_answer_ok() {
 #   <super>/.git/modules/<name>: its parent, the key _local_repo_keys expects
 #   anything else: the common dir ITSELF. A bare repo has no checkout, and its
 #     parent is shared: srv/a.git and srv/b.git both answered `srv`, which is not
-#     even a repo, so worktree-new.sh failed there or used an enclosing one.
+#     even a repo, so worktree-new.sh failed there or used an enclosing one. A
+#     --separate-git-dir checkout lands here too: its git dir does not name it.
 # Structural, never core.bare: a linked worktree can rewrite that. Pure bash (the
 # gate-watch readers run on a stripped PATH, #443).
 golem_root_of_common_dir() {
