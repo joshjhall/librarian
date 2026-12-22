@@ -199,7 +199,8 @@ def tokens_of(record) -> int:
 
 
 def test_floor_is_fixed_vocabulary_and_attachments_is_open(tmp_path, report):
-    records = [attachment("prompt_snapshot", p="x" * 400), attachment("hook_success")]
+    # Smallest first, so row order is the sort's and not the transcript's.
+    records = [attachment("hook_success"), attachment("prompt_snapshot", p="x" * 400)]
     write_session(tmp_path, records)
     assert pick(report("floor"), "component", "label", "floor_share_pct") == [
         ("prompt_snapshot", "system prompt + tool schemas", "100.0")
