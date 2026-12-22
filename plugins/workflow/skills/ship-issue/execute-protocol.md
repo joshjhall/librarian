@@ -161,8 +161,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    PR comment resolved-or-deferred). This is the **routine-gate merge** — merge
    *because* CI is green AND the review loop ran AND came back clean, **on the
    same head**: `scripts/merge-ready.sh` printed `ready=true` for it (#1603), or on
-   a tiered repo only `reasons=ci-full-run-missing`. That is enough to load
-   `merge-step.md`, which runs the full run, and never enough to merge (#1618).
+   a tiered repo only `reasons=ci-full-run-missing`. That is enough to dispatch
+   below, and never enough to merge (#1618).
 
    **The merge invariant is checked first, at every level (incl. L4):** if the
    loop did **not** reach green + clean — CI still red after `ci-fixer`'s cap, an
@@ -250,8 +250,10 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
 
    - **L1–L2 — stop for a human merge.** Do NOT merge. Emit the completion
      summary (CI green, review clean, PR URL) and hand off to a human to merge —
-     today's default behavior. Continue to the labeling + comment steps below,
-     then Step 5.
+     today's default behavior. On `ci-full-run-missing` nothing here runs the full
+     run, so the summary must say CI passed **narrowed only** and give the
+     `ci-full-run.sh` command (`merge-step.md` § *Full run first*) to run before
+     merging. Continue to the labeling + comment steps below, then Step 5.
 
    **Squash-by-default rationale**: `/workflow:next-issue` PRs are single-issue,
    single-deliverable units; squash keeps history linear and the merged commit
@@ -310,7 +312,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    - **Issue**: #{N} — {title}
    - **PR/MR**: {pr_or_mr_url}
    - **Branch**: {branch}
-   - **CI**: {green | stopped-with-failure: {detail}}
+   - **CI**: {green | green, narrowed only — full run outstanding: {command} | stopped-with-failure: {detail}}
    - **CI fixes applied**: {count} — {one-line summaries}
    - **Review cycles**: {cycles} run (ceiling {REVIEW_MAX_CYCLES}); stopped on
      {deciding `rule` from review-convergence.sh, e.g. `C4-zero` or `C1-cap`}

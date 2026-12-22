@@ -299,6 +299,35 @@ test_untiered_repo_does_not_need_it() {
     assert_equals "0 true" "$RC $(val ready)" "a waiter output alone is enough"
 }
 
+# The checkout may lack the file while the head or the base has it.
+test_tiering_is_read_from_head_and_base_too() {
+    local RUN_DIR="$SANDBOX/repo" tiered_sha deleted_sha
+    repo
+    command mkdir "$SANDBOX/repo/.claude"
+    command printf 'full_run_workflow: ci.yml\n' >"$SANDBOX/repo/.claude/ci-tiering.yml"
+    g add -A
+    g commit -q -m "switch tiering on"
+    tiered_sha="$(sha main)"
+    g rm -q .claude/ci-tiering.yml
+    g commit -q -m "delete the config"
+    deleted_sha="$(sha main)"
+    assert_true "[ ! -e '$SANDBOX/repo/.claude/ci-tiering.yml' ]" "the checkout has no config"
+    ci pass "$tiered_sha"
+    review true false "$tiered_sha"
+    run --head "$tiered_sha" --verdict stop
+    assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the head has it, the checkout does not"
+    ci pass "$deleted_sha"
+    review true false "$deleted_sha"
+    run --head "$deleted_sha" --verdict stop
+    assert_equals "0 true" "$RC $(val ready)" "nothing known here has it"
+    run --head "$deleted_sha" --verdict stop --rebased "$tiered_sha"
+    assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the --rebased base has it, the head deletes it"
+    g update-ref refs/remotes/origin/main "$tiered_sha"
+    g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    run --head "$deleted_sha" --verdict stop
+    assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "origin's default branch has it, the head deletes it"
+}
+
 test_unknown_tiering_is_exit_3() {
     local RUN_DIR="$SANDBOX/no-repo"
     command mkdir -p "$RUN_DIR"
@@ -313,6 +342,7 @@ test_unknown_tiering_is_exit_3() {
 test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/ci-review-protocol.md" '`ci-full-run-missing` \*\*alone\*\*' "step (g) hands it to the merge gate"
     assert_file_contains "$SHIP/execute-protocol.md" 'only `reasons=ci-full-run-missing`' "the merge gate accepts that hand-off"
+    assert_file_contains "$SHIP/execute-protocol.md" 'CI passed \*\*narrowed only\*\*' "L1-L2 reports the full run as outstanding"
     assert_file_contains "$SHIP/merge-step.md" '`ci-full-run-missing`' "the pre-merge check names the refusal"
 }
 
@@ -540,6 +570,7 @@ run_test test_rebased_onto_the_branch_itself_is_exit_3 "--rebased onto the branc
 run_test test_reads_the_real_producers "ci-wait.sh and ci-full-run.sh output is readable"
 run_test test_tiered_repo_needs_the_full_run "a tiered repo needs the full run"
 run_test test_untiered_repo_does_not_need_it "an untiered repo does not"
+run_test test_tiering_is_read_from_head_and_base_too "tiering is read from the head and the base too"
 run_test test_unknown_tiering_is_exit_3 "unknown tiering fails loud"
 run_test test_protocol_routes_the_missing_full_run "the protocol routes a missing full run"
 run_test test_protocol_never_arms_past_the_check "the protocol never arms past the check"

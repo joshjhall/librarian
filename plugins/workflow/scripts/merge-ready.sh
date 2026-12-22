@@ -16,8 +16,9 @@
 #   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. Repeatable, and every
 #              file must be a pass on --head. One must be ci-wait.sh's (exit 3
 #              without it), because only it reports an unverified required check.
-#              A tiered repo (.claude/ci-tiering.yml at the root of the checkout
-#              this runs in) also needs ci-full-run.sh's (#1618). The background
+#              A tiered repo also needs ci-full-run.sh's (#1618): tiered means
+#              .claude/ci-tiering.yml is in this checkout, in --head, or on the
+#              base (--rebased, else origin/HEAD) as last fetched. The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -156,8 +157,14 @@ command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review
 # too (#1618). A root git cannot name is unknown tiering, never "untiered".
 root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
     die_evidence "not inside a git checkout — cannot tell whether this repo tiers its CI"
+# Any one source that has the file is enough: a checkout cut before tiering was
+# switched on, or a head that deletes the file, must not read as untiered. A
+# commit or ref this clone lacks adds nothing, so a base never fetched is a limit.
 tiered=false
 [ ! -e "$root/.claude/ci-tiering.yml" ] || tiered=true
+for ref in "$head" "${rebased:-origin/HEAD}"; do
+    if command git cat-file -e "$ref:.claude/ci-tiering.yml" 2>/dev/null; then tiered=true; fi
+done
 
 ci_result=pass
 ci_head="$head"
