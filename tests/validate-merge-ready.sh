@@ -320,10 +320,18 @@ test_tiering_is_read_from_head_and_base_too() {
     review true false "$deleted_sha"
     run --head "$deleted_sha" --verdict stop
     assert_equals "0 true" "$RC $(val ready)" "nothing known here has it"
+    assert_contains "$OUT" "no base ref found" "and the unread base is reported"
     run --head "$deleted_sha" --verdict stop --rebased "$tiered_sha"
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the --rebased base has it, the head deletes it"
     g update-ref refs/remotes/origin/main "$tiered_sha"
-    g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    run --head "$deleted_sha" --verdict stop
+    assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "origin/main has it and origin/HEAD is unset"
+    g update-ref refs/remotes/origin/main "$deleted_sha"
+    run --head "$deleted_sha" --verdict stop
+    assert_equals "0 true" "$RC $(val ready)" "a base read without it is untiered"
+    assert_not_contains "$OUT" "no base ref found" "and nothing is left unread"
+    g update-ref refs/remotes/origin/trunk "$tiered_sha"
+    g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
     run --head "$deleted_sha" --verdict stop
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "origin's default branch has it, the head deletes it"
 }
