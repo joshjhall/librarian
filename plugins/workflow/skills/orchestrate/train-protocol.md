@@ -188,9 +188,12 @@ of it. Leave them open, and report each with the reason.
    wait again on the next re-poll. If nothing else is left to land, report it as
    still pending. Any other exit drops the PR with its message.
 
-1. **Check both on that head:**
+1. **Check both on that head.** Read the review again first: the golem may have
+   started another cycle during the CI wait. Use only what this second read
+   prints, and treat its exit `1` as in step 2:
 
    ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/review-scratch.sh evidence --issue {N}
    ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} \
      --ci-out {ci_out} --result {result} --verdict {verdict}
    ```
@@ -232,7 +235,10 @@ Links of a chain share a changed file, so after a rebase `--rebased` usually
 answers `review-other-head`: the file under the reviewed change moved. A PR that
 was never rebased lands here too, when its review is missing or not clean. You
 cannot run the review yourself, because reviewers read the session's
-own working tree and yours is the main checkout. Ask the golem that owns it:
+own working tree and yours is the main checkout. Ask the golem that owns it.
+**If it is still working, wait first:** it may be running that review already, and
+a message would restart it. Hold the PR, run the gate again once the golem is idle,
+and send this only if the gate still asks for a review:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "MERGE TRAIN REQUEST: PR {pr} needs a new review of its head {head}. If your worktree is not at that commit, stop and say so. Otherwise run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
@@ -250,9 +256,9 @@ reason. Once it is delivered, hold that chain and keep landing the others.
 **Do not run the gate on a held PR while its golem is working.** The review may
 push fixes, so the head, its CI and its evidence are all still moving, and a red
 CI run may be one the golem is about to repair. An open background item counts as
-working. Once the golem is idle, run the gate again from step 1. A review that is
-still missing, unfinished or refused then will not appear by waiting: drop the PR
-and report what the gate said.
+working. Once the golem is idle, run the gate again from step 1. If you have sent
+the request, a review that is still missing, unfinished or refused then will not
+appear by waiting: drop the PR and report what the gate said.
 
 Drop it too when the golem's session is gone, or runs in a container (its own
 `$HOME`, so its evidence is unreachable here). Never merge a dropped PR on the

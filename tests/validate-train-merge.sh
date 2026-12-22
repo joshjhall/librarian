@@ -340,6 +340,14 @@ test_train_checks_before_its_only_merge() {
         assert_true "[ '${at:-0}' -ge '$prev' ] && [ '${at:-0}' -gt 0 ]" "in order: $step"
         prev="${at:-0}"
     done
+    # A cycle that starts during the CI wait must not be missed: the evidence is
+    # read again between the wait and the check.
+    local waited reread checked
+    waited="$(line_of "$TRAIN" 'as a second `--ci-out`')"
+    checked="$(line_of "$TRAIN" 'scripts/merge-ready.sh check --head {head}')"
+    reread="$(command grep -nF 'scripts/review-scratch.sh evidence --issue {N}' "$TRAIN" | command sed -n '2s/:.*//p')"
+    assert_true "[ '${reread:-0}' -gt '${waited:-0}' ] && [ '${reread:-0}' -lt '${checked:-0}' ]" \
+        "the review is read again after the CI wait"
     # Any spelling with an argument is a command; a bare `gh pr merge` is prose.
     local f
     assert_equals "1" "$(command grep -cE 'gh pr merge[[:space:]]+[^[:space:]]' "$TRAIN" || true)" \
@@ -360,6 +368,10 @@ test_train_checks_before_its_only_merge() {
     local flat
     flat="$(command tr -s ' \n' ' ' <"$TRAIN")"
     assert_contains "$flat" 'means CI is still running, which is not a failure: hold the PR' "slow CI does not drop a PR"
+    assert_contains "$flat" "read the PR's head again first, and start over if it moved" "a moved head is not a CI failure"
+    assert_contains "$flat" 'asks the human whether to extend' "the L1-L2 CI checkpoint stays with the human"
+    assert_contains "$flat" 'Drop a PR that is still `behind` after the `max_attempts=` rebases' "the rebase loop is bounded"
+    assert_contains "$flat" 'Hold the PR, run the gate again once the golem is idle, and send this only if' "a review already running is not restarted"
     assert_contains "$flat" 'still missing, unfinished or refused then will not appear by waiting: drop the PR' "an idle golem's PR is never held for good"
     assert_contains "$flat" '**one at a time**, and land each before you rebase the next' "the train's own merges do not use up a PR's retries"
     assert_file_contains "$TRAIN" 'verify-text {N} "MERGE TRAIN REQUEST: ' "the request does not claim to be the operator"
