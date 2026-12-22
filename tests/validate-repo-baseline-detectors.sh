@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# check-repo-baseline detector gate (#1218).
+#
+# Two halves:
+#   1. FIXTURES. Each is a small git repo with one gap (or one near-miss that must
+#      stay silent), scanned by BOTH runtimes. The WHOLE row set is compared, so a
+#      false "missing" row fails as loudly as a missed gap. Most are the clean
+#      base repo plus one edit, which keeps every other check in play.
+#   2. TABLE-TO-SPEC. baseline.tsv restates the repo-baseline spec, because the
+#      scanner cannot read another plugin at run time. This half fails when the
+#      two disagree or when a language slice has no rows.
+#
+# The scans are independent, so they run a batch at a time in the background and
+# the assertions read their saved output.
+#
+# SKIPS the python half (not the suite) without python3>=3.11.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# The ONE place the spec's location is named. #1270 will delete this copy in
+# favor of joshjhall/containers-db's baseline/; that change repoints this line.
+SPEC_DIR="$REPO_ROOT/plugins/dev-core/skills/repo-baseline"
+SK="$REPO_ROOT/plugins/review-audit/skills/check-repo-baseline"
+BATCH=6
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "check-repo-baseline detector fixtures (#1218)"
+
+IMPLS="sh"
+if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    IMPLS="sh py"
+fi
+
+# PHYSICAL path: on macOS $TMPDIR is a symlink and git prints the resolved one.
+WORKDIR="$(command mktemp -d)"
+WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
+trap 'command rm -rf "$WORKDIR"' EXIT
+FX="$WORKDIR/fx"
+OUT="$WORKDIR/out"
+command mkdir -p "$FX" "$OUT"
+printf 'README.md\n' >"$WORKDIR/list"
+: >"$WORKDIR/empty"
+
+# --- fixtures ----------------------------------------------------------------
+render() { # dir platform
+    bash "$SPEC_DIR/templates/render.sh" --slices shell,python --ci "$2" --out "$1" >/dev/null
+    printf 'echo hi\n' >"$1/bin/b.sh"
+    printf 'print(1)\n' >"$1/bin/a.py"
+    printf '# Demo\n\nRun `just lint`, `just test` and `just install-hooks`.\n' >"$1/README.md"
+}
+
+# fixture NAME EXPECTED — start NAME from the clean base and enter it. EXPECTED is
+# one `category file certainty` row per line, or empty for a clean scan.
+NAMES=""
+fixture() {
+    NAMES="$NAMES $1"
+    printf '%s\n' "$2" | command sed '/^$/d' | command sort >"$OUT/$1.want"
+    [ -d "$FX/$1" ] || command cp -R "$FX/good" "$FX/$1"
+    cd "$FX/$1"
+}
+
+# edit FILE SED-EXPR... — portable in-place sed.
+edit() {
+    local f="$1" args=() e
+    shift
+    for e in "$@"; do args+=(-e "$e"); done
+    command sed -E "${args[@]}" "$f" >"$WORKDIR/edit.tmp"
+    command cat "$WORKDIR/edit.tmp" >"$f"
+}
+
+without() { # TOOL-ERE FILE... — drop every mention of a tool
+    local rx="$1" f
+    shift
+    for f in "$@"; do edit "$f" "s/$rx/zzz/g"; done
+}
+
+CI=.github/workflows/ci.yml
+render "$FX/good" github
+(
+    cd "$FX/good"
+    printf '# Agents\n' >CLAUDE.md
+    command ln -s CLAUDE.md AGENTS.md
+    printf 'git diff --name-only | xargs bash tests/run.sh\n' >tests/run_changed.sh
+    edit lefthook.yml 's#bash tests/run.sh#bash tests/run_changed.sh#'
+)
+fixture good ""
+
+# The scaffold as rendered. Its two rows are true: it ships no agent docs, and it
+# has no selector yet (core.md section 9).
+for p in github gitlab; do
+    render "$FX/scaffold-$p" "$p"
+    fixture "scaffold-$p" "untiered-tests lefthook.yml MEDIUM
+missing-baseline-docs CLAUDE.md HIGH"
+done
+
+command mkdir "$FX/bare"
+printf 'echo hi\n' >"$FX/bare/a.sh"
+printf 'Hello\n' >"$FX/bare/README.md"
+fixture bare "missing-hook-config lefthook.yml HIGH
+missing-ci-config $CI HIGH
+missing-test-entry tests/run.sh HIGH
+missing-baseline-docs CLAUDE.md HIGH
+missing-baseline-docs README.md MEDIUM"
+
+fixture stage-absent "missing-hook-config lefthook.yml HIGH"
+edit lefthook.yml 's/^commit-msg:/commit-msgx:/'
+
+fixture stage-absent-extends "missing-hook-config lefthook.yml MEDIUM"
+edit lefthook.yml 's/^commit-msg:/commit-msgx:/'
+printf 'extends:\n  - ../shared.yml\n' >>lefthook.yml
+
+fixture other-runner "missing-hook-config lefthook.yml HIGH"
+command mv lefthook.yml .pre-commit-config.yaml
+
+fixture tool-absent "missing-baseline-tool lefthook.yml HIGH"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+
+fixture tool-in-comment-only "missing-baseline-tool lefthook.yml HIGH"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+printf '# gitleaks protect --staged\n' >>lefthook.yml
+printf '# gitleaks detect\n' >>"$CI"
+
+fixture tool-config-name-only "missing-baseline-tool lefthook.yml HIGH"
+without dprint lefthook.yml justfile bin/install-tools.sh
+printf '\n# paths filter\nenv:\n  WATCH: "dprint.json"\n' >>"$CI"
+
+fixture ci-check-absent "missing-ci-check $CI MEDIUM"
+without typos justfile bin/install-tools.sh
+
+# A script CI runs may hold tool names as data, or print them. Neither runs one.
+fixture ci-check-data-only "missing-ci-check $CI MEDIUM"
+command mv justfile justfile.old
+printf 'lint:\n    dprint check\n    taplo fmt\n    rumdl check .\n    actionlint\n    ruff check\n    shellcheck -x b\n    shfmt -d .\ntest:\n    bash tests/run.sh\nfull:\n    typos\n' >justfile
+without typos bin/install-tools.sh
+printf 'case "$t" in\n    typos) check "typos" ;;\nesac\necho "run just full"\nprintf typos now\n' >bin/versions.sh
+printf '      - run: bash bin/versions.sh\n' >>"$CI"
+
+fixture ci-through-lefthook ""
+without 'just lint' "$CI"
+without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh justfile
+printf '      - run: lefthook run pre-commit --all-files\n      - run: lefthook run pre-push\n' >>"$CI"
+
+fixture ci-through-make ""
+command sed 's/^    @*/	/' justfile >Makefile
+command rm justfile
+without 'just ' "$CI"
+printf '      - run: make lint\n      - run: make test\n' >>"$CI"
+
+fixture nested-jobs ""
+command cat >lefthook.yml <<'EOF'
+pre-commit:
+  jobs:
+    - name: fixers
+      group:
+        jobs:
+          - run: dprint fmt {staged_files}
+          - run: taplo fmt {staged_files}
+          - run: shfmt -w {staged_files}
+          - run: ruff check {staged_files}
+    - name: checks
+      group:
+        jobs:
+          - run: gitleaks protect --staged
+          - run: rumdl check {staged_files}
+          - run: actionlint
+          - run: shellcheck {staged_files}
+commit-msg:
+  jobs:
+    - run: conform enforce --commit-msg-file {1}
+pre-push:
+  jobs:
+    - run: typos
+    - run: ./tests/run_changed.sh
+EOF
+
+fixture config-absent "missing-tool-config ruff.toml HIGH"
+command rm ruff.toml
+
+fixture config-in-pyproject ""
+command rm ruff.toml
+printf '[tool.ruff]\nline-length = 88\n' >pyproject.toml
+
+fixture ci-absent "missing-ci-config $CI HIGH"
+command rm -r .github
+
+fixture ci-no-lint "missing-ci-config $CI HIGH
+missing-test-entry $CI MEDIUM"
+printf 'jobs:\n  build:\n    steps:\n      - run: docker build .\n' >"$CI"
+
+fixture ci-no-lint-remote "missing-ci-config .gitlab-ci.yml MEDIUM
+missing-test-entry .gitlab-ci.yml MEDIUM
+missing-baseline-tool lefthook.yml MEDIUM"
+command rm -r .github
+printf 'include:\n  - remote: https://example.com/ci.yml\n' >.gitlab-ci.yml
+
+fixture entry-absent "missing-test-entry tests/run.sh HIGH"
+command rm tests/run.sh
+edit justfile 's/^test:/check-all:/'
+
+fixture entry-not-in-prepush "missing-test-entry lefthook.yml MEDIUM"
+without 'bash tests.run_changed.sh' lefthook.yml
+
+fixture untiered "untiered-tests lefthook.yml MEDIUM"
+edit lefthook.yml 's#tests/run_changed.sh#tests/run.sh#'
+
+fixture agents-absent "missing-baseline-docs AGENTS.md HIGH"
+command rm AGENTS.md
+
+fixture docs-no-commands "missing-baseline-docs README.md MEDIUM"
+printf '# Demo\n\nPlease run the linters and the tests.\n' >README.md
+
+# Only the scaffold's own scripts and a vendored one are shell, so no shell tool
+# is owed.
+fixture not-a-shell-repo ""
+command rm bin/b.sh tests/run_changed.sh .shellcheckrc
+edit lefthook.yml 's#tests/run_changed.sh#tests/run.sh --affected#'
+without '(shellcheck|shfmt)' lefthook.yml justfile bin/install-tools.sh
+command mkdir vendor
+printf 'echo hi\n' >vendor/x.sh
+
+fixture no-code ""
+command rm -r bin/a.py bin/b.sh tests ruff.toml
+edit justfile '/tests.run.sh/d'
+edit lefthook.yml '/tests.run_changed.sh/d'
+
+# --- scans -------------------------------------------------------------------
+scan() { # impl name
+    cd "$FX/$2"
+    local rc=0
+    if [ "$1" = py ]; then
+        python3 "$SK/patterns.py" "$WORKDIR/list" >"$OUT/$2.$1.raw" 2>"$OUT/$2.$1.err" || rc=$?
+    else
+        PATTERNS_FORCE_BASH=1 bash "$SK/patterns.sh" "$WORKDIR/list" >"$OUT/$2.$1.raw" 2>"$OUT/$2.$1.err" || rc=$?
+    fi
+    printf '%s' "$rc" >"$OUT/$2.$1.rc"
+}
+
+n=0
+for name in $NAMES; do
+    (
+        cd "$FX/$name"
+        command git init -q .
+        command git add -A
+        for impl in $IMPLS; do scan "$impl" "$name"; done
+    ) &
+    n=$((n + 1))
+    [ $((n % BATCH)) -ne 0 ] || wait
+done
+wait
+cd "$REPO_ROOT"
+
+rows() { # impl name -> `category file certainty`, sorted
+    command awk -F '\t' -v r="$FX/$2/" 'index($1, r) == 1 { $1 = substr($1, length(r) + 1) }
+        { print $3 " " $1 " " $5 }' "$OUT/$2.$1.raw" | command sort
+}
+
+test_fixture() {
+    local impl
+    for impl in $IMPLS; do
+        assert_equals "0" "$(command cat "$OUT/$CASE.$impl.rc")" "$CASE ($impl): exits 0"
+        assert_equals "$(command cat "$OUT/$CASE.want")" "$(rows "$impl" "$CASE")" "$CASE ($impl): exact row set"
+        assert_equals "" "$(command cat "$OUT/$CASE.$impl.err")" "$CASE ($impl): nothing on stderr"
+    done
+    [ "$IMPLS" = sh ] ||
+        assert_equals "$(command cat "$OUT/$CASE.sh.raw")" "$(command cat "$OUT/$CASE.py.raw")" "$CASE: runtimes emit identical bytes"
+}
+
+test_evidence_is_actionable() {
+    local raw
+    raw="$(command cat "$OUT/bare.sh.raw")"
+    assert_contains "$raw" "add .github/workflows/ci.yml or .gitlab-ci.yml" "a CI gap names the file to add"
+    assert_contains "$raw" "[core.md section 1]" "a hook gap names the spec section"
+    assert_contains "$(command cat "$OUT/other-runner.sh.raw")" "found .pre-commit-config.yaml" "another hook runner is named"
+    assert_contains "$(command cat "$OUT/ci-check-absent.sh.raw")" "typos runs in the hooks" "a CI gap names the tool"
+    assert_contains "$(command cat "$OUT/tool-config-name-only.sh.raw")" "dprint is in neither" "a config filename is not a run of the tool"
+}
+
+test_input_contract() {
+    local impl cmd rc out
+    printf 'diff --git a/x b/x\n' >"$WORKDIR/diff"
+    command mkdir "$WORKDIR/notable"
+    command cp "$SK/patterns.sh" "$SK/patterns.py" "$WORKDIR/notable/"
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        out="$(cd "$FX/bare" && $cmd "$WORKDIR/empty" 2>&1)"
+        assert_equals "" "$out" "$impl: an empty list emits nothing, even in a bare repo"
+        rc=0
+        (cd "$FX/bare" && $cmd "$WORKDIR/diff" >/dev/null 2>&1) || rc=$?
+        assert_equals "1" "$rc" "$impl: a diff is refused"
+        rc=0
+        out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/notable} "$WORKDIR/list" 2>&1)" || rc=$?
+        assert_equals "1" "$rc" "$impl: a missing baseline.tsv fails loud"
+        assert_contains "$out" "baseline.tsv is missing" "$impl: and says so"
+    done
+}
+
+# --- table-to-spec -----------------------------------------------------------
+table_rows() { # slice -> tool|recommended config|need
+    command awk -F '\t' -v s="$1" '$1 == s { split($4, c, "|"); print $2 "|" c[1] "|" $5 }' "$SK/baseline.tsv" | command sort
+}
+
+test_table_matches_core() {
+    local spec
+    # Column 5 of the section 2 table is the config: `x`, `x` (optional), or a dash.
+    spec="$(command awk -F '|' '
+        /^## / { on = ($0 ~ /^## 2\./) }
+        on && /^\| / && $2 !~ /^ *(Tool|-+) *$/ {
+            tool = $2; cfg = $5
+            gsub(/^ +| +$/, "", tool)
+            need = (cfg ~ /optional/) ? "optional" : "required"
+            if (match(cfg, /`[^`]+`/)) cfg = substr(cfg, RSTART + 1, RLENGTH - 2)
+            else { cfg = "-"; need = "none" }
+            print tool "|" cfg "|" need
+        }' "$SPEC_DIR/core.md" | command sort)"
+    assert_not_empty "$spec" "core.md section 2 yielded tools"
+    assert_equals "$spec" "$(table_rows core)" "baseline.tsv core rows equal core.md section 2"
+}
+
+test_table_matches_slices() {
+    local f slice spec cfg n=0
+    for f in "$SPEC_DIR"/languages/*.md; do
+        [ -f "$f" ] || continue
+        n=$((n + 1))
+        slice="${f##*/}"
+        slice="${slice%.md}"
+        spec="$(command awk -F '|' '
+            /^## / { on = ($0 ~ /^## Tools & versions/) }
+            on && /^\| / && $2 !~ /^ *(Tool|-+) *$/ { gsub(/^ +| +$/, "", $2); print $2 }' "$f" | command sort)"
+        assert_not_empty "$spec" "$slice.md yielded tools"
+        assert_equals "$spec" "$(table_rows "$slice" | command cut -d'|' -f1)" "baseline.tsv covers every tool in the $slice slice"
+        for cfg in $(table_rows "$slice" | command awk -F '|' '$3 == "required" { print $2 }'); do
+            assert_file_contains "$f" "^\`$cfg\` — required" "$slice.md requires $cfg"
+        done
+    done
+    assert_equals "$n" "$(command awk -F '\t' '!/^#/ && $1 != "core" { print $1 }' "$SK/baseline.tsv" | command sort -u | command grep -c .)" \
+        "every slice in baseline.tsv has a spec file, and there is at least one"
+}
+
+for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
+run_test test_evidence_is_actionable "evidence names the file, tool and spec section"
+run_test test_input_contract "input contract: empty list, diff, missing table"
+run_test test_table_matches_core "baseline.tsv agrees with core.md"
+run_test test_table_matches_slices "baseline.tsv agrees with the language slices"
+
+generate_report

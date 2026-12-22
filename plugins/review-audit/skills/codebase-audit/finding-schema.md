@@ -226,6 +226,12 @@ They replace and expand on the `docs` scanner categories above.
 `skill-quality`, `agent-quality`, `claude-md-drift`, `mcp-misconfiguration`,
 `hook-safety`, `config-inconsistency`, `ai-file-bloat`, `doc-file-bloat`
 
+### repo-baseline
+
+Filed under `audit/missing-baseline`: `missing-hook-config`, `missing-baseline-tool`,
+`missing-tool-config`, `missing-ci-config`, `missing-ci-check`,
+`missing-test-entry`, `missing-baseline-docs`, `untiered-tests`
+
 ### memory
 
 The memory-bundle domain, in three groups by producer. All fourteen carry the

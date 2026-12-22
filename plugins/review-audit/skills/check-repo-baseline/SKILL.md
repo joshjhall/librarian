@@ -1,0 +1,70 @@
+---
+description: Deterministic repo-baseline pre-scan that reports missing hooks, linters, tool config, CI lint, test entry point and agent docs against the repo-baseline spec. Runs patterns.sh before LLM analysis. Used by the checker agent.
+---
+
+# check-repo-baseline
+
+Report where a repo falls short of the baseline that `dev-core`'s
+`repo-baseline` skill defines. Every other `check-*` skill reads code; this one
+asks whether anything would have checked that code.
+
+**Companion files**: See `contract.md` for output format and the certainty of
+each category, `thresholds.yml` for severities, and `baseline.tsv` for the tool
+list — load the first two when running analysis.
+
+## Workflow
+
+1. Run `patterns.sh` from inside the target repo with a non-empty file list. The
+   list only triggers the scan: the check is repo-wide, from the git root, and
+   its rows do not depend on which files were listed.
+1. Emit HIGH rows as findings. Do not re-derive them.
+1. Confirm each MEDIUM row by reading the hook or CI file it names. Drop it when
+   the tool or test does run by a route the scan cannot follow (a container
+   image's entrypoint, a remote config, a script more than two calls deep).
+1. **Optional judgment step — does this logic need tests?** When the repo has a
+   test entry point, look for code that decides what is deleted, kept or
+   published (`core.md` section 6) and has no test. Report it as
+   `missing-test-entry` with method `llm`. Skip this when `audit-test-gaps` runs
+   in the same audit; it covers the same ground.
+1. Group rows by category in one issue per category, labelled
+   `audit/missing-baseline`.
+
+## Categories
+
+- **missing-hook-config** — no `lefthook.yml`, or it lacks a stage
+- **missing-baseline-tool** — a required tool is in neither hooks nor CI
+- **missing-tool-config** — a tool is used without its required config file
+- **missing-ci-config** — no CI at all, or CI that runs no lint
+- **missing-ci-check** — a tool runs in the hooks but apparently not in CI
+- **missing-test-entry** — no single test entry point, or pre-push or CI does not
+  appear to call it
+- **missing-baseline-docs** — no `CLAUDE.md`/`AGENTS.md` pair, or no exact lint,
+  test and hook-install commands
+- **untiered-tests** — pre-push and CI both run the full suite, with no selector
+
+A repo with no hook file or no CI gets one row saying so, not one per tool.
+
+## What the scan does not check
+
+Silence on these is **not** a pass. Say so in the report when they matter:
+
+- skip-guard spelling, `glob:` scoping and `stage_fixed`
+- version pinning, and one source of truth per tool version
+- SHA-pinned actions and pinned CI images
+- the merge gate's shape and the secret scan's commit range
+- the test selector's full-suite fallback and its override label
+- any language without a baseline slice; only shell and Python exist today
+
+Two limits follow from reading text rather than running it. A tool that a CI
+file merely *installs* counts as run. In `checker`'s diff mode, any changed file
+triggers the repo-wide check, so a row may predate the diff.
+
+## When to Use
+
+- Loaded by the checker agent for the `repo-baseline` domain of `codebase-audit`
+
+## When NOT to Use
+
+- Not for setting a repo up — `/dev-core:repo-baseline` renders the scaffold
+- Not for a missing `README.md` or `LICENSE` — `check-docs-organization` owns those
+- Not for the quality of existing tests — `audit-test-gaps` owns that

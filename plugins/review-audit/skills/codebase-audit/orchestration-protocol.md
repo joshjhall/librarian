@@ -154,6 +154,7 @@ scanners based on classification:
 | Doc files               | docs, ai-config, decomposition                                |
 | AI Config files         | ai-config, decomposition                                      |
 | Memory bundle files     | memory, decomposition                                         |
+| Repo root files (always one) | repo-baseline (whole-repo check)                         |
 | Source + paired test    | test-gaps (paired)                             |
 | High-churn files (deep) | all scanners                                   |
 | All files (per scope)   | project agents (self-filtering)                |
@@ -242,7 +243,8 @@ regex-matchable findings at zero LLM cost.
    agent domains (e.g., `check-security` → `audit-security`,
    `check-code-health` → `audit-code-health`, `check-decomposition` →
    `audit-decomposition`, `check-okf-conformance` → `audit-memory`).
-   Unmatched findings go into a standalone `pre-scan` findings group.
+   `check-repo-baseline` is its own domain, `repo-baseline`. Unmatched findings
+   go into a standalone `pre-scan` findings group.
 
 1. **Include pre-scan findings in scanner manifests**: When dispatching each
    audit agent in Step 3, include the relevant pre-scan findings in the task
@@ -274,20 +276,17 @@ heuristic pass → judgment pass → within-skill dedup, emitting the
 (`verify`) barrier then re-scores every domain's findings at once (see below),
 before the aggregate step.
 
-**Read granularity inside a scan.** A scan is the most read-heavy phase in this
-skill, and every char a scanner pulls in is resident for the rest of the audit.
-Each scanner reads the narrowest range that could answer the question it is
+**Read granularity inside a scan.** Each scanner reads the narrowest range that could answer the question it is
 scanning for and widens only on an actual miss — the deterministic pre-scan
 already hands it `file:line` anchors, so the range is usually known before the
-read. `sed` averages 2,458 chars per call and `cat` 1,809 across the measured
-fleet (#786); prefer `codegraph_explore` where the question is about symbols
+read. Prefer `codegraph_explore` where the question is about symbols
 rather than a line range. Full rule: `/dev-core:reading-granularity`.
 
 The active scanner set is whatever `map` discovered, with the domain-override
 precedence (a `check-*` skill overrides the `audit-*` agent for its domain; a
 project agent overrides a built-in of the same name). Built-in domains:
 code-health, security, test-gaps, architecture, docs, ai-config, lifecycle,
-memory; plus any project agents discovered under `.claude/agents/audit-*`. The
+memory, repo-baseline; plus any project agents discovered under `.claude/agents/audit-*`. The
 `categories` parameter restricts the set.
 
 The **verify** pass is adversarial and runs as **one barrier over the full
@@ -325,7 +324,8 @@ The harness collects every verified finding and drives one `checker`
    with `(1/N)` suffixes). For project-scanner findings, derive the category
    label as `audit/<scanner-name-without-audit-prefix>` (e.g.,
    `audit-perf-regression` → `audit/perf-regression`) and set
-   `create_label: true`.
+   `create_label: true`. `repo-baseline` findings take `audit/missing-baseline`,
+   also with `create_label: true`.
 
 Acknowledged findings (`acknowledged_findings` from each scan) flow through to
 the harness's `report_markdown` for the final report.

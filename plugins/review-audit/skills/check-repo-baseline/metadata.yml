@@ -1,0 +1,9 @@
+name: check-repo-baseline
+version: "1.0"
+labels:
+  - name: audit/missing-baseline
+    color: "C2E0C6"
+    description: Repo falls short of the repo-baseline spec
+required_tools: []
+required_permissions: []
+required_mcps: []

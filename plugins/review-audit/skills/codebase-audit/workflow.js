@@ -836,6 +836,9 @@ const mapPrompt = () =>
   `Step 2 routing table: source->code-health/security/architecture/lifecycle, ` +
   `test->test-gaps, config->security, doc->docs+ai-config, ai-config->ai-config, ` +
   `memory-bundle->memory+decomposition; ` +
+  `repo-baseline is ONE whole-repo domain: give it the root README/CLAUDE.md, ` +
+  `hook and CI files, or any single in-scope file when none exist — never skip ` +
+  `it because they are missing, since their absence is what it reports; ` +
   `project agents self-filter over all in-scope files via routing_hint).\n` +
   (onlyCategories
     ? `- Restrict to these domains only: ${sanitizeList(onlyCategories).join(', ')}.\n`
@@ -923,7 +926,9 @@ const aggregatePrompt = (findings, acknowledged) =>
   `groups with (1/N) suffixes).\n` +
   `- For each group set labels [audit/<category>, severity/<highest>, ` +
   `effort/<largest>] and create_label=true ONLY for project-scanner domains ` +
-  `whose audit/<name> label is not a built-in.\n` +
+  `whose audit/<name> label is not a built-in. EXCEPTION: repo-baseline ` +
+  `findings are labelled audit/missing-baseline (not audit/repo-baseline), with ` +
+  `create_label=true.\n` +
   `- Reference each group's findings by their \`ref\` in finding_refs (copy ` +
   `verbatim; do NOT echo the full finding objects).\n` +
   `- Do NOT group a deliberate decline (suggestion begins "No action —") into an ` +
