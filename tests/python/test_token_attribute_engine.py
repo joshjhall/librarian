@@ -70,10 +70,18 @@ def test_interleaved_lines_of_one_id_still_group(tmp_path):
     assert [b["id"] for b in turns[0]["blocks"]] == ["a", "c"]
 
 
-def test_a_block_repeated_across_lines_counts_once(tmp_path):
-    (turn,) = turns_of(
-        tmp_path, [assistant("m", [tool_use("a")]), assistant("m", [tool_use("a")])]
-    )
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(tool_use("a"), id="call-by-id"),
+        pytest.param(
+            {"type": "tool_result", "tool_use_id": "a", "content": "x"},
+            id="result-by-tool_use_id",
+        ),
+    ],
+)
+def test_a_block_repeated_across_lines_counts_once(tmp_path, block):
+    (turn,) = turns_of(tmp_path, [assistant("m", [block]), assistant("m", [block])])
     assert len(turn["blocks"]) == 1
 
 
