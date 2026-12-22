@@ -243,6 +243,9 @@ def test_settled_incomplete_chain_is_exit_3(tmp_path, run_main):
     assert (rc, out) == (3, "")
 
 
+MRE = "merge_request_event"
+
+
 def src(pid, status, source="push", sha=SHA):
     return {**pl(pid, status, sha), "source": source}
 
@@ -260,6 +263,13 @@ def src(pid, status, source="push", sha=SHA):
         ([src(1, "failed"), src(2, "success")], None, "pass"),
         ([src(1, "failed"), src(2, "success", "schedule")], None, "fail"),
         ([src(1, "failed", "api"), src(2, "success", "api")], None, "fail"),
+        (
+            [src(1, "failed", MRE), src(2, "success", MRE)],
+            None,
+            "pass",
+        ),
+        # Nor does a success on another ref.
+        ([{**src(1, "failed"), "ref": "dev"}, src(2, "success")], None, "fail"),
         # A skipped run replaces nothing.
         ([src(1, "failed"), src(2, "skipped"), src(3, "success", "web")], None, "fail"),
         # Merged-results: head_pipeline is on a synthetic commit.

@@ -134,10 +134,12 @@ test_merge_batch_other_target() {
 
 test_merge_batch_changes_before_the_merge() {
     local want doc
-    for want in "skipped-blocked detail=target-branch:prod" "head-moved head=$MG_OTHER" "skipped-blocked detail=conflict"; do
+    for want in "skipped-blocked detail=target-branch:prod" "head-moved head=$MG_OTHER" \
+        "skipped-blocked detail=conflict" "skipped-red detail=71:feat:success,72:refs/merge-requests/7/head:success,90:feat:failed"; do
         case "$want" in
             *prod) doc="$(mg_mr opened "$MG_SHA" mergeable "" "" prod)" ;;
             head*) doc="$(mg_mr opened "$MG_OTHER")" ;;
+            skipped-red*) doc="$(mg_mr opened "$MG_SHA" mergeable "" "$(mg_pl 90 "$MG_LAND" failed)")" ;;
             *) doc="$(mg_mr opened "$MG_SHA" conflict)" ;;
         esac
         mg_ready
@@ -350,6 +352,15 @@ test_merge_batch_failed_call_lands_later() {
     LIBRARIAN_MERGE_TIMEOUT=1 run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
     assert_exit 0 "$RC" "timed out, still merging, then merged -> 0: $ERR"
     assert_contains "$OUT" "merge_sha=$MG_LAND detail=merged-after-this-run-asked" "a later poll still knows this run asked"
+    # The same, but the merge lands between a poll's first read and its last one.
+    mg_ready
+    wfx "$(mg_put 7 "$MG_SHA")" "" .hang
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" checking)" .4
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA")" .5
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .6
+    LIBRARIAN_MERGE_TIMEOUT=1 run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_exit 0 "$RC" "landed before the read that confirms a merge -> 0: $ERR"
+    assert_contains "$OUT" "merge_sha=$MG_LAND detail=merged-after-this-run-asked" "that read knows it too"
 }
 
 # --- a merge call that fails --------------------------------------------------------
@@ -481,6 +492,12 @@ test_merge_batch_usage() {
     assert_exit 2 "$RC" "an unknown flag"
     LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=200 run_mg
     assert_exit 2 "$RC" "a page size GitLab would silently cap"
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=abc run_mg
+    assert_exit 2 "$RC" "a page size that is not a number"
+    LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=0 run_mg
+    assert_exit 2 "$RC" "a page cap of zero"
+    LIBRARIAN_MERGE_TIMEOUT=abc run_mg
+    assert_exit 2 "$RC" "a merge timeout that is not a number"
     assert_output_empty "$(mg_calls)" "no usage error reaches GitLab"
     WF_PATH="$(wf_path_without glab)" run_mg
     assert_exit 3 "$RC" "glab not installed -> 3"

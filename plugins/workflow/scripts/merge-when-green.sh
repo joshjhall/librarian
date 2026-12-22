@@ -151,18 +151,20 @@ set_merged() {
         wl_die_tool "merged, but could not write --merged-out '$merged_out'"
 }
 
-# end_mr I BLOCK DETAIL — record the state a classified MR has reached; DETAIL
-# says how a merged one got there. Returns 1 while the MR is still open.
+# end_mr I BLOCK — record the state a classified MR has reached. Returns 1 while
+# the MR is still open.
 end_mr() {
-    local landed
+    local landed how=already-merged
+    # Any read can be the one that finds an earlier, failed merge call landed.
+    [ ! -e "$GB_STATE/$1.asked" ] || how=merged-after-this-run-asked
     landed="$(wl_val landed "$2")" || wl_die_tool "the parser printed no landed sha"
     case "$(wl_val state "$2" || true)" in
-        merged) set_merged "$1" "$landed" "$3" ;;
+        merged) set_merged "$1" "$landed" "$how" ;;
         closed) gb_set "$1" closed ;;
         moved)
             if [ "$landed" != - ]; then
                 landed="$landed detail=merged-at-another-head"
-                [ "$3" = already-merged ] || landed="$landed-after-this-run-asked"
+                [ "$how" = already-merged ] || landed="$landed-after-this-run-asked"
             fi
             gb_set "$1" head-moved "head=$(wl_val head "$2" || true) merge_sha=$landed"
             ;;
@@ -196,14 +198,36 @@ target_mr() {
     gb_set "$1" skipped-blocked "detail=target-branch:$target"
 }
 
-# confirm_mr I — read a green MR once more, right before the merge call: paging
-# through its pipelines took time, and `sha=` does not pin the target branch.
-# Returns 0 when the MR should no longer be merged (and records why).
+# green_mr I MRP SHAP — judge the pipelines in the two fetched chains together
+# with the last-read MR's head pipeline, and record anything but green. Returns 1
+# when it is green.
+green_mr() {
+    local polled summary
+    polled="$(gb_py green --sha "${GB_SHA[$1]}" --mr "$WL_WORK/mr.$1.json" --page-size "$GB_PAGE_SIZE" \
+        --max-pages "$GB_MAX_PAGES" --chain "$2" --chain "$3")" || exit 3
+    summary="$(wl_val summary "$polled")" || wl_die_tool "the reducer printed no summary"
+    case "$(wl_val result "$polled" || true)" in
+        pass) return 1 ;;
+        fail) gb_set "$1" skipped-red "detail=$summary" ;;
+        skipped) gb_set "$1" skipped-blocked "detail=pipelines-skipped:$summary" ;;
+        pending)
+            [ "$summary" != - ] || summary=no-pipelines-yet
+            gb_set "$1" waiting "detail=$summary"
+            ;;
+        *) wl_die_tool "the reducer printed an unknown result: $polled" ;;
+    esac
+}
+
+# confirm_mr I MRP SHAP — read a green MR once more, right before the merge call:
+# paging through its pipelines took time, and `sha=` pins neither the target
+# branch nor the head pipeline (merged-results and train pipelines come and go at
+# one head). Returns 0 when the MR should no longer be merged (and records why).
 confirm_mr() {
     local block
     block="$(read_mr "$1")" || exit 3
-    ! end_mr "$1" "$block" already-merged || return 0
+    ! end_mr "$1" "$block" || return 0
     ! target_mr "$1" "$block" || return 0
+    ! green_mr "$1" "$2" "$3" || return 0
     gate_mr "$1" "$block"
 }
 
@@ -235,7 +259,7 @@ merge_mr() {
     # do not ask twice, whatever state the next read finds it in.
     [ "$rc" -ne 0 ] || { :; } >"$GB_STATE/$i.accepted"
     block="$(read_mr "$i")" || exit 3
-    ! end_mr "$i" "$block" merged-after-this-run-asked || return 0
+    ! end_mr "$i" "$block" || return 0
     if [ "$rc" -eq 0 ]; then
         gb_set "$i" waiting "detail=merge-accepted-not-landed"
         return 0
@@ -246,11 +270,10 @@ merge_mr() {
 
 # step_mr I — one poll of one MR.
 step_mr() {
-    local i="$1" ep block mrp shap polled summary status how=already-merged
+    local i="$1" ep block mrp shap status
     ep="projects/${GB_ENC[$i]}"
     block="$(read_mr "$i")" || exit 3
-    [ ! -e "$GB_STATE/$i.asked" ] || how=merged-after-this-run-asked
-    ! end_mr "$i" "$block" "$how" || return 0
+    ! end_mr "$i" "$block" || return 0
     if [ -e "$GB_STATE/$i.accepted" ]; then
         # Still open. A merge train can drop an MR it accepted.
         status="$(wl_val status "$block" || true)"
@@ -266,22 +289,8 @@ step_mr() {
 
     mrp="$(gb_chain mrp "$ep/merge_requests/${GB_MR[$i]}/pipelines")" || exit 3
     shap="$(gb_chain shap "$ep/pipelines?sha=${GB_SHA[$i]}")" || exit 3
-    polled="$(gb_py green --sha "${GB_SHA[$i]}" --mr "$WL_WORK/mr.$i.json" --page-size "$GB_PAGE_SIZE" \
-        --max-pages "$GB_MAX_PAGES" --chain "$mrp" --chain "$shap")" || exit 3
-    summary="$(wl_val summary "$polled")" || wl_die_tool "the reducer printed no summary"
-    case "$(wl_val result "$polled" || true)" in
-        fail) gb_set "$i" skipped-red "detail=$summary" ;;
-        skipped) gb_set "$i" skipped-blocked "detail=pipelines-skipped:$summary" ;;
-        pending)
-            if [ "$summary" = - ]; then
-                gb_set "$i" waiting "detail=no-pipelines-yet"
-            else
-                gb_set "$i" waiting "detail=$summary"
-            fi
-            ;;
-        pass) gate_mr "$i" "$block" || confirm_mr "$i" || merge_mr "$i" ;;
-        *) wl_die_tool "the reducer printed an unknown result: $polled" ;;
-    esac
+    ! green_mr "$i" "$mrp" "$shap" || return 0
+    gate_mr "$i" "$block" || confirm_mr "$i" "$mrp" "$shap" || merge_mr "$i"
 }
 
 # probe — one poll of the batch, for wl_main. Runs inside `$(probe) || exit 3`
