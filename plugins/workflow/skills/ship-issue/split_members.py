@@ -8,8 +8,9 @@ nested_unit_keys() is the supply, read from the results. They live together
 because they must key a nested member the same way, or an intact move would not
 match.
 
-The bash twins are the same-named functions in split-verify.sh;
-tests/validate-split-verify.sh pins the two against each other.
+The bash twins are test_container_members() and nested_units() in
+split-verify.sh; tests/validate-split-verify.sh pins the two runtimes against
+each other.
 """
 
 from __future__ import annotations
