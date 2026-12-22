@@ -528,8 +528,13 @@ test_rust_attribute_on_a_non_unit_item() {
             "rust: $label: production units (#1511)" DECOMP_LOC_WARN=1
     done <<'EOF'
 clears on a use line|2|0|#[cfg(test)]\nuse std::fmt;
-clears on a wrapped use|2|0|#[cfg(test)]\nuse std::{\n    fmt,\n};
+clears on a wrapped use, block excluded|2|4|#[cfg(test)]\nuse std::{\n    fmt,\n};
 clears on a macro call|2|0|#[cfg(test)]\ncheck!(alpha, 1);
+clears on a block macro, block excluded|2|4|#[cfg(test)]\nproptest! {\n    fn p() {}\n}
+clears on a same-line block macro|2|3|#[cfg(test)] thread_local! { // x\n    static X: u32 = 1;\n}
+clears on a block macro behind an attribute|2|5|#[cfg(test)]\n#[allow(dead_code)]\nproptest! {\n    fn p() {}\n}
+clears on a block macro with a CRLF opener|2|4|#[cfg(test)]\nproptest! {\r\n    fn p() {}\n}
+clears on a block that never closes|2|0|#[cfg(test)]\nproptest! {
 clears on a same-line item|2|0|#[cfg(test)] use std::fmt;
 clears on a same-line item after a string attribute|2|0|#[cfg(test)]\n#[doc = "a ] b"] use std::fmt;
 clears a bare #[test] too|2|0|#[test]\ncheck!(alpha, 1);
@@ -602,6 +607,11 @@ EOF
     command printf '#[cfg(test)]\nmod tests {\n    fn t_one() {}\n}\n' >>"$f"
     assert_fires "$(list_of "$f")" file-length "4 test-excluded" \
         "rust: a spent marker does not start the region of a later module (#1511)" DECOMP_LOC_WARN=1
+
+    # A marked block with no unit after it, then production: only the block goes.
+    command printf 'fn alpha() {}\n\n#[cfg(test)]\nproptest! {\n    #[test]\n    fn p() {}\n}\nthread_local! {\n    static X: u32 = 1;\n}\n' >"$f"
+    assert_fires "$(list_of "$f")" file-length "5 test-excluded" \
+        "rust: a trailing marked macro block is test code, what follows is not (#1511)" DECOMP_LOC_WARN=1
 
     # swift-testing shares the flag, so it shares the rule.
     f="$d/attr.swift"

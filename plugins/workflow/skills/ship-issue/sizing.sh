@@ -642,6 +642,15 @@ while IFS= read -r file; do
         if (is_attr_test(line, lang)) return 1
         return cur && (is_hdr || line ~ /^([\])}#@\r]|\/\/|\/?\*|$)/)
     }
+    # marked_block_end: last line of the block a marked non-unit item at line
+    # ITEM opens, or 0. The awk half of marked_block_end() in the .py primaries:
+    # a test attribute over a block macro marks that block and nothing after it
+    # (#1511), up to the first column-zero closer at or before LIMIT.
+    function marked_block_end(src, item, limit,    n) {
+        if (src[item] !~ /[[({][ \t\r]*(\/\/.*)?$/) return 0
+        for (n = item + 1; n <= limit; n++) if (src[n] ~ /^[\])}]/) return n
+        return 0
+    }
     function is_comment(line, lang) {
         if (lang == "py" || lang == "sh") return line ~ /^[ \t]*#/
         if (lang == "js" || lang == "ts" || lang == "rs" || lang == "go" || lang == "swift") return line ~ /^[ \t]*(\/\/|\/\*|\*)/
@@ -932,13 +941,19 @@ while IFS= read -r file; do
                 stop = total
                 for (k = 1; k <= nu; k++) if (us[k] >= i) { stop = uend[k]; break }
                 # An attribute marker spent on a non-unit item before that unit
-                # (#1511) starts no region, so look for a later marker. The next
-                # unit being a test proves nothing: it may have its own marker.
+                # (#1511) covers at most the block of that item, so look for a
+                # later marker. The next unit being a test proves nothing: it may
+                # have its own marker.
                 if (lang == "rs") {
+                    lim = (k <= nu) ? us[k] - 1 : total
                     live = 1
-                    for (j = i; live && j <= total && (k > nu || j < us[k]); j++)
+                    for (j = i; live && j <= lim; j++)
                         live = attr_pending(L[j], lang, 0, live)
-                    if (!live) continue
+                    if (!live) {
+                        lim = marked_block_end(L, j - 1, lim)
+                        for (j = i; j <= lim; j++) tl[j] = 1
+                        continue
+                    }
                 }
                 for (j = i; j <= stop; j++) tl[j] = 1
                 break

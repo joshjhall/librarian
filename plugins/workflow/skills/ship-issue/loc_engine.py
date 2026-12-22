@@ -373,6 +373,9 @@ ATTR_ITEM_RE = {
 # counting brackets, so an unbalanced bracket in a string cannot strand it.
 ATTR_KEEP_RE = re.compile(r"^(?:[])}#@ \t\r]|//|/?\*|$)")
 
+# An item line that opens a block: its last code character is an opening bracket.
+BLOCK_OPEN_RE = re.compile(r"[\[({][ \t\r]*(?://.*)?$")
+
 # Words that must never be accepted as a captured unit NAME (#728).
 #
 # Swift's `class` is in both the modifier group and the keyword alternation of
@@ -734,6 +737,20 @@ def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
     return pending and (is_header or bool(ATTR_KEEP_RE.match(line)))
 
 
+def marked_block_end(lines: list[str], item: int, limit: int) -> int:
+    """Last line of the block a marked non-unit item at line ITEM opens, or 0.
+
+    `#[cfg(test)]` over `proptest! {` marks that whole block and nothing after
+    it (#1511). The block closes at the first column-zero closer. An item that
+    opens no block, or none that closes by LIMIT, stays production."""
+    if not BLOCK_OPEN_RE.search(lines[item - 1]):
+        return 0
+    for n in range(item + 1, limit + 1):
+        if lines[n - 1][:1] in ("}", ")", "]"):
+            return n
+    return 0
+
+
 def find_units(lines: list[str], lang: str) -> list[Unit]:
     """Top-level units in file order, each spanning from its header line to the
     line before the next header (or EOF).
@@ -878,16 +895,20 @@ def measure(
                 # `# --- tests ---` banner in sh) excluding its tail as before.
                 after = next((u for u in units if u.start >= idx), None)
                 # An ATTRIBUTE marker spent on a non-unit item before that unit
-                # (#1511) introduces no region, so keep looking for one that
-                # does. Whether the next unit is a test cannot decide this: its
-                # own later marker may be what made it one.
+                # (#1511) covers at most that item's own block, so keep looking
+                # for one that introduces a region. Whether the next unit is a
+                # test cannot decide this: its own later marker may be what made
+                # it one.
                 if lang in ATTR_TEST_RE:
+                    limit = after.start - 1 if after is not None else total
                     pending = True
-                    for between in lines[idx - 1 : after.start - 1 if after else total]:
-                        pending = attr_pending(between, lang, False, pending)
-                        if not pending:
-                            break
+                    item = idx - 1
+                    while pending and item < limit:
+                        item += 1
+                        pending = attr_pending(lines[item - 1], lang, False, pending)
                     if not pending:
+                        end = marked_block_end(lines, item, limit)
+                        test_lines.update(range(idx, end + 1))
                         continue
                 stop = after.end if after is not None else total
                 test_lines.update(range(idx, stop + 1))

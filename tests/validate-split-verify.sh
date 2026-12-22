@@ -1559,6 +1559,11 @@ test_rust_inline_tests_moved_to_integration() {
     assert_parity
     assert_contains "$VERIFY_OUT" "8 -> 8 production LOC" \
         "rust: only the marked module leaves production LOC (#1511)"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n#[cfg(test)]\nproptest! {\n    fn p() {}\n}\ncheck!(alpha, 1);\n' >"$dir/before-block.rs"
+    run_verify "$dir/before-block.rs" "$dir/before-block.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "4 -> 4 production LOC" \
+        "rust: a marked macro block leaves production LOC (#1511)"
 
     # The two container walks must apply the rule too. A production module and a
     # real test module sharing a name are the only shape that shows it: the test

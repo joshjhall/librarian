@@ -882,6 +882,17 @@ test_rust_go_segmenters_reach_the_review_lens() {
     assert_parity
     assert_contains "$SCAN_OUT" "460 production LOC" \
         "rust: only the marked module leaves production LOC (#1511)"
+
+    # A marked macro block is test code; the one-line production item is not.
+    {
+        command printf '#[cfg(test)]\nproptest! {\n    fn p() {}\n}\ncheck!(alpha, 1);\n'
+        command cat "$mid"
+    } >"$mid.new"
+    command mv "$mid.new" "$mid"
+    run_scan "$list"
+    assert_parity
+    assert_contains "$SCAN_OUT" "461 production LOC" \
+        "rust: a marked macro block leaves production LOC (#1511)"
 }
 
 # --- a file UNDER threshold stays silent -------------------------------------
