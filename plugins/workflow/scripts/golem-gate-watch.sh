@@ -1393,6 +1393,10 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
 
     status_dir="$(resolve_status_dir || true)"
     feed="${status_dir:+$status_dir/feed.jsonl}"
+    # On a git too old to name the root, every mode would otherwise print nothing,
+    # which reads as "no gates open" (#1551). Said once here, not per sweep.
+    [ -n "$status_dir" ] || git_answers_path_format 2>/dev/null ||
+        command echo "golem-gate-watch: git is older than 2.31, so the repo root cannot be resolved: gates and liveness are NOT being reported" >&2
     # The owner lookup's cache fallback reads the same status dir; resolve it
     # once here instead of once per golem per poll.
     OWNER_STATUS_DIR="${OWNER_STATUS_DIR:-$status_dir}"

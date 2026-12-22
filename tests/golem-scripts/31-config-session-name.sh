@@ -224,5 +224,21 @@ test_config_session_helpers_fail_without_root() {
         _ "$CONFIG" 2>&1 >/dev/null)" || true
     command rm -rf "$tmp"
     assert_contains "$err" "cannot resolve the repo root" "golem_list_sessions warns on stderr"
-    assert_contains "$err" "git >= 2.31" "the warning also covers a too-old git, whose own message it hides (#1551)"
+}
+
+# The same helpers inside a real repo on a git without --path-format (#1551): no
+# name may be derived from the echoed option.
+test_config_session_helpers_fail_on_old_git() {
+    local sb out rc fn
+    new_sandbox sb
+    _sn_stub "$sb"
+    write_old_git_stub "$sb/bin" || return 1
+    for fn in golem_list_sessions "golem_session_for 3" "golem_session_name 3" golem_repo_id; do
+        rc=0
+        # shellcheck disable=SC2086 # $fn is a function name plus its argument
+        out="$(_sn_cfg_in "$sb" $fn 2>"$sb/err")" || rc=$?
+        assert_true "[ $rc -ne 0 ]" "$fn fails on an old git (rc=$rc)"
+        assert_equals "" "$out" "$fn prints nothing on an old git"
+        assert_contains "$(command cat "$sb/err")" "git >= 2.31" "$fn names the required git version"
+    done
 }

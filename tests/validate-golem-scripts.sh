@@ -406,6 +406,7 @@ run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_roo
 run_fragment_test test_config_repo_root_rejects_git_without_path_format "config.sh: repo_root fails loud on a git without --path-format, plain repo and submodule (#1551)"
 run_fragment_test test_repo_root_callers_name_the_git_version "every script that reports a failed repo_root itself names the git version (#1551)"
 run_fragment_test test_worktree_new_creates_nothing_on_old_git "worktree-new: a git without --path-format creates nothing and is named (#1551)"
+run_fragment_test test_golem_launch_refuses_cwd_fallback_on_old_git "golem-launch: a git without --path-format is refused, never read as the cwd (#1551)"
 
 # 31-config-session-name.sh (#1357)
 run_fragment_test test_config_session_name_shape "config.sh: golem_session_name is golem-<repo-key>-N, deterministic (#1357)"
@@ -417,6 +418,7 @@ run_fragment_test test_config_session_owned_decisions "config.sh: golem_session_
 run_fragment_test test_config_session_for_resolution "config.sh: golem_session_for never returns another repo's legacy golem-N (#1357)"
 run_fragment_test test_config_list_sessions_this_repo_only "config.sh: golem_list_sessions lists only this repo's golems (#1357)"
 run_fragment_test test_config_session_helpers_fail_without_root "config.sh: session helpers fail loudly with no repo root (#1357)"
+run_fragment_test test_config_session_helpers_fail_on_old_git "config.sh: session helpers derive no name from a git without --path-format (#1551)"
 run_fragment_test test_config_git_env_scrub_vars_single_source "config.sh: GIT_ENV_SCRUB_VARS is the single source for the git-env scrub list (#356)"
 run_fragment_test test_config_golem_join_status_dir "config.sh: golem_join_status_dir joins relative, multi-segment and absolute status dirs (#1179, #949)"
 run_fragment_test test_config_golem_join_status_dir_single_source "config.sh: golem-work.sh and worktree-rm.sh share golem_join_status_dir, no inline copy (#1179)"

@@ -245,6 +245,7 @@ test_repo_root_callers_name_the_git_version() {
 3 seed-worktree-trust.sh $sb/.worktrees/issue-1 $sb/claude.json
 1 golem-work.sh register bash probe --golem golem-1
 1 golem-work.sh finish work-1-ab --golem golem-1
+1 golem-work.sh list --golem golem-1
 1 golem-inbox.sh answer golem-x gate-1-ab yes
 1 golem-inbox.sh state golem-x gate-1-ab
 1 golem-inbox.sh consume golem-x gate-1-ab
@@ -252,9 +253,54 @@ test_repo_root_callers_name_the_git_version() {
 2 golem-handoff-relaunch.sh check 1
 EOF
     # config.sh's own line is exempt: it runs only after the old-git check passed.
-    hits="$(command grep -n 'not inside a git repository' "$SCRIPTS"/*.sh |
+    hits="$(command grep -nE 'echo .*(inside|in) a git repo' "$SCRIPTS"/*.sh |
         command grep -v -e 'older than 2.31' -e 'echo "repo-root: ' -e ':[[:space:]]*#' || true)"
     assert_equals "" "$hits" "no script blames a missing repository without naming the git version"
+}
+
+# golem-launch.sh falls back to the cwd when there is no repo root. On an old git
+# that ran inside a repo too, so from a subdirectory `print` emitted a pasteable
+# launch line for the wrong worktree and session at exit 0 (#1551). The other two
+# runs are controls: the real git prints the root's line from the same directory,
+# and outside any repo the cwd fallback survives even on the old git.
+test_golem_launch_refuses_cwd_fallback_on_old_git() {
+    local sb nogit where path out err rc cmd
+    new_sandbox sb
+    write_old_git_stub "$sb/bin" || return 1
+    command mkdir -p "$sb/sub"
+    nogit="$(command mktemp -d "$WORKDIR/nogit-launch.XXXXXX")" || return 1
+    for cmd in "print 1" "launch 1" preflight "plugin-dir check"; do
+        rc=0
+        # shellcheck disable=SC2086 # a subcommand plus its argument
+        out="$(_launch_in "$sb/sub" "$sb/bin:$PATH" "$sb" $cmd 2>"$sb/err")" || rc=$?
+        err="$(command cat "$sb/err")"
+        assert_exit 1 "$rc" "golem-launch $cmd refuses on an old git"
+        assert_contains "$err" "needs git >= 2.31" "golem-launch $cmd names the required git version"
+        assert_not_contains "$out" "new-session" "golem-launch $cmd prints no launch line on an old git"
+    done
+    while IFS='|' read -r where path; do
+        rc=0
+        out="$(_launch_in "$where" "$path" "$sb" print 1 2>/dev/null)" || rc=$?
+        assert_exit 0 "$rc" "control: print succeeds from $where"
+        [ "$where" = "$nogit" ] || where="$sb"
+        assert_contains "$out" "$where/.worktrees/issue-1" "control: print targets $where"
+    done <<EOF
+$sb/sub|$PATH
+$nogit|$sb/bin:$PATH
+EOF
+}
+
+# _launch_in <cwd> <PATH> <home> <args...> — golem-launch.sh with its plugin and
+# version guards off, so only the root resolution decides the outcome.
+_launch_in() {
+    local cwd="$1" path="$2" home="$3"
+    shift 3
+    (cd "$cwd" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$home" PATH="$path" GIT_CEILING_DIRECTORIES="$WORKDIR" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_SKIP_VERSION_CHECK=1 GOLEM_SKIP_PLUGIN_CHECK=1 \
+            "$REAL_BASH" "$SCRIPTS/golem-launch.sh" "$@")
 }
 
 # The harm behind #1551: worktree-new.sh stops on an old git only because `set -e`

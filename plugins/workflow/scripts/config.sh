@@ -904,3 +904,22 @@ repo_root() {
     local parent="${common_dir%/*}"
     command echo "${parent:-/}"
 }
+
+# git_answers_path_format — 0 unless the git on PATH lacks `--path-format`; then 1
+# plus _git_path_answer_ok's stderr line. Tells apart repo_root's two failures
+# (#1551): "not a repo", where a caller may have a sane fallback, and "git too
+# old", where the cwd may well be inside a repo and any fallback is a guess.
+git_answers_path_format() {
+    _git_path_answer_ok "$(
+        _repo_root_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true
+    )"
+}
+
+# repo_root_or_cwd — repo_root, falling back to the cwd OUTSIDE a repo only. On a
+# git too old to answer it fails like repo_root: from a repo subdirectory the cwd
+# is a wrong root that looks right (#1551).
+repo_root_or_cwd() {
+    repo_root && return 0
+    git_answers_path_format 2>/dev/null || return 1
+    command pwd
+}

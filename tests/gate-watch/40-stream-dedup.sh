@@ -631,6 +631,43 @@ test_old_git_yields_no_local_key() {
     assert_equals "" "$out" "an old git yields no local key and no per-sweep noise"
 }
 
+# The CLI on an old git (#1551): the feed path is unresolvable, so a fresh gate used
+# to vanish with no output at exit 0, which reads as "no gates open". The real-git
+# run is the control that the fixture gate is one the CLI does surface.
+test_old_git_cli_says_gates_are_not_reported() {
+    local tmp mode out err
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+        git init -q "$tmp/repo" || return 1
+    write_old_git_stub "$tmp/bin" || return 1
+    command mkdir -p "$tmp/repo/.worktrees/.status" "$tmp/repo/.worktrees/issue-7"
+    command printf '{"ts":"%s","golem":"golem-7","event":"gate","message":"fresh gate"}\n' \
+        "$(command date -u +%FT%TZ)" >"$tmp/repo/.worktrees/.status/feed.jsonl"
+
+    out="$(_old_git_cli "$tmp" "$PATH" --once 2>"$tmp/err")"
+    assert_contains "$out" "fresh gate" "control: the real git surfaces the gate"
+    assert_equals "" "$(command cat "$tmp/err")" "control: the real git warns about nothing"
+    for mode in --once --once-panes --once-liveness; do
+        out="$(_old_git_cli "$tmp" "$tmp/bin:$PATH" "$mode" 2>"$tmp/err")"
+        assert_equals "0" "$?" "$mode still exits 0 on an old git"
+        err="$(command cat "$tmp/err")"
+        assert_contains "$err" "git is older than 2.31" "$mode says gates are not being reported"
+        assert_equals "1" "$(command grep -c 'older than 2.31' "$tmp/err")" "$mode says it once"
+    done
+}
+
+# _old_git_cli <tmp> <PATH> <mode> — run the gate-watch CLI inside <tmp>/repo.
+_old_git_cli() {
+    (cd "$1/repo" &&
+        /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+            -uBASH_ENV -uGOLEM_REPO -uGOLEM_ORCHESTRATOR -uCLAUDE_CODE_SESSION_ID \
+            PATH="$2" GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            bash "$GATE_WATCH" "$3")
+}
+
 # API-error death matcher (#446, Bug #4): pane_is_api_error matches the Claude Code
 # `API Error <4xx/5xx>` signature in the wider scrollback window, while an ACTIVE
 # run-spinner in the footer vetoes it (a working golem reading an old error is not

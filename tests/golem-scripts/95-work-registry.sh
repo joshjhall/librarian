@@ -631,6 +631,14 @@ test_work_observer_rejects_git_without_path_format() {
     assert_equals "0" "$out" "count still prints an integer, which its consumers read"
     assert_contains "$err" "needs git >= 2.31" "the observer names the too-old git"
     assert_not_contains "$err" "dirname" "the echoed option never reaches dirname"
+    rc=0
+    err="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" PATH="$sb/bin:$PATH" GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            "$REAL_BASH" "$WORK" list --worktree "$wt" 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "list refuses a worktree an old git cannot resolve"
+    assert_contains "$err" "git is older than 2.31" "list does not blame only the worktree"
 }
 
 # The round trip through the REAL writer, rather than a planted fixture: a golem
