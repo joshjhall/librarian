@@ -31,6 +31,7 @@ def writes(command: str) -> bool:
         (r'a "b \" ; c" d', [["a", 'b " ; c', "d"]]),
         (r"a b\;c \> d", [["a", "b;c", ">", "d"]]),
         (r"a $'it\'s; x' b", [["a", "it's; x", "b"]]),
+        ('a $"b > c"', [["a", "b > c"]]),
         ("a '\\' b", [["a", "\\", "b"]]),
         ("a ${x#* > } b", [["a", "${x#* > }", "b"]]),
         ("a ${x:-${y} z} b", [["a", "${x:-${y} z}", "b"]]),
@@ -125,7 +126,7 @@ def writes(command: str) -> bool:
         ("[[ x =~ (a|b) && c ]] | d", [[*"[[ x =~ ( a | b ) & & c ]]".split()], ["d"]]),
         ("[[ x ||\n $(a) ]]; b", [["a"], ["[[", "x", "|", "|", "$()", "]]"], ["b"]]),
         ("a $([[ (b) ]] && c) d", [[*"[[ ( b ) ]]".split()], ["c"], ["a", "$()", "d"]]),
-        ("[[ a;\nb", [["[[", "a"], ["b"]]),
+        ("[[ a\n&& b\n]] && c", [[*"[[ a & & b ]]".split()], ["c"]]),
         # Array elements are data too.
         ("x=(a 'b)' # c)\n d); e", [["x="], ["e"]]),
         ("x=(# don't\n a#b); c", [["x="], ["c"]]),
@@ -178,7 +179,6 @@ def test_words(command, expected):
         "a '[[' > f",
         "a [[ > f",
         "'[[' > f",
-        "[[ x\na > f",
         "a `b # c` > f",
         "[[ (a > b) ]] > f",
         "(( $(b > f) ))",
@@ -216,6 +216,7 @@ def test_redirect_to_a_file_writes(command):
         "if ! [[ a > b ]]; then c; fi",
         "[[ x && a > b ]]",
         "[[ x &&\n a > b ]]",
+        "[[ x\n&& a > b\n]]",
         "[[ ( a > b ) ]]",
         "[[ x && ((a > b) || c) ]] && d",
         "a $([[ (a > b) ]] && c) d",
@@ -245,6 +246,18 @@ def test_not_a_file_write(command):
         ("a $(b <<E\nc > d\nE) e\nf", [["b"], ["a", "$()", "e"], ["f"]]),
         ("a $(b <<-E\nc\n\tE)\nf", [["b"], ["a", "$()"], ["f"]]),
         ("a `b <<E\nc\nE`\nf", [["b"], ["a", "$()"], ["f"]]),
+        # The line that opens a heredoc can also end a case clause or open an array.
+        (
+            "case x in a) b <<E;;\nc) d > e\nE\nf) g;; esac; h",
+            [["case", "x", "in"], ["b"], ["g"], ["esac"], ["h"]],
+        ),
+        (
+            "case x in a) b <<E;;\nc\nE\nesac\nd",
+            [["case", "x", "in"], ["b"], ["esac"], ["d"]],
+        ),
+        ("a <<E; x=(b\nc) d > e\nE\n); f", [["a"], ["x="], ["f"]]),
+        # `E)` ends one only inside a substitution.
+        ("a <<E\nx $(b <<E\ny > z\nE)", [["a"], ["b"], ["x", "$()"]]),
         # A closed heredoc does not start again.
         ("a <<E\nb\nE\nc\nd\nE", [["a"], ["c"], ["d"], ["E"]]),
         # Without a delimiter line, `<<` was not a heredoc.
@@ -279,10 +292,26 @@ def test_deep_nesting_does_not_overflow_the_stack(opener):
 
 
 # Each once took time that doubled per level or grew with the square of the length.
-@pytest.mark.parametrize("opener", ["case x in $(", "case x in ", "a <<E\n", "((a) ("])
+@pytest.mark.parametrize("opener", ["case x in $(", "case x in ", "((a) ("])
 def test_repeated_unterminated_openers_are_not_reread(opener):
     segments = seg.split_commands(opener * 40)
     assert 0 < len(segments) <= 80
+
+
+def test_heredocs_without_an_end_are_searched_for_a_limited_number_of_times(
+    monkeypatch,
+):
+    lines_read = 0
+    find_or_end = seg._Scanner.find_or_end
+
+    def counted(*args):
+        nonlocal lines_read
+        lines_read += 1
+        return find_or_end(*args)
+
+    monkeypatch.setattr(seg._Scanner, "find_or_end", counted)
+    assert len(words("".join(f"a <<E{i}\n" for i in range(500)))) == 500
+    assert lines_read <= 500 * seg.MAX_UNCLOSED
 
 
 def test_ordinary_nesting_is_read_to_the_bottom():

@@ -29,6 +29,10 @@ BEFORE_KEYWORD = frozenset("if elif while until then else do ! {".split())
 # RecursionError on one odd command would abort a whole report.
 MAX_DEPTH = 50
 
+# After this many `<<` with no closing line, the rest are taken for shifts. Each
+# search reads to the end of the text, so without a limit the time is quadratic.
+MAX_UNCLOSED = 20
+
 
 class Segment(NamedTuple):
     """One simple command: its unquoted words, and whether it writes a file."""
@@ -59,7 +63,7 @@ class _Scanner:
         self.segments: list[Segment] = []
         self.not_arithmetic: set[int] = set()  # where a `((` is two subshells
         self.heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs)
-        self.unclosed: set[tuple[str, bool, str]] = set()  # heredocs with no end
+        self.unclosed = 0  # heredocs whose closing line was not found
 
     def at(self, prefix: str) -> bool:
         return self.text.startswith(prefix, self.pos)
@@ -85,12 +89,9 @@ class _Scanner:
             if char in BLANKS or self.at("\\\n"):
                 self.skip_blanks()
             elif char == "\n":
-                # `[[ a &&` continues on the next line, `[[ a` does not.
-                if not (in_test and words[-1:] in (["&"], ["|"], ["("])):
-                    in_test = False
+                if not in_test:
                     flush()
-                self.pos += 1
-                self.skip_heredoc_bodies()
+                self.newline()
             elif char == "#":
                 self.skip_comment()
             elif char in "<>()|&" and in_test:
@@ -170,8 +171,8 @@ class _Scanner:
         elif self.at("$'"):
             self.pos += 2
             self.quoted("'", out)
-        elif self.at('"'):
-            self.pos += 1
+        elif self.at('"') or self.at('$"'):
+            self.pos += 1 + self.at("$")
             self.quoted('"', out)
         elif self.at("${"):
             self.parameter(out, in_string)
@@ -277,6 +278,8 @@ class _Scanner:
                 self.skip_comment()
             elif self.at("<(") or self.at(">("):
                 self.redirect()
+            elif self.at("\n"):
+                self.newline()
             elif self.text[self.pos] in WORD_BREAKS:
                 self.pos += 1
             else:
@@ -293,8 +296,10 @@ class _Scanner:
         while self.pos < len(self.text):
             if self.at("#"):
                 self.skip_comment()
-            elif self.text[self.pos] in BLANKS + "\n":
-                self.pos += 1
+            elif self.at("\n"):
+                self.newline()
+            elif self.text[self.pos] in BLANKS or self.at("\\\n"):
+                self.skip_blanks()
             else:
                 break
         after = self.text[self.pos + 4 : self.pos + 5]
@@ -341,15 +346,17 @@ class _Scanner:
         del self.segments[listed:]
         return False
 
-    def skip_heredoc_bodies(self) -> None:
-        """Skip the bodies of the heredocs opened on the line just read.
+    def newline(self) -> None:
+        """Pass a newline and the bodies of the heredocs opened before it.
 
         A body whose delimiter never comes is read as commands. Its `<<` was
         probably a shift (`let x<<=1`), and skipping would hide all that follows.
         """
+        self.pos += 1
         for delimiter, strip_tabs in self.heredocs:
-            key = (delimiter, strip_tabs, self.closer)
-            pos = len(self.text) if key in self.unclosed else self.pos
+            if self.unclosed >= MAX_UNCLOSED:
+                break
+            pos = self.pos
             while pos < len(self.text):
                 end = self.find_or_end("\n", pos)
                 line = self.text[pos:end]
@@ -363,7 +370,7 @@ class _Scanner:
                     break
                 pos = end + 1
             else:
-                self.unclosed.add(key)
+                self.unclosed += 1
         self.heredocs.clear()
 
     def find_or_end(self, needle: str, start: int | None = None) -> int:
