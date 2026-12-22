@@ -55,9 +55,9 @@ RESULT_FLOOR_TOKENS = 2_000
 # found"); reproducing that figure requires the same bucketing.
 GROWTH_BUCKETS = 10
 
-# Bash commands classified as READ-ONLY investigation. The 49%/67% split finding
-# (#785, now cited in delegating-investigation/SKILL.md) rests on this list, so
-# it is stated once here rather than re-derived per caller.
+# Bash commands classified as READ-ONLY investigation. The read shares cited
+# in delegating-investigation/SKILL.md (#1596) rest on this list, so it is
+# stated once here rather than re-derived per caller.
 #
 # Classification is by the FIRST word of each simple command, except that an
 # in-place `sed` (_sed_in_place) or any redirect into a file is a mutation
@@ -102,7 +102,7 @@ SHELL_PREFIXES = frozenset("command builtin exec time nohup sudo env".split())
 # filters out `-C`, leaves `some/dir` as the first operand, finds it in no read
 # list, and classifies a log as a mutation. Measured: `git -C /tmp status` and
 # `gh -R o/r pr view` both read as mutations, and this repo's own scripts use
-# `-C` constantly, so the miscount would land on the read share the 49%/67%
+# `-C` constantly, so the miscount would land on the read share that
 # finding quotes -- in the direction that UNDERSTATES investigation.
 #
 # Only value-taking flags belong here. A bare toggle (`--no-pager`, `--oneline`)
@@ -132,7 +132,7 @@ SUBCOMMAND_READ = {
 # `gh <noun> <verb>`: nouns whose verb decides read-vs-write, and the verbs that
 # only read. `gh pr view` reads; `gh pr merge`, `gh pr create` and `gh pr close`
 # all change something on the remote, and collapsing them with `view` would put
-# a merge in the "investigation" bucket the 49%/67% finding is about.
+# a merge in the "investigation" bucket the read-share finding is about.
 GH_NOUNS = frozenset("pr issue repo release run cache gist label workflow".split())
 GH_READ_VERBS = frozenset("view list ls diff checks status download log".split())
 
