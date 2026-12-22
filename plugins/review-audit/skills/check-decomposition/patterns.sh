@@ -398,14 +398,21 @@ while IFS= read -r file; do
     # >>> shared:unit-segmenters-awk (kept in sync with ship-issue/split-verify.sh by tests/validate-shared-scanner-sync.sh)
     # args_end: length of the parenthesized argument list S opens with, or 0 when it
     # does not close on this line. The awk half of args_end() in the .py primaries.
-    function args_end(s,   at, depth, tok) {
+    function args_end(s,   at, depth, tok, closer, n) {
         at = 0; depth = 0
-        while (match(s, /"([^"\\]|\\.)*"|[()"]/)) {
+        while (match(s, /#+"|\/\*|"([^"\\]|\\.)*"|[()"]/)) {
             tok = substr(s, RSTART, RLENGTH)
             at += RSTART + RLENGTH - 1
             s = substr(s, RSTART + RLENGTH)
             if (tok == "\"") return 0
-            if (tok == "(") depth++
+            if (tok == "/*" || substr(tok, 1, 1) == "#") {
+                closer = (tok == "/*") ? "*/" : "\"" substr(tok, 1, length(tok) - 1)
+                n = index(s, closer)
+                if (!n) return 0
+                at += n + length(closer) - 1
+                s = substr(s, n + length(closer))
+            }
+            else if (tok == "(") depth++
             else if (tok == ")" && --depth == 0) return at
         }
         return 0

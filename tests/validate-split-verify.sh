@@ -367,6 +367,31 @@ test_swift_attribute_arguments_name_the_unit() {
     assert_parity
     assert_contains "$VERIFY_OUT" "FooTests" \
         "swift: a dropped test member with attribute arguments keeps its class lost (#1587)"
+
+    # A NESTED member is keyed from its result unit by a second loop, which has
+    # to read the arguments too.
+    {
+        command printf 'final class FooTests: XCTestCase {\n    struct Fixture {\n        @available(iOS 17, *) func make() {\n            check()\n        }\n    }\n}\n'
+        command printf 'func keeper() {\n    work()\n}\n'
+    } >"$orig"
+    command printf 'struct Fixture {\n    @available(iOS 17, *) func make() {\n        check()\n    }\n}\n' >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a nested member with attribute arguments moved intact verifies (#1587)"
+
+    # A test attribute a comment separates from its function is still an
+    # attribute, not body of the class before it.
+    {
+        command printf 'final class FooTests: XCTestCase {\n    func testA() {\n        check()\n    }\n}\n'
+        command printf '@available(iOS 17, *) @Test(.disabled("flaky"))\n// note\nfunc helper() {\n    work()\n}\n'
+    } >"$orig"
+    command printf 'func helper() {\n    work()\n}\n' >"$kept"
+    command printf 'func testA() {\n    check()\n}\n' >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a standalone @Test after an attribute with arguments is not the class body before it (#1587)"
 }
 
 # --- TypeScript (#755) -------------------------------------------------------

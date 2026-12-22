@@ -718,24 +718,32 @@ class Unit:
 # A word at the start of a Swift declaration line, attribute or modifier, and the
 # tokens that decide where an attribute's arguments end.
 ATTR_WORD_RE = re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*")
-ATTR_ARG_RE = re.compile(r'"(?:[^"\\]|\\.)*"|[()"]')
+ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
 
 
 def args_end(text: str) -> int:
     """Length of the parenthesized argument list TEXT opens with, or 0 when it
-    does not close on this line. A string is one token, so a parenthesis inside
-    it does not count; one left open makes the rest unreadable."""
-    depth = 0
-    for m in ATTR_ARG_RE.finditer(text):
+    does not close on this line. A string, a raw string (`#"a 5" b"#`) or a
+    block comment is skipped whole, so a parenthesis or quote inside it does not
+    count; one left open makes the rest unreadable."""
+    depth = at = 0
+    while m := ATTR_ARG_RE.search(text, at):
         tok = m.group(0)
+        at = m.end()
         if tok == '"':
             return 0
-        if tok == "(":
+        if tok == "/*" or tok[0] == "#":
+            closer = "*/" if tok == "/*" else '"' + tok[:-1]
+            at = text.find(closer, at)
+            if at < 0:
+                return 0
+            at += len(closer)
+        elif tok == "(":
             depth += 1
         elif tok == ")":
             depth -= 1
             if depth == 0:
-                return m.end()
+                return at
     return 0
 
 
