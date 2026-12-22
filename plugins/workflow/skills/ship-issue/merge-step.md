@@ -46,8 +46,9 @@ both judged the commit you are about to merge:
   --ci-out {ci_out} --result {attempt_json} --verdict {verdict}
 ```
 
-`{ci_out}` is the output file of the background task that printed `{head}`'s
-pass: `ci-full-run.sh`'s on a tiered repo, else `ci-wait.sh`'s. `{attempt_json}`
+`{ci_out}` is the output file of the `ci-wait.sh` background task that passed on
+`{head}`. On a tiered repo add a second `--ci-out` with `ci-full-run.sh`'s:
+neither replaces the other. `{attempt_json}`
 and `{verdict}` come from the last review cycle (`ci-review-protocol.md` step g).
 Merge only on exit `0`. Otherwise go back to that step; a fix made after a failed
 full run always lands there, because its head is unreviewed.
@@ -86,7 +87,9 @@ fi
 **Pinning the head (#1291).** Without `--match-head-commit`, a commit pushed
 between the CI verdict and the merge — a late CI-fix commit, a peer's push — would
 merge without CI ever judging it. A pin refusal means **the head moved**: re-run
-`ci-wait.sh` with `--expect-head` set to the new head and merge on *its* `head=`.
+`ci-wait.sh` with `--expect-head` set to the new head, then the `merge-ready.sh`
+check above for it. No reviewer has seen that commit, so expect
+`review-other-head` and another review cycle; a CI pass alone never merges it.
 Never drop the pin to get past the refusal. (GitLab: `glab mr merge {pr} --sha
 {head}`.)
 

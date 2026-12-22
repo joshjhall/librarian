@@ -102,6 +102,41 @@ test_each_failed_half() {
     assert_equals "1 review-not-converged" "$RC $(val reasons)" "a clean cycle the predicate did not accept (C3)"
 }
 
+test_every_ci_file_must_hold() {
+    review true false "$A"
+    ci pass "$A"
+    command cp "$CI" "$CI.wait"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "0 true" "$RC $(val ready)" "two passes on this head"
+    command sed 's/^required_verified=-$/required_verified=0/' "$CI" >"$CI.wait"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "1 ci-required-unverified" "$RC $(val reasons)" "a full run does not excuse an unverified check"
+    ci fail "$A"
+    command cp "$CI" "$CI.wait"
+    ci pass "$A"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "1 ci-not-green" "$RC $(val reasons)" "one red file among two"
+    command cp "$CI" "$CI.pass"
+    command cp "$CI.wait" "$CI"
+    run --head "$A" --verdict stop --ci-out "$CI.pass"
+    assert_equals "1 ci-not-green" "$RC $(val reasons)" "the red file first: a later pass does not replace it"
+    ci pass "$B"
+    command cp "$CI" "$CI.wait"
+    ci pass "$A"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "1 ci-other-head $B" "$RC $(val reasons) $(val ci_head)" "one file for another head"
+}
+
+test_sha256_heads_are_accepted() {
+    local h="$A${A%????????????????}"
+    ci pass "$h"
+    review true false "$h"
+    run --head "$h" --verdict stop
+    assert_equals "0 true" "$RC $(val ready)" "a 64-char head"
+    run --head "${h}aa" --verdict stop
+    assert_exit 2 "$RC" "a 66-char head"
+}
+
 test_every_reason_is_listed() {
     ci fail "$B"
     review false true "$B"
@@ -367,10 +402,16 @@ test_protocol_checks_before_merging() {
 test_protocol_never_arms_past_the_check() {
     local f="$SHIP/merge-step.md"
     assert_file_contains "$f" "Arm on a native queue only, never on the lock path" "the lock path uses the pinned merge"
-    local check push
-    check="$(line_of "$f" 'scripts/merge-queue.sh armed {pr}')"
+    local check push step
+    check="$(line_of "$f" 'scripts/merge-queue.sh armed {pr} &&')"
     push="$(line_of "$f" 'scripts/merge-queue.sh rebase {base}')"
-    assert_true "[ '${check:-0}' -gt 0 ] && [ '${check:-0}' -lt '${push:-0}' ]" "the rebase push is checked for an armed PR first"
+    assert_equals "$((${check:-0} + 1))" "$push" "the rebase push is chained on the armed check, not just after it"
+    # Step 5: the readiness check gates arm, and the disarm precedes a push.
+    step="$(command sed -n '/^1\. \*\*Arm on a native queue only/,/^1\. \*\*Re-check/p' "$f")"
+    assert_contains "${step%%merge-queue.sh arm \{pr\}*}" '`merge-ready.sh` check (§ *Merge, then prune*) exited `0`' "arm needs a passed check"
+    step="${step#*merge-queue.sh arm \{pr\}}"
+    assert_contains "${step%%merge-queue.sh armed \{pr\}*}" "--disable-auto" "disarm, then read it back"
+    assert_contains "${step#*merge-queue.sh armed \{pr\}}" 'Push only on exit `0`' "a push needs state=unarmed"
     assert_file_not_contains "$f" '| step 5 with' "no rebase result leads to the arm step"
 }
 
@@ -395,6 +436,8 @@ run_test test_same_head_is_ready "same head: ready"
 run_test test_ci_fix_after_clean_review_is_not_ready "a CI fix after a clean review needs a review"
 run_test test_ci_of_previous_head_is_not_ready "CI of the previous head does not count"
 run_test test_each_failed_half "each failed condition is refused by name"
+run_test test_every_ci_file_must_hold "every --ci-out must be a pass on this head"
+run_test test_sha256_heads_are_accepted "SHA-256 heads"
 run_test test_every_reason_is_listed "all reasons are listed"
 run_test test_unreadable_evidence_is_exit_3 "unreadable evidence fails loud"
 run_test test_usage_errors_are_exit_2 "usage errors"

@@ -12,8 +12,10 @@
 #   merge-ready.sh check --head SHA --ci-out FILE --result FILE --verdict V
 #                        [--rebased BASE]
 #
-#   --head     the commit about to be merged (40-char lowercase hex)
-#   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. The background
+#   --head     the commit about to be merged (full lowercase SHA-1 or SHA-256)
+#   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. Repeatable, and every
+#              file must be a pass on --head: a tiered repo passes both, because
+#              only ci-wait.sh reports an unverified required check. The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -34,7 +36,8 @@
 #              passed without seeing a declared required check) | review-not-clean
 #              | review-partial
 #              | review-not-converged | review-other-head
-#   head, ci_head, review_head
+#   head, review_head
+#   ci_head  the head CI judged; with several --ci-out, the first that is not --head
 #   review   exact | rebased | none — how the review covers --head
 #
 # Exit codes:
@@ -46,7 +49,7 @@
 # Runtime: bash-3.2 clean, needs jq and (for --rebased) git.
 set -euo pipefail
 
-USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE --result FILE --verdict V [--rebased BASE]"
+USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--rebased BASE]"
 
 die_usage() {
     command printf 'merge-ready: %s\n%s\n' "$1" "$USAGE" >&2
@@ -60,7 +63,7 @@ is_sha() {
     case "$1" in
         '' | *[!0-9a-f]*) return 1 ;;
     esac
-    [ "${#1}" -eq 40 ]
+    [ "${#1}" -eq 40 ] || [ "${#1}" -eq 64 ]
 }
 
 # field <key> <file> — the value of the one `key=` line. Zero or several is
@@ -101,7 +104,7 @@ case "${1:-}" in
 esac
 
 head=""
-ci_out=""
+ci_outs=()
 result=""
 verdict=""
 rebased=""
@@ -112,7 +115,7 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] && [ -n "$2" ] || die_usage "$1 needs a value"
             case "$1" in
                 --head) head="$2" ;;
-                --ci-out) ci_out="$2" ;;
+                --ci-out) ci_outs+=("$2") ;;
                 --result) result="$2" ;;
                 --verdict) verdict="$2" ;;
                 --rebased) rebased="$2" ;;
@@ -122,8 +125,8 @@ while [ "$#" -gt 0 ]; do
         *) die_usage "unknown argument '$1'" ;;
     esac
 done
-is_sha "$head" || die_usage "--head must be a full 40-char lowercase hex SHA, got '$head'"
-[ -n "$ci_out" ] || die_usage "--ci-out is required"
+is_sha "$head" || die_usage "--head must be a full lowercase hex SHA, got '$head'"
+[ "${#ci_outs[@]}" -gt 0 ] || die_usage "--ci-out is required"
 case "$result" in
     *.json) ;;
     *) die_usage "--result must be the cycle's attempt<n>.json, got '$result'" ;;
@@ -137,7 +140,7 @@ case "$rebased" in
 esac
 
 head_file="${result%.json}.head"
-for f in "$ci_out" "$result" "$head_file"; do
+for f in "${ci_outs[@]}" "$result" "$head_file"; do
     [ -f "$f" ] && [ -r "$f" ] || die_evidence "cannot read evidence file '$f'"
 done
 # The head is recorded before the cycle runs, so a newer one belongs to a re-run
@@ -145,8 +148,17 @@ done
 [ ! "$head_file" -nt "$result" ] || die_evidence "'$head_file' is newer than '$result' — that cycle has no result yet"
 command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review result"
 
-ci_result="$(field result "$ci_out")"
-ci_head="$(field head "$ci_out")"
+ci_result=pass
+ci_head="$head"
+ci_unverified=false
+for f in "${ci_outs[@]}"; do
+    r="$(field result "$f")"
+    h="$(field head "$f")"
+    [ "$r" = pass ] || ci_result="$r"
+    [ "$h" = "$head" ] || [ "$ci_head" != "$head" ] || ci_head="$h"
+    # Only ci-wait.sh prints this line, and only its PAT fallback prints 0.
+    if command grep -q '^required_verified=0$' "$f"; then ci_unverified=true; fi
+done
 review_head="$(command cat "$head_file")"
 is_sha "$review_head" || die_evidence "'$head_file' does not hold one full SHA"
 
@@ -168,8 +180,7 @@ add() { reasons="${reasons:+$reasons,}$1"; }
 
 [ "$ci_result" = pass ] || add ci-not-green
 [ "$ci_head" = "$head" ] || add ci-other-head
-# ci-full-run.sh prints no such line; only ci-wait.sh's PAT fallback prints 0.
-if command grep -q '^required_verified=0$' "$ci_out"; then add ci-required-unverified; fi
+[ "$ci_unverified" = false ] || add ci-required-unverified
 [ "${flags% *}" = true ] || add review-not-clean
 [ "${flags#* }" = false ] || add review-partial
 [ "$verdict" = stop ] || add review-not-converged
