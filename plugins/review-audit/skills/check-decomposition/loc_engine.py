@@ -43,6 +43,7 @@ from loc_attributes import (
     bare_attributes,
     fold_attributes,
     marked_block_end,
+    read_attributes,
 )
 
 # >>> shared:loc-tables-py (sync: ship-issue/loc_engine.py)
@@ -802,9 +803,11 @@ def measure(
         if u.is_test:
             test_lines.update(range(u.start, u.end + 1))
     if region_rx is not None:
-        folded = fold_attributes(lines, lang, UNIT_RE.get(lang))
+        folded, opened = read_attributes(lines, lang, UNIT_RE.get(lang))
         for idx, line in enumerate(folded, start=1):
             if region_rx.search(line):
+                # A marker folded onto its closing line starts where it opened.
+                first = opened.get(idx - 1, idx - 1) + 1
                 # The region runs to the end of the unit the marker INTRODUCES,
                 # not unconditionally to EOF (#727). For the conventional
                 # trailing placement these are the same line — the marked unit
@@ -832,10 +835,10 @@ def measure(
                         pending = attr_pending(folded[item - 1], lang, False, pending)
                     if not pending:
                         end = marked_block_end(folded, item, limit)
-                        test_lines.update(range(idx, end + 1))
+                        test_lines.update(range(first, end + 1))
                         continue
                 stop = after.end if after is not None else total
-                test_lines.update(range(idx, stop + 1))
+                test_lines.update(range(first, stop + 1))
                 break
 
     blank = 0

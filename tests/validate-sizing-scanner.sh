@@ -923,7 +923,8 @@ swift|@Test marks the item on its closing line|452|150|@Test(\n    "n"\n) func t
 swift|@available leaves the item in production|455|151|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
 rs|cfg(test) marks the item on the closing line|450|150|#[cfg(test)] #[allow(\n    dead_code\n)] mod tests {\n    y();\n}
 rs|cfg(test) above unindented arguments marks the item|450|150|#[cfg(test)]\n#[allow(\ndead_code\n)] mod tests {\n    y();\n}
-rs|a wrapped cfg(test) marks a macro block|452|150|#[cfg(\n    test\n)] proptest! {\n    y();\n}
+rs|a wrapped cfg(test) marks its module|450|150|#[cfg(\n    test\n)] mod tests {\n    y();\n}
+rs|a wrapped cfg(test) marks a macro block|450|150|#[cfg(\n    test\n)] proptest! {\n    y();\n}
 rs|cfg(test) on an import marks nothing after it|456|150|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;\ncheck! {\n    y();\n}
 rs|cfg(test) marks a macro block on the closing line|450|150|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}
 rs|cfg(test) marks a macro block after a string that ends on its line|450|150|#[cfg(test)] #[doc = "a\n    b"] proptest! {\n    y();\n}

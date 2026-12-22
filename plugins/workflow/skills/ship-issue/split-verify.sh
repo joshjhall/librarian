@@ -532,6 +532,8 @@ production_loc() {
             # mid-file test module would exclude every production unit after it
             # and skew the LOC-conservation check either way.
             if (hit) {
+                # A marker folded onto its closing line starts where it opened.
+                first = (i in fold_open) ? fold_open[i] : i
                 stop = total
                 for (k = 1; k <= nu; k++) if (us[k] >= i) { stop = uend[k]; break }
                 # An attribute marker spent on a non-unit item before that unit
@@ -545,11 +547,11 @@ production_loc() {
                         live = attr_pending(V[j], lang, 0, live)
                     if (!live) {
                         lim = marked_block_end(V, j - 1, lim)
-                        for (j = i; j <= lim; j++) tl[j] = 1
+                        for (j = first; j <= lim; j++) tl[j] = 1
                         continue
                     }
                 }
-                for (j = i; j <= stop; j++) tl[j] = 1
+                for (j = first; j <= stop; j++) tl[j] = 1
                 break
             }
         }

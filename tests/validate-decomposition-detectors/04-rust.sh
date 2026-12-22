@@ -661,7 +661,7 @@ EOF
 #
 # Each case sits between two three-line production functions. EXCLUDED is the
 # item's own lines when it is a test, plus the attribute's for a Rust
-# `#[cfg(test)]`, whose region starts at the marker.
+# `#[cfg(test)]`, whose region starts where the folded attributes open.
 test_item_on_the_line_closing_an_attribute() {
     local d ext fn label units excluded between f list
     d="$(fresh_dir)"
@@ -702,7 +702,7 @@ rs|cfg(test) marks the item on the closing line|2|5|#[cfg(test)] #[allow(\n    d
 rs|test marks the item on the closing line|2|3|#[test] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
 rs|test above a wrapped attribute with unindented arguments marks the item|2|3|#[test]\n#[allow(\ndead_code\n)] fn t() {\n    y();\n}
 rs|cfg(test) above a wrapped attribute with unindented arguments marks the item|2|6|#[cfg(test)]\n#[allow(\ndead_code\n)] fn t() {\n    y();\n}
-rs|a wrapped cfg(test) marks its item|2|3|#[cfg(\n    test\n)] mod t {\n    y();\n}
+rs|a wrapped cfg(test) marks its item|2|5|#[cfg(\n    test\n)] mod t {\n    y();\n}
 rs|a bracket on a line of its own closes the attribute|2|6|#[cfg(test)] #[allow(\n    dead_code\n)\n] fn t() {\n    y();\n}
 rs|a nested bracket does not close the attribute|2|3|#[test] #[case(\n    [1, 2]\n)] fn t() {\n    y();\n}
 rs|a quoted bracket does not open or close the attribute|2|3|#[test] #[case(\n    ')', '"', '('\n)] fn t() {\n    y();\n}
@@ -711,7 +711,8 @@ rs|a backslash does not escape the end of a raw string|2|3|#[test] #[case(\n    
 rs|a comment between attributes does not hide the item|2|3|#[test] /* a */ #[allow(\n    dead_code\n)] /* b */ #[inline] fn t() {\n    y();\n}
 rs|an attribute inside a wrapped string is text|2|3|#[test] #[doc = "\n#[b(\n"] fn t() {\n    y();\n}
 rs|a wrapped cfg(test) with a comment left open after it is unchanged|3|0|#[cfg(\n    test\n)] /* a */ /* why\n*/\nmod t {\n    y();\n}
-rs|a commented-out attribute does not hide the next one|2|3|/*\n#[cfg(\n*/\n#[cfg(\n    test\n)] mod t {\n    y();\n}
+rs|cfg(test) after a wrapped attribute marks its item|2|5|#[allow(\n    dead_code\n)] #[cfg(test)] mod t {\n    y();\n}
+rs|a commented-out attribute does not hide the next one|2|5|/*\n#[cfg(\n*/\n#[cfg(\n    test\n)] mod t {\n    y();\n}
 rs|cfg_attr is a production unit|3|0|#[cfg_attr(\n    unix,\n    inline\n)] fn t() {\n    y();\n}
 rs|cfg(test) on an import marks nothing after it|2|0|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;
 rs|cfg(test) on a macro block marks that block only|2|5|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}
