@@ -51,10 +51,14 @@
 # to it, so the writer in the worktree and the remover in the main checkout
 # agree). No resolvable repo is an error, never a fallback to the shared root.
 #
+# Inside a submodule that repo is the SUPERPROJECT (config.sh repo_root), so the
+# two share a key, here as in the session name; pass --root to separate them.
+#
 # A LEGACY unqualified `<gid>/` is never read by init/path. `remove` deletes it
-# only when this repo provably owns it. Its stamp names no repo, so the proof is
-# the review diff saved in it: see legacy_owner below. Otherwise it is reported
-# and left, the rule worktree-rm.sh applies to a legacy `golem-N` session.
+# only when the review diff saved in it points to this repo (its stamp names no
+# repo): see legacy_owner below, including what that cannot tell apart.
+# Otherwise it is reported and left, the rule worktree-rm.sh applies to a legacy
+# `golem-N` session.
 #
 # Usage (every verb also takes --root DIR, the absolute main-checkout root):
 #   review-scratch.sh init --issue N   # empty + create + stamp; first attempt of a loop
@@ -146,13 +150,17 @@ _key="$(golem_repo_id "$_repo")" || _key=""
 [ -n "$_key" ] || die "cannot derive a repo key from '$_repo'"
 
 # legacy_owner <dir>: does this repo own a pre-#1472 unqualified scratch dir?
-#   0  owned: every blob its diff.txt names exists in this repo's object database
+#   0  owned: every blob its diff.txt names exists in this repo's object
+#      database, at least one of them on the NEW side
 #   1  foreign: at least one of those blobs does not
-#   2  unknown: no readable diff.txt, or it names no usable blob
-# The NEW-side blobs are what tell two clones of one repo apart. The empty blob
-# exists in every repo, so it proves nothing and is skipped.
+#   2  unknown: no readable diff.txt, or it names no usable NEW-side blob
+# Clones share the OLD-side blobs, so only the new side tells them apart, and a
+# deletion-only diff is unknown. The empty blob exists in every repo, so it
+# proves nothing and is skipped. LIMIT: once this repo has fetched another
+# clone's pushed branch it holds those blobs too, and that clone's legacy dir
+# for the same issue reads as owned.
 legacy_owner() {
-    local diff="$1/diff.txt" _line _range _old _new _oid _oids=""
+    local diff="$1/diff.txt" _line _range _old _new _oid _oids="" _new_seen=""
     [ -f "$diff" ] && [ ! -L "$diff" ] && [ -r "$diff" ] || return 2
     # Column 0 only: a file's own text is prefixed by ` `, `+` or `-` in a diff.
     while IFS= read -r _line || [ -n "$_line" ]; do
@@ -176,9 +184,10 @@ legacy_owner() {
             esac
             [ "${#_oid}" -ge 7 ] || return 2
             _oids="$_oids $_oid"
+            [ "$_oid" != "$_new" ] || _new_seen=1
         done
     done <"$diff"
-    [ -n "$_oids" ] || return 2
+    [ -n "$_new_seen" ] || return 2
     (_repo_root_git -C "$_repo" rev-parse --git-dir) >/dev/null 2>&1 || return 2
     for _oid in $_oids; do
         (_repo_root_git -C "$_repo" cat-file -e "$_oid^{blob}") >/dev/null 2>&1 || return 1

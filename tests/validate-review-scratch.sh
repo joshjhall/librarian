@@ -29,6 +29,7 @@
 #   a worktree and its main checkout   -> test_a_worktree_and_its_main_checkout_agree
 #   convergence from the keyed dir     -> test_convergence_reads_both_cycles_from_the_keyed_dir
 #   legacy owned / foreign / unknown   -> test_remove_takes_a_legacy_dir_only_on_proof
+#   legacy dir of a clone, bad ids     -> test_remove_spares_a_clones_legacy_dir
 #   no repo / linked key dir           -> test_an_unusable_repo_key_fails_loud
 #
 # Every run uses a sandboxed HOME; the real cache is never touched.
@@ -591,6 +592,45 @@ test_remove_takes_a_legacy_dir_only_on_proof() {
     assert_exit 2 "$RC" "path does not read a legacy dir"
 }
 
+# Two clones share every OLD-side blob, so those alone must never prove ownership.
+test_remove_spares_a_clones_legacy_dir() {
+    local clone="$SANDBOX/clone" old new id
+    g clone -q "$REPO_A" "$clone"
+    g -C "$clone" reset -q --hard HEAD~1
+    command printf 'divergent\n' >"$clone/f.txt"
+    g -C "$clone" commit -qam divergent
+    legacy golem-98 "$clone"
+    old="$(g -C "$REPO_A" rev-parse --short HEAD~1:f.txt)"
+    new="$(g -C "$REPO_A" rev-parse --short HEAD:f.txt)"
+    assert_contains "$(command cat "$LEGACY/golem-98/diff.txt")" "index $old.." \
+        "the fixture's old-side blob is one repo A has"
+    legacy solo-98 -
+    command printf 'index %s..0000000\n' "$old" >"$LEGACY/solo-98/diff.txt"
+    rs bash "$RS" remove --issue 98
+    assert_contains "$OUT" "refusing to remove $LEGACY/golem-98: it is a legacy unqualified dir holding another repo's diff" \
+        "a clone's divergent change is foreign"
+    assert_true "[ -d '$LEGACY/golem-98' ]" "the clone's legacy dir survives"
+    assert_contains "$OUT" "refusing to remove $LEGACY/solo-98: it is a legacy unqualified dir and nothing in it proves" \
+        "a deletion-only diff is unknown, not owned"
+    assert_true "[ -d '$LEGACY/solo-98' ]" "that dir survives"
+
+    # Beside an owned line: a combined-diff id list, then a too-short id.
+    for id in "$old,$old" "$(command printf '%.6s' "$old")"; do
+        legacy golem-99 "$REPO_A"
+        command printf 'index %s..%s\n' "$id" "$new" >>"$LEGACY/golem-99/diff.txt"
+        rs bash "$RS" remove --issue 99
+        assert_contains "$OUT" "nothing in it proves" "the id '$id' makes the diff unusable"
+        assert_true "[ -d '$LEGACY/golem-99' ]" "the dir survives id '$id'"
+    done
+    # A linked diff.txt is not this dir's own evidence.
+    g -C "$REPO_A" diff HEAD~1 HEAD >"$SANDBOX/owned.diff"
+    command rm -f "$LEGACY/golem-99/diff.txt"
+    command ln -s "$SANDBOX/owned.diff" "$LEGACY/golem-99/diff.txt"
+    rs bash "$RS" remove --issue 99
+    assert_contains "$OUT" "nothing in it proves" "a symlinked diff.txt is not proof"
+    assert_true "[ -d '$LEGACY/golem-99' ]" "the dir with the linked diff survives"
+}
+
 test_an_unusable_repo_key_fails_loud() {
     local out="$SANDBOX/linked-key" v
     RS_CWD="$SANDBOX" rs bash "$RS" init --issue 96
@@ -633,6 +673,7 @@ run_test test_two_repos_never_share_an_issue
 run_test test_a_worktree_and_its_main_checkout_agree
 run_test test_convergence_reads_both_cycles_from_the_keyed_dir
 run_test test_remove_takes_a_legacy_dir_only_on_proof
+run_test test_remove_spares_a_clones_legacy_dir
 run_test test_an_unusable_repo_key_fails_loud
 
 generate_report
