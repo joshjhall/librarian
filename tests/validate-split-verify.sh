@@ -1552,6 +1552,14 @@ test_rust_inline_tests_moved_to_integration() {
             "rust: a member lost from a same-line '$item' mod is reported (#1511)"
     done
 
+    # The LOC tally: a spent marker excludes nothing, and the real one is read
+    # even when it is not first on its line.
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n#[cfg(test)]\nuse std::fmt;\nthread_local! {\n    static X: u32 = 1;\n}\n#[allow(dead_code)] #[cfg(test)]\nmod tests {\n    fn t_one() {}\n}\n' >"$dir/before-marker.rs"
+    run_verify "$dir/before-marker.rs" "$dir/before-marker.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "8 -> 8 production LOC" \
+        "rust: only the marked module leaves production LOC (#1511)"
+
     # The two container walks must apply the rule too. A production module and a
     # real test module sharing a name are the only shape that shows it: the test
     # one makes the name eligible, so a walk that also boxed the production one

@@ -541,7 +541,7 @@ keeps over a CRLF blank line|1|5|#[cfg(test)]\n\r
 keeps over another attribute|1|5|#[cfg(test)]\n#[allow(dead_code)]
 keeps over a wrapped attribute|1|7|#[cfg(test)]\n#[allow(\n    dead_code\n)]
 keeps over a bracket inside a string|1|5|#[cfg(test)]\n#[doc = "a :)]("]
-re-marks after a use line|1|6|#[cfg(test)]\nuse std::fmt;\n#[cfg(test)]
+re-marks after a use line|1|4|#[cfg(test)]\nuse std::fmt;\n#[cfg(test)]
 EOF
 
     # Attribute and item on ONE line, where the item IS a unit: the module is
@@ -584,6 +584,24 @@ EOF
         "rust: a later test module is still excluded, marker included (#1511)" DECOMP_LOC_WARN=1
     assert_fires "$(list_of "$f")" file-length "1 top-level units" \
         "rust: the unit after a use marker is production (#1511)" DECOMP_LOC_WARN=1
+
+    # Production items between a spent marker and the real test module stay
+    # production, and so do those after a spent marker that no unit follows.
+    command cat >"$f" <<'EOF'
+pub fn alpha() -> u32 {
+    1
+}
+#[cfg(test)]
+use std::fmt;
+thread_local! {
+    static X: u32 = 1;
+}
+EOF
+    assert_fires "$(list_of "$f")" file-length "0 test-excluded" \
+        "rust: a spent marker with no unit after it excludes nothing (#1511)" DECOMP_LOC_WARN=1
+    command printf '#[cfg(test)]\nmod tests {\n    fn t_one() {}\n}\n' >>"$f"
+    assert_fires "$(list_of "$f")" file-length "4 test-excluded" \
+        "rust: a spent marker does not start the region of a later module (#1511)" DECOMP_LOC_WARN=1
 
     # swift-testing shares the flag, so it shares the rule.
     f="$d/attr.swift"

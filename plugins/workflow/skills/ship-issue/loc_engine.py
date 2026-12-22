@@ -877,11 +877,18 @@ def measure(
                 # no unit after it (a trailing `if __name__` block in py, a
                 # `# --- tests ---` banner in sh) excluding its tail as before.
                 after = next((u for u in units if u.start >= idx), None)
-                # An ATTRIBUTE marker whose next unit is not a test marked a
-                # non-unit item instead (#1511): it introduces no region, so
-                # keep looking for one that does.
-                if after is not None and lang in ATTR_TEST_RE and not after.is_test:
-                    continue
+                # An ATTRIBUTE marker spent on a non-unit item before that unit
+                # (#1511) introduces no region, so keep looking for one that
+                # does. Whether the next unit is a test cannot decide this: its
+                # own later marker may be what made it one.
+                if lang in ATTR_TEST_RE:
+                    pending = True
+                    for between in lines[idx - 1 : after.start - 1 if after else total]:
+                        pending = attr_pending(between, lang, False, pending)
+                        if not pending:
+                            break
+                    if not pending:
+                        continue
                 stop = after.end if after is not None else total
                 test_lines.update(range(idx, stop + 1))
                 break

@@ -827,9 +827,15 @@ while IFS= read -r file; do
             if (hit) {
                 stop = total
                 for (k = 1; k <= nu; k++) if (us[k] >= i) { stop = uend[k]; break }
-                # An attribute marker whose next unit is not a test marked a
-                # non-unit item (#1511): no region, so look for a later marker.
-                if (lang == "rs" && k <= nu && !ut[k]) continue
+                # An attribute marker spent on a non-unit item before that unit
+                # (#1511) starts no region, so look for a later marker. The next
+                # unit being a test proves nothing: it may have its own marker.
+                if (lang == "rs") {
+                    live = 1
+                    for (j = i; live && j <= total && (k > nu || j < us[k]); j++)
+                        live = attr_pending(L[j], lang, 0, live)
+                    if (!live) continue
+                }
                 for (j = i; j <= stop; j++) tl[j] = 1
                 break
             }

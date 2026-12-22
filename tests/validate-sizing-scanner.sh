@@ -874,6 +874,14 @@ test_rust_go_segmenters_reach_the_review_lens() {
         "rust: the unit after a #[cfg(test)] use line stays production (#1511)"
     assert_contains "$SCAN_OUT" "151 top-level units" \
         "rust: the unit after a #[cfg(test)] use line still counts (#1511)"
+
+    # Only the last 4 lines are test code: a spent marker excludes nothing, and
+    # the real one is read even when it is not first on its line.
+    command printf '#[cfg(test)]\nuse std::io;\nthread_local! {\n    static X: u32 = 1;\n}\n#[allow(dead_code)] #[cfg(test)]\nmod tests {\n    fn t_one() {}\n}\n' >>"$mid"
+    run_scan "$list"
+    assert_parity
+    assert_contains "$SCAN_OUT" "460 production LOC" \
+        "rust: only the marked module leaves production LOC (#1511)"
 }
 
 # --- a file UNDER threshold stays silent -------------------------------------
