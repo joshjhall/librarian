@@ -235,10 +235,10 @@ test_cross_repo_resolved_is_targeted() {
     assert_contains "$SNAP_OUT" "golem-16@repoA-1	gate A" "a later resolved from repo B does not clear A"
 }
 
-# AC3: repo-less (legacy) lines are a wildcard for their golem. A legacy gate is
-# cleared by a newer repo-stamped resolved (the upgrade beat), and a legacy
-# resolved clears every repo's gate, exactly as it cleared the golem before.
-test_repo_less_line_is_a_wildcard() {
+# Repo-less (legacy) lines against repo-stamped ones. A legacy gate is cleared by
+# a newer repo-stamped resolved (the upgrade beat), but a repo-less line names no
+# repo, so it clears no repo's stamped gate (#1539).
+test_repo_less_line_never_clears_stamped_gate() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (feed_snapshot no-ops without jq)"
         return 0
@@ -254,8 +254,62 @@ test_repo_less_line_is_a_wildcard() {
 
     assert_equals "0" "$SNAP_RC" "Snapshot exits 0 on a mixed legacy/repo feed"
     assert_not_contains "$SNAP_OUT" "golem-3" "a repo-stamped resolved clears a legacy repo-less gate"
-    assert_not_contains "$SNAP_OUT" "golem-4" "a legacy repo-less resolved clears every repo's gate"
+    assert_contains "$SNAP_OUT" "golem-4@repoA-1	gate A" "a repo-less resolved does not clear repo A's gate"
+    assert_contains "$SNAP_OUT" "golem-4@repoB-2	gate B" "a repo-less resolved does not clear repo B's gate"
     assert_contains "$SNAP_OUT" "golem-5	plain legacy" "an all-legacy golem prints bare, as before"
+}
+
+# A repo-less gate-kind line must not clear or mask a stamped gate either: one
+# with an expired `ts` would take over the pair and then age out (#1539). It may
+# still RAISE a gate over a stamped idle, and a later repo-less line lowers that.
+test_repo_less_gate_raises_but_never_masks() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    _run_once_snapshot 3600 \
+        '{"golem":"golem-3","repo":"repoA-1","event":"gate","message":"real gate"}' \
+        '{"golem":"golem-3","event":"gate","message":"expired forgery","ts":"2001-01-01T00:00:00Z"}' \
+        '{"golem":"golem-4","repo":"repoA-1","event":"gate","message":"real gate 4"}' \
+        '{"golem":"golem-4","event":"gate","message":"masking text"}' \
+        '{"golem":"golem-5","repo":"repoA-1","event":"idle","message":"idle"}' \
+        '{"golem":"golem-5","event":"gate","message":"legacy raise"}' \
+        '{"golem":"golem-6","repo":"repoA-1","event":"idle","message":"idle"}' \
+        '{"golem":"golem-6","event":"gate","message":"legacy raise 6"}' \
+        '{"golem":"golem-6","event":"resolved","message":"RESOLVED"}' \
+        '{"golem":"golem-7","repo":"repoA-1","event":"gate","message":"aged","ts":"2001-01-01T00:00:00Z"}' \
+        '{"golem":"golem-7","event":"gate","message":"legacy raise 7"}'
+
+    assert_equals "0" "$SNAP_RC" "Snapshot exits 0"
+    assert_contains "$SNAP_OUT" "golem-3@repoA-1	real gate" "an expired repo-less gate does not age out a stamped gate"
+    assert_contains "$SNAP_OUT" "golem-4@repoA-1	real gate 4" "a fresh repo-less gate does not mask a stamped gate's message"
+    assert_not_contains "$SNAP_OUT" "masking text" "one row per (repo, golem)"
+    assert_contains "$SNAP_OUT" "golem-5@repoA-1	legacy raise" "a repo-less gate still surfaces over a stamped idle"
+    assert_not_contains "$SNAP_OUT" "golem-6" "a repo-less resolved clears a repo-less gate"
+    assert_contains "$SNAP_OUT" "golem-7@repoA-1	legacy raise 7" "a repo-less gate surfaces over an aged-out stamped gate"
+}
+
+# A feed with no `repo` on any line is plain latest-wins per golem, as before
+# #1527: the same lines that cannot clear a stamped gate do clear a repo-less one.
+test_all_repo_less_feed_is_latest_wins() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+
+    _run_once_snapshot 3600 \
+        '{"golem":"golem-3","event":"gate","message":"cleared by resolved"}' \
+        '{"golem":"golem-3","event":"resolved","message":"RESOLVED"}' \
+        '{"golem":"golem-4","event":"gate","message":"cleared by idle"}' \
+        '{"golem":"golem-4","event":"idle","message":"idle"}' \
+        '{"golem":"golem-5","event":"gate","message":"first"}' \
+        '{"golem":"golem-5","event":"gate","message":"second"}' \
+        '{"golem":"golem-6","event":"gate","message":"fresh"}' \
+        '{"golem":"golem-6","event":"gate","message":"aged","ts":"2001-01-01T00:00:00Z"}'
+
+    assert_equals "0" "$SNAP_RC" "Snapshot exits 0"
+    assert_equals "golem-5	second" "$SNAP_OUT" "only the golem whose LATEST line is a fresh gate is listed"
 }
 
 # The id column stays bare for THIS checkout's own repo key, so local output is

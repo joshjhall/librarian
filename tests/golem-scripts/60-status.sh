@@ -135,6 +135,15 @@ EOF
     assert_contains "$out" "(gated 2m" "a qualified id reads its own repo's gate age"
     gate_age_unit out "$sb" golem-3 "$feed" jq
     assert_output_empty "$out" "a bare id borrows no other repo's gate age"
+
+    # A later repo-less line does not decide a stamped gate (#1539), so it must
+    # not lend its age: the row shown is repo A's.
+    command cat >"$feed" <<EOF
+{"golem":"golem-3","repo":"repoA-1","event":"gate","message":"gate A","ts":"$ts"}
+{"golem":"golem-3","event":"resolved","message":"RESOLVED","ts":"2001-01-01T00:00:00Z"}
+EOF
+    gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated 2m" "a repo-less line lends no age to a stamped gate"
 }
 
 # --- _gate_age_suffix silent no-op arms (#432 gap 2) ------------------------

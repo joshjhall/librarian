@@ -224,6 +224,8 @@ def normalize_event(payload: dict) -> dict | None:
     # meet: dropping `repo` here would re-collide them in the merged feed.
     # Reduced to golem_repo_id's alphabet; absent/empty stays absent, and so does a
     # non-string value (str() would turn {"a": 1} or 123 into an invented key).
+    # A repo-less line is still accepted (an older client's gate must surface);
+    # the readers never let it clear a repo-stamped gate (#1539, config.sh feed_pick).
     raw_repo = payload.get("repo")
     repo = (
         "".join(c for c in raw_repo if c in _REPO_CHARS)
