@@ -78,6 +78,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1472 | 183972                      | 105            | 3   | state, review docs, script, merge   |
 | 2026-12-22 | #1511 | 186689                      | 106            | 4   | issue, state, ship protocols, diff  |
 | 2026-12-22 | #1511 | 201145                      | 114            | 5   | issue, state, review docs, diff     |
+| 2026-12-22 | #1511 | 207259                      | 118            | 6   | issue, state, review docs, delta    |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
