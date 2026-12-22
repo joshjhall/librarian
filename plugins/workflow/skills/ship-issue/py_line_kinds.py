@@ -5,7 +5,7 @@ something only on a line that STARTS a statement: a dedented line inside a
 triple-quoted string or an open bracket closes no block, and `def` text inside a
 string defines nothing. This is the one place that is decided.
 
-The bash twin is SV_KIND_AWK in split-verify.sh; tests/validate-split-verify.sh
+The bash twin is SV_KIND_AWK in split-verify-kinds.sh; tests/validate-split-verify.sh
 pins the two against each other through split-verify's output.
 """
 

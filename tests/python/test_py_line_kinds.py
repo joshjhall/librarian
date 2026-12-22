@@ -12,9 +12,9 @@ from conftest import load_tool
 pk = load_tool("plugins/workflow/skills/ship-issue/py_line_kinds.py")
 
 
-SPLIT_VERIFY_SH = (
+KINDS_SH = (
     Path(__file__).resolve().parents[2]
-    / "plugins/workflow/skills/ship-issue/split-verify.sh"
+    / "plugins/workflow/skills/ship-issue/split-verify-kinds.sh"
 )
 
 
@@ -24,7 +24,7 @@ def kinds(src: str, lang: str = "py") -> str:
 
 def awk_kinds(src: str, tmp_path: Path) -> str:
     """The same answer from the bash fallback's own awk source (SV_KIND_AWK)."""
-    sh = SPLIT_VERIFY_SH.read_text(encoding="utf-8")
+    sh = KINDS_SH.read_text(encoding="utf-8")
     lib = sh.split("\nSV_KIND_AWK='\n", 1)[1].split("\n}'\n", 1)[0] + "\n}\n"
     show = '{ printf "%s", kunk ? "?" : kind[FNR] }'
     path = tmp_path / "src.py"
