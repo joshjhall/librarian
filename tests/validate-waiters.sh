@@ -163,6 +163,7 @@ run_fragment_test test_merged_batch_passed "merged batch: pipeline and deploy gr
 run_fragment_test test_merged_batch_failed "merged batch: red pipeline or deploy -> 1"
 run_fragment_test test_merged_batch_waiting "merged batch: unsettled -> 9"
 run_fragment_test test_merged_batch_deploy_not_run "merged batch: a deploy that did not run"
+run_fragment_test test_merged_batch_two_deploy_jobs "merged batch: two named deploy jobs"
 run_fragment_test test_merged_batch_blocking_manual "merged batch: a blocking manual job"
 run_fragment_test test_merged_batch_two_pipelines "merged batch: two pipelines' deploy jobs"
 run_fragment_test test_merged_batch_later_job_pages "merged batch: every page of jobs counts"

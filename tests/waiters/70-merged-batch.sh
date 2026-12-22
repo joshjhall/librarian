@@ -69,15 +69,46 @@ test_merged_batch_deploy_not_run() {
     run_mb
     assert_exit 0 "$RC" "a manual deploy is reported, not failed"
     assert_contains "$OUT" "state=passed deploy=manual" "deploy=manual"
+    assert_not_contains "$OUT" "deploy-required" "no failure to explain without the flag"
     run_mb --require-deploy
     assert_exit 1 "$RC" "--require-deploy: a manual deploy -> 1"
+    assert_contains "$OUT" "state=failed deploy=manual pipelines=11:success jobs=deploy_prod:manual detail=deploy-required" \
+        "and the line says why"
     run_mb --require-deploy --deploy-stage ship
     assert_exit 1 "$RC" "--require-deploy: no deploy job at all -> 1"
     assert_contains "$OUT" "deploy=none" "deploy=none"
+    assert_contains "$OUT" "detail=deploy-required" "an absent deploy says why too"
+    mb_case success skipped
+    run_mb --require-deploy
+    assert_exit 1 "$RC" "--require-deploy: a skipped deploy -> 1"
+    assert_contains "$OUT" "deploy=skipped" "deploy=skipped"
+    assert_contains "$OUT" "detail=deploy-required" "a skipped deploy says why too"
+    mb_case failed skipped
+    run_mb --require-deploy
+    assert_exit 1 "$RC" "--require-deploy: a red pipeline -> 1"
+    assert_not_contains "$OUT" "deploy-required" "the pipeline failed it, not the flag"
     mb_case success success
     run_mb --require-deploy --deploy-stage ship --deploy-job unit
     assert_exit 0 "$RC" "--deploy-job names a deploy outside the stage"
     assert_contains "$OUT" "jobs=unit:success" "and only that job counts"
+}
+
+test_merged_batch_two_deploy_jobs() {
+    mb_case success success
+    wfx "$(mb_jobs 11)" "[$(mb_job "ship eu" release failed),$(mb_job "ship us" release success)]"
+    run_mb --deploy-job "ship eu" --deploy-job "ship us"
+    assert_exit 1 "$RC" "the first named job failed, the last succeeded -> 1: $ERR"
+    assert_contains "$OUT" "state=failed deploy=failed" "deploy=failed"
+    assert_contains "$OUT" "jobs=ship_eu:failed,ship_us:success" "both named jobs count"
+    # The absent job is named first, so keeping only the last flag would pass.
+    wfx "$(mb_jobs 11)" "[$(mb_job "ship us" release success)]"
+    run_mb --deploy-job "ship eu" --deploy-job "ship us"
+    assert_exit 0 "$RC" "an absent named job is reported, not failed: $ERR"
+    assert_contains "$OUT" "state=passed deploy=none" "its sibling's success does not cover it"
+    assert_contains "$OUT" "jobs=ship_us:success,ship_eu:absent" "and it is named"
+    run_mb --require-deploy --deploy-job "ship eu" --deploy-job "ship us"
+    assert_exit 1 "$RC" "--require-deploy: an absent named job -> 1"
+    assert_contains "$OUT" "detail=deploy-required" "and says why"
 }
 
 test_merged_batch_blocking_manual() {
