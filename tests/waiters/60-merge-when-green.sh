@@ -89,6 +89,25 @@ test_merge_batch_skipped_red() {
     assert_not_contains "$(mg_calls)" "--method PUT" "a red MR is never merged"
 }
 
+test_merge_batch_skipped_ci() {
+    mg_ready
+    mg_open 7 "$MG_SHA" skipped
+    run_mg
+    assert_exit 1 "$RC" "every pipeline skipped: no CI ran -> 1"
+    assert_contains "$OUT" "state=skipped-blocked detail=pipelines-skipped:71:feat:skipped" "and says so"
+    assert_not_contains "$(mg_calls)" "--method PUT" "never merged"
+}
+
+test_merge_batch_same_commit_twice() {
+    mg_ready
+    mg_file "grp/app 7 $MG_SHA" "grp/app 8 $MG_SHA"
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open)"
+    wfx "$(mg_ep 8)" "$(mg_mr merged "$MG_SHA" not_open)"
+    run_mg --merged-out "$WF_FX/merged"
+    assert_exit 0 "$RC" "two fast-forward MRs that landed one commit: $ERR"
+    assert_equals "grp/app $MG_SHA" "$(command cat "$WF_FX/merged")" "listed once, or the verifier refuses the file"
+}
+
 # A merged-results pipeline runs on a synthetic commit: only head_pipeline ties it
 # to the MR.
 test_merge_batch_head_pipeline_gates() {
@@ -249,6 +268,26 @@ test_merge_batch_accepted_but_not_landed() {
     assert_exit 0 "$RC" "accepted, lands later -> 0: $ERR"
     assert_contains "$OUT" "detail=merge-accepted-not-landed" "the gap is reported"
     assert_equals 1 "$(command grep -c -e '--method PUT' "$WF_FX/calls")" "and the merge is asked for once"
+}
+
+test_merge_batch_accepted_then_dropped() {
+    mg_ready
+    wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr opened "$MG_SHA")"
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" conflict)" .4
+    run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_exit 1 "$RC" "accepted, then dropped with a conflict -> 1, not a wait: $ERR"
+    assert_contains "$OUT" "state=skipped-blocked detail=merge-accepted-then:conflict" "it names the reason"
+    assert_equals 1 "$(command grep -c -e '--method PUT' "$WF_FX/calls")" "and is not asked for again"
+}
+
+test_merge_batch_failed_call_lands_later() {
+    mg_ready
+    wfx "$(mg_put 7 "$MG_SHA")" "" .hang
+    wfx "$(mg_ep 7)" "$(mg_mr locked "$MG_SHA")" .3
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .4
+    LIBRARIAN_MERGE_TIMEOUT=1 run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_exit 0 "$RC" "timed out, still merging, then merged -> 0: $ERR"
+    assert_contains "$OUT" "merge_sha=$MG_LAND detail=merged-by-this-run" "a later poll still knows this run asked"
 }
 
 # --- a merge call that fails --------------------------------------------------------

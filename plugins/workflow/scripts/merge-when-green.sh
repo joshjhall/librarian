@@ -33,7 +33,8 @@
 #   closed           closed without merging
 #   skipped-red      a pipeline for the sha failed or was canceled
 #   skipped-blocked  green, but a person or a new commit is needed first
-#                    (conflict, need_rebase, draft_status, not_approved, …)
+#                    (conflict, need_rebase, draft_status, not_approved, …), or
+#                    every pipeline was skipped, so no CI ran (pipelines-skipped)
 #   waiting          anything else: pipelines unfinished or not created yet, a
 #                    mergeability check still running, a merge in progress
 # "Green" is stricter than ci-wait-gitlab.sh's rule, because here it merges: every
@@ -129,7 +130,10 @@ read_mr() {
 set_merged() {
     # Printed before it is recorded: a merge must never go unreported.
     gb_set "$1" merged "merge_sha=$2 detail=$3"
-    [ -z "$merged_out" ] || command printf '%s %s\n' "${GB_PROJ[$1]}" "$2" >>"$merged_out" ||
+    [ -n "$merged_out" ] || return 0
+    # Two fast-forward MRs can land the same commit; the verifier takes it once.
+    ! command grep -qxF "${GB_PROJ[$1]} $2" "$merged_out" || return 0
+    command printf '%s %s\n' "${GB_PROJ[$1]}" "$2" >>"$merged_out" ||
         wl_die_tool "merged, but could not write --merged-out '$merged_out'"
 }
 
@@ -173,6 +177,8 @@ merge_mr() {
     # This runs in the loop's command substitution, which outlives a killed
     # parent. Stopping the tool must stop the merging.
     command kill -0 "$$" 2>/dev/null || wl_die_tool "the parent process is gone; not merging"
+    # Before the call: one that times out may still land, polls later.
+    { :; } >"$GB_STATE/$i.asked"
     # --raw-field for the sha: --field would turn an all-digit one into a number.
     # A subshell, because a timed-out call exits, and must be looked into first.
     (wl_bounded "$MERGE_TIMEOUT" "$out" "$out.err" \
@@ -194,7 +200,7 @@ merge_mr() {
     if [ "$rc" -eq 0 ]; then
         # Accepted but not landed (a merge train, or a slow merge): wait for it,
         # and do not ask twice.
-        { :; } >"$GB_STATE/$i.asked"
+        { :; } >"$GB_STATE/$i.accepted"
         gb_set "$i" waiting "detail=merge-accepted-not-landed"
         return 0
     fi
@@ -204,14 +210,21 @@ merge_mr() {
 
 # step_mr I — one poll of one MR.
 step_mr() {
-    local i="$1" ep block mrp shap polled summary
+    local i="$1" ep block mrp shap polled summary status how=already-merged
     ep="projects/${GB_ENC[$i]}"
     block="$(read_mr "$i")" || exit 3
-    if [ -e "$GB_STATE/$i.asked" ]; then
-        end_mr "$i" "$block" merged-by-this-run || true
+    [ ! -e "$GB_STATE/$i.asked" ] || how=merged-by-this-run
+    ! end_mr "$i" "$block" "$how" || return 0
+    if [ -e "$GB_STATE/$i.accepted" ]; then
+        # Still open. A merge train can drop an MR it accepted.
+        status="$(wl_val status "$block" || true)"
+        if [ "$(wl_val gate "$block" || true)" = blocked ]; then
+            gb_set "$i" skipped-blocked "detail=merge-accepted-then:$status"
+        else
+            gb_set "$i" waiting "detail=merge-accepted-not-landed:$status"
+        fi
         return 0
     fi
-    ! end_mr "$i" "$block" already-merged || return 0
 
     mrp="$(gb_chain mrp "$ep/merge_requests/${GB_MR[$i]}/pipelines")" || exit 3
     shap="$(gb_chain shap "$ep/pipelines?sha=${GB_SHA[$i]}")" || exit 3
@@ -220,6 +233,7 @@ step_mr() {
     summary="$(wl_val summary "$polled")" || wl_die_tool "the reducer printed no summary"
     case "$(wl_val result "$polled" || true)" in
         fail) gb_set "$i" skipped-red "detail=$summary" ;;
+        skipped) gb_set "$i" skipped-blocked "detail=pipelines-skipped:$summary" ;;
         pending)
             if [ "$summary" = - ]; then
                 gb_set "$i" waiting "detail=no-pipelines-yet"

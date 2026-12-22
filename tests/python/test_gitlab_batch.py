@@ -250,6 +250,9 @@ def src(pid, status, source="push", sha=SHA):
         ([], None, "pending"),
         ([src(1, "success")], None, "pass"),
         ([src(1, "running")], None, "pending"),
+        ([src(1, "skipped")], None, "skipped"),
+        ([src(1, "skipped")], pl(9, "success", OTHER), "skipped"),
+        ([src(1, "skipped"), src(2, "success", "web")], None, "pass"),
         # A re-run of the same kind replaces a failure; another source does not.
         ([src(1, "failed"), src(2, "success")], None, "pass"),
         ([src(1, "failed"), src(2, "success", "schedule")], None, "fail"),
@@ -284,6 +287,14 @@ def test_green_missing_field_is_exit_3(doc, page, tmp_path, run_main):
     argv = ["green", "--sha", SHA, "--mr", write(tmp_path, "mr", doc), *PAGING]
     rc, out, _ = run_main(gb, [*argv, "--chain", write(tmp_path, "p", page)])
     assert (rc, out) == (3, "")
+
+
+def test_green_summary_is_sanitized(tmp_path, run_main):
+    page = [{**src(1, "failed"), "ref": "x,state=merged\u202e"}]
+    argv = ["green", "--sha", SHA, *PAGING, "--chain", write(tmp_path, "p", page)]
+    doc = write(tmp_path, "mr", {"head_pipeline": None})
+    out = run_main(gb, [*argv, "--mr", doc])[1]
+    assert kv(out)["summary"] == "1:x_state_merged_:failed"
 
 
 def job(name, status, stage="deploy"):

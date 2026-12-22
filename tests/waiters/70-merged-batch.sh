@@ -91,6 +91,10 @@ test_merged_batch_blocking_manual() {
     run_mb
     assert_exit 9 "$RC" "stopped at a gate before the deploy -> waiting"
     assert_contains "$OUT" "state=waiting deploy=running" "and says the deploy is still to come"
+    mb_case manual failed
+    run_mb
+    assert_exit 1 "$RC" "a failed deploy beside a manual gate -> 1, not a wait"
+    assert_contains "$OUT" "state=failed deploy=failed" "deploy=failed"
 }
 
 test_merged_batch_two_pipelines() {
@@ -100,6 +104,21 @@ test_merged_batch_two_pipelines() {
     run_mb
     assert_exit 1 "$RC" "a failed deploy in the second pipeline -> 1: $ERR"
     assert_contains "$OUT" "jobs=deploy_prod:success,deploy_eu:failed" "both pipelines' jobs are read"
+}
+
+test_merged_batch_settles_over_polls() {
+    mb_case success success
+    command printf 'grp/app %s\n' "$MB_SHA2" >>"$WF_FX/batch"
+    wfx "$(mb_pipelines)" "[$(mb_pl 11 running)]" .1
+    wfx "$(mb_pipelines "$MB_SHA2")" "[$(mb_pl 21 success "$MB_SHA2")]"
+    wfx "$(mb_jobs 21)" "[$(mb_job "deploy prod" deploy success)]"
+    run_waiter wait-merged-batch.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_exit 0 "$RC" "running, then green -> 0: $ERR"
+    assert_equals "waiting passed passed" \
+        "$(command printf '%s\n' "$OUT" | command sed -n 's/^project=.* state=\([a-z]*\) .*/\1/p' | command tr '\n' ' ' | command sed 's/ $//')" \
+        "one line per state change"
+    assert_equals 2 "$(command grep -cxF 'glab api projects/grp%2Fapp' "$WF_FX/calls")" "the default branch is read once per entry"
+    assert_equals 1 "$(command grep -cxF "$(mb_pipelines "$MB_SHA2")" "$WF_FX/calls")" "a settled merge is not read again"
 }
 
 test_merged_batch_two_merges() {

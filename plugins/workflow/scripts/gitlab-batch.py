@@ -35,8 +35,10 @@ Subcommands:
 
   green --sha SHA --mr FILE --page-size N --max-pages M --chain ... [--chain ...]
       May the MR in FILE be merged at SHA, as far as CI goes? Prints
-      `result=pass|fail|pending` and `summary=<id:ref:status,...>`. Stricter than
-      `gitlab-pipelines.py reduce`, because a pass here merges:
+      `result=pass|fail|skipped|pending` and `summary=<id:ref:status,...>`.
+      Stricter than `gitlab-pipelines.py reduce`, because a pass here merges:
+      - at least one pipeline must have succeeded. All skipped (`[ci skip]`) is
+        `skipped`: nothing ran, so nothing vouches for the commit;
       - a later pipeline replaces an earlier one only on the same ref AND source,
         so a green scheduled run never hides the failed push pipeline;
       - the MR's `head_pipeline` must be green too. A merged-results or train
@@ -288,6 +290,8 @@ def green(pipelines: list[dict], sha: str, head: dict | None) -> tuple[str, list
     own = {p["id"]: p for p in pipelines if p["sha"] == sha}
     latest = {(own[i]["ref"], own[i]["source"]): own[i] for i in sorted(own)}
     kept = sorted(latest.values(), key=lambda p: p["id"])
+    if kept and all(p["status"] == "skipped" for p in kept):
+        return "skipped", kept
     # Only once SHA's own pipelines pass: before that, head_pipeline may still be
     # the previous head's, and its failure is not this head's.
     if head and head["id"] not in own and gp.reduce_state(kept) == "pass":
@@ -401,7 +405,8 @@ def cmd_green(args: list[str]) -> list[str]:
         for p in parse_sourced(page, f)
     ]
     result, kept = green(pipelines, sha, head_pipeline(gp.load_json(path), path))
-    return [f"result={result}", f"summary={gp.summary(kept)}"]
+    listed = token_list(f"{p['id']}:{p['ref']}:{p['status']}" for p in kept)
+    return [f"result={result}", f"summary={listed}"]
 
 
 def cmd_project(args: list[str]) -> list[str]:
