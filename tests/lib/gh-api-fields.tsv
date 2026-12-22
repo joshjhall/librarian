@@ -1,0 +1,21 @@
+# Keys real GitHub returns for `gh api repos/{owner}/{repo}/actions/runs` — the
+# allowlist the waiters' gh stub checks its fixtures against (#1433, the #1316
+# lesson). A stub that serves a field GitHub never returns lets code read it,
+# pass offline, and fail on the first live run; `gh api` (without --jq) has no
+# field selection to refuse it, so the FIXTURE is what must be checked.
+#
+# Measured 2026-12-21 with gh 2.106.0 against github.com, from this repo's
+# checkout, on the head sha of the latest `push` run on main:
+#   s=$(gh api 'repos/{owner}/{repo}/actions/runs?branch=main&event=push&per_page=1' \
+#         --jq '.workflow_runs[0].head_sha')
+#   gh api "repos/{owner}/{repo}/actions/runs?head_sha=$s&per_page=1" \
+#     --jq '(keys|join(" ")), (.workflow_runs[0]|keys|join(" "))'
+# `runs` is the top level, `run` each element of workflow_runs. `error` is
+# GitHub's error body, valid at the top level of any endpoint (measured: GET
+# repos/{owner}/{repo}/actions/runs/0 answers message documentation_url status
+# with gh exit 1). Re-measure the same way; widen, never narrow, on a new field.
+#
+# Format: <kind><TAB><space-separated keys>. Lines starting with # are comments.
+runs	total_count workflow_runs
+run	actor artifacts_url cancel_url check_suite_id check_suite_node_id check_suite_url conclusion created_at display_title event head_branch head_commit head_repository head_sha html_url id jobs_url logs_url name node_id path previous_attempt_url pull_requests referenced_workflows repository rerun_url run_attempt run_number run_started_at status triggering_actor updated_at url workflow_id workflow_url
+error	documentation_url message status
