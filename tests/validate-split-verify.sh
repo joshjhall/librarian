@@ -392,6 +392,15 @@ test_swift_attribute_arguments_name_the_unit() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "swift: a standalone @Test after an attribute with arguments is not the class body before it (#1587)"
+
+    # An attribute line above a header with arguments decorates that unit, so it
+    # is not body of the class before it.
+    command printf '@available(iOS 17, *) final class FooTests: XCTestCase {\n    func testA() {\n        check()\n    }\n}\n@objc\n@available(iOS 17, *) func keeper() {\n    work()\n}\n' >"$orig"
+    command printf '@available(iOS 17, *) func keeper() {\n    work()\n}\n' >"$kept"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: an attribute above a header with arguments is not the class body before it (#1587)"
 }
 
 # --- TypeScript (#755) -------------------------------------------------------
