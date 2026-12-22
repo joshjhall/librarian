@@ -561,14 +561,105 @@ test_usage_errors_exit_2() {
     rc=0
     "$CFR" 7 --head "" >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an EMPTY --head is a failed substitution, never an unpinned run"
-    # The name is read from a config file, which a PR may have written (#1618).
     local name out
     for name in 'x;id;.yml' '../x.yml' '-x.yml' 'a b.yml' 'Full CI' ci.txt; do
         rc=0
         out="$("$CFR" 7 --head "$SHA_A" --workflow "$name" 2>&1)" || rc=$?
         assert_exit 2 "$rc" "refused workflow name: '$name'"
-        assert_contains "$out" "--workflow must" "and says why: '$name'"
+        assert_contains "$out" "the workflow must" "and says why: '$name'"
     done
+    for name in --base --workflow; do
+        rc=0
+        "$CFR" 7 --head "$SHA_A" "$name" "" >/dev/null 2>&1 || rc=$?
+        assert_exit 2 "$rc" "an empty $name"
+    done
+    rc=0
+    "$CFR" 7 --head "$SHA_A" --base --output=x >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a git option passed as --base"
+    rc=0
+    "$CFR" 7 --head "$SHA_A" --base main --workflow ci.yml >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "--base with --workflow"
+}
+
+# --- Which workflow is the full run (#1618) ----------------------------------------
+GIT_SCRUB=(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY)
+g() {
+    command env "${GIT_SCRUB[@]/#/-u}" git -C "$SB/repo" -c user.name=t -c user.email=t@t \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+# commit_config <text|-> — a commit whose .claude/ci-tiering.yml is <text>
+# ("-": no such file). Sets SHA.
+commit_config() {
+    if [ "$1" = - ]; then
+        command rm -rf "$SB/repo/.claude"
+    else
+        command mkdir -p "$SB/repo/.claude"
+        command printf '%s\n' "$1" >"$SB/repo/.claude/ci-tiering.yml"
+    fi
+    g add -A
+    g commit -q --allow-empty -m "$1"
+    SHA="$(g rev-parse HEAD)"
+}
+# run_in_repo <head> [flag...] — like run_cfr, from the sandbox repo, with a
+# green run on <head> so the listing call shows which workflow was asked for.
+run_in_repo() {
+    local h="$1"
+    shift
+    reset "[$(run_json 101 completed success pull_request 2026-12-07T10:00:00Z)]"
+    command printf '%s\n' "$h" >"$SB/state/heads"
+    view_json completed success 1 "$h" >"$SB/state/view.101"
+    RC=0
+    OUT="$(cd "$SB/repo" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" \
+        PATH="$STUB_BIN:$PATH" "$CFR" 7 --head "$h" --interval 0 "$@" 2>&1)" || RC=$?
+}
+asked_for() { command sed -n 's/^run list --workflow \(.*\) --commit .*/\1/p' "$SB/state/gh.log"; }
+
+test_workflow_is_read_from_the_base_first() {
+    need_jq || return 0
+    local SHA none base head
+    command rm -rf "$SB/repo"
+    command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
+    commit_config -
+    none="$SHA"
+    commit_config 'full_run_workflow: full_ci-v2.yaml  # the matrix'
+    base="$SHA"
+    commit_config 'full_run_workflow: trivial.yml'
+    head="$SHA"
+    run_in_repo "$head" --base "$base"
+    assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "base and head both have it: the base's name"
+    run_in_repo "$head" --base "$none"
+    assert_equals "0 trivial.yml" "$RC $(asked_for)" "only the head has it"
+    run_in_repo "$none" --base "$none"
+    assert_equals "0 trivial.yml" "$RC $(asked_for)" "only the checkout has it"
+    g checkout -q "$none"
+    run_in_repo "$none" --base "$none"
+    assert_equals "0 ci.yml" "$RC $(asked_for)" "nothing has it: the default"
+    commit_config 'merge_gate_check: Merge gate'
+    run_in_repo "$none" --base "$SHA"
+    assert_equals "0 ci.yml" "$RC $(asked_for)" "a file without the key: the default"
+    run_in_repo "$none" --workflow full_ci-v2.yaml
+    assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "--workflow names it directly"
+}
+
+test_a_bad_configured_workflow_is_refused() {
+    need_jq || return 0
+    local SHA v
+    command rm -rf "$SB/repo"
+    command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
+    # shellcheck disable=SC2016  # the $( ) must stay literal
+    for v in "x;touch $SB/pwned;.yml" '$(id).yml' "'; id; '.yml" ../x.yml ''; do
+        commit_config "full_run_workflow: $v"
+        run_in_repo "$SHA" --base "$SHA"
+        assert_exit 2 "$RC" "refused: '$v'"
+        assert_equals "" "$(gh_log)" "before any gh call: '$v'"
+    done
+    assert_true "[ ! -e '$SB/pwned' ]" "and nothing in it ran"
+    run_in_repo "$SHA" --base origin/typo
+    assert_exit 3 "$RC" "a base this clone cannot read is exit 3, never the default"
+    assert_contains "$OUT" "cannot read origin/typo" "and names it"
+    commit_config -
+    run_in_repo "$SHA_B" --base "$SHA"
+    assert_exit 3 "$RC" "so is an unfetched head, when the base has no file"
 }
 
 run_test test_latest_green_run_is_reused "reuse: a head whose latest pull_request run passed re-runs nothing"
@@ -593,5 +684,7 @@ run_test test_gh_failures_are_exit_3 "gh: every failed gh call is exit 3, never 
 run_test test_gh_hint_block_does_not_become_the_head "gh: a gh 2.106 hint block (stderr or stdout) never becomes the head (#1424)"
 run_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer with no SHA line is exit 3, never head-moved"
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
+run_test test_workflow_is_read_from_the_base_first "workflow: --base reads the name from the base, then the head, then the checkout"
+run_test test_a_bad_configured_workflow_is_refused "workflow: an unusable configured name is refused before any gh call"
 
 generate_report

@@ -369,6 +369,10 @@ test_tiering_is_read_from_head_and_base_too() {
     assert_equals "0 none" "$RC $(val tiering)" "the default bases cannot see origin/release"
     run --head "$deleted_sha" --verdict stop --base origin/release
     assert_equals "1 ci-full-run-missing origin/release" "$RC $(val reasons) $(val tiering)" "--base names it"
+    run --head "$deleted_sha" --verdict stop --base origin/release --rebased "$deleted_sha"
+    assert_equals "origin/release" "$(val tiering)" "--base outranks --rebased"
+    run --head "$deleted_sha" --verdict stop --base "$deleted_sha" --rebased origin/release
+    assert_equals "none" "$(val tiering)" "in both directions"
     g update-ref refs/remotes/origin/master "$tiered_sha"
     # The PR's own copy must not be the one a caller reads the workflow name from.
     g checkout -q "$tiered_sha"
@@ -423,7 +427,7 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/merge-step.md" '`ci-full-run-missing`' "the pre-merge check names the refusal"
     assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing` alone, do the full run' "and it does not loop back to step (g)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
-    assert_file_contains "$SHIP/merge-step.md" '`origin/{base}` when the base has the file' "the workflow name comes from the base"
+    assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base origin/{base}$' "the script, not the caller, reads the workflow name"
     # A fetch after the check, or none, leaves a stale base to read tiering from.
     local doc
     for doc in ship-issue/merge-step ship-issue/ci-review-protocol; do

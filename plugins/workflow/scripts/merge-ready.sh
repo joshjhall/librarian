@@ -172,8 +172,8 @@ root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
 # switched on, or a head that deletes the file, must not read as untiered.
 # origin/HEAD is often unset, hence the names beside it. ls-tree, because it
 # tells a tree without the file (empty) from a ref it cannot read (non-zero).
-# Bases first: the head, and a golem's checkout of it, are the PR author's, and
-# the caller takes the full-run workflow's name from the source named here.
+# Bases first: the head, and a golem's checkout of it, are the PR author's.
+# ci-full-run.sh --base reads the full-run workflow's name in the same order.
 tiering=none
 bases=(origin/HEAD origin/main origin/master)
 named_base="${base:-$rebased}"

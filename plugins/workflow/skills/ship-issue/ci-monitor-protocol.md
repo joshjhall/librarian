@@ -112,11 +112,14 @@ slow CI run never blocks indefinitely):
   had passed. The file's `allow_unverified_required: true` makes the same choice,
   but only for the file's own names.
 
-  **Tiered CI (#1329).** A repo carrying `.claude/ci-tiering.yml` narrows its
-  PR runs, and its aggregate gate (the file's `merge_gate_check`, e.g.
-  `Merge gate`) is **red on every narrowed run by design**: only a full run may
-  satisfy the required check. On every review-cycle wait, add
-  `--ignore-check "{merge_gate_check}"` so that red is not read as a failure.
+  **Tiered CI (#1329).** A repo narrows its PR runs when
+  `.claude/ci-tiering.yml` is on `origin/{base}` (`git fetch origin` first), in
+  the pushed head, or in this checkout. Read it from the first of those that has
+  it. Its aggregate gate (the file's `merge_gate_check`, e.g. `Merge gate`) is
+  **red on every narrowed run by design**: only a full run may satisfy the
+  required check. On every review-cycle wait, add
+  `--ignore-check "{merge_gate_check}"` so that red is not read as a failure. A
+  PR can write the file, so stop if the name holds a `"`, `$`, `\` or backtick.
   Every other check still counts, and names match exactly. Never ignore a
   check for any other reason: the excuse exists for this one designed red. The
   full run is the merge step's job (`merge-step.md` § *Full run first*).
