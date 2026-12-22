@@ -151,8 +151,11 @@ STUB
 # `wait`, matters: bounded_run's last `wait "$watcher"` follows the reap, so the
 # watcher is always gone there.
 #
+# The caller runs under `set -e`: that `wait` returns 137 inside the function, so
+# without its `|| :` such a caller would abort there instead of getting rc=0.
+#
 # MUTATION-VERIFIED: moving the group's `2>/dev/null` onto its `wait` fails this
-# case.
+# case, and so does dropping the `|| :`.
 test_killed_watcher_is_not_announced() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -168,7 +171,7 @@ test_killed_watcher_is_not_announced() {
 source "$1"
 LOGS="$2" # the trap runs inside bounded_run, where $2 is that function's own
 killed=""
-set -T
+set -eT
 trap 'if [ "$BASHPID" != "$$" ]; then
     [ "$BASH_COMMAND" != "s=\$!" ] || { echo "$BASHPID" >>"$LOGS/pids" && kill -STOP "$BASHPID"; }
 elif [[ "$BASH_COMMAND" == *"kill -KILL \"\$watcher\""* ]]; then
