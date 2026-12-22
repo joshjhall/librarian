@@ -276,7 +276,8 @@ def test_container_body(
       THAT unit. Its lines hold only attributes (scan_attributes); it
       continues over any line while its brackets are unclosed, and it is
       dropped only when they balance at the header. Otherwise every line of it
-      is body.
+      is body, except the attribute a header line itself closes (#1612): that
+      one is dropped from the line it opened on.
     KNOWN over-reports: a column-zero py `#` comment and an rs `} // end`
     line are body, since significant_line() keeps them (as it does indented
     ones); a blank or comment line between a decorator and its header ends the
@@ -313,22 +314,30 @@ def test_container_body(
             and scan_attributes(line, lang, 0) == 0
         )
 
-    def scan_run(i: int, end: int) -> tuple[int, bool]:
-        """(first index after the run opened at I, does it decorate a unit)."""
+    def scan_run(i: int, end: int) -> tuple[int, int]:
+        """(first index after the run opened at I, first index of it that
+        decorates a unit): lines before the second are body."""
         depth = scan_attributes(lines[i], lang, 0)
+        # Where the attribute still open was last seen to open. A bracket quoted
+        # in an earlier one leaves DEPTH above 0, so DEPTH alone cannot tell.
+        cut = i
         j = i + 1
         while j < end and not is_header(j):
             if depth == 0 and not opens_run(lines[j]):
-                return j, False
+                return j, j
+            if depth and lines[j].startswith(("@", "#[")):
+                cut = j
             after = scan_attributes(lines[j], lang, depth)
             if after < 0:
-                return j, False
+                return j, j
             depth = after
             j += 1
         if j >= len(lines) or not is_header(j):
-            return j, False
+            return j, j
+        if depth == 0:
+            return j, i
         # A folded header line closes the attribute the run is still in.
-        return j, depth == 0 or folded[j] != lines[j]
+        return j, cut if folded[j] != lines[j] else j
 
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
@@ -336,10 +345,10 @@ def test_container_body(
         while i < end:
             # A run is taken or dropped WHOLE, never re-opened at its second
             # line, as the bash buffer does.
-            j, decorates = i + 1, False
+            j = keep = i + 1
             if opens_run(lines[i]):
-                j, decorates = scan_run(i, end)
-            for k in range(i, j) if not decorates else ():
+                j, keep = scan_run(i, end)
+            for k in range(i, keep):
                 line = lines[k]
                 if is_header(k) or (column_zero(line) and is_test_attribute(line)):
                     continue

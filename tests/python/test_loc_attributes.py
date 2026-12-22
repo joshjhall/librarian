@@ -136,6 +136,8 @@ SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
         ("swift", "@A(\n1\n) @B(\n2\n) func t()", "@A(1) @B(2) func t()"),
         ("swift", "public @A(\n1\n) class T", "public @A(1) class T"),
         ("swift", "@A(f(\n[1]\n)) func t()", "@A(f(1)) func t()"),
+        # The item's own open parenthesis is not an attribute's.
+        ("swift", "@Test(\n1\n) func t(", "@Test(1) func t("),
         # The indent is the opening line's, which ranks a nested member.
         ("swift", "    @A(1,\n        2) func t()", "    @A(1,2) func t()"),
         # A closer that is not code does not close.

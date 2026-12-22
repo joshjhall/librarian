@@ -472,6 +472,25 @@ test_item_on_the_line_closing_an_attribute() {
     assert_contains "$VERIFY_OUT" "tests" \
         "rust: that module dropped with its members is lost (#1612)"
 
+    # A bracket quoted in an earlier attribute must not hide the column-zero
+    # lines after it: only the attribute the header closes decorates it. The
+    # member vouches for the module by name, so only those lines can tell.
+    local t_one='    #[test]\n    fn t_one() {\n        check();\n    }\n' cases='case!(one);\ncase!(two);\n'
+    local t_moved='#[test]\nfn t_one() {\n    check();\n}\n' panics='#[should_panic(expected = "(")]\n' member='#[rstest(\n1\n)] fn y() {\n    work();\n}\n'
+    command printf "fn b() {\n    z();\n}\n" >"$kept"
+    command printf "#[cfg(test)]\nmod tests {\n$t_one$panics$cases$member" >"$orig"
+    command cat "$kept" >>"$orig"
+    command printf "$t_moved$panics$cases$member" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: lines between two attributes, moved intact, verify (#1612)"
+    command printf "$t_moved$panics$member" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: lines dropped between two attributes are lost (#1612)"
+
     # Rust: a marked item that is NOT a unit. Only the LOC figure can tell, and
     # each row fails when a different read of the folded line is dropped: the
     # marker itself, the item that spends it, and the block that item opens.

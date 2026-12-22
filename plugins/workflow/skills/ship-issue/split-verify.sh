@@ -801,8 +801,9 @@ line_counts() {
 # A column-zero line in the span is body too (#1546), except a unit header, a
 # lone test attribute, and an attribute run ending at a unit header; the .py
 # docstring has the rules. A run is buffered (held_box/held_line) while it
-# lasts: a header reached with its brackets balanced discards it, anything
-# else (or EOF) prints it under its container.
+# lasts: a header reached with its brackets balanced discards it, a header that
+# closes a wrapped attribute discards that attribute, anything else (or EOF)
+# prints it under its container.
 test_container_body() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
@@ -839,9 +840,9 @@ $SV_SIG_AWK"'
     function opens_run(line, lang) {
         return line ~ /^(@|#\[)/ && scan_attributes(line, lang, 0) >= 0
     }
-    # end_run(): close the open run, printing its lines unless DISCARD.
-    function end_run(discard,   i) {
-        if (!discard) for (i = 1; i <= held; i++) print held_box[i] "\t" held_line[i]
+    # end_run(): close the open run, printing its first KEEP lines.
+    function end_run(keep,   i) {
+        for (i = 1; i <= keep; i++) print held_box[i] "\t" held_line[i]
         held = 0; run = 0; depth = 0
     }
     # buffer_line(): hold LINE for the open container until the run resolves.
@@ -851,29 +852,33 @@ $SV_SIG_AWK"'
         t = sig(line)
         if (t != "") { held++; held_box[held] = box; held_line[held] = t }
     }
-    END { end_run(0) }
+    END { end_run(held) }
     {
         # Headers are read from the folded line (#1612), content from RAW.
         raw = $0
         $0 = fold_line(raw, lang)
-        if (box != "" && box_ends($0, lang)) { end_run(0); box = "" }
+        if (box != "" && box_ends($0, lang)) { end_run(held); box = "" }
         is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
         # Before the run branch, which can consume the line: an attribute held
         # in a run still marks its unit.
         pending = attr_pending($0, lang, is_hdr, pending)
         if (run) {
-            # A folded header line closes the attribute the run is still in.
-            if (is_hdr) end_run(depth == 0 || $0 != raw)
+            # A folded header line closes the attribute the run is still in,
+            # which was last seen to open after CUT held lines. A bracket quoted
+            # in an earlier one leaves depth above 0, so depth cannot tell.
+            if (is_hdr) end_run(depth == 0 ? 0 : ($0 != raw ? cut : held))
             else {
+                if (depth > 0 && raw ~ /^(@|#\[)/) cut = held
                 after = (depth > 0 || opens_run(raw, lang)) ? scan_attributes(raw, lang, depth) : -1
                 if (after >= 0) { depth = after; buffer_line(raw, lang); next }
-                end_run(0)
+                end_run(held)
             }
         }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             if (box != "" && !hdrwrap && opens_run(raw, lang)) {
                 run = 1
+                cut = 0
                 depth = scan_attributes(raw, lang, 0)
                 buffer_line(raw, lang)
                 next
