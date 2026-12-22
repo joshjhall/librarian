@@ -107,6 +107,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1616 | 198162                      | 113            | 5   | state, issue, plan targets, tests   |
 | 2026-12-22 | #1616 | 210566                      | 120            | 3   | state, issue, diff, ship protocols  |
 | 2026-12-22 | #1616 | 211281                      | 120            | 3   | state, issue, tally, review docs    |
+| 2026-12-22 | #1616 | 194674                      | 111            | 3   | state, tally, ship docs, PR and CI  |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
