@@ -78,8 +78,11 @@ field() {
 }
 
 # own_diff <head> — a hash of the branch's own change relative to $rebased.
+# --ignore-submodules=none: a repo that configures `ignore = all` would otherwise
+# hide a submodule bump, and an unreviewed one would compare equal.
 own_diff() {
     command git diff --full-index --binary --no-color --no-ext-diff --no-textconv \
+        --ignore-submodules=none \
         "$rebased...$1" | command git hash-object --stdin
 }
 

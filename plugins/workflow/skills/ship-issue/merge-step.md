@@ -227,19 +227,20 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
    | `result=` | Next |
    | --------- | ---- |
-   | `rebased` | step 5 with `head=` |
-   | `up-to-date` | step 5 with `head=` (the forge's view was stale) |
+   | `rebased` | step 6 with `head=` |
+   | `up-to-date` | step 6 with `head=` (the forge's view was stale) |
    | `conflict` | release, dead-end — a real conflict is a human's call |
    | `empty-after-rebase`, `empty-branch` | release, dead-end — every commit is already upstream |
    | `push-refused` | release, dead-end — someone else pushed to this branch |
    | `signature-lost` | release, dead-end — nothing was pushed; fix signing |
    | `dirty`, `fetch-failed`, `signature-unreadable` | release, dead-end with the message |
 
-1. **Re-arm auto-merge and confirm it took.** On a tiered repo, the full run of
-   the post-rebase `head=` comes FIRST (§ *Full run first*). `arm` is only
-   reached on its exit 0, pinned to the same `head=`. On `overlap=yes`, **never
-   arm**: the forge could land the PR before step 6's re-review finishes. Use
-   step 7's pinned merge instead (#1603).
+1. **Arm on a native queue only, never on the lock path (#1603).** An armed PR
+   is merged by the forge, which cannot run `merge-ready.sh`, and it stays armed
+   when a later CI fix is pushed, so a commit no reviewer saw could land. On the
+   lock path skip to step 6; step 7's pinned merge lands the PR. A native queue
+   can only be entered this way, so arm there on a `{head}` whose
+   `merge-ready.sh` check (§ *Merge, then prune*) exited `0`:
 
    ```bash
    <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head}
@@ -247,9 +248,11 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
    The script reads the armed state back (GitHub `autoMergeRequest` /
    merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
-   once on a false read — a re-arm right after a push was observed to no-op
-   silently. `armed=false` is not a dead-end on its own (the repo may not allow
-   auto-merge): fall through to the pinned merge after step 6.
+   once on a false read, because a re-arm right after a push was observed to
+   no-op silently. **Before pushing anything to an armed PR, disarm it**:
+   `gh pr merge {pr} --disable-auto`, then confirm
+   `gh pr view {pr} --json autoMergeRequest` reads `null` (GitLab: cancel
+   auto-merge on the MR). If it stays armed, do not push: dead-end.
 
 1. **Re-check, then wait on the new head.** Re-run the cheap base-dependent
    gates (`pre-review-gates.sh`). Re-run the adversarial review — the
@@ -261,9 +264,9 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    GitLab the same command waits on the MR's pipelines, pinned to `{head}`
    (#1450); tiering is GitHub-only, so add no `--ignore-check` there (exit 2).
 
-1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` with
-   `armed=false` → the pinned merge above with the new `head=`, after its
-   `merge-ready.sh` check with `--rebased origin/{base}` added. That accepts the
+1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` →
+   the pinned merge above with the new `head=`, after its full run (tiered repo)
+   and its `merge-ready.sh` check with `--rebased origin/{base}` added. That accepts the
    pre-rebase review only while the branch's own diff is unchanged. `MERGED` →
    release, then the prune. Still `behind` (another golem's merge won after the
    pipeline started) → release and go again from step 1, up to `max_attempts`.

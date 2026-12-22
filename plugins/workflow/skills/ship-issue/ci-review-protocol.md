@@ -435,7 +435,8 @@ and composes with the termination test below in one direction each:
 - **`stop` + green + clean** → terminate normally (below).
 - **`stop` + clean, but the head moved** (a CI fix, or a deferrable you fixed) →
   **not** a dead-end: no reviewer saw that commit. Push it and run another
-  trip, `attempt++` **without** `cycle++`; `attempt_cap` still bounds it (#1603).
+  trip, `attempt++` **without** `cycle++` (#1603). Once `attempt` has reached
+  `attempt_cap` (`rule=C0-attempt-cap`) there is no further trip: dead-end.
 - **`stop` + not clean** → the **dead-end** path at the end of this step. Never
   merge an unclean PR because the predicate said reviewers were done.
 - **`continue` + clean** → keep going and re-run — without `cycle++`: `C3` is
@@ -497,7 +498,7 @@ merges directly.
 Otherwise advance the counters (step (f): `cycle` only on `charged=true`); if
 the predicate returned `verdict=stop` (whether at the cap
 or on a convergence signal) and the review is **not** clean, or CI is red and
-`ci-fixer` cannot fix it, this is a
+`ci-fixer` cannot fix it, or the head moved with no attempt left, this is a
 **dead-end** (`orchestrate/autonomy-levels.md` § dead-end rule; #181).
 **STOP at every level, L4 included** — the merge invariant forbids merging an
 unclean PR, so there is nothing safe to auto-decide. Emit the **dead-end summary

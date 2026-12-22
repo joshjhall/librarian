@@ -120,6 +120,16 @@ test_unreadable_evidence_is_exit_3() {
     command printf '{"clean":true}\n' >"$RES"
     run --head "$A" --verdict stop
     assert_exit 3 "$RC" "a result without budget_exhausted is not a cycle result"
+    # Each breaks ONE field, so no other guard can refuse it first.
+    local bad
+    for bad in '{"clean":true,"budget_exhausted":false}' \
+        '{"clean":true,"budget_exhausted":false,"blocking":null}' \
+        '{"clean":"true","budget_exhausted":false,"blocking":[]}' \
+        '{"clean":true,"budget_exhausted":"false","blocking":[]}'; do
+        command printf '%s\n' "$bad" >"$RES"
+        run --head "$A" --verdict stop
+        assert_exit 3 "$RC" "malformed cycle result: $bad"
+    done
     command printf 'not json\n' >"$RES"
     run --head "$A" --verdict stop
     assert_exit 3 "$RC" "a result that is not JSON"
@@ -146,6 +156,15 @@ test_usage_errors_are_exit_2() {
     assert_exit 2 "$RC" "an empty --rebased is not an omitted one"
     run --head "$A" --verdict stop --force
     assert_exit 2 "$RC" "an unknown flag"
+    run --head "$A" --verdict "done"
+    assert_exit 2 "$RC" "a verdict review-convergence.sh never prints"
+    run --head "$A" --verdict stop --rebased --output=x
+    assert_exit 2 "$RC" "a git option passed as the base"
+    run --head "$A" --verdict stop --result "$SANDBOX/attempt1"
+    assert_exit 2 "$RC" "a --result the .head path cannot be derived from"
+    RC=0
+    "$MR" --head "$A" >/dev/null 2>&1 || RC=$?
+    assert_exit 2 "$RC" "no check subcommand"
 }
 
 # --- --rebased, on a real repo ----------------------------------------------
@@ -222,22 +241,50 @@ test_rebased_does_not_excuse_a_new_commit() {
     assert_exit 3 "$RC" "a base git cannot resolve is unreadable evidence, not a match"
 }
 
+test_rebased_sees_an_ignored_submodule_bump() {
+    repo
+    command printf 'y\n' >"$SANDBOX/repo/other.txt"
+    advance
+    g update-index --add --cacheinfo "160000,$OLD,sub"
+    g commit -q -m "add gitlink"
+    local reviewed
+    reviewed="$(sha work)"
+    g update-index --cacheinfo "160000,$NEW,sub"
+    g commit -q -m "bump gitlink"
+    NEW="$(sha work)"
+    g config diff.ignoreSubmodules all
+    ci pass "$NEW"
+    review true false "$reviewed"
+    run_in_repo --head "$NEW" --verdict stop --rebased main
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "a submodule bump the repo's config hides is still unreviewed"
+}
+
 # --- The protocol runs the check --------------------------------------------
 # line_of <file> <fixed string> — first line number, empty when absent.
 line_of() { command grep -nF -- "$2" "$1" | command sed -n '1s/:.*//p'; }
 
 test_protocol_checks_before_merging() {
-    local ready merge arm
+    local ready merge
     ready="$(line_of "$SHIP/merge-step.md" 'scripts/merge-ready.sh check')"
     merge="$(line_of "$SHIP/merge-step.md" 'gh pr merge "$PR_NUM"')"
     assert_not_empty "$ready" "merge-step.md runs merge-ready.sh"
     assert_not_empty "$merge" "merge-step.md has the merge command"
     assert_true "[ '${ready:-0}' -gt 0 ] && [ '${ready:-0}' -lt '${merge:-0}' ]" "the check comes before gh pr merge"
     # The rebase path merges later, in the retry loop, and needs its own call.
-    arm="$(line_of "$SHIP/merge-step.md" '--rebased')"
-    assert_not_empty "$arm" "the rebase-retry loop runs the check with --rebased"
+    local retry rebased
+    retry="$(line_of "$SHIP/merge-step.md" '## Rebase-retry on a moved base')"
+    rebased="$(line_of "$SHIP/merge-step.md" '--rebased')"
+    assert_true "[ '${retry:-0}' -gt 0 ] && [ '${rebased:-0}' -gt '${retry:-0}' ]" "the rebase-retry loop runs the check with --rebased"
     assert_file_contains "$SHIP/ci-review-protocol.md" "scripts/merge-ready.sh check" "loop termination runs the check"
     assert_file_contains "$SHIP/ci-review-protocol.md" 'attempt{attempt}.head' "step (a) records the reviewed head"
+}
+
+# An armed PR is merged by the forge, which cannot run merge-ready.sh.
+test_protocol_never_arms_past_the_check() {
+    local f="$SHIP/merge-step.md"
+    assert_file_contains "$f" "Arm on a native queue only, never on the lock path" "the lock path uses the pinned merge"
+    assert_file_contains "$f" "Before pushing anything to an armed PR, disarm it" "no push lands on an armed PR"
+    assert_file_not_contains "$f" '| step 5 with' "no rebase result leads to the arm step"
 }
 
 test_protocol_starts_the_review_without_waiting() {
@@ -266,6 +313,8 @@ run_test test_usage_errors_are_exit_2 "usage errors"
 run_test test_rebase_over_disjoint_files_carries_the_review "rebase over disjoint files keeps the review"
 run_test test_rebase_over_a_shared_file_needs_a_new_review "rebase over a shared file does not"
 run_test test_rebased_does_not_excuse_a_new_commit "--rebased does not excuse a new commit"
+run_test test_rebased_sees_an_ignored_submodule_bump "--rebased sees a submodule bump the config hides"
+run_test test_protocol_never_arms_past_the_check "the protocol never arms past the check"
 run_test test_protocol_checks_before_merging "the protocol checks before it merges"
 run_test test_protocol_starts_the_review_without_waiting "the protocol starts the review with CI"
 
