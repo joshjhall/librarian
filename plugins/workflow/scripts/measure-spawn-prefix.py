@@ -45,9 +45,18 @@ import collections
 import datetime
 import json
 import math
+import os
 import pathlib
 import statistics
 import sys
+
+# This file is executed directly, so there is no package context for a relative
+# import. Same sys.path idiom as token-attribute.py.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from transcript_records import iter_records  # noqa: E402
 
 # Anthropic prompt-cache multipliers, relative to base input price. A cache read
 # bills at a tenth; writing an entry costs a 25% premium over base.
@@ -142,12 +151,6 @@ def iter_spawns(root: pathlib.Path):
     for jsonl in sorted(root.rglob("subagents/**/*.jsonl")):
         if jsonl.name == "journal.jsonl":
             continue
-        try:
-            lines = jsonl.read_text().splitlines()
-        except OSError as exc:
-            print(f"warning: unreadable {jsonl}: {exc}", file=sys.stderr)
-            continue
-
         prefix = cached = written = turns = cache_read_total = 0
         input_total = 0
         prompt_chars = 0
@@ -155,14 +158,7 @@ def iter_spawns(root: pathlib.Path):
         session = None
         started = None
 
-        for line in lines:
-            if not line.strip():
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-
+        for record in iter_records(jsonl):
             message = record.get("message") or {}
             if not seen_first and message.get("role") == "user" and not prompt_chars:
                 content = message.get("content")

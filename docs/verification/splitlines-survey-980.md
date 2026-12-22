@@ -157,6 +157,11 @@ Recorded rather than changed, each for a structural reason.
 | `workflow/scripts/token_attribute_engine.py:178` | Same, and it has no `.sh` sibling at all. |
 | `review-audit/skills/okf-migrate/migrate.py:413` | `edit.new.splitlines()` splits an **in-memory generated string** built by this program, not file content. No second runtime reads it and no line number is reported against a file. |
 
+**Correction (#1575, 2026-12-22):** the first three rows were wrong. JSON allows
+a raw U+2028, U+2029 or U+0085 inside a string, so `splitlines()` cut a valid
+record in two and both halves were dropped. All three tools now read through
+`workflow/scripts/transcript_records.py`, which splits on `"\n"` only.
+
 Two further ports carry no `read_lines()` **and need none**, asserted through an
 explicit `NO_CONTENT_READ` set in the test rather than a `try/except` (so a
 content-reading port that loses its reader fails instead of being quietly

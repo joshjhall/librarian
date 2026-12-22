@@ -68,9 +68,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import sys
+
+# This file is executed directly, so there is no package context for a relative
+# import. Same sys.path idiom as token-attribute.py.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from transcript_records import iter_records  # noqa: E402
 
 MIN_PYTHON = (3, 11)
 
@@ -185,29 +194,6 @@ def iter_spawns(root: pathlib.Path):
         }
 
 
-def _iter_records(jsonl: pathlib.Path):
-    """Yield parsed records from a JSONL transcript, skipping unparseable lines."""
-    try:
-        # errors="replace", not strict: a transcript can embed raw bytes from a
-        # tool result, and read_text() raises UnicodeDecodeError (a ValueError,
-        # NOT an OSError) on the first invalid one. Strict decoding aborted the
-        # entire scan over a single bad file -- turning a real corpus into a
-        # crash that a caller swallowing the exit code reads as "no findings",
-        # which is the false zero this tool exists to prevent. The sibling
-        # _agent_type already guards its read for exactly this reason.
-        lines = jsonl.read_text(errors="replace").splitlines()
-    except OSError as exc:
-        print(f"warning: unreadable {jsonl}: {exc}", file=sys.stderr)
-        return
-    for line in lines:
-        if not line.strip():
-            continue
-        try:
-            yield json.loads(line)
-        except ValueError:
-            continue
-
-
 def _blocks(record: dict) -> list:
     """The content blocks of a record, normalized to a list.
 
@@ -252,7 +238,7 @@ def iter_opportunities(root: pathlib.Path):
     size.
     """
     for jsonl in main_sessions(root):
-        records = list(_iter_records(jsonl))
+        records = list(iter_records(jsonl))
         for index, record in enumerate(records):
             for block in _blocks(record):
                 if block.get("type") != "tool_result":
@@ -337,7 +323,7 @@ def _has_anchor(text: str) -> bool:
 def _return_value(jsonl: pathlib.Path) -> str | None:
     """The spawn's last assistant text -- what the parent actually received."""
     last = None
-    for record in _iter_records(jsonl):
+    for record in iter_records(jsonl):
         if (record.get("message") or {}).get("role") != "assistant":
             continue
         for block in _blocks(record):

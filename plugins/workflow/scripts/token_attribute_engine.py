@@ -32,6 +32,8 @@ import json
 import pathlib
 import sys
 
+from transcript_records import iter_records
+
 MIN_PYTHON = (3, 11)
 
 # Rough chars-per-token divisor for sizing tool results and attachments.
@@ -167,27 +169,6 @@ def transcript_root() -> pathlib.Path:
     return pathlib.Path.home() / ".claude" / "projects"
 
 
-def _iter_records(jsonl: pathlib.Path):
-    """Yield each parseable JSON record of a transcript, skipping junk lines.
-
-    A transcript being written while this runs can end mid-line, and an
-    unparseable line is not a reason to abandon the other thousands. Same
-    degradation the sibling tools take.
-    """
-    try:
-        lines = jsonl.read_text().splitlines()
-    except OSError as exc:
-        print(f"warning: unreadable {jsonl}: {exc}", file=sys.stderr)
-        return
-    for line in lines:
-        if not line.strip():
-            continue
-        try:
-            yield json.loads(line)
-        except ValueError:
-            continue
-
-
 def _blocks(record: dict) -> list:
     """The content blocks of a record, normalized to a list.
 
@@ -319,7 +300,7 @@ def iter_turns(jsonl: pathlib.Path, assume_tz: datetime.tzinfo) -> list[dict]:
     turns: dict[str, dict] = {}
     order: list[str] = []
 
-    for index, record in enumerate(_iter_records(jsonl)):
+    for index, record in enumerate(iter_records(jsonl)):
         message = record.get("message") or {}
         key = message.get("id")
         if not key:
