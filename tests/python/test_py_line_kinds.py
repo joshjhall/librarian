@@ -82,10 +82,18 @@ def test_unscannable_is_all_unknown(src: str, tmp_path: Path) -> None:
     ("src", "want"),
     [
         ("x = f'{d['a']}'\ny = 1", "kk"),
-        # KNOWN LIMIT, recorded rather than wanted: Python 3.12 reads "kknk".
-        ('x = f"{"""a"""}"\ny = 1\n# """\nz = 1', "kssk"),
-        # Without the stray closing quotes the same misreading is caught.
+        ('x = f"{d["a"]}"\ns = """\nt"""\ny = 1', "kksk"),
+        # A triple quote after the nesting may be read the wrong way round, and
+        # the stray one in the comment would then hide `y = 1` as text (#1569).
+        ('x = f"{"""a"""}"\ny = 1\n# """\nz = 1', "????"),
+        ('x = rF"{"""a"""}"\ny = 1\n# """\nz = 1', "????"),
+        ('x = [f"{d["a"]}",\n"""a"""]\ny = 1', "???"),
         ('x = f"{"""a"""}"\ny = 1', "??"),
+        # No nesting: not an f-string, a literal brace, or a closed field.
+        ('x = "{" """a"""\ny = 1', "kk"),
+        ('x = f"{{" """a"""\ny = 1', "kk"),
+        ('x = f"{a}" """a"""\ny = 1', "kk"),
+        ('x = f"{{{a}" """a"""\ny = 1', "kk"),
     ],
 )
 def test_f_string_nesting_its_own_quote(src: str, want: str, tmp_path: Path) -> None:

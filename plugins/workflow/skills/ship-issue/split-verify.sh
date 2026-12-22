@@ -447,6 +447,8 @@ function box_ends(line, lang,   closes, t, q) {
 # a container at a column-zero header skips "s" lines there (#1569), or a `def`
 # in a string would leave the members after it demanded by nobody.
 # kq/kd/kj are the open quote, the bracket depth, and a trailing backslash.
+# kf/knest are `field` and `nested` there: a triple quote after an f-string that
+# nests its own quote kind makes the file unscannable (#1569).
 # close_levels(): pop the members (si[]) a statement at indent IND left; IND must
 # be a PREFIX of the member indent, since a tab counts as one character.
 SV_KIND_AWK='
@@ -454,7 +456,7 @@ function kind_of(line,   n, i, c, k) {
     sub(/\r$/, "", line)
     if (kq != "") k = "s"
     else if (kd > 0 || kj) k = "c"
-    else k = (line ~ /^[ \t\r]*([#\013\014]|$)/) ? "n" : "k"
+    else { k = (line ~ /^[ \t\r]*([#\013\014]|$)/) ? "n" : "k"; knest = 0 }
     kj = 0
     n = length(line)
     i = 1
@@ -462,13 +464,23 @@ function kind_of(line,   n, i, c, k) {
         c = substr(line, i, 1)
         if (kq != "") {
             if (c == "\\") { kj = (i == n); i += 2 }
-            else if (substr(line, i, length(kq)) == kq) { i += length(kq); kq = "" }
-            else i++
+            else if (substr(line, i, length(kq)) == kq) {
+                i += length(kq); kq = ""
+                if (kf > 0) knest = 1
+            }
+            else if (kf == 0 && substr(line, i, 2) == "{{") i += 2
+            else {
+                if (kf >= 0 && c == "{") kf++
+                else if (kf > 0 && c == "}") kf--
+                i++
+            }
             continue
         }
         if (c == "#") break
         if (c == "\"" || c == "\047") {
             kq = (substr(line, i, 3) == (c c c)) ? (c c c) : c
+            if (length(kq) == 3 && knest) kbad = 1
+            kf = (length(kq) == 1 && substr(line, 1, i - 1) ~ /(^|[^A-Za-z0-9_])([rR]?[fF]|[fF][rR])$/) ? 0 : -1
             i += length(kq)
             continue
         }

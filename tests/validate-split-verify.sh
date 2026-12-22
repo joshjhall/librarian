@@ -2080,6 +2080,24 @@ test_py_string_text_is_not_a_unit() {
     assert_contains "$VERIFY_OUT" "absent after: other" \
         "py: an unscannable original still demands its units (#1569)"
 
+    # A 3.12 f-string nesting its own quotes reads as unscannable, or the stray
+    # quotes in the comment would hide `gone` as text and drop the demand.
+    local nest='a = f"{"""x"""}"\n'
+    command printf "$nest\n\n$gone\n\n# \"\"\"\n$other" >"$dir/before-fstr.py"
+    command printf "$nest\n\n# \"\"\"\n$other" >"$dir/fstr.py"
+    run_verify "$dir/before-fstr.py" "$dir/fstr.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: gone" \
+        "py: a nested-quote f-string cannot hide a dropped unit (#1569)"
+    # Nesting without a triple quote still scans, so the intact split verifies.
+    nest='a = f"{d["x"]}"\n'
+    command printf "$nest\n\n$gone\n\n$other" >"$dir/before-fstr-ok.py"
+    command printf "$nest\n\n$gone" >"$dir/fstr-ok.py"
+    run_verify "$dir/before-fstr-ok.py" "$dir/fstr-ok.py" "$dir/b.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved" \
+        "py: an f-string nesting a plain quote still verifies (#1569)"
+
     # The text must not end a test container's span either: test_b sits after
     # it, and nothing else would demand test_b.
     {
