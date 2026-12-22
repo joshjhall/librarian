@@ -5,11 +5,12 @@ description: When to delegate read-only investigation to a subagent instead of r
 # Delegating Investigation
 
 Read-only investigation — `grep`, `sed`, `cat`, `git log`, `gh view` — is the
-single largest cost in a main session. Measured over 24h (#785): **49% of
-main-session Bash calls, producing 67% of all tool-result tokens.** Bash results
-carry **76% of all re-read debt** (138.9M of 182.6M), because a result does not
-cost once — it is re-sent with every subsequent request for the rest of the
-session.
+single largest cost in a main session. Measured over main sessions from
+2026-12-15 to 2026-12-22 UTC (#1596): **48% of Bash calls, producing 74% of Bash
+result tokens** — 58% of the result tokens of all tools together. In an earlier
+24h window (#785), Bash results carried **76% of all re-read debt** (138.9M of
+182.6M), because a result does not cost once — it is re-sent with every
+subsequent request for the rest of the session.
 
 Delegating that work to a subagent saves twice. It reprices the tokens, and —
 the larger half — the exploration **never enters the parent context at all**.
@@ -67,7 +68,7 @@ delegate when:  result_tokens x turns_resident  >  ~24,650
 
 ## Re-measuring these numbers
 
-Both figures above came from transcript analysis, and that analysis is now a
+The figures above came from transcript analysis, and that analysis is now a
 command rather than an afternoon (#788):
 
 ```bash
@@ -77,6 +78,9 @@ plugins/workflow/scripts/token-attribute.sh prefix \
 # its right side: which tool's results carry the re-read debt
 plugins/workflow/scripts/token-attribute.sh debt \
   --since 2026-08-23T00:00:00Z --until 2026-08-24T00:00:00Z
+# the opening 48% and 74%, split per model (it does not print the all-tools 58%)
+plugins/workflow/scripts/token-attribute.sh bash-class \
+  --since 2026-12-15T00:00:00Z --until 2026-12-22T00:00:00Z
 ```
 
 **Always pass a window.** Without `--since`/`--until` the scan covers every

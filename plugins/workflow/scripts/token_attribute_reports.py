@@ -396,7 +396,7 @@ def cmd_prefix(root: pathlib.Path, tz: datetime.tzinfo, window: Window) -> int:
 
 
 def cmd_bash_class(root: pathlib.Path, tz: datetime.tzinfo, window: Window) -> int:
-    """Bash command read-vs-mutate classification -- the 49%/67% split.
+    """Bash command read-vs-mutate classification -- the read share.
 
     Two shares, and they are different numbers: the share of CALLS that are
     read-only investigation, and the share of RESULT TOKENS those calls produce.
