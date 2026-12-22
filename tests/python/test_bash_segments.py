@@ -116,6 +116,7 @@ def writes(command: str) -> bool:
         ("x=(a 'b)' # c)\n d); e", [["x="], ["e"]]),
         ("x=(# don't\n a#b); c", [["x="], ["c"]]),
         ("x=('' \"\" ')'); c", [["x="], ["c"]]),
+        ("x=(''); c", [["x="], ["c"]]),
         ("x+=($(a) <(b)) c", [["a"], ["b"], ["x+=", "c"]]),
         ("a $(b case) c", [["b", "case"], ["a", "$()", "c"]]),
         # Redirects leave no words behind.

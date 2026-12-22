@@ -276,8 +276,11 @@ class _Scanner:
                 self.skip_comment()
             elif self.at("<("):
                 self.redirect()
-            elif not self.word():
+            elif self.text[self.pos] in WORD_BREAKS:
                 self.pos += 1
+            else:
+                self.part([])
+                self.word()
         self.pos += 1
 
     def skip_case_pattern(self) -> None:
