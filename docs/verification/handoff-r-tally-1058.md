@@ -51,6 +51,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1561 | 220583                      | 126            | 5   | skills, state file, PR diff, tally  |
 | 2026-12-22 | #1561 | 175384                      | 100            | 3   | issue, state file, ship protocols   |
 | 2026-12-22 | #1558 | 202901                      | 115            | 4   | issue, state file, diff, protocols  |
+| 2026-12-22 | #1558 | 182224                      | 104            | 2   | issue, state file, PR, merge step   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
