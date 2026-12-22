@@ -291,10 +291,51 @@ def test_transcript_root_is_under_home(tmp_path, monkeypatch):
         ("gh pr create --fill", "mutate"),
         ("gh api repos/o/r", "read"),
         ("gh auth login", "mutate"),
+        # Writes that used to count as reads (#1576).
+        ("sed -i s/a/b/ f", "mutate"),
+        ("ls\nrm x", "mutate"),
+        ("echo hi > f", "mutate"),
+        ("cat a > b", "mutate"),
+        ("frobnicate > f", "mutate"),
+        ("(ls; pwd) > f", "mutate"),
+        ("echo $(rm x)", "mutate"),
+        # Discarding output is not a write, and a quoted `>` is not a redirect.
+        ("grep x f 2>/dev/null", "read"),
+        ("ls >/dev/null 2>&1", "read"),
+        ("grep '>' f", "read"),
+        ("awk '$1 > 3' f", "read"),
+        # Quoted separators do not start a command.
+        ("grep 'a; rm x|git push' f", "read"),
+        # A heredoc body is data; the command after it is not.
+        ("cat <<EOF\nrm x > y\nEOF", "read"),
+        ("cat <<EOF\nls\nEOF\nrm x", "mutate"),
+        ("frobnicate <<EOF\nls\nEOF", "other"),
     ],
 )
 def test_classify_bash(command, expected):
     assert eng.classify_bash(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ("-i.bak s/a/b/ f", "mutate"),
+        ("-Ei s/a/b/ f", "mutate"),
+        ("-n -i p f", "mutate"),
+        ("--in-place s/a/b/ f", "mutate"),
+        ("--in-place=.bak s/a/b/ f", "mutate"),
+        ("-I '' s/a/b/ f", "mutate"),
+        ("s/a/b/ f", "read"),
+        ("-n 1,5p file-i", "read"),
+        ("--quiet p f", "read"),
+        # The letters after -e, -f and -l are that flag's value.
+        ("-es/i/j/ f", "read"),
+        ("-nfscript.i f", "read"),
+        ("-l9i f", "read"),
+    ],
+)
+def test_sed_mutates_only_in_place(args, expected):
+    assert eng.classify_bash(f"sed {args}") == expected
 
 
 # Spelled out rather than read from VALUE_FLAGS, so a typo there fails.

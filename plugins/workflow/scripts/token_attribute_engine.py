@@ -32,6 +32,7 @@ import json
 import pathlib
 import sys
 
+from bash_segments import split_commands
 from transcript_records import iter_records
 
 MIN_PYTHON = (3, 11)
@@ -58,10 +59,11 @@ GROWTH_BUCKETS = 10
 # (#785, now cited in delegating-investigation/SKILL.md) rests on this list, so
 # it is stated once here rather than re-derived per caller.
 #
-# Classification is by the FIRST word of each pipeline segment, so
-# `git log | head` is read and `sed -i ...` is not. A command whose head word is
-# unknown is counted `other`, never silently folded into either side -- an
-# unknown must not be able to move the ratio the finding quotes.
+# Classification is by the FIRST word of each simple command, except that an
+# in-place `sed` (_sed_in_place) or any redirect into a file is a mutation
+# whatever the head word says. A command whose head word is unknown is counted
+# `other`, never silently folded into either side -- an unknown must not be able
+# to move the ratio the finding quotes.
 READ_COMMANDS = frozenset(
     """awk basename cat cd cut date df diff dirname du echo file find grep
     head jq less ls md5sum nl od printf ps pwd readlink realpath rg sed seq sort
@@ -368,64 +370,81 @@ def _tool_name_by_id(turns: list[dict]) -> dict[str, str]:
     return names
 
 
+def _sed_in_place(args: list[str]) -> bool:
+    """Whether sed arguments ask for an in-place edit (-i, -i.bak, -Ei, ...).
+
+    -e, -f and -l take a value, so the letters after one of them are not flags:
+    `sed -ni p` edits in place and `sed -es/i/j/` does not.
+    """
+    for arg in args:
+        if arg.startswith("--in-place"):
+            return True
+        if arg.startswith("-") and not arg.startswith("--"):
+            for letter in arg[1:]:
+                if letter in "iI":  # -I is the BSD spelling
+                    return True
+                if letter in "efl":
+                    break
+    return False
+
+
 def classify_bash(command: str) -> str:
     """Classify a Bash command as read / mutate / other.
 
-    Splits on pipeline and list separators and classifies by each segment's head
-    word: a command is `mutate` if ANY segment mutates, `read` if every
-    classified segment reads, and `other` when no segment is recognized. The
-    asymmetry is deliberate -- `git log | tee out.txt` writes a file, and the
-    conservative reading is the one that cannot overstate the read share the
-    finding quotes.
+    Classifies each simple command by its head word: the whole is `mutate` if ANY
+    of them mutates or redirects into a file, `read` if every classified one
+    reads, and `other` when none is recognized. The asymmetry is deliberate --
+    `git log | tee out.txt` writes a file, and the conservative reading is the
+    one that cannot overstate the read share the finding quotes.
     """
     verdicts = set()
-    for raw_segment in command.replace("&&", ";").replace("||", ";").split(";"):
-        for piece in raw_segment.split("|"):
-            words = piece.split()
-            # Strip leading env assignments (`FOO=bar cmd`) and shell prefixes
-            # so the word classified is the real command. Without this the head
-            # word of `command grep ...` is `command`, which is in neither set,
-            # and the row lands in `other` -- and this repo's own scripts use
-            # that prefix everywhere, so the miscount would be large.
-            while words and ("=" in words[0] or words[0] in SHELL_PREFIXES):
-                words = words[1:]
-            if not words:
-                continue
-            head = words[0].split("/")[-1]
-            sub = SUBCOMMAND_READ.get(head)
-            if sub is not None:
-                # Walk rather than filter: a value-taking flag must consume the
-                # word after it, or that word is mistaken for the subcommand.
-                value_flags = VALUE_FLAGS.get(head, frozenset())
-                operands = []
-                rest = words[1:]
-                idx = 0
-                while idx < len(rest):
-                    word = rest[idx]
-                    if word in value_flags:
-                        idx += 2  # skip the flag AND its value
-                        continue
-                    if word.startswith("-"):
-                        # `-C/path` and `--git-dir=x` carry their value inline,
-                        # so they consume nothing extra.
-                        idx += 1
-                        continue
-                    operands.append(word)
+    for words, writes_file in split_commands(command):
+        if writes_file:
+            verdicts.add("mutate")
+        # Strip leading env assignments (`FOO=bar cmd`) and shell prefixes
+        # so the word classified is the real command. Without this the head
+        # word of `command grep ...` is `command`, which is in neither set,
+        # and the row lands in `other` -- and this repo's own scripts use
+        # that prefix everywhere, so the miscount would be large.
+        while words and ("=" in words[0] or words[0] in SHELL_PREFIXES):
+            words = words[1:]
+        if not words:
+            continue
+        head = words[0].split("/")[-1]
+        sub = SUBCOMMAND_READ.get(head)
+        if sub is not None:
+            # Walk rather than filter: a value-taking flag must consume the
+            # word after it, or that word is mistaken for the subcommand.
+            value_flags = VALUE_FLAGS.get(head, frozenset())
+            operands = []
+            rest = words[1:]
+            idx = 0
+            while idx < len(rest):
+                word = rest[idx]
+                if word in value_flags:
+                    idx += 2  # skip the flag AND its value
+                    continue
+                if word.startswith("-"):
+                    # `-C/path` and `--git-dir=x` carry their value inline,
+                    # so they consume nothing extra.
                     idx += 1
-                arg = operands[0] if operands else ""
-                if head == "gh" and arg in GH_NOUNS:
-                    # Noun-then-verb: the verb carries the meaning. A bare
-                    # `gh pr` with no verb prints help, which is a read.
-                    verb = operands[1] if len(operands) > 1 else "list"
-                    verdicts.add("read" if verb in GH_READ_VERBS else "mutate")
-                else:
-                    verdicts.add("read" if arg in sub else "mutate")
-            elif head in MUTATE_COMMANDS:
-                verdicts.add("mutate")
-            elif head in READ_COMMANDS:
-                verdicts.add("read")
+                    continue
+                operands.append(word)
+                idx += 1
+            arg = operands[0] if operands else ""
+            if head == "gh" and arg in GH_NOUNS:
+                # Noun-then-verb: the verb carries the meaning. A bare
+                # `gh pr` with no verb prints help, which is a read.
+                verb = operands[1] if len(operands) > 1 else "list"
+                verdicts.add("read" if verb in GH_READ_VERBS else "mutate")
             else:
-                verdicts.add("other")
+                verdicts.add("read" if arg in sub else "mutate")
+        elif head in MUTATE_COMMANDS or (head == "sed" and _sed_in_place(words[1:])):
+            verdicts.add("mutate")
+        elif head in READ_COMMANDS:
+            verdicts.add("read")
+        else:
+            verdicts.add("other")
 
     if "mutate" in verdicts:
         return "mutate"

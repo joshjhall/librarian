@@ -1,0 +1,151 @@
+"""Unit tests for plugins/workflow/scripts/bash_segments.py (#1576)."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import load_tool
+
+seg = load_tool("plugins/workflow/scripts/bash_segments.py")
+
+
+def words(command: str) -> list[list[str]]:
+    return [segment.words for segment in seg.split_commands(command)]
+
+
+def writes(command: str) -> bool:
+    return any(segment.writes_file for segment in seg.split_commands(command))
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("", []),
+        (" \t\n;\n", []),
+        ("a b;c&&d||e|f&g\nh", [["a", "b"], *([c] for c in "cdefgh")]),
+        ("a \\\n  b", [["a", "b"]]),
+        ("a\\\nb", [["ab"]]),
+        ("(a; b) | c", [["a"], ["b"], ["c"]]),
+        # Quoting
+        ("a 'b; c' \"d | e\"", [["a", "b; c", "d | e"]]),
+        ("a x'b c'\"d e\"", [["a", "xb cd e"]]),
+        (r'a "b \" ; c" d', [["a", 'b " ; c', "d"]]),
+        (r"a b\;c \> d", [["a", "b;c", ">", "d"]]),
+        (r"a $'it\'s; x' b", [["a", "it's; x", "b"]]),
+        ("a '\\' b", [["a", "\\", "b"]]),
+        ("a ${x#* > } b", [["a", "${x#* > }", "b"]]),
+        # Comments: an apostrophe in one must not open a quote.
+        ("# don't\na", [["a"]]),
+        ("a # b; c\nd", [["a"], ["d"]]),
+        ("a b#c", [["a", "b#c"]]),
+        # Substitutions run too, and come before the command holding them.
+        ("a $(b; c) d", [["b"], ["c"], ["a", "$()", "d"]]),
+        ('a "x $(b "c d") y"', [["b", "c d"], ["a", "x $() y"]]),
+        ("a $(b $(c))", [["c"], ["b", "$()"], ["a", "$()"]]),
+        ("a $( (b) ) c", [["b"], ["a", "$()", "c"]]),
+        ("a `b c` d", [["b", "c"], ["a", "$()", "d"]]),
+        ('a "`b`" c', [["b"], ["a", "$()", "c"]]),
+        ("a '$(b)'", [["a", "$(b)"]]),
+        ("a <(b) >(c) d", [["b"], ["c"], ["a", "d"]]),
+        # Arithmetic is not commands.
+        ("a $((1 + (2 | 3))) b", [["a", "$(())", "b"]]),
+        ("((i > 2)) && a", [["a"]]),
+        # Redirects leave no words behind.
+        ("a 2>f b", [["a", "b"]]),
+        ("a 2 >f", [["a", "2"]]),
+        ("a <f b", [["a", "b"]]),
+        ("a <<<'b c' d", [["a", "d"]]),
+        # Unterminated input is read to its end.
+        ("a 'b", [["a", "b"]]),
+        ('a "b', [["a", "b"]]),
+        ("a $(b", [["b"], ["a", "$()"]]),
+        ("a $((1", [["a", "$(())"]]),
+        ("a ${b", [["a", "${b"]]),
+        ("a \\", [["a", ""]]),
+        ("a >", [["a"]]),
+    ],
+)
+def test_words(command, expected):
+    assert words(command) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "a > f",
+        "a >f",
+        "a >> f",
+        "a >| f",
+        "a 2> f",
+        "a &> f",
+        "a &>> f",
+        "a >& f",
+        "a > '/dev/null x'",
+        "a > $f",
+        "a > $(b)",
+        "> f",
+        "a 2>/dev/null > f",
+        "a > f 2>/dev/null",
+        "(a) > f",
+        "a $(b > f)",
+        "a > \\\n f",
+        "[[ x ]] > f",
+    ],
+)
+def test_redirect_to_a_file_writes(command):
+    assert writes(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "a",
+        "a > /dev/null",
+        "a >/dev/null 2>&1",
+        "a &>/dev/null",
+        "a > /dev/stderr",
+        "a > /dev/fd/3",
+        "a >&2",
+        "a 2>&-",
+        "a 3>&1-",
+        "a $(b 2>/dev/null)",
+        "a `b 2>/dev/null`",
+        "a > >(b)",
+        "a < f",
+        "a <&3",
+        "a <> f",
+        "a '>' f",
+        'a "x > f"',
+        "a \\> f",
+        "a # > f",
+        "[[ a > b ]]",
+        "((a > b))",
+        "a $((x >> 2))",
+    ],
+)
+def test_not_a_file_write(command):
+    assert not writes(command)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("a <<E\nb > c\nE\nd", [["a"], ["d"]]),
+        ("a <<'E' | b\n$(c)\nE\nd", [["a"], ["b"], ["d"]]),
+        ('a << "E"\nit\'s\nE\nd', [["a"], ["d"]]),
+        ("a <<\\E\nb\nE\nd", [["a"], ["d"]]),
+        # Only an exact line ends the body, and only <<- allows leading tabs.
+        ("a <<E\nE x\n\tE\nE\nd", [["a"], ["d"]]),
+        ("a <<-E\n\tb\n\tE\nd", [["a"], ["d"]]),
+        ("a <<E <<F\nb\nE\nc\nF\nd", [["a"], ["d"]]),
+        # The commit-message idiom: a quote in the body must not end the string.
+        ('a "$(b <<\'E\'\nsay "hi; c\nE\n)"\nd', [["b"], ["a", "$()"], ["d"]]),
+        ("a <<E\nb", [["a"]]),
+    ],
+)
+def test_heredoc_bodies_are_skipped(command, expected):
+    assert words(command) == expected
+    assert not writes(command)
+
+
+def test_the_write_belongs_to_its_own_command():
+    assert seg.split_commands("a > f; b") == [(["a"], True), (["b"], False)]
