@@ -81,7 +81,7 @@
 # Output (stdout), remove — one line per directory actually deleted:
 #   removed=<absolute path>
 # Output (stdout), evidence — merge-ready.sh takes result= and verdict=:
-#   dir=<absolute path>     the newer run, if golem-N/ and solo-N/ both exist
+#   dir=<absolute path>     the one last active, if golem-N/ and solo-N/ both exist
 #   attempt=<n>             the highest attempt number started in it
 #   result=<dir>/attempt<n>.json
 #   verdict=stop|continue   from <dir>/attempt<n>.convergence
@@ -369,16 +369,28 @@ if [ "$_subcmd" = "evidence" ]; then
         command printf 'review-scratch: no review evidence for issue %s: %s\n' "$_issue" "$1" >&2
         exit 1
     }
+    # last_active <dir>: set $_active to its newest start marker. Only init writes
+    # the stamp, so a run's later cycles show in their .head files alone.
+    last_active() {
+        local f
+        _active="$1/.scratch-stamp"
+        for f in "$1"/attempt*.head; do
+            [ ! "$f" -nt "$_active" ] || _active="$f"
+        done
+    }
     [ ! -L "$_root/$_key" ] || no_evidence "'$_root/$_key' is a symlink"
     _dir=""
+    _dir_active=""
     for _gid in "golem-$_issue" "solo-$_issue"; do
         _cand="$_root/$_key/$_gid"
         [ -L "$_cand" ] || [ -e "$_cand" ] || continue
         # One bad candidate stops the lookup: without its stamp, nothing says
-        # whether the other dir is the later run.
+        # whether the other dir holds the later cycle.
         read_stamp "$_cand" || no_evidence "$_stamp_err"
-        if [ -z "$_dir" ] || [ "$_cand/.scratch-stamp" -nt "$_dir/.scratch-stamp" ]; then
+        last_active "$_cand"
+        if [ -z "$_dir" ] || [ "$_active" -nt "$_dir_active" ]; then
             _dir="$_cand"
+            _dir_active="$_active"
         fi
     done
     [ -n "$_dir" ] || no_evidence "no golem-$_issue or solo-$_issue dir under '$_root/$_key' (torn down, or reviewed on another host)"
@@ -399,6 +411,7 @@ if [ "$_subcmd" = "evidence" ]; then
     for _f in "$_base.head" "$_base.json" "$_base.convergence"; do
         [ -f "$_f" ] && [ -r "$_f" ] || no_evidence "attempt $_n is unfinished or was not saved: cannot read '$_f'"
     done
+    [ ! "$_base.head" -nt "$_base.json" ] || no_evidence "'$_base.head' is newer than its .json, so attempt $_n was started again and has not finished"
     [ ! "$_base.json" -nt "$_base.convergence" ] || no_evidence "'$_base.json' is newer than its .convergence, so that verdict judged an earlier result"
     _verdict=""
     _lines=0

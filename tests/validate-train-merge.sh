@@ -129,9 +129,12 @@ test_the_newer_run_wins() {
     command touch -t 202601010000 "$solo/.scratch-stamp"
     evidence
     assert_equals "$DIR continue" "$(val dir) $(val verdict)" "golem-7 was started later"
-    command touch -t 202501010000 "$DIR/.scratch-stamp"
+    # solo-7 was started first, but its session ran the later cycle.
+    command touch -t 202501010000 "$solo/.scratch-stamp"
+    command touch -t 202502010000 "$DIR/.scratch-stamp"
+    command touch -t 202512310000 "$DIR/attempt1.head"
     evidence
-    assert_equals "$solo stop" "$(val dir) $(val verdict)" "solo-7 was started later"
+    assert_equals "$solo stop" "$(val dir) $(val verdict)" "the later cycle wins over the later init"
 }
 
 # refused <reason fragment> <label> — exit 1, the reason, and nothing to act on.
@@ -160,6 +163,10 @@ test_unfinished_or_stale_evidence_is_refused() {
     cycle 1 stop
     command touch -t 202601010003 "$DIR/attempt1.json"
     refused "newer than its .convergence" "a result written after its verdict"
+    setup
+    cycle 1 stop
+    command touch -t 202601010003 "$DIR/attempt1.head"
+    refused "newer than its .json" "an attempt number started again"
 }
 
 test_ambiguous_verdict_is_refused() {
@@ -384,7 +391,7 @@ test_ship_side_agrees() {
 run_test test_finds_the_last_cycle_of_either_id "evidence finds the last cycle, golem or solo"
 run_test test_attempt_order_is_numeric "attempt 10 is later than 9"
 run_test test_reads_across_worktrees "the main checkout reads a worktree's evidence"
-run_test test_the_newer_run_wins "the newer of two runs wins"
+run_test test_the_newer_run_wins "the last active of two runs wins"
 run_test test_unfinished_or_stale_evidence_is_refused "unfinished or stale evidence is refused"
 run_test test_ambiguous_verdict_is_refused "an ambiguous verdict is refused"
 run_test test_foreign_or_missing_dir_is_refused "a foreign or missing dir is refused"
