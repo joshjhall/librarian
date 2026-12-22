@@ -143,6 +143,9 @@ one added `--permission-mode auto` + a `/workflow:ship-issue` chain, another add
 ... -e GOLEM_ID=golem-{N} sh -c "claude --permission-mode auto '/workflow:next-issue ...' ; claude --permission-mode auto '/workflow:ship-issue ...'"
 ```
 
+(That merge's text, not a launch recipe: `golem-launch.sh print {N}` emits the
+current line, which also carries `-e GOLEM_REPO`.)
+
 ### Version Numbers (rebase-version)
 
 Files: `VERSION`, `package.json` (version field), `Cargo.toml` (version),

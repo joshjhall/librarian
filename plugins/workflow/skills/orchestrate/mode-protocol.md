@@ -269,12 +269,12 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/golem-launch.sh launch {N} --level {L}
 ```
 
 where `{L}` is the run's chosen autonomy level (L1–L4). Omit `--level` and the
-launcher defaults to `4` (`GOLEM_LEVEL` is the env fallback). It runs exactly
-the bare new-session below (one issue per call), `{L}` the level and `{SESSION}`
-the repo-scoped name `golem-launch.sh session {N}` prints (#1357):
+launcher defaults to `4` (`GOLEM_LEVEL` is the env fallback). It runs the bare
+new-session below (one issue per call); `golem-launch.sh print {N}` emits it with
+the repo-scoped `{SESSION}` (#1357) and `{REPO}` key (#1467) filled in:
 
 ```bash
-tmux new-session -d -s {SESSION} -c .worktrees/issue-{N} -e GOLEM_ID=golem-{N} \
+tmux new-session -d -s {SESSION} -c .worktrees/issue-{N} -e GOLEM_ID=golem-{N} -e GOLEM_REPO={REPO} \
   sh -c "claude --permission-mode auto '/workflow:next-issue {N} --level {L}' ; claude --permission-mode auto '/workflow:ship-issue'"
 ```
 
@@ -315,10 +315,10 @@ dedicated launcher entrypoint the classifier could be taught to trust remains
 open under #282.
 
 `-e GOLEM_ID=golem-{N}` stamps the golem id into the session environment. The
-`Notification` hook reads `$GOLEM_ID` first — the only cwd- and tmux-independent
-source — so the blocked-golem feed records the correct `golem-{N}` even when the
-hook fires from a subdirectory or a review-harness subagent (the hook also falls
-back to the git worktree-root basename, never bare `pwd`).
+`Notification` hook reads it first (falling back to the git worktree-root
+basename, never bare `pwd`), so the feed records the right golem even from a
+subdirectory or a review-harness subagent. `GOLEM_REPO` is optional: the hook
+derives it when absent, but in a submodule that can differ from the session key.
 
 **Do NOT run golems headless** (`claude -p --output-format stream-json`). A
 headless session has no TTY, so there is nothing to attach to and no way to
