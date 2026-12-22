@@ -1790,6 +1790,22 @@ test_py_nested_method_keeps_its_self_receiver() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a deeper test before any first-level member still drops self (#1537)"
 
+    # KNOWN LIMIT, loud: with the `if` AFTER a sibling, only member headers close
+    # a level, so test_b counts as enclosed by test_a. The intact move is
+    # over-reported, never hidden.
+    {
+        command printf 'class TestLate:\n    def test_a(self):\n        assert 1\n\n'
+        command printf '    if X:\n        def test_b(self):\n            assert 2\n'
+    } >"$dir/before-late.py"
+    {
+        command printf 'def test_a():\n    assert 1\n\n\nif X:\n    pass\n\n\n'
+        command printf 'def test_b():\n    assert 2\n'
+    } >"$dir/tests/test_late.py"
+    run_verify "$dir/before-late.py" "$dir/tests/test_late.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestLate" \
+        "py: a test under an if after a sibling is over-reported, a known limit (#1537)"
+
     # A class nested BEFORE any first-level member still encloses its methods:
     # `new` is demanded as `Fixture::new` and keeps self. Its own first member
     # is bare, so the class may leave the `if`.

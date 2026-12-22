@@ -298,8 +298,12 @@ def test_container_members(
     not a set: a name repeated inside one container must stay countable.
 
     NESTING IS KEPT (#1510, #1536). A member no other member encloses keeps
-    its bare name, whatever its indent (a method under a class-level `if`
-    counts): the move makes it top-level. An enclosed member is keyed by its
+    its bare name, whatever its indent: the move makes it top-level. Only
+    member headers open or close a level, so a method under a class-level `if`
+    is bare when no shallower member precedes it. KNOWN LIMIT, loud: after one,
+    it counts as enclosed by that sibling and its container stays reported.
+    Closing on any dedent would read a multi-line string's text as one and could
+    key a nested member bare, a hidden loss. An enclosed member is keyed by its
     FULL ancestor chain of member headers, `Outer::A::name`, because it stays
     nested inside the moved parent, also when that parent comes before the
     container's first shallower member (#1537). Flattening every depth under
