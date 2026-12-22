@@ -258,7 +258,8 @@ test_repo_key_from_submodule() {
 # Bare repo (#1585): the hook's twin of golem_root_of_common_dir must agree with
 # config.sh, or the feed lands where no reader looks. `hub`, `crlf`, `abs`
 # and `sym` each hold a .bare that their .git leads to, so the root stays the hub;
-# `hub/other.git` sits beside a .git file that leads elsewhere, so it is its own.
+# `hub/other.git` (beside a .git file that leads elsewhere) and `out/x.git` (in an
+# ordinary checkout) are their own roots.
 test_repo_key_from_bare_repo() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (needed to read the feed line)"
@@ -270,7 +271,7 @@ test_repo_key_from_bare_repo() {
         return 0
     fi
     base="$(cd "$WORKDIR" && pwd -P)/repo-bare"
-    command mkdir -p "$base/hub" "$base/crlf" "$base/abs" "$base/sym"
+    command mkdir -p "$base/hub" "$base/crlf" "$base/abs" "$base/sym" "$base/out"
     _repo_git "$seed" clone -q --bare "$seed" "$base/a.git"
     for hub in hub crlf abs sym; do
         _repo_git "$seed" clone -q --bare "$seed" "$base/$hub/.bare"
@@ -280,7 +281,9 @@ test_repo_key_from_bare_repo() {
     command printf 'gitdir: ./.bare\r\n' >"$base/crlf/.git"
     command printf 'gitdir: %s\n' "$base/abs/.bare" >"$base/abs/.git"
     command ln -s .bare "$base/sym/.git"
-    for root in "$base/a.git" "$base/hub/other.git" "$base/hub" "$base/crlf" "$base/abs" "$base/sym"; do
+    _repo_git "$base/out" init -q
+    _repo_git "$seed" clone -q --bare "$seed" "$base/out/x.git"
+    for root in "$base/a.git" "$base/hub/other.git" "$base/out/x.git" "$base/hub" "$base/crlf" "$base/abs" "$base/sym"; do
         _repo_git "$root" worktree add -q "$root/.worktrees/issue-16"
         for cwd in "$root" "$root/.worktrees/issue-16"; do
             assert_equals "$root" "$(cd "$cwd" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
