@@ -64,6 +64,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1529 | 186002                      | 106            | 4   | issue, state, diff, ship protocols  |
 | 2026-12-22 | #1413 | 200473                      | 114            | 3   | state, issue, ship docs, diff       |
 | 2026-12-22 | #1413 | 241918                      | 138            | 4   | state, issue, review docs, cycle 3  |
+| 2026-12-22 | #1413 | 231301                      | 132            | 3   | state, issue, PR, ship protocols    |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
