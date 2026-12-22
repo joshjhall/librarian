@@ -77,6 +77,18 @@ def writes(command: str) -> bool:
                 ["a", "$()", "f"],
             ],
         ),
+        # `esac` as an argument does not end the case.
+        (
+            "a $(case x in b) c esac;; d) e;; esac) f",
+            [
+                ["case", "x", "in", "b"],
+                ["c", "esac"],
+                ["d"],
+                ["e"],
+                ["esac"],
+                ["a", "$()", "f"],
+            ],
+        ),
         ("a $(b case) c", [["b", "case"], ["a", "$()", "c"]]),
         # Redirects leave no words behind.
         ("a 2>f b", [["a", "b"]]),
@@ -186,11 +198,21 @@ def test_not_a_file_write(command):
         # The commit-message idiom: a quote in the body must not end the string.
         ('a "$(b <<\'E\'\nsay "hi; c\nE\n)"\nd', [["b"], ["a", "$()"], ["d"]]),
         ("a <<E\nb", [["a"]]),
+        # Even a substitution that Bash would run.
+        ("a <<E\n$(b > c)\nE", [["a"]]),
     ],
 )
 def test_heredoc_bodies_are_skipped(command, expected):
     assert words(command) == expected
     assert not writes(command)
+
+
+@pytest.mark.parametrize(
+    "keyword", ["if", "elif", "while", "until", "then", "else", "do", "!", "{"]
+)
+def test_a_keyword_can_precede_a_test_or_case(keyword):
+    assert not writes(f"{keyword} [[ a > b ]]")
+    assert words(f"a $({keyword} case x in b) c;; esac) d")[-1] == ["a", "$()", "d"]
 
 
 def test_the_write_belongs_to_its_own_command():

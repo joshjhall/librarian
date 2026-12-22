@@ -40,8 +40,10 @@ class Segment(NamedTuple):
 def split_commands(command: str) -> list[Segment]:
     """The simple commands of `command`, including those in substitutions.
 
-    Heredoc bodies and comments are skipped. A command inside `$(...)`, backticks
-    or a subshell is listed before the command that contains it.
+    Comments and heredoc bodies are skipped, the bodies whole: Bash does run a
+    `$(...)` in an unquoted one, but it is not listed (#1576 asks for this).
+    A command inside `$(...)`, backticks or a subshell is listed before the
+    command that contains it.
     """
     scanner = _Scanner(command)
     scanner.commands()
