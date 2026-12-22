@@ -73,11 +73,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from loc_engine import (  # noqa: E402
-    ATTR_TEST_RE,
-    UNIT_RE,
-    bare_attributes,
-)
+from loc_attributes import ATTR_TEST_RE, bare_attributes  # noqa: E402
+from loc_engine import UNIT_RE  # noqa: E402
 from py_line_kinds import (  # noqa: E402
     TEXT,
     UNKNOWN,
