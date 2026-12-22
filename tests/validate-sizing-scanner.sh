@@ -895,6 +895,42 @@ test_rust_go_segmenters_reach_the_review_lens() {
         "rust: a marked macro block leaves production LOC (#1511)"
 }
 
+# An item on the line that CLOSES a multi-line attribute (#1612). The sync gate
+# pins fold_line() itself; this pins the lines of sizing.sh that call it. Each
+# row reads the folded line in a different place. LOC and UNITS are over 150
+# three-line production functions.
+test_item_on_the_line_closing_an_attribute() {
+    local ext fn label loc units body f list="$WORKDIR/closing-list.txt" i
+    while IFS='|' read -r ext label loc units body; do
+        f="$WORKDIR/closing.$ext"
+        fn=func
+        [ "$ext" = rs ] && fn=fn
+        {
+            command printf '%s head() {\n    1\n}\n%b\n' "$fn" "$body"
+            i=1
+            while [ "$i" -lt 150 ]; do
+                command printf '%s tail_%d() {\n    %d\n}\n' "$fn" "$i" "$i"
+                i=$((i + 1))
+            done
+        } >"$f"
+        command printf '%s\n' "$f" >"$list"
+        run_scan "$list"
+        assert_parity
+        assert_contains "$SCAN_OUT" "$loc production LOC" "$ext: $label: production LOC (#1612)"
+        assert_contains "$SCAN_OUT" "$units top-level units" "$ext: $label: unit count (#1612)"
+    done <<'EOF'
+swift|@Test marks the item on its closing line|452|150|@Test(\n    "n"\n) func t() {\n    y()\n}
+swift|@available leaves the item in production|455|151|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
+rs|cfg(test) marks the item on the closing line|450|150|#[cfg(test)] #[allow(\n    dead_code\n)] mod tests {\n    y();\n}
+rs|cfg(test) above unindented arguments marks the item|450|150|#[cfg(test)]\n#[allow(\ndead_code\n)] mod tests {\n    y();\n}
+rs|a wrapped cfg(test) marks its module|450|150|#[cfg(\n    test\n)] mod tests {\n    y();\n}
+rs|a wrapped cfg(test) marks a macro block|450|150|#[cfg(\n    test\n)] proptest! {\n    y();\n}
+rs|cfg(test) on an import marks nothing after it|456|150|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;\ncheck! {\n    y();\n}
+rs|cfg(test) marks a macro block on the closing line|450|150|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}
+rs|cfg(test) marks a macro block after a string that ends on its line|450|150|#[cfg(test)] #[doc = "a\n    b"] proptest! {\n    y();\n}
+EOF
+}
+
 # --- a file UNDER threshold stays silent -------------------------------------
 # The counter-fixture. Without it every assertion above could pass by emitting a
 # row for literally every file.
@@ -1427,6 +1463,7 @@ run_test test_every_split_shape_arm_is_language_specific "AC7: every SPLIT_SHAPE
 run_test test_per_language_thresholds_differ "Per-language thresholds are consulted, not merely present"
 run_test test_swift_is_modeled_in_the_review_lens "swift: segmenter, comment model, test exclusion, 400/700 pair (#728)"
 run_test test_rust_go_segmenters_reach_the_review_lens "rust/go: impl clustering, receiver methods, mid-file test region (#727)"
+run_test test_item_on_the_line_closing_an_attribute "rust/swift: an item on the line closing a multi-line attribute starts a unit (#1612)"
 run_test test_agent_md_is_classified_by_type "#724: an agent definition is sized by its own budget, not as a generic doc"
 run_test test_classified_prose_gets_exactly_one_verdict "#724/#701: a classified prose file gets exactly one size verdict"
 run_test test_skill_and_companion_arms_stay_ordered "#724: SKILL.md and its companion get different budgets (arm order)"

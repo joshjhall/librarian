@@ -540,6 +540,105 @@ while IFS= read -r file; do
         }
         return out line
     }
+    # fold_line: line number I as a segmenter should read it. Where an item starts
+    # on the line that closes a multi-line attribute, that line reads as if the
+    # attribute had been written on one line (#1612), and fold_done is set. It is
+    # STREAMING and only fold_lines() calls it. The open attribute is held in
+    # fold_from (the line it opened on), fold_head, fold_mark, fold_depth, fold_col
+    # (the column its line starts at) and fold_close, where a backslash stands for
+    # the end of a string with escapes.
+    # Read content (blank and comment counts) from the original line.
+    function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col) {
+        fold_done = 0
+        if (lang != "rs" && lang != "swift") return line
+        opener = (lang == "swift") ? "@" : "#["
+        col = match(line, /[^ \t]/)
+        if (fold_close == "" && col <= fold_col && index(substr(line, col), opener) == 1) fold_depth = 0
+        if (fold_depth && line !~ /^[ \t]/ && is_unit_header(line, lang)) fold_depth = 0
+        if (!fold_depth) {
+            if (!index(line, opener)) return line
+            fold_head = ""; fold_close = ""; fold_col = col; fold_from = i
+        }
+        was_open = fold_depth
+        rest = line
+        while (1) {
+            if (fold_close != "") {
+                if (fold_close == "\\") n = match(rest, /^([^"\\]|\\.)*"/) ? RLENGTH : 0
+                else {
+                    n = index(rest, fold_close)
+                    if (n) n += length(fold_close) - 1
+                }
+                if (!n) break
+                rest = substr(rest, n + 1)
+                fold_close = ""
+            } else if (fold_depth) {
+                n = match(rest, /"""|"|\/\/|\/\*|[][()]|\047\\?[][()"]\047/)
+                tok = n ? substr(rest, n, RLENGTH) : ""
+                if (tok ~ /^"/) {
+                    # The r and # that lead a raw string are part of its token.
+                    # Read back from the quote: a pattern that starts with the
+                    # run of # takes quadratic time on a long one.
+                    k = n
+                    while (k > 1 && substr(rest, k - 1, 1) == "#") k--
+                    if (k > 1 && substr(rest, k - 1, 1) == "r") k--
+                    if (k < n) { tok = substr(rest, k, n - k + 1); n = k }
+                }
+                text = n ? substr(rest, 1, n - 1) : rest
+                gsub(/[ \t\r]+/, "", text)
+                fold_head = fold_head text
+                if (!n || tok == "//") break
+                rest = substr(rest, n + length(tok))
+                if (tok ~ /^\047/) continue
+                if (tok == "/*") fold_close = "*/"
+                else if (tok == "\"\"\"") fold_close = tok
+                else if (tok == "\"") fold_close = "\\"
+                else if (tok ~ /"$/) { gsub(/[r"]/, "", tok); fold_close = "\"" tok }
+                else if (tok == "(" || tok == "[") {
+                    fold_depth++
+                    if (tok == "(") fold_head = fold_head tok
+                } else {
+                    fold_depth--
+                    if (tok == ")" || !fold_depth) fold_head = fold_head tok
+                    fold_mark = length(fold_head)
+                }
+            } else if (fold_head != "" && match(rest, /^[ \t]*\/\*/) && (n = index(substr(rest, RLENGTH + 1), "*/"))) {
+                # A block comment between two attributes, or before the item.
+                rest = substr(rest, RLENGTH + n + 2)
+            } else {
+                if (lang == "rs") n = match(rest, /^[ \t]*#\[/)
+                else n = match(rest, /^[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?/)
+                if (!n) break
+                tok = substr(rest, 1, RLENGTH)
+                if (tok ~ /[[(]$/) {
+                    if (lang == "swift" && !index(tok, "@")) break
+                    fold_depth = 1
+                }
+                fold_head = fold_head tok
+                rest = substr(rest, length(tok) + 1)
+            }
+        }
+        if (!was_open || fold_depth) return line
+        tok = substr(fold_head rest, fold_mark + 1)
+        sub(/^[ \t\r]+/, "", tok)
+        if (tok == "" || tok ~ /^\/[\/*]/) return line
+        fold_done = 1
+        return fold_head rest
+    }
+    # fold_lines: fill V[1..N] with the lines L[1..N] as a segmenter should read
+    # them. The awk half of read_attributes() in the .py primaries, which carries
+    # the reasoning. fold_open[i] is the line on which the attributes closed by the
+    # folded line i opened, and is unset for every other line.
+    function fold_lines(L, V, n, lang,   i, k) {
+        fold_depth = 0; fold_col = 0; fold_from = 0
+        fold_head = ""; fold_close = ""
+        split("", fold_open)
+        for (i = 1; i <= n; i++) {
+            V[i] = fold_line(L[i], lang, i)
+            if (!fold_done) continue
+            fold_open[i] = fold_from
+            for (k = fold_from + 1; k < i; k++) if (V[k] !~ /^[ \t]/) V[k] = " " V[k]
+        }
+    }
     function is_unit_header(line, lang) {
         line = bare_attributes(line, lang)
         if (lang == "py") return line ~ /^(async[ \t]+)?(def|class)[ \t]+[A-Za-z_][A-Za-z0-9_]*/
@@ -954,8 +1053,9 @@ while IFS= read -r file; do
             }
         } else if (lang != "") {
             pending_test = 0
+            fold_lines(L, V, total, lang)
             for (i = 1; i <= total; i++) {
-                line = L[i]
+                line = V[i]
                 is_hdr = is_unit_header(line, lang)
                 # An attribute line marks the NEXT unit as test code (Rust
                 # #[test], swift-testing @Test). Table-driven since #728.
@@ -1009,9 +1109,11 @@ while IFS= read -r file; do
         for (i = 1; i <= total; i++) {
             hit = 0
             if (lang == "py" && L[i] ~ /^if[ \t]+__name__/) hit = 1
-            else if (lang == "rs" && L[i] ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]/) hit = 1
+            else if (lang == "rs" && V[i] ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]/) hit = 1
             else if (lang == "sh" && L[i] ~ /^#[ \t]*-+[ \t]*tests?[ \t]*-+/) hit = 1
             if (hit) {
+                # A marker folded onto its closing line starts where it opened.
+                first = (i in fold_open) ? fold_open[i] : i
                 stop = total
                 for (k = 1; k <= nu; k++) if (us[k] >= i) { stop = uend[k]; break }
                 # An attribute marker spent on a non-unit item before that unit
@@ -1022,14 +1124,14 @@ while IFS= read -r file; do
                     lim = (k <= nu) ? us[k] - 1 : total
                     live = 1
                     for (j = i; live && j <= lim; j++)
-                        live = attr_pending(L[j], lang, 0, live)
+                        live = attr_pending(V[j], lang, 0, live)
                     if (!live) {
-                        lim = marked_block_end(L, j - 1, lim)
-                        for (j = i; j <= lim; j++) tl[j] = 1
+                        lim = marked_block_end(V, j - 1, lim)
+                        for (j = first; j <= lim; j++) tl[j] = 1
                         continue
                     }
                 }
-                for (j = i; j <= stop; j++) tl[j] = 1
+                for (j = first; j <= stop; j++) tl[j] = 1
                 break
             }
         }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import time
 from types import ModuleType
 
 import pytest
@@ -121,3 +123,112 @@ def test_marked_block_end_reads_from_item(la: ModuleType) -> None:
     # one instead of the marked item gives a different answer.
     lines = ["use a;", "}", "proptest! {", "}"]
     assert la.marked_block_end(lines, 3, 4) == 4
+
+
+SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
+
+
+@pytest.mark.parametrize(
+    ("lang", "src", "want"),
+    [
+        # WANT is the closing line, the last of SRC, as the segmenter reads it.
+        ("swift", '@Test(\n    "n"\n) func t() {', "@Test() func t() {"),
+        ("swift", "@Test(1,\n      2) func t() {", "@Test(1,2) func t() {"),
+        ("swift", "@A(\n1\n) @B(\n2\n) func t()", "@A(1) @B(2) func t()"),
+        ("swift", "public @A(\n1\n) class T", "public @A(1) class T"),
+        ("swift", "@A(f(\n[1]\n)) func t()", "@A(f(1)) func t()"),
+        # The item's own open parenthesis is not an attribute's.
+        ("swift", "@Test(\n1\n) func t(", "@Test(1) func t("),
+        # The indent is the opening line's, which ranks a nested member.
+        ("swift", "    @A(1,\n        2) func t()", "    @A(1,2) func t()"),
+        # A closer that is not code does not close.
+        ("swift", '@A(\n")", // )\n/* )\n) */ 1) func t()', "@A(,1) func t()"),
+        ("swift", '@A("""\n) "x"\n""") func t()', "@A() func t()"),
+        ("swift", '@A(#"a " )"#,\n1) func t()', "@A(,1) func t()"),
+        ("rs", '#[a = "x\n \\" ]"\n] fn t() {', "#[a=] fn t() {"),
+        ("rs", '#[a = r#"x\n " ]"#\n] fn t() {', "#[a=] fn t() {"),
+        # A raw string has no escapes: a backslash does not keep it open.
+        ("rs", '#[a(r"\\", br"\\",\n1\n)] fn t()', "#[a(,b,1)] fn t()"),
+        ("rs", '#[a(r"x\n) \\", 1)] fn t()', "#[a(,1)] fn t()"),
+        ("rs", "#[cfg(\n    test\n)] mod t {", "#[cfg(test)] mod t {"),
+        ("rs", "#[a(\n[1]\n)] #[b] fn t()", "#[a(1)] #[b] fn t()"),
+        # A character literal quotes a bracket or a quote; a lifetime does not.
+        ("rs", "#[a('(', b'\\\"',\n1\n)] fn t()", "#[a(,b,1)] fn t()"),
+        ("rs", "#[a(X<'a>, ']',\n1\n)] fn t()", "#[a(X<'a>,,1)] fn t()"),
+        ("rs", "    #[a('(')]\n    #[b(\n1\n    )] fn t()", "    #[b(1)] fn t()"),
+        ("rs", "    #[a('\"')]\n    #[b(\n1\n    )] fn t()", "    #[b(1)] fn t()"),
+        # A block comment around the attributes is dropped, but not the indent.
+        ("swift", "@A(\n1\n) /* a */ /* b */ func t()", "@A(1) func t()"),
+        ("rs", "#[a] /* ( */ #[b(\n1\n)] /**/ fn t()", "#[a] #[b(1)] fn t()"),
+        ("swift", "    /* a */ @A(\n1\n    ) func t()", None),
+        # An attribute no deeper than an open one replaces it: that one was
+        # commented out. A deeper one, or one in a string, is inner text.
+        ("rs", "/*\n#[a(\n*/\n#[b(\n1\n)] fn t()", "#[b(1)] fn t()"),
+        ("rs", "  /*\n  #[a(\n  */\n  #[b(\n1\n  )] fn t()", "  #[b(1)] fn t()"),
+        ("swift", "/*\n@A(\n*/\n@B(\n1\n) func t()", "@B(1) func t()"),
+        ("rs", "#[a(\n  #[b]\n)] fn t()", "#[a(#b)] fn t()"),
+        ("rs", '#[a = "\n#[b(\n"] fn t()', "#[a=] fn t()"),
+        # No item on the closing line: it stays as it is.
+        ("swift", "@Test(\n1\n)", None),
+        ("swift", "@Test(\n1\n) // why", None),
+        ("swift", "@Test(\n1\n) /* why */", None),
+        ("swift", "@Test(\n1\n) /* a */ /* why", None),
+        ("rs", "#[a(\n1\n)] #[b]\t\r", None),
+        # Never closed, or no attribute opened it.
+        ("swift", "@Test(\n1\nfoo", None),
+        ("swift", "let x: @escaping (\n1\n) func t()", None),
+        ("rs", "foo(\n1\n)] fn t()", None),
+        # Closed on its own line: bare_attributes() reads that.
+        ("swift", "@Test(1) func t()", None),
+        ("py", "@a(\n1\n) def t()", None),
+    ],
+)
+def test_fold_attributes(la: ModuleType, lang: str, src: str, want: str | None) -> None:
+    lines = src.split("\n")
+    folded, opened = la.read_attributes(lines, lang, None)
+    assert folded == la.fold_attributes(lines, lang, None)
+    assert folded[-1] == (lines[-1] if want is None else want)
+    # Only the lines between the opening and the closing one change, and only at
+    # column zero.
+    start = opened.get(len(lines) - 1, len(lines))
+    assert (want is None) == (not opened)
+    for i, line in enumerate(lines[:-1]):
+        inside = i > start and line[:1] not in (" ", "\t")
+        assert folded[i] == (" " + line if inside else line)
+
+
+@pytest.mark.parametrize(
+    ("lang", "src", "want"),
+    [
+        ("swift", "@Test\n@A(\n1\n) func t()", {3: 1}),
+        ("swift", "@A(\n1\n) @B(\n2\n) func t()", {4: 0}),
+        # The attribute starts after a modifier, or below one that quotes a bracket.
+        ("swift", '@A("(")\nx\npublic @B(\n1\n) func t()', {4: 2}),
+        ("rs", "/*\n#[a(\n*/\n#[b(\n1\n)] fn t()", {5: 3}),
+        ("rs", "#[a(\n1\n)] fn t() {}\n#[b(\n1\n)] fn u()", {2: 0, 5: 3}),
+        ("rs", "#[a(\n1\n)]\nfn t()", {}),
+        ("py", "@a(\n1\n) def t()", {}),
+    ],
+)
+def test_read_attributes_opening_line(
+    la: ModuleType, lang: str, src: str, want: dict[int, int]
+) -> None:
+    assert la.read_attributes(src.split("\n"), lang, None)[1] == want
+
+
+def test_fold_attributes_reads_a_long_hash_run_in_linear_time(la: ModuleType) -> None:
+    # Takes milliseconds. Trying the run from each of its positions took over 10 s.
+    lines = ["#[a(" + "#" * 200_000]
+    start = time.perf_counter()
+    assert la.fold_attributes(lines, "rs", None) == lines
+    assert time.perf_counter() - start < 3
+
+
+def test_fold_attributes_restarts_at_a_header(la: ModuleType) -> None:
+    # The first attribute never closes. Without the restart the second one's
+    # parentheses would be counted inside it. It follows a modifier, so only the
+    # header restarts the fold: a line STARTING with an attribute would too.
+    lines = ["@A(", "func a() {", "}", "final @B(", "1", ") func b() {"]
+    folded = la.fold_attributes(lines, "swift", SWIFT_HEADER)
+    assert folded[-1] == "final @B(1) func b() {"
+    assert la.fold_attributes(lines, "swift", None)[-1] == ") func b() {"

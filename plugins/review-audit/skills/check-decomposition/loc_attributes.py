@@ -12,9 +12,10 @@ WHAT LIVES HERE: the shared `loc-attributes-py` region (named without its
 sentinel markers on purpose: the gate counts marker occurrences per file, so
 quoting one in prose would read as a second copy of the region). It answers
 which lines a Rust or Swift test ATTRIBUTE marks: the patterns that recognize
-one, the reader that drops a Swift attribute's arguments, and the rules for how
-long an attribute waits for its item. The unit segmenter and the LOC count that
-act on the answer stay in loc_engine.py, as does TEST_UNIT_RE, the table for
+one, the readers that drop a Swift attribute's arguments and fold a multi-line
+attribute into the item line that closes it, and the rules for how long
+an attribute waits for its item. The unit segmenter and the LOC count that act
+on the answer stay in loc_engine.py, as does TEST_UNIT_RE, the table for
 units whose own header line marks them as tests.
 
 loc_engine imports this module, which imports nothing from it, so there is no
@@ -86,6 +87,21 @@ BLOCK_OPEN_RE = re.compile(r"[\[({][ \t\r]*$")
 ATTR_WORD_RE = re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*")
 ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
 
+# What may lead a line that an attribute is on, for fold_attributes(): a Rust
+# attribute, or a Swift word with the parenthesis that opens its arguments. Then
+# the tokens inside the attribute, and the rest of an ordinary string. A Rust
+# character literal is a token only when it quotes one of the others: `'('`. The
+# `r` of a Rust raw string is part of its token: no backslash escapes in there. A
+# run of `#` is tried from its start only, or a long one takes quadratic time.
+ATTR_LEAD_RE = {
+    "rs": re.compile(r"[ \t]*#\["),
+    "swift": re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?"),
+}
+ATTR_TOKEN_RE = re.compile(r'"""|r#*"|(?<!#)#*"|//|/\*|[()\[\]]|\'\\?[()\[\]"]\'')
+STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
+# A block comment between two attributes, or between one and its item.
+ATTR_GAP_RE = re.compile(r"[ \t]*/\*.*?\*/")
+
 
 def args_end(text: str) -> int:
     """Length of the parenthesized argument list TEXT opens with, or 0 when it
@@ -121,7 +137,8 @@ def bare_attributes(line: str, lang: str) -> str:
     through this before one of them sees it. Arguments nest to any depth, which
     a regex cannot count: a pattern that read a fixed depth lost a deeper item
     AND left its `@Test` waiting to mark the next, production, unit. An argument
-    list that continues on the next line is left as it is."""
+    list that continues on the next line is left as it is; read_attributes()
+    handles the line that closes it."""
     if lang != "swift" or "@" not in line:
         return line
     out = ""
@@ -138,6 +155,123 @@ def bare_attributes(line: str, lang: str) -> str:
     return out + line
 
 
+def read_attributes(
+    lines: list[str], lang: str, header_rx: re.Pattern[str] | None
+) -> tuple[list[str], dict[int, int]]:
+    """LINES as a segmenter should read them: where an item starts on the line
+    that closes a multi-line attribute, that line reads as if the attribute had
+    been written on one line (#1612). Also {index of such a line: index of the
+    line its attributes opened on}.
+
+        @Test(                       @Test(
+            "n"             ->           "n"
+        ) func t() {                 @Test() func t() {
+
+    Every single-line rule then applies to it unchanged. The lines between those
+    two are argument text, so one at column zero reads as indented and cannot
+    pass for an item. No other line changes, and none is added or removed, so
+    line numbers hold. Read content (blank and comment counts, body comparison)
+    from the original lines, not from this.
+
+    The folded attribute drops its blanks, strings, quoted brackets, comments
+    and inner square brackets, so `#[cfg(` / `test` / `)]` is still
+    `#[cfg(test)]` and no pattern has to read past a nested bracket. A closing
+    line with no item on it stays as it is, for attr_pending() to follow to a
+    later line. That needs a test attribute whole on one line: `#[cfg(` / `test`
+    / `)]` over an item on the next line marks nothing.
+
+    HEADER_RX is the language's UNIT_RE entry. A column-zero unit header while
+    an attribute is still open means the brackets were misread, so the reader
+    starts afresh there instead of losing the rest of the file. So does a line
+    that starts another attribute no deeper than the open one: the open one was
+    commented out, or never closes."""
+    opened: dict[int, int] = {}
+    if lang not in ATTR_LEAD_RE:
+        return lines, opened
+    lead_rx = ATTR_LEAD_RE[lang]
+    opener = "@" if lang == "swift" else "#["
+    out = list(lines)
+    head = closer = ""
+    depth = mark = open_indent = start = 0
+    for i, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip(" \t"))
+        if not closer and indent <= open_indent and line.startswith(opener, indent):
+            depth = 0
+        if depth and line[:1] not in (" ", "\t"):
+            if header_rx is not None and header_rx.match(bare_attributes(line, lang)):
+                depth = 0
+        if not depth:
+            if opener not in line:
+                continue
+            head = closer = ""
+            open_indent = indent
+            start = i
+        was_open = depth > 0
+        rest = line
+        while True:
+            if closer:
+                if closer == "\\":
+                    m = STRING_REST_RE.match(rest)
+                    end = m.end() if m else 0
+                else:
+                    end = rest.find(closer) + len(closer) if closer in rest else 0
+                if not end:
+                    break
+                rest = rest[end:]
+                closer = ""
+            elif depth:
+                m = ATTR_TOKEN_RE.search(rest)
+                text = rest[: m.start()] if m else rest
+                head += re.sub(r"[ \t\r]+", "", text)
+                if m is None or m.group(0) == "//":
+                    break
+                tok = m.group(0)
+                rest = rest[m.end() :]
+                if tok[0] == "'":
+                    continue
+                if tok == "/*":
+                    closer = "*/"
+                elif tok[-1] == '"':
+                    # A backslash stands for the end of a string with escapes.
+                    closer = {'"': "\\", '"""': tok}.get(tok, '"' + tok.strip('r"'))
+                elif tok in "([":
+                    depth += 1
+                    head += "(" if tok == "(" else ""
+                else:
+                    depth -= 1
+                    head += tok if tok == ")" or not depth else ""
+                    mark = len(head)
+            elif head and (m := ATTR_GAP_RE.match(rest)):
+                rest = rest[m.end() :]
+            else:
+                m = lead_rx.match(rest)
+                if m is None:
+                    break
+                tok = m.group(0)
+                if tok[-1] in "([":
+                    if lang == "swift" and "@" not in tok:
+                        break
+                    depth = 1
+                head += tok
+                rest = rest[m.end() :]
+        if was_open and not depth:
+            item = (head + rest)[mark:].lstrip(" \t\r")
+            if item and not item.startswith(("//", "/*")):
+                out[i] = head + rest
+                opened[i] = start
+                for k in range(start + 1, i):
+                    if out[k][:1] not in (" ", "\t"):
+                        out[k] = " " + out[k]
+    return out, opened
+
+
+def fold_attributes(
+    lines: list[str], lang: str, header_rx: re.Pattern[str] | None
+) -> list[str]:
+    """The lines of read_attributes(), for a caller that needs only those."""
+    return read_attributes(lines, lang, header_rx)[0]
+
+
 def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
     """Whether a test attribute is waiting to mark a unit once LINE is read.
 
@@ -146,8 +280,11 @@ def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
     `use std::fmt;` marks the import, so leaving the flag set would mark the
     next unit, a PRODUCTION one, as test code.
 
-    KNOWN LIMIT: column-zero prose inside a block comment or a multi-line string
-    between an attribute and its unit clears the flag too.
+    KNOWN LIMIT: column-zero text inside a block comment between an attribute and
+    its unit clears the flag too. So does column-zero text inside a multi-line
+    attribute whose item is on a LATER line, since read_attributes() folds only
+    an item on the closing line: `@Test` / `@available(` / `iOS 17, *` / `)` /
+    `func t()` leaves `t` unmarked.
 
     Only a COLUMN-ZERO attribute may set the flag (#727). Both ATTR_TEST_RE
     patterns tolerate leading whitespace, so an INDENTED attribute inside a
