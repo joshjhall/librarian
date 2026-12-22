@@ -1,29 +1,20 @@
 #!/usr/bin/env bash
-# Coverage for the orchestrator-side event RECEIVER
-# plugins/workflow/scripts/golem-event-listener.{py,sh} (issue #407) — the
+# Process-level gate for the orchestrator-side event RECEIVER
+# plugins/workflow/scripts/golem-event-listener.{py,sh} (issues #407, #1414) — the
 # consumption half of the golem event bus (ADR-0001 Decision 3).
 #
-# The emitter (#406, golem-notify.sh) POSTs each classified event — a body
-# BYTE-IDENTICAL to a feed.jsonl line — to every GOLEM_EVENT_SINKS endpoint. This
-# receiver is one such endpoint: it appends each received POST into THIS
-# orchestrator's feed.jsonl so the existing golem-gate-watch.sh --stream Monitor
-# floor surfaces a container golem's gate without a shared filesystem. Because it
-# writes the same feed the floor already reads, the acceptance criteria reduce to
-# a handful of observable behaviours:
+# WHAT LIVES HERE: what only a real process can show.
 #
-#   * AC1/AC3 — a POSTed gate/escalation event lands as a feed line that
-#     golem-gate-watch.sh --once then surfaces IDENTICALLY to a locally-emitted
-#     event (same golem-id attribution + classification), for a golem with no
-#     shared filesystem (proven here by POSTing directly, no container needed).
-#   * AC2 — the receiver is OPTIONAL: it binds a socket only when run; the .sh
-#     shim FAILS LOUD (non-zero) when no python3>=3.11 is present rather than
-#     silently no-op'ing.
-#   * never-block / robustness — a malformed, oversized, non-object, or
-#     wrong-method request is rejected without writing a feed line and WITHOUT
-#     crashing the server (the next valid POST still succeeds).
-#   * normalization — a missing `ts` is re-stamped, an absent `event` defaults to
-#     `gate` (matching golem-notify.sh's fail-loud default), and the `golem-?`
-#     orphan sentinel is ACKed but not appended.
+#   * a POSTed gate reaches golem-gate-watch.sh --once, the unchanged reader on
+#     the other end of the feed, and one bad timestamp does not blank it;
+#   * the feed under a git too old for --path-format, run from a linked worktree;
+#   * exit codes, and the .sh shim FAILING LOUD with no python3>=3.11;
+#   * this suite's own start/retry/reap plumbing (#780, #825).
+#
+# WHAT DOES NOT: how an event is normalized, which requests are refused and with
+# what status, and how the feed path is resolved. Those are function-level and
+# in-process HTTP cases in tests/python/test_golem_event_listener.py. Add a case
+# there unless it needs a process.
 #
 # Runtime: the receiver is Python 3.11+ (no bash fallback), driven over HTTP with
 # curl. Both are on PATH in CI; locally the suite SKIPS cleanly when either is
@@ -69,7 +60,7 @@ source "$SCRIPT_DIR/lib/old-git-stub.sh"
 # shadow free_port and still delegate to it for the second, genuinely-free port.
 eval "real_free_port() $(declare -f free_port | command sed '1d')"
 
-test_suite "golem-event-listener.sh receiver (#407)"
+test_suite "golem-event-listener.sh process contract (#407, #1414)"
 
 # --- Prerequisites ----------------------------------------------------------
 
@@ -130,8 +121,8 @@ new_sandbox() {
 # retry predicate.
 
 # _port_attempts_msg — the exhausted-retry diagnostic, with the attempt count
-# INTERPOLATED from PORT_ATTEMPTS rather than restated (#825 item 2). Seven
-# call sites print it; a literal in any of them would keep saying "2" after the count
+# INTERPOLATED from PORT_ATTEMPTS rather than restated (#825 item 2). Every
+# failed start prints it; a literal in any of them would keep saying "2" after the count
 # was raised, turning "a broken listener" into a misreported diagnosis.
 _port_attempts_msg() {
     command printf 'listener did not start after %s port attempts' "$PORT_ATTEMPTS"
@@ -204,16 +195,11 @@ start_listener() {
 # simply timed out), so kill before waiting; a bind collision has already exited
 # and the kill is an absorbed no-op.
 #
-# THE WAIT IS BOUNDED, for the reason the sibling shutdown in
-# tests/python-corpus/90-workflow-tool-drivers.sh already states: a bare `wait`
-# blocks forever if the SIGTERM handler ever stops firing (a future change
-# swallowing the signal, a process wedged in a syscall). That risk is HIGHER
-# here, not lower — this gate runs on every CI invocation of tests/run-all.sh,
-# whereas the coverage driver is an optional reporting step — and the wedged
-# call site is exactly the one this function exists to serve. An unbounded wait
-# would turn a diagnosable failure into a whole-suite hang with no attribution.
-# SIGKILL is the last resort; unlike the coverage driver there is no coverage
-# data to lose by using it.
+# THE WAIT IS BOUNDED: a bare `wait` blocks forever if the SIGTERM handler ever
+# stops firing (a future change swallowing the signal, a process wedged in a
+# syscall), and the wedged call site is exactly the one this function exists to
+# serve. An unbounded wait would turn a diagnosable failure into a whole-suite
+# hang with no attribution. SIGKILL is the last resort.
 _reap_failed_listener() {
     [ -n "$LISTENER_PID" ] || return 0
     local waited=0
@@ -249,109 +235,85 @@ feed_of() { command cat "$1/.worktrees/.status/feed.jsonl" 2>/dev/null || true; 
 
 # --- Tests ------------------------------------------------------------------
 
-# AC1/AC3: a POSTed gate becomes a feed line that gate-watch --once surfaces.
-# gate-watch's ghost-reaping filter (#464) only surfaces a golem with a live
-# trace, so the sandbox carries a golem-5.json cache (the trace an orchestrator
-# supervising a container golem holds). No `ts` in the POST ⇒ the listener stamps
-# a fresh one, so it is inside the freshness window.
+# A POSTed gate becomes a feed line that gate-watch --once surfaces. gate-watch's
+# ghost-reaping filter (#464) only surfaces a golem with a live trace, so the
+# sandbox carries a golem-N.json cache (the trace an orchestrator supervising a
+# container golem holds). No `ts` in the POST means the listener stamps a fresh
+# one, inside the freshness window.
+#
+# golem-1's fractional-second ts is one gate-watch's jq cannot parse: written
+# verbatim it would abort the whole pipeline (swallowed by 2>/dev/null) and blank
+# EVERY golem in the window, so golem-5 surfacing beside it is the assertion.
 test_post_gate_surfaces_via_gatewatch() {
     if python_unavailable || curl_unavailable; then
         skip_test "python3>=3.11 / curl not available"
         return 0
     fi
-    local dir port code out
+    local dir out
     new_sandbox dir
+    command printf '{"issue":1,"golem":"golem-1"}\n' >"$dir/.worktrees/.status/golem-1.json"
     command printf '{"issue":5,"golem":"golem-5"}\n' >"$dir/.worktrees/.status/golem-5.json"
     if ! with_free_port "$PORT_ATTEMPTS" start_listener "$dir"; then
-        _fail "$(_port_attempts_msg)" "log: $(
-            feed_of "$dir"
-            command cat "$dir/listener.log" 2>/dev/null
-        )"
+        _fail "$(_port_attempts_msg)" "log: $(command cat "$dir/listener.log" 2>/dev/null)"
         return 1
     fi
-    port="$FREE_PORT"
-    code="$(post "$port" "/" '{"golem":"golem-5","event":"gate","message":"Claude needs your permission to push"}')"
-    assert_equals "204" "$code" "POST gate → 204"
-    assert_file_contains "$dir/.worktrees/.status/feed.jsonl" '"golem":"golem-5"' \
-        "feed line appended for golem-5"
-    assert_file_contains "$dir/.worktrees/.status/feed.jsonl" '"event":"gate"' \
-        "feed line carries the gate event kind"
-    # Surface it through the UNCHANGED floor.
+    assert_equals "204" "$(post "$FREE_PORT" "/" '{"ts":"2026-07-21T10:00:00.123456Z","golem":"golem-1","event":"gate","message":"gate one"}')" \
+        "POST gate with an unparsable ts → 204"
+    assert_equals "204" "$(post "$FREE_PORT" "/" '{"golem":"golem-5","event":"gate","message":"Claude needs your permission to push"}')" \
+        "POST gate with no ts → 204"
     out="$(cd "$dir" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
         "${GOLEM_SCRUB[@]/#/-u}" -uBASH_ENV HOME="$dir" \
         GOLEM_STATUS_DIR=.worktrees/.status "$REAL_BASH" "$GATE_WATCH" --once 2>/dev/null || true)"
-    assert_contains "$out" "golem-5" "gate-watch --once surfaces golem-5"
+    assert_contains "$out" "golem-1" "the golem with the bad ts still surfaces"
+    assert_contains "$out" "golem-5" "and does not blank its sibling"
     assert_contains "$out" "Claude needs your permission to push" \
-        "gate-watch --once surfaces the golem's message verbatim (AC3)"
+        "gate-watch --once surfaces the golem's message verbatim"
     stop_listener
 }
 
-# An escalation POST keeps its distinct classification through the feed.
-test_post_escalation_preserves_kind() {
+# Exit codes through the shim. A taken port (exit 1) is what start_listener's
+# retry depends on, so the status must survive the shim.
+test_exit_codes() {
     if python_unavailable || curl_unavailable; then
         skip_test "python3>=3.11 / curl not available"
         return 0
     fi
-    local dir port code
+    local dir out rc=0 pid waited=0
     new_sandbox dir
-    with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
-        _fail "$(_port_attempts_msg)"
-        return 1
-    }
-    port="$FREE_PORT"
-    code="$(post "$port" "/" '{"golem":"golem-7","event":"escalation","message":"ESCALATION: pick an approach [gate-1-a]"}')"
-    assert_equals "204" "$code" "POST escalation → 204"
-    assert_file_contains "$dir/.worktrees/.status/feed.jsonl" '"event":"escalation"' \
-        "escalation kind preserved in the feed line"
-    stop_listener
-}
+    out="$(cd "$dir" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${GOLEM_SCRUB[@]/#/-u}" \
+        -uBASH_ENV GOLEM_EVENT_LISTEN_PORT=many "$REAL_BASH" "$LISTENER_SH" 2>&1)" || rc=$?
+    assert_equals "2" "$rc" "a port that is not a number exits 2"
+    assert_contains "$out" "GOLEM_EVENT_LISTEN_PORT must be an integer" "and names the setting"
 
-# Repo key (#1467): the listener is the host-level merge where two repos' golem-16
-# meet. It must keep each POST's `repo` (reduced to golem_repo_id's alphabet), so
-# the merged feed still tells them apart; a POST with no repo gains no key.
-test_repo_key_preserved_in_merged_feed() {
-    if python_unavailable || curl_unavailable; then
-        skip_test "python3>=3.11 / curl not available"
-        return 0
-    fi
-    if ! command -v jq >/dev/null 2>&1; then
-        skip_test "jq not available (needed to read the merged feed)"
-        return 0
-    fi
-    local dir port feed
-    new_sandbox dir
     with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
         _fail "$(_port_attempts_msg)"
         return 1
     }
-    port="$FREE_PORT"
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-16","event":"gate","message":"m","repo":"proj-111"}')" \
-        "POST golem-16 from repo proj-111 → 204"
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-16","event":"gate","message":"m","repo":"proj-222"}')" \
-        "POST golem-16 from repo proj-222 → 204"
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-16","event":"gate","message":"m","repo":"x\"},y z"}')" \
-        "POST with a hostile repo → 204"
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-9","event":"gate","message":"m"}')" \
-        "POST with no repo → 204"
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-8","event":"gate","message":"m","repo":"!!!"}')" \
-        "POST with a repo that sanitizes to empty → 204"
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-7","event":"gate","message":"m","repo":{"a":1}}')" \
-        "POST with an object repo → 204"
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-6","event":"gate","message":"m","repo":123}')" \
-        "POST with a numeric repo → 204"
-    stop_listener
-    feed="$(feed_of "$dir")"
-    assert_equals "1" "$(command printf '%s\n' "$feed" | jq -s '[.[] | select(.golem == "golem-16") | .golem] | unique | length')" \
-        "control: the merged feed holds one golem id for both repos (the collision)"
-    assert_equals "proj-111|proj-222|xyz" "$(command printf '%s\n' "$feed" | jq -rs '[.[] | select(.golem == "golem-16") | .repo] | join("|")')" \
-        "each POST's repo survives the merge, hostile bytes reduced to the key alphabet"
-    assert_equals "false" "$(command printf '%s\n' "$feed" | jq -s '.[] | select(.golem == "golem-9") | has("repo")')" \
-        "a POST with no repo gains no repo key"
-    local g
-    for g in golem-8 golem-7 golem-6; do
-        assert_equals "false" "$(command printf '%s\n' "$feed" | jq -s --arg g "$g" '.[] | select(.golem == $g) | has("repo")')" \
-            "$g: an empty-after-sanitizing or non-string repo is dropped, not invented"
+    # Bounded: a second listener that somehow bound would otherwise serve forever.
+    rc=0
+    out="$(cd "$dir" && . "$REPO_ROOT/bin/bounded-run.sh" && bounded_run 10 \
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${GOLEM_SCRUB[@]/#/-u}" \
+        -uBASH_ENV GOLEM_EVENT_LISTEN_PORT="$FREE_PORT" \
+        "$REAL_BASH" "$LISTENER_SH" 2>&1)" || rc=$?
+    assert_equals "1" "$rc" "a port already in use exits 1"
+    assert_contains "$out" "cannot bind 127.0.0.1:$FREE_PORT" "and names the address"
+
+    pid="$LISTENER_PID"
+    command kill -TERM "$pid"
+    # Bounded: a listener that ignored the signal must fail here, not hang.
+    while [ "$waited" -lt 50 ] && command kill -0 "$pid" 2>/dev/null; do
+        command sleep 0.1
+        waited=$((waited + 1))
     done
+    if command kill -0 "$pid" 2>/dev/null; then
+        _reap_failed_listener
+        _fail "the listener was still running 5s after SIGTERM"
+        return 1
+    fi
+    LISTENER_PID=""
+    rc=0
+    wait "$pid" 2>/dev/null || rc=$?
+    assert_equals "0" "$rc" "SIGTERM shuts the listener down cleanly, exit 0"
 }
 
 # Old git (#1551): rev-parse echoes --path-format at exit 0. From a linked worktree
@@ -382,183 +344,24 @@ test_old_git_feed_falls_back_to_cwd() {
     assert_contains "$(feed_of "$wt")" '"golem-5"' "the feed falls back to the listener's cwd"
 }
 
-# A bare repo is its own root (#1585): the listener's feed must be the one the
-# readers resolve. `hub`, `crlf`, `abs` and `sym` each hold a .bare that their .git
-# leads to, so the root is the hub; `other.git` (beside a .git file that leads
-# elsewhere) and `x.git` (in an ordinary checkout) are their own roots; a submodule's
-# common dir answers its parent (#1538).
+# A bare repo is its own root (#1585): the feed must not land in the parent it
+# shares with its siblings. The other layouts are pytest cases.
 test_bare_repo_feed_is_its_own() {
     if python_unavailable || curl_unavailable; then
         skip_test "python3>=3.11 / curl not available"
         return 0
     fi
-    local dir root cwd srv
+    local dir
     new_sandbox dir
-    srv="$dir/srv"
-    command mkdir -p "$srv/hub" "$srv/crlf" "$srv/abs" "$srv/sym" "$srv/nul" "$srv/out" "$srv/super/.git/modules"
-    for root in a.git hub/.bare hub/other.git out/x.git crlf/.bare abs/.bare sym/.bare nul/n.git super/.git/modules/mod; do
-        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$srv/$root" || return 1
-    done
-    command printf 'gitdir: ./.bare\n' >"$srv/hub/.git"
-    command printf 'gitdir: ./.bare\r\n' >"$srv/crlf/.git"
-    command printf 'gitdir: %s\n' "$srv/abs/.bare" >"$srv/abs/.git"
-    command ln -s .bare "$srv/sym/.git"
-    # A NUL in the path is a ValueError in Python, not an OSError.
-    command printf 'gitdir: x\0y\n' >"$srv/nul/.git"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q "$srv/out" || return 1
-    for cwd in a.git hub/.bare hub/other.git out/x.git crlf/.bare abs/.bare sym/.bare nul/n.git super/.git/modules/mod; do
-        root="${cwd%/.bare}"
-        root="${root%/mod}"
-        with_free_port "$PORT_ATTEMPTS" start_listener "$srv/$cwd" || {
-            _fail "$(_port_attempts_msg)"
-            return 1
-        }
-        assert_equals "204" "$(post "$FREE_PORT" "/" '{"golem":"golem-5","event":"gate","message":"m"}')" \
-            "POST gate from $cwd → 204"
-        stop_listener
-        assert_contains "$(feed_of "$srv/$root")" '"golem-5"' "$cwd: the feed is under $root"
-    done
-}
-
-# Normalization: no `ts` re-stamped; absent `event` defaults to gate; a JSON
-# `null` message falls back to the default (not the literal "None").
-test_normalization_defaults() {
-    if python_unavailable || curl_unavailable; then
-        skip_test "python3>=3.11 / curl not available"
-        return 0
-    fi
-    local dir port line
-    new_sandbox dir
-    with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$dir/srv/a.git" || return 1
+    with_free_port "$PORT_ATTEMPTS" start_listener "$dir/srv/a.git" || {
         _fail "$(_port_attempts_msg)"
         return 1
     }
-    port="$FREE_PORT"
-    post "$port" "/" '{"golem":"golem-3","message":"no event, no ts"}' >/dev/null
-    line="$(feed_of "$dir")"
-    assert_contains "$line" '"event":"gate"' "absent event defaults to gate"
-    assert_contains "$line" '"ts":"2' "absent ts is re-stamped (ISO-ish)"
-    # A JSON null message must NOT become the literal string "None".
-    post "$port" "/" '{"golem":"golem-4","event":"gate","message":null}' >/dev/null
-    line="$(feed_of "$dir")"
-    assert_contains "$line" 'awaiting decision' "null message falls back to default"
-    assert_not_contains "$line" '"message":"None"' "null message is not the literal None"
-    assert_not_contains "$line" '"orchestrator"' "an unowned event gains no orchestrator key (#1360)"
-    # The owner field (#1360) survives the hop, reduced to the id alphabet.
-    post "$port" "/" '{"golem":"golem-5","event":"gate","message":"m","orchestrator":"orch-a\" x"}' >/dev/null
-    line="$(feed_of "$dir")"
-    assert_contains "$line" '"orchestrator":"orch-ax"' "a POSTed owner is kept, sanitized (#1360)"
+    assert_equals "204" "$(post "$FREE_PORT" "/" '{"golem":"golem-5","event":"gate","message":"m"}')" \
+        "POST gate from a bare repo → 204"
     stop_listener
-}
-
-# CRITICAL regression (correctness#2): a client-supplied malformed `ts` must NOT
-# blank the whole BLOCKED floor. golem-gate-watch.sh's jq `fromdateiso8601` aborts
-# the entire pipeline on any unparsable ts (swallowed by 2>/dev/null), silently
-# dropping EVERY golem in the tail-200 window — not just the offending line. The
-# listener guards against this by re-stamping any ts that is not the exact
-# `%Y-%m-%dT%H:%M:%SZ` shape. This test POSTs a malformed-ts gate for one golem
-# and a well-formed gate for another, then asserts gate-watch --once still
-# surfaces BOTH — the well-formed golem's real gate must not vanish.
-test_malformed_ts_does_not_blank_floor() {
-    if python_unavailable || curl_unavailable; then
-        skip_test "python3>=3.11 / curl not available"
-        return 0
-    fi
-    local dir port out
-    new_sandbox dir
-    command printf '{"issue":1,"golem":"golem-1"}\n' >"$dir/.worktrees/.status/golem-1.json"
-    command printf '{"issue":2,"golem":"golem-2"}\n' >"$dir/.worktrees/.status/golem-2.json"
-    with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
-        _fail "$(_port_attempts_msg)"
-        return 1
-    }
-    port="$FREE_PORT"
-    # golem-1 sends a hostile/buggy fractional-second ts fromdateiso8601 cannot
-    # parse; golem-2 sends none (listener stamps a fresh valid one).
-    post "$port" "/" '{"ts":"2026-07-21T10:00:00.123456Z","golem":"golem-1","event":"gate","message":"gate one"}' >/dev/null
-    post "$port" "/" '{"golem":"golem-2","event":"gate","message":"gate two"}' >/dev/null
-    # The malformed ts was re-stamped on ingress, so BOTH lines are parseable and
-    # the jq pipeline never aborts.
-    assert_file_not_contains "$dir/.worktrees/.status/feed.jsonl" '2026-07-21T10:00:00.123456Z' \
-        "malformed ts is NOT written verbatim (re-stamped on ingress)"
-    out="$(cd "$dir" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        "${GOLEM_SCRUB[@]/#/-u}" -uBASH_ENV HOME="$dir" \
-        GOLEM_STATUS_DIR=.worktrees/.status "$REAL_BASH" "$GATE_WATCH" --once 2>/dev/null || true)"
-    assert_contains "$out" "golem-1" "malformed-ts golem still surfaces"
-    assert_contains "$out" "golem-2" "sibling well-formed golem NOT blanked by the bad ts"
-    stop_listener
-}
-
-# The orphan sentinel golem-? is ACKed (204) but never appended (no attach
-# target; the feed reader drops it anyway).
-test_orphan_sentinel_not_appended() {
-    if python_unavailable || curl_unavailable; then
-        skip_test "python3>=3.11 / curl not available"
-        return 0
-    fi
-    local dir port code
-    new_sandbox dir
-    with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
-        _fail "$(_port_attempts_msg)"
-        return 1
-    }
-    port="$FREE_PORT"
-    code="$(post "$port" "/" '{"golem":"golem-?","event":"gate","message":"x"}')"
-    assert_equals "204" "$code" "orphan sentinel POST is ACKed (204)"
-    assert_true "[ ! -s '$dir/.worktrees/.status/feed.jsonl' ]" \
-        "orphan sentinel appends NO feed line"
-    stop_listener
-}
-
-# Robustness: malformed / non-object / oversized / wrong-method are rejected
-# without writing a feed line AND without crashing — a valid POST after each
-# still succeeds (same server instance).
-test_bad_requests_rejected_without_crash() {
-    if python_unavailable || curl_unavailable; then
-        skip_test "python3>=3.11 / curl not available"
-        return 0
-    fi
-    local dir port code
-    new_sandbox dir
-    command printf '{"issue":8,"golem":"golem-8"}\n' >"$dir/.worktrees/.status/golem-8.json"
-    with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
-        _fail "$(_port_attempts_msg)"
-        return 1
-    }
-    port="$FREE_PORT"
-    assert_equals "400" "$(post "$port" "/" 'not json')" "invalid JSON → 400"
-    assert_equals "400" "$(post "$port" "/" '[1,2,3]')" "non-object JSON → 400"
-    # Oversized: exceed GOLEM_EVENT_MAX_BODY (default 65536) → 413.
-    local big
-    big="$(python3 -c 'print("{\"golem\":\"golem-8\",\"message\":\"" + "z"*70000 + "\"}")')"
-    assert_equals "413" "$(post "$port" "/" "$big")" "oversized body → 413"
-    # Wrong method on POST-only path.
-    assert_equals "404" "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' \
-        "http://127.0.0.1:$port/nope" 2>/dev/null)" "unknown GET path → 404"
-    # The server is still alive: a valid POST now succeeds and lands a line.
-    assert_equals "204" "$(post "$port" "/" '{"golem":"golem-8","event":"gate","message":"still alive"}')" \
-        "valid POST after bad ones still 204 (server did not crash)"
-    assert_file_contains "$dir/.worktrees/.status/feed.jsonl" '"message":"still alive"' \
-        "the recovery POST landed a feed line"
-    stop_listener
-}
-
-# healthz liveness probe.
-test_healthz() {
-    if python_unavailable || curl_unavailable; then
-        skip_test "python3>=3.11 / curl not available"
-        return 0
-    fi
-    local dir port out
-    new_sandbox dir
-    with_free_port "$PORT_ATTEMPTS" start_listener "$dir" || {
-        _fail "$(_port_attempts_msg)"
-        return 1
-    }
-    port="$FREE_PORT"
-    out="$(curl -s --max-time 5 "http://127.0.0.1:$port/healthz" 2>/dev/null || true)"
-    assert_contains "$out" "ok" "GET /healthz → ok"
-    stop_listener
+    assert_contains "$(feed_of "$dir/srv/a.git")" '"golem-5"' "the feed is under the bare repo"
 }
 
 # The .sh shim FAILS LOUD (non-zero) when no python3>=3.11 is reachable — no
@@ -728,7 +531,7 @@ PY
 # squatted port, so the listener fails to BIND and exits immediately: the poll
 # loop breaks on its first iteration and the escalation branch is never reached.
 # tests/validate-free-port.sh proves the bounded-reap SHAPE terminates against a
-# SIGTERM-ignoring child, and that both sites use that shape — but neither claim
+# SIGTERM-ignoring child, and that this suite uses that shape — but neither claim
 # drives THIS function down its own SIGKILL path. Between them a defect in the
 # escalation (a missing `kill -KILL`, a diagnostic that never prints, a wait that
 # blocks after it) would pass every test in the repo.
@@ -791,16 +594,10 @@ PY
 # --- Runner -----------------------------------------------------------------
 
 run_test test_prereqs "prerequisites: python3>=3.11 + curl + files present"
-run_test test_post_gate_surfaces_via_gatewatch "gate POST → feed → gate-watch --once surfaces it (AC1/AC3)"
-run_test test_post_escalation_preserves_kind "escalation POST keeps its kind in the feed"
-run_test test_repo_key_preserved_in_merged_feed "repo key: two repos' golem-16 keep distinct repo in the merged feed (#1467)"
+run_test test_post_gate_surfaces_via_gatewatch "gate POST → feed → gate-watch --once surfaces it, bad ts included (AC1/AC3)"
+run_test test_exit_codes "exit codes: 2 on a bad setting, 1 on a taken port, 0 on SIGTERM"
 run_test test_old_git_feed_falls_back_to_cwd "a git without --path-format: warned, feed falls back to the cwd (#1551)"
-run_test test_bare_repo_feed_is_its_own "a bare repo's feed lands under the bare repo, a hub's under the hub (#1585)"
-run_test test_normalization_defaults "normalization: absent ts re-stamped, absent event → gate, null message → default"
-run_test test_malformed_ts_does_not_blank_floor "malformed client ts re-stamped — does not blank the BLOCKED floor (correctness#2)"
-run_test test_orphan_sentinel_not_appended "orphan golem-? ACKed but not appended"
-run_test test_bad_requests_rejected_without_crash "bad/oversized/wrong-method rejected without crash"
-run_test test_healthz "GET /healthz liveness probe"
+run_test test_bare_repo_feed_is_its_own "a bare repo's feed lands under the bare repo (#1585)"
 run_test test_shim_fails_loud_without_python "shim fails loud when python3>=3.11 absent (no bash fallback)"
 run_test test_retry_recovers_against_the_real_listener "retry recovers against the REAL listener (#780)"
 run_test test_failed_start_is_reaped_and_pid_cleared "a failed start is reaped and clears LISTENER_PID (#780)"

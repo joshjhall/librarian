@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Scanner, detector, contract and prose stages, plus four balance-motivated
+# Scanner, detector, contract and prose stages, plus three balance-motivated
 # arrivals (#960, re-balanced #964 and #1332).
 #
 # The long tail: the check-* detector fixtures, the skill and agent structural
@@ -217,11 +217,12 @@ run_stage "Memory baseline pre-commit guard" bash "$SCRIPT_DIR/validate-check-me
 
 # --- Balance-motivated arrivals (#964) --------------------------------------
 #
-# The four stages below do NOT belong to this shard's theme. Three came from
+# The three stages below do NOT belong to this shard's theme. They came from
 # 10-portability, where they sat on top of the indivisible `Shell portability`
-# stage; one came from 20-golem. Each will read as misplaced here, and that is
-# the trade #964 made knowingly. If you move one back, re-measure all four leg
-# sums first. (A fifth, `bounded_run behavior`, moved on to 40-delivery in #1332.)
+# stage. Each will read as misplaced here, and that is the trade #964 made
+# knowingly. If you move one back, re-measure all four leg sums first. (Of the
+# other two, `bounded_run behavior` moved on to 40-delivery in #1332, and the
+# coverage-driver listener gate went away with that driver in #1414.)
 #
 # None of these sources tests/lib/golem-sandbox.sh, which is why they were
 # eligible to move at all: the worktree-mutating suites must stay together in
@@ -230,7 +231,6 @@ run_stage "Memory baseline pre-commit guard" bash "$SCRIPT_DIR/validate-check-me
 run_stage "Python-port contract + bash parity" bash "$SCRIPT_DIR/validate-python-ports.sh"
 run_stage "Pre-scan bash<->python differential" bash "$SCRIPT_DIR/validate-prescan-differential.sh"
 run_stage "Shellcheck (bundled shell scripts)" bash "$SCRIPT_DIR/lint-shellcheck.sh"
-run_stage "coverage-driver listener start attempt" bash "$SCRIPT_DIR/validate-cov-listener.sh"
 
 # apt hardening (#983). Two gates over one fix: the lint checks that every
 # workflow apt-get is ROUTED through bin/apt-install.sh (the acceptance criterion

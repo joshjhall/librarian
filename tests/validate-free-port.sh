@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Ephemeral-port allocation + retry helper — tests/lib/free-port.sh (issue #780).
 #
-# WHAT THIS GATE EXISTS TO PROVE. Two suites allocate a port by binding
-# `127.0.0.1:0`, reading it back, and closing, then start a server on the NUMBER.
+# WHAT THIS GATE EXISTS TO PROVE. A suite allocates a port by binding
+# `127.0.0.1:0`, reading it back, and closing, then starts a server on the NUMBER.
 # The window between close and real bind is a TOCTOU another process can win.
 # #780's fix is a shared allocate-and-retry helper — and its AC4 says to exercise
 # the recovery DELIBERATELY, "rather than trusting a race that does not
@@ -42,7 +42,7 @@ python_missing() { ! command -v python3 >/dev/null 2>&1; }
 
 # Keep the REAL allocator under a second name so a shadowed free_port can still
 # delegate to it — and so restoring after a fixture needs no second copy of the
-# allocation idiom (which test_no_third_copy_of_the_idiom below would flag, in
+# allocation idiom (which test_no_second_copy_of_the_idiom below would flag, in
 # this very file). `declare -f` prints the definition; dropping its first line
 # leaves the body to re-attach under the new name. bash-3.2 supports both.
 eval "real_free_port() $(declare -f free_port | command sed '1d')"
@@ -78,7 +78,7 @@ trap cleanup EXIT
 #
 # The port is passed IN rather than read back from a bind-0 — deliberately, so
 # this file never contains the allocation idiom that
-# test_no_third_copy_of_the_idiom greps for. A fixture carrying the very pattern
+# test_no_second_copy_of_the_idiom greps for. A fixture carrying the very pattern
 # the gate bans would make that gate unable to tell a real copy from itself.
 squat_one() {
     command python3 "$WORKDIR/squat.py" "$1" "$WORKDIR/squatted" >/dev/null 2>&1 &
@@ -269,7 +269,7 @@ test_single_attempt_fails_on_the_same_fixture() {
 }
 
 # The port is appended LAST, after the caller's leading args. That contract is
-# what lets both real call sites pass their existing `<sandbox> <port>` starter
+# what lets the real call site pass its existing `<sandbox> <port>` starter
 # with no wrapper closure.
 test_port_is_appended_after_leading_args() {
     if python_missing; then
@@ -338,9 +338,9 @@ test_non_numeric_attempts_is_rejected() {
     done
 }
 
-# AC2 — the retry logic is SHARED, not a third copy. #780 exists because the
-# second call site copied the first rather than inventing it; the third copy is
-# the thing to prevent structurally instead of by review.
+# AC2 — the retry logic lives in the lib, never in a copy. #780 exists because a
+# second call site once copied the first; the next copy is the thing to prevent
+# structurally instead of by review.
 #
 # The socket call that reads a bound address back is the discriminating token
 # (assembled from halves in the test body below, never written whole here — see
@@ -352,7 +352,7 @@ test_non_numeric_attempts_is_rejected() {
 #
 # This file never contains the token itself — it is assembled below — so the
 # checker cannot self-match (the escaped-fixture-cannot-self-match class).
-test_no_third_copy_of_the_idiom() {
+test_no_second_copy_of_the_idiom() {
     local token hits
     token="get""sockname"
     hits="$(cd "$REPO_ROOT" && command grep -rl "$token" tests/ 2>/dev/null | command sort || true)"
@@ -364,55 +364,29 @@ test_no_third_copy_of_the_idiom() {
     fi
 }
 
-# The two real call sites route through the helper. Asserted statically so it
-# holds on a host that skips the behavioral suites for want of a runtime.
+# The real call site routes through the helper. Asserted statically so it holds on
+# a host that skips the behavioral suite for want of a runtime.
 #
-# Both now spell the count as "$PORT_ATTEMPTS" rather than a literal 2 (#825
-# item 2). The ABSENCE arms below are what give that its teeth: a call site that
-# regressed to a literal would still satisfy a `with_free_port` substring check,
-# so the pair — contains the variable, does NOT contain the literal — is the
-# claim. They are deliberately narrow ("after 2 port attempts", " 2 start_",
-# " 2 _cov_") so that a legitimate `with_free_port 3` in a fixture, or prose
-# mentioning the number, cannot trip them.
-test_both_call_sites_use_the_helper() {
+# The count is spelled "$PORT_ATTEMPTS" rather than a literal 2 (#825 item 2). The
+# ABSENCE arms below are what give that its teeth: a call site that regressed to a
+# literal would still satisfy a `with_free_port` substring check, so the pair —
+# contains the variable, does NOT contain the literal — is the claim. They are
+# deliberately narrow ("after 2 port attempts", " 2 start_") so that a legitimate
+# `with_free_port 3` in a fixture, or prose mentioning the number, cannot trip
+# them.
+test_the_call_site_uses_the_helper() {
     local gate="$REPO_ROOT/tests/validate-golem-event-listener.sh"
-    local drv="$REPO_ROOT/tests/python-corpus/90-workflow-tool-drivers.sh"
 
     assert_file_contains "$gate" \
         'with_free_port "$PORT_ATTEMPTS" start_listener' \
         "The behavioral gate starts its listener through the retry helper"
     assert_file_not_contains "$gate" "with_free_port 2 start_listener" \
         "and does not restate the attempt count as a literal"
-
-    assert_file_contains "$REPO_ROOT/tests/coverage-python.sh" \
-        "lib/free-port.sh" \
-        "The coverage entry point sources the helper (not the sourced fragment)"
-    assert_file_contains "$REPO_ROOT/tests/coverage-python.sh" \
-        "lib/cov-listener.sh" \
-        "and sources the listener's start attempt, which #825 extracted so it could be tested"
-
-    assert_file_contains "$drv" \
-        'with_free_port "$PORT_ATTEMPTS" _cov_start_listener' \
-        "The coverage driver starts its listener through the retry helper"
-    assert_file_not_contains "$drv" "with_free_port 2 _cov_start_listener" \
-        "and does not restate the attempt count as a literal"
-
-    # AC3: the degraded path stays non-fatal AND visible. A `[FAIL]`/`exit 1`
-    # here would fail a run over an optional component.
-    assert_file_contains "$drv" \
-        "did not start after %s port attempts" \
-        "The coverage driver's degraded note names the retry, with the count interpolated"
-    assert_file_not_contains "$drv" "did not start after 2 port attempts" \
-        "not hardcoded — a literal would keep saying 2 after the count was raised"
     assert_file_contains "$gate" \
         "did not start after %s port attempts" \
-        "The behavioral gate's diagnostic interpolates it too"
+        "The behavioral gate's diagnostic interpolates the count too"
     assert_file_not_contains "$gate" "did not start after 2 port attempts" \
         "and no call site of it restates the literal"
-
-    assert_file_not_contains "$drv" \
-        "no free port; skipping" \
-        "The old un-retried allocation-failure note is gone"
 }
 
 # The diagnostic RENDERS. Everything above checks the format string as SOURCE
@@ -423,24 +397,21 @@ test_both_call_sites_use_the_helper() {
 # operator how many ports were really tried, so the number reaching the terminal
 # is the whole point — and it is the one thing a source grep can never see.
 #
-# The PRODUCTION statements are executed, not re-typed. Rendering a copy of the
+# The PRODUCTION statement is executed, not re-typed. Rendering a copy of the
 # message here would test the copy: an operand dropped from the real `printf`
 # leaves this file's own rendering untouched, so the case would stay green
 # against exactly the defect it names. (Observed — that was the first draft.)
 #
-# So each message is extracted FROM ITS OWN FILE and eval'd — the bytes that
-# ship, in both cases. Neither file can simply be sourced: the gate would run a
-# whole second test suite (it calls run_test at load), and the driver is a
-# fragment that presupposes a coverage run. So each is lifted as text instead,
-# by the shape that fits it — see the two extractions below.
+# So the message is extracted FROM ITS OWN FILE and eval'd — the bytes that ship.
+# The gate cannot simply be sourced: it would run a whole second test suite (it
+# calls run_test at load). So it is lifted as text instead.
 #
 # PORT_ATTEMPTS is overridden to a value that CANNOT be confused with the
 # default: asserting "2" would pass against a printf that ignored its operand
 # and hardcoded 2, which is the tautology this case exists to avoid.
-test_attempt_count_renders_into_both_diagnostics() {
+test_attempt_count_renders_into_the_diagnostic() {
     local gate="$REPO_ROOT/tests/validate-golem-event-listener.sh"
-    local drv="$REPO_ROOT/tests/python-corpus/90-workflow-tool-drivers.sh"
-    local gate_fn drv_stmt gate_msg drv_msg
+    local gate_fn gate_msg
 
     # The gate's helper, lifted by TEXT RANGE rather than by sourcing the file:
     # sourcing it would execute a whole second test suite (it calls run_test at
@@ -479,15 +450,6 @@ test_attempt_count_renders_into_both_diagnostics() {
     assert_true "command printf '%s' \"\$gate_fn\" | bash -n" \
         "and parses as a complete function, so a truncated range fails loud rather than mid-eval"
 
-    # The driver's printf, lifted by its distinguishing text plus the operand
-    # line that continues it. Two lines, because the statement is wrapped — and
-    # the trailing backslash is KEPT, since it is what joins them into one
-    # statement. Only leading indentation is stripped.
-    drv_stmt="$(command grep -A 1 -e 'did not start after %s port attempts' "$drv" |
-        command sed -e 's/^[[:space:]]*//')"
-    assert_not_empty "$drv_stmt" \
-        "The driver's printf statement was found"
-
     gate_msg="$(
         # Consumed by the eval'd production statement below, which shellcheck
         # cannot see into.
@@ -496,31 +458,20 @@ test_attempt_count_renders_into_both_diagnostics() {
         eval "$gate_fn"
         _port_attempts_msg
     )"
-    drv_msg="$(
-        # Consumed by the eval'd production statement below, which shellcheck
-        # cannot see into.
-        # shellcheck disable=SC2034
-        PORT_ATTEMPTS=7
-        eval "$drv_stmt"
-    )"
 
     assert_contains "$gate_msg" "after 7 port attempts" \
         "The behavioral gate's diagnostic renders the ATTEMPT COUNT, not the format string"
     assert_not_contains "$gate_msg" "%s" \
         "and leaves no unsubstituted placeholder"
-    assert_contains "$drv_msg" "after 7 port attempts" \
-        "The coverage driver's note renders it too"
-    assert_not_contains "$drv_msg" "%s" \
-        "and leaves no unsubstituted placeholder"
 }
 
 # PORT_ATTEMPTS has ONE home. The interpolation proven above is only worth
-# something if the value it reads is defined in the file both call sites already
-# source — a second definition in either suite would let them drift apart again,
+# something if the value it reads is defined in the file the call site already
+# sources — a second definition in the suite would let them drift apart again,
 # which is the exact failure mode #825 item 2 describes.
 # The EXTRACTION PATTERN itself, pinned against synthetic fixtures.
 #
-# test_attempt_count_renders_into_both_diagnostics exercises the sed range
+# test_attempt_count_renders_into_the_diagnostic exercises the sed range
 # against the real gate file only, whose closing brace happens to be a bare `}`.
 # So the tolerance the pattern was widened to provide — trailing whitespace, an
 # inline comment — is currently demonstrated by nothing: a future edit that
@@ -597,67 +548,39 @@ test_attempt_count_has_one_home() {
     assert_true \
         "(set -u; . '$REPO_ROOT/tests/lib/free-port.sh'; [ -n \"\$PORT_ATTEMPTS\" ])" \
         "and sourcing the helper actually defines it"
-    local f
-    for f in "$REPO_ROOT/tests/validate-golem-event-listener.sh" \
-        "$REPO_ROOT/tests/python-corpus/90-workflow-tool-drivers.sh" \
-        "$REPO_ROOT/tests/coverage-python.sh"; do
-        # An ASSIGNMENT, not a mention: the consumers must read the value, never
-        # set it. Anchored so `"$PORT_ATTEMPTS"` reads cannot match.
-        assert_file_not_contains "$f" "^PORT_ATTEMPTS=" \
-            "$(command basename "$f") reads the count, never redefines it"
-    done
+    # An ASSIGNMENT, not a mention: the consumer must read the value, never set
+    # it. Anchored so `"$PORT_ATTEMPTS"` reads cannot match.
+    assert_file_not_contains "$REPO_ROOT/tests/validate-golem-event-listener.sh" \
+        "^PORT_ATTEMPTS=" "the listener gate reads the count, never redefines it"
 }
 
-# BOTH failed-attempt reaps must be bounded — the harden-one-knob-and-leave-the-
-# sibling-exposed class, caught here on the second pass. A retry loop is exactly
-# where an unbounded `wait` bites: the branch runs when the child is alive but
-# never became ready, so one SIGTERM plus a bare `wait` hangs on the very case
-# the branch exists to handle. `_reap_failed_listener` was bounded first and the
-# coverage driver's identical cleanup was left as a bare wait — in the same
-# change that added the comment explaining why not to.
+# The failed-attempt reap must be bounded. A retry loop is exactly where an
+# unbounded `wait` bites: the branch runs when the child is alive but never became
+# ready, so one SIGTERM plus a bare `wait` hangs on the very case the branch
+# exists to handle.
 #
-# Structural, since neither reap was callable from here: the point is that adding
-# a THIRD reap, or relaxing one back to a bare wait, must fail rather than pass
-# quietly.
-#
-# Both are now driven BEHAVIORALLY too, which this check does not replace: #825
-# added test_reap_escalates_to_sigkill (validate-golem-event-listener.sh) and
-# test_wedged_attempt_escalates_to_sigkill (validate-cov-listener.sh), each
-# running its production reap down the real SIGKILL branch. Those prove the two
-# reaps that EXIST behave; this proves a third one cannot appear unbounded, and
-# holds on a host that skips both behavioral suites for want of a runtime.
-#
-# The coverage driver's FAILED-attempt reap moved to tests/lib/cov-listener.sh
-# (#825) — the path below follows it. The driver fragment retains its
-# SUCCESS-path shutdown, which is a separate bounded wait and still checked here.
-test_both_reaps_are_bounded() {
-    local f
-    for f in "$REPO_ROOT/tests/validate-golem-event-listener.sh" \
-        "$REPO_ROOT/tests/python-corpus/90-workflow-tool-drivers.sh" \
-        "$REPO_ROOT/tests/lib/cov-listener.sh"; do
-        assert_file_contains "$f" "kill -KILL" \
-            "$(command basename "$f") escalates to SIGKILL rather than waiting forever"
-    done
-    # The listener gate's reap polls before waiting; both coverage-side ones do.
-    assert_file_contains "$REPO_ROOT/tests/validate-golem-event-listener.sh" \
-        'waited" -lt 50' \
-        "The behavioral gate's reap bounds its wait with a poll loop"
-    assert_file_contains "$REPO_ROOT/tests/lib/cov-listener.sh" \
-        '_csl_waited" -lt 50' \
-        "The coverage driver's FAILED-attempt reap bounds its wait too"
-    assert_file_contains "$REPO_ROOT/tests/python-corpus/90-workflow-tool-drivers.sh" \
-        '_waited" -lt 50' \
-        "and its SUCCESS-path shutdown stays bounded where it lives"
+# test_reap_escalates_to_sigkill (validate-golem-event-listener.sh) drives the
+# production reap down its real SIGKILL branch (#825). This structural check holds
+# on a host that skips that suite for want of a runtime.
+test_the_reap_is_bounded() {
+    # Sliced to the function body: test_exit_codes in the same file polls with the
+    # same loop text, so a whole-file match would pass on an unbounded reap.
+    local reap
+    reap="$(command sed -n '/^_reap_failed_listener() {/,/^}/p' \
+        "$REPO_ROOT/tests/validate-golem-event-listener.sh")"
+    assert_contains "$reap" "kill -KILL" \
+        "The listener gate's reap escalates to SIGKILL rather than waiting forever"
+    assert_contains "$reap" 'waited" -lt 50' \
+        "and bounds its wait with a poll loop"
 }
 
 # The bounded-reap SHAPE, driven for real against a child that ignores SIGTERM —
 # the case a poll-then-SIGKILL exists for and a bare `wait` hangs on.
 #
-# The two production reaps are not callable from this suite (one is a function in
-# another entry point, the other lives inside a sourced coverage fragment), so
-# this drives an equivalent reap over a genuinely SIGTERM-immune process. It
-# proves the shape terminates; test_both_reaps_are_bounded proves both sites use
-# it. Neither claim alone is enough.
+# The production reap is not callable from this suite (it is a function in another
+# entry point), so this drives an equivalent reap over a genuinely
+# SIGTERM-immune process. It proves the shape terminates; test_the_reap_is_bounded
+# proves the call site uses it. Neither claim alone is enough.
 test_bounded_reap_survives_a_sigterm_ignorer() {
     if python_missing; then
         skip_test "python3 not available"
@@ -746,12 +669,12 @@ run_test test_single_attempt_fails_on_the_same_fixture "attempts=1 fails on the 
 run_test test_port_is_appended_after_leading_args "Port is appended after the caller's args"
 run_test test_zero_attempts_is_rejected "attempts<1 is rejected"
 run_test test_non_numeric_attempts_is_rejected "Non-numeric attempts fails loud, not silently"
-run_test test_no_third_copy_of_the_idiom "No third copy of the allocation idiom"
-run_test test_both_call_sites_use_the_helper "Both call sites route through the helper"
+run_test test_no_second_copy_of_the_idiom "No second copy of the allocation idiom"
+run_test test_the_call_site_uses_the_helper "The call site routes through the helper"
 run_test test_attempt_count_has_one_home "The attempt count is defined once, in the shared helper"
-run_test test_attempt_count_renders_into_both_diagnostics "The attempt count RENDERS into both diagnostics"
+run_test test_attempt_count_renders_into_the_diagnostic "The attempt count RENDERS into the diagnostic"
 run_test test_extraction_pattern_tolerates_brace_spellings "The extraction pattern handles every brace spelling (and only those)"
-run_test test_both_reaps_are_bounded "Both failed-attempt reaps are bounded, not a bare wait"
+run_test test_the_reap_is_bounded "The failed-attempt reap is bounded, not a bare wait"
 run_test test_bounded_reap_survives_a_sigterm_ignorer "A bounded reap terminates on a SIGTERM-ignoring child"
 run_test test_readiness_probe_cannot_hang "The readiness probe is bounded and identity-checked"
 

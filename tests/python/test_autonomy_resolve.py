@@ -2,7 +2,7 @@
 
 The CLI's byte parity with the bash fallback stays pinned by
 tests/validate-autonomy-resolve.sh; this module tests the functions and the
-decision table directly. #1414 extends it.
+decision table directly.
 """
 
 from __future__ import annotations
@@ -91,6 +91,13 @@ def test_is_critical(severity, expected):
         # severity would pass every row above).
         (["--chosen-level", "4", "--severity", "low"], "4", "false"),
         (["--chosen-level", "4", "--severity", "severity/high"], "4", "false"),
+        # The boolean aliases were removed (#215). Reading one as L4 would drop
+        # the plan gate on a stale command line, so each leaves the L1 default.
+        (["--from-args", "--autonomous"], "1", "false"),
+        (["--from-args", "--auto"], "1", "false"),
+        (["--from-args", "--force-auto"], "1", "false"),
+        (["--from-args", "--skip-plan"], "1", "false"),
+        (["--env-autonomous", "1"], "1", "false"),
     ],
 )
 def test_level_selection_and_cap(run_main, argv, level, capped):
@@ -120,6 +127,13 @@ def test_level_derived_dispositions(run_main, level, autonomous, plan_gated, per
         "capped": "false",
         "perm_mode": perm_mode,
     }
+
+
+@pytest.mark.parametrize("removed", ["--plan-gate", "--no-skip-plan"])
+def test_a_removed_plan_flag_does_not_gate_l4(run_main, removed):
+    rc, out, _ = run_main(ar, ["ar", "level", "--from-args", f"--level 4 {removed}"])
+    assert rc == 0
+    assert kv(out)["plan_gated"] == "false"
 
 
 def test_level_output_key_order_is_the_contract(run_main):
