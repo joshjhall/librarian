@@ -365,13 +365,14 @@ production_loc() {
 # `name<TAB>t` for a test unit and `name<TAB>p` otherwise. The test flag rides
 # on the SAME segmenter loop so the evidence count cannot drift from the set.
 # A third argument leaves out py headers that are string text (#1560), as
-# without_text() does in the .py port.
+# without_text() does in the .py port, and every unit of a py file that does
+# not scan.
 unit_names() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
     LC_ALL=C command awk -v lang="$2" -v code="${3:-}" "$(awk_lib)
 $SV_KIND_AWK"'
     BEGIN { if (code != "") load_kinds(ARGV[1], lang) }
-    kind[FNR] == "s" { next }
+    kunk || kind[FNR] == "s" { next }
     {
         # SECOND segmenter loop in this file — production_loc() above has its
         # own. Both must apply the same rules or the two halves of one
@@ -437,10 +438,11 @@ function box_ends(line, lang,   closes, t, q) {
 
 # SV_KIND_AWK — load_kinds(FILE, LANG) fills kind[line number] for a py file:
 # "k" starts a statement, "c" continues one, "s" starts inside a string, "n" says
-# nothing (blank, comment, or unknown). The awk twin of line_kinds() in
+# nothing (blank, comment, form feed in the indent). The awk twin of line_kinds() in
 # py_line_kinds.py, which carries the reasoning (#1560): only a "k" line may
 # close a level, and an "s" line is never a header. A file that does not scan
-# cleanly leaves kind[] empty, so nothing is ignored and nothing closes early.
+# cleanly leaves kind[] empty, so nothing is ignored and nothing closes early,
+# and sets kunk: the two supply readers then print nothing.
 # kq/kd/kj are the open quote, the bracket depth, and a trailing backslash.
 # close_levels(): pop the members (si[]) a statement at indent IND left; IND must
 # be a PREFIX of the member indent, since a tab counts as one character.
@@ -449,7 +451,7 @@ function kind_of(line,   n, i, c, k) {
     sub(/\r$/, "", line)
     if (kq != "") k = "s"
     else if (kd > 0 || kj) k = "c"
-    else k = (line ~ /^[ \t\r]*(#|$)/) ? "n" : "k"
+    else k = (line ~ /^[ \t\r]*([#\f\v]|$)/) ? "n" : "k"
     kj = 0
     n = length(line)
     i = 1
@@ -479,7 +481,8 @@ function load_kinds(file, lang,   line, n) {
     if (lang != "py") return
     while (!kbad && (getline line < file) > 0) { n++; kind[n] = kind_of(line) }
     close(file)
-    if (kbad || kq != "" || kd > 0) for (; n > 0; n--) delete kind[n]
+    kunk = (kbad || kq != "" || kd > 0)
+    if (kunk) for (; n > 0; n--) delete kind[n]
 }
 function close_levels(ind) {
     while (sd > 0 && substr(si[sd], 1, length(ind)) == ind) sd--
@@ -572,7 +575,7 @@ nested_units() {
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_KIND_AWK"'
     BEGIN { load_kinds(ARGV[1], lang) }
-    kind[FNR] == "s" { next }
+    kunk || kind[FNR] == "s" { next }
     # Keys are buffered per unit and printed when its block closes, unless its
     # header indents mixed tabs and spaces. sd/si/sn is the ancestor stack.
     function flush(   i) {

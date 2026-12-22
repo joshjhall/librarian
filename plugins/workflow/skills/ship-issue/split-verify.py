@@ -80,7 +80,13 @@ from loc_engine import (  # noqa: E402
     TEST_REGION_RE,
     UNIT_RE,
 )
-from py_line_kinds import CODE, TEXT, line_kinds, without_text  # noqa: E402
+from py_line_kinds import (  # noqa: E402
+    CODE,
+    TEXT,
+    UNKNOWN,
+    line_kinds,
+    without_text,
+)
 from sizing import (  # noqa: E402
     _bundle_root,
     _int_env,
@@ -686,6 +692,9 @@ def main(argv: list[str]) -> int:
         result_tokens |= referenced_tokens(lines)
         if lang != "md":
             kinds = line_kinds(lines, lang)
+            # String text could pose as a member here, so supply nothing.
+            if UNKNOWN in kinds:
+                continue
             code = without_text(lines, kinds)
             code_units = find_units(code, lang)
             keys = [u.name for u in code_units]

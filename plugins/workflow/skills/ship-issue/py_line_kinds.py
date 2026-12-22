@@ -14,21 +14,26 @@ from __future__ import annotations
 CODE = "k"  # starts a statement: its indent opens or closes blocks
 CONT = "c"  # continues one (open bracket, or a trailing backslash)
 TEXT = "s"  # starts inside a string literal
-NONE = "n"  # blank, comment-only, or unknown: says nothing about nesting
+NONE = "n"  # blank, comment-only, or not py: says nothing about nesting
+UNKNOWN = "?"  # every line of a py file that does not scan cleanly
 
 
 def line_kinds(lines: list[str], lang: str) -> list[str]:
     """One kind per line of LINES; all NONE for any language but py.
 
-    FAILS SAFE: a file that does not scan cleanly (an unterminated string, an
-    unbalanced bracket, a stray backslash) is all NONE, so the caller ignores
-    no header and closes no level on a guess. KNOWN LIMIT: a Python 3.12
+    A file that does not scan cleanly (an unterminated string, an unbalanced
+    bracket, a stray backslash) is all UNKNOWN, so the caller can fail safe: it
+    ignores no header it demands, closes no level on a guess, and takes no
+    member from a result file it cannot read. KNOWN LIMIT: a Python 3.12
     f-string that nests its own quote kind as a triple quote can be misread
     without tripping that check.
+
+    A form feed (or vertical tab) in the indent makes the line NONE: Python
+    restarts the column there, so the text before it is not the indent.
     """
-    unknown = [NONE] * len(lines)
     if lang != "py":
-        return unknown
+        return [NONE] * len(lines)
+    unknown = [UNKNOWN] * len(lines)
     kinds: list[str] = []
     quote = ""
     depth = 0
@@ -41,7 +46,7 @@ def line_kinds(lines: list[str], lang: str) -> list[str]:
         elif depth or joined:
             kinds.append(CONT)
         else:
-            kinds.append(NONE if start[:1] in ("", "#") else CODE)
+            kinds.append(NONE if start[:1] in ("", "#", "\f", "\v") else CODE)
         joined = False
         i, n = 0, len(line)
         while i < n:

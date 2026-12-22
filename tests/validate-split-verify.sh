@@ -1949,11 +1949,12 @@ test_py_statement_dedent_closes_a_member() {
     # Continuation lines dedent freely; a tab-led one is shorter without being
     # an outer level. Neither closes Fixture.
     local shape text
-    for shape in bracket backslash tab; do
+    for shape in bracket backslash tab formfeed; do
         case "$shape" in
             bracket) text='X = [\n    1,\n    ]' ;;
             backslash) text='X = 1 + \\\n    2' ;;
             tab) text='X = 1\n\tY = 2' ;;
+            formfeed) text='X = 1\n    \f' ;;
         esac
         {
             command printf "class TestCont:\n    class Fixture:\n        $text\n\n"
@@ -2003,18 +2004,32 @@ test_py_statement_dedent_closes_a_member() {
         "py: a method moved into its sibling is lost (#1560)"
 
     # A file that does not scan cleanly closes no level early: loud, not hidden.
+    # The result scans, so only the original can be the reason.
     {
         command cat "$dir/before-late.py"
         command printf '\n\nBROKEN = (\n'
     } >"$dir/before-broken.py"
     {
         command cat "$dir/tests/test_late.py"
-        command printf '\n\nBROKEN = (\n'
+        command printf '\n\nBROKEN = (\n)\n'
     } >"$dir/tests/test_broken.py"
     run_verify "$dir/before-broken.py" "$dir/tests/test_broken.py"
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: TestLate" \
-        "py: an unscannable file falls back to the loud over-report (#1560)"
+        "py: an unscannable original falls back to the loud over-report (#1560)"
+    # An unscannable RESULT supplies nothing: its string text could otherwise
+    # pose as the hoisted Fixture::new, or as the misplaced test_z.
+    local case_name
+    for case_name in sup zero; do
+        {
+            command cat "$dir/tests/test_$case_name.py"
+            command printf '\n\nBROKEN = (\n'
+        } >"$dir/tests/test_${case_name}_broken.py"
+        run_verify "$dir/before-$case_name.py" "$dir/tests/test_${case_name}_broken.py"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "split-unit-lost" \
+            "py: string text in an unscannable result supplies nothing ($case_name) (#1560)"
+    done
 }
 
 test_nested_container_members_keep_their_parent() {

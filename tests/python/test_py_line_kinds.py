@@ -2,14 +2,40 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+from pathlib import Path
+
 import pytest
 from conftest import load_tool
 
 pk = load_tool("plugins/workflow/skills/ship-issue/py_line_kinds.py")
 
 
+SPLIT_VERIFY_SH = (
+    Path(__file__).resolve().parents[2]
+    / "plugins/workflow/skills/ship-issue/split-verify.sh"
+)
+
+
 def kinds(src: str, lang: str = "py") -> str:
     return "".join(pk.line_kinds(src.split("\n"), lang))
+
+
+def awk_kinds(src: str, tmp_path: Path) -> str:
+    """The same answer from the bash fallback's own awk source (SV_KIND_AWK)."""
+    sh = SPLIT_VERIFY_SH.read_text(encoding="utf-8")
+    lib = sh.split("\nSV_KIND_AWK='\n", 1)[1].split("\n}'\n", 1)[0] + "\n}\n"
+    show = '{ printf "%s", kunk ? "?" : kind[FNR] }'
+    path = tmp_path / "src.py"
+    path.write_bytes(src.encode() + b"\n")
+    return subprocess.run(
+        ["awk", lib + 'BEGIN { load_kinds(ARGV[1], "py") }\n' + show, str(path)],
+        env={**os.environ, "LC_ALL": "C"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
 
 
 @pytest.mark.parametrize(
@@ -28,10 +54,12 @@ def kinds(src: str, lang: str = "py") -> str:
         ('x = \'(\'  # [ """\ny = 1', "kk"),
         ("if X:\r\n\r\n    x = 'a'\r", "knk"),
         ("x = 1 + \\\r\n2", "kc"),
+        ("x = 1\n    \f\n    \f# c\n  \v\n  \fy = 1", "knnnn"),
     ],
 )
-def test_kinds(src: str, want: str) -> None:
+def test_kinds(src: str, want: str, tmp_path: Path) -> None:
     assert kinds(src) == want
+    assert awk_kinds(src, tmp_path) == want
 
 
 @pytest.mark.parametrize(
@@ -44,8 +72,9 @@ def test_kinds(src: str, want: str) -> None:
         "x = \\ 1\ny = 1",
     ],
 )
-def test_unscannable_is_all_unknown(src: str) -> None:
-    assert set(kinds(src)) == {pk.NONE}
+def test_unscannable_is_all_unknown(src: str, tmp_path: Path) -> None:
+    assert set(kinds(src)) == {pk.UNKNOWN}
+    assert awk_kinds(src, tmp_path) == kinds(src)
 
 
 def test_other_languages_are_unknown() -> None:
