@@ -38,6 +38,20 @@ No file means CI is not tiered: skip this section.
 
 ## Merge, then prune
 
+**Check the head first (#1603).** CI and the review ran concurrently, so confirm
+both judged the commit you are about to merge:
+
+```bash
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} \
+  --ci-out {ci_out} --result {attempt_json} --verdict {verdict}
+```
+
+`{ci_out}` is the output file of the background task that printed `{head}`'s
+pass: `ci-full-run.sh`'s on a tiered repo, else `ci-wait.sh`'s. `{attempt_json}`
+and `{verdict}` come from the last review cycle (`ci-review-protocol.md` step g).
+Merge only on exit `0`. Otherwise go back to that step; a fix made after a failed
+full run always lands there, because its head is unreviewed.
+
 Merge the PR yourself (squash), then do the cleanup inline.
 
 **Decide `--delete-branch` on whether a worktree HOLDS the branch — not on
@@ -223,7 +237,9 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
 1. **Re-arm auto-merge and confirm it took.** On a tiered repo, the full run of
    the post-rebase `head=` comes FIRST (§ *Full run first*). `arm` is only
-   reached on its exit 0, pinned to the same `head=`:
+   reached on its exit 0, pinned to the same `head=`. On `overlap=yes`, **never
+   arm**: the forge could land the PR before step 6's re-review finishes. Use
+   step 7's pinned merge instead (#1603).
 
    ```bash
    <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head}
@@ -237,8 +253,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
 1. **Re-check, then wait on the new head.** Re-run the cheap base-dependent
    gates (`pre-review-gates.sh`). Re-run the adversarial review — the
-   **Workflow tool** with `ship-issue/workflow.js`, per
-   `adversarial-review-step.md` — **only on `overlap=yes`**: the base advance
+   **Workflow tool** with `ship-issue/workflow.js`, as another trip of
+   `ci-review-protocol.md`'s loop — **only on `overlap=yes`**: the base advance
    touched a file this PR changes, so the reviewed diff may mean something
    new; on `overlap=no` the prior clean verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`
    (with `--ignore-check` on a tiered repo, `ci-monitor-protocol.md`). On
@@ -246,7 +262,9 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    (#1450); tiering is GitHub-only, so add no `--ignore-check` there (exit 2).
 
 1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` with
-   `armed=false` → the pinned merge above with the new `head=`. `MERGED` →
+   `armed=false` → the pinned merge above with the new `head=`, after its
+   `merge-ready.sh` check with `--rebased origin/{base}` added. That accepts the
+   pre-rebase review only while the branch's own diff is unchanged. `MERGED` →
    release, then the prune. Still `behind` (another golem's merge won after the
    pipeline started) → release and go again from step 1, up to `max_attempts`.
    A CI failure is the ordinary CI path (`ci-monitor-protocol.md`), lock released.

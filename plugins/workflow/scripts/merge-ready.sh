@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# merge-ready — does ONE commit satisfy both halves of the merge invariant?
+#
+# Issue #1603. ship-issue used to wait for green CI before each review cycle, so
+# "CI and the review judged the same commit" held by ordering. CI and the review
+# now run concurrently, and nothing about the order implies it any more: CI can
+# go red after a clean review, and the fix is then a commit no reviewer saw. The
+# caller runs this once CI and the review have both reported, and again directly
+# before the merge. It reads the evidence files, not the caller's memory of them.
+#
+# Usage:
+#   merge-ready.sh check --head SHA --ci-out FILE --result FILE --verdict V
+#                        [--rebased BASE]
+#
+#   --head     the commit about to be merged (40-char lowercase hex)
+#   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. The background
+#              task's own output file works: only line-anchored `result=` and
+#              `head=` are read, so stderr mixed into it is harmless.
+#   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
+#              it reviewed is read from the sibling {dir}/attempt<n>.head, written
+#              when that cycle's diff was captured.
+#   --verdict  the `verdict=` review-convergence.sh printed for that cycle. A
+#              clean cycle with verdict=continue has not ended the review.
+#   --rebased  only after merge-queue.sh rebased the branch: accept a review of
+#              the pre-rebase head IF the branch's own diff against BASE (e.g.
+#              origin/main) is byte-identical at both heads. The diff carries full
+#              blob ids, so a base advance that touched any file this branch
+#              changes makes them differ, and the change needs a new review.
+#
+# Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
+#   ready    true | false
+#   reasons  comma-separated, every failed condition; empty when ready:
+#              ci-not-green | ci-other-head | review-not-clean | review-partial
+#              | review-not-converged | review-other-head
+#   head, ci_head, review_head
+#   review   exact | rebased | none — how the review covers --head
+#
+# Exit codes:
+#   0  ready     -> merge with --match-head-commit <head>
+#   1  not ready -> act on reasons= (ci-review-protocol.md step g)
+#   2  usage error
+#   3  evidence missing or unreadable. Fail loud, NEVER read as ready.
+#
+# Runtime: bash-3.2 clean, needs jq and (for --rebased) git.
+set -euo pipefail
+
+USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE --result FILE --verdict V [--rebased BASE]"
+
+die_usage() {
+    command printf 'merge-ready: %s\n%s\n' "$1" "$USAGE" >&2
+    exit 2
+}
+die_evidence() {
+    command printf 'merge-ready: %s\n' "$1" >&2
+    exit 3
+}
+is_sha() {
+    case "$1" in
+        '' | *[!0-9a-f]*) return 1 ;;
+    esac
+    [ "${#1}" -eq 40 ]
+}
+
+# field <key> <file> — the value of the one `key=` line. Zero or several is
+# unreadable evidence: two concatenated waits would leave the verdict ambiguous.
+field() {
+    local line value="" n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "$1="*)
+                value="${line#*=}"
+                n=$((n + 1))
+                ;;
+        esac
+    done <"$2"
+    [ "$n" -eq 1 ] || die_evidence "'$2' has $n '$1=' lines, need exactly 1 — not one finished ci-wait.sh / ci-full-run.sh output"
+    command printf '%s' "$value"
+}
+
+# own_diff <head> — a hash of the branch's own change relative to $rebased.
+own_diff() {
+    command git diff --full-index --binary --no-color --no-ext-diff --no-textconv \
+        "$rebased...$1" | command git hash-object --stdin
+}
+
+case "${1:-}" in
+    check) shift ;;
+    -h | --help)
+        command printf '%s\n' "$USAGE"
+        exit 0
+        ;;
+    *) die_usage "expected the 'check' subcommand, got '${1:-}'" ;;
+esac
+
+head=""
+ci_out=""
+result=""
+verdict=""
+rebased=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --head | --ci-out | --result | --verdict | --rebased)
+            # An empty value is a failed substitution, never an omitted flag.
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die_usage "$1 needs a value"
+            case "$1" in
+                --head) head="$2" ;;
+                --ci-out) ci_out="$2" ;;
+                --result) result="$2" ;;
+                --verdict) verdict="$2" ;;
+                --rebased) rebased="$2" ;;
+            esac
+            shift 2
+            ;;
+        *) die_usage "unknown argument '$1'" ;;
+    esac
+done
+is_sha "$head" || die_usage "--head must be a full 40-char lowercase hex SHA, got '$head'"
+[ -n "$ci_out" ] || die_usage "--ci-out is required"
+case "$result" in
+    *.json) ;;
+    *) die_usage "--result must be the cycle's attempt<n>.json, got '$result'" ;;
+esac
+case "$verdict" in
+    stop | continue) ;;
+    *) die_usage "--verdict must be stop or continue, got '$verdict'" ;;
+esac
+case "$rebased" in
+    -*) die_usage "--rebased must be a base ref, got '$rebased'" ;;
+esac
+
+head_file="${result%.json}.head"
+for f in "$ci_out" "$result" "$head_file"; do
+    [ -f "$f" ] && [ -r "$f" ] || die_evidence "cannot read evidence file '$f'"
+done
+command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review result"
+
+ci_result="$(field result "$ci_out")"
+ci_head="$(field head "$ci_out")"
+review_head="$(command cat "$head_file")"
+is_sha "$review_head" || die_evidence "'$head_file' does not hold one full SHA"
+
+# Both must be real booleans: an absent `clean` or `budget_exhausted` is a file
+# the harness did not write, not a cycle that came back unclean.
+flags="$(command jq -r '
+    if (type == "object") and (.clean | type) == "boolean"
+        and (.budget_exhausted | type) == "boolean"
+        and (.blocking | type) == "array"
+    then "\(.clean and (.blocking | length) == 0) \(.budget_exhausted)"
+    else "malformed" end' "$result" 2>/dev/null)" || flags="malformed"
+case "$flags" in
+    "true "* | "false "*) ;;
+    *) die_evidence "'$result' is not a review cycle result (needs boolean clean and budget_exhausted, and a blocking array)" ;;
+esac
+
+reasons=""
+add() { reasons="${reasons:+$reasons,}$1"; }
+
+[ "$ci_result" = pass ] || add ci-not-green
+[ "$ci_head" = "$head" ] || add ci-other-head
+[ "${flags% *}" = true ] || add review-not-clean
+[ "${flags#* }" = false ] || add review-partial
+[ "$verdict" = stop ] || add review-not-converged
+
+review=none
+if [ "$review_head" = "$head" ]; then
+    review=exact
+elif [ -n "$rebased" ]; then
+    before="$(own_diff "$review_head")" || die_evidence "git could not diff $rebased...$review_head"
+    after="$(own_diff "$head")" || die_evidence "git could not diff $rebased...$head"
+    [ "$before" != "$after" ] || review=rebased
+fi
+[ "$review" != none ] || add review-other-head
+
+ready=true
+[ -z "$reasons" ] || ready=false
+command printf 'ready=%s\nreasons=%s\nhead=%s\nci_head=%s\nreview_head=%s\nreview=%s\n' \
+    "$ready" "$reasons" "$head" "$ci_head" "$review_head" "$review"
+[ "$ready" = true ]

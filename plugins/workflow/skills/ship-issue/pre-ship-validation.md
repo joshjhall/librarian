@@ -253,7 +253,10 @@ behavior is noted inline per check; environment variables referenced here
 
 1. **Adversarial pre-PR review** (all shipping modes) — run a multi-dimension
    adversarial review of the committed diff **before** it is pushed or merged,
-   so the delivered code is review-clean regardless of how it ships.
+   so the delivered code is review-clean regardless of how it ships. Checks 1-5
+   finish before it starts. That ordering is for the pre-PR pass only: once the
+   PR is open, each review cycle runs alongside PR CI
+   (`ci-monitor-protocol.md` § *Run CI and the review together*, #1603).
 
    **The full step is `adversarial-review-step.md`** in this skill directory
    (#973) — load it and follow it. It carries the route decision, the

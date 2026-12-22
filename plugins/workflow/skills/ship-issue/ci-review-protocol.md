@@ -2,13 +2,14 @@
 
 Companion to `ship-issue/SKILL.md`, loaded for the **Option 1 (Branch + PR)**
 post-creation steps, which run after the PR is created and the auto-merge fast
-path is NOT taken. The sequence has two phases, split across two files in #973
-when this one passed its prose budget:
+path is NOT taken. Two activities run **concurrently** on every push (#1603),
+split across two files in #973 when this one passed its prose budget:
 
-1. **CI monitoring + failure triage** — **`ci-monitor-protocol.md`**. Load it
-   while CI is red or still running.
+1. **CI monitoring + failure triage** — **`ci-monitor-protocol.md`**. Load both
+   files when the PR opens; its § *Run CI and the review together* says how the
+   two interleave.
 1. **The multi-cycle PR review loop**, finding classification, and filing
-   deferred findings — this file, below. It assumes green CI.
+   deferred findings — this file, below.
 
 Environment variables (`REVIEW_MAX_CYCLES`, `REVIEW_MAX_ATTEMPTS`, and the
 `LIBRARIAN_CI_*` set the monitor phase reads) are defined in `ship-protocol.md`
@@ -16,15 +17,11 @@ Environment variables (`REVIEW_MAX_CYCLES`, `REVIEW_MAX_ATTEMPTS`, and the
 
 ## Monitor CI and remediate failures
 
-Moved to **`ci-monitor-protocol.md`** in this skill directory (#973), which
-carries the whole CI-monitoring and failure-triage phase: the wait loop and its
-timeout ladder, infra-flake retries, and the `ci-fixer` harness dispatch.
+In **`ci-monitor-protocol.md`** (#973): the wait loop and its timeout ladder,
+infra-flake retries, the `ci-fixer` dispatch, and the rules for running all of
+it beside the review loop below.
 
-**Load it when CI is red or still running.** The review loop below assumes green
-CI and does not start until it is — so the two halves are sequential phases,
-which is the seam this split follows.
-
-## Multi-cycle PR review loop (after green CI)
+## Multi-cycle PR review loop
 
 Re-review the PR after fixes land, because resolving one finding (or a CI fix)
 can silently introduce another. Each cycle re-runs the adversarial review
@@ -43,7 +40,9 @@ register workflow`, `finish` when the cycle returns. Every cycle re-runs the
 unregistered loop reads as an idle golem for its whole duration. Protocol:
 `golem/background-work.md`.
 
-a. **Gather the changed scope** (now includes any CI fixes):
+a. **Gather the changed scope** (now includes any CI fixes). Start this as soon
+as the push lands and the CI wait is in the background; **do not wait for CI**
+(#1603):
 
 ```bash
 # Per-run scratch dir (#1094). Read `dir=`/`run=` as {dir}/{run}, never `$(...)`
@@ -54,6 +53,7 @@ a. **Gather the changed scope** (now includes any CI fixes):
 <skill-base-dir>/../../scripts/review-scratch.sh path --issue {N}   # every later attempt
 git diff --name-only origin/main...HEAD > "{dir}/files.txt"
 git diff origin/main...HEAD > "{dir}/diff.txt"
+git rev-parse HEAD > "{dir}/attempt{attempt}.head"   # the head this cycle reviews; step (g) reads it
 <skill-base-dir>/../../scripts/review-route.sh check \
   --files "{dir}/files.txt" \
   --diff-lines {diff.txt line count} --prescan-categories "<HIGH categories>"
@@ -268,7 +268,9 @@ time should a cycle ever raise a real suspicion about how `nature` is assigned.
 
 e. **If any fixes were applied this cycle**: commit `fix({scope}): address review
 cycle {cycle} findings` (scope: `execute-protocol.md` § *Resolving `{scope}`*),
-`git push`, re-run the CI-monitor sub-step (wait for green, auto-fix via `ci-fixer`).
+`git push`. A CI failure already known goes into this **same commit**. Then stop
+the old head's CI wait, start one on the new head, and begin the next cycle at
+once (`ci-monitor-protocol.md` § *Run CI and the review together*).
 
 <!-- budget-check-site: review-cycle -->
 **Context budget, every cycle (#1057)** — the loop is where a golem grows most:
@@ -431,6 +433,9 @@ pins the table.
 and composes with the termination test below in one direction each:
 
 - **`stop` + green + clean** → terminate normally (below).
+- **`stop` + clean, but the head moved** (a CI fix, or a deferrable you fixed) →
+  **not** a dead-end: no reviewer saw that commit. Push it and run another
+  trip, `attempt++` **without** `cycle++`; `attempt_cap` still bounds it (#1603).
 - **`stop` + not clean** → the **dead-end** path at the end of this step. Never
   merge an unclean PR because the predicate said reviewers were done.
 - **`continue` + clean** → keep going and re-run — without `cycle++`: `C3` is
@@ -450,12 +455,28 @@ termination even when crashed cycles are not charging `cap`.
 g. **Terminate the loop — green + clean** when ALL of the following hold:
 
 - `clean` is true (no blocking findings remain), **and**
-- CI is green, **and**
+- CI is green — a clean cycle often finishes first, so wait here for the
+  waiter; if it is red, fix, push, and take the *head moved* bullet above — **and**
 - every PR comment is resolved-or-deferred (none left unaddressed), **and**
 - `budget_exhausted` is false — the cycle was **complete** (no dimension in
   `dimensions_skipped`), **and**
 - the convergence predicate returned `verdict=stop` (step f) — so a `C3` narrow-
-  surface zero re-runs instead of terminating.
+  surface zero re-runs instead of terminating, **and**
+- CI and the review judged the **same head**, the one to be merged (#1603).
+
+Do not judge that list from memory. Run the check, which reads the evidence:
+
+```bash
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} \
+  --ci-out {ci_out} --result "{dir}/attempt{attempt}.json" --verdict {verdict}
+# -> ready=true|false  reasons=…  review=exact|rebased|none
+```
+
+`{head}` is the literal pushed SHA; `{ci_out}` is the output file of the
+background task that ran `ci-wait.sh`. Exit `0` → hand to the merge gate. Exit
+`1` → act on `reasons=`: `ci-*` means wait for or fix CI on this head;
+`review-other-head` means another trip. Exit `3` → the evidence is missing:
+re-run the wait or the cycle that should have produced it, never merge.
 
 The harness already folds the last clause into `clean` (a budget-truncated cycle
 returns `clean: false` even when the dimensions that *did* run found nothing), so
@@ -475,7 +496,8 @@ merges directly.
 
 Otherwise advance the counters (step (f): `cycle` only on `charged=true`); if
 the predicate returned `verdict=stop` (whether at the cap
-or on a convergence signal) and the PR is **not** green + clean, this is a
+or on a convergence signal) and the review is **not** clean, or CI is red and
+`ci-fixer` cannot fix it, this is a
 **dead-end** (`orchestrate/autonomy-levels.md` § dead-end rule; #181).
 **STOP at every level, L4 included** — the merge invariant forbids merging an
 unclean PR, so there is nothing safe to auto-decide. Emit the **dead-end summary

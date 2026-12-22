@@ -58,7 +58,8 @@ removed in #215 (and GitHub's `gh pr merge --auto` / the harness's
 <!-- contract: ship-merge-invariant -->
 
 **The merge invariant (all levels, including L4).** Never merge unless CI is green
-**and** the PR review loop terminated clean. If either fails and cannot be
+**and** the PR review loop terminated clean, both on the exact head being merged
+(`scripts/merge-ready.sh`, #1603). If either fails and cannot be
 mechanically resolved, it is a **dead-end** (see `orchestrate/autonomy-levels.md`
 § dead-end rule and #181): park the PR, emit the dead-end summary, and wait for a
 human — **even at L4**. The level decides whether merging needs a human keystroke,
@@ -294,8 +295,9 @@ same file continues straight into the post-PR half below.
 1. **After the PR is open — Companion file**: the rest of Option 1 lives in
    `execute-protocol.md` § *Option 1 — Branch + PR: after the PR is open* — load
    it now. It carries, in order: **monitor CI + multi-cycle review loop + file
-   deferred findings** (full protocol in `ci-review-protocol.md`; always runs
-   before any merge) → the **level-aware merge gate** (the merge invariant is
+   deferred findings** (CI and the review start together on every push, #1603;
+   full protocol in `ci-review-protocol.md`; always runs before any merge)
+   → the **level-aware merge gate** (the merge invariant is
    checked first at every level incl. L4 — a not-green-and-clean loop is a
    **dead-end** that parks the PR and waits for a human; with the invariant
    satisfied, **L3–L4** load `merge-step.md`: head-pinned squash, rebase-retry

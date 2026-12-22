@@ -81,3 +81,6 @@ run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"
 # Its merge-queue half: plugins/workflow/scripts/ci-full-run.sh, the full run the
 # ship merge step requires on the merge head.
 run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-run.sh"
+# The other half of the same step (#1603): CI and the review run concurrently, so
+# merge-ready.sh checks that both passed on the exact head being merged. ~1s.
+run_stage "merge readiness on the exact head" bash "$SCRIPT_DIR/validate-merge-ready.sh"

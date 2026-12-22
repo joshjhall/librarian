@@ -108,7 +108,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
 1. **Monitor CI, run the multi-cycle review loop, and file deferred findings**
    — **Companion file**: `ci-review-protocol.md` in this skill directory carries
    the full protocol for these three post-PR-creation steps. This loop always
-   runs before any merge — there is no path that skips it. In brief:
+   runs before any merge — there is no path that skips it. The CI wait and the
+   review cycle **start together on every push** (#1603;
+   `ci-monitor-protocol.md` § *Run CI and the review together*). In brief:
 
    - **Monitor CI and remediate failures** (advisory; `ci-fixer` caps fixes at 3
      attempts per check). An L3–L4 run always waits. Run `scripts/ci-wait.sh
@@ -126,9 +128,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      CI-config denylist), pushing, and re-polling. Its `args` are the ci-fixer
      `checks` shape (`ci-review-protocol.md`), **not** the review keys below.
 
-   - **Multi-cycle PR review loop** (after green CI) — re-run the `workflow.js`
+   - **Multi-cycle PR review loop** (alongside CI) — re-run the `workflow.js`
      harness (`phase: "pr-cycle"`) folding in open PR comments, resolve `blocking`
-     / file `deferrable`, commit + push + re-check CI each cycle, terminate when
+     / file `deferrable`, commit + push each cycle with any known CI fix, terminate when
      clean + green + every comment resolved-or-deferred **and** the convergence
      predicate says stop (ceiling `REVIEW_MAX_CYCLES`; #596). Its `args` keys:
 
@@ -157,7 +159,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
 1. **Merge gate — level-aware, merge on green CI + clean review.** Reached only
    once the loop above **terminated green + clean** (CI green, `clean` true, every
    PR comment resolved-or-deferred). This is the **routine-gate merge** — merge
-   *because* CI is green AND the review loop ran AND came back clean.
+   *because* CI is green AND the review loop ran AND came back clean, **on the
+   same head**: `scripts/merge-ready.sh` printed `ready=true` for it (#1603).
 
    **The merge invariant is checked first, at every level (incl. L4):** if the
    loop did **not** reach green + clean — CI still red after `ci-fixer`'s cap, an
