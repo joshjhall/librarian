@@ -40,6 +40,7 @@ reconstruct it afterwards.
 | 2026-12-21 | #1551 | 178389                      | 101            | 4   | state file, findings, call sites    |
 | 2026-12-22 | #1551 | 180768                      | 103            | 3   | state file, tally, review protocol  |
 | 2026-12-22 | #1332 | 193724                      | 110            | 3   | skills, state, plan, diff, CI data  |
+| 2026-12-22 | #1332 | 258456                      | 147            | 4   | skills, state, plan, diff, reviews  |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
