@@ -187,6 +187,7 @@ def test_words(command, expected):
         "[[ x ]] > f",
         # Only the keyword starts a test, not an argument spelled like it.
         "a '[[' > f",
+        "function f a [[ > f",
         "a [[ > f",
         "'[[' > f",
         "a `b # c` > f",
@@ -230,6 +231,8 @@ def test_redirect_to_a_file_writes(command):
         "time [[ a > b ]]",
         "time -p [[ a > b ]]",
         r'a "`b \"c > d\"`"',
+        r'a "${x:-`b \"c > d\"`}"',
+        r"a `b \\> f`",
         "[[ x &&\n a > b ]]",
         "[[ x\n&& a > b\n]]",
         "[[ ( a > b ) ]]",
@@ -294,7 +297,8 @@ def test_heredoc_bodies_are_skipped(command, expected):
 
 
 @pytest.mark.parametrize(
-    "keyword", ["if", "elif", "while", "until", "then", "else", "do", "!", "{"]
+    "keyword",
+    "if,elif,while,until,then,else,do,!,{,time,time -p,coproc,function f {".split(","),
 )
 def test_a_keyword_can_precede_a_test_or_case(keyword):
     assert not writes(f"{keyword} [[ a > b ]]")
@@ -336,6 +340,29 @@ def test_heredocs_without_an_end_are_searched_for_a_limited_number_of_times(
 
 def test_ordinary_nesting_is_read_to_the_bottom():
     assert ["rm", "x"] in words("a $(" * 40 + "rm x" + ")" * 40)
+
+
+def test_backticks_count_toward_the_depth_limit():
+    def nested(levels, inner):
+        return words("a $(" * levels + inner + ")" * levels)
+
+    assert ["b"] in nested(seg.MAX_DEPTH - 1, "`b`")
+    assert ["b"] not in nested(seg.MAX_DEPTH, "`b`")
+    assert ["c"] in nested(seg.MAX_DEPTH - 2, "`b $(c)`")
+    assert ["c"] not in nested(seg.MAX_DEPTH - 1, "`b $(c)`")
+
+
+def test_the_words_before_a_keyword_are_not_reread(monkeypatch):
+    class Counted(frozenset):
+        lookups = 0
+
+        def __contains__(self, word):
+            Counted.lookups += 1
+            return super().__contains__(word)
+
+    monkeypatch.setattr(seg, "BEFORE_KEYWORD", Counted(seg.BEFORE_KEYWORD))
+    seg.split_commands("function case " * 500)
+    assert 0 < Counted.lookups <= 1000
 
 
 @pytest.mark.parametrize("sibling", ["$(b)", "`b`", "${x}", '"${x}"', "<(b)", "$((1))"])

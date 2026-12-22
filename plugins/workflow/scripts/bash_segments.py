@@ -56,14 +56,6 @@ def split_commands(command: str) -> list[Segment]:
     return scanner.segments
 
 
-def only_keywords(words: list[str]) -> bool:
-    """Whether a `[[` or `case` after these words is still a keyword."""
-    return all(
-        word in BEFORE_KEYWORD or words[max(i - 1, 0) : i] == ["function"]
-        for i, word in enumerate(words)
-    )
-
-
 class _Scanner:
     def __init__(self, text: str) -> None:
         self.text = text
@@ -83,13 +75,14 @@ class _Scanner:
         words: list[str] = []
         writes = False
         in_test = False  # inside `[[ ... ]]`, where operators are words
+        keyword_next = True  # a `[[` or `case` here would be a keyword
         open_cases = 0  # `case` without its `esac`: a `)` may end a pattern
 
         def flush() -> None:
-            nonlocal words, writes
+            nonlocal words, writes, keyword_next
             if words or writes:
                 self.segments.append(Segment(words, writes))
-            words, writes = [], False
+            words, writes, keyword_next = [], False, True
 
         while self.pos < len(self.text):
             char = self.text[self.pos]
@@ -125,7 +118,7 @@ class _Scanner:
                 start = self.pos
                 word = self.word()
                 raw = self.text[start : self.pos]
-                if raw in ("[[", "case") and only_keywords(words):
+                if raw in ("[[", "case") and keyword_next:
                     in_test = in_test or raw == "[["
                     open_cases += raw == "case"
                 elif raw == "]]":
@@ -136,6 +129,8 @@ class _Scanner:
                 if not (
                     raw.isdigit() and self.text[self.pos : self.pos + 1] in ("<", ">")
                 ):
+                    if word not in BEFORE_KEYWORD and words[-1:] != ["function"]:
+                        keyword_next = False
                     words.append(word)
                 if raw == "in" and words[-3:-2] == ["case"] and open_cases:
                     flush()
@@ -173,7 +168,7 @@ class _Scanner:
         is literal but a double quote still opens a nested string.
         """
         if in_string and (self.at("'") or self.at("$'")):
-            self.expand(out, in_string)
+            self.expand(out)
         elif self.at("'"):
             end = self.find_or_end("'", self.pos + 1)
             out.append(self.text[self.pos + 1 : end])
