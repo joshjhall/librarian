@@ -88,6 +88,29 @@ test_arm_gitlab_reads_merge_when_pipeline_succeeds() {
     assert_no_field_violations
 }
 
+# #1603: `unarmed` permits a push, so an unread answer must never become one.
+test_armed_gitlab_needs_both_fields() {
+    glab_cases_runnable || return 0
+    local row want body out rc
+    for row in '0 unarmed|{"state":"opened","merge_when_pipeline_succeeds":false}' \
+        '1 armed|{"state":"opened","merge_when_pipeline_succeeds":true}' \
+        '1 merged|{"state":"merged","merge_when_pipeline_succeeds":false}' \
+        '0 unarmed|{"state":"closed","merge_when_pipeline_succeeds":false}' \
+        '3 |{"state":"locked","merge_when_pipeline_succeeds":false}' \
+        '3 |{"state":"opened"}' \
+        '3 |{"merge_when_pipeline_succeeds":false}' \
+        '3 |{"iid":7}'; do
+        want="${row%%|*}"
+        body="${row#*|}"
+        reset_logs
+        printf '%s\n' "$body" >"$SB/glab_mr"
+        rc=0
+        out="$(mq armed 7 --platform gitlab 2>/dev/null)" || rc=$?
+        assert_equals "$want" "$rc $(kv "$out" state)" "GitLab: $body"
+    done
+    assert_no_field_violations
+}
+
 # AC5 (GitLab half): no server-side rebase is requested. The GitHub half and the
 # greps of merge-queue.sh itself are test_never_server_side_rebase (50-arm.sh).
 test_never_server_side_rebase_gitlab() {
@@ -208,7 +231,7 @@ STUB
     assert_contains "$out" "Failed:  0" "and nothing failed"
     # The skip-reason text names glab/GitLab, so key on the DESCRIPTION before it.
     skips="$(printf '%s\n' "$out" | command grep ' \.\.\. .*SKIP' || true)"
-    stray="$(printf '%s\n' "$skips" | command grep -vE '^  (classify \(GitLab\)|native \(GitLab\)|arm \(GitLab\)|no server-side rebase \(GitLab\)|glab stub:|python3 absent:)' || true)"
+    stray="$(printf '%s\n' "$skips" | command grep -vE '^  (classify \(GitLab\)|native \(GitLab\)|arm \(GitLab\)|armed \(GitLab\)|no server-side rebase \(GitLab\)|glab stub:|python3 absent:)' || true)"
     assert_equals "" "$stray" "every skipped case is a GitLab/glab-stub case"
     # One skip per case defined in this file — this one included, as the child.
     assert_equals "$(command grep -c '^test_[a-z0-9_]*() {$' "$SCRIPT_DIR/merge-queue/60-gitlab.sh")" \

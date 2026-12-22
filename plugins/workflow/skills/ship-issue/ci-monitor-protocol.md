@@ -1,16 +1,11 @@
 # Next Issue — CI Monitor Protocol
 
 Companion to `ship-issue/ci-review-protocol.md`, split out of it in #973 when
-that file passed its prose budget. It carries the **first half** of the Option 1
-post-creation sequence: monitoring CI checks after the PR is created, triaging
-failures, and driving the `ci-fixer` harness. The **second half** — the
-multi-cycle PR review loop and finding classification — stays in
+that file passed its prose budget. It carries monitoring CI checks after the PR
+is created, triaging failures, and driving the `ci-fixer` harness. The
+multi-cycle PR review loop and finding classification stay in
 `ci-review-protocol.md`; filing deferred findings is `deferred-findings.md`.
-
-The split is along the seam the protocol already had: CI must be green *before*
-the review loop starts, so the two halves are sequential phases that share only
-that boundary, not interleaved concerns. Load this one when CI is red or
-unfinished; load the other when it is green.
+Load both when the PR opens: the two run side by side (next section).
 
 Environment variables (`LIBRARIAN_CI_WAIT_TIMEOUT`,
 `LIBRARIAN_CI_WAIT_MAX_EXTENSIONS`, `LIBRARIAN_CI_INFRA_STEPS`,
@@ -22,6 +17,48 @@ Variables.
 **call** — set it and it provably takes effect. The `LIBRARIAN_CI_INFRA_*` pair
 is **agent-interpreted**: no script reads it, and it takes effect only because
 you honor it while triaging below (#588).
+
+## Run CI and the review together (#1603)
+
+The review harness reads the diff and never reads a CI result, so waiting for
+green before each cycle paid one full CI run per cycle for nothing.
+
+<!-- contract: ci-review-concurrent -->
+
+**On every push** (the PR opening, and each step (e) push) start two background
+items, each registered with `golem-work.sh` (`golem/background-work.md`): the CI
+wait on the pushed SHA, then the review cycle. **Do not wait for CI** before
+starting the review. Then act on whichever reports first:
+
+| First to report | Do |
+| --- | --- |
+| CI green | Note it. The review decides what happens next. |
+| CI red | Triage now (step c): fetch logs, classify, re-run an infra flake. **Do not edit**, commit, or start `ci-fixer` until the harness returns, because its reviewers read this working tree. Then fix CI with the cycle's findings, in the **same commit**. |
+| Review with fixes to make | Make them, adding a CI failure that is already known. Do not wait for a CI run still in flight: the push supersedes it. |
+| Review clean | Wait for CI. Green → step (g). Red → fix and push; that head is unreviewed, so it needs another cycle even after `verdict=stop`. |
+
+**A push supersedes the old head's CI wait.** `TaskStop` that waiter and
+`finish` its registry item: pinned to a head the PR no longer has, it would stay
+pending to its ceiling. Never act on a result whose `head=` is not the current
+one.
+
+**Check before every push to an open PR** that the forge will not merge it by
+itself. A resumed session cannot remember whether an earlier one armed it:
+
+```bash
+<skill-base-dir>/../../scripts/merge-queue.sh armed {pr}
+```
+
+Push on exit `0`. On exit `1`, disarm first (`merge-step.md` step 5; `merged`
+means the work already landed). On exit `3`, retry once, then dead-end.
+On GitLab `armed` cannot see merge-train membership, so with
+`native=gitlab-merge-train` a push to an MR that was, or may have been, put on
+the train is a dead-end whatever it prints.
+
+Merging still needs both halves on one head. `scripts/merge-ready.sh` checks
+that (`ci-review-protocol.md` step g).
+
+<!-- contract: end-ci-review-concurrent -->
 
 ## Monitor CI and remediate failures
 
@@ -97,7 +134,7 @@ slow CI run never blocks indefinitely):
 
   | exit | Do |
   | --- | --- |
-  | `0` | CI green — continue to step b. |
+  | `0` | CI green on `head=` — step b. |
   | `1` | A check failed (or was cancelled) — triage in step c. |
   | `8` | `checkpoint` (L1–L2 only): prompt — **Cut short** (stop waiting; proceed to labeling, noting CI was still pending) or **Extend** (re-run with `--elapsed-min {elapsed_min} --extensions-used {extensions_used+1}`). |
   | `9` | `stop` at the ceiling — proceed to the completion summary with a STOP note ("CI still pending after `{ceiling_min}` min — not waited further"), mirroring the L3–L4 CI-failure STOP below. |
@@ -142,9 +179,9 @@ slow CI run never blocks indefinitely):
   command-testable condition each have a bounded waiter with this same exit
   contract: see `waiting-on-things.md`.
 
-b. **If all checks pass** (CI green): inform the user and proceed to the
-multi-cycle review loop below; green CI is one half of the merge invariant, and
-the merge gate (SKILL.md Step 4) fires only once the review loop is also clean.
+b. **If all checks pass** (CI green): inform the user and keep the output file.
+Green CI is one half of the merge invariant; the merge gate (SKILL.md Step 4)
+fires only once the review loop, already running, is also clean on this head.
 
 c. **If checks fail — triage infra-flake vs real regression FIRST**
 (classification, not a new retry layer). Before handing anything to
@@ -244,8 +281,8 @@ iteration counter by hand.
   - For each result with `fixed: true`: stage its `files_changed`, then make
     one commit `fix({scope}): {summary}` (`{scope}` per `execute-protocol.md`
     § *Resolving `{scope}`* — never a literal `ci`; combine multiple fixed checks into a
-    single commit when convenient), `git push`, and go back to (a) to
-    re-check CI. **Before staging, hard-filter `files_changed` against the
+    single commit, and with this cycle's review fixes), `git push`, and go back
+    to (a) and to a new review cycle on that head. **Before staging, hard-filter `files_changed` against the
     CI-config denylist** — drop any path matching `.github/workflows/`,
     `.gitlab-ci.yml`, `.github/actions/`, or `*/action.yml`. The `ci-fixer`
     agent is instructed not to touch CI config, but it has tree-wide edit

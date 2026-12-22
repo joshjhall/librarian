@@ -93,6 +93,8 @@ reconstruct it afterwards.
 | 2026-12-22 | #1414 | 187934                      | 107            | 2   | state, issue, main commit, suite    |
 | 2026-12-22 | #1611 | 247530                      | 141            | 4   | state, issue, ship docs, tally      |
 | 2026-12-22 | #1611 | 179777                      | 102            | 2   | state file, tally, PR, merge step   |
+| 2026-12-22 | #1603 | 227881                      | 130            | 2   | state, issue, diff, ship skill      |
+| 2026-12-22 | #1603 | 338349                      | 193            | 2   | state, issue, tally, review docs    |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy

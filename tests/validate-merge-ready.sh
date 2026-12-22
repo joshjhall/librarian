@@ -1,0 +1,485 @@
+#!/usr/bin/env bash
+# merge-ready.sh — the merge invariant on the exact head (issue #1603).
+#
+# PR CI and the review cycle run concurrently, so "both judged the same commit"
+# is no longer implied by their order. Each case below is a state the concurrent
+# flow can reach. The two that motivated the script:
+#   a CI fix pushed after a clean review   -> green CI, but on an unreviewed head
+#   a clean review of a head CI never finished on
+# The last tests pin that the ship-issue protocol runs the check before it merges.
+#
+# Pure bash + git + jq via `command`. bash-3.2 clean, BSD clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+MR="$REPO_ROOT/plugins/workflow/scripts/merge-ready.sh"
+SHIP="$REPO_ROOT/plugins/workflow/skills/ship-issue"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "merge-ready.sh exact-head merge invariant (#1603)"
+
+SANDBOX="$(command mktemp -d)"
+trap 'command rm -rf "$SANDBOX"' EXIT
+
+A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+CI="$SANDBOX/ci.out"
+RES="$SANDBOX/attempt1.json"
+
+# ci <result> <head> — a finished waiter's output, stderr mixed in as the
+# harness's background-task file has it.
+ci() {
+    command printf 'ci-wait: PR head is x, not the expected y\nresult=%s\nverdict=-\nelapsed_min=7\nhead=%s\nrequired_verified=-\n' "$1" "$2" >"$CI"
+}
+# review <clean> <budget_exhausted> <head> [blocking-json]
+review() {
+    command printf '%s\n' "$3" >"$SANDBOX/attempt1.head"
+    command printf '{"blocking":%s,"deferrable":[],"clean":%s,"budget_exhausted":%s}\n' "${4:-[]}" "$1" "$2" >"$RES"
+}
+RC=0
+OUT=""
+run() {
+    RC=0
+    OUT="$("$MR" check --ci-out "$CI" --result "$RES" "$@" 2>&1)" || RC=$?
+}
+val() { command printf '%s\n' "$OUT" | command sed -n "s/^$1=//p"; }
+
+test_same_head_is_ready() {
+    ci pass "$A"
+    review true false "$A"
+    run --head "$A" --verdict stop
+    assert_exit 0 "$RC" "green CI and a clean review on the merge head"
+    assert_equals "true" "$(val ready)" "ready"
+    assert_equals "" "$(val reasons)" "no reasons"
+    assert_equals "exact" "$(val review)" "the review covers this exact head"
+}
+
+test_ci_fix_after_clean_review_is_not_ready() {
+    ci pass "$B"
+    review true false "$A"
+    run --head "$B" --verdict stop
+    assert_exit 1 "$RC" "the CI fix is a commit no reviewer saw"
+    assert_equals "review-other-head" "$(val reasons)" "only the review is stale"
+}
+
+test_ci_of_previous_head_is_not_ready() {
+    ci pass "$A"
+    review true false "$B"
+    run --head "$B" --verdict stop
+    assert_exit 1 "$RC" "green CI on the previous push does not cover this head"
+    assert_equals "ci-other-head" "$(val reasons)" "only CI is stale"
+}
+
+test_each_failed_half() {
+    local r
+    for r in fail pending timeout head-moved; do
+        ci "$r" "$A"
+        review true false "$A"
+        run --head "$A" --verdict stop
+        assert_exit 1 "$RC" "CI result=$r is not green"
+        assert_equals "ci-not-green" "$(val reasons)" "CI result=$r names CI"
+    done
+    ci pass "$A"
+    command sed 's/^required_verified=-$/required_verified=0/' "$CI" >"$CI.0"
+    review true false "$A"
+    run --head "$A" --verdict stop --ci-out "$CI.0"
+    assert_equals "1 ci-required-unverified" "$RC $(val reasons)" "a pass that never saw the required check"
+    review false false "$A"
+    run --head "$A" --verdict stop
+    assert_equals "1 review-not-clean" "$RC $(val reasons)" "an unclean review"
+    review true false "$A" '[{"title":"x"}]'
+    run --head "$A" --verdict stop
+    assert_equals "1 review-not-clean" "$RC $(val reasons)" "clean:true beside a blocking finding"
+    review true true "$A"
+    run --head "$A" --verdict stop
+    assert_equals "1 review-partial" "$RC $(val reasons)" "a budget-truncated review"
+    review true false "$A"
+    run --head "$A" --verdict continue
+    assert_equals "1 review-not-converged" "$RC $(val reasons)" "a clean cycle the predicate did not accept (C3)"
+}
+
+test_every_ci_file_must_hold() {
+    review true false "$A"
+    ci pass "$A"
+    command cp "$CI" "$CI.wait"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "0 true" "$RC $(val ready)" "two passes on this head"
+    command sed 's/^required_verified=-$/required_verified=0/' "$CI" >"$CI.wait"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "1 ci-required-unverified" "$RC $(val reasons)" "a full run does not excuse an unverified check"
+    ci fail "$A"
+    command cp "$CI" "$CI.wait"
+    ci pass "$A"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "1 ci-not-green" "$RC $(val reasons)" "one red file among two"
+    command cp "$CI" "$CI.pass"
+    command cp "$CI.wait" "$CI"
+    run --head "$A" --verdict stop --ci-out "$CI.pass"
+    assert_equals "1 ci-not-green" "$RC $(val reasons)" "the red file first: a later pass does not replace it"
+    ci pass "$B"
+    command cp "$CI" "$CI.wait"
+    ci pass "$A"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "1 ci-other-head $B" "$RC $(val reasons) $(val ci_head)" "one file for another head"
+}
+
+test_sha256_heads_are_accepted() {
+    local h="$A${A%????????????????}"
+    ci pass "$h"
+    review true false "$h"
+    run --head "$h" --verdict stop
+    assert_equals "0 true" "$RC $(val ready)" "a 64-char head"
+    run --head "${h}aa" --verdict stop
+    assert_exit 2 "$RC" "a 66-char head"
+}
+
+test_every_reason_is_listed() {
+    ci fail "$B"
+    review false true "$B"
+    run --head "$A" --verdict continue
+    assert_exit 1 "$RC" "nothing holds"
+    assert_equals "ci-not-green,ci-other-head,review-not-clean,review-partial,review-not-converged,review-other-head" \
+        "$(val reasons)" "every failed condition, not just the first"
+}
+
+test_unreadable_evidence_is_exit_3() {
+    ci pass "$A"
+    review true false "$A"
+    command rm -f "$SANDBOX/attempt1.head"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "no record of the reviewed head"
+    review true false "$A"
+    run --head "$A" --verdict stop --ci-out "$SANDBOX/absent"
+    assert_exit 3 "$RC" "no CI output file"
+    command printf '%s\n' "$A" >"$SANDBOX/attempt9.head"
+    run --head "$A" --verdict stop --result "$SANDBOX/attempt9.json"
+    assert_exit 3 "$RC" "a cycle that wrote its head but no result"
+    review true false "$A"
+    command touch -t 202001010000 "$RES"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "a head recorded after the result was written: the re-run left a stale result"
+    review true false "abc123"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "an abbreviated reviewed head"
+    review true false "$A"
+    command printf '{"clean":true}\n' >"$RES"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "a result without budget_exhausted is not a cycle result"
+    # Each breaks ONE field, so no other guard can refuse it first.
+    local bad
+    for bad in '{"clean":true,"budget_exhausted":false}' \
+        '{"clean":true,"budget_exhausted":false,"blocking":null}' \
+        '{"clean":"true","budget_exhausted":false,"blocking":[]}' \
+        '{"clean":true,"budget_exhausted":"false","blocking":[]}'; do
+        command printf '%s\n' "$bad" >"$RES"
+        run --head "$A" --verdict stop
+        assert_exit 3 "$RC" "malformed cycle result: $bad"
+    done
+    command printf 'not json\n' >"$RES"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "a result that is not JSON"
+    review true false "$A"
+    command printf 'result=pass\n' >"$CI"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "CI output with no head"
+    command printf 'result=fail\nhead=%s\nresult=pass\nhead=%s\n' "$A" "$A" >"$CI"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "two waits in one file are ambiguous"
+    assert_not_contains "$OUT" "ready=true" "unreadable evidence never prints ready"
+}
+
+# The evidence is these two scripts' stdout, so read what their own emit prints.
+# produce <script> [required_n] [source] — what that script's own emit prints for
+# a pass on $A.
+produce() {
+    (
+        # shellcheck disable=SC2034  # read by the sliced emit
+        verdict=- elapsed=7 ext_used=0 ceiling=45 source="${3:-checks}" head="$A" required_n="${2:-0}" count=2
+        elapsed() { command printf 7; }
+        eval "$(command sed -n '/^emit() {/,/^}/p' "$REPO_ROOT/plugins/workflow/scripts/$1.sh")"
+        emit pass reused 1 0
+    )
+}
+test_reads_the_real_producers() {
+    local s
+    review true false "$A"
+    for s in ci-wait ci-wait-gitlab; do
+        produce "$s" >"$CI"
+        run --head "$A" --verdict stop
+        assert_equals "0 true" "$RC $(val ready)" "$s.sh output is readable evidence"
+    done
+    produce ci-wait 1 checks >"$CI"
+    run --head "$A" --verdict stop
+    assert_equals "0 true" "$RC $(val ready)" "ci-wait.sh saw the required check"
+    produce ci-wait 1 actions >"$CI"
+    run --head "$A" --verdict stop
+    assert_equals "1 ci-required-unverified" "$RC $(val reasons)" "ci-wait.sh's own unverified spelling"
+    produce ci-wait >"$CI"
+    produce ci-full-run >"$CI.full"
+    run --head "$A" --verdict stop --ci-out "$CI.full"
+    assert_equals "0 true" "$RC $(val ready)" "ci-full-run.sh output beside a waiter's"
+    command cp "$CI.full" "$CI"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "a full run alone cannot show an unverified required check"
+}
+
+test_usage_errors_are_exit_2() {
+    ci pass "$A"
+    review true false "$A"
+    run --head "" --verdict stop
+    assert_exit 2 "$RC" "an empty --head is a failed substitution"
+    run --head abc --verdict stop
+    assert_exit 2 "$RC" "a short --head"
+    run --head "$A"
+    assert_exit 2 "$RC" "--verdict is required"
+    run --head "$A" --verdict stop --rebased ""
+    assert_exit 2 "$RC" "an empty --rebased is not an omitted one"
+    run --head "$A" --verdict stop --force
+    assert_exit 2 "$RC" "an unknown flag"
+    run --head "$A" --verdict "done"
+    assert_exit 2 "$RC" "a verdict review-convergence.sh never prints"
+    run --head "$A" --verdict stop --rebased --output=x
+    assert_exit 2 "$RC" "a git option passed as the base"
+    run --head "$A" --verdict stop --result "$SANDBOX/attempt1"
+    assert_exit 2 "$RC" "a --result the .head path cannot be derived from"
+    RC=0
+    OUT="$("$MR" check --head "$A" --result "$RES" --verdict stop 2>&1)" || RC=$?
+    assert_exit 2 "$RC" "no --ci-out at all"
+    assert_not_contains "$OUT" "ready=true" "a clean review with no CI evidence is never ready"
+    RC=0
+    "$MR" --head "$A" >/dev/null 2>&1 || RC=$?
+    assert_exit 2 "$RC" "no check subcommand"
+}
+
+# --- --rebased, on a real repo ----------------------------------------------
+GIT_SCRUB=(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY)
+g() {
+    command env "${GIT_SCRUB[@]/#/-u}" git -C "$SANDBOX/repo" -c user.name=t -c user.email=t@t \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+sha() { g rev-parse "$1"; }
+run_in_repo() {
+    RC=0
+    OUT="$(cd "$SANDBOX/repo" && command env "${GIT_SCRUB[@]/#/-u}" \
+        "$MR" check --ci-out "$CI" --result "$RES" "$@" 2>&1)" || RC=$?
+}
+# repo — main at one commit, `work` changing shared.txt's first line.
+repo() {
+    command rm -rf "$SANDBOX/repo"
+    command mkdir "$SANDBOX/repo"
+    g init -q -b main
+    command printf '1\n2\n3\n4\n5\n6\n7\n8\n9\n' >"$SANDBOX/repo/shared.txt"
+    command printf 'x\n' >"$SANDBOX/repo/other.txt"
+    g add -A
+    g commit -q -m base
+    g checkout -q -b work
+    command printf 'ONE\n2\n3\n4\n5\n6\n7\n8\n9\n' >"$SANDBOX/repo/shared.txt"
+    g commit -q -am work
+    OLD="$(sha work)"
+    g checkout -q main
+}
+# advance — commit main's pending edit, then rebase work onto it.
+advance() {
+    g commit -q -am advance
+    g checkout -q work
+    g rebase -q main >/dev/null 2>&1
+    NEW="$(sha work)"
+}
+
+test_rebase_over_disjoint_files_carries_the_review() {
+    repo
+    command printf 'y\n' >"$SANDBOX/repo/other.txt"
+    advance
+    ci pass "$NEW"
+    review true false "$OLD"
+    run_in_repo --head "$NEW" --verdict stop --rebased main
+    assert_equals "0 rebased" "$RC $(val review)" "the branch's own change is unchanged"
+    run_in_repo --head "$NEW" --verdict stop
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "without --rebased the head must match exactly"
+}
+
+test_rebase_over_a_shared_file_needs_a_new_review() {
+    repo
+    # Line 9: the hunk is identical after the rebase, only the file around it moved.
+    command printf '1\n2\n3\n4\n5\n6\n7\n8\nNINE\n' >"$SANDBOX/repo/shared.txt"
+    advance
+    ci pass "$NEW"
+    review true false "$OLD"
+    run_in_repo --head "$NEW" --verdict stop --rebased main
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "the base advance touched a file this branch changes"
+}
+
+test_rebased_does_not_excuse_a_new_commit() {
+    repo
+    command printf 'y\n' >"$SANDBOX/repo/other.txt"
+    advance
+    command printf 'fix\n' >"$SANDBOX/repo/fix.txt"
+    g add -A
+    g commit -q -m "ci fix"
+    NEW="$(sha work)"
+    ci pass "$NEW"
+    review true false "$OLD"
+    run_in_repo --head "$NEW" --verdict stop --rebased main
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "a commit added on top of the rebase is unreviewed"
+    run_in_repo --head "$NEW" --verdict stop --rebased no-such-ref
+    assert_exit 3 "$RC" "a base git cannot resolve is unreadable evidence, not a match"
+}
+
+test_rebased_sees_an_ignored_submodule_bump() {
+    repo
+    command printf 'y\n' >"$SANDBOX/repo/other.txt"
+    advance
+    g update-index --add --cacheinfo "160000,$OLD,sub"
+    g commit -q -m "add gitlink"
+    local reviewed
+    reviewed="$(sha work)"
+    g update-index --cacheinfo "160000,$NEW,sub"
+    g commit -q -m "bump gitlink"
+    NEW="$(sha work)"
+    g config diff.ignoreSubmodules all
+    ci pass "$NEW"
+    review true false "$reviewed"
+    run_in_repo --head "$NEW" --verdict stop --rebased main
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "a submodule bump the repo's config hides is still unreviewed"
+}
+
+test_rebased_sees_a_base_edit_to_a_renamed_file() {
+    repo
+    g checkout -q work
+    g mv other.txt renamed.txt
+    g commit -q -m "pure rename"
+    local reviewed
+    reviewed="$(sha work)"
+    g checkout -q main
+    command printf 'x2\n' >"$SANDBOX/repo/other.txt"
+    advance
+    assert_equals "x2" "$(command cat "$SANDBOX/repo/renamed.txt")" "the rebase carried the base edit across the rename"
+    ci pass "$NEW"
+    review true false "$reviewed"
+    run_in_repo --head "$NEW" --verdict stop --rebased main
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "a base edit to a file this branch only renames"
+}
+
+test_rebased_ignores_diff_relative() {
+    repo
+    command printf 'y\n' >"$SANDBOX/repo/other.txt"
+    advance
+    command mkdir "$SANDBOX/repo/sub"
+    command printf 'a\n' >"$SANDBOX/repo/sub/f"
+    g add -A
+    g commit -q -m "sub"
+    local reviewed
+    reviewed="$(sha work)"
+    command printf 'fix\n' >"$SANDBOX/repo/fix.txt"
+    g add -A
+    g commit -q -m "unreviewed"
+    NEW="$(sha work)"
+    g config diff.relative true
+    ci pass "$NEW"
+    review true false "$reviewed"
+    RC=0
+    OUT="$(cd "$SANDBOX/repo/sub" && command env "${GIT_SCRUB[@]/#/-u}" \
+        "$MR" check --ci-out "$CI" --result "$RES" --head "$NEW" --verdict stop --rebased main 2>&1)" || RC=$?
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "a change outside the current directory is still unreviewed"
+}
+
+test_rebased_onto_the_branch_itself_is_exit_3() {
+    repo
+    g checkout -q work
+    command printf 'fix\n' >"$SANDBOX/repo/fix.txt"
+    g add -A
+    g commit -q -m "unreviewed"
+    NEW="$(sha work)"
+    ci pass "$NEW"
+    review true false "$OLD"
+    run_in_repo --head "$NEW" --verdict stop --rebased work
+    assert_exit 3 "$RC" "a base that already contains the head compares two empty diffs"
+}
+
+# --- The protocol runs the check --------------------------------------------
+# line_of <file> <fixed string> — first line number, empty when absent.
+line_of() { command grep -nF -- "$2" "$1" | command sed -n '1s/:.*//p'; }
+
+test_protocol_checks_before_merging() {
+    local ready merge
+    ready="$(line_of "$SHIP/merge-step.md" 'scripts/merge-ready.sh check')"
+    merge="$(line_of "$SHIP/merge-step.md" 'gh pr merge "$PR_NUM"')"
+    assert_not_empty "$ready" "merge-step.md runs merge-ready.sh"
+    assert_not_empty "$merge" "merge-step.md has the merge command"
+    assert_true "[ '${ready:-0}' -gt 0 ] && [ '${ready:-0}' -lt '${merge:-0}' ]" "the check comes before gh pr merge"
+    # The rebase path merges later, in the retry loop, and needs its own call.
+    local retry rebased
+    retry="$(line_of "$SHIP/merge-step.md" '## Rebase-retry on a moved base')"
+    rebased="$(line_of "$SHIP/merge-step.md" '--rebased')"
+    assert_true "[ '${retry:-0}' -gt 0 ] && [ '${rebased:-0}' -gt '${retry:-0}' ]" "the rebase-retry loop runs the check with --rebased"
+    assert_file_contains "$SHIP/ci-review-protocol.md" "scripts/merge-ready.sh check" "loop termination runs the check"
+    assert_file_contains "$SHIP/ci-review-protocol.md" 'attempt{attempt}.head' "step (a) records the reviewed head"
+}
+
+# An armed PR is merged by the forge, which cannot run merge-ready.sh.
+test_protocol_never_arms_past_the_check() {
+    local f="$SHIP/merge-step.md"
+    assert_file_contains "$f" "Arm on a native queue only, never on the lock path" "the lock path uses the pinned merge"
+    local check push step
+    check="$(line_of "$f" 'scripts/merge-queue.sh armed {pr} &&')"
+    push="$(line_of "$f" 'scripts/merge-queue.sh rebase {base}')"
+    assert_equals "$((${check:-0} + 1))" "$push" "the rebase push is chained on the armed check, not just after it"
+    # Step 5: the readiness check gates arm, and the disarm precedes a push.
+    step="$(command sed -n '/^1\. \*\*Arm on a native queue only/,/^1\. \*\*Re-check/p' "$f")"
+    # An absent marker makes each slice below the whole step, so pin both first.
+    assert_contains "$step" 'scripts/merge-queue.sh arm {pr} --head {head}' "step 5 arms on a pinned head"
+    assert_contains "$step" 'scripts/merge-queue.sh armed {pr}' "step 5 reads the disarm back"
+    assert_contains "${step%%merge-queue.sh arm \{pr\}*}" '`merge-ready.sh` check (§ *Merge, then prune*) exited `0`' "arm needs a passed check"
+    step="${step#*merge-queue.sh arm \{pr\}}"
+    assert_contains "${step%%merge-queue.sh armed \{pr\}*}" "--disable-auto" "disarm, then read it back"
+    assert_contains "${step#*merge-queue.sh armed \{pr\}}" 'Push only on exit `0`' "a push needs state=unarmed"
+    assert_file_not_contains "$f" '| step 5 with' "no rebase result leads to the arm step"
+    # Step 2: a failed arm may have put a GitLab MR on the train, so it never falls
+    # back to the lock path, whose step 4 pushes.
+    step="$(command sed -n '/^1\. \*\*Ask whether the forge serializes/,/^1\. \*\*Take the per-repo/p' "$f")"
+    assert_contains "$step" '`gitlab-merge-train` it is a dead-end' "a failed train arm never reaches the rebase push"
+}
+
+test_protocol_starts_the_review_without_waiting() {
+    local block
+    block="$(extract_contract ci-review-concurrent)"
+    assert_contains "$block" "Do not wait for CI" "the review starts on the push"
+    assert_contains "$block" "same commit" "a red CI fix joins the cycle's fixes"
+    assert_contains "$block" "scripts/merge-queue.sh armed {pr}" "no push lands on a PR the forge may merge itself"
+    assert_contains "$block" "Do not edit" "nothing edits the tree under running reviewers"
+    # The sentences that made the phases sequential.
+    local f
+    for f in ci-review-protocol.md ci-monitor-protocol.md execute-protocol.md; do
+        assert_file_not_contains "$SHIP/$f" "sequential phases" "$f no longer orders CI before review"
+        assert_file_not_contains "$SHIP/$f" "after green CI)" "$f no longer gates the loop on green CI"
+    done
+}
+# shellcheck disable=SC2034  # read by extract_contract in the sourced harness
+CONTRACT_SEARCH_ROOT="$REPO_ROOT/plugins"
+
+run_test test_same_head_is_ready "same head: ready"
+run_test test_ci_fix_after_clean_review_is_not_ready "a CI fix after a clean review needs a review"
+run_test test_ci_of_previous_head_is_not_ready "CI of the previous head does not count"
+run_test test_each_failed_half "each failed condition is refused by name"
+run_test test_every_ci_file_must_hold "every --ci-out must be a pass on this head"
+run_test test_sha256_heads_are_accepted "SHA-256 heads"
+run_test test_every_reason_is_listed "all reasons are listed"
+run_test test_unreadable_evidence_is_exit_3 "unreadable evidence fails loud"
+run_test test_usage_errors_are_exit_2 "usage errors"
+run_test test_rebase_over_disjoint_files_carries_the_review "rebase over disjoint files keeps the review"
+run_test test_rebase_over_a_shared_file_needs_a_new_review "rebase over a shared file does not"
+run_test test_rebased_does_not_excuse_a_new_commit "--rebased does not excuse a new commit"
+run_test test_rebased_sees_an_ignored_submodule_bump "--rebased sees a submodule bump the config hides"
+run_test test_rebased_sees_a_base_edit_to_a_renamed_file "--rebased sees a base edit to a renamed file"
+run_test test_rebased_ignores_diff_relative "--rebased compares the whole repo, not the current directory"
+run_test test_rebased_onto_the_branch_itself_is_exit_3 "--rebased onto the branch itself fails loud"
+run_test test_reads_the_real_producers "ci-wait.sh and ci-full-run.sh output is readable"
+run_test test_protocol_never_arms_past_the_check "the protocol never arms past the check"
+run_test test_protocol_checks_before_merging "the protocol checks before it merges"
+run_test test_protocol_starts_the_review_without_waiting "the protocol starts the review with CI"
+
+generate_report

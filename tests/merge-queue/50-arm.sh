@@ -115,6 +115,31 @@ test_arm_reads_back_and_rearms_once() {
     assert_equals true "$(kv "$out" armed)" "a 64-hex SHA-256 head is accepted"
 }
 
+# #1603: asked before pushing to a PR the forge may merge on its own.
+test_armed_reads_queue_and_auto_merge() {
+    local s out rc
+    for s in queued armed merged; do
+        reset_logs
+        arm_states "$s"
+        rc=0
+        out="$(mq armed 7 --platform github)" || rc=$?
+        assert_equals "1 $s" "$rc $(kv "$out" state)" "$s is not safe to push to"
+    done
+    reset_logs
+    arm_states unarmed
+    rc=0
+    out="$(mq armed 7 --platform github)" || rc=$?
+    assert_equals "0 unarmed" "$rc $(kv "$out" state)" "neither queued nor armed"
+    assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "it is read-only: nothing is armed"
+    : >"$SB/graphql_fail"
+    rc=0
+    out="$(mq armed 7 --platform github 2>/dev/null)" || rc=$?
+    assert_equals "3 " "$rc $(kv "$out" state)" "an unreadable answer is exit 3, never unarmed"
+    rc=0
+    mq armed --platform github >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "a missing PR number is a usage error"
+}
+
 # AC5 (GitHub half): no server-side rebase is requested. The GitLab half is
 # test_never_server_side_rebase_gitlab in 60-gitlab.sh, so this one still runs
 # on a host whose glab cases skip for want of python3.

@@ -94,6 +94,7 @@ the measured false-idles happened there.
 | --- | --- | --- |
 | `ship-issue` | pre-PR review harness (`pre-ship-validation.md` check #6) | `workflow` |
 | `ship-issue` | each cycle of the multi-cycle PR review loop | `workflow` |
+| `ship-issue` | the CI wait, open at the same time as that cycle (#1603) | `monitor` |
 | `ship-issue` | a backgrounded `git push` (runs the pre-push suite) | `bash` + `--pid` |
 | `ship-issue` | the backgrounded `ci-fixer` harness (`ci-review-protocol.md`) | `workflow` |
 | `golem` / `next-issue` | any phase that starts work outliving its turn | per the table above |

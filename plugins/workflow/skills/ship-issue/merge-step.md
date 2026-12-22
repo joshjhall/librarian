@@ -38,6 +38,21 @@ No file means CI is not tiered: skip this section.
 
 ## Merge, then prune
 
+**Check the head first (#1603).** CI and the review ran concurrently, so confirm
+both judged the commit you are about to merge:
+
+```bash
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} \
+  --ci-out {ci_out} --result {attempt_json} --verdict {verdict}
+```
+
+`{ci_out}` is the output file of the `ci-wait.sh` background task that passed on
+`{head}`. On a tiered repo add a second `--ci-out` with `ci-full-run.sh`'s:
+neither replaces the other. `{attempt_json}`
+and `{verdict}` come from the last review cycle (`ci-review-protocol.md` step g).
+Merge only on exit `0`. Otherwise go back to that step; a fix made after a failed
+full run always lands there, because its head is unreviewed.
+
 Merge the PR yourself (squash), then do the cleanup inline.
 
 **Decide `--delete-branch` on whether a worktree HOLDS the branch — not on
@@ -72,7 +87,9 @@ fi
 **Pinning the head (#1291).** Without `--match-head-commit`, a commit pushed
 between the CI verdict and the merge — a late CI-fix commit, a peer's push — would
 merge without CI ever judging it. A pin refusal means **the head moved**: re-run
-`ci-wait.sh` with `--expect-head` set to the new head and merge on *its* `head=`.
+`ci-wait.sh` with `--expect-head` set to the new head, then the `merge-ready.sh`
+check above for it. No reviewer has seen that commit, so expect
+`review-other-head` and another review cycle; a CI pass alone never merges it.
 Never drop the pin to get past the refusal. (GitLab: `glab mr merge {pr} --sha
 {head}`.)
 
@@ -179,9 +196,11 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    On `native=github-merge-queue` or `native=gitlab-merge-train`, skip the lock
    and the local rebase — the queue rebases and tests each entry itself. Arm
    (step 5) with the current `head=`, wait (step 6), re-classify, and stop
-   there. If that arm reads back `armed=false`, the forge did not enqueue the
-   PR: fall back to step 3 (the lock path) rather than waiting on a queue the
-   PR is not in.
+   there. If that arm reads back `armed=false` on `github-merge-queue`, the forge
+   did not enqueue the PR: run step 5's disarm check, then fall back to step 3
+   (the lock path) rather than waiting on a queue the PR is not in. On
+   `gitlab-merge-train` it is a dead-end: the MR may still be on the train, which
+   no read here can see, and step 4 would push to it.
 
 1. **Take the per-repo merge lock** (`native=none`; a failed probe also answers
    `none` — falling back to the lock is the safe direction):
@@ -200,10 +219,14 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    no such ancestor only `MERGE_QUEUE_LOCK_MAX_AGE` reaps it. Pass
    `--owner-pid {pid}` only for a pid that outlives this attempt.
 
-1. **Rebase locally and push with a lease:**
+1. **Check that nothing armed the PR, then rebase locally and push with a
+   lease.** An earlier session or a human may have armed it. Run `rebase` only
+   after `armed` exits `0`; otherwise disarm first (step 5), or on a second exit
+   `3` release and dead-end:
 
    ```bash
-   <skill-base-dir>/../../scripts/merge-queue.sh rebase {base}
+   <skill-base-dir>/../../scripts/merge-queue.sh armed {pr} &&
+     <skill-base-dir>/../../scripts/merge-queue.sh rebase {base}
    ```
 
    The push runs the pre-push suite — run this with `run_in_background` and
@@ -213,17 +236,20 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
    | `result=` | Next |
    | --------- | ---- |
-   | `rebased` | step 5 with `head=` |
-   | `up-to-date` | step 5 with `head=` (the forge's view was stale) |
+   | `rebased` | step 6 with `head=` |
+   | `up-to-date` | step 6 with `head=` (the forge's view was stale) |
    | `conflict` | release, dead-end — a real conflict is a human's call |
    | `empty-after-rebase`, `empty-branch` | release, dead-end — every commit is already upstream |
    | `push-refused` | release, dead-end — someone else pushed to this branch |
    | `signature-lost` | release, dead-end — nothing was pushed; fix signing |
    | `dirty`, `fetch-failed`, `signature-unreadable` | release, dead-end with the message |
 
-1. **Re-arm auto-merge and confirm it took.** On a tiered repo, the full run of
-   the post-rebase `head=` comes FIRST (§ *Full run first*). `arm` is only
-   reached on its exit 0, pinned to the same `head=`:
+1. **Arm on a native queue only, never on the lock path (#1603).** An armed PR
+   is merged by the forge, which cannot run `merge-ready.sh`, and it stays armed
+   when a later CI fix is pushed, so a commit no reviewer saw could land. On the
+   lock path skip to step 6; step 7's pinned merge lands the PR. A native queue
+   can only be entered this way, so arm there on a `{head}` whose
+   `merge-ready.sh` check (§ *Merge, then prune*) exited `0`:
 
    ```bash
    <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head}
@@ -231,22 +257,36 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
    The script reads the armed state back (GitHub `autoMergeRequest` /
    merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
-   once on a false read — a re-arm right after a push was observed to no-op
-   silently. `armed=false` is not a dead-end on its own (the repo may not allow
-   auto-merge): fall through to the pinned merge after step 6.
+   once on a false read, because a re-arm right after a push was observed to
+   no-op silently.
+
+   **Once `arm` has run, whatever it printed** (`armed=false` can be a failed
+   read-back), before pushing anything run
+   `gh pr merge {pr} --disable-auto` (GitLab: cancel auto-merge on the MR), then:
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh armed {pr}
+   ```
+
+   Push only on exit `0` (`state=unarmed`). `state=merged` → the prune above.
+   Anything else, `queued` included, means the forge may still merge it: do not
+   push, dead-end. The read cannot see GitLab merge-train membership, so on
+   `native=gitlab-merge-train` a needed push is always a dead-end.
 
 1. **Re-check, then wait on the new head.** Re-run the cheap base-dependent
    gates (`pre-review-gates.sh`). Re-run the adversarial review — the
-   **Workflow tool** with `ship-issue/workflow.js`, per
-   `adversarial-review-step.md` — **only on `overlap=yes`**: the base advance
+   **Workflow tool** with `ship-issue/workflow.js`, as another trip of
+   `ci-review-protocol.md`'s loop — **only on `overlap=yes`**: the base advance
    touched a file this PR changes, so the reviewed diff may mean something
    new; on `overlap=no` the prior clean verdict stands. Then `ci-wait.sh {pr} --level {L} --expect-head {head}`
    (with `--ignore-check` on a tiered repo, `ci-monitor-protocol.md`). On
    GitLab the same command waits on the MR's pipelines, pinned to `{head}`
    (#1450); tiering is GitHub-only, so add no `--ignore-check` there (exit 2).
 
-1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` with
-   `armed=false` → the pinned merge above with the new `head=`. `MERGED` →
+1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` →
+   the pinned merge above with the new `head=`, after its full run (tiered repo)
+   and its `merge-ready.sh` check with `--rebased origin/{base}` added. That accepts the
+   pre-rebase review only while the branch's own diff is unchanged. `MERGED` →
    release, then the prune. Still `behind` (another golem's merge won after the
    pipeline started) → release and go again from step 1, up to `max_attempts`.
    A CI failure is the ordinary CI path (`ci-monitor-protocol.md`), lock released.

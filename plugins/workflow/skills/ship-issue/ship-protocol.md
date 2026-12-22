@@ -121,7 +121,9 @@ through to the existing stop, never a hard error).
 
 ### The merge invariant (all levels)
 
-**Never merge unless CI is green *and* the PR review loop terminated clean.** This
+**Never merge unless CI is green *and* the PR review loop terminated clean**, both
+on the exact head being merged. Ship-issue's own merge step enforces the last part
+with `scripts/merge-ready.sh` (#1603); the orchestrate train does not run it yet. This
 is uncrossable at **every** level, L4 included — no env var, flag, or level
 crosses it (`orchestrate/autonomy-levels.md` § merge invariant). Merge is a
 **routine gate**: the level decides whether merging needs a human keystroke
@@ -138,7 +140,7 @@ These env vars toggle non-default behavior; all are opt-in:
   creation on HIGH certainty findings instead of warning only.
 
 - `REVIEW_MAX_CYCLES` — integer, default `5`. The **hard ceiling** on the
-  post-CI multi-cycle adversarial review loop (Option 1). It is no longer the
+  post-PR multi-cycle adversarial review loop (Option 1). It is no longer the
   stop *signal* — it is the backstop that guarantees termination when the
   convergence predicate (below) has not fired. The cap lives in this skill, not
   in `workflow.js`, which runs exactly one review cycle per invocation.
