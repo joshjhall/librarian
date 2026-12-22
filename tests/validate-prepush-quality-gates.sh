@@ -522,6 +522,14 @@ test_untested_tree_is_not_recorded() {
     command rm -f "$R/untracked"
     assert_equals "" "$(record)" "also when the user's git config hides untracked files"
 
+    # HEAD moves to another clean commit while the suite runs.
+    command printf '#!/usr/bin/env bash\ngit -C "%s" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m moved\n' "$R" >"$dirtying"
+    push_hook rec "$dirtying" "$NEW_REF"
+    assert_not_contains "$(g rev-parse HEAD)" "$C4" "control: HEAD moved during the run"
+    g reset -q --hard "$C4"
+    assert_equals "" "$(record)" "HEAD moved during the run: no record"
+    assert_contains "$HOOK_OUT" "pass not recorded for CI" "and the hook says so"
+
     push_hook rec "$STUB" "refs/heads/feature $C3 refs/heads/feature $ZERO40
 "
     assert_equals "" "$(record)" "pushing a commit other than HEAD: no record, the suite ran on HEAD"

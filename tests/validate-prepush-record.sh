@@ -194,6 +194,7 @@ test_a_stalled_remote_is_bounded() {
         --branch feature/x --sha "$SHA1" --paths "$AB")"
     assert_contains "$out" "rc=1" "so does covers"
     took=$(($(date +%s) - start))
+    assert_true "[ $took -ge 2 ]" "control: both calls ran into their 1s bound, neither failed at once (${took}s)"
     assert_true "[ $took -lt 30 ]" "both well before the remote would have answered (${took}s)"
     assert_contains "$(PREPUSH_RECORD_TIMEOUT=0 write feature/x "$SHA1" full "$A")" "rc=2" "a zero timeout is a usage error"
 }
