@@ -41,7 +41,8 @@ Subcommands:
       - at least one pipeline must have succeeded. All skipped (`[ci skip]`) is
         `skipped`: nothing ran, so nothing vouches for the commit;
       - a later pipeline replaces an earlier one only on the same ref AND source,
-        so a green scheduled run never hides the failed push pipeline;
+        only for push and merge_request_event (two api or web runs may run
+        different jobs), and never when the later one was skipped;
       - the MR's `head_pipeline` must be green too. A merged-results or train
         pipeline runs on a synthetic commit, so no list row for SHA shows it.
         It can only withhold a pass, never supply one.
@@ -136,6 +137,8 @@ BLOCKED = frozenset(
     }
 )
 MR_STATES = frozenset({"opened", "closed", "locked", "merged"})
+# Sources whose newer pipeline on one ref and sha is a re-run of the older one.
+RERUN_SOURCES = frozenset({"push", "merge_request_event"})
 JOB_FIELDS = ("name", "stage", "status")
 JOB_FAILED = frozenset({"failed", "canceled"})
 
@@ -292,7 +295,12 @@ def head_pipeline(raw: object, where: str) -> dict | None:
 
 def green(pipelines: list[dict], sha: str, head: dict | None) -> tuple[str, list[dict]]:
     own = {p["id"]: p for p in pipelines if p["sha"] == sha}
-    latest = {(own[i]["ref"], own[i]["source"]): own[i] for i in sorted(own)}
+    latest: dict[object, dict] = {}
+    for i in sorted(own):
+        p = own[i]
+        key = (p["ref"], p["source"]) if p["source"] in RERUN_SOURCES else i
+        if p["status"] != "skipped" or key not in latest:
+            latest[key] = p
     kept = sorted(latest.values(), key=lambda p: p["id"])
     if kept and all(p["status"] == "skipped" for p in kept):
         return "skipped", kept

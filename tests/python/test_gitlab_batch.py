@@ -259,6 +259,9 @@ def src(pid, status, source="push", sha=SHA):
         # A re-run of the same kind replaces a failure; another source does not.
         ([src(1, "failed"), src(2, "success")], None, "pass"),
         ([src(1, "failed"), src(2, "success", "schedule")], None, "fail"),
+        ([src(1, "failed", "api"), src(2, "success", "api")], None, "fail"),
+        # A skipped run replaces nothing.
+        ([src(1, "failed"), src(2, "skipped"), src(3, "success", "web")], None, "fail"),
         # Merged-results: head_pipeline is on a synthetic commit.
         ([src(1, "success")], pl(9, "failed", OTHER), "fail"),
         ([src(1, "success")], pl(9, "running", OTHER), "pending"),
@@ -272,7 +275,7 @@ def src(pid, status, source="push", sha=SHA):
 )
 def test_green(pipelines, head, result, tmp_path, run_main):
     doc = write(tmp_path, "mr", {"head_pipeline": head})
-    argv = ["green", "--sha", SHA, "--mr", doc, "--page-size", "3", "--max-pages", "3"]
+    argv = ["green", "--sha", SHA, "--mr", doc, "--page-size", "9", "--max-pages", "3"]
     argv += ["--chain", write(tmp_path, "p", pipelines)]
     rc, out, _ = run_main(gb, argv)
     assert (rc, kv(out)["result"]) == (0, result)
@@ -348,6 +351,12 @@ def test_deploy_unreadable_is_exit_3(tmp_path, run_main):
 
 
 # --- the CLI's exit codes ------------------------------------------------------------
+
+
+def test_deploy_incomplete_chain_is_exit_3(tmp_path, run_main):
+    full = write(tmp_path, "j", [job("d1", "success"), job("d2", "success")])
+    argv = ["deploy", "--stage", "deploy", *PAGING, "--chain", full]
+    assert run_main(gb, argv)[:2] == (3, "")
 
 
 def test_text_from_gitlab_stays_one_token():

@@ -28,7 +28,8 @@
 # GitLab only. The host is glab's own choice (GITLAB_HOST, else its config).
 #
 # What happens to each MR, in file order, every poll until it has ended:
-#   merged           at the expected sha, by this run or before it
+#   merged           at the expected sha. detail=merged-by-this-run (GitLab's
+#                    own answer), merged-after-this-run-asked, or already-merged
 #   head-moved       its head is not the expected sha; never merged from here.
 #                    With merge_sha=, it was merged at that other head, and is
 #                    NOT in --merged-out. If this run had asked for the merge
@@ -43,7 +44,7 @@
 #   waiting          anything else: pipelines unfinished or not created yet, a
 #                    mergeability check still running, a merge in progress
 # "Green" is stricter than ci-wait-gitlab.sh's rule, because here it merges: every
-# pipeline for the sha, latest per ref and source, AND the MR's head pipeline,
+# pipeline for the sha, a re-run replacing the run before it, AND the MR's head pipeline,
 # which may be a merged-results or train pipeline on a synthetic commit. An MR
 # with no pipeline for the sha itself (none at all, or merged-results only)
 # waits to the ceiling.
@@ -58,7 +59,9 @@
 # MR that is still open and mergeable is a tool error.
 #
 # Safe to re-run with the same file after any exit: an MR already merged at its
-# expected sha is `merged`, and is not merged twice.
+# expected sha is `merged`, and is not merged twice. A re-run does not remember a
+# merge GitLab accepted but had not landed (a merge train): it asks again, still
+# pinned, and a refusal of that second call is exit 3.
 #
 # Stdout: one line per state change, as it happens —
 #     project=g/p mr=7 sha=<expected> state=merged merge_sha=<sha> detail=<why>
@@ -182,6 +185,28 @@ gate_mr() {
     esac
 }
 
+# target_mr I BLOCK — record an open MR that targets a branch not asked for.
+# Returns 1 when the target is fine.
+target_mr() {
+    local target branch
+    [ "$any_target" = 0 ] || return 1
+    target="$(wl_val target "$2")" || wl_die_tool "the parser printed no target branch"
+    branch="$(gb_default_branch "$1")" || exit 3
+    [ "$target" != "$branch" ] || return 1
+    gb_set "$1" skipped-blocked "detail=target-branch:$target"
+}
+
+# confirm_mr I — read a green MR once more, right before the merge call: paging
+# through its pipelines took time, and `sha=` does not pin the target branch.
+# Returns 0 when the MR should no longer be merged (and records why).
+confirm_mr() {
+    local block
+    block="$(read_mr "$1")" || exit 3
+    ! end_mr "$1" "$block" already-merged || return 0
+    ! target_mr "$1" "$block" || return 0
+    gate_mr "$1" "$block"
+}
+
 # merge_mr I — the pinned merge, then whatever the MR itself says happened.
 merge_mr() {
     local i="$1" rc=0 out="$WL_WORK/put.$1.json" ans block
@@ -210,7 +235,7 @@ merge_mr() {
     # do not ask twice, whatever state the next read finds it in.
     [ "$rc" -ne 0 ] || { :; } >"$GB_STATE/$i.accepted"
     block="$(read_mr "$i")" || exit 3
-    ! end_mr "$i" "$block" merged-by-this-run || return 0
+    ! end_mr "$i" "$block" merged-after-this-run-asked || return 0
     if [ "$rc" -eq 0 ]; then
         gb_set "$i" waiting "detail=merge-accepted-not-landed"
         return 0
@@ -221,10 +246,10 @@ merge_mr() {
 
 # step_mr I — one poll of one MR.
 step_mr() {
-    local i="$1" ep block mrp shap polled summary status how=already-merged target branch
+    local i="$1" ep block mrp shap polled summary status how=already-merged
     ep="projects/${GB_ENC[$i]}"
     block="$(read_mr "$i")" || exit 3
-    [ ! -e "$GB_STATE/$i.asked" ] || how=merged-by-this-run
+    [ ! -e "$GB_STATE/$i.asked" ] || how=merged-after-this-run-asked
     ! end_mr "$i" "$block" "$how" || return 0
     if [ -e "$GB_STATE/$i.accepted" ]; then
         # Still open. A merge train can drop an MR it accepted.
@@ -237,14 +262,7 @@ step_mr() {
         return 0
     fi
 
-    if [ "$any_target" = 0 ]; then
-        target="$(wl_val target "$block")" || wl_die_tool "the parser printed no target branch"
-        branch="$(gb_default_branch "$i")" || exit 3
-        if [ "$target" != "$branch" ]; then
-            gb_set "$i" skipped-blocked "detail=target-branch:$target"
-            return 0
-        fi
-    fi
+    ! target_mr "$i" "$block" || return 0
 
     mrp="$(gb_chain mrp "$ep/merge_requests/${GB_MR[$i]}/pipelines")" || exit 3
     shap="$(gb_chain shap "$ep/pipelines?sha=${GB_SHA[$i]}")" || exit 3
@@ -261,7 +279,7 @@ step_mr() {
                 gb_set "$i" waiting "detail=$summary"
             fi
             ;;
-        pass) gate_mr "$i" "$block" || merge_mr "$i" ;;
+        pass) gate_mr "$i" "$block" || confirm_mr "$i" || merge_mr "$i" ;;
         *) wl_die_tool "the reducer printed an unknown result: $polled" ;;
     esac
 }

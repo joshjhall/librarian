@@ -7,8 +7,9 @@
 # answer: a merge without `sha=<expected>` has no fixture and turns the run into
 # RC=99. The mutation fragment proves that by dropping the pin.
 #
-# Each MR document is read once before the first merge (call 1), then once per
-# poll (call 2 …), then once more after a merge call that did not settle it.
+# Each MR document is read once before the first merge (call 1), once per poll
+# (call 2 …), once more right before its merge call (3), and again after a merge
+# call that did not settle it (4).
 
 MG_SHA="0123456789abcdef0123456789abcdef01234567"
 MG_SHA2="1123456789abcdef0123456789abcdef01234567"
@@ -131,12 +132,29 @@ test_merge_batch_other_target() {
     assert_exit 0 "$RC" "--any-target merges it: $ERR"
 }
 
+test_merge_batch_changes_before_the_merge() {
+    local want doc
+    for want in "skipped-blocked detail=target-branch:prod" "head-moved head=$MG_OTHER" "skipped-blocked detail=conflict"; do
+        case "$want" in
+            *prod) doc="$(mg_mr opened "$MG_SHA" mergeable "" "" prod)" ;;
+            head*) doc="$(mg_mr opened "$MG_OTHER")" ;;
+            *) doc="$(mg_mr opened "$MG_SHA" conflict)" ;;
+        esac
+        mg_ready
+        wfx "$(mg_ep 7)" "$doc" .3
+        run_mg
+        assert_exit 1 "$RC" "changed while its pipelines were read -> 1: $want"
+        assert_contains "$OUT" "state=$want" "the last read decides: $want"
+        assert_not_contains "$(mg_calls)" "--method PUT" "not merged: $want"
+    done
+}
+
 test_merge_batch_accepted_then_locked() {
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr opened "$MG_SHA")"
-    wfx "$(mg_ep 7)" "$(mg_mr locked "$MG_SHA")" .3
-    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA")" .4
-    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .5
+    wfx "$(mg_ep 7)" "$(mg_mr locked "$MG_SHA")" .4
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA")" .5
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .6
     run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
     assert_exit 0 "$RC" "accepted, locked, open again, merged -> 0: $ERR"
     assert_equals 1 "$(command grep -c -e '--method PUT' "$WF_FX/calls")" "the merge is asked for once"
@@ -200,7 +218,7 @@ test_merge_batch_merged_at_another_head() {
     # Asked for, then landed at another head: an automatic rebase, or a push.
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr opened "$MG_SHA")"
-    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_OTHER" not_open "$MG_LAND")" .4
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_OTHER" not_open "$MG_LAND")" .5
     run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0 --merged-out "$WF_FX/merged"
     assert_exit 1 "$RC" "accepted, then merged at another head -> 1: $ERR"
     assert_contains "$OUT" "merge_sha=$MG_LAND detail=merged-at-another-head-after-this-run-asked" "it says this run asked"
@@ -220,7 +238,7 @@ test_merge_batch_head_moves_at_the_merge() {
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" '{"message":"SHA does not match HEAD of source branch"}'
     wfx "$(mg_put 7 "$MG_SHA")" 1 .rc
-    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_OTHER")" .3
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_OTHER")" .4
     run_mg
     assert_exit 1 "$RC" "GitLab refuses the stale pin -> head-moved, not a tool error: $ERR"
     assert_contains "$OUT" "state=head-moved head=$MG_OTHER" "the re-read names the new head"
@@ -307,7 +325,7 @@ test_merge_batch_turns_green() {
 test_merge_batch_accepted_but_not_landed() {
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr opened "$MG_SHA")"
-    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .5
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .6
     run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
     assert_exit 0 "$RC" "accepted, lands later -> 0: $ERR"
     assert_contains "$OUT" "detail=merge-accepted-not-landed" "the gap is reported"
@@ -317,7 +335,7 @@ test_merge_batch_accepted_but_not_landed() {
 test_merge_batch_accepted_then_dropped() {
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr opened "$MG_SHA")"
-    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" conflict)" .4
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" conflict)" .5
     run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
     assert_exit 1 "$RC" "accepted, then dropped with a conflict -> 1, not a wait: $ERR"
     assert_contains "$OUT" "state=skipped-blocked detail=merge-accepted-then:conflict" "it names the reason"
@@ -327,11 +345,11 @@ test_merge_batch_accepted_then_dropped() {
 test_merge_batch_failed_call_lands_later() {
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" "" .hang
-    wfx "$(mg_ep 7)" "$(mg_mr locked "$MG_SHA")" .3
-    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .4
+    wfx "$(mg_ep 7)" "$(mg_mr locked "$MG_SHA")" .4
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .5
     LIBRARIAN_MERGE_TIMEOUT=1 run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
     assert_exit 0 "$RC" "timed out, still merging, then merged -> 0: $ERR"
-    assert_contains "$OUT" "merge_sha=$MG_LAND detail=merged-by-this-run" "a later poll still knows this run asked"
+    assert_contains "$OUT" "merge_sha=$MG_LAND detail=merged-after-this-run-asked" "a later poll still knows this run asked"
 }
 
 # --- a merge call that fails --------------------------------------------------------
@@ -339,7 +357,7 @@ test_merge_batch_failed_call_lands_later() {
 test_merge_batch_failed_call_that_landed() {
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" "" .hang
-    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .3
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .4
     LIBRARIAN_MERGE_TIMEOUT=1 run_mg
     assert_exit 0 "$RC" "a timed-out merge that landed is merged: $ERR"
     assert_contains "$OUT" "state=merged merge_sha=$MG_LAND" "and reported"
@@ -348,7 +366,7 @@ test_merge_batch_failed_call_that_landed() {
 test_merge_batch_failed_call_then_blocked() {
     mg_ready
     wfx "$(mg_put 7 "$MG_SHA")" 1 .rc
-    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" need_rebase)" .3
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" need_rebase)" .4
     run_mg
     assert_exit 1 "$RC" "refused because the target moved -> skipped, not a tool error: $ERR"
     assert_contains "$OUT" "state=skipped-blocked detail=need_rebase" "it names the reason"
@@ -394,6 +412,11 @@ merge_batch_tool_error_cases() {
     wfx "$(mg_shap "$MG_SHA")" '<html>502</html>'
     run_mg
     assert_exit "$want" "$RC" "merge batch: an unparseable pipeline list"
+    mg_ready
+    wfx "glab api projects/grp%2Fapp" '{"default_branch":null}'
+    run_mg
+    assert_exit "$want" "$RC" "merge batch: a project with no default branch"
+    assert_not_contains "$(mg_calls)" "--method PUT" "merge batch: and nothing merged"
 }
 
 merge_batch_garbage_cases() {
@@ -472,7 +495,7 @@ test_merge_batch_stops_merging_when_killed() {
     mg_open 8 "$MG_SHA2" success
     wfx "$(mg_put 7 "$MG_SHA")" "" .hang
     # The timed-out merge did land, so the orphan has a next MR to go on to.
-    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .3
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .4
     local pid n=0 batch="$WF_FX/batch"
     PATH="$WF_STUB_BIN:$PATH" WF_FX="$WF_FX" LIBRARIAN_MERGE_TIMEOUT=2 \
         bash "$WAITERS/merge-when-green.sh" --file "$batch" --level 3 --interval 0 \

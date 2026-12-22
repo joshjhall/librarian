@@ -92,6 +92,11 @@ test_merged_batch_blocking_manual() {
     assert_exit 9 "$RC" "stopped at a gate before the deploy -> waiting"
     assert_contains "$OUT" "state=waiting deploy=running" "and says the deploy is still to come"
     mb_case manual success
+    wfx "$(mb_jobs 11)" "[$(mb_job approve gate manual)]"
+    run_mb
+    assert_exit 9 "$RC" "stopped at a gate, with no deploy job -> waiting"
+    assert_contains "$OUT" "state=waiting deploy=none" "deploy=none"
+    mb_case manual success
     run_mb
     assert_exit 0 "$RC" "deployed, then stopped at a later gate -> 0"
     assert_contains "$OUT" "state=passed deploy=success" "deploy=success"
@@ -112,6 +117,18 @@ test_merged_batch_two_pipelines() {
     run_mb
     assert_exit 1 "$RC" "a failed deploy in the second pipeline -> 1: $ERR"
     assert_contains "$OUT" "jobs=deploy_prod:success,deploy_eu:failed" "both pipelines' jobs are read"
+}
+
+test_merged_batch_later_job_pages() {
+    local ep="glab api projects/grp%2Fapp/pipelines"
+    mb_case success success
+    wfx "$ep?sha=$MB_SHA&ref=release%2F1&per_page=2&page=1" "[$(mb_pl 11 success)]"
+    wfx "$ep/11/jobs?per_page=2&page=1" "[$(mb_job unit test success),$(mb_job "deploy eu" deploy success)]"
+    wfx "$ep/11/jobs?per_page=2&page=2" "[$(mb_job "deploy us" deploy failed)]"
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 run_mb
+    assert_exit 1 "$RC" "a failed deploy job on page 2 -> 1: $ERR"
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=1 run_mb
+    assert_exit 3 "$RC" "a job list still full at the page cap -> 3, never passed"
 }
 
 test_merged_batch_settles_over_polls() {
