@@ -793,6 +793,26 @@ test_shared_production_and_test_name() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "shared name: a struct and its test impl in two files verify (#1586)"
 
+    # Swift classifies by its own regexes: an XCTestCase class beside a
+    # production extension of the same name.
+    local class='class FooTests: XCTestCase {\n    func testOne() {}\n}\n'
+    local ext='extension FooTests {\n    func helper() {}\n}\n'
+    command printf "$class\n$ext" >"$dir/foo.swift"
+    command printf "$class" >"$dir/src/class.swift"
+    command printf "$ext" >"$dir/src/ext.swift"
+    run_verify "$dir/foo.swift" "$dir/src/class.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: FooTests (production)" \
+        "shared name: swift, a dropped extension is not vouched for by its test class (#1586)"
+    run_verify "$dir/foo.swift" "$dir/src/ext.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: FooTests (test)" \
+        "shared name: swift, a dropped test class is not vouched for by its extension (#1586)"
+    run_verify "$dir/foo.swift" "$dir/src/class.swift" "$dir/src/ext.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: swift, the class and its extension in two files verify (#1586)"
+
     # A mixed list keeps its order, its qualifiers and the overflow count.
     command printf "$prod\n$cfgtest\nmod util {\n    fn u() {}\n}\n\n#[cfg(test)]\nmod util {\n    #[test]\n    fn t_two() {}\n}\n\nfn a1() {}\n\nfn b2() {}\n\nfn c3() {}\n\nfn z9() {}\n" >"$dir/many.rs"
     command printf "$cfgtest\nmod util {\n    fn u() {}\n}\n" >"$dir/src/many.rs"
