@@ -536,10 +536,13 @@ commit, the hook pushes a record to `refs/prepush/<branch>` through
 `bin/prepush-record.sh`. `select` honours it only when it names the exact head
 and covers every changed path; any doubt runs narrowed. The hook records nothing
 if a gate skipped (77), bar the `SKIPS_OK` list in
-`bin/prepush-quality-gates.sh`, and never carries an earlier push's pass
-forward, so a follow-up push usually runs narrowed. It is a ref because the
-container's token cannot write commit statuses. `LIBRARIAN_PREPUSH_RECORD=0`
-turns recording off.
+`bin/prepush-quality-gates.sh`. The record is cumulative (#1614): a
+fast-forward push adds its paths to the existing record's, but only when that
+record is for exactly the remote tip being pushed over. A rewritten push, or an
+unrecorded push in between, carries nothing. The accepted cost: stages mapped to
+earlier paths are not re-run on later commits until the full run before the
+merge. It is a ref because the container's token cannot write commit statuses.
+`LIBRARIAN_PREPUSH_RECORD=0` turns recording off.
 (2) **The Merge gate is red on any run that was not full.** A narrowed pass must
 not satisfy the required check, or a human merge of a narrowed-only head would
 bypass the full run. `tests/validate-merge-gate.sh` executes the gate's `run:`

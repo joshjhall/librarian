@@ -439,7 +439,7 @@ test_covering_record_is_prepush() {
     put_record "$PR" narrowed plugins/p/scripts/alpha.sh
     out="$(rec_sel "$PR")"
     assert_contains "$out" "mode=prepush" "a record covering this head skips the narrowed legs"
-    assert_contains "$out" "pre-push passed (narrowed) on $PR" "the reason names the SHA that passed"
+    assert_contains "$out" "pre-push passed on $PR, coverage: narrowed" "the reason names the SHA that passed"
     assert_equals "" "$(command cat "$OUT")" "the change list is empty"
     : >"$o"
     env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" "$REAL_BASH" "$SELECT" --root "$R" \

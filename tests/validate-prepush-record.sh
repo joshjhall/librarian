@@ -42,6 +42,11 @@ SHA1="$(g rev-parse HEAD)"
 echo b >"$R/a"
 g commit -qam c2
 SHA2="$(g rev-parse HEAD)"
+echo c >"$R/a"
+g commit -qam c3
+SHA3="$(g rev-parse HEAD)"
+# A sibling of SHA2: descends from SHA1 only.
+SIDE="$(g commit-tree -p "$SHA1" -m side "$SHA1^{tree}")"
 g remote add origin "$BARE"
 g push -q origin main "main:refs/heads/feature/x"
 # A clone that never saw the records, standing in for the CI checkout.
@@ -84,7 +89,7 @@ test_round_trip() {
     assert_contains "$out" "rc=0" "write succeeds"
     out="$(covers feature/x "$SHA1" "$AB")"
     assert_contains "$out" "rc=0" "a fresh clone reads the record and it covers the same paths"
-    assert_contains "$out" "pre-push passed (narrowed) on $SHA1" "naming the scope and SHA"
+    assert_contains "$out" "pre-push passed on $SHA1, coverage: narrowed" "naming the scope and SHA"
     assert_contains "$(covers feature/x "$SHA1" "$A")" "rc=0" "a subset of the recorded paths is covered"
 }
 
@@ -186,7 +191,87 @@ test_a_new_record_replaces_the_old_one() {
     write feature/x "$SHA1" full "$EMPTY" >/dev/null
     write feature/x "$SHA2" narrowed "$C" >/dev/null
     assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "the new record covers its own paths"
-    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=1" "and carries nothing from an earlier SHA, even a full pass"
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=1" "and without --onto carries nothing from an earlier SHA, even a full pass"
+}
+
+test_onto_adds_the_record_of_that_tip() {
+    local out
+    write feature/x "$SHA1" narrowed "$AB" >/dev/null
+    out="$(write feature/x "$SHA2" narrowed "$C" --onto "$SHA1")"
+    assert_contains "$out" "rc=0" "the write succeeds"
+    assert_contains "$out" "with the narrowed coverage recorded on $SHA1" "and says what it carried"
+    out="$(covers feature/x "$SHA2" "$ABC")"
+    assert_contains "$out" "rc=0" "the new record covers both path lists"
+    assert_contains "$out" "coverage: narrowed" "still narrowed"
+    assert_contains "$(covers feature/x "$SHA2" "$(paths d tests/d.sh)")" "rc=1" "and nothing outside them"
+    write feature/x "$SHA3" narrowed "$(paths d tests/d.sh)" --onto "$SHA2" >/dev/null
+    assert_contains "$(covers feature/x "$SHA3" "$(paths abcd plugins/a.sh "plugins/b c.sh" tests/c.sh tests/d.sh)")" "rc=0" \
+        "a third push still covers the first one's paths"
+}
+
+test_onto_with_a_full_pass() {
+    write feature/x "$SHA1" full "$EMPTY" >/dev/null
+    assert_contains "$(write feature/x "$SHA2" narrowed "$C" --onto "$SHA1")" "with the full coverage recorded on $SHA1" \
+        "a narrowed push over a full pass says so"
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "coverage: full" "and stays full coverage"
+    write feature/x "$SHA1" narrowed "$A" >/dev/null
+    write feature/x "$SHA2" full "$EMPTY" --onto "$SHA1" >/dev/null
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "coverage: full" "a full push over a narrowed pass is full"
+}
+
+test_onto_carries_nothing_past_an_unrecorded_push() {
+    # SHA2 was pushed without a record, so a.sh may have changed untested in it.
+    local out
+    write feature/x "$SHA1" narrowed "$AB" >/dev/null
+    out="$(write feature/x "$SHA3" narrowed "$C" --onto "$SHA2")"
+    assert_contains "$out" "rc=0" "the write succeeds"
+    assert_contains "$out" "nothing carried over: the record is for $SHA1, not $SHA2" "naming the gap"
+    assert_contains "$(covers feature/x "$SHA3" "$C")" "rc=0" "this run's own paths are covered"
+    assert_contains "$(covers feature/x "$SHA3" "$A")" "rc=1" "a path the older record lists is not"
+    write feature/x "$SHA1" full "$EMPTY" >/dev/null
+    write feature/x "$SHA3" narrowed "$C" --onto "$SHA2" >/dev/null
+    assert_contains "$(covers feature/x "$SHA3" "$A")" "rc=1" "nor does an older full pass carry"
+}
+
+test_onto_carries_nothing_over_a_rewrite() {
+    local out
+    write feature/x "$SHA2" full "$EMPTY" >/dev/null
+    out="$(write feature/x "$SIDE" narrowed "$C" --onto "$SHA2")"
+    assert_contains "$out" "nothing carried over: not a fast-forward of $SHA2" "a tip that is not an ancestor is refused"
+    assert_contains "$(covers feature/x "$SIDE" "$C")" "rc=0" "the rewritten tip gets its own record"
+    assert_contains "$(covers feature/x "$SIDE" "$A")" "rc=1" "and none of the old coverage"
+}
+
+test_a_retried_push_keeps_its_coverage() {
+    # The first try recorded SHA2, then the push itself failed: the tip is still SHA1.
+    write feature/x "$SHA1" narrowed "$AB" >/dev/null
+    write feature/x "$SHA2" narrowed "$C" --onto "$SHA1" >/dev/null
+    write feature/x "$SHA2" narrowed "$C" --onto "$SHA1" >/dev/null
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=0" "the retry does not lose what the first try carried"
+}
+
+test_onto_an_unusable_record_records_this_run_alone() {
+    local out
+    g push -q origin ":refs/prepush/feature/x"
+    out="$(write feature/x "$SHA2" narrowed "$C" --onto "$SHA1")"
+    assert_contains "$out" "nothing carried over: no record" "a missing record is said"
+    assert_contains "$out" "rc=0" "and does not stop the write"
+    g push -q origin "+$SHA1:refs/prepush/feature/x"
+    out="$(write feature/x "$SHA2" narrowed "$C" --onto "$SHA1")"
+    assert_contains "$out" "nothing carried over: unreadable record" "so is a malformed one"
+    assert_contains "$out" "rc=0" "which does not stop the write either"
+    assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "this run's paths are covered"
+    assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=1" "and only those"
+
+    # A sort that fails only on the two-file join.
+    command mkdir -p "$SANDBOX/badjoin"
+    command printf '#!/usr/bin/env bash\n[ $# -lt 3 ] || exit 2\nexec "%s" "$@"\n' "$(command -v sort)" >"$SANDBOX/badjoin/sort"
+    command chmod +x "$SANDBOX/badjoin/sort"
+    write feature/x "$SHA1" full "$EMPTY" >/dev/null
+    out="$(PATH="$SANDBOX/badjoin:$PATH" write feature/x "$SHA2" narrowed "$C" --onto "$SHA1")"
+    assert_contains "$out" "nothing carried over: cannot join" "a failed join carries nothing"
+    assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "the run is still recorded"
+    assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=1" "without the old full coverage"
 }
 
 test_write_does_not_run_the_pre_push_hook() {
@@ -274,6 +359,7 @@ test_usage_errors_exit_2() {
     assert_contains "$(write "bad..name" "$SHA1" full "$A")" "rc=2" "an invalid branch name"
     assert_contains "$(write feature/x abc full "$A")" "rc=2" "a short SHA"
     assert_contains "$(write feature/x "$SHA1" most "$A")" "rc=2" "an unknown scope"
+    assert_contains "$(write feature/x "$SHA1" full "$A" --onto abc)" "rc=2" "a short --onto"
     assert_contains "$(write feature/x "$SHA1" full "$SANDBOX/nope")" "rc=2" "an unreadable path list"
     assert_contains "$(rec "$R" covers --remote --upload-pack=x --branch b --sha "$SHA1" --paths "$A")" "rc=2" \
         "a remote that would read as a git option"
@@ -287,6 +373,12 @@ run_test test_a_setup_failure_reports_on_the_documented_stream "covers and write
 run_test test_malformed_record_is_not_covered "covers: a malformed or forged-looking record is 1"
 run_test test_full_scope_covers_everything "covers: a full pass covers any path"
 run_test test_a_new_record_replaces_the_old_one "write: a new record carries no coverage from an earlier SHA"
+run_test test_onto_adds_the_record_of_that_tip "write --onto: adds the record of the tip pushed over (#1614)"
+run_test test_onto_with_a_full_pass "write --onto: full and narrowed passes combine to full"
+run_test test_onto_carries_nothing_past_an_unrecorded_push "write --onto: an unrecorded push in between ends the chain"
+run_test test_onto_carries_nothing_over_a_rewrite "write --onto: a rewritten push carries nothing"
+run_test test_a_retried_push_keeps_its_coverage "write --onto: a retried push keeps its coverage"
+run_test test_onto_an_unusable_record_records_this_run_alone "write --onto: an unusable record falls back to this run alone"
 run_test test_write_does_not_run_the_pre_push_hook "write: does not re-enter the pre-push hook"
 run_test test_write_deletes_only_records_of_gone_branches "write: deletes records of gone branches, nothing else"
 run_test test_refused_cleanup_still_records "write: a refused cleanup warns and still records"

@@ -4,7 +4,7 @@
 # Usage:
 #   bin/prepush-record.sh write  --remote NAME --branch B --sha SHA
 #                                --scope full|narrowed --paths FILE
-#                                [--keep "B2 B3"] [--root DIR]
+#                                [--onto SHA] [--keep "B2 B3"] [--root DIR]
 #   bin/prepush-record.sh covers --remote NAME --branch B --sha SHA
 #                                --paths FILE [--root DIR]
 #
@@ -22,7 +22,8 @@
 #     scope=full|narrowed
 #     paths:
 #     <one changed path per line, sorted, as `git diff --name-only` prints it>
-# scope=full covers every path. scope=narrowed covers only the listed ones.
+# scope=full covers every path. scope=narrowed covers only the listed ones. Both
+# describe what is covered, which CUMULATIVE below may build from several runs.
 #
 # WHY A REF AND NOT A COMMIT STATUS (measured 2026-12-22). A status needs
 # `statuses=write`, which the token that pushes from the dev container does not
@@ -39,10 +40,22 @@
 #   - RULESETS: this repo's target the default branch only, and Actions `push`
 #     triggers fire only for branches and tags.
 #
-# NO CHAINING. A fast-forward push tests only <remote-sha>..<sha>, and its record
-# lists only those paths. Earlier pushes' passes are NOT carried over: their
-# stages ran on an earlier commit, which says nothing about this one. So a
-# follow-up push whose own range is narrower than the PR's runs narrowed in CI.
+# CUMULATIVE (#1614). A fast-forward push tests only <remote-sha>..<sha>. With
+# --onto <remote-sha>, `write` adds what the existing record covers to what this
+# run covered, so a follow-up push can still cover the whole PR. A full pass stays
+# scope=full: every path is unchanged since it or in the range just tested.
+# It carries only when --onto is an ancestor of --sha AND the existing record is
+# for one of these two commits:
+#   - exactly --onto. An older ancestor is not enough: a push in between that
+#     left no record (skipped gate, dirty tree, --no-verify) changed paths no hook
+#     tested, and the old record may already list them.
+#   - --sha itself: the hook passed, the push then failed, and this is the retry.
+# So a rewritten push carries nothing, and an unrecorded push ends the chain. A
+# record that is missing or cannot be read carries nothing either, and `write`
+# then records this run alone.
+# TRADE-OFF, accepted: stages mapped only to earlier paths are not re-run on later
+# commits until the full run before the merge. A later commit that breaks one
+# shows up there, not in the PR's first CI attempt.
 #
 # Exit codes:
 #   write   0 recorded; 1 not recorded (reason on stderr). Callers must not
@@ -66,7 +79,7 @@ REF_PREFIX="refs/prepush/"
 
 usage() {
     [ -z "${1:-}" ] || command printf 'prepush-record: %s\n' "$1" >&2
-    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--keep BRANCHES] [--root DIR]\n' >&2
+    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--onto SHA] [--keep BRANCHES] [--root DIR]\n' >&2
     exit 2
 }
 
@@ -82,6 +95,7 @@ SHA=""
 SCOPE=""
 PATHS=""
 KEEP=""
+ONTO=""
 ROOT="$(cd "$SELF_DIR/.." && pwd)"
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage "$1 needs a value"
@@ -92,6 +106,7 @@ while [ $# -gt 0 ]; do
         --scope) SCOPE="$2" ;;
         --paths) PATHS="$2" ;;
         --keep) KEEP="$2" ;;
+        --onto) ONTO="$2" ;;
         --root) ROOT="$2" ;;
         *) usage "unknown flag '$1'" ;;
     esac
@@ -112,6 +127,7 @@ is_sha "$SHA" || usage "--sha must be a full lowercase hex SHA, got '$SHA'"
 case "$NET_TIMEOUT" in '' | 0 | *[!0-9]*) usage "PREPUSH_RECORD_TIMEOUT must be a positive integer" ;; esac
 if [ "$CMD" = write ]; then
     case "$SCOPE" in full | narrowed) ;; *) usage "--scope must be full or narrowed" ;; esac
+    [ -z "$ONTO" ] || is_sha "$ONTO" || usage "--onto must be a full lowercase hex SHA, got '$ONTO'"
 fi
 
 REF="$REF_PREFIX$BRANCH"
@@ -215,11 +231,41 @@ if [ "$CMD" = covers ]; then
             exit 1
         fi
     fi
-    command printf 'pre-push passed (%s) on %s\n' "$REC_SCOPE" "$SHA"
+    command printf 'pre-push passed on %s, coverage: %s\n' "$SHA" "$REC_SCOPE"
     exit 0
 fi
 
 # --- write -----------------------------------------------------------------------
+# carry — add the existing record's coverage to COVER and WANT (see CUMULATIVE).
+# Returns 1 with the reason in $why, leaving both as they were.
+COVER="$SCOPE"
+carry() {
+    if ! git -C "$ROOT" merge-base --is-ancestor "$ONTO" "$SHA" 2>/dev/null; then
+        why="not a fast-forward of $ONTO"
+        return 1
+    fi
+    read_record || return 1
+    if [ "$REC_SHA" != "$ONTO" ] && [ "$REC_SHA" != "$SHA" ]; then
+        why="the record is for ${REC_SHA:-?}, not $ONTO"
+        return 1
+    fi
+    LC_ALL=C command sort -u "$WANT" "$REC_PATHS" >"$TMP/union" || {
+        why="cannot join the path lists"
+        return 1
+    }
+    WANT="$TMP/union"
+    [ "$REC_SCOPE" = narrowed ] || COVER=full
+}
+note=""
+# A full run already covers everything.
+if [ -n "$ONTO" ] && [ "$SCOPE" = narrowed ]; then
+    if carry; then
+        note=", with the $REC_SCOPE coverage recorded on $REC_SHA"
+    else
+        note=" (nothing carried over: $why)"
+    fi
+fi
+
 # Drop records whose branch is gone. First, because a stale `x` blocks `x/y`.
 if net ls-remote "$REMOTE" 'refs/heads/*' "$REF_PREFIX*" >"$TMP/refs" 2>/dev/null; then
     stale=()
@@ -239,7 +285,7 @@ else
 fi
 
 {
-    command printf 'prepush-record v1\nsha=%s\nscope=%s\npaths:\n' "$SHA" "$SCOPE"
+    command printf 'prepush-record v1\nsha=%s\nscope=%s\npaths:\n' "$SHA" "$COVER"
     command cat "$WANT"
 } >"$TMP/message"
 tree="$(git -C "$ROOT" hash-object -t tree -w --stdin </dev/null 2>/dev/null)" && [ -n "$tree" ] ||
@@ -251,4 +297,4 @@ commit="$(GIT_AUTHOR_NAME=prepush-record GIT_AUTHOR_EMAIL=prepush-record@localho
     fail "cannot create the record commit"
 net push -q "$REMOTE" "+$commit:$REF" >/dev/null 2>"$TMP/err" ||
     fail "push of $REF failed: $(command tail -n 1 "$TMP/err")"
-command printf 'prepush-record: recorded a %s pass on %s at %s\n' "$SCOPE" "$SHA" "$REF"
+command printf 'prepush-record: recorded a %s pass on %s at %s%s\n' "$SCOPE" "$SHA" "$REF" "$note"
