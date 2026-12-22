@@ -705,6 +705,23 @@ export async function run() {
       !/artifactWriterPrompt\([^)]*redactMemoryFindings/.test(orchSrc),
       "codebase-audit: the artifact path is NOT redacted — local files keep full fidelity (#698)",
     );
+
+    // repo-baseline is the one domain whose label is not audit/<domain> and
+    // whose input may be absent by definition (#1218). All three rules live only
+    // in prompt text, so join the concatenated literals and assert on that.
+    const prompts = orchSrc.replace(/` \+\s*`/g, "");
+    ok(
+      /repo-baseline is ONE whole-repo domain:[^;]*never skip it because they are missing/.test(prompts),
+      "codebase-audit: the map prompt never skips repo-baseline for missing files (#1218)",
+    );
+    ok(
+      /repo-baseline findings are labelled audit\/missing-baseline [^.]*create_label=true/.test(prompts),
+      "codebase-audit: the aggregate prompt labels repo-baseline audit/missing-baseline (#1218)",
+    );
+    ok(
+      /Check for duplicates first \(same audit\/\* label, taken from \\`labels\\`/.test(prompts),
+      "codebase-audit: duplicate detection uses the applied label, not audit/<category> (#1218)",
+    );
   }
 
   // Config-derivation consts resolve per-args: `output` only becomes 'issues' for

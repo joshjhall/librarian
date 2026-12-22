@@ -155,11 +155,20 @@ fi
 
 # Byte semantics everywhere: the repo's files may hold any encoding.
 export LC_ALL=C
-ROOT="$(command git rev-parse --show-toplevel 2>/dev/null || echo .)"
+git_failed() {
+    echo "Error: patterns.sh: git cannot read this repo; refusing a partial scan that would read as clean. Run it inside a git work tree." >&2
+    exit 1
+}
+ROOT="$(command git rev-parse --show-toplevel)" || git_failed
+# Asked once for its status alone: the pipeline that reads the list ends in a
+# grep, whose "no match" exit is legitimate.
+command git -C "$ROOT" ls-files -z >/dev/null || git_failed
 NL='
 '
 TAB="$(printf '\t')"
 
+# CI that runs the pre-commit framework runs every hook in its config.
+PRE_COMMIT_RX='pre-commit +run|pre-commit/action'
 LINT_RX='[a-z]*lint|clippy|prettier|pre-commit'
 PKG='(npm|pnpm|yarn|bun)( +run)?'
 TEST_CALL_RX="just +test|make +(test|check)|$PKG +test|tests?/run[A-Za-z0-9_-]*[.]sh"
@@ -239,6 +248,10 @@ recipe() { # text tool name -> recipe body, plus `tool dep` per prerequisite
         on'
 }
 
+has_recipe() { # text tool name: the recipe exists; a comment-only body does not count
+    matches "$(recipe "$1" "$2" "$3")" '[^[:space:]]'
+}
+
 # Command position only: a message that says "run just lint" runs nothing.
 RECIPE_REF="(^[ $TAB]*(- +)?((run|script): *)?|[;&|({!] *|(then|do|else|if) +)@?(just|make) +[A-Za-z_][A-Za-z0-9_-]*"
 
@@ -295,11 +308,26 @@ EOF
     printf '%s\n' "$out"
 }
 
+# A name can reach the `file` column, where a tab or newline in it would forge a
+# finding, so a name with a control character is skipped, and said so.
+warn_control() { # dir
+    local f
+    for f in "$ROOT/$1"/*; do
+        case "${f##*/}" in *[[:cntrl:]]*)
+            echo "Warning: patterns.sh: $1 has a name with a control character; skipped" >&2
+            return 0
+            ;;
+        esac
+    done
+}
+
 listing() { # dir suffix... -> regular, non-hidden files, sorted
     local d="$1" f s
     shift
+    warn_control "$d"
     for f in "$ROOT/$d"/*; do
         [ -f "$f" ] || continue
+        case "${f##*/}" in *[[:cntrl:]]*) continue ;; esac
         for s in "$@"; do
             case "$f" in *"$s") printf '%s\n' "$d/${f##*/}" ;; esac
         done
@@ -334,7 +362,7 @@ has_config() { # `a|b|file:text`
 }
 
 # --- inventory ---------------------------------------------------------------
-TRACKED="$(command git -C "$ROOT" ls-files -z 2>/dev/null | command tr '\0' '\n' |
+TRACKED="$(command git -C "$ROOT" ls-files -z | command tr '\0' '\n' |
     command grep -vE '(^|/)(vendor|node_modules|third_party|[.]?venv|dist|build)/' || true)"
 # The baseline's own scaffold must not make a repo "a shell repo".
 OWN="$(printf '%s\n' "$TRACKED" |
@@ -396,11 +424,19 @@ ci_target=.github/workflows/ci.yml
 if [ -n "$ci_files" ] && ! is_file "$ci_target"; then ci_target="${ci_files%%"$NL"*}"; fi
 parts=""
 [ -z "$gitlab" ] || parts="$(listing .gitlab/ci .yml .yaml)"
+warn_control .github/actions
 for f in "$ROOT"/.github/actions/*/action.yml "$ROOT"/.github/actions/*/action.yaml; do
-    [ -f "$f" ] && parts="$parts$NL${f#"$ROOT/"}"
+    [ -f "$f" ] || continue
+    f="${f#"$ROOT/"}"
+    case "$f" in *[[:cntrl:]]*) continue ;; esac
+    parts="$parts$NL$f"
 done
 ci_own="$(clean_list "$ci_files$NL$parts")"
 ci_run="$(expand "$ci_own")"
+if has "$ci_own$NL$ci_run" "$PRE_COMMIT_RX"; then
+    ci_own="$ci_own$NL$(clean .pre-commit-config.yaml)"
+    ci_run="$(expand "$ci_own")"
+fi
 ci_text="$ci_own$NL$ci_run"
 ci_cert=HIGH
 if matches "$ci_own" '^include:|uses: *[^ .][^ ]*/[.]github/workflows/'; then ci_cert=MEDIUM; fi
@@ -459,8 +495,8 @@ fi
 prepush="$(section "$HOOKS" pre-push)"
 [ -z "$prepush" ] || prepush="$prepush$NL$(expand "$prepush")"
 entry="$(first_file tests/run.sh tests/run-all.sh tests/run_all.sh test/run.sh test/run-all.sh test/run_all.sh)"
-if [ -z "$entry" ] && [ -n "$(recipe "$JUST" just test)" ]; then entry="just test"; fi
-if [ -z "$entry" ] && [ -n "$(recipe "$MAKE" make test)" ]; then entry="make test"; fi
+if [ -z "$entry" ] && has_recipe "$JUST" just test; then entry="just test"; fi
+if [ -z "$entry" ] && has_recipe "$MAKE" make test; then entry="make test"; fi
 if [ -z "$entry" ] && matches "$(raw package.json)" '"test" *:'; then entry="npm test"; fi
 push_tests=0
 ci_tests=0

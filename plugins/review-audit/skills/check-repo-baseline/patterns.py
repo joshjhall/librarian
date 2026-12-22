@@ -25,7 +25,8 @@ Output: TSV to stdout: file<TAB>line<TAB>category<TAB>evidence<TAB>certainty
 
 Exit codes:
   0 = success (zero or more findings)
-  1 = usage error, file list not found, or baseline.tsv missing/empty
+  1 = usage error, file list not found, baseline.tsv missing/empty, or git cannot
+      read the repo (without its file list most checks would silently not run)
 """
 
 from __future__ import annotations
@@ -69,6 +70,8 @@ CODE = re.compile(
     r"|h|hpp|cs|php|scala|ex|exs|lua|pl)$"
 )
 
+# CI that runs the pre-commit framework runs every hook in its config.
+PRE_COMMIT_RX = "pre-commit +run|pre-commit/action"
 LINT_RX = "[a-z]*lint|clippy|prettier|pre-commit"
 PKG = "(npm|pnpm|yarn|bun)( +run)?"
 TEST_CALL_RX = (
@@ -95,10 +98,17 @@ def emit(rel: str, category: str, evidence: str, certainty: str) -> None:
 
 def _git(*args: str) -> str:
     try:
-        out = subprocess.run(["git", *args], capture_output=True)
+        out = subprocess.run(["git", *args], stdout=subprocess.PIPE)
+        code = out.returncode
     except OSError:
-        return ""
-    return out.stdout.decode("utf-8", "surrogateescape") if out.returncode == 0 else ""
+        code = 127
+    if code != 0:
+        sys.stderr.write(
+            "Error: patterns.py: git cannot read this repo; refusing a partial scan"
+            " that would read as clean. Run it inside a git work tree.\n"
+        )
+        sys.exit(1)
+    return out.stdout.decode("utf-8", "surrogateescape")
 
 
 # --- input-shape guard (#816) -----------------------------------------------
@@ -286,6 +296,11 @@ def script(path: str) -> list[str]:
     return clean(path)
 
 
+def has_recipe(lines: list[str], tool: str, name: str) -> bool:
+    """The recipe exists and does something; a comment-only body does not."""
+    return any(ln.strip() for ln in recipe(lines, tool, name))
+
+
 class Repo:
     def __init__(self) -> None:
         self.hook_file = next((f for f in HOOK_FILES if is_file(f)), "")
@@ -316,15 +331,33 @@ class Repo:
         return out
 
 
-def _listing(rel_dir: str, *suffixes: str) -> list[str]:
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _names(rel_dir: str) -> list[str]:
+    """REL_DIR's non-hidden entries, sorted.
+
+    A name can reach the `file` column, where a tab or newline in it would forge
+    a finding, so a name with a control character is skipped, and said so.
+    """
     try:
-        names = sorted(os.listdir(f"{ROOT}/{rel_dir}"))
+        names = [n for n in os.listdir(f"{ROOT}/{rel_dir}") if not n.startswith(".")]
     except OSError:
         return []
+    safe = sorted(n for n in names if not _CONTROL.search(n))
+    if len(safe) != len(names):
+        sys.stderr.write(
+            f"Warning: patterns.py: {rel_dir} has a name with a control character;"
+            " skipped\n"
+        )
+    return safe
+
+
+def _listing(rel_dir: str, *suffixes: str) -> list[str]:
     return [
         f"{rel_dir}/{n}"
-        for n in names
-        if not n.startswith(".") and n.endswith(suffixes) and is_file(f"{rel_dir}/{n}")
+        for n in _names(rel_dir)
+        if n.endswith(suffixes) and is_file(f"{rel_dir}/{n}")
     ]
 
 
@@ -390,18 +423,16 @@ def scan(table: list[list[str]]) -> None:
     if ci_files and ci_target not in ci_files:
         ci_target = ci_files[0]
     parts = _listing(".gitlab/ci", ".yml", ".yaml") if gitlab else []
-    try:
-        actions = sorted(os.listdir(f"{ROOT}/.github/actions"))
-    except OSError:
-        actions = []
-    for name in actions:
-        if not name.startswith("."):
-            parts += [
-                f".github/actions/{name}/action.yml",
-                f".github/actions/{name}/action.yaml",
-            ]
+    for name in _names(".github/actions"):
+        parts += [
+            f".github/actions/{name}/action.yml",
+            f".github/actions/{name}/action.yaml",
+        ]
     ci_own = [ln for f in ci_files + parts for ln in clean(f)]
     ci_run = repo.expand(ci_own)
+    if has(ci_own + ci_run, PRE_COMMIT_RX):
+        ci_own += clean(OTHER_HOOKS[0])
+        ci_run = repo.expand(ci_own)
     ci_text = ci_own + ci_run
     ci_opaque = any(
         re.match(r"include:", ln)
@@ -468,9 +499,9 @@ def scan(table: list[list[str]]) -> None:
     prepush = section(repo.hooks, STAGES[2])
     prepush += repo.expand(prepush)
     entry = next((f for f in TEST_ENTRIES if is_file(f)), "")
-    if not entry and recipe(repo.just, "just", "test"):
+    if not entry and has_recipe(repo.just, "just", "test"):
         entry = "just test"
-    if not entry and recipe(repo.make, "make", "test"):
+    if not entry and has_recipe(repo.make, "make", "test"):
         entry = "make test"
     if not entry and any(re.search(r'"test" *:', ln) for ln in raw("package.json")):
         entry = "npm test"
@@ -573,7 +604,9 @@ def main(argv: list[str]) -> int:
         sys.stderr.write("Error: patterns.py: baseline.tsv is missing or empty\n")
         return 1
 
-    ROOT = _git(*"rev-parse --show-toplevel".split()).rstrip("\n") or "."
+    # A listed file name need not be UTF-8; write back the bytes git holds.
+    sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+    ROOT = _git(*"rev-parse --show-toplevel".split()).rstrip("\n")
     scan(table)
     return 0
 

@@ -13,6 +13,10 @@
 # The scans are independent, so they run a batch at a time in the background and
 # the assertions read their saved output.
 #
+# The table half pins the tool, recommended config and need columns. The pattern,
+# checked, applies and stage columns have no counterpart to compare in the spec;
+# the fixtures exercise them.
+#
 # SKIPS the python half (not the suite) without python3>=3.11.
 
 set -euo pipefail
@@ -150,6 +154,39 @@ command rm justfile
 without 'just ' "$CI"
 printf '      - run: make lint\n      - run: make test\n' >>"$CI"
 
+# CI may run the whole pre-commit config, through the CLI or the action.
+for how in 'run: pre-commit run --all-files' 'uses: pre-commit/action@v3'; do
+    case "$how" in run*) name=ci-through-pre-commit ;; *) name=ci-through-pre-commit-action ;; esac
+    fixture "$name" "missing-hook-config lefthook.yml HIGH"
+    command mv lefthook.yml .pre-commit-config.yaml
+    printf 'jobs:\n  all:\n    steps:\n      - %s\n      - run: just test\n' "$how" >"$CI"
+done
+
+# The same jobs, reached from each other place CI config can live.
+fixture ci-composite-action ""
+command mkdir -p .github/actions/checks
+command mv "$CI" .github/actions/checks/action.yml
+printf 'jobs:\n  all:\n    steps:\n      - uses: ./.github/actions/checks\n' >"$CI"
+
+render "$FX/ci-gitlab-part" gitlab
+fixture ci-gitlab-part "untiered-tests lefthook.yml MEDIUM
+missing-baseline-docs CLAUDE.md HIGH"
+command mkdir -p .gitlab/ci
+command mv .gitlab-ci.yml .gitlab/ci/checks.yml
+printf 'include:\n  - local: .gitlab/ci/checks.yml\n' >.gitlab-ci.yml
+
+for f in .circleci/config.yml .travis.yml azure-pipelines.yml bitbucket-pipelines.yml Jenkinsfile; do
+    fixture "ci-in-$(printf '%s' "$f" | command tr -d './')" ""
+    [ "$f" = "${f%/*}" ] || command mkdir -p "${f%/*}"
+    command mv "$CI" "$f"
+    command rm -r .github
+done
+
+# A reusable workflow in another repo cannot be read, so nothing here is certain.
+fixture ci-reusable-remote "missing-ci-config $CI MEDIUM
+missing-test-entry $CI MEDIUM"
+printf 'jobs:\n  all:\n    uses: org/shared/.github/workflows/ci.yml@v1\n' >"$CI"
+
 fixture nested-jobs ""
 command cat >lefthook.yml <<'EOF'
 pre-commit:
@@ -200,6 +237,30 @@ printf 'include:\n  - remote: https://example.com/ci.yml\n' >.gitlab-ci.yml
 fixture entry-absent "missing-test-entry tests/run.sh HIGH"
 command rm tests/run.sh
 edit justfile 's/^test:/check-all:/'
+
+# No tests/run.sh, but another single entry point. pre-push does not call it, so
+# the row's evidence shows WHICH entry was found (test_evidence_is_actionable).
+fixture entry-just "missing-test-entry lefthook.yml MEDIUM"
+command rm tests/run.sh
+without 'bash tests.run_changed.sh' lefthook.yml
+
+fixture entry-make "missing-test-entry lefthook.yml MEDIUM"
+command rm tests/run.sh
+without 'bash tests.run_changed.sh' lefthook.yml
+edit justfile 's/^test:/check-all:/'
+printf 'test:\n\tpytest\n' >Makefile
+
+fixture entry-npm "missing-test-entry lefthook.yml MEDIUM"
+command rm tests/run.sh
+without 'bash tests.run_changed.sh' lefthook.yml
+edit justfile 's/^test:/check-all:/'
+printf '{"scripts": {"test": "node --test"}}\n' >package.json
+
+# A recipe whose body is only a comment runs nothing.
+fixture entry-empty-recipe "missing-test-entry tests/run.sh HIGH"
+command rm tests/run.sh
+edit justfile 's/^test:/check-all:/'
+printf 'test:\n\t# to do\n\n' >Makefile
 
 fixture entry-not-in-prepush "missing-test-entry lefthook.yml MEDIUM"
 without 'bash tests.run_changed.sh' lefthook.yml
@@ -270,12 +331,15 @@ test_fixture() {
 }
 
 test_evidence_is_actionable() {
-    local raw
+    local raw entry
     raw="$(command cat "$OUT/bare.sh.raw")"
     assert_contains "$raw" "add .github/workflows/ci.yml or .gitlab-ci.yml" "a CI gap names the file to add"
     assert_contains "$raw" "[core.md section 1]" "a hook gap names the spec section"
     assert_contains "$(command cat "$OUT/other-runner.sh.raw")" "found .pre-commit-config.yaml" "another hook runner is named"
     assert_contains "$(command cat "$OUT/ci-check-absent.sh.raw")" "typos runs in the hooks" "a CI gap names the tool"
+    for entry in just make npm; do
+        assert_contains "$(command cat "$OUT/entry-$entry.sh.raw")" "($entry test)" "$entry test is accepted as the entry point"
+    done
     assert_contains "$(command cat "$OUT/tool-config-name-only.sh.raw")" "dprint is in neither" "a config filename is not a run of the tool"
 }
 
@@ -296,6 +360,50 @@ test_input_contract() {
         out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/notable} "$WORKDIR/list" 2>&1)" || rc=$?
         assert_equals "1" "$rc" "$impl: a missing baseline.tsv fails loud"
         assert_contains "$out" "baseline.tsv is missing" "$impl: and says so"
+    done
+}
+
+# Without git's file list most checks have nothing to look at. That must not read
+# as a clean scan.
+test_git_failure_is_loud() {
+    local impl cmd rc out d="$WORKDIR/nogit"
+    command mkdir "$d"
+    printf 'echo hi\n' >"$d/a.sh"
+    printf 'Hello\n' >"$d/README.md"
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        rc=0
+        out="$(cd "$d" && GIT_CEILING_DIRECTORIES="$WORKDIR" $cmd "$WORKDIR/list" 2>"$OUT/nogit.err")" || rc=$?
+        assert_equals "1" "$rc" "$impl: outside a git repo the scan fails"
+        assert_equals "" "$out" "$impl: and emits no partial rows"
+        assert_contains "$(command cat "$OUT/nogit.err")" "git cannot read this repo" "$impl: and says why"
+        # The work tree resolves but its index does not.
+        rc=0
+        command cp -R "$FX/bare" "$d/broken.$impl"
+        printf 'garbage' >"$d/broken.$impl/.git/index"
+        out="$(cd "$d/broken.$impl" && $cmd "$WORKDIR/list" 2>/dev/null)" || rc=$?
+        assert_equals "1" "$rc" "$impl: an unreadable index fails too"
+        assert_equals "" "$out" "$impl: with no partial rows"
+    done
+}
+
+# A workflow's name is the scanned repo's to choose, and it can reach the file
+# column. It must not be able to write a row of its own.
+test_hostile_ci_name() {
+    local impl cmd rc out d="$WORKDIR/hostile"
+    command cp -R "$FX/ci-absent" "$d"
+    command mkdir -p "$d/.github/workflows"
+    printf 'on: push\n' >"$d/.github/workflows/$(printf 'a\n/x\t1\tforged\tpwned\tHIGH.yml' | command tr -d '/')"
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        rc=0
+        out="$(cd "$d" && $cmd "$WORKDIR/list" 2>"$OUT/hostile.err")" || rc=$?
+        assert_equals "0" "$rc" "$impl: a hostile name does not stop the scan"
+        assert_not_contains "$out" "forged" "$impl: a hostile name forges no row"
+        assert_contains "$out" "$CI	1	missing-ci-config" "$impl: the real row still appears"
+        assert_contains "$(command cat "$OUT/hostile.err")" "control character" "$impl: the skip is reported"
     done
 }
 
@@ -322,7 +430,10 @@ test_table_matches_core() {
 }
 
 test_table_matches_slices() {
-    local f slice spec cfg n=0
+    local f slice spec n=0
+    # Required files that belong to a runtime or the test entry point, not to a
+    # linter. The scan does not check them.
+    local not_linter='^(uv[.]toml|[.]python-version|bin/ruff-version[.]sh|tests/.*)$'
     for f in "$SPEC_DIR"/languages/*.md; do
         [ -f "$f" ] || continue
         n=$((n + 1))
@@ -333,9 +444,10 @@ test_table_matches_slices() {
             on && /^\| / && $2 !~ /^ *(Tool|-+) *$/ { gsub(/^ +| +$/, "", $2); print $2 }' "$f" | command sort)"
         assert_not_empty "$spec" "$slice.md yielded tools"
         assert_equals "$spec" "$(table_rows "$slice" | command cut -d'|' -f1)" "baseline.tsv covers every tool in the $slice slice"
-        for cfg in $(table_rows "$slice" | command awk -F '|' '$3 == "required" { print $2 }'); do
-            assert_file_contains "$f" "^\`$cfg\` — required" "$slice.md requires $cfg"
-        done
+        spec="$(command sed -n 's/^`\([^`]*\)` — required.*/\1/p' "$f" | command grep -vE "$not_linter" | command sort)"
+        assert_not_empty "$spec" "$slice.md yielded required configs"
+        assert_equals "$spec" "$(table_rows "$slice" | command awk -F '|' '$3 == "required" { print $2 }' | command sort)" \
+            "baseline.tsv requires exactly the linter configs $slice.md requires"
     done
     assert_equals "$n" "$(command awk -F '\t' '!/^#/ && $1 != "core" { print $1 }' "$SK/baseline.tsv" | command sort -u | command grep -c .)" \
         "every slice in baseline.tsv has a spec file, and there is at least one"
@@ -344,6 +456,8 @@ test_table_matches_slices() {
 for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_evidence_is_actionable "evidence names the file, tool and spec section"
 run_test test_input_contract "input contract: empty list, diff, missing table"
+run_test test_git_failure_is_loud "a git failure is an error, not a clean scan"
+run_test test_hostile_ci_name "a hostile workflow name cannot forge a row"
 run_test test_table_matches_core "baseline.tsv agrees with core.md"
 run_test test_table_matches_slices "baseline.tsv agrees with the language slices"
 

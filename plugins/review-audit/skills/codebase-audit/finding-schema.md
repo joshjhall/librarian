@@ -228,9 +228,7 @@ They replace and expand on the `docs` scanner categories above.
 
 ### repo-baseline
 
-Filed under `audit/missing-baseline`: `missing-hook-config`, `missing-baseline-tool`,
-`missing-tool-config`, `missing-ci-config`, `missing-ci-check`,
-`missing-test-entry`, `missing-baseline-docs`, `untiered-tests`
+Filed under `audit/missing-baseline`. Slugs: `check-repo-baseline/contract.md`.
 
 ### memory
 

@@ -52,8 +52,13 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - version pinning, and one source of truth per tool version
 - SHA-pinned actions and pinned CI images
 - the merge gate's shape and the secret scan's commit range
-- the test selector's full-suite fallback and its override label
+- whether pre-push and CI share one test selector and one mapping source, its
+  full-suite fallback, and its override label; a selector on either side silences
+  `untiered-tests`
 - any language without a baseline slice; only shell and Python exist today
+
+A non-zero exit means the scan did not run (git cannot read the repo, or
+`baseline.tsv` is missing). Report that, never a clean result.
 
 Two limits follow from reading text rather than running it. A tool that a CI
 file merely *installs* counts as run. In `checker`'s diff mode, any changed file

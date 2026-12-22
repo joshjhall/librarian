@@ -154,21 +154,23 @@ EOF
 
 ## Duplicate Detection
 
-Before creating each issue, search for existing open issues:
+Before creating each issue, search for existing open issues. `{audit label}` is
+the `audit/*` entry of the group's `labels`, never built from the category: the
+two differ (`repo-baseline` findings carry `audit/missing-baseline`).
 
 ### GitHub
 
 ```bash
-gh issue list --state open --label "audit/{category}" --search "{file path}" --json number,title
+gh issue list --state open --label "{audit label}" --search "{file path}" --json number,title
 ```
 
 ### GitLab
 
 ```bash
-glab issue list --opened --label "audit/{category}" --search "{file path}"
+glab issue list --opened --label "{audit label}" --search "{file path}"
 ```
 
-If a matching issue exists (same category + overlapping files):
+If a matching issue exists (same label + overlapping files):
 
 - **Skip creation** and note it in the report summary
 - Optionally **add a comment** to the existing issue with updated findings
