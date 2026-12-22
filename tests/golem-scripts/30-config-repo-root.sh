@@ -177,7 +177,7 @@ test_config_repo_root_relative_super_root() {
 # there. It must fail, name the cause, and print nothing on stdout. The non-repo
 # row pins that the ordinary diagnostic is not mislabelled as an old git.
 test_config_repo_root_rejects_git_without_path_format() {
-    local sb sub where out err rc
+    local sb sub where out err rc have_sub=1
     new_sandbox sb
     new_sandbox sub
     write_old_git_stub "$sb/bin" || return 1
@@ -187,11 +187,12 @@ test_config_repo_root_rejects_git_without_path_format() {
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
         git -C "$sb" -c protocol.file.allow=always \
         submodule add -q "$sub" mod 2>/dev/null; then
-        skip_test "git submodule add unavailable — cannot build the fixture"
-        return 0
+        have_sub=0
     fi
     command mkdir -p "$WORKDIR/nogit-1551"
     for where in "$sb" "$sb/mod" "$WORKDIR/nogit-1551"; do
+        # Only the submodule row needs the submodule; the others always run.
+        [ "$where" != "$sb/mod" ] || [ "$have_sub" -eq 1 ] || continue
         rc=0
         out="$(cd "$where" &&
             /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
@@ -211,6 +212,10 @@ test_config_repo_root_rejects_git_without_path_format() {
                 ;;
         esac
     done
+    # Report the missing row, but never let the skip hide a failure above.
+    if [ "$have_sub" -eq 0 ] && [ "$TEST_STATUS" != "failed" ]; then
+        skip_test "git submodule add unavailable: the submodule row did not run"
+    fi
 }
 
 # Security regression (#279): repo_root() scrubs git's hook-exported environment

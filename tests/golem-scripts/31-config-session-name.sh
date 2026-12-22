@@ -224,4 +224,5 @@ test_config_session_helpers_fail_without_root() {
         _ "$CONFIG" 2>&1 >/dev/null)" || true
     command rm -rf "$tmp"
     assert_contains "$err" "cannot resolve the repo root" "golem_list_sessions warns on stderr"
+    assert_contains "$err" "git >= 2.31" "the warning also covers a too-old git, whose own message it hides (#1551)"
 }

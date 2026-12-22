@@ -635,7 +635,7 @@ golem_list_sessions() {
     fi
     if [ -z "$root" ]; then
         # Loud, not empty-and-quiet: listing nothing here reads as "no golems".
-        command echo "config.sh: golem_list_sessions cannot resolve the repo root (is git on PATH?); listing no golem sessions (#1357)" >&2
+        command echo "config.sh: golem_list_sessions cannot resolve the repo root (is git >= 2.31 on PATH?); listing no golem sessions (#1357)" >&2
         return 1
     fi
     prefix="$(golem_session_name 0 "$root")" || return 1
