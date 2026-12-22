@@ -656,6 +656,96 @@ test_duplicate_test_unit_names_count_once() {
         "duplicate names: a repeated suite name counts once, as units and as tests (#1495)"
 }
 
+# A production `mod helpers` beside a `#[cfg(test)] mod helpers` (#1586). Names
+# were compared as one set, so one survivor settled both and a lost module
+# read as `split-verified` in BOTH runtimes; parity could not see it. Each case
+# therefore asserts the row's content.
+test_shared_production_and_test_name() {
+    local dir="$WORKDIR/shared-name" attr
+    local prod='mod helpers {\n    fn prod_only() {}\n}\n'
+    local cfgtest='#[cfg(test)]\nmod helpers {\n    #[test]\n    fn t_one() {}\n}\n'
+    command mkdir -p "$dir/src" "$dir/tests"
+    command printf 'pub fn alpha() {}\n' >"$dir/src/lib.rs"
+    command printf "pub fn alpha() {}\n\n$prod" >"$dir/src/prod.rs"
+    command printf "pub fn alpha() {}\n\n$cfgtest" >"$dir/src/test.rs"
+    command printf 'pub fn alpha() {\n    helpers::prod_only()\n}\n' >"$dir/src/calls.rs"
+    command printf '#[test]\nfn t_one() {}\n' >"$dir/tests/use.rs"
+    command printf 'mod helpers {\n    #[test]\n    fn t_one() {}\n}\n' >"$dir/tests/plain.rs"
+
+    # The issue's repro, bare and as real code spells it.
+    for attr in '' '#[cfg(not(test))]\n'; do
+        command printf "pub fn alpha() {}\n\n$attr$prod\n$cfgtest" >"$dir/before.rs"
+        run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/use.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "split-unit-lost" \
+            "shared name: moved test members do not vouch for production '$attr' (#1586)"
+        assert_contains "$VERIFY_OUT" "1 top-level unit(s) present before the split are absent after: helpers (production)" \
+            "shared name: the lost production module is named '$attr' (#1586)"
+        assert_not_contains "$VERIFY_OUT" "split-verified" \
+            "shared name: a lost production module is not verified '$attr' (#1586)"
+        assert_not_contains "$VERIFY_OUT" "split-fanin-dangling" \
+            "shared name: an unreferenced lost module dangles nothing '$attr' (#1586)"
+    done
+
+    # A caller left behind dangles once no `helpers` is defined at all.
+    run_verify "$dir/before.rs" "$dir/src/calls.rs" "$dir/tests/use.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "unit 'helpers' is still referenced" \
+        "shared name: a caller of the lost production module dangles (#1586)"
+
+    # The test MODULE surviving under its own name does not vouch either:
+    # marked, or unmarked under tests/ where the path says test.
+    run_verify "$dir/before.rs" "$dir/src/test.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
+        "shared name: a surviving #[cfg(test)] module is not production (#1586)"
+    assert_not_contains "$VERIFY_OUT" "split-fanin-dangling" \
+        "shared name: a name still defined by the other kind is not dangling (#1586)"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/plain.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
+        "shared name: an unmarked module under tests/ is not production (#1586)"
+
+    # The mirror loss: production survives, the test module is dropped.
+    run_verify "$dir/before.rs" "$dir/src/prod.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: helpers (test)" \
+        "shared name: a surviving production module does not vouch for the tests (#1586)"
+
+    # Both gone: one name, no qualifier.
+    run_verify "$dir/before.rs" "$dir/src/lib.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "1 top-level unit(s) present before the split are absent after: helpers	HIGH" \
+        "shared name: losing both kinds names the unit once (#1586)"
+
+    # Counters: every sound way to keep both verifies.
+    run_verify "$dir/before.rs" "$dir/src/prod.rs" "$dir/tests/use.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: production kept and tests dissolved verifies (#1586)"
+    assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+        "shared name: the dissolved test module is counted as member-vouched (#1586)"
+    run_verify "$dir/before.rs" "$dir/src/prod.rs" "$dir/tests/plain.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: production kept and the test module moved whole verifies (#1586)"
+    assert_not_contains "$VERIFY_OUT" "verified by their members" \
+        "shared name: a test module moved whole needs no member vouching (#1586)"
+    run_verify "$dir/before.rs" "$dir/before.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: an unchanged file verifies (#1586)"
+
+    # A test-file original moves production helpers to test paths too, so the
+    # path must not turn them into tests.
+    command cp "$dir/before.rs" "$dir/tests/before.rs"
+    command cp "$dir/src/prod.rs" "$dir/tests/prod.rs"
+    run_verify "$dir/tests/before.rs" "$dir/tests/prod.rs" "$dir/tests/use.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: production kept under tests/ verifies for a test-file original (#1586)"
+}
+
 test_py_swift_test_class_moved_to_top_level() {
     # #1509: a py `class Test...` and a Swift XCTestCase class are test
     # CONTAINERS with the same shape as a Rust test module (#1497). Moving their
@@ -3215,6 +3305,7 @@ run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test cod
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
+run_test test_shared_production_and_test_name "rust: a name held by a production and a test module is vouched for per kind (#1586)"
 run_test test_py_nested_method_keeps_its_self_receiver "py: a nested class method keeps its self receiver; a first-level one drops it (#1537)"
 run_test test_py_statement_dedent_closes_a_member "py: a statement that dedents out of a member closes it; string text and continuations do not (#1560)"
 run_test test_py_string_text_is_not_a_unit "py: def text inside a string is neither a surviving nor a demanded unit (#1569)"
