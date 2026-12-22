@@ -626,6 +626,16 @@ a marked block opened after a string with slashes is excluded|4|check!("//", {\n
 a marked one-line item leaves the next block alone|0|check!(alpha, 1);
 a bracket ending a trailing comment opens nothing|0|use x; // see (
 a bracket inside a string opens nothing|0|check!("(//");
+a bracket after an escaped quote opens nothing|0|check!("\\"(//");
+a bracket after an unpaired quote opens nothing|0|check!(a, "see {
+a bracket in an open raw string opens nothing|0|check!(a, r#"see " {
+a block after a quote character is excluded|4|check!('"', {\n    1\n});
+a block after escaped characters is excluded|4|check!('\\'', "\\"", '"', {\n    1\n});
+a block after a raw string ending in a backslash is excluded|4|check!(r"a\\", {\n    1\n});
+a block after a hashed raw string is excluded|4|check!(r#"a " \\"#, {\n    1\n});
+a block after a double-hashed raw string is excluded|4|check!(r##"a "# \\"##, {\n    1\n});
+a block after a lifetime is excluded|4|check!(&'a str, '"', {\n    1\n});
+a block before a block comment is excluded|4|check! { /* " */\n    1\n}
 EOF
 
     # swift-testing shares the flag, so it shares the rule.

@@ -538,16 +538,42 @@ while IFS= read -r file; do
         if (is_attr_test(line, lang)) return 1
         return cur && (is_hdr || line ~ /^([\])}#@\r]|\/\/|\/?\*|$)/)
     }
+    # code_text: S without its comments, strings and char literals. The awk half of
+    # NON_CODE_RE in the .py primaries: one left-to-right pass, so whichever
+    # starts first owns the text inside it, and one left open runs to the end of
+    # the line. A lone quote mark is a lifetime and stays.
+    function code_text(s,    out, tok, n, tail) {
+        out = ""
+        while (match(s, /\/\/|\/\*|r#*"|"|\047/)) {
+            tok = substr(s, RSTART, RLENGTH)
+            out = out substr(s, 1, RSTART - 1)
+            s = substr(s, RSTART)
+            if (tok == "//") return out
+            if (tok == "\"") {
+                if (!match(s, /^"([^"\\]|\\.)*"/)) return out
+                s = substr(s, RLENGTH + 1)
+            } else if (tok == "\047") {
+                if (!match(s, /^\047(\\.[^\047]*|[^\047\\]|[^ -~]+)\047/)) {
+                    out = out tok
+                    RLENGTH = 1
+                }
+                s = substr(s, RLENGTH + 1)
+            } else {
+                tail = (tok == "/*") ? "*/" : "\"" substr(tok, 2, length(tok) - 2)
+                s = substr(s, length(tok) + 1)
+                n = index(s, tail)
+                if (!n) return out
+                s = substr(s, n + length(tail))
+            }
+        }
+        return out s
+    }
     # marked_block_end: last line of the block a marked non-unit item at line
     # ITEM opens, or 0. The awk half of marked_block_end() in the .py primaries:
     # a test attribute over a block macro marks that block and nothing after it
-    # (#1511), up to the first column-zero closer at or before LIMIT. Strings go
-    # first, then the comment, so a bracket inside either is not an opener.
-    function marked_block_end(src, item, limit,    n, code) {
-        code = src[item]
-        gsub(/"([^"\\]|\\.)*"/, "", code)
-        sub(/(\/\/|").*/, "", code)
-        if (code !~ /[[({][ \t\r]*$/) return 0
+    # (#1511), up to the first column-zero closer at or before LIMIT.
+    function marked_block_end(src, item, limit,    n) {
+        if (code_text(src[item]) !~ /[[({][ \t\r]*$/) return 0
         for (n = item + 1; n <= limit; n++) if (src[n] ~ /^[\])}]/) return n
         return 0
     }

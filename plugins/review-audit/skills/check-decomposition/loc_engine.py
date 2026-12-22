@@ -374,10 +374,16 @@ ATTR_ITEM_RE = {
 ATTR_KEEP_RE = re.compile(r"^(?:[])}#@ \t\r]|//|/?\*|$)")
 
 # An item line that opens a block: its last code character is an opening bracket.
-# Strings go first, then the comment, so a bracket inside either is not code and
-# a `//` inside a string does not cut the line short.
-STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
-COMMENT_TAIL_RE = re.compile(r'(?://|").*')
+# What is not code goes in ONE left-to-right pass, so whichever of a comment, a
+# raw string, a string or a char literal starts first owns the text inside it.
+# One left open runs to the end of the line.
+NON_CODE_RE = re.compile(
+    r"//.*"
+    r"|/\*(?:.*?\*/|.*)"
+    r'|r(#*)"(?:.*?"\1|.*)'
+    r'|"(?:[^"\\]|\\.)*(?:"|\\?$)'
+    r"|'(?:\\.[^']*|[^'\\]|[^ -~]+)'"
+)
 BLOCK_OPEN_RE = re.compile(r"[\[({][ \t\r]*$")
 
 # Words that must never be accepted as a captured unit NAME (#728).
@@ -747,8 +753,7 @@ def marked_block_end(lines: list[str], item: int, limit: int) -> int:
     `#[cfg(test)]` over `proptest! {` marks that whole block and nothing after
     it (#1511). The block closes at the first column-zero closer. An item that
     opens no block, or none that closes by LIMIT, stays production."""
-    code = COMMENT_TAIL_RE.sub("", STRING_RE.sub("", lines[item - 1]))
-    if not BLOCK_OPEN_RE.search(code):
+    if not BLOCK_OPEN_RE.search(NON_CODE_RE.sub("", lines[item - 1])):
         return 0
     for n in range(item + 1, limit + 1):
         if lines[n - 1][:1] in ("}", ")", "]"):
