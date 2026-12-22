@@ -275,3 +275,23 @@ test_worktree_rm_keeps_another_repos_scratch() {
     _scr_exists "$legacy" "an unproven legacy dir is left in place"
     assert_contains "$RUN_OUT" "refusing to remove $legacy" "the legacy dir is reported"
 }
+
+# On a bare-repo host the root is the bare repo's PARENT. When that sits inside
+# another checkout, the helper would answer from the cwd with the OUTER repo and
+# delete its live dirs. Only the --root worktree-rm.sh passes prevents that.
+test_worktree_rm_on_a_bare_host_spares_the_outer_repo() {
+    local sb bare d outer
+    new_sandbox sb
+    bare="$sb/srv/repo.git"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git clone -q --bare "$sb" "$bare"
+    # run_in pins HOME at the directory it runs from.
+    d="$(_scr_dir "$sb/srv" "$bare")"
+    outer="$(_scr_dir "$sb" "$bare")"
+    command mkdir -p "$d/golem-84" "$d/solo-84" "$outer/golem-84" "$outer/solo-84"
+    run_in "$bare" "$WT_RM" 84
+    assert_exit 0 "$RUN_RC" "worktree-rm succeeds"
+    _scr_gone "$d/golem-84" "the bare host's golem-84 scratch dir is removed"
+    _scr_gone "$d/solo-84" "the bare host's solo-84 scratch dir is removed"
+    _scr_exists "$outer/golem-84" "the outer repo's golem-84 scratch dir survives"
+    _scr_exists "$outer/solo-84" "the outer repo's solo-84 scratch dir survives"
+}

@@ -561,6 +561,7 @@ run_fragment_test test_worktree_rm_refuses_irregular_status_files "worktree-rm: 
 run_fragment_test test_worktree_rm_absolute_status_dir_passes_through "worktree-rm: an absolute GOLEM_STATUS_DIR passes through (#1166 review)"
 run_fragment_test test_worktree_rm_survives_a_failing_scratch_helper "worktree-rm: a failing review-scratch.sh stays best-effort (#1166 review)"
 run_fragment_test test_worktree_rm_keeps_another_repos_scratch "worktree-rm: another repo's issue-N scratch dir survives; an unproven legacy one is reported (#1472)"
+run_fragment_test test_worktree_rm_on_a_bare_host_spares_the_outer_repo "worktree-rm: a bare host inside another checkout loses only its own scratch dirs (#1472)"
 run_fragment_test test_worktree_rm_reports_a_status_file_it_could_not_remove "worktree-rm: a status file rm cannot delete warns, exit 0, never reported removed (#1166 review c2)"
 run_fragment_test test_attach_non_integer_exits_2 "golem-attach: non-integer arg exits 2"
 run_fragment_test test_attach_no_session_exits_1 "golem-attach: no session/container exits 1"
