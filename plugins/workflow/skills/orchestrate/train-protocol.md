@@ -89,36 +89,45 @@ authorization** layered over the existing pieces: the order is computed by
 
 1. **Drive the loop** (loop-until-dry, resumable):
 
-   1. **Merge wave 0** — every independent + each chain head. Prefer
-      `gh pr merge <N> --auto --squash --delete-branch` so GitHub merges each the
-      moment its already-green checks settle (no manual merge + wait); fall back
-      to a direct `gh pr merge` where `--auto` is unavailable. Independents need
-      no rebase, so they land without re-triggering CI.
+   1. **Merge wave 0** — every independent + each chain head. Each
+      goes through § *The merge gate* below. Independents need no rebase, so
+      their CI and review normally already cover the head.
+
    1. **For each chain, advance one link:** after the chain's current head
       merges, the next link is now behind base → run **Phase R**
       (`mode: "poll+rebase"`, scoped to that PR) to rebase it onto the new base.
       Post-#601 union handling resolves complementary same-region edits without
       escalation; only genuinely contradictory conflicts surface to the human.
-   1. **Push** the rebased branch: `git push --force-with-lease origin <branch>`
-      (the harness never pushes). Then merge it (`--auto` settle as above).
-   1. **Repeat** until every wave is merged. Re-poll between waves to confirm CI
+
+   1. **Push** the rebased branch (the harness never pushes), chained on the
+      check that the forge will not merge it by itself:
+
+      ```bash
+      ${CLAUDE_PLUGIN_ROOT}/scripts/merge-queue.sh armed {pr} &&
+        git push --force-with-lease origin <branch>
+      ```
+
+      A non-zero `armed` means do not push: `ship-issue/ci-monitor-protocol.md`
+      § *Check before every push* says what each exit needs. Then run § *The
+      merge gate* on the new head, with `--rebased origin/{base}`.
+
+   1. **Repeat** until every PR in every wave is merged or dropped. Re-poll between waves to confirm CI
       stayed green and pick up any newly-behind PR.
-   1. **Land `unresolved` PRs last.** After every wave has merged, handle
+
+   1. **Land `unresolved` PRs last.** After the waves are done, handle
       `train.unresolved` (if non-empty) **one at a time**: re-fetch the PR's
       files (`gh pr view <N> --json files`) and re-run train to sequence it
-      against `main` as it now stands, or merge it directly only once it is
-      confirmed green + behind-base-clean against the post-train base. Never fold
-      an `unresolved` PR into wave 0 — its overlap is unknown, so it must land
-      after the sequenced batch, not in parallel with it.
+      against `main` as it now stands, or, once it is
+      behind-base-clean against the post-train base, land it through
+      § *The merge gate*. Never fold an `unresolved` PR into wave 0 — its overlap
+      is unknown, so it must land after the sequenced batch, not in parallel
+      with it.
 
-1. **Bound CI cost.** A force-push after a rebase normally replays the full
-   matrix. Reduce it per repo policy (see `merge-protocol.md`):
-
-   - Use `gh pr merge --auto` so the PR merges on settle rather than after a
-     manual wait — independents and no-conflict rebases add no full replay.
-   - For a rebase whose only conflicts were docs/skills-only (union-resolved),
-     require only the **changed-file** check subset to re-pass, not the whole
-     build matrix, **where the repo's branch protection permits**.
+1. **Bound CI cost.** A force-push after a rebase replays CI. The repo's own CI
+   may run less than the full matrix (path filters, tiering), but the train
+   never waives a check itself (`merge-protocol.md` § *CI-subset policy*). Run
+   the CI waits of a wave at the same time, except for PRs that had to be rebased
+   because they were `behind`: those go one at a time (§ *The merge gate*).
 
    Merging is the level-aware routine gate (auto at L3–L4 after green CI + clean
    review; human-authorized at L1–L2 — see `orchestrate/autonomy-levels.md`).
@@ -136,8 +145,130 @@ authorization** layered over the existing pieces: the order is computed by
    auto-resolved (with strategy), and any escalations surfaced **verbatim** for
    the human. Never merge a golem branch into the orchestrator branch.
 
-**Autonomous train.** When the orchestrator runs autonomously, skip the
-`AskUserQuestion` batch approval (the batch is authorized by the autonomous
-invocation) but keep every outward-action `ask` gate. A genuine conflict
+## The merge gate
+
+Run this before **every** train merge: wave 0, each chain link, each `unresolved`
+PR. The batch was assembled from a poll, which cannot say whether the review
+covered the commit you are about to merge (#1616). Run the scripts from the main
+checkout, and stop at the first step that does not pass.
+
+**Dropping a PR drops the rest of its chain:** later links were sequenced on top
+of it. Leave them open, and report each with the reason.
+
+1. **Pin the head.** `gh pr view {pr} --json headRefOid -q .headRefOid`. Use the
+   literal SHA as `{head}` in every step below. If it changes, start over.
+
+1. **Find the review.** `{N}` is the issue number, not the PR:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/review-scratch.sh evidence --issue {N}
+   ```
+
+   It prints the last cycle's `result=` and `verdict=`. The files belong to the
+   golem and last until `worktree-rm.sh`, so do not tear a golem down before its
+   PR merges. Exit `1` means there is no finished review to read here: go to
+   *A PR that needs a new review*.
+
+1. **Wait for CI yourself**, in the background. Do not look for the golem's copy.
+   Its output file is `{ci_out}`:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/ci-wait.sh {pr} --level {L} --expect-head {head}
+   ```
+
+   If the repo has `.claude/ci-tiering.yml`, add `--ignore-check "Merge gate"`
+   here, then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run
+   first*) and pass its output as a second `--ci-out`.
+
+   **Only a pass or a failed check goes on to the next step.** On anything else,
+   read the PR's head again first, and start over if it moved. If it did not:
+   exit `8` of `ci-wait.sh` (L1–L2) asks the human whether to extend, as
+   `ship-issue/ci-monitor-protocol.md` says. Exit `9` of either script means CI
+   is still running, which is not a failure: hold the PR, land the others, and
+   wait again on the next re-poll. If nothing else is left to land, report it as
+   still pending. Any other exit drops the PR with its message.
+
+1. **Check both on that head.** Read the review again first: the golem may have
+   started another cycle during the CI wait. Use only what this second read
+   prints, and treat its exit `1` as in step 2:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/review-scratch.sh evidence --issue {N}
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} \
+     --ci-out {ci_out} --result {result} --verdict {verdict}
+   ```
+
+   After a Phase R rebase, run `git fetch origin` and add
+   `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
+   `review-*` reasons go to *A PR that needs a new review*; any `ci-*` reason drops
+   the PR. Exit `2` or `3` is never a pass: drop the PR and report
+   the message.
+
+1. **Merge that head:**
+
+   ```bash
+   gh pr merge {pr} --squash --match-head-commit {head}
+   ```
+
+   Then read the PR's state and prune the branch as `ship-issue/merge-step.md`
+   § *Merge, then prune* does. The golem's worktree holds the branch, so leave
+   out `--delete-branch`. If the pin is refused, the head moved: start over. If
+   the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
+   it, push with the `armed`-chained command in § *Drive the loop* (Phase R never
+   pushes), and start over with `--rebased origin/{base}`. Take such PRs **one at
+   a time**, and land each before you rebase the next: every merge puts the
+   others `behind` again. Drop a PR that is still `behind` after the
+   `max_attempts=` rebases that `classify` prints.
+
+   **Never enable auto-merge here.** The forge would do the merge, and it cannot
+   run this check. The one exception is a native merge queue, which accepts
+   nothing else: if `merge-queue.sh native {base}` prints
+   `native=github-merge-queue` or `native=gitlab-merge-train`, run
+   `merge-queue.sh arm {pr} --head {head}` instead, only after `ready=true`,
+   and wait for `MERGED` before you advance that chain. If it prints
+   `armed=false`, or the queue ejects the PR, disarm it
+   (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it.
+
+### A PR that needs a new review
+
+Links of a chain share a changed file, so after a rebase `--rebased` usually
+answers `review-other-head`: the file under the reviewed change moved. A PR that
+was never rebased lands here too, when its review is missing or not clean. You
+cannot run the review yourself, because reviewers read the session's
+own working tree and yours is the main checkout. Ask the golem that owns it.
+**If it is still working, wait first:** it may be running that review already, and
+a message would restart it. Hold the PR, run the gate again once the golem is idle,
+and send this only if the gate still asks for a review:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "MERGE TRAIN REQUEST: PR {pr} needs a new review of its head {head}. If your worktree is not at that commit, stop and say so. Otherwise run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
+```
+
+Keep that label: no human wrote this message, so it must not claim to be an
+operator directive.
+
+**Send it once, and again only after another Phase R rebase.** A second copy
+restarts the review and empties its evidence, and the golem's own fix pushes
+move the head without needing one. A non-zero `verify-text` means it was not
+delivered: read the pane, and if it cannot be delivered, drop the PR with that
+reason. Once it is delivered, hold that chain and keep landing the others.
+
+**Do not run the gate on a held PR while its golem is working.** The review may
+push fixes, so the head, its CI and its evidence are all still moving, and a red
+CI run may be one the golem is about to repair. An open background item counts as
+working. Once the golem is idle, run the gate again from step 1. If you have sent
+the request since the last Phase R rebase, a review that is still missing,
+unfinished or refused then will not appear by waiting: drop the PR and report what
+the gate said.
+
+Drop it too when the golem's session is gone, or runs in a container (its own
+`$HOME`, so its evidence is unreachable here). Never merge a dropped PR on the
+old review.
+
+## Autonomous train
+
+When the orchestrator runs autonomously, skip the `AskUserQuestion` batch
+approval (the batch is authorized by the autonomous invocation) but keep every
+outward-action `ask` gate. A genuine conflict
 escalation still stops the train for the human — the train automates the
 *sequencing*, not the judgment.

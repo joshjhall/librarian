@@ -137,8 +137,9 @@ merge behavior:
   (`ci: passing`, `review: approved`/`none`, `blocking: false`) — see
   `orchestrate/SKILL.md`.
 - The integration train **excludes** any PR that is not green + review-clean —
-  see `pool-train-protocol.md` (the train lands approved work; it does not wait
-  on red CI or an open review).
+  see `train-protocol.md` (the train lands approved work; it does not wait
+  on red CI or an open review). It runs `merge-ready.sh` on the exact head
+  before each merge (§ *The merge gate*).
 - A golem runs unattended only *to* a green, review-clean PR before handoff.
 
 The L3–L4 "merge = auto" cell above is auto **subject to** this invariant: the

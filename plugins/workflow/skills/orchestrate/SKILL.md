@@ -201,8 +201,12 @@ any non-zero exit, or a guard that cannot run, drops that PR (`ownership-protoco
    empty `escalated[]`), the orchestrator pushes under human supervision:
 
    ```bash
-   git push --force-with-lease origin <branch>
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-queue.sh armed {pr} &&
+     git push --force-with-lease origin <branch>
    ```
+
+   A non-zero `armed` means the forge may merge that push unreviewed: do not
+   push (`ship-issue/ci-monitor-protocol.md` § *Check before every push*).
 
    **Never push a partial rebase.** An entry with `rebased: false` (non-empty
    `escalated[]`) is an incomplete rebase — its branch may still hold conflict
@@ -225,11 +229,12 @@ Phase R (`poll+rebase`), every outward action still flows through the live
 session's `ask` gates. The flow: assemble the merge-ready batch → one up-front
 `AskUserQuestion` batch approval (the train's escalation gate — auto-passed only
 at L4) → compute `{ independents, chains, waves, order }` from pairwise
-file-overlap → drive the merge/rebase/merge loop wave by wave, honoring the
-`pool.json` drain signal. Below L4 the batch approval stays human; the batch
-merges themselves are the routine gate (auto at L3–L4). A genuine conflict is a
-dead-end that **stops the train and waits for a human at every level, L4
-included**. The orchestrator still never merges a golem branch into its own.
+file-overlap → drive the merge/rebase/merge loop wave by wave, each merge behind
+`merge-ready.sh` on its exact head, honoring the `pool.json` drain signal. Below
+L4 the batch approval stays human; the batch merges themselves are the routine
+gate (auto at L3–L4). A genuine conflict is a dead-end that **stops the train and
+waits for a human at every level, L4 included**. The orchestrator still never
+merges a golem branch into its own.
 
 ## Surface — Mid-Flight Commands
 
