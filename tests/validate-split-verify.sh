@@ -773,6 +773,12 @@ test_shared_production_and_test_name() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
         "shared name: KNOWN over-report, a test-file snapshot with a non-test result (#1586)"
+    # The same split with the original at its REAL test path verifies: only the
+    # original's own path separates this pair.
+    run_verify "$dir/tests/before.rs" "$dir/tests/both.rs" "$dir/src/lib.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: a test-path original is a test file whatever its results (#1586)"
 
     # Not only `mod` pairs: a test-only impl beside its production struct.
     command printf 'struct Foo {\n    x: u8,\n}\n\n#[cfg(test)]\nimpl Foo {\n    fn fixture() -> u8 { 1 }\n}\n' >"$dir/foo.rs"
