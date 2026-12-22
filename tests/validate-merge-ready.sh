@@ -430,11 +430,18 @@ test_protocol_never_arms_past_the_check() {
     assert_equals "$((${check:-0} + 1))" "$push" "the rebase push is chained on the armed check, not just after it"
     # Step 5: the readiness check gates arm, and the disarm precedes a push.
     step="$(command sed -n '/^1\. \*\*Arm on a native queue only/,/^1\. \*\*Re-check/p' "$f")"
+    # An absent marker makes each slice below the whole step, so pin both first.
+    assert_contains "$step" 'scripts/merge-queue.sh arm {pr} --head {head}' "step 5 arms on a pinned head"
+    assert_contains "$step" 'scripts/merge-queue.sh armed {pr}' "step 5 reads the disarm back"
     assert_contains "${step%%merge-queue.sh arm \{pr\}*}" '`merge-ready.sh` check (§ *Merge, then prune*) exited `0`' "arm needs a passed check"
     step="${step#*merge-queue.sh arm \{pr\}}"
     assert_contains "${step%%merge-queue.sh armed \{pr\}*}" "--disable-auto" "disarm, then read it back"
     assert_contains "${step#*merge-queue.sh armed \{pr\}}" 'Push only on exit `0`' "a push needs state=unarmed"
     assert_file_not_contains "$f" '| step 5 with' "no rebase result leads to the arm step"
+    # Step 2: a failed arm may have put a GitLab MR on the train, so it never falls
+    # back to the lock path, whose step 4 pushes.
+    step="$(command sed -n '/^1\. \*\*Ask whether the forge serializes/,/^1\. \*\*Take the per-repo/p' "$f")"
+    assert_contains "$step" '`gitlab-merge-train` it is a dead-end' "a failed train arm never reaches the rebase push"
 }
 
 test_protocol_starts_the_review_without_waiting() {
