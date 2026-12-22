@@ -89,7 +89,13 @@ if [ -z "$common_dir" ]; then
 fi
 case "$common_dir" in
     /*) ;; # already absolute
-    *) common_dir="$("$PWD_BIN")/$common_dir" ;;
+    *)
+        # Relative (`.git`, or `../.git` from a subdirectory): resolve the `..`,
+        # or the `repo` key below hashes `<main>/sub/..` instead of the main root
+        # (#1528). An unresolvable dir keeps the joined spelling.
+        common_dir="$("$PWD_BIN")/$common_dir"
+        common_dir="$(cd "$common_dir" 2>/dev/null && pwd -P || printf '%s' "$common_dir")"
+        ;;
 esac
 root="$("$DIRNAME" "$common_dir")"
 
