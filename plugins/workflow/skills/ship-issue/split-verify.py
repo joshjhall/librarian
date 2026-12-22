@@ -80,6 +80,13 @@ from loc_engine import (  # noqa: E402
     TEST_REGION_RE,
     UNIT_RE,
 )
+from py_line_kinds import (  # noqa: E402
+    CODE,
+    TEXT,
+    UNKNOWN,
+    line_kinds,
+    without_text,
+)
 from sizing import (  # noqa: E402
     _bundle_root,
     _int_env,
@@ -245,37 +252,51 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     return out
 
 
+def close_levels(stack: list[tuple[str, str]], indent: str) -> None:
+    """Pop the open members a statement at INDENT has dedented out of (#1560).
+
+    INDENT must be a prefix of the member's own, not merely shorter: a tab
+    counts as one character, so length alone could close a level still open.
+    """
+    while stack and stack[-1][0].startswith(indent):
+        stack.pop()
+
+
 def member_headers(
-    lines: list[str], lang: str, start: int, end: int
+    lines: list[str], lang: str, start: int, end: int, kinds: list[str]
 ) -> list[tuple[int, str, list[str]]]:
     """(line index, indent text, name chain) per indented unit header in START..END.
 
     The chain is the header's open ancestors, outermost first, then its own
     name; a chain of one is a member no other member encloses. The one scan
     behind both the member keys and container_view(), so the two cannot
-    disagree on which member the move makes top-level (#1537).
+    disagree on which member the move makes top-level (#1537). KINDS is
+    line_kinds() of the whole file: a statement closes the levels it dedents out
+    of, and string text is never a header (#1560).
     """
     rx = UNIT_RE[lang]
     reserved = RESERVED_UNIT_NAME.get(lang, ())
     found: list[tuple[int, str, list[str]]] = []
     # (indent, name) of the open ancestors, outermost first (#1536).
-    stack: list[tuple[int, str]] = []
+    stack: list[tuple[str, str]] = []
     for i in range(start, end):
         line = lines[i]
         # Indented means led by a space or tab, the bash twin's `^[ \t]`
         # (#1536): str.isspace() would also take a form feed.
-        if line[:1] not in (" ", "\t"):
+        if line[:1] not in (" ", "\t") or kinds[i] == TEXT:
             continue
         body = line.lstrip(" \t")
+        indent = line[: len(line) - len(body)]
+        if kinds[i] == CODE:
+            close_levels(stack, indent)
         m = rx.match(body)
         if not m:
             continue
         name = "_".join(g for g in m.groups() if g)
         if name and name not in reserved:
-            indent = line[: len(line) - len(body)]
-            while stack and stack[-1][0] >= len(indent):
+            while stack and len(stack[-1][0]) >= len(indent):
                 stack.pop()
-            stack.append((len(indent), name))
+            stack.append((indent, name))
             found.append((i, indent, [n for _, n in stack]))
     return found
 
@@ -298,13 +319,14 @@ def test_container_members(
     not a set: a name repeated inside one container must stay countable.
 
     NESTING IS KEPT (#1510, #1536). A member no other member encloses keeps
-    its bare name, whatever its indent: the move makes it top-level. Only
-    member headers open or close a level, so a method under a class-level `if`
-    is bare when no shallower member precedes it. KNOWN LIMIT, loud: after one,
-    it counts as enclosed by that sibling and its container stays reported.
-    Closing on any dedent would read a multi-line string's text as one and could
-    key a nested member bare, a hidden loss. An enclosed member is keyed by its
-    FULL ancestor chain of member headers, `Outer::A::name`, because it stays
+    its bare name, whatever its indent: the move makes it top-level. A
+    member's level closes at the next member header or, in py, the next
+    STATEMENT at its indent or shallower, so a method under a class-level `if`
+    is bare also after a sibling (#1560). Closing on any dedented LINE would
+    read a multi-line string's text as one and could key a nested member bare,
+    a hidden loss; line_kinds() tells the two apart. nested_unit_keys() follows
+    the same rule, or an intact move would not match. An enclosed member is
+    keyed by its FULL ancestor chain, `Outer::A::name`, because it stays
     nested inside the moved parent, also when that parent comes before the
     container's first shallower member (#1537). Flattening every depth under
     the outermost member would let a level-3 member move from `Outer::A` to
@@ -318,9 +340,10 @@ def test_container_members(
     the content check cannot see.
     """
     out: dict[str, list[str]] = {}
+    kinds = line_kinds(lines, lang)
     for u, start, end in test_containers(lines, lang, units):
         members = out.setdefault(u.name, [])
-        headers = member_headers(lines, lang, start, end)
+        headers = member_headers(lines, lang, start, end, kinds)
         if not headers:
             continue
         tabs = any("\t" in indent for _i, indent, _n in headers)
@@ -346,7 +369,9 @@ MIXED_INDENT_MEMBER = "::mixed-indent"
 BLOCK_CONTINUATION_RE = re.compile(r"^(?:[){]|where(?:[ \t]|$))")
 
 
-def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
+def nested_unit_keys(
+    lines: list[str], lang: str, units: list, kinds: list[str]
+) -> list[str]:
     """`Top::name` for every indented unit header inside each top-level unit (#1510).
 
     The supply side of a test container's qualified members: a moved
@@ -365,6 +390,10 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     Rust `where` clause), so a closing `}` or the next top-level statement
     ends it. Every doubt ends the block early, which under-supplies: an
     over-report, never a hidden loss.
+
+    Pass without_text()'s lines and the units found in THEM: string text must
+    not supply a key, since test_container_members() no longer demands one
+    for it (#1560).
     """
     rx = UNIT_RE.get(lang)
     if rx is None or lang == "md":
@@ -374,9 +403,10 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
     out: list[str] = []
     for u in units:
         keys: list[str] = []
-        stack: list[tuple[int, str]] = []
+        stack: list[tuple[str, str]] = []
         tabs = spaces = False
-        for line in lines[u.start : u.end]:
+        for i in range(u.start, u.end):
+            line = lines[i]
             # Column zero means "not led by a space or tab", byte for byte the
             # bash twin's `^[ \t]` test: str.isspace() would also count a
             # form-feed or CR lead as indented and split the two runtimes.
@@ -389,18 +419,20 @@ def nested_unit_keys(lines: list[str], lang: str, units: list) -> list[str]:
                     continue
                 break
             body = line.lstrip(" \t")
+            indent = line[: len(line) - len(body)]
+            if kinds[i] == CODE:
+                close_levels(stack, indent)
             m = rx.match(body)
             if not m:
                 continue
             name = "_".join(g for g in m.groups() if g)
             if name and name not in reserved:
-                indent = line[: len(line) - len(body)]
                 tabs = tabs or "\t" in indent
                 spaces = spaces or " " in indent
-                while stack and stack[-1][0] >= len(indent):
+                while stack and len(stack[-1][0]) >= len(indent):
                     stack.pop()
                 keys.append("::".join([u.name] + [n for _, n in stack] + [name]))
-                stack.append((len(indent), name))
+                stack.append((indent, name))
         # Chain keys rank depth by indent character count, which assumes
         # conventionally formatted code: a brace-language member mis-indented
         # under a closed sibling is still credited to that sibling (as the
@@ -586,8 +618,9 @@ def container_view(lines: list[str], lang: str, units: list) -> list[str]:
     if lang != "py":
         return lines
     out = list(lines)
+    kinds = line_kinds(lines, lang)
     for _u, start, end in test_containers(lines, lang, units):
-        for i, _indent, chain in member_headers(lines, lang, start, end):
+        for i, _indent, chain in member_headers(lines, lang, start, end, kinds):
             if len(chain) > 1:
                 continue
             line = PY_RECV_ONLY_RE.sub("()", lines[i], count=1)
@@ -658,7 +691,14 @@ def main(argv: list[str]) -> int:
         result_names |= unit_names(lines, lang)[0]
         result_tokens |= referenced_tokens(lines)
         if lang != "md":
-            for key in [u.name for u in units] + nested_unit_keys(lines, lang, units):
+            kinds = line_kinds(lines, lang)
+            # String text could pose as a member here, so supply nothing.
+            if UNKNOWN in kinds:
+                continue
+            code = without_text(lines, kinds)
+            code_units = find_units(code, lang)
+            keys = [u.name for u in code_units]
+            for key in keys + nested_unit_keys(code, lang, code_units, kinds):
                 result_keys[key] = result_keys.get(key, 0) + 1
 
     # A lost test container is PRESERVED when it has members and every one of

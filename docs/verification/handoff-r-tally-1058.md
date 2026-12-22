@@ -59,6 +59,8 @@ reconstruct it afterwards.
 | 2026-12-22 | #1434 | 197612                      | 112            | 5   | state, ship and review docs, args   |
 | 2026-12-22 | #1539 | 243234                      | 138            | 4   | state, issue, ship docs, delta      |
 | 2026-12-22 | #1539 | 179373                      | 102            | 2   | issue, state file, tally, PR state  |
+| 2026-12-22 | #1560 | 221733                      | 126            | 3   | state file, ship protocols, delta   |
+| 2026-12-22 | #1560 | 184917                      | 105            | 2   | state file, PR state, tally, skills |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
