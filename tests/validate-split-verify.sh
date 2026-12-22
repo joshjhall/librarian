@@ -1514,6 +1514,29 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "absent after: helpers" \
         "rust: a non-test module is not eligible for member vouching (#1497)"
 
+    # ...including one that merely FOLLOWS a #[cfg(test)] on a non-unit item
+    # (#1511): the attribute marks the import, so `helpers` stays production.
+    # The result holds the member line verbatim, so a container WOULD verify:
+    # pre-fix this deleted module was reported as a clean split.
+    local item
+    command printf '#[test]\nfn t_one() {}\n' >"$dir/tests/use.rs"
+    for item in '#[cfg(test)]\nuse std::fmt;' '#[cfg(test)] use std::fmt;' '#[allow(unused)]\n#[cfg(test)]\nuse std::fmt;'; do
+        {
+            command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+            command printf '%b\n' "$item"
+            command printf 'mod helpers {\n    fn t_one() {}\n}\n'
+        } >"$dir/before-use.rs"
+        run_verify "$dir/before-use.rs" "$dir/src/lib.rs" "$dir/tests/use.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: helpers" \
+            "rust: a module after '$item' is not a test container (#1511)"
+        # Kept intact, it counts as production in LOC and in the unit tally.
+        run_verify "$dir/before-use.rs" "$dir/before-use.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved, " \
+            "rust: a module after '$item' is not a test unit (#1511)"
+    done
+
     # Check 3 (fan-in) honors preservation too. The result still MENTIONS the
     # container name (`tests` in a comment), so the fan-in loop reaches the
     # preserved skip; without it a fully-moved module reads as dangling.

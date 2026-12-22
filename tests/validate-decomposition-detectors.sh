@@ -165,6 +165,7 @@ run_fragment_test test_rust_impl_clustering "rust: impl Trait for Type clusters 
 run_fragment_test test_rust_item_coverage "rust: macro_rules/unsafe/const/extern/static/type all segment (#727)"
 run_fragment_test test_rust_impl_matches_in_linear_time "rust: the impl arm matches in linear time (ReDoS guard, #727)"
 run_fragment_test test_rust_midfile_test_region "rust: mid-file #[cfg(test)] is module-scoped; indented #[test] does not leak (#727)"
+run_fragment_test test_rust_attribute_on_a_non_unit_item "rust/swift: a test attribute on a non-unit item does not mark the next unit (#1511)"
 run_fragment_test test_go_method_receivers "go: methods cluster by receiver; grouped decls are visible (#727)"
 run_fragment_test test_go_method_test_classification "go: a testify Test method stays test-classified (#727)"
 run_fragment_test test_seam_shell "shell: function-family seam + comment exclusion"

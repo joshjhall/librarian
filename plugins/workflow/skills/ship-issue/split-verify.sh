@@ -232,6 +232,25 @@ awk_lib() {
         if (lang == "swift") return line ~ /^[ \t]*@Test([^A-Za-z0-9_]|$)/
         return 0
     }
+    # is_attr_item: an attribute sharing its LINE with the item it marks
+    # (#1511), so it is spent there. The awk half of ATTR_ITEM_RE.
+    function is_attr_item(line, lang) {
+        if (lang == "rs") return line ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)+[A-Za-z_:]/
+        if (lang == "swift") return line ~ /^(@[A-Za-z_][A-Za-z0-9_.]*(\(([^()"]|"([^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)+[A-Za-z_]/
+        return 0
+    }
+    # attr_pending: whether a test attribute is waiting to mark a unit once LINE
+    # is read. The awk half of attr_pending() in the .py primaries, which
+    # carries the reasoning: only a column-zero attribute sets the flag (#727),
+    # and any column-zero item that is not a unit header clears it (#1511). On a
+    # header the caller consumes the flag. EVERY segmenter loop must call this
+    # on every column-zero line, or two loops disagree about what is a test.
+    function attr_pending(line, lang, is_hdr, cur) {
+        if ((lang != "rs" && lang != "swift") || line ~ /^[ \t]/) return cur
+        if (!is_hdr && is_attr_item(line, lang)) return 0
+        if (is_attr_test(line, lang)) return 1
+        return cur && (is_hdr || line ~ /^([\])}#@\r]|\/\/|\/?\*|$)/)
+    }
     function is_comment(line, lang) {
         if (lang == "py" || lang == "sh") return line ~ /^[ \t]*#/
         if (lang == "js" || lang == "ts" || lang == "rs" || lang == "go" || lang == "swift") return line ~ /^[ \t]*(\/\/|\/\*|\*)/
@@ -300,12 +319,9 @@ production_loc() {
                 # NB: no apostrophes in this region — the awk program is a
                 # single-quoted shell string, so one would end it and the rest
                 # would be parsed as shell.
-                # Column-zero guard (#727): both attribute patterns tolerate
-                # indent, so an indented attribute inside a block would mark the
-                # next TOP-LEVEL unit as test code. Must match the primaries or
-                # this loop and production_loc() disagree.
-                if (line !~ /^[ \t]/ && is_attr_test(line, lang)) { pending_test = 1; if (!is_unit_header(line, lang)) continue }
-                if (!is_unit_header(line, lang)) continue
+                is_hdr = is_unit_header(line, lang)
+                pending_test = attr_pending(line, lang, is_hdr, pending_test)
+                if (!is_hdr) continue
                 if (unit_name(line, lang) == "") continue
                 # See is_reserved_name: a keyword captured as a name means a
                 # modifier was parsed as the unit keyword (#728). pending_test
@@ -340,6 +356,9 @@ production_loc() {
             if (hit) {
                 stop = total
                 for (k = 1; k <= nu; k++) if (us[k] >= i) { stop = uend[k]; break }
+                # An attribute marker whose next unit is not a test marked a
+                # non-unit item (#1511): no region, so look for a later marker.
+                if (lang == "rs" && k <= nu && !ut[k]) continue
                 for (j = i; j <= stop; j++) tl[j] = 1
                 break
             }
@@ -385,9 +404,7 @@ $SV_KIND_AWK"'
         # production_loc() and the python port counted 2 — caught as a parity
         # failure ([[harden-one-knob-grep-every-sibling]]).
         is_hdr = is_unit_header($0, lang)
-        # Column-zero guard (#727) — same rule as production_loc() above and the
-        # .py primaries; a divergence here surfaces as a parity failure.
-        if ($0 !~ /^[ \t]/ && is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
+        pending = attr_pending($0, lang, is_hdr, pending)
         if (!is_hdr) next
         nm = unit_name($0, lang)
         if (nm == "") next
@@ -482,7 +499,7 @@ $SV_KIND_AWK"'
             # Same top-level walk as unit_names() above, so the container span
             # ends exactly where the segmenter starts the next unit.
             is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
-            if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
+            pending = attr_pending($0, lang, is_hdr, pending)
             if (!is_hdr) next
             nm = unit_name($0, lang)
             if (nm == "") next
@@ -652,20 +669,21 @@ $SV_SIG_AWK"'
         held = 0; run = 0; depth = 0
     }
     # buffer_line(): hold LINE for the open container until the run resolves.
-    # A lone column-zero test attribute is never body, but always marks.
+    # A lone column-zero test attribute is never body.
     function buffer_line(line, lang,   t) {
-        if (line !~ /^[ \t]/ && is_attr_test(line, lang)) {
-            pending = 1
-            if (scan_attributes(line, lang, 0) == 0) return
-        }
+        if (line !~ /^[ \t]/ && is_attr_test(line, lang) && scan_attributes(line, lang, 0) == 0) return
         t = sig(line)
         if (t != "") { held++; held_box[held] = box; held_line[held] = t }
     }
     END { end_run(0) }
     {
         if (box != "" && box_ends($0, lang)) { end_run(0); box = "" }
+        is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
+        # Before the run branch, which can consume the line: an attribute held
+        # in a run still marks its unit.
+        pending = attr_pending($0, lang, is_hdr, pending)
         if (run) {
-            if (kind[FNR] != "s" && is_unit_header($0, lang)) end_run(depth == 0)
+            if (is_hdr) end_run(depth == 0)
             else {
                 after = (depth > 0 || opens_run($0, lang)) ? scan_attributes($0, lang, depth) : -1
                 if (after >= 0) { depth = after; buffer_line($0, lang); next }
@@ -674,8 +692,6 @@ $SV_SIG_AWK"'
         }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
-            is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
-            if (is_attr_test($0, lang)) pending = 1
             if (box != "" && !hdrwrap && opens_run($0, lang)) {
                 run = 1
                 depth = scan_attributes($0, lang, 0)

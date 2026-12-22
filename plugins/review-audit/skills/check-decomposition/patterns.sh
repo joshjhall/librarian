@@ -515,6 +515,25 @@ while IFS= read -r file; do
         if (lang == "swift") return line ~ /^[ \t]*@Test([^A-Za-z0-9_]|$)/
         return 0
     }
+    # is_attr_item: an attribute sharing its LINE with the item it marks
+    # (#1511), so it is spent there. The awk half of ATTR_ITEM_RE.
+    function is_attr_item(line, lang) {
+        if (lang == "rs") return line ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)+[A-Za-z_:]/
+        if (lang == "swift") return line ~ /^(@[A-Za-z_][A-Za-z0-9_.]*(\(([^()"]|"([^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)+[A-Za-z_]/
+        return 0
+    }
+    # attr_pending: whether a test attribute is waiting to mark a unit once LINE
+    # is read. The awk half of attr_pending() in the .py primaries, which
+    # carries the reasoning: only a column-zero attribute sets the flag (#727),
+    # and any column-zero item that is not a unit header clears it (#1511). On a
+    # header the caller consumes the flag. EVERY segmenter loop must call this
+    # on every column-zero line, or two loops disagree about what is a test.
+    function attr_pending(line, lang, is_hdr, cur) {
+        if ((lang != "rs" && lang != "swift") || line ~ /^[ \t]/) return cur
+        if (!is_hdr && is_attr_item(line, lang)) return 0
+        if (is_attr_test(line, lang)) return 1
+        return cur && (is_hdr || line ~ /^([\])}#@\r]|\/\/|\/?\*|$)/)
+    }
     function is_comment(line, lang) {
         if (lang == "py" || lang == "sh") return line ~ /^[ \t]*#/
         if (lang == "js" || lang == "ts" || lang == "rs" || lang == "go" || lang == "swift") return line ~ /^[ \t]*(\/\/|\/\*|\*)/
@@ -758,22 +777,9 @@ while IFS= read -r file; do
                 # alone, so its behavior is unchanged. Mirrors find_units() in
                 # the .py primaries.
                 #
-                # Only a COLUMN-ZERO attribute may set the flag (#727). Both
-                # attribute patterns tolerate indent — rs because the same
-                # spelling doubles as the test-REGION marker below — so an
-                # indented attribute inside a block (#[test] within
-                # `mod tests { ... }`, @Test within an XCTestCase body) used to
-                # mark the next TOP-LEVEL unit, a production declaration after
-                # the block, as test code. Language-agnostic because the
-                # invariant is: units are column-zero anchored, so an indented
-                # attribute cannot be marking one.
-                #
                 # NB: no apostrophes in this awk program — it is one
                 # single-quoted shell string, so one would end it.
-                if (line !~ /^[ \t]/ && is_attr_test(line, lang)) {
-                    pending_test = 1
-                    if (!is_hdr) continue
-                }
+                pending_test = attr_pending(line, lang, is_hdr, pending_test)
                 if (!is_hdr) continue
                 nm = unit_name(line, lang)
                 if (nm == "") continue
@@ -817,6 +823,9 @@ while IFS= read -r file; do
             if (hit) {
                 stop = total
                 for (k = 1; k <= nu; k++) if (us[k] >= i) { stop = uend[k]; break }
+                # An attribute marker whose next unit is not a test marked a
+                # non-unit item (#1511): no region, so look for a later marker.
+                if (lang == "rs" && k <= nu && !ut[k]) continue
                 for (j = i; j <= stop; j++) tl[j] = 1
                 break
             }

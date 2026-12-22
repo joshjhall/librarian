@@ -502,3 +502,77 @@ EOF
     assert_fires "$list" file-length "3 top-level units" \
         "rust: production units after a nested test module are still counted"
 }
+
+# A test attribute marks the ITEM it sits on. When that item is not a unit (a
+# `use` line), the attribute is spent there and the next unit is production
+# (#1511). Each case is a two-line-unit file whose verdict is read from TWO
+# numbers, because two mechanisms had to agree: the unit count (the pending
+# flag) and test-excluded (the region rule, which ran from the marker to the end
+# of the next unit whatever the flag said).
+#
+# The "keeps" cases are the other direction: a rule that cleared the flag on
+# any intervening line would pass every "clears" case and lose real test units.
+test_rust_attribute_on_a_non_unit_item() {
+    local d f label between units excluded
+    d="$(fresh_dir)"
+    f="$d/attr.rs"
+    while IFS='|' read -r label units excluded between; do
+        {
+            command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+            command printf '%b\n' "$between"
+            command printf 'mod helpers {\n    fn t_one() {}\n}\n'
+        } >"$f"
+        assert_fires "$(list_of "$f")" file-length "$excluded test-excluded" \
+            "rust: $label: test-excluded lines (#1511)" DECOMP_LOC_WARN=1
+        assert_fires "$(list_of "$f")" file-length "$units top-level units" \
+            "rust: $label: production units (#1511)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+clears on a use line|2|0|#[cfg(test)]\nuse std::fmt;
+clears on a wrapped use|2|0|#[cfg(test)]\nuse std::{\n    fmt,\n};
+clears on a macro call|2|0|#[cfg(test)]\ncheck!(alpha, 1);
+clears on a same-line item|2|0|#[cfg(test)] use std::fmt;
+clears on a same-line item after a string attribute|2|0|#[cfg(test)]\n#[doc = "a ] b"] use std::fmt;
+clears a bare #[test] too|2|0|#[test]\ncheck!(alpha, 1);
+keeps over nothing|1|4|#[cfg(test)]
+keeps over a trailing comment|1|4|#[cfg(test)] // see [x] for why
+keeps over a blank and comments|1|7|#[cfg(test)]\n\n/// Doc.\n// note
+keeps over another attribute|1|5|#[cfg(test)]\n#[allow(dead_code)]
+keeps over a wrapped attribute|1|7|#[cfg(test)]\n#[allow(\n    dead_code\n)]
+keeps over a bracket inside a string|1|5|#[cfg(test)]\n#[doc = "a :)]("]
+re-marks after a use line|1|6|#[cfg(test)]\nuse std::fmt;\n#[cfg(test)]
+EOF
+
+    # A `use` marker must not end the search for the real test region: the
+    # second marker still excludes its module AND its own attribute line.
+    command cat >"$f" <<'EOF'
+#[cfg(test)]
+use std::fmt;
+
+pub fn alpha() -> u32 {
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t_one() {}
+}
+EOF
+    assert_fires "$(list_of "$f")" file-length "5 test-excluded" \
+        "rust: a later test module is still excluded, marker included (#1511)" DECOMP_LOC_WARN=1
+    assert_fires "$(list_of "$f")" file-length "1 top-level units" \
+        "rust: the unit after a use marker is production (#1511)" DECOMP_LOC_WARN=1
+
+    # swift-testing shares the flag, so it shares the rule.
+    f="$d/attr.swift"
+    while IFS='|' read -r label units between; do
+        command printf 'func alpha() {\n    a()\n}\n\n%b\nfunc beta() {\n    b()\n}\n' "$between" >"$f"
+        assert_fires "$(list_of "$f")" file-length "$units top-level units" \
+            "swift: $label (#1511)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+clears on a non-unit declaration|2|@Test\nnonisolated func t() {}
+clears on a same-line item with arguments|2|@Test("a (b)", .tags(.x)) func t() {}
+keeps over a wrapped attribute|1|@Test(arguments: [\n    1,\n])
+keeps over another attribute|1|@Test("a")\n@MainActor
+EOF
+}

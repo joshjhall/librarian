@@ -857,6 +857,23 @@ test_rust_go_segmenters_reach_the_review_lens() {
         "rust: exactly the test module is excluded, not everything after it (#727)"
     assert_contains "$out" "151 top-level units" \
         "rust: production units after a mid-file test module still count (#727)"
+
+    # A #[cfg(test)] on a `use` line marks the import, not the unit after it
+    # (#1511). Pre-fix `tail_0` read as test code: 150 units, 450 LOC.
+    {
+        command printf '#[cfg(test)]\nuse std::fmt;\n'
+        i=0
+        while [ "$i" -lt 151 ]; do
+            command printf 'pub fn tail_%d() -> u32 {\n    %d\n}\n' "$i" "$i"
+            i=$((i + 1))
+        done
+    } >"$mid"
+    run_scan "$list"
+    assert_parity
+    assert_contains "$SCAN_OUT" "455 production LOC" \
+        "rust: the unit after a #[cfg(test)] use line stays production (#1511)"
+    assert_contains "$SCAN_OUT" "151 top-level units" \
+        "rust: the unit after a #[cfg(test)] use line still counts (#1511)"
 }
 
 # --- a file UNDER threshold stays silent -------------------------------------
