@@ -143,11 +143,6 @@ run_fragment_test test_summary_enabled "summary_enabled: 0/empty/non-numeric dis
 run_fragment_test test_summary_interval_env_overridable "GOLEM_LIVENESS_SUMMARY_INTERVAL is env-overridable (#489)"
 run_fragment_test test_heartbeat_interval_numeric_coercion "GOLEM_HEARTBEAT_INTERVAL non-numeric coerced to 60, no watch crash (#489)"
 run_fragment_test test_ghost_gate_dropped_when_no_trace "Ghost filter: gated golem with no live trace dropped from BLOCKED (#446)"
-run_fragment_test test_foreign_qualified_gate_not_ghost_filtered "Ghost filter: another repo's golem-N@<repo> gate is not judged by local traces (#1538)"
-run_fragment_test test_submodule_hook_key_keeps_ghost_filter "Ghost filter: a submodule's hook-derived local key keeps ghost filtering (#1538)"
-run_fragment_test test_no_local_key_surfaces_qualified_gate "Ghost filter: with no resolvable local key a qualified gate is surfaced (#1538)"
-run_fragment_test test_only_root_key_surfaces_alias_gate "Ghost filter: with only the repo_root key resolved, an alias-keyed gate is surfaced (#1544)"
-run_fragment_test test_old_git_yields_no_local_key "Ghost filter: a git without --path-format yields no local key, never a bogus one (#1551)"
 run_fragment_test test_old_git_cli_says_gates_are_not_reported "CLI: a git without --path-format is reported once, never as an empty gate list (#1551)"
 run_fragment_test test_pane_is_api_error "pane_is_api_error: matches API-error death, spinner vetoes, classifies retriable/terminal (#446)"
 run_fragment_test test_panes_snapshot_died_dispatch "panes_snapshot: died-on-API-error emits DIED before turn-end; modal gates still win (#446)"
@@ -211,5 +206,10 @@ run_fragment_test test_owner_stream_panes_scoped "ownership (#1360): --stream-pa
 run_fragment_test test_owner_all_keeps_arg_errors "ownership (#1360): --all keeps unknown-argument exit 2"
 run_fragment_test test_owner_override_does_not_hide_gate "ownership (#1360): an override feed line does not hide a pending gate"
 run_fragment_test test_owner_panes_unresolvable_session_reported "#1357: an unresolvable golem session is reported, never skipped"
+run_fragment_test test_foreign_qualified_gate_not_ghost_filtered "Ghost filter: another repo's golem-N@<repo> gate is not judged by local traces (#1538)"
+run_fragment_test test_submodule_hook_key_keeps_ghost_filter "Ghost filter: a submodule's hook-derived local key keeps ghost filtering (#1538)"
+run_fragment_test test_no_local_key_surfaces_qualified_gate "Ghost filter: with no resolvable local key a qualified gate is surfaced (#1538)"
+run_fragment_test test_only_root_key_surfaces_alias_gate "Ghost filter: with only the repo_root key resolved, an alias-keyed gate is surfaced (#1544)"
+run_fragment_test test_old_git_yields_no_local_key "Ghost filter: a git without --path-format yields no local key, never a bogus one (#1551)"
 
 generate_report
