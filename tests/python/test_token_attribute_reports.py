@@ -124,10 +124,22 @@ def test_a_tab_in_a_name_cannot_shift_columns(name, column, tmp_path, report):
     assert report(name)[0][column] == "evil name"
 
 
-@pytest.mark.parametrize(
-    ("name", "count"),
-    [("debt", "results"), ("growth", "turns"), ("bash-class", "calls")],
-)
+COUNTS = {"debt": "results", "growth": "turns", "bash-class": "calls"}
+ALL_COUNTS = COUNTS | {"floor": "occurrences", "attachments": "occurrences"}
+
+
+@pytest.mark.parametrize(("name", "count"), ALL_COUNTS.items())
+def test_a_straddling_session_is_windowed(name, count, tmp_path, report):
+    records = []
+    for day in (20, 25, 27):
+        ts, uid = f"2026-08-{day}T09:00:00Z", f"t{day}"
+        call = assistant(uid, [tool_use(uid, command="ls")], ts=ts, use=usage(10))
+        records += [attachment("memory", ts=ts), call, result(uid, 12000, ts=ts)]
+    write_session(tmp_path, records)
+    assert sum(int(r[count]) for r in report(name, window(24, 26))) == 1
+
+
+@pytest.mark.parametrize(("name", "count"), COUNTS.items())
 def test_main_session_reports_exclude_spawns(name, count, tmp_path, report):
     call = assistant("m", [tool_use("a", command="ls")], use=usage(10))
     for write in (write_session, write_spawn):
@@ -211,15 +223,6 @@ def test_debt_credits_the_model_that_issued_the_call(tmp_path, report):
         ],
     )
     assert pick(report("debt"), "model") == [("alpha",)]
-
-
-def test_debt_excludes_out_of_window_sessions(tmp_path, report):
-    for model, day in (("old", "20"), ("new", "25")):
-        ts = f"2026-08-{day}T09:00:00Z"
-        call = assistant(f"m-{model}", [tool_use("a")], model=model, ts=ts)
-        write_session(tmp_path, [call, result("a", 12000, ts=ts)], name=model)
-    rows = report("debt", window(since=24, until=26))
-    assert pick(rows, "model") == [("new",)]
 
 
 # --- floor and attachments -----------------------------------------------------
@@ -367,10 +370,7 @@ def test_growth_context_sums_all_three_input_kinds(tmp_path, report):
     use = usage(1000, output=100, thinking=700, fresh=10, created=100)
     write_session(tmp_path, [assistant("m", use=use), assistant("unbilled")])
     first = report("growth")[0]
-    assert pick([first], "mean_input_tokens", "output_tokens", "thinking_tokens") == [
-        ("1110", "100", "700")
-    ]
-    assert first["turns"] == "1"
+    assert list(first.values())[2:] == ["1", "1", "1110", "100", "700", "1.0"]
 
 
 def test_growth_without_stamps_model_or_counts(tmp_path, report):
