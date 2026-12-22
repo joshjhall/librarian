@@ -111,6 +111,20 @@ def test_later_lines_backfill_missing_model_usage_and_timestamp(tmp_path):
     assert turn["usage"]["cache_read_input_tokens"] == 7
 
 
+def test_later_lines_never_replace_the_first_model_or_timestamp(tmp_path):
+    # Last-line-wins would move a turn that straddles a --since/--until boundary
+    # into another window (#1581).
+    (turn,) = turns_of(
+        tmp_path,
+        [
+            assistant("m", model="first", ts="2026-08-22T00:00:00Z"),
+            assistant("m", model="late", ts="2026-08-23T00:00:00Z"),
+        ],
+    )
+    assert turn["model"] == "first"
+    assert turn["timestamp"] == at(22)
+
+
 def test_turn_metadata_and_no_leaked_bookkeeping(tmp_path):
     record = {"type": "user", "session_id": "alt", "isSidechain": True}
     (turn,) = turns_of(tmp_path, [record])
