@@ -25,15 +25,22 @@
 #
 # What happens to each MR, in file order, every poll until it has ended:
 #   merged           at the expected sha, by this run or before it
-#   head-moved       its head is not the expected sha; never merged from here
+#   head-moved       its head is not the expected sha; never merged from here.
+#                    With merge_sha=, it was merged at that other head, and is
+#                    NOT in --merged-out. If this run had asked for the merge
+#                    (detail=…-after-this-run-asked), an automatic rebase may have
+#                    rewritten the head, or someone pushed: look before trusting it
 #   closed           closed without merging
 #   skipped-red      a pipeline for the sha failed or was canceled
 #   skipped-blocked  green, but a person or a new commit is needed first
 #                    (conflict, need_rebase, draft_status, not_approved, …)
 #   waiting          anything else: pipelines unfinished or not created yet, a
 #                    mergeability check still running, a merge in progress
-# "Green" is ci-wait-gitlab.sh's rule: every pipeline for the sha, latest per
-# ref. An MR with no pipeline at all therefore waits to the ceiling.
+# "Green" is stricter than ci-wait-gitlab.sh's rule, because here it merges: every
+# pipeline for the sha, latest per ref and source, AND the MR's head pipeline,
+# which may be a merged-results or train pipeline on a synthetic commit. An MR
+# with no pipeline for the sha itself (none at all, or merged-results only)
+# waits to the ceiling.
 #
 # The merge call always carries `sha=`, so GitLab itself refuses a head that moves
 # after the last read, and `should_remove_source_branch=false`: the branch stays
@@ -135,7 +142,10 @@ end_mr() {
         merged) set_merged "$1" "$landed" "$3" ;;
         closed) gb_set "$1" closed ;;
         moved)
-            [ "$landed" = - ] || landed="$landed detail=merged-at-another-head"
+            if [ "$landed" != - ]; then
+                landed="$landed detail=merged-at-another-head"
+                [ "$3" = already-merged ] || landed="$landed-after-this-run-asked"
+            fi
             gb_set "$1" head-moved "head=$(wl_val head "$2" || true) merge_sha=$landed"
             ;;
         locked) gb_set "$1" waiting "detail=merge-in-progress" ;;
@@ -205,7 +215,7 @@ step_mr() {
 
     mrp="$(gb_chain mrp "$ep/merge_requests/${GB_MR[$i]}/pipelines")" || exit 3
     shap="$(gb_chain shap "$ep/pipelines?sha=${GB_SHA[$i]}")" || exit 3
-    polled="$(gp_py reduce --sha "${GB_SHA[$i]}" --page-size "$GB_PAGE_SIZE" \
+    polled="$(gb_py green --sha "${GB_SHA[$i]}" --mr "$WL_WORK/mr.$i.json" --page-size "$GB_PAGE_SIZE" \
         --max-pages "$GB_MAX_PAGES" --chain "$mrp" --chain "$shap")" || exit 3
     summary="$(wl_val summary "$polled")" || wl_die_tool "the reducer printed no summary"
     case "$(wl_val result "$polled" || true)" in

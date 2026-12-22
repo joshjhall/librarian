@@ -80,6 +80,28 @@ test_merged_batch_deploy_not_run() {
     assert_contains "$OUT" "jobs=unit:success" "and only that job counts"
 }
 
+test_merged_batch_blocking_manual() {
+    mb_case manual manual
+    run_mb
+    assert_exit 0 "$RC" "a pipeline stopped at its manual deploy is reported, not failed: $ERR"
+    assert_contains "$OUT" "state=passed deploy=manual pipelines=11:manual" "deploy=manual"
+    run_mb --require-deploy
+    assert_exit 1 "$RC" "--require-deploy: it did not deploy -> 1"
+    mb_case manual created
+    run_mb
+    assert_exit 9 "$RC" "stopped at a gate before the deploy -> waiting"
+    assert_contains "$OUT" "state=waiting deploy=running" "and says the deploy is still to come"
+}
+
+test_merged_batch_two_pipelines() {
+    mb_case success success
+    wfx "$(mb_pipelines)" "[$(mb_pl 11 success),$(mb_pl 12 success "$MB_SHA" web)]"
+    wfx "$(mb_jobs 12)" "[$(mb_job "deploy eu" deploy failed)]"
+    run_mb
+    assert_exit 1 "$RC" "a failed deploy in the second pipeline -> 1: $ERR"
+    assert_contains "$OUT" "jobs=deploy_prod:success,deploy_eu:failed" "both pipelines' jobs are read"
+}
+
 test_merged_batch_two_merges() {
     mb_case success success
     command printf 'grp/app %s\n' "$MB_SHA2" >>"$WF_FX/batch"

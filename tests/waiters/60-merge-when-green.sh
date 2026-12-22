@@ -23,12 +23,12 @@ mg_put() {
         "$(mg_ep "$1")" "$2"
 }
 
-# mg_mr STATE SHA [DETAILED_STATUS] [LANDED] — one MR document (real fields).
+# mg_mr STATE SHA [DETAILED_STATUS] [LANDED] [HEAD_PIPELINE] — one MR document (real fields).
 mg_mr() {
     local landed=null
     [ -z "${4:-}" ] || landed="\"$4\""
-    command printf '{"state":"%s","sha":"%s","detailed_merge_status":"%s","merge_commit_sha":%s,"squash_commit_sha":null}' \
-        "$1" "$2" "${3:-mergeable}" "$landed"
+    command printf '{"state":"%s","sha":"%s","detailed_merge_status":"%s","merge_commit_sha":%s,"squash_commit_sha":null,"head_pipeline":%s}' \
+        "$1" "$2" "${3:-mergeable}" "$landed" "${5:-null}"
 }
 mg_pl() { command printf '{"id":%s,"sha":"%s","ref":"%s","status":"%s","source":"push"}' "$1" "$2" "${4:-feat}" "$3"; }
 
@@ -87,6 +87,61 @@ test_merge_batch_skipped_red() {
     assert_exit 1 "$RC" "one of the two pipelines is red -> 1"
     assert_contains "$OUT" "state=skipped-red detail=71:feat:success,72:refs/merge-requests/7/head:failed" "it names the red pipeline"
     assert_not_contains "$(mg_calls)" "--method PUT" "a red MR is never merged"
+}
+
+# A merged-results pipeline runs on a synthetic commit: only head_pipeline ties it
+# to the MR.
+test_merge_batch_head_pipeline_gates() {
+    local hp="refs/merge-requests/7/merge"
+    mg_ready
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "$(mg_pl 79 "$MG_OTHER" failed "$hp")")"
+    run_mg
+    assert_exit 1 "$RC" "green branch pipelines, red merged-results pipeline -> 1"
+    assert_contains "$OUT" "state=skipped-red" "it is skipped"
+    assert_contains "$OUT" "79:$hp:failed" "and the red pipeline is named"
+    assert_not_contains "$(mg_calls)" "--method PUT" "never merged"
+    mg_ready
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "$(mg_pl 79 "$MG_OTHER" running "$hp")")"
+    run_mg
+    assert_exit 9 "$RC" "a running merged-results pipeline -> waiting"
+    assert_not_contains "$(mg_calls)" "--method PUT" "not merged while it runs"
+}
+
+test_merge_batch_later_pages() {
+    local ep
+    mg_ready
+    ep="$(mg_ep 7)/pipelines?per_page=1&page="
+    wfx "${ep}1" "[]"
+    ep="glab api projects/grp%2Fapp/pipelines?sha=$MG_SHA&per_page=1&page="
+    wfx "${ep}1" "[$(mg_pl 71 "$MG_SHA" success)]"
+    wfx "${ep}2" "[$(mg_pl 72 "$MG_SHA" failed other)]"
+    wfx "${ep}3" "[]"
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=1 run_mg
+    assert_exit 1 "$RC" "a red pipeline on page 2 -> 1: $ERR"
+    assert_contains "$OUT" "state=skipped-red detail=71:feat:success,72:other:failed" "both pages count"
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=1 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=1 run_mg
+    assert_exit 3 "$RC" "a list still full at the page cap -> 3, never green"
+    assert_not_contains "$(mg_calls)" "--method PUT" "neither run merged"
+}
+
+test_merge_batch_merged_at_another_head() {
+    mg_ready
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_OTHER" not_open "$MG_LAND")"
+    run_mg --merged-out "$WF_FX/merged"
+    assert_exit 1 "$RC" "merged at an unreviewed head -> 1"
+    assert_equals "project=grp/app mr=7 sha=$MG_SHA state=head-moved head=$MG_OTHER merge_sha=$MG_LAND detail=merged-at-another-head" \
+        "$(command printf '%s\n' "$OUT" | command head -n 1)" "it says what landed"
+    assert_output_empty "$(command cat "$WF_FX/merged")" "it is not listed as a merge of the reviewed sha"
+    assert_not_contains "$(mg_calls)" "--method PUT" "and no merge was asked for"
+
+    # Asked for, then landed at another head: an automatic rebase, or a push.
+    mg_ready
+    wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr opened "$MG_SHA")"
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_OTHER" not_open "$MG_LAND")" .4
+    run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0 --merged-out "$WF_FX/merged"
+    assert_exit 1 "$RC" "accepted, then merged at another head -> 1: $ERR"
+    assert_contains "$OUT" "merge_sha=$MG_LAND detail=merged-at-another-head-after-this-run-asked" "it says this run asked"
+    assert_output_empty "$(command cat "$WF_FX/merged")" "and is not vouched for either"
 }
 
 test_merge_batch_head_moved() {
@@ -346,12 +401,13 @@ test_merge_batch_stops_merging_when_killed() {
     done
     command kill -KILL "$pid"
     wait "$pid" 2>/dev/null || true
-    # The orphaned poll gives up on !7 after its 2 s bound, then reads !7 again.
+    # The orphaned poll gives up on !7 after its 2 s bound, finds that it landed,
+    # and goes on to !8, where it must refuse.
     n=0
-    while [ "$(command grep -cxF "$(mg_ep 7)" "$WF_FX/calls")" -lt 3 ] && [ "$n" -lt 100 ]; do
+    while ! command grep -q 'the parent process is gone; not merging' "$WF_FX/stderr" && [ "$n" -lt 300 ]; do
         command sleep 0.1
         n=$((n + 1))
     done
-    command sleep 1
+    assert_contains "$(command cat "$WF_FX/stderr")" "the parent process is gone; not merging" "the orphan reached !8 and refused"
     assert_equals 1 "$(command grep -c -e '--method PUT' "$WF_FX/calls")" "only the merge already in flight was sent"
 }

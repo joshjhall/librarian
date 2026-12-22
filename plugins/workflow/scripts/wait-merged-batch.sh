@@ -21,7 +21,8 @@
 # What counts: EVERY pipeline for the sha on the project's default branch, until
 # all of them have settled. No pipeline yet is waiting, never passed. So a merge
 # into another branch, or a project without CI, waits to the ceiling. States:
-#   passed   every pipeline green, and no deploy job failed or is unfinished
+#   passed   every pipeline green, and no deploy job failed or is unfinished. A
+#            pipeline stopped at a blocking manual deploy counts as green
 #   failed   a pipeline or a deploy job failed or was canceled — including a
 #            deploy job with allow_failure, which leaves its pipeline green
 #   waiting  anything else
@@ -130,6 +131,15 @@ step_merge() {
         --max-pages "$GB_MAX_PAGES" ${chains[@]+"${chains[@]}"})" || exit 3
     deploy="$(wl_val deploy "$polled")" || wl_die_tool "the parser printed no deploy state"
     pairs="deploy=$deploy $pairs jobs=$(wl_val jobs "$polled" || true)"
+    # Stopped at a manual job: settled only if that job is the deploy, or the
+    # deploy failed. Any other gate still has the deploy to come.
+    if [ "$result" = manual ]; then
+        case "$deploy" in
+            manual) result=pass ;;
+            failed) ;;
+            *) state=waiting ;;
+        esac
+    fi
     if [ "$result" = pass ]; then
         case "$deploy" in
             success) state=passed ;;

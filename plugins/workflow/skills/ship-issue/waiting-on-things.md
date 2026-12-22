@@ -112,7 +112,8 @@ read; set `GITLAB_HOST` for a self-hosted instance.
   before you run it.
   Each MR ends as `merged`, `skipped-red`, `skipped-blocked` (green, but it needs
   a person or a new commit: a conflict, a rebase, an approval), `head-moved` or
-  `closed`. The merge is pinned to the expected sha, so GitLab refuses a head
+  `closed`. A `head-moved` line with `merge_sha=` was merged at a commit you did
+  not review: check it by hand. The merge is pinned to the expected sha, so GitLab refuses a head
   that moved. Source branches are kept: delete them after the verifier passes.
   Exit 1 means at least one MR was not merged. Read the lines and report which.
 - **`wait-merged-batch.sh --file FILE --level L [--deploy-stage NAME]

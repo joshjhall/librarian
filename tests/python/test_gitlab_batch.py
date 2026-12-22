@@ -216,7 +216,10 @@ PAGING = ["--page-size", "2", "--max-pages", "3"]
         ([pl(1, "success")], "pass", "1"),
         ([pl(1, "skipped")], "pass", "1"),
         ([pl(1, "canceled")], "fail", "1"),
-        ([pl(1, "manual")], "pending", "1"),
+        ([pl(1, "manual")], "manual", "1"),
+        ([pl(1, "manual"), pl(2, "success")], "manual", "1,2"),
+        ([pl(1, "manual"), pl(2, "failed")], "fail", "1,2"),
+        ([pl(1, "manual"), pl(2, "running")], "pending", "1,2"),
         # Every pipeline counts, even two on one ref.
         ([pl(1, "failed"), pl(2, "success")], "fail", "1,2"),
         ([pl(1, "failed"), pl(2, "running")], "pending", "1,2"),
@@ -234,6 +237,52 @@ def test_settled(pipelines, result, ids, tmp_path, run_main):
 def test_settled_incomplete_chain_is_exit_3(tmp_path, run_main):
     full = write(tmp_path, "p1", [pl(1, "success"), pl(2, "success")])
     rc, out, _ = run_main(gb, ["settled", "--sha", SHA, *PAGING, "--chain", full])
+    assert (rc, out) == (3, "")
+
+
+def src(pid, status, source="push", sha=SHA):
+    return {**pl(pid, status, sha), "source": source}
+
+
+@pytest.mark.parametrize(
+    ("pipelines", "head", "result"),
+    [
+        ([], None, "pending"),
+        ([src(1, "success")], None, "pass"),
+        ([src(1, "running")], None, "pending"),
+        # A re-run of the same kind replaces a failure; another source does not.
+        ([src(1, "failed"), src(2, "success")], None, "pass"),
+        ([src(1, "failed"), src(2, "success", "schedule")], None, "fail"),
+        # Merged-results: head_pipeline is on a synthetic commit.
+        ([src(1, "success")], pl(9, "failed", OTHER), "fail"),
+        ([src(1, "success")], pl(9, "running", OTHER), "pending"),
+        ([src(1, "success")], pl(9, "success", OTHER), "pass"),
+        ([src(9, "failed", sha=OTHER)], pl(9, "success", OTHER), "pending"),
+        # The previous head's failure, before this head's own have finished.
+        ([src(1, "running")], pl(9, "failed", OTHER), "pending"),
+        # Already counted, or replaced, through the lists.
+        ([src(1, "failed"), src(2, "success")], pl(1, "failed"), "pass"),
+    ],
+)
+def test_green(pipelines, head, result, tmp_path, run_main):
+    doc = write(tmp_path, "mr", {"head_pipeline": head})
+    argv = ["green", "--sha", SHA, "--mr", doc, "--page-size", "3", "--max-pages", "3"]
+    argv += ["--chain", write(tmp_path, "p", pipelines)]
+    rc, out, _ = run_main(gb, argv)
+    assert (rc, kv(out)["result"]) == (0, result)
+
+
+@pytest.mark.parametrize(
+    ("doc", "page"),
+    [
+        ({}, [src(1, "success")]),
+        ({"head_pipeline": {"id": 1}}, [src(1, "success")]),
+        ({"head_pipeline": None}, [pl(1, "success")]),
+    ],
+)
+def test_green_missing_field_is_exit_3(doc, page, tmp_path, run_main):
+    argv = ["green", "--sha", SHA, "--mr", write(tmp_path, "mr", doc), *PAGING]
+    rc, out, _ = run_main(gb, [*argv, "--chain", write(tmp_path, "p", page)])
     assert (rc, out) == (3, "")
 
 

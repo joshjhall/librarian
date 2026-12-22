@@ -33,15 +33,26 @@ Subcommands:
       and `landed=<sha>|-`. The head is not compared: the server checked the
       pin, and a project with automatic rebase may rewrite the head as it merges.
 
+  green --sha SHA --mr FILE --page-size N --max-pages M --chain ... [--chain ...]
+      May the MR in FILE be merged at SHA, as far as CI goes? Prints
+      `result=pass|fail|pending` and `summary=<id:ref:status,...>`. Stricter than
+      `gitlab-pipelines.py reduce`, because a pass here merges:
+      - a later pipeline replaces an earlier one only on the same ref AND source,
+        so a green scheduled run never hides the failed push pipeline;
+      - the MR's `head_pipeline` must be green too. A merged-results or train
+        pipeline runs on a synthetic commit, so no list row for SHA shows it.
+        It can only withhold a pass, never supply one.
+
   project FILE
       Prints `branch=<url-encoded default branch>`.
 
   settled --sha SHA --page-size N --max-pages M --chain F1[,F2...]
       The pipelines of one sha on the default branch. Prints
-      `result=pass|fail|pending`, `ids=<id,id>` and `summary=<...>`. EVERY
+      `result=pass|fail|manual|pending`, `ids=<id,id>` and `summary=<...>`. EVERY
       pipeline counts: a green scheduled run never hides the failed push
       pipeline on the same ref. Pending beats fail here, because the question is
-      whether everything has settled.
+      whether everything has settled. `manual`: nothing failed, and all that is
+      left waits for a click (a blocking manual job), so the jobs must be read.
 
   deploy --stage NAME [--job NAME]... --page-size N --max-pages M --chain ...
       The jobs of those pipelines (one --chain per pipeline). A deploy job is
@@ -127,6 +138,8 @@ JOB_FAILED = frozenset({"failed", "canceled"})
 USAGE = """Usage: gitlab-batch.py entries --kind mr|sha FILE
        gitlab-batch.py mr --sha SHA FILE
        gitlab-batch.py accepted FILE
+       gitlab-batch.py green --sha SHA --mr FILE --page-size N --max-pages M
+                             --chain F1[,F2...] [--chain ...]
        gitlab-batch.py project FILE
        gitlab-batch.py settled --sha SHA --page-size N --max-pages M --chain F1[,F2...]
        gitlab-batch.py deploy --stage NAME [--job NAME]... --page-size N
@@ -255,13 +268,42 @@ def classify_accepted(raw: object, where: str) -> list[str]:
 # --- pipelines and deploy jobs ---------------------------------------------------
 
 
+def parse_sourced(page: list, where: str) -> list[dict]:
+    rows = gp.parse_pipelines(page, where)
+    for i, row in enumerate(rows):
+        row["source"] = gp.require(page[i], "source", str, f"{where}[{i}]")
+    return rows
+
+
+def head_pipeline(raw: object, where: str) -> dict | None:
+    doc = as_object(raw, where)
+    if "head_pipeline" not in doc:
+        raise InputError(f"{where}: missing field 'head_pipeline'")
+    if doc["head_pipeline"] is None:
+        return None
+    return gp.parse_pipelines([doc["head_pipeline"]], f"{where}: head_pipeline")[0]
+
+
+def green(pipelines: list[dict], sha: str, head: dict | None) -> tuple[str, list[dict]]:
+    own = {p["id"]: p for p in pipelines if p["sha"] == sha}
+    latest = {(own[i]["ref"], own[i]["source"]): own[i] for i in sorted(own)}
+    kept = sorted(latest.values(), key=lambda p: p["id"])
+    # Only once SHA's own pipelines pass: before that, head_pipeline may still be
+    # the previous head's, and its failure is not this head's.
+    if head and head["id"] not in own and gp.reduce_state(kept) == "pass":
+        kept.append(head)
+    return gp.reduce_state(kept), kept
+
+
 def settle(pipelines: list[dict], sha: str) -> tuple[str, list[dict]]:
     by_id = {p["id"]: p for p in pipelines if p["sha"] == sha}
     kept = [by_id[i] for i in sorted(by_id)]
     statuses = {p["status"] for p in kept}
-    if not kept or statuses - gp.GREEN - gp.RED:
+    if not kept or statuses - gp.GREEN - gp.RED - {"manual"}:
         return "pending", kept
-    return ("fail" if statuses & gp.RED else "pass"), kept
+    if statuses & gp.RED:
+        return "fail", kept
+    return ("manual" if "manual" in statuses else "pass"), kept
 
 
 def parse_jobs(page: list, where: str) -> list[dict]:
@@ -346,6 +388,22 @@ def cmd_accepted(args: list[str]) -> list[str]:
     return classify_accepted(gp.load_json(path), path)
 
 
+def cmd_green(args: list[str]) -> list[str]:
+    flags, _ = gp.parse_flags(
+        args, {"--sha", "--mr", "--chain", "--page-size", "--max-pages"}
+    )
+    sha, path = need_sha(flags), need(flags, "--mr")
+    chains, size, cap = chain_args(flags)
+    pipelines = [
+        p
+        for chain in chains
+        for f, page in gp.read_pages(chain, size, cap)
+        for p in parse_sourced(page, f)
+    ]
+    result, kept = green(pipelines, sha, head_pipeline(gp.load_json(path), path))
+    return [f"result={result}", f"summary={gp.summary(kept)}"]
+
+
 def cmd_project(args: list[str]) -> list[str]:
     path = one_file(gp.parse_flags(args, set())[1], "project")
     doc = as_object(gp.load_json(path), path)
@@ -400,6 +458,7 @@ COMMANDS = {
     "entries": cmd_entries,
     "mr": cmd_mr,
     "accepted": cmd_accepted,
+    "green": cmd_green,
     "project": cmd_project,
     "settled": cmd_settled,
     "deploy": cmd_deploy,
