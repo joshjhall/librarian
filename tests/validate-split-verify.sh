@@ -700,7 +700,7 @@ test_shared_production_and_test_name() {
     assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
         "shared name: a surviving #[cfg(test)] module is not production (#1586)"
     assert_not_contains "$VERIFY_OUT" "split-fanin-dangling" \
-        "shared name: a name still defined by the other kind is not dangling (#1586)"
+        "shared name: a name the other kind still defines gets no dangling row (#1586)"
     run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/plain.rs"
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
@@ -744,6 +744,12 @@ test_shared_production_and_test_name() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "shared name: production kept under tests/ verifies for a test-file original (#1586)"
+    # The usual spelling: the original is a snapshot outside tests/, so only the
+    # first result's path says it was a test file.
+    run_verify "$dir/before.rs" "$dir/tests/prod.rs" "$dir/tests/use.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: a snapshot of a test file is judged by its first result path (#1586)"
 }
 
 test_py_swift_test_class_moved_to_top_level() {

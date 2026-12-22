@@ -1043,7 +1043,9 @@ fi
 # longer exists. Reported IN ADDITION to check 2's row; they say different things.
 while IFS=$'\t' read -r name _; do
     [ -n "$name" ] || continue
-    # A lost unit whose name another kind still defines is not dangling.
+    # Deliberate UNDER-report (#1586): when the other kind still defines the
+    # name, that definition is itself a token, so a caller of the lost unit
+    # cannot be told from it. Check 2's row still names the lost unit.
     command grep -qxF -- "$name" "$RESULT_UNITS_FILE" && continue
     command grep -qxF -- "$name" "$RESULT_TOKENS_FILE" || continue
     FINDINGS=$((FINDINGS + 1))

@@ -226,6 +226,10 @@ def lost_units(
 
     KNOWN over-report: a test unit that lost its test mark in a file no path
     rule calls a test reads as production, so its test side stays lost.
+
+    KNOWN under-report: the callers read a test-path RESULTS[0] as a test-file
+    original, which turns their path rule off. Listing a test file before the
+    original's own path lets an unmarked module there count as production.
     """
     production, test = orig
     shared = production & test

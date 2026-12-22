@@ -582,7 +582,9 @@ def main(argv: list[str]) -> int:
     # incomplete one. It is reported IN ADDITION to check 2's lost-unit row,
     # because the two say different things to whoever fixes it.
     for name in lost:
-        # A lost unit whose name another kind still defines is not dangling.
+        # Deliberate UNDER-report (#1586): when the other kind still defines the
+        # name, that definition is itself a token, so a caller of the lost unit
+        # cannot be told from it. Check 2's row still names the lost unit.
         if name in result_names:
             continue
         if name not in result_tokens:
