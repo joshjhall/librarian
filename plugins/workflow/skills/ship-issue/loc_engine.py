@@ -131,8 +131,13 @@ UNIT_RE = {
     # the previous unit's span. Pre-existing, but it is this issue's own defect
     # class, and it is one character to close. `pub(crate)` / `pub(super)` were
     # always fine; only the path form broke.
+    #
+    # Attributes may share the header's line (`#[cfg(test)] mod tests {`), as in
+    # the Swift arm; otherwise the item is invisible and, for a test module, its
+    # body reads as production (#1511).
     "rs": re.compile(
-        r"^(?:(?:pub(?:\([a-z:_ ]+\))?|default|async|unsafe|const"
+        r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
+        r"(?:(?:pub(?:\([a-z:_ ]+\))?|default|async|unsafe|const"
         r"|extern(?:[ \t]+\"[^\"]*\")?)[ \t]+)*"
         r"(?:macro_rules![ \t]+([A-Za-z_][A-Za-z0-9_]*)"
         # The generic list must tolerate NESTING: `<[^>]*>` stops at the first
@@ -334,10 +339,52 @@ TEST_UNIT_RE = {
 # A language may appear in BOTH tables: Swift does, since XCTest is same-line
 # while swift-testing is attribute-marked, which is why find_units() checks the
 # two paths independently rather than as an either/or.
+#
+# The test attribute need not come first on its line (#1511):
+# `#[allow(dead_code)] #[cfg(test)] mod tests {` marks the module just the same.
 ATTR_TEST_RE = {
-    "rs": re.compile(r"^[ \t]*#\[(?:cfg\(test\)|test)\]"),
-    "swift": re.compile(r"^[ \t]*@Test\b"),
+    "rs": re.compile(
+        r'^[ \t]*(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
+        r"#\[(?:cfg\(test\)|test)\]"
+    ),
+    "swift": re.compile(
+        r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*"
+        r'(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)*@Test\b'
+    ),
 }
+
+# An attribute sharing its LINE with the item it marks (#1511):
+# `#[cfg(test)] use std::fmt;`. Such an attribute is spent on that line, so it
+# cannot also mark the next unit. Consulted only for a line that is NOT a unit
+# header. Strings are matched as a whole so a bracket inside one does not end
+# the attribute; an attribute nested deeper than these patterns read simply does
+# not match, and is then treated as standing alone.
+ATTR_ITEM_RE = {
+    "rs": re.compile(r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)+[A-Za-z_:]'),
+    "swift": re.compile(
+        r"^(?:@[A-Za-z_][A-Za-z0-9_.]*"
+        r'(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)+[A-Za-z_]'
+    ),
+}
+
+# A line that may sit BETWEEN an attribute and the item it marks (#1511): blank,
+# indented, a comment, a further attribute, or the closing bracket of a wrapped
+# one (rustfmt puts `)]` at column zero). Decided by line SHAPE rather than by
+# counting brackets, so an unbalanced bracket in a string cannot strand it.
+ATTR_KEEP_RE = re.compile(r"^(?:[])}#@ \t\r]|//|/?\*|$)")
+
+# An item line that opens a block: its last code character is an opening bracket.
+# What is not code goes in ONE left-to-right pass, so whichever of a comment, a
+# raw string, a string or a char literal starts first owns the text inside it.
+# One left open runs to the end of the line.
+NON_CODE_RE = re.compile(
+    r"//.*"
+    r"|/\*(?:.*?\*/|.*)"
+    r'|r(#*)"(?:.*?"\1|.*)'
+    r'|"(?:[^"\\]|\\.)*(?:"|\\?$)'
+    r"|'(?:\\.[^']*|[^'\\]|[^ -~]+)'"
+)
+BLOCK_OPEN_RE = re.compile(r"[\[({][ \t\r]*$")
 
 # Words that must never be accepted as a captured unit NAME (#728).
 #
@@ -393,7 +440,8 @@ TEST_REGION_RE = {
     # swallowed whole, for 4 production LOC instead of 10. A nested test module
     # is already covered per-unit by its enclosing unit's span; the region path
     # exists for the CONVENTIONAL trailing placement, which is column-zero.
-    "rs": re.compile(r"^#\[cfg\(test\)\]"),
+    # Other attributes may precede it on the line, as in ATTR_TEST_RE (#1511).
+    "rs": re.compile(r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]'),
     "sh": re.compile(r"^#[ \t]*-+[ \t]*tests?[ \t]*-+"),
 }
 
@@ -672,6 +720,47 @@ class Unit:
         self.is_test = False
 
 
+def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
+    """Whether a test attribute is waiting to mark a unit once LINE is read.
+
+    On a unit header the caller consumes the flag for THAT unit. Any other
+    column-zero item takes the attribute with it (#1511): `#[cfg(test)]` over
+    `use std::fmt;` marks the import, so leaving the flag set would mark the
+    next unit, a PRODUCTION one, as test code.
+
+    KNOWN LIMIT: column-zero prose inside a block comment or a multi-line string
+    between an attribute and its unit clears the flag too.
+
+    Only a COLUMN-ZERO attribute may set the flag (#727). Both ATTR_TEST_RE
+    patterns tolerate leading whitespace, so an INDENTED attribute inside a
+    block (`#[test]` within `mod tests { ... }`) would otherwise mark the next
+    TOP-LEVEL unit. The guard is language-agnostic because the invariant is:
+    units are column-zero anchored, so an indented attribute cannot mark one.
+    """
+    attr_rx = ATTR_TEST_RE.get(lang)
+    if attr_rx is None or line[:1] in (" ", "\t"):
+        return pending
+    if not is_header and ATTR_ITEM_RE[lang].match(line):
+        return False
+    if attr_rx.match(line):
+        return True
+    return pending and (is_header or bool(ATTR_KEEP_RE.match(line)))
+
+
+def marked_block_end(lines: list[str], item: int, limit: int) -> int:
+    """Last line of the block a marked non-unit item at line ITEM opens, or 0.
+
+    `#[cfg(test)]` over `proptest! {` marks that whole block and nothing after
+    it (#1511). The block closes at the first column-zero closer. An item that
+    opens no block, or none that closes by LIMIT, stays production."""
+    if not BLOCK_OPEN_RE.search(NON_CODE_RE.sub("", lines[item - 1])):
+        return 0
+    for n in range(item + 1, limit + 1):
+        if lines[n - 1][:1] in ("}", ")", "]"):
+            return n
+    return 0
+
+
 def find_units(lines: list[str], lang: str) -> list[Unit]:
     """Top-level units in file order, each spanning from its header line to the
     line before the next header (or EOF).
@@ -703,7 +792,6 @@ def find_units(lines: list[str], lang: str) -> list[Unit]:
         if rx is None:
             return []
         test_rx = TEST_UNIT_RE.get(lang)
-        attr_rx = ATTR_TEST_RE.get(lang)
         pending_test = False
         for idx, line in enumerate(lines, start=1):
             m = rx.match(line)
@@ -718,20 +806,7 @@ def find_units(lines: list[str], lang: str) -> list[Unit]:
             # `@Test func foo()` on ONE line — under the old continue-first
             # shape that line would set the flag and be skipped, losing the unit
             # entirely and marking the NEXT (production) unit as a test instead.
-            # Only a COLUMN-ZERO attribute may set the flag (#727). Both
-            # ATTR_TEST_RE patterns tolerate leading whitespace — rs because the
-            # same spelling doubles as the TEST_REGION_RE marker — so an
-            # INDENTED attribute inside a block (`#[test]` within
-            # `mod tests { ... }`, `@Test` within an XCTestCase body) used to
-            # set this flag and then mark the next TOP-LEVEL unit, a PRODUCTION
-            # declaration after the block, as test code — silently dropping its
-            # lines from production LOC. The guard is language-agnostic because
-            # the invariant is: units are column-zero anchored, so an indented
-            # attribute cannot be marking one.
-            if attr_rx is not None and not line[:1].isspace() and attr_rx.search(line):
-                pending_test = True
-                if m is None:
-                    continue
+            pending_test = attr_pending(line, lang, m is not None, pending_test)
             if not m:
                 continue
             # Join every group that matched. Most arms set exactly one (the
@@ -828,11 +903,24 @@ def measure(
                 # Falling back to EOF when no unit follows keeps a marker with
                 # no unit after it (a trailing `if __name__` block in py, a
                 # `# --- tests ---` banner in sh) excluding its tail as before.
-                stop = total
-                for u in units:
-                    if u.start >= idx:
-                        stop = u.end
-                        break
+                after = next((u for u in units if u.start >= idx), None)
+                # An ATTRIBUTE marker spent on a non-unit item before that unit
+                # (#1511) covers at most that item's own block, so keep looking
+                # for one that introduces a region. Whether the next unit is a
+                # test cannot decide this: its own later marker may be what made
+                # it one.
+                if lang in ATTR_TEST_RE:
+                    limit = after.start - 1 if after is not None else total
+                    pending = True
+                    item = idx - 1
+                    while pending and item < limit:
+                        item += 1
+                        pending = attr_pending(lines[item - 1], lang, False, pending)
+                    if not pending:
+                        end = marked_block_end(lines, item, limit)
+                        test_lines.update(range(idx, end + 1))
+                        continue
+                stop = after.end if after is not None else total
                 test_lines.update(range(idx, stop + 1))
                 break
 

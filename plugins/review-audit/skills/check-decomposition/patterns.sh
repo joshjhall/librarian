@@ -400,7 +400,7 @@ while IFS= read -r file; do
         if (lang == "py") return line ~ /^(async[ \t]+)?(def|class)[ \t]+[A-Za-z_][A-Za-z0-9_]*/
         if (lang == "js") return line ~ /^((export[ \t]+)?(default[ \t]+)?(async[ \t]+)?(function|class|const|let|var)[ \t]+[A-Za-z_$][A-Za-z0-9_$]*|(describe|it|test|suite|context)[ \t]*\([ \t]*["\047`][A-Za-z_$][A-Za-z0-9_$]*)/
         if (lang == "ts") return line ~ /^((export[ \t]+)?(default[ \t]+)?(declare[ \t]+)?(async[ \t]+)?(const[ \t]+enum|abstract[ \t]+class|function|class|const|let|var|interface|type|enum|namespace|module)[ \t]+[A-Za-z_$][A-Za-z0-9_$]*|(describe|it|test|suite|context)[ \t]*\([ \t]*["\047`][A-Za-z_$][A-Za-z0-9_$]*)/
-        if (lang == "rs") return line ~ /^((pub(\([a-z:_ ]+\))?|default|async|unsafe|const|extern([ \t]+"[^"]*")?)[ \t]+)*(macro_rules![ \t]+[A-Za-z_][A-Za-z0-9_]*|impl(<([^<>]|<([^<>]|<[^<>]*>)*>)*>)?[ \t]+([^ \t].*[ \t]for[ \t]+)?(&[ \t]*)?([\047][A-Za-z_][A-Za-z0-9_]*[ \t]+)?(mut[ \t]+)?(dyn[ \t]+)?([A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*|extern[ \t]+crate[ \t]+[A-Za-z_][A-Za-z0-9_]*|(fn|struct|enum|trait|mod|type|static|const|union)[ \t]+[A-Za-z_][A-Za-z0-9_]*)/
+        if (lang == "rs") return line ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*((pub(\([a-z:_ ]+\))?|default|async|unsafe|const|extern([ \t]+"[^"]*")?)[ \t]+)*(macro_rules![ \t]+[A-Za-z_][A-Za-z0-9_]*|impl(<([^<>]|<([^<>]|<[^<>]*>)*>)*>)?[ \t]+([^ \t].*[ \t]for[ \t]+)?(&[ \t]*)?([\047][A-Za-z_][A-Za-z0-9_]*[ \t]+)?(mut[ \t]+)?(dyn[ \t]+)?([A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*|extern[ \t]+crate[ \t]+[A-Za-z_][A-Za-z0-9_]*|(fn|struct|enum|trait|mod|type|static|const|union)[ \t]+[A-Za-z_][A-Za-z0-9_]*)/
         if (lang == "go") return line ~ /^func[ \t]*\([ \t]*([A-Za-z_][A-Za-z0-9_]*[ \t]+)?\*?[ \t]*[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?[ \t]*\)[ \t]*[A-Za-z_][A-Za-z0-9_]*/ || line ~ /^(func|type|var|const)[ \t]+[A-Za-z_][A-Za-z0-9_]*/ || line ~ /^(var|const|type)[ \t]*\(/
         if (lang == "swift") return line ~ /^((public|private|internal|fileprivate|open|final|static|class|override|indirect|@[A-Za-z_][A-Za-z0-9_]*)[ \t]+)*(func|class|struct|enum|protocol|extension|actor|typealias)[ \t]+[A-Za-z_][A-Za-z0-9_]*/
         if (lang == "sh") return line ~ /^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*\([ \t]*\)/ || line ~ /^function[ \t]+[A-Za-z_][A-Za-z0-9_]*/
@@ -424,6 +424,9 @@ while IFS= read -r file; do
             # would otherwise consume the `extern` as a modifier and leave
             # `crate foo`, whose leading identifier reads as `crate` rather
             # than the crate name.
+            #
+            # Attributes sharing the header line go first of all (#1511).
+            sub(/^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)+/, "", s)
             sub(/^(pub(\([a-z:_ ]+\))?[ \t]+)?extern[ \t]+crate[ \t]+/, "", s)
             sub(/^((pub(\([a-z:_ ]+\))?|default|async|unsafe|const|extern([ \t]+"[^"]*")?)[ \t]+)*/, "", s)
             if (s ~ /^macro_rules![ \t]+/) { sub(/^macro_rules![ \t]+/, "", s) }
@@ -509,10 +512,69 @@ while IFS= read -r file; do
     #
     # `@Test\b` has no POSIX ERE spelling (no \b), so the boundary is written
     # explicitly as "not an identifier character" — with an end-of-string
-    # alternative, since a bare `@Test` line has nothing after it.
+    # alternative, since a bare `@Test` line has nothing after it. Other
+    # attributes may precede the test one on its line (#1511).
     function is_attr_test(line, lang) {
-        if (lang == "rs") return line ~ /^[ \t]*#\[(cfg\(test\)|test)\]/
-        if (lang == "swift") return line ~ /^[ \t]*@Test([^A-Za-z0-9_]|$)/
+        if (lang == "rs") return line ~ /^[ \t]*(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[(cfg\(test\)|test)\]/
+        if (lang == "swift") return line ~ /^[ \t]*(@[A-Za-z_][A-Za-z0-9_.]*(\(([^()"]|"([^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)*@Test([^A-Za-z0-9_]|$)/
+        return 0
+    }
+    # is_attr_item: an attribute sharing its LINE with the item it marks
+    # (#1511), so it is spent there. The awk half of ATTR_ITEM_RE.
+    function is_attr_item(line, lang) {
+        if (lang == "rs") return line ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)+[A-Za-z_:]/
+        if (lang == "swift") return line ~ /^(@[A-Za-z_][A-Za-z0-9_.]*(\(([^()"]|"([^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)+[A-Za-z_]/
+        return 0
+    }
+    # attr_pending: whether a test attribute is waiting to mark a unit once LINE
+    # is read. The awk half of attr_pending() in the .py primaries, which
+    # carries the reasoning: only a column-zero attribute sets the flag (#727),
+    # and any column-zero item that is not a unit header clears it (#1511). On a
+    # header the caller consumes the flag. EVERY segmenter loop must call this
+    # on every column-zero line, or two loops disagree about what is a test.
+    function attr_pending(line, lang, is_hdr, cur) {
+        if ((lang != "rs" && lang != "swift") || line ~ /^[ \t]/) return cur
+        if (!is_hdr && is_attr_item(line, lang)) return 0
+        if (is_attr_test(line, lang)) return 1
+        return cur && (is_hdr || line ~ /^([\])}#@\r]|\/\/|\/?\*|$)/)
+    }
+    # code_text: S without its comments, strings and char literals. The awk half of
+    # NON_CODE_RE in the .py primaries: one left-to-right pass, so whichever
+    # starts first owns the text inside it, and one left open runs to the end of
+    # the line. A lone quote mark is a lifetime and stays.
+    function code_text(s,    out, tok, n, tail) {
+        out = ""
+        while (match(s, /\/\/|\/\*|r#*"|"|\047/)) {
+            tok = substr(s, RSTART, RLENGTH)
+            out = out substr(s, 1, RSTART - 1)
+            s = substr(s, RSTART)
+            if (tok == "//") return out
+            if (tok == "\"") {
+                if (!match(s, /^"([^"\\]|\\.)*"/)) return out
+                s = substr(s, RLENGTH + 1)
+            } else if (tok == "\047") {
+                if (!match(s, /^\047(\\.[^\047]*|[^\047\\]|[^ -~]+)\047/)) {
+                    out = out tok
+                    RLENGTH = 1
+                }
+                s = substr(s, RLENGTH + 1)
+            } else {
+                tail = (tok == "/*") ? "*/" : "\"" substr(tok, 2, length(tok) - 2)
+                s = substr(s, length(tok) + 1)
+                n = index(s, tail)
+                if (!n) return out
+                s = substr(s, n + length(tail))
+            }
+        }
+        return out s
+    }
+    # marked_block_end: last line of the block a marked non-unit item at line
+    # ITEM opens, or 0. The awk half of marked_block_end() in the .py primaries:
+    # a test attribute over a block macro marks that block and nothing after it
+    # (#1511), up to the first column-zero closer at or before LIMIT.
+    function marked_block_end(src, item, limit,    n) {
+        if (code_text(src[item]) !~ /[[({][ \t\r]*$/) return 0
+        for (n = item + 1; n <= limit; n++) if (src[n] ~ /^[\])}]/) return n
         return 0
     }
     function is_comment(line, lang) {
@@ -758,22 +820,9 @@ while IFS= read -r file; do
                 # alone, so its behavior is unchanged. Mirrors find_units() in
                 # the .py primaries.
                 #
-                # Only a COLUMN-ZERO attribute may set the flag (#727). Both
-                # attribute patterns tolerate indent — rs because the same
-                # spelling doubles as the test-REGION marker below — so an
-                # indented attribute inside a block (#[test] within
-                # `mod tests { ... }`, @Test within an XCTestCase body) used to
-                # mark the next TOP-LEVEL unit, a production declaration after
-                # the block, as test code. Language-agnostic because the
-                # invariant is: units are column-zero anchored, so an indented
-                # attribute cannot be marking one.
-                #
                 # NB: no apostrophes in this awk program — it is one
                 # single-quoted shell string, so one would end it.
-                if (line !~ /^[ \t]/ && is_attr_test(line, lang)) {
-                    pending_test = 1
-                    if (!is_hdr) continue
-                }
+                pending_test = attr_pending(line, lang, is_hdr, pending_test)
                 if (!is_hdr) continue
                 nm = unit_name(line, lang)
                 if (nm == "") continue
@@ -812,11 +861,26 @@ while IFS= read -r file; do
         for (i = 1; i <= total; i++) {
             hit = 0
             if (lang == "py" && L[i] ~ /^if[ \t]+__name__/) hit = 1
-            else if (lang == "rs" && L[i] ~ /^#\[cfg\(test\)\]/) hit = 1
+            else if (lang == "rs" && L[i] ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]/) hit = 1
             else if (lang == "sh" && L[i] ~ /^#[ \t]*-+[ \t]*tests?[ \t]*-+/) hit = 1
             if (hit) {
                 stop = total
                 for (k = 1; k <= nu; k++) if (us[k] >= i) { stop = uend[k]; break }
+                # An attribute marker spent on a non-unit item before that unit
+                # (#1511) covers at most the block of that item, so look for a
+                # later marker. The next unit being a test proves nothing: it may
+                # have its own marker.
+                if (lang == "rs") {
+                    lim = (k <= nu) ? us[k] - 1 : total
+                    live = 1
+                    for (j = i; live && j <= lim; j++)
+                        live = attr_pending(L[j], lang, 0, live)
+                    if (!live) {
+                        lim = marked_block_end(L, j - 1, lim)
+                        for (j = i; j <= lim; j++) tl[j] = 1
+                        continue
+                    }
+                }
                 for (j = i; j <= stop; j++) tl[j] = 1
                 break
             }

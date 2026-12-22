@@ -1514,6 +1514,70 @@ test_rust_inline_tests_moved_to_integration() {
     assert_contains "$VERIFY_OUT" "absent after: helpers" \
         "rust: a non-test module is not eligible for member vouching (#1497)"
 
+    # ...including one that merely FOLLOWS a #[cfg(test)] on a non-unit item
+    # (#1511): the attribute marks the import, so `helpers` stays production.
+    # The result holds the member line verbatim, so a container WOULD verify:
+    # pre-fix this deleted module was reported as a clean split.
+    local item
+    command printf '#[test]\nfn t_one() {}\n' >"$dir/tests/use.rs"
+    for item in '#[cfg(test)]\nuse std::fmt;' '#[cfg(test)] use std::fmt;' '#[allow(unused)]\n#[cfg(test)]\nuse std::fmt;'; do
+        {
+            command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+            command printf '%b\n' "$item"
+            command printf 'mod helpers {\n    fn t_one() {}\n}\n'
+        } >"$dir/before-use.rs"
+        run_verify "$dir/before-use.rs" "$dir/src/lib.rs" "$dir/tests/use.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: helpers" \
+            "rust: a module after '$item' is not a test container (#1511)"
+        # Kept intact, it counts as production in LOC and in the unit tally.
+        run_verify "$dir/before-use.rs" "$dir/before-use.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved, " \
+            "rust: a module after '$item' is not a test unit (#1511)"
+    done
+
+    # Attribute and module on one line, in either attribute order: still a test
+    # container, so an intact move verifies and a dropped member is reported.
+    command printf '#[test] fn t_one() {}\n#[test] fn t_two() {}\n' >"$dir/tests/line.rs"
+    for item in '#[cfg(test)]' '#[allow(dead_code)] #[cfg(test)]'; do
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n%s mod tests {\n    #[test] fn t_one() {}\n    #[test] fn t_two() {}\n}\n' "$item" >"$dir/before-line.rs"
+        run_verify "$dir/before-line.rs" "$dir/src/lib.rs" "$dir/tests/line.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+            "rust: a same-line '$item' mod is a test container (#1511)"
+        run_verify "$dir/before-line.rs" "$dir/src/lib.rs" "$dir/tests/use.rs"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: tests" \
+            "rust: a member lost from a same-line '$item' mod is reported (#1511)"
+    done
+
+    # The LOC tally: a spent marker excludes nothing, and the real one is read
+    # even when it is not first on its line.
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n#[cfg(test)]\nuse std::fmt;\nthread_local! {\n    static X: u32 = 1;\n}\n#[allow(dead_code)] #[cfg(test)]\nmod tests {\n    fn t_one() {}\n}\n' >"$dir/before-marker.rs"
+    run_verify "$dir/before-marker.rs" "$dir/before-marker.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "8 -> 8 production LOC" \
+        "rust: only the marked module leaves production LOC (#1511)"
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n#[cfg(test)]\nproptest! {\n    fn p() {}\n}\ncheck!(alpha, 1);\n' >"$dir/before-block.rs"
+    run_verify "$dir/before-block.rs" "$dir/before-block.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "4 -> 4 production LOC" \
+        "rust: a marked macro block leaves production LOC (#1511)"
+
+    # The two container walks must apply the rule too. A production module and a
+    # real test module sharing a name are the only shape that shows it: the test
+    # one makes the name eligible, so a walk that also boxed the production one
+    # would demand its members. PARITY ONLY: that the lost production module goes
+    # unreported here is a separate, older defect of matching units by name.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nuse std::fmt;\nmod helpers {\n    fn prod_only() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod helpers {\n    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-dup.rs"
+    run_verify "$dir/before-dup.rs" "$dir/src/lib.rs" "$dir/tests/use.rs"
+    assert_parity
+
     # Check 3 (fan-in) honors preservation too. The result still MENTIONS the
     # container name (`tests` in a comment), so the fan-in loop reaches the
     # preserved skip; without it a fully-moved module reads as dangling.
