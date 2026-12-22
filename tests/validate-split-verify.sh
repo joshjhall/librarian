@@ -661,7 +661,7 @@ test_duplicate_test_unit_names_count_once() {
 # read as `split-verified` in BOTH runtimes; parity could not see it. Each case
 # therefore asserts the row's content.
 test_shared_production_and_test_name() {
-    local dir="$WORKDIR/shared-name" attr
+    local dir="$WORKDIR/shared-name" attr kept
     local prod='mod helpers {\n    fn prod_only() {}\n}\n'
     local cfgtest='#[cfg(test)]\nmod helpers {\n    #[test]\n    fn t_one() {}\n}\n'
     command mkdir -p "$dir/src" "$dir/tests"
@@ -745,20 +745,20 @@ test_shared_production_and_test_name() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "shared name: production kept under tests/ verifies for a test-file original (#1586)"
     # The usual spelling: the original is a snapshot outside tests/, so only the
-    # first result's path says it was a test file.
+    # results, all at test paths, say it was a test file.
     run_verify "$dir/before.rs" "$dir/tests/prod.rs" "$dir/tests/use.rs"
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
-        "shared name: a snapshot of a test file is judged by its first result path (#1586)"
-    # KNOWN mislabel, pinned rather than wanted (see lost_units()): a test file
-    # listed FIRST reads as a test-file original, so its unmarked module counts
-    # as production and the row names the wrong side.
-    run_verify "$dir/before.rs" "$dir/tests/plain.rs" "$dir/src/lib.rs"
-    assert_parity
-    assert_not_contains "$VERIFY_OUT" "helpers (production)" \
-        "shared name: KNOWN mislabel when a test file is listed first (#1586)"
-    assert_contains "$VERIFY_OUT" "absent after: helpers (test)" \
-        "shared name: a test file listed first is read as production (#1586)"
+        "shared name: a snapshot of a test file is judged by its result paths (#1586)"
+    # Argument order must not decide it: a test file listed FIRST still names
+    # tests while any result sits at a non-test path. The second pair splits the
+    # test module in two, which hid the lost production module entirely.
+    for kept in lib.rs test.rs; do
+        run_verify "$dir/before.rs" "$dir/tests/plain.rs" "$dir/src/$kept"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
+            "shared name: a test file listed first is not production, with $kept (#1586)"
+    done
 }
 
 test_py_swift_test_class_moved_to_top_level() {

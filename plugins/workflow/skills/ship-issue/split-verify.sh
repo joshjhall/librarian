@@ -907,6 +907,18 @@ trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FI
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
 
+# Does a result's test PATH make its unmarked units tests (#1586)? Moving tests
+# under tests/ drops their `#[cfg(test)]`, so yes, unless the original was a test
+# file, whose production helpers move to test paths too. Asked of ALL results
+# rather than RESULTS[0], so argument order cannot flip it: a production original
+# always keeps a result at a non-test path.
+PATH_MARKS_TESTS=0
+if ! sv_is_test_path "$ORIGINAL"; then
+    for f in "${RESULTS[@]}"; do
+        sv_is_test_path "$f" || PATH_MARKS_TESTS=1
+    done
+fi
+
 RESULT_PROD=0
 RESULT_COUNT=0
 for f in "${RESULTS[@]}"; do
@@ -916,11 +928,9 @@ for f in "${RESULTS[@]}"; do
     RESULT_COUNT=$((RESULT_COUNT + 1))
     # RESULT_KEYS_FILE is NOT deduplicated (#1510): the per-key count is the
     # supply a test container's members are matched against.
-    # RESULT_KINDS_FILE keeps the p/t flag (#1586). Moving tests under tests/
-    # drops their `#[cfg(test)]`, so there the PATH says test. A test-file
-    # original says nothing by path: its production helpers move there too.
+    # RESULT_KINDS_FILE keeps the p/t flag (#1586).
     path_test=0
-    if [ "$ORIG_TEST_FILE" = "0" ] && sv_is_test_path "$f"; then path_test=1; fi
+    if [ "$PATH_MARKS_TESTS" = "1" ] && sv_is_test_path "$f"; then path_test=1; fi
     unit_names "$f" "$flang" supply |
         LC_ALL=C command awk -F '\t' -v t="$path_test" '{ print $1 "\t" (t ? "t" : $2) }' |
         command tee -a "$RESULT_KINDS_FILE" | command cut -f1 |

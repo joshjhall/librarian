@@ -426,6 +426,14 @@ def main(argv: list[str]) -> int:
     # smaller than the excluded test code. results[0] is the same logical file
     # at its REAL path; check 5 below makes the same call for the same reason.
     orig_test_file = is_test_file(original) or is_test_file(results[0])
+    # Does a result's test PATH make its unmarked units tests (#1586)? Moving
+    # tests under tests/ drops their `#[cfg(test)]`, so yes, unless the original
+    # was a test file, whose production helpers move to test paths too. Asked of
+    # ALL results rather than results[0], so argument order cannot flip it: a
+    # production original always keeps a result at a non-test path.
+    path_marks_tests = not is_test_file(original) and not all(
+        is_test_file(path) for path in results
+    )
     orig_measure = measure(orig_lines, orig_lang, orig_units, orig_test_file)
     # String text is not a unit on EITHER side (#1569); only LOC reads the raw
     # segmentation. An original that does not scan cleanly blanks nothing, so
@@ -463,10 +471,7 @@ def main(argv: list[str]) -> int:
                 continue
             code = without_text(lines, kinds)
             prod_names, test_names = unit_names(code, lang)
-            # Moving tests under tests/ drops their `#[cfg(test)]`, so there
-            # the PATH says test (#1586). A test-file original says nothing by
-            # path: its production helpers move to test paths too.
-            if tf and not orig_test_file:
+            if tf and path_marks_tests:
                 prod_names, test_names = set(), prod_names | test_names
             result_prod_names |= prod_names
             result_test_names |= test_names
