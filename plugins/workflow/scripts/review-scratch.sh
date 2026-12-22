@@ -3,7 +3,7 @@
 # directory (issue #1094).
 #
 # The review recipes write files.txt, diff.txt and each cycle's result JSON
-# under $HOME/.cache/librarian-review/<gid>/, and the next cycle feeds the
+# under $HOME/.cache/librarian-review/<repo-key>/<gid>/, and the next cycle feeds the
 # earlier JSONs back to review-convergence.sh as --prev-result history. That
 # history decides `novel` vs `duplicate` and therefore when the loop stops — so
 # a stale file is not clutter, it is a wrong input to a stop decision.
@@ -43,10 +43,37 @@
 # names some OTHER golem — and removes BOTH ids the issue can have used:
 # `golem-<issue>` (the id golem-launch.sh exports) and `solo-<issue>`.
 #
-# Usage:
+# #1472 adds <repo-key>: issue numbers are unique only per repo and this cache
+# is one per HOME, so two repos' issue N shared `golem-N/`, and tearing one down
+# deleted the other's live convergence state. The key is config.sh's
+# golem_repo_id, the same one the golem's tmux session name embeds (#1357),
+# taken from the MAIN checkout of --root or else the cwd (a linked worktree resolves
+# to it, so the writer in the worktree and the remover in the main checkout
+# agree). No resolvable repo is an error, never a fallback to the shared root.
+#
+# Inside a submodule that repo is the SUPERPROJECT's main checkout, so the two
+# share a key.
+#
+# LIMIT: repo_root answers a bare repo's PARENT directory, so two bare repos
+# side by side (srv/a.git, srv/b.git) share a key. They already share
+# srv/.worktrees/issue-N and the session name, so the fix belongs in repo_root,
+# not in a key that would disagree with both. That parent is not itself a repo,
+# so there is no object database to prove a legacy dir against: `remove` treats
+# its owner as unknown and leaves it.
+#
+# A LEGACY unqualified `<gid>/` is never read by init/path. `remove` deletes it
+# only when the review diff saved in it points to this repo (its stamp names no
+# repo): see legacy_owner below, including what that cannot tell apart.
+# Otherwise it is reported and left, the rule worktree-rm.sh applies to a legacy
+# `golem-N` session.
+#
+# Usage (every verb also takes --root DIR, the absolute path of an existing
+# directory: a checkout, any directory inside one, or a bare repo's parent. A
+# directory directly holding a bare repo is always read as that parent, even
+# inside a checkout):
 #   review-scratch.sh init --issue N   # empty + create + stamp; first attempt of a loop
 #   review-scratch.sh path --issue N   # verify the stamp, keep contents
-#   review-scratch.sh remove --issue N # delete golem-N/ and solo-N/ (teardown)
+#   review-scratch.sh remove --issue N # delete this repo's golem-N/ and solo-N/ (teardown)
 #
 # Output (stdout), init / path:
 #   dir=<absolute path>
@@ -57,8 +84,9 @@
 #
 # Exit codes: 0 = success; 2 = usage error, an unsafe input, or (path) a
 # missing / foreign / malformed stamp. remove: 0 = nothing refused (an absent
-# directory is not a refusal); 1 = at least one directory was refused or could
-# not be deleted, each named by a WARNING on stderr. An unsafe input fails loud
+# directory is not a refusal); 1 = at least one directory was refused (a legacy
+# one left in place included) or could not be deleted, each named by a WARNING
+# on stderr. An unsafe input fails loud
 # rather than falling back to a shared directory: falling back is exactly the collision
 # this script exists to remove.
 #
@@ -66,7 +94,11 @@
 
 set -euo pipefail
 
-USAGE="Usage: review-scratch.sh init|path|remove --issue N"
+SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./config.sh
+. "$SCRIPT_DIR/config.sh"
+
+USAGE="Usage: review-scratch.sh init|path|remove --issue N [--root DIR]"
 
 # die <message> — fail loud: actionable message + usage on stderr, exit 2.
 die() {
@@ -83,11 +115,21 @@ case "$_subcmd" in
 esac
 
 _issue=""
+_repo=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --issue)
             [ "$#" -ge 2 ] || die "--issue requires a value"
             _issue="$2"
+            shift 2
+            ;;
+        --root)
+            [ "$#" -ge 2 ] || die "--root requires a value"
+            case "$2" in
+                /*) ;;
+                *) die "--root must be an absolute path, got '$2'" ;;
+            esac
+            _repo="$2"
             shift 2
             ;;
         *) die "unknown flag: $1" ;;
@@ -109,24 +151,139 @@ esac
 
 _root="$HOME/.cache/librarian-review"
 
+# holds_bare_repo <dir>: does <dir> directly hold something shaped like a bare
+# repo? Shape only, never git's answer: git may refuse one (safe.bareRepository),
+# and reading that as "no" would hand `remove` the OUTER repo's key.
+holds_bare_repo() {
+    local d
+    for d in "$1"/*/ "$1"/.[!.]*/; do
+        [ "$d" != "$1/.git/" ] || continue
+        [ ! -f "${d}HEAD" ] || [ ! -d "${d}objects" ] || [ ! -d "${d}refs" ] || return 0
+    done
+    return 1
+}
+
+if [ -z "$_repo" ]; then
+    _repo="$(repo_root)" || _repo=""
+    [ -n "$_repo" ] || die "cannot resolve the repo from '$PWD'; run inside the repo or pass --root"
+else
+    # Resolve --root as the cwd would be, so both spellings reach one key.
+    _given="$_repo"
+    [ -d "$_given" ] || die "--root must be an existing directory, got '$_given'"
+    _repo="$(cd "$_given" && command pwd -P)" || die "cannot enter --root '$_given'"
+    if _next="$(cd "$_repo" && repo_root 2>/dev/null)"; then
+        # A bare repo's parent may sit inside an unrelated outer repo, which is
+        # then what repo_root answers from it. Keep the parent.
+        [ "$_next" = "$_repo" ] || holds_bare_repo "$_repo" || _repo="$_next"
+    else
+        # Kept as given only if it really is a bare repo's parent: git also fails
+        # in a checkout it refuses to read, or when it is too old to answer. The
+        # second call only prints that last reason (#1551).
+        if ! holds_bare_repo "$_repo"; then
+            (cd "$_repo" && git_answers_path_format) || true
+            die "cannot resolve the repo from --root '$_given'"
+        fi
+    fi
+fi
+# From inside a submodule repo_root answers the superproject's WORKING TREE,
+# which can itself be a linked worktree (or a submodule). Both have a `.git`
+# FILE, so climb until the answer is a main checkout or stops changing. --root
+# climbs too: worktree-rm.sh passes its own repo_root, which has the same gap.
+# "Stops changing" is a checkout whose .git file names a bare repo beside it.
+while [ -f "$_repo/.git" ]; do
+    _next="$(cd "$_repo" && repo_root)" || _next=""
+    [ -n "$_next" ] || die "cannot resolve the main checkout of '$_repo'"
+    [ "$_next" != "$_repo" ] || break
+    _repo="$_next"
+done
+# golem_repo_id's alphabet is [A-Za-z0-9_-], so the key is one safe segment.
+_key="$(golem_repo_id "$_repo")" || _key=""
+[ -n "$_key" ] || die "cannot derive a repo key from '$_repo'"
+
+# legacy_owner <dir>: does this repo own a pre-#1472 unqualified scratch dir?
+#   0  owned: every blob its diff.txt names exists in this repo's object
+#      database, at least one of them on the NEW side
+#   1  foreign: at least one of those blobs does not
+#   2  unknown: no readable diff.txt, it names no usable NEW-side blob, or
+#      $_repo is not a repo itself (a bare repo's parent)
+# Clones share the OLD-side blobs, so only the new side tells them apart, and a
+# deletion-only diff is unknown. The empty blob exists in every repo, so it
+# proves nothing and is skipped. So is a submodule bump: its ids are the
+# submodule's commits, which this repo need not hold. LIMIT: a blob id depends
+# only on content, so a legacy dir for the same issue reads as owned when this
+# repo holds all of its blobs for another reason: it fetched that clone's pushed
+# branch, or the other repo made the same edit to an identical file.
+legacy_owner() {
+    local diff="$1/diff.txt" _line _range _old _new _oid _oids="" _new_seen="" _gitlink=""
+    [ -f "$diff" ] && [ ! -L "$diff" ] && [ -r "$diff" ] || return 2
+    # Column 0 only: a file's own text is prefixed by ` `, `+` or `-` in a diff.
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            "diff --git "*)
+                _gitlink=""
+                continue
+                ;;
+            # An added or deleted submodule carries its mode here, a bumped one
+            # on the `index` line itself.
+            "new file mode 160000" | "deleted file mode 160000")
+                _gitlink=1
+                continue
+                ;;
+            "index "*" 160000") continue ;;
+            "index "*)
+                [ -z "$_gitlink" ] || continue
+                _range="${_line#index }"
+                ;;
+            *) continue ;;
+        esac
+        _range="${_range%% *}"
+        case "$_range" in
+            *..*) ;;
+            *) continue ;;
+        esac
+        _old="${_range%%..*}"
+        _new="${_range#*..}"
+        for _oid in "$_old" "$_new"; do
+            case "$_oid" in
+                '' | *[!0-9a-f]*) return 2 ;;
+                e69de29* | 473a0f4*) continue ;; # sha1 / sha256
+                *[!0]*) ;;
+                *) continue ;; # all zeros: the absent side of an add/delete
+            esac
+            [ "${#_oid}" -ge 7 ] || return 2
+            _oids="$_oids $_oid"
+            [ "$_oid" != "$_new" ] || _new_seen=1
+        done
+    done <"$diff"
+    [ -n "$_new_seen" ] || return 2
+    # Not just "git works here": inside an outer repo, git would answer from that
+    # repo's objects and prove ITS legacy dir ours.
+    [ "$(cd "$_repo" && repo_root 2>/dev/null)" = "$_repo" ] || return 2
+    # No transport: in a partial clone, asking for a missing full-length id would
+    # fetch it, and so turn a foreign blob into one this repo holds.
+    for _oid in $_oids; do
+        (GIT_ALLOW_PROTOCOL=none _repo_root_git -C "$_repo" cat-file -e "$_oid^{blob}") >/dev/null 2>&1 || return 1
+    done
+    return 0
+}
+
 if [ "$_subcmd" = "remove" ]; then
     # Both gids are built from the validated issue number, so neither can carry
-    # a separator or `..`. What remains to refuse is a leaf symlink (live or
+    # a separator or `..`, and the repo key is one safe segment. What remains to refuse is a leaf symlink (live or
     # dangling), a leaf that is not a directory, and one another user owns on
     # a shared HOME. The root ITSELF may be a link — the same rule as
     # cache-entry.sh's cache_entry_path. The canonical comparison after the
-    # `-L` test is defense in depth: with no link at the leaf it cannot differ
-    # today, but it keeps the rm aimed only at <canonical root>/<gid> should
-    # the derivation ever change. The same holds for the uncanonicalizable-root
-    # arm: a leaf exists only under an existing root, which readlink -f always
-    # resolves. Neither arm is reachable from a fixture, so neither has a test;
-    # they are deliberate dead guards, not untested behavior. Like cache_entry_path this is one snapshot
+    # `-L` test catches a symlinked <repo-key> dir, whose leaf is a real
+    # directory somewhere else. The uncanonicalizable-root arm is a deliberate
+    # dead guard with no test: a leaf exists only under an existing root, which
+    # readlink -f always resolves. Like cache_entry_path this is one snapshot
     # of a name; the window to a by-name `rm` is accepted for a per-user cache.
     # Refusals warn and carry on to the other gid; the exit status reports
     # them, and the caller (worktree-rm.sh) treats it as best-effort.
     _rc=0
     _root_real="$(command readlink -f "$_root" 2>/dev/null)" || _root_real=""
-    for _gid in "golem-$_issue" "solo-$_issue"; do
+    # This repo's dirs first, then the legacy unqualified ones (#1472).
+    for _gid in "$_key/golem-$_issue" "$_key/solo-$_issue" "golem-$_issue" "solo-$_issue"; do
         _dir="$_root/$_gid"
         # `-L` first: a dangling link fails `-e` but is still not ours to follow.
         if [ ! -L "$_dir" ] && [ ! -e "$_dir" ]; then
@@ -143,6 +300,14 @@ if [ "$_subcmd" = "remove" ]; then
             _why="it does not canonicalize to '$_root_real/$_gid'"
         elif [ ! -O "$_dir" ]; then
             _why="it is not owned by the current user"
+        elif [ "$_gid" = "${_gid#*/}" ]; then
+            _own=0
+            legacy_owner "$_dir" || _own=$?
+            case "$_own" in
+                0) ;;
+                1) _why="it is a legacy unqualified dir holding another repo's diff (#1472)" ;;
+                *) _why="it is a legacy unqualified dir and nothing in it proves which repo owns it (#1472); delete it by hand if it is this repo's" ;;
+            esac
         fi
         if [ -n "$_why" ]; then
             command printf 'review-scratch: WARNING: refusing to remove %s: %s\n' "$_dir" "$_why" >&2
@@ -174,7 +339,10 @@ case "$_gid" in
         ;;
 esac
 
-_dir="$_root/$_gid"
+# `init` deletes under the repo dir, so a link there would aim it elsewhere.
+[ ! -L "$_root/$_key" ] || die "'$_root/$_key' is a symlink; refusing to use it"
+
+_dir="$_root/$_key/$_gid"
 _stamp="$_dir/.scratch-stamp"
 
 if [ "$_subcmd" = "init" ]; then

@@ -3,7 +3,7 @@
 # status/work-registry files on issue-mode teardown (issue #1166).
 #
 # Two per-issue artifacts used to outlive every teardown path: the review
-# loop's ~/.cache/librarian-review/{golem,solo}-N/ (#1094) and the status dir's
+# loop's ~/.cache/librarian-review/<repo-key>/{golem,solo}-N/ (#1094, #1472) and the status dir's
 # golem-N.json + golem-N.work.jsonl (#949). Each case below pins one acceptance
 # criterion; each deletion is pinned by its own assertion so dropping its call
 # in worktree-rm.sh turns exactly that assertion red.
@@ -11,15 +11,23 @@
 # Sourced by tests/validate-golem-scripts.sh, which defines the path consts and
 # sources tests/lib/golem-sandbox.sh BEFORE this file. run_in pins HOME at the
 # sandbox, so the scratch root is <sandbox>/.cache/librarian-review.
+# _scr_dir below adds the repo key, from config.sh's own constructor.
 
 # --- helpers (used only by this area, so they stay here) --------------------
 
+# _scr_dir <root> [home] — the scratch dir of the repo at <root> (#1472).
+_scr_dir() {
+    # shellcheck source=plugins/workflow/scripts/config.sh
+    (. "$CONFIG" && command printf '%s/.cache/librarian-review/%s' "${2:-$1}" "$(golem_repo_id "$1")")
+}
+
 # _scr_seed <sandbox> <N> — plant all four per-issue artifacts for issue N.
 _scr_seed() {
-    local sb="$1" n="$2" g
+    local sb="$1" n="$2" g d
+    d="$(_scr_dir "$sb")"
     for g in "golem-$n" "solo-$n"; do
-        command mkdir -p "$sb/.cache/librarian-review/$g"
-        command printf 'x\n' >"$sb/.cache/librarian-review/$g/cycle1.json"
+        command mkdir -p "$d/$g"
+        command printf 'x\n' >"$d/$g/cycle1.json"
     done
     command mkdir -p "$sb/.worktrees/.status"
     command printf '{}\n' >"$sb/.worktrees/.status/golem-$n.json"
@@ -43,15 +51,15 @@ _scr_gone() {
 # assertion PER artifact, so a dropped deletion names itself.
 _scr_assert_present() {
     local sb="$1" n="$2" label="$3"
-    _scr_exists "$sb/.cache/librarian-review/golem-$n" "$label: golem-$n scratch dir kept"
-    _scr_exists "$sb/.cache/librarian-review/solo-$n" "$label: solo-$n scratch dir kept"
+    _scr_exists "$(_scr_dir "$sb")/golem-$n" "$label: golem-$n scratch dir kept"
+    _scr_exists "$(_scr_dir "$sb")/solo-$n" "$label: solo-$n scratch dir kept"
     assert_file_exists "$sb/.worktrees/.status/golem-$n.json" "$label: golem-$n.json kept"
     assert_file_exists "$sb/.worktrees/.status/golem-$n.work.jsonl" "$label: golem-$n.work.jsonl kept"
 }
 _scr_assert_absent() {
     local sb="$1" n="$2"
-    _scr_gone "$sb/.cache/librarian-review/golem-$n" "golem-$n scratch dir removed"
-    _scr_gone "$sb/.cache/librarian-review/solo-$n" "solo-$n scratch dir removed"
+    _scr_gone "$(_scr_dir "$sb")/golem-$n" "golem-$n scratch dir removed"
+    _scr_gone "$(_scr_dir "$sb")/solo-$n" "solo-$n scratch dir removed"
     _scr_gone "$sb/.worktrees/.status/golem-$n.json" "golem-$n.json removed"
     _scr_gone "$sb/.worktrees/.status/golem-$n.work.jsonl" "golem-$n.work.jsonl removed"
 }
@@ -118,13 +126,13 @@ test_worktree_rm_refuses_symlinked_scratch() {
     _scr_seed "$sb" 76
     command mkdir -p "$sb/elsewhere"
     command printf 'keep\n' >"$sb/elsewhere/keep"
-    command rm -rf "$sb/.cache/librarian-review/golem-76"
-    command ln -s "$sb/elsewhere" "$sb/.cache/librarian-review/golem-76"
+    command rm -rf "$(_scr_dir "$sb")/golem-76"
+    command ln -s "$sb/elsewhere" "$(_scr_dir "$sb")/golem-76"
     run_in "$sb" "$WT_RM" 76
     assert_exit 0 "$RUN_RC" "a refused scratch dir never fails teardown"
     assert_contains "$RUN_OUT" "refusing to remove" "the refusal is announced"
     assert_file_exists "$sb/elsewhere/keep" "the symlink's target is untouched"
-    _scr_gone "$sb/.cache/librarian-review/solo-76" "the other gid is still removed"
+    _scr_gone "$(_scr_dir "$sb")/solo-76" "the other gid is still removed"
 }
 
 # The status files are resolved from the MAIN checkout root, not the cwd: a
@@ -243,4 +251,47 @@ test_worktree_rm_reports_a_status_file_it_could_not_remove() {
     assert_not_contains "$RUN_OUT" "removed $sb/.worktrees/.status/golem-82.json" \
         "an unremoved status file is never reported as removed"
     assert_file_exists "$sb/.worktrees/.status/golem-82.json" "the status file survives"
+}
+
+# #1472: two repos on one HOME, each with a live issue-83 scratch dir. Tearing
+# down 83 in repo A removes A's and leaves B's. A legacy unqualified golem-83,
+# which nothing ties to repo A, is reported and left.
+test_worktree_rm_keeps_another_repos_scratch() {
+    local a b other legacy
+    new_sandbox a
+    new_sandbox b
+    _scr_seed "$a" 83
+    other="$(_scr_dir "$b" "$a")"
+    legacy="$a/.cache/librarian-review/golem-83"
+    command mkdir -p "$other/golem-83" "$other/solo-83" "$legacy"
+    command printf 'live\n' >"$other/golem-83/cycle1.json"
+    run_in "$a" "$WT_NEW" 83
+    assert_exit 0 "$RUN_RC" "worktree-new succeeds"
+    run_in "$a" "$WT_RM" 83
+    assert_exit 0 "$RUN_RC" "worktree-rm succeeds"
+    _scr_assert_absent "$a" 83
+    assert_file_exists "$other/golem-83/cycle1.json" "the other repo's live golem-83 dir survives"
+    _scr_exists "$other/solo-83" "the other repo's solo-83 dir survives"
+    _scr_exists "$legacy" "an unproven legacy dir is left in place"
+    assert_contains "$RUN_OUT" "refusing to remove $legacy" "the legacy dir is reported"
+}
+
+# On a bare-repo host the root is the bare repo's PARENT. When that sits inside
+# another checkout, the helper would answer from the cwd with the OUTER repo and
+# delete its live dirs. Only the --root worktree-rm.sh passes prevents that.
+test_worktree_rm_on_a_bare_host_spares_the_outer_repo() {
+    local sb bare d outer
+    new_sandbox sb
+    bare="$sb/srv/repo.git"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git clone -q --bare "$sb" "$bare"
+    # run_in pins HOME at the directory it runs from.
+    d="$(_scr_dir "$sb/srv" "$bare")"
+    outer="$(_scr_dir "$sb" "$bare")"
+    command mkdir -p "$d/golem-84" "$d/solo-84" "$outer/golem-84" "$outer/solo-84"
+    run_in "$bare" "$WT_RM" 84
+    assert_exit 0 "$RUN_RC" "worktree-rm succeeds"
+    _scr_gone "$d/golem-84" "the bare host's golem-84 scratch dir is removed"
+    _scr_gone "$d/solo-84" "the bare host's solo-84 scratch dir is removed"
+    _scr_exists "$outer/golem-84" "the outer repo's golem-84 scratch dir survives"
+    _scr_exists "$outer/solo-84" "the outer repo's solo-84 scratch dir survives"
 }
