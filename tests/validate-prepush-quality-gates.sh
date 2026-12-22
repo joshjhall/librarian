@@ -484,7 +484,7 @@ test_a_run_with_a_skipped_gate_is_not_recorded() {
 test_an_unreadable_skip_list_is_not_recorded() {
     # Only record_pass's skip filter runs awk with SKIPS_OK in its environment.
     command mkdir -p "$SANDBOX/badawk"
-    command printf '#!/bin/sh\n[ -z "${SKIPS_OK:-}" ] || exit 2\nexec "%s" "$@"\n' "$(command -v awk)" >"$SANDBOX/badawk/awk"
+    command printf '#!/usr/bin/env bash\n[ -z "${SKIPS_OK:-}" ] || exit 2\nexec "%s" "$@"\n' "$(command -v awk)" >"$SANDBOX/badawk/awk"
     command chmod +x "$SANDBOX/badawk/awk"
     skip_stub "Shell lint (shellcheck)"
     push_hook rec "$SANDBOX/skip-stub.sh" "$NEW_REF" PATH="$SANDBOX/badawk:$PATH"

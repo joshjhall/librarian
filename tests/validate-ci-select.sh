@@ -473,7 +473,7 @@ test_any_doubt_about_the_record_is_narrowed() {
 test_a_cut_short_path_list_is_full() {
     local out
     command mkdir -p "$SANDBOX/badsort"
-    command printf '#!/bin/sh\n"%s" "$@"\nexit 2\n' "$(command -v sort)" >"$SANDBOX/badsort/sort"
+    command printf '#!/usr/bin/env bash\n"%s" "$@"\nexit 2\n' "$(command -v sort)" >"$SANDBOX/badsort/sort"
     command chmod +x "$SANDBOX/badsort/sort"
     assert_contains "$(pr_sel "$MAIN" "$PR")" "mode=narrowed" "control: this range narrows"
     out="$(PATH="$SANDBOX/badsort:$PATH" pr_sel "$MAIN" "$PR")"

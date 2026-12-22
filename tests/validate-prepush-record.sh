@@ -111,7 +111,7 @@ test_a_cut_short_path_list_is_not_covered() {
     local out
     write feature/x "$SHA1" narrowed "$A" >/dev/null
     command mkdir -p "$SANDBOX/badsort"
-    command printf '#!/bin/sh\n"%s" "$@" | "%s" -n 1p\nexit 2\n' "$(command -v sort)" "$(command -v sed)" >"$SANDBOX/badsort/sort"
+    command printf '#!/usr/bin/env bash\n"%s" "$@" | "%s" -n 1p\nexit 2\n' "$(command -v sort)" "$(command -v sed)" >"$SANDBOX/badsort/sort"
     command chmod +x "$SANDBOX/badsort/sort"
     assert_contains "$(covers feature/x "$SHA1" "$ABC")" "rc=1" "control: the record does not cover the whole list"
     out="$(PATH="$SANDBOX/badsort:$PATH" covers feature/x "$SHA1" "$ABC")"
