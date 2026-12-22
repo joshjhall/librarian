@@ -1,5 +1,5 @@
 ---
-description: Deterministic repo-baseline pre-scan that reports missing hooks, linters, tool config, CI lint, test entry point and agent docs against the repo-baseline spec. Runs patterns.sh before LLM analysis. Used by the checker agent.
+description: Deterministic repo-baseline pre-scan that reports missing hooks, linters, tool config, CI lint, test entry point and agent docs against the repo-baseline spec. Use when auditing a repo for tooling it never set up. Runs patterns.sh before LLM analysis. Used by the checker agent.
 ---
 
 # check-repo-baseline

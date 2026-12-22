@@ -148,7 +148,9 @@ if [ "${#FILES[@]}" -eq 0 ]; then
 fi
 
 TABLE="$_here/baseline.tsv"
-if [ ! -r "$TABLE" ] || ! command grep '^[^#]' "$TABLE" >/dev/null; then
+# The ( ) here and below: under "set -e", bash 3.2 exits on a failing "command X"
+# even where its status is being tested, so the message would never print.
+if [ ! -r "$TABLE" ] || ! (command grep '^[^#]' "$TABLE" >/dev/null); then
     echo "Error: patterns.sh: baseline.tsv is missing or empty" >&2
     exit 1
 fi
@@ -162,7 +164,7 @@ git_failed() {
 ROOT="$(command git rev-parse --show-toplevel)" || git_failed
 # Asked once for its status alone: the pipeline that reads the list ends in a
 # grep, whose "no match" exit is legitimate.
-command git -C "$ROOT" ls-files -z >/dev/null || git_failed
+(command git -C "$ROOT" ls-files -z >/dev/null) || git_failed
 NL='
 '
 TAB="$(printf '\t')"
@@ -307,8 +309,13 @@ MESSAGE="^[ $TAB]*@?(command +)?(echo|printf) "
 MESSAGE_ARGS='(>&|&>|\\.|[^"\\'"'"'|;&]|"([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"')*'
 
 spoken() { # stdin minus the text it only prints; what that text feeds is kept
+    # The shell runs a `$(...)` inside a message, so each one, innermost first,
+    # moves to the end as its own command. Backticks stay text: in a message they
+    # are nearly always markdown (run `just lint`).
     # A quote left at the front never closed on its line, so it is all message.
-    command sed -E -e "/$MESSAGE/!b" -e "s/$MESSAGE$MESSAGE_ARGS//" -e "/^[\"']/d"
+    command sed -E -e "/$MESSAGE/!b" \
+        -e ':sub' -e "s/($MESSAGE.*)[\$][(]([^()]*)[)](.*)\$/\\1\\5;\\4/" -e 'tsub' \
+        -e "s/$MESSAGE$MESSAGE_ARGS//" -e "/^[\"']/d"
 }
 
 # expand TEXT — sets EXPANDED to what TEXT runs, two levels deep, minus what it
@@ -483,8 +490,10 @@ ci_text="$ci_own$NL$ci_run"
 ci_cert=HIGH
 if [ "$ci_cut" -eq 1 ] || matches "$ci_own" '^include:|uses: *[^ .][^ ]*/[.]github/workflows/'; then ci_cert=MEDIUM; fi
 
-# Rows that apply to this repo: its slices, its CI platform.
-checked="$(
+# Rows that apply to this repo: its slices, its CI platform. A function, because
+# bash 3.2 ends "$(" at the ")" of a case pattern written inside it.
+applicable_rows() {
+    local slice tool pattern config need where applies stage ref
     while IFS="$TAB" read -r slice tool pattern config need where applies stage ref; do
         case "$slice" in '' | '#'*) continue ;; esac
         [ "$where" != none ] || continue
@@ -493,7 +502,8 @@ checked="$(
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$tool" "$pattern" "$config" "$need" "$where" "$stage" "$ref"
     done <"$TABLE"
-)"
+}
+checked="$(applicable_rows)"
 ci_lint=0
 lint_rx="$LINT_RX|$(printf '%s\n' "$checked" | command cut -f2 | command tr '\n' '|' | command sed 's/|$//')"
 if runs "$ci_own" "$ci_run" "$lint_rx"; then ci_lint=1; fi

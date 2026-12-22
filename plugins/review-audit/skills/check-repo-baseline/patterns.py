@@ -283,10 +283,11 @@ _RECIPE_REF = re.compile(
 )
 # A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
 # Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
-_MESSAGE = re.compile(
-    r"^[ \t]*@?(command +)?(echo|printf) "
-    r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*')*"""
-)
+_SPEAK = r"^[ \t]*@?(?:command +)?(?:echo|printf) "
+_MESSAGE = re.compile(_SPEAK + r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*')*""")
+# The shell runs a `$(...)` inside a message. Backticks stay text: in a message
+# they are nearly always markdown (run `just lint`).
+_SUBSTITUTION = re.compile("(" + _SPEAK + r".*)\$\(([^()]*)\)(.*)$")
 _FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
 
 
@@ -304,6 +305,9 @@ def refs(lines: list[str]) -> set[tuple[str, str]]:
 
 def spoken(line: str) -> str:
     """LINE without the text it only prints; what that text feeds is kept."""
+    # Move each substitution, innermost first, to the end as its own command.
+    while m := _SUBSTITUTION.match(line):
+        line = f"{m.group(1)}{m.group(3)};{m.group(2)}"
     rest = _MESSAGE.sub("", line)
     # A quote left at the front never closed on this line, so it is all message.
     return "" if rest != line and rest[:1] in ("'", '"') else rest

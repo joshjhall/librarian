@@ -110,6 +110,9 @@ missing-test-entry tests/run.sh HIGH
 missing-baseline-docs CLAUDE.md HIGH
 missing-baseline-docs README.md MEDIUM"
 
+fixture hook-file-alternate-name ""
+command mv lefthook.yml .lefthook.yaml
+
 fixture stage-absent "missing-hook-config lefthook.yml HIGH"
 edit lefthook.yml 's/^commit-msg:/commit-msgx:/'
 
@@ -178,6 +181,8 @@ echo >&2 "failed; just full"
 echo >&2 "install typos first"
 echo &>log "missing tool (typos)"
 echo run this\; just full
+echo 'use `just full`'
+echo "$(date): install typos first"
 EOF
 )" >bin/versions.sh
 printf '      - run: bash bin/versions.sh\n' >>"$CI"
@@ -190,11 +195,13 @@ printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A message that feeds or precedes a tool does not hide it.
 fixture ci-check-after-message ""
-without '(typos|dprint|taplo|rumdl|actionlint)' bin/install-tools.sh justfile
+without '(typos|dprint|taplo|rumdl|actionlint|shfmt|shellcheck)' bin/install-tools.sh justfile
 printf 'printf "%%s\\n" "a; b" | xargs typos\necho start && dprint check\necho "x | y"; taplo fmt\n%s\n' "$(
     command cat <<'EOF'
 @echo 'a; b'; rumdl check .
 echo starting >&2; actionlint
+echo "result: $(shfmt -d .) done"
+printf '%s' "$(wc -l <<<"$(shellcheck)")"
 EOF
 )" >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
@@ -230,6 +237,18 @@ printf 'l1: l2\nl2: l3\nl3: l4\nl4:\n    dprint check\n' >>justfile
 fixture ci-quoted-run ""
 without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh
 edit "$CI" 's/run: (just lint)/run: "\1"/' "s/run: (just test)/run: '\\1'/"
+
+fixture ci-just-after-then ""
+without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh
+without 'just lint' "$CI"
+printf 'if true; then just lint; fi\n' >bin/checks.sh
+printf '      - run: bash bin/checks.sh\n' >>"$CI"
+
+# A workflow file named after the tool is the tool; its config file is not
+# (tool-config-name-only).
+fixture ci-reusable-named-after-tool ""
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+printf '  secrets:\n    uses: org/shared/.github/workflows/gitleaks.yml@v1\n' >>"$CI"
 
 fixture ci-through-just-dir ""
 without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh
@@ -340,6 +359,11 @@ fixture entry-absent "missing-test-entry tests/run.sh HIGH"
 command rm tests/run.sh
 edit justfile 's/^test:/check-all:/'
 
+fixture entry-alternate-name ""
+command mv tests/run.sh tests/run-all.sh
+edit justfile 's#tests/run.sh#tests/run-all.sh#'
+edit tests/run_changed.sh 's#tests/run.sh#tests/run-all.sh#'
+
 # No tests/run.sh, but another single entry point. pre-push does not call it, so
 # the row's evidence shows WHICH entry was found (test_evidence_is_actionable).
 fixture entry-just "missing-test-entry lefthook.yml MEDIUM"
@@ -384,6 +408,10 @@ fixture docs-no-test "missing-baseline-docs README.md MEDIUM"
 printf 'Run `just lint` and `just install-hooks`.\n' >README.md
 fixture docs-no-hook "missing-baseline-docs README.md MEDIUM"
 printf 'Run `just lint` and `just test`.\n' >README.md
+fixture docs-in-contributing ""
+command mv README.md CONTRIBUTING.md
+printf '# Demo\n' >README.md
+
 fixture docs-none "missing-baseline-docs CLAUDE.md HIGH"
 command rm README.md CLAUDE.md AGENTS.md
 # No README.md: the row goes to the agent doc.
