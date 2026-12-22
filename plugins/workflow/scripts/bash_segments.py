@@ -22,6 +22,13 @@ WORD_BREAKS = BLANKS + "\n;|&()<>"
 # Redirect targets that are not files. `/dev/fd/N` is matched by prefix.
 NOT_FILES = frozenset("/dev/null /dev/stdout /dev/stderr /dev/tty".split())
 
+# Words that can come before a `[[` that is still the test keyword.
+BEFORE_TEST = frozenset("if elif while until then else do ! {".split())
+
+# Substitutions nested deeper than this are not read: the scanner recurses, and a
+# RecursionError on one odd command would abort a whole report.
+MAX_DEPTH = 50
+
 
 class Segment(NamedTuple):
     """One simple command: its unquoted words, and whether it writes a file."""
@@ -45,6 +52,7 @@ class _Scanner:
     def __init__(self, text: str) -> None:
         self.text = text
         self.pos = 0
+        self.depth = 0
         self.closer = ""  # what ends the substitution being read, if any
         self.segments: list[Segment] = []
         self.heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs)
@@ -56,6 +64,7 @@ class _Scanner:
         """Read commands up to the current closer, or the end of the text."""
         words: list[str] = []
         writes = False
+        in_test = False  # inside `[[ ... ]]`, where `>` compares strings
 
         def flush() -> None:
             nonlocal words, writes
@@ -72,12 +81,13 @@ class _Scanner:
                 self.skip_blanks()
             elif char == "\n":
                 flush()
+                in_test = False
                 self.pos += 1
                 self.skip_heredoc_bodies()
             elif char == "#":
-                self.pos = self.find_or_end("\n")
-            elif char in "<>" and "[[" in words and "]]" not in words:
-                words.append(char)  # a string comparison
+                self.skip_comment()
+            elif char in "<>" and in_test:
+                words.append(char)
                 self.pos += 1
             elif char in "<>" or self.at("&>"):
                 writes = self.redirect() or writes
@@ -92,17 +102,28 @@ class _Scanner:
             else:
                 start = self.pos
                 word = self.word()
+                raw = self.text[start : self.pos]
+                if raw == "[[" and BEFORE_TEST.issuperset(words):
+                    in_test = True
+                elif raw == "]]":
+                    in_test = False
                 # Digits touching a redirect are its file descriptor: `2>f`.
-                is_fd = self.text[start : self.pos].isdigit()
-                if not (is_fd and self.text[self.pos : self.pos + 1] in ("<", ">")):
+                if not (
+                    raw.isdigit() and self.text[self.pos : self.pos + 1] in ("<", ">")
+                ):
                     words.append(word)
         flush()
 
     def nested(self, closer: str) -> None:
         """Read the commands of a substitution whose opener ends at `pos`."""
+        if self.depth >= MAX_DEPTH:
+            self.pos = len(self.text)
+            return
         outer, self.closer = self.closer, closer
+        self.depth += 1
         self.pos += 1
         self.commands()
+        self.depth -= 1
         self.closer = outer
 
     def word(self) -> str:
@@ -112,23 +133,39 @@ class _Scanner:
             char = self.text[self.pos]
             if char in WORD_BREAKS or char == self.closer:
                 break
-            if char == "'":
-                end = self.find_or_end("'", self.pos + 1)
-                out.append(self.text[self.pos + 1 : end])
-                self.pos = end + 1
-            elif self.at("$'"):
-                self.pos += 2
-                self.quoted("'", out)
-            elif char == '"':
-                self.pos += 1
-                self.quoted('"', out)
-            elif self.at("${"):
-                end = self.find_or_end("}")
-                out.append(self.text[self.pos : end + 1])
-                self.pos = end + 1
-            else:
-                self.expand(out)
+            self.part(out)
         return "".join(out)
+
+    def part(self, out: list[str]) -> None:
+        """Read one quoted string, `${...}`, substitution or character."""
+        if self.at("'"):
+            end = self.find_or_end("'", self.pos + 1)
+            out.append(self.text[self.pos + 1 : end])
+            self.pos = end + 1
+        elif self.at("$'"):
+            self.pos += 2
+            self.quoted("'", out)
+        elif self.at('"'):
+            self.pos += 1
+            self.quoted('"', out)
+        elif self.at("${"):
+            self.parameter(out)
+        else:
+            self.expand(out)
+
+    def parameter(self, out: list[str]) -> None:
+        """Read an unquoted `${...}`, where blanks, `#` and `>` are literal."""
+        if self.depth >= MAX_DEPTH:
+            self.pos = len(self.text)
+            return
+        self.depth += 1
+        self.pos += 2
+        out.append("${")
+        while self.pos < len(self.text) and not self.at("}"):
+            self.part(out)
+        self.depth -= 1
+        self.pos += 1
+        out.append("}")
 
     def quoted(self, quote: str, out: list[str]) -> None:
         """Read up to `quote`. Only double quotes expand substitutions."""
@@ -194,6 +231,13 @@ class _Scanner:
                 self.pos += 1
             else:
                 break
+
+    def skip_comment(self) -> None:
+        """Skip to the newline, or to the backtick that ends a substitution."""
+        end = self.find_or_end("\n")
+        if self.closer == "`":
+            end = min(end, self.find_or_end("`"))
+        self.pos = end
 
     def skip_arithmetic(self) -> None:
         """Skip a balanced `((...))`, where `>` compares and `<<` shifts."""

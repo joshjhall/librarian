@@ -33,10 +33,15 @@ def writes(command: str) -> bool:
         (r"a $'it\'s; x' b", [["a", "it's; x", "b"]]),
         ("a '\\' b", [["a", "\\", "b"]]),
         ("a ${x#* > } b", [["a", "${x#* > }", "b"]]),
+        ("a ${x:-${y} z} b", [["a", "${x:-${y} z}", "b"]]),
+        (r"a ${x%'\'} b", [["a", "${x%\\}", "b"]]),
+        ("a ${x:-$(b '}')} c", [["b", "}"], ["a", "${x:-$()}", "c"]]),
         # Comments: an apostrophe in one must not open a quote.
         ("# don't\na", [["a"]]),
         ("a # b; c\nd", [["a"], ["d"]]),
         ("a b#c", [["a", "b#c"]]),
+        ("a `b # c`; d", [["b"], ["a", "$()"], ["d"]]),
+        ("a `b # c\nd`", [["b"], ["d"], ["a", "$()"]]),
         # Substitutions run too, and come before the command holding them.
         ("a $(b; c) d", [["b"], ["c"], ["a", "$()", "d"]]),
         ('a "x $(b "c d") y"', [["b", "c d"], ["a", "x $() y"]]),
@@ -59,7 +64,7 @@ def writes(command: str) -> bool:
         ('a "b', [["a", "b"]]),
         ("a $(b", [["b"], ["a", "$()"]]),
         ("a $((1", [["a", "$(())"]]),
-        ("a ${b", [["a", "${b"]]),
+        ("a ${b", [["a", "${b}"]]),
         ("a \\", [["a", ""]]),
         ("a >", [["a"]]),
     ],
@@ -89,6 +94,12 @@ def test_words(command, expected):
         "a $(b > f)",
         "a > \\\n f",
         "[[ x ]] > f",
+        # Only the keyword starts a test, not an argument spelled like it.
+        "a '[[' > f",
+        "a [[ > f",
+        "'[[' > f",
+        "[[ x\na > f",
+        "a `b # c` > f",
     ],
 )
 def test_redirect_to_a_file_writes(command):
@@ -102,7 +113,9 @@ def test_redirect_to_a_file_writes(command):
         "a > /dev/null",
         "a >/dev/null 2>&1",
         "a &>/dev/null",
+        "a > /dev/stdout",
         "a > /dev/stderr",
+        "a > /dev/tty",
         "a > /dev/fd/3",
         "a >&2",
         "a 2>&-",
@@ -118,6 +131,8 @@ def test_redirect_to_a_file_writes(command):
         "a \\> f",
         "a # > f",
         "[[ a > b ]]",
+        "if ! [[ a > b ]]; then c; fi",
+        "[[ x && a > b ]]",
         "((a > b))",
         "a $((x >> 2))",
     ],
@@ -149,3 +164,13 @@ def test_heredoc_bodies_are_skipped(command, expected):
 
 def test_the_write_belongs_to_its_own_command():
     assert seg.split_commands("a > f; b") == [(["a"], True), (["b"], False)]
+
+
+@pytest.mark.parametrize("opener", ["$(", "( ", "<(", "a ${x:-", '"$('])
+def test_deep_nesting_does_not_overflow_the_stack(opener):
+    # What precedes the deep part is still reported.
+    assert ["first"] in words("first; " + opener * 5000)
+
+
+def test_ordinary_nesting_is_read_to_the_bottom():
+    assert ["rm", "x"] in words("a $(" * 40 + "rm x" + ")" * 40)
