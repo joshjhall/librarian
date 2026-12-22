@@ -367,10 +367,11 @@ feed_snapshot() {
     # (`else true`). Guarding the type/emptiness first is load-bearing: feeding
     # null/"" to `fromdateiso8601` aborts jq with a non-zero exit, the `2>/dev/null`
     # swallows it, and the snapshot returns EMPTY — silently dropping every gated
-    # golem (issue #24). The TTL bypass is bounded: `group_by | map(.[-1])` keeps
-    # only each golem's MOST-RECENT line, so a later `idle`/`gate` (which always
-    # carries a `.ts` now) supersedes a stale no-`ts` entry rather than it living
-    # forever.
+    # golem (issue #24). The TTL bypass is bounded: only the line that
+    # DECIDES a (repo, golem) pair is kept, so a later `idle`/`gate` for that pair
+    # supersedes a stale no-`ts` entry. For a repo-stamped gate that takes a later
+    # line stamped with the SAME repo (feed_pick below, #1539); a repo-less one
+    # leaves it surfaced until it scrolls out of the 200-line tail.
     #
     # The type/emptiness guard screens null/"" but NOT a non-empty string that
     # fails `fromdateiso8601`'s strict `%Y-%m-%dT%H:%M:%SZ` parse (e.g. a truncated

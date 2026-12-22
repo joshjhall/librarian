@@ -153,6 +153,18 @@ EOF
 EOF
     gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
     assert_contains "$out" "(gated 2m" "a repo-less gate raised over a stamped idle shows its own age"
+
+    # GOLEM_BLOCK_TTL decides here: at 100s the 130s-old stamped gate has aged
+    # out, so the fresh repo-less gate is the row shown. At the default it has not.
+    command cat >"$feed" <<EOF
+{"golem":"golem-3","repo":"repoA-1","event":"gate","message":"aged","ts":"$ts"}
+{"golem":"golem-3","event":"gate","message":"raised","ts":"$(command date -u +%FT%TZ)"}
+EOF
+    GOLEM_BLOCK_TTL=100 gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated " "an aged-out stamped gate still yields an age"
+    assert_not_contains "$out" "(gated 2m" "under a short GOLEM_BLOCK_TTL the age is the repo-less gate's"
+    gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated 2m" "at the default GOLEM_BLOCK_TTL the age is the stamped gate's"
 }
 
 # --- _gate_age_suffix silent no-op arms (#432 gap 2) ------------------------
