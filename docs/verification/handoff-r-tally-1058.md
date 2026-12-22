@@ -70,6 +70,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1575 | 237584                      | 135            | 4   | state, issue, PR, ship protocols    |
 | 2026-12-22 | #1575 | 178796                      | 102            | 2   | issue, state file, tally, PR state  |
 | 2026-12-22 | #1575 | 179260                      | 102            | 2   | state, issue, PR, ship protocols    |
+| 2026-12-22 | #1472 | 177601                      | 101            | 3   | state, issue, diff, ship skill      |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy

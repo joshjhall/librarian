@@ -24,6 +24,13 @@
 #   remove refuses a foreign owner     -> test_remove_refuses_a_foreign_owned_dir (needs root/sudo, else SKIP)
 #   remove reports a failed rm         -> test_remove_reports_an_rm_it_could_not_finish
 #
+# #1472 nests each dir under a per-repo key, so two repos' issue N never share.
+#   two repos, one issue               -> test_two_repos_never_share_an_issue
+#   a worktree and its main checkout   -> test_a_worktree_and_its_main_checkout_agree
+#   convergence from the keyed dir     -> test_convergence_reads_both_cycles_from_the_keyed_dir
+#   legacy owned / foreign / unknown   -> test_remove_takes_a_legacy_dir_only_on_proof
+#   no repo / linked key dir           -> test_an_unusable_repo_key_fails_loud
+#
 # Every run uses a sandboxed HOME; the real cache is never touched.
 #
 # Pure bash + coreutils via `command`. bash-3.2 clean, BSD-regex clean.
@@ -41,18 +48,52 @@ source "$SCRIPT_DIR/lib/harness.sh"
 test_suite "review-scratch.sh per-run scratch dir (#1094)"
 
 SANDBOX="$(command mktemp -d)"
+SANDBOX="$(cd "$SANDBOX" && command pwd -P)"
 trap 'command rm -rf "$SANDBOX"' EXIT
+
+# Two repos sharing a HOME. `rs` runs in REPO_A unless a case sets RS_CWD. git's
+# hook-exported env is scrubbed, or a pre-push run would resolve the OUTER repo.
+GIT_SCRUB=(GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
+g() {
+    command env "${GIT_SCRUB[@]/#/-u}" git -c user.name=T -c user.email=t@example.com \
+        -c commit.gpgsign=false "$@"
+}
+# mk_repo <dir> <content>: one seed commit, then one commit changing f.txt.
+mk_repo() {
+    command mkdir -p "$1"
+    g -C "$1" init -q
+    command printf 'seed %s\n' "$2" >"$1/f.txt"
+    g -C "$1" add f.txt
+    g -C "$1" commit -qm seed
+    command printf 'changed %s\n' "$2" >"$1/f.txt"
+    g -C "$1" commit -qam change
+}
+REPO_A="$SANDBOX/a/proj"
+REPO_B="$SANDBOX/b/proj"
+mk_repo "$REPO_A" alpha
+mk_repo "$REPO_B" beta
+RS_CWD="$REPO_A"
+
+# key_of <root>: the repo key, from the constructor the tmux session name uses.
+key_of() {
+    # shellcheck source=plugins/workflow/scripts/config.sh
+    (. "$REPO_ROOT/plugins/workflow/scripts/config.sh" && golem_repo_id "$1")
+}
+LEGACY="$SANDBOX/home/.cache/librarian-review"
+BASE_A="$LEGACY/$(key_of "$REPO_A")"
+BASE_B="$LEGACY/$(key_of "$REPO_B")"
 
 # val <key> <output> — echo the value of a `key=value` line.
 val() {
     command printf '%s\n' "$2" | command grep "^$1=" | command sed "s/^$1=//"
 }
 
-# rs [ENV=...] -- <args> — run the helper with a sandboxed HOME and GOLEM_ID
+# rs [ENV=...] <args> — run the helper in $RS_CWD with a sandboxed HOME and GOLEM_ID
 # scrubbed unless the caller sets it. Prints combined output; status in $RC.
 rs() {
     RC=0
-    OUT="$(command env -uGOLEM_ID HOME="$SANDBOX/home" "$@" 2>&1)" || RC=$?
+    OUT="$(cd "$RS_CWD" && command env "${GIT_SCRUB[@]/#/-u}" -uGOLEM_ID HOME="$SANDBOX/home" "$@" 2>&1)" || RC=$?
 }
 
 test_solo_runs_on_different_issues_are_isolated() {
@@ -61,8 +102,8 @@ test_solo_runs_on_different_issues_are_isolated() {
     local a b
     a="$(val dir "$OUT")"
     assert_equals "solo-1094" "$(val gid "$OUT")" "solo gid is scoped by issue"
-    assert_equals "$SANDBOX/home/.cache/librarian-review/solo-1094" "$a" \
-        "dir sits under \$HOME/.cache/librarian-review"
+    assert_equals "$BASE_A/solo-1094" "$a" \
+        "dir sits under \$HOME/.cache/librarian-review/<repo-key>"
     assert_true "[ -d '$a' ]" "init creates the directory"
 
     rs bash "$RS" init --issue 1095
@@ -77,7 +118,7 @@ test_golem_id_wins_over_the_issue() {
     rs GOLEM_ID=golem-7 bash "$RS" init --issue 1094
     assert_exit 0 "$RC" "orchestrated init succeeds"
     assert_equals "golem-7" "$(val gid "$OUT")" "GOLEM_ID is the gid when set"
-    assert_equals "$SANDBOX/home/.cache/librarian-review/golem-7" "$(val dir "$OUT")" \
+    assert_equals "$BASE_A/golem-7" "$(val dir "$OUT")" \
         "orchestrated dir is keyed by GOLEM_ID"
 
     rs GOLEM_ID= bash "$RS" init --issue 12
@@ -101,7 +142,7 @@ test_init_removes_an_earlier_runs_files() {
 }
 
 test_init_on_a_symlinked_dir_removes_only_the_link() {
-    local target="$SANDBOX/outside" base="$SANDBOX/home/.cache/librarian-review"
+    local target="$SANDBOX/outside" base="$BASE_A"
     command mkdir -p "$target" "$base"
     command printf 'keep\n' >"$target/sentinel"
     command ln -s "$target" "$base/solo-88"
@@ -114,7 +155,7 @@ test_init_on_a_symlinked_dir_removes_only_the_link() {
 }
 
 test_unsafe_inputs_fail_loud() {
-    local base="$SANDBOX/home/.cache/librarian-review"
+    local base="$BASE_A"
     command mkdir -p "$base/keep"
     command printf 'keep\n' >"$base/keep/sentinel"
 
@@ -137,10 +178,10 @@ test_unsafe_inputs_fail_loud() {
     assert_true "[ -f '$base/keep/sentinel' ]" "no refused init deleted anything"
 
     RC=0
-    OUT="$(command env -uGOLEM_ID HOME= bash "$RS" path --issue 1 2>&1)" || RC=$?
+    OUT="$(cd "$RS_CWD" && command env "${GIT_SCRUB[@]/#/-u}" -uGOLEM_ID HOME= bash "$RS" path --issue 1 2>&1)" || RC=$?
     assert_exit 2 "$RC" "empty HOME is refused"
     RC=0
-    OUT="$(command env -uGOLEM_ID HOME=relative bash "$RS" path --issue 1 2>&1)" || RC=$?
+    OUT="$(cd "$RS_CWD" && command env "${GIT_SCRUB[@]/#/-u}" -uGOLEM_ID HOME=relative bash "$RS" path --issue 1 2>&1)" || RC=$?
     assert_exit 2 "$RC" "relative HOME is refused"
 
     rs bash "$RS" wipe --issue 1
@@ -183,7 +224,7 @@ test_init_stamps_a_run_that_path_echoes() {
 }
 
 test_path_refuses_a_dir_it_cannot_vouch_for() {
-    local base="$SANDBOX/home/.cache/librarian-review" d
+    local base="$BASE_A" d
     # No dir at all: path used to CREATE it, silently starting a fresh run with
     # no --prev-result history.
     rs bash "$RS" path --issue 501
@@ -331,7 +372,7 @@ test_every_recipe_site_uses_the_helper() {
 # the caller carries (teardown runs from the main checkout, where it is unset or
 # names another golem), and leaves a sibling issue's dirs alone.
 test_remove_deletes_both_ids_for_the_issue() {
-    local base="$SANDBOX/home/.cache/librarian-review" g
+    local base="$BASE_A" g
     for g in golem-31 solo-31 golem-32 solo-32; do
         command mkdir -p "$base/$g"
         command printf 'x\n' >"$base/$g/cycle1.json"
@@ -353,7 +394,7 @@ test_remove_deletes_both_ids_for_the_issue() {
     assert_exit 2 "$RC" "remove keeps the canonical issue gate"
 
     RC=0
-    OUT="$(command env -uGOLEM_ID -uHOME bash "$RS" remove --issue 32 2>&1)" || RC=$?
+    OUT="$(cd "$RS_CWD" && command env "${GIT_SCRUB[@]/#/-u}" -uGOLEM_ID -uHOME bash "$RS" remove --issue 32 2>&1)" || RC=$?
     assert_exit 2 "$RC" "remove refuses an unset HOME"
     assert_true "[ -f '$base/golem-32/cycle1.json' ]" "an unset-HOME remove deletes nothing"
 }
@@ -362,7 +403,7 @@ test_remove_deletes_both_ids_for_the_issue() {
 # with a WARNING and exit 1 — and the target is untouched. The other id is
 # still processed.
 test_remove_refuses_a_dir_it_does_not_own() {
-    local base="$SANDBOX/home/.cache/librarian-review" target="$SANDBOX/victim"
+    local base="$BASE_A" target="$SANDBOX/victim"
     command mkdir -p "$base/solo-41" "$target"
     command printf 'keep\n' >"$target/sentinel"
     command ln -s "$target" "$base/golem-41"
@@ -391,15 +432,15 @@ test_remove_refuses_a_dir_it_does_not_own() {
 # directory under a linked root is ours and is removed; a mutant that refused
 # every path under a linked root, or compared the un-canonicalized root, fails.
 test_remove_accepts_a_symlinked_scratch_root() {
-    local home="$SANDBOX/home-linked" real="$SANDBOX/real-cache"
-    command mkdir -p "$home/.cache" "$real/golem-51"
-    command printf 'x\n' >"$real/golem-51/cycle1.json"
+    local home="$SANDBOX/home-linked" real="$SANDBOX/real-cache" key="${BASE_A##*/}"
+    command mkdir -p "$home/.cache" "$real/$key/golem-51"
+    command printf 'x\n' >"$real/$key/golem-51/cycle1.json"
     command ln -s "$real" "$home/.cache/librarian-review"
     RC=0
-    OUT="$(command env -uGOLEM_ID HOME="$home" bash "$RS" remove --issue 51 2>&1)" || RC=$?
+    OUT="$(cd "$RS_CWD" && command env "${GIT_SCRUB[@]/#/-u}" -uGOLEM_ID HOME="$home" bash "$RS" remove --issue 51 2>&1)" || RC=$?
     assert_exit 0 "$RC" "remove under a linked root succeeds"
-    assert_contains "$OUT" "removed=$home/.cache/librarian-review/golem-51" "the dir is reported removed"
-    assert_true "[ ! -e '$real/golem-51' ]" "the dir under the linked root is gone"
+    assert_contains "$OUT" "removed=$home/.cache/librarian-review/$key/golem-51" "the dir is reported removed"
+    assert_true "[ ! -e '$real/$key/golem-51' ]" "the dir under the linked root is gone"
     assert_true "[ -d '$real' ]" "the linked root itself survives"
 }
 
@@ -407,7 +448,7 @@ test_remove_accepts_a_symlinked_scratch_root() {
 # fixture needs root or passwordless sudo; without either the case SKIPS rather
 # than passing (the 27-cache-entry.sh _make_foreign rule).
 test_remove_refuses_a_foreign_owned_dir() {
-    local base="$SANDBOX/home/.cache/librarian-review" d
+    local base="$BASE_A" d
     d="$base/golem-52"
     command mkdir -p "$d"
     command chmod 0777 "$d"
@@ -431,7 +472,7 @@ test_remove_refuses_a_foreign_owned_dir() {
 # the dir remains. remove must warn `could not remove`, exit 1, and print no
 # `removed=` line. Root ignores the mode bits, so the case SKIPS there.
 test_remove_reports_an_rm_it_could_not_finish() {
-    local base="$SANDBOX/home/.cache/librarian-review" d
+    local base="$BASE_A" d
     d="$base/golem-61"
     command mkdir -p "$d/locked"
     command printf 'x\n' >"$d/locked/pinned"
@@ -448,6 +489,132 @@ test_remove_reports_an_rm_it_could_not_finish() {
     assert_not_contains "$OUT" "removed=$d" "an unfinished rm is never reported as removed"
 }
 
+# #1472: two repos on one HOME, both on issue 90. Neither the same basename nor
+# the same GOLEM_ID may make them share, and repo A's remove spares repo B.
+test_two_repos_never_share_an_issue() {
+    local a b
+    rs GOLEM_ID=golem-90 bash "$RS" init --issue 90
+    a="$(val dir "$OUT")"
+    RS_CWD="$REPO_B" rs GOLEM_ID=golem-90 bash "$RS" init --issue 90
+    b="$(val dir "$OUT")"
+    assert_equals "$BASE_A/golem-90" "$a" "repo A's dir carries its session key"
+    assert_equals "$BASE_B/golem-90" "$b" "repo B's dir carries its own"
+    assert_true "[ '$a' != '$b' ]" "two repos never share an issue's dir"
+    assert_true "[ -f '$(stamp_of "$a")' ]" "repo B's init did not wipe repo A's dir"
+
+    rs bash "$RS" remove --issue 90
+    assert_exit 0 "$RC" "remove in repo A succeeds"
+    assert_true "[ ! -e '$a' ]" "repo A's dir is gone"
+    assert_true "[ -f '$(stamp_of "$b")' ]" "repo B's live dir survives"
+
+    # --root names the subject repo whatever the cwd is.
+    rs bash "$RS" remove --issue 90 --root "$REPO_B"
+    assert_contains "$OUT" "removed=$b" "--root selects repo B from repo A's cwd"
+}
+
+# #1472: the writer runs in a linked worktree, the remover in the main checkout.
+test_a_worktree_and_its_main_checkout_agree() {
+    local d wt="$REPO_A/.worktrees/issue-91"
+    g -C "$REPO_A" worktree add -q "$wt" -b w91 2>/dev/null
+    command mkdir -p "$wt/sub"
+    RS_CWD="$wt/sub" rs bash "$RS" init --issue 91
+    d="$(val dir "$OUT")"
+    assert_equals "$BASE_A/solo-91" "$d" "a worktree subdirectory keys by the main checkout"
+    rs bash "$RS" path --issue 91
+    assert_equals "$d" "$(val dir "$OUT")" "the main checkout reads the same dir"
+    rs bash "$RS" remove --issue 91 --root "$REPO_A"
+    assert_contains "$OUT" "removed=$d" "the main checkout removes it"
+}
+
+# #1472: cycle 2, reading cycle 1's result back through `path`, still sees it as
+# history: the same finding is a duplicate, not novel.
+test_convergence_reads_both_cycles_from_the_keyed_dir() {
+    local rc="$REPO_ROOT/plugins/workflow/scripts/review-convergence.sh" d run n f
+    f='{"file":"f.txt","line":1,"category":"correctness","description":"off by one","severity":"high"}'
+    rs bash "$RS" init --issue 92
+    d="$(val dir "$OUT")"
+    run="$(val run "$OUT")"
+    for n in 1 2; do
+        rs bash "$RS" path --issue 92
+        command printf '{"cycle":%s,"issue":92,"run":"%s","blocking":[%s],"deferrable":[]}\n' \
+            "$n" "$(val run "$OUT")" "$f" >"$(val dir "$OUT")/cycle$n.json"
+    done
+    rs bash "$rc" check --cycle 2 --max-cycles 5 --issue 92 --run "$run" \
+        --result "$d/cycle2.json" --prev-result "$d/cycle1.json" \
+        --delta-lines 10 --full-lines 10
+    assert_exit 0 "$RC" "convergence accepts both cycles' provenance"
+    assert_contains "$OUT" "novel=0" "cycle 1's finding is history, not novel"
+}
+
+# legacy <gid> <repo|-> : an unqualified pre-#1472 dir, with <repo>'s diff in it.
+legacy() {
+    command mkdir -p "$LEGACY/$1"
+    command printf 'x\n' >"$LEGACY/$1/cycle1.json"
+    [ "$2" = "-" ] || g -C "$2" diff HEAD~1 HEAD >"$LEGACY/$1/diff.txt"
+}
+
+test_remove_takes_a_legacy_dir_only_on_proof() {
+    local empty
+    legacy golem-93 "$REPO_A"
+    legacy solo-93 "$REPO_B"
+    rs bash "$RS" remove --issue 93
+    assert_exit 1 "$RC" "a legacy dir left in place makes remove exit 1"
+    assert_contains "$OUT" "removed=$LEGACY/golem-93" "an owned legacy dir is removed"
+    assert_true "[ ! -e '$LEGACY/golem-93' ]" "the owned legacy dir is gone"
+    assert_contains "$OUT" "refusing to remove $LEGACY/solo-93: it is a legacy unqualified dir holding another repo's diff" \
+        "a foreign legacy dir is reported"
+    assert_true "[ -f '$LEGACY/solo-93/cycle1.json' ]" "the foreign legacy dir survives"
+
+    # One foreign blob among our own is still foreign.
+    legacy golem-94 "$REPO_A"
+    g -C "$REPO_B" diff HEAD~1 HEAD >>"$LEGACY/golem-94/diff.txt"
+    legacy solo-94 -
+    rs bash "$RS" remove --issue 94
+    assert_true "[ -d '$LEGACY/golem-94' ]" "a partly foreign diff proves nothing"
+    assert_contains "$OUT" "refusing to remove $LEGACY/solo-94: it is a legacy unqualified dir and nothing in it proves" \
+        "a legacy dir with no diff is reported as unknown"
+    assert_true "[ -d '$LEGACY/solo-94' ]" "the unknown legacy dir survives"
+
+    # The empty blob exists in every repo; and an indented `index` line is file
+    # CONTENT, not a header. Neither is evidence.
+    empty="$(g -C "$REPO_A" hash-object -w -t blob /dev/null)"
+    legacy golem-95 -
+    command printf 'index 0000000..%s\n index %s\n' "$empty" \
+        "$(g -C "$REPO_A" rev-parse --short HEAD~1:f.txt)..$(g -C "$REPO_A" rev-parse --short HEAD:f.txt)" \
+        >"$LEGACY/golem-95/diff.txt"
+    rs bash "$RS" remove --issue 95
+    assert_contains "$OUT" "nothing in it proves" "an empty blob or a content line is not proof"
+    assert_true "[ -d '$LEGACY/golem-95' ]" "that dir survives"
+
+    # init/path never adopt a legacy dir.
+    rs GOLEM_ID=golem-95 bash "$RS" path --issue 95
+    assert_exit 2 "$RC" "path does not read a legacy dir"
+}
+
+test_an_unusable_repo_key_fails_loud() {
+    local out="$SANDBOX/linked-key" v
+    RS_CWD="$SANDBOX" rs bash "$RS" init --issue 96
+    assert_exit 2 "$RC" "init outside a repo is refused"
+    assert_contains "$OUT" "cannot resolve the repo" "the refusal names the cause"
+    assert_true "[ ! -e '$LEGACY/solo-96' ]" "no fallback to the shared root"
+    rs bash "$RS" init --issue 96 --root relative
+    assert_exit 2 "$RC" "a relative --root is refused"
+
+    # A symlinked <repo-key> dir: the leaf is real, but it lives elsewhere.
+    mk_repo "$SANDBOX/c" gamma
+    command mkdir -p "$out/solo-97"
+    command printf 'keep\n' >"$out/solo-97/sentinel"
+    command ln -s "$out" "$LEGACY/$(key_of "$SANDBOX/c")"
+    for v in init path; do
+        RS_CWD="$SANDBOX/c" rs bash "$RS" "$v" --issue 97
+        assert_exit 2 "$RC" "$v through a linked key dir is refused"
+        assert_contains "$OUT" "is a symlink" "$v names the link"
+    done
+    RS_CWD="$SANDBOX/c" rs bash "$RS" remove --issue 97
+    assert_exit 1 "$RC" "remove through a linked key dir is refused"
+    assert_true "[ -f '$out/solo-97/sentinel' ]" "nothing behind the link is deleted"
+}
+
 run_test test_solo_runs_on_different_issues_are_isolated
 run_test test_golem_id_wins_over_the_issue
 run_test test_init_removes_an_earlier_runs_files
@@ -462,5 +629,10 @@ run_test test_remove_refuses_a_dir_it_does_not_own
 run_test test_remove_accepts_a_symlinked_scratch_root
 run_test test_remove_refuses_a_foreign_owned_dir
 run_test test_remove_reports_an_rm_it_could_not_finish
+run_test test_two_repos_never_share_an_issue
+run_test test_a_worktree_and_its_main_checkout_agree
+run_test test_convergence_reads_both_cycles_from_the_keyed_dir
+run_test test_remove_takes_a_legacy_dir_only_on_proof
+run_test test_an_unusable_repo_key_fails_loud
 
 generate_report

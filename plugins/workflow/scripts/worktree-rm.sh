@@ -37,7 +37,7 @@
 #   GOLEM_CARGO_CACHE_DIR (/cache/target) — the per-issue cargo target dir, likewise
 #   GOLEM_STATUS_DIR (.worktrees/.status) — golem-N.json + golem-N.work.jsonl removed (#1166)
 # Issue mode also removes the review scratch dirs ~/.cache/librarian-review/
-# {golem,solo}-N/ through `review-scratch.sh remove` (#1166).
+# <repo-key>/{golem,solo}-N/ through `review-scratch.sh remove` (#1166, #1472).
 #   GOLEM_POST_REMOVE_HOOK ("") / GOLEM_POST_REMOVE_HOOK_TIMEOUT (300) — below
 #   GOLEM_RENAME_TIMEOUT (30) — bounds each rename-aside of a wedged leftover
 #
@@ -1084,10 +1084,11 @@ if [ "$wt_mode" = "issue" ]; then
 
     # The issue's review scratch dirs (#1166). The path is derived ONLY by
     # review-scratch.sh (#1094) — never re-spelled here — and `remove` covers
-    # both ids the issue can have run under (golem-N, solo-N), refusing a link
-    # or a dir outside its cache root with a stderr WARNING. Its non-zero exit
+    # both ids the issue can have run under (golem-N, solo-N) in THIS repo,
+    # refusing a link, a dir outside its cache root, or a legacy unqualified dir
+    # it cannot prove is ours (#1472) with a stderr WARNING. Its non-zero exit
     # means "something was refused", already announced, so it is swallowed.
-    scratch_out="$("$SCRIPT_DIR/review-scratch.sh" remove --issue "$N")" || true
+    scratch_out="$("$SCRIPT_DIR/review-scratch.sh" remove --issue "$N" --root "$root")" || true
     while IFS= read -r scratch_line; do
         case "$scratch_line" in
             removed=*)
