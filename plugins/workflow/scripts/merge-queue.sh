@@ -896,13 +896,14 @@ armed_github() {
 armed_gitlab() {
     local out
     out="$(command glab api "projects/:id/merge_requests/$1" 2>/dev/null)" || return 1
-    if [ "$(json_field "$out" state)" = merged ]; then
-        printf 'merged'
-    elif [ "$(json_field "$out" merge_when_pipeline_succeeds)" = true ]; then
-        printf 'armed'
-    else
-        printf 'unarmed'
-    fi
+    # `unarmed` needs both fields read: a 200 with some other body (a proxy page)
+    # is an unread MR, and `armed` would call it safe to push to.
+    case "$(json_field "$out" state):$(json_field "$out" merge_when_pipeline_succeeds)" in
+        merged:*) printf 'merged' ;;
+        ?*:true) printf 'armed' ;;
+        ?*:false) printf 'unarmed' ;;
+        *) return 1 ;;
+    esac
 }
 
 cmd_arm() {
@@ -955,7 +956,8 @@ cmd_arm() {
 # armed — the same read-back alone, asked before a push (#1603). Queue membership
 # and auto-merge are separate GitHub states, and only this query sees both.
 # Prints state=merged|queued|armed|unarmed. Only `unarmed` is exit 0; an answer
-# that could not be read is exit 3, never `unarmed`.
+# that could not be read is exit 3, never `unarmed`. GitLab reports auto-merge
+# only: merge-train membership is not in this answer (merge-step.md step 5).
 cmd_armed() {
     local pr="" platform="" state
     while [ $# -gt 0 ]; do

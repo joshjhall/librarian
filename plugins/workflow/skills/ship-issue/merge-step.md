@@ -194,8 +194,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    and the local rebase — the queue rebases and tests each entry itself. Arm
    (step 5) with the current `head=`, wait (step 6), re-classify, and stop
    there. If that arm reads back `armed=false`, the forge did not enqueue the
-   PR: fall back to step 3 (the lock path) rather than waiting on a queue the
-   PR is not in.
+   PR: run step 5's disarm check, then fall back to step 3 (the lock path) rather
+   than waiting on a queue the PR is not in.
 
 1. **Take the per-repo merge lock** (`native=none`; a failed probe also answers
    `none` — falling back to the lock is the safe direction):
@@ -251,7 +251,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    once on a false read, because a re-arm right after a push was observed to
    no-op silently.
 
-   **Before pushing anything to a PR you armed**, run
+   **Once `arm` has run, whatever it printed** (`armed=false` can be a failed
+   read-back), before pushing anything run
    `gh pr merge {pr} --disable-auto` (GitLab: cancel auto-merge on the MR), then:
 
    ```bash
@@ -260,7 +261,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
    Push only on exit `0` (`state=unarmed`). `state=merged` → the prune above.
    Anything else, `queued` included, means the forge may still merge it: do not
-   push, dead-end.
+   push, dead-end. The read cannot see GitLab merge-train membership, so on
+   `native=gitlab-merge-train` a needed push is always a dead-end.
 
 1. **Re-check, then wait on the new head.** Re-run the cheap base-dependent
    gates (`pre-review-gates.sh`). Re-run the adversarial review — the

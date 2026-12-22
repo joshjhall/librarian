@@ -436,7 +436,8 @@ and composes with the termination test below in one direction each:
 - **`stop` + green + clean** → terminate normally (below).
 - **`stop` + clean, but the head moved** (a CI fix, or a deferrable you fixed) →
   **not** a dead-end: no reviewer saw that commit. Push it and run another
-  trip, `attempt++` **without** `cycle++` (#1603). Once `attempt` has reached
+  trip (#1603). Step (f) has advanced `attempt`; keep `cycle` where it was, even
+  on `charged=true`. Once `attempt` has reached
   `attempt_cap` (`rule=C0-attempt-cap`) there is no further trip: dead-end.
 - **`stop` + not clean** → the **dead-end** path at the end of this step. Never
   merge an unclean PR because the predicate said reviewers were done.
@@ -474,6 +475,7 @@ Do not judge that list from memory. Run the check, which reads the evidence:
 # -> ready=true|false  reasons=…  review=exact|rebased|none
 ```
 
+`{attempt}` is the cycle just judged, not the number step (f) advanced to;
 `{head}` is the literal pushed SHA; `{ci_out}` is the output file of the
 background task that ran `ci-wait.sh`. Exit `0` → hand to the merge gate. Exit
 `1` → act on `reasons=`: `ci-*` means wait for or fix CI on this head;
