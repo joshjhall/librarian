@@ -68,6 +68,12 @@ def clean_env(monkeypatch):
         # one such line would blank the whole BLOCKED list.
         ("2026-07-21t10:00:00z", False),
         ("\u0662\u0660\u0662\u0666-07-21T10:00:00Z", False),
+        # jq reads the second before the epoch as mktime's error value, and some
+        # platforms refuse every earlier time.
+        ("1970-01-01T00:00:00Z", True),
+        ("1969-12-31T23:59:59Z", False),
+        ("0001-01-01T00:00:00Z", False),
+        ("9999-12-31T23:59:59Z", True),
         ("", False),
         (None, False),
     ],
@@ -107,6 +113,8 @@ def test_a_complete_event_is_unchanged():
         ({"event": "idle"}, {"event": "idle"}),
         ({"event": ""}, {"event": "gate"}),
         ({"event": "  "}, {"event": "gate"}),
+        # The kind "None" is no block, so the gate would never surface.
+        ({"event": None}, {"event": "gate"}),
         ({"message": ""}, {"message": "awaiting decision"}),
         # Not the literal string "None".
         ({"message": None}, {"message": "awaiting decision"}),
@@ -133,7 +141,8 @@ def test_only_a_golem_is_required():
 
 
 @pytest.mark.parametrize(
-    "payload", [{}, {"golem": ""}, {"golem": " "}, {"golem": "golem-?"}]
+    "payload",
+    [{}, {"golem": ""}, {"golem": " "}, {"golem": None}, {"golem": "golem-?"}],
 )
 def test_an_event_with_no_golem_is_dropped(payload):
     assert listener.normalize_event({"event": "gate", **payload}) is None

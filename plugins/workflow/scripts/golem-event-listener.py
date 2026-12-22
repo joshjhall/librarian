@@ -135,8 +135,10 @@ def _valid_ts(ts: str) -> bool:
     normalize_event, exactly as an absent one already is.
     """
     try:
-        datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
-        return _TS_SHAPE.fullmatch(ts) is not None
+        parsed = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
+        # Before the epoch, jq's mktime fails too (always at -1, elsewhere by
+        # platform), and no live gate is that old.
+        return parsed.year >= 1970 and _TS_SHAPE.fullmatch(ts) is not None
     except (ValueError, TypeError):
         return False
 
@@ -221,10 +223,12 @@ def normalize_event(payload: dict) -> dict | None:
     appended line is always a well-formed feed record. Returns None for a payload
     that must not be appended (no resolvable golem, or the orphan sentinel).
     """
-    golem = str(payload.get("golem", "")).strip()
+    # `or ""`, not a get() default: an explicit null must read as absent, or
+    # str() writes the literal "None" into the feed.
+    golem = str(payload.get("golem") or "").strip()
     if not golem or golem == _ORPHAN_GOLEM:
         return None
-    event = str(payload.get("event", "")).strip() or _DEFAULT_EVENT
+    event = str(payload.get("event") or "").strip() or _DEFAULT_EVENT
     # A JSON `null` message (not just an absent/empty one) must also fall back to
     # the default: payload.get("message", "") returns None for an explicit null,
     # and str(None) would otherwise write the literal "None" into the feed.
