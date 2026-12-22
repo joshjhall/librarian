@@ -195,7 +195,7 @@ of it. Leave them open, and report each with the reason.
 
    ```bash
    ${CLAUDE_PLUGIN_ROOT}/scripts/review-scratch.sh evidence --issue {N}
-   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} \
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} --base origin/{base} \
      --ci-out {ci_out} --result {result} --verdict {verdict}
    ```
 

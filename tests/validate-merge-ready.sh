@@ -261,6 +261,8 @@ test_usage_errors_are_exit_2() {
     assert_exit 2 "$RC" "a verdict review-convergence.sh never prints"
     run --head "$A" --verdict stop --rebased --output=x
     assert_exit 2 "$RC" "a git option passed as the base"
+    run --head "$A" --verdict stop --base --output=x
+    assert_exit 2 "$RC" "a git option passed as --base"
     run --head "$A" --verdict stop --result "$SANDBOX/attempt1"
     assert_exit 2 "$RC" "a --result the .head path cannot be derived from"
     RC=0
@@ -324,6 +326,10 @@ test_tiering_is_read_from_head_and_base_too() {
     run --head "$tiered_sha" --verdict stop
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the head has it, the checkout does not"
     assert_equals "$tiered_sha" "$(val tiering)" "and the head is named"
+    g checkout -q "$tiered_sha"
+    run --head "$tiered_sha" --verdict stop
+    assert_equals "$tiered_sha" "$(val tiering)" "head and checkout have it: the head is named"
+    g checkout -q "$deleted_sha"
     command mkdir "$SANDBOX/repo/sub"
     RUN_DIR="$SANDBOX/repo/sub"
     run --head "$tiered_sha" --verdict stop
@@ -356,6 +362,14 @@ test_tiering_is_read_from_head_and_base_too() {
     g update-ref refs/remotes/origin/master "$tiered_sha"
     run --head "$deleted_sha" --verdict stop
     assert_equals "1 ci-full-run-missing origin/master" "$RC $(val reasons) $(val tiering)" "origin/master alone has it"
+    # A PR into a non-default branch is judged by that branch (--base).
+    g update-ref refs/remotes/origin/master "$deleted_sha"
+    g update-ref refs/remotes/origin/release "$tiered_sha"
+    run --head "$deleted_sha" --verdict stop
+    assert_equals "0 none" "$RC $(val tiering)" "the default bases cannot see origin/release"
+    run --head "$deleted_sha" --verdict stop --base origin/release
+    assert_equals "1 ci-full-run-missing origin/release" "$RC $(val reasons) $(val tiering)" "--base names it"
+    g update-ref refs/remotes/origin/master "$tiered_sha"
     # The PR's own copy must not be the one a caller reads the workflow name from.
     g checkout -q "$tiered_sha"
     ci pass "$tiered_sha"
@@ -381,6 +395,8 @@ test_unreadable_refs_are_not_untiered() {
     run --head "$OLD" --verdict stop --rebased origin/typo
     assert_exit 3 "$RC" "a --rebased base that does not resolve"
     assert_contains "$OUT" "cannot read origin/typo" "names the base"
+    run --head "$OLD" --verdict stop --base origin/typo
+    assert_exit 3 "$RC" "a --base that does not resolve"
     command mkdir "$SANDBOX/repo/.claude"
     command printf 'full_run_workflow: ci.yml\n' >"$SANDBOX/repo/.claude/ci-tiering.yml"
     ci pass "$gone"
@@ -408,7 +424,14 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing` alone, do the full run' "and it does not loop back to step (g)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
     assert_file_contains "$SHIP/merge-step.md" '`origin/{base}` when the base has the file' "the workflow name comes from the base"
-    assert_file_contains "$SHIP/merge-step.md" '^git fetch origin$' "the base is fetched before the check"
+    # A fetch after the check, or none, leaves a stale base to read tiering from.
+    local doc
+    for doc in ship-issue/merge-step ship-issue/ci-review-protocol; do
+        assert_equals "git fetch origin" "$(command grep -B1 'merge-ready.sh check --head {head} --base origin/{base}' "$SHIP/../$doc.md" |
+            command sed -n '1s/ *#.*//;1p')" "$doc fetches the base right before the check"
+    done
+    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'check --head {head} --base origin/{base}' "the train names the PR's base"
+    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'Run `git fetch origin` first' "and fetches it"
 }
 
 # --- --rebased, on a real repo ----------------------------------------------

@@ -480,7 +480,7 @@ Do not judge that list from memory. Run the check, which reads the evidence:
 
 ```bash
 git fetch origin   # tiering is read from the base too (#1618)
-<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} \
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} --base origin/{base} \
   --ci-out {ci_out} --result "{dir}/attempt{attempt}.json" --verdict {verdict}
 # -> ready=true|false  reasons=…  review=exact|rebased|none
 ```

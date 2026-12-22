@@ -561,6 +561,14 @@ test_usage_errors_exit_2() {
     rc=0
     "$CFR" 7 --head "" >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an EMPTY --head is a failed substitution, never an unpinned run"
+    # The name is read from a config file, which a PR may have written (#1618).
+    local name out
+    for name in 'x;id;.yml' '../x.yml' '-x.yml' 'a b.yml' 'Full CI' ci.txt; do
+        rc=0
+        out="$("$CFR" 7 --head "$SHA_A" --workflow "$name" 2>&1)" || rc=$?
+        assert_exit 2 "$rc" "refused workflow name: '$name'"
+        assert_contains "$out" "--workflow must" "and says why: '$name'"
+    done
 }
 
 run_test test_latest_green_run_is_reused "reuse: a head whose latest pull_request run passed re-runs nothing"

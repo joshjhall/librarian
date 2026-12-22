@@ -21,7 +21,9 @@ merge or `arm` below, on the exact head you will merge:
 
 `{full_run_workflow}` is the file's value (default `ci.yml`), read from
 `origin/{base}` when the base has the file: the PR's own copy could name a trivial
-workflow. It must be a bare `*.yml`/`*.yaml` file name; stop on anything else. The script works on
+workflow. Check it **before** you build the command: only letters, digits, `.`,
+`_` and `-`, not starting with `-`, ending in `.yml` or `.yaml`. Stop on anything
+else. The script works on
 the head's own **`pull_request`** run, the only one the required check reads (a
 dispatched run's gate is ignored, #1456). It reuses that run if it passed, joins
 it if in flight, or re-runs all its jobs (any attempt after the first is full),
@@ -39,7 +41,8 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 No file means CI is not tiered: skip this section. But a
 `ci-full-run-missing` refusal below always means run it, even if this checkout
 has no file: `tiering=` names the source to read (for a ref, `git show
-{tiering}:.claude/ci-tiering.yml`).
+{tiering}:.claude/ci-tiering.yml`). With `--base` passed as below, that is the
+PR's base whenever the base has the file.
 
 ## Merge, then prune
 
@@ -49,7 +52,7 @@ the base too, and a stale ref can miss it.
 
 ```bash
 git fetch origin
-<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} \
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} --base origin/{base} \
   --ci-out {ci_out} --result {attempt_json} --verdict {verdict}
 ```
 

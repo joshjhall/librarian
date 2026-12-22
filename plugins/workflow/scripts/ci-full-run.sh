@@ -134,6 +134,12 @@ is_nonneg_int "$pr" || die_usage "PR must be a number, got '$pr'"
 # An empty --head is a failed substitution, never an opt-out of the pin.
 is_sha "$head" || die_usage "--head must be a full 40-char lowercase hex SHA, got '$head'"
 [ -n "$workflow" ] || die_usage "--workflow is empty"
+# The name comes from a config file a PR may have written (#1618).
+case "$workflow" in
+    -* | *[!A-Za-z0-9._-]*) die_usage "--workflow must be a bare workflow file name, got '$workflow'" ;;
+    *.yml | *.yaml) ;;
+    *) die_usage "--workflow must end in .yml or .yaml, got '$workflow'" ;;
+esac
 is_nonneg_int "$interval" || die_usage "--interval must be a non-negative integer"
 is_nonneg_int "$timeout_min" || die_usage "--timeout-min must be a non-negative integer"
 is_nonneg_int "$rerun_wait" || die_usage "--rerun-wait must be a non-negative integer"

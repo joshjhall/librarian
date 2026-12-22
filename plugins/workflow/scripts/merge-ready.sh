@@ -10,7 +10,7 @@
 #
 # Usage:
 #   merge-ready.sh check --head SHA --ci-out FILE --result FILE --verdict V
-#                        [--rebased BASE]
+#                        [--base REF] [--rebased BASE]
 #
 #   --head     the commit about to be merged (full lowercase SHA-1 or SHA-256)
 #   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. Repeatable, and every
@@ -18,9 +18,9 @@
 #              without it), because only it reports an unverified required check.
 #              A tiered repo also needs ci-full-run.sh's (#1618): tiered means
 #              .claude/ci-tiering.yml is in this checkout, in --head, or on the
-#              base as last fetched (--rebased, else origin/HEAD, origin/main and
-#              origin/master). A --head or --rebased git cannot read is exit 3
-#              unless tiering was found elsewhere. The background
+#              base as last fetched (--base, else --rebased, else origin/HEAD,
+#              origin/main and origin/master). A --head or named base git cannot
+#              read is exit 3 unless tiering was found elsewhere. The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -28,6 +28,8 @@
 #              when that cycle's diff was captured.
 #   --verdict  the `verdict=` review-convergence.sh printed for that cycle. A
 #              clean cycle with verdict=continue has not ended the review.
+#   --base     the PR's base ref, e.g. origin/main. Read only for tiering: without
+#              it, a PR into a non-default branch is judged by the default one.
 #   --rebased  only after merge-queue.sh rebased the branch: accept a review of
 #              the pre-rebase head IF the branch's own diff against BASE (e.g.
 #              origin/main) is byte-identical at both heads. The diff carries full
@@ -58,7 +60,7 @@
 # Runtime: bash-3.2 clean, needs jq and git, run from inside the repo's checkout.
 set -euo pipefail
 
-USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--rebased BASE]"
+USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--base REF] [--rebased BASE]"
 
 die_usage() {
     command printf 'merge-ready: %s\n%s\n' "$1" "$USAGE" >&2
@@ -116,10 +118,11 @@ head=""
 ci_outs=()
 result=""
 verdict=""
+base=""
 rebased=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --head | --ci-out | --result | --verdict | --rebased)
+        --head | --ci-out | --result | --verdict | --base | --rebased)
             # An empty value is a failed substitution, never an omitted flag.
             [ "$#" -ge 2 ] && [ -n "$2" ] || die_usage "$1 needs a value"
             case "$1" in
@@ -127,6 +130,7 @@ while [ "$#" -gt 0 ]; do
                 --ci-out) ci_outs+=("$2") ;;
                 --result) result="$2" ;;
                 --verdict) verdict="$2" ;;
+                --base) base="$2" ;;
                 --rebased) rebased="$2" ;;
             esac
             shift 2
@@ -143,6 +147,9 @@ esac
 case "$verdict" in
     stop | continue) ;;
     *) die_usage "--verdict must be stop or continue, got '$verdict'" ;;
+esac
+case "$base" in
+    -*) die_usage "--base must be a base ref, got '$base'" ;;
 esac
 case "$rebased" in
     -*) die_usage "--rebased must be a base ref, got '$rebased'" ;;
@@ -169,14 +176,15 @@ root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
 # the caller takes the full-run workflow's name from the source named here.
 tiering=none
 bases=(origin/HEAD origin/main origin/master)
-[ -z "$rebased" ] || bases=("$rebased")
+named_base="${base:-$rebased}"
+[ -z "$named_base" ] || bases=("$named_base")
 base_seen=false
 unread=""
 for ref in "${bases[@]}" "$head"; do
     if entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)"; then
         [ -z "$entry" ] || [ "$tiering" != none ] || tiering="$ref"
         [ "$ref" = "$head" ] || base_seen=true
-    elif [ "$ref" = "$head" ] || [ -n "$rebased" ]; then
+    elif [ "$ref" = "$head" ] || [ -n "$named_base" ]; then
         unread="${unread:+$unread, }$ref"
     fi
 done
