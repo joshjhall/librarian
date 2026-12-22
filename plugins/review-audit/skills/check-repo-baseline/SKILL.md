@@ -51,7 +51,9 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - skip-guard spelling, `glob:` scoping and `stage_fixed`
 - version pinning, and one source of truth per tool version
 - SHA-pinned actions and pinned CI images
-- the merge gate's shape and the secret scan's commit range
+- whether a tool runs at its listed stage; any hook stage counts
+- whether CI has a security stage, the merge gate's shape and the secret scan's
+  commit range
 - whether pre-push and CI share one test selector and one mapping source, its
   full-suite fallback, and its override label; a selector on either side silences
   `untiered-tests`

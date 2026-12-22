@@ -285,9 +285,20 @@ _RECIPE_REF = re.compile(
 # Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
 _SPEAK = r"^[ \t]*@?(?:command +)?(?:echo|printf) "
 _MESSAGE = re.compile(_SPEAK + r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*')*""")
-# The shell runs a `$(...)` inside a message. Backticks stay text: in a message
-# they are nearly always markdown (run `just lint`).
-_SUBSTITUTION = re.compile("(" + _SPEAK + r".*)\$\(([^()]*)\)(.*)$")
+# The shell runs a `$(...)` inside a message unless single quotes or a backslash
+# protect it, so the text before one must be whole strings plus at most one open
+# double quote. Backticks stay text: in a message they are nearly always markdown
+# (run `just lint`).
+_BEFORE = (
+    "("
+    + _SPEAK
+    + r"""(?:>&|&>|\\.|[^"'|;&\\]|"(?:[^"\\]|\\.)*"|'[^']*')*"""
+    + r"""(?:"(?:[^"\\]|\\.)*)?)[$][(]"""
+)
+_SUBSTITUTION = re.compile(_BEFORE + r"([^()]*)[)](.*)$")
+# One whose content has parentheses of its own: its end is unknown, so everything
+# after it counts as run.
+_OPEN_SUBSTITUTION = re.compile(_BEFORE + "(.*)$")
 _FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
 
 
@@ -308,6 +319,8 @@ def spoken(line: str) -> str:
     # Move each substitution, innermost first, to the end as its own command.
     while m := _SUBSTITUTION.match(line):
         line = f"{m.group(1)}{m.group(3)};{m.group(2)}"
+    if m := _OPEN_SUBSTITUTION.match(line):
+        return m.group(2)
     rest = _MESSAGE.sub("", line)
     # A quote left at the front never closed on this line, so it is all message.
     return "" if rest != line and rest[:1] in ("'", '"') else rest

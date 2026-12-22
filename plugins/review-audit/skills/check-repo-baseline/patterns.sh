@@ -307,14 +307,20 @@ lost() { # kind name: a script this repo has, or one reached through `..`
 # Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
 MESSAGE="^[ $TAB]*@?(command +)?(echo|printf) "
 MESSAGE_ARGS='(>&|&>|\\.|[^"\\'"'"'|;&]|"([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"')*'
+# The message up to a `$(` the shell runs: whole strings, then at most one open
+# double quote. Seven groups.
+BEFORE="($MESSAGE$MESSAGE_ARGS(\"([^\"\\\\]|\\\\.)*)?)[\$][(]"
 
 spoken() { # stdin minus the text it only prints; what that text feeds is kept
-    # The shell runs a `$(...)` inside a message, so each one, innermost first,
-    # moves to the end as its own command. Backticks stay text: in a message they
-    # are nearly always markdown (run `just lint`).
+    # The shell runs a `$(...)` inside a message unless single quotes or a
+    # backslash protect it. Each one, innermost first, moves to the end as its own
+    # command. One with parentheses of its own has no known end, so everything
+    # after it counts as run. Backticks stay text: in a message they are nearly
+    # always markdown (run `just lint`).
     # A quote left at the front never closed on its line, so it is all message.
     command sed -E -e "/$MESSAGE/!b" \
-        -e ':sub' -e "s/($MESSAGE.*)[\$][(]([^()]*)[)](.*)\$/\\1\\5;\\4/" -e 'tsub' \
+        -e ':sub' -e "s/$BEFORE([^()]*)[)](.*)\$/\\1\\9;\\8/" -e 'tsub' \
+        -e "s/$BEFORE(.*)\$/\\8/" -e 't' \
         -e "s/$MESSAGE$MESSAGE_ARGS//" -e "/^[\"']/d"
 }
 

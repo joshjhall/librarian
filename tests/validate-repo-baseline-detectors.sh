@@ -182,6 +182,8 @@ echo >&2 "install typos first"
 echo &>log "missing tool (typos)"
 echo run this\; just full
 echo 'use `just full`'
+echo 'use $(just full)' "or \$(just full)"
+echo it\'s "'" 'use $(just full)'
 echo "$(date): install typos first"
 EOF
 )" >bin/versions.sh
@@ -195,13 +197,14 @@ printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A message that feeds or precedes a tool does not hide it.
 fixture ci-check-after-message ""
-without '(typos|dprint|taplo|rumdl|actionlint|shfmt|shellcheck)' bin/install-tools.sh justfile
+without '(typos|dprint|taplo|rumdl|actionlint|shfmt|shellcheck|ruff)' bin/install-tools.sh justfile
 printf 'printf "%%s\\n" "a; b" | xargs typos\necho start && dprint check\necho "x | y"; taplo fmt\n%s\n' "$(
     command cat <<'EOF'
 @echo 'a; b'; rumdl check .
 echo starting >&2; actionlint
 echo "result: $(shfmt -d .) done"
 printf '%s' "$(wc -l <<<"$(shellcheck)")"
+echo 'took:' "it's $(ruff check . | awk '{ print length($0) }')"
 EOF
 )" >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
