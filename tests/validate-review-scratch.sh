@@ -736,6 +736,13 @@ test_an_unusable_repo_key_fails_loud() {
     rs bash "$RS" init --issue 96 --root "$SANDBOX/pruned"
     assert_exit 2 "$RC" "a --root with a dead .git file is refused"
     assert_contains "$OUT" "cannot resolve the main checkout of '$SANDBOX/pruned'" "the refusal names it"
+    # A pre-2.31 git echoes --path-format back; that is not "not a repo" (#1551).
+    command mkdir -p "$SANDBOX/oldgit" "$REPO_A/deep"
+    command printf '#!/bin/sh\nprintf "%%s\\n" --path-format=absolute .git\n' >"$SANDBOX/oldgit/git"
+    command chmod +x "$SANDBOX/oldgit/git"
+    rs BASH_ENV= PATH="$SANDBOX/oldgit:$PATH" bash "$RS" init --issue 96 --root "$REPO_A/deep"
+    assert_exit 2 "$RC" "a --root an old git cannot resolve is refused"
+    assert_contains "$OUT" "cannot resolve the repo from --root '$REPO_A/deep'" "the refusal names the --root"
     assert_equals "" "$(command find "$LEGACY" -name solo-96)" "no refusal created a scratch dir"
 
     # A symlinked <repo-key> dir: the leaf is real, but it lives elsewhere.
@@ -796,6 +803,23 @@ test_a_bare_repos_parent_keeps_its_own_key() {
     assert_contains "$OUT" "refusing to remove $LEGACY/golem-106: it is a legacy unqualified dir and nothing in it proves" \
         "the outer repo's objects prove nothing for the bare repo"
     assert_true "[ -d '$LEGACY/golem-106' ]" "the outer repo's legacy dir survives"
+
+    # A git that refuses to discover bare repos must not turn that into the outer
+    # repo's key: `remove` would delete the outer repo's live dir. `.bare` also
+    # pins the hidden-directory spelling.
+    local hid="$outer/hid" cfg="$SANDBOX/home/.gitconfig" live
+    command mkdir -p "$hid"
+    g clone -q --bare "$REPO_A" "$hid/.bare"
+    RS_CWD="$outer" rs bash "$RS" init --issue 107
+    live="$(val dir "$OUT")"
+    command printf '[safe]\n\tbareRepository = explicit\n' >"$cfg"
+    rs git -C "$hid/.bare" rev-parse --git-dir
+    assert_true "[ '$RC' -ne 0 ]" "the fixture's git refuses the bare repo"
+    rs bash "$RS" init --issue 107 --root "$hid"
+    assert_equals "$LEGACY/$(key_of "$hid")/solo-107" "$(val dir "$OUT")" "the parent keeps its key"
+    rs bash "$RS" remove --issue 107 --root "$hid"
+    command rm -f "$cfg"
+    assert_true "[ -f '$(stamp_of "$live")' ]" "the outer repo's live dir survives"
 }
 
 run_test test_solo_runs_on_different_issues_are_isolated

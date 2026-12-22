@@ -68,7 +68,9 @@
 # `golem-N` session.
 #
 # Usage (every verb also takes --root DIR, the absolute path of an existing
-# directory: a checkout, any directory inside one, or a bare repo's parent):
+# directory: a checkout, any directory inside one, or a bare repo's parent. A
+# directory directly holding a bare repo is always read as that parent, even
+# inside a checkout):
 #   review-scratch.sh init --issue N   # empty + create + stamp; first attempt of a loop
 #   review-scratch.sh path --issue N   # verify the stamp, keep contents
 #   review-scratch.sh remove --issue N # delete this repo's golem-N/ and solo-N/ (teardown)
@@ -149,13 +151,14 @@ esac
 
 _root="$HOME/.cache/librarian-review"
 
-# holds_bare_repo <dir>: is <dir> what repo_root answers for a bare repo in it?
-# `.git` is skipped: it makes <dir> a checkout, which repo_root answers itself.
+# holds_bare_repo <dir>: does <dir> directly hold something shaped like a bare
+# repo? Shape only, never git's answer: git may refuse one (safe.bareRepository),
+# and reading that as "no" would hand `remove` the OUTER repo's key.
 holds_bare_repo() {
     local d
     for d in "$1"/*/ "$1"/.[!.]*/; do
-        [ "$d" != "$1/.git/" ] && [ -f "${d}HEAD" ] && [ -d "${d}objects" ] || continue
-        [ "$(cd "$d" && repo_root 2>/dev/null)" != "$1" ] || return 0
+        [ "$d" != "$1/.git/" ] || continue
+        [ ! -f "${d}HEAD" ] || [ ! -d "${d}objects" ] || [ ! -d "${d}refs" ] || return 0
     done
     return 1
 }
