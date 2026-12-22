@@ -446,57 +446,68 @@ function box_ends(line, lang,   closes, t, q) {
 # and sets kunk: the two supply readers then print nothing. Every walk that ends
 # a container at a column-zero header skips "s" lines there (#1569), or a `def`
 # in a string would leave the members after it demanded by nobody.
-# kq/kd/kj are the open quote, the bracket depth, and a trailing backslash.
-# kf/knest are `field` and `nested` there: a triple quote after an f-string that
-# nests its own quote kind makes the file unscannable (#1569).
+# ks[1..kn] is `stack` there, with the same entries (#1569); kj is `joined`.
 # close_levels(): pop the members (si[]) a statement at indent IND left; IND must
 # be a PREFIX of the member indent, since a tab counts as one character.
 SV_KIND_AWK='
-function kind_of(line,   n, i, c, k) {
+function kind_of(line,   n, i, c, k, top, lit, q) {
     sub(/\r$/, "", line)
-    if (kq != "") k = "s"
-    else if (kd > 0 || kj) k = "c"
-    else { k = (line ~ /^[ \t\r]*([#\013\014]|$)/) ? "n" : "k"; knest = 0 }
+    k = (kn > 0 || kj) ? "c" : (line ~ /^[ \t\r]*([#\013\014]|$)/) ? "n" : "k"
+    for (i = 1; i <= kn; i++) if (ks[i] ~ /^[sf:]/) k = "s"
     kj = 0
     n = length(line)
     i = 1
     while (i <= n) {
         c = substr(line, i, 1)
-        if (kq != "") {
-            if (c == "\\") { kj = (i == n); i += 2 }
-            else if (substr(line, i, length(kq)) == kq) {
-                i += length(kq); kq = ""
-                if (kf > 0) knest = 1
+        top = (kn > 0) ? ks[kn] : ""
+        if (top ~ /^[sf:]/) {
+            lit = substr(top, 1, 1)
+            q = substr(top, 2)
+            if (c == "\\") {
+                kj = (i == n)
+                i += (lit != "s" && substr(line, i + 1, 1) == "{") ? 1 : 2
             }
-            else if (kf == 0 && substr(line, i, 2) == "{{") i += 2
+            else if (substr(line, i, length(q)) == q) {
+                if (lit == ":") kbad = 1
+                kn--
+                i += length(q)
+            }
+            else if (lit == "f" && substr(line, i, 2) == "{{") i += 2
             else {
-                if (kf >= 0 && c == "{") kf++
-                else if (kf > 0 && c == "}") kf--
+                if (lit != "s" && c == "{") ks[++kn] = "F"
+                else if (lit == ":" && c == "}") kn--
                 i++
             }
             continue
         }
         if (c == "#") break
         if (c == "\"" || c == "\047") {
-            kq = (substr(line, i, 3) == (c c c)) ? (c c c) : c
-            if (length(kq) == 3 && knest) kbad = 1
-            kf = (length(kq) == 1 && substr(line, 1, i - 1) ~ /(^|[^A-Za-z0-9_])([rR]?[fF]|[fF][rR])$/) ? 0 : -1
-            i += length(kq)
+            q = (substr(line, i, 3) == (c c c)) ? (c c c) : c
+            lit = (i > 3) ? substr(line, i - 3, 3) : substr(line, 1, i - 1)
+            lit = (lit ~ /(^|[^A-Za-z0-9_])([rR]?[fFtT]|[fFtT][rR])$/) ? "f" : "s"
+            ks[++kn] = lit q
+            i += length(q)
             continue
         }
         if (c == "\\") { if (i < n) kbad = 1; kj = 1 }
-        else if (index("([{", c)) kd++
-        else if (index(")]}", c)) { kd--; if (kd < 0) kbad = 1 }
+        else if (c == "(") ks[++kn] = ")"
+        else if (c == "[") ks[++kn] = "]"
+        else if (c == "{") ks[++kn] = "}"
+        else if (index(")]}", c)) {
+            if (top != c && !(top == "F" && c == "}")) { kbad = 1; return k }
+            kn--
+        }
+        else if (c == ":" && top == "F") ks[kn] = ":" substr(ks[kn - 1], 2)
         i++
     }
-    if (length(kq) == 1 && !kj) kbad = 1
+    if (kn > 0 && ks[kn] ~ /^[sf:]/ && length(ks[kn]) == 2 && !kj) kbad = 1
     return k
 }
 function load_kinds(file, lang,   line, n) {
     if (lang != "py") return
     while (!kbad && (getline line < file) > 0) { n++; kind[n] = kind_of(line) }
     close(file)
-    kunk = (kbad || kq != "" || kd > 0)
+    kunk = (kbad || kn > 0)
     if (kunk) for (; n > 0; n--) delete kind[n]
 }
 function close_levels(ind) {

@@ -2080,8 +2080,8 @@ test_py_string_text_is_not_a_unit() {
     assert_contains "$VERIFY_OUT" "absent after: other" \
         "py: an unscannable original still demands its units (#1569)"
 
-    # A 3.12 f-string nesting its own quotes reads as unscannable, or the stray
-    # quotes in the comment would hide `gone` as text and drop the demand.
+    # A 3.12 f-string may nest its own quotes. Pairing quotes up instead would
+    # let the stray ones in the comment hide `gone` as text, dropping the demand.
     local nest='a = f"{"""x"""}"\n'
     command printf "$nest\n\n$gone\n\n# \"\"\"\n$other" >"$dir/before-fstr.py"
     command printf "$nest\n\n# \"\"\"\n$other" >"$dir/fstr.py"
@@ -2089,8 +2089,7 @@ test_py_string_text_is_not_a_unit() {
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: gone" \
         "py: a nested-quote f-string cannot hide a dropped unit (#1569)"
-    # Nesting without a triple quote still scans, so the intact split verifies.
-    nest='a = f"{d["x"]}"\n'
+    # Such a file still scans, so an intact split of one verifies.
     command printf "$nest\n\n$gone\n\n$other" >"$dir/before-fstr-ok.py"
     command printf "$nest\n\n$gone" >"$dir/fstr-ok.py"
     run_verify "$dir/before-fstr-ok.py" "$dir/fstr-ok.py" "$dir/b.py"

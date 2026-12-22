@@ -20,8 +20,11 @@ NONE = "n"  # blank, comment-only, or not py: says nothing about nesting
 UNKNOWN = "?"  # every line of a py file that does not scan cleanly
 
 
-# The f-string prefix right before an opening quote.
-F_PREFIX_RE = re.compile(r"(?:^|[^A-Za-z0-9_])(?:[rR]?[fF]|[fF][rR])$")
+# An f-string (or 3.14 t-string) prefix, searched in the three characters
+# before the opening quote. The lookaround is spelled out for the awk twin.
+F_PREFIX_RE = re.compile(r"(?:^|[^A-Za-z0-9_])(?:[rR]?[fFtT]|[fFtT][rR])$")
+CLOSERS = {"(": ")", "[": "]", "{": "}"}
+FIELD = "F"
 
 
 def line_kinds(lines: list[str], lang: str) -> list[str]:
@@ -32,10 +35,12 @@ def line_kinds(lines: list[str], lang: str) -> list[str]:
     ignores no header it demands, closes no level on a guess, and takes no
     member from a result file it cannot read.
 
-    A Python 3.12 f-string may nest its own quote kind (`f"{d["a"]}"`). Quotes
-    pair up as plain strings there, which is harmless until a triple quote
-    follows in the same statement: it may be read the wrong way round and turn
-    the code after it into text. Such a file is UNKNOWN too (#1569).
+    Since Python 3.12 an f-string field holds any code, its own quote kind
+    included (`f"{d["a"]}"`), so strings and brackets nest in each other. One
+    stack tracks both (#1569). Pairing quotes up instead can take a string's end
+    for its start, and the code after it then reads as text. An entry is a
+    bracket's closer, FIELD for an open `{` field, or a string: its quote after
+    "s" (plain), "f" (the literal part of an f-string), or ":" (a format spec).
 
     A form feed (or vertical tab) in the indent makes the line NONE: Python
     restarts the column there, so the text before it is not the indent.
@@ -44,69 +49,69 @@ def line_kinds(lines: list[str], lang: str) -> list[str]:
         return [NONE] * len(lines)
     unknown = [UNKNOWN] * len(lines)
     kinds: list[str] = []
-    quote = ""
-    depth = 0
+    stack: list[str] = []
     joined = False
-    # field: unclosed `{` in the open one-line f-string, or -1 outside one.
-    # nested: this statement has an f-string that "closed" inside its field.
-    field = -1
-    nested = False
     for raw in lines:
         line = raw.removesuffix("\r")
         start = line.lstrip(" \t\r")
-        if quote:
+        if any(entry[0] in "sf:" for entry in stack):
             kinds.append(TEXT)
-        elif depth or joined:
+        elif stack or joined:
             kinds.append(CONT)
         else:
             kinds.append(NONE if start[:1] in ("", "#", "\f", "\v") else CODE)
-            nested = False
         joined = False
         i, n = 0, len(line)
         while i < n:
             c = line[i]
-            if quote:
+            top = stack[-1] if stack else ""
+            if top[:1] in ("s", "f", ":"):
+                literal, quote = top[0], top[1:]
                 if c == "\\":
+                    # `\{` still opens a field: the backslash stands alone.
+                    alone = literal != "s" and line[i + 1 : i + 2] == "{"
                     joined = i == n - 1
-                    i += 2
+                    i += 1 if alone else 2
                 elif line.startswith(quote, i):
+                    if literal == ":":
+                        return unknown
+                    stack.pop()
                     i += len(quote)
-                    quote = ""
-                    nested = nested or field > 0
-                elif field == 0 and line.startswith("{{", i):
+                elif literal == "f" and line.startswith("{{", i):
                     i += 2
                 else:
-                    if field >= 0 and c == "{":
-                        field += 1
-                    elif field > 0 and c == "}":
-                        field -= 1
+                    if literal != "s" and c == "{":
+                        stack.append(FIELD)
+                    elif literal == ":" and c == "}":
+                        stack.pop()
                     i += 1
                 continue
             if c == "#":
                 break
             if c in "\"'":
                 quote = c * 3 if line.startswith(c * 3, i) else c
-                if len(quote) == 3 and nested:
-                    return unknown
-                one_line_f = len(quote) == 1 and F_PREFIX_RE.search(line[:i])
-                field = 0 if one_line_f else -1
+                is_f = F_PREFIX_RE.search(line[max(0, i - 3) : i])
+                stack.append(("f" if is_f else "s") + quote)
                 i += len(quote)
                 continue
             if c == "\\":
                 if i < n - 1:
                     return unknown
                 joined = True
-            elif c in "([{":
-                depth += 1
+            elif c in CLOSERS:
+                stack.append(CLOSERS[c])
             elif c in ")]}":
-                depth -= 1
-                if depth < 0:
+                if top != c and not (top == FIELD and c == "}"):
                     return unknown
+                stack.pop()
+            elif c == ":" and top == FIELD:
+                stack[-1] = ":" + stack[-2][1:]
             i += 1
-        # A one-line string may only cross the line end through a backslash.
-        if len(quote) == 1 and not joined:
+        # A one-line string may only cross the line end through a backslash,
+        # or inside a field.
+        if stack and stack[-1][0] in "sf:" and len(stack[-1]) == 2 and not joined:
             return unknown
-    return unknown if quote or depth else kinds
+    return unknown if stack else kinds
 
 
 def without_text(lines: list[str], kinds: list[str]) -> list[str]:
