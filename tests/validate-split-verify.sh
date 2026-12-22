@@ -1537,6 +1537,19 @@ test_rust_inline_tests_moved_to_integration() {
             "rust: a module after '$item' is not a test unit (#1511)"
     done
 
+    # The two container walks must apply the rule too. A production module and a
+    # real test module sharing a name are the only shape that shows it: the test
+    # one makes the name eligible, so a walk that also boxed the production one
+    # would demand its members. PARITY ONLY: that the lost production module goes
+    # unreported here is a separate, older defect of matching units by name.
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nuse std::fmt;\nmod helpers {\n    fn prod_only() {}\n}\n\n'
+        command printf '#[cfg(test)]\nmod helpers {\n    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before-dup.rs"
+    run_verify "$dir/before-dup.rs" "$dir/src/lib.rs" "$dir/tests/use.rs"
+    assert_parity
+
     # Check 3 (fan-in) honors preservation too. The result still MENTIONS the
     # container name (`tests` in a comment), so the fan-in loop reaches the
     # preserved skip; without it a fully-moved module reads as dangling.

@@ -536,6 +536,8 @@ clears a bare #[test] too|2|0|#[test]\ncheck!(alpha, 1);
 keeps over nothing|1|4|#[cfg(test)]
 keeps over a trailing comment|1|4|#[cfg(test)] // see [x] for why
 keeps over a blank and comments|1|7|#[cfg(test)]\n\n/// Doc.\n// note
+keeps over a block comment|1|7|#[cfg(test)]\n/* note\n * more\n*/
+keeps over a CRLF blank line|1|5|#[cfg(test)]\n\r
 keeps over another attribute|1|5|#[cfg(test)]\n#[allow(dead_code)]
 keeps over a wrapped attribute|1|7|#[cfg(test)]\n#[allow(\n    dead_code\n)]
 keeps over a bracket inside a string|1|5|#[cfg(test)]\n#[doc = "a :)]("]
