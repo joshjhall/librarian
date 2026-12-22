@@ -171,7 +171,15 @@ fixture ci-check-data-only "missing-ci-check $CI MEDIUM"
 command mv justfile justfile.old
 printf 'lint:\n    dprint check\n    taplo fmt\n    rumdl check .\n    actionlint\n    ruff check\n    shellcheck -x b\n    shfmt -d .\ntest:\n    bash tests/run.sh\nfull:\n    typos\n' >justfile
 without typos bin/install-tools.sh
-printf 'case "$t" in\n    typos) check "typos" ;;\n    typos|x) : ;;\nesac\necho "run just full"\necho "first; just full"\necho "a \\" | typos "\necho "open; just full\nprintf typos now\nassert_has \\\n    "just full" x\n' >bin/versions.sh
+printf 'case "$t" in\n    typos) check "typos" ;;\n    typos|x) : ;;\nesac\necho "run just full"\necho "first; just full"\necho "a \\" | typos "\necho "open; just full\n%s\nprintf typos now\nassert_has \\\n    "just full" x\n' "$(
+    command cat <<'EOF'
+echo 'first; just full'
+echo >&2 "failed; just full"
+echo >&2 "install typos first"
+echo &>log "missing tool (typos)"
+echo run this\; just full
+EOF
+)" >bin/versions.sh
 printf '      - run: bash bin/versions.sh\n' >>"$CI"
 
 # The same tools really run, each followed by a shell terminator.
@@ -182,8 +190,13 @@ printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A message that feeds or precedes a tool does not hide it.
 fixture ci-check-after-message ""
-without '(typos|dprint|taplo)' bin/install-tools.sh justfile
-printf 'printf "%%s\\n" "a; b" | xargs typos\necho start && dprint check\necho "x | y"; taplo fmt\n' >bin/checks.sh
+without '(typos|dprint|taplo|rumdl|actionlint)' bin/install-tools.sh justfile
+printf 'printf "%%s\\n" "a; b" | xargs typos\necho start && dprint check\necho "x | y"; taplo fmt\n%s\n' "$(
+    command cat <<'EOF'
+@echo 'a; b'; rumdl check .
+echo starting >&2; actionlint
+EOF
+)" >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A script outside the repo is not read, so it cannot vouch for a tool. It leaves
@@ -301,6 +314,14 @@ command rm ruff.toml
 fixture config-in-pyproject ""
 command rm ruff.toml
 printf '[tool.ruff]\nline-length = 88\n' >pyproject.toml
+
+# A pyproject.toml that does not configure the tool is not its config.
+fixture config-in-other-pyproject "missing-tool-config ruff.toml HIGH"
+command rm ruff.toml
+printf '[project]\nname = "demo"\n' >pyproject.toml
+
+fixture config-optional-absent ""
+command rm .gitleaks.toml .taplo.toml
 
 fixture ci-absent "missing-ci-config $CI HIGH"
 command rm -r .github
@@ -473,6 +494,16 @@ test_input_contract() {
     done
 }
 
+test_runs_from_a_subdirectory() {
+    local impl cmd
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        assert_equals "$(command cat "$OUT/tool-absent.$impl.raw")" \
+            "$(cd "$FX/tool-absent/bin" && $cmd "$WORKDIR/list" 2>/dev/null)" "$impl: the rows do not depend on the cwd"
+    done
+}
+
 # Without git's file list most checks have nothing to look at. That must not read
 # as a clean scan.
 test_git_failure_is_loud() {
@@ -567,6 +598,7 @@ for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_evidence_is_actionable "evidence names the file, tool and spec section"
 run_test test_docs_gaps_are_named "the docs row names exactly the missing commands"
 run_test test_input_contract "input contract: empty list, diff, missing table"
+run_test test_runs_from_a_subdirectory "the scan starts at the git root"
 run_test test_git_failure_is_loud "a git failure is an error, not a clean scan"
 run_test test_hostile_ci_name "a hostile workflow name cannot forge a row"
 run_test test_table_matches_core "baseline.tsv agrees with core.md"

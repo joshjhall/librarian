@@ -302,8 +302,9 @@ lost() { # kind name: a script this repo has, or one reached through `..`
 }
 
 # A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
+# Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
 MESSAGE="^[ $TAB]*@?(command +)?(echo|printf) "
-MESSAGE_ARGS="([^\"'|;&]|\"([^\"\\\\]|\\\\.)*\"|'[^']*')*"
+MESSAGE_ARGS='(>&|&>|\\.|[^"\\'"'"'|;&]|"([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"')*'
 
 spoken() { # stdin minus the text it only prints; what that text feeds is kept
     # A quote left at the front never closed on its line, so it is all message.

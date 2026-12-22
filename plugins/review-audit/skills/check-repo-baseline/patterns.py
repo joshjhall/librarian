@@ -282,9 +282,10 @@ _RECIPE_REF = re.compile(
     r"@?(?P<tool>just|make) +[A-Za-z_][A-Za-z0-9_-]*"
 )
 # A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
+# Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
 _MESSAGE = re.compile(
     r"^[ \t]*@?(command +)?(echo|printf) "
-    r"""([^"'|;&]|"([^"\\]|\\.)*"|'[^']*')*"""
+    r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*')*"""
 )
 _FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
 
