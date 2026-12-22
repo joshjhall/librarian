@@ -18,8 +18,10 @@
 #
 # mode=prepush (#1606) replaces a NARROWED verdict, never a full one, when the
 # pre-push hook left a record on --record-remote that it already passed on
-# exactly --head, covering every changed path (bin/prepush-record.sh). The
-# narrowed legs would only repeat that run, so ci.yml skips them. Like
+# exactly --head, covering every changed path (bin/prepush-record.sh). ci.yml
+# then skips the narrowed legs. They are not an exact repeat: the hook tested the
+# branch head, the legs test GitHub's merge ref, so a conflict in meaning with a
+# newer main shows only in the full run before the merge. Like
 # mode=full it leaves FILE empty and writes no `changed` output. Any doubt about
 # the record is mode=narrowed, with the doubt in the reason. The Merge gate
 # refuses prepush exactly as it refuses narrowed.

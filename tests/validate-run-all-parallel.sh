@@ -49,6 +49,7 @@ cat >"$STUB" <<'STUB_EOF'
 s="$2"
 printf '%s\n' "$*" >"$CTL/$s.args"
 [ ! -f "$CTL/$s.sleep" ] || sleep "$(cat "$CTL/$s.sleep")"
+printf '%s' "${LIBRARIAN_SKIP_LOG:-}" >"$CTL/$s.skiplog"
 echo "LOG-OF-$s begin"
 [ ! -f "$CTL/$s.extra" ] || cat "$CTL/$s.extra"
 [ ! -f "$CTL/$s.pgid" ] || command ps -o pgid= -p $$ | tr -d ' ' >"$CTL/$s.pgid"
@@ -76,6 +77,7 @@ run_par() {
         eval "$(command sed -n "/^run_shards_parallel() {/,/^}/p" "$RUN_ALL_PATH")"
         _PAR_LOGDIR=""
         _PAR_PIDS=""
+        _skip_log="${TEST_SKIP_LOG:-}"
         run_shards_parallel "$STUB_PATH" "$@"
     '
     local rc=0 out
@@ -116,6 +118,16 @@ test_all_green_exits_zero() {
     assert_contains "$out" "All shards passed" "the green verdict is printed"
     assert_contains "$out" "LOG-OF-a.sh end" "shard a's log is printed"
     assert_contains "$out" "LOG-OF-c.sh end" "shard c's log is printed"
+}
+
+test_skip_log_reaches_every_shard() {
+    # run-all.sh takes it out of the environment, so the parent must hand it on.
+    reset_ctl
+    export TEST_SKIP_LOG="$SANDBOX/skips here"
+    run_par rc a.sh b.sh >/dev/null
+    unset TEST_SKIP_LOG
+    assert_equals "$SANDBOX/skips here" "$(cat "$CTL/a.sh.skiplog")" "shard a gets the skip log"
+    assert_equals "$SANDBOX/skips here" "$(cat "$CTL/b.sh.skiplog")" "shard b gets the skip log"
 }
 
 test_green_run_is_silent_on_stderr() {
@@ -281,6 +293,7 @@ test_real_runner_rejects_unknown_argument() {
 
 run_test test_functions_are_sliceable "the parallel runner is sliceable from run-all.sh"
 run_test test_all_green_exits_zero "all shards green -> exit 0, every log printed"
+run_test test_skip_log_reaches_every_shard "every shard child gets the skip log (#1606)"
 run_test test_green_run_is_silent_on_stderr "a green parallel run writes nothing to stderr"
 run_test test_red_middle_shard_fails_without_masking "a red middle shard fails the run; later shards still report"
 run_test test_red_last_shard_fails "a red LAST shard fails the run (every pid is waited on)"

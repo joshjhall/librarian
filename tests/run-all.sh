@@ -98,6 +98,13 @@ SKIP_EXIT_CODE=77
 # per the repo's portability floor.
 _skips_header_written=""
 
+# LIBRARIAN_SKIP_LOG (#1606): a file that gets the label of every skipped stage,
+# one per line. The pre-push hook reads it before recording a pass for CI. Taken
+# out of the environment at once, so a gate that runs this runner on fixture
+# stages cannot write their skips into the real log.
+_skip_log="${LIBRARIAN_SKIP_LOG:-}"
+unset LIBRARIAN_SKIP_LOG
+
 # Append one skipped stage to the GitHub run-page summary. No-op off GitHub.
 #
 # Failures are absorbed with `|| true`: the summary is a REPORTING nicety, and a
@@ -169,6 +176,9 @@ run_stage() {
     elif [ "$_rc" -eq "$SKIP_EXIT_CODE" ]; then
         printf '[SKIP] %s — did not run (%ss)\n' "$label" "$_elapsed"
         note_skip_in_step_summary "$label"
+        # `:-` for the sliced copies, as for failed_stages below.
+        # On a failed write the log goes: a reader must not see "no skips".
+        [ -z "${_skip_log:-}" ] || printf '%s\n' "$label" >>"$_skip_log" || rm -f "$_skip_log"
     else
         printf '[FAIL] %s (%ss)\n' "$label" "$_elapsed"
         rc=1
@@ -351,7 +361,7 @@ run_shards_parallel() {
         log="$_PAR_LOGDIR/$s.log"
         (
             _t0="$(date +%s 2>/dev/null || echo 0)"
-            bash "$runner" --shard "$s" \
+            LIBRARIAN_SKIP_LOG="${_skip_log:-}" bash "$runner" --shard "$s" \
                 ${PAR_CHANGED_FILES:+--changed-files "$PAR_CHANGED_FILES"} </dev/null
             _r=$?
             _t1="$(date +%s 2>/dev/null || echo 0)"

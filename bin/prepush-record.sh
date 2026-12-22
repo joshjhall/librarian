@@ -4,7 +4,7 @@
 # Usage:
 #   bin/prepush-record.sh write  --remote NAME --branch B --sha SHA
 #                                --scope full|narrowed --paths FILE
-#                                [--prev-sha SHA] [--root DIR]
+#                                [--root DIR]
 #   bin/prepush-record.sh covers --remote NAME --branch B --sha SHA
 #                                --paths FILE [--root DIR]
 #
@@ -38,11 +38,10 @@
 #   - RULESETS: this repo's target the default branch only, and Actions `push`
 #     triggers fire only for branches and tags.
 #
-# CHAINING (--prev-sha). A fast-forward push tests only <remote-sha>..<sha>, but
-# the PR's range is the whole branch. So the previous record's coverage is
-# carried over, only when that record is for exactly --prev-sha. Otherwise the
-# new record lists this push's paths alone, and `covers` says no for the rest.
-# Same text-match approximation as narrowing itself, same backstop.
+# NO CHAINING. A fast-forward push tests only <remote-sha>..<sha>, and its record
+# lists only those paths. Earlier pushes' passes are NOT carried over: their
+# stages ran on an earlier commit, which says nothing about this one. So a
+# follow-up push whose own range is narrower than the PR's runs narrowed in CI.
 #
 # Exit codes:
 #   write   0 recorded; 1 not recorded (reason on stderr). Callers must not
@@ -66,7 +65,7 @@ REF_PREFIX="refs/prepush/"
 
 usage() {
     [ -z "${1:-}" ] || command printf 'prepush-record: %s\n' "$1" >&2
-    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--prev-sha SHA] [--root DIR]\n' >&2
+    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--root DIR]\n' >&2
     exit 2
 }
 
@@ -81,7 +80,6 @@ BRANCH=""
 SHA=""
 SCOPE=""
 PATHS=""
-PREV=""
 ROOT="$(cd "$SELF_DIR/.." && pwd)"
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage "$1 needs a value"
@@ -91,7 +89,6 @@ while [ $# -gt 0 ]; do
         --sha) SHA="$2" ;;
         --scope) SCOPE="$2" ;;
         --paths) PATHS="$2" ;;
-        --prev-sha) PREV="$2" ;;
         --root) ROOT="$2" ;;
         *) usage "unknown flag '$1'" ;;
     esac
@@ -108,7 +105,6 @@ is_sha() {
 case "$REMOTE" in '' | -*) usage "bad --remote '$REMOTE'" ;; esac
 git check-ref-format "$REF_PREFIX$BRANCH" 2>/dev/null || usage "bad --branch '$BRANCH'"
 is_sha "$SHA" || usage "--sha must be a full lowercase hex SHA, got '$SHA'"
-[ -z "$PREV" ] || is_sha "$PREV" || usage "--prev-sha must be a full lowercase hex SHA, got '$PREV'"
 [ -r "$PATHS" ] || usage "cannot read --paths '$PATHS'"
 case "$NET_TIMEOUT" in '' | 0 | *[!0-9]*) usage "PREPUSH_RECORD_TIMEOUT must be a positive integer" ;; esac
 if [ "$CMD" = write ]; then
@@ -209,13 +205,6 @@ fail() {
     command printf 'prepush-record: not recorded: %s\n' "$1" >&2
     exit 1
 }
-
-if [ -n "$PREV" ] && [ "$SCOPE" = narrowed ] && read_record && [ "$REC_SHA" = "$PREV" ]; then
-    # A full pass at --prev-sha plus this push's stages still covers every path.
-    [ "$REC_SCOPE" != full ] || SCOPE=full
-    LC_ALL=C command sort -u "$WANT" "$REC_PATHS" >"$TMP/union" || fail "cannot merge the path lists"
-    command mv "$TMP/union" "$WANT"
-fi
 
 # Drop records whose branch is gone. First, because a stale `x` blocks `x/y`.
 if net ls-remote "$REMOTE" 'refs/heads/*' "$REF_PREFIX*" >"$TMP/refs" 2>/dev/null; then

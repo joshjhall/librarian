@@ -361,17 +361,22 @@ BARE="$SANDBOX/remote.git"
 env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$BARE"
 g remote add rec "$BARE"
 
-# push_hook <remote arg> <stub> <stdin> [VAR=value...] — the hook as lefthook
-# calls it, from a fresh record namespace; sets HOOK_OUT / HOOK_RC.
-push_hook() {
+# hook_run <remote arg> <stub> <stdin> [VAR=value...] — the hook as lefthook
+# calls it; sets HOOK_OUT / HOOK_RC. The caller's own LIBRARIAN_PREPUSH_* must
+# not reach it: this suite runs INSIDE a push that may set them.
+hook_run() {
     local remote="$1" stub="$2" input="$3"
     shift 3
-    env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" update-ref -d refs/prepush/feature
     HOOK_RC=0
     HOOK_OUT="$(command printf '%s' "$input" |
         env "${GIT_SCRUB[@]/#/-u}" -uLIBRARIAN_PREPUSH_FULL -uLIBRARIAN_PREPUSH_SERIAL \
             -uLIBRARIAN_PREPUSH_RECORD -uPREPUSH_BASE_REF PREPUSH_RUN_ALL="$stub" "$@" \
             "$REAL_BASH" "$R/bin/prepush-quality-gates.sh" "$remote" 2>&1)" || HOOK_RC=$?
+}
+# push_hook <args as hook_run> — the same, from a fresh record namespace.
+push_hook() {
+    env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" update-ref -d refs/prepush/feature
+    hook_run "$@"
 }
 record() { env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" log -1 --format=%B refs/prepush/feature 2>/dev/null || :; }
 
@@ -392,20 +397,76 @@ tests/y.sh" "$(record)" "a green narrowed run records the SHA and exactly the pa
     assert_contains "$(record)" "scope=full" "a green full run records full scope"
 }
 
-test_fast_forward_record_covers_the_whole_branch() {
+test_a_follow_up_push_records_only_its_own_paths() {
+    local c5
     push_hook rec "$STUB" "$NEW_REF"
     g checkout -q -b ff "$C4"
     echo z >"$R/tests/z.sh"
     g add -A && g commit -qm c-ff
-    local c5
     c5="$(g rev-parse HEAD)"
-    command printf 'refs/heads/ff %s refs/heads/feature %s\n' "$c5" "$C4" |
-        env "${GIT_SCRUB[@]/#/-u}" PREPUSH_RUN_ALL="$STUB" "$REAL_BASH" "$R/bin/prepush-quality-gates.sh" rec >/dev/null 2>&1
+    hook_run rec "$STUB" "refs/heads/ff $c5 refs/heads/feature $C4
+"
     g checkout -q feature
-    assert_contains "$(record)" "sha=$c5" "the second push moves the record"
-    assert_contains "$(record)" "plugins/x.sh
-tests/y.sh
-tests/z.sh" "and keeps the first push's paths beside its own"
+    assert_equals "prepush-record v1
+sha=$c5
+scope=narrowed
+paths:
+tests/z.sh" "$(record)" "a fast-forward push claims only the paths it tested on this SHA"
+}
+
+test_a_rewritten_push_drops_the_old_record() {
+    local alt
+    push_hook rec "$STUB" "$NEW_REF" LIBRARIAN_PREPUSH_FULL=1
+    g checkout -q -b rewritten "$C4~1"
+    echo w >"$R/plugins/w.sh"
+    g add -A && g commit -qm c-alt
+    alt="$(g rev-parse HEAD)"
+    hook_run rec "$STUB" "refs/heads/rewritten $alt refs/heads/feature $C4
+"
+    g checkout -q feature
+    assert_contains "$(record)" "sha=$alt" "the record moves to the rewritten tip"
+    assert_contains "$(record)" "scope=narrowed" "the old tip's full pass is not carried"
+    assert_contains "$(record)" "plugins/w.sh" "it lists the new range"
+    assert_not_contains "$(record)" "tests/y.sh" "and not a path only the discarded commit changed"
+}
+
+test_only_branches_are_recorded() {
+    push_hook rec "$STUB" "refs/tags/v1 $C4 refs/tags/v1 $ZERO40
+"
+    assert_equals "0" "$HOOK_RC" "a tag push passes"
+    assert_equals "" "$(env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" for-each-ref refs/prepush)" "and records nothing"
+}
+
+# skip_stub <label...> — a green runner that reports those stages as skipped.
+skip_stub() {
+    command printf '#!/usr/bin/env bash\n' >"$SANDBOX/skip-stub.sh"
+    command printf 'printf "%%s\\n" "%s" >>"$LIBRARIAN_SKIP_LOG"\n' "$@" >>"$SANDBOX/skip-stub.sh"
+}
+
+test_a_run_with_a_skipped_gate_is_not_recorded() {
+    skip_stub "agnix error-free" "Shell lint (shellcheck)"
+    push_hook rec "$SANDBOX/skip-stub.sh" "$NEW_REF"
+    assert_equals "0" "$HOOK_RC" "a skipped gate does not fail the push"
+    assert_equals "" "$(record)" "but the pass is not recorded"
+    assert_contains "$HOOK_OUT" "did not run here: Shell lint (shellcheck)" "and the gate is named"
+    push_hook rec "$SANDBOX/skip-stub.sh" "$NEW_REF" LIBRARIAN_PREPUSH_FULL=1
+    assert_equals "" "$(record)" "a full run with a skip is not recorded either"
+    skip_stub "agnix error-free" "gitleaks config allowlist"
+    push_hook rec "$SANDBOX/skip-stub.sh" "$NEW_REF"
+    assert_contains "$(record)" "sha=$C4" "skips listed in SKIPS_OK still record"
+    command printf '#!/usr/bin/env bash\nrm -f "$LIBRARIAN_SKIP_LOG"\n' >"$SANDBOX/skip-stub.sh"
+    push_hook rec "$SANDBOX/skip-stub.sh" "$NEW_REF"
+    assert_equals "" "$(record)" "a lost skip log is not read as no skips"
+}
+
+test_skips_ok_names_real_stages() {
+    local list label n=0
+    list="$(command awk '/^SKIPS_OK="/ { inb = 1; sub(/^SKIPS_OK="/, "") } inb { e = sub(/"$/, ""); print; if (e) exit }' "$WRAPPER")"
+    while IFS= read -r label; do
+        n=$((n + 1))
+        assert_contains "$(command cat "$REPO_ROOT"/tests/shards/*.sh)" "run_stage \"$label\"" "SKIPS_OK label is a stage: $label"
+    done <<<"$list"
+    assert_equals "3" "$n" "the list was read"
 }
 
 test_red_run_is_not_recorded() {
@@ -432,6 +493,12 @@ test_untested_tree_is_not_recorded() {
     push_hook rec "$dirtying" "$NEW_REF"
     command rm -f "$R/untracked"
     assert_equals "" "$(record)" "a tree dirtied DURING the run: no record"
+
+    g config status.showUntrackedFiles no
+    push_hook rec "$dirtying" "$NEW_REF"
+    g config --unset status.showUntrackedFiles
+    command rm -f "$R/untracked"
+    assert_equals "" "$(record)" "also when the user's git config hides untracked files"
 
     push_hook rec "$STUB" "refs/heads/feature $C3 refs/heads/feature $ZERO40
 "
@@ -480,7 +547,11 @@ run_test test_rewritten_push_replaces_not_unions "rewritten push: the merge-base
 run_test test_non_ancestor_without_base_runs_full "non-ancestor remote sha with no resolvable base: full suite"
 run_test test_non_ancestor_honours_base_ref "non-ancestor remote sha: PREPUSH_BASE_REF overrides the merge-base ref"
 run_test test_green_run_is_recorded "record: a green run records its SHA, scope and paths (#1606)"
-run_test test_fast_forward_record_covers_the_whole_branch "record: a fast-forward push keeps the earlier coverage"
+run_test test_a_follow_up_push_records_only_its_own_paths "record: a follow-up push claims only what it tested"
+run_test test_a_rewritten_push_drops_the_old_record "record: a rewritten push drops the old record"
+run_test test_only_branches_are_recorded "record: a tag push records nothing"
+run_test test_a_run_with_a_skipped_gate_is_not_recorded "record: none when a gate skipped"
+run_test test_skips_ok_names_real_stages "record: every SKIPS_OK label is a real stage"
 run_test test_red_run_is_not_recorded "record: a red run leaves none"
 run_test test_untested_tree_is_not_recorded "record: none when the suite did not run on the pushed commit"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"

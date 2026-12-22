@@ -183,12 +183,13 @@ The PR for #1606 touches `.github/`, so it runs full and cannot supply a row.
 The first PR opened after it merges can (D9).
 
 "Before" is attempt 1 of two narrowed runs, measured 2026-12-22 for the issue.
-Runner-minutes were not recorded for them:
+Runner-minutes come from the recipe above on `attempts/1/jobs`, skipped jobs
+left out:
 
 | run | attempt 1 mode | wall | runner-min |
 | --- | --- | ---: | ---: |
-| 51103512779 | narrowed | 730 s | not recorded |
-| 51111724861 | narrowed | 366 s | not recorded |
+| 51103512779 | narrowed | 730 s | 11.7 |
+| 51111724861 | narrowed | 366 s | 15.0 |
 
 "After", from the recipe above run on **attempt 1 only**
 (`/actions/runs/<ID>/attempts/1/jobs`). Attempt 2 is the merge step's full run

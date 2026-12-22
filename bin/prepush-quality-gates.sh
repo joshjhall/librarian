@@ -44,8 +44,10 @@
 # AFTER A GREEN RUN it records the pass on the remote (#1606, $1 = the remote's
 # name, from lefthook), so the PR's first CI attempt can skip repeating it. See
 # bin/prepush-record.sh. Only when what ran IS what is pushed: HEAD is the
-# pushed sha and the tree was clean before and after. A record that cannot be
-# written costs a repeated CI run and never fails the push.
+# pushed sha and the tree was clean before and after. And only when no gate
+# skipped (exit 77), bar SKIPS_OK below: the suite is green over a gate that did
+# not run, but CI must not reuse that. A record that cannot be written costs a
+# repeated CI run and never fails the push.
 # LIBRARIAN_PREPUSH_RECORD=0 turns it off.
 #
 # PREPUSH_RUN_ALL overrides the runner path (tests stub it).
@@ -80,32 +82,51 @@ is_zero() {
 # (untracked files count: the suite walks the tree). Otherwise print nothing.
 clean_head() {
     local st
-    st="$(git -C "$ROOT" status --porcelain 2>/dev/null)" && [ -z "$st" ] || return 0
+    st="$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null)" && [ -z "$st" ] || return 0
     git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || return 0
 }
 tested_head="$(clean_head)"
 
+# SKIPS_OK — stages whose skip does not stop a pass being recorded, one label per
+# line exactly as tests/shards/ spells it. The first two skip in CI's own legs as
+# well. agnix is best-effort there: a failed install skips the gate and CI stays
+# green. Any other skipped stage is one a CI leg would have run.
+SKIPS_OK="repo-baseline pins agree with the containers build
+gitleaks config allowlist
+agnix error-free"
+
+# run-all.sh appends the label of every skipped stage here.
+skip_log="$(command mktemp "${TMPDIR:-/tmp}/prepush-skips.XXXXXX")" || skip_log=""
+list=""
+trap 'command rm -f ${skip_log:+"$skip_log"} ${list:+"$list"}' EXIT
+
 # record_pass <full|narrowed> <paths file> — after a green run, one record per
 # pushed branch whose tip is the commit the suite ran on. Always returns 0.
 record_pass() {
-    local lref lsha rref rsha
-    local prev=()
+    local lref lsha rref rsha skipped
     [ "${LIBRARIAN_PREPUSH_RECORD:-1}" != "0" ] || return 0
     [ -n "$REMOTE" ] && git -C "$ROOT" remote get-url "$REMOTE" >/dev/null 2>&1 || return 0
     if [ -z "$tested_head" ] || [ "$(clean_head)" != "$tested_head" ]; then
         command printf 'quality-gates: pass not recorded for CI — the working tree is not a clean checkout of HEAD\n'
         return 0
     fi
+    if [ -z "$skip_log" ] || [ ! -r "$skip_log" ]; then
+        command printf 'quality-gates: pass not recorded for CI — cannot tell whether a gate was skipped\n'
+        return 0
+    fi
+    skipped="$(SKIPS_OK="$SKIPS_OK" command awk '
+        BEGIN { n = split(ENVIRON["SKIPS_OK"], a, "\n"); for (i = 1; i <= n; i++) fine[a[i]] = 1 }
+        NF && !($0 in fine) && !seen[$0]++ { printf "%s%s", sep, $0; sep = "; " }' "$skip_log")"
+    if [ -n "$skipped" ]; then
+        command printf 'quality-gates: pass not recorded for CI — did not run here: %s\n' "$skipped"
+        return 0
+    fi
+    # shellcheck disable=SC2034  # lref and rsha are positional
     while read -r lref lsha rref rsha; do
         [ "$lsha" = "$tested_head" ] || continue
         case "$rref" in refs/heads/*) ;; *) continue ;; esac
-        prev=()
-        # The range began at the old remote tip only on a fast-forward.
-        if ! is_zero "$rsha" && git -C "$ROOT" merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then
-            prev=(--prev-sha "$rsha")
-        fi
         bash "$ROOT/bin/prepush-record.sh" write --remote "$REMOTE" --branch "${rref#refs/heads/}" \
-            --sha "$lsha" --scope "$1" --paths "$2" ${prev[@]+"${prev[@]}"} || :
+            --sha "$lsha" --scope "$1" --paths "$2" || :
     done <<<"$refs"
     return 0
 }
@@ -113,7 +134,7 @@ record_pass() {
 run_full() {
     command printf 'quality-gates: FULL SUITE — %s\n' "$1"
     # shellcheck disable=SC2086  # mode is empty or one flag
-    bash "$RUN_ALL" $mode || return $?
+    LIBRARIAN_SKIP_LOG="$skip_log" bash "$RUN_ALL" $mode || return $?
     record_pass full /dev/null
 }
 
@@ -196,7 +217,6 @@ list="$(command mktemp "${TMPDIR:-/tmp}/prepush-changed.XXXXXX")" || {
     run_full "cannot create a temp file for the change list"
     exit $?
 }
-trap 'command rm -f "$list"' EXIT
 
 # Called in THIS shell (redirected, not inside $(...)) so the `why` it sets on
 # failure survives to name the reason.
@@ -210,5 +230,5 @@ command printf '%s\n' "$sorted" >"$list"
 command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
     "$(command awk 'NF' "$list" | command wc -l | command tr -d ' ')"
 # shellcheck disable=SC2086  # mode is empty or one flag
-bash "$RUN_ALL" $mode --changed-files "$list" || exit $?
+LIBRARIAN_SKIP_LOG="$skip_log" bash "$RUN_ALL" $mode --changed-files "$list" || exit $?
 record_pass narrowed "$list"

@@ -1106,6 +1106,28 @@ test_skipped_stage_reaches_the_step_summary() {
         "the summary names WHICH gate did not run"
 }
 
+test_skip_log_names_each_skipped_stage() {
+    # The pre-push hook reads this file before recording a pass for CI (#1606).
+    local log="$WORKDIR/skip-log" seen="$WORKDIR/stage-env"
+    : >"$log"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGITHUB_STEP_SUMMARY LIBRARIAN_SKIP_LOG="$log" \
+        "$REAL_BASH" -c '
+            set -u
+            eval "$(command sed -n "/^SKIP_EXIT_CODE=/p" "$1")"
+            eval "$(command sed -n "/^_skip_log=/p; /^unset LIBRARIAN_SKIP_LOG/p" "$1")"
+            eval "$(command sed -n "/^note_skip_in_step_summary() {/,/^}/p" "$1")"
+            eval "$(command sed -n "/^run_stage() {/,/^}/p" "$1")"
+            rc=0
+            run_stage "Green" "$2" -c "echo \"\${LIBRARIAN_SKIP_LOG:-unset}\" >\"$3\""
+            run_stage "Skipped one" "$2" -c "exit 77"
+            run_stage "Red" "$2" -c "exit 1"
+            run_stage "Skipped two" "$2" -c "exit 77"
+        ' _ "$RUN_ALL" "$REAL_BASH" "$seen" >/dev/null 2>&1
+    assert_equals "Skipped one
+Skipped two" "$(command cat "$log")" "exactly the skipped stages are logged"
+    assert_equals "unset" "$(command cat "$seen")" "a stage cannot see the log, so a fixture runner cannot write to it"
+}
+
 test_repeated_skips_share_one_header() {
     local summary written headers
     summary="$WORKDIR/summary-many.md"
@@ -1331,6 +1353,8 @@ test_sliced_notifier_survives_set_u_without_the_init() {
         "the sliced notifier really wrote its row (not a vacuous pass)"
 }
 
+run_test test_skip_log_names_each_skipped_stage \
+    "run_stage logs each skipped stage for the pre-push hook (#1606)"
 run_test test_repeated_skips_share_one_header \
     "run_stage: repeated skips share one section header"
 run_test test_passing_and_failing_stages_add_nothing \

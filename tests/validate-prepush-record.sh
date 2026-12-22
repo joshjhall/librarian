@@ -127,22 +127,11 @@ test_full_scope_covers_everything() {
     assert_contains "$(covers feature/x "$SHA1" "$ABC")" "rc=0" "a full pass covers any path"
 }
 
-test_fast_forward_chains_coverage() {
-    write feature/x "$SHA1" narrowed "$AB" >/dev/null
-    write feature/x "$SHA2" narrowed "$C" --prev-sha "$SHA1" >/dev/null
-    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=0" "the new record carries the previous paths"
-
-    write feature/x "$SHA2" narrowed "$C" --prev-sha "$SHA1" >/dev/null
-    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=1" \
-        "a previous record for another SHA (here SHA2 itself) is not carried"
-
+test_a_new_record_replaces_the_old_one() {
     write feature/x "$SHA1" full "$EMPTY" >/dev/null
-    write feature/x "$SHA2" narrowed "$C" --prev-sha "$SHA1" >/dev/null
-    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=0" "a previous FULL pass carries as full"
-
-    write feature/x "$SHA1" narrowed "$AB" >/dev/null
     write feature/x "$SHA2" narrowed "$C" >/dev/null
-    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=1" "without --prev-sha nothing is carried"
+    assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "the new record covers its own paths"
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=1" "and carries nothing from an earlier SHA, even a full pass"
 }
 
 test_write_does_not_run_the_pre_push_hook() {
@@ -197,7 +186,7 @@ run_test test_round_trip "round trip: write, then covers from another clone"
 run_test test_doubt_is_not_covered "covers: wrong SHA, missing path, no record, empty list, dead remote are all 1"
 run_test test_malformed_record_is_not_covered "covers: a malformed or forged-looking record is 1"
 run_test test_full_scope_covers_everything "covers: a full pass covers any path"
-run_test test_fast_forward_chains_coverage "write: --prev-sha carries coverage only from exactly that SHA"
+run_test test_a_new_record_replaces_the_old_one "write: a new record carries no coverage from an earlier SHA"
 run_test test_write_does_not_run_the_pre_push_hook "write: does not re-enter the pre-push hook"
 run_test test_write_deletes_only_records_of_gone_branches "write: deletes records of gone branches, nothing else"
 run_test test_write_failure_is_reported "write: a failure is exit 1 with a reason"

@@ -148,8 +148,9 @@ jobs:
             --record-remote origin --record-branch "$HEAD_REF"
 
   # Runs INSTEAD of the shard legs on mode=prepush (#1606): the pusher's
-  # pre-push hook already passed the narrowed selection on this exact head, so
-  # the legs would repeat it. Only the shard manifest is checked here; manifests,
+  # pre-push hook already passed the stages for these paths on this exact head.
+  # The legs would add only the merge with a newer main, which the full run
+  # before the merge covers. Only the shard manifest is checked here; manifests,
   # action pins and the BSD probe have their own jobs.
   #
   # THE NAME IS READ BY MACHINES. ci-full-run.sh and ci-full-label.yml learn from
