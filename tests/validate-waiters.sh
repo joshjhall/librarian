@@ -156,6 +156,7 @@ run_fragment_test test_merge_batch_tool_error_keeps_the_report "merge batch: exi
 run_fragment_test test_merge_batch_reads_all_before_merging "merge batch: every MR is read before the first merge"
 run_fragment_test test_merge_batch_tool_errors "merge batch: tool errors -> 3, never waiting"
 run_fragment_test test_merge_batch_refuses_bad_files "merge batch: bad batch files -> 2"
+run_fragment_test test_merge_batch_merged_out_fails_after_the_merge "merge batch: an unrecorded merge -> 3"
 run_fragment_test test_merge_batch_usage "merge batch: usage errors -> 2"
 run_fragment_test test_merge_batch_stops_merging_when_killed "merge batch: a killed run stops merging"
 run_fragment_test test_merged_batch_passed "merged batch: pipeline and deploy green -> 0"

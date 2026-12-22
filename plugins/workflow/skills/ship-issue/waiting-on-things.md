@@ -116,7 +116,9 @@ unless you run from a checkout on the same instance.
   `closed`. A `head-moved` line with `merge_sha=` was merged at a commit you did
   not review: check it by hand. The merge is pinned to the expected sha, so GitLab refuses a head
   that moved. An MR that does not target the default branch is `skipped-blocked`
-  unless you pass `--any-target`. Source branches are kept: delete them after the verifier passes.
+  unless you pass `--any-target`. An MR from a fork can be green on pipelines that
+  ran in the fork: check who controls that CI before you list one.
+  Source branches are kept: delete them after the verifier passes.
   Exit 1 means at least one MR was not merged. Read the lines and report which.
 - **`wait-merged-batch.sh --file FILE --level L [--deploy-stage NAME]
   [--deploy-job NAME]… [--require-deploy]`**: FILE is what `--merged-out` wrote
@@ -131,7 +133,8 @@ unless you run from a checkout on the same instance.
 
 Both print one line per state change and end with a `summary=batch …` line, even
 on exit 3. After any exit, re-run `merge-when-green.sh` with the **same file**:
-it recognizes what it already merged. If no MR merged, the `--merged-out` file is
+it recognizes what it already merged, and adds to the same `--merged-out` file.
+Use a new `--merged-out` path for each batch. If no MR merged, that file is
 empty, and the verifier refuses it.
 
 Something none of these covers is a new waiter on `wait-loop.sh`, not a loop in

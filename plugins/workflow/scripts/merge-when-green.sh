@@ -16,8 +16,10 @@
 #                 group/name or a numeric id, expected_sha the 40-hex commit that
 #                 was REVIEWED. A blank, malformed or duplicate line refuses the
 #                 whole file (exit 2) before anything is contacted.
-#   --merged-out  write `project merge_sha` per merged MR: the input of
-#                 wait-merged-batch.sh. Rewritten from scratch by each run.
+#   --merged-out  add `project merge_sha` per merged MR: the input of
+#                 wait-merged-batch.sh. Lines already there are kept, because a
+#                 re-run can find an MR it merged earlier at a rewritten head and
+#                 no longer vouch for it. Use a new file for each batch.
 #   --any-target  also merge an MR whose target is not the project's default
 #                 branch. Off by default: the sha pin does not cover a retarget
 #                 after the review, and wait-merged-batch.sh reads only the
@@ -49,7 +51,8 @@
 # pipeline for the sha, a re-run replacing the run before it, AND the MR's head pipeline,
 # which may be a merged-results or train pipeline on a synthetic commit. An MR
 # with no pipeline for the sha itself (none at all, or merged-results only)
-# waits to the ceiling.
+# waits to the ceiling. As in GitLab's own check, an MR from a fork can be green
+# on pipelines that ran in the fork, under its owner's CI settings.
 #
 # The merge call always carries `sha=`, so GitLab itself refuses a head that moves
 # after the last read, and `should_remove_source_branch=false`: the branch stays
@@ -127,7 +130,7 @@ wl_is_pos_int "$MERGE_TIMEOUT" ||
 gb_load mr
 if [ -n "$merged_out" ]; then
     [ ! "$merged_out" -ef "$GB_FILE" ] || wl_die_usage "--merged-out would overwrite the batch file"
-    { command printf '' >"$merged_out"; } 2>/dev/null ||
+    { command printf '' >>"$merged_out"; } 2>/dev/null ||
         wl_die_usage "cannot write --merged-out '$merged_out'"
 fi
 

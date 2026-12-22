@@ -101,7 +101,8 @@ test_merge_batch_merged() {
         "$(command printf '%s\n' "$OUT" | command tail -n 1)" "the summary is the last line"
     assert_contains "$(mg_calls)" "sha=$MG_SHA --field should_remove_source_branch=false" \
         "the merge is pinned and keeps the source branch"
-    assert_equals "grp/app $MG_LAND" "$(command cat "$WF_FX/merged")" "--merged-out is rewritten, and feeds wait-merged-batch.sh"
+    assert_equals "grp/old $MG_OTHER"$'\n'"grp/app $MG_LAND" "$(command cat "$WF_FX/merged")" \
+        "--merged-out feeds wait-merged-batch.sh, and keeps an earlier run's lines"
 }
 
 test_merge_batch_skipped_red() {
@@ -489,6 +490,23 @@ test_merge_batch_refuses_bad_files() {
     : >"$WF_FX/batch"
     run_mg
     assert_exit 2 "$RC" "an empty file is refused, never an empty success"
+}
+
+# The merge has landed by then, so losing its line must be loud: the verifier
+# would never look at it.
+test_merge_batch_merged_out_fails_after_the_merge() {
+    mg_ready
+    command mkdir "$WF_FX/hook"
+    command cat >"$WF_FX/hook/glab" <<'HOOK'
+#!/usr/bin/env bash
+case "$*" in *"--method PUT"*) rm -f "$WF_FX/merged" && mkdir "$WF_FX/merged" ;; esac
+exec "$WF_REAL_STUB" "$@"
+HOOK
+    command chmod +x "$WF_FX/hook/glab"
+    WF_REAL_STUB="$WF_STUB_BIN/glab" WF_PATH="$WF_FX/hook:$WF_STUB_BIN:$PATH" run_mg --merged-out "$WF_FX/merged"
+    assert_exit 3 "$RC" "a merge that could not be recorded -> 3"
+    assert_contains "$OUT" "state=merged merge_sha=$MG_LAND" "the merge is still reported"
+    assert_contains "$ERR" "could not write --merged-out" "and the lost line is named"
 }
 
 test_merge_batch_usage() {

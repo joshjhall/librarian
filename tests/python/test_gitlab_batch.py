@@ -9,6 +9,9 @@ exit 3, and neither is ever "still waiting". The two tools' own CLI contract
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+import sys
 
 import pytest
 from conftest import load_tool
@@ -392,3 +395,12 @@ def test_an_unexpected_error_is_exit_3(monkeypatch, run_main):
     rc, _, err = run_main(gb, ["mr"])
     assert rc == 3
     assert "unexpected error" in err
+
+
+def test_a_missing_sibling_is_exit_3(tmp_path):
+    alone = shutil.copy(gb.__file__, tmp_path)
+    run = subprocess.run(
+        [sys.executable, "-I", alone, "mr"], capture_output=True, text=True
+    )
+    assert run.returncode == 3
+    assert "cannot load gitlab-pipelines.py" in run.stderr
