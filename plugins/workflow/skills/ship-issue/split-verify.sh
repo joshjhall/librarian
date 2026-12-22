@@ -153,16 +153,16 @@ awk_lib() {
         }
         return out line
     }
-    # fold_line: LINE as a segmenter should read it. Where an item starts on the
-    # line that closes a multi-line attribute, that line reads as if the attribute
-    # had been written on one line (#1612). The awk half of fold_attributes() in
-    # the .py primaries, which carries the reasoning. It is STREAMING: call it once
-    # on every line of one file, in order, before any function below reads the
-    # line. The open attribute is held in fold_head, fold_mark, fold_depth,
-    # fold_col (the column its line starts at) and fold_close, where a backslash
-    # stands for the end of a string with escapes.
+    # fold_line: line number I as a segmenter should read it. Where an item starts
+    # on the line that closes a multi-line attribute, that line reads as if the
+    # attribute had been written on one line (#1612), and fold_done is set. It is
+    # STREAMING and only fold_lines() calls it. The open attribute is held in
+    # fold_from (the line it opened on), fold_head, fold_mark, fold_depth, fold_col
+    # (the column its line starts at) and fold_close, where a backslash stands for
+    # the end of a string with escapes.
     # Read content (blank and comment counts) from the original line.
-    function fold_line(line, lang,   rest, tok, text, n, was_open, opener, col) {
+    function fold_line(line, lang, i,   rest, tok, text, n, was_open, opener, col) {
+        fold_done = 0
         if (lang != "rs" && lang != "swift") return line
         opener = (lang == "swift") ? "@" : "#["
         col = match(line, /[^ \t]/)
@@ -170,7 +170,7 @@ awk_lib() {
         if (fold_depth && line !~ /^[ \t]/ && is_unit_header(line, lang)) fold_depth = 0
         if (!fold_depth) {
             if (!index(line, opener)) return line
-            fold_head = ""; fold_close = ""; fold_col = col
+            fold_head = ""; fold_close = ""; fold_col = col; fold_from = i
         }
         was_open = fold_depth
         rest = line
@@ -225,7 +225,23 @@ awk_lib() {
         tok = substr(fold_head rest, fold_mark + 1)
         sub(/^[ \t\r]+/, "", tok)
         if (tok == "" || tok ~ /^\/[\/*]/) return line
+        fold_done = 1
         return fold_head rest
+    }
+    # fold_lines: fill V[1..N] with the lines L[1..N] as a segmenter should read
+    # them. The awk half of read_attributes() in the .py primaries, which carries
+    # the reasoning. fold_open[i] is the line on which the attributes closed by the
+    # folded line i opened, and is unset for every other line.
+    function fold_lines(L, V, n, lang,   i, k) {
+        fold_depth = 0; fold_col = 0; fold_from = 0
+        fold_head = ""; fold_close = ""
+        split("", fold_open)
+        for (i = 1; i <= n; i++) {
+            V[i] = fold_line(L[i], lang, i)
+            if (!fold_done) continue
+            fold_open[i] = fold_from
+            for (k = fold_from + 1; k < i; k++) if (V[k] !~ /^[ \t]/) V[k] = " " V[k]
+        }
     }
     function is_unit_header(line, lang) {
         line = bare_attributes(line, lang)
@@ -470,8 +486,9 @@ production_loc() {
         nu = 0
         pending_test = 0
         if (lang != "" && lang != "md") {
+            fold_lines(L, V, total, lang)
             for (i = 1; i <= total; i++) {
-                line = V[i] = fold_line(L[i], lang)
+                line = V[i]
                 # Table-driven since #728 (was hardcoded to rs). Same
                 # header-first ordering as the two scanners: a one-line
                 # @Test func must still register as a unit, since the whole job
@@ -563,8 +580,9 @@ production_loc() {
 unit_names() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
     LC_ALL=C command awk -v lang="$2" -v supply="${3:-}" "$(awk_lib)
+$SV_FOLD_AWK
 $SV_KIND_AWK"'
-    BEGIN { load_kinds(ARGV[1], lang) }
+    BEGIN { load_kinds(ARGV[1], lang); load_folded(ARGV[1], lang) }
     (kunk && supply != "") || kind[FNR] == "s" { next }
     {
         # SECOND segmenter loop in this file — production_loc() above has its
@@ -576,7 +594,7 @@ $SV_KIND_AWK"'
         # a phantom unit. Without the last one this loop counted 3 units where
         # production_loc() and the python port counted 2 — caught as a parity
         # failure ([[harden-one-knob-grep-every-sibling]]).
-        $0 = fold_line($0, lang)
+        if (FNR in V) $0 = V[FNR]
         is_hdr = is_unit_header($0, lang)
         pending = attr_pending($0, lang, is_hdr, pending)
         if (!is_hdr) next
@@ -638,6 +656,17 @@ function box_ends(line, lang,   closes, t, q) {
     exit 2
 }
 
+# SV_FOLD_AWK — load_folded(FILE, LANG) fills V[line number] with FILE as a
+# segmenter should read it (fold_lines() in the shared region, #1612). Only rs and
+# swift have attributes to fold, so for any other language V stays empty.
+SV_FOLD_AWK='
+function load_folded(file, lang,   line, n, raw) {
+    if (lang != "rs" && lang != "swift") return
+    while ((getline line < file) > 0) raw[++n] = line
+    close(file)
+    fold_lines(raw, V, n, lang)
+}'
+
 # test_container_members FILE LANG — `container<TAB>member` for every unit
 # nested inside a test CONTAINER: an inline Rust test MODULE (#1497), a py
 # `class Test…`, or a Swift XCTestCase class (#1509). Mirrors
@@ -654,8 +683,9 @@ test_container_members() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK
+$SV_FOLD_AWK
 $SV_KIND_AWK"'
-    BEGIN { load_kinds(ARGV[1], lang) }
+    BEGIN { load_kinds(ARGV[1], lang); load_folded(ARGV[1], lang) }
     # Each member is keyed by its full ancestor chain (#1536): sd/si/sn is the
     # stack of open ancestors, outermost first, popped while its top is as deep
     # or deeper than the member. Mixed tab/space member indents make that
@@ -667,7 +697,7 @@ $SV_KIND_AWK"'
         mtab = 0; msp = 0; sd = 0
     }
     {
-        $0 = fold_line($0, lang)
+        if (FNR in V) $0 = V[FNR]
         if (box != "" && box_ends($0, lang)) { flush(); box = "" }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
@@ -724,8 +754,9 @@ $SV_KIND_AWK"'
 nested_units() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
+$SV_FOLD_AWK
 $SV_KIND_AWK"'
-    BEGIN { load_kinds(ARGV[1], lang) }
+    BEGIN { load_kinds(ARGV[1], lang); load_folded(ARGV[1], lang) }
     kunk || kind[FNR] == "s" { next }
     # Keys are buffered per unit and printed when its block closes, unless its
     # header indents mixed tabs and spaces. sd/si/sn is the ancestor stack.
@@ -734,7 +765,7 @@ $SV_KIND_AWK"'
         nk = 0; sd = 0; utab = 0; usp = 0
     }
     {
-        $0 = fold_line($0, lang)
+        if (FNR in V) $0 = V[FNR]
         if ($0 !~ /^[ \t]/) {
             if (is_unit_header($0, lang)) {
                 nm = unit_name($0, lang)
@@ -808,9 +839,10 @@ test_container_body() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK
+$SV_FOLD_AWK
 $SV_KIND_AWK
 $SV_SIG_AWK"'
-    BEGIN { load_kinds(ARGV[1], lang) }
+    BEGIN { load_kinds(ARGV[1], lang); load_folded(ARGV[1], lang) }
     # scan_attributes(): mirrors the .py helper (depth after LINE, or -1 when
     # it holds more than attributes). LINE and D are by-value copies.
     function scan_attributes(line, lang, d,   i, c) {
@@ -856,29 +888,29 @@ $SV_SIG_AWK"'
     {
         # Headers are read from the folded line (#1612), content from RAW.
         raw = $0
-        $0 = fold_line(raw, lang)
+        if (FNR in V) $0 = V[FNR]
         if (box != "" && box_ends($0, lang)) { end_run(held); box = "" }
         is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
         # Before the run branch, which can consume the line: an attribute held
         # in a run still marks its unit.
         pending = attr_pending($0, lang, is_hdr, pending)
         if (run) {
-            # A folded header line closes the attribute the run is still in,
-            # which was last seen to open after CUT held lines. A bracket quoted
-            # in an earlier one leaves depth above 0, so depth cannot tell.
-            if (is_hdr) end_run(depth == 0 ? 0 : ($0 != raw ? cut : held))
+            # A folded header line closes the attribute the run is still in. A
+            # bracket quoted in an earlier one leaves depth above 0, so depth
+            # cannot tell where that one opened, but fold_open can.
+            if (is_hdr) end_run(depth == 0 ? 0 : !(FNR in fold_open) ? held : fold_open[FNR] > run ? held_at[fold_open[FNR]] : 0)
             else {
-                if (depth > 0 && raw ~ /^(@|#\[)/) cut = held
+                held_at[FNR] = held
                 after = (depth > 0 || opens_run(raw, lang)) ? scan_attributes(raw, lang, depth) : -1
                 if (after >= 0) { depth = after; buffer_line(raw, lang); next }
                 end_run(held)
             }
         }
-        if ($0 !~ /^[ \t]/) {
+        # A header may close on an indented line, so RAW alone cannot tell.
+        if (is_hdr || raw !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             if (box != "" && !hdrwrap && opens_run(raw, lang)) {
-                run = 1
-                cut = 0
+                run = FNR
                 depth = scan_attributes(raw, lang, 0)
                 buffer_line(raw, lang)
                 next

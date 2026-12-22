@@ -688,6 +688,8 @@ swift|@Test with an extended string marks its item|2|3|@Test(\n    #"a " )"#\n) 
 swift|an XCTest function on the closing line is a test|2|3|@available(\n    iOS 17, *\n) func testIt() {\n    y()\n}
 swift|@available on a struct is a production unit|3|0|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
 swift|a modifier before a wrapped attribute is a production unit|3|0|public @available(\n    iOS 17, *\n) final class Foo {\n    y()\n}
+swift|@Test above a wrapped attribute with unindented arguments marks the item|2|3|@Test\n@available(\niOS 17, *\n) func t() {\n    y()\n}
+swift|@Test above an unindented wrapped attribute with its item on the next line is unchanged|3|0|@Test\n@available(\niOS 17, *\n)\nfunc t() {\n    y()\n}
 swift|@Test on a non-unit item marks nothing after it|2|0|@Test(\n    "n"\n) nonisolated func t() {\n    y()\n}
 swift|@Test with its item on the next line is unchanged|2|3|@Test(\n    "n"\n)\nfunc t() {\n    y()\n}
 swift|@Test with a comment after its closer is unchanged|2|3|@Test(\n    "n"\n) // why\nfunc t() {\n    y()\n}
@@ -698,6 +700,8 @@ swift|a commented-out attribute does not hide the next one|2|3|/*\n@Test(\n*/\n@
 swift|an attribute that never closes loses no later unit|3|0|@available(\nstruct Foo {\n    y()\n}
 rs|cfg(test) marks the item on the closing line|2|5|#[cfg(test)] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
 rs|test marks the item on the closing line|2|3|#[test] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
+rs|test above a wrapped attribute with unindented arguments marks the item|2|3|#[test]\n#[allow(\ndead_code\n)] fn t() {\n    y();\n}
+rs|cfg(test) above a wrapped attribute with unindented arguments marks the item|2|6|#[cfg(test)]\n#[allow(\ndead_code\n)] fn t() {\n    y();\n}
 rs|a wrapped cfg(test) marks its item|2|3|#[cfg(\n    test\n)] mod t {\n    y();\n}
 rs|a bracket on a line of its own closes the attribute|2|6|#[cfg(test)] #[allow(\n    dead_code\n)\n] fn t() {\n    y();\n}
 rs|a nested bracket does not close the attribute|2|3|#[test] #[case(\n    [1, 2]\n)] fn t() {\n    y();\n}

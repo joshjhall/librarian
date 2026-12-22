@@ -436,16 +436,16 @@ while IFS= read -r file; do
         }
         return out line
     }
-    # fold_line: LINE as a segmenter should read it. Where an item starts on the
-    # line that closes a multi-line attribute, that line reads as if the attribute
-    # had been written on one line (#1612). The awk half of fold_attributes() in
-    # the .py primaries, which carries the reasoning. It is STREAMING: call it once
-    # on every line of one file, in order, before any function below reads the
-    # line. The open attribute is held in fold_head, fold_mark, fold_depth,
-    # fold_col (the column its line starts at) and fold_close, where a backslash
-    # stands for the end of a string with escapes.
+    # fold_line: line number I as a segmenter should read it. Where an item starts
+    # on the line that closes a multi-line attribute, that line reads as if the
+    # attribute had been written on one line (#1612), and fold_done is set. It is
+    # STREAMING and only fold_lines() calls it. The open attribute is held in
+    # fold_from (the line it opened on), fold_head, fold_mark, fold_depth, fold_col
+    # (the column its line starts at) and fold_close, where a backslash stands for
+    # the end of a string with escapes.
     # Read content (blank and comment counts) from the original line.
-    function fold_line(line, lang,   rest, tok, text, n, was_open, opener, col) {
+    function fold_line(line, lang, i,   rest, tok, text, n, was_open, opener, col) {
+        fold_done = 0
         if (lang != "rs" && lang != "swift") return line
         opener = (lang == "swift") ? "@" : "#["
         col = match(line, /[^ \t]/)
@@ -453,7 +453,7 @@ while IFS= read -r file; do
         if (fold_depth && line !~ /^[ \t]/ && is_unit_header(line, lang)) fold_depth = 0
         if (!fold_depth) {
             if (!index(line, opener)) return line
-            fold_head = ""; fold_close = ""; fold_col = col
+            fold_head = ""; fold_close = ""; fold_col = col; fold_from = i
         }
         was_open = fold_depth
         rest = line
@@ -508,7 +508,23 @@ while IFS= read -r file; do
         tok = substr(fold_head rest, fold_mark + 1)
         sub(/^[ \t\r]+/, "", tok)
         if (tok == "" || tok ~ /^\/[\/*]/) return line
+        fold_done = 1
         return fold_head rest
+    }
+    # fold_lines: fill V[1..N] with the lines L[1..N] as a segmenter should read
+    # them. The awk half of read_attributes() in the .py primaries, which carries
+    # the reasoning. fold_open[i] is the line on which the attributes closed by the
+    # folded line i opened, and is unset for every other line.
+    function fold_lines(L, V, n, lang,   i, k) {
+        fold_depth = 0; fold_col = 0; fold_from = 0
+        fold_head = ""; fold_close = ""
+        split("", fold_open)
+        for (i = 1; i <= n; i++) {
+            V[i] = fold_line(L[i], lang, i)
+            if (!fold_done) continue
+            fold_open[i] = fold_from
+            for (k = fold_from + 1; k < i; k++) if (V[k] !~ /^[ \t]/) V[k] = " " V[k]
+        }
     }
     function is_unit_header(line, lang) {
         line = bare_attributes(line, lang)
@@ -924,8 +940,9 @@ while IFS= read -r file; do
             }
         } else if (lang != "") {
             pending_test = 0
+            fold_lines(L, V, total, lang)
             for (i = 1; i <= total; i++) {
-                line = V[i] = fold_line(L[i], lang)
+                line = V[i]
                 is_hdr = is_unit_header(line, lang)
                 # An attribute line marks the NEXT unit as test code (Rust
                 # #[test], swift-testing @Test). Table-driven since #728.

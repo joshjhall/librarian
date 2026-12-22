@@ -76,7 +76,7 @@ if _HERE not in sys.path:
 from loc_attributes import (  # noqa: E402
     ATTR_TEST_RE,
     bare_attributes,
-    fold_attributes,
+    read_attributes,
 )
 from loc_engine import UNIT_RE  # noqa: E402
 from py_line_kinds import (  # noqa: E402
@@ -291,7 +291,7 @@ def test_container_body(
     unit_rx = UNIT_RE.get(lang)
     attr_rx = ATTR_TEST_RE.get(lang)
     # Headers are read from the folded lines (#1612), content from LINES.
-    folded = fold_attributes(lines, lang, unit_rx)
+    folded, opened = read_attributes(lines, lang, unit_rx)
 
     def column_zero(line: str) -> bool:
         return line[:1] not in (" ", "\t")
@@ -318,15 +318,10 @@ def test_container_body(
         """(first index after the run opened at I, first index of it that
         decorates a unit): lines before the second are body."""
         depth = scan_attributes(lines[i], lang, 0)
-        # Where the attribute still open was last seen to open. A bracket quoted
-        # in an earlier one leaves DEPTH above 0, so DEPTH alone cannot tell.
-        cut = i
         j = i + 1
         while j < end and not is_header(j):
             if depth == 0 and not opens_run(lines[j]):
                 return j, j
-            if depth and lines[j].startswith(("@", "#[")):
-                cut = j
             after = scan_attributes(lines[j], lang, depth)
             if after < 0:
                 return j, j
@@ -336,8 +331,10 @@ def test_container_body(
             return j, j
         if depth == 0:
             return j, i
-        # A folded header line closes the attribute the run is still in.
-        return j, cut if folded[j] != lines[j] else j
+        # A folded header line closes the attribute the run is still in. A
+        # bracket quoted in an earlier one leaves DEPTH above 0, so DEPTH cannot
+        # tell where that one opened, but OPENED can.
+        return j, max(i, opened[j]) if j in opened else j
 
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])

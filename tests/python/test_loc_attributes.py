@@ -184,9 +184,35 @@ SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
 )
 def test_fold_attributes(la: ModuleType, lang: str, src: str, want: str | None) -> None:
     lines = src.split("\n")
-    folded = la.fold_attributes(lines, lang, None)
-    assert folded[:-1] == lines[:-1]
+    folded, opened = la.read_attributes(lines, lang, None)
+    assert folded == la.fold_attributes(lines, lang, None)
     assert folded[-1] == (lines[-1] if want is None else want)
+    # Only the lines between the opening and the closing one change, and only at
+    # column zero.
+    start = opened.get(len(lines) - 1, len(lines))
+    assert (want is None) == (not opened)
+    for i, line in enumerate(lines[:-1]):
+        inside = i > start and line[:1] not in (" ", "\t")
+        assert folded[i] == (" " + line if inside else line)
+
+
+@pytest.mark.parametrize(
+    ("lang", "src", "want"),
+    [
+        ("swift", "@Test\n@A(\n1\n) func t()", {3: 1}),
+        ("swift", "@A(\n1\n) @B(\n2\n) func t()", {4: 0}),
+        # The attribute starts after a modifier, or below one that quotes a bracket.
+        ("swift", '@A("(")\nx\npublic @B(\n1\n) func t()', {4: 2}),
+        ("rs", "/*\n#[a(\n*/\n#[b(\n1\n)] fn t()", {5: 3}),
+        ("rs", "#[a(\n1\n)] fn t() {}\n#[b(\n1\n)] fn u()", {2: 0, 5: 3}),
+        ("rs", "#[a(\n1\n)]\nfn t()", {}),
+        ("py", "@a(\n1\n) def t()", {}),
+    ],
+)
+def test_read_attributes_opening_line(
+    la: ModuleType, lang: str, src: str, want: dict[int, int]
+) -> None:
+    assert la.read_attributes(src.split("\n"), lang, None)[1] == want
 
 
 def test_fold_attributes_restarts_at_a_header(la: ModuleType) -> None:

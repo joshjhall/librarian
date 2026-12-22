@@ -491,6 +491,48 @@ test_item_on_the_line_closing_an_attribute() {
     assert_contains "$VERIFY_OUT" "absent after: tests" \
         "rust: lines dropped between two attributes are lost (#1612)"
 
+    # The same for a wrapped attribute that opens after a modifier, so its line
+    # does not start with one: lines of the class before it are still body.
+    local quoted='@available(*, message: "(")\n' helper='public @B(\n    1\n) func testHelper() {}\n'
+    orig="$WORKDIR/Modifier.swift" kept="$WORKDIR/Modifier-kept.swift" moved="$WORKDIR/Modifier+Moved.swift"
+    command printf "$keeper" >"$kept"
+    command printf "class T: XCTestCase {\n$quoted    func testA() {\n        check(1)\n        check(2)\n    }\n$helper}\n$keeper" >"$orig"
+    command printf "${quoted}func testA() {\n    check(1)\n    check(2)\n}\n$helper" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: lines before a wrapped attribute after a modifier, moved intact, verify (#1612)"
+    command printf "${quoted}func testA() {\n}\n$helper" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: T" \
+        "swift: lines dropped before a wrapped attribute after a modifier are lost (#1612)"
+
+    # A marker above a wrapped attribute with unindented arguments still marks the
+    # module, so its members vouch for it, and a dropped body line is still lost.
+    orig="$WORKDIR/unindented.rs" kept="$WORKDIR/unindented_kept.rs" moved="$WORKDIR/unindented_moved.rs"
+    command printf "fn b() {\n    z();\n}\n" >"$kept"
+    command printf "#[cfg(test)]\n#[allow(\ndead_code\n)] mod tests {\n$t_one$cases}\n" >"$orig"
+    command cat "$kept" >>"$orig"
+    command printf "$t_moved$cases" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a module marked above unindented arguments is vouched for by its members (#1612)"
+    command printf "$t_moved" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: lines dropped from that module are lost (#1612)"
+
+    # The closing line may be indented while the attribute, so the header, is not.
+    command printf "#[cfg(test)]\n#[allow(dead_code,\n        unused)] mod tests {\n$t_one$cases}\n" >"$orig"
+    command cat "$kept" >>"$orig"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: lines dropped from a module opened on an indented closing line are lost (#1612)"
+
     # Rust: a marked item that is NOT a unit. Only the LOC figure can tell, and
     # each row fails when a different read of the folded line is dropped: the
     # marker itself, the item that spends it, and the block that item opens.
