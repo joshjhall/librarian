@@ -162,7 +162,10 @@ read_record() {
             return 1
             ;;
     esac
-    command printf '%s\n' "$body" | command sed '1,4d' | command awk 'NF' | LC_ALL=C command sort -u >"$REC_PATHS"
+    command printf '%s\n' "$body" | command sed '1,4d' | command awk 'NF' | LC_ALL=C command sort -u >"$REC_PATHS" || {
+        why="cannot read the recorded paths"
+        return 1
+    }
 }
 
 TMP="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-record.XXXXXX")" || {
@@ -172,7 +175,11 @@ TMP="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-record.XXXXXX")" || {
 trap 'command rm -rf "$TMP"' EXIT
 REC_PATHS="$TMP/recorded"
 WANT="$TMP/want"
-command awk 'NF' "$PATHS" | LC_ALL=C command sort -u >"$WANT"
+# A list cut short here would read as covered.
+command awk 'NF' "$PATHS" | LC_ALL=C command sort -u >"$WANT" || {
+    command printf 'prepush-record: cannot build the path list\n'
+    exit 1
+}
 
 if [ "$CMD" = covers ]; then
     if ! read_record; then

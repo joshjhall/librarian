@@ -138,9 +138,10 @@ mb="$(git -C "$ROOT" merge-base "$BASE" "$HEAD" 2>/dev/null)" && [ -n "$mb" ] ||
 
 raw="$(git -C "$ROOT" diff --no-renames --name-only "$BASE...$HEAD" 2>/dev/null)" ||
     full "range undecidable: git diff $BASE...$HEAD failed"
-sorted="$(command printf '%s\n' "$raw" | command awk 'NF' | LC_ALL=C command sort -u)"
+sorted="$(command printf '%s\n' "$raw" | command awk 'NF' | LC_ALL=C command sort -u)" ||
+    full "cannot build the changed-path list"
 [ -n "$sorted" ] || full "empty change range $mb...$HEAD (nothing to map)"
-command printf '%s\n' "$sorted" >"$OUT"
+command printf '%s\n' "$sorted" >"$OUT" || full "cannot write the changed-path list"
 count="$(command printf '%s\n' "$sorted" | command awk 'END { print NR }')"
 
 # The shard manifest is run-all.sh's column-0 `SHARDS="..."` assignment. Read

@@ -106,6 +106,21 @@ test_doubt_is_not_covered() {
     assert_contains "$out" "cannot list" "and says why"
 }
 
+test_a_cut_short_path_list_is_not_covered() {
+    # A sort that dies after one line shortens both lists to the same path.
+    local out
+    write feature/x "$SHA1" narrowed "$A" >/dev/null
+    command mkdir -p "$SANDBOX/badsort"
+    command printf '#!/bin/sh\n"%s" "$@" | "%s" -n 1p\nexit 2\n' "$(command -v sort)" "$(command -v sed)" >"$SANDBOX/badsort/sort"
+    command chmod +x "$SANDBOX/badsort/sort"
+    assert_contains "$(covers feature/x "$SHA1" "$ABC")" "rc=1" "control: the record does not cover the whole list"
+    out="$(PATH="$SANDBOX/badsort:$PATH" covers feature/x "$SHA1" "$ABC")"
+    assert_contains "$out" "rc=1" "a list cut short is not covered"
+    assert_contains "$out" "cannot build the path list" "and the reason says so"
+    out="$(PATH="$SANDBOX/badsort:$PATH" write feature/x "$SHA2" narrowed "$ABC")"
+    assert_contains "$out" "rc=1" "nor is it recorded"
+}
+
 test_malformed_record_is_not_covered() {
     local c out
     # A branch commit parked on the record ref: right place, not a record.
@@ -226,6 +241,7 @@ test_usage_errors_exit_2() {
 
 run_test test_round_trip "round trip: write, then covers from another clone"
 run_test test_doubt_is_not_covered "covers: wrong SHA, missing path, no record, empty list, dead remote are all 1"
+run_test test_a_cut_short_path_list_is_not_covered "covers and write: a path list cut short is 1"
 run_test test_malformed_record_is_not_covered "covers: a malformed or forged-looking record is 1"
 run_test test_full_scope_covers_everything "covers: a full pass covers any path"
 run_test test_a_new_record_replaces_the_old_one "write: a new record carries no coverage from an earlier SHA"
