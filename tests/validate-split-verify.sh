@@ -1175,6 +1175,12 @@ test_column_zero_container_body_is_demanded() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a dropped lone form-feed line is not a loss (#1546)"
+    # ...nor does a lone vertical tab, spelled `\013` in the awk class.
+    command printf 'class TestA:\n    def test_a(self):\n        assert 1 == 1\n\n\013\ndef other():\n    return 1\n' >"$dir/before-vt.py"
+    run_verify "$dir/before-vt.py" "$dir/tests/test_neg.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a dropped lone vertical-tab line is not a loss (#1552)"
     # A column-zero line inside a wrapped header's base list is header.
     command printf 'class TestA(\n# bases\n    Base,\n):\n    def test_a(self):\n        assert 1 == 1\n\n\ndef other():\n    return 1\n' >"$dir/before-wrap.py"
     run_verify "$dir/before-wrap.py" "$dir/tests/test_neg.py"
