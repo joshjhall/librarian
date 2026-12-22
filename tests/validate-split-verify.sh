@@ -2032,6 +2032,112 @@ test_py_statement_dedent_closes_a_member() {
     done
 }
 
+test_py_string_text_is_not_a_unit() {
+    # A column-zero `def` inside a py string defines nothing, so it can neither
+    # stand in for a dropped unit nor be demanded of an intact move (#1569).
+    local dir="$WORKDIR/string-units"
+    command mkdir -p "$dir/tests"
+    local keep='def keep():\n    s = """\n    x\n"""\n    return s\n'
+    local gone='def gone():\n    return 1\n'
+    local other='def other():\n    return 3\n'
+
+    # `gone` survives only as text.
+    command printf "$gone\n\n$keep\n\n$other" >"$dir/before.py"
+    command printf "$keep\n\nDOC = \"\"\"\n$gone\"\"\"\n" >"$dir/a.py"
+    command printf "$other" >"$dir/b.py"
+    run_verify "$dir/before.py" "$dir/a.py" "$dir/b.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "1 top-level unit(s) present before the split are absent after: gone" \
+        "py: def text in a string does not stand in for a dropped unit (#1569)"
+
+    # A result that does not scan cleanly cannot tell text from code, so it
+    # supplies no names.
+    {
+        command cat "$dir/a.py"
+        command printf '\n\nBROKEN = (\n'
+    } >"$dir/a-broken.py"
+    run_verify "$dir/before.py" "$dir/a-broken.py" "$dir/b.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: gone, keep" \
+        "py: an unscannable result supplies no unit names (#1569)"
+
+    # The same text in the ORIGINAL is not demanded: a result never supplies it,
+    # so only the original's own blanking can verify this.
+    command printf "$keep\n\nDOC = \"\"\"\n$gone\"\"\"\n\n\n$other" >"$dir/before-text.py"
+    run_verify "$dir/before-text.py" "$dir/a.py" "$dir/b.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved" \
+        "py: an intact move of a file with def text in a string verifies (#1569)"
+
+    # An original that does not scan keeps demanding its raw names.
+    {
+        command cat "$dir/before.py"
+        command printf '\n\nBROKEN = (\n'
+    } >"$dir/before-broken.py"
+    command printf "$keep\n\n$gone" >"$dir/no-other.py"
+    run_verify "$dir/before-broken.py" "$dir/no-other.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: other" \
+        "py: an unscannable original still demands its units (#1569)"
+
+    # A 3.12 f-string may nest its own quotes. Pairing quotes up instead would
+    # let the stray ones in the comment hide `gone` as text, dropping the demand.
+    local nest='a = f"{"""x"""}"\n'
+    command printf "$nest\n\n$gone\n\n# \"\"\"\n$other" >"$dir/before-fstr.py"
+    command printf "$nest\n\n# \"\"\"\n$other" >"$dir/fstr.py"
+    run_verify "$dir/before-fstr.py" "$dir/fstr.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: gone" \
+        "py: a nested-quote f-string cannot hide a dropped unit (#1569)"
+    # Such a file still scans, so an intact split of one verifies.
+    command printf "$nest\n\n$gone\n\n$other" >"$dir/before-fstr-ok.py"
+    command printf "$nest\n\n$gone" >"$dir/fstr-ok.py"
+    run_verify "$dir/before-fstr-ok.py" "$dir/fstr-ok.py" "$dir/b.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "all 2 top-level unit(s) preserved" \
+        "py: an f-string nesting a plain quote still verifies (#1569)"
+
+    # The text must not end a test container's span either: test_b sits after
+    # it, and nothing else would demand test_b.
+    {
+        command printf 'class TestDoc:\n    def test_a(self):\n        s = """\n'
+        command printf '@mark\ndef fake():\n"""\n        assert s\n\n'
+        command printf '    def test_b(self):\n        assert 2\n'
+    } >"$dir/before-box.py"
+    command printf 'def test_a():\n    s = """\n@mark\ndef fake():\n"""\n    assert s\n' \
+        >"$dir/tests/test_box_dropped.py"
+    {
+        command cat "$dir/tests/test_box_dropped.py"
+        command printf '\n\ndef test_b():\n    assert 2\n'
+    } >"$dir/tests/test_box.py"
+    run_verify "$dir/before-box.py" "$dir/tests/test_box.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "all 1 top-level unit(s) preserved" \
+        "py: a test class holding def text in a string verifies when moved intact (#1569)"
+    run_verify "$dir/before-box.py" "$dir/tests/test_box_dropped.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestDoc" \
+        "py: a test after def text in a string is still demanded (#1569)"
+    # Every line of test_b survives, but nested: only its name can report it.
+    {
+        command cat "$dir/tests/test_box_dropped.py"
+        command printf '\n\ndef outer():\n    def test_b():\n        assert 2\n'
+    } >"$dir/tests/test_box_nested.py"
+    run_verify "$dir/before-box.py" "$dir/tests/test_box_nested.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestDoc" \
+        "py: a member after def text in a string is demanded by name (#1569)"
+    # The text is content: a decorator line in it is not an attribute run.
+    local line
+    for line in '@mark' 'def fake():'; do
+        command grep -vxF -- "$line" "$dir/tests/test_box.py" >"$dir/tests/test_box_text.py"
+        run_verify "$dir/before-box.py" "$dir/tests/test_box_text.py"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: TestDoc" \
+            "py: string text '$line' in a test class is demanded as content (#1569)"
+    done
+}
+
 test_nested_container_members_keep_their_parent() {
     # #1510's nested keying is language-agnostic: py and Swift containers, a
     # three-level Rust module, a deeper-before-first-level member, and a key
@@ -2968,6 +3074,7 @@ run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction 
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
 run_test test_py_nested_method_keeps_its_self_receiver "py: a nested class method keeps its self receiver; a first-level one drops it (#1537)"
 run_test test_py_statement_dedent_closes_a_member "py: a statement that dedents out of a member closes it; string text and continuations do not (#1560)"
+run_test test_py_string_text_is_not_a_unit "py: def text inside a string is neither a surviving nor a demanded unit (#1569)"
 run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision, chain, form feed (#1510, #1536)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_column_zero_container_body_is_demanded "column-zero statements in a test container span are body; a test attribute is not (#1546)"

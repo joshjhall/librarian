@@ -82,13 +82,36 @@ def test_unscannable_is_all_unknown(src: str, tmp_path: Path) -> None:
     ("src", "want"),
     [
         ("x = f'{d['a']}'\ny = 1", "kk"),
-        # KNOWN LIMIT, recorded rather than wanted: Python 3.12 reads "kknk".
-        ('x = f"{"""a"""}"\ny = 1\n# """\nz = 1', "kssk"),
-        # Without the stray closing quotes the same misreading is caught.
-        ('x = f"{"""a"""}"\ny = 1', "??"),
+        ('x = f"{d["a"]}"\ns = """\nt"""\ny = 1', "kksk"),
+        # In each of these the stray quotes in the comment hid `y = 1` as text
+        # while the scanner only paired quotes up (#1569).
+        ('x = f"{"""a"""}"\ny = 1\n# """\nz = 1', "kknk"),
+        ('x = rF"{"""a"""}"\ny = 1\n# """\nz = 1', "kknk"),
+        ('x = Fr"{"""a"""}"\ny = 1\n# """\nz = 1', "kknk"),
+        ('x = t"{"""a"""}"\ny = 1\n# """\nz = 1', "kknk"),
+        ('x = f"{\'}\' + """a"""}"\ny = 1\n# """\nz = 1', "kknk"),
+        ('x = f"{d["#"]}" + """\na\n"""\ny = 1\n# """\nz = 1', "kssknk"),
+        ('x = [f"{d["a"]}",\n"""a"""]\ny = 1', "kck"),
+        # Code in a field is still inside the string; its own strings are too.
+        ('x = f"""{ """\ndef f(): pass\n""" }"""\ny = 1', "kssk"),
+        ('x = f"{(\n1)}"\ny = 1', "ksk"),
+        # A format spec is literal text again, and may hold a field.
+        ('x = f"{a:\'>{w}}"\ny = 1', "kk"),
+        ("x = f\"{a[b:c]:'>9}\" + f'{ {1: 2}[1]}'\ny = 1", "kk"),
+        # Escapes: a named character, and a backslash before a field.
+        ('x = f"\\N{DASH}\\{d["\'"]}"\ny = 1', "kk"),
+        # No field: not an f-string, `if` before a quote, or a literal brace.
+        ('x = "{" """a"""\ny = 1', "kk"),
+        ('x = 1 if"{" """a""" else 2\ny = 1', "kk"),
+        ('x = f"{{" """a"""\ny = 1', "kk"),
+        ('x = f"{{{a}" """a"""\ny = 1', "kk"),
+        # Not valid Python, so nothing in the file is trusted.
+        ('x = f"{a"\ny = 1', "??"),
+        ('x = f"{a:"\ny = 1', "??"),
+        ("x = (1]\ny = 1", "??"),
     ],
 )
-def test_f_string_nesting_its_own_quote(src: str, want: str, tmp_path: Path) -> None:
+def test_f_string_fields_nest(src: str, want: str, tmp_path: Path) -> None:
     assert kinds(src) == want
     assert awk_kinds(src, tmp_path) == want
 
