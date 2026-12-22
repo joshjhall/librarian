@@ -176,9 +176,13 @@ else
         # then what repo_root answers from it. Keep the parent.
         [ "$_next" = "$_repo" ] || holds_bare_repo "$_repo" || _repo="$_next"
     else
-        # Not in a repo: a bare repo's parent, kept as given. A git too old to
-        # answer is not that case (#1551).
-        (cd "$_repo" && git_answers_path_format) || die "cannot resolve the repo from --root '$_given'"
+        # Kept as given only if it really is a bare repo's parent: git also fails
+        # in a checkout it refuses to read, or when it is too old to answer. The
+        # second call only prints that last reason (#1551).
+        if ! holds_bare_repo "$_repo"; then
+            (cd "$_repo" && git_answers_path_format) || true
+            die "cannot resolve the repo from --root '$_given'"
+        fi
     fi
 fi
 # From inside a submodule repo_root answers the superproject's WORKING TREE,

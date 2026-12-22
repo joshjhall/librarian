@@ -537,6 +537,9 @@ test_a_worktree_and_its_main_checkout_agree() {
     RS_CWD="$wt/sm" rs bash "$RS" init --issue 91
     assert_equals "$BASE_A/solo-91" "$(val dir "$OUT")" \
         "a submodule of a linked worktree keys by the main checkout"
+    # The submodule's own .git directory is not a bare repo it holds.
+    rs bash "$RS" path --issue 91 --root "$wt/sm"
+    assert_equals "$BASE_A/solo-91" "$(val dir "$OUT")" "a --root naming that submodule agrees"
     rs bash "$RS" remove --issue 91 --root "$wt"
     assert_contains "$OUT" "removed=$BASE_A/solo-91" \
         "a --root naming the linked worktree reaches the same dir"
@@ -695,8 +698,8 @@ test_legacy_ownership_reads_only_the_named_repo() {
     legacy golem-103 "$REPO_A"
     command mkdir -p "$SANDBOX/not-a-repo"
     rs bash "$RS" remove --issue 103 --root "$SANDBOX/not-a-repo"
-    assert_exit 1 "$RC" "a refused legacy dir makes remove exit 1"
-    assert_contains "$OUT" "nothing in it proves" "a --root that is no repo leaves ownership unknown"
+    assert_exit 2 "$RC" "a --root that is no repo is refused"
+    assert_contains "$OUT" "cannot resolve the repo from --root" "the refusal names --root"
     assert_true "[ -d '$LEGACY/golem-103' ]" "that legacy dir survives"
 
     # A partial clone fetches a missing blob when asked for its full id. Its
@@ -730,19 +733,22 @@ test_an_unusable_repo_key_fails_loud() {
     rs bash "$RS" init --issue 96 --root "$SANDBOX/missing"
     assert_exit 2 "$RC" "a nonexistent --root is refused"
     assert_contains "$OUT" "--root must be an existing directory" "the refusal says why"
-    # A pruned worktree: its .git file names a gitdir that is gone.
+    # A pruned worktree: its .git file names a gitdir that is gone. It holds a
+    # bare repo, so --root keeps it and the climb is what must refuse.
     command mkdir -p "$SANDBOX/pruned"
+    g clone -q --bare "$REPO_A" "$SANDBOX/pruned/x.git"
     command printf 'gitdir: /nonexistent\n' >"$SANDBOX/pruned/.git"
     rs bash "$RS" init --issue 96 --root "$SANDBOX/pruned"
     assert_exit 2 "$RC" "a --root with a dead .git file is refused"
     assert_contains "$OUT" "cannot resolve the main checkout of '$SANDBOX/pruned'" "the refusal names it"
     # A pre-2.31 git echoes --path-format back; that is not "not a repo" (#1551).
     command mkdir -p "$SANDBOX/oldgit" "$REPO_A/deep"
-    command printf '#!/bin/sh\nprintf "%%s\\n" --path-format=absolute .git\n' >"$SANDBOX/oldgit/git"
+    command printf '#!/usr/bin/env sh\nprintf "%%s\\n" --path-format=absolute .git\n' >"$SANDBOX/oldgit/git"
     command chmod +x "$SANDBOX/oldgit/git"
     rs BASH_ENV= PATH="$SANDBOX/oldgit:$PATH" bash "$RS" init --issue 96 --root "$REPO_A/deep"
     assert_exit 2 "$RC" "a --root an old git cannot resolve is refused"
     assert_contains "$OUT" "cannot resolve the repo from --root '$REPO_A/deep'" "the refusal names the --root"
+    assert_contains "$OUT" "2.31" "it says the git is too old"
     assert_equals "" "$(command find "$LEGACY" -name solo-96)" "no refusal created a scratch dir"
 
     # A symlinked <repo-key> dir: the leaf is real, but it lives elsewhere.
@@ -768,6 +774,16 @@ test_root_keys_like_the_cwd() {
     assert_equals "$BASE_A/solo-105" "$(val dir "$OUT")" "a subdirectory --root keys like its checkout"
     rs bash "$RS" remove --issue 105 --root "$SANDBOX/link-a/"
     assert_contains "$OUT" "removed=$BASE_A/solo-105" "a symlinked --root reaches the same dir"
+
+    # Any other git failure is not evidence of a bare repo's parent. A config git
+    # cannot parse stands in for "dubious ownership", which fails the same way.
+    local cfg="$SANDBOX/home/.gitconfig"
+    command printf '[broken\n' >"$cfg"
+    rs bash "$RS" init --issue 105 --root "$REPO_A/deep/er"
+    command rm -f "$cfg"
+    assert_exit 2 "$RC" "a checkout git refuses to read is refused"
+    assert_contains "$OUT" "cannot resolve the repo from --root" "the refusal names --root"
+    assert_true "[ ! -e '$LEGACY/$(key_of "$REPO_A/deep/er")' ]" "no dir is keyed by the subdirectory"
 
     # A .git file naming a bare repo beside it: repo_root answers this very
     # directory, so the climb must stop there. Bounded, since the bug is a hang.
