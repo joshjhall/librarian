@@ -14,8 +14,7 @@ which is the whole reason this exists as code.
 FOUR TRAPS, ENCODED AS ASSERTIONS RATHER THAN COMMENTS. Each makes a
 measurement CONFIDENTLY WRONG rather than loudly broken -- the reading looks
 plausible, so nobody re-checks it. The rule for each is below; the fixture that
-fails when it is broken, and the reasoning behind each fixture's shape, live in
-tests/validate-token-attribute.sh (every one mutation-verified).
+fails when it is broken lives in tests/python/test_token_attribute_engine.py.
 
   1. DEDUP BY message.id. Claude Code writes one JSONL line per assistant
      CONTENT BLOCK, not one per turn, and every line of a turn repeats that

@@ -208,7 +208,6 @@ plugins/review-audit/skills/okf-migrate/migrate.py
 plugins/workflow/scripts/golem-event-listener.py
 plugins/workflow/scripts/delegation-adoption.py
 plugins/workflow/scripts/measure-spawn-prefix.py
-plugins/workflow/scripts/token-attribute.py
 plugins/workflow/skills/ship-issue/plan-lens.py
 plugins/workflow/skills/ship-issue/sizing.py
 plugins/workflow/skills/ship-issue/split-verify.py"
@@ -243,9 +242,7 @@ plugins/review-audit/skills/check-okf-conformance/bundle_graph.py
 plugins/review-audit/skills/okf-migrate/moves.py
 plugins/review-audit/skills/okf-migrate/transforms.py
 plugins/workflow/skills/ship-issue/loc_engine.py
-plugins/workflow/skills/ship-issue/prose_spec.py
-plugins/workflow/scripts/token_attribute_engine.py
-plugins/workflow/scripts/token_attribute_reports.py"
+plugins/workflow/skills/ship-issue/prose_spec.py"
 
 # --- Synthetic corpus lifecycle ---------------------------------------------
 WORKDIR="$(mktemp -d)"
