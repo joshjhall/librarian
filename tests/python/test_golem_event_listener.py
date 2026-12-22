@@ -362,6 +362,28 @@ def test_an_unwritable_feed_is_a_server_error(server):
     assert reason.startswith("feed write failed: ")
 
 
+def test_two_writers_are_never_inside_the_append_at_once(tmp_path, monkeypatch):
+    # Whole lines alone prove nothing: a short append is atomic without the lock.
+    # Each writer waits here for the other, so they meet only if both got in.
+    both_inside = threading.Barrier(2)
+    met = []
+
+    def meeting_open(*args, **kwargs):
+        try:
+            both_inside.wait(timeout=0.5)
+            met.append(True)
+        except threading.BrokenBarrierError:
+            pass
+        return open(*args, **kwargs)
+
+    monkeypatch.setattr(listener, "open", meeting_open, raising=False)
+    feed = tmp_path / "feed.jsonl"
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda n: listener.append_feed_line(str(feed), {"n": n}), [1, 2]))
+    assert met == []
+    assert len(feed.read_text().splitlines()) == 2
+
+
 def test_concurrent_posts_each_write_one_whole_line(server):
     golems = [f"golem-{n}" for n in range(24)]
     with ThreadPoolExecutor(8) as pool:
