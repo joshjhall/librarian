@@ -405,6 +405,7 @@ run_fragment_test test_config_repo_root_submodule_superproject_scrubs_readonly_t
 run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_root absolutizes a relative --show-superproject-working-tree via command pwd (#336)"
 run_fragment_test test_config_repo_root_rejects_git_without_path_format "config.sh: repo_root fails loud on a git without --path-format, plain repo and submodule (#1551)"
 run_fragment_test test_repo_root_callers_name_the_git_version "every script that reports a failed repo_root itself names the git version (#1551)"
+run_fragment_test test_no_repo_root_is_not_an_empty_fleet "golem-status and golem-mode-check exit 2 with no repo root, never an empty fleet (#1554)"
 run_fragment_test test_worktree_new_creates_nothing_on_old_git "worktree-new: a git without --path-format creates nothing and is named (#1551)"
 run_fragment_test test_golem_launch_refuses_cwd_fallback_on_old_git "golem-launch: a git without --path-format is refused, never read as the cwd (#1551)"
 
@@ -868,6 +869,9 @@ run_fragment_test test_owner_override_line_carries_repo "ownership: an override 
 run_fragment_test test_owner_invalid_identity_fails_closed "ownership (#1360): a set-but-invalid identity fails closed, never reads as a human"
 run_fragment_test test_owner_prose_writes_name_the_guard "ownership (#1360): rebase, train-merge and pool-prune protocol steps run the owner guard first"
 run_fragment_test test_owner_require_refuses_invalid_identity "ownership (#1360): owner_require refuses a set-but-invalid identity on owned and unknown golems"
+run_fragment_test test_owner_guard_refuses_when_git_cannot_resolve "ownership (#1554): a git without --path-format refuses guarded writes with exit 2, override or not"
+run_fragment_test test_owner_guard_refuses_when_git_is_missing "ownership (#1554): a missing git refuses with exit 2, never reads as no such golem"
+run_fragment_test test_owner_guard_old_git_keeps_exemptions "ownership (#1554): a human, a self-acting golem and a non-repo stay allowed on an old git"
 
 # 116-owner-real-tmux.sh (#1416)
 run_fragment_test test_owner_real_tmux_launch_stamps_and_reads_back "ownership (#1416): on a real tmux, launch stamps both options and golem-owner.sh of reads the owner with no cache file"

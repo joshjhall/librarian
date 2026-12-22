@@ -532,3 +532,65 @@ test_owner_require_refuses_invalid_identity() {
         assert_contains "$RUN_OUT" "no valid id characters" "the refusal names the invalid identity"
     done
 }
+
+# On a git that cannot resolve the repo root, every ownership lookup comes back
+# empty, and the guard read that as "no such golem" and allowed the write (#1554).
+# It must refuse with exit 2 (cannot check), not 4 (not yours), and an override
+# must not lift it, since neither feed could be found to log it. Each write is
+# judged by its effect. The real-git run in the same sandbox is the control: it
+# proves the golem was a peer's all along.
+test_owner_guard_refuses_when_git_cannot_resolve() {
+    local x sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""
+    for x in owner resolve rm; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        [ "$x" != rm ] || run_in "$sb" "$WT_NEW" 7
+        write_old_git_stub "$sb/bin" || return 1
+        "_ow_do_$x" "$sb" orch-A
+        assert_exit 2 "$RUN_RC" "$x: an old git is refused with exit 2"
+        assert_contains "$RUN_OUT" "cannot check who owns it" "$x: the refusal says ownership was not checked"
+        assert_true "! _ow_effect_$x '$sb'" "$x: a refused write does nothing on an old git"
+        "_ow_do_$x" "$sb" orch-A --cross-owner "$_OW_REASON"
+        assert_exit 2 "$RUN_RC" "$x: --cross-owner does not lift it"
+        assert_true "! _ow_effect_$x '$sb'" "$x: the override does nothing on an old git"
+        command rm -f "$sb/bin/git"
+        "_ow_do_$x" "$sb" orch-A
+        assert_exit 4 "$RUN_RC" "$x: control: the real git refuses the same golem with exit 4"
+    done
+}
+
+# The same failure with no git on PATH at all, on a golem known only from its
+# status cache.
+test_owner_guard_refuses_when_git_is_missing() {
+    local sb t bin OW_SESSIONS="" OW_OWNERS=""
+    new_sandbox sb
+    bin="$sb/nogit-bin"
+    command mkdir -p "$bin"
+    for t in date mkdir dirname basename cat sed tr; do
+        command ln -s "$(command -v "$t")" "$bin/$t"
+    done
+    command printf '{"orchestrator":"orch-B"}\n' >"$sb/.worktrees/.status/golem-7.json"
+    PATH="$bin" _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe
+    assert_exit 2 "$RUN_RC" "a missing git is refused with exit 2"
+    assert_contains "$RUN_OUT" "git is missing" "the refusal names the missing git"
+    _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe
+    assert_exit 4 "$RUN_RC" "control: with git the same cached golem is refused with exit 4"
+}
+
+# The refusal must stay narrow: who was exempt before #1554 still is.
+test_owner_guard_old_git_keeps_exemptions() {
+    local sb nogit OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""
+    new_sandbox sb
+    _ow_tmux "$sb"
+    write_old_git_stub "$sb/bin" || return 1
+    _ow_do_owner "$sb" ""
+    assert_exit 0 "$RUN_RC" "a human is still allowed on an old git"
+    OW_GOLEM_ID=golem-7
+    _ow_do_owner "$sb" orch-A
+    assert_exit 0 "$RUN_RC" "golem-7 acting on itself is still allowed on an old git"
+    OW_GOLEM_ID=""
+    nogit="$(command mktemp -d "$WORKDIR/nogit-owner.XXXXXX")" || return 1
+    write_old_git_stub "$nogit/bin" || return 1
+    _ow_do_owner "$nogit" orch-A
+    assert_exit 0 "$RUN_RC" "outside any repo there is nothing to own, even on an old git"
+}

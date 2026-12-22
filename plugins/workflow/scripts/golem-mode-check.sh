@@ -120,7 +120,8 @@ SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./golem-owner.sh
 . "$SCRIPT_DIR/golem-owner.sh"
 
-root="$(repo_root)"
+# Checked in the sweep path below, not here, so --help works outside a repo.
+root="$(repo_root 2>/dev/null)" || root=""
 resolver="$SCRIPT_DIR/autonomy-resolve.sh"
 
 # Footer window shared with golem-gate-watch.sh, same env knob so the two agree.
@@ -684,6 +685,12 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
+# With no root the sweep lists nothing and reports "no sessions" at exit 0:
+# "could not look" must not read as "nothing there" (#1554).
+if [ -z "$root" ]; then
+    command echo "golem-mode-check: not inside a git repository, or git is older than 2.31" >&2
+    exit 2
+fi
 require_tmux || exit 2
 
 [ -n "$interval" ] || interval="$GOLEM_MODE_CHECK_INTERVAL"

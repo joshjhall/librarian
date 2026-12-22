@@ -251,6 +251,9 @@ test_repo_root_callers_name_the_git_version() {
 1 golem-inbox.sh consume golem-x gate-1-ab
 1 golem-inbox.sh peek golem-x
 2 golem-handoff-relaunch.sh check 1
+2 golem-status.sh
+2 golem-status.sh --checkpoint
+2 golem-mode-check.sh
 EOF
     # Match the phrase, not the command printing it: some sites report through a
     # helper. Two lines are exempt because they are true on an old git: config.sh's
@@ -263,6 +266,55 @@ EOF
         command grep -v -e 'older than 2.31' -e 'echo "repo-root: ' \
             -e 'merge-queue.sh:.*--git-common-dir .*die "not in a git repository"' || true)"
     assert_equals "" "$hits" "no script blames a missing repository without naming the git version"
+}
+
+# "Could not look" must not read as "nothing there" (#1554): with no repo root the
+# two fleet views used to report an empty fleet at exit 0, both on an old git and
+# outside any repo. golem-attach and worktree-rm already stopped, through `set -e`
+# alone, so their rows pin that. The controls keep the refusal narrow: the empty
+# view still exits 0 in a real repo, and --help still works without one.
+test_no_repo_root_is_not_an_empty_fleet() {
+    local sb nogit why where path row out rc
+    new_sandbox sb
+    write_old_git_stub "$sb/bin" || return 1
+    nogit="$(command mktemp -d "$WORKDIR/nogit-1554.XXXXXX")" || return 1
+    while IFS='|' read -r why where path; do
+        for row in golem-status.sh "golem-status.sh --checkpoint" golem-mode-check.sh; do
+            # shellcheck disable=SC2086 # a script name plus its arguments
+            _rootless_in "$sb" "$where" "$path" $row
+            assert_exit 2 "$rc" "$why: $row exits 2"
+            assert_contains "$out" "not inside a git repository, or git is older than 2.31" "$why: $row names the cause"
+            assert_not_contains "$out" "No active golems" "$why: $row does not report an empty fleet"
+            assert_not_contains "$out" "No live golem" "$why: $row does not report zero sessions"
+        done
+        for row in "golem-attach.sh 987654" "worktree-rm.sh 7"; do
+            # shellcheck disable=SC2086 # a script name plus its arguments
+            _rootless_in "$sb" "$where" "$path" $row
+            assert_true "[ $rc -ne 0 ]" "$why: $row fails (rc=$rc)"
+        done
+        _rootless_in "$sb" "$where" "$path" golem-mode-check.sh --help
+        assert_exit 0 "$rc" "$why: golem-mode-check --help still works"
+    done <<EOF
+old git|$sb|$sb/bin:$PATH
+outside a repo|$nogit|$PATH
+EOF
+    _rootless_in "$sb" "$sb" "$PATH" golem-status.sh
+    assert_exit 0 "$rc" "control: golem-status exits 0 in a real repo"
+    assert_contains "$out" "No active golems" "control: a really empty fleet is still reported as one"
+}
+
+# _rootless_in <sandbox> <cwd> <PATH> <script> [args...] — run a script with no
+# orchestrator identity and no reachable tmux server. Sets the caller's out / rc.
+_rootless_in() {
+    local sb="$1" cwd="$2" path="$3" script="$4"
+    shift 4
+    rc=0
+    out="$(cd "$cwd" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" PATH="$path" GIT_CEILING_DIRECTORIES="$WORKDIR" \
+            TMUX= TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            "$REAL_BASH" "$SCRIPTS/$script" "$@" 2>&1)" || rc=$?
 }
 
 # golem-launch.sh falls back to the cwd when there is no repo root. On an old git

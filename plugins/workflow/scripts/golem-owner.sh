@@ -12,7 +12,8 @@
 #   golem-owner.sh self                       print my orchestrator id (may be empty)
 #   golem-owner.sh of <N|golem-N>             print the owner id, or `unknown`
 #   golem-owner.sh require <N|golem-N> --action <name> [--cross-owner <reason>]
-#                                             exit 0 if I may act, 4 if refused
+#                                             exit 0 if I may act, 4 if refused,
+#                                             2 if ownership cannot be checked
 #   golem-owner.sh list [--all]               live golem sessions I may see,
 #                                             one `golem-N<TAB>owner` per line
 #
@@ -37,7 +38,8 @@
 # on it still needs the override.
 #
 # EXIT 4 is the refusal, distinct from every other failure, so a wrapper
-# (golem-handoff-relaunch.sh) can tell "not yours" from "not confirmed".
+# (golem-handoff-relaunch.sh) can tell "not yours" from "not confirmed". A git
+# that cannot resolve the repo is the latter: exit 2, nothing allowed (#1554).
 
 OWNER_REFUSED_RC=4
 
@@ -235,7 +237,17 @@ owner_log_override() {
     return 0
 }
 
-# owner_require <N|golem-N> <action> [reason] — 0 if I may act, 4 if refused.
+# _owner_can_look — 0 when "no such golem" is an answer rather than a failed
+# lookup. Every lookup hides repo_root's error, so on a git that is missing or
+# predates --path-format each golem reads as absent (#1554). Outside a repo git
+# does answer, and there is nothing there to own.
+_owner_can_look() {
+    command -v git >/dev/null 2>&1 && git_answers_path_format 2>/dev/null
+}
+
+# owner_require <N|golem-N> <action> [reason] — 0 if I may act, 4 if refused,
+# 2 if the id is bad or ownership cannot be checked. A reason does not lift the
+# latter: with no repo root the override could not be logged.
 owner_require() {
     local g action="$2" reason="${3:-}" me o
     g="$(owner_normalize_golem "$1")" || {
@@ -243,8 +255,15 @@ owner_require() {
         return 2
     }
     [ "${GOLEM_ID:-}" = "$g" ] && return 0 # a golem acting on itself
-    owner_exists "$g" || return 0          # nothing there to own
     me="$(owner_self)"
+    if ! owner_exists "$g"; then
+        # A human (no identity) is never refused, as below.
+        if [ -n "$me" ] && ! _owner_can_look; then
+            command echo "golem-owner: REFUSED $action on $g — cannot check who owns it: git is missing, or git is older than 2.31." >&2
+            return 2
+        fi
+        return 0 # nothing there to own
+    fi
     if [ -z "$me" ]; then
         command echo "golem-owner: no orchestrator identity — treating the caller as a human operator ($action on $g)" >&2
         return 0

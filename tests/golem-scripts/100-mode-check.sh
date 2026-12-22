@@ -528,12 +528,15 @@ test_mode_verify_send_detects_swallowed() {
 test_mode_missing_tmux_fails_loud() {
     local sb
     new_sandbox sb
-    command mkdir -p "$sb/emptybin"
+    # Only tmux may be missing: without git the no-repo-root check (#1554) fires first.
+    command mkdir -p "$sb/notmux"
+    command ln -s "$(command -v git)" "$sb/notmux/git"
+    command ln -s "$(command -v dirname)" "$sb/notmux/dirname"
     RUN_RC=0
     RUN_OUT="$(cd "$sb" &&
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
             -uBASH_ENV \
-            HOME="$sb" PATH="$sb/emptybin" \
+            HOME="$sb" PATH="$sb/notmux" \
             "$REAL_BASH" "$MODE_CHECK" --once 2>&1)" || RUN_RC=$?
     assert_exit 2 "$RUN_RC" "missing tmux exits 2, not 0"
     assert_contains "$RUN_OUT" "tmux not found" "the failure names the missing tool"

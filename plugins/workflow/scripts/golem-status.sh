@@ -84,7 +84,12 @@ SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
 
-root="$(repo_root)"
+# An empty root would read /.worktrees/.status and report an empty fleet at exit 0,
+# so "could not look" must stop here (#1554). `return` covers a sourcing test.
+root="$(repo_root)" || {
+    command echo "golem-status: not inside a git repository, or git is older than 2.31" >&2
+    return 2 2>/dev/null || exit 2
+}
 status_dir="$(golem_join_status_dir "$root")"
 feed="$status_dir/feed.jsonl"
 pool="$status_dir/pool.json"
