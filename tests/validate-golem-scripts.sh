@@ -124,6 +124,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     43-worktree-rm-deregistered.sh \
     44-worktree-rm-rename-bound.sh \
     45-worktree-rm-symlink.sh \
+    46-worktree-rm-reaped.sh \
     47-worktree-rm-named.sh \
     48-worktree-rm-post-remove-hook.sh \
     49-worktree-rm-scratch.sh \
@@ -439,6 +440,7 @@ run_fragment_test test_worktree_rm_pins_c_locale_for_tmux "worktree-rm: tmux run
 run_fragment_test test_worktree_rm_kill_dispatch_handles_every_outcome "worktree-rm: the kill dispatch handles every classifier outcome explicitly (#533)"
 run_fragment_test test_worktree_rm_emits_reaped_feed_line "worktree-rm: teardown emits a reaped feed line with the right id (#446)"
 run_fragment_test test_worktree_rm_reaped_carries_launch_repo_key "worktree-rm: reaped line carries golem_repo_id over a stale GOLEM_REPO (#1527)"
+run_fragment_test test_worktree_rm_unresolvable_repo_key_still_reaps "worktree-rm: reaped line still emitted when golem_repo_id fails or is empty (#1540)"
 run_fragment_test test_worktree_rm_scrubs_tainted_git_env_for_mutations "worktree-rm: scrubs a tainted GIT_DIR so deletions target the right repo (#328)"
 run_fragment_test test_worktree_rm_scrubs_git_config_injection_for_mutations "worktree-rm: scrubs a GIT_CONFIG_* injection so the teardown mutation targets the right repo (#376, #328)"
 run_fragment_test test_worktree_rm_readonly_tainted_git_env_fails_loud "worktree-rm: aborts fail-loud (non-zero, no mutation) under a readonly-tainted GIT_DIR (#368)"
@@ -566,6 +568,8 @@ run_fragment_test test_status_renders_planted_row "golem-status: planted cache r
 run_fragment_test test_status_absolute_status_dir_reads_it "golem-status: an absolute GOLEM_STATUS_DIR is read where it points, never joined onto the root (#1188)"
 run_fragment_test test_status_blocked_shows_gate_age "golem-status: BLOCKED render shows a (gated Nm ago) gate-age suffix (#422)"
 run_fragment_test test_gate_age_suffix_keys_repo "golem-status: _gate_age_suffix keys (repo, golem) for a qualified id (#1527)"
+run_fragment_test test_gate_age_suffix_repo_less_line "golem-status: a repo-less or non-string-repo line lends a bare id its age (#1540)"
+run_fragment_test test_status_unsanitized_repo_keeps_gate_age "golem-status: an out-of-alphabet repo renders a qualified row with its age (#1540)"
 run_fragment_test test_gate_age_suffix_no_ts_empty "golem-status: _gate_age_suffix emits nothing for a no-ts line (#432)"
 run_fragment_test test_gate_age_suffix_bad_ts_empty "golem-status: _gate_age_suffix emits nothing for an unparsable ts (#432)"
 run_fragment_test test_gate_age_suffix_no_jq_empty "golem-status: _gate_age_suffix emits nothing when jq is absent (#432)"
@@ -574,6 +578,7 @@ run_fragment_test test_status_bad_ts_does_not_blank_blocked_list "golem-status: 
 run_fragment_test test_status_annotates_blocked_inbox_state "golem-status: annotates a BLOCKED escalation line with the inbox state (#395)"
 run_fragment_test test_status_inbox_state_awaiting_and_consumed "golem-status: inbox annotation renders awaiting + consumed (#395)"
 run_fragment_test test_status_inbox_annotation_uses_bracketed_gate "golem-status: annotation keys on the bracketed [gate-…] token, not a stray mention (#395)"
+run_fragment_test test_status_inbox_annotation_strips_repo_qualifier "golem-status: a repo-qualified row keeps its inbox annotation (#1540)"
 run_fragment_test test_status_unknown_arg_exits_2 "golem-status: unknown argument exits 2 (#304)"
 run_fragment_test test_status_watch_bad_level_exits_2 "golem-status: --watch --level out of range exits 2 (#304)"
 run_fragment_test test_status_watch_bad_interval_exits_2 "golem-status: --watch --interval non-integer exits 2 (#304)"
