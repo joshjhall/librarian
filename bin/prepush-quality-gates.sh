@@ -43,8 +43,8 @@
 #
 # AFTER A GREEN RUN it records the pass on the remote (#1606, $1 = the remote's
 # name, from lefthook), so the PR's first CI attempt can skip repeating it. See
-# bin/prepush-record.sh, which also adds the coverage recorded on the remote tip
-# this push fast-forwards (#1614). Only when what ran IS what is pushed: HEAD is
+# bin/prepush-record.sh, which also carries over what an earlier push's
+# record still covers (#1614). Only when what ran IS what is pushed: HEAD is
 # the pushed sha and the tree was clean before and after. And only when no gate
 # skipped (exit 77), bar SKIPS_OK below: the suite is green over a gate that did
 # not run, but CI must not reuse that. A record that cannot be written costs a
@@ -109,7 +109,7 @@ trap 'command rm -rf ${skip_log:+"$skip_log"} ${list:+"$list"}' EXIT
 # record_pass <full|narrowed> <paths file> — after a green run, one record per
 # pushed branch whose tip is the commit the suite ran on. Always returns 0.
 record_pass() {
-    local lref lsha rref rsha skipped pushed onto
+    local lref lsha rref rsha skipped pushed
     [ "${LIBRARIAN_PREPUSH_RECORD:-1}" != "0" ] || return 0
     [ -n "$REMOTE" ] && git -C "$ROOT" remote get-url "$REMOTE" >/dev/null 2>&1 || return 0
     if [ -z "$tested_head" ] || [ "$(clean_head)" != "$tested_head" ]; then
@@ -138,14 +138,12 @@ record_pass() {
     # None of these need exist on the remote yet, so no write may sweep another's.
     pushed="$(command printf '%s\n' "$refs" | command awk '
         $1 != "(delete)" && index($3, "refs/heads/") == 1 { print substr($3, 12) }')"
-    # shellcheck disable=SC2034  # lref is positional
+    # shellcheck disable=SC2034  # lref and rsha are positional
     while read -r lref lsha rref rsha; do
         [ "$lsha" = "$tested_head" ] || continue
         case "$rref" in refs/heads/*) ;; *) continue ;; esac
-        onto="$rsha"
-        ! is_zero "$rsha" || onto=""
         bash "$ROOT/bin/prepush-record.sh" write --remote "$REMOTE" --branch "${rref#refs/heads/}" \
-            --sha "$lsha" --scope "$1" --paths "$2" --keep "$pushed" --onto "$onto" || :
+            --sha "$lsha" --scope "$1" --paths "$2" --keep "$pushed" || :
     done <<<"$refs"
     return 0
 }

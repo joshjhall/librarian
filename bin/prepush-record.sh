@@ -4,7 +4,7 @@
 # Usage:
 #   bin/prepush-record.sh write  --remote NAME --branch B --sha SHA
 #                                --scope full|narrowed --paths FILE
-#                                [--onto SHA] [--keep "B2 B3"] [--root DIR]
+#                                [--keep "B2 B3"] [--root DIR]
 #   bin/prepush-record.sh covers --remote NAME --branch B --sha SHA
 #                                --paths FILE [--root DIR]
 #
@@ -40,22 +40,19 @@
 #   - RULESETS: this repo's target the default branch only, and Actions `push`
 #     triggers fire only for branches and tags.
 #
-# CUMULATIVE (#1614). A fast-forward push tests only <remote-sha>..<sha>. With
-# --onto <remote-sha>, `write` adds what the existing record covers to what this
-# run covered, so a follow-up push can still cover the whole PR. A full pass stays
-# scope=full: every path is unchanged since it or in the range just tested.
-# It carries only when the existing record's commit lies between --onto and --sha,
-# both included. Whatever changed after that commit is then in the range this run
-# tested. In practice the record is for:
-#   - --onto itself: the ordinary follow-up push.
-#   - a later commit: the hook passed, the push then failed, and this is the
-#     retry, with or without new commits on top.
-# A record OLDER than --onto is not enough: a push in between that left no record
-# (skipped gate, dirty tree, --no-verify) changed paths no hook tested, and the old
-# record may already list them. So an unrecorded push ends the chain, and a
-# rewritten push, where --onto is not an ancestor of --sha, carries nothing. A
-# record that is missing or cannot be read carries nothing either, and `write`
-# then records this run alone.
+# CUMULATIVE (#1614). A fast-forward push tests only <remote-sha>..<sha>, so
+# `write` adds what the existing record covers to what this run covered, and a
+# follow-up push can still cover the whole PR. It does so only when
+#   - the existing record's commit is an ancestor of --sha, and
+#   - every path that differs between those two commits is in this run's list.
+# Every other path then has the content the recorded pass ran on. That one test
+# holds for the ordinary follow-up push and for a retry after a failed push, and
+# fails when a push in between left no record (skipped gate, dirty tree,
+# --no-verify): its paths differ and are not in the list. A list is a net diff, so
+# a change that was later reverted can be missing from it too. That also fails.
+# A rewritten push fails the first test. A record that is missing or cannot be read
+# carries nothing either. In each case `write` records this run alone.
+# A narrowed run that carries a full pass is recorded as scope=full.
 # TRADE-OFF, accepted: stages mapped only to earlier paths are not re-run on later
 # commits until the full run before the merge. A later commit that breaks one
 # shows up there, not in the PR's first CI attempt.
@@ -82,7 +79,7 @@ REF_PREFIX="refs/prepush/"
 
 usage() {
     [ -z "${1:-}" ] || command printf 'prepush-record: %s\n' "$1" >&2
-    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--onto SHA] [--keep BRANCHES] [--root DIR]\n' >&2
+    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--keep BRANCHES] [--root DIR]\n' >&2
     exit 2
 }
 
@@ -98,7 +95,6 @@ SHA=""
 SCOPE=""
 PATHS=""
 KEEP=""
-ONTO=""
 ROOT="$(cd "$SELF_DIR/.." && pwd)"
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage "$1 needs a value"
@@ -109,7 +105,6 @@ while [ $# -gt 0 ]; do
         --scope) SCOPE="$2" ;;
         --paths) PATHS="$2" ;;
         --keep) KEEP="$2" ;;
-        --onto) ONTO="$2" ;;
         --root) ROOT="$2" ;;
         *) usage "unknown flag '$1'" ;;
     esac
@@ -130,7 +125,6 @@ is_sha "$SHA" || usage "--sha must be a full lowercase hex SHA, got '$SHA'"
 case "$NET_TIMEOUT" in '' | 0 | *[!0-9]*) usage "PREPUSH_RECORD_TIMEOUT must be a positive integer" ;; esac
 if [ "$CMD" = write ]; then
     case "$SCOPE" in full | narrowed) ;; *) usage "--scope must be full or narrowed" ;; esac
-    [ -z "$ONTO" ] || is_sha "$ONTO" || usage "--onto must be a full lowercase hex SHA, got '$ONTO'"
 fi
 
 REF="$REF_PREFIX$BRANCH"
@@ -243,30 +237,34 @@ fi
 # Returns 1 with the reason in $why, leaving both as they were.
 COVER="$SCOPE"
 carry() {
-    if ! git -C "$ROOT" merge-base --is-ancestor "$ONTO" "$SHA" 2>/dev/null; then
-        why="not a fast-forward of $ONTO"
-        return 1
-    fi
+    local untested
     read_record || return 1
-    if ! is_sha "$REC_SHA" ||
-        ! git -C "$ROOT" merge-base --is-ancestor "$ONTO" "$REC_SHA" 2>/dev/null ||
-        ! git -C "$ROOT" merge-base --is-ancestor "$REC_SHA" "$SHA" 2>/dev/null; then
-        why="the record is for ${REC_SHA:-?}, not between $ONTO and $SHA"
+    if ! is_sha "$REC_SHA" || ! git -C "$ROOT" merge-base --is-ancestor "$REC_SHA" "$SHA" 2>/dev/null; then
+        why="the record is for ${REC_SHA:-?}, which is not an ancestor"
         return 1
     fi
-    LC_ALL=C command sort -u "$WANT" "$REC_PATHS" >"$TMP/union" || {
-        why="cannot join the path lists"
+    # --no-renames, as the hook lists paths.
+    git -C "$ROOT" diff --no-renames --name-only "$REC_SHA" "$SHA" >"$TMP/diff" 2>/dev/null &&
+        LC_ALL=C command sort -u "$TMP/diff" >"$TMP/since" &&
+        LC_ALL=C command comm -23 "$TMP/since" "$WANT" >"$TMP/untested" &&
+        LC_ALL=C command sort -u "$WANT" "$REC_PATHS" >"$TMP/union" || {
+        why="cannot compare with the record for $REC_SHA"
         return 1
     }
+    if [ -s "$TMP/untested" ]; then
+        untested="$(command sed -n 1p "$TMP/untested")"
+        why="this run did not test $untested, changed since the record for $REC_SHA"
+        return 1
+    fi
     WANT="$TMP/union"
     [ "$REC_SCOPE" = narrowed ] || COVER=full
 }
 note=""
 # A full run already covers everything.
-if [ -n "$ONTO" ] && [ "$SCOPE" = narrowed ]; then
+if [ "$SCOPE" = narrowed ]; then
     if carry; then
         note=", with the $REC_SCOPE coverage recorded on $REC_SHA"
-    else
+    elif [ "$why" != "no record" ]; then # the normal case on a first push
         note=" (nothing carried over: $why)"
     fi
 fi
