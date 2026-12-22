@@ -232,13 +232,20 @@ test_stray_attempt_names_are_ignored() {
     assert_equals "0 1 stop" "$RC $(val attempt) $(val verdict)" "only canonical attempt numbers count"
 }
 
+# snapshot — names, times and contents. The cache is a dot-dir, so ls needs -a.
+snapshot() {
+    command ls -laR "$SANDBOX/home"
+    command cksum "$DIR"/.scratch-stamp "$DIR"/attempt*
+}
 test_evidence_changes_nothing() {
     local before
     setup
     cycle 1 stop
-    before="$(command ls -lR "$SANDBOX/home")"
+    before="$(snapshot)"
+    assert_contains "$before" "attempt1.json" "the snapshot reaches the scratch files"
     evidence
-    assert_equals "$before" "$(command ls -lR "$SANDBOX/home")" "a read-only verb"
+    assert_exit 0 "$RC" "evidence found the cycle"
+    assert_equals "$before" "$(snapshot)" "a read-only verb"
 }
 
 test_reads_the_real_predicate_output() {
@@ -336,6 +343,7 @@ test_train_checks_before_its_only_merge() {
     assert_contains "$loop" 'land it through § *The merge gate*' "an unresolved PR"
     assert_file_contains "$TRAIN" "Never merge a dropped PR on the" "a link nobody can re-review is not merged"
     assert_file_contains "$TRAIN" "**Send it once, and again only after another Phase R rebase.**" "a re-poll does not restart the review"
+    assert_file_contains "$TRAIN" "**Do not run the gate on a held PR while its golem is working.**" "a golem's own red CI does not drop its held PR"
     assert_file_contains "$TRAIN" 'verify-text {N} "MERGE TRAIN REQUEST: ' "the request does not claim to be the operator"
     assert_file_contains "$TRAIN" "**Dropping a PR drops the rest of its chain:**" "a drop never orphans later links"
 }

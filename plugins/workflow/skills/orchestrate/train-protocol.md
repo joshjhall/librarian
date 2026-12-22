@@ -234,11 +234,14 @@ operator directive.
 restarts the review and empties its evidence, and the golem's own fix pushes
 move the head without needing one. A non-zero `verify-text` means it was not
 delivered: read the pane, and if it cannot be delivered, drop the PR with that
-reason. Once it is delivered, hold that chain and keep landing the others. On each re-poll run the
-gate again from step 1, because the review may have pushed fixes. While the golem
-is working, `review-*` or no evidence means keep holding, not send again. If it
-has gone idle and the gate still refuses, its review did not end clean: drop the
-PR and report what the gate said.
+reason. Once it is delivered, hold that chain and keep landing the others.
+
+**Do not run the gate on a held PR while its golem is working.** The review may
+push fixes, so the head, its CI and its evidence are all still moving, and a red
+CI run may be one the golem is about to repair. An open background item counts as
+working. Once the golem is idle, run the gate again from step 1. If it still
+refuses then, for a `ci-*` or a `review-*` reason, drop the PR and report what
+the gate said.
 
 Drop it too when the golem's session is gone, or runs in a container (its own
 `$HOME`, so its evidence is unreachable here). Never merge a dropped PR on the
