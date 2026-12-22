@@ -252,11 +252,13 @@ _owner_can_look() {
         *) return 1 ;;
     esac
     d="$(command pwd -P)" || return 1
-    while [ -n "$d" ]; do
-        [ ! -e "$d/.git" ] || return 1
+    d="${d%/}" # "/" becomes "", whose .git the last pass checks
+    while :; do
+        # -L too: -e is false for a dangling symlink.
+        if [ -e "$d/.git" ] || [ -L "$d/.git" ]; then return 1; fi
+        [ -n "$d" ] || return 0
         d="${d%/*}"
     done
-    [ ! -e /.git ]
 }
 
 # owner_require <N|golem-N> <action> [reason] — 0 if I may act, 4 if refused,

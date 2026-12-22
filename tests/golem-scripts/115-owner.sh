@@ -509,6 +509,8 @@ test_owner_prose_writes_name_the_guard() {
         assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "any non-zero exit" \
             "$f stops on every non-zero exit, not on 4 alone"
     done
+    assert_contains "$(command cat "$skills/ownership-protocol.md")" "any non-zero exit, stop" \
+        "the protocol the others point to stops on every non-zero exit"
     # Each action as its own token: `rebase|train-merge` would read as a shell
     # PIPE to an agent copying it, and the pipe's 127 masks the guard's exit 4.
     assert_contains "$(command cat "$skills/pool-train-protocol.md")" '`--action rebase`' \
@@ -587,18 +589,19 @@ test_owner_guard_refuses_when_git_is_missing() {
 
 # A current git can fail inside a repo too, and none of these may read as "outside
 # a repo" (#1554): a refusal such as dubious ownership, a git that dies silently,
-# and a damaged .git, for which git prints its ordinary not-a-repository message.
+# and a damaged or dangling .git, for which git prints its ordinary not-a-repository message.
 test_owner_guard_refuses_when_git_fails_in_repo() {
     local how sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
-    for how in dubious silent damaged; do
+    for how in dubious silent damaged dangling; do
         new_sandbox sb
         _ow_tmux "$sb"
         case "$how" in
             dubious) command printf '#!%s\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n' "$REAL_BASH" >"$sb/bin/git" ;;
             silent) command printf '#!%s\nexit 1\n' "$REAL_BASH" >"$sb/bin/git" ;;
             damaged) command mv "$sb/.git/HEAD" "$sb/HEAD.saved" ;;
+            dangling) command mv "$sb/.git" "$sb/git.saved" && command ln -s "$sb/gone" "$sb/.git" ;;
         esac
-        [ "$how" = damaged ] || command chmod +x "$sb/bin/git"
+        [ ! -e "$sb/bin/git" ] || command chmod +x "$sb/bin/git"
         _ow_do_owner "$sb" orch-A
         assert_exit 2 "$RUN_RC" "$how: a git that fails inside a repo is refused with exit 2"
         assert_contains "$RUN_OUT" "cannot read this repository" "$how: the refusal names the cause"
@@ -607,7 +610,10 @@ test_owner_guard_refuses_when_git_fails_in_repo() {
         _ow_run "$sb" orch-A -c 'cd sub/dir && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
         assert_exit 2 "$RUN_RC" "$how: refused from a subdirectory too"
         command rm -f "$sb/bin/git"
-        [ "$how" != damaged ] || command mv "$sb/HEAD.saved" "$sb/.git/HEAD"
+        case "$how" in
+            damaged) command mv "$sb/HEAD.saved" "$sb/.git/HEAD" ;;
+            dangling) command rm -f "$sb/.git" && command mv "$sb/git.saved" "$sb/.git" ;;
+        esac
         _ow_do_owner "$sb" orch-A
         assert_exit 4 "$RUN_RC" "$how: control: once git works the golem is refused as a peer's"
     done
