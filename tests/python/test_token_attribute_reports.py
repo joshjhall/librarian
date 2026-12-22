@@ -69,7 +69,7 @@ def pick(rows, *columns):
 # --- shared contract -----------------------------------------------------------
 
 
-def write_full_corpus(root, ts=TS):
+def write_full_corpus(root, ts=TS, name="a"):
     """A tree on which every report has at least one row."""
     write_session(
         root,
@@ -78,8 +78,9 @@ def write_full_corpus(root, ts=TS):
             assistant("m", [tool_use("a", command="ls")], ts=ts, use=usage(100, 5)),
             result("a", 12000, ts=ts),
         ],
+        name,
     )
-    write_spawn(root, [assistant("s", ts=ts, use=usage(20000))])
+    write_spawn(root, [assistant("s", ts=ts, use=usage(20000))], name)
 
 
 @pytest.mark.parametrize("name", REPORTS)
@@ -95,6 +96,8 @@ def test_rows_lead_with_the_join_key(name, tmp_path, report):
 @pytest.mark.parametrize("name", REPORTS)
 def test_naive_transcript_stamps_are_read_in_tz(name, tmp_path, report):
     write_full_corpus(tmp_path, ts="2026-08-23T22:30:00")
+    # Read last: window_start is the earliest stamp of ANY file, not this one's.
+    write_full_corpus(tmp_path, ts="2026-08-24T22:30:00", name="z")
     rows = report(name, tz=zoneinfo.ZoneInfo("America/New_York"))
     assert {r["window_start"] for r in rows} == {"2026-08-24T02:30:00+00:00"}
 
@@ -136,7 +139,10 @@ def test_a_straddling_session_is_windowed(name, count, tmp_path, report):
         call = assistant(uid, [tool_use(uid, command="ls")], ts=ts, use=usage(10))
         records += [attachment("memory", ts=ts), call, result(uid, 12000, ts=ts)]
     write_session(tmp_path, records)
-    assert sum(int(r[count]) for r in report(name, window(24, 26))) == 1
+    rows = report(name, window(24, 26))
+    assert sum(int(r[count]) for r in rows) == 1
+    if name == "debt":  # turns after --until are not turns remaining
+        assert pick(rows, "reread_debt") == [("3000",)]
 
 
 @pytest.mark.parametrize(("name", "count"), COUNTS.items())
