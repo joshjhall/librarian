@@ -254,6 +254,8 @@ test_repo_root_callers_name_the_git_version() {
 2 golem-status.sh
 2 golem-status.sh --checkpoint
 2 golem-mode-check.sh
+2 golem-owner.sh of 1
+2 golem-owner.sh list
 EOF
     # Match the phrase, not the command printing it: some sites report through a
     # helper. Two lines are exempt because they are true on an old git: config.sh's

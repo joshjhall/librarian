@@ -874,6 +874,7 @@ run_fragment_test test_owner_guard_refuses_when_git_is_missing "ownership (#1554
 run_fragment_test test_owner_guard_refuses_when_git_fails_in_repo "ownership (#1554): a git that fails inside a repo refuses with exit 2, never reads as outside a repo"
 run_fragment_test test_owner_guard_refuses_in_damaged_bare_repo "ownership (#1554): a damaged bare repo refuses with exit 2, never reads as outside a repo"
 run_fragment_test test_owner_guard_old_git_keeps_exemptions "ownership (#1554): a human, a self-acting golem and a non-repo stay allowed on an old git"
+run_fragment_test test_owner_reads_refuse_without_a_repo_root "golem-owner: of and list exit 2 with empty stdout when the repo root cannot be resolved (#1561)"
 
 # 116-owner-real-tmux.sh (#1416)
 run_fragment_test test_owner_real_tmux_launch_stamps_and_reads_back "ownership (#1416): on a real tmux, launch stamps both options and golem-owner.sh of reads the owner with no cache file"
