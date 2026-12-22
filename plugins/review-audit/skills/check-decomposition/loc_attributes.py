@@ -98,6 +98,8 @@ ATTR_LEAD_RE = {
 }
 ATTR_TOKEN_RE = re.compile(r'"""|r?#*"|//|/\*|[()\[\]]|\'\\?[()\[\]"]\'')
 STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
+# A block comment between two attributes, or between one and its item.
+ATTR_GAP_RE = re.compile(r"[ \t]*/\*.*?\*/")
 
 
 def args_end(text: str) -> int:
@@ -226,6 +228,8 @@ def fold_attributes(
                     depth -= 1
                     head += tok if tok == ")" or not depth else ""
                     mark = len(head)
+            elif head and (m := ATTR_GAP_RE.match(rest)):
+                rest = rest[m.end() :]
             else:
                 m = lead_rx.match(rest)
                 if m is None:
@@ -252,8 +256,9 @@ def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
     `use std::fmt;` marks the import, so leaving the flag set would mark the
     next unit, a PRODUCTION one, as test code.
 
-    KNOWN LIMIT: column-zero prose inside a block comment or a multi-line string
-    between an attribute and its unit clears the flag too.
+    KNOWN LIMIT: column-zero text inside a block comment, a multi-line string or
+    a wrapped attribute, between an attribute and its unit, clears the flag too:
+    `@Test` / `@available(` / `iOS 17, *` / `) func t()` leaves `t` unmarked.
 
     Only a COLUMN-ZERO attribute may set the flag (#727). Both ATTR_TEST_RE
     patterns tolerate leading whitespace, so an INDENTED attribute inside a

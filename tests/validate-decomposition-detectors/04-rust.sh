@@ -691,6 +691,8 @@ swift|a modifier before a wrapped attribute is a production unit|3|0|public @ava
 swift|@Test on a non-unit item marks nothing after it|2|0|@Test(\n    "n"\n) nonisolated func t() {\n    y()\n}
 swift|@Test with its item on the next line is unchanged|2|3|@Test(\n    "n"\n)\nfunc t() {\n    y()\n}
 swift|@Test with a comment after its closer is unchanged|2|3|@Test(\n    "n"\n) // why\nfunc t() {\n    y()\n}
+swift|@Test with a comment before its item marks it|2|3|@Test(\n    "n"\n) /* a */ /* b */ func t() {\n    y()\n}
+swift|a header ends an attribute that never closes|3|3|@A(\nfunc c() {\n}\n@Test(\n    "n"\n) func t() {\n    y()\n}
 swift|an attribute that never closes loses no later unit|3|0|@available(\nstruct Foo {\n    y()\n}
 rs|cfg(test) marks the item on the closing line|2|5|#[cfg(test)] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
 rs|test marks the item on the closing line|2|3|#[test] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
@@ -700,6 +702,7 @@ rs|a nested bracket does not close the attribute|2|3|#[test] #[case(\n    [1, 2]
 rs|a quoted bracket does not open or close the attribute|2|3|#[test] #[case(\n    ')', '"', '('\n)] fn t() {\n    y();\n}
 rs|a raw string closes on its own hashes|2|3|#[test] #[doc = r#"a " ]\n    b"#] fn t() {\n    y();\n}
 rs|a backslash does not escape the end of a raw string|2|3|#[test] #[case(\n    r"\\", 1\n)] fn t() {\n    y();\n}
+rs|a comment between attributes does not hide the item|2|3|#[test] /* a */ #[allow(\n    dead_code\n)] /* b */ #[inline] fn t() {\n    y();\n}
 rs|cfg_attr is a production unit|3|0|#[cfg_attr(\n    unix,\n    inline\n)] fn t() {\n    y();\n}
 rs|cfg(test) on an import marks nothing after it|2|0|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;
 rs|cfg(test) on a macro block marks that block only|2|5|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}

@@ -588,6 +588,9 @@ while IFS= read -r file; do
                     if (tok == ")" || !fold_depth) fold_head = fold_head tok
                     fold_mark = length(fold_head)
                 }
+            } else if (fold_head != "" && match(rest, /^[ \t]*\/\*/) && (n = index(substr(rest, RLENGTH + 1), "*/"))) {
+                # A block comment between two attributes, or before the item.
+                rest = substr(rest, RLENGTH + n + 2)
             } else {
                 if (lang == "rs") n = match(rest, /^[ \t]*#\[/)
                 else n = match(rest, /^[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?/)

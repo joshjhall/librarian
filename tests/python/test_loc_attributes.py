@@ -154,10 +154,15 @@ SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
         ("rs", "#[a(X<'a>, ']',\n1\n)] fn t()", "#[a(X<'a>,,1)] fn t()"),
         ("rs", "    #[a('(')]\n    #[b(\n1\n    )] fn t()", "    #[b(1)] fn t()"),
         ("rs", "    #[a('\"')]\n    #[b(\n1\n    )] fn t()", "    #[b(1)] fn t()"),
+        # A block comment around the attributes is dropped, but not the indent.
+        ("swift", "@A(\n1\n) /* a */ /* b */ func t()", "@A(1) func t()"),
+        ("rs", "#[a] /* ( */ #[b(\n1\n)] /**/ fn t()", "#[a] #[b(1)] fn t()"),
+        ("swift", "    /* a */ @A(\n1\n    ) func t()", None),
         # No item on the closing line: it stays as it is.
         ("swift", "@Test(\n1\n)", None),
         ("swift", "@Test(\n1\n) // why", None),
         ("swift", "@Test(\n1\n) /* why */", None),
+        ("swift", "@Test(\n1\n) /* a */ /* why", None),
         ("rs", "#[a(\n1\n)] #[b]\t\r", None),
         # Never closed, or no attribute opened it.
         ("swift", "@Test(\n1\nfoo", None),
