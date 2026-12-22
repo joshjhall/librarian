@@ -33,9 +33,9 @@ the pre-push hook are unchanged; `--shard <name>` runs one, which is what CI's
 | Shard | Area | Stage time |
 |---|---|---|
 | `10-portability` | shell portability (the indivisible floor), ruff, typos, regex probes | 557s |
-| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 594s |
+| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 598s |
 | `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates, shellcheck, bash↔python parity | 606s |
-| `40-delivery` | CI waiters, merge queue, review/stop decisions, release, and the gates over the test runner itself | 544s |
+| `40-delivery` | CI waiters, merge queue, review/stop decisions, release, and the gates over the test runner itself | 540s |
 
 Those are **projected**: run 50941280588's stage times summed under the current
 split. They are **runner-dependent**, because each leg gets its own runner.

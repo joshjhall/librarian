@@ -17,6 +17,8 @@
 #
 # Add a stage HERE, not in run-all.sh — and add it to exactly one shard.
 
+# A golem stage by theme, here for BALANCE (37s in run 50941280588): 20-golem is
+# already at the floor without it. It does not source golem-sandbox.sh.
 run_stage "golem-gate-watch feed snapshot" bash "$SCRIPT_DIR/golem-gate-watch.sh"
 run_stage "Lint-gate integrity (resolution + skip reporting)" bash "$SCRIPT_DIR/validate-lint-gates.sh"
 run_stage "Skip visibility (step summary + agnix install branches)" bash "$SCRIPT_DIR/validate-skip-visibility.sh"
@@ -37,8 +39,6 @@ run_stage "review dimension engagement measurement" bash "$SCRIPT_DIR/validate-r
 run_stage "review routing decision" bash "$SCRIPT_DIR/validate-review-route.sh"
 run_stage "review scratch dir per run" bash "$SCRIPT_DIR/validate-review-scratch.sh"
 run_stage "autonomy-resolver decision table + parity" bash "$SCRIPT_DIR/validate-autonomy-resolve.sh"
-run_stage "measure-spawn-prefix accounting" bash "$SCRIPT_DIR/validate-measure-spawn-prefix.sh"
-run_stage "delegation-adoption measurement" bash "$SCRIPT_DIR/validate-delegation-adoption.sh"
 run_stage "ephemeral-port allocation + retry" bash "$SCRIPT_DIR/validate-free-port.sh"
 # The ORDERING of a status-label transition (#636/#921): add first, remove only
 # on success, so a failed add can never strip the existing label and leave an

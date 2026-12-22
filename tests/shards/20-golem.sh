@@ -59,6 +59,8 @@ run_stage "token-cost reconciliation harness" bash "$SCRIPT_DIR/validate-token-r
 # rather than an error, so every fixture is mutation-verified to fail when its
 # guard is removed.
 run_stage "token attribution trap fixtures" bash "$SCRIPT_DIR/validate-token-attribute.sh"
+run_stage "measure-spawn-prefix accounting" bash "$SCRIPT_DIR/validate-measure-spawn-prefix.sh"
+run_stage "delegation-adoption measurement" bash "$SCRIPT_DIR/validate-delegation-adoption.sh"
 run_stage "context-budget session-length signal" bash "$SCRIPT_DIR/validate-context-budget.sh"
 run_stage "context-budget check sites + relaunch step" bash "$SCRIPT_DIR/lint-budget-check-sites.sh"
 run_stage "handoff-marker read side (fail-open)" bash "$SCRIPT_DIR/validate-handoff-marker.sh"

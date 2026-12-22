@@ -159,7 +159,7 @@ run_stage "Evidence-field CR strip" bash "$SCRIPT_DIR/lint-evidence-cr-strip.sh"
 
 # Same corpus, same copy-spreads-the-defect argument, one property over: the
 # clamp must SAY it cut (#786). Cheap — greps plus a sourced helper per copy,
-# ~2s — so it does not disturb the three-way leg balance this shard's header
+# ~2s — so it does not disturb the leg balance this shard's header
 # warns about. It also pins the #267 byte-faithful exemption, which is the
 # boundary on every ceiling in the repo.
 run_stage "Truncation markers" bash "$SCRIPT_DIR/lint-truncation-markers.sh"

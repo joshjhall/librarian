@@ -310,8 +310,10 @@ test_real_shards_have_no_duplicate_stages() {
 
 # matrix_shards <workflow> — the block list under the workflow's one `shard:`
 # key, one name per line. Returns 2 (with an error) when there is not exactly
-# one such key or it has no block-list items (an inline `[a, b]` list, a rename,
-# a missing file): "could not read the list" must never compare as a list.
+# one such key, it has no block-list items (an inline `[a, b]` list, a rename, a
+# missing file), or the file uses a matrix `include:`/`exclude:`, which changes
+# the legs without touching the list. "Could not read the list" must never
+# compare as a list.
 matrix_shards() {
     local wf="$1" out rc=0
     if [ ! -f "$wf" ]; then
@@ -319,6 +321,7 @@ matrix_shards() {
         return 2
     fi
     out="$(command awk '
+        /^[[:space:]]*(include|exclude):/ { altered = 1 }
         /^[[:space:]]*shard:/ { keys++; inlist = 1; next }
         inlist && /^[[:space:]]*(#.*)?$/ { next }
         inlist && /^[[:space:]]*-[[:space:]]/ {
@@ -328,7 +331,7 @@ matrix_shards() {
             print; items++; next
         }
         { inlist = 0 }
-        END { if (keys != 1 || items == 0) exit 3 }
+        END { if (keys != 1 || items == 0 || altered) exit 3 }
     ' "$wf")" || rc=$?
     if [ "$rc" -ne 0 ]; then
         command printf 'ERROR: no readable matrix shard list in %s\n' "$wf" >&2
@@ -342,7 +345,7 @@ matrix_shards() {
 # entry counts as extra). Prints nothing when they agree. Returns 2 when either
 # list is unreadable.
 matrix_drift() {
-    local wf="$1" manifest="$2" listed want s
+    local wf="$1" manifest="$2" listed want s out rc=0
     if [ -z "$manifest" ]; then
         command printf 'ERROR: empty SHARDS manifest\n' >&2
         return 2
@@ -350,9 +353,14 @@ matrix_drift() {
     listed="$(matrix_shards "$wf")" || return 2
     want="$(for s in $manifest; do command printf '%s\n' "${s%.sh}"; done | command sort)"
     listed="$(command printf '%s\n' "$listed" | command sort)"
-    # diff exits 1 on a difference; that is the answer, not a failure.
-    command diff <(command printf '%s\n' "$want") <(command printf '%s\n' "$listed") |
-        command grep '^[<>]' || true
+    # diff exits 1 on a difference, which is the answer; above 1 it failed, and
+    # its empty output must not read as agreement.
+    out="$(command diff <(command printf '%s\n' "$want") <(command printf '%s\n' "$listed"))" || rc=$?
+    if [ "$rc" -gt 1 ]; then
+        command printf 'ERROR: diff failed (exit %s) comparing %s\n' "$rc" "$wf" >&2
+        return 2
+    fi
+    command printf '%s\n' "$out" | command grep '^[<>]' || true
 }
 
 test_ci_matrices_match_the_manifest() {
@@ -402,6 +410,26 @@ test_unreadable_matrix_is_a_hard_error() {
     rc=0
     matrix_drift "$WORKDIR/gone.yml" "$m" >/dev/null 2>&1 || rc=$?
     assert_equals "2" "$rc" "a missing workflow is an error"
+    # Two lists whose union IS the manifest: merged, they would read as agreement.
+    command printf 'a:\n  shard:\n    - 10-a\nb:\n  shard:\n    - 20-b\n' >"$wf"
+    rc=0
+    matrix_drift "$wf" "10-a.sh 20-b.sh" >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "two shard: keys are an error, never one merged list"
+    command printf 'matrix:\n  shard:\n    - 10-a\n  exclude:\n    - shard: 10-a\n' >"$wf"
+    rc=0
+    matrix_drift "$wf" "$m" >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "a matrix exclude: is an error (the list no longer says which legs run)"
+    write_matrix_fixture "$wf" 10-a
+    rc=0
+    (
+        # shellcheck disable=SC2317
+        command() {
+            if [ "$1" = diff ]; then return 2; fi
+            builtin command "$@"
+        }
+        matrix_drift "$wf" "$m"
+    ) >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "a diff that fails to run is an error, not agreement"
     write_matrix_fixture "$wf" 10-a
     rc=0
     matrix_drift "$wf" "" >/dev/null 2>&1 || rc=$?

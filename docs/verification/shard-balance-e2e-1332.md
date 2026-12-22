@@ -29,11 +29,11 @@ The same runs' stage times, summed under the new split:
 
 | Run         | 10-portability | 20-golem | 30-scanners | 40-delivery | Spread |
 | ----------- | -------------: | -------: | ----------: | ----------: | -----: |
-| 50905144810 |            540 |      538 |         481 |         435 |    105 |
-| 50918199613 |            550 |      578 |         716 |         469 |    247 |
-| 50941280588 |            557 |      594 |         606 |         544 |     62 |
-| 50945621877 |            708 |      592 |         485 |         518 |    223 |
-| 50945669159 |            467 |      596 |         617 |         546 |    150 |
+| 50905144810 |            540 |      542 |         481 |         431 |    111 |
+| 50918199613 |            550 |      582 |         716 |         465 |    251 |
+| 50941280588 |            557 |      598 |         606 |         540 |     66 |
+| 50945621877 |            708 |      596 |         485 |         514 |    223 |
+| 50945669159 |            467 |      600 |         617 |         542 |    150 |
 
 The spread is not stable because runner speed is not: Shell portability, one
 indivisible stage, read 464 s, 554 s and 704 s in the last three runs. No
@@ -85,6 +85,8 @@ printed no time in that run. Recipe: fetch each `Skill/agent quality gates` job 
 | golem-watch streaming dispatcher                        | 20-golem       | 20-golem       |           2 |           1 |
 | token-cost reconciliation harness                       | 20-golem       | 20-golem       |           2 |           2 |
 | token attribution trap fixtures                         | 20-golem       | 20-golem       |           3 |           3 |
+| measure-spawn-prefix accounting                         | 20-golem       | 20-golem       |           2 |           2 |
+| delegation-adoption measurement                         | 20-golem       | 20-golem       |           2 |           2 |
 | context-budget session-length signal                    | 20-golem       | 20-golem       |           2 |           3 |
 | context-budget check sites + relaunch step              | 20-golem       | 20-golem       |           1 |           0 |
 | handoff-marker read side (fail-open)                    | 20-golem       | 20-golem       |           0 |           1 |
@@ -204,8 +206,6 @@ printed no time in that run. Recipe: fetch each `Skill/agent quality gates` job 
 | review routing decision                                 | 20-golem       | 40-delivery    |           1 |           1 |
 | review scratch dir per run                              | 20-golem       | 40-delivery    |           1 |           1 |
 | autonomy-resolver decision table + parity               | 20-golem       | 40-delivery    |           1 |           1 |
-| measure-spawn-prefix accounting                         | 20-golem       | 40-delivery    |           2 |           2 |
-| delegation-adoption measurement                         | 20-golem       | 40-delivery    |           2 |           2 |
 | ephemeral-port allocation + retry                       | 20-golem       | 40-delivery    |           2 |           1 |
 | status-label transition ordering                        | 20-golem       | 40-delivery    |           0 |           1 |
 | escalation premise checker                              | 20-golem       | 40-delivery    |           3 |           2 |
