@@ -105,6 +105,20 @@ test_attempt_order_is_numeric() {
     assert_equals "0 10 continue" "$RC $(val attempt) $(val verdict)" "10 is later than 9"
 }
 
+# The real path: the golem writes from its worktree, the train reads from main.
+test_reads_across_worktrees() {
+    setup
+    g worktree add -q "$SANDBOX/repo/wt" -b wt
+    command rm -rf "${SANDBOX:?}/home"
+    command mkdir -p "$SANDBOX/home"
+    in_repo golem-7 "$RS" init --issue 7 --root "$SANDBOX/repo/wt"
+    DIR="$(val dir)"
+    assert_not_empty "$DIR" "init ran for the linked worktree"
+    cycle 1 stop
+    evidence
+    assert_equals "0 $DIR stop" "$RC $(val dir) $(val verdict)" "the main checkout finds it"
+}
+
 test_the_newer_run_wins() {
     local solo
     setup ""
@@ -291,10 +305,12 @@ test_train_checks_before_its_only_merge() {
     local prev=0 step at
     for step in '## The merge gate' 'scripts/review-scratch.sh evidence --issue {N}' \
         'scripts/ci-wait.sh {pr} --level {L} --expect-head {head}' \
+        'add `--ignore-check "Merge gate"`' 'then run `ci-full-run.sh`' 'as a second `--ci-out`' \
         'scripts/merge-ready.sh check --head {head}' '--rebased origin/{base}`. Merge only on exit `0`' \
         'gh pr merge {pr} --squash --match-head-commit {head}'; do
         at="$(line_of "$TRAIN" "$step")"
-        assert_true "[ '${at:-0}' -gt '$prev' ]" "in order: $step"
+        # -ge: a wrapped sentence can hold two steps on one line.
+        assert_true "[ '${at:-0}' -ge '$prev' ] && [ '${at:-0}' -gt 0 ]" "in order: $step"
         prev="${at:-0}"
     done
     # Any spelling with an argument is a command; a bare `gh pr merge` is prose.
@@ -303,14 +319,16 @@ test_train_checks_before_its_only_merge() {
         "the gate holds the only merge command"
     assert_equals "0" "$(command grep -cE 'gh pr merge[[:space:]]+[^[:space:]]' "$SKILLS/orchestrate/merge-protocol.md" || true)" \
         "merge-protocol.md has no merge command of its own"
+    assert_equals "1" "$(command grep -cE 'gh pr merge[[:space:]]+[^[:space:]]' "$SKILLS/orchestrate/SKILL.md" || true)" \
+        "SKILL.md has only the human's own \`merge #N\`"
     # Each kind of merge goes through it.
     local loop
     loop="$(command sed -n '/^1\. \*\*Drive the loop/,/^1\. \*\*Bound CI cost/p' "$TRAIN" | command tr -s ' \n' ' ')"
     assert_contains "$loop" 'chain head. Each goes through § *The merge gate*' "wave 0"
     assert_contains "$loop" 'Then run § *The merge gate* on the new head, with `--rebased origin/{base}`' "a rebased link"
     assert_contains "$loop" 'land it through § *The merge gate*' "an unresolved PR"
-    assert_file_contains "$TRAIN" "Never merge a dropped link on the" "a link nobody can re-review is not merged"
-    assert_file_contains "$TRAIN" "**Send it once per rebase.**" "a re-poll does not restart the review"
+    assert_file_contains "$TRAIN" "Never merge a dropped PR on the" "a link nobody can re-review is not merged"
+    assert_file_contains "$TRAIN" "**Send it once, and again only after another Phase R rebase.**" "a re-poll does not restart the review"
     assert_file_contains "$TRAIN" "**Dropping a PR drops the rest of its chain:**" "a drop never orphans later links"
 }
 
@@ -351,6 +369,7 @@ test_ship_side_agrees() {
 
 run_test test_finds_the_last_cycle_of_either_id "evidence finds the last cycle, golem or solo"
 run_test test_attempt_order_is_numeric "attempt 10 is later than 9"
+run_test test_reads_across_worktrees "the main checkout reads a worktree's evidence"
 run_test test_the_newer_run_wins "the newer of two runs wins"
 run_test test_unfinished_or_stale_evidence_is_refused "unfinished or stale evidence is refused"
 run_test test_ambiguous_verdict_is_refused "an ambiguous verdict is refused"

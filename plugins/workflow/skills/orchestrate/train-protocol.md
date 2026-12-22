@@ -166,7 +166,7 @@ of it. Leave them open, and report each with the reason.
    It prints the last cycle's `result=` and `verdict=`. The files belong to the
    golem and last until `worktree-rm.sh`, so do not tear a golem down before its
    PR merges. Exit `1` means there is no finished review to read here: go to
-   *A link that needs a new review*.
+   *A PR that needs a new review*.
 
 1. **Wait for CI yourself**, in the background. Do not look for the golem's copy.
    Its output file is `{ci_out}`:
@@ -188,7 +188,7 @@ of it. Leave them open, and report each with the reason.
 
    After a Phase R rebase, run `git fetch origin` and add
    `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
-   `review-*` reasons go to *A link that needs a new review*; any `ci-*` reason drops
+   `review-*` reasons go to *A PR that needs a new review*; any `ci-*` reason drops
    the PR. Exit `2` or `3` is never a pass: drop the PR and report
    the message.
 
@@ -213,26 +213,30 @@ of it. Leave them open, and report each with the reason.
    `armed=false`, or the queue ejects the PR, disarm it
    (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it.
 
-### A link that needs a new review
+### A PR that needs a new review
 
 Links of a chain share a changed file, so after a rebase `--rebased` usually
-answers `review-other-head`: the file under the reviewed change moved. That link
-needs a new review, and you cannot run it, because reviewers read the session's
+answers `review-other-head`: the file under the reviewed change moved. A PR that
+was never rebased lands here too, when its review is missing or not clean. You
+cannot run the review yourself, because reviewers read the session's
 own working tree and yours is the main checkout. Ask the golem that owns it:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "OPERATOR DIRECTIVE: PR {pr} was rebased and your worktree is at its new head {head}. Run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "OPERATOR DIRECTIVE: PR {pr} needs a new review of its head {head}. If your worktree is not at that commit, stop and say so. Otherwise run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
 ```
 
-**Send it once per rebase.** A second copy restarts the review and empties its
-evidence. Hold that chain and keep landing the others. On each re-poll run the
+**Send it once, and again only after another Phase R rebase.** A second copy
+restarts the review and empties its evidence, and the golem's own fix pushes
+move the head without needing one. A non-zero `verify-text` means it was not
+delivered: read the pane, and if it cannot be delivered, drop the PR with that
+reason. Once it is delivered, hold that chain and keep landing the others. On each re-poll run the
 gate again from step 1, because the review may have pushed fixes. While the golem
 is working, `review-*` or no evidence means keep holding, not send again. If it
 has gone idle and the gate still refuses, its review did not end clean: drop the
-link and report what the gate said.
+PR and report what the gate said.
 
 Drop it too when the golem's session is gone, or runs in a container (its own
-`$HOME`, so its evidence is unreachable here). Never merge a dropped link on the
+`$HOME`, so its evidence is unreachable here). Never merge a dropped PR on the
 old review.
 
 ## Autonomous train
