@@ -60,12 +60,12 @@ def test_defaults(calls, tmp_path, monkeypatch):
 
 def test_window_boundaries_are_read_in_tz(calls, tmp_path):
     argv = ["--root", str(tmp_path), "--tz", "America/New_York"]
-    argv += ["--since", "2026-08-23T22:30:00", "--until", "2026-08-25T00:00:00Z"]
+    argv += ["--since", "2026-08-23T22:30:00", "--until", "2026-08-25T00:00:00"]
     assert ta.main(argv) == 0
     _name, _root, tz, window = calls[0]
     assert str(tz) == "America/New_York"
     assert window.since.isoformat() == "2026-08-24T02:30:00+00:00"
-    assert window.until.isoformat() == "2026-08-25T00:00:00+00:00"
+    assert window.until.isoformat() == "2026-08-25T04:00:00+00:00"
 
 
 @pytest.mark.parametrize(

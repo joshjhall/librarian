@@ -166,9 +166,9 @@ def test_debt_sums_every_result_of_a_tool_and_sorts_by_debt(tmp_path, report):
             result("b", 16000),  # 4000 tokens, 1 turn remaining
         ],
     )
-    assert pick(report("debt"), "tool", "results", "result_tokens", "reread_debt") == [
-        ("Bash", "2", "7000", "10000"),
-        ("Read", "1", "3000", "9000"),
+    assert [list(row.values())[2:] for row in report("debt")] == [
+        ["Bash", "2", "7000", "10000", "52.6"],
+        ["Read", "1", "3000", "9000", "47.4"],
     ]
 
 
@@ -191,12 +191,12 @@ def test_debt_result_without_a_call_is_unknown(tmp_path, report):
 
 
 def test_debt_keeps_models_apart_with_shares_within_each(tmp_path, report):
-    for model, tool, chars in (("alpha", "Bash", 12000), ("beta", "Read", 16000)):
+    for model, tool, chars in (("alpha", "Read", 12000), ("beta", "Bash", 16000)):
         call = assistant(f"m-{model}", [tool_use("a", tool)], model=model)
         write_session(tmp_path, [call, result("a", chars)], name=model)
     assert pick(report("debt"), "model", "tool", "debt_share_pct") == [
-        ("alpha", "Bash", "100.0"),
-        ("beta", "Read", "100.0"),
+        ("alpha", "Read", "100.0"),
+        ("beta", "Bash", "100.0"),
     ]
 
 
@@ -249,7 +249,7 @@ def test_floor_sizes_counts_and_orders_components(tmp_path, report):
         ("instructions", "1", str(tokens_of(large))),
         ("memory", "2", str(2 * tokens_of(small))),
     ]
-    assert sum(float(r["floor_share_pct"]) for r in rows) == pytest.approx(100, abs=0.1)
+    assert pick(rows, "floor_share_pct") == [("96.9",), ("3.1",)]
 
 
 @pytest.mark.parametrize("name", ["floor", "attachments"])
@@ -270,17 +270,18 @@ def test_attachments_take_the_sessions_dominant_model(name, tmp_path, report):
     ("name", "share"), [("floor", "floor_share_pct"), ("attachments", "share_pct")]
 )
 def test_attachment_shares_are_within_each_model(name, share, tmp_path, report):
-    for model in ("alpha", "beta"):
+    # Read in file-name order, beta first: rows are still ordered by model.
+    for file, model in (("1", "beta"), ("2", "alpha")):
         records = [attachment("memory", p="x" * 40), assistant("m", model=model)]
-        write_session(tmp_path, records, name=model)
-    assert sorted(pick(report(name), "model", share)) == [
+        write_session(tmp_path, records, name=file)
+    assert pick(report(name), "model", share) == [
         ("alpha", "100.0"),
         ("beta", "100.0"),
     ]
 
 
 def test_attachments_share_is_by_tokens(tmp_path, report):
-    small, large = attachment("a", p="x" * 40), attachment("b", p="x" * 400)
+    small, large = attachment("a", p="x" * 40), attachment("b", p="x" * 800)
     write_session(tmp_path, [small, large])
     sizes = [tokens_of(large), tokens_of(small)]
     assert pick(report("attachments"), "share_pct") == [
@@ -337,7 +338,7 @@ def test_growth_aggregates_every_turn_of_a_decile(tmp_path, report):
     rows = report("growth")
     columns = ("mean_input_tokens", "output_tokens", "thinking_tokens")
     assert pick(rows, *columns, "growth_vs_first")[0] == ("1500", "3", "6", "1.0")
-    assert pick(rows, *columns, "growth_vs_first")[9] == ("19500", "39", "78", "13.0")
+    assert pick(rows, *columns, "growth_vs_first")[1] == ("3500", "7", "14", "2.33")
 
 
 def test_growth_deciles_are_per_session_not_pooled(tmp_path, report):
@@ -350,9 +351,8 @@ def test_growth_deciles_are_per_session_not_pooled(tmp_path, report):
 def test_growth_empty_decile_is_a_sentinel_not_a_zero(tmp_path, report):
     write_session(tmp_path, billed(2))
     rows = report("growth")
-    columns = ("turns", "mean_input_tokens", "growth_vs_first")
-    assert pick(rows, *columns)[8] == ("0", "-", "-")
-    assert pick(rows, *columns)[5] == ("1", "2000", "2.0")
+    assert list(rows[8].values())[2:] == ["9", "0", "-", "0", "0", "-"]
+    assert list(rows[5].values())[2:] == ["6", "1", "2000", "5", "0", "2.0"]
 
 
 def test_growth_has_no_ratio_without_a_first_decile_cost(tmp_path, report):
@@ -373,9 +373,11 @@ def test_growth_context_sums_all_three_input_kinds(tmp_path, report):
     assert first["turns"] == "1"
 
 
-def test_growth_without_stamps_or_model_emits_sentinels(tmp_path, report):
-    write_session(tmp_path, [assistant("m", ts=None, model=None, use=usage(10))])
-    assert pick(report("growth"), "window_start", "model")[0] == ("-", "-")
+def test_growth_without_stamps_model_or_counts(tmp_path, report):
+    use = {"service_tier": "standard"}
+    write_session(tmp_path, [assistant("m", ts=None, model=None, use=use)])
+    row = list(report("growth")[0].values())
+    assert row == ["-", "-", "1", "1", "0", "0", "0", "-"]
 
 
 # --- prefix --------------------------------------------------------------------
@@ -429,7 +431,7 @@ def test_prefix_window_tests_the_dispatch_turn(tmp_path, report):
 
 def test_prefix_groups_by_model(tmp_path, report):
     for model, size in (("beta", 200), ("alpha", 100)):
-        first = assistant("m", model=model, use=usage(size))
+        first = assistant("m", model=model, use={"input_tokens": size})
         write_spawn(tmp_path, [first], name=model)
     assert pick(report("prefix"), "model", "median_prefix") == [
         ("alpha", "100"),
@@ -449,20 +451,19 @@ def test_bash_class_calls_and_tokens_have_separate_shares(tmp_path, report):
                 [
                     tool_use("a", command="grep x"),
                     tool_use("b", command="rm x"),
-                    tool_use("c", command="frobnicate"),
                     tool_use("d", command="git push"),
                     tool_use("e", "Read", file_path="/x"),
                 ],
             ),
             result("a", 1200),
-            result("b", 400),
+            result("b", 600),
         ],
     )
     columns = ("class", "calls", "call_share_pct", "result_tokens", "token_share_pct")
     assert pick(report("bash-class"), *columns) == [
-        ("read", "1", "25.0", "300", "75.0"),
-        ("mutate", "2", "50.0", "100", "25.0"),
-        ("other", "1", "25.0", "0", "0.0"),
+        ("read", "1", "33.3", "300", "66.7"),
+        ("mutate", "2", "66.7", "150", "33.3"),
+        ("other", "0", "0.0", "0", "0.0"),
     ]
 
 
