@@ -54,7 +54,6 @@ run_stage "repo-baseline test tiers" bash "$SCRIPT_DIR/validate-repo-baseline-te
 run_stage "repo-baseline pins agree with the containers build" bash "$SCRIPT_DIR/lint-containers-tool-pins.sh"
 run_stage "baseline tool-pin reader + CI rumdl install" bash "$SCRIPT_DIR/validate-baseline-tool-pin.sh"
 run_stage "containers tool-pin gate behavior" bash "$SCRIPT_DIR/validate-containers-tool-pins.sh"
-run_stage "pre-review-gates scan categories + skip policy" bash "$SCRIPT_DIR/validate-pre-review-gates.sh"
 run_stage "review-lens sizing scanner (growth-aware)" bash "$SCRIPT_DIR/validate-sizing-scanner.sh"
 run_stage "plan-lens sizing scanner (projection-aware)" bash "$SCRIPT_DIR/validate-plan-lens.sh"
 run_stage "non-lossy split verification" bash "$SCRIPT_DIR/validate-split-verify.sh"

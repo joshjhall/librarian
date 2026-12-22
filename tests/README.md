@@ -30,20 +30,22 @@ The stage list lives in `tests/shards/NN-<area>.sh`, not in `run-all.sh`. A bare
 the pre-push hook are unchanged; `--shard <name>` runs one, which is what CI's
 `quality-gates` matrix passes.
 
-| Shard | Area | Stage time |
+| Shard | Area | Mean stage time |
 |---|---|---|
-| `10-portability` | shell portability (the indivisible floor), ruff, typos, regex probes | 557s |
-| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 598s |
-| `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates, shellcheck, bash↔python parity | 606s |
-| `40-delivery` | CI waiters, merge queue, review/stop decisions, release, and the gates over the test runner itself | 540s |
+| `10-portability` | shell portability (the indivisible floor), ruff, typos, regex probes | 567s |
+| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 567s |
+| `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates, shellcheck, bash↔python parity | 568s |
+| `40-delivery` | CI waiters, merge queue, pre-review gates, review/stop decisions, release, and the gates over the test runner itself | 550s |
 
-Those are **projected**: run 50941280588's stage times summed under the current
-split. They are **runner-dependent**, because each leg gets its own runner.
-Compare sums within a single run, never across two. Every measured run, before
-and after, is in `docs/verification/shard-balance-e2e-1332.md`.
+Those are means over seven full CI runs (50905144810 to 50989795375), with each
+run's stage times summed under the current split. A single run is
+**runner-dependent**, because each leg gets its own runner: its legs differ by
+41–252s. Compare sums within a single run, never across two. Every run is in
+`docs/verification/shard-balance-e2e-1332.md`.
 
 `10-portability` sets the floor: its Shell portability stage cannot be
-subdivided and is essentially that whole leg (554s of 557s in that run), so no
+subdivided and is essentially that whole leg (554s of 557s in
+run 50941280588), so no
 partition finishes sooner. The bound is **structural, not a number**: the stage
 read 464–704s across same-day runs.
 

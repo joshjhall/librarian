@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 #
 # Delivery and suite-infrastructure stages (#1332): the CI waiters, merge queue,
-# review/stop decisions, label/forge helpers and release toolchain, plus the
+# pre-review gates and review/stop decisions, label/forge helpers and release toolchain, plus the
 # gates over the test runner itself (lint-gate integrity, skip visibility,
 # narrowing, tiers, --parallel, bounded_run).
 #
@@ -34,6 +34,7 @@ run_stage "CI-wait GitLab pipeline waiter" bash "$SCRIPT_DIR/validate-ci-wait-gi
 run_stage "bounded waiters (deploy, container, HTTP, command)" bash "$SCRIPT_DIR/validate-waiters.sh"
 run_stage "merge-queue rebase-retry + lock" bash "$SCRIPT_DIR/validate-merge-queue.sh"
 run_stage "shared threshold-check library units" bash "$SCRIPT_DIR/validate-threshold-check.sh"
+run_stage "pre-review-gates scan categories + skip policy" bash "$SCRIPT_DIR/validate-pre-review-gates.sh"
 run_stage "review convergence stop decision" bash "$SCRIPT_DIR/validate-review-convergence.sh"
 run_stage "review dimension engagement measurement" bash "$SCRIPT_DIR/validate-review-engagement.sh"
 run_stage "review routing decision" bash "$SCRIPT_DIR/validate-review-route.sh"

@@ -468,9 +468,9 @@ so `10-portability` sets the floor however the rest is arranged. That bound is
 464–704s across same-day runs. Compare sums within one run, never across two,
 and never pair a stage time with another run's leg total. #1332 added
 `40-delivery` when `20-golem` reached 1041s of its 1200s cap (run 50945669159);
-run 50941280588's stages, re-summed under the new split, give 557 / 598 / 606 /
-540s. Measured runs, before and after, are in
-`docs/verification/shard-balance-e2e-1332.md`. **No shard is a free slot for a
+the legs now average 567 / 567 / 568 / 550s over seven full runs' stage times
+(50905144810 to 50989795375). One run's legs still differ by 41–252s, because
+runner speed does. Every run is in `docs/verification/shard-balance-e2e-1332.md`. **No shard is a free slot for a
 heavy gate**: re-measure all four sums before adding one. Four stages live in
 `30-scanners` for balance rather than theme (tagged at their call sites). Setup is
 not the lever: #964 measured it at 17–22s per leg, not ~120s (the larger figure
@@ -571,16 +571,16 @@ and lint-gate integrity. They resolve `LIBRARIAN_TEST_TIER` through
 in `docs/verification/shard-balance-e2e-1332.md`): the narrowed run for a change
 to one plugin script (`plugins/workflow/scripts/context-budget.sh`) takes
 **222 s** (74 stages ran, 2 skipped, 90 narrowed out). The full-suite
-parallel fallback, timed on this change's own push, takes **407 s** (load average
-2–6). Absolute numbers swing with host load, so compare
-within one session. Since #1330 the `golem/worktree helper scripts` tree scans
-are their own always-run stage (`validate-golem-tree-invariants.sh`). The suite
-itself is path-mapped and runs
-**per fragment**: `tests/lib/fragment-select.sh` picks the fragments whose code
-names a changed path. A one-script `golem-launch.sh` push measured 263 s → 150 s.
+parallel fallback took **407 s and 686 s** on this change's first two pushes.
+Absolute numbers swing with host load, so compare within one session.
+Since #1330 the `golem/worktree helper scripts` tree scans are their own
+always-run stage (`validate-golem-tree-invariants.sh`). The suite itself is
+path-mapped and runs **per fragment**: `tests/lib/fragment-select.sh` picks the
+fragments whose code names a changed path. A one-script `golem-launch.sh` push
+measured 263 s → 150 s.
 Add a new `plugins/`-wide scan to that gate, never to a fragment.
-**Push with a 900 s timeout** — it covers the full parallel fallback with
-headroom — or 1800 s under `LIBRARIAN_PREPUSH_SERIAL=1`. Running
+**Push with a 900 s timeout** — it covers the slower full fallback above
+with headroom — or 1800 s under `LIBRARIAN_PREPUSH_SERIAL=1`. Running
 `just test` or `just lint` first pays for the same gates twice and buys no
 safety: the hook runs *after* and is what blocks the push. Run the **targeted**
 gate for what changed when it is cheap (`tests/lint-action-pins.sh` is 2 s for a
