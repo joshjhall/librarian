@@ -247,15 +247,19 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
 
 def member_headers(
     lines: list[str], lang: str, start: int, end: int
-) -> list[tuple[int, str, str]]:
-    """(line index, indent text, name) per indented unit header in START..END.
+) -> list[tuple[int, str, list[str]]]:
+    """(line index, indent text, name chain) per indented unit header in START..END.
 
-    The one scan behind both the member keys and container_view(), so the two
-    cannot disagree on which member sits at a container's first level (#1537).
+    The chain is the header's open ancestors, outermost first, then its own
+    name; a chain of one is a member no other member encloses. The one scan
+    behind both the member keys and container_view(), so the two cannot
+    disagree on which member the move makes top-level (#1537).
     """
     rx = UNIT_RE[lang]
     reserved = RESERVED_UNIT_NAME.get(lang, ())
-    found: list[tuple[int, str, str]] = []
+    found: list[tuple[int, str, list[str]]] = []
+    # (indent, name) of the open ancestors, outermost first (#1536).
+    stack: list[tuple[int, str]] = []
     for i in range(start, end):
         line = lines[i]
         # Indented means led by a space or tab, the bash twin's `^[ \t]`
@@ -268,7 +272,11 @@ def member_headers(
             continue
         name = "_".join(g for g in m.groups() if g)
         if name and name not in reserved:
-            found.append((i, line[: len(line) - len(body)], name))
+            indent = line[: len(line) - len(body)]
+            while stack and stack[-1][0] >= len(indent):
+                stack.pop()
+            stack.append((len(indent), name))
+            found.append((i, indent, [n for _, n in stack]))
     return found
 
 
@@ -289,15 +297,17 @@ def test_container_members(
     with no members maps to an empty list, which vouches for nothing. A list,
     not a set: a name repeated inside one container must stay countable.
 
-    NESTING IS KEPT (#1510, #1536). A member at the container's first level
-    (the smallest member indent) keeps its bare name: the move makes it
-    top-level. A deeper member is keyed by its FULL ancestor chain of member
-    headers, `Outer::A::name`, because it stays nested inside the moved
-    parent; flattening every depth under the first-level member would let a
-    level-3 member move from `Outer::A` to `Outer::B` unseen. So `struct Fixture` +
-    `impl Fixture { fn new }` yields `Fixture`, `Fixture`, `Fixture::new`, and
-    nested_unit_keys() supplies `Fixture::new` from the moved impl, while a
-    gutted `impl Fixture {}` supplies nothing and keeps the container lost.
+    NESTING IS KEPT (#1510, #1536). A member no other member encloses keeps
+    its bare name, whatever its indent (a method under a class-level `if`
+    counts): the move makes it top-level. An enclosed member is keyed by its
+    FULL ancestor chain of member headers, `Outer::A::name`, because it stays
+    nested inside the moved parent, also when that parent comes before the
+    container's first shallower member (#1537). Flattening every depth under
+    the outermost member would let a level-3 member move from `Outer::A` to
+    `Outer::B` unseen. So `struct Fixture` + `impl Fixture { fn new }` yields
+    `Fixture`, `Fixture`, `Fixture::new`, and nested_unit_keys() supplies
+    `Fixture::new` from the moved impl, while a gutted `impl Fixture {}`
+    supplies nothing and keeps the container lost.
     The body-line clause in main() already catches a member dropped outright;
     the qualified key is what catches one whose lines SURVIVE outside its
     parent (a bare top-level `fn new`, or `new` inside `impl Other`), which
@@ -309,7 +319,6 @@ def test_container_members(
         headers = member_headers(lines, lang, start, end)
         if not headers:
             continue
-        found = [(len(indent), name) for _i, indent, name in headers]
         tabs = any("\t" in indent for _i, indent, _n in headers)
         spaces = any(" " in indent for _i, indent, _n in headers)
         # Depth is a character count, so MIXED tab/space member indents can rank
@@ -318,23 +327,7 @@ def test_container_members(
         # MIXED_INDENT_MEMBER, which no unit can supply: it stays reported.
         if tabs and spaces:
             members.append(MIXED_INDENT_MEMBER)
-        top = min(indent for indent, _ in found)
-        # (indent, name) of the open ancestors, outermost first (#1536).
-        stack: list[tuple[int, str]] = []
-        for indent, name in found:
-            if indent == top:
-                stack = [(indent, name)]
-                members.append(name)
-                continue
-            while stack and stack[-1][0] >= indent:
-                stack.pop()
-            if not stack:
-                # A deeper member seen before any first-level one stays bare:
-                # it then needs a top-level voucher, the conservative side.
-                members.append(name)
-                continue
-            members.append("::".join([n for _, n in stack] + [name]))
-            stack.append((indent, name))
+        members.extend("::".join(chain) for _i, _indent, chain in headers)
     return out
 
 
@@ -580,23 +573,18 @@ def container_view(lines: list[str], lang: str, units: list) -> list[str]:
     vacuous check, not a relaxed one. Line numbers are unchanged, so `units`
     spans still apply. Every other language returns LINES as-is.
 
-    ONLY A MEMBER THE MOVE MAKES TOP-LEVEL (#1537): one test_container_members()
-    keys by its bare name, at the container's first level or before any member
-    there. A deeper one stays inside its moved parent and keeps `self`, so
-    removing it there reported an intact move as lost and let a move that
-    dropped a needed receiver verify.
+    ONLY A MEMBER THE MOVE MAKES TOP-LEVEL (#1537): one no other member
+    encloses, which test_container_members() keys by its bare name. An enclosed
+    one stays inside its moved parent and keeps `self`, so removing it there
+    reported an intact move as lost and let a move that dropped a needed
+    receiver verify.
     """
     if lang != "py":
         return lines
     out = list(lines)
     for _u, start, end in test_containers(lines, lang, units):
-        headers = member_headers(lines, lang, start, end)
-        top = min((len(indent) for _i, indent, _n in headers), default=0)
-        seen_top = False
-        for i, indent, _name in headers:
-            if len(indent) == top:
-                seen_top = True
-            elif seen_top:
+        for i, _indent, chain in member_headers(lines, lang, start, end):
+            if len(chain) > 1:
                 continue
             line = PY_RECV_ONLY_RE.sub("()", lines[i], count=1)
             out[i] = PY_RECV_FIRST_RE.sub("(", line, count=1)

@@ -1790,6 +1790,39 @@ test_py_nested_method_keeps_its_self_receiver() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a deeper test before any first-level member still drops self (#1537)"
 
+    # A class nested BEFORE any first-level member still encloses its methods:
+    # `new` is demanded as `Fixture::new` and keeps self. Its own first member
+    # is bare, so the class may leave the `if`.
+    {
+        command printf 'class TestEarlyBox:\n    if X:\n        class Fixture:\n'
+        command printf '            def new(self):\n                return 1\n\n'
+        command printf '    def test_b(self):\n        assert 2\n'
+    } >"$dir/before-early-box.py"
+    {
+        command printf 'class Fixture:\n    def new(self):\n        return 1\n\n\n'
+        command printf 'def test_b():\n    assert 2\n\n\nif X:\n    pass\n'
+    } >"$dir/tests/test_early_box.py"
+    run_verify "$dir/before-early-box.py" "$dir/tests/test_early_box.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a class nested before any first-level member keeps its method's self (#1537)"
+    {
+        command printf 'class Fixture:\n    def new():\n        return 1\n\n\n'
+        command printf 'def test_b():\n    assert 2\n\n\nif X:\n    pass\n'
+    } >"$dir/tests/test_early_box_noself.py"
+    run_verify "$dir/before-early-box.py" "$dir/tests/test_early_box_noself.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestEarlyBox" \
+        "py: an early nested method that lost its self is reported (#1537)"
+    {
+        command printf 'class Fixture:\n    pass\n\n\ndef new(self):\n    return 1\n\n\n'
+        command printf 'def test_b():\n    assert 2\n\n\nif X:\n    pass\n'
+    } >"$dir/tests/test_early_box_hoisted.py"
+    run_verify "$dir/before-early-box.py" "$dir/tests/test_early_box_hoisted.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestEarlyBox" \
+        "py: a method hoisted out of an early nested class stays lost (#1537)"
+
     # First level is measured PER CONTAINER: the second class indents by 8, the
     # depth at which the first one nests. Its nested `make` keeps self only when
     # 8, not the file-wide minimum of 4, is its first level.
