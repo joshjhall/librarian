@@ -170,6 +170,17 @@ test_write_failure_is_reported() {
     out="$(rec "$R" write --remote "$SANDBOX/gone.git" --branch feature/x --sha "$SHA1" --scope full --paths "$EMPTY")"
     assert_contains "$out" "rc=1" "an unreachable remote is exit 1"
     assert_contains "$out" "not recorded" "with a reason"
+
+    # A remote that lists its refs but refuses the record.
+    write feature/x "$SHA1" full "$EMPTY" >/dev/null
+    command printf '#!/bin/sh\nexit 1\n' >"$BARE/hooks/pre-receive"
+    command chmod +x "$BARE/hooks/pre-receive"
+    out="$(write feature/x "$SHA2" full "$EMPTY")"
+    command rm -f "$BARE/hooks/pre-receive"
+    assert_contains "$out" "rc=1" "a refused push is exit 1"
+    assert_contains "$out" "push of refs/prepush/feature/x failed" "naming the ref"
+    assert_not_contains "$out" "recorded a full pass" "and never claims it was recorded"
+    assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=1" "nothing covers that SHA"
 }
 
 test_a_stalled_remote_is_bounded() {

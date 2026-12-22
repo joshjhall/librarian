@@ -370,7 +370,7 @@ hook_run() {
     HOOK_RC=0
     HOOK_OUT="$(command printf '%s' "$input" |
         env "${GIT_SCRUB[@]/#/-u}" -uLIBRARIAN_PREPUSH_FULL -uLIBRARIAN_PREPUSH_SERIAL \
-            -uLIBRARIAN_PREPUSH_RECORD -uPREPUSH_BASE_REF PREPUSH_RUN_ALL="$stub" "$@" \
+            -uLIBRARIAN_PREPUSH_RECORD -uLIBRARIAN_TEST_TIER -uPREPUSH_BASE_REF PREPUSH_RUN_ALL="$stub" "$@" \
             "$REAL_BASH" "$R/bin/prepush-quality-gates.sh" "$remote" 2>&1)" || HOOK_RC=$?
 }
 # push_hook <args as hook_run> — the same, from a fresh record namespace.
@@ -435,6 +435,28 @@ test_only_branches_are_recorded() {
 "
     assert_equals "0" "$HOOK_RC" "a tag push passes"
     assert_equals "" "$(env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" for-each-ref refs/prepush)" "and records nothing"
+}
+
+test_two_new_branches_keep_both_records() {
+    local b
+    push_hook rec "$STUB" "refs/heads/feature $C4 refs/heads/feature $ZERO40
+refs/heads/feature $C4 refs/heads/second $ZERO40
+"
+    assert_equals "0" "$HOOK_RC" "the hook passes"
+    for b in feature second; do
+        assert_contains "$(env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" for-each-ref refs/prepush)" "refs/prepush/$b" \
+            "one push of two new branches keeps the record of $b"
+    done
+    env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" update-ref -d refs/prepush/second
+}
+
+test_a_forced_smoke_run_is_not_recorded() {
+    push_hook rec "$STUB" "$NEW_REF" LIBRARIAN_TEST_TIER=smoke
+    assert_equals "0" "$HOOK_RC" "a forced smoke tier does not fail the push"
+    assert_equals "" "$(record)" "but the pass is not recorded"
+    assert_contains "$HOOK_OUT" "LIBRARIAN_TEST_TIER=smoke" "and the hook says why"
+    push_hook rec "$STUB" "$NEW_REF" LIBRARIAN_TEST_TIER=smoke LIBRARIAN_PREPUSH_FULL=1
+    assert_contains "$(record)" "scope=full" "LIBRARIAN_PREPUSH_FULL=1 overrides the tier, so that run counts"
 }
 
 # skip_stub <label...> — a green runner that reports those stages as skipped.
@@ -565,6 +587,8 @@ run_test test_a_follow_up_push_records_only_its_own_paths "record: a follow-up p
 run_test test_a_rewritten_push_drops_the_old_record "record: a rewritten push drops the old record"
 run_test test_only_branches_are_recorded "record: a tag push records nothing"
 run_test test_a_run_with_a_skipped_gate_is_not_recorded "record: none when a gate skipped"
+run_test test_two_new_branches_keep_both_records "record: two new branches in one push both keep theirs"
+run_test test_a_forced_smoke_run_is_not_recorded "record: a forced smoke tier leaves none"
 run_test test_skips_ok_names_real_stages "record: every SKIPS_OK label is a real stage"
 run_test test_red_run_is_not_recorded "record: a red run leaves none"
 run_test test_untested_tree_is_not_recorded "record: none when the suite did not run on the pushed commit"

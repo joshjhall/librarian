@@ -106,11 +106,16 @@ trap 'command rm -rf ${skip_log:+"$skip_log"} ${list:+"$list"}' EXIT
 # record_pass <full|narrowed> <paths file> — after a green run, one record per
 # pushed branch whose tip is the commit the suite ran on. Always returns 0.
 record_pass() {
-    local lref lsha rref rsha skipped
+    local lref lsha rref rsha skipped pushed
     [ "${LIBRARIAN_PREPUSH_RECORD:-1}" != "0" ] || return 0
     [ -n "$REMOTE" ] && git -C "$ROOT" remote get-url "$REMOTE" >/dev/null 2>&1 || return 0
     if [ -z "$tested_head" ] || [ "$(clean_head)" != "$tested_head" ]; then
         command printf 'quality-gates: pass not recorded for CI — the working tree is not a clean checkout of HEAD\n'
+        return 0
+    fi
+    # A forced smoke tier swept less than a CI leg would (tests/lib/tier.sh).
+    if [ "${LIBRARIAN_TEST_TIER:-}" = smoke ] && [ "${LIBRARIAN_PREPUSH_FULL:-}" != 1 ]; then
+        command printf 'quality-gates: pass not recorded for CI — LIBRARIAN_TEST_TIER=smoke\n'
         return 0
     fi
     if [ -z "$skip_log" ] || [ ! -f "$skip_log" ] || [ ! -r "$skip_log" ]; then
@@ -124,12 +129,15 @@ record_pass() {
         command printf 'quality-gates: pass not recorded for CI — did not run here: %s\n' "$skipped"
         return 0
     fi
+    # None of these need exist on the remote yet, so no write may sweep another's.
+    pushed="$(command printf '%s\n' "$refs" | command awk '
+        $1 != "(delete)" && index($3, "refs/heads/") == 1 { print substr($3, 12) }')"
     # shellcheck disable=SC2034  # lref and rsha are positional
     while read -r lref lsha rref rsha; do
         [ "$lsha" = "$tested_head" ] || continue
         case "$rref" in refs/heads/*) ;; *) continue ;; esac
         bash "$ROOT/bin/prepush-record.sh" write --remote "$REMOTE" --branch "${rref#refs/heads/}" \
-            --sha "$lsha" --scope "$1" --paths "$2" || :
+            --sha "$lsha" --scope "$1" --paths "$2" --keep "$pushed" || :
     done <<<"$refs"
     return 0
 }

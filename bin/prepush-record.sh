@@ -4,7 +4,7 @@
 # Usage:
 #   bin/prepush-record.sh write  --remote NAME --branch B --sha SHA
 #                                --scope full|narrowed --paths FILE
-#                                [--root DIR]
+#                                [--keep "B2 B3"] [--root DIR]
 #   bin/prepush-record.sh covers --remote NAME --branch B --sha SHA
 #                                --paths FILE [--root DIR]
 #
@@ -33,7 +33,8 @@
 #     (core.hooksPath=/dev/null), for this command only. It carries an empty
 #     tree, so no gate has anything to check.
 #   - PILE-UP: one ref per branch, overwritten by each push. `write` also
-#     deletes every record whose branch is gone from the remote. That can race
+#     deletes every record whose branch is gone from the remote, except those
+#     named in --keep: branches the same push creates. That can still race
 #     another clone's FIRST push of a new branch; the loser's CI runs narrowed.
 #   - RULESETS: this repo's target the default branch only, and Actions `push`
 #     triggers fire only for branches and tags.
@@ -65,7 +66,7 @@ REF_PREFIX="refs/prepush/"
 
 usage() {
     [ -z "${1:-}" ] || command printf 'prepush-record: %s\n' "$1" >&2
-    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--root DIR]\n' >&2
+    command printf 'usage: prepush-record.sh write|covers --remote NAME --branch B --sha SHA --paths FILE [--scope full|narrowed] [--keep BRANCHES] [--root DIR]\n' >&2
     exit 2
 }
 
@@ -80,6 +81,7 @@ BRANCH=""
 SHA=""
 SCOPE=""
 PATHS=""
+KEEP=""
 ROOT="$(cd "$SELF_DIR/.." && pwd)"
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage "$1 needs a value"
@@ -89,6 +91,7 @@ while [ $# -gt 0 ]; do
         --sha) SHA="$2" ;;
         --scope) SCOPE="$2" ;;
         --paths) PATHS="$2" ;;
+        --keep) KEEP="$2" ;;
         --root) ROOT="$2" ;;
         *) usage "unknown flag '$1'" ;;
     esac
@@ -211,7 +214,8 @@ if net ls-remote "$REMOTE" 'refs/heads/*' "$REF_PREFIX*" >"$TMP/refs" 2>/dev/nul
     stale=()
     while IFS= read -r r; do
         [ -z "$r" ] || stale+=(":$r")
-    done <<<"$(command awk -v own="$REF" '
+    done <<<"$(KEEP="$KEEP" command awk -v own="$REF" '
+        BEGIN { n = split(ENVIRON["KEEP"], k); for (i = 1; i <= n; i++) live[k[i]] = 1 }
         index($2, "refs/heads/") == 1 { live[substr($2, 12)] = 1 }
         index($2, "refs/prepush/") == 1 && $2 != own { rec[substr($2, 14)] = 1 }
         END { for (b in rec) if (!(b in live)) print "refs/prepush/" b }' "$TMP/refs")"
