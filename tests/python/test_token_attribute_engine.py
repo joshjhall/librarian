@@ -278,6 +278,7 @@ def test_transcript_root_is_under_home(tmp_path, monkeypatch):
         # Subcommand-resolved heads.
         ("git log --oneline", "read"),
         ("git --no-pager diff", "read"),
+        ("git --no-pager -C some/dir log", "read"),
         ("git push origin main", "mutate"),
         ("git", "mutate"),
         ("npm ls", "read"),

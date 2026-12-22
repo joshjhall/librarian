@@ -3,7 +3,8 @@
 #
 # WHAT LIVES HERE: what only a real process can show. Exit codes, which stream a
 # message lands on, the TSV output format, the .sh shim's runtime refusals, and
-# one end-to-end path from a transcript on disk to exact rows.
+# one end-to-end path from a transcript on disk to exact rows. One documentation
+# check rides along: the recorded no-bash-fallback decision (#788 AC8).
 #
 # WHAT DOES NOT: everything about how a number is computed. The four
 # transcript-parsing traps, Bash classification, window filtering, percentiles

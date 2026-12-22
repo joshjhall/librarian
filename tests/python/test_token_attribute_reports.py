@@ -134,6 +134,22 @@ def test_debt_is_size_times_turns_remaining(tmp_path, report):
     ) == [("Bash", "3000", "15000", "75.0"), ("Read", "5000", "5000", "25.0")]
 
 
+def test_debt_sums_every_result_of_a_tool_and_sorts_by_debt(tmp_path, report):
+    write_session(
+        tmp_path,
+        [
+            assistant("m", [tool_use("a"), tool_use("b"), tool_use("c", "Read")]),
+            result("c", 12000),  # first seen, less debt: 3000 tokens, 3 turns
+            result("a", 12000),  # 3000 tokens, 2 turns remaining
+            result("b", 16000),  # 4000 tokens, 1 turn remaining
+        ],
+    )
+    assert pick(report("debt"), "tool", "results", "result_tokens", "reread_debt") == [
+        ("Bash", "2", "7000", "10000"),
+        ("Read", "1", "3000", "9000"),
+    ]
+
+
 def test_debt_floor_is_inclusive_at_the_threshold(tmp_path, report):
     limit = rep.RESULT_FLOOR_TOKENS * rep.CHARS_PER_TOKEN
     write_session(
@@ -248,6 +264,15 @@ def test_attachment_shares_are_within_each_model(name, share, tmp_path, report):
     ]
 
 
+def test_attachments_share_is_by_tokens(tmp_path, report):
+    small, large = attachment("a", p="x" * 40), attachment("b", p="x" * 400)
+    write_session(tmp_path, [small, large])
+    sizes = [tokens_of(large), tokens_of(small)]
+    assert pick(report("attachments"), "share_pct") == [
+        (str(round(100 * size / sum(sizes), 1)),) for size in sizes
+    ]
+
+
 def test_attachments_include_spawns_but_floor_does_not(tmp_path, report):
     record = attachment("memory", p="x" * 40)
     write_session(tmp_path, [record])
@@ -291,6 +316,18 @@ def test_growth_places_every_turn_when_deciles_are_uneven(tmp_path, report):
     write_session(tmp_path, billed(25))
     turns = [int(r["turns"]) for r in report("growth")]
     assert turns == [3, 2, 3, 2, 3, 2, 3, 2, 3, 2]
+
+
+def test_growth_aggregates_every_turn_of_a_decile(tmp_path, report):
+    turns = [
+        assistant(f"g{n}", use=usage(n * 1000, output=n, thinking=2 * n))
+        for n in range(1, 21)
+    ]
+    write_session(tmp_path, turns)
+    rows = report("growth")
+    columns = ("mean_input_tokens", "output_tokens", "thinking_tokens")
+    assert pick(rows, *columns, "growth_vs_first")[0] == ("1500", "3", "6", "1.0")
+    assert pick(rows, *columns, "growth_vs_first")[9] == ("19500", "39", "78", "13.0")
 
 
 def test_growth_deciles_are_per_session_not_pooled(tmp_path, report):
