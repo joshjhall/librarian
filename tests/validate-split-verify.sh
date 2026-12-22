@@ -1823,9 +1823,9 @@ test_py_nested_method_keeps_its_self_receiver() {
     assert_contains "$VERIFY_OUT" "absent after: TestEarlyBox" \
         "py: a method hoisted out of an early nested class stays lost (#1537)"
 
-    # First level is measured PER CONTAINER: the second class indents by 8, the
-    # depth at which the first one nests. Its nested `make` keeps self only when
-    # 8, not the file-wide minimum of 4, is its first level.
+    # Nesting is tracked PER CONTAINER: the second class indents by 8, deeper
+    # than the first one's `test_a` at 4. An ancestor stack left open across the
+    # two would enclose test_c in test_a and wrongly keep its self.
     {
         command cat "$dir/before.py"
         command printf '\n\nclass TestDeep:\n        def test_c(self):\n                assert 3\n\n'
@@ -1839,7 +1839,7 @@ test_py_nested_method_keeps_its_self_receiver() {
     run_verify "$dir/before-two.py" "$dir/tests/test_two.py"
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
-        "py: each container's first level is its own (#1537)"
+        "py: nesting in one container does not carry into the next (#1537)"
 }
 
 test_nested_container_members_keep_their_parent() {
