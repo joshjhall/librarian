@@ -272,7 +272,7 @@ test_post_gate_surfaces_via_gatewatch() {
 }
 
 # Exit codes through the shim. A taken port (exit 1) is what start_listener's
-# retry below depends on.
+# retry depends on, so the status must survive the shim.
 test_exit_codes() {
     if python_unavailable || curl_unavailable; then
         skip_test "python3>=3.11 / curl not available"
@@ -289,6 +289,15 @@ test_exit_codes() {
         _fail "$(_port_attempts_msg)"
         return 1
     }
+    # Bounded: a second listener that somehow bound would otherwise serve forever.
+    rc=0
+    out="$(cd "$dir" && . "$REPO_ROOT/bin/bounded-run.sh" && bounded_run 10 \
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${GOLEM_SCRUB[@]/#/-u}" \
+        -uBASH_ENV GOLEM_EVENT_LISTEN_PORT="$FREE_PORT" \
+        "$REAL_BASH" "$LISTENER_SH" 2>&1)" || rc=$?
+    assert_equals "1" "$rc" "a port already in use exits 1"
+    assert_contains "$out" "cannot bind 127.0.0.1:$FREE_PORT" "and names the address"
+
     pid="$LISTENER_PID"
     command kill -TERM "$pid"
     # Bounded: a listener that ignored the signal must fail here, not hang.
@@ -586,7 +595,7 @@ PY
 
 run_test test_prereqs "prerequisites: python3>=3.11 + curl + files present"
 run_test test_post_gate_surfaces_via_gatewatch "gate POST → feed → gate-watch --once surfaces it, bad ts included (AC1/AC3)"
-run_test test_exit_codes "exit codes: 2 on a bad setting, 0 on SIGTERM"
+run_test test_exit_codes "exit codes: 2 on a bad setting, 1 on a taken port, 0 on SIGTERM"
 run_test test_old_git_feed_falls_back_to_cwd "a git without --path-format: warned, feed falls back to the cwd (#1551)"
 run_test test_bare_repo_feed_is_its_own "a bare repo's feed lands under the bare repo (#1585)"
 run_test test_shim_fails_loud_without_python "shim fails loud when python3>=3.11 absent (no bash fallback)"

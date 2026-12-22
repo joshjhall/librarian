@@ -563,10 +563,14 @@ test_attempt_count_has_one_home() {
 # production reap down its real SIGKILL branch (#825). This structural check holds
 # on a host that skips that suite for want of a runtime.
 test_the_reap_is_bounded() {
-    local gate="$REPO_ROOT/tests/validate-golem-event-listener.sh"
-    assert_file_contains "$gate" "kill -KILL" \
-        "The listener gate escalates to SIGKILL rather than waiting forever"
-    assert_file_contains "$gate" 'waited" -lt 50' \
+    # Sliced to the function body: test_exit_codes in the same file polls with the
+    # same loop text, so a whole-file match would pass on an unbounded reap.
+    local reap
+    reap="$(command sed -n '/^_reap_failed_listener() {/,/^}/p' \
+        "$REPO_ROOT/tests/validate-golem-event-listener.sh")"
+    assert_contains "$reap" "kill -KILL" \
+        "The listener gate's reap escalates to SIGKILL rather than waiting forever"
+    assert_contains "$reap" 'waited" -lt 50' \
         "and bounds its wait with a poll loop"
 }
 
