@@ -79,10 +79,11 @@ field() {
 
 # own_diff <head> — a hash of the branch's own change relative to $rebased.
 # --ignore-submodules=none: a repo that configures `ignore = all` would otherwise
-# hide a submodule bump, and an unreviewed one would compare equal.
+# hide a submodule bump, and an unreviewed one would compare equal. --no-relative:
+# diff.relative would drop every path outside the current directory.
 own_diff() {
     command git diff --full-index --binary --no-color --no-ext-diff --no-textconv \
-        --ignore-submodules=none \
+        --ignore-submodules=none --no-relative \
         "$rebased...$1" | command git hash-object --stdin
 }
 
@@ -170,6 +171,10 @@ if [ "$review_head" = "$head" ]; then
 elif [ -n "$rebased" ]; then
     before="$(own_diff "$review_head")" || die_evidence "git could not diff $rebased...$review_head"
     after="$(own_diff "$head")" || die_evidence "git could not diff $rebased...$head"
+    # An empty diff means BASE already contains the head (a wrong --rebased), and
+    # two empty diffs would match whatever was committed in between.
+    [ "$after" != "$(command git hash-object --stdin </dev/null)" ] ||
+        die_evidence "$rebased...$head is empty — --rebased must be the PR's base branch"
     [ "$before" != "$after" ] || review=rebased
 fi
 [ "$review" != none ] || add review-other-head

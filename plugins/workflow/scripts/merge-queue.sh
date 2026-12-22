@@ -22,6 +22,7 @@
 #   status [--lock-dir D]
 #   rebase <base> [--remote R]         local rebase + --force-with-lease push
 #   arm <pr> --head SHA [--platform P]  enable auto-merge, then READ IT BACK
+#   armed <pr> [--platform P]          read-only: will the forge merge it itself?
 #
 # --platform is github|gitlab; omitted, it is detected by forge-platform.sh's
 # fp_detect (host-only `gitlab.` match); no remote at all is exit 2.
@@ -97,6 +98,7 @@ usage: merge-queue.sh <subcommand> [args]
   status [--lock-dir D]
   rebase <base> [--remote R]
   arm <pr> --head SHA [--platform github|gitlab]
+  armed <pr> [--platform github|gitlab]
 EOF
     exit 2
 }
@@ -950,6 +952,38 @@ cmd_arm() {
     return 1
 }
 
+# armed — the same read-back alone, asked before a push (#1603). Queue membership
+# and auto-merge are separate GitHub states, and only this query sees both.
+# Prints state=merged|queued|armed|unarmed. Only `unarmed` is exit 0; an answer
+# that could not be read is exit 3, never `unarmed`.
+cmd_armed() {
+    local pr="" platform="" state
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --platform)
+                platform="${2:-}"
+                shift 2 || usage
+                ;;
+            -*) usage ;;
+            *)
+                pr="$1"
+                shift
+                ;;
+        esac
+    done
+    is_uint "$pr" || usage
+    platform="$(resolve_platform "$platform")" || exit $?
+    state="$("armed_$platform" "$pr")" || state=""
+    case "$state" in
+        unarmed) printf 'state=unarmed\n' ;;
+        merged | queued | armed)
+            printf 'state=%s\n' "$state"
+            return 1
+            ;;
+        *) die "could not read whether #$pr is armed or queued" ;;
+    esac
+}
+
 # --- dispatch ----------------------------------------------------------------
 
 [ $# -ge 1 ] || usage
@@ -963,6 +997,7 @@ case "$sub" in
     status) cmd_status "$@" ;;
     rebase) cmd_rebase "$@" ;;
     arm) cmd_arm "$@" ;;
+    armed) cmd_armed "$@" ;;
     -h | --help | help) usage ;;
     *) usage ;;
 esac

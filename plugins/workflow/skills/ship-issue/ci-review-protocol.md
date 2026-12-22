@@ -269,8 +269,9 @@ time should a cycle ever raise a real suspicion about how `nature` is assigned.
 e. **If any fixes were applied this cycle**: commit `fix({scope}): address review
 cycle {cycle} findings` (scope: `execute-protocol.md` § *Resolving `{scope}`*),
 `git push`. A CI failure already known goes into this **same commit**. Then stop
-the old head's CI wait, start one on the new head, and begin the next cycle at
-once (`ci-monitor-protocol.md` § *Run CI and the review together*).
+the old head's CI wait and start one on the new head (`ci-monitor-protocol.md`
+§ *Run CI and the review together*). Run step (f) for **this** cycle, which
+advances `attempt`, before starting the next one; do not wait for CI.
 
 <!-- budget-check-site: review-cycle -->
 **Context budget, every cycle (#1057)** — the loop is where a golem grows most:

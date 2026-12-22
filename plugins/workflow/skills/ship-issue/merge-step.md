@@ -249,10 +249,18 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    The script reads the armed state back (GitHub `autoMergeRequest` /
    merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
    once on a false read, because a re-arm right after a push was observed to
-   no-op silently. **Before pushing anything to an armed PR, disarm it**:
-   `gh pr merge {pr} --disable-auto`, then confirm
-   `gh pr view {pr} --json autoMergeRequest` reads `null` (GitLab: cancel
-   auto-merge on the MR). If it stays armed, do not push: dead-end.
+   no-op silently.
+
+   **Before pushing anything to a PR you armed**, run
+   `gh pr merge {pr} --disable-auto` (GitLab: cancel auto-merge on the MR), then:
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-queue.sh armed {pr}
+   ```
+
+   Push only on exit `0` (`state=unarmed`). `state=merged` → the prune above.
+   Anything else, `queued` included, means the forge may still merge it: do not
+   push, dead-end.
 
 1. **Re-check, then wait on the new head.** Re-run the cheap base-dependent
    gates (`pre-review-gates.sh`). Re-run the adversarial review — the

@@ -113,6 +113,12 @@ test_unreadable_evidence_is_exit_3() {
     command rm -f "$SANDBOX/attempt1.head"
     run --head "$A" --verdict stop
     assert_exit 3 "$RC" "no record of the reviewed head"
+    review true false "$A"
+    run --head "$A" --verdict stop --ci-out "$SANDBOX/absent"
+    assert_exit 3 "$RC" "no CI output file"
+    command printf '%s\n' "$A" >"$SANDBOX/attempt9.head"
+    run --head "$A" --verdict stop --result "$SANDBOX/attempt9.json"
+    assert_exit 3 "$RC" "a cycle that wrote its head but no result"
     review true false "abc123"
     run --head "$A" --verdict stop
     assert_exit 3 "$RC" "an abbreviated reviewed head"
@@ -141,6 +147,23 @@ test_unreadable_evidence_is_exit_3() {
     run --head "$A" --verdict stop
     assert_exit 3 "$RC" "two waits in one file are ambiguous"
     assert_not_contains "$OUT" "ready=true" "unreadable evidence never prints ready"
+}
+
+# The evidence is these two scripts' stdout, so read what their own emit prints.
+test_reads_the_real_producers() {
+    local s
+    for s in ci-wait ci-full-run; do
+        (
+            # shellcheck disable=SC2034  # read by the sliced emit
+            verdict=- elapsed=7 ext_used=0 ceiling=45 source=checks head="$A" required_n=0
+            elapsed() { command printf 7; }
+            eval "$(command sed -n '/^emit() {/,/^}/p' "$REPO_ROOT/plugins/workflow/scripts/$s.sh")"
+            emit pass reused 1 0
+        ) >"$CI"
+        review true false "$A"
+        run --head "$A" --verdict stop
+        assert_equals "0 true" "$RC $(val ready)" "$s.sh output is readable evidence"
+    done
 }
 
 test_usage_errors_are_exit_2() {
@@ -259,6 +282,42 @@ test_rebased_sees_an_ignored_submodule_bump() {
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a submodule bump the repo's config hides is still unreviewed"
 }
 
+test_rebased_ignores_diff_relative() {
+    repo
+    command printf 'y\n' >"$SANDBOX/repo/other.txt"
+    advance
+    command mkdir "$SANDBOX/repo/sub"
+    command printf 'a\n' >"$SANDBOX/repo/sub/f"
+    g add -A
+    g commit -q -m "sub"
+    local reviewed
+    reviewed="$(sha work)"
+    command printf 'fix\n' >"$SANDBOX/repo/fix.txt"
+    g add -A
+    g commit -q -m "unreviewed"
+    NEW="$(sha work)"
+    g config diff.relative true
+    ci pass "$NEW"
+    review true false "$reviewed"
+    RC=0
+    OUT="$(cd "$SANDBOX/repo/sub" && command env "${GIT_SCRUB[@]/#/-u}" \
+        "$MR" check --ci-out "$CI" --result "$RES" --head "$NEW" --verdict stop --rebased main 2>&1)" || RC=$?
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "a change outside the current directory is still unreviewed"
+}
+
+test_rebased_onto_the_branch_itself_is_exit_3() {
+    repo
+    g checkout -q work
+    command printf 'fix\n' >"$SANDBOX/repo/fix.txt"
+    g add -A
+    g commit -q -m "unreviewed"
+    NEW="$(sha work)"
+    ci pass "$NEW"
+    review true false "$OLD"
+    run_in_repo --head "$NEW" --verdict stop --rebased work
+    assert_exit 3 "$RC" "a base that already contains the head compares two empty diffs"
+}
+
 # --- The protocol runs the check --------------------------------------------
 # line_of <file> <fixed string> — first line number, empty when absent.
 line_of() { command grep -nF -- "$2" "$1" | command sed -n '1s/:.*//p'; }
@@ -283,7 +342,7 @@ test_protocol_checks_before_merging() {
 test_protocol_never_arms_past_the_check() {
     local f="$SHIP/merge-step.md"
     assert_file_contains "$f" "Arm on a native queue only, never on the lock path" "the lock path uses the pinned merge"
-    assert_file_contains "$f" "Before pushing anything to an armed PR, disarm it" "no push lands on an armed PR"
+    assert_file_contains "$f" "scripts/merge-queue.sh armed {pr}" "a push to an armed PR is checked first"
     assert_file_not_contains "$f" '| step 5 with' "no rebase result leads to the arm step"
 }
 
@@ -314,6 +373,9 @@ run_test test_rebase_over_disjoint_files_carries_the_review "rebase over disjoin
 run_test test_rebase_over_a_shared_file_needs_a_new_review "rebase over a shared file does not"
 run_test test_rebased_does_not_excuse_a_new_commit "--rebased does not excuse a new commit"
 run_test test_rebased_sees_an_ignored_submodule_bump "--rebased sees a submodule bump the config hides"
+run_test test_rebased_ignores_diff_relative "--rebased compares the whole repo, not the current directory"
+run_test test_rebased_onto_the_branch_itself_is_exit_3 "--rebased onto the branch itself fails loud"
+run_test test_reads_the_real_producers "ci-wait.sh and ci-full-run.sh output is readable"
 run_test test_protocol_never_arms_past_the_check "the protocol never arms past the check"
 run_test test_protocol_checks_before_merging "the protocol checks before it merges"
 run_test test_protocol_starts_the_review_without_waiting "the protocol starts the review with CI"
