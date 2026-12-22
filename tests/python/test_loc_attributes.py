@@ -146,6 +146,11 @@ SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
         ("rs", '#[a = r#"x\n " ]"#\n] fn t() {', "#[a=r] fn t() {"),
         ("rs", "#[cfg(\n    test\n)] mod t {", "#[cfg(test)] mod t {"),
         ("rs", "#[a(\n[1]\n)] #[b] fn t()", "#[a(1)] #[b] fn t()"),
+        # A character literal quotes a bracket or a quote; a lifetime does not.
+        ("rs", "#[a('(', b'\\\"',\n1\n)] fn t()", "#[a(,b,1)] fn t()"),
+        ("rs", "#[a(X<'a>, ']',\n1\n)] fn t()", "#[a(X<'a>,,1)] fn t()"),
+        ("rs", "    #[a('(')]\n    #[b(\n1\n    )] fn t()", "    #[b(1)] fn t()"),
+        ("rs", "    #[a('\"')]\n    #[b(\n1\n    )] fn t()", "    #[b(1)] fn t()"),
         # No item on the closing line: it stays as it is.
         ("swift", "@Test(\n1\n)", None),
         ("swift", "@Test(\n1\n) // why", None),

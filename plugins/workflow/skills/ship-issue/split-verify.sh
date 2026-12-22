@@ -180,13 +180,14 @@ awk_lib() {
                 rest = substr(rest, n + 1)
                 fold_close = ""
             } else if (fold_depth) {
-                n = match(rest, /"""|#*"|\/\/|\/\*|[][()]/)
+                n = match(rest, /"""|#*"|\/\/|\/\*|[][()]|\047\\?[][()"]\047/)
                 tok = n ? substr(rest, n, RLENGTH) : ""
                 text = n ? substr(rest, 1, n - 1) : rest
                 gsub(/[ \t\r]+/, "", text)
                 fold_head = fold_head text
                 if (!n || tok == "//") break
                 rest = substr(rest, n + length(tok))
+                if (tok ~ /^\047/) continue
                 if (tok == "/*") fold_close = "*/"
                 else if (tok == "\"\"\"") fold_close = tok
                 else if (tok ~ /"$/) fold_close = "\"" substr(tok, 1, length(tok) - 1)

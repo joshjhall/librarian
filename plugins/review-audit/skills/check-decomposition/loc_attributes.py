@@ -89,12 +89,13 @@ ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
 
 # What may lead a line that an attribute is on, for fold_attributes(): a Rust
 # attribute, or a Swift word with the parenthesis that opens its arguments. Then
-# the tokens inside the attribute, and the rest of an ordinary string.
+# the tokens inside the attribute, and the rest of an ordinary string. A Rust
+# character literal is a token only when it quotes one of the others: `'('`.
 ATTR_LEAD_RE = {
     "rs": re.compile(r"[ \t]*#\["),
     "swift": re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?"),
 }
-ATTR_TOKEN_RE = re.compile(r'"""|#*"|//|/\*|[()\[\]]')
+ATTR_TOKEN_RE = re.compile(r'"""|#*"|//|/\*|[()\[\]]|\'\\?[()\[\]"]\'')
 STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
 
 
@@ -165,11 +166,11 @@ def fold_attributes(
     and none is added or removed, so line numbers hold. Read content (blank and
     comment counts, body comparison) from the original lines, not from this.
 
-    The folded attribute drops its blanks, strings, comments and inner square
-    brackets, so `#[cfg(` / `test` / `)]` is still `#[cfg(test)]` and no
-    pattern has to read past a nested bracket. A closing line with no item on it
-    stays as it is: the attribute then marks a later line, which attr_pending()
-    already follows.
+    The folded attribute drops its blanks, strings, quoted brackets, comments
+    and inner square brackets, so `#[cfg(` / `test` / `)]` is still
+    `#[cfg(test)]` and no pattern has to read past a nested bracket. A closing
+    line with no item on it stays as it is: the attribute then marks a later
+    line, which attr_pending() already follows.
 
     HEADER_RX is the language's UNIT_RE entry. A column-zero unit header while
     an attribute is still open means the brackets were misread, so the reader
@@ -209,6 +210,8 @@ def fold_attributes(
                     break
                 tok = m.group(0)
                 rest = rest[m.end() :]
+                if tok[0] == "'":
+                    continue
                 if tok == "/*":
                     closer = "*/"
                 elif tok[-1] == '"':

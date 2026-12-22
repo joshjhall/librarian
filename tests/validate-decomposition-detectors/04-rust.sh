@@ -696,6 +696,7 @@ rs|test marks the item on the closing line|2|3|#[test] #[allow(\n    dead_code\n
 rs|a wrapped cfg(test) marks its item|2|3|#[cfg(\n    test\n)] mod t {\n    y();\n}
 rs|a bracket on a line of its own closes the attribute|2|6|#[cfg(test)] #[allow(\n    dead_code\n)\n] fn t() {\n    y();\n}
 rs|a nested bracket does not close the attribute|2|3|#[test] #[case(\n    [1, 2]\n)] fn t() {\n    y();\n}
+rs|a quoted bracket does not open or close the attribute|2|3|#[test] #[case(\n    ')', '"', '('\n)] fn t() {\n    y();\n}
 rs|cfg_attr is a production unit|3|0|#[cfg_attr(\n    unix,\n    inline\n)] fn t() {\n    y();\n}
 rs|cfg(test) on an import marks nothing after it|2|0|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;
 rs|cfg(test) on a macro block marks that block only|2|5|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}
