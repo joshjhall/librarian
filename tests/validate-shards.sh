@@ -415,10 +415,13 @@ test_unreadable_matrix_is_a_hard_error() {
     rc=0
     matrix_drift "$wf" "10-a.sh 20-b.sh" >/dev/null 2>&1 || rc=$?
     assert_equals "2" "$rc" "two shard: keys are an error, never one merged list"
-    command printf 'matrix:\n  shard:\n    - 10-a\n  exclude:\n    - shard: 10-a\n' >"$wf"
-    rc=0
-    matrix_drift "$wf" "$m" >/dev/null 2>&1 || rc=$?
-    assert_equals "2" "$rc" "a matrix exclude: is an error (the list no longer says which legs run)"
+    local key
+    for key in include exclude; do
+        command printf 'matrix:\n  shard:\n    - 10-a\n  %s:\n    - shard: 10-a\n' "$key" >"$wf"
+        rc=0
+        matrix_drift "$wf" "$m" >/dev/null 2>&1 || rc=$?
+        assert_equals "2" "$rc" "a matrix $key: is an error (the list no longer says which legs run)"
+    done
     write_matrix_fixture "$wf" 10-a
     rc=0
     (
