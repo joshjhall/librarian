@@ -41,12 +41,21 @@
 # Any step that cannot be resolved FAILS OPEN to the full suite — never to
 # running less.
 #
+# AFTER A GREEN RUN it records the pass on the remote (#1606, $1 = the remote's
+# name, from lefthook), so the PR's first CI attempt can skip repeating it. See
+# bin/prepush-record.sh. Only when what ran IS what is pushed: HEAD is the
+# pushed sha and the tree was clean before and after. A record that cannot be
+# written costs a repeated CI run and never fails the push.
+# LIBRARIAN_PREPUSH_RECORD=0 turns it off.
+#
 # PREPUSH_RUN_ALL overrides the runner path (tests stub it).
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN_ALL="${PREPUSH_RUN_ALL:-$ROOT/tests/run-all.sh}"
+
+REMOTE="${1:-}"
 
 refs="$(cat)"
 
@@ -60,23 +69,58 @@ if [ "${LIBRARIAN_PREPUSH_SERIAL:-}" != "1" ]; then
     mode="--parallel"
 fi
 
-run_full() {
-    command printf 'quality-gates: FULL SUITE — %s\n' "$1"
-    # shellcheck disable=SC2086  # mode is empty or one flag
-    bash "$RUN_ALL" $mode
-}
-
-if [ "${LIBRARIAN_PREPUSH_FULL:-}" = "1" ]; then
-    run_full "LIBRARIAN_PREPUSH_FULL=1"
-    exit $?
-fi
-
 is_zero() {
     case "$1" in
         "" | *[!0]*) return 1 ;;
     esac
     return 0
 }
+
+# clean_head — print HEAD's sha when the working tree matches it exactly
+# (untracked files count: the suite walks the tree). Otherwise print nothing.
+clean_head() {
+    local st
+    st="$(git -C "$ROOT" status --porcelain 2>/dev/null)" && [ -z "$st" ] || return 0
+    git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || return 0
+}
+tested_head="$(clean_head)"
+
+# record_pass <full|narrowed> <paths file> — after a green run, one record per
+# pushed branch whose tip is the commit the suite ran on. Always returns 0.
+record_pass() {
+    local lref lsha rref rsha
+    local prev=()
+    [ "${LIBRARIAN_PREPUSH_RECORD:-1}" != "0" ] || return 0
+    [ -n "$REMOTE" ] && git -C "$ROOT" remote get-url "$REMOTE" >/dev/null 2>&1 || return 0
+    if [ -z "$tested_head" ] || [ "$(clean_head)" != "$tested_head" ]; then
+        command printf 'quality-gates: pass not recorded for CI — the working tree is not a clean checkout of HEAD\n'
+        return 0
+    fi
+    while read -r lref lsha rref rsha; do
+        [ "$lsha" = "$tested_head" ] || continue
+        case "$rref" in refs/heads/*) ;; *) continue ;; esac
+        prev=()
+        # The range began at the old remote tip only on a fast-forward.
+        if ! is_zero "$rsha" && git -C "$ROOT" merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then
+            prev=(--prev-sha "$rsha")
+        fi
+        bash "$ROOT/bin/prepush-record.sh" write --remote "$REMOTE" --branch "${rref#refs/heads/}" \
+            --sha "$lsha" --scope "$1" --paths "$2" ${prev[@]+"${prev[@]}"} || :
+    done <<<"$refs"
+    return 0
+}
+
+run_full() {
+    command printf 'quality-gates: FULL SUITE — %s\n' "$1"
+    # shellcheck disable=SC2086  # mode is empty or one flag
+    bash "$RUN_ALL" $mode || return $?
+    record_pass full /dev/null
+}
+
+if [ "${LIBRARIAN_PREPUSH_FULL:-}" = "1" ]; then
+    run_full "LIBRARIAN_PREPUSH_FULL=1"
+    exit $?
+fi
 
 has_commit() {
     git -C "$ROOT" cat-file -e "$1^{commit}" 2>/dev/null
@@ -166,4 +210,5 @@ command printf '%s\n' "$sorted" >"$list"
 command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
     "$(command awk 'NF' "$list" | command wc -l | command tr -d ' ')"
 # shellcheck disable=SC2086  # mode is empty or one flag
-bash "$RUN_ALL" $mode --changed-files "$list"
+bash "$RUN_ALL" $mode --changed-files "$list" || exit $?
+record_pass narrowed "$list"

@@ -87,10 +87,15 @@ jobs:
           # Full (every leg, at least one) is a real failure and is NOT re-run,
           # which would hide a flake. Unknown (no leg, or no readable mode) gets
           # one re-run on attempt 1 only, so repeated labels cannot loop.
+          # Skipped jobs say nothing. A `Pre-push pass reused` job that RAN means
+          # the legs were skipped (#1606): not full, so it counts as narrowed.
           # shellcheck disable=SC2016 # $m is a jq variable, not a shell one
           verdict="$(gh run view "$run_id" --repo "$REPO" --json jobs,attempt --jq '
-            [.jobs[].name | select(startswith("Skill/agent quality gates ("))
-             | (capture(", (?<m>[^,]*)\\)$").m // "?")] as $m
+            [.jobs[] | select(.conclusion != "skipped") | .name
+             | if . == "Pre-push pass reused (prepush)" then "narrowed"
+               elif startswith("Skill/agent quality gates (")
+               then (capture(", (?<m>[^,]*)\\)$").m // "?")
+               else empty end] as $m
             | (if any($m[]; . == "narrowed") then "narrowed"
                elif ($m | length) > 0 and all($m[]; . == "full") then "full"
                else "unknown" end) + " " + (.attempt | tostring)')"

@@ -416,6 +416,112 @@ test_label_workflow_reruns_only_on_its_label() {
         "ci.yml itself does not trigger on labeled (every label would start a red narrowed run)"
 }
 
+# --- A pre-push pass stands in for the narrowed legs (#1606) ----------------------
+
+BARE="$SANDBOX/remote.git"
+env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$BARE"
+g remote add origin "$BARE"
+g push -q origin "$PR:refs/heads/pr"
+
+# put_record <sha> <scope> <path...> — write the branch `pr`'s record.
+put_record() {
+    local s="$1" sc="$2"
+    shift 2
+    command printf '%s\n' "$@" >"$SANDBOX/rec-paths"
+    env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" "$REPO_ROOT/bin/prepush-record.sh" write --root "$R" \
+        --remote origin --branch pr --sha "$s" --scope "$sc" --paths "$SANDBOX/rec-paths" >/dev/null 2>&1
+}
+rec_sel() { pr_sel "$MAIN" "$1" --record-remote origin --record-branch "${2:-pr}"; }
+
+test_covering_record_is_prepush() {
+    local out o="$SANDBOX/gh-output-prepush"
+    put_record "$PR" narrowed plugins/p/scripts/alpha.sh
+    out="$(rec_sel "$PR")"
+    assert_contains "$out" "mode=prepush" "a record covering this head skips the narrowed legs"
+    assert_contains "$out" "pre-push passed (narrowed) on $PR" "the reason names the SHA that passed"
+    assert_equals "" "$(command cat "$OUT")" "the change list is empty"
+    : >"$o"
+    env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" "$REAL_BASH" "$SELECT" --root "$R" \
+        --out "$OUT" --event pull_request --tiering on --base "$MAIN" --head "$PR" \
+        --record-remote origin --record-branch pr >/dev/null 2>&1
+    assert_contains "$(command cat "$o")" "mode=prepush" "GITHUB_OUTPUT carries the mode"
+    assert_not_contains "$(command cat "$o")" "changed<<" "and no change list"
+    assert_contains "$(pr_sel "$MAIN" "$PR")" "mode=narrowed" "a caller that names no record remote is unchanged"
+}
+
+test_any_doubt_about_the_record_is_narrowed() {
+    local out
+    out="$(rec_sel "$PR" no-such-branch)"
+    assert_contains "$out" "mode=narrowed" "no record: narrowed, as before"
+    assert_contains "$out" "no pre-push pass to reuse: no record" "naming the doubt"
+    assert_equals "plugins/p/scripts/alpha.sh" "$(command cat "$OUT")" "with the change list intact for the legs"
+    put_record "$FORK" narrowed plugins/p/scripts/alpha.sh
+    assert_contains "$(rec_sel "$PR")" "mode=narrowed" "a record for another SHA: narrowed"
+    put_record "$PR" narrowed plugins/other.sh
+    assert_contains "$(rec_sel "$PR")" "mode=narrowed" "a record missing a changed path: narrowed"
+    assert_contains "$(rec_sel "$PR" "bad..name")" "mode=narrowed" "an unusable branch name: narrowed"
+    g remote set-url origin "$SANDBOX/gone.git"
+    out="$(rec_sel "$PR")"
+    g remote set-url origin "$BARE"
+    assert_contains "$out" "mode=narrowed" "an unreachable remote: narrowed"
+}
+
+test_record_never_downgrades_a_full_verdict() {
+    put_record "$GH_HEAD" full x
+    assert_contains "$(rec_sel "$GH_HEAD")" "mode=full" "a .github change still runs full"
+    put_record "$PR" full x
+    assert_contains "$(pr_sel "$MAIN" "$PR" --record-remote origin --record-branch pr --full-reason "re-run (attempt 2)")" \
+        "mode=full" "a re-run still runs full: this is the merge step's full run"
+    assert_contains "$(sel --event push --tiering on --record-remote origin --record-branch pr)" "mode=full" "so does a push"
+}
+
+# job_block <job> — one job of ci.yml, comments stripped.
+job_block() {
+    command grep -v '^[[:space:]]*#' "$CI_YML" | command awk -v j="  $1:" '
+        $0 == j { inb = 1; next }
+        inb && /^  [a-zA-Z_-]+:[[:space:]]*$/ { exit }
+        inb { print }'
+}
+
+test_workflow_wires_the_prepush_mode() {
+    local reuse sel_job name
+    sel_job="$(job_block select)"
+    assert_contains "$sel_job" 'HEAD_REF: ${{ github.event.pull_request.head.ref }}' "select gets the branch through env"
+    assert_contains "$(step_body "$CI_YML" "Select full or narrowed")" '--record-remote origin --record-branch "$HEAD_REF"' \
+        "and looks for its record"
+    assert_contains "$(job_block quality-gates)" "needs.select.outputs.mode != 'prepush'" "the shard legs skip on prepush"
+    reuse="$(job_block prepush-reused)"
+    assert_contains "$reuse" "if: needs.select.outputs.mode == 'prepush'" "the stand-in job runs only on prepush"
+    assert_contains "$reuse" "run: bash tests/validate-shards.sh" "and still checks the shard manifest"
+    name="Pre-push pass reused (prepush)"
+    assert_contains "$reuse" "name: $name" "its name is the one the readers match"
+    assert_contains "$(command cat "$REPO_ROOT/plugins/workflow/scripts/ci-full-run.sh")" "\"$name\")" "ci-full-run.sh reads it"
+    assert_contains "$(command cat "$LABEL_YML")" ". == \"$name\" then \"narrowed\"" "ci-full-label.yml reads it"
+}
+
+# label_verdict <jobs JSON array> — the label workflow's OWN jq over a payload.
+label_verdict() {
+    local prog
+    prog="$(step_body "$LABEL_YML" "Re-run the head's pull_request ci.yml run" |
+        command awk '/--json jobs,attempt --jq/ { inb = 1; sub(/.*--jq \047/, "") } inb { if (sub(/\047\)".*/, "")) { print; exit } print }')"
+    command printf '{"attempt":2,"jobs":%s}' "$1" | jq -r "$prog"
+}
+
+test_label_workflow_reads_a_prepush_run_as_not_full() {
+    command -v jq >/dev/null 2>&1 || {
+        skip_test "jq not installed"
+        return 0
+    }
+    local leg='{"name":"Skill/agent quality gates (20-golem, full)","conclusion":"failure"}'
+    assert_equals "narrowed 2" \
+        "$(label_verdict '[{"name":"Pre-push pass reused (prepush)","conclusion":"success"},{"name":"Skill/agent quality gates (x, full)","conclusion":"skipped"}]')" \
+        "a prepush run is re-run"
+    assert_equals "full 2" \
+        "$(label_verdict "[$leg,{\"name\":\"Pre-push pass reused (prepush)\",\"conclusion\":\"skipped\"}]")" \
+        "a full failure with that job skipped is not"
+    assert_equals "unknown 2" "$(label_verdict '[{"name":"Merge gate","conclusion":"failure"}]')" "no leg at all is unknown"
+}
+
 run_test test_pr_touching_one_mapped_script_narrows "range: a one-script PR narrows and lists exactly its path"
 run_test test_range_is_merge_base_form "range: merge-base form — main's post-fork change is not the PR's"
 run_test test_empty_range_is_full "range: an empty range runs full"
@@ -439,5 +545,11 @@ run_test test_rerun_forces_full_through_the_real_step "wiring: a re-run (attempt
 run_test test_leg_names_carry_the_mode_both_readers_parse "wiring: leg names carry the mode that ci-full-run.sh and ci-full-label.yml parse (#1456)"
 run_test test_label_workflow_reruns_only_on_its_label "wiring: ci-full-label.yml re-runs (never dispatches) only on its label; ci.yml ignores labeled"
 run_test test_usage_errors_exit_2 "usage: a malformed invocation exits 2"
+
+run_test test_covering_record_is_prepush "record (#1606): a pre-push pass on this head skips the legs"
+run_test test_any_doubt_about_the_record_is_narrowed "record: any doubt runs narrowed, as before"
+run_test test_record_never_downgrades_a_full_verdict "record: never downgrades a full verdict"
+run_test test_workflow_wires_the_prepush_mode "record: ci.yml and both readers agree on the mode"
+run_test test_label_workflow_reads_a_prepush_run_as_not_full "record: the label workflow's own jq re-runs a prepush run"
 
 generate_report

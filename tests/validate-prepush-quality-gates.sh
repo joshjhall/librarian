@@ -59,7 +59,7 @@ command mkdir -p "$R/bin"
 env "${GIT_SCRUB[@]/#/-u}" git init -q -b main "$R" 2>/dev/null ||
     env "${GIT_SCRUB[@]/#/-u}" git init -q "$R"
 g checkout -q -B main
-command cp "$WRAPPER" "$GUARD" "$R/bin/"
+command cp "$WRAPPER" "$GUARD" "$REPO_ROOT/bin/prepush-record.sh" "$REPO_ROOT/bin/bounded-run.sh" "$R/bin/"
 echo a >"$R/a.txt"
 g add -A && g commit -qm c1
 C1="$(g rev-parse HEAD)"
@@ -354,6 +354,106 @@ tests/y.sh" "PREPUSH_BASE_REF picks the rewritten push's merge-base"
     assert_not_contains "$out" "plugins/x.sh" "paths below the override base are not listed"
 }
 
+# --- The pass record for CI (#1606) -------------------------------------------
+# A real bare remote; validate-prepush-record.sh owns the record's own format.
+
+BARE="$SANDBOX/remote.git"
+env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$BARE"
+g remote add rec "$BARE"
+
+# push_hook <remote arg> <stub> <stdin> [VAR=value...] — the hook as lefthook
+# calls it, from a fresh record namespace; sets HOOK_OUT / HOOK_RC.
+push_hook() {
+    local remote="$1" stub="$2" input="$3"
+    shift 3
+    env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" update-ref -d refs/prepush/feature
+    HOOK_RC=0
+    HOOK_OUT="$(command printf '%s' "$input" |
+        env "${GIT_SCRUB[@]/#/-u}" -uLIBRARIAN_PREPUSH_FULL -uLIBRARIAN_PREPUSH_SERIAL \
+            -uLIBRARIAN_PREPUSH_RECORD -uPREPUSH_BASE_REF PREPUSH_RUN_ALL="$stub" "$@" \
+            "$REAL_BASH" "$R/bin/prepush-quality-gates.sh" "$remote" 2>&1)" || HOOK_RC=$?
+}
+record() { env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" log -1 --format=%B refs/prepush/feature 2>/dev/null || :; }
+
+NEW_REF="refs/heads/feature $C4 refs/heads/feature $ZERO40
+"
+
+test_green_run_is_recorded() {
+    push_hook rec "$STUB" "$NEW_REF"
+    assert_equals "0" "$HOOK_RC" "the hook passes"
+    assert_equals "prepush-record v1
+sha=$C4
+scope=narrowed
+paths:
+plugins/x.sh
+tests/y.sh" "$(record)" "a green narrowed run records the SHA and exactly the paths it covered"
+
+    push_hook rec "$STUB" "$NEW_REF" LIBRARIAN_PREPUSH_FULL=1
+    assert_contains "$(record)" "scope=full" "a green full run records full scope"
+}
+
+test_fast_forward_record_covers_the_whole_branch() {
+    push_hook rec "$STUB" "$NEW_REF"
+    g checkout -q -b ff "$C4"
+    echo z >"$R/tests/z.sh"
+    g add -A && g commit -qm c-ff
+    local c5
+    c5="$(g rev-parse HEAD)"
+    command printf 'refs/heads/ff %s refs/heads/feature %s\n' "$c5" "$C4" |
+        env "${GIT_SCRUB[@]/#/-u}" PREPUSH_RUN_ALL="$STUB" "$REAL_BASH" "$R/bin/prepush-quality-gates.sh" rec >/dev/null 2>&1
+    g checkout -q feature
+    assert_contains "$(record)" "sha=$c5" "the second push moves the record"
+    assert_contains "$(record)" "plugins/x.sh
+tests/y.sh
+tests/z.sh" "and keeps the first push's paths beside its own"
+}
+
+test_red_run_is_not_recorded() {
+    local failing="$SANDBOX/red-stub.sh"
+    command printf '#!/usr/bin/env bash\nexit 1\n' >"$failing"
+    push_hook rec "$failing" "$NEW_REF"
+    assert_equals "1" "$HOOK_RC" "a red run still fails the hook"
+    assert_equals "" "$(record)" "and leaves no record"
+    push_hook rec "$failing" "$NEW_REF" LIBRARIAN_PREPUSH_FULL=1
+    assert_equals "1" "$HOOK_RC" "so does a red full run"
+    assert_equals "" "$(record)" "and leaves no record either"
+}
+
+test_untested_tree_is_not_recorded() {
+    local dirtying="$SANDBOX/dirty-stub.sh"
+    echo junk >"$R/untracked"
+    push_hook rec "$STUB" "$NEW_REF"
+    command rm -f "$R/untracked"
+    assert_equals "0" "$HOOK_RC" "a dirty tree does not fail the push"
+    assert_equals "" "$(record)" "a tree dirty before the run is not what is pushed: no record"
+    assert_contains "$HOOK_OUT" "pass not recorded for CI" "and the hook says so"
+
+    command printf '#!/usr/bin/env bash\necho junk >"%s"\n' "$R/untracked" >"$dirtying"
+    push_hook rec "$dirtying" "$NEW_REF"
+    command rm -f "$R/untracked"
+    assert_equals "" "$(record)" "a tree dirtied DURING the run: no record"
+
+    push_hook rec "$STUB" "refs/heads/feature $C3 refs/heads/feature $ZERO40
+"
+    assert_equals "" "$(record)" "pushing a commit other than HEAD: no record, the suite ran on HEAD"
+}
+
+test_record_failure_never_fails_the_push() {
+    g remote add dead "$SANDBOX/no-such.git"
+    push_hook dead "$STUB" "$NEW_REF"
+    assert_equals "0" "$HOOK_RC" "an unreachable remote does not fail a green push"
+    assert_contains "$HOOK_OUT" "not recorded" "but it is said"
+    push_hook "" "$STUB" "$NEW_REF"
+    assert_equals "0" "$HOOK_RC" "no remote argument: nothing recorded, push passes"
+    push_hook rec "$STUB" "$NEW_REF" LIBRARIAN_PREPUSH_RECORD=0
+    assert_equals "" "$(record)" "LIBRARIAN_PREPUSH_RECORD=0 records nothing"
+}
+
+test_lefthook_passes_the_remote() {
+    assert_contains "$(command grep -v '^[[:space:]]*#' "$REPO_ROOT/lefthook.yml")" \
+        "run: bash bin/prepush-quality-gates.sh {1}" "lefthook hands the hook the remote's name"
+}
+
 test_wrapper_is_executable() {
     assert_true "[ -x '$WRAPPER' ]" "bin/prepush-quality-gates.sh is executable"
 }
@@ -379,6 +479,12 @@ run_test test_rebase_past_a_stale_origin_main_only_widens "rebase past a stale o
 run_test test_rewritten_push_replaces_not_unions "rewritten push: the merge-base replaces the old tip, never unions with it"
 run_test test_non_ancestor_without_base_runs_full "non-ancestor remote sha with no resolvable base: full suite"
 run_test test_non_ancestor_honours_base_ref "non-ancestor remote sha: PREPUSH_BASE_REF overrides the merge-base ref"
+run_test test_green_run_is_recorded "record: a green run records its SHA, scope and paths (#1606)"
+run_test test_fast_forward_record_covers_the_whole_branch "record: a fast-forward push keeps the earlier coverage"
+run_test test_red_run_is_not_recorded "record: a red run leaves none"
+run_test test_untested_tree_is_not_recorded "record: none when the suite did not run on the pushed commit"
+run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
+run_test test_lefthook_passes_the_remote "record: lefthook passes the remote name"
 run_test test_wrapper_is_executable "the wrapper is executable"
 
 generate_report

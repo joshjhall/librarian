@@ -178,7 +178,9 @@ pre-push:
       use_stdin: true
       skip:
         - run: "! command -v node >/dev/null 2>&1"
-      run: bash bin/prepush-quality-gates.sh
+      # {1} is the remote's name: a green run is recorded there so the PR's
+      # first CI attempt can skip repeating it (#1606, bin/prepush-record.sh).
+      run: bash bin/prepush-quality-gates.sh {1}
 
     typos:
       skip:

@@ -53,7 +53,8 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #   view.<id>.rerun the same, consumed instead once `run rerun <id>` was called
 #                   (absent: the re-run never registers, view.<id> keeps going)
 #   jobs.<id>       job names for `run view <id> --json jobs`, one per line
-#                   (absent: three NARROWED quality-gates legs + Merge gate)
+#                   (absent: three NARROWED quality-gates legs + Merge gate).
+#                   A name after `skipped:` gets that conclusion.
 #   raced.<id>      present: `run rerun <id>` is refused because someone else
 #                   re-ran it first (the attempt still moves: view.<id>.rerun)
 #   fail.<verb>     present: that gh verb exits 1
@@ -112,15 +113,19 @@ case "$verb" in
         [ ! -e "$sb/raced.$3" ] || { echo "stub: run $3 cannot be rerun; it is already running" >&2; exit 1; }
         ;;
     "run view")
-        if [ "$jqx" = '.jobs[].name' ]; then
-            if [ -e "$sb/jobs.$3" ]; then
-                cat "$sb/jobs.$3"
-            else
-                for sh in 10-portability 20-golem 30-scanners; do
-                    echo "Skill/agent quality gates ($sh, narrowed)"
-                done
-                echo "Merge gate"
-            fi
+        if [[ "$*" == *"--json jobs"* ]]; then
+            {
+                if [ -e "$sb/jobs.$3" ]; then
+                    cat "$sb/jobs.$3"
+                else
+                    for sh in 10-portability 20-golem 30-scanners; do
+                        echo "Skill/agent quality gates ($sh, narrowed)"
+                    done
+                    echo "Merge gate"
+                fi
+            } | "$jq" -R 'if startswith("skipped:") then {name: .[8:], conclusion: "skipped"}
+                else {name: ., conclusion: "success"} end' |
+                "$jq" -rs "{jobs: .} | $jqx"
             exit 0
         fi
         f="$sb/view.$3"
@@ -371,6 +376,29 @@ test_mixed_legs_are_classified_by_every_leg() {
     assert_contains "$(gh_log)" "run rerun 100" "a leg with no ', mode' beside full is unknown, not skipped: one re-run on attempt 1"
 }
 
+# #1606. On attempt 2 on purpose: "Re-run failed jobs" keeps a prepush run's
+# skipped legs, and an unknown mode there would read as a real full failure.
+test_prepush_run_is_rerun_in_full() {
+    need_jq || return 0
+    reset "[$NARROWED_RED]"
+    view_json completed failure 2 >"$SB/state/view.100"
+    view_json completed success 3 >"$SB/state/view.100.rerun"
+    command printf '%s\n' "Pre-push pass reused (prepush)" \
+        'skipped:Skill/agent quality gates (${{ matrix.shard }}, full)' "Merge gate" >"$SB/state/jobs.100"
+    run_cfr
+    assert_exit 0 "$RC" "a prepush attempt 2 is re-run in full and passes"
+    assert_contains "$(gh_log)" "run rerun 100" "re-ran it"
+
+    # On every other run the same job is listed as skipped, and says nothing.
+    reset "[$NARROWED_RED]"
+    view_json completed failure 1 >"$SB/state/view.100"
+    legs 100 full
+    command printf 'skipped:Pre-push pass reused (prepush)\n' >>"$SB/state/jobs.100"
+    run_cfr
+    assert_exit 1 "$RC" "a full failure with that job SKIPPED is still a real failure"
+    assert_not_contains "$(gh_log)" "run rerun" "and is not re-run"
+}
+
 # The label workflow and this script can both re-run the same run. The loser's
 # refusal is fine once the attempt has moved: it joins that attempt.
 test_lost_rerun_race_joins_the_new_attempt() {
@@ -542,6 +570,7 @@ run_test test_narrowed_head_reruns_and_waits_on_the_new_attempt "re-run: all job
 run_test test_failed_rerun_is_exit_1 "fail: a failed full re-run is exit 1"
 run_test test_failed_full_attempt_is_exit_1_without_rerun "fail: a FULL run's failure (attempt 1 or 2) is exit 1, never re-run"
 run_test test_failed_jobs_only_rerun_is_rerun_in_full "re-run: a narrowed attempt 2 (re-run failed jobs) is re-run in full"
+run_test test_prepush_run_is_rerun_in_full "re-run: a prepush run is not full; its job counts only when it ran (#1606)"
 run_test test_unknown_mode_gets_one_rerun "re-run: an unknown mode gets one re-run on attempt 1, none after"
 run_test test_mixed_legs_are_classified_by_every_leg "re-run: mixed legs are classified by every leg, not the first or last"
 run_test test_lost_rerun_race_joins_the_new_attempt "re-run: losing a re-run race joins the winner's attempt"
