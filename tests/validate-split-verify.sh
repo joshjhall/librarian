@@ -403,6 +403,76 @@ test_swift_attribute_arguments_name_the_unit() {
         "swift: an attribute above a header with arguments is not the class body before it (#1587)"
 }
 
+# An item on the line that CLOSES a multi-line attribute (#1612). Every walk here
+# reads headers itself, so each needs the folded line.
+test_item_on_the_line_closing_an_attribute() {
+    local orig="$WORKDIR/Closing.swift" kept="$WORKDIR/Closing-kept.swift" moved="$WORKDIR/Closing+Moved.swift"
+    local attr='@available(\n    iOS 17, *\n)' keeper='func keeper() {\n    work()\n}\n'
+
+    # Top level: the unit is demanded by its own name.
+    command printf "$keeper$attr struct ModernView {\n    let id: String\n}\n" >"$orig"
+    command printf "$keeper" >"$kept"
+    command printf "$attr struct ModernView {\n    let id: String\n}\n" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a moved unit on its attribute's closing line verifies (#1612)"
+    run_verify "$orig" "$kept"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "swift: a dropped unit on its attribute's closing line is lost (#1612)"
+    assert_contains "$VERIFY_OUT" "ModernView" "swift: and it is named (#1612)"
+
+    # A test class opened on a closing line is a container, and its member is
+    # demanded. The member's body survives elsewhere, so only its name tells.
+    # The class has its own attribute: a line repeated in the original is demanded
+    # as often as it was held there.
+    command printf "@objc(\n    Foo\n) final class FooTests: XCTestCase {\n    @available(\n        iOS 17, *\n    ) func testOld() {\n        check()\n    }\n    func testNew() {\n        check()\n    }\n}\n" >"$orig"
+    command printf "func testNew() {\n    check()\n}\nfunc other() {\n    @available(\n        iOS 17, *\n    ) func testOlder() {\n        check()\n    }\n}\n) func testOld() {\n" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "FooTests" \
+        "swift: a dropped member on its attribute's closing line keeps its class lost (#1612)"
+    command printf "$attr func testOld() {\n    check()\n}\nfunc testNew() {\n    check()\n}\n" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a class opened on a closing line is vouched for by its members (#1612)"
+
+    # A member NESTED in another is keyed on both sides.
+    command printf "final class FooTests: XCTestCase {\n    struct Fixture {\n        @available(\n            iOS 17, *\n        ) func make() {\n            check()\n        }\n    }\n}\n$keeper" >"$orig"
+    command printf "struct Fixture {\n    @available(\n        iOS 17, *\n    ) func make() {\n        check()\n    }\n}\n" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a nested member on its attribute's closing line moved intact verifies (#1612)"
+
+    # The attribute belongs to the unit it closes on, not to the class before it.
+    command printf "final class FooTests: XCTestCase {\n    func testA() {\n        check()\n    }\n}\n$attr $keeper" >"$orig"
+    command printf "@available(iOS 17, *) $keeper" >"$kept"
+    command printf "func testA() {\n    check()\n}\n" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a wrapped attribute closing on a header is not the class body before it (#1612)"
+
+    # Rust: a test module opened on the closing line, and LOC of the unit after.
+    orig="$WORKDIR/closing.rs" kept="$WORKDIR/closing_kept.rs" moved="$WORKDIR/closing_moved.rs"
+    command printf "fn a() {\n    x();\n}\n#[cfg(test)] #[allow(\n    dead_code\n)] mod tests {\n    #[test]\n    fn t_one() {\n        check();\n    }\n}\nfn b() {\n    z();\n}\n" >"$orig"
+    command printf "fn a() {\n    x();\n}\nfn b() {\n    z();\n}\n" >"$kept"
+    command printf "#[test]\nfn t_one() {\n    check();\n}\n" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a test module opened on a closing line is vouched for by its members (#1612)"
+    assert_contains "$VERIFY_OUT" "non-lossy: 6 -> 7 production LOC" \
+        "rust: only that module leaves production LOC (#1612)"
+    run_verify "$orig" "$kept"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "tests" \
+        "rust: that module dropped with its members is lost (#1612)"
+}
+
 # --- TypeScript (#755) -------------------------------------------------------
 # #726 gave split-verify a `ts` arm — in is_unit_header/unit_name inside the
 # shared:unit-segmenters-awk region on the bash side, and transitively via
@@ -3437,6 +3507,7 @@ run_test test_swift_sound_split_verifies "swift: a sound Type+Concern split veri
 run_test test_swift_lost_unit_is_detected "swift: a dropped Swift declaration is detected and named (#728)"
 run_test test_swift_reserved_name_and_attribute_paths "swift: reserved-name filter and attribute path in split-verify's own loop (#728)"
 run_test test_swift_attribute_arguments_name_the_unit "swift: an attribute with arguments does not hide its unit (#1587)"
+run_test test_item_on_the_line_closing_an_attribute "swift/rust: a multi-line attribute does not hide the unit on its closing line (#1612)"
 run_test test_ts_sound_split_verifies "ts: a sound types/ + barrel split verifies clean (#755)"
 run_test test_ts_lost_unit_is_detected "ts: a dropped type alias is detected, named, and dangles (#755)"
 run_test test_testfile_sound_split_verifies "Test file: a sound by-suite split of a .test.ts verifies (#851)"

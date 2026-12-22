@@ -654,3 +654,51 @@ marks a same-line unit after another attribute|2|@MainActor @Test func t() {}
 marks the next unit after an attribute with arguments|1|@available(iOS 17, *) @Test
 EOF
 }
+
+# An item on the line that CLOSES a multi-line attribute (#1612). That line was
+# not a unit header, so the item was absorbed into the unit before it and a
+# waiting test attribute marked the next, production, unit.
+#
+# Each case sits between two three-line production functions. EXCLUDED is the
+# item's own lines when it is a test, plus the attribute's for a Rust
+# `#[cfg(test)]`, whose region starts at the marker.
+test_item_on_the_line_closing_an_attribute() {
+    local d ext fn label units excluded between f list
+    d="$(fresh_dir)"
+    while IFS='|' read -r ext label units excluded between; do
+        f="$d/closing.$ext"
+        fn=func
+        [ "$ext" = rs ] && fn=fn
+        command printf '%s a() {\n    x()\n}\n%b\n%s b() {\n    z()\n}\n' "$fn" "$between" "$fn" >"$f"
+        list="$(list_of "$f")"
+        assert_fires "$list" file-length "$units top-level units" \
+            "$ext: $label: unit count (#1612)" DECOMP_LOC_WARN=1
+        assert_fires "$list" file-length "$excluded test-excluded" \
+            "$ext: $label: test exclusion (#1612)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+swift|@Test marks the item on its closing line|2|3|@Test(\n    "n"\n) func t() {\n    y()\n}
+swift|@Test closing on an indented line marks its item|2|3|@Test("n",\n      .tags(.x)) func t() {\n    y()\n}
+swift|@Test with unindented arguments marks its item|2|3|@Test(\n"n"\n) func t() {\n    y()\n}
+swift|@Test before a wrapped attribute marks the item|2|3|@Test @available(\n    iOS 17, *\n) func t() {\n    y()\n}
+swift|@Test on the closing line marks its item|2|3|@available(\n    iOS 17, *\n) @Test func t() {\n    y()\n}
+swift|@Test with two wrapped attributes marks the item|2|3|@Test(\n    "n"\n) @available(\n    iOS 17, *\n) func t() {\n    y()\n}
+swift|@Test with a closer in a string and a comment marks its item|2|3|@Test(\n    "a ) b", // see )\n    /* ) */ .x\n) func t() {\n    y()\n}
+swift|@Test with a multi-line string marks its item|2|3|@Test("""\n    a ) "b"\n    """) func t() {\n    y()\n}
+swift|an XCTest function on the closing line is a test|2|3|@available(\n    iOS 17, *\n) func testIt() {\n    y()\n}
+swift|@available on a struct is a production unit|3|0|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
+swift|a modifier before a wrapped attribute is a production unit|3|0|public @available(\n    iOS 17, *\n) final class Foo {\n    y()\n}
+swift|@Test on a non-unit item marks nothing after it|2|0|@Test(\n    "n"\n) nonisolated func t() {\n    y()\n}
+swift|@Test with its item on the next line is unchanged|2|3|@Test(\n    "n"\n)\nfunc t() {\n    y()\n}
+swift|@Test with a comment after its closer is unchanged|2|3|@Test(\n    "n"\n) // why\nfunc t() {\n    y()\n}
+swift|an attribute that never closes loses no later unit|3|0|@available(\nstruct Foo {\n    y()\n}
+rs|cfg(test) marks the item on the closing line|2|5|#[cfg(test)] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
+rs|test marks the item on the closing line|2|3|#[test] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
+rs|a wrapped cfg(test) marks its item|2|3|#[cfg(\n    test\n)] mod t {\n    y();\n}
+rs|a bracket on a line of its own closes the attribute|2|6|#[cfg(test)] #[allow(\n    dead_code\n)\n] fn t() {\n    y();\n}
+rs|a nested bracket does not close the attribute|2|3|#[test] #[case(\n    [1, 2]\n)] fn t() {\n    y();\n}
+rs|cfg_attr is a production unit|3|0|#[cfg_attr(\n    unix,\n    inline\n)] fn t() {\n    y();\n}
+rs|cfg(test) on an import marks nothing after it|2|0|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;
+rs|cfg(test) on a macro block marks that block only|2|5|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}
+rs|a wrapped attribute with its item on the next line is unchanged|2|6|#[cfg(test)] #[allow(\n    dead_code\n)]\nfn t() {\n    y();\n}
+EOF
+}

@@ -153,6 +153,70 @@ awk_lib() {
         }
         return out line
     }
+    # fold_line: LINE as a segmenter should read it. Where an item starts on the
+    # line that closes a multi-line attribute, that line reads as if the attribute
+    # had been written on one line (#1612). The awk half of fold_attributes() in
+    # the .py primaries, which carries the reasoning. It is STREAMING: call it once
+    # on every line of one file, in order, before any function below reads the
+    # line. The open attribute is held in fold_head, fold_mark, fold_depth and
+    # fold_close. Read content (blank and comment counts) from the original line.
+    function fold_line(line, lang,   rest, tok, text, n, was_open) {
+        if (lang != "rs" && lang != "swift") return line
+        if (fold_depth && line !~ /^[ \t]/ && is_unit_header(line, lang)) fold_depth = 0
+        if (!fold_depth) {
+            if (!index(line, (lang == "swift") ? "@" : "#[")) return line
+            fold_head = ""; fold_close = ""
+        }
+        was_open = fold_depth
+        rest = line
+        while (1) {
+            if (fold_close != "") {
+                if (fold_close == "\"") n = match(rest, /^([^"\\]|\\.)*"/) ? RLENGTH : 0
+                else {
+                    n = index(rest, fold_close)
+                    if (n) n += length(fold_close) - 1
+                }
+                if (!n) break
+                rest = substr(rest, n + 1)
+                fold_close = ""
+            } else if (fold_depth) {
+                n = match(rest, /"""|#*"|\/\/|\/\*|[][()]/)
+                tok = n ? substr(rest, n, RLENGTH) : ""
+                text = n ? substr(rest, 1, n - 1) : rest
+                gsub(/[ \t\r]+/, "", text)
+                fold_head = fold_head text
+                if (!n || tok == "//") break
+                rest = substr(rest, n + length(tok))
+                if (tok == "/*") fold_close = "*/"
+                else if (tok == "\"\"\"") fold_close = tok
+                else if (tok ~ /"$/) fold_close = "\"" substr(tok, 1, length(tok) - 1)
+                else if (tok == "(" || tok == "[") {
+                    fold_depth++
+                    if (tok == "(") fold_head = fold_head tok
+                } else {
+                    fold_depth--
+                    if (tok == ")" || !fold_depth) fold_head = fold_head tok
+                    fold_mark = length(fold_head)
+                }
+            } else {
+                if (lang == "rs") n = match(rest, /^[ \t]*#\[/)
+                else n = match(rest, /^[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?/)
+                if (!n) break
+                tok = substr(rest, 1, RLENGTH)
+                if (tok ~ /[[(]$/) {
+                    if (lang == "swift" && !index(tok, "@")) break
+                    fold_depth = 1
+                }
+                fold_head = fold_head tok
+                rest = substr(rest, length(tok) + 1)
+            }
+        }
+        if (!was_open || fold_depth) return line
+        tok = substr(fold_head rest, fold_mark + 1)
+        sub(/^[ \t\r]+/, "", tok)
+        if (tok == "" || tok ~ /^\/[\/*]/) return line
+        return fold_head rest
+    }
     function is_unit_header(line, lang) {
         line = bare_attributes(line, lang)
         if (lang == "py") return line ~ /^(async[ \t]+)?(def|class)[ \t]+[A-Za-z_][A-Za-z0-9_]*/
@@ -397,7 +461,7 @@ production_loc() {
         pending_test = 0
         if (lang != "" && lang != "md") {
             for (i = 1; i <= total; i++) {
-                line = L[i]
+                line = V[i] = fold_line(L[i], lang)
                 # Table-driven since #728 (was hardcoded to rs). Same
                 # header-first ordering as the two scanners: a one-line
                 # @Test func must still register as a unit, since the whole job
@@ -431,7 +495,7 @@ production_loc() {
         for (i = 1; i <= total; i++) {
             hit = 0
             if (lang == "py" && L[i] ~ /^if[ \t]+__name__/) hit = 1
-            else if (lang == "rs" && L[i] ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]/) hit = 1
+            else if (lang == "rs" && V[i] ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]/) hit = 1
             else if (lang == "sh" && L[i] ~ /^#[ \t]*-+[ \t]*tests?[ \t]*-+/) hit = 1
             # Bounded to the unit the marker INTRODUCES, not to EOF (#727) —
             # the same rule sizing.sh and the .py primaries apply. This loop
@@ -451,9 +515,9 @@ production_loc() {
                     lim = (k <= nu) ? us[k] - 1 : total
                     live = 1
                     for (j = i; live && j <= lim; j++)
-                        live = attr_pending(L[j], lang, 0, live)
+                        live = attr_pending(V[j], lang, 0, live)
                     if (!live) {
-                        lim = marked_block_end(L, j - 1, lim)
+                        lim = marked_block_end(V, j - 1, lim)
                         for (j = i; j <= lim; j++) tl[j] = 1
                         continue
                     }
@@ -502,6 +566,7 @@ $SV_KIND_AWK"'
         # a phantom unit. Without the last one this loop counted 3 units where
         # production_loc() and the python port counted 2 — caught as a parity
         # failure ([[harden-one-knob-grep-every-sibling]]).
+        $0 = fold_line($0, lang)
         is_hdr = is_unit_header($0, lang)
         pending = attr_pending($0, lang, is_hdr, pending)
         if (!is_hdr) next
@@ -592,6 +657,7 @@ $SV_KIND_AWK"'
         mtab = 0; msp = 0; sd = 0
     }
     {
+        $0 = fold_line($0, lang)
         if (box != "" && box_ends($0, lang)) { flush(); box = "" }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
@@ -658,6 +724,7 @@ $SV_KIND_AWK"'
         nk = 0; sd = 0; utab = 0; usp = 0
     }
     {
+        $0 = fold_line($0, lang)
         if ($0 !~ /^[ \t]/) {
             if (is_unit_header($0, lang)) {
                 nm = unit_name($0, lang)
@@ -776,30 +843,34 @@ $SV_SIG_AWK"'
     }
     END { end_run(0) }
     {
+        # Headers are read from the folded line (#1612), content from RAW.
+        raw = $0
+        $0 = fold_line(raw, lang)
         if (box != "" && box_ends($0, lang)) { end_run(0); box = "" }
         is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
         # Before the run branch, which can consume the line: an attribute held
         # in a run still marks its unit.
         pending = attr_pending($0, lang, is_hdr, pending)
         if (run) {
-            if (is_hdr) end_run(depth == 0)
+            # A folded header line closes the attribute the run is still in.
+            if (is_hdr) end_run(depth == 0 || $0 != raw)
             else {
-                after = (depth > 0 || opens_run($0, lang)) ? scan_attributes($0, lang, depth) : -1
-                if (after >= 0) { depth = after; buffer_line($0, lang); next }
+                after = (depth > 0 || opens_run(raw, lang)) ? scan_attributes(raw, lang, depth) : -1
+                if (after >= 0) { depth = after; buffer_line(raw, lang); next }
                 end_run(0)
             }
         }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
-            if (box != "" && !hdrwrap && opens_run($0, lang)) {
+            if (box != "" && !hdrwrap && opens_run(raw, lang)) {
                 run = 1
-                depth = scan_attributes($0, lang, 0)
-                buffer_line($0, lang)
+                depth = scan_attributes(raw, lang, 0)
+                buffer_line(raw, lang)
                 next
             }
             if (!is_hdr) {
                 # Column-zero statement inside the span: body (#1546).
-                if (box != "" && !hdrwrap) { t = sig($0); if (t != "") print box "\t" t }
+                if (box != "" && !hdrwrap) { t = sig(raw); if (t != "") print box "\t" t }
                 next
             }
             nm = unit_name($0, lang)
@@ -814,7 +885,7 @@ $SV_SIG_AWK"'
             next
         }
         if (box == "" || hdrwrap) next
-        t = sig($0)
+        t = sig(raw)
         if (t != "") print box "\t" t
     }
     ' "$1"

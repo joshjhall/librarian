@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from loc_attributes import bare_attributes
+from loc_attributes import bare_attributes, fold_attributes
 from loc_engine import (
     COMMENT_RE,
     RESERVED_UNIT_NAME,
@@ -79,8 +79,9 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     if rx is None:
         return []
     out = []
+    folded = fold_attributes(lines, lang, UNIT_RE.get(lang))
     for u in units:
-        header = lines[u.start - 1]
+        header = folded[u.start - 1]
         if not u.is_test or not rx.search(header):
             continue
         start, end = u.start, u.end
@@ -129,8 +130,9 @@ def member_headers(
     found: list[tuple[int, str, list[str]]] = []
     # (indent, name) of the open ancestors, outermost first (#1536).
     stack: list[tuple[str, str]] = []
+    folded = fold_attributes(lines, lang, rx)
     for i in range(start, end):
-        line = lines[i]
+        line = folded[i]
         # Indented means led by a space or tab, the bash twin's `^[ \t]`
         # (#1536): str.isspace() would also take a form feed.
         if line[:1] not in (" ", "\t") or kinds[i] == TEXT:
@@ -292,12 +294,13 @@ def nested_unit_keys(
     reserved = RESERVED_UNIT_NAME.get(lang, ())
     comment = COMMENT_RE.get(lang)
     out: list[str] = []
+    folded = fold_attributes(lines, lang, rx)
     for u in units:
         keys: list[str] = []
         stack: list[tuple[str, str]] = []
         tabs = spaces = False
         for i in range(u.start, u.end):
-            line = lines[i]
+            line = folded[i]
             # Column zero means "not led by a space or tab", byte for byte the
             # bash twin's `^[ \t]` test: str.isspace() would also count a
             # form-feed or CR lead as indented and split the two runtimes.

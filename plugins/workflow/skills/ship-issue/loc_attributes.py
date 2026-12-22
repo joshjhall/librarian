@@ -12,9 +12,10 @@ WHAT LIVES HERE: the shared `loc-attributes-py` region (named without its
 sentinel markers on purpose: the gate counts marker occurrences per file, so
 quoting one in prose would read as a second copy of the region). It answers
 which lines a Rust or Swift test ATTRIBUTE marks: the patterns that recognize
-one, the reader that drops a Swift attribute's arguments, and the rules for how
-long an attribute waits for its item. The unit segmenter and the LOC count that
-act on the answer stay in loc_engine.py, as does TEST_UNIT_RE, the table for
+one, the readers that drop a Swift attribute's arguments and fold a multi-line
+attribute into the item line that closes it, and the rules for how long
+an attribute waits for its item. The unit segmenter and the LOC count that act
+on the answer stay in loc_engine.py, as does TEST_UNIT_RE, the table for
 units whose own header line marks them as tests.
 
 loc_engine imports this module, which imports nothing from it, so there is no
@@ -86,6 +87,16 @@ BLOCK_OPEN_RE = re.compile(r"[\[({][ \t\r]*$")
 ATTR_WORD_RE = re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*")
 ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
 
+# What may lead a line that an attribute is on, for fold_attributes(): a Rust
+# attribute, or a Swift word with the parenthesis that opens its arguments. Then
+# the tokens inside the attribute, and the rest of an ordinary string.
+ATTR_LEAD_RE = {
+    "rs": re.compile(r"[ \t]*#\["),
+    "swift": re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?"),
+}
+ATTR_TOKEN_RE = re.compile(r'"""|#*"|//|/\*|[()\[\]]')
+STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
+
 
 def args_end(text: str) -> int:
     """Length of the parenthesized argument list TEXT opens with, or 0 when it
@@ -121,7 +132,8 @@ def bare_attributes(line: str, lang: str) -> str:
     through this before one of them sees it. Arguments nest to any depth, which
     a regex cannot count: a pattern that read a fixed depth lost a deeper item
     AND left its `@Test` waiting to mark the next, production, unit. An argument
-    list that continues on the next line is left as it is."""
+    list that continues on the next line is left as it is; fold_attributes()
+    handles the line that closes it."""
     if lang != "swift" or "@" not in line:
         return line
     out = ""
@@ -136,6 +148,94 @@ def bare_attributes(line: str, lang: str) -> str:
         out += " "
         line = line[end:]
     return out + line
+
+
+def fold_attributes(
+    lines: list[str], lang: str, header_rx: re.Pattern[str] | None
+) -> list[str]:
+    """LINES as a segmenter should read them: where an item starts on the line
+    that closes a multi-line attribute, that line reads as if the attribute had
+    been written on one line (#1612).
+
+        @Test(                       @Test(
+            "n"             ->           "n"
+        ) func t() {                 @Test() func t() {
+
+    Every single-line rule then applies to it unchanged. No other line changes,
+    and none is added or removed, so line numbers hold. Read content (blank and
+    comment counts, body comparison) from the original lines, not from this.
+
+    The folded attribute drops its blanks, strings, comments and inner square
+    brackets, so `#[cfg(` / `test` / `)]` is still `#[cfg(test)]` and no
+    pattern has to read past a nested bracket. A closing line with no item on it
+    stays as it is: the attribute then marks a later line, which attr_pending()
+    already follows.
+
+    HEADER_RX is the language's UNIT_RE entry. A column-zero unit header while
+    an attribute is still open means the brackets were misread, so the reader
+    starts afresh there instead of losing the rest of the file."""
+    if lang not in ATTR_LEAD_RE:
+        return lines
+    lead_rx = ATTR_LEAD_RE[lang]
+    out = list(lines)
+    head = closer = ""
+    depth = mark = 0
+    for i, line in enumerate(lines):
+        if depth and line[:1] not in (" ", "\t"):
+            if header_rx is not None and header_rx.match(bare_attributes(line, lang)):
+                depth = 0
+        if not depth:
+            if ("@" if lang == "swift" else "#[") not in line:
+                continue
+            head = closer = ""
+        was_open = depth > 0
+        rest = line
+        while True:
+            if closer:
+                if closer == '"':
+                    m = STRING_REST_RE.match(rest)
+                    end = m.end() if m else 0
+                else:
+                    end = rest.find(closer) + len(closer) if closer in rest else 0
+                if not end:
+                    break
+                rest = rest[end:]
+                closer = ""
+            elif depth:
+                m = ATTR_TOKEN_RE.search(rest)
+                text = rest[: m.start()] if m else rest
+                head += re.sub(r"[ \t\r]+", "", text)
+                if m is None or m.group(0) == "//":
+                    break
+                tok = m.group(0)
+                rest = rest[m.end() :]
+                if tok == "/*":
+                    closer = "*/"
+                elif tok[-1] == '"':
+                    closer = tok if tok == '"""' else '"' + tok[:-1]
+                elif tok in "([":
+                    depth += 1
+                    head += "(" if tok == "(" else ""
+                else:
+                    depth -= 1
+                    head += tok if tok == ")" or not depth else ""
+                    mark = len(head)
+            else:
+                m = lead_rx.match(rest)
+                if m is None:
+                    break
+                tok = m.group(0)
+                if tok[-1] in "([":
+                    if lang == "swift" and "@" not in tok:
+                        break
+                    depth = 1
+                head += tok
+                rest = rest[m.end() :]
+        if was_open and not depth:
+            item = (head + rest)[mark:].lstrip(" \t\r")
+            if item and not item.startswith(("//", "/*")):
+                out[i] = head + rest
+    return out
 
 
 def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:

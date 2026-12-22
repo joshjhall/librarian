@@ -73,7 +73,11 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from loc_attributes import ATTR_TEST_RE, bare_attributes  # noqa: E402
+from loc_attributes import (  # noqa: E402
+    ATTR_TEST_RE,
+    bare_attributes,
+    fold_attributes,
+)
 from loc_engine import UNIT_RE  # noqa: E402
 from py_line_kinds import (  # noqa: E402
     TEXT,
@@ -285,6 +289,8 @@ def test_container_body(
     out: dict[str, list[str]] = {}
     unit_rx = UNIT_RE.get(lang)
     attr_rx = ATTR_TEST_RE.get(lang)
+    # Headers are read from the folded lines (#1612), content from LINES.
+    folded = fold_attributes(lines, lang, unit_rx)
 
     def column_zero(line: str) -> bool:
         return line[:1] not in (" ", "\t")
@@ -293,7 +299,7 @@ def test_container_body(
         return (
             unit_rx is not None
             and kinds[i] != TEXT
-            and bool(unit_rx.match(bare_attributes(lines[i], lang)))
+            and bool(unit_rx.match(bare_attributes(folded[i], lang)))
         )
 
     def opens_run(line: str) -> bool:
@@ -319,7 +325,10 @@ def test_container_body(
                 return j, False
             depth = after
             j += 1
-        return j, depth == 0 and j < len(lines) and is_header(j)
+        if j >= len(lines) or not is_header(j):
+            return j, False
+        # A folded header line closes the attribute the run is still in.
+        return j, depth == 0 or folded[j] != lines[j]
 
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
@@ -332,7 +341,7 @@ def test_container_body(
                 j, decorates = scan_run(i, end)
             for k in range(i, j) if not decorates else ():
                 line = lines[k]
-                if column_zero(line) and (is_header(k) or is_test_attribute(line)):
+                if is_header(k) or (column_zero(line) and is_test_attribute(line)):
                     continue
                 t = significant_line(line)
                 if t is not None:
