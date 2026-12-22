@@ -168,6 +168,11 @@ read_record() {
     fi
     REC_SHA="$(command printf '%s\n' "$body" | command sed -n '2s/^sha=//p')"
     REC_SCOPE="$(command printf '%s\n' "$body" | command sed -n '3s/^scope=//p')"
+    # Checked before anything prints it: anyone who can push can write a record.
+    is_sha "$REC_SHA" || {
+        why="unreadable record"
+        return 1
+    }
     case "$REC_SCOPE" in
         full | narrowed) ;;
         *)
@@ -209,7 +214,7 @@ if [ "$CMD" = covers ]; then
         exit 1
     fi
     if [ "$REC_SHA" != "$SHA" ]; then
-        command printf 'the record is for %s, not %s\n' "${REC_SHA:-?}" "$SHA"
+        command printf 'the record is for %s, not %s\n' "$REC_SHA" "$SHA"
         exit 1
     fi
     # An empty list has nothing to prove, and would read as covered.
@@ -239,8 +244,8 @@ COVER="$SCOPE"
 carry() {
     local untested
     read_record || return 1
-    if ! is_sha "$REC_SHA" || ! git -C "$ROOT" merge-base --is-ancestor "$REC_SHA" "$SHA" 2>/dev/null; then
-        why="the record is for ${REC_SHA:-?}, which is not an ancestor"
+    if ! git -C "$ROOT" merge-base --is-ancestor "$REC_SHA" "$SHA" 2>/dev/null; then
+        why="the record is for $REC_SHA, which is not an ancestor"
         return 1
     fi
     # --no-renames, as the hook lists paths.

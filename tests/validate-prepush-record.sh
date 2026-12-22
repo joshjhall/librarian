@@ -300,8 +300,15 @@ test_an_unusable_record_records_this_run_alone() {
     c="$(command printf 'prepush-record v1\nsha=HEAD\nscope=full\npaths:\n' | g commit-tree "$(g rev-parse "$SHA1^{tree}")")"
     g push -q origin "+$c:refs/prepush/feature/x"
     out="$(write feature/x "$SHA3" narrowed "$D")"
-    assert_contains "$out" "nothing carried over: the record is for HEAD" "a record that names no full SHA carries nothing"
+    assert_contains "$out" "nothing carried over: unreadable record" "a record that names no full SHA carries nothing"
     assert_contains "$(covers feature/x "$SHA3" "$A")" "rc=1" "not even its full scope"
+    # Nor may its text reach the terminal, from either command.
+    c="$(command printf 'prepush-record v1\nsha=\033[2Jforged\nscope=full\npaths:\n' | g commit-tree "$(g rev-parse "$SHA1^{tree}")")"
+    g push -q origin "+$c:refs/prepush/feature/x"
+    out="$(covers feature/x "$SHA3" "$A")"
+    assert_contains "$out" "unreadable record" "covers: a bad sha= is unreadable"
+    assert_not_contains "$out" "forged" "covers: and is not echoed"
+    assert_not_contains "$(write feature/x "$SHA3" narrowed "$D")" "forged" "write: nor here"
 
     # A comm that fails must not read as "nothing untested".
     command mkdir -p "$SANDBOX/badcomm"
