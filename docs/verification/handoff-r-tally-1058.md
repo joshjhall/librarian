@@ -43,6 +43,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1332 | 258456                      | 147            | 4   | skills, state, plan, diff, reviews  |
 | 2026-12-22 | #1332 | 203371                      | 116            | 4   | state, ship protocols, tally, diff  |
 | 2026-12-22 | #1554 | 180587                      | 103            | 4   | state file, plan, diff, test files  |
+| 2026-12-22 | #1554 | 278218                      | 158            | 2   | issue, state file, ship protocols   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
