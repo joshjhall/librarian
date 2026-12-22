@@ -257,6 +257,31 @@ EOF
     assert_equals "" "$hits" "no script blames a missing repository without naming the git version"
 }
 
+# The harm behind #1551: worktree-new.sh stops on an old git only because `set -e`
+# sees repo_root fail, so pin the outcome. No worktree, and the cause is named. The
+# second run, on the real git, is the control: the same call does create one.
+test_worktree_new_creates_nothing_on_old_git() {
+    local sb out rc=0
+    new_sandbox sb
+    write_old_git_stub "$sb/bin" || return 1
+    out="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV HOME="$sb" PATH="$sb/bin:$PATH" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_BASE_REF=HEAD \
+            "$REAL_BASH" "$SCRIPTS/worktree-new.sh" 1 2>&1)" || rc=$?
+    assert_exit 1 "$rc" "worktree-new refuses on an old git"
+    assert_contains "$out" "needs git >= 2.31" "worktree-new names the required git version"
+    assert_equals "" "$(cd "$sb" && command ls -d .worktrees/issue-1 ./--path-format* 2>/dev/null || true)" \
+        "no worktree dir is created, real or bogus"
+    rc=0
+    out="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV HOME="$sb" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_BASE_REF=HEAD \
+            "$REAL_BASH" "$SCRIPTS/worktree-new.sh" 1 2>&1)" || rc=$?
+    assert_exit 0 "$rc" "control: the same call succeeds on the real git"
+    assert_equals ".worktrees/issue-1" "$(cd "$sb" && command ls -d .worktrees/issue-1 2>/dev/null || true)" \
+        "control: the real git creates the worktree"
+}
+
 # Security regression (#279): repo_root() scrubs git's hook-exported environment
 # for its own rev-parse, so a tainted GIT_DIR/GIT_COMMON_DIR (as leaks in from a
 # git hook or a wrapper forwarding the environment) cannot pin the resolved root

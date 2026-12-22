@@ -405,6 +405,7 @@ run_fragment_test test_config_repo_root_submodule_superproject_scrubs_readonly_t
 run_fragment_test test_config_repo_root_relative_super_root "config.sh: repo_root absolutizes a relative --show-superproject-working-tree via command pwd (#336)"
 run_fragment_test test_config_repo_root_rejects_git_without_path_format "config.sh: repo_root fails loud on a git without --path-format, plain repo and submodule (#1551)"
 run_fragment_test test_repo_root_callers_name_the_git_version "every script that reports a failed repo_root itself names the git version (#1551)"
+run_fragment_test test_worktree_new_creates_nothing_on_old_git "worktree-new: a git without --path-format creates nothing and is named (#1551)"
 
 # 31-config-session-name.sh (#1357)
 run_fragment_test test_config_session_name_shape "config.sh: golem_session_name is golem-<repo-key>-N, deterministic (#1357)"
