@@ -262,6 +262,39 @@ test_resolved_carries_launch_repo_key() {
         "RESOLVED line's repo is golem_repo_id, not the inherited GOLEM_REPO"
 }
 
+# When golem_repo_id cannot name the repo, the helper still pipes the RESOLVED
+# line and lets the hook derive `repo` (#1540). Losing the line here would leave
+# the gate BLOCKED for the whole TTL. The helper runs from a tree whose config.sh
+# copy overrides golem_repo_id, with the REAL hook as its sibling; both arms of
+# the guard are driven: a non-zero return, and a zero return that prints nothing.
+test_unresolvable_repo_key_still_emits() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed-line assertions need jq)"
+        return 0
+    fi
+    local body tree line
+    for body in 'return 1' 'return 0'; do
+        resolve_tree tree none
+        command mkdir -p "$tree/hooks"
+        command cp "${RESOLVE%/*}/../hooks/golem-notify.sh" "$tree/hooks/"
+        command chmod +x "$tree/hooks/golem-notify.sh"
+        command printf '\ngolem_repo_id() { : >"%s/overridden"; %s; }\n' \
+            "$tree" "$body" >>"$tree/scripts/config.sh"
+        # The hook writes its feed under the cwd's repo, so the tree is one.
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$tree" init -q 2>/dev/null
+        command mkdir -p "$tree/.worktrees/.status"
+        run_resolve_tree "$tree" jq 7
+        assert_equals "0" "$RESOLVE_RC" "[$body] helper exits 0 with no repo key"
+        assert_file_exists "$tree/overridden" "[$body] the golem_repo_id override ran (vacuity guard)"
+        line="$(command cat "$tree/.worktrees/.status/feed.jsonl" 2>/dev/null || true)"
+        assert_equals "golem-7 resolved" \
+            "$(printf '%s' "$line" | jq -r '"\(.golem) \(.event)"' 2>/dev/null || true)" \
+            "[$body] exactly one RESOLVED line for golem-7 is still written"
+        assert_contains "$(printf '%s' "$line" | jq -r '.repo' 2>/dev/null || true)" \
+            "${tree##*/tree.}-" "[$body] the hook derives repo from the checkout"
+    done
+}
+
 # A prefixed `golem-7` is accepted and normalizes identically (no double prefix).
 test_prefixed_id_accepted() {
     if ! command -v jq >/dev/null 2>&1; then
@@ -376,6 +409,7 @@ test_non_exec_hook_exits_1() {
 run_test test_git_available "git is available (suite prerequisite)"
 run_test test_bare_number_emits_resolved "bare N → golem-N resolved feed line (#422)"
 run_test test_resolved_carries_launch_repo_key "resolved line carries golem_repo_id, overriding a stale GOLEM_REPO (#1527)"
+run_test test_unresolvable_repo_key_still_emits "resolved line still emitted when golem_repo_id fails or is empty (#1540)"
 run_test test_prefixed_id_accepted "prefixed golem-N normalizes to golem-N"
 run_test test_custom_message_rides_through "custom message rides through under RESOLVED:"
 run_test test_invalid_id_rejected_no_feed "malformed id rejected (exit 2), feed untouched"

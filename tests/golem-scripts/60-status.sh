@@ -167,6 +167,55 @@ EOF
     assert_contains "$out" "(gated 2m" "at the default GOLEM_BLOCK_TTL the age is the stamped gate's"
 }
 
+# The repo-less side of that key (#1540). A line with no `repo`, or one whose
+# `repo` is not a string (any POST to the listener can carry that), reads as
+# repo-less: a bare id takes its age, and a later line from another repo neither
+# hides it nor lends its own. A non-string `repo` must not abort the jq read.
+test_gate_age_suffix_repo_less_line() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (_gate_age_suffix reads the feed with jq)"
+        return 0
+    fi
+    local sb ts out feed field
+    new_sandbox sb
+    feed="$sb/.worktrees/.status/feed.jsonl"
+    ts="$(command date -u -d '130 seconds ago' +%FT%TZ 2>/dev/null || # lint-allow-gnu-flag: GNU form, BSD -v fallback on the next line
+        command date -u -v-130S +%FT%TZ 2>/dev/null)"
+    for field in '' '"repo":null,' '"repo":7,' '"repo":["repoB-2"],' '"repo":{"a":1},'; do
+        command cat >"$feed" <<EOF
+{"golem":"golem-3",$field"event":"gate","message":"gate","ts":"$ts"}
+{"golem":"golem-3","repo":"repoB-2","event":"gate","message":"gate B","ts":"not-a-date"}
+EOF
+        gate_age_unit out "$sb" golem-3 "$feed" jq
+        assert_contains "$out" "(gated 2m" "a bare id reads the repo-less line's age [${field:-no repo}]"
+    done
+}
+
+# A `repo` with characters outside golem_repo_id's alphabet (#1540): gate-watch
+# prints the SANITIZED key in the qualified id, so the age lookup must sanitize
+# the line's repo the same way or the row silently loses its age. Rendered end to
+# end, so the two readers' agreement is what is pinned.
+test_status_unsanitized_repo_keeps_gate_age() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed snapshot needs jq)"
+        return 0
+    fi
+    local sb sd ts row
+    new_sandbox sb
+    sd="$sb/.worktrees/.status"
+    ts="$(command date -u -d '130 seconds ago' +%FT%TZ 2>/dev/null || # lint-allow-gnu-flag: GNU form, BSD -v fallback on the next line
+        command date -u -v-130S +%FT%TZ 2>/dev/null)"
+    command cat >"$sd/golem-7.json" <<'EOF'
+{ "golem": "golem-7", "issue": 7, "branch": "b", "state": "impl", "phase": "p", "blocking": false }
+EOF
+    command printf '{"golem":"golem-3","repo":"re.po/A é-1","event":"gate","message":"odd repo","ts":"%s"}\n' \
+        "$ts" >"$sd/feed.jsonl"
+    run_in "$sb" "$STATUS"
+    row="$(command printf '%s\n' "$RUN_OUT" | command grep -F 'golem-3@repoA-1 — odd repo' || true)"
+    assert_not_empty "$row" "the BLOCKED row's id carries the sanitized repo"
+    assert_contains "$row" "(gated 2m" "the row's age lookup matches the unsanitized feed line"
+}
+
 # --- _gate_age_suffix silent no-op arms (#432 gap 2) ------------------------
 #
 # _gate_age_suffix has three fall-through arms that each `return 0` with NO
@@ -378,6 +427,30 @@ EOF
     run_in "$sb" "$STATUS"
     assert_contains "$RUN_OUT" "[inbox: answered]" \
         "queries the bracketed gate-id, not the stray earlier gate-shaped mention"
+}
+
+# A repo-qualified row (`golem-N@<repo>`, #1527) is still annotated (#1540): the
+# inbox is keyed by the bare id and rejects the `@`, so an unstripped lookup
+# would drop the annotation without an error.
+test_status_inbox_annotation_strips_repo_qualifier() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed snapshot + inbox state need jq)"
+        return 0
+    fi
+    local sb sd gid row
+    new_sandbox sb
+    sd="$sb/.worktrees/.status"
+    gid="gate-1784398800-cccc"
+    command cat >"$sd/golem-7.json" <<'EOF'
+{ "golem": "golem-7", "issue": 7, "branch": "b", "state": "impl", "phase": "p", "blocking": false }
+EOF
+    command printf '{"golem":"golem-7","repo":"repoA-1","event":"escalation","message":"ESCALATION: [%s] x"}\n' \
+        "$gid" >"$sd/feed.jsonl"
+    inbox_in "$sb" answer golem-7 "$gid" B
+    run_in "$sb" "$STATUS"
+    row="$(command printf '%s\n' "$RUN_OUT" | command grep -F 'golem-7@repoA-1 — ' || true)"
+    assert_not_empty "$row" "the BLOCKED row is repo-qualified"
+    assert_contains "$row" "[inbox: answered]" "the qualified row carries the bare id's inbox state"
 }
 
 # `awaiting` (no inbox file) and `consumed` (answer + consume) render too — the
