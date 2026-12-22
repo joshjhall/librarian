@@ -54,11 +54,10 @@ run_stage "golem-inbox brokered gate reverse channel" bash "$SCRIPT_DIR/validate
 run_stage "golem-watch streaming dispatcher" bash "$SCRIPT_DIR/validate-golem-watch.sh"
 run_stage "token-cost reconciliation harness" bash "$SCRIPT_DIR/validate-token-report.sh"
 # The transcript side of the same question (#788): the gate above covers the
-# gateway's "how much", this one the "where did it go". Its subject is four
-# transcript-parsing traps, each of which yields a CONFIDENTLY WRONG number
-# rather than an error, so every fixture is mutation-verified to fail when its
-# guard is removed.
-run_stage "token attribution trap fixtures" bash "$SCRIPT_DIR/validate-token-attribute.sh"
+# gateway's "how much", this one the "where did it go". CLI contract only: the
+# four transcript-parsing traps, each of which yields a CONFIDENTLY WRONG number
+# rather than an error, are pinned in tests/python/test_token_attribute_engine.py.
+run_stage "token attribution CLI contract" bash "$SCRIPT_DIR/validate-token-attribute.sh"
 run_stage "measure-spawn-prefix accounting" bash "$SCRIPT_DIR/validate-measure-spawn-prefix.sh"
 run_stage "delegation-adoption measurement" bash "$SCRIPT_DIR/validate-delegation-adoption.sh"
 run_stage "context-budget session-length signal" bash "$SCRIPT_DIR/validate-context-budget.sh"
