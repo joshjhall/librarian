@@ -43,6 +43,18 @@ partition can hold every run within 90 s.
 
 Pending: two full runs of this PR.
 
+## Local pre-push runs
+
+Same devcontainer, shared with other sessions. Each row is a single run.
+
+| Run                           | Started (CST)    | Wall  | Slowest shard     | Stages                             |
+| ----------------------------- | ---------------- | ----: | ----------------- | ---------------------------------- |
+| Narrowed, one changed script  | 2026-12-21 23:40 | 222 s | 30-scanners, 214s | 74 ok, 2 skipped, 90 narrowed out  |
+
+The narrowed run is the command the hook issues, run directly:
+`tests/run-all.sh --parallel --changed-files <list>`, where the list holds only
+`plugins/workflow/scripts/context-budget.sh`. Load average was 8–12.
+
 ## Nothing dropped
 
 The stage labels collected from `tests/shards/` before and after the move are the
