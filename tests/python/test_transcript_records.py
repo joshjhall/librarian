@@ -1,8 +1,8 @@
 """Unit tests for plugins/workflow/scripts/transcript_records.py (#1575).
 
-The reader's own cases come first. The second half runs the two inputs that used
-to lose data through each tool that reads transcripts, so a tool that goes back
-to its own read loop fails here.
+The reader's own cases come first. The second half runs the inputs that used to
+crash a tool or lose its data through each tool that reads transcripts, so a tool
+that goes back to its own read loop fails here.
 """
 
 from __future__ import annotations
@@ -38,6 +38,15 @@ def test_junk_and_blank_lines_are_skipped(tmp_path):
         {"n": 1},
         {"n": 2},
     ]
+
+
+NON_OBJECTS = ["42", "[1, 2]", '"text"', "null", "true"]
+
+
+@pytest.mark.parametrize("line", NON_OBJECTS)
+def test_json_that_is_not_an_object_is_skipped(tmp_path, line):
+    data = f'{{"n": 1}}\n{line}\n{{"n": 2}}\n'.encode()
+    assert read_bytes(tmp_path, data) == [{"n": 1}, {"n": 2}]
 
 
 def test_last_line_needs_no_newline(tmp_path):
@@ -127,6 +136,14 @@ def test_tool_survives_a_cut_multibyte_character(tmp_path, write, count):
 def test_tool_counts_a_record_with_a_raw_separator(tmp_path, write, count, sep):
     path = write(tmp_path, [])
     path.write_bytes(f"{record(1)}\n{record(2, sep)}\n".encode())
+    assert count(tmp_path) == 2
+
+
+@each_tool
+@pytest.mark.parametrize("line", NON_OBJECTS)
+def test_tool_skips_json_that_is_not_an_object(tmp_path, write, count, line):
+    path = write(tmp_path, [])
+    path.write_bytes(f"{record(1)}\n{line}\n{record(2)}\n".encode())
     assert count(tmp_path) == 2
 
 

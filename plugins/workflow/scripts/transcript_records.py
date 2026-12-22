@@ -13,10 +13,11 @@ import sys
 
 
 def iter_records(jsonl: pathlib.Path):
-    """Yield each parseable JSON record of a transcript, skipping junk lines.
+    """Yield each JSON object of a transcript, skipping junk lines.
 
-    A transcript being written while this runs can end mid-line, and an
-    unparseable line is not a reason to abandon the other thousands.
+    A transcript being written while this runs can end mid-line, and one bad
+    line is not a reason to abandon the other thousands. Valid JSON that is not
+    an object is junk too: every caller goes straight to record.get().
     """
     try:
         # errors="replace": the cut can land inside a multibyte character, and
@@ -33,6 +34,8 @@ def iter_records(jsonl: pathlib.Path):
         if not line.strip():
             continue
         try:
-            yield json.loads(line)
+            record = json.loads(line)
         except ValueError:
             continue
+        if isinstance(record, dict):
+            yield record
