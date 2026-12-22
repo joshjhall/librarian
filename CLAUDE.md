@@ -471,7 +471,7 @@ and never pair a stage time with another run's leg total. #1332 added
 the legs now average 567 / 567 / 568 / 550s over seven full runs' stage times
 (50905144810 to 50989795375). One run's legs still differ by 41–252s, because
 runner speed does. Every run is in `docs/verification/shard-balance-e2e-1332.md`. **No shard is a free slot for a
-heavy gate**: re-measure all four sums before adding one. Four stages live in
+heavy gate**: re-measure all four sums before adding one. Three stages live in
 `30-scanners` for balance rather than theme (tagged at their call sites). Setup is
 not the lever: #964 measured it at 17–22s per leg, not ~120s (the larger figure
 includes runner queue time), and per-shard conditional setup risks a shard

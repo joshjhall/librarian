@@ -522,7 +522,7 @@ PY
 # squatted port, so the listener fails to BIND and exits immediately: the poll
 # loop breaks on its first iteration and the escalation branch is never reached.
 # tests/validate-free-port.sh proves the bounded-reap SHAPE terminates against a
-# SIGTERM-ignoring child, and that both sites use that shape — but neither claim
+# SIGTERM-ignoring child, and that this suite uses that shape — but neither claim
 # drives THIS function down its own SIGKILL path. Between them a defect in the
 # escalation (a missing `kill -KILL`, a diagnostic that never prints, a wait that
 # blocks after it) would pass every test in the repo.

@@ -7,9 +7,8 @@
 #   ship-issue/sizing.py             the review-lens size scanner
 #   ship-issue/plan-lens.py          the plan-lens projection scanner (#756)
 #   ship-issue/split-verify.py       proves a decomposition lost nothing
-#   scripts/golem-event-listener.py  the orchestrate feed receiver
 #
-# (scripts/autonomy-resolve.py needed no fixture; it moved to pytest in #1409.)
+# The scripts/ tools moved to pytest (#1409, #1414) and need no fixture here.
 #
 # Sourced by tests/coverage-python.sh, which creates WORKDIR and its EXIT trap
 # BEFORE this file. This fragment only BUILDS FIXTURES and exports the path-list
@@ -25,9 +24,8 @@
 #
 # NOTE: unlike the tests/ fragments, nothing here asserts — coverage-python.sh is
 # a Codecov driver, not a test suite. The behavioural gates for these tools are
-# tests/validate-sizing-scanner.sh, tests/validate-plan-lens.sh,
-# tests/validate-split-verify.sh and tests/validate-golem-event-listener.sh;
-# this corpus is kept in lockstep with them.
+# tests/validate-sizing-scanner.sh, tests/validate-plan-lens.sh and
+# tests/validate-split-verify.sh; this corpus is kept in lockstep with them.
 
 # The path-list / fixture-path variables below are the corpus's EXPORT surface:
 # they are read by the driver loop in tests/coverage-python.sh, which sources
@@ -255,158 +253,3 @@ printf '# Memory index\n\n- [Second idea](second-idea.md) — hook\n' >"$SPLIT_M
 
 # A named file that does not exist -> the missing-file usage arm.
 SPLIT_GHOST="$WFDIR/split-ghost-never-created.py"
-
-# =============================================================================
-# golem-event-listener.py — feed receiver
-# =============================================================================
-#
-# A status dir holding feed.jsonl, laid out the way the readers expect
-# (GOLEM_STATUS_DIR is repo-root-relative; the driver cds into this sandbox).
-LISTENER_SB="$WFDIR/listener-sandbox"
-mkdir -p "$LISTENER_SB/.worktrees/.status"
-LISTENER_FEED="$LISTENER_SB/.worktrees/.status/feed.jsonl"
-: >"$LISTENER_FEED"
-
-# =============================================================================
-# measure-spawn-prefix.py — subagent spawn-prefix accounting (#787)
-# =============================================================================
-#
-# A synthetic transcript root shaped like ~/.claude/projects: the tool globs
-# `subagents/**/*.jsonl` and reads a sidecar `<name>.meta.json` per spawn.
-#
-# The fixture arms BOTH cache arms, because the hit/miss split is the tool's
-# whole point (a miss pays ~12x for identical bytes) and a corpus of only hits
-# leaves the penalty arithmetic — the `cache` subcommand's headline branch —
-# unexecuted:
-#
-#   HIT   cache_read > 0   (the shared prefix block was read)
-#   MISS  cache_read == 0  (that same block was re-written at full price)
-#
-# Plus the degenerate arms the readers must survive: a journal.jsonl (skipped by
-# name), a spawn with NO meta sidecar (-> "(unknown)"), an unparseable meta, a
-# blank line and a non-JSON line mid-transcript, and a record carrying no usage
-# at all (context <= 0, so it must not count as a turn).
-PREFIX_ROOT="$WFDIR/prefix-root"
-PREFIX_SPAWNS="$PREFIX_ROOT/proj/sess/subagents/workflows/wf_fixture"
-mkdir -p "$PREFIX_SPAWNS"
-
-# _wf_spawn <name> <agent_type|-> <cache_read> <cache_creation>
-# Writes one transcript + its meta sidecar. A `-` agent_type omits the sidecar.
-_wf_spawn() {
-    _sp_f="$PREFIX_SPAWNS/agent-$1.jsonl"
-    {
-        printf '{"type":"user","message":{"role":"user","content":"dispatch prompt"}}\n'
-        printf '\n'
-        printf 'not json at all\n'
-        printf '{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n'
-        printf '{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":2,"cache_read_input_tokens":%s,"cache_creation_input_tokens":%s}}}\n' "$3" "$4"
-        printf '{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":2,"cache_read_input_tokens":%s,"cache_creation_input_tokens":300}}}\n' "$3"
-    } >"$_sp_f"
-    if [ "$2" != "-" ]; then
-        printf '{"agentType":"%s","spawnDepth":1}\n' "$2" >"$PREFIX_SPAWNS/agent-$1.meta.json"
-    fi
-    unset _sp_f
-}
-
-# Two HITs and a MISS of the same agent type -> both arms, and a median over >1.
-_wf_spawn hit1 dev-core:code-reviewer 11359 17937
-_wf_spawn hit2 dev-core:code-reviewer 11359 18274
-_wf_spawn miss1 dev-core:code-reviewer 0 29277
-# A second agent type -> the per-type grouping loop runs more than once.
-_wf_spawn broad general-purpose 0 49917
-# No meta sidecar -> the "(unknown)" fallback.
-_wf_spawn nometa - 11359 16710
-# An unparseable meta -> the ValueError arm of _agent_type.
-_wf_spawn badmeta dev-core:code-reviewer 11359 16802
-printf 'not valid json\n' >"$PREFIX_SPAWNS/agent-badmeta.meta.json"
-# journal.jsonl is skipped by name, not by content.
-printf '{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":9,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}\n' \
-    >"$PREFIX_SPAWNS/journal.jsonl"
-
-# A root with a subagents/ tree but NO billed turns -> the "no spawns" exit 3.
-PREFIX_EMPTY="$WFDIR/prefix-empty"
-mkdir -p "$PREFIX_EMPTY/proj/sess/subagents"
-printf '{"type":"user","message":{"role":"user","content":"never billed"}}\n' \
-    >"$PREFIX_EMPTY/proj/sess/subagents/agent-unbilled.jsonl"
-
-# A root where every spawn is a HIT -> `cache` takes its no-misses early return.
-PREFIX_ALLHIT="$WFDIR/prefix-allhit"
-mkdir -p "$PREFIX_ALLHIT/proj/sess/subagents"
-printf '{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":2,"cache_read_input_tokens":11359,"cache_creation_input_tokens":17000}}}\n' \
-    >"$PREFIX_ALLHIT/proj/sess/subagents/agent-only.jsonl"
-
-# A path that does not exist -> the missing-root exit 3.
-PREFIX_GHOST="$WFDIR/prefix-never-created"
-
-# =============================================================================
-# delegation-adoption.py — investigation-delegation adoption (#797)
-# =============================================================================
-#
-# A second synthetic transcript root, shaped like ~/.claude/projects but arming
-# the arms THIS tool branches on, which are not the ones measure-spawn-prefix
-# needs. Reusing PREFIX_ROOT would leave the interesting half unexecuted: every
-# spawn there sits under a `workflows/` segment, so the direct-spawn arm — the
-# whole subject of the tool — would never run.
-#
-# The arms:
-#   harness spawn   under `workflows/`  -> the fan-out bucket
-#   direct spawn    NOT under it        -> the delegated-investigation bucket
-#   main session    `<proj>/<uuid>.jsonl` with a sizeable tool_result, so
-#                   `opportunities` has a denominator to walk
-#   degenerates     a journal.jsonl, a non-object meta sidecar, a malformed line
-ADOPT_ROOT="$WFDIR/adopt-root"
-ADOPT_HARNESS="$ADOPT_ROOT/proj/sess/subagents/workflows/wf_fixture"
-ADOPT_DIRECT="$ADOPT_ROOT/proj/sess/subagents"
-mkdir -p "$ADOPT_HARNESS" "$ADOPT_DIRECT"
-
-# A harness spawn — path carries the `workflows/` segment.
-printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"harness finding"}]}}\n' \
-    >"$ADOPT_HARNESS/agent-h1.jsonl"
-printf '{"agentType":"dev-core:code-reviewer","spawnDepth":1}\n' \
-    >"$ADOPT_HARNESS/agent-h1.meta.json"
-
-# A direct spawn whose return value IS a conclusion — small, and anchored with a
-# path:line citation, so the `ac5` anchor branch resolves true.
-{
-    printf '{"type":"user","message":{"role":"user","content":"investigate"}}\n'
-    printf 'not json at all\n'
-    printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Answer: the default is set at plugins/workflow/scripts/config.sh:41"}]}}\n'
-} >"$ADOPT_DIRECT/agent-d1.jsonl"
-printf '{"agentType":"general-purpose","spawnDepth":1}\n' \
-    >"$ADOPT_DIRECT/agent-d1.meta.json"
-
-# A direct spawn returning an UNANCHORED dump -> the false arm of _has_anchor.
-{
-    printf '{"type":"user","message":{"role":"user","content":"investigate"}}\n'
-    printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I read a great many files and here is all of it with no citations at all"}]}}\n'
-} >"$ADOPT_DIRECT/agent-d2.jsonl"
-printf '[1,2,3]\n' >"$ADOPT_DIRECT/agent-d2.meta.json"
-
-# journal.jsonl is skipped by name, not content.
-printf '{"journal":true}\n' >"$ADOPT_DIRECT/journal.jsonl"
-
-# A main-session transcript: one oversized tool_result followed by enough turns
-# that the product clears the break-even, plus a sub-floor result so the
-# floor-rejection branch runs too.
-_adopt_pad="$(head -c 12000 /dev/zero | tr '\0' 'x')"
-{
-    printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"%s"}]}}\n' "$_adopt_pad"
-    printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"tiny"}]}}\n'
-    _adopt_i=0
-    while [ "$_adopt_i" -lt 20 ]; do
-        printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"t"}]}}\n'
-        _adopt_i=$((_adopt_i + 1))
-    done
-} >"$ADOPT_ROOT/proj/session-main.jsonl"
-unset _adopt_pad _adopt_i
-
-# A root holding main sessions but NO spawns -> `adoption` exits 3 while
-# `opportunities` still succeeds. That asymmetry is deliberate in the tool (the
-# denominator must survive a zero-delegation corpus), so both halves are driven.
-ADOPT_NOSPAWN="$WFDIR/adopt-nospawn"
-mkdir -p "$ADOPT_NOSPAWN/proj"
-printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"short"}]}}\n' \
-    >"$ADOPT_NOSPAWN/proj/session-only.jsonl"
-
-# A path that does not exist -> the missing-root exit 3.
-ADOPT_GHOST="$WFDIR/adopt-never-created"

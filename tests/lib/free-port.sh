@@ -16,38 +16,30 @@
 # `with_free_port` therefore takes the START as its callback, and one attempt
 # means allocate + start + readiness-check as a unit.
 #
-# WHY IT IS SHARED. Two call sites allocated ports this way — the behavioral gate
-# (tests/validate-golem-event-listener.sh) and the coverage driver
-# (tests/python-corpus/90-workflow-tool-drivers.sh, #748, which copied the
-# existing pattern rather than inventing it). They degrade DIFFERENTLY, and the
-# asymmetry is the reason #780 was filed: the gate fails a test — loud,
-# attributable, retryable — while the coverage driver prints one note, stays
-# green, and the tool's measured line rate silently drops to whatever its
-# import-time lines give. A quietly reduced coverage number is indistinguishable
-# from a healthy one, which is the #748 lesson exactly. A third copy would
-# reintroduce it, so tests/validate-free-port.sh asserts this file is the only
-# home of the idiom.
+# WHY IT IS A LIB. tests/validate-golem-event-listener.sh is the one call site
+# today. A second one, the listener's coverage driver, copied the pattern (#748)
+# and could lose its measurement silently on a lost race, so #780 moved the code
+# here; #1414 retired that driver. tests/validate-free-port.sh drives this file
+# directly and asserts it is the only home of the idiom.
 #
-# Sourced by ENTRY POINTS only (tests/validate-golem-event-listener.sh,
-# tests/coverage-python.sh, tests/validate-cov-listener.sh) — never by a sourced
-# fragment, per the #564 split-suite contract.
+# Sourced by ENTRY POINTS only, never by a sourced fragment, per the #564
+# split-suite contract.
 #
 # Pure bash-3.2 + python3. `command`-prefixed tool calls per project convention.
 
 # PORT_ATTEMPTS — how many allocate-and-start attempts a call site makes. ONE
-# home, because the count is not just an argument: every diagnostic names it
-# ("did not start after N port attempts"), across 8 message sites in two files
-# (#825 item 2). Written independently, a bump to the call and a missed bump to a
-# message leaves a diagnostic that MISREPORTS how many ports were really tried —
-# and misreporting the attempt count is exactly what makes "did not start" read
-# as a lost race instead of a broken listener. Every message interpolates this
-# value with %s rather than restating it, so the two cannot diverge.
+# home, because the count is not just an argument: the diagnostic names it ("did
+# not start after N port attempts", #825 item 2). Written independently, a bump to
+# the call and a missed bump to the message leaves a diagnostic that MISREPORTS
+# how many ports were really tried — and that is exactly what makes "did not
+# start" read as a lost race instead of a broken listener. The message
+# interpolates this value with %s rather than restating it.
 #
 # Overridable from the environment for a flakier runner, which is the other
 # reason it is a variable rather than a literal: raising it is one edit here, not
-# a hunt through both suites.
+# a hunt through the suite.
 #
-# Read by the SOURCING suites, which shellcheck cannot see from here.
+# Read by the SOURCING suite, which shellcheck cannot see from here.
 # shellcheck disable=SC2034
 PORT_ATTEMPTS="${PORT_ATTEMPTS:-2}"
 
@@ -86,7 +78,7 @@ PY
 # `<cmd> [args...] <port>`, retrying with a FRESH port when the attempt fails.
 #
 # The port is appended as the LAST argument, after the caller's leading args.
-# That ordering is what lets both call sites pass their existing
+# That ordering is what lets a call site pass its existing
 # `<sandbox> <port>` starter unchanged — `with_free_port "$PORT_ATTEMPTS"
 # start_listener "$dir"` composes with no wrapper closure, which matters because a closure would have to
 # capture a dynamically-scoped local from the calling test function.
@@ -98,8 +90,7 @@ PY
 #
 # On success: sets FREE_PORT to the winning port, returns 0.
 # On exhaustion: leaves FREE_PORT empty, returns 1. The caller decides whether
-# that is fatal — the behavioral gate fails the test, the coverage driver notes
-# it and moves on.
+# that is fatal.
 with_free_port() {
     local attempts="$1" cmd="$2"
     shift 2

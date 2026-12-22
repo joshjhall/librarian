@@ -3,9 +3,8 @@
 #
 # Emits a Cobertura coverage.xml for EVERY Python file under plugins/ — the
 # patterns.py pre-scan ports plus the non-port tools behind the same runtime
-# policy (check-ai-config/agnix-normalize.py, #397; ship-issue/sizing.py,
-# ship-issue/plan-lens.py, ship-issue/split-verify.py and
-# scripts/golem-event-listener.py, #748) — so CI can upload it to Codecov. A tool
+# policy (ship-issue/sizing.py, ship-issue/plan-lens.py and
+# ship-issue/split-verify.py, #748; okf-migrate/migrate.py, #671) — so CI can upload it to Codecov. A tool
 # with a tests/python/ pytest module is measured there instead (#1409) and is
 # retired from NON_PATTERNS_TOOLS below.
 #
@@ -78,22 +77,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PLUGINS_DIR="$REPO_ROOT/plugins"
 
-# free_port / with_free_port — ephemeral port allocation with retry (#780), used
-# by the golem-event-listener driver in the 90- fragment. Sourced HERE, in the
-# entry point, not in that fragment: under the #564 split-suite contract a
-# sourced fragment declares cases, it does not pull in its own plumbing.
-# shellcheck source=tests/lib/free-port.sh
-. "$SCRIPT_DIR/lib/free-port.sh"
-
-# _cov_start_listener — the listener's one-start-attempt callback (#825). Sourced
-# HERE for the same reason free-port.sh is, and additionally because it must be
-# reachable from tests/validate-cov-listener.sh: while it lived in the 90-
-# fragment nothing could call it, so its failed-attempt reap was never executed
-# by any test. It consumes exec_coverage/PLUGINS_DIR/LISTENER_PY, all of which
-# the driver fragment establishes before invoking it.
-# shellcheck source=tests/lib/cov-listener.sh
-. "$SCRIPT_DIR/lib/cov-listener.sh"
-
 # --- Runtime gate: python3>=3.11 + a coverage.py RUNNER, else skip cleanly ---
 #
 # die_or_skip <reason> — skip (exit 0) normally; FAIL LOUD when the caller
@@ -153,18 +136,6 @@ run_coverage() {
     fi
 }
 
-# exec_coverage <args...> — same resolution, but REPLACES the current shell.
-# Used only for the backgrounded golem-event-listener driver, where the pid that
-# `$!` yields must be the coverage process itself and not a wrapper subshell (see
-# that block for why an orphaned server loses the measurement it collected).
-exec_coverage() {
-    if [ "$COV_RUNNER" = "path" ]; then
-        exec coverage "$@"
-    else
-        exec python3 -m coverage "$@"
-    fi
-}
-
 # Announce the resolved runner. Without this the two branches are
 # indistinguishable in the log, and "which coverage actually ran" is the first
 # question when the report disagrees with what a local run produced.
@@ -180,8 +151,7 @@ OUT_XML="$REPO_ROOT/coverage.xml"
 #
 # THE DECLARED LIST. Repo-relative paths, one per line, of every shipped Python
 # file that is NOT named patterns.py and therefore is not reached by the
-# glob-driven loop below. Each has an explicit driver further down, following the
-# agnix-normalize.py precedent (#397).
+# glob-driven loop below. Each has an explicit driver further down.
 #
 # This list is a CONTRACT, not a comment: tests/validate-coverage-corpus.sh
 # parses it out of this file and fails when
@@ -203,11 +173,7 @@ OUT_XML="$REPO_ROOT/coverage.xml"
 # shellcheck disable=SC2034  # read by tests/validate-coverage-corpus.sh, which
 # parses this declaration out of this file rather than keeping a second copy.
 NON_PATTERNS_TOOLS="\
-plugins/review-audit/skills/check-ai-config/agnix-normalize.py
 plugins/review-audit/skills/okf-migrate/migrate.py
-plugins/workflow/scripts/golem-event-listener.py
-plugins/workflow/scripts/delegation-adoption.py
-plugins/workflow/scripts/measure-spawn-prefix.py
 plugins/workflow/skills/ship-issue/plan-lens.py
 plugins/workflow/skills/ship-issue/sizing.py
 plugins/workflow/skills/ship-issue/split-verify.py"
@@ -607,127 +573,9 @@ set --
     "$PLUGINS_DIR/review-audit/skills/check-docs-organization/patterns.py" \
     "$DOCS_ORG_EDGE_LIST" >/dev/null 2>&1) || true
 
-# --- agnix-normalize.py driver (#397) ----------------------------------------
-# agnix-normalize.py is NOT a patterns.py port (it bridges agnix JSON -> the TSV
-# contract), so the patterns.py glob above never reaches it. Drive it here with a
-# stub AGNIX_BIN so its mapping / no-op / fail-loud arms execute under
-# measurement, in lockstep with the behavioral gate tests/validate-agnix-normalize.sh
-# (the #204 two-surface convention). The stub emits a fixture covering every
-# mapped prefix plus a dropped VER-*/empty-file row and an unmapped AS-* row.
-AGNIX_NORM_PY="$PLUGINS_DIR/review-audit/skills/check-ai-config/agnix-normalize.py"
-if [ -f "$AGNIX_NORM_PY" ]; then
-    AGX_STUB="$WORKDIR/agnix-stub.sh"
-    cat >"$AGX_STUB" <<'AGXEOF'
-#!/usr/bin/env bash
-cat <<'JSON'
-{"version":"0.40.0","files_checked":1,"diagnostics":[
- {"rule":"CC-AG-001","file":"agents/a.md","line":1,"message":"missing name","rule_severity":"HIGH"},
- {"rule":"CC-SK-001","file":"skills/s/SKILL.md","line":3,"message":"invalid model","rule_severity":"HIGH"},
- {"rule":"CC-HK-009","file":"hooks/h.sh","line":7,"message":"dangerous command","rule_severity":"HIGH"},
- {"rule":"MCP-008","file":"mcp.json","line":2,"message":"proto mismatch","rule_severity":"MEDIUM"},
- {"rule":"CC-MCP-001","file":"cc-mcp.json","line":4,"message":"cc mcp","rule_severity":"HIGH"},
- {"rule":"CC-PL-001","file":".claude-plugin/x.json","line":1,"message":"bad manifest","rule_severity":"HIGH"},
- {"rule":"CC-MEM-001","file":"CLAUDE.md","line":5,"message":"bad import","rule_severity":"HIGH"},
- {"rule":"CC-AG-002","file":"","line":1,"message":"mapped rule with empty file","rule_severity":"HIGH"},
- {"rule":"VER-001","file":"","line":1,"message":"unpinned","rule_severity":"LOW"},
- {"rule":"AS-042","file":"agents/a.md","line":9,"message":"generic","rule_severity":"MEDIUM"}
-],"summary":{}}
-JSON
-AGXEOF
-    chmod +x "$AGX_STUB"
-    AGX_BAD="$WORKDIR/agnix-bad.sh"
-    printf '%s\n%s\n' '#!/usr/bin/env bash' 'echo "not json {{{"' >"$AGX_BAD"
-    chmod +x "$AGX_BAD"
-    # Empty-output stub -> RuntimeError "no JSON output" -> die(2).
-    AGX_EMPTYOUT="$WORKDIR/agnix-emptyout.sh"
-    printf '%s\n%s\n' '#!/usr/bin/env bash' 'printf ""' >"$AGX_EMPTYOUT"
-    chmod +x "$AGX_EMPTYOUT"
-    # Stub whose JSON has a non-list `diagnostics` -> the no-diagnostics-array arm.
-    AGX_NOARRAY="$WORKDIR/agnix-noarray.sh"
-    printf '%s\n%s\n' '#!/usr/bin/env bash' 'echo "{\"diagnostics\": \"notalist\"}"' >"$AGX_NOARRAY"
-    chmod +x "$AGX_NOARRAY"
-    # Stub whose `diagnostics` is JSON null -> the null-coalesce-to-[] arm.
-    AGX_DIAGNULL="$WORKDIR/agnix-diagnull.sh"
-    printf '%s\n%s\n' '#!/usr/bin/env bash' 'echo "{\"diagnostics\": null}"' >"$AGX_DIAGNULL"
-    chmod +x "$AGX_DIAGNULL"
-    # Top-level JSON array (not an object) -> the non-object fail-loud arm.
-    AGX_TOPARR="$WORKDIR/agnix-toparr.sh"
-    printf '%s\n%s\n' '#!/usr/bin/env bash' 'echo "[1,2,3]"' >"$AGX_TOPARR"
-    chmod +x "$AGX_TOPARR"
-    # diagnostics array holding a non-dict element -> the non-object-diagnostic arm.
-    AGX_NONDICT="$WORKDIR/agnix-nondict.sh"
-    printf '%s\n%s\n' '#!/usr/bin/env bash' 'echo "{\"diagnostics\":[{\"rule\":\"CC-AG-001\",\"file\":\"a.md\",\"line\":1,\"message\":\"m\",\"rule_severity\":\"HIGH\"},42]}"' >"$AGX_NONDICT"
-    chmod +x "$AGX_NONDICT"
-    # JSON null fields -> the _field() null-coalescing arm (file=null dropped;
-    # line/message/rule_severity=null -> "").
-    AGX_NULL="$WORKDIR/agnix-null.sh"
-    printf '%s\n%s\n' '#!/usr/bin/env bash' 'echo "{\"diagnostics\":[{\"rule\":\"CC-AG-001\",\"file\":null,\"line\":1,\"message\":\"m\",\"rule_severity\":\"HIGH\"},{\"rule\":\"CC-SK-001\",\"file\":\"s.md\",\"line\":null,\"message\":null,\"rule_severity\":null}]}"' >"$AGX_NULL"
-    chmod +x "$AGX_NULL"
-    # A present-but-non-executable AGNIX_BIN passes the isfile() no-op guard, then
-    # subprocess raises PermissionError (OSError) -> the run_agnix OSError arm.
-    AGX_NOEXEC="$WORKDIR/agnix-noexec"
-    printf 'not runnable\n' >"$AGX_NOEXEC"
-    chmod 644 "$AGX_NOEXEC"
-    AGX_LIST="$WORKDIR/agnix-list.txt"
-    printf '%s\n' "agents/a.md" >"$AGX_LIST"
-    AGX_EMPTY="$WORKDIR/agnix-empty.txt"
-    : >"$AGX_EMPTY"
-    # Full mapping (with AGNIX_CONFIG set to exercise the --config arm).
-    AGNIX_BIN="$AGX_STUB" AGNIX_CONFIG="/dev/null" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Absent-binary no-op arm.
-    AGNIX_BIN="/nonexistent/agnix" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Malformed-JSON fail-loud arm.
-    AGNIX_BIN="$AGX_BAD" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Empty-output fail-loud arm (RuntimeError "no JSON output").
-    AGNIX_BIN="$AGX_EMPTYOUT" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Non-list diagnostics fail-loud arm.
-    AGNIX_BIN="$AGX_NOARRAY" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # diagnostics:null -> null-coalesce-to-[] arm (clean empty result).
-    AGNIX_BIN="$AGX_DIAGNULL" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Top-level non-object fail-loud arm.
-    AGNIX_BIN="$AGX_TOPARR" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Non-object diagnostic element fail-loud arm.
-    AGNIX_BIN="$AGX_NONDICT" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # JSON null-field coalescing arm (_field null branch + null-file drop).
-    AGNIX_BIN="$AGX_NULL" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Present-but-non-executable binary -> subprocess OSError arm.
-    AGNIX_BIN="$AGX_NOEXEC" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_LIST" >/dev/null 2>&1 || true
-    # Empty file-list arm (exit 0, no agnix invocation).
-    AGNIX_BIN="$AGX_STUB" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$AGX_EMPTY" >/dev/null 2>&1 || true
-    # Usage-error arm (no argument) + file-list-not-found arm.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" >/dev/null 2>&1 || true
-    AGNIX_BIN="$AGX_STUB" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$AGNIX_NORM_PY" "$WORKDIR/agnix-nonexistent-XYZ.txt" >/dev/null 2>&1 || true
-    run_count=$((run_count + 1))
-fi
-
 # --- Driver fragments (#779) -------------------------------------------------
 # The drivers for the non-patterns.py workflow tools (sizing.py, plan-lens.py,
-# split-verify.py, golem-event-listener.py). Each is
+# split-verify.py) and okf-migrate's migrate.py. Each is
 # declared in NON_PATTERNS_TOOLS above; none is file-list shaped in the way the
 # glob loop assumes, which is exactly why they fell out of that loop and need
 # bespoke drivers written against their real CLIs.

@@ -11,7 +11,6 @@
 #
 # One repo-relative path per line. A synced pair is two lines, retired together
 # by its one shared module.
-plugins/review-audit/skills/check-ai-config/agnix-normalize.py
 plugins/review-audit/skills/check-decomposition/loc_engine.py
 plugins/review-audit/skills/check-decomposition/prose_spec.py
 plugins/review-audit/skills/check-okf-conformance/bundle_graph.py

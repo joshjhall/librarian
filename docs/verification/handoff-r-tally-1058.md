@@ -84,6 +84,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1585 | 242461                      | 138            | 4   | state, issue, ship docs, tally      |
 | 2026-12-22 | #1585 | 202881                      | 115            | 4   | state, issue, ship and merge docs   |
 | 2026-12-22 | #1585 | 179469                      | 102            | 3   | state, issue, review docs, tally    |
+| 2026-12-22 | #1414 | 273511                      | 156            | 3   | state, issue, tool source and suite |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy

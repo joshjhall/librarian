@@ -8,12 +8,11 @@
 #   ship-issue/sizing.py             the review-lens size scanner
 #   ship-issue/plan-lens.py          the plan-lens projection scanner (#756)
 #   ship-issue/split-verify.py       proves a decomposition lost nothing
-#   scripts/golem-event-listener.py  the orchestrate feed receiver
 #
-# scripts/autonomy-resolve.py was RETIRED from here by #1409: its coverage now
-# comes from its pytest module (tests/python/test_autonomy_resolve.py, uploaded
-# under the Codecov `python-unit` flag). Epic #1408's children retire the rest
-# the same way as their modules land.
+# The scripts/ tools were RETIRED from here (#1409, #1413, #1414): their coverage
+# now comes from their pytest modules under tests/python/, uploaded under the
+# Codecov `python-unit` flag. Epic #1408's children retire the rest the same way
+# as their modules land.
 #
 # WHY THIS FILE EXISTS. #748 added these drivers straight into the entry point,
 # which had declared itself a THIN ENTRY POINT under the #564 split-suite
@@ -32,7 +31,6 @@
 # Consumed from the entry point, which establishes ALL of these first:
 #   WORKDIR / PLUGINS_DIR   paths
 #   run_coverage            the resolved coverage runner (function, not a string)
-#   exec_coverage           the exec'ing variant, for the backgrounded listener
 #   run_count               the tally the final [ok] line reports
 # plus the fixture path-list variables that tests/python-corpus/80-workflow-tools.sh
 # exports. Under `set -u` an ordering mistake surfaces immediately as an unbound
@@ -40,8 +38,7 @@
 #
 # NOTE: nothing here asserts — coverage-python.sh is a Codecov driver, not a test
 # suite. The behavioural gates for these tools are tests/validate-sizing-scanner.sh,
-# tests/validate-plan-lens.sh, tests/validate-split-verify.sh and
-# tests/validate-golem-event-listener.sh.
+# tests/validate-plan-lens.sh and tests/validate-split-verify.sh.
 #
 # tests/validate-coverage-corpus.sh's test_declared_tools_have_drivers searches
 # THIS FILE as well as the entry point — a declared tool whose driver block is
@@ -195,212 +192,6 @@ if [ -f "$SPLITV_PY" ]; then
         "$SPLITV_PY" "$SPLIT_GHOST" "$SPLIT_KEPT" >/dev/null 2>&1 || true
     run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
         "$SPLITV_PY" "$SPLIT_ORIG" "$SPLIT_GHOST" >/dev/null 2>&1 || true
-    run_count=$((run_count + 1))
-fi
-
-# --- scripts/golem-event-listener.py — a BLOCKING HTTP server ----------------
-#
-# The one tool here that cannot simply be invoked and awaited: it binds a socket
-# and calls serve_forever(). Three properties make driving it safe:
-#
-#   * EPHEMERAL PORT, WITH RETRY (#780). The OS hands out a free port (bind :0,
-#     read it back, close) rather than the 8787 default, so a developer already
-#     running a listener — or a second copy of this script — cannot collide.
-#     Between that close and the real bind another process can still take the
-#     port; `with_free_port` (tests/lib/free-port.sh) re-allocates and re-attempts
-#     so a lost race costs a retry instead of this tool's whole measurement.
-#     That mattered more here than in the behavioral gate: the gate FAILS a test
-#     on a lost race, while this block prints a note and stays green with the
-#     tool's line rate silently reduced.
-#   * BOUNDED READINESS WAIT. /healthz is polled up to ~5s, bailing out early if
-#     the process already died. It never waits on a server that will not arrive.
-#   * SIGTERM SHUTDOWN. The listener installs a SIGTERM handler that raises
-#     KeyboardInterrupt, so serve_forever() unwinds through its `finally` and the
-#     process exits 0. That ordinary exit is what lets coverage.py FLUSH its data
-#     file — a SIGKILL would leave the measurement it just collected unwritten,
-#     which is the whole reason the shutdown path matters here.
-#
-# If the server does not come up, this block prints one line and moves on. A
-# reporting script must never hang or fail the run over an optional component.
-LISTENER_PY="$PLUGINS_DIR/workflow/scripts/golem-event-listener.py"
-if [ -f "$LISTENER_PY" ]; then
-    # _cov_start_listener lives in tests/lib/cov-listener.sh (#825), sourced by
-    # the entry point. It was defined HERE until it needed a behavioral test and
-    # could not have one: a fragment is sourced mid-run, so nothing could call
-    # it and its failed-attempt reap was never executed. See that file's header.
-
-    if with_free_port "$PORT_ATTEMPTS" _cov_start_listener "$LISTENER_SB"; then
-        LISTEN_PORT="$FREE_PORT"
-
-        # A valid event, an unknown event kind (defaults to "gate"), the
-        # orphan sentinel (ACKed but never appended), a malformed body, an
-        # oversized body (past GOLEM_EVENT_MAX_BODY), and a GET on /healthz.
-        python3 - "$LISTEN_PORT" <<'PY' >/dev/null 2>&1 || true
-import json, sys, urllib.error, urllib.request
-
-port = sys.argv[1]
-base = f"http://127.0.0.1:{port}"
-
-
-def post(body: bytes, path: str = "/") -> None:
-    req = urllib.request.Request(base + path, data=body, method="POST")
-    try:
-        urllib.request.urlopen(req, timeout=2).read()
-    except urllib.error.HTTPError:
-        pass  # 4xx arms are the point of several of these
-    except OSError:
-        pass
-
-
-post(json.dumps({"golem": "golem-5", "event": "gate",
-                 "message": "Claude needs your permission to push"}).encode())
-post(json.dumps({"golem": "golem-7", "event": "escalation",
-                 "message": "architectural decision"}).encode())
-post(json.dumps({"golem": "golem-9"}).encode())            # absent event -> "gate"
-post(json.dumps({"golem": "golem-?", "event": "gate",
-                 "message": "orphan"}).encode())           # sentinel: ACK, no append
-post(json.dumps({"golem": "golem-1", "event": "gate",
-                 "message": "x" * 4096}).encode())         # oversized -> rejected
-post(b"not json at all {{{")                                # malformed -> rejected
-post(b"")                                                   # empty body
-post(json.dumps([1, 2, 3]).encode())                        # non-object JSON
-post(json.dumps({"golem": "golem-2", "event": "gate",
-                 "message": "m"}).encode(), "/nope")        # unknown path
-try:
-    urllib.request.urlopen(base + "/healthz", timeout=2).read()
-except OSError:
-    pass
-PY
-
-        # SIGTERM (never SIGKILL first): the handler raises KeyboardInterrupt so
-        # the process exits cleanly and coverage.py flushes its data file.
-        #
-        # The wait is BOUNDED. A bare `wait` would block forever if that handler
-        # ever stopped firing (a future change swallowing the signal, a process
-        # wedged in a syscall), and this job's only backstop is the 15-minute
-        # workflow timeout — so a stuck listener would burn the whole budget and
-        # report an unattributable job timeout instead of naming itself. SIGKILL
-        # is the last resort: it loses this driver's coverage data, which is
-        # strictly better than losing the entire run's.
-        kill -TERM "$LISTENER_PID" 2>/dev/null || true
-        _waited=0
-        while [ "$_waited" -lt 50 ]; do
-            kill -0 "$LISTENER_PID" 2>/dev/null || break
-            sleep 0.1
-            _waited=$((_waited + 1))
-        done
-        if kill -0 "$LISTENER_PID" 2>/dev/null; then
-            printf '[note] python-coverage — golem-event-listener ignored SIGTERM; killing (its coverage data is lost)\n'
-            kill -KILL "$LISTENER_PID" 2>/dev/null || true
-        fi
-        wait "$LISTENER_PID" 2>/dev/null || true
-
-        # Count the tool as driven ONLY when the server actually served. The
-        # printed `N ports run` is now a load-bearing signal (ci.yml defers to it
-        # rather than restating a count), so incrementing on the did-not-start
-        # path would inflate exactly the number that is supposed to be trustworthy.
-        # This increment is now inside the SERVED branch, which is what makes that
-        # true structurally rather than by a re-checked flag.
-        run_count=$((run_count + 1))
-        unset _waited
-    else
-        # DEGRADED, NOT FATAL (#780 AC3): a reporting script must not fail the run
-        # over an optional component — so this stays a note and the script goes on
-        # to the fail-loud arms and the Cobertura emit. But it must stay VISIBLE,
-        # and it now names the retry: "did not start" after PORT_ATTEMPTS independent ports
-        # is a broken listener, not a lost race, which is a materially different
-        # diagnosis from the pre-#780 message.
-        printf '[note] python-coverage — golem-event-listener did not start after %s port attempts; skipping its driver\n' \
-            "$PORT_ATTEMPTS"
-    fi
-
-    # Fail-loud startup arms, driven WITHOUT binding anything: a non-integer port
-    # and a non-integer max-body both exit 2 before the socket is created, and an
-    # unbindable address exits 1. No cleanup needed — none of them starts a server.
-    (cd "$LISTENER_SB" && GOLEM_EVENT_LISTEN_PORT="not-a-port" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$LISTENER_PY" >/dev/null 2>&1) || true
-    (cd "$LISTENER_SB" && GOLEM_EVENT_MAX_BODY="not-a-number" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$LISTENER_PY" >/dev/null 2>&1) || true
-    (cd "$LISTENER_SB" && GOLEM_EVENT_LISTEN_ADDR="256.256.256.256" \
-        GOLEM_EVENT_LISTEN_PORT="8787" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$LISTENER_PY" >/dev/null 2>&1) || true
-fi
-
-# --- scripts/measure-spawn-prefix.py — spawn-prefix accounting (#787) --------
-#
-# Driven against the synthetic transcript root built in 80-workflow-tools.sh
-# rather than the developer's real ~/.claude/projects: --root makes the run
-# hermetic AND deterministic. Without it the measurement would vary with
-# whatever spawns happened to be on the machine, and would be EMPTY in CI —
-# leaving every reporting branch below unexecuted while still exiting 0.
-MEASURE_PY="$PLUGINS_DIR/workflow/scripts/measure-spawn-prefix.py"
-if [ -f "$MEASURE_PY" ]; then
-    # The three reports over the mixed hit/miss corpus. `cache` is the one whose
-    # arithmetic needs both arms present; `split` renders the per-spawn table and
-    # the billing-weighted shares; `summary` covers the percentile + grouping.
-    for _rpt in summary split cache; do
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$MEASURE_PY" "$_rpt" --root "$PREFIX_ROOT" >/dev/null 2>&1 || true
-    done
-    # Default subcommand (argparse nargs="?" -> summary) on the same corpus.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MEASURE_PY" --root "$PREFIX_ROOT" >/dev/null 2>&1 || true
-    # All-hits corpus -> `cache` takes the early return that skips the penalty
-    # arithmetic. Driven separately because the mixed corpus can never reach it.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MEASURE_PY" cache --root "$PREFIX_ALLHIT" >/dev/null 2>&1 || true
-    # Exit-3 arms: a root that exists but holds no BILLED turn, and a root that
-    # does not exist at all. Different branches, same exit code.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MEASURE_PY" summary --root "$PREFIX_EMPTY" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MEASURE_PY" summary --root "$PREFIX_GHOST" >/dev/null 2>&1 || true
-    # Usage error (exit 2) -> argparse's invalid-choice arm.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MEASURE_PY" bogus-report --root "$PREFIX_ROOT" >/dev/null 2>&1 || true
-    unset _rpt
-    run_count=$((run_count + 1))
-fi
-
-# --- scripts/delegation-adoption.py — delegation adoption (#797) -------------
-#
-# Driven against the synthetic ADOPT_ROOT rather than the developer's real
-# ~/.claude/projects, for the same reason as the sibling above: --root makes the
-# run hermetic and deterministic, and a real root would be EMPTY in CI, leaving
-# every reporting branch unexecuted while still exiting 0.
-ADOPTION_PY="$PLUGINS_DIR/workflow/scripts/delegation-adoption.py"
-if [ -f "$ADOPTION_PY" ]; then
-    # The three reports over the mixed harness/direct corpus. `adoption` renders
-    # the split and the per-type grouping; `opportunities` walks the main-session
-    # results and applies the break-even product; `ac5` scores both the anchored
-    # and the unanchored return value.
-    for _arpt in adoption opportunities ac5; do
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-            "$ADOPTION_PY" "$_arpt" --root "$ADOPT_ROOT" >/dev/null 2>&1 || true
-    done
-    # Default subcommand (argparse nargs="?" -> adoption) on the same corpus.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$ADOPTION_PY" --root "$ADOPT_ROOT" >/dev/null 2>&1 || true
-    # The zero-delegation asymmetry, both halves: with main sessions but no
-    # spawns, `adoption` takes its exit-3 arm while `opportunities` succeeds and
-    # reports the denominator. Driving only one would leave the branch that
-    # makes a measured zero meaningful unexecuted.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$ADOPTION_PY" adoption --root "$ADOPT_NOSPAWN" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$ADOPTION_PY" opportunities --root "$ADOPT_NOSPAWN" >/dev/null 2>&1 || true
-    # Missing root -> exit 3, for both the spawn-keyed and session-keyed arms.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$ADOPTION_PY" adoption --root "$ADOPT_GHOST" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$ADOPTION_PY" opportunities --root "$ADOPT_GHOST" >/dev/null 2>&1 || true
-    # Usage error (exit 2) -> argparse's invalid-choice arm.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$ADOPTION_PY" bogus-report --root "$ADOPT_ROOT" >/dev/null 2>&1 || true
-    unset _arpt
     run_count=$((run_count + 1))
 fi
 
