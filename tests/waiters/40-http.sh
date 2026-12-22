@@ -96,6 +96,7 @@ test_wait_http_missing_curl() {
     p="$(wf_path_without)" # never includes curl
     WF_PATH="$p" wh_run
     assert_exit 3 "$RC" "no curl on PATH -> 3: $ERR"
+    assert_contains "$ERR" "curl exited 127" "the missing CLI is what failed"
     assert_equals "" "$OUT" "no result block without curl"
 }
 

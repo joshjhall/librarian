@@ -127,6 +127,9 @@ test_wait_container_not_created_yet() {
     wfx "$WC_ARGV web" 'error: no such object: web' .err
     WF_FAST_CLOCK=1 wc_run web
     assert_exit 9 "$RC" "a lowercase 'no such object' is pending too ($ERR)"
+    wfx "$WC_ARGV web" 'error: no such container: web' .err
+    WF_FAST_CLOCK=1 wc_run web
+    assert_exit 9 "$RC" "a lowercase 'no such container' is pending too ($ERR)"
 }
 
 test_wait_container_missing_cli() {
@@ -136,9 +139,13 @@ test_wait_container_missing_cli() {
     p="$(wf_path_without docker)"
     WF_PATH="$p" wc_run web
     assert_exit 3 "$RC" "no docker on PATH -> 3: $ERR"
+    assert_contains "$ERR" "exited 127" "the missing CLI is what failed"
+    assert_contains "$ERR" "docker: " "the shell names docker"
     assert_equals "" "$OUT" "no result block without docker"
     WF_PATH="$p" wc_run web --incus box
     assert_exit 3 "$RC" "no incus on PATH -> 3: $ERR"
+    assert_contains "$ERR" "exited 127" "the missing CLI is what failed"
+    assert_contains "$ERR" "incus: " "the shell names incus"
     assert_equals "" "$OUT" "no result block without incus"
 }
 
