@@ -44,6 +44,10 @@ reconstruct it afterwards.
 | 2026-12-22 | #1332 | 203371                      | 116            | 4   | state, ship protocols, tally, diff  |
 | 2026-12-22 | #1554 | 180587                      | 103            | 4   | state file, plan, diff, test files  |
 | 2026-12-22 | #1554 | 278218                      | 158            | 2   | issue, state file, ship protocols   |
+| 2026-12-21 | #1537 | 229942                      | 131            | 7   | skills, state file, diff, cycle 1   |
+| 2026-12-21 | #1537 | 176196                      | 100            | 3   | state file, skills, PR, protocols   |
+| 2026-12-22 | #1537 | 225858                      | 129            | 4   | state file, tally, ship protocols   |
+| 2026-12-22 | #1537 | 187473                      | 107            | 3   | state file, delta, review protocol  |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy

@@ -438,38 +438,22 @@ function box_ends(line, lang,   closes, t, q) {
 # unit, and EVERY indented unit header in that span is a member (helpers too, so
 # a dropped helper keeps the container reported). A container with no members
 # prints nothing and so vouches for nothing. NESTING IS KEPT (#1510, see the .py
-# docstring): a member at the container's smallest member indent keeps its bare
-# name; a deeper one prints its full ancestor chain, `Outer::A::name` (#1536),
+# docstring): a member no other member encloses keeps its bare name; an enclosed
+# one prints its full ancestor chain, `Outer::A::name` (#1536),
 # so `struct X` + `impl X { fn new }` yields `X`, `X`, `X::new`.
 test_container_members() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK"'
-    # Members are buffered per container and keyed once its span closes: the
-    # first-level indent is the minimum over ALL its member headers. Mixed
-    # tab/space member indents make that character count unreliable, so such a
-    # container gets `::mixed-indent`, a key no unit can supply (mirrors
-    # MIXED_INDENT_MEMBER in the .py port): it stays reported.
-    # A deeper member is keyed by its full ancestor chain (#1536): sd/si/sn
-    # is the stack of open ancestors, outermost first, popped while the top
-    # is as deep or deeper than the member.
-    function flush(   i, j, top, key) {
-        if (nm_n == 0) return
-        if (mtab && msp) print mb "\t::mixed-indent"
-        mtab = 0; msp = 0
-        top = mi[1]
-        for (i = 2; i <= nm_n; i++) if (mi[i] < top) top = mi[i]
-        sd = 0
-        for (i = 1; i <= nm_n; i++) {
-            if (mi[i] == top) { sd = 1; si[1] = mi[i]; sn[1] = mn[i]; print mb "\t" mn[i]; continue }
-            while (sd > 0 && si[sd] >= mi[i]) sd--
-            if (sd == 0) { print mb "\t" mn[i]; continue }
-            key = sn[1]
-            for (j = 2; j <= sd; j++) key = key "::" sn[j]
-            print mb "\t" key "::" mn[i]
-            sd++; si[sd] = mi[i]; sn[sd] = mn[i]
-        }
-        nm_n = 0
+    # Each member is keyed by its full ancestor chain (#1536): sd/si/sn is the
+    # stack of open ancestors, outermost first, popped while its top is as deep
+    # or deeper than the member. Mixed tab/space member indents make that
+    # character count unreliable, so such a container also gets
+    # `::mixed-indent`, a key no unit can supply (mirrors MIXED_INDENT_MEMBER in
+    # the .py port): it stays reported.
+    function flush() {
+        if (mtab && msp) print box "\t::mixed-indent"
+        mtab = 0; msp = 0; sd = 0
     }
     {
         if (box != "" && box_ends($0, lang)) { flush(); box = "" }
@@ -501,7 +485,11 @@ $SV_BOX_AWK"'
         ind = substr($0, 1, length($0) - length(s))
         if (ind ~ /\t/) mtab = 1
         if (ind ~ / /) msp = 1
-        nm_n++; mi[nm_n] = length(ind); mn[nm_n] = m; mb = box
+        while (sd > 0 && si[sd] >= length(ind)) sd--
+        key = ""
+        for (i = 1; i <= sd; i++) key = key sn[i] "::"
+        print box "\t" key m
+        sd++; si[sd] = length(ind); sn[sd] = m
     }
     END { flush() }
     ' "$1"
@@ -697,6 +685,9 @@ $SV_SIG_AWK"'
 # the body rule reads BOTH the container body and the original's line counts
 # from this view, since normalizing only the body would demand the rewritten
 # header zero times — a vacuous check. Every other language prints FILE as-is.
+# ONLY A MEMBER THE MOVE MAKES TOP-LEVEL is rewritten (#1537): one no other
+# member encloses, which test_container_members() keys bare. An enclosed one
+# keeps `self` with its parent.
 container_view() {
     if [ "$2" != "py" ]; then
         command cat "$1"
@@ -704,6 +695,8 @@ container_view() {
     fi
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK"'
+    # sd/si is the stack of open member indents: a header found with it empty
+    # is one no other member encloses.
     {
         if (box != "" && box_ends($0, lang)) box = ""
         if ($0 !~ /^[ \t]/) {
@@ -716,6 +709,7 @@ $SV_BOX_AWK"'
             if (nm == "") next
             if (is_reserved_name(nm, lang)) next
             qodd = 0
+            sd = 0
             box = (is_test_header($0, lang) && is_box($0, lang)) ? nm : ""
             hdrwrap = (box != "" && $0 ~ /\([ \t\r]*$/)
             next
@@ -727,7 +721,16 @@ $SV_BOX_AWK"'
             t = ln
             sub(/^[ \t\r]+/, "", t)
             sub(/[ \t\r]+$/, "", t)
-            hdr = is_unit_header(s, lang)
+            hdr = 0
+            if (is_unit_header(s, lang)) {
+                m = unit_name(s, lang)
+                if (m != "" && !is_reserved_name(m, lang)) {
+                    ind = length($0) - length(s)
+                    while (sd > 0 && si[sd] >= ind) sd--
+                    hdr = (sd == 0)
+                    sd++; si[sd] = ind
+                }
+            }
             # The receiver of a formatter-wrapped signature sits alone on the
             # line DIRECTLY after a header ending in `(`; blank it there only.
             if (wrapped && (t == "self" || t == "self,")) ln = ""
