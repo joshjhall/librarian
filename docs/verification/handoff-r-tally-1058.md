@@ -38,6 +38,7 @@ reconstruct it afterwards.
 | 2026-12-21 | #1551 | 187471                      | 107            | 3   | issue, state file, skill companions |
 | 2026-12-21 | #1551 | 276524                      | 158            | 4   | state file, ship protocols, re-read |
 | 2026-12-21 | #1551 | 178389                      | 101            | 4   | state file, findings, call sites    |
+| 2026-12-22 | #1551 | 180768                      | 103            | 3   | state file, tally, review protocol  |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
