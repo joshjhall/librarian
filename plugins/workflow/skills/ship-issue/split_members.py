@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import re
 
+from loc_attributes import bare_attributes
 from loc_engine import (
     COMMENT_RE,
     RESERVED_UNIT_NAME,
     TEST_REGION_RE,
     UNIT_RE,
-    bare_attributes,
 )
 from py_line_kinds import CODE, TEXT, line_kinds
 

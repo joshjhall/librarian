@@ -1343,9 +1343,13 @@ test_py_md_slug_direct() {
 
     # --- both Python copies, driven from one table --------------------------
     command cat >"$WORKDIR/md_slug.py" <<'PY'
-import importlib.util, sys
+import importlib.util, os, sys
 
 def load(name, path):
+    # Resolve loc_attributes (#1611) to THIS copy's sibling, not to whichever
+    # copy was loaded first.
+    sys.path.insert(0, os.path.dirname(path))
+    sys.modules.pop("loc_attributes", None)
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -1485,9 +1489,13 @@ test_py_family_prefix_direct() {
     fi
 
     command cat >"$WORKDIR/family_prefix.py" <<'PY'
-import importlib.util, sys
+import importlib.util, os, sys
 
 def load(name, path):
+    # Resolve loc_attributes (#1611) to THIS copy's sibling, not to whichever
+    # copy was loaded first.
+    sys.path.insert(0, os.path.dirname(path))
+    sys.modules.pop("loc_attributes", None)
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
