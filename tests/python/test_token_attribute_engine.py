@@ -298,6 +298,8 @@ def test_transcript_root_is_under_home(tmp_path, monkeypatch):
         ("cat a > b", "mutate"),
         ("frobnicate > f", "mutate"),
         ("(ls; pwd) > f", "mutate"),
+        ("> f", "mutate"),
+        ("FOO=1 > f", "mutate"),
         ("echo $(rm x)", "mutate"),
         # Discarding output is not a write, and a quoted `>` is not a redirect.
         ("grep x f 2>/dev/null", "read"),
@@ -310,6 +312,9 @@ def test_transcript_root_is_under_home(tmp_path, monkeypatch):
         ("cat <<EOF\nrm x > y\nEOF", "read"),
         ("cat <<EOF\nls\nEOF\nrm x", "mutate"),
         ("frobnicate <<EOF\nls\nEOF", "other"),
+        # Nor are array elements and case patterns commands.
+        ("x=(cat rm)\nfrobnicate", "other"),
+        ("case $x in cat) frobnicate;; rm) frobnicate;; esac", "other"),
     ],
 )
 def test_classify_bash(command, expected):

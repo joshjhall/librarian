@@ -57,6 +57,7 @@ class _Scanner:
         self.depth = 0
         self.closer = ""  # what ends the substitution being read, if any
         self.segments: list[Segment] = []
+        self.not_arithmetic: set[int] = set()  # where a `((` is two subshells
         self.heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs)
 
     def at(self, prefix: str) -> bool:
@@ -100,6 +101,10 @@ class _Scanner:
             elif char == "(":
                 flush()
                 self.nested(")")
+            elif open_cases and (self.at(";;") or self.at(";&")):
+                flush()
+                self.pos += 3 if self.at(";;&") else 2
+                self.skip_case_pattern()
             elif char in ";|&)":
                 flush()
                 self.pos += 1
@@ -119,6 +124,11 @@ class _Scanner:
                     raw.isdigit() and self.text[self.pos : self.pos + 1] in ("<", ">")
                 ):
                     words.append(word)
+                if raw == "in" and words[-3:-2] == ["case"] and open_cases:
+                    flush()
+                    self.skip_case_pattern()
+                elif raw.endswith("=") and self.at("("):
+                    self.skip_array()
         flush()
 
     def nested(self, closer: str) -> None:
@@ -257,6 +267,39 @@ class _Scanner:
             end = min(end, self.find_or_end("`"))
         self.pos = end
 
+    def skip_array(self) -> None:
+        """Skip the elements of `name=(...)`, reading their substitutions."""
+        self.pos += 1
+        while self.pos < len(self.text) and not self.at(")"):
+            if self.text[self.pos] in BLANKS + "\n":
+                self.pos += 1
+                if self.at("#"):
+                    self.skip_comment()
+            elif self.at("<("):
+                self.redirect()
+            else:
+                self.part([])
+        self.pos += 1
+
+    def skip_case_pattern(self) -> None:
+        """Skip a `case` pattern and its `)`. Stays put at `esac`, or with no `)`."""
+        while self.pos < len(self.text):
+            if self.at("#"):
+                self.skip_comment()
+            elif self.text[self.pos] in BLANKS + "\n":
+                self.pos += 1
+            else:
+                break
+        start = self.pos
+        after = self.text[start + 4 : start + 5]
+        if self.at("esac") and (after in WORD_BREAKS or after == self.closer):
+            return
+        if self.at("("):
+            self.pos += 1
+        while self.pos < len(self.text) and not self.at(")"):
+            self.part([])
+        self.pos = self.pos + 1 if self.at(")") else start
+
     def skip_arithmetic(self) -> bool:
         """Skip a `((...))`, where `>` compares and `<<` shifts.
 
@@ -264,24 +307,33 @@ class _Scanner:
         opening pair is not closed by an adjacent `))`: Bash reads `((a) | b)` as
         a subshell inside another.
         """
-        depth = 0
-        inner_end = None  # where the second `(` was closed
-        for pos in range(self.pos, len(self.text)):
-            char = self.text[pos]
-            depth += {"(": 1, ")": -1}.get(char, 0)
-            if char == ")" and depth == 1 and inner_end is None:
-                inner_end = pos
-            if depth == 0:
-                break
-        if depth or inner_end != pos - 1:
+        start, listed = self.pos, len(self.segments)
+        if start in self.not_arithmetic or self.depth >= MAX_DEPTH:
             return False
-        if self.depth < MAX_DEPTH:
-            self.depth += 1
-            while self.pos <= pos:
-                self.expand([])
-            self.depth -= 1
-        self.pos = pos + 1
-        return True
+        self.depth += 1
+        level = 0
+        inner_end = None  # where the second `(` was closed
+        while self.pos < len(self.text):
+            if self.at("("):
+                level += 1
+                self.pos += 1
+            elif self.at(")"):
+                level -= 1
+                self.pos += 1
+                if level == 1 and inner_end is None:
+                    inner_end = self.pos
+                if level == 0:
+                    break
+            else:
+                self.part([])
+        self.depth -= 1
+        if level == 0 and inner_end == self.pos - 1:
+            return True
+        # Remembered, or nested failures would each be read twice per level.
+        self.not_arithmetic.add(start)
+        self.pos = start
+        del self.segments[listed:]
+        return False
 
     def skip_heredoc_bodies(self) -> None:
         """Skip the bodies of the heredocs opened on the line just read.
@@ -298,8 +350,8 @@ class _Scanner:
                 if body == delimiter:
                     self.pos = end + 1
                     break
-                # Bash also accepts `$(cat <<E ... E)`.
-                if self.closer == ")" and body.startswith(delimiter + ")"):
+                # Bash also accepts `$(cat <<E ... E)`, and the same in backticks.
+                if self.closer and body.startswith(delimiter + self.closer):
                     self.pos = end - len(body) + len(delimiter)
                     break
                 pos = end + 1

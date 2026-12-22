@@ -61,7 +61,9 @@ def writes(command: str) -> bool:
         ("(( (i) > (2) )) && a", [["a"]]),
         ("(( $(b; c) > `d` )) && a", [["b"], ["c"], ["d"], ["a"]]),
         ("a $((1 + $((2 + $(b))))) c", [["b"], ["a", "$(())", "c"]]),
+        ("a $((1 + $(b ')' # (\n))) c", [["b", ")"], ["a", "$(())", "c"]]),
         # Without an adjacent `))` it is a subshell in another.
+        ("(($(a); b) | c)", [["a"], ["$()"], ["b"], ["c"]]),
         ("((a) ); b", [["a"], ["b"]]),
         ("((a); (b)) | c", [["a"], ["b"], ["c"]]),
         ('((a "(" b) | c); d', [["a", "(", "b"], ["c"], ["d"]]),
@@ -70,9 +72,8 @@ def writes(command: str) -> bool:
         (
             'a "$(case $x in b) c;; d) e;; esac)" f',
             [
-                ["case", "$x", "in", "b"],
+                ["case", "$x", "in"],
                 ["c"],
-                ["d"],
                 ["e"],
                 ["esac"],
                 ["a", "$()", "f"],
@@ -82,14 +83,31 @@ def writes(command: str) -> bool:
         (
             "a $(case x in b) c esac;; d) e;; esac) f",
             [
-                ["case", "x", "in", "b"],
+                ["case", "x", "in"],
                 ["c", "esac"],
-                ["d"],
                 ["e"],
                 ["esac"],
                 ["a", "$()", "f"],
             ],
         ),
+        # Patterns are data, whatever ends the clause before them.
+        (
+            "case x in\n# don't\n (b | 'c)') d;; e) f;& g) h;;& *) i\nesac; j",
+            [["case", "x", "in"], *([c] for c in ["d", "f", "h", "i", "esac", "j"])],
+        ),
+        (
+            "a `case x in b) c;; esac`",
+            [["case", "x", "in"], ["c"], ["esac"], ["a", "$()"]],
+        ),
+        ("case x in esac; a", [["case", "x", "in"], ["esac"], ["a"]]),
+        ("case x in\na; b", [["case", "x", "in"], ["a"], ["b"]]),
+        (
+            "for case in b; do c; done",
+            [["for", "case", "in", "b"], ["do", "c"], ["done"]],
+        ),
+        # So are array elements.
+        ("x=(a 'b)' # c)\n d); e", [["x="], ["e"]]),
+        ("x+=($(a) <(b)) c", [["a"], ["b"], ["x+=", "c"]]),
         ("a $(b case) c", [["b", "case"], ["a", "$()", "c"]]),
         # Redirects leave no words behind.
         ("a 2>f b", [["a", "b"]]),
@@ -201,6 +219,7 @@ def test_not_a_file_write(command):
         # Inside a substitution the delimiter may touch the closing parenthesis.
         ("a $(b <<E\nc > d\nE) e\nf", [["b"], ["a", "$()", "e"], ["f"]]),
         ("a $(b <<-E\nc\n\tE)\nf", [["b"], ["a", "$()"], ["f"]]),
+        ("a `b <<E\nc\nE`\nf", [["b"], ["a", "$()"], ["f"]]),
         # Without a delimiter line, `<<` was not a heredoc.
         ("a <<E\nb", [["a"], ["b"]]),
         ("let x<<=1\na", [["let", "x"], ["a"]]),
