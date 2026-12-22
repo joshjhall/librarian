@@ -22,7 +22,7 @@
 # from the 128+SIGTERM wait status, because a command may legitimately die of
 # SIGTERM from elsewhere and the two cases call for different handling.
 #
-# FIVE non-obvious details, each of which broke a draft of this:
+# SIX non-obvious details, each of which broke a draft of this:
 #
 #   1. The watcher subshell MUST have stdout redirected away from the caller's.
 #      When bounded_run is used inside a command substitution — `out="$(bounded_run
@@ -118,6 +118,22 @@
 #      process; an orphaned sleep is the accepted cost. A watcher stopped
 #      AFTER $ready held the parent's TERM pending and blocked its `wait`, so
 #      the TERM is followed by a CONT.
+#
+#   6. THE CAPPED KILL AND ITS REAP SHARE ONE REDIRECT (#1627). Bash announces a
+#      job that a signal killed ("line N: PID Killed ...") on the shell's stderr
+#      when it next cleans up its job table. A functrace DEBUG trap in the caller
+#      makes it clean up after every command. A watcher already dead when its
+#      `wait` began was then announced to a caller that may be capturing stderr.
+#      Measured with such a trap under 24-way load: 22 of 400 KILLed watchers
+#      leaked the notice, and 0 of 400 with the trap disarmed first.
+#
+#      The redirect covers nothing else on purpose. Held across the subject's
+#      `wait`, it also discarded what the CALLER's own signal and EXIT traps
+#      print there. And a subject launched under it is forked with bash's saved
+#      copy of the caller's stderr, so a shell-function subject's descendant held
+#      a `2>&1` capture open, against note (4). So a subject that dies of a
+#      signal before its `wait` begins can still be announced under such a DEBUG
+#      trap.
 #
 # bash-3.2 clean, per CLAUDE.md § Runtime policy.
 
@@ -247,7 +263,12 @@ bounded_run() {
         # that the watcher's sleep, if it started one, is orphaned. A watcher
         # that `kill -0` found dead gets no signal: its pid may already be
         # someone else's.
-        command kill -KILL "$watcher" 2>/dev/null
+        #
+        # The reap shares the KILL's redirect: note (6).
+        {
+            command kill -KILL "$watcher"
+            wait "$watcher" || :
+        } 2>/dev/null
     fi
     wait "$watcher" 2>/dev/null || :
 

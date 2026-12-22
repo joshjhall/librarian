@@ -141,6 +141,136 @@ STUB
     command rm -rf "$stub"
 }
 
+# Bash announces a job killed by a signal ("line N: PID Killed ...") when it next
+# cleans up its job table. A functrace DEBUG trap makes it do that after every
+# command, so a watcher already dead when its `wait` started used to be announced
+# on the caller's stderr, past a redirect on the `wait` alone (#1627). The
+# odd-bound case above hit that by chance, in about 5% of runs under load. Here
+# the trap holds the CALLER at the first command after the KILL until the watcher
+# is gone, and logs once whether it saw the death. Keying on the KILL, not on the
+# `wait`, matters: bounded_run's last `wait "$watcher"` follows the reap, so the
+# watcher is always gone there.
+#
+# The caller runs under `set -e`: that `wait` returns 137 inside the function, so
+# without its `|| :` such a caller would abort there instead of getting rc=0.
+#
+# MUTATION-VERIFIED: moving the group's `2>/dev/null` onto its `wait` fails this
+# case, and so does dropping the `|| :`.
+test_killed_watcher_is_not_announced() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    if ! have_bashpid; then
+        skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
+        return 0
+    fi
+    local dir out
+    dir="$(command mktemp -d)" || return 1
+    command cat >"$dir/case.sh" <<'CASE'
+source "$1"
+LOGS="$2" # the trap runs inside bounded_run, where $2 is that function's own
+killed=""
+set -eT
+trap 'if [ "$BASHPID" != "$$" ]; then
+    [ "$BASH_COMMAND" != "s=\$!" ] || { echo "$BASHPID" >>"$LOGS/pids" && kill -STOP "$BASHPID"; }
+elif [[ "$BASH_COMMAND" == *"kill -KILL \"\$watcher\""* ]]; then
+    killed=1
+elif [ -n "$killed" ]; then
+    killed=""
+    seen=alive
+    for i in {1..200}; do
+        kill -0 "$watcher" 2>/dev/null || { seen=dead; break; }
+        command sleep 0.05
+    done
+    echo "$seen" >>"$LOGS/deaths"
+fi' DEBUG
+bounded_run 0 true
+echo "rc=$?"
+CASE
+    : >"$dir/pids"
+    : >"$dir/deaths"
+    out="$(outer_bound 30 "source '$dir/case.sh' '$BR' '$dir'")"
+    assert_equals "1" "$(command wc -l <"$dir/pids" | command tr -d ' ')" \
+        "staging: the watcher was stopped before \$ready (got: $out)"
+    assert_equals "dead" "$(command cat "$dir/deaths")" \
+        "staging: the watcher was dead before its wait began (got: $out)"
+    assert_equals "rc=0" "$out" "a KILLed watcher is not announced on the caller's stderr"
+    kill_logged_pids "$dir/pids"
+    command rm -rf "$dir"
+}
+
+# The redirect that hides that notice must not reach the subject's launch or its
+# `wait`. There it discards what the caller's own traps print while bounded_run
+# blocks. It also hands a shell-function subject bash's saved copy of the
+# caller's stderr, so a descendant holds a `2>&1` capture open. The descendant
+# writes its marker when it ends, so a capture that returned first proves the
+# point without an elapsed-time limit.
+#
+# MUTATION-VERIFIED: one `{ ...; } 2>/dev/null` around the launch and the
+# subject's `wait` fails both assertions.
+test_subject_wait_keeps_the_callers_stderr() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local dir out
+    dir="$(command mktemp -d)" || return 1
+    # The subject sends TERM only once the caller has reached `wait "$pid"` and
+    # the watcher is set up, so the signal cannot land early on a slow host. Both
+    # traps run inside bounded_run, so they read its $ready and $mark_dir. The
+    # caller exits from its TERM trap, past bounded_run's teardown, so that trap
+    # ends the watcher and removes the mark dir.
+    command cat >"$dir/case.sh" <<'CASE'
+source "$1"
+LOGS="$2" # the trap runs inside bounded_run, where $2 is that function's own
+set -T
+trap 'if [[ "$BASH_COMMAND" == "wait \"\$pid\""* ]] && [ ! -e "$LOGS/waiting" ]; then
+    for i in {1..100}; do
+        [ ! -e "$ready" ] || { : >"$LOGS/waiting"; break; }
+        command sleep 0.1
+    done
+fi' DEBUG
+trap 'echo TERM-diag >&2; kill -TERM "$watcher"; command rm -rf "$mark_dir"; exit 3' TERM
+trap 'echo EXIT-diag >&2' EXIT
+bounded_run 20 sh -c '
+    i=0
+    until [ -e "$1/waiting" ]; do
+        i=$((i + 1))
+        [ "$i" -lt 150 ] || exit 1
+        sleep 0.1
+    done
+    sleep 0.3
+    : >"$1/signalled"
+    kill -TERM "$2"
+    sleep 1
+' sh "$LOGS" "$$"
+CASE
+    out="$(outer_bound 30 "source '$dir/case.sh' '$BR' '$dir'")"
+    assert_true "[ -e '$dir/signalled' ]" \
+        "staging: TERM was sent once the caller was waiting on the subject (got: $out)"
+    assert_equals "TERM-diag EXIT-diag" "$(command printf '%s' "$out" | command tr '\n' ' ')" \
+        "the caller's traps still reach its stderr when a signal lands during the wait"
+    out="$(outer_bound 30 "
+        source '$BR'
+        subject() { ( sleep 5; : >'$dir/ended' ) >/dev/null 2>&1 & echo hi; }
+        x=\$( { bounded_run 10 subject; } 2>&1 )
+        [ -e '$dir/ended' ] && echo held
+        echo \"x=\$x\"
+    ")"
+    assert_equals "x=hi" "$out" \
+        "a function subject's descendant does not hold a 2>&1 capture open"
+    # Let the descendant finish before its directory goes.
+    local i=0
+    while [ ! -e "$dir/ended" ] && [ "$i" -lt 100 ]; do
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    assert_true "[ -e '$dir/ended' ]" \
+        "staging: the subject's descendant ran and outlived the capture"
+    command rm -rf "$dir"
+}
+
 # POSIX `sleep` only guarantees integer seconds. Where `sleep 0.01` fails, the
 # $ready wait falls back to `sleep 1` and must charge that as 100 polls, or a
 # stopped watcher holds the caller ~100x past the bound. A PATH-stub `sleep`
