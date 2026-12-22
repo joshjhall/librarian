@@ -684,6 +684,7 @@ swift|@Test on the closing line marks its item|2|3|@available(\n    iOS 17, *\n)
 swift|@Test with two wrapped attributes marks the item|2|3|@Test(\n    "n"\n) @available(\n    iOS 17, *\n) func t() {\n    y()\n}
 swift|@Test with a closer in a string and a comment marks its item|2|3|@Test(\n    "a ) b", // see )\n    /* ) */ .x\n) func t() {\n    y()\n}
 swift|@Test with a multi-line string marks its item|2|3|@Test("""\n    a ) "b"\n    """) func t() {\n    y()\n}
+swift|@Test with an extended string marks its item|2|3|@Test(\n    #"a " )"#\n) func t() {\n    y()\n}
 swift|an XCTest function on the closing line is a test|2|3|@available(\n    iOS 17, *\n) func testIt() {\n    y()\n}
 swift|@available on a struct is a production unit|3|0|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
 swift|a modifier before a wrapped attribute is a production unit|3|0|public @available(\n    iOS 17, *\n) final class Foo {\n    y()\n}
@@ -697,6 +698,8 @@ rs|a wrapped cfg(test) marks its item|2|3|#[cfg(\n    test\n)] mod t {\n    y();
 rs|a bracket on a line of its own closes the attribute|2|6|#[cfg(test)] #[allow(\n    dead_code\n)\n] fn t() {\n    y();\n}
 rs|a nested bracket does not close the attribute|2|3|#[test] #[case(\n    [1, 2]\n)] fn t() {\n    y();\n}
 rs|a quoted bracket does not open or close the attribute|2|3|#[test] #[case(\n    ')', '"', '('\n)] fn t() {\n    y();\n}
+rs|a raw string closes on its own hashes|2|3|#[test] #[doc = r#"a " ]\n    b"#] fn t() {\n    y();\n}
+rs|a backslash does not escape the end of a raw string|2|3|#[test] #[case(\n    r"\\", 1\n)] fn t() {\n    y();\n}
 rs|cfg_attr is a production unit|3|0|#[cfg_attr(\n    unix,\n    inline\n)] fn t() {\n    y();\n}
 rs|cfg(test) on an import marks nothing after it|2|0|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;
 rs|cfg(test) on a macro block marks that block only|2|5|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}

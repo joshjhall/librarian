@@ -90,12 +90,13 @@ ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
 # What may lead a line that an attribute is on, for fold_attributes(): a Rust
 # attribute, or a Swift word with the parenthesis that opens its arguments. Then
 # the tokens inside the attribute, and the rest of an ordinary string. A Rust
-# character literal is a token only when it quotes one of the others: `'('`.
+# character literal is a token only when it quotes one of the others: `'('`. The
+# `r` of a Rust raw string is part of its token: no backslash escapes in there.
 ATTR_LEAD_RE = {
     "rs": re.compile(r"[ \t]*#\["),
     "swift": re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?"),
 }
-ATTR_TOKEN_RE = re.compile(r'"""|#*"|//|/\*|[()\[\]]|\'\\?[()\[\]"]\'')
+ATTR_TOKEN_RE = re.compile(r'"""|r?#*"|//|/\*|[()\[\]]|\'\\?[()\[\]"]\'')
 STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
 
 
@@ -169,8 +170,9 @@ def fold_attributes(
     The folded attribute drops its blanks, strings, quoted brackets, comments
     and inner square brackets, so `#[cfg(` / `test` / `)]` is still
     `#[cfg(test)]` and no pattern has to read past a nested bracket. A closing
-    line with no item on it stays as it is: the attribute then marks a later
-    line, which attr_pending() already follows.
+    line with no item on it stays as it is, for attr_pending() to follow to a
+    later line. That needs a test attribute whole on one line: `#[cfg(` / `test`
+    / `)]` over an item on the next line marks nothing.
 
     HEADER_RX is the language's UNIT_RE entry. A column-zero unit header while
     an attribute is still open means the brackets were misread, so the reader
@@ -193,7 +195,7 @@ def fold_attributes(
         rest = line
         while True:
             if closer:
-                if closer == '"':
+                if closer == "\\":
                     m = STRING_REST_RE.match(rest)
                     end = m.end() if m else 0
                 else:
@@ -215,7 +217,8 @@ def fold_attributes(
                 if tok == "/*":
                     closer = "*/"
                 elif tok[-1] == '"':
-                    closer = tok if tok == '"""' else '"' + tok[:-1]
+                    # A backslash stands for the end of a string with escapes.
+                    closer = {'"': "\\", '"""': tok}.get(tok, '"' + tok.strip('r"'))
                 elif tok in "([":
                     depth += 1
                     head += "(" if tok == "(" else ""

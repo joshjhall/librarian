@@ -143,7 +143,10 @@ SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
         ("swift", '@A("""\n) "x"\n""") func t()', "@A() func t()"),
         ("swift", '@A(#"a " )"#,\n1) func t()', "@A(,1) func t()"),
         ("rs", '#[a = "x\n \\" ]"\n] fn t() {', "#[a=] fn t() {"),
-        ("rs", '#[a = r#"x\n " ]"#\n] fn t() {', "#[a=r] fn t() {"),
+        ("rs", '#[a = r#"x\n " ]"#\n] fn t() {', "#[a=] fn t() {"),
+        # A raw string has no escapes: a backslash does not keep it open.
+        ("rs", '#[a(r"\\", br"\\",\n1\n)] fn t()', "#[a(,b,1)] fn t()"),
+        ("rs", '#[a(r"x\n) \\", 1)] fn t()', "#[a(,1)] fn t()"),
         ("rs", "#[cfg(\n    test\n)] mod t {", "#[cfg(test)] mod t {"),
         ("rs", "#[a(\n[1]\n)] #[b] fn t()", "#[a(1)] #[b] fn t()"),
         # A character literal quotes a bracket or a quote; a lifetime does not.

@@ -442,7 +442,8 @@ while IFS= read -r file; do
     # the .py primaries, which carries the reasoning. It is STREAMING: call it once
     # on every line of one file, in order, before any function below reads the
     # line. The open attribute is held in fold_head, fold_mark, fold_depth and
-    # fold_close. Read content (blank and comment counts) from the original line.
+    # fold_close, where a backslash stands for the end of a string with escapes.
+    # Read content (blank and comment counts) from the original line.
     function fold_line(line, lang,   rest, tok, text, n, was_open) {
         if (lang != "rs" && lang != "swift") return line
         if (fold_depth && line !~ /^[ \t]/ && is_unit_header(line, lang)) fold_depth = 0
@@ -454,7 +455,7 @@ while IFS= read -r file; do
         rest = line
         while (1) {
             if (fold_close != "") {
-                if (fold_close == "\"") n = match(rest, /^([^"\\]|\\.)*"/) ? RLENGTH : 0
+                if (fold_close == "\\") n = match(rest, /^([^"\\]|\\.)*"/) ? RLENGTH : 0
                 else {
                     n = index(rest, fold_close)
                     if (n) n += length(fold_close) - 1
@@ -463,7 +464,7 @@ while IFS= read -r file; do
                 rest = substr(rest, n + 1)
                 fold_close = ""
             } else if (fold_depth) {
-                n = match(rest, /"""|#*"|\/\/|\/\*|[][()]|\047\\?[][()"]\047/)
+                n = match(rest, /"""|r?#*"|\/\/|\/\*|[][()]|\047\\?[][()"]\047/)
                 tok = n ? substr(rest, n, RLENGTH) : ""
                 text = n ? substr(rest, 1, n - 1) : rest
                 gsub(/[ \t\r]+/, "", text)
@@ -473,7 +474,8 @@ while IFS= read -r file; do
                 if (tok ~ /^\047/) continue
                 if (tok == "/*") fold_close = "*/"
                 else if (tok == "\"\"\"") fold_close = tok
-                else if (tok ~ /"$/) fold_close = "\"" substr(tok, 1, length(tok) - 1)
+                else if (tok == "\"") fold_close = "\\"
+                else if (tok ~ /"$/) { gsub(/[r"]/, "", tok); fold_close = "\"" tok }
                 else if (tok == "(" || tok == "[") {
                     fold_depth++
                     if (tok == "(") fold_head = fold_head tok
