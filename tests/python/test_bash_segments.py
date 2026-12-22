@@ -105,8 +105,17 @@ def writes(command: str) -> bool:
             "for case in b; do c; done",
             [["for", "case", "in", "b"], ["do", "c"], ["done"]],
         ),
-        # So are array elements.
+        ("case x in esacs) a;; esac", [["case", "x", "in"], ["a"], ["esac"]]),
+        ("a `case x in esac` b", [["case", "x", "in"], ["esac"], ["a", "$()", "b"]]),
+        ("a case x in\nb) c", [["a", "case", "x", "in"], ["b"], ["c"]]),
+        # Operators inside a test do not start a command.
+        ("[[ x =~ (a|b) && c ]] | d", [[*"[[ x =~ ( a | b ) & & c ]]".split()], ["d"]]),
+        ("[[ x ||\n $(a) ]]; b", [["a"], ["[[", "x", "|", "|", "$()", "]]"], ["b"]]),
+        ("[[ a;\nb", [["[[", "a"], ["b"]]),
+        # Array elements are data too.
         ("x=(a 'b)' # c)\n d); e", [["x="], ["e"]]),
+        ("x=(# don't\n a#b); c", [["x="], ["c"]]),
+        ("x=('' \"\" ')'); c", [["x="], ["c"]]),
         ("x+=($(a) <(b)) c", [["a"], ["b"], ["x+=", "c"]]),
         ("a $(b case) c", [["b", "case"], ["a", "$()", "c"]]),
         # Redirects leave no words behind.

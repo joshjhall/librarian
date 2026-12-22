@@ -67,7 +67,7 @@ class _Scanner:
         """Read commands up to the current closer, or the end of the text."""
         words: list[str] = []
         writes = False
-        in_test = False  # inside `[[ ... ]]`: `>` compares, parentheses group
+        in_test = False  # inside `[[ ... ]]`, where operators are words
         open_cases = 0  # `case` without its `esac`: a `)` may end a pattern
 
         def flush() -> None:
@@ -85,13 +85,14 @@ class _Scanner:
                 self.skip_blanks()
             elif char == "\n":
                 # `[[ a &&` continues on the next line, `[[ a` does not.
-                in_test = in_test and not words
-                flush()
+                if not (in_test and words[-1:] in (["&"], ["|"], ["("])):
+                    in_test = False
+                    flush()
                 self.pos += 1
                 self.skip_heredoc_bodies()
             elif char == "#":
                 self.skip_comment()
-            elif char in "<>()" and in_test:
+            elif char in "<>()|&" and in_test:
                 words.append(char)
                 self.pos += 1
             elif char in "<>" or self.at("&>"):
@@ -271,14 +272,12 @@ class _Scanner:
         """Skip the elements of `name=(...)`, reading their substitutions."""
         self.pos += 1
         while self.pos < len(self.text) and not self.at(")"):
-            if self.text[self.pos] in BLANKS + "\n":
-                self.pos += 1
-                if self.at("#"):
-                    self.skip_comment()
+            if self.at("#"):
+                self.skip_comment()
             elif self.at("<("):
                 self.redirect()
-            else:
-                self.part([])
+            elif not self.word():
+                self.pos += 1
         self.pos += 1
 
     def skip_case_pattern(self) -> None:
