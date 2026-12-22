@@ -750,6 +750,15 @@ test_shared_production_and_test_name() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "shared name: a snapshot of a test file is judged by its first result path (#1586)"
+    # KNOWN mislabel, pinned rather than wanted (see lost_units()): a test file
+    # listed FIRST reads as a test-file original, so its unmarked module counts
+    # as production and the row names the wrong side.
+    run_verify "$dir/before.rs" "$dir/tests/plain.rs" "$dir/src/lib.rs"
+    assert_parity
+    assert_not_contains "$VERIFY_OUT" "helpers (production)" \
+        "shared name: KNOWN mislabel when a test file is listed first (#1586)"
+    assert_contains "$VERIFY_OUT" "absent after: helpers (test)" \
+        "shared name: a test file listed first is read as production (#1586)"
 }
 
 test_py_swift_test_class_moved_to_top_level() {
