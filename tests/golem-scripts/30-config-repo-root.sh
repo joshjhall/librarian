@@ -252,9 +252,16 @@ test_repo_root_callers_name_the_git_version() {
 1 golem-inbox.sh peek golem-x
 2 golem-handoff-relaunch.sh check 1
 EOF
-    # config.sh's own line is exempt: it runs only after the old-git check passed.
-    hits="$(command grep -nE 'echo .*(inside|in) a git repo' "$SCRIPTS"/*.sh |
-        command grep -v -e 'older than 2.31' -e 'echo "repo-root: ' -e ':[[:space:]]*#' || true)"
+    # Match the phrase, not the command printing it: some sites report through a
+    # helper. Two lines are exempt because they are true on an old git: config.sh's
+    # own runs only after the old-git check passed, and merge-queue.sh's follows a
+    # rev-parse without --path-format.
+    hits="$(command grep -nE '(inside|in) a git repo' "$SCRIPTS"/*.sh |
+        command grep -v -e ':[[:space:]]*#' || true)"
+    assert_contains "$hits" 'unavailable "not inside a git repo' "control: the sweep sees a message sent through a helper"
+    hits="$(command printf '%s\n' "$hits" |
+        command grep -v -e 'older than 2.31' -e 'echo "repo-root: ' \
+            -e 'merge-queue.sh:.*--git-common-dir .*die "not in a git repository"' || true)"
     assert_equals "" "$hits" "no script blames a missing repository without naming the git version"
 }
 

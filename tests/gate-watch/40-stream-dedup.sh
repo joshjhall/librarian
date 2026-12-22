@@ -657,13 +657,20 @@ test_old_git_cli_says_gates_are_not_reported() {
         assert_contains "$err" "git is older than 2.31" "$mode says gates are not being reported"
         assert_equals "1" "$(command grep -c 'older than 2.31' "$tmp/err")" "$mode says it once"
     done
+    # Outside a repo the feed path is unresolvable too, but the git is not to blame.
+    command mkdir -p "$tmp/nogit/repo"
+    _old_git_cli "$tmp/nogit" "$PATH" --once >/dev/null 2>"$tmp/err"
+    assert_equals "0" "$?" "--once exits 0 outside a repo"
+    assert_not_contains "$(command cat "$tmp/err")" "older than 2.31" "a working git outside a repo is not called old"
 }
 
-# _old_git_cli <tmp> <PATH> <mode> — run the gate-watch CLI inside <tmp>/repo.
+# _old_git_cli <tmp> <PATH> <mode> — run the gate-watch CLI inside <tmp>/repo. The
+# ceiling keeps git from finding a repo above <tmp>.
 _old_git_cli() {
     (cd "$1/repo" &&
         /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
             -uBASH_ENV -uGOLEM_REPO -uGOLEM_ORCHESTRATOR -uCLAUDE_CODE_SESSION_ID \
+            GIT_CEILING_DIRECTORIES="$1" \
             PATH="$2" GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
             bash "$GATE_WATCH" "$3")
 }
