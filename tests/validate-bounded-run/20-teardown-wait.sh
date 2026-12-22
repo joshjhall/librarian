@@ -263,6 +263,8 @@ CASE
         command sleep 0.1
         i=$((i + 1))
     done
+    assert_true "[ -e '$dir/ended' ]" \
+        "staging: the subject's descendant ran and outlived the capture"
     command rm -rf "$dir"
 }
 
