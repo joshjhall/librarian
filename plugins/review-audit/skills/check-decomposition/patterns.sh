@@ -441,15 +441,19 @@ while IFS= read -r file; do
     # had been written on one line (#1612). The awk half of fold_attributes() in
     # the .py primaries, which carries the reasoning. It is STREAMING: call it once
     # on every line of one file, in order, before any function below reads the
-    # line. The open attribute is held in fold_head, fold_mark, fold_depth and
-    # fold_close, where a backslash stands for the end of a string with escapes.
+    # line. The open attribute is held in fold_head, fold_mark, fold_depth,
+    # fold_col (the column its line starts at) and fold_close, where a backslash
+    # stands for the end of a string with escapes.
     # Read content (blank and comment counts) from the original line.
-    function fold_line(line, lang,   rest, tok, text, n, was_open) {
+    function fold_line(line, lang,   rest, tok, text, n, was_open, opener, col) {
         if (lang != "rs" && lang != "swift") return line
+        opener = (lang == "swift") ? "@" : "#["
+        col = match(line, /[^ \t]/)
+        if (fold_close == "" && col <= fold_col && index(substr(line, col), opener) == 1) fold_depth = 0
         if (fold_depth && line !~ /^[ \t]/ && is_unit_header(line, lang)) fold_depth = 0
         if (!fold_depth) {
-            if (!index(line, (lang == "swift") ? "@" : "#[")) return line
-            fold_head = ""; fold_close = ""
+            if (!index(line, opener)) return line
+            fold_head = ""; fold_close = ""; fold_col = col
         }
         was_open = fold_depth
         rest = line

@@ -471,6 +471,23 @@ test_item_on_the_line_closing_an_attribute() {
     assert_parity
     assert_contains "$VERIFY_OUT" "tests" \
         "rust: that module dropped with its members is lost (#1612)"
+
+    # Rust: a marked item that is NOT a unit. Only the LOC figure can tell, and
+    # each row fails when a different read of the folded line is dropped: the
+    # marker itself, the item that spends it, and the block that item opens.
+    local label loc between
+    while IFS='|' read -r label loc between; do
+        command printf 'fn a() {\n    x();\n}\n%b\n' "$between" >"$kept"
+        command printf 'fn b() {\n    z();\n}\n' >"$moved"
+        command cat "$kept" "$moved" >"$orig"
+        run_verify "$orig" "$kept" "$moved"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "non-lossy: $loc -> $loc production LOC" "rust: $label (#1612)"
+    done <<'EOF'
+a wrapped cfg(test) excludes the macro block it closes on|8|#[cfg(\n    test\n)] proptest! {\n    y();\n}
+an import on a closing line spends the marker before a macro block|12|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;\ncheck! {\n    y();\n}
+a macro block opened after a wrapped string is excluded|6|#[cfg(test)] #[doc = "a\n    b"] proptest! {\n    y();\n}
+EOF
 }
 
 # --- TypeScript (#755) -------------------------------------------------------

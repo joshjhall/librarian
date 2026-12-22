@@ -158,6 +158,13 @@ SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
         ("swift", "@A(\n1\n) /* a */ /* b */ func t()", "@A(1) func t()"),
         ("rs", "#[a] /* ( */ #[b(\n1\n)] /**/ fn t()", "#[a] #[b(1)] fn t()"),
         ("swift", "    /* a */ @A(\n1\n    ) func t()", None),
+        # An attribute no deeper than an open one replaces it: that one was
+        # commented out. A deeper one, or one in a string, is inner text.
+        ("rs", "/*\n#[a(\n*/\n#[b(\n1\n)] fn t()", "#[b(1)] fn t()"),
+        ("rs", "  /*\n  #[a(\n  */\n  #[b(\n1\n  )] fn t()", "  #[b(1)] fn t()"),
+        ("swift", "/*\n@A(\n*/\n@B(\n1\n) func t()", "@B(1) func t()"),
+        ("rs", "#[a(\n  #[b]\n)] fn t()", "#[a(#b)] fn t()"),
+        ("rs", '#[a = "\n#[b(\n"] fn t()', "#[a=] fn t()"),
         # No item on the closing line: it stays as it is.
         ("swift", "@Test(\n1\n)", None),
         ("swift", "@Test(\n1\n) // why", None),
@@ -182,7 +189,9 @@ def test_fold_attributes(la: ModuleType, lang: str, src: str, want: str | None) 
 
 def test_fold_attributes_restarts_at_a_header(la: ModuleType) -> None:
     # The first attribute never closes. Without the restart the second one's
-    # parentheses would be counted inside it.
-    lines = ["@A(", "func a() {", "}", "@B(", "1", ") func b() {"]
-    assert la.fold_attributes(lines, "swift", SWIFT_HEADER)[-1] == "@B(1) func b() {"
+    # parentheses would be counted inside it. It follows a modifier, so only the
+    # header restarts the fold: a line STARTING with an attribute would too.
+    lines = ["@A(", "func a() {", "}", "final @B(", "1", ") func b() {"]
+    folded = la.fold_attributes(lines, "swift", SWIFT_HEADER)
+    assert folded[-1] == "final @B(1) func b() {"
     assert la.fold_attributes(lines, "swift", None)[-1] == ") func b() {"

@@ -178,21 +178,28 @@ def fold_attributes(
 
     HEADER_RX is the language's UNIT_RE entry. A column-zero unit header while
     an attribute is still open means the brackets were misread, so the reader
-    starts afresh there instead of losing the rest of the file."""
+    starts afresh there instead of losing the rest of the file. So does a line
+    that starts another attribute no deeper than the open one: the open one was
+    commented out, or never closes."""
     if lang not in ATTR_LEAD_RE:
         return lines
     lead_rx = ATTR_LEAD_RE[lang]
+    opener = "@" if lang == "swift" else "#["
     out = list(lines)
     head = closer = ""
-    depth = mark = 0
+    depth = mark = open_indent = 0
     for i, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip(" \t"))
+        if not closer and indent <= open_indent and line.startswith(opener, indent):
+            depth = 0
         if depth and line[:1] not in (" ", "\t"):
             if header_rx is not None and header_rx.match(bare_attributes(line, lang)):
                 depth = 0
         if not depth:
-            if ("@" if lang == "swift" else "#[") not in line:
+            if opener not in line:
                 continue
             head = closer = ""
+            open_indent = indent
         was_open = depth > 0
         rest = line
         while True:
