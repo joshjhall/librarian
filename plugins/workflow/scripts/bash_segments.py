@@ -22,8 +22,8 @@ WORD_BREAKS = BLANKS + "\n;|&()<>"
 # Redirect targets that are not files. `/dev/fd/N` is matched by prefix.
 NOT_FILES = frozenset("/dev/null /dev/stdout /dev/stderr /dev/tty".split())
 
-# Words that can come before a `[[` that is still the test keyword.
-BEFORE_TEST = frozenset("if elif while until then else do ! {".split())
+# Words that can come before a `[[` or `case` that is still a keyword.
+BEFORE_KEYWORD = frozenset("if elif while until then else do ! {".split())
 
 # Substitutions nested deeper than this are not read: the scanner recurses, and a
 # RecursionError on one odd command would abort a whole report.
@@ -65,6 +65,7 @@ class _Scanner:
         words: list[str] = []
         writes = False
         in_test = False  # inside `[[ ... ]]`, where `>` compares strings
+        open_cases = 0  # `case` without its `esac`: a `)` may end a pattern
 
         def flush() -> None:
             nonlocal words, writes
@@ -74,14 +75,15 @@ class _Scanner:
 
         while self.pos < len(self.text):
             char = self.text[self.pos]
-            if char == self.closer:
+            if char == self.closer and not (char == ")" and open_cases):
                 self.pos += 1
                 break
             if char in BLANKS or self.at("\\\n"):
                 self.skip_blanks()
             elif char == "\n":
+                # `[[ a &&` continues on the next line, `[[ a` does not.
+                in_test = in_test and not words
                 flush()
-                in_test = False
                 self.pos += 1
                 self.skip_heredoc_bodies()
             elif char == "#":
@@ -91,8 +93,8 @@ class _Scanner:
                 self.pos += 1
             elif char in "<>" or self.at("&>"):
                 writes = self.redirect() or writes
-            elif self.at("(("):
-                self.skip_arithmetic()
+            elif self.at("((") and self.skip_arithmetic():
+                pass
             elif char == "(":
                 flush()
                 self.nested(")")
@@ -103,10 +105,13 @@ class _Scanner:
                 start = self.pos
                 word = self.word()
                 raw = self.text[start : self.pos]
-                if raw == "[[" and BEFORE_TEST.issuperset(words):
-                    in_test = True
+                if raw in ("[[", "case") and BEFORE_KEYWORD.issuperset(words):
+                    in_test = in_test or raw == "[["
+                    open_cases += raw == "case"
                 elif raw == "]]":
                     in_test = False
+                elif raw == "esac" and not words and open_cases:
+                    open_cases -= 1
                 # Digits touching a redirect are its file descriptor: `2>f`.
                 if not (
                     raw.isdigit() and self.text[self.pos : self.pos + 1] in ("<", ">")
@@ -136,9 +141,15 @@ class _Scanner:
             self.part(out)
         return "".join(out)
 
-    def part(self, out: list[str]) -> None:
-        """Read one quoted string, `${...}`, substitution or character."""
-        if self.at("'"):
+    def part(self, out: list[str], in_string: bool = False) -> None:
+        """Read one quoted string, `${...}`, substitution or character.
+
+        `in_string` is for a `${...}` inside double quotes, where an apostrophe
+        is literal but a double quote still opens a nested string.
+        """
+        if in_string and (self.at("'") or self.at("$'")):
+            self.expand(out)
+        elif self.at("'"):
             end = self.find_or_end("'", self.pos + 1)
             out.append(self.text[self.pos + 1 : end])
             self.pos = end + 1
@@ -149,12 +160,12 @@ class _Scanner:
             self.pos += 1
             self.quoted('"', out)
         elif self.at("${"):
-            self.parameter(out)
+            self.parameter(out, in_string)
         else:
             self.expand(out)
 
-    def parameter(self, out: list[str]) -> None:
-        """Read an unquoted `${...}`, where blanks, `#` and `>` are literal."""
+    def parameter(self, out: list[str], in_string: bool) -> None:
+        """Read a `${...}`, where blanks, `#` and `>` are literal."""
         if self.depth >= MAX_DEPTH:
             self.pos = len(self.text)
             return
@@ -162,7 +173,7 @@ class _Scanner:
         self.pos += 2
         out.append("${")
         while self.pos < len(self.text) and not self.at("}"):
-            self.part(out)
+            self.part(out, in_string)
         self.depth -= 1
         self.pos += 1
         out.append("}")
@@ -170,7 +181,9 @@ class _Scanner:
     def quoted(self, quote: str, out: list[str]) -> None:
         """Read up to `quote`. Only double quotes expand substitutions."""
         while self.pos < len(self.text) and not self.at(quote):
-            if quote == '"' or self.at("\\"):
+            if quote == '"' and self.at("${"):
+                self.parameter(out, in_string=True)
+            elif quote == '"' or self.at("\\"):
                 self.expand(out)
             else:
                 out.append(self.text[self.pos])
@@ -185,8 +198,11 @@ class _Scanner:
             self.pos += 2
         elif self.at("$(("):
             self.pos += 1
-            self.skip_arithmetic()
-            out.append("$(())")
+            if self.skip_arithmetic():
+                out.append("$(())")
+            else:
+                self.nested(")")
+                out.append("$()")
         elif self.at("$("):
             self.pos += 1
             self.nested(")")
@@ -239,14 +255,26 @@ class _Scanner:
             end = min(end, self.find_or_end("`"))
         self.pos = end
 
-    def skip_arithmetic(self) -> None:
-        """Skip a balanced `((...))`, where `>` compares and `<<` shifts."""
+    def skip_arithmetic(self) -> bool:
+        """Skip a `((...))`, where `>` compares and `<<` shifts.
+
+        False, without moving, when the opening pair is not closed by an adjacent
+        `))`: Bash reads `((a) | b)` as a subshell inside another.
+        """
         depth = 0
-        while self.pos < len(self.text):
-            depth += {"(": 1, ")": -1}.get(self.text[self.pos], 0)
-            self.pos += 1
+        inner_end = None  # where the second `(` was closed
+        for pos in range(self.pos, len(self.text)):
+            char = self.text[pos]
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            if char == ")" and depth == 1 and inner_end is None:
+                inner_end = pos
             if depth == 0:
-                break
+                if inner_end != pos - 1:
+                    return False
+                self.pos = pos + 1
+                return True
+        self.pos = len(self.text)
+        return True
 
     def skip_heredoc_bodies(self) -> None:
         for delimiter, strip_tabs in self.heredocs:

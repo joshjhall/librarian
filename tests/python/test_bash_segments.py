@@ -36,6 +36,10 @@ def writes(command: str) -> bool:
         ("a ${x:-${y} z} b", [["a", "${x:-${y} z}", "b"]]),
         (r"a ${x%'\'} b", [["a", "${x%\\}", "b"]]),
         ("a ${x:-$(b '}')} c", [["b", "}"], ["a", "${x:-$()}", "c"]]),
+        # In a double-quoted ${...} an apostrophe is literal, a quote nests.
+        ('a "${x:-"it\'s"}"; b', [["a", "${x:-it's}"], ["b"]]),
+        ('a "${x:-\'}"; b', [["a", "${x:-'}"], ["b"]]),
+        ('a "${x:-$(b)}"', [["b"], ["a", "${x:-$()}"]]),
         # Comments: an apostrophe in one must not open a quote.
         ("# don't\na", [["a"]]),
         ("a # b; c\nd", [["a"], ["d"]]),
@@ -54,6 +58,24 @@ def writes(command: str) -> bool:
         # Arithmetic is not commands.
         ("a $((1 + (2 | 3))) b", [["a", "$(())", "b"]]),
         ("((i > 2)) && a", [["a"]]),
+        ("(( (i) > (2) )) && a", [["a"]]),
+        # Without an adjacent `))` it is a subshell in another.
+        ("((a) ); b", [["a"], ["b"]]),
+        ("((a); (b)) | c", [["a"], ["b"], ["c"]]),
+        ("a $((b) | c)", [["b"], ["c"], ["a", "$()"]]),
+        # The `)` of a case pattern does not close a substitution.
+        (
+            'a "$(case $x in b) c;; d) e;; esac)" f',
+            [
+                ["case", "$x", "in", "b"],
+                ["c"],
+                ["d"],
+                ["e"],
+                ["esac"],
+                ["a", "$()", "f"],
+            ],
+        ),
+        ("a $(b case) c", [["b", "case"], ["a", "$()", "c"]]),
         # Redirects leave no words behind.
         ("a 2>f b", [["a", "b"]]),
         ("a 2 >f", [["a", "2"]]),
@@ -133,6 +155,8 @@ def test_redirect_to_a_file_writes(command):
         "[[ a > b ]]",
         "if ! [[ a > b ]]; then c; fi",
         "[[ x && a > b ]]",
+        "[[ x &&\n a > b ]]",
+        'a "${x:-"b > c"}"',
         "((a > b))",
         "a $((x >> 2))",
     ],
@@ -174,3 +198,8 @@ def test_deep_nesting_does_not_overflow_the_stack(opener):
 
 def test_ordinary_nesting_is_read_to_the_bottom():
     assert ["rm", "x"] in words("a $(" * 40 + "rm x" + ")" * 40)
+
+
+@pytest.mark.parametrize("sibling", ["$(b)", "`b`", "${x}", '"${x}"', "<(b)"])
+def test_the_depth_limit_counts_nesting_not_siblings(sibling):
+    assert writes("a " + f"{sibling} " * 60 + "> f")
