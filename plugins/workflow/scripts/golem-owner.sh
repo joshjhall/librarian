@@ -16,6 +16,8 @@
 #                                             2 if ownership cannot be checked
 #   golem-owner.sh list [--all]               live golem sessions I may see,
 #                                             one `golem-N<TAB>owner` per line
+#   `of` and `list` exit 2 and print nothing on stdout when the repo root cannot
+#   be resolved.
 #
 # Sourced, it provides the same as functions (owner_self, owner_of,
 # owner_visible, owner_require, owner_list_sessions, owner_normalize_golem) so
@@ -305,6 +307,16 @@ owner_require() {
     return "$OWNER_REFUSED_RC"
 }
 
+# _owner_need_root — stop a read whose empty result would pass for an answer: with
+# no repo root every session and cache lookup comes back empty, so `of` would print
+# `unknown` and `list` an empty fleet (#1561). CLI only: the scripts that source
+# owner_of / owner_list_sessions report a missing root themselves.
+_owner_need_root() {
+    repo_root >/dev/null 2>&1 && return 0
+    command echo "golem-owner: not inside a git repository, or git is older than 2.31" >&2
+    return 2
+}
+
 owner_main() {
     local cmd="${1:-}" g action="" reason="" all=0 s
     [ $# -gt 0 ] && shift
@@ -315,6 +327,7 @@ owner_main() {
                 command echo "usage: golem-owner.sh of <N|golem-N>" >&2
                 return 2
             }
+            _owner_need_root || return 2
             owner_of "$g"
             ;;
         require)
@@ -345,6 +358,7 @@ owner_main() {
             ;;
         list)
             [ "${1:-}" = --all ] && all=1
+            _owner_need_root || return 2
             owner_list_sessions "$all" | while IFS= read -r s; do
                 command printf '%s\t%s\n' "$s" "$(owner_of "$s")"
             done

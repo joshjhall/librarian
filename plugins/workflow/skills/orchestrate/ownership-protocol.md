@@ -108,6 +108,9 @@ you do not own. **Do not act on it.** Find the owner:
 ${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh of {N}
 ```
 
+Exit 2 with no output means the lookup failed (not in a git repository, or git
+is older than 2.31), not that the owner is `unknown`.
+
 You can also run `golem-status.sh --all`, which lists every golem's owner. Then
 tell the human which orchestrator session owns the golem and what you saw. Act
 on it only if the human then directs you to, using the override above.

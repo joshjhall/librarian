@@ -671,3 +671,45 @@ test_owner_guard_old_git_keeps_exemptions() {
     _ow_do_owner "$nogit" orch-A
     assert_exit 0 "$RUN_RC" "outside any repo there is nothing to own on the real git"
 }
+
+# The two reads (#1561): with no repo root `of` printed `unknown` at exit 0 and
+# `list` nothing at exit 1, so a caller reading stdout took a failed lookup for an
+# answer.
+# stdout is captured alone, since that is what a caller reads. The golem is a
+# peer's, live, so the real-git control proves there was an owner to miss.
+test_owner_reads_refuse_without_a_repo_root() {
+    local why dir sb nogit cmd want OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
+    new_sandbox sb
+    _ow_tmux "$sb"
+    write_old_git_stub "$sb/bin" || return 1
+    nogit="$(command mktemp -d "$WORKDIR/nogit-reads.XXXXXX")" || return 1
+    for why in "old git" "outside a repo"; do
+        dir="$sb"
+        [ "$why" = "old git" ] || dir="$nogit"
+        for cmd in "of 7" "list" "list --all"; do
+            # shellcheck disable=SC2086 # a subcommand plus its arguments
+            _ow_run "$dir" orch-A "$OWNER_CLI" $cmd
+            assert_exit 2 "$RUN_RC" "$why: $cmd exits 2"
+            assert_contains "$RUN_OUT" "golem-owner: not inside a git repository, or git is older than 2.31" \
+                "$why: $cmd names the cause"
+            # shellcheck disable=SC2086
+            _ow_run "$dir" orch-A -c '"$BASH" "$@" 2>/dev/null' _ "$OWNER_CLI" $cmd
+            assert_equals "" "$RUN_OUT" "$why: $cmd prints nothing on stdout"
+        done
+        _ow_run "$dir" orch-A "$OWNER_CLI" self
+        assert_exit 0 "$RUN_RC" "$why: self needs no repo root"
+        assert_equals "orch-A" "$RUN_OUT" "$why: self still prints the id"
+    done
+    command rm -f "$sb/bin/git"
+    for cmd in "of 7" "list --all"; do
+        want="orch-B"
+        [ "$cmd" = "of 7" ] || want="golem-7	orch-B"
+        # shellcheck disable=SC2086
+        _ow_run "$sb" orch-A "$OWNER_CLI" $cmd
+        assert_exit 0 "$RUN_RC" "control: $cmd exits 0 on the real git"
+        assert_equals "$want" "$RUN_OUT" "control: $cmd finds the owner on the real git"
+    done
+    _ow_run "$sb" orch-A "$OWNER_CLI" of 987654
+    assert_exit 0 "$RUN_RC" "control: a golem with no recorded owner still exits 0"
+    assert_equals "unknown" "$RUN_OUT" "control: it still reads unknown"
+}
