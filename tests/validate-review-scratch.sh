@@ -30,6 +30,8 @@
 #   convergence from the keyed dir     -> test_convergence_reads_both_cycles_from_the_keyed_dir
 #   legacy owned / foreign / unknown   -> test_remove_takes_a_legacy_dir_only_on_proof
 #   legacy dir of a clone, bad ids     -> test_remove_spares_a_clones_legacy_dir
+#   legacy dir with submodule entries  -> test_remove_ignores_submodule_entries_in_a_legacy_diff
+#   legacy dir, inherited env / no repo -> test_legacy_ownership_reads_only_the_named_repo
 #   no repo / linked key dir           -> test_an_unusable_repo_key_fails_loud
 #
 # Every run uses a sandboxed HOME; the real cache is never touched.
@@ -631,6 +633,54 @@ test_remove_spares_a_clones_legacy_dir() {
     assert_true "[ -d '$LEGACY/golem-99' ]" "the dir with the linked diff survives"
 }
 
+# A submodule entry's ids are the submodule's commits: never evidence either way.
+test_remove_ignores_submodule_entries_in_a_legacy_diff() {
+    local c1=1111111 c2=2222222 bump add del
+    bump="$(command printf 'diff --git a/sub b/sub\nindex %s..%s 160000' "$c1" "$c2")"
+    add="$(command printf 'diff --git a/new b/new\nnew file mode 160000\nindex 0000000..%s' "$c1")"
+    del="$(command printf 'diff --git a/old b/old\ndeleted file mode 160000\nindex %s..0000000' "$c1")"
+
+    # Before our own blobs, so the skip must also end at the next file.
+    legacy golem-100 -
+    {
+        command printf '%s\n%s\n%s\n' "$bump" "$add" "$del"
+        g -C "$REPO_A" diff HEAD~1 HEAD
+    } >"$LEGACY/golem-100/diff.txt"
+    # The same entries before a foreign diff must not hide it.
+    legacy solo-100 -
+    {
+        command printf '%s\n%s\n%s\n' "$bump" "$add" "$del"
+        g -C "$REPO_B" diff HEAD~1 HEAD
+    } >"$LEGACY/solo-100/diff.txt"
+    rs bash "$RS" remove --issue 100
+    assert_contains "$OUT" "removed=$LEGACY/golem-100" "submodule entries do not make our diff foreign"
+    assert_contains "$OUT" "refusing to remove $LEGACY/solo-100: it is a legacy unqualified dir holding another repo's diff" \
+        "a foreign blob after submodule entries is still foreign"
+    assert_true "[ -d '$LEGACY/solo-100' ]" "that dir survives"
+
+    legacy golem-101 -
+    command printf '%s\n%s\n%s\n' "$bump" "$add" "$del" >"$LEGACY/golem-101/diff.txt"
+    rs bash "$RS" remove --issue 101
+    assert_contains "$OUT" "nothing in it proves" "submodule entries alone prove nothing"
+    assert_true "[ -d '$LEGACY/golem-101' ]" "the submodule-only dir survives"
+}
+
+test_legacy_ownership_reads_only_the_named_repo() {
+    # A git hook exports GIT_DIR; honoring it would read B's objects as A's.
+    legacy golem-102 "$REPO_B"
+    rs GIT_DIR="$REPO_B/.git" bash "$RS" remove --issue 102 --root "$REPO_A"
+    assert_contains "$OUT" "refusing to remove $LEGACY/golem-102: it is a legacy unqualified dir holding another repo's diff" \
+        "an inherited GIT_DIR does not lend another repo's objects"
+    assert_true "[ -d '$LEGACY/golem-102' ]" "the other repo's legacy dir survives"
+
+    legacy golem-103 "$REPO_A"
+    command mkdir -p "$SANDBOX/not-a-repo"
+    rs bash "$RS" remove --issue 103 --root "$SANDBOX/not-a-repo"
+    assert_exit 1 "$RC" "a refused legacy dir makes remove exit 1"
+    assert_contains "$OUT" "nothing in it proves" "a --root that is no repo leaves ownership unknown"
+    assert_true "[ -d '$LEGACY/golem-103' ]" "that legacy dir survives"
+}
+
 test_an_unusable_repo_key_fails_loud() {
     local out="$SANDBOX/linked-key" v
     RS_CWD="$SANDBOX" rs bash "$RS" init --issue 96
@@ -674,6 +724,8 @@ run_test test_a_worktree_and_its_main_checkout_agree
 run_test test_convergence_reads_both_cycles_from_the_keyed_dir
 run_test test_remove_takes_a_legacy_dir_only_on_proof
 run_test test_remove_spares_a_clones_legacy_dir
+run_test test_remove_ignores_submodule_entries_in_a_legacy_diff
+run_test test_legacy_ownership_reads_only_the_named_repo
 run_test test_an_unusable_repo_key_fails_loud
 
 generate_report

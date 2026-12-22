@@ -156,16 +156,32 @@ _key="$(golem_repo_id "$_repo")" || _key=""
 #   2  unknown: no readable diff.txt, or it names no usable NEW-side blob
 # Clones share the OLD-side blobs, so only the new side tells them apart, and a
 # deletion-only diff is unknown. The empty blob exists in every repo, so it
-# proves nothing and is skipped. LIMIT: once this repo has fetched another
-# clone's pushed branch it holds those blobs too, and that clone's legacy dir
-# for the same issue reads as owned.
+# proves nothing and is skipped. So is a submodule bump: its ids are the
+# submodule's commits, which this repo need not hold. LIMIT: a blob id depends
+# only on content, so a legacy dir for the same issue reads as owned when this
+# repo holds all of its blobs for another reason: it fetched that clone's pushed
+# branch, or the other repo made the same edit to an identical file.
 legacy_owner() {
-    local diff="$1/diff.txt" _line _range _old _new _oid _oids="" _new_seen=""
+    local diff="$1/diff.txt" _line _range _old _new _oid _oids="" _new_seen="" _gitlink=""
     [ -f "$diff" ] && [ ! -L "$diff" ] && [ -r "$diff" ] || return 2
     # Column 0 only: a file's own text is prefixed by ` `, `+` or `-` in a diff.
     while IFS= read -r _line || [ -n "$_line" ]; do
         case "$_line" in
-            "index "*) _range="${_line#index }" ;;
+            "diff --git "*)
+                _gitlink=""
+                continue
+                ;;
+            # An added or deleted submodule carries its mode here, a bumped one
+            # on the `index` line itself.
+            "new file mode 160000" | "deleted file mode 160000")
+                _gitlink=1
+                continue
+                ;;
+            "index "*" 160000") continue ;;
+            "index "*)
+                [ -z "$_gitlink" ] || continue
+                _range="${_line#index }"
+                ;;
             *) continue ;;
         esac
         _range="${_range%% *}"
