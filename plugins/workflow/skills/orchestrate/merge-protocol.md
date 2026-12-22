@@ -126,6 +126,9 @@ when `git merge` reports conflicts in the legacy path):
    ... -e GOLEM_ID=golem-{N} sh -c "claude --permission-mode auto '/workflow:next-issue ...' ; claude --permission-mode auto '/workflow:ship-issue ...'"
    ```
 
+   (That merge's text, not a launch recipe: `golem-launch.sh print {N}` emits the
+   current line, which also carries `-e GOLEM_REPO`.)
+
    The old "same region → escalate" reading would have forced a needless human
    round-trip for a merge that is mechanically unionable.
 
