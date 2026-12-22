@@ -3370,25 +3370,29 @@ test_usage_contract() {
     assert_equals "1" "$rc" "a missing result file exits 1"
 }
 
-# The bash fallback sources its py line scanner from a sibling fragment (#1570).
-# Without it the run must refuse (exit 2, no row), never report a verdict. The
-# intact copy is the control: the same copied script verifies when it is there.
-test_missing_kinds_fragment_fails_loud() {
-    local dir="$WORKDIR/no-kinds" src rc=0 out
+# The bash fallback sources two sibling fragments: the py line scanner (#1570) and
+# the attribute readers (#1623). Without either one the run must refuse (exit 2, no
+# row), never report a verdict. The intact copy is the control: the same copied
+# script verifies when both are there.
+test_missing_fragment_fails_loud() {
+    local dir="$WORKDIR/no-fragment" src rc=0 out frag
     src="$(command dirname "$VERIFY_SH")"
     setup_code_fixtures
     command mkdir -p "$dir"
-    command cp "$VERIFY_SH" "$src/split-verify-kinds.sh" "$dir/"
+    command cp "$VERIFY_SH" "$src/split-verify-kinds.sh" "$src/loc-attributes-awk.sh" "$dir/"
     out="$(SPLIT_VERIFY_FORCE_BASH=1 command bash "$dir/split-verify.sh" "$ORIG" "$KEPT" "$MOVED" 2>/dev/null)" || rc=$?
-    assert_equals "0" "$rc" "control: the copied script runs with its fragment beside it"
+    assert_equals "0" "$rc" "control: the copied script runs with its fragments beside it"
     assert_contains "$out" "split-verified" "control: and it verifies the sound split"
 
-    command rm "$dir/split-verify-kinds.sh"
-    rc=0
-    out="$(SPLIT_VERIFY_FORCE_BASH=1 command bash "$dir/split-verify.sh" "$ORIG" "$KEPT" "$MOVED" 2>"$dir/err")" || rc=$?
-    assert_equals "2" "$rc" "a missing kinds fragment exits 2"
-    assert_equals "" "$out" "a missing kinds fragment prints no row"
-    assert_contains "$(command cat "$dir/err")" "cannot load $dir/split-verify-kinds.sh" "the error names the fragment"
+    for frag in split-verify-kinds.sh loc-attributes-awk.sh; do
+        command rm "$dir/$frag"
+        rc=0
+        out="$(SPLIT_VERIFY_FORCE_BASH=1 command bash "$dir/split-verify.sh" "$ORIG" "$KEPT" "$MOVED" 2>"$dir/err")" || rc=$?
+        assert_equals "2" "$rc" "a missing $frag exits 2"
+        assert_equals "" "$out" "a missing $frag prints no row"
+        assert_contains "$(command cat "$dir/err")" "cannot load $dir/$frag" "the error names $frag"
+        command cp "$src/$frag" "$dir/"
+    done
 }
 
 # --- Check 5: the memory-bundle index line (#729) ---------------------------
@@ -3633,6 +3637,6 @@ run_test test_non_bundle_split_is_unaffected "Check 5 guard: a non-bundle split 
 run_test test_orphan_list_truncates_at_three_with_a_count "Check 5: the orphan list truncates at 3 with a (+N more) count (#729)"
 run_test test_tsv_contract_is_five_columns "Output honors the 5-column TSV contract"
 run_test test_usage_contract "Usage / missing-file contract"
-run_test test_missing_kinds_fragment_fails_loud "A missing split-verify-kinds.sh fails loud (#1570)"
+run_test test_missing_fragment_fails_loud "A missing sourced fragment fails loud (#1570, #1623)"
 
 generate_report
