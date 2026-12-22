@@ -254,3 +254,43 @@ test_repo_key_from_submodule() {
     _assert_repo_from "submodule: a GOLEM_REPO session-key stamp wins" \
         "$super/mod" "$super/.git/modules" "$session" "$session"
 }
+
+# Bare repo (#1585): the hook's twin of golem_root_of_common_dir must agree with
+# config.sh, or the feed lands where no reader looks. `hub`, `crlf`, `abs`
+# and `sym` each hold a .bare that their .git leads to, so the root stays the hub;
+# `hub/other.git` (beside a .git file that leads elsewhere) and `out/x.git` (in an
+# ordinary checkout) are their own roots.
+test_repo_key_from_bare_repo() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (needed to read the feed line)"
+        return 0
+    fi
+    local seed base root cwd hub
+    if ! _repo_sandbox seed repo-bare-seed || ! _repo_git "$seed" commit -q --allow-empty -m seed; then
+        assert_true "false" "seed repo was created"
+        return 0
+    fi
+    base="$(cd "$WORKDIR" && pwd -P)/repo-bare"
+    command mkdir -p "$base/hub" "$base/crlf" "$base/abs" "$base/sym" "$base/out"
+    _repo_git "$seed" clone -q --bare "$seed" "$base/a.git"
+    for hub in hub crlf abs sym; do
+        _repo_git "$seed" clone -q --bare "$seed" "$base/$hub/.bare"
+    done
+    _repo_git "$seed" clone -q --bare "$seed" "$base/hub/other.git"
+    command printf 'gitdir: ./.bare\n' >"$base/hub/.git"
+    command printf 'gitdir: ./.bare\r\n' >"$base/crlf/.git"
+    command printf 'gitdir: %s\n' "$base/abs/.bare" >"$base/abs/.git"
+    command ln -s .bare "$base/sym/.git"
+    _repo_git "$base/out" init -q
+    _repo_git "$seed" clone -q --bare "$seed" "$base/out/x.git"
+    for root in "$base/a.git" "$base/hub/other.git" "$base/out/x.git" "$base/hub" "$base/crlf" "$base/abs" "$base/sym"; do
+        _repo_git "$root" worktree add -q "$root/.worktrees/issue-16"
+        for cwd in "$root" "$root/.worktrees/issue-16"; do
+            assert_equals "$root" "$(cd "$cwd" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+                "$REAL_BASH" -c '. "$1" && repo_root' _ "$CONFIG_SH" 2>/dev/null)" \
+                "control: config.sh answers $root from ${cwd#"$base"/}"
+            _assert_repo_from "${cwd#"$base"/}: feed and key are the bare host's" \
+                "$cwd" "$root" - "$(_config_repo_id "$root")"
+        done
+    done
+}

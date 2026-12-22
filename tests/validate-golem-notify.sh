@@ -183,5 +183,6 @@ run_fragment_test test_repo_key_env_wins_and_is_sanitized "repo key: GOLEM_REPO 
 run_fragment_test test_repo_key_from_linked_worktree "repo key: a linked worktree derives the main root's key and GOLEM_REPO wins (#1528)"
 run_fragment_test test_repo_key_from_main_subdir "repo key: a main-checkout subdirectory derives the main root's key (#1528)"
 run_fragment_test test_repo_key_from_submodule "repo key: a submodule derives the .git/modules key and GOLEM_REPO wins (#1528)"
+run_fragment_test test_repo_key_from_bare_repo "repo key: a bare repo and a hub/.bare layout match config.sh repo_root (#1585)"
 
 generate_report

@@ -139,6 +139,33 @@ them as `${CLAUDE_PLUGIN_ROOT}/scripts/<name>.sh`.
 | `context-budget.sh check <worktree>` | Report a session's CURRENT context size and an `ok`/`advise`/`handoff` verdict against the derived 175k threshold — the session-length bounding signal (#784). A POINT reading of the newest top-level request, deliberately the opposite of `golem-token-scrape.sh`'s cumulative sum; fails loud rather than returning a silent `0` |
 | `config.sh` | Shared env-overridable config + `repo_root` helper (sourced) |
 
+### Bare repositories
+
+A bare repo is its own root (#1585): issue N of `srv/a.git` lives in
+`srv/a.git/.worktrees/issue-N`, so sibling bare repos share no worktree path,
+session name or scratch directory. A bare repo named by a `.git` file beside it
+(`hub/.bare` plus `hub/.git`) keeps `hub` as its root.
+
+With git's `safe.bareRepository=explicit`, `worktree-new.sh` and `worktree-rm.sh`
+stop with git's own error on a plain bare repo, before they change anything.
+
+Before #1585 the root was the parent, `srv`. The scripts do not find a worktree
+you placed there by hand, so move it once:
+
+```bash
+mkdir -p /srv/a.git/.worktrees
+git -C /srv/a.git worktree move /srv/.worktrees/issue-N /srv/a.git/.worktrees/issue-N
+```
+
+Status files (`srv/.worktrees/.status`) are not moved. Finish or relaunch any
+golem that was running across the upgrade. Files the scripts read from the root
+move by hand too: `srv/.golem/post-remove` (or name it in
+`GOLEM_POST_REMOVE_HOOK`) and anything in `GOLEM_WORKTREE_LOCAL_FILES`.
+
+A checkout made with `--separate-git-dir` follows the same rule: its root is the
+git directory (`store/x.git`, before #1585 `store`), never the checkout. Keep its
+root-relative files there.
+
 ### Configuration (env-overridable; defaults in `scripts/config.sh`)
 
 | Variable | Default | Meaning |

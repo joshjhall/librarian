@@ -518,6 +518,26 @@ test_submodule_hook_key_keeps_ghost_filter() {
         "from the superproject the submodule hook key is not local, so its gate is surfaced"
 }
 
+# Bare repo (#1585): the hook-derived key must be the bare repo's own, like the
+# root key. Its parent's key is shared with sibling bare repos, so listing it would
+# judge THEIR golems by our traces.
+test_bare_repo_keys_exclude_the_parent() {
+    local tmp keys want
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+        git init -q --bare "$tmp/srv/a.git" 2>/dev/null || return 1
+    want="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/srv/a.git")" || return 1
+    assert_not_empty "$want" "control: the bare repo has a key"
+    keys="$(cd "$tmp/srv/a.git" &&
+        /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+            -uBASH_ENV -uGOLEM_REPO GATE_WATCH="$GATE_WATCH" \
+            bash -c '. "$GATE_WATCH" && _local_repo_keys' 2>/dev/null)"
+    assert_equals "$want"$'\n'"$want" "$keys" "both local keys are the bare repo's, never its parent's"
+}
+
 # AC2, no resolvable local key: from a cwd that is no git repo, golem_repo_id
 # fails, feed_snapshot prints every repo'd line qualified, and _local_repo_keys
 # is empty — no qualified id is provably ours, so each is surfaced (fail toward

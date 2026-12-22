@@ -299,7 +299,7 @@ work_resolve_status_dir() {
 # `--git-common-dir` is the repo-standard main-checkout idiom already used by
 # config.sh's repo_root, the golem nesting guard, and
 # ship-issue/execute-protocol.md: from a LINKED worktree it points at the main
-# checkout's `.git`, whose dirname is the main root — correct at any
+# checkout's `.git`, which golem_root_of_common_dir maps to the root — correct at any
 # GOLEM_WORKTREE_DIR depth, which is exactly what defect (2) above got wrong by
 # counting segments instead. Prints nothing and returns 1 when the path is not
 # in a repo, so the caller can fail soft rather than fabricate a verdict.
@@ -309,7 +309,7 @@ work_status_dir_for_worktree() {
     gitdir="$("$GIT" -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     [ -n "$gitdir" ] || return 1
     _git_path_answer_ok "$gitdir" || return 1
-    root="$("$DIRNAME" "$gitdir")"
+    root="$(golem_root_of_common_dir "$gitdir")"
     [ -n "$root" ] || return 1
     golem_join_status_dir "$root"
 }

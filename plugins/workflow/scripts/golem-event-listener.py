@@ -136,12 +136,34 @@ def _valid_ts(ts: str) -> bool:
         return False
 
 
+def root_of_common_dir(common_dir: str) -> str:
+    """The repo root for an absolute git common dir.
+
+    Inline twin of config.sh's golem_root_of_common_dir (#1585), which documents
+    the rule: a bare repo is its own root, not the parent it shares with siblings.
+    """
+    parent = os.path.dirname(common_dir)
+    if common_dir.endswith("/.git") or "/.git/modules/" in common_dir:
+        return parent
+    link = os.path.join(parent, ".git")
+    try:
+        if os.path.isfile(link):
+            with open(link, encoding="utf-8", errors="surrogateescape") as fh:
+                target = fh.readline().rstrip("\n").removeprefix("gitdir: ")
+            link = os.path.join(parent, target)
+        if os.path.samefile(link, common_dir):
+            return parent
+    except (OSError, ValueError):  # ValueError: a NUL in the .git file
+        pass
+    return common_dir
+
+
 def resolve_feed_path() -> str:
     """Resolve <repo-root>/<GOLEM_STATUS_DIR>/feed.jsonl the same way the readers do.
 
     The status dir is repo-root-relative (config.sh default .worktrees/.status);
-    the root is the MAIN checkout, found from git's common dir whose parent is the
-    main checkout — identical to golem-notify.sh / repo_root(), so an operator who
+    the root is the MAIN checkout (a bare repo is its own), found from git's common
+    dir — identical to golem-notify.sh / repo_root(), so an operator who
     overrides GOLEM_STATUS_DIR moves the emitter, the readers, AND this listener
     together. Resolved ONCE at startup: the listener runs in a fixed cwd.
 
@@ -173,7 +195,7 @@ def resolve_feed_path() -> str:
                 file=sys.stderr,
             )
         elif common_dir:
-            root = os.path.dirname(common_dir)
+            root = root_of_common_dir(common_dir)
     except (OSError, subprocess.SubprocessError):
         root = ""
 

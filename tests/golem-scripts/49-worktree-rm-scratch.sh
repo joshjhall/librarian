@@ -276,16 +276,15 @@ test_worktree_rm_keeps_another_repos_scratch() {
     assert_contains "$RUN_OUT" "refusing to remove $legacy" "the legacy dir is reported"
 }
 
-# On a bare-repo host the root is the bare repo's PARENT. When that sits inside
-# another checkout, the helper would answer from the cwd with the OUTER repo and
-# delete its live dirs. Only the --root worktree-rm.sh passes prevents that.
+# A bare repo inside another checkout is its own root (#1585): teardown must take
+# its dirs and never the OUTER repo's live ones.
 test_worktree_rm_on_a_bare_host_spares_the_outer_repo() {
     local sb bare d outer
     new_sandbox sb
     bare="$sb/srv/repo.git"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git clone -q --bare "$sb" "$bare"
     # run_in pins HOME at the directory it runs from.
-    d="$(_scr_dir "$sb/srv" "$bare")"
+    d="$(_scr_dir "$bare")"
     outer="$(_scr_dir "$sb" "$bare")"
     command mkdir -p "$d/golem-84" "$d/solo-84" "$outer/golem-84" "$outer/solo-84"
     run_in "$bare" "$WT_RM" 84

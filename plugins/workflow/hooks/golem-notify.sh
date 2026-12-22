@@ -82,7 +82,8 @@ DATE="$(_bin date)"
 MKDIR="$(_bin mkdir)"
 
 # Resolve the main repo root even when invoked from a worktree:
-# git-common-dir points at <main>/.git, whose parent is the main checkout.
+# git-common-dir points at <main>/.git, whose parent is the main checkout. A bare
+# repo is its own root.
 common_dir="$("$GIT" rev-parse --git-common-dir 2>/dev/null || true)"
 if [ -z "$common_dir" ]; then
     exit 0 # not in a git repo — nothing to record, never block the golem
@@ -97,7 +98,30 @@ case "$common_dir" in
         common_dir="$(cd "$common_dir" 2>/dev/null && pwd -P || printf '%s' "$common_dir")"
         ;;
 esac
+# Inline twin of config.sh's golem_root_of_common_dir (#1585; this hook sources
+# nothing). A bare host's feed must land where the readers look: in srv/a.git, not
+# in the srv/ it shares with srv/b.git. Parity: tests/golem-notify/70-repo-key.sh.
 root="$("$DIRNAME" "$common_dir")"
+case "$common_dir" in
+    */.git | */.git/modules/*) ;;
+    *)
+        link=""
+        if [ -f "$root/.git" ]; then
+            IFS= read -r link <"$root/.git" || true
+            link="${link#gitdir: }"
+            link="${link%$'\r'}" # git accepts a CRLF .git file
+            case "$link" in
+                /*) ;;
+                *) link="$root/$link" ;;
+            esac
+        elif [ -d "$root/.git" ]; then
+            link="$root/.git"
+        fi
+        if [ -z "$link" ] || ! [ "$link" -ef "$common_dir" ]; then
+            root="$common_dir"
+        fi
+        ;;
+esac
 
 # Resolve the status dir the same single way the reader scripts do
 # (golem-status.sh / golem-gate-watch.sh / golem-inbox.sh all use config.sh's
