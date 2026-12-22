@@ -685,6 +685,7 @@ swift|@Test with two wrapped attributes marks the item|2|3|@Test(\n    "n"\n) @a
 swift|@Test with a closer in a string and a comment marks its item|2|3|@Test(\n    "a ) b", // see )\n    /* ) */ .x\n) func t() {\n    y()\n}
 swift|@Test with a multi-line string marks its item|2|3|@Test("""\n    a ) "b"\n    """) func t() {\n    y()\n}
 swift|@Test with an extended string marks its item|2|3|@Test(\n    #"a " )"#\n) func t() {\n    y()\n}
+swift|@Test with an extended multi-line string marks its item|2|3|@Test(#"""\n    a )"""\n    """#) func t() {\n    y()\n}
 swift|an XCTest function on the closing line is a test|2|3|@available(\n    iOS 17, *\n) func testIt() {\n    y()\n}
 swift|@available on a struct is a production unit|3|0|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
 swift|a modifier before a wrapped attribute is a production unit|3|0|public @available(\n    iOS 17, *\n) final class Foo {\n    y()\n}
@@ -711,6 +712,7 @@ rs|a backslash does not escape the end of a raw string|2|3|#[test] #[case(\n    
 rs|a comment between attributes does not hide the item|2|3|#[test] /* a */ #[allow(\n    dead_code\n)] /* b */ #[inline] fn t() {\n    y();\n}
 rs|an attribute inside a wrapped string is text|2|3|#[test] #[doc = "\n#[b(\n"] fn t() {\n    y();\n}
 rs|a wrapped cfg(test) with a comment left open after it is unchanged|3|0|#[cfg(\n    test\n)] /* a */ /* why\n*/\nmod t {\n    y();\n}
+rs|a wrapped cfg(test) marks a macro block|2|5|#[cfg(\n    test\n)] proptest! {\n    y();\n}
 rs|cfg(test) after a wrapped attribute marks its item|2|5|#[allow(\n    dead_code\n)] #[cfg(test)] mod t {\n    y();\n}
 rs|a commented-out attribute does not hide the next one|2|5|/*\n#[cfg(\n*/\n#[cfg(\n    test\n)] mod t {\n    y();\n}
 rs|cfg_attr is a production unit|3|0|#[cfg_attr(\n    unix,\n    inline\n)] fn t() {\n    y();\n}
@@ -718,4 +720,17 @@ rs|cfg(test) on an import marks nothing after it|2|0|#[cfg(test)] #[allow(\n    
 rs|cfg(test) on a macro block marks that block only|2|5|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}
 rs|a wrapped attribute with its item on the next line is unchanged|2|6|#[cfg(test)] #[allow(\n    dead_code\n)]\nfn t() {\n    y();\n}
 EOF
+
+    # A long run of # inside an open attribute reads in linear time. Trying the
+    # run from each of its positions took the bash fallback over 10 seconds.
+    f="$d/hashes.rs"
+    {
+        command printf '#[a('
+        command printf '%040000d' 0 | command tr 0 '#'
+        command printf '\nfn b() {\n}\n'
+    } >"$f"
+    list="$(list_of "$f")"
+    local start="$SECONDS"
+    assert_fires "$list" file-length "1 top-level units" "rs: a long run of # is read (#1612)" DECOMP_LOC_WARN=1
+    assert_true "[ $((SECONDS - start)) -lt 8 ]" "rs: a long run of # is read in linear time (#1612)"
 }

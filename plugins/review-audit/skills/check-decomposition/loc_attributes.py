@@ -91,12 +91,13 @@ ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
 # attribute, or a Swift word with the parenthesis that opens its arguments. Then
 # the tokens inside the attribute, and the rest of an ordinary string. A Rust
 # character literal is a token only when it quotes one of the others: `'('`. The
-# `r` of a Rust raw string is part of its token: no backslash escapes in there.
+# `r` of a Rust raw string is part of its token: no backslash escapes in there. A
+# run of `#` is tried from its start only, or a long one takes quadratic time.
 ATTR_LEAD_RE = {
     "rs": re.compile(r"[ \t]*#\["),
     "swift": re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*\(?"),
 }
-ATTR_TOKEN_RE = re.compile(r'"""|r?#*"|//|/\*|[()\[\]]|\'\\?[()\[\]"]\'')
+ATTR_TOKEN_RE = re.compile(r'"""|r#*"|(?<!#)#*"|//|/\*|[()\[\]]|\'\\?[()\[\]"]\'')
 STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
 # A block comment between two attributes, or between one and its item.
 ATTR_GAP_RE = re.compile(r"[ \t]*/\*.*?\*/")

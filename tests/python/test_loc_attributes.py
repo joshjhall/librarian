@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from types import ModuleType
 
 import pytest
@@ -213,6 +214,14 @@ def test_read_attributes_opening_line(
     la: ModuleType, lang: str, src: str, want: dict[int, int]
 ) -> None:
     assert la.read_attributes(src.split("\n"), lang, None)[1] == want
+
+
+def test_fold_attributes_reads_a_long_hash_run_in_linear_time(la: ModuleType) -> None:
+    # Takes milliseconds. Trying the run from each of its positions took over 10 s.
+    lines = ["#[a(" + "#" * 200_000]
+    start = time.perf_counter()
+    assert la.fold_attributes(lines, "rs", None) == lines
+    assert time.perf_counter() - start < 3
 
 
 def test_fold_attributes_restarts_at_a_header(la: ModuleType) -> None:

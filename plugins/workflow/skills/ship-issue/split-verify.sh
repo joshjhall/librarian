@@ -161,7 +161,7 @@ awk_lib() {
     # (the column its line starts at) and fold_close, where a backslash stands for
     # the end of a string with escapes.
     # Read content (blank and comment counts) from the original line.
-    function fold_line(line, lang, i,   rest, tok, text, n, was_open, opener, col) {
+    function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col) {
         fold_done = 0
         if (lang != "rs" && lang != "swift") return line
         opener = (lang == "swift") ? "@" : "#["
@@ -185,8 +185,17 @@ awk_lib() {
                 rest = substr(rest, n + 1)
                 fold_close = ""
             } else if (fold_depth) {
-                n = match(rest, /"""|r?#*"|\/\/|\/\*|[][()]|\047\\?[][()"]\047/)
+                n = match(rest, /"""|"|\/\/|\/\*|[][()]|\047\\?[][()"]\047/)
                 tok = n ? substr(rest, n, RLENGTH) : ""
+                if (tok ~ /^"/) {
+                    # The r and # that lead a raw string are part of its token.
+                    # Read back from the quote: a pattern that starts with the
+                    # run of # takes quadratic time on a long one.
+                    k = n
+                    while (k > 1 && substr(rest, k - 1, 1) == "#") k--
+                    if (k > 1 && substr(rest, k - 1, 1) == "r") k--
+                    if (k < n) { tok = substr(rest, k, n - k + 1); n = k }
+                }
                 text = n ? substr(rest, 1, n - 1) : rest
                 gsub(/[ \t\r]+/, "", text)
                 fold_head = fold_head text
