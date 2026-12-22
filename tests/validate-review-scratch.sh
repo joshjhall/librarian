@@ -31,7 +31,7 @@
 #   legacy owned / foreign / unknown   -> test_remove_takes_a_legacy_dir_only_on_proof
 #   legacy dir of a clone, bad ids     -> test_remove_spares_a_clones_legacy_dir
 #   legacy dir with submodule entries  -> test_remove_ignores_submodule_entries_in_a_legacy_diff
-#   legacy dir, inherited env / no repo -> test_legacy_ownership_reads_only_the_named_repo
+#   legacy dir, env / no repo / partial -> test_legacy_ownership_reads_only_the_named_repo
 #   no repo / linked key dir           -> test_an_unusable_repo_key_fails_loud
 #
 # Every run uses a sandboxed HOME; the real cache is never touched.
@@ -679,6 +679,22 @@ test_legacy_ownership_reads_only_the_named_repo() {
     assert_exit 1 "$RC" "a refused legacy dir makes remove exit 1"
     assert_contains "$OUT" "nothing in it proves" "a --root that is no repo leaves ownership unknown"
     assert_true "[ -d '$LEGACY/golem-103' ]" "that legacy dir survives"
+
+    # A partial clone fetches a missing blob when asked for its full id. Its
+    # remote holds these; the clone itself must not count as holding them.
+    local partial="$SANDBOX/partial" new
+    g -C "$REPO_A" config uploadpack.allowFilter true
+    g -C "$REPO_A" config uploadpack.allowAnySHA1InWant true
+    g clone -q --no-checkout --filter=blob:none "file://$REPO_A" "$partial"
+    legacy golem-104 -
+    g -C "$REPO_A" diff --full-index HEAD~1 HEAD >"$LEGACY/golem-104/diff.txt"
+    rs bash "$RS" remove --issue 104 --root "$partial"
+    assert_contains "$OUT" "refusing to remove $LEGACY/golem-104: it is a legacy unqualified dir holding another repo's diff" \
+        "blobs only the promisor remote has are not this clone's"
+    assert_true "[ -d '$LEGACY/golem-104' ]" "the dir survives a partial clone's teardown"
+    # Control: without the guard the same query does fetch the blob.
+    new="$(g -C "$REPO_A" rev-parse HEAD:f.txt)"
+    assert_true "g -C '$partial' cat-file -e '$new^{blob}'" "the fixture can lazy-fetch"
 }
 
 test_an_unusable_repo_key_fails_loud() {

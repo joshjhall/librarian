@@ -205,8 +205,10 @@ legacy_owner() {
     done <"$diff"
     [ -n "$_new_seen" ] || return 2
     (_repo_root_git -C "$_repo" rev-parse --git-dir) >/dev/null 2>&1 || return 2
+    # No transport: in a partial clone, asking for a missing full-length id would
+    # fetch it, and so turn a foreign blob into one this repo holds.
     for _oid in $_oids; do
-        (_repo_root_git -C "$_repo" cat-file -e "$_oid^{blob}") >/dev/null 2>&1 || return 1
+        (GIT_ALLOW_PROTOCOL=none _repo_root_git -C "$_repo" cat-file -e "$_oid^{blob}") >/dev/null 2>&1 || return 1
     done
     return 0
 }
