@@ -168,18 +168,27 @@ read_record() {
     }
 }
 
-TMP="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-record.XXXXXX")" || {
-    command printf 'prepush-record: cannot create a temp directory\n' >&2
+fail() {
+    command printf 'prepush-record: not recorded: %s\n' "$1" >&2
     exit 1
 }
+
+# refuse <reason> — exit 1 before the two commands part ways: `covers` gives its
+# reason on stdout, `write` on stderr.
+refuse() {
+    [ "$CMD" = covers ] || fail "$1"
+    command printf '%s\n' "$1"
+    exit 1
+}
+
+TMP="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-record.XXXXXX" 2>/dev/null)" ||
+    refuse "cannot create a temp directory"
 trap 'command rm -rf "$TMP"' EXIT
 REC_PATHS="$TMP/recorded"
 WANT="$TMP/want"
 # A list cut short here would read as covered.
-command awk 'NF' "$PATHS" | LC_ALL=C command sort -u >"$WANT" || {
-    command printf 'prepush-record: cannot build the path list\n'
-    exit 1
-}
+command awk 'NF' "$PATHS" | LC_ALL=C command sort -u >"$WANT" ||
+    refuse "cannot build the path list"
 
 if [ "$CMD" = covers ]; then
     if ! read_record; then
@@ -211,11 +220,6 @@ if [ "$CMD" = covers ]; then
 fi
 
 # --- write -----------------------------------------------------------------------
-fail() {
-    command printf 'prepush-record: not recorded: %s\n' "$1" >&2
-    exit 1
-}
-
 # Drop records whose branch is gone. First, because a stale `x` blocks `x/y`.
 if net ls-remote "$REMOTE" 'refs/heads/*' "$REF_PREFIX*" >"$TMP/refs" 2>/dev/null; then
     stale=()

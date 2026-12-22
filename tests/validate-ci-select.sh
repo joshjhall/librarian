@@ -481,6 +481,18 @@ test_a_cut_short_path_list_is_full() {
     assert_contains "$out" "cannot build the changed-path list" "naming why"
 }
 
+test_an_unwritable_path_list_is_full() {
+    # /dev/full opens for writing and then refuses every byte. Linux only.
+    [ -c /dev/full ] || {
+        skip_test "no /dev/full on this platform"
+        return
+    }
+    local out
+    out="$(pr_sel "$MAIN" "$PR" --out /dev/full)"
+    assert_contains "$out" "mode=full" "legs cannot narrow on a list that was not written"
+    assert_contains "$out" "cannot write the changed-path list" "naming why"
+}
+
 test_record_never_downgrades_a_full_verdict() {
     put_record "$GH_HEAD" full x
     assert_contains "$(rec_sel "$GH_HEAD")" "mode=full" "a .github change still runs full"
@@ -564,6 +576,7 @@ run_test test_usage_errors_exit_2 "usage: a malformed invocation exits 2"
 run_test test_covering_record_is_prepush "record (#1606): a pre-push pass on this head skips the legs"
 run_test test_any_doubt_about_the_record_is_narrowed "record: any doubt runs narrowed, as before"
 run_test test_a_cut_short_path_list_is_full "a changed-path list that may be cut short is full"
+run_test test_an_unwritable_path_list_is_full "a changed-path list that cannot be written is full"
 run_test test_record_never_downgrades_a_full_verdict "record: never downgrades a full verdict"
 run_test test_workflow_wires_the_prepush_mode "record: ci.yml and both readers agree on the mode"
 run_test test_label_workflow_reads_a_prepush_run_as_not_full "record: the label workflow's own jq re-runs a prepush run"

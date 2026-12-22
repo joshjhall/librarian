@@ -121,6 +121,46 @@ test_a_cut_short_path_list_is_not_covered() {
     assert_contains "$out" "rc=1" "nor is it recorded"
 }
 
+test_an_unreadable_recorded_list_is_not_covered() {
+    # `covers` sorts its own list first and the recorded one second.
+    local out
+    write feature/x "$SHA1" narrowed "$AB" >/dev/null
+    command mkdir -p "$SANDBOX/sort2"
+    command printf '#!/usr/bin/env bash\n[ ! -e "%s" ] || exit 2\n: >"%s"\nexec "%s" "$@"\n' \
+        "$SANDBOX/sort2/used" "$SANDBOX/sort2/used" "$(command -v sort)" >"$SANDBOX/sort2/sort"
+    command chmod +x "$SANDBOX/sort2/sort"
+    out="$(PATH="$SANDBOX/sort2:$PATH" covers feature/x "$SHA1" "$AB")"
+    assert_contains "$out" "rc=1" "a recorded list that cannot be read does not cover"
+    assert_contains "$out" "cannot read the recorded paths" "and the reason says so"
+}
+
+# streams <cmd> <env assignment> — run <cmd> with one setup step broken, and
+# leave its stdout and stderr in $SANDBOX/so and $SANDBOX/se.
+streams() {
+    local extra=""
+    [ "$1" = covers ] || extra=1
+    env "${GIT_SCRUB[@]/#/-u}" "$2" "$REAL_BASH" "$RECORD" "$1" --remote origin --branch feature/x \
+        --sha "$SHA1" --paths "$A" --root "$R" ${extra:+--scope full} >"$SANDBOX/so" 2>"$SANDBOX/se" || :
+}
+
+test_a_setup_failure_reports_on_the_documented_stream() {
+    local env why
+    command mkdir -p "$SANDBOX/nosort"
+    command printf '#!/usr/bin/env bash\nexit 2\n' >"$SANDBOX/nosort/sort"
+    command chmod +x "$SANDBOX/nosort/sort"
+    for env in "TMPDIR=$SANDBOX/absent" "PATH=$SANDBOX/nosort:$PATH"; do
+        case "$env" in
+            TMPDIR=*) why="cannot create a temp directory" ;;
+            *) why="cannot build the path list" ;;
+        esac
+        streams covers "$env"
+        assert_equals "$why" "$(command cat "$SANDBOX/so")" "covers: '$why' is the one stdout line"
+        streams write "$env"
+        assert_equals "" "$(command cat "$SANDBOX/so")" "write: nothing on stdout"
+        assert_contains "$(command cat "$SANDBOX/se")" "not recorded: $why" "write: '$why' is on stderr"
+    done
+}
+
 test_malformed_record_is_not_covered() {
     local c out
     # A branch commit parked on the record ref: right place, not a record.
@@ -242,6 +282,8 @@ test_usage_errors_exit_2() {
 run_test test_round_trip "round trip: write, then covers from another clone"
 run_test test_doubt_is_not_covered "covers: wrong SHA, missing path, no record, empty list, dead remote are all 1"
 run_test test_a_cut_short_path_list_is_not_covered "covers and write: a path list cut short is 1"
+run_test test_an_unreadable_recorded_list_is_not_covered "covers: a recorded list that cannot be read is 1"
+run_test test_a_setup_failure_reports_on_the_documented_stream "covers and write: a setup failure is on the documented stream"
 run_test test_malformed_record_is_not_covered "covers: a malformed or forged-looking record is 1"
 run_test test_full_scope_covers_everything "covers: a full pass covers any path"
 run_test test_a_new_record_replaces_the_old_one "write: a new record carries no coverage from an earlier SHA"
