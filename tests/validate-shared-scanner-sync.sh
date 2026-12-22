@@ -29,23 +29,22 @@
 #
 # `normalize` below strips leading whitespace. In awk and bash that is free —
 # indentation is not semantic, and the copies genuinely nest at different depths.
-# In PYTHON INDENTATION IS SEMANTIC, so the strip can hide a real divergence:
+# In PYTHON INDENTATION IS SEMANTIC, so the strip would hide a real divergence:
 #
-#     def f():          def f():
-#         if x:         if x:
-#             return 1  return 1
+#     for n in rows:        for n in rows:
+#         if hit(n):            if hit(n):
+#             return n              return n
+#     return 0                  return 0
 #
-# Those two bodies normalize to identical text. The first is valid and the second
-# is a SyntaxError — and a subtler pair (a `return` inside vs. outside a loop)
-# would be two different working behaviors comparing equal.
+# Those two bodies trim to identical text and are different working behaviors:
+# the second gives up on the first row. So a `.py` member goes through
+# `normalize_py`, which keeps leading whitespace (#1619). Until then this gate
+# trimmed Python too, and passed on exactly that edit.
 #
-# The rule that closes this: a `# >>> shared:*-py` region contains only
-# COLUMN-ZERO definitions — `def`s, classes, module-level table literals — never
-# an indented fragment of a function body. Every line's canonical indent is then
-# already 0 relative to the region, so the strip removes nothing meaningful, and
-# an indentation change INSIDE a shared def still alters the line sequence. Both
-# copies are also parsed by Python itself on every run, so a region that violated
-# the rule would fail loudly rather than silently compare equal.
+# Keeping it needs both copies at the SAME depth, and this rule provides that: a
+# `# >>> shared:*-py` region contains only COLUMN-ZERO definitions — `def`s,
+# classes, module-level table literals — never an indented fragment of a
+# function body. test_py_regions_start_at_column_zero pins the opening line.
 # ---------------------------------------------------------------------------
 #
 # They cannot share a sourced library: CLAUDE_PLUGIN_ROOT is plugin-scoped, the
@@ -63,9 +62,10 @@
 # triples (SHARED_PAIRS below). For each region of each pair it extracts both
 # copies, normalizes each to its ordered sequence of non-blank, trimmed lines,
 # and asserts the sequences are identical. Trimming leading whitespace is
-# deliberate: the copies nest the regions at different indent depths (inside a
-# `while`/`if` in one file, at top level or inside a function in the other), so
-# the bodies are byte-identical only after indentation is stripped — the
+# deliberate for the SHELL pairs (Python keeps it, above): the copies nest the
+# regions at different indent depths (inside a `while`/`if` in one file, at top
+# level or inside a function in the other), so the bodies are byte-identical
+# only after indentation is stripped — the
 # regexes, evidence strings, AND their order are the invariant. The comparison
 # is an ordered multiset (NOT `sort -u`): deduplicating or sorting would let a
 # duplicated or reordered line slip through undetected.
@@ -259,7 +259,8 @@ extract_shared_multi() {
 }
 
 # Normalize to the ordered sequence of non-blank, trimmed lines. Trimming
-# collapses the indentation difference between the two nesting depths. Order and
+# collapses the indentation difference between the two nesting depths, so this is
+# for SHELL/AWK source only; Python goes through normalize_py. Order and
 # duplicates are preserved (no sort, no -u), so the comparison is a true
 # ordered-multiset equality: a reordered, duplicated, or dropped line all
 # surface as drift, not just a changed evidence string.
@@ -268,6 +269,22 @@ normalize() {
         { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
         $0 != "" { print }
     '
+}
+
+# normalize_py — normalize for PYTHON source: leading whitespace is KEPT, because
+# there it decides which block a line belongs to (#1619).
+normalize_py() {
+    command awk '{ sub(/[[:space:]]+$/, "") } $0 != "" { print }'
+}
+
+# region_text MEMBER REGION — REGION's comparable text: reassembled across
+# MEMBER, then normalized by the member's LANGUAGE. Keyed on the file extension,
+# not the region name: `py-public-symbols` is a bash region about Python.
+region_text() {
+    case "$1" in
+        *.py) extract_shared_multi "$1" "$2" | normalize_py ;;
+        *) extract_shared_multi "$1" "$2" | normalize ;;
+    esac
 }
 
 # sentinel_count NEEDLE FILE — occurrences of the fixed string NEEDLE in FILE.
@@ -325,8 +342,9 @@ label_for_multi() {
 
 # assert_region_synced CANONICAL_MEMBER DUPLICATE_MEMBER REGION — both copies of
 # REGION are present (one open + one close sentinel across each MEMBER) and
-# byte-identical after normalization. Members are passed explicitly rather than
-# read from globals so the same assertion serves every pair in SHARED_PAIRS.
+# identical after region_text's per-language normalization. Members are passed
+# explicitly rather than read from globals so the same assertion serves every
+# pair in SHARED_PAIRS.
 #
 # Each member is a `+`-joined file list (a single path being the one-element
 # case), so a region may span several files on either side — reassembled in list
@@ -344,8 +362,8 @@ assert_region_synced() {
     assert_equals "1" "$(sentinel_count_multi "$close" "$duplicate_file")" "${dup_label}: one closing sentinel for ${region}"
 
     local canonical duplicate
-    canonical="$(extract_shared_multi "$canonical_file" "$region" | normalize)"
-    duplicate="$(extract_shared_multi "$duplicate_file" "$region" | normalize)"
+    canonical="$(region_text "$canonical_file" "$region")"
+    duplicate="$(region_text "$duplicate_file" "$region")"
 
     assert_not_empty "$canonical" "${can_label} ${region} region is non-empty (sentinels intact)"
     assert_not_empty "$duplicate" "${dup_label} ${region} region is non-empty (sentinels intact)"
@@ -594,6 +612,28 @@ test_detector_fires_on_py_region_drift() {
     assert_equals "detected" "$drift" "a one-line edit to pre-review-gates' copy is detected as drift against patterns.sh"
 }
 
+# assert_tamper_detected LABEL CANONICAL DUPLICATE TAMPERED — TAMPERED (an edited
+# DUPLICATE) differs from CANONICAL, and only because of the edit: the untampered
+# pair must match, and the edit must have landed. Plain-bash comparison, never
+# assert_true, whose eval would execute the source under test.
+assert_tamper_detected() {
+    local label="$1" canonical="$2" duplicate="$3" tampered="$4"
+    local baseline="differs" tamper_took="no" drift="none"
+
+    assert_not_empty "$canonical" "${label}: canonical extract is non-empty"
+    assert_not_empty "$duplicate" "${label}: duplicate extract is non-empty"
+    assert_not_empty "$tampered" "${label}: tampered extract is non-empty"
+
+    [ "$canonical" = "$duplicate" ] && baseline="matches"
+    assert_equals "matches" "$baseline" \
+        "${label}: the untampered pair matches (tamper is the only variable)"
+    [ "$duplicate" != "$tampered" ] && tamper_took="yes"
+    assert_equals "yes" "$tamper_took" \
+        "${label}: the tamper actually changed the region (the targeted line is present)"
+    [ "$canonical" != "$tampered" ] && drift="detected"
+    assert_equals "detected" "$drift" "${label}: the edit is detected as drift"
+}
+
 # The detector FIRES on drift in the THIRD pair's regions (#695) — the
 # check-decomposition <-> ship-issue/sizing LOC engine. Shaped as a genuine
 # CROSS-FILE comparison like the py-public-symbols fixture above: the tamper is
@@ -621,18 +661,11 @@ test_detector_fires_on_py_region_drift() {
 # Comparison is plain bash, NOT assert_true — the regions hold shell
 # metacharacters that assert_true's eval would execute.
 test_detector_fires_on_loc_region_drift() {
-    local canonical duplicate tampered baseline tamper_took drift
+    local canonical duplicate tampered
 
     # --- region 1: loc-helpers-awk ------------------------------------------
     canonical="$(extract_shared "$DECOMP_PATTERNS" loc-helpers-awk | normalize)"
     duplicate="$(extract_shared "$SIZING" loc-helpers-awk | normalize)"
-
-    assert_not_empty "$canonical" "check-decomposition loc-helpers-awk extract is non-empty"
-    assert_not_empty "$duplicate" "sizing loc-helpers-awk extract is non-empty"
-
-    baseline="differs"
-    [ "$canonical" = "$duplicate" ] && baseline="matches"
-    assert_equals "matches" "$baseline" "the untampered loc-helpers-awk pair matches (tamper is the only variable)"
 
     # The tamper targets the `is_comment` py/sh arm — the line that decides what
     # counts as a comment and therefore what production LOC IS. Matched on the
@@ -644,38 +677,15 @@ test_detector_fires_on_loc_region_drift() {
     # string is dialect-neutral.
     tampered="$(extract_shared "$SIZING" loc-helpers-awk |
         command sed 's/if (lang == "js" || lang == "ts" || lang == "rs" || lang == "go" || lang == "swift") return line ~/if (0) return line ~/' | normalize)"
-    assert_not_empty "$tampered" "tampered loc-helpers-awk extract is non-empty (extract still works)"
-
-    tamper_took="no"
-    [ "$duplicate" != "$tampered" ] && tamper_took="yes"
-    assert_equals "yes" "$tamper_took" "the tamper actually changed the region (the is_comment py/sh arm is present)"
-
-    drift="none"
-    [ "$canonical" != "$tampered" ] && drift="detected"
-    assert_equals "detected" "$drift" "a one-line edit to sizing's loc-helpers copy is detected as drift"
+    assert_tamper_detected "loc-helpers-awk" "$canonical" "$duplicate" "$tampered"
 
     # --- region 2: loc-measure-awk ------------------------------------------
     canonical="$(extract_shared "$DECOMP_PATTERNS" loc-measure-awk | normalize)"
     duplicate="$(extract_shared "$SIZING" loc-measure-awk | normalize)"
 
-    assert_not_empty "$canonical" "check-decomposition loc-measure-awk extract is non-empty"
-    assert_not_empty "$duplicate" "sizing loc-measure-awk extract is non-empty"
-
-    baseline="differs"
-    [ "$canonical" = "$duplicate" ] && baseline="matches"
-    assert_equals "matches" "$baseline" "the untampered loc-measure-awk pair matches (tamper is the only variable)"
-
     tampered="$(extract_shared "$SIZING" loc-measure-awk |
         command sed 's/production = total - blank - comment - (tf ? 0 : test_excluded)/production = total/' | normalize)"
-    assert_not_empty "$tampered" "tampered loc-measure-awk extract is non-empty (extract still works)"
-
-    tamper_took="no"
-    [ "$duplicate" != "$tampered" ] && tamper_took="yes"
-    assert_equals "yes" "$tamper_took" "the tamper actually changed the region (the production subtraction is present)"
-
-    drift="none"
-    [ "$canonical" != "$tampered" ] && drift="detected"
-    assert_equals "detected" "$drift" "a one-line edit to sizing's loc-measure copy is detected as drift"
+    assert_tamper_detected "loc-measure-awk" "$canonical" "$duplicate" "$tampered"
 }
 
 # The detector FIRES on drift in this pair's BASH-SOURCE regions (#724, #844) —
@@ -978,11 +988,11 @@ test_detector_fires_on_segmenter_region_drift() {
 # the tamper. Without it a broken extract returning empty for one side would make
 # BOTH branches report "detected" and the fixture would pass vacuously.
 #
-# Comparison is plain bash, NOT assert_true: the regions hold Python source with
-# shell metacharacters (quotes, backslashes, parens) that assert_true's eval
-# would execute.
+# Each region is then tampered a second time by INDENTATION ALONE (#1619): one
+# level is stripped from every line. The trimmed texts must stay equal, which
+# proves the only difference left for the detector to see is leading whitespace.
 test_detector_fires_on_python_primary_drift() {
-    local region canonical duplicate tampered baseline tamper_took drift sed_expr
+    local region canonical duplicate tampered dedented sed_expr
 
     for region in $PY_REGIONS; do
         case "$region" in
@@ -1046,31 +1056,72 @@ test_detector_fires_on_python_primary_drift() {
                 ;;
         esac
 
-        canonical="$(extract_shared_multi "$DECOMP_PATTERNS_PY" "$region" | normalize)"
-        duplicate="$(extract_shared_multi "$SIZING_PY" "$region" | normalize)"
-
-        assert_not_empty "$canonical" "patterns.py ${region} extract is non-empty"
-        assert_not_empty "$duplicate" "sizing.py ${region} extract is non-empty"
-
-        baseline="differs"
-        [ "$canonical" = "$duplicate" ] && baseline="matches"
-        assert_equals "matches" "$baseline" \
-            "the untampered ${region} pair matches (tamper is the only variable)"
+        canonical="$(region_text "$DECOMP_PATTERNS_PY" "$region")"
+        duplicate="$(region_text "$SIZING_PY" "$region")"
 
         tampered="$(extract_shared_multi "$SIZING_PY" "$region" |
-            command sed "$sed_expr" | normalize)"
-        assert_not_empty "$tampered" "tampered ${region} extract is non-empty (extract still works)"
+            command sed "$sed_expr" | normalize_py)"
+        assert_tamper_detected "$region" "$canonical" "$duplicate" "$tampered"
 
-        tamper_took="no"
-        [ "$duplicate" != "$tampered" ] && tamper_took="yes"
-        assert_equals "yes" "$tamper_took" \
-            "the ${region} tamper actually changed the region (the targeted line is present)"
-
-        drift="none"
-        [ "$canonical" != "$tampered" ] && drift="detected"
-        assert_equals "detected" "$drift" \
-            "a one-line edit to sizing.py's ${region} copy is detected as drift"
+        dedented="$(extract_shared_multi "$SIZING_PY" "$region" |
+            command sed 's/^    //' | normalize_py)"
+        assert_equals "$(normalize <<<"$duplicate")" "$(normalize <<<"$dedented")" \
+            "${region}: the dedent tamper changes indentation and nothing else"
+        assert_tamper_detected "${region} (indentation only)" \
+            "$canonical" "$duplicate" "$dedented"
     done
+}
+
+# synced_verdict CANONICAL DUPLICATE REGION — what assert_region_synced prints,
+# then `verdict=failed` or `verdict=ok`. Run it in a `$( )`: the subshell keeps an
+# EXPECTED failure out of the calling test's own status.
+synced_verdict() {
+    TEST_STATUS=""
+    assert_region_synced "$1" "$2" "$3"
+    printf 'verdict=%s\n' "${TEST_STATUS:-ok}"
+}
+
+# The LIVE comparison treats indentation by language (#1619). Driven through
+# assert_region_synced itself, over real files: the fixture above normalizes its
+# own tampered text, so it would stay green if the live path went back to
+# trimming Python.
+#
+#   python — the reported edit: marked_block_end's final `return 0` moves into the
+#            loop above it, in ship-issue's copy only. Must fail, naming the region.
+#   shell  — one region at two nesting depths. Must pass, which is what the
+#            shell-side trim exists for.
+test_live_comparison_respects_indentation_by_language() {
+    local tmpdir member out
+
+    tmpdir="$(command mktemp -d)" || {
+        skip_test "mktemp unavailable"
+        return 0
+    }
+
+    # loc_attributes.py is the member's LAST file; swap in a copy of it.
+    assert_contains "${SIZING_PY##*+}" "/loc_attributes.py" "the member ends with loc_attributes.py"
+    member="${SIZING_PY%+*}+$tmpdir/loc_attributes.py"
+
+    command cp "${SIZING_PY##*+}" "$tmpdir/loc_attributes.py"
+    out="$(synced_verdict "$DECOMP_PATTERNS_PY" "$member" loc-attributes-py)"
+    assert_equals "verdict=ok" "$out" "an unedited copy of loc_attributes.py is in sync"
+
+    command awk '
+        /^def / { hit = ($0 ~ /^def marked_block_end\(/) }
+        hit && $0 == "    return 0" { $0 = "        return 0" }
+        { print }
+    ' "${SIZING_PY##*+}" >"$tmpdir/loc_attributes.py"
+    out="$(synced_verdict "$DECOMP_PATTERNS_PY" "$member" loc-attributes-py)"
+    assert_contains "$out" "shared:loc-attributes-py drifted" "an indent-only Python edit is named as drift"
+    assert_contains "$out" "verdict=failed" "an indent-only Python edit fails the gate"
+
+    printf '%s\n' '# >>> shared:depth-probe' 'if x; then' '    y' 'fi' \
+        '# <<< shared:depth-probe' >"$tmpdir/flat.sh"
+    command sed 's/^/        /' "$tmpdir/flat.sh" >"$tmpdir/nested.sh"
+    out="$(synced_verdict "$tmpdir/flat.sh" "$tmpdir/nested.sh" depth-probe)"
+    assert_equals "verdict=ok" "$out" "shell copies differing only in nesting depth are in sync"
+
+    command rm -rf "$tmpdir"
 }
 
 # Every region registered for the Python pair has a tamper case, and vice versa.
@@ -1131,7 +1182,7 @@ test_py_regions_and_tampers_agree() {
 # tamper. Without it a broken extract returning empty for one side would make
 # BOTH branches report "detected" and the fixture would pass vacuously.
 test_detector_fires_on_multifile_member_drift() {
-    local canonical duplicate tampered baseline tamper_took drift
+    local canonical duplicate tampered
     local first_file second_file untouched_before untouched_after
 
     # bundle-seam-py lives in prose_spec.py — the SECOND file of the member.
@@ -1140,16 +1191,8 @@ test_detector_fires_on_multifile_member_drift() {
     assert_not_empty "$first_file" "the duplicate member has a first file"
     assert_not_empty "$second_file" "the duplicate member has a second file (it is genuinely multi-file)"
 
-    canonical="$(extract_shared_multi "$DECOMP_PATTERNS_PY" bundle-seam-py | normalize)"
-    duplicate="$(extract_shared_multi "$SIZING_PY" bundle-seam-py | normalize)"
-
-    assert_not_empty "$canonical" "canonical member reassembles bundle-seam-py"
-    assert_not_empty "$duplicate" "duplicate member reassembles bundle-seam-py"
-
-    baseline="differs"
-    [ "$canonical" = "$duplicate" ] && baseline="matches"
-    assert_equals "matches" "$baseline" \
-        "the untampered multi-file member matches (tamper is the only variable)"
+    canonical="$(region_text "$DECOMP_PATTERNS_PY" bundle-seam-py)"
+    duplicate="$(region_text "$SIZING_PY" bundle-seam-py)"
 
     # The region really does live in the SECOND file, not the first. Without
     # this the fixture could be tampering the first file and proving nothing
@@ -1162,18 +1205,9 @@ test_detector_fires_on_multifile_member_drift() {
     # per-region fixture targets — a fixed string, since BSD sed reads a BRE
     # `\|` as a literal (#679).
     tampered="$(extract_shared_multi "$SIZING_PY" bundle-seam-py |
-        command sed 's/                "line (an extracted concept with no index line is an orphan)"/                "line (optional)"/' | normalize)"
-    assert_not_empty "$tampered" "tampered multi-file extract is non-empty (reassembly still works)"
-
-    tamper_took="no"
-    [ "$duplicate" != "$tampered" ] && tamper_took="yes"
-    assert_equals "yes" "$tamper_took" \
-        "the tamper actually changed the region (the anti-orphan clause is present)"
-
-    drift="none"
-    [ "$canonical" != "$tampered" ] && drift="detected"
-    assert_equals "detected" "$drift" \
-        "a one-line edit to ONE constituent file of a multi-file member is detected as drift (#772)"
+        command sed 's/                "line (an extracted concept with no index line is an orphan)"/                "line (optional)"/' | normalize_py)"
+    assert_tamper_detected "bundle-seam-py in ONE file of a multi-file member (#772)" \
+        "$canonical" "$duplicate" "$tampered"
 
     # The member's OTHER file is untouched by the tamper — this fixture mutates
     # exactly one constituent, which is what AC2 asks for.
@@ -1380,13 +1414,13 @@ test_split_member_handles_both_shapes() {
 }
 
 # The Python regions obey the column-zero rule stated in the header — the rule
-# that makes `normalize`'s whitespace strip safe for a language where
-# indentation is semantic.
+# that lets normalize_py compare absolute indentation: both copies sit at the
+# same depth.
 #
 # Asserted on BOTH copies: the pair could be internally consistent and still
 # both wrong, which the byte-identical drift check alone cannot see
 # ([[parity-gate-hides-shared-defect]]). Checked against the RAW extract, before
-# normalize — normalize is precisely what would erase the evidence.
+# either normalizer, so the check does not depend on which one a region gets.
 #
 # The property: every non-blank, non-continuation line in a shared Python region
 # starts at column 0 or is part of a def/class body, and the region never OPENS
@@ -1424,11 +1458,12 @@ run_test test_detector_fires_on_split_shape_region_drift "Drift detector fires a
 run_test test_split_shape_covers_every_segmenter_language "Split-shape keys and segmenter languages are the same set (#725)"
 run_test test_detector_fires_on_bash_region_drift "Drift detector fires across the bash-source regions: prose classification + lang table (#724, #844)"
 run_test test_detector_fires_on_python_primary_drift "Drift detector fires across every region of the Python-primary pair (#730)"
+run_test test_live_comparison_respects_indentation_by_language "Live comparison: Python indent drift fails, shell nesting depth passes (#1619)"
 run_test test_py_regions_and_tampers_agree "Every registered Python region has a tamper case, and vice versa (#730)"
 run_test test_split_member_handles_both_shapes "split_member handles single- and multi-file members (#772)"
 run_test test_multifile_reassembly_preserves_list_order "Multi-file reassembly preserves list order (#772)"
 run_test test_missing_constituent_is_detectable "A missing constituent file of a member is detectable (#772)"
 run_test test_detector_fires_on_multifile_member_drift "Drift detector fires when one constituent file of a multi-file member drifts (#772)"
-run_test test_py_regions_start_at_column_zero "Python regions open at column zero, so normalize's strip is safe (#730)"
+run_test test_py_regions_start_at_column_zero "Python regions open at column zero, so both copies compare at one depth (#730)"
 
 generate_report
