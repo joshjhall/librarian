@@ -47,6 +47,7 @@ reconstruct it afterwards.
 ||||||| parent of 0050b56 (docs(docs): record the #1537 handoff re-orientation costs)
 | 2026-12-21 | #1537 | 229942                      | 131            | 7   | skills, state file, diff, cycle 1   |
 | 2026-12-21 | #1537 | 176196                      | 100            | 3   | state file, skills, PR, protocols   |
+| 2026-12-22 | #1537 | 225858                      | 129            | 4   | state file, tally, ship protocols   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
