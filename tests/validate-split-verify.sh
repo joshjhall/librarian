@@ -1791,14 +1791,17 @@ test_py_nested_method_keeps_its_self_receiver() {
         "py: a deeper test before any first-level member still drops self (#1537)"
 
     # First level is measured PER CONTAINER: the second class indents by 8, the
-    # depth at which the first one nests.
+    # depth at which the first one nests. Its nested `make` keeps self only when
+    # 8, not the file-wide minimum of 4, is its first level.
     {
         command cat "$dir/before.py"
-        command printf '\n\nclass TestDeep:\n        def test_c(self):\n                assert 3\n'
+        command printf '\n\nclass TestDeep:\n        def test_c(self):\n                assert 3\n\n'
+        command printf '        class Inner:\n                def make(self):\n                        return 3\n'
     } >"$dir/before-two.py"
     {
         command cat "$dir/tests/test_ok.py"
         command printf '\n\ndef test_c():\n    assert 3\n'
+        command printf '\n\nclass Inner:\n    def make(self):\n        return 3\n'
     } >"$dir/tests/test_two.py"
     run_verify "$dir/before-two.py" "$dir/tests/test_two.py"
     assert_parity
