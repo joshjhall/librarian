@@ -527,6 +527,14 @@ test_a_worktree_and_its_main_checkout_agree() {
     assert_equals "$d" "$(val dir "$OUT")" "the main checkout reads the same dir"
     rs bash "$RS" remove --issue 91 --root "$REPO_A"
     assert_contains "$OUT" "removed=$d" "the main checkout removes it"
+
+    # From a submodule of that worktree, repo_root answers the WORKTREE, not the
+    # main checkout. A gitlink in the index is all git needs to see a submodule.
+    mk_repo "$wt/sm" sm
+    g -C "$wt" add sm 2>/dev/null
+    RS_CWD="$wt/sm" rs bash "$RS" init --issue 91
+    assert_equals "$BASE_A/solo-91" "$(val dir "$OUT")" \
+        "a submodule of a linked worktree keys by the main checkout"
 }
 
 # #1472: cycle 2, reading cycle 1's result back through `path`, still sees it as
@@ -711,6 +719,9 @@ test_an_unusable_repo_key_fails_loud() {
     assert_true "[ ! -e '$LEGACY/solo-96' ]" "no fallback to the shared root"
     rs bash "$RS" init --issue 96 --root relative
     assert_exit 2 "$RC" "a relative --root is refused"
+    rs bash "$RS" init --issue 96 --root
+    assert_exit 2 "$RC" "a --root with no value is refused"
+    assert_contains "$OUT" "--root requires a value" "the refusal names the flag"
 
     # A symlinked <repo-key> dir: the leaf is real, but it lives elsewhere.
     mk_repo "$SANDBOX/c" gamma

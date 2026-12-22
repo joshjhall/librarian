@@ -51,8 +51,8 @@
 # to it, so the writer in the worktree and the remover in the main checkout
 # agree). No resolvable repo is an error, never a fallback to the shared root.
 #
-# Inside a submodule that repo is the SUPERPROJECT (config.sh repo_root), so the
-# two share a key, here as in the session name; pass --root to separate them.
+# Inside a submodule that repo is the SUPERPROJECT's main checkout, so the two
+# share a key; pass --root to separate them.
 #
 # A LEGACY unqualified `<gid>/` is never read by init/path. `remove` deletes it
 # only when the review diff saved in it points to this repo (its stamp names no
@@ -144,6 +144,15 @@ _root="$HOME/.cache/librarian-review"
 if [ -z "$_repo" ]; then
     _repo="$(repo_root)" || _repo=""
     [ -n "$_repo" ] || die "cannot resolve the repo from '$PWD'; run inside the repo or pass --root"
+    # From inside a submodule repo_root answers the superproject's WORKING TREE,
+    # which can itself be a linked worktree (or a submodule). Both have a `.git`
+    # FILE, so climb until the answer is a main checkout or stops changing.
+    while [ -f "$_repo/.git" ]; do
+        _next="$(cd "$_repo" && repo_root)" || _next=""
+        [ -n "$_next" ] || die "cannot resolve the main checkout of '$_repo'; pass --root"
+        [ "$_next" != "$_repo" ] || break
+        _repo="$_next"
+    done
 fi
 # golem_repo_id's alphabet is [A-Za-z0-9_-], so the key is one safe segment.
 _key="$(golem_repo_id "$_repo")" || _key=""
