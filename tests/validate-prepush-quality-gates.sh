@@ -481,6 +481,18 @@ test_a_run_with_a_skipped_gate_is_not_recorded() {
     assert_equals "" "$(record)" "a lost skip log is not read as no skips"
 }
 
+test_an_unreadable_skip_list_is_not_recorded() {
+    # Only record_pass's skip filter runs awk with SKIPS_OK in its environment.
+    command mkdir -p "$SANDBOX/badawk"
+    command printf '#!/bin/sh\n[ -z "${SKIPS_OK:-}" ] || exit 2\nexec "%s" "$@"\n' "$(command -v awk)" >"$SANDBOX/badawk/awk"
+    command chmod +x "$SANDBOX/badawk/awk"
+    skip_stub "Shell lint (shellcheck)"
+    push_hook rec "$SANDBOX/skip-stub.sh" "$NEW_REF" PATH="$SANDBOX/badawk:$PATH"
+    assert_equals "0" "$HOOK_RC" "a failed skip filter does not fail the push"
+    assert_equals "" "$(record)" "but the pass is not recorded"
+    assert_contains "$HOOK_OUT" "cannot read which gates were skipped" "and the hook says why"
+}
+
 test_skips_ok_names_real_stages() {
     local list label n=0
     list="$(command awk '/^SKIPS_OK="/ { inb = 1; sub(/^SKIPS_OK="/, "") } inb { e = sub(/"$/, ""); print; if (e) exit }' "$WRAPPER")"
@@ -595,6 +607,7 @@ run_test test_a_follow_up_push_records_only_its_own_paths "record: a follow-up p
 run_test test_a_rewritten_push_drops_the_old_record "record: a rewritten push drops the old record"
 run_test test_only_branches_are_recorded "record: a tag push records nothing"
 run_test test_a_run_with_a_skipped_gate_is_not_recorded "record: none when a gate skipped"
+run_test test_an_unreadable_skip_list_is_not_recorded "record: a failed skip filter is not read as no skips"
 run_test test_two_new_branches_keep_both_records "record: two new branches in one push both keep theirs"
 run_test test_a_forced_smoke_run_is_not_recorded "record: a forced smoke tier leaves none"
 run_test test_skips_ok_names_real_stages "record: every SKIPS_OK label is a real stage"

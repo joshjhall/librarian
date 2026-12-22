@@ -1262,8 +1262,9 @@ test_node_absent_branch_reports_its_skip() {
             eval "$(command sed -n "/^note_skip_in_step_summary() {/,/^}/p" "$1")"
             eval "$(command sed -n "/^run_stage() {/,/^}/p" "$1")"
             SCRIPT_DIR="$2"
+            _skip_log="$4"
             eval "$(command sed -n "/^if command -v node /,/^fi$/p" "$3")"
-        ' _ "$RUN_ALL" "$SCRIPT_DIR" "$node_src" 2>&1 || true)"
+        ' _ "$RUN_ALL" "$SCRIPT_DIR" "$node_src" "$sb/node-skips" 2>&1 || true)"
 
     assert_contains "$out" "[SKIP] Manifest validation" \
         "the node-absent branch was genuinely taken (no node on the stub PATH)"
@@ -1273,6 +1274,9 @@ test_node_absent_branch_reports_its_skip() {
         "the node-absent skip reaches the run page like every other skip (#741)"
     assert_contains "$written" "Workflow helper unit tests" \
         "BOTH node-dependent stages are reported, not just the first"
+    assert_equals "Manifest validation
+Workflow helper unit tests" "$(command cat "$sb/node-skips" 2>/dev/null || true)" \
+        "both are in the skip log, so the pre-push hook records no pass (#1606)"
 }
 
 # --- Registration ------------------------------------------------------------

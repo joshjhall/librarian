@@ -105,7 +105,8 @@ _skips_header_written=""
 _skip_log="${LIBRARIAN_SKIP_LOG:-}"
 unset LIBRARIAN_SKIP_LOG
 
-# Append one skipped stage to the GitHub run-page summary. No-op off GitHub.
+# Append one skipped stage to LIBRARIAN_SKIP_LOG when it is set, and to the
+# GitHub run-page summary when on GitHub.
 #
 # Failures are absorbed with `|| true`: the summary is a REPORTING nicety, and a
 # read-only or full $GITHUB_STEP_SUMMARY must never turn a skipped stage into a
@@ -136,6 +137,13 @@ unset LIBRARIAN_SKIP_LOG
 # local run returns before touching the flag. tests/validate-skip-visibility.sh
 # pins it — deliberately slicing the function WITHOUT the initialisation.
 note_skip_in_step_summary() {
+    # The skip log comes first: it is wanted off GitHub too, and every skip path
+    # calls this function, including the node-absent one in 30-scanners.sh.
+    # `:-` for the sliced copies, as for the flag below.
+    # A failed write turns the log into a DIRECTORY: the reader must not see
+    # "no skips", and a later skip must not recreate the file without this one.
+    [ -z "${_skip_log:-}" ] || printf '%s\n' "$1" 2>/dev/null >>"$_skip_log" ||
+        { rm -f "$_skip_log" && mkdir "$_skip_log"; } 2>/dev/null || :
     [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
     if [ -z "${_skips_header_written:-}" ]; then
         _skips_header_written=1
@@ -176,11 +184,6 @@ run_stage() {
     elif [ "$_rc" -eq "$SKIP_EXIT_CODE" ]; then
         printf '[SKIP] %s — did not run (%ss)\n' "$label" "$_elapsed"
         note_skip_in_step_summary "$label"
-        # `:-` for the sliced copies, as for failed_stages below.
-        # A failed write turns the log into a DIRECTORY: the reader must not see
-        # "no skips", and a later skip must not recreate the file without this one.
-        [ -z "${_skip_log:-}" ] || printf '%s\n' "$label" 2>/dev/null >>"$_skip_log" ||
-            { rm -f "$_skip_log" && mkdir "$_skip_log"; } 2>/dev/null || :
     else
         printf '[FAIL] %s (%ss)\n' "$label" "$_elapsed"
         rc=1

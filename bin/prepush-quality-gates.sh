@@ -92,8 +92,10 @@ tested_head="$(clean_head)"
 
 # SKIPS_OK — stages whose skip does not stop a pass being recorded, one label per
 # line exactly as tests/shards/ spells it. The first two skip in CI's own legs as
-# well. agnix is best-effort there: a failed install skips the gate and CI stays
-# green. Any other skipped stage is one a CI leg would have run.
+# well. agnix is different: a CI leg normally does run it, so a pass from a box
+# without agnix gives up that early result, and only the full run before the merge
+# checks it. Accepted, since otherwise such a box could never record a pass. Any
+# other skipped stage is one a CI leg would have run.
 SKIPS_OK="repo-baseline pins agree with the containers build
 gitleaks config allowlist
 agnix error-free"
@@ -124,7 +126,10 @@ record_pass() {
     fi
     skipped="$(SKIPS_OK="$SKIPS_OK" command awk '
         BEGIN { n = split(ENVIRON["SKIPS_OK"], a, "\n"); for (i = 1; i <= n; i++) fine[a[i]] = 1 }
-        NF && !($0 in fine) && !seen[$0]++ { printf "%s%s", sep, $0; sep = "; " }' "$skip_log")"
+        NF && !($0 in fine) && !seen[$0]++ { printf "%s%s", sep, $0; sep = "; " }' "$skip_log")" || {
+        command printf 'quality-gates: pass not recorded for CI — cannot read which gates were skipped\n'
+        return 0
+    }
     if [ -n "$skipped" ]; then
         command printf 'quality-gates: pass not recorded for CI — did not run here: %s\n' "$skipped"
         return 0
