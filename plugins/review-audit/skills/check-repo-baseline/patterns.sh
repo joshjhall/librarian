@@ -313,14 +313,14 @@ BEFORE="($MESSAGE$MESSAGE_ARGS(\"([^\"\\\\]|\\\\.)*)?)[\$][(]"
 
 spoken() { # stdin minus the text it only prints; what that text feeds is kept
     # The shell runs a `$(...)` inside a message unless single quotes or a
-    # backslash protect it. Each one, innermost first, moves to the end as its own
-    # command. One with parentheses of its own has no known end, so everything
-    # after it counts as run. Backticks stay text: in a message they are nearly
-    # always markdown (run `just lint`).
+    # backslash protect it. Innermost first, each plain pair of parentheses is
+    # blanked, so that the `)` that ends a substitution is the next one, and each
+    # substitution moves to the end as its own command. Backticks stay text: in a
+    # message they are nearly always markdown (run `just lint`).
     # A quote left at the front never closed on its line, so it is all message.
     command sed -E -e "/$MESSAGE/!b" \
-        -e ':sub' -e "s/$BEFORE([^()]*)[)](.*)\$/\\1\\9;\\8/" -e 'tsub' \
-        -e "s/$BEFORE(.*)\$/\\8/" -e 't' \
+        -e ':sub' -e 's/([^$])[(]([^()]*)[)]/\1 \2 /g' -e 'tsub' \
+        -e "s/$BEFORE([^()]*)[)](.*)\$/\\1\\9;\\8/" -e 'tsub' \
         -e "s/$MESSAGE$MESSAGE_ARGS//" -e "/^[\"']/d"
 }
 

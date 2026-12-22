@@ -289,16 +289,14 @@ _MESSAGE = re.compile(_SPEAK + r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*'
 # protect it, so the text before one must be whole strings plus at most one open
 # double quote. Backticks stay text: in a message they are nearly always markdown
 # (run `just lint`).
-_BEFORE = (
+_SUBSTITUTION = re.compile(
     "("
     + _SPEAK
     + r"""(?:>&|&>|\\.|[^"'|;&\\]|"(?:[^"\\]|\\.)*"|'[^']*')*"""
-    + r"""(?:"(?:[^"\\]|\\.)*)?)[$][(]"""
+    + r"""(?:"(?:[^"\\]|\\.)*)?)[$][(]([^()]*)[)](.*)$"""
 )
-_SUBSTITUTION = re.compile(_BEFORE + r"([^()]*)[)](.*)$")
-# One whose content has parentheses of its own: its end is unknown, so everything
-# after it counts as run.
-_OPEN_SUBSTITUTION = re.compile(_BEFORE + "(.*)$")
+# Any other pair of parentheses, such as the inner one of `$((n + 1))`.
+_PLAIN_PAIR = re.compile(r"([^$])[(]([^()]*)[)]")
 _FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
 
 
@@ -316,14 +314,21 @@ def refs(lines: list[str]) -> set[tuple[str, str]]:
 
 def spoken(line: str) -> str:
     """LINE without the text it only prints; what that text feeds is kept."""
-    # Move each substitution, innermost first, to the end as its own command.
-    while m := _SUBSTITUTION.match(line):
+    if not _MESSAGE.match(line):
+        return line
+    # Innermost first, blank each plain pair of parentheses, so that the `)` that
+    # ends a substitution is the next one, and move each substitution to the end
+    # as its own command.
+    while True:
+        line, pairs = _PLAIN_PAIR.subn(r"\1 \2 ", line)
+        if pairs:
+            continue
+        if not (m := _SUBSTITUTION.match(line)):
+            break
         line = f"{m.group(1)}{m.group(3)};{m.group(2)}"
-    if m := _OPEN_SUBSTITUTION.match(line):
-        return m.group(2)
     rest = _MESSAGE.sub("", line)
     # A quote left at the front never closed on this line, so it is all message.
-    return "" if rest != line and rest[:1] in ("'", '"') else rest
+    return "" if rest[:1] in ("'", '"') else rest
 
 
 def script(path: str) -> list[str]:

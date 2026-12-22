@@ -184,6 +184,9 @@ echo run this\; just full
 echo 'use `just full`'
 echo 'use $(just full)' "or \$(just full)"
 echo it\'s "'" 'use $(just full)'
+echo "$((n + 1)) files left (of $(printf '(%s)' x)); just full"
+command echo 'first; just full'
+command printf 'first; just full\n'
 echo "$(date): install typos first"
 EOF
 )" >bin/versions.sh
@@ -204,7 +207,7 @@ printf 'printf "%%s\\n" "a; b" | xargs typos\necho start && dprint check\necho "
 echo starting >&2; actionlint
 echo "result: $(shfmt -d .) done"
 printf '%s' "$(wc -l <<<"$(shellcheck)")"
-echo 'took:' "it's $(ruff check . | awk '{ print length($0) }')"
+echo 'took:' "it's $((n + $(ruff check . | awk '{ print length($0) }'))) lines"
 EOF
 )" >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
@@ -483,6 +486,15 @@ test_fixture() {
         assert_equals "$(command cat "$OUT/$CASE.sh.raw")" "$(command cat "$OUT/$CASE.py.raw")" "$CASE: runtimes emit identical bytes"
 }
 
+# A suite that tested only the fallback must not read as a full pass.
+test_python_half_ran() {
+    if [ "$IMPLS" = sh ]; then
+        skip_test "no python3 >= 3.11: patterns.py and runtime parity were not tested"
+        return
+    fi
+    assert_equals "sh py" "$IMPLS" "both runtimes ran"
+}
+
 test_evidence_is_actionable() {
     local raw entry
     raw="$(command cat "$OUT/bare.sh.raw")"
@@ -626,6 +638,7 @@ test_table_matches_slices() {
 }
 
 for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
+run_test test_python_half_ran "the Python scanner is tested as well as the bash fallback"
 run_test test_evidence_is_actionable "evidence names the file, tool and spec section"
 run_test test_docs_gaps_are_named "the docs row names exactly the missing commands"
 run_test test_input_contract "input contract: empty list, diff, missing table"
