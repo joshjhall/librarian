@@ -339,9 +339,18 @@ TEST_UNIT_RE = {
 # A language may appear in BOTH tables: Swift does, since XCTest is same-line
 # while swift-testing is attribute-marked, which is why find_units() checks the
 # two paths independently rather than as an either/or.
+#
+# The test attribute need not come first on its line (#1511):
+# `#[allow(dead_code)] #[cfg(test)] mod tests {` marks the module just the same.
 ATTR_TEST_RE = {
-    "rs": re.compile(r"^[ \t]*#\[(?:cfg\(test\)|test)\]"),
-    "swift": re.compile(r"^[ \t]*@Test\b"),
+    "rs": re.compile(
+        r'^[ \t]*(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
+        r"#\[(?:cfg\(test\)|test)\]"
+    ),
+    "swift": re.compile(
+        r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*"
+        r'(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)*@Test\b'
+    ),
 }
 
 # An attribute sharing its LINE with the item it marks (#1511):
@@ -418,7 +427,8 @@ TEST_REGION_RE = {
     # swallowed whole, for 4 production LOC instead of 10. A nested test module
     # is already covered per-unit by its enclosing unit's span; the region path
     # exists for the CONVENTIONAL trailing placement, which is column-zero.
-    "rs": re.compile(r"^#\[cfg\(test\)\]"),
+    # Other attributes may precede it on the line, as in ATTR_TEST_RE (#1511).
+    "rs": re.compile(r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]'),
     "sh": re.compile(r"^#[ \t]*-+[ \t]*tests?[ \t]*-+"),
 }
 

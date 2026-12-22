@@ -229,10 +229,11 @@ awk_lib() {
     #
     # `@Test\b` has no POSIX ERE spelling (no \b), so the boundary is written
     # explicitly as "not an identifier character" — with an end-of-string
-    # alternative, since a bare `@Test` line has nothing after it.
+    # alternative, since a bare `@Test` line has nothing after it. Other
+    # attributes may precede the test one on its line (#1511).
     function is_attr_test(line, lang) {
-        if (lang == "rs") return line ~ /^[ \t]*#\[(cfg\(test\)|test)\]/
-        if (lang == "swift") return line ~ /^[ \t]*@Test([^A-Za-z0-9_]|$)/
+        if (lang == "rs") return line ~ /^[ \t]*(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[(cfg\(test\)|test)\]/
+        if (lang == "swift") return line ~ /^[ \t]*(@[A-Za-z_][A-Za-z0-9_.]*(\(([^()"]|"([^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)*@Test([^A-Za-z0-9_]|$)/
         return 0
     }
     # is_attr_item: an attribute sharing its LINE with the item it marks
@@ -347,7 +348,7 @@ production_loc() {
         for (i = 1; i <= total; i++) {
             hit = 0
             if (lang == "py" && L[i] ~ /^if[ \t]+__name__/) hit = 1
-            else if (lang == "rs" && L[i] ~ /^#\[cfg\(test\)\]/) hit = 1
+            else if (lang == "rs" && L[i] ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]/) hit = 1
             else if (lang == "sh" && L[i] ~ /^#[ \t]*-+[ \t]*tests?[ \t]*-+/) hit = 1
             # Bounded to the unit the marker INTRODUCES, not to EOF (#727) —
             # the same rule sizing.sh and the .py primaries apply. This loop

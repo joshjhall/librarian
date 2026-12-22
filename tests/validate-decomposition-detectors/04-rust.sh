@@ -557,6 +557,9 @@ EOF
 same-line test module|2|3|#[cfg(test)] mod tests {
 same-line test module with visibility|2|3|#[cfg(test)] pub(crate) mod tests {
 same-line second attribute|2|3|#[cfg(test)] #[allow(dead_code)] mod tests {
+same-line test attribute second|2|3|#[allow(dead_code)] #[cfg(test)] mod tests {
+same-line test attribute after a bracketed string|2|3|#[doc = "a ] b"] #[cfg(test)] mod tests {
+test attribute second, module below|2|4|#[allow(dead_code)] #[cfg(test)]\nmod tests {
 marker above a same-line attribute|2|4|#[cfg(test)]\n#[allow(dead_code)] mod tests {
 same-line non-test attribute|3|0|#[doc = "a ] b"] mod helpers {
 EOF
@@ -593,5 +596,7 @@ clears on a non-unit declaration|2|@Test\nnonisolated func t() {}
 clears on a same-line item with arguments|2|@Test("a (b)", .tags(.x)) func t() {}
 keeps over a wrapped attribute|1|@Test(arguments: [\n    1,\n])
 keeps over another attribute|1|@Test("a")\n@MainActor
+marks a same-line unit after another attribute|2|@MainActor @Test func t() {}
+marks the next unit after an attribute with arguments|1|@available(iOS 17, *) @Test
 EOF
 }

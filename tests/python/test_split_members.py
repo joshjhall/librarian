@@ -37,6 +37,12 @@ def supplied(src: str, lang: str) -> list[str]:
     ("lang", "src", "want"),
     [
         ("rs", "#[cfg(test)]\nmod tests {\n    fn a() {}\n}", [("tests", 2, 4)]),
+        ("rs", "#[cfg(test)] mod tests {\n    fn a() {}\n}", [("tests", 1, 3)]),
+        (
+            "rs",
+            '#[doc = "a ] b"] #[cfg(test)] mod tests {\n    fn a() {}\n}',
+            [("tests", 1, 3)],
+        ),
         ("rs", "mod prod {\n    fn a() {}\n}", []),
         ("rs", "#[test]\nfn a() {\n}", []),
         ("py", "class TestA:\n    x = 1\ndef f(): pass", [("TestA", 1, 2)]),
