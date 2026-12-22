@@ -56,6 +56,7 @@ def test_bare_attributes(la: ModuleType, line: str, lang: str, want: str) -> Non
         # Setting the flag.
         ("#[test]", "rs", False, False, True),
         ("#[cfg(test)]", "rs", False, False, True),
+        ('#[doc = "]"] #[cfg(test)]', "rs", False, False, True),
         ("#[allow(dead_code)] #[cfg(test)] mod t {", "rs", True, False, True),
         ('@Test(.disabled("x"))', "swift", False, False, True),
         ("@Test func t() {", "swift", True, False, True),
@@ -75,6 +76,7 @@ def test_bare_attributes(la: ModuleType, line: str, lang: str, want: str) -> Non
         ("use std::fmt;", "rs", False, True, False),
         ("#[cfg(test)] use std::fmt;", "rs", False, False, False),
         ("#[cfg(test)] use std::fmt;", "rs", False, True, False),
+        ('#[doc = "]"] use a;', "rs", False, True, False),
         ("@Test(1) import Foo", "swift", False, True, False),
         # A language with no test attribute never changes it.
         ("#[test]", "py", False, False, False),
@@ -103,6 +105,8 @@ def test_attr_pending(
         ('const A: &str = "{\n}', 2, 0),
         ('const A: &str = r#"" {\n}', 2, 0),
         ("const A: char = '{'\n}", 2, 0),
+        # An escaped quote is one char literal, so it opens no string.
+        (r"m!('\"', {" + "\n}", 2, 2),
         # An indented closer does not count, nor does one past LIMIT.
         ("proptest! {\n    }", 2, 0),
         ("proptest! {\n    a\n}", 2, 0),
