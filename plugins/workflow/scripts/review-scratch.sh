@@ -54,12 +54,7 @@
 # Inside a submodule that repo is the SUPERPROJECT's main checkout, so the two
 # share a key.
 #
-# LIMIT: repo_root answers a bare repo's PARENT directory, so two bare repos
-# side by side (srv/a.git, srv/b.git) share a key. They already share
-# srv/.worktrees/issue-N and the session name, so the fix belongs in repo_root,
-# not in a key that would disagree with both. That parent is not itself a repo,
-# so there is no object database to prove a legacy dir against: `remove` treats
-# its owner as unknown and leaves it.
+# A bare repo is its own root (#1585), so srv/a.git and srv/b.git get two keys.
 #
 # A LEGACY unqualified `<gid>/` is never read by init/path. `remove` deletes it
 # only when the review diff saved in it points to this repo (its stamp names no
@@ -68,9 +63,7 @@
 # `golem-N` session.
 #
 # Usage (every verb also takes --root DIR, the absolute path of an existing
-# directory: a checkout, any directory inside one, or a bare repo's parent. A
-# directory directly holding a bare repo is always read as that parent, even
-# inside a checkout):
+# directory: a checkout, a bare repo, or any directory inside one):
 #   review-scratch.sh init --issue N   # empty + create + stamp; first attempt of a loop
 #   review-scratch.sh path --issue N   # verify the stamp, keep contents
 #   review-scratch.sh remove --issue N # delete this repo's golem-N/ and solo-N/ (teardown)
@@ -151,18 +144,6 @@ esac
 
 _root="$HOME/.cache/librarian-review"
 
-# holds_bare_repo <dir>: does <dir> directly hold something shaped like a bare
-# repo? Shape only, never git's answer: git may refuse one (safe.bareRepository),
-# and reading that as "no" would hand `remove` the OUTER repo's key.
-holds_bare_repo() {
-    local d
-    for d in "$1"/*/ "$1"/.[!.]*/; do
-        [ "$d" != "$1/.git/" ] || continue
-        [ ! -f "${d}HEAD" ] || [ ! -d "${d}objects" ] || [ ! -d "${d}refs" ] || return 0
-    done
-    return 1
-}
-
 if [ -z "$_repo" ]; then
     _repo="$(repo_root)" || _repo=""
     [ -n "$_repo" ] || die "cannot resolve the repo from '$PWD'; run inside the repo or pass --root"
@@ -171,19 +152,12 @@ else
     _given="$_repo"
     [ -d "$_given" ] || die "--root must be an existing directory, got '$_given'"
     _repo="$(cd "$_given" && command pwd -P)" || die "cannot enter --root '$_given'"
-    if _next="$(cd "$_repo" && repo_root 2>/dev/null)"; then
-        # A bare repo's parent may sit inside an unrelated outer repo, which is
-        # then what repo_root answers from it. Keep the parent.
-        [ "$_next" = "$_repo" ] || holds_bare_repo "$_repo" || _repo="$_next"
-    else
-        # Kept as given only if it really is a bare repo's parent: git also fails
-        # in a checkout it refuses to read, or when it is too old to answer. The
-        # second call only prints that last reason (#1551).
-        if ! holds_bare_repo "$_repo"; then
-            (cd "$_repo" && git_answers_path_format) || true
-            die "cannot resolve the repo from --root '$_given'"
-        fi
+    if ! _next="$(cd "$_repo" && repo_root 2>/dev/null)"; then
+        # The second call only prints why, if git is too old to answer (#1551).
+        (cd "$_repo" && git_answers_path_format) || true
+        die "cannot resolve the repo from --root '$_given'"
     fi
+    _repo="$_next"
 fi
 # From inside a submodule repo_root answers the superproject's WORKING TREE,
 # which can itself be a linked worktree (or a submodule). Both have a `.git`
@@ -204,8 +178,8 @@ _key="$(golem_repo_id "$_repo")" || _key=""
 #   0  owned: every blob its diff.txt names exists in this repo's object
 #      database, at least one of them on the NEW side
 #   1  foreign: at least one of those blobs does not
-#   2  unknown: no readable diff.txt, it names no usable NEW-side blob, or
-#      $_repo is not a repo itself (a bare repo's parent)
+#   2  unknown: no readable diff.txt, it names no usable NEW-side blob, or git
+#      does not answer $_repo as its own root
 # Clones share the OLD-side blobs, so only the new side tells them apart, and a
 # deletion-only diff is unknown. The empty blob exists in every repo, so it
 # proves nothing and is skipped. So is a submodule bump: its ids are the

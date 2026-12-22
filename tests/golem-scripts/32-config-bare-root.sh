@@ -1,0 +1,148 @@
+# shellcheck shell=bash
+# config.sh golem_root_of_common_dir / repo_root on bare repos (issue #1585).
+#
+# repo_root used to answer a bare repo's PARENT, so srv/a.git and srv/b.git shared
+# a worktree path, a tmux session name and a review scratch key, and worktree-new.sh
+# failed there because `srv` is not a repo. A bare repo is now its own root; a
+# checkout whose .git file names a bare repo beside it (hub/.bare) keeps `hub`.
+#
+# Sourced by tests/validate-golem-scripts.sh, which defines the path consts and
+# sources tests/lib/golem-sandbox.sh BEFORE this file.
+
+# --- helpers (used only by this area, so they stay here) --------------------
+
+# _bare_git <args...> — git with the hook environment scrubbed.
+_bare_git() { /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git "$@" >/dev/null 2>&1; }
+
+# _bare_eval <dir> <snippet> — run <snippet> in <dir> with config.sh sourced.
+_bare_eval() {
+    (cd "$1" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV GOLEM_WORKTREE_DIR=.worktrees \
+        "$REAL_BASH" -c '. "$1"; eval "$2"' _ "$CONFIG" "$2" 2>&1)
+}
+
+# _bare_pair <outvar> — a dir holding sibling bare clones a.git and b.git.
+_bare_pair() {
+    local __out="$1" _bp_seed _bp_srv
+    new_sandbox _bp_seed
+    _bp_srv="$(cd "$_bp_seed" && command pwd -P)/srv"
+    command mkdir -p "$_bp_srv"
+    _bare_git clone -q --bare "$_bp_seed" "$_bp_srv/a.git" || return 1
+    _bare_git clone -q --bare "$_bp_seed" "$_bp_srv/b.git" || return 1
+    printf -v "$__out" '%s' "$_bp_srv"
+}
+
+# _bare_run <srv> <repo> <script> <N> — run_in for a bare repo, with one HOME for
+# both siblings (a shared cache is where the scratch keys collided) and a tmux stub
+# that logs its argv. Sets RUN_RC and RUN_OUT.
+_bare_run() {
+    RUN_RC=0
+    RUN_OUT="$(cd "$1/$2" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+        HOME="$1" PATH="$1/bin:$PATH" TMUX= TMUX_STUB_LOG="$1/tmux.log" \
+        GOLEM_PLUGIN_PROBE="$1/no-plugin-probe" \
+        GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+        GOLEM_BASE_REF=HEAD GOLEM_WORKTREE_LOCAL_FILES="" \
+        GOLEM_CARGO_CACHE_DIR="$1/no-cargo" GOLEM_UV_CACHE_DIR="$1/no-uv" \
+        "$REAL_BASH" "$3" "$4" 2>&1)" || RUN_RC=$?
+}
+
+# --- cases ------------------------------------------------------------------
+
+test_bare_siblings_are_their_own_roots() {
+    local srv r sess_a sess_b
+    _bare_pair srv || return 1
+    for r in a b; do
+        _bare_git -C "$srv/$r.git" worktree add -q "$srv/wt-$r" -b "wt-$r"
+        assert_equals "$srv/$r.git" "$(_bare_eval "$srv/$r.git" repo_root)" "$r.git answers itself"
+        assert_equals "$srv/$r.git" "$(_bare_eval "$srv/$r.git/refs" repo_root)" "$r.git: so does a dir inside it"
+        assert_equals "$srv/$r.git" "$(_bare_eval "$srv/wt-$r" repo_root)" "$r.git: so does its worktree"
+    done
+    sess_a="$(_bare_eval "$srv/wt-a" 'golem_session_name 5')"
+    sess_b="$(_bare_eval "$srv/wt-b" 'golem_session_name 5')"
+    assert_contains "$sess_a" "golem-a_git-" "a.git's session is named after it"
+    assert_true "[ '$sess_a' != '$sess_b' ]" "issue 5's session names differ"
+}
+
+# The rule must come from the .git entry beside the common dir, not from the name
+# `.bare`: an unrelated .git beside a bare repo is not that repo's checkout.
+test_bare_root_beside_a_git_entry() {
+    local srv hub link
+    _bare_pair srv || return 1
+    hub="$srv/hub"
+    command mkdir -p "$hub"
+    command cp -R "$srv/a.git" "$hub/.bare"
+    for link in "./.bare" "$hub/.bare"; do
+        command printf 'gitdir: %s\n' "$link" >"$hub/.git"
+        assert_equals "$hub" "$(_bare_eval "$hub" repo_root)" "gitdir: $link: the hub answers itself"
+        assert_equals "$hub" "$(_bare_eval "$hub/.bare" repo_root)" "gitdir: $link: its bare repo answers the hub"
+    done
+    _bare_git -C "$hub" worktree add -q "$hub/main-wt" -b main-wt
+    assert_equals "$hub" "$(_bare_eval "$hub/main-wt" repo_root)" "a hub worktree answers the hub"
+
+    command cp -R "$srv/b.git" "$hub/other.git"
+    assert_equals "$hub/other.git" "$(_bare_eval "$hub/other.git" repo_root)" \
+        "a second bare repo in the hub does not answer the hub"
+    command rm -f "$hub/.git"
+    command ln -s .bare "$hub/.git"
+    assert_equals "$hub" "$(_bare_eval "$hub/.bare" repo_root)" "a .git symlink counts too"
+    command rm -f "$hub/.git"
+    _bare_git init -q "$hub"
+    assert_equals "$hub/.bare" "$(_bare_eval "$hub/.bare" repo_root)" \
+        "a bare repo inside an ordinary checkout is not that checkout"
+}
+
+# golem-work.sh's observer and merge-queue.sh derive the root on their own.
+test_bare_root_shared_by_every_deriver() {
+    local srv out
+    _bare_pair srv || return 1
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/wt-a" -b wt-a
+    command mkdir -p "$srv/a.git/.worktrees/.status"
+    out="$(_bare_eval "$srv/wt-a" "'$SCRIPTS/merge-queue.sh' acquire 5 --wait 0")"
+    assert_contains "$out" "lock=acquired" "the merge lock is taken"
+    assert_true "[ -d '$srv/a.git/.worktrees/.status/merge-queue.lock' ]" "it is the bare repo's own lock"
+    out="$(_bare_eval "$srv/b.git" "'$SCRIPTS/merge-queue.sh' acquire 5 --wait 0")"
+    assert_contains "$out" "lock=acquired" "the sibling's merge lock is a different one"
+    out="$(_bare_eval "$srv" ". '$SCRIPTS/golem-work.sh' >/dev/null 2>&1; work_status_dir_for_worktree '$srv/wt-a'")"
+    assert_equals "$srv/a.git/.worktrees/.status" "$out" "golem-work's observer reads the bare repo's status dir"
+}
+
+# The acceptance case end to end: both siblings work issue 7 under one HOME, and
+# tearing one down leaves the other whole.
+test_bare_siblings_tear_down_apart() {
+    local srv r key_a key_b log
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    for r in a b; do
+        _bare_run "$srv" "$r.git" "$WT_NEW" 7
+        assert_exit 0 "$RUN_RC" "$r.git: worktree-new works in a plain bare repo"
+        assert_true "[ -e '$srv/$r.git/.worktrees/issue-7/.git' ]" "$r.git: the worktree is under its own repo"
+    done
+    assert_true "[ ! -e '$srv/.worktrees' ]" "nothing is created in the shared parent"
+    key_a="$srv/.cache/librarian-review/$(_bare_eval "$srv/a.git" golem_repo_id)"
+    key_b="$srv/.cache/librarian-review/$(_bare_eval "$srv/b.git" golem_repo_id)"
+    command mkdir -p "$key_a/golem-7" "$key_b/golem-7"
+
+    command rm -f "$srv/tmux.log"
+    _bare_run "$srv" a.git "$WT_RM" 7
+    assert_exit 0 "$RUN_RC" "worktree-rm succeeds in a.git"
+    assert_true "[ ! -e '$srv/a.git/.worktrees/issue-7' ]" "a.git's worktree is gone"
+    assert_true "[ ! -e '$key_a/golem-7' ]" "a.git's scratch dir is gone"
+    assert_true "[ -e '$srv/b.git/.worktrees/issue-7/.git' ]" "b.git's worktree survives"
+    assert_true "[ -d '$key_b/golem-7' ]" "b.git's scratch dir survives"
+    log="$(command cat "$srv/tmux.log" 2>/dev/null || true)"
+    assert_contains "$log" "kill-session -t =$(_bare_eval "$srv/a.git" 'golem_session_name 7')" "a.git's session is killed"
+    assert_not_contains "$log" "$(_bare_eval "$srv/b.git" 'golem_session_name 7')" "b.git's session is never named"
+}
+
+# The README's migration for a worktree someone placed beside the bare repo.
+test_bare_migration_recipe() {
+    local srv
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/.worktrees/issue-8" -b feature/issue-8
+    command mkdir -p "$srv/a.git/.worktrees"
+    _bare_git -C "$srv/a.git" worktree move "$srv/.worktrees/issue-8" "$srv/a.git/.worktrees/issue-8"
+    _bare_run "$srv" a.git "$WT_RM" 8
+    assert_exit 0 "$RUN_RC" "worktree-rm finds the moved worktree"
+    assert_contains "$RUN_OUT" "removed" "it removes it"
+    assert_true "[ ! -e '$srv/a.git/.worktrees/issue-8' ]" "the moved worktree is gone"
+}

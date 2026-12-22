@@ -856,11 +856,46 @@ _git_path_answer_ok() {
     return 0
 }
 
-# repo_root — print the main checkout's root directory, bare-repo-safe.
+# golem_root_of_common_dir <common-dir> — print the root of the repo whose
+# ABSOLUTE git common dir this is (#1585). The ONE copy of the rule; its inline
+# twins are hooks/golem-notify.sh and golem-event-listener.py, which source
+# nothing. tests/golem-scripts/32-config-bare-root.sh pins this copy, and each
+# twin's own suite pins its parity.
+#   <dir>/.git, or a <dir>/.git file or link that leads to it (hub/.bare): <dir>
+#   <super>/.git/modules/<name>: its parent, the key _local_repo_keys expects
+#   anything else: the common dir ITSELF. A bare repo has no checkout, and its
+#     parent is shared: srv/a.git and srv/b.git both answered `srv`, which is not
+#     even a repo, so worktree-new.sh failed there or used an enclosing one.
+# Structural, never core.bare: a linked worktree can rewrite that. Pure bash (the
+# gate-watch readers run on a stripped PATH, #443).
+golem_root_of_common_dir() {
+    local common="$1" parent link=""
+    parent="${common%/*}"
+    case "$common" in
+        */.git | */.git/modules/*) ;;
+        *)
+            if [ -f "$parent/.git" ]; then
+                IFS= read -r link <"$parent/.git" || true
+                link="${link#gitdir: }"
+                case "$link" in
+                    /*) ;;
+                    *) link="$parent/$link" ;;
+                esac
+            elif [ -d "$parent/.git" ]; then
+                link="$parent/.git"
+            fi
+            [ -n "$link" ] && [ "$link" -ef "$common" ] || parent="$common"
+            ;;
+    esac
+    # "/.git" strips to the empty string, where GNU dirname answers "/".
+    command printf '%s\n' "${parent:-/}"
+}
+
+# repo_root — print the main checkout's root directory, or a bare repo's own.
 #
 # `git rev-parse --show-toplevel` ABORTS in a bare repository (the worktree-host
 # layout the golem flow runs on). Resolve the root from the git COMMON dir
-# instead, whose parent is the main checkout — cwd- and bare-independent, and
+# instead (golem_root_of_common_dir) — cwd- and bare-independent, and
 # from inside a worktree it still returns the MAIN root (worktrees share the
 # common dir), which is what the scripts want.
 #
@@ -940,12 +975,7 @@ repo_root() {
         /*) ;;
         *) common_dir="$(command pwd)/$common_dir" ;;
     esac
-    # Pure-bash dirname (no /usr/bin/dirname). common_dir is absolute here (forced
-    # just above), so it always contains a slash: strip the trailing /<name>.
-    # Stripping a single-slash path (e.g. "/.git", a bare repo rooted at /) leaves
-    # the empty string; GNU dirname returns "/" there, so fall back to "/".
-    local parent="${common_dir%/*}"
-    command echo "${parent:-/}"
+    golem_root_of_common_dir "$common_dir"
 }
 
 # git_answers_path_format — 0 unless the git on PATH lacks `--path-format`; then 1

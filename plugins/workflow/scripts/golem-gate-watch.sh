@@ -489,7 +489,7 @@ _bare_golem() {
 #   1. golem_repo_id (repo_root-based) — what golem-launch.sh exports as
 #      GOLEM_REPO, and what feed_snapshot compares against to print a bare id.
 #   2. The hook's inline fallback (hooks/golem-notify.sh): golem_repo_id of
-#      dirname(git-common-dir). In a plain repo it equals (1); inside a
+#      golem_root_of_common_dir. In a plain or bare repo it equals (1); inside a
 #      submodule it is `<super>/.git/modules`, so a solo golem there stamps a
 #      key that prints QUALIFIED although the golem is ours.
 # Either may be absent (no git, no root, a git too old for --path-format, whose
@@ -502,7 +502,7 @@ _local_repo_keys() {
     common="$(_repo_root_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
     [ -n "$common" ] || return 0
     _git_path_answer_ok "$common" 2>/dev/null || return 0
-    golem_repo_id "$("$DIRNAME" "$common")" 2>/dev/null || true
+    golem_repo_id "$(golem_root_of_common_dir "$common")" 2>/dev/null || true
 }
 
 # feed_snapshot_live <feed> — feed_snapshot filtered through golem_has_live_trace,

@@ -254,3 +254,33 @@ test_repo_key_from_submodule() {
     _assert_repo_from "submodule: a GOLEM_REPO session-key stamp wins" \
         "$super/mod" "$super/.git/modules" "$session" "$session"
 }
+
+# Bare repo (#1585): the hook's twin of golem_root_of_common_dir must agree with
+# config.sh, or the feed lands where no reader looks. `hub` is the .bare + .git
+# file layout, whose root stays the hub.
+test_repo_key_from_bare_repo() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (needed to read the feed line)"
+        return 0
+    fi
+    local seed base root cwd
+    if ! _repo_sandbox seed repo-bare-seed || ! _repo_git "$seed" commit -q --allow-empty -m seed; then
+        assert_true "false" "seed repo was created"
+        return 0
+    fi
+    base="$(cd "$WORKDIR" && pwd -P)/repo-bare"
+    command mkdir -p "$base/hub"
+    _repo_git "$seed" clone -q --bare "$seed" "$base/a.git"
+    _repo_git "$seed" clone -q --bare "$seed" "$base/hub/.bare"
+    command printf 'gitdir: ./.bare\n' >"$base/hub/.git"
+    for root in "$base/a.git" "$base/hub"; do
+        _repo_git "$root" worktree add -q "$root/.worktrees/issue-16"
+        for cwd in "$root" "$root/.worktrees/issue-16"; do
+            assert_equals "$root" "$(cd "$cwd" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+                "$REAL_BASH" -c '. "$1" && repo_root' _ "$CONFIG_SH" 2>/dev/null)" \
+                "control: config.sh answers $root from ${cwd#"$base"/}"
+            _assert_repo_from "${cwd#"$base"/}: feed and key are the bare host's" \
+                "$cwd" "$root" - "$(_config_repo_id "$root")"
+        done
+    done
+}

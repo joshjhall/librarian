@@ -625,8 +625,8 @@ test_owner_guard_refuses_in_damaged_bare_repo() {
     local dir gone cwd OW_SESSIONS="" OW_OWNERS=""
     dir="$(command mktemp -d "$WORKDIR/bare-owner.XXXXXX")" || return 1
     command git init -q --bare "$dir/host.git" || return 1
-    command mkdir -p "$dir/.worktrees/.status"
-    command printf '{"orchestrator":"orch-B"}\n' >"$dir/.worktrees/.status/golem-7.json"
+    command mkdir -p "$dir/host.git/.worktrees/.status"
+    command printf '{"orchestrator":"orch-B"}\n' >"$dir/host.git/.worktrees/.status/golem-7.json"
     for gone in HEAD objects refs; do
         command mv "$dir/host.git/$gone" "$dir/saved"
         for cwd in host.git host.git/hooks; do

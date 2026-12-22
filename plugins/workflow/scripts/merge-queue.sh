@@ -359,7 +359,7 @@ resolve_lock_dir() {
     fi
     common="$(command git rev-parse --git-common-dir 2>/dev/null)" || die "not in a git repository"
     common="$(cd "$common" 2>/dev/null && pwd)" || die "cannot resolve git common dir"
-    root="$("$DIRNAME" "$common")"
+    root="$(golem_root_of_common_dir "$common")"
     status="$GOLEM_STATUS_DIR"
     case "$status" in
         /*) ;;

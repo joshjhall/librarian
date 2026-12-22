@@ -382,6 +382,33 @@ test_old_git_feed_falls_back_to_cwd() {
     assert_contains "$(feed_of "$wt")" '"golem-5"' "the feed falls back to the listener's cwd"
 }
 
+# A bare repo is its own root (#1585): the listener's feed must be the one the
+# readers resolve, for a plain bare repo and for the hub/.bare + .git file layout.
+test_bare_repo_feed_is_its_own() {
+    if python_unavailable || curl_unavailable; then
+        skip_test "python3>=3.11 / curl not available"
+        return 0
+    fi
+    local dir root cwd
+    new_sandbox dir
+    command mkdir -p "$dir/srv/hub"
+    for root in "$dir/srv/a.git" "$dir/srv/hub/.bare"; do
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$root" || return 1
+    done
+    command printf 'gitdir: ./.bare\n' >"$dir/srv/hub/.git"
+    for cwd in "$dir/srv/a.git" "$dir/srv/hub/.bare"; do
+        root="${cwd%/.bare}"
+        with_free_port "$PORT_ATTEMPTS" start_listener "$cwd" || {
+            _fail "$(_port_attempts_msg)"
+            return 1
+        }
+        assert_equals "204" "$(post "$FREE_PORT" "/" '{"golem":"golem-5","event":"gate","message":"m"}')" \
+            "POST gate from ${cwd##*/} → 204"
+        stop_listener
+        assert_contains "$(feed_of "$root")" '"golem-5"' "${cwd##*/}: the feed is under ${root##*/}"
+    done
+}
+
 # Normalization: no `ts` re-stamped; absent `event` defaults to gate; a JSON
 # `null` message falls back to the default (not the literal "None").
 test_normalization_defaults() {
@@ -757,6 +784,7 @@ run_test test_post_gate_surfaces_via_gatewatch "gate POST → feed → gate-watc
 run_test test_post_escalation_preserves_kind "escalation POST keeps its kind in the feed"
 run_test test_repo_key_preserved_in_merged_feed "repo key: two repos' golem-16 keep distinct repo in the merged feed (#1467)"
 run_test test_old_git_feed_falls_back_to_cwd "a git without --path-format: warned, feed falls back to the cwd (#1551)"
+run_test test_bare_repo_feed_is_its_own "a bare repo's feed lands under the bare repo, a hub's under the hub (#1585)"
 run_test test_normalization_defaults "normalization: absent ts re-stamped, absent event → gate, null message → default"
 run_test test_malformed_ts_does_not_blank_floor "malformed client ts re-stamped — does not blank the BLOCKED floor (correctness#2)"
 run_test test_orphan_sentinel_not_appended "orphan golem-? ACKed but not appended"
