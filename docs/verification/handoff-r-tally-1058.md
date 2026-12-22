@@ -111,6 +111,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1616 | 186094                      | 106            | 3   | state, PR, review docs, last delta  |
 | 2026-12-22 | #1612 | 213709                      | 122            | 3   | state, issue, ship skill, diff      |
 | 2026-12-22 | #1612 | 207007                      | 118            | 3   | state, issue, review docs, delta    |
+| 2026-12-22 | #1612 | 183076                      | 104            | 3   | state, issue, review docs, delta    |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
