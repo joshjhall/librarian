@@ -162,6 +162,10 @@ stdout_is_output:
   # separately-asserted exit-3 paths — the rows simply moved files.
   - "plugins/workflow/scripts/token_attribute_engine.py"
   - "plugins/workflow/scripts/token_attribute_reports.py"
+  # The JSONL reader those tools share (#1575). Its one print is the operator
+  # warning for an unreadable transcript, which moved here from the files above;
+  # tests/python/test_transcript_records.py asserts it.
+  - "plugins/workflow/scripts/transcript_records.py"
 
 # --- WHERE THIS REPO'S TESTS ACTUALLY LIVE -----------------------------------
 #

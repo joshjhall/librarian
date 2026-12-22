@@ -121,16 +121,6 @@ def test_turn_metadata_and_no_leaked_bookkeeping(tmp_path):
 # --- record reading ------------------------------------------------------------
 
 
-def test_junk_and_blank_lines_are_skipped(tmp_path):
-    path = write_session(tmp_path, [{"n": 1}, '{"type":"assistant","trunc', "", " "])
-    assert list(eng._iter_records(path)) == [{"n": 1}]
-
-
-def test_unreadable_transcript_warns_and_yields_nothing(tmp_path, capsys):
-    assert list(eng._iter_records(tmp_path / "gone.jsonl")) == []
-    assert "warning: unreadable" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize(
     ("record", "expected"),
     [
