@@ -759,6 +759,41 @@ test_shared_production_and_test_name() {
         assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
             "shared name: a test file listed first is not production, with $kept (#1586)"
     done
+
+    # KNOWN over-reports, pinned rather than wanted (see lost_units()): the test
+    # module moved unmarked to a non-test path, and a test-file snapshot with one
+    # result outside tests/.
+    command cp "$dir/tests/plain.rs" "$dir/src/plain.rs"
+    run_verify "$dir/before.rs" "$dir/src/prod.rs" "$dir/src/plain.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: helpers (test)" \
+        "shared name: KNOWN over-report, an unmarked test module at a non-test path (#1586)"
+    command printf "$prod\n$cfgtest" >"$dir/tests/both.rs"
+    run_verify "$dir/before.rs" "$dir/tests/both.rs" "$dir/src/lib.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: helpers (production)" \
+        "shared name: KNOWN over-report, a test-file snapshot with a non-test result (#1586)"
+
+    # Not only `mod` pairs: a test-only impl beside its production struct.
+    command printf 'struct Foo {\n    x: u8,\n}\n\n#[cfg(test)]\nimpl Foo {\n    fn fixture() -> u8 { 1 }\n}\n' >"$dir/foo.rs"
+    command printf 'struct Foo {\n    x: u8,\n}\n' >"$dir/src/foo.rs"
+    command printf '#[cfg(test)]\nimpl Foo {\n    fn fixture() -> u8 { 1 }\n}\n' >"$dir/src/fixture.rs"
+    run_verify "$dir/foo.rs" "$dir/src/foo.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: Foo (test)" \
+        "shared name: a dropped test impl is not vouched for by its struct (#1586)"
+    run_verify "$dir/foo.rs" "$dir/src/foo.rs" "$dir/src/fixture.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "shared name: a struct and its test impl in two files verify (#1586)"
+
+    # A mixed list keeps its order, its qualifiers and the overflow count.
+    command printf "$prod\n$cfgtest\nmod util {\n    fn u() {}\n}\n\n#[cfg(test)]\nmod util {\n    #[test]\n    fn t_two() {}\n}\n\nfn a1() {}\n\nfn b2() {}\n\nfn c3() {}\n\nfn z9() {}\n" >"$dir/many.rs"
+    command printf "$cfgtest\nmod util {\n    fn u() {}\n}\n" >"$dir/src/many.rs"
+    run_verify "$dir/many.rs" "$dir/src/many.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "6 top-level unit(s) present before the split are absent after: a1, b2, c3, helpers (production), util (test) (+1 more)" \
+        "shared name: a mixed loss list keeps order, qualifiers and overflow (#1586)"
 }
 
 test_py_swift_test_class_moved_to_top_level() {

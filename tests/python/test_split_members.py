@@ -233,3 +233,10 @@ NONE: set[str] = set()
 )
 def test_lost_units(orig: tuple, result: tuple, preserved: set, want: dict) -> None:
     assert sm.lost_units(orig, result, preserved) == want
+
+
+def test_lost_units_judges_each_name_on_its_own() -> None:
+    orig = ({"a", "h", "u", "k"}, {"h", "u", "t"})
+    result = ({"u", "k"}, {"h"})
+    want = {"a": "a", "h": "h (production)", "u": "u (test)", "t": "t"}
+    assert sm.lost_units(orig, result, set()) == want
