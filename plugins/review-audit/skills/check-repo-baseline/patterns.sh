@@ -311,6 +311,9 @@ MESSAGE_ARGS='(>&|&>|\\.|[^"\\'"'"'|;&]|"([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"')*'
 # double quote, then any substitutions this one is nested in. Six groups; it runs
 # only on lines that match MESSAGE, and sed has nine.
 BEFORE="(^[ $TAB]*@?[a-z]+ $MESSAGE_ARGS(\"([^\"\\\\]|\\\\.)*)?([\$][(][^()]*)*)[\$][(]"
+# The message up to its FIRST such `$(`: no token here can step over one.
+IN_QUOTES='([$]*(\\.|[^"\\$(])|[(])*'
+TO_FIRST_OPEN="^[ $TAB]*@?[a-z]+ ([\$]*(>&|&>|\\\\.|[^\"'|;&\\\\\$(]|\"${IN_QUOTES}[\$]*\"|'[^']*')|[(])*(\"${IN_QUOTES})?[\$]*[\$][(]"
 
 spoken() { # stdin minus the text it only prints; what that text feeds is kept
     # The shell runs a `$(...)` inside a message unless single quotes or a
@@ -323,7 +326,7 @@ spoken() { # stdin minus the text it only prints; what that text feeds is kept
     command sed -E -e "/$MESSAGE/!b" \
         -e ':sub' -e 's/([^$])[(]([^()]*)[)]/\1 \2 /g' -e 'tsub' \
         -e "s/$BEFORE([^()]*)[)](.*)\$/\\1\\8;\\7/" -e 'tsub' \
-        -e "s/$BEFORE(.*)\$/\\7/" -e 't' \
+        -e "s/$TO_FIRST_OPEN//" -e 't' \
         -e "s/$MESSAGE$MESSAGE_ARGS//" -e "/^[\"']/d"
 }
 

@@ -291,12 +291,16 @@ _MESSAGE = re.compile(_SPEAK + r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*'
 # in a message they are nearly always markdown (run `just lint`). The `(?>` stops
 # `>&>` from being split two ways, which would take exponential time on a long run
 # of them. Used only on lines that match _MESSAGE.
-_BEFORE = (
+_SUBSTITUTION = re.compile(
     r"""(^[ \t]*@?[a-z]+ (?>>&|&>|\\.|[^"'|;&\\]|"(?:[^"\\]|\\.)*"|'[^']*')*"""
-    r"""(?:"(?:[^"\\]|\\.)*)?(?:[$][(][^()]*)*)[$][(]"""
+    r"""(?:"(?:[^"\\]|\\.)*)?(?:[$][(][^()]*)*)[$][(]([^()]*)[)](.*)$"""
 )
-_SUBSTITUTION = re.compile(_BEFORE + r"([^()]*)[)](.*)$")
-_OPEN_SUBSTITUTION = re.compile(_BEFORE + r"(.*)$")
+# The message up to its FIRST such `$(`: no token here can step over one.
+_TO_FIRST_OPEN = re.compile(
+    r"""^[ \t]*@?[a-z]+ (?>[$]*(?:>&|&>|\\.|[^"'|;&\\$(]|"""
+    r""""(?:[$]*(?:\\.|[^"\\$(])|[(])*[$]*"|'[^']*')|[(])*"""
+    r"""(?:"(?:[$]*(?:\\.|[^"\\$(])|[(])*)?[$]*[$][(]"""
+)
 # Any other pair of parentheses, such as the inner one of `$((n + 1))`.
 _PLAIN_PAIR = re.compile(r"([^$])[(]([^()]*)[)]")
 _FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
@@ -329,8 +333,8 @@ def spoken(line: str) -> str:
             break
         line = f"{m.group(1)}{m.group(3)};{m.group(2)}"
     # What is still open continues on the next line, so the rest of this one runs.
-    if m := _OPEN_SUBSTITUTION.match(line):
-        return m.group(2)
+    if m := _TO_FIRST_OPEN.match(line):
+        return line[m.end() :]
     rest = _MESSAGE.sub("", line)
     # A quote left at the front never closed on this line, so it is all message.
     return "" if rest[:1] in ("'", '"') else rest

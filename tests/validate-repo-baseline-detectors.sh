@@ -31,6 +31,8 @@ BATCH=6
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
+# shellcheck source=bin/bounded-run.sh
+source "$REPO_ROOT/bin/bounded-run.sh"
 
 test_suite "check-repo-baseline detector fixtures (#1218)"
 
@@ -186,7 +188,6 @@ echo 'use $(just full)' "or \$(just full)"
 echo it\'s "'" 'use $(just full)'
 echo "$((n + 1)) files left (of $(printf '(%s)' x)); just full"
 echo $(date; wc -l $(ls)) 'use $(just full)' just full
-echo >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> >&> just full
 command echo 'first; just full'
 command printf 'first; just full\n'
 echo "$(date): install typos first"
@@ -205,13 +206,14 @@ fixture ci-check-after-message ""
 without '(typos|dprint|taplo|rumdl|actionlint|shfmt|shellcheck|ruff)' bin/install-tools.sh justfile
 command cat >bin/checks.sh <<'EOF'
 printf "%s\n" "a; b" | xargs typos
-echo start && dprint check
-echo "x | y"; taplo fmt
+echo start && typos
+echo "x | y"; dprint check
 @echo 'a; b'; rumdl check .
 echo starting >&2; actionlint
-printf '%s' "$(grep -c '(' x; shellcheck)"
+printf '%s' "$((n + $(shellcheck x | awk '{ print length($0) }')))"
+echo "$(grep -c '(' x; taplo fmt)"
 echo "formatted: $(shfmt -d . |
-echo 'took:' "it's $((n + $(ruff check . | awk '{ print length($0) }'))) lines"
+echo 'took:' "it's $(ruff check $(git ls-files |
 EOF
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
@@ -575,6 +577,24 @@ test_git_failure_is_loud() {
     done
 }
 
+# A line the scanned repo can write must not stall the scan. Each `>&>` splits two
+# ways, so a regex that tries both needs 2^40 steps here and hits the bound.
+test_crafted_line_is_quick() {
+    local impl cmd rc out d="$WORKDIR/crafted"
+    command cp -R "$FX/ci-check-data-only" "$d"
+    printf 'echo %s\n' "$(printf '>&> %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 \
+        21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40)just full" >>"$d/bin/versions.sh"
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        rc=0
+        out="$(cd "$d" && bounded_run 30 $cmd "$WORKDIR/list")" || rc=$?
+        assert_equals "0" "$rc" "$impl: the scan finishes in time (124 is a timeout)"
+        assert_equals "$(command cat "$OUT/ci-check-data-only.$impl.raw")" "${out//"$d"/$FX/ci-check-data-only}" \
+            "$impl: and the line changes no row"
+    done
+}
+
 # A workflow's name is the scanned repo's to choose, and it can reach the file
 # column. It must not be able to write a row of its own.
 test_hostile_ci_name() {
@@ -647,6 +667,7 @@ run_test test_docs_gaps_are_named "the docs row names exactly the missing comman
 run_test test_input_contract "input contract: empty list, diff, missing table"
 run_test test_runs_from_a_subdirectory "the scan starts at the git root"
 run_test test_git_failure_is_loud "a git failure is an error, not a clean scan"
+run_test test_crafted_line_is_quick "a crafted echo line cannot stall the scan"
 run_test test_hostile_ci_name "a hostile workflow name cannot forge a row"
 run_test test_table_matches_core "baseline.tsv agrees with core.md"
 run_test test_table_matches_slices "baseline.tsv agrees with the language slices"
