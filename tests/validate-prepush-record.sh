@@ -284,7 +284,7 @@ test_a_retried_push_keeps_its_coverage() {
 }
 
 test_an_unusable_record_records_this_run_alone() {
-    local out
+    local c out
     g push -q origin ":refs/prepush/feature/x"
     out="$(write feature/x "$SHA2" narrowed "$C")"
     assert_contains "$out" "rc=0" "no record: the write succeeds"
@@ -295,6 +295,13 @@ test_an_unusable_record_records_this_run_alone() {
     assert_contains "$out" "rc=0" "and does not stop the write"
     assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "this run's paths are covered"
     assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=1" "and only those"
+
+    # A symbolic name would resolve here, to the very commit being recorded.
+    c="$(command printf 'prepush-record v1\nsha=HEAD\nscope=full\npaths:\n' | g commit-tree "$(g rev-parse "$SHA1^{tree}")")"
+    g push -q origin "+$c:refs/prepush/feature/x"
+    out="$(write feature/x "$SHA3" narrowed "$D")"
+    assert_contains "$out" "nothing carried over: the record is for HEAD" "a record that names no full SHA carries nothing"
+    assert_contains "$(covers feature/x "$SHA3" "$A")" "rc=1" "not even its full scope"
 
     # A comm that fails must not read as "nothing untested".
     command mkdir -p "$SANDBOX/badcomm"
