@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -103,6 +104,10 @@ _REPO_CHARS = frozenset(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 )
 
+# strptime alone is looser than the readers' jq: it ignores case and takes any
+# Unicode digit, both of which `fromdateiso8601` refuses.
+_TS_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
 # Serialize feed appends across handler threads (ThreadingHTTPServer runs each
 # request on its own thread). A single line write() in append mode is effectively
 # atomic on POSIX for a bounded line, but the lock makes it unconditional.
@@ -131,7 +136,7 @@ def _valid_ts(ts: str) -> bool:
     """
     try:
         datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
-        return True
+        return _TS_SHAPE.fullmatch(ts) is not None
     except (ValueError, TypeError):
         return False
 
