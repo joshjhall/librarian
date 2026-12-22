@@ -78,6 +78,21 @@ def test_unscannable_is_all_unknown(src: str, tmp_path: Path) -> None:
     assert awk_kinds(src, tmp_path) == kinds(src)
 
 
+@pytest.mark.parametrize(
+    ("src", "want"),
+    [
+        ("x = f'{d['a']}'\ny = 1", "kk"),
+        # KNOWN LIMIT, recorded rather than wanted: Python 3.12 reads "kknk".
+        ('x = f"{"""a"""}"\ny = 1\n# """\nz = 1', "kssk"),
+        # Without the stray closing quotes the same misreading is caught.
+        ('x = f"{"""a"""}"\ny = 1', "??"),
+    ],
+)
+def test_f_string_nesting_its_own_quote(src: str, want: str, tmp_path: Path) -> None:
+    assert kinds(src) == want
+    assert awk_kinds(src, tmp_path) == want
+
+
 def test_other_languages_are_all_none() -> None:
     assert kinds("let x = 1;\nfn f() {}", "rs") == "nn"
 
