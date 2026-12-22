@@ -1,8 +1,8 @@
 """Unit tests for plugins/workflow/scripts/token-attribute.py (#1413).
 
 ``main()`` only parses arguments, validates the window and dispatches, so most
-cases replace the reports with a recorder. The process-level contract (exit
-codes through a real interpreter, the .sh shim) is in
+cases replace the reports with a recorder. The process-level contract (one case
+per exit code, argparse and --tz refusals, the .sh shim) is in
 tests/validate-token-attribute.sh.
 """
 
@@ -62,7 +62,8 @@ def test_window_boundaries_are_read_in_tz(calls, tmp_path):
     argv = ["--root", str(tmp_path), "--tz", "America/New_York"]
     argv += ["--since", "2026-08-23T22:30:00", "--until", "2026-08-25T00:00:00Z"]
     assert ta.main(argv) == 0
-    window = calls[0][3]
+    _name, _root, tz, window = calls[0]
+    assert str(tz) == "America/New_York"
     assert window.since.isoformat() == "2026-08-24T02:30:00+00:00"
     assert window.until.isoformat() == "2026-08-25T00:00:00+00:00"
 
@@ -85,18 +86,6 @@ def test_bad_windows_exit_two(argv, message, calls, tmp_path, run_main):
     rc, out, err = run_main(ta, [*argv, "--root", str(tmp_path)])
     assert (rc, out, calls) == (2, "", [])
     assert message in err
-
-
-def test_unknown_subcommand_exits_two(calls):
-    with pytest.raises(SystemExit) as exc:
-        ta.main(["dbet"])
-    assert exc.value.code == 2
-
-
-def test_unknown_timezone_is_fatal(calls, tmp_path):
-    with pytest.raises(SystemExit, match="unknown timezone"):
-        ta.main(["--root", str(tmp_path), "--tz", "Not/AZone"])
-    assert calls == []
 
 
 def test_missing_root_exits_three(calls, tmp_path, run_main):

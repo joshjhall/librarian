@@ -202,6 +202,14 @@ def test_trap4_parse_ts_normalizes_to_utc(raw, tz, expected):
     assert eng.parse_ts(raw, tz).isoformat() == expected
 
 
+@pytest.mark.parametrize("first_ts", ["2026-08-23T22:30:00", None])
+def test_trap4_iter_turns_reads_naive_stamps_in_the_given_zone(first_ts, tmp_path):
+    # None: only a later line of the id is stamped, which is a second parse site.
+    later = assistant("m", ts="2026-08-23T22:30:00")
+    (turn,) = turns_of(tmp_path, [assistant("m", ts=first_ts), later], tz=NEW_YORK)
+    assert turn["timestamp"].isoformat() == "2026-08-24T02:30:00+00:00"
+
+
 @pytest.mark.parametrize("raw", [None, 1692781200, "", "not-a-date"])
 def test_parse_ts_returns_none_for_unparseable(raw):
     assert eng.parse_ts(raw, UTC) is None

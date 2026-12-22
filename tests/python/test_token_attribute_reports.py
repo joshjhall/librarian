@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import datetime
 import json
+import zoneinfo
 
 import pytest
 from conftest import load_tool
 from transcripts import (
     MODEL,
+    TS,
     assistant,
     attachment,
     result,
@@ -47,8 +49,8 @@ def window(since=None, until=None):
 def report(tmp_path, capsys):
     """Return ``call(name, window) -> rows as dicts``, asserting a 0 exit."""
 
-    def call(name, win=None) -> list[dict[str, str]]:
-        assert REPORTS[name](tmp_path, UTC, win or window()) == 0
+    def call(name, win=None, tz=UTC) -> list[dict[str, str]]:
+        assert REPORTS[name](tmp_path, tz, win or window()) == 0
         lines = capsys.readouterr().out.splitlines()
         (header,) = [ln for ln in lines if ln.startswith("# columns: ")]
         columns = header.removeprefix("# columns: ").split("\t")
@@ -67,17 +69,17 @@ def pick(rows, *columns):
 # --- shared contract -----------------------------------------------------------
 
 
-def write_full_corpus(root):
+def write_full_corpus(root, ts=TS):
     """A tree on which every report has at least one row."""
     write_session(
         root,
         [
-            attachment("prompt_snapshot", systemPrompt="x" * 400),
-            assistant("m", [tool_use("a", command="ls")], use=usage(100, 5)),
-            result("a", 12000),
+            attachment("prompt_snapshot", ts=ts, systemPrompt="x" * 400),
+            assistant("m", [tool_use("a", command="ls")], ts=ts, use=usage(100, 5)),
+            result("a", 12000, ts=ts),
         ],
     )
-    write_spawn(root, [assistant("s", use=usage(20000))])
+    write_spawn(root, [assistant("s", ts=ts, use=usage(20000))])
 
 
 @pytest.mark.parametrize("name", REPORTS)
@@ -88,6 +90,13 @@ def test_rows_lead_with_the_join_key(name, tmp_path, report):
     assert {(r["window_start"], r["model"]) for r in rows} == {
         ("2026-08-20T00:00:00+00:00", MODEL)
     }
+
+
+@pytest.mark.parametrize("name", REPORTS)
+def test_naive_transcript_stamps_are_read_in_tz(name, tmp_path, report):
+    write_full_corpus(tmp_path, ts="2026-08-23T22:30:00")
+    rows = report(name, tz=zoneinfo.ZoneInfo("America/New_York"))
+    assert {r["window_start"] for r in rows} == {"2026-08-24T02:30:00+00:00"}
 
 
 @pytest.mark.parametrize("name", REPORTS)
@@ -223,6 +232,19 @@ def test_attachments_take_the_sessions_dominant_model(name, tmp_path, report):
         ],
     )
     assert pick(report(name), "model") == [("major",)]
+
+
+@pytest.mark.parametrize(
+    ("name", "share"), [("floor", "floor_share_pct"), ("attachments", "share_pct")]
+)
+def test_attachment_shares_are_within_each_model(name, share, tmp_path, report):
+    for model in ("alpha", "beta"):
+        records = [attachment("memory", p="x" * 40), assistant("m", model=model)]
+        write_session(tmp_path, records, name=model)
+    assert sorted(pick(report(name), "model", share)) == [
+        ("alpha", "100.0"),
+        ("beta", "100.0"),
+    ]
 
 
 def test_attachments_include_spawns_but_floor_does_not(tmp_path, report):
@@ -403,6 +425,27 @@ def test_bash_class_calls_and_tokens_have_separate_shares(tmp_path, report):
         ("read", "1", "25.0", "300", "75.0"),
         ("mutate", "2", "50.0", "100", "25.0"),
         ("other", "1", "25.0", "0", "0.0"),
+    ]
+
+
+def test_bash_class_keeps_models_apart_within_one_session(tmp_path, report):
+    alpha = [tool_use("a", command="grep x"), tool_use("b", command="rm x")]
+    write_session(
+        tmp_path,
+        [
+            assistant("m1", alpha, model="alpha"),
+            assistant("m2", [tool_use("c", command="ls")], model="beta"),
+            result("a", 1200),
+            result("b", 400),
+            result("c", 800),
+        ],
+    )
+    columns = ("model", "class", "call_share_pct", "token_share_pct")
+    rows = [r for r in report("bash-class") if r["calls"] != "0"]
+    assert sorted(pick(rows, *columns)) == [
+        ("alpha", "mutate", "50.0", "25.0"),
+        ("alpha", "read", "50.0", "75.0"),
+        ("beta", "read", "100.0", "100.0"),
     ]
 
 

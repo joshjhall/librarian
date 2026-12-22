@@ -126,12 +126,6 @@ test_every_subcommand_emits_the_tsv_contract() {
     done
 }
 
-test_default_subcommand_is_debt() {
-    run_ta --root "$CORPUS"
-    assert_equals "0" "$RC" "a run with no subcommand succeeds"
-    assert_contains "$OUT" "# token-attribute debt" "the default subcommand is debt"
-}
-
 # --- exit codes --------------------------------------------------------------
 
 # expect_refusal RC MESSAGE ARGS... — the run exits RC, says MESSAGE on stderr,
@@ -146,9 +140,9 @@ expect_refusal() {
 }
 
 test_usage_errors_exit_two() {
+    # One representative per exit code. main() returning 2 for each bad window is
+    # a function-level table in tests/python/test_token_attribute.py.
     expect_refusal 2 "invalid choice" dbet --root "$CORPUS"
-    expect_refusal 2 "unparseable --since" debt --root "$CORPUS" --since not-a-date
-    expect_refusal 2 "needs a --since" debt --root "$CORPUS" --until 2026-08-26T00:00:00Z
 }
 
 test_unknown_timezone_exits_nonzero() {
@@ -158,7 +152,6 @@ test_unknown_timezone_exits_nonzero() {
 test_absent_measurements_exit_three() {
     # Nothing to measure and a measured zero are different claims.
     command mkdir -p "$WORKDIR/empty/proj"
-    expect_refusal 3 "no transcript root" debt --root "$WORKDIR/does-not-exist"
     expect_refusal 3 "no billed turns" growth --root "$WORKDIR/empty"
 }
 
@@ -255,7 +248,6 @@ test_bash_fallback_decision_is_recorded() {
 
 run_test test_end_to_end_rows_are_exact "END TO END: a transcript on disk becomes exact rows"
 run_test test_every_subcommand_emits_the_tsv_contract "every subcommand emits the joinable TSV contract"
-run_test test_default_subcommand_is_debt "the default subcommand is debt"
 run_test test_usage_errors_exit_two "usage errors exit 2 with an empty stdout"
 run_test test_unknown_timezone_exits_nonzero "an unknown --tz fails loudly"
 run_test test_absent_measurements_exit_three "an absent measurement exits 3, not a measured zero"

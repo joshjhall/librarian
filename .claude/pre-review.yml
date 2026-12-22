@@ -145,7 +145,8 @@ stdout_is_output:
   # to token-report.sh. Same structural fact — its six subcommands exist to
   # print a TSV report, and a run that printed nothing would be the bug. Its
   # stderr/exit-3 refusal paths are asserted separately by
-  # tests/validate-token-attribute.sh (an absent root, an empty corpus) and
+  # tests/validate-token-attribute.sh (an empty corpus, end to end),
+  # tests/python/test_token_attribute.py (an absent root) and
   # tests/python/test_token_attribute_reports.py (each report's own refusal), so
   # this suppression cannot hide a silent-failure path here either.
   - "plugins/workflow/scripts/token-attribute.py"
