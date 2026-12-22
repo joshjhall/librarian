@@ -51,6 +51,9 @@ itself. A resumed session cannot remember whether an earlier one armed it:
 
 Push on exit `0`. On exit `1`, disarm first (`merge-step.md` step 5; `merged`
 means the work already landed). On exit `3`, retry once, then dead-end.
+On GitLab `armed` cannot see merge-train membership, so with
+`native=gitlab-merge-train` a push to an MR that was, or may have been, put on
+the train is a dead-end whatever it prints.
 
 Merging still needs both halves on one head. `scripts/merge-ready.sh` checks
 that (`ci-review-protocol.md` step g).
