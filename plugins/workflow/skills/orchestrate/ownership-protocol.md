@@ -76,7 +76,9 @@ harness, so no script can guard them. Before each one, run:
 ${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action rebase
 ```
 
-On exit **4, stop**. Do not act on that golem. Never send a bare
+On **any non-zero exit, stop**. Do not act on that golem. Exit 4 means it is not
+yours. Exit 2 means ownership could not be checked, for example because git is
+older than 2.31; fix that first, since `--cross-owner` does not lift it. Never send a bare
 `tmux send-keys -t ={SESSION}: …` either, because it skips the guard. Use
 `golem-mode-check.sh verify-send {N} <keys>` instead.
 

@@ -505,7 +505,12 @@ test_owner_prose_writes_name_the_guard() {
             "$f spells the guard with its resolvable plugin-root path"
         assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "a guard that cannot run" \
             "$f says a guard that cannot run stops the write"
+        # Exit 2 (cannot check) must stop the step as well as exit 4 (#1554).
+        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "any non-zero exit" \
+            "$f stops on every non-zero exit, not on 4 alone"
     done
+    assert_contains "$(command cat "$skills/ownership-protocol.md")" "any non-zero exit, stop" \
+        "the protocol the others point to stops on every non-zero exit"
     # Each action as its own token: `rebase|train-merge` would read as a shell
     # PIPE to an agent copying it, and the pipe's 127 masks the guard's exit 4.
     assert_contains "$(command cat "$skills/pool-train-protocol.md")" '`--action rebase`' \
@@ -531,4 +536,138 @@ test_owner_require_refuses_invalid_identity() {
         assert_exit 4 "$RUN_RC" "an invalid identity is refused (owners: '${OW_OWNERS:-unknown}')"
         assert_contains "$RUN_OUT" "no valid id characters" "the refusal names the invalid identity"
     done
+}
+
+# On a git that cannot resolve the repo root, every ownership lookup comes back
+# empty, and the guard read that as "no such golem" and allowed the write (#1554).
+# It must refuse with exit 2 (cannot check), not 4 (not yours), and an override
+# must not lift it, since neither feed could be found to log it. Each write is
+# judged by its effect. The real-git run in the same sandbox is the control: it
+# proves the golem was a peer's all along.
+test_owner_guard_refuses_when_git_cannot_resolve() {
+    local x sb why OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""
+    for x in owner send text answer rm relaunch resolve; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        [ "$x" != rm ] || run_in "$sb" "$WT_NEW" 7
+        write_old_git_stub "$sb/bin" || return 1
+        "_ow_do_$x" "$sb" orch-A
+        assert_exit 2 "$RUN_RC" "$x: an old git is refused with exit 2"
+        # The two keystroke writes stop one step earlier, at the session name.
+        case "$x" in
+            send | text) why="repo root unresolvable" ;;
+            *) why="cannot check who owns it" ;;
+        esac
+        assert_contains "$RUN_OUT" "$why" "$x: the refusal names the failed lookup"
+        assert_true "! _ow_effect_$x '$sb'" "$x: a refused write does nothing on an old git"
+        "_ow_do_$x" "$sb" orch-A --cross-owner "$_OW_REASON"
+        assert_exit 2 "$RUN_RC" "$x: --cross-owner does not lift it"
+        assert_true "! _ow_effect_$x '$sb'" "$x: the override does nothing on an old git"
+        command rm -f "$sb/bin/git"
+        "_ow_do_$x" "$sb" orch-A
+        assert_exit 4 "$RUN_RC" "$x: control: the real git refuses the same golem with exit 4"
+    done
+}
+
+# The same failure with no git on PATH at all, on a golem known only from its
+# status cache.
+test_owner_guard_refuses_when_git_is_missing() {
+    local sb t bin OW_SESSIONS="" OW_OWNERS=""
+    new_sandbox sb
+    bin="$sb/nogit-bin"
+    command mkdir -p "$bin"
+    for t in date mkdir dirname basename cat sed tr; do
+        command ln -s "$(command -v "$t")" "$bin/$t"
+    done
+    command printf '{"orchestrator":"orch-B"}\n' >"$sb/.worktrees/.status/golem-7.json"
+    PATH="$bin" _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe
+    assert_exit 2 "$RUN_RC" "a missing git is refused with exit 2"
+    assert_contains "$RUN_OUT" "git is missing" "the refusal names the missing git"
+    _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe
+    assert_exit 4 "$RUN_RC" "control: with git the same cached golem is refused with exit 4"
+}
+
+# A current git can fail inside a repo too, and none of these may read as "outside
+# a repo" (#1554): a refusal such as dubious ownership, a git that dies silently,
+# and a damaged or dangling .git, for which git prints its ordinary not-a-repository message.
+test_owner_guard_refuses_when_git_fails_in_repo() {
+    local how sb OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B"
+    for how in dubious silent damaged dangling; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        case "$how" in
+            dubious) command printf '#!%s\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n' "$REAL_BASH" >"$sb/bin/git" ;;
+            silent) command printf '#!%s\nexit 1\n' "$REAL_BASH" >"$sb/bin/git" ;;
+            damaged) command mv "$sb/.git/HEAD" "$sb/HEAD.saved" ;;
+            dangling) command mv "$sb/.git" "$sb/git.saved" && command ln -s "$sb/gone" "$sb/.git" ;;
+        esac
+        [ ! -e "$sb/bin/git" ] || command chmod +x "$sb/bin/git"
+        _ow_do_owner "$sb" orch-A
+        assert_exit 2 "$RUN_RC" "$how: a git that fails inside a repo is refused with exit 2"
+        assert_contains "$RUN_OUT" "cannot read this repository" "$how: the refusal names the cause"
+        # From a subdirectory: only the walk up the parents finds a damaged .git.
+        command mkdir -p "$sb/sub/dir"
+        _ow_run "$sb" orch-A -c 'cd sub/dir && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
+        assert_exit 2 "$RUN_RC" "$how: refused from a subdirectory too"
+        command rm -f "$sb/bin/git"
+        case "$how" in
+            damaged) command mv "$sb/HEAD.saved" "$sb/.git/HEAD" ;;
+            dangling) command rm -f "$sb/.git" && command mv "$sb/git.saved" "$sb/.git" ;;
+        esac
+        _ow_do_owner "$sb" orch-A
+        assert_exit 4 "$RUN_RC" "$how: control: once git works the golem is refused as a peer's"
+    done
+}
+
+# A bare repo has no .git entry for the walk to find, so a damaged one read as
+# "outside a repo" (#1554). repo_root supports bare hosts, so the guard must too.
+test_owner_guard_refuses_in_damaged_bare_repo() {
+    local dir gone cwd OW_SESSIONS="" OW_OWNERS=""
+    dir="$(command mktemp -d "$WORKDIR/bare-owner.XXXXXX")" || return 1
+    command git init -q --bare "$dir/host.git" || return 1
+    command mkdir -p "$dir/.worktrees/.status"
+    command printf '{"orchestrator":"orch-B"}\n' >"$dir/.worktrees/.status/golem-7.json"
+    for gone in HEAD objects refs; do
+        command mv "$dir/host.git/$gone" "$dir/saved"
+        for cwd in host.git host.git/hooks; do
+            command mkdir -p "$dir/$cwd"
+            _ow_run "$dir" orch-A -c 'cd "$2" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "$cwd"
+            assert_exit 2 "$RUN_RC" "no $gone: a damaged bare repo is refused with exit 2 from $cwd"
+        done
+        command mv "$dir/saved" "$dir/host.git/$gone"
+        _ow_run "$dir" orch-A -c 'cd host.git && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
+        assert_exit 4 "$RUN_RC" "no $gone: control: once repaired the golem is refused as a peer's"
+    done
+    # A dangling symlink still marks a bare repo, even with a second entry gone.
+    command rm -rf "$dir/host.git/HEAD" "$dir/host.git/refs"
+    command ln -s "$dir/gone" "$dir/host.git/HEAD"
+    _ow_run "$dir" orch-A -c 'cd host.git && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
+    assert_exit 2 "$RUN_RC" "a dangling HEAD plus objects is still a damaged bare repo"
+    # One entry alone is an ordinary directory, not a repo: still nothing to own.
+    for gone in HEAD objects refs; do
+        command mkdir -p "$dir/plain-$gone/$gone" "$dir/plain-$gone/sub"
+        _ow_run "$dir" orch-A -c 'cd "$2" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "plain-$gone/sub"
+        assert_exit 0 "$RUN_RC" "a directory holding only $gone is outside any repo"
+    done
+}
+
+# The refusal must stay narrow: who was exempt before #1554 still is.
+test_owner_guard_old_git_keeps_exemptions() {
+    local sb nogit OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""
+    new_sandbox sb
+    _ow_tmux "$sb"
+    write_old_git_stub "$sb/bin" || return 1
+    _ow_do_owner "$sb" ""
+    assert_exit 0 "$RUN_RC" "a human is still allowed on an old git"
+    OW_GOLEM_ID=golem-7
+    _ow_do_owner "$sb" orch-A
+    assert_exit 0 "$RUN_RC" "golem-7 acting on itself is still allowed on an old git"
+    OW_GOLEM_ID=""
+    nogit="$(command mktemp -d "$WORKDIR/nogit-owner.XXXXXX")" || return 1
+    write_old_git_stub "$nogit/bin" || return 1
+    _ow_do_owner "$nogit" orch-A
+    assert_exit 0 "$RUN_RC" "outside any repo there is nothing to own, even on an old git"
+    command rm -f "$nogit/bin/git"
+    _ow_do_owner "$nogit" orch-A
+    assert_exit 0 "$RUN_RC" "outside any repo there is nothing to own on the real git"
 }
