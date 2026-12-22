@@ -15,8 +15,8 @@ row here narrows the sweep the next re-derivation has to run.
   `next-issue-{N}.json`, and `/workflow:ship-issue` deletes that file when it
   ships. A `context-budget.sh aggregate` subcommand would have nothing durable to
   read: by the time a second marker exists, the first is gone.
-- **The volume is tiny.** One row exists. Reading a table by hand costs nothing,
-  and code that aggregates n=1 has nothing to test against.
+- **The volume is tiny.** The table below is a handful of rows at most. Reading it
+  by hand costs nothing, and code that aggregates so few has little to test against.
 - **When to revisit:** at ~5 rows, or as soon as one re-derivation wants these
   numbers by machine. At that point, persist the marker somewhere ship does not
   delete, and aggregate that instead.
@@ -34,6 +34,7 @@ reconstruct it afterwards.
 | Date       | Issue | `context_tokens` at handoff | % of threshold | `R` | What the re-orientation was         |
 | ---------- | ----- | --------------------------- | -------------- | --- | ----------------------------------- |
 | 2026-09-16 | #1056 | —                           | —              | 3   | read state file, plan, and corpus   |
+| 2026-12-21 | #1552 | 185541                      | 106            | 4   | skills, state file, PR and CI state |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
