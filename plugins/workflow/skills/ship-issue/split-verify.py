@@ -156,6 +156,9 @@ def unit_names(lines: list[str], lang: str) -> tuple[set[str], set[str]]:
     as a lost unit here, and a set of slugs still cannot distinguish "moved" from
     "deleted". Markdown content is verified by the heading-reachability check
     instead, which compares real heading TEXT against the links left behind.
+
+    Pass without_text()'s lines (#1569): a `def` inside a py string is not a
+    unit, so it is neither demanded of a split nor able to stand in for one.
     """
     if lang == "md":
         return set(), set()
@@ -224,6 +227,10 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     its base list on indented lines that are header, not body, and the move
     drops them. Reading starts after the first column-zero `)` line; with no
     such line nothing is read, so the class vouches for nothing.
+
+    UNITS come from without_text()'s lines (#1569): a column-zero `def` in a
+    string would otherwise end the span, and nothing would demand the members
+    after it.
     """
     rx = TEST_CONTAINER_HEADER_RE.get(lang)
     if rx is None:
@@ -511,7 +518,7 @@ def scan_attributes(line: str, lang: str, depth: int) -> int:
 
 
 def test_container_body(
-    lines: list[str], lang: str, units: list
+    lines: list[str], lang: str, units: list, kinds: list[str]
 ) -> dict[str, list[str]]:
     """Significant body lines of each test container (#1497, #1509, #1546).
 
@@ -520,7 +527,8 @@ def test_container_body(
     invocations (`check!(a, 1);`) — so a split dropping those while every
     named member moved would read as preserved. The body lines close that gap.
     Pass container_view()'s lines, so a py member header is compared without
-    the `self` parameter the method-to-function move removes.
+    the `self` parameter the method-to-function move removes. KINDS is
+    line_kinds() of the whole file: string text is body, never a header (#1569).
 
     COLUMN-ZERO LINES ARE BODY TOO (#1546). A statement at column zero inside
     the span (a module statement between a py class and the next unit, a
@@ -552,8 +560,10 @@ def test_container_body(
     def column_zero(line: str) -> bool:
         return line[:1] not in (" ", "\t")
 
-    def is_header(line: str) -> bool:
-        return unit_rx is not None and bool(unit_rx.match(line))
+    def is_header(i: int) -> bool:
+        return (
+            unit_rx is not None and kinds[i] != TEXT and bool(unit_rx.match(lines[i]))
+        )
 
     def opens_run(line: str) -> bool:
         # A one-line `@MainActor class X` holds more than attributes: -1.
@@ -570,7 +580,7 @@ def test_container_body(
         """(first index after the run opened at I, does it decorate a unit)."""
         depth = scan_attributes(lines[i], lang, 0)
         j = i + 1
-        while j < end and not is_header(lines[j]):
+        while j < end and not is_header(j):
             if depth == 0 and not opens_run(lines[j]):
                 return j, False
             after = scan_attributes(lines[j], lang, depth)
@@ -578,7 +588,7 @@ def test_container_body(
                 return j, False
             depth = after
             j += 1
-        return j, depth == 0 and j < len(lines) and is_header(lines[j])
+        return j, depth == 0 and j < len(lines) and is_header(j)
 
     for u, start, end in test_containers(lines, lang, units):
         body = out.setdefault(u.name, [])
@@ -589,8 +599,9 @@ def test_container_body(
             j, decorates = i + 1, False
             if opens_run(lines[i]):
                 j, decorates = scan_run(i, end)
-            for line in lines[i:j] if not decorates else []:
-                if column_zero(line) and (is_header(line) or is_test_attribute(line)):
+            for k in range(i, j) if not decorates else ():
+                line = lines[k]
+                if column_zero(line) and (is_header(k) or is_test_attribute(line)):
                     continue
                 t = significant_line(line)
                 if t is not None:
@@ -670,7 +681,13 @@ def main(argv: list[str]) -> int:
     # at its REAL path; check 5 below makes the same call for the same reason.
     orig_test_file = is_test_file(original) or is_test_file(results[0])
     orig_measure = measure(orig_lines, orig_lang, orig_units, orig_test_file)
-    orig_names, orig_test_names = unit_names(orig_lines, orig_lang)
+    # String text is not a unit on EITHER side (#1569); only LOC reads the raw
+    # segmentation. An original that does not scan cleanly blanks nothing, so
+    # its raw names stay demanded: an over-report, never a hidden loss.
+    orig_kinds = line_kinds(orig_lines, orig_lang)
+    orig_code = without_text(orig_lines, orig_kinds)
+    orig_code_units = find_units(orig_code, orig_lang)
+    orig_names, orig_test_names = unit_names(orig_code, orig_lang)
 
     # --- gather the result side ---------------------------------------------
     result_production = 0
@@ -688,14 +705,16 @@ def main(argv: list[str]) -> int:
         units = find_units(lines, lang)
         tf = is_test_file(path)
         result_production += measure(lines, lang, units, tf)["production"]
-        result_names |= unit_names(lines, lang)[0]
         result_tokens |= referenced_tokens(lines)
         if lang != "md":
             kinds = line_kinds(lines, lang)
-            # String text could pose as a member here, so supply nothing.
+            # String text could pose as a unit or a member here, so supply
+            # nothing: such a file is a syntax error, and "lost" is the loud
+            # answer (#1560, #1569).
             if UNKNOWN in kinds:
                 continue
             code = without_text(lines, kinds)
+            result_names |= unit_names(code, lang)[0]
             code_units = find_units(code, lang)
             keys = [u.name for u in code_units]
             for key in keys + nested_unit_keys(code, lang, code_units, kinds):
@@ -720,7 +739,7 @@ def main(argv: list[str]) -> int:
     # COUNTS, not a set (#1510): a key the containers hold N times needs N new
     # copies in the results — two modules that each define `setup` need two
     # surviving `setup`s, and `struct Fixture` + `impl Fixture` need both.
-    containers = test_container_members(orig_lines, orig_lang, orig_units)
+    containers = test_container_members(orig_lines, orig_lang, orig_code_units)
     demand: dict[str, int] = {}
     for members in containers.values():
         for m in members:
@@ -736,9 +755,9 @@ def main(argv: list[str]) -> int:
     # vouch for a dropped one, and a dropped macro-invocation case is missed.
     # Both sides come from container_view() so a py header rewritten to drop
     # `self` is demanded at its real count, not at zero (#1509).
-    orig_view = container_view(orig_lines, orig_lang, orig_units)
+    orig_view = container_view(orig_lines, orig_lang, orig_code_units)
     orig_lines_count = line_counts(orig_view)
-    bodies = test_container_body(orig_view, orig_lang, orig_units)
+    bodies = test_container_body(orig_view, orig_lang, orig_code_units, orig_kinds)
     preserved = {
         name
         for name, members in containers.items()

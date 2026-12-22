@@ -364,15 +364,16 @@ production_loc() {
 # unit_names FILE LANG — every top-level unit, one per line, as
 # `name<TAB>t` for a test unit and `name<TAB>p` otherwise. The test flag rides
 # on the SAME segmenter loop so the evidence count cannot drift from the set.
-# A third argument leaves out py headers that are string text (#1560), as
-# without_text() does in the .py port, and every unit of a py file that does
-# not scan.
+# A py header that is string text is not a unit (#1560, #1569), as
+# without_text() does in the .py port. A py file that does not scan cleanly
+# keeps its raw names, so an ORIGINAL still demands them; pass `supply` for a
+# RESULT, which then supplies none. Either way the doubt over-reports.
 unit_names() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
-    LC_ALL=C command awk -v lang="$2" -v code="${3:-}" "$(awk_lib)
+    LC_ALL=C command awk -v lang="$2" -v supply="${3:-}" "$(awk_lib)
 $SV_KIND_AWK"'
-    BEGIN { if (code != "") load_kinds(ARGV[1], lang) }
-    kunk || kind[FNR] == "s" { next }
+    BEGIN { load_kinds(ARGV[1], lang) }
+    (kunk && supply != "") || kind[FNR] == "s" { next }
     {
         # SECOND segmenter loop in this file — production_loc() above has its
         # own. Both must apply the same rules or the two halves of one
@@ -442,7 +443,9 @@ function box_ends(line, lang,   closes, t, q) {
 # py_line_kinds.py, which carries the reasoning (#1560): only a "k" line may
 # close a level, and an "s" line is never a header. A file that does not scan
 # cleanly leaves kind[] empty, so nothing is ignored and nothing closes early,
-# and sets kunk: the two supply readers then print nothing.
+# and sets kunk: the two supply readers then print nothing. Every walk that ends
+# a container at a column-zero header skips "s" lines there (#1569), or a `def`
+# in a string would leave the members after it demanded by nobody.
 # kq/kd/kj are the open quote, the bracket depth, and a trailing backslash.
 # close_levels(): pop the members (si[]) a statement at indent IND left; IND must
 # be a PREFIX of the member indent, since a tab counts as one character.
@@ -522,7 +525,7 @@ $SV_KIND_AWK"'
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
             # Same top-level walk as unit_names() above, so the container span
             # ends exactly where the segmenter starts the next unit.
-            is_hdr = is_unit_header($0, lang)
+            is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
             if (is_attr_test($0, lang)) { pending = 1; if (!is_hdr) next }
             if (!is_hdr) next
             nm = unit_name($0, lang)
@@ -655,7 +658,9 @@ test_container_body() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK
+$SV_KIND_AWK
 $SV_SIG_AWK"'
+    BEGIN { load_kinds(ARGV[1], lang) }
     # scan_attributes(): mirrors the .py helper (depth after LINE, or -1 when
     # it holds more than attributes). LINE and D are by-value copies.
     function scan_attributes(line, lang, d,   i, c) {
@@ -704,7 +709,7 @@ $SV_SIG_AWK"'
     {
         if (box != "" && box_ends($0, lang)) { end_run(0); box = "" }
         if (run) {
-            if (is_unit_header($0, lang)) end_run(depth == 0)
+            if (kind[FNR] != "s" && is_unit_header($0, lang)) end_run(depth == 0)
             else {
                 after = (depth > 0 || opens_run($0, lang)) ? scan_attributes($0, lang, depth) : -1
                 if (after >= 0) { depth = after; buffer_line($0, lang); next }
@@ -713,7 +718,7 @@ $SV_SIG_AWK"'
         }
         if ($0 !~ /^[ \t]/) {
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
-            is_hdr = is_unit_header($0, lang)
+            is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
             if (is_attr_test($0, lang)) pending = 1
             if (box != "" && !hdrwrap && opens_run($0, lang)) {
                 run = 1
@@ -772,7 +777,7 @@ $SV_KIND_AWK"'
             print
             wrapped = 0
             if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
-            is_hdr = is_unit_header($0, lang)
+            is_hdr = kind[FNR] != "s" && is_unit_header($0, lang)
             if (!is_hdr) next
             nm = unit_name($0, lang)
             if (nm == "") next
@@ -880,11 +885,10 @@ for f in "${RESULTS[@]}"; do
     p="$(production_loc "$f" "$flang")"
     RESULT_PROD=$((RESULT_PROD + p))
     RESULT_COUNT=$((RESULT_COUNT + 1))
-    unit_names "$f" "$flang" | command cut -f1 >>"$RESULT_UNITS_FILE"
-    # NOT deduplicated (#1510): the per-key count is the supply a test
-    # container's members are matched against.
-    # `code` leaves out headers that are string text (#1560).
-    unit_names "$f" "$flang" code | command cut -f1 >>"$RESULT_KEYS_FILE"
+    # RESULT_KEYS_FILE is NOT deduplicated (#1510): the per-key count is the
+    # supply a test container's members are matched against.
+    unit_names "$f" "$flang" supply | command cut -f1 |
+        command tee -a "$RESULT_UNITS_FILE" >>"$RESULT_KEYS_FILE"
     nested_units "$f" "$flang" >>"$RESULT_KEYS_FILE"
     tokens "$f" >>"$RESULT_TOKENS_FILE"
 done
