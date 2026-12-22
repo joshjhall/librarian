@@ -68,8 +68,10 @@ def write_session(root: Path, records, name="session", project="proj") -> Path:
     return _write(root / project / f"{name}.jsonl", records)
 
 
-def write_spawn(root: Path, records, name="agent-one") -> Path:
-    return _write(root / "proj/sess/subagents/wf" / f"{name}.jsonl", records)
+def write_spawn(root: Path, records, name="agent-one", folder="wf") -> Path:
+    """One subagent transcript, in ``folder`` under the session's subagents."""
+    path = root / "proj/sess/subagents" / folder / f"{name}.jsonl"
+    return _write(path, records)
 
 
 def _write(path: Path, records) -> Path:
