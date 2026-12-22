@@ -146,6 +146,9 @@ A bare repo is its own root (#1585): issue N of `srv/a.git` lives in
 session name or scratch directory. A bare repo named by a `.git` file beside it
 (`hub/.bare` plus `hub/.git`) keeps `hub` as its root.
 
+With git's `safe.bareRepository=explicit`, `worktree-new.sh` and `worktree-rm.sh`
+stop with git's own error on a plain bare repo, before they change anything.
+
 Before #1585 the root was the parent, `srv`. The scripts do not find a worktree
 you placed there by hand, so move it once:
 

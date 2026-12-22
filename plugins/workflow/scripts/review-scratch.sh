@@ -153,9 +153,16 @@ else
     [ -d "$_given" ] || die "--root must be an existing directory, got '$_given'"
     _repo="$(cd "$_given" && command pwd -P)" || die "cannot enter --root '$_given'"
     if ! _next="$(cd "$_repo" && repo_root 2>/dev/null)"; then
-        # The second call only prints why, if git is too old to answer (#1551).
-        (cd "$_repo" && git_answers_path_format) || true
-        die "cannot resolve the repo from --root '$_given'"
+        if [ -f "$_repo/HEAD" ] && [ -d "$_repo/objects" ] && [ -d "$_repo/refs" ]; then
+            # git may refuse a bare repo by cwd (safe.bareRepository=explicit) yet
+            # serve its worktrees, whose init made the dir to remove. Its root
+            # needs only the path.
+            _next="$(golem_root_of_common_dir "$_repo")"
+        else
+            # The second call only prints why, if git is too old to answer (#1551).
+            (cd "$_repo" && git_answers_path_format) || true
+            die "cannot resolve the repo from --root '$_given'"
+        fi
     fi
     _repo="$_next"
 fi

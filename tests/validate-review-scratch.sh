@@ -823,16 +823,22 @@ test_a_bare_repo_keys_by_itself() {
     assert_true "[ -d '$LEGACY/golem-106' ]" "the outer repo's legacy dir survives"
     assert_true "[ -f '$(stamp_of "$live")' ]" "the sibling's live dir survives"
 
-    # A git that refuses bare repos must fail, not answer with the outer repo:
-    # `remove` would delete the outer repo's live dir.
+    # A git that refuses bare repos by cwd still serves their worktrees, so
+    # `remove` must reach the dir init made there, and never the outer repo's.
     RS_CWD="$outer" rs bash "$RS" init --issue 107
     live="$(val dir "$OUT")"
+    legacy golem-107 "$REPO_A"
     command printf '[safe]\n\tbareRepository = explicit\n' >"$cfg"
     rs git -C "$srv/a.git" rev-parse --git-dir
     assert_true "[ '$RC' -ne 0 ]" "the fixture's git refuses the bare repo"
+    RS_CWD="$srv/wt" rs bash "$RS" init --issue 107
+    d="$(val dir "$OUT")"
+    assert_equals "$LEGACY/$(key_of "$srv/a.git")/solo-107" "$d" "its worktree still keys by the bare repo"
     rs bash "$RS" remove --issue 107 --root "$srv/a.git"
     command rm -f "$cfg"
-    assert_exit 2 "$RC" "an unreadable bare --root is refused"
+    assert_contains "$OUT" "removed=$d" "a refused bare --root still reaches its own dir"
+    assert_exit 1 "$RC" "a legacy dir git cannot vouch for is refused"
+    assert_true "[ -d '$LEGACY/golem-107' ]" "that legacy dir survives"
     assert_true "[ -f '$(stamp_of "$live")' ]" "the outer repo's live dir survives"
 }
 
