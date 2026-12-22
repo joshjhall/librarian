@@ -528,6 +528,12 @@ test_item_on_the_line_closing_an_attribute() {
     # The closing line may be indented while the attribute, so the header, is not.
     command printf "#[cfg(test)]\n#[allow(dead_code,\n        unused)] mod tests {\n$t_one$cases}\n" >"$orig"
     command cat "$kept" >>"$orig"
+    command printf "$t_moved$cases" >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a module opened on an indented closing line, moved intact, verifies (#1612)"
+    command printf "$t_moved" >"$moved"
     run_verify "$orig" "$kept" "$moved"
     assert_parity
     assert_contains "$VERIFY_OUT" "absent after: tests" \
