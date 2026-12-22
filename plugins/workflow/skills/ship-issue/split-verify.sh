@@ -364,9 +364,14 @@ production_loc() {
 # unit_names FILE LANG — every top-level unit, one per line, as
 # `name<TAB>t` for a test unit and `name<TAB>p` otherwise. The test flag rides
 # on the SAME segmenter loop so the evidence count cannot drift from the set.
+# A third argument leaves out py headers that are string text (#1560), as
+# without_text() does in the .py port.
 unit_names() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
-    LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    LC_ALL=C command awk -v lang="$2" -v code="${3:-}" "$(awk_lib)
+$SV_KIND_AWK"'
+    BEGIN { if (code != "") load_kinds(ARGV[1], lang) }
+    kind[FNR] == "s" { next }
     {
         # SECOND segmenter loop in this file — production_loc() above has its
         # own. Both must apply the same rules or the two halves of one
@@ -430,6 +435,56 @@ function box_ends(line, lang,   closes, t, q) {
     return closes
 }'
 
+# SV_KIND_AWK — load_kinds(FILE, LANG) fills kind[line number] for a py file:
+# "k" starts a statement, "c" continues one, "s" starts inside a string, "n" says
+# nothing (blank, comment, or unknown). The awk twin of line_kinds() in
+# py_line_kinds.py, which carries the reasoning (#1560): only a "k" line may
+# close a level, and an "s" line is never a header. A file that does not scan
+# cleanly leaves kind[] empty, so nothing is ignored and nothing closes early.
+# kq/kd/kj are the open quote, the bracket depth, and a trailing backslash.
+# close_levels(): pop the members (si[]) a statement at indent IND left; IND must
+# be a PREFIX of the member indent, since a tab counts as one character.
+SV_KIND_AWK='
+function kind_of(line,   n, i, c, k) {
+    sub(/\r$/, "", line)
+    if (kq != "") k = "s"
+    else if (kd > 0 || kj) k = "c"
+    else k = (line ~ /^[ \t\r]*(#|$)/) ? "n" : "k"
+    kj = 0
+    n = length(line)
+    i = 1
+    while (i <= n) {
+        c = substr(line, i, 1)
+        if (kq != "") {
+            if (c == "\\") { kj = (i == n); i += 2 }
+            else if (substr(line, i, length(kq)) == kq) { i += length(kq); kq = "" }
+            else i++
+            continue
+        }
+        if (c == "#") break
+        if (c == "\"" || c == "\047") {
+            kq = (substr(line, i, 3) == (c c c)) ? (c c c) : c
+            i += length(kq)
+            continue
+        }
+        if (c == "\\") { if (i < n) kbad = 1; kj = 1 }
+        else if (index("([{", c)) kd++
+        else if (index(")]}", c)) { kd--; if (kd < 0) kbad = 1 }
+        i++
+    }
+    if (length(kq) == 1 && !kj) kbad = 1
+    return k
+}
+function load_kinds(file, lang,   line, n) {
+    if (lang != "py") return
+    while (!kbad && (getline line < file) > 0) { n++; kind[n] = kind_of(line) }
+    close(file)
+    if (kbad || kq != "" || kd > 0) for (; n > 0; n--) delete kind[n]
+}
+function close_levels(ind) {
+    while (sd > 0 && substr(si[sd], 1, length(ind)) == ind) sd--
+}'
+
 # test_container_members FILE LANG — `container<TAB>member` for every unit
 # nested inside a test CONTAINER: an inline Rust test MODULE (#1497), a py
 # `class Test…`, or a Swift XCTestCase class (#1509). Mirrors
@@ -438,13 +493,16 @@ function box_ends(line, lang,   closes, t, q) {
 # unit, and EVERY indented unit header in that span is a member (helpers too, so
 # a dropped helper keeps the container reported). A container with no members
 # prints nothing and so vouches for nothing. NESTING IS KEPT (#1510, see the .py
-# docstring): a member no other member encloses keeps its bare name; an enclosed
+# docstring): a member no other member encloses keeps its bare name (in py any
+# STATEMENT that dedents out of a member closes it, #1560); an enclosed
 # one prints its full ancestor chain, `Outer::A::name` (#1536),
 # so `struct X` + `impl X { fn new }` yields `X`, `X`, `X::new`.
 test_container_members() {
     case "$2" in rs | py | swift) ;; *) return 0 ;; esac
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
-$SV_BOX_AWK"'
+$SV_BOX_AWK
+$SV_KIND_AWK"'
+    BEGIN { load_kinds(ARGV[1], lang) }
     # Each member is keyed by its full ancestor chain (#1536): sd/si/sn is the
     # stack of open ancestors, outermost first, popped while its top is as deep
     # or deeper than the member. Mixed tab/space member indents make that
@@ -476,20 +534,21 @@ $SV_BOX_AWK"'
             pending = 0
             next
         }
-        if (box == "" || hdrwrap) next
+        if (box == "" || hdrwrap || kind[FNR] == "s") next
         s = $0
         sub(/^[ \t]+/, "", s)
+        ind = substr($0, 1, length($0) - length(s))
+        if (kind[FNR] == "k") close_levels(ind)
         if (!is_unit_header(s, lang)) next
         m = unit_name(s, lang)
         if (m == "" || is_reserved_name(m, lang)) next
-        ind = substr($0, 1, length($0) - length(s))
         if (ind ~ /\t/) mtab = 1
         if (ind ~ / /) msp = 1
-        while (sd > 0 && si[sd] >= length(ind)) sd--
+        while (sd > 0 && length(si[sd]) >= length(ind)) sd--
         key = ""
         for (i = 1; i <= sd; i++) key = key sn[i] "::"
         print box "\t" key m
-        sd++; si[sd] = length(ind); sn[sd] = m
+        sd++; si[sd] = ind; sn[sd] = m
     }
     END { flush() }
     ' "$1"
@@ -506,10 +565,14 @@ $SV_BOX_AWK"'
 # the unit's OWN block supplies: the first column-zero line that is not a new
 # header, blank, a comment, or a header continuation (`)`, `{`, `where`) closes
 # it, so a member hoisted into a top-level `if` block after the parent is not
-# credited to the parent (see the .py docstring).
+# credited to the parent (see the .py docstring). String text supplies nothing
+# and a py statement closes the levels it dedents out of (#1560), as above.
 nested_units() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
-    LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    LC_ALL=C command awk -v lang="$2" "$(awk_lib)
+$SV_KIND_AWK"'
+    BEGIN { load_kinds(ARGV[1], lang) }
+    kind[FNR] == "s" { next }
     # Keys are buffered per unit and printed when its block closes, unless its
     # header indents mixed tabs and spaces. sd/si/sn is the ancestor stack.
     function flush(   i) {
@@ -531,17 +594,18 @@ nested_units() {
         if (cur == "") next
         s = $0
         sub(/^[ \t]+/, "", s)
+        ind = substr($0, 1, length($0) - length(s))
+        if (kind[FNR] == "k") close_levels(ind)
         if (!is_unit_header(s, lang)) next
         m = unit_name(s, lang)
         if (m == "" || is_reserved_name(m, lang)) next
-        ind = substr($0, 1, length($0) - length(s))
         if (ind ~ /\t/) utab = 1
         if (ind ~ / /) usp = 1
-        while (sd > 0 && si[sd] >= length(ind)) sd--
+        while (sd > 0 && length(si[sd]) >= length(ind)) sd--
         key = cur
         for (i = 1; i <= sd; i++) key = key "::" sn[i]
         nk++; kb[nk] = key "::" m
-        sd++; si[sd] = length(ind); sn[sd] = m
+        sd++; si[sd] = ind; sn[sd] = m
     }
     END { flush() }
     ' "$1"
@@ -694,7 +758,9 @@ container_view() {
         return
     fi
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
-$SV_BOX_AWK"'
+$SV_BOX_AWK
+$SV_KIND_AWK"'
+    BEGIN { load_kinds(ARGV[1], lang) }
     # sd/si is the stack of open member indents: a header found with it empty
     # is one no other member encloses.
     {
@@ -722,11 +788,12 @@ $SV_BOX_AWK"'
             sub(/^[ \t\r]+/, "", t)
             sub(/[ \t\r]+$/, "", t)
             hdr = 0
-            if (is_unit_header(s, lang)) {
+            ind = substr($0, 1, length($0) - length(s))
+            if (kind[FNR] == "k") close_levels(ind)
+            if (kind[FNR] != "s" && is_unit_header(s, lang)) {
                 m = unit_name(s, lang)
                 if (m != "" && !is_reserved_name(m, lang)) {
-                    ind = length($0) - length(s)
-                    while (sd > 0 && si[sd] >= ind) sd--
+                    while (sd > 0 && length(si[sd]) >= length(ind)) sd--
                     hdr = (sd == 0)
                     sd++; si[sd] = ind
                 }
@@ -813,7 +880,8 @@ for f in "${RESULTS[@]}"; do
     unit_names "$f" "$flang" | command cut -f1 >>"$RESULT_UNITS_FILE"
     # NOT deduplicated (#1510): the per-key count is the supply a test
     # container's members are matched against.
-    unit_names "$f" "$flang" | command cut -f1 >>"$RESULT_KEYS_FILE"
+    # `code` leaves out headers that are string text (#1560).
+    unit_names "$f" "$flang" code | command cut -f1 >>"$RESULT_KEYS_FILE"
     nested_units "$f" "$flang" >>"$RESULT_KEYS_FILE"
     tokens "$f" >>"$RESULT_TOKENS_FILE"
 done

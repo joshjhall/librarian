@@ -1790,9 +1790,8 @@ test_py_nested_method_keeps_its_self_receiver() {
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: a deeper test before any first-level member still drops self (#1537)"
 
-    # KNOWN LIMIT, loud: with the `if` AFTER a sibling, only member headers close
-    # a level, so test_b counts as enclosed by test_a. The intact move is
-    # over-reported, never hidden.
+    # The `if` AFTER a sibling: the statement closes test_a's level, so test_b is
+    # bare too (#1560; a known limit until then).
     {
         command printf 'class TestLate:\n    def test_a(self):\n        assert 1\n\n'
         command printf '    if X:\n        def test_b(self):\n            assert 2\n'
@@ -1803,8 +1802,8 @@ test_py_nested_method_keeps_its_self_receiver() {
     } >"$dir/tests/test_late.py"
     run_verify "$dir/before-late.py" "$dir/tests/test_late.py"
     assert_parity
-    assert_contains "$VERIFY_OUT" "absent after: TestLate" \
-        "py: a test under an if after a sibling is over-reported, a known limit (#1537)"
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a test under a class-level if after a sibling, moved intact, verifies (#1560)"
 
     # A class nested BEFORE any first-level member still encloses its methods:
     # `new` is demanded as `Fixture::new` and keeps self. Its own first member
@@ -1856,6 +1855,166 @@ test_py_nested_method_keeps_its_self_receiver() {
     assert_parity
     assert_contains "$VERIFY_OUT" "split-verified" \
         "py: nesting in one container does not carry into the next (#1537)"
+}
+
+test_py_statement_dedent_closes_a_member() {
+    # A STATEMENT that dedents out of a member closes it; string text and
+    # bracket continuations do not (#1560). Each fixture pairs the intact move
+    # with one that lifts `new` out of Fixture and drops its self, which only
+    # the parent-qualified key can fail.
+    local dir="$WORKDIR/dedent"
+    command mkdir -p "$dir/tests"
+
+    # Several members under the `if`, and the else branch; dropping one is lost.
+    {
+        command printf 'class TestLate:\n    def test_a(self):\n        assert 1\n\n'
+        command printf '    if X:  # why\n        def test_b(self):\n            assert 2\n\n'
+        command printf '    else:\n        def test_c(self):\n            assert 3\n'
+    } >"$dir/before-late.py"
+    {
+        command printf 'def test_a():\n    assert 1\n\n\nif X:  # why\n    pass\nelse:\n    pass\n\n\n'
+        command printf 'def test_b():\n    assert 2\n'
+    } >"$dir/tests/test_late_dropped.py"
+    {
+        command cat "$dir/tests/test_late_dropped.py"
+        command printf '\n\ndef test_c():\n    assert 3\n'
+    } >"$dir/tests/test_late.py"
+    run_verify "$dir/before-late.py" "$dir/tests/test_late.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: tests under a class-level if/else after a sibling verify (#1560)"
+    run_verify "$dir/before-late.py" "$dir/tests/test_late_dropped.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestLate" \
+        "py: a test dropped from under a class-level else is still lost (#1560)"
+
+    # Dedented `def` and `if` text in a string: not a member, closes nothing.
+    {
+        command printf 'class TestStr:\n    class Fixture:\n        def doc(self):\n            return """\n'
+        command printf '    def fake(self):\n    if X:\n"""\n\n'
+        command printf '        def new(self):\n            return 1\n\n'
+        command printf '    def test_a(self):\n        assert 1\n'
+    } >"$dir/before-str.py"
+    {
+        command printf 'class Fixture:\n    def doc(self):\n        return """\n'
+        command printf '    def fake(self):\n    if X:\n"""\n\n'
+        command printf '    def new(self):\n        return 1\n\n\ndef test_a():\n    assert 1\n'
+    } >"$dir/tests/test_str.py"
+    {
+        command printf 'class Fixture:\n    def doc(self):\n        return """\n'
+        command printf '    def fake(self):\n    if X:\n"""\n\n\n'
+        command printf 'def fake():\n    pass\n\n\n'
+        command printf 'def new():\n    return 1\n\n\ndef test_a():\n    assert 1\n'
+    } >"$dir/tests/test_str_hoisted.py"
+    run_verify "$dir/before-str.py" "$dir/tests/test_str.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: def text dedented inside a string is not a member header (#1560)"
+    run_verify "$dir/before-str.py" "$dir/tests/test_str_hoisted.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestStr" \
+        "py: string text cannot close a level and hide a hoisted method (#1560)"
+
+    # String text must not SUPPLY a key either: Fixture keeps only the text of
+    # `new`, the method itself (self kept, so every body line survives) left.
+    {
+        command printf 'class TestSup:\n    class Fixture:\n        DOC = """\n'
+        command printf '    def new(self):\n"""\n\n'
+        command printf '        def new(self):\n            return 1\n\n'
+        command printf '    def test_a(self):\n        assert 1\n'
+    } >"$dir/before-sup.py"
+    {
+        command printf 'class Fixture:\n    DOC = """\n    def new(self):\n"""\n\n\n'
+        command printf 'def new(self):\n    return 1\n\n\ndef test_a():\n    assert 1\n'
+    } >"$dir/tests/test_sup.py"
+    run_verify "$dir/before-sup.py" "$dir/tests/test_sup.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestSup" \
+        "py: string text does not supply a nested key (#1560)"
+    # The same at column zero, where the text would supply a bare `test_z`; the
+    # real one ended up inside another function.
+    {
+        command printf 'class TestZero:\n    def test_a(self):\n        s = """\n    def test_z():\n"""\n        assert s\n\n'
+        command printf '    def test_z(self):\n        assert 1\n'
+    } >"$dir/before-zero.py"
+    {
+        command printf 'def test_a():\n    s = """\ndef test_z():\n"""\n    assert s\n\n\n'
+        command printf 'def other():\n    def test_z():\n        assert 1\n\n    def test_z():\n        assert 1\n'
+    } >"$dir/tests/test_zero.py"
+    run_verify "$dir/before-zero.py" "$dir/tests/test_zero.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestZero" \
+        "py: column-zero string text does not supply a top-level name (#1560)"
+
+    # Continuation lines dedent freely; a tab-led one is shorter without being
+    # an outer level. Neither closes Fixture.
+    local shape text
+    for shape in bracket backslash tab; do
+        case "$shape" in
+            bracket) text='X = [\n    1,\n    ]' ;;
+            backslash) text='X = 1 + \\\n    2' ;;
+            tab) text='X = 1\n\tY = 2' ;;
+        esac
+        {
+            command printf "class TestCont:\n    class Fixture:\n        $text\n\n"
+            command printf '        def new(self):\n            return 1\n\n'
+            command printf '    def test_a(self):\n        assert 1\n'
+        } >"$dir/before-$shape.py"
+        {
+            command printf "class Fixture:\n    $text\n\n"
+            command printf '    def new(self):\n        return 1\n\n\ndef test_a():\n    assert 1\n'
+        } >"$dir/tests/test_$shape.py"
+        {
+            command printf "class Fixture:\n    $text\n\n\n"
+            command printf 'def new():\n    return 1\n\n\ndef test_a():\n    assert 1\n'
+        } >"$dir/tests/test_${shape}_hoisted.py"
+        run_verify "$dir/before-$shape.py" "$dir/tests/test_$shape.py"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "split-verified" \
+            "py: a dedented $shape line closes no level; the intact move verifies (#1560)"
+        run_verify "$dir/before-$shape.py" "$dir/tests/test_${shape}_hoisted.py"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "absent after: TestCont" \
+            "py: a dedented $shape line cannot hide a hoisted method (#1560)"
+    done
+
+    # The supply side follows the same rule: `b` is Fixture::b on both sides.
+    # Nesting it in `a` instead is a different place, so it is lost.
+    {
+        command printf 'class TestSide:\n    class Fixture:\n        def a(self):\n            return 1\n\n'
+        command printf '        if X:\n            def b(self):\n                return 2\n\n'
+        command printf '    def test_a(self):\n        assert 1\n'
+    } >"$dir/before-side.py"
+    {
+        command printf 'class Fixture:\n    def a(self):\n        return 1\n\n'
+        command printf '    if X:\n        def b(self):\n            return 2\n\n\ndef test_a():\n    assert 1\n'
+    } >"$dir/tests/test_side.py"
+    {
+        command printf 'class Fixture:\n    def a(self):\n        return 1\n'
+        command printf '        if X:\n            def b(self):\n                return 2\n\n\ndef test_a():\n    assert 1\n'
+    } >"$dir/tests/test_side_nested.py"
+    run_verify "$dir/before-side.py" "$dir/tests/test_side.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a method under an if in a moved nested class verifies (#1560)"
+    run_verify "$dir/before-side.py" "$dir/tests/test_side_nested.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestSide" \
+        "py: a method moved into its sibling is lost (#1560)"
+
+    # A file that does not scan cleanly closes no level early: loud, not hidden.
+    {
+        command cat "$dir/before-late.py"
+        command printf '\n\nBROKEN = (\n'
+    } >"$dir/before-broken.py"
+    {
+        command cat "$dir/tests/test_late.py"
+        command printf '\n\nBROKEN = (\n'
+    } >"$dir/tests/test_broken.py"
+    run_verify "$dir/before-broken.py" "$dir/tests/test_broken.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestLate" \
+        "py: an unscannable file falls back to the loud over-report (#1560)"
 }
 
 test_nested_container_members_keep_their_parent() {
@@ -2793,6 +2952,7 @@ run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count o
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
 run_test test_py_nested_method_keeps_its_self_receiver "py: a nested class method keeps its self receiver; a first-level one drops it (#1537)"
+run_test test_py_statement_dedent_closes_a_member "py: a statement that dedents out of a member closes it; string text and continuations do not (#1560)"
 run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision, chain, form feed (#1510, #1536)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_column_zero_container_body_is_demanded "column-zero statements in a test container span are body; a test attribute is not (#1546)"

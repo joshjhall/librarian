@@ -1,0 +1,86 @@
+"""Which lines of a Python file start a statement, and which are string text (#1560).
+
+split-verify ranks a class member's nesting by indentation. Indentation means
+something only on a line that STARTS a statement: a dedented line inside a
+triple-quoted string or an open bracket closes no block, and `def` text inside a
+string defines nothing. This is the one place that is decided.
+
+The bash twin is SV_KIND_AWK in split-verify.sh; tests/validate-split-verify.sh
+pins the two against each other through split-verify's output.
+"""
+
+from __future__ import annotations
+
+CODE = "k"  # starts a statement: its indent opens or closes blocks
+CONT = "c"  # continues one (open bracket, or a trailing backslash)
+TEXT = "s"  # starts inside a string literal
+NONE = "n"  # blank, comment-only, or unknown: says nothing about nesting
+
+
+def line_kinds(lines: list[str], lang: str) -> list[str]:
+    """One kind per line of LINES; all NONE for any language but py.
+
+    FAILS SAFE: a file that does not scan cleanly (an unterminated string, an
+    unbalanced bracket, a stray backslash) is all NONE, so the caller ignores
+    no header and closes no level on a guess. KNOWN LIMIT: a Python 3.12
+    f-string that nests its own quote kind as a triple quote can be misread
+    without tripping that check.
+    """
+    unknown = [NONE] * len(lines)
+    if lang != "py":
+        return unknown
+    kinds: list[str] = []
+    quote = ""
+    depth = 0
+    joined = False
+    for raw in lines:
+        line = raw.removesuffix("\r")
+        start = line.lstrip(" \t\r")
+        if quote:
+            kinds.append(TEXT)
+        elif depth or joined:
+            kinds.append(CONT)
+        else:
+            kinds.append(NONE if start[:1] in ("", "#") else CODE)
+        joined = False
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if quote:
+                if c == "\\":
+                    joined = i == n - 1
+                    i += 2
+                elif line.startswith(quote, i):
+                    i += len(quote)
+                    quote = ""
+                else:
+                    i += 1
+                continue
+            if c == "#":
+                break
+            if c in "\"'":
+                quote = c * 3 if line.startswith(c * 3, i) else c
+                i += len(quote)
+                continue
+            if c == "\\":
+                if i < n - 1:
+                    return unknown
+                joined = True
+            elif c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if depth < 0:
+                    return unknown
+            i += 1
+        # A one-line string may only cross the line end through a backslash.
+        if len(quote) == 1 and not joined:
+            return unknown
+    return unknown if quote or depth else kinds
+
+
+def without_text(lines: list[str], kinds: list[str]) -> list[str]:
+    """LINES with every string-text line blanked; line numbers are unchanged."""
+    return [
+        "" if kind == TEXT else line for line, kind in zip(lines, kinds, strict=True)
+    ]
