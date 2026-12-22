@@ -210,6 +210,7 @@ run_fragment_test test_owner_override_does_not_hide_gate "ownership (#1360): an 
 run_fragment_test test_owner_panes_unresolvable_session_reported "#1357: an unresolvable golem session is reported, never skipped"
 run_fragment_test test_foreign_qualified_gate_not_ghost_filtered "Ghost filter: another repo's golem-N@<repo> gate is not judged by local traces (#1538)"
 run_fragment_test test_submodule_hook_key_keeps_ghost_filter "Ghost filter: a submodule's hook-derived local key keeps ghost filtering (#1538)"
+run_fragment_test test_bare_repo_keys_exclude_the_parent "Ghost filter: a bare repo's local keys are its own, not its parent's (#1585)"
 run_fragment_test test_no_local_key_surfaces_qualified_gate "Ghost filter: with no resolvable local key a qualified gate is surfaced (#1538)"
 run_fragment_test test_only_root_key_surfaces_alias_gate "Ghost filter: with only the repo_root key resolved, an alias-keyed gate is surfaced (#1544)"
 run_fragment_test test_old_git_yields_no_local_key "Ghost filter: a git without --path-format yields no local key, never a bogus one (#1551)"

@@ -109,6 +109,7 @@ case "$common_dir" in
         if [ -f "$root/.git" ]; then
             IFS= read -r link <"$root/.git" || true
             link="${link#gitdir: }"
+            link="${link%$'\r'}" # git accepts a CRLF .git file
             case "$link" in
                 /*) ;;
                 *) link="$root/$link" ;;

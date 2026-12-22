@@ -877,6 +877,7 @@ golem_root_of_common_dir() {
             if [ -f "$parent/.git" ]; then
                 IFS= read -r link <"$parent/.git" || true
                 link="${link#gitdir: }"
+                link="${link%$'\r'}" # git accepts a CRLF .git file
                 case "$link" in
                     /*) ;;
                     *) link="$parent/$link" ;;

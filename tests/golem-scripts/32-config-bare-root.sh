@@ -75,6 +75,8 @@ test_bare_root_beside_a_git_entry() {
         assert_equals "$hub" "$(_bare_eval "$hub" repo_root)" "gitdir: $link: the hub answers itself"
         assert_equals "$hub" "$(_bare_eval "$hub/.bare" repo_root)" "gitdir: $link: its bare repo answers the hub"
     done
+    command printf 'gitdir: ./.bare\r\n' >"$hub/.git"
+    assert_equals "$hub" "$(_bare_eval "$hub/.bare" repo_root)" "a CRLF .git file, which git accepts, counts too"
     _bare_git -C "$hub" worktree add -q "$hub/main-wt" -b main-wt
     assert_equals "$hub" "$(_bare_eval "$hub/main-wt" repo_root)" "a hub worktree answers the hub"
 

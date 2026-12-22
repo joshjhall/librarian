@@ -383,29 +383,34 @@ test_old_git_feed_falls_back_to_cwd() {
 }
 
 # A bare repo is its own root (#1585): the listener's feed must be the one the
-# readers resolve, for a plain bare repo and for the hub/.bare + .git file layout.
+# readers resolve. `hub` and `crlf` name their .bare in a .git file, so the root is
+# the hub; `other.git` sits beside a .git file that leads elsewhere, so it is its
+# own root; a submodule's common dir answers its parent (#1538).
 test_bare_repo_feed_is_its_own() {
     if python_unavailable || curl_unavailable; then
         skip_test "python3>=3.11 / curl not available"
         return 0
     fi
-    local dir root cwd
+    local dir root cwd srv
     new_sandbox dir
-    command mkdir -p "$dir/srv/hub"
-    for root in "$dir/srv/a.git" "$dir/srv/hub/.bare"; do
-        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$root" || return 1
+    srv="$dir/srv"
+    command mkdir -p "$srv/hub" "$srv/crlf" "$srv/super/.git/modules"
+    for root in a.git hub/.bare hub/other.git crlf/.bare super/.git/modules/mod; do
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$srv/$root" || return 1
     done
-    command printf 'gitdir: ./.bare\n' >"$dir/srv/hub/.git"
-    for cwd in "$dir/srv/a.git" "$dir/srv/hub/.bare"; do
+    command printf 'gitdir: ./.bare\n' >"$srv/hub/.git"
+    command printf 'gitdir: ./.bare\r\n' >"$srv/crlf/.git"
+    for cwd in a.git hub/.bare hub/other.git crlf/.bare super/.git/modules/mod; do
         root="${cwd%/.bare}"
-        with_free_port "$PORT_ATTEMPTS" start_listener "$cwd" || {
+        root="${root%/mod}"
+        with_free_port "$PORT_ATTEMPTS" start_listener "$srv/$cwd" || {
             _fail "$(_port_attempts_msg)"
             return 1
         }
         assert_equals "204" "$(post "$FREE_PORT" "/" '{"golem":"golem-5","event":"gate","message":"m"}')" \
-            "POST gate from ${cwd##*/} → 204"
+            "POST gate from $cwd → 204"
         stop_listener
-        assert_contains "$(feed_of "$root")" '"golem-5"' "${cwd##*/}: the feed is under ${root##*/}"
+        assert_contains "$(feed_of "$srv/$root")" '"golem-5"' "$cwd: the feed is under $root"
     done
 }
 

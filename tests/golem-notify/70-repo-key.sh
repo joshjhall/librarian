@@ -256,8 +256,9 @@ test_repo_key_from_submodule() {
 }
 
 # Bare repo (#1585): the hook's twin of golem_root_of_common_dir must agree with
-# config.sh, or the feed lands where no reader looks. `hub` is the .bare + .git
-# file layout, whose root stays the hub.
+# config.sh, or the feed lands where no reader looks. `hub` and `crlf` are the
+# .bare + .git file layout, whose root stays the hub; `hub/other.git` sits beside
+# a .git file that leads elsewhere, so it is its own root.
 test_repo_key_from_bare_repo() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (needed to read the feed line)"
@@ -269,11 +270,14 @@ test_repo_key_from_bare_repo() {
         return 0
     fi
     base="$(cd "$WORKDIR" && pwd -P)/repo-bare"
-    command mkdir -p "$base/hub"
+    command mkdir -p "$base/hub" "$base/crlf"
     _repo_git "$seed" clone -q --bare "$seed" "$base/a.git"
     _repo_git "$seed" clone -q --bare "$seed" "$base/hub/.bare"
+    _repo_git "$seed" clone -q --bare "$seed" "$base/hub/other.git"
+    _repo_git "$seed" clone -q --bare "$seed" "$base/crlf/.bare"
     command printf 'gitdir: ./.bare\n' >"$base/hub/.git"
-    for root in "$base/a.git" "$base/hub"; do
+    command printf 'gitdir: ./.bare\r\n' >"$base/crlf/.git"
+    for root in "$base/a.git" "$base/hub" "$base/hub/other.git" "$base/crlf"; do
         _repo_git "$root" worktree add -q "$root/.worktrees/issue-16"
         for cwd in "$root" "$root/.worktrees/issue-16"; do
             assert_equals "$root" "$(cd "$cwd" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
