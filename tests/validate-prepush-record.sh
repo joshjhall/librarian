@@ -50,6 +50,11 @@ SHA3="$(g rev-parse HEAD)"
 SIDE="$(g commit-tree -p "$SHA1" -m side "$SHA1^{tree}")"
 # On top of SHA2, with its change to tests/c.sh undone.
 UNDO="$(g commit-tree -p "$SHA2" -m undo "$SHA1^{tree}")"
+# On top of SHA2, with tests/c.sh renamed and its content unchanged.
+g checkout -q --detach "$SHA2"
+g mv tests/c.sh tests/e.sh && g commit -qm rename
+RENAMED="$(g rev-parse HEAD)"
+g checkout -q main
 g remote add origin "$BARE"
 g push -q origin main "main:refs/heads/feature/x"
 # A clone that never saw the records, standing in for the CI checkout.
@@ -251,6 +256,14 @@ test_a_reverted_change_is_not_covered() {
     done
 }
 
+test_a_renamed_path_counts_as_changed() {
+    # Rename detection would list only the new name, and hide that tests/c.sh is gone.
+    seed feature/x "$SHA2" narrowed "$C"
+    assert_contains "$(write feature/x "$RENAMED" narrowed "$(paths e tests/e.sh)")" "this run did not test tests/c.sh" \
+        "the old name is noticed"
+    assert_contains "$(covers feature/x "$RENAMED" "$C")" "rc=1" "and is not covered"
+}
+
 test_a_rewrite_carries_nothing() {
     local out
     seed feature/x "$SHA2" full "$EMPTY"
@@ -395,6 +408,7 @@ run_test test_a_follow_up_adds_to_the_record "write: a follow-up push adds to th
 run_test test_full_and_narrowed_combine "write: full and narrowed passes combine to full"
 run_test test_an_unrecorded_push_is_never_covered "write: an unrecorded push in between is never covered"
 run_test test_a_reverted_change_is_not_covered "write: a change reverted since the record is not covered"
+run_test test_a_renamed_path_counts_as_changed "write: the old name of a renamed path counts as changed"
 run_test test_a_rewrite_carries_nothing "write: a rewritten push carries nothing"
 run_test test_a_retried_push_keeps_its_coverage "write: a retried push keeps its coverage"
 run_test test_an_unusable_record_records_this_run_alone "write: an unusable record falls back to this run alone"
