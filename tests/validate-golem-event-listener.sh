@@ -395,16 +395,18 @@ test_bare_repo_feed_is_its_own() {
     local dir root cwd srv
     new_sandbox dir
     srv="$dir/srv"
-    command mkdir -p "$srv/hub" "$srv/crlf" "$srv/abs" "$srv/sym" "$srv/out" "$srv/super/.git/modules"
-    for root in a.git hub/.bare hub/other.git out/x.git crlf/.bare abs/.bare sym/.bare super/.git/modules/mod; do
+    command mkdir -p "$srv/hub" "$srv/crlf" "$srv/abs" "$srv/sym" "$srv/nul" "$srv/out" "$srv/super/.git/modules"
+    for root in a.git hub/.bare hub/other.git out/x.git crlf/.bare abs/.bare sym/.bare nul/n.git super/.git/modules/mod; do
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$srv/$root" || return 1
     done
     command printf 'gitdir: ./.bare\n' >"$srv/hub/.git"
     command printf 'gitdir: ./.bare\r\n' >"$srv/crlf/.git"
     command printf 'gitdir: %s\n' "$srv/abs/.bare" >"$srv/abs/.git"
     command ln -s .bare "$srv/sym/.git"
+    # A NUL in the path is a ValueError in Python, not an OSError.
+    command printf 'gitdir: x\0y\n' >"$srv/nul/.git"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q "$srv/out" || return 1
-    for cwd in a.git hub/.bare hub/other.git out/x.git crlf/.bare abs/.bare sym/.bare super/.git/modules/mod; do
+    for cwd in a.git hub/.bare hub/other.git out/x.git crlf/.bare abs/.bare sym/.bare nul/n.git super/.git/modules/mod; do
         root="${cwd%/.bare}"
         root="${root%/mod}"
         with_free_port "$PORT_ATTEMPTS" start_listener "$srv/$cwd" || {

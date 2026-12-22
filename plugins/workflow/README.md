@@ -155,7 +155,9 @@ git -C /srv/a.git worktree move /srv/.worktrees/issue-N /srv/a.git/.worktrees/is
 ```
 
 Status files (`srv/.worktrees/.status`) are not moved. Finish or relaunch any
-golem that was running across the upgrade.
+golem that was running across the upgrade. Files the scripts read from the root
+move by hand too: `srv/.golem/post-remove` (or name it in
+`GOLEM_POST_REMOVE_HOOK`) and anything in `GOLEM_WORKTREE_LOCAL_FILES`.
 
 ### Configuration (env-overridable; defaults in `scripts/config.sh`)
 

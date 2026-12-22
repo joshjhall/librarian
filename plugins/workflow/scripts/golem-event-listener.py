@@ -153,7 +153,7 @@ def root_of_common_dir(common_dir: str) -> str:
             link = os.path.join(parent, target)
         if os.path.samefile(link, common_dir):
             return parent
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a NUL in the .git file
         pass
     return common_dir
 

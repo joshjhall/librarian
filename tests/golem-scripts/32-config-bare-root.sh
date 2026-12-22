@@ -59,6 +59,7 @@ test_bare_siblings_are_their_own_roots() {
     sess_a="$(_bare_eval "$srv/wt-a" 'golem_session_name 5')"
     sess_b="$(_bare_eval "$srv/wt-b" 'golem_session_name 5')"
     assert_contains "$sess_a" "golem-a_git-" "a.git's session is named after it"
+    assert_contains "$sess_b" "golem-b_git-" "b.git's session is named after it"
     assert_true "[ '$sess_a' != '$sess_b' ]" "issue 5's session names differ"
 }
 
@@ -126,7 +127,7 @@ test_bare_root_shared_by_every_deriver() {
 # The acceptance case end to end: both siblings work issue 7 under one HOME, and
 # tearing one down leaves the other whole.
 test_bare_siblings_tear_down_apart() {
-    local srv r key_a key_b log
+    local srv r id_a id_b sess_a sess_b key_a key_b log
     _bare_pair srv || return 1
     plant_tmux_stub "$srv"
     for r in a b; do
@@ -135,8 +136,16 @@ test_bare_siblings_tear_down_apart() {
         assert_true "[ -e '$srv/$r.git/.worktrees/issue-7/.git' ]" "$r.git: the worktree is under its own repo"
     done
     assert_true "[ ! -e '$srv/.worktrees' ]" "nothing is created in the shared parent"
-    key_a="$srv/.cache/librarian-review/$(_bare_eval "$srv/a.git" golem_repo_id)"
-    key_b="$srv/.cache/librarian-review/$(_bare_eval "$srv/b.git" golem_repo_id)"
+    id_a="$(_bare_eval "$srv/a.git" golem_repo_id)"
+    id_b="$(_bare_eval "$srv/b.git" golem_repo_id)"
+    sess_a="$(_bare_eval "$srv/a.git" 'golem_session_name 7')"
+    sess_b="$(_bare_eval "$srv/b.git" 'golem_session_name 7')"
+    # Real names first: an error string would satisfy the "survives" checks below.
+    assert_equals "golem-$id_a-7" "$sess_a" "control: a.git's session name is well formed"
+    assert_equals "golem-$id_b-7" "$sess_b" "control: b.git's session name is well formed"
+    assert_contains "$id_b" "b_git-" "control: b.git's key is named after it"
+    key_a="$srv/.cache/librarian-review/$id_a"
+    key_b="$srv/.cache/librarian-review/$id_b"
     command mkdir -p "$key_a/golem-7" "$key_b/golem-7"
 
     command rm -f "$srv/tmux.log"
@@ -147,8 +156,8 @@ test_bare_siblings_tear_down_apart() {
     assert_true "[ -e '$srv/b.git/.worktrees/issue-7/.git' ]" "b.git's worktree survives"
     assert_true "[ -d '$key_b/golem-7' ]" "b.git's scratch dir survives"
     log="$(command cat "$srv/tmux.log" 2>/dev/null || true)"
-    assert_contains "$log" "kill-session -t =$(_bare_eval "$srv/a.git" 'golem_session_name 7')" "a.git's session is killed"
-    assert_not_contains "$log" "$(_bare_eval "$srv/b.git" 'golem_session_name 7')" "b.git's session is never named"
+    assert_contains "$log" "kill-session -t =$sess_a" "a.git's session is killed"
+    assert_not_contains "$log" "$sess_b" "b.git's session is never named"
 }
 
 # The README's migration for a worktree someone placed beside the bare repo.
