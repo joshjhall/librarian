@@ -79,6 +79,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1511 | 186689                      | 106            | 4   | issue, state, ship protocols, diff  |
 | 2026-12-22 | #1511 | 201145                      | 114            | 5   | issue, state, review docs, diff     |
 | 2026-12-22 | #1511 | 207259                      | 118            | 5   | issue, state, review docs, delta    |
+| 2026-12-22 | #1511 | 209886                      | 119            | 5   | state, review docs, last fix diff   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
