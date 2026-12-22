@@ -425,11 +425,12 @@ g push -q origin "$PR:refs/heads/pr"
 
 # put_record <sha> <scope> <path...> — write the branch `pr`'s record.
 put_record() {
-    local s="$1" sc="$2"
+    local s="$1" sc="$2" rc=0
     shift 2
     command printf '%s\n' "$@" >"$SANDBOX/rec-paths"
     env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" "$REPO_ROOT/bin/prepush-record.sh" write --root "$R" \
-        --remote origin --branch pr --sha "$s" --scope "$sc" --paths "$SANDBOX/rec-paths" >/dev/null 2>&1
+        --remote origin --branch pr --sha "$s" --scope "$sc" --paths "$SANDBOX/rec-paths" >/dev/null 2>&1 || rc=$?
+    assert_equals "0" "$rc" "control: the $sc record for $s was written"
 }
 rec_sel() { pr_sel "$MAIN" "$1" --record-remote origin --record-branch "${2:-pr}"; }
 
