@@ -5,6 +5,8 @@
 # marked) against `--all` (the whole host, every golem tagged with its owner),
 # across the feed, pane and liveness channels, plus the argument parse that
 # accepts `--all` anywhere without loosening the unknown-argument exit 2.
+# Also covers which repo a gate belongs to (#1538): a qualified golem-N@<repo> key
+# versus this checkout's local keys, as the ghost filter consumes it.
 #
 # Sourced by tests/golem-gate-watch.sh, which defines GATE_WATCH and sources
 # tests/lib/gate-watch-sandbox.sh for the shared drivers BEFORE this file. This
@@ -339,4 +341,299 @@ test_owner_panes_unresolvable_session_reported() {
     [ -e "$tmp/tmux.log" ] && probed=yes
     assert_equals "no" "$probed" "tmux is never asked about an empty target"
     command rm -rf "$tmp"
+}
+
+# Repo-keyed ghost filter (#1538): the #446 trace probe reads THIS checkout's
+# tmux/worktree/cache, so it may only judge a golem that is ours. _gw_qual_run
+# builds the stub-tmux PATH (no session ever live) and runs `--once` in <cwd>;
+# the feed lives at <status-dir>/feed.jsonl. Sets QUAL_OUT/QUAL_RC.
+QUAL_OUT=""
+QUAL_RC=0
+_gw_qual_run() {
+    local cwd="$1" stub_bin="$2" real_bash
+    real_bash="$(command -v bash)"
+    QUAL_RC=0
+    QUAL_OUT="$(
+        cd "$cwd" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uGIT_PREFIX -uGIT_OBJECT_DIRECTORY -uGIT_ALTERNATE_OBJECT_DIRECTORIES \
+                -uBASH_ENV -uGOLEM_REPO PATH="$stub_bin" \
+                GOLEM_BLOCK_TTL=999999999999 GOLEM_WORKTREE_DIR=.worktrees \
+                GOLEM_STATUS_DIR=.worktrees/.status \
+                "$real_bash" "$GATE_WATCH" --once 2>/dev/null
+    )" || QUAL_RC=$?
+}
+
+# _gw_qual_stub_bin <dir> — bash/git/jq symlinks plus a tmux reporting no sessions.
+_gw_qual_stub_bin() {
+    local stub_bin="$1"
+    command mkdir -p "$stub_bin"
+    command ln -s "$(command -v bash)" "$stub_bin/bash"
+    command ln -s "$(command -v git)" "$stub_bin/git"
+    command ln -s "$(command -v jq)" "$stub_bin/jq"
+    command printf '%s\n' '#!/usr/bin/env bash' \
+        'case "$1" in ls) exit 0 ;; has-session) exit 1 ;; *) exit 0 ;; esac' \
+        >"$stub_bin/tmux"
+    command chmod +x "$stub_bin/tmux"
+}
+
+# AC1: another repo's `golem-N@<repo>` gate is NOT dropped just because this
+# checkout has no golem-N — its traces live in a checkout we cannot probe. A
+# bare local ghost in the same feed is still dropped (the #446 filter holds).
+test_foreign_qualified_gate_not_ghost_filtered() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+        git init -q "$tmp/repo" 2>/dev/null || return 1
+    command mkdir -p "$tmp/repo/.worktrees/.status"
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command printf '{"ts":"%s","golem":"golem-5","repo":"repoX-9","event":"gate","message":"foreign gate"}\n' "$ts"
+        command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"local ghost"}\n' "$ts"
+    } >"$tmp/repo/.worktrees/.status/feed.jsonl"
+    # Membership is by whole key: a foreign key that is a strict suffix or a
+    # strict prefix of the local one is still foreign, so its gate is surfaced,
+    # not trace-probed (one per side of the space-delimited match).
+    local local_key
+    local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/repo")" || return 1
+    {
+        command printf '{"ts":"%s","golem":"golem-4","repo":"%s","event":"gate","message":"suffix key"}\n' \
+            "$ts" "${local_key#?}"
+        command printf '{"ts":"%s","golem":"golem-2","repo":"%s","event":"gate","message":"prefix key"}\n' \
+            "$ts" "${local_key%?}"
+    } >>"$tmp/repo/.worktrees/.status/feed.jsonl"
+    _gw_qual_stub_bin "$tmp/stub-bin"
+
+    _gw_qual_run "$tmp/repo" "$tmp/stub-bin"
+    assert_equals "0" "$QUAL_RC" "--once exits 0"
+    assert_contains "$QUAL_OUT" "golem-5@repoX-9"$'\t'"foreign gate" \
+        "another repo's gate with no local golem-5 trace stays BLOCKED (#1538)"
+    assert_not_contains "$QUAL_OUT" "golem-8" \
+        "a bare local gate with no trace is still dropped as a ghost (#446)"
+    assert_contains "$QUAL_OUT" "golem-4@${local_key#?}"$'\t'"suffix key" \
+        "a foreign key that is a suffix of the local key is not matched as local"
+    assert_contains "$QUAL_OUT" "golem-2@${local_key%?}"$'\t'"prefix key" \
+        "a foreign key that is a prefix of the local key is not matched as local"
+}
+
+# AC2, on a REAL submodule: golem-notify.sh's inline key derives from
+# dirname(git-common-dir) = <super>/.git/modules, while repo_root (and so the
+# reader's local key) is the superproject. A solo golem there stamps a key that
+# prints QUALIFIED although the golem is ours, so its ghost must still be
+# filtered — and its live gate still kept. A plain repo cannot exercise this:
+# both derivations agree there, so the alias would never be consulted.
+test_submodule_hook_key_keeps_ghost_filter() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts sup sub hook_key local_key g
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    g=(/usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR
+        -uGIT_PREFIX -uGIT_OBJECT_DIRECTORY -uGIT_ALTERNATE_OBJECT_DIRECTORIES
+        git -c user.name=t -c user.email=t@example.invalid -c protocol.file.allow=always
+        -c init.defaultBranch=main -c commit.gpgsign=false)
+    "${g[@]}" init -q "$tmp/subsrc" 2>/dev/null || return 1
+    "${g[@]}" -C "$tmp/subsrc" commit -q --allow-empty -m init 2>/dev/null || return 1
+    "${g[@]}" init -q "$tmp/super" 2>/dev/null || return 1
+    "${g[@]}" -C "$tmp/super" commit -q --allow-empty -m init 2>/dev/null || return 1
+    # This is the only coverage of the hook-key alias, so on CI (whose git is
+    # known to support it) a failed add is a failure, never a quiet skip.
+    if ! "${g[@]}" -C "$tmp/super" submodule add -q "$tmp/subsrc" sub >/dev/null 2>&1; then
+        if [ -n "${CI:-}" ]; then
+            assert_equals "added" "failed" "git submodule add of a local repo must work on CI"
+        else
+            skip_test "git cannot add a local submodule here"
+        fi
+        return 0
+    fi
+    sup="$tmp/super"
+    sub="$sup/sub"
+
+    # Run the REAL hook from inside the submodule (GOLEM_REPO unset, so it takes
+    # its inline git-common-dir fallback) — a test that re-derived the key would
+    # share any drift with the reader and could not see it. The hook roots its
+    # feed at dirname(common-dir), i.e. <super>/.git/modules/.worktrees/.status.
+    local notify hook_feed n
+    notify="${GATE_WATCH%/*}/../hooks/golem-notify.sh"
+    for n in 7 6; do
+        (
+            cd "$sub" &&
+                command printf '%s' '{"message":"Claude needs your permission to use Bash"}' |
+                /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                    -uGIT_PREFIX -uBASH_ENV -uGOLEM_REPO -uAGENT_ID -uGOLEM_EVENT_SINKS \
+                    -uGOLEM_WORKTREE_DIR -uGOLEM_STATUS_DIR HOME="$tmp" GOLEM_ID="golem-$n" \
+                    bash "$notify"
+        ) >/dev/null 2>&1
+    done
+    hook_feed="$sup/.git/modules/.worktrees/.status/feed.jsonl"
+    hook_key="$(command head -n 1 "$hook_feed" 2>/dev/null | jq -r '.repo // empty' 2>/dev/null)"
+    assert_not_empty "$hook_key" "the real hook stamped a repo key from inside the submodule"
+    [ -n "$hook_key" ] || return 0
+    local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$sup")" || return 1
+    # Guard the premise: if the two keys agree, this case pins nothing.
+    if [ "$hook_key" = "$local_key" ]; then
+        assert_equals "diverged" "same" "submodule fixture must yield a hook key ($hook_key) != local key"
+        return 0
+    fi
+
+    command mkdir -p "$sup/.worktrees/.status"
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command cat "$hook_feed"
+        command printf '{"ts":"%s","golem":"golem-7","repo":"repoX-9","event":"gate","message":"foreign 7"}\n' "$ts"
+    } >"$sup/.worktrees/.status/feed.jsonl"
+    command printf '{"golem":"golem-6"}\n' >"$sup/.worktrees/.status/golem-6.json"
+    _gw_qual_stub_bin "$tmp/stub-bin"
+
+    _gw_qual_run "$sub" "$tmp/stub-bin"
+    assert_equals "0" "$QUAL_RC" "--once exits 0 from inside a submodule"
+    assert_not_contains "$QUAL_OUT" "golem-7@$hook_key" \
+        "a local golem stamped with the hook-derived submodule key keeps the ghost filter (#1538)"
+    # Not a branch discriminator (a foreign-path surface would also keep it):
+    # it pins that the alias probe does not over-drop a golem with a trace.
+    # The golem-7 ghost assertion above is the one that proves the probe ran.
+    assert_contains "$QUAL_OUT" "golem-6@$hook_key" \
+        "the same diverged key with a live local trace is kept"
+    assert_contains "$QUAL_OUT" "golem-7@repoX-9"$'\t'"foreign 7" \
+        "a foreign golem-7 is not judged by the local golem-7's (absent) trace"
+
+    # The alias derives from the READER's cwd: from the superproject root the
+    # common dir is <super>/.git, so the hook key is not provably local there and
+    # the same ghost is surfaced — the fail-toward-surfacing direction, pinned so
+    # a later change cannot flip it to a silent drop.
+    _gw_qual_run "$sup" "$tmp/stub-bin"
+    assert_equals "0" "$QUAL_RC" "--once exits 0 from the superproject root"
+    assert_contains "$QUAL_OUT" "golem-7@$hook_key" \
+        "from the superproject the submodule hook key is not local, so its gate is surfaced"
+}
+
+# AC2, no resolvable local key: from a cwd that is no git repo, golem_repo_id
+# fails, feed_snapshot prints every repo'd line qualified, and _local_repo_keys
+# is empty — no qualified id is provably ours, so each is surfaced (fail toward
+# surfacing) while a bare ghost is still dropped by the trace probe. The CLI
+# cannot reach this (with no root it resolves no feed at all), so the function
+# is called on an explicit feed path from the sourced script.
+test_no_local_key_surfaces_qualified_gate() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    command mkdir -p "$tmp/nogit"
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command printf '{"ts":"%s","golem":"golem-3","repo":"repoX-9","event":"gate","message":"keyless gate"}\n' "$ts"
+        command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"bare ghost"}\n' "$ts"
+    } >"$tmp/feed.jsonl"
+    _gw_qual_stub_bin "$tmp/stub-bin"
+    QUAL_RC=0
+    QUAL_OUT="$(
+        cd "$tmp/nogit" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uBASH_ENV -uGOLEM_REPO PATH="$tmp/stub-bin" \
+                GIT_CEILING_DIRECTORIES="$tmp" GATE_WATCH="$GATE_WATCH" \
+                GOLEM_BLOCK_TTL=999999999999 GOLEM_WORKTREE_DIR=.worktrees \
+                bash -c '. "$GATE_WATCH" && keys="$(_local_repo_keys)" &&
+                    [ -z "$keys" ] && feed_snapshot_live "$1"' _ "$tmp/feed.jsonl" 2>/dev/null
+    )" || QUAL_RC=$?
+    assert_equals "0" "$QUAL_RC" "no local key resolves outside a git repo, and the live snapshot runs"
+    assert_contains "$QUAL_OUT" "golem-3@repoX-9"$'\t'"keyless gate" \
+        "with no resolvable local key a qualified gate is surfaced, not ghost-dropped (#1538)"
+    assert_not_contains "$QUAL_OUT" "golem-8" \
+        "a bare gate with no trace is still dropped as a ghost (#446)"
+}
+
+# Path (c) of _local_repo_keys (#1544): golem_repo_id resolves but the
+# --git-common-dir probe fails, so only the repo_root key prints and the
+# hook-derived submodule alias is missing. The gate stamped with that alias is
+# then not provably local, so it must be SURFACED (the allowed direction), never
+# dropped. The stub forces this state: it answers repo_root's superproject probe
+# (--show-superproject-working-tree) and fails --git-common-dir. Failing only the
+# latter in a plain repo would empty BOTH keys, since repo_root falls back to it.
+test_only_root_key_surfaces_alias_gate() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (feed_snapshot no-ops without jq)"
+        return 0
+    fi
+    local tmp ts real_git local_key alias_key keys_out
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    command mkdir -p "$tmp/nogit" "$tmp/super"
+    real_git="$(command -v git)" || return 1
+    _gw_qual_stub_bin "$tmp/stub-bin"
+    command rm -f "$tmp/stub-bin/git"
+    command printf '%s\n' '#!/usr/bin/env bash' \
+        'case "$*" in' \
+        "    *--show-superproject-working-tree*) printf '%s\\n' '$tmp/super'; exit 0 ;;" \
+        '    *--git-common-dir*) exit 128 ;;' \
+        "    *) exec '$real_git' \"\$@\" ;;" \
+        'esac' >"$tmp/stub-bin/git"
+    command chmod +x "$tmp/stub-bin/git"
+
+    local_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/super")" || return 1
+    alias_key="$(. "${GATE_WATCH%/*}/config.sh" && golem_repo_id "$tmp/super/.git/modules")" || return 1
+    ts="$(command date -u +%FT%TZ)"
+    {
+        command printf '{"ts":"%s","golem":"golem-7","repo":"%s","event":"gate","message":"alias gate"}\n' "$ts" "$alias_key"
+        command printf '{"ts":"%s","golem":"golem-8","repo":"%s","event":"gate","message":"local ghost"}\n' "$ts" "$local_key"
+    } >"$tmp/feed.jsonl"
+
+    QUAL_RC=0
+    QUAL_OUT="$(
+        cd "$tmp/nogit" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uBASH_ENV -uGOLEM_REPO PATH="$tmp/stub-bin" \
+                GIT_CEILING_DIRECTORIES="$tmp" GATE_WATCH="$GATE_WATCH" \
+                GOLEM_BLOCK_TTL=999999999999 GOLEM_WORKTREE_DIR=.worktrees \
+                GOLEM_STATUS_DIR=.worktrees/.status \
+                bash -c '. "$GATE_WATCH" && _local_repo_keys >"$2" &&
+                    feed_snapshot_live "$1"' _ "$tmp/feed.jsonl" "$tmp/keys" 2>/dev/null
+    )" || QUAL_RC=$?
+    keys_out="$(command cat "$tmp/keys" 2>/dev/null)"
+    assert_equals "0" "$QUAL_RC" "the live snapshot runs with only the repo_root key resolved"
+    assert_equals "$local_key" "$keys_out" \
+        "_local_repo_keys prints exactly the golem_repo_id key when --git-common-dir fails"
+    assert_contains "$QUAL_OUT" "golem-7@$alias_key"$'\t'"alias gate" \
+        "with the alias key unresolved, a gate under it is surfaced, not dropped (#1544)"
+    assert_not_contains "$QUAL_OUT" "golem-8" \
+        "a local-key gate with no trace is still dropped as a ghost (the probe ran)"
+}
+
+# Old git (#1551): rev-parse echoes --path-format at exit 0. The echoed option used
+# to be hashed into a key (`--path-format_absolute-<hash>`), i.e. a "local" key no
+# golem can stamp. No key must print, which is the surface-everything direction.
+test_old_git_yields_no_local_key() {
+    local tmp out rc=0
+    tmp="$(command mktemp -d)" || return 1
+    tmp="$(cd "$tmp" && command pwd -P)" || return 1
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+    /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+        git init -q "$tmp/repo" || return 1
+    write_old_git_stub "$tmp/bin" || return 1
+    out="$(
+        cd "$tmp/repo" &&
+            /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR \
+                -uBASH_ENV -uGOLEM_REPO PATH="$tmp/bin:$PATH" GATE_WATCH="$GATE_WATCH" \
+                bash -c '. "$GATE_WATCH" && _local_repo_keys' 2>&1
+    )" || rc=$?
+    assert_equals "0" "$rc" "_local_repo_keys fails soft on an old git"
+    assert_equals "" "$out" "an old git yields no local key and no per-sweep noise"
 }
