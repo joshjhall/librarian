@@ -153,6 +153,15 @@ def test_main_session_reports_exclude_spawns(name, count, tmp_path, report):
     assert sum(int(r[count]) for r in report(name)) == 1
 
 
+@pytest.mark.parametrize(("name", "count"), ALL_COUNTS.items())
+def test_each_session_is_counted_once(name, count, tmp_path, report):
+    for file in ("a", "z"):
+        call = assistant("m", [tool_use(file, command="ls")], use=usage(10))
+        records = [attachment("memory"), call, result(file, 12000)]
+        write_session(tmp_path, records, name=file)
+    assert sum(int(r[count]) for r in report(name)) == 2
+
+
 # --- debt ----------------------------------------------------------------------
 
 
@@ -212,9 +221,10 @@ def test_debt_keeps_models_apart_with_shares_within_each(tmp_path, report):
     for model, tool, chars in (("alpha", "Read", 12000), ("beta", "Bash", 16000)):
         call = assistant(f"m-{model}", [tool_use("a", tool)], model=model)
         write_session(tmp_path, [call, result("a", chars)], name=model)
-    assert pick(report("debt"), "model", "tool", "debt_share_pct") == [
-        ("alpha", "Read", "100.0"),
-        ("beta", "Bash", "100.0"),
+    # Turns remaining are counted per session: one each, not pooled across files.
+    assert pick(report("debt"), "model", "tool", "reread_debt", "debt_share_pct") == [
+        ("alpha", "Read", "3000", "100.0"),
+        ("beta", "Bash", "4000", "100.0"),
     ]
 
 
