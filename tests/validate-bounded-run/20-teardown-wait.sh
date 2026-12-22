@@ -89,13 +89,20 @@ test_watcher_stopped_before_ready_is_bounded() {
 # a zero-padded `08` must not abort as an invalid octal constant, and a
 # suffixed `1m` (GNU sleep reads it) must fall back to the one-second slack
 # rather than abort on `1m + 1`. A bare word would prove nothing: arithmetic
-# reads `abc` as an unset variable, which is 0 either way. Each
-# spelling runs its own stopped-before-ready call and must return within about
-# the bound: 100 polls of 10ms per second, plus one second, plus fork overhead.
+# reads `abc` as an unset variable, which is 0 either way. Each spelling runs
+# its own stopped-before-ready call and must poll exactly its budget: 100 polls
+# per second of bound, plus 100 for the second of slack.
+#
+# The case counts polls and never measures seconds (#1558). A poll costs 10ms
+# plus a fork, so 900 of them took 10s on an idle host and 18s under a parallel
+# pre-push, past a 15s limit. A PATH-stub `sleep` logs each `0.01` and returns
+# at once, so load cannot move the count. It execs the real sleep for anything
+# else. The outer bound only catches a wait that never ends.
 #
 # MUTATION-VERIFIED: using "$secs" unstripped fails the `0.5` row, dropping
 # the leading-zero strip fails the `08` row, and dropping the non-numeric
-# fallback fails the `1m` row.
+# fallback fails the `1m` row. Dropping the second of slack, or charging two
+# polls per sleep, fails every row.
 test_odd_bound_spellings_still_cap_the_wait() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -105,25 +112,33 @@ test_odd_bound_spellings_still_cap_the_wait() {
         skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
         return 0
     fi
-    local bound limit log out elapsed
-    for bound in 0.5:3 08:15 1m:3; do
-        limit="${bound#*:}"
+    local bound budget log out stub real_sleep
+    real_sleep="$(command -v sleep)"
+    stub="$(command mktemp -d)" || return 1
+    command cat >"$stub/sleep" <<STUB
+#!/bin/sh
+[ "\$*" = 0.01 ] || exec '$real_sleep' "\$@"
+echo poll >>'$stub/polls'
+STUB
+    command chmod +x "$stub/sleep"
+    for bound in 0.5:100 08:900 1m:100; do
+        budget="${bound#*:}"
         bound="${bound%%:*}"
         log="$(command mktemp)" || return 1
-        out="$(outer_bound 40 "$(stop_watcher_script 's=$!' "$log" "
-            start=\$SECONDS
+        : >"$stub/polls"
+        out="$(outer_bound 60 "$(stop_watcher_script 's=$!' "$log" "
+            PATH='$stub':\$PATH
             bounded_run $bound true
-            printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+            printf 'rc=%s\\n' \"\$?\"
         ")")"
         assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
             "staging [$bound]: the watcher was stopped before \$ready (got: $out)"
-        assert_contains "$out" "rc=0" "bound $bound returns the subject's status (got: $out)"
-        elapsed="${out##*elapsed=}"
-        case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
-        assert_true "[ '$elapsed' -le $limit ]" \
-            "bound $bound caps the wait within ${limit}s (got: $out)"
+        assert_equals "rc=0" "$out" "bound $bound returns the subject's status, not a hang"
+        assert_equals "$budget" "$(command wc -l <"$stub/polls" | command tr -d ' ')" \
+            "bound $bound caps the wait at exactly $budget polls"
         kill_logged_pids "$log"
     done
+    command rm -rf "$stub"
 }
 
 # POSIX `sleep` only guarantees integer seconds. Where `sleep 0.01` fails, the
@@ -136,11 +151,13 @@ test_odd_bound_spellings_still_cap_the_wait() {
 #
 # A bound of 1 gives a budget of (1 + 1) * 100 = 200 polls, so a correct charge
 # of 100 per fallback allows exactly two fallback trips. Each trip is one
-# rejected `0.01`, so the case counts them.
+# rejected `0.01`, so the case counts them. The stub also logs each integer
+# sleep, which pins the fallback at one second without an elapsed-time limit.
 #
 # MUTATION-VERIFIED: charging `polls=$((polls - 1))` in the fallback arm makes
 # the 200-poll budget last ~200s, and this case hits the outer bound. Charging
 # `polls=$((polls - 200))` ends the wait after one trip, and the count fails.
+# A fallback of `sleep 5` fails the logged-sleeps assertion.
 test_integer_only_sleep_fallback_is_charged_a_second() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -150,7 +167,7 @@ test_integer_only_sleep_fallback_is_charged_a_second() {
         skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
         return 0
     fi
-    local stub real_sleep log out elapsed
+    local stub real_sleep log out
     real_sleep="$(command -v sleep)"
     stub="$(command mktemp -d)" || return 1
     log="$(command mktemp)" || return 1
@@ -162,26 +179,23 @@ case "\$*" in
     exit 1
     ;;
 esac
+printf '%s\n' "\$*" >>'$stub/accepted'
 exec '$real_sleep' "\$@"
 STUB
     command chmod +x "$stub/sleep"
     out="$(outer_bound 20 "$(stop_watcher_script 's=$!' "$log" "
         PATH='$stub':\$PATH
-        start=\$SECONDS
         bounded_run 1 true
-        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+        printf 'rc=%s\\n' \"\$?\"
     ")")"
     assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
         "staging: the watcher was stopped before \$ready (got: $out)"
     assert_equals "2" "$(command grep -cx '0.01' "$stub/rejected" 2>/dev/null)" \
         "the 200-poll budget buys exactly two fallback trips at 100 polls each"
+    assert_equals "1 1 1" "$(command tr '\n' ' ' <"$stub/accepted" | command sed 's/ $//')" \
+        "each fallback sleeps one second (two of them, plus the watcher's own 1s bound)"
     assert_contains "$out" "rc=0" "the call returned the subject's status (got: $out)"
     assert_not_contains "$out" "TIMEDOUT" "an integer-only sleep does not stretch the wait ~100x"
-    elapsed="${out##*elapsed=}"
-    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
-    # Two 1s fallback sleeps, plus fork slack.
-    assert_true "[ '$elapsed' -le 5 ]" \
-        "each fallback sleep is charged a second, capping the wait near the bound (got: $out)"
     kill_logged_pids "$log"
     command rm -rf "$stub"
 }
@@ -214,6 +228,8 @@ test_runs_under_posix_sh() {
 # A watcher STOPPED after $ready holds the TERM pending, so the parent's
 # `wait "$watcher"` used to block until something resumed it. A CONT after the
 # TERM lets it run its trap. CONT does nothing to a watcher that is running.
+# The bound (60s) is longer than the outer bound (20s), so a call that waits
+# out its bound, or never returns, reads TIMEDOUT. No tighter limit is needed.
 #
 # MUTATION-VERIFIED: removing the `kill -CONT` makes this case hit the outer
 # bound.
@@ -226,23 +242,19 @@ test_watcher_stopped_after_ready_is_bounded() {
         skip_test "bash has no BASHPID (3.2), so the watcher cannot be singled out"
         return 0
     fi
-    local log out elapsed
+    local log out
     log="$(command mktemp)" || return 1
     # `wait "$s"` is the watcher's first statement after it publishes $ready.
     # The 1s subject keeps the parent's TERM from racing the stop, so the
     # watcher is always stopped, not exiting, when the teardown reaches it.
     out="$(outer_bound 20 "$(stop_watcher_script 'wait "$s"' "$log" "
-        start=\$SECONDS
-        bounded_run 10 sleep 1
-        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+        bounded_run 60 sleep 1
+        printf 'rc=%s\\n' \"\$?\"
     ")")"
     assert_equals "1" "$(command wc -l <"$log" | command tr -d ' ')" \
         "staging: the watcher was stopped after \$ready (got: $out)"
-    assert_contains "$out" "rc=0" "the call returned the subject's status (got: $out)"
-    elapsed="${out##*elapsed=}"
-    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
-    assert_true "[ '$elapsed' -le 2 ]" \
-        "a watcher stopped after \$ready is released at once (got: $out)"
+    assert_equals "rc=0" "$out" \
+        "a watcher stopped after \$ready is released, and the call returns the subject's status"
     kill_logged_pids "$log"
 }
 

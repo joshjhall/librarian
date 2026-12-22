@@ -250,29 +250,46 @@ test_watcher_sleep_is_reaped() {
 # The watcher's TERM trap must not stretch a TIMED-OUT call. Bash runs a trap
 # only after the current foreground command, so an untracked `sleep 2` in the
 # escalation stage held every timeout for SECS+2 (measured: 3s for a 1s
-# bound). SECONDS has 1s resolution, and a loaded host adds about a second, so
-# the case uses a 3s bound. Correct reads 3-4, and the bug reads 5-6. A 1s bound
-# would leave only one tick between a slow host and the regression.
+# bound). Two seconds is too small to tell from host load (#1558), so a
+# PATH-stub `sleep` turns the escalation's `sleep 2` into 120s. The bug then
+# holds the call past the 30s outer bound, and a correct call never waits for
+# that sleep. The stub logs the escalation before it execs, and the subject
+# lingers 0.5s on TERM so the teardown cannot KILL the stub first. Without the
+# log, a renamed escalation sleep would pass here unseen.
 #
 # MUTATION-VERIFIED: an untracked foreground `command sleep 2` in the
-# escalation stage makes this case read 5s.
+# escalation stage makes this case hit the outer bound.
 test_timeout_is_not_stretched_by_the_watcher() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
         return 0
     fi
-    local out elapsed
+    local stub real_sleep out
+    real_sleep="$(command -v sleep)"
+    stub="$(command mktemp -d)" || return 1
+    command cat >"$stub/sleep" <<STUB
+#!/bin/sh
+[ "\$*" = 2 ] || exec '$real_sleep' "\$@"
+echo escalated >>'$stub/log'
+exec '$real_sleep' 120
+STUB
+    command chmod +x "$stub/sleep"
+    command cat >"$stub/subject" <<SUBJECT
+trap '"$real_sleep" 0.5; exit 1' TERM
+'$real_sleep' 30 &
+wait
+SUBJECT
     out="$(outer_bound 30 "
         source '$BR'
-        start=\$SECONDS
-        bounded_run 3 $REAL_BASH -c 'sleep 30'
-        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+        PATH='$stub':\$PATH
+        bounded_run 1 '$REAL_BASH' '$stub/subject'
+        printf 'rc=%s\\n' \"\$?\"
     ")"
-    assert_contains "$out" "rc=124" "the bound fired"
-    elapsed="${out##*elapsed=}"
-    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
-    assert_true "[ '$elapsed' -le 4 ]" \
-        "a 3s bound returns within 4s, not SECS+2 (got: $out)"
+    assert_equals "escalated" "$(command cat "$stub/log" 2>/dev/null)" \
+        "staging: the escalation sleep ran, stretched to 120s"
+    assert_equals "rc=124" "$out" \
+        "the bound fired, and the call did not wait for the escalation sleep"
+    command rm -rf "$stub"
 }
 
 # unwritable_mktemp_stub <dir> — write <dir>/mktemp, which calls the real
@@ -292,11 +309,12 @@ STUB
 # watcher dies. So the watcher must exit at once, not sleep out the bound. A
 # PATH-stubbed mktemp hands bounded_run a directory it cannot write into. The
 # subject's own redirect fails as well, so the call returns non-124 at once.
-# Without the guard it returns only after SECS. Root ignores directory
-# permissions, so the case skips there.
+# Without the guard it returns only after SECS, which is longer than the outer
+# bound here, so that reads TIMEDOUT. Root ignores directory permissions, so the
+# case skips there.
 #
 # MUTATION-VERIFIED: a bare `: >"$ready"` with no `|| { kill; exit 0; }` makes
-# this case take the full 5s bound.
+# this case hit the outer bound.
 test_unwritable_ready_does_not_hold_the_bound() {
     if ! have_outer_bound; then
         skip_test "timeout(1) unavailable to bound the TEST itself"
@@ -306,25 +324,21 @@ test_unwritable_ready_does_not_hold_the_bound() {
         skip_test "root writes into a mode-500 directory, so the failure cannot be staged"
         return 0
     fi
-    local stub out elapsed
+    local stub out
     stub="$(command mktemp -d)" || return 1
     unwritable_mktemp_stub "$stub"
     out="$(outer_bound 30 "
         source '$BR'
         PATH='$stub':\$PATH
-        start=\$SECONDS
-        bounded_run 5 true 2>/dev/null
-        printf 'rc=%s elapsed=%s\\n' \"\$?\" \"\$((SECONDS - start))\"
+        bounded_run 60 true 2>/dev/null
+        printf 'rc=%s\\n' \"\$?\"
     ")"
-    elapsed="${out##*elapsed=}"
-    case "$elapsed" in '' | *[!0-9]*) elapsed=99 ;; esac
     # Positive control: an unwritable private dir also fails the subject's own
     # `>"$out"` redirect, so exactly rc=1 proves the failure was really staged.
     # Without it, a stub that stopped taking effect would pass via the normal path.
-    assert_contains "$out" "rc=1 " "staging: bounded_run's private dir was unwritable (got: $out)"
-    assert_not_contains "$out" "rc=124" "a failed ready write is not reported as a timeout"
-    assert_true "[ '$elapsed' -le 2 ]" \
-        "an unwritable ready file ends the call at once, not after the 5s bound (got: $out)"
+    # TIMEDOUT here means the call was held for its bound.
+    assert_equals "rc=1" "$out" \
+        "an unwritable ready file ends the call with the subject's status, not after the 60s bound"
     command rm -rf "$stub"
 }
 
