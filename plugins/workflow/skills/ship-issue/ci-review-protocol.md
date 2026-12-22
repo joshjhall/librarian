@@ -416,6 +416,8 @@ bound, a fallback that also stops charging crashed cycles would be unbounded. Th
 loop stays bounded either way; it only loses the early-stop, the narrow-zero
 protection, and the `capped_over` disambiguation. For `merge-ready.sh`, read a
 clean, complete, **full-scope** cycle as `--verdict stop`, any other as `continue`.
+Write that one line, `verdict=stop` or `verdict=continue`, to
+`{dir}/attempt{attempt}.convergence`, or the train finds no verdict (#1616).
 
 **Exception (#1150, #1157):** a stderr line `refusal=provenance` means a result
 file is unusable or another issue's, cycle's, or run's — re-extract it and re-run

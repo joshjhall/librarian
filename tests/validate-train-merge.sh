@@ -372,6 +372,9 @@ test_rebase_pushes_are_chained_on_armed() {
 test_ship_side_agrees() {
     assert_file_contains "$SKILLS/ship-issue/ci-review-protocol.md" \
         '> "{dir}/attempt{attempt}.convergence" &&' "step (f) saves the verdict evidence reads"
+    assert_contains "$(command tr -s ' \n' ' ' <"$SKILLS/ship-issue/ci-review-protocol.md")" \
+        'Write that one line, `verdict=stop` or `verdict=continue`, to `{dir}/attempt{attempt}.convergence`' \
+        "and so does its fallback when the predicate cannot run"
     assert_file_not_contains "$SKILLS/ship-issue/ship-protocol.md" "does not run it yet" \
         "the merge invariant no longer excludes the train"
     assert_contains "$(command cat "$SKILLS/ship-issue/ship-protocol.md")" 'train-protocol.md` § *The merge gate*' \
