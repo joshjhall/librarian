@@ -336,6 +336,73 @@ test_swift_reserved_name_and_attribute_paths() {
         "swift: an unchanged file with a reserved-name header still verifies (#728)"
 }
 
+# An attribute with ARGUMENTS on the header line (#1587). Absorbed into the unit
+# before it, a dropped item was reported under that other unit's name, or not at
+# all when the file opened with it.
+test_swift_attribute_arguments_name_the_unit() {
+    local orig="$WORKDIR/Attr.swift" kept="$WORKDIR/Attr-kept.swift" moved="$WORKDIR/Attr+Moved.swift"
+    {
+        command printf '@available(iOS 17, *) struct ModernView {\n    let id: String\n}\n'
+        command printf 'func keeper() {\n    work()\n}\n'
+    } >"$orig"
+    command printf 'func keeper() {\n    work()\n}\n' >"$kept"
+    command printf '@available(iOS 17, *) struct ModernView {\n    let id: String\n}\n' >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a moved unit with attribute arguments verifies (#1587)"
+    run_verify "$orig" "$kept"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-unit-lost" \
+        "swift: a dropped unit with attribute arguments is lost (#1587)"
+    assert_contains "$VERIFY_OUT" "ModernView" \
+        "swift: the report names the unit past its attribute arguments (#1587)"
+
+    # An indented MEMBER of a test class is matched by the same patterns. Its
+    # body line survives elsewhere, so only the member's name can report it.
+    command printf 'final class FooTests: XCTestCase {\n    @available(iOS 17, *) func testOld() {\n        check()\n    }\n    func testNew() {\n        check()\n    }\n}\n' >"$orig"
+    command printf 'func keeper() {\n    work()\n}\n' >"$kept"
+    command printf '@Test func testNew() {\n    check()\n}\nfunc other() {\n    @available(iOS 17, *) func testOlder() {\n        check()\n    }\n}\n' >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "FooTests" \
+        "swift: a dropped test member with attribute arguments keeps its class lost (#1587)"
+
+    # A NESTED member is keyed from its result unit by a second loop, which has
+    # to read the arguments too.
+    {
+        command printf 'final class FooTests: XCTestCase {\n    struct Fixture {\n        @available(iOS 17, *) func make() {\n            check()\n        }\n    }\n}\n'
+        command printf 'func keeper() {\n    work()\n}\n'
+    } >"$orig"
+    command printf 'struct Fixture {\n    @available(iOS 17, *) func make() {\n        check()\n    }\n}\n' >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a nested member with attribute arguments moved intact verifies (#1587)"
+
+    # A test attribute a comment separates from its function is still an
+    # attribute, not body of the class before it.
+    {
+        command printf 'final class FooTests: XCTestCase {\n    func testA() {\n        check()\n    }\n}\n'
+        command printf '@available(iOS 17, *) @Test(.disabled("flaky"))\n// note\nfunc helper() {\n    work()\n}\n'
+    } >"$orig"
+    command printf 'func helper() {\n    work()\n}\n' >"$kept"
+    command printf 'func testA() {\n    check()\n}\n' >"$moved"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a standalone @Test after an attribute with arguments is not the class body before it (#1587)"
+
+    # An attribute line above a header with arguments decorates that unit, so it
+    # is not body of the class before it.
+    command printf '@available(iOS 17, *) final class FooTests: XCTestCase {\n    func testA() {\n        check()\n    }\n}\n@objc\n@available(iOS 17, *) func keeper() {\n    work()\n}\n' >"$orig"
+    command printf '@available(iOS 17, *) func keeper() {\n    work()\n}\n' >"$kept"
+    run_verify "$orig" "$kept" "$moved"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: an attribute above a header with arguments is not the class body before it (#1587)"
+}
+
 # --- TypeScript (#755) -------------------------------------------------------
 # #726 gave split-verify a `ts` arm — in is_unit_header/unit_name inside the
 # shared:unit-segmenters-awk region on the bash side, and transitively via
@@ -3369,6 +3436,7 @@ run_test test_mixed_case_sound_split_verifies "mixed-case counter: a sound .PY s
 run_test test_swift_sound_split_verifies "swift: a sound Type+Concern split verifies clean (#728)"
 run_test test_swift_lost_unit_is_detected "swift: a dropped Swift declaration is detected and named (#728)"
 run_test test_swift_reserved_name_and_attribute_paths "swift: reserved-name filter and attribute path in split-verify's own loop (#728)"
+run_test test_swift_attribute_arguments_name_the_unit "swift: an attribute with arguments does not hide its unit (#1587)"
 run_test test_ts_sound_split_verifies "ts: a sound types/ + barrel split verifies clean (#755)"
 run_test test_ts_lost_unit_is_detected "ts: a dropped type alias is detected, named, and dangles (#755)"
 run_test test_testfile_sound_split_verifies "Test file: a sound by-suite split of a .test.ts verifies (#851)"

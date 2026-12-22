@@ -253,7 +253,7 @@ UNIT_RE = {
     # than a negative lookahead.
     "swift": re.compile(
         r"^(?:(?:public|private|internal|fileprivate|open|final|static|class"
-        r"|override|indirect|@[A-Za-z_][A-Za-z0-9_]*)[ \t]+)*"
+        r"|override|indirect|@[A-Za-z_][A-Za-z0-9_.]*)[ \t]+)*"
         r"(?:func|class|struct|enum|protocol|extension|actor|typealias)"
         r"[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
     ),
@@ -323,7 +323,7 @@ TEST_UNIT_RE = {
     # into the body.
     "swift": re.compile(
         r"^(?:(?:public|private|internal|fileprivate|open|final|static|class"
-        r"|override|indirect|@[A-Za-z_][A-Za-z0-9_]*)[ \t]+)*"
+        r"|override|indirect|@[A-Za-z_][A-Za-z0-9_.]*)[ \t]+)*"
         r"(?:func[ \t]+test|class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase)"
     ),
 }
@@ -347,24 +347,19 @@ ATTR_TEST_RE = {
         r'^[ \t]*(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
         r"#\[(?:cfg\(test\)|test)\]"
     ),
-    "swift": re.compile(
-        r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*"
-        r'(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)*@Test\b'
-    ),
+    "swift": re.compile(r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*[ \t]+)*@Test\b"),
 }
 
 # An attribute sharing its LINE with the item it marks (#1511):
 # `#[cfg(test)] use std::fmt;`. Such an attribute is spent on that line, so it
 # cannot also mark the next unit. Consulted only for a line that is NOT a unit
 # header. Strings are matched as a whole so a bracket inside one does not end
-# the attribute; an attribute nested deeper than these patterns read simply does
-# not match, and is then treated as standing alone.
+# the attribute; a Rust attribute with a bracket nested in it simply does not
+# match, and is then treated as standing alone. Swift arguments are already gone
+# (bare_attributes).
 ATTR_ITEM_RE = {
     "rs": re.compile(r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)+[A-Za-z_:]'),
-    "swift": re.compile(
-        r"^(?:@[A-Za-z_][A-Za-z0-9_.]*"
-        r'(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)+[A-Za-z_]'
-    ),
+    "swift": re.compile(r"^(?:@[A-Za-z_][A-Za-z0-9_.]*[ \t]+)+[A-Za-z_]"),
 }
 
 # A line that may sit BETWEEN an attribute and the item it marks (#1511): blank,
@@ -720,6 +715,63 @@ class Unit:
         self.is_test = False
 
 
+# A word at the start of a Swift declaration line, attribute or modifier, and the
+# tokens that decide where an attribute's arguments end.
+ATTR_WORD_RE = re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*")
+ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
+
+
+def args_end(text: str) -> int:
+    """Length of the parenthesized argument list TEXT opens with, or 0 when it
+    does not close on this line. A string, a raw string (`#"a 5" b"#`) or a
+    block comment is skipped whole, so a parenthesis or quote inside it does not
+    count; one left open makes the rest unreadable."""
+    depth = at = 0
+    while m := ATTR_ARG_RE.search(text, at):
+        tok = m.group(0)
+        at = m.end()
+        if tok == '"':
+            return 0
+        if tok == "/*" or tok[0] == "#":
+            closer = "*/" if tok == "/*" else '"' + tok[:-1]
+            at = text.find(closer, at)
+            if at < 0:
+                return 0
+            at += len(closer)
+        elif tok == "(":
+            depth += 1
+        elif tok == ")":
+            depth -= 1
+            if depth == 0:
+                return at
+    return 0
+
+
+def bare_attributes(line: str, lang: str) -> str:
+    """LINE with the arguments of its leading Swift attributes dropped (#1587):
+    `@Test(.disabled("flaky")) func t()` reads as `@Test  func t()`.
+
+    The Swift patterns match bare `@Name` attributes only, so every line must go
+    through this before one of them sees it. Arguments nest to any depth, which
+    a regex cannot count: a pattern that read a fixed depth lost a deeper item
+    AND left its `@Test` waiting to mark the next, production, unit. An argument
+    list that continues on the next line is left as it is."""
+    if lang != "swift" or "@" not in line:
+        return line
+    out = ""
+    while m := ATTR_WORD_RE.match(line):
+        out += m.group(0)
+        line = line[m.end() :]
+        if "@" not in m.group(0) or not line.startswith("("):
+            continue
+        end = args_end(line)
+        if not end:
+            break
+        out += " "
+        line = line[end:]
+    return out + line
+
+
 def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
     """Whether a test attribute is waiting to mark a unit once LINE is read.
 
@@ -740,6 +792,7 @@ def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
     attr_rx = ATTR_TEST_RE.get(lang)
     if attr_rx is None or line[:1] in (" ", "\t"):
         return pending
+    line = bare_attributes(line, lang)
     if not is_header and ATTR_ITEM_RE[lang].match(line):
         return False
     if attr_rx.match(line):
@@ -794,6 +847,7 @@ def find_units(lines: list[str], lang: str) -> list[Unit]:
         test_rx = TEST_UNIT_RE.get(lang)
         pending_test = False
         for idx, line in enumerate(lines, start=1):
+            line = bare_attributes(line, lang)
             m = rx.match(line)
             # An attribute line marks the NEXT unit as test code (Rust #[test],
             # swift-testing @Test). Table-driven since #728 — it was a hardcoded

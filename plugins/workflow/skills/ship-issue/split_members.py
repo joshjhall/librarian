@@ -22,6 +22,7 @@ from loc_engine import (
     RESERVED_UNIT_NAME,
     TEST_REGION_RE,
     UNIT_RE,
+    bare_attributes,
 )
 from py_line_kinds import CODE, TEXT, line_kinds
 
@@ -138,7 +139,7 @@ def member_headers(
         indent = line[: len(line) - len(body)]
         if kinds[i] == CODE:
             close_levels(stack, indent)
-        m = rx.match(body)
+        m = rx.match(bare_attributes(body, lang))
         if not m:
             continue
         name = "_".join(g for g in m.groups() if g)
@@ -312,7 +313,7 @@ def nested_unit_keys(
             indent = line[: len(line) - len(body)]
             if kinds[i] == CODE:
                 close_levels(stack, indent)
-            m = rx.match(body)
+            m = rx.match(bare_attributes(body, lang))
             if not m:
                 continue
             name = "_".join(g for g in m.groups() if g)

@@ -646,7 +646,8 @@ EOF
             "swift: $label (#1511)" DECOMP_LOC_WARN=1
     done <<'EOF'
 clears on a non-unit declaration|2|@Test\nnonisolated func t() {}
-clears on a same-line item with arguments|2|@Test("a (b)", .tags(.x)) func t() {}
+clears on a same-line item with arguments|2|@Test(.disabled("a (b)")) nonisolated func t() {}
+marks a same-line unit with arguments|2|@Test("a (b)", .tags(.x)) func t() {}
 keeps over a wrapped attribute|1|@Test(arguments: [\n    1,\n])
 keeps over another attribute|1|@Test("a")\n@MainActor
 marks a same-line unit after another attribute|2|@MainActor @Test func t() {}
