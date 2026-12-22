@@ -33,6 +33,8 @@
 #   legacy dir with submodule entries  -> test_remove_ignores_submodule_entries_in_a_legacy_diff
 #   legacy dir, env / no repo / partial -> test_legacy_ownership_reads_only_the_named_repo
 #   no repo / linked key dir           -> test_an_unusable_repo_key_fails_loud
+#   --root keys as that cwd would      -> test_root_keys_like_the_cwd
+#   bare repo's parent as --root       -> test_a_bare_repos_parent_keeps_its_own_key
 #
 # Every run uses a sandboxed HOME; the real cache is never touched.
 #
@@ -725,6 +727,16 @@ test_an_unusable_repo_key_fails_loud() {
     rs bash "$RS" init --issue 96 --root
     assert_exit 2 "$RC" "a --root with no value is refused"
     assert_contains "$OUT" "--root requires a value" "the refusal names the flag"
+    rs bash "$RS" init --issue 96 --root "$SANDBOX/missing"
+    assert_exit 2 "$RC" "a nonexistent --root is refused"
+    assert_contains "$OUT" "--root must be an existing directory" "the refusal says why"
+    # A pruned worktree: its .git file names a gitdir that is gone.
+    command mkdir -p "$SANDBOX/pruned"
+    command printf 'gitdir: /nonexistent\n' >"$SANDBOX/pruned/.git"
+    rs bash "$RS" init --issue 96 --root "$SANDBOX/pruned"
+    assert_exit 2 "$RC" "a --root with a dead .git file is refused"
+    assert_contains "$OUT" "cannot resolve the main checkout of '$SANDBOX/pruned'" "the refusal names it"
+    assert_equals "" "$(command find "$LEGACY" -name solo-96)" "no refusal created a scratch dir"
 
     # A symlinked <repo-key> dir: the leaf is real, but it lives elsewhere.
     mk_repo "$SANDBOX/c" gamma
@@ -739,6 +751,51 @@ test_an_unusable_repo_key_fails_loud() {
     RS_CWD="$SANDBOX/c" rs bash "$RS" remove --issue 97
     assert_exit 1 "$RC" "remove through a linked key dir is refused"
     assert_true "[ -f '$out/solo-97/sentinel' ]" "nothing behind the link is deleted"
+}
+
+# Any directory of a checkout, or a link to it, reaches the checkout's key.
+test_root_keys_like_the_cwd() {
+    command mkdir -p "$REPO_A/deep/er"
+    command ln -s "$REPO_A" "$SANDBOX/link-a"
+    rs bash "$RS" init --issue 105 --root "$REPO_A/deep/er"
+    assert_equals "$BASE_A/solo-105" "$(val dir "$OUT")" "a subdirectory --root keys like its checkout"
+    rs bash "$RS" remove --issue 105 --root "$SANDBOX/link-a/"
+    assert_contains "$OUT" "removed=$BASE_A/solo-105" "a symlinked --root reaches the same dir"
+
+    # A .git file naming a bare repo beside it: repo_root answers this very
+    # directory, so the climb must stop there. Bounded, since the bug is a hang.
+    local hub="$SANDBOX/hub"
+    command mkdir -p "$hub"
+    g clone -q --bare "$REPO_A" "$hub/.bare"
+    command printf 'gitdir: ./.bare\n' >"$hub/.git"
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    rs bash -c '. "$1" && bounded_run 20 bash "$2" init --issue 105 --root "$3"' _ \
+        "$REPO_ROOT/bin/bounded-run.sh" "$RS" "$hub"
+    assert_exit 0 "$RC" "a checkout backed by a sibling bare repo resolves"
+    assert_equals "$LEGACY/$(key_of "$hub")/solo-105" "$(val dir "$OUT")" "it keys by its own path"
+}
+
+# worktree-rm.sh on a bare host passes the bare repo's PARENT, not itself a repo.
+# Here it sits inside an unrelated outer repo, which must lend it neither its key
+# nor its objects.
+test_a_bare_repos_parent_keeps_its_own_key() {
+    local outer="$SANDBOX/outer" srv="$SANDBOX/outer/srv" d
+    mk_repo "$outer" outer
+    command mkdir -p "$srv"
+    g clone -q --bare "$REPO_A" "$srv/a.git"
+    g -C "$srv/a.git" worktree add -q "$srv/wt" -b w106 2>/dev/null
+    RS_CWD="$srv/wt" rs bash "$RS" init --issue 106
+    d="$(val dir "$OUT")"
+    assert_equals "$LEGACY/$(key_of "$srv")/solo-106" "$d" "a bare repo's worktree keys by the parent"
+    command ln -s "$srv" "$SANDBOX/link-srv"
+    rs bash "$RS" path --issue 106 --root "$SANDBOX/link-srv"
+    assert_equals "$d" "$(val dir "$OUT")" "a symlink to the parent reaches it too"
+    legacy golem-106 "$outer"
+    rs bash "$RS" remove --issue 106 --root "$srv"
+    assert_contains "$OUT" "removed=$d" "a --root naming the parent reaches the same dir"
+    assert_contains "$OUT" "refusing to remove $LEGACY/golem-106: it is a legacy unqualified dir and nothing in it proves" \
+        "the outer repo's objects prove nothing for the bare repo"
+    assert_true "[ -d '$LEGACY/golem-106' ]" "the outer repo's legacy dir survives"
 }
 
 run_test test_solo_runs_on_different_issues_are_isolated
@@ -763,5 +820,7 @@ run_test test_remove_spares_a_clones_legacy_dir
 run_test test_remove_ignores_submodule_entries_in_a_legacy_diff
 run_test test_legacy_ownership_reads_only_the_named_repo
 run_test test_an_unusable_repo_key_fails_loud
+run_test test_root_keys_like_the_cwd
+run_test test_a_bare_repos_parent_keeps_its_own_key
 
 generate_report

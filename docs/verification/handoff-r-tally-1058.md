@@ -74,6 +74,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1472 | 186755                      | 106            | 3   | state, ship skill, review, diff     |
 | 2026-12-22 | #1472 | 189009                      | 108            | 3   | state, ship docs, delta, reviews    |
 | 2026-12-22 | #1472 | 176489                      | 100            | 3   | state, ship docs, PR state, merge   |
+| 2026-12-22 | #1472 | 184103                      | 105            | 4   | state, issue, script, last review   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy

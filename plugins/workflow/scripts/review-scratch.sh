@@ -57,7 +57,9 @@
 # LIMIT: repo_root answers a bare repo's PARENT directory, so two bare repos
 # side by side (srv/a.git, srv/b.git) share a key. They already share
 # srv/.worktrees/issue-N and the session name, so the fix belongs in repo_root,
-# not in a key that would disagree with both.
+# not in a key that would disagree with both. That parent is not itself a repo,
+# so there is no object database to prove a legacy dir against: `remove` treats
+# its owner as unknown and leaves it.
 #
 # A LEGACY unqualified `<gid>/` is never read by init/path. `remove` deletes it
 # only when the review diff saved in it points to this repo (its stamp names no
@@ -65,7 +67,8 @@
 # Otherwise it is reported and left, the rule worktree-rm.sh applies to a legacy
 # `golem-N` session.
 #
-# Usage (every verb also takes --root DIR, an absolute path to the checkout):
+# Usage (every verb also takes --root DIR, the absolute path of an existing
+# directory: a checkout, any directory inside one, or a bare repo's parent):
 #   review-scratch.sh init --issue N   # empty + create + stamp; first attempt of a loop
 #   review-scratch.sh path --issue N   # verify the stamp, keep contents
 #   review-scratch.sh remove --issue N # delete this repo's golem-N/ and solo-N/ (teardown)
@@ -146,14 +149,40 @@ esac
 
 _root="$HOME/.cache/librarian-review"
 
+# holds_bare_repo <dir>: is <dir> what repo_root answers for a bare repo in it?
+# `.git` is skipped: it makes <dir> a checkout, which repo_root answers itself.
+holds_bare_repo() {
+    local d
+    for d in "$1"/*/ "$1"/.[!.]*/; do
+        [ "$d" != "$1/.git/" ] && [ -f "${d}HEAD" ] && [ -d "${d}objects" ] || continue
+        [ "$(cd "$d" && repo_root 2>/dev/null)" != "$1" ] || return 0
+    done
+    return 1
+}
+
 if [ -z "$_repo" ]; then
     _repo="$(repo_root)" || _repo=""
     [ -n "$_repo" ] || die "cannot resolve the repo from '$PWD'; run inside the repo or pass --root"
+else
+    # Resolve --root as the cwd would be, so both spellings reach one key.
+    _given="$_repo"
+    [ -d "$_given" ] || die "--root must be an existing directory, got '$_given'"
+    _repo="$(cd "$_given" && command pwd -P)" || die "cannot enter --root '$_given'"
+    if _next="$(cd "$_repo" && repo_root 2>/dev/null)"; then
+        # A bare repo's parent may sit inside an unrelated outer repo, which is
+        # then what repo_root answers from it. Keep the parent.
+        [ "$_next" = "$_repo" ] || holds_bare_repo "$_repo" || _repo="$_next"
+    else
+        # Not in a repo: a bare repo's parent, kept as given. A git too old to
+        # answer is not that case (#1551).
+        (cd "$_repo" && git_answers_path_format) || die "cannot resolve the repo from --root '$_given'"
+    fi
 fi
 # From inside a submodule repo_root answers the superproject's WORKING TREE,
 # which can itself be a linked worktree (or a submodule). Both have a `.git`
 # FILE, so climb until the answer is a main checkout or stops changing. --root
 # climbs too: worktree-rm.sh passes its own repo_root, which has the same gap.
+# "Stops changing" is a checkout whose .git file names a bare repo beside it.
 while [ -f "$_repo/.git" ]; do
     _next="$(cd "$_repo" && repo_root)" || _next=""
     [ -n "$_next" ] || die "cannot resolve the main checkout of '$_repo'"
@@ -168,7 +197,8 @@ _key="$(golem_repo_id "$_repo")" || _key=""
 #   0  owned: every blob its diff.txt names exists in this repo's object
 #      database, at least one of them on the NEW side
 #   1  foreign: at least one of those blobs does not
-#   2  unknown: no readable diff.txt, or it names no usable NEW-side blob
+#   2  unknown: no readable diff.txt, it names no usable NEW-side blob, or
+#      $_repo is not a repo itself (a bare repo's parent)
 # Clones share the OLD-side blobs, so only the new side tells them apart, and a
 # deletion-only diff is unknown. The empty blob exists in every repo, so it
 # proves nothing and is skipped. So is a submodule bump: its ids are the
@@ -219,7 +249,9 @@ legacy_owner() {
         done
     done <"$diff"
     [ -n "$_new_seen" ] || return 2
-    (_repo_root_git -C "$_repo" rev-parse --git-dir) >/dev/null 2>&1 || return 2
+    # Not just "git works here": inside an outer repo, git would answer from that
+    # repo's objects and prove ITS legacy dir ours.
+    [ "$(cd "$_repo" && repo_root 2>/dev/null)" = "$_repo" ] || return 2
     # No transport: in a partial clone, asking for a missing full-length id would
     # fetch it, and so turn a foreign blob into one this repo holds.
     for _oid in $_oids; do
