@@ -77,7 +77,7 @@ def test_unscannable_is_all_unknown(src: str, tmp_path: Path) -> None:
     assert awk_kinds(src, tmp_path) == kinds(src)
 
 
-def test_other_languages_are_unknown() -> None:
+def test_other_languages_are_all_none() -> None:
     assert kinds("let x = 1;\nfn f() {}", "rs") == "nn"
 
 
