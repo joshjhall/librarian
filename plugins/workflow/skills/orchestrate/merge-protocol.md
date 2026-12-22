@@ -202,7 +202,9 @@ no-overlap if the budget is exhausted (conservative — it just lands independen
    PR to rebase it onto the new base, applying the union strategy from Conflict
    Classification (only genuinely contradictory conflicts escalate).
 1. **Push** the rebased branch (`git push --force-with-lease origin <branch>` —
-   the harness never pushes) and **merge** it.
+   the harness never pushes), only after `merge-queue.sh armed {pr}` exits `0`,
+   and **merge** it. Every merge in this loop first passes
+   `train-protocol.md` § *The merge gate*: CI and a clean review on the exact head.
 1. **Repeat** wave by wave until the batch is drained. Loop-until-dry and
    resumable: re-poll between waves to confirm CI stayed green and catch any
    newly-behind PR.
@@ -210,19 +212,13 @@ no-overlap if the budget is exhausted (conservative — it just lands independen
 ### CI-subset policy
 
 A force-push after a rebase normally replays the **full** build matrix on the
-next branch — the dominant cost when landing N overlapping PRs. Bound it, **where
-the repo's branch protection permits**:
+next branch — the dominant cost when landing N overlapping PRs. Two things bound
+it, and neither skips a check:
 
-- **Prefer `gh pr merge --auto`** (`--squash --delete-branch`) so GitHub merges
-  each PR the moment its already-green checks settle, instead of a manual merge
-  followed by a wait. Independents and no-conflict rebases then add no full
-  replay.
-- **Changed-file check subset.** For a rebase whose only conflicts were
-  docs/skills-only and were union-resolved (per Conflict Classification),
-  require only the **changed-file** check subset to re-pass rather than the whole
-  matrix. This is a per-repo policy choice — apply it only where branch
-  protection allows a reduced required-check set; otherwise fall back to the full
-  matrix.
+- **Only the repo's CI may reduce the set.** Path filters or tiering can make a
+  run on the rebased head smaller. The train never waives a check because a
+  conflict looked docs-only, and it never enables auto-merge to skip the wait:
+  the forge would merge a head it cannot check for a review (#1616).
 - **Parallelize independents.** Only the overlapping chain is serialized; the
   independent PRs (wave 0) land concurrently, not behind each other.
 
@@ -249,8 +245,8 @@ rebases #586 onto the new base (the #585 launch-line edit is union-resolved per
 Conflict Classification — additive, non-contradictory) and merges it; wave 2 does
 the same for #587. The old by-hand flow needed ~6 authorizations + 3 full CI
 replays for the chain alone; the train needs **one** batch approval, serializes
-only the 3-PR chain, and bounds each rebase's CI to the settle/subset policy
-above.
+only the 3-PR chain, and replays CI only for the rebased links. Those
+links share a file with the merge before them, so expect a new review of each.
 
 ---
 

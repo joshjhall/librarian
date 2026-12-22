@@ -86,3 +86,7 @@ run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-ru
 # The other half of the same step (#1603): CI and the review run concurrently, so
 # merge-ready.sh checks that both passed on the exact head being merged. ~1s.
 run_stage "merge readiness on the exact head" bash "$SCRIPT_DIR/validate-merge-ready.sh"
+# The orchestrate train is the other merge path (#1616): review-scratch.sh evidence
+# finds the golem's last review cycle, and the protocol runs merge-ready.sh on the
+# exact head before every train merge. ~1s.
+run_stage "orchestrate train merge gate" bash "$SCRIPT_DIR/validate-train-merge.sh"

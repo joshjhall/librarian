@@ -123,7 +123,8 @@ through to the existing stop, never a hard error).
 
 **Never merge unless CI is green *and* the PR review loop terminated clean**, both
 on the exact head being merged. Ship-issue's own merge step enforces the last part
-with `scripts/merge-ready.sh` (#1603); the orchestrate train does not run it yet. This
+with `scripts/merge-ready.sh` (#1603), and the orchestrate train runs the same check
+before each of its merges (`orchestrate/train-protocol.md` § *The merge gate*). This
 is uncrossable at **every** level, L4 included — no env var, flag, or level
 crosses it (`orchestrate/autonomy-levels.md` § merge invariant). Merge is a
 **routine gate**: the level decides whether merging needs a human keystroke

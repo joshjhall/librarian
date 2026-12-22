@@ -62,11 +62,17 @@
 # Otherwise it is reported and left, the rule worktree-rm.sh applies to a legacy
 # `golem-N` session.
 #
+# #1616 adds `evidence`, the reader half: the orchestrate train merges PRs that
+# OTHER sessions reviewed, so it needs the last cycle's files without knowing
+# which gid wrote them. Like `remove` it ignores $GOLEM_ID and looks at both ids.
+# It only locates a FINISHED cycle; merge-ready.sh judges what the files say.
+#
 # Usage (every verb also takes --root DIR, the absolute path of an existing
 # directory: a checkout, a bare repo, or any directory inside one):
 #   review-scratch.sh init --issue N   # empty + create + stamp; first attempt of a loop
 #   review-scratch.sh path --issue N   # verify the stamp, keep contents
 #   review-scratch.sh remove --issue N # delete this repo's golem-N/ and solo-N/ (teardown)
+#   review-scratch.sh evidence --issue N # read-only: the last review cycle's files
 #
 # Output (stdout), init / path:
 #   dir=<absolute path>
@@ -74,12 +80,19 @@
 #   run=<run nonce from the stamp>
 # Output (stdout), remove — one line per directory actually deleted:
 #   removed=<absolute path>
+# Output (stdout), evidence — merge-ready.sh takes result= and verdict=:
+#   dir=<absolute path>     the newer run, if golem-N/ and solo-N/ both exist
+#   attempt=<n>             the highest attempt number started in it
+#   result=<dir>/attempt<n>.json
+#   verdict=stop|continue   from <dir>/attempt<n>.convergence
+#   review_head=<sha>       from <dir>/attempt<n>.head
 #
 # Exit codes: 0 = success; 2 = usage error, an unsafe input, or (path) a
 # missing / foreign / malformed stamp. remove: 0 = nothing refused (an absent
 # directory is not a refusal); 1 = at least one directory was refused (a legacy
 # one left in place included) or could not be deleted, each named by a WARNING
-# on stderr. An unsafe input fails loud
+# on stderr. evidence: 1 = no finished review cycle to read, with the reason on
+# stderr; never read it as reviewed. An unsafe input fails loud
 # rather than falling back to a shared directory: falling back is exactly the collision
 # this script exists to remove.
 #
@@ -91,7 +104,7 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
 
-USAGE="Usage: review-scratch.sh init|path|remove --issue N [--root DIR]"
+USAGE="Usage: review-scratch.sh init|path|remove|evidence --issue N [--root DIR]"
 
 # die <message> — fail loud: actionable message + usage on stderr, exit 2.
 die() {
@@ -103,7 +116,7 @@ die() {
 _subcmd="$1"
 shift
 case "$_subcmd" in
-    init | path | remove) ;;
+    init | path | remove | evidence) ;;
     *) die "unknown subcommand: $_subcmd" ;;
 esac
 
@@ -306,6 +319,108 @@ if [ "$_subcmd" = "remove" ]; then
     exit "$_rc"
 fi
 
+# read_stamp <dir>: is <dir> a scratch dir that init stamped for THIS issue?
+# 0 and $_run set, or 1 and $_stamp_err set. A pure-bash parse (CLAUDE.md runtime
+# policy: no sed for a trivial format). Unknown keys are ignored; a missing key
+# is malformed.
+read_stamp() {
+    local stamp="$1/.scratch-stamp" st_issue="" k v bad_run=0
+    _run=""
+    _stamp_err=""
+    if [ -L "$1" ] || [ ! -d "$1" ]; then
+        _stamp_err="no scratch dir for this run at '$1'"
+        return 1
+    fi
+    if [ ! -f "$stamp" ] || [ ! -r "$stamp" ]; then
+        _stamp_err="scratch dir '$1' has no readable run stamp (made before #1157, or not by init)"
+        return 1
+    fi
+    while IFS='=' read -r k v || [ -n "$k" ]; do
+        case "$k" in
+            issue) st_issue="$v" ;;
+            run) _run="$v" ;;
+        esac
+    done <"$stamp"
+    # Exactly the shape init writes: a canonical issue number and a 16-hex
+    # nonce. Anything else was not written by init, so it fails HERE with the
+    # malformed-stamp message rather than downstream as a misleading mismatch.
+    case "$st_issue" in
+        '' | *[!0-9]* | 0*)
+            _stamp_err="scratch dir '$1' has a malformed run stamp (issue='$st_issue')"
+            return 1
+            ;;
+    esac
+    case "$_run" in
+        *[!0-9a-f]*) bad_run=1 ;;
+    esac
+    if [ "$bad_run" -eq 1 ] || [ "${#_run}" -ne 16 ]; then
+        _stamp_err="scratch dir '$1' has a malformed run stamp (run='$_run')"
+        return 1
+    fi
+    if [ "$st_issue" != "$_issue" ]; then
+        _stamp_err="scratch dir '$1' is stamped for issue $st_issue, not --issue $_issue — another issue's run (a GOLEM_ID reused across issues?)"
+        return 1
+    fi
+}
+
+if [ "$_subcmd" = "evidence" ]; then
+    # no_evidence <reason> — exit 1, so a caller cannot confuse it with a verdict.
+    no_evidence() {
+        command printf 'review-scratch: no review evidence for issue %s: %s\n' "$_issue" "$1" >&2
+        exit 1
+    }
+    [ ! -L "$_root/$_key" ] || no_evidence "'$_root/$_key' is a symlink"
+    _dir=""
+    for _gid in "golem-$_issue" "solo-$_issue"; do
+        _cand="$_root/$_key/$_gid"
+        [ -L "$_cand" ] || [ -e "$_cand" ] || continue
+        # One bad candidate stops the lookup: without its stamp, nothing says
+        # whether the other dir is the later run.
+        read_stamp "$_cand" || no_evidence "$_stamp_err"
+        if [ -z "$_dir" ] || [ "$_cand/.scratch-stamp" -nt "$_dir/.scratch-stamp" ]; then
+            _dir="$_cand"
+        fi
+    done
+    [ -n "$_dir" ] || no_evidence "no golem-$_issue or solo-$_issue dir under '$_root/$_key' (torn down, or reviewed on another host)"
+    # The LAST attempt started, not the last finished: a .head with no result is
+    # a newer cycle still running, and the one before it no longer speaks for the PR.
+    _n=0
+    for _f in "$_dir"/attempt*.head "$_dir"/attempt*.json; do
+        [ -e "$_f" ] || continue
+        _k="${_f##*/attempt}"
+        _k="${_k%.*}"
+        case "$_k" in
+            '' | *[!0-9]* | 0* | ???????*) continue ;;
+        esac
+        [ "$_k" -le "$_n" ] || _n="$_k"
+    done
+    [ "$_n" -gt 0 ] || no_evidence "'$_dir' holds no PR review cycle"
+    _base="$_dir/attempt$_n"
+    for _f in "$_base.head" "$_base.json" "$_base.convergence"; do
+        [ -f "$_f" ] && [ -r "$_f" ] || no_evidence "attempt $_n is unfinished or was not saved: cannot read '$_f'"
+    done
+    [ ! "$_base.json" -nt "$_base.convergence" ] || no_evidence "'$_base.json' is newer than its .convergence, so that verdict judged an earlier result"
+    _verdict=""
+    _lines=0
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            verdict=*)
+                _verdict="${_line#verdict=}"
+                _lines=$((_lines + 1))
+                ;;
+        esac
+    done <"$_base.convergence"
+    case "$_lines $_verdict" in
+        "1 stop" | "1 continue") ;;
+        *) no_evidence "'$_base.convergence' does not hold exactly one verdict=stop|continue line" ;;
+    esac
+    _head=""
+    IFS= read -r _head <"$_base.head" || true
+    command printf 'dir=%s\nattempt=%s\nresult=%s\nverdict=%s\nreview_head=%s\n' \
+        "$_dir" "$_n" "$_base.json" "$_verdict" "$_head"
+    exit 0
+fi
+
 # An empty GOLEM_ID is treated as unset — the same reading the inline
 # `{GOLEM_ID or "solo"}` gave it.
 _gid="${GOLEM_ID:-}"
@@ -341,40 +456,9 @@ if [ "$_subcmd" = "init" ]; then
     command mkdir -p -- "$_dir"
     command printf 'issue=%s\nrun=%s\n' "$_issue" "$_run" >"$_stamp"
 else
-    # path: the directory must already belong to THIS issue's run. Read the
-    # stamp with a pure-bash parse (CLAUDE.md runtime policy: no sed for a
-    # trivial format). Unknown keys are ignored; a missing key is malformed.
+    # path: the directory must already belong to THIS issue's run.
     _hint="run 'review-scratch.sh init --issue $_issue' on the loop's first attempt, which starts a new run"
-    if [ -L "$_dir" ] || [ ! -d "$_dir" ]; then
-        die "no scratch dir for this run at '$_dir'; $_hint"
-    fi
-    if [ ! -f "$_stamp" ] || [ ! -r "$_stamp" ]; then
-        die "scratch dir '$_dir' has no readable run stamp (made before #1157, or not by init); $_hint"
-    fi
-    _st_issue=""
-    _run=""
-    while IFS='=' read -r _k _v || [ -n "$_k" ]; do
-        case "$_k" in
-            issue) _st_issue="$_v" ;;
-            run) _run="$_v" ;;
-        esac
-    done <"$_stamp"
-    # Exactly the shape init writes: a canonical issue number and a 16-hex
-    # nonce. Anything else was not written by init, so it fails HERE with the
-    # malformed-stamp message rather than downstream as a misleading mismatch.
-    case "$_st_issue" in
-        '' | *[!0-9]* | 0*) die "scratch dir '$_dir' has a malformed run stamp (issue='$_st_issue'); $_hint" ;;
-    esac
-    case "$_run" in
-        *[!0-9a-f]*) _bad_run=1 ;;
-        *) _bad_run=0 ;;
-    esac
-    if [ "$_bad_run" -eq 1 ] || [ "${#_run}" -ne 16 ]; then
-        die "scratch dir '$_dir' has a malformed run stamp (run='$_run'); $_hint"
-    fi
-    if [ "$_st_issue" != "$_issue" ]; then
-        die "scratch dir '$_dir' is stamped for issue $_st_issue, not --issue $_issue — another issue's run (a GOLEM_ID reused across issues?); $_hint"
-    fi
+    read_stamp "$_dir" || die "$_stamp_err; $_hint"
 fi
 
 command printf 'dir=%s\n' "$_dir"

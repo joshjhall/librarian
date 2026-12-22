@@ -89,36 +89,44 @@ authorization** layered over the existing pieces: the order is computed by
 
 1. **Drive the loop** (loop-until-dry, resumable):
 
-   1. **Merge wave 0** — every independent + each chain head. Prefer
-      `gh pr merge <N> --auto --squash --delete-branch` so GitHub merges each the
-      moment its already-green checks settle (no manual merge + wait); fall back
-      to a direct `gh pr merge` where `--auto` is unavailable. Independents need
-      no rebase, so they land without re-triggering CI.
+   1. **Merge wave 0** — every independent + each chain head. Each
+      goes through § *The merge gate* below. Independents need no rebase, so
+      their CI and review normally already cover the head.
+
    1. **For each chain, advance one link:** after the chain's current head
       merges, the next link is now behind base → run **Phase R**
       (`mode: "poll+rebase"`, scoped to that PR) to rebase it onto the new base.
       Post-#601 union handling resolves complementary same-region edits without
       escalation; only genuinely contradictory conflicts surface to the human.
-   1. **Push** the rebased branch: `git push --force-with-lease origin <branch>`
-      (the harness never pushes). Then merge it (`--auto` settle as above).
+
+   1. **Push** the rebased branch (the harness never pushes), chained on the
+      check that the forge will not merge it by itself:
+
+      ```bash
+      ${CLAUDE_PLUGIN_ROOT}/scripts/merge-queue.sh armed {pr} &&
+        git push --force-with-lease origin <branch>
+      ```
+
+      A non-zero `armed` means do not push: `ship-issue/ci-monitor-protocol.md`
+      § *Check before every push* says what each exit needs. Then run § *The
+      merge gate* on the new head, with `--rebased origin/{base}`.
+
    1. **Repeat** until every wave is merged. Re-poll between waves to confirm CI
       stayed green and pick up any newly-behind PR.
+
    1. **Land `unresolved` PRs last.** After every wave has merged, handle
       `train.unresolved` (if non-empty) **one at a time**: re-fetch the PR's
       files (`gh pr view <N> --json files`) and re-run train to sequence it
-      against `main` as it now stands, or merge it directly only once it is
-      confirmed green + behind-base-clean against the post-train base. Never fold
-      an `unresolved` PR into wave 0 — its overlap is unknown, so it must land
-      after the sequenced batch, not in parallel with it.
+      against `main` as it now stands, or, once it is
+      behind-base-clean against the post-train base, land it through
+      § *The merge gate*. Never fold an `unresolved` PR into wave 0 — its overlap
+      is unknown, so it must land after the sequenced batch, not in parallel
+      with it.
 
-1. **Bound CI cost.** A force-push after a rebase normally replays the full
-   matrix. Reduce it per repo policy (see `merge-protocol.md`):
-
-   - Use `gh pr merge --auto` so the PR merges on settle rather than after a
-     manual wait — independents and no-conflict rebases add no full replay.
-   - For a rebase whose only conflicts were docs/skills-only (union-resolved),
-     require only the **changed-file** check subset to re-pass, not the whole
-     build matrix, **where the repo's branch protection permits**.
+1. **Bound CI cost.** A force-push after a rebase replays CI. The repo's own CI
+   may run less than the full matrix (path filters, tiering), but the train
+   never waives a check itself (`merge-protocol.md` § *CI-subset policy*). Run
+   the CI waits of a wave at the same time.
 
    Merging is the level-aware routine gate (auto at L3–L4 after green CI + clean
    review; human-authorized at L1–L2 — see `orchestrate/autonomy-levels.md`).
@@ -136,8 +144,89 @@ authorization** layered over the existing pieces: the order is computed by
    auto-resolved (with strategy), and any escalations surfaced **verbatim** for
    the human. Never merge a golem branch into the orchestrator branch.
 
-**Autonomous train.** When the orchestrator runs autonomously, skip the
-`AskUserQuestion` batch approval (the batch is authorized by the autonomous
+## The merge gate
+
+Run this before **every** train merge: wave 0, each chain link, each `unresolved`
+PR. The batch was assembled from a poll, which cannot say whether the review
+covered the commit you are about to merge (#1616). Run the scripts from the main
+checkout, and stop at the first step that does not pass.
+
+1. **Pin the head.** `gh pr view {pr} --json headRefOid -q .headRefOid`. Use the
+   literal SHA as `{head}` in every step below. If it changes, start over.
+
+1. **Find the review.** `{N}` is the issue number, not the PR:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/review-scratch.sh evidence --issue {N}
+   ```
+
+   It prints the last cycle's `result=` and `verdict=`. The files belong to the
+   golem and last until `worktree-rm.sh`, so do not tear a golem down before its
+   PR merges. Exit `1` means there is no finished review to read here: go to
+   *A link that needs a new review*.
+
+1. **Wait for CI yourself**, in the background. Do not look for the golem's copy.
+   Its output file is `{ci_out}`:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/ci-wait.sh {pr} --level {L} --expect-head {head}
+   ```
+
+   If the repo has `.claude/ci-tiering.yml`, add `--ignore-check "Merge gate"`
+   here, then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run
+   first*) and pass its output as a second `--ci-out`.
+
+1. **Check both on that head:**
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} \
+     --ci-out {ci_out} --result {result} --verdict {verdict}
+   ```
+
+   After a Phase R rebase, run `git fetch origin` and add
+   `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
+   `review-*` reasons go to *A link that needs a new review*; any `ci-*` reason drops
+   the PR from the train. Exit `2` or `3` is never a pass: drop the PR and report
+   the message.
+
+1. **Merge that head:**
+
+   ```bash
+   gh pr merge {pr} --squash --match-head-commit {head}
+   ```
+
+   Then read the PR's state and prune the branch as `ship-issue/merge-step.md`
+   § *Merge, then prune* does. The golem's worktree holds the branch, so leave
+   out `--delete-branch`. If the pin is refused, the head moved: start over. If
+   the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
+   it and start over.
+
+   **Never enable auto-merge here.** The forge would do the merge, and it cannot
+   run this check. The one exception is a native merge queue, which accepts
+   nothing else: if `merge-queue.sh native {base}` prints anything but `none`,
+   run `merge-queue.sh arm {pr} --head {head}` instead, only after `ready=true`,
+   and wait for `MERGED` before you advance that chain.
+
+### A link that needs a new review
+
+Links of a chain share a changed file, so after a rebase `--rebased` usually
+answers `review-other-head`: the file under the reviewed change moved. That link
+needs a new review, and you cannot run it, because reviewers read the session's
+own working tree and yours is the main checkout. Ask the golem that owns it:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "OPERATOR DIRECTIVE: PR {pr} was rebased and your worktree is at its new head {head}. Run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
+```
+
+Hold that chain and keep landing the others. On each re-poll run the gate again
+from step 1, because the review may have pushed fixes. If the golem's session is
+gone, or it runs in a container (its own `$HOME`, so its evidence is unreachable
+here), drop the link **and the rest of its chain** and report them to the human.
+Never merge them on the old review.
+
+## Autonomous train
+
+When the orchestrator runs autonomously, skip the `AskUserQuestion` batch approval (the batch is authorized by the autonomous
 invocation) but keep every outward-action `ask` gate. A genuine conflict
 escalation still stops the train for the human — the train automates the
 *sequencing*, not the judgment.

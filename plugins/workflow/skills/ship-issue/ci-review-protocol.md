@@ -337,11 +337,17 @@ result printed; full contract in `review-engagement.md`:
   [--prev-result "$prior_cycle_json" ...] \
   [--prev-delta-lines "$prev_delta_lines"] \
   [--delta-files "$delta_files_list"] \
-  --partial "<true if budget_exhausted or wall-timed-out, else false>"
+  --partial "<true if budget_exhausted or wall-timed-out, else false>" \
+  > "{dir}/attempt{attempt}.convergence"
+cat "{dir}/attempt{attempt}.convergence"
 # -> verdict=continue|stop  rule=C0-attempt-cap|…|C8-novel  capped_over=<rule|>
 #    reason=<slug>  findings=N novel=N duplicate=N refuted=N recursive=N
 #    next_scope=full|narrow  charged=true|false  warn=final-full-review|<empty>
 ```
+
+**Keep that file (#1616).** The orchestrate train merges this PR from another
+session, and `review-scratch.sh evidence` reads the verdict there. Write the
+result JSON first: a JSON newer than its verdict is refused.
 
 **`next_scope` (#656)** is the scope advice for the **next** cycle, emitted on
 every verdict (never empty, so never test for its presence — the same contract as
