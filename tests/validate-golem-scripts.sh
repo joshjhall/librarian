@@ -420,6 +420,7 @@ run_fragment_test test_config_session_name_defaults_to_repo_root "config.sh: gol
 # 32-config-bare-root.sh (#1585)
 run_fragment_test test_bare_siblings_are_their_own_roots "config.sh: sibling bare repos answer themselves and get distinct session names (#1585)"
 run_fragment_test test_bare_root_beside_a_git_entry "config.sh: hub/.bare answers hub only when hub/.git leads to it (#1585)"
+run_fragment_test test_separate_git_dir_is_its_own_root "config.sh: a --separate-git-dir checkout answers its git dir, not that dir's parent (#1585)"
 run_fragment_test test_bare_root_shared_by_every_deriver "merge-queue / golem-work: a bare repo has its own lock and status dir (#1585)"
 run_fragment_test test_bare_siblings_tear_down_apart "worktree-new/-rm: sibling bare repos work and tear down issue 7 apart (#1585)"
 run_fragment_test test_bare_migration_recipe "worktree-rm: a worktree moved per the README migration is removable (#1585)"

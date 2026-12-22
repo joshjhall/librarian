@@ -34,7 +34,8 @@
 #   legacy dir, env / no repo / partial -> test_legacy_ownership_reads_only_the_named_repo
 #   no repo / linked key dir           -> test_an_unusable_repo_key_fails_loud
 #   --root keys as that cwd would      -> test_root_keys_like_the_cwd
-#   bare repo's parent as --root       -> test_a_bare_repos_parent_keeps_its_own_key
+#   a bare repo keys by itself         -> test_a_bare_repo_keys_by_itself
+#   --root in a submodule's git dir    -> test_a_submodule_git_dir_proves_no_legacy_dir
 #
 # Every run uses a sandboxed HOME; the real cache is never touched.
 #
@@ -835,6 +836,21 @@ test_a_bare_repo_keys_by_itself() {
     assert_true "[ -f '$(stamp_of "$live")' ]" "the outer repo's live dir survives"
 }
 
+# A submodule's git dir answers super/.git/modules, which is not its own root: git
+# there reads the SUPERPROJECT's objects, so they must not prove a legacy dir ours.
+test_a_submodule_git_dir_proves_no_legacy_dir() {
+    local super="$SANDBOX/super-gd"
+    mk_repo "$super" super-gd
+    command mkdir -p "$super/.git/modules"
+    g clone -q --bare "$REPO_B" "$super/.git/modules/mod"
+    legacy golem-108 "$super"
+    rs bash "$RS" remove --issue 108 --root "$super/.git/modules/mod"
+    assert_exit 1 "$RC" "the legacy dir is left in place"
+    assert_contains "$OUT" "refusing to remove $LEGACY/golem-108: it is a legacy unqualified dir and nothing in it proves" \
+        "the superproject's objects prove nothing"
+    assert_true "[ -d '$LEGACY/golem-108' ]" "the superproject's legacy dir survives"
+}
+
 run_test test_solo_runs_on_different_issues_are_isolated
 run_test test_golem_id_wins_over_the_issue
 run_test test_init_removes_an_earlier_runs_files
@@ -859,5 +875,6 @@ run_test test_legacy_ownership_reads_only_the_named_repo
 run_test test_an_unusable_repo_key_fails_loud
 run_test test_root_keys_like_the_cwd
 run_test test_a_bare_repo_keys_by_itself
+run_test test_a_submodule_git_dir_proves_no_legacy_dir
 
 generate_report

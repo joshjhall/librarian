@@ -92,6 +92,20 @@ test_bare_root_beside_a_git_entry() {
         "a bare repo inside an ordinary checkout is not that checkout"
 }
 
+# A checkout made with --separate-git-dir has no .git entry beside its git dir, so
+# that dir is the root, as for a bare repo. The old answer, its parent, is not a repo.
+test_separate_git_dir_is_its_own_root() {
+    local sb d
+    new_sandbox sb
+    sb="$(cd "$sb" && command pwd -P)"
+    command mkdir -p "$sb/store"
+    _bare_git clone -q --separate-git-dir "$sb/store/repo.git" "$sb" "$sb/co" || return 1
+    _bare_git -C "$sb/co" worktree add -q "$sb/wt-co" -b wt-co
+    for d in co wt-co store/repo.git; do
+        assert_equals "$sb/store/repo.git" "$(_bare_eval "$sb/$d" repo_root)" "$d answers the git dir"
+    done
+}
+
 # golem-work.sh's observer and merge-queue.sh derive the root on their own.
 test_bare_root_shared_by_every_deriver() {
     local srv out
