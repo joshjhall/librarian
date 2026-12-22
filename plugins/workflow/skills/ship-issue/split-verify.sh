@@ -408,7 +408,7 @@ $SV_KIND_AWK"'
 
 # SV_BOX_AWK — is_box(): does a column-zero TEST unit header open a test
 # CONTAINER (#1497 rs, #1509 py/swift)? The awk twin of TEST_CONTAINER_HEADER_RE
-# in the .py port; the caller has already established the unit is a test (an
+# in split_members.py; the caller has already established the unit is a test (an
 # attribute, or is_test_header), so this reads the header SHAPE only. A Swift
 # name must be followed by `:`, so `class func testX()` is never a container.
 SV_BOX_AWK='
@@ -421,7 +421,7 @@ function is_box(line, lang) {
 # box_ends(): does LINE end the open py container early? Call it on EVERY line
 # while a container is open; it records in the global qodd whether any line so
 # far held an odd number of either triple-quote kind, counted per kind. Mirrors
-# the END rule of test_containers() in the .py port, which carries the full
+# the END rule of test_containers() in split_members.py, which carries the full
 # reasoning: a py class ends early only at a column-zero `if __name__` guard,
 # and never after an odd-quote line (the guard might sit inside a string).
 # Every doubt keeps the span open, which over-reports and never hides a loss.
@@ -437,92 +437,25 @@ function box_ends(line, lang,   closes, t, q) {
     return closes
 }'
 
-# SV_KIND_AWK — load_kinds(FILE, LANG) fills kind[line number] for a py file:
-# "k" starts a statement, "c" continues one, "s" starts inside a string, "n" says
-# nothing (blank, comment, form feed in the indent). The awk twin of line_kinds() in
-# py_line_kinds.py, which carries the reasoning (#1560): only a "k" line may
-# close a level, and an "s" line is never a header. A file that does not scan
-# cleanly leaves kind[] empty, so nothing is ignored and nothing closes early,
-# and sets kunk: the two supply readers then print nothing. Every walk that ends
-# a container at a column-zero header skips "s" lines there (#1569), or a `def`
-# in a string would leave the members after it demanded by nobody.
-# ks[1..kn] is `stack` there, with the same entries (#1569); kj is `joined`.
-# close_levels(): pop the members (si[]) a statement at indent IND left; IND must
-# be a PREFIX of the member indent, since a tab counts as one character.
-SV_KIND_AWK='
-function kind_of(line,   n, i, c, k, top, lit, q) {
-    sub(/\r$/, "", line)
-    k = (kn > 0 || kj) ? "c" : (line ~ /^[ \t\r]*([#\013\014]|$)/) ? "n" : "k"
-    for (i = 1; i <= kn; i++) if (ks[i] ~ /^[sf:]/) k = "s"
-    kj = 0
-    n = length(line)
-    i = 1
-    while (i <= n) {
-        c = substr(line, i, 1)
-        top = (kn > 0) ? ks[kn] : ""
-        if (top ~ /^[sf:]/) {
-            lit = substr(top, 1, 1)
-            q = substr(top, 2)
-            if (c == "\\") {
-                kj = (i == n)
-                i += (lit != "s" && substr(line, i + 1, 1) == "{") ? 1 : 2
-            }
-            else if (substr(line, i, length(q)) == q) {
-                if (lit == ":") kbad = 1
-                kn--
-                i += length(q)
-            }
-            else if (lit == "f" && substr(line, i, 2) == "{{") i += 2
-            else {
-                if (lit != "s" && c == "{") ks[++kn] = "F"
-                else if (lit == ":" && c == "}") kn--
-                i++
-            }
-            continue
-        }
-        if (c == "#") break
-        if (c == "\"" || c == "\047") {
-            q = (substr(line, i, 3) == (c c c)) ? (c c c) : c
-            lit = (i > 3) ? substr(line, i - 3, 3) : substr(line, 1, i - 1)
-            lit = (lit ~ /(^|[^A-Za-z0-9_])([rR]?[fFtT]|[fFtT][rR])$/) ? "f" : "s"
-            ks[++kn] = lit q
-            i += length(q)
-            continue
-        }
-        if (c == "\\") { if (i < n) kbad = 1; kj = 1 }
-        else if (c == "(") ks[++kn] = ")"
-        else if (c == "[") ks[++kn] = "]"
-        else if (c == "{") ks[++kn] = "}"
-        else if (index(")]}", c)) {
-            if (top != c && !(top == "F" && c == "}")) { kbad = 1; return k }
-            kn--
-        }
-        else if (c == ":" && top == "F") ks[kn] = ":" substr(ks[kn - 1], 2)
-        i++
-    }
-    if (kn > 0 && ks[kn] ~ /^[sf:]/ && length(ks[kn]) == 2 && !kj) kbad = 1
-    return k
+# SV_KIND_AWK (load_kinds, close_levels) lives in a sourced fragment (#1570). A
+# failed load exits 2, this tool's "cannot verify" code, before any row is
+# printed: a half-loaded run must never look like a verdict.
+# shellcheck source=./split-verify-kinds.sh
+. "$_here/split-verify-kinds.sh" || {
+    echo "Error: split-verify: cannot load $_here/split-verify-kinds.sh" >&2
+    echo "  This tool refuses to report 'verified' when it cannot verify." >&2
+    exit 2
 }
-function load_kinds(file, lang,   line, n) {
-    if (lang != "py") return
-    while (!kbad && (getline line < file) > 0) { n++; kind[n] = kind_of(line) }
-    close(file)
-    kunk = (kbad || kn > 0)
-    if (kunk) for (; n > 0; n--) delete kind[n]
-}
-function close_levels(ind) {
-    while (sd > 0 && substr(si[sd], 1, length(ind)) == ind) sd--
-}'
 
 # test_container_members FILE LANG — `container<TAB>member` for every unit
 # nested inside a test CONTAINER: an inline Rust test MODULE (#1497), a py
 # `class Test…`, or a Swift XCTestCase class (#1509). Mirrors
-# test_container_members() in the .py port: the container is a column-zero
+# test_container_members() in split_members.py: the container is a column-zero
 # test unit whose header is_box() accepts, its span runs to the next top-level
 # unit, and EVERY indented unit header in that span is a member (helpers too, so
 # a dropped helper keeps the container reported). A container with no members
-# prints nothing and so vouches for nothing. NESTING IS KEPT (#1510, see the .py
-# docstring): a member no other member encloses keeps its bare name (in py any
+# prints nothing and so vouches for nothing. NESTING IS KEPT (#1510, see the
+# docstring there): a member no other member encloses keeps its bare name (in py any
 # STATEMENT that dedents out of a member closes it, #1560); an enclosed
 # one prints its full ancestor chain, `Outer::A::name` (#1536),
 # so `struct X` + `impl X { fn new }` yields `X`, `X`, `X::new`.
@@ -537,7 +470,7 @@ $SV_KIND_AWK"'
     # or deeper than the member. Mixed tab/space member indents make that
     # character count unreliable, so such a container also gets
     # `::mixed-indent`, a key no unit can supply (mirrors MIXED_INDENT_MEMBER in
-    # the .py port): it stays reported.
+    # split_members.py): it stays reported.
     function flush() {
         if (mtab && msp) print box "\t::mixed-indent"
         mtab = 0; msp = 0; sd = 0
@@ -590,11 +523,11 @@ $SV_KIND_AWK"'
 # ranked by indent, so the chain assumes conventional formatting; a unit whose
 # block mixes tab and space header indents (the one mis-ranking shape detected)
 # prints nothing, an over-report. Mirrors nested_unit_keys()
-# in the .py port; the top-level walk is the same as unit_names() above. Only
+# in split_members.py; the top-level walk is the same as unit_names() above. Only
 # the unit's OWN block supplies: the first column-zero line that is not a new
 # header, blank, a comment, or a header continuation (`)`, `{`, `where`) closes
 # it, so a member hoisted into a top-level `if` block after the parent is not
-# credited to the parent (see the .py docstring). String text supplies nothing
+# credited to the parent (see the docstring there). String text supplies nothing
 # and a py statement closes the levels it dedents out of (#1560), as above.
 nested_units() {
     [ -n "$2" ] && [ "$2" != "md" ] || return 0
