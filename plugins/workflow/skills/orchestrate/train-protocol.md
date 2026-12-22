@@ -202,7 +202,9 @@ of it. Leave them open, and report each with the reason.
    § *Merge, then prune* does. The golem's worktree holds the branch, so leave
    out `--delete-branch`. If the pin is refused, the head moved: start over. If
    the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
-   it and start over.
+   it, push with the `armed`-chained command in § *Drive the loop* (Phase R never
+   pushes), and start over with `--rebased origin/{base}`. If it is `behind`
+   again after that, drop the PR and report it.
 
    **Never enable auto-merge here.** The forge would do the merge, and it cannot
    run this check. The one exception is a native merge queue, which accepts
@@ -222,8 +224,11 @@ cannot run the review yourself, because reviewers read the session's
 own working tree and yours is the main checkout. Ask the golem that owns it:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "OPERATOR DIRECTIVE: PR {pr} needs a new review of its head {head}. If your worktree is not at that commit, stop and say so. Otherwise run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-mode-check.sh verify-text {N} "MERGE TRAIN REQUEST: PR {pr} needs a new review of its head {head}. If your worktree is not at that commit, stop and say so. Otherwise run the PR review loop in ci-review-protocol.md again from attempt 1 (review-scratch.sh init), full scope, and fix what it finds. Do not merge: the train merges it."
 ```
+
+Keep that label: no human wrote this message, so it must not claim to be an
+operator directive.
 
 **Send it once, and again only after another Phase R rebase.** A second copy
 restarts the review and empties its evidence, and the golem's own fix pushes

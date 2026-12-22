@@ -329,6 +329,7 @@ test_train_checks_before_its_only_merge() {
     assert_contains "$loop" 'land it through § *The merge gate*' "an unresolved PR"
     assert_file_contains "$TRAIN" "Never merge a dropped PR on the" "a link nobody can re-review is not merged"
     assert_file_contains "$TRAIN" "**Send it once, and again only after another Phase R rebase.**" "a re-poll does not restart the review"
+    assert_file_contains "$TRAIN" 'verify-text {N} "MERGE TRAIN REQUEST: ' "the request does not claim to be the operator"
     assert_file_contains "$TRAIN" "**Dropping a PR drops the rest of its chain:**" "a drop never orphans later links"
 }
 
@@ -356,6 +357,16 @@ test_rebase_pushes_are_chained_on_armed() {
         assert_equals "1" "$(command grep -c 'git push --force-with-lease' "$SKILLS/orchestrate/$f" || true)" \
             "$f has no second, unchained push"
     done
+    # merge-protocol.md states both rules in prose; flatten it, since they wrap.
+    local merge
+    merge="$(command tr -s ' \n' ' ' <"$SKILLS/orchestrate/merge-protocol.md")"
+    assert_contains "$merge" 'the harness never pushes), only after `merge-queue.sh armed {pr}` exits `0`' \
+        "merge-protocol.md: the push waits for armed"
+    assert_contains "$merge" 'Every merge in this loop first passes `train-protocol.md` § *The merge gate*' \
+        "merge-protocol.md: every merge passes the gate"
+    assert_contains "$(command tr -s ' \n' ' ' <"$TRAIN")" \
+        'run Phase R on it, push with the `armed`-chained command in § *Drive the loop* (Phase R never pushes), and start over with `--rebased origin/{base}`' \
+        "a moved base is rebased, pushed, then gated again"
 }
 
 test_ship_side_agrees() {
