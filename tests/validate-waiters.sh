@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The bounded waiters (#1433): wait-merged.sh, wait-container.sh, wait-http.sh,
-# wait-cmd.sh, and the wait-loop.sh they share. Pins the CLI contract — typed
+# wait-cmd.sh, the GitLab batch pair merge-when-green.sh / wait-merged-batch.sh
+# (#1434), and the wait-loop.sh they share. Pins the CLI contract — typed
 # arguments, exit codes 0/1/2/3/8/9, the key=value block, a ceiling on every
 # wait — and that a tool error is exit 3, NEVER pending. The JSON reducers' rules
 # are unit tested in tests/python/ (#1408 convention).
@@ -51,6 +52,8 @@ source_fragments "$SCRIPT_DIR/waiters" \
     30-container.sh \
     40-http.sh \
     50-cmd.sh \
+    60-merge-when-green.sh \
+    70-merged-batch.sh \
     90-mutation.sh
 
 # --- Run all tests ----------------------------------------------------------
@@ -124,7 +127,52 @@ run_fragment_test test_wait_cmd_unstartable_bound_is_tool_error "wait-cmd: a com
 run_fragment_test test_wait_cmd_script_args_are_not_shell_options "wait-cmd: a script keeps its own -c argument"
 run_fragment_test test_wait_cmd_timeout_kills_the_command "wait-cmd: a timed-out command does not survive exit 3"
 run_fragment_test test_wait_cmd_tool_errors "wait-cmd: unmapped code / missing prog / hang -> 3"
+run_fragment_test test_merge_batch_merged "merge batch: green at the reviewed sha -> merged, pinned"
+run_fragment_test test_merge_batch_skipped_red "merge batch: a red pipeline -> skipped-red"
+run_fragment_test test_merge_batch_skipped_ci "merge batch: skipped CI never merges"
+run_fragment_test test_merge_batch_other_target "merge batch: another target branch needs --any-target"
+run_fragment_test test_merge_batch_changes_before_the_merge "merge batch: the MR is read again right before its merge"
+run_fragment_test test_merge_batch_head_pipeline_retried_before_the_merge "merge batch: a listed pipeline that stopped being green withholds the merge"
+run_fragment_test test_merge_batch_accepted_then_locked "merge batch: accepted, then locked, is asked for once"
+run_fragment_test test_stub_refuses_invented_glab_fields "sandbox: a glab fixture with an invented field is refused"
+run_fragment_test test_merge_batch_same_commit_twice "merge batch: one landed commit is listed once"
+run_fragment_test test_merge_batch_accepted_then_dropped "merge batch: an accepted merge that is dropped"
+run_fragment_test test_merge_batch_failed_call_lands_later "merge batch: a timed-out merge that lands a poll later"
+run_fragment_test test_merge_batch_head_pipeline_gates "merge batch: a merged-results pipeline withholds the merge"
+run_fragment_test test_merge_batch_later_pages "merge batch: every page of pipelines counts"
+run_fragment_test test_merge_batch_merged_at_another_head "merge batch: merged at an unreviewed head"
+run_fragment_test test_merge_batch_head_moved "merge batch: head moved since review -> refused"
+run_fragment_test test_merge_batch_head_moves_at_the_merge "merge batch: head moves at the merge call -> refused"
+run_fragment_test test_merge_batch_closed "merge batch: closed"
+run_fragment_test test_merge_batch_blocked "merge batch: green but unmergeable -> skipped-blocked"
+run_fragment_test test_merge_batch_already_merged "merge batch: a re-run recognizes a merged MR"
+run_fragment_test test_merge_batch_mixed "merge batch: a red MR does not stop a green one"
+run_fragment_test test_merge_batch_waiting "merge batch: waiting -> 9 / 8"
+run_fragment_test test_merge_batch_turns_green "merge batch: waits, then merges"
+run_fragment_test test_merge_batch_accepted_but_not_landed "merge batch: an accepted merge is asked for once"
+run_fragment_test test_merge_batch_failed_call_that_landed "merge batch: a timed-out merge that landed"
+run_fragment_test test_merge_batch_failed_call_then_blocked "merge batch: a refused merge that needs a rebase"
+run_fragment_test test_merge_batch_tool_error_keeps_the_report "merge batch: exit 3 still reports earlier merges"
+run_fragment_test test_merge_batch_reads_all_before_merging "merge batch: every MR is read before the first merge"
+run_fragment_test test_merge_batch_tool_errors "merge batch: tool errors -> 3, never waiting"
+run_fragment_test test_merge_batch_refuses_bad_files "merge batch: bad batch files -> 2"
+run_fragment_test test_merge_batch_merged_out_fails_after_the_merge "merge batch: an unrecorded merge -> 3"
+run_fragment_test test_merge_batch_usage "merge batch: usage errors -> 2"
+run_fragment_test test_merge_batch_stops_merging_when_killed "merge batch: a killed run stops merging"
+run_fragment_test test_merged_batch_passed "merged batch: pipeline and deploy green -> 0"
+run_fragment_test test_merged_batch_failed "merged batch: red pipeline or deploy -> 1"
+run_fragment_test test_merged_batch_waiting "merged batch: unsettled -> 9"
+run_fragment_test test_merged_batch_deploy_not_run "merged batch: a deploy that did not run"
+run_fragment_test test_merged_batch_blocking_manual "merged batch: a blocking manual job"
+run_fragment_test test_merged_batch_two_pipelines "merged batch: two pipelines' deploy jobs"
+run_fragment_test test_merged_batch_later_job_pages "merged batch: every page of jobs counts"
+run_fragment_test test_merged_batch_settles_over_polls "merged batch: waits, then passes"
+run_fragment_test test_merged_batch_two_merges "merged batch: every merge counts"
+run_fragment_test test_merged_batch_tool_errors "merged batch: tool errors -> 3"
+run_fragment_test test_merged_batch_usage "merged batch: usage errors -> 2"
 run_fragment_test test_mutation_loop_tool_error_to_pending "mutation: loop tool error -> pending flips every waiter's exit-3 cases"
 run_fragment_test test_mutation_reducer_tool_error_to_pending "mutation: reducer tool error -> pending flips the exit-3 cases"
+
+run_fragment_test test_mutation_unpinned_merge "mutation: an unpinned merge fails the suite"
 
 generate_report

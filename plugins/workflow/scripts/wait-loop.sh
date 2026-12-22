@@ -45,6 +45,9 @@ WL_LEVEL=""
 WL_CARRIED_MIN="0"
 WL_EXT_USED="0"
 WL_WORK=""
+# wl_on_exit — runs from the loop's EXIT trap, after WL_WORK is gone. A waiter
+# that must print something on EVERY way out (exit 3 included) redefines it.
+wl_on_exit() { :; }
 # Per-probe-call bound (seconds): a CLI that hangs is a tool error, exit 3.
 WL_PROBE_TIMEOUT="${LIBRARIAN_WAIT_PROBE_TIMEOUT:-30}"
 
@@ -218,7 +221,7 @@ wl_main() {
     local start now polled state nap last_detail=""
     WL_WORK="$(command mktemp -d 2>/dev/null)" || wl_die_tool "mktemp failed"
     # shellcheck disable=SC2064  # expand WL_WORK now: it is fixed for the run
-    trap "command rm -rf '$WL_WORK'" EXIT
+    trap "command rm -rf '$WL_WORK'; wl_on_exit" EXIT
     start="$(command date +%s)"
     wl_polls=0
     wl_detail="-"

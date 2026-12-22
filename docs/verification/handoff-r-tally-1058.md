@@ -52,6 +52,11 @@ reconstruct it afterwards.
 | 2026-12-22 | #1561 | 175384                      | 100            | 3   | issue, state file, ship protocols   |
 | 2026-12-22 | #1558 | 202901                      | 115            | 4   | issue, state file, diff, protocols  |
 | 2026-12-22 | #1558 | 182224                      | 104            | 2   | issue, state file, PR, merge step   |
+| 2026-12-22 | #1434 | 228332                      | 130            | 3   | state, issue, ship protocols, diff  |
+| 2026-12-22 | #1434 | 274036                      | 156            | 7   | state, ship and review docs, args   |
+| 2026-12-22 | #1434 | 189723                      | 108            | 4   | state, ship and review docs, args   |
+| 2026-12-22 | #1434 | 186880                      | 106            | 6   | state, ship and review docs, args   |
+| 2026-12-22 | #1434 | 197612                      | 112            | 5   | state, ship and review docs, args   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy

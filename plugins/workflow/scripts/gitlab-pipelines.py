@@ -141,11 +141,14 @@ def parse_pipelines(doc: object, where: str) -> list[dict]:
     return out
 
 
-def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
-    """Parse one endpoint's pages; exit-3 unless the chain is provably complete."""
+def read_pages(files: list[str], page_size: int, max_pages: int) -> list[tuple]:
+    """One endpoint's (file, rows) pages; exit-3 unless provably complete.
+
+    gitlab-batch.py reads its job lists through this too, so the rule has one copy.
+    """
     if len(files) > max_pages:
         raise InputError(f"{len(files)} pages exceeds the {max_pages}-page cap")
-    out: list[dict] = []
+    out: list[tuple] = []
     for n, f in enumerate(files, 1):
         page = as_page(load_json(f), f)
         last = n == len(files)
@@ -164,8 +167,14 @@ def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
                 f"{f}: last page {n} is full ({rows} rows); "
                 "the list may continue — incomplete read"
             )
-        out.extend(parse_pipelines(page, f))
+        out.append((f, page))
     return out
+
+
+def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
+    """Parse one endpoint's pipeline pages, once the chain is proven complete."""
+    pages = read_pages(files, page_size, max_pages)
+    return [p for f, page in pages for p in parse_pipelines(page, f)]
 
 
 def select(pipelines: Iterable[dict], sha: str) -> list[dict]:
