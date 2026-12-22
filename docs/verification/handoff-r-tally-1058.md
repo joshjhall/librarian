@@ -91,6 +91,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1414 | 185133                      | 105            | 3   | state, issue, review docs, cycle 1  |
 | 2026-12-22 | #1414 | 173348                      | 99             | 4   | state, issue, ship docs, reviews    |
 | 2026-12-22 | #1414 | 187934                      | 107            | 2   | state, issue, main commit, suite    |
+| 2026-12-22 | #1611 | 247530                      | 141            | 4   | state, issue, ship docs, tally      |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
