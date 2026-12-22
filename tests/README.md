@@ -50,8 +50,8 @@ partition finishes sooner. The bound is **structural, not a number**: the stage
 read 464–704s across same-day runs.
 
 **#1332 added `40-delivery`** when `20-golem` reached 1041s of its 1200s cap (run
-50945669159). Three legs averaged ~767s of work; four average ~575s, near the
-floor. `30-scanners` still holds four stages for **balance, not theme** (#964),
+50945669159). Run 50941280588's stages total ~2300s: ~767s per leg over three
+legs, ~575s over four, near the floor. `30-scanners` still holds four stages for **balance, not theme** (#964),
 tagged at their call sites. Measure all four sums before adding a heavy gate
 anywhere.
 
