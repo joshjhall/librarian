@@ -479,6 +479,7 @@ g. **Terminate the loop — green + clean** when ALL of the following hold:
 Do not judge that list from memory. Run the check, which reads the evidence:
 
 ```bash
+git fetch origin   # tiering is read from the base too (#1618)
 <skill-base-dir>/../../scripts/merge-ready.sh check --head {head} \
   --ci-out {ci_out} --result "{dir}/attempt{attempt}.json" --verdict {verdict}
 # -> ready=true|false  reasons=…  review=exact|rebased|none
@@ -489,10 +490,9 @@ Do not judge that list from memory. Run the check, which reads the evidence:
 background task that ran `ci-wait.sh`. Exit `0` → hand to the merge gate. Exit
 `1` → act on `reasons=`: `ci-full-run-missing` **alone** is expected here on a
 tiered repo, whose full run comes last: hand to the merge gate, which at L3–L4
-runs it and checks again, and at L1–L2 reports it as outstanding (#1618).
-Any other `ci-*` means wait for or fix CI on this head;
-`ci-required-unverified` is a dead-end for a human, who can see the check;
-`review-other-head` means another trip. Exit `3` → the evidence is missing:
+runs it and checks again, and at L1–L2 reports it as outstanding (#1618). Any
+other `ci-*` means wait for or fix CI on this head; `ci-required-unverified` is a
+dead-end for a human, who can see the check; `review-other-head` means another trip. Exit `3` → the evidence is missing:
 re-run the wait or the cycle that should have produced it, never merge.
 
 The harness already folds the last clause into `clean` (a budget-truncated cycle

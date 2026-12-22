@@ -176,8 +176,9 @@ of it. Leave them open, and report each with the reason.
    ${CLAUDE_PLUGIN_ROOT}/scripts/ci-wait.sh {pr} --level {L} --expect-head {head}
    ```
 
-   If the repo has `.claude/ci-tiering.yml`, here or on `origin/{base}`, add `--ignore-check "Merge gate"`
-   here, then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run
+   If `.claude/ci-tiering.yml` is in this checkout, on `origin/{base}` or in
+   `{head}` (`git fetch origin` first), add `--ignore-check "Merge gate"` here,
+   then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run
    first*) and pass its output as a second `--ci-out`.
 
    **Only a pass or a failed check goes on to the next step.** On anything else,

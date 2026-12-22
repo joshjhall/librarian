@@ -46,8 +46,8 @@
 #   head, review_head
 #   ci_head  the head CI judged; with several --ci-out, the first that is not --head
 #   review   exact | rebased | none — how the review covers --head
-#   tiering  none | checkout | <ref> — where .claude/ci-tiering.yml was found;
-#            for a ref, read it with `git show <ref>:.claude/ci-tiering.yml`
+#   tiering  none | <ref> | checkout — where .claude/ci-tiering.yml was found,
+#            the base before --head before the checkout; for a ref, read it with `git show <ref>:.claude/ci-tiering.yml`
 #
 # Exit codes:
 #   0  ready     -> merge with --match-head-commit <head>
@@ -165,13 +165,14 @@ root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
 # switched on, or a head that deletes the file, must not read as untiered.
 # origin/HEAD is often unset, hence the names beside it. ls-tree, because it
 # tells a tree without the file (empty) from a ref it cannot read (non-zero).
+# Bases first: the head, and a golem's checkout of it, are the PR author's, and
+# the caller takes the full-run workflow's name from the source named here.
 tiering=none
-[ ! -e "$root/.claude/ci-tiering.yml" ] || tiering=checkout
 bases=(origin/HEAD origin/main origin/master)
 [ -z "$rebased" ] || bases=("$rebased")
 base_seen=false
 unread=""
-for ref in "$head" "${bases[@]}"; do
+for ref in "${bases[@]}" "$head"; do
     if entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)"; then
         [ -z "$entry" ] || [ "$tiering" != none ] || tiering="$ref"
         [ "$ref" = "$head" ] || base_seen=true
@@ -179,6 +180,7 @@ for ref in "$head" "${bases[@]}"; do
         unread="${unread:+$unread, }$ref"
     fi
 done
+[ "$tiering" != none ] || [ ! -e "$root/.claude/ci-tiering.yml" ] || tiering=checkout
 if [ "$tiering" = none ]; then
     # A commit the caller named must be readable. The default bases are guesses,
     # and an untiered clone may have none, so for those it is only said on stderr.

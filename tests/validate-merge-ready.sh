@@ -323,6 +323,12 @@ test_tiering_is_read_from_head_and_base_too() {
     review true false "$tiered_sha"
     run --head "$tiered_sha" --verdict stop
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the head has it, the checkout does not"
+    assert_equals "$tiered_sha" "$(val tiering)" "and the head is named"
+    command mkdir "$SANDBOX/repo/sub"
+    RUN_DIR="$SANDBOX/repo/sub"
+    run --head "$tiered_sha" --verdict stop
+    assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the same from a subdirectory"
+    RUN_DIR="$SANDBOX/repo"
     ci pass "$deleted_sha"
     review true false "$deleted_sha"
     run --head "$deleted_sha" --verdict stop
@@ -330,6 +336,7 @@ test_tiering_is_read_from_head_and_base_too() {
     assert_contains "$OUT" "no base ref found" "and the unread base is reported"
     run --head "$deleted_sha" --verdict stop --rebased "$tiered_sha"
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the --rebased base has it, the head deletes it"
+    assert_equals "$tiered_sha" "$(val tiering)" "and the --rebased base is named"
     g update-ref refs/remotes/origin/main "$tiered_sha"
     run --head "$deleted_sha" --verdict stop
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "origin/main has it and origin/HEAD is unset"
@@ -349,6 +356,12 @@ test_tiering_is_read_from_head_and_base_too() {
     g update-ref refs/remotes/origin/master "$tiered_sha"
     run --head "$deleted_sha" --verdict stop
     assert_equals "1 ci-full-run-missing origin/master" "$RC $(val reasons) $(val tiering)" "origin/master alone has it"
+    # The PR's own copy must not be the one a caller reads the workflow name from.
+    g checkout -q "$tiered_sha"
+    ci pass "$tiered_sha"
+    review true false "$tiered_sha"
+    run --head "$tiered_sha" --verdict stop
+    assert_equals "origin/master" "$(val tiering)" "base, head and checkout all have it: the base is named"
 }
 
 # git answers "no such file" and "no such commit" alike unless asked apart.
@@ -394,6 +407,8 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/merge-step.md" '`ci-full-run-missing`' "the pre-merge check names the refusal"
     assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing` alone, do the full run' "and it does not loop back to step (g)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
+    assert_file_contains "$SHIP/merge-step.md" '`origin/{base}` when the base has the file' "the workflow name comes from the base"
+    assert_file_contains "$SHIP/merge-step.md" '^git fetch origin$' "the base is fetched before the check"
 }
 
 # --- --rebased, on a real repo ----------------------------------------------
