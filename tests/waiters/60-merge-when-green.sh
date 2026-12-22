@@ -23,12 +23,12 @@ mg_put() {
         "$(mg_ep "$1")" "$2"
 }
 
-# mg_mr STATE SHA [DETAILED_STATUS] [LANDED] [HEAD_PIPELINE] — one MR document (real fields).
+# mg_mr STATE SHA [DETAILED_STATUS] [LANDED] [HEAD_PIPELINE] [TARGET] — one MR document (real fields).
 mg_mr() {
     local landed=null
     [ -z "${4:-}" ] || landed="\"$4\""
-    command printf '{"state":"%s","sha":"%s","detailed_merge_status":"%s","merge_commit_sha":%s,"squash_commit_sha":null,"head_pipeline":%s}' \
-        "$1" "$2" "${3:-mergeable}" "$landed" "${5:-null}"
+    command printf '{"state":"%s","sha":"%s","detailed_merge_status":"%s","merge_commit_sha":%s,"squash_commit_sha":null,"head_pipeline":%s,"target_branch":"%s"}' \
+        "$1" "$2" "${3:-mergeable}" "$landed" "${5:-null}" "${6:-release/1}"
 }
 mg_pl() { command printf '{"id":%s,"sha":"%s","ref":"%s","status":"%s","source":"push"}' "$1" "$2" "${4:-feat}" "$3"; }
 
@@ -55,8 +55,30 @@ mg_calls() { command cat "$WF_FX/calls"; }
 mg_ready() {
     new_case
     mg_file "grp/app 7 $MG_SHA"
+    # A default branch that needs url-encoding, on purpose.
+    wfx "glab api projects/grp%2Fapp" '{"default_branch":"release/1"}'
     mg_open 7 "$MG_SHA" success
     wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")"
+}
+
+# The guard on this suite's own fixtures (as test_stub_refuses_invented_gh_fields):
+# a field GitLab never returns is refused, on each endpoint kind the pair reads.
+test_stub_refuses_invented_glab_fields() {
+    mg_ready
+    wfx "$(mg_ep 7)" "{\"invented_mr\":1,\"state\":\"opened\"}"
+    run_mg
+    assert_exit 99 "$RC" "an invented MR field is refused"
+    assert_contains "$ERR" "field(s) 'invented_mr'" "and named"
+    mg_ready
+    wfx "$(mg_put 7 "$MG_SHA")" "{\"invented_put\":1,\"state\":\"merged\"}"
+    run_mg
+    assert_exit 99 "$RC" "an invented field in the merge answer is refused"
+    assert_contains "$ERR" "field(s) 'invented_put'" "and named"
+    mb_case success success
+    wfx "$(mb_jobs 11)" '[{"invented_job":1}]'
+    run_mb
+    assert_exit 99 "$RC" "an invented job field is refused"
+    assert_contains "$ERR" "field(s) 'invented_job'" "and named"
 }
 
 # --- terminal states --------------------------------------------------------------
@@ -96,6 +118,28 @@ test_merge_batch_skipped_ci() {
     assert_exit 1 "$RC" "every pipeline skipped: no CI ran -> 1"
     assert_contains "$OUT" "state=skipped-blocked detail=pipelines-skipped:71:feat:skipped" "and says so"
     assert_not_contains "$(mg_calls)" "--method PUT" "never merged"
+}
+
+test_merge_batch_other_target() {
+    mg_ready
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "" prod)"
+    run_mg
+    assert_exit 1 "$RC" "the sha pin does not cover a retarget -> 1"
+    assert_contains "$OUT" "state=skipped-blocked detail=target-branch:prod" "it names the target"
+    assert_not_contains "$(mg_calls)" "--method PUT" "not merged"
+    run_mg --any-target
+    assert_exit 0 "$RC" "--any-target merges it: $ERR"
+}
+
+test_merge_batch_accepted_then_locked() {
+    mg_ready
+    wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr opened "$MG_SHA")"
+    wfx "$(mg_ep 7)" "$(mg_mr locked "$MG_SHA")" .3
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA")" .4
+    wfx "$(mg_ep 7)" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")" .5
+    run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_exit 0 "$RC" "accepted, locked, open again, merged -> 0: $ERR"
+    assert_equals 1 "$(command grep -c -e '--method PUT' "$WF_FX/calls")" "the merge is asked for once"
 }
 
 test_merge_batch_same_commit_twice() {

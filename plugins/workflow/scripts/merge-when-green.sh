@@ -9,7 +9,7 @@
 # wait-loop.sh's, the batch plumbing gitlab-batch.sh's, every parse Python's.
 #
 # Usage:
-#   merge-when-green.sh --file FILE --level L [--merged-out FILE]
+#   merge-when-green.sh --file FILE --level L [--merged-out FILE] [--any-target]
 #       [--elapsed-min N] [--extensions-used K] [--interval S]
 #
 #   --file        one MR per line: `project mr expected_sha`. project is
@@ -18,6 +18,10 @@
 #                 whole file (exit 2) before anything is contacted.
 #   --merged-out  write `project merge_sha` per merged MR: the input of
 #                 wait-merged-batch.sh. Rewritten from scratch by each run.
+#   --any-target  also merge an MR whose target is not the project's default
+#                 branch. Off by default: the sha pin does not cover a retarget
+#                 after the review, and wait-merged-batch.sh reads only the
+#                 default branch.
 #   --level, --elapsed-min, --extensions-used: as for ci-wait.sh. The ceiling
 #                 covers the whole batch and is checked between polls.
 #
@@ -34,7 +38,8 @@
 #   skipped-red      a pipeline for the sha failed or was canceled
 #   skipped-blocked  green, but a person or a new commit is needed first
 #                    (conflict, need_rebase, draft_status, not_approved, …), or
-#                    every pipeline was skipped, so no CI ran (pipelines-skipped)
+#                    every pipeline was skipped, so no CI ran (pipelines-skipped),
+#                    or it targets another branch (target-branch:…)
 #   waiting          anything else: pipelines unfinished or not created yet, a
 #                    mergeability check still running, a merge in progress
 # "Green" is stricter than ci-wait-gitlab.sh's rule, because here it merges: every
@@ -46,8 +51,9 @@
 # The merge call always carries `sha=`, so GitLab itself refuses a head that moves
 # after the last read, and `should_remove_source_branch=false`: the branch stays
 # until the caller has verified the merge. Squash follows the MR's own setting.
-# Every MR is read once before the first merge, so a mistyped project or a
-# missing permission stops the run with nothing merged. A merge call that fails
+# Every MR is read once before the first merge, so a mistyped project or
+# missing READ access stops the run with nothing merged. Missing merge access
+# shows only at the merge call: exit 3, with earlier MRs already merged. A merge call that fails
 # or times out is not judged by its error text: the MR is read again, and only an
 # MR that is still open and mergeable is a tool error.
 #
@@ -74,7 +80,7 @@ set -euo pipefail
 WL_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 WL_NAME="merge-when-green"
 WL_USAGE="Usage: merge-when-green.sh --file FILE --level L [--merged-out FILE]
-         [--elapsed-min N] [--extensions-used K] [--interval S]
+         [--any-target] [--elapsed-min N] [--extensions-used K] [--interval S]
 FILE holds one MR per line: project mr expected_sha
 env: LIBRARIAN_WAIT_PROBE_TIMEOUT, LIBRARIAN_MERGE_TIMEOUT,
      LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE, LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES,
@@ -88,6 +94,7 @@ env: LIBRARIAN_WAIT_PROBE_TIMEOUT, LIBRARIAN_MERGE_TIMEOUT,
 GB_STATES="waiting merged skipped-red skipped-blocked head-moved closed"
 MERGE_TIMEOUT="${LIBRARIAN_MERGE_TIMEOUT:-120}"
 merged_out=""
+any_target=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -97,6 +104,10 @@ while [ "$#" -gt 0 ]; do
             [ -n "$2" ] || wl_die_usage "$1 was given an empty value"
             gb_flag "$1" "$2" || merged_out="$2"
             shift 2
+            ;;
+        --any-target)
+            any_target=1
+            shift
             ;;
         -h | --help)
             command printf '%s\n' "$WL_USAGE"
@@ -195,12 +206,12 @@ merge_mr() {
             "$WL_NAME" "${GB_PROJ[$i]}" "${GB_MR[$i]}" "$rc" >&2
         [ ! -s "$out.err" ] || command cat "$out.err" >&2
     fi
+    # Accepted but not landed (a merge train, or a slow merge): wait for it, and
+    # do not ask twice, whatever state the next read finds it in.
+    [ "$rc" -ne 0 ] || { :; } >"$GB_STATE/$i.accepted"
     block="$(read_mr "$i")" || exit 3
     ! end_mr "$i" "$block" merged-by-this-run || return 0
     if [ "$rc" -eq 0 ]; then
-        # Accepted but not landed (a merge train, or a slow merge): wait for it,
-        # and do not ask twice.
-        { :; } >"$GB_STATE/$i.accepted"
         gb_set "$i" waiting "detail=merge-accepted-not-landed"
         return 0
     fi
@@ -210,7 +221,7 @@ merge_mr() {
 
 # step_mr I — one poll of one MR.
 step_mr() {
-    local i="$1" ep block mrp shap polled summary status how=already-merged
+    local i="$1" ep block mrp shap polled summary status how=already-merged target branch
     ep="projects/${GB_ENC[$i]}"
     block="$(read_mr "$i")" || exit 3
     [ ! -e "$GB_STATE/$i.asked" ] || how=merged-by-this-run
@@ -224,6 +235,15 @@ step_mr() {
             gb_set "$i" waiting "detail=merge-accepted-not-landed:$status"
         fi
         return 0
+    fi
+
+    if [ "$any_target" = 0 ]; then
+        target="$(wl_val target "$block")" || wl_die_tool "the parser printed no target branch"
+        branch="$(gb_default_branch "$i")" || exit 3
+        if [ "$target" != "$branch" ]; then
+            gb_set "$i" skipped-blocked "detail=target-branch:$target"
+            return 0
+        fi
     fi
 
     mrp="$(gb_chain mrp "$ep/merge_requests/${GB_MR[$i]}/pipelines")" || exit 3

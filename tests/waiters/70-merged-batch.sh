@@ -91,6 +91,14 @@ test_merged_batch_blocking_manual() {
     run_mb
     assert_exit 9 "$RC" "stopped at a gate before the deploy -> waiting"
     assert_contains "$OUT" "state=waiting deploy=running" "and says the deploy is still to come"
+    mb_case manual success
+    run_mb
+    assert_exit 0 "$RC" "deployed, then stopped at a later gate -> 0"
+    assert_contains "$OUT" "state=passed deploy=success" "deploy=success"
+    mb_case skipped success
+    run_mb
+    assert_exit 1 "$RC" "every pipeline skipped: nothing was verified -> 1"
+    assert_contains "$OUT" "state=failed pipelines=11:skipped detail=pipelines-skipped" "and says so"
     mb_case manual failed
     run_mb
     assert_exit 1 "$RC" "a failed deploy beside a manual gate -> 1, not a wait"

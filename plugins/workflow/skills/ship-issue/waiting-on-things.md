@@ -105,7 +105,7 @@ ceiling. Stderr gets one line per change of `detail`. **On GitLab,
 time through `merge-step.md`. Both tools reach any project your `glab` login can
 read; set `GITLAB_HOST` for a self-hosted instance.
 
-- **`merge-when-green.sh --file FILE --level L [--merged-out FILE]`**: FILE has
+- **`merge-when-green.sh --file FILE --level L [--merged-out FILE] [--any-target]`**: FILE has
   one `project mr expected_sha` line per MR, where the sha is the commit you
   **reviewed**. Any blank, malformed or duplicate line refuses the whole file.
   **It merges**, so get the approval your level requires for every MR in the file
@@ -114,13 +114,15 @@ read; set `GITLAB_HOST` for a self-hosted instance.
   a person or a new commit: a conflict, a rebase, an approval, CI that was skipped), `head-moved` or
   `closed`. A `head-moved` line with `merge_sha=` was merged at a commit you did
   not review: check it by hand. The merge is pinned to the expected sha, so GitLab refuses a head
-  that moved. Source branches are kept: delete them after the verifier passes.
+  that moved. An MR that does not target the default branch is `skipped-blocked`
+  unless you pass `--any-target`. Source branches are kept: delete them after the verifier passes.
   Exit 1 means at least one MR was not merged. Read the lines and report which.
 - **`wait-merged-batch.sh --file FILE --level L [--deploy-stage NAME]
   [--deploy-job NAME]… [--require-deploy]`**: FILE is what `--merged-out` wrote
   (`project merge_sha`). It waits until **every** default-branch pipeline of each
   sha has settled and prints each one's deploy jobs. A failed deploy job fails
-  the merge even when `allow_failure` left its pipeline green. A `manual`,
+  the merge even when `allow_failure` left its pipeline green, and so does CI that
+  was skipped entirely. A `manual`,
   `skipped` or missing deploy (`deploy=none`) is reported, and fails only with
   `--require-deploy`. **Limits:** a merge into another branch waits to the
   ceiling, a deploy in a downstream pipeline is not seen, and a merge whose

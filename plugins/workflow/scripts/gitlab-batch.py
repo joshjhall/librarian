@@ -25,7 +25,8 @@ Subcommands:
       `state=merged|closed|moved|locked|open`, `head=<sha>`,
       `landed=<sha>|-` (the commit that landed on the target branch: the merge
       commit, else the squash commit, else the head after a fast-forward), and
-      for an open MR `gate=ready|blocked|wait` plus `status=<detailed status>`.
+      for an open MR `gate=ready|blocked|wait`, `status=<detailed status>` and
+      `target=<url-encoded target branch>`.
       A head other than EXPECTED is `moved`, in any state but closed.
 
   accepted FILE
@@ -50,11 +51,12 @@ Subcommands:
 
   settled --sha SHA --page-size N --max-pages M --chain F1[,F2...]
       The pipelines of one sha on the default branch. Prints
-      `result=pass|fail|manual|pending`, `ids=<id,id>` and `summary=<...>`. EVERY
-      pipeline counts: a green scheduled run never hides the failed push
-      pipeline on the same ref. Pending beats fail here, because the question is
-      whether everything has settled. `manual`: nothing failed, and all that is
-      left waits for a click (a blocking manual job), so the jobs must be read.
+      `result=pass|fail|skipped|manual|pending`, `ids=<id,id>` and
+      `summary=<...>`. EVERY pipeline counts: a green scheduled run never hides
+      the failed push pipeline on the same ref. Pending beats fail here, because
+      the question is whether everything has settled. `manual`: nothing failed,
+      and all that is left waits for a click (a blocking manual job), so the jobs
+      must be read. `skipped`: every pipeline was skipped, so nothing ran.
 
   deploy --stage NAME [--job NAME]... --page-size N --max-pages M --chain ...
       The jobs of those pipelines (one --chain per pipeline). A deploy job is
@@ -247,6 +249,7 @@ def classify_mr(raw: object, expected: str, where: str) -> list[str]:
     if state == "locked":
         return ["state=locked", f"head={head}", "landed=-"]
     status = gp.require(doc, "detailed_merge_status", str, where)
+    target = gp.require(doc, "target_branch", str, where)
     if status == "mergeable":
         gate = "ready"
     else:
@@ -257,6 +260,7 @@ def classify_mr(raw: object, expected: str, where: str) -> list[str]:
         "landed=-",
         f"gate={gate}",
         f"status={token(status)}",
+        f"target={quote(target, safe='')}",
     ]
 
 
@@ -307,6 +311,8 @@ def settle(pipelines: list[dict], sha: str) -> tuple[str, list[dict]]:
         return "pending", kept
     if statuses & gp.RED:
         return "fail", kept
+    if statuses == {"skipped"}:
+        return "skipped", kept
     return ("manual" if "manual" in statuses else "pass"), kept
 
 

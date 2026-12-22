@@ -36,6 +36,7 @@ def mr(state="opened", sha=SHA, status="mergeable", merge=None, squash=None):
         "state": state,
         "sha": sha,
         "detailed_merge_status": status,
+        "target_branch": "release/1",
         "merge_commit_sha": merge,
         "squash_commit_sha": squash,
     }
@@ -120,7 +121,7 @@ def test_entries_cli(tmp_path, run_main):
 @pytest.mark.parametrize(
     ("doc", "want"),
     [
-        (mr(), {"state": "open", "gate": "ready", "status": "mergeable"}),
+        (mr(), {"state": "open", "gate": "ready", "target": "release%2F1"}),
         (mr(status="conflict"), {"state": "open", "gate": "blocked"}),
         (mr(status="not_approved"), {"state": "open", "gate": "blocked"}),
         (mr(status="checking"), {"state": "open", "gate": "wait"}),
@@ -156,6 +157,7 @@ def test_mr_states(doc, want, tmp_path, run_main):
         {**mr(), "state": "reopened"},
         {**mr(), "sha": None},
         {k: v for k, v in mr().items() if k != "detailed_merge_status"},
+        {k: v for k, v in mr().items() if k != "target_branch"},
         {k: v for k, v in mr("merged").items() if k != "merge_commit_sha"},
         {**mr("merged"), "merge_commit_sha": "abc"},
     ],
@@ -214,7 +216,8 @@ PAGING = ["--page-size", "2", "--max-pages", "3"]
         ([], "pending", ""),
         ([pl(1, "success", OTHER)], "pending", ""),
         ([pl(1, "success")], "pass", "1"),
-        ([pl(1, "skipped")], "pass", "1"),
+        ([pl(1, "skipped")], "skipped", "1"),
+        ([pl(1, "skipped"), pl(2, "success")], "pass", "1,2"),
         ([pl(1, "canceled")], "fail", "1"),
         ([pl(1, "manual")], "manual", "1"),
         ([pl(1, "manual"), pl(2, "success")], "manual", "1,2"),

@@ -128,6 +128,17 @@ gb_chain() {
     command printf '%s' "$files"
 }
 
+# gb_default_branch I — the project's default branch, url-encoded; read once.
+gb_default_branch() {
+    local doc="$WL_WORK/project.$1.json" ans
+    if [ ! -s "$GB_STATE/branch.$1" ]; then
+        gb_get "projects/${GB_ENC[$1]}" "$doc"
+        ans="$(gb_py project "$doc")" || exit 3
+        wl_val branch "$ans" >"$GB_STATE/branch.$1" || wl_die_tool "the parser printed no branch"
+    fi
+    command cat "$GB_STATE/branch.$1"
+}
+
 # gb_state I — the entry's state word.
 gb_state() {
     local s _

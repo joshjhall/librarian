@@ -22,9 +22,11 @@
 # all of them have settled. No pipeline yet is waiting, never passed. So a merge
 # into another branch, or a project without CI, waits to the ceiling. States:
 #   passed   every pipeline green, and no deploy job failed or is unfinished. A
-#            pipeline stopped at a blocking manual deploy counts as green
+#            pipeline stopped at a manual job counts as green once its deploy
+#            has succeeded or is that manual job
 #   failed   a pipeline or a deploy job failed or was canceled — including a
-#            deploy job with allow_failure, which leaves its pipeline green
+#            deploy job with allow_failure, which leaves its pipeline green —
+#            or every pipeline was skipped, so no CI ran (pipelines-skipped)
 #   waiting  anything else
 # A later merge can auto-cancel an earlier merge's pipeline on the same branch.
 # That earlier merge is `failed` (`…:canceled`): its own pipeline never finished.
@@ -96,22 +98,11 @@ gb_label() {
     command printf 'project=%s sha=%s' "${GB_PROJ[$1]}" "${GB_SHA[$1]}"
 }
 
-# default_branch I — the project's default branch, url-encoded; read once.
-default_branch() {
-    local doc="$WL_WORK/project.$1.json" ans
-    if [ ! -s "$GB_STATE/branch.$1" ]; then
-        gb_get "projects/${GB_ENC[$1]}" "$doc"
-        ans="$(gb_py project "$doc")" || exit 3
-        wl_val branch "$ans" >"$GB_STATE/branch.$1" || wl_die_tool "the parser printed no branch"
-    fi
-    command cat "$GB_STATE/branch.$1"
-}
-
 # step_merge I — one poll of one merge.
 step_merge() {
     local i="$1" ep branch chain polled result ids id pairs deploy state=failed chains=()
     ep="projects/${GB_ENC[$i]}"
-    branch="$(default_branch "$i")" || exit 3
+    branch="$(gb_default_branch "$i")" || exit 3
     chain="$(gb_chain main "$ep/pipelines?sha=${GB_SHA[$i]}&ref=$branch")" || exit 3
     polled="$(gb_py settled --sha "${GB_SHA[$i]}" --page-size "$GB_PAGE_SIZE" \
         --max-pages "$GB_MAX_PAGES" --chain "$chain")" || exit 3
@@ -119,6 +110,10 @@ step_merge() {
     pairs="pipelines=$(wl_val summary "$polled" || true)"
     if [ "$result" = pending ]; then
         gb_set "$i" waiting "$pairs"
+        return 0
+    fi
+    if [ "$result" = skipped ]; then
+        gb_set "$i" failed "$pairs detail=pipelines-skipped"
         return 0
     fi
 
@@ -132,10 +127,10 @@ step_merge() {
     deploy="$(wl_val deploy "$polled")" || wl_die_tool "the parser printed no deploy state"
     pairs="deploy=$deploy $pairs jobs=$(wl_val jobs "$polled" || true)"
     # Stopped at a manual job: settled only if that job is the deploy, or the
-    # deploy failed. Any other gate still has the deploy to come.
+    # deploy has already ended. Any other gate still has the deploy to come.
     if [ "$result" = manual ]; then
         case "$deploy" in
-            manual) result=pass ;;
+            manual | success) result=pass ;;
             failed) ;;
             *) state=waiting ;;
         esac
