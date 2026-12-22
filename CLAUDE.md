@@ -538,8 +538,9 @@ and covers every changed path; any doubt runs narrowed. The hook records nothing
 if a gate skipped (77), bar the `SKIPS_OK` list in
 `bin/prepush-quality-gates.sh`. The record is cumulative (#1614): a
 fast-forward push adds its paths to the existing record's, but only when that
-record is for exactly the remote tip being pushed over. A rewritten push, or an
-unrecorded push in between, carries nothing. The accepted cost: stages mapped to
+record is for exactly the remote tip being pushed over, or for the pushed commit
+itself (a retry after the push failed). A rewritten push, or an unrecorded push
+in between, carries nothing. The accepted cost: stages mapped to
 earlier paths are not re-run on later commits until the full run before the
 merge. It is a ref because the container's token cannot write commit statuses.
 `LIBRARIAN_PREPUSH_RECORD=0` turns recording off.
