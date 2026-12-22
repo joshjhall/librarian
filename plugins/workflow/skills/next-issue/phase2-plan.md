@@ -202,6 +202,14 @@ call (see SKILL.md `## Autonomy Levels` and `autonomy.md`).
    testing are complete** — do NOT invoke `/workflow:ship-issue` or suggest a
    `/clear` before the work exists.
 
+   **Run targeted tests, not full sweeps (#1605).** Run the tests or gates that
+   cover what you changed. Where the repo's pre-push hook or its CI runs the full
+   suite before merge, do not also run it by hand (in librarian: `just test`,
+   `LIBRARIAN_TEST_TIER=full`, or any whole-tree sweep). It repeats that work and
+   takes CPU from other golems on the host. **The one exception:** you are
+   iterating on a failure that only the full tier reproduces. A repo where
+   neither the hook nor CI runs the full suite still needs the full run here.
+
    <!-- budget-check-site: plan-approved -->
    **Context budget, plan approved (#1057)** — before the first edit, at every
    level (the L3–L4 reset bypass does not skip it):
