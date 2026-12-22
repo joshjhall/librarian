@@ -28,6 +28,9 @@ labels:
   - name: audit/memory
     color: "D4C5F9"
     description: Memory-bundle finding from codebase audit (body redacted)
+  - name: audit/missing-baseline
+    color: "C2E0C6"
+    description: Repo falls short of the repo-baseline spec
   - name: severity/critical
     color: "B60205"
     description: Critical severity

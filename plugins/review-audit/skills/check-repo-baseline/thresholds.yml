@@ -1,0 +1,26 @@
+# check-repo-baseline — severity per category
+#
+# The tool list is baseline.tsv, not here. Severity follows what the gap lets
+# through: nothing checks a commit (high), one check is missing (medium), or the
+# checks run but are slow or undocumented (low).
+severity:
+  missing-hook-config:
+    no_file: high
+    missing_stage: medium
+  missing-baseline-tool:
+    secret_scan: high # gitleaks: a missed secret cannot be un-published
+    other: medium
+  missing-tool-config: low
+  missing-ci-config: high
+  missing-ci-check: medium
+  missing-test-entry:
+    no_entry: high
+    not_called: medium
+  missing-baseline-docs: low
+  untiered-tests: low
+
+# Minimum confidence thresholds for reporting
+min_confidence:
+  deterministic: 0.9
+  heuristic: 0.7
+  llm: 0.5

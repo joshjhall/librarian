@@ -73,6 +73,7 @@ run_stage "OWASP Top 10 coverage map" bash "$SCRIPT_DIR/validate-owasp-coverage.
 run_stage "check-lifecycle detector fixtures" bash "$SCRIPT_DIR/validate-lifecycle-detectors.sh"
 run_stage "check-decomposition detector fixtures" bash "$SCRIPT_DIR/validate-decomposition-detectors.sh"
 run_stage "check-okf-conformance detector fixtures" bash "$SCRIPT_DIR/validate-okf-detectors.sh"
+run_stage "check-repo-baseline detector fixtures" bash "$SCRIPT_DIR/validate-repo-baseline-detectors.sh"
 run_stage "audit-memory semantic-pass contract" bash "$SCRIPT_DIR/validate-memory-semantics.sh"
 run_stage "okf-author + okf-librarian authoring loop" bash "$SCRIPT_DIR/validate-okf-authoring.sh"
 run_stage "okf-migrate migration engine" bash "$SCRIPT_DIR/validate-okf-migrate.sh"

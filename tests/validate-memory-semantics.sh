@@ -540,7 +540,7 @@ test_memory_domain_is_wired() {
 
     assert_contains "$map_region" '`check-okf-conformance` → `audit-memory`' \
         "the scanner->domain map routes check-okf-conformance rows to audit-memory"
-    assert_contains "$domain_region" "lifecycle, memory; plus" \
+    assert_contains "$domain_region" "lifecycle, memory," \
         "memory is in the built-in domain list"
     assert_contains "$routing_region" "Memory bundle files" \
         "memory-bundle files are routed in the Step 2 table"

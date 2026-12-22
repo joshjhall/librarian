@@ -10,7 +10,7 @@ GitHub/GitLab issues, or written as structured files under `./audit/{timestamp}/
 — always alongside a report summary. The audit never produces "nothing": every
 run yields durable artifacts.
 
-## Skills (13)
+## Skills (14)
 
 - `codebase-audit` — periodic full-codebase sweep (tech debt, security, test
   gaps, architecture, docs); creates grouped issues. Invoke with
@@ -42,6 +42,9 @@ deterministic `patterns.sh` pre-scan with LLM analysis:
 - `check-okf-conformance` — memory-bundle Open Knowledge Format validation:
   the schema floor (`type`, frontmatter, reserved files, version pin) plus
   whole-bundle graph health (orphans, dangling index lines, staleness)
+- `check-repo-baseline` — repo hygiene against `dev-core`'s `repo-baseline` spec:
+  missing hooks, linters, tool config, CI lint, test entry point and agent docs.
+  Files under `audit/missing-baseline`
 
 Migration is a separate skill, because it WRITES where every scanner above only
 reports:

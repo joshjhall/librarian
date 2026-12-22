@@ -29,12 +29,14 @@ You receive a JSON payload in the task prompt containing:
 ## Workflow
 
 1. **Check for duplicates**: Search for existing open issues with the same
-   category label and overlapping file paths:
-   - GitHub: `gh issue list --state open --label "audit/{category}" --search "{primary_file}" --json number,title`
-   - GitLab: `glab issue list --opened --label "audit/{category}" --search "{primary_file}"`
+   `audit/*` label and overlapping file paths. Take that label from `labels`; do
+   not build it from `category`, which can differ:
+   - GitHub: `gh issue list --state open --label "{audit label}" --search "{primary_file}" --json number,title`
+   - GitLab: `glab issue list --opened --label "{audit label}" --search "{primary_file}"`
 1. **If duplicate found**: Return a skip result (do not create)
-1. **If `create_label` is true**: Create the category label before filing:
-   - GitHub: `gh label create "<category-label>" --color 1D76DB --force`
+1. **If `create_label` is true**: Create the category label before filing. An
+   "already exists" error is fine: keep the label and its color.
+   - GitHub: `gh label create "<category-label>" --color 1D76DB`
    - GitLab: `glab label create "<category-label>" --color '#1D76DB'`
 1. **If no duplicate**: Render the issue body from the template and findings,
    then create the issue:

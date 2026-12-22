@@ -1,0 +1,39 @@
+# check-repo-baseline requirements table: one row per tool in the repo-baseline
+# spec. Read by BOTH patterns.py and patterns.sh; neither keeps a copy.
+#
+# The spec lives in the dev-core plugin, which installs separately, so it cannot
+# be read at scan time. tests/validate-repo-baseline-detectors.sh pins this table
+# to it instead: a tool added to core.md section 2 or to a languages/*.md slice
+# fails that suite until it has a row here.
+#
+# Tab-separated; `-` for "none" (an empty column would collapse under `read`).
+#   slice    core, or the language slice that asks for the tool
+#   tool     name as the spec's table spells it
+#   pattern  ERE for the tool being named in a hook or CI file (python re AND
+#            POSIX grep -E must read it the same way)
+#   config   accepted config files, `|`-separated; `file:text` means the file
+#            must contain that literal text. The FIRST is the one we recommend.
+#   need     required | optional | none
+#   checked  hooks+ci | hooks | none. `none` rows are runtimes and test runners:
+#            the test-entry check covers them, so they are listed, not checked.
+#            GitLab validates .gitlab-ci.yml itself, hence `hooks` for its lint.
+#   applies  always | github | gitlab (which CI platform the repo has)
+#   stage    hook stage to add it to
+#   ref      spec section
+# slice	tool	pattern	config	need	checked	applies	stage	ref
+core	gitleaks	gitleaks	.gitleaks.toml|gitleaks.toml	optional	hooks+ci	always	pre-commit	core.md section 2
+core	typos	typos	_typos.toml|typos.toml|.typos.toml|pyproject.toml:[tool.typos	required	hooks+ci	always	pre-push	core.md section 2
+core	dprint	dprint	dprint.json|dprint.jsonc|.dprint.json|.dprint.jsonc	required	hooks+ci	always	pre-commit	core.md section 2
+core	taplo	taplo	.taplo.toml|taplo.toml	optional	hooks+ci	always	pre-commit	core.md section 2
+core	rumdl	rumdl	.rumdl.toml|rumdl.toml|pyproject.toml:[tool.rumdl	required	hooks+ci	always	pre-commit	core.md section 2
+core	conform	conform	.conform.yaml|.conform.yml	required	hooks+ci	always	commit-msg	core.md section 2
+core	actionlint	actionlint	-	none	hooks+ci	github	pre-commit	core.md section 2
+core	GitLab CI lint	glab ci lint|gitlab-ci-lint|gitlab-ci-local|ci/lint	-	none	hooks	gitlab	pre-commit	core.md section 2
+shell	shellcheck	shellcheck	.shellcheckrc|shellcheckrc	required	hooks+ci	always	pre-commit	languages/shell.md
+shell	shfmt	shfmt	-	none	hooks+ci	always	pre-commit	languages/shell.md
+shell	bats-core	-	-	none	none	always	-	languages/shell.md
+shell	bash	-	-	none	none	always	-	languages/shell.md
+python	ruff	ruff	ruff.toml|.ruff.toml|pyproject.toml:[tool.ruff	required	hooks+ci	always	pre-commit	languages/python.md
+python	uv	-	-	none	none	always	-	languages/python.md
+python	pytest	-	-	none	none	always	-	languages/python.md
+python	python	-	-	none	none	always	-	languages/python.md

@@ -76,6 +76,8 @@ reconstruct it afterwards.
 | 2026-12-22 | #1472 | 176489                      | 100            | 3   | state, ship docs, PR state, merge   |
 | 2026-12-22 | #1472 | 184103                      | 105            | 4   | state, issue, script, last review   |
 | 2026-12-22 | #1472 | 183972                      | 105            | 3   | state, review docs, script, merge   |
+| 2026-12-22 | #1218 | 183809                      | 105            | 7   | state, plan, spec, scanner gates    |
+| 2026-12-22 | #1218 | 260164                      | 148            | 3   | state, issue, ship protocols, tally |
 | 2026-12-22 | #1511 | 186689                      | 106            | 4   | issue, state, ship protocols, diff  |
 | 2026-12-22 | #1511 | 201145                      | 114            | 5   | issue, state, review docs, diff     |
 | 2026-12-22 | #1511 | 207259                      | 118            | 5   | issue, state, review docs, delta    |
