@@ -54,6 +54,12 @@ def writes(command: str) -> bool:
         ("a $( (b) ) c", [["b"], ["a", "$()", "c"]]),
         ("a `b c` d", [["b", "c"], ["a", "$()", "d"]]),
         ('a "`b`" c', [["b"], ["a", "$()", "c"]]),
+        # Backticks lose one level of backslashes before they are read.
+        (r"a `b \`c\`` d", [["c"], ["b", "$()"], ["a", "$()", "d"]]),
+        (r'a "`b \"c; d\"`"', [["b", "c; d"], ["a", "$()"]]),
+        (r"a `b \"c; d\"`", [["b", '"c'], ['d"'], ["a", "$()"]]),
+        (r"a `b '\$c' \d`", [["b", "$c", "d"], ["a", "$()"]]),
+        ("a `b 'c` d; e", [["b", "c"], ["a", "$()", "d"], ["e"]]),
         ("a '$(b)'", [["a", "$(b)"]]),
         ("a <(b) >(c) d", [["b"], ["c"], ["a", "d"]]),
         # Arithmetic is not commands.
@@ -79,6 +85,10 @@ def writes(command: str) -> bool:
                 ["esac"],
                 ["a", "$()", "f"],
             ],
+        ),
+        (
+            "function f { case x in -a|--b) c;; esac }",
+            [["function", "f", "{", "case", "x", "in"], ["c"], ["esac", "}"]],
         ),
         # `esac` as an argument does not end the case.
         (
@@ -215,6 +225,11 @@ def test_redirect_to_a_file_writes(command):
         "[[ a > b ]]",
         "if ! [[ a > b ]]; then c; fi",
         "[[ x && a > b ]]",
+        "function f { [[ a > b ]]; }",
+        "if a; then function f { [[ a > b ]]; }; fi",
+        "time [[ a > b ]]",
+        "time -p [[ a > b ]]",
+        r'a "`b \"c > d\"`"',
         "[[ x &&\n a > b ]]",
         "[[ x\n&& a > b\n]]",
         "[[ ( a > b ) ]]",
@@ -256,6 +271,11 @@ def test_not_a_file_write(command):
             [["case", "x", "in"], ["b"], ["esac"], ["d"]],
         ),
         ("a <<E; x=(b\nc) d > e\nE\n); f", [["a"], ["x="], ["f"]]),
+        # A `((` that turns out to be two subshells is read twice, its heredoc once.
+        (
+            "((a $(b <<E)) | c)\nd\nE\nrm x\nb <<E\nd\nE\nf",
+            [["b"], ["a", "$()"], ["c"], ["rm", "x"], ["b"], ["f"]],
+        ),
         # `E)` ends one only inside a substitution.
         ("a <<E\nx $(b <<E\ny > z\nE)", [["a"], ["b"], ["x", "$()"]]),
         # A closed heredoc does not start again.

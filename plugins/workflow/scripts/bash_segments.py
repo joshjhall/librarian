@@ -23,7 +23,9 @@ WORD_BREAKS = BLANKS + "\n;|&()<>"
 NOT_FILES = frozenset("/dev/null /dev/stdout /dev/stderr /dev/tty".split())
 
 # Words that can come before a `[[` or `case` that is still a keyword.
-BEFORE_KEYWORD = frozenset("if elif while until then else do ! {".split())
+BEFORE_KEYWORD = frozenset(
+    "if elif while until then else do ! { function time -p coproc".split()
+)
 
 # Substitutions nested deeper than this are not read: the scanner recurses, and a
 # RecursionError on one odd command would abort a whole report.
@@ -54,12 +56,20 @@ def split_commands(command: str) -> list[Segment]:
     return scanner.segments
 
 
+def only_keywords(words: list[str]) -> bool:
+    """Whether a `[[` or `case` after these words is still a keyword."""
+    return all(
+        word in BEFORE_KEYWORD or words[max(i - 1, 0) : i] == ["function"]
+        for i, word in enumerate(words)
+    )
+
+
 class _Scanner:
     def __init__(self, text: str) -> None:
         self.text = text
         self.pos = 0
         self.depth = 0
-        self.closer = ""  # what ends the substitution being read, if any
+        self.closer = ""  # `)` inside a `$(...)` or subshell
         self.segments: list[Segment] = []
         self.not_arithmetic: set[int] = set()  # where a `((` is two subshells
         self.heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs)
@@ -103,7 +113,7 @@ class _Scanner:
                 pass
             elif char == "(":
                 flush()
-                self.nested(")")
+                self.nested()
             elif open_cases and (self.at(";;") or self.at(";&")):
                 flush()
                 self.pos += 3 if self.at(";;&") else 2
@@ -115,7 +125,7 @@ class _Scanner:
                 start = self.pos
                 word = self.word()
                 raw = self.text[start : self.pos]
-                if raw in ("[[", "case") and BEFORE_KEYWORD.issuperset(words):
+                if raw in ("[[", "case") and only_keywords(words):
                     in_test = in_test or raw == "[["
                     open_cases += raw == "case"
                 elif raw == "]]":
@@ -134,12 +144,12 @@ class _Scanner:
                     self.skip_array()
         flush()
 
-    def nested(self, closer: str) -> None:
+    def nested(self) -> None:
         """Read the commands of a substitution whose opener ends at `pos`."""
         if self.depth >= MAX_DEPTH:
             self.pos = len(self.text)
             return
-        outer, self.closer = self.closer, closer
+        outer, self.closer = self.closer, ")"
         self.depth += 1
         self.pos += 1
         self.commands()
@@ -163,7 +173,7 @@ class _Scanner:
         is literal but a double quote still opens a nested string.
         """
         if in_string and (self.at("'") or self.at("$'")):
-            self.expand(out)
+            self.expand(out, in_string)
         elif self.at("'"):
             end = self.find_or_end("'", self.pos + 1)
             out.append(self.text[self.pos + 1 : end])
@@ -177,7 +187,7 @@ class _Scanner:
         elif self.at("${"):
             self.parameter(out, in_string)
         else:
-            self.expand(out)
+            self.expand(out, in_string)
 
     def parameter(self, out: list[str], in_string: bool) -> None:
         """Read a `${...}`, where blanks, `#` and `>` are literal."""
@@ -199,13 +209,36 @@ class _Scanner:
             if quote == '"' and self.at("${"):
                 self.parameter(out, in_string=True)
             elif quote == '"' or self.at("\\"):
-                self.expand(out)
+                self.expand(out, in_string=True)
             else:
                 out.append(self.text[self.pos])
                 self.pos += 1
         self.pos += 1
 
-    def expand(self, out: list[str]) -> None:
+    def backticks(self, in_string: bool) -> None:
+        """Read a backtick substitution.
+
+        Bash takes the text up to the next backtick with no backslash, whatever
+        its quotes, removes one level of backslashes, and then parses it.
+        """
+        self.pos += 1
+        escapes = "`$\\" + ('"' if in_string else "")
+        body: list[str] = []
+        while self.pos < len(self.text) and not self.at("`"):
+            if self.at("\\"):
+                self.pos += 1
+                if self.text[self.pos : self.pos + 1] not in tuple(escapes):
+                    body.append("\\")
+            body.append(self.text[self.pos : self.pos + 1])
+            self.pos += 1
+        self.pos += 1
+        if self.depth < MAX_DEPTH:
+            inner = _Scanner("".join(body))
+            inner.depth = self.depth + 1
+            inner.commands()
+            self.segments += inner.segments
+
+    def expand(self, out: list[str], in_string: bool = False) -> None:
         """Read one character, escape or substitution into `out`."""
         if self.at("\\"):
             escaped = self.text[self.pos + 1 : self.pos + 2]
@@ -216,14 +249,14 @@ class _Scanner:
             if self.skip_arithmetic():
                 out.append("$(())")
             else:
-                self.nested(")")
+                self.nested()
                 out.append("$()")
         elif self.at("$("):
             self.pos += 1
-            self.nested(")")
+            self.nested()
             out.append("$()")
         elif self.at("`"):
-            self.nested("`")
+            self.backticks(in_string)
             out.append("$()")
         else:
             out.append(self.text[self.pos])
@@ -233,7 +266,7 @@ class _Scanner:
         """Read one redirect. True when it writes to a file."""
         if self.at("<(") or self.at(">("):
             self.pos += 1
-            self.nested(")")
+            self.nested()
             return False
         if self.at("<<") and not self.at("<<<"):
             self.pos += 2
@@ -264,11 +297,7 @@ class _Scanner:
                 break
 
     def skip_comment(self) -> None:
-        """Skip to the newline, or to the backtick that ends a substitution."""
-        end = self.find_or_end("\n")
-        if self.closer == "`":
-            end = min(end, self.find_or_end("`"))
-        self.pos = end
+        self.pos = self.find_or_end("\n")
 
     def skip_array(self) -> None:
         """Skip the elements of `name=(...)`, reading their substitutions."""
@@ -319,6 +348,7 @@ class _Scanner:
         a subshell inside another.
         """
         start, listed = self.pos, len(self.segments)
+        heredocs = self.heredocs.copy()
         if start in self.not_arithmetic or self.depth >= MAX_DEPTH:
             return False
         self.depth += 1
@@ -344,6 +374,7 @@ class _Scanner:
         self.not_arithmetic.add(start)
         self.pos = start
         del self.segments[listed:]
+        self.heredocs = heredocs
         return False
 
     def newline(self) -> None:
@@ -364,7 +395,7 @@ class _Scanner:
                 if body == delimiter:
                     self.pos = end + 1
                     break
-                # Bash also accepts `$(cat <<E ... E)`, and the same in backticks.
+                # Bash also accepts `$(cat <<E ... E)`.
                 if self.closer and body.startswith(delimiter + self.closer):
                     self.pos = end - len(body) + len(delimiter)
                     break
