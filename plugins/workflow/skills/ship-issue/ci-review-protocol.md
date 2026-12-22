@@ -487,7 +487,9 @@ Do not judge that list from memory. Run the check, which reads the evidence:
 `{attempt}` is the cycle just judged, not the number step (f) advanced to;
 `{head}` is the literal pushed SHA; `{ci_out}` is the output file of the
 background task that ran `ci-wait.sh`. Exit `0` → hand to the merge gate. Exit
-`1` → act on `reasons=`: `ci-*` means wait for or fix CI on this head;
+`1` → act on `reasons=`: `ci-full-run-missing` **alone** is expected here on a
+tiered repo, whose full run comes last: hand to the merge gate, which runs it and
+checks again (#1618). Any other `ci-*` means wait for or fix CI on this head;
 `ci-required-unverified` is a dead-end for a human, who can see the check;
 `review-other-head` means another trip. Exit `3` → the evidence is missing:
 re-run the wait or the cycle that should have produced it, never merge.

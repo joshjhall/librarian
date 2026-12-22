@@ -40,11 +40,21 @@ review() {
     command printf '%s\n' "$3" >"$SANDBOX/attempt1.head"
     command printf '{"blocking":%s,"deferrable":[],"clean":%s,"budget_exhausted":%s}\n' "${4:-[]}" "$1" "$2" >"$RES"
 }
+# This repo tiers its own CI, so every case runs in a sandbox checkout instead.
+GIT_SCRUB=(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY)
+PLAIN="$SANDBOX/plain"
+TIERED="$SANDBOX/tiered"
+command mkdir -p "$PLAIN" "$TIERED/.claude" "$TIERED/sub"
+command env "${GIT_SCRUB[@]/#/-u}" git init -q "$PLAIN"
+command env "${GIT_SCRUB[@]/#/-u}" git init -q "$TIERED"
+command printf 'full_run_workflow: ci.yml\n' >"$TIERED/.claude/ci-tiering.yml"
+
 RC=0
 OUT=""
+RUN_DIR="$PLAIN"
 run() {
     RC=0
-    OUT="$("$MR" check --ci-out "$CI" --result "$RES" "$@" 2>&1)" || RC=$?
+    OUT="$(cd "$RUN_DIR" && command env "${GIT_SCRUB[@]/#/-u}" "$MR" check --ci-out "$CI" --result "$RES" "$@" 2>&1)" || RC=$?
 }
 val() { command printf '%s\n' "$OUT" | command sed -n "s/^$1=//p"; }
 
@@ -255,8 +265,58 @@ test_usage_errors_are_exit_2() {
     assert_exit 2 "$RC" "no check subcommand"
 }
 
+# --- Tiered CI (#1618) -------------------------------------------------------
+# full [sed-expr] — ci-full-run.sh's real output for a pass on $A, then edited.
+full() { produce ci-full-run | command sed "${1:-}" >"$CI.full"; }
+
+test_tiered_repo_needs_the_full_run() {
+    local RUN_DIR="$TIERED" d
+    review true false "$A"
+    produce ci-wait >"$CI"
+    for d in "$TIERED" "$TIERED/sub"; do
+        RUN_DIR="$d"
+        run --head "$A" --verdict stop
+        assert_equals "1 false ci-full-run-missing" "$RC $(val ready) $(val reasons)" "a narrowed pass alone, from ${d##*/}"
+    done
+    command cp "$CI" "$CI.wait"
+    run --head "$A" --verdict stop --ci-out "$CI.wait"
+    assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "a second waiter output is not a full run"
+    full
+    run --head "$A" --verdict stop --ci-out "$CI.full"
+    assert_equals "0 true" "$RC $(val ready)" "with the full run on this head"
+    full 's/^result=pass$/result=fail/'
+    run --head "$A" --verdict stop --ci-out "$CI.full"
+    assert_equals "1 ci-not-green" "$RC $(val reasons)" "a red full run is present, not missing"
+    full "s/^head=.*/head=$B/"
+    run --head "$A" --verdict stop --ci-out "$CI.full"
+    assert_equals "1 ci-other-head" "$RC $(val reasons)" "a full run of another head"
+}
+
+test_untiered_repo_does_not_need_it() {
+    review true false "$A"
+    produce ci-wait >"$CI"
+    run --head "$A" --verdict stop
+    assert_equals "0 true" "$RC $(val ready)" "a waiter output alone is enough"
+}
+
+test_unknown_tiering_is_exit_3() {
+    local RUN_DIR="$SANDBOX/no-repo"
+    command mkdir -p "$RUN_DIR"
+    review true false "$A"
+    produce ci-wait >"$CI"
+    run --head "$A" --verdict stop
+    assert_exit 3 "$RC" "outside a checkout, tiering is unknown, not absent"
+    assert_not_contains "$OUT" "ready=true" "and never ready"
+}
+
+# Step (g) checks before the full run exists, so it must not read as "fix CI".
+test_protocol_routes_the_missing_full_run() {
+    assert_file_contains "$SHIP/ci-review-protocol.md" '`ci-full-run-missing` \*\*alone\*\*' "step (g) hands it to the merge gate"
+    assert_file_contains "$SHIP/execute-protocol.md" 'only `reasons=ci-full-run-missing`' "the merge gate accepts that hand-off"
+    assert_file_contains "$SHIP/merge-step.md" '`ci-full-run-missing`' "the pre-merge check names the refusal"
+}
+
 # --- --rebased, on a real repo ----------------------------------------------
-GIT_SCRUB=(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY)
 g() {
     command env "${GIT_SCRUB[@]/#/-u}" git -C "$SANDBOX/repo" -c user.name=t -c user.email=t@t \
         -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
@@ -478,6 +538,10 @@ run_test test_rebased_sees_a_base_edit_to_a_renamed_file "--rebased sees a base 
 run_test test_rebased_ignores_diff_relative "--rebased compares the whole repo, not the current directory"
 run_test test_rebased_onto_the_branch_itself_is_exit_3 "--rebased onto the branch itself fails loud"
 run_test test_reads_the_real_producers "ci-wait.sh and ci-full-run.sh output is readable"
+run_test test_tiered_repo_needs_the_full_run "a tiered repo needs the full run"
+run_test test_untiered_repo_does_not_need_it "an untiered repo does not"
+run_test test_unknown_tiering_is_exit_3 "unknown tiering fails loud"
+run_test test_protocol_routes_the_missing_full_run "the protocol routes a missing full run"
 run_test test_protocol_never_arms_past_the_check "the protocol never arms past the check"
 run_test test_protocol_checks_before_merging "the protocol checks before it merges"
 run_test test_protocol_starts_the_review_without_waiting "the protocol starts the review with CI"

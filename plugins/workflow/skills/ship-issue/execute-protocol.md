@@ -160,7 +160,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    once the loop above **terminated green + clean** (CI green, `clean` true, every
    PR comment resolved-or-deferred). This is the **routine-gate merge** — merge
    *because* CI is green AND the review loop ran AND came back clean, **on the
-   same head**: `scripts/merge-ready.sh` printed `ready=true` for it (#1603).
+   same head**: `scripts/merge-ready.sh` printed `ready=true` for it (#1603), or on
+   a tiered repo only `reasons=ci-full-run-missing`. That is enough to load
+   `merge-step.md`, which runs the full run, and never enough to merge (#1618).
 
    **The merge invariant is checked first, at every level (incl. L4):** if the
    loop did **not** reach green + clean — CI still red after `ci-fixer`'s cap, an

@@ -48,7 +48,8 @@ both judged the commit you are about to merge:
 
 `{ci_out}` is the output file of the `ci-wait.sh` background task that passed on
 `{head}`. On a tiered repo add a second `--ci-out` with `ci-full-run.sh`'s:
-neither replaces the other. `{attempt_json}`
+neither replaces the other, and leaving it out is refused as
+`ci-full-run-missing` (#1618). `{attempt_json}`
 and `{verdict}` come from the last review cycle (`ci-review-protocol.md` step g).
 Merge only on exit `0`. Otherwise go back to that step; a fix made after a failed
 full run always lands there, because its head is unreviewed.

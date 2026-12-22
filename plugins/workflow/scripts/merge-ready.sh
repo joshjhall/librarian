@@ -15,8 +15,9 @@
 #   --head     the commit about to be merged (full lowercase SHA-1 or SHA-256)
 #   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. Repeatable, and every
 #              file must be a pass on --head. One must be ci-wait.sh's (exit 3
-#              without it), because only it reports an unverified required check;
-#              a tiered repo adds the full run's. The background
+#              without it), because only it reports an unverified required check.
+#              A tiered repo (.claude/ci-tiering.yml at the root of the checkout
+#              this runs in) also needs ci-full-run.sh's (#1618). The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -34,8 +35,10 @@
 #   ready    true | false
 #   reasons  comma-separated, every failed condition; empty when ready:
 #              ci-not-green | ci-other-head | ci-required-unverified (ci-wait.sh
-#              passed without seeing a declared required check) | review-not-clean
-#              | review-partial
+#              passed without seeing a declared required check)
+#              | ci-full-run-missing (tiered repo, and no --ci-out is
+#              ci-full-run.sh's: CI may have passed only a narrowed run)
+#              | review-not-clean | review-partial
 #              | review-not-converged | review-other-head
 #   head, review_head
 #   ci_head  the head CI judged; with several --ci-out, the first that is not --head
@@ -47,7 +50,7 @@
 #   2  usage error
 #   3  evidence missing or unreadable. Fail loud, NEVER read as ready.
 #
-# Runtime: bash-3.2 clean, needs jq and (for --rebased) git.
+# Runtime: bash-3.2 clean, needs jq and git, run from inside the repo's checkout.
 set -euo pipefail
 
 USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--rebased BASE]"
@@ -149,10 +152,18 @@ done
 [ ! "$head_file" -nt "$result" ] || die_evidence "'$head_file' is newer than '$result' — that cycle has no result yet"
 command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review result"
 
+# Detected, not a flag: the caller that forgets the full run would forget a flag
+# too (#1618). A root git cannot name is unknown tiering, never "untiered".
+root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
+    die_evidence "not inside a git checkout — cannot tell whether this repo tiers its CI"
+tiered=false
+[ ! -e "$root/.claude/ci-tiering.yml" ] || tiered=true
+
 ci_result=pass
 ci_head="$head"
 ci_unverified=false
 ci_waited=false
+ci_full=false
 for f in "${ci_outs[@]}"; do
     r="$(field result "$f")"
     h="$(field head "$f")"
@@ -162,6 +173,8 @@ for f in "${ci_outs[@]}"; do
     if command grep -q '^required_verified=0$' "$f"; then ci_unverified=true; fi
     # Both waiters (GitHub, GitLab) print verdict=; ci-full-run.sh does not.
     if command grep -q '^verdict=' "$f"; then ci_waited=true; fi
+    # ...and only ci-full-run.sh prints run_id=.
+    if command grep -q '^run_id=' "$f"; then ci_full=true; fi
 done
 [ "$ci_waited" = true ] || die_evidence "no --ci-out is ci-wait.sh output — a full run cannot show an unverified required check"
 review_head="$(command cat "$head_file")"
@@ -186,6 +199,7 @@ add() { reasons="${reasons:+$reasons,}$1"; }
 [ "$ci_result" = pass ] || add ci-not-green
 [ "$ci_head" = "$head" ] || add ci-other-head
 [ "$ci_unverified" = false ] || add ci-required-unverified
+[ "$tiered" = false ] || [ "$ci_full" = true ] || add ci-full-run-missing
 [ "${flags% *}" = true ] || add review-not-clean
 [ "${flags#* }" = false ] || add review-partial
 [ "$verdict" = stop ] || add review-not-converged
