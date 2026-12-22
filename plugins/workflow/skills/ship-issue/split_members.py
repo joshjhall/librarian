@@ -207,6 +207,47 @@ def test_container_members(
     return out
 
 
+def lost_units(
+    orig: tuple[set[str], set[str]],
+    result: tuple[set[str], set[str]],
+    preserved: set[str],
+) -> dict[str, str]:
+    """Every lost top-level name, mapped to how the evidence shows it (#1586).
+
+    ORIG and RESULT are (production names, test names). A name only one kind
+    held is lost when no result unit has it and it is not PRESERVED (a test
+    container vouched for by its members).
+
+    A name BOTH kinds held before the split (`mod helpers` beside a
+    `#[cfg(test)] mod helpers`) is two demands, and one survivor must not settle
+    both: production needs a production unit of that name, and test needs a test
+    unit or PRESERVED. Shown as `helpers (production)` or `helpers (test)` when
+    one side is lost, since the name itself may still be there.
+
+    KNOWN over-report: a test unit that lost its test mark in a file no path
+    rule calls a test reads as production, so its test side stays lost.
+
+    KNOWN over-report: a snapshot of a test file that moved something to a
+    non-test path looks like a production original to the callers, so an
+    unmarked production unit left at a test path reads as test.
+    """
+    production, test = orig
+    shared = production & test
+    lost: dict[str, str] = {}
+    for name in production | test:
+        if name not in shared:
+            if name not in result[0] | result[1] | preserved:
+                lost[name] = name
+            continue
+        no_production = name not in result[0]
+        no_test = name not in result[1] | preserved
+        if no_production and no_test:
+            lost[name] = name
+        elif no_production or no_test:
+            lost[name] = f"{name} ({'production' if no_production else 'test'})"
+    return lost
+
+
 # A member key no unit can ever supply: every supplied key is a bare unit name
 # or `Top::name` with a non-empty Top, never a leading `::`.
 MIXED_INDENT_MEMBER = "::mixed-indent"

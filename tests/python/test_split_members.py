@@ -206,3 +206,37 @@ def test_moved_parent_supplies_what_the_container_demands() -> None:
     after = "class O:\n    class I:\n        def m(self): pass"
     (members,) = demanded(before, "py").values()
     assert members == ["O", *supplied(after, "py")]
+
+
+P, T = {"h"}, {"h"}
+NONE: set[str] = set()
+
+
+@pytest.mark.parametrize(
+    ("orig", "result", "preserved", "want"),
+    [
+        # Held by one kind: any survivor of the name, or PRESERVED, settles it.
+        ((P, NONE), (P, NONE), NONE, {}),
+        ((P, NONE), (NONE, T), NONE, {}),
+        ((P, NONE), (NONE, NONE), NONE, {"h": "h"}),
+        ((NONE, T), (P, NONE), NONE, {}),
+        ((NONE, T), (NONE, NONE), {"h"}, {}),
+        ((NONE, T), (NONE, NONE), NONE, {"h": "h"}),
+        # Held by both (#1586): one survivor settles only its own side.
+        ((P, T), (P, T), NONE, {}),
+        ((P, T), (P, NONE), {"h"}, {}),
+        ((P, T), (NONE, NONE), {"h"}, {"h": "h (production)"}),
+        ((P, T), (NONE, T), NONE, {"h": "h (production)"}),
+        ((P, T), (P, NONE), NONE, {"h": "h (test)"}),
+        ((P, T), (NONE, NONE), NONE, {"h": "h"}),
+    ],
+)
+def test_lost_units(orig: tuple, result: tuple, preserved: set, want: dict) -> None:
+    assert sm.lost_units(orig, result, preserved) == want
+
+
+def test_lost_units_judges_each_name_on_its_own() -> None:
+    orig = ({"a", "h", "u", "k"}, {"h", "u", "t"})
+    result = ({"u", "k"}, {"h"})
+    want = {"a": "a", "h": "h (production)", "u": "u (test)", "t": "t"}
+    assert sm.lost_units(orig, result, set()) == want

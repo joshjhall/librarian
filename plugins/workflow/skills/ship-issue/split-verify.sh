@@ -897,13 +897,27 @@ ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
 RESULT_TOKENS_FILE="$(command mktemp)"
 RESULT_KEYS_FILE="$(command mktemp)"
+RESULT_KINDS_FILE="$(command mktemp)"
+LOST_FILE="$(command mktemp)"
 PRESERVED_FILE="$(command mktemp)"
 LINES_FILE="$(command mktemp)"
 ORIG_VIEW_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$RESULT_KEYS_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$RESULT_KEYS_FILE" "$RESULT_KINDS_FILE" "$LOST_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
+
+# Does a result's test PATH make its unmarked units tests (#1586)? Moving tests
+# under tests/ drops their `#[cfg(test)]`, so yes, unless the original was a test
+# file, whose production helpers move to test paths too. Asked of ALL results
+# rather than RESULTS[0], so argument order cannot flip it: a production original
+# always keeps a result at a non-test path.
+PATH_MARKS_TESTS=0
+if ! sv_is_test_path "$ORIGINAL"; then
+    for f in "${RESULTS[@]}"; do
+        sv_is_test_path "$f" || PATH_MARKS_TESTS=1
+    done
+fi
 
 RESULT_PROD=0
 RESULT_COUNT=0
@@ -914,7 +928,12 @@ for f in "${RESULTS[@]}"; do
     RESULT_COUNT=$((RESULT_COUNT + 1))
     # RESULT_KEYS_FILE is NOT deduplicated (#1510): the per-key count is the
     # supply a test container's members are matched against.
-    unit_names "$f" "$flang" supply | command cut -f1 |
+    # RESULT_KINDS_FILE keeps the p/t flag (#1586).
+    path_test=0
+    if [ "$PATH_MARKS_TESTS" = "1" ] && sv_is_test_path "$f"; then path_test=1; fi
+    unit_names "$f" "$flang" supply |
+        LC_ALL=C command awk -F '\t' -v t="$path_test" '{ print $1 "\t" (t ? "t" : $2) }' |
+        command tee -a "$RESULT_KINDS_FILE" | command cut -f1 |
         command tee -a "$RESULT_UNITS_FILE" >>"$RESULT_KEYS_FILE"
     nested_units "$f" "$flang" >>"$RESULT_KEYS_FILE"
     tokens "$f" >>"$RESULT_TOKENS_FILE"
@@ -934,11 +953,13 @@ command sort -u -o "$RESULT_TOKENS_FILE" "$RESULT_TOKENS_FILE"
 # `setup` cannot vouch for two. Mirrors orig_names / result_keys / demand in the
 # .py port. Keyed on FILENAME, not NR==FNR: an empty input file would make
 # NR==FNR true for the next file too. A container whose own name survived is
-# not "lost", so it is never listed.
+# not "lost", so it is never listed; a production unit of the same name is not
+# the container surviving (#1586).
 test_container_members "$ORIGINAL" "$ORIG_LANG" |
     LC_ALL=C command awk -F '\t' '
-    FILENAME == ARGV[1] { orig[$0] = 1; next }
+    FILENAME == ARGV[1] { orig[$1] = 1; if ($2 == "p") prod[$1] = 1; next }
     FILENAME == ARGV[2] { res[$0]++; next }
+    FILENAME == ARGV[3] { if ($2 == "t") rtest[$1] = 1; next }
     { k++; box[k] = $1; mem[k] = $2; cnt[$2]++ }
     END {
         for (i = 1; i <= k; i++) {
@@ -946,9 +967,12 @@ test_container_members "$ORIGINAL" "$ORIG_LANG" |
             have = (mem[i] in res) ? res[mem[i]] : 0
             if ((mem[i] in orig) || have < cnt[mem[i]]) bad[box[i]] = 1
         }
-        for (c in n) if (!(c in bad) && !(c in res)) print c
+        for (c in n) {
+            survived = (c in prod) ? (c in rtest) : (c in res)
+            if (!(c in bad) && !survived) print c
+        }
     }
-    ' "$ORIG_UNITS_FILE" "$RESULT_KEYS_FILE" - | command sort -u >"$PRESERVED_FILE"
+    ' "$ORIG_TEST_UNITS_FILE" "$RESULT_KEYS_FILE" "$RESULT_KINDS_FILE" - | command sort -u >"$PRESERVED_FILE"
 
 # CONTENT, not only names (mirrors the body-line clause in the .py port): every
 # significant body line of a name-preserved container must appear in the
@@ -989,7 +1013,23 @@ if [ "$DELTA" -lt "-$SPLIT_LOC_TOLERANCE" ]; then
 fi
 
 # --- 2. unit preservation ----------------------------------------------------
-LOST="$(command comm -23 "$ORIG_UNITS_FILE" "$RESULT_UNITS_FILE" | command comm -23 - "$PRESERVED_FILE")"
+# LOST_FILE: `name<TAB>shown` per lost unit, in ORIG_UNITS_FILE order. The awk
+# twin of lost_units() in split_members.py, which has the rule: a name both a
+# production and a test unit held is two demands, and one survivor never settles
+# both (#1586).
+LC_ALL=C command awk -F '\t' '
+    FILENAME == ARGV[1] { o[$1, $2] = 1; next }
+    FILENAME == ARGV[2] { r[$1, $2] = 1; next }
+    FILENAME == ARGV[3] { kept[$1] = 1; next }
+    {
+        no_p = !(($1, "p") in r)
+        no_t = !(($1, "t") in r) && !($1 in kept)
+        if (no_p && no_t) print $1 "\t" $1
+        else if ((($1, "p") in o) && (($1, "t") in o) && (no_p || no_t))
+            print $1 "\t" $1 (no_p ? " (production)" : " (test)")
+    }
+    ' "$ORIG_TEST_UNITS_FILE" "$RESULT_KINDS_FILE" "$PRESERVED_FILE" "$ORIG_UNITS_FILE" >"$LOST_FILE"
+LOST="$(command cut -f2 "$LOST_FILE")"
 if [ -n "$LOST" ]; then
     FINDINGS=$((FINDINGS + 1))
     lost_n="$(command printf '%s\n' "$LOST" | command wc -l | command tr -d ' ')"
@@ -1011,16 +1051,18 @@ fi
 # reported by check 2 as a lost unit, with nothing dangling behind it. The
 # dangerous case is the opposite: live callers pointing at a definition that no
 # longer exists. Reported IN ADDITION to check 2's row; they say different things.
-while IFS= read -r name; do
+while IFS=$'\t' read -r name _; do
     [ -n "$name" ] || continue
+    # Deliberate UNDER-report (#1586): when the other kind still defines the
+    # name, that definition is itself a token, so a caller of the lost unit
+    # cannot be told from it. Check 2's row still names the lost unit.
     command grep -qxF -- "$name" "$RESULT_UNITS_FILE" && continue
-    command grep -qxF -- "$name" "$PRESERVED_FILE" && continue
     command grep -qxF -- "$name" "$RESULT_TOKENS_FILE" || continue
     FINDINGS=$((FINDINGS + 1))
     emit "split-fanin-dangling" \
         "unit '${name}' is still referenced after the split but is no longer defined in any result file — its callers dangle" \
         "HIGH"
-done <"$ORIG_UNITS_FILE"
+done <"$LOST_FILE"
 
 # --- 4. markdown reachability ------------------------------------------------
 if [ "$ORIG_LANG" = "md" ]; then

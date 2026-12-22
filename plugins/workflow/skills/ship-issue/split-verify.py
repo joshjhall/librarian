@@ -94,6 +94,7 @@ from sizing import (  # noqa: E402
     measure,
 )
 from split_members import (  # noqa: E402
+    lost_units,
     member_headers,
     nested_unit_keys,
     test_container_members,
@@ -148,7 +149,10 @@ def md_anchor(text: str) -> str:
 
 
 def unit_names(lines: list[str], lang: str) -> tuple[set[str], set[str]]:
-    """(all top-level unit names, the subset that are test units).
+    """(production unit names, test unit names), top level only.
+
+    A name can be in BOTH: `mod helpers` beside `#[cfg(test)] mod helpers`
+    (#1586). See lost_units() for why the two must stay apart.
 
     Markdown is EXCLUDED deliberately, and the reason OUTLIVED its original
     wording (#730). It used to be "find_units names every md unit 'section', so
@@ -171,7 +175,10 @@ def unit_names(lines: list[str], lang: str) -> tuple[set[str], set[str]]:
     # line as production is a sizing question; whether a function survived the
     # split is not, so the path predicate governs LOC alone.
     units = find_units(lines, lang)
-    return set(u.name for u in units), set(u.name for u in units if u.is_test)
+    return (
+        set(u.name for u in units if not u.is_test),
+        set(u.name for u in units if u.is_test),
+    )
 
 
 def significant_line(line: str) -> str | None:
@@ -419,6 +426,14 @@ def main(argv: list[str]) -> int:
     # smaller than the excluded test code. results[0] is the same logical file
     # at its REAL path; check 5 below makes the same call for the same reason.
     orig_test_file = is_test_file(original) or is_test_file(results[0])
+    # Does a result's test PATH make its unmarked units tests (#1586)? Moving
+    # tests under tests/ drops their `#[cfg(test)]`, so yes, unless the original
+    # was a test file, whose production helpers move to test paths too. Asked of
+    # ALL results rather than results[0], so argument order cannot flip it: a
+    # production original always keeps a result at a non-test path.
+    path_marks_tests = not is_test_file(original) and not all(
+        is_test_file(path) for path in results
+    )
     orig_measure = measure(orig_lines, orig_lang, orig_units, orig_test_file)
     # String text is not a unit on EITHER side (#1569); only LOC reads the raw
     # segmentation. An original that does not scan cleanly blanks nothing, so
@@ -426,11 +441,13 @@ def main(argv: list[str]) -> int:
     orig_kinds = line_kinds(orig_lines, orig_lang)
     orig_code = without_text(orig_lines, orig_kinds)
     orig_code_units = find_units(orig_code, orig_lang)
-    orig_names, orig_test_names = unit_names(orig_code, orig_lang)
+    orig_prod_names, orig_test_names = unit_names(orig_code, orig_lang)
+    orig_names = orig_prod_names | orig_test_names
 
     # --- gather the result side ---------------------------------------------
     result_production = 0
-    result_names: set[str] = set()
+    result_prod_names: set[str] = set()
+    result_test_names: set[str] = set()
     result_tokens: set[str] = set()
     result_lines: dict[str, int] = {}
     # Per-key counts of top-level names AND qualified nested keys (#1510): the
@@ -453,11 +470,17 @@ def main(argv: list[str]) -> int:
             if UNKNOWN in kinds:
                 continue
             code = without_text(lines, kinds)
-            result_names |= unit_names(code, lang)[0]
+            prod_names, test_names = unit_names(code, lang)
+            if tf and path_marks_tests:
+                prod_names, test_names = set(), prod_names | test_names
+            result_prod_names |= prod_names
+            result_test_names |= test_names
             code_units = find_units(code, lang)
             keys = [u.name for u in code_units]
             for key in keys + nested_unit_keys(code, lang, code_units, kinds):
                 result_keys[key] = result_keys.get(key, 0) + 1
+
+    result_names = result_prod_names | result_test_names
 
     # A lost test container is PRESERVED when it has members and every one of
     # them survives in the results (#1497) — its tests moved out of the module
@@ -497,10 +520,11 @@ def main(argv: list[str]) -> int:
     orig_view = container_view(orig_lines, orig_lang, orig_code_units)
     orig_lines_count = line_counts(orig_view)
     bodies = test_container_body(orig_view, orig_lang, orig_code_units, orig_kinds)
+    # A production unit of the same name is not the container surviving (#1586).
     preserved = {
         name
         for name, members in containers.items()
-        if name not in result_names
+        if name not in (result_test_names if name in orig_prod_names else result_names)
         and members
         and all(supplied(m) for m in members)
         and all(
@@ -531,10 +555,15 @@ def main(argv: list[str]) -> int:
         )
 
     # --- 2. unit preservation ------------------------------------------------
-    lost = sorted(orig_names - result_names - preserved)
+    lost_shown = lost_units(
+        (orig_prod_names, orig_test_names),
+        (result_prod_names, result_test_names),
+        preserved,
+    )
+    lost = sorted(lost_shown)
     if lost:
         findings += 1
-        shown = ", ".join(lost[:5])
+        shown = ", ".join(lost_shown[name] for name in lost[:5])
         more = f" (+{len(lost) - 5} more)" if len(lost) > 5 else ""
         emit(
             original,
@@ -557,8 +586,11 @@ def main(argv: list[str]) -> int:
     # definition that no longer exists, which is a broken split rather than an
     # incomplete one. It is reported IN ADDITION to check 2's lost-unit row,
     # because the two say different things to whoever fixes it.
-    for name in sorted(orig_names):
-        if name in result_names or name in preserved:
+    for name in lost:
+        # Deliberate UNDER-report (#1586): when the other kind still defines the
+        # name, that definition is itself a token, so a caller of the lost unit
+        # cannot be told from it. Check 2's row still names the lost unit.
+        if name in result_names:
             continue
         if name not in result_tokens:
             continue
