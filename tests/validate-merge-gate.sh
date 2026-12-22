@@ -370,6 +370,24 @@ test_narrowed_run_is_refused() {
     assert_not_contains "$out" "All required gates passed." "no success line on a refusal"
 }
 
+# #1606: the pusher's pre-push pass stood in for the legs, so they are SKIPPED on
+# a non-fork PR. Both facts must refuse, each on its own.
+test_prepush_run_is_refused() {
+    local out
+    out="$(run_gate success success prepush skipped success false)"
+    assert_contains "$out" "rc=1" "a PREPUSH run is red: a head no CI leg tested cannot merge"
+    assert_contains "$out" "This run was 'prepush', not full" "naming the mode"
+    assert_contains "$out" "::notice::quality-gates was skipped by design" "and explaining the skipped legs"
+    assert_not_contains "$out" "quality-gates result 'skipped'" "without calling the expected skip an error"
+    out="$(run_gate success success prepush failure success false)"
+    assert_contains "$out" "quality-gates result 'failure'" "any other result on prepush is still an error"
+    out="$(run_gate success success prepush success success false)"
+    assert_contains "$out" "rc=1" "the mode alone refuses"
+    out="$(run_gate success success full skipped success false)"
+    assert_contains "$out" "rc=1" "skipped legs alone refuse, even if the mode said full"
+    assert_contains "$out" "quality-gates result 'skipped'" "as an error, since nothing explains that skip"
+}
+
 test_missing_mode_is_refused() {
     local out
     out="$(run_gate success success "" success success false)"
@@ -510,6 +528,7 @@ run_test test_select_outputs_are_bound_from_needs "select's result and mode are 
 run_test test_script_extraction_is_not_vacuous "the step body extracts (vacuity guard)"
 run_test test_full_green_run_passes "executed: a full, all-green run passes"
 run_test test_narrowed_run_is_refused "executed: a NARROWED run is refused (#1329)"
+run_test test_prepush_run_is_refused "executed: a PREPUSH run is refused (#1606)"
 run_test test_missing_mode_is_refused "executed: a missing mode or failed select is refused"
 run_test test_fork_pr_still_passes_on_skips "executed: a fork PR still passes on its by-design skips"
 run_test test_no_admin_bypass_merge_in_plugins "no plugin spells gh pr merge --admin (#1329)"

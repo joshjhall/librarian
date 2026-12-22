@@ -178,7 +178,16 @@ pre-push:
       use_stdin: true
       skip:
         - run: "! command -v node >/dev/null 2>&1"
-      run: bash bin/prepush-quality-gates.sh
+      # {1} is the remote's name: a green run is recorded there so the PR's
+      # first CI attempt can skip repeating it (#1606, bin/prepush-record.sh).
+      # THE HEREDOC IS LOAD-BEARING. lefthook pastes {1} in raw and strips quotes
+      # around it, and on `git push <url>` it is the URL. Measured on 2.2.4: an
+      # `&` or `;` in it split this line and a RED gate exited 0.
+      run: |
+        IFS= read -r remote <<'REMOTE'
+        {1}
+        REMOTE
+        bash bin/prepush-quality-gates.sh "$remote"
 
     typos:
       skip:

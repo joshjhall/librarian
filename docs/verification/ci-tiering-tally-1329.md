@@ -77,6 +77,9 @@ with the run URL, when it is exercised.
 | D6 | **#1456 AC1.** On the first narrowed PR after #1456 merges (and its plugin release is installed): `ci-full-run.sh <pr> --head <sha>` reports `source=rerun`, the re-run attempt's select step says `re-run (attempt 2) runs the full matrix`, and `gh pr merge <pr> --squash --match-head-commit <sha>` succeeds with **no `--admin` and no new commit**. Record the run URL, the attempt number, and the merge SHA. | #1456 AC1 |
 | D7 | **#1456 AC2, live half.** On a narrowed head that was **not** re-run, `gh pr merge --squash --match-head-commit` is still refused with `Required status check "Merge gate" is failing`. Also check that "Re-run failed jobs" (not all jobs) leaves select's attempt-1 `narrowed` output in place and the gate red. | #1456 AC2 |
 | D8 | A `GITHUB_TOKEN` re-run from `ci-full-label.yml` starts a new attempt. Re-running is an API action, not an event, so the `GITHUB_TOKEN` event suppression should not apply. Confirm it live: add `ci::full-tests` to a narrowed PR and watch for attempt 2 of its `pull_request` run. | #1456 AC3 |
+| D9 | **#1606 AC1.** On a PR opened after #1606 merges, touching one plugin script and pushed through the hook: the push prints `prepush-record: recorded a narrowed pass`, attempt 1's select step says `mode=prepush`, the shard legs are skipped, `Pre-push pass reused (prepush)` is green and `Merge gate` is red. | #1606 AC1, AC3 |
+| D10 | **#1606 AC2.** The same with `LIBRARIAN_PREPUSH_RECORD=0`: select says `mode=narrowed` with `no pre-push pass to reuse: no record`. | #1606 AC2 |
+| D11 | **#1606.** On D9's head, `ci-full-run.sh` reports `source=rerun`, attempt 2 runs every shard leg full, and the merge is accepted. | #1606 AC3 |
 
 ### D3, falsified (#1456)
 
@@ -172,3 +175,27 @@ the comparison reaches the case the issue is about:
 
 | PR | narrowed runs | runner-min (narrowed) | full run | total |
 | --- | ---: | ---: | ---: | ---: |
+
+## Pre-push reuse (#1606)
+
+Skipping the narrowed attempt when pre-push already passed on the same head.
+The PR for #1606 touches `.github/`, so it runs full and cannot supply a row.
+The first PR opened after it merges can (D9).
+
+"Before" is attempt 1 of two narrowed runs, measured 2026-12-22 for the issue.
+Runner-minutes come from the recipe above on `attempts/1/jobs`, skipped jobs
+left out:
+
+| run | attempt 1 mode | wall | runner-min |
+| --- | --- | ---: | ---: |
+| 51103512779 | narrowed | 730 s | 11.7 |
+| 51111724861 | narrowed | 366 s | 15.0 |
+
+"After", from the recipe above run on **attempt 1 only**
+(`/actions/runs/<ID>/attempts/1/jobs`). Attempt 2 is the merge step's full run
+and does not change:
+
+| PR | run | attempt 1 mode | wall | runner-min |
+| --- | --- | --- | ---: | ---: |
+
+_No rows yet._

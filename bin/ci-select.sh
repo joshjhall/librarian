@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
-# ci-select.sh — decide whether a CI run is FULL or NARROWED (#1329).
+# ci-select.sh — decide whether a CI run is FULL, NARROWED or PREPUSH (#1329, #1606).
 #
 # Usage:
 #   bin/ci-select.sh --event NAME --out FILE [--base SHA] [--head SHA]
 #                    [--tiering VALUE] [--full-reason TEXT] [--root DIR]
+#                    [--record-remote NAME --record-branch BRANCH]
 #
 # Prints two key=value lines on stdout and, under GitHub Actions, appends the
 # same two to $GITHUB_OUTPUT:
-#   mode=full|narrowed
+#   mode=full|narrowed|prepush
 #   reason=<one line: why>
 # On mode=narrowed, FILE holds the sorted, de-duplicated changed paths for
 # `tests/run-all.sh --changed-files FILE`, and GITHUB_OUTPUT also gets them as
 # a multi-line `changed` output for the matrix legs. On mode=full, FILE is
 # written empty, no `changed` output is written, and neither may be passed to
 # run-all.sh.
+#
+# mode=prepush (#1606) replaces a NARROWED verdict, never a full one, when the
+# pre-push hook left a record on --record-remote that it already passed on
+# exactly --head, covering every changed path (bin/prepush-record.sh). ci.yml
+# then skips the narrowed legs. They are not an exact repeat: the hook tested the
+# branch head, the legs test GitHub's merge ref, so a conflict in meaning with a
+# newer main shows only in the full run before the merge. Like
+# mode=full it leaves FILE empty and writes no `changed` output. Any doubt about
+# the record is mode=narrowed, with the doubt in the reason. The Merge gate
+# refuses prepush exactly as it refuses narrowed.
 #
 # ONE MAPPING SOURCE. The narrowed/full verdict is tests/lib/narrow.sh's own
 # narrow_init over the same shard manifest run-all.sh enumerates. This script
@@ -44,16 +55,19 @@ BASE=""
 HEAD=""
 TIERING=""
 FULL_REASON=""
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REC_REMOTE=""
+REC_BRANCH=""
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SELF_DIR/.." && pwd)"
 
 usage() {
-    command printf 'usage: ci-select.sh --event NAME --out FILE [--base SHA] [--head SHA] [--tiering VALUE] [--full-reason TEXT] [--root DIR]\n' >&2
+    command printf 'usage: ci-select.sh --event NAME --out FILE [--base SHA] [--head SHA] [--tiering VALUE] [--full-reason TEXT] [--root DIR] [--record-remote NAME --record-branch BRANCH]\n' >&2
     exit 2
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --event | --out | --base | --head | --tiering | --full-reason | --root)
+        --event | --out | --base | --head | --tiering | --full-reason | --root | --record-remote | --record-branch)
             [ $# -ge 2 ] || usage
             case "$1" in
                 --event) EVENT="$2" ;;
@@ -63,6 +77,8 @@ while [ $# -gt 0 ]; do
                 --tiering) TIERING="$2" ;;
                 --full-reason) FULL_REASON="$2" ;;
                 --root) ROOT="$2" ;;
+                --record-remote) REC_REMOTE="$2" ;;
+                --record-branch) REC_BRANCH="$2" ;;
             esac
             shift 2
             ;;
@@ -92,6 +108,9 @@ emit() {
         if [ "$mode" = "narrowed" ]; then
             command printf '### CI selection: NARROWED\n\n%s\n\nThe full matrix runs once per merge, as the merge-queue step. The Merge gate stays red until it does.\n' \
                 "$reason" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || :
+        elif [ "$mode" = "prepush" ]; then
+            command printf '### CI selection: PREPUSH (test legs skipped)\n\n%s\n\nThe full matrix runs once per merge, as the merge-queue step. The Merge gate stays red until it does.\n' \
+                "$reason" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || :
         else
             command printf '### CI selection: FULL\n\n%s\n' "$reason" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || :
         fi
@@ -119,9 +138,10 @@ mb="$(git -C "$ROOT" merge-base "$BASE" "$HEAD" 2>/dev/null)" && [ -n "$mb" ] ||
 
 raw="$(git -C "$ROOT" diff --no-renames --name-only "$BASE...$HEAD" 2>/dev/null)" ||
     full "range undecidable: git diff $BASE...$HEAD failed"
-sorted="$(command printf '%s\n' "$raw" | command awk 'NF' | LC_ALL=C command sort -u)"
+sorted="$(command printf '%s\n' "$raw" | command awk 'NF' | LC_ALL=C command sort -u)" ||
+    full "cannot build the changed-path list"
 [ -n "$sorted" ] || full "empty change range $mb...$HEAD (nothing to map)"
-command printf '%s\n' "$sorted" >"$OUT"
+command printf '%s\n' "$sorted" >"$OUT" || full "cannot write the changed-path list"
 count="$(command printf '%s\n' "$sorted" | command awk 'END { print NR }')"
 
 # The shard manifest is run-all.sh's column-0 `SHARDS="..."` assignment. Read
@@ -155,7 +175,20 @@ if [ -z "${NARROW_ACTIVE:-}" ]; then
     full "${why:-narrow_init declined to narrow} ($count changed path(s))"
 fi
 skipped="$(command printf '%s' "${_NARROW_SKIP:-}" | command awk 'NF' | command awk 'END { print NR }')"
-emit narrowed "$count changed path(s) in $mb...$HEAD; $skipped of ${_NARROW_TOTAL:-?} stage(s) narrowed out"
+verdict="$count changed path(s) in $mb...$HEAD; $skipped of ${_NARROW_TOTAL:-?} stage(s) narrowed out"
+
+if [ -n "$REC_REMOTE" ] && [ -n "$REC_BRANCH" ]; then
+    rec_rc=0
+    rec="$(bash "$SELF_DIR/prepush-record.sh" covers --root "$ROOT" --remote "$REC_REMOTE" \
+        --branch "$REC_BRANCH" --sha "$HEAD" --paths "$OUT" 2>&1)" || rec_rc=$?
+    if [ "$rec_rc" -eq 0 ]; then
+        : >"$OUT"
+        emit prepush "$rec; $count changed path(s) already tested, narrowed legs skipped"
+        exit 0
+    fi
+    verdict="$verdict; no pre-push pass to reuse: $(command printf '%s' "$rec" | command head -n 1)"
+fi
+emit narrowed "$verdict"
 
 # The list itself, for the matrix legs: a multi-line `changed` output in
 # GITHUB_OUTPUT's heredoc form. The delimiter is grown until no path equals it,

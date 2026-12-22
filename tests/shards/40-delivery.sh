@@ -75,6 +75,8 @@ run_stage "bounded_run behavior (capture bound)" bash "$SCRIPT_DIR/validate-boun
 run_stage "pre-push stage narrowing" bash "$SCRIPT_DIR/validate-prepush-narrowing.sh"
 run_stage "run-all --parallel shard runner" bash "$SCRIPT_DIR/validate-run-all-parallel.sh"
 run_stage "pre-push quality-gates wrapper" bash "$SCRIPT_DIR/validate-prepush-quality-gates.sh"
+# The record that wrapper leaves for CI after a green run (#1606).
+run_stage "pre-push pass record" bash "$SCRIPT_DIR/validate-prepush-record.sh"
 # The CI-side twin of the pre-push narrowing (#1329): bin/ci-select.sh decides a
 # PR run's full/narrowed mode from the merge-base range via narrow.sh. ~1s.
 run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"

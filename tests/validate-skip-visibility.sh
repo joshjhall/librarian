@@ -1106,6 +1106,44 @@ test_skipped_stage_reaches_the_step_summary() {
         "the summary names WHICH gate did not run"
 }
 
+test_skip_log_names_each_skipped_stage() {
+    # The pre-push hook reads this file before recording a pass for CI (#1606).
+    local log="$WORKDIR/skip-log" seen="$WORKDIR/stage-env"
+    : >"$log"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGITHUB_STEP_SUMMARY LIBRARIAN_SKIP_LOG="$log" \
+        "$REAL_BASH" -c '
+            set -u
+            eval "$(command sed -n "/^SKIP_EXIT_CODE=/p" "$1")"
+            eval "$(command sed -n "/^_skip_log=/p; /^unset LIBRARIAN_SKIP_LOG/p" "$1")"
+            eval "$(command sed -n "/^note_skip_in_step_summary() {/,/^}/p" "$1")"
+            eval "$(command sed -n "/^run_stage() {/,/^}/p" "$1")"
+            rc=0
+            run_stage "Green" "$2" -c "echo \"\${LIBRARIAN_SKIP_LOG:-unset}\" >\"$3\""
+            run_stage "Skipped one" "$2" -c "exit 77"
+            run_stage "Red" "$2" -c "exit 1"
+            run_stage "Skipped two" "$2" -c "exit 77"
+        ' _ "$RUN_ALL" "$REAL_BASH" "$seen" >/dev/null 2>&1
+    assert_equals "Skipped one
+Skipped two" "$(command cat "$log")" "exactly the skipped stages are logged"
+    # A write that failed once must stay visible past a later, successful skip.
+    command rm -f "$log"
+    command mkdir "$log"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGITHUB_STEP_SUMMARY "$REAL_BASH" -c '
+        eval "$(command sed -n "/^SKIP_EXIT_CODE=/p" "$1")"
+        eval "$(command sed -n "/^note_skip_in_step_summary() {/,/^}/p" "$1")"
+        eval "$(command sed -n "/^run_stage() {/,/^}/p" "$1")"
+        _skip_log="$3"
+        # A printf that fails once on the log write stands in for a full disk.
+        printf() { if [ "$*" = "%s\n Lost" ]; then return 1; fi; builtin printf "$@"; }
+        rmdir "$3"; : >"$3"
+        run_stage "Lost" "$2" -c "exit 77"
+        run_stage "Later" "$2" -c "exit 77"
+    ' _ "$RUN_ALL" "$REAL_BASH" "$log" >/dev/null 2>&1
+    assert_true "[ -d '$log' ]" "a lost write is not undone by the next skipped stage"
+    command rmdir "$log"
+    assert_equals "unset" "$(command cat "$seen")" "a stage cannot see the log, so a fixture runner cannot write to it"
+}
+
 test_repeated_skips_share_one_header() {
     local summary written headers
     summary="$WORKDIR/summary-many.md"
@@ -1224,8 +1262,9 @@ test_node_absent_branch_reports_its_skip() {
             eval "$(command sed -n "/^note_skip_in_step_summary() {/,/^}/p" "$1")"
             eval "$(command sed -n "/^run_stage() {/,/^}/p" "$1")"
             SCRIPT_DIR="$2"
+            _skip_log="$4"
             eval "$(command sed -n "/^if command -v node /,/^fi$/p" "$3")"
-        ' _ "$RUN_ALL" "$SCRIPT_DIR" "$node_src" 2>&1 || true)"
+        ' _ "$RUN_ALL" "$SCRIPT_DIR" "$node_src" "$sb/node-skips" 2>&1 || true)"
 
     assert_contains "$out" "[SKIP] Manifest validation" \
         "the node-absent branch was genuinely taken (no node on the stub PATH)"
@@ -1235,6 +1274,9 @@ test_node_absent_branch_reports_its_skip() {
         "the node-absent skip reaches the run page like every other skip (#741)"
     assert_contains "$written" "Workflow helper unit tests" \
         "BOTH node-dependent stages are reported, not just the first"
+    assert_equals "Manifest validation
+Workflow helper unit tests" "$(command cat "$sb/node-skips" 2>/dev/null || true)" \
+        "both are in the skip log, so the pre-push hook records no pass (#1606)"
 }
 
 # --- Registration ------------------------------------------------------------
@@ -1331,6 +1373,8 @@ test_sliced_notifier_survives_set_u_without_the_init() {
         "the sliced notifier really wrote its row (not a vacuous pass)"
 }
 
+run_test test_skip_log_names_each_skipped_stage \
+    "run_stage logs each skipped stage for the pre-push hook (#1606)"
 run_test test_repeated_skips_share_one_header \
     "run_stage: repeated skips share one section header"
 run_test test_passing_and_failing_stages_add_nothing \

@@ -220,13 +220,20 @@ run_state() {
 #   narrowed  any leg says narrowed
 #   full      at least one leg, and every leg says full
 #   unknown   no leg, or a leg with no mode (select failed or never ran)
+# A `Pre-push pass reused (prepush)` job that ran means select skipped the legs
+# because the pusher's pre-push hook had passed (#1606): not full, so `narrowed`.
+# Skipped jobs are ignored: that job is listed as skipped on every other run.
 run_mode() {
     local names line m seen=0 unknown=0
-    names="$(gh_q run view "$1" --json jobs --jq '.jobs[].name')" || exit $?
+    names="$(gh_q run view "$1" --json jobs --jq '.jobs[] | select(.conclusion != "skipped") | .name')" || exit $?
     # Scan EVERY leg before deciding, like ci-full-label.yml's jq: a narrowed
     # leg wins wherever it sits, and a leg with no readable mode blocks "full".
     while IFS= read -r line; do
         case "$line" in
+            "Pre-push pass reused (prepush)")
+                command printf 'narrowed\n'
+                return 0
+                ;;
             "Skill/agent quality gates ("*")") ;;
             *) continue ;;
         esac

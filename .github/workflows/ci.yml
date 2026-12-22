@@ -101,7 +101,7 @@ jobs:
   # legs too. That is the existing fork behaviour, and merge-gate accepts it only
   # on a fork.
   select:
-    name: Select CI tier (full / narrowed)
+    name: Select CI tier (full / narrowed / prepush)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
@@ -131,6 +131,7 @@ jobs:
           TIERING: ${{ vars.CI_TIERING }}
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci::full-tests') }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           full_reason=""
           if [ "$FULL_LABEL" = "true" ]; then
@@ -143,7 +144,32 @@ jobs:
             full_reason="re-run (attempt ${RUN_ATTEMPT}) runs the full matrix (#1456)"
           fi
           bash bin/ci-select.sh --event "$EVENT" --base "$BASE_SHA" --head "$HEAD_SHA" \
-            --tiering "$TIERING" --full-reason "$full_reason" --out "$RUNNER_TEMP/changed.txt"
+            --tiering "$TIERING" --full-reason "$full_reason" --out "$RUNNER_TEMP/changed.txt" \
+            --record-remote origin --record-branch "$HEAD_REF"
+
+  # Runs INSTEAD of the shard legs on mode=prepush (#1606): the pusher's
+  # pre-push hook already passed the stages for these paths on this exact head.
+  # The legs would add only the merge with a newer main, which the full run
+  # before the merge covers. Only the shard manifest is checked here; manifests,
+  # action pins and the BSD probe have their own jobs.
+  #
+  # THE NAME IS READ BY MACHINES. ci-full-run.sh and ci-full-label.yml learn from
+  # it that the run was not full, as they do from the legs' names (#1456).
+  # Skipped legs never expand their matrix, so their names cannot say. This job
+  # is listed on every run but `skipped` outside prepush, so both readers ignore
+  # skipped jobs.
+  prepush-reused:
+    name: Pre-push pass reused (prepush)
+    runs-on: ubuntu-latest
+    needs: [validate-manifests, select]
+    if: needs.select.outputs.mode == 'prepush'
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate the shard manifest
+        run: bash tests/validate-shards.sh
 
   quality-gates:
     # The MODE is in the name on purpose (#1456): it is the one place the run's
@@ -230,9 +256,13 @@ jobs:
     # passing (their pull_request context is null, so the head.repo check alone
     # would wrongly skip them); fork PRs still get the lower-risk node manifest
     # + action-pin gates from validate-manifests. See issues #47 and #53.
+    #
+    # mode=prepush (#1606) skips the legs too. That is safe because merge-gate
+    # refuses any mode but full, and refuses a non-fork skip besides.
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      needs.select.outputs.mode != 'prepush'
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1238,8 +1268,15 @@ jobs:
             rc=1
           }
 
-          check_gate "quality-gates" "${QUALITY_RESULT}" \
-            "quality-gates shell suite is skipped for fork PRs by design (issue #47); it runs on maintainer push to an in-repo branch and at release time. Manifest + action-pin gates did run."
+          # On mode=prepush the legs are skipped on purpose (#1606). Still red, but
+          # said plainly, so the skip is not read as legs that stopped running.
+          if [ "${IS_FORK_PR}" != "true" ] && [ "${CI_MODE}" = "prepush" ] && [ "${QUALITY_RESULT}" = "skipped" ]; then
+            echo "::notice::quality-gates was skipped by design: pre-push already passed on this head (#1606). That is not a full run, so this gate is still red."
+            rc=1
+          else
+            check_gate "quality-gates" "${QUALITY_RESULT}" \
+              "quality-gates shell suite is skipped for fork PRs by design (issue #47); it runs on maintainer push to an in-repo branch and at release time. Manifest + action-pin gates did run."
+          fi
 
           check_gate "bsd-probe" "${BSD_RESULT}" \
             "bsd-probe is skipped for fork PRs by design (#684); checkout pulls the PR HEAD, so the probe would be untrusted contributor code on the runner. It runs on maintainer push to an in-repo branch."

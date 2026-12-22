@@ -91,6 +91,12 @@ reconstruct it afterwards.
 | 2026-12-22 | #1414 | 185133                      | 105            | 3   | state, issue, review docs, cycle 1  |
 | 2026-12-22 | #1414 | 173348                      | 99             | 4   | state, issue, ship docs, reviews    |
 | 2026-12-22 | #1414 | 187934                      | 107            | 2   | state, issue, main commit, suite    |
+| 2026-12-22 | #1606 | 225018                      | 128            | 3   | state, issue, ship docs, diff       |
+| 2026-12-22 | #1606 | 244322                      | 139            | 4   | state, issue, review docs, delta    |
+| 2026-12-22 | #1606 | 177867                      | 101            | 2   | state, issue, ship docs, tally      |
+| 2026-12-22 | #1606 | 175439                      | 100            | 3   | state, issue, ship docs, PR state   |
+| 2026-12-22 | #1606 | 176636                      | 100            | 4   | state, issue, ship docs, conflict   |
+| 2026-12-22 | #1606 | 199025                      | 113            | 4   | state, issue, review docs, delta    |
 | 2026-12-22 | #1611 | 247530                      | 141            | 4   | state, issue, ship docs, tally      |
 | 2026-12-22 | #1611 | 179777                      | 102            | 2   | state file, tally, PR, merge step   |
 | 2026-12-22 | #1603 | 227881                      | 130            | 2   | state, issue, diff, ship skill      |

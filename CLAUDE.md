@@ -530,6 +530,16 @@ Four things to know:
 feeds `narrow_init` the PR's merge-base range (`base...head`). Each shard leg
 gets `--changed-files` only on `mode=narrowed`. Anything undecidable, the
 `ci::full-tests` label, and every non-PR event run full.
+A PR head that pre-push **already passed** skips the shard legs
+(`mode=prepush`, #1606). After a green run on a clean checkout of the pushed
+commit, the hook pushes a record to `refs/prepush/<branch>` through
+`bin/prepush-record.sh`. `select` honours it only when it names the exact head
+and covers every changed path; any doubt runs narrowed. The hook records nothing
+if a gate skipped (77), bar the `SKIPS_OK` list in
+`bin/prepush-quality-gates.sh`, and never carries an earlier push's pass
+forward, so a follow-up push usually runs narrowed. It is a ref because the
+container's token cannot write commit statuses. `LIBRARIAN_PREPUSH_RECORD=0`
+turns recording off.
 (2) **The Merge gate is red on any run that was not full.** A narrowed pass must
 not satisfy the required check, or a human merge of a narrowed-only head would
 bypass the full run. `tests/validate-merge-gate.sh` executes the gate's `run:`
