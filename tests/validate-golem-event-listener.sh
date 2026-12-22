@@ -383,8 +383,8 @@ test_old_git_feed_falls_back_to_cwd() {
 }
 
 # A bare repo is its own root (#1585): the listener's feed must be the one the
-# readers resolve. `hub` and `crlf` name their .bare in a .git file, so the root is
-# the hub; `other.git` sits beside a .git file that leads elsewhere, so it is its
+# readers resolve. `hub`, `crlf`, `abs` and `sym` each hold a .bare that their .git
+# leads to, so the root is the hub; `other.git` sits beside a .git file that leads elsewhere, so it is its
 # own root; a submodule's common dir answers its parent (#1538).
 test_bare_repo_feed_is_its_own() {
     if python_unavailable || curl_unavailable; then
@@ -394,13 +394,15 @@ test_bare_repo_feed_is_its_own() {
     local dir root cwd srv
     new_sandbox dir
     srv="$dir/srv"
-    command mkdir -p "$srv/hub" "$srv/crlf" "$srv/super/.git/modules"
-    for root in a.git hub/.bare hub/other.git crlf/.bare super/.git/modules/mod; do
+    command mkdir -p "$srv/hub" "$srv/crlf" "$srv/abs" "$srv/sym" "$srv/super/.git/modules"
+    for root in a.git hub/.bare hub/other.git crlf/.bare abs/.bare sym/.bare super/.git/modules/mod; do
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$srv/$root" || return 1
     done
     command printf 'gitdir: ./.bare\n' >"$srv/hub/.git"
     command printf 'gitdir: ./.bare\r\n' >"$srv/crlf/.git"
-    for cwd in a.git hub/.bare hub/other.git crlf/.bare super/.git/modules/mod; do
+    command printf 'gitdir: %s\n' "$srv/abs/.bare" >"$srv/abs/.git"
+    command ln -s .bare "$srv/sym/.git"
+    for cwd in a.git hub/.bare hub/other.git crlf/.bare abs/.bare sym/.bare super/.git/modules/mod; do
         root="${cwd%/.bare}"
         root="${root%/mod}"
         with_free_port "$PORT_ATTEMPTS" start_listener "$srv/$cwd" || {

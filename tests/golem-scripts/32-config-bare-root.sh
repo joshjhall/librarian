@@ -102,7 +102,9 @@ test_bare_root_shared_by_every_deriver() {
     assert_contains "$out" "lock=acquired" "the merge lock is taken"
     assert_true "[ -d '$srv/a.git/.worktrees/.status/merge-queue.lock' ]" "it is the bare repo's own lock"
     out="$(_bare_eval "$srv/b.git" "'$SCRIPTS/merge-queue.sh' acquire 5 --wait 0")"
-    assert_contains "$out" "lock=acquired" "the sibling's merge lock is a different one"
+    assert_contains "$out" "lock=acquired" "the sibling can take its own lock meanwhile"
+    # A shared lock would also say acquired (re-entrant for one owner), so check the path.
+    assert_true "[ -d '$srv/b.git/.worktrees/.status/merge-queue.lock' ]" "the sibling's merge lock is a different one"
     out="$(_bare_eval "$srv" ". '$SCRIPTS/golem-work.sh' >/dev/null 2>&1; work_status_dir_for_worktree '$srv/wt-a'")"
     assert_equals "$srv/a.git/.worktrees/.status" "$out" "golem-work's observer reads the bare repo's status dir"
 }
