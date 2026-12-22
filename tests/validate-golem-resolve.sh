@@ -278,12 +278,14 @@ test_unresolvable_repo_key_still_emits() {
         command mkdir -p "$tree/hooks"
         command cp "${RESOLVE%/*}/../hooks/golem-notify.sh" "$tree/hooks/"
         command chmod +x "$tree/hooks/golem-notify.sh"
-        command printf '\ngolem_repo_id() { %s; }\n' "$body" >>"$tree/scripts/config.sh"
+        command printf '\ngolem_repo_id() { : >"%s/overridden"; %s; }\n' \
+            "$tree" "$body" >>"$tree/scripts/config.sh"
         # The hook writes its feed under the cwd's repo, so the tree is one.
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$tree" init -q 2>/dev/null
         command mkdir -p "$tree/.worktrees/.status"
         run_resolve_tree "$tree" jq 7
         assert_equals "0" "$RESOLVE_RC" "[$body] helper exits 0 with no repo key"
+        assert_file_exists "$tree/overridden" "[$body] the golem_repo_id override ran (vacuity guard)"
         line="$(command cat "$tree/.worktrees/.status/feed.jsonl" 2>/dev/null || true)"
         assert_equals "golem-7 resolved" \
             "$(printf '%s' "$line" | jq -r '"\(.golem) \(.event)"' 2>/dev/null || true)" \

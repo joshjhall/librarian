@@ -82,13 +82,15 @@ test_worktree_rm_unresolvable_repo_key_still_reaps() {
         tree="$(command mktemp -d "$WORKDIR/rm-tree.XXXXXX")"
         command cp -R "$SCRIPTS" "$tree/scripts"
         command cp -R "$SCRIPTS/../hooks" "$tree/hooks"
-        command printf '\ngolem_repo_id() { %s; }\n' "$body" >>"$tree/scripts/config.sh"
+        command printf '\ngolem_repo_id() { : >"%s/overridden"; %s; }\n' \
+            "$tree" "$body" >>"$tree/scripts/config.sh"
         run_in "$sb" "$WT_NEW" 53
         assert_exit 0 "$RUN_RC" "[$body] worktree-new seeds the worktree to reap"
         # Emptied: a golem session exports GOLEM_REPO, which the hook would stamp
         # instead of deriving the key.
         GOLEM_REPO='' run_in "$sb" "$tree/scripts/worktree-rm.sh" 53
         assert_exit 0 "$RUN_RC" "[$body] worktree-rm succeeds with no repo key"
+        assert_file_exists "$tree/overridden" "[$body] the golem_repo_id override ran (vacuity guard)"
         line="$(command grep '"event":"reaped"' "$sb/.worktrees/.status/feed.jsonl" 2>/dev/null || true)"
         assert_equals "golem-53" "$(command printf '%s' "$line" | jq -r '.golem' 2>/dev/null || true)" \
             "[$body] exactly one REAPED line for golem-53 is still written"
