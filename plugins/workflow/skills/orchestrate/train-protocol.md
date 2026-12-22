@@ -176,7 +176,7 @@ of it. Leave them open, and report each with the reason.
    ${CLAUDE_PLUGIN_ROOT}/scripts/ci-wait.sh {pr} --level {L} --expect-head {head}
    ```
 
-   If the repo has `.claude/ci-tiering.yml`, add `--ignore-check "Merge gate"`
+   If the repo has `.claude/ci-tiering.yml`, here or on `origin/{base}`, add `--ignore-check "Merge gate"`
    here, then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run
    first*) and pass its output as a second `--ci-out`.
 
@@ -198,11 +198,12 @@ of it. Leave them open, and report each with the reason.
      --ci-out {ci_out} --result {result} --verdict {verdict}
    ```
 
-   After a Phase R rebase, run `git fetch origin` and add
-   `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
-   `review-*` reasons go to *A PR that needs a new review*; any `ci-*` reason drops
-   the PR. Exit `2` or `3` is never a pass: drop the PR and report
-   the message.
+   Run `git fetch origin` first, since an unread head is exit `3`. After a Phase
+   R rebase add `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
+   `review-*` reasons go to *A PR that needs a new review*;
+   `ci-full-run-missing` alone means do that full run and check again; any other
+   `ci-*` reason drops the PR. Exit `2` or `3` is never a pass: drop the PR and
+   report the message.
 
 1. **Merge that head:**
 

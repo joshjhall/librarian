@@ -19,7 +19,8 @@
 #              A tiered repo also needs ci-full-run.sh's (#1618): tiered means
 #              .claude/ci-tiering.yml is in this checkout, in --head, or on the
 #              base as last fetched (--rebased, else origin/HEAD, origin/main and
-#              origin/master). The background
+#              origin/master). A --head or --rebased git cannot read is exit 3
+#              unless tiering was found elsewhere. The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -45,6 +46,8 @@
 #   head, review_head
 #   ci_head  the head CI judged; with several --ci-out, the first that is not --head
 #   review   exact | rebased | none — how the review covers --head
+#   tiering  none | checkout | <ref> — where .claude/ci-tiering.yml was found;
+#            for a ref, read it with `git show <ref>:.claude/ci-tiering.yml`
 #
 # Exit codes:
 #   0  ready     -> merge with --match-head-commit <head>
@@ -160,21 +163,29 @@ root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
     die_evidence "not inside a git checkout — cannot tell whether this repo tiers its CI"
 # Any one source that has the file is enough: a checkout cut before tiering was
 # switched on, or a head that deletes the file, must not read as untiered.
-# origin/HEAD is often unset, hence the names beside it. With no base at all the
-# answer comes from the checkout and the head: said on stderr rather than refused,
-# because an untiered clone may have no such ref either.
-tiered=false
-[ ! -e "$root/.claude/ci-tiering.yml" ] || tiered=true
+# origin/HEAD is often unset, hence the names beside it. ls-tree, because it
+# tells a tree without the file (empty) from a ref it cannot read (non-zero).
+tiering=none
+[ ! -e "$root/.claude/ci-tiering.yml" ] || tiering=checkout
 bases=(origin/HEAD origin/main origin/master)
 [ -z "$rebased" ] || bases=("$rebased")
 base_seen=false
+unread=""
 for ref in "$head" "${bases[@]}"; do
-    if command git cat-file -e "$ref:.claude/ci-tiering.yml" 2>/dev/null; then tiered=true; fi
-    [ "$ref" != "$head" ] || continue
-    if command git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1; then base_seen=true; fi
+    if entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)"; then
+        [ -z "$entry" ] || [ "$tiering" != none ] || tiering="$ref"
+        [ "$ref" = "$head" ] || base_seen=true
+    elif [ "$ref" = "$head" ] || [ -n "$rebased" ]; then
+        unread="${unread:+$unread, }$ref"
+    fi
 done
-[ "$tiered" = true ] || [ "$base_seen" = true ] ||
-    command printf 'merge-ready: no base ref found (%s) — read as untiered from the checkout and --head only\n' "${bases[*]}" >&2
+if [ "$tiering" = none ]; then
+    # A commit the caller named must be readable. The default bases are guesses,
+    # and an untiered clone may have none, so for those it is only said on stderr.
+    [ -z "$unread" ] || die_evidence "cannot read $unread in this clone, so cannot tell whether the repo tiers its CI — git fetch it and re-run"
+    [ "$base_seen" = true ] ||
+        command printf 'merge-ready: no base ref found (%s) — read as untiered from the checkout and --head only\n' "${bases[*]}" >&2
+fi
 
 ci_result=pass
 ci_head="$head"
@@ -216,7 +227,7 @@ add() { reasons="${reasons:+$reasons,}$1"; }
 [ "$ci_result" = pass ] || add ci-not-green
 [ "$ci_head" = "$head" ] || add ci-other-head
 [ "$ci_unverified" = false ] || add ci-required-unverified
-[ "$tiered" = false ] || [ "$ci_full" = true ] || add ci-full-run-missing
+[ "$tiering" = none ] || [ "$ci_full" = true ] || add ci-full-run-missing
 [ "${flags% *}" = true ] || add review-not-clean
 [ "${flags#* }" = false ] || add review-partial
 [ "$verdict" = stop ] || add review-not-converged
@@ -237,6 +248,6 @@ fi
 
 ready=true
 [ -z "$reasons" ] || ready=false
-command printf 'ready=%s\nreasons=%s\nhead=%s\nci_head=%s\nreview_head=%s\nreview=%s\n' \
-    "$ready" "$reasons" "$head" "$ci_head" "$review_head" "$review"
+command printf 'ready=%s\nreasons=%s\nhead=%s\nci_head=%s\nreview_head=%s\nreview=%s\ntiering=%s\n' \
+    "$ready" "$reasons" "$head" "$ci_head" "$review_head" "$review" "$tiering"
 [ "$ready" = true ]

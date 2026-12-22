@@ -34,7 +34,10 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 | `9` | Still running at its bound: re-invoke, which joins the same run. |
 | `2` / `3` | Report it, never read it as green. |
 
-No file means CI is not tiered: skip this section.
+No file means CI is not tiered: skip this section. But a
+`ci-full-run-missing` refusal below always means run it, even if this checkout
+has no file: `tiering=` names the ref that does (`git show
+{tiering}:.claude/ci-tiering.yml`).
 
 ## Merge, then prune
 
@@ -51,7 +54,8 @@ both judged the commit you are about to merge:
 neither replaces the other, and leaving it out is refused as
 `ci-full-run-missing` (#1618). `{attempt_json}`
 and `{verdict}` come from the last review cycle (`ci-review-protocol.md` step g).
-Merge only on exit `0`. Otherwise go back to that step; a fix made after a failed
+Merge only on exit `0`. On `ci-full-run-missing` alone, do the full run above and
+check again. Otherwise go back to that step; a fix made after a failed
 full run always lands there, because its head is unreviewed.
 
 Merge the PR yourself (squash), then do the cleanup inline.
