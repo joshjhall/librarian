@@ -6,10 +6,19 @@ behavior is noted inline per check; environment variables referenced here
 (`PRE_REVIEW_STRICT`, `REVIEW_MAX_CYCLES`) are defined in
 `ship-protocol.md` § Environment Variables.
 
-1. **Run test suite** — auto-detect the project's test runner (see
+1. **Run the tests for this change** — auto-detect the project's test runner (see
    `orchestrate/merge-protocol.md` § Test Runner Detection for the detection
    order: `package.json` → `pyproject.toml` → `go.mod` → `Cargo.toml` →
    `Gemfile` → `Package.swift` → `Makefile` → `build.gradle`).
+
+   **Scope: targeted, not full (#1605).** Run the tests or gates that cover the
+   changed files. Do not run the full suite or a full sweep by hand (in
+   librarian: `just test`, `LIBRARIAN_TEST_TIER=full`) when the pre-push hook or the
+   merge's full CI run will do it. **The one exception:** you are iterating on a
+   failure that only the full tier reproduces. Run the full suite here if this
+   shipping mode reaches neither a hook nor CI that runs it. "Tests" below means
+   whichever scope applied, and a result already obtained on this exact tree
+   counts.
 
    - If tests **pass**: proceed to Step 4
    - If tests **fail**:

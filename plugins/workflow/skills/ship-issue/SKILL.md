@@ -235,9 +235,10 @@ use `AskUserQuestion` to present three options:
 full six-check pre-ship validation sequence. Before executing the chosen shipping
 mode, run these safety checks in order:
 
-1. **Run test suite** (auto-detect runner) — blocking for Option 1 / L3–L4
-   (never open a PR with red tests; an L3–L4 run attempts a capped 3-fix loop
-   then STOPs with a completion summary); advisory for Options 2/3.
+1. **Run targeted tests** (auto-detect runner; full sweeps are left to
+   pre-push/CI) — blocking for Option 1 / L3–L4 (never open a PR with red tests;
+   an L3–L4 run attempts a capped 3-fix loop then STOPs with a completion
+   summary); advisory for Options 2/3.
 
 1. **Verify git status** — warn on untracked source/test files that look stageable.
 
