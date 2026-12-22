@@ -15,6 +15,8 @@
 #   --deploy-stage    the CI stage whose jobs are deploys (default `deploy`).
 #   --deploy-job      also count this job, by exact name; repeatable. Named
 #                     because GitLab's job list does not say which jobs deploy.
+#                     A name no job has is listed `name:absent`, and turns an
+#                     otherwise successful deploy into deploy=none.
 #   --require-deploy  `passed` needs deploy=success. Without it a manual, skipped
 #                     or absent deploy is reported but does not fail the merge.
 #
@@ -26,7 +28,9 @@
 #            has succeeded or is that manual job
 #   failed   a pipeline or a deploy job failed or was canceled — including a
 #            deploy job with allow_failure, which leaves its pipeline green —
-#            or every pipeline was skipped, so no CI ran (pipelines-skipped)
+#            or every pipeline was skipped, so no CI ran (pipelines-skipped),
+#            or --require-deploy was given and every pipeline is green, but the
+#            deploy is manual, skipped or none (deploy-required)
 #   waiting  anything else
 # A later merge can auto-cancel an earlier merge's pipeline on the same branch.
 # That earlier merge is `failed` (`…:canceled`): its own pipeline never finished.
@@ -142,7 +146,13 @@ step_merge() {
             success) state=passed ;;
             running) state=waiting ;;
             failed) ;;
-            *) [ "$require_deploy" = 1 ] || state=passed ;;
+            *)
+                if [ "$require_deploy" = 1 ]; then
+                    pairs="$pairs detail=deploy-required"
+                else
+                    state=passed
+                fi
+                ;;
         esac
     fi
     gb_set "$i" "$state" "$pairs"

@@ -127,9 +127,9 @@ unless you run from a checkout on the same instance.
   the merge even when `allow_failure` left its pipeline green, and so does CI that
   was skipped entirely. A `manual`,
   `skipped` or missing deploy (`deploy=none`) is reported, and fails only with
-  `--require-deploy`. **Limits:** a merge into another branch waits to the
-  ceiling, a deploy in a downstream pipeline is not seen, and a merge whose
-  pipeline a later merge auto-canceled is `failed`.
+  `--require-deploy` (`detail=deploy-required`). **Limits:** a merge into another
+  branch waits to the ceiling, a deploy in a downstream pipeline is not seen, and
+  a merge whose pipeline a later merge auto-canceled is `failed`.
 
 Both print one line per state change and end with a `summary=batch …` line, even
 on exit 3. After any exit, re-run `merge-when-green.sh` with the **same file**:
