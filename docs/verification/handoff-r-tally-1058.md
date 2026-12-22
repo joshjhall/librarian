@@ -115,6 +115,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1612 | 203279                      | 116            | 5   | state, issue, review docs, tests    |
 | 2026-12-22 | #1612 | 222615                      | 127            | 4   | state, issue, ship docs, reviews    |
 | 2026-12-22 | #1612 | 226799                      | 129            | 3   | state, issue, ship docs, delta      |
+| 2026-12-22 | #1612 | 176495                      | 100            | 3   | state, issue, code, fixtures        |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
