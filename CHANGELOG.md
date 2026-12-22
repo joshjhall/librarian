@@ -5,6 +5,91 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-22
+
+### Added
+
+- Ci-wait.sh dispatches to ci-wait-gitlab.sh on a GitLab remote (#1465)
+- One shared, host-only gh/glab platform detector (#1484)
+- Verify-publish checks asset sizes and the sigstore bundle (#1478)
+- Opt-in RELEASE_VERIFY_REQUIRE_COSIGN refuses an unverified signature (#1487)
+- Split-verify verifies test modules holding a helper type (#1533)
+- Add bounded waiters for deploys, containers, HTTP and commands (#1550)
+- Add sha-pinned batch merger and post-merge verifier for GitLab (#1562)
+- Add check-repo-baseline scanner for repo hygiene gaps (#1598)
+- Run PR review cycles concurrently with PR CI (#1615)
+
+### Changed
+
+- Split verify-text out of golem-mode-check.sh and its test fragment (#1483)
+- Split the cosign cases out of 45-release-verify.sh into a 46- fragment (#1485)
+- Split the prompt-line cluster out of golem-gate-watch-classifiers.sh (#1506)
+- Move repo-key ghost-filter cases to owner fragment (#1567)
+- Split member keying and awk kinds from split-verify (#1580)
+- Split the test-attribute cluster out of loc_engine.py (#1613)
+
+### Documentation
+
+- Show GOLEM_REPO in the tmux launch recipe (#1579)
+- Re-measure read share with the corrected classifier (#1597)
+- Run targeted gates locally and leave full sweeps to CI (#1622)
+
+### Fixed
+
+- Verify release.yml published before --full-auto exits 0 (#1468)
+- Repo-scope golem tmux session names; never kill another repo's golem (#1466)
+- Treat a directive queued mid-turn as delivered in verify-text (#1475)
+- Harden verify-text's queued-echo guard against four edges (#1491)
+- Split-verify counts test units on a test-suite split (#1496)
+- Split-verify accepts inline Rust tests moved to tests/ (#1505)
+- Bounded_run never signals its watcher in the fork window (#1507)
+- Split-verify accepts py/Swift test classes moved to top level (#1525)
+- Qualify golem-N with a repo key in host-level notify payloads (#1526)
+- Bound bounded_run's $ready wait without a pid liveness probe (#1530)
+- Key the BLOCKED floor by (repo, golem), not golem alone (#1535)
+- Key split-verify nested members by full chain, space/tab only (#1545)
+- Keep foreign qualified gates out of the local ghost probe (#1542)
+- Demand column-zero statements in a test container span (#1549)
+- Reject a git without --path-format in repo_root (#1553)
+- Stop reading a failed repo lookup as no golems (#1559)
+- Keep self on a nested py method in split-verify (#1556)
+- Stop golem-owner of/list answering a failed repo lookup (#1564)
+- Stop a repo-less feed line clearing a stamped gate (#1572)
+- Explain a --require-deploy failure in wait-merged-batch (#1571)
+- Close a py member at the next dedented statement in split-verify (#1568)
+- Derive the golem repo key from a main-checkout subdirectory (#1577)
+- Stop py string text counting as a unit in split-verify (#1578)
+- Read transcripts through one tolerant JSONL reader (#1584)
+- Key review scratch dirs by repo (#1583)
+- Count sed -i, later lines and redirects as mutations (#1589)
+- Stop a test attribute on a use line marking the next Rust unit (#1588)
+- Flag a lost module that shares a test module's name (#1602)
+- Make a bare repo its own root (#1599)
+- Read Swift attribute arguments on a unit header line (#1610)
+- Compare shared Python regions with indentation intact (#1621)
+
+### Testing
+
+- Cover verify-publish gh timeout and unlistable-jobs paths (#1473)
+- Glab stub refuses fields real GitLab does not return (#1474)
+- Merge-queue glab stub refuses fields real GitLab does not return (#1486)
+- Split validate-merge-queue.sh, scope python3 skip to glab cases (#1493)
+- Pin that REQUIRE_COSIGN=1 keeps a cosign rejection at exit 1 (#1494)
+- Root golem-scripts temp copies under the suite WORKDIR (#1512)
+- Pin verify-text when the post-send queued-echo read fails (#1524)
+- Cover bounded_run's integer-only sleep fallback in the $ready wait (#1534)
+- Split validate-bounded-run.sh into ordered fragments (#1541)
+- Pin cosign's measured transport errors as not-verified (#1547)
+- Pin _local_repo_keys when only the repo_root key resolves (#1548)
+- Pin split-verify's vertical-tab-only line as blank (#1555)
+- Add a fourth shard and re-measure CI stage timings (#1557)
+- Count bounded_run polls instead of timing them (#1565)
+- Cover the (repo, golem) key fallbacks (#1573)
+- Add pytest unit tests for token attribution (#1574)
+- Pin early nested member keying for rs and swift (#1582)
+- Pin that a turn keeps its first line's model and timestamp (#1600)
+- Unit-test the workflow ops tools with pytest (#1609)
+
 ## [0.22.0] - 2026-12-20
 
 ### Added
@@ -1226,6 +1311,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.23.0]: https://github.com/joshjhall/librarian/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/joshjhall/librarian/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/joshjhall/librarian/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/joshjhall/librarian/compare/v0.19.0...v0.20.0
