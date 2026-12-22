@@ -9,9 +9,10 @@ WHY THIS IS A SIBLING MODULE AND NOT A SHARED LIBRARY. The audit lens
 (review-audit/skills/check-decomposition) and the review lens
 (workflow/skills/ship-issue) live in plugins that install INDEPENDENTLY and
 declare no dependency on each other, so an import across them is impossible and
-this file exists twice by deliberate duplication. The two copies are pinned
-byte-for-byte by tests/validate-shared-scanner-sync.sh, which since #772 accepts
-a pair member spanning several files.
+this file exists twice by deliberate duplication. The copies' `shared:`
+regions are kept in sync by tests/validate-shared-scanner-sync.sh, which since
+#772 accepts a pair member spanning several files. Text outside them is not
+compared.
 
 WHAT LIVES HERE: the shared `loc-tables-py`, `loc-helpers-py`, `loc-unit-py`,
 `loc-measure-py` and `split-shape-py` regions (named without their sentinel

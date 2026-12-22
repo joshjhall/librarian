@@ -5,8 +5,8 @@ Extracted from the sibling loc_engine.py in #1611, when that file passed the 500
 production-LOC py warning. The code moved here VERBATIM.
 
 WHY THIS IS A SIBLING MODULE AND NOT A SHARED LIBRARY: see loc_engine.py. The
-two copies of this file are pinned byte-for-byte by
-tests/validate-shared-scanner-sync.sh.
+`shared:` regions of the two copies are kept in sync by
+tests/validate-shared-scanner-sync.sh; text outside them is not compared.
 
 WHAT LIVES HERE: the shared `loc-attributes-py` region (named without its
 sentinel markers on purpose: the gate counts marker occurrences per file, so

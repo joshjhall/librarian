@@ -6,8 +6,8 @@ loc_engine.py: both entry files were over the 800 production-LOC py budget and
 could not be split until the sync gate learned multi-file pair members.
 
 WHY THIS IS A SIBLING MODULE AND NOT A SHARED LIBRARY: see loc_engine.py. The
-two copies of this file are pinned byte-for-byte by
-tests/validate-shared-scanner-sync.sh.
+`shared:` regions of the two copies are kept in sync by
+tests/validate-shared-scanner-sync.sh; text outside them is not compared.
 
 WHAT LIVES HERE: the shared `bloat-spec-py` and `bundle-seam-py` regions (named
 without their sentinel markers on purpose — the gate counts marker occurrences
