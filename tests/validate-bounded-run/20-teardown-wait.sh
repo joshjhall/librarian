@@ -262,9 +262,10 @@ test_watcher_stopped_after_ready_is_bounded() {
 # test_watcher_sleep_is_reaped covers only the fast path, and a fixed `sleep 2`
 # cannot be counted by a unique value. So a PATH-stub `sleep` logs its own pid
 # and args, then execs the real sleep in place. The subject runs the real sleep
-# by absolute path, so only the watcher's sleeps are logged. It also lingers
-# 0.5s on TERM: a subject that dies at once lets the teardown KILL the stub
-# before it has logged anything, and the case would assert nothing.
+# by absolute path, so only the watcher's sleeps are logged. On TERM it waits
+# for the escalation's log line: a subject that dies at once lets the teardown
+# KILL the stub before it has logged anything, and the case would assert
+# nothing. The 3s bound leaves the subject time to arm its TERM trap.
 #
 # MUTATION-VERIFIED: a watcher trap of `exit 0`, with no KILL of `$s`, leaves the
 # escalation sleep alive here.
@@ -282,15 +283,11 @@ printf '%s %s\n' "\$\$" "\$*" >>'$stub/log'
 exec '$real_sleep' "\$@"
 STUB
     command chmod +x "$stub/sleep"
-    command cat >"$stub/subject" <<SUBJECT
-trap '"$real_sleep" 0.5; exit 1' TERM
-'$real_sleep' 30 &
-wait
-SUBJECT
+    write_lingering_subject "$stub/subject" "$real_sleep" "$stub/log" '[0-9]+ 2'
     out="$(outer_bound 30 "
         source '$BR'
         PATH='$stub':\$PATH
-        bounded_run 1 '$REAL_BASH' '$stub/subject'
+        bounded_run 3 '$REAL_BASH' '$stub/subject'
         printf 'rc=%s\\n' \"\$?\"
     ")"
     assert_contains "$out" "rc=124" "staging: the bound fired (got: $out)"

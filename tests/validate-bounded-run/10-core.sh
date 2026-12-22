@@ -254,8 +254,9 @@ test_watcher_sleep_is_reaped() {
 # PATH-stub `sleep` turns the escalation's `sleep 2` into 120s. The bug then
 # holds the call past the 30s outer bound, and a correct call never waits for
 # that sleep. The stub logs the escalation before it execs, and the subject
-# lingers 0.5s on TERM so the teardown cannot KILL the stub first. Without the
-# log, a renamed escalation sleep would pass here unseen.
+# waits for that line before it exits, so the teardown cannot KILL the stub
+# first. Without the log, a renamed escalation sleep would pass here unseen. The
+# 3s bound leaves the subject time to arm its TERM trap.
 #
 # MUTATION-VERIFIED: an untracked foreground `command sleep 2` in the
 # escalation stage makes this case hit the outer bound.
@@ -274,15 +275,11 @@ echo escalated >>'$stub/log'
 exec '$real_sleep' 120
 STUB
     command chmod +x "$stub/sleep"
-    command cat >"$stub/subject" <<SUBJECT
-trap '"$real_sleep" 0.5; exit 1' TERM
-'$real_sleep' 30 &
-wait
-SUBJECT
+    write_lingering_subject "$stub/subject" "$real_sleep" "$stub/log" escalated
     out="$(outer_bound 30 "
         source '$BR'
         PATH='$stub':\$PATH
-        bounded_run 1 '$REAL_BASH' '$stub/subject'
+        bounded_run 3 '$REAL_BASH' '$stub/subject'
         printf 'rc=%s\\n' \"\$?\"
     ")"
     assert_equals "escalated" "$(command cat "$stub/log" 2>/dev/null)" \

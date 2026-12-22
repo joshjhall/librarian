@@ -60,6 +60,30 @@ outer_bound() {
 
 have_outer_bound() { command -v timeout >/dev/null 2>&1; }
 
+# write_lingering_subject <file> <real-sleep> <log> <line> — write a subject that,
+# on TERM, exits only once <log> holds <line> (a grep -E whole-line pattern).
+# bounded_run's teardown KILLs the watcher's escalation sleep as soon as the
+# subject exits, so the subject has to outlive the stub's log write. A fixed
+# linger would be a bet on host load (#1558). The wait gives up after about 10s,
+# so a line that never comes fails the caller's staging assertion.
+write_lingering_subject() {
+    command cat >"$1" <<SUBJECT
+on_term() {
+    kill "\$bg" 2>/dev/null
+    i=0
+    while [ "\$i" -lt 100 ] && ! grep -Eqx '$4' '$3' 2>/dev/null; do
+        '$2' 0.1
+        i=\$((i + 1))
+    done
+    exit 1
+}
+trap on_term TERM
+'$2' 30 &
+bg=\$!
+wait
+SUBJECT
+}
+
 # --- Area fragments ---------------------------------------------------------
 
 # shellcheck source=tests/lib/fragments.sh
