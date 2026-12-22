@@ -137,6 +137,19 @@ test_the_newer_run_wins() {
     assert_equals "$solo stop" "$(val dir) $(val verdict)" "the later cycle wins over the later init"
 }
 
+# A restarted review supersedes the older clean one from its first moment.
+test_a_newer_unfinished_run_hides_an_older_clean_one() {
+    local solo
+    setup ""
+    cycle 1 stop
+    solo="$DIR"
+    init_dir golem-7
+    command touch -t 202601010000 "$solo/.scratch-stamp"
+    refused "holds no PR review cycle" "the newer run has only been init-ed"
+    command printf '%s\n' "$A" >"$DIR/attempt1.head"
+    refused "unfinished" "the newer run's first cycle is still going"
+}
+
 # refused <reason fragment> <label> — exit 1, the reason, and nothing to act on.
 refused() {
     evidence
@@ -344,6 +357,11 @@ test_train_checks_before_its_only_merge() {
     assert_file_contains "$TRAIN" "Never merge a dropped PR on the" "a link nobody can re-review is not merged"
     assert_file_contains "$TRAIN" "**Send it once, and again only after another Phase R rebase.**" "a re-poll does not restart the review"
     assert_file_contains "$TRAIN" "**Do not run the gate on a held PR while its golem is working.**" "a golem's own red CI does not drop its held PR"
+    local flat
+    flat="$(command tr -s ' \n' ' ' <"$TRAIN")"
+    assert_contains "$flat" 'means CI is still running, which is not a failure: hold the PR' "slow CI does not drop a PR"
+    assert_contains "$flat" 'still missing, unfinished or refused then will not appear by waiting: drop the PR' "an idle golem's PR is never held for good"
+    assert_contains "$flat" '**one at a time**, and land each before you rebase the next' "the train's own merges do not use up a PR's retries"
     assert_file_contains "$TRAIN" 'verify-text {N} "MERGE TRAIN REQUEST: ' "the request does not claim to be the operator"
     assert_file_contains "$TRAIN" "**Dropping a PR drops the rest of its chain:**" "a drop never orphans later links"
 }
@@ -400,6 +418,7 @@ run_test test_finds_the_last_cycle_of_either_id "evidence finds the last cycle, 
 run_test test_attempt_order_is_numeric "attempt 10 is later than 9"
 run_test test_reads_across_worktrees "the main checkout reads a worktree's evidence"
 run_test test_the_newer_run_wins "the last active of two runs wins"
+run_test test_a_newer_unfinished_run_hides_an_older_clean_one "a newer unfinished run hides an older clean one"
 run_test test_unfinished_or_stale_evidence_is_refused "unfinished or stale evidence is refused"
 run_test test_ambiguous_verdict_is_refused "an ambiguous verdict is refused"
 run_test test_foreign_or_missing_dir_is_refused "a foreign or missing dir is refused"

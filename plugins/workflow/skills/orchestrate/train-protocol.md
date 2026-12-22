@@ -126,7 +126,8 @@ authorization** layered over the existing pieces: the order is computed by
 1. **Bound CI cost.** A force-push after a rebase replays CI. The repo's own CI
    may run less than the full matrix (path filters, tiering), but the train
    never waives a check itself (`merge-protocol.md` § *CI-subset policy*). Run
-   the CI waits of a wave at the same time.
+   the CI waits of a wave at the same time, except for PRs that had to be rebased
+   because they were `behind`: those go one at a time (§ *The merge gate*).
 
    Merging is the level-aware routine gate (auto at L3–L4 after green CI + clean
    review; human-authorized at L1–L2 — see `orchestrate/autonomy-levels.md`).
@@ -179,6 +180,14 @@ of it. Leave them open, and report each with the reason.
    here, then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run
    first*) and pass its output as a second `--ci-out`.
 
+   **Only a pass or a failed check goes on to the next step.** On anything else,
+   read the PR's head again first, and start over if it moved. If it did not:
+   exit `8` of `ci-wait.sh` (L1–L2) asks the human whether to extend, as
+   `ship-issue/ci-monitor-protocol.md` says. Exit `9` of either script means CI
+   is still running, which is not a failure: hold the PR, land the others, and
+   wait again on the next re-poll. If nothing else is left to land, report it as
+   still pending. Any other exit drops the PR with its message.
+
 1. **Check both on that head:**
 
    ```bash
@@ -203,8 +212,10 @@ of it. Leave them open, and report each with the reason.
    out `--delete-branch`. If the pin is refused, the head moved: start over. If
    the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
    it, push with the `armed`-chained command in § *Drive the loop* (Phase R never
-   pushes), and start over with `--rebased origin/{base}`. If it is `behind`
-   again after that, drop the PR and report it.
+   pushes), and start over with `--rebased origin/{base}`. Take such PRs **one at
+   a time**, and land each before you rebase the next: every merge puts the
+   others `behind` again. Drop a PR that is still `behind` after the
+   `max_attempts=` rebases that `classify` prints.
 
    **Never enable auto-merge here.** The forge would do the merge, and it cannot
    run this check. The one exception is a native merge queue, which accepts
@@ -239,9 +250,9 @@ reason. Once it is delivered, hold that chain and keep landing the others.
 **Do not run the gate on a held PR while its golem is working.** The review may
 push fixes, so the head, its CI and its evidence are all still moving, and a red
 CI run may be one the golem is about to repair. An open background item counts as
-working. Once the golem is idle, run the gate again from step 1. If it still
-refuses then, for a `ci-*` or a `review-*` reason, drop the PR and report what
-the gate said.
+working. Once the golem is idle, run the gate again from step 1. A review that is
+still missing, unfinished or refused then will not appear by waiting: drop the PR
+and report what the gate said.
 
 Drop it too when the golem's session is gone, or runs in a container (its own
 `$HOME`, so its evidence is unreachable here). Never merge a dropped PR on the
