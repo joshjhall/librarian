@@ -95,6 +95,8 @@ test_armed_gitlab_needs_both_fields() {
     for row in '0 unarmed|{"state":"opened","merge_when_pipeline_succeeds":false}' \
         '1 armed|{"state":"opened","merge_when_pipeline_succeeds":true}' \
         '1 merged|{"state":"merged","merge_when_pipeline_succeeds":false}' \
+        '0 unarmed|{"state":"closed","merge_when_pipeline_succeeds":false}' \
+        '3 |{"state":"locked","merge_when_pipeline_succeeds":false}' \
         '3 |{"state":"opened"}' \
         '3 |{"merge_when_pipeline_succeeds":false}' \
         '3 |{"iid":7}'; do

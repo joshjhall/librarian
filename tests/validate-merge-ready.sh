@@ -193,11 +193,12 @@ test_unreadable_evidence_is_exit_3() {
 }
 
 # The evidence is these two scripts' stdout, so read what their own emit prints.
-# produce <script> — what that script's own emit prints for a pass on $A.
+# produce <script> [required_n] [source] — what that script's own emit prints for
+# a pass on $A.
 produce() {
     (
         # shellcheck disable=SC2034  # read by the sliced emit
-        verdict=- elapsed=7 ext_used=0 ceiling=45 source=checks head="$A" required_n=0 count=2
+        verdict=- elapsed=7 ext_used=0 ceiling=45 source="${3:-checks}" head="$A" required_n="${2:-0}" count=2
         elapsed() { command printf 7; }
         eval "$(command sed -n '/^emit() {/,/^}/p' "$REPO_ROOT/plugins/workflow/scripts/$1.sh")"
         emit pass reused 1 0
@@ -211,6 +212,13 @@ test_reads_the_real_producers() {
         run --head "$A" --verdict stop
         assert_equals "0 true" "$RC $(val ready)" "$s.sh output is readable evidence"
     done
+    produce ci-wait 1 checks >"$CI"
+    run --head "$A" --verdict stop
+    assert_equals "0 true" "$RC $(val ready)" "ci-wait.sh saw the required check"
+    produce ci-wait 1 actions >"$CI"
+    run --head "$A" --verdict stop
+    assert_equals "1 ci-required-unverified" "$RC $(val reasons)" "ci-wait.sh's own unverified spelling"
+    produce ci-wait >"$CI"
     produce ci-full-run >"$CI.full"
     run --head "$A" --verdict stop --ci-out "$CI.full"
     assert_equals "0 true" "$RC $(val ready)" "ci-full-run.sh output beside a waiter's"

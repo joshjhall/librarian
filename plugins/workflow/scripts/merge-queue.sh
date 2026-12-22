@@ -897,11 +897,12 @@ armed_gitlab() {
     local out
     out="$(command glab api "projects/:id/merge_requests/$1" 2>/dev/null)" || return 1
     # `unarmed` needs both fields read: a 200 with some other body (a proxy page)
-    # is an unread MR, and `armed` would call it safe to push to.
+    # is an unread MR, and `armed` would call it safe to push to. The state must
+    # also be a known one: GitLab's `locked` is a merge in progress.
     case "$(json_field "$out" state):$(json_field "$out" merge_when_pipeline_succeeds)" in
         merged:*) printf 'merged' ;;
         ?*:true) printf 'armed' ;;
-        ?*:false) printf 'unarmed' ;;
+        opened:false | closed:false) printf 'unarmed' ;;
         *) return 1 ;;
     esac
 }
