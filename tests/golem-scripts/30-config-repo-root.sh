@@ -171,6 +171,170 @@ test_config_repo_root_relative_super_root() {
         "repo_root absolutizes a relative --show-superproject-working-tree via command pwd"
 }
 
+# Old git (#1551): below 2.31, rev-parse echoes the unknown --path-format option and
+# exits 0, so repo_root used to return `<cwd>/--path-format=absolute` in a plain
+# repo and two lines in a submodule, both at exit 0, and callers placed worktrees
+# there. It must fail, name the cause, and print nothing on stdout. The non-repo
+# row pins that the ordinary diagnostic is not mislabelled as an old git.
+test_config_repo_root_rejects_git_without_path_format() {
+    local sb sub where out err rc have_sub=1
+    new_sandbox sb
+    new_sandbox sub
+    write_old_git_stub "$sb/bin" || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sub" -c user.name=T -c user.email=t@example.com \
+        -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
+    if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$sb" -c protocol.file.allow=always \
+        submodule add -q "$sub" mod 2>/dev/null; then
+        have_sub=0
+    fi
+    command mkdir -p "$WORKDIR/nogit-1551"
+    for where in "$sb" "$sb/mod" "$WORKDIR/nogit-1551"; do
+        # Only the submodule row needs the submodule; the others always run.
+        [ "$where" != "$sb/mod" ] || [ "$have_sub" -eq 1 ] || continue
+        rc=0
+        out="$(cd "$where" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+                GIT_CEILING_DIRECTORIES="$WORKDIR" PATH="$sb/bin:$PATH" \
+                "$REAL_BASH" -c '. "$1"; repo_root' _ "$CONFIG" 2>"$sb/err")" || rc=$?
+        err="$(command cat "$sb/err")"
+        assert_exit 1 "$rc" "repo_root exits 1 on an old git (${where#"$WORKDIR"/})"
+        assert_output_empty "$out" "repo_root prints no path on an old git (${where#"$WORKDIR"/})"
+        case "$where" in
+            */nogit-1551)
+                assert_contains "$err" "not inside a git repository" \
+                    "outside a repo the ordinary diagnostic still applies"
+                ;;
+            *)
+                assert_contains "$err" "needs git >= 2.31" \
+                    "the error names the required git version (${where#"$WORKDIR"/})"
+                ;;
+        esac
+    done
+    # Report the missing row, but never let the skip hide a failure above.
+    if [ "$have_sub" -eq 0 ] && [ "$TEST_STATUS" != "failed" ]; then
+        skip_test "git submodule add unavailable: the submodule row did not run"
+    fi
+}
+
+# Every script that prints its OWN cause when repo_root fails (#1551). Most discard
+# repo_root's stderr, so the version requirement has to survive in their message:
+# "not inside a git repository" alone is false on an old git. Two review rounds each
+# found sites the previous grep missed, hence one table run against the stub plus
+# the source sweep below, which fails on a new site that omits the clause. Rows are
+# `<exit code> <script> <args>`; main-index-lock-check exits 0 by contract and
+# reports the failure as verdict=unavailable.
+test_repo_root_callers_name_the_git_version() {
+    local sb want row out rc hits
+    new_sandbox sb
+    write_old_git_stub "$sb/bin" || return 1
+    while read -r want row; do
+        # shellcheck disable=SC2086 # each row is a script name plus its arguments
+        set -- $row
+        rc=0
+        out="$(cd "$sb" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+                HOME="$sb" PATH="$sb/bin:$PATH" \
+                "$REAL_BASH" "$SCRIPTS/$1" "${@:2}" 2>&1)" || rc=$?
+        assert_exit "$want" "$rc" "$row exits $want on an old git"
+        assert_contains "$out" "git is older than 2.31" "$row names the git version"
+    done <<EOF
+0 main-index-lock-check.sh
+3 tracks-runbook.sh render
+3 seed-worktree-trust.sh $sb/.worktrees/issue-1 $sb/claude.json
+1 golem-work.sh register bash probe --golem golem-1
+1 golem-work.sh finish work-1-ab --golem golem-1
+1 golem-work.sh list --golem golem-1
+1 golem-inbox.sh answer golem-x gate-1-ab yes
+1 golem-inbox.sh state golem-x gate-1-ab
+1 golem-inbox.sh consume golem-x gate-1-ab
+1 golem-inbox.sh peek golem-x
+2 golem-handoff-relaunch.sh check 1
+EOF
+    # Match the phrase, not the command printing it: some sites report through a
+    # helper. Two lines are exempt because they are true on an old git: config.sh's
+    # own runs only after the old-git check passed, and merge-queue.sh's follows a
+    # rev-parse without --path-format.
+    hits="$(command grep -nE '(inside|in) a git repo' "$SCRIPTS"/*.sh |
+        command grep -v -e ':[[:space:]]*#' || true)"
+    assert_contains "$hits" 'unavailable "not inside a git repo' "control: the sweep sees a message sent through a helper"
+    hits="$(command printf '%s\n' "$hits" |
+        command grep -v -e 'older than 2.31' -e 'echo "repo-root: ' \
+            -e 'merge-queue.sh:.*--git-common-dir .*die "not in a git repository"' || true)"
+    assert_equals "" "$hits" "no script blames a missing repository without naming the git version"
+}
+
+# golem-launch.sh falls back to the cwd when there is no repo root. On an old git
+# that ran inside a repo too, so from a subdirectory `print` emitted a pasteable
+# launch line for the wrong worktree and session at exit 0 (#1551). The other two
+# runs are controls: the real git prints the root's line from the same directory,
+# and outside any repo the cwd fallback survives even on the old git.
+test_golem_launch_refuses_cwd_fallback_on_old_git() {
+    local sb nogit where path out err rc cmd
+    new_sandbox sb
+    write_old_git_stub "$sb/bin" || return 1
+    command mkdir -p "$sb/sub"
+    nogit="$(command mktemp -d "$WORKDIR/nogit-launch.XXXXXX")" || return 1
+    for cmd in "print 1" "launch 1" preflight "plugin-dir check"; do
+        rc=0
+        # shellcheck disable=SC2086 # a subcommand plus its argument
+        out="$(_launch_in "$sb/sub" "$sb/bin:$PATH" "$sb" $cmd 2>"$sb/err")" || rc=$?
+        err="$(command cat "$sb/err")"
+        assert_exit 1 "$rc" "golem-launch $cmd refuses on an old git"
+        assert_contains "$err" "needs git >= 2.31" "golem-launch $cmd names the required git version"
+        assert_not_contains "$out" "new-session" "golem-launch $cmd prints no launch line on an old git"
+    done
+    while IFS='|' read -r where path; do
+        rc=0
+        out="$(_launch_in "$where" "$path" "$sb" print 1 2>/dev/null)" || rc=$?
+        assert_exit 0 "$rc" "control: print succeeds from $where"
+        [ "$where" = "$nogit" ] || where="$sb"
+        assert_contains "$out" "$where/.worktrees/issue-1" "control: print targets $where"
+    done <<EOF
+$sb/sub|$PATH
+$nogit|$sb/bin:$PATH
+EOF
+}
+
+# _launch_in <cwd> <PATH> <home> <args...> — golem-launch.sh with its plugin and
+# version guards off, so only the root resolution decides the outcome.
+_launch_in() {
+    local cwd="$1" path="$2" home="$3"
+    shift 3
+    (cd "$cwd" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$home" PATH="$path" GIT_CEILING_DIRECTORIES="$WORKDIR" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            GOLEM_SKIP_VERSION_CHECK=1 GOLEM_SKIP_PLUGIN_CHECK=1 \
+            "$REAL_BASH" "$SCRIPTS/golem-launch.sh" "$@")
+}
+
+# The harm behind #1551: worktree-new.sh stops on an old git only because `set -e`
+# sees repo_root fail, so pin the outcome. No worktree, and the cause is named. The
+# second run, on the real git, is the control: the same call does create one.
+test_worktree_new_creates_nothing_on_old_git() {
+    local sb out rc=0
+    new_sandbox sb
+    write_old_git_stub "$sb/bin" || return 1
+    out="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV HOME="$sb" PATH="$sb/bin:$PATH" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_BASE_REF=HEAD \
+            "$REAL_BASH" "$SCRIPTS/worktree-new.sh" 1 2>&1)" || rc=$?
+    assert_exit 1 "$rc" "worktree-new refuses on an old git"
+    assert_contains "$out" "needs git >= 2.31" "worktree-new names the required git version"
+    assert_equals "" "$(cd "$sb" && command ls -d .worktrees/issue-1 ./--path-format* 2>/dev/null || true)" \
+        "no worktree dir is created, real or bogus"
+    rc=0
+    out="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV HOME="$sb" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_BASE_REF=HEAD \
+            "$REAL_BASH" "$SCRIPTS/worktree-new.sh" 1 2>&1)" || rc=$?
+    assert_exit 0 "$rc" "control: the same call succeeds on the real git"
+    assert_equals ".worktrees/issue-1" "$(cd "$sb" && command ls -d .worktrees/issue-1 2>/dev/null || true)" \
+        "control: the real git creates the worktree"
+}
+
 # Security regression (#279): repo_root() scrubs git's hook-exported environment
 # for its own rev-parse, so a tainted GIT_DIR/GIT_COMMON_DIR (as leaks in from a
 # git hook or a wrapper forwarding the environment) cannot pin the resolved root

@@ -88,7 +88,7 @@ if [ -z "$repo" ]; then
     script_dir="$(cd "${BASH_SOURCE[0]%/*}" && pwd)" || unavailable "cannot resolve script dir"
     # shellcheck source=./config.sh
     . "$script_dir/config.sh" || unavailable "cannot source config.sh"
-    repo="$(repo_root 2>/dev/null)" || unavailable "not inside a git repository"
+    repo="$(repo_root 2>/dev/null)" || unavailable "not inside a git repository, or git is older than 2.31"
 fi
 
 gitdir="$repo/.git"

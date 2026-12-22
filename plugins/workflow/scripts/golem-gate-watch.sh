@@ -503,13 +503,16 @@ _bare_golem() {
 #      dirname(git-common-dir). In a plain repo it equals (1); inside a
 #      submodule it is `<super>/.git/modules`, so a solo golem there stamps a
 #      key that prints QUALIFIED although the golem is ours.
-# Either may be absent (no git, no root); an empty output means no key is
-# provably local, and feed_snapshot_live then surfaces every qualified gate.
+# Either may be absent (no git, no root, a git too old for --path-format, whose
+# echoed option would otherwise be hashed into a bogus key, #1551); an empty
+# output means no key is provably local, and feed_snapshot_live then surfaces
+# every qualified gate.
 _local_repo_keys() {
     local common
     golem_repo_id 2>/dev/null || true
     common="$(_repo_root_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
     [ -n "$common" ] || return 0
+    _git_path_answer_ok "$common" 2>/dev/null || return 0
     golem_repo_id "$("$DIRNAME" "$common")" 2>/dev/null || true
 }
 
@@ -1390,6 +1393,10 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
 
     status_dir="$(resolve_status_dir || true)"
     feed="${status_dir:+$status_dir/feed.jsonl}"
+    # On a git too old to name the root, every mode would otherwise print nothing,
+    # which reads as "no gates open" (#1551). Said once here, not per sweep.
+    [ -n "$status_dir" ] || git_answers_path_format 2>/dev/null ||
+        command echo "golem-gate-watch: git is older than 2.31, so the repo root cannot be resolved: gates and liveness are NOT being reported" >&2
     # The owner lookup's cache fallback reads the same status dir; resolve it
     # once here instead of once per golem per poll.
     OWNER_STATUS_DIR="${OWNER_STATUS_DIR:-$status_dir}"

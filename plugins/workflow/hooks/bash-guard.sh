@@ -273,13 +273,14 @@ _emit_deny_reason() {
 #
 # Deliberately NOT `rev-parse --path-format=absolute`, despite that flag reading
 # cleaner and having precedent elsewhere in this repo (config.sh,
-# golem-event-listener.py). It requires git >= 2.31, and on an older git it does
-# not degrade to a relative path — it FAILS, yielding "" and thus a permanent
-# silent fail-open. A guard that quietly stops guarding on an old git is the one
-# outcome worth extra lines to avoid, and this hook's whole point is running
-# identically on host / bare-linux / container / base macOS. So absolutize the
-# way the sibling worktree-guard.sh does: `cd` into the answer and `pwd`, which
-# works on every git and needs no version gate.
+# golem-event-listener.py). It requires git >= 2.31, and on an older git it
+# neither degrades to a relative path nor fails: rev-parse ECHOES the unknown
+# option and exits 0 (measured on 2.30.9, #1551), so the `cd` below would fail and
+# yield "", a permanent silent fail-open. A guard that quietly stops guarding on
+# an old git is the one outcome worth extra lines to avoid, and this hook's whole
+# point is running identically on host / bare-linux / container / base macOS. So
+# absolutize the way the sibling worktree-guard.sh does: `cd` into the answer and
+# `pwd`, which works on every git and needs no version gate.
 _abs_git_dir() {
     _agd_raw="$(git -C "$1" rev-parse "$2" 2>/dev/null || true)"
     [ -n "$_agd_raw" ] || return 0

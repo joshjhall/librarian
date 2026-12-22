@@ -95,7 +95,7 @@ fi
 # refused (issue #242). repo_root() has no such dependence.
 repo_root="$(repo_root 2>/dev/null || true)"
 if [ -z "$repo_root" ]; then
-    command echo "seed-worktree-trust: refusing trust seed — not inside a git repository" >&2
+    command echo "seed-worktree-trust: refusing trust seed — not inside a git repository, or git is older than 2.31" >&2
     exit 3
 fi
 

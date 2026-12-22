@@ -62,6 +62,8 @@ source "$SCRIPT_DIR/lib/harness.sh"
 # suite is an ENTRY POINT, so it sources the helper itself.
 # shellcheck source=tests/lib/free-port.sh
 source "$SCRIPT_DIR/lib/free-port.sh"
+# shellcheck source=tests/lib/old-git-stub.sh
+source "$SCRIPT_DIR/lib/old-git-stub.sh"
 
 # Keep the real allocator under a second name so the contention test below can
 # shadow free_port and still delegate to it for the second, genuinely-free port.
@@ -350,6 +352,34 @@ test_repo_key_preserved_in_merged_feed() {
         assert_equals "false" "$(command printf '%s\n' "$feed" | jq -s --arg g "$g" '.[] | select(.golem == $g) | has("repo")')" \
             "$g: an empty-after-sanitizing or non-string repo is dropped, not invented"
     done
+}
+
+# Old git (#1551): rev-parse echoes --path-format at exit 0. From a linked worktree
+# the listener used to write the feed under a RELATIVE dir whose name was the echoed
+# option plus a newline. It must warn and take its documented cwd fallback.
+test_old_git_feed_falls_back_to_cwd() {
+    if python_unavailable || curl_unavailable; then
+        skip_test "python3>=3.11 / curl not available"
+        return 0
+    fi
+    local dir wt
+    new_sandbox dir
+    wt="$dir/linked"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$dir" -c user.name=T -c user.email=t@example.com \
+        -c commit.gpgsign=false commit -q --allow-empty -m seed || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$dir" worktree add -q "$wt" 2>/dev/null || return 1
+    write_old_git_stub "$dir/bin" || return 1
+    PATH="$dir/bin:$PATH" with_free_port "$PORT_ATTEMPTS" start_listener "$wt" || {
+        _fail "$(_port_attempts_msg)"
+        return 1
+    }
+    assert_equals "204" "$(post "$FREE_PORT" "/" '{"golem":"golem-5","event":"gate","message":"m"}')" \
+        "POST gate → 204 under an old git"
+    stop_listener
+    assert_file_contains "$wt/listener.log" "needs git >= 2.31" "the listener names the too-old git"
+    assert_contains "$(feed_of "$wt")" '"golem-5"' "the feed falls back to the listener's cwd"
 }
 
 # Normalization: no `ts` re-stamped; absent `event` defaults to gate; a JSON
@@ -726,6 +756,7 @@ run_test test_prereqs "prerequisites: python3>=3.11 + curl + files present"
 run_test test_post_gate_surfaces_via_gatewatch "gate POST → feed → gate-watch --once surfaces it (AC1/AC3)"
 run_test test_post_escalation_preserves_kind "escalation POST keeps its kind in the feed"
 run_test test_repo_key_preserved_in_merged_feed "repo key: two repos' golem-16 keep distinct repo in the merged feed (#1467)"
+run_test test_old_git_feed_falls_back_to_cwd "a git without --path-format: warned, feed falls back to the cwd (#1551)"
 run_test test_normalization_defaults "normalization: absent ts re-stamped, absent event → gate, null message → default"
 run_test test_malformed_ts_does_not_blank_floor "malformed client ts re-stamped — does not blank the BLOCKED floor (correctness#2)"
 run_test test_orphan_sentinel_not_appended "orphan golem-? ACKed but not appended"

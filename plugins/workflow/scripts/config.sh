@@ -635,7 +635,7 @@ golem_list_sessions() {
     fi
     if [ -z "$root" ]; then
         # Loud, not empty-and-quiet: listing nothing here reads as "no golems".
-        command echo "config.sh: golem_list_sessions cannot resolve the repo root (is git on PATH?); listing no golem sessions (#1357)" >&2
+        command echo "config.sh: golem_list_sessions cannot resolve the repo root (is git >= 2.31 on PATH?); listing no golem sessions (#1357)" >&2
         return 1
     fi
     prefix="$(golem_session_name 0 "$root")" || return 1
@@ -795,6 +795,24 @@ _repo_root_git() {
     fi
 }
 
+# _git_path_answer_ok <answer> — 0 when <answer>, the output of one
+# `rev-parse --path-format=absolute <probe>`, is usable; 1 plus an actionable
+# stderr line when it came from a git that lacks the option (#1551). rev-parse
+# ECHOES an option it does not know and still exits 0, so on git < 2.31 the
+# answer is `--path-format=absolute`, then the real (possibly relative) answer on
+# a second line. Status alone therefore cannot catch it. Empty is ok: it means
+# "not a repo" / "not a submodule", which each caller judges itself. Pure bash, so
+# it holds under the stripped PATH the gate-watch readers run with.
+_git_path_answer_ok() {
+    case "$1" in
+        --path-format* | *$'\n'*)
+            command echo "git too old: 'git rev-parse --path-format' is unsupported (needs git >= 2.31); cannot resolve the repo root" >&2
+            return 1
+            ;;
+    esac
+    return 0
+}
+
 # repo_root — print the main checkout's root directory, bare-repo-safe.
 #
 # `git rev-parse --show-toplevel` ABORTS in a bare repository (the worktree-host
@@ -804,7 +822,7 @@ _repo_root_git() {
 # common dir), which is what the scripts want.
 #
 # Prints the absolute root on stdout and returns 0; prints nothing and returns 1
-# when not inside a git repository.
+# when not inside a git repository, or when git is too old to answer (#1551).
 repo_root() {
     local super_root common_dir
     # Submodule case: when these scripts run from inside a git SUBMODULE working
@@ -825,6 +843,7 @@ repo_root() {
     super_root="$(
         _repo_root_git rev-parse --path-format=absolute --show-superproject-working-tree 2>/dev/null || true
     )"
+    _git_path_answer_ok "$super_root" || return 1
     if [ -n "$super_root" ]; then
         # --path-format=absolute should guarantee absolute, but stay defensive
         # (mirrors the common-dir arm below).
@@ -868,6 +887,7 @@ repo_root() {
     common_dir="$(
         _repo_root_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true
     )"
+    _git_path_answer_ok "$common_dir" || return 1
     if [ -z "$common_dir" ]; then
         command echo "repo-root: not inside a git repository" >&2
         return 1
@@ -883,4 +903,23 @@ repo_root() {
     # the empty string; GNU dirname returns "/" there, so fall back to "/".
     local parent="${common_dir%/*}"
     command echo "${parent:-/}"
+}
+
+# git_answers_path_format — 0 unless the git on PATH lacks `--path-format`; then 1
+# plus _git_path_answer_ok's stderr line. Tells apart repo_root's two failures
+# (#1551): "not a repo", where a caller may have a sane fallback, and "git too
+# old", where the cwd may well be inside a repo and any fallback is a guess.
+git_answers_path_format() {
+    _git_path_answer_ok "$(
+        _repo_root_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true
+    )"
+}
+
+# repo_root_or_cwd — repo_root, falling back to the cwd OUTSIDE a repo only. On a
+# git too old to answer it fails like repo_root: from a repo subdirectory the cwd
+# is a wrong root that looks right (#1551).
+repo_root_or_cwd() {
+    repo_root && return 0
+    git_answers_path_format 2>/dev/null || return 1
+    command pwd
 }

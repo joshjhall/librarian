@@ -308,6 +308,7 @@ work_status_dir_for_worktree() {
     [ -n "$wt" ] || return 1
     gitdir="$("$GIT" -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     [ -n "$gitdir" ] || return 1
+    _git_path_answer_ok "$gitdir" || return 1
     root="$("$DIRNAME" "$gitdir")"
     [ -n "$root" ] || return 1
     golem_join_status_dir "$root"
@@ -743,7 +744,7 @@ cmd_register() {
 
     local registry status_dir ts epoch rand id
     registry="$(work_path_for "$golem")" || {
-        command echo "golem-work register: not inside a git repository" >&2
+        command echo "golem-work register: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
     status_dir="$("$DIRNAME" "$registry")"
@@ -863,7 +864,7 @@ cmd_complete() {
 
     local registry status_dir ts
     registry="$(work_path_for "$golem")" || {
-        command echo "golem-work finish: not inside a git repository" >&2
+        command echo "golem-work finish: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
     status_dir="$("$DIRNAME" "$registry")"
@@ -992,7 +993,7 @@ cmd_list() {
     # overrides rather than overriding them.
     if [ -n "$worktree" ]; then
         work_observe_target "$worktree" || {
-            command echo "golem-work list: '$worktree' is not a golem worktree in a git repository" >&2
+            command echo "golem-work list: '$worktree' is not a golem worktree in a git repository, or git is older than 2.31" >&2
             return 2
         }
         [ -n "$golem" ] || golem="$WORK_OBS_GOLEM"
@@ -1003,7 +1004,10 @@ cmd_list() {
         return 2
     }
     local registry
-    registry="$(work_path_for "$golem" "$status_dir")" || return 1
+    registry="$(work_path_for "$golem" "$status_dir")" || {
+        command echo "golem-work list: not inside a git repository, or git is older than 2.31" >&2
+        return 1
+    }
     work_open_reaped "$registry"
     return 0
 }

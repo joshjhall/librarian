@@ -440,7 +440,7 @@ done
 if [ -z "$STATUS_DIR" ]; then
     root="$(repo_root 2>/dev/null || true)"
     if [ -z "$root" ]; then
-        command echo "tracks-runbook: not inside a git repository (and no --status-dir given)" >&2
+        command echo "tracks-runbook: not inside a git repository, or git is older than 2.31 (and no --status-dir given)" >&2
         exit 3
     fi
     STATUS_DIR="$(golem_join_status_dir "$root")"

@@ -610,6 +610,37 @@ test_work_observer_reads_subject_across_both_knobs() {
     assert_equals "1" "$RUN_OUT" "an ABSOLUTE GOLEM_STATUS_DIR is honored, not joined onto a root"
 }
 
+# Old git (#1551): --path-format is echoed back at exit 0. The observer used to fail
+# only because `dirname` happened to reject the echoed `--` option; it must refuse
+# the answer itself and say why.
+test_work_observer_rejects_git_without_path_format() {
+    local sb wt out err rc=0
+    new_sandbox sb
+    wt="$(make_golem_worktree "$sb" 42 .worktrees)" || {
+        skip_test "git worktree add unavailable"
+        return 0
+    }
+    write_old_git_stub "$sb/bin" || return 1
+    out="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" PATH="$sb/bin:$PATH" GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            "$REAL_BASH" "$WORK" count --worktree "$wt" 2>"$sb/err")" || rc=$?
+    err="$(command cat "$sb/err")"
+    assert_exit 0 "$rc" "count stays fail-soft on an old git"
+    assert_equals "0" "$out" "count still prints an integer, which its consumers read"
+    assert_contains "$err" "needs git >= 2.31" "the observer names the too-old git"
+    assert_not_contains "$err" "dirname" "the echoed option never reaches dirname"
+    rc=0
+    err="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" PATH="$sb/bin:$PATH" GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_STATUS_DIR=.worktrees/.status \
+            "$REAL_BASH" "$WORK" list --worktree "$wt" 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "list refuses a worktree an old git cannot resolve"
+    assert_contains "$err" "git is older than 2.31" "list does not blame only the worktree"
+}
+
 # The round trip through the REAL writer, rather than a planted fixture: a golem
 # registers from inside its worktree, and an observer elsewhere reads it. This is
 # the only case that proves the writer's resolution and the reader's resolution

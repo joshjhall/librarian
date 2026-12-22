@@ -147,6 +147,7 @@
 # Exit codes:
 #   0  success (preflight: rules present in at least one scope; launch: started)
 #   1  launch: `tmux new-session` itself failed (any token file is removed)
+#      any subcommand that needs the repo root: git is older than 2.31 (#1551)
 #   2  usage error
 #   3  preflight: launch rules MISSING in both scopes (actionable, not opaque);
 #      launch: plugin version skew detected (running helper != active install),
@@ -206,9 +207,10 @@ settings_has_rules() {
 }
 
 # resolve_settings_paths — set SETTINGS_ROOT / PROJ_SETTINGS / GLOBAL_SETTINGS,
-# the two scopes BOTH preflight checks read, so they can never drift apart.
+# the two scopes BOTH preflight checks read, so they can never drift apart. Exits
+# on a git too old to name the root (#1551): `launch` runs preflight `|| true`.
 resolve_settings_paths() {
-    SETTINGS_ROOT="$(repo_root)" || SETTINGS_ROOT="$(command pwd)"
+    SETTINGS_ROOT="$(repo_root_or_cwd)" || exit 1
     PROJ_SETTINGS="$SETTINGS_ROOT/${CLAUDE_PROJECT_SETTINGS:-.claude/settings.local.json}"
     GLOBAL_SETTINGS="${CLAUDE_GLOBAL_SETTINGS:-${HOME:-}/.claude/settings.json}"
 }
@@ -678,7 +680,7 @@ parse_level_flag() {
 # one definition (one source of truth for the launch shape).
 launch_line() {
     local n="$1" level="$2" root wt
-    root="$(repo_root)" || root="$(command pwd)"
+    root="$(repo_root_or_cwd)" || return 1
     wt="$root/$GOLEM_WORKTREE_DIR/issue-$n"
     # ONE standalone new-session, matching Bash(tmux new-session:*). The chained
     # `;` second prompt is the resume backstop (NOT `&&`); see orchestrate
@@ -779,7 +781,7 @@ case "$cmd" in
         check_version_skew print
         check_plugin_resolvable print
         if ! launch_line "$N" "$LEVEL"; then
-            command echo "golem-launch: could not build golem-$N's launch line (tmux session name underivable, #1357)" >&2
+            command echo "golem-launch: could not build golem-$N's launch line (repo root or tmux session name underivable, #1357)" >&2
             exit 1
         fi
         command echo ""
@@ -810,7 +812,7 @@ case "$cmd" in
         # classifier denial. Continue on exit 3 so a host that authorizes
         # allow-once (without persisting the rule) can still proceed this run.
         preflight || true
-        root="$(repo_root)" || root="$(command pwd)"
+        root="$(repo_root_or_cwd)" || exit 1
         wt="$root/$GOLEM_WORKTREE_DIR/issue-$N"
         if [ ! -d "$wt" ]; then
             command echo "golem-launch: worktree $wt missing — run worktree-new.sh $N first" >&2
