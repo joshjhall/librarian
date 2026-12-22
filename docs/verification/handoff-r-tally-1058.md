@@ -41,6 +41,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1551 | 180768                      | 103            | 3   | state file, tally, review protocol  |
 | 2026-12-22 | #1332 | 193724                      | 110            | 3   | skills, state, plan, diff, CI data  |
 | 2026-12-22 | #1332 | 258456                      | 147            | 4   | skills, state, plan, diff, reviews  |
+| 2026-12-22 | #1332 | 203371                      | 116            | 4   | state, ship protocols, tally, diff  |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
