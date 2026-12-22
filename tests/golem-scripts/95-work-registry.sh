@@ -614,7 +614,7 @@ test_work_observer_reads_subject_across_both_knobs() {
 # only because `dirname` happened to reject the echoed `--` option; it must refuse
 # the answer itself and say why.
 test_work_observer_rejects_git_without_path_format() {
-    local sb wt out
+    local sb wt out err rc=0
     new_sandbox sb
     wt="$(make_golem_worktree "$sb" 42 .worktrees)" || {
         skip_test "git worktree add unavailable"
@@ -625,9 +625,12 @@ test_work_observer_rejects_git_without_path_format() {
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
             HOME="$sb" PATH="$sb/bin:$PATH" GOLEM_WORKTREE_DIR=.worktrees \
             GOLEM_STATUS_DIR=.worktrees/.status \
-            "$REAL_BASH" "$WORK" count --worktree "$wt" 2>&1)" || true
-    assert_contains "$out" "needs git >= 2.31" "the observer names the too-old git"
-    assert_not_contains "$out" "dirname" "the echoed option never reaches dirname"
+            "$REAL_BASH" "$WORK" count --worktree "$wt" 2>"$sb/err")" || rc=$?
+    err="$(command cat "$sb/err")"
+    assert_exit 0 "$rc" "count stays fail-soft on an old git"
+    assert_equals "0" "$out" "count still prints an integer, which its consumers read"
+    assert_contains "$err" "needs git >= 2.31" "the observer names the too-old git"
+    assert_not_contains "$err" "dirname" "the echoed option never reaches dirname"
 }
 
 # The round trip through the REAL writer, rather than a planted fixture: a golem
