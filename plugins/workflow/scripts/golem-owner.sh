@@ -241,10 +241,11 @@ owner_log_override() {
 # lookup. Every lookup hides repo_root's error, so when git is missing, predates
 # --path-format or cannot read the repo, each golem reads as absent (#1554).
 # Outside a repo there is nothing to own, but that must be git's own answer, not
-# an empty one. A repo with a damaged .git gets that same answer, so a .git in any
-# parent directory also counts as "cannot look".
+# an empty one. A damaged repo gets that same answer, so a .git in any parent
+# directory also counts as "cannot look", and so does a damaged bare repo: any two
+# of the three entries git requires, since the damage may be the third one missing.
 _owner_can_look() {
-    local err d
+    local err d e n
     repo_root >/dev/null 2>&1 && return 0
     err="$(LC_ALL=C _repo_root_git rev-parse --git-dir 2>&1 >/dev/null)" && return 1
     case "$err" in
@@ -256,6 +257,11 @@ _owner_can_look() {
     while :; do
         # -L too: -e is false for a dangling symlink.
         if [ -e "$d/.git" ] || [ -L "$d/.git" ]; then return 1; fi
+        n=0
+        for e in HEAD objects refs; do
+            if [ -e "$d/$e" ]; then n=$((n + 1)); fi
+        done
+        [ "$n" -lt 2 ] || return 1
         [ -n "$d" ] || return 0
         d="${d%/*}"
     done

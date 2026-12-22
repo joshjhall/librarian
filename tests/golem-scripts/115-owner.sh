@@ -619,6 +619,27 @@ test_owner_guard_refuses_when_git_fails_in_repo() {
     done
 }
 
+# A bare repo has no .git entry for the walk to find, so a damaged one read as
+# "outside a repo" (#1554). repo_root supports bare hosts, so the guard must too.
+test_owner_guard_refuses_in_damaged_bare_repo() {
+    local dir gone cwd OW_SESSIONS="" OW_OWNERS=""
+    dir="$(command mktemp -d "$WORKDIR/bare-owner.XXXXXX")" || return 1
+    command git init -q --bare "$dir/host.git" || return 1
+    command mkdir -p "$dir/.worktrees/.status"
+    command printf '{"orchestrator":"orch-B"}\n' >"$dir/.worktrees/.status/golem-7.json"
+    for gone in HEAD objects refs; do
+        command mv "$dir/host.git/$gone" "$dir/saved"
+        for cwd in host.git host.git/hooks; do
+            command mkdir -p "$dir/$cwd"
+            _ow_run "$dir" orch-A -c 'cd "$2" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "$cwd"
+            assert_exit 2 "$RUN_RC" "no $gone: a damaged bare repo is refused with exit 2 from $cwd"
+        done
+        command mv "$dir/saved" "$dir/host.git/$gone"
+        _ow_run "$dir" orch-A -c 'cd host.git && . "$1" && owner_require 7 probe' _ "$OWNER_CLI"
+        assert_exit 4 "$RUN_RC" "no $gone: control: once repaired the golem is refused as a peer's"
+    done
+}
+
 # The refusal must stay narrow: who was exempt before #1554 still is.
 test_owner_guard_old_git_keeps_exemptions() {
     local sb nogit OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" OW_GOLEM_ID=""

@@ -872,6 +872,7 @@ run_fragment_test test_owner_require_refuses_invalid_identity "ownership (#1360)
 run_fragment_test test_owner_guard_refuses_when_git_cannot_resolve "ownership (#1554): a git without --path-format refuses guarded writes with exit 2, override or not"
 run_fragment_test test_owner_guard_refuses_when_git_is_missing "ownership (#1554): a missing git refuses with exit 2, never reads as no such golem"
 run_fragment_test test_owner_guard_refuses_when_git_fails_in_repo "ownership (#1554): a git that fails inside a repo refuses with exit 2, never reads as outside a repo"
+run_fragment_test test_owner_guard_refuses_in_damaged_bare_repo "ownership (#1554): a damaged bare repo refuses with exit 2, never reads as outside a repo"
 run_fragment_test test_owner_guard_old_git_keeps_exemptions "ownership (#1554): a human, a self-acting golem and a non-repo stay allowed on an old git"
 
 # 116-owner-real-tmux.sh (#1416)
