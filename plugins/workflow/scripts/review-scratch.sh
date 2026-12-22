@@ -47,12 +47,17 @@
 # is one per HOME, so two repos' issue N shared `golem-N/`, and tearing one down
 # deleted the other's live convergence state. The key is config.sh's
 # golem_repo_id, the same one the golem's tmux session name embeds (#1357),
-# taken from --root or else the cwd's MAIN checkout (a linked worktree resolves
+# taken from the MAIN checkout of --root or else the cwd (a linked worktree resolves
 # to it, so the writer in the worktree and the remover in the main checkout
 # agree). No resolvable repo is an error, never a fallback to the shared root.
 #
 # Inside a submodule that repo is the SUPERPROJECT's main checkout, so the two
-# share a key; pass --root to separate them.
+# share a key.
+#
+# LIMIT: repo_root answers a bare repo's PARENT directory, so two bare repos
+# side by side (srv/a.git, srv/b.git) share a key. They already share
+# srv/.worktrees/issue-N and the session name, so the fix belongs in repo_root,
+# not in a key that would disagree with both.
 #
 # A LEGACY unqualified `<gid>/` is never read by init/path. `remove` deletes it
 # only when the review diff saved in it points to this repo (its stamp names no
@@ -60,7 +65,7 @@
 # Otherwise it is reported and left, the rule worktree-rm.sh applies to a legacy
 # `golem-N` session.
 #
-# Usage (every verb also takes --root DIR, the absolute main-checkout root):
+# Usage (every verb also takes --root DIR, an absolute path to the checkout):
 #   review-scratch.sh init --issue N   # empty + create + stamp; first attempt of a loop
 #   review-scratch.sh path --issue N   # verify the stamp, keep contents
 #   review-scratch.sh remove --issue N # delete this repo's golem-N/ and solo-N/ (teardown)
@@ -144,16 +149,17 @@ _root="$HOME/.cache/librarian-review"
 if [ -z "$_repo" ]; then
     _repo="$(repo_root)" || _repo=""
     [ -n "$_repo" ] || die "cannot resolve the repo from '$PWD'; run inside the repo or pass --root"
-    # From inside a submodule repo_root answers the superproject's WORKING TREE,
-    # which can itself be a linked worktree (or a submodule). Both have a `.git`
-    # FILE, so climb until the answer is a main checkout or stops changing.
-    while [ -f "$_repo/.git" ]; do
-        _next="$(cd "$_repo" && repo_root)" || _next=""
-        [ -n "$_next" ] || die "cannot resolve the main checkout of '$_repo'; pass --root"
-        [ "$_next" != "$_repo" ] || break
-        _repo="$_next"
-    done
 fi
+# From inside a submodule repo_root answers the superproject's WORKING TREE,
+# which can itself be a linked worktree (or a submodule). Both have a `.git`
+# FILE, so climb until the answer is a main checkout or stops changing. --root
+# climbs too: worktree-rm.sh passes its own repo_root, which has the same gap.
+while [ -f "$_repo/.git" ]; do
+    _next="$(cd "$_repo" && repo_root)" || _next=""
+    [ -n "$_next" ] || die "cannot resolve the main checkout of '$_repo'"
+    [ "$_next" != "$_repo" ] || break
+    _repo="$_next"
+done
 # golem_repo_id's alphabet is [A-Za-z0-9_-], so the key is one safe segment.
 _key="$(golem_repo_id "$_repo")" || _key=""
 [ -n "$_key" ] || die "cannot derive a repo key from '$_repo'"

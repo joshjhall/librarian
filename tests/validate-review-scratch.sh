@@ -535,6 +535,9 @@ test_a_worktree_and_its_main_checkout_agree() {
     RS_CWD="$wt/sm" rs bash "$RS" init --issue 91
     assert_equals "$BASE_A/solo-91" "$(val dir "$OUT")" \
         "a submodule of a linked worktree keys by the main checkout"
+    rs bash "$RS" remove --issue 91 --root "$wt"
+    assert_contains "$OUT" "removed=$BASE_A/solo-91" \
+        "a --root naming the linked worktree reaches the same dir"
 }
 
 # #1472: cycle 2, reading cycle 1's result back through `path`, still sees it as
