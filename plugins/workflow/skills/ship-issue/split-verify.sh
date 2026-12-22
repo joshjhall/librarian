@@ -697,6 +697,11 @@ $SV_SIG_AWK"'
 # the body rule reads BOTH the container body and the original's line counts
 # from this view, since normalizing only the body would demand the rewritten
 # header zero times — a vacuous check. Every other language prints FILE as-is.
+# ONLY A MEMBER THE MOVE MAKES TOP-LEVEL is rewritten (#1537): one at the
+# container's smallest member indent, or before any member there — the ones
+# test_container_members() keys bare. A deeper one keeps `self` with its parent.
+# That indent is known only once the span closes, so an open container's lines
+# are buffered and printed, in order, by flush().
 container_view() {
     if [ "$2" != "py" ]; then
         command cat "$1"
@@ -704,41 +709,60 @@ container_view() {
     fi
     LC_ALL=C command awk -v lang="$2" "$(awk_lib)
 $SV_BOX_AWK"'
-    {
-        if (box != "" && box_ends($0, lang)) box = ""
-        if ($0 !~ /^[ \t]/) {
-            print
+    # hi[i] is the indent of a member header, 0 for any other buffered line.
+    function flush(   i, top, seen, ln, t, wrapped) {
+        top = 0; seen = 0; wrapped = 0
+        for (i = 1; i <= nb; i++) if (hi[i] && (!top || hi[i] < top)) top = hi[i]
+        for (i = 1; i <= nb; i++) {
+            ln = bl[i]
+            t = ln
+            sub(/^[ \t\r]+/, "", t)
+            sub(/[ \t\r]+$/, "", t)
+            # The receiver of a formatter-wrapped signature sits alone on the
+            # line DIRECTLY after a header ending in `(`; blank it there only.
+            if (wrapped && ln ~ /^[ \t]/ && (t == "self" || t == "self,")) ln = ""
             wrapped = 0
-            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; next }
+            if (hi[i] == top) seen = 1
+            if (hi[i] && (hi[i] == top || !seen)) {
+                sub(/\([ \t]*self[ \t]*\)/, "()", ln)
+                sub(/\([ \t]*self[ \t]*,[ \t]*/, "(", ln)
+                wrapped = (t ~ /\($/) ? 1 : 0
+            }
+            print ln
+        }
+        nb = 0
+    }
+    # hold(): buffer LINE while a container is open, else print it.
+    function hold(line, ind) {
+        if (box == "") { print line; return }
+        nb++; bl[nb] = line; hi[nb] = ind
+    }
+    {
+        if (box != "" && box_ends($0, lang)) { flush(); box = "" }
+        if ($0 !~ /^[ \t]/) {
             is_hdr = is_unit_header($0, lang)
-            if (!is_hdr) next
-            nm = unit_name($0, lang)
-            if (nm == "") next
-            if (is_reserved_name(nm, lang)) next
+            nm = is_hdr ? unit_name($0, lang) : ""
+            if (box != "" && hdrwrap && $0 ~ /^\)/) { hdrwrap = 0; nm = "" }
+            if (nm == "" || is_reserved_name(nm, lang)) { hold($0, 0); next }
+            flush()
+            print
             qodd = 0
             box = (is_test_header($0, lang) && is_box($0, lang)) ? nm : ""
             hdrwrap = (box != "" && $0 ~ /\([ \t\r]*$/)
             next
         }
-        ln = $0
+        ind = 0
         if (box != "" && !hdrwrap) {
-            s = ln
+            s = $0
             sub(/^[ \t]+/, "", s)
-            t = ln
-            sub(/^[ \t\r]+/, "", t)
-            sub(/[ \t\r]+$/, "", t)
-            hdr = is_unit_header(s, lang)
-            # The receiver of a formatter-wrapped signature sits alone on the
-            # line DIRECTLY after a header ending in `(`; blank it there only.
-            if (wrapped && (t == "self" || t == "self,")) ln = ""
-            else if (hdr) {
-                sub(/\([ \t]*self[ \t]*\)/, "()", ln)
-                sub(/\([ \t]*self[ \t]*,[ \t]*/, "(", ln)
+            if (is_unit_header(s, lang)) {
+                m = unit_name(s, lang)
+                if (m != "" && !is_reserved_name(m, lang)) ind = length($0) - length(s)
             }
-            wrapped = (hdr && t ~ /\($/) ? 1 : 0
         }
-        print ln
+        hold($0, ind)
     }
+    END { flush() }
     ' "$1"
 }
 

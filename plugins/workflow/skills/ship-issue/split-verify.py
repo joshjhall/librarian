@@ -183,7 +183,8 @@ TEST_CONTAINER_HEADER_RE = {
 # member header is compared with it removed (#1509). Only the receiver: the body
 # of a one-liner `def test_a(self): assert x` stays content-checked. A
 # formatter-wrapped signature puts it on its own line (`def test_b(` / `self,` /
-# ...), so that lone line is blanked too.
+# ...), so that lone line is blanked too. A method nested in a moved class keeps
+# its receiver, so its header is compared as written (#1537).
 # KNOWN LIMIT, loud: an annotated receiver (`self: "TestFoo"`) is not
 # recognized, and a `@classmethod`/`@staticmethod` member's decorator line is
 # demanded as content although the move drops it, so such a class keeps
@@ -244,6 +245,33 @@ def test_containers(lines: list[str], lang: str, units: list) -> list:
     return out
 
 
+def member_headers(
+    lines: list[str], lang: str, start: int, end: int
+) -> list[tuple[int, str, str]]:
+    """(line index, indent text, name) per indented unit header in START..END.
+
+    The one scan behind both the member keys and container_view(), so the two
+    cannot disagree on which member sits at a container's first level (#1537).
+    """
+    rx = UNIT_RE[lang]
+    reserved = RESERVED_UNIT_NAME.get(lang, ())
+    found: list[tuple[int, str, str]] = []
+    for i in range(start, end):
+        line = lines[i]
+        # Indented means led by a space or tab, the bash twin's `^[ \t]`
+        # (#1536): str.isspace() would also take a form feed.
+        if line[:1] not in (" ", "\t"):
+            continue
+        body = line.lstrip(" \t")
+        m = rx.match(body)
+        if not m:
+            continue
+        name = "_".join(g for g in m.groups() if g)
+        if name and name not in reserved:
+            found.append((i, line[: len(line) - len(body)], name))
+    return found
+
+
 def test_container_members(
     lines: list[str], lang: str, units: list
 ) -> dict[str, list[str]]:
@@ -275,32 +303,15 @@ def test_container_members(
     parent (a bare top-level `fn new`, or `new` inside `impl Other`), which
     the content check cannot see.
     """
-    rx = UNIT_RE.get(lang)
-    if rx is None:
-        return {}
-    reserved = RESERVED_UNIT_NAME.get(lang, ())
     out: dict[str, list[str]] = {}
     for u, start, end in test_containers(lines, lang, units):
         members = out.setdefault(u.name, [])
-        found: list[tuple[int, str]] = []
-        tabs = spaces = False
-        for line in lines[start:end]:
-            # Indented means led by a space or tab, the bash twin's `^[ \t]`
-            # (#1536): str.isspace() would also take a form feed.
-            if line[:1] not in (" ", "\t"):
-                continue
-            body = line.lstrip(" \t")
-            m = rx.match(body)
-            if not m:
-                continue
-            name = "_".join(g for g in m.groups() if g)
-            if name and name not in reserved:
-                indent = line[: len(line) - len(body)]
-                tabs = tabs or "\t" in indent
-                spaces = spaces or " " in indent
-                found.append((len(indent), name))
-        if not found:
+        headers = member_headers(lines, lang, start, end)
+        if not headers:
             continue
+        found = [(len(indent), name) for _i, indent, name in headers]
+        tabs = any("\t" in indent for _i, indent, _n in headers)
+        spaces = any(" " in indent for _i, indent, _n in headers)
         # Depth is a character count, so MIXED tab/space member indents can rank
         # a nested member shallower than its parent and key it bare — letting a
         # hoisted member vouch for itself (a hidden loss). Such a container gets
@@ -568,27 +579,36 @@ def container_view(lines: list[str], lang: str, units: list) -> list[str]:
     with an original count of zero, so its demand could never fail — a
     vacuous check, not a relaxed one. Line numbers are unchanged, so `units`
     spans still apply. Every other language returns LINES as-is.
+
+    ONLY A MEMBER THE MOVE MAKES TOP-LEVEL (#1537): one test_container_members()
+    keys by its bare name, at the container's first level or before any member
+    there. A deeper one stays inside its moved parent and keeps `self`, so
+    removing it there reported an intact move as lost and let a move that
+    dropped a needed receiver verify.
     """
     if lang != "py":
         return lines
-    rx = UNIT_RE["py"]
     out = list(lines)
     for _u, start, end in test_containers(lines, lang, units):
-        wrapped = False
-        for i in range(start, end):
-            line = out[i]
-            if line[:1] not in (" ", "\t"):  # bash `^[ \t]`, not isspace (#1536)
-                wrapped = False
+        headers = member_headers(lines, lang, start, end)
+        top = min((len(indent) for _i, indent, _n in headers), default=0)
+        seen_top = False
+        for i, indent, _name in headers:
+            if len(indent) == top:
+                seen_top = True
+            elif seen_top:
                 continue
-            t = line.strip(" \t\r")
-            if wrapped and t in PY_RECV_LINE:
-                out[i] = ""
-            elif rx.match(line.lstrip(" \t")):
-                line = PY_RECV_ONLY_RE.sub("()", line, count=1)
-                out[i] = PY_RECV_FIRST_RE.sub("(", line, count=1)
+            line = PY_RECV_ONLY_RE.sub("()", lines[i], count=1)
+            out[i] = PY_RECV_FIRST_RE.sub("(", line, count=1)
             # Only the line DIRECTLY after a header ending in `(` can hold the
-            # wrapped receiver; any other line closes the window.
-            wrapped = bool(rx.match(line.lstrip(" \t"))) and t.endswith("(")
+            # wrapped receiver, and only when it is itself indented.
+            if (
+                lines[i].rstrip(" \t\r").endswith("(")
+                and i + 1 < end
+                and lines[i + 1][:1] in (" ", "\t")
+                and lines[i + 1].strip(" \t\r") in PY_RECV_LINE
+            ):
+                out[i + 1] = ""
     return out
 
 

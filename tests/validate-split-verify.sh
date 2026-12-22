@@ -1709,6 +1709,103 @@ test_rust_inline_tests_moved_to_integration() {
         "rust: a name demanded twice verifies when both copies moved (#1510)"
 }
 
+test_py_nested_method_keeps_its_self_receiver() {
+    # Only a member the move makes TOP-LEVEL loses `self`; one nested in a
+    # moved class keeps it (#1537). Removing it at every depth reported an
+    # intact move as lost and verified one that dropped a needed receiver.
+    local dir="$WORKDIR/nested-self"
+    command mkdir -p "$dir/tests"
+
+    {
+        command printf 'class TestThing:\n    class Fixture:\n'
+        command printf '        def new(self):\n            return 1\n\n'
+        command printf '    def test_a(self):\n        assert 1 == 1\n'
+    } >"$dir/before.py"
+    {
+        command printf 'class Fixture:\n    def new(self):\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_ok.py"
+    run_verify "$dir/before.py" "$dir/tests/test_ok.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a nested class method using self, moved intact, verifies (#1537)"
+
+    # Hoisted with its header unchanged: every body line survives, so only the
+    # parent-qualified key can fail it.
+    {
+        command printf 'class Fixture:\n    pass\n\n\ndef new(self):\n    return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_hoisted.py"
+    run_verify "$dir/before.py" "$dir/tests/test_hoisted.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestThing" \
+        "py: a self method hoisted out of its nested class stays lost (#1537)"
+
+    # The hidden-loss side: the nested method still needs its receiver.
+    {
+        command printf 'class Fixture:\n    def new():\n        return 1\n\n\n'
+        command printf 'def test_a():\n    assert 1 == 1\n'
+    } >"$dir/tests/test_noself.py"
+    run_verify "$dir/before.py" "$dir/tests/test_noself.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestThing" \
+        "py: a nested method that lost its self is reported (#1537)"
+
+    # The formatter-wrapped receiver line follows the same rule: blanked for
+    # the first-level test_b, demanded for the nested `new`.
+    {
+        command printf 'class TestWrap:\n    class Fixture:\n'
+        command printf '        def new(\n            self,\n            a,\n        ):\n            return a\n\n'
+        command printf '    def test_b(\n        self,\n        b,\n    ):\n        assert b\n'
+    } >"$dir/before-wrap.py"
+    {
+        command printf 'class Fixture:\n    def new(\n        self,\n        a,\n    ):\n        return a\n\n\n'
+        command printf 'def test_b(\n    b,\n):\n    assert b\n'
+    } >"$dir/tests/test_wrap.py"
+    run_verify "$dir/before-wrap.py" "$dir/tests/test_wrap.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a nested wrapped signature moved intact verifies (#1537)"
+    {
+        command printf 'class Fixture:\n    def new(\n        a,\n    ):\n        return a\n\n\n'
+        command printf 'def test_b(\n    b,\n):\n    assert b\n'
+    } >"$dir/tests/test_wrap_noself.py"
+    run_verify "$dir/before-wrap.py" "$dir/tests/test_wrap_noself.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: TestWrap" \
+        "py: a nested wrapped signature that lost its self line is reported (#1537)"
+
+    # A deeper member BEFORE any first-level one is keyed bare, so it becomes
+    # top-level and loses `self` too.
+    {
+        command printf 'class TestEarly:\n    if X:\n        def test_a(self):\n            assert 1\n\n'
+        command printf '    def test_b(self):\n        assert 2\n'
+    } >"$dir/before-early.py"
+    {
+        command printf 'if X:\n    pass\n\n\ndef test_a():\n    assert 1\n\n\n'
+        command printf 'def test_b():\n    assert 2\n'
+    } >"$dir/tests/test_early.py"
+    run_verify "$dir/before-early.py" "$dir/tests/test_early.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: a deeper test before any first-level member still drops self (#1537)"
+
+    # First level is measured PER CONTAINER: the second class indents by 8, the
+    # depth at which the first one nests.
+    {
+        command cat "$dir/before.py"
+        command printf '\n\nclass TestDeep:\n        def test_c(self):\n                assert 3\n'
+    } >"$dir/before-two.py"
+    {
+        command cat "$dir/tests/test_ok.py"
+        command printf '\n\ndef test_c():\n    assert 3\n'
+    } >"$dir/tests/test_two.py"
+    run_verify "$dir/before-two.py" "$dir/tests/test_two.py"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "py: each container's first level is its own (#1537)"
+}
+
 test_nested_container_members_keep_their_parent() {
     # #1510's nested keying is language-agnostic: py and Swift containers, a
     # three-level Rust module, a deeper-before-first-level member, and a key
@@ -2643,6 +2740,7 @@ run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test cod
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
+run_test test_py_nested_method_keeps_its_self_receiver "py: a nested class method keeps its self receiver; a first-level one drops it (#1537)"
 run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision, chain, form feed (#1510, #1536)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_column_zero_container_body_is_demanded "column-zero statements in a test container span are body; a test attribute is not (#1546)"
