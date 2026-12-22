@@ -132,6 +132,7 @@ run_fragment_test test_merge_batch_skipped_red "merge batch: a red pipeline -> s
 run_fragment_test test_merge_batch_skipped_ci "merge batch: skipped CI never merges"
 run_fragment_test test_merge_batch_other_target "merge batch: another target branch needs --any-target"
 run_fragment_test test_merge_batch_changes_before_the_merge "merge batch: the MR is read again right before its merge"
+run_fragment_test test_merge_batch_head_pipeline_retried_before_the_merge "merge batch: a listed pipeline that stopped being green withholds the merge"
 run_fragment_test test_merge_batch_accepted_then_locked "merge batch: accepted, then locked, is asked for once"
 run_fragment_test test_stub_refuses_invented_glab_fields "sandbox: a glab fixture with an invented field is refused"
 run_fragment_test test_merge_batch_same_commit_twice "merge batch: one landed commit is listed once"

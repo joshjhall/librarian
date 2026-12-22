@@ -87,6 +87,7 @@ test_stub_refuses_invented_glab_fields() {
 # Also replayed by the mutation fragment against a copy that drops the pin.
 mg_pinned_merge() {
     mg_ready
+    command printf 'grp/old %s\n' "$MG_OTHER" >"$WF_FX/merged" # an earlier run's
     run_mg --merged-out "$WF_FX/merged"
 }
 
@@ -100,7 +101,7 @@ test_merge_batch_merged() {
         "$(command printf '%s\n' "$OUT" | command tail -n 1)" "the summary is the last line"
     assert_contains "$(mg_calls)" "sha=$MG_SHA --field should_remove_source_branch=false" \
         "the merge is pinned and keeps the source branch"
-    assert_equals "grp/app $MG_LAND" "$(command cat "$WF_FX/merged")" "--merged-out feeds wait-merged-batch.sh"
+    assert_equals "grp/app $MG_LAND" "$(command cat "$WF_FX/merged")" "--merged-out is rewritten, and feeds wait-merged-batch.sh"
 }
 
 test_merge_batch_skipped_red() {
@@ -148,6 +149,23 @@ test_merge_batch_changes_before_the_merge() {
         assert_exit 1 "$RC" "changed while its pipelines were read -> 1: $want"
         assert_contains "$OUT" "state=$want" "the last read decides: $want"
         assert_not_contains "$(mg_calls)" "--method PUT" "not merged: $want"
+    done
+}
+
+# A retry keeps the pipeline's id, so the lists read before it still say success.
+test_merge_batch_head_pipeline_retried_before_the_merge() {
+    local status
+    for status in running failed; do
+        mg_ready
+        wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "$(mg_pl 71 "$MG_SHA" "$status")")" .3
+        wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "$(mg_pl 71 "$MG_SHA" "$status")")" .4
+        wfx "$(mg_mrp 7)" "[$(mg_pl 71 "$MG_SHA" failed)]" .2
+        wfx "$(mg_shap "$MG_SHA")" "[$(mg_pl 71 "$MG_SHA" failed)]" .2
+        run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+        assert_exit 1 "$RC" "listed green, $status at the last read, red on the next poll -> 1: $ERR"
+        assert_contains "$OUT" "state=waiting detail=71:feat:$status" "the last read withholds the merge: $status"
+        assert_contains "$OUT" "state=skipped-red" "the next poll's lists decide: $status"
+        assert_not_contains "$(mg_calls)" "--method PUT" "not merged: $status"
     done
 }
 

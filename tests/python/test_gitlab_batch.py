@@ -281,6 +281,11 @@ def src(pid, status, source="push", sha=SHA):
         ([src(1, "running")], pl(9, "failed", OTHER), "pending"),
         # Already counted, or replaced, through the lists.
         ([src(1, "failed"), src(2, "success")], pl(1, "failed"), "pass"),
+        # Listed, but the MR read says otherwise: never a pass, never final.
+        ([src(1, "success")], pl(1, "success"), "pass"),
+        ([src(1, "success")], pl(1, "running"), "pending"),
+        ([src(1, "success")], pl(1, "failed"), "pending"),
+        ([src(1, "success"), src(2, "success", "web")], pl(1, "canceled"), "pending"),
     ],
 )
 def test_green(pipelines, head, result, tmp_path, run_main):

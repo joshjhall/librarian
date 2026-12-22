@@ -32,7 +32,9 @@
 # That earlier merge is `failed` (`…:canceled`): its own pipeline never finished.
 # Deploys run by a downstream (triggered) pipeline are not seen: deploy=none.
 #
-# GitLab only. The host is glab's own choice (GITLAB_HOST, else its config).
+# GitLab only. The host is glab's own choice: GITLAB_HOST, else the host of the git
+# checkout this runs in, else gitlab.com. The batch file names no host, so set
+# GITLAB_HOST when running from another project's checkout.
 #
 # Stdout: one line per state change, as it happens —
 #     project=g/p sha=<sha> state=passed deploy=manual pipelines=11:success

@@ -306,9 +306,18 @@ def green(pipelines: list[dict], sha: str, head: dict | None) -> tuple[str, list
         return "skipped", kept
     # Only once SHA's own pipelines pass: before that, head_pipeline may still be
     # the previous head's, and its failure is not this head's.
-    if head and head["id"] not in own and gp.reduce_state(kept) == "pass":
+    if not head or gp.reduce_state(kept) != "pass":
+        return gp.reduce_state(kept), kept
+    if head["id"] not in own:
         kept.append(head)
-    return gp.reduce_state(kept), kept
+        return gp.reduce_state(kept), kept
+    # A listed pipeline the MR reports otherwise (a job retried, a cancel) changed
+    # between the two reads, and either read can be the newer one: withhold the
+    # pass, and let the next poll's lists decide.
+    seen = [head if p["id"] == head["id"] else p for p in kept]
+    if gp.reduce_state(seen) != "pass":
+        return "pending", seen
+    return "pass", kept
 
 
 def settle(pipelines: list[dict], sha: str) -> tuple[str, list[dict]]:

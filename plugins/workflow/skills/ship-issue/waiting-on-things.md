@@ -103,7 +103,8 @@ ceiling. Stderr gets one line per change of `detail`. **On GitLab,
 
 **GitLab only.** GitHub has no batch equivalent here: merge those PRs one at a
 time through `merge-step.md`. Both tools reach any project your `glab` login can
-read; set `GITLAB_HOST` for a self-hosted instance.
+read. `glab` takes the host from the current git checkout, so set `GITLAB_HOST`
+unless you run from a checkout on the same instance.
 
 - **`merge-when-green.sh --file FILE --level L [--merged-out FILE] [--any-target]`**: FILE has
   one `project mr expected_sha` line per MR, where the sha is the commit you

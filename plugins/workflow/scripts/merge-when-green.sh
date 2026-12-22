@@ -25,7 +25,9 @@
 #   --level, --elapsed-min, --extensions-used: as for ci-wait.sh. The ceiling
 #                 covers the whole batch and is checked between polls.
 #
-# GitLab only. The host is glab's own choice (GITLAB_HOST, else its config).
+# GitLab only. The host is glab's own choice: GITLAB_HOST, else the host of the git
+# checkout this runs in, else gitlab.com. The batch file names no host, so set
+# GITLAB_HOST when running from another project's checkout.
 #
 # What happens to each MR, in file order, every poll until it has ended:
 #   merged           at the expected sha. detail=merged-by-this-run (GitLab's
