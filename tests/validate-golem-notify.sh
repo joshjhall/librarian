@@ -180,5 +180,8 @@ run_fragment_test test_orchestrator_field_sanitized "orchestrator: a hostile own
 run_fragment_test test_repo_key_tells_two_repos_apart "repo key: two repos' golem-16 POST distinct (repo, golem) to one host sink (#1467)"
 run_fragment_test test_repo_key_derived_matches_config "repo key: the hook's derived repo equals config.sh golem_repo_id on both paths (#1467)"
 run_fragment_test test_repo_key_env_wins_and_is_sanitized "repo key: GOLEM_REPO wins and a hostile value is sanitized on both paths (#1467)"
+run_fragment_test test_repo_key_from_linked_worktree "repo key: a linked worktree derives the main root's key and GOLEM_REPO wins (#1528)"
+run_fragment_test test_repo_key_from_main_subdir "repo key: a main-checkout subdirectory derives the main root's key (#1528)"
+run_fragment_test test_repo_key_from_submodule "repo key: a submodule derives the .git/modules key and GOLEM_REPO wins (#1528)"
 
 generate_report

@@ -22,12 +22,14 @@ _repo_sandbox() {
     printf -v "$__out" '%s' "$dir"
 }
 
-# _run_notify_repo <dir> <GOLEM_REPO|-> [nojq] — run the hook from <dir> as
-# golem-16, with GOLEM_REPO set AFTER the scrub (`-` = truly unset). Sets
+# _run_notify_repo <dir> <GOLEM_REPO|-> [jq|nojq] [root] — run the hook from
+# <dir> as golem-16, with GOLEM_REPO set AFTER the scrub (`-` = truly unset). The
+# feed is read under [root], the root the hook should resolve; it defaults to
+# <dir> and differs in a linked worktree, a submodule or a subdirectory. Sets
 # NOTIFY_RC and NOTIFY_LINE (the last feed line).
 _run_notify_repo() {
     local dir="$1" repo="$2" mode="${3:-}" path_arg=() repo_arg=()
-    local feed="$dir/.worktrees/.status/feed.jsonl"
+    local feed="${4:-$dir}/.worktrees/.status/feed.jsonl"
     command rm -f "$feed"
     [ "$repo" = - ] || repo_arg=(GOLEM_REPO="$repo")
     if [ "$mode" = nojq ]; then
@@ -151,4 +153,104 @@ test_repo_key_env_wins_and_is_sanitized() {
         assert_equals "golem-16|gate" "$(command printf '%s' "$NOTIFY_LINE" | jq -r '"\(.golem)|\(.event)"')" \
             "$mode: golem id stays repo-local golem-N"
     done
+}
+
+# _repo_git <dir> <git args...> — git in <dir>, scrubbed, able to commit and to
+# clone a local-path submodule.
+_repo_git() {
+    local dir="$1"
+    shift
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" \
+        -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false \
+        -c protocol.file.allow=always "$@" >/dev/null 2>&1
+}
+
+# _assert_repo_from <label> <cwd> <root> <GOLEM_REPO|-> <want> — run the hook from
+# <cwd> on both encoder paths; the line must land in <root>'s feed with repo=<want>.
+_assert_repo_from() {
+    local label="$1" cwd="$2" root="$3" stamp="$4" want="$5" mode
+    for mode in jq nojq; do
+        _run_notify_repo "$cwd" "$stamp" "$mode" "$root"
+        assert_exit 0 "$NOTIFY_RC" "$mode: $label: hook exits 0"
+        assert_equals "$want" "$(command printf '%s' "$NOTIFY_LINE" | jq -r '.repo')" \
+            "$mode: $label"
+    done
+}
+
+# Linked worktree (#1528) — where golems actually run. The derived key must be the
+# MAIN root's (the session key golem-launch.sh uses), never the worktree's own,
+# and a GOLEM_REPO stamp stays authoritative there.
+test_repo_key_from_linked_worktree() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (needed to read the feed line)"
+        return 0
+    fi
+    local main wt want
+    if ! _repo_sandbox main repo-linked ||
+        ! _repo_git "$main" commit -q --allow-empty -m seed ||
+        ! _repo_git "$main" worktree add -q "$main/.worktrees/issue-16"; then
+        assert_true "false" "main checkout with a linked worktree was created"
+        return 0
+    fi
+    wt="$main/.worktrees/issue-16"
+    command mkdir -p "$wt/deep"
+    want="$(_config_repo_id "$main")"
+    assert_not_empty "$want" "control: golem_repo_id resolved for the main root"
+    assert_true "[ '$want' != '$(_config_repo_id "$wt")' ]" \
+        "control: keying on the worktree root would give a different repo"
+    _assert_repo_from "worktree: derived repo == golem_repo_id of the main root" \
+        "$wt" "$main" - "$want"
+    _assert_repo_from "worktree subdir: derived repo == golem_repo_id of the main root" \
+        "$wt/deep" "$main" - "$want"
+    _assert_repo_from "worktree: GOLEM_REPO stays authoritative" \
+        "$wt" "$main" "stamped-123" "stamped-123"
+}
+
+# Main-checkout subdirectory (#1528) — git answers a RELATIVE `../.git` only here,
+# and hashing the unresolved `<main>/sub/..` gave the key `__-<hash>`.
+test_repo_key_from_main_subdir() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (needed to read the feed line)"
+        return 0
+    fi
+    local main
+    _repo_sandbox main repo-subdir || {
+        assert_true "false" "sandbox repo was created"
+        return 0
+    }
+    command mkdir -p "$main/sub/deep"
+    _assert_repo_from "main subdir: derived repo == golem_repo_id of the main root" \
+        "$main/sub/deep" "$main" - "$(_config_repo_id "$main")"
+}
+
+# Submodule (#1528) — the one checkout where the two roots DIFFER: config.sh's
+# repo_root is the superproject, the hook's is <super>/.git/modules. That diverged
+# key is a contract, not an accident: golem-gate-watch.sh _local_repo_keys lists it
+# so a solo golem's gate still reads as local (#1538). It is also why a launched
+# golem's GOLEM_REPO stamp must win.
+test_repo_key_from_submodule() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (needed to read the feed line)"
+        return 0
+    fi
+    local inner super session derived
+    if ! _repo_sandbox inner repo-sub-inner || ! _repo_sandbox super repo-sub-super ||
+        ! _repo_git "$inner" commit -q --allow-empty -m seed; then
+        assert_true "false" "submodule source repos were created"
+        return 0
+    fi
+    if ! _repo_git "$super" submodule add -q "$inner" mod; then
+        skip_test "git submodule add unavailable: cannot build the fixture"
+        return 0
+    fi
+    session="$(cd "$super/mod" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        "$REAL_BASH" -c '. "$1" && golem_repo_id' _ "$CONFIG_SH" 2>/dev/null)"
+    assert_equals "$(_config_repo_id "$super")" "$session" \
+        "control: the session key inside a submodule is the superproject's"
+    derived="$(_config_repo_id "$super/.git/modules")"
+    assert_true "[ '$session' != '$derived' ]" "control: the hook's own root gives a different key"
+    _assert_repo_from "submodule: derived repo is the key _local_repo_keys expects" \
+        "$super/mod" "$super/.git/modules" - "$derived"
+    _assert_repo_from "submodule: a GOLEM_REPO session-key stamp wins" \
+        "$super/mod" "$super/.git/modules" "$session" "$session"
 }
