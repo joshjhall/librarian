@@ -588,6 +588,12 @@ test_remove_takes_a_legacy_dir_only_on_proof() {
     rs bash "$RS" remove --issue 95
     assert_contains "$OUT" "nothing in it proves" "an empty blob or a content line is not proof"
     assert_true "[ -d '$LEGACY/golem-95' ]" "that dir survives"
+    # The sha256 empty blob too. This sha1 repo lacks it, so were it not skipped
+    # the refusal would name another repo's diff instead.
+    legacy golem-96 -
+    command printf 'index 0000000..473a0f4\n' >"$LEGACY/golem-96/diff.txt"
+    rs bash "$RS" remove --issue 96
+    assert_contains "$OUT" "nothing in it proves" "the sha256 empty blob is not proof either"
 
     # init/path never adopt a legacy dir.
     rs GOLEM_ID=golem-95 bash "$RS" path --issue 95
