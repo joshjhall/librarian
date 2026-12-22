@@ -255,6 +255,61 @@ def test_feed_path_in_a_linked_worktree_is_the_main_checkouts(tmp_path, monkeypa
     assert listener.resolve_feed_path() == str(expected)
 
 
+# --- the repo root -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("common_dir", "dot_git", "root"),
+    [
+        pytest.param("repo/.git", None, "repo", id="checkout"),
+        pytest.param("a.git", None, "a.git", id="bare"),
+        pytest.param("hub/.bare", b"gitdir: ./.bare\n", "hub", id="hub"),
+        pytest.param("hub/.bare", b"gitdir: ./.bare\r\n", "hub", id="hub-crlf"),
+        pytest.param("hub/.bare", b"gitdir: %(common)s\n", "hub", id="hub-absolute"),
+        pytest.param(
+            "hub/b.git", b"gitdir: ./.bare\n", "hub/b.git", id="link-leads-elsewhere"
+        ),
+        pytest.param("nul/n.git", b"gitdir: x\0y\n", "nul/n.git", id="link-has-a-nul"),
+        pytest.param("super/.git/modules/m", None, "super/.git/modules", id="module"),
+    ],
+)
+def test_root_of_common_dir(tmp_path, common_dir, dot_git, root):
+    common = tmp_path / common_dir
+    common.mkdir(parents=True)
+    if dot_git is not None:
+        (common.parent / ".bare").mkdir(exist_ok=True)
+        link = common.parent / ".git"
+        link.write_bytes(dot_git.replace(b"%(common)s", bytes(common)))
+    assert listener.root_of_common_dir(str(common)) == str(tmp_path / root)
+
+
+def test_a_dot_git_symlink_to_the_bare_repo_makes_its_parent_the_root(tmp_path):
+    common = tmp_path / ".bare"
+    common.mkdir()
+    (tmp_path / ".git").symlink_to(".bare")
+    assert listener.root_of_common_dir(str(common)) == str(tmp_path)
+
+
+def test_a_bare_repo_inside_a_checkout_is_its_own_root(tmp_path):
+    common = tmp_path / "x.git"
+    common.mkdir()
+    (tmp_path / ".git").mkdir()
+    assert listener.root_of_common_dir(str(common)) == str(common)
+
+
+def test_feed_path_of_a_bare_repo_is_inside_it(tmp_path, monkeypatch):
+    bare = tmp_path.resolve() / "a.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", str(bare)],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    monkeypatch.chdir(bare)
+    expected = bare / ".worktrees/.status/feed.jsonl"
+    assert listener.resolve_feed_path() == str(expected)
+
+
 # --- over HTTP -----------------------------------------------------------------
 
 
