@@ -159,6 +159,7 @@ run_fragment_test test_test_file_directory_arm_and_seam "ts: tests/ directory ar
 run_fragment_test test_test_file_relative_leading_segment "ts: a LEADING tests/ segment on a relative path; contest.ts counter (#851)"
 run_fragment_test test_test_file_remaining_arms "ts: spec/__tests__/__pycache__ segments and *_spec/*.spec basenames (#851)"
 run_fragment_test test_seam_swift "swift: unit forms, /// comment model, both test conventions, seam-not-decline (#728)"
+run_fragment_test test_swift_attribute_arguments "swift: a same-line attribute with arguments starts a unit (#1587)"
 run_fragment_test test_seam_rust "rust: fn-family seam + #[cfg(test)] region exclusion"
 run_fragment_test test_seam_go "go: func-family seam + func Test exclusion"
 run_fragment_test test_rust_impl_clustering "rust: impl Trait for Type clusters by type; impl is one unit (#727)"

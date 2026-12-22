@@ -78,6 +78,19 @@ SUITE_CALL_SRC = (
     r"[\"'`]([A-Za-z_$][A-Za-z0-9_$]*)"
 )
 
+# One Swift attribute, with its arguments if it has any: `@objc`,
+# `@available(iOS 17, *)`, `@Test(.disabled("flaky"))` (#1587). Every Swift
+# pattern below reads attributes through this, so a line cannot be an attribute
+# to one and not to another. A string is matched whole, so a parenthesis inside
+# it does not end the arguments. A regex cannot count, so parentheses are read
+# three deep; an attribute nested deeper does not match. The awk fallbacks have
+# no way to share a regex literal and spell this out in each pattern.
+_SWIFT_STR = r'"(?:[^"\\]|\\.)*"'
+_SWIFT_ARGS_3 = r'\((?:[^()"]|' + _SWIFT_STR + r")*\)"
+_SWIFT_ARGS_2 = r'\((?:[^()"]|' + _SWIFT_STR + "|" + _SWIFT_ARGS_3 + r")*\)"
+_SWIFT_ARGS = r'\((?:[^()"]|' + _SWIFT_STR + "|" + _SWIFT_ARGS_2 + r")*\)"
+_SWIFT_ATTR = r"@[A-Za-z_][A-Za-z0-9_.]*(?:" + _SWIFT_ARGS + r")?"
+
 UNIT_RE = {
     "py": re.compile(r"^(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)"),
     "js": re.compile(
@@ -253,7 +266,7 @@ UNIT_RE = {
     # than a negative lookahead.
     "swift": re.compile(
         r"^(?:(?:public|private|internal|fileprivate|open|final|static|class"
-        r"|override|indirect|@[A-Za-z_][A-Za-z0-9_]*)[ \t]+)*"
+        r"|override|indirect|" + _SWIFT_ATTR + r")[ \t]+)*"
         r"(?:func|class|struct|enum|protocol|extension|actor|typealias)"
         r"[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
     ),
@@ -323,7 +336,7 @@ TEST_UNIT_RE = {
     # into the body.
     "swift": re.compile(
         r"^(?:(?:public|private|internal|fileprivate|open|final|static|class"
-        r"|override|indirect|@[A-Za-z_][A-Za-z0-9_]*)[ \t]+)*"
+        r"|override|indirect|" + _SWIFT_ATTR + r")[ \t]+)*"
         r"(?:func[ \t]+test|class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase)"
     ),
 }
@@ -347,10 +360,7 @@ ATTR_TEST_RE = {
         r'^[ \t]*(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
         r"#\[(?:cfg\(test\)|test)\]"
     ),
-    "swift": re.compile(
-        r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*"
-        r'(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)*@Test\b'
-    ),
+    "swift": re.compile(r"^[ \t]*(?:" + _SWIFT_ATTR + r"[ \t]+)*@Test\b"),
 }
 
 # An attribute sharing its LINE with the item it marks (#1511):
@@ -361,10 +371,7 @@ ATTR_TEST_RE = {
 # not match, and is then treated as standing alone.
 ATTR_ITEM_RE = {
     "rs": re.compile(r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)+[A-Za-z_:]'),
-    "swift": re.compile(
-        r"^(?:@[A-Za-z_][A-Za-z0-9_.]*"
-        r'(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()"]*\))*\))?[ \t]+)+[A-Za-z_]'
-    ),
+    "swift": re.compile(r"^(?:" + _SWIFT_ATTR + r"[ \t]+)+[A-Za-z_]"),
 }
 
 # A line that may sit BETWEEN an attribute and the item it marks (#1511): blank,

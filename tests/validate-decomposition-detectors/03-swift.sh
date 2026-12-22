@@ -295,3 +295,48 @@ EOF
     assert_silent "$list" decomposition-seam "swift: a short single-unit file emits no seam"
     assert_silent "$list" file-length "swift: a short file is not over threshold"
 }
+
+# Attributes with ARGUMENTS on the header's own line (#1587). The header pattern
+# read only bare `@Name` attributes, so these items were absorbed into the unit
+# before them, and a test's body counted as production LOC.
+#
+# Each case is one three-line item between two production functions: EXCLUDED is
+# 3 when the item is a test, and UNITS (production only) is then 2 rather than 3.
+test_swift_attribute_arguments() {
+    local d f list i label units excluded header
+    d="$(fresh_dir)"
+    f="$d/attr_args.swift"
+    while IFS='|' read -r label units excluded header; do
+        command printf 'func a() {\n    x()\n}\n%s {\n    y()\n}\nfunc b() {\n    z()\n}\n' "$header" >"$f"
+        list="$(list_of "$f")"
+        assert_fires "$list" file-length "$units top-level units" \
+            "swift: $label: unit count (#1587)" DECOMP_LOC_WARN=1
+        assert_fires "$list" file-length "$excluded test-excluded" \
+            "swift: $label: test exclusion (#1587)" DECOMP_LOC_WARN=1
+    done <<'EOF_CASES'
+@Test with a title is a test unit|2|3|@Test("n") func t()
+@Test with a parenthesis in its title is a test unit|2|3|@Test("a ) b") func t()
+@Test with an escaped quote in its title is a test unit|2|3|@Test("a \") b") func t()
+@Test with a string in a nested argument is a test unit|2|3|@Test(.disabled("flaky (CI)")) func t()
+@Test with a call in a nested argument is a test unit|2|3|@Test(.enabled(if: isOn("x"))) func t()
+@Test after an attribute with arguments is a test unit|2|3|@available(iOS 17, *) @Test func t()
+an XCTest function after an attribute with arguments is a test unit|2|3|@available(iOS 17, *) func testIt()
+an XCTestCase class after an attribute with arguments is a test unit|2|3|@available(iOS 17, *) final class Foo: XCTestCase
+@available on a struct is a production unit|3|0|@available(iOS 17, *) struct Foo
+@available between modifiers is a production unit|3|0|public @available(*, deprecated, message: "use b()") final class Foo
+a dotted attribute is a production unit|3|0|@Testing.Suite("s") struct Foo
+EOF_CASES
+
+    # The NAME is read past the arguments too: it becomes the seam family.
+    f="$d/attr_names.swift"
+    {
+        for i in 0 1 2 3 4 5 6 7; do
+            command printf '@available(iOS 17, *) struct UserThing%s {\n    let x: Int\n}\n' "$i"
+        done
+        for i in 0 1 2 3 4 5 6 7; do
+            command printf 'public struct OrderThing%s {\n    let y: Int\n}\n' "$i"
+        done
+    } >"$f"
+    assert_fires "$(list_of "$f")" decomposition-seam "declaration user_* family" \
+        "swift: a unit is named past its attribute arguments (#1587)" DECOMP_LOC_WARN=1
+}
