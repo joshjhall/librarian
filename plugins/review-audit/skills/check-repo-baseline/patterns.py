@@ -226,8 +226,15 @@ def has(lines: list[str], pattern: str) -> bool:
 
 
 def runs(own: list[str], reached: list[str], pattern: str) -> bool:
-    """OWN names PATTERN, or REACHED (expansion) invokes it."""
-    rx = re.compile("(^|[^A-Za-z0-9_\"'])(" + pattern + ")([@ ]|$)")
+    """OWN names PATTERN, or REACHED (expansion) invokes it.
+
+    `typos)` is an invocation only when the `(` is on the line, and `typos|` never
+    is: both are otherwise case labels, which are data.
+    """
+    lead = "[^A-Za-z0-9_\"']"
+    rx = re.compile(
+        f"(^|{lead})({pattern})([@ ;&<>]|$)|[(]([^()]*{lead})?({pattern})[)]"
+    )
     return has(own, pattern) or any(rx.search(ln) for ln in reached)
 
 
@@ -559,8 +566,9 @@ def scan(table: list[list[str]]) -> None:
             f"No {gap}: add it as a symlink to {agent_docs[0]} [core.md section 5]",
             "HIGH",
         )
-    docs = [ln for f in ("README.md", *agent_docs, "CONTRIBUTING.md") for ln in raw(f)]
-    if docs:
+    doc_files = [f for f in ("README.md", *agent_docs, "CONTRIBUTING.md") if is_file(f)]
+    docs = [ln for f in doc_files for ln in raw(f)]
+    if doc_files:
         gaps = [] if has(docs, DOC_LINT_RX) else ["lint"]
         if has_code and not has(docs, DOC_TEST_RX):
             gaps.append("test")

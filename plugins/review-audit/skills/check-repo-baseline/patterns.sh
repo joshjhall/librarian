@@ -221,7 +221,11 @@ has() { # text pattern: some line names the pattern as a whole word
 }
 
 runs() { # own reached pattern: own names it, or the expansion invokes it
-    has "$1" "$3" || matches "$2" "(^|[^A-Za-z0-9_\"'])($3)([@ ]|\$)"
+    # `typos)` needs its `(` on the line and `typos|` never counts: both are
+    # otherwise case labels, which are data.
+    local lead="[^A-Za-z0-9_\"']"
+    has "$1" "$3" ||
+        matches "$2" "(^|$lead)($3)([@ ;&<>]|\$)|[(]([^()]*$lead)?($3)[)]"
 }
 
 section() { # text key -> the top-level `key:` block
@@ -532,7 +536,7 @@ elif ! is_file CLAUDE.md || ! is_file AGENTS.md; then
         "No $gap: add it as a symlink to $agent_doc [core.md section 5]" HIGH
 fi
 docs="$(for f in README.md CLAUDE.md AGENTS.md CONTRIBUTING.md; do raw "$f"; done)"
-if [ -n "$docs" ]; then
+if [ -n "$(first_file README.md CLAUDE.md AGENTS.md CONTRIBUTING.md)" ]; then
     gaps=""
     if ! has "$docs" "$DOC_LINT_RX"; then gaps=", lint"; fi
     if [ "$has_code" -eq 1 ] && ! has "$docs" "$DOC_TEST_RX"; then gaps="$gaps, test"; fi

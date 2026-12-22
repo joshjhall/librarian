@@ -120,6 +120,19 @@ printf 'extends:\n  - ../shared.yml\n' >>lefthook.yml
 fixture other-runner "missing-hook-config lefthook.yml HIGH"
 command mv lefthook.yml .pre-commit-config.yaml
 
+# conform runs only in the husky hook, so it is a CI gap and not a missing tool.
+fixture other-runner-husky "missing-hook-config lefthook.yml HIGH
+missing-ci-check $CI MEDIUM"
+command mkdir .husky
+command mv lefthook.yml .husky/pre-commit
+without conform bin/install-tools.sh
+
+fixture crlf ""
+for f in lefthook.yml justfile "$CI"; do
+    command awk '{ printf "%s\r\n", $0 }' "$f" >"$WORKDIR/crlf.tmp"
+    command cat "$WORKDIR/crlf.tmp" >"$f"
+done
+
 fixture tool-absent "missing-baseline-tool lefthook.yml HIGH"
 without gitleaks lefthook.yml "$CI" bin/install-tools.sh
 
@@ -140,8 +153,26 @@ fixture ci-check-data-only "missing-ci-check $CI MEDIUM"
 command mv justfile justfile.old
 printf 'lint:\n    dprint check\n    taplo fmt\n    rumdl check .\n    actionlint\n    ruff check\n    shellcheck -x b\n    shfmt -d .\ntest:\n    bash tests/run.sh\nfull:\n    typos\n' >justfile
 without typos bin/install-tools.sh
-printf 'case "$t" in\n    typos) check "typos" ;;\nesac\necho "run just full"\nprintf typos now\n' >bin/versions.sh
+printf 'case "$t" in\n    typos) check "typos" ;;\n    typos|x) : ;;\nesac\necho "run just full"\nprintf typos now\n' >bin/versions.sh
 printf '      - run: bash bin/versions.sh\n' >>"$CI"
+
+# The same tools really run, each followed by a shell terminator.
+fixture ci-check-terminators ""
+without '(typos|dprint|taplo)' bin/install-tools.sh justfile
+printf 'if true; then typos; fi\n(cd . && dprint)\ntaplo&\n' >bin/checks.sh
+printf '      - run: bash bin/checks.sh\n' >>"$CI"
+
+# A script outside the repo is not read, so it cannot vouch for a tool.
+fixture ci-script-outside-repo "missing-baseline-tool lefthook.yml HIGH"
+without gitleaks lefthook.yml "$CI" bin/install-tools.sh
+printf 'gitleaks detect\n' >"$FX/outside.sh"
+printf '      - run: bash ../outside.sh\n' >>"$CI"
+
+fixture ci-through-just-dir ""
+without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh
+command mkdir just
+command mv justfile just/all.just
+printf "import 'just/all.just'\n" >justfile
 
 fixture ci-through-lefthook ""
 without 'just lint' "$CI"
@@ -271,6 +302,21 @@ edit lefthook.yml 's#tests/run_changed.sh#tests/run.sh#'
 fixture agents-absent "missing-baseline-docs AGENTS.md HIGH"
 command rm AGENTS.md
 
+fixture claude-absent "missing-baseline-docs CLAUDE.md HIGH"
+command rm AGENTS.md
+command mv CLAUDE.md AGENTS.md
+
+# One command missing at a time; test_docs_gaps_are_named checks which.
+fixture docs-no-lint "missing-baseline-docs README.md MEDIUM"
+printf 'Run `just test` and `just install-hooks`.\n' >README.md
+fixture docs-no-test "missing-baseline-docs README.md MEDIUM"
+printf 'Run `just lint` and `just install-hooks`.\n' >README.md
+fixture docs-no-hook "missing-baseline-docs README.md MEDIUM"
+printf 'Run `just lint` and `just test`.\n' >README.md
+fixture docs-blank "missing-baseline-docs README.md MEDIUM"
+printf '\n' >README.md
+: >CLAUDE.md
+
 fixture docs-no-commands "missing-baseline-docs README.md MEDIUM"
 printf '# Demo\n\nPlease run the linters and the tests.\n' >README.md
 
@@ -341,6 +387,15 @@ test_evidence_is_actionable() {
         assert_contains "$(command cat "$OUT/entry-$entry.sh.raw")" "($entry test)" "$entry test is accepted as the entry point"
     done
     assert_contains "$(command cat "$OUT/tool-config-name-only.sh.raw")" "dprint is in neither" "a config filename is not a run of the tool"
+}
+
+test_docs_gaps_are_named() {
+    local pair
+    for pair in "no-lint:lint" "no-test:test" "no-hook:hook install" \
+        "no-commands:lint, test, hook install" "blank:lint, test, hook install"; do
+        assert_equals "Docs give no exact command for: ${pair#*:} [core.md section 5]" \
+            "$(command cut -f4 "$OUT/docs-${pair%%:*}.sh.raw")" "docs-${pair%%:*} names exactly its gaps"
+    done
 }
 
 test_input_contract() {
@@ -455,6 +510,7 @@ test_table_matches_slices() {
 
 for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_evidence_is_actionable "evidence names the file, tool and spec section"
+run_test test_docs_gaps_are_named "the docs row names exactly the missing commands"
 run_test test_input_contract "input contract: empty list, diff, missing table"
 run_test test_git_failure_is_loud "a git failure is an error, not a clean scan"
 run_test test_hostile_ci_name "a hostile workflow name cannot forge a row"
