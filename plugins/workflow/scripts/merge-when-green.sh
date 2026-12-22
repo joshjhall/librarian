@@ -150,8 +150,9 @@ set_merged() {
     # Printed before it is recorded: a merge must never go unreported.
     gb_set "$1" merged "merge_sha=$2 detail=$3"
     [ -n "$merged_out" ] || return 0
-    # Two fast-forward MRs can land the same commit; the verifier takes it once.
-    ! command grep -qxF "${GB_PROJ[$1]} $2" "$merged_out" || return 0
+    # Two fast-forward MRs can land the same commit; the verifier takes it once,
+    # and like GitLab it ignores the case of a project path.
+    ! command grep -qixF "${GB_PROJ[$1]} $2" "$merged_out" || return 0
     command printf '%s %s\n' "${GB_PROJ[$1]}" "$2" >>"$merged_out" ||
         wl_die_tool "merged, but could not write --merged-out '$merged_out'"
 }

@@ -189,6 +189,11 @@ test_merge_batch_same_commit_twice() {
     run_mg --merged-out "$WF_FX/merged"
     assert_exit 0 "$RC" "two fast-forward MRs that landed one commit: $ERR"
     assert_equals "grp/app $MG_SHA" "$(command cat "$WF_FX/merged")" "listed once, or the verifier refuses the file"
+    # A re-run spells the path in another case; the verifier would call it a duplicate.
+    command printf 'Grp/App %s\n' "$MG_SHA" >"$WF_FX/merged"
+    run_mg --merged-out "$WF_FX/merged"
+    assert_exit 0 "$RC" "the same batch again: $ERR"
+    assert_equals "Grp/App $MG_SHA" "$(command cat "$WF_FX/merged")" "a project path in another case is the same project"
 }
 
 # A merged-results pipeline runs on a synthetic commit: only head_pipeline ties it
