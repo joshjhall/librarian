@@ -1268,8 +1268,15 @@ jobs:
             rc=1
           }
 
-          check_gate "quality-gates" "${QUALITY_RESULT}" \
-            "quality-gates shell suite is skipped for fork PRs by design (issue #47); it runs on maintainer push to an in-repo branch and at release time. Manifest + action-pin gates did run."
+          # On mode=prepush the legs are skipped on purpose (#1606). Still red, but
+          # said plainly, so the skip is not read as legs that stopped running.
+          if [ "${IS_FORK_PR}" != "true" ] && [ "${CI_MODE}" = "prepush" ] && [ "${QUALITY_RESULT}" = "skipped" ]; then
+            echo "::notice::quality-gates was skipped by design: pre-push already passed on this head (#1606). That is not a full run, so this gate is still red."
+            rc=1
+          else
+            check_gate "quality-gates" "${QUALITY_RESULT}" \
+              "quality-gates shell suite is skipped for fork PRs by design (issue #47); it runs on maintainer push to an in-repo branch and at release time. Manifest + action-pin gates did run."
+          fi
 
           check_gate "bsd-probe" "${BSD_RESULT}" \
             "bsd-probe is skipped for fork PRs by design (#684); checkout pulls the PR HEAD, so the probe would be untrusted contributor code on the runner. It runs on maintainer push to an in-repo branch."

@@ -94,6 +94,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1606 | 225018                      | 128            | 3   | state, issue, ship docs, diff       |
 | 2026-12-22 | #1606 | 244322                      | 139            | 4   | state, issue, review docs, delta    |
 | 2026-12-22 | #1606 | 177867                      | 101            | 2   | state, issue, ship docs, tally      |
+| 2026-12-22 | #1606 | 175439                      | 100            | 3   | state, issue, ship docs, PR state   |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy

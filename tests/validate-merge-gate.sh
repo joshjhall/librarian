@@ -377,11 +377,15 @@ test_prepush_run_is_refused() {
     out="$(run_gate success success prepush skipped success false)"
     assert_contains "$out" "rc=1" "a PREPUSH run is red: a head no CI leg tested cannot merge"
     assert_contains "$out" "This run was 'prepush', not full" "naming the mode"
-    assert_contains "$out" "quality-gates result 'skipped'" "and the skipped legs"
+    assert_contains "$out" "::notice::quality-gates was skipped by design" "and explaining the skipped legs"
+    assert_not_contains "$out" "quality-gates result 'skipped'" "without calling the expected skip an error"
+    out="$(run_gate success success prepush failure success false)"
+    assert_contains "$out" "quality-gates result 'failure'" "any other result on prepush is still an error"
     out="$(run_gate success success prepush success success false)"
     assert_contains "$out" "rc=1" "the mode alone refuses"
     out="$(run_gate success success full skipped success false)"
     assert_contains "$out" "rc=1" "skipped legs alone refuse, even if the mode said full"
+    assert_contains "$out" "quality-gates result 'skipped'" "as an error, since nothing explains that skip"
 }
 
 test_missing_mode_is_refused() {

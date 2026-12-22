@@ -165,6 +165,21 @@ test_write_deletes_only_records_of_gone_branches() {
     assert_equals "$before" "$(remote_refs refs/heads refs/tags)" "no branch or tag changed"
 }
 
+test_refused_cleanup_still_records() {
+    local out
+    write feature/x "$SHA1" full "$EMPTY" >/dev/null # sweeps what earlier cases left
+    g push -q origin "+$SHA1:refs/prepush/stuck"
+    # Refuse deletions only: an all-zero new value.
+    command printf '#!/usr/bin/env bash\ncase "$3" in *[!0]*) exit 0 ;; esac\nexit 1\n' >"$BARE/hooks/update"
+    command chmod +x "$BARE/hooks/update"
+    out="$(write feature/x "$SHA2" full "$EMPTY")"
+    command rm -f "$BARE/hooks/update"
+    assert_contains "$out" "could not delete 1 stale record(s)" "a refused cleanup is reported"
+    assert_contains "$(remote_refs refs/prepush)" "refs/prepush/stuck" "control: the stale record was not deleted"
+    assert_contains "$out" "rc=0" "and does not stop the write"
+    assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=0" "the new record is readable"
+}
+
 test_write_failure_is_reported() {
     local out
     out="$(rec "$R" write --remote "$SANDBOX/gone.git" --branch feature/x --sha "$SHA1" --scope full --paths "$EMPTY")"
@@ -216,6 +231,7 @@ run_test test_full_scope_covers_everything "covers: a full pass covers any path"
 run_test test_a_new_record_replaces_the_old_one "write: a new record carries no coverage from an earlier SHA"
 run_test test_write_does_not_run_the_pre_push_hook "write: does not re-enter the pre-push hook"
 run_test test_write_deletes_only_records_of_gone_branches "write: deletes records of gone branches, nothing else"
+run_test test_refused_cleanup_still_records "write: a refused cleanup warns and still records"
 run_test test_write_failure_is_reported "write: a failure is exit 1 with a reason"
 run_test test_a_stalled_remote_is_bounded "a stalled remote is bounded by PREPUSH_RECORD_TIMEOUT"
 run_test test_usage_errors_exit_2 "usage errors exit 2"
