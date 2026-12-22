@@ -1,0 +1,83 @@
+# shellcheck shell=bash
+#
+# Delivery and suite-infrastructure stages (#1332): the CI waiters, merge queue,
+# pre-review gates and review/stop decisions, label/forge helpers and release toolchain, plus the
+# gates over the test runner itself (lint-gate integrity, skip visibility,
+# narrowing, tiers, --parallel, bounded_run).
+#
+# Split out of 20-golem and 30-scanners because 20-golem had reached 1041s of
+# its 1200s cap. Evidence: docs/verification/shard-balance-e2e-1332.md.
+#
+# Never put a suite that sources tests/lib/golem-sandbox.sh here: those stay
+# together in 20-golem (validate-shards.sh enforces it), because `--parallel`
+# runs every shard against one checkout.
+#
+# SOURCED by tests/run-all.sh (and by tests/validate-shards.sh with a stub
+# run_stage), never executed — hence no shebang.
+#
+# Add a stage HERE, not in run-all.sh — and add it to exactly one shard.
+
+# A golem stage by theme, here for BALANCE (37s in run 50941280588): 20-golem is
+# already at the floor without it. It does not source golem-sandbox.sh.
+run_stage "golem-gate-watch feed snapshot" bash "$SCRIPT_DIR/golem-gate-watch.sh"
+run_stage "Lint-gate integrity (resolution + skip reporting)" bash "$SCRIPT_DIR/validate-lint-gates.sh"
+run_stage "Skip visibility (step summary + agnix install branches)" bash "$SCRIPT_DIR/validate-skip-visibility.sh"
+run_stage "run-all verdict reporting (pipe-safe failure)" bash "$SCRIPT_DIR/validate-run-all-reporting.sh"
+run_stage "pre-push pure-delete guard" bash "$SCRIPT_DIR/validate-push-delete-guard.sh"
+run_stage "Release toolchain coverage" bash "$SCRIPT_DIR/validate-release.sh"
+run_stage "journal partial-recovery helper" bash "$SCRIPT_DIR/validate-recover-journal-partials.sh"
+run_stage "workflow wall-time stop decision" bash "$SCRIPT_DIR/validate-workflow-wall-timeout.sh"
+run_stage "CI-wait stop decision" bash "$SCRIPT_DIR/validate-ci-wait-timeout.sh"
+run_stage "CI-wait bounded poll loop" bash "$SCRIPT_DIR/validate-ci-wait.sh"
+run_stage "CI-wait ignored checks (tiered CI)" bash "$SCRIPT_DIR/validate-ci-wait-ignore.sh"
+run_stage "CI-wait GitLab pipeline waiter" bash "$SCRIPT_DIR/validate-ci-wait-gitlab.sh"
+run_stage "bounded waiters (deploy, container, HTTP, command)" bash "$SCRIPT_DIR/validate-waiters.sh"
+run_stage "merge-queue rebase-retry + lock" bash "$SCRIPT_DIR/validate-merge-queue.sh"
+run_stage "shared threshold-check library units" bash "$SCRIPT_DIR/validate-threshold-check.sh"
+run_stage "pre-review-gates scan categories + skip policy" bash "$SCRIPT_DIR/validate-pre-review-gates.sh"
+run_stage "review convergence stop decision" bash "$SCRIPT_DIR/validate-review-convergence.sh"
+run_stage "review dimension engagement measurement" bash "$SCRIPT_DIR/validate-review-engagement.sh"
+run_stage "review routing decision" bash "$SCRIPT_DIR/validate-review-route.sh"
+run_stage "review scratch dir per run" bash "$SCRIPT_DIR/validate-review-scratch.sh"
+run_stage "autonomy-resolver decision table + parity" bash "$SCRIPT_DIR/validate-autonomy-resolve.sh"
+run_stage "ephemeral-port allocation + retry" bash "$SCRIPT_DIR/validate-free-port.sh"
+# The ORDERING of a status-label transition (#636/#921): add first, remove only
+# on success, so a failed add can never strip the existing label and leave an
+# issue briefly re-selectable by another golem. Its fixtures point at a label
+# that does not exist, which is what keeps them discriminating now that #921 has
+# created the two that were missing.
+run_stage "status-label transition ordering" bash "$SCRIPT_DIR/validate-label-transition.sh"
+# The escalation premise checker (#911): an option proposing work that is
+# already filed, closed, or ruled out must never reach the operator as offered.
+# Its fixtures stub `gh` rather than querying the live backlog, so the closed-hit
+# case (#860) stays a fixed reproduction instead of drifting with the tracker.
+run_stage "escalation premise checker" bash "$SCRIPT_DIR/validate-premise-check.sh"
+# The one gh/glab detector (#1471): every forge-picking script sources
+# forge-platform.sh, and a GitHub repo whose PATH holds `gitlab.` must stay on gh
+# in all of them — labels and the CI wait can never split across two forges.
+run_stage "shared forge platform detector" bash "$SCRIPT_DIR/validate-forge-platform.sh"
+
+# Test tiers (#1331): tests/lib/tier.sh resolution, that each tiered gate's SMOKE
+# subset still fires on a defect seeded in a changed file, and the weekly
+# regression-tier.yml's run/report logic (bin/regression-tier.sh).
+run_stage "Test tiers (smoke/full + weekly regression tier)" bash "$SCRIPT_DIR/validate-test-tiers.sh"
+# The BEHAVIOR of bounded_run, not just the byte-sync of its two copies (#961).
+# `bounded-run.sh copy sync` (still in 10-portability) pins that the copies match
+# and depend on no GNU coreutils; neither is a claim that the bound works. That
+# gap is what let a bound that had stopped bounding the CAPTURE sit unnoticed
+# until it cost a 15-minute CI stall. The two are now in different shards — they
+# check different things and neither depends on the other's outcome.
+run_stage "bounded_run behavior (capture bound)" bash "$SCRIPT_DIR/validate-bounded-run.sh"
+# The narrowed + parallel pre-push hook (#1020): the stage selection
+# (tests/lib/narrow.sh), the --parallel shard runner sliced out of run-all.sh,
+# and the bin/prepush-quality-gates.sh wrapper that turns git's pre-push stdin
+# into a change list. None sources golem-sandbox.sh.
+run_stage "pre-push stage narrowing" bash "$SCRIPT_DIR/validate-prepush-narrowing.sh"
+run_stage "run-all --parallel shard runner" bash "$SCRIPT_DIR/validate-run-all-parallel.sh"
+run_stage "pre-push quality-gates wrapper" bash "$SCRIPT_DIR/validate-prepush-quality-gates.sh"
+# The CI-side twin of the pre-push narrowing (#1329): bin/ci-select.sh decides a
+# PR run's full/narrowed mode from the merge-base range via narrow.sh. ~1s.
+run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"
+# Its merge-queue half: plugins/workflow/scripts/ci-full-run.sh, the full run the
+# ship merge step requires on the merge head.
+run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-run.sh"

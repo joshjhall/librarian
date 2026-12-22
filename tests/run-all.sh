@@ -197,7 +197,7 @@ run_stage() {
 # Keep this a column-0, double-quoted one-liner: bin/ci-select.sh (#1329) READS
 # it to enumerate the manifest the way run-all.sh does, and fails to full when
 # it cannot find it.
-SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh"
+SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh 40-delivery.sh"
 
 # shellcheck source=tests/lib/shards.sh
 source "$SCRIPT_DIR/lib/shards.sh"
@@ -296,7 +296,7 @@ fi
 # --- Parallel shards (#1020) --------------------------------------------------
 # `--parallel` runs every shard as its own child `run-all.sh --shard X`, all at
 # once, the way the CI matrix does — so the local cost is the slowest leg, not
-# the sum of all three.
+# the sum of them all.
 #
 # WHY IT IS SAFE TO SHARE ONE CHECKOUT: every stage scratches in mktemp, and the
 # only suites that mutate shared state (golem-sandbox.sh creates and removes git
@@ -319,7 +319,7 @@ fi
 # THE VERDICT WAITS FOR EVERY SHARD. bash 3.2 has no `wait -n`, so it waits on
 # each PID in manifest order and only then decides: one red shard never hides
 # another (CI's `fail-fast: false`, for the same reason). Each shard's output
-# goes to its own log and is printed whole, in manifest order — three
+# goes to its own log and is printed whole, in manifest order — several
 # interleaved streams of thousands of lines would be unreadable.
 _PAR_LOGDIR=""
 _PAR_PIDS=""

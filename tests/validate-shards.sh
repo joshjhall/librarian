@@ -10,7 +10,7 @@
 #
 # That is the inert-gate shape this repo keeps filing issues about (#538, #571,
 # #766, and #906 — a job that reported pass for its entire lifetime without ever
-# executing). So the partition is checked in THREE directions, each with a
+# executing). So the partition is checked in several directions, each with a
 # NEGATIVE FIXTURE proving the check actually fires:
 #
 #   1. a shard file on disk that the manifest does not list;
@@ -22,6 +22,11 @@
 # double-count, so a duplicate can mask a genuine omission — the two errors
 # cancel and the gate reports a clean partition over a suite that is missing a
 # stage. It is checked on the multiset, separately.
+#
+# And a fifth (#1332): the shard lists in ci.yml's and release.yml's matrices
+# must equal the SHARDS manifest. The manifest decides what a LOCAL run covers;
+# the matrix decides what CI covers. A shard in the manifest but in no matrix
+# passes every check above and still never runs in CI.
 #
 # WHY THE FIXTURES ARE THE POINT. Each assertion here would pass vacuously if
 # the underlying helper returned empty for the wrong reason (a bad path, a typo'd
@@ -301,6 +306,139 @@ test_real_shards_have_no_duplicate_stages() {
     assert_equals "" "$dupes" "no stage is claimed by two shards in the real manifest"
 }
 
+# --- direction 5: the CI matrices list exactly the manifest (#1332) ---------
+
+# matrix_shards <workflow> — the block list under the workflow's one `shard:`
+# key, one name per line. Returns 2 (with an error) when there is not exactly
+# one such key, it has no block-list items (an inline `[a, b]` list, a rename, a
+# missing file), or the file uses a matrix `include:`/`exclude:`, which changes
+# the legs without touching the list. "Could not read the list" must never
+# compare as a list.
+matrix_shards() {
+    local wf="$1" out rc=0
+    if [ ! -f "$wf" ]; then
+        command printf 'ERROR: workflow not found: %s\n' "$wf" >&2
+        return 2
+    fi
+    out="$(command awk '
+        /^[[:space:]]*(include|exclude):/ { altered = 1 }
+        /^[[:space:]]*shard:/ { keys++; inlist = 1; next }
+        inlist && /^[[:space:]]*(#.*)?$/ { next }
+        inlist && /^[[:space:]]*-[[:space:]]/ {
+            sub(/^[[:space:]]*-[[:space:]]+/, "")
+            sub(/[[:space:]]+#.*$/, "")
+            gsub(/["\047[:space:]]/, "")
+            print; items++; next
+        }
+        { inlist = 0 }
+        END { if (keys != 1 || items == 0 || altered) exit 3 }
+    ' "$wf")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        command printf 'ERROR: no readable matrix shard list in %s\n' "$wf" >&2
+        return 2
+    fi
+    command printf '%s\n' "$out"
+}
+
+# matrix_drift <workflow> <manifest> — print `<` lines for a manifest shard the
+# matrix lacks and `>` lines for a matrix entry the manifest lacks (a repeated
+# entry counts as extra). Prints nothing when they agree. Returns 2 when either
+# list is unreadable.
+matrix_drift() {
+    local wf="$1" manifest="$2" listed want s out rc=0
+    if [ -z "$manifest" ]; then
+        command printf 'ERROR: empty SHARDS manifest\n' >&2
+        return 2
+    fi
+    listed="$(matrix_shards "$wf")" || return 2
+    want="$(for s in $manifest; do command printf '%s\n' "${s%.sh}"; done | command sort)"
+    listed="$(command printf '%s\n' "$listed" | command sort)"
+    # diff exits 1 on a difference, which is the answer; above 1 it failed, and
+    # its empty output must not read as agreement.
+    out="$(command diff <(command printf '%s\n' "$want") <(command printf '%s\n' "$listed"))" || rc=$?
+    if [ "$rc" -gt 1 ]; then
+        command printf 'ERROR: diff failed (exit %s) comparing %s\n' "$rc" "$wf" >&2
+        return 2
+    fi
+    command printf '%s\n' "$out" | command grep '^[<>]' || true
+}
+
+test_ci_matrices_match_the_manifest() {
+    local wf drift rc
+    for wf in ci.yml release.yml; do
+        rc=0
+        drift="$(matrix_drift "$REPO_ROOT/.github/workflows/$wf" "$(manifest_of "$RUN_ALL")")" || rc=$?
+        assert_equals "0" "$rc" "$wf: the matrix shard list and the manifest are both readable"
+        assert_equals "" "$drift" \
+            "$wf: the matrix lists exactly run-all.sh's SHARDS ('<' = never runs in CI, '>' = a leg with no shard)"
+    done
+}
+
+# write_matrix_fixture <file> <shard>... — a workflow-shaped file listing them.
+write_matrix_fixture() {
+    local out="$1" s
+    shift
+    {
+        command printf 'jobs:\n  gates:\n    strategy:\n      matrix:\n        shard:\n'
+        for s in "$@"; do command printf '          - %s\n' "$s"; done
+        command printf '    steps:\n      - name: not-a-shard\n'
+    } >"$out"
+}
+
+test_matrix_drift_is_reported() {
+    local wf="$WORKDIR/matrix.yml" m="10-a.sh 20-b.sh"
+    write_matrix_fixture "$wf" 10-a 20-b
+    assert_equals "" "$(matrix_drift "$wf" "$m")" "a matching matrix reports nothing"
+    write_matrix_fixture "$wf" 10-a
+    assert_equals "< 20-b" "$(matrix_drift "$wf" "$m")" "a shard missing from the matrix is reported"
+    write_matrix_fixture "$wf" 10-a 20-b 30-c
+    assert_equals "> 30-c" "$(matrix_drift "$wf" "$m")" "a matrix entry with no shard is reported"
+    write_matrix_fixture "$wf" 10-a 20-b 20-b
+    assert_equals "> 20-b" "$(matrix_drift "$wf" "$m")" "a repeated matrix entry is reported"
+}
+
+test_unreadable_matrix_is_a_hard_error() {
+    local wf="$WORKDIR/unreadable.yml" m="10-a.sh" rc
+    command printf 'matrix:\n  shard: [10-a]\nsteps:\n  - name: x\n' >"$wf"
+    rc=0
+    matrix_drift "$wf" "$m" >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "an inline list this parser cannot read is an error, not an empty list"
+    command printf 'matrix:\n  leg:\n    - 10-a\n' >"$wf"
+    rc=0
+    matrix_drift "$wf" "$m" >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "a workflow with no shard: key is an error"
+    rc=0
+    matrix_drift "$WORKDIR/gone.yml" "$m" >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "a missing workflow is an error"
+    # Two lists whose union IS the manifest: merged, they would read as agreement.
+    command printf 'a:\n  shard:\n    - 10-a\nb:\n  shard:\n    - 20-b\n' >"$wf"
+    rc=0
+    matrix_drift "$wf" "10-a.sh 20-b.sh" >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "two shard: keys are an error, never one merged list"
+    local key
+    for key in include exclude; do
+        command printf 'matrix:\n  shard:\n    - 10-a\n  %s:\n    - shard: 10-a\n' "$key" >"$wf"
+        rc=0
+        matrix_drift "$wf" "$m" >/dev/null 2>&1 || rc=$?
+        assert_equals "2" "$rc" "a matrix $key: is an error (the list no longer says which legs run)"
+    done
+    write_matrix_fixture "$wf" 10-a
+    rc=0
+    (
+        # shellcheck disable=SC2317
+        command() {
+            if [ "$1" = diff ]; then return 2; fi
+            builtin command "$@"
+        }
+        matrix_drift "$wf" "$m"
+    ) >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "a diff that fails to run is an error, not agreement"
+    write_matrix_fixture "$wf" 10-a
+    rc=0
+    matrix_drift "$wf" "" >/dev/null 2>&1 || rc=$?
+    assert_equals "2" "$rc" "an empty manifest is an error"
+}
+
 # --- the real corpus is wired and non-trivial -------------------------------
 
 test_real_manifest_is_parseable_and_complete() {
@@ -344,7 +482,7 @@ test_real_shards_claim_every_stage() {
 
 # Each shard must be independently runnable — that is the whole premise of the
 # matrix. Asserted structurally (a shard names at least one gate) rather than by
-# running them, which would cost the full suite three times over.
+# running them, which would cost the full suite.
 # --- worktree-mutating stages must not be split across shards ---------------
 
 # THE CONSTRAINT (#960 comment; the hazard #961 makes acute).
@@ -430,7 +568,7 @@ test_each_shard_is_non_empty() {
 # --- the default path still runs everything (AC1) ---------------------------
 
 # `bash tests/run-all.sh` with no arguments must select ALL shards, or `just
-# test` and the lefthook pre-push hook quietly start testing a third of the tree.
+# test` and the lefthook pre-push hook quietly start testing part of the tree.
 # Asserted on the selection logic, driven with a stub, rather than by running the
 # suite.
 test_default_invocation_selects_every_shard() {
@@ -465,6 +603,9 @@ run_test test_missing_schedule_workflow_aborts_loudly "direction 3 (#1331): a mi
 run_test test_duplicate_stage_is_reported "direction 4: a stage claimed by two shards is reported"
 run_test test_clean_partition_reports_no_duplicates "direction 4 non-vacuity: a clean partition flags nothing"
 run_test test_real_shards_have_no_duplicate_stages "the real manifest has no duplicate stage"
+run_test test_ci_matrices_match_the_manifest "direction 5 (#1332): ci.yml and release.yml list exactly the manifest's shards"
+run_test test_matrix_drift_is_reported "direction 5: a missing, extra or repeated matrix entry is reported"
+run_test test_unreadable_matrix_is_a_hard_error "direction 5: an unreadable matrix or manifest is an error, never agreement"
 run_test test_real_manifest_is_parseable_and_complete "the real manifest is parseable, wired, and complete"
 run_test test_real_shards_claim_every_stage "the real shards claim the full stage corpus"
 run_test test_worktree_mutating_stages_share_one_shard "worktree-mutating stages are confined to ONE shard (#960 comment / #961)"

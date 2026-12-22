@@ -493,19 +493,21 @@ test_ambient_scope_is_cleared_before_narrowing() {
 # build_ambient_tree <dir> <run-all source> — a runnable copy of the suite entry
 # point over fixture shards (#1297). lib/ is the REAL tests/lib, so narrow.sh,
 # shards.sh and hermetic-env.sh are the code under test; only the stages are
-# fake. SHARDS is hard-coded in run-all.sh, so all three listed files must exist
-# (source_shards fails on a listed-but-missing one), and the partition gate is
+# fake. SHARDS is hard-coded in run-all.sh, so every listed file must exist
+# (source_shards fails on a listed-but-missing one) — the empty ones are derived
+# from that manifest so a new shard cannot break this fixture — and the partition gate is
 # stubbed because the real one validates the real tree, not this fixture.
 build_ambient_tree() {
-    local t="$1/tests"
+    local t="$1/tests" s
     command mkdir -p "$t/shards"
     command cp "$2" "$t/run-all.sh"
+    for s in $(command sed -n 's/^SHARDS="\([^"]*\)".*/\1/p' "$2"); do
+        command printf '# shellcheck shell=bash\n' >"$t/shards/$s"
+    done
     command ln -s "$SCRIPT_DIR/lib" "$t/lib"
     command printf '#!/usr/bin/env bash\nexit 0\n' >"$t/validate-shards.sh"
     command printf '# shellcheck shell=bash\nrun_stage "Stub scoped lint" bash "$SCRIPT_DIR/lint-stub.sh"\n' \
         >"$t/shards/10-portability.sh"
-    command printf '# shellcheck shell=bash\n' >"$t/shards/20-golem.sh"
-    command printf '# shellcheck shell=bash\n' >"$t/shards/30-scanners.sh"
     # Scopes itself exactly as lint-shellcheck.sh does, through the REAL helpers,
     # so the note asserted below is the one a real per-file lint would print.
     cat >"$t/lint-stub.sh" <<'STUB_EOF'

@@ -30,38 +30,30 @@ The stage list lives in `tests/shards/NN-<area>.sh`, not in `run-all.sh`. A bare
 the pre-push hook are unchanged; `--shard <name>` runs one, which is what CI's
 `quality-gates` matrix passes.
 
-| Shard | Area | Stage time |
+| Shard | Area | Mean stage time |
 |---|---|---|
-| `10-portability` | shell portability (the indivisible floor), ruff, typos, regex probes | ~337s |
-| `20-golem` | golem/worktree helpers, PreToolUse hooks, stop/route decisions | ~350s |
-| `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates, shellcheck, bash↔python parity | ~260s |
+| `10-portability` | shell portability (the indivisible floor), ruff, typos, regex probes | 567s |
+| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 567s |
+| `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates, shellcheck, bash↔python parity | 568s |
+| `40-delivery` | CI waiters, merge queue, pre-review gates, review/stop decisions, release, and the gates over the test runner itself | 550s |
 
-Those are one run's numbers (34187725583) and are **runner-dependent** — the same
-stages swing ±30% between runs with no code change. Compare sums within a single
-run, never across two.
+Those are means over seven full CI runs (50905144810 to 50989795375), with each
+run's stage times summed under the current split. A single run is
+**runner-dependent**, because each leg gets its own runner: its legs differ by
+41–252s. Compare sums within a single run, never across two. Every run is in
+`docs/verification/shard-balance-e2e-1332.md`.
 
-Sharding cut the CI job from ~22 min to roughly the largest shard.
 `10-portability` sets the floor: its Shell portability stage cannot be
-subdivided and is essentially that whole leg (335s of 337s in run 34187725583 —
-every other stage in that leg costs 0–1s), so no partition finishes sooner than
-that one stage. The bound is **structural, not a number** — the stage's own
-runtime varies ~8% run to run on identical code. Two cautions when re-deriving
-it: pair a stage time only with a leg total from the **same** run (the pre-#964
-samples came from a leg that still held four more gates), and ignore the 547s
-older notes quote — that was the pre-sharding *serial* run, all ~96 stages on
-one runner. The stage never got faster; the measurement context changed.
+subdivided and is essentially that whole leg (554s of 557s in
+run 50941280588), so no
+partition finishes sooner. The bound is **structural, not a number**: the stage
+read 464–704s across same-day runs.
 
-**#964 re-balanced these to the floor.** The original split was drawn
-before #961 fixed an unbounded capture that made `golem/worktree helper scripts`
-read as 1175s instead of 234s, leaving the legs at 522 / 376 / 175s. Four gates
-moved out of `10-portability` (bash↔python differential, shellcheck, python-port
-contract, `bounded_run` behavior) and one out of `20-golem` (coverage-driver
-listener), all into `30-scanners` — cutting CI wall clock from 542s to **370s**
-(measured, run 34187725583). The three legs are now within ~90s of each other
-instead of ~347s, so `30-scanners` is no longer free headroom for a new heavy
-gate: measure all three sums before adding one. Those five stages sit in
-`30-scanners` for **balance, not theme**, and are tagged as such at their call
-sites.
+**#1332 added `40-delivery`** when `20-golem` reached 1041s of its 1200s cap (run
+50945669159). Run 50941280588's stages total ~2300s: ~767s per leg over three
+legs, ~575s over four, near the floor. `30-scanners` still holds four stages for **balance, not theme** (#964),
+tagged at their call sites. Measure all four sums before adding a heavy gate
+anywhere.
 
 **Setup cost is not the lever** (#964 AC1). Summing every non-suite CI step per
 leg gives 17 / 19 / 22s, not the ~120s the issue estimated — that figure came
@@ -72,11 +64,13 @@ and risks a shard silently losing a linter its gate needs.
 **Adding a stage:** put the `run_stage` line in exactly one shard — never in
 `run-all.sh` — and nowhere else. `tests/validate-shards.sh` fails the suite if a
 shard file is unlisted in `run-all.sh`'s `SHARDS` manifest, if a listed shard is
-missing, if a stage is claimed by two shards, or if any `tests/*.sh` gate is
-dispatched by no shard at all. That last direction is the important one: without
-it a renamed gate could stop running while every shard still reported green.
+missing, if a stage is claimed by two shards, if any `tests/*.sh` gate is
+dispatched by no shard at all, or if the matrix in `ci.yml` or `release.yml`
+differs from the manifest. The last two matter most: without them a renamed gate
+or an unlisted leg could stop running while every shard still reported green.
 
-**Re-balancing** is a manifest edit plus moving `run_stage` lines between shard
+**Re-balancing** is a manifest edit (and both workflow matrices, for a new shard)
+plus moving `run_stage` lines between shard
 files. If a shard ever approaches its `timeout-minutes`, re-balance or add a
 shard rather than raising the cap — the cap bounds a hang, and raising it is
 what #834 and #932 each did before the split.

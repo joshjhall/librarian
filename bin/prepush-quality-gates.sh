@@ -4,7 +4,7 @@
 #
 # WHY. The hook used to run a bare `bash tests/run-all.sh`: every stage,
 # serially — ~748s measured on one box, 26-35 min when three golems pushed at
-# once. CI already runs the FULL suite as a three-leg matrix, and the merge
+# once. CI already runs the FULL suite as a sharded matrix, and the merge
 # invariant (green CI before any merge) is what guarantees coverage. So the hook
 # only has to be a FAST EARLY SIGNAL for what this push's own changes can break.
 #
