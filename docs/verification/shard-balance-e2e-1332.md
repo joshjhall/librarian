@@ -50,10 +50,15 @@ Same devcontainer, shared with other sessions. Each row is a single run.
 | Run                           | Started (CST)    | Wall  | Slowest shard     | Stages                             |
 | ----------------------------- | ---------------- | ----: | ----------------- | ---------------------------------- |
 | Narrowed, one changed script  | 2026-12-21 23:40 | 222 s | 30-scanners, 214s | 74 ok, 2 skipped, 90 narrowed out  |
+| Full fallback, `git push`      | 2026-12-21 23:51 | 407 s | 30-scanners, 406s | all but 2 skipped, none narrowed   |
 
 The narrowed run is the command the hook issues, run directly:
 `tests/run-all.sh --parallel --changed-files <list>`, where the list holds only
 `plugins/workflow/scripts/context-budget.sh`. Load average was 8–12.
+
+The full run is commit 6844b13's push, whose hook fell back to the full suite
+because `tests/shards/` changed. Shards took 384 / 393 / 406 / 348 s in shard order,
+with the load average between 2 and 6.
 
 ## Nothing dropped
 

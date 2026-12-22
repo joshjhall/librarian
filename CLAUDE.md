@@ -570,9 +570,9 @@ and lint-gate integrity. They resolve `LIBRARIAN_TEST_TIER` through
 **Measured** 2026-12-22 (#1332, one box, four shards, load average 8–12; record
 in `docs/verification/shard-balance-e2e-1332.md`): the narrowed run for a change
 to one plugin script (`plugins/workflow/scripts/context-budget.sh`) takes
-**222 s** (74 stages ran, 2 skipped, 90 narrowed out). The full-suite parallel fallback was
-last measured at **513 s** in #1020, on three shards; the old serial hook took
-1666 s in that same session. Absolute numbers swing with host load, so compare
+**222 s** (74 stages ran, 2 skipped, 90 narrowed out). The full-suite
+parallel fallback, timed on this change's own push, takes **407 s** (load average
+2–6). Absolute numbers swing with host load, so compare
 within one session. Since #1330 the `golem/worktree helper scripts` tree scans
 are their own always-run stage (`validate-golem-tree-invariants.sh`). The suite
 itself is path-mapped and runs
