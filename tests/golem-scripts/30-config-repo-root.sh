@@ -218,6 +218,41 @@ test_config_repo_root_rejects_git_without_path_format() {
     fi
 }
 
+# Every script that prints its OWN cause when repo_root fails (#1551). Most discard
+# repo_root's stderr, so the version requirement has to survive in their message:
+# "not inside a git repository" alone is false on an old git. Two review rounds each
+# found sites the previous grep missed, hence one table run against the stub plus
+# the source sweep below, which fails on a new site that omits the clause.
+test_repo_root_callers_name_the_git_version() {
+    local sb row out hits
+    new_sandbox sb
+    write_old_git_stub "$sb/bin" || return 1
+    while IFS= read -r row; do
+        # shellcheck disable=SC2086 # each row is a script name plus its arguments
+        set -- $row
+        out="$(cd "$sb" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+                HOME="$sb" PATH="$sb/bin:$PATH" \
+                "$REAL_BASH" "$SCRIPTS/$1" "${@:2}" 2>&1)" || true
+        assert_contains "$out" "git is older than 2.31" "$row names the git version"
+    done <<EOF
+main-index-lock-check.sh
+tracks-runbook.sh render
+seed-worktree-trust.sh $sb/.worktrees/issue-1 $sb/claude.json
+golem-work.sh register bash probe --golem golem-1
+golem-work.sh finish work-1-ab --golem golem-1
+golem-inbox.sh answer golem-x gate-1-ab yes
+golem-inbox.sh state golem-x gate-1-ab
+golem-inbox.sh consume golem-x gate-1-ab
+golem-inbox.sh peek golem-x
+golem-handoff-relaunch.sh check 1
+EOF
+    # config.sh's own line is exempt: it runs only after the old-git check passed.
+    hits="$(command grep -n 'not inside a git repository' "$SCRIPTS"/*.sh |
+        command grep -v -e 'older than 2.31' -e 'echo "repo-root: ' -e ':[[:space:]]*#' || true)"
+    assert_equals "" "$hits" "no script blames a missing repository without naming the git version"
+}
+
 # Security regression (#279): repo_root() scrubs git's hook-exported environment
 # for its own rev-parse, so a tainted GIT_DIR/GIT_COMMON_DIR (as leaks in from a
 # git hook or a wrapper forwarding the environment) cannot pin the resolved root

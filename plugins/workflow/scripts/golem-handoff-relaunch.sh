@@ -419,7 +419,7 @@ if [ "$cmd" = relaunch ]; then
 fi
 
 root="$(repo_root)" || {
-    command echo "golem-handoff-relaunch: not inside a git repository" >&2
+    command echo "golem-handoff-relaunch: not inside a git repository, or git is older than 2.31" >&2
     exit 2
 }
 # Through config.sh's join, never a hand-built root+status-dir path: an absolute

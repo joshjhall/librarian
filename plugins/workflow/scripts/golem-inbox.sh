@@ -241,7 +241,7 @@ cmd_answer() {
 
     local inbox status_dir ts
     inbox="$(inbox_path_for "$golem")" || {
-        command echo "golem-inbox answer: not inside a git repository" >&2
+        command echo "golem-inbox answer: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
     status_dir="$("$DIRNAME" "$inbox")"
@@ -440,7 +440,7 @@ cmd_state() {
 
     local inbox
     inbox="$(inbox_path_for "$golem")" || {
-        command echo "golem-inbox state: not inside a git repository" >&2
+        command echo "golem-inbox state: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
     # No inbox file yet = nothing has been written for this golem = awaiting.
@@ -483,7 +483,7 @@ cmd_consume() {
 
     local inbox
     inbox="$(inbox_path_for "$golem")" || {
-        command echo "golem-inbox consume: not inside a git repository" >&2
+        command echo "golem-inbox consume: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
 
@@ -584,7 +584,7 @@ cmd_peek() {
 
     local inbox
     inbox="$(inbox_path_for "$golem")" || {
-        command echo "golem-inbox peek: not inside a git repository" >&2
+        command echo "golem-inbox peek: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
     [ -f "$inbox" ] || return 0

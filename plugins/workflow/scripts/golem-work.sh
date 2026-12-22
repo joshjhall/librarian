@@ -744,7 +744,7 @@ cmd_register() {
 
     local registry status_dir ts epoch rand id
     registry="$(work_path_for "$golem")" || {
-        command echo "golem-work register: not inside a git repository" >&2
+        command echo "golem-work register: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
     status_dir="$("$DIRNAME" "$registry")"
@@ -864,7 +864,7 @@ cmd_complete() {
 
     local registry status_dir ts
     registry="$(work_path_for "$golem")" || {
-        command echo "golem-work finish: not inside a git repository" >&2
+        command echo "golem-work finish: not inside a git repository, or git is older than 2.31" >&2
         return 1
     }
     status_dir="$("$DIRNAME" "$registry")"
