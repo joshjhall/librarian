@@ -114,3 +114,10 @@ def test_attr_pending(
 )
 def test_marked_block_end(la: ModuleType, src: str, limit: int, want: int) -> None:
     assert la.marked_block_end(src.split("\n"), 1, limit) == want
+
+
+def test_marked_block_end_reads_from_item(la: ModuleType) -> None:
+    # Line 1 opens no block and line 2 is an earlier closer, so reading either
+    # one instead of the marked item gives a different answer.
+    lines = ["use a;", "}", "proptest! {", "}"]
+    assert la.marked_block_end(lines, 3, 4) == 4
