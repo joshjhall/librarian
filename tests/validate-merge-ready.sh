@@ -282,6 +282,23 @@ test_rebased_sees_an_ignored_submodule_bump() {
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a submodule bump the repo's config hides is still unreviewed"
 }
 
+test_rebased_sees_a_base_edit_to_a_renamed_file() {
+    repo
+    g checkout -q work
+    g mv other.txt renamed.txt
+    g commit -q -m "pure rename"
+    local reviewed
+    reviewed="$(sha work)"
+    g checkout -q main
+    command printf 'x2\n' >"$SANDBOX/repo/other.txt"
+    advance
+    assert_equals "x2" "$(command cat "$SANDBOX/repo/renamed.txt")" "the rebase carried the base edit across the rename"
+    ci pass "$NEW"
+    review true false "$reviewed"
+    run_in_repo --head "$NEW" --verdict stop --rebased main
+    assert_equals "1 review-other-head" "$RC $(val reasons)" "a base edit to a file this branch only renames"
+}
+
 test_rebased_ignores_diff_relative() {
     repo
     command printf 'y\n' >"$SANDBOX/repo/other.txt"
@@ -351,6 +368,7 @@ test_protocol_starts_the_review_without_waiting() {
     block="$(extract_contract ci-review-concurrent)"
     assert_contains "$block" "Do not wait for CI" "the review starts on the push"
     assert_contains "$block" "same commit" "a red CI fix joins the cycle's fixes"
+    assert_contains "$block" "scripts/merge-queue.sh armed {pr}" "no push lands on a PR the forge may merge itself"
     assert_contains "$block" "Do not edit" "nothing edits the tree under running reviewers"
     # The sentences that made the phases sequential.
     local f
@@ -373,6 +391,7 @@ run_test test_rebase_over_disjoint_files_carries_the_review "rebase over disjoin
 run_test test_rebase_over_a_shared_file_needs_a_new_review "rebase over a shared file does not"
 run_test test_rebased_does_not_excuse_a_new_commit "--rebased does not excuse a new commit"
 run_test test_rebased_sees_an_ignored_submodule_bump "--rebased sees a submodule bump the config hides"
+run_test test_rebased_sees_a_base_edit_to_a_renamed_file "--rebased sees a base edit to a renamed file"
 run_test test_rebased_ignores_diff_relative "--rebased compares the whole repo, not the current directory"
 run_test test_rebased_onto_the_branch_itself_is_exit_3 "--rebased onto the branch itself fails loud"
 run_test test_reads_the_real_producers "ci-wait.sh and ci-full-run.sh output is readable"

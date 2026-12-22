@@ -42,6 +42,16 @@ starting the review. Then act on whichever reports first:
 pending to its ceiling. Never act on a result whose `head=` is not the current
 one.
 
+**Check before every push to an open PR** that the forge will not merge it by
+itself. A resumed session cannot remember whether an earlier one armed it:
+
+```bash
+<skill-base-dir>/../../scripts/merge-queue.sh armed {pr}
+```
+
+Push on exit `0`. On exit `1`, disarm first (`merge-step.md` step 5; `merged`
+means the work already landed). On exit `3`, retry once, then dead-end.
+
 Merging still needs both halves on one head. `scripts/merge-ready.sh` checks
 that (`ci-review-protocol.md` step g).
 

@@ -78,11 +78,13 @@ field() {
 }
 
 # own_diff <head> — a hash of the branch's own change relative to $rebased.
+# --raw as well as -p: a pure rename or mode change has no blob ids in the patch,
+# so a base edit to that file would otherwise go unseen.
 # --ignore-submodules=none: a repo that configures `ignore = all` would otherwise
 # hide a submodule bump, and an unreviewed one would compare equal. --no-relative:
 # diff.relative would drop every path outside the current directory.
 own_diff() {
-    command git diff --full-index --binary --no-color --no-ext-diff --no-textconv \
+    command git diff --raw --no-abbrev -p --full-index --binary --no-color --no-ext-diff --no-textconv \
         --ignore-submodules=none --no-relative \
         "$rebased...$1" | command git hash-object --stdin
 }

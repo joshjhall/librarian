@@ -408,7 +408,8 @@ helper verdict to charge from) — the same posture as a
 missing `workflow-wall-timeout.sh`. Keep both comparisons: without the attempts
 bound, a fallback that also stops charging crashed cycles would be unbounded. The
 loop stays bounded either way; it only loses the early-stop, the narrow-zero
-protection, and the `capped_over` disambiguation.
+protection, and the `capped_over` disambiguation. For `merge-ready.sh`, read a
+clean, complete, **full-scope** cycle as `--verdict stop`, any other as `continue`.
 
 **Exception (#1150, #1157):** a stderr line `refusal=provenance` means a result
 file is unusable or another issue's, cycle's, or run's — re-extract it and re-run
@@ -551,8 +552,9 @@ as in `pre-ship-validation.md` Step 3.5 item 6:
 - **Exit 4** (owning plugin not installed), or the `Workflow` tool errors on a
   successfully-staged path → **skip** with a note ("Multi-cycle review skipped
   (harness not available)"), carry it into the completion summary as
-  `Review status: skipped: {reason}`, and proceed to labeling. Review never
-  blocks shipping for this class.
+  `Review status: skipped: {reason}`, and proceed to labeling. The PR stays open
+  but is **parked, never merged**: with no cycle result `merge-ready.sh` can only
+  exit `3`, so do not retry it (`execute-protocol.md` § merge gate, #637).
 - **Exit 3** (unresolvable or unstageable — broken install, override pointing
   nowhere, unwritable cwd) → **do not skip.** Surface
   `Review status: unavailable: {reason}` with the probe list, and stop for a
