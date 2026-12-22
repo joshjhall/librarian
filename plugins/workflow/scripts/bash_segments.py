@@ -265,7 +265,6 @@ class _Scanner:
         a subshell inside another.
         """
         depth = 0
-        end = len(self.text)
         inner_end = None  # where the second `(` was closed
         for pos in range(self.pos, len(self.text)):
             char = self.text[pos]
@@ -273,26 +272,37 @@ class _Scanner:
             if char == ")" and depth == 1 and inner_end is None:
                 inner_end = pos
             if depth == 0:
-                if inner_end != pos - 1:
-                    return False
-                end = pos + 1
                 break
+        if depth or inner_end != pos - 1:
+            return False
         if self.depth < MAX_DEPTH:
             self.depth += 1
-            while self.pos < end:
+            while self.pos <= pos:
                 self.expand([])
             self.depth -= 1
-        self.pos = end
+        self.pos = pos + 1
         return True
 
     def skip_heredoc_bodies(self) -> None:
+        """Skip the bodies of the heredocs opened on the line just read.
+
+        A body whose delimiter never comes is read as commands. Its `<<` was
+        probably a shift (`let x<<=1`), and skipping would hide all that follows.
+        """
         for delimiter, strip_tabs in self.heredocs:
-            while self.pos < len(self.text):
-                end = self.find_or_end("\n")
-                line = self.text[self.pos : end]
-                self.pos = end + 1
-                if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+            pos = self.pos
+            while pos < len(self.text):
+                end = self.find_or_end("\n", pos)
+                line = self.text[pos:end]
+                body = line.lstrip("\t") if strip_tabs else line
+                if body == delimiter:
+                    self.pos = end + 1
                     break
+                # Bash also accepts `$(cat <<E ... E)`.
+                if self.closer == ")" and body.startswith(delimiter + ")"):
+                    self.pos = end - len(body) + len(delimiter)
+                    break
+                pos = end + 1
         self.heredocs.clear()
 
     def find_or_end(self, needle: str, start: int | None = None) -> int:

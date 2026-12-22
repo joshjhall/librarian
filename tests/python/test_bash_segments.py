@@ -64,6 +64,7 @@ def writes(command: str) -> bool:
         # Without an adjacent `))` it is a subshell in another.
         ("((a) ); b", [["a"], ["b"]]),
         ("((a); (b)) | c", [["a"], ["b"], ["c"]]),
+        ('((a "(" b) | c); d', [["a", "(", "b"], ["c"], ["d"]]),
         ("a $((b) | c)", [["b"], ["c"], ["a", "$()"]]),
         # The `)` of a case pattern does not close a substitution.
         (
@@ -99,7 +100,7 @@ def writes(command: str) -> bool:
         ("a 'b", [["a", "b"]]),
         ('a "b', [["a", "b"]]),
         ("a $(b", [["b"], ["a", "$()"]]),
-        ("a $((1", [["a", "$(())"]]),
+        ("a $((1", [["1"], ["a", "$()"]]),
         ("a ${b", [["a", "${b}"]]),
         ("a \\", [["a", ""]]),
         ("a >", [["a"]]),
@@ -197,7 +198,13 @@ def test_not_a_file_write(command):
         ("a <<E <<F\nb\nE\nc\nF\nd", [["a"], ["d"]]),
         # The commit-message idiom: a quote in the body must not end the string.
         ('a "$(b <<\'E\'\nsay "hi; c\nE\n)"\nd', [["b"], ["a", "$()"], ["d"]]),
-        ("a <<E\nb", [["a"]]),
+        # Inside a substitution the delimiter may touch the closing parenthesis.
+        ("a $(b <<E\nc > d\nE) e\nf", [["b"], ["a", "$()", "e"], ["f"]]),
+        ("a $(b <<-E\nc\n\tE)\nf", [["b"], ["a", "$()"], ["f"]]),
+        # Without a delimiter line, `<<` was not a heredoc.
+        ("a <<E\nb", [["a"], ["b"]]),
+        ("let x<<=1\na", [["let", "x"], ["a"]]),
+        ("a $[1<<2]\nb", [["a", "$[1"], ["b"]]),
         # Even a substitution that Bash would run.
         ("a <<E\n$(b > c)\nE", [["a"]]),
     ],
