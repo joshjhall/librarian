@@ -157,7 +157,9 @@ test_lefthook_invokes_the_guard() {
     # Two hops since #1020: lefthook runs the pre-push wrapper, and the wrapper
     # runs the guard before anything else. Each hop is pinned at its own call
     # site, so dropping either one fails here rather than in a comment match.
-    assert_true "command grep -qE '^[[:space:]]*run: bash bin/prepush-quality-gates\.sh' '$LEFTHOOK'" \
+    # The call may sit on its own line of a `run: |` block (#1606);
+    # validate-prepush-quality-gates.sh executes that block.
+    assert_true "command grep -qE '^[[:space:]]*(run: )?bash bin/prepush-quality-gates\.sh' '$LEFTHOOK'" \
         "quality-gates runs the pre-push wrapper"
     assert_true "command grep -qE '^if .*bash \"\\\$ROOT/bin/push-is-pure-delete\.sh\"; then' '$PREPUSH'" \
         "the wrapper actually calls the guard"

@@ -173,7 +173,7 @@ test_write_failure_is_reported() {
 
     # A remote that lists its refs but refuses the record.
     write feature/x "$SHA1" full "$EMPTY" >/dev/null
-    command printf '#!/bin/sh\nexit 1\n' >"$BARE/hooks/pre-receive"
+    command printf '#!/usr/bin/env bash\nexit 1\n' >"$BARE/hooks/pre-receive"
     command chmod +x "$BARE/hooks/pre-receive"
     out="$(write feature/x "$SHA2" full "$EMPTY")"
     command rm -f "$BARE/hooks/pre-receive"
