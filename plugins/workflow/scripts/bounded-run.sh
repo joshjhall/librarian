@@ -29,7 +29,7 @@
 # from the 128+SIGTERM wait status, because a command may legitimately die of
 # SIGTERM from elsewhere and the two cases call for different handling.
 #
-# FIVE non-obvious details, each of which broke a draft of this:
+# SIX non-obvious details, each of which broke a draft of this:
 #
 #   1. The watcher subshell MUST have stdout redirected away from the caller's.
 #      When bounded_run is used inside a command substitution — `out="$(bounded_run
@@ -88,6 +88,11 @@
 #      a stopped watcher answers it forever, and a reaped pid can be reused. It
 #      yields after 2000 spins and KILLs the watcher past about the bound. A
 #      CONT follows the TERM, so a watcher stopped after $ready still exits.
+#
+#   6. THE CAPPED KILL AND ITS REAP SHARE ONE REDIRECT (#1627). With a functrace
+#      DEBUG trap in the caller, bash can announce a KILLed watcher before its
+#      `wait` begins. The redirect does not extend to the subject's `wait`: there
+#      it also discarded what the caller's own signal and EXIT traps print.
 #
 # bash-3.2 clean, per CLAUDE.md § Runtime policy.
 
@@ -217,7 +222,12 @@ bounded_run() {
         # that the watcher's sleep, if it started one, is orphaned. A watcher
         # that `kill -0` found dead gets no signal: its pid may already be
         # someone else's.
-        command kill -KILL "$watcher" 2>/dev/null
+        #
+        # The reap shares the KILL's redirect: note (6).
+        {
+            command kill -KILL "$watcher"
+            wait "$watcher" || :
+        } 2>/dev/null
     fi
     wait "$watcher" 2>/dev/null || :
 
