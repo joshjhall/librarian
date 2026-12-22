@@ -144,6 +144,15 @@ EOF
 EOF
     gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
     assert_contains "$out" "(gated 2m" "a repo-less line lends no age to a stamped gate"
+
+    # The converse: a live repo-less gate over a stamped idle IS the row shown,
+    # so the age is its own, not the idle line's.
+    command cat >"$feed" <<EOF
+{"golem":"golem-3","repo":"repoA-1","event":"idle","message":"idle","ts":"2001-01-01T00:00:00Z"}
+{"golem":"golem-3","event":"gate","message":"raised","ts":"$ts"}
+EOF
+    gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated 2m" "a repo-less gate raised over a stamped idle shows its own age"
 }
 
 # --- _gate_age_suffix silent no-op arms (#432 gap 2) ------------------------
