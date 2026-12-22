@@ -1125,6 +1125,22 @@ test_skip_log_names_each_skipped_stage() {
         ' _ "$RUN_ALL" "$REAL_BASH" "$seen" >/dev/null 2>&1
     assert_equals "Skipped one
 Skipped two" "$(command cat "$log")" "exactly the skipped stages are logged"
+    # A write that failed once must stay visible past a later, successful skip.
+    command rm -f "$log"
+    command mkdir "$log"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGITHUB_STEP_SUMMARY "$REAL_BASH" -c '
+        eval "$(command sed -n "/^SKIP_EXIT_CODE=/p" "$1")"
+        eval "$(command sed -n "/^note_skip_in_step_summary() {/,/^}/p" "$1")"
+        eval "$(command sed -n "/^run_stage() {/,/^}/p" "$1")"
+        _skip_log="$3"
+        # A printf that fails once on the log write stands in for a full disk.
+        printf() { if [ "$*" = "%s\n Lost" ]; then return 1; fi; builtin printf "$@"; }
+        rmdir "$3"; : >"$3"
+        run_stage "Lost" "$2" -c "exit 77"
+        run_stage "Later" "$2" -c "exit 77"
+    ' _ "$RUN_ALL" "$REAL_BASH" "$log" >/dev/null 2>&1
+    assert_true "[ -d '$log' ]" "a lost write is not undone by the next skipped stage"
+    command rmdir "$log"
     assert_equals "unset" "$(command cat "$seen")" "a stage cannot see the log, so a fixture runner cannot write to it"
 }
 

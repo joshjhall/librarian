@@ -172,6 +172,21 @@ test_write_failure_is_reported() {
     assert_contains "$out" "not recorded" "with a reason"
 }
 
+test_a_stalled_remote_is_bounded() {
+    # The write runs inside a push: a remote that never answers must not hang it.
+    local out start took
+    start="$(date +%s)"
+    out="$(PREPUSH_RECORD_TIMEOUT=1 GIT_ALLOW_PROTOCOL=ext rec "$R" write --remote "ext::sleep 40" \
+        --branch feature/x --sha "$SHA1" --scope full --paths "$EMPTY")"
+    assert_contains "$out" "rc=1" "write gives up on a stalled remote"
+    out="$(PREPUSH_RECORD_TIMEOUT=1 GIT_ALLOW_PROTOCOL=ext rec "$R" covers --remote "ext::sleep 40" \
+        --branch feature/x --sha "$SHA1" --paths "$AB")"
+    assert_contains "$out" "rc=1" "so does covers"
+    took=$(($(date +%s) - start))
+    assert_true "[ $took -lt 30 ]" "both well before the remote would have answered (${took}s)"
+    assert_contains "$(PREPUSH_RECORD_TIMEOUT=0 write feature/x "$SHA1" full "$A")" "rc=2" "a zero timeout is a usage error"
+}
+
 test_usage_errors_exit_2() {
     assert_contains "$(rec "$R" bogus)" "rc=2" "unknown command"
     assert_contains "$(write "bad..name" "$SHA1" full "$A")" "rc=2" "an invalid branch name"
@@ -190,6 +205,7 @@ run_test test_a_new_record_replaces_the_old_one "write: a new record carries no 
 run_test test_write_does_not_run_the_pre_push_hook "write: does not re-enter the pre-push hook"
 run_test test_write_deletes_only_records_of_gone_branches "write: deletes records of gone branches, nothing else"
 run_test test_write_failure_is_reported "write: a failure is exit 1 with a reason"
+run_test test_a_stalled_remote_is_bounded "a stalled remote is bounded by PREPUSH_RECORD_TIMEOUT"
 run_test test_usage_errors_exit_2 "usage errors exit 2"
 
 generate_report

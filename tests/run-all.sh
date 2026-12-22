@@ -177,8 +177,10 @@ run_stage() {
         printf '[SKIP] %s — did not run (%ss)\n' "$label" "$_elapsed"
         note_skip_in_step_summary "$label"
         # `:-` for the sliced copies, as for failed_stages below.
-        # On a failed write the log goes: a reader must not see "no skips".
-        [ -z "${_skip_log:-}" ] || printf '%s\n' "$label" >>"$_skip_log" || rm -f "$_skip_log"
+        # A failed write turns the log into a DIRECTORY: the reader must not see
+        # "no skips", and a later skip must not recreate the file without this one.
+        [ -z "${_skip_log:-}" ] || printf '%s\n' "$label" 2>/dev/null >>"$_skip_log" ||
+            { rm -f "$_skip_log" && mkdir "$_skip_log"; } 2>/dev/null || :
     else
         printf '[FAIL] %s (%ss)\n' "$label" "$_elapsed"
         rc=1

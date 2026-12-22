@@ -48,7 +48,10 @@
 # skipped (exit 77), bar SKIPS_OK below: the suite is green over a gate that did
 # not run, but CI must not reuse that. A record that cannot be written costs a
 # repeated CI run and never fails the push.
-# LIBRARIAN_PREPUSH_RECORD=0 turns it off.
+# LIBRARIAN_PREPUSH_RECORD=0 turns it off. Set it for `git push --dry-run` too:
+# git runs this hook then and does not say so, so the record is still pushed.
+# Not seen here: single cases a green suite skipped (skip_test, e.g. no tmux).
+# Those first run in the full run before the merge.
 #
 # PREPUSH_RUN_ALL overrides the runner path (tests stub it).
 
@@ -98,7 +101,7 @@ agnix error-free"
 # run-all.sh appends the label of every skipped stage here.
 skip_log="$(command mktemp "${TMPDIR:-/tmp}/prepush-skips.XXXXXX")" || skip_log=""
 list=""
-trap 'command rm -f ${skip_log:+"$skip_log"} ${list:+"$list"}' EXIT
+trap 'command rm -rf ${skip_log:+"$skip_log"} ${list:+"$list"}' EXIT
 
 # record_pass <full|narrowed> <paths file> — after a green run, one record per
 # pushed branch whose tip is the commit the suite ran on. Always returns 0.
@@ -110,7 +113,7 @@ record_pass() {
         command printf 'quality-gates: pass not recorded for CI — the working tree is not a clean checkout of HEAD\n'
         return 0
     fi
-    if [ -z "$skip_log" ] || [ ! -r "$skip_log" ]; then
+    if [ -z "$skip_log" ] || [ ! -f "$skip_log" ] || [ ! -r "$skip_log" ]; then
         command printf 'quality-gates: pass not recorded for CI — cannot tell whether a gate was skipped\n'
         return 0
     fi

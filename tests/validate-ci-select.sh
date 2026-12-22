@@ -460,10 +460,13 @@ test_any_doubt_about_the_record_is_narrowed() {
     put_record "$PR" narrowed plugins/other.sh
     assert_contains "$(rec_sel "$PR")" "mode=narrowed" "a record missing a changed path: narrowed"
     assert_contains "$(rec_sel "$PR" "bad..name")" "mode=narrowed" "an unusable branch name: narrowed"
+    put_record "$PR" narrowed plugins/p/scripts/alpha.sh
+    assert_contains "$(rec_sel "$PR")" "mode=prepush" "control: this record is honoured while the remote answers"
     g remote set-url origin "$SANDBOX/gone.git"
     out="$(rec_sel "$PR")"
     g remote set-url origin "$BARE"
     assert_contains "$out" "mode=narrowed" "an unreachable remote: narrowed"
+    assert_contains "$out" "cannot list" "for that reason"
 }
 
 test_record_never_downgrades_a_full_verdict() {

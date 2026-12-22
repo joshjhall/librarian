@@ -516,9 +516,23 @@ test_record_failure_never_fails_the_push() {
     assert_equals "" "$(record)" "LIBRARIAN_PREPUSH_RECORD=0 records nothing"
 }
 
-test_lefthook_passes_the_remote() {
-    assert_contains "$(command grep -v '^[[:space:]]*#' "$REPO_ROOT/lefthook.yml")" \
-        "run: bash bin/prepush-quality-gates.sh {1}" "lefthook hands the hook the remote's name"
+test_lefthook_passes_the_remote_literally() {
+    # Runs lefthook.yml's own block the way lefthook does: {1} pasted in raw.
+    local body d="$SANDBOX/lh" remote rc
+    body="$(command awk '
+        /^    quality-gates:/ { inj = 1 }
+        inj && /^      run: \|/ { inb = 1; next }
+        inb && !/^        / { exit }
+        inb { sub(/^        /, ""); print }' "$REPO_ROOT/lefthook.yml")"
+    assert_contains "$body" "{1}" "the block was found and takes the remote's name"
+    command mkdir -p "$d/bin"
+    command printf '#!/usr/bin/env bash\nprintf "%%s|%%s" "$1" "$(cat)" >"%s/got"\nexit 3\n' "$d" >"$d/bin/prepush-quality-gates.sh"
+    for remote in origin 'https://h/r?a=1&b=$HOME' 'x;true' "it's"; do
+        rc=0
+        (cd "$d" && command printf 'refs' | sh -c "${body%%"{1}"*}$remote${body#*"{1}"}") >/dev/null 2>&1 || rc=$?
+        assert_equals "$remote|refs" "$(command cat "$d/got")" "the hook gets it literally, and the refs on stdin: $remote"
+        assert_equals "3" "$rc" "and a red gate stays red: $remote"
+    done
 }
 
 test_wrapper_is_executable() {
@@ -555,7 +569,7 @@ run_test test_skips_ok_names_real_stages "record: every SKIPS_OK label is a real
 run_test test_red_run_is_not_recorded "record: a red run leaves none"
 run_test test_untested_tree_is_not_recorded "record: none when the suite did not run on the pushed commit"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
-run_test test_lefthook_passes_the_remote "record: lefthook passes the remote name"
+run_test test_lefthook_passes_the_remote_literally "record: lefthook passes the remote literally; no value turns a red gate green"
 run_test test_wrapper_is_executable "the wrapper is executable"
 
 generate_report
