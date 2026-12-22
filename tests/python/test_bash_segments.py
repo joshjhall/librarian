@@ -59,6 +59,8 @@ def writes(command: str) -> bool:
         ("a $((1 + (2 | 3))) b", [["a", "$(())", "b"]]),
         ("((i > 2)) && a", [["a"]]),
         ("(( (i) > (2) )) && a", [["a"]]),
+        ("(( $(b; c) > `d` )) && a", [["b"], ["c"], ["d"], ["a"]]),
+        ("a $((1 + $((2 + $(b))))) c", [["b"], ["a", "$(())", "c"]]),
         # Without an adjacent `))` it is a subshell in another.
         ("((a) ); b", [["a"], ["b"]]),
         ("((a); (b)) | c", [["a"], ["b"], ["c"]]),
@@ -122,6 +124,8 @@ def test_words(command, expected):
         "'[[' > f",
         "[[ x\na > f",
         "a `b # c` > f",
+        "[[ (a > b) ]] > f",
+        "(( $(b > f) ))",
     ],
 )
 def test_redirect_to_a_file_writes(command):
@@ -156,6 +160,9 @@ def test_redirect_to_a_file_writes(command):
         "if ! [[ a > b ]]; then c; fi",
         "[[ x && a > b ]]",
         "[[ x &&\n a > b ]]",
+        "[[ ( a > b ) ]]",
+        "[[ x && ((a > b) || c) ]] && d",
+        "a $([[ (a > b) ]] && c) d",
         'a "${x:-"b > c"}"',
         "((a > b))",
         "a $((x >> 2))",
@@ -190,7 +197,7 @@ def test_the_write_belongs_to_its_own_command():
     assert seg.split_commands("a > f; b") == [(["a"], True), (["b"], False)]
 
 
-@pytest.mark.parametrize("opener", ["$(", "( ", "<(", "a ${x:-", '"$('])
+@pytest.mark.parametrize("opener", ["$(", "$((", "(( $(", "( ", "<(", "a ${x:-", '"$('])
 def test_deep_nesting_does_not_overflow_the_stack(opener):
     # What precedes the deep part is still reported.
     assert ["first"] in words("first; " + opener * 5000)
@@ -200,6 +207,6 @@ def test_ordinary_nesting_is_read_to_the_bottom():
     assert ["rm", "x"] in words("a $(" * 40 + "rm x" + ")" * 40)
 
 
-@pytest.mark.parametrize("sibling", ["$(b)", "`b`", "${x}", '"${x}"', "<(b)"])
+@pytest.mark.parametrize("sibling", ["$(b)", "`b`", "${x}", '"${x}"', "<(b)", "$((1))"])
 def test_the_depth_limit_counts_nesting_not_siblings(sibling):
     assert writes("a " + f"{sibling} " * 60 + "> f")

@@ -64,7 +64,7 @@ class _Scanner:
         """Read commands up to the current closer, or the end of the text."""
         words: list[str] = []
         writes = False
-        in_test = False  # inside `[[ ... ]]`, where `>` compares strings
+        in_test = False  # inside `[[ ... ]]`: `>` compares, parentheses group
         open_cases = 0  # `case` without its `esac`: a `)` may end a pattern
 
         def flush() -> None:
@@ -75,7 +75,7 @@ class _Scanner:
 
         while self.pos < len(self.text):
             char = self.text[self.pos]
-            if char == self.closer and not (char == ")" and open_cases):
+            if char == self.closer and not (char == ")" and (open_cases or in_test)):
                 self.pos += 1
                 break
             if char in BLANKS or self.at("\\\n"):
@@ -88,7 +88,7 @@ class _Scanner:
                 self.skip_heredoc_bodies()
             elif char == "#":
                 self.skip_comment()
-            elif char in "<>" and in_test:
+            elif char in "<>()" and in_test:
                 words.append(char)
                 self.pos += 1
             elif char in "<>" or self.at("&>"):
@@ -258,10 +258,12 @@ class _Scanner:
     def skip_arithmetic(self) -> bool:
         """Skip a `((...))`, where `>` compares and `<<` shifts.
 
-        False, without moving, when the opening pair is not closed by an adjacent
-        `))`: Bash reads `((a) | b)` as a subshell inside another.
+        Substitutions inside it are still read. False, without moving, when the
+        opening pair is not closed by an adjacent `))`: Bash reads `((a) | b)` as
+        a subshell inside another.
         """
         depth = 0
+        end = len(self.text)
         inner_end = None  # where the second `(` was closed
         for pos in range(self.pos, len(self.text)):
             char = self.text[pos]
@@ -271,9 +273,14 @@ class _Scanner:
             if depth == 0:
                 if inner_end != pos - 1:
                     return False
-                self.pos = pos + 1
-                return True
-        self.pos = len(self.text)
+                end = pos + 1
+                break
+        if self.depth < MAX_DEPTH:
+            self.depth += 1
+            while self.pos < end:
+                self.expand([])
+            self.depth -= 1
+        self.pos = end
         return True
 
     def skip_heredoc_bodies(self) -> None:
