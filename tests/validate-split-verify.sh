@@ -2506,6 +2506,64 @@ test_nested_container_members_keep_their_parent() {
         "py: a dropped form-feed-led container line is a loss in both runtimes (#1546)"
 }
 
+test_early_nested_container_keeps_its_parent() {
+    # #1537 for the brace languages: a member nested BEFORE the container's
+    # first shallower member still keeps its parent, `helpers::x`. The py pair
+    # is in test_py_nested_method_keeps_its_self_receiver. Each hoisted result
+    # keeps every body line, so only the qualified key can fail it (#1563).
+    local dir="$WORKDIR/early-nested"
+    command mkdir -p "$dir/src" "$dir/tests"
+
+    # rust: `mod helpers` sits deeper than `t_one`, inside a macro block.
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n' >"$dir/src/lib.rs"
+    {
+        command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n'
+        command printf '#[cfg(test)]\nmod tests {\n    wrap! {\n        mod helpers {\n            fn x() {}\n        }\n    }\n'
+        command printf '    #[test]\n    fn t_one() {}\n}\n'
+    } >"$dir/before.rs"
+    {
+        command printf 'wrap! {\n}\nmod helpers {\n    fn x() {}\n}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/early.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/early.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "rust: a module nested before any first-level member, moved intact, verifies (#1563)"
+    {
+        command printf 'wrap! {\n}\nmod helpers {\n}\nfn x() {}\n'
+        command printf '#[test]\nfn t_one() {}\n'
+    } >"$dir/tests/early-hoisted.rs"
+    run_verify "$dir/before.rs" "$dir/src/lib.rs" "$dir/tests/early-hoisted.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a fn hoisted out of an early nested module stays lost (#1563)"
+
+    # swift: `struct Fixture` sits deeper than `testA`, under `#if DEBUG`.
+    {
+        command printf 'import XCTest\n\nfinal class FooTests: XCTestCase {\n    #if DEBUG\n'
+        command printf '        struct Fixture {\n            func make() -> Int {\n                return 1\n            }\n        }\n    #endif\n'
+        command printf '    func testA() {\n        XCTAssertEqual(Fixture().make(), 1)\n    }\n}\n'
+    } >"$dir/before.swift"
+    {
+        command printf 'import Testing\n\n#if DEBUG\n'
+        command printf 'struct Fixture {\n    func make() -> Int {\n        return 1\n    }\n}\n#endif\n'
+        command printf '@Test\nfunc testA() {\n    XCTAssertEqual(Fixture().make(), 1)\n}\n'
+    } >"$dir/tests/FooEarly.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooEarly.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" \
+        "swift: a type nested before any first-level member, moved intact, verifies (#1563)"
+    {
+        command printf 'import Testing\n\n#if DEBUG\n'
+        command printf 'struct Fixture {\n}\nfunc make() -> Int {\n    return 1\n}\n#endif\n'
+        command printf '@Test\nfunc testA() {\n    XCTAssertEqual(Fixture().make(), 1)\n}\n'
+    } >"$dir/tests/FooEarlyHoisted.swift"
+    run_verify "$dir/before.swift" "$dir/tests/FooEarlyHoisted.swift"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: FooTests" \
+        "swift: a method hoisted out of an early nested type stays lost (#1563)"
+}
+
 test_rust_split_is_verified_by_unit_name() {
     local orig kept moved lossy
     orig="$WORKDIR/rs-orig.rs"
@@ -3097,6 +3155,7 @@ run_test test_py_nested_method_keeps_its_self_receiver "py: a nested class metho
 run_test test_py_statement_dedent_closes_a_member "py: a statement that dedents out of a member closes it; string text and continuations do not (#1560)"
 run_test test_py_string_text_is_not_a_unit "py: def text inside a string is neither a surviving nor a demanded unit (#1569)"
 run_test test_nested_container_members_keep_their_parent "nested test-container members keep their parent: py, swift, deep, early, collision, chain, form feed (#1510, #1536)"
+run_test test_early_nested_container_keeps_its_parent "rust/swift: a member nested before any first-level one keeps its parent (#1563)"
 run_test test_py_swift_test_class_moved_to_top_level "py/swift: a test class whose tests moved to top level verifies; a dropped one is lost (#1509)"
 run_test test_column_zero_container_body_is_demanded "column-zero statements in a test container span are body; a test attribute is not (#1546)"
 run_test test_suite_split_snapshot_at_test_path "Suite split: a test-path snapshot is classified by its own path (#1495)"

@@ -132,6 +132,20 @@ def test_member_headers_reports_index_indent_and_chain() -> None:
             "        def m(self): pass",
             ["O", "O::m"],
         ),
+        # A member nested before the first shallower one keeps its parent (#1537).
+        (
+            "rs",
+            "#[cfg(test)]\nmod tests {\n    wrap! {\n        mod helpers {\n"
+            "            fn x() {}\n        }\n    }\n    fn t_one() {}\n}",
+            ["helpers", "helpers::x", "t_one"],
+        ),
+        (
+            "swift",
+            "class A: XCTestCase {\n    #if DEBUG\n        struct F {\n"
+            "            func make() {}\n        }\n    #endif\n"
+            "    func testA() {}\n}",
+            ["F", "F::make", "testA"],
+        ),
         # A form feed is not an indent (#1536).
         ("py", "class TestA:\n\f    def a(self): pass\n    def b(self): pass", ["b"]),
         (
