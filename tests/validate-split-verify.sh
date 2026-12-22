@@ -1537,6 +1537,19 @@ test_rust_inline_tests_moved_to_integration() {
             "rust: a module after '$item' is not a test unit (#1511)"
     done
 
+    # Attribute and module on one line: still a test container, so an intact
+    # move verifies and a dropped member is reported.
+    command printf 'pub fn alpha() -> u32 {\n    1\n}\n\n#[cfg(test)] mod tests {\n    #[test] fn t_one() {}\n    #[test] fn t_two() {}\n}\n' >"$dir/before-line.rs"
+    command printf '#[test] fn t_one() {}\n#[test] fn t_two() {}\n' >"$dir/tests/line.rs"
+    run_verify "$dir/before-line.rs" "$dir/src/lib.rs" "$dir/tests/line.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "1 test container(s) verified by their members" \
+        "rust: a same-line #[cfg(test)] mod is a test container (#1511)"
+    run_verify "$dir/before-line.rs" "$dir/src/lib.rs" "$dir/tests/use.rs"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "absent after: tests" \
+        "rust: a member lost from a same-line module is reported (#1511)"
+
     # The two container walks must apply the rule too. A production module and a
     # real test module sharing a name are the only shape that shows it: the test
     # one makes the name eligible, so a walk that also boxed the production one

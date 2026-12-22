@@ -30,12 +30,15 @@ from py_line_kinds import CODE, TEXT, line_kinds
 # from Unit.is_test (TEST_UNIT_RE / ATTR_TEST_RE), never re-matched here, so
 # "what is a test" stays single-sourced; these only say which test units hold
 # members rather than being one test.
-#   rs    — `#[cfg(test)] mod NAME`, with an optional visibility.
+#   rs    — `mod NAME`, with an optional visibility and same-line attributes.
 #   py    — `class Test…:` (TEST_UNIT_RE["py"] already demands the Test prefix).
 #   swift — `class NAME: … XCTestCase`. The name must be followed by `:`, so a
 #           `class func testX()` modifier spelling is never a container.
 TEST_CONTAINER_HEADER_RE = {
-    "rs": re.compile(r"^(?:pub(?:\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+"),
+    "rs": re.compile(
+        r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
+        r"(?:pub(?:\([a-z:_ ]+\))?[ \t]+)?mod[ \t]+"
+    ),
     "py": re.compile(r"^class[ \t]"),
     "swift": re.compile(
         r"(?:^|[ \t])class[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:[^{]*XCTestCase"

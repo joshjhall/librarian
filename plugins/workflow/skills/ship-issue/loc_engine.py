@@ -131,8 +131,13 @@ UNIT_RE = {
     # the previous unit's span. Pre-existing, but it is this issue's own defect
     # class, and it is one character to close. `pub(crate)` / `pub(super)` were
     # always fine; only the path form broke.
+    #
+    # Attributes may share the header's line (`#[cfg(test)] mod tests {`), as in
+    # the Swift arm; otherwise the item is invisible and, for a test module, its
+    # body reads as production (#1511).
     "rs": re.compile(
-        r"^(?:(?:pub(?:\([a-z:_ ]+\))?|default|async|unsafe|const"
+        r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
+        r"(?:(?:pub(?:\([a-z:_ ]+\))?|default|async|unsafe|const"
         r"|extern(?:[ \t]+\"[^\"]*\")?)[ \t]+)*"
         r"(?:macro_rules![ \t]+([A-Za-z_][A-Za-z0-9_]*)"
         # The generic list must tolerate NESTING: `<[^>]*>` stops at the first

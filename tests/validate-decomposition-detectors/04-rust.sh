@@ -544,6 +544,23 @@ keeps over a bracket inside a string|1|5|#[cfg(test)]\n#[doc = "a :)]("]
 re-marks after a use line|1|6|#[cfg(test)]\nuse std::fmt;\n#[cfg(test)]
 EOF
 
+    # Attribute and item on ONE line, where the item IS a unit: the module is
+    # test code and the unit after it is not. Without the attribute prefix in
+    # the header pattern the module is invisible and its body is production.
+    while IFS='|' read -r label units excluded between; do
+        command printf 'fn alpha() {}\n%b\n    fn t_one() {}\n}\nfn beta() {\n}\n' "$between" >"$f"
+        assert_fires "$(list_of "$f")" file-length "$excluded test-excluded" \
+            "rust: $label: test-excluded lines (#1511)" DECOMP_LOC_WARN=1
+        assert_fires "$(list_of "$f")" file-length "$units top-level units" \
+            "rust: $label: production units (#1511)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+same-line test module|2|3|#[cfg(test)] mod tests {
+same-line test module with visibility|2|3|#[cfg(test)] pub(crate) mod tests {
+same-line second attribute|2|3|#[cfg(test)] #[allow(dead_code)] mod tests {
+marker above a same-line attribute|2|4|#[cfg(test)]\n#[allow(dead_code)] mod tests {
+same-line non-test attribute|3|0|#[doc = "a ] b"] mod helpers {
+EOF
+
     # A `use` marker must not end the search for the real test region: the
     # second marker still excludes its module AND its own attribute line.
     command cat >"$f" <<'EOF'
