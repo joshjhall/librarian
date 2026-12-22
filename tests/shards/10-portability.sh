@@ -14,11 +14,12 @@
 # python-port parity) live in 30-scanners for balance, not theme (#964).
 #
 # TIERED (#1331): on a narrowed pre-push the stage runs its SMOKE subset
-# (changed scripts + canaries + every negative fixture, ~5s vs ~300s full; see
-# tests/lib/tier.sh). A narrowed PR leg under CI tiering (#1329) runs smoke too,
-# but the full run of every merge head, main and tags still pay the floor
-# above. Those runs bound merge latency, so the balance still matters there. The
-# full sweep also runs weekly in .github/workflows/regression-tier.yml.
+# (changed scripts + canaries + every negative fixture; see tests/lib/tier.sh),
+# seconds instead of the full-sweep times above. A narrowed PR leg under CI
+# tiering (#1329) runs smoke too, but the full run of every merge head, main and
+# tags still pay the floor above. Those runs bound merge latency, so the balance
+# still matters there. The full sweep also runs weekly in
+# .github/workflows/regression-tier.yml.
 #
 # SO: add nothing heavy here. Any other shard is a better home for a new gate
 # unless it genuinely needs to sit beside Shell portability.
