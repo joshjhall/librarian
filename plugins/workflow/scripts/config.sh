@@ -542,6 +542,49 @@ golem_repo_id() {
     command printf '%s-%s\n' "${key//[!A-Za-z0-9_-]/_}" "$(_golem_str_hash "$root")"
 }
 
+# GOLEM_FEED_JQ_DEFS — jq defs prepended by the two feed readers that key a gate
+# by (repo, golem) (#1527): golem-gate-watch.sh's feed_snapshot (which gates are
+# BLOCKED) and golem-status.sh's _gate_age_suffix (how old the shown one is).
+# Shared so the age is always read off the line that is shown.
+#
+#   feed_rkey — a line's `repo`, cut to golem_repo_id's alphabet (explode/implode,
+#     not gsub: no oniguruma dependency) so a hostile value cannot split the TSV;
+#     absent or non-string is "" (repo-less).
+#   feed_live($now; $ttl) — a gate-kind line inside the freshness window. A `ts`
+#     that is missing or unparsable counts as fresh (#24, #432).
+#   feed_pick($r; $now; $ttl) — from ONE golem's lines, the line that decides
+#     repo $r. The latest line stamped $r decides. A LATER repo-less line decides
+#     only if it is a live gate and the stamped line is not (#1539): it names no
+#     repo, and any POST to golem-event-listener.py can produce one, so it may
+#     raise a gate but never clear or mask a stamped one. Requiring LIVE, not
+#     just gate-kind, stops an old-`ts` repo-less gate from taking over the pair
+#     and then ageing out. With no $r-stamped line, the latest repo-less decides.
+# shellcheck disable=SC2034,SC2016  # read by the sourcing readers; $names are jq's
+GOLEM_FEED_JQ_DEFS='
+    def feed_rkey: .repo
+        | if type == "string" then
+            explode
+            | map(select((. >= 48 and . <= 57) or (. >= 65 and . <= 90)
+                         or (. >= 97 and . <= 122) or . == 45 or . == 95))
+            | implode
+          else "" end;
+    def feed_live($now; $ttl):
+        (.event == "gate" or .event == "blocked" or .event == "escalation" or .event == "dead-end")
+        and (if (.ts | type) == "string" and .ts != ""
+             then (try (($now - (.ts | fromdateiso8601)) < $ttl) catch true)
+             else true end);
+    def feed_pick($r; $now; $ttl):
+        to_entries
+        | (map(select(.value | feed_rkey == $r)) | last) as $s
+        | (map(select(.value | feed_rkey == "")) | last) as $l
+        | if $s == null then $l
+          elif $l != null and $l.key > $s.key
+               and ($l.value | feed_live($now; $ttl))
+               and ($s.value | feed_live($now; $ttl) | not) then $l
+          else $s end
+        | .value;
+'
+
 # golem_session_name <N> [root] — print this repo's session name for golem N.
 # N is an issue number or a named-worktree token; root defaults to repo_root.
 golem_session_name() {

@@ -224,17 +224,17 @@ _mtime_epoch() {
 # #422: the `resolved` clearing line (golem-resolve.sh) fixes the stale-BLOCKED
 # false positive at the source, but showing the gate's age makes any RESIDUAL
 # staleness self-evident — a reader can tell a 30-second-old real gate from a
-# 38-minute-old missed-clear one at a glance. Reads the golem's LAST feed line
-# (matching golem-gate-watch.sh's `group_by | map(.[-1])` most-recent-wins rule)
-# and derives its `.ts`. A missing/empty/unparseable ts prints nothing (the
-# render falls back to the bare line — never an error, never a bogus "0s").
-# jq-gated like the rest of the feed read; a no-op without jq.
+# 38-minute-old missed-clear one at a glance. Reads the feed line that
+# DECIDES the golem's gate (config.sh's feed_pick, the same rule
+# golem-gate-watch.sh's feed_snapshot applies) and derives its `.ts`. A
+# missing/empty/unparseable ts prints nothing (the render falls back to the
+# bare line — never an error, never a bogus "0s"). jq-gated
+# like the rest of the feed read; a no-op without jq.
 #
 # The id may be gate-watch's repo-qualified `golem-N@<repo>` (#1527): the read
-# then keys (repo, golem) the way feed_snapshot groups — that repo's lines plus
-# repo-less (legacy) ones. A bare id reads this checkout's own repo key (or a
-# repo-less line), so a same-numbered golem from another repo in a merged feed
-# cannot lend it a wrong age.
+# then keys (repo, golem) the way feed_snapshot groups. A bare id reads this
+# checkout's own repo key (or a repo-less line), so a same-numbered golem
+# from another repo in a merged feed cannot lend it a wrong age.
 _gate_age_suffix() {
     _gas_golem="${1%%@*}"
     _gas_repo=""
@@ -246,11 +246,11 @@ _gate_age_suffix() {
         _gas_repo="$(golem_repo_id 2>/dev/null)" || _gas_repo=""
     fi
     _gas_ts="$("$TAIL" -n 200 "$_gas_feed" 2>/dev/null |
-        jq -rs --arg g "$_gas_golem" --arg r "$_gas_repo" '
-            [ .[] | select(.golem == $g and .event != "override")
-                  | select((.repo | if type == "string" then . else "" end) as $lr
-                           | $lr == "" or $lr == $r) ]
-            | last | (.ts // "")
+        jq -rs --arg g "$_gas_golem" --arg r "$_gas_repo" \
+            --argjson ttl "${GOLEM_BLOCK_TTL:-3600}" "$GOLEM_FEED_JQ_DEFS"'
+            (now) as $now
+            | map(select(.golem == $g and .event != "override"))
+            | feed_pick($r; $now; $ttl) | (.ts // "")
           ' 2>/dev/null)"
     [ -n "$_gas_ts" ] || return 0
     _gas_epoch="$(_iso_to_epoch "$_gas_ts")"

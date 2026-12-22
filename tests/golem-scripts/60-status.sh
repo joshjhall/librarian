@@ -135,6 +135,36 @@ EOF
     assert_contains "$out" "(gated 2m" "a qualified id reads its own repo's gate age"
     gate_age_unit out "$sb" golem-3 "$feed" jq
     assert_output_empty "$out" "a bare id borrows no other repo's gate age"
+
+    # A later repo-less line does not decide a stamped gate (#1539), so it must
+    # not lend its age: the row shown is repo A's.
+    command cat >"$feed" <<EOF
+{"golem":"golem-3","repo":"repoA-1","event":"gate","message":"gate A","ts":"$ts"}
+{"golem":"golem-3","event":"resolved","message":"RESOLVED","ts":"2001-01-01T00:00:00Z"}
+EOF
+    gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated 2m" "a repo-less line lends no age to a stamped gate"
+
+    # The converse: a live repo-less gate over a stamped idle IS the row shown,
+    # so the age is its own, not the idle line's.
+    command cat >"$feed" <<EOF
+{"golem":"golem-3","repo":"repoA-1","event":"idle","message":"idle","ts":"2001-01-01T00:00:00Z"}
+{"golem":"golem-3","event":"gate","message":"raised","ts":"$ts"}
+EOF
+    gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated 2m" "a repo-less gate raised over a stamped idle shows its own age"
+
+    # GOLEM_BLOCK_TTL decides here: at 100s the 130s-old stamped gate has aged
+    # out, so the fresh repo-less gate is the row shown. At the default it has not.
+    command cat >"$feed" <<EOF
+{"golem":"golem-3","repo":"repoA-1","event":"gate","message":"aged","ts":"$ts"}
+{"golem":"golem-3","event":"gate","message":"raised","ts":"$(command date -u +%FT%TZ)"}
+EOF
+    GOLEM_BLOCK_TTL=100 gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated " "an aged-out stamped gate still yields an age"
+    assert_not_contains "$out" "(gated 2m" "under a short GOLEM_BLOCK_TTL the age is the repo-less gate's"
+    gate_age_unit out "$sb" golem-3@repoA-1 "$feed" jq
+    assert_contains "$out" "(gated 2m" "at the default GOLEM_BLOCK_TTL the age is the stamped gate's"
 }
 
 # --- _gate_age_suffix silent no-op arms (#432 gap 2) ------------------------

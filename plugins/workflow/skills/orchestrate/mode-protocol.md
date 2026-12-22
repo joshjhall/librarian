@@ -347,10 +347,10 @@ gain a feed. Monitoring and intervention are separate channels:
 
 ### Feed event vocabulary
 
-Each line in `.worktrees/.status/feed.jsonl` is one JSON object:
-`{ts, golem, event, message, repo}`, plus `orchestrator` when owned (#1360). Readers key on `(repo, golem)`,
-as `golem` is per-repo (#1467, #1527): a repo-less line matches any repo; another repo's golem lists as
-`golem-N@<repo>`. `golem-notify.sh` classifies each `Notification` into an `event` kind, separating a block from noise:
+Each line in `.worktrees/.status/feed.jsonl` is one JSON object: `{ts, golem, event, message, repo}`, plus
+`orchestrator` when owned (#1360). Readers key on `(repo, golem)`, as `golem` is per-repo (#1467, #1527); a repo-less
+line can raise any repo's gate but never clears a stamped one (#1539). Another repo's golem lists as `golem-N@<repo>`.
+`golem-notify.sh` classifies each `Notification` into an `event` kind, separating a block from noise:
 
 | `event`      | Meaning                                                          | Surfaces in BLOCKED?                          |
 | ------------ | ---------------------------------------------------------------- | --------------------------------------------- |

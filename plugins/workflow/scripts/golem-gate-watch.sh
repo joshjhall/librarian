@@ -367,10 +367,11 @@ feed_snapshot() {
     # (`else true`). Guarding the type/emptiness first is load-bearing: feeding
     # null/"" to `fromdateiso8601` aborts jq with a non-zero exit, the `2>/dev/null`
     # swallows it, and the snapshot returns EMPTY — silently dropping every gated
-    # golem (issue #24). The TTL bypass is bounded: `group_by | map(.[-1])` keeps
-    # only each golem's MOST-RECENT line, so a later `idle`/`gate` (which always
-    # carries a `.ts` now) supersedes a stale no-`ts` entry rather than it living
-    # forever.
+    # golem (issue #24). The TTL bypass is bounded: only the line that
+    # DECIDES a (repo, golem) pair is kept, so a later `idle`/`gate` for that pair
+    # supersedes a stale no-`ts` entry. For a repo-stamped gate that takes a later
+    # line stamped with the SAME repo (feed_pick below, #1539); a repo-less one
+    # leaves it surfaced until it scrolls out of the 200-line tail.
     #
     # The type/emptiness guard screens null/"" but NOT a non-empty string that
     # fails `fromdateiso8601`'s strict `%Y-%m-%dT%H:%M:%SZ` parse (e.g. a truncated
@@ -388,12 +389,10 @@ feed_snapshot() {
     # Keyed by (repo, golem), not golem alone (#1527): `golem-N` is unique only
     # per repo (#1467), so in a listener-merged feed repo B's `resolved` must not
     # clear repo A's golem-16 gate. Within one golem's lines, each distinct `repo`
-    # takes the latest line that carries that repo OR no repo at all: a repo-less
-    # (legacy) line is a wildcard for its golem, so an old gate is still cleared
-    # by a new repo-stamped `resolved`, and a golem with no repo'd lines at all
-    # reduces to the old `map(.[-1])` exactly. `repo` is cut to golem_repo_id's
-    # alphabet first (explode/implode, not gsub: no oniguruma dependency) so a
-    # hostile value cannot split the TSV; a non-string reads as absent.
+    # is decided by config.sh's feed_pick: a repo-stamped `resolved` still clears
+    # an older repo-less (legacy) gate, but a repo-less line never clears a
+    # repo-stamped gate (#1539). A golem with no repo'd lines at all reduces to
+    # the old `map(.[-1])` exactly.
     #
     # The id column stays the bare `golem-N` for this checkout's own repo (and
     # for repo-less lines), so local output is unchanged; another repo's golem is
@@ -405,30 +404,20 @@ feed_snapshot() {
     local local_repo
     local_repo="$(golem_repo_id 2>/dev/null)" || local_repo=""
     "$TAIL" -n 200 "$feed" 2>/dev/null |
-        jq -rs --argjson ttl "$ttl" --arg local "$local_repo" '
-            def rkey: .repo
-                | if type == "string" then
-                    explode
-                    | map(select((. >= 48 and . <= 57) or (. >= 65 and . <= 90)
-                                 or (. >= 97 and . <= 122) or . == 45 or . == 95))
-                    | implode
-                  else "" end;
+        jq -rs --argjson ttl "$ttl" --arg local "$local_repo" "$GOLEM_FEED_JQ_DEFS"'
             (now) as $now
             | map(select(.event != "override"))
             | group_by(.golem)
             | map(. as $g
-                  | ([$g[] | rkey | select(. != "")] | unique) as $rs
+                  | ([$g[] | feed_rkey | select(. != "")] | unique) as $rs
                   | if ($rs | length) == 0 then [$g[-1] | . + {_id: .golem}]
                     else [$rs[] as $r
-                          | [$g[] | select(rkey == $r or rkey == "")][-1]
+                          | ($g | feed_pick($r; $now; $ttl))
                           | . + {_id: (if $r != $local then "\(.golem)@\($r)" else .golem end)}]
                     end)
             | add // []
             | map(select(.golem != "golem-?"))
-            | map(select((.event == "gate" or .event == "blocked" or .event == "escalation" or .event == "dead-end")
-                         and (if (.ts | type) == "string" and .ts != ""
-                              then (try (($now - (.ts | fromdateiso8601)) < $ttl) catch true)
-                              else true end)))
+            | map(select(feed_live($now; $ttl)))
             | .[]
             | (.message // "awaiting decision") as $m
             | if .event == "dead-end" then "\(._id)\tdead-end — \($m)"
