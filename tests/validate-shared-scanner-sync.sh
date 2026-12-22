@@ -111,7 +111,7 @@ SHARED_PAIRS=(
     "plugins/dev-core/skills/loop-make-it-tested/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|py-public-symbols"
     "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/sizing.sh|loc-helpers-awk loc-measure-awk bloat-config bloat-spec split-shape-awk unit-segmenters-awk bundle-seam-awk lang-table"
     "plugins/workflow/skills/ship-issue/sizing.sh|plugins/workflow/skills/ship-issue/split-verify.sh|unit-segmenters-awk"
-    "plugins/review-audit/skills/check-decomposition/loc_engine.py+plugins/review-audit/skills/check-decomposition/prose_spec.py|plugins/workflow/skills/ship-issue/loc_engine.py+plugins/workflow/skills/ship-issue/prose_spec.py|loc-tables-py loc-helpers-py loc-unit-py loc-measure-py bloat-spec-py split-shape-py bundle-seam-py"
+    "plugins/review-audit/skills/check-decomposition/loc_engine.py+plugins/review-audit/skills/check-decomposition/prose_spec.py+plugins/review-audit/skills/check-decomposition/loc_attributes.py|plugins/workflow/skills/ship-issue/loc_engine.py+plugins/workflow/skills/ship-issue/prose_spec.py+plugins/workflow/skills/ship-issue/loc_attributes.py|loc-tables-py loc-helpers-py loc-unit-py loc-measure-py bloat-spec-py split-shape-py bundle-seam-py loc-attributes-py"
 )
 
 # The Python pair's regions, in the order they appear above. Used by the
@@ -122,7 +122,7 @@ SHARED_PAIRS=(
 # audit-lens-only on purpose. Copying them into sizing.py to make the files look
 # more alike would add lookups nothing there reads — deliberate duplication is
 # only worth its cost for logic BOTH lenses execute.
-PY_REGIONS="loc-tables-py loc-helpers-py loc-unit-py loc-measure-py bloat-spec-py split-shape-py bundle-seam-py"
+PY_REGIONS="loc-tables-py loc-helpers-py loc-unit-py loc-measure-py bloat-spec-py split-shape-py bundle-seam-py loc-attributes-py"
 
 # Pair-specific paths used by the targeted tests below (the language-arm shape
 # check and the two tamper fixtures). Kept as consts so a path edit above is a
@@ -133,15 +133,16 @@ PRE_REVIEW_GATES="$REPO_ROOT/plugins/workflow/skills/ship-issue/pre-review-gates
 DECOMP_PATTERNS="$REPO_ROOT/plugins/review-audit/skills/check-decomposition/patterns.sh"
 SIZING="$REPO_ROOT/plugins/workflow/skills/ship-issue/sizing.sh"
 SPLIT_VERIFY="$REPO_ROOT/plugins/workflow/skills/ship-issue/split-verify.sh"
-# The Python pair's two MEMBERS (#772) — `+`-joined file lists, not single
+# The Python pair's two MEMBERS (#772, #1611) — `+`-joined file lists, not single
 # paths. Since the split, no single file holds every shared Python region: the
-# LOC engine and the prose spec live in sibling modules of each entry scanner.
+# LOC engine, its attribute reader and the prose spec live in sibling modules of
+# each entry scanner.
 # Every consumer below therefore goes through extract_shared_multi; a bare
 # extract_shared against one of these would find the region in one file and
 # nothing in the other, which is the silent-empty failure this issue exists to
 # prevent.
-DECOMP_PATTERNS_PY="$REPO_ROOT/plugins/review-audit/skills/check-decomposition/loc_engine.py+$REPO_ROOT/plugins/review-audit/skills/check-decomposition/prose_spec.py"
-SIZING_PY="$REPO_ROOT/plugins/workflow/skills/ship-issue/loc_engine.py+$REPO_ROOT/plugins/workflow/skills/ship-issue/prose_spec.py"
+DECOMP_PATTERNS_PY="$REPO_ROOT/plugins/review-audit/skills/check-decomposition/loc_engine.py+$REPO_ROOT/plugins/review-audit/skills/check-decomposition/prose_spec.py+$REPO_ROOT/plugins/review-audit/skills/check-decomposition/loc_attributes.py"
+SIZING_PY="$REPO_ROOT/plugins/workflow/skills/ship-issue/loc_engine.py+$REPO_ROOT/plugins/workflow/skills/ship-issue/prose_spec.py+$REPO_ROOT/plugins/workflow/skills/ship-issue/loc_attributes.py"
 
 test_suite "shared scanner sync (#89/#132/#133/#609)"
 
@@ -1031,6 +1032,12 @@ test_detector_fires_on_python_primary_drift() {
                 # produces #697 exactly: the lesson on disk, absent from the
                 # index, never recalled, nothing erroring.
                 sed_expr='s/                "line (an extracted concept with no index line is an orphan)"/                "line (optional)"/'
+                ;;
+            loc-attributes-py)
+                # Targets attr_pending's column-zero-item arm (#1511). A copy
+                # that kept the flag set would mark the next PRODUCTION unit as
+                # test code, so the two lenses would count one file differently.
+                sed_expr='s/        return False/        return pending/'
                 ;;
             *)
                 _fail "no tamper case for region ${region}" \
