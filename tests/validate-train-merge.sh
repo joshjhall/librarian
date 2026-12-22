@@ -350,7 +350,7 @@ test_no_protocol_hands_the_merge_to_the_forge() {
     # The exact values merge-queue.sh prints, so `native=none` never reads as a queue.
     for f in github-merge-queue gitlab-merge-train; do
         assert_file_contains "$TRAIN" "\`native=$f\`" "the protocol names native=$f"
-        assert_file_contains "$SCRIPTS/merge-queue.sh" "native=$f" "merge-queue.sh prints native=$f"
+        assert_file_contains "$SCRIPTS/merge-queue.sh" "printf 'native=$f" "merge-queue.sh prints native=$f"
     done
 }
 
