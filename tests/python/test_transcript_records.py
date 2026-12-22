@@ -12,7 +12,7 @@ import json
 
 import pytest
 from conftest import load_tool
-from transcripts import usage, write_session, write_spawn
+from transcripts import assistant, usage, write_session, write_spawn
 
 SCRIPTS = "plugins/workflow/scripts"
 reader = load_tool(f"{SCRIPTS}/transcript_records.py")
@@ -128,3 +128,14 @@ def test_tool_counts_a_record_with_a_raw_separator(tmp_path, write, count, sep):
     path = write(tmp_path, [])
     path.write_bytes(f"{record(1)}\n{record(2, sep)}\n".encode())
     assert count(tmp_path) == 2
+
+
+@pytest.mark.parametrize("sep", RAW_SEPARATORS, ids=ascii)
+def test_delegation_return_value_keeps_a_raw_separator(tmp_path, sep):
+    # delegation-adoption's second read site: dropping the last record would
+    # score the spawn on its earlier message.
+    answers = [assistant("m1", "earlier"), assistant("m2", f"final{sep}answer")]
+    lines = [json.dumps(answer, ensure_ascii=False) for answer in answers]
+    path = write_spawn(tmp_path, [])
+    path.write_bytes("\n".join(lines).encode())
+    assert adoption._return_value(path) == f"final{sep}answer"
