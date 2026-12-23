@@ -511,7 +511,7 @@ XXE_PATTERN='(''resolve_entitie''s[[:space:]]*=[[:space:]]*''Tru''e|''libxml_dis
 # names in patterns.py; keep the two in step (#1656).
 # The two greps using these run under LC_ALL=C. In a UTF-8 locale a negated
 # bracket does not match an invalid byte, which would hide a token right after one.
-GITHUB_TOKEN_PATTERN='(^|[^A-Za-z0-9_])(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}|(ghp_|gho_|ghs_|ghr_)[A-Za-z0-9]{36}|ghs_[A-Za-z0-9]+_eyJ[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}'
+GITHUB_TOKEN_PATTERN='(^|[^A-Za-z0-9_])(ghp_|gho_|ghs_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{20,}|(ghp_|gho_|ghs_|ghu_|ghr_)[A-Za-z0-9]{36}|ghs_[A-Za-z0-9]+_eyJ[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}'
 STRIPE_KEY_PATTERN='(^|[^A-Za-z0-9_])(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}|(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{24}'
 
 # emit_simple PATTERN CATEGORY LABEL — the single-pattern, comment-gated,
@@ -563,7 +563,7 @@ while IFS= read -r file; do
                 "AWS access key pattern: ${evidence}" "HIGH"
         done || true
 
-    # GitHub tokens (ghp_, gho_, ghs_, ghr_, github_pat_)
+    # GitHub tokens (ghp_, gho_, ghs_, ghu_, ghr_, github_pat_)
     LC_ALL=C command grep -nE "$GITHUB_TOKEN_PATTERN" "$file" 2>/dev/null |
         while IFS= read -r raw; do
             line_num=${raw%%:*}

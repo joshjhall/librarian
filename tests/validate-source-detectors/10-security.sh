@@ -88,7 +88,7 @@ test_security_secrets() {
     # A FULL-LENGTH token fires even when glued to a letter or digit, which is how
     # it looks right after an escape. One loop pass per alternative in the patterns.
     local alnum=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 pre
-    for tok in "ghp_""$alnum" "gho_""$alnum" "ghs_""$alnum" "ghr_""$alnum" \
+    for tok in "ghp_""$alnum" "gho_""$alnum" "ghs_""$alnum" "ghu_""$alnum" "ghr_""$alnum" \
         "ghs_""1234567_eyJ${alnum:0:20}.eyJ${alnum}.${alnum}" \
         "github_""pat_${alnum:0:22}_${alnum}${alnum:0:23}" \
         "sk_""live_${alnum:0:24}" "rk_""live_${alnum:0:24}" "pk_""live_${alnum:0:24}"; do
@@ -107,7 +107,7 @@ test_security_secrets() {
     d="$(fresh_dir)"
     command printf '%s\n' \
         "xghp_""${alnum:0:35}" "xgho_""${alnum:0:35}" "xghs_""${alnum:0:35}" \
-        "xghr_""${alnum:0:35}" "xghs_""1234567_eyJ${alnum:0:19}" \
+        "xghu_""${alnum:0:35}" "xghr_""${alnum:0:35}" "xghs_""1234567_eyJ${alnum:0:19}" \
         "xgithub_""pat_${alnum:0:22}_${alnum}${alnum:0:22}" \
         "xsk_""live_${alnum:0:23}" "xrk_""live_${alnum:0:23}" \
         "xpk_""live_${alnum:0:23}" >"$d/short.txt"
@@ -115,14 +115,19 @@ test_security_secrets() {
     assert_silent "$SK_SEC" "$list" hardcoded-secret \
         "security: a glued body one short of full length stays silent (#1656)"
 
-    # Every prefix also fires with the 20-character minimum after a delimiter.
+    # Every prefix also fires with the 20-character minimum after a delimiter, and
+    # stays silent one character short of it.
     d="$(fresh_dir)"
-    for pre in "ghp" "gho" "ghs" "ghr" "github_pat" "sk_live" "rk_live" "pk_live"; do
-        command printf 'T=%s_%s\n' "$pre" "${alnum:0:20}"
-    done >"$d/min.txt"
+    for pre in "ghp" "gho" "ghs" "ghu" "ghr" "github_pat" "sk_live" "rk_live" "pk_live"; do
+        command printf 'T=%s_%s\n' "$pre" "${alnum:0:20}" >>"$d/min.txt"
+        command printf 'T=%s_%s\n' "$pre" "${alnum:0:19}" >>"$d/under.txt"
+    done
     list="$(make_list "$d/l" "$d/min.txt")"
-    assert_row_count "$SK_SEC" "$list" hardcoded-secret 8 \
+    assert_row_count "$SK_SEC" "$list" hardcoded-secret 9 \
         "security: every prefix fires at the minimum length after a delimiter (#1656)"
+    list="$(make_list "$d/l" "$d/under.txt")"
+    assert_silent "$SK_SEC" "$list" hardcoded-secret \
+        "security: a body one short of the minimum stays silent (#1656)"
 
     # Private-key header (per-language-agnostic, all files).
     d="$(fresh_dir)"

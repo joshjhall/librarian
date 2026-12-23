@@ -691,8 +691,8 @@ def is_comment(lang: str, line: str) -> bool:
 # Accepted miss: a shorter or non-standard token glued to a letter, digit or `_`.
 # Keep in step with the same names in patterns.sh.
 GITHUB_TOKEN_PATTERN = (
-    r"(^|[^A-Za-z0-9_])(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}"
-    r"|(ghp_|gho_|ghs_|ghr_)[A-Za-z0-9]{36}"
+    r"(^|[^A-Za-z0-9_])(ghp_|gho_|ghs_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{20,}"
+    r"|(ghp_|gho_|ghs_|ghu_|ghr_)[A-Za-z0-9]{36}"
     r"|ghs_[A-Za-z0-9]+_eyJ[A-Za-z0-9_-]{20,}"
     r"|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"
 )
