@@ -1852,6 +1852,42 @@ test_suite_split_snapshot_at_test_path() {
         "test-path snapshot: the report NAMES the lost test case (#1495)"
 }
 
+# The `(N test)` count comes from a different classifier in each runtime
+# (#1500): Unit.is_test in python, the unit_names() awk loop in bash. The unit
+# SETS no longer depend on it, so only an asserted count can see the two drift.
+test_test_unit_count_for_py_and_go() {
+    local dir="$WORKDIR/test-count" ext alpha tests
+    command mkdir -p "$dir"
+    for ext in py go; do
+        if [ "$ext" = py ]; then
+            alpha='def helper():\n    return 1\n'
+            tests='def test_a():\n    assert True\n\n\ndef test_b():\n    assert True\n'
+        else
+            alpha='func helper() int {\n\treturn 1\n}\n'
+            tests='func TestA(t *testing.T) {\n\tt.Log("a")\n}\n\nfunc TestB(t *testing.T) {\n\tt.Log("b")\n}\n'
+        fi
+        command printf "$alpha\n\n$tests" >"$dir/before.$ext"
+        command printf "$alpha" >"$dir/kept.$ext"
+        command printf "$tests" >"$dir/moved.$ext"
+        run_verify "$dir/before.$ext" "$dir/kept.$ext" "$dir/moved.$ext"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "all 3 top-level unit(s) preserved (2 test)" \
+            "$ext: the test units are counted (#1500)"
+        assert_contains "$VERIFY_OUT" "(2 test unit(s) excluded from LOC)" \
+            "$ext: the evidence says what LOC left out (#1500)"
+    done
+
+    # With no test units, the evidence carries neither note.
+    setup_code_fixtures
+    run_verify "$ORIG" "$KEPT" "$MOVED"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" "no test units: the split verifies (#1500)"
+    assert_not_contains "$VERIFY_OUT" "test unit(s) excluded" \
+        "no test units: no exclusion note (#1500)"
+    assert_not_contains "$VERIFY_OUT" "(0 test)" \
+        "no test units: no zero count (#1500)"
+}
+
 # LOC conservation compares like with like (#1498). The original is a production
 # file, so its inline tests are out of its LOC. A result at a test path used to
 # count them, which raised the total by the size of the moved tests and hid an
@@ -3797,6 +3833,7 @@ run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test pa
 run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
 run_test test_malformed_tolerance_still_reports_drift "A malformed SPLIT_LOC_TOLERANCE never passes a lossy split (#1661)"
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
+run_test test_test_unit_count_for_py_and_go "py/go: the test-unit count agrees across runtimes; none is reported for zero (#1500)"
 run_test test_moved_inline_tests_do_not_mask_a_loc_loss "Tests moved to a test path do not mask a production LOC loss (#1498)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
