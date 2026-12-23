@@ -182,6 +182,13 @@ signal.signal(signal.SIGTERM, _handler)
 loop.add_reader(fd, _on_readable)
 EOF
 command printf 'gh = "%s"\n' "$GH_TOK" >>"$FIXDIR/app.py"
+# Token left boundary, both directions (#1656): the first two must stay silent
+# in both impls, the last two must fire in both.
+command printf '%s\n' \
+    'def weighs_by_effort_and_skips_closed_issues(): return 1' \
+    "ta${STRIPE_TOK} = 1" \
+    "body = \"\\n${GH_TOK}\"" \
+    "url = \"q?t%3D${STRIPE_TOK}\"" >>"$FIXDIR/app.py"
 
 command cat >"$FIXDIR/app.ts" <<'EOF'
 const sql = `SELECT * FROM t WHERE x=${val}`;

@@ -679,6 +679,14 @@ def is_comment(lang: str, line: str) -> bool:
     return rx is not None and rx.match(line) is not None
 
 
+# Left boundary for the GitHub and Stripe prefixes. Without one, `ghs_` matches
+# inside an ordinary identifier (`weighs_by_effort_...`, #1656). The two escape
+# alternatives keep a real token in `"\nghp_..."` or `token%3Dghp_...`, where the
+# character before the prefix is a letter or digit that belongs to the escape.
+# Keep in step with TOKEN_START in patterns.sh.
+TOKEN_START = r"(^|[^A-Za-z0-9_]|\\[nrt]|%[0-9A-Fa-f]{2})"
+
+
 def scan_file(path: str) -> None:
     try:
         lines = read_lines(path)
@@ -705,10 +713,14 @@ def scan_file(path: str) -> None:
         if re.search(r"AKIA[0-9A-Z]{16}", line):
             emit(path, idx, "hardcoded-secret", "AWS access key pattern: " + cap(line))
 
-        if re.search(r"(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}", line):
+        if re.search(
+            TOKEN_START + r"(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}", line
+        ):
             emit(path, idx, "hardcoded-secret", "GitHub token pattern: " + cap(line))
 
-        if re.search(r"(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}", line):
+        if re.search(
+            TOKEN_START + r"(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}", line
+        ):
             emit(path, idx, "hardcoded-secret", "Stripe live key pattern: " + cap(line))
 
         if re.search(r"BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY", line):

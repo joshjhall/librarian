@@ -43,6 +43,41 @@ test_security_secrets() {
     assert_fires "$SK_SEC" "$list" hardcoded-secret "Stripe live key pattern" \
         "security: Stripe sk_live_ key fires"
 
+    # #1656 — LEFT BOUNDARY on the GitHub and Stripe prefixes. An identifier that
+    # merely contains the prefix stays silent...
+    d="$(fresh_dir)"
+    command printf '%s\n' \
+        'def test_status_weighs_by_effort_and_skips_closed_issues(unchanged):' \
+        "x${GHP_TOK}" "9${GHP_TOK}" "_${GHP_TOK}" \
+        "ta${STRIPE_TOK}" "9${STRIPE_TOK}" "_${STRIPE_TOK}" >"$d/ident.py"
+    list="$(make_list "$d/l" "$d/ident.py")"
+    assert_silent "$SK_SEC" "$list" hardcoded-secret \
+        "security: a token prefix inside an identifier stays silent (#1656)"
+
+    # ...while a real token fires in every context it is normally written in.
+    # One line per context, so the row count fails if any single one is lost. The
+    # last three are escapes, whose final character is a letter or digit: a plain
+    # word boundary would drop them. An identifier hit earlier on the line must
+    # not hide a real token after it, hence the "weighs" line.
+    local tok label
+    for tok in "$GHP_TOK" "$STRIPE_TOK"; do
+        case "$tok" in
+            ghp_*) label="GitHub token pattern" ;;
+            *) label="Stripe live key pattern" ;;
+        esac
+        d="$(fresh_dir)"
+        command printf '%s\n' \
+            "${tok}" "\"${tok}\"" "'${tok}'" "T=${tok}" "T:${tok}" \
+            "https://h/${tok}" "u@${tok}" "Bearer ${tok}" "-${tok}" \
+            "weighs_by_effort_and_skips_closed_issues ${tok}" \
+            "\"\\n${tok}\"" "\"\\t${tok}\"" "q?t%3D${tok}" >"$d/ctx.txt"
+        list="$(make_list "$d/l" "$d/ctx.txt")"
+        assert_row_count "$SK_SEC" "$list" hardcoded-secret 13 \
+            "security: ${label} fires at line start and after every delimiter or escape (#1656)"
+        assert_fires "$SK_SEC" "$list" hardcoded-secret "$label" \
+            "security: ${label} is the row's label in those contexts (#1656)"
+    done
+
     # Private-key header (per-language-agnostic, all files).
     d="$(fresh_dir)"
     command printf '%s\n' "-----BEGIN RSA PRIVATE KEY-----" >"$d/id.pem"
