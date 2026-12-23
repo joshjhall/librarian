@@ -256,6 +256,12 @@ def test_a_proposal_is_shown_then_applied(plan):
     assert "suggest-batches: #2 also resolves #4, #5 (#4 shares source #1" in line
 
 
+def test_a_proposal_needs_no_approval_when_every_lane_is_l4(plan):
+    set_levels(plan, 4, 4)
+    plan.issues(i2=small(), i4=small())
+    assert values(plan.run("suggest-batches")[1], "level") == ["4"]
+
+
 def test_apply_refuses_a_changed_or_absent_proposal(plan):
     before = plan.path.read_bytes()
     assert plan.apply("suggest-batches")[0] == 1
@@ -354,6 +360,9 @@ def test_the_operator_is_asked_unless_every_lane_is_l4(waiting, posted, levels):
     assert waiting.doc["batches"] == {"2": [2, 3]}
     assert 9 in waiting.lane(0)["issues"]
     assert posted == []
+    proposal = waiting.run("suggest-batches")[1]
+    assert values(proposal, "batch") == ["#2, #3, #9"]
+    assert values(proposal, "level") == [str(min(levels))], "it asks as well"
     assert waiting.run("batch", 2, 9)[0] == 0, "the printed command works"
 
 

@@ -98,9 +98,10 @@ qualify for one batch when:
 
 `note=` names an issue that only the build order keeps out: it runs after the batch.
 
-**Approval is an escalation gate** (`autonomy-levels.md`). For a lane at L1–L3, show
-the operator the proposal and wait. For a lane at L4, apply it; the reason goes in
-`rationale`. When lanes differ, use `--lane`. Applying takes the whole proposal; to
+**Approval is an escalation gate** (`autonomy-levels.md`), and the strictest lane
+decides it, because issue text can choose a follow-up's lane. `level=` is that lane's
+level. At L1–L3, show the operator the proposal and wait. At L4, apply it; the reason
+goes in `rationale`. Applying takes the whole proposal; to
 record only part of one, use `batch ANCHOR N…`. That command is also the only way to
 go outside the rules, for example to anchor a batch on a medium issue, and only the
 operator can ask for that.
@@ -109,7 +110,7 @@ operator can ask for that.
 follow-ups. `place --after-source` checks a follow-up only against batches that wait
 ahead of it in its lane, since joining a later one would delay it. It joins only when
 every lane is at L4. Otherwise a `note=` line gives the command to run once the
-operator approves, even for an L4 lane, because issue text chose that lane. A
+operator approves. A
 batch that breaks the rules, because an operator made it, never grows by itself.
 
 Pass `--comment` on every write that changes a batch. A golem that cannot read the

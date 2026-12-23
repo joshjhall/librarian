@@ -276,7 +276,7 @@ composition into running golems is the four-step **setup flow** from
    false` on each lane and its chosen (capped) `autonomy_level`, then write the
    plan with `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh init --from <file>`
    (`--replace` backs up and supersedes an earlier plan). Run `tracks.sh
-   suggest-batches` and get its proposal approved for each L1–L3 lane
+   suggest-batches` and get its proposal approved unless every lane is L4
    (`tracks-cli.md` § Batches). Then dispatch **one
    worktree golem per track head** at that level, running `tracks.sh advance
    {lane} {head}` after each launch (Phase D — `scripts/worktree-new.sh {head}` +

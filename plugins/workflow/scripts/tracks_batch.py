@@ -117,6 +117,14 @@ def relation(doc: dict, meta: tm.Meta, anchor: int, issue: int) -> str | None:
     return None
 
 
+def approval_level(doc: dict) -> int:
+    """The level that decides whether a batch needs approval: the strictest lane's.
+
+    Issue text can choose a follow-up's lane, so a looser lane is not approval.
+    """
+    return min(tp.level(t) for t in doc["tracks"])
+
+
 def can_grow(doc: dict, meta: tm.Meta, anchor: int) -> bool:
     """An operator's batch that is outside the rules is left as they made it."""
     others = [n for n in scope_of(doc, anchor)[1:] if not meta.get(n).closed]
@@ -162,6 +170,7 @@ def suggest(
 ) -> tuple[dict, list[Batch], list[str]]:
     """The plan with every proposed batch in it, the batches, and notes."""
     found: list[Batch] = []
+    level = approval_level(doc)
     notes: dict[int, str] = {}
     for lane in [t["lane"] for t in lanes]:
         items = tp.open_items(doc, meta, tp.remaining(tp.find_lane(doc, lane)))
@@ -180,7 +189,6 @@ def suggest(
                 elif why:
                     notes[issue] = why
             if added:
-                level = tp.level(tp.find_lane(doc, lane))
                 total = tp.weight(doc, meta, anchor)
                 scope = scope_of(doc, anchor)
                 why = "; ".join(reasons)
@@ -324,9 +332,7 @@ def offer(tool: Tool, doc: dict, meta: tm.Meta, issue: int) -> tuple[dict, int, 
         plan, why = try_join(doc, meta, anchor, issue, MAX_WEIGHT)
         if plan is None:
             continue
-        # The issue's text also chose the lane, so a looser one is not approval.
-        unvetted = tp.unvetted_level(doc, track["lane"])
-        if tp.level(track) >= AUTO_LEVEL and not unvetted:
+        if approval_level(doc) >= AUTO_LEVEL:
             return plan, anchor, why
         ask = f"`tracks.sh batch {anchor} {issue} --comment`"
         return doc, 0, f"it fits batch #{anchor} ({why}); once approved, run {ask}"

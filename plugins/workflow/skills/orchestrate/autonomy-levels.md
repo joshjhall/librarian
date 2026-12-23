@@ -112,7 +112,7 @@ the refactor, not a claim that the level logic exists yet.
 | ----------------------------------- | ----------------------------------------------------------------------- |
 | Plan approval                       | `next-issue` `ExitPlanMode`; `mode-protocol.md` plan-gate-by-effort/severity contract |
 | Mid-flight architectural/directional fork | New mechanism in #176; today only rebase arch-conflict escalation exists (`merge-protocol.md`, `rebase-agent`) |
-| Batching issues into one golem      | `tracks.sh suggest-batches`, and a follow-up that fits a waiting batch (`tracks-cli.md` § Batches). The lane's level decides, but a follow-up joins by itself only when every lane is at L4; then the reason is logged in `rationale` |
+| Batching issues into one golem      | `tracks.sh suggest-batches`, and a follow-up that fits a waiting batch (`tracks-cli.md` § Batches). The strictest lane's level decides, so no approval is needed only when every lane is at L4; then the reason is logged in `rationale` |
 | A wall with viable options          | Autonomous STOP conditions in `ship-issue/ci-review-protocol.md` (review-cap, CI-config denylist) |
 
 > **"Routine" ≠ "promptless."** `git push`, PR-open, and PR-merge are each
