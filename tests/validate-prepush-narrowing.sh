@@ -240,7 +240,7 @@ failopen_samples() {
 # hook_globs <lefthook.yml> — the pre-push quality-gates glob, one per line.
 hook_globs() {
     command awk '
-        /^[^ #]/ { inp = ($0 == "pre-push:") }
+        /^[^ #]/ { inp = ($0 == "pre-push:"); inq = ing = 0 }
         inp && /^    [^ #]/ { inq = ($0 == "    quality-gates:"); ing = 0 }
         inq && /^      [^ #]/ { ing = ($0 == "      glob:"); next }
         ing && /^        - / { gsub(/^        - "|"$/, ""); print }' "$1"
@@ -283,6 +283,10 @@ test_hook_glob_drift_is_caught() {
     # The bug as filed: only the workflows directory, not all of .github.
     command sed 's|"\.github/\*\*"|".github/workflows/**"|' "$hook" >"$fx"
     assert_contains "$(uncovered "$NARROW_LIB" "$fx")" ".github/probe.sh" "a glob narrowed to workflows is reported"
+    # Another hook's glob, right after quality-gates ends pre-push, is not ours.
+    command printf '%s\n' 'pre-push:' '  commands:' '    quality-gates:' '      glob:' '        - "tests/**"' \
+        'other:' '  commands:' '    x:' '      glob:' '        - "bin/**"' >"$fx"
+    assert_equals "tests/**" "$(hook_globs "$fx")" "only the pre-push quality-gates glob is read"
     # From narrow.sh's side: a new full-suite path the hook does not know.
     command awk '{ print } /^narrow_failopen_reason\(\)/ { f = 1 }
         f && /case "\$1" in/ { print "        newdir/* | new.toml) command printf new ;;"; f = 0 }' "$NARROW_LIB" >"$nfx"
