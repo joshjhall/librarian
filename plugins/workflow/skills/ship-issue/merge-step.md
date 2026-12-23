@@ -129,12 +129,21 @@ PR_STATE="$(gh pr view "$PR_NUM" --json state -q .state)"
 (#653 AC2 + AC3):**
 
 ```bash
-git push origin --delete "$BRANCH" 2>/dev/null || true   # tolerate "remote ref does not exist"
+<skill-base-dir>/../../scripts/prune-remote-branch.sh '{branch}'
+```
 
-# AC3 — RC is not proof of cleanup. VERIFY, don't infer.
-if [ -n "$(git ls-remote --heads origin "$BRANCH")" ]; then
-    echo "WARNING: remote branch $BRANCH still present after prune" >&2
-fi
+`{branch}` is the literal `headRefName`. Keep the quotes: git allows `;`, `|` and
+`$(…)` in a branch name. If the name contains a `'`, do not run this; report it.
+The script deletes the branch and its
+pre-push record (`refs/prepush/{branch}`, which `gh` does not know about, #1638),
+re-reads the remote, and prints `branch=` and `record=`. It exits `0` even when a
+delete is refused: the merge has landed, so report a `present` or `unknown`
+verdict and carry on. Its pushes run the repo's pre-push hook and have no time
+bound, so give the call a long timeout; if it is cut off, re-run it with
+`run_in_background`, registered (`golem/background-work.md`). Then check the
+local branch:
+
+```bash
 if [ -n "$(git branch --list "$BRANCH")" ]; then
     # Do not ASSERT the reason — check it. A surviving local branch is
     # benign only if a worktree actually holds it; after the
@@ -156,9 +165,9 @@ remote delete — while still **exiting 0**. Observed on PR #652:
 `state: MERGED`, `RC=0`, and `feature/issue-640` still on the remote
 afterward. A caller trusting `RC` alone concludes the branch was pruned when
 it was not — which is exactly why AC3 demands a **verify** rather than an
-inference, and why the check above reads the actual ref instead of an exit
-code. The prune is idempotent: on the `--delete-branch` arm the ref is
-already gone and the `|| true` absorbs the "remote ref does not exist".
+inference, and why the script reads the actual ref instead of an exit code.
+The prune is idempotent: on the `--delete-branch` arm the branch is already
+gone (`branch=absent`), but the record is not, so run it there too.
 
 A **local** branch surviving is expected only when a worktree still holds it
 (the AC1 arm above) — `worktree-rm.sh` deletes it during teardown. So the
@@ -168,10 +177,11 @@ the #652 bug on the local side, not a benign leftover. Reporting it as a
 reassuring NOTE in both cases would tell the operator the one thing that
 hides the failure — a message must not assert a cause it did not verify.
 
-> **Why this block is prose and not a tested script.** It runs as the
-> agent's own live `gh`/`git` calls against a real PR, so there is nothing
-> for `tests/` to invoke — unlike `bash-guard.sh`, whose logic is a script
-> and is pinned by `validate-bash-guard-worktree.sh`. That is a real
+> **Why the rest of this section is prose and not a tested script.** Only the
+> remote prune is one. The rest runs as the agent's own live `gh`/`git` calls
+> against a real PR, so there is nothing for `tests/` to invoke — unlike
+> `bash-guard.sh`, whose logic is a script and is pinned by
+> `validate-bash-guard-worktree.sh`. That is a real
 > tradeoff, not an oversight: a future edit that reorders the prune before
 > the state check, or drops the `-F` from the `grep`, would not fail any
 > test. Per this repo's convention for logic that cannot be exercised

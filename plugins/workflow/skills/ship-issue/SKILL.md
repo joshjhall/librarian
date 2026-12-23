@@ -306,7 +306,7 @@ same file continues straight into the post-PR half below.
    **worktree-aware**: `--delete-branch` is withheld when **any worktree holds
    the PR branch** (not merely when the session sits in one, #653); the PR's real
    state is then read via `gh pr view --json state`, and **only on `MERGED`** is
-   the remote branch pruned via `git push origin --delete` and the result
+   the remote branch pruned via `prune-remote-branch.sh` and the result
    **verified** rather than inferred from an exit code (a non-`MERGED` state is a
    dead-end that touches no branch); the local `checkout main` is skipped in a
    linked worktree — **L1–L2** stop for a human
