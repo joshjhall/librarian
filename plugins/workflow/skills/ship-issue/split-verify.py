@@ -78,7 +78,7 @@ from loc_attributes import (  # noqa: E402
     bare_attributes,
     read_attributes,
 )
-from loc_engine import UNIT_RE  # noqa: E402
+from loc_engine import UNIT_RE, Unit, find_test_lines  # noqa: E402
 from py_line_kinds import (  # noqa: E402
     TEXT,
     UNKNOWN,
@@ -416,6 +416,51 @@ def referenced_tokens(lines: list[str]) -> set[str]:
     return toks
 
 
+WORD_RE = re.compile(r"[A-Za-z0-9_]")
+
+
+def mark_moved_tests(
+    lines: list[str], units: list[Unit], prod_names: set[str], prod_lines: set[str]
+) -> list[Unit]:
+    """UNITS of a result at a test path, with its test code marked (#1498).
+
+    The original was measured as a production file, so its test code is out of
+    its LOC. A unit the original did not count as production (a helper out of
+    `mod tests`, or from under a `# --- tests ---` banner) is test code here. So
+    is a line ahead of the first unit that the original did not count as
+    production: a `use super::*;` or an `import pytest`. Production code that
+    moved here still counts, because moving it is not a loss. So does an import
+    line that both files keep, which SPLIT_LOC_TOLERANCE covers as in any split.
+
+    A line of punctuation only (`});`) recurs everywhere, so its text says nothing
+    about where it came from: it goes with the line before it. Any other line
+    whose exact text is also in the original's production code still counts.
+
+    Matched by bare name, so a helper out of `mod tests` that shares its name with
+    a production unit still counts. That cannot verify a lossy split: such a
+    member never vouches for its container, which is then reported as lost.
+    """
+    for u in units:
+        u.is_test = u.is_test or u.name not in prod_names
+    first = units[0].start if units else len(lines) + 1
+    marked = list(units)
+    if not units:
+        # measure() runs a test-region marker to the next unit. This empty one
+        # past the end keeps it from stopping at a preamble unit added below.
+        marked.append(Unit("", first))
+        marked[0].end = len(lines)
+    counts = False
+    for i in range(1, first):
+        line = lines[i - 1]
+        if line.strip(" \t\r"):
+            counts = line in prod_lines and (counts or bool(WORD_RE.search(line)))
+        if not counts:
+            u = Unit("", i)
+            u.is_test = True
+            marked.append(u)
+    return marked
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 3:
         sys.stderr.write(
@@ -458,6 +503,13 @@ def main(argv: list[str]) -> int:
     orig_code_units = find_units(orig_code, orig_lang)
     orig_prod_names, orig_test_names = unit_names(orig_code, orig_lang)
     orig_names = orig_prod_names | orig_test_names
+    orig_test_at = find_test_lines(orig_lines, orig_lang, orig_units)
+    orig_prod_lines = {
+        line for i, line in enumerate(orig_lines, start=1) if i not in orig_test_at
+    }
+    # The units LOC counted as production. Not orig_prod_names: a helper under a
+    # test-region banner carries no test mark of its own, so it is in there.
+    orig_counted_names = {u.name for u in orig_units if u.start not in orig_test_at}
 
     # --- gather the result side ---------------------------------------------
     result_production = 0
@@ -475,7 +527,16 @@ def main(argv: list[str]) -> int:
         lang = lang_of(path)
         units = find_units(lines, lang)
         tf = is_test_file(path)
-        result_production += measure(lines, lang, units, tf)["production"]
+        # LIKE WITH LIKE (#1498): the original left its test code out of LOC, so a
+        # result at a test path does too, or moved tests would mask an equal
+        # production loss. See mark_moved_tests(). Markdown has no test units, so
+        # its sections under tests/ or spec/ stay counted.
+        moved_tests = tf and not orig_test_file and lang not in ("", "md")
+        if moved_tests:
+            units = mark_moved_tests(lines, units, orig_counted_names, orig_prod_lines)
+        result_production += measure(lines, lang, units, tf and not moved_tests)[
+            "production"
+        ]
         result_tokens |= referenced_tokens(lines)
         if lang != "md":
             kinds = line_kinds(lines, lang)
