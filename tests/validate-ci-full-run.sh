@@ -151,7 +151,8 @@ esac
 STUB
 
 # date: a clock advancing 60 s per call. sleep: instant for the poll and the
-# re-run-registration nap; bounded-run's watcher keeps the real one.
+# re-run-registration nap, and logged to gh.log so a test can pin where one
+# falls; bounded-run's watcher keeps the real one.
 command cat >"$STUB_BIN/date" <<'STUB'
 #!/usr/bin/env bash
 sb="${CFR_SB:?}"
@@ -161,7 +162,7 @@ echo $((t + 60)) >"$sb/clock"
 STUB
 command cat >"$STUB_BIN/sleep" <<STUB
 #!/usr/bin/env bash
-case "\$1" in 0 | 5) exit 0 ;; esac
+case "\$1" in 0 | 5) echo "sleep \$1" >>"\${CFR_SB:?}/gh.log"; exit 0 ;; esac
 exec "$REAL_SLEEP" "\$@"
 STUB
 command chmod +x "$STUB_BIN/gh" "$STUB_BIN/date" "$STUB_BIN/sleep"
@@ -515,6 +516,14 @@ test_conflicting_pr_is_exit_5() {
     run_cfr --repo o/r
     assert_exit 5 "$RC" "--repo: exit 5"
     assert_equals "2" "$(gh_log | command grep -c -- '--repo o/r .*mergeable' || true)" "--repo reaches both mergeability reads"
+    # Back to back, both reads could return the same stale pre-rebase answer.
+    reset "[]"
+    command printf 'CONFLICTING DIRTY\n' >"$SB/state/merge"
+    run_cfr --interval 5
+    assert_exit 5 "$RC" "spaced reads: exit 5"
+    assert_equals "read,sleep 5,read," \
+        "$(gh_log | command sed -n -e 's/.*mergeable.*/read/p' -e '/^sleep /p' | command tr '\n' ',')" \
+        "the confirming read waits one poll interval"
 }
 
 test_conflict_while_waiting_is_exit_5() {
