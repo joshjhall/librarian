@@ -91,7 +91,7 @@ test_ci_of_previous_head_is_not_ready() {
 
 test_each_failed_half() {
     local r
-    for r in fail pending timeout head-moved; do
+    for r in fail pending timeout head-moved no-run; do
         ci "$r" "$A"
         review true false "$A"
         run --head "$A" --verdict stop
