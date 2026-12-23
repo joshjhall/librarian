@@ -35,9 +35,10 @@
 #     tree, so no gate has anything to check.
 #   - PILE-UP: one ref per branch, overwritten by each push. The merge step
 #     deletes it with the branch (the workflow plugin's prune-remote-branch.sh,
-#     #1638). For branches that go any other way, `write` also deletes every record whose branch is gone from the remote, except those
-#     named in --keep: branches the same push creates. That can still race
-#     another clone's FIRST push of a new branch; the loser's CI runs narrowed.
+#     #1638). For branches that go any other way, `write` also deletes every
+#     record whose branch is gone from the remote, except those named in --keep:
+#     branches the same push creates. That can still race another clone's FIRST
+#     push of a new branch; the loser's CI runs narrowed.
 #   - RULESETS: this repo's target the default branch only, and Actions `push`
 #     triggers fire only for branches and tags.
 #
