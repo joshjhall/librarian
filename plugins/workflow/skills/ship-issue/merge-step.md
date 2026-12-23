@@ -129,7 +129,8 @@ pre-push record (`refs/prepush/{branch}`, which `gh` does not know about, #1638)
 re-reads the remote, and prints `branch=` and `record=`. It exits `0` even when a
 delete is refused: the merge has landed, so report a `present` or `unknown`
 verdict and carry on. Its pushes run the repo's pre-push hook and have no time
-bound; if the call is cut off, re-run it. Then check the local branch:
+bound, so give the call a long timeout; if it is cut off, re-run it with
+`run_in_background`. Then check the local branch:
 
 ```bash
 if [ -n "$(git branch --list "$BRANCH")" ]; then

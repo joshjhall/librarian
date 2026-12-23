@@ -148,6 +148,20 @@ test_a_refused_delete_is_a_warning() {
     command rm -f "$BARE/hooks/update"
 }
 
+test_the_named_remote_is_the_one_pruned() {
+    local out other="$SANDBOX/other.git"
+    gg init -q --bare "$other"
+    g push -q "$other" "main:refs/heads/$B" "main:refs/prepush/$B"
+    reset_remote "refs/heads/$B" "refs/prepush/$B"
+    out="$(prune "$B" "$other")"
+    assert_contains "$out" "branch=deleted" "the branch goes from the named remote"
+    assert_contains "$out" "record=deleted" "and so does the record"
+    assert_equals "" "$(gg -C "$other" for-each-ref)" "nothing is left there"
+    assert_equals "refs/heads/$B
+refs/heads/main
+refs/prepush/$B" "$(remote_refs)" "origin is untouched"
+}
+
 test_an_unreadable_remote_is_not_gone() {
     local out
     out="$(prune "$B" "$SANDBOX/gone.git")"
@@ -203,6 +217,9 @@ test_the_merge_paths_call_it() {
         assert_contains "$(command cat "$SKILLS/$f")" "/scripts/prune-remote-branch.sh " "$f runs the script"
         assert_not_contains "$(command cat "$SKILLS/$f")" "git push origin --delete" "$f has no bare branch delete left"
     done
+    # Unquoted, a branch name holding `;` or `$(...)` would run as shell.
+    assert_contains "$(command cat "$SKILLS/ship-issue/merge-step.md")" \
+        "/scripts/prune-remote-branch.sh '{branch}'" "merge-step.md quotes the branch"
 }
 
 run_test test_the_record_goes_with_the_branch "the record is deleted with the branch, hooks on, neighbours kept"
@@ -210,6 +227,7 @@ run_test test_a_ref_ending_in_the_name_is_not_it "a ref that merely ends in the 
 run_test test_a_branch_the_forge_already_deleted "a branch the forge already deleted still loses its record"
 run_test test_no_record "no record, and a re-run, are clean no-ops"
 run_test test_a_refused_delete_is_a_warning "a refused delete warns, exits 0, and does not block the other ref"
+run_test test_the_named_remote_is_the_one_pruned "an explicit REMOTE is pruned, origin is not"
 run_test test_an_unreadable_remote_is_not_gone "an unreachable remote is unknown, not gone"
 run_test test_a_failed_verify_is_unknown "a delete that cannot be verified is unknown"
 run_test test_a_hung_remote_is_bounded "a hung remote is bounded by PRUNE_REMOTE_TIMEOUT"
