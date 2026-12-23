@@ -40,11 +40,17 @@ record() {
 
     # First line: the file name's stem. Second line: the row. The note is free
     # text, so its whitespace runs become single spaces and `|` becomes `/`.
-    row="$(command jq -r '
-        .issue as $issue
+    # Slurped, so an empty file is an error rather than no output at exit 0.
+    # A reading that is not a number could add or empty a field, so it is refused.
+    row="$(command jq -rs '
+        if length != 1 then error("want one JSON document") else .[0] end
+        | .issue as $issue
         | .checkpoint.handoff_marker as $m
         | if ($issue | type) != "number" then error("no issue number") else . end
         | if ($m | type) != "object" then error("no handoff_marker") else . end
+        | if [$m.context_tokens, $m.pct_of_threshold, $m.r_measured]
+            | all(type == "number" or type == "null") then .
+          else error("a handoff_marker reading is not a number or null") end
         | ($m.at // "" | tostring) as $at
         | if ($at | test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)\\z")) then .
           else error("handoff_marker.at is not an ISO timestamp") end
@@ -77,8 +83,9 @@ print_rows() {
     command printf '| Date | Issue | `context_tokens` at handoff | %% of threshold | `R` | What the re-orientation was |\n'
     command printf '| --- | --- | --- | --- | --- | --- |\n'
     # The glob is already in name order; the stable sort keeps it within a day
-    # and issue.
-    command cat "$ROWS_DIR"/*.tsv |
+    # and issue. awk, not cat: it ends every row, so a file with no trailing
+    # newline cannot swallow the next one.
+    command awk '{ print }' "$ROWS_DIR"/*.tsv |
         LC_ALL=C command sort -s -t "$(command printf '\t')" -k1,1 -k2,2n |
         command awk -F'\t' '{ printf "| %s | #%s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6 }'
 }

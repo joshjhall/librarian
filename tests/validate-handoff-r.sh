@@ -143,11 +143,37 @@ test_record_refuses() {
         run "$dir" record "$WORK/r.json"
         assert_exit 1 "$RUN_RC" "marker $m is refused"
     done
+    for m in '"r_measured":""' '"r_measured":"3\t4"' '"context_tokens":"x|y"' '"pct_of_threshold":""'; do
+        state "$WORK/r.json" 9 "{\"at\":\"2026-01-04T10:00:00Z\",$m}"
+        run "$dir" record "$WORK/r.json"
+        assert_exit 1 "$RUN_RC" "non-numeric reading $m is refused"
+    done
+    for m in '"../x"' null; do
+        state "$WORK/r.json" "$m" '{"at":"2026-01-04T10:00:00Z","r_measured":3}'
+        run "$dir" record "$WORK/r.json"
+        assert_exit 1 "$RUN_RC" "issue $m is refused"
+    done
+    : >"$WORK/empty.json"
+    run "$dir" record "$WORK/empty.json"
+    assert_exit 1 "$RUN_RC" "an empty state file is refused"
     run "$dir" record "$WORK/absent.json"
     assert_exit 1 "$RUN_RC" "a missing state file is refused"
     assert_equals "1" "$(command find "$dir" -type f | command grep -c .)" "no refused call wrote a file"
     run "$dir" record
     assert_exit 1 "$RUN_RC" "a missing argument is a usage error"
+}
+
+test_record_needs_jq() {
+    # PATH holds only dirname, the one external the script runs before the check.
+    local bin="$WORK/nojq"
+    command mkdir -p "$bin"
+    command ln -s "$(command -v dirname)" "$bin/dirname"
+    state "$WORK/j.json" 9 '{"at":"2026-01-02T10:00:00Z","r_measured":3}'
+    RUN_RC=0
+    RUN_OUT="$(command env -uBASH_ENV PATH="$bin" HANDOFF_R_DIR="$WORK/nojq-rows" \
+        "$REAL_BASH" "$HANDOFF_R" record "$WORK/j.json" 2>&1)" || RUN_RC=$?
+    assert_exit 2 "$RUN_RC" "a missing jq is exit 2"
+    assert_contains "$RUN_OUT" "jq is required" "the error names jq"
 }
 
 test_print_orders_and_rejects() {
@@ -163,6 +189,11 @@ test_print_orders_and_rejects() {
     assert_equals "first second third " \
         "$(command printf '%s\n' "$RUN_OUT" | command awk -F' [|] ' 'NR > 2 { sub(/ [|]$/, "", $6); printf "%s ", $6 }')" \
         "rows are ordered by date, then by issue number"
+    command printf '2026-01-01\t11\t1\t1\t1\tfirst' >"$dir/11-x.tsv"
+    command printf '2026-01-01\t10\t1\t1\t1\tzeroth' >"$dir/10-w.tsv"
+    run "$dir" print
+    assert_equals "6" "$(command printf '%s\n' "$RUN_OUT" | command grep -c '^|')" \
+        "rows without a trailing newline stay separate"
     local bad
     for bad in '2026-01-01\t1\t1\t1\t1\n' '2026-01-01\t1\t\t1\t1\tn\n' '2026-01-01\t1\t1\t1\t1\tn\n2026-01-01\t1\t1\t1\t1\tn\n' ''; do
         command printf '%b' "$bad" >"$dir/bad.tsv"
@@ -187,6 +218,7 @@ run_test test_two_branches_merge_clean "two branches that each record a handoff 
 run_test test_shared_table_control_conflicts "control: the old shared table conflicts"
 run_test test_record_writes_the_marker_values "record copies the marker's values"
 run_test test_record_refuses "record refuses duplicates and unusable markers"
+run_test test_record_needs_jq "record without jq is exit 2"
 run_test test_print_orders_and_rejects "print orders rows and rejects malformed ones"
 run_test test_committed_rows_are_complete "the committed rows all print"
 
