@@ -183,6 +183,8 @@ fi
 # underscores between digits are all accepted. awk graded a raw `abc` against 0
 # (#1652). A value over 15 digits is capped there: it is still beyond any line
 # count, and awk would print a longer one as 1e+20.
+# Two differences from int() remain: a non-ASCII digit falls back to the default
+# here, and evidence text shows the capped value.
 int_env() {
     local value="${!1-}" sign=""
     value="${value#"${value%%[![:space:]]*}"}"
