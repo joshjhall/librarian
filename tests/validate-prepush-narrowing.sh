@@ -238,19 +238,21 @@ failopen_samples() {
 }
 
 # hook_globs <lefthook.yml> — the pre-push quality-gates glob, one per line.
-# Nothing when the hook also filters paths by a key not modelled here, so every
-# path then reads as uncovered.
+# Nothing when the hook or the command also filters paths by a key not modelled
+# here, so every path then reads as uncovered.
 hook_globs() {
     command awk '
         /^[^ #]/ { inp = ($0 == "pre-push:"); inq = ing = 0 }
         inp && /^    [^ #]/ { inq = ($0 == "    quality-gates:"); ing = 0 }
+        inp && /^  (exclude|files):/ { other = 1 }
         inq && /^      (exclude|files|file_types|root):/ { other = 1 }
         inq && /^      [^ #]/ { ing = ($0 == "      glob:"); next }
         ing && /^        - / { gsub(/^        - "|"$/, ""); out = out $0 "\n" }
         END { if (!other) printf "%s", out }' "$1"
 }
 
-# uncovered <narrow.sh> <lefthook.yml> — sample paths no hook glob matches. In a
+# uncovered <narrow.sh> <lefthook.yml> — sample paths no hook glob matches, plus
+# a plugins/ path: no fail-open arm names plugins/, but it must start the hook. In a
 # `case` pattern `*` crosses `/`, as it does in lefthook's default matcher.
 uncovered() {
     local p g hit globs
@@ -263,7 +265,8 @@ uncovered() {
             case "$p" in $g) hit=1 ;; esac
         done <<<"$globs"
         [ -n "$hit" ] || command printf '%s\n' "$p"
-    done <<<"$(failopen_samples "$1")"
+    done <<<"$(failopen_samples "$1")
+plugins/probe/deep.sh"
 }
 
 test_hook_glob_covers_every_full_suite_path() {
@@ -280,7 +283,7 @@ test_hook_glob_covers_every_full_suite_path() {
 test_hook_glob_drift_is_caught() {
     local hook="$REPO_ROOT/lefthook.yml" fx="$SANDBOX/lefthook-fx.yml" nfx="$SANDBOX/narrow-fx.sh" g
     # From the hook side: drop one entry at a time.
-    for g in 'tests/**' 'bin/**' '.github/**' 'lefthook.yml'; do
+    for g in 'plugins/**' 'tests/**' 'bin/**' '.github/**' 'lefthook.yml'; do
         G="        - \"$g\"" command awk '$0 != ENVIRON["G"]' "$hook" >"$fx"
         assert_not_empty "$(uncovered "$NARROW_LIB" "$fx")" "a glob without $g is reported"
     done
@@ -295,6 +298,11 @@ test_hook_glob_drift_is_caught() {
     for g in exclude files file_types root; do
         K="      $g:" command awk '{ print } $0 == "    quality-gates:" { print ENVIRON["K"] }' "$hook" >"$fx"
         assert_contains "$(uncovered "$NARROW_LIB" "$fx")" "bin/probe.sh" "a $g filter on the hook is reported"
+    done
+    # The same, one level up: a filter on the whole pre-push hook.
+    for g in exclude files; do
+        K="  $g:" command awk '{ print } $0 == "pre-push:" { print ENVIRON["K"] }' "$hook" >"$fx"
+        assert_contains "$(uncovered "$NARROW_LIB" "$fx")" "bin/probe.sh" "a hook-level $g filter is reported"
     done
     # From narrow.sh's side: a new full-suite path the hook does not know.
     command awk '{ print } /^narrow_failopen_reason\(\)/ { f = 1 }
