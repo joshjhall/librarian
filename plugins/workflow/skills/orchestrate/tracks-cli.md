@@ -60,7 +60,9 @@ body names it wrongly or not at all. A source that already merged still decides
 the lane, and the follow-up lands after the head. With no source in any lane, the
 issue goes to the lane that leaves the least file overlap with the others; ties
 go to the lightest lane. Issue text decides all of this, so whenever the lane has a
-higher autonomy level than the strictest lane, a `note=` line says so.
+higher autonomy level than the strictest lane, a `note=` line says so. The tool
+does not read the author: before placing, check that the account the golems file
+issues with wrote it. Ask the operator about any other author.
 
 Dependencies are `Blocked by #N` and `Depends on #N` in the body, inline or as a
 list below the phrase, plus GitHub's native blocked-by links. GitLab links are not

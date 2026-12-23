@@ -132,6 +132,63 @@ def test_append_seen(tmp_path):
     assert path.read_text() == "12\n13\n1\n"
 
 
-def test_schema_documents_every_plan_field():
-    props = json.loads(ts.SCHEMA_PATH.read_text())["properties"]
-    assert {"batches", "lineage", "policies"} <= set(props)
+FULL = {
+    "tracks": [
+        {
+            "lane": 0,
+            "autonomy_level": 3,
+            "issues": [1, 2],
+            "head": 1,
+            "dispatched": True,
+            "orchestrator": "orch-1",
+            "deps_honored": ["#1->#2"],
+        }
+    ],
+    "deferred": [5],
+    "dispatched": False,
+    "rationale": ["why"],
+    "orchestrator": "orch-1",
+    "batches": {"2": [2, 9]},
+    "lineage": {"2": 1},
+    "policies": [
+        {
+            "id": 1,
+            "on_drain": [1],
+            "from": 0,
+            "issues": [2],
+            "note": "n",
+            "applied": "2026-12-22T00:00:00Z",
+        }
+    ],
+    "cross_track_overlap": 0,
+    "updated": "2026-12-22T00:00:00Z",
+}
+
+
+def test_every_schema_field_is_supported():
+    """check_schema meets a keyword only in a field the plan has, so fill them all."""
+    schema = json.loads(ts.SCHEMA_PATH.read_text())
+    props = schema["properties"]
+    assert set(FULL) == set(props)
+    for name in ("tracks", "policies"):
+        assert set(FULL[name][0]) == set(props[name]["items"]["properties"])
+    assert ts.validate(FULL, "plan") is FULL
+
+
+def test_unsupported_schema_type_is_an_error():
+    with pytest.raises(ts.StoreError, match="unsupported type 'number'"):
+        ts.check_schema(1, {"type": "number"})
+
+
+def test_unreadable_schema_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(ts, "SCHEMA_PATH", tmp_path / "absent.json")
+    with pytest.raises(ts.StoreError, match="cannot read the tracks schema"):
+        ts.validate(GOOD, "plan")
+
+
+def test_unreadable_plan_and_status_dir_are_named(tmp_path):
+    with pytest.raises(ts.StoreError, match="cannot read"):
+        ts.load(tmp_path)  # a directory, not a file
+    with pytest.raises(ts.StoreError, match="cannot lock"):
+        with ts.locked(tmp_path / "absent"):
+            pass

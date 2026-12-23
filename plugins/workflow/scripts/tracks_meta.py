@@ -134,11 +134,12 @@ def body_deps(body: str) -> frozenset[int]:
             continue
         item = _DEP_ITEM.match(body, run.end())
         while item:
-            run = _DEP_RUN.match(body, item.end())
-            found.update(int(n) for n in re.findall(_REF, run[0]))
-            # The rest of the line may mention other issues in passing.
-            end = body.find("\n", run.end())
+            # An item is one line: a run past a trailing comma would eat the next
+            # item. The rest of the line may mention other issues in passing.
+            end = body.find("\n", item.end())
             listed = end if end >= 0 else len(body)
+            run = _DEP_RUN.match(body, item.end(), listed)
+            found.update(int(n) for n in re.findall(_REF, run[0]))
             item = _DEP_NEXT.match(body, end) if end >= 0 else None
     return frozenset(found)
 

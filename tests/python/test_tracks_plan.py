@@ -119,6 +119,13 @@ def test_place_after_source(case):
     assert (spot.lane, spot.index) == (lane, index)
 
 
+def test_place_without_source_joins_the_lane_whose_open_pr_overlaps():
+    doc = plan([1, 2, 3], [4])
+    # Lane 1 is lighter, so only the in-flight PR's files can pick lane 0.
+    spot = tp.place_after_source(doc, meta({9: "x.sh"}, prs={1: ["a/x.sh"]}), 9, None)
+    assert (spot.lane, spot.index) == (0, 3)
+
+
 def test_place_merged_source_uses_its_lane_past_the_head():
     doc = plan([1, 2, 3, 6], [4])
     doc["tracks"][0]["head"] = 3
