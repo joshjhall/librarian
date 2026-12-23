@@ -514,6 +514,7 @@ def test_dependencies_outside_the_plan_are_fetched(waiting, monkeypatch):
 
     monkeypatch.setattr(tm, "fetch", fetch)
     monkeypatch.setattr(tm, "fetch_sources", fetch_sources)
+    monkeypatch.setattr(tm, "issue_author", lambda *_: ("golem", True))
     waiting.run("place", 9, "--after-source", meta=False)
     assert asked == [{20}]
     assert waiting.doc["batches"] == {"2": [2, 3, 9]}

@@ -334,6 +334,65 @@ def test_a_follow_up_in_a_looser_lane_is_noted(plan, body, levels, noted):
     assert (note in out) is noted
 
 
+# The strictest lane is lane 0; #9 follows #11 onto lane 1.
+@pytest.mark.parametrize(
+    ("levels", "trusted", "flags", "rc", "doubted"),
+    [
+        pytest.param((2, 4), True, (), 0, False, id="looser, trusted"),
+        pytest.param((2, 4), False, (), 1, True, id="looser, untrusted"),
+        pytest.param((2, 4), False, ("--force",), 0, True, id="looser, forced"),
+        pytest.param((2, 4), False, ("--source", 11), 1, True, id="looser, --source"),
+        pytest.param((4, 4), True, (), 0, False, id="equal, trusted"),
+        pytest.param((4, 4), False, (), 0, True, id="equal, untrusted"),
+        pytest.param((4, 2), True, (), 0, False, id="stricter, trusted"),
+        pytest.param((4, 2), False, (), 0, True, id="stricter, untrusted"),
+    ],
+)
+@pytest.mark.parametrize("offline", [True, False], ids=["--meta", "forge"])
+def test_only_an_author_who_can_push_picks_a_looser_lane(
+    plan, monkeypatch, levels, trusted, flags, rc, doubted, offline
+):
+    set_levels(plan, *levels)
+    plan.issues(i9={"body": "Refs #11", "author_can_push": trusted})
+    if not offline:
+        facts = tracks.tm.from_file(plan.meta)
+        monkeypatch.setattr(tracks.tm, "fetch", lambda *_: facts)
+        monkeypatch.setattr(tracks.tm, "issue_author", lambda *_: ("eve", trusted))
+    before = plan.path.read_bytes()
+    got, out, err = plan.run("place", 9, "--after-source", *flags, meta=offline)
+    assert got == rc
+    said = "#9's author can push" if offline else "#9's author, eve, cannot push here"
+    assert (said in (err if rc else out)) is doubted
+    if rc:
+        assert "looser than lane 0's L2" in err and "--force" in err
+        assert plan.path.read_bytes() == before and not plan.seen.exists()
+    else:
+        assert plan.lane(1)["issues"] == [10, 11, 9]
+
+
+@pytest.mark.parametrize(("levels", "rc"), [((2, 4), 1), ((4, 4), 0)])
+def test_a_failed_author_lookup_fails_closed(plan, monkeypatch, levels, rc):
+    def down(*_):
+        raise tracks.tm.MetaError("gh exited 1:\nHTTP 403")
+
+    set_levels(plan, *levels)
+    plan.issues(i9={"body": "Refs #11"})
+    facts = tracks.tm.from_file(plan.meta)
+    monkeypatch.setattr(tracks.tm, "fetch", lambda *_: facts)
+    monkeypatch.setattr(tracks.tm, "issue_author", down)
+    got, out, err = plan.run("place", 9, "--after-source", meta=False)
+    assert got == rc
+    why = "#9's author could not be checked (gh exited 1: HTTP 403)"
+    assert (f"refused: {why};" in err) if rc else (f"note={why}\n" in out)
+
+
+def test_an_operator_placement_does_not_ask_who_wrote_the_issue(plan):
+    set_levels(plan, 2, 4)
+    plan.issues(i9={"author_can_push": False})
+    rc, out, _ = plan.run("place", 9, "--lane", 1)
+    assert rc == 0 and "note=" not in out
+
+
 def test_batching_into_a_looser_lane_is_noted(plan):
     set_levels(plan, 2, 4)
     out = plan.run("batch", 11, 3)[1]
@@ -554,6 +613,7 @@ def forge(monkeypatch):
 
     monkeypatch.setattr(tracks.tm, "fetch", fetch)
     monkeypatch.setattr(tracks.tm, "fetch_source", fetch_source)
+    monkeypatch.setattr(tracks.tm, "issue_author", lambda *_: ("golem", True))
     return fake
 
 

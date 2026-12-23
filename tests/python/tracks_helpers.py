@@ -40,11 +40,9 @@ class Plan:
         self.path.write_text(json.dumps(doc), encoding="utf-8")
 
     def issues(self, prs=None, **fields):
-        """Issues 1-29, open and small; ``i9={...}`` overrides one of them."""
-        found = {
-            str(n): {"state": "open", "labels": ["effort/small"], "body": ""}
-            for n in range(1, 30)
-        }
+        """Issues 1-29, open, small and by a trusted author; ``i9={...}`` overrides."""
+        base = {"state": "open", "labels": ["effort/small"], "body": ""}
+        found = {str(n): base | {"author_can_push": True} for n in range(1, 30)}
         for name, change in fields.items():
             found[name[1:]].update(change)
         doc = {"issues": found, "prs": prs or {}}
