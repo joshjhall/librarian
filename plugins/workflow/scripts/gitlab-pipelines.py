@@ -19,10 +19,17 @@ Subcommands (stdout is bare `key=value` lines):
       (full = the page holds page-size rows, so another page may follow). The
       waiter's paging loop decides whether to fetch page N+1 from this.
 
-  reduce --sha SHA [--page-size N] [--max-pages M] --chain F1[,F2...]...
+  merge-ref --mr IID [--page-size N] [--max-pages M] --chain F1[,F2...]...
+      Prints `merge_sha=<40-hex>`, the commit of the newest merged-results
+      pipeline (ref `refs/merge-requests/<iid>/merge`), or `merge_sha=-` when
+      there is none. The waiter reads that commit and passes it to `reduce`.
+
+  reduce --sha SHA [--merge-commit FILE] [--page-size N] [--max-pages M]
+         --chain F1[,F2...]...
       Each --chain is ONE endpoint's pages, in page order (repeatable; one per
       endpoint read). Prints `result=pass|fail|pending`, `pipelines=<n>` and
-      `summary=<...>`.
+      `summary=<...>`. --merge-commit is the commit `merge-ref` named, as
+      `glab api projects/:id/repository/commits/<sha>` returned it.
 
 Pagination (#1432 amendment): the MR pipeline list is not sha-filterable, so a
 long-lived MR can exceed one page. Every chain must be COMPLETE before it is
@@ -35,6 +42,13 @@ Reduction rules:
   * Pipelines from every FILE are unioned by `id`, then only those whose `sha`
     equals SHA are kept: the list endpoints also return pipelines for earlier
     shas after a fix push, and those say nothing about this head.
+  * A merged-results pipeline (#1451) runs on a merge commit, so its `sha` is
+    never SHA. It is kept when --merge-commit is its commit AND that commit's
+    second parent is SHA: GitLab merges the MR head (second parent) into the
+    target branch (first). One built for an earlier head is dropped like any
+    other earlier pipeline. The MR's current `merge_ref` is NOT the test: GitLab
+    recomputes it when the target branch moves, so it stops matching a pipeline
+    that is still the valid one for this head (measured on gitlab-org/gitlab).
   * The latest pipeline (highest id) per `ref` is kept. One push routinely
     creates a branch `push` pipeline AND a `merge_request_event` pipeline on
     `refs/merge-requests/<iid>/head` — different refs, so BOTH must be green;
@@ -46,9 +60,7 @@ Reduction rules:
     which covers running/created/manual and any status GitLab adds later;
     otherwise -> pass.
 
-Limit: merged-results pipelines run on a merge commit, so their `sha` is not
-the head sha and they are ignored. An MR whose only pipelines are merged-results
-ends pending at the ceiling — the safe direction, never a false pass.
+Limit: merge-train pipelines (`refs/merge-requests/<iid>/train`) are ignored.
 
 Exit codes: 0 ok; 2 usage; 3 unreadable input (bad JSON, wrong shape, a missing
 or mistyped field, or a page chain that is incomplete or hit the page cap).
@@ -70,7 +82,10 @@ DEFAULT_MAX_PAGES = 10
 
 USAGE = """Usage: gitlab-pipelines.py head FILE
        gitlab-pipelines.py rows --page-size N FILE
-       gitlab-pipelines.py reduce --sha SHA [--page-size N] [--max-pages M]
+       gitlab-pipelines.py merge-ref --mr IID [--page-size N] [--max-pages M]
+                                  --chain F1[,F2...] [--chain ...]
+       gitlab-pipelines.py reduce --sha SHA [--merge-commit FILE]
+                                  [--page-size N] [--max-pages M]
                                   --chain F1[,F2...] [--chain ...]"""
 
 
@@ -116,6 +131,17 @@ def head_sha(doc: object, where: str = "merge request") -> str:
     if not SHA_RE.fullmatch(sha):
         raise InputError(f"{where}: sha is not a 40-char hex commit: {sha!r}")
     return sha
+
+
+def tied_merge_sha(commit: object, sha: str, where: str) -> str | None:
+    """The merge commit's own sha when it merges `sha` into a target, else None."""
+    if not isinstance(commit, dict):
+        raise InputError(
+            f"{where}: expected a JSON object, got {type(commit).__name__}"
+        )
+    merge_sha = require(commit, "id", str, where)
+    parents = require(commit, "parent_ids", list, where)
+    return merge_sha if len(parents) == 2 and parents[1] == sha else None
 
 
 def as_page(doc: object, where: str) -> list:
@@ -177,12 +203,31 @@ def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
     return [p for f, page in pages for p in parse_pipelines(page, f)]
 
 
-def select(pipelines: Iterable[dict], sha: str) -> list[dict]:
-    """Union by id, keep `sha`, then the latest pipeline per ref; sorted by id."""
+def newest_merge_sha(pipelines: Iterable[dict], mr: int) -> str | None:
+    """The commit of the MR's newest merged-results pipeline, if it has one."""
+    ref = f"refs/merge-requests/{mr}/merge"
+    newest = max(
+        (p for p in pipelines if p["ref"] == ref), key=lambda p: p["id"], default=None
+    )
+    if newest is None:
+        return None
+    # The waiter puts this in a URL and a file name.
+    if not SHA_RE.fullmatch(newest["sha"]):
+        raise InputError(
+            f"pipeline {newest['id']}: sha is not a 40-char hex commit: "
+            f"{newest['sha']!r}"
+        )
+    return newest["sha"]
+
+
+def select(
+    pipelines: Iterable[dict], sha: str, merge_sha: str | None = None
+) -> list[dict]:
+    """Union by id, keep `sha` and `merge_sha`, then the latest per ref; by id."""
     by_id = {p["id"]: p for p in pipelines}
     latest: dict[str, dict] = {}
     for p in by_id.values():
-        if p["sha"] != sha:
+        if p["sha"] not in (sha, merge_sha):
             continue
         cur = latest.get(p["ref"])
         if cur is None or p["id"] > cur["id"]:
@@ -255,27 +300,50 @@ def cmd_rows(args: list[str]) -> list[str]:
     return [f"rows={len(page)}", f"full={1 if len(page) >= size else 0}"]
 
 
-def cmd_reduce(args: list[str]) -> list[str]:
-    flags, files = parse_flags(args, {"--sha", "--page-size", "--max-pages", "--chain"})
+def parse_chain_flags(args: list[str], own: set[str]) -> Flags:
+    flags, files = parse_flags(args, own | {"--page-size", "--max-pages", "--chain"})
     if files:
         raise UsageError(f"unexpected argument {files[0]!r}; pass pages with --chain")
-    sha = flags.get("--sha", [None])[-1]
-    if sha is None or not SHA_RE.fullmatch(sha):
-        raise UsageError(f"--sha must be a 40-char lowercase hex sha, got {sha!r}")
+    return flags
+
+
+def read_chains(flags: Flags) -> list[dict]:
+    """Every --chain's pipelines, each chain proven complete."""
     size_arg = flags.get("--page-size", [str(DEFAULT_PAGE_SIZE)])[-1]
     pages_arg = flags.get("--max-pages", [str(DEFAULT_MAX_PAGES)])[-1]
     page_size = positive_int("--page-size", size_arg)
     max_pages = positive_int("--max-pages", pages_arg)
     chains = flags.get("--chain", [])
     if not chains:
-        raise UsageError("reduce needs at least one --chain")
+        raise UsageError("needs at least one --chain")
     pipelines: list[dict] = []
     for chain in chains:
         pages = chain.split(",")
         if any(not f for f in pages):
             raise UsageError(f"--chain has an empty page path: {chain!r}")
         pipelines.extend(read_chain(pages, page_size, max_pages))
-    kept = select(pipelines, sha)
+    return pipelines
+
+
+def cmd_merge_ref(args: list[str]) -> list[str]:
+    flags = parse_chain_flags(args, {"--mr"})
+    if "--mr" not in flags:
+        raise UsageError("merge-ref needs --mr IID")
+    mr = positive_int("--mr", flags["--mr"][-1])
+    return [f"merge_sha={newest_merge_sha(read_chains(flags), mr) or '-'}"]
+
+
+def cmd_reduce(args: list[str]) -> list[str]:
+    flags = parse_chain_flags(args, {"--sha", "--merge-commit"})
+    sha = flags.get("--sha", [None])[-1]
+    if sha is None or not SHA_RE.fullmatch(sha):
+        raise UsageError(f"--sha must be a 40-char lowercase hex sha, got {sha!r}")
+    pipelines = read_chains(flags)
+    merge_sha = None
+    if "--merge-commit" in flags:
+        path = flags["--merge-commit"][-1]
+        merge_sha = tied_merge_sha(load_json(path), sha, path)
+    kept = select(pipelines, sha, merge_sha)
     return [
         f"result={reduce_state(kept)}",
         f"pipelines={len(kept)}",
@@ -293,6 +361,8 @@ def main(argv: list[str]) -> int:
             lines = cmd_head(rest)
         elif cmd == "rows":
             lines = cmd_rows(rest)
+        elif cmd == "merge-ref":
+            lines = cmd_merge_ref(rest)
         elif cmd == "reduce":
             lines = cmd_reduce(rest)
         else:

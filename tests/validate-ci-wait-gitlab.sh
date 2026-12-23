@@ -245,6 +245,73 @@ test_glab_stderr_noise_does_not_break_parsing() {
     assert_exit 0 "$RC" "glab's stderr is kept out of the parsed JSON"
 }
 
+# --- merged-results pipelines (#1451) ----------------------------------------------
+# They run on a merge commit, so only that commit's second parent ties them to
+# the MR head. TARGET is the first parent (the target branch).
+
+MERGE_C="$(command printf 'c%.0s' $(command seq 1 40))"
+TARGET="$(command printf 'd%.0s' $(command seq 1 40))"
+COMMIT_EP="projects/:id/repository/commits/$MERGE_C"
+
+mres() { pl "$1" "$2" "refs/merge-requests/$MR/merge" "${3:-$MERGE_C}"; }
+
+# mres_case MRP_JSON SHAP_JSON [SOURCE_PARENT] — mr_case plus the merge commit,
+# built from SOURCE_PARENT (default: the current head).
+mres_case() {
+    mr_case "$1" "$2"
+    fx "$COMMIT_EP" "{\"id\":\"$MERGE_C\",\"parent_ids\":[\"$TARGET\",\"${3:-$HEAD}\"]}"
+}
+
+test_merged_results_only() {
+    mres_case "[$(mres 13 success)]" "[]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 0 "$RC" "only a green merged-results pipeline -> pass"
+    assert_equals "$HEAD" "$(val head "$OUT")" "head= is the MR head, not the merge commit"
+    assert_equals "1" "$(val pipelines "$OUT")" "it is counted"
+    mres_case "[$(mres 13 failed)]" "[]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "only a red merged-results pipeline -> fail"
+    mres_case "[$(mres 13 running)]" "[]"
+    run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+    assert_exit 9 "$RC" "only a running merged-results pipeline -> pending"
+    assert_equals "1" "$(val pipelines "$OUT")" "pending on it, not on an empty list"
+}
+
+test_merged_results_mixed() {
+    mres_case "[$(mres 13 success),$MRE_OK]" "[$PUSH_OK]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 0 "$RC" "head and merged-results pipelines all green -> pass"
+    assert_equals "3" "$(val pipelines "$OUT")" "all three refs counted"
+    mres_case "[$(mres 13 failed),$MRE_OK]" "[$PUSH_OK]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "green head pipelines do not hide a red merged-results one"
+    mres_case "[$(mres 13 running),$MRE_OK]" "[$PUSH_OK]"
+    run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+    assert_exit 9 "$RC" "green head pipelines do not hide a running merged-results one"
+    mres_case "[$(mres 13 success)]" "[$(pl 11 failed feature/x)]"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "a green merged-results pipeline does not hide a red head one"
+}
+
+test_merged_results_for_earlier_head_ignored() {
+    mres_case "[$(mres 13 success)]" "[]" "$OLD"
+    run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+    assert_exit 9 "$RC" "a green one built from an earlier head never passes this head"
+    assert_equals "0" "$(val pipelines "$OUT")" "it is not counted"
+    mres_case "[$(mres 13 failed)]" "[$PUSH_OK]" "$OLD"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 0 "$RC" "a red one built from an earlier head does not fail this head"
+}
+
+test_merged_results_commit_read_once() {
+    mres_case "[$(mres 13 success)]" "[]"
+    fx "$(mrp 1)" "[$(mres 13 running)]" .1
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 0 "$RC" "running on poll 1, green on poll 2 -> pass"
+    assert_equals "2" "$(command grep -cxF "$(mrp 1)" "$FX/calls")" "control: two polls ran"
+    assert_equals "1" "$(command grep -cxF "$COMMIT_EP" "$FX/calls")" "the commit was read once"
+}
+
 # --- pagination ------------------------------------------------------------------
 
 test_two_page_mr_list() {
@@ -316,6 +383,16 @@ case_page2_garbage() {
     fx "$(mrp 2 2)" "<html>502 Bad Gateway</html>"
 }
 
+# The merge commit's read fails, or answers without the field that ties it.
+case_merge_commit_error() {
+    mres_case "[$(mres 13 success)]" "[$PUSH_OK]"
+    command printf '1' >"$FX/$(key "$COMMIT_EP").rc"
+}
+case_merge_commit_no_parents() {
+    mres_case "[$(mres 13 success)]" "[$PUSH_OK]"
+    fx "$COMMIT_EP" "{\"id\":\"$MERGE_C\"}"
+}
+
 # run_tool_case NAME — set the case's fixtures up and run the waiter at the
 # ceiling. MR-mode cases have an MR fixture; the rest run in --sha mode.
 run_tool_case() {
@@ -327,7 +404,7 @@ run_tool_case() {
     fi
 }
 
-TOOL_CASES="case_glab_nonzero case_unparseable case_missing_field case_auth_error_nonzero case_auth_error_body case_page2_glab_error case_page2_garbage"
+TOOL_CASES="case_glab_nonzero case_unparseable case_missing_field case_auth_error_nonzero case_auth_error_body case_page2_glab_error case_page2_garbage case_merge_commit_error case_merge_commit_no_parents"
 
 test_tool_errors_exit_3() {
     local c
@@ -421,7 +498,7 @@ test_mutation_shell_tool_error_to_pending() {
     fi
     local codes
     codes="$(mutant_exits "$m/ci-wait-gitlab.sh")"
-    assert_equals "9 9 9 9 9 9 9" "$codes" \
+    assert_equals "9 9 9 9 9 9 9 9 9" "$codes" \
         "mutant shell: every tool case reads as pending to the ceiling (exit 9), proving the exit-3 assertion bites"
 }
 
@@ -551,6 +628,8 @@ mr_pipelines projects/:id/merge_requests/7/pipelines
 pipelines projects/:id/pipelines
 jobs projects/:id/pipelines/11/jobs
 - projects/:id/pipelines/11
+commit projects/:id/repository/commits/abc
+- projects/:id/repository/commits/abc/statuses
 project projects/:id
 - projects/:id/jobs
 - projects/:id/merge_requests
@@ -568,18 +647,24 @@ test_reducer_reads_only_real_fields() {
     # Structural pin: every field the reducer requires must be one GitLab
     # returns, on every endpoint it parses. head_sha reads the MR object
     # (`require(doc, …)`); parse_pipelines reads both pipeline lists
-    # (`require(item, …)`). Non-empty first, or the pin is vacuous.
-    local red="$SCRIPTS/gitlab-pipelines.py" f kind mr_f item_f
+    # (`require(item, …)`); tied_merge_sha reads the merge commit
+    # (`require(commit, …)`). Non-empty first, or the pin is vacuous.
+    local red="$SCRIPTS/gitlab-pipelines.py" f kind mr_f item_f commit_f
     mr_f="$(command sed -n 's/.*require(doc, "\([a-z_]*\)".*/\1/p' "$red")"
     item_f="$(command sed -n 's/.*require(item, "\([a-z_]*\)".*/\1/p' "$red")"
+    commit_f="$(command sed -n 's/.*require(commit, "\([a-z_]*\)".*/\1/p' "$red")"
+    assert_not_empty "$commit_f" "the reducer's commit reads were found"
     assert_not_empty "$mr_f" "the reducer's MR reads were found"
     assert_not_empty "$item_f" "the reducer's pipeline reads were found"
     # The extraction sees require() only, so pin that assumption: a raw
     # `item.get("x")` / `doc["x"]` read would bypass this check silently.
-    assert_equals "" "$(command grep -nE '(item|doc)(\.get\(|\[)' "$red" || true)" \
+    assert_equals "" "$(command grep -nE '(item|doc|commit)(\.get\(|\[)' "$red" || true)" \
         "the reducer reads raw glab objects through require() only"
     for f in $mr_f; do
         assert_contains " $(fields_of mr | command tr '\n' ' ') " " $f " "MR field '$f' is real"
+    done
+    for f in $commit_f; do
+        assert_contains " $(fields_of commit | command tr '\n' ' ') " " $f " "commit field '$f' is real"
     done
     for kind in mr_pipelines pipelines; do
         for f in $item_f; do
@@ -599,6 +684,10 @@ run_test test_older_sha_ignored "an older sha's pipeline is ignored"
 run_test test_sha_mode "--sha mode reads only the sha's pipelines"
 run_test test_expect_head_lag_waits "--expect-head: a lagging MR head is pending"
 run_test test_glab_stderr_noise_does_not_break_parsing "glab stderr warnings do not reach the parser"
+run_test test_merged_results_only "merged-results pipeline only: green passes, red fails, running waits (#1451)"
+run_test test_merged_results_mixed "merged-results + head pipelines: every one must be green (#1451)"
+run_test test_merged_results_for_earlier_head_ignored "a merged-results pipeline for an earlier head is ignored (#1451)"
+run_test test_merged_results_commit_read_once "the merge commit is read once across polls (#1451)"
 run_test test_two_page_mr_list "a 2-page MR pipeline list is read in full"
 run_test test_page_cap_is_exit_3 "the page cap -> exit 3, no page past it"
 run_test test_tool_errors_exit_3 "glab non-zero / unparseable / missing field / auth error -> exit 3"

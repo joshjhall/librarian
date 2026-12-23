@@ -180,8 +180,9 @@ slow CI run never blocks indefinitely):
   `{mr_iid}` as the number. **Every** pipeline for the MR's head sha must pass,
   the latest one per ref, because one push can start both a branch `push`
   pipeline and a `merge_request_event` pipeline, so `head_pipeline` alone can
-  pass while the other is red. Earlier shas' pipelines are ignored, and no
-  pipeline yet is pending. The GitHub-only knobs (`--require-check`,
+  pass while the other is red. A merged-results pipeline counts too when its
+  merge commit was built from that head (#1451). Earlier shas' pipelines are
+  ignored, and no pipeline yet is pending. The GitHub-only knobs (`--require-check`,
   `--ignore-check`, `--require-checks-api`, `--allow-unverified-required`,
   `--repo`, the matching env vars, and a `required_checks:` in
   `.claude/ci-wait.yml`) are a usage error (exit 2) there, never silently

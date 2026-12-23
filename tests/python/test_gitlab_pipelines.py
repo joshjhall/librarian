@@ -19,6 +19,9 @@ HEAD = "a" * 40
 OLD = "b" * 40
 BRANCH = "feature/x"
 MR_REF = "refs/merge-requests/7/head"
+MERGE_REF = "refs/merge-requests/7/merge"
+MERGE_C = "c" * 40
+TARGET = "d" * 40
 
 
 def pl(pid, status, ref=BRANCH, sha=HEAD):
@@ -170,6 +173,103 @@ def test_reduce_missing_file_is_exit_3(tmp_path, run_main):
     assert "cannot read" in err
 
 
+# --- merged-results pipelines (#1451) ---------------------------------------------
+
+
+def merge_commit(*parents, sha=MERGE_C):
+    return {"id": sha, "parent_ids": list(parents)}
+
+
+@pytest.mark.parametrize(
+    ("commit", "expected"),
+    [
+        (merge_commit(TARGET, HEAD), MERGE_C),
+        # Built for an earlier head.
+        (merge_commit(TARGET, OLD), None),
+        # The head as FIRST parent is the target side, not the merged source.
+        (merge_commit(HEAD, OLD), None),
+        (merge_commit(HEAD), None),
+        (merge_commit(), None),
+        (merge_commit(TARGET, OLD, HEAD), None),
+    ],
+)
+def test_tied_merge_sha(commit, expected):
+    assert gp.tied_merge_sha(commit, HEAD, "c") == expected
+
+
+def merge_ref(run_main, chain, mr="7"):
+    return run_main(gp, ["merge-ref", "--mr", mr, "--chain", chain])
+
+
+@pytest.mark.parametrize(
+    ("pipelines", "expected"),
+    [
+        ([], "-"),
+        ([pl(1, "success"), pl(2, "success", MR_REF)], "-"),
+        ([pl(9, "success", MERGE_REF, MERGE_C), pl(5, "failed", MERGE_REF, OLD)], "c"),
+        ([pl(5, "success", MERGE_REF, MERGE_C), pl(9, "failed", MERGE_REF, OLD)], "b"),
+        # Another MR's merge ref, and this MR's train, are not this MR's result.
+        ([pl(9, "success", "refs/merge-requests/77/merge", MERGE_C)], "-"),
+        ([pl(9, "success", "refs/merge-requests/7/train", MERGE_C)], "-"),
+    ],
+)
+def test_merge_ref(tmp_path, run_main, pipelines, expected):
+    rc, out, _ = merge_ref(run_main, write(tmp_path, "p.json", pipelines))
+    want = expected if expected == "-" else expected * 40
+    assert (rc, kv(out)) == (0, {"merge_sha": want})
+
+
+def test_merge_ref_bad_sha_is_exit_3(tmp_path, run_main):
+    f = write(tmp_path, "p.json", [pl(1, "success", MERGE_REF, "../../user")])
+    rc, out, err = merge_ref(run_main, f)
+    assert (rc, out) == (3, "")
+    assert "not a 40-char hex commit" in err
+
+
+@pytest.mark.parametrize(
+    ("source", "status", "result", "count"),
+    [
+        (HEAD, "success", "pass", "2"),
+        (HEAD, "failed", "fail", "2"),
+        (HEAD, "running", "pending", "2"),
+        (OLD, "failed", "pass", "1"),
+    ],
+)
+def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
+    # The older run for the same head is superseded by the newer one.
+    f = write(
+        tmp_path,
+        "p.json",
+        [
+            pl(1, "success"),
+            pl(2, "failed", MERGE_REF, "e" * 40),
+            pl(3, status, MERGE_REF, MERGE_C),
+        ],
+    )
+    c = write(tmp_path, "c.json", merge_commit(TARGET, source))
+    rc, out, _ = reduce(run_main, [f], extra=("--merge-commit", c))
+    assert rc == 0
+    assert (kv(out)["result"], kv(out)["pipelines"]) == (result, count)
+
+
+@pytest.mark.parametrize(
+    ("doc", "needle"),
+    [
+        ("<html>", "not JSON"),
+        ([], "expected a JSON object"),
+        ({"message": "404 Commit Not Found"}, "missing field 'id'"),
+        ({"id": MERGE_C}, "missing field 'parent_ids'"),
+        ({"id": MERGE_C, "parent_ids": HEAD}, "is str"),
+    ],
+)
+def test_reduce_unreadable_merge_commit_is_exit_3(tmp_path, run_main, doc, needle):
+    f = write(tmp_path, "p.json", [pl(1, "success")])
+    c = write(tmp_path, "c.json", doc)
+    rc, out, err = reduce(run_main, [f], extra=("--merge-commit", c))
+    assert (rc, out) == (3, "")
+    assert needle in err
+
+
 # --- pagination -----------------------------------------------------------------
 
 
@@ -250,6 +350,10 @@ def test_rows_unreadable_is_exit_3(tmp_path, run_main):
         ["bogus"],
         ["head"],
         ["head", "a", "b"],
+        ["merge-ref", "--chain", "x.json"],
+        ["merge-ref", "--mr", "x", "--chain", "x.json"],
+        ["merge-ref", "--mr", "7"],
+        ["merge-ref", "--mr", "7", "loose.json"],
         ["rows", "x.json"],
         ["rows", "--page-size", "0", "x.json"],
         ["reduce", "--chain", "x.json"],
