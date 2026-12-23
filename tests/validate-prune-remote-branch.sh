@@ -72,7 +72,7 @@ remote_refs() { gg -C "$BARE" for-each-ref --format='%(refname)'; }
 
 test_the_record_goes_with_the_branch() {
     local out
-    # Neighbours that a prefix or suffix match would take too.
+    # Neighbours that a sloppier ls-remote pattern would take too.
     reset_remote "refs/heads/$B" "refs/prepush/$B" "refs/heads/${B}5" "refs/prepush/${B}5" \
         "refs/heads/x/$B" "refs/prepush/x/$B"
     out="$(prune "$B")"
@@ -87,6 +87,22 @@ refs/prepush/${B}5
 refs/prepush/x/$B" "$(remote_refs)" "both refs are gone and nothing else is"
     assert_contains "$(command cat "$HOOKLOG")" "refs/heads/$B" "the branch delete ran the pre-push hook"
     assert_contains "$(command cat "$HOOKLOG")" "refs/prepush/$B" "and so did the record delete"
+}
+
+# ls-remote also lists a ref that ENDS in the whole name it was given, so these
+# two do reach the script's own exact match.
+test_a_ref_ending_in_the_name_is_not_it() {
+    local out x="refs/heads/x/refs/heads/$B" y="refs/prepush/x/refs/prepush/$B"
+    reset_remote "$x" "$y"
+    assert_contains "$(g ls-remote origin "refs/heads/$B")" "$x" "ls-remote lists the look-alike"
+    out="$(prune "$B")"
+    assert_contains "$out" "branch=absent" "a look-alike is not the branch"
+    assert_contains "$out" "record=absent" "nor the record"
+    assert_not_contains "$out" "WARNING" "without a warning"
+    assert_equals "" "$(command cat "$HOOKLOG")" "no delete was pushed"
+    assert_equals "refs/heads/main
+$x
+$y" "$(remote_refs)" "both look-alikes survive"
 }
 
 test_a_branch_the_forge_already_deleted() {
@@ -190,6 +206,7 @@ test_the_merge_paths_call_it() {
 }
 
 run_test test_the_record_goes_with_the_branch "the record is deleted with the branch, hooks on, neighbours kept"
+run_test test_a_ref_ending_in_the_name_is_not_it "a ref that merely ends in the name is left alone"
 run_test test_a_branch_the_forge_already_deleted "a branch the forge already deleted still loses its record"
 run_test test_no_record "no record, and a re-run, are clean no-ops"
 run_test test_a_refused_delete_is_a_warning "a refused delete warns, exits 0, and does not block the other ref"
