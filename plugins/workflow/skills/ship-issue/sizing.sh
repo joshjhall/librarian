@@ -293,7 +293,10 @@ added_for() {
         echo 0
         return 0
     }
-    LC_ALL=C command awk -F'\t' -v want="$1" '
+    # ENVIRON, not -v: awk expands backslash escapes in a -v value, so a path
+    # holding a literal `\t` would stop matching its own row (#1639).
+    AWK_WANT="$1" LC_ALL=C command awk -F'\t' '
+        BEGIN { want = ENVIRON["AWK_WANT"] }
         function post_rename(f,   ob, cb, inner, arrow, after) {
             if (index(f, "=>") == 0) return f
             ob = index(f, "{")
@@ -331,7 +334,7 @@ while IFS= read -r file; do
     # main() in sizing.py. A planned NEW file does not exist yet; skipping it
     # dropped the planner's estimate, so an oversized new file passed the plan
     # lens clean. Review mode keeps the skip: there a missing path is a deleted
-    # file. `src` is what awk reads; `path` (the -v) stays the listed name.
+    # file. `src` is what awk reads; `path` (AWK_PATH) stays the listed name.
     # MISSING means "does not exist" (`-e`), the predicate plan-lens uses for
     # "new file"; an existing non-regular path (a directory) is skipped as before.
     src="$file"
@@ -484,8 +487,10 @@ while IFS= read -r file; do
 
     added=$(added_for "$file")
 
-    LC_ALL=C command awk \
-        -v path="$file" -v lang="$lang" \
+    # The path goes in through ENVIRON, not -v: awk expands backslash escapes in a
+    # -v value, so a literal `\t` in a name became a real tab in the record (#1639).
+    AWK_PATH="$file" LC_ALL=C command awk \
+        -v lang="$lang" \
         -v loc_warn="$loc_warn" -v loc_high="$loc_high" \
         -v added="$added" -v have_growth="$HAVE_GROWTH" \
         -v min_added="$REVIEW_GROWTH_MIN_ADDED" \
@@ -494,6 +499,7 @@ while IFS= read -r file; do
         -v b_type="$b_type" -v b_cat="$b_cat" \
         -v b_kind="$b_kind" -v b_root="$MEMORY_BUNDLE_ROOT" \
         -v measure_only="$MEASURE_ONLY" "$LOC_ATTR_AWK"'
+    BEGIN { path = ENVIRON["AWK_PATH"] }
     # >>> shared:loc-helpers-awk (kept in sync with check-decomposition/patterns.sh by tests/validate-shared-scanner-sync.sh)
     # md_slug: heading text -> identifier-shaped slug, so family_prefix applies
     # unchanged. Mirrors md_slug() in patterns.py.

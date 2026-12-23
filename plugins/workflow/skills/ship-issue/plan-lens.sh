@@ -178,7 +178,10 @@ estimate_for() {
         echo 0
         return 0
     }
-    LC_ALL=C command awk -F'\t' -v want="$1" '
+    # ENVIRON, not -v: awk expands backslash escapes in a -v value, so a path
+    # holding a literal `\t` would stop matching its own row (#1639).
+    AWK_WANT="$1" LC_ALL=C command awk -F'\t' '
+        BEGIN { want = ENVIRON["AWK_WANT"] }
         function post_rename(f,   ob, cb, inner, arrow, after) {
             if (index(f, "=>") == 0) return f
             ob = index(f, "{")
@@ -317,8 +320,9 @@ command printf '%s\n' "$_records" | while IFS="$(command printf '\037')" read -r
         fi
     fi
 
-    LC_ALL=C command awk \
-        -v path="$path" -v total="$total" -v production="$production" \
+    # ENVIRON, not -v, for the path: see estimate_for().
+    AWK_PATH="$path" LC_ALL=C command awk \
+        -v total="$total" -v production="$production" \
         -v units="$units" -v lang="$lang" \
         -v loc_warn="$loc_warn" -v loc_high="$loc_high" \
         -v b_warn="$b_warn" -v b_high="$b_high" \
@@ -330,6 +334,7 @@ command printf '%s\n' "$_records" | while IFS="$(command printf '\037')" read -r
         printf "%s\t%d\t%s\t%s\t%s\n", path, line_no, category, evidence, certainty
     }
     BEGIN {
+        path = ENVIRON["AWK_PATH"]
         # Classified prose is measured on TOTAL lines by its own per-type budget;
         # everything else on production LOC by the code thresholds. The choice is
         # made in sizing shared bloat-spec region, not re-derived here — what a

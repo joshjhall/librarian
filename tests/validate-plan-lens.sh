@@ -970,6 +970,27 @@ test_plan_lens_tab_error_is_sanitized_and_yields_to_the_diff_error() {
     assert_contains "$out" "looks like a DIFF" "bash: a diff header with a tab is reported as a diff"
 }
 
+# A name holding a literal backslash-t has no tab, so it must be sized like any
+# other. awk -v expanded it into a real one, and the bash record check then
+# refused the whole list. The estimate row covers the lookup by path as well.
+test_plan_lens_backslash_path_is_kept_verbatim() {
+    local odd="$WORKDIR/a\\tb.py" list="$WORKDIR/bs-list.txt" est="$WORKDIR/bs-est.tsv" review
+    make_py_file "$odd" 780
+    command printf '%s\n' "$odd" >"$list"
+    command printf '100\t%s\n' "$odd" >"$est"
+    # SIZING_FORCE_BASH too, or sizing.sh hands the measurement to python.
+    SIZING_FORCE_BASH=1 run_plan "$list" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "$odd" "the path is reported verbatim"
+    assert_contains "$PLAN_OUT" "100" "the estimate for the path is found"
+    review="$(SIZING_FORCE_BASH=1 command bash "$SIZING_SH" "$list" "$est" 2>&1 || true)"
+    assert_contains "$review" "$odd" "the review lens reports the path verbatim (bash)"
+    if [ "$HAVE_PY" = "1" ]; then
+        assert_equals "$(command python3 "$SIZING_PY" "$list" "$est" 2>&1 || true)" "$review" \
+            "the review lens agrees across runtimes on a backslash path"
+    fi
+}
+
 # A record the engine garbled is fatal and named, never dropped and never a
 # traceback (#1639). The GOOD record comes first and is over budget, so a scanner
 # that validated row by row would leak its finding before failing.
@@ -1062,6 +1083,7 @@ run_test test_plan_lens_fails_loud_when_engine_fails "#1279: a present-but-faili
 run_test test_plan_lens_unsized_note_is_sanitized "#1279: the 'not sized' note strips control and bidi bytes identically"
 run_test test_plan_lens_rejects_a_tab_in_the_file_list "#1639: a tab in the file list exits 1 and names the line, in both runtimes"
 run_test test_plan_lens_tab_error_is_sanitized_and_yields_to_the_diff_error "#1639: the bash tab error strips terminal controls, and a diff header with a tab is still a diff"
+run_test test_plan_lens_backslash_path_is_kept_verbatim "#1639: a literal backslash in a path is not an escape, in either runtime"
 run_test test_plan_lens_malformed_record_is_fatal_and_named "#1639: a malformed sizing record exits 2, is named, and leaves no partial report"
 run_test test_plan_lens_record_check_failure_is_fatal "#1639: a failed record check exits 2 with no rows"
 run_test test_plan_lens_unknown_language_keeps_its_columns "#1639: an empty lang field does not shift the bash record"
