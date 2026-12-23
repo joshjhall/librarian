@@ -157,8 +157,16 @@ pre-push:
 
     # Skill/agent/workflow quality gates. Runs tests/run-all.sh — the entry point
     # CI uses — through bin/prepush-quality-gates.sh, gated to pushes that touch
-    # plugin artifacts, the gates themselves, or the CI workflows. Skips on a bare
-    # host without node (run-all.sh degrades on its own when jq is absent).
+    # plugin artifacts, the gates themselves, or a path narrow.sh sends to the full
+    # suite. Skips on a bare host without node (run-all.sh degrades on its own when
+    # jq is absent).
+    #
+    # The glob MUST match every path narrow_failopen_reason names, or that rule
+    # never gets to apply (#1692); validate-prepush-narrowing.sh compares the two.
+    # docs/** is left out on purpose: no stage maps most of docs/, so a prose-only
+    # push would fall back to the full suite. CI checks it before the merge.
+    # A push that only DELETES files is skipped whatever the glob says: lefthook
+    # drops paths that no longer exist before matching.
     #
     # NARROWED + PARALLEL (#1020): the wrapper runs only the stages this push's
     # changed paths can affect (a TEXT-MATCH APPROXIMATION — tests/lib/narrow.sh;
@@ -178,7 +186,9 @@ pre-push:
       glob:
         - "plugins/**"
         - "tests/**"
-        - ".github/workflows/**"
+        - "bin/**"
+        - ".github/**"
+        - "lefthook.yml"
       use_stdin: true
       skip:
         - run: "! command -v node >/dev/null 2>&1"
