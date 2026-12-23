@@ -112,15 +112,20 @@ slow CI run never blocks indefinitely):
   had passed. The file's `allow_unverified_required: true` makes the same choice,
   but only for the file's own names.
 
-  **Tiered CI (#1329).** A repo carrying `.claude/ci-tiering.yml` narrows its
-  PR runs, and its aggregate gate (the file's `merge_gate_check`, e.g.
-  `Merge gate`) is **red on every narrowed run by design**: only a full run may
-  satisfy the required check. On every review-cycle wait, add
-  `--ignore-check "{merge_gate_check}"` so that red is not read as a failure.
-  Every other check still counts, and names match exactly. Never ignore a
-  check for any other reason: the excuse exists for this one designed red. The
-  full run is the merge step's job (`merge-step.md` § *Full run first*).
-  Do not also require the ignored name, by flag or by an exported
+  **Tiered CI (#1329).** A repo narrows its PR runs when
+  `.claude/ci-tiering.yml` is on `origin/{base}`: run `git fetch origin`, then
+  `git show refs/remotes/origin/{base}:.claude/ci-tiering.yml` (the full name, so
+  no tag or local branch can shadow it). Its aggregate gate (the
+  file's `merge_gate_check`, e.g. `Merge gate`) is **red on every narrowed run
+  by design**: only a full run may satisfy the required check. On every
+  review-cycle wait, add `--ignore-check "{merge_gate_check}"` so that red is
+  not read as a failure. Never take the name from the head or the checkout: a
+  PR could name its own failing check (#1618). If only they have the file,
+  ignore nothing, and a red gate is a dead-end for a human. Every other check
+  still counts, and names match exactly. Never ignore a check for any other
+  reason: the excuse exists for this one designed red. The full run is the
+  merge step's job (`merge-step.md` § *Full run first*). Do not also require
+  the ignored name, by flag or by an exported
   `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`: that is a usage error (exit 2). Under a
   fine-grained PAT, `--ignore-check` does not lift #1347's fail-closed exit 3
   for a *different* required check.

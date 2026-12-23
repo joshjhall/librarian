@@ -10,13 +10,17 @@
 #
 # Usage:
 #   merge-ready.sh check --head SHA --ci-out FILE --result FILE --verdict V
-#                        [--rebased BASE]
+#                        [--base REF] [--rebased BASE]
 #
 #   --head     the commit about to be merged (full lowercase SHA-1 or SHA-256)
 #   --ci-out   saved output of ci-wait.sh or ci-full-run.sh. Repeatable, and every
 #              file must be a pass on --head. One must be ci-wait.sh's (exit 3
-#              without it), because only it reports an unverified required check;
-#              a tiered repo adds the full run's. The background
+#              without it), because only it reports an unverified required check.
+#              A tiered repo also needs ci-full-run.sh's (#1618): tiered means
+#              .claude/ci-tiering.yml is in this checkout, in --head, or on the
+#              base as last fetched (--base, else --rebased, else origin/HEAD,
+#              origin/main and origin/master). A --head or named base git cannot
+#              read is exit 3 unless tiering was found elsewhere. The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -24,6 +28,8 @@
 #              when that cycle's diff was captured.
 #   --verdict  the `verdict=` review-convergence.sh printed for that cycle. A
 #              clean cycle with verdict=continue has not ended the review.
+#   --base     the PR's base ref, e.g. origin/main. Read only for tiering: without
+#              it, a PR into a non-default branch is judged by the default one.
 #   --rebased  only after merge-queue.sh rebased the branch: accept a review of
 #              the pre-rebase head IF the branch's own diff against BASE (e.g.
 #              origin/main) is byte-identical at both heads. The diff carries full
@@ -34,12 +40,17 @@
 #   ready    true | false
 #   reasons  comma-separated, every failed condition; empty when ready:
 #              ci-not-green | ci-other-head | ci-required-unverified (ci-wait.sh
-#              passed without seeing a declared required check) | review-not-clean
-#              | review-partial
+#              passed without seeing a declared required check)
+#              | ci-full-run-missing (tiered repo, and no --ci-out is
+#              ci-full-run.sh's: CI may have passed only a narrowed run)
+#              | review-not-clean | review-partial
 #              | review-not-converged | review-other-head
 #   head, review_head
 #   ci_head  the head CI judged; with several --ci-out, the first that is not --head
 #   review   exact | rebased | none — how the review covers --head
+#   tiering  none | <ref> | checkout — where .claude/ci-tiering.yml was found,
+#            the base before --head before the checkout. Take the
+#            file's values from the base only
 #
 # Exit codes:
 #   0  ready     -> merge with --match-head-commit <head>
@@ -47,10 +58,10 @@
 #   2  usage error
 #   3  evidence missing or unreadable. Fail loud, NEVER read as ready.
 #
-# Runtime: bash-3.2 clean, needs jq and (for --rebased) git.
+# Runtime: bash-3.2 clean, needs jq and git, run from inside the repo's checkout.
 set -euo pipefail
 
-USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--rebased BASE]"
+USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--base REF] [--rebased BASE]"
 
 die_usage() {
     command printf 'merge-ready: %s\n%s\n' "$1" "$USAGE" >&2
@@ -83,6 +94,16 @@ field() {
     command printf '%s' "$value"
 }
 
+# full_ref <ref> — origin/x as refs/remotes/origin/x. Git tries tags and local
+# branches before remote-tracking refs, so either one named origin/main would
+# otherwise be read as the base.
+full_ref() {
+    case "$1" in
+        origin/*) command printf 'refs/remotes/%s\n' "$1" ;;
+        *) command printf '%s\n' "$1" ;;
+    esac
+}
+
 # own_diff <head> — a hash of the branch's own change relative to $rebased.
 # --raw as well as -p: a pure rename or mode change has no blob ids in the patch,
 # so a base edit to that file would otherwise go unseen.
@@ -92,7 +113,7 @@ field() {
 own_diff() {
     command git diff --raw --no-abbrev -p --full-index --binary --no-color --no-ext-diff --no-textconv \
         --ignore-submodules=none --no-relative \
-        "$rebased...$1" | command git hash-object --stdin
+        "$(full_ref "$rebased")...$1" | command git hash-object --stdin
 }
 
 case "${1:-}" in
@@ -108,10 +129,11 @@ head=""
 ci_outs=()
 result=""
 verdict=""
+base=""
 rebased=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --head | --ci-out | --result | --verdict | --rebased)
+        --head | --ci-out | --result | --verdict | --base | --rebased)
             # An empty value is a failed substitution, never an omitted flag.
             [ "$#" -ge 2 ] && [ -n "$2" ] || die_usage "$1 needs a value"
             case "$1" in
@@ -119,6 +141,7 @@ while [ "$#" -gt 0 ]; do
                 --ci-out) ci_outs+=("$2") ;;
                 --result) result="$2" ;;
                 --verdict) verdict="$2" ;;
+                --base) base="$2" ;;
                 --rebased) rebased="$2" ;;
             esac
             shift 2
@@ -136,6 +159,9 @@ case "$verdict" in
     stop | continue) ;;
     *) die_usage "--verdict must be stop or continue, got '$verdict'" ;;
 esac
+case "$base" in
+    -*) die_usage "--base must be a base ref, got '$base'" ;;
+esac
 case "$rebased" in
     -*) die_usage "--rebased must be a base ref, got '$rebased'" ;;
 esac
@@ -149,10 +175,44 @@ done
 [ ! "$head_file" -nt "$result" ] || die_evidence "'$head_file' is newer than '$result' — that cycle has no result yet"
 command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review result"
 
+# Detected, not a flag: the caller that forgets the full run would forget a flag
+# too (#1618). A root git cannot name is unknown tiering, never "untiered".
+root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
+    die_evidence "not inside a git checkout — cannot tell whether this repo tiers its CI"
+# Any one source that has the file is enough: a checkout cut before tiering was
+# switched on, or a head that deletes the file, must not read as untiered.
+# origin/HEAD is often unset, hence the names beside it. ls-tree, because it
+# tells a tree without the file (empty) from a ref it cannot read (non-zero).
+# Bases first: the head, and a golem's checkout of it, are the PR author's. They
+# can only make the repo tiered. The file's VALUES are taken from the base alone.
+tiering=none
+bases=(origin/HEAD origin/main origin/master)
+named_base="${base:-$rebased}"
+[ -z "$named_base" ] || bases=("$named_base")
+base_seen=false
+unread=""
+for ref in "${bases[@]}" "$head"; do
+    if entry="$(command git ls-tree --full-tree "$(full_ref "$ref")" .claude/ci-tiering.yml 2>/dev/null)"; then
+        [ -z "$entry" ] || [ "$tiering" != none ] || tiering="$ref"
+        [ "$ref" = "$head" ] || base_seen=true
+    elif [ "$ref" = "$head" ] || [ -n "$named_base" ]; then
+        unread="${unread:+$unread, }$ref"
+    fi
+done
+[ "$tiering" != none ] || [ ! -e "$root/.claude/ci-tiering.yml" ] || tiering=checkout
+if [ "$tiering" = none ]; then
+    # A commit the caller named must be readable. The default bases are guesses,
+    # and an untiered clone may have none, so for those it is only said on stderr.
+    [ -z "$unread" ] || die_evidence "cannot read $unread in this clone, so cannot tell whether the repo tiers its CI — git fetch it and re-run"
+    [ "$base_seen" = true ] ||
+        command printf 'merge-ready: no base ref found (%s) — read as untiered from the checkout and --head only\n' "${bases[*]}" >&2
+fi
+
 ci_result=pass
 ci_head="$head"
 ci_unverified=false
 ci_waited=false
+ci_full=false
 for f in "${ci_outs[@]}"; do
     r="$(field result "$f")"
     h="$(field head "$f")"
@@ -162,6 +222,8 @@ for f in "${ci_outs[@]}"; do
     if command grep -q '^required_verified=0$' "$f"; then ci_unverified=true; fi
     # Both waiters (GitHub, GitLab) print verdict=; ci-full-run.sh does not.
     if command grep -q '^verdict=' "$f"; then ci_waited=true; fi
+    # ...and only ci-full-run.sh prints run_id=.
+    if command grep -q '^run_id=' "$f"; then ci_full=true; fi
 done
 [ "$ci_waited" = true ] || die_evidence "no --ci-out is ci-wait.sh output — a full run cannot show an unverified required check"
 review_head="$(command cat "$head_file")"
@@ -186,6 +248,7 @@ add() { reasons="${reasons:+$reasons,}$1"; }
 [ "$ci_result" = pass ] || add ci-not-green
 [ "$ci_head" = "$head" ] || add ci-other-head
 [ "$ci_unverified" = false ] || add ci-required-unverified
+[ "$tiering" = none ] || [ "$ci_full" = true ] || add ci-full-run-missing
 [ "${flags% *}" = true ] || add review-not-clean
 [ "${flags#* }" = false ] || add review-partial
 [ "$verdict" = stop ] || add review-not-converged
@@ -206,6 +269,6 @@ fi
 
 ready=true
 [ -z "$reasons" ] || ready=false
-command printf 'ready=%s\nreasons=%s\nhead=%s\nci_head=%s\nreview_head=%s\nreview=%s\n' \
-    "$ready" "$reasons" "$head" "$ci_head" "$review_head" "$review"
+command printf 'ready=%s\nreasons=%s\nhead=%s\nci_head=%s\nreview_head=%s\nreview=%s\ntiering=%s\n' \
+    "$ready" "$reasons" "$head" "$ci_head" "$review_head" "$review" "$tiering"
 [ "$ready" = true ]

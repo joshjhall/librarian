@@ -117,7 +117,15 @@ reconstruct it afterwards.
 | 2026-12-22 | #1612 | 226799                      | 129            | 3   | state, issue, ship docs, delta      |
 | 2026-12-22 | #1612 | 176495                      | 100            | 3   | state, issue, code, fixtures        |
 | 2026-12-22 | #1612 | 178785                      | 102            | 3   | state, issue, review docs, delta    |
+| 2026-12-22 | #1618 | 240202                      | 137            | 5   | state, issue, ship docs, diff       |
+| 2026-12-22 | #1618 | 248185                      | 141            | 5   | state, issue, review docs, delta    |
+| 2026-12-22 | #1618 | 196462                      | 112            | 2   | state, issue, tally, ship skill     |
+| 2026-12-22 | #1618 | 212517                      | 121            | 3   | state, PR, review docs, merge step  |
+| 2026-12-22 | #1618 | 176279                      | 100            | 2   | state, issue, PR, tally, review doc |
 | 2026-12-22 | #1614 | 250949                      | 143            | 4   | state, issue, ship docs, delta      |
+| 2026-12-22 | #1638 | 228772                      | 130            | 4   | state, issue, ship docs, diff       |
+| 2026-12-22 | #1638 | 189961                      | 108            | 3   | state, issue, review docs, delta    |
+| 2026-12-23 | #1638 | 179767                      | 102            | 2   | state, issue, ship docs, diff       |
 | 2026-12-22 | #1639 | 177860                      | 101            | 3   | state, issue, ship docs, diff       |
 | 2026-12-22 | #1639 | 186950                      | 106            | 4   | state, issue, ship docs, diff       |
 | 2026-12-23 | #1639 | 191512                      | 109            | 5   | state, issue, ship docs, PR and CI  |

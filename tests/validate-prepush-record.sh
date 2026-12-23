@@ -273,6 +273,20 @@ test_a_rewrite_carries_nothing() {
     assert_contains "$(covers feature/x "$SIDE" "$A")" "rc=1" "and none of the old coverage"
 }
 
+test_a_reused_branch_name_trusts_nothing() {
+    # The old branch ended at SIDE with a full pass, was squash-merged and
+    # deleted, and its record stayed. The new one starts over from main (#1638).
+    local out
+    seed reused "$SIDE" full "$EMPTY"
+    assert_contains "$(covers reused "$SIDE" "$C")" "rc=0" "control: the stale record covers its own commit"
+    out="$(covers reused "$SHA3" "$C")"
+    assert_contains "$out" "rc=1" "it does not cover the new branch's commit"
+    out="$(write reused "$SHA3" narrowed "$D")"
+    assert_contains "$out" "not an ancestor" "the new branch's first push carries nothing over"
+    assert_contains "$(covers reused "$SHA3" "$CD")" "rc=1" "so a path it did not test is not covered"
+    assert_contains "$(covers reused "$SHA3" "$D")" "rc=0" "and the one it tested is"
+}
+
 test_a_retried_push_keeps_its_coverage() {
     # Each try is recorded before its push, which then fails: the remote stays on SHA1.
     seed feature/x "$SHA1" narrowed "$AB"
@@ -424,6 +438,7 @@ run_test test_an_unrecorded_push_is_never_covered "write: an unrecorded push in 
 run_test test_a_reverted_change_is_not_covered "write: a change reverted since the record is not covered"
 run_test test_a_renamed_path_counts_as_changed "write: the old name of a renamed path counts as changed"
 run_test test_a_rewrite_carries_nothing "write: a rewritten push carries nothing"
+run_test test_a_reused_branch_name_trusts_nothing "a stale record under a reused branch name is not trusted (#1638)"
 run_test test_a_retried_push_keeps_its_coverage "write: a retried push keeps its coverage"
 run_test test_an_unusable_record_records_this_run_alone "write: an unusable record falls back to this run alone"
 run_test test_write_does_not_run_the_pre_push_hook "write: does not re-enter the pre-push hook"
