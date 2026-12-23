@@ -57,13 +57,15 @@ HEAD_REF="refs/heads/$BRANCH"
 RECORD_REF="refs/prepush/$BRANCH"
 export GIT_TERMINAL_PROMPT=0
 
-# list — the remote's copies of the two refs, one name per line.
+# list — the remote's copies of the two refs, one name per line. On failure git's
+# reason, or the timeout, is on stderr.
 list() {
-    local out
-    if bounded_run_available; then
-        out="$(bounded_run "$READ_TIMEOUT" git ls-remote "$REMOTE" "$HEAD_REF" "$RECORD_REF" </dev/null 2>/dev/null)" || return 1
-    else
-        out="$(git ls-remote "$REMOTE" "$HEAD_REF" "$RECORD_REF" </dev/null 2>/dev/null)" || return 1
+    local out rc=0
+    out="$(bounded_run "$READ_TIMEOUT" git ls-remote "$REMOTE" "$HEAD_REF" "$RECORD_REF")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        [ "$rc" -ne 124 ] ||
+            command printf 'prune-remote-branch: no answer from %s within %ss\n' "$REMOTE" "$READ_TIMEOUT" >&2
+        return 1
     fi
     command printf '%s\n' "$out" | command awk '{ print $2 }'
 }

@@ -168,7 +168,8 @@ test_an_unreadable_remote_is_not_gone() {
     assert_contains "$out" "rc=0" "an unreachable remote does not fail"
     assert_contains "$out" "branch=unknown" "the branch is not claimed gone"
     assert_contains "$out" "record=unknown" "nor the record"
-    assert_contains "$out" "cannot list refs" "and the warning says why"
+    assert_contains "$out" "cannot list refs" "it warns"
+    assert_contains "$out" "does not appear to be a git repository" "with git's reason"
 }
 
 test_a_failed_verify_is_unknown() {
@@ -176,7 +177,7 @@ test_a_failed_verify_is_unknown() {
     local out
     reset_remote "refs/heads/$B" "refs/prepush/$B"
     command mkdir -p "$SANDBOX/bin"
-    command printf '#!/usr/bin/env bash\nif [ "$1" = ls-remote ]; then\n  [ ! -e "%s" ] || exit 128\n  : >"%s"\nfi\nexec "%s" "$@"\n' \
+    command printf '#!/usr/bin/env bash\nif [ "$1" = ls-remote ]; then\n  [ ! -e "%s" ] || { echo gone-by-test >&2; exit 128; }\n  : >"%s"\nfi\nexec "%s" "$@"\n' \
         "$SANDBOX/listed" "$SANDBOX/listed" "$(command -v git)" >"$SANDBOX/bin/git"
     command chmod +x "$SANDBOX/bin/git"
     out="$(unset BASH_ENV && PATH="$SANDBOX/bin:$PATH" prune "$B")"
@@ -184,6 +185,7 @@ test_a_failed_verify_is_unknown() {
     assert_contains "$out" "record=unknown" "for the record too"
     assert_equals "refs/heads/main" "$(remote_refs)" "though both deletes went through"
     assert_contains "$out" "WARNING" "it warns"
+    assert_contains "$out" "gone-by-test" "with git's reason"
     assert_contains "$out" "rc=0" "and does not fail"
 }
 
@@ -197,6 +199,7 @@ test_a_hung_remote_is_bounded() {
     out="$(unset BASH_ENV && PRUNE_REMOTE_TIMEOUT=1 PATH="$SANDBOX/hang:$PATH" prune "$B")"
     took=$((SECONDS - start))
     assert_contains "$out" "branch=unknown" "a read that hangs is unknown"
+    assert_contains "$out" "within 1s" "and is named as a timeout"
     assert_contains "$out" "rc=0" "and does not fail"
     assert_true [ "$took" -lt 20 ] "it stops at PRUNE_REMOTE_TIMEOUT (took ${took}s)"
 }
