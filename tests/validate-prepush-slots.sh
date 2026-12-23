@@ -184,7 +184,7 @@ test_a_reused_pid_does_not_hold_a_slot() {
 # ps_stub <body> — a directory holding a `ps` that runs <body>; prints its path.
 ps_stub() {
     command mkdir -p "$SANDBOX/ps"
-    command printf '#!/bin/sh\n%s\n' "$1" >"$SANDBOX/ps/ps"
+    command printf '#!/usr/bin/env sh\n%s\n' "$1" >"$SANDBOX/ps/ps"
     command chmod +x "$SANDBOX/ps/ps"
     command printf '%s' "$SANDBOX/ps"
 }
@@ -404,8 +404,8 @@ test_the_default_is_a_quarter_of_the_cores() {
 cores_with() {
     local bin="$SANDBOX/cores-bin"
     command mkdir -p "$bin"
-    command printf '#!/bin/sh\n%s\n' "$1" >"$bin/getconf"
-    command printf '#!/bin/sh\n%s\n' "$2" >"$bin/sysctl"
+    command printf '#!/usr/bin/env sh\n%s\n' "$1" >"$bin/getconf"
+    command printf '#!/usr/bin/env sh\n%s\n' "$2" >"$bin/sysctl"
     command chmod +x "$bin/getconf" "$bin/sysctl"
     (PATH="$bin:$PATH" && _prepush_cores)
 }

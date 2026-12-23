@@ -603,8 +603,8 @@ test_a_tree_changed_during_the_wait_is_not_recorded() {
     local stubs="$SANDBOX/wait-stubs"
     hold_slot
     command mkdir -p "$stubs"
-    command printf '#!/bin/sh\necho junk >"%s"\nrm -f "%s"\n' "$R/untracked" "$SLOTS/slot.0" >"$stubs/sleep"
-    command printf '#!/bin/sh\n[ -e "%s" ] && echo "SUITE SAW JUNK"\nrm -f "%s"\n' "$R/untracked" "$R/untracked" >"$stubs/suite"
+    command printf '#!/usr/bin/env sh\necho junk >"%s"\nrm -f "%s"\n' "$R/untracked" "$SLOTS/slot.0" >"$stubs/sleep"
+    command printf '#!/usr/bin/env sh\n[ -e "%s" ] && echo "SUITE SAW JUNK"\nrm -f "%s"\n' "$R/untracked" "$R/untracked" >"$stubs/suite"
     command chmod +x "$stubs/sleep" "$stubs/suite"
     push_hook rec "$stubs/suite" "$NEW_REF" PATH="$stubs:$PATH" LIBRARIAN_PREPUSH_SLOTS=1 \
         LIBRARIAN_PREPUSH_SLOT_DIR="$SLOTS" LIBRARIAN_PREPUSH_SLOT_WAIT=30
