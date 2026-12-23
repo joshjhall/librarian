@@ -144,7 +144,7 @@ args: {
   files: [<changed files, FULL PR scope>],
   diff: "<diff text, FULL PR scope>",
   prComments: [<normalized comments>],
-  issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157); a batch adds issue.batch (next-issue/batch-scope.md)
+  issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157); a batch adds issue.body and issue.batch (next-issue/batch-scope.md)
   // Token ceiling (#553) — OPT-IN, off by default. Omit unless
   // REVIEW_TOKEN_CEILING is set; size it from observed token_report data,
   // since a too-low ceiling truncates every cycle and dead-ends the PR:

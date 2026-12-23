@@ -26,9 +26,9 @@ procedure in one file instead of breaking mid-sequence across two.
 
    - If already on a feature branch, stay on it
 
-1. **Batch?** If the state file has a `batch`, load `next-issue/batch-scope.md`
-   first: each `Closes #{N}`, label change and issue comment below applies to
-   **every** member.
+1. **Batch?** If the state file's `batch` names several issues (SKILL.md Step 1
+   fills it in), load `next-issue/batch-scope.md` first: each `Closes #{N}`, label
+   change and issue comment below applies to **every** member.
 
 1. **Stage and commit**. The commit message MUST include `Closes #{N}` in
    the body:

@@ -396,7 +396,12 @@ def left_open(tool: Tool, doc: dict, anchor: int | None) -> str | None:
         left = [n for n in scope if not meta.get(n).closed]
     except tm.MetaError as exc:
         return f"could not check that batch #{anchor} closed every member: {exc}"
-    return f"batch #{anchor} left {refs(left)} open" if left else None
+    if not left:
+        return None
+    # The forge closes an issue some seconds after the merge that names it.
+    names = " ".join(str(n) for n in scope)
+    again = f"`tracks.sh check-closed {names} --wait 60`"
+    return f"batch #{anchor} left {refs(left)} open so far; confirm with {again}"
 
 
 def add_parsers(add, number, count) -> None:

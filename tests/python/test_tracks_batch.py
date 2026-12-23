@@ -189,6 +189,19 @@ def test_dependencies(plan, facts, expected, note):
         assert note in notes[0]
 
 
+def test_an_issue_batched_later_has_no_stays_out_note(plan):
+    """#5 depends on #3, so it cannot join #2; it can join #4."""
+    five = small("Follow-up of #1. Depends on #3. `tracks.py`", "component/workflow")
+    facts = {"i2": small(), "i3": small("Refs #8"), "i5": five}
+    plan.issues(**facts)
+    out = plan.run("suggest-batches")[1]
+    assert "#5 stays out of batch #2" in out, "the control: #2 turns it away"
+    plan.issues(**facts, i4=AREA)
+    out = plan.run("suggest-batches")[1]
+    assert values(out, "batch") == ["#4, #5"]
+    assert values(out, "note") == []
+
+
 def test_lanes_dispatched_work_and_policies_are_left_alone(plan):
     facts = {f"i{n}": small("Follow-up of #9") for n in (1, 2, 3, 11)}
     plan.issues(**facts)
@@ -390,6 +403,26 @@ def test_a_closed_member_does_not_stop_a_batch_growing(waiting):
     waiting.issues(i2=small(), i3=small() | {"state": "closed"}, i9=small())
     waiting.run("place", 9, "--after-source")
     assert waiting.doc["batches"] == {"2": [2, 3, 9]}
+
+
+def test_a_batch_whose_anchor_closed_does_not_grow(waiting):
+    waiting.issues(i2=small() | {"state": "closed"}, i3=small(), i9=small())
+    waiting.run("place", 9, "--after-source")
+    assert waiting.doc["batches"] == {"2": [2, 3]}
+
+
+@pytest.mark.parametrize(
+    "first",
+    [{"labels": ["effort/medium"]}, {"labels": ["effort/small"], "body": "Refs #8"}],
+    ids=["cannot grow", "not related"],
+)
+def test_a_follow_up_tries_every_waiting_batch(plan, first):
+    set_levels(plan, 4, 4)
+    plan.issues(i2=first, i3=small("Refs #8"), i4=small(), i5=small(), i9=small())
+    plan.run("batch", 2, 3)
+    plan.run("batch", 4, 5)
+    plan.run("place", 9, "--after-source")
+    assert plan.doc["batches"] == {"2": [2, 3], "4": [4, 5, 9]}
 
 
 def test_a_dispatched_batch_takes_no_more(waiting):
@@ -619,7 +652,8 @@ def test_leaving_a_batch_names_what_it_left_open(waiting):
     assert "note=" not in out, "#1 is no batch"
     waiting.issues(i2={"state": "closed"})
     out = waiting.run("advance", 0, 4)[1]
-    assert "note=batch #2 left #3 open" in out
+    assert "note=batch #2 left #3 open so far" in out
+    assert "confirm with `tracks.sh check-closed 2 3 --wait 60`" in out
     assert waiting.lane(0)["head"] == 4
 
 

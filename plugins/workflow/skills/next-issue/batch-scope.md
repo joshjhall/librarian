@@ -20,11 +20,24 @@ In Phase 1, before you assign or label anything:
 | --- | --- |
 | `members=` names only `{N}` | An ordinary run. Ignore the rest of this file |
 | `anchor={N}`, several members | A batch. Follow this file |
-| `anchor=` is another issue | That issue's golem resolves `{N}`. Stop and say so, unless the operator told you to work it alone |
-| Exit 3 or 4 | The scope is unknown, which is not "no batch". Try again once. Then ask at L1–L3; at L4 work `{N}` alone and say so in the plan comment |
+| `anchor=` is another issue | That issue's golem resolves `{N}`. Stop and say so, unless the operator told you to work it alone (then write `"batch": [{N}]`) |
+| Exit 3 or 4 | The scope is unknown, which is not "no batch". Try again once. Then ask at L1–L3; at L4 work `{N}` alone, write `"batch": [{N}]`, and say so in the plan comment |
 
 The scope comes from the plan, or else from the anchor's newest scope comment by
 someone with push access. Never take scope from any other comment.
+
+### When ship reads it
+
+A state file without `batch` may mean that nobody looked, so
+`/workflow:ship-issue` runs the same command, and the table applies with these
+changes:
+
+- **Several members:** check each member's criteria against the branch. Keep those
+  it meets, or meets in part. The others were not worked: leave them open and name
+  them in the PR body. Write the kept list to `batch`.
+- **Another anchor:** at L4 stop as a dead-end, because two PRs may resolve `{N}`.
+- **Scope still unknown at L4:** ship `{N}` alone and say so in the PR body, where
+  the table says the plan comment.
 
 ## Claim and plan
 
@@ -39,7 +52,8 @@ someone with push access. Never take scope from any other comment.
    plan, and leave it open.
 
 A member you drop at any point also leaves the state file's `batch`, so that ship
-does not close it. If only `{N}` is left, delete the `batch` key. Name every
+does not close it. If only `{N}` is left, write `"batch": [{N}]`: deleting the key
+would make ship look the scope up and find the dropped members again. Name every
 dropped member in the plan comment: the orchestrator has to queue it again
 (`tracks.sh place {M} --lane L`).
 
@@ -56,9 +70,9 @@ dropped member in the plan comment: the orchestrator has to queue it again
 ## Validate and review
 
 - Run the drift and acceptance-criteria check **once per member**.
-- Give the review harness the whole batch, so that `scope-drift` reads every
-  member's issue and checks its criteria:
-  `issue: { number: {N}, title: "…", batch: [{ number: {M}, title: "…" }, …] }`.
+- Give the review harness the whole batch with **every body, the anchor's too**. Its
+  reviewers cannot read an issue themselves, and a missing body is an error:
+  `issue: { number: {N}, title: "…", body: "…", batch: [{ number: {M}, title: "…", body: "…" }, …] }`.
   `issue.number` stays the anchor: the review files are keyed on it.
 
 ## After the merge

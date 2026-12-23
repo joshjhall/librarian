@@ -124,7 +124,7 @@ args: {
   files: [<changed files, FULL scope>],
   diff: "<diff text, FULL scope>",
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
-  // a batch adds issue.batch: [{ number, title }] — next-issue/batch-scope.md
+  // a batch adds issue.body and issue.batch: [{ number, title, body }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,
   preScan: [<pre-review-gates.sh TSV rows (incl. growth-graded sizing rows) + lint-gate rows from item 5>],
   conventionsDigest: "<distilled CLAUDE.md/AGENTS.md/memory rules>",
@@ -234,7 +234,7 @@ args: {
   files: [<changed files, FULL scope>],     // unchanged — scope-drift + summary
   diff: "<diff text, FULL scope>",          // unchanged — scope-drift reads this
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
-  // a batch adds issue.batch: [{ number, title }] — next-issue/batch-scope.md
+  // a batch adds issue.body and issue.batch: [{ number, title, body }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,
   preScan: [<pre-review-gates.sh TSV rows (incl. growth-graded sizing rows) + lint-gate rows from item 5>],
   conventionsDigest: "<distilled CLAUDE.md/AGENTS.md/memory rules>",

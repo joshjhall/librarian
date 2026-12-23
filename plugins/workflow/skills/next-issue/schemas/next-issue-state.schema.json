@@ -55,9 +55,9 @@
     },
     "batch": {
       "type": "array",
-      "minItems": 2,
+      "minItems": 1,
       "items": { "type": "integer", "minimum": 1 },
-      "description": "Every issue this run resolves in one PR, the anchor (`issue`) first (#1646; next-issue/batch-scope.md). Absent for a single issue."
+      "description": "Every issue this run resolves in one PR, the anchor (`issue`) first (#1646; next-issue/batch-scope.md). Only the anchor: the run was reduced to it on purpose. Absent: an ordinary run, or the scope was never read, so ship looks it up."
     },
     "contexts": {
       "type": "array",
