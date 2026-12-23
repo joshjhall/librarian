@@ -9,12 +9,16 @@ import re
 
 # No #0, and at most 9 digits: neither is an issue, and int() refuses a huge run.
 _REF = r"#([1-9]\d{0,8})\b"
+# One character of a code span. A span may wrap onto the next line, as on GitHub, but
+# not onto a blank line or a new list item, heading, table row or fence.
+_NEW_BLOCK = r"[ \t>]*(?:\r?$|(?:[-+*]|\d{1,9}[.)]|#{1,6})[ \t]|\||```|~~~)"
+_IN_SPAN = rf"(?:[^\n]|\n(?!{_NEW_BLOCK}))"
 # Emphasis marks. `_unmarked` removes them first, so no `_DEP*` or `_SOURCE` pattern
 # handles them. `keep` stays: an escaped backtick or backslash, so that it opens no
 # code span; a code span; a line of marks alone, which is a rule (`***`) and ends a
 # list; or a `* ` bullet. An underscore inside a word stays too.
 _EMPHASIS = re.compile(
-    r"(?P<keep>\\[\\`]|(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)"
+    r"(?P<keep>\\[\\`]|(?<!`)(?P<ticks>`+)(?!`)" + _IN_SPAN + r"+?(?<!`)(?P=ticks)(?!`)"
     r"|^[ \t]*[*_][*_ \t]*(?=\r?$)|^[ \t]*\*(?=[ \t]))"
     r"|\*+|(?<!_)_+\b|\b_+",
     re.M,

@@ -44,9 +44,23 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         ("note**Deferred from #5**", 5),
         ("note**Found in #5**", 5),
         ("note**Refs #5**", 5),
-        # A stray backtick opens no code span, on its own line or with a later one.
+        # A stray backtick opens no code span, and pairs with none in another block.
         ("a ` stray **Follow-up of** #5", 5),
-        ("a ` stray\n**Follow-up of** #5\nanother ` stray", 5),
+        ("a ` stray\n\n**Follow-up of** #5\n\nanother ` stray", 5),
+        ("a ` stray\r\n\r\n**Follow-up of** #5 `x`", 5),
+        ("> a ` stray\n>\n> **Follow-up of** #5 `x`", 5),
+        ("- a ` stray\n- **Follow-up of** #5 `x`", 5),
+        ("1. a ` stray\n2. **Follow-up of** #5 `x`", 5),
+        ("a ` stray\n## **Follow-up of** #5 `x`", 5),
+        ("| a ` stray |\n| **Follow-up of** #5 `x` |", 5),
+        ("```\na\n\nb\n```\n**Follow-up of** #5\n```\nc\n```", 5),
+        # Nor does a run of backticks pair with a run of another length.
+        ("``x **Follow-up of** #5 `", 5),
+        ("`x **Follow-up of** #5 ``", 5),
+        # A code span that wraps ends on the next line, and hides nothing after it.
+        ("Run `git log\n--oneline`. **Follow-up of** #5, see `x`.", 5),
+        ("> Run `git log\n> --oneline`. Follow-up of **#5**, see `x`.", 5),
+        ("Run `git log\n**Follow-up of** #5` first", None),
         # Nor does an escaped one. An escaped backslash leaves the backtick alone.
         (r"\` **Follow-up of** #5 `x`", 5),
         (r"\\`**Follow-up of** #5`", None),
@@ -115,6 +129,8 @@ def test_body_source(body, source):
         ("* **Blocked by:**\n  * __#1__\n  * [ ] *#2*", {1, 2}),
         ("Blocked by #1_x and #2", set()),
         ("`**Blocked by** #1`", set()),
+        ("Run `git log\n--oneline` first. **Blocked by** #1, see `x`.", {1}),
+        ("- a ` stray\n- **Blocked by** #1 `x`", {1}),
         (r"\` **Blocked by** #1 `x`", {1}),
         # A rule ends the list, whatever marks draw it.
         ("Blocked by:\n- #1\n***\n- #2", {1}),
