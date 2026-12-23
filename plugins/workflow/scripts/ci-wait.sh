@@ -40,7 +40,7 @@
 #   declared required checks it cannot see (#1347; refused by default).
 #
 # Stdout: `key=value` lines, read bare (worktree-safe-recipes.md Pattern 1):
-#   result           pass | fail | pending
+#   result           pass | fail | pending | conflict
 #   verdict          the last ci-wait-timeout.sh verdict (or `-` when CI
 #                    resolved before any timing decision was needed)
 #   elapsed_min      cumulative minutes, including any --elapsed-min carried in
@@ -65,6 +65,8 @@
 #      Also: a declared required check under the PAT Actions fallback
 #      (#1347) — deterministic for the token, so a retry cannot pass;
 #      use a token that can read checks, or --allow-unverified-required
+#   5  the PR conflicts with its base -> rebase, push, re-wait on the new head
+#      (#1642; see "Base conflict" below)
 #   8  checkpoint (L1-L2)    -> ask the human: cut short, or extend by
 #                               re-invoking with --extensions-used K+1
 #                               (8 mirrors `gh pr checks`' own "pending" code)
@@ -73,6 +75,13 @@
 # What counts as pending: any check in bucket `pending`, AND an EMPTY check list.
 # A PR whose workflows have not registered yet reports zero checks; reading that
 # as green would merge on CI that never ran — silence reading as a pass.
+#
+# Base conflict (#1642). A PR that conflicts with its base gets no
+# `pull_request` run at all, so its checks stay unregistered and the wait cannot
+# end. Every pending poll whose head is the one waited on therefore also reads
+# the PR's `mergeable`; two conflicting reads in a row are exit 5. UNKNOWN is
+# GitHub still computing and keeps polling. A pass or a fail is reported as such:
+# the conflict is asked about only while waiting. Rules: pr-conflict.sh.
 #
 # Head pinning (#1271). Right after a push, GitHub's PR head can still name the
 # PREVIOUS commit, and `gh pr checks` then reports that commit's green checks:
@@ -160,6 +169,8 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 TIMEOUT_HELPER="$SCRIPT_DIR/ci-wait-timeout.sh"
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
+# shellcheck source=./pr-conflict.sh
+. "$SCRIPT_DIR/pr-conflict.sh"
 
 # Each `gh` call is bounded too. Bounding only the LOOP would leave one hung
 # network call able to wedge the wait forever — the unbounded shape this script
@@ -968,6 +979,15 @@ while :; do
             ;;
     esac
 
+    # Still pending: can it end at all? Skipped while the PR head is not the
+    # expected one, whose mergeability is not known yet.
+    if [ -z "$expect_head" ] || [ "$head" = "$expect_head" ]; then
+        if pr_conflict_poll ci-wait "$POLL_TIMEOUT_SECS" "$pr" "$head" ${repo_args[@]+"${repo_args[@]}"}; then
+            emit conflict
+            exit "$PR_CONFLICT_EXIT"
+        fi
+    fi
+
     # Still pending: ask the one owner of the bound what to do.
     hrc=0
     decision="$("$TIMEOUT_HELPER" check --elapsed-min "$elapsed" \
@@ -982,6 +1002,14 @@ while :; do
     ceiling="$(val ceiling_min "$decision" || true)"
     new_ext="$(val extensions_used "$decision" || true)"
 
+    case "$verdict" in
+        checkpoint | stop)
+            if pr_conflict_confirm "$interval" ci-wait "$POLL_TIMEOUT_SECS" "$pr" "$head" ${repo_args[@]+"${repo_args[@]}"}; then
+                emit conflict
+                exit "$PR_CONFLICT_EXIT"
+            fi
+            ;;
+    esac
     case "$verdict" in
         continue) ;;
         extend)
