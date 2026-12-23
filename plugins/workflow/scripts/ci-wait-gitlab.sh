@@ -38,8 +38,18 @@
 # merge commit whose sha is not the head's. The newest one whose commit has the
 # head as second parent counts, like any other ref. One built for an earlier head
 # is ignored, and the next newest merge commit is tried, up to the reducer's bound
-# (#1698): pipeline ids need not follow push order. Merge-train pipelines (.../train) are not seen, and neither is a
-# merged-results pipeline in sha mode, which has no MR to read it from.
+# (#1698): pipeline ids need not follow push order. Sha mode has no MR to read
+# them from, so it does not see them.
+#
+# Merge-train pipelines (refs/merge-requests/<iid>/train) never count in MR mode
+# (#1701), whether red, running or green. GitLab creates one after the MR joins a
+# train, which is after this wait, and does not merge from the train unless it
+# succeeds. A red one says nothing certain about the head: the train commit can
+# include MRs ahead in the queue, and the same head can pass on a later train.
+# Counting it would block the MR for good, because only rejoining the train, after
+# this wait passes, creates a newer one. The two-parent rule above does not hold
+# either: with squash on, the second parent is a squash commit, not the head.
+# After the merge is asked for, merge-when-green.sh watches the MR itself.
 #
 # Pagination: the MR pipeline list is not sha-filterable, so a long-lived MR can
 # run past one page. Every list is read page by page (page size
@@ -268,8 +278,9 @@ poll() {
     # Runs inside `$(poll) || exit 3`, where set -e is OFF: every step that can
     # fail carries its own explicit exit, and a chain is captured into a plain
     # variable first — a failed substitution inside an array literal is lost.
-    local cur chain chains=() mr_json polled merge_sha commit_json ties=()
+    local cur chain chains=() mr_json polled merge_sha commit_json ties=() mr_flag=()
     if [ -n "$mr" ]; then
+        mr_flag=(--mr "$mr")
         mr_json="$WORK/mr.json"
         glab_get "projects/:id/merge_requests/$mr" "$mr_json"
         cur="$(reducer head "$mr_json")" || exit 3
@@ -296,7 +307,7 @@ poll() {
     fi
     chain="$(fetch_chain shap "projects/:id/pipelines?sha=$cur")" || exit 3
     chains+=(--chain "$chain")
-    polled="$(reducer reduce --sha "$cur" --page-size "$PAGE_SIZE" \
+    polled="$(reducer reduce --sha "$cur" ${mr_flag[@]+"${mr_flag[@]}"} --page-size "$PAGE_SIZE" \
         --max-pages "$MAX_PAGES" "${chains[@]}")" || exit 3
     command printf '%s\nhead=%s\n' "$polled" "$cur"
 }

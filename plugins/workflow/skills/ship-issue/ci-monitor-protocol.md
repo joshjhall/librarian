@@ -181,11 +181,12 @@ slow CI run never blocks indefinitely):
   the latest one per ref, because one push can start both a branch `push`
   pipeline and a `merge_request_event` pipeline, so `head_pipeline` alone can
   pass while the other is red. A merged-results pipeline counts too when its
-  merge commit was built from that head (#1451, #1698). Earlier shas' pipelines are
-  ignored, and no pipeline yet is pending. The GitHub-only knobs (`--require-check`,
-  `--ignore-check`, `--require-checks-api`, `--allow-unverified-required`,
-  `--repo`, the matching env vars, and a `required_checks:` in
-  `.claude/ci-wait.yml`) are a usage error (exit 2) there, never silently
+  merge commit was built from that head (#1451, #1698). A merge-train pipeline
+  never counts (#1701). Earlier shas' pipelines are ignored, and no pipeline yet
+  is pending. The GitHub-only knobs (`--require-check`, `--ignore-check`,
+  `--require-checks-api`, `--allow-unverified-required`, `--repo`, the matching
+  env vars, and a `required_checks:` in `.claude/ci-wait.yml`) are a usage error
+  (exit 2) there, never silently
   dropped. Exit `3` also covers unparseable `glab` output, a missing field, an
   auth error, and a pipeline list past `LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES`
   pages (default 10). It needs `python3` ≥ 3.11 and exits 3 without it.

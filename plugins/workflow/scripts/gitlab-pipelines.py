@@ -29,11 +29,11 @@ Subcommands (stdout is bare `key=value` lines):
       and at most MAX_MERGE_COMMITS of them. A skipped run must not hide an older
       failure for SHA from `gitlab-batch.py green`, where it replaces nothing.
 
-  reduce --sha SHA [--merge-commit COMMIT:FILE]... [--page-size N]
-         [--max-pages M] --chain F1[,F2...]...
+  reduce --sha SHA [--mr IID] [--merge-commit COMMIT:FILE]...
+         [--page-size N] [--max-pages M] --chain F1[,F2...]...
       Each --chain is ONE endpoint's pages, in page order (repeatable; one per
       endpoint read). Prints `result=pass|fail|pending`, `pipelines=<n>` and
-      `summary=<...>`.
+      `summary=<...>`. --mr drops that MR's merge-train pipelines.
 
 --merge-commit is a commit `merge-ref` named, and the file holding what
 `glab api projects/:id/repository/commits/<COMMIT>` returned for it. An answer
@@ -59,6 +59,15 @@ Reduction rules:
     the test: GitLab recomputes it when the target branch moves, so it stops
     matching a pipeline that is still the valid one for this head (measured on
     gitlab-org/gitlab).
+  * A merge-train pipeline (`refs/merge-requests/<iid>/train`) is not counted
+    (#1701). It runs after the wait this answers, and a red one is no verdict on
+    SHA: its commit can include MRs ahead in the queue, and only rejoining the
+    train replaces it. Nor can the second-parent rule tie it to SHA: with squash
+    on, that parent is a squash commit (17 of 23 squash MRs sampled on
+    gitlab-org/gitlab). Its sha normally differs from SHA, which already drops
+    it; --mr also drops one whose sha IS SHA, as a fast-forward project, which
+    makes no merge commit, might produce. Without --mr that one counts: after
+    a fast-forward merge it can be the only pipeline the landed commit has.
   * The latest pipeline (highest id) per `ref` is kept. One push routinely
     creates a branch `push` pipeline AND a `merge_request_event` pipeline on
     `refs/merge-requests/<iid>/head` — different refs, so BOTH must be green;
@@ -70,9 +79,8 @@ Reduction rules:
     which covers running/created/manual and any status GitLab adds later;
     otherwise -> pass.
 
-Limits: merge-train pipelines (`refs/merge-requests/<iid>/train`) are ignored,
-and so is a merged-results pipeline behind MAX_MERGE_COMMITS newer merge commits
-that were all built from other heads.
+Limit: a merged-results pipeline behind MAX_MERGE_COMMITS newer merge commits
+that were all built from other heads is ignored.
 
 Exit codes: 0 ok; 2 usage; 3 unreadable input (bad JSON, wrong shape, a missing
 or mistyped field, or a page chain that is incomplete or hit the page cap).
@@ -100,7 +108,8 @@ USAGE = """Usage: gitlab-pipelines.py head FILE
                                   [--merge-commit COMMIT:FILE]...
                                   [--page-size N] [--max-pages M]
                                   --chain F1[,F2...] [--chain ...]
-       gitlab-pipelines.py reduce --sha SHA [--merge-commit COMMIT:FILE]...
+       gitlab-pipelines.py reduce --sha SHA [--mr IID]
+                                  [--merge-commit COMMIT:FILE]...
                                   [--page-size N] [--max-pages M]
                                   --chain F1[,F2...] [--chain ...]"""
 
@@ -262,6 +271,12 @@ def merge_commits(pipelines: Iterable[dict], mr: int) -> list[str]:
     return shas
 
 
+def drop_train(pipelines: Iterable[dict], mr: int) -> list[dict]:
+    """Without the MR's merge-train pipelines, which never judge its head (#1701)."""
+    ref = f"refs/merge-requests/{mr}/train"
+    return [p for p in pipelines if p["ref"] != ref]
+
+
 def next_merge_sha(
     commits: list[str], ties: dict[str, bool], ran: set[str]
 ) -> str | None:
@@ -400,9 +415,11 @@ def cmd_merge_ref(args: list[str]) -> list[str]:
 
 
 def cmd_reduce(args: list[str]) -> list[str]:
-    flags = parse_chain_flags(args, {"--sha", "--merge-commit"})
+    flags = parse_chain_flags(args, {"--mr", "--sha", "--merge-commit"})
     sha = need_sha(flags)
     pipelines = read_chains(flags)
+    if "--mr" in flags:
+        pipelines = drop_train(pipelines, positive_int("--mr", flags["--mr"][-1]))
     merge_shas = tied_merge_shas(flags.get("--merge-commit", []), sha)
     kept = select(pipelines, sha, merge_shas)
     return [

@@ -344,6 +344,36 @@ def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
     assert (kv(out)["result"], kv(out)["pipelines"]) == (result, count)
 
 
+# --- merge-train pipelines (#1701) ------------------------------------------------
+
+TRAIN_REF = "refs/merge-requests/7/train"
+
+
+@pytest.mark.parametrize("status", ["failed", "running", "success"])
+@pytest.mark.parametrize("sha", [MERGE_C, HEAD])
+def test_reduce_mr_never_counts_its_train(tmp_path, run_main, status, sha):
+    train = pl(9, status, TRAIN_REF, sha)
+    green = write(tmp_path, "p.json", [pl(1, "success"), train])
+    rc, out, _ = reduce(run_main, [green], extra=("--mr", "7"))
+    assert (rc, kv(out)["result"], kv(out)["pipelines"]) == (0, "pass", "1")
+    alone = write(tmp_path, "t.json", [train])
+    rc, out, _ = reduce(run_main, [alone], extra=("--mr", "7"))
+    assert (rc, kv(out)["result"], kv(out)["pipelines"]) == (0, "pending", "0")
+
+
+@pytest.mark.parametrize("extra", [(), ("--mr", "77")])
+def test_reduce_train_on_the_sha_counts_unless_it_is_the_mrs(tmp_path, run_main, extra):
+    # Sha mode: a landed fast-forward commit may have only its train pipeline.
+    f = write(tmp_path, "p.json", [pl(9, "failed", TRAIN_REF)])
+    rc, out, _ = reduce(run_main, [f], extra=extra)
+    assert (rc, kv(out)["result"], kv(out)["pipelines"]) == (0, "fail", "1")
+
+
+def test_reduce_bad_mr_is_exit_2(tmp_path, run_main):
+    f = write(tmp_path, "p.json", [])
+    assert reduce(run_main, [f], extra=("--mr", "x"))[:2] == (2, "")
+
+
 @pytest.mark.parametrize(
     ("doc", "needle"),
     [
