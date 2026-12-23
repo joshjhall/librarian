@@ -30,6 +30,15 @@ test_conflicting_pr_exits_5() {
         assert_equals "2" "$(polls)" "$states: decided on the second poll, not at the ceiling"
         assert_equals "merge o/r" "$(command head -n 1 "$SB/merge.log")" "$states: --repo reaches the mergeability read"
     done
+    # mergeStateStatus alone can say it, and a gh hint block ahead of the answer
+    # does not hide it (#1424).
+    for states in "MERGEABLE DIRTY" "HINT:CONFLICTING DIRTY"; do
+        reset '[]'
+        merge_states "$states"
+        run_cw 7 --level 4 --expect-head "$SHA_A"
+        assert_exit 5 "$RC" "$states -> exit 5"
+        assert_equals "2" "$(merge_reads)" "$states: after two reads"
+    done
     # Unpinned waits get the same exit.
     reset '[]'
     merge_states "CONFLICTING DIRTY"
@@ -69,6 +78,19 @@ test_one_conflicting_read_is_not_enough() {
     run_cw 7 --level 4 --expect-head "$SHA_A"
     assert_exit 0 "$RC" "non-consecutive CONFLICTING reads never end the wait"
     assert_equals "3" "$(merge_reads)" "every pending poll asked"
+}
+
+# An unpinned wait follows the PR to a new head. One conflicting read of each
+# commit is not two reads of either.
+test_streak_restarts_on_a_new_head() {
+    need_jq || return 0
+    reset '[]' '[]' "$GREEN"
+    # Each poll reads the head twice, so this is A for poll 1 and B from poll 2.
+    command printf '%s\n' "$SHA_A" "$SHA_A" "$SHA_B" >"$SB/heads"
+    merge_states "CONFLICTING DIRTY $SHA_A" "CONFLICTING DIRTY $SHA_B"
+    run_cw 7 --level 4
+    assert_exit 0 "$RC" "one conflicting read per head never ends the wait"
+    assert_equals "2" "$(merge_reads)" "both heads were asked about"
 }
 
 test_mergeable_pr_is_unchanged() {
@@ -113,6 +135,10 @@ test_unreadable_mergeability_keeps_waiting() {
         assert_exit 0 "$RC" "'$bad': the wait goes on to the real verdict"
         notes="$(command printf '%s\n' "$OUT" | command grep -c 'could not read whether PR #7 conflicts' || true)"
         assert_equals "1" "$notes" "'$bad': noted once, not every poll"
+        case "$bad" in
+            MERGEERR) assert_contains "$OUT" "(gh exit 1: HTTP 502: bad  gateway)" "the note quotes gh, control bytes blanked" ;;
+            *) assert_contains "$OUT" "NONSENSE DIRTY)" "the note quotes the answer it could not read" ;;
+        esac
     done
 }
 

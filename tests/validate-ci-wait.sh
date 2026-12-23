@@ -159,6 +159,7 @@ run_fragment_test test_conflicting_pr_exits_5 "CONFLICTING PR -> exit 5 after tw
 run_fragment_test test_unknown_mergeability_keeps_waiting "UNKNOWN mergeability is never a conflict"
 run_fragment_test test_unknown_settles_into_conflict "UNKNOWN that settles into CONFLICTING -> exit 5"
 run_fragment_test test_one_conflicting_read_is_not_enough "a single CONFLICTING read does not end the wait"
+run_fragment_test test_streak_restarts_on_a_new_head "conflicting reads of two different heads do not add up"
 run_fragment_test test_mergeable_pr_is_unchanged "MERGEABLE PR -> pass, fail and ceiling unchanged"
 run_fragment_test test_conflict_of_another_head_is_ignored "a conflict read for another head is ignored"
 run_fragment_test test_unreadable_mergeability_keeps_waiting "unreadable mergeability: noted once, wait goes on"

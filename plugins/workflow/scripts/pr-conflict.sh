@@ -13,7 +13,7 @@
 #   - The read must name the head the caller waits on. Right after a push the PR
 #     still describes the previous commit (#1271), whose conflict may be the one
 #     the push just resolved.
-#   - Two consecutive reads must agree. `mergeable` is computed lazily after a
+#   - Two consecutive reads of that head must agree. `mergeable` is computed lazily after a
 #     push or a base move, so one CONFLICTING may be the old answer. Without this
 #     a rebase could be answered with "rebase" again.
 # UNKNOWN is GitHub still computing: never a conflict, and it breaks a streak.
@@ -25,22 +25,28 @@
 # shellcheck disable=SC2034  # both callers' exit code for a confirmed conflict
 PR_CONFLICT_EXIT=5
 PR_CONFLICT_WORD=""  # the last read: conflicting | clear | unknown | unreadable
-PR_CONFLICT_STREAK=0 # consecutive `conflicting` reads
+PR_CONFLICT_STREAK=0 # consecutive `conflicting` reads of PR_CONFLICT_HEAD
+PR_CONFLICT_HEAD=""
 PR_CONFLICT_NOTED=0
 
 # pr_conflict_poll <who> <secs> <pr> <head> [gh args]... — one bounded read.
 # Returns 0 only on a CONFIRMED conflict. Call it bare or in a condition, never
 # inside `$( )`: the streak lives in the globals.
 pr_conflict_poll() {
-    local who="$1" secs="$2" pr="$3" head="$4" rc=0 out line oid mergeable mss
+    local who="$1" secs="$2" pr="$3" head="$4" rc=0 out line oid mergeable mss why
     shift 4
+    # An unpinned wait can follow the PR to a new head: count that one afresh.
+    [ "$PR_CONFLICT_HEAD" = "$head" ] || PR_CONFLICT_STREAK=0
+    PR_CONFLICT_HEAD="$head"
+    # stderr is kept for the note below. It cannot be parsed as an answer: that
+    # takes a line whose second word is a mergeability value.
     out="$(bounded_run "$secs" gh pr view "$pr" "$@" \
         --json headRefOid,mergeable,mergeStateStatus \
-        --jq '.headRefOid + " " + .mergeable + " " + .mergeStateStatus' 2>/dev/null)" || rc=$?
+        --jq '.headRefOid + " " + .mergeable + " " + .mergeStateStatus' 2>&1)" || rc=$?
     PR_CONFLICT_WORD=unreadable
     if [ "$rc" -eq 0 ]; then
-        # Take the line shaped like the answer, so a gh hint block on stdout is
-        # skipped rather than parsed (#1424).
+        # Take the line shaped like the answer, so a gh hint block is skipped
+        # rather than parsed (#1424).
         while IFS= read -r line; do
             read -r oid mergeable mss <<<"$line" || true
             case "${mergeable:-}" in
@@ -59,8 +65,10 @@ pr_conflict_poll() {
     fi
     if [ "$PR_CONFLICT_WORD" = unreadable ] && [ "$PR_CONFLICT_NOTED" = 0 ]; then
         PR_CONFLICT_NOTED=1
-        command printf '%s: could not read whether PR #%s conflicts with its base (gh exit %s); waiting without that check\n' \
-            "$who" "$pr" "$rc" >&2
+        # gh's own words, as one bounded line of printable ASCII.
+        why="$(command printf '%s' "$out" | LC_ALL=C command tr -c ' -~' ' ')" || why=""
+        command printf '%s: could not read whether PR #%s conflicts with its base (gh exit %s: %s); waiting without that check\n' \
+            "$who" "$pr" "$rc" "${why:0:200}" >&2
     fi
     if [ "$PR_CONFLICT_WORD" != conflicting ]; then
         PR_CONFLICT_STREAK=0
