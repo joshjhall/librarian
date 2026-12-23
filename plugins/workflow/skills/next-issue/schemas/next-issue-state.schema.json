@@ -53,6 +53,12 @@
       "type": "string",
       "description": "URL of the issue comment where the L4 plan was posted for traceability. Written only on the L4 plan-auto-passed path (L1-L3, including a capped critical, keep the plan gate and omit it)."
     },
+    "batch": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "integer", "minimum": 1 },
+      "description": "Every issue this run resolves in one PR, the anchor (`issue`) first (#1646; next-issue/batch-scope.md). Absent for a single issue."
+    },
     "contexts": {
       "type": "array",
       "items": { "type": "string" },

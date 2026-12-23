@@ -36,6 +36,9 @@ GITHUB_CHUNK = 200
 # GitLab caps per_page at 100.
 GITLAB_CHUNK = 50
 CALL_TIMEOUT = 60
+# Who may set a golem's scope in a comment: those who can push.
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+GITLAB_DEVELOPER = 30
 
 EFFORT_WEIGHT = {"trivial": 1, "small": 2, "medium": 4, "large": 8}
 SEVERITIES = ("critical", "high", "medium", "low")
@@ -403,6 +406,26 @@ class GitHub:
                     found[n] = issue
         return found
 
+    def trusted_comments(self, number: int, needle: str) -> list[str]:
+        """Comments with ``needle`` by this repo's own people, newest first.
+
+        Anyone can comment on a public issue, so nobody else's may set scope.
+        """
+        repo = self.query(
+            f"issue(number:{number}){{comments(last:100){{pageInfo{{hasPreviousPage}}"
+            " nodes{body authorAssociation viewerDidAuthor}}}"
+        )
+        comments = repo["issue"]["comments"]
+        found = [
+            node["body"]
+            for node in reversed(comments["nodes"])
+            if needle in node["body"]
+            and (node["viewerDidAuthor"] or node["authorAssociation"] in TRUSTED)
+        ]
+        if not found and comments["pageInfo"]["hasPreviousPage"]:
+            raise MetaError(f"#{number} has over 100 comments; the last 100 were read")
+        return found
+
     def comment(self, number: int, body: str) -> None:
         run(["gh", "issue", "comment", str(number), "--body", body])
 
@@ -478,6 +501,28 @@ class GitLab:
     def pr_issues(self, numbers: list[int]) -> dict[int, int]:
         # GitLab numbers issues and MRs separately, so `#N` is always an issue.
         return {}
+
+    def trusted_comments(self, number: int, needle: str) -> list[str]:
+        path = f"projects/:id/issues/{number}/notes?per_page=100"
+        rows = call_json(["glab", "api", f"{path}&sort=desc&order_by=created_at"])
+        found = [
+            row["body"]
+            for row in rows
+            if needle in row["body"] and self._is_developer(row["author"]["id"])
+        ]
+        if not found and len(rows) == 100:
+            raise MetaError(f"#{number} has 100 or more notes; the last 100 were read")
+        return found
+
+    def _is_developer(self, user: int) -> bool:
+        try:
+            row = call_json(["glab", "api", f"projects/:id/members/all/{user}"])
+        except MetaError as exc:
+            # Not a member at all, which is an answer; any other failure is not.
+            if re.search(r"\b404 not found|\bHTTP 404\b", str(exc), re.I):
+                return False
+            raise
+        return row["access_level"] >= GITLAB_DEVELOPER
 
     def comment(self, number: int, body: str) -> None:
         run(["glab", "issue", "note", str(number), "--message", body])

@@ -137,6 +137,17 @@ tr_issue() {
     esac
 }
 
+# render_batch <issue>: what else that issue's golem resolves in the same PR, when
+# it anchors a batch (#1646). The members are in no lane, so without this line the
+# runbook would not show them at all.
+render_batch() {
+    local members
+    members="$(tr_jq "[.batches[\"$1\"][]? | select(. != $1) | \"#\\(.)\"] | join(\", \")")"
+    if [ -n "$members" ]; then
+        command echo "    batch: the same golem also resolves $members"
+    fi
+}
+
 # --- Staleness --------------------------------------------------------------
 #
 # STALE_MODE is one of:
@@ -328,7 +339,10 @@ render_lane() {
             command echo ""
         fi
     fi
-    [ -n "$head_issue" ] && stale_flags_for "$head_issue"
+    if [ -n "$head_issue" ]; then
+        render_batch "$head_issue"
+        stale_flags_for "$head_issue"
+    fi
 
     # The remainder is QUEUED, not parallel: each waits on the previous PR.
     #
@@ -349,6 +363,7 @@ render_lane() {
             command echo "    ! not a number — inspect it with: jq '.tracks[$idx].issues' $TRACKS"
         else
             command echo "  #$issue — after $prev_label's PR merges"
+            render_batch "$issue"
             stale_flags_for "$issue"
         fi
         i=$((i + 1))

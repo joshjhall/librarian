@@ -173,7 +173,26 @@ const NEW_DIMENSIONS = [
       'satisfy as high-severity incompleteness. This mirrors the drift-detect ' +
       'skill but as advisory findings.' +
       (issue
-        ? `\n\nIssue #${Number(issue.number) || 0}: ${sanitize(issue.title, 200)}`
+        ? `\n\nIssue #${Number(issue.number) || 0}: ${sanitize(issue.title, 200)}` + batchText(issue)
         : '\n\n(No issue context provided — flag only obvious out-of-scope changes.)'),
   },
 ]
+
+// The other issues a batch PR resolves (#1646), for `scope-drift`. A member that
+// cannot be read throws: dropping it would report a review of criteria nobody read.
+// Hoisted `function` because NEW_DIMENSIONS above calls it at module load.
+function batchText(iss) {
+  if (iss.batch === undefined) return ''
+  if (!Array.isArray(iss.batch)) throw new Error('args.issue.batch must be an array of { number, title }')
+  const lines = iss.batch.map((member) => {
+    const number = issueNumberOf(member)
+    if (number === null) throw new Error('args.issue.batch has a member without a valid number')
+    return `\nIssue #${number}: ${sanitize(member.title, 200)}`
+  })
+  if (!lines.length) return ''
+  return (
+    lines.join('') +
+    '\nThis PR resolves every issue above. Work for any of them is in scope, and each ' +
+    "one's acceptance criteria must be met: name the issue in each finding."
+  )
+}

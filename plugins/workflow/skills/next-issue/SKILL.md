@@ -312,6 +312,10 @@ or has no `files_planned` (nothing to re-present).
    Phase 2 plan-mode decision, which depends on it. See `## Autonomy Levels` §
    Level selection.
 
+1. **Read the batch scope**: `<skill-base-dir>/../../scripts/tracks.sh batch-scope {N}`.
+   If `members=` names more than `{N}`, `anchor=` is another issue, or it fails, load
+   `batch-scope.md`: this run may have to resolve several issues, or none.
+
 1. Assign the issue to yourself
 
 1. **Label the issue** `status/in-progress`:

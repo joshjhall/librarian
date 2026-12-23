@@ -27,10 +27,13 @@ checkout's status dir from any worktree.
 | Subcommand | Effect |
 | --- | --- |
 | `init --from FILE [--replace]` | Write an approved composition (`-` reads stdin). `--replace` backs up the existing plan first |
-| `place N --after-source [--source M]` | Queue follow-up N after its source and that source's earlier follow-ups. Also adds N to `.followup-seen` |
+| `place N --after-source [--source M] [--comment]` | Queue follow-up N after its source and that source's earlier follow-ups, or in a waiting batch it fits (§ Batches). Also adds N to `.followup-seen` |
 | `place N --after M [--force]`, `place N --lane L [--force]` | Operator priority: queue N, or move it if queued, after M or at the end of lane L |
 | `advance LANE N [--force]` | Set the lane's head and mark the lane dispatched. Refuses to go back or to skip open queued issues without `--force` |
 | `batch ANCHOR N… [--comment] [--force]` | One golem resolves all of them: members leave their lanes. `--comment` posts the scope on the anchor |
+| `suggest-batches [--lane L] [--max-weight N] [--apply --expect ID [--comment]]` | Propose batches (§ Batches). Without `--apply` it only prints them |
+| `batch-scope N` | Print the anchor and members of N's batch, and where that was read. Works without a plan |
+| `check-closed N [M…] [--wait SECONDS]` | Exit 1 unless every member of N's batch, or every issue named, is closed |
 | `note "TEXT"` | Append a rationale line, for a decision no other subcommand records |
 | `policy add --on-drain L[,L] --from L --issues N,… [--note TEXT]` | Store a standing operator rule |
 | `policy list [--json]`, `policy rm ID` | Show or delete rules |
@@ -42,7 +45,7 @@ checkout's status dir from any worktree.
 | Exit | Meaning |
 | --- | --- |
 | 0 | Done, or nothing to do. Read `result=` to tell which |
-| 1 | Refused; the message says why and what would allow it |
+| 1 | Refused; the message says why and what would allow it. `check-closed`: `open=` names the open issues |
 | 2 | Usage |
 | 3 | The plan is missing, malformed or locked, or Python 3.11+ is absent. Also when `place` succeeded but `.followup-seen` could not be updated; the message says so |
 | 4 | The forge could not supply issue metadata, or a `--comment` did not post (the batch is recorded; run it again to retry) |
@@ -76,6 +79,43 @@ who said so. `--after-source` cannot ask, so it reports the same thing as a
 `note=` line. `batch` and the operator forms of `place` also note a queued issue
 that moves to a lane with a higher autonomy level. Show the operator every `note=`
 line.
+
+## Batches
+
+One golem costs the same for a one-line fix as for a feature, so small related
+issues share a golem, a branch and a PR (#1646). `suggest-batches` proposes them;
+each proposal prints `batch=`, `lane=`, `level=`, `weight=` and `reason=`. Issues
+qualify for one batch when:
+
+- each is labelled `effort/trivial` or `effort/small`, and none is `severity/high`
+  or `severity/critical`;
+- none has a `status/*` label, is named by a waiting policy, or depends on open work
+  outside the plan;
+- each shares the anchor's source, or a component label and a file path with it;
+- together they weigh at most `--max-weight` (default 4, one medium issue);
+- they wait in the same lane, and nothing one of them depends on is queued behind
+  the anchor. The anchor is the earliest of them, so the batch runs in its place.
+
+`note=` names an issue that only the build order keeps out: it runs after the batch.
+
+**Approval is an escalation gate** (`autonomy-levels.md`). For a lane at L1–L3, show
+the operator the proposal and wait. For a lane at L4, apply it; the reason goes in
+`rationale`. When lanes differ, use `--lane`. Applying takes the whole proposal; to
+record only part of one, use `batch ANCHOR N…`. That command is also the only way to
+go outside the rules, for example to anchor a batch on a medium issue, and only the
+operator can ask for that.
+
+**When to run it:** after `init`, before the first dispatch, and again after placing
+follow-ups. `place --after-source` checks a follow-up only against batches that are
+still waiting in its lane: at L4 it joins, and below that a `note=` line gives the
+command to run once the operator approves. A batch that breaks the rules, because an
+operator made it, never grows by itself.
+
+Pass `--comment` on every write that changes a batch. A golem that cannot read the
+plan, such as one in a container, learns its scope from that comment. What the golem
+does with a batch: `next-issue/batch-scope.md`.
+
+`advance` prints a `note=` when the batch it leaves still has an open member.
 
 ## Rebalance
 

@@ -10,7 +10,8 @@ the implement step with its mid-flight escalation gate, and the hand-off /
 `orchestrate/autonomy-levels.md`; the level fields come from Phase 1's resolver
 call (see SKILL.md `## Autonomy Levels` and `autonomy.md`).
 
-1. Read the full issue body
+1. Read the full issue body. In a batch (`batch` in the state file), read every
+   member's: the plan covers each one's acceptance criteria (`batch-scope.md`)
 
 1. Explore the relevant code areas (use Grep/Glob/Read).
 

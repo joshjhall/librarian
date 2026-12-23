@@ -93,7 +93,9 @@ export const meta = {
 //     files?:     string[],                // FULL changed-file scope (skill: git diff --name-only origin/main...HEAD)
 //     diff?:      string,                  // FULL precomputed diff for context
 //     prComments?: [{ id, author, path?, line?, body, url? }],  // pr-cycle only
-//     issue?:     { number, title }        // for scope-drift + defer-issue context
+//     issue?:     { number, title, batch? }  // for scope-drift + defer-issue context;
+//                                          // batch: [{ number, title }], the other issues
+//                                          // this PR resolves (#1646)
 //     run?:       string,                  // review-loop run nonce from review-scratch.sh's
 //                                          // `run=` line (#1157), stamped into the result
 //     tokenCeiling?: number,               // opt-in per-cycle output-token ceiling (#553)
@@ -715,10 +717,29 @@ const NEW_DIMENSIONS = [
       'satisfy as high-severity incompleteness. This mirrors the drift-detect ' +
       'skill but as advisory findings.' +
       (issue
-        ? `\n\nIssue #${Number(issue.number) || 0}: ${sanitize(issue.title, 200)}`
+        ? `\n\nIssue #${Number(issue.number) || 0}: ${sanitize(issue.title, 200)}` + batchText(issue)
         : '\n\n(No issue context provided — flag only obvious out-of-scope changes.)'),
   },
 ]
+
+// The other issues a batch PR resolves (#1646), for `scope-drift`. A member that
+// cannot be read throws: dropping it would report a review of criteria nobody read.
+// Hoisted `function` because NEW_DIMENSIONS above calls it at module load.
+function batchText(iss) {
+  if (iss.batch === undefined) return ''
+  if (!Array.isArray(iss.batch)) throw new Error('args.issue.batch must be an array of { number, title }')
+  const lines = iss.batch.map((member) => {
+    const number = issueNumberOf(member)
+    if (number === null) throw new Error('args.issue.batch has a member without a valid number')
+    return `\nIssue #${number}: ${sanitize(member.title, 200)}`
+  })
+  if (!lines.length) return ''
+  return (
+    lines.join('') +
+    '\nThis PR resolves every issue above. Work for any of them is in scope, and each ' +
+    "one's acceptance criteria must be met: name the issue in each finding."
+  )
+}
 
 // ---------------------------------------------------------------------------
 // `BUDGET_FLOOR`, `TAIL_FLOOR`, `tailAgent`, and `attempt` now come from the

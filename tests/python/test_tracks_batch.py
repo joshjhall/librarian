@@ -1,0 +1,468 @@
+"""Unit tests for plugins/workflow/scripts/tracks_batch.py (#1646).
+
+Run through the CLI, so each case also covers the plan that was written.
+`tracks.sh batch` itself is tested in test_tracks.py.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from test_tracks import Plan, set_levels, tracks
+
+tb = tracks.tb
+tm = tracks.tm
+
+AREA = {
+    "labels": ["effort/small", "component/workflow"],
+    "body": "Fix `scripts/tracks.py`.",
+}
+
+
+def small(body="Follow-up of #1", *labels):
+    return {"labels": ["effort/trivial", *labels], "body": body}
+
+
+@pytest.fixture
+def plan(tmp_path, run_main):
+    return Plan(tmp_path, run_main)
+
+
+def values(out, key):
+    return [x.partition("=")[2] for x in out.splitlines() if x.startswith(f"{key}=")]
+
+
+def batches(plan, *flags):
+    rc, out, err = plan.run("suggest-batches", *flags)
+    assert rc == 0, err
+    return values(out, "batch")
+
+
+# --- which issues qualify ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        pytest.param({"i2": small(), "i4": small()}, ["#2, #4"], id="shared source"),
+        pytest.param({"i2": small(), "i4": small("Refs #9")}, [], id="other source"),
+        pytest.param({"i2": AREA, "i4": AREA}, ["#2, #4"], id="label and path"),
+        pytest.param(
+            {"i2": AREA, "i4": AREA | {"body": "Fix `tracks.py`."}},
+            ["#2, #4"],
+            id="a path named without its directory",
+        ),
+        pytest.param(
+            {"i2": AREA, "i4": AREA | {"labels": ["effort/small"]}}, [], id="path only"
+        ),
+        pytest.param({"i2": AREA, "i4": AREA | {"body": ""}}, [], id="label only"),
+        pytest.param(
+            {"i2": small(), "i4": {"body": "Follow-up of #1", "labels": []}},
+            [],
+            id="no effort label",
+        ),
+        pytest.param(
+            {"i2": small(), "i4": small("Follow-up of #1", "status/blocked")},
+            [],
+            id="held",
+        ),
+        pytest.param(
+            {"i2": small(), "i4": small() | {"state": "closed"}}, [], id="closed"
+        ),
+    ],
+)
+def test_related_issues_are_batched(plan, facts, expected):
+    plan.issues(**facts)
+    assert batches(plan) == expected
+
+
+@pytest.mark.parametrize("which", ["i2", "i4"], ids=["anchor", "member"])
+@pytest.mark.parametrize(
+    "label", ["effort/medium", "effort/large", "severity/high", "severity/critical"]
+)
+def test_large_and_severe_issues_are_never_batched(plan, which, label):
+    facts = {"i2": small(), "i4": small()}
+    # Beside effort/trivial: the smaller of two effort labels must not win.
+    facts[which] = small("Follow-up of #1", label)
+    plan.issues(**facts)
+    assert batches(plan, "--max-weight", 99) == []
+    facts[which] = small("Follow-up of #1", "severity/medium")
+    plan.issues(**facts)
+    assert batches(plan) == ["#2, #4"], "the control: the label is what decided"
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ([], ["#2, #3, #5", "#4, #6"]),
+        (["--max-weight", 3], ["#2, #3"]),
+        (["--max-weight", 99], ["#2, #3, #4, #5, #6"]),
+        (["--max-weight", 1], []),
+    ],
+)
+def test_the_cap_bounds_the_combined_weight(plan, flags, expected):
+    source = "Follow-up of #1"
+    two = {"labels": ["effort/small"], "body": source}
+    plan.issues(i2=two, i3=small(), i4=two, i5=small(), i6=two)
+    if flags == ["--max-weight", 3]:
+        plan.issues(i2=two, i3=small(), i4=two, i5=two, i6=two)
+    assert batches(plan, *flags) == expected
+
+
+def test_a_source_recorded_by_place_counts(plan):
+    doc = plan.doc
+    doc["lineage"] = {"2": 1, "4": 1}
+    plan.write(doc)
+    assert batches(plan) == ["#2, #4"]
+
+
+# --- where it slots, and what stays out ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected", "note"),
+    [
+        pytest.param(
+            {"i4": small("Follow-up of #1. Depends on #3")},
+            [],
+            "#4 stays out of batch #2: #2 depends on #3",
+            id="on work queued between",
+        ),
+        pytest.param(
+            {"i4": small("Follow-up of #1. Depends on #11")},
+            [],
+            "in lane 1",
+            id="on work in another lane",
+        ),
+        pytest.param(
+            {"i4": small("Follow-up of #1. Depends on #1")},
+            ["#2, #4"],
+            None,
+            id="on the lane's head",
+        ),
+        pytest.param(
+            {"i4": small("Follow-up of #1. Depends on #2")},
+            ["#2, #4"],
+            None,
+            id="on the anchor",
+        ),
+        pytest.param(
+            {"i4": small("Follow-up of #1. Depends on #20")},
+            [],
+            None,
+            id="on open work outside the plan",
+        ),
+        pytest.param(
+            {
+                "i4": small("Follow-up of #1. Depends on #20"),
+                "i20": {"state": "closed"},
+            },
+            ["#2, #4"],
+            None,
+            id="on finished work outside the plan",
+        ),
+        pytest.param(
+            {"i4": small("Follow-up of #1. Depends on #999")},
+            [],
+            None,
+            id="on a number nobody knows",
+        ),
+    ],
+)
+def test_dependencies(plan, facts, expected, note):
+    plan.issues(i2=small(), **facts)
+    out = plan.run("suggest-batches")[1]
+    assert values(out, "batch") == expected
+    notes = values(out, "note")
+    assert len(notes) == (1 if note else 0)
+    if note:
+        assert note in notes[0]
+
+
+def test_lanes_dispatched_work_and_policies_are_left_alone(plan):
+    facts = {f"i{n}": small("Follow-up of #9") for n in (1, 2, 3, 11)}
+    plan.issues(**facts)
+    assert batches(plan) == ["#2, #3"], "not the head #1, nor #11 in lane 1"
+    assert batches(plan, "--lane", 1) == []
+    assert plan.run("suggest-batches", "--lane", 7)[0] == 1
+    plan.run("policy", "add", "--on-drain", 1, "--from", 0, "--issues", 3)
+    assert batches(plan) == []
+
+
+def test_a_pending_lanes_head_can_anchor(plan):
+    doc = plan.doc
+    doc["tracks"][0]["dispatched"] = False
+    plan.write(doc)
+    plan.issues(i1=small("Refs #9"), i2=small("Refs #9"))
+    assert batches(plan) == ["#1, #2"]
+
+
+def test_a_waiting_batch_grows_but_an_operators_medium_one_does_not(plan):
+    plan.issues(i2=small(), i3=small("Refs #9"), i5=small())
+    plan.run("batch", 2, 3)
+    assert batches(plan) == ["#2, #3, #5"]
+    plan.issues(i2=small(), i3={"labels": ["effort/medium"]}, i5=small())
+    assert batches(plan, "--max-weight", 99) == []
+
+
+# --- proposing and applying ----------------------------------------------------
+
+
+def test_a_proposal_is_shown_then_applied(plan):
+    set_levels(plan, 3, 4)
+    plan.issues(i2=small(), i4=small(), i5=small())
+    before = plan.path.read_bytes()
+    out = plan.run("suggest-batches")[1]
+    assert "batch=#2, #4, #5\nlane=0\nlevel=3\nweight=3\n" in out
+    assert "reason=#4 shares source #1; #5 shares source #1\n" in out
+    assert "result=proposed" in out
+    assert plan.path.read_bytes() == before
+    rc, out, _ = plan.apply("suggest-batches")
+    assert rc == 0
+    assert "result=applied" in out
+    assert plan.doc["batches"] == {"2": [2, 4, 5]}
+    assert plan.lane(0)["issues"] == [1, 2, 3, 6]
+    line = plan.doc["rationale"][-1]
+    assert "suggest-batches: #2 also resolves #4, #5 (#4 shares source #1" in line
+
+
+def test_apply_refuses_a_changed_or_absent_proposal(plan):
+    before = plan.path.read_bytes()
+    assert plan.apply("suggest-batches")[0] == 1
+    plan.issues(i2=small(), i4=small())
+    shown = values(plan.run("suggest-batches")[1], "proposal")[0]
+    plan.issues(i2=small(), i4=small(), i5=small())
+    rc, _, err = plan.run("suggest-batches", "--apply", "--expect", shown)
+    assert rc == 1
+    assert "the proposal changed" in err
+    assert plan.path.read_bytes() == before
+
+
+@pytest.fixture
+def posted(monkeypatch):
+    found = []
+    monkeypatch.setattr(
+        tm.GitHub, "comment", lambda _, n, body: found.append((n, body))
+    )
+    return found
+
+
+def test_apply_posts_a_scope_that_batch_scope_reads_back(plan, posted, monkeypatch):
+    plan.issues(i2=small(), i4=small())
+    shown = values(plan.run("suggest-batches")[1], "proposal")[0]
+    out = plan.run("suggest-batches", "--apply", "--expect", shown, "--comment")[1]
+    assert "comment=posted" in out
+    ((number, body),) = posted
+    assert number == 2
+    plan.path.unlink()
+    monkeypatch.setattr(tm.GitHub, "trusted_comments", lambda *_: [body])
+    out = plan.run("batch-scope", 2, meta=False)[1]
+    assert out == "anchor=2\nmembers=#2, #4\nsource=comment\n"
+
+
+def test_every_comment_is_tried_and_each_failure_named(plan, monkeypatch):
+    def broken(_, number, body):
+        raise tm.MetaError(f"offline {number}")
+
+    monkeypatch.setattr(tm.GitHub, "comment", broken)
+    plan.issues(i2=small(), i3=small(), i5=small("Refs #9"), i6=small("Refs #9"))
+    shown = values(plan.run("suggest-batches")[1], "proposal")[0]
+    rc, _, err = plan.run("suggest-batches", "--apply", "--expect", shown, "--comment")
+    assert rc == 4
+    assert "tracks.sh batch 2 3 --comment" in err
+    assert "tracks.sh batch 5 6 --comment" in err
+    assert plan.doc["batches"] == {"2": [2, 3], "5": [5, 6]}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [("suggest-batches", "--comment"), ("place", 9, "--lane", 1, "--comment")],
+)
+def test_comment_needs_a_write_that_can_batch(plan, argv):
+    assert plan.run(*argv)[0] == 2
+
+
+# --- a follow-up placed mid-run ------------------------------------------------
+
+
+@pytest.fixture
+def waiting(plan):
+    """#2 and #3 wait in lane 0 as one batch from #1; #9 is a new follow-up."""
+    plan.issues(i2=small(), i3=small(), i9=small())
+    plan.run("batch", 2, 3)
+    set_levels(plan, 4, 4)
+    return plan
+
+
+def test_a_follow_up_joins_a_waiting_batch_at_l4(waiting, posted):
+    rc, out, _ = waiting.run("place", 9, "--after-source", "--comment")
+    assert rc == 0
+    assert "result=placed\nissue=9\nlane=0\nbatch=#2, #3, #9\n" in out
+    assert waiting.doc["batches"] == {"2": [2, 3, 9]}
+    assert waiting.lane(0)["issues"] == [1, 2, 4, 5, 6]
+    assert waiting.doc["lineage"] == {"9": 1}
+    assert waiting.seen.read_text() == "9\n"
+    assert "joined batch #2" in waiting.doc["rationale"][-1]
+    assert [n for n, _ in posted] == [2]
+    assert tracks.tr.read_log(waiting.doc).placed.keys() == {9}, "report still dates it"
+
+
+@pytest.mark.parametrize("level", [1, 2, 3])
+def test_below_l4_the_operator_is_asked(waiting, posted, level):
+    set_levels(waiting, level, level)
+    out = waiting.run("place", 9, "--after-source", "--comment")[1]
+    assert "it fits batch #2" in out
+    assert "once approved, run `tracks.sh batch 2 9 --comment`" in out
+    assert waiting.doc["batches"] == {"2": [2, 3]}
+    assert 9 in waiting.lane(0)["issues"]
+    assert posted == []
+    assert waiting.run("batch", 2, 9)[0] == 0, "the printed command works"
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"i9": small("Follow-up of #1", "severity/high")},
+        {"i9": {"labels": ["effort/medium"], "body": "Follow-up of #1"}},
+        {"i9": small("Follow-up of #1. Depends on #4")},
+        {"i2": {"labels": ["effort/medium"], "body": "Follow-up of #1"}},
+    ],
+    ids=["severe", "medium", "dependency", "operator's batch"],
+)
+def test_a_follow_up_that_does_not_qualify_is_only_placed(waiting, facts):
+    waiting.issues(**({"i2": small(), "i3": small(), "i9": small()} | facts))
+    out = waiting.run("place", 9, "--after-source")[1]
+    assert "position=" in out
+    assert waiting.doc["batches"] == {"2": [2, 3]}
+
+
+def test_a_dispatched_batch_takes_no_more(waiting):
+    waiting.run("advance", 0, 2)
+    waiting.run("place", 9, "--after-source")
+    assert waiting.doc["batches"] == {"2": [2, 3]}
+
+
+def test_an_operators_place_never_joins(waiting):
+    waiting.run("place", 9, "--after", 3)
+    assert waiting.doc["batches"] == {"2": [2, 3]}
+
+
+def test_dependencies_outside_the_plan_are_fetched(waiting, monkeypatch):
+    raw = json.loads(waiting.meta.read_text())["issues"]
+    raw["9"]["body"] += ". Depends on #20"
+    asked = []
+
+    def issue(n):
+        return tm.make_issue(n, "open", raw[str(n)]["labels"], raw[str(n)]["body"])
+
+    def fetch(_, numbers, heads):
+        return tm.Meta(issues={n: issue(n) for n in numbers | heads})
+
+    def fetch_sources(_, numbers):
+        asked.append(numbers)
+        return {20: tm.make_issue(20, "closed", [], "")}
+
+    monkeypatch.setattr(tm, "fetch", fetch)
+    monkeypatch.setattr(tm, "fetch_sources", fetch_sources)
+    waiting.run("place", 9, "--after-source", meta=False)
+    assert asked == [{20}]
+    assert waiting.doc["batches"] == {"2": [2, 3, 9]}
+
+
+# --- scope ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("issue", "out"),
+    [
+        (2, "anchor=2\nmembers=#2, #3\nsource=plan\n"),
+        (3, "anchor=2\nmembers=#2, #3\nsource=plan\n"),
+        (4, "anchor=4\nmembers=#4\nsource=plan\n"),
+        (25, "anchor=25\nmembers=#25\nsource=none\n"),
+    ],
+)
+def test_scope_from_the_plan(waiting, issue, out):
+    assert waiting.run("batch-scope", issue)[1] == out
+
+
+@pytest.mark.parametrize(
+    ("comments", "members"),
+    [
+        (["<!-- tracks-batch: 25 26 -->\r\ntext"], "#25, #26"),
+        (["<!-- tracks-batch: 25 27 -->", "<!-- tracks-batch: 25 26 -->"], "#25, #27"),
+        (["<!-- tracks-batch: 26 25 -->"], "#25"),
+        (["as in `<!-- tracks-batch: 25 26 -->`"], "#25"),
+        (["<!-- tracks-batch: 25 x -->"], "#25"),
+        ([], "#25"),
+    ],
+    ids=["marker", "newest wins", "another anchor", "quoted", "malformed", "none"],
+)
+def test_scope_from_a_comment(waiting, monkeypatch, comments, members):
+    monkeypatch.setattr(tm.GitHub, "trusted_comments", lambda *_: comments)
+    out = waiting.run("batch-scope", 25, meta=False)[1]
+    assert values(out, "members") == [members]
+
+
+def test_a_broken_plan_or_answer_is_not_read_as_no_batch(waiting, monkeypatch):
+    monkeypatch.setattr(tm, "run", lambda *_: '{"data": {"repository": {}}}')
+    assert waiting.run("batch-scope", 25, meta=False)[0] == 4
+    waiting.path.write_text("{ nope")
+    assert waiting.run("batch-scope", 2)[0] == 3
+
+
+# --- did every member close? ---------------------------------------------------
+
+
+def test_check_closed_names_each_open_member(waiting):
+    waiting.issues(i2={"state": "closed"})
+    rc, out, _ = waiting.run("check-closed", 2)
+    assert (rc, out) == (1, "closed=#2\nopen=#3\nresult=open\n")
+    waiting.issues(i2={"state": "closed"}, i3={"state": "closed"})
+    rc, out, _ = waiting.run("check-closed", 2)
+    assert (rc, out) == (0, "closed=#2, #3\nopen=none\nresult=closed\n")
+
+
+def test_check_closed_takes_a_list_without_a_plan(waiting):
+    waiting.path.unlink()
+    waiting.issues(i7={"state": "closed"})
+    assert values(waiting.run("check-closed", 7, 8)[1], "open") == ["#8"]
+
+
+@pytest.mark.parametrize(("wait", "rc", "slept"), [(0, 1, 0), (5, 1, 1), (60, 0, 3)])
+def test_check_closed_waits_for_the_forge(waiting, monkeypatch, wait, rc, slept):
+    clock = [0.0]
+    naps = []
+
+    def sleep(seconds):
+        naps.append(seconds)
+        clock[0] += seconds
+        if len(naps) == 3:
+            waiting.issues(i2={"state": "closed"}, i3={"state": "closed"})
+
+    monkeypatch.setattr(tb.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(tb.time, "sleep", sleep)
+    waiting.issues(i2={"state": "closed"})
+    assert waiting.run("check-closed", 2, "--wait", wait)[0] == rc
+    assert len(naps) == slept
+
+
+def test_leaving_a_batch_names_what_it_left_open(waiting):
+    out = waiting.run("advance", 0, 2)[1]
+    assert "note=" not in out, "#1 is no batch"
+    waiting.issues(i2={"state": "closed"})
+    out = waiting.run("advance", 0, 4)[1]
+    assert "note=batch #2 left #3 open" in out
+    assert waiting.lane(0)["head"] == 4
+
+
+def test_a_forge_failure_does_not_stop_the_lane(waiting, monkeypatch):
+    waiting.run("advance", 0, 2)
+
+    def down(*_):
+        raise tm.MetaError("offline")
+
+    monkeypatch.setattr(tm, "fetch", down)
+    rc, out, _ = waiting.run("advance", 0, 4, meta=False)
+    assert rc == 0
+    assert "could not check that batch #2 closed every member: offline" in out

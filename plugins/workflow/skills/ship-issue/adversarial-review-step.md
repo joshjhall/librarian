@@ -124,6 +124,7 @@ args: {
   files: [<changed files, FULL scope>],
   diff: "<diff text, FULL scope>",
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
+  // a batch adds issue.batch: [{ number, title }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,
   preScan: [<pre-review-gates.sh TSV rows (incl. growth-graded sizing rows) + lint-gate rows from item 5>],
   conventionsDigest: "<distilled CLAUDE.md/AGENTS.md/memory rules>",
@@ -233,6 +234,7 @@ args: {
   files: [<changed files, FULL scope>],     // unchanged — scope-drift + summary
   diff: "<diff text, FULL scope>",          // unchanged — scope-drift reads this
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
+  // a batch adds issue.batch: [{ number, title }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,
   preScan: [<pre-review-gates.sh TSV rows (incl. growth-graded sizing rows) + lint-gate rows from item 5>],
   conventionsDigest: "<distilled CLAUDE.md/AGENTS.md/memory rules>",
@@ -289,6 +291,7 @@ bundled helper you **call** each poll, so it cannot drift:
   iteration for an answer that is one line. Read the completion state and the
   `transcriptDir`; do not re-read the accumulated transcript each poll. The
   findings arrive in the harness's structured result when it finishes.
+
 - At each poll, ask the helper what to do — pass the accumulated minutes, the
   run's autonomy level, and how many extensions it has already granted:
 
@@ -312,6 +315,7 @@ bundled helper you **call** each poll, so it cannot drift:
   — prompt the human **cut short** (treat this cycle as partial) vs **extend**
   (wait another interval); **stop** (the ceiling, at any level incl. L4) —
   `TaskStop` the run and recover partials below.
+
 - On a stop (cut-short or the `stop` verdict), **recover the findings already
   produced** with
   `${CLAUDE_PLUGIN_ROOT}/scripts/recover-journal-partials.sh <transcriptDir>/journal.jsonl`

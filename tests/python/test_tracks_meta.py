@@ -395,6 +395,68 @@ def test_comment(monkeypatch, forge, argv):
     assert calls == [argv]
 
 
+@pytest.mark.parametrize(
+    ("role", "mine", "trusted"),
+    [
+        ("OWNER", False, True),
+        ("MEMBER", False, True),
+        ("COLLABORATOR", False, True),
+        ("CONTRIBUTOR", False, False),
+        ("NONE", False, False),
+        ("NONE", True, True),
+    ],
+)
+def test_github_scope_comments_need_a_trusted_author(monkeypatch, role, mine, trusted):
+    def node(body, role="OWNER", mine=False):
+        return {"body": body, "authorAssociation": role, "viewerDidAuthor": mine}
+
+    nodes = [node("MARK old"), node("other"), node("MARK new", role, mine)]
+    page = {"pageInfo": {"hasPreviousPage": True}, "nodes": nodes}
+    repo = {"issue": {"comments": page}}
+    answer = json.dumps({"data": {"repository": repo}})
+    monkeypatch.setattr(tm, "run", lambda *_: answer)
+    found = tm.GitHub("p").trusted_comments(2, "MARK")
+    assert found == (["MARK new", "MARK old"] if trusted else ["MARK old"])
+    with pytest.raises(tm.MetaError, match="over 100 comments"):
+        tm.GitHub("p").trusted_comments(2, "ABSENT")
+
+
+def test_gitlab_scope_notes_need_a_developer(monkeypatch):
+    levels = {1: 30, 2: 20}
+
+    def fake(argv, partial=False):
+        if "/notes?" in argv[-1]:
+            return json.dumps(
+                [{"body": f"MARK {n}", "author": {"id": n}} for n in (3, 2, 1)]
+            )
+        user = int(argv[-1].rsplit("/", 1)[1])
+        if user not in levels:
+            raise tm.MetaError("glab exited 1: 404 Not found (HTTP 404)")
+        return json.dumps({"access_level": levels[user]})
+
+    monkeypatch.setattr(tm, "run", fake)
+    assert tm.GitLab("p").trusted_comments(2, "MARK") == ["MARK 1"]
+    with pytest.raises(tm.MetaError, match="HTTP 502 for user 4041"):
+        monkeypatch.setattr(tm, "run", _boom_after_notes("HTTP 502 for user 4041"))
+        tm.GitLab("p").trusted_comments(2, "MARK")
+
+
+def _boom_after_notes(message):
+    def fake(argv, partial=False):
+        if "/notes?" in argv[-1]:
+            return json.dumps([{"body": "MARK", "author": {"id": 4041}}])
+        raise tm.MetaError(message)
+
+    return fake
+
+
+def test_gitlab_a_full_page_without_a_scope_note_is_loud(monkeypatch):
+    note = {"body": "x", "author": {"id": 1}}
+    monkeypatch.setattr(tm, "run", lambda *_: json.dumps([note] * 100))
+    with pytest.raises(tm.MetaError, match="100 or more notes"):
+        tm.GitLab("p").trusted_comments(2, "MARK")
+
+
 def test_github_missing_issue_and_empty_answer(monkeypatch):
     monkeypatch.setattr(tm, "run", FakeGh({}))
     with pytest.raises(tm.MetaError, match="no issue #1"):
