@@ -452,6 +452,18 @@ def test_github_scope_needs_push_access(monkeypatch, login, permission, trusted)
     assert "eve" not in fake.asked, "only the author of a wanted comment"
 
 
+def test_each_author_is_looked_up_once():
+    asked = []
+
+    def trusted(who):
+        asked.append(who)
+        return who == "ann"
+
+    comments = [(f"MARK {n}", "eve") for n in range(50)] + [("MARK", "ann")]
+    assert tm._newest(comments, wanted, trusted) == "MARK"
+    assert asked == ["eve", "ann"]
+
+
 def test_github_an_unknown_permission_is_loud(monkeypatch):
     fake = FakeComments([[("MARK", "ann")]])
 

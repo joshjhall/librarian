@@ -23,6 +23,7 @@ or a missed dependency would move the wrong work.
 from __future__ import annotations
 
 import datetime
+import functools
 import json
 import re
 import subprocess
@@ -309,9 +310,11 @@ def _newest(
 ) -> str | None:
     """The first ``wanted`` comment by a trusted author.
 
-    Only the author of a wanted one is looked up: each costs a call.
+    Only the author of a wanted one is looked up, and only once: each lookup
+    costs a call, and anyone can post many wanted comments on a public issue.
     """
-    return next((b for b, who in comments if wanted(b) and trusted(who)), None)
+    vetted = functools.cache(trusted)
+    return next((b for b, who in comments if wanted(b) and vetted(who)), None)
 
 
 class GitHub:

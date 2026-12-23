@@ -338,6 +338,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    does it for you on a golem run; finishing by hand means
    `gh issue edit {N} --remove-label "status/pr-pending"`
    (GitLab: `glab issue update {N} --unlabel "status/pr-pending"`).
+   {batch only: do that for every member, then run
+   `tracks.sh check-closed {N} --wait 60`, which names any still open}
    ```
 
    Then STOP — do not proceed to Step 5.

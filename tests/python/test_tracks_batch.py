@@ -474,6 +474,40 @@ def test_dependencies_outside_the_plan_are_fetched(waiting, monkeypatch):
     assert waiting.doc["batches"] == {"2": [2, 3, 9]}
 
 
+def test_suggest_batches_fetches_dependencies_outside_the_plan(plan, monkeypatch):
+    asked = []
+
+    def fetch(_, numbers, heads):
+        bodies = {2: "Follow-up of #1", 4: "Follow-up of #1. Depends on #20"}
+        labels = ["effort/trivial"]
+        found = {n: bodies.get(n, "") for n in numbers | heads}
+        return tm.Meta(
+            issues={n: tm.make_issue(n, "open", labels, b) for n, b in found.items()}
+        )
+
+    def fetch_sources(_, numbers):
+        asked.append(numbers)
+        return {20: tm.make_issue(20, "closed", [], "")}
+
+    monkeypatch.setattr(tm, "fetch", fetch)
+    monkeypatch.setattr(tm, "fetch_sources", fetch_sources)
+    rc, out, err = plan.run("suggest-batches", meta=False)
+    assert rc == 0, err
+    assert asked == [{20}]
+    assert values(out, "batch") == ["#2, #4"]
+
+
+def test_a_failed_followup_seen_names_the_comment_that_was_not_posted(waiting, posted):
+    waiting.seen.unlink(missing_ok=True)
+    waiting.seen.mkdir()
+    rc, _, err = waiting.run("place", 9, "--after-source", "--comment")
+    assert rc == 3
+    assert "run `tracks.sh batch 2 --comment`" in err
+    assert waiting.doc["batches"] == {"2": [2, 3, 9]}
+    err = waiting.run("place", 3, "--lane", 1)[2]
+    assert "scope comment was not posted" not in err, "none was asked for"
+
+
 # --- scope ---------------------------------------------------------------------
 
 
@@ -547,6 +581,17 @@ def test_check_closed_takes_a_list_without_a_plan(waiting):
     waiting.path.unlink()
     waiting.issues(i7={"state": "closed"})
     assert values(waiting.run("check-closed", 7, 8)[1], "open") == ["#8"]
+
+
+def test_check_closed_cannot_answer_when_the_forge_fails(waiting, monkeypatch):
+    def down(*_):
+        raise tm.MetaError("offline")
+
+    monkeypatch.setattr(tm, "fetch", down)
+    rc, out, err = waiting.run("check-closed", 2, meta=False)
+    assert rc == 4
+    assert out == ""
+    assert "offline" in err
 
 
 @pytest.mark.parametrize(("wait", "rc", "slept"), [(0, 1, 0), (5, 1, 1), (60, 0, 3)])
