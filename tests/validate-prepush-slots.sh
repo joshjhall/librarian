@@ -369,6 +369,18 @@ test_a_wait_that_runs_out_still_runs() {
     assert_equals "$LIVE" "$(command readlink "$D/slot.0")" "the holder keeps its slot"
 }
 
+test_the_waiting_line_is_not_repeated_every_poll() {
+    # Polls come once a second, the line once per 60 s.
+    local out
+    fresh once
+    live_holder
+    command ln -s "$LIVE" "$D/slot.0"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=3)"
+    assert_contains "$out" "no pre-push slot after" "it waited to the end"
+    assert_equals "1" "$(command printf '%s\n' "$out" | command grep -c 'waiting for a pre-push slot')" \
+        "and said so once"
+}
+
 test_an_unusable_directory_still_runs() {
     local out
     fresh unusable
@@ -477,6 +489,7 @@ run_test test_a_live_guard_is_respected "a reclaim guard whose holder is alive i
 run_test test_release_only_frees_its_own_slot "release frees only its own slot, and is safe to repeat"
 run_test test_the_slot_is_freed_when_the_suite_ends "the slot is freed when the suite ends, before recording"
 run_test test_a_wait_that_runs_out_still_runs "a wait that runs out runs the suite and says so"
+run_test test_the_waiting_line_is_not_repeated_every_poll "the waiting line is printed once, not at every poll"
 run_test test_an_unusable_directory_still_runs "an unusable slot directory runs the suite and says so"
 run_test test_slots_that_cannot_be_made_do_not_cost_the_wait "slots that cannot be made: the suite runs at once"
 run_test test_an_idle_push_does_not_wait "an idle push neither waits nor leaves a slot"
