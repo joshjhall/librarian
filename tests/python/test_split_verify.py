@@ -414,13 +414,88 @@ def test_main_moved_tests_do_not_mask_a_production_loss(verify, monkeypatch) -> 
 def test_main_snapshot_is_classified_by_its_real_path(verify) -> None:
     # orig.py is a temp name; tests/test_p.py is the same file's real path (#1495),
     # and a test file's cases are its own LOC (#851).
-    helper = "def helper():\n    return 1\n"
-    case = "def test_a():\n    assert helper()\n"
     _rc, rows, _err = verify(
-        {"orig.py": helper + case, "tests/test_p.py": helper, "tests/test_q.py": case}
+        {"orig.py": HELPER + CASE, "tests/test_p.py": HELPER, "tests/test_q.py": CASE}
     )
     assert categories(rows) == ["split-verified"]
     assert "4 -> 4 production LOC" in rows[0][3]
+
+
+HELPER = "def helper():\n    return 1\n"
+CASE = "def test_a():\n    assert helper()\n"
+
+
+def test_main_test_file_original_counts_its_cases_as_loc(verify) -> None:
+    # results[0] is not a test path, so only the original's own path says that
+    # its cases are its LOC (#851).
+    util = "def util():\n    return 2\n"
+    _rc, rows, _err = verify(
+        {
+            "tests/test_o.py": HELPER + util + CASE,
+            "kept.py": util,
+            "tests/test_q.py": HELPER + CASE,
+        }
+    )
+    assert categories(rows) == ["split-verified"]
+    assert "6 -> 6 production LOC" in rows[0][3]
+
+
+def test_main_markdown_under_tests_stays_counted(verify) -> None:
+    orig = "# Guide\n\ntext\n\n## Far Away\n\nmore\n"
+    kept = "# Guide\n\n[x](detail.md)\n"
+    detail = "## Far Away\n\nmore\n"
+    _rc, rows, _err = verify(
+        {"orig.md": orig, "kept.md": kept, "tests/detail.md": detail}
+    )
+    _rc, plain, _err = verify({"orig.md": orig, "kept.md": kept, "detail.md": detail})
+    assert categories(rows) == ["split-verified"]
+    assert rows == plain
+
+
+def test_main_memberless_container_is_not_vouched_for(verify) -> None:
+    # Its one body line survives, but no member does, because it has none.
+    _rc, rows, _err = verify(
+        {
+            "orig.py": PROD + "class TestP:\n    x = 1\n",
+            "kept.py": PROD,
+            "tests/test_p.py": "x = 1\n",
+        }
+    )
+    assert categories(rows) == ["split-unit-lost"]
+    assert rows[0][3].endswith("absent after: TestP")
+
+
+def test_main_body_lines_are_summed_across_results(verify) -> None:
+    body = "        assert parse(1)\n"
+    orig = f"class TestP:\n    def test_a(self):\n{body}    def test_b(self):\n{body}"
+    _rc, rows, _err = verify(
+        {
+            "orig.py": PROD + orig,
+            "kept.py": PROD,
+            "tests/test_a.py": "def test_a():\n    assert parse(1)\n",
+            "tests/test_b.py": "def test_b():\n    assert parse(1)\n",
+        }
+    )
+    assert categories(rows) == ["split-verified"]
+
+
+def test_main_verified_row_names_what_it_checked(verify) -> None:
+    _rc, rows, _err = verify(
+        {"orig.py": HELPER + CASE, "kept.py": HELPER, "tests/test_p.py": CASE}
+    )
+    assert rows[0][3] == (
+        "split is non-lossy: 2 -> 2 production LOC across 2 file(s) "
+        "(1 test unit(s) excluded from LOC), all 2 top-level unit(s) preserved "
+        "(1 test), no dangling references"
+    )
+
+
+def test_main_test_file_row_does_not_claim_an_exclusion(verify) -> None:
+    _rc, rows, _err = verify(
+        {"orig.py": HELPER + CASE, "tests/test_p.py": HELPER, "tests/test_q.py": CASE}
+    )
+    assert "excluded from LOC" not in rows[0][3]
+    assert "all 2 top-level unit(s) preserved (1 test)," in rows[0][3]
 
 
 def test_main_nested_member_is_matched_by_its_qualified_key(verify) -> None:
@@ -492,6 +567,28 @@ def test_main_name_shared_by_production_and_test(
     assert categories(rows) == want
 
 
+@pytest.mark.parametrize(
+    ("orig", "test_result"),
+    [
+        # The original is a test file, so its production `h` moves to one too.
+        ("tests/orig.rs", "src/lib.rs"),
+        # Every result is at a test path: the original was a snapshot of one.
+        ("orig.rs", "tests/lib.rs"),
+    ],
+)
+def test_main_test_path_does_not_mark_a_test_files_own_helper(
+    verify, orig: str, test_result: str
+) -> None:
+    _rc, rows, _err = verify(
+        {
+            orig: RS_ORIG,
+            test_result: f"#[cfg(test)]\n{RS_TEST_MOD}",
+            "tests/helpers.rs": RS_PROD,
+        }
+    )
+    assert categories(rows) == ["split-verified"]
+
+
 def test_main_result_that_does_not_scan_supplies_nothing(verify) -> None:
     # An unclosed string: the `def` after it cannot be told from string text.
     _rc, rows, _err = verify(
@@ -520,6 +617,33 @@ def test_main_markdown_reachability(verify, link: str, want: str) -> None:
         {"orig.md": MD_ORIG, "kept.md": MD_KEPT + link + "\n", "detail.md": MD_MOVED}
     )
     assert categories(rows) == [want]
+
+
+@pytest.mark.parametrize(
+    ("linked", "want"),
+    [("one.md", "split-verified"), ("two.md", "split-heading-unreachable")],
+)
+def test_main_heading_in_two_results_resolves_to_the_first(
+    verify, linked: str, want: str
+) -> None:
+    _rc, rows, _err = verify(
+        {
+            "orig.md": MD_ORIG,
+            "kept.md": f"{MD_KEPT}[x]({linked})\n",
+            "one.md": MD_MOVED,
+            "two.md": MD_MOVED,
+        }
+    )
+    assert categories(rows) == [want]
+
+
+def test_main_lists_three_unreachable_headings_and_counts_the_rest(verify) -> None:
+    moved = "## A\n\n## B\n\n## C\n\n## D\n"
+    _rc, rows, _err = verify(
+        {"orig.md": "# Guide\n\n" + moved, "kept.md": "# Guide\n", "d.md": moved}
+    )
+    assert categories(rows) == ["split-heading-unreachable"]
+    assert "no link left behind: A; B; C (+1 more) " in rows[0][3]
 
 
 def test_main_heading_in_no_result_is_unreachable(verify) -> None:
@@ -552,6 +676,33 @@ def test_main_memory_concept_needs_an_index_line(
         }
     )
     assert categories(rows) == [want]
+
+
+def test_main_lists_three_orphans_and_counts_the_rest(verify) -> None:
+    root = ".claude/memory"
+    links = "".join(f"[{n}]({n}.md)\n" for n in "bcde")
+    _rc, rows, _err = verify(
+        {
+            "before.md": "# A\n\n# B\n\n# C\n\n# D\n\n# E\n",
+            f"{root}/a.md": "# A\n\n" + links,
+            **{f"{root}/{n}.md": f"# {n.upper()}\n" for n in "bcde"},
+        }
+    )
+    assert categories(rows) == ["split-memory-orphan"]
+    assert "no index line: b.md; c.md; d.md (+1 more) " in rows[0][3]
+
+
+def test_main_index_among_the_results_is_not_an_orphan(verify) -> None:
+    root = ".claude/memory"
+    _rc, rows, _err = verify(
+        {
+            "before.md": "# A\n\n# B\n",
+            f"{root}/first.md": "# A\n\n[b](second.md)\n",
+            f"{root}/second.md": "# B\n",
+            f"{root}/index-topic.md": "- [b](second.md) - hook\n",
+        }
+    )
+    assert categories(rows) == ["split-verified"]
 
 
 @pytest.mark.parametrize("files", [{}, {"orig.py": PROD}])
