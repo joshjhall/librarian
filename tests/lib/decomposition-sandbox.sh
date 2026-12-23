@@ -91,3 +91,35 @@ list_of() {
     command printf '%s\n' "$@" >"$lf"
     command printf '%s\n' "$lf"
 }
+
+# assert_closing_line_rows — read `ext|label|units|excluded|between` rows on stdin
+# and size each BETWEEN, a multi-line attribute with its item (#1612), placed
+# between two three-line production functions. UNITS counts production units.
+# EXCLUDED is the item's own lines when it is a test, plus the attribute's for a
+# Rust `#[cfg(test)]`, whose region starts where the folded attributes open.
+assert_closing_line_rows() {
+    local d ext fn label units excluded between f list
+    d="$(fresh_dir)"
+    while IFS='|' read -r ext label units excluded between; do
+        f="$d/closing.$ext"
+        fn=func
+        [ "$ext" = rs ] && fn=fn
+        command printf '%s a() {\n    x()\n}\n%b\n%s b() {\n    z()\n}\n' "$fn" "$between" "$fn" >"$f"
+        list="$(list_of "$f")"
+        assert_fires "$list" file-length "$units top-level units" \
+            "$ext: $label: unit count (#1612)" DECOMP_LOC_WARN=1
+        assert_fires "$list" file-length "$excluded test-excluded" \
+            "$ext: $label: test exclusion (#1612)" DECOMP_LOC_WARN=1
+    done
+}
+
+# repeat_text COUNT TEXT — TEXT written COUNT times on one line.
+repeat_text() { command awk -v n="$1" -v t="$2" 'BEGIN { while (n-- > 0) printf "%s", t }'; }
+
+# assert_sized_quickly FILE NEEDLE MSG — both impls size FILE with NEEDLE, in
+# linear time. For a line built so that a quadratic reader takes over 10 s.
+assert_sized_quickly() {
+    local start="$SECONDS"
+    assert_fires "$(list_of "$1")" file-length "$2" "$3" DECOMP_LOC_WARN=1
+    assert_true "[ $((SECONDS - start)) -lt 8 ]" "$3: in linear time"
+}
