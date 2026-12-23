@@ -11,13 +11,16 @@
 # WHAT IT RUNS, decided in this order:
 #   1. every pushed ref is a deletion  -> nothing (#1054, bin/push-is-pure-delete.sh)
 #   2. LIBRARIAN_PREPUSH_FULL=1        -> the full suite
-#   3. the pushed range is undecidable -> the full suite (says why)
-#   4. no changed path starts the suite -> nothing. plugins/, tests/ and every path
+#   3. no refs, and the remote has HEAD -> nothing. git runs this hook for an
+#      up-to-date push too, with an empty stdin. Without the second half, a hook
+#      that lost its stdin would skip every push.
+#   4. the pushed range is undecidable -> the full suite (says why)
+#   5. no changed path starts the suite -> nothing. plugins/, tests/ and every path
 #      narrow_failopen_reason names start it; docs/ does not, since no stage maps
 #      most of docs/ and a prose-only push would run the full suite (#1692). CI
 #      checks such a push before the merge. The choice is made here and not by a
 #      lefthook `glob:`, which never sees a deleted path (#1702).
-#   5. otherwise                       -> run-all.sh --changed-files <list>, which
+#   6. otherwise                       -> run-all.sh --changed-files <list>, which
 #      narrows by text match and itself falls back to the full suite on any
 #      path it cannot map (tests/lib/narrow.sh — read its header for the
 #      approximation's limits).
@@ -183,6 +186,12 @@ run_full() {
 if [ "${LIBRARIAN_PREPUSH_FULL:-}" = "1" ]; then
     run_full "LIBRARIAN_PREPUSH_FULL=1"
     exit $?
+fi
+
+if [ -z "$refs" ] && [ -n "$REMOTE" ] &&
+    [ -n "$(git -C "$ROOT" for-each-ref --count=1 --contains HEAD "refs/remotes/$REMOTE/" 2>/dev/null)" ]; then
+    command printf 'quality-gates: skipped — nothing to push, %s already has HEAD\n' "$REMOTE"
+    exit 0
 fi
 
 has_commit() {

@@ -13,8 +13,10 @@
 #                                  so main's commits never widen the list (#1318)
 #   - new branch (zero sha)     -> diff from the merge-base with the base ref
 #   - pure delete               -> nothing runs (#1054 short-circuit kept)
-#   - empty / garbage stdin, an unknown local or remote sha, a new ref with no
-#     resolvable base (new or rewritten) -> FULL suite, with the reason printed
+#   - empty stdin, and the remote has HEAD (up-to-date push) -> nothing runs
+#   - any other empty stdin, garbage stdin, an unknown local or remote sha,
+#     a new ref with no resolvable base (new or rewritten) -> FULL suite, with the
+#     reason printed
 #   - no path that starts the suite (docs/ only, or an empty range) -> nothing
 #     runs (#1692, #1702)
 #   - LIBRARIAN_PREPUSH_FULL=1  -> FULL suite
@@ -541,6 +543,31 @@ tests/y.sh" "$(record)" "a green narrowed run records the SHA and exactly the pa
     assert_contains "$(record)" "scope=full" "a green full run records full scope"
 }
 
+test_a_skipped_suite_is_not_recorded() {
+    local d
+    g checkout -q -B docsonly "$C4"
+    command mkdir -p "$R/docs"
+    echo d >"$R/docs/only.md"
+    g add -A && g commit -qm docs
+    d="$(g rev-parse HEAD)"
+    push_hook rec "$STUB" "refs/heads/docsonly $d refs/heads/feature $C4
+"
+    assert_contains "$HOOK_OUT" "no changed path starts the suite" "control: the suite did not start"
+    assert_equals "" "$(record)" "so no pass is recorded for CI"
+    g checkout -q feature
+}
+
+test_an_up_to_date_push_starts_nothing() {
+    hook_run origin "$STUB" ""
+    assert_full_run "$HOOK_OUT" "no ref lines on stdin" "no refs, and the remote lacks HEAD"
+    g update-ref refs/remotes/origin/feature "$C4"
+    hook_run origin "$STUB" ""
+    g update-ref -d refs/remotes/origin/feature
+    assert_equals "0" "$HOOK_RC" "an up-to-date push passes"
+    assert_contains "$HOOK_OUT" "nothing to push, origin already has HEAD" "it says why nothing ran"
+    assert_not_contains "$HOOK_OUT" "ARGS:" "and the runner is not invoked"
+}
+
 # ff_commit <name> — commit tests/<name>.sh on the scratch branch `ff`; prints its SHA.
 ff_commit() {
     echo "$1" >"$R/tests/$1.sh"
@@ -818,21 +845,24 @@ test_script_passes_everything_through() {
 }
 
 test_real_lefthook_push() {
-    # This repo's lefthook.yml and script, real pushes, a stub wrapper that fails.
+    # This repo's lefthook.yml and script, real pushes, a stub wrapper that
+    # exits with the status in $SANDBOX/rc. The other pre-push commands are excluded:
+    # they fail in this fixture, and would block the push whatever the stub returned.
     # Needs lefthook, so CI skips it.
     if ! command -v lefthook >/dev/null 2>&1; then
         skip_test "lefthook not installed"
         return
     fi
     local L="$SANDBOX/lh" url="$SANDBOX/r;true&x=\$HOME'.git" out rc
-    l() { env "${GIT_SCRUB[@]/#/-u}" -uLEFTHOOK git -C "$L" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+    l() { env "${GIT_SCRUB[@]/#/-u}" -uLEFTHOOK \
+        LEFTHOOK_EXCLUDE=validate-manifests,typos,dprint-check,taplo-check git -C "$L" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
     env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$url"
     env "${GIT_SCRUB[@]/#/-u}" git init -q "$L"
     l checkout -q -B main
     command mkdir -p "$L/bin" "$L/docs"
     command cp "$REPO_ROOT/lefthook.yml" "$L/"
     command cp -R "$REPO_ROOT/bin/lefthook" "$L/bin/"
-    command printf '#!/usr/bin/env bash\nprintf "%%s|%%s" "$1" "$(cat)" >"%s/got"\nexit 3\n' "$SANDBOX" >"$L/bin/prepush-quality-gates.sh"
+    command printf '#!/usr/bin/env bash\nprintf "%%s|%%s" "$1" "$(cat)" >"%s/got"\nexit "$(cat "%s/rc")"\n' "$SANDBOX" "$SANDBOX" >"$L/bin/prepush-quality-gates.sh"
     echo a >"$L/bin/a.sh"
     l add -A && l commit -qm one
     l remote add origin "$url"
@@ -842,6 +872,7 @@ test_real_lefthook_push() {
     (cd "$L" && env "${GIT_SCRUB[@]/#/-u}" lefthook install) >/dev/null 2>&1
 
     command rm -f "$SANDBOX/got"
+    echo 3 >"$SANDBOX/rc"
     rc=0
     out="$(l push origin main 2>&1)" || rc=$?
     assert_file_exists "$SANDBOX/got" "a push that only deletes a file starts the hook"
@@ -854,6 +885,15 @@ test_real_lefthook_push() {
     l push "$url" main >/dev/null 2>&1 || rc=$?
     assert_contains "$(command cat "$SANDBOX/got" 2>/dev/null)" "$url|refs/heads/main" "a URL with shell characters arrives literally"
     assert_equals "1" "$rc" "and a red gate stays red"
+
+    echo 0 >"$SANDBOX/rc"
+    rc=0
+    out="$(l push origin main 2>&1)" || rc=$?
+    assert_equals "0" "$rc" "control: the same push passes when the gate is green: $out"
+
+    command rm -f "$SANDBOX/got"
+    l push -q origin main >/dev/null 2>&1 || :
+    assert_equals "origin|" "$(command cat "$SANDBOX/got" 2>/dev/null)" "an up-to-date push runs the hook with no refs"
 }
 
 test_lefthook_shows_the_wait() {
@@ -899,6 +939,8 @@ run_test test_rewritten_push_replaces_not_unions "rewritten push: the merge-base
 run_test test_non_ancestor_without_base_runs_full "non-ancestor remote sha with no resolvable base: full suite"
 run_test test_non_ancestor_honours_base_ref "non-ancestor remote sha: PREPUSH_BASE_REF overrides the merge-base ref"
 run_test test_green_run_is_recorded "record: a green run records its SHA, scope and paths (#1606)"
+run_test test_a_skipped_suite_is_not_recorded "record: a push that starts nothing records nothing"
+run_test test_an_up_to_date_push_starts_nothing "up-to-date push: nothing runs, unless the remote lacks HEAD"
 run_test test_a_follow_up_push_adds_to_the_record "record: a follow-up push adds to the record; an unrecorded one ends the chain"
 run_test test_a_rewritten_push_drops_the_old_record "record: a rewritten push drops the old record"
 run_test test_only_branches_are_recorded "record: a tag push records nothing"
