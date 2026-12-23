@@ -54,10 +54,9 @@ test_security_secrets() {
     assert_silent "$SK_SEC" "$list" hardcoded-secret \
         "security: a token prefix inside an identifier stays silent (#1656)"
 
-    # ...while a real token fires in every context it is normally written in.
-    # One line per context, so the row count fails if any single one is lost. The
-    # escapes end in a letter or digit, so a plain word boundary would drop them.
-    # The "weighs" line: an identifier must not hide a real token after it.
+    # ...while a token fires after every delimiter. One line per context, so the
+    # row count fails if any single one is lost. The "weighs" line: an identifier
+    # must not hide a token after it.
     local tok label
     for tok in "$GHP_TOK" "$STRIPE_TOK"; do
         case "$tok" in
@@ -68,24 +67,38 @@ test_security_secrets() {
         command printf '%s\n' \
             "${tok}" "\"${tok}\"" "'${tok}'" "T=${tok}" "T:${tok}" \
             "https://h/${tok}" "u@${tok}" "Bearer ${tok}" "-${tok}" \
-            "weighs_by_effort_and_skips_closed_issues ${tok}" \
-            "\"\\n${tok}\"" "\"\\r${tok}\"" "\"\\t${tok}\"" "\\075${tok}" \
-            "a\\x3d${tok}" "a\\u003d${tok}" "a\\u003D${tok}" \
-            "q?t%3D${tok}" "q?t%3d${tok}" "q?t%253D${tok}" \
-            $'\033[32m'"${tok}" $'\033[1;32m'"${tok}" >"$d/ctx.txt"
+            "weighs_by_effort_and_skips_closed_issues ${tok}" >"$d/ctx.txt"
         list="$(make_list "$d/l" "$d/ctx.txt")"
-        assert_row_count "$SK_SEC" "$list" hardcoded-secret 22 \
-            "security: ${label} fires at line start and after every delimiter or escape (#1656)"
+        assert_row_count "$SK_SEC" "$list" hardcoded-secret 10 \
+            "security: ${label} fires at line start and after every delimiter (#1656)"
         assert_fires "$SK_SEC" "$list" hardcoded-secret "$label" \
             "security: ${label} is the row's label in those contexts (#1656)"
 
         # An invalid UTF-8 byte (latin-1 0xE9) directly before the token. Its own
-        # file: the runtimes render that byte differently in the evidence.
+        # file: the runtimes render that byte differently in the evidence. The
+        # locale is pinned because bash can only miss it under UTF-8.
         d="$(fresh_dir)"
         command printf '%s\n' $'caf\351'"${tok}" >"$d/latin1.txt"
         list="$(make_list "$d/l" "$d/latin1.txt")"
         assert_fires "$SK_SEC" "$list" hardcoded-secret "$label" \
-            "security: ${label} fires after an invalid UTF-8 byte (#1656)"
+            "security: ${label} fires after an invalid UTF-8 byte (#1656)" \
+            LC_ALL=C.UTF-8
+    done
+
+    # A FULL-LENGTH token fires even when glued to a letter or digit, which is how
+    # it looks right after an escape. One loop pass per alternative in the patterns.
+    local alnum=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
+    for tok in "ghp_""$alnum" "gho_""$alnum" "ghs_""$alnum" "ghr_""$alnum" \
+        "github_""pat_${alnum:0:22}_${alnum}${alnum:0:23}" \
+        "sk_""live_${alnum:0:24}" "rk_""live_${alnum:0:24}" "pk_""live_${alnum:0:24}"; do
+        d="$(fresh_dir)"
+        command printf '%s\n' \
+            "\"\\n${tok}\"" "\\075${tok}" "a\\x3d${tok}" "a\\u003d${tok}" \
+            "a\\U0000003d${tok}" "q?t%3D${tok}" "q?t%253D${tok}" "x=3D${tok}" \
+            $'\033[32m'"${tok}" "x${tok}" "_${tok}" >"$d/glued.txt"
+        list="$(make_list "$d/l" "$d/glued.txt")"
+        assert_row_count "$SK_SEC" "$list" hardcoded-secret 11 \
+            "security: a full-length ${tok%%"${alnum:0:22}"*} token fires whatever precedes it (#1656)"
     done
 
     # Private-key header (per-language-agnostic, all files).

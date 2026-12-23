@@ -679,16 +679,23 @@ def is_comment(lang: str, line: str) -> bool:
     return rx is not None and rx.match(line) is not None
 
 
-# Left boundary for the GitHub and Stripe prefixes. Without one, `ghs_` matches
-# inside an ordinary identifier (`weighs_by_effort_...`, #1656). An escape can end
-# in a letter or digit that is not part of an identifier, so these also count as a
-# boundary: backslash escapes (`\nghp_...`, `\x3d`, `\u003d`, octal), URL escapes
-# (`%3D`, double-encoded `%253D`), and an ANSI colour sequence (`ESC[32m`).
-# Any other letter, digit or `_` directly before the prefix suppresses the match.
-# Keep in step with TOKEN_START in patterns.sh.
-TOKEN_START = (
-    r"(^|[^A-Za-z0-9_]|\\([abfnrtv]|[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})"
-    r"|%(25)*[0-9A-Fa-f]{2}|\[[0-9;]*m)"
+# GitHub and Stripe tokens. Each pattern has two ways to match:
+#   1. The prefix does not continue an identifier. Without this, `ghs_` matched
+#      inside `weighs_by_effort_and_skips_closed_issues` (#1656).
+#   2. The prefix is followed by a full-length token body, whatever precedes it.
+#      A real token can sit right after an escape that ends in a letter or digit
+#      (`\n`, `%3D`, `\u003d`, `ESC[32m`), and an ordinary identifier has no
+#      unbroken alphanumeric run that long.
+# Accepted miss: a shorter or non-standard token glued to a letter, digit or `_`.
+# Keep in step with the same names in patterns.sh.
+GITHUB_TOKEN_PATTERN = (
+    r"(^|[^A-Za-z0-9_])(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}"
+    r"|(ghp_|gho_|ghs_|ghr_)[A-Za-z0-9]{36}"
+    r"|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"
+)
+STRIPE_KEY_PATTERN = (
+    r"(^|[^A-Za-z0-9_])(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}"
+    r"|(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{24}"
 )
 
 
@@ -718,14 +725,10 @@ def scan_file(path: str) -> None:
         if re.search(r"AKIA[0-9A-Z]{16}", line):
             emit(path, idx, "hardcoded-secret", "AWS access key pattern: " + cap(line))
 
-        if re.search(
-            TOKEN_START + r"(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}", line
-        ):
+        if re.search(GITHUB_TOKEN_PATTERN, line):
             emit(path, idx, "hardcoded-secret", "GitHub token pattern: " + cap(line))
 
-        if re.search(
-            TOKEN_START + r"(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}", line
-        ):
+        if re.search(STRIPE_KEY_PATTERN, line):
             emit(path, idx, "hardcoded-secret", "Stripe live key pattern: " + cap(line))
 
         if re.search(r"BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY", line):
