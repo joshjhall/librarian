@@ -9,7 +9,7 @@
 # The doc scan is a heuristic over markdown blocks, so its own fixtures run
 # first: a scan that stopped matching would otherwise read as a clean result.
 #
-# bash-3.2 clean; no network (every call passes --meta or needs no metadata).
+# bash-3.2 clean; no network (a call passes --meta, meets a stub, or needs none).
 
 set -euo pipefail
 
@@ -157,7 +157,7 @@ test_forge_and_branch_prefix_reach_the_tool() {
 printf '%s\n' "\$*" >>"$SANDBOX/glab.calls"
 case "\$*" in
 *merge_requests*) echo '[]' ;;
-*) echo '[{"iid": 1, "state": "opened", "labels": [], "description": ""}]' ;;
+*) echo '[{"iid": 1, "state": "opened", "labels": [], "description": "", "created_at": "2026-12-01T10:00:00Z", "closed_at": null}]' ;;
 esac
 STUB
     command chmod +x "$bin/glab"
@@ -166,6 +166,87 @@ STUB
     assert_equals "0" "$RC" "status reads a GitLab remote through glab ($OUT)"
     calls="$(command cat "$SANDBOX/glab.calls" 2>/dev/null || true)"
     assert_contains "$calls" "source_branch=work%2F1" "with the configured branch prefix"
+}
+
+# --- report ------------------------------------------------------------------
+
+# A gh that answers every query `report` makes, logging one line per call. All
+# queued issues are open; the head (#1) has open PR #40, red only on the merge gate.
+write_gh_stub() {
+    command cat >"$1/gh" <<'STUB'
+#!/usr/bin/env python3
+import json, os, re, sys
+query = sys.argv[-1]
+with open(os.environ["GH_CALLS"], "a", encoding="utf-8") as log:
+    log.write(" ".join(sys.argv[1:4]) + "\n")
+if "/files?" in query:
+    print("[]")
+    sys.exit(0)
+if sys.argv[1:3] != ["api", "graphql"]:
+    sys.exit("unexpected gh call")
+repo = {"nameWithOwner": "o/r"}
+for n in re.findall(r"i(\d+):issue\(", query):
+    repo["i" + n] = {
+        "state": "OPEN", "body": "", "createdAt": "2026-12-01T10:00:00Z",
+        "closedAt": None, "labels": {"nodes": [{"name": "effort/small"}]},
+        "blockedBy": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+    }
+def run(name, conclusion):
+    return {"__typename": "CheckRun", "name": name, "status": "COMPLETED",
+            "conclusion": conclusion, "startedAt": "2026-12-01T10:00:00Z",
+            "checkSuite": None}
+checks = [run("lint", "SUCCESS"), run("Tier gate", "FAILURE")]
+pull = {
+    "number": 40, "isDraft": False, "mergeable": "MERGEABLE",
+    "isCrossRepository": False,
+    "commits": {"nodes": [{"commit": {"messageHeadline": "fix: review cycle 6"}}]},
+    "head": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
+        "totalCount": 2, "nodes": checks}}}}]},
+}
+if re.search(r"(?<!:)pullRequests\(", query):
+    repo["pullRequests"] = {"pageInfo": {"hasNextPage": False}, "nodes": [pull]}
+for n in re.findall(r"m(\d+):pullRequests", query):
+    repo["m" + n] = {"nodes": []}
+for n in re.findall(r"o(\d+):pullRequests", query):
+    repo["o" + n] = {"totalCount": 1, "nodes": [pull]}
+print(json.dumps({"data": {"repository": repo}}))
+STUB
+    command chmod +x "$1/gh"
+}
+
+# Sets CALLS to the number of gh calls for a lane of $1 issues.
+report_with_queue() {
+    local dir="$SANDBOX/report-$1" bin="$SANDBOX/gh-bin"
+    command mkdir -p "$dir" "$bin"
+    write_gh_stub "$bin"
+    python3 - "$1" >"$dir/tracks.json" <<'PY'
+import json, sys
+print(json.dumps({"tracks": [{"lane": 0, "head": 1, "issues": list(range(1, int(sys.argv[1]) + 1))}]}))
+PY
+    # The cache says what it said on 2026-12-22 for a lane at review cycle 6.
+    printf '%s\n' '{"issue": 1, "stage": "planning", "pr": null}' >"$dir/golem-1.json"
+    run_in "$REPO" env PATH="$bin:$PATH" GH_CALLS="$dir/calls" \
+        "$TRACKS" --status-dir "$dir" --forge gh report
+    CALLS="$(command grep -c . "$dir/calls" || true)"
+}
+
+test_report_reads_pr_state_in_a_fixed_number_of_calls() {
+    local short
+    command mkdir -p "$REPO/.claude"
+    printf 'merge_gate_check: Tier gate  # red when narrowed\n' >"$REPO/.claude/ci-tiering.yml"
+    report_with_queue 2
+    assert_equals "0" "$RC" "report runs against the forge ($OUT)"
+    assert_contains "$OUT" "lane 0: #1 PR #40, CI narrowed, review cycle 6" \
+        "the stage is the PR's, not the cache's, and the gate name is read from the repo"
+    assert_not_contains "$OUT" "planning" "the stale status cache is not shown"
+    short="$CALLS"
+    assert_true "[ $short -gt 0 ]" "the stub was called ($short)"
+    report_with_queue 120
+    assert_contains "$OUT" "119 queued" "the long queue was read ($OUT)"
+    assert_equals "$short" "$CALLS" "120 issues take as many calls as 2"
+    command rm "$REPO/.claude/ci-tiering.yml"
+    report_with_queue 2
+    assert_contains "$OUT" "CI failing" "with no tiered CI a red check is a failure"
 }
 
 # --- docs name no other writer -----------------------------------------------
@@ -244,6 +325,7 @@ run_test test_status_dir_overrides "status dir: env, flag, and none"
 run_test test_exit_codes "exit codes through the wrapper"
 run_test test_old_python_is_refused "python older than 3.11 is refused"
 run_test test_forge_and_branch_prefix_reach_the_tool "forge and branch prefix reach the tool"
+run_test test_report_reads_pr_state_in_a_fixed_number_of_calls "report reads PR state in a fixed number of calls"
 run_test test_doc_scan_fires "the doc scan flags writers and allows readers"
 run_test test_docs_name_no_other_writer "docs name no other writer"
 

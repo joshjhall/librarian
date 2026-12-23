@@ -135,6 +135,27 @@ def test_a_hostile_body_parses_fast(body):
     assert took < 1, f"parsing took {took:.1f} s"
 
 
+def test_parse_time():
+    assert tm.parse_time(None) is None
+    utc = tm.parse_time("2026-12-01T10:00:00Z")
+    assert tm.parse_time("2026-12-01T10:00:00") == utc, "no offset means UTC"
+    assert tm.parse_time("2026-12-01T12:00:00+02:00") == utc
+    with pytest.raises(tm.MetaError, match="not a timestamp: 'soon'"):
+        tm.parse_time("soon")
+
+
+@pytest.mark.parametrize(
+    ("labels", "severity"),
+    [
+        (["severity/low"], "low"),
+        (["severity/low", "severity/high"], "high"),
+        (["effort/low"], None),
+    ],
+)
+def test_severity(labels, severity):
+    assert tm.make_issue(1, "OPEN", labels, "").severity == severity
+
+
 def test_branch_issue():
     assert tm.branch_issue("feature/issue-12", "feature/issue-") == 12
     assert tm.branch_issue("feature/issue-12-x", "feature/issue-") is None
@@ -212,6 +233,8 @@ class FakeGh:
             repo[f"i{n}"] = item and {
                 "state": item[0],
                 "body": item[1],
+                "createdAt": "2026-12-01T10:00:00Z",
+                "closedAt": None,
                 "labels": {"nodes": [{"name": "effort/small"}]},
                 "blockedBy": {
                     "pageInfo": {"hasNextPage": self.more},
@@ -257,12 +280,14 @@ def test_github_fetch(monkeypatch):
     assert meta.get(1).source == 40, "a PR source resolves to its issue"
     assert meta.get(3).source == 51, "a source that is no golem PR is kept"
     assert meta.get(2).closed
+    assert meta.get(1).created == tm.parse_time("2026-12-01T10:00:00Z")
+    assert meta.get(1).closed_at is None
     files = {f"f{n}.sh" for n in range(100)} | {"old.sh", "new.sh"}
     assert meta.prs == {1: files}, "every page is read, and both names of a rename"
     assert not any("issue-2" in q for q in fake.calls), "a closed head has no PR"
 
 
-@pytest.mark.parametrize(("size", "calls"), [(1, 2), (50, 2), (51, 3)])
+@pytest.mark.parametrize(("size", "calls"), [(1, 2), (200, 2), (201, 3)])
 def test_github_call_count_does_not_follow_the_queue(monkeypatch, size, calls):
     fake = FakeGh({n: ("OPEN", "Refs #999") for n in range(1, size + 1)})
     monkeypatch.setattr(tm, "run", fake)
@@ -371,6 +396,7 @@ def test_gitlab_fetch(monkeypatch):
         calls.append(argv[-1])
         if "/issues?" in argv[-1]:
             row = {"iid": 1, "state": "opened", "labels": ["effort::large"]}
+            row |= {"created_at": "2026-12-01T10:00:00.123+01:00", "closed_at": None}
             return json.dumps([row | {"description": None}])
         if "source_branch=feature%2Fissue-1" in argv[-1]:
             row = {"iid": 9, "source_project_id": 1, "target_project_id": 1}
@@ -386,6 +412,7 @@ def test_gitlab_fetch(monkeypatch):
     monkeypatch.setattr(tm, "run", fake)
     meta = tm.fetch(tm.GitLab("feature/issue-"), set(), {1})
     assert meta.get(1).weight == 8 and not meta.get(1).closed
+    assert meta.get(1).created == tm.parse_time("2026-12-01T09:00:00.123Z")
     assert len(meta.prs[1]) == 103
     assert {"old1.py", "f1-0.py"} <= meta.prs[1], "both names of a renamed file"
     with pytest.raises(tm.MetaError, match="no issue #2"):

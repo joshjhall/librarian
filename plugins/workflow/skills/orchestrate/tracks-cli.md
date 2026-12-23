@@ -35,6 +35,7 @@ checkout's status dir from any worktree.
 | `policy add --on-drain L[,L] --from L --issues N,… [--note TEXT]` | Store a standing operator rule |
 | `policy list [--json]`, `policy rm ID` | Show or delete rules |
 | `status [--json]` | Per lane: head, remaining issues, count, weight |
+| `report [--json] [--window HOURS]` | Queue report: each head's PR, merge rate, trend, ETA, lane imbalance (below) |
 | `rebalance [--apply --expect ID]` | Refill a drained lane. Without `--apply` it only prints the move |
 | `suggest-split [--apply --expect ID]` | Propose a new lane. Without `--apply` it only prints it |
 
@@ -107,6 +108,58 @@ and #1451 onto it from lane 0" is:
 "${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh" policy add \
   --on-drain 1,2 --from 0 --issues 1490,1451
 ```
+
+## Queue report
+
+`report` answers "how is the run going?" in one read-only call. It computes
+everything from the plan and the forge, never from the golem status cache. The
+window is the last 6 hours unless `--window` says otherwise, and never reaches
+back before `init`.
+
+| Line | Meaning |
+| --- | --- |
+| `headline` | The verdict that holds over half of all open effort, by lineage; `flat` when none does |
+| `lane N` | The head's stage, PR, CI and review cycle, then the queue and the open work, head included |
+| `merged`, `added` | PRs merged, and issues placed or filed, in the window |
+| `net flow` | Finished against added, by issue count and by weight. Within 10% of the traffic is `flat` |
+| `ETA` | Rough. Only when the weight trend is converging on at least 3 merges; otherwise the reason |
+| `finishes last` | The lane with the most open weight, and its gap to the lightest |
+| `rebalance` | What `tracks.sh rebalance` would propose now |
+| `lineages` | Each original issue with its follow-ups by generation |
+
+- **A growing queue can be healthy.** Follow-ups complete the intent of the first
+  batch. A lineage is `converging` when its last generation is smaller than the one
+  before, in weight and in count, or when it has only one generation; `growing` when
+  it is larger; else `flat`. Judge the run by the headline.
+- **Done** is a closed issue, or any issue at or before a merged head. A PR that
+  only contributes to its issue leaves it open, and the queue still counts it done.
+  `advance` is therefore the done marker. A `note:` names a passed issue that is
+  open with no merged PR.
+- **CI** is `passing`, `pending`, `failing`, `none`, `conflict` (no CI will run),
+  `narrowed` (only the `merge_gate_check` of `.claude/ci-tiering.yml` is red, as it is
+  by design after a narrowed run) or `unknown` (over 100 checks).
+- **Review cycle** comes from `review cycle N` commit headlines. `no review-cycle
+  commit` means the PR has none, not that no review ran.
+- A batch is one queue entry, but its members count separately as open issues, in
+  the flow and in lineages.
+
+`--json` prints one object. `version` changes when a key changes meaning or goes
+away; new keys may appear without it. Times are UTC, and `null` means unknown or
+not applicable.
+
+| Key | Value |
+| --- | --- |
+| `version`, `generated_at`, `run_started_at`, `window_hours` | `1`, two times, and the hours measured |
+| `headline` | `verdict`, `open_weight`, `by_verdict` |
+| `lanes[]` | `lane`, `head`, `stage` (`pending`, `no-pr`, `open`, `merged`, `closed`), `pr`, `draft`, `ci`, `review_cycle`, `remaining[]`, `remaining_count`, `remaining_weight`, `drained`, `unlabelled[]`; with the head: `open_issues`, `open_weight` |
+| `throughput` | `merged[]` (PR numbers), `per_hour` |
+| `inflow` | `issues[]` and `weight` in the window, `total` for the run |
+| `flow` | `count` and `weight`, each with `finished`, `added`, `net`, `verdict` |
+| `lineages[]` | `root`, `in_plan`, `verdict`, `open_weight`, `generations[]` (`generation`, `count`, `weight`, `open[]`, `open_weight`, `open_severities[]`) |
+| `eta` | `hours`, `at`, `reason` (set when there is no ETA) |
+| `imbalance` | `last_lane`, `last_weight`, `lightest_lane`, `lightest_weight`, `spread` |
+| `rebalance` | `moves[]` (`issues[]`, `from`, `to`, `reason`), `blocked_lanes[]`, `notes[]` |
+| `notes[]` | Anything that makes a number less certain |
 
 ## Opening a lane
 

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import datetime
 import hashlib
 import json
 import os
@@ -27,7 +26,9 @@ from pathlib import Path
 
 import tracks_meta as tm
 import tracks_plan as tp
+import tracks_report as tr
 import tracks_store as ts
+from tracks_report import refs
 
 # Lane trigger: another lane must have MORE than this many items queued.
 MIN_ITEMS = 3
@@ -35,14 +36,12 @@ MIN_ITEMS = 3
 TOLERANCE = tm.EFFORT_WEIGHT["medium"]
 SPLIT_ITEMS = 5
 SPLIT_WEIGHT = 12
+# The trailing window that `report` measures rates over.
+WINDOW_HOURS = 6
 
 
 def now() -> str:
-    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def refs(issues: list[int]) -> str:
-    return ", ".join(f"#{i}" for i in issues) or "none"
+    return tr.clock().strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def proposal_id(steps: list[tuple]) -> str:
@@ -377,56 +376,7 @@ def cmd_policy(tool: Tool) -> int:
     return 0
 
 
-# --- reports and proposals ---------------------------------------------------
-
-
-def lane_report(doc: dict, meta: tm.Meta, track: dict) -> dict:
-    left = tp.open_items(doc, meta, tp.remaining(track))
-    top = tp.head(track)
-    if tp.pending(track):
-        state = "pending"
-    else:
-        state = "done" if tp.in_flight(doc, meta, track) is None else "in-flight"
-    everyone = [n for i in left for n in sorted(tp.members_of(doc, i))]
-    return {
-        "lane": track["lane"],
-        "head": top,
-        "head_state": state,
-        "remaining": left,
-        "remaining_count": len(left),
-        "remaining_weight": tp.lane_weight(doc, meta, track),
-        "drained": not left,
-        "unlabelled": [
-            n for n in everyone if meta.get(n).effort is None and not meta.get(n).closed
-        ],
-    }
-
-
-def cmd_status(tool: Tool) -> int:
-    doc = tool.load()
-    meta = tool.meta(doc)
-    lanes = [lane_report(doc, meta, t) for t in doc["tracks"]]
-    waiting = [p["id"] for p in doc.get("policies", []) if "applied" not in p]
-    if tool.args.json:
-        report = {
-            "lanes": lanes,
-            "total_count": sum(r["remaining_count"] for r in lanes),
-            "total_weight": sum(r["remaining_weight"] for r in lanes),
-            "policies_waiting": waiting,
-        }
-        print(json.dumps(report, indent=2))
-        return 0
-    for row in lanes:
-        print(
-            f"lane {row['lane']}: head #{row['head']} ({row['head_state']}),"
-            f" {row['remaining_count']} left, weight {row['remaining_weight']}:"
-            f" {refs(row['remaining'])}"
-        )
-        if row["unlabelled"]:
-            print(f"  no effort label, counted as medium: {refs(row['unlabelled'])}")
-    if waiting:
-        print(f"policies waiting: {', '.join(str(i) for i in waiting)}")
-    return 0
+# --- proposals ---------------------------------------------------------------
 
 
 def cmd_rebalance(tool: Tool) -> int:
@@ -508,6 +458,14 @@ def count(text: str) -> int:
     return int(text)
 
 
+def hours(text: str) -> int:
+    # At most a year: a longer window says nothing, and a huge one overflows.
+    value = count(text)
+    if not 1 <= value <= 8760:
+        raise argparse.ArgumentTypeError(f"not between 1 and 8760 hours: {text!r}")
+    return value
+
+
 def listed(kind: Callable[[str], int]) -> Callable[[str], list[int]]:
     def parse(text: str) -> list[int]:
         return list(dict.fromkeys(kind(part.strip()) for part in text.split(",")))
@@ -554,8 +512,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = add("note", cmd_note, "append a rationale line")
     sub.add_argument("text")
 
-    sub = add("status", cmd_status, "remaining work per lane", writes=False)
+    sub = add("status", tr.cmd_status, "remaining work per lane", writes=False)
     sub.add_argument("--json", action="store_true")
+
+    sub = add("report", tr.cmd_report, "queue status and trend", writes=False)
+    sub.add_argument("--json", action="store_true")
+    sub.add_argument("--window", type=hours, default=WINDOW_HOURS, metavar="HOURS")
+    sub.set_defaults(min_items=MIN_ITEMS, tolerance=TOLERANCE)
 
     sub = add("rebalance", cmd_rebalance, "refill a drained lane", writes=False)
     sub.add_argument("--apply", action="store_true")
