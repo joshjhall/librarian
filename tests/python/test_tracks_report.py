@@ -191,6 +191,24 @@ def test_throughput_is_over_the_window_or_the_run_if_shorter():
     assert run.report()["throughput"]["per_hour"] == 0, "a new run divides by a minute"
 
 
+@pytest.mark.parametrize(
+    ("closed", "merges", "finished"),
+    [
+        (9, [1], 0),  # the close time wins over the merge time
+        (1, [9], 1),
+        (None, [9, 1], 1),  # no close time: the latest slice counts
+        (None, [1, 9], 1),
+        (None, [9], 0),
+    ],
+)
+def test_finish_time_is_the_close_or_else_the_latest_merge(closed, merges, finished):
+    run = Run(([1, 2], 2))
+    run.issue(1, closed=closed)
+    for number, hours in enumerate(merges, 40):
+        run.merged(1, number, hours)
+    assert run.report()["flow"]["count"]["finished"] == finished
+
+
 def test_inflow_with_a_known_start():
     run = Run(([1, 2, 3, 4, 5, 6], 1), start=10)
     run.log(3, "place: #2 placed on lane 0 (operator: end of lane 0)")

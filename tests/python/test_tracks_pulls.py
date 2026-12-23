@@ -82,7 +82,7 @@ def test_ci_state_beyond_the_checks():
     assert tl.ci_state(good, "CONFLICTING", GATE) == "conflict"
     assert tl.ci_state(good | {"totalCount": 101}, "MERGEABLE", GATE) == "unknown"
     cut = {"totalCount": 101, "nodes": [BAD]}
-    assert tl.ci_state(cut, "MERGEABLE", GATE) == "failing", "a seen failure is certain"
+    assert tl.ci_state(cut, "MERGEABLE", GATE) == "unknown", "its re-run may be cut off"
     gate = {"totalCount": 1, "nodes": [RED_GATE]}
     assert tl.ci_state(gate, "MERGEABLE", "") == "failing", "no tiered CI here"
 

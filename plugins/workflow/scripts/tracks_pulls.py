@@ -121,12 +121,13 @@ def ci_state(contexts: dict | None, mergeable: str, gate: str) -> str:
         return "conflict"  # GitHub starts no pull_request run on such a head
     if not contexts or not contexts["nodes"]:
         return "none"
+    if contexts["totalCount"] > len(contexts["nodes"]):
+        # A failure on this page may have been re-run on a page not read.
+        return "unknown"
     found = [(check_name(n), _outcome(n)) for n in _latest(contexts["nodes"])]
     failed = {name for name, outcome in found if outcome == "failing"}
     if failed - {gate}:
         return "failing"
-    if contexts["totalCount"] > len(contexts["nodes"]):
-        return "unknown"
     if any(outcome == "pending" for _, outcome in found):
         return "pending"
     return "narrowed" if failed else "passing"

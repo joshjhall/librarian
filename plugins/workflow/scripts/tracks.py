@@ -28,7 +28,7 @@ import tracks_meta as tm
 import tracks_plan as tp
 import tracks_report as tr
 import tracks_store as ts
-from tracks_report import refs
+from tracks_render import refs
 
 # Lane trigger: another lane must have MORE than this many items queued.
 MIN_ITEMS = 3
