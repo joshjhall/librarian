@@ -205,7 +205,7 @@ base_for_new_ref() {
 # returns non-zero with the reason in $why when the range is undecidable.
 why=""
 changed_paths() {
-    local line lref lsha rref rsha base saw=0 out
+    local line lref lsha rref rsha base saw=0 out rewritten
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         read -r lref lsha rref rsha <<<"$line"
@@ -215,6 +215,7 @@ changed_paths() {
         fi
         [ "$lref" = "(delete)" ] && continue
         saw=1
+        rewritten=""
         if ! has_commit "$lsha"; then
             why="local sha $lsha is not a commit here"
             return 1
@@ -234,6 +235,7 @@ changed_paths() {
             else
                 # Rewritten push (rebase + force-push): rsha is the OLD tip on
                 # the OLD base, so rsha..lsha would carry main's commits too.
+                rewritten=1
                 base="$(base_for_new_ref "$lsha")" || {
                     why="non-fast-forward push of $rref has no resolvable base (set PREPUSH_BASE_REF)"
                     return 1
@@ -246,6 +248,12 @@ changed_paths() {
             why="git diff $base $lsha failed"
             return 1
         }
+        # A branch rewound to a commit its base already has: the remote's files do
+        # change, and this range cannot say which.
+        if [ -n "$rewritten" ] && [ -z "$out" ]; then
+            why="non-fast-forward push of $rref adds nothing to its base"
+            return 1
+        fi
         [ -z "$out" ] || command printf '%s\n' "$out" || {
             why="cannot write the change list"
             return 1

@@ -349,6 +349,27 @@ test_an_undecidable_selection_runs_full() {
     assert_full_run "$out" "cannot read the change list" "sort fails"
 }
 
+test_a_full_disk_runs_full() {
+    # A list that cannot be written must not read as an empty range either.
+    if [ ! -c /dev/full ]; then
+        skip_test "no /dev/full"
+        return
+    fi
+    local out d="$SANDBOX/fulldisk"
+    command mkdir -p "$d"
+    # A link, because the wrapper removes its list on exit.
+    command ln -sf /dev/full "$d/list"
+    command printf '#!/usr/bin/env bash\ncase "$*" in *prepush-changed*) echo "%s" ;; *) exec "%s" "$@" ;; esac\n' \
+        "$d/list" "$(command -v mktemp)" >"$d/mktemp"
+    # Reading /dev/full never ends. Read it as the empty file a full disk leaves.
+    command printf '#!/usr/bin/env bash\ncase "$*" in *"%s"*) exit 0 ;; *) exec "%s" "$@" ;; esac\n' \
+        "$d/list" "$(command -v awk)" >"$d/awk"
+    command chmod +x "$d/mktemp" "$d/awk"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+" PATH="$d:$PATH")"
+    assert_full_run "$out" "cannot write the change list" "the disk is full"
+}
+
 # rebase_fixture — main gains a commit touching tests/lib/ (shared plumbing that
 # forces the FULL suite), origin/main moves to it, and feature is rebased onto
 # it. Sets C_MAIN and C4R (the rebased feature tip). Rebuilt from C2 on every
@@ -414,6 +435,13 @@ test_rewritten_push_replaces_not_unions() {
     assert_contains "$out" "LIST:
 plugins/x.sh" "the rewritten tip's own path is listed"
     assert_not_contains "$out" "tests/y.sh" "a path only the old tip changed is NOT listed"
+}
+
+test_rewound_branch_runs_full() {
+    # The new tip is already in origin/main, so the range is empty, but the
+    # remote's files do change.
+    assert_full_run "$(wrap "refs/heads/feature $C1 refs/heads/feature $C4
+")" "non-fast-forward push of refs/heads/feature adds nothing to its base" "a branch rewound into its base"
 }
 
 test_non_ancestor_without_base_runs_full() {
@@ -733,6 +761,20 @@ test_lefthook_does_not_filter_paths() {
     assert_equals "NO-ENTRY" "$(hook_filters "$fx")" "a command, which lefthook skips on a deletion, is reported"
 }
 
+test_script_passes_everything_through() {
+    # The script lefthook runs, without lefthook, so CI checks it too.
+    local d="$SANDBOX/shim" remote rc
+    command mkdir -p "$d/bin"
+    command printf '#!/usr/bin/env bash\nprintf "%%s|%%s" "$1" "$(cat)" >"%s/got"\nexit 3\n' "$d" >"$d/bin/prepush-quality-gates.sh"
+    for remote in origin 'https://h/r?a=1&b=$HOME' 'x;true' "it's a"; do
+        command rm -f "$d/got"
+        rc=0
+        (cd "$d" && command printf 'refs' | "$REAL_BASH" "$REPO_ROOT/bin/lefthook/pre-push/quality-gates.sh" "$remote" url) >/dev/null 2>&1 || rc=$?
+        assert_equals "$remote|refs" "$(command cat "$d/got" 2>/dev/null)" "the wrapper gets the remote literally, and the refs on stdin: $remote"
+        assert_equals "3" "$rc" "and a red gate stays red: $remote"
+    done
+}
+
 test_real_lefthook_push() {
     # This repo's lefthook.yml and script, real pushes, a stub wrapper that fails.
     # Needs lefthook, so CI skips it.
@@ -807,6 +849,8 @@ run_test test_paths_that_start_the_suite "start: plugins/, tests/ and every full
 run_test test_paths_that_do_not_start_the_suite "start: docs/ and root config files do not"
 run_test test_a_new_full_suite_path_starts_the_suite "start: a new narrow.sh arm starts the suite with no second edit"
 run_test test_an_undecidable_selection_runs_full "start: an undecidable selection runs the full suite"
+run_test test_a_full_disk_runs_full "start: a change list that cannot be written runs the full suite"
+run_test test_rewound_branch_runs_full "rewound branch: an empty rewritten range runs the full suite"
 run_test test_rebased_force_push_diffs_from_merge_base "rebased force-push: the list is merge-base..local, not old-tip..local (#1318)"
 run_test test_rebase_past_a_stale_origin_main_only_widens "rebase past a stale origin/main: the list only widens"
 run_test test_rewritten_push_replaces_not_unions "rewritten push: the merge-base replaces the old tip, never unions with it"
@@ -827,6 +871,7 @@ run_test test_a_narrowed_push_waits_for_a_slot "slots: a narrowed push waits for
 run_test test_a_tree_changed_during_the_wait_is_not_recorded "record: none when the tree changed while waiting for a slot"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
 run_test test_lefthook_does_not_filter_paths "lefthook: no path filter on the hook, and it is a script"
+run_test test_script_passes_everything_through "lefthook: the script passes the remote, the refs and the exit code through"
 run_test test_real_lefthook_push "lefthook: a deletion-only push runs the hook; any remote arrives literally; red stays red (#1702)"
 run_test test_lefthook_shows_the_wait "slots: lefthook shows the waiting line at once"
 run_test test_wrapper_is_executable "the wrapper is executable"
