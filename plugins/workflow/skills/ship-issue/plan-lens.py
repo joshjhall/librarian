@@ -52,8 +52,10 @@ skill and all three parity gates depend on.
 
 Exit codes:
   0 = success (zero or more findings)
-  1 = usage error (missing argument) or file list not found
-  2 = required runtime absent (fail loud — never a silent "no findings")
+  1 = usage error (missing argument), file list not found, or a file list of the
+      wrong shape (a diff, or a line carrying a tab)
+  2 = required runtime absent, or the sizing engine failed or returned a record
+      that does not parse (fail loud — never a silent "no findings")
 """
 
 from __future__ import annotations
@@ -163,6 +165,28 @@ def read_estimates(path: str) -> dict[str, int]:
     return counts
 
 
+# The metrics record's width, and the columns scan_record() reads as integers:
+# total, production and units, then the four budgets. Mirrored in the bash fallback.
+RECORD_FIELDS = 13
+_COUNT_COLUMNS = (1, 2, 3)
+_BUDGET_COLUMNS = (7, 8, 9, 10)
+
+
+def record_is_valid(fields: list[str]) -> bool:
+    """Whether FIELDS is a metrics record scan_record() can read.
+
+    The width is EXACT: an extra field means a tab got into one of the others and
+    every later column has shifted. isascii() because isdigit() alone accepts
+    digits the bash twin's [0-9] does not. A budget may be negative: the engine
+    passes an override such as REVIEW_LOC_WARN=-1 through as given.
+    """
+    if len(fields) != RECORD_FIELDS:
+        return False
+    numbers = [fields[i] for i in _COUNT_COLUMNS]
+    numbers += [fields[i].removeprefix("-") for i in _BUDGET_COLUMNS]
+    return all(n.isascii() and n.isdigit() for n in numbers)
+
+
 def measure_all(file_list: str) -> list[list[str]]:
     """The 13-field metrics record per file, from sizing's measure mode.
 
@@ -193,13 +217,23 @@ def measure_all(file_list: str) -> list[list[str]]:
         sys.stderr.write(f"Error: plan-lens could not run the sizing engine: {exc}\n")
         raise SystemExit(2) from exc
 
+    # Every record is checked before main() emits a single row, so a bad one never
+    # leaves a partial report behind it.
     rows = []
     for line in out.split("\n"):
         if not line:
             continue
         fields = line.split("\t")
-        if len(fields) >= 13:
-            rows.append(fields)
+        if not record_is_valid(fields):
+            sys.stderr.write(
+                "Error: plan-lens: the sizing engine returned a record that does "
+                "not parse:\n"
+                f"  Offending record: {_strip_control(line)}\n"
+                f"  Expected {RECORD_FIELDS} tab-separated fields with numeric "
+                "counts. Nothing was sized.\n"
+            )
+            raise SystemExit(2)
+        rows.append(fields)
     return rows
 
 
@@ -234,7 +268,7 @@ def scan_record(fields: list[str], estimate: int, have_estimate: bool) -> None:
         s_bhigh,
         b_type,
         b_cat,
-    ) = fields[:13]
+    ) = fields
 
     total = int(s_total)
     production = int(s_production)
@@ -342,16 +376,20 @@ def scan_record(fields: list[str], estimate: int, have_estimate: bool) -> None:
 
 
 # --- input-shape guard (#816) -----------------------------------------------
-# Mirrors assert_file_list_shape() in the bash fallback. Same two checks, same
+# Mirrors assert_file_list_shape() in the bash fallback. Same checks, same
 # severities, same messages -- the two runtimes must agree on WHEN they fail or
 # their exit codes diverge under tests/validate-python-ports.sh parity. Both
 # write to stderr ONLY, so the stdout TSV that parity compares is untouched.
 #
-# Why the two differ in severity: a diff is an unambiguous wrong shape and its
-# silent-zero scan is exactly the #816 defect, so it is fatal. A list whose
+# Why the diff and nothing-resolves checks differ in severity: a diff is an
+# unambiguous wrong shape and its silent-zero scan is exactly the #816 defect, so
+# it is fatal. A list whose
 # paths do not resolve may be legitimate (a diff that only deletes files), and
 # an EMPTY list must stay silent -- tests/validate-prescans.sh pins that for
 # every pre-scan -- so that one warns and lets the scan proceed.
+#
+# A TAB is fatal too (#1639), and only here: this scanner re-reads its paths out
+# of a TSV record, where a tab in the path shifts every later column.
 def _strip_control(text: str) -> str:
     """TEXT with control characters removed (tab kept).
 
@@ -369,12 +407,15 @@ _DIFF_PREFIXES = ("diff --git ", "--- ", "+++ ", "@@ ")
 def assert_file_list_shape(
     paths: list[str], list_path: str, tool: str, planned: dict[str, int] | None = None
 ) -> int:
-    """Return 1 when PATHS is a diff (caller must exit), else 0. Warns on stderr
-    when nothing in a non-empty list resolves. A path with a positive estimate in
-    PLANNED resolves too: it is a planned new file, sized from that estimate."""
+    """Return 1 on a diff or a tab-carrying line (caller must exit), else 0.
+
+    Warns on stderr when nothing in a non-empty list resolves. A path with a
+    positive estimate in PLANNED resolves too: it is a planned new file, sized
+    from that estimate.
+    """
     total = 0
     resolved = 0
-    for line in paths:
+    for line_no, line in enumerate(paths, start=1):
         if not line:
             continue
         total += 1
@@ -391,6 +432,16 @@ def assert_file_list_shape(
                 + "\n  Refusing to scan: a diff matches no path, so this"
                 + " would emit nothing and exit 0, which reads as a clean"
                 + " scan.\n"
+            )
+            return 1
+        if "\t" in line:
+            sys.stderr.write(
+                f"Error: {tool}: line {line_no} of {list_path} contains a tab\n"
+                f"  Offending line: {_strip_control(line)}\n"
+                "  Expected one path per line, with no other columns -- did you "
+                "pass a TSV?\n"
+                "  Per-file estimates go in the second argument, as "
+                "added<TAB>path rows.\n"
             )
             return 1
         if os.path.exists(line) or (planned or {}).get(line, 0) > 0:

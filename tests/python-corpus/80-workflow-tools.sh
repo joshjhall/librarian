@@ -5,10 +5,10 @@
 # were never reached by the glob-driven corpus:
 #
 #   ship-issue/sizing.py             the review-lens size scanner
-#   ship-issue/plan-lens.py          the plan-lens projection scanner (#756)
 #   ship-issue/split-verify.py       proves a decomposition lost nothing
 #
-# The scripts/ tools moved to pytest (#1409, #1414) and need no fixture here.
+# The scripts/ tools and plan-lens.py moved to pytest (#1409, #1414, #1639) and
+# need no fixture here.
 #
 # Sourced by tests/coverage-python.sh, which creates WORKDIR and its EXIT trap
 # BEFORE this file. This fragment only BUILDS FIXTURES and exports the path-list
@@ -17,14 +17,13 @@
 # The fixture SHAPES are deliberately the ones the behavioral gates already
 # build — validate-sizing-scanner.sh's def-per-two-lines Python file and
 # `added<TAB>0<TAB>path` numstat row, validate-split-verify.sh's parse_*/render_all
-# original and its three splits, validate-plan-lens.sh's estimate sidecar. Same
-# shapes, not a second drifting set (#748 AC3): a corpus that invents its own
-# inputs stops resembling what the gates pin, and then measures code paths
+# original and its three splits. Same shapes, not a second
+# drifting set (#748 AC3): a corpus that invents its own inputs stops resembling what the gates pin, and then measures code paths
 # nothing asserts about.
 #
 # NOTE: unlike the tests/ fragments, nothing here asserts — coverage-python.sh is
 # a Codecov driver, not a test suite. The behavioural gates for these tools are
-# tests/validate-sizing-scanner.sh, tests/validate-plan-lens.sh and
+# tests/validate-sizing-scanner.sh and
 # tests/validate-split-verify.sh; this corpus is kept in lockstep with them.
 
 # The path-list / fixture-path variables below are the corpus's EXPORT surface:
@@ -50,14 +49,12 @@ _wf_make_py() {
 }
 
 # =============================================================================
-# sizing.py + plan-lens.py — the two size lenses
+# sizing.py — the review-lens size scanner
 # =============================================================================
 #
-# Three sizes so both lenses reach every disposition:
+# Three sizes so the lens reaches every disposition:
 #   OVER  (~640 LOC)  over the 500/700 py budget           -> flagged
-#   NEAR  (~320 LOC)  UNDER budget today                   -> plan-lens only:
-#                     silent for the review lens, but the row plan-lens exists
-#                     to produce once an estimate pushes it over
+#   NEAR  (~320 LOC)  UNDER budget                         -> silent
 #   SMALL (~20 LOC)   well under                           -> the early-return
 _wf_make_py "$WFDIR/over.py" 320
 _wf_make_py "$WFDIR/near.py" 160
@@ -99,12 +96,8 @@ SIZING_LIST="$WFDIR/sizing-list.txt"
     # skip arms, the same way the loop-port lists do.
     printf '\n'
     printf '%s\n' "$WFDIR/ghost-never-created.py"
-    # Planned NEW files (#1279): in measure mode a missing path is a zero-line
-    # record, so plan-lens reaches its new-file arm. ghost-never-created.py has
-    # an estimate over budget (the row), ghost-new-small.py one under it (the
-    # silent return), and a path with none hits the "not sized" note. A listed
-    # DIRECTORY exists but is not a file -> sizing's non-regular-path skip.
-    printf '%s\n' "$WFDIR/ghost-new-small.py"
+    # That ghost is a zero-line record in measure mode (#1279). A listed DIRECTORY
+    # exists but is not a file -> the non-regular-path skip.
     printf '%s\n' "$WFDIR/agents"
 } >"$SIZING_LIST"
 
@@ -138,30 +131,6 @@ printf '1\t0\t%s\n' "$WFDIR/over.py" >"$SIZING_NUMSTAT_TRIVIAL"
 # A numstat naming a file NOT in the scan list -> the unmatched-row arm.
 SIZING_NUMSTAT_ORPHAN="$WFDIR/numstat-orphan.txt"
 printf '50\t0\t%s\n' "$WFDIR/not-in-list.py" >"$SIZING_NUMSTAT_ORPHAN"
-
-# plan-lens estimate sidecar, `added<TAB>path` (one column fewer than numstat).
-# The load-bearing row is near.py: UNDER budget now, OVER once the estimate
-# lands. That projection is the row no other lens can produce (#756), so a
-# corpus without it measures plan-lens without touching its reason to exist.
-PLANLENS_EST_CROSS="$WFDIR/est-cross.txt"
-{
-    printf '400\t%s\n' "$WFDIR/near.py"
-    printf '200\t%s\n' "$WFDIR/agents/big-agent.md"
-    printf '900\t%s\n' "$WFDIR/ghost-never-created.py"
-    printf '100\t%s\n' "$WFDIR/ghost-new-small.py"
-} >"$PLANLENS_EST_CROSS"
-
-# An estimate that leaves everything comfortably under -> the no-row arm.
-PLANLENS_EST_SMALL="$WFDIR/est-small.txt"
-printf '5\t%s\n' "$WFDIR/small.py" >"$PLANLENS_EST_SMALL"
-
-# A malformed estimate row (no tab / non-numeric) -> the parse-skip arms.
-PLANLENS_EST_BAD="$WFDIR/est-bad.txt"
-{
-    printf 'not-a-number\t%s\n' "$WFDIR/near.py"
-    printf 'no-tab-at-all\n'
-    printf '\n'
-} >"$PLANLENS_EST_BAD"
 
 # =============================================================================
 # split-verify.py — <original> <post-split> [results...]
