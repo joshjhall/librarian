@@ -357,7 +357,9 @@ def test_only_an_author_who_can_push_picks_a_looser_lane(
     if not offline:
         facts = tracks.tm.from_file(plan.meta)
         monkeypatch.setattr(tracks.tm, "fetch", lambda *_: facts)
-        monkeypatch.setattr(tracks.tm, "issue_author", lambda *_: ("eve", trusted))
+        # The source gets the opposite answer, so asking about #11 fails here.
+        authors = {9: ("eve", trusted), 11: ("golem", not trusted)}
+        monkeypatch.setattr(tracks.tm, "issue_author", lambda _, n: authors[n])
     before = plan.path.read_bytes()
     got, out, err = plan.run("place", 9, "--after-source", *flags, meta=offline)
     assert got == rc
