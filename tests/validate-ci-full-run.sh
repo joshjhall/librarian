@@ -660,6 +660,17 @@ test_unknown_mergeability_is_not_a_conflict() {
     run_cfr --rerun-wait 240
     assert_exit 0 "$RC" "no run, MERGEABLE, then one registered: its verdict counts"
     assert_contains "$OUT" "run_id=300" "naming the run that registered between the two listings"
+    # ...and when it never becomes clear: only a conflict holds a found run back...
+    local word
+    for word in "UNKNOWN UNKNOWN" ERR; do
+        reset "[]"
+        command printf '%s\n' "$word" >"$SB/state/merge"
+        command printf '[%s]\n' "$(run_json 300 completed success pull_request 2026-12-07T11:00:00Z)" >"$SB/state/runs.next"
+        view_json completed success 2 >"$SB/state/view.300"
+        run_cfr --rerun-wait 240
+        assert_exit 0 "$RC" "no run, mergeability $word throughout, then one registered: its verdict counts"
+        assert_contains "$OUT" "run_id=300" "naming that run ($word)"
+    done
     # ...and that time is bounded.
     reset "[]"
     command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
