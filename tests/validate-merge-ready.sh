@@ -640,6 +640,8 @@ test_protocol_never_arms_past_the_check() {
     # back to the lock path, whose step 4 pushes.
     step="$(command sed -n '/^1\. \*\*Ask whether the forge serializes/,/^1\. \*\*Take the per-repo/p' "$f")"
     assert_contains "$step" '`gitlab-merge-train` it is a dead-end' "a failed train arm never reaches the rebase push"
+    # So the fallback must name the one queue it is for (#1620).
+    assert_contains "$step" 'reads back `armed=false` on `github-merge-queue`' "only a failed GitHub arm falls back to the lock path"
 }
 
 test_protocol_starts_the_review_without_waiting() {
