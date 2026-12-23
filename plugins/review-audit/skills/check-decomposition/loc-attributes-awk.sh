@@ -26,12 +26,12 @@ LOC_ATTR_AWK='
 # ATTR_TOKEN_LIMIT in the .py primaries, which carries the reasoning.
 function attr_token_limit() { return 10000 }
 # args_end: length of the parenthesized argument list S opens with, or 0 when it
-# does not close on this line, or not within the token limit. The awk half of
-# args_end() in the .py primaries. A run of # is a token with or without the
+# does not close on this line, or not within args_left tokens, which the caller
+# sets and this counts down. The awk half of args_end() in the .py primaries. A run of # is a token with or without the
 # quote after it, or a long one takes quadratic time (#1635).
-function args_end(s,   at, depth, tok, closer, n, left) {
-    at = 0; depth = 0; left = attr_token_limit()
-    while (left-- > 0 && match(s, /#+"?|\/\*|"([^"\\]|\\.)*"|[()"]/)) {
+function args_end(s,   at, depth, tok, closer, n) {
+    at = 0; depth = 0
+    while (args_left-- > 0 && match(s, /#+"?|\/\*|"([^"\\]|\\.)*"|[()"]/)) {
         tok = substr(s, RSTART, RLENGTH)
         at += RSTART + RLENGTH - 1
         s = substr(s, RSTART + RLENGTH)
@@ -52,10 +52,10 @@ function args_end(s,   at, depth, tok, closer, n, left) {
 # dropped (#1587). The awk half of bare_attributes() in the .py primaries,
 # which carries the reasoning. Every function that matches a Swift
 # attribute calls it, so no caller has to.
-function bare_attributes(line, lang,   out, tok, n, left) {
+function bare_attributes(line, lang,   out, tok, n) {
     if (lang != "swift" || !index(line, "@")) return line
-    out = ""; left = attr_token_limit()
-    while (left-- > 0 && match(line, /^[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*/)) {
+    out = ""; args_left = attr_token_limit()
+    while (args_left-- > 0 && match(line, /^[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*/)) {
         tok = substr(line, 1, RLENGTH)
         out = out tok
         line = substr(line, RLENGTH + 1)

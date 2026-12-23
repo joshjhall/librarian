@@ -113,33 +113,35 @@ STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
 ATTR_GAP_RE = re.compile(r"[ \t]*/\*.*?\*/")
 
 
-def args_end(text: str) -> int:
+def args_end(text: str, left: int) -> tuple[int, int]:
     """Length of the parenthesized argument list TEXT opens with, or 0 when it
-    does not close on this line, or not within ATTR_TOKEN_LIMIT. A string, a raw
-    string (`#"a 5" b"#`) or a block comment is skipped whole, so a parenthesis
-    or quote inside it does not count; one left open makes the rest unreadable."""
+    does not close on this line, or not within LEFT tokens. Also how many of
+    those remain. A string, a raw string (`#"a 5" b"#`) or a block comment is
+    skipped whole, so a parenthesis or quote inside it does not count; one left
+    open makes the rest unreadable."""
     depth = at = 0
-    for _ in range(ATTR_TOKEN_LIMIT):
+    while left > 0:
+        left -= 1
         m = ATTR_ARG_RE.search(text, at)
         if m is None:
             break
         tok = m.group(0)
         at = m.end()
         if tok == '"':
-            return 0
+            return 0, left
         if tok == "/*" or (tok[0] == "#" and tok[-1] == '"'):
             closer = "*/" if tok == "/*" else '"' + tok[:-1]
             at = text.find(closer, at)
             if at < 0:
-                return 0
+                return 0, left
             at += len(closer)
         elif tok == "(":
             depth += 1
         elif tok == ")":
             depth -= 1
             if depth == 0:
-                return at
-    return 0
+                return at, left
+    return 0, left
 
 
 def bare_attributes(line: str, lang: str) -> str:
@@ -155,7 +157,9 @@ def bare_attributes(line: str, lang: str) -> str:
     if lang != "swift" or "@" not in line:
         return line
     out = ""
-    for _ in range(ATTR_TOKEN_LIMIT):
+    left = ATTR_TOKEN_LIMIT
+    while left > 0:
+        left -= 1
         m = ATTR_WORD_RE.match(line)
         if m is None:
             break
@@ -163,7 +167,7 @@ def bare_attributes(line: str, lang: str) -> str:
         line = line[m.end() :]
         if "@" not in m.group(0) or not line.startswith("("):
             continue
-        end = args_end(line)
+        end, left = args_end(line, left)
         if not end:
             break
         out += " "

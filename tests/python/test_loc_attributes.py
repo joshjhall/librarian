@@ -36,7 +36,7 @@ def la(request) -> ModuleType:
     ],
 )
 def test_args_end(la: ModuleType, text: str, want: int) -> None:
-    assert la.args_end(text) == want
+    assert la.args_end(text, la.ATTR_TOKEN_LIMIT)[0] == want
 
 
 @pytest.mark.parametrize(
@@ -277,7 +277,7 @@ def test_args_end_reads_a_long_hash_run_in_linear_time(la: ModuleType) -> None:
     # at this length (#1635).
     text = "(" + "#" * 200_000 + ")"
     start = time.perf_counter()
-    assert la.args_end(text) == len(text)
+    assert la.args_end(text, 3) == (len(text), 0)
     assert time.perf_counter() - start < 3
 
 
@@ -299,8 +299,11 @@ def test_token_limit(la: ModuleType) -> None:
     lines += ["  #[b(", "()" * pairs + ")] fn u()"]
     assert la.read_attributes(lines, "rs", None)[1] == {4: 3}
 
-    text = "(" + "()" * (la.ATTR_TOKEN_LIMIT // 2 - 1) + ")"
-    assert la.args_end(text) == len(text)
-    assert la.args_end("(()" + text[1:]) == 0
+    assert la.args_end("(()) tail", 4) == (4, 0)
+    assert la.args_end("(()) tail", 3) == (0, 0)
     line = "@A " * la.ATTR_TOKEN_LIMIT + "@B(1)"
     assert la.bare_attributes(line, "swift") == line
+    # All the attributes on a line share one limit.
+    args = "(" + "()" * (la.ATTR_TOKEN_LIMIT // 4) + ")"
+    line = f"@A{args} @B{args} func t()"
+    assert la.bare_attributes(line, "swift") == f"@A  @B{args} func t()"

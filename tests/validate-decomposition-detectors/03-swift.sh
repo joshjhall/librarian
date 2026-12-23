@@ -350,7 +350,7 @@ EOF_CASES
 # An item on the line that CLOSES a multi-line attribute (#1612), or on a later line
 # (#1629). The Rust rows, and why this went wrong, are in 04-rust.sh.
 test_swift_item_on_the_line_closing_an_attribute() {
-    local f label units words pairs
+    local f label units words attrs pairs
     assert_closing_line_rows <<'EOF'
 swift|@Test marks the item on its closing line|2|3|@Test(\n    "n"\n) func t() {\n    y()\n}
 swift|@Test closing on an indented line marks its item|2|3|@Test("n",\n      .tags(.x)) func t() {\n    y()\n}
@@ -389,15 +389,19 @@ EOF
 
     # The token limit on a one-line attribute is the same in both runtimes. Over
     # it the arguments are not read, so t is not a unit.
-    while IFS='|' read -r label units words pairs; do
-        command printf '%s@B(%s) func t() {\n}\nfunc b() {\n}\n' \
-            "$(repeat_text "$words" '@A ')" "$(repeat_text "$pairs" '()')" >"$f"
+    # One line has one limit, however many attributes share it.
+    while IFS='|' read -r label units words attrs pairs; do
+        command printf '%s%sfunc t() {\n}\nfunc b() {\n}\n' \
+            "$(repeat_text "$words" '@A ')" \
+            "$(repeat_text "$attrs" "@B($(repeat_text "$pairs" '()')) ")" >"$f"
         assert_fires "$(list_of "$f")" file-length "$units top-level units" \
             "swift: $label (#1636)" DECOMP_LOC_WARN=1
     done <<'EOF'
-arguments at the token limit|2|0|4999
-arguments over the token limit|1|0|5000
-attributes at the token limit|2|9999|1
-attributes over the token limit|1|10000|1
+arguments at the token limit|2|0|1|4998
+arguments over the token limit|1|0|1|4999
+attributes at the token limit|2|9995|1|1
+attributes over the token limit|1|9996|1|1
+two argument lists within the token limit|2|0|2|2490
+two argument lists over the token limit|1|0|2|2600
 EOF
 }
