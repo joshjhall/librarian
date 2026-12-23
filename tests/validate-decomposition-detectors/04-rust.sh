@@ -687,6 +687,9 @@ test before a nested any|#[cfg(all(test, any(unix, windows)))]
 test after three nested levels|#[cfg(all(any(all(not(a), b), c), test))]
 test beside a string argument|#[cfg(all(feature = "a),(b", test))]
 test beside a string with an escaped quote|#[cfg(all(feature = "a\\"),(", test))]
+test after target_os|#[cfg(all(target_os = "linux", test))]
+test after each prefix of test|#[cfg(all(t, te, tes, test))]
+test after an argument that starts with test|#[cfg(all(test_utils, test))]
 test twice in all|#[cfg(all(test, test))]
 test in all with blanks inside the brackets|#[cfg( all( unix, test ) )]
 test in all before another cfg|#[cfg(all(test, unix))] #[cfg(unix)]
@@ -711,6 +714,7 @@ a feature named test|#[cfg(all(unix, feature = "test"))]
 test inside a string|#[cfg(all(unix, feature = "a, test, b"))]
 an argument that starts with test|#[cfg(all(unix, test_utils))]
 an argument that ends with test|#[cfg(all(unix, a_test))]
+test after four nested levels, a known limit|#[cfg(all(any(all(any(not(a), b), c), d), test))]
 EOF
 
     # A marker wrapped over lines is folded onto its closing line, then read the same.
