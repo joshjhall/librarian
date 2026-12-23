@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# bin/prepush-slots.sh — at most N pre-push suites at once on a host (#1604).
+#
+# What is pinned, most of it through the real bin/prepush-quality-gates.sh with
+# the suite replaced by a stub (PREPUSH_RUN_ALL):
+#   - concurrent pushes never run more than N suites, and every suite runs
+#   - a slot left by a SIGKILLed push, or whose pid was reused, is reclaimed
+#   - a slot that changed hands while being reclaimed is left alone
+#   - a wait that runs out, or an unusable slot directory, still runs the suite
+#   - a push on an idle host takes a slot without waiting and leaves none behind
+#
+# Every case uses its own slot directory, never the host's real one: this suite
+# itself runs inside a pre-push that holds a slot there.
+#
+# Pure bash + coreutils + ps; bash-3.2 clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+WRAPPER="$REPO_ROOT/bin/prepush-quality-gates.sh"
+REAL_BASH="$(command -v bash)"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+# shellcheck source=bin/prepush-slots.sh
+source "$REPO_ROOT/bin/prepush-slots.sh"
+
+test_suite "pre-push slots (#1604)"
+
+unset LIBRARIAN_PREPUSH_SLOTS LIBRARIAN_PREPUSH_SLOT_WAIT LIBRARIAN_PREPUSH_SLOT_DIR \
+    LIBRARIAN_PREPUSH_SERIAL
+
+SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-slots-test.XXXXXX")"
+HELPERS=""
+cleanup() {
+    # shellcheck disable=SC2086  # a list of pids
+    [ -z "$HELPERS" ] || { kill -KILL $HELPERS && wait $HELPERS; } 2>/dev/null || :
+    command rm -rf "$SANDBOX"
+}
+trap cleanup EXIT
+
+# The stub suite: note how many suites are running, then hold for a moment.
+# MEET=<n> holds until n are running at once (or 20 s), so that "they overlap"
+# does not depend on the machine's speed. HOLD=1 holds until killed.
+STUB="$SANDBOX/run-all-stub.sh"
+cat >"$STUB" <<'STUB_EOF'
+#!/usr/bin/env bash
+count() { set -- "$RUNS"/running.*; [ -e "$1" ] && echo "$#" || echo 0; }
+: >"$RUNS/running.$$"
+echo "$$" >"$RUNS/stub-pid"
+count >>"$RUNS/seen"
+if [ -n "${HOLD:-}" ]; then
+    exec sleep 60
+fi
+i=0
+while [ -n "${MEET:-}" ] && [ "$i" -lt 200 ] && [ ! -e "$RUNS/met" ]; do
+    [ "$(count)" -lt "$MEET" ] || : >"$RUNS/met"
+    sleep 0.1
+    i=$((i + 1))
+done
+[ -n "${MEET:-}" ] || sleep 0.5
+count >>"$RUNS/seen"
+rm -f "$RUNS/running.$$"
+echo ran >>"$RUNS/ran"
+exit "${STUB_RC:-0}"
+STUB_EOF
+
+# fresh <name> — an empty slot directory ($D) and stub log directory ($RUNS).
+fresh() {
+    D="$SANDBOX/$1/slots"
+    RUNS="$SANDBOX/$1/runs"
+    command mkdir -p "$D" "$RUNS"
+    export RUNS
+}
+
+# push [VAR=value...] — one push through the real wrapper. FULL skips the range
+# computation, and no remote name means nothing is recorded. The wait is short of
+# the default so that a slot which is never freed fails a case, not stalls it.
+push() {
+    env LIBRARIAN_PREPUSH_FULL=1 LIBRARIAN_PREPUSH_SLOT_WAIT=60 PREPUSH_RUN_ALL="$STUB" LIBRARIAN_PREPUSH_SLOT_DIR="$D" \
+        "$@" "$REAL_BASH" "$WRAPPER" </dev/null 2>&1
+}
+
+# pushes <count> [VAR=value...] — that many at once; wait for all of them.
+pushes() {
+    local n="$1" i=0 pids=""
+    shift
+    while [ "$i" -lt "$n" ]; do
+        push "$@" >"$RUNS/out.$i" &
+        pids="$pids $!"
+        i=$((i + 1))
+    done
+    for i in $pids; do wait "$i" || :; done
+}
+
+most_at_once() { command sort -n "$RUNS/seen" | command tail -n 1; }
+suites_run() { command wc -l <"$RUNS/ran" | command tr -d ' '; }
+
+# live_holder — set $LIVE to the pid of a process that looks like the hook.
+live_holder() {
+    "$REAL_BASH" -c 'exec -a prepush-quality-gates.sh sleep 120' >/dev/null 2>&1 &
+    LIVE=$!
+    HELPERS="$HELPERS $LIVE"
+    local i=0
+    while [ "$i" -lt 100 ]; do
+        case "$(command ps -ww -o args= -p "$LIVE")" in prepush-quality-gates*) return 0 ;; esac
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    fail_test "the fake holder never started"
+}
+
+# dead_pid — set $DEAD to a pid that has just exited.
+dead_pid() {
+    command true &
+    DEAD=$!
+    wait "$DEAD" || :
+}
+
+test_no_more_than_n_run_at_once() {
+    fresh cap
+    pushes 6 LIBRARIAN_PREPUSH_SLOTS=2
+    assert_equals "6" "$(suites_run)" "every push ran its suite"
+    assert_true "[ $(most_at_once) -le 2 ]" "never more than 2 at once (saw $(most_at_once))"
+    assert_contains "$(command cat "$RUNS"/out.*)" "waiting for a pre-push slot, 2 of 2 in use" \
+        "a push that waits says so"
+    assert_contains "$(command cat "$RUNS"/out.*)" "got a pre-push slot after" "and says when it is over"
+    assert_equals "" "$(command ls -A "$D")" "no slot is left behind"
+}
+
+test_without_the_cap_they_overlap() {
+    # The control: the same pushes do overlap when nothing stops them.
+    fresh control
+    pushes 4 LIBRARIAN_PREPUSH_SLOTS=0 MEET=4
+    assert_equals "4" "$(most_at_once)" "LIBRARIAN_PREPUSH_SLOTS=0 lets all 4 run at once"
+}
+
+test_a_killed_push_frees_its_slot() {
+    local hook i=0 out
+    fresh killed
+    # Not through push(): $! must be the hook itself. TMPDIR, because a SIGKILLed
+    # hook cannot remove its own temp file.
+    TMPDIR="$SANDBOX" LIBRARIAN_PREPUSH_FULL=1 PREPUSH_RUN_ALL="$STUB" LIBRARIAN_PREPUSH_SLOT_DIR="$D" \
+        LIBRARIAN_PREPUSH_SLOTS=1 HOLD=1 "$REAL_BASH" "$WRAPPER" </dev/null >/dev/null 2>&1 &
+    hook=$!
+    while [ ! -s "$RUNS/stub-pid" ] && [ "$i" -lt 200 ]; do
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    HELPERS="$HELPERS $(command cat "$RUNS/stub-pid")"
+    assert_equals "$hook" "$(command readlink "$D/slot.0")" "the running push holds the slot"
+    kill -KILL "$hook"
+    wait "$hook" 2>/dev/null || :
+    assert_equals "$hook" "$(command readlink "$D/slot.0")" "SIGKILL leaves the slot behind"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)"
+    assert_contains "$out" "reclaimed a pre-push slot left by pid $hook" "the next push reclaims it"
+    assert_not_contains "$out" "waiting for" "without waiting"
+    assert_equals "1" "$(suites_run)" "and runs"
+}
+
+test_a_reused_pid_does_not_hold_a_slot() {
+    local other
+    fresh reused
+    command sleep 120 >/dev/null 2>&1 &
+    other=$!
+    HELPERS="$HELPERS $other"
+    command ln -s "$other" "$D/slot.0"
+    assert_contains "$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)" \
+        "reclaimed a pre-push slot left by pid $other" \
+        "a live pid that is not a pre-push hook is stale"
+}
+
+test_waiters_share_one_reclaimed_slot() {
+    fresh stampede
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    pushes 5 LIBRARIAN_PREPUSH_SLOTS=1
+    assert_equals "5" "$(suites_run)" "every push ran"
+    assert_equals "1" "$(most_at_once)" "one at a time, though all of them saw the dead holder"
+}
+
+test_a_slot_that_changed_hands_is_kept() {
+    local kept
+    fresh handover
+    live_holder
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    kept="$(
+        # The first look finds the holder dead. Before the second, another push
+        # reclaims the slot and takes it.
+        looks=0
+        _prepush_holder_alive() {
+            looks=$((looks + 1))
+            [ "$looks" -eq 1 ] || { [ "$1" = "$LIVE" ] && return 0 || return 1; }
+            command rm -f "$D/slot.0"
+            command ln -s "$LIVE" "$D/slot.0"
+            return 1
+        }
+        _prepush_reclaim "$D/slot.0"
+        command readlink "$D/slot.0"
+    )"
+    assert_equals "$LIVE" "$kept" "the new holder keeps its slot"
+}
+
+test_an_abandoned_guard_is_cleared() {
+    fresh guard
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    command ln -s "$DEAD" "$D/reclaim"
+    assert_contains "$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=10)" \
+        "reclaimed a pre-push slot" "a guard left by a dead push does not block reclaiming"
+}
+
+test_a_live_guard_is_respected() {
+    fresh busy
+    live_holder
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    command ln -s "$LIVE" "$D/reclaim"
+    _prepush_reclaim "$D/slot.0"
+    assert_equals "$LIVE" "$(command readlink "$D/reclaim")" "the guard of a push still reclaiming is kept"
+    assert_equals "$DEAD" "$(command readlink "$D/slot.0")" "and the slot is left to that push"
+}
+
+test_release_only_frees_its_own_slot() {
+    local rc=0
+    fresh release
+    live_holder
+    prepush_slot_release || rc=$?
+    assert_equals "0" "$rc" "releasing with none held is fine"
+    LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1 prepush_slot_take
+    assert_equals "$$" "$(command readlink "$D/slot.0")" "the slot is ours"
+    command ln -sfn "$LIVE" "$D/slot.0"
+    prepush_slot_release
+    assert_equals "$LIVE" "$(command readlink "$D/slot.0")" "a slot that is no longer ours is kept"
+    prepush_slot_release || rc=$?
+    assert_equals "0" "$rc" "releasing twice is fine"
+}
+
+test_the_slot_is_freed_when_the_suite_ends() {
+    # Not when the hook exits: recording the pass comes in between, and pushes.
+    local body
+    fresh ends
+    body="$(command sed -n '/^run_suite() {/,/^}/p' "$WRAPPER")"
+    assert_contains "$body" "prepush_slot_take" "run_suite was found in the hook"
+    assert_equals "3 free" "$(
+        eval "$body"
+        # shellcheck disable=SC2034  # read by run_suite
+        RUN_ALL="$STUB" mode="" skip_log=""
+        export STUB_RC=3 LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1
+        rc=0
+        run_suite || rc=$?
+        [ -L "$D/slot.0" ] && echo "$rc held" || echo "$rc free"
+    )" "run_suite returns the suite's status with the slot already free"
+}
+
+test_a_wait_that_runs_out_still_runs() {
+    local out rc=0
+    fresh timeout
+    live_holder
+    command ln -s "$LIVE" "$D/slot.0"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=1 STUB_RC=3)" || rc=$?
+    assert_contains "$out" "no pre-push slot after" "it says the wait ran out"
+    assert_contains "$out" "running anyway" "and that the suite runs"
+    assert_equals "1" "$(suites_run)" "the suite ran"
+    assert_equals "3" "$rc" "and its status is the hook's"
+    assert_equals "$LIVE" "$(command readlink "$D/slot.0")" "the holder keeps its slot"
+}
+
+test_an_unusable_directory_still_runs() {
+    local out
+    fresh unusable
+    command rmdir "$D"
+    : >"$D"
+    out="$(push)"
+    assert_contains "$out" "cannot use the slot directory $D" "a file in its place is reported"
+    command rm -f "$D"
+    command ln -s "$RUNS" "$D"
+    out="$(push)"
+    assert_contains "$out" "cannot use the slot directory $D" "so is a symlink, which someone else could aim"
+    assert_equals "2" "$(suites_run)" "the suite ran both times"
+}
+
+test_an_idle_push_does_not_wait() {
+    local out rc=0
+    fresh idle
+    out="$(push STUB_RC=1)" || rc=$?
+    assert_not_contains "$out" "slot" "nothing is said about slots"
+    assert_equals "1" "$rc" "a red suite is still red"
+    assert_equals "" "$(command ls -A "$D")" "and its slot is freed"
+}
+
+# default_slots <cores> — how many slots a push sees with nothing configured.
+default_slots() {
+    (
+        eval "_prepush_cores() { command printf '%s' '$1'; }"
+        LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOT_WAIT=0
+        n=0
+        while [ "$n" -lt 20 ]; do
+            _PREPUSH_SLOT=""
+            prepush_slot_take >/dev/null
+            [ -n "$_PREPUSH_SLOT" ] || break
+            command ln -sfn "$LIVE" "$_PREPUSH_SLOT"
+            n=$((n + 1))
+        done
+        command rm -f "$D"/slot.*
+        command printf '%s' "$n"
+    )
+}
+
+test_the_default_is_a_quarter_of_the_cores() {
+    fresh default
+    live_holder
+    assert_equals "2" "$(default_slots 10)" "10 cores: 2"
+    assert_equals "4" "$(default_slots 16)" "16 cores: 4"
+    assert_equals "1" "$(default_slots 2)" "2 cores: still 1"
+    assert_true "[ $(_prepush_cores) -ge 1 ]" "the real core count is a number"
+}
+
+test_a_bad_setting_is_reported() {
+    local out
+    fresh bad
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=two LIBRARIAN_PREPUSH_SLOT_WAIT=-5)"
+    assert_contains "$out" "LIBRARIAN_PREPUSH_SLOTS=two is not a usable number" "slots"
+    assert_contains "$out" "LIBRARIAN_PREPUSH_SLOT_WAIT=-5 is not a usable number, using 600" "wait"
+    assert_equals "1" "$(suites_run)" "and the suite runs"
+}
+
+run_test test_no_more_than_n_run_at_once "concurrent pushes: at most N suites at once"
+run_test test_without_the_cap_they_overlap "control: with the cap off they overlap"
+run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed"
+run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
+run_test test_waiters_share_one_reclaimed_slot "several waiters, one stale slot: still one at a time"
+run_test test_a_slot_that_changed_hands_is_kept "a slot that changed hands is not removed"
+run_test test_an_abandoned_guard_is_cleared "an abandoned reclaim guard is cleared"
+run_test test_a_live_guard_is_respected "a reclaim guard whose holder is alive is kept"
+run_test test_release_only_frees_its_own_slot "release frees only its own slot, and is safe to repeat"
+run_test test_the_slot_is_freed_when_the_suite_ends "the slot is freed when the suite ends, before recording"
+run_test test_a_wait_that_runs_out_still_runs "a wait that runs out runs the suite and says so"
+run_test test_an_unusable_directory_still_runs "an unusable slot directory runs the suite and says so"
+run_test test_an_idle_push_does_not_wait "an idle push neither waits nor leaves a slot"
+run_test test_the_default_is_a_quarter_of_the_cores "the default is a quarter of the cores, at least 1"
+run_test test_a_bad_setting_is_reported "a bad setting is reported and replaced"
+
+generate_report

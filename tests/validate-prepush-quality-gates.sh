@@ -42,6 +42,10 @@ source "$SCRIPT_DIR/lib/harness.sh"
 
 test_suite "pre-push quality-gates wrapper (#1020)"
 
+# This suite runs inside a pre-push that already holds one of the host's slots, so
+# it must not wait for another (#1604). validate-prepush-slots.sh covers them.
+export LIBRARIAN_PREPUSH_SLOTS=0
+
 ZERO40="0000000000000000000000000000000000000000"
 
 SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-wrapper-test.XXXXXX")"
@@ -59,7 +63,8 @@ command mkdir -p "$R/bin"
 env "${GIT_SCRUB[@]/#/-u}" git init -q -b main "$R" 2>/dev/null ||
     env "${GIT_SCRUB[@]/#/-u}" git init -q "$R"
 g checkout -q -B main
-command cp "$WRAPPER" "$GUARD" "$REPO_ROOT/bin/prepush-record.sh" "$REPO_ROOT/bin/bounded-run.sh" "$R/bin/"
+command cp "$WRAPPER" "$GUARD" "$REPO_ROOT/bin/prepush-record.sh" "$REPO_ROOT/bin/bounded-run.sh" \
+    "$REPO_ROOT/bin/prepush-slots.sh" "$R/bin/"
 echo a >"$R/a.txt"
 g add -A && g commit -qm c1
 C1="$(g rev-parse HEAD)"

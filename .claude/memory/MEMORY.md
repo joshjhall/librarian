@@ -90,8 +90,8 @@
 - [Poll pattern matches its own process](poll-pattern-matches-its-own-process.md) — `pgrep -f` in a wait-loop matches the waiter itself
 - [Slow under load is not wedged](slow-under-load-is-not-wedged.md) — check for an advancing child and real memory pressure first
 - [Confirm PID ownership before killing](confirm-pid-ownership-before-killing.md) — never `pkill -f` a shared script name; a PID may be a peer golem's
-- [A hanging push is the pre-push suite](push-hang-is-the-prepush-suite.md) — ~460s of pre-push gates; budget 10 min, never --no-verify
-- [Pre-push already runs the suite](prepush-hook-already-runs-the-suite.md) — run the targeted gate, not the suite; budget the push
+- [A hanging push is the pre-push suite](push-hang-is-the-prepush-suite.md) — minutes of gates, plus a possible slot wait; push in the background, never --no-verify
+- [Pre-push already runs the suite](prepush-hook-already-runs-the-suite.md) — run the targeted gate, not the suite; push in the background
 - [Scratch file under memory fails the push](scratch-file-under-memory-fails-the-push.md) — rumdl lints `.claude/memory/`; keep scratch prose out, at a non-shared path
 - [Adding a memory bumps the OKF baseline](adding-a-memory-bumps-the-okf-baseline.md) — only a MALFORMED memory raises a count; write the frontmatter right
 - [Staged-tree checks need checkout-index](staged-tree-checks-need-checkout-index.md) — a pre-commit guard must check the INDEX (checkout-index), not the worktree
