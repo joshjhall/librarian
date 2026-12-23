@@ -655,50 +655,13 @@ marks the next unit after an attribute with arguments|1|@available(iOS 17, *) @T
 EOF
 }
 
-# An item on the line that CLOSES a multi-line attribute (#1612). That line was
-# not a unit header, so the item was absorbed into the unit before it and a
-# waiting test attribute marked the next, production, unit.
-#
-# Each case sits between two three-line production functions. EXCLUDED is the
-# item's own lines when it is a test, plus the attribute's for a Rust
-# `#[cfg(test)]`, whose region starts where the folded attributes open.
+# An item on the line that CLOSES a multi-line attribute (#1612), or on a later line
+# (#1629). A closing line was not a unit header, so the item was absorbed into the
+# unit before it and a waiting test attribute marked the next, production, unit.
+# The Swift rows are in 03-swift.sh; assert_closing_line_rows() says what a row is.
 test_item_on_the_line_closing_an_attribute() {
-    local d ext fn label units excluded between f list
-    d="$(fresh_dir)"
-    while IFS='|' read -r ext label units excluded between; do
-        f="$d/closing.$ext"
-        fn=func
-        [ "$ext" = rs ] && fn=fn
-        command printf '%s a() {\n    x()\n}\n%b\n%s b() {\n    z()\n}\n' "$fn" "$between" "$fn" >"$f"
-        list="$(list_of "$f")"
-        assert_fires "$list" file-length "$units top-level units" \
-            "$ext: $label: unit count (#1612)" DECOMP_LOC_WARN=1
-        assert_fires "$list" file-length "$excluded test-excluded" \
-            "$ext: $label: test exclusion (#1612)" DECOMP_LOC_WARN=1
-    done <<'EOF'
-swift|@Test marks the item on its closing line|2|3|@Test(\n    "n"\n) func t() {\n    y()\n}
-swift|@Test closing on an indented line marks its item|2|3|@Test("n",\n      .tags(.x)) func t() {\n    y()\n}
-swift|@Test with unindented arguments marks its item|2|3|@Test(\n"n"\n) func t() {\n    y()\n}
-swift|@Test before a wrapped attribute marks the item|2|3|@Test @available(\n    iOS 17, *\n) func t() {\n    y()\n}
-swift|@Test on the closing line marks its item|2|3|@available(\n    iOS 17, *\n) @Test func t() {\n    y()\n}
-swift|@Test with two wrapped attributes marks the item|2|3|@Test(\n    "n"\n) @available(\n    iOS 17, *\n) func t() {\n    y()\n}
-swift|@Test with a closer in a string and a comment marks its item|2|3|@Test(\n    "a ) b", // see )\n    /* ) */ .x\n) func t() {\n    y()\n}
-swift|@Test with a multi-line string marks its item|2|3|@Test("""\n    a ) "b"\n    """) func t() {\n    y()\n}
-swift|@Test with an extended string marks its item|2|3|@Test(\n    #"a " )"#\n) func t() {\n    y()\n}
-swift|@Test with an extended multi-line string marks its item|2|3|@Test(#"""\n    a )"""\n    """#) func t() {\n    y()\n}
-swift|an XCTest function on the closing line is a test|2|3|@available(\n    iOS 17, *\n) func testIt() {\n    y()\n}
-swift|@available on a struct is a production unit|3|0|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
-swift|a modifier before a wrapped attribute is a production unit|3|0|public @available(\n    iOS 17, *\n) final class Foo {\n    y()\n}
-swift|@Test above a wrapped attribute with unindented arguments marks the item|2|3|@Test\n@available(\niOS 17, *\n) func t() {\n    y()\n}
-swift|@Test above an unindented wrapped attribute with its item on the next line is unchanged|3|0|@Test\n@available(\niOS 17, *\n)\nfunc t() {\n    y()\n}
-swift|@Test on a non-unit item marks nothing after it|2|0|@Test(\n    "n"\n) nonisolated func t() {\n    y()\n}
-swift|@Test with its item on the next line is unchanged|2|3|@Test(\n    "n"\n)\nfunc t() {\n    y()\n}
-swift|@Test with a comment after its closer is unchanged|2|3|@Test(\n    "n"\n) // why\nfunc t() {\n    y()\n}
-swift|@Test with a comment before its item marks it|2|3|@Test(\n    "n"\n) /* a */ /* b */ func t() {\n    y()\n}
-swift|a header ends an attribute that never closes|3|3|@A(\nfunc c() {\n}\n@Test(\n    "n"\n) func t() {\n    y()\n}
-swift|@Test marks an item that wraps its own parameters|2|5|@Test(\n    "n"\n) func t(\n    a: Int\n) {\n    y()\n}
-swift|a commented-out attribute does not hide the next one|2|3|/*\n@Test(\n*/\n@Test(\n    "n"\n) func t() {\n    y()\n}
-swift|an attribute that never closes loses no later unit|3|0|@available(\nstruct Foo {\n    y()\n}
+    local f pairs units
+    assert_closing_line_rows <<'EOF'
 rs|cfg(test) marks the item on the closing line|2|5|#[cfg(test)] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
 rs|test marks the item on the closing line|2|3|#[test] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
 rs|test above a wrapped attribute with unindented arguments marks the item|2|3|#[test]\n#[allow(\ndead_code\n)] fn t() {\n    y();\n}
@@ -719,20 +682,32 @@ rs|cfg_attr is a production unit|3|0|#[cfg_attr(\n    unix,\n    inline\n)] fn t
 rs|cfg(test) on an import marks nothing after it|2|0|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;
 rs|cfg(test) on a macro block marks that block only|2|5|#[cfg(test)] #[allow(\n    unused\n)] proptest! {\n    y();\n}
 rs|a wrapped attribute with its item on the next line is unchanged|2|6|#[cfg(test)] #[allow(\n    dead_code\n)]\nfn t() {\n    y();\n}
+rs|test above an unindented wrapped attribute marks the item on the next line|2|3|#[test]\n#[allow(\ndead_code\n)]\nfn t() {\n    y();\n}
+rs|test above a wrapped attribute closing after unindented text marks the item on the next line|2|3|#[test]\n#[allow(\ndead_code)]\nfn t() {\n    y();\n}
+rs|cfg(test) above an unindented wrapped attribute marks the item on the next line|2|7|#[cfg(test)]\n#[allow(\ndead_code\n)]\nfn t() {\n    y();\n}
+rs|test above an unindented wrapped attribute on an import marks nothing after it|2|0|#[test]\n#[allow(\nunused\n)]\nuse std::fmt;
+rs|a CRLF wrapped cfg(test) marks its item|2|5|#[cfg(\r\n    test\r\n)] mod t {\r\n    y();\r\n}\r
 EOF
 
-    # A long run of # inside an open attribute reads in linear time. Trying the
-    # run from each of its positions took the bash fallback over 10 seconds.
-    f="$d/hashes.rs"
-    {
-        command printf '#[a('
-        command printf '%040000d' 0 | command tr 0 '#'
-        command printf '\nfn b() {\n}\n'
-    } >"$f"
-    list="$(list_of "$f")"
-    local start="$SECONDS"
-    assert_fires "$list" file-length "1 top-level units" "rs: a long run of # is read (#1612)" DECOMP_LOC_WARN=1
-    assert_true "[ $((SECONDS - start)) -lt 8 ]" "rs: a long run of # is read in linear time (#1612)"
+    f="$(fresh_dir)/long.rs"
+    # Trying a run of # from each of its positions took the bash fallback over 10 s.
+    command printf '#[a(%s\nfn b() {\n}\n' "$(repeat_text 40000 '#')" >"$f"
+    assert_sized_quickly "$f" "1 top-level units" "rs: a long run of # is read (#1612)"
+
+    # So did a line of many tokens (#1636).
+    command printf '#[a(%s\nfn b() {\n}\n' "$(repeat_text 200000 '()')" >"$f"
+    assert_sized_quickly "$f" "1 top-level units" "rs: a line of many tokens is read (#1636)"
+
+    # The token limit is the same in both runtimes. A line of 2498 pairs and its
+    # closing brackets folds. One more pair is over the limit, so t is not a unit.
+    while read -r pairs units; do
+        command printf '#[a(\n%s)] fn t() {\n}\nfn b() {\n}\n' "$(repeat_text "$pairs" '()')" >"$f"
+        assert_fires "$(list_of "$f")" file-length "$units top-level units" \
+            "rs: a line of $pairs bracket pairs closing an attribute (#1636)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+2498 2
+2499 1
+EOF
 }
 
 # The bash fallback sources its attribute readers from a sibling fragment (#1623).

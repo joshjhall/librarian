@@ -24,6 +24,10 @@ def la(request) -> ModuleType:
         (r'("\")") tail', 7),
         ('(#"a 5" b)"#) tail', 13),
         ("(/* ) */) tail", 9),
+        # A # that opens no string is skipped, next to one that does (#1635).
+        ("(##) tail", 4),
+        ('(#"a"##"b)"#) tail', 13),
+        ('(###"a"#)"###) tail', 14),
         ("(a", 0),
         ('("open) tail', 0),
         ('(#"open") tail', 0),
@@ -152,6 +156,8 @@ SWIFT_HEADER = re.compile(r"^(?:@[A-Za-z]+[ ]+)*func ")
         ("rs", '#[a(r"x\n) \\", 1)] fn t()', "#[a(,1)] fn t()"),
         ("rs", "#[cfg(\n    test\n)] mod t {", "#[cfg(test)] mod t {"),
         ("rs", "#[a(\n[1]\n)] #[b] fn t()", "#[a(1)] #[b] fn t()"),
+        # CRLF (#1637): no carriage return from inside the attribute is kept.
+        ("rs", "#[cfg(\r\ntest\r\n)] mod t {\r", "#[cfg(test)] mod t {\r"),
         # A character literal quotes a bracket or a quote; a lifetime does not.
         ("rs", "#[a('(', b'\\\"',\n1\n)] fn t()", "#[a(,b,1)] fn t()"),
         ("rs", "#[a(X<'a>, ']',\n1\n)] fn t()", "#[a(X<'a>,,1)] fn t()"),
@@ -188,13 +194,38 @@ def test_fold_attributes(la: ModuleType, lang: str, src: str, want: str | None) 
     folded, opened = la.read_attributes(lines, lang, None)
     assert folded == la.fold_attributes(lines, lang, None)
     assert folded[-1] == (lines[-1] if want is None else want)
+    assert (want is None) == (not opened)
+    if want is None:
+        return
     # Only the lines between the opening and the closing one change, and only at
     # column zero.
-    start = opened.get(len(lines) - 1, len(lines))
-    assert (want is None) == (not opened)
+    start = opened[len(lines) - 1]
     for i, line in enumerate(lines[:-1]):
         inside = i > start and line[:1] not in (" ", "\t")
         assert folded[i] == (" " + line if inside else line)
+
+
+@pytest.mark.parametrize(
+    ("lang", "src", "want"),
+    [
+        # Closed with no item: argument text at column zero is indented (#1629).
+        ("swift", "@Test\n@A(\n1\n)\nfunc t()", "@Test\n@A(\n 1\n)\nfunc t()"),
+        ("rs", "#[test]\n#[a(\n1\n)]\nfn t()", "#[test]\n#[a(\n 1\n)]\nfn t()"),
+        ("rs", "#[a(\n1\n)\n]\nfn t()", "#[a(\n 1\n )\n]\nfn t()"),
+        # So is a closing line that starts with it.
+        ("rs", "#[a(\n1,\n2)]\nfn t()", "#[a(\n 1,\n 2)]\nfn t()"),
+        ("rs", '#[a = "\n#[test]"]\nfn t()', '#[a = "\n #[test]"]\nfn t()'),
+        ("rs", "#[a(\n1\n)] // why\nfn t()", "#[a(\n 1\n)] // why\nfn t()"),
+        # Never closed: nothing changes.
+        ("rs", "#[a(\n1\nfn t()", "#[a(\n1\nfn t()"),
+    ],
+)
+def test_read_attributes_closed_without_an_item(
+    la: ModuleType, lang: str, src: str, want: str
+) -> None:
+    folded, opened = la.read_attributes(src.split("\n"), lang, None)
+    assert "\n".join(folded) == want
+    assert opened == {}
 
 
 @pytest.mark.parametrize(
@@ -232,3 +263,37 @@ def test_fold_attributes_restarts_at_a_header(la: ModuleType) -> None:
     folded = la.fold_attributes(lines, "swift", SWIFT_HEADER)
     assert folded[-1] == "final @B(1) func b() {"
     assert la.fold_attributes(lines, "swift", None)[-1] == ") func b() {"
+
+
+def test_fold_attributes_restart_drops_an_open_string(la: ModuleType) -> None:
+    # The string never closes either (#1637). Left open, it would hide line 4.
+    lines = ['@A("""', "func c() {", "}", "@Test(", "1", ") func t() {"]
+    folded = la.fold_attributes(lines, "swift", SWIFT_HEADER)
+    assert folded[-1] == "@Test(1) func t() {"
+
+
+def test_args_end_reads_a_long_hash_run_in_linear_time(la: ModuleType) -> None:
+    # Takes milliseconds. Trying the run from each of its positions took seconds
+    # at this length (#1635).
+    text = "(" + "#" * 200_000 + ")"
+    start = time.perf_counter()
+    assert la.args_end(text) == len(text)
+    assert time.perf_counter() - start < 3
+
+
+def test_token_limit(la: ModuleType) -> None:
+    # The last line's closing brackets and the look past them are tokens too.
+    pairs = la.ATTR_TOKEN_LIMIT // 2 - 2
+    lines = ["#[a(", "()" * pairs + ")] fn t()"]
+    assert la.read_attributes(lines, "rs", None)[1] == {1: 0}
+    lines[1] = "()" + lines[1]
+    assert la.read_attributes(lines, "rs", None) == (lines, {})
+    # The line over the limit ends the attribute, so the next one is read afresh.
+    after = ["final #[c]", "#[b(", "1", ")] fn u()"]
+    assert la.fold_attributes(lines + after, "rs", None)[-1] == "#[b(1)] fn u()"
+
+    text = "(" + "()" * (la.ATTR_TOKEN_LIMIT // 2 - 1) + ")"
+    assert la.args_end(text) == len(text)
+    assert la.args_end("(()" + text[1:]) == 0
+    line = "@A " * la.ATTR_TOKEN_LIMIT + "@B(1)"
+    assert la.bare_attributes(line, "swift") == line

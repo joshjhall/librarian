@@ -21,16 +21,22 @@
 
 # >>> shared:loc-attributes-awk (kept in sync with ship-issue/loc-attributes-awk.sh by tests/validate-shared-scanner-sync.sh)
 LOC_ATTR_AWK='
+# attr_token_limit: the most tokens an attribute reader takes from one line
+# (#1636). Each token copies the rest of the line, so without a limit a long line
+# takes quadratic time. The awk half of ATTR_TOKEN_LIMIT in the .py primaries.
+function attr_token_limit() { return 5000 }
 # args_end: length of the parenthesized argument list S opens with, or 0 when it
-# does not close on this line. The awk half of args_end() in the .py primaries.
-function args_end(s,   at, depth, tok, closer, n) {
-    at = 0; depth = 0
-    while (match(s, /#+"|\/\*|"([^"\\]|\\.)*"|[()"]/)) {
+# does not close on this line, or not within the token limit. The awk half of
+# args_end() in the .py primaries. A run of # is a token with or without the
+# quote after it, or a long one takes quadratic time (#1635).
+function args_end(s,   at, depth, tok, closer, n, left) {
+    at = 0; depth = 0; left = attr_token_limit()
+    while (left-- > 0 && match(s, /#+"?|\/\*|"([^"\\]|\\.)*"|[()"]/)) {
         tok = substr(s, RSTART, RLENGTH)
         at += RSTART + RLENGTH - 1
         s = substr(s, RSTART + RLENGTH)
         if (tok == "\"") return 0
-        if (tok == "/*" || substr(tok, 1, 1) == "#") {
+        if (tok == "/*" || tok ~ /^#.*"$/) {
             closer = (tok == "/*") ? "*/" : "\"" substr(tok, 1, length(tok) - 1)
             n = index(s, closer)
             if (!n) return 0
@@ -46,10 +52,10 @@ function args_end(s,   at, depth, tok, closer, n) {
 # dropped (#1587). The awk half of bare_attributes() in the .py primaries,
 # which carries the reasoning. Every function that matches a Swift
 # attribute calls it, so no caller has to.
-function bare_attributes(line, lang,   out, tok, n) {
+function bare_attributes(line, lang,   out, tok, n, left) {
     if (lang != "swift" || !index(line, "@")) return line
-    out = ""
-    while (match(line, /^[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*/)) {
+    out = ""; left = attr_token_limit()
+    while (left-- > 0 && match(line, /^[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*/)) {
         tok = substr(line, 1, RLENGTH)
         out = out tok
         line = substr(line, RLENGTH + 1)
@@ -63,13 +69,14 @@ function bare_attributes(line, lang,   out, tok, n) {
 }
 # fold_line: line number I as a segmenter should read it. Where an item starts
 # on the line that closes a multi-line attribute, that line reads as if the
-# attribute had been written on one line (#1612), and fold_done is set. It is
+# attribute had been written on one line (#1612), and fold_done is 1. Where a
+# multi-line attribute closes with no item after it, fold_done is 2. It is
 # STREAMING and only fold_lines() calls it. The open attribute is held in
 # fold_from (the line it opened on), fold_head, fold_mark, fold_depth, fold_col
 # (the column its line starts at) and fold_close, where a backslash stands for
 # the end of a string with escapes.
 # Read content (blank and comment counts) from the original line.
-function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col) {
+function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col, left) {
     fold_done = 0
     if (lang != "rs" && lang != "swift") return line
     opener = (lang == "swift") ? "@" : "#["
@@ -82,7 +89,10 @@ function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col
     }
     was_open = fold_depth
     rest = line
+    left = attr_token_limit()
     while (1) {
+        # Over the limit, the line stays as it is and ends the open attribute.
+        if (left-- <= 0) { fold_depth = 0; fold_close = ""; return line }
         if (fold_close != "") {
             if (fold_close == "\\") n = match(rest, /^([^"\\]|\\.)*"/) ? RLENGTH : 0
             else {
@@ -141,7 +151,7 @@ function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col
     if (!was_open || fold_depth) return line
     tok = substr(fold_head rest, fold_mark + 1)
     sub(/^[ \t\r]+/, "", tok)
-    if (tok == "" || tok ~ /^\/[\/*]/) return line
+    if (tok == "" || tok ~ /^\/[\/*]/) { fold_done = 2; return line }
     fold_done = 1
     return fold_head rest
 }
@@ -149,15 +159,17 @@ function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col
 # them. The awk half of read_attributes() in the .py primaries, which carries
 # the reasoning. fold_open[i] is the line on which the attributes closed by the
 # folded line i opened, and is unset for every other line.
-function fold_lines(L, V, n, lang,   i, k) {
+function fold_lines(L, V, n, lang,   i, k, inside) {
     fold_depth = 0; fold_col = 0; fold_from = 0
     fold_head = ""; fold_close = ""
     split("", fold_open)
     for (i = 1; i <= n; i++) {
         V[i] = fold_line(L[i], lang, i)
         if (!fold_done) continue
-        fold_open[i] = fold_from
-        for (k = fold_from + 1; k < i; k++) if (V[k] !~ /^[ \t]/) V[k] = " " V[k]
+        inside = i - 1
+        if (fold_done == 1) fold_open[i] = fold_from
+        else if (L[i] !~ /^[\])]/) inside = i
+        for (k = fold_from + 1; k <= inside; k++) if (V[k] !~ /^[ \t]/) V[k] = " " V[k]
     }
 }
 # is_attr_test: an ATTRIBUTE line marking the NEXT unit as test code —
