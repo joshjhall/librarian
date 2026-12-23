@@ -49,7 +49,8 @@ export LIBRARIAN_PREPUSH_SLOTS=0
 ZERO40="0000000000000000000000000000000000000000"
 
 SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-wrapper-test.XXXXXX")"
-trap 'command rm -rf "$SANDBOX"' EXIT
+HOLDER=""
+trap '[ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null; command rm -rf "$SANDBOX"' EXIT
 
 R="$SANDBOX/repo"
 g() {
@@ -574,6 +575,45 @@ test_untested_tree_is_not_recorded() {
     assert_equals "" "$(record)" "pushing a commit other than HEAD: no record, the suite ran on HEAD"
 }
 
+# hold_slot — a slot directory ($SLOTS) whose one slot is held by a live process
+# that looks like the hook.
+hold_slot() {
+    SLOTS="$SANDBOX/slots"
+    command rm -rf "$SLOTS"
+    command mkdir -p "$SLOTS"
+    if [ -z "$HOLDER" ]; then
+        "$REAL_BASH" -c 'exec -a prepush-quality-gates.sh sleep 300' >/dev/null 2>&1 &
+        HOLDER=$!
+    fi
+    command ln -s "$HOLDER" "$SLOTS/slot.0"
+}
+
+test_a_narrowed_push_waits_for_a_slot() {
+    local out
+    hold_slot
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+" LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_DIR="$SLOTS" LIBRARIAN_PREPUSH_SLOT_WAIT=0)"
+    assert_contains "$out" "no pre-push slot after" "a narrowed run asks for a slot too"
+    assert_contains "$out" "ARGS: --parallel --changed-files" "and is still narrowed"
+}
+
+test_a_tree_changed_during_the_wait_is_not_recorded() {
+    # The first poll's sleep dirties the tree and frees the slot. The suite then
+    # cleans up, so the tree is clean at the start and at the end.
+    local stubs="$SANDBOX/wait-stubs"
+    hold_slot
+    command mkdir -p "$stubs"
+    command printf '#!/bin/sh\necho junk >"%s"\nrm -f "%s"\n' "$R/untracked" "$SLOTS/slot.0" >"$stubs/sleep"
+    command printf '#!/bin/sh\n[ -e "%s" ] && echo "SUITE SAW JUNK"\nrm -f "%s"\n' "$R/untracked" "$R/untracked" >"$stubs/suite"
+    command chmod +x "$stubs/sleep" "$stubs/suite"
+    push_hook rec "$stubs/suite" "$NEW_REF" PATH="$stubs:$PATH" LIBRARIAN_PREPUSH_SLOTS=1 \
+        LIBRARIAN_PREPUSH_SLOT_DIR="$SLOTS" LIBRARIAN_PREPUSH_SLOT_WAIT=30
+    assert_equals "0" "$HOOK_RC" "the push passes"
+    assert_contains "$HOOK_OUT" "SUITE SAW JUNK" "control: the suite ran on a changed tree"
+    assert_equals "" "$(record)" "no record"
+    assert_contains "$HOOK_OUT" "pass not recorded for CI" "and the hook says so"
+}
+
 test_record_failure_never_fails_the_push() {
     g remote add dead "$SANDBOX/no-such.git"
     push_hook dead "$STUB" "$NEW_REF"
@@ -640,6 +680,8 @@ run_test test_a_forced_smoke_run_is_not_recorded "record: a forced smoke tier le
 run_test test_skips_ok_names_real_stages "record: every SKIPS_OK label is a real stage"
 run_test test_red_run_is_not_recorded "record: a red run leaves none"
 run_test test_untested_tree_is_not_recorded "record: none when the suite did not run on the pushed commit"
+run_test test_a_narrowed_push_waits_for_a_slot "slots: a narrowed push waits for one too (#1604)"
+run_test test_a_tree_changed_during_the_wait_is_not_recorded "record: none when the tree changed while waiting for a slot"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
 run_test test_lefthook_passes_the_remote_literally "record: lefthook passes the remote literally; no value turns a red gate green"
 run_test test_wrapper_is_executable "the wrapper is executable"

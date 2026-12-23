@@ -308,8 +308,9 @@ test_the_slot_is_freed_when_the_suite_ends() {
     assert_contains "$body" "prepush_slot_take" "run_suite was found in the hook"
     assert_equals "3 free" "$(
         eval "$body"
+        clean_head() { :; }
         # shellcheck disable=SC2034  # read by run_suite
-        RUN_ALL="$STUB" mode="" skip_log=""
+        RUN_ALL="$STUB" mode="" skip_log="" tested_head=""
         export STUB_RC=3 LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1
         rc=0
         run_suite || rc=$?
@@ -342,6 +343,17 @@ test_an_unusable_directory_still_runs() {
     out="$(push)"
     assert_contains "$out" "cannot use the slot directory $D" "so is a symlink, which someone else could aim"
     assert_equals "2" "$(suites_run)" "the suite ran both times"
+}
+
+test_slots_that_cannot_be_made_do_not_cost_the_wait() {
+    # A plain file in the slot's place: ln fails, though nobody holds the slot.
+    local out
+    fresh unmakeable
+    : >"$D/slot.0"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=20)"
+    assert_contains "$out" "cannot make a slot in $D, running without a slot" "the real cause is given"
+    assert_not_contains "$out" "in use" "and not that the slot is in use"
+    assert_equals "1" "$(suites_run)" "the suite ran"
 }
 
 test_an_idle_push_does_not_wait() {
@@ -387,6 +399,10 @@ test_a_bad_setting_is_reported() {
     assert_contains "$out" "LIBRARIAN_PREPUSH_SLOTS=two is not a usable number" "slots"
     assert_contains "$out" "LIBRARIAN_PREPUSH_SLOT_WAIT=-5 is not a usable number, using 600" "wait"
     assert_equals "1" "$(suites_run)" "and the suite runs"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=09 LIBRARIAN_PREPUSH_SLOT_WAIT=1234567)"
+    assert_not_contains "$out" "LIBRARIAN_PREPUSH_SLOTS" "09 is nine, not a bad octal number"
+    assert_contains "$out" "LIBRARIAN_PREPUSH_SLOT_WAIT=1234567 is not a usable number, using 600" "too long"
+    assert_equals "9" "$(_prepush_number X 09 1)" "and nine is what it reads as"
 }
 
 run_test test_no_more_than_n_run_at_once "concurrent pushes: at most N suites at once"
@@ -404,6 +420,7 @@ run_test test_release_only_frees_its_own_slot "release frees only its own slot, 
 run_test test_the_slot_is_freed_when_the_suite_ends "the slot is freed when the suite ends, before recording"
 run_test test_a_wait_that_runs_out_still_runs "a wait that runs out runs the suite and says so"
 run_test test_an_unusable_directory_still_runs "an unusable slot directory runs the suite and says so"
+run_test test_slots_that_cannot_be_made_do_not_cost_the_wait "slots that cannot be made: the suite runs at once"
 run_test test_an_idle_push_does_not_wait "an idle push neither waits nor leaves a slot"
 run_test test_the_default_is_a_quarter_of_the_cores "the default is a quarter of the cores, at least 1"
 run_test test_a_bad_setting_is_reported "a bad setting is reported and replaced"

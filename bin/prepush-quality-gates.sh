@@ -160,6 +160,9 @@ record_pass() {
 run_suite() {
     local rc=0
     prepush_slot_take
+    # The wait can be long. If the tree changed during it, the suite does not test
+    # what was pushed, and record_pass must not say it did.
+    [ "$(clean_head)" = "$tested_head" ] || tested_head=""
     # shellcheck disable=SC2086  # mode is empty or one flag
     LIBRARIAN_SKIP_LOG="$skip_log" bash "$RUN_ALL" $mode "$@" || rc=$?
     prepush_slot_release

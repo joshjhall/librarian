@@ -92,9 +92,10 @@ _prepush_reclaim() {
     command rm -f "$guard"
 }
 
-# _prepush_try <dir> <n> — take any free slot; 1 when all are held.
+# _prepush_try <dir> <n> — take any free slot; 1 when all are held, 2 when none was
+# taken although none is held.
 _prepush_try() {
-    local i=0 slot
+    local i=0 held=0 slot
     while [ "$i" -lt "$2" ]; do
         slot="$1/slot.$i"
         [ ! -L "$slot" ] || _prepush_reclaim "$slot"
@@ -102,13 +103,15 @@ _prepush_try() {
             _PREPUSH_SLOT="$slot"
             return 0
         fi
+        [ ! -L "$slot" ] || held=1
         i=$((i + 1))
     done
+    [ "$held" -eq 1 ] || return 2
     return 1
 }
 
 prepush_slot_take() {
-    local n max dir start waited next=0
+    local n max dir start waited rc next=0 failed=0
     n="$(($(_prepush_cores) / 4))"
     [ "$n" -ge 1 ] || n=1
     n="$(_prepush_number LIBRARIAN_PREPUSH_SLOTS "${LIBRARIAN_PREPUSH_SLOTS:-}" "$n")"
@@ -124,14 +127,24 @@ prepush_slot_take() {
     fi
 
     start="$SECONDS"
-    until _prepush_try "$dir" "$n"; do
+    while :; do
+        rc=0
+        _prepush_try "$dir" "$n" || rc=$?
+        [ "$rc" -ne 0 ] || break
+        # Once can be a slot that was freed just then. Twice in a row means slots
+        # cannot be made here, on a full disk for example, so waiting is no use.
+        [ "$rc" -eq 2 ] && failed=$((failed + 1)) || failed=0
+        if [ "$failed" -ge 2 ]; then
+            command printf 'quality-gates: cannot make a slot in %s, running without a slot\n' "$dir"
+            return 0
+        fi
         waited=$((SECONDS - start))
         if [ "$waited" -ge "$max" ]; then
             command printf 'quality-gates: no pre-push slot after %ss, running anyway\n' "$waited"
             return 0
         fi
-        if [ "$waited" -ge "$next" ]; then
-            command printf 'quality-gates: waiting for a pre-push slot, %s of %s in use on this host (%ss so far, at most %ss)\n' \
+        if [ "$failed" -eq 0 ] && [ "$waited" -ge "$next" ]; then
+            command printf 'quality-gates: waiting for a pre-push slot, %s of %s in use on this host (%ss so far, at most %ss). The suite tests this working tree, so leave it unchanged.\n' \
                 "$n" "$n" "$waited" "$max"
             next=$((waited + 60))
         fi
