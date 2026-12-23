@@ -373,6 +373,11 @@ test_tiering_is_read_from_head_and_base_too() {
     assert_equals "origin/release" "$(val tiering)" "--base outranks --rebased"
     run --head "$deleted_sha" --verdict stop --base "$deleted_sha" --rebased origin/release
     assert_equals "none" "$(val tiering)" "in both directions"
+    # A tag or a local branch of the same name must not stand in for the base.
+    g update-ref refs/heads/origin/release "$deleted_sha"
+    g update-ref refs/tags/origin/release "$deleted_sha"
+    run --head "$deleted_sha" --verdict stop --base origin/release
+    assert_equals "1 origin/release" "$RC $(val tiering)" "a tag and a branch named origin/release do not shadow it"
     g update-ref refs/remotes/origin/master "$tiered_sha"
     # The PR's own copy must not be the one a caller reads the workflow name from.
     g checkout -q "$tiered_sha"
@@ -429,7 +434,7 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
     assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base origin/{base}$' "the script, not the caller, reads the workflow name"
     # A PR that supplies the file could excuse its own red check.
-    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'git show origin/{base}:.claude/ci-tiering.yml' "the ignored gate's name comes from the base"
+    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'git show refs/remotes/origin/{base}:.claude/ci-tiering.yml' "the ignored gate's name comes from the base"
     assert_file_contains "$SHIP/ci-monitor-protocol.md" 'take the name from the head or the checkout' "and never from the PR"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'A copy only in the PR never earns that' "the train too"
     # A fetch after the check, or none, leaves a stale base to read tiering from.

@@ -94,6 +94,16 @@ field() {
     command printf '%s' "$value"
 }
 
+# full_ref <ref> — origin/x as refs/remotes/origin/x. Git tries tags and local
+# branches before remote-tracking refs, so either one named origin/main would
+# otherwise be read as the base.
+full_ref() {
+    case "$1" in
+        origin/*) command printf 'refs/remotes/%s\n' "$1" ;;
+        *) command printf '%s\n' "$1" ;;
+    esac
+}
+
 # own_diff <head> — a hash of the branch's own change relative to $rebased.
 # --raw as well as -p: a pure rename or mode change has no blob ids in the patch,
 # so a base edit to that file would otherwise go unseen.
@@ -103,7 +113,7 @@ field() {
 own_diff() {
     command git diff --raw --no-abbrev -p --full-index --binary --no-color --no-ext-diff --no-textconv \
         --ignore-submodules=none --no-relative \
-        "$rebased...$1" | command git hash-object --stdin
+        "$(full_ref "$rebased")...$1" | command git hash-object --stdin
 }
 
 case "${1:-}" in
@@ -182,7 +192,7 @@ named_base="${base:-$rebased}"
 base_seen=false
 unread=""
 for ref in "${bases[@]}" "$head"; do
-    if entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)"; then
+    if entry="$(command git ls-tree --full-tree "$(full_ref "$ref")" .claude/ci-tiering.yml 2>/dev/null)"; then
         [ -z "$entry" ] || [ "$tiering" != none ] || tiering="$ref"
         [ "$ref" = "$head" ] || base_seen=true
     elif [ "$ref" = "$head" ] || [ -n "$named_base" ]; then

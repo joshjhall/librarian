@@ -114,7 +114,8 @@ slow CI run never blocks indefinitely):
 
   **Tiered CI (#1329).** A repo narrows its PR runs when
   `.claude/ci-tiering.yml` is on `origin/{base}`: run `git fetch origin`, then
-  `git show origin/{base}:.claude/ci-tiering.yml`. Its aggregate gate (the
+  `git show refs/remotes/origin/{base}:.claude/ci-tiering.yml` (the full name, so
+  no tag or local branch can shadow it). Its aggregate gate (the
   file's `merge_gate_check`, e.g. `Merge gate`) is **red on every narrowed run
   by design**: only a full run may satisfy the required check. On every
   review-cycle wait, add `--ignore-check "{merge_gate_check}"` so that red is

@@ -637,6 +637,11 @@ test_workflow_is_read_from_the_base_only() {
     commit_config 'merge_gate_check: Merge gate'
     run_in_repo "$none" --base "$SHA"
     assert_equals "0 ci.yml" "$RC $(asked_for)" "a file without the key: the default"
+    g update-ref refs/remotes/origin/main "$base"
+    g update-ref refs/heads/origin/main "$head"
+    g update-ref refs/tags/origin/main "$head"
+    run_in_repo "$none" --base origin/main
+    assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "a tag and a branch named origin/main do not shadow it"
     run_in_repo "$none" --workflow full_ci-v2.yaml
     assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "--workflow names it directly"
 }

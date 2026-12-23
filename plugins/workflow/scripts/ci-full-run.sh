@@ -159,15 +159,26 @@ case "$base" in
     -*) die_usage "--base must be a base ref, got '$base'" ;;
 esac
 
+# full_ref <ref> — origin/x as refs/remotes/origin/x. Git tries tags and local
+# branches before remote-tracking refs, so either one named origin/main would
+# otherwise be read as the base.
+full_ref() {
+    case "$1" in
+        origin/*) command printf 'refs/remotes/%s\n' "$1" ;;
+        *) command printf '%s\n' "$1" ;;
+    esac
+}
+
 # base_config — print the base's .claude/ci-tiering.yml, or nothing when it has
 # none. Only the base's: the head and a golem's checkout of it are the PR
 # author's, who could name a trivially green workflow. ls-tree tells a tree
 # without the file from a ref this clone cannot read, which is exit 3.
 base_config() {
-    local entry
-    entry="$(command git ls-tree --full-tree "$base" .claude/ci-tiering.yml 2>/dev/null)" ||
+    local entry ref
+    ref="$(full_ref "$base")"
+    entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)" ||
         die_gh "cannot read $base in this clone, so cannot tell which workflow is the full run — git fetch it and re-run"
-    [ -z "$entry" ] || command git show "$base:.claude/ci-tiering.yml" ||
+    [ -z "$entry" ] || command git show "$ref:.claude/ci-tiering.yml" ||
         die_gh "cannot read .claude/ci-tiering.yml at $base"
 }
 if [ -n "$base" ]; then
