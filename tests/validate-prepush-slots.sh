@@ -6,7 +6,8 @@
 #   - concurrent pushes never run more than N suites, and every suite runs
 #   - a slot left by a SIGKILLed push, or whose pid was reused, is reclaimed, but
 #     not while that push's suite still runs
-#   - a push that is interrupted frees its own slot
+#   - Ctrl-C ends the suite too and frees the slot, but a signal to the hook alone
+#     leaves the slot held until the suite ends
 #   - a live pid that `ps` cannot describe still holds its slot
 #   - a slot that changed hands while being reclaimed is left alone
 #   - a wait that runs out, or an unusable slot directory, still runs the suite
@@ -56,7 +57,7 @@ echo "$$" >"$RUNS/stub-pid"
 count >>"$RUNS/seen"
 if [ -n "${HOLD:-}" ]; then
     # Not exec: the suite must still look like run-all. Its sleep ends with it.
-    trap 'kill "$!"; exit 143' TERM
+    trap 'kill "$!"; exit 143' TERM INT
     sleep 60 &
     wait
 fi
@@ -288,23 +289,61 @@ test_an_undescribed_live_pid_holds_its_slot() {
     done
 }
 
-test_an_interrupted_push_frees_its_slot() {
-    local hook i=0 rc=0
-    fresh interrupted
+# held_push — start a push whose suite runs until it is signalled, in its own process
+# group, as from a terminal. Sets $HOOK and $SUITE.
+held_push() {
+    local i=0
+    set -m
     TMPDIR="$SANDBOX" LIBRARIAN_PREPUSH_FULL=1 PREPUSH_RUN_ALL="$STUB" LIBRARIAN_PREPUSH_SLOT_DIR="$D" \
         LIBRARIAN_PREPUSH_SLOTS=1 HOLD=1 "$REAL_BASH" "$WRAPPER" </dev/null >/dev/null 2>&1 &
-    hook=$!
+    HOOK=$!
+    set +m
     while [ ! -s "$RUNS/stub-pid" ] && [ "$i" -lt 200 ]; do
         command sleep 0.1
         i=$((i + 1))
     done
-    assert_equals "$hook" "$(command readlink "$D/slot.0")" "the running push holds the slot"
-    # The hook first: bash acts on the signal once its child has ended.
-    kill -TERM "$hook"
-    kill -TERM "$(command cat "$RUNS/stub-pid")"
-    wait "$hook" 2>/dev/null || rc=$?
+    SUITE="$(command cat "$RUNS/stub-pid")"
+    assert_equals "$HOOK" "$(command readlink "$D/slot.0")" "the running push holds the slot"
+}
+
+# gone <pid> — wait up to 20 s for it to end.
+gone() {
+    local i=0
+    while kill -0 "$1" 2>/dev/null; do
+        [ "$i" -lt 200 ] || return 1
+        command sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+test_ctrl_c_ends_the_suite_and_frees_the_slot() {
+    # A terminal signals the whole group. A suite in the background would ignore it.
+    local ended=no
+    fresh ctrl-c
+    held_push
+    kill -INT -- "-$HOOK"
+    gone "$SUITE" && ended=yes
+    kill -KILL "$SUITE" 2>/dev/null || :
+    wait "$HOOK" 2>/dev/null || :
+    assert_equals "yes" "$ended" "the suite got the signal"
+    assert_equals "" "$(command ls -A "$D")" "and the slot is free"
+}
+
+test_a_terminated_push_keeps_its_slot_while_its_suite_runs() {
+    # bash runs the EXIT trap at once on TERM, without waiting for the suite.
+    local rc=0 out
+    fresh terminated
+    held_push
+    kill -TERM "$HOOK"
+    wait "$HOOK" 2>/dev/null || rc=$?
     assert_equals "143" "$rc" "the hook died of SIGTERM"
-    assert_equals "" "$(command ls -A "$D")" "and freed its slot on the way out"
+    assert_true "kill -0 $SUITE" "its suite runs on"
+    assert_equals "$HOOK" "$(command readlink "$D/slot.0")" "so the slot is still held"
+    kill -TERM "$SUITE"
+    assert_true "gone $SUITE" "the suite ends"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)"
+    assert_contains "$out" "reclaimed a pre-push slot left by pid $HOOK" "and the next push takes the slot"
+    assert_equals "" "$(command ls -A "$D")" "leaving nothing behind"
 }
 
 test_waiters_share_one_reclaimed_slot() {
@@ -542,7 +581,8 @@ run_test test_a_reused_suite_pid_does_not_hold_a_slot "a reused suite pid does n
 run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
 run_test test_our_own_pid_does_not_hold_a_slot "a stale slot with our own pid is reclaimed"
 run_test test_an_undescribed_live_pid_holds_its_slot "a live pid that ps cannot describe holds its slot"
-run_test test_an_interrupted_push_frees_its_slot "an interrupted push frees its slot"
+run_test test_ctrl_c_ends_the_suite_and_frees_the_slot "Ctrl-C ends the suite and frees the slot"
+run_test test_a_terminated_push_keeps_its_slot_while_its_suite_runs "a terminated push keeps its slot while its suite runs"
 run_test test_waiters_share_one_reclaimed_slot "several waiters, one stale slot: still one at a time"
 run_test test_a_slot_that_changed_hands_is_kept "a slot that changed hands is not removed"
 run_test test_an_abandoned_guard_is_cleared "an abandoned reclaim guard is cleared"

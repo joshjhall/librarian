@@ -11,7 +11,8 @@
 #                         skipped. When the wait runs out, or the slot directory
 #                         is unusable, it says so and the suite runs without one.
 #   prepush_slot_run      run `bash <args>`, the suite, and return its status.
-#   prepush_slot_release  give it back. Safe to call twice, or with none held.
+#   prepush_slot_release  give it back, unless our suite still runs. Safe to call
+#                         twice, or with none held.
 #
 #   LIBRARIAN_PREPUSH_SLOTS      N. Default max(1, cores / 4), since a suite is
 #                                four shards. 0 turns the cap off.
@@ -34,10 +35,10 @@
 # and checked again there. Without the guard, two waiters can both see a dead
 # holder, and the second removes the slot the first has just taken.
 #
-# A HOOK THAT DIED WHILE ITS SUITE RUNS ON still holds its slot (#1682). SIGKILL of
-# the hook alone does not reach the suite. So the suite records its own pid, as a
-# symlink `suite.<hook pid>` beside the slot, and the slot is stale only once that
-# process is gone too. Not covered: a hook killed in the moment before the record
+# A HOOK THAT DIED WHILE ITS SUITE RUNS ON still holds its slot (#1682). A signal
+# to the hook alone does not reach the suite. So the suite records its own pid, as a
+# symlink `suite.<hook pid>` beside the slot. The slot is stale only once that
+# process is gone too, and a hook that is terminated leaves it behind until then. Not covered: a hook killed in the moment before the record
 # is made, and shards that outlive a run-all.sh that was SIGKILLed as well. Either
 # lets extra suites run until the orphans finish.
 #
@@ -192,6 +193,12 @@ prepush_slot_run() {
 
 prepush_slot_release() {
     [ -n "$_PREPUSH_SLOT" ] || return 0
+    # On TERM or HUP bash runs the EXIT trap at once, with the suite still going.
+    # The next push reclaims the slot when the suite has ended.
+    if _prepush_suite_alive "$_PREPUSH_SLOT" "$$"; then
+        _PREPUSH_SLOT=""
+        return 0
+    fi
     command rm -f "${_PREPUSH_SLOT%/*}/suite.$$"
     [ "$(command readlink "$_PREPUSH_SLOT" 2>/dev/null)" != "$$" ] || command rm -f "$_PREPUSH_SLOT"
     _PREPUSH_SLOT=""
