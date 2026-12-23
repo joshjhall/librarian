@@ -132,6 +132,13 @@ test_no_more_than_n_run_at_once() {
     assert_equals "" "$(command ls -A "$D")" "no slot is left behind"
 }
 
+test_n_really_run_at_once() {
+    # The other bound: a cap of 2 must not turn into one at a time.
+    fresh both
+    pushes 2 LIBRARIAN_PREPUSH_SLOTS=2 MEET=2
+    assert_equals "2" "$(most_at_once)" "2 slots let 2 suites run together"
+}
+
 test_without_the_cap_they_overlap() {
     # The control: the same pushes do overlap when nothing stops them.
     fresh control
@@ -392,6 +399,24 @@ test_the_default_is_a_quarter_of_the_cores() {
     assert_true "[ $(_prepush_cores) -ge 1 ]" "the real core count is a number"
 }
 
+# cores_with <getconf body> <sysctl body> — what _prepush_cores says when those
+# two commands are these sh scripts.
+cores_with() {
+    local bin="$SANDBOX/cores-bin"
+    command mkdir -p "$bin"
+    command printf '#!/bin/sh\n%s\n' "$1" >"$bin/getconf"
+    command printf '#!/bin/sh\n%s\n' "$2" >"$bin/sysctl"
+    command chmod +x "$bin/getconf" "$bin/sysctl"
+    (PATH="$bin:$PATH" && _prepush_cores)
+}
+
+test_the_core_count_falls_back() {
+    assert_equals "12" "$(cores_with 'echo 12' 'echo 8')" "getconf is asked first"
+    assert_equals "8" "$(cores_with 'exit 1' 'echo 8')" "sysctl when getconf fails"
+    assert_equals "1" "$(cores_with 'exit 1' 'exit 1')" "1 when both fail"
+    assert_equals "1" "$(cores_with 'echo undefined' 'echo 8')" "1 when the answer is not a number"
+}
+
 test_a_bad_setting_is_reported() {
     local out
     fresh bad
@@ -406,6 +431,7 @@ test_a_bad_setting_is_reported() {
 }
 
 run_test test_no_more_than_n_run_at_once "concurrent pushes: at most N suites at once"
+run_test test_n_really_run_at_once "concurrent pushes: N suites do run together"
 run_test test_without_the_cap_they_overlap "control: with the cap off they overlap"
 run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed"
 run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
@@ -423,6 +449,7 @@ run_test test_an_unusable_directory_still_runs "an unusable slot directory runs 
 run_test test_slots_that_cannot_be_made_do_not_cost_the_wait "slots that cannot be made: the suite runs at once"
 run_test test_an_idle_push_does_not_wait "an idle push neither waits nor leaves a slot"
 run_test test_the_default_is_a_quarter_of_the_cores "the default is a quarter of the cores, at least 1"
+run_test test_the_core_count_falls_back "the core count: getconf, then sysctl, then 1"
 run_test test_a_bad_setting_is_reported "a bad setting is reported and replaced"
 
 generate_report
