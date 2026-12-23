@@ -174,7 +174,8 @@ def head_stage(track: dict, meta: tm.Meta, doc: dict, pulls: tl.Pulls, log: Log)
     if live:
         return "open", max(live, key=lambda p: p.number)
     # An issue worked in several slices has older merged PRs on the same branch.
-    since = log.advanced.get((track["lane"], top))
+    # A lane's first head has no `advance` line: `init` dispatched it.
+    since = log.advanced.get((track["lane"], top), log.started)
     merged = [p for p in mine if p.state == "merged"]
     if since is not None:
         merged = [p for p in merged if p.merged_at >= since]

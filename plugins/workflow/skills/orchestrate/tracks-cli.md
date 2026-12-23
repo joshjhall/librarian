@@ -140,6 +140,8 @@ back before `init`.
   by design after a narrowed run) or `unknown` (over 100 checks).
 - **Review cycle** comes from `review cycle N` commit headlines. `no review-cycle
   commit` means the PR has none, not that no review ran.
+- **Calls**: GitHub takes a fixed few, whatever the queue length. GitLab adds one per
+  head and per passed issue that is open or closed in the window.
 - A batch is one queue entry, but its members count separately as open issues, in
   the flow and in lineages.
 

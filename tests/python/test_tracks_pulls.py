@@ -16,6 +16,12 @@ T0 = "2026-12-01T10:00:00Z"
 T1 = "2026-12-01T11:00:00Z"
 
 
+def app_run(slug, conclusion, at):
+    """A check from an app that is not GitHub Actions has no workflow run."""
+    suite = {"app": {"slug": slug}, "workflowRun": None}
+    return run_of("lint", conclusion, at) | {"checkSuite": suite}
+
+
 def run_of(name, conclusion="SUCCESS", at=T0, workflow="CI", event="pull_request"):
     return {
         "__typename": "CheckRun",
@@ -60,6 +66,9 @@ NO_SUITE = run_of("a", "NEUTRAL") | {"checkSuite": None}
         # The same job name in another workflow, or for another event, is another check.
         ([run_of("a", "FAILURE"), run_of("a", at=T1, workflow="W2")], "failing"),
         ([run_of("a", "FAILURE"), run_of("a", at=T1, event="push")], "failing"),
+        # So is one from another app, but not a rerun by the same app.
+        ([app_run("x", "FAILURE", T0), app_run("y", "SUCCESS", T1)], "failing"),
+        ([app_run("x", "FAILURE", T0), app_run("x", "SUCCESS", T1)], "passing"),
     ],
 )
 def test_ci_state(nodes, state):
@@ -160,6 +169,24 @@ def test_github_call_count(monkeypatch, size, calls):
     assert len(fake.calls) == calls
 
 
+def test_forks_cannot_hide_or_block_our_pr(monkeypatch):
+    forks = [open_pr(n, isCrossRepository=True) for n in range(50, 69)]
+    fake = FakeGh(live={1: [*forks, open_pr(70)]}, total=40)
+    monkeypatch.setattr(tm, "run", fake)
+    assert [p.number for p in tl.fetch(tm.GitHub("p"), {1}, set())[1]] == [70]
+
+    def rows(argv, partial=False):
+        row = {"state": "merged", "merged_at": T0, "target_project_id": 1}
+        mine = row | {"iid": 1, "source_project_id": 1}
+        # GitLab has merged MRs without a merge time.
+        undated = mine | {"iid": 2, "merged_at": None}
+        theirs = [row | {"iid": n, "source_project_id": 2} for n in range(3, 101)]
+        return json.dumps([*theirs, mine, undated])
+
+    monkeypatch.setattr(tm, "run", rows)
+    assert [p.number for p in tl.fetch(tm.GitLab("p"), set(), {1})[1]] == [1]
+
+
 def test_bad_forge_answers_are_loud(monkeypatch):
     monkeypatch.setattr(tm, "run", FakeGh(total=21))
     with pytest.raises(tm.MetaError, match="over 20 open PRs"):
@@ -167,7 +194,8 @@ def test_bad_forge_answers_are_loud(monkeypatch):
     monkeypatch.setattr(tm, "run", lambda *a: '{"data": {"repository": {}}}')
     with pytest.raises(tm.MetaError, match="unexpected answer"):
         tl.fetch(tm.GitHub("p"), {1}, set())
-    monkeypatch.setattr(tm, "run", lambda *a: json.dumps([{}] * 100))
+    fork = {"source_project_id": 2, "target_project_id": 1}
+    monkeypatch.setattr(tm, "run", lambda *a: json.dumps([fork] * 100))
     with pytest.raises(tm.MetaError, match="100 or more MRs"):
         tl.fetch(tm.GitLab("p"), {1}, set())
 
@@ -177,6 +205,8 @@ def test_bad_forge_answers_are_loud(monkeypatch):
     [
         ({"status": "success"}, False, "passing"),
         ({"status": "failed"}, False, "failing"),
+        ({"status": "canceled"}, False, "failing"),
+        ({"status": "canceling"}, False, "failing"),
         ({"status": "running"}, False, "pending"),
         ({"status": "manual"}, False, "pending"),
         ({"status": "skipped"}, False, "none"),
@@ -184,7 +214,8 @@ def test_bad_forge_answers_are_loud(monkeypatch):
         ({"status": "success"}, True, "conflict"),
     ],
 )
-def test_gitlab(monkeypatch, pipeline, conflicts, ci):
+@pytest.mark.parametrize("live", ["opened", "locked"])
+def test_gitlab(monkeypatch, pipeline, conflicts, ci, live):
     calls = []
 
     def fake(argv, partial=False):
@@ -200,7 +231,7 @@ def test_gitlab(monkeypatch, pipeline, conflicts, ci):
             [
                 ours | {"iid": 5, "state": "merged", "merged_at": T0},
                 ours | {"iid": 6, "state": "closed"},
-                ours | {"iid": 7, "state": "opened"},
+                ours | {"iid": 7, "state": live},
                 ours | {"iid": 8, "state": "opened", "source_project_id": 2},
             ]
         )

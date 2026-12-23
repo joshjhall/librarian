@@ -111,6 +111,17 @@ def test_a_merge_from_before_the_dispatch_is_an_earlier_slice():
     assert (lane["stage"], lane["pr"], lane["open_issues"]) == ("merged", 41, 1)
 
 
+def test_a_first_head_ignores_merges_from_before_the_run():
+    # `init` dispatches it and writes no advance line.
+    run = Run(([1, 2], 1), start=10)
+    run.merged(1, 40, 11)
+    lane = run.report()["lanes"][0]
+    assert (lane["stage"], lane["open_issues"]) == ("no-pr", 2)
+    run.merged(1, 41, 9)
+    lane = run.report()["lanes"][0]
+    assert (lane["stage"], lane["pr"]) == ("merged", 41)
+
+
 def test_a_contributes_merge_is_done_though_the_issue_is_open():
     run = Run(([1, 2, 3], 2))
     run.merged(1, 40, 2)
@@ -127,6 +138,13 @@ def test_a_passed_open_issue_without_a_pr_is_named():
     report = run.report()
     assert report["lanes"][0]["open_issues"] == 1
     assert "lane 0: #1 counted as done" in report["notes"][0]
+    lines = tr.render(report).splitlines()
+    assert f"note: {report['notes'][0]}" in lines
+
+
+def test_a_rebalance_note_is_printed():
+    run = Run(([1, 2], 1), ([5, 6], 5))
+    assert "rebalance: no lane has drained" in tr.render(run.report()).splitlines()
 
 
 def test_a_batch_counts_every_member():

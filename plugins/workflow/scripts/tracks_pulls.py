@@ -52,7 +52,7 @@ _OPEN = (
     " head:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100)"
     "{totalCount nodes{__typename"
     " ... on CheckRun{name status conclusion startedAt"
-    " checkSuite{workflowRun{event workflow{name}}}}"
+    " checkSuite{app{slug} workflowRun{event workflow{name}}}}"
     " ... on StatusContext{context state}}}}}}}}}"
 )
 
@@ -79,9 +79,11 @@ def _latest(nodes: list[dict]) -> list[dict]:
     """Drop the superseded runs of a check; the forge lists every run."""
     kept: dict[tuple, dict] = {}
     for node in nodes:
-        run = (node.get("checkSuite") or {}).get("workflowRun") or {}
+        suite = node.get("checkSuite") or {}
+        app = (suite.get("app") or {}).get("slug")
+        run = suite.get("workflowRun") or {}
         workflow = (run.get("workflow") or {}).get("name")
-        key = (check_name(node), workflow, run.get("event"))
+        key = (check_name(node), app, workflow, run.get("event"))
         old = kept.get(key)
         # A run that has not started yet is the newest one.
         if old is None or _started(node) >= _started(old):
@@ -147,15 +149,15 @@ def _github(forge: tm.GitHub, heads: set[int], items: list[int], gate: str) -> P
             ]
             if n not in heads:
                 continue
-            if repo[f"o{n}"]["totalCount"] > MAX_OPEN:
+            live = repo[f"o{n}"]
+            ours = [node for node in live["nodes"] if not node["isCrossRepository"]]
+            # The page holds the newest PRs. Forks alone can fill it.
+            if live["totalCount"] > MAX_OPEN and not ours:
                 raise tm.MetaError(
-                    f"over {MAX_OPEN} open PRs use the branch name of #{n}"
+                    f"over {MAX_OPEN} open PRs use the branch name of #{n}, and the"
+                    " newest are all from forks"
                 )
-            pulls[n] += [
-                _github_open(node, gate)
-                for node in repo[f"o{n}"]["nodes"]
-                if not node["isCrossRepository"]
-            ]
+            pulls[n] += [_github_open(node, gate) for node in ours]
     return pulls
 
 
@@ -179,16 +181,20 @@ def _gitlab(forge: tm.GitLab, heads: set[int], items: list[int]) -> Pulls:
         rows = tm.call_json(
             ["glab", "api", f"{base}?per_page=100&source_branch={branch}"]
         )
-        if len(rows) == 100:
-            raise tm.MetaError(f"100 or more MRs use the branch name of #{n}")
+        ours = [r for r in rows if r["source_project_id"] == r["target_project_id"]]
+        if len(rows) == 100 and not ours:
+            raise tm.MetaError(
+                f"100 or more MRs use the branch name of #{n}, and the newest are"
+                " all from forks"
+            )
         pulls[n] = []
-        for row in rows:
-            if row["source_project_id"] != row["target_project_id"]:
-                continue
+        for row in ours:
             iid = row["iid"]
             if row["state"] == "merged":
-                merged = tm.parse_time(row["merged_at"])
-                pulls[n].append(Pull(iid, "merged", merged))
+                # GitLab has no merge time for some very old MRs. Those say
+                # nothing about this run.
+                if merged := tm.parse_time(row["merged_at"]):
+                    pulls[n].append(Pull(iid, "merged", merged))
             elif row["state"] in ("opened", "locked") and n in heads:
                 full = tm.call_json(["glab", "api", f"{base}/{iid}"])
                 commits = tm.call_json(
