@@ -58,3 +58,21 @@ def test_a_broken_build_order_is_refused_or_reported():
         mv.check_order(make(), meta, 2, force=False)
     assert len(mv.check_order(make(), meta, 2, force=True)) == 1
     assert mv.check_order(make(), meta, 1, force=False) == []
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize(
+    ("doubt", "loose", "said"),
+    [
+        (None, None, []),
+        ("eve cannot push", None, ["eve cannot push"]),
+        (None, "lane 1 looser", ["lane 1 looser"]),
+        ("eve cannot push", "lane 1 looser", ["eve cannot push", "lane 1 looser"]),
+    ],
+)
+def test_only_a_doubted_author_in_a_looser_lane_is_refused(doubt, loose, said, force):
+    if doubt and loose and not force:
+        with pytest.raises(tp.PlanError, match=r"eve cannot push; lane 1.*--force"):
+            mv.check_author(doubt, loose, force)
+    else:
+        assert mv.check_author(doubt, loose, force) == said
