@@ -4,8 +4,10 @@
 # What is pinned, most of it through the real bin/prepush-quality-gates.sh with
 # the suite replaced by a stub (PREPUSH_RUN_ALL):
 #   - concurrent pushes never run more than N suites, and every suite runs
-#   - a slot left by a SIGKILLed push, or whose pid was reused, is reclaimed
-#   - a push that is interrupted frees its own slot
+#   - a slot left by a SIGKILLed push, or whose pid was reused, is reclaimed, but
+#     not while that push's suite still runs
+#   - Ctrl-C ends the suite too and frees the slot, but a signal to the hook alone
+#     leaves the slot held until the suite ends
 #   - a live pid that `ps` cannot describe still holds its slot
 #   - a slot that changed hands while being reclaimed is left alone
 #   - a wait that runs out, or an unusable slot directory, still runs the suite
@@ -36,7 +38,10 @@ unset LIBRARIAN_PREPUSH_SLOTS LIBRARIAN_PREPUSH_SLOT_WAIT LIBRARIAN_PREPUSH_SLOT
 
 SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-slots-test.XXXXXX")"
 HELPERS=""
+HELD="" # a stub suite that runs until it is signalled
 cleanup() {
+    # TERM, so that the stub ends its sleep too. Its hook then ends by itself.
+    [ -z "$HELD" ] || kill -TERM "$HELD" 2>/dev/null || :
     # shellcheck disable=SC2086  # a list of pids
     [ -z "$HELPERS" ] || { kill -KILL $HELPERS && wait $HELPERS; } 2>/dev/null || :
     command rm -rf "$SANDBOX"
@@ -54,7 +59,10 @@ count() { set -- "$RUNS"/running.*; [ -e "$1" ] && echo "$#" || echo 0; }
 echo "$$" >"$RUNS/stub-pid"
 count >>"$RUNS/seen"
 if [ -n "${HOLD:-}" ]; then
-    exec sleep 60
+    # Not exec: the suite must still look like run-all. Its sleep ends with it.
+    trap 'kill "$!"; exit 143' TERM INT
+    sleep 60 &
+    wait
 fi
 i=0
 while [ -n "${MEET:-}" ] && [ "$i" -lt 200 ] && [ ! -e "$RUNS/met" ]; do
@@ -147,7 +155,7 @@ test_without_the_cap_they_overlap() {
 }
 
 test_a_killed_push_frees_its_slot() {
-    local hook i=0 out
+    local hook suite i=0 out
     fresh killed
     # Not through push(): $! must be the hook itself. TMPDIR, because a SIGKILLed
     # hook cannot remove its own temp file.
@@ -158,15 +166,109 @@ test_a_killed_push_frees_its_slot() {
         command sleep 0.1
         i=$((i + 1))
     done
-    HELPERS="$HELPERS $(command cat "$RUNS/stub-pid")"
+    suite="$(command cat "$RUNS/stub-pid")"
+    HELD="$suite"
     assert_equals "$hook" "$(command readlink "$D/slot.0")" "the running push holds the slot"
     kill -KILL "$hook"
     wait "$hook" 2>/dev/null || :
     assert_equals "$hook" "$(command readlink "$D/slot.0")" "SIGKILL leaves the slot behind"
+    # The suite did not get the signal and runs on, so the slot is still in use.
+    assert_true "kill -0 $suite" "the suite outlives the hook"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=2)"
+    assert_not_contains "$out" "reclaimed" "a slot whose suite still runs is not reclaimed"
+    assert_contains "$out" "no pre-push slot after" "the next push waits for it"
+    assert_equals "$hook" "$(command readlink "$D/slot.0")" "and leaves it in place"
+    kill -TERM "$suite"
+    i=0
+    while kill -0 "$suite" 2>/dev/null && [ "$i" -lt 200 ]; do
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    HELD=""
     out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)"
-    assert_contains "$out" "reclaimed a pre-push slot left by pid $hook" "the next push reclaims it"
+    assert_contains "$out" "reclaimed a pre-push slot left by pid $hook" "once the suite has ended it is reclaimed"
     assert_not_contains "$out" "waiting for" "without waiting"
-    assert_equals "1" "$(suites_run)" "and runs"
+    assert_equals "2" "$(suites_run)" "both pushes ran their suite"
+    assert_equals "" "$(command ls -A "$D")" "and no record of the dead suite is left"
+}
+
+test_a_suite_seen_only_under_the_guard_keeps_the_slot() {
+    # The first look misses the suite, the one under the guard sees it.
+    local kept
+    fresh late-suite
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    kept="$(
+        looks=0
+        _prepush_suite_alive() {
+            looks=$((looks + 1))
+            [ "$looks" -gt 1 ]
+        }
+        _prepush_reclaim "$D/slot.0"
+        command printf '%s after %s looks' "$(command readlink "$D/slot.0")" "$looks"
+    )"
+    assert_equals "$DEAD after 2 looks" "$kept" "the slot is kept"
+}
+
+test_the_suite_gets_its_arguments_in_a_slot() {
+    local echo_args="$SANDBOX/run-all-args.sh" want
+    fresh args
+    command printf '#!/usr/bin/env bash\nprintf "[%%s]" "$@"\nexit 3\n' >"$echo_args"
+    want="[--parallel][--changed-files][a list] rc=3"
+    assert_equals "$want" "$(
+        LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1 prepush_slot_take
+        rc=0
+        prepush_slot_run "$echo_args" --parallel --changed-files "a list" || rc=$?
+        [ -L "$D/suite.0.$$" ] && command printf ' rc=%s' "$rc"
+    )" "arguments and status pass through, and the suite is recorded"
+    assert_equals "$want" "$(
+        _PREPUSH_SLOT="$D/missing/slot.0" rc=0
+        prepush_slot_run "$echo_args" --parallel --changed-files "a list" || rc=$?
+        command printf ' rc=%s' "$rc"
+    )" "a record that cannot be made does not stop the suite"
+}
+
+test_a_reused_suite_pid_does_not_hold_a_slot() {
+    local other
+    fresh reused-suite
+    command sleep 120 >/dev/null 2>&1 &
+    other=$!
+    HELPERS="$HELPERS $other"
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    command ln -s "$other" "$D/suite.0.$DEAD"
+    assert_contains "$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)" \
+        "reclaimed a pre-push slot left by pid $DEAD" \
+        "a live pid that is not a suite does not keep a dead push's slot"
+}
+
+test_a_reused_hook_pid_does_not_free_a_running_suites_slot() {
+    # This process stands for both hooks: the dead one whose suite runs on in slot 0,
+    # and a later one that got the same pid.
+    local i=0 taken
+    fresh reused-hook
+    command ln -s "$$" "$D/slot.0"
+    (_PREPUSH_SLOT="$D/slot.0" && HOLD=1 prepush_slot_run "$STUB") >/dev/null 2>&1 &
+    while [ ! -s "$RUNS/stub-pid" ] && [ "$i" -lt 200 ]; do
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    HELD="$(command cat "$RUNS/stub-pid")"
+    taken="$(
+        LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=2 prepush_slot_take
+        command printf '%s' "$_PREPUSH_SLOT"
+        prepush_slot_run -c : run-all
+        prepush_slot_release
+    )"
+    assert_equals "$D/slot.1" "$taken" "the later push takes the other slot"
+    assert_true "[ ! -L $D/slot.1 ]" "and frees it"
+    assert_equals "" "$(_prepush_reclaim "$D/slot.0")" "slot 0 is not reclaimed"
+    assert_equals "$$" "$(command readlink "$D/slot.0")" "while the first suite runs"
+    kill -TERM "$HELD"
+    assert_true "gone $HELD" "the first suite ends"
+    HELD=""
+    assert_contains "$(_prepush_reclaim "$D/slot.0")" "reclaimed" "and then it is"
+    assert_equals "" "$(command ls -A "$D")" "leaving nothing behind"
 }
 
 test_a_reused_pid_does_not_hold_a_slot() {
@@ -221,23 +323,73 @@ test_an_undescribed_live_pid_holds_its_slot() {
     done
 }
 
-test_an_interrupted_push_frees_its_slot() {
-    local hook i=0 rc=0
-    fresh interrupted
+# held_push [command...] — start a push whose suite runs until it is signalled, in its
+# own process group, as from a terminal. A command given must exec the rest of its
+# arguments, so that $! is the hook. Sets $HOOK and $SUITE.
+held_push() {
+    local i=0
+    set -m
     TMPDIR="$SANDBOX" LIBRARIAN_PREPUSH_FULL=1 PREPUSH_RUN_ALL="$STUB" LIBRARIAN_PREPUSH_SLOT_DIR="$D" \
-        LIBRARIAN_PREPUSH_SLOTS=1 HOLD=1 "$REAL_BASH" "$WRAPPER" </dev/null >/dev/null 2>&1 &
-    hook=$!
+        LIBRARIAN_PREPUSH_SLOTS=1 HOLD=1 "$@" "$REAL_BASH" "$WRAPPER" </dev/null >/dev/null 2>&1 &
+    HOOK=$!
+    set +m
     while [ ! -s "$RUNS/stub-pid" ] && [ "$i" -lt 200 ]; do
         command sleep 0.1
         i=$((i + 1))
     done
-    assert_equals "$hook" "$(command readlink "$D/slot.0")" "the running push holds the slot"
-    # The hook first: bash acts on the signal once its child has ended.
-    kill -TERM "$hook"
-    kill -TERM "$(command cat "$RUNS/stub-pid")"
-    wait "$hook" 2>/dev/null || rc=$?
+    SUITE="$(command cat "$RUNS/stub-pid")"
+    HELD="$SUITE"
+    assert_equals "$HOOK" "$(command readlink "$D/slot.0")" "the running push holds the slot"
+}
+
+# gone <pid> — wait up to 20 s for it to end.
+gone() {
+    local i=0
+    while kill -0 "$1" 2>/dev/null; do
+        [ "$i" -lt 200 ] || return 1
+        command sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+test_ctrl_c_ends_the_suite_and_frees_the_slot() {
+    # A terminal signals the whole group. A suite in the background would ignore it.
+    # If this test run was itself started with `&` from a script, SIGINT is ignored
+    # here and in every child, and bash cannot undo that. perl can.
+    local ended=no
+    if ! command -v perl >/dev/null 2>&1; then
+        skip_test "no perl to restore the default SIGINT action"
+        return
+    fi
+    fresh ctrl-c
+    # shellcheck disable=SC2016  # perl's variables
+    held_push perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' --
+    kill -INT -- "-$HOOK"
+    gone "$SUITE" && ended=yes
+    # TERM, so that the stub ends its sleep too.
+    kill -TERM "$SUITE" 2>/dev/null || :
+    wait "$HOOK" 2>/dev/null || :
+    HELD=""
+    assert_equals "yes" "$ended" "the suite got the signal"
+    assert_equals "" "$(command ls -A "$D")" "and the slot is free"
+}
+
+test_a_terminated_push_keeps_its_slot_while_its_suite_runs() {
+    # bash runs the EXIT trap at once on TERM, without waiting for the suite.
+    local rc=0 out
+    fresh terminated
+    held_push
+    kill -TERM "$HOOK"
+    wait "$HOOK" 2>/dev/null || rc=$?
     assert_equals "143" "$rc" "the hook died of SIGTERM"
-    assert_equals "" "$(command ls -A "$D")" "and freed its slot on the way out"
+    assert_true "kill -0 $SUITE" "its suite runs on"
+    assert_equals "$HOOK" "$(command readlink "$D/slot.0")" "so the slot is still held"
+    kill -TERM "$SUITE"
+    assert_true "gone $SUITE" "the suite ends"
+    HELD=""
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)"
+    assert_contains "$out" "reclaimed a pre-push slot left by pid $HOOK" "and the next push takes the slot"
+    assert_equals "" "$(command ls -A "$D")" "leaving nothing behind"
 }
 
 test_waiters_share_one_reclaimed_slot() {
@@ -338,6 +490,18 @@ test_a_wait_that_runs_out_still_runs() {
     assert_equals "$LIVE" "$(command readlink "$D/slot.0")" "the holder keeps its slot"
 }
 
+test_the_waiting_line_is_not_repeated_every_poll() {
+    # Polls come once a second, the line once per 60 s.
+    local out
+    fresh once
+    live_holder
+    command ln -s "$LIVE" "$D/slot.0"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=3)"
+    assert_contains "$out" "no pre-push slot after" "it waited to the end"
+    assert_equals "1" "$(command printf '%s\n' "$out" | command grep -c 'waiting for a pre-push slot')" \
+        "and said so once"
+}
+
 test_an_unusable_directory_still_runs() {
     local out
     fresh unusable
@@ -361,6 +525,29 @@ test_slots_that_cannot_be_made_do_not_cost_the_wait() {
     assert_contains "$out" "cannot make a slot in $D, running without a slot" "the real cause is given"
     assert_not_contains "$out" "in use" "and not that the slot is in use"
     assert_equals "1" "$(suites_run)" "the suite ran"
+}
+
+test_a_passing_slot_failure_does_not_cost_the_slot() {
+    # 2 is "no slot made, though none is held". Only twice in a row means that
+    # slots cannot be made here: a held slot (1) in between starts the count again.
+    local got
+    fresh passing
+    got="$(
+        LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=20
+        tries=0
+        _prepush_try() {
+            tries=$((tries + 1))
+            case "$tries" in
+                1 | 3) return 2 ;;
+                2) return 1 ;;
+            esac
+            _PREPUSH_SLOT="$1/slot.0"
+        }
+        prepush_slot_take >"$RUNS/out"
+        command printf '%s after %s tries' "$_PREPUSH_SLOT" "$tries"
+    )"
+    assert_equals "$D/slot.0 after 4 tries" "$got" "the push gets a slot"
+    assert_not_contains "$(command cat "$RUNS/out")" "cannot make a slot" "and does not give up on slots"
 }
 
 test_an_idle_push_does_not_wait() {
@@ -433,11 +620,16 @@ test_a_bad_setting_is_reported() {
 run_test test_no_more_than_n_run_at_once "concurrent pushes: at most N suites at once"
 run_test test_n_really_run_at_once "concurrent pushes: N suites do run together"
 run_test test_without_the_cap_they_overlap "control: with the cap off they overlap"
-run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed"
+run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed once its suite ends"
+run_test test_a_suite_seen_only_under_the_guard_keeps_the_slot "a suite seen only under the guard keeps the slot"
+run_test test_the_suite_gets_its_arguments_in_a_slot "the suite gets its arguments and runs, recorded or not"
+run_test test_a_reused_suite_pid_does_not_hold_a_slot "a reused suite pid does not hold a slot"
+run_test test_a_reused_hook_pid_does_not_free_a_running_suites_slot "a reused hook pid does not free a running suite's slot"
 run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
 run_test test_our_own_pid_does_not_hold_a_slot "a stale slot with our own pid is reclaimed"
 run_test test_an_undescribed_live_pid_holds_its_slot "a live pid that ps cannot describe holds its slot"
-run_test test_an_interrupted_push_frees_its_slot "an interrupted push frees its slot"
+run_test test_ctrl_c_ends_the_suite_and_frees_the_slot "Ctrl-C ends the suite and frees the slot"
+run_test test_a_terminated_push_keeps_its_slot_while_its_suite_runs "a terminated push keeps its slot while its suite runs"
 run_test test_waiters_share_one_reclaimed_slot "several waiters, one stale slot: still one at a time"
 run_test test_a_slot_that_changed_hands_is_kept "a slot that changed hands is not removed"
 run_test test_an_abandoned_guard_is_cleared "an abandoned reclaim guard is cleared"
@@ -445,8 +637,10 @@ run_test test_a_live_guard_is_respected "a reclaim guard whose holder is alive i
 run_test test_release_only_frees_its_own_slot "release frees only its own slot, and is safe to repeat"
 run_test test_the_slot_is_freed_when_the_suite_ends "the slot is freed when the suite ends, before recording"
 run_test test_a_wait_that_runs_out_still_runs "a wait that runs out runs the suite and says so"
+run_test test_the_waiting_line_is_not_repeated_every_poll "the waiting line is printed once, not at every poll"
 run_test test_an_unusable_directory_still_runs "an unusable slot directory runs the suite and says so"
 run_test test_slots_that_cannot_be_made_do_not_cost_the_wait "slots that cannot be made: the suite runs at once"
+run_test test_a_passing_slot_failure_does_not_cost_the_slot "a passing slot failure does not cost the push its slot"
 run_test test_an_idle_push_does_not_wait "an idle push neither waits nor leaves a slot"
 run_test test_the_default_is_a_quarter_of_the_cores "the default is a quarter of the cores, at least 1"
 run_test test_the_core_count_falls_back "the core count: getconf, then sysctl, then 1"

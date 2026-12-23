@@ -10,7 +10,9 @@
 #   prepush_slot_take     wait for a slot. ALWAYS returns 0: the suite is never
 #                         skipped. When the wait runs out, or the slot directory
 #                         is unusable, it says so and the suite runs without one.
-#   prepush_slot_release  give it back. Safe to call twice, or with none held.
+#   prepush_slot_run      run `bash <args>`, the suite, and return its status.
+#   prepush_slot_release  give it back, unless our suite still runs. Safe to call
+#                         twice, or with none held.
 #
 #   LIBRARIAN_PREPUSH_SLOTS      N. Default max(1, cores / 4), since a suite is
 #                                four shards. 0 turns the cap off.
@@ -32,6 +34,16 @@
 # belongs to something that is not this hook. It is removed under a guard lock,
 # and checked again there. Without the guard, two waiters can both see a dead
 # holder, and the second removes the slot the first has just taken.
+#
+# A HOOK THAT DIED WHILE ITS SUITE RUNS ON still holds its slot (#1682). A signal
+# to the hook alone does not reach the suite. So the suite records its own pid, as a
+# symlink `suite.<i>.<hook pid>` beside the slot. The slot is stale only once that
+# process is gone too, and a hook that is terminated leaves it behind until then.
+# The <i> keeps the record safe from a later hook that gets the same pid: it takes
+# another slot, so it makes and removes another record.
+# Not covered: a hook killed in the moment before the record is made, and shards that
+# outlive a run-all.sh that was SIGKILLed as well. Either lets extra suites run until
+# the orphans finish.
 #
 # Bash-3.2 and BSD clean.
 
@@ -58,23 +70,39 @@ _prepush_number() {
     esac
 }
 
-# _prepush_holder_alive <pid> — is it a running pre-push hook? When `ps` cannot
-# say what a live pid is, assume it is: waiting is bounded, over-running is not.
-# Our own pid is stale: this is only asked before we hold anything, so the link was
-# left by a dead push that had the same pid (a restarted container reuses low ones).
-_prepush_holder_alive() {
+# _prepush_alive <pid> <text> — is it a running process with <text> in its command
+# line? When `ps` cannot say what a live pid is, assume it is: waiting is bounded,
+# over-running is not.
+# Our own pid is stale. It is never another push's hook or suite, so a link naming it
+# was left by a dead push that had the same pid (a restarted container reuses low
+# ones).
+_prepush_alive() {
     local args
     case "$1" in "" | 0* | *[!0-9]* | "$$") return 1 ;; esac
     kill -0 "$1" 2>/dev/null || return 1
     args="$(command ps -ww -o args= -p "$1" 2>/dev/null)" || return 0
-    case "$args" in "" | *prepush-quality-gates*) return 0 ;; esac
+    case "$args" in "" | *"$2"*) return 0 ;; esac
     return 1
 }
 
-# _prepush_reclaim <slot path> — remove it if its holder is gone.
+# _prepush_holder_alive <pid> — is it a running pre-push hook?
+_prepush_holder_alive() { _prepush_alive "$1" prepush-quality-gates; }
+
+# _prepush_suite_record <slot path> <holder pid> — where that holder's suite is recorded.
+_prepush_suite_record() { command printf '%s' "${1%/*}/suite.${1##*.}.$2"; }
+
+# _prepush_suite_alive <slot path> <holder pid> — is the suite that holder started
+# still running?
+_prepush_suite_alive() {
+    _prepush_alive "$(command readlink "$(_prepush_suite_record "$1" "$2")" 2>/dev/null)" run-all
+}
+
+# _prepush_reclaim <slot path> — remove it if its holder and its suite are gone.
 _prepush_reclaim() {
     local slot="$1" guard="${1%/*}/reclaim" owner
-    _prepush_holder_alive "$(command readlink "$slot" 2>/dev/null)" && return 0
+    owner="$(command readlink "$slot" 2>/dev/null)" || return 0
+    _prepush_holder_alive "$owner" && return 0
+    _prepush_suite_alive "$slot" "$owner" && return 0
     if ! command ln -s "$$" "$guard" 2>/dev/null; then
         # Someone else is reclaiming, for a few milliseconds. If they were killed
         # while doing it, clear the guard so the next poll can. Two waiters doing
@@ -85,8 +113,9 @@ _prepush_reclaim() {
     fi
     # Again, now that nobody else can remove it: it may have changed hands. An
     # unreadable slot is one that is already gone.
-    if owner="$(command readlink "$slot" 2>/dev/null)" && ! _prepush_holder_alive "$owner"; then
-        command rm -f "$slot" &&
+    if owner="$(command readlink "$slot" 2>/dev/null)" && ! _prepush_holder_alive "$owner" &&
+        ! _prepush_suite_alive "$slot" "$owner"; then
+        command rm -f "$(_prepush_suite_record "$slot" "$owner")" "$slot" &&
             command printf 'quality-gates: reclaimed a pre-push slot left by pid %s\n' "$owner"
     fi
     command rm -f "$guard"
@@ -155,8 +184,29 @@ prepush_slot_take() {
     return 0
 }
 
+# prepush_slot_run <bash arg...> — the suite, recorded beside the slot if we hold
+# one. It records itself and then becomes the suite, so it stays in the foreground
+# (Ctrl-C reaches it) and there is no moment when it runs unrecorded. A record that
+# cannot be made does not stop it.
+prepush_slot_run() {
+    if [ -z "$_PREPUSH_SLOT" ]; then
+        bash "$@"
+        return $?
+    fi
+    # shellcheck disable=SC2016  # $$ is the new process
+    bash -c 'command ln -sfn "$$" "$0" 2>/dev/null; exec bash "$@"' \
+        "$(_prepush_suite_record "$_PREPUSH_SLOT" "$$")" "$@"
+}
+
 prepush_slot_release() {
     [ -n "$_PREPUSH_SLOT" ] || return 0
+    # On TERM or HUP bash runs the EXIT trap at once, with the suite still going.
+    # The next push reclaims the slot when the suite has ended.
+    if _prepush_suite_alive "$_PREPUSH_SLOT" "$$"; then
+        _PREPUSH_SLOT=""
+        return 0
+    fi
+    command rm -f "$(_prepush_suite_record "$_PREPUSH_SLOT" "$$")"
     [ "$(command readlink "$_PREPUSH_SLOT" 2>/dev/null)" != "$$" ] || command rm -f "$_PREPUSH_SLOT"
     _PREPUSH_SLOT=""
 }
