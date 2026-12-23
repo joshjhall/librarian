@@ -174,13 +174,15 @@ test_an_unreadable_remote_is_not_gone() {
 test_a_failed_verify_is_unknown() {
     # The remote disappears once both deletes are through: the re-read fails.
     local out
-    reset_remote "refs/heads/$B"
+    reset_remote "refs/heads/$B" "refs/prepush/$B"
     command mkdir -p "$SANDBOX/bin"
     command printf '#!/usr/bin/env bash\nif [ "$1" = ls-remote ]; then\n  [ ! -e "%s" ] || exit 128\n  : >"%s"\nfi\nexec "%s" "$@"\n' \
         "$SANDBOX/listed" "$SANDBOX/listed" "$(command -v git)" >"$SANDBOX/bin/git"
     command chmod +x "$SANDBOX/bin/git"
     out="$(unset BASH_ENV && PATH="$SANDBOX/bin:$PATH" prune "$B")"
     assert_contains "$out" "branch=unknown" "a delete that cannot be verified is not reported as deleted"
+    assert_contains "$out" "record=unknown" "for the record too"
+    assert_equals "refs/heads/main" "$(remote_refs)" "though both deletes went through"
     assert_contains "$out" "WARNING" "it warns"
     assert_contains "$out" "rc=0" "and does not fail"
 }
@@ -206,7 +208,9 @@ test_usage_errors_exit_2() {
         assert_contains "$(prune "$bad")" "rc=2" "bad branch '$bad'"
     done
     assert_contains "$(prune "$B" --mirror)" "rc=2" "a flag is not a remote"
+    assert_contains "$(prune "$B" origin extra)" "rc=2" "a third argument"
     assert_contains "$(PRUNE_REMOTE_TIMEOUT=0 prune "$B")" "rc=2" "a zero timeout"
+    assert_contains "$(PRUNE_REMOTE_TIMEOUT=abc prune "$B")" "rc=2" "a non-numeric timeout"
 }
 
 # The script only helps if the merge paths run it. worktree-rm.sh is not one: it
