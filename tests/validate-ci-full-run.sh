@@ -501,6 +501,12 @@ test_late_run_is_waited_for() {
     assert_exit 6 "$RC" "a run that never registers is exit 6"
     # The date stub adds 60s per call: 240s is 3 polls after the first listing.
     assert_equals "4" "$(gh_log | command grep -c '^run list')" "the wait is bounded by elapsed time"
+    # A later listing that fails (not JSON, so the stub's jq exits non-zero).
+    reset "[]"
+    echo "not json" >"$SB/state/runs.next"
+    run_cfr --rerun-wait 240
+    assert_exit 3 "$RC" "a gh failure while waiting is exit 3, not the retryable no-run"
+    assert_not_contains "$OUT" "result=" "and gives no verdict"
     # One CONFLICTING read leaves a found run unconfirmed: ask again first.
     reset "[]"
     command printf '%s\n' "MERGEABLE CLEAN" "CONFLICTING DIRTY" >"$SB/state/merge"
