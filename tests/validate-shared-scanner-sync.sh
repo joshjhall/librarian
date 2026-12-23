@@ -111,6 +111,7 @@ SHARED_PAIRS=(
     "plugins/dev-core/skills/loop-make-it-tested/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|py-public-symbols"
     "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/sizing.sh|loc-helpers-awk loc-measure-awk bloat-config bloat-spec split-shape-awk unit-segmenters-awk bundle-seam-awk lang-table"
     "plugins/workflow/skills/ship-issue/sizing.sh|plugins/workflow/skills/ship-issue/split-verify.sh|unit-segmenters-awk"
+    "plugins/review-audit/skills/check-decomposition/loc-attributes-awk.sh|plugins/workflow/skills/ship-issue/loc-attributes-awk.sh|loc-attributes-awk"
     "plugins/review-audit/skills/check-decomposition/loc_engine.py+plugins/review-audit/skills/check-decomposition/prose_spec.py+plugins/review-audit/skills/check-decomposition/loc_attributes.py|plugins/workflow/skills/ship-issue/loc_engine.py+plugins/workflow/skills/ship-issue/prose_spec.py+plugins/workflow/skills/ship-issue/loc_attributes.py|loc-tables-py loc-helpers-py loc-unit-py loc-measure-py bloat-spec-py split-shape-py bundle-seam-py loc-attributes-py"
 )
 
@@ -133,6 +134,10 @@ PRE_REVIEW_GATES="$REPO_ROOT/plugins/workflow/skills/ship-issue/pre-review-gates
 DECOMP_PATTERNS="$REPO_ROOT/plugins/review-audit/skills/check-decomposition/patterns.sh"
 SIZING="$REPO_ROOT/plugins/workflow/skills/ship-issue/sizing.sh"
 SPLIT_VERIFY="$REPO_ROOT/plugins/workflow/skills/ship-issue/split-verify.sh"
+# The awk attribute readers (#1623), a fragment each host above sources. ship-issue's
+# two hosts share one copy, so this is a two-way pair, not a three-way one.
+DECOMP_ATTR_AWK="${DECOMP_PATTERNS%/*}/loc-attributes-awk.sh"
+SIZING_ATTR_AWK="${SIZING%/*}/loc-attributes-awk.sh"
 # The Python pair's two MEMBERS (#772, #1611) — `+`-joined file lists, not single
 # paths. Since the split, no single file holds every shared Python region: the
 # LOC engine, its attribute reader and the prose spec live in sibling modules of
@@ -690,10 +695,10 @@ test_detector_fires_on_loc_region_drift() {
 
 # The detector FIRES on drift in this pair's BASH-SOURCE regions (#724, #844) —
 # the halves whose Python counterparts are pinned by bloat-spec-py and
-# loc-tables-py. Grouped in one loop because all three share a shape: same pair,
-# same cross-file direction, tamper differing only in the sed expression.
+# loc-tables-py. Grouped in one loop because all of them share a shape: same two
+# skills, same cross-file direction, tamper differing only in the sed expression.
 #
-# Three regions, tampered on the three things that can independently fork:
+# Four regions, tampered on the things that can independently fork:
 #
 #   bloat-config — the NUMBERS. A drifted budget means the two lenses disagree
 #                  about how big an agent definition may be.
@@ -708,6 +713,9 @@ test_detector_fires_on_loc_region_drift() {
 #                  lint-language-table-sync.sh catches a copy that CONTRADICTS
 #                  the normative table, but subset-consistency lets an extension
 #                  be added to one copy only — silent there, drift here.
+#   loc-attributes-awk — attr_pending's column-zero-item arm (#1511), the awk
+#                  half of the loc-attributes-py tamper. A copy that kept the
+#                  flag set would count the next PRODUCTION unit as test code.
 #
 # Tampers are FIXED STRINGS: a BRE `\|` is a GNU extension BSD sed reads as a
 # literal, so an alternation-bearing pattern would match nothing on macOS and the
@@ -716,8 +724,11 @@ test_detector_fires_on_loc_region_drift() {
 # the one dialect-neutral fixed string on the line.
 test_detector_fires_on_bash_region_drift() {
     local canonical duplicate tampered baseline tamper_took drift region sed_expr
+    local canonical_file duplicate_file
 
-    for region in bloat-config bloat-spec lang-table; do
+    for region in bloat-config bloat-spec lang-table loc-attributes-awk; do
+        canonical_file="$DECOMP_PATTERNS"
+        duplicate_file="$SIZING"
         case "$region" in
             bloat-config)
                 sed_expr='s/AGENT_HIGH="${AGENT_HIGH:-400}"/AGENT_HIGH="${AGENT_HIGH:-900}"/'
@@ -728,10 +739,15 @@ test_detector_fires_on_bash_region_drift() {
             lang-table)
                 sed_expr='s/lang="md" ;;/lang="zzz" ;;/'
                 ;;
+            loc-attributes-awk)
+                canonical_file="$DECOMP_ATTR_AWK"
+                duplicate_file="$SIZING_ATTR_AWK"
+                sed_expr='s/is_attr_item(line, lang)) return 0/is_attr_item(line, lang)) return cur/'
+                ;;
         esac
 
-        canonical="$(extract_shared "$DECOMP_PATTERNS" "$region" | normalize)"
-        duplicate="$(extract_shared "$SIZING" "$region" | normalize)"
+        canonical="$(extract_shared "$canonical_file" "$region" | normalize)"
+        duplicate="$(extract_shared "$duplicate_file" "$region" | normalize)"
 
         assert_not_empty "$canonical" "check-decomposition ${region} extract is non-empty"
         assert_not_empty "$duplicate" "sizing ${region} extract is non-empty"
@@ -741,7 +757,7 @@ test_detector_fires_on_bash_region_drift() {
         assert_equals "matches" "$baseline" \
             "the untampered ${region} pair matches (tamper is the only variable)"
 
-        tampered="$(extract_shared "$SIZING" "$region" |
+        tampered="$(extract_shared "$duplicate_file" "$region" |
             command sed "$sed_expr" | normalize)"
         assert_not_empty "$tampered" "tampered ${region} extract is non-empty (extract still works)"
 
@@ -1456,7 +1472,7 @@ run_test test_detector_fires_on_loc_region_drift "Drift detector fires across th
 run_test test_detector_fires_on_segmenter_region_drift "Drift detector fires across the unit-segmenter pair (#695)"
 run_test test_detector_fires_on_split_shape_region_drift "Drift detector fires across the split-shape awk pair (#725)"
 run_test test_split_shape_covers_every_segmenter_language "Split-shape keys and segmenter languages are the same set (#725)"
-run_test test_detector_fires_on_bash_region_drift "Drift detector fires across the bash-source regions: prose classification + lang table (#724, #844)"
+run_test test_detector_fires_on_bash_region_drift "Drift detector fires across the bash-source regions: prose classification, lang table, attribute readers (#724, #844, #1623)"
 run_test test_detector_fires_on_python_primary_drift "Drift detector fires across every region of the Python-primary pair (#730)"
 run_test test_live_comparison_respects_indentation_by_language "Live comparison: Python indent drift fails, shell nesting depth passes (#1619)"
 run_test test_py_regions_and_tampers_agree "Every registered Python region has a tamper case, and vice versa (#730)"
