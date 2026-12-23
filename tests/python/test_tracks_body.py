@@ -47,12 +47,6 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         # A stray backtick opens no code span, and pairs with none in another block.
         ("a ` stray **Follow-up of** #5", 5),
         ("a ` stray\n\n**Follow-up of** #5\n\nanother ` stray", 5),
-        ("a ` stray\r\n\r\n**Follow-up of** #5 `x`", 5),
-        ("> a ` stray\n>\n> **Follow-up of** #5 `x`", 5),
-        ("- a ` stray\n- **Follow-up of** #5 `x`", 5),
-        ("1. a ` stray\n2. **Follow-up of** #5 `x`", 5),
-        ("a ` stray\n## **Follow-up of** #5 `x`", 5),
-        ("| a ` stray |\n| **Follow-up of** #5 `x` |", 5),
         ("```\na\n\nb\n```\n**Follow-up of** #5\n```\nc\n```", 5),
         # Nor does a run of backticks pair with a run of another length.
         ("``x **Follow-up of** #5 `", 5),
@@ -80,6 +74,52 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
 )
 def test_body_source(body, source):
     assert tb.body_source(body) == source
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "\n\n",
+        "\r\n\r\n",
+        "\n- ",
+        "\n+ ",
+        "\n* ",
+        "\n2. ",
+        "\n2) ",
+        "\n-\n",
+        "\n## ",
+        "\n## heading\n",
+        "\n***\n",
+        "\n_ _ _\n",
+        "\n---\n",
+        "\r\n---\r\n",
+        "\n===\n",
+        "\n| ",
+        "\n| cell |\n",
+        "\n```\n",
+        "\n~~~\n",
+        "\n> ",
+        "\n>\n> ",
+        "\n<details>",
+        "\n</DIV>\n",
+        "\n<!-- note -->\n",
+    ],
+)
+def test_no_code_span_crosses_into_a_new_block(between):
+    assert tb.body_source(f"a ` stray{between}**Follow-up of** #5, see `x`") == 5
+    assert tb.body_deps(f"a ` stray{between}**Blocked by** #5, see `x`") == {5}
+
+
+@pytest.mark.parametrize("line", ["## a ` b", "| a ` b |", "<!-- a ` b -->", "``` a"])
+def test_no_code_span_leaves_a_one_line_block(line):
+    assert tb.body_deps(f"{line}\n**Blocked by** #5, see `x` or ``` y") == {5}
+
+
+@pytest.mark.parametrize("wrap", ["\n", "\r\n", "\n  ", "\n#", "\n<b>", "\n**b** "])
+def test_a_code_span_wraps_inside_a_block(wrap):
+    text = f"Run `git log{wrap}--oneline`. **Blocked by** #5, see `x`."
+    assert tb.body_deps(text) == {5}
+    assert tb.body_deps(f"Run `git log{wrap}**Blocked by** #5` first") == set()
 
 
 @pytest.mark.parametrize(
@@ -130,7 +170,6 @@ def test_body_source(body, source):
         ("Blocked by #1_x and #2", set()),
         ("`**Blocked by** #1`", set()),
         ("Run `git log\n--oneline` first. **Blocked by** #1, see `x`.", {1}),
-        ("- a ` stray\n- **Blocked by** #1 `x`", {1}),
         (r"\` **Blocked by** #1 `x`", {1}),
         # A rule ends the list, whatever marks draw it.
         ("Blocked by:\n- #1\n***\n- #2", {1}),

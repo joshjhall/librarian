@@ -9,16 +9,24 @@ import re
 
 # No #0, and at most 9 digits: neither is an issue, and int() refuses a huge run.
 _REF = r"#([1-9]\d{0,8})\b"
-# One character of a code span. A span may wrap onto the next line, as on GitHub, but
-# not onto a blank line or a new list item, heading, table row or fence.
-_NEW_BLOCK = r"[ \t>]*(?:\r?$|(?:[-+*]|\d{1,9}[.)]|#{1,6})[ \t]|\||```|~~~)"
-_IN_SPAN = rf"(?:[^\n]|\n(?!{_NEW_BLOCK}))"
+# Lines that are a block by themselves: blank, heading, rule or heading underline, table
+# row, fence, comment. A list item or an HTML tag starts a block that may go on.
+_LINE_BLOCK = re.compile(
+    r"[ \t>]*(?:\r?$|#{1,6}(?:[ \t]|\r?$)|([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$"
+    r"|(?:-+|=+)[ \t]*\r?$|\||```|~~~|<!--)"
+)
+_BLOCK_START = re.compile(
+    r"[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\r?$)|</?(?:blockquote|center"
+    r"|details|div|h[1-6]|hr|li|ol|p|pre|summary|table|tbody|td|th|thead|tr|ul)\b)",
+    re.I,
+)
+_QUOTED = re.compile(r"[ \t]*>")
 # Emphasis marks. `_unmarked` removes them first, so no `_DEP*` or `_SOURCE` pattern
 # handles them. `keep` stays: an escaped backtick or backslash, so that it opens no
 # code span; a code span; a line of marks alone, which is a rule (`***`) and ends a
 # list; or a `* ` bullet. An underscore inside a word stays too.
 _EMPHASIS = re.compile(
-    r"(?P<keep>\\[\\`]|(?<!`)(?P<ticks>`+)(?!`)" + _IN_SPAN + r"+?(?<!`)(?P=ticks)(?!`)"
+    r"(?P<keep>\\[\\`]|(?<!`)(?P<ticks>`+)(?!`)(?s:.+?)(?<!`)(?P=ticks)(?!`)"
     r"|^[ \t]*[*_][*_ \t]*(?=\r?$)|^[ \t]*\*(?=[ \t]))"
     r"|\*+|(?<!_)_+\b|\b_+",
     re.M,
@@ -74,10 +82,26 @@ def body_paths(body: str) -> frozenset[str]:
     return frozenset(found)
 
 
+def _blocks(body: str) -> list[str]:
+    """The body cut where Markdown starts a new block. No code span crosses a cut."""
+    blocks = [""]
+    alone = quoted = False
+    for line in body.splitlines(keepends=True):
+        was_alone, was_quoted = alone, quoted
+        alone, quoted = bool(_LINE_BLOCK.match(line)), bool(_QUOTED.match(line))
+        opens_quote = quoted and not was_quoted
+        if alone or was_alone or opens_quote or _BLOCK_START.match(line):
+            blocks.append("")
+        blocks[-1] += line
+    return blocks
+
+
 def _unmarked(body: str) -> str:
     """The body with a space in place of each run of emphasis marks."""
     # A space, not nothing: `word**Blocked by` must not become one word.
-    return _EMPHASIS.sub(lambda m: m["keep"] or " ", body)
+    return "".join(
+        _EMPHASIS.sub(lambda m: m["keep"] or " ", block) for block in _blocks(body)
+    )
 
 
 def body_deps(body: str) -> frozenset[int]:
