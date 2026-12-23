@@ -176,7 +176,7 @@ fi
     exit 2
 }
 
-# >>> shared:int-env-sh (kept in sync with ship-issue/sizing.sh by tests/validate-shared-scanner-sync.sh)
+# >>> shared:int-env-sh (kept in sync with ship-issue/int-env.sh by tests/validate-shared-scanner-sync.sh)
 # int_env NAME DEFAULT — set NAME to its value as a plain integer, or to DEFAULT
 # when it is unset or not an integer. Follows int() as _int_env() in
 # loc_engine.py uses it: surrounding whitespace, a sign, leading zeros and single

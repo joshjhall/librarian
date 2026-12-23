@@ -78,6 +78,12 @@ test_skip_patterns:
   - "plugins/workflow/skills/ship-issue/loc-attributes-awk.sh"
   - "plugins/review-audit/skills/check-decomposition/loc-attributes-awk.sh"
 
+  # int_env, the numeric-override reader of ship-issue's bash fallbacks, extracted
+  # as a sourced fragment (#1661). It defines one function and has no entry point.
+  # sizing.sh, split-verify.sh and plan-lens.sh exit 2 if it is missing; covered
+  # through their suites and pinned by tests/validate-shared-scanner-sync.sh.
+  - "plugins/workflow/skills/ship-issue/int-env.sh"
+
   # worktree-rm.sh's leftover-directory cluster, extracted as a sourced fragment
   # (#1096). Covered through validate-golem-scripts.sh's worktree-rm areas.
   - "plugins/workflow/scripts/worktree-rm-leftover.sh"

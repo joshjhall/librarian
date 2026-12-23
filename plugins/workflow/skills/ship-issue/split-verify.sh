@@ -82,7 +82,15 @@ for f in "$ORIGINAL" "${RESULTS[@]}"; do
     fi
 done
 
-SPLIT_LOC_TOLERANCE="${SPLIT_LOC_TOLERANCE:-40}"
+# A raw `abc` or ` 40 ` made the tolerance test below error out, which skipped the
+# drift finding and passed a lossy split (#1661).
+# shellcheck source=./int-env.sh
+. "$_here/int-env.sh" || {
+    echo "Error: split-verify: cannot load $_here/int-env.sh" >&2
+    echo "  This tool refuses to report 'verified' when it cannot verify." >&2
+    exit 2
+}
+int_env SPLIT_LOC_TOLERANCE 40
 
 # lang_of PATH — language key from the extension, mirroring sizing.sh.
 #
@@ -979,7 +987,9 @@ FINDINGS=0
 
 # --- 1. LOC conservation -----------------------------------------------------
 DELTA=$((RESULT_PROD - ORIG_PROD))
-if [ "$DELTA" -lt "-$SPLIT_LOC_TOLERANCE" ]; then
+# Negated arithmetically: "-$VAR" spells a negative tolerance `--10`, which `[`
+# cannot parse.
+if [ "$DELTA" -lt "$((-SPLIT_LOC_TOLERANCE))" ]; then
     FINDINGS=$((FINDINGS + 1))
     emit "split-loc-drift" \
         "split lost $((-DELTA)) production LOC: ${ORIG_PROD} before, ${RESULT_PROD} across ${RESULT_COUNT} result file(s) (tolerance ${SPLIT_LOC_TOLERANCE}) — content may have been dropped rather than moved" \

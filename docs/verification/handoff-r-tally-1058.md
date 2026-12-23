@@ -135,6 +135,7 @@ reconstruct it afterwards.
 | 2026-12-23 | #1642 | 190757                      | 109            | 3   | state, issue, PR, review docs       |
 | 2026-12-23 | #1651 | 179462                      | 102            | 2   | state, issue, ship docs, diff       |
 | 2026-12-23 | #1651 | 176798                      | 101            | 5   | state, issue, ship docs, reviews    |
+| 2026-12-23 | #1661 | 188101                      | 107            | 5   | state, issues, skill docs, code     |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
