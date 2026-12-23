@@ -28,6 +28,7 @@ GB_PROJ=()
 GB_ENC=()
 GB_MR=()
 GB_SHA=()
+GB_TIES=()
 # A pipeline takes minutes; poll like ci-wait.sh does.
 WL_INTERVAL="30"
 
@@ -126,6 +127,26 @@ gb_chain() {
         n=$((n + 1))
     done
     command printf '%s' "$files"
+}
+
+# gb_ties I CHAIN — read the merged-results commits of entry I's MR pipelines
+# until one was built from its expected sha, as ci-wait-gitlab.sh does (#1699).
+# Leaves the `--merge-commit COMMIT:FILE` arguments for `green` in GB_TIES. Which
+# commit to read next, and when to stop, is gitlab-pipelines.py's call.
+gb_ties() {
+    local ans commit doc
+    GB_TIES=()
+    while :; do
+        ans="$(gp_py merge-ref --mr "${GB_MR[$1]}" --sha "${GB_SHA[$1]}" --page-size "$GB_PAGE_SIZE" \
+            --max-pages "$GB_MAX_PAGES" --chain "$2" ${GB_TIES[@]+"${GB_TIES[@]}"})" || exit 3
+        commit="$(wl_val merge_sha "$ans")" || wl_die_tool "the parser printed no merge_sha"
+        [ "$commit" != - ] || break
+        # A commit never changes, so one read serves every poll. A failed read
+        # exits, so a partial file is never reused.
+        doc="$WL_WORK/commit.$1.$commit.json"
+        [ -e "$doc" ] || gb_get "projects/${GB_ENC[$1]}/repository/commits/$commit" "$doc"
+        GB_TIES+=(--merge-commit "$commit:$doc")
+    done
 }
 
 # gb_default_branch I — the project's default branch, url-encoded; read once.

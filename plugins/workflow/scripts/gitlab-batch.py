@@ -34,18 +34,21 @@ Subcommands:
       and `landed=<sha>|-`. The head is not compared: the server checked the
       pin, and a project with automatic rebase may rewrite the head as it merges.
 
-  green --sha SHA --mr FILE --page-size N --max-pages M --chain ... [--chain ...]
+  green --sha SHA --mr FILE [--merge-commit COMMIT:FILE]... --page-size N
+        --max-pages M --chain ... [--chain ...]
       May the MR in FILE be merged at SHA, as far as CI goes? Prints
       `result=pass|fail|skipped|pending` and `summary=<id:ref:status,...>`.
-      Stricter than `gitlab-pipelines.py reduce`, because a pass here merges:
+      It counts the pipelines `gitlab-pipelines.py reduce` counts: those for SHA,
+      and merged-results ones whose --merge-commit was built from SHA (#1699).
+      It is stricter about them, because a pass here merges:
       - at least one pipeline must have succeeded. All skipped (`[ci skip]`) is
         `skipped`: nothing ran, so nothing vouches for the commit;
       - a later pipeline replaces an earlier one only on the same ref AND source,
         only for push and merge_request_event (two api or web runs may run
         different jobs), and never when the later one was skipped;
-      - the MR's `head_pipeline` must be green too. A merged-results or train
-        pipeline runs on a synthetic commit, so no list row for SHA shows it.
-        It can only withhold a pass, never supply one.
+      - the MR's `head_pipeline` must be green too. When it is not one of those
+        pipelines (a merge train's, or a merged-results one nothing ties to SHA),
+        it can only withhold a pass, never supply one.
 
   project FILE
       Prints `branch=<url-encoded default branch>`.
@@ -145,7 +148,8 @@ JOB_FAILED = frozenset({"failed", "canceled"})
 USAGE = """Usage: gitlab-batch.py entries --kind mr|sha FILE
        gitlab-batch.py mr --sha SHA FILE
        gitlab-batch.py accepted FILE
-       gitlab-batch.py green --sha SHA --mr FILE --page-size N --max-pages M
+       gitlab-batch.py green --sha SHA --mr FILE [--merge-commit COMMIT:FILE]...
+                             --page-size N --max-pages M
                              --chain F1[,F2...] [--chain ...]
        gitlab-batch.py project FILE
        gitlab-batch.py settled --sha SHA --page-size N --max-pages M --chain F1[,F2...]
@@ -293,8 +297,11 @@ def head_pipeline(raw: object, where: str) -> dict | None:
     return gp.parse_pipelines([doc["head_pipeline"]], f"{where}: head_pipeline")[0]
 
 
-def green(pipelines: list[dict], sha: str, head: dict | None) -> tuple[str, list[dict]]:
-    own = {p["id"]: p for p in pipelines if p["sha"] == sha}
+def green(
+    pipelines: list[dict], sha: str, head: dict | None, merge_sha: str | None = None
+) -> tuple[str, list[dict]]:
+    """May `sha` merge? `merge_sha` is the merged-results commit built from it."""
+    own = {p["id"]: p for p in pipelines if p["sha"] in (sha, merge_sha)}
     latest: dict[object, dict] = {}
     for i in sorted(own):
         p = own[i]
@@ -417,9 +424,11 @@ def cmd_accepted(args: list[str]) -> list[str]:
 
 def cmd_green(args: list[str]) -> list[str]:
     flags, _ = gp.parse_flags(
-        args, {"--sha", "--mr", "--chain", "--page-size", "--max-pages"}
+        args,
+        {"--sha", "--mr", "--merge-commit", "--chain", "--page-size", "--max-pages"},
     )
     sha, path = need_sha(flags), need(flags, "--mr")
+    merge_sha = gp.tied_merge_sha(flags.get("--merge-commit", []), sha)
     chains, size, cap = chain_args(flags)
     pipelines = [
         p
@@ -427,7 +436,8 @@ def cmd_green(args: list[str]) -> list[str]:
         for f, page in gp.read_pages(chain, size, cap)
         for p in parse_sourced(page, f)
     ]
-    result, kept = green(pipelines, sha, head_pipeline(gp.load_json(path), path))
+    head = head_pipeline(gp.load_json(path), path)
+    result, kept = green(pipelines, sha, head, merge_sha)
     listed = token_list(f"{p['id']}:{p['ref']}:{p['status']}" for p in kept)
     return [f"result={result}", f"summary={listed}"]
 

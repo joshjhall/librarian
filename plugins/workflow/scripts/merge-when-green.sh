@@ -47,12 +47,16 @@
 #                    or it targets another branch (target-branch:…)
 #   waiting          anything else: pipelines unfinished or not created yet, a
 #                    mergeability check still running, a merge in progress
-# "Green" is stricter than ci-wait-gitlab.sh's rule, because here it merges: every
-# pipeline for the sha, a re-run replacing the run before it, AND the MR's head pipeline,
-# which may be a merged-results or train pipeline on a synthetic commit. An MR
-# with no pipeline for the sha itself (none at all, or merged-results only)
-# waits to the ceiling. As in GitLab's own check, an MR from a fork can be green
-# on pipelines that ran in the fork, under its owner's CI settings.
+# "Green" counts the pipelines ci-wait-gitlab.sh counts: every one for the sha, and
+# a merged-results one whose merge commit was built from the sha, so an MR with
+# only those can merge. It is stricter about them, because here it merges: only a
+# push or MR re-run replaces the run before it, a skipped run replaces nothing, at
+# least one must have succeeded, AND the MR's head pipeline must be green even when
+# it is none of them (a merge train's). An MR with no such pipeline waits to the
+# ceiling. A merged-results pipeline ran against the target branch as it was then;
+# whether that is still good enough is GitLab's mergeability check to say. As in
+# GitLab's own check, an MR from a fork can be green on pipelines that ran in the
+# fork, under its owner's CI settings.
 #
 # The merge call always carries `sha=`, so GitLab itself refuses a head that moves
 # after the last read, and `should_remove_source_branch=false`: the branch stays
@@ -211,8 +215,9 @@ target_mr() {
 # when it is green.
 green_mr() {
     local polled summary
+    gb_ties "$1" "$2"
     polled="$(gb_py green --sha "${GB_SHA[$1]}" --mr "$WL_WORK/mr.$1.json" --page-size "$GB_PAGE_SIZE" \
-        --max-pages "$GB_MAX_PAGES" --chain "$2" --chain "$3")" || exit 3
+        --max-pages "$GB_MAX_PAGES" ${GB_TIES[@]+"${GB_TIES[@]}"} --chain "$2" --chain "$3")" || exit 3
     summary="$(wl_val summary "$polled")" || wl_die_tool "the reducer printed no summary"
     case "$(wl_val result "$polled" || true)" in
         pass) return 1 ;;

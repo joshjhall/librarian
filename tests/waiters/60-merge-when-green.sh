@@ -196,8 +196,7 @@ test_merge_batch_same_commit_twice() {
     assert_equals "Grp/App $MG_SHA" "$(command cat "$WF_FX/merged")" "a project path in another case is the same project"
 }
 
-# A merged-results pipeline runs on a synthetic commit: only head_pipeline ties it
-# to the MR.
+# One that is not in the MR's list: only head_pipeline ties it to the MR.
 test_merge_batch_head_pipeline_gates() {
     local hp="refs/merge-requests/7/merge"
     mg_ready
@@ -212,6 +211,57 @@ test_merge_batch_head_pipeline_gates() {
     run_mg
     assert_exit 9 "$RC" "a running merged-results pipeline -> waiting"
     assert_not_contains "$(mg_calls)" "--method PUT" "not merged while it runs"
+}
+
+# mg_mres STATUS [SOURCE_PARENT] — mg_ready, but the MR's only pipeline is a
+# merged-results one, on a merge commit built from SOURCE_PARENT (default: MG_SHA).
+MG_MERGE="cccccccccccccccccccccccccccccccccccccccc"
+MG_COMMIT_EP="glab api projects/grp%2Fapp/repository/commits/$MG_MERGE"
+mg_mres() {
+    local p
+    mg_ready
+    p="$(mg_pl 79 "$MG_MERGE" "$1" refs/merge-requests/7/merge)"
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "$p")"
+    wfx "$(mg_mrp 7)" "[$p]"
+    wfx "$(mg_shap "$MG_SHA")" "[]"
+    wfx "$MG_COMMIT_EP" "{\"id\":\"$MG_MERGE\",\"parent_ids\":[\"$MG_LAND\",\"${2:-$MG_SHA}\"]}"
+}
+
+test_merge_batch_merged_results_only() {
+    mg_mres success
+    run_mg
+    assert_exit 0 "$RC" "only a green merged-results pipeline of the reviewed sha -> merged: $ERR"
+    assert_contains "$OUT" "state=merged merge_sha=$MG_LAND detail=merged-by-this-run" "by this run"
+    assert_contains "$(mg_calls)" "--raw-field sha=$MG_SHA" "pinned to the MR head, not the merge commit"
+    assert_equals 1 "$(command grep -cxF "$MG_COMMIT_EP" "$WF_FX/calls")" "judged twice, but the commit is read once"
+    mg_mres failed
+    run_mg
+    assert_exit 1 "$RC" "only a red one -> 1, not a wait to the ceiling"
+    assert_contains "$OUT" "state=skipped-red detail=79:refs/merge-requests/7/merge:failed" "it is named"
+    assert_not_contains "$(mg_calls)" "--method PUT" "a red one never merges"
+    mg_mres running
+    run_mg
+    assert_exit 9 "$RC" "a running one -> waiting"
+    assert_not_contains "$(mg_calls)" "--method PUT" "not merged while it runs"
+    mg_mres success "$MG_OTHER"
+    run_mg
+    assert_exit 9 "$RC" "a green one built from an earlier head -> waiting"
+    assert_contains "$OUT" "detail=no-pipelines-yet" "it does not count"
+    assert_not_contains "$(mg_calls)" "--method PUT" "and never merges the reviewed sha"
+}
+
+# The highest id was built from an earlier head; the red one of this head is behind it.
+test_merge_batch_merged_results_out_of_order() {
+    mg_mres failed
+    wfx "$(mg_mrp 7)" "[$(mg_pl 80 "$MG_SHA2" success refs/merge-requests/7/merge),$(mg_pl 79 "$MG_MERGE" failed refs/merge-requests/7/merge)]"
+    wfx "$(mg_shap "$MG_SHA")" "[$(mg_pl 71 "$MG_SHA" success)]"
+    wfx "glab api projects/grp%2Fapp/repository/commits/$MG_SHA2" "{\"id\":\"$MG_SHA2\",\"parent_ids\":[\"$MG_LAND\",\"$MG_OTHER\"]}"
+    # The MR names the newer one, so only the walk can find the red one.
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "$(mg_pl 80 "$MG_SHA2" success refs/merge-requests/7/merge)")"
+    run_mg
+    assert_exit 1 "$RC" "a red one behind a newer one for an earlier head -> 1: $ERR"
+    assert_contains "$OUT" "79:refs/merge-requests/7/merge:failed" "and it is the one named"
+    assert_not_contains "$(mg_calls)" "--method PUT" "not merged"
 }
 
 test_merge_batch_later_pages() {
@@ -448,6 +498,10 @@ merge_batch_tool_error_cases() {
     wfx "$(mg_shap "$MG_SHA")" '<html>502</html>'
     run_mg
     assert_exit "$want" "$RC" "merge batch: an unparseable pipeline list"
+    mg_mres success
+    wfx "$MG_COMMIT_EP" 1 .rc
+    run_mg
+    assert_exit "$want" "$RC" "merge batch: an unreadable merged-results commit"
     mg_ready
     wfx "glab api projects/grp%2Fapp" '{"default_branch":null}'
     run_mg

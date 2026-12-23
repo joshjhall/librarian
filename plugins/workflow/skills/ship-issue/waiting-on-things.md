@@ -116,7 +116,8 @@ unless you run from a checkout on the same instance.
   `closed`. A `head-moved` line with `merge_sha=` was merged at a commit you did
   not review: check it by hand. The merge is pinned to the expected sha, so GitLab refuses a head
   that moved. An MR that does not target the default branch is `skipped-blocked`
-  unless you pass `--any-target`. An MR from a fork can be green on pipelines that
+  unless you pass `--any-target`. Merged-results pipelines built from the expected
+  sha count, even when the MR has no others. An MR from a fork can be green on pipelines that
   ran in the fork: check who controls that CI before you list one.
   Source branches are kept: delete them after the verifier passes.
   Exit 1 means at least one MR was not merged. Read the lines and report which.
