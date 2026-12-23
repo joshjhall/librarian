@@ -29,6 +29,28 @@ from __future__ import annotations
 import re
 
 # >>> shared:loc-attributes-py (sync: check-decomposition/loc_attributes.py)
+# A Rust `cfg` that holds in test builds only (#1221): `cfg(test)`, or `cfg(all(...))`
+# with `test` as one of its direct arguments, in any position. `any(test, unix)` and
+# `not(test)` compile into other builds, so they are production code. A `test` nested
+# under a further combinator is read as production too.
+#
+# Both readers of the attribute use this one pattern: ATTR_TEST_RE below, and
+# TEST_REGION_RE in loc_engine.py. The other arguments may nest brackets three levels
+# deep, since a regex cannot count them; a deeper `cfg` is read as production.
+#
+# The arguments before the first `test` are barred from being `test` themselves. That
+# leaves one way to read a list, so a long `test, test, ..` that never closes is not
+# rescanned from each `test`.
+_CFG_STRING = r'"(?:[^"\\]|\\.)*"'
+_CFG_NESTED = r"\((?:[^()\"]|" + _CFG_STRING + r")*\)"
+for _ in range(2):
+    _CFG_NESTED = r"\((?:[^()\"]|" + _CFG_STRING + "|" + _CFG_NESTED + r")*\)"
+_CFG_ARG = r"(?:[^(),\"]|" + _CFG_STRING + "|" + _CFG_NESTED + ")*"
+CFG_TEST_SRC = (
+    r"cfg\([ \t]*(?:test|all\((?:(?![ \t]*test[ \t]*[,)])" + _CFG_ARG + r",)*"
+    r"[ \t]*test[ \t]*(?:," + _CFG_ARG + r")*\))[ \t]*\)"
+)
+
 # An ATTRIBUTE line that marks the NEXT unit as test code (#728).
 #
 # Generalized from a hardcoded `lang == "rs"` branch in find_units(). Rust's
@@ -46,7 +68,7 @@ import re
 ATTR_TEST_RE = {
     "rs": re.compile(
         r'^[ \t]*(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*'
-        r"#\[(?:cfg\(test\)|test)\]"
+        r"#\[(?:" + CFG_TEST_SRC + r"|test)\]"
     ),
     "swift": re.compile(r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*[ \t]+)*@Test\b"),
 }

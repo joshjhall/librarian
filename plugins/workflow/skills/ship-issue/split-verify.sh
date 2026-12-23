@@ -339,7 +339,7 @@ production_loc() {
         for (i = 1; i <= total; i++) {
             hit = 0
             if (lang == "py" && L[i] ~ /^if[ \t]+__name__/) hit = 1
-            else if (lang == "rs" && V[i] ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]/) hit = 1
+            else if (lang == "rs" && is_cfg_test(V[i])) hit = 1
             else if (lang == "sh" && L[i] ~ /^#[ \t]*-+[ \t]*tests?[ \t]*-+/) hit = 1
             # Bounded to the unit the marker INTRODUCES, not to EOF (#727) —
             # the same rule sizing.sh and the .py primaries apply. This loop

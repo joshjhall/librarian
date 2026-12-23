@@ -44,7 +44,7 @@ the seam-or-decline pairing holds for whichever size category fired.
 file, where `test_excluded` is not subtracted**. The two cases turn on how the
 ecosystem places its tests, and both are deliberate:
 
-- **Same-file conventions** — Rust `#[cfg(test)]`, Python's trailing
+- **Same-file conventions** — Rust `#[cfg(test)]`, also inside `all(...)`, Python's trailing
   `if __name__`, shell's `# --- tests ---` banner — still **subtract**. Those
   tests are not what makes the production file too big, and the exclusion keys
   off the file's **content**.
