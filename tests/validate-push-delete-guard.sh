@@ -2,10 +2,11 @@
 # pre-push pure-delete guard (#1054).
 #
 # `git push origin --delete <branch>` transfers no objects and changes no file,
-# but lefthook's `glob:` is computed from `PushFiles()` -- `git diff --name-only
-# HEAD @{push}` -- which compares HEAD to its upstream and NEVER looks at the ref
-# being pushed. So on a delete the file list is non-empty anyway, the glob
-# matches, and `quality-gates` ran the whole ~700s suite to delete a ref.
+# but lefthook's `glob:` (which the hook used until #1702) is computed from
+# `PushFiles()` -- `git diff --name-only HEAD @{push}` -- which compares HEAD to its
+# upstream and NEVER looks at the ref being pushed. So on a delete the file list was
+# non-empty anyway, the glob matched, and `quality-gates` ran the whole ~700s suite
+# to delete a ref. Without a glob the hook starts on every push, deletes included.
 #
 # bin/push-is-pure-delete.sh reads git's ref lines and answers "is every pushed
 # ref a deletion". This gate pins both directions, because only one of them is

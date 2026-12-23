@@ -347,6 +347,16 @@ test_an_undecidable_selection_runs_full() {
     out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
 " PATH="$SANDBOX/badsort:$PATH")"
     assert_full_run "$out" "cannot read the change list" "sort fails"
+
+    # A directory takes the list's place after it was read, so the sorted list
+    # cannot be written back.
+    command mkdir -p "$SANDBOX/swapsort" "$SANDBOX/swaptmp"
+    command printf '#!/usr/bin/env bash\n"%s" "$@"\nfor f in "%s"/prepush-changed.*; do rm -f "$f"; mkdir "$f"; done\n' \
+        "$(command -v sort)" "$SANDBOX/swaptmp" >"$SANDBOX/swapsort/sort"
+    command chmod +x "$SANDBOX/swapsort/sort"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+" PATH="$SANDBOX/swapsort:$PATH" TMPDIR="$SANDBOX/swaptmp")"
+    assert_full_run "$out" "cannot write the sorted change list" "the list cannot be written back"
 }
 
 test_a_full_disk_runs_full() {
@@ -761,6 +771,19 @@ test_lefthook_does_not_filter_paths() {
     assert_equals "NO-ENTRY" "$(hook_filters "$fx")" "a command, which lefthook skips on a deletion, is reported"
 }
 
+# hook_script <lefthook.yml> — where lefthook looks for the quality-gates script.
+hook_script() {
+    command awk '/^source_dir: / { print $2 "/pre-push/quality-gates.sh" }' "$1"
+}
+
+test_lefthook_finds_the_script() {
+    local hook="$REPO_ROOT/lefthook.yml" fx="$SANDBOX/lefthook-fx.yml"
+    assert_equals "bin/lefthook/pre-push/quality-gates.sh" "$(hook_script "$hook")" "source_dir leads to the script"
+    assert_true "[ -x '$REPO_ROOT/$(hook_script "$hook")' ]" "and it is there, executable"
+    command awk '!/^source_dir:/' "$hook" >"$fx"
+    assert_equals "" "$(hook_script "$fx")" "a removed source_dir is noticed"
+}
+
 test_script_passes_everything_through() {
     # The script lefthook runs, without lefthook, so CI checks it too.
     local d="$SANDBOX/shim" remote rc
@@ -871,6 +894,7 @@ run_test test_a_narrowed_push_waits_for_a_slot "slots: a narrowed push waits for
 run_test test_a_tree_changed_during_the_wait_is_not_recorded "record: none when the tree changed while waiting for a slot"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
 run_test test_lefthook_does_not_filter_paths "lefthook: no path filter on the hook, and it is a script"
+run_test test_lefthook_finds_the_script "lefthook: source_dir leads to the script"
 run_test test_script_passes_everything_through "lefthook: the script passes the remote, the refs and the exit code through"
 run_test test_real_lefthook_push "lefthook: a deletion-only push runs the hook; any remote arrives literally; red stays red (#1702)"
 run_test test_lefthook_shows_the_wait "slots: lefthook shows the waiting line at once"

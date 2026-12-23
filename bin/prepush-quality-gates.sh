@@ -282,16 +282,21 @@ sorted="$(command awk 'NF' "$list" | LC_ALL=C command sort -u)" || {
     exit $?
 }
 
-# starts_suite — succeeds when some path in $sorted starts the suite. An empty list
-# starts nothing: the range is known here, and the push changes no file (a tag on a
-# commit the remote has, say).
+command printf '%s\n' "$sorted" >"$list" || {
+    run_full "cannot write the sorted change list"
+    exit $?
+}
+
+# starts_suite — 0 when some path in the list starts the suite, 1 when none does, 2
+# when the list cannot be read. An empty list starts nothing: the range is known
+# here, and the push changes no file (a tag on a commit the remote has, say).
 starts_suite() {
     local p
     while IFS= read -r p; do
         p="${p#\"}" # git quotes a path with unusual characters
         case "$p" in plugins/* | tests/*) return 0 ;; esac
         [ -z "$(narrow_failopen_reason "$p")" ] || return 0
-    done <<<"$sorted"
+    done <"$list" || return 2
     return 1
 }
 
@@ -300,11 +305,15 @@ if ! . "$ROOT/tests/lib/narrow.sh" || ! command -v narrow_failopen_reason >/dev/
     run_full "cannot read tests/lib/narrow.sh"
     exit $?
 fi
-if ! starts_suite; then
+starts=0
+starts_suite || starts=$?
+if [ "$starts" -gt 1 ]; then
+    run_full "cannot read the sorted change list"
+    exit $?
+elif [ "$starts" -eq 1 ]; then
     command printf 'quality-gates: skipped — no changed path starts the suite; CI checks this push before the merge\n'
     exit 0
 fi
-command printf '%s\n' "$sorted" >"$list"
 
 command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
     "$(command awk 'NF' "$list" | command wc -l | command tr -d ' ')"
