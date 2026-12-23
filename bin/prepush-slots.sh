@@ -38,9 +38,10 @@
 # A HOOK THAT DIED WHILE ITS SUITE RUNS ON still holds its slot (#1682). A signal
 # to the hook alone does not reach the suite. So the suite records its own pid, as a
 # symlink `suite.<hook pid>` beside the slot. The slot is stale only once that
-# process is gone too, and a hook that is terminated leaves it behind until then. Not covered: a hook killed in the moment before the record
-# is made, and shards that outlive a run-all.sh that was SIGKILLed as well. Either
-# lets extra suites run until the orphans finish.
+# process is gone too, and a hook that is terminated leaves it behind until then.
+# Not covered: a hook killed in the moment before the record is made, and shards that
+# outlive a run-all.sh that was SIGKILLed as well. Either lets extra suites run until
+# the orphans finish.
 #
 # Bash-3.2 and BSD clean.
 
@@ -70,8 +71,9 @@ _prepush_number() {
 # _prepush_alive <pid> <text> — is it a running process with <text> in its command
 # line? When `ps` cannot say what a live pid is, assume it is: waiting is bounded,
 # over-running is not.
-# Our own pid is stale: this is only asked before we hold anything, so the link was
-# left by a dead push that had the same pid (a restarted container reuses low ones).
+# Our own pid is stale. It is never another push's hook or suite, so a link naming it
+# was left by a dead push that had the same pid (a restarted container reuses low
+# ones).
 _prepush_alive() {
     local args
     case "$1" in "" | 0* | *[!0-9]* | "$$") return 1 ;; esac
