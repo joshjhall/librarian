@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 import tracks_meta as tm
 import tracks_moves as mv
 import tracks_plan as tp
+from tracks_body import overlap
 from tracks_render import refs
 
 if TYPE_CHECKING:
@@ -110,7 +111,7 @@ def relation(doc: dict, meta: tm.Meta, anchor: int, issue: int) -> str | None:
         return f"#{issue} shares source #{source}"
     a, b = meta.get(anchor), meta.get(issue)
     labels = a.components & b.components
-    paths = [p for p in sorted(b.paths) if tm.overlap(frozenset({p}), a.paths)]
+    paths = [p for p in sorted(b.paths) if overlap(frozenset({p}), a.paths)]
     if labels and paths:
         return f"#{issue} shares {min(labels)} and {paths[0]}"
     return None

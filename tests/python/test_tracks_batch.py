@@ -504,7 +504,9 @@ def test_a_failed_followup_seen_names_the_comment_that_was_not_posted(waiting, p
     assert rc == 3
     assert "run `tracks.sh batch 2 --comment`" in err
     assert waiting.doc["batches"] == {"2": [2, 3, 9]}
-    err = waiting.run("place", 3, "--lane", 1)[2]
+    rc, _, err = waiting.run("place", 3, "--lane", 1)
+    assert rc == 3
+    assert ".followup-seen was not updated" in err
     assert "scope comment was not posted" not in err, "none was asked for"
 
 

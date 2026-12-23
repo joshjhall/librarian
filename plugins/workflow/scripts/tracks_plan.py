@@ -19,7 +19,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from tracks_meta import Meta, overlap
+from tracks_body import overlap
+from tracks_meta import Meta
 
 
 class PlanError(Exception):

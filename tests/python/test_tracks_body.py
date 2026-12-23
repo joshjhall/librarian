@@ -1,0 +1,105 @@
+"""Unit tests for plugins/workflow/scripts/tracks_body.py (#1646)."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import load_tool
+
+tb = load_tool("plugins/workflow/scripts/tracks_body.py")
+
+
+@pytest.mark.parametrize(
+    ("body", "source"),
+    [
+        ("Follow-up to #1585.", 1585),
+        ("follow up of #7", 7),
+        ("Deferred from PR #1628 (review cycle 0, finding 1).", 1628),
+        ("Found while shipping #1611 (PR #1613).", 1611),
+        ("Found in the pre-PR review of #1587.", 1587),
+        ("Refs #12", 12),
+        # The clearer phrase wins, wherever it stands.
+        ("Refs #12\nFollow-up to #13", 13),
+        ("Related: #1626, #1058", None),
+        (f"Refs #{'9' * 5000}", None),
+        ("Follow-up of #0\nRefs #0", None),
+        ("It was found. Later #4 broke", None),
+        ("", None),
+    ],
+)
+def test_body_source(body, source):
+    assert tb.body_source(body) == source
+
+
+@pytest.mark.parametrize(
+    ("body", "deps"),
+    [
+        ("Blocked by #1 and #2, #3", {1, 2, 3}),
+        ("depends-on: #4\nDepends on #5", {4, 5}),
+        ("Depends on the weather, see #6", set()),
+        ("Related: #7", set()),
+        ("**Blocked by:** #5", {5}),
+        ("**Depends on**: **#5**, #6", {5, 6}),
+        ("_Blocked by_ #5", {5}),
+        ("## Depends on\n\n- #5\n- [ ] #6 (also #7)\n\nText #8", {5, 6}),
+        ("Blocked by:\r\n* #5\r\n2. #6, #7\r\n- see #8", {5, 6, 7}),
+        ("Blocked by:\n#5", {5}),
+        ("Depends on #5\n- #6 is a sibling", {5}),
+        ("unblocked by #5", set()),
+        ("Depends on:\n- #5\n\n#6 was the first report", {5}),
+        ("Depends on:\n- #5\n\n- #6\n#7", {5, 6, 7}),
+        ("Blocked by:\n- #5 depends on\n- #6\n\nDepends on:\n- #7", {5, 6, 7}),
+        ("Blocked by:\n- #5 depends on #8\n- #6", {5, 6, 8}),
+        ("Depends on:\n- #1,\n- #2,\r\n- #3\n", {1, 2, 3}),
+        ("Depends on:\n- #1,\n  #2\n- #3", {1, 2, 3}),
+        ("Depends on:\n- #1,\n\n#2 was the first report", {1}),
+        ("Depends on:\n- #1,\n  and #2\n- #3", {1, 2, 3}),
+        ("Depends on:\n- #1 and\n  #2\n- #3", {1, 2, 3}),
+        ("Depends on:\n- #1\n  and #2\n- #3", {1, 2, 3}),
+        ("Blocked by #1,\n\n#2 was the first report", {1}),
+        ("Blocked by #1,\r\n\r\n#2 was the first report", {1}),
+        ("Blocked by #1,\n#2 and\n#3\nand #4", {1, 2, 3, 4}),
+        ("Blocked by #1,\n- #2,\n- #3", {1, 2, 3}),
+        ("Blocked by #1 and\n- #2\n- #3", {1, 2, 3}),
+        ("Blocked by #1, and\r\n- #2", {1, 2}),
+        ("**Blocked by #1,**\n- #2", {1, 2}),
+        ("**Blocked by #1 and**\n\n* #2", {1, 2}),
+        ("Blocked by **#1**, **and**\n#2", {1, 2}),
+        ("Blocked by #1 and\n\n#2 was the first report", {1}),
+        ("Blocked by #1 and\n- see #2", {1}),
+        ("**Blocked by #1**\n- #2 is a sibling", {1}),
+        ("Blocked by #1,,\n- #2", {1, 2}),
+        ("Blocked by #1 and see #2", {1}),
+        ("Depends on #0, #5", {5}),
+        (f"Depends on #{'9' * 5000}", set()),
+    ],
+)
+def test_body_deps(body, deps):
+    assert tb.body_deps(body) == deps
+
+
+def test_body_paths():
+    body = (
+        "`plugins/workflow/scripts/ci-wait.sh:12` and/or ci-full-run.sh, "
+        "under tests/golem-scripts/, never plugins/ alone. "
+        "See https://github.com/o/r/blob/main/x.py for v0.23.0."
+    )
+    assert tb.body_paths(body) == {
+        "plugins/workflow/scripts/ci-wait.sh",
+        "ci-full-run.sh",
+        "tests/golem-scripts/",
+    }
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "hit"),
+    [
+        ("x.sh", "dir/x.sh", 1),
+        ("ax.sh", "dir/x.sh", 0),
+        ("a/b/", "a/b/c.py", 1),
+        ("a/b/", "a/bc/c.py", 0),
+        ("a/x.sh", "b/x.sh", 0),
+    ],
+)
+def test_overlap(a, b, hit):
+    assert tb.overlap(frozenset({a}), frozenset({b})) == hit
+    assert tb.overlap(frozenset({b}), frozenset({a})) == hit

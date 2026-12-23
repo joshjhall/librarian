@@ -106,10 +106,10 @@ go outside the rules, for example to anchor a batch on a medium issue, and only 
 operator can ask for that.
 
 **When to run it:** after `init`, before the first dispatch, and again after placing
-follow-ups. `place --after-source` checks a follow-up only against batches that are
-still waiting in its lane: at L4 it joins, and below that a `note=` line gives the
-command to run once the operator approves. A batch that breaks the rules, because an
-operator made it, never grows by itself.
+follow-ups. `place --after-source` checks a follow-up only against batches that wait
+ahead of it in its lane, since joining a later one would delay it: at L4 it joins, and
+below that a `note=` line gives the command to run once the operator approves. A
+batch that breaks the rules, because an operator made it, never grows by itself.
 
 Pass `--comment` on every write that changes a batch. A golem that cannot read the
 plan, such as one in a container, learns its scope from that comment. What the golem
