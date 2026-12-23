@@ -82,6 +82,20 @@ source "$SCRIPT_DIR/lib/sizing-scanner-sandbox.sh"
 
 test_suite "ship-issue review-lens sizing scanner (#695)"
 
+# make_py_file PATH NDEFS — a Python file with NDEFS trivial top-level defs.
+# Each def contributes 2 production lines, so production LOC ~= 2 * NDEFS. Sized
+# by parameter rather than by a fixed fixture so a threshold change here is a
+# one-number edit rather than a fixture rewrite.
+make_py_file() {
+    local path="$1" ndefs="$2" i
+    : >"$path"
+    i=0
+    while [ "$i" -lt "$ndefs" ]; do
+        command printf 'def unit_%d(x):\n    return x + %d\n' "$i" "$i" >>"$path"
+        i=$((i + 1))
+    done
+}
+
 # A file that is comfortably over the 500-LOC default warning threshold.
 setup_over_threshold() {
     OVER_FILE="$WORKDIR/big.py"

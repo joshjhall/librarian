@@ -19,20 +19,6 @@ if command -v python3 >/dev/null 2>&1 &&
     HAVE_PY=1
 fi
 
-# make_py_file PATH NDEFS — a Python file with NDEFS trivial top-level defs.
-# Each def contributes 2 production lines, so production LOC ~= 2 * NDEFS. Sized
-# by parameter rather than by a fixed fixture so a threshold change here is a
-# one-number edit rather than a fixture rewrite.
-make_py_file() {
-    local path="$1" ndefs="$2" i
-    : >"$path"
-    i=0
-    while [ "$i" -lt "$ndefs" ]; do
-        command printf 'def unit_%d(x):\n    return x + %d\n' "$i" "$i" >>"$path"
-        i=$((i + 1))
-    done
-}
-
 # make_numstat PATH FILE ADDED — a one-row `git diff --numstat` sidecar.
 make_numstat() {
     command printf '%s\t0\t%s\n' "$3" "$2" >"$1"
