@@ -18,8 +18,9 @@ _EMPHASIS = re.compile(
     r"|\*+|(?<!_)_+\b|\b_+",
     re.M,
 )
-# Not after a digit: `Refs #5**now**` still names #5.
-_STAR_IN_WORD = re.compile(r"(?<=[^\W\d])\*+(?=\w)")
+# Stars around the end of a word, as in `cross*refs*`. Not `note**Refs #5**`, where
+# they open a phrase, and not after a digit: `Refs #5**now**` still names #5.
+_STAR_IN_WORD = re.compile(r"(?<=[^\W\d])\*+(?=\w+:?\*)")
 _DEP = re.compile(r"\b(?:blocked[ -]by|depends[ -]on)[: \t]*", re.I)
 # References joined by commas and `and`, which may sit on either side of a line break.
 _DEP_RUN = re.compile(r"(?:[ \t]|,\s*|\s*\band\b\s*(?=#\d)|#\d{1,9}\b)*", re.I)

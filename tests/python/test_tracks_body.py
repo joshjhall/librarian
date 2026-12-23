@@ -38,12 +38,20 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         ("Refs #12\n**Follow-up to** #13", 13),
         ("`x` **Follow-up of** #5 `y`", 5),
         ("Refs #5**now**", 5),
+        # A phrase that starts right after a word is still a phrase.
+        ("note**Follow-up of #5**", 5),
+        ("note**Follow-up of** #5", 5),
+        ("note**Deferred from #5**", 5),
+        ("note**Found in #5**", 5),
+        ("note**Refs #5**", 5),
         # A stray backtick opens no code span, on its own line or with a later one.
         ("a ` stray **Follow-up of** #5", 5),
         ("a ` stray\n**Follow-up of** #5\nanother ` stray", 5),
         # Marks inside a word or a code span are not emphasis around a phrase.
         ("cross*refs* #5", None),
         ("cross**refs** #5", None),
+        ("cross*refs:* #5", None),
+        ("pro*found* in #5", None),
         ("cross_refs_ #5", None),
         ("Follow-up of #5_x", None),
         ("`**Follow-up of** #5`", None),
