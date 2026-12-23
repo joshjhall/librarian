@@ -43,8 +43,9 @@
 #
 # AFTER A GREEN RUN it records the pass on the remote (#1606, $1 = the remote's
 # name, from lefthook), so the PR's first CI attempt can skip repeating it. See
-# bin/prepush-record.sh. Only when what ran IS what is pushed: HEAD is the
-# pushed sha and the tree was clean before and after. And only when no gate
+# bin/prepush-record.sh, which also carries over what an earlier push's
+# record still covers (#1614). Only when what ran IS what is pushed: HEAD is
+# the pushed sha and the tree was clean before and after. And only when no gate
 # skipped (exit 77), bar SKIPS_OK below: the suite is green over a gate that did
 # not run, but CI must not reuse that. A record that cannot be written costs a
 # repeated CI run and never fails the push.
