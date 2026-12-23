@@ -560,6 +560,10 @@ test_a_skipped_suite_is_not_recorded() {
 test_an_up_to_date_push_starts_nothing() {
     hook_run origin "$STUB" ""
     assert_full_run "$HOOK_OUT" "no ref lines on stdin" "no refs, and the remote lacks HEAD"
+    g update-ref refs/remotes/other/feature "$C4"
+    hook_run origin "$STUB" ""
+    g update-ref -d refs/remotes/other/feature
+    assert_full_run "$HOOK_OUT" "no ref lines on stdin" "no refs, and only another remote has HEAD"
     g update-ref refs/remotes/origin/feature "$C4"
     hook_run origin "$STUB" ""
     g update-ref -d refs/remotes/origin/feature

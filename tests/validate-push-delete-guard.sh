@@ -132,8 +132,7 @@ test_delete_marker_with_nonzero_sha_rejected() {
 # --- Fails closed -----------------------------------------------------------
 
 test_empty_stdin_fails_closed() {
-    # Also the forgot-use_stdin case: stdin is empty rather than wrong, so the
-    # cost of the mistake is a needless suite run, never a skipped one.
+    # Also the forgot-use_stdin case, where stdin is empty rather than wrong.
     assert_equals "1" "$(guard_exit "")" \
         "empty stdin fails closed (run the gate)"
 }

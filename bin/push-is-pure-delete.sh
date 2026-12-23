@@ -51,7 +51,8 @@ refs=$(cat)
 
 # No ref lines at all: cannot prove a deletion, so run the gate. This also
 # covers a caller that forgot `use_stdin`, where stdin is empty rather than
-# wrong — the failure is a needless suite run, never a skipped one.
+# wrong. bin/prepush-quality-gates.sh then runs the full suite, unless the remote
+# already has HEAD, which is how it recognises an up-to-date push.
 [ -n "$refs" ] || exit 1
 
 saw_ref=0
