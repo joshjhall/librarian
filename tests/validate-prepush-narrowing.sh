@@ -211,9 +211,10 @@ bin/tool.sh|repo tooling
 ROWS
 }
 
-# --- The hook's glob covers every full-suite path (#1692) ---------------------
+# --- The hook's glob covers every named full-suite path (#1692) ---------------
 # A path the pre-push glob misses never starts the hook, so its fail-open rule
 # cannot apply. Both lists are READ from their own files; neither is restated.
+# Out of scope: a path no stage maps, which also falls back to the full suite.
 
 # failopen_samples <narrow.sh> — two sample paths (direct child, nested) per
 # pattern in narrow_failopen_reason's case arms, plus UNPARSED (which no glob
@@ -671,7 +672,7 @@ run_test test_unmapped_path_among_mapped_ones_forces_full_suite "fail-open: one 
 run_test test_deleted_unmapped_path_forces_full_suite "fail-open: a DELETED path no stage maps forces the full suite, naming it"
 run_test test_deleted_mapped_path_selects_its_gate "mapping: a deleted path a gate still names selects that gate"
 run_test test_shared_plumbing_forces_full_suite "fail-open: tests/lib, tests/shards, run-all.sh, lefthook.yml, bin/, .github/ force the full suite"
-run_test test_hook_glob_covers_every_full_suite_path "the pre-push glob matches every path narrow.sh sends to the full suite (#1692)"
+run_test test_hook_glob_covers_every_full_suite_path "the pre-push glob matches every path narrow_failopen_reason names (#1692)"
 run_test test_hook_glob_drift_is_caught "glob drift is reported from either side (#1692)"
 run_test test_empty_list_forces_full_suite "fail-open: an empty change list forces the full suite"
 run_test test_unreadable_list_forces_full_suite "fail-open: an unreadable change list forces the full suite"
