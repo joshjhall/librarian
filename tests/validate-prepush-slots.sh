@@ -186,6 +186,42 @@ test_a_killed_push_frees_its_slot() {
     assert_equals "" "$(command ls -A "$D")" "and no record of the dead suite is left"
 }
 
+test_a_suite_seen_only_under_the_guard_keeps_the_slot() {
+    # The first look misses the suite, the one under the guard sees it.
+    local kept
+    fresh late-suite
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    kept="$(
+        looks=0
+        _prepush_suite_alive() {
+            looks=$((looks + 1))
+            [ "$looks" -gt 1 ]
+        }
+        _prepush_reclaim "$D/slot.0"
+        command printf '%s after %s looks' "$(command readlink "$D/slot.0")" "$looks"
+    )"
+    assert_equals "$DEAD after 2 looks" "$kept" "the slot is kept"
+}
+
+test_the_suite_gets_its_arguments_in_a_slot() {
+    local echo_args="$SANDBOX/run-all-args.sh" want
+    fresh args
+    command printf '#!/usr/bin/env bash\nprintf "[%%s]" "$@"\nexit 3\n' >"$echo_args"
+    want="[--parallel][--changed-files][a list] rc=3"
+    assert_equals "$want" "$(
+        LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1 prepush_slot_take
+        rc=0
+        prepush_slot_run "$echo_args" --parallel --changed-files "a list" || rc=$?
+        [ -L "$D/suite.$$" ] && command printf ' rc=%s' "$rc"
+    )" "arguments and status pass through, and the suite is recorded"
+    assert_equals "$want" "$(
+        _PREPUSH_SLOT="$D/missing/slot.0" rc=0
+        prepush_slot_run "$echo_args" --parallel --changed-files "a list" || rc=$?
+        command printf ' rc=%s' "$rc"
+    )" "a record that cannot be made does not stop the suite"
+}
+
 test_a_reused_suite_pid_does_not_hold_a_slot() {
     local other
     fresh reused-suite
@@ -500,6 +536,8 @@ run_test test_no_more_than_n_run_at_once "concurrent pushes: at most N suites at
 run_test test_n_really_run_at_once "concurrent pushes: N suites do run together"
 run_test test_without_the_cap_they_overlap "control: with the cap off they overlap"
 run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed once its suite ends"
+run_test test_a_suite_seen_only_under_the_guard_keeps_the_slot "a suite seen only under the guard keeps the slot"
+run_test test_the_suite_gets_its_arguments_in_a_slot "the suite gets its arguments and runs, recorded or not"
 run_test test_a_reused_suite_pid_does_not_hold_a_slot "a reused suite pid does not hold a slot"
 run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
 run_test test_our_own_pid_does_not_hold_a_slot "a stale slot with our own pid is reclaimed"
