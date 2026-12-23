@@ -189,6 +189,7 @@ command printf '%s\n' \
     'def weighs_by_effort_and_skips_closed_issues(): return 1' \
     "ta${STRIPE_TOK} = 1" \
     "body = \"\\n${GH_TOK}6789\"" \
+    "json = a\\u003dghs_""1234567_eyJ${GH_TOK#ghp_}" \
     "url = \"q?t%3D${STRIPE_TOK}WXYZ\"" >>"$FIXDIR/app.py"
 
 command cat >"$FIXDIR/app.ts" <<'EOF'
