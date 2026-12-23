@@ -52,8 +52,10 @@
 # fails when a push in between left no record (skipped gate, dirty tree,
 # --no-verify): its paths differ and are not in the list. A list is a net diff, so
 # a change that was later reverted can be missing from it too. That also fails.
-# A rewritten push fails the first test. A record that is missing or cannot be read
-# carries nothing either. In each case `write` records this run alone.
+# A push that rewrites the recorded commit fails the first test. One that rewrites
+# only later commits does not: the recorded commit is still an ancestor, and the
+# second test decides. A record that is missing or cannot be read carries nothing
+# either. Whenever nothing is carried, `write` records this run alone.
 # A narrowed run that carries a full pass is recorded as scope=full.
 # REUSED BRANCH NAME (#1638). A record left by an earlier branch of the same name
 # needs no extra check, because nothing is trusted by name. `covers` requires the

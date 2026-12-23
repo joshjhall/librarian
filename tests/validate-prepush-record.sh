@@ -437,7 +437,7 @@ run_test test_full_and_narrowed_combine "write: full and narrowed passes combine
 run_test test_an_unrecorded_push_is_never_covered "write: an unrecorded push in between is never covered"
 run_test test_a_reverted_change_is_not_covered "write: a change reverted since the record is not covered"
 run_test test_a_renamed_path_counts_as_changed "write: the old name of a renamed path counts as changed"
-run_test test_a_rewrite_carries_nothing "write: a rewritten push carries nothing"
+run_test test_a_rewrite_carries_nothing "write: a push that rewrites the recorded commit carries nothing"
 run_test test_a_reused_branch_name_trusts_nothing "a stale record under a reused branch name is not trusted (#1638)"
 run_test test_a_retried_push_keeps_its_coverage "write: a retried push keeps its coverage"
 run_test test_an_unusable_record_records_this_run_alone "write: an unusable record falls back to this run alone"
