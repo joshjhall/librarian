@@ -831,7 +831,7 @@ asked_for() { command sed -n 's/^run list --workflow \(.*\) --commit .*/\1/p' "$
 
 test_workflow_is_read_from_the_base_only() {
     need_jq || return 0
-    local SHA none base head
+    local SHA none base head base_no_key
     command rm -rf "$SB/repo"
     command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
     commit_config -
@@ -850,6 +850,11 @@ test_workflow_is_read_from_the_base_only() {
     commit_config 'merge_gate_check: Merge gate'
     run_in_repo "$none" --base "$SHA"
     assert_equals "0 ci.yml" "$RC $(asked_for)" "a file without the key: the default"
+    # The PR sets the key its base lacks (#1644): head and checkout both have it.
+    base_no_key="$SHA"
+    commit_config 'full_run_workflow: trivial.yml'
+    run_in_repo "$SHA" --base "$base_no_key"
+    assert_equals "0 ci.yml" "$RC $(asked_for)" "only the head and the checkout have the key: still the default"
     g update-ref refs/remotes/origin/main "$base"
     g update-ref refs/heads/origin/main "$head"
     g update-ref refs/tags/origin/main "$head"
