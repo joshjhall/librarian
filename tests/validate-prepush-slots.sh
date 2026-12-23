@@ -200,14 +200,17 @@ test_our_own_pid_does_not_hold_a_slot() {
 }
 
 test_an_undescribed_live_pid_holds_its_slot() {
-    local body stub
+    # The holder does not look like a hook, so a stub that is not used fails this.
+    local body stub other
     fresh undescribed
-    live_holder
-    command ln -s "$LIVE" "$D/slot.0"
+    command sleep 120 >/dev/null 2>&1 &
+    other=$!
+    HELPERS="$HELPERS $other"
+    command ln -s "$other" "$D/slot.0"
     for body in 'exit 1' 'exit 0'; do
         stub="$(ps_stub "$body")"
         (PATH="$stub:$PATH" && _prepush_reclaim "$D/slot.0")
-        assert_equals "$LIVE" "$(command readlink "$D/slot.0")" "ps doing '$body': the slot is kept"
+        assert_equals "$other" "$(command readlink "$D/slot.0")" "ps doing '$body': the slot is kept"
     done
 }
 
