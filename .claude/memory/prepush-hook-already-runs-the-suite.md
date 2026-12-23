@@ -1,6 +1,6 @@
 ---
 name: prepush-hook-already-runs-the-suite
-description: "Don't run tests/run-all.sh by hand before pushing — lefthook's pre-push quality-gates step runs that exact command; push in the background instead"
+description: "Don't run tests/run-all.sh by hand before pushing — lefthook's pre-push quality-gates step already runs it, narrowed when it can; push in the background instead"
 type: feedback
 metadata:
   node_type: memory

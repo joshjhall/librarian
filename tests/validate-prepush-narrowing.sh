@@ -223,7 +223,7 @@ failopen_samples() {
     command awk '
         /^narrow_failopen_reason\(\) \{/ { inf = 1; next }
         inf && /^\}/ { exit }
-        inf && /;;/ { arms++ }
+        inf { arms += gsub(/;;/, "&") }
         inf && /^        [^ #].*\)/ {
             parsed++
             sub(/\).*/, ""); gsub(/ /, "")
@@ -238,12 +238,16 @@ failopen_samples() {
 }
 
 # hook_globs <lefthook.yml> — the pre-push quality-gates glob, one per line.
+# Nothing when the hook also filters paths by a key not modelled here, so every
+# path then reads as uncovered.
 hook_globs() {
     command awk '
         /^[^ #]/ { inp = ($0 == "pre-push:"); inq = ing = 0 }
         inp && /^    [^ #]/ { inq = ($0 == "    quality-gates:"); ing = 0 }
+        inq && /^      (exclude|files|file_types|root):/ { other = 1 }
         inq && /^      [^ #]/ { ing = ($0 == "      glob:"); next }
-        ing && /^        - / { gsub(/^        - "|"$/, ""); print }' "$1"
+        ing && /^        - / { gsub(/^        - "|"$/, ""); out = out $0 "\n" }
+        END { if (!other) printf "%s", out }' "$1"
 }
 
 # uncovered <narrow.sh> <lefthook.yml> — sample paths no hook glob matches. In a
@@ -287,6 +291,9 @@ test_hook_glob_drift_is_caught() {
     command printf '%s\n' 'pre-push:' '  commands:' '    quality-gates:' '      glob:' '        - "tests/**"' \
         'other:' '  commands:' '    x:' '      glob:' '        - "bin/**"' >"$fx"
     assert_equals "tests/**" "$(hook_globs "$fx")" "only the pre-push quality-gates glob is read"
+    # A second path filter on the hook can undo a matching glob.
+    command awk '{ print } $0 == "    quality-gates:" { print "      exclude:"; print "        - \"bin/**\"" }' "$hook" >"$fx"
+    assert_contains "$(uncovered "$NARROW_LIB" "$fx")" "bin/probe.sh" "an exclude on the hook is reported"
     # From narrow.sh's side: a new full-suite path the hook does not know.
     command awk '{ print } /^narrow_failopen_reason\(\)/ { f = 1 }
         f && /case "\$1" in/ { print "        newdir/* | new.toml) command printf new ;;"; f = 0 }' "$NARROW_LIB" >"$nfx"
@@ -296,6 +303,8 @@ new.toml" "$(uncovered "$nfx" "$hook")" "a new fail-open arm the glob misses is 
     # An arm the parser cannot read, or no function at all, is not "all covered".
     command sed 's/^        bin\/\*)/            bin\/*)/' "$NARROW_LIB" >"$nfx"
     assert_equals "UNPARSED" "$(uncovered "$nfx" "$hook")" "an unreadable arm is reported"
+    command sed 's/^        bin\/\*).*;;/& newdir\/*) command printf new ;;/' "$NARROW_LIB" >"$nfx"
+    assert_equals "UNPARSED" "$(uncovered "$nfx" "$hook")" "a second arm on one line is reported"
     : >"$nfx"
     assert_equals "UNPARSED" "$(uncovered "$nfx" "$hook")" "a missing function is reported"
 }

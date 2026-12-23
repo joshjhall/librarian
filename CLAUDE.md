@@ -494,7 +494,9 @@ it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step is
 `narrow_failopen_reason` names (rule 2 below), and
 `tests/validate-prepush-narrowing.sh` fails if it stops doing so (#1692). A push
 that touches only other paths, such as `docs/` or a root config file, does not
-start the suite, even if a stage maps them; CI checks it before the merge.
+start the suite, even if a stage maps them. Nor does a push that only deletes
+files, because lefthook drops deleted paths before it matches the glob. CI checks
+both before the merge.
 The hook reads the pushed refs from git's stdin, lists the
 paths the push changes, and runs `tests/run-all.sh --parallel --changed-files
 <list>`: only the stages those paths can affect, with all the shards at once.

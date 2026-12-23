@@ -165,6 +165,8 @@ pre-push:
     # never gets to apply (#1692); validate-prepush-narrowing.sh compares the two.
     # docs/** is left out on purpose: no stage maps most of docs/, so a prose-only
     # push would fall back to the full suite. CI checks it before the merge.
+    # A push that only DELETES files is skipped whatever the glob says: lefthook
+    # drops paths that no longer exist before matching.
     #
     # NARROWED + PARALLEL (#1020): the wrapper runs only the stages this push's
     # changed paths can affect (a TEXT-MATCH APPROXIMATION — tests/lib/narrow.sh;
