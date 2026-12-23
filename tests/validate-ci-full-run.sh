@@ -532,18 +532,21 @@ test_unknown_mergeability_is_not_a_conflict() {
     # With no run, UNKNOWN gets time to settle before the no-run exit 3...
     reset "[]"
     command printf '%s\n' "UNKNOWN UNKNOWN" "CONFLICTING DIRTY" >"$SB/state/merge"
-    run_cfr
+    run_cfr --rerun-wait 240
     assert_exit 5 "$RC" "no run, UNKNOWN settling into CONFLICTING: exit 5"
     # ...which one failed read does not cut short...
     reset "[]"
     command printf '%s\n' "UNKNOWN UNKNOWN" ERR "CONFLICTING DIRTY" >"$SB/state/merge"
-    run_cfr --rerun-wait 20
+    run_cfr --rerun-wait 240
     assert_exit 5 "$RC" "no run, a failed read while settling: still exit 5"
     # ...and that time is bounded.
     reset "[]"
     command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
-    run_cfr
+    run_cfr --rerun-wait 240
     assert_exit 3 "$RC" "no run, UNKNOWN forever: still exit 3"
+    # The date stub adds 60s per call: 240s is 3 polls after the first read.
+    # Counting only the 5s sleeps would make it 48.
+    assert_equals "4" "$(gh_log | command grep -c mergeable)" "the bound is elapsed time, not summed sleeps"
     # One conflicting read that does not repeat is a stale answer.
     narrowed_then "$(view_json completed success 2)"
     command printf '%s\n' "CONFLICTING DIRTY" "MERGEABLE CLEAN" >"$SB/state/merge"

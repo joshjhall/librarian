@@ -163,6 +163,7 @@ run_fragment_test test_streak_restarts_on_a_new_head "conflicting reads of two d
 run_fragment_test test_mergeable_pr_is_unchanged "MERGEABLE PR -> pass, fail and ceiling unchanged"
 run_fragment_test test_conflict_of_another_head_is_ignored "a conflict read for another head is ignored"
 run_fragment_test test_unreadable_mergeability_keeps_waiting "unreadable mergeability: noted once, wait goes on"
+run_fragment_test test_hung_mergeability_read_is_bounded "a hung mergeability read is bounded"
 run_fragment_test test_conflict_in_actions_fallback "PAT fallback: a conflicting PR still exits 5"
 
 generate_report

@@ -402,12 +402,11 @@ read -r run_id _ _ _ <<<"$latest" || true
 if [ -z "$run_id" ]; then
     # No run is also what a conflict looks like while GitHub is still computing
     # it, so wait for a clear answer before naming the wrong cause. A failed read
-    # is not one.
-    waited=0
+    # is not one. Bounded by the clock, since a read can take as long as a sleep.
+    settle_end=$(($(elapsed) + rerun_wait))
     while [ "$PR_CONFLICT_WORD" != clear ]; do
-        [ "$waited" -lt "$rerun_wait" ] || break
+        [ "$(elapsed)" -lt "$settle_end" ] || break
         command sleep 5
-        waited=$((waited + 5))
         ! conflicts || emit conflict - "" "$PR_CONFLICT_EXIT"
     done
 fi

@@ -78,6 +78,11 @@ test_one_conflicting_read_is_not_enough() {
     run_cw 7 --level 4 --expect-head "$SHA_A"
     assert_exit 0 "$RC" "non-consecutive CONFLICTING reads never end the wait"
     assert_equals "3" "$(merge_reads)" "every pending poll asked"
+    # A failed read breaks the streak too.
+    reset '[]' '[]' '[]' "$GREEN"
+    merge_states "CONFLICTING DIRTY" MERGEERR "CONFLICTING DIRTY"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "CONFLICTING, failed read, CONFLICTING never ends the wait"
 }
 
 # An unpinned wait follows the PR to a new head. One conflicting read of each
@@ -142,6 +147,17 @@ test_unreadable_mergeability_keeps_waiting() {
             *) assert_contains "$OUT" "NONSENSE DIRTY)" "the note quotes the answer it could not read" ;;
         esac
     done
+}
+
+test_hung_mergeability_read_is_bounded() {
+    need_jq || return 0
+    reset '[]' "$GREEN"
+    merge_states MERGEHANG
+    RC=0
+    OUT="$(cw_env LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 \
+        "$CW" 7 --level 4 --interval 0 --expect-head "$SHA_A" 2>&1)" || RC=$?
+    assert_exit 0 "$RC" "a hung mergeability read is cut off and the wait goes on"
+    assert_contains "$OUT" "could not read whether PR #7 conflicts with its base (gh exit 124" "and is noted as a timeout"
 }
 
 test_conflict_in_actions_fallback() {
