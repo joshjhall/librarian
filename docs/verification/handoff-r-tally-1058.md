@@ -126,9 +126,14 @@ reconstruct it afterwards.
 | 2026-12-22 | #1638 | 228772                      | 130            | 4   | state, issue, ship docs, diff       |
 | 2026-12-22 | #1638 | 189961                      | 108            | 3   | state, issue, review docs, delta    |
 | 2026-12-23 | #1638 | 179767                      | 102            | 2   | state, issue, ship docs, diff       |
+| 2026-12-22 | #1639 | 177860                      | 101            | 3   | state, issue, ship docs, diff       |
+| 2026-12-22 | #1639 | 186950                      | 106            | 4   | state, issue, ship docs, diff       |
+| 2026-12-23 | #1639 | 191512                      | 109            | 5   | state, issue, ship docs, PR and CI  |
+| 2026-12-23 | #1639 | 186646                      | 106            | 3   | state, issue, ship docs, delta      |
 | 2026-12-23 | #1647 | 267115                      | 152            | 5   | state, issue, ship docs, delta      |
 | 2026-12-23 | #1647 | 262011                      | 149            | 5   | state, issue, ship docs, delta      |
 | 2026-12-23 | #1647 | 343013                      | 196            | 3   | state, issue, tally, ship docs      |
+| 2026-12-23 | #1647 | 218364                      | 124            | 2   | state, issue, tally, review docs    |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
