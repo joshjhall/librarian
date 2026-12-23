@@ -289,13 +289,14 @@ test_an_undescribed_live_pid_holds_its_slot() {
     done
 }
 
-# held_push — start a push whose suite runs until it is signalled, in its own process
-# group, as from a terminal. Sets $HOOK and $SUITE.
+# held_push [command...] — start a push whose suite runs until it is signalled, in its
+# own process group, as from a terminal. A command given must exec the rest of its
+# arguments, so that $! is the hook. Sets $HOOK and $SUITE.
 held_push() {
     local i=0
     set -m
     TMPDIR="$SANDBOX" LIBRARIAN_PREPUSH_FULL=1 PREPUSH_RUN_ALL="$STUB" LIBRARIAN_PREPUSH_SLOT_DIR="$D" \
-        LIBRARIAN_PREPUSH_SLOTS=1 HOLD=1 "$REAL_BASH" "$WRAPPER" </dev/null >/dev/null 2>&1 &
+        LIBRARIAN_PREPUSH_SLOTS=1 HOLD=1 "$@" "$REAL_BASH" "$WRAPPER" </dev/null >/dev/null 2>&1 &
     HOOK=$!
     set +m
     while [ ! -s "$RUNS/stub-pid" ] && [ "$i" -lt 200 ]; do
@@ -318,12 +319,20 @@ gone() {
 
 test_ctrl_c_ends_the_suite_and_frees_the_slot() {
     # A terminal signals the whole group. A suite in the background would ignore it.
+    # If this test run was itself started with `&` from a script, SIGINT is ignored
+    # here and in every child, and bash cannot undo that. perl can.
     local ended=no
+    if ! command -v perl >/dev/null 2>&1; then
+        skip_test "no perl to restore the default SIGINT action"
+        return
+    fi
     fresh ctrl-c
-    held_push
+    # shellcheck disable=SC2016  # perl's variables
+    held_push perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' --
     kill -INT -- "-$HOOK"
     gone "$SUITE" && ended=yes
-    kill -KILL "$SUITE" 2>/dev/null || :
+    # TERM, so that the stub ends its sleep too.
+    kill -TERM "$SUITE" 2>/dev/null || :
     wait "$HOOK" 2>/dev/null || :
     assert_equals "yes" "$ended" "the suite got the signal"
     assert_equals "" "$(command ls -A "$D")" "and the slot is free"
