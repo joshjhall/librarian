@@ -10,7 +10,8 @@
 #                                      checkpoint.handoff_marker; prints its path
 #   handoff-r.sh print                 print every row as one markdown table
 #
-# Row file: <issue>-<at>.tsv, one line of six tab-separated fields:
+# Row file: <issue>-<at>.tsv (<issue>-<date>-<NN>.tsv if migrated from the old
+# table), one line of six tab-separated fields:
 #   date, issue, context_tokens, pct_of_threshold, R, note
 # `at` is the marker's timestamp without its colons. A null R is written `null`;
 # a missing reading is written `—`. No field is ever empty.
@@ -64,14 +65,20 @@ record() {
 
     file="$ROWS_DIR/${row%%$'\n'*}.tsv"
     command mkdir -p "$ROWS_DIR"
-    # noclobber: the same marker recorded twice must not replace the first row.
-    (set -C && command printf '%s\n' "${row#*$'\n'}" >"$file") 2>/dev/null ||
-        die "could not create $file (already recorded?)"
+    [ ! -e "$file" ] || die "already recorded: $file"
+    # noclobber, so a second writer that got here first keeps its row. A write
+    # that fails after the create removes its partial file, so a retry works.
+    (set -C && : >"$file") || die "could not create $file"
+    command printf '%s\n' "${row#*$'\n'}" >"$file" || {
+        command rm -f "$file"
+        die "could not write $file"
+    }
     command printf '%s\n' "$file"
 }
 
 print_rows() {
-    local f
+    # C collation for the glob too: its order breaks ties within a day and issue.
+    local f LC_ALL=C
     for f in "$ROWS_DIR"/*.tsv; do
         [ -f "$f" ] || die "no rows in $ROWS_DIR"
         command awk -F'\t' '
@@ -82,9 +89,10 @@ print_rows() {
     done
     command printf '| Date | Issue | `context_tokens` at handoff | %% of threshold | `R` | What the re-orientation was |\n'
     command printf '| --- | --- | --- | --- | --- | --- |\n'
-    # The glob is already in name order; the stable sort keeps it within a day
-    # and issue. awk, not cat: it ends every row, so a file with no trailing
-    # newline cannot swallow the next one.
+    # The glob is in name order, which is time order within a day and issue (a
+    # migrated `-NN` sorts before a recorded `T`); the stable sort keeps it.
+    # awk, not cat: it ends every row, so a file with no trailing newline
+    # cannot swallow the next one.
     command awk '{ print }' "$ROWS_DIR"/*.tsv |
         LC_ALL=C command sort -s -t "$(command printf '\t')" -k1,1 -k2,2n |
         command awk -F'\t' '{ printf "| %s | #%s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6 }'

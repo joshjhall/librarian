@@ -55,7 +55,7 @@ new_repo() {
     command mkdir -p "$1/rows"
     g "$1" init -q
     g "$1" checkout -q -b main
-    command printf '2026-01-01\t1\t180000\t102\t3\tbase\n' >"$1/rows/1-20260101-01.tsv"
+    command printf '2026-01-01\t1\t180000\t102\t3\tbase\n' >"$1/rows/1-2026-01-01-01.tsv"
     command printf '| base |\n' >"$1/table.md"
     g "$1" add -A
     g "$1" commit -q -m base
@@ -136,6 +136,7 @@ test_record_refuses() {
     state "$WORK/r.json" 9 '{"at":"2026-01-02T10:00:00Z","r_measured":8}'
     run "$dir" record "$WORK/r.json"
     assert_exit 1 "$RUN_RC" "the same handoff cannot be recorded twice"
+    assert_contains "$RUN_OUT" "already recorded" "the error says why"
     assert_contains "$(command cat "$dir"/*.tsv)" "${TAB}3${TAB}" "the first row is untouched"
 
     for m in null '"yes"' '{"r_measured":3}' '{"at":"../../x","r_measured":3}' '{"at":"2026-01-02T10:00:00Z/../x"}'; do
@@ -156,11 +157,27 @@ test_record_refuses() {
     : >"$WORK/empty.json"
     run "$dir" record "$WORK/empty.json"
     assert_exit 1 "$RUN_RC" "an empty state file is refused"
+    command cat "$WORK/a.json" "$WORK/b.json" >"$WORK/two.json"
+    run "$dir" record "$WORK/two.json"
+    assert_exit 1 "$RUN_RC" "a state file holding two documents is refused"
     run "$dir" record "$WORK/absent.json"
     assert_exit 1 "$RUN_RC" "a missing state file is refused"
     assert_equals "1" "$(command find "$dir" -type f | command grep -c .)" "no refused call wrote a file"
-    run "$dir" record
-    assert_exit 1 "$RUN_RC" "a missing argument is a usage error"
+    # A directory path that is a file: the real cause must reach the caller.
+    state "$WORK/r.json" 9 '{"at":"2026-01-05T10:00:00Z","r_measured":3}'
+    run "$WORK/empty.json" record "$WORK/r.json"
+    assert_exit 1 "$RUN_RC" "an unusable row directory is an error"
+    assert_not_contains "$RUN_OUT" "already recorded" "and is not reported as a duplicate"
+}
+
+test_usage_errors() {
+    local args
+    for args in "" "record" "record a b" "print x" "bogus"; do
+        # shellcheck disable=SC2086 # word splitting builds the argument list
+        run "$WORK" $args
+        assert_exit 1 "$RUN_RC" "'$args' is a usage error"
+        assert_contains "$RUN_OUT" "usage:" "'$args' prints the usage line"
+    done
 }
 
 test_record_needs_jq() {
@@ -194,6 +211,13 @@ test_print_orders_and_rejects() {
     run "$dir" print
     assert_equals "6" "$(command printf '%s\n' "$RUN_OUT" | command grep -c '^|')" \
         "rows without a trailing newline stay separate"
+    command printf '2026-01-01\t11\t1\t1\t1\told2\n' >"$dir/11-2026-01-01-02.tsv"
+    command printf '2026-01-01\t11\t1\t1\t1\told1\n' >"$dir/11-2026-01-01-01.tsv"
+    command printf '2026-01-01\t11\t1\t1\t1\tnew\n' >"$dir/11-2026-01-01T090000Z.tsv"
+    run "$dir" print
+    assert_equals "old1 old2 new " \
+        "$(command printf '%s\n' "$RUN_OUT" | command awk '$(NF-1) ~ /^(old|new)/ { printf "%s ", $(NF-1) }')" \
+        "migrated rows print before rows recorded later the same day"
     local bad
     for bad in '2026-01-01\t1\t1\t1\t1\n' '2026-01-01\t1\t\t1\t1\tn\n' '2026-01-01\t1\t1\t1\t1\tn\n2026-01-01\t1\t1\t1\t1\tn\n' ''; do
         command printf '%b' "$bad" >"$dir/bad.tsv"
@@ -210,6 +234,9 @@ test_committed_rows_are_complete() {
     assert_contains "$RUN_OUT" "| 2026-09-16 | #1056 | — | — | 3 | read state file, plan, and corpus |" \
         "the withheld-figures row kept its dashes"
     assert_contains "$RUN_OUT" "| 2026-12-23 | #1651 | 232987 | 133 | 3 |" "the row missing from the old table is present"
+    # The not-contains check passes on a missing file, so prove the doc is there.
+    assert_file_contains "$REPO_ROOT/docs/verification/handoff-r-tally-1058.md" "bin/handoff-r.sh print" \
+        "the doc says how to read all rows"
     assert_file_not_contains "$REPO_ROOT/docs/verification/handoff-r-tally-1058.md" "| 2026-" \
         "the doc no longer holds rows"
 }
@@ -218,6 +245,7 @@ run_test test_two_branches_merge_clean "two branches that each record a handoff 
 run_test test_shared_table_control_conflicts "control: the old shared table conflicts"
 run_test test_record_writes_the_marker_values "record copies the marker's values"
 run_test test_record_refuses "record refuses duplicates and unusable markers"
+run_test test_usage_errors "bad arguments print the usage line"
 run_test test_record_needs_jq "record without jq is exit 2"
 run_test test_print_orders_and_rejects "print orders rows and rejects malformed ones"
 run_test test_committed_rows_are_complete "the committed rows all print"
