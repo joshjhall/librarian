@@ -76,6 +76,13 @@ def test_body_source(body, source):
         ("note**Blocked by** #1", {1}),
         ("* **Blocked by:**\n  * __#1__\n  * [ ] *#2*", {1, 2}),
         ("Blocked by #1_x and #2", set()),
+        # A rule ends the list, whatever marks draw it.
+        ("Blocked by:\n- #1\n***\n- #2", {1}),
+        ("Blocked by:\r\n- #1\r\n\r\n___\r\n\r\n- #2", {1}),
+        ("Blocked by:\n- #1\n * * * \n- #2", {1}),
+        ("Blocked by:\n- #1\n_ _ _\n- #2", {1}),
+        ("Blocked by:\n- #1\n---\n- #2", {1}),
+        ("Blocked by #1,\n***\n- #2", {1}),
         ("Depends on #0, #5", {5}),
         (f"Depends on #{'9' * 5000}", set()),
     ],

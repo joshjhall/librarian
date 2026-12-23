@@ -10,8 +10,11 @@ import re
 # No #0, and at most 9 digits: neither is an issue, and int() refuses a huge run.
 _REF = r"#([1-9]\d{0,8})\b"
 # Emphasis marks. `body_deps` removes them first, so no `_DEP*` pattern handles
-# them. Group 1 is a `* ` bullet, which stays. An underscore inside a word stays too.
-_EMPHASIS = re.compile(r"^([ \t]*\*)(?=[ \t])|\*+|(?<!_)_+\b|\b_+", re.M)
+# them. Group 1 stays: a line of marks alone, which is a rule (`***`) and ends a
+# list, or a `* ` bullet. An underscore inside a word stays too.
+_EMPHASIS = re.compile(
+    r"^([ \t]*[*_][*_ \t]*(?=\r?$)|[ \t]*\*(?=[ \t]))|\*+|(?<!_)_+\b|\b_+", re.M
+)
 _DEP = re.compile(r"\b(?:blocked[ -]by|depends[ -]on)[: \t]*", re.I)
 # References joined by commas and `and`, which may sit on either side of a line break.
 _DEP_RUN = re.compile(r"(?:[ \t]|,\s*|\s*\band\b\s*(?=#\d)|#\d{1,9}\b)*", re.I)
