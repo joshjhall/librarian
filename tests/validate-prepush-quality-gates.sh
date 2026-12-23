@@ -644,6 +644,17 @@ test_lefthook_passes_the_remote_literally() {
     done
 }
 
+test_lefthook_shows_the_wait() {
+    # Without follow, lefthook prints nothing until the hook ends, so a push that
+    # waits for a slot (#1604) looks hung.
+    local block
+    block="$(command awk '/^[^ #]/ { inp = ($0 == "pre-push:") } inp' "$REPO_ROOT/lefthook.yml")"
+    assert_contains "$block" "quality-gates:" "the pre-push block was found"
+    assert_contains "$block" "
+  follow: true
+" "pre-push output is shown as it is printed"
+}
+
 test_wrapper_is_executable() {
     assert_true "[ -x '$WRAPPER' ]" "bin/prepush-quality-gates.sh is executable"
 }
@@ -684,6 +695,7 @@ run_test test_a_narrowed_push_waits_for_a_slot "slots: a narrowed push waits for
 run_test test_a_tree_changed_during_the_wait_is_not_recorded "record: none when the tree changed while waiting for a slot"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
 run_test test_lefthook_passes_the_remote_literally "record: lefthook passes the remote literally; no value turns a red gate green"
+run_test test_lefthook_shows_the_wait "slots: lefthook shows the waiting line at once"
 run_test test_wrapper_is_executable "the wrapper is executable"
 
 generate_report
