@@ -364,6 +364,17 @@ def test_only_not_found_reads_as_absent(monkeypatch):
         forge.pr_issues([5])
 
 
+def test_fetch_sources_reads_every_number_together(monkeypatch):
+    fake = FakeGh(
+        {7: ("CLOSED", "Refs #50"), 8: ("OPEN", "Refs #3")},
+        branches={50: "feature/issue-2"},
+    )
+    monkeypatch.setattr(tm, "run", fake)
+    found = tm.fetch_sources(tm.GitHub("feature/issue-"), {7, 8, 9})
+    assert {n: issue.source for n, issue in found.items()} == {7: 2, 8: 3}
+    assert sum("issue(number:" in query for query in fake.calls) == 1
+
+
 def test_fetch_source_names_the_issue_behind_a_pr(monkeypatch):
     fake = FakeGh({7: ("CLOSED", "Refs #50")}, branches={50: "feature/issue-2"})
     monkeypatch.setattr(tm, "run", fake)
