@@ -1,0 +1,119 @@
+# Orchestrate — tracks.sh, the Track Plan CLI
+
+**Companion file** for `SKILL.md`. Load it before changing a track plan.
+
+`${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh` is the **only** writer of
+`.worktrees/.status/tracks.json` (#1647). Do not edit the file by hand or with
+jq: one typo silently reorders a lane.
+
+Every write validates the plan before and after against
+`schemas/tracks.schema.json`, replaces the file in one rename, and appends a dated
+`rationale` line. A refused or failed command leaves the file unchanged, except
+for the two failures after the write listed under exits 3 and 4. It finds the main
+checkout's status dir from any worktree.
+
+## Terms
+
+- **Head**: the issue a lane is working on. **Queue**: the issues after it.
+- **Pending lane**: `dispatched: false`. Its head has not started, so it counts as
+  remaining work and can still be moved.
+- **Weight**: trivial 1, small 2, medium 4, large 8. A missing effort label counts
+  as medium and `status` lists it. A batch weighs the sum of its members, and a
+  closed issue weighs nothing. Lane sizes are compared by weight; only the
+  `--min-items` thresholds count issues.
+
+## Subcommands
+
+| Subcommand | Effect |
+| --- | --- |
+| `init --from FILE [--replace]` | Write an approved composition (`-` reads stdin). `--replace` backs up the existing plan first |
+| `place N --after-source [--source M]` | Queue follow-up N after its source and that source's earlier follow-ups. Also adds N to `.followup-seen` |
+| `place N --after M [--force]`, `place N --lane L [--force]` | Operator priority: queue N, or move it if queued, after M or at the end of lane L |
+| `advance LANE N [--force]` | Set the lane's head and mark the lane dispatched. Refuses to go back or to skip open queued issues without `--force` |
+| `batch ANCHOR N… [--comment] [--force]` | One golem resolves all of them: members leave their lanes. `--comment` posts the scope on the anchor |
+| `note "TEXT"` | Append a rationale line, for a decision no other subcommand records |
+| `policy add --on-drain L[,L] --from L --issues N,… [--note TEXT]` | Store a standing operator rule |
+| `policy list [--json]`, `policy rm ID` | Show or delete rules |
+| `status [--json]` | Per lane: head, remaining issues, count, weight |
+| `rebalance [--apply --expect ID]` | Refill a drained lane. Without `--apply` it only prints the move |
+| `suggest-split [--apply --expect ID]` | Propose a new lane. Without `--apply` it only prints it |
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done, or nothing to do. Read `result=` to tell which |
+| 1 | Refused; the message says why and what would allow it |
+| 2 | Usage |
+| 3 | The plan is missing, malformed or locked, or Python 3.11+ is absent. Also when `place` succeeded but `.followup-seen` could not be updated; the message says so |
+| 4 | The forge could not supply issue metadata, or a `--comment` did not post (the batch is recorded; run it again to retry) |
+
+**`--apply` needs the `proposal=` id of the run you showed**, as `--expect ID`. The
+command recomputes, and refuses if the proposal changed or is gone: show what it
+prints now and ask again.
+
+On exit 3 for a malformed plan, show the operator the listed problems. Restore a
+`tracks.json.bak-*` or fix the named field with them; never recompose on your own.
+
+## Placing a follow-up
+
+`--after-source` reads the source from the issue body (`Follow-up of #N`,
+`Deferred from #N`, `Found while … #N`, then `Refs #N`). Pass `--source` when the
+body names it wrongly or not at all. A source that already merged still decides
+the lane, and the follow-up lands after the head. With no source in any lane, the
+issue goes to the lane that leaves the least file overlap with the others; ties
+go to the lightest lane. Issue text decides all of this, so whenever the lane has a
+higher autonomy level than the strictest lane, a `note=` line says so. The tool
+does not read the author: before placing, check that the account the golems file
+issues with wrote it. Ask the operator about any other author.
+
+Dependencies are `Blocked by #N` and `Depends on #N` in the body, inline or as a
+list below the phrase, plus GitHub's native blocked-by links. GitLab links are not
+read.
+
+`place --after`, `place --lane` and `batch` refuse a result that runs an issue
+before, or beside, open work it depends on. `--force` accepts it, for an operator
+who said so. `--after-source` cannot ask, so it reports the same thing as a
+`note=` line. `batch` and the operator forms of `place` also note a queued issue
+that moves to a lane with a higher autonomy level. Show the operator every `note=`
+line.
+
+## Rebalance
+
+It acts only when a lane has nothing queued. For each drained lane:
+
+1. **A stored policy that names the lane wins.** It fires once. If the move would
+   break a dependency or overlap the donor's in-flight PR, the result is
+   blocked, with no fallback to the default rule: ask the operator. The
+   `blocked_lanes=` line names each such lane, also when another lane got a move;
+   `result=blocked` means there was no move at all. A policy whose issues have all
+   left the donor's queue keeps waiting, and a `note=` line says how to remove it.
+2. **Otherwise it takes the shortest tail block of the heaviest lane** that brings
+   the two weights within `--tolerance` (default 4, one medium issue). The donor
+   needs more than `--min-items` queued (default 3).
+
+A block never splits a lineage or a batch, never leaves a dependency behind, and
+never overlaps the donor's in-flight PR. The default rule leaves the
+issues a waiting policy names: it passes over those at the end of the lane, and
+takes nothing ahead of one further up.
+
+**Neither rule moves work into a lane with a higher autonomy level** than the
+donor's (no recorded level counts as L1), because that would drop a gate the
+operator chose. If the operator wants it, use `place --lane`.
+
+Record a rule the operator states in conversation as a policy rather than a note,
+so it runs without anyone remembering it. "When lane 1 or 2 empties, move #1490
+and #1451 onto it from lane 0" is:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh" policy add \
+  --on-drain 1,2 --from 0 --issues 1490,1451
+```
+
+## Opening a lane
+
+`suggest-split` groups queued issues that share a component label and a file path,
+or a lineage. It proposes a group of at least `--min-items` (default 5) or
+`--min-weight` (default 12) that collides with no lane's in-flight work.
+
+**Never pass `--apply` without the operator's approval, at any level, L4
+included**: a new lane is another golem on the host. An applied split is a pending
+lane. Dispatch its head, then run `advance`.

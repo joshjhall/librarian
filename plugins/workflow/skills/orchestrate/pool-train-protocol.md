@@ -200,10 +200,13 @@ It returns `tracks` = `{ tracks, deferred, cross_track_overlap, rationale }`:
   never loops (mirrors `next-issue/dependency-queue.md` § Dependency Queue cycle
   handling).
 
-The composition persists to `.worktrees/.status/tracks.json` (schema:
-`schemas/tracks.schema.json`) once approved, carrying the per-track
-`autonomy_level` chosen at setup and a per-lane `head` pointer (the last-dispatched
-issue).
+Once approved, `scripts/tracks.sh init` writes it to `.worktrees/.status/tracks.json`
+(schema: `schemas/tracks.schema.json`), with the per-track `autonomy_level` chosen at
+setup and a per-lane `head` pointer (the last-dispatched issue).
+
+**Lane state changes only through `scripts/tracks.sh`** (#1647): never edit the
+file by hand or with jq. Every subcommand, including placing a follow-up and
+recording a batch, is in `tracks-cli.md`.
 
 **Lane-aware serial refill.** Once tracks are active, Phase P refill is
 lane-scoped: a freed slot pulls **its own track's next queued issue** rather than
@@ -212,20 +215,31 @@ dispatches only after issue k's PR merges — so within-track collisions are moo
 and the cross-track collisions were already minimized at composition. The live
 session drives this by, on each sweep:
 
-1. Noting which lanes freed a slot (a lane whose golem's PR merged), and advancing
-   that lane's `head` in `tracks.json`.
-2. Passing each open lane's **remaining** queue (the issues after `head`, with
+1. Noting which lanes freed a slot (a lane whose golem's PR merged).
+2. **Rebalancing, when a freed lane's queue is empty.** Run
+   `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh rebalance` and act on its `result=`:
+   - `proposed`: show the `move=` lines, then run it again with `--apply --expect
+     {proposal}` (a routine gate: wait for the operator's yes at L1–L2).
+   - `none`: the slot goes to the global fallback below.
+   - Any result with a `blocked_lanes=` line: a stored operator policy is unsafe now.
+     Show the operator the `note=` lines and **hold those lanes' slots** until they
+     answer: in step 3, omit them from `laneSlots` and lower `pool.size` by one each.
+3. Passing each open lane's **remaining** queue (the issues after `head`, with
    predicted files) as `tracks` and the freed lane indices as `laneSlots` to the
    `pool` mode call above.
+4. After dispatching a lane's next issue, recording it as that lane's head:
+   `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh advance {lane} {issue}`.
 
 The harness then, per freed lane slot, dispatches that lane's queue head — unless
 it collides with in-flight or already-picked work, in which case it **holds the
-slot** (serial order is preserved: it never skips ahead within a lane nor steals
-another lane's work for that slot). A lane whose queue is **exhausted** (track
-complete) contributes its slot to the **global collision-aware fallback** — the
-same flat priority pick documented in the Refill loop above, which is also the
-entire behavior for a plain `pool <N>` run with no tracks. So dispatch degrades
-cleanly: lane-serial while a track has work, global-priority once it is drained.
+slot** (serial order is preserved: it never skips ahead within a lane, and the
+harness itself never takes another lane's work). `rebalance` gives a **drained**
+lane a tail block of the heaviest lane, or the block a stored policy names. A lane
+still exhausted gives its slot to the **global collision-aware fallback**: the
+Refill loop's flat priority pick, which is all a plain `pool <N>` run does.
+
+**Opening another lane** (`tracks.sh suggest-split`) needs the operator's approval
+at every level, L4 included: see `tracks-cli.md` § Opening a lane.
 
 ### The setup flow (propose → approve → choose level → dispatch)
 
@@ -257,17 +271,20 @@ composition into running golems is the four-step **setup flow** from
    or ask once and record the capped value per track (L4 → L3 for the critical
    track, with a one-line note). **Wait indefinitely.**
 
-4. **Dispatch.** Write the approved composition to
-   `.worktrees/.status/tracks.json`, stamping each track's chosen (capped)
-   `autonomy_level`. Then dispatch **one worktree golem per track head** at that
-   level (Phase D — `scripts/worktree-new.sh {head}` + `scripts/golem-launch.sh
-   launch {head}`, one bare `tmux new-session` per head). Run the Phase D
-   `golem-launch.sh preflight` **once before the first head**, including its
-   plugin-root `additionalDirectories` offer (`dispatch-protocol.md`, #1281), so
-   no golem parks on an outside-read prompt. The rest of each track
-   **queues** behind its head for lane-aware serial refill. Pass the level into
-   the golem as `--level {N}` on its `/workflow:next-issue` prompt so the run's state file
-   records it (see `next-issue/autonomy.md` § *Level selection*).
+4. **Dispatch.** Save the approved composition to a scratch file with `dispatched:
+   false` on each lane and its chosen (capped) `autonomy_level`, then write the
+   plan with `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh init --from <file>`
+   (`--replace` backs up and supersedes an earlier plan). Then dispatch **one
+   worktree golem per track head** at that level, running `tracks.sh advance
+   {lane} {head}` after each launch (Phase D — `scripts/worktree-new.sh {head}` +
+   `scripts/golem-launch.sh launch {head}`, one bare `tmux new-session` per head).
+   Run the Phase D `golem-launch.sh preflight` **once before the first head**,
+   including its plugin-root `additionalDirectories` offer
+   (`dispatch-protocol.md`, #1281), so no golem parks on an outside-read prompt.
+   The rest of each track **queues** behind its head for lane-aware serial refill.
+   Pass the level into the golem as `--level {N}` on its `/workflow:next-issue`
+   prompt so the run's state file records it (see `next-issue/autonomy.md` §
+   *Level selection*).
 
 #### `--runbook`: bank the plan, dispatch by hand (#673)
 
@@ -286,10 +303,9 @@ one is incomplete.
 
 Step 4 becomes:
 
-1. Write the approved composition to `.worktrees/.status/tracks.json` with
-   `dispatched: false` (top level and per lane), stamping each track's chosen
-   (capped) `autonomy_level` exactly as a dispatching run would, plus the
-   composer's `rationale`.
+1. Write the approved composition with `tracks.sh init --from <file>`, as step 4
+   above does, plus `dispatched: false` at the **top level** (what marks the plan
+   as banked) and the composer's `rationale`.
 2. Render the runbook — `${CLAUDE_PLUGIN_ROOT}/scripts/tracks-runbook.sh render`.
    Per lane it emits the **head's** launch command, the lane's remaining issues in
    **serial** order (each marked as waiting on the previous PR — a lane is serial
@@ -333,32 +349,16 @@ under its lane like any other — the whole value is that the operator drip-feed
 the *same* pipeline.
 
 After launching a lane head, mark that lane dispatched so the next render shows
-it in flight instead of re-offering its command; untouched lanes still render
-their pending command. Nothing writes this automatically — `tracks-runbook.sh`
-only ever **reads** `tracks.json` — so it is one explicit edit, by the operator
-or the live session that launched the lane:
+it in flight instead of re-offering its command. `tracks-runbook.sh` only ever
+**reads** the plan, so whoever launched the lane runs:
 
 ```bash
-plan=.worktrees/.status/tracks.json
-tmp="$(mktemp "${plan}.XXXXXX")" \
-  && jq '.tracks |= map(if .lane == <LANE> then .dispatched = true else . end)' \
-       "$plan" >"$tmp" \
-  && mv "$tmp" "$plan"
+"${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh" advance <LANE> <HEAD>
 ```
 
-`mktemp` **beside the plan**, not a predictable `/tmp/tracks.json` — the same
-idiom `golem-status.sh` and `seed-worktree-trust.sh` use, for the same two
-reasons. A fixed name in a world-writable directory can be pre-planted as a
-symlink that redirects the write, and a `/tmp` staging file is usually on a
-different filesystem, which makes the `mv` a copy rather than an atomic rename —
-so an interrupted write could leave a half-written plan.
-
-Flip only the **lane's** flag; leave the top-level `dispatched: false` alone. It
-records that this plan was banked, not how far it has got, and the re-render
-guard above keys on it — setting it would make the next `--runbook` recompose and
-reshuffle a plan mid-execution. The header derives its progress line ("2 of 3
-lanes still to launch") from the lanes themselves, so it stays accurate without a
-second flag to keep in sync.
+It flips only the **lane's** flag. The top-level `dispatched: false` records that
+this plan was banked, not how far it has got, and the re-render guard above keys
+on it: setting it would make the next `--runbook` reshuffle a plan mid-execution.
 
 Keeping the renderer read-only is deliberate: a tool that mutated the plan while
 displaying it could not be run to *look* at a plan without changing it, and the
