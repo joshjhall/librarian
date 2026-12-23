@@ -332,7 +332,7 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   other route:
 
   ```bash
-  git push origin --delete "feature/issue-N" 2>/dev/null || true   # tolerate "remote ref does not exist"
+  <skill-base-dir>/../../scripts/prune-remote-branch.sh feature/issue-N   # and its refs/prepush/ record (#1638)
   ```
 
   So this re-entry owns **two** post-merge sweeps — the stale label (#654) and
@@ -347,14 +347,14 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   - **Idempotent.** Removing an already-absent label is a clean no-op:
     `gh issue edit --remove-label` exits 0 when the label exists in the repo but
     is not on the issue, and errors only when the label does not exist in the
-    **repo** at all. Likewise a `--delete` of an already-pruned ref is absorbed.
+    **repo** at all. Likewise the prune reports an already-pruned ref as `absent`.
     So a re-run of `--teardown N`, or a PR that reached merge without ever being
     parked, costs nothing.
   - **Guarded differently, on purpose.** The label removal takes **no**
     `|| true` — that would swallow the repo-missing case, a real
-    misconfiguration worth surfacing. The branch delete **does**, because
-    "remote ref does not exist" is the expected outcome whenever ship already
-    pruned it.
+    misconfiguration worth surfacing. The prune script exits 0 by
+    itself, because a missing ref is the expected outcome whenever ship already
+    pruned it; report a `present` or `unknown` verdict.
 
   Then prune the worktree — same order and same action as the L3–L4 block above,
   for the same two reasons (`remove` refuses on a path-entered worktree;

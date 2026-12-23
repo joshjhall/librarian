@@ -33,8 +33,9 @@
 #   - RECURSION: a push runs pre-push. This one runs with hooks off
 #     (core.hooksPath=/dev/null), for this command only. It carries an empty
 #     tree, so no gate has anything to check.
-#   - PILE-UP: one ref per branch, overwritten by each push. `write` also
-#     deletes every record whose branch is gone from the remote, except those
+#   - PILE-UP: one ref per branch, overwritten by each push. The merge step
+#     deletes it with the branch (the workflow plugin's prune-remote-branch.sh,
+#     #1638). For branches that go any other way, `write` also deletes every record whose branch is gone from the remote, except those
 #     named in --keep: branches the same push creates. That can still race
 #     another clone's FIRST push of a new branch; the loser's CI runs narrowed.
 #   - RULESETS: this repo's target the default branch only, and Actions `push`
@@ -53,6 +54,11 @@
 # A rewritten push fails the first test. A record that is missing or cannot be read
 # carries nothing either. In each case `write` records this run alone.
 # A narrowed run that carries a full pass is recorded as scope=full.
+# REUSED BRANCH NAME (#1638). A record left by an earlier branch of the same name
+# needs no extra check, because nothing is trusted by name. `covers` requires the
+# exact commit, and the two tests above decide what `write` may carry: after a
+# squash merge the old commit is not an ancestor, and after a merge commit only
+# paths whose content is unchanged since the recorded pass are left.
 # TRADE-OFF, accepted: stages mapped only to earlier paths are not re-run on later
 # commits until the full run before the merge. A later commit that breaks one
 # shows up there, not in the PR's first CI attempt.

@@ -90,3 +90,6 @@ run_stage "merge readiness on the exact head" bash "$SCRIPT_DIR/validate-merge-r
 # finds the golem's last review cycle, and the protocol runs merge-ready.sh on the
 # exact head before every train merge. ~1s.
 run_stage "orchestrate train merge gate" bash "$SCRIPT_DIR/validate-train-merge.sh"
+# After the merge (#1638): prune-remote-branch.sh deletes the branch and its
+# refs/prepush/ record, and never fails a landed merge. ~1s.
+run_stage "post-merge remote prune" bash "$SCRIPT_DIR/validate-prune-remote-branch.sh"
