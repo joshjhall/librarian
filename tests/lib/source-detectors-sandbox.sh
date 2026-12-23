@@ -3,7 +3,7 @@
 #
 # The suite exercises two review-audit source scanners (check-security and
 # check-code-health) through purpose-built fixtures. Everything in this file is
-# used by BOTH area fragments; anything used by only one of them stays in that
+# used by at least TWO area fragments; anything used by only one stays in that
 # fragment, per CLAUDE.md's rule that the shared library must not accrete
 # single-use code.
 #
@@ -29,6 +29,14 @@ fi
 WORKDIR="$(command mktemp -d)"
 WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
 trap 'command rm -rf "$WORKDIR"' EXIT
+
+# Fake tokens for the check-security fragments, split so this file never contains
+# the full token (sequential filler).
+# shellcheck disable=SC2034  # read by the sourced fragments
+{
+    GHP_TOK="ghp_""ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+    STRIPE_TOK="sk_""live_""ABCDEFGHIJKLMNOPQRSTUV"
+}
 
 # --- Scanner drivers ---------------------------------------------------------
 # emit_rows IMPL SKILLDIR LIST CAT [ENV...] — the rows one impl emits for a
@@ -66,6 +74,20 @@ assert_silent() {
     if [ "$HAVE_PY" -eq 1 ]; then
         assert_output_empty "$(emit_rows py "$skill" "$list" "$cat" "$@")" \
             "$msg (python)"
+    fi
+}
+
+# assert_row_count SKILLDIR LIST CAT N MSG — the category emits EXACTLY N rows in
+# both impls. Distinct from assert_fires, which only proves at least one row
+# contains a needle and so cannot catch a DOUBLE-fire.
+assert_row_count() {
+    local skill="$1" list="$2" cat="$3" want="$4" msg="$5"
+    local got
+    got="$(emit_rows sh "$skill" "$list" "$cat" | command grep -c . || true)"
+    assert_equals "$want" "$got" "$msg (bash)"
+    if [ "$HAVE_PY" -eq 1 ]; then
+        got="$(emit_rows py "$skill" "$list" "$cat" | command grep -c . || true)"
+        assert_equals "$want" "$got" "$msg (python)"
     fi
 }
 
