@@ -36,6 +36,8 @@ glab_field_kind() {
         merge_requests/*) printf 'mr' ;;
         pipelines) printf 'pipelines' ;;
         pipelines/*/jobs) printf 'jobs' ;;
+        repository/commits/*/*) printf '%s' - ;;
+        repository/commits/*) printf 'commit' ;;
         '') printf 'project' ;;
         *) printf '%s' - ;;
     esac
