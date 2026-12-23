@@ -13,9 +13,9 @@
 #   - The read must name the head the caller waits on. Right after a push the PR
 #     still describes the previous commit (#1271), whose conflict may be the one
 #     the push just resolved.
-#   - Two consecutive reads of that head must agree. `mergeable` is computed lazily after a
-#     push or a base move, so one CONFLICTING may be the old answer. Without this
-#     a rebase could be answered with "rebase" again.
+#   - Two consecutive reads of that head must agree. `mergeable` is computed
+#     lazily after a push or a base move, so one CONFLICTING may be the old
+#     answer. Without this a rebase could be answered with "rebase" again.
 # UNKNOWN is GitHub still computing: never a conflict, and it breaks a streak.
 #
 # A read that fails or makes no sense is `unreadable`, noted once on stderr. It

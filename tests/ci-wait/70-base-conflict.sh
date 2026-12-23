@@ -101,8 +101,10 @@ test_mergeable_pr_is_unchanged() {
     assert_exit 0 "$RC" "a pass is reported as a pass"
     assert_equals "0" "$(merge_reads)" "a settled result never asks about conflicts"
     reset '[{"bucket":"fail"}]'
+    merge_states "CONFLICTING DIRTY"
     run_cw 7 --level 4 --expect-head "$SHA_A"
     assert_exit 1 "$RC" "a fail is reported as a fail"
+    assert_equals "0" "$(merge_reads)" "nor does a fail"
     reset '[]'
     merge_states "MERGEABLE BLOCKED"
     run_cw 7 --level 4 --expect-head "$SHA_A"

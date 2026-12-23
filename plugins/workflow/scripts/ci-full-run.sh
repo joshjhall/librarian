@@ -401,9 +401,10 @@ run_id=""
 read -r run_id _ _ _ <<<"$latest" || true
 if [ -z "$run_id" ]; then
     # No run is also what a conflict looks like while GitHub is still computing
-    # it, so let UNKNOWN settle before naming the wrong cause.
+    # it, so wait for a clear answer before naming the wrong cause. A failed read
+    # is not one.
     waited=0
-    while [ "$PR_CONFLICT_WORD" = unknown ] || [ "$PR_CONFLICT_WORD" = conflicting ]; do
+    while [ "$PR_CONFLICT_WORD" != clear ]; do
         [ "$waited" -lt "$rerun_wait" ] || break
         command sleep 5
         waited=$((waited + 5))

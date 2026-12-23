@@ -534,6 +534,11 @@ test_unknown_mergeability_is_not_a_conflict() {
     command printf '%s\n' "UNKNOWN UNKNOWN" "CONFLICTING DIRTY" >"$SB/state/merge"
     run_cfr
     assert_exit 5 "$RC" "no run, UNKNOWN settling into CONFLICTING: exit 5"
+    # ...which one failed read does not cut short...
+    reset "[]"
+    command printf '%s\n' "UNKNOWN UNKNOWN" ERR "CONFLICTING DIRTY" >"$SB/state/merge"
+    run_cfr --rerun-wait 20
+    assert_exit 5 "$RC" "no run, a failed read while settling: still exit 5"
     # ...and that time is bounded.
     reset "[]"
     command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
