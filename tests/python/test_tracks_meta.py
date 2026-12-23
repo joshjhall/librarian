@@ -51,6 +51,8 @@ def test_body_source(body, source):
         ("Blocked by:\n#5", {5}),
         ("Depends on #5\n- #6 is a sibling", {5}),
         ("unblocked by #5", set()),
+        ("Depends on:\n- #5\n\n#6 was the first report", {5}),
+        ("Depends on:\n- #5\n\n- #6\n#7", {5, 6, 7}),
         ("Blocked by:\n- #5 depends on\n- #6\n\nDepends on:\n- #7", {5, 6, 7}),
         ("Blocked by:\n- #5 depends on #8\n- #6", {5, 6, 8}),
         ("Depends on #0, #5", {5}),
@@ -109,7 +111,8 @@ def test_weight(labels, weight):
 def test_a_hostile_body_parses_fast(body):
     start = time.process_time()
     tm.make_issue(9, "OPEN", [], body)
-    assert time.process_time() - start < 1, "parsing is quadratic: it took 5 s or more"
+    took = time.process_time() - start
+    assert took < 1, f"parsing took {took:.1f} s"
 
 
 def test_branch_issue():

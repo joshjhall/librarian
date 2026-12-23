@@ -215,11 +215,16 @@ def cmd_place(tool: Tool) -> int:
         doc.setdefault("lineage", {}).setdefault(str(issue), source)
     verb = "moved" if moved else "placed"
     tool.commit(doc, f"place: #{issue} {verb} on lane {spot.lane} ({spot.why})")
-    ts.append_seen(tool.dir, issue)
     print(f"result={verb}\nissue={issue}\nlane={spot.lane}")
     print(f"position={spot.index}\nreason={spot.why}")
     for note in notes:
         print(f"note={note}")
+    try:
+        ts.append_seen(tool.dir, issue)
+    except ts.StoreError as exc:
+        raise ts.StoreError(
+            f"#{issue} is placed, but .followup-seen was not updated: {exc}"
+        ) from exc
     return 0
 
 
@@ -285,6 +290,9 @@ def cmd_batch(tool: Tool) -> int:
     if fresh:
         batches[str(anchor)] = known + fresh
         meta = tool.meta(doc, prs=False)
+        done = [i for i in (anchor, *fresh) if meta.get(i).closed]
+        if done:
+            raise tp.PlanError(f"{refs(done)} closed already; batch only open issues")
         notes += _check_order(doc, meta, anchor, args.force)
         tool.commit(doc, f"batch: #{anchor} also resolves {refs(fresh)}")
     print(f"result={'batched' if fresh else 'unchanged'}\nanchor={anchor}")

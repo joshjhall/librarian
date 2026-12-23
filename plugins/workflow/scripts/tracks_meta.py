@@ -40,10 +40,12 @@ _REF = r"#([1-9]\d{0,8})\b"
 # Emphasis and a colon may follow the phrase: `**Blocked by:** #5`.
 _DEP = re.compile(r"(?<![^\W_])(?:blocked[ -]by|depends[ -]on)[*_: \t]*", re.I)
 _DEP_RUN = re.compile(r"(?:[ \t*_]|,\s*|and\b|#\d{1,9}\b)*", re.I)
-# One line under the phrase: maybe a bullet or number, maybe a checkbox.
-_DEP_ITEM = re.compile(
-    r"\s*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?(?=[*_]*#\d)"
-)
+_BULLET = r"(?:(?:[-*+]|\d+[.)])[ \t]+)"
+_BOX = r"(?:\[[ xX]\][ \t]+)?(?=[*_]*#\d)"
+# The first line under the phrase, and each line after it. Past a blank line only a
+# bullet continues the list: `#2 was the first report` there is a new paragraph.
+_DEP_ITEM = re.compile(rf"\s*{_BULLET}?{_BOX}")
+_DEP_NEXT = re.compile(rf"(?:\n[ \t]*{_BULLET}?|\s*{_BULLET}){_BOX}")
 # In order of how clearly the phrase names a source. `Refs` is last because it is
 # also used for loose cross-references.
 _SOURCE = [
@@ -137,7 +139,7 @@ def body_deps(body: str) -> frozenset[int]:
             # The rest of the line may mention other issues in passing.
             end = body.find("\n", run.end())
             listed = end if end >= 0 else len(body)
-            item = _DEP_ITEM.match(body, end) if end >= 0 else None
+            item = _DEP_NEXT.match(body, end) if end >= 0 else None
     return frozenset(found)
 
 

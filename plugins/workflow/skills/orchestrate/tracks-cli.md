@@ -42,7 +42,7 @@ the main checkout's status dir from any worktree.
 | 0 | Done, or nothing to do. Read `result=` to tell which |
 | 1 | Refused; the message says why and what would allow it |
 | 2 | Usage |
-| 3 | The plan is missing, malformed or locked, or Python 3.11+ is absent |
+| 3 | The plan is missing, malformed or locked, or Python 3.11+ is absent. Also when `place` succeeded but `.followup-seen` could not be updated; the message says so |
 | 4 | The forge could not supply issue metadata, or a `--comment` did not post (the batch is recorded; run it again to retry) |
 
 **`--apply` needs the `proposal=` id of the run you showed**, as `--expect ID`. The

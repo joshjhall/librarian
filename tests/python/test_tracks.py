@@ -357,6 +357,16 @@ def test_after_source_reports_a_broken_order_and_goes_on(plan):
     assert "note=#9 depends on #11, in lane 1" in out
 
 
+def test_place_reports_its_result_when_the_seen_file_fails(plan):
+    plan.seen.mkdir()
+    plan.issues(i9={"body": "Follow-up of #2\nDepends on #11"})
+    rc, out, err = plan.run("place", 9, "--after-source")
+    assert rc == 3
+    assert "#9 is placed, but .followup-seen was not updated" in err
+    assert "result=placed" in out and "note=#9 depends on #11" in out
+    assert 9 in plan.lane(0)["issues"]
+
+
 def test_moving_to_a_looser_lane_is_noted(plan):
     set_levels(plan, 2, 4)
     out = plan.run("place", 6, "--lane", 1)[1]
@@ -492,6 +502,14 @@ def test_batch_refusals(plan, argv, message):
     assert rc == 1
     assert message in err
     assert plan.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("closed", ["i2", "i3"], ids=["anchor", "member"])
+def test_batch_refuses_a_closed_issue(unchanged, closed):
+    unchanged.issues(**{closed: {"state": "closed"}})
+    rc, _, err = unchanged.run("batch", 2, 3, "--force")
+    assert rc == 1
+    assert f"#{closed[1:]} closed already" in err
 
 
 def test_a_batch_can_grow(plan):
