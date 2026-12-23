@@ -949,19 +949,45 @@ test_plan_lens_rejects_a_tab_in_the_file_list() {
     fi
 }
 
+# The tab error echoes caller input, so it must strip terminal controls in bash
+# too; and a diff header that carries a tab is still reported as a DIFF.
+test_plan_lens_tab_error_is_sanitized_and_yields_to_the_diff_error() {
+    local list="$WORKDIR/tab-hostile.txt" out esc rtlo
+    esc="$(command printf '\033')"
+    rtlo="$(command printf '\342\200\256')"
+    command printf 'a%s[31m%sb.py\t10\n' "$esc" "$rtlo" >"$list"
+    out="$(PLAN_LENS_FORCE_BASH=1 command bash "$PLAN_SH" "$list" 2>&1 || true)"
+    assert_contains "$out" "Offending line: a[31mb.py" "bash: the hostile line is still named"
+    assert_not_contains "$out" "$esc" "bash: the ESC byte is stripped from the tab error"
+    assert_not_contains "$out" "$rtlo" "bash: the bidi override is stripped from the tab error"
+    if [ "$HAVE_PY" = "1" ]; then
+        PLAN_PY_OUT="$(command python3 "$PLAN_PY" "$list" 2>&1 || true)"
+        assert_equals "${out//plan-lens.sh/plan-lens}" "${PLAN_PY_OUT//plan-lens.py/plan-lens}" \
+            "the sanitized tab error is identical in both runtimes"
+    fi
+    command printf -- '--- a/x.py\t2026-01-01\n' >"$list"
+    out="$(PLAN_LENS_FORCE_BASH=1 command bash "$PLAN_SH" "$list" 2>&1 || true)"
+    assert_contains "$out" "looks like a DIFF" "bash: a diff header with a tab is reported as a diff"
+}
+
 # A record the engine garbled is fatal and named, never dropped and never a
 # traceback (#1639). The GOOD record comes first and is over budget, so a scanner
 # that validated row by row would leak its finding before failing.
 test_plan_lens_malformed_record_is_fatal_and_named() {
-    local iso="$WORKDIR/iso-garbled" rc out shape
+    local iso="$WORKDIR/iso-garbled" rc out shape esc rtlo
+    esc="$(command printf '\033')"
+    rtlo="$(command printf '\342\200\256')"
     command mkdir -p "$iso"
     setup_over_threshold
     command cp "$PLAN_SH" "$PLAN_PY" "$iso/"
-    for shape in word short long; do
+    for shape in word budget empty hostile short long; do
         {
             command printf '%s\t900\t900\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' "$OVER_FILE"
             case "$shape" in
                 word) command printf 'garbled.py\t9\tx\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' ;;
+                budget) command printf 'garbled.py\t9\t9\t4\t0\t0\tpy\t500\t800\t0\tn/a\t\t\n' ;;
+                empty) command printf 'garbled.py\t\t9\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' ;;
+                hostile) command printf 'garbled.py\t9\t%s[31m%sx\n' "$esc" "$rtlo" ;;
                 short) command printf 'garbled.py\t9\t9\n' ;;
                 long) command printf 'garbled.py\t9\t9\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\textra\n' ;;
             esac
@@ -973,6 +999,8 @@ test_plan_lens_malformed_record_is_fatal_and_named() {
         assert_equals "2" "$rc" "bash: a malformed record exits 2 ($shape)"
         assert_contains "$out" "Offending record: garbled.py" "bash: the error names the record ($shape)"
         assert_not_contains "$out" "file-length" "bash: no partial report ($shape)"
+        assert_not_contains "$out" "$esc" "bash: no ESC byte in the record error ($shape)"
+        assert_not_contains "$out" "$rtlo" "bash: no bidi override in the record error ($shape)"
         if [ "$HAVE_PY" = "1" ]; then
             rc=0
             PLAN_PY_OUT="$(command python3 "$iso/plan-lens.py" "$LIST" 2>&1)" || rc=$?
@@ -1033,6 +1061,7 @@ run_test test_plan_lens_new_file_band_boundaries "#1279: the new-file arm's warn
 run_test test_plan_lens_fails_loud_when_engine_fails "#1279: a present-but-failing engine exits 2 with no rows in both runtimes"
 run_test test_plan_lens_unsized_note_is_sanitized "#1279: the 'not sized' note strips control and bidi bytes identically"
 run_test test_plan_lens_rejects_a_tab_in_the_file_list "#1639: a tab in the file list exits 1 and names the line, in both runtimes"
+run_test test_plan_lens_tab_error_is_sanitized_and_yields_to_the_diff_error "#1639: the bash tab error strips terminal controls, and a diff header with a tab is still a diff"
 run_test test_plan_lens_malformed_record_is_fatal_and_named "#1639: a malformed sizing record exits 2, is named, and leaves no partial report"
 run_test test_plan_lens_record_check_failure_is_fatal "#1639: a failed record check exits 2 with no rows"
 run_test test_plan_lens_unknown_language_keeps_its_columns "#1639: an empty lang field does not shift the bash record"
