@@ -34,12 +34,13 @@ throughout, so treat single figures as rough.
 - **All four done: slower, by 25 s (pair 2) and 74 s (pair 1).** Four suites at once
   each take about twice as long as one, not four times, because a suite does not
   keep four cores busy. Running them two at a time gives up some of that overlap.
-- **One push: about even or better.** The mean went from 183 s to 146 s in pair 2,
-  and from 165 s to 171 s in pair 1.
+- **Mean time per push, with four at once: about even or better.** It went from
+  183 s to 146 s in pair 2, and from 165 s to 171 s in pair 1.
 - **Load: about half in pair 2,** which is what the cap is for: other golems' own
   work competes with two suites instead of four.
-- **An idle host: no measurable cost.** Taking and freeing a free slot takes about
-  7 ms (ten rounds in 68 ms).
+- **One push on an idle host: about 7 ms slower.** That is what taking and freeing a
+  free slot costs (ten rounds in 68 ms), and nothing else changes. The 83 s run above
+  has no uncapped run to compare it with.
 
 If total time for a burst of pushes matters more than load, raise
 `LIBRARIAN_PREPUSH_SLOTS`. Values other than 2 were not measured.

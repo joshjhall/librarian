@@ -60,9 +60,11 @@ _prepush_number() {
 
 # _prepush_holder_alive <pid> — is it a running pre-push hook? When `ps` cannot
 # say what a live pid is, assume it is: waiting is bounded, over-running is not.
+# Our own pid is stale: this is only asked before we hold anything, so the link was
+# left by a dead push that had the same pid (a restarted container reuses low ones).
 _prepush_holder_alive() {
     local args
-    case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
+    case "$1" in "" | 0* | *[!0-9]* | "$$") return 1 ;; esac
     kill -0 "$1" 2>/dev/null || return 1
     args="$(command ps -ww -o args= -p "$1" 2>/dev/null)" || return 0
     case "$args" in "" | *prepush-quality-gates*) return 0 ;; esac

@@ -5,6 +5,8 @@
 # the suite replaced by a stub (PREPUSH_RUN_ALL):
 #   - concurrent pushes never run more than N suites, and every suite runs
 #   - a slot left by a SIGKILLed push, or whose pid was reused, is reclaimed
+#   - a push that is interrupted frees its own slot
+#   - a live pid that `ps` cannot describe still holds its slot
 #   - a slot that changed hands while being reclaimed is left alone
 #   - a wait that runs out, or an unusable slot directory, still runs the suite
 #   - a push on an idle host takes a slot without waiting and leaves none behind
@@ -172,6 +174,62 @@ test_a_reused_pid_does_not_hold_a_slot() {
         "a live pid that is not a pre-push hook is stale"
 }
 
+# ps_stub <body> — a directory holding a `ps` that runs <body>; prints its path.
+ps_stub() {
+    command mkdir -p "$SANDBOX/ps"
+    command printf '#!/bin/sh\n%s\n' "$1" >"$SANDBOX/ps/ps"
+    command chmod +x "$SANDBOX/ps/ps"
+    command printf '%s' "$SANDBOX/ps"
+}
+
+test_our_own_pid_does_not_hold_a_slot() {
+    # A dead push can have had the pid this one has now. ps then describes us, and
+    # we do look like a pre-push hook.
+    local stub
+    fresh own
+    stub="$(ps_stub 'echo bash bin/prepush-quality-gates.sh')"
+    command ln -s "$$" "$D/slot.0"
+    command ln -s "$$" "$D/reclaim"
+    assert_equals "$D/slot.0" "$(
+        PATH="$stub:$PATH" LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1 \
+            LIBRARIAN_PREPUSH_SLOT_WAIT=5
+        prepush_slot_take >"$RUNS/out"
+        command printf '%s' "$_PREPUSH_SLOT"
+    )" "the slot is taken"
+    assert_contains "$(command cat "$RUNS/out")" "reclaimed a pre-push slot left by pid $$" "after reclaiming it"
+}
+
+test_an_undescribed_live_pid_holds_its_slot() {
+    local body stub
+    fresh undescribed
+    live_holder
+    command ln -s "$LIVE" "$D/slot.0"
+    for body in 'exit 1' 'exit 0'; do
+        stub="$(ps_stub "$body")"
+        (PATH="$stub:$PATH" && _prepush_reclaim "$D/slot.0")
+        assert_equals "$LIVE" "$(command readlink "$D/slot.0")" "ps doing '$body': the slot is kept"
+    done
+}
+
+test_an_interrupted_push_frees_its_slot() {
+    local hook i=0 rc=0
+    fresh interrupted
+    TMPDIR="$SANDBOX" LIBRARIAN_PREPUSH_FULL=1 PREPUSH_RUN_ALL="$STUB" LIBRARIAN_PREPUSH_SLOT_DIR="$D" \
+        LIBRARIAN_PREPUSH_SLOTS=1 HOLD=1 "$REAL_BASH" "$WRAPPER" </dev/null >/dev/null 2>&1 &
+    hook=$!
+    while [ ! -s "$RUNS/stub-pid" ] && [ "$i" -lt 200 ]; do
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    assert_equals "$hook" "$(command readlink "$D/slot.0")" "the running push holds the slot"
+    # The hook first: bash acts on the signal once its child has ended.
+    kill -TERM "$hook"
+    kill -TERM "$(command cat "$RUNS/stub-pid")"
+    wait "$hook" 2>/dev/null || rc=$?
+    assert_equals "143" "$rc" "the hook died of SIGTERM"
+    assert_equals "" "$(command ls -A "$D")" "and freed its slot on the way out"
+}
+
 test_waiters_share_one_reclaimed_slot() {
     fresh stampede
     dead_pid
@@ -332,6 +390,9 @@ run_test test_no_more_than_n_run_at_once "concurrent pushes: at most N suites at
 run_test test_without_the_cap_they_overlap "control: with the cap off they overlap"
 run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed"
 run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
+run_test test_our_own_pid_does_not_hold_a_slot "a stale slot with our own pid is reclaimed"
+run_test test_an_undescribed_live_pid_holds_its_slot "a live pid that ps cannot describe holds its slot"
+run_test test_an_interrupted_push_frees_its_slot "an interrupted push frees its slot"
 run_test test_waiters_share_one_reclaimed_slot "several waiters, one stale slot: still one at a time"
 run_test test_a_slot_that_changed_hands_is_kept "a slot that changed hands is not removed"
 run_test test_an_abandoned_guard_is_cleared "an abandoned reclaim guard is cleared"
