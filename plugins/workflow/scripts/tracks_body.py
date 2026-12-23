@@ -9,13 +9,15 @@ import re
 
 # No #0, and at most 9 digits: neither is an issue, and int() refuses a huge run.
 _REF = r"#([1-9]\d{0,8})\b"
-# Emphasis and a colon may follow the phrase: `**Blocked by:** #5`.
-_DEP = re.compile(r"(?<![^\W_])(?:blocked[ -]by|depends[ -]on)[*_: \t]*", re.I)
+# Emphasis marks. `body_deps` removes them first, so no `_DEP*` pattern handles
+# them. Group 1 is a `* ` bullet, which stays. An underscore inside a word stays too.
+_EMPHASIS = re.compile(r"^([ \t]*\*)(?=[ \t])|\*+|(?<!_)_+\b|\b_+", re.M)
+_DEP = re.compile(r"\b(?:blocked[ -]by|depends[ -]on)[: \t]*", re.I)
 # References joined by commas and `and`, which may sit on either side of a line break.
-_DEP_RUN = re.compile(r"(?:[ \t*_]|,\s*|\s*\band\b\s*(?=[*_]*#\d)|#\d{1,9}\b)*", re.I)
+_DEP_RUN = re.compile(r"(?:[ \t]|,\s*|\s*\band\b\s*(?=#\d)|#\d{1,9}\b)*", re.I)
 _PARAGRAPH_END = re.compile(r"\n[ \t\r]*\n")
 _BULLET = r"(?:(?:[-*+]|\d+[.)])[ \t]+)"
-_BOX = r"(?:\[[ xX]\][ \t]+)?(?=[*_]*#\d)"
+_BOX = r"(?:\[[ xX]\][ \t]+)?(?=#\d)"
 # The first line under the phrase, and each line after it. Past a blank line only a
 # bullet continues the list: `#2 was the first report` there is a new paragraph.
 _DEP_ITEM = re.compile(rf"\s*{_BULLET}?{_BOX}")
@@ -23,8 +25,8 @@ _DEP_NEXT = re.compile(
     rf"(?:\n[ \t]*(?:{_BULLET}|and[ \t]+)?|\s*{_BULLET}){_BOX}", re.I
 )
 # What leaves an inline run open, so that the lines below continue it: a trailing
-# comma, `and`, or both, with or without closing emphasis around them.
-_DEP_OPEN = re.compile(r"[*_ \t]*(?:,[,*_ \t\r]*(?:and\b)?|and\b)[*_ \t\r]*", re.I)
+# comma, `and`, or both.
+_DEP_OPEN = re.compile(r"[ \t]*(?:,[, \t\r]*(?:and\b)?|and\b)[ \t\r]*", re.I)
 # In order of how clearly the phrase names a source. `Refs` is last because it is
 # also used for loose cross-references.
 _SOURCE = [
@@ -58,6 +60,8 @@ def body_paths(body: str) -> frozenset[str]:
 
 def body_deps(body: str) -> frozenset[int]:
     """Issues named after "Blocked by" or "Depends on", inline or as a list."""
+    # A space, not nothing: `word**Blocked by` must not become one word.
+    body = _EMPHASIS.sub(r"\1 ", body)
     found: set[int] = set()
     listed = 0  # where the last list ended; a phrase before it is inside that list
     for phrase in _DEP.finditer(body):
@@ -66,7 +70,7 @@ def body_deps(body: str) -> frozenset[int]:
         found.update(int(n) for n in re.findall(_REF, run[0]))
         if phrase.start() < listed:
             continue
-        refs = run[0].rstrip(", \t\r\n*_")
+        refs = run[0].rstrip(", \t\r\n")
         is_open = _DEP_OPEN.match(body, run.start() + len(refs))
         if is_open:  # `Depends on #1,` or `Depends on #1 and`, then bullets
             item = _DEP_NEXT.match(body, is_open.end())

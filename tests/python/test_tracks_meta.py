@@ -29,7 +29,9 @@ def test_weight(labels, weight):
 
 
 @pytest.mark.parametrize(
-    "body", ["a" * 65_000, "- #1 depends on\n" * 4_000], ids=["word", "list"]
+    "body",
+    ["a" * 65_000, "- #1 depends on\n" * 4_000, "a" + "_" * 65_000 + "b"],
+    ids=["word", "list", "emphasis"],
 )
 def test_a_hostile_body_parses_fast(body):
     start = time.process_time()
