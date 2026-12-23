@@ -49,6 +49,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 # gh stub. State lives in $CFR_SB:
 #   heads           one "<sha>" per `pr view` call (the last line repeats)
 #   runs.json       the workflow's runs on the SHA (JSON array)
+#   runs.next       present: what every listing after the first answers instead
 #   view.<id>       one JSON object per `run view <id>` call (last repeats)
 #   view.<id>.rerun the same, consumed instead once `run rerun <id>` was called
 #                   (absent: the re-run never registers, view.<id> keeps going)
@@ -112,6 +113,9 @@ case "$verb" in
         printf '{"headRefOid":"%s","headRefName":"feature/x"}\n' "$h" | "$jq" -r "$jqx"
         ;;
     "run list")
+        # The first listing answered: later ones read runs.next, when present.
+        [ ! -e "$sb/listed" ] || [ ! -e "$sb/runs.next" ] || mv "$sb/runs.next" "$sb/runs.json"
+        : >"$sb/listed"
         if [ -n "$ev" ]; then
             "$jq" -r --arg ev "$ev" "map(select(.event == \$ev)) | $jqx" "$sb/runs.json"
         else
@@ -545,6 +549,14 @@ test_unknown_mergeability_is_not_a_conflict() {
     command printf '%s\n' "UNKNOWN UNKNOWN" ERR "CONFLICTING DIRTY" >"$SB/state/merge"
     run_cfr --rerun-wait 240
     assert_exit 5 "$RC" "no run, a failed read while settling: still exit 5"
+    # ...and a run that registered meanwhile is found, not reported missing...
+    reset "[]"
+    command printf '%s\n' "UNKNOWN UNKNOWN" "MERGEABLE CLEAN" >"$SB/state/merge"
+    command printf '[%s]\n' "$(run_json 300 completed success pull_request 2026-12-07T11:00:00Z)" >"$SB/state/runs.next"
+    view_json completed success 2 >"$SB/state/view.300"
+    run_cfr --rerun-wait 240
+    assert_exit 0 "$RC" "no run, then one registered while settling: its verdict counts"
+    assert_contains "$OUT" "run_id=300" "naming that run"
     # ...and that time is bounded.
     reset "[]"
     command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"

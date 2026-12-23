@@ -395,10 +395,13 @@ rerun() {
 # Captured on its own line so a gh failure (die_gh, exit 3) propagates: inside a
 # pipeline or a here-string the substitution's status is lost, and a failed
 # lookup would read as "no runs".
-listing="$(runs_on_sha pull_request)" || exit $?
-latest="${listing%%$'\n'*}"
 run_id=""
-read -r run_id _ _ _ <<<"$latest" || true
+find_run() {
+    local listing
+    listing="$(runs_on_sha pull_request)" || exit $?
+    read -r run_id _ _ _ <<<"${listing%%$'\n'*}" || true
+}
+find_run
 if [ -z "$run_id" ]; then
     # No run is also what a conflict looks like while GitHub is still computing
     # it, so wait for a clear answer before naming the wrong cause. A failed read
@@ -409,6 +412,8 @@ if [ -z "$run_id" ]; then
         command sleep 5
         ! conflicts || emit conflict - "" "$PR_CONFLICT_EXIT"
     done
+    # GitHub creates the run once it has the merge ref, so look again.
+    find_run
 fi
 [ -n "$run_id" ] ||
     die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run"
