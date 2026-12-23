@@ -188,12 +188,15 @@ reset() {
     : >"$SB/state/gh.log"
 }
 
+# STDOUT alone is what a piped caller receives; OUT adds stderr.
 OUT=""
+STDOUT=""
 RC=0
 run_cfr() {
     RC=0
-    OUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
-        "$CFR" 7 --head "$SHA_A" --workflow ci.yml --interval 0 --rerun-wait 10 "$@" 2>&1)" || RC=$?
+    STDOUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
+        "$CFR" 7 --head "$SHA_A" --workflow ci.yml --interval 0 --rerun-wait 10 "$@" 2>"$SB/stderr")" || RC=$?
+    OUT="$STDOUT"$'\n'"$(command cat "$SB/stderr")"
 }
 gh_log() { command cat "$SB/state/gh.log"; }
 
@@ -476,7 +479,7 @@ test_no_pull_request_run_fails_loud() {
     assert_exit 6 "$RC" "no pull_request run on the head is exit 6, never a pass"
     assert_contains "$OUT" "no pull_request run" "and says so"
     # A caller that lost the exit code to a pipe still reads this line (#1626).
-    assert_contains "$OUT" "result=no-run" "on stdout too"
+    assert_contains "$STDOUT" "result=no-run" "on stdout too"
     assert_not_contains "$OUT" "run_id=" "and names no run"
 }
 
