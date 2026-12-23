@@ -433,6 +433,7 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing` alone, do the full run' "and it does not loop back to step (g)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'no run has registered yet: re-invoke it once' "and retries a full run that found no CI run (#1626)"
+    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`6`, or any other exit, drops the PR' "but only once"
     assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base origin/{base}$' "the script, not the caller, reads the workflow name"
     # A PR that supplies the file could excuse its own red check.
     assert_file_contains "$SHIP/ci-monitor-protocol.md" 'git show refs/remotes/origin/{base}:.claude/ci-tiering.yml' "the ignored gate's name comes from the base"
