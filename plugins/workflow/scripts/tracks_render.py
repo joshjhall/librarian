@@ -37,6 +37,14 @@ def _flow_text(name: str, trend: dict) -> str:
     )
 
 
+def _eta_text(eta: dict) -> str:
+    if eta["reason"]:
+        return f"ETA: none ({eta['reason']})"
+    # `at` is None when the estimate runs past the last date Python can hold.
+    when = f", {eta['at']}" if eta["at"] else ""
+    return f"ETA: about {eta['hours']:g} h{when} (rough)"
+
+
 def _family_text(family: dict) -> str:
     parts = [
         f"gen {row['generation']}: {len(row['open'])} of {row['count']} open,"
@@ -80,10 +88,7 @@ def render(report: dict) -> str:
     )
     lines.append("net flow:")
     lines += [_flow_text(k, report["flow"][k]) for k in ("count", "weight")]
-    if eta["reason"]:
-        lines.append(f"ETA: none ({eta['reason']})")
-    else:
-        lines.append(f"ETA: about {eta['hours']:g} h, {eta['at']} (rough)")
+    lines.append(_eta_text(eta))
     if uneven["last_lane"] is not None:
         lines.append(
             f"finishes last: lane {uneven['last_lane']} (weight"

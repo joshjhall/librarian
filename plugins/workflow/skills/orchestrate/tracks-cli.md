@@ -161,7 +161,7 @@ not applicable.
 | `inflow` | `issues[]` and `weight` in the window, `total` for the run |
 | `flow` | `count` and `weight`, each with `finished`, `added`, `net`, `per_hour` (net), `verdict` |
 | `lineages[]` | `root`, `in_plan`, `verdict`, `open_weight`, `generations[]` (`generation`, `count`, `weight`, `open[]`, `open_weight`, `open_severities[]`) |
-| `eta` | `hours`, `at`, `reason` (set when there is no ETA) |
+| `eta` | `hours`, `at` (null when past year 9999), `reason` (set when there is no ETA) |
 | `imbalance` | `last_lane`, `last_weight`, `lightest_lane`, `lightest_weight`, `spread` |
 | `rebalance` | `moves[]` (`issues[]`, `from`, `to`, `reason`), `blocked_lanes[]`, `notes[]` |
 | `notes[]` | Anything that makes a number less certain |

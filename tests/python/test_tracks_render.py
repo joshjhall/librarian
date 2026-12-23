@@ -44,6 +44,24 @@ def test_flow_text_signs_the_rate(rate, text):
     assert tx._flow_text("count", trend) == want
 
 
+@pytest.mark.parametrize(
+    ("hours", "at", "reason", "text"),
+    [
+        (None, None, "growing", "none (growing)"),
+        (
+            4.5,
+            "2026-12-23T12:00:00Z",
+            None,
+            "about 4.5 h, 2026-12-23T12:00:00Z (rough)",
+        ),
+        (9e9, None, None, "about 9e+09 h (rough)"),
+    ],
+)
+def test_eta_text(hours, at, reason, text):
+    line = tx._eta_text({"hours": hours, "at": at, "reason": reason})
+    assert line == f"ETA: {text}"
+
+
 def family(root, verdict, *depths):
     row = {"count": 1, "weight": 2, "open": [root], "open_weight": 2}
     row["open_severities"] = ["low"]
