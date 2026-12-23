@@ -200,8 +200,9 @@ re-derivation looks the number up instead.
 1. **Writing it.** When you act on a `handoff` verdict, copy the
    `context-budget.sh check` output that produced it into
    `checkpoint.handoff_marker` — `context_tokens`, `threshold`, `floor`,
-   `pct_of_threshold`, and an ISO timestamp `at`. This is data already in hand;
-   take no new measurement. Set `r_measured` to `null`.
+   `pct_of_threshold`, and the UTC time `at`, written exactly as
+   `YYYY-MM-DDTHH:MM:SSZ` (`date -u +%Y-%m-%dT%H:%M:%SZ`). This is data already
+   in hand; take no new measurement. Set `r_measured` to `null`.
 1. **Filling it in.** A resumed session that finds a `handoff_marker` with
    `r_measured: null` is the only place that can close the loop. You do not
    have to notice it yourself: `next-issue`'s Phase 0 runs
