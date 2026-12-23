@@ -489,8 +489,11 @@ what #834 and #932 each did before this split. A new shard needs its file, a
 
 **`git push` already runs the suite — narrowed and in parallel — so do not run
 it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step is
-`bin/prepush-quality-gates.sh`, globbed to `plugins/**`, `tests/**`, and
-`.github/workflows/**`. It reads the pushed refs from git's stdin, lists the
+`bin/prepush-quality-gates.sh`, globbed to `plugins/**`, `tests/**`,
+`bin/**`, `.github/**`, and `lefthook.yml`. That covers every path `narrow.sh`
+sends to the full suite, and `tests/validate-prepush-narrowing.sh` fails if it
+stops doing so (#1692). A `docs/`-only push does not start the suite.
+The hook reads the pushed refs from git's stdin, lists the
 paths the push changes, and runs `tests/run-all.sh --parallel --changed-files
 <list>`: only the stages those paths can affect, with all the shards at once.
 The range is `<remote-sha>..<local-sha>` only for a **fast-forward**. A

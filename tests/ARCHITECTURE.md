@@ -83,7 +83,7 @@ every surface at once (no drift).
 | Surface | Trigger | What runs |
 | --- | --- | --- |
 | Local — `just test` | manual | `bash tests/run-all.sh` |
-| Local — lefthook `pre-push` | push touching `plugins/**` or `tests/**` | `bash tests/run-all.sh` (skips without `node`) |
+| Local — lefthook `pre-push` | push touching `plugins/**`, `tests/**`, `bin/**`, `.github/**` or `lefthook.yml` | `bin/prepush-quality-gates.sh`, which runs `tests/run-all.sh` narrowed (skips without `node`) |
 | Local — lefthook `pre-commit` | staged `*.json` manifest | `validate-manifests.mjs` (fast subset) |
 | CI — `.github/workflows/ci.yml` | push / PR to `main` | `validate-manifests` job, then a `quality-gates` job running `run-all.sh` |
 | Release — `.github/workflows/release.yml` | `v*` tag | same gates against the tagged tree + `VERSION`↔tag check |

@@ -211,6 +211,90 @@ bin/tool.sh|repo tooling
 ROWS
 }
 
+# --- The hook's glob covers every full-suite path (#1692) ---------------------
+# A path the pre-push glob misses never starts the hook, so its fail-open rule
+# cannot apply. Both lists are READ from their own files; neither is restated.
+
+# failopen_samples <narrow.sh> — two sample paths (direct child, nested) per
+# pattern in narrow_failopen_reason's case arms, plus UNPARSED (which no glob
+# matches) when an arm was not understood.
+failopen_samples() {
+    command awk '
+        /^narrow_failopen_reason\(\) \{/ { inf = 1; next }
+        inf && /^\}/ { exit }
+        inf && /;;/ { arms++ }
+        inf && /^        [^ #].*\)/ {
+            parsed++
+            sub(/\).*/, ""); gsub(/ /, "")
+            n = split($0, pat, "|")
+            for (i = 1; i <= n; i++) {
+                a = b = pat[i]
+                gsub(/\*/, "probe.sh", a); print a
+                if (gsub(/\*/, "probe/deep.sh", b)) print b
+            }
+        }
+        END { if (!arms || arms != parsed) print "UNPARSED" }' "$1"
+}
+
+# hook_globs <lefthook.yml> — the pre-push quality-gates glob, one per line.
+hook_globs() {
+    command awk '
+        /^[^ #]/ { inp = ($0 == "pre-push:") }
+        inp && /^    [^ #]/ { inq = ($0 == "    quality-gates:"); ing = 0 }
+        inq && /^      [^ #]/ { ing = ($0 == "      glob:"); next }
+        ing && /^        - / { gsub(/^        - "|"$/, ""); print }' "$1"
+}
+
+# uncovered <narrow.sh> <lefthook.yml> — sample paths no hook glob matches. In a
+# `case` pattern `*` crosses `/`, as it does in lefthook's default matcher.
+uncovered() {
+    local p g hit globs
+    globs="$(hook_globs "$2")"
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        hit=""
+        while IFS= read -r g; do
+            # shellcheck disable=SC2254  # g is a glob on purpose
+            case "$p" in $g) hit=1 ;; esac
+        done <<<"$globs"
+        [ -n "$hit" ] || command printf '%s\n' "$p"
+    done <<<"$(failopen_samples "$1")"
+}
+
+test_hook_glob_covers_every_full_suite_path() {
+    local hook="$REPO_ROOT/lefthook.yml" samples p
+    samples="$(failopen_samples "$NARROW_LIB")"
+    # Every sample must really be fail-open, or a misread list would pass.
+    while IFS= read -r p; do
+        assert_not_empty "$("$REAL_BASH" -c '. "$1"; narrow_failopen_reason "$2"' _ "$NARROW_LIB" "$p")" \
+            "narrow.sh sends $p to the full suite"
+    done <<<"$samples"
+    assert_equals "" "$(uncovered "$NARROW_LIB" "$hook")" "the hook's glob matches every full-suite path"
+}
+
+test_hook_glob_drift_is_caught() {
+    local hook="$REPO_ROOT/lefthook.yml" fx="$SANDBOX/lefthook-fx.yml" nfx="$SANDBOX/narrow-fx.sh" g
+    # From the hook side: drop one entry at a time.
+    for g in 'tests/**' 'bin/**' '.github/**' 'lefthook.yml'; do
+        G="        - \"$g\"" command awk '$0 != ENVIRON["G"]' "$hook" >"$fx"
+        assert_not_empty "$(uncovered "$NARROW_LIB" "$fx")" "a glob without $g is reported"
+    done
+    # The bug as filed: only the workflows directory, not all of .github.
+    command sed 's|"\.github/\*\*"|".github/workflows/**"|' "$hook" >"$fx"
+    assert_contains "$(uncovered "$NARROW_LIB" "$fx")" ".github/probe.sh" "a glob narrowed to workflows is reported"
+    # From narrow.sh's side: a new full-suite path the hook does not know.
+    command awk '{ print } /^narrow_failopen_reason\(\)/ { f = 1 }
+        f && /case "\$1" in/ { print "        newdir/* | new.toml) command printf new ;;"; f = 0 }' "$NARROW_LIB" >"$nfx"
+    assert_equals "newdir/probe.sh
+newdir/probe/deep.sh
+new.toml" "$(uncovered "$nfx" "$hook")" "a new fail-open arm the glob misses is reported"
+    # An arm the parser cannot read, or no function at all, is not "all covered".
+    command sed 's/^        bin\/\*)/            bin\/*)/' "$NARROW_LIB" >"$nfx"
+    assert_equals "UNPARSED" "$(uncovered "$nfx" "$hook")" "an unreadable arm is reported"
+    : >"$nfx"
+    assert_equals "UNPARSED" "$(uncovered "$nfx" "$hook")" "a missing function is reported"
+}
+
 test_empty_list_forces_full_suite() {
     : >"$SANDBOX/empty.txt"
     assert_full "$(narrow_fx_list "$SANDBOX/empty.txt")" "empty change list" "empty list"
@@ -587,6 +671,8 @@ run_test test_unmapped_path_among_mapped_ones_forces_full_suite "fail-open: one 
 run_test test_deleted_unmapped_path_forces_full_suite "fail-open: a DELETED path no stage maps forces the full suite, naming it"
 run_test test_deleted_mapped_path_selects_its_gate "mapping: a deleted path a gate still names selects that gate"
 run_test test_shared_plumbing_forces_full_suite "fail-open: tests/lib, tests/shards, run-all.sh, lefthook.yml, bin/, .github/ force the full suite"
+run_test test_hook_glob_covers_every_full_suite_path "the pre-push glob matches every path narrow.sh sends to the full suite (#1692)"
+run_test test_hook_glob_drift_is_caught "glob drift is reported from either side (#1692)"
 run_test test_empty_list_forces_full_suite "fail-open: an empty change list forces the full suite"
 run_test test_unreadable_list_forces_full_suite "fail-open: an unreadable change list forces the full suite"
 run_test test_narrowed_stage_does_not_run_and_says_so "loud: a narrowed stage is named and not executed"

@@ -6,10 +6,10 @@ metadata:
   node_type: memory
 ---
 
-`lefthook.yml`'s **pre-push** `quality-gates` step is literally
-`run: bash tests/run-all.sh`, globbed to `plugins/**`, `tests/**`, and
-`.github/workflows/**`. Nearly all work in this repo touches one of those, so a
-push runs the full suite whether or not it was already run by hand.
+`lefthook.yml`'s **pre-push** `quality-gates` step runs `tests/run-all.sh`
+(through `bin/prepush-quality-gates.sh`), globbed to `plugins/**`, `tests/**`,
+`bin/**`, `.github/**`, and `lefthook.yml`. Nearly all work in this repo touches
+one of those, so a push runs the full suite whether or not it was already run by hand.
 
 **Why:** running it locally first and then pushing pays the same ~5–9 min twice
 on the same tree. It is not a safety net either — the hook runs *after* the
