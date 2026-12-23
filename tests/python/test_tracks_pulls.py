@@ -29,7 +29,7 @@ def run_of(name, conclusion="SUCCESS", at=T0, workflow="CI", event="pull_request
         "status": "COMPLETED" if conclusion else "IN_PROGRESS",
         "conclusion": conclusion,
         "startedAt": at,
-        "checkSuite": {"workflowRun": {"event": event, "workflow": {"name": workflow}}},
+        "checkSuite": {"workflowRun": {"event": event, "workflow": {"id": workflow}}},
     }
 
 

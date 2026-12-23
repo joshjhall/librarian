@@ -130,7 +130,8 @@ back before `init`.
 - **A growing queue can be healthy.** Follow-ups complete the intent of the first
   batch. A lineage is `converging` when its last generation is smaller than the one
   before, in weight and in count, or when it has only one generation; `growing` when
-  it is larger; else `flat`. Judge the run by the headline.
+  it is larger; else `flat`. Judge the run by the headline. A source in no lane still
+  links its follow-ups to the original, but is not counted.
 - **Done** is a closed issue, or any issue at or before a merged head. A PR that
   only contributes to its issue leaves it open, and the queue still counts it done.
   `advance` is therefore the done marker. Run it when you launch the head: a PR merged
@@ -141,8 +142,9 @@ back before `init`.
   by design after a narrowed run) or `unknown` (over 100 checks).
 - **Review cycle** comes from `review cycle N` commit headlines. `no review-cycle
   commit` means the PR has none, not that no review ran.
-- **Calls**: GitHub takes a fixed few, whatever the queue length. GitLab adds one per
-  head and per passed issue that is open or closed in the window.
+- **Calls**: GitHub takes a fixed few, whatever the queue length, plus one or two per
+  generation of sources outside the plan. GitLab adds one per head and per passed
+  issue that is open or closed in the window.
 - A batch is one queue entry, but its members count separately as open issues, in
   the flow and in lineages.
 

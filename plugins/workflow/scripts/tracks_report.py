@@ -26,7 +26,7 @@ import json
 import os
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -127,7 +127,8 @@ def read_log(doc: dict) -> Log:
     log = Log()
     for line in doc.get("rationale", []):
         if found := _INIT.match(line):
-            log.started = tm.parse_time(found[1])
+            # A composition can carry the log of the run it replaces.
+            log = Log(tm.parse_time(found[1]))
         elif found := _PLACED.match(line):
             log.placed.setdefault(int(found[2]), tm.parse_time(found[1]))
         elif found := _ADVANCED.match(line):
@@ -234,6 +235,31 @@ def _added(
     return late, issue.created if late else None
 
 
+def outside_sources(
+    tool: Tool, doc: dict, meta: tm.Meta, log: Log, seen: set[int]
+) -> dict[int, tm.Issue]:
+    """The ancestors that are in no lane, up to the original of each lineage.
+
+    One read per generation, however many issues it has.
+    """
+    found: dict[int, tm.Issue] = {}
+    asked = set(meta.issues)
+    new = meta.issues
+    while True:
+        wide = replace(meta, issues=meta.issues | found)
+        sources = {
+            tp.source_of(doc, wide, n)
+            for n, issue in new.items()
+            if _added(doc, issue, log, seen)[0]
+        }
+        wanted = sources - asked - {None}
+        if not wanted:
+            return found
+        asked |= wanted
+        new = tm.fetch_sources(tool.forge, wanted)
+        found |= new
+
+
 # --- trend -------------------------------------------------------------------
 
 
@@ -272,13 +298,23 @@ def estimate(left: int, trend: dict, merges: int, hours: float, now: Time) -> di
     return {"hours": round(need, 1), "at": at, "reason": None}
 
 
-def lineages(doc: dict, meta: tm.Meta, items: list[Item]) -> list[dict]:
-    """Every root issue with its descendants grouped by generation."""
-    known = {i.number: i for i in items}
+def lineages(
+    doc: dict, meta: tm.Meta, items: list[Item], log: Log, seen: set[int]
+) -> list[dict]:
+    """Every root issue with its descendants grouped by generation.
+
+    ``meta`` may hold ancestors that are in no lane. They link a chain, but only
+    lane items are counted.
+    """
+    known = {i.number for i in items}
+
+    def is_added(n: int) -> bool:
+        return n in meta.issues and _added(doc, meta.issues[n], log, seen)[0]
+
     families: dict[int, dict[int, list[Item]]] = {}
     for item in items:
         chain = [item.number]
-        while chain[-1] in known and known[chain[-1]].added:
+        while is_added(chain[-1]):
             source = tp.source_of(doc, meta, chain[-1])
             if source is None or source in chain:
                 break
@@ -361,6 +397,7 @@ class Setup:
     min_items: int
     tolerance: int
     seen: set[int] = field(default_factory=set)
+    outside: dict[int, tm.Issue] = field(default_factory=dict)
 
     def since(self, log: Log) -> Time:
         """The window's start, never before the run's own start."""
@@ -403,7 +440,8 @@ def build(doc: dict, meta: tm.Meta, pulls: tl.Pulls, setup: Setup) -> dict:
         "count": flow(len(finished), len(added), hours),
         "weight": flow(weigh(finished), weigh(added), hours),
     }
-    families = lineages(doc, meta, items)
+    wide = replace(meta, issues=meta.issues | setup.outside)
+    families = lineages(doc, wide, items, log, setup.seen)
     left = sum(row["open_weight"] for row in lanes)
     last = max(lanes, key=lambda r: (r["open_weight"], -r["lane"]))
     least = min(lanes, key=lambda r: (r["open_weight"], r["lane"]))
@@ -488,7 +526,9 @@ def cmd_report(tool: Tool) -> int:
     if args.meta:
         pulls = tl.from_file(Path(args.meta))
     else:
-        heads, others = asked_pulls(doc, meta, setup.since(read_log(doc)))
+        log = read_log(doc)
+        setup.outside = outside_sources(tool, doc, meta, log, setup.seen)
+        heads, others = asked_pulls(doc, meta, setup.since(log))
         gate = os.environ.get("TRACKS_MERGE_GATE", "")
         pulls = tl.fetch(tool.forge, heads, others, gate)
     report = build(doc, meta, pulls, setup)

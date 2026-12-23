@@ -520,8 +520,12 @@ def fetch(forge: GitHub | GitLab, numbers: set[int], heads: set[int]) -> Meta:
 
 def fetch_source(forge: GitHub | GitLab, number: int) -> Issue | None:
     """A cited source, or None: a body may cite a PR or a number that is unused."""
+    return fetch_sources(forge, {number}).get(number)
+
+
+def fetch_sources(forge: GitHub | GitLab, numbers: set[int]) -> dict[int, Issue]:
+    """The cited sources that exist, read together."""
     try:
-        found = forge.issues([number], absent_ok=True)
-        return _name_sources(forge, found).get(number)
+        return _name_sources(forge, forge.issues(sorted(numbers), absent_ok=True))
     except (KeyError, TypeError, AttributeError) as exc:
         raise MetaError(f"unexpected answer from the forge: {exc!r}") from exc

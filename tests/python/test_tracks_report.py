@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 from conftest import load_tool
@@ -392,6 +393,58 @@ def test_lineages_follow_sources_up_to_an_original():
     )
 
 
+def test_a_chain_runs_through_an_issue_in_no_lane():
+    run = Run(([1, 2, 3], 1), start=10)
+    run.issue(1, "large")
+    run.issue(2, created=5, source=98)
+    run.issue(3, created=4, source=99)
+    run.issue(98, created=6, source=1)  # filed in this run, never placed
+    run.issue(99, created=300, source=1)  # older than the run, so an original
+    found = {f["root"]: f for f in run.report()["lineages"]}
+    assert sorted(found) == [1, 99]
+    depths = [(g["generation"], g["open"]) for g in found[1]["generations"]]
+    assert depths == [(0, [1]), (2, [2])], "#98 links the chain and is not counted"
+    assert not found[99]["in_plan"]
+
+
+def test_outside_sources_are_read_once_per_generation(monkeypatch):
+    run = Run(([1, 2, 3, 4, 5], 1), start=10)
+    run.issue(2, created=5, source=98)
+    run.issue(3, created=5, source=97)
+    run.issue(4, created=5, source=1)
+    run.issue(5, created=300, source=96)  # an original's source is not needed
+    outside = {
+        98: tm.Issue(98, source=95, created=ago(6)),
+        97: tm.Issue(97, source=98, created=ago(6)),
+        95: tm.Issue(95, source=94, created=ago(300)),
+    }
+    asked = []
+
+    def fetch(_forge, numbers):
+        asked.append(numbers)
+        return {n: outside[n] for n in numbers if n in outside}
+
+    monkeypatch.setattr(tm, "fetch_sources", fetch)
+    tool = SimpleNamespace(forge=None)
+    log = tr.read_log(run.doc)
+    assert tr.outside_sources(tool, run.doc, run.meta, log, set()) == outside
+    assert asked == [{98, 97}, {95}]
+    outside.clear()
+    asked.clear()
+    assert tr.outside_sources(tool, run.doc, run.meta, log, set()) == {}
+    assert asked == [{98, 97}], "a source that does not exist is asked for once"
+
+
+def test_a_new_run_forgets_the_log_it_replaced():
+    run = Run(([1, 2], 1), start=None)
+    run.log(30, "init: 1 lane(s)")
+    run.log(20, "place: #2 placed on lane 0 (x)")
+    run.log(20, "advance: lane 0 head -> #1")
+    run.log(10, "init: 1 lane(s)")
+    assert tr.read_log(run.doc) == tr.Log(ago(10))
+    assert run.report()["inflow"]["total"] == 0
+
+
 def test_a_source_cycle_ends():
     run = Run(([1, 2], 1), start=10)
     run.issue(1, created=5, source=2)
@@ -595,8 +648,22 @@ def test_failures_are_loud(cli):
     (cli.dir / ".followup-seen").mkdir()
     rc, _, err = cli("report")
     assert (rc, "cannot read" in err) == (3, True)
+    (cli.dir / ".followup-seen").rmdir()
     (cli.dir / "tracks.json").write_text("{ nope")
-    assert cli("report")[0] == 3
+    rc, _, err = cli("report")
+    assert (rc, "tracks.json" in err) == (3, True)
+
+
+def test_an_outside_source_reaches_the_report(cli, monkeypatch):
+    assert cli("place", 4, "--after-source", "--source", 98)[0] == 0
+    meta = tm.from_file(cli.meta)
+    monkeypatch.setattr(tm, "fetch", lambda *a: meta)
+    monkeypatch.setattr(tl, "fetch", lambda *a: {})
+    late = tm.Issue(98, source=1, created=ago(-1))
+    monkeypatch.setattr(tm, "fetch_sources", lambda *a: {98: late})
+    report = json.loads(cli("report", "--json", offline=False)[1])
+    first = report["lineages"][0]
+    assert (first["root"], len(first["generations"])) == (1, 2)
 
 
 def test_the_merge_gate_name_reaches_the_forge_reader(cli, monkeypatch):

@@ -54,7 +54,7 @@ _OPEN = (
     " head:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100)"
     "{totalCount nodes{__typename"
     " ... on CheckRun{name status conclusion startedAt"
-    " checkSuite{app{slug} workflowRun{event workflow{name}}}}"
+    " checkSuite{app{slug} workflowRun{event workflow{id}}}}"
     " ... on StatusContext{context state}}}}}}}}}"
 )
 
@@ -78,13 +78,16 @@ def review_cycle(headlines: Iterable[str]) -> int | None:
 
 
 def _latest(nodes: list[dict]) -> list[dict]:
-    """Drop the superseded runs of a check; the forge lists every run."""
+    """Drop the superseded runs of a check; the forge lists every run.
+
+    Two jobs of one workflow that share a name cannot be told from a re-run.
+    """
     kept: dict[tuple, dict] = {}
     for node in nodes:
         suite = node.get("checkSuite") or {}
         app = (suite.get("app") or {}).get("slug")
         run = suite.get("workflowRun") or {}
-        workflow = (run.get("workflow") or {}).get("name")
+        workflow = (run.get("workflow") or {}).get("id")
         key = (check_name(node), app, workflow, run.get("event"))
         old = kept.get(key)
         # A run that has not started yet is the newest one.
