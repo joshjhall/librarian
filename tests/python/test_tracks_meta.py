@@ -135,6 +135,27 @@ def test_a_hostile_body_parses_fast(body):
     assert took < 1, f"parsing took {took:.1f} s"
 
 
+def test_parse_time():
+    assert tm.parse_time(None) is None
+    utc = tm.parse_time("2026-12-01T10:00:00Z")
+    assert tm.parse_time("2026-12-01T10:00:00") == utc, "no offset means UTC"
+    assert tm.parse_time("2026-12-01T12:00:00+02:00") == utc
+    with pytest.raises(tm.MetaError, match="not a timestamp: 'soon'"):
+        tm.parse_time("soon")
+
+
+@pytest.mark.parametrize(
+    ("labels", "severity"),
+    [
+        (["severity/low"], "low"),
+        (["severity/low", "severity/high"], "high"),
+        (["effort/low"], None),
+    ],
+)
+def test_severity(labels, severity):
+    assert tm.make_issue(1, "OPEN", labels, "").severity == severity
+
+
 def test_branch_issue():
     assert tm.branch_issue("feature/issue-12", "feature/issue-") == 12
     assert tm.branch_issue("feature/issue-12-x", "feature/issue-") is None
@@ -144,11 +165,14 @@ def test_branch_issue():
 
 def test_from_file(tmp_path):
     path = tmp_path / "meta.json"
-    issue = {"body": "Refs #2. Depends on #3", "blocked_by": [4]}
+    times = {"created_at": "2026-12-01T10:00:00Z", "closed_at": "2026-12-02T10:00:00Z"}
+    issue = {"body": "Refs #2. Depends on #3", "blocked_by": [4]} | times
     path.write_text(json.dumps({"issues": {"1": issue}, "prs": {"1": ["a.sh"]}}))
     meta = tm.from_file(path)
     assert meta.get(1).deps == {3, 4}
     assert meta.get(1).source == 2
+    assert meta.get(1).created == tm.parse_time(times["created_at"])
+    assert meta.get(1).closed_at == tm.parse_time(times["closed_at"])
     assert meta.prs == {1: frozenset({"a.sh"})}
     with pytest.raises(tm.MetaError, match="no metadata for #9"):
         meta.get(9)
@@ -212,6 +236,8 @@ class FakeGh:
             repo[f"i{n}"] = item and {
                 "state": item[0],
                 "body": item[1],
+                "createdAt": "2026-12-01T10:00:00Z",
+                "closedAt": item[2] if len(item) > 2 else None,
                 "labels": {"nodes": [{"name": "effort/small"}]},
                 "blockedBy": {
                     "pageInfo": {"hasNextPage": self.more},
@@ -246,7 +272,7 @@ def test_github_fetch(monkeypatch):
     fake = FakeGh(
         {
             1: ("OPEN", "Deferred from PR #50"),
-            2: ("CLOSED", None),
+            2: ("CLOSED", None, "2026-12-02T10:00:00Z"),
             3: ("OPEN", "Refs #51"),
         },
         prs={1: [f"f{n}.sh" for n in range(100)] + ["old.sh -> new.sh"]},
@@ -257,12 +283,15 @@ def test_github_fetch(monkeypatch):
     assert meta.get(1).source == 40, "a PR source resolves to its issue"
     assert meta.get(3).source == 51, "a source that is no golem PR is kept"
     assert meta.get(2).closed
+    assert meta.get(1).created == tm.parse_time("2026-12-01T10:00:00Z")
+    assert meta.get(1).closed_at is None
+    assert meta.get(2).closed_at == tm.parse_time("2026-12-02T10:00:00Z")
     files = {f"f{n}.sh" for n in range(100)} | {"old.sh", "new.sh"}
     assert meta.prs == {1: files}, "every page is read, and both names of a rename"
     assert not any("issue-2" in q for q in fake.calls), "a closed head has no PR"
 
 
-@pytest.mark.parametrize(("size", "calls"), [(1, 2), (50, 2), (51, 3)])
+@pytest.mark.parametrize(("size", "calls"), [(1, 2), (200, 2), (201, 3)])
 def test_github_call_count_does_not_follow_the_queue(monkeypatch, size, calls):
     fake = FakeGh({n: ("OPEN", "Refs #999") for n in range(1, size + 1)})
     monkeypatch.setattr(tm, "run", fake)
@@ -335,6 +364,17 @@ def test_only_not_found_reads_as_absent(monkeypatch):
         forge.pr_issues([5])
 
 
+def test_fetch_sources_reads_every_number_together(monkeypatch):
+    fake = FakeGh(
+        {7: ("CLOSED", "Refs #50"), 8: ("OPEN", "Refs #3")},
+        branches={50: "feature/issue-2"},
+    )
+    monkeypatch.setattr(tm, "run", fake)
+    found = tm.fetch_sources(tm.GitHub("feature/issue-"), {7, 8, 9})
+    assert {n: issue.source for n, issue in found.items()} == {7: 2, 8: 3}
+    assert sum("issue(number:" in query for query in fake.calls) == 1
+
+
 def test_fetch_source_names_the_issue_behind_a_pr(monkeypatch):
     fake = FakeGh({7: ("CLOSED", "Refs #50")}, branches={50: "feature/issue-2"})
     monkeypatch.setattr(tm, "run", fake)
@@ -371,7 +411,11 @@ def test_gitlab_fetch(monkeypatch):
         calls.append(argv[-1])
         if "/issues?" in argv[-1]:
             row = {"iid": 1, "state": "opened", "labels": ["effort::large"]}
-            return json.dumps([row | {"description": None}])
+            row |= {"created_at": "2026-12-01T10:00:00.123+01:00", "closed_at": None}
+            row["description"] = None
+            shut = row | {"iid": 3, "state": "closed"}
+            shut["closed_at"] = "2026-12-02T10:00:00.000Z"
+            return json.dumps([row, shut])
         if "source_branch=feature%2Fissue-1" in argv[-1]:
             row = {"iid": 9, "source_project_id": 1, "target_project_id": 1}
             fork = {"iid": 8, "source_project_id": 2, "target_project_id": 1}
@@ -384,8 +428,11 @@ def test_gitlab_fetch(monkeypatch):
         return json.dumps(rows)
 
     monkeypatch.setattr(tm, "run", fake)
-    meta = tm.fetch(tm.GitLab("feature/issue-"), set(), {1})
+    meta = tm.fetch(tm.GitLab("feature/issue-"), {3}, {1})
     assert meta.get(1).weight == 8 and not meta.get(1).closed
+    assert meta.get(1).created == tm.parse_time("2026-12-01T09:00:00.123Z")
+    assert meta.get(1).closed_at is None
+    assert meta.get(3).closed_at == tm.parse_time("2026-12-02T10:00:00Z")
     assert len(meta.prs[1]) == 103
     assert {"old1.py", "f1-0.py"} <= meta.prs[1], "both names of a renamed file"
     with pytest.raises(tm.MetaError, match="no issue #2"):

@@ -4,14 +4,16 @@ One `Issue` per number: effort, labels, state, the paths its body
 names, the issues it depends on, and the issue it is a follow-up of. For an
 in-flight lane head, also the files its open PR/MR changes.
 
-GitHub is read with one GraphQL query per CHUNK issues, so the call count does
-not grow with the queue. GitLab is read with one `issues?iids[]=` call per CHUNK
-plus the MR lookups. Dependencies come from the body, plus GitHub's native
-blocked-by links; GitLab has no such field on every tier, so there only the body
-counts. `--meta FILE` replaces both for an offline run (`blocked_by` optional):
+GitHub is read with one GraphQL query per GITHUB_CHUNK issues, more than a real
+queue holds, so the call count does not grow with it. GitLab is read with one
+`issues?iids[]=` call per GITLAB_CHUNK plus the MR lookups. Dependencies come from
+the body, plus GitHub's native blocked-by links; GitLab has no such field on every
+tier, so there only the body counts. `--meta FILE` replaces both for an offline run
+(`blocked_by` and the two times are optional):
 
-  {"issues": {"12": {"state": "open", "labels": ["effort/small"], "body": "",
-                     "blocked_by": [11]}},
+  {"issues": {"12": {"state": "closed", "labels": ["effort/small"], "body": "",
+                     "blocked_by": [11], "created_at": "2026-12-01T10:00:00Z",
+                     "closed_at": "2026-12-02T10:00:00Z"}},
    "prs": {"12": ["plugins/x.sh"]}}
 
 An issue the forge does not return is an error, never a guess: a missing weight
@@ -20,6 +22,7 @@ or a missed dependency would move the wrong work.
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import subprocess
@@ -28,10 +31,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote
 
-CHUNK = 50
+# Measured: 122 issues answer in 0.9 s, as one query of about 20 KB.
+GITHUB_CHUNK = 200
+# GitLab caps per_page at 100.
+GITLAB_CHUNK = 50
 CALL_TIMEOUT = 60
 
 EFFORT_WEIGHT = {"trivial": 1, "small": 2, "medium": 4, "large": 8}
+SEVERITIES = ("critical", "high", "medium", "low")
 # An unlabelled issue counts as medium, so unknown work is not read as free.
 DEFAULT_WEIGHT = EFFORT_WEIGHT["medium"]
 
@@ -81,6 +88,8 @@ class Issue:
     paths: frozenset[str] = frozenset()
     deps: frozenset[int] = frozenset()
     source: int | None = None
+    created: datetime.datetime | None = None
+    closed_at: datetime.datetime | None = None
 
     @property
     def closed(self) -> bool:
@@ -98,6 +107,13 @@ class Issue:
         return EFFORT_WEIGHT.get(self.effort or "", DEFAULT_WEIGHT)
 
     @property
+    def severity(self) -> str | None:
+        for name in SEVERITIES:
+            if f"severity/{name}" in self.labels:
+                return name
+        return None
+
+    @property
     def components(self) -> frozenset[str]:
         return frozenset(n for n in self.labels if n.startswith("component/"))
 
@@ -111,6 +127,17 @@ class Meta:
         if number not in self.issues:
             raise MetaError(f"no metadata for #{number}")
         return self.issues[number]
+
+
+def parse_time(text: str | None) -> datetime.datetime | None:
+    """A forge timestamp; one without an offset is UTC."""
+    if text is None:
+        return None
+    try:
+        found = datetime.datetime.fromisoformat(text)
+    except (TypeError, ValueError) as exc:
+        raise MetaError(f"not a timestamp: {text!r}") from exc
+    return found if found.tzinfo else found.replace(tzinfo=datetime.UTC)
 
 
 def body_paths(body: str) -> frozenset[str]:
@@ -166,9 +193,17 @@ def body_source(body: str) -> int | None:
 
 
 def make_issue(
-    number: int, state: str, labels: list[str], body: str, native: Iterable[int] = ()
+    number: int,
+    state: str,
+    labels: list[str],
+    body: str,
+    native: Iterable[int] = (),
+    times: tuple[str | None, str | None] = (None, None),
 ) -> Issue:
-    """``native`` is the forge's own blocked-by links, added to the body's."""
+    """``native`` is the forge's own blocked-by links, added to the body's.
+
+    ``times`` is when the issue was created and closed.
+    """
     return Issue(
         number=number,
         state="closed" if state.lower() in ("closed", "merged") else "open",
@@ -176,6 +211,8 @@ def make_issue(
         paths=body_paths(body),
         deps=(body_deps(body) | set(native)) - {number},
         source=body_source(body),
+        created=parse_time(times[0]),
+        closed_at=parse_time(times[1]),
     )
 
 
@@ -208,6 +245,7 @@ def from_file(path: Path) -> Meta:
                 list(item.get("labels", [])),
                 item.get("body", ""),
                 [int(n) for n in item.get("blocked_by", [])],
+                (item.get("created_at"), item.get("closed_at")),
             )
         for key, files in raw.get("prs", {}).items():
             meta.prs[int(key)] = frozenset(files)
@@ -250,13 +288,13 @@ class GitHub:
     def __init__(self, branch_prefix: str) -> None:
         self.prefix = branch_prefix
 
-    def _query(self, fields: str, partial: bool = False) -> dict:
-        query = (
+    def query(self, fields: str, partial: bool = False) -> dict:
+        text = (
             "query($owner:String!,$repo:String!)"
             "{repository(owner:$owner,name:$repo){" + fields + "}}"
         )
         argv = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}"]
-        data = call_json([*argv, "-f", f"query={query}"], partial)
+        data = call_json([*argv, "-f", f"query={text}"], partial)
         for error in data.get("errors") or []:
             # Only a number that does not exist may read as an absent answer.
             if not partial or error.get("type") != "NOT_FOUND":
@@ -268,19 +306,19 @@ class GitHub:
 
     def issues(self, numbers: list[int], absent_ok: bool = False) -> dict[int, Issue]:
         found = {}
-        for at in range(0, len(numbers), CHUNK):
-            repo = self._query(
+        for at in range(0, len(numbers), GITHUB_CHUNK):
+            repo = self.query(
                 "nameWithOwner "
                 + " ".join(
                     f"i{n}:issue(number:{n})"
-                    "{state body labels(first:50){nodes{name}}"
+                    "{state body createdAt closedAt labels(first:50){nodes{name}}"
                     "blockedBy(first:50){pageInfo{hasNextPage}"
                     "nodes{number repository{nameWithOwner}}}}"
-                    for n in numbers[at : at + CHUNK]
+                    for n in numbers[at : at + GITHUB_CHUNK]
                 ),
                 partial=absent_ok,
             )
-            for n in numbers[at : at + CHUNK]:
+            for n in numbers[at : at + GITHUB_CHUNK]:
                 item = repo.get(f"i{n}")
                 if item is None and absent_ok:
                     continue
@@ -297,7 +335,12 @@ class GitHub:
                     if node["repository"]["nameWithOwner"] == repo["nameWithOwner"]
                 ]
                 found[n] = make_issue(
-                    n, item["state"], labels, item["body"] or "", native
+                    n,
+                    item["state"],
+                    labels,
+                    item["body"] or "",
+                    native,
+                    (item["createdAt"], item["closedAt"]),
                 )
         return found
 
@@ -308,7 +351,7 @@ class GitHub:
         count: anyone can open the other kind.
         """
         branch = json.dumps(f"{self.prefix}{number}")
-        repo = self._query(
+        repo = self.query(
             f"pullRequests(headRefName:{branch},states:OPEN,first:100)"
             "{pageInfo{hasNextPage} nodes{number isCrossRepository}}"
         )
@@ -341,17 +384,17 @@ class GitHub:
     def pr_issues(self, numbers: list[int]) -> dict[int, int]:
         """PR number -> the issue its branch ships, for those that are PRs."""
         found = {}
-        for at in range(0, len(numbers), CHUNK):
-            repo = self._query(
+        for at in range(0, len(numbers), GITHUB_CHUNK):
+            repo = self.query(
                 " ".join(
                     f"n{n}:issueOrPullRequest(number:{n})"
                     "{... on PullRequest{headRefName isCrossRepository}}"
-                    for n in numbers[at : at + CHUNK]
+                    for n in numbers[at : at + GITHUB_CHUNK]
                 ),
                 # A body may cite a number that does not exist; that is no PR.
                 partial=True,
             )
-            for n in numbers[at : at + CHUNK]:
+            for n in numbers[at : at + GITHUB_CHUNK]:
                 pull = repo.get(f"n{n}") or {}
                 if not pull or pull["isCrossRepository"]:
                     continue
@@ -372,8 +415,8 @@ class GitLab:
 
     def issues(self, numbers: list[int], absent_ok: bool = False) -> dict[int, Issue]:
         found = {}
-        for at in range(0, len(numbers), CHUNK):
-            chunk = numbers[at : at + CHUNK]
+        for at in range(0, len(numbers), GITLAB_CHUNK):
+            chunk = numbers[at : at + GITLAB_CHUNK]
             query = "&".join(f"iids[]={n}" for n in chunk)
             rows = call_json(
                 ["glab", "api", f"projects/:id/issues?per_page=100&{query}"]
@@ -383,7 +426,11 @@ class GitLab:
                 labels = [name.replace("::", "/") for name in item["labels"]]
                 n = item["iid"]
                 found[n] = make_issue(
-                    n, item["state"], labels, item["description"] or ""
+                    n,
+                    item["state"],
+                    labels,
+                    item["description"] or "",
+                    times=(item["created_at"], item["closed_at"]),
                 )
             for n in chunk:
                 if n not in found and not absent_ok:
@@ -473,8 +520,12 @@ def fetch(forge: GitHub | GitLab, numbers: set[int], heads: set[int]) -> Meta:
 
 def fetch_source(forge: GitHub | GitLab, number: int) -> Issue | None:
     """A cited source, or None: a body may cite a PR or a number that is unused."""
+    return fetch_sources(forge, {number}).get(number)
+
+
+def fetch_sources(forge: GitHub | GitLab, numbers: set[int]) -> dict[int, Issue]:
+    """The cited sources that exist, read together."""
     try:
-        found = forge.issues([number], absent_ok=True)
-        return _name_sources(forge, found).get(number)
+        return _name_sources(forge, forge.issues(sorted(numbers), absent_ok=True))
     except (KeyError, TypeError, AttributeError) as exc:
         raise MetaError(f"unexpected answer from the forge: {exc!r}") from exc

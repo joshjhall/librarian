@@ -6,8 +6,8 @@
 #
 #   tracks.sh [--status-dir DIR] [--forge gh|glab] [--meta FILE] <subcommand> …
 #
-# Subcommands: init place advance batch note policy status rebalance
-#   suggest-split
+# Subcommands: init place advance batch note policy status report
+#   rebalance suggest-split
 # Exit: 0 done or nothing to do  1 refused  2 usage  3 plan or runtime problem
 #   4 forge problem
 #
@@ -21,6 +21,10 @@ TRACKS_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$TRACKS_DIR/config.sh"
 # shellcheck source=./forge-platform.sh
 . "$TRACKS_DIR/forge-platform.sh"
+# For yaml_scalar.
+SCRIPT_DIR="$TRACKS_DIR"
+# shellcheck source=./ci-wait-platform.sh
+. "$TRACKS_DIR/ci-wait-platform.sh"
 
 if ! command -v python3 >/dev/null 2>&1 ||
     ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
@@ -43,5 +47,12 @@ else
     esac
 fi
 
-export GOLEM_BRANCH_PREFIX
+# The one check that is red by design on a narrowed CI run (#1329); `report`
+# must not call such a PR failing.
+TRACKS_MERGE_GATE=""
+if [ -n "$root" ] && [ -f "$root/.claude/ci-tiering.yml" ]; then
+    TRACKS_MERGE_GATE="$(yaml_scalar merge_gate_check "$root/.claude/ci-tiering.yml" || true)"
+fi
+
+export GOLEM_BRANCH_PREFIX TRACKS_MERGE_GATE
 exec python3 "$TRACKS_DIR/tracks.py" --status-dir "$status_dir" --forge "$(fp_detect)" "$@"

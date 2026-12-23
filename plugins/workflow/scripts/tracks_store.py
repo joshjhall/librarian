@@ -219,6 +219,16 @@ def locked(status_dir: Path, create: bool = False) -> Iterator[None]:
         yield
 
 
+def read_seen(status_dir: Path) -> set[int]:
+    """The issues listed in .followup-seen; none when there is no such file."""
+    path = status_dir / ".followup-seen"
+    try:
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+    except (OSError, ValueError) as exc:
+        raise StoreError(f"cannot read {path}: {exc}") from exc
+    return {int(word) for word in old.split() if word.isascii() and word.isdigit()}
+
+
 def append_seen(status_dir: Path, issue: int) -> bool:
     """Add ``issue`` to .followup-seen unless listed. True when it was added."""
     path = status_dir / ".followup-seen"

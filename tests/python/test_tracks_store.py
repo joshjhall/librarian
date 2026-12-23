@@ -192,3 +192,12 @@ def test_unreadable_plan_and_status_dir_are_named(tmp_path):
     with pytest.raises(ts.StoreError, match="cannot lock"):
         with ts.locked(tmp_path / "absent"):
             pass
+
+
+def test_read_seen(tmp_path):
+    assert ts.read_seen(tmp_path) == set()
+    ts.append_seen(tmp_path, 7)
+    ts.append_seen(tmp_path, 12)
+    with open(tmp_path / ".followup-seen", "a", encoding="utf-8") as handle:
+        handle.write("#9 junk\n")
+    assert ts.read_seen(tmp_path) == {7, 12}

@@ -71,6 +71,15 @@ Authoritative status comes from **PR + issue-label state**. The
    first check that a golem's account is the author. Handle a lane whose PR merged per
    `pool-train-protocol.md` § Lane-aware serial refill. Lane sizes: `tracks.sh status`.
 
+   **"How is the run going?" is one call: `tracks.sh report`** (`tracks-cli.md`
+   § Queue report). Relay its output; do not compute rates or an ETA yourself. On a
+   run of several hours, print it hourly with no reasoning pass:
+
+   ```text
+   Monitor({ command: "while :; do ${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh report 2>&1 || :; sleep 3600; done",
+             description: "hourly queue report", persistent: true })
+   ```
+
 1. **Flag the human** when a PR is green + review-clean (`ci: passing`,
    `review: approved`/`none`, `blocking: false`) — it is awaiting merge.
 
