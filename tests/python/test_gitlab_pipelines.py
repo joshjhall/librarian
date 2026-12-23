@@ -188,8 +188,6 @@ def merge_commit(*parents, sha=MERGE_C):
         (merge_commit(TARGET, OLD), None),
         # The head as FIRST parent is the target side, not the merged source.
         (merge_commit(HEAD, OLD), None),
-        # No merge commit at all: the merge ref IS the head.
-        (merge_commit(OLD, sha=HEAD), HEAD),
     ],
 )
 def test_tied_merge_sha(commit, expected):
@@ -260,6 +258,9 @@ def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
         ({"message": "404 Commit Not Found"}, "missing field 'id'"),
         ({"id": MERGE_C}, "missing field 'parent_ids'"),
         ({"id": MERGE_C, "parent_ids": HEAD}, "is str"),
+        (merge_commit(TARGET, None), "not a 40-char hex commit: None"),
+        (merge_commit(TARGET, "short"), "not a 40-char hex commit"),
+        (merge_commit(TARGET, HEAD, sha="x"), "not a 40-char hex commit"),
         (merge_commit(HEAD), "has 1 parents"),
         (merge_commit(TARGET, OLD, HEAD), "has 3 parents"),
     ],

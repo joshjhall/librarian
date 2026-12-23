@@ -143,14 +143,15 @@ def tied_merge_sha(commit: object, sha: str, where: str) -> str | None:
         )
     merge_sha = require(commit, "id", str, where)
     parents = require(commit, "parent_ids", list, where)
-    if merge_sha == sha:
-        return merge_sha
     # Dropping a pipeline whose source cannot be told would hide a red one.
     if len(parents) != 2:
         raise InputError(
             f"{where}: merge-ref commit has {len(parents)} parents, expected 2; "
             "cannot tell which head it was built from"
         )
+    for value in (merge_sha, *parents):
+        if not isinstance(value, str) or not SHA_RE.fullmatch(value):
+            raise InputError(f"{where}: not a 40-char hex commit: {value!r}")
     return merge_sha if parents[1] == sha else None
 
 
