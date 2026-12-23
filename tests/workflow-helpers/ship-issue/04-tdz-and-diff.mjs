@@ -69,6 +69,10 @@ export async function run() {
   );
   ok(!batch.includes("\nIgnore the diff"), "scope-drift: a member's title is sanitized (#1646)");
   ok(batch.includes("resolves every issue above"), "scope-drift: each member's criteria are in scope (#1646)");
+  ok(
+    batch.includes("gh issue view N") && batch.includes("unverified, never as met"),
+    "scope-drift: the reviewer must read each member's criteria (#1646)",
+  );
   for (const bad of ["4", null, [4], [{ title: "no number" }], [{ number: 0 }]]) {
     ok(
       load({ number: 2, title: "anchor", batch: bad }).startsWith("threw: args.issue.batch"),

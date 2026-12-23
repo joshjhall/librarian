@@ -308,7 +308,11 @@ def offer(tool: Tool, doc: dict, meta: tm.Meta, issue: int) -> tuple[dict, int, 
     Returns the plan, the anchor joined (0 for none), and why or what to ask.
     """
     track = tp.track_of(doc, issue)
-    waiting = [a for a in tp.remaining(track) if len(scope_of(doc, a)) > 1]
+    # Not one queued behind it: the anchor is the earliest, so that would delay it.
+    ahead = track["issues"][: track["issues"].index(issue)]
+    waiting = [
+        a for a in tp.remaining(track) if a in ahead and len(scope_of(doc, a)) > 1
+    ]
     if waiting:
         learn_deps(
             tool, doc, meta, {issue, *(n for a in waiting for n in scope_of(doc, a))}
@@ -327,12 +331,14 @@ def offer(tool: Tool, doc: dict, meta: tm.Meta, issue: int) -> tuple[dict, int, 
 
 
 def marked(body: str, anchor: int) -> list[int]:
-    """The scope a comment sets for ``anchor``, or [] when it sets none."""
-    for found in _MARKER.finditer(body):
-        scope = list(dict.fromkeys(int(n) for n in found[1].split()))
-        if scope[0] == anchor:
-            return scope
-    return []
+    """The scope a comment sets for ``anchor``, or [] when it sets none.
+
+    Only the first line counts: further down, a trusted author may be quoting
+    someone else's text.
+    """
+    found = _MARKER.match(body)
+    scope = list(dict.fromkeys(int(n) for n in found[1].split())) if found else []
+    return scope if scope[:1] == [anchor] else []
 
 
 def read_scope(tool: Tool, issue: int) -> tuple[list[int], str]:

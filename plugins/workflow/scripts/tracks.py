@@ -177,9 +177,10 @@ def cmd_place(tool: Tool) -> int:
     notes += [loose] if loose else []
     if left is not None and left not in tp.remaining(track):
         notes.append(f"batch #{left} was dispatched; check that its golem dropped it")
-    if left is not None and not args.comment:
-        again = f"`tracks.sh batch {left} --comment`"
-        notes.append(f"a scope comment on #{left} is out of date; run {again}")
+    changed = joined or left
+    if changed and not args.comment:
+        again = f"`tracks.sh batch {changed} --comment`"
+        notes.append(f"a scope comment on #{changed} is out of date; run {again}")
     source = args.source or meta.get(issue).source
     if source is not None and source != issue:
         doc.setdefault("lineage", {}).setdefault(str(issue), source)
@@ -203,8 +204,8 @@ def cmd_place(tool: Tool) -> int:
         raise ts.StoreError(
             f"#{issue} is placed, but .followup-seen was not updated: {exc}"
         ) from exc
-    if args.comment and (joined or left):
-        tb.post_scope(tool, doc, joined or left)
+    if changed and args.comment:
+        tb.post_scope(tool, doc, changed)
     return 0
 
 

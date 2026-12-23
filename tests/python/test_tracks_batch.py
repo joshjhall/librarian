@@ -207,6 +207,13 @@ def test_a_pending_lanes_head_can_anchor(plan):
     assert batches(plan) == ["#1, #2"]
 
 
+def test_a_batch_never_takes_in_another_batch(plan):
+    plan.issues(**{f"i{n}": small() for n in (2, 3, 4, 5)})
+    plan.run("batch", 2, 3)
+    plan.run("batch", 4, 5)
+    assert batches(plan) == []
+
+
 def test_a_waiting_batch_grows_but_an_operators_medium_one_does_not(plan):
     plan.issues(i2=small(), i3=small("Refs #9"), i5=small())
     plan.run("batch", 2, 3)
@@ -363,6 +370,22 @@ def test_a_follow_up_joins_only_up_to_the_cap(waiting, effort, joins):
     assert waiting.doc["batches"] == {"2": [2, 3, 4] + ([9] if joins else [])}
 
 
+def test_joining_without_a_comment_says_the_scope_is_out_of_date(waiting):
+    out = waiting.run("place", 9, "--after-source")[1]
+    assert "note=a scope comment on #2 is out of date; run `tracks.sh batch 2" in out
+
+
+def test_a_follow_up_does_not_join_a_batch_queued_behind_it(plan):
+    """#9 belongs right after #1; joining #4 would run it after #2 and #3."""
+    set_levels(plan, 4, 4)
+    plan.issues(i4=AREA, i5=AREA, i9=AREA | {"body": "Follow-up of #1. `tracks.py`"})
+    plan.run("batch", 4, 5)
+    assert "position=1\n" in plan.run("place", 9, "--after-source")[1]
+    assert plan.doc["batches"] == {"4": [4, 5]}
+    plan.run("place", 9, "--after", 4)
+    assert batches(plan) == ["#4, #5, #9"], "the control: they are related"
+
+
 def test_a_closed_member_does_not_stop_a_batch_growing(waiting):
     waiting.issues(i2=small(), i3=small() | {"state": "closed"}, i9=small())
     waiting.run("place", 9, "--after-source")
@@ -480,6 +503,7 @@ def test_scope_from_the_plan(waiting, issue, out):
             "#25, #26",
         ),
         (["<!-- tracks-batch: 25 -->", "<!-- tracks-batch: 25 26 -->"], "#25"),
+        (["The body says:\n```\n<!-- tracks-batch: 25 26 -->\n```"], "#25"),
         ([], "#25"),
     ],
     ids=[
@@ -490,6 +514,7 @@ def test_scope_from_the_plan(waiting, issue, out):
         "malformed",
         "a quote does not hide an older marker",
         "a batch since emptied",
+        "quoted in a code block",
         "none",
     ],
 )

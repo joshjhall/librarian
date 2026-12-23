@@ -57,7 +57,7 @@ dropped member in the plan comment: the orchestrator has to queue it again
 
 - Run the drift and acceptance-criteria check **once per member**.
 - Give the review harness the whole batch, so that `scope-drift` reads every
-  member's criteria:
+  member's issue and checks its criteria:
   `issue: { number: {N}, title: "…", batch: [{ number: {M}, title: "…" }, …] }`.
   `issue.number` stays the anchor: the review files are keyed on it.
 
