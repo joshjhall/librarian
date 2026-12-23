@@ -989,7 +989,7 @@ test_plan_lens_record_check_failure_is_fatal() {
     real="$(command -v awk)"
     setup_over_threshold
     command mkdir -p "$stub"
-    command printf '#!/bin/sh\ncase "$*" in *"NF == 13"*) cat >/dev/null; exit 1 ;; esac\nexec "%s" "$@"\n' \
+    command printf '#!/usr/bin/env bash\ncase "$*" in *"NF == 13"*) cat >/dev/null; exit 1 ;; esac\nexec "%s" "$@"\n' \
         "$real" >"$stub/awk"
     command chmod +x "$stub/awk"
     out="$(command env -uBASH_ENV PATH="$stub:$PATH" PLAN_LENS_FORCE_BASH=1 \
