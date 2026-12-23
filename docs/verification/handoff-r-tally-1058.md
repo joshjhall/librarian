@@ -121,6 +121,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1618 | 248185                      | 141            | 5   | state, issue, review docs, delta    |
 | 2026-12-22 | #1618 | 196462                      | 112            | 2   | state, issue, tally, ship skill     |
 | 2026-12-22 | #1618 | 212517                      | 121            | 3   | state, PR, review docs, merge step  |
+| 2026-12-22 | #1618 | 176279                      | 100            | 2   | state, issue, PR, tally, review doc |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
