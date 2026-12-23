@@ -222,6 +222,8 @@ re-derivation looks the number up instead.
    that has a job to do.
 1. **Copy it out before shipping.** `/workflow:ship-issue` deletes the state file,
    and the marker with it, so a filled `r_measured` survives only if someone
-   copies it out. Append a row to `docs/verification/handoff-r-tally-1058.md` in
-   the same PR. That doc is the aggregation, kept by hand at this volume (one
-   row per handoff), along with when to replace it with code.
+   copies it out. In the librarian repo, run
+   `bin/handoff-r.sh record .claude/memory/tmp/next-issue-{N}.json` and commit the
+   file it creates in the same PR. Each handoff gets its own file, so parallel PRs
+   do not conflict (#1662). `docs/verification/handoff-r-tally-1058.md` says how
+   to read all the rows together.

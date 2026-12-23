@@ -63,6 +63,9 @@ run_stage "delegation-adoption measurement" bash "$SCRIPT_DIR/validate-delegatio
 run_stage "context-budget session-length signal" bash "$SCRIPT_DIR/validate-context-budget.sh"
 run_stage "context-budget check sites + relaunch step" bash "$SCRIPT_DIR/lint-budget-check-sites.sh"
 run_stage "handoff-marker read side (fail-open)" bash "$SCRIPT_DIR/validate-handoff-marker.sh"
+# One file per handoff row (#1662): two branches that each record one must merge
+# without a conflict.
+run_stage "handoff R rows (one file each)" bash "$SCRIPT_DIR/validate-handoff-r.sh"
 # The main-checkout stale index.lock detector (#1193): a ghost lock the
 # bindfs mount leaves behind must read stale+identical, and a check that could
 # not look must say unavailable, never none. Read-only by assertion.

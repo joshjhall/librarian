@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# handoff-r.sh — record and print the handoff re-orientation rows (#1058, #1662).
+#
+# Each handoff is ONE FILE in docs/verification/handoff-r-tally-1058/, so two
+# open PRs that each record one never touch the same path. The rows used to
+# share one table, and every merge put the other open PRs into conflict there.
+#
+# Usage:
+#   handoff-r.sh record <state-file>   write the row for the state file's
+#                                      checkpoint.handoff_marker; prints its path
+#   handoff-r.sh print                 print every row as one markdown table
+#
+# Row file: <issue>-<at>.tsv, one line of six tab-separated fields:
+#   date, issue, context_tokens, pct_of_threshold, R, note
+# `at` is the marker's timestamp without its colons. A null R is written `null`;
+# a missing reading is written `—`. No field is ever empty.
+#
+# HANDOFF_R_DIR overrides the row directory (tests).
+#
+# Exit status: 0 done; 1 usage error, unusable marker, row already recorded, or
+# a malformed or absent row set; 2 jq is missing. This fails LOUD, unlike
+# handoff-marker.sh: it runs once the work is done, so it cannot block a resume,
+# and a silent failure would lose the row when ship deletes the state file.
+#
+# Portability: bash-3.2 clean; coreutils via the `command` builtin.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROWS_DIR="${HANDOFF_R_DIR:-$ROOT/docs/verification/handoff-r-tally-1058}"
+
+die() {
+    command printf 'handoff-r.sh: %s\n' "$1" >&2
+    exit "${2:-1}"
+}
+
+record() {
+    local state="$1" row file
+    command -v jq >/dev/null 2>&1 || die "jq is required to read the marker" 2
+    [ -r "$state" ] || die "cannot read state file: $state"
+
+    # First line: the file name's stem. Second line: the row. The note is free
+    # text, so its whitespace runs become single spaces and `|` becomes `/`.
+    row="$(command jq -r '
+        .issue as $issue
+        | .checkpoint.handoff_marker as $m
+        | if ($issue | type) != "number" then error("no issue number") else . end
+        | if ($m | type) != "object" then error("no handoff_marker") else . end
+        | ($m.at // "" | tostring) as $at
+        | if ($at | test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)\\z")) then .
+          else error("handoff_marker.at is not an ISO timestamp") end
+        | ($m.r_measured_note // "" | tostring | gsub("[[:space:]]+"; " ") | gsub("\\|"; "/")
+            | sub("^ "; "") | sub(" $"; "")) as $note
+        | "\($issue)-\($at | gsub(":"; ""))",
+          ([$at[0:10], $issue, ($m.context_tokens // "—"), ($m.pct_of_threshold // "—"),
+            (if $m.r_measured == null then "null" else $m.r_measured end),
+            (if $note == "" then "—" else $note end)] | map(tostring) | join("\t"))
+        ' "$state")" || die "no usable handoff marker in $state"
+
+    file="$ROWS_DIR/${row%%$'\n'*}.tsv"
+    command mkdir -p "$ROWS_DIR"
+    # noclobber: the same marker recorded twice must not replace the first row.
+    (set -C && command printf '%s\n' "${row#*$'\n'}" >"$file") 2>/dev/null ||
+        die "could not create $file (already recorded?)"
+    command printf '%s\n' "$file"
+}
+
+print_rows() {
+    local f
+    for f in "$ROWS_DIR"/*.tsv; do
+        [ -f "$f" ] || die "no rows in $ROWS_DIR"
+        command awk -F'\t' '
+            NF != 6 { bad = 1 }
+            { for (i = 1; i <= NF; i++) if ($i == "") bad = 1 }
+            END { exit (bad || NR != 1) }' "$f" ||
+            die "malformed row (want one line of six non-empty fields): $f"
+    done
+    command printf '| Date | Issue | `context_tokens` at handoff | %% of threshold | `R` | What the re-orientation was |\n'
+    command printf '| --- | --- | --- | --- | --- | --- |\n'
+    # The glob is already in name order; the stable sort keeps it within a day
+    # and issue.
+    command cat "$ROWS_DIR"/*.tsv |
+        LC_ALL=C command sort -s -t "$(command printf '\t')" -k1,1 -k2,2n |
+        command awk -F'\t' '{ printf "| %s | #%s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6 }'
+}
+
+case "${1:-}:$#" in
+    record:2) record "$2" ;;
+    print:1) print_rows ;;
+    *)
+        command printf 'usage: handoff-r.sh record <state-file> | print\n' >&2
+        exit 1
+        ;;
+esac
