@@ -155,6 +155,20 @@ test_a_failed_verify_is_unknown() {
     assert_contains "$out" "rc=0" "and does not fail"
 }
 
+test_a_hung_remote_is_bounded() {
+    local out start took
+    command mkdir -p "$SANDBOX/hang"
+    command printf '#!/usr/bin/env bash\n[ "$1" != ls-remote ] || exec sleep 30\nexec "%s" "$@"\n' \
+        "$(command -v git)" >"$SANDBOX/hang/git"
+    command chmod +x "$SANDBOX/hang/git"
+    start=$SECONDS
+    out="$(unset BASH_ENV && PRUNE_REMOTE_TIMEOUT=1 PATH="$SANDBOX/hang:$PATH" prune "$B")"
+    took=$((SECONDS - start))
+    assert_contains "$out" "branch=unknown" "a read that hangs is unknown"
+    assert_contains "$out" "rc=0" "and does not fail"
+    assert_true [ "$took" -lt 20 ] "it stops at PRUNE_REMOTE_TIMEOUT (took ${took}s)"
+}
+
 test_usage_errors_exit_2() {
     local bad
     assert_contains "$(prune)" "rc=2" "no branch"
@@ -181,6 +195,7 @@ run_test test_no_record "no record, and a re-run, are clean no-ops"
 run_test test_a_refused_delete_is_a_warning "a refused delete warns, exits 0, and does not block the other ref"
 run_test test_an_unreadable_remote_is_not_gone "an unreachable remote is unknown, not gone"
 run_test test_a_failed_verify_is_unknown "a delete that cannot be verified is unknown"
+run_test test_a_hung_remote_is_bounded "a hung remote is bounded by PRUNE_REMOTE_TIMEOUT"
 run_test test_usage_errors_exit_2 "usage errors exit 2"
 run_test test_the_merge_paths_call_it "merge-step.md and golem --teardown call the script"
 

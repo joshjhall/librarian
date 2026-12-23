@@ -119,10 +119,12 @@ PR_STATE="$(gh pr view "$PR_NUM" --json state -q .state)"
 (#653 AC2 + AC3):**
 
 ```bash
-<skill-base-dir>/../../scripts/prune-remote-branch.sh {branch}
+<skill-base-dir>/../../scripts/prune-remote-branch.sh '{branch}'
 ```
 
-`{branch}` is the literal `headRefName`. The script deletes the branch and its
+`{branch}` is the literal `headRefName`. Keep the quotes: git allows `;`, `|` and
+`$(…)` in a branch name. If the name contains a `'`, do not run this; report it.
+The script deletes the branch and its
 pre-push record (`refs/prepush/{branch}`, which `gh` does not know about, #1638),
 re-reads the remote, and prints `branch=` and `record=`. It exits `0` even when a
 delete is refused: the merge has landed, so report a `present` or `unknown`
