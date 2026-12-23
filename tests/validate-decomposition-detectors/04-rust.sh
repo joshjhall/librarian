@@ -660,7 +660,7 @@ EOF
 # unit before it and a waiting test attribute marked the next, production, unit.
 # The Swift rows are in 03-swift.sh; assert_closing_line_rows() says what a row is.
 test_item_on_the_line_closing_an_attribute() {
-    local f lines pairs units
+    local f lines pairs extra units
     assert_closing_line_rows <<'EOF'
 rs|cfg(test) marks the item on the closing line|2|5|#[cfg(test)] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
 rs|test marks the item on the closing line|2|3|#[test] #[allow(\n    dead_code\n)] fn t() {\n    y();\n}
@@ -707,17 +707,20 @@ EOF
     assert_sized_quickly "$f" "1 top-level units" "rs: an attribute of many lines is read (#1636)"
 
     # The token limit is the same in both runtimes. 4997 pairs on
-    # one line, with the closing brackets on the next, fold. One more pair is over
-    # the limit, so t is not a unit. Two lines of an attribute share its limit.
-    while read -r lines pairs units; do
-        command printf '#[a(\n%s)] fn t() {\n}\nfn b() {\n}\n' "$(repeat_text "$lines" "$(repeat_text "$pairs" '()')\n")" >"$f"
+    # one line, with the closing brackets on the next, fold. One extra pair is over
+    # the limit, so t is not a unit. The lines of an attribute share its limit, and
+    # each line end takes one from it, so two lines hold one pair less.
+    while read -r lines pairs extra units; do
+        command printf '#[a(\n%s%s)] fn t() {\n}\nfn b() {\n}\n' \
+            "$(repeat_text "$lines" "$(repeat_text "$pairs" '()')\n")" \
+            "$(repeat_text "$extra" '()')" >"$f"
         assert_fires "$(list_of "$f")" file-length "$units top-level units" \
-            "rs: $lines line(s) of $pairs bracket pairs closing an attribute (#1636)" DECOMP_LOC_WARN=1
+            "rs: $lines line(s) of $pairs bracket pairs and $extra more closing an attribute (#1636)" DECOMP_LOC_WARN=1
     done <<'EOF'
-1 4997 2
-1 4998 1
-2 2490 2
-2 2600 1
+1 4997 0 2
+1 4997 1 1
+2 2498 0 2
+2 2498 1 1
 EOF
 }
 
