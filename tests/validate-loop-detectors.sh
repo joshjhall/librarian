@@ -757,6 +757,44 @@ test_tested_ts_and_rust() {
     assert_silent "$SK_TEST" missing-test-file \
         "tested: a Rust file with inline #[cfg(test)] suppresses missing-test-file" -- "$list"
 
+    # ...and so does `test` as a direct argument of cfg(all(..)) (#1676). A cfg
+    # that also holds in other builds does not. `want|attribute` per row.
+    local want attr
+    while IFS='|' read -r want attr; do
+        d="$(fresh_dir)"
+        command mkdir -p "$d/src"
+        command printf '%s\n' 'fn thing() {}' "$attr" 'mod tests {}' >"$d/src/lib.rs"
+        list="$(make_list "$d/l" "$d/src/lib.rs")"
+        if [ "$want" = test ]; then
+            assert_silent "$SK_TEST" missing-test-file \
+                "tested: $attr is an inline test (#1676)" -- "$list"
+        else
+            assert_fires "$SK_TEST" missing-test-file "No test file found" \
+                "tested: $attr is not an inline test (#1676)" -- "$list"
+        fi
+    done <<'ROWS'
+test|#[cfg(all(test))]
+test|#[cfg(all(test, unix))]
+test|#[cfg(all(unix, test))]
+test|#[cfg(all(unix, test, feature = "x"))]
+test|#[cfg(all(unix, test,))]
+test|#[cfg( all( unix, test ) )]
+test|    #[allow(dead_code)] #[cfg(all(test, unix))]
+test|#[cfg(all(any(all(not(a), b), c), test))]
+test|#[cfg(all(feature = "a\"),(", test))]
+test|#[cfg(all(test_utils, test))]
+prod|#[cfg(any(test, unix))]
+prod|#[cfg(not(test))]
+prod|#[cfg(feature = "test")]
+prod|#[cfg(all(unix, feature = "test"))]
+prod|#[cfg(all(unix, feature = "a, test"))]
+prod|#[cfg(all(unix, any(test, x)))]
+prod|#[cfg(all(unix, not(test)))]
+prod|#[cfg(any(all(test, unix), x))]
+prod|#[cfg(all(unix, test_utils))]
+prod|#[cfg(all(unix, a_test))]
+ROWS
+
     # ...and a bare .rs with NEITHER cfg(test) NOR a ../tests dir fires...
     d="$(fresh_dir)"
     command mkdir -p "$d/src"

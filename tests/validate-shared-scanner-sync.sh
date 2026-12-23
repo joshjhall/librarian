@@ -2,7 +2,8 @@
 # Shared-scanner drift gate (issues #89, #132, #133, #609, #695).
 #
 # Pre-scan scripts living in SEPARATE, independently-installed plugins share
-# regions of logic by DELIBERATE duplication. Four such PAIRS are pinned here:
+# regions of logic by DELIBERATE duplication. SHARED_PAIRS below lists them all;
+# these four are the ones the rest of this header refers to:
 #
 #   check-code-health/patterns.sh   <-> ship-issue/pre-review-gates.sh
 #   loop-make-it-tested/patterns.sh <-> ship-issue/pre-review-gates.sh   (#609)
@@ -112,6 +113,7 @@ source "$SCRIPT_DIR/lib/fragments.sh"
 SHARED_PAIRS=(
     "plugins/review-audit/skills/check-code-health/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|debug-print-scan debugger-scan is-test-file yaml-list-parser"
     "plugins/dev-core/skills/loop-make-it-tested/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|py-public-symbols"
+    "plugins/dev-core/skills/loop-make-it-tested/patterns.sh|plugins/workflow/skills/ship-issue/test-discovery.sh|rust-inline-test"
     "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/sizing.sh|loc-helpers-awk loc-measure-awk bloat-config bloat-spec split-shape-awk unit-segmenters-awk bundle-seam-awk lang-table"
     "plugins/workflow/skills/ship-issue/sizing.sh|plugins/workflow/skills/ship-issue/split-verify.sh|unit-segmenters-awk"
     "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/int-env.sh|int-env-sh"
