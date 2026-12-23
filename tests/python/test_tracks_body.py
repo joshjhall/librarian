@@ -37,6 +37,10 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         ("_Refs: PR #5_", 5),
         ("Refs #12\n**Follow-up to** #13", 13),
         ("`x` **Follow-up of** #5 `y`", 5),
+        ("Refs #5**now**", 5),
+        # A stray backtick opens no code span, on its own line or with a later one.
+        ("a ` stray **Follow-up of** #5", 5),
+        ("a ` stray\n**Follow-up of** #5\nanother ` stray", 5),
         # Marks inside a word or a code span are not emphasis around a phrase.
         ("cross*refs* #5", None),
         ("cross**refs** #5", None),
