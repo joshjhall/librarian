@@ -505,6 +505,12 @@ test_conflicting_pr_is_exit_5() {
     run_cfr
     assert_exit 5 "$RC" "an existing narrowed run, CONFLICTING: exit 5"
     assert_not_contains "$(gh_log)" "run rerun" "nothing was re-run"
+    # Without --repo the read asks about the same PR number in the cwd's repo.
+    reset "[]"
+    command printf 'CONFLICTING DIRTY\n' >"$SB/state/merge"
+    run_cfr --repo o/r
+    assert_exit 5 "$RC" "--repo: exit 5"
+    assert_equals "2" "$(gh_log | command grep -c -- '--repo o/r .*mergeable' || true)" "--repo reaches both mergeability reads"
 }
 
 test_conflict_while_waiting_is_exit_5() {
