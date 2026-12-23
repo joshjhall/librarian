@@ -578,7 +578,7 @@ def test_rebalance_proposes_without_writing_then_applies(plan):
 
 
 def test_rebalance_with_nothing_to_do_does_not_write(unchanged):
-    rc, out, _ = unchanged.apply("rebalance")
+    rc, out, _ = unchanged.run("rebalance")
     assert (rc, out) == (0, "note=no lane has drained\nresult=none\n")
 
 
@@ -601,7 +601,7 @@ def test_blocked_policy_writes_nothing(plan):
     drain_lane_1(plan)
     plan.issues(i6={"body": "Depends on #2"})
     before = plan.path.read_bytes()
-    rc, out, _ = plan.apply("rebalance")
+    rc, out, _ = plan.run("rebalance")
     assert rc == 0
     assert "note=policy 1 blocked: #6 depends on #2" in out
     assert out.endswith("blocked_lanes=1\nresult=blocked\n")
@@ -683,10 +683,29 @@ def test_apply_does_only_what_was_shown(plan, command, change):
     assert plan.path.read_bytes() == before
 
 
+@pytest.mark.parametrize("command", ["rebalance", "suggest-split"])
+def test_apply_refuses_when_the_proposal_is_gone(unchanged, command):
+    rc, out, err = unchanged.run(command, "--apply", "--expect", "0123456789ab")
+    assert rc == 1
+    assert "the proposal changed" in err
+    assert "result=" not in out
+
+
+def test_every_blocked_lane_is_named(plan):
+    drain_lane_1(plan)
+    doc = plan.doc
+    doc["tracks"].append({"lane": 2, "issues": [20], "head": 20})
+    plan.write(doc)
+    plan.run("policy", "add", "--on-drain", "1,2", "--from", 0, "--issues", 2)
+    plan.issues(i3={"body": "Depends on #2"})
+    out = plan.run("rebalance")[1]
+    assert out.endswith("blocked_lanes=1,2\nresult=blocked\n")
+
+
 def test_suggest_split_collision_is_explained_and_not_applied(unchanged):
     alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
     unchanged.issues(prs={"10": ["plugins/a/x.sh"]}, i4=alike, i5=alike)
-    rc, out, _ = unchanged.apply("suggest-split")
+    rc, out, _ = unchanged.run("suggest-split")
     assert rc == 0
     assert "overlaps lane 1's in-flight #10" in out
     assert out.endswith("result=none\n")

@@ -52,7 +52,8 @@ _SOURCE = [
     re.compile(r"\bfound\s+(?:in|on|by|while|during)\b[^.\n#]{0,60}" + _REF, re.I),
     re.compile(r"\brefs:?\s+(?:PR\s+)?" + _REF, re.I),
 ]
-_URL = re.compile(r"\w+://\S+")
+# Bounded and anchored, so one long word is not rescanned from each letter.
+_URL = re.compile(r"\b\w{1,32}://\S+")
 _EXT = "sh|py|js|mjs|cjs|ts|tsx|jsx|md|yml|yaml|json|jsonl|toml|css|html|rs|go|rb|swift"
 _PATH = re.compile(
     rf"(?<![\w./-])(?:[\w.-]+/)+(?:[\w.-]*\w)?|(?<![\w./-])[\w.-]*\w\.(?:{_EXT})\b"
@@ -121,10 +122,13 @@ def body_paths(body: str) -> frozenset[str]:
 def body_deps(body: str) -> frozenset[int]:
     """Issues named after "Blocked by" or "Depends on", inline or as a list."""
     found: set[int] = set()
+    listed = 0  # where the last list ended; a phrase before it is inside that list
     for phrase in _DEP.finditer(body):
         run = _DEP_RUN.match(body, phrase.end())
         found.update(int(n) for n in re.findall(_REF, run[0]))
         if body[run.end() : run.end() + 1] not in ("\n", "\r") or "#" in run[0]:
+            continue
+        if phrase.start() < listed:
             continue
         item = _DEP_ITEM.match(body, run.end())
         while item:
@@ -132,6 +136,7 @@ def body_deps(body: str) -> frozenset[int]:
             found.update(int(n) for n in re.findall(_REF, run[0]))
             # The rest of the line may mention other issues in passing.
             end = body.find("\n", run.end())
+            listed = end if end >= 0 else len(body)
             item = _DEP_ITEM.match(body, end) if end >= 0 else None
     return frozenset(found)
 

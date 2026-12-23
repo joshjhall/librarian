@@ -53,8 +53,8 @@ def proposal_id(steps: list[tuple]) -> str:
 def check_expected(expected: str, steps: list[tuple]) -> None:
     if expected != proposal_id(steps):
         raise tp.PlanError(
-            "the proposal changed since it was shown (now the one above); run"
-            " without --apply and get it approved again"
+            "the proposal changed since it was shown; run without --apply and get"
+            " what it prints approved"
         )
 
 
@@ -440,7 +440,7 @@ def cmd_rebalance(tool: Tool) -> int:
         print(f"blocked_lanes={','.join(str(n) for n in outcome.blocked)}")
     if steps:
         print(f"proposal={proposal_id(steps)}")
-    if outcome.moves and tool.args.apply:
+    if tool.args.apply:
         check_expected(tool.args.expect, steps)
         moves = "; ".join(
             f"{refs(s.issues)} lane {s.source} -> {s.to} ({s.why})"
@@ -465,18 +465,19 @@ def cmd_suggest_split(tool: Tool) -> int:
             why = "; ".join(split.rejected)
             print(f"note={refs(split.issues)} cannot split: {why}")
     good = [s for s in found if not s.rejected]
+    steps = [(s.issues, "split") for s in good[:1]]
+    if args.apply:
+        check_expected(args.expect, steps)
     if not good:
         print("result=none")
         return 0
     best = good[0]
     print(f"split={refs(best.issues)}")
     print(f"weight={best.weight}\ncomponents={','.join(best.components) or '-'}")
-    steps = [(best.issues, "split")]
     print(f"proposal={proposal_id(steps)}")
     if not args.apply:
         print("result=proposed")
         return 0
-    check_expected(args.expect, steps)
     lane = tp.open_lane(doc, best)
     tool.commit(doc, f"suggest-split: {refs(best.issues)} -> new lane {lane}")
     print(f"lane={lane}\nresult=applied")

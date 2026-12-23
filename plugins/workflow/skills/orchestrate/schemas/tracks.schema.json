@@ -8,6 +8,7 @@
   "properties": {
     "tracks": {
       "type": "array",
+      "minItems": 1,
       "description": "The composed tracks, in lane order. Each track's issues run serially (issue k+1 dispatches after issue k's PR merges), so within-track collisions are moot and cross-track overlap was minimized at composition.",
       "items": {
         "type": "object",

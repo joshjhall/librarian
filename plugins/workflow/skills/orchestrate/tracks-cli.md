@@ -46,8 +46,8 @@ the main checkout's status dir from any worktree.
 | 4 | The forge could not supply issue metadata, or a `--comment` did not post (the batch is recorded; run it again to retry) |
 
 **`--apply` needs the `proposal=` id of the run you showed**, as `--expect ID`. The
-command recomputes, and refuses if an issue changed enough to alter the proposal:
-show the new one and ask again.
+command recomputes, and refuses if the proposal changed or is gone: show what it
+prints now and ask again.
 
 On exit 3 for a malformed plan, show the operator the listed problems. Restore a
 `tracks.json.bak-*` or fix the named field with them; never recompose on your own.

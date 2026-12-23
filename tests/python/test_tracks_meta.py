@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -50,6 +51,8 @@ def test_body_source(body, source):
         ("Blocked by:\n#5", {5}),
         ("Depends on #5\n- #6 is a sibling", {5}),
         ("unblocked by #5", set()),
+        ("Blocked by:\n- #5 depends on\n- #6\n\nDepends on:\n- #7", {5, 6, 7}),
+        ("Blocked by:\n- #5 depends on #8\n- #6", {5, 6, 8}),
         ("Depends on #0, #5", {5}),
         (f"Depends on #{'9' * 5000}", set()),
     ],
@@ -100,10 +103,20 @@ def test_weight(labels, weight):
     assert tm.make_issue(1, "OPEN", labels, "").weight == weight
 
 
+@pytest.mark.parametrize(
+    "body", ["a" * 65_000, "- #1 depends on\n" * 4_000], ids=["word", "list"]
+)
+def test_a_hostile_body_parses_fast(body):
+    start = time.process_time()
+    tm.make_issue(9, "OPEN", [], body)
+    assert time.process_time() - start < 1, "parsing is quadratic: it took 5 s or more"
+
+
 def test_branch_issue():
     assert tm.branch_issue("feature/issue-12", "feature/issue-") == 12
     assert tm.branch_issue("feature/issue-12-x", "feature/issue-") is None
     assert tm.branch_issue("main", "feature/issue-") is None
+    assert tm.branch_issue("feature/issue-0", "feature/issue-") is None
 
 
 def test_from_file(tmp_path):

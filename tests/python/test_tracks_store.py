@@ -40,6 +40,7 @@ def test_valid_plan_passes():
         (broken(extra=1), "unknown field 'extra'"),
         (broken(tracks=[{"lane": 0}]), "missing 'issues'"),
         (broken(tracks=[{"lane": 0, "issues": []}]), "at least 1"),
+        (broken(tracks=[]), "at least 1"),
         (broken(tracks=[{"lane": 0, "issues": ["2"]}]), "expected integer"),
         (broken(tracks=[{"lane": True, "issues": [2]}]), "expected integer"),
         (broken(tracks=[{"lane": -1, "issues": [2]}]), "below 0"),

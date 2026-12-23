@@ -221,10 +221,9 @@ session drives this by, on each sweep:
    - `proposed`: show the `move=` lines, then run it again with `--apply --expect
      {proposal}` (a routine gate: wait for the operator's yes at L1–L2).
    - `none`: the slot goes to the global fallback below.
-   - Any result with a `blocked_lanes=` line (`blocked`: no lane could move): a
-     stored operator policy is unsafe now. Take the `note=` lines to the operator
-     and **hold those lanes' slots** until they answer: in step 3, leave them out of
-     `laneSlots` and pass `pool.size` lower by one each, or the global pass fills them.
+   - Any result with a `blocked_lanes=` line: a stored operator policy is unsafe now.
+     Show the operator the `note=` lines and **hold those lanes' slots** until they
+     answer: in step 3, omit them from `laneSlots` and lower `pool.size` by one each.
 3. Passing each open lane's **remaining** queue (the issues after `head`, with
    predicted files) as `tracks` and the freed lane indices as `laneSlots` to the
    `pool` mode call above.
@@ -234,11 +233,10 @@ session drives this by, on each sweep:
 The harness then, per freed lane slot, dispatches that lane's queue head — unless
 it collides with in-flight or already-picked work, in which case it **holds the
 slot** (serial order is preserved: it never skips ahead within a lane, and the
-harness itself never takes another lane's work). Work changes lanes only through
-`rebalance`, which gives a **drained** lane a tail block of the heaviest lane, or
-the block a stored policy names. A lane still exhausted after that contributes
-its slot to the **global collision-aware fallback**: the Refill loop's flat
-priority pick, which is also all a plain `pool <N>` run with no tracks does.
+harness itself never takes another lane's work). `rebalance` gives a **drained**
+lane a tail block of the heaviest lane, or the block a stored policy names. A lane
+still exhausted gives its slot to the **global collision-aware fallback**: the
+Refill loop's flat priority pick, which is all a plain `pool <N>` run does.
 
 **Opening another lane** (`tracks.sh suggest-split`) needs the operator's approval
 at every level, L4 included: see `tracks-cli.md` § Opening a lane.

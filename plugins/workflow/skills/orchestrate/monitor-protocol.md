@@ -67,9 +67,9 @@ Authoritative status comes from **PR + issue-label state**. The
 
 1. **When tracks are active, keep the plan current — only through
    `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh`** (`tracks-cli.md`). Queue each new
-   golem-filed follow-up with `place {N} --after-source`, and handle a lane whose
-   PR merged per `pool-train-protocol.md` § Lane-aware serial refill. Read lane
-   sizes from `tracks.sh status`: it weighs by effort, not issue count.
+   golem-filed follow-up with `place {N} --after-source`; its text picks the lane, so
+   first check that a golem's account is the author. Handle a lane whose PR merged per
+   `pool-train-protocol.md` § Lane-aware serial refill. Lane sizes: `tracks.sh status`.
 
 1. **Flag the human** when a PR is green + review-clean (`ci: passing`,
    `review: approved`/`none`, `blocking: false`) — it is awaiting merge.
