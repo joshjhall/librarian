@@ -292,8 +292,10 @@ test_hook_glob_drift_is_caught() {
         'other:' '  commands:' '    x:' '      glob:' '        - "bin/**"' >"$fx"
     assert_equals "tests/**" "$(hook_globs "$fx")" "only the pre-push quality-gates glob is read"
     # A second path filter on the hook can undo a matching glob.
-    command awk '{ print } $0 == "    quality-gates:" { print "      exclude:"; print "        - \"bin/**\"" }' "$hook" >"$fx"
-    assert_contains "$(uncovered "$NARROW_LIB" "$fx")" "bin/probe.sh" "an exclude on the hook is reported"
+    for g in exclude files file_types root; do
+        K="      $g:" command awk '{ print } $0 == "    quality-gates:" { print ENVIRON["K"] }' "$hook" >"$fx"
+        assert_contains "$(uncovered "$NARROW_LIB" "$fx")" "bin/probe.sh" "a $g filter on the hook is reported"
+    done
     # From narrow.sh's side: a new full-suite path the hook does not know.
     command awk '{ print } /^narrow_failopen_reason\(\)/ { f = 1 }
         f && /case "\$1" in/ { print "        newdir/* | new.toml) command printf new ;;"; f = 0 }' "$NARROW_LIB" >"$nfx"
