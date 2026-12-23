@@ -2,12 +2,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "tracks.schema.json",
   "title": "Track Composition (ordered, low-collision issue lanes)",
-  "description": "Track composition for the orchestrate setup flow, written to .worktrees/.status/tracks.json. A track is an ORDERED sequence of low-collision issues run serially in one lane; the setup flow proposes 2-4 tracks (composed by orchestrate/workflow.js `mode: \"tracks\"`, pure computation) and the operator approves them and picks the run's autonomy level (L1-L4). AUTHORITATIVE for track membership + within-track ordering + the chosen per-track autonomy_level. PR/MR state and issue status labels remain authoritative for golem liveness. Sibling to pool-status.schema.json, golem-status.schema.json, and agent-status.schema.json.",
+  "description": "Track composition for the orchestrate setup flow, written to .worktrees/.status/tracks.json. A track is an ORDERED sequence of low-collision issues run serially in one lane; the setup flow proposes 2-4 tracks (composed by orchestrate/workflow.js `mode: \"tracks\"`, pure computation) and the operator approves them and picks the run's autonomy level (L1-L4). AUTHORITATIVE for track membership + within-track ordering + the chosen per-track autonomy_level. PR/MR state and issue status labels remain authoritative for golem liveness. `scripts/tracks.sh` is the ONLY writer of this file and validates it against this schema before and after every edit (#1647). Sibling to pool-status.schema.json, golem-status.schema.json, and agent-status.schema.json.",
   "type": "object",
   "required": ["tracks"],
   "properties": {
     "tracks": {
       "type": "array",
+      "minItems": 1,
       "description": "The composed tracks, in lane order. Each track's issues run serially (issue k+1 dispatches after issue k's PR merges), so within-track collisions are moot and cross-track overlap was minimized at composition.",
       "items": {
         "type": "object",
@@ -81,6 +82,51 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_.:-]+$",
       "description": "Id of the orchestrator session that composed and owns this plan (#1360; see orchestrate/ownership-protocol.md) — its pinned GOLEM_ORCHESTRATOR. A hand-launched `--runbook` lane takes this owner: launch it with GOLEM_ORCHESTRATOR set to this value so the golem is stamped for the plan's orchestrator, not the pasting shell. Absent ⇒ unowned (legacy plan)."
+    },
+    "batches": {
+      "type": "object",
+      "description": "Issues one golem resolves in one PR, keyed by the anchor issue that stays in its lane (#1647; `tracks.sh batch`). The list names every member, the anchor included; the other members are in no lane. A batch weighs the sum of its members.",
+      "propertyNames": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "lineage": {
+      "type": "object",
+      "description": "Follow-up issue -> the issue it came from, recorded by `tracks.sh place` (#1647). Later follow-ups are placed after their siblings, and a rebalance keeps a lineage whole.",
+      "propertyNames": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "policies": {
+      "type": "array",
+      "description": "Standing operator rules that `tracks.sh rebalance` executes before its default rule (#1647; `tracks.sh policy`). Each fires once: when a lane in `on_drain` drains, `issues` move from lane `from` onto it.",
+      "items": {
+        "type": "object",
+        "required": ["id", "on_drain", "from", "issues"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "on_drain": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "integer", "minimum": 0 }
+          },
+          "from": { "type": "integer", "minimum": 0 },
+          "issues": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "note": { "type": "string" },
+          "applied": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the rule fired. Absent means it is still waiting."
+          }
+        },
+        "additionalProperties": false
+      }
     },
     "cross_track_overlap": {
       "type": "integer",

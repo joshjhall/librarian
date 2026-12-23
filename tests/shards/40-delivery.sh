@@ -93,3 +93,6 @@ run_stage "orchestrate train merge gate" bash "$SCRIPT_DIR/validate-train-merge.
 # After the merge (#1638): prune-remote-branch.sh deletes the branch and its
 # refs/prepush/ record, and never fails a landed merge. ~1s.
 run_stage "post-merge remote prune" bash "$SCRIPT_DIR/validate-prune-remote-branch.sh"
+# The only writer of the orchestrate plan (#1647): the tracks.sh wrapper contract,
+# and that no workflow doc shows another way to write tracks.json. ~2s.
+run_stage "tracks.json single writer" bash "$SCRIPT_DIR/validate-tracks.sh"
