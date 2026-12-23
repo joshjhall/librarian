@@ -41,8 +41,9 @@
 # What it does, in order:
 #   1. Pin: the PR's head must BE --head. Otherwise it reports result=head-moved,
 #      because a full run of any other commit proves nothing about this merge.
-#   2. Find the LATEST pull_request run of the workflow on that SHA. None is
-#      exit 3: there is nothing the ruleset reads, and nothing to re-run.
+#   2. Find the LATEST pull_request run of the workflow on that SHA. GitHub can
+#      take a minute to create it after a push (#1626), so poll for it, bounded by
+#      --rerun-wait. Still none is exit 6: nothing was checked.
 #   3. Reuse: that run concluded success, so the head already has its full run
 #      (the gate passes only on full). A green run of any OTHER event is never
 #      reused: the ruleset ignores it (the #1454 shape).
@@ -61,7 +62,7 @@
 # reads the one run it is about.
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
-#   result    pass | fail | timeout | head-moved | conflict
+#   result    pass | fail | timeout | head-moved | conflict | no-run
 #   source    reused | joined | rerun | existing (a full run that had already failed)
 #   run_id    the run the verdict is for (absent when no run was read yet)
 #   head      the SHA the verdict covers. Merge on THIS.
@@ -71,12 +72,17 @@
 #   0  the full run passed       -> arm / the pinned merge with head=
 #   1  the full run failed       -> ci-monitor-protocol.md triage, lock released
 #   2  usage error
-#   3  gh failed or answered nonsense, no pull_request run exists on the head,
-#      the re-run never registered, or --base is not in this clone
-#      or has no .claude/ci-tiering.yml. Fail loud, NEVER read as a pass.
+#   3  gh failed or answered nonsense, the re-run never registered, or --base is
+#      not in this clone or has no .claude/ci-tiering.yml. Fail loud, NEVER read
+#      as a pass.
 #   4  head moved                -> re-run ci-wait.sh --expect-head on the new head
 #   5  the PR conflicts with its base -> rebase, push, ci-wait.sh on the new head
+#   6  no pull_request run registered on the head within --rerun-wait -> re-invoke
+#      once, then report it. NEVER read as a pass.
 #   9  still running at --timeout-min -> re-invoke (it joins the same run)
+#
+# Do not pipe this script: `| tail` replaces every exit code above with its own 0.
+# Redirect to a file, or read result=, which every verdict prints (#1626).
 #
 # Env: LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT, the seconds one gh call may take
 # (default 60).
@@ -403,22 +409,23 @@ find_run() {
     read -r run_id _ _ _ <<<"${listing%%$'\n'*}" || true
 }
 find_run
+# No run yet: GitHub has not created it (#1626), or never will because the PR
+# conflicts, which looks the same while mergeability is still being computed. So
+# poll both. A failed mergeability read is not an answer. Bounded by the clock,
+# since a read can take as long as a sleep. A first CONFLICTING gets its confirming
+# read before any run is accepted, even past the bound.
+register_end=$(($(elapsed) + rerun_wait))
+while [ -z "$run_id" ]; do
+    [ "$(elapsed)" -lt "$register_end" ] || [ "$PR_CONFLICT_WORD" = conflicting ] || break
+    command sleep 5
+    ! conflicts || emit conflict - "" "$PR_CONFLICT_EXIT"
+    [ "$PR_CONFLICT_WORD" = conflicting ] || find_run
+done
 if [ -z "$run_id" ]; then
-    # No run is also what a conflict looks like while GitHub is still computing
-    # it, so wait for a clear answer before naming the wrong cause. A failed read
-    # is not one. Bounded by the clock, since a read can take as long as a sleep.
-    # A first CONFLICTING on the last read in bounds still gets its confirming one.
-    settle_end=$(($(elapsed) + rerun_wait))
-    while [ "$PR_CONFLICT_WORD" != clear ]; do
-        [ "$(elapsed)" -lt "$settle_end" ] || [ "$PR_CONFLICT_WORD" = conflicting ] || break
-        command sleep 5
-        ! conflicts || emit conflict - "" "$PR_CONFLICT_EXIT"
-    done
-    # GitHub creates the run once it has the merge ref, so look again.
-    find_run
+    command printf 'ci-full-run: no pull_request run of %s on %s after waiting up to %ss: the required Merge gate comes only from that event (#1456), so nothing was checked\n' \
+        "$workflow" "$head" "$rerun_wait" >&2
+    emit no-run - "" 6
 fi
-[ -n "$run_id" ] ||
-    die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run"
 
 # --- 3. Reuse / 4. Join ------------------------------------------------------------
 src=""

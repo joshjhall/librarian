@@ -14,7 +14,7 @@
 #     attempt number moves. A failure whose legs say full is exit 1, whatever
 #     the attempt number ("Re-run failed jobs" keeps attempt 2 narrowed);
 #   - the PIN: a PR head other than --head, a run for another SHA, no
-#     pull_request run at all, a re-run that never registers. None of them may
+#     pull_request run at all (exit 6), a re-run that never registers. None may
 #     read as a pass;
 #   - the BOUND: a run still going at --timeout-min is exit 9, never 0.
 #
@@ -50,6 +50,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #   heads           one "<sha>" per `pr view` call (the last line repeats)
 #   runs.json       the workflow's runs on the SHA (JSON array)
 #   runs.next       present: what every listing after the first answers instead
+#   runs.late       how many listings runs.next waits for (absent: 1)
 #   view.<id>       one JSON object per `run view <id>` call (last repeats)
 #   view.<id>.rerun the same, consumed instead once `run rerun <id>` was called
 #                   (absent: the re-run never registers, view.<id> keeps going)
@@ -113,9 +114,11 @@ case "$verb" in
         printf '{"headRefOid":"%s","headRefName":"feature/x"}\n' "$h" | "$jq" -r "$jqx"
         ;;
     "run list")
-        # The first listing answered: later ones read runs.next, when present.
-        [ ! -e "$sb/listed" ] || [ ! -e "$sb/runs.next" ] || mv "$sb/runs.next" "$sb/runs.json"
-        : >"$sb/listed"
+        # The first runs.late listings answered: later ones read runs.next.
+        listed="$(cat "$sb/listed" 2>/dev/null || echo 0)"
+        late="$(cat "$sb/runs.late" 2>/dev/null || echo 1)"
+        [ "$listed" -lt "$late" ] || [ ! -e "$sb/runs.next" ] || mv "$sb/runs.next" "$sb/runs.json"
+        echo $((listed + 1)) >"$sb/listed"
         if [ -n "$ev" ]; then
             "$jq" -r --arg ev "$ev" "map(select(.event == \$ev)) | $jqx" "$sb/runs.json"
         else
@@ -185,12 +188,15 @@ reset() {
     : >"$SB/state/gh.log"
 }
 
+# STDOUT alone is what a piped caller receives; OUT adds stderr.
 OUT=""
+STDOUT=""
 RC=0
 run_cfr() {
     RC=0
-    OUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
-        "$CFR" 7 --head "$SHA_A" --workflow ci.yml --interval 0 --rerun-wait 10 "$@" 2>&1)" || RC=$?
+    STDOUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
+        "$CFR" 7 --head "$SHA_A" --workflow ci.yml --interval 0 --rerun-wait 10 "$@" 2>"$SB/stderr")" || RC=$?
+    OUT="$STDOUT"$'\n'"$(command cat "$SB/stderr")"
 }
 gh_log() { command cat "$SB/state/gh.log"; }
 
@@ -470,8 +476,47 @@ test_no_pull_request_run_fails_loud() {
     need_jq || return 0
     reset "[$(run_json 200 completed success workflow_dispatch 2026-12-07T11:00:00Z)]"
     run_cfr
-    assert_exit 3 "$RC" "no pull_request run on the head is exit 3, never a pass"
+    assert_exit 6 "$RC" "no pull_request run on the head is exit 6, never a pass"
     assert_contains "$OUT" "no pull_request run" "and says so"
+    # A caller that lost the exit code to a pipe still reads this line (#1626).
+    assert_contains "$STDOUT" "result=no-run" "on stdout too"
+    assert_not_contains "$OUT" "run_id=" "and names no run"
+}
+
+# The #1625 shape: mergeable, but asked before GitHub created the run (#1626).
+test_late_run_is_waited_for() {
+    need_jq || return 0
+    reset "[]"
+    echo 3 >"$SB/state/runs.late"
+    command printf '[%s]\n' "$(run_json 300 in_progress "" pull_request 2026-12-07T11:00:00Z)" >"$SB/state/runs.next"
+    {
+        view_json in_progress "" 1
+        view_json completed success 1
+    } >"$SB/state/view.300"
+    run_cfr --rerun-wait 600
+    assert_exit 0 "$RC" "a run registered on the 4th listing is followed to its pass"
+    assert_contains "$OUT" "source=joined" "it was still running, so joined"
+    assert_contains "$OUT" "run_id=300" "naming it"
+    assert_equals "4" "$(gh_log | command grep -c '^run list')" "listed until it appeared, no more"
+    # It never appears: the wait ends at the bound.
+    reset "[]"
+    run_cfr --rerun-wait 240
+    assert_exit 6 "$RC" "a run that never registers is exit 6"
+    # The date stub adds 60s per call: 240s is 3 polls after the first listing.
+    assert_equals "4" "$(gh_log | command grep -c '^run list')" "the wait is bounded by elapsed time"
+    # A later listing that fails (not JSON, so the stub's jq exits non-zero).
+    reset "[]"
+    echo "not json" >"$SB/state/runs.next"
+    run_cfr --rerun-wait 240
+    assert_exit 3 "$RC" "a gh failure while waiting is exit 3, not the retryable no-run"
+    assert_not_contains "$OUT" "result=" "and gives no verdict"
+    # One CONFLICTING read leaves a found run unconfirmed: ask again first.
+    reset "[]"
+    command printf '%s\n' "MERGEABLE CLEAN" "CONFLICTING DIRTY" >"$SB/state/merge"
+    command printf '[%s]\n' "$(run_json 300 completed success pull_request 2026-12-07T11:00:00Z)" >"$SB/state/runs.next"
+    view_json completed success 1 >"$SB/state/view.300"
+    run_cfr --rerun-wait 240
+    assert_exit 5 "$RC" "a conflict seen while waiting is confirmed before a late run is accepted"
 }
 
 test_rerun_that_never_registers_fails_loud() {
@@ -507,7 +552,7 @@ test_conflicting_pr_is_exit_5() {
     reset "[]"
     command printf 'CONFLICTING DIRTY\n' >"$SB/state/merge"
     run_cfr
-    assert_exit 5 "$RC" "no run, CONFLICTING: exit 5, not the no-run exit 3"
+    assert_exit 5 "$RC" "no run, CONFLICTING: exit 5, not the no-run exit 6"
     assert_contains "$OUT" "result=conflict" "result=conflict"
     assert_contains "$OUT" "conflicts with base; no CI will run; rebase" "the message names the next action"
     # A narrowed run from before the conflict is not re-run for nothing.
@@ -589,7 +634,7 @@ test_unknown_mergeability_is_not_a_conflict() {
     command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
     run_cfr
     assert_exit 0 "$RC" "UNKNOWN throughout: the full run still decides"
-    # With no run, UNKNOWN gets time to settle before the no-run exit 3...
+    # With no run, UNKNOWN gets time to settle before the no-run exit 6...
     reset "[]"
     command printf '%s\n' "UNKNOWN UNKNOWN" "CONFLICTING DIRTY" >"$SB/state/merge"
     run_cfr --rerun-wait 240
@@ -612,14 +657,25 @@ test_unknown_mergeability_is_not_a_conflict() {
     reset "[]"
     command printf '[%s]\n' "$(run_json 300 completed success pull_request 2026-12-07T11:00:00Z)" >"$SB/state/runs.next"
     view_json completed success 2 >"$SB/state/view.300"
-    run_cfr
+    run_cfr --rerun-wait 240
     assert_exit 0 "$RC" "no run, MERGEABLE, then one registered: its verdict counts"
     assert_contains "$OUT" "run_id=300" "naming the run that registered between the two listings"
+    # ...and when it never becomes clear: only a conflict holds a found run back...
+    local word
+    for word in "UNKNOWN UNKNOWN" ERR; do
+        reset "[]"
+        command printf '%s\n' "$word" >"$SB/state/merge"
+        command printf '[%s]\n' "$(run_json 300 completed success pull_request 2026-12-07T11:00:00Z)" >"$SB/state/runs.next"
+        view_json completed success 2 >"$SB/state/view.300"
+        run_cfr --rerun-wait 240
+        assert_exit 0 "$RC" "no run, mergeability $word throughout, then one registered: its verdict counts"
+        assert_contains "$OUT" "run_id=300" "naming that run ($word)"
+    done
     # ...and that time is bounded.
     reset "[]"
     command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
     run_cfr --rerun-wait 240
-    assert_exit 3 "$RC" "no run, UNKNOWN forever: still exit 3"
+    assert_exit 6 "$RC" "no run, UNKNOWN forever: still exit 6"
     # The date stub adds 60s per call: 240s is 3 polls after the first read.
     # Counting only the 5s sleeps would make it 48.
     assert_equals "4" "$(gh_log | command grep -c mergeable)" "the bound is elapsed time, not summed sleeps"
@@ -632,7 +688,7 @@ test_unknown_mergeability_is_not_a_conflict() {
     reset "[]"
     command printf '%s\n' "UNKNOWN UNKNOWN" "UNKNOWN UNKNOWN" "UNKNOWN UNKNOWN" "CONFLICTING DIRTY" "UNKNOWN UNKNOWN" >"$SB/state/merge"
     run_cfr --rerun-wait 240
-    assert_exit 3 "$RC" "no run, that CONFLICTING not repeated: exit 3"
+    assert_exit 6 "$RC" "no run, that CONFLICTING not repeated: exit 6"
     assert_equals "5" "$(gh_log | command grep -c mergeable)" "one read past the bound, no more"
     # One conflicting read that does not repeat is a stale answer.
     narrowed_then "$(view_json completed success 2)"
@@ -795,7 +851,7 @@ asked_for() { command sed -n 's/^run list --workflow \(.*\) --commit .*/\1/p' "$
 
 test_workflow_is_read_from_the_base_only() {
     need_jq || return 0
-    local SHA none base head
+    local SHA none base head base_no_key
     command rm -rf "$SB/repo"
     command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
     commit_config -
@@ -814,6 +870,11 @@ test_workflow_is_read_from_the_base_only() {
     commit_config 'merge_gate_check: Merge gate'
     run_in_repo "$none" --base "$SHA"
     assert_equals "0 ci.yml" "$RC $(asked_for)" "a file without the key: the default"
+    # The PR sets the key its base lacks (#1644): head and checkout both have it.
+    base_no_key="$SHA"
+    commit_config 'full_run_workflow: trivial.yml'
+    run_in_repo "$SHA" --base "$base_no_key"
+    assert_equals "0 ci.yml" "$RC $(asked_for)" "only the head and the checkout have the key: still the default"
     g update-ref refs/remotes/origin/main "$base"
     g update-ref refs/heads/origin/main "$head"
     g update-ref refs/tags/origin/main "$head"
@@ -893,7 +954,8 @@ run_test test_lost_rerun_race_joins_the_new_attempt "re-run: losing a re-run rac
 run_test test_in_flight_run_is_joined "join: an in-flight run is waited on, not duplicated"
 run_test test_joined_attempt_1_failure_is_rerun "join: a joined attempt-1 failure is re-run"
 run_test test_moved_head_is_exit_4_without_rerun "pin: a moved PR head is exit 4 and re-runs nothing"
-run_test test_no_pull_request_run_fails_loud "pin: no pull_request run on the head is exit 3"
+run_test test_no_pull_request_run_fails_loud "pin: no pull_request run on the head is exit 6"
+run_test test_late_run_is_waited_for "pin: a run that registers late is waited for, within a bound (#1626)"
 run_test test_rerun_that_never_registers_fails_loud "pin: a re-run that never registers is exit 3"
 run_test test_run_for_another_sha_fails_loud "pin: a run for another SHA is exit 3"
 run_test test_still_running_at_the_bound_is_exit_9 "bound: still running at --timeout-min is exit 9 (join and re-run)"

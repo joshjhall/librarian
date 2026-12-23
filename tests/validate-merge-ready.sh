@@ -91,7 +91,7 @@ test_ci_of_previous_head_is_not_ready() {
 
 test_each_failed_half() {
     local r
-    for r in fail pending timeout head-moved; do
+    for r in fail pending timeout head-moved no-run; do
         ci "$r" "$A"
         review true false "$A"
         run --head "$A" --verdict stop
@@ -432,6 +432,8 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/merge-step.md" '`ci-full-run-missing`' "the pre-merge check names the refusal"
     assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing` alone, do the full run' "and it does not loop back to step (g)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
+    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'no run has registered yet: re-invoke it once' "and retries a full run that found no CI run (#1626)"
+    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`6`, or any other exit, drops the PR' "but only once"
     assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base origin/{base}$' "the script, not the caller, reads the workflow name"
     # A PR that supplies the file could excuse its own red check.
     assert_file_contains "$SHIP/ci-monitor-protocol.md" 'git show refs/remotes/origin/{base}:.claude/ci-tiering.yml' "the ignored gate's name comes from the base"
@@ -640,6 +642,8 @@ test_protocol_never_arms_past_the_check() {
     # back to the lock path, whose step 4 pushes.
     step="$(command sed -n '/^1\. \*\*Ask whether the forge serializes/,/^1\. \*\*Take the per-repo/p' "$f")"
     assert_contains "$step" '`gitlab-merge-train` it is a dead-end' "a failed train arm never reaches the rebase push"
+    # So the fallback must name the one queue it is for (#1620).
+    assert_contains "$step" 'reads back `armed=false` on `github-merge-queue`' "only a failed GitHub arm falls back to the lock path"
 }
 
 test_protocol_starts_the_review_without_waiting() {

@@ -189,8 +189,9 @@ of it. Leave them open, and report each with the reason.
    is still running, which is not a failure: hold the PR, land the others, and
    wait again on the next re-poll. If nothing else is left to land, report it as
    still pending. Exit `5` of either script means the PR conflicts with its base
-   and no CI will run: rebase it (Phase R), then start over on the new head. Any other
-   exit drops the PR with its message.
+   and no CI will run: rebase it (Phase R), then start over on the new head. Exit `6`
+   of `ci-full-run.sh` means no run has registered yet: re-invoke it once. A second
+   `6`, or any other exit, drops the PR with its message.
 
 1. **Check both on that head.** Read the review again first: the golem may have
    started another cycle during the CI wait. Use only what this second read
