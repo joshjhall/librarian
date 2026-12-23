@@ -38,7 +38,10 @@ unset LIBRARIAN_PREPUSH_SLOTS LIBRARIAN_PREPUSH_SLOT_WAIT LIBRARIAN_PREPUSH_SLOT
 
 SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/prepush-slots-test.XXXXXX")"
 HELPERS=""
+HELD="" # a stub suite that runs until it is signalled
 cleanup() {
+    # TERM, so that the stub ends its sleep too. Its hook then ends by itself.
+    [ -z "$HELD" ] || kill -TERM "$HELD" 2>/dev/null || :
     # shellcheck disable=SC2086  # a list of pids
     [ -z "$HELPERS" ] || { kill -KILL $HELPERS && wait $HELPERS; } 2>/dev/null || :
     command rm -rf "$SANDBOX"
@@ -164,6 +167,7 @@ test_a_killed_push_frees_its_slot() {
         i=$((i + 1))
     done
     suite="$(command cat "$RUNS/stub-pid")"
+    HELD="$suite"
     assert_equals "$hook" "$(command readlink "$D/slot.0")" "the running push holds the slot"
     kill -KILL "$hook"
     wait "$hook" 2>/dev/null || :
@@ -180,6 +184,7 @@ test_a_killed_push_frees_its_slot() {
         command sleep 0.1
         i=$((i + 1))
     done
+    HELD=""
     out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)"
     assert_contains "$out" "reclaimed a pre-push slot left by pid $hook" "once the suite has ended it is reclaimed"
     assert_not_contains "$out" "waiting for" "without waiting"
@@ -304,6 +309,7 @@ held_push() {
         i=$((i + 1))
     done
     SUITE="$(command cat "$RUNS/stub-pid")"
+    HELD="$SUITE"
     assert_equals "$HOOK" "$(command readlink "$D/slot.0")" "the running push holds the slot"
 }
 
@@ -334,6 +340,7 @@ test_ctrl_c_ends_the_suite_and_frees_the_slot() {
     # TERM, so that the stub ends its sleep too.
     kill -TERM "$SUITE" 2>/dev/null || :
     wait "$HOOK" 2>/dev/null || :
+    HELD=""
     assert_equals "yes" "$ended" "the suite got the signal"
     assert_equals "" "$(command ls -A "$D")" "and the slot is free"
 }
@@ -350,6 +357,7 @@ test_a_terminated_push_keeps_its_slot_while_its_suite_runs() {
     assert_equals "$HOOK" "$(command readlink "$D/slot.0")" "so the slot is still held"
     kill -TERM "$SUITE"
     assert_true "gone $SUITE" "the suite ends"
+    HELD=""
     out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)"
     assert_contains "$out" "reclaimed a pre-push slot left by pid $HOOK" "and the next push takes the slot"
     assert_equals "" "$(command ls -A "$D")" "leaving nothing behind"
