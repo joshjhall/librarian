@@ -1,0 +1,542 @@
+"""Unit tests for plugins/workflow/scripts/tracks.py, the CLI (#1647).
+
+The placement and rebalance rules are tested in test_tracks_plan.py. These cases
+cover what the CLI adds: what it writes, what it refuses, and its exit codes.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+
+import pytest
+from conftest import load_tool
+
+tracks = load_tool("plugins/workflow/scripts/tracks.py")
+
+BASE = {
+    "tracks": [
+        {"lane": 0, "issues": [1, 2, 3, 4, 5, 6], "head": 1, "dispatched": True},
+        {"lane": 1, "issues": [10, 11], "head": 10, "dispatched": True},
+    ],
+    "rationale": ["composed"],
+}
+
+
+class Plan:
+    """A status dir holding one plan, and a way to run the CLI on it."""
+
+    def __init__(self, tmp_path, run_main):
+        self.dir = tmp_path / "status"
+        self.dir.mkdir()
+        self.path = self.dir / "tracks.json"
+        self.seen = self.dir / ".followup-seen"
+        self.meta = tmp_path / "meta.json"
+        self._run_main = run_main
+        self.write(BASE)
+        self.issues()
+
+    def write(self, doc):
+        self.path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def issues(self, prs=None, **fields):
+        """Issues 1-29, open and small; ``i9={...}`` overrides one of them."""
+        found = {
+            str(n): {"state": "open", "labels": ["effort/small"], "body": ""}
+            for n in range(1, 30)
+        }
+        for name, change in fields.items():
+            found[name[1:]].update(change)
+        doc = {"issues": found, "prs": prs or {}}
+        self.meta.write_text(json.dumps(doc), encoding="utf-8")
+
+    def run(self, *argv, meta=True):
+        flags = ["--status-dir", str(self.dir)]
+        if meta:
+            flags += ["--meta", str(self.meta)]
+        return self._run_main(tracks, [*flags, *[str(a) for a in argv]])
+
+    @property
+    def doc(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def lane(self, number):
+        return next(t for t in self.doc["tracks"] if t["lane"] == number)
+
+
+@pytest.fixture
+def plan(tmp_path, run_main):
+    return Plan(tmp_path, run_main)
+
+
+@pytest.fixture
+def unchanged(plan):
+    """Fail the test if it changed a byte of the plan."""
+    before = plan.path.read_bytes()
+    yield plan
+    assert plan.path.read_bytes() == before
+
+
+def drain_lane_1(plan):
+    doc = plan.doc
+    doc["tracks"][1]["issues"] = [10]
+    plan.write(doc)
+
+
+# --- every write ---------------------------------------------------------------
+
+
+def test_each_write_appends_one_dated_line(plan):
+    assert plan.run("note", "  operator:\n lane 1   first ")[0] == 0
+    first, line = plan.doc["rationale"]
+    assert first == "composed"
+    stamp = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+    assert re.fullmatch(rf"{stamp} tracks\.sh note: operator: lane 1 first", line)
+    assert line.startswith(plan.doc["updated"])
+
+
+WRITES = [
+    ("note", "x"),
+    ("place", 9, "--lane", 1),
+    ("advance", 0, 2),
+    ("batch", 2, 3),
+    ("policy", "add", "--on-drain", 1, "--from", 0, "--issues", 6),
+    ("rebalance", "--apply"),
+    ("suggest-split", "--apply"),
+    ("status",),
+]
+
+
+@pytest.mark.parametrize("argv", WRITES, ids=lambda a: " ".join(map(str, a[:2])))
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("{ nope", "not valid JSON"),
+        ('{"tracks": [{"lane": 0, "issues": []}]}', "at least 1 item"),
+        ('{"tracks": [{"lane": 0, "issues": [1], "head": 2}]}', "head #2"),
+    ],
+)
+def test_malformed_plan_is_exit_3_and_untouched(plan, argv, text, message):
+    plan.path.write_text(text, encoding="utf-8")
+    rc, _, err = plan.run(*argv)
+    assert rc == 3
+    assert message in err
+    assert plan.path.read_text(encoding="utf-8") == text
+    assert not plan.seen.exists()
+
+
+def test_missing_plan_and_metadata(plan):
+    plan.meta.unlink()
+    assert plan.run("status")[0] == 4
+    plan.path.unlink()
+    rc, _, err = plan.run("status")
+    assert rc == 3
+    assert "/workflow:orchestrate tracks" in err
+
+
+def test_a_held_lock_refuses_writes_but_not_reads(unchanged):
+    with tracks.ts.locked(unchanged.dir):
+        assert unchanged.run("note", "x")[0] == 3
+        assert unchanged.run("status")[0] == 0
+        assert unchanged.run("rebalance")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        (),
+        ("place", 9),
+        ("place", "x", "--lane", 1),
+        ("place", 0, "--lane", 1),
+        ("place", 9, "--lane", 1, "--after", 2),
+        ("place", 9, "--lane", 1, "--source", 2),
+        ("batch", 2),
+        ("advance", 0),
+        ("rebalance", "--tolerance", "-1"),
+        ("policy",),
+    ],
+)
+def test_usage_errors_are_exit_2(unchanged, argv):
+    assert unchanged.run(*argv)[0] == 2
+
+
+# --- init ----------------------------------------------------------------------
+
+
+def test_init_from_file_and_stdin(plan, tmp_path, monkeypatch):
+    composition = tmp_path / "composed.json"
+    composition.write_text(json.dumps(BASE), encoding="utf-8")
+    plan.path.unlink()
+    assert plan.run("init", "--from", composition)[:2] == (
+        0,
+        "result=written\nlanes=2\n",
+    )
+    assert plan.doc["tracks"] == BASE["tracks"]
+    assert "init: 2 lane(s)" in plan.doc["rationale"][-1]
+
+    plan.path.unlink()
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(BASE)))
+    assert plan.run("init", "--from", "-")[0] == 0
+    assert plan.doc["tracks"] == BASE["tracks"]
+
+
+def test_init_replaces_only_when_told_and_keeps_a_backup(plan, tmp_path):
+    before = plan.path.read_bytes()
+    composition = tmp_path / "composed.json"
+    composition.write_text('{"tracks": [{"lane": 0, "issues": [7]}]}', "utf-8")
+    rc, _, err = plan.run("init", "--from", composition)
+    assert rc == 1
+    assert "--replace" in err
+    assert plan.path.read_bytes() == before
+
+    rc, out, _ = plan.run("init", "--from", composition, "--replace")
+    assert rc == 0
+    (backup,) = plan.dir.glob("tracks.json.bak-*")
+    assert f"backup={backup}" in out
+    assert backup.read_bytes() == before
+    assert plan.lane(0)["issues"] == [7]
+
+
+def test_init_refuses_a_malformed_composition(unchanged, tmp_path):
+    composition = tmp_path / "composed.json"
+    composition.write_text('{"tracks": [{"lane": 0}]}', encoding="utf-8")
+    rc, _, err = unchanged.run("init", "--from", composition, "--replace")
+    assert rc == 3
+    assert "missing 'issues'" in err
+    assert unchanged.run("init", "--from", tmp_path / "absent")[0] == 3
+    assert not list(unchanged.dir.glob("*.bak-*"))
+
+
+# --- place ---------------------------------------------------------------------
+
+
+def test_place_after_source_records_everything(plan):
+    plan.issues(i9={"body": "Follow-up of #2"})
+    rc, out, _ = plan.run("place", "#9", "--after-source")
+    assert rc == 0
+    assert out.splitlines()[:4] == ["result=placed", "issue=9", "lane=0", "position=2"]
+    assert plan.lane(0)["issues"] == [1, 2, 9, 3, 4, 5, 6]
+    assert plan.doc["lineage"] == {"9": 2}
+    assert plan.seen.read_text() == "9\n"
+    assert "place: #9 placed on lane 0 (follow-up of #2" in plan.doc["rationale"][-1]
+
+
+def test_place_source_argument(plan):
+    assert plan.run("place", 9, "--after-source", "--source", 10)[0] == 0
+    assert plan.lane(1)["issues"] == [10, 9, 11]
+    assert plan.doc["lineage"] == {"9": 10}
+
+
+def test_place_again_is_unchanged_and_repairs_followup_seen(unchanged):
+    rc, out, _ = unchanged.run("place", 3, "--after-source")
+    assert (rc, out) == (0, "result=unchanged\nissue=3\nlane=0\n")
+    assert unchanged.seen.read_text() == "3\n"
+    unchanged.run("place", 3, "--after-source")
+    assert unchanged.seen.read_text() == "3\n"
+
+
+def test_operator_placement_moves_a_queued_issue(plan):
+    rc, out, _ = plan.run("place", 6, "--after", 2)
+    assert rc == 0
+    assert "result=moved" in out
+    assert plan.lane(0)["issues"] == [1, 2, 6, 3, 4, 5]
+    assert plan.run("place", 6, "--lane", 1)[0] == 0
+    assert plan.lane(0)["issues"] == [1, 2, 3, 4, 5]
+    assert plan.lane(1)["issues"] == [10, 11, 6]
+
+
+def test_moving_a_pending_lanes_head_promotes_the_next_issue(plan):
+    doc = plan.doc
+    doc["tracks"][1]["dispatched"] = False
+    plan.write(doc)
+    assert plan.run("place", 10, "--lane", 0)[0] == 0
+    assert plan.lane(1)["issues"] == [11]
+    assert plan.lane(1)["head"] == 11
+    rc, _, err = plan.run("place", 11, "--lane", 0)
+    assert rc == 1
+    assert "only issue" in err
+    assert plan.lane(1)["issues"] == [11]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        ((9, "--after-source"), "#9 is closed"),
+        ((1, "--lane", 1), "already dispatched"),
+        ((3, "--after", 3), "after itself"),
+        ((8, "--after", 7), "#7 is in no lane"),
+        ((8, "--lane", 5), "no lane 5"),
+    ],
+)
+def test_place_refusals(unchanged, argv, message):
+    unchanged.issues(i9={"state": "closed"})
+    rc, _, err = unchanged.run("place", *argv)
+    assert rc == 1
+    assert message in err
+    assert not unchanged.seen.exists()
+
+
+# --- advance -------------------------------------------------------------------
+
+
+def test_advance_sets_head_and_marks_the_lane_dispatched(plan):
+    doc = plan.doc
+    doc["tracks"][0]["dispatched"] = False
+    plan.write(doc)
+    assert plan.run("advance", 0, 1)[0] == 0
+    assert plan.lane(0)["dispatched"] is True
+    rc, out, _ = plan.run("advance", 0, 2)
+    assert (rc, out) == (0, "result=advanced\nlane=0\nhead=2\nskipped=none\n")
+    assert plan.lane(0)["head"] == 2
+    before = plan.path.read_bytes()
+    assert plan.run("advance", 0, 2)[1].startswith("result=unchanged")
+    assert plan.path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("lane", "issue", "message"),
+    [
+        (0, 11, "#11 is not in lane 0"),
+        (0, 7, "batched under #3"),
+        (0, 4, "skip #3"),
+        (0, 1, "behind lane 0's head #2"),
+        (7, 1, "no lane 7"),
+    ],
+)
+def test_advance_refusals(plan, lane, issue, message):
+    doc = plan.doc
+    doc["tracks"][0]["head"] = 2
+    doc["batches"] = {"3": [3, 7]}
+    plan.write(doc)
+    before = plan.path.read_bytes()
+    rc, _, err = plan.run("advance", lane, issue)
+    assert rc == 1
+    assert message in err
+    assert plan.path.read_bytes() == before
+
+
+def test_advance_force_says_what_it_skipped(plan):
+    assert plan.run("advance", 0, 3, "--force")[0] == 0
+    assert "(forced, skipping #2)" in plan.doc["rationale"][-1]
+    assert plan.run("advance", 0, 2, "--force")[0] == 0
+    assert plan.lane(0)["head"] == 2
+
+
+# --- batch ---------------------------------------------------------------------
+
+
+def test_batch_drops_members_from_their_lanes(plan):
+    rc, out, _ = plan.run("batch", 2, 4, 11, 9, 4)
+    assert rc == 0
+    assert "members=#2, #4, #11, #9" in out
+    assert plan.doc["batches"] == {"2": [2, 4, 11, 9]}
+    assert plan.lane(0)["issues"] == [1, 2, 3, 5, 6]
+    assert plan.lane(1)["issues"] == [10]
+    before = plan.path.read_bytes()
+    assert "result=unchanged" in plan.run("batch", 2, 4)[1]
+    assert plan.path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        ((2, 2), "member besides its anchor"),
+        ((9, 3), "#9 is in no lane"),
+        ((1, 3), "anchor #1 was already dispatched"),
+        ((2, 10), "#10 was already dispatched"),
+        ((2, 7), "already in another batch"),
+        ((2, 3), "already in another batch"),
+    ],
+)
+def test_batch_refusals(plan, argv, message):
+    doc = plan.doc
+    doc["batches"] = {"3": [3, 7]}
+    plan.write(doc)
+    before = plan.path.read_bytes()
+    rc, _, err = plan.run("batch", *argv)
+    assert rc == 1
+    assert message in err
+    assert plan.path.read_bytes() == before
+
+
+def test_batch_comment_failure_keeps_the_batch_and_can_be_retried(plan, monkeypatch):
+    posted = []
+
+    def broken(self, number, body):
+        raise tracks.tm.MetaError("gh: offline")
+
+    monkeypatch.setattr(tracks.tm.GitHub, "comment", broken)
+    rc, _, err = plan.run("batch", 2, 3, "--comment")
+    assert rc == 4
+    assert "the batch is recorded" in err
+    assert plan.doc["batches"] == {"2": [2, 3]}
+
+    monkeypatch.setattr(
+        tracks.tm.GitHub, "comment", lambda self, n, body: posted.append((n, body))
+    )
+    before = plan.path.read_bytes()
+    rc, out, _ = plan.run("batch", 2, 3, "--comment")
+    assert rc == 0
+    assert "comment=posted" in out
+    assert plan.path.read_bytes() == before
+    ((number, body),) = posted
+    assert number == 2
+    assert "also resolves #3 in the same PR" in body
+
+
+# --- status --------------------------------------------------------------------
+
+
+def test_status_weighs_by_effort_and_skips_closed_issues(unchanged):
+    unchanged.issues(
+        i2={"labels": ["effort/large"]}, i3={"labels": []}, i4={"state": "closed"}
+    )
+    rc, out, _ = unchanged.run("status", "--json")
+    report = json.loads(out)
+    lane = report["lanes"][0]
+    assert rc == 0
+    assert (lane["head"], lane["head_state"]) == (1, "in-flight")
+    assert lane["remaining"] == [2, 3, 5, 6]
+    assert lane["remaining_weight"] == 8 + 4 + 2 + 2
+    assert lane["unlabelled"] == [3]
+    assert (report["total_count"], report["total_weight"]) == (5, 18)
+    text = unchanged.run("status")[1]
+    assert "lane 0: head #1 (in-flight), 4 left, weight 16: #2, #3, #5, #6" in text
+    assert "no effort label, counted as medium: #3" in text
+
+
+def test_status_head_states(plan):
+    plan.issues(i10={"state": "closed"})
+    doc = plan.doc
+    doc["tracks"][0]["dispatched"] = False
+    plan.write(doc)
+    rows = json.loads(plan.run("status", "--json")[1])["lanes"]
+    assert [r["head_state"] for r in rows] == ["pending", "done"]
+    assert rows[0]["remaining_count"] == 6
+
+
+# --- rebalance and policies ----------------------------------------------------
+
+
+def test_rebalance_proposes_without_writing_then_applies(plan):
+    drain_lane_1(plan)
+    before = plan.path.read_bytes()
+    rc, proposal, _ = plan.run("rebalance")
+    assert rc == 0
+    assert "move=#5, #6 lane 0 -> lane 1" in proposal
+    assert proposal.endswith("result=proposed\n")
+    assert plan.path.read_bytes() == before
+    assert not (plan.dir / ".tracks.lock").exists()
+
+    applied = plan.run("rebalance", "--apply")[1]
+    assert applied == proposal.replace("result=proposed", "result=applied")
+    assert plan.lane(0)["issues"] == [1, 2, 3, 4]
+    assert plan.lane(1)["issues"] == [10, 5, 6]
+    assert "rebalance: #5, #6 lane 0 -> 1" in plan.doc["rationale"][-1]
+
+
+def test_rebalance_with_nothing_to_do_does_not_write(unchanged):
+    rc, out, _ = unchanged.run("rebalance", "--apply")
+    assert (rc, out) == (0, "note=no lane has drained\nresult=none\n")
+
+
+def test_policy_is_applied_once(plan):
+    add = ("policy", "add", "--on-drain", "1", "--from", 0, "--issues", "6,#3")
+    assert plan.run(*add, "--note", "operator")[1] == "result=added\npolicy=1\n"
+    listing = plan.run("policy", "list")[1]
+    assert "when lane 1 drains, move #6, #3 from lane 0 [waiting] - operator" in listing
+    assert "policies waiting: 1" in plan.run("status")[1]
+    drain_lane_1(plan)
+    out = plan.run("rebalance", "--apply")[1]
+    assert "reason=policy 1" in out
+    assert plan.lane(1)["issues"] == [10, 3, 6]
+    assert "applied" in json.loads(plan.run("policy", "list", "--json")[1])[0]
+    assert json.loads(plan.run("status", "--json")[1])["policies_waiting"] == []
+
+
+def test_blocked_policy_writes_nothing(plan):
+    plan.run("policy", "add", "--on-drain", 1, "--from", 0, "--issues", 6)
+    drain_lane_1(plan)
+    plan.issues(i6={"body": "Depends on #2"})
+    before = plan.path.read_bytes()
+    rc, out, _ = plan.run("rebalance", "--apply")
+    assert rc == 0
+    assert "note=policy 1 blocked: #6 depends on #2" in out
+    assert out.endswith("result=blocked\n")
+    assert plan.path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (("add", "--on-drain", 0, "--from", 0, "--issues", 6), "from itself"),
+        (("add", "--on-drain", 1, "--from", 0, "--issues", 1), "#1 is not queued"),
+        (("add", "--on-drain", 1, "--from", 4, "--issues", 6), "no lane 4"),
+        (("rm", 3), "no policy 3"),
+    ],
+)
+def test_policy_refusals(unchanged, argv, message):
+    rc, _, err = unchanged.run("policy", *argv)
+    assert rc == 1
+    assert message in err
+
+
+def test_policy_rm(plan):
+    for issue in (5, 6):
+        plan.run("policy", "add", "--on-drain", 1, "--from", 0, "--issues", issue)
+    assert plan.run("policy", "rm", 1)[0] == 0
+    assert [p["id"] for p in plan.doc["policies"]] == [2]
+
+
+# --- suggest-split -------------------------------------------------------------
+
+
+def test_suggest_split_only_writes_with_apply(plan):
+    alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
+    plan.issues(i4=alike, i5=alike)
+    before = plan.path.read_bytes()
+    rc, out, _ = plan.run("suggest-split")
+    assert rc == 0
+    assert out == "split=#4, #5\nweight=16\ncomponents=component/x\nresult=proposed\n"
+    assert plan.path.read_bytes() == before
+
+    assert "lane=2\nresult=applied" in plan.run("suggest-split", "--apply")[1]
+    assert plan.lane(2) == {"lane": 2, "dispatched": False, "issues": [4, 5]}
+    assert plan.lane(0)["issues"] == [1, 2, 3, 6]
+
+
+def test_suggest_split_collision_is_explained_and_not_applied(unchanged):
+    alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
+    unchanged.issues(prs={"10": ["plugins/a/x.sh"]}, i4=alike, i5=alike)
+    rc, out, _ = unchanged.run("suggest-split", "--apply")
+    assert rc == 0
+    assert "overlaps lane 1's in-flight #10" in out
+    assert out.endswith("result=none\n")
+
+
+# --- metadata from the forge ---------------------------------------------------
+
+
+def test_metadata_is_asked_for_what_the_command_needs(plan, monkeypatch):
+    asked = []
+
+    def fetch(forge, numbers, heads):
+        asked.append((sorted(numbers), sorted(heads)))
+        found = {n: tracks.tm.make_issue(n, "open", [], "") for n in numbers}
+        return tracks.tm.Meta(issues=found)
+
+    monkeypatch.setattr(tracks.tm, "fetch", fetch)
+    plan.run("place", 9, "--lane", 1, meta=False)
+    assert asked == [([9], [])]
+    asked.clear()
+    plan.run("place", 8, "--after-source", meta=False)
+    assert asked == [([1, 2, 3, 4, 5, 6, 9, 10, 11], [1, 10]), ([8], [])]
+    assert plan.lane(1)["issues"] == [10, 11, 9, 8]
+
+
+def test_forge_choice(tmp_path):
+    for name, kind in (("gh", tracks.tm.GitHub), ("glab", tracks.tm.GitLab)):
+        argv = ["--status-dir", str(tmp_path), "--forge", name, "status"]
+        args = tracks.build_parser().parse_args(argv)
+        assert isinstance(tracks.Tool(args).forge, kind)

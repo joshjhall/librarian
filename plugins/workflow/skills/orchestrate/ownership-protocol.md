@@ -44,8 +44,8 @@ same stamps onto its line, so a pasted runbook lane is owned too.
 The status cache `.worktrees/.status/golem-N.json` carries `"orchestrator"`
 too. Write it at dispatch (`dispatch-protocol.md` § Label + cache). It is the
 fallback when no tmux session carries the option, for example a container golem
-or a session that is already gone. A `--runbook` plan records its owner as
-`orchestrator` in `tracks.json`. Launch a hand-run lane with
+or a session that is already gone. A `--runbook` plan carries its owner as
+`orchestrator`, set in the composition given to `tracks.sh init`. Launch a hand-run lane with
 `GOLEM_ORCHESTRATOR` set to that value.
 
 A golem with neither stamp reads as **`owner: unknown`**: a legacy golem

@@ -55,6 +55,8 @@ merge anything a golem leaves for them.
 - `ownership-protocol.md` — which golems are yours, the owner guard on every
   write, and the human-approved `--cross-owner` override (#1360)
 - `pool-train-protocol.md` — Phase P (worker pool) full step-by-step protocol
+- `tracks-cli.md` — `tracks.sh`, the only way to change the track plan: placing
+  follow-ups, advancing heads, batches, policies, rebalance, new lanes
 - `train-protocol.md` — Phase T (integration train) full step-by-step protocol
 - `merge-protocol.md` — cross-PR rebase conflict classification + test-runner
   detection + integration-train sequencing/CI-subset policy (all LIVE)
@@ -105,9 +107,10 @@ refill loop advances on each Phase M sweep (no daemon) via `workflow.js`
 (`mode: "pool"`); live controls (`pool <N>`/`drain`/`pause`/`resume`) flip
 `pool.json` for the next sweep. When **tracks** are active (composed via
 `/workflow:orchestrate tracks`), refill is **lane-aware**: a freed slot pulls its own
-track's next queued issue and only falls back to the global collision-aware pick
-once that track is exhausted — see `pool-train-protocol.md` § Lane-aware serial
-refill.
+track's next queued issue. A drained track is first offered another lane's tail
+(`tracks.sh rebalance`), and only then falls back to the global collision-aware
+pick — see `pool-train-protocol.md` § Lane-aware serial refill. `scripts/tracks.sh`
+is the **only** writer of the plan; never edit it by hand (`tracks-cli.md`).
 
 ## Phase M — Monitor
 

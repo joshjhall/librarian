@@ -1,0 +1,365 @@
+"""tracks_meta — the issue facts tracks.py plans with (#1647).
+
+One `Issue` per number: effort, labels, state, the paths its body
+names, the issues it depends on, and the issue it is a follow-up of. For an
+in-flight lane head, also the files its open PR/MR changes.
+
+GitHub is read with one GraphQL query per CHUNK issues, so the call count does
+not grow with the queue. GitLab is read with one `issues?iids[]=` call per CHUNK
+plus the MR lookups. `--meta FILE` replaces both for an offline run:
+
+  {"issues": {"12": {"state": "open", "labels": ["effort/small"], "body": ""}},
+   "prs": {"12": ["plugins/x.sh"]}}
+
+An issue the forge does not return is an error, never a guess: a missing weight
+or a missed dependency would move the wrong work.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from urllib.parse import quote
+
+CHUNK = 50
+CALL_TIMEOUT = 60
+
+EFFORT_WEIGHT = {"trivial": 1, "small": 2, "medium": 4, "large": 8}
+# An unlabelled issue counts as medium, so unknown work is not read as free.
+DEFAULT_WEIGHT = EFFORT_WEIGHT["medium"]
+
+_DEP = re.compile(r"\b(?:blocked[ -]by|depends[ -]on):?((?:[\s,]|and\b|#\d+)+)", re.I)
+# In order of how clearly the phrase names a source. `Refs` is last because it is
+# also used for loose cross-references.
+_SOURCE = [
+    re.compile(r"\bfollow-?\s?up\s+(?:of|to|from)\s+(?:PR\s+)?#(\d+)", re.I),
+    re.compile(r"\bdeferred\s+from\s+(?:PR\s+)?#(\d+)", re.I),
+    re.compile(r"\bfound\s+(?:in|on|by|while|during)\b[^.\n#]{0,60}#(\d+)", re.I),
+    re.compile(r"\brefs:?\s+(?:PR\s+)?#(\d+)", re.I),
+]
+_URL = re.compile(r"\w+://\S+")
+_EXT = "sh|py|js|mjs|cjs|ts|tsx|jsx|md|yml|yaml|json|jsonl|toml|css|html|rs|go|rb|swift"
+_PATH = re.compile(
+    rf"(?<![\w./-])(?:[\w.-]+/)+(?:[\w.-]*\w)?|(?<![\w./-])[\w.-]*\w\.(?:{_EXT})\b"
+)
+
+
+class MetaError(Exception):
+    """Issue metadata is unavailable or unreadable: exit 4."""
+
+
+@dataclass(frozen=True)
+class Issue:
+    number: int
+    state: str = "open"
+    labels: frozenset[str] = frozenset()
+    paths: frozenset[str] = frozenset()
+    deps: frozenset[int] = frozenset()
+    source: int | None = None
+
+    @property
+    def closed(self) -> bool:
+        return self.state == "closed"
+
+    @property
+    def effort(self) -> str | None:
+        for name in EFFORT_WEIGHT:
+            if f"effort/{name}" in self.labels:
+                return name
+        return None
+
+    @property
+    def weight(self) -> int:
+        return EFFORT_WEIGHT.get(self.effort or "", DEFAULT_WEIGHT)
+
+    @property
+    def components(self) -> frozenset[str]:
+        return frozenset(n for n in self.labels if n.startswith("component/"))
+
+
+@dataclass
+class Meta:
+    issues: dict[int, Issue] = field(default_factory=dict)
+    prs: dict[int, frozenset[str]] = field(default_factory=dict)
+
+    def get(self, number: int) -> Issue:
+        if number not in self.issues:
+            raise MetaError(f"no metadata for #{number}")
+        return self.issues[number]
+
+
+def body_paths(body: str) -> frozenset[str]:
+    """Repo paths the body names: `dir/`, `dir/file`, or a bare `file.ext`."""
+    found = set()
+    for token in _PATH.findall(_URL.sub(" ", body)):
+        token = token.removeprefix("./")
+        # Prose such as `and/or` is not a path: require a file extension, or a
+        # trailing slash marking a directory.
+        # `plugins/` alone would overlap nearly every issue, so a directory needs
+        # two levels to say anything.
+        deep = token.endswith("/") and token.count("/") > 1
+        if deep or re.search(rf"\.(?:{_EXT})$", token):
+            found.add(token)
+    return frozenset(found)
+
+
+def body_deps(body: str) -> frozenset[int]:
+    return frozenset(
+        int(n) for run in _DEP.findall(body) for n in re.findall(r"#(\d+)", run)
+    )
+
+
+def body_source(body: str) -> int | None:
+    for pattern in _SOURCE:
+        match = pattern.search(body)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def make_issue(number: int, state: str, labels: list[str], body: str) -> Issue:
+    return Issue(
+        number=number,
+        state="closed" if state.lower() in ("closed", "merged") else "open",
+        labels=frozenset(labels),
+        paths=body_paths(body),
+        deps=body_deps(body) - {number},
+        source=body_source(body),
+    )
+
+
+def _same(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    short, long = sorted((a, b), key=len)
+    if short.endswith("/"):
+        return long.startswith(short) or f"/{short}" in f"/{long}"
+    return long.endswith(f"/{short}")
+
+
+def overlap(a: frozenset[str], b: frozenset[str]) -> int:
+    """How many of ``a``'s paths touch ``b``.
+
+    A body often names a file without its directory, so `x.sh` matches
+    `dir/x.sh`, and `dir/` matches everything below it.
+    """
+    return sum(1 for p in a if any(_same(p, q) for q in b))
+
+
+def from_file(path: Path) -> Meta:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        meta = Meta()
+        for key, item in raw.get("issues", {}).items():
+            meta.issues[int(key)] = make_issue(
+                int(key),
+                item.get("state", "open"),
+                list(item.get("labels", [])),
+                item.get("body", ""),
+            )
+        for key, files in raw.get("prs", {}).items():
+            meta.prs[int(key)] = frozenset(files)
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise MetaError(f"cannot read --meta {path}: {exc}") from exc
+    return meta
+
+
+def run(argv: list[str], partial: bool = False) -> str:
+    """One bounded forge call. Any failure is loud, with the tool's own words.
+
+    ``partial`` accepts a non-zero exit that still printed something: gh does
+    that when one GraphQL alias of many resolves to nothing.
+    """
+    try:
+        done = subprocess.run(
+            argv, capture_output=True, text=True, timeout=CALL_TIMEOUT, check=False
+        )
+    except FileNotFoundError as exc:
+        raise MetaError(f"{argv[0]} not found on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise MetaError(f"{argv[0]} gave no answer in {CALL_TIMEOUT}s") from exc
+    if done.returncode != 0 and not (partial and done.stdout.strip()):
+        why = done.stderr.strip() or done.stdout.strip() or "(no output)"
+        raise MetaError(f"{argv[0]} exited {done.returncode}: {why[:400]}")
+    return done.stdout
+
+
+def call_json(argv: list[str], partial: bool = False) -> object:
+    out = run(argv, partial)
+    try:
+        return json.loads(out)
+    except ValueError as exc:
+        raise MetaError(f"{argv[0]} did not answer with JSON: {out[:200]}") from exc
+
+
+class GitHub:
+    """Reads through `gh api graphql`; `{owner}`/`{repo}` are filled in by gh."""
+
+    def __init__(self, branch_prefix: str) -> None:
+        self.prefix = branch_prefix
+
+    def _query(self, fields: str, partial: bool = False) -> dict:
+        query = (
+            "query($owner:String!,$repo:String!)"
+            "{repository(owner:$owner,name:$repo){" + fields + "}}"
+        )
+        argv = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}"]
+        data = call_json([*argv, "-f", f"query={query}"], partial)
+        repo = (data.get("data") or {}).get("repository")
+        if repo is None:
+            raise MetaError(f"gh answered without repository data: {str(data)[:200]}")
+        return repo
+
+    def issues(self, numbers: list[int]) -> dict[int, Issue]:
+        found = {}
+        for at in range(0, len(numbers), CHUNK):
+            repo = self._query(
+                " ".join(
+                    f"i{n}:issue(number:{n})"
+                    "{state body labels(first:50){nodes{name}}}"
+                    for n in numbers[at : at + CHUNK]
+                )
+            )
+            for n in numbers[at : at + CHUNK]:
+                item = repo.get(f"i{n}")
+                if item is None:
+                    raise MetaError(f"the forge has no issue #{n}")
+                labels = [node["name"] for node in item["labels"]["nodes"]]
+                found[n] = make_issue(n, item["state"], labels, item["body"] or "")
+        return found
+
+    def open_pr_files(self, number: int) -> frozenset[str] | None:
+        """Files of the open PR on the issue's branch, or None without one."""
+        branch = json.dumps(f"{self.prefix}{number}")
+        files: set[str] = set()
+        after = ""
+        while True:
+            repo = self._query(
+                f"pullRequests(headRefName:{branch},states:OPEN,first:1)"
+                f"{{nodes{{files(first:100{after}){{pageInfo{{hasNextPage endCursor}}"
+                "nodes{path}}}}"
+            )
+            nodes = repo["pullRequests"]["nodes"]
+            if not nodes:
+                return None
+            page = nodes[0]["files"]
+            if page is None:
+                raise MetaError(f"the forge did not list the files of #{number}'s PR")
+            files.update(node["path"] for node in page["nodes"])
+            if not page["pageInfo"]["hasNextPage"]:
+                return frozenset(files)
+            after = f",after:{json.dumps(page['pageInfo']['endCursor'])}"
+
+    def pr_issues(self, numbers: list[int]) -> dict[int, int]:
+        """PR number -> the issue its branch ships, for those that are PRs."""
+        found = {}
+        for at in range(0, len(numbers), CHUNK):
+            repo = self._query(
+                " ".join(
+                    f"n{n}:issueOrPullRequest(number:{n})"
+                    "{... on PullRequest{headRefName}}"
+                    for n in numbers[at : at + CHUNK]
+                ),
+                # A body may cite a number that does not exist; that is no PR.
+                partial=True,
+            )
+            for n in numbers[at : at + CHUNK]:
+                branch = (repo.get(f"n{n}") or {}).get("headRefName", "")
+                issue = branch_issue(branch, self.prefix)
+                if issue is not None:
+                    found[n] = issue
+        return found
+
+    def comment(self, number: int, body: str) -> None:
+        run(["gh", "issue", "comment", str(number), "--body", body])
+
+
+class GitLab:
+    """Reads through `glab api`; `:id` is the current project."""
+
+    def __init__(self, branch_prefix: str) -> None:
+        self.prefix = branch_prefix
+
+    def issues(self, numbers: list[int]) -> dict[int, Issue]:
+        found = {}
+        for at in range(0, len(numbers), CHUNK):
+            chunk = numbers[at : at + CHUNK]
+            query = "&".join(f"iids[]={n}" for n in chunk)
+            rows = call_json(
+                ["glab", "api", f"projects/:id/issues?per_page=100&{query}"]
+            )
+            for item in rows:
+                # Scoped labels are spelled `effort::small` on GitLab.
+                labels = [name.replace("::", "/") for name in item["labels"]]
+                n = item["iid"]
+                found[n] = make_issue(
+                    n, item["state"], labels, item["description"] or ""
+                )
+            for n in chunk:
+                if n not in found:
+                    raise MetaError(f"the forge has no issue #{n}")
+        return found
+
+    def open_pr_files(self, number: int) -> frozenset[str] | None:
+        branch = quote(f"{self.prefix}{number}", safe="")
+        rows = call_json(
+            [
+                "glab",
+                "api",
+                f"projects/:id/merge_requests?state=opened&source_branch={branch}",
+            ]
+        )
+        if not rows:
+            return None
+        files: set[str] = set()
+        page = 1
+        while True:
+            diffs = call_json(
+                [
+                    "glab",
+                    "api",
+                    f"projects/:id/merge_requests/{rows[0]['iid']}/diffs"
+                    f"?per_page=100&page={page}",
+                ]
+            )
+            files.update(d["new_path"] for d in diffs)
+            if len(diffs) < 100:
+                return frozenset(files)
+            page += 1
+
+    def pr_issues(self, numbers: list[int]) -> dict[int, int]:
+        # GitLab numbers issues and MRs separately, so `#N` is always an issue.
+        return {}
+
+    def comment(self, number: int, body: str) -> None:
+        run(["glab", "issue", "note", str(number), "--message", body])
+
+
+def branch_issue(branch: str, prefix: str) -> int | None:
+    rest = branch.removeprefix(prefix) if branch.startswith(prefix) else ""
+    return int(rest) if rest.isascii() and rest.isdigit() else None
+
+
+def fetch(forge: GitHub | GitLab, numbers: set[int], heads: set[int]) -> Meta:
+    """Metadata for ``numbers``, plus PR files for the open issues in ``heads``."""
+    try:
+        meta = Meta(issues=forge.issues(sorted(numbers | heads)))
+        # "Deferred from PR #N" names a PR; the lanes hold issues.
+        cited = {i.source for i in meta.issues.values() if i.source is not None}
+        shipped = forge.pr_issues(sorted(cited - set(meta.issues)))
+        for n, issue in meta.issues.items():
+            if issue.source in shipped:
+                source = shipped[issue.source]
+                meta.issues[n] = replace(issue, source=None if source == n else source)
+        for head in sorted(heads):
+            if meta.issues[head].closed:
+                continue
+            files = forge.open_pr_files(head)
+            if files is not None:
+                meta.prs[head] = files
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise MetaError(f"unexpected answer from the forge: {exc!r}") from exc
+    return meta
