@@ -120,6 +120,7 @@ reconstruct it afterwards.
 | 2026-12-22 | #1618 | 240202                      | 137            | 5   | state, issue, ship docs, diff       |
 | 2026-12-22 | #1618 | 248185                      | 141            | 5   | state, issue, review docs, delta    |
 | 2026-12-22 | #1618 | 196462                      | 112            | 2   | state, issue, tally, ship skill     |
+| 2026-12-22 | #1618 | 212517                      | 121            | 3   | state, PR, review docs, merge step  |
 
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
