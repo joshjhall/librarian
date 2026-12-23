@@ -158,6 +158,7 @@ run_fragment_test test_repo_config_bare_and_separate_gitdir_on_gitlab "GitLab: b
 run_fragment_test test_conflicting_pr_exits_5 "CONFLICTING PR -> exit 5 after two reads (#1642)"
 run_fragment_test test_unknown_mergeability_keeps_waiting "UNKNOWN mergeability is never a conflict"
 run_fragment_test test_unknown_settles_into_conflict "UNKNOWN that settles into CONFLICTING -> exit 5"
+run_fragment_test test_conflict_on_the_last_poll_is_confirmed "a conflict first seen on the last poll is confirmed, not reported pending"
 run_fragment_test test_one_conflicting_read_is_not_enough "a single CONFLICTING read does not end the wait"
 run_fragment_test test_streak_restarts_on_a_new_head "conflicting reads of two different heads do not add up"
 run_fragment_test test_mergeable_pr_is_unchanged "MERGEABLE PR -> pass, fail and ceiling unchanged"

@@ -542,6 +542,41 @@ test_conflict_while_waiting_is_exit_5() {
     assert_contains "$OUT" "source=rerun" "re-run: from the re-run wait"
 }
 
+# One first seen just before the timeout has no next poll to confirm it.
+test_conflict_at_the_timeout_is_confirmed() {
+    need_jq || return 0
+    local src n i last
+    for src in joined rerun; do
+        for last in none "CONFLICTING DIRTY" "MERGEABLE CLEAN"; do
+            if [ "$src" = joined ]; then
+                reset "[$(run_json 300 in_progress "" pull_request 2026-12-07T11:00:00Z)]"
+                view_json in_progress "" 1 >"$SB/state/view.300"
+            else
+                narrowed_then "$(view_json in_progress "" 2)"
+            fi
+            if [ "$last" = none ]; then
+                # How many reads fit in the bound.
+                command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
+                run_cfr --timeout-min 10
+                assert_exit 9 "$RC" "$src: UNKNOWN runs to the timeout"
+                n="$(gh_log | command grep -c mergeable)"
+                continue
+            fi
+            : >"$SB/state/merge"
+            for ((i = 1; i < n; i++)); do command printf 'UNKNOWN UNKNOWN\n' >>"$SB/state/merge"; done
+            command printf '%s\n' "CONFLICTING DIRTY" "$last" >>"$SB/state/merge"
+            run_cfr --timeout-min 10
+            if [ "$last" = "MERGEABLE CLEAN" ]; then
+                assert_exit 9 "$RC" "$src: a last CONFLICTING not repeated is still the timeout"
+            else
+                assert_exit 5 "$RC" "$src: CONFLICTING on the last read is confirmed, exit 5"
+                assert_contains "$OUT" "source=$src" "$src: reported from that wait"
+            fi
+            assert_equals "$((n + 1))" "$(gh_log | command grep -c mergeable)" "$src, then $last: one extra read"
+        done
+    done
+}
+
 test_unknown_mergeability_is_not_a_conflict() {
     need_jq || return 0
     narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
@@ -864,6 +899,7 @@ run_test test_a_bad_configured_workflow_is_refused "workflow: an unusable config
 run_test test_a_base_without_config_is_refused "workflow: a base without the config is exit 3, whether or not ci.yml exists"
 run_test test_conflicting_pr_is_exit_5 "conflict: a PR conflicting with its base is exit 5, with or without a run (#1642)"
 run_test test_conflict_while_waiting_is_exit_5 "conflict: one that appears mid-wait is exit 5 (join and re-run)"
+run_test test_conflict_at_the_timeout_is_confirmed "conflict: one first seen just before the timeout is confirmed, not a timeout"
 run_test test_unknown_mergeability_is_not_a_conflict "conflict: UNKNOWN and a single stale read are not conflicts"
 run_test test_unreadable_mergeability_does_not_end_the_run "conflict: an unreadable mergeability is noted, never a verdict"
 

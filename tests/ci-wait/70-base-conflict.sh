@@ -68,6 +68,36 @@ test_unknown_settles_into_conflict() {
     assert_equals "4" "$(merge_reads)" "two UNKNOWN reads, then two that agree"
 }
 
+# A conflict first seen on the poll that ends the wait has no next poll to
+# confirm it. Reported as pending, it would read as slow CI.
+test_conflict_on_the_last_poll_is_confirmed() {
+    need_jq || return 0
+    local level end n i
+    for level in 4 2; do
+        end=9 && [ "$level" = 4 ] || end=8
+        reset '[]'
+        merge_states "UNKNOWN UNKNOWN"
+        run_cw 7 --level "$level" --expect-head "$SHA_A"
+        assert_exit "$end" "$RC" "L$level: UNKNOWN ends the wait at $end"
+        n="$(merge_reads)"
+        reset '[]'
+        : >"$SB/merge"
+        for ((i = 1; i < n; i++)); do command printf 'UNKNOWN UNKNOWN\n' >>"$SB/merge"; done
+        command printf 'CONFLICTING DIRTY\n' >>"$SB/merge"
+        run_cw 7 --level "$level" --expect-head "$SHA_A"
+        assert_exit 5 "$RC" "L$level: CONFLICTING on the last poll is confirmed -> exit 5"
+        assert_equals "conflict" "$(val result "$OUT")" "L$level: result=conflict"
+        assert_equals "$((n + 1))" "$(merge_reads)" "L$level: by one extra read"
+        reset '[]'
+        : >"$SB/merge"
+        for ((i = 1; i < n; i++)); do command printf 'UNKNOWN UNKNOWN\n' >>"$SB/merge"; done
+        command printf '%s\n' "CONFLICTING DIRTY" "MERGEABLE CLEAN" >>"$SB/merge"
+        run_cw 7 --level "$level" --expect-head "$SHA_A"
+        assert_exit "$end" "$RC" "L$level: not repeated -> the wait's own exit $end"
+        assert_equals "pending" "$(val result "$OUT")" "L$level: result=pending"
+    done
+}
+
 # Right after a rebase the first read can still be the old answer. Ending there
 # would answer the rebase with "rebase" again. An UNKNOWN between two
 # conflicting reads breaks the streak.

@@ -79,3 +79,14 @@ pr_conflict_poll() {
     command printf '%s: PR #%s conflicts with base; no CI will run; rebase %s onto the base, push, and wait on the new head\n' \
         "$who" "$pr" "$head" >&2
 }
+
+# pr_conflict_confirm <interval> <pr_conflict_poll args>... — call it where a
+# wait is about to end some other way. When the last read was a first
+# CONFLICTING, there is no next poll to confirm it, so wait one interval and read
+# again. Otherwise it costs nothing. Returns 0 only on a CONFIRMED conflict.
+pr_conflict_confirm() {
+    [ "$PR_CONFLICT_WORD" = conflicting ] || return 1
+    command sleep "$1"
+    shift
+    pr_conflict_poll "$@"
+}

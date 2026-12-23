@@ -297,12 +297,13 @@ fi
 conflicts() {
     pr_conflict_poll ci-full-run "$POLL_TIMEOUT_SECS" "$pr" "$head" ${repo_args[@]+"${repo_args[@]}"}
 }
-# Two reads confirm, so only a first conflicting answer costs a second one here.
-if ! conflicts && [ "$PR_CONFLICT_WORD" = conflicting ]; then
-    command sleep "$interval"
-    conflicts || true
+# confirm_conflict — the second read, only when the last one said conflicting.
+confirm_conflict() {
+    pr_conflict_confirm "$interval" ci-full-run "$POLL_TIMEOUT_SECS" "$pr" "$head" ${repo_args[@]+"${repo_args[@]}"}
+}
+if conflicts || confirm_conflict; then
+    emit conflict - "" "$PR_CONFLICT_EXIT"
 fi
-[ "$PR_CONFLICT_STREAK" -lt 2 ] || emit conflict - "" "$PR_CONFLICT_EXIT"
 
 # run_state <id> — "<status> <conclusion> <headSha> <attempt>" of one run (its
 # LATEST attempt). A conclusion is `-` while unset.
@@ -435,6 +436,7 @@ if [ "$s_status" != "completed" ]; then
     command printf 'ci-full-run: joining in-flight run %s (attempt %s)\n' "$run_id" "$s_att" >&2
     while [ "$s_status" != "completed" ]; do
         if [ "$(command date +%s)" -ge "$deadline" ]; then
+            ! confirm_conflict || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"
             command printf 'ci-full-run: run %s still %s after %s min; re-invoke to keep waiting (it joins the same run)\n' \
                 "$run_id" "$s_status" "$timeout_min" >&2
             emit timeout "$src" "$run_id" 9
@@ -481,6 +483,7 @@ while :; do
         esac
     fi
     if [ "$(command date +%s)" -ge "$deadline" ]; then
+        ! confirm_conflict || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"
         command printf 'ci-full-run: run %s still %s after %s min; re-invoke to keep waiting (it joins the same run)\n' \
             "$run_id" "$s_status" "$timeout_min" >&2
         emit timeout "$src" "$run_id" 9

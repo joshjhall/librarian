@@ -1003,6 +1003,14 @@ while :; do
     new_ext="$(val extensions_used "$decision" || true)"
 
     case "$verdict" in
+        checkpoint | stop)
+            if pr_conflict_confirm "$interval" ci-wait "$POLL_TIMEOUT_SECS" "$pr" "$head" ${repo_args[@]+"${repo_args[@]}"}; then
+                emit conflict
+                exit "$PR_CONFLICT_EXIT"
+            fi
+            ;;
+    esac
+    case "$verdict" in
         continue) ;;
         extend)
             # Never carry an unparsed value forward: an empty K would make the
