@@ -406,9 +406,10 @@ if [ -z "$run_id" ]; then
     # No run is also what a conflict looks like while GitHub is still computing
     # it, so wait for a clear answer before naming the wrong cause. A failed read
     # is not one. Bounded by the clock, since a read can take as long as a sleep.
+    # A first CONFLICTING on the last read in bounds still gets its confirming one.
     settle_end=$(($(elapsed) + rerun_wait))
     while [ "$PR_CONFLICT_WORD" != clear ]; do
-        [ "$(elapsed)" -lt "$settle_end" ] || break
+        [ "$(elapsed)" -lt "$settle_end" ] || [ "$PR_CONFLICT_WORD" = conflicting ] || break
         command sleep 5
         ! conflicts || emit conflict - "" "$PR_CONFLICT_EXIT"
     done
