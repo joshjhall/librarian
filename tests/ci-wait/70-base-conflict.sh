@@ -1,0 +1,126 @@
+# shellcheck shell=bash
+# ci-wait.sh on a PR that conflicts with its base (#1642).
+#
+# Sourced, not executed: dispatched by tests/validate-ci-wait.sh, which sources
+# the shared stubs/helpers (tests/lib/ci-wait-sandbox.sh) first.
+
+# merge_states <line>... — script the mergeability reads (last one repeats).
+merge_states() {
+    command printf '%s\n' "$@" >"$SB/merge"
+}
+
+merge_reads() {
+    [ -f "$SB/merge.log" ] || { command printf '0' && return 0; }
+    command wc -l <"$SB/merge.log" | command tr -d ' '
+}
+
+# PR #1633's shape: nothing ever registers, because GitHub cannot build the
+# merge ref. Before #1642 this ran to the ceiling.
+test_conflicting_pr_exits_5() {
+    need_jq || return 0
+    local states
+    for states in '[]' NOCHECKS '[{"bucket":"pending"}]'; do
+        reset "$states"
+        merge_states "CONFLICTING DIRTY"
+        run_cw 7 --level 4 --expect-head "$SHA_A" --repo o/r
+        assert_exit 5 "$RC" "$states + CONFLICTING -> exit 5"
+        assert_equals "conflict" "$(val result "$OUT")" "$states: result=conflict"
+        assert_equals "$SHA_A" "$(val head "$OUT")" "$states: head= names the conflicting commit"
+        assert_contains "$OUT" "conflicts with base; no CI will run; rebase" "$states: the message names the next action"
+        assert_equals "2" "$(polls)" "$states: decided on the second poll, not at the ceiling"
+        assert_equals "merge o/r" "$(command head -n 1 "$SB/merge.log")" "$states: --repo reaches the mergeability read"
+    done
+    # Unpinned waits get the same exit.
+    reset '[]'
+    merge_states "CONFLICTING DIRTY"
+    run_cw 7 --level 4
+    assert_exit 5 "$RC" "no --expect-head: still exit 5"
+}
+
+test_unknown_mergeability_keeps_waiting() {
+    need_jq || return 0
+    reset '[]'
+    merge_states "UNKNOWN UNKNOWN"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 9 "$RC" "UNKNOWN forever runs to the ceiling, never exit 5"
+    assert_true "[ $(merge_reads) -ge 3 ]" "it was asked on every poll"
+    reset '[]' '[]' '[]' "$GREEN"
+    merge_states "UNKNOWN UNKNOWN"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "UNKNOWN, then green checks -> pass"
+}
+
+test_unknown_settles_into_conflict() {
+    need_jq || return 0
+    reset '[]'
+    merge_states "UNKNOWN UNKNOWN" "UNKNOWN UNKNOWN" "CONFLICTING DIRTY"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 5 "$RC" "UNKNOWN settling into CONFLICTING -> exit 5"
+    assert_equals "4" "$(merge_reads)" "two UNKNOWN reads, then two that agree"
+}
+
+# Right after a rebase the first read can still be the old answer. Ending there
+# would answer the rebase with "rebase" again. An UNKNOWN between two
+# conflicting reads breaks the streak.
+test_one_conflicting_read_is_not_enough() {
+    need_jq || return 0
+    reset '[]' '[]' '[]' "$GREEN"
+    merge_states "CONFLICTING DIRTY" "UNKNOWN UNKNOWN" "CONFLICTING DIRTY" "MERGEABLE CLEAN"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "non-consecutive CONFLICTING reads never end the wait"
+    assert_equals "3" "$(merge_reads)" "every pending poll asked"
+}
+
+test_mergeable_pr_is_unchanged() {
+    need_jq || return 0
+    reset "$GREEN"
+    merge_states "CONFLICTING DIRTY"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "a pass is reported as a pass"
+    assert_equals "0" "$(merge_reads)" "a settled result never asks about conflicts"
+    reset '[{"bucket":"fail"}]'
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 1 "$RC" "a fail is reported as a fail"
+    reset '[]'
+    merge_states "MERGEABLE BLOCKED"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 9 "$RC" "MERGEABLE with no checks still ends at the ceiling"
+}
+
+# The conflict is asked about the head being waited on, and only that one.
+test_conflict_of_another_head_is_ignored() {
+    need_jq || return 0
+    # The PR still names the pre-rebase commit A, whose conflict B resolved.
+    reset '[]'
+    merge_states "CONFLICTING DIRTY"
+    run_cw 7 --level 2 --expect-head "$SHA_B"
+    assert_exit 8 "$RC" "a stale PR head's conflict does not end the wait for B"
+    assert_equals "0" "$(merge_reads)" "and is not even asked"
+    # The head moves between the checks read and the mergeability read.
+    reset '[]'
+    merge_states "CONFLICTING DIRTY $SHA_B"
+    run_cw 7 --level 2 --expect-head "$SHA_A"
+    assert_exit 8 "$RC" "a conflict read for another commit is ignored"
+}
+
+test_unreadable_mergeability_keeps_waiting() {
+    need_jq || return 0
+    local bad notes
+    for bad in MERGEERR "NONSENSE DIRTY"; do
+        reset '[]' '[]' '[]' "$GREEN"
+        merge_states "$bad"
+        run_cw 7 --level 4 --expect-head "$SHA_A"
+        assert_exit 0 "$RC" "'$bad': the wait goes on to the real verdict"
+        notes="$(command printf '%s\n' "$OUT" | command grep -c 'could not read whether PR #7 conflicts' || true)"
+        assert_equals "1" "$notes" "'$bad': noted once, not every poll"
+    done
+}
+
+test_conflict_in_actions_fallback() {
+    need_jq || return 0
+    reset PAT403
+    merge_states "CONFLICTING DIRTY"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 5 "$RC" "zero runs + CONFLICTING under the PAT fallback -> exit 5"
+    assert_equals "actions" "$(val source "$OUT")" "source=actions"
+}

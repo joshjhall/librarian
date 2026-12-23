@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# pr-conflict — does this PR conflict with its base? (#1642)
+#
+# Sourced by ci-wait.sh and ci-full-run.sh, not executed; the sourcing script
+# must already have sourced bounded-run.sh.
+#
+# WHY. GitHub builds a `pull_request` run from the PR's merge ref. A PR that
+# conflicts with its base has no merge ref, so no run is created and no check
+# ever registers. A waiter that only reads checks sees "not registered yet"
+# until its ceiling: 33 idle minutes on PR #1633, for a wait that could not end.
+#
+# WHEN IT COUNTS. Two rules, both against ending a wait that was fine:
+#   - The read must name the head the caller waits on. Right after a push the PR
+#     still describes the previous commit (#1271), whose conflict may be the one
+#     the push just resolved.
+#   - Two consecutive reads must agree. `mergeable` is computed lazily after a
+#     push or a base move, so one CONFLICTING may be the old answer. Without this
+#     a rebase could be answered with "rebase" again.
+# UNKNOWN is GitHub still computing: never a conflict, and it breaks a streak.
+#
+# A read that fails or makes no sense is `unreadable`, noted once on stderr. It
+# never ends the wait: a probe that could not run learned nothing, and the
+# caller's own bound still holds.
+
+# shellcheck disable=SC2034  # both callers' exit code for a confirmed conflict
+PR_CONFLICT_EXIT=5
+PR_CONFLICT_WORD=""  # the last read: conflicting | clear | unknown | unreadable
+PR_CONFLICT_STREAK=0 # consecutive `conflicting` reads
+PR_CONFLICT_NOTED=0
+
+# pr_conflict_poll <who> <secs> <pr> <head> [gh args]... — one bounded read.
+# Returns 0 only on a CONFIRMED conflict. Call it bare or in a condition, never
+# inside `$( )`: the streak lives in the globals.
+pr_conflict_poll() {
+    local who="$1" secs="$2" pr="$3" head="$4" rc=0 out line oid mergeable mss
+    shift 4
+    out="$(bounded_run "$secs" gh pr view "$pr" "$@" \
+        --json headRefOid,mergeable,mergeStateStatus \
+        --jq '.headRefOid + " " + .mergeable + " " + .mergeStateStatus' 2>/dev/null)" || rc=$?
+    PR_CONFLICT_WORD=unreadable
+    if [ "$rc" -eq 0 ]; then
+        # Take the line shaped like the answer, so a gh hint block on stdout is
+        # skipped rather than parsed (#1424).
+        while IFS= read -r line; do
+            read -r oid mergeable mss <<<"$line" || true
+            case "${mergeable:-}" in
+                CONFLICTING) PR_CONFLICT_WORD=conflicting ;;
+                UNKNOWN) PR_CONFLICT_WORD=unknown ;;
+                MERGEABLE)
+                    PR_CONFLICT_WORD=clear
+                    [ "${mss:-}" != DIRTY ] || PR_CONFLICT_WORD=conflicting
+                    ;;
+                *) continue ;;
+            esac
+            # An answer about another commit says nothing about this one.
+            [ "$oid" = "$head" ] || PR_CONFLICT_WORD=unknown
+            break
+        done <<<"$out"
+    fi
+    if [ "$PR_CONFLICT_WORD" = unreadable ] && [ "$PR_CONFLICT_NOTED" = 0 ]; then
+        PR_CONFLICT_NOTED=1
+        command printf '%s: could not read whether PR #%s conflicts with its base (gh exit %s); waiting without that check\n' \
+            "$who" "$pr" "$rc" >&2
+    fi
+    if [ "$PR_CONFLICT_WORD" != conflicting ]; then
+        PR_CONFLICT_STREAK=0
+        return 1
+    fi
+    PR_CONFLICT_STREAK=$((PR_CONFLICT_STREAK + 1))
+    [ "$PR_CONFLICT_STREAK" -ge 2 ] || return 1
+    command printf '%s: PR #%s conflicts with base; no CI will run; rebase %s onto the base, push, and wait on the new head\n' \
+        "$who" "$pr" "$head" >&2
+}

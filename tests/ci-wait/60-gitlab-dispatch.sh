@@ -14,7 +14,7 @@
 DISP_DIR="$SB/disp"
 DISP_CW="$DISP_DIR/ci-wait.sh"
 command mkdir -p "$DISP_DIR"
-command cp "$(command dirname "$CW")"/{ci-wait.sh,ci-wait-platform.sh,forge-platform.sh,ci-wait-timeout.sh,bounded-run.sh} "$DISP_DIR/"
+command cp "$(command dirname "$CW")"/{ci-wait.sh,ci-wait-platform.sh,forge-platform.sh,ci-wait-timeout.sh,bounded-run.sh,pr-conflict.sh} "$DISP_DIR/"
 command cat >"$DISP_DIR/ci-wait-gitlab.sh" <<'STUB'
 #!/usr/bin/env bash
 : >"${CIW_SB:?}/glab-waiter.argv"

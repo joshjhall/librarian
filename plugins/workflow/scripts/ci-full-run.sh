@@ -33,6 +33,11 @@
 # attempt after the first as full (ci.yml's select step), and the re-run's
 # Merge gate replaces the narrowed one inside the same suite.
 #
+# A PR THAT CONFLICTS WITH ITS BASE gets no pull_request run and cannot merge
+# (#1642), so a full run of it proves nothing. pr-conflict.sh is asked right
+# after the pin, and again on every poll while a run is in flight, since the base
+# can move under it. A conflict confirmed by two reads is exit 5.
+#
 # What it does, in order:
 #   1. Pin: the PR's head must BE --head. Otherwise it reports result=head-moved,
 #      because a full run of any other commit proves nothing about this merge.
@@ -56,9 +61,9 @@
 # reads the one run it is about.
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
-#   result    pass | fail | timeout | head-moved
+#   result    pass | fail | timeout | head-moved | conflict
 #   source    reused | joined | rerun | existing (a full run that had already failed)
-#   run_id    the run the verdict is for (absent on head-moved before a run)
+#   run_id    the run the verdict is for (absent when no run was read yet)
 #   head      the SHA the verdict covers. Merge on THIS.
 #   elapsed_s seconds spent waiting
 #
@@ -70,6 +75,7 @@
 #      the re-run never registered, or --base is not in this clone
 #      or has no .claude/ci-tiering.yml. Fail loud, NEVER read as a pass.
 #   4  head moved                -> re-run ci-wait.sh --expect-head on the new head
+#   5  the PR conflicts with its base -> rebase, push, ci-wait.sh on the new head
 #   9  still running at --timeout-min -> re-invoke (it joins the same run)
 #
 # Env: LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT, the seconds one gh call may take
@@ -82,6 +88,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
+# shellcheck source=./pr-conflict.sh
+. "$SCRIPT_DIR/pr-conflict.sh"
 # For yaml_scalar, the parser ci-wait.sh reads its own config with.
 # shellcheck source=./ci-wait-platform.sh
 . "$SCRIPT_DIR/ci-wait-platform.sh"
@@ -285,6 +293,17 @@ if [ "$cur" != "$head" ]; then
     emit head-moved - "" 4
 fi
 
+# conflicts — one read of the PR's mergeability; true on a confirmed conflict.
+conflicts() {
+    pr_conflict_poll ci-full-run "$POLL_TIMEOUT_SECS" "$pr" "$head" ${repo_args[@]+"${repo_args[@]}"}
+}
+# Two reads confirm, so only a first conflicting answer costs a second one here.
+if ! conflicts && [ "$PR_CONFLICT_WORD" = conflicting ]; then
+    command sleep "$interval"
+    conflicts || true
+fi
+[ "$PR_CONFLICT_STREAK" -lt 2 ] || emit conflict - "" "$PR_CONFLICT_EXIT"
+
 # run_state <id> — "<status> <conclusion> <headSha> <attempt>" of one run (its
 # LATEST attempt). A conclusion is `-` while unset.
 run_state() {
@@ -380,6 +399,17 @@ listing="$(runs_on_sha pull_request)" || exit $?
 latest="${listing%%$'\n'*}"
 run_id=""
 read -r run_id _ _ _ <<<"$latest" || true
+if [ -z "$run_id" ]; then
+    # No run is also what a conflict looks like while GitHub is still computing
+    # it, so let UNKNOWN settle before naming the wrong cause.
+    waited=0
+    while [ "$PR_CONFLICT_WORD" = unknown ] || [ "$PR_CONFLICT_WORD" = conflicting ]; do
+        [ "$waited" -lt "$rerun_wait" ] || break
+        command sleep 5
+        waited=$((waited + 5))
+        ! conflicts || emit conflict - "" "$PR_CONFLICT_EXIT"
+    done
+fi
 [ -n "$run_id" ] ||
     die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run"
 
@@ -403,6 +433,7 @@ if [ "$s_status" != "completed" ]; then
                 "$run_id" "$s_status" "$timeout_min" >&2
             emit timeout "$src" "$run_id" 9
         fi
+        ! conflicts || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"
         command sleep "$interval"
         state="$(run_state "$run_id")" || exit $?
         read -r s_status s_concl s_sha s_att <<<"$state" || true
@@ -448,5 +479,6 @@ while :; do
             "$run_id" "$s_status" "$timeout_min" >&2
         emit timeout "$src" "$run_id" 9
     fi
+    ! conflicts || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"
     command sleep "$interval"
 done

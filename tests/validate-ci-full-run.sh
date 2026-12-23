@@ -58,6 +58,8 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #   raced.<id>      present: `run rerun <id>` is refused because someone else
 #                   re-ran it first (the attempt still moves: view.<id>.rerun)
 #   fail.<verb>     present: that gh verb exits 1
+#   merge           "<mergeable> <mergeStateStatus>" per mergeability read (#1642;
+#                   last repeats; absent: MERGEABLE CLEAN; ERR fails the call)
 #   hint.<fd>       present: `pr view` prints gh 2.106's `gh event listen` hint
 #                   block on fd 2 (stderr, as measured on an open PR) or fd 1
 # Every call is logged to gh.log.
@@ -89,6 +91,14 @@ next_line() {
 }
 case "$verb" in
     "pr view")
+        if [[ "$*" == *mergeable* ]]; then
+            m="MERGEABLE CLEAN"
+            [ ! -e "$sb/merge" ] || m="$(next_line "$sb/merge")"
+            [ "$m" != ERR ] || { echo "stub: mergeability failed" >&2; exit 1; }
+            printf '{"headRefOid":"%s","mergeable":"%s","mergeStateStatus":"%s"}\n' \
+                "$(head -n 1 "$sb/heads")" "${m% *}" "${m#* }" | "$jq" -r "$jqx"
+            exit 0
+        fi
         for fd in 1 2; do
             [ -e "$sb/hint.$fd" ] || continue
             {
@@ -478,6 +488,73 @@ test_run_for_another_sha_fails_loud() {
     assert_not_contains "$OUT" "result=pass" "never a pass"
 }
 
+# --- A PR that conflicts with its base (#1642) --------------------------------------
+
+test_conflicting_pr_is_exit_5() {
+    need_jq || return 0
+    # The #1633 shape: a conflicting PR gets no pull_request run at all.
+    reset "[]"
+    command printf 'CONFLICTING DIRTY\n' >"$SB/state/merge"
+    run_cfr
+    assert_exit 5 "$RC" "no run, CONFLICTING: exit 5, not the no-run exit 3"
+    assert_contains "$OUT" "result=conflict" "result=conflict"
+    assert_contains "$OUT" "conflicts with base; no CI will run; rebase" "the message names the next action"
+    # A narrowed run from before the conflict is not re-run for nothing.
+    narrowed_then "$(view_json completed success 2)"
+    command printf 'CONFLICTING DIRTY\n' >"$SB/state/merge"
+    run_cfr
+    assert_exit 5 "$RC" "an existing narrowed run, CONFLICTING: exit 5"
+    assert_not_contains "$(gh_log)" "run rerun" "nothing was re-run"
+}
+
+test_conflict_while_waiting_is_exit_5() {
+    need_jq || return 0
+    # Read 1 (after the pin) is clear; the base moves during the wait.
+    reset "[$(run_json 300 in_progress "" pull_request 2026-12-07T11:00:00Z)]"
+    view_json in_progress "" 1 >"$SB/state/view.300"
+    command printf '%s\n' "MERGEABLE CLEAN" "CONFLICTING DIRTY" >"$SB/state/merge"
+    run_cfr
+    assert_exit 5 "$RC" "join: a conflict appearing mid-wait is exit 5"
+    assert_contains "$OUT" "run_id=300" "join: naming the run"
+    narrowed_then "$(view_json in_progress "" 2)"
+    command printf '%s\n' "MERGEABLE CLEAN" "CONFLICTING DIRTY" >"$SB/state/merge"
+    run_cfr
+    assert_exit 5 "$RC" "re-run: a conflict appearing mid-wait is exit 5"
+    assert_contains "$OUT" "source=rerun" "re-run: from the re-run wait"
+}
+
+test_unknown_mergeability_is_not_a_conflict() {
+    need_jq || return 0
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
+    command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
+    run_cfr
+    assert_exit 0 "$RC" "UNKNOWN throughout: the full run still decides"
+    # With no run, UNKNOWN gets time to settle before the no-run exit 3...
+    reset "[]"
+    command printf '%s\n' "UNKNOWN UNKNOWN" "CONFLICTING DIRTY" >"$SB/state/merge"
+    run_cfr
+    assert_exit 5 "$RC" "no run, UNKNOWN settling into CONFLICTING: exit 5"
+    # ...and that time is bounded.
+    reset "[]"
+    command printf 'UNKNOWN UNKNOWN\n' >"$SB/state/merge"
+    run_cfr
+    assert_exit 3 "$RC" "no run, UNKNOWN forever: still exit 3"
+    # One conflicting read that does not repeat is a stale answer.
+    narrowed_then "$(view_json completed success 2)"
+    command printf '%s\n' "CONFLICTING DIRTY" "MERGEABLE CLEAN" >"$SB/state/merge"
+    run_cfr
+    assert_exit 0 "$RC" "a single CONFLICTING read does not end the run"
+}
+
+test_unreadable_mergeability_does_not_end_the_run() {
+    need_jq || return 0
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
+    command printf 'ERR\n' >"$SB/state/merge"
+    run_cfr
+    assert_exit 0 "$RC" "an unreadable mergeability leaves the verdict to the run"
+    assert_equals "1" "$(command grep -c 'could not read whether' <<<"$OUT" || true)" "and is noted once"
+}
+
 # --- The bound and gh failures ----------------------------------------------------
 
 test_still_running_at_the_bound_is_exit_9() {
@@ -732,5 +809,9 @@ run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
 run_test test_workflow_is_read_from_the_base_only "workflow: --base reads the name from the base, never from the PR's own copy"
 run_test test_a_bad_configured_workflow_is_refused "workflow: an unusable configured name is refused before any gh call"
 run_test test_a_base_without_config_is_refused "workflow: a base without the config is exit 3, whether or not ci.yml exists"
+run_test test_conflicting_pr_is_exit_5 "conflict: a PR conflicting with its base is exit 5, with or without a run (#1642)"
+run_test test_conflict_while_waiting_is_exit_5 "conflict: one that appears mid-wait is exit 5 (join and re-run)"
+run_test test_unknown_mergeability_is_not_a_conflict "conflict: UNKNOWN and a single stale read are not conflicts"
+run_test test_unreadable_mergeability_does_not_end_the_run "conflict: an unreadable mergeability is noted, never a verdict"
 
 generate_report

@@ -141,9 +141,21 @@ slow CI run never blocks indefinitely):
   | --- | --- |
   | `0` | CI green on `head=` — step b. |
   | `1` | A check failed (or was cancelled) — triage in step c. |
+  | `5` | The PR **conflicts with its base** (GitHub), so no CI will ever run on this head (#1642). Rebase, then re-wait: *Base conflict* below. Not a CI failure, a review cycle, or a park. |
   | `8` | `checkpoint` (L1–L2 only): prompt — **Cut short** (stop waiting; proceed to labeling, noting CI was still pending) or **Extend** (re-run with `--elapsed-min {elapsed_min} --extensions-used {extensions_used+1}`). |
   | `9` | `stop` at the ceiling — proceed to the completion summary with a STOP note ("CI still pending after `{ceiling_min}` min — not waited further"), mirroring the L3–L4 CI-failure STOP below. |
   | `2` / `3` | Usage error / `gh` failed or hung past `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` (default 60 s per call), or a declared required check the PAT fallback cannot verify (#1347: deterministic, so do not retry). Report it; **never** read it as green. |
+
+  **Base conflict (exit `5`, #1642).** The base moved under the PR and now
+  touches the same lines. Let a review harness still in flight return first,
+  because its reviewers read this working tree. Then `git fetch origin`,
+  `git rebase origin/{base}`, and resolve: usually both sides' lines are kept,
+  and the `rebase-agent` handles the mechanical cases. Only a resolution that
+  must choose between two contradictory changes is an escalation. Re-run the
+  tests covering the resolved files, do the pre-push check above, push with
+  `--force-with-lease`, and restart this wait with `--expect-head` on the
+  **new** SHA. Whether the finished review still counts is `merge-ready.sh`'s
+  call (`--rebased origin/{base}`), not a reason to start a cycle here.
 
   **Fine-grained PAT (#1272).** `gh pr checks` needs `checks=read`, which only
   GitHub Apps can hold, so a fine-grained PAT gets `Resource not accessible by
