@@ -102,7 +102,7 @@ test_a_ref_ending_in_the_name_is_not_it() {
     assert_equals "" "$(command cat "$HOOKLOG")" "no delete was pushed"
     assert_equals "refs/heads/main
 $x
-$y" "$(remote_refs)" "both look-alikes survive"
+$y" "$(remote_refs)" "both decoys survive"
 }
 
 test_a_branch_the_forge_already_deleted() {
