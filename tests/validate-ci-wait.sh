@@ -7,7 +7,7 @@
 # `gh pr checks --watch`. What a regression here would cost is exactly what #1244
 # was filed against: a wait with no ceiling, or a CI state misread as green.
 #
-# So this gate pins seven things:
+# So this gate pins eight things:
 #   1. the state reduction — fail beats pending, cancel is a fail, and an EMPTY
 #      check list is pending (never a pass);
 #   2. the bound — a never-finishing CI run reaches `stop` (exit 9), L3-L4
@@ -21,7 +21,9 @@
 #   6. head pinning (#1271) — a verdict is only ever about the head it names, so
 #      a stale PR head with green checks is pending, never a pass;
 #   7. the same-head-after-rerun cross-check (#1338) — a would-be pass is
-#      re-checked against the Actions runs, so a queued rerun keeps waiting.
+#      re-checked against the Actions runs, so a queued rerun keeps waiting;
+#   8. the base-conflict exit (#1642) — a PR that conflicts with its base ends the
+#      wait at exit 5, and nothing short of a confirmed conflict does.
 #
 # `gh`, `date` and `sleep` are stubbed on PATH. The `date` stub advances a
 # file-backed clock 5 minutes per call, so a 45-minute ceiling is crossed in a
@@ -64,7 +66,8 @@ source_fragments "$SCRIPT_DIR/ci-wait" \
     30-head-pinning.sh \
     40-rerun-cross-check.sh \
     50-repo-config.sh \
-    60-gitlab-dispatch.sh
+    60-gitlab-dispatch.sh \
+    70-base-conflict.sh
 
 # --- Run all tests ----------------------------------------------------------
 
@@ -152,5 +155,16 @@ run_fragment_test test_detection_matches_the_host_only "gitlab. is matched on th
 run_fragment_test test_real_gitlab_waiter_accepts_the_recipe "end to end: the real GitLab waiter accepts the forwarded recipe"
 run_fragment_test test_missing_gitlab_waiter_is_exit_3 "a missing or non-executable GitLab waiter -> exit 3"
 run_fragment_test test_repo_config_bare_and_separate_gitdir_on_gitlab "GitLab: bare repo dispatches, separate gitdir fails closed"
+run_fragment_test test_conflicting_pr_exits_5 "CONFLICTING PR -> exit 5 after two reads (#1642)"
+run_fragment_test test_unknown_mergeability_keeps_waiting "UNKNOWN mergeability is never a conflict"
+run_fragment_test test_unknown_settles_into_conflict "UNKNOWN that settles into CONFLICTING -> exit 5"
+run_fragment_test test_conflict_on_the_last_poll_is_confirmed "a conflict first seen on the last poll is confirmed, not reported pending"
+run_fragment_test test_one_conflicting_read_is_not_enough "a single CONFLICTING read does not end the wait"
+run_fragment_test test_streak_restarts_on_a_new_head "conflicting reads of two different heads do not add up"
+run_fragment_test test_mergeable_pr_is_unchanged "MERGEABLE PR -> pass, fail and ceiling unchanged"
+run_fragment_test test_conflict_of_another_head_is_ignored "a conflict read for another head is ignored"
+run_fragment_test test_unreadable_mergeability_keeps_waiting "unreadable mergeability: noted once, wait goes on"
+run_fragment_test test_hung_mergeability_read_is_bounded "a hung mergeability read is bounded"
+run_fragment_test test_conflict_in_actions_fallback "PAT fallback: a conflicting PR still exits 5"
 
 generate_report

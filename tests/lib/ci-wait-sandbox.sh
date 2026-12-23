@@ -55,6 +55,39 @@ done
 # the SCRIPT'S OWN --jq, for the same reason the checks arrays are.
 case "$1 $2" in
     "pr view")
+        # Mergeability read (#1642): the next line of $sb/merge (last repeats),
+        # "<mergeable> <mergeStateStatus> [sha]"; the head defaults to the one the
+        # last head read answered. MERGEERR fails, MERGEHANG never answers. A HINT: prefix prints gh's hint
+        # block on stdout before the answer. Absent file: MERGEABLE. Logged
+        # apart, so it never advances the head sequence.
+        case "$*" in *mergeable*)
+            echo "merge $repo" >>"$sb/merge.log"
+            n="$(wc -l <"$sb/merge.log")"; n=$((n))
+            m="MERGEABLE CLEAN"
+            if [ -f "$sb/merge" ]; then
+                total="$(wc -l <"$sb/merge")"; total=$((total))
+                [ "$n" -le "$total" ] || n="$total"
+                m="$(sed -n "${n}p" "$sb/merge")"
+            fi
+            [ "$m" = MERGEERR ] && { printf 'HTTP 502: bad \033gateway\n' >&2; exit 1; }
+            [ "$m" = MERGEHANG ] && exec sleep 600
+            case "$m" in HINT:*)
+                m="${m#HINT:}"
+                printf '%s\n' "hint: if you need to wait for this pull request, use this instead of polling:" "    gh event listen --event x"
+                ;;
+            esac
+            read -r mg mss oid <<<"$m"
+            if [ -z "$oid" ]; then
+                v="$(wc -l <"$sb/view.log")"; v=$((v))
+                vt="$(wc -l <"$sb/heads")"; vt=$((vt))
+                [ "$v" -le "$vt" ] || v="$vt"
+                oid="$(sed -n "${v}p" "$sb/heads")"
+                oid="${oid#HINT:}"
+            fi
+            printf '{"headRefOid":"%s","mergeable":"%s","mergeStateStatus":"%s"}' "$oid" "$mg" "$mss" | jq -r "$expr" || exit 4
+            exit 0
+            ;;
+        esac
         echo "view $repo" >>"$sb/view.log"
         n="$(wc -l <"$sb/view.log")"; n=$((n))
         total="$(wc -l <"$sb/heads")"; total=$((total))
@@ -144,7 +177,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid"
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid" "$SB/merge" "$SB/merge.log"
     : >"$SB/gh.log"
     : >"$SB/view.log"
     : >"$SB/runs.log"

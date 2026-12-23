@@ -203,28 +203,59 @@ fi
     exit 2
 }
 
+# >>> shared:int-env-sh (kept in sync with check-decomposition/patterns.sh by tests/validate-shared-scanner-sync.sh)
+# int_env NAME DEFAULT — set NAME to its value as a plain integer, or to DEFAULT
+# when it is unset or not an integer. Follows int() as _int_env() in
+# loc_engine.py uses it: surrounding whitespace, a sign, leading zeros and single
+# underscores between digits are all accepted. awk graded a raw `abc` against 0
+# (#1652). A value over 15 digits is capped there: it is still beyond any line
+# count, and awk would print a longer one as 1e+20.
+# Two differences from int() remain: a non-ASCII digit falls back to the default
+# here, and evidence text shows the capped value.
+int_env() {
+    local value="${!1-}" sign=""
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in
+        -*) sign="-" value="${value#-}" ;;
+        +*) value="${value#+}" ;;
+    esac
+    case "$value" in
+        '' | *[!0123456789_]* | _* | *_ | *__*) sign="" value="$2" ;;
+    esac
+    value="${value//_/}"
+    value="${value#"${value%%[!0]*}"}"
+    if [ -z "$value" ]; then
+        sign="" value=0
+    elif [ "${#value}" -gt 15 ]; then
+        value=999999999999999
+    fi
+    printf -v "$1" '%s' "$sign$value"
+}
+# <<< shared:int-env-sh
+
 # Review-lens thresholds — deliberately LOOSER than the audit lens
 # (check-decomposition ships 300/500): an audit sweeps a whole repo and can
 # afford to nag, a per-PR gate cannot. See check-decomposition/thresholds.yml
 # § review_size_thresholds. Defaults identical to sizing.py's _int_env fallbacks.
-REVIEW_LOC_WARN="${REVIEW_LOC_WARN:-500}"
-REVIEW_LOC_HIGH="${REVIEW_LOC_HIGH:-800}"
-REVIEW_GROWTH_MIN_ADDED="${REVIEW_GROWTH_MIN_ADDED:-50}"
-REVIEW_COHESIVE_MAX_UNITS="${REVIEW_COHESIVE_MAX_UNITS:-2}"
+int_env REVIEW_LOC_WARN 500
+int_env REVIEW_LOC_HIGH 800
+int_env REVIEW_GROWTH_MIN_ADDED 50
+int_env REVIEW_COHESIVE_MAX_UNITS 2
 # Per-language overrides. A 500-line Rust file and a 500-line shell script are
 # not the same claim. A language absent here falls through to the pair above.
-REVIEW_LOC_WARN_SH="${REVIEW_LOC_WARN_SH:-700}"
-REVIEW_LOC_HIGH_SH="${REVIEW_LOC_HIGH_SH:-1000}"
-REVIEW_LOC_WARN_MD="${REVIEW_LOC_WARN_MD:-700}"
-REVIEW_LOC_HIGH_MD="${REVIEW_LOC_HIGH_MD:-1000}"
-REVIEW_LOC_WARN_RS="${REVIEW_LOC_WARN_RS:-400}"
-REVIEW_LOC_HIGH_RS="${REVIEW_LOC_HIGH_RS:-700}"
-REVIEW_LOC_WARN_GO="${REVIEW_LOC_WARN_GO:-400}"
-REVIEW_LOC_HIGH_GO="${REVIEW_LOC_HIGH_GO:-700}"
+int_env REVIEW_LOC_WARN_SH 700
+int_env REVIEW_LOC_HIGH_SH 1000
+int_env REVIEW_LOC_WARN_MD 700
+int_env REVIEW_LOC_HIGH_MD 1000
+int_env REVIEW_LOC_WARN_RS 400
+int_env REVIEW_LOC_HIGH_RS 700
+int_env REVIEW_LOC_WARN_GO 400
+int_env REVIEW_LOC_HIGH_GO 700
 # Swift joins rs/go by decision, not omission (#728) — see PER_LANG_THRESHOLDS
 # in sizing.py for the rationale.
-REVIEW_LOC_WARN_SWIFT="${REVIEW_LOC_WARN_SWIFT:-400}"
-REVIEW_LOC_HIGH_SWIFT="${REVIEW_LOC_HIGH_SWIFT:-700}"
+int_env REVIEW_LOC_WARN_SWIFT 400
+int_env REVIEW_LOC_HIGH_SWIFT 700
 
 # >>> shared:bloat-config (kept in sync with check-decomposition/patterns.sh by tests/validate-shared-scanner-sync.sh)
 # Bloat table — migrated from check-ai-config with its variable names intact so
@@ -237,26 +268,26 @@ REVIEW_LOC_HIGH_SWIFT="${REVIEW_LOC_HIGH_SWIFT:-700}"
 # budgets count TOTAL lines because the files load WHOLE into context, and that
 # cost does not depend on which lens is looking. The review lens stays
 # survivable through its growth disposition instead (sizing.sh's awk END).
-CLAUDE_MD_WARN="${CLAUDE_MD_WARN:-400}"
-CLAUDE_MD_HIGH="${CLAUDE_MD_HIGH:-600}"
-SKILL_WARN="${SKILL_WARN:-300}"
-SKILL_HIGH="${SKILL_HIGH:-500}"
-AGENT_WARN="${AGENT_WARN:-250}"
-AGENT_HIGH="${AGENT_HIGH:-400}"
-DOC_WARN="${DOC_WARN:-500}"
-DOC_HIGH="${DOC_HIGH:-800}"
+int_env CLAUDE_MD_WARN 400
+int_env CLAUDE_MD_HIGH 600
+int_env SKILL_WARN 300
+int_env SKILL_HIGH 500
+int_env AGENT_WARN 250
+int_env AGENT_HIGH 400
+int_env DOC_WARN 500
+int_env DOC_HIGH 800
 # Skill companion prose (#589) — the reference files a SKILL.md loads on demand.
 # Before this arm they matched nothing and fell through to DECOMP_LOC_*, the code
 # thresholds; same defect #700 fixed for the memory bundle.
-COMPANION_WARN="${COMPANION_WARN:-400}"
-COMPANION_HIGH="${COMPANION_HIGH:-650}"
+int_env COMPANION_WARN 400
+int_env COMPANION_HIGH 650
 # Memory-bundle budgets (#700) — index is a READ limit, concept is the cost of
 # one recalled fact. Before #700 a bundle file matched no bloat arm and fell
 # through to DECOMP_LOC_*, the code thresholds.
-MEMORY_INDEX_WARN="${MEMORY_INDEX_WARN:-150}"
-MEMORY_INDEX_HIGH="${MEMORY_INDEX_HIGH:-250}"
-MEMORY_CONCEPT_WARN="${MEMORY_CONCEPT_WARN:-200}"
-MEMORY_CONCEPT_HIGH="${MEMORY_CONCEPT_HIGH:-350}"
+int_env MEMORY_INDEX_WARN 150
+int_env MEMORY_INDEX_HIGH 250
+int_env MEMORY_CONCEPT_WARN 200
+int_env MEMORY_CONCEPT_HIGH 350
 
 # Bundle root — configurable, EMPTY disables memory classification entirely
 # (no bundle configured -> no findings, no error). Normalized so `.claude/memory`,
@@ -489,7 +520,8 @@ while IFS= read -r file; do
 
     # The path goes in through ENVIRON, not -v: awk expands backslash escapes in a
     # -v value, so a literal `\t` in a name became a real tab in the record (#1639).
-    AWK_PATH="$file" LC_ALL=C command awk \
+    # The bundle root is a path too, so it goes the same way (#1651).
+    AWK_PATH="$file" AWK_BUNDLE_ROOT="$MEMORY_BUNDLE_ROOT" LC_ALL=C command awk \
         -v lang="$lang" \
         -v loc_warn="$loc_warn" -v loc_high="$loc_high" \
         -v added="$added" -v have_growth="$HAVE_GROWTH" \
@@ -497,9 +529,9 @@ while IFS= read -r file; do
         -v cohesive_max="$REVIEW_COHESIVE_MAX_UNITS" \
         -v b_warn="$b_warn" -v b_high="$b_high" \
         -v b_type="$b_type" -v b_cat="$b_cat" \
-        -v b_kind="$b_kind" -v b_root="$MEMORY_BUNDLE_ROOT" \
+        -v b_kind="$b_kind" \
         -v measure_only="$MEASURE_ONLY" "$LOC_ATTR_AWK"'
-    BEGIN { path = ENVIRON["AWK_PATH"] }
+    BEGIN { path = ENVIRON["AWK_PATH"]; b_root = ENVIRON["AWK_BUNDLE_ROOT"] }
     # >>> shared:loc-helpers-awk (kept in sync with check-decomposition/patterns.sh by tests/validate-shared-scanner-sync.sh)
     # md_slug: heading text -> identifier-shaped slug, so family_prefix applies
     # unchanged. Mirrors md_slug() in patterns.py.
