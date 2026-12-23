@@ -1091,6 +1091,13 @@ abc|500
 6_00|600
 99999999999999999999|
 EOF
+
+    # Zero is a real budget, not a missing one: every file is over it.
+    for value in 0 000 -0; do
+        REVIEW_LOC_WARN="$value" REVIEW_LOC_HIGH=5000 SIZING_FORCE_BASH=1 run_plan "$list"
+        assert_plan_parity
+        assert_contains "$PLAN_OUT" "20 production LOC (>0" "REVIEW_LOC_WARN='$value' grades against 0"
+    done
 }
 
 # The bash body splits records on \037 with the path last, so a \037 in the path

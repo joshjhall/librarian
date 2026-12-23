@@ -381,9 +381,10 @@ EOF
         DECOMP_LOC_WARN=900
 }
 
-# A path holding a literal backslash-t is reported as given, and so is a bundle
-# root (#1651). awk -v expanded either into a real tab, which shifted every later
-# column of the row at exit 0.
+# A path holding a literal backslash-t is reported as given (#1651). awk -v
+# expanded it into a real tab, which shifted every later column of the row at
+# exit 0. The bundle root has no case: awk reads it only for a path without a
+# slash, which a bundle file never is, so no output depends on its spelling.
 test_backslash_path_is_kept_verbatim() {
     local d f list sh_out
     d="$(fresh_dir)"
