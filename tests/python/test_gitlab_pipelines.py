@@ -291,6 +291,25 @@ def test_reduce_older_pipeline_of_the_current_head(tmp_path, run_main):
     assert (kv(out)["result"], kv(out)["pipelines"]) == ("fail", "2")
 
 
+def test_reduce_skipped_merge_commit_supersedes_an_older_failure(tmp_path, run_main):
+    # Deliberately looser than `gitlab-batch.py green`, where a skipped run
+    # replaces nothing: the wait takes the latest pipeline per ref, whatever it is.
+    newer = "e" * 40
+    rows = [
+        pl(1, "success"),
+        pl(5, "failed", MERGE_REF, MERGE_C),
+        pl(9, "skipped", MERGE_REF, newer),
+    ]
+    extra = []
+    for sha in (newer, MERGE_C):
+        path = write(tmp_path, sha, merge_commit(TARGET, HEAD, sha=sha))
+        extra += ["--merge-commit", f"{sha}:{path}"]
+    rc, out, _ = reduce(run_main, [write(tmp_path, "p.json", rows)], extra=extra)
+    assert (rc, kv(out)["result"]) == (0, "pass")
+    assert f"{MERGE_REF}:skipped" in kv(out)["summary"]
+    assert "failed" not in kv(out)["summary"]
+
+
 def test_merge_ref_bad_sha_is_exit_3(tmp_path, run_main):
     f = write(tmp_path, "p.json", [pl(1, "success", MERGE_REF, "../../user")])
     rc, out, err = merge_ref(run_main, f)
@@ -430,10 +449,6 @@ def test_rows_unreadable_is_exit_3(tmp_path, run_main):
         ["bogus"],
         ["head"],
         ["head", "a", "b"],
-        ["merge-ref", "--chain", "x.json"],
-        ["merge-ref", "--mr", "x", "--chain", "x.json"],
-        ["merge-ref", "--mr", "7"],
-        ["merge-ref", "--mr", "7", "loose.json"],
         ["rows", "x.json"],
         ["rows", "--page-size", "0", "x.json"],
         ["reduce", "--chain", "x.json"],
@@ -453,6 +468,22 @@ def test_rows_unreadable_is_exit_3(tmp_path, run_main):
 def test_usage_errors_are_exit_2(run_main, argv):
     rc, _, _ = run_main(gp, argv)
     assert rc == 2
+
+
+@pytest.mark.parametrize(
+    ("argv", "needle"),
+    [
+        (["--chain", "x.json"], "needs --mr IID"),
+        (["--mr", "x", "--chain", "x.json"], "--mr must be a positive integer"),
+        (["--mr", "7"], "needs at least one --chain"),
+        (["--mr", "7", "loose.json"], "loose.json"),
+    ],
+)
+def test_merge_ref_usage_errors_are_exit_2(run_main, argv, needle):
+    # The needle proves each row reaches its own guard, not an earlier one.
+    rc, out, err = run_main(gp, ["merge-ref", "--sha", HEAD, *argv])
+    assert (rc, out) == (2, "")
+    assert needle in err.splitlines()[0]
 
 
 def test_help_is_exit_0(run_main):
