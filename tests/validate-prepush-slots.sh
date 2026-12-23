@@ -406,6 +406,29 @@ test_slots_that_cannot_be_made_do_not_cost_the_wait() {
     assert_equals "1" "$(suites_run)" "the suite ran"
 }
 
+test_a_passing_slot_failure_does_not_cost_the_slot() {
+    # 2 is "no slot made, though none is held". Only twice in a row means that
+    # slots cannot be made here: a held slot (1) in between starts the count again.
+    local got
+    fresh passing
+    got="$(
+        LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=20
+        tries=0
+        _prepush_try() {
+            tries=$((tries + 1))
+            case "$tries" in
+                1 | 3) return 2 ;;
+                2) return 1 ;;
+            esac
+            _PREPUSH_SLOT="$1/slot.0"
+        }
+        prepush_slot_take >"$RUNS/out"
+        command printf '%s after %s tries' "$_PREPUSH_SLOT" "$tries"
+    )"
+    assert_equals "$D/slot.0 after 4 tries" "$got" "the push gets a slot"
+    assert_not_contains "$(command cat "$RUNS/out")" "cannot make a slot" "and does not give up on slots"
+}
+
 test_an_idle_push_does_not_wait() {
     local out rc=0
     fresh idle
@@ -492,6 +515,7 @@ run_test test_a_wait_that_runs_out_still_runs "a wait that runs out runs the sui
 run_test test_the_waiting_line_is_not_repeated_every_poll "the waiting line is printed once, not at every poll"
 run_test test_an_unusable_directory_still_runs "an unusable slot directory runs the suite and says so"
 run_test test_slots_that_cannot_be_made_do_not_cost_the_wait "slots that cannot be made: the suite runs at once"
+run_test test_a_passing_slot_failure_does_not_cost_the_slot "a passing slot failure does not cost the push its slot"
 run_test test_an_idle_push_does_not_wait "an idle push neither waits nor leaves a slot"
 run_test test_the_default_is_a_quarter_of_the_cores "the default is a quarter of the cores, at least 1"
 run_test test_the_core_count_falls_back "the core count: getconf, then sysctl, then 1"
