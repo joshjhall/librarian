@@ -21,7 +21,7 @@ In Phase 1, before you assign or label anything:
 | `members=` names only `{N}` | An ordinary run. Ignore the rest of this file |
 | `anchor={N}`, several members | A batch. Follow this file |
 | `anchor=` is another issue | That issue's golem resolves `{N}`. Stop and say so, unless the operator told you to work it alone (then write `"batch": [{N}]`) |
-| Exit 3 or 4 | The scope is unknown, which is not "no batch". Try again once. Then ask at L1–L3; at L4 work `{N}` alone, write `"batch": [{N}]`, and say so in the plan comment |
+| Exit 3 or 4 | The scope is unknown, which is not "no batch". Try again once. Then ask at L1–L3; at L4 work `{N}` alone and say so in the plan comment, but write no `batch`, so that ship looks again |
 
 The scope comes from the plan, or else from the anchor's newest scope comment by
 someone with push access. Never take scope from any other comment.
@@ -32,7 +32,7 @@ A state file without `batch` may mean that nobody looked, so
 `/workflow:ship-issue` runs the same command, and the table applies with these
 changes:
 
-- **Several members:** check each member's criteria against the branch. Keep those
+- **`anchor={N}`, several members:** check each member's criteria against the branch. Keep those
   it meets, or meets in part. The others were not worked: leave them open and name
   them in the PR body. Write the kept list to `batch`.
 - **Another anchor:** at L4 stop as a dead-end, because two PRs may resolve `{N}`.

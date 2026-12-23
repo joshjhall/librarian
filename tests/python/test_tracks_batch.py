@@ -657,6 +657,14 @@ def test_leaving_a_batch_names_what_it_left_open(waiting):
     assert waiting.lane(0)["head"] == 4
 
 
+def test_leaving_a_batch_that_closed_says_nothing(waiting):
+    waiting.run("advance", 0, 2)
+    waiting.issues(i2={"state": "closed"}, i3={"state": "closed"})
+    rc, out, _ = waiting.run("advance", 0, 4)
+    assert rc == 0
+    assert "note=" not in out
+
+
 def test_a_forge_failure_does_not_stop_the_lane(waiting, monkeypatch):
     waiting.run("advance", 0, 2)
 

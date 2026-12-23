@@ -366,6 +366,8 @@ Proceed with the steps below only when the review ran and came back `clean`.
 1. Ensure on `main` (or warn if on a different branch and confirm)
 
 1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
+   — for a batch, in the state file's `batch`, one such line and each label change
+   and comment below **per member** (`next-issue/batch-scope.md`)
 
 1. **Verify** the commit message includes `Closes #{N}`
 
@@ -384,6 +386,9 @@ Proceed with the steps below only when the review ran and came back `clean`.
    - GitHub: `gh issue edit {N} --remove-label "status/in-progress"`
    - GitLab: `glab issue update {N} --unlabel "status/in-progress"`
 
+1. **Batch only:** check that every member closed (`batch-scope.md` § *After the
+   merge*; here the push is the merge)
+
 1. **Delete state file** (remove `.claude/memory/tmp/next-issue-{N}.json`;
    the `Closes` keyword auto-closes the issue on push)
 
@@ -392,6 +397,8 @@ Proceed with the steps below only when the review ran and came back `clean`.
 ## Option 3 — Commit only (no push)
 
 1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
+   — for a batch, in the state file's `batch`, one such line and each label change
+   and comment below **per member** (`next-issue/batch-scope.md`)
 
 1. **Verify** the commit message includes `Closes #{N}`
 
