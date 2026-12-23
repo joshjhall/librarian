@@ -183,19 +183,20 @@ def merge_commit(*parents, sha=MERGE_C):
 @pytest.mark.parametrize(
     ("commit", "expected"),
     [
-        (merge_commit(TARGET, HEAD), MERGE_C),
+        (merge_commit(TARGET, HEAD), True),
         # Built for an earlier head.
-        (merge_commit(TARGET, OLD), None),
+        (merge_commit(TARGET, OLD), False),
         # The head as FIRST parent is the target side, not the merged source.
-        (merge_commit(HEAD, OLD), None),
+        (merge_commit(HEAD, OLD), False),
     ],
 )
-def test_tied_merge_sha(commit, expected):
-    assert gp.tied_merge_sha(commit, HEAD, "c") == expected
+def test_merges_head(commit, expected):
+    assert gp.merges_head(commit, MERGE_C, HEAD, "c") is expected
 
 
-def merge_ref(run_main, chain, mr="7"):
-    return run_main(gp, ["merge-ref", "--mr", mr, "--chain", chain])
+def merge_ref(run_main, chain, mr="7", extra=()):
+    argv = ["merge-ref", "--mr", mr, "--sha", HEAD, "--chain", chain, *extra]
+    return run_main(gp, argv)
 
 
 @pytest.mark.parametrize(
@@ -214,6 +215,68 @@ def test_merge_ref(tmp_path, run_main, pipelines, expected):
     rc, out, _ = merge_ref(run_main, write(tmp_path, "p.json", pipelines))
     want = expected if expected == "-" else expected * 40
     assert (rc, kv(out)) == (0, {"merge_sha": want})
+
+
+def test_merge_ref_walks_back_to_the_heads_commit(tmp_path, run_main):
+    # Newest pipeline first; a commit with two pipelines is read once.
+    newer, older = "e" * 40, "f" * 40
+    rows = [(9, newer), (8, newer), (5, MERGE_C), (4, older)]
+    f = write(tmp_path, "p.json", [pl(i, "success", MERGE_REF, c) for i, c in rows])
+    parents = {newer: OLD, MERGE_C: HEAD, older: HEAD}
+    asked, extra = [], []
+    for _ in rows:
+        rc, out, _ = merge_ref(run_main, f, extra=extra)
+        assert rc == 0
+        sha = kv(out)["merge_sha"]
+        if sha == "-":
+            break
+        asked.append(sha)
+        doc = merge_commit(TARGET, parents[sha], sha=sha)
+        extra += ["--merge-commit", f"{sha}:{write(tmp_path, sha, doc)}"]
+    assert asked == [newer, MERGE_C]
+
+
+def test_merge_ref_is_bounded(tmp_path, run_main):
+    shas = [f"{i:040x}" for i in range(gp.MAX_MERGE_COMMITS + 1)]
+    rows = [pl(100 - i, "success", MERGE_REF, c) for i, c in enumerate(shas)]
+    f = write(tmp_path, "p.json", rows)
+    extra = []
+    for sha in shas[:-1]:
+        assert kv(merge_ref(run_main, f, extra=extra)[1]) == {"merge_sha": sha}
+        doc = merge_commit(TARGET, OLD, sha=sha)
+        extra += ["--merge-commit", f"{sha}:{write(tmp_path, sha, doc)}"]
+    assert kv(merge_ref(run_main, f, extra=extra)[1]) == {"merge_sha": "-"}
+
+
+@pytest.mark.parametrize("value", ["c.json", f"{MERGE_C}:", "short:c.json"])
+def test_merge_commit_flag_shape_is_exit_2(tmp_path, run_main, value):
+    f = write(tmp_path, "p.json", [])
+    for run in (merge_ref, lambda m, c, extra: reduce(m, [c], extra=extra)):
+        rc, out, err = run(run_main, f, extra=("--merge-commit", value))
+        assert (rc, out) == (2, "")
+        assert "COMMIT:FILE" in err
+
+
+def test_merge_ref_needs_sha(tmp_path, run_main):
+    f = write(tmp_path, "p.json", [])
+    assert run_main(gp, ["merge-ref", "--mr", "7", "--chain", f])[0] == 2
+
+
+def test_reduce_older_pipeline_of_the_current_head(tmp_path, run_main):
+    # #1698: the higher id belongs to an earlier head, the red one to this head.
+    newer = "e" * 40
+    rows = [
+        pl(1, "success"),
+        pl(9, "success", MERGE_REF, newer),
+        pl(5, "failed", MERGE_REF, MERGE_C),
+    ]
+    extra = []
+    for sha, source in ((newer, OLD), (MERGE_C, HEAD)):
+        path = write(tmp_path, sha, merge_commit(TARGET, source, sha=sha))
+        extra += ["--merge-commit", f"{sha}:{path}"]
+    rc, out, _ = reduce(run_main, [write(tmp_path, "p.json", rows)], extra=extra)
+    assert rc == 0
+    assert (kv(out)["result"], kv(out)["pipelines"]) == ("fail", "2")
 
 
 def test_merge_ref_bad_sha_is_exit_3(tmp_path, run_main):
@@ -245,7 +308,7 @@ def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
         ],
     )
     c = write(tmp_path, "c.json", merge_commit(TARGET, source))
-    rc, out, _ = reduce(run_main, [f], extra=("--merge-commit", c))
+    rc, out, _ = reduce(run_main, [f], extra=("--merge-commit", f"{MERGE_C}:{c}"))
     assert rc == 0
     assert (kv(out)["result"], kv(out)["pipelines"]) == (result, count)
 
@@ -261,6 +324,8 @@ def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
         (merge_commit(TARGET, None), "not a 40-char hex commit: None"),
         (merge_commit(TARGET, "short"), "not a 40-char hex commit"),
         (merge_commit(TARGET, HEAD, sha="x"), "not a 40-char hex commit"),
+        # GitLab answered about another commit than the one asked for.
+        (merge_commit(TARGET, HEAD, sha=OLD), f"asked for commit {MERGE_C}"),
         (merge_commit(HEAD), "has 1 parents"),
         (merge_commit(TARGET, OLD, HEAD), "has 3 parents"),
     ],
@@ -268,7 +333,7 @@ def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
 def test_reduce_unreadable_merge_commit_is_exit_3(tmp_path, run_main, doc, needle):
     f = write(tmp_path, "p.json", [pl(1, "success")])
     c = write(tmp_path, "c.json", doc)
-    rc, out, err = reduce(run_main, [f], extra=("--merge-commit", c))
+    rc, out, err = reduce(run_main, [f], extra=("--merge-commit", f"{MERGE_C}:{c}"))
     assert (rc, out) == (3, "")
     assert needle in err
 

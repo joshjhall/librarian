@@ -19,17 +19,23 @@ Subcommands (stdout is bare `key=value` lines):
       (full = the page holds page-size rows, so another page may follow). The
       waiter's paging loop decides whether to fetch page N+1 from this.
 
-  merge-ref --mr IID [--page-size N] [--max-pages M] --chain F1[,F2...]...
-      Prints `merge_sha=<40-hex>`, the commit of the newest merged-results
-      pipeline (ref `refs/merge-requests/<iid>/merge`), or `merge_sha=-` when
-      there is none. The waiter reads that commit and passes it to `reduce`.
+  merge-ref --mr IID --sha SHA [--merge-commit COMMIT:FILE]...
+            [--page-size N] [--max-pages M] --chain F1[,F2...]...
+      Prints `merge_sha=<40-hex>`, the next merged-results commit (of a pipeline
+      on ref `refs/merge-requests/<iid>/merge`) the caller must read, or
+      `merge_sha=-` when it has read enough. The caller fetches it, adds it as a
+      --merge-commit, and asks again. Commits are taken newest pipeline first,
+      until one was built from SHA (#1698), and at most MAX_MERGE_COMMITS of them.
 
-  reduce --sha SHA [--merge-commit FILE] [--page-size N] [--max-pages M]
-         --chain F1[,F2...]...
+  reduce --sha SHA [--merge-commit COMMIT:FILE]... [--page-size N]
+         [--max-pages M] --chain F1[,F2...]...
       Each --chain is ONE endpoint's pages, in page order (repeatable; one per
       endpoint read). Prints `result=pass|fail|pending`, `pipelines=<n>` and
-      `summary=<...>`. --merge-commit is the commit `merge-ref` named, as
-      `glab api projects/:id/repository/commits/<sha>` returned it.
+      `summary=<...>`.
+
+--merge-commit is a commit `merge-ref` named, and the file holding what
+`glab api projects/:id/repository/commits/<COMMIT>` returned for it. An answer
+about any other commit is exit 3.
 
 Pagination (#1432 amendment): the MR pipeline list is not sha-filterable, so a
 long-lived MR can exceed one page. Every chain must be COMPLETE before it is
@@ -43,7 +49,7 @@ Reduction rules:
     equals SHA are kept: the list endpoints also return pipelines for earlier
     shas after a fix push, and those say nothing about this head.
   * A merged-results pipeline (#1451) runs on a merge commit, so its `sha` is
-    never SHA. It is kept when --merge-commit is its commit AND that commit's
+    never SHA. It is kept when a --merge-commit is its commit AND that commit's
     second parent is SHA: GitLab merges the MR head (second parent) into the
     target branch (first). One built for an earlier head is dropped like any
     other earlier pipeline, and a commit without exactly two parents is exit 3,
@@ -62,7 +68,9 @@ Reduction rules:
     which covers running/created/manual and any status GitLab adds later;
     otherwise -> pass.
 
-Limit: merge-train pipelines (`refs/merge-requests/<iid>/train`) are ignored.
+Limits: merge-train pipelines (`refs/merge-requests/<iid>/train`) are ignored,
+and so is a merged-results pipeline behind MAX_MERGE_COMMITS newer merge commits
+that were all built from other heads.
 
 Exit codes: 0 ok; 2 usage; 3 unreadable input (bad JSON, wrong shape, a missing
 or mistyped field, or a page chain that is incomplete or hit the page cap).
@@ -81,12 +89,16 @@ RED = frozenset({"failed", "canceled"})
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 DEFAULT_PAGE_SIZE = 100
 DEFAULT_MAX_PAGES = 10
+# How many merged-results commits to look through for one built from the head.
+MAX_MERGE_COMMITS = 5
 
 USAGE = """Usage: gitlab-pipelines.py head FILE
        gitlab-pipelines.py rows --page-size N FILE
-       gitlab-pipelines.py merge-ref --mr IID [--page-size N] [--max-pages M]
+       gitlab-pipelines.py merge-ref --mr IID --sha SHA
+                                  [--merge-commit COMMIT:FILE]...
+                                  [--page-size N] [--max-pages M]
                                   --chain F1[,F2...] [--chain ...]
-       gitlab-pipelines.py reduce --sha SHA [--merge-commit FILE]
+       gitlab-pipelines.py reduce --sha SHA [--merge-commit COMMIT:FILE]...
                                   [--page-size N] [--max-pages M]
                                   --chain F1[,F2...] [--chain ...]"""
 
@@ -135,8 +147,8 @@ def head_sha(doc: object, where: str = "merge request") -> str:
     return sha
 
 
-def tied_merge_sha(commit: object, sha: str, where: str) -> str | None:
-    """The merge commit's own sha when it merges `sha` into a target, else None."""
+def merges_head(commit: object, requested: str, sha: str, where: str) -> bool:
+    """Does `commit`, the answer for `requested`, merge `sha` into a target?"""
     if not isinstance(commit, dict):
         raise InputError(
             f"{where}: expected a JSON object, got {type(commit).__name__}"
@@ -152,7 +164,25 @@ def tied_merge_sha(commit: object, sha: str, where: str) -> str | None:
     for value in (merge_sha, *parents):
         if not isinstance(value, str) or not SHA_RE.fullmatch(value):
             raise InputError(f"{where}: not a 40-char hex commit: {value!r}")
-    return merge_sha if parents[1] == sha else None
+    if merge_sha != requested:
+        raise InputError(f"{where}: asked for commit {requested}, got {merge_sha}")
+    return parents[1] == sha
+
+
+def read_ties(specs: Iterable[str], sha: str) -> dict[str, bool]:
+    """Each `COMMIT:FILE` value's commit, and whether it was built from `sha`."""
+    ties: dict[str, bool] = {}
+    for spec in specs:
+        requested, _, path = spec.partition(":")
+        if not SHA_RE.fullmatch(requested) or not path:
+            raise UsageError(f"--merge-commit must be COMMIT:FILE, got {spec!r}")
+        ties[requested] = merges_head(load_json(path), requested, sha, path)
+    return ties
+
+
+def tied_merge_sha(specs: Iterable[str], sha: str) -> str | None:
+    """The first --merge-commit built from `sha`, if any. gitlab-batch.py's too."""
+    return next((c for c, tied in read_ties(specs, sha).items() if tied), None)
 
 
 def as_page(doc: object, where: str) -> list:
@@ -214,21 +244,30 @@ def read_chain(files: list[str], page_size: int, max_pages: int) -> list[dict]:
     return [p for f, page in pages for p in parse_pipelines(page, f)]
 
 
-def newest_merge_sha(pipelines: Iterable[dict], mr: int) -> str | None:
-    """The commit of the MR's newest merged-results pipeline, if it has one."""
+def merge_commits(pipelines: Iterable[dict], mr: int) -> list[str]:
+    """The MR's distinct merged-results commits, newest pipeline first, bounded."""
     ref = f"refs/merge-requests/{mr}/merge"
-    newest = max(
-        (p for p in pipelines if p["ref"] == ref), key=lambda p: p["id"], default=None
+    rows = sorted(
+        (p for p in pipelines if p["ref"] == ref), key=lambda p: p["id"], reverse=True
     )
-    if newest is None:
-        return None
-    # The waiter puts this in a URL and a file name.
-    if not SHA_RE.fullmatch(newest["sha"]):
-        raise InputError(
-            f"pipeline {newest['id']}: sha is not a 40-char hex commit: "
-            f"{newest['sha']!r}"
-        )
-    return newest["sha"]
+    shas = list(dict.fromkeys(p["sha"] for p in rows))[:MAX_MERGE_COMMITS]
+    for sha in shas:
+        # The waiter puts this in a URL and a file name.
+        if not SHA_RE.fullmatch(sha):
+            raise InputError(
+                f"merged-results pipeline sha is not a 40-char hex commit: {sha!r}"
+            )
+    return shas
+
+
+def next_merge_sha(commits: list[str], ties: dict[str, bool]) -> str | None:
+    """The next commit to read; None once one is tied, or all have been read."""
+    for commit in commits:
+        if commit not in ties:
+            return commit
+        if ties[commit]:
+            return None
+    return None
 
 
 def select(
@@ -336,24 +375,29 @@ def read_chains(flags: Flags) -> list[dict]:
     return pipelines
 
 
+def need_sha(flags: Flags) -> str:
+    sha = flags.get("--sha", [None])[-1]
+    if sha is None or not SHA_RE.fullmatch(sha):
+        raise UsageError(f"--sha must be a 40-char lowercase hex sha, got {sha!r}")
+    return sha
+
+
 def cmd_merge_ref(args: list[str]) -> list[str]:
-    flags = parse_chain_flags(args, {"--mr"})
+    flags = parse_chain_flags(args, {"--mr", "--sha", "--merge-commit"})
+    sha = need_sha(flags)
     if "--mr" not in flags:
         raise UsageError("merge-ref needs --mr IID")
     mr = positive_int("--mr", flags["--mr"][-1])
-    return [f"merge_sha={newest_merge_sha(read_chains(flags), mr) or '-'}"]
+    commits = merge_commits(read_chains(flags), mr)
+    ties = read_ties(flags.get("--merge-commit", []), sha)
+    return [f"merge_sha={next_merge_sha(commits, ties) or '-'}"]
 
 
 def cmd_reduce(args: list[str]) -> list[str]:
     flags = parse_chain_flags(args, {"--sha", "--merge-commit"})
-    sha = flags.get("--sha", [None])[-1]
-    if sha is None or not SHA_RE.fullmatch(sha):
-        raise UsageError(f"--sha must be a 40-char lowercase hex sha, got {sha!r}")
+    sha = need_sha(flags)
     pipelines = read_chains(flags)
-    merge_sha = None
-    if "--merge-commit" in flags:
-        path = flags["--merge-commit"][-1]
-        merge_sha = tied_merge_sha(load_json(path), sha, path)
+    merge_sha = tied_merge_sha(flags.get("--merge-commit", []), sha)
     kept = select(pipelines, sha, merge_sha)
     return [
         f"result={reduce_state(kept)}",
