@@ -175,7 +175,7 @@ RC=0
 run_cfr() {
     RC=0
     OUT="$(command env -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" PATH="$STUB_BIN:$PATH" \
-        "$CFR" 7 --head "$SHA_A" --interval 0 --rerun-wait 10 "$@" 2>&1)" || RC=$?
+        "$CFR" 7 --head "$SHA_A" --workflow ci.yml --interval 0 --rerun-wait 10 "$@" 2>&1)" || RC=$?
 }
 gh_log() { command cat "$SB/state/gh.log"; }
 
@@ -555,11 +555,11 @@ test_usage_errors_exit_2() {
     for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1" "7 --head $SHA_A --rerun-wait x" "7 --head $SHA_A --dispatch-wait 5"; do
         rc=0
         # shellcheck disable=SC2086  # deliberate word splitting of the case
-        "$CFR" $args >/dev/null 2>&1 || rc=$?
+        "$CFR" $args --workflow ci.yml >/dev/null 2>&1 || rc=$?
         assert_exit 2 "$rc" "usage error: '$args'"
     done
     rc=0
-    "$CFR" 7 --head "" >/dev/null 2>&1 || rc=$?
+    "$CFR" 7 --head "" --workflow ci.yml >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an EMPTY --head is a failed substitution, never an unpinned run"
     local name out
     for name in 'x;id;.yml' '../x.yml' '-x.yml' 'a b.yml' 'Full CI' ci.txt; do
@@ -579,6 +579,10 @@ test_usage_errors_exit_2() {
     rc=0
     "$CFR" 7 --head "$SHA_A" --base main --workflow ci.yml >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "--base with --workflow"
+    rc=0
+    out="$("$CFR" 7 --head "$SHA_A" 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "neither --base nor --workflow: never a silent ci.yml"
+    assert_contains "$out" "pass --base" "and says what is missing"
 }
 
 # --- Which workflow is the full run (#1618) ----------------------------------------
@@ -602,6 +606,7 @@ commit_config() {
 }
 # run_in_repo <head> [flag...] — like run_cfr, from the sandbox repo, with a
 # green run on <head> so the listing call shows which workflow was asked for.
+RUN_DIR="$SB/repo"
 run_in_repo() {
     local h="$1"
     shift
@@ -609,7 +614,7 @@ run_in_repo() {
     command printf '%s\n' "$h" >"$SB/state/heads"
     view_json completed success 1 "$h" >"$SB/state/view.101"
     RC=0
-    OUT="$(cd "$SB/repo" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" \
+    OUT="$(cd "$RUN_DIR" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" \
         PATH="$STUB_BIN:$PATH" "$CFR" 7 --head "$h" --interval 0 "$@" 2>&1)" || RC=$?
 }
 asked_for() { command sed -n 's/^run list --workflow \(.*\) --commit .*/\1/p' "$SB/state/gh.log"; }
@@ -627,6 +632,11 @@ test_workflow_is_read_from_the_base_only() {
     head="$SHA"
     run_in_repo "$head" --base "$base"
     assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "base and head both have it: the base's name"
+    command mkdir "$SB/repo/sub"
+    RUN_DIR="$SB/repo/sub"
+    run_in_repo "$head" --base "$base"
+    assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "the same from a subdirectory"
+    RUN_DIR="$SB/repo"
     run_in_repo "$head" --base "$none"
     assert_equals "0 ci.yml" "$RC $(asked_for)" "only the PR's head has it: never its name"
     run_in_repo "$none" --base "$none"

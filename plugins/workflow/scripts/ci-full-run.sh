@@ -10,7 +10,7 @@
 # `gh pr merge --match-head-commit`.
 #
 # Usage:
-#   ci-full-run.sh <pr> --head SHA [--base REF | --workflow FILE]
+#   ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE)
 #                  [--repo OWNER/NAME] [--interval S] [--timeout-min M]
 #                  [--rerun-wait S]
 #
@@ -18,7 +18,9 @@
 #               full_run_workflow in the base's .claude/ci-tiering.yml, or ci.yml
 #               when the base sets none. The PR's own copy is never read: it
 #               could name a workflow that always passes (#1618).
-#   --workflow  name the workflow file instead (default ci.yml).
+#   --workflow  name the workflow file instead. One of the two is required: a
+#               silent ci.yml could report a pass of some other workflow than
+#               the one the repo configured as its full run.
 #
 # THE FULL RUN IS A RE-RUN OF THE PR'S OWN pull_request RUN (#1456). The
 # required-check ruleset reads the Merge gate of the PR's pull_request check
@@ -82,7 +84,7 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/ci-wait-platform.sh"
 
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT:-60}"
-USAGE="Usage: ci-full-run.sh <pr> --head SHA [--base REF | --workflow FILE] [--repo OWNER/NAME]
+USAGE="Usage: ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE) [--repo OWNER/NAME]
                      [--interval S] [--timeout-min M] [--rerun-wait S]"
 
 die_usage() {
@@ -155,6 +157,8 @@ is_nonneg_int "$pr" || die_usage "PR must be a number, got '$pr'"
 is_sha "$head" || die_usage "--head must be a full 40-char lowercase hex SHA, got '$head'"
 [ "$workflow_set" = false ] || [ -n "$workflow" ] || die_usage "--workflow is empty"
 [ "$workflow_set" = false ] || [ -z "$base" ] || die_usage "--base and --workflow both name the workflow; pass one"
+[ "$workflow_set" = true ] || [ -n "$base" ] ||
+    die_usage "pass --base (the PR's base ref) or --workflow, or the configured full run could be missed"
 case "$base" in
     -*) die_usage "--base must be a base ref, got '$base'" ;;
 esac

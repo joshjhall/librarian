@@ -491,6 +491,13 @@ test_rebase_over_disjoint_files_carries_the_review() {
     assert_equals "0 rebased" "$RC $(val review)" "the branch's own change is unchanged"
     run_in_repo --head "$NEW" --verdict stop
     assert_equals "1 review-other-head" "$RC $(val reasons)" "without --rebased the head must match exactly"
+    # A tag or a local branch named origin/main must not stand in for the base:
+    # measured from the pre-rebase base, the two heads' own diffs differ.
+    g update-ref refs/remotes/origin/main "$(sha main)"
+    g update-ref refs/heads/origin/main "$(sha "$OLD^")"
+    g update-ref refs/tags/origin/main "$(sha "$OLD^")"
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/main
+    assert_equals "0 rebased" "$RC $(val review)" "a shadowed origin/main is still the remote-tracking ref"
 }
 
 test_rebase_over_a_shared_file_needs_a_new_review() {
