@@ -506,10 +506,12 @@ JWT_PATTERN='(''al''g["'\'']?[[:space:]]*:[[:space:]]*["'\'']?''non''e|''jwt\.de
 
 XXE_PATTERN='(''resolve_entitie''s[[:space:]]*=[[:space:]]*''Tru''e|''libxml_disable_entity_loade''r[[:space:]]*\([[:space:]]*''fals''e|''XMLConstant''s)'
 
-# Left boundary for the GitHub and Stripe prefixes, including after a source
-# escape (`\n`) or a URL escape (`%3D`). Rationale: TOKEN_START in patterns.py;
-# keep the two in step (#1656).
-TOKEN_START='(^|[^A-Za-z0-9_]|\\[nrt]|%[0-9A-Fa-f]{2})'
+# Left boundary for the GitHub and Stripe prefixes: not inside an identifier, but
+# still directly after a backslash, URL or ANSI colour escape. Rationale:
+# TOKEN_START in patterns.py; keep the two in step (#1656).
+# The two greps using it run under LC_ALL=C. In a UTF-8 locale a negated bracket
+# does not match an invalid byte, which would hide a token right after one.
+TOKEN_START='(^|[^A-Za-z0-9_]|\\([abfnrtv]|[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|%(25)*[0-9A-Fa-f]{2}|\[[0-9;]*m)'
 
 # emit_simple PATTERN CATEGORY LABEL — the single-pattern, comment-gated,
 # one-message-per-match shape shared by six of the #707 arms. Defined once at
@@ -561,7 +563,7 @@ while IFS= read -r file; do
         done || true
 
     # GitHub tokens (ghp_, gho_, ghs_, ghr_, github_pat_)
-    command grep -nE "${TOKEN_START}"'(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}' "$file" 2>/dev/null |
+    LC_ALL=C command grep -nE "${TOKEN_START}"'(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}' "$file" 2>/dev/null |
         while IFS= read -r raw; do
             line_num=${raw%%:*}
             content=${raw#*:}
@@ -572,7 +574,7 @@ while IFS= read -r file; do
         done || true
 
     # Stripe keys (sk_live_, rk_live_, pk_live_)
-    command grep -nE "${TOKEN_START}"'(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}' "$file" 2>/dev/null |
+    LC_ALL=C command grep -nE "${TOKEN_START}"'(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}' "$file" 2>/dev/null |
         while IFS= read -r raw; do
             line_num=${raw%%:*}
             content=${raw#*:}

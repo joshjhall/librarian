@@ -56,9 +56,8 @@ test_security_secrets() {
 
     # ...while a real token fires in every context it is normally written in.
     # One line per context, so the row count fails if any single one is lost. The
-    # last three are escapes, whose final character is a letter or digit: a plain
-    # word boundary would drop them. An identifier hit earlier on the line must
-    # not hide a real token after it, hence the "weighs" line.
+    # escapes end in a letter or digit, so a plain word boundary would drop them.
+    # The "weighs" line: an identifier must not hide a real token after it.
     local tok label
     for tok in "$GHP_TOK" "$STRIPE_TOK"; do
         case "$tok" in
@@ -70,12 +69,23 @@ test_security_secrets() {
             "${tok}" "\"${tok}\"" "'${tok}'" "T=${tok}" "T:${tok}" \
             "https://h/${tok}" "u@${tok}" "Bearer ${tok}" "-${tok}" \
             "weighs_by_effort_and_skips_closed_issues ${tok}" \
-            "\"\\n${tok}\"" "\"\\t${tok}\"" "q?t%3D${tok}" >"$d/ctx.txt"
+            "\"\\n${tok}\"" "\"\\r${tok}\"" "\"\\t${tok}\"" "\\075${tok}" \
+            "a\\x3d${tok}" "a\\u003d${tok}" "a\\u003D${tok}" \
+            "q?t%3D${tok}" "q?t%3d${tok}" "q?t%253D${tok}" \
+            $'\033[32m'"${tok}" $'\033[1;32m'"${tok}" >"$d/ctx.txt"
         list="$(make_list "$d/l" "$d/ctx.txt")"
-        assert_row_count "$SK_SEC" "$list" hardcoded-secret 13 \
+        assert_row_count "$SK_SEC" "$list" hardcoded-secret 22 \
             "security: ${label} fires at line start and after every delimiter or escape (#1656)"
         assert_fires "$SK_SEC" "$list" hardcoded-secret "$label" \
             "security: ${label} is the row's label in those contexts (#1656)"
+
+        # An invalid UTF-8 byte (latin-1 0xE9) directly before the token. Its own
+        # file: the runtimes render that byte differently in the evidence.
+        d="$(fresh_dir)"
+        command printf '%s\n' $'caf\351'"${tok}" >"$d/latin1.txt"
+        list="$(make_list "$d/l" "$d/latin1.txt")"
+        assert_fires "$SK_SEC" "$list" hardcoded-secret "$label" \
+            "security: ${label} fires after an invalid UTF-8 byte (#1656)"
     done
 
     # Private-key header (per-language-agnostic, all files).

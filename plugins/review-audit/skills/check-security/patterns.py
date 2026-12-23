@@ -680,11 +680,16 @@ def is_comment(lang: str, line: str) -> bool:
 
 
 # Left boundary for the GitHub and Stripe prefixes. Without one, `ghs_` matches
-# inside an ordinary identifier (`weighs_by_effort_...`, #1656). The two escape
-# alternatives keep a real token in `"\nghp_..."` or `token%3Dghp_...`, where the
-# character before the prefix is a letter or digit that belongs to the escape.
+# inside an ordinary identifier (`weighs_by_effort_...`, #1656). An escape can end
+# in a letter or digit that is not part of an identifier, so these also count as a
+# boundary: backslash escapes (`\nghp_...`, `\x3d`, `\u003d`, octal), URL escapes
+# (`%3D`, double-encoded `%253D`), and an ANSI colour sequence (`ESC[32m`).
+# Any other letter, digit or `_` directly before the prefix suppresses the match.
 # Keep in step with TOKEN_START in patterns.sh.
-TOKEN_START = r"(^|[^A-Za-z0-9_]|\\[nrt]|%[0-9A-Fa-f]{2})"
+TOKEN_START = (
+    r"(^|[^A-Za-z0-9_]|\\([abfnrtv]|[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})"
+    r"|%(25)*[0-9A-Fa-f]{2}|\[[0-9;]*m)"
+)
 
 
 def scan_file(path: str) -> None:
