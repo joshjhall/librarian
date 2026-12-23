@@ -635,6 +635,8 @@ a block after a raw string ending in a backslash is excluded|4|check!(r"a\\", {\
 a block after a hashed raw string is excluded|4|check!(r#"a " \\"#, {\n    1\n});
 a block after a double-hashed raw string is excluded|4|check!(r##"a "# \\"##, {\n    1\n});
 a block after a lifetime is excluded|4|check!(&'a str, '"', {\n    1\n});
+a block after a non-ASCII character literal is excluded|4|check!('é','"', {\n    1\n});
+a bracket in an open block comment opens nothing|0|use x; /* see (
 a block before a block comment is excluded|4|check! { /* " */\n    1\n}
 EOF
 
