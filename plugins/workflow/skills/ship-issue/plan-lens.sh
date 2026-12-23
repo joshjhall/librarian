@@ -33,8 +33,10 @@
 #
 # Exit codes:
 #   0 = success (zero or more findings)
-#   1 = usage error (missing argument) or file list not found
-#   2 = required runtime absent (fail loud — never a silent "no findings")
+#   1 = usage error (missing argument), file list not found, or a file list of
+#       the wrong shape (a diff, or a line carrying a tab)
+#   2 = required runtime absent, or the sizing engine failed or returned a record
+#       that does not parse (fail loud — never a silent "no findings")
 #
 # Note: Uses full paths for commands per project shell-scripting conventions.
 #
@@ -69,11 +71,15 @@ fi
 # both inputs come from adjacent `git diff` invocations differing only by
 # `--name-only`, and both are plausibly named `*.diff`.
 #
-# Two checks, deliberately different in severity:
+# Three checks, deliberately different in severity:
 #
 #   DIFF SHAPE -> hard failure (exit 1). Unambiguous: no file list contains a
 #     `diff --git`/`@@`/`+++`/`--- ` line, so there is no legitimate input this
 #     rejects, and the silent-zero scan is exactly what the caller must not get.
+#
+#   A TAB IN A LINE -> hard failure (exit 1, #1639). Only this scanner checks it:
+#     it re-reads its paths out of a TSV record, where a tab in the path shifts
+#     every later column. A TSV row pasted as a file list is the usual cause.
 #
 #   NOTHING RESOLVES -> stderr warning, exit code UNCHANGED. This one cannot be
 #     an error: a list naming only deleted files is legitimate (the paths are
@@ -106,48 +112,44 @@ _PRESCAN_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\3
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
 
+# strip_control TEXT — TEXT made safe to reflect to a terminal, in two passes
+# because one tool cannot do both portably. Mirrors _strip_control() in
+# plan-lens.py.
+# (1) tr strips single-byte C0 controls + DEL (ESC, BEL, ...), which could move
+#     the cursor, hide following output, or drive an OSC title-bar sequence.
+#     Tab (\011) is kept so columns and indentation still read.
+# (2) sed strips the multi-byte format characters listed above, which tr cannot
+#     express (`tr -d '[:cntrl:]'` is C0-only in the C locale, measured).
+strip_control() {
+    command printf '%s' "$1" |
+        command tr -d '\000-\010\013-\037\177' |
+        command sed -E "s/(${_PRESCAN_BIDI_BYTES})//g"
+}
+
 assert_file_list_shape() {
     local list="$1"
     local tool="${BASH_SOURCE[0]##*/}"
-    local line total=0 resolved=0
+    local line line_no=0 total=0 resolved=0
+    local tab
+    tab="$(command printf '\t')"
 
     while IFS= read -r line || [ -n "$line" ]; do
+        line_no=$((line_no + 1))
         [ -n "$line" ] || continue
         total=$((total + 1))
         case "$line" in
             'diff --git '* | '--- '* | '+++ '* | '@@ '*)
-                # STRIP CONTROL BYTES before echoing the line back. The input is
-                # caller-supplied and may come from an untrusted diff; raw ESC/BEL
-                # reaching the operator's terminal can move the cursor, hide
-                # following output, or drive an OSC title-bar sequence. Keep tab
-                # (\011) so indentation still reads. Measured: without this, a
-                # crafted `diff --git \033[31m...\033]0;X\007` line renders as
-                # live escapes rather than text.
-                # Two passes, because one tool cannot do both portably.
-                # (1) tr strips single-byte C0 controls + DEL (ESC, BEL, ...).
-                #     Tab (\011) is kept so indentation still reads.
-                # (2) sed strips the MULTI-BYTE Unicode format characters that
-                #     tr cannot express: bidi overrides/isolates (U+202A-202E,
-                #     U+2066-2069), the zero-width family (U+200B-200F) and BOM
-                #     (U+FEFF). A bidi override is the dangerous one -- it makes
-                #     the reflected path RENDER in reverse, so `evil.js` can be
-                #     displayed as something else entirely. `tr -d '[:cntrl:]'`
-                #     does NOT cover these (locale-dependent, and C0-only in the
-                #     C locale, measured), which is why they are enumerated as
-                #     literal UTF-8 byte sequences -- a spelling that behaves
-                #     identically under BSD and GNU sed.
-                #     This mirrors _strip_control() in the python primary, whose
-                #     `isprintable()` rejects category Cf for free. Without pass
-                #     (2) the two runtimes DIVERGE on exactly the fallback path
-                #     the bash body exists to serve (verified: RTLO survived in
-                #     bash and was stripped in python).
-                _safe_line="$(command printf '%s' "$line" |
-                    command tr -d '\000-\010\013-\037\177' |
-                    command sed -E "s/(${_PRESCAN_BIDI_BYTES})//g")"
                 echo "Error: ${tool}: input looks like a DIFF, not a file list: ${list}" >&2
-                echo "  Offending line: ${_safe_line}" >&2
+                echo "  Offending line: $(strip_control "$line")" >&2
                 echo "  Expected one path per line -- did you mean 'git diff --name-only'?" >&2
                 echo "  Refusing to scan: a diff matches no path, so this would emit nothing and exit 0, which reads as a clean scan." >&2
+                exit 1
+                ;;
+            *"$tab"*)
+                echo "Error: ${tool}: line ${line_no} of ${list} contains a tab" >&2
+                echo "  Offending line: $(strip_control "$line")" >&2
+                echo "  Expected one path per line, with no other columns -- did you pass a TSV?" >&2
+                echo "  Per-file estimates go in the second argument, as added<TAB>path rows." >&2
                 exit 1
                 ;;
         esac
@@ -254,6 +256,38 @@ if [ "$_engine_rc" -ne 0 ]; then
 fi
 [ -n "$_measured" ] || exit 0
 
+# Check every record before the first row is emitted, mirroring record_is_valid()
+# in plan-lens.py: exactly 13 fields, numeric counts. The same pass re-delimits
+# for the `read` below. TAB is IFS WHITESPACE, so `read` collapses an EMPTY field
+# and shifts the rest -- `lang` is empty for a Makefile, which was graded against
+# a budget of 0. \037 is not whitespace. The path goes LAST, where `read` keeps
+# any \037 the path itself holds.
+_records_rc=0
+_records="$(command printf '%s\n' "$_measured" | LC_ALL=C command awk -F'\t' '
+    bad != "" { next }
+    {
+        ok = (NF == 13)
+        for (i = 2; i <= 11; i++)
+            if ((i <= 4 || i >= 8) && $i !~ /^[0-9]+$/) ok = 0
+        if (!ok) { bad = $0; next }
+        row = $2
+        for (i = 3; i <= 13; i++) row = row "\037" $i
+        rows = rows row "\037" $1 "\n"
+    }
+    END {
+        if (bad != "") { print bad; exit 3 }
+        printf "%s", rows
+    }')" || _records_rc=$?
+if [ "$_records_rc" -eq 3 ]; then
+    echo "Error: plan-lens: the sizing engine returned a record that does not parse:" >&2
+    echo "  Offending record: $(strip_control "$_records")" >&2
+    echo "  Expected 13 tab-separated fields with numeric counts. Nothing was sized." >&2
+    exit 2
+elif [ "$_records_rc" -ne 0 ]; then
+    echo "Error: plan-lens could not check the sizing records (awk exit ${_records_rc})." >&2
+    exit 2
+fi
+
 # Measure every candidate once through the shared engine, then project.
 # `comment_pct` and `generated` are POSITIONAL PLACEHOLDERS, not dead variables:
 # the measure record is 13 ordered fields and every one must be consumed for the
@@ -262,9 +296,9 @@ fi
 # rename to `_unused` would be a lie about the contract; dropping them would
 # silently shift `lang` into `generated`.
 # shellcheck disable=SC2034
-command printf '%s\n' "$_measured" | while IFS="$(printf '\t')" read -r \
-    path total production units comment_pct generated lang \
-    loc_warn loc_high b_warn b_high b_type b_cat; do
+command printf '%s\n' "$_records" | while IFS="$(command printf '\037')" read -r \
+    total production units comment_pct generated lang \
+    loc_warn loc_high b_warn b_high b_type b_cat path; do
 
     [ -n "$path" ] || continue
     estimate="$(estimate_for "$path")"
@@ -277,10 +311,7 @@ command printf '%s\n' "$_measured" | while IFS="$(printf '\t')" read -r \
     if [ ! -e "$path" ]; then
         missing=1
         if [ "$estimate" -le 0 ]; then
-            _safe_path="$(command printf '%s' "$path" |
-                command tr -d '\000-\010\013-\037\177' |
-                command sed -E "s/(${_PRESCAN_BIDI_BYTES})//g")"
-            echo "Note: plan-lens: ${_safe_path} does not exist and has no estimate -- not sized" >&2
+            echo "Note: plan-lens: $(strip_control "$path") does not exist and has no estimate -- not sized" >&2
             continue
         fi
     fi

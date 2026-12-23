@@ -6,12 +6,11 @@
 # tests/coverage-python.sh:
 #
 #   ship-issue/sizing.py             the review-lens size scanner
-#   ship-issue/plan-lens.py          the plan-lens projection scanner (#756)
 #   ship-issue/split-verify.py       proves a decomposition lost nothing
 #
-# The scripts/ tools were RETIRED from here (#1409, #1413, #1414): their coverage
-# now comes from their pytest modules under tests/python/, uploaded under the
-# Codecov `python-unit` flag. Epic #1408's children retire the rest the same way
+# The scripts/ tools and plan-lens.py were RETIRED from here (#1409, #1413, #1414,
+# #1639): their coverage now comes from their pytest modules under
+# tests/python/, uploaded under the Codecov `python-unit` flag. Epic #1408's children retire the rest the same way
 # as their modules land.
 #
 # WHY THIS FILE EXISTS. #748 added these drivers straight into the entry point,
@@ -37,17 +36,16 @@
 # variable rather than as a silently smaller measurement.
 #
 # NOTE: nothing here asserts — coverage-python.sh is a Codecov driver, not a test
-# suite. The behavioural gates for these tools are tests/validate-sizing-scanner.sh,
-# tests/validate-plan-lens.sh and tests/validate-split-verify.sh.
+# suite. The behavioural gates for these tools are tests/validate-sizing-scanner.sh
+# and tests/validate-split-verify.sh.
 #
 # tests/validate-coverage-corpus.sh's test_declared_tools_have_drivers searches
 # THIS FILE as well as the entry point — a declared tool whose driver block is
 # deleted from here must still fail that gate (#779 AC3, verified by mutation).
 
 # --- The non-patterns.py workflow tools (#748) -------------------------------
-# Each is declared in NON_PATTERNS_TOOLS above and driven here. Neither of the
-# first two is file-list shaped in the way the glob loop assumes, which is
-# exactly why they fell out of that loop in the first place: split-verify.py
+# Each is declared in NON_PATTERNS_TOOLS above and driven here. None is
+# file-list shaped in the way the glob loop assumes, which is exactly why they fell out of that loop in the first place: split-verify.py
 # takes <original> <post-split> [results...]. Driving them means writing their
 # real CLI, not extending a glob.
 
@@ -109,46 +107,6 @@ if [ -f "$SIZING_PY" ]; then
         "$SIZING_PY" "$SIZING_EMPTY_LIST" >/dev/null 2>&1 || true
     run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
         "$SIZING_PY" "$SIZING_UNREAD_LIST" >/dev/null 2>&1 || true
-    run_count=$((run_count + 1))
-fi
-
-# --- ship-issue/plan-lens.py — the plan-lens projection scanner (#756) -------
-PLANLENS_PY="$PLUGINS_DIR/workflow/skills/ship-issue/plan-lens.py"
-if [ -f "$PLANLENS_PY" ]; then
-    # The load-bearing arm: near.py is UNDER budget today and OVER once the
-    # estimate lands. Both other lenses return early for it, so this projection
-    # is the row only this scanner produces — driving it without an estimate that
-    # CROSSES a budget would measure the file while missing its reason to exist.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        PLAN_HEADROOM_MIN_ESTIMATE=1 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" "$SIZING_LIST" "$PLANLENS_EST_CROSS" >/dev/null 2>&1 || true
-    # An estimate that leaves everything under -> the no-row arm.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        PLAN_HEADROOM_MIN_ESTIMATE=1 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" "$SIZING_LIST" "$PLANLENS_EST_SMALL" >/dev/null 2>&1 || true
-    # Malformed estimate rows -> the parse-skip arms.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        PLAN_HEADROOM_MIN_ESTIMATE=1 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" "$SIZING_LIST" "$PLANLENS_EST_BAD" >/dev/null 2>&1 || true
-    # No estimate sidecar at all -> the already-over-budget-only path.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        PLAN_HEADROOM_MIN_ESTIMATE=1 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" "$SIZING_LIST" >/dev/null 2>&1 || true
-    # Below the minimum-estimate floor -> the too-small-to-report arm.
-    PLAN_HEADROOM_MIN_ESTIMATE=9999 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" "$SIZING_LIST" "$PLANLENS_EST_CROSS" >/dev/null 2>&1 || true
-    # Negative-path arms: usage, list-not-found, empty list.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" "$SIZING_NOFILE_LIST" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$PLANLENS_PY" "$SIZING_EMPTY_LIST" >/dev/null 2>&1 || true
     run_count=$((run_count + 1))
 fi
 

@@ -927,6 +927,78 @@ test_measure_mode_records_a_missing_path() {
     assert_equals "" "$r_out" "review mode still emits nothing for a missing path"
 }
 
+# A line carrying a tab is refused before sizing, in BOTH runtimes (#1639). The
+# python primary crashed on it; the bash fallback was worse: it dropped the
+# shifted record and exited 0, so the bad list read as a clean scan.
+test_plan_lens_rejects_a_tab_in_the_file_list() {
+    local list="$WORKDIR/tab-list.txt" out rc=0
+    setup_over_threshold
+    command printf '%s\n\n%s\t10\tx\n' "$OVER_FILE" "$OVER_FILE" >"$list"
+    out="$(PLAN_LENS_FORCE_BASH=1 command bash "$PLAN_SH" "$list" 2>&1)" || rc=$?
+    assert_equals "1" "$rc" "bash: a tab in the file list exits 1"
+    assert_contains "$out" "line 3 of $list contains a tab" "bash: the error names the line"
+    assert_contains "$out" "Expected one path per line" "bash: the error says what was expected"
+    assert_not_contains "$out" "file-length" "bash: the valid first line is not sized either"
+    if [ "$HAVE_PY" = "1" ]; then
+        rc=0
+        # Parity on everything but the tool's own name.
+        PLAN_PY_OUT="$(command python3 "$PLAN_PY" "$list" 2>&1)" || rc=$?
+        assert_equals "1" "$rc" "python: a tab in the file list exits 1"
+        assert_equals "${out//plan-lens.sh/plan-lens}" "${PLAN_PY_OUT//plan-lens.py/plan-lens}" \
+            "the tab error is worded identically in both runtimes"
+    fi
+}
+
+# A record the engine garbled is fatal and named, never dropped and never a
+# traceback (#1639). The GOOD record comes first and is over budget, so a scanner
+# that validated row by row would leak its finding before failing.
+test_plan_lens_malformed_record_is_fatal_and_named() {
+    local iso="$WORKDIR/iso-garbled" rc out shape
+    command mkdir -p "$iso"
+    setup_over_threshold
+    command cp "$PLAN_SH" "$PLAN_PY" "$iso/"
+    for shape in word short long; do
+        {
+            command printf '%s\t900\t900\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' "$OVER_FILE"
+            case "$shape" in
+                word) command printf 'garbled.py\t9\tx\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' ;;
+                short) command printf 'garbled.py\t9\t9\n' ;;
+                long) command printf 'garbled.py\t9\t9\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\textra\n' ;;
+            esac
+        } >"$iso/records.tsv"
+        command printf 'cat "%s"\n' "$iso/records.tsv" >"$iso/sizing.sh"
+        command printf 'import sys\nsys.stdout.write(open("%s").read())\n' "$iso/records.tsv" >"$iso/sizing.py"
+        rc=0
+        out="$(PLAN_LENS_FORCE_BASH=1 command bash "$iso/plan-lens.sh" "$LIST" 2>&1)" || rc=$?
+        assert_equals "2" "$rc" "bash: a malformed record exits 2 ($shape)"
+        assert_contains "$out" "Offending record: garbled.py" "bash: the error names the record ($shape)"
+        assert_not_contains "$out" "file-length" "bash: no partial report ($shape)"
+        if [ "$HAVE_PY" = "1" ]; then
+            rc=0
+            PLAN_PY_OUT="$(command python3 "$iso/plan-lens.py" "$LIST" 2>&1)" || rc=$?
+            assert_equals "2" "$rc" "python: a malformed record exits 2 ($shape)"
+            assert_equals "$out" "$PLAN_PY_OUT" "the record error is identical in both runtimes ($shape)"
+        fi
+    done
+}
+
+# An EMPTY field must not shift the record (#1639). A file of no known language
+# has an empty `lang`; bash's tab-IFS `read` collapsed it, and the file was graded
+# against a budget of 0 ("500 is already over its high budget ... (>0)").
+test_plan_lens_unknown_language_keeps_its_columns() {
+    local mk="$WORKDIR/Makefile" list="$WORKDIR/mk-list.txt"
+    make_md_file "$mk" 900
+    command printf '%s\n' "$mk" >"$list"
+    run_plan "$list"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "this file is already over its high budget: 900 production LOC (>800)" \
+        "a file with no language is graded against the default budget"
+    make_md_file "$mk" 20
+    run_plan "$list"
+    assert_plan_parity
+    assert_equals "" "$PLAN_OUT" "a small file with no language is silent"
+}
+
 run_test test_plan_lens_tolerates_malformed_estimate_rows "#756: a malformed estimate row is skipped, not fatal and not growth"
 run_test test_plan_lens_negative_estimates_are_malformed "#756: a negative estimate is malformed in BOTH runtimes (cycle-3 drift)"
 run_test test_plan_lens_env_override_is_validated "#756: a malformed/negative env override falls back, never inverts the floor"
@@ -943,4 +1015,7 @@ run_test test_measure_mode_skips_a_directory "#1279: a listed directory is skipp
 run_test test_plan_lens_new_file_band_boundaries "#1279: the new-file arm's warn/high boundaries are exact in both runtimes"
 run_test test_plan_lens_fails_loud_when_engine_fails "#1279: a present-but-failing engine exits 2 with no rows in both runtimes"
 run_test test_plan_lens_unsized_note_is_sanitized "#1279: the 'not sized' note strips control and bidi bytes identically"
+run_test test_plan_lens_rejects_a_tab_in_the_file_list "#1639: a tab in the file list exits 1 and names the line, in both runtimes"
+run_test test_plan_lens_malformed_record_is_fatal_and_named "#1639: a malformed sizing record exits 2, is named, and leaves no partial report"
+run_test test_plan_lens_unknown_language_keeps_its_columns "#1639: an empty lang field does not shift the bash record"
 generate_report

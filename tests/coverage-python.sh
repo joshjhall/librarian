@@ -3,8 +3,8 @@
 #
 # Emits a Cobertura coverage.xml for EVERY Python file under plugins/ — the
 # patterns.py pre-scan ports plus the non-port tools behind the same runtime
-# policy (ship-issue/sizing.py, ship-issue/plan-lens.py and
-# ship-issue/split-verify.py, #748; okf-migrate/migrate.py, #671) — so CI can upload it to Codecov. A tool
+# policy (ship-issue/sizing.py and ship-issue/split-verify.py, #748;
+# okf-migrate/migrate.py, #671) — so CI can upload it to Codecov. A tool
 # with a tests/python/ pytest module is measured there instead (#1409) and is
 # retired from NON_PATTERNS_TOOLS below.
 #
@@ -174,7 +174,6 @@ OUT_XML="$REPO_ROOT/coverage.xml"
 # parses this declaration out of this file rather than keeping a second copy.
 NON_PATTERNS_TOOLS="\
 plugins/review-audit/skills/okf-migrate/migrate.py
-plugins/workflow/skills/ship-issue/plan-lens.py
 plugins/workflow/skills/ship-issue/sizing.py
 plugins/workflow/skills/ship-issue/split-verify.py"
 
@@ -576,7 +575,7 @@ set --
     "$DOCS_ORG_EDGE_LIST" >/dev/null 2>&1) || true
 
 # --- Driver fragments (#779) -------------------------------------------------
-# The drivers for the non-patterns.py workflow tools (sizing.py, plan-lens.py,
+# The drivers for the non-patterns.py workflow tools (sizing.py and
 # split-verify.py) and okf-migrate's migrate.py. Each is
 # declared in NON_PATTERNS_TOOLS above; none is file-list shaped in the way the
 # glob loop assumes, which is exactly why they fell out of that loop and need
