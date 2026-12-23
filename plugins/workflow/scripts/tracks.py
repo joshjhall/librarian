@@ -27,6 +27,7 @@ import tracks_batch as tb
 import tracks_meta as tm
 import tracks_moves as mv
 import tracks_plan as tp
+import tracks_rebalance as rb
 import tracks_report as tr
 import tracks_store as ts
 from tracks_render import refs
@@ -317,7 +318,7 @@ def cmd_rebalance(tool: Tool) -> int:
     doc = tool.load()
     meta = tool.meta(doc)
     plan = copy.deepcopy(doc)
-    outcome = tp.rebalance(plan, meta, tool.args.min_items, tool.args.tolerance)
+    outcome = rb.rebalance(plan, meta, tool.args.min_items, tool.args.tolerance)
     steps = [(s.issues, s.source, s.to) for s in outcome.moves]
     for note in outcome.notes:
         print(f"note={note}")
@@ -351,7 +352,7 @@ def cmd_suggest_split(tool: Tool) -> int:
     doc = tool.load()
     meta = tool.meta(doc)
     args = tool.args
-    found = tp.suggest_split(doc, meta, args.min_items, args.min_weight)
+    found = rb.suggest_split(doc, meta, args.min_items, args.min_weight)
     for split in found:
         if split.rejected:
             why = "; ".join(split.rejected)
@@ -370,7 +371,7 @@ def cmd_suggest_split(tool: Tool) -> int:
     if not args.apply:
         print("result=proposed")
         return 0
-    lane = tp.open_lane(doc, best)
+    lane = rb.open_lane(doc, best)
     tool.commit(doc, f"suggest-split: {refs(best.issues)} -> new lane {lane}")
     print(f"lane={lane}\nresult=applied")
     return 0

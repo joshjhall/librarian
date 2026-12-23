@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 import tracks_meta as tm
 import tracks_moves as mv
 import tracks_plan as tp
+import tracks_rebalance as rb
 from tracks_body import overlap
 from tracks_render import refs
 
@@ -94,7 +95,7 @@ def unfit(doc: dict, meta: tm.Meta, issue: int) -> str | None:
     if held:
         return held[0]
     track = tp.track_of(doc, issue)
-    if track and tp.anchor_of(doc, issue) in tp.reserved(doc, track["lane"]):
+    if track and tp.anchor_of(doc, issue) in rb.reserved(doc, track["lane"]):
         return "reserved by a policy"
     for dep in sorted(found.deps):
         # An unknown one may be a PR or a private issue: not known to be done.
