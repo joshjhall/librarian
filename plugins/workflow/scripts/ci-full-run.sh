@@ -10,8 +10,19 @@
 # `gh pr merge --match-head-commit`.
 #
 # Usage:
-#   ci-full-run.sh <pr> --head SHA [--workflow FILE] [--repo OWNER/NAME]
-#                  [--interval S] [--timeout-min M] [--rerun-wait S]
+#   ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE)
+#                  [--repo OWNER/NAME] [--interval S] [--timeout-min M]
+#                  [--rerun-wait S]
+#
+#   --base      the PR's base ref, e.g. origin/main. The workflow is then
+#               full_run_workflow in the base's .claude/ci-tiering.yml, or ci.yml
+#               when that file does not set it. The PR's own copy is never read:
+#               it could name a workflow that always passes (#1618). A base
+#               without the file is exit 3: the PR adds it, so a human must
+#               confirm the workflow and it is passed with --workflow.
+#   --workflow  name the workflow file instead. One of the two is required: a
+#               silent ci.yml could report a pass of some other workflow than
+#               the one the repo configured as its full run.
 #
 # THE FULL RUN IS A RE-RUN OF THE PR'S OWN pull_request RUN (#1456). The
 # required-check ruleset reads the Merge gate of the PR's pull_request check
@@ -56,7 +67,8 @@
 #   1  the full run failed       -> ci-monitor-protocol.md triage, lock released
 #   2  usage error
 #   3  gh failed or answered nonsense, no pull_request run exists on the head,
-#      or the re-run never registered. Fail loud, NEVER read as a pass.
+#      the re-run never registered, or --base is not in this clone
+#      or has no .claude/ci-tiering.yml. Fail loud, NEVER read as a pass.
 #   4  head moved                -> re-run ci-wait.sh --expect-head on the new head
 #   9  still running at --timeout-min -> re-invoke (it joins the same run)
 #
@@ -70,9 +82,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
+# For yaml_scalar, the parser ci-wait.sh reads its own config with.
+# shellcheck source=./ci-wait-platform.sh
+. "$SCRIPT_DIR/ci-wait-platform.sh"
 
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT:-60}"
-USAGE="Usage: ci-full-run.sh <pr> --head SHA [--workflow FILE] [--repo OWNER/NAME]
+USAGE="Usage: ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE) [--repo OWNER/NAME]
                      [--interval S] [--timeout-min M] [--rerun-wait S]"
 
 die_usage() {
@@ -98,18 +113,28 @@ is_sha() {
 
 pr=""
 head=""
-workflow="ci.yml"
+workflow=""
+workflow_set=false
+base=""
 repo=""
 interval=30
 timeout_min=45
 rerun_wait=120
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --head | --workflow | --repo | --interval | --timeout-min | --rerun-wait)
+        --head | --base | --workflow | --repo | --interval | --timeout-min | --rerun-wait)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --head) head="$2" ;;
-                --workflow) workflow="$2" ;;
+                --base)
+                    # An empty value is a failed substitution, never an omitted flag.
+                    [ -n "$2" ] || die_usage "--base is empty"
+                    base="$2"
+                    ;;
+                --workflow)
+                    workflow="$2"
+                    workflow_set=true
+                    ;;
                 --repo) repo="$2" ;;
                 --interval) interval="$2" ;;
                 --timeout-min) timeout_min="$2" ;;
@@ -133,7 +158,62 @@ done
 is_nonneg_int "$pr" || die_usage "PR must be a number, got '$pr'"
 # An empty --head is a failed substitution, never an opt-out of the pin.
 is_sha "$head" || die_usage "--head must be a full 40-char lowercase hex SHA, got '$head'"
-[ -n "$workflow" ] || die_usage "--workflow is empty"
+[ "$workflow_set" = false ] || [ -n "$workflow" ] || die_usage "--workflow is empty"
+[ "$workflow_set" = false ] || [ -z "$base" ] || die_usage "--base and --workflow both name the workflow; pass one"
+[ "$workflow_set" = true ] || [ -n "$base" ] ||
+    die_usage "pass --base (the PR's base ref) or --workflow, or the configured full run could be missed"
+case "$base" in
+    -*) die_usage "--base must be a base ref, got '$base'" ;;
+esac
+
+# full_ref <ref> — origin/x as refs/remotes/origin/x. Git tries tags and local
+# branches before remote-tracking refs, so either one named origin/main would
+# otherwise be read as the base.
+full_ref() {
+    case "$1" in
+        origin/*) command printf 'refs/remotes/%s\n' "$1" ;;
+        *) command printf '%s\n' "$1" ;;
+    esac
+}
+
+# base_config — print the base's .claude/ci-tiering.yml. Only the base's: the
+# head and a golem's checkout of it are the PR author's, who could name a
+# trivially green workflow. ls-tree tells a tree without the file from a ref this
+# clone cannot read. Both are exit 3: guessing ci.yml for a base without the file
+# could pass on another workflow than the one the PR is configuring.
+base_config() {
+    local entry ref
+    ref="$(full_ref "$base")"
+    entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)" ||
+        die_gh "cannot read $base in this clone, so cannot tell which workflow is the full run — git fetch it and re-run"
+    [ -n "$entry" ] ||
+        die_gh "$base has no .claude/ci-tiering.yml, so nothing trusted names the full run — have a human confirm the workflow, then pass it with --workflow instead of --base"
+    command git show "$ref:.claude/ci-tiering.yml" ||
+        die_gh "cannot read .claude/ci-tiering.yml at $base"
+}
+if [ -n "$base" ]; then
+    config="$(base_config)" || exit $?
+    # Absent key: the default below. An empty value is a mistake, not a default.
+    if workflow="$(yaml_scalar full_run_workflow /dev/stdin <<<"$config")"; then
+        [ -n "$workflow" ] || die_usage ".claude/ci-tiering.yml: full_run_workflow is empty"
+    else
+        # yaml_scalar reads only a column-0 `key:`. An indented, quoted, ` :`-spaced
+        # or BOM-prefixed key is a setting it missed, never an absent one.
+        while IFS= read -r line; do
+            line="${line%%[[:space:]]#*}"
+            case "$line" in
+                '#'*) ;;
+                *full_run_workflow*) die_usage ".claude/ci-tiering.yml: write full_run_workflow as a plain 'full_run_workflow: FILE' line, got '$line'" ;;
+            esac
+        done <<<"$config"
+    fi
+fi
+workflow="${workflow:-ci.yml}"
+case "$workflow" in
+    -* | *[!A-Za-z0-9._-]*) die_usage "the workflow must be a bare file name, got '$workflow'" ;;
+    *.yml | *.yaml) ;;
+    *) die_usage "the workflow must end in .yml or .yaml, got '$workflow'" ;;
+esac
 is_nonneg_int "$interval" || die_usage "--interval must be a non-negative integer"
 is_nonneg_int "$timeout_min" || die_usage "--timeout-min must be a non-negative integer"
 is_nonneg_int "$rerun_wait" || die_usage "--rerun-wait must be a non-negative integer"

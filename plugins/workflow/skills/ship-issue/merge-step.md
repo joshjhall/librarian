@@ -16,11 +16,13 @@ so a narrowed-only head cannot merge, by a golem or a human. Before **every**
 merge or `arm` below, on the exact head you will merge:
 
 ```bash
-<skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --workflow {full_run_workflow}
+<skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --base origin/{base}
 ```
 
-`{full_run_workflow}` is the file's value (default `ci.yml`). The script works on
-the head's own **`pull_request`** run, the only one the required check reads (a
+Run `git fetch origin` first. The script reads `full_run_workflow` from the
+base's file itself (`ci.yml` when the file does not set it), never from the PR's
+copy, which could name a workflow that always passes (#1618). It works on the
+head's own **`pull_request`** run, the only one the required check reads (a
 dispatched run's gate is ignored, #1456). It reuses that run if it passed, joins
 it if in flight, or re-runs all its jobs (any attempt after the first is full),
 then waits on **that run's ID** (~12 min). Run it with `run_in_background`
@@ -34,23 +36,31 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 | `9` | Still running at its bound: re-invoke, which joins the same run. |
 | `2` / `3` | Report it, never read it as green. |
 
-No file means CI is not tiered: skip this section.
+No file means CI is not tiered: skip this section. But a
+`ci-full-run-missing` refusal below always means run it, even if this checkout
+has no file: `tiering=` names where it was found. If that is not the base, this
+PR adds the file and `--base` always exits `3`: **STOP for a human** to confirm
+the workflow name, then pass it as `--workflow` in place of `--base`.
 
 ## Merge, then prune
 
 **Check the head first (#1603).** CI and the review ran concurrently, so confirm
-both judged the commit you are about to merge:
+both judged the commit you are about to merge. Fetch first: tiering is read from
+the base too, and a stale ref can miss it.
 
 ```bash
-<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} \
+git fetch origin
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} --base origin/{base} \
   --ci-out {ci_out} --result {attempt_json} --verdict {verdict}
 ```
 
 `{ci_out}` is the output file of the `ci-wait.sh` background task that passed on
 `{head}`. On a tiered repo add a second `--ci-out` with `ci-full-run.sh`'s:
-neither replaces the other. `{attempt_json}`
+neither replaces the other, and leaving it out is refused as
+`ci-full-run-missing` (#1618). `{attempt_json}`
 and `{verdict}` come from the last review cycle (`ci-review-protocol.md` step g).
-Merge only on exit `0`. Otherwise go back to that step; a fix made after a failed
+Merge only on exit `0`. On `ci-full-run-missing` alone, do the full run above and
+check again. Otherwise go back to that step; a fix made after a failed
 full run always lands there, because its head is unreviewed.
 
 Merge the PR yourself (squash), then do the cleanup inline.
