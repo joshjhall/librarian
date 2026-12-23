@@ -165,11 +165,6 @@ governs.
    (issue L3 max) is applied by `/workflow:next-issue` when it writes `autonomy_level`, so
    ship trusts the stored level as-is.
 
-1. **Read the batch scope if the state file has no `batch` key** (#1646): run
-   `<skill-base-dir>/../../scripts/tracks.sh batch-scope {N}` before Step 3.5. If it
-   exits non-zero or names any issue besides `{N}`, follow `next-issue/batch-scope.md`
-   § *When ship reads it*. A `batch` that is present is already decided: do not look again.
-
    > **Dependency queue:** if `.claude/memory/tmp/next-issue-queue.json` exists
    > and the issue being shipped is that queue's `active` entry, **leave the
    > queue file in place** — do NOT delete or mutate it here. The next
@@ -180,6 +175,11 @@ governs.
 
    (If no state file is found, stop and tell the user: *"No in-progress issue
    found. Run `/workflow:next-issue` first to select and plan an issue."*)
+
+1. **Read the batch scope if the state file has no `batch` key** (#1646): run
+   `<skill-base-dir>/../../scripts/tracks.sh batch-scope {N}` before Step 3.5. If it
+   exits non-zero or names any issue besides `{N}`, follow `next-issue/batch-scope.md`
+   § *When ship reads it*. A `batch` that is present is already decided: do not look again.
 
 ## Step 2 — Detect Platform
 
