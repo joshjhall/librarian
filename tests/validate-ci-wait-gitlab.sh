@@ -509,6 +509,59 @@ test_stub_error_body_and_crash_path() {
     assert_exit 70 "$rc" "an unreadable allowlist crashes the check -> exit 70"
     assert_contains "$(command cat "$FX/field-violations" 2>/dev/null)" "<field check crashed>" \
         "the crash is recorded, so run_cwg's guard would catch it"
+    # An unset lib is the same recorded crash (#1490). The MESSAGE is what pins
+    # the stub's own branch: without it the check still dies further down, with
+    # the same exit 70 but a line that does not name the cause.
+    local served
+    command rm -f "$FX/field-violations"
+    rc=0
+    served="$(CWG_FX="$FX" CWG_FIELDS="$FIELDS" CWG_FIELDS_LIB="" \
+        "$STUB_BIN/glab" api "$MR_EP" 2>/dev/null)" || rc=$?
+    assert_exit 70 "$rc" "an unset CWG_FIELDS_LIB -> exit 70"
+    assert_equals "" "$served" "and the unchecked fixture is never served"
+    assert_contains "$(command cat "$FX/field-violations" 2>/dev/null)" "CWG_FIELDS_LIB unset" \
+        "and the recorded line names the unset lib"
+}
+
+# kind_of ENDPOINT — glab_field_kind's answer, sourced in a subshell so the lib
+# does not leak into this suite.
+kind_of() {
+    (
+        # shellcheck source=tests/lib/glab-fields.sh
+        . "$CWG_FIELDS_LIB"
+        glab_field_kind "$1"
+    )
+}
+
+test_field_kind_table() {
+    # Pins every arm of glab_field_kind, and the order of the ones that overlap
+    # (#1490): `*` matches `/`, so the MR sub-resource arms must precede the
+    # bare-MR one, and the measured sub-resources must precede the catch-all.
+    local want ep
+    while read -r want ep; do
+        assert_equals "$want" "$(kind_of "$ep")" "$ep -> $want"
+    done <<'TABLE'
+mr projects/:id/merge_requests/7
+mr projects/42/merge_requests/7
+mr projects/group%2Frepo/merge_requests/7
+mr projects/:id/merge_requests/7/merge
+mr_pipelines projects/:id/merge_requests/7/pipelines
+- projects/:id/merge_requests/7/approvals
+- projects/:id/merge_requests/7/notes/3
+pipelines projects/:id/pipelines
+jobs projects/:id/pipelines/11/jobs
+- projects/:id/pipelines/11
+project projects/:id
+- projects/:id/jobs
+- projects/:id/merge_requests
+- pipelines
+- merge_requests/7
+- user
+mr projects/:id/merge_requests/7?include=a/b
+mr_pipelines projects/:id/merge_requests/7/pipelines?per_page=100&page=2
+pipelines projects/:id/pipelines?sha=abc&per_page=100
+project projects/:id?license=true
+TABLE
 }
 
 test_reducer_reads_only_real_fields() {
@@ -558,7 +611,8 @@ run_test test_mutation_reducer_tool_error_to_pending "mutation: reducer tool err
 run_test test_stub_refuses_unreal_field "stub: a fixture field real GitLab does not return is refused (#1324)"
 run_test test_stub_lists_are_per_endpoint "stub: allowlists are per endpoint (name is pipelines-only)"
 run_test test_stub_refuses_unmeasured_endpoint "stub: an unmeasured endpoint's JSON is refused; non-JSON passes"
-run_test test_stub_error_body_and_crash_path "stub: an error body is served; a crashed check is exit 70 and recorded"
+run_test test_stub_error_body_and_crash_path "stub: an error body is served; a crashed check or unset lib is exit 70 and recorded"
+run_test test_field_kind_table "glab_field_kind: every arm, and the order of the overlapping ones (#1490)"
 run_test test_reducer_reads_only_real_fields "every field the reducer requires is one GitLab returns"
 
 generate_report
