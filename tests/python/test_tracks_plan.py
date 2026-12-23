@@ -271,6 +271,14 @@ def test_in_flight_pr_overlap_blocks():
 POLICY = {"id": 1, "on_drain": [1], "from": 0, "issues": [5, 3]}
 
 
+def test_closed_issues_do_not_count_toward_the_donor_minimum():
+    doc = plan([1, 2, 3, 4, 5], [6])
+    facts = meta(efforts={4: "large", 5: "large"}, closed=(2, 3))
+    result = balance(doc, facts)
+    assert result.moves == [] and lanes(doc)[0] == [1, 2, 3, 4, 5]
+    assert result.notes == ["lane 1 drained; no lane has more than 2 queued"]
+
+
 def test_policy_wins_and_keeps_lane_order():
     doc = plan([1, 2, 3, 4, 5], [6], policies=[copy.deepcopy(POLICY)])
     result = balance(doc, meta())
@@ -449,6 +457,26 @@ def test_split_that_breaks_a_dependency_is_rejected():
     doc = plan([1, 2, 3, 4, 5, 6])
     found = split(doc, meta(SAME | {4: "ui/app.ts\nDepends on #1"}, labels=AREA))
     assert found[0].rejected == ["#4 depends on #1, which stays in the lane"]
+
+
+def test_split_that_strands_a_dependent_is_rejected():
+    doc = plan([1, 2, 3, 4, 5, 6, 7])
+    found = split(doc, meta(SAME | {7: "Depends on #4"}, labels=AREA))
+    assert found[0].issues == [2, 3, 4, 5, 6]
+    assert found[0].rejected == ["#7 stays but depends on #4"]
+
+
+def test_splits_are_ordered_heaviest_first_with_rejected_ones_last():
+    doc = plan([1, 2, 3, 4, 5, 6, 7])
+    areas = {2: "a/x.sh", 4: "b/x.sh", 6: "c/x.sh\nDepends on #1"}
+    bodies = {n: areas[n - n % 2] for n in range(2, 8)}
+    efforts = {2: "medium", 3: "medium", 4: "large", 5: "medium"}
+    efforts |= {6: "large", 7: "large"}
+    labels = {n: ["component/x"] for n in bodies}
+    found = split(doc, meta(bodies, efforts, labels), min_weight=8)
+    assert [s.issues for s in found] == [[4, 5], [2, 3], [6, 7]]
+    assert [bool(s.rejected) for s in found] == [False, False, True]
+    assert found[2].weight > found[0].weight > found[1].weight
 
 
 def test_split_orders_dependencies_and_opens_a_pending_lane():
