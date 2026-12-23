@@ -313,6 +313,55 @@ def test_green_missing_field_is_exit_3(doc, page, tmp_path, run_main):
     assert (rc, out) == (3, "")
 
 
+TARGET = "e" * 40
+
+
+@pytest.mark.parametrize(
+    ("source", "pipelines", "head", "result"),
+    [
+        # Built from SHA: it counts on its own.
+        (SHA, [src(1, "success", MRE, MERGE)], None, "pass"),
+        (SHA, [src(1, "success", MRE, MERGE)], pl(1, "success", MERGE), "pass"),
+        (SHA, [src(1, "failed", MRE, MERGE)], None, "fail"),
+        (SHA, [src(1, "running", MRE, MERGE)], None, "pending"),
+        (SHA, [src(1, "skipped", MRE, MERGE)], None, "skipped"),
+        # Beside SHA's own pipelines, both must be green.
+        (SHA, [src(1, "success"), src(2, "failed", MRE, MERGE)], None, "fail"),
+        (SHA, [src(1, "failed"), src(2, "success", MRE, MERGE)], None, "fail"),
+        # Another merge commit as the head pipeline still withholds.
+        (SHA, [src(1, "success", MRE, MERGE)], pl(2, "running", SQUASH), "pending"),
+        # Built from an earlier head: it says nothing about SHA.
+        (OTHER, [src(1, "success", MRE, MERGE)], pl(1, "success", MERGE), "pending"),
+        (OTHER, [src(1, "success"), src(2, "failed", MRE, MERGE)], None, "pass"),
+    ],
+)
+def test_green_merged_results(source, pipelines, head, result, tmp_path, run_main):
+    commit = write(tmp_path, "c", {"id": MERGE, "parent_ids": [TARGET, source]})
+    argv = ["green", "--sha", SHA, "--page-size", "9", "--max-pages", "3"]
+    argv += ["--mr", write(tmp_path, "mr", {"head_pipeline": head})]
+    argv += ["--merge-commit", f"{MERGE}:{commit}"]
+    argv += ["--chain", write(tmp_path, "p", pipelines)]
+    rc, out, _ = run_main(gb, argv)
+    assert (rc, kv(out)["result"]) == (0, result)
+
+
+@pytest.mark.parametrize("older", ["failed", "running"])
+def test_green_skipped_merge_commit_replaces_nothing(older, tmp_path, run_main):
+    # The target moved: two merge commits of one head, the newer one skipped.
+    rows = [
+        src(1, "success"),
+        src(2, older, MRE, SQUASH),
+        src(3, "skipped", MRE, MERGE),
+    ]
+    argv = ["green", "--sha", SHA, "--page-size", "9", "--max-pages", "3"]
+    argv += ["--mr", write(tmp_path, "mr", {"head_pipeline": None})]
+    for c in (MERGE, SQUASH):
+        path = write(tmp_path, c, {"id": c, "parent_ids": [TARGET, SHA]})
+        argv += ["--merge-commit", f"{c}:{path}"]
+    out = run_main(gb, [*argv, "--chain", write(tmp_path, "p", rows)])[1]
+    assert kv(out)["result"] == ("fail" if older == "failed" else "pending")
+
+
 def test_green_summary_is_sanitized(tmp_path, run_main):
     page = [{**src(1, "failed"), "ref": "x,state=merged\u202e"}]
     argv = ["green", "--sha", SHA, *PAGING, "--chain", write(tmp_path, "p", page)]

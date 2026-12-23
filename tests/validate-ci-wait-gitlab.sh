@@ -303,6 +303,18 @@ test_merged_results_for_earlier_head_ignored() {
     assert_exit 0 "$RC" "a red one built from an earlier head does not fail this head"
 }
 
+test_merged_results_out_of_order() {
+    # #1698: the highest id was built from an earlier head, so the red pipeline
+    # of the current head sits behind it.
+    local newer
+    newer="$(command printf 'e%.0s' $(command seq 1 40))"
+    mres_case "[$(mres 14 success "$newer"),$(mres 13 failed)]" "[$PUSH_OK]"
+    fx "projects/:id/repository/commits/$newer" "{\"id\":\"$newer\",\"parent_ids\":[\"$TARGET\",\"$OLD\"]}"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "a red pipeline for this head behind a newer one for an earlier head -> fail"
+    assert_contains "$ERR" "13:refs/merge-requests/$MR/merge:failed" "and it is the one named"
+}
+
 test_merged_results_commit_read_once() {
     mres_case "[$(mres 13 success)]" "[]"
     fx "$(mrp 1)" "[$(mres 13 running)]" .1
@@ -407,6 +419,10 @@ case_merge_commit_no_parents() {
     mres_case "[$(mres 13 success)]" "[$PUSH_OK]"
     fx "$COMMIT_EP" "{\"id\":\"$MERGE_C\"}"
 }
+case_merge_commit_other_id() {
+    mres_case "[$(mres 13 success)]" "[$PUSH_OK]"
+    fx "$COMMIT_EP" "{\"id\":\"$OLD\",\"parent_ids\":[\"$TARGET\",\"$HEAD\"]}"
+}
 
 # run_tool_case NAME — set the case's fixtures up and run the waiter at the
 # ceiling. MR-mode cases have an MR fixture; the rest run in --sha mode.
@@ -419,7 +435,7 @@ run_tool_case() {
     fi
 }
 
-TOOL_CASES="case_glab_nonzero case_unparseable case_missing_field case_auth_error_nonzero case_auth_error_body case_page2_glab_error case_page2_garbage case_merge_commit_error case_merge_commit_no_parents"
+TOOL_CASES="case_glab_nonzero case_unparseable case_missing_field case_auth_error_nonzero case_auth_error_body case_page2_glab_error case_page2_garbage case_merge_commit_error case_merge_commit_no_parents case_merge_commit_other_id"
 
 test_tool_errors_exit_3() {
     local c
@@ -513,7 +529,7 @@ test_mutation_shell_tool_error_to_pending() {
     fi
     local codes
     codes="$(mutant_exits "$m/ci-wait-gitlab.sh")"
-    assert_equals "9 9 9 9 9 9 9 9 9" "$codes" \
+    assert_equals "9 9 9 9 9 9 9 9 9 9" "$codes" \
         "mutant shell: every tool case reads as pending to the ceiling (exit 9), proving the exit-3 assertion bites"
 }
 
@@ -702,6 +718,7 @@ run_test test_glab_stderr_noise_does_not_break_parsing "glab stderr warnings do 
 run_test test_merged_results_only "merged-results pipeline only: green passes, red fails, running waits (#1451)"
 run_test test_merged_results_mixed "merged-results + head pipelines: every one must be green (#1451)"
 run_test test_merged_results_for_earlier_head_ignored "a merged-results pipeline for an earlier head is ignored (#1451)"
+run_test test_merged_results_out_of_order "a red pipeline behind a newer one for an earlier head is seen (#1698)"
 run_test test_merged_results_commit_read_once "the merge commit is read once across polls (#1451)"
 run_test test_merged_results_commit_changes_between_polls "a new merge commit mid-wait is read and judged (#1451)"
 run_test test_two_page_mr_list "a 2-page MR pipeline list is read in full"

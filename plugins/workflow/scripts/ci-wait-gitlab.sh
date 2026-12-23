@@ -20,8 +20,8 @@
 #       [--elapsed-min N] [--extensions-used K] [--interval S]   (both forms)
 #
 #   MR mode reads the MR's head sha every poll, then its pipeline list AND the
-#   project pipelines for that sha, plus the commit of the MR's newest
-#   merged-results pipeline when it has one. --expect-head is the 40-hex SHA you just
+#   project pipelines for that sha, plus the commits of the MR's newest
+#   merged-results pipelines when it has any. --expect-head is the 40-hex SHA you just
 #   pushed: until the MR's head IS that commit, every poll is pending (#1271's
 #   race exists on GitLab too). Sha mode reads only the project pipelines for
 #   SHA. --elapsed-min / --extensions-used resume an L1-L2 checkpoint.
@@ -35,9 +35,10 @@
 # pending, never pass; a failure beats pending.
 #
 # Merged-results pipelines (#1451) run on refs/merge-requests/<iid>/merge, on a
-# merge commit whose sha is not the head's. The newest one counts, like any other
-# ref, when its commit's second parent is the head; one built for an earlier head
-# is ignored. Merge-train pipelines (.../train) are not seen, and neither is a
+# merge commit whose sha is not the head's. The newest one whose commit has the
+# head as second parent counts, like any other ref. One built for an earlier head
+# is ignored, and the next newest merge commit is tried, up to the reducer's bound
+# (#1698): pipeline ids need not follow push order. Merge-train pipelines (.../train) are not seen, and neither is a
 # merged-results pipeline in sha mode, which has no MR to read it from.
 #
 # Pagination: the MR pipeline list is not sha-filterable, so a long-lived MR can
@@ -267,7 +268,7 @@ poll() {
     # Runs inside `$(poll) || exit 3`, where set -e is OFF: every step that can
     # fail carries its own explicit exit, and a chain is captured into a plain
     # variable first — a failed substitution inside an array literal is lost.
-    local cur chain chains=() mr_json polled merge_sha commit_json
+    local cur chain chains=() mr_json polled merge_sha commit_json ties=()
     if [ -n "$mr" ]; then
         mr_json="$WORK/mr.json"
         glab_get "projects/:id/merge_requests/$mr" "$mr_json"
@@ -275,18 +276,21 @@ poll() {
         cur="$(val sha "$cur")" || die_tool "reducer printed no sha for MR !$mr"
         chain="$(fetch_chain mrp "projects/:id/merge_requests/$mr/pipelines")" || exit 3
         chains=(--chain "$chain")
-        merge_sha="$(reducer merge-ref --mr "$mr" --page-size "$PAGE_SIZE" \
-            --max-pages "$MAX_PAGES" --chain "$chain")" || exit 3
-        merge_sha="$(val merge_sha "$merge_sha")" ||
-            die_tool "reducer printed no merge_sha for MR !$mr"
-        if [ "$merge_sha" != - ]; then
+        # The reducer names each merge commit to read, and says when to stop.
+        while :; do
+            merge_sha="$(reducer merge-ref --mr "$mr" --sha "$cur" --page-size "$PAGE_SIZE" \
+                --max-pages "$MAX_PAGES" --chain "$chain" ${ties[@]+"${ties[@]}"})" || exit 3
+            merge_sha="$(val merge_sha "$merge_sha")" ||
+                die_tool "reducer printed no merge_sha for MR !$mr"
+            [ "$merge_sha" != - ] || break
             # A commit never changes, so one read per sha serves every poll. A
             # failed read exits the waiter, so a partial file is never reused.
             commit_json="$WORK/commit.$merge_sha.json"
             [ -e "$commit_json" ] ||
                 glab_get "projects/:id/repository/commits/$merge_sha" "$commit_json"
-            chains+=(--merge-commit "$commit_json")
-        fi
+            ties+=(--merge-commit "$merge_sha:$commit_json")
+        done
+        chains+=(${ties[@]+"${ties[@]}"})
     else
         cur="$sha"
     fi
