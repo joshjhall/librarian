@@ -21,10 +21,10 @@
 
 # >>> shared:loc-attributes-awk (kept in sync with check-decomposition/loc-attributes-awk.sh by tests/validate-shared-scanner-sync.sh)
 LOC_ATTR_AWK='
-# attr_token_limit: the most tokens an attribute reader takes from one line
-# (#1636). Each token copies the rest of the line, so without a limit a long line
-# takes quadratic time. The awk half of ATTR_TOKEN_LIMIT in the .py primaries.
-function attr_token_limit() { return 5000 }
+# attr_token_limit: the most tokens an attribute reader takes from one line, or
+# from one attribute over all its lines in fold_line() (#1636). The awk half of
+# ATTR_TOKEN_LIMIT in the .py primaries, which carries the reasoning.
+function attr_token_limit() { return 10000 }
 # args_end: length of the parenthesized argument list S opens with, or 0 when it
 # does not close on this line, or not within the token limit. The awk half of
 # args_end() in the .py primaries. A run of # is a token with or without the
@@ -73,10 +73,11 @@ function bare_attributes(line, lang,   out, tok, n, left) {
 # multi-line attribute closes with no item after it, fold_done is 2. It is
 # STREAMING and only fold_lines() calls it. The open attribute is held in
 # fold_from (the line it opened on), fold_head, fold_mark, fold_depth, fold_col
-# (the column its line starts at) and fold_close, where a backslash stands for
+# (the column its line starts at), fold_left (how many more tokens it may have)
+# and fold_close, where a backslash stands for
 # the end of a string with escapes.
 # Read content (blank and comment counts) from the original line.
-function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col, left) {
+function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col) {
     fold_done = 0
     if (lang != "rs" && lang != "swift") return line
     opener = (lang == "swift") ? "@" : "#["
@@ -86,13 +87,13 @@ function fold_line(line, lang, i,   rest, tok, text, n, k, was_open, opener, col
     if (!fold_depth) {
         if (!index(line, opener)) return line
         fold_head = ""; fold_close = ""; fold_col = col; fold_from = i
+        fold_left = attr_token_limit()
     }
     was_open = fold_depth
     rest = line
-    left = attr_token_limit()
     while (1) {
-        # Over the limit, the line stays as it is and ends the open attribute.
-        if (left-- <= 0) { fold_depth = 0; fold_close = ""; return line }
+        # Over the limit, the attribute is dropped and its lines stay as they are.
+        if (fold_left-- <= 0) { fold_depth = 0; fold_close = ""; return line }
         if (fold_close != "") {
             if (fold_close == "\\") n = match(rest, /^([^"\\]|\\.)*"/) ? RLENGTH : 0
             else {

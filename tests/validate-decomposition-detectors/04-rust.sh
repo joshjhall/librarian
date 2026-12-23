@@ -698,15 +698,23 @@ EOF
     command printf '#[a(%s\nfn b() {\n}\n' "$(repeat_text 200000 '()')" >"$f"
     assert_sized_quickly "$f" "1 top-level units" "rs: a line of many tokens is read (#1636)"
 
-    # The token limit is the same in both runtimes. A line of 2498 pairs and its
+    # An attribute that never closes, over many lines.
+    {
+        command printf '#[a(\n'
+        repeat_text 60000 "$(command printf '%0100d' 0)\n"
+        command printf 'fn b() {\n}\n'
+    } >"$f"
+    assert_sized_quickly "$f" "1 top-level units" "rs: an attribute of many lines is read (#1636)"
+
+    # The token limit is the same in both runtimes. A line of 4997 pairs and its
     # closing brackets folds. One more pair is over the limit, so t is not a unit.
     while read -r pairs units; do
         command printf '#[a(\n%s)] fn t() {\n}\nfn b() {\n}\n' "$(repeat_text "$pairs" '()')" >"$f"
         assert_fires "$(list_of "$f")" file-length "$units top-level units" \
             "rs: a line of $pairs bracket pairs closing an attribute (#1636)" DECOMP_LOC_WARN=1
     done <<'EOF'
-2498 2
-2499 1
+4997 2
+4998 1
 EOF
 }
 

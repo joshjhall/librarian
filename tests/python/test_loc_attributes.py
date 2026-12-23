@@ -282,15 +282,22 @@ def test_args_end_reads_a_long_hash_run_in_linear_time(la: ModuleType) -> None:
 
 
 def test_token_limit(la: ModuleType) -> None:
-    # The last line's closing brackets and the look past them are tokens too.
-    pairs = la.ATTR_TOKEN_LIMIT // 2 - 2
+    # Two for the first line, two closing brackets, and the look past them.
+    pairs = la.ATTR_TOKEN_LIMIT // 2 - 3
     lines = ["#[a(", "()" * pairs + ")] fn t()"]
     assert la.read_attributes(lines, "rs", None)[1] == {1: 0}
     lines[1] = "()" + lines[1]
     assert la.read_attributes(lines, "rs", None) == (lines, {})
-    # The line over the limit ends the attribute, so the next one is read afresh.
-    after = ["final #[c]", "#[b(", "1", ")] fn u()"]
-    assert la.fold_attributes(lines + after, "rs", None)[-1] == "#[b(1)] fn u()"
+    # The limit is on the attribute, not on each line of it.
+    lines[1:] = ["()" * (pairs // 2)] * 2 + ["()", ")] fn t()"]
+    assert la.read_attributes(lines, "rs", None) == (lines, {})
+    # Over the limit it is dropped, so a later closing line closes nothing.
+    lines = ["#[a(", "()" * la.ATTR_TOKEN_LIMIT, ")] fn t()"]
+    assert la.read_attributes(lines, "rs", None) == (lines, {})
+    # The next attribute has the whole limit again. It is indented, so it starts
+    # one only where none is open.
+    lines += ["  #[b(", "()" * pairs + ")] fn u()"]
+    assert la.read_attributes(lines, "rs", None)[1] == {4: 3}
 
     text = "(" + "()" * (la.ATTR_TOKEN_LIMIT // 2 - 1) + ")"
     assert la.args_end(text) == len(text)

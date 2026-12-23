@@ -89,11 +89,13 @@ ATTR_WORD_RE = re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*")
 # each of its positions, a long one takes quadratic time (#1635).
 ATTR_ARG_RE = re.compile(r'#+"?|/\*|"(?:[^"\\]|\\.)*"|[()"]')
 
-# The most tokens an attribute reader takes from one line (#1636). The awk half
-# copies the rest of the line for each token, so without a limit a long line
-# takes quadratic time. It counts tokens, not length: awk counts bytes and this
-# file characters, so a length limit would not be the same one in both.
-ATTR_TOKEN_LIMIT = 5000
+# The most tokens an attribute reader takes (#1636): from one line, or from one
+# attribute over all its lines in read_attributes(), where the end of a line
+# counts as one too. For each token the awk half copies the rest of the line and
+# the attribute so far, so without a limit a long one takes quadratic time. It
+# counts tokens, not length: awk counts bytes and this file characters, so a
+# length limit would not be the same one in both.
+ATTR_TOKEN_LIMIT = 10000
 
 # What may lead a line that an attribute is on, for fold_attributes(): a Rust
 # attribute, or a Swift word with the parenthesis that opens its arguments. Then
@@ -199,8 +201,8 @@ def read_attributes(
     an attribute is still open means the brackets were misread, so the reader
     starts afresh there instead of losing the rest of the file. So does a line
     that starts another attribute no deeper than the open one: the open one was
-    commented out, or never closes. A line over ATTR_TOKEN_LIMIT stays as it is
-    and ends the open attribute."""
+    commented out, or never closes. An attribute over ATTR_TOKEN_LIMIT is
+    dropped, and its lines stay as they are."""
     opened: dict[int, int] = {}
     if lang not in ATTR_LEAD_RE:
         return lines, opened
@@ -208,7 +210,7 @@ def read_attributes(
     opener = "@" if lang == "swift" else "#["
     out = list(lines)
     head = closer = ""
-    depth = mark = open_indent = start = 0
+    depth = mark = open_indent = start = steps = 0
     for i, line in enumerate(lines):
         indent = len(line) - len(line.lstrip(" \t"))
         if not closer and indent <= open_indent and line.startswith(opener, indent):
@@ -222,9 +224,9 @@ def read_attributes(
             head = closer = ""
             open_indent = indent
             start = i
+            steps = 0
         was_open = depth > 0
         rest = line
-        steps = 0
         while True:
             steps += 1
             if steps > ATTR_TOKEN_LIMIT:
