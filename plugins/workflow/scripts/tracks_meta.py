@@ -39,13 +39,17 @@ DEFAULT_WEIGHT = EFFORT_WEIGHT["medium"]
 _REF = r"#([1-9]\d{0,8})\b"
 # Emphasis and a colon may follow the phrase: `**Blocked by:** #5`.
 _DEP = re.compile(r"(?<![^\W_])(?:blocked[ -]by|depends[ -]on)[*_: \t]*", re.I)
-_DEP_RUN = re.compile(r"(?:[ \t*_]|,\s*|and\b|#\d{1,9}\b)*", re.I)
+# References joined by commas and `and`, which may sit on either side of a line break.
+_DEP_RUN = re.compile(r"(?:[ \t*_]|,\s*|\s*\band\b\s*(?=[*_]*#\d)|#\d{1,9}\b)*", re.I)
+_PARAGRAPH_END = re.compile(r"\n[ \t\r]*\n")
 _BULLET = r"(?:(?:[-*+]|\d+[.)])[ \t]+)"
 _BOX = r"(?:\[[ xX]\][ \t]+)?(?=[*_]*#\d)"
 # The first line under the phrase, and each line after it. Past a blank line only a
 # bullet continues the list: `#2 was the first report` there is a new paragraph.
 _DEP_ITEM = re.compile(rf"\s*{_BULLET}?{_BOX}")
-_DEP_NEXT = re.compile(rf"(?:\n[ \t]*{_BULLET}?|\s*{_BULLET}){_BOX}")
+_DEP_NEXT = re.compile(
+    rf"(?:\n[ \t]*(?:{_BULLET}|and[ \t]+)?|\s*{_BULLET}){_BOX}", re.I
+)
 # In order of how clearly the phrase names a source. `Refs` is last because it is
 # also used for loose cross-references.
 _SOURCE = [
@@ -126,13 +130,18 @@ def body_deps(body: str) -> frozenset[int]:
     found: set[int] = set()
     listed = 0  # where the last list ended; a phrase before it is inside that list
     for phrase in _DEP.finditer(body):
-        run = _DEP_RUN.match(body, phrase.end())
+        stop = _PARAGRAPH_END.search(body, phrase.end())
+        run = _DEP_RUN.match(body, phrase.end(), stop.start() if stop else len(body))
         found.update(int(n) for n in re.findall(_REF, run[0]))
-        if body[run.end() : run.end() + 1] not in ("\n", "\r") or "#" in run[0]:
-            continue
         if phrase.start() < listed:
             continue
-        item = _DEP_ITEM.match(body, run.end())
+        refs = run[0].rstrip()
+        if refs.endswith(","):  # `Depends on #1,` and then bullets
+            item = _DEP_NEXT.match(body, run.start() + len(refs))
+        elif "#" not in refs and body[run.end() : run.end() + 1] in ("\n", "\r"):
+            item = _DEP_ITEM.match(body, run.end())
+        else:
+            continue
         while item:
             # An item is one line: a run past a trailing comma would eat the next
             # item. The rest of the line may mention other issues in passing.
@@ -311,20 +320,19 @@ class GitHub:
         return frozenset().union(*(self._pr_files(pull) for pull in ours))
 
     def _pr_files(self, pull: int) -> set[str]:
+        """Both names of a renamed file: GraphQL would give only the new one."""
         files: set[str] = set()
-        after = ""
-        while True:
-            repo = self._query(
-                f"pullRequest(number:{pull}){{files(first:100{after})"
-                "{pageInfo{hasNextPage endCursor} nodes{path}}}"
+        for page in range(1, 31):
+            path = f"repos/{{owner}}/{{repo}}/pulls/{pull}/files"
+            rows = call_json(["gh", "api", f"{path}?per_page=100&page={page}"])
+            files.update(row["filename"] for row in rows)
+            files.update(
+                row["previous_filename"] for row in rows if "previous_filename" in row
             )
-            page = repo["pullRequest"]["files"]
-            if page is None:
-                raise MetaError(f"the forge did not list the files of PR #{pull}")
-            files.update(node["path"] for node in page["nodes"])
-            if not page["pageInfo"]["hasNextPage"]:
+            if len(rows) < 100:
                 return files
-            after = f",after:{json.dumps(page['pageInfo']['endCursor'])}"
+        # The endpoint stops at 3000 files without saying so.
+        raise MetaError(f"PR #{pull} changes 3000 or more files")
 
     def pr_issues(self, numbers: list[int]) -> dict[int, int]:
         """PR number -> the issue its branch ships, for those that are PRs."""
@@ -411,7 +419,7 @@ class GitLab:
                     f"projects/:id/merge_requests/{iid}/diffs?per_page=100&page={page}",
                 ]
             )
-            files.update(d["new_path"] for d in diffs)
+            files.update(d[key] for d in diffs for key in ("old_path", "new_path"))
             if len(diffs) < 100:
                 return files
             page += 1

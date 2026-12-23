@@ -58,6 +58,14 @@ def test_body_source(body, source):
         ("Depends on:\n- #1,\n- #2,\r\n- #3\n", {1, 2, 3}),
         ("Depends on:\n- #1,\n  #2\n- #3", {1, 2, 3}),
         ("Depends on:\n- #1,\n\n#2 was the first report", {1}),
+        ("Depends on:\n- #1,\n  and #2\n- #3", {1, 2, 3}),
+        ("Depends on:\n- #1 and\n  #2\n- #3", {1, 2, 3}),
+        ("Depends on:\n- #1\n  and #2\n- #3", {1, 2, 3}),
+        ("Blocked by #1,\n\n#2 was the first report", {1}),
+        ("Blocked by #1,\r\n\r\n#2 was the first report", {1}),
+        ("Blocked by #1,\n#2 and\n#3\nand #4", {1, 2, 3, 4}),
+        ("Blocked by #1,\n- #2,\n- #3", {1, 2, 3}),
+        ("Blocked by #1 and see #2", {1}),
         ("Depends on #0, #5", {5}),
         (f"Depends on #{'9' * 5000}", set()),
     ],
@@ -169,7 +177,7 @@ def test_run_failures_are_loud(monkeypatch):
 
 
 class FakeGh:
-    """Answers GraphQL queries from a table, recording every call."""
+    """Answers GraphQL and PR-file queries from a table, recording every call."""
 
     def __init__(self, issues, prs=None, branches=None, blocked=None, more=False):
         self.blocked, self.more = blocked or {}, more
@@ -179,6 +187,16 @@ class FakeGh:
     def __call__(self, argv, partial=False):
         query = argv[-1]
         self.calls.append(query)
+        found = re.search(r"/pulls/(\d+)/files\?per_page=100&page=(\d+)", query)
+        if found:
+            at = 100 * (int(found[2]) - 1)
+            rows = []
+            for name in self.prs[int(found[1]) - 100][at : at + 100]:
+                old, _, new = name.rpartition(" -> ")
+                rows.append({"filename": new})
+                if old:
+                    rows[-1]["previous_filename"] = old
+            return json.dumps(rows)
         repo = {"nameWithOwner": "o/r"}
         for n in map(int, re.findall(r"i\d+:issue\(number:(\d+)\)", query)):
             item = self.issues.get(n)
@@ -212,16 +230,6 @@ class FakeGh:
                 nodes.append({"number": ours, "isCrossRepository": False})
             page = {"hasNextPage": self.more}
             repo["pullRequests"] = {"nodes": nodes, "pageInfo": page}
-        found = re.search(r"pullRequest\(number:(\d+)\)", query)
-        if found:
-            pages = self.prs[int(found[1]) - 100]
-            at = 1 if "after:" in query else 0
-            repo["pullRequest"] = {
-                "files": {
-                    "nodes": [{"path": p} for p in pages[at]],
-                    "pageInfo": {"hasNextPage": at + 1 < len(pages), "endCursor": "c"},
-                }
-            }
         return json.dumps({"data": {"repository": repo}})
 
 
@@ -232,7 +240,7 @@ def test_github_fetch(monkeypatch):
             2: ("CLOSED", None),
             3: ("OPEN", "Refs #51"),
         },
-        prs={1: [["a.sh"], ["b.sh"]]},
+        prs={1: [f"f{n}.sh" for n in range(100)] + ["old.sh -> new.sh"]},
         branches={50: "feature/issue-40", 51: "other"},
     )
     monkeypatch.setattr(tm, "run", fake)
@@ -240,7 +248,8 @@ def test_github_fetch(monkeypatch):
     assert meta.get(1).source == 40, "a PR source resolves to its issue"
     assert meta.get(3).source == 51, "a source that is no golem PR is kept"
     assert meta.get(2).closed
-    assert meta.prs == {1: frozenset({"a.sh", "b.sh"})}, "every page is read"
+    files = {f"f{n}.sh" for n in range(100)} | {"old.sh", "new.sh"}
+    assert meta.prs == {1: files}, "every page is read, and both names of a rename"
     assert not any("issue-2" in q for q in fake.calls), "a closed head has no PR"
 
 
@@ -275,6 +284,15 @@ def test_a_cut_off_list_is_an_error(monkeypatch):
     monkeypatch.setattr(tm, "run", lambda *a: json.dumps([row] * 100))
     with pytest.raises(tm.MetaError, match="100 or more open MRs"):
         tm.GitLab("p").open_pr_files(1)
+
+
+def test_a_pr_over_the_file_limit_is_an_error(monkeypatch):
+    pages = []
+    rows = json.dumps([{"filename": "x"}] * 100)
+    monkeypatch.setattr(tm, "run", lambda argv, *a: pages.append(argv) or rows)
+    with pytest.raises(tm.MetaError, match="3000 or more files"):
+        tm.GitHub("p")._pr_files(7)
+    assert len(pages) == 30
 
 
 def test_a_fork_pr_is_never_the_golems(monkeypatch):
@@ -351,12 +369,16 @@ def test_gitlab_fetch(monkeypatch):
             return json.dumps([fork, row])
         assert "/merge_requests/9/" in argv[-1]
         page = 100 if argv[-1].endswith("page=1") else 1
-        return json.dumps([{"new_path": f"f{page}-{i}.py"} for i in range(page)])
+        names = [f"f{page}-{i}.py" for i in range(page)]
+        rows = [{"old_path": n, "new_path": n} for n in names]
+        rows[0]["old_path"] = f"old{page}.py"
+        return json.dumps(rows)
 
     monkeypatch.setattr(tm, "run", fake)
     meta = tm.fetch(tm.GitLab("feature/issue-"), set(), {1})
     assert meta.get(1).weight == 8 and not meta.get(1).closed
-    assert len(meta.prs[1]) == 101
+    assert len(meta.prs[1]) == 103
+    assert {"old1.py", "f1-0.py"} <= meta.prs[1], "both names of a renamed file"
     with pytest.raises(tm.MetaError, match="no issue #2"):
         tm.fetch(tm.GitLab("p"), {2}, set())
 

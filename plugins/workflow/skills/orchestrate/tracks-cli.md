@@ -8,8 +8,9 @@ jq: one typo silently reorders a lane.
 
 Every write validates the plan before and after against
 `schemas/tracks.schema.json`, replaces the file in one rename, and appends a dated
-`rationale` line. A refused or failed command leaves the file unchanged. It finds
-the main checkout's status dir from any worktree.
+`rationale` line. A refused or failed command leaves the file unchanged, except
+for the two failures after the write listed under exits 3 and 4. It finds the main
+checkout's status dir from any worktree.
 
 ## Terms
 
