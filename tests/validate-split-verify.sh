@@ -554,6 +554,8 @@ test_item_on_the_line_closing_an_attribute() {
 a wrapped cfg(test) excludes the module it closes on|6|#[cfg(\n    test\n)] mod tests {\n    y();\n}
 a wrapped cfg(test) excludes the macro block it closes on|6|#[cfg(\n    test\n)] proptest! {\n    y();\n}
 an import on a closing line spends the marker before a macro block|12|#[cfg(test)] #[allow(\n    unused\n)] use std::fmt;\ncheck! {\n    y();\n}
+a compound cfg(all(test, ..)) excludes its macro block|6|#[cfg(all(test, unix))]\nproptest! {\n    y();\n}
+cfg(any(test, ..)) leaves its macro block in production|10|#[cfg(any(test, unix))]\nproptest! {\n    y();\n}
 a macro block opened after a wrapped string is excluded|6|#[cfg(test)] #[doc = "a\n    b"] proptest! {\n    y();\n}
 EOF
 }

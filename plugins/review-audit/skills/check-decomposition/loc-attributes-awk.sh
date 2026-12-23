@@ -173,6 +173,21 @@ function fold_lines(L, V, n, lang,   i, k, inside) {
         for (k = fold_from + 1; k <= inside; k++) if (V[k] !~ /^[ \t]/) V[k] = " " V[k]
     }
 }
+# is_cfg_test: a column-zero Rust line with a `cfg` attribute that holds in test
+# builds only (#1221). The awk half of CFG_TEST_SRC in the .py primaries, which
+# carries the reasoning. is_attr_test() and the whole-file region rule of each
+# host both call it, so the two cannot disagree.
+function is_cfg_test(line,    str, nest, arg, i) {
+    if (!index(line, "#[cfg(")) return 0
+    if (cfg_test_rx == "") {
+        str = "\"([^\"\\\\]|\\\\.)*\""
+        nest = "[(]([^()\"]|" str ")*[)]"
+        for (i = 0; i < 2; i++) nest = "[(]([^()\"]|" str "|" nest ")*[)]"
+        arg = "([^(),\"]|" str "|" nest ")*"
+        cfg_test_rx = "^(#\\[([^]\"]|" str ")*\\][ \t]*)*#\\[cfg[(](test|all[(](" arg ",)*[ \t]*test[ \t]*(," arg ")*[)])[)]\\]"
+    }
+    return line ~ cfg_test_rx
+}
 # is_attr_test: an ATTRIBUTE line marking the NEXT unit as test code —
 # Rust #[test]/#[cfg(test)], swift-testing @Test. The awk half of
 # ATTR_TEST_RE in the .py primaries (#728), replacing what was a hardcoded
@@ -184,7 +199,10 @@ function fold_lines(L, V, n, lang,   i, k, inside) {
 # attributes may precede the test one on its line (#1511).
 function is_attr_test(line, lang) {
     line = bare_attributes(line, lang)
-    if (lang == "rs") return line ~ /^[ \t]*(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[(cfg\(test\)|test)\]/
+    if (lang == "rs") {
+        sub(/^[ \t]+/, "", line)
+        return is_cfg_test(line) || line ~ /^(#\[([^\]"]|"([^"\\]|\\.)*")*\][ \t]*)*#\[test\]/
+    }
     if (lang == "swift") return line ~ /^[ \t]*(@[A-Za-z_][A-Za-z0-9_.]*[ \t]+)*@Test([^A-Za-z0-9_]|$)/
     return 0
 }

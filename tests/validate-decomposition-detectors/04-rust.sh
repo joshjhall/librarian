@@ -655,6 +655,74 @@ marks the next unit after an attribute with arguments|1|@available(iOS 17, *) @T
 EOF
 }
 
+# A `cfg` holds in test builds only when `test` is `cfg(test)` or a direct argument of
+# `all(...)` (#1221). Each case is a file whose marked item is followed by one
+# production fn, or by nothing. The unit count reads the attribute rule and
+# test-excluded the region rule, which reach the pattern on separate paths.
+test_rust_compound_cfg_test() {
+    local d f label cfg
+    d="$(fresh_dir)"
+    f="$d/compound.rs"
+    while IFS='|' read -r label cfg; do
+        # The trailing module is excluded to EOF, its marker included.
+        command printf 'fn alpha() {\n    x();\n}\n\n%b\nmod tests {\n    fn t_one() {}\n}\n' "$cfg" >"$f"
+        assert_fires "$(list_of "$f")" file-length "4 test-excluded" \
+            "rust: $label: a trailing module is excluded (#1221)" DECOMP_LOC_WARN=1
+        assert_fires "$(list_of "$f")" file-length "1 top-level units" \
+            "rust: $label: the module is not a production unit (#1221)" DECOMP_LOC_WARN=1
+        # A one-line declaration is excluded with its marker, and nothing after it.
+        command printf '%b mod foo;\nfn alpha() {\n    x();\n}\n' "$cfg" >"$f"
+        assert_fires "$(list_of "$f")" file-length "1 test-excluded" \
+            "rust: $label: a one-line mod does not exclude to EOF (#1221)" DECOMP_LOC_WARN=1
+        assert_fires "$(list_of "$f")" file-length "1 top-level units" \
+            "rust: $label: the unit after a one-line mod is production (#1221)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+test first in all|#[cfg(all(test, unix))]
+test last in all|#[cfg(all(unix, test))]
+test between two arguments|#[cfg(all(unix, test, windows))]
+test alone in all|#[cfg(all(test))]
+test before a nested any|#[cfg(all(test, any(unix, windows)))]
+test after three nested levels|#[cfg(all(any(all(not(a), b), c), test))]
+test beside a string argument|#[cfg(all(feature = "a),(b", test))]
+test in all after another attribute|#[allow(dead_code)] #[cfg(all(test, unix))]
+EOF
+
+    while IFS='|' read -r label cfg; do
+        command printf 'fn alpha() {\n    x();\n}\n\n%b\nmod tests {\n    fn t_one() {}\n}\n' "$cfg" >"$f"
+        assert_fires "$(list_of "$f")" file-length "0 test-excluded" \
+            "rust: $label: nothing is excluded (#1221)" DECOMP_LOC_WARN=1
+        assert_fires "$(list_of "$f")" file-length "2 top-level units" \
+            "rust: $label: the module is a production unit (#1221)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+any(test)|#[cfg(any(test, unix))]
+any(test) last|#[cfg(any(unix, test))]
+not(test)|#[cfg(not(test))]
+any(test) nested in all|#[cfg(all(unix, any(test, x)))]
+any(test) first in all|#[cfg(all(any(x, test), unix))]
+not(test) nested in all|#[cfg(all(unix, not(test)))]
+all(test) nested in any|#[cfg(any(all(test, unix), x))]
+a feature named test|#[cfg(all(unix, feature = "test"))]
+test inside a string|#[cfg(all(unix, feature = "a, test, b"))]
+an argument that starts with test|#[cfg(all(unix, test_utils))]
+an argument that ends with test|#[cfg(all(unix, a_test))]
+EOF
+
+    # A marker wrapped over lines is folded onto its closing line, then read the same.
+    command printf 'fn alpha() {\n    x();\n}\n#[cfg(all(\n    test,\n    unix\n))] mod tests {\n    fn t_one() {}\n}\n' >"$f"
+    assert_fires "$(list_of "$f")" file-length "6 test-excluded" \
+        "rust: a wrapped compound marker excludes its module (#1221)" DECOMP_LOC_WARN=1
+
+    # The marker marks a macro block, which only the region rule reads.
+    command printf 'fn alpha() {\n    x();\n}\n#[cfg(all(test, unix))]\nproptest! {\n    fn p() {}\n}\n' >"$f"
+    assert_fires "$(list_of "$f")" file-length "4 test-excluded" \
+        "rust: a compound marker excludes its macro block (#1221)" DECOMP_LOC_WARN=1
+
+    # The pattern repeats groups inside groups, so a long argument list that never
+    # matches must not take exponential time.
+    command printf '#[cfg(all(%sunix))]\nfn alpha() {\n}\n' "$(repeat_text 5000 'any(a, not(b)), ')" >"$f"
+    assert_sized_quickly "$f" "1 top-level units" "rust: a cfg of many arguments is read (#1221)"
+}
+
 # An item on the line that CLOSES a multi-line attribute (#1612), or on a later line
 # (#1629). A closing line was not a unit header, so the item was absorbed into the
 # unit before it and a waiting test attribute marked the next, production, unit.

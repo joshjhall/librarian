@@ -39,6 +39,7 @@ from fnmatch import fnmatchcase as _fnmatch
 
 from loc_attributes import (
     ATTR_TEST_RE,
+    CFG_TEST_SRC,
     attr_pending,
     bare_attributes,
     fold_attributes,
@@ -395,7 +396,9 @@ TEST_REGION_RE = {
     # is already covered per-unit by its enclosing unit's span; the region path
     # exists for the CONVENTIONAL trailing placement, which is column-zero.
     # Other attributes may precede it on the line, as in ATTR_TEST_RE (#1511).
-    "rs": re.compile(r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*#\[cfg\(test\)\]'),
+    "rs": re.compile(
+        r'^(?:#\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\][ \t]*)*#\[' + CFG_TEST_SRC + r"\]"
+    ),
     "sh": re.compile(r"^#[ \t]*-+[ \t]*tests?[ \t]*-+"),
 }
 

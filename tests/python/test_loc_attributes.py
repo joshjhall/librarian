@@ -57,12 +57,59 @@ def test_bare_attributes(la: ModuleType, line: str, lang: str, want: str) -> Non
 
 
 @pytest.mark.parametrize(
+    ("cfg", "want"),
+    [
+        ("cfg(test)", True),
+        ("cfg(all(test))", True),
+        ("cfg(all(test, unix))", True),
+        ("cfg(all(unix, test))", True),
+        ("cfg(all(unix, test,))", True),
+        ("cfg(all(test,unix))", True),
+        ("cfg(all(any(all(not(a), b), c), test))", True),
+        (r'cfg(all(feature = "a\"),(", test))', True),
+        ("cfg(any(test, unix))", False),
+        ("cfg(not(test))", False),
+        ("cfg(all(unix, any(test, x)))", False),
+        ("cfg(all(unix, all(test, x)))", False),
+        ("cfg(any(all(test, unix), x))", False),
+        ('cfg(all(unix, feature = "test"))', False),
+        ("cfg(all(unix, test_utils))", False),
+        ("cfg(all(unix, a_test))", False),
+        ("cfg(all(unix, test)", False),
+        # Known limit: a fourth nested level is not read.
+        ("cfg(all(any(all(any(not(a), b), c), d), test))", False),
+    ],
+)
+def test_cfg_test_src(la: ModuleType, cfg: str, want: bool) -> None:
+    assert (re.fullmatch(la.CFG_TEST_SRC, cfg) is not None) is want
+
+
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        "cfg(all(" + "a, " * 50000 + "unix))",
+        "cfg(all(" + "any(a, not(b)), " * 20000 + "unix))",
+        "cfg(all(" + "(" * 50000,
+        "cfg(all(" + '"a", ' * 50000,
+        "cfg(all(" + " " * 50000 + "unix))",
+    ],
+    ids=["arguments", "nested", "open", "strings", "blanks"],
+)
+def test_cfg_test_src_is_linear(la: ModuleType, cfg: str) -> None:
+    start = time.monotonic()
+    assert re.match(la.CFG_TEST_SRC, cfg) is None
+    assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize(
     ("line", "lang", "is_header", "pending", "want"),
     [
         # Setting the flag.
         ("#[test]", "rs", False, False, True),
         ("#[cfg(test)]", "rs", False, False, True),
         ('#[doc = "]"] #[cfg(test)]', "rs", False, False, True),
+        ("#[cfg(all(test, unix))]", "rs", False, False, True),
+        ("#[cfg(any(test, unix))]", "rs", False, False, False),
         ("#[allow(dead_code)] #[cfg(test)] mod t {", "rs", True, False, True),
         ('@Test(.disabled("x"))', "swift", False, False, True),
         ("@Test func t() {", "swift", True, False, True),
