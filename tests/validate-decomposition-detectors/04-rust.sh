@@ -722,6 +722,18 @@ EOF
 2 2498 0 2
 2 2498 1 1
 EOF
+
+    # An attribute over the limit is dropped, and the next one has the whole limit
+    # again (#1666). The second attribute is indented, because one at column zero
+    # starts afresh even where the drop left the first open. An indented item is
+    # not a unit, so the #[test] shows whether the second folded: its closing line
+    # then reads as indented and the mark passes on to b, which leaves only c.
+    # Unfolded, that line starts with a bracket at column zero, which clears the
+    # mark, and b counts too.
+    command printf '#[test]\n#[a(\n    %s\n)] fn t() {\n}\n  #[b(\n%s)] fn u() {\n}\nfn b() {\n}\nfn c() {\n}\n' \
+        "$(repeat_text 10000 '()')" "$(repeat_text 4997 '()')" >"$f"
+    assert_fires "$(list_of "$f")" file-length "1 top-level units" \
+        "rs: an attribute after one over the token limit has the whole limit again (#1666)" DECOMP_LOC_WARN=1
 }
 
 # The bash fallback sources its attribute readers from a sibling fragment (#1623).
