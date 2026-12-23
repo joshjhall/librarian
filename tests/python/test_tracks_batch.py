@@ -95,7 +95,8 @@ def test_large_and_severe_issues_are_never_batched(plan, which, label):
 @pytest.mark.parametrize(
     ("flags", "expected"),
     [
-        ([], ["#2, #3, #5", "#4, #6"]),
+        ([], ["#2, #3, #4, #5"]),
+        (["--max-weight", 4], ["#2, #3, #5", "#4, #6"]),
         (["--max-weight", 3], ["#2, #3"]),
         (["--max-weight", 99], ["#2, #3, #4, #5, #6"]),
         (["--max-weight", 1], []),
@@ -108,6 +109,14 @@ def test_the_cap_bounds_the_combined_weight(plan, flags, expected):
     if flags == ["--max-weight", 3]:
         plan.issues(i2=two, i3=small(), i4=two, i5=two, i6=two)
     assert batches(plan, *flags) == expected
+
+
+def test_three_small_issues_fit_the_default_cap_and_a_fourth_does_not(plan):
+    two = {"labels": ["effort/small"], "body": "Follow-up of #1"}
+    plan.issues(i2=two, i3=two, i4=two, i5=two)
+    out = plan.run("suggest-batches")[1]
+    assert values(out, "batch") == ["#2, #3, #4"]
+    assert values(out, "weight") == ["6"]
 
 
 def test_a_source_recorded_by_place_counts(plan):

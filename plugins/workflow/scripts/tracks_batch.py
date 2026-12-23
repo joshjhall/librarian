@@ -11,7 +11,7 @@ Issues qualify for the same batch when all of these hold:
   free     None has a `status/*` label, is reserved by a waiting policy, or
            depends on open work outside the plan.
   related  Each shares the anchor's source, or a component label and a path.
-  capped   Together they weigh at most the cap, by default one medium issue.
+  capped   Together they weigh at most the cap, by default three small issues.
   in place They are queued in one lane, and nothing that must land first is
            queued behind the anchor, the earliest of them.
 Only an operator's own `batch` call can go outside these rules.
@@ -36,7 +36,8 @@ from tracks_render import refs
 if TYPE_CHECKING:
     from tracks import Tool
 
-MAX_WEIGHT = tm.EFFORT_WEIGHT["medium"]
+# The operator's choice (#1646): three small issues fit in one golem.
+MAX_WEIGHT = 3 * tm.EFFORT_WEIGHT["small"]
 SMALL = frozenset({"effort/trivial", "effort/small"})
 SEVERE = frozenset({"severity/high", "severity/critical"})
 # The level at which a batch needs no approval.

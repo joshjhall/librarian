@@ -92,7 +92,7 @@ qualify for one batch when:
 - none has a `status/*` label, is named by a waiting policy, or depends on open work
   outside the plan;
 - each shares the anchor's source, or a component label and a file path with it;
-- together they weigh at most `--max-weight` (default 4, one medium issue);
+- together they weigh at most `--max-weight` (default 6, three small issues);
 - they wait in the same lane, and nothing one of them depends on is queued behind
   the anchor. The anchor is the earliest of them, so the batch runs in its place.
 
