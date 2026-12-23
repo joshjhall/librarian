@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime
+import hashlib
 import json
 import os
 import sys
@@ -42,6 +43,35 @@ def now() -> str:
 
 def refs(issues: list[int]) -> str:
     return ", ".join(f"#{i}" for i in issues) or "none"
+
+
+def proposal_id(steps: list[tuple]) -> str:
+    """Names one exact set of moves, so --apply can tell it is still that one."""
+    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()[:12]
+
+
+def check_expected(expected: str, steps: list[tuple]) -> None:
+    if expected != proposal_id(steps):
+        raise tp.PlanError(
+            "the proposal changed since it was shown (now the one above); run"
+            " without --apply and get it approved again"
+        )
+
+
+def write_backup(path: Path, stamp: str) -> Path:
+    """Copy ``path`` beside itself, never over an earlier backup."""
+    tries = 0
+    while True:
+        extra = f"-{tries}" if tries else ""
+        backup = path.with_name(f"{path.name}.bak-{stamp}{extra}")
+        try:
+            with open(backup, "xb") as out:
+                out.write(path.read_bytes())
+            return backup
+        except FileExistsError:
+            tries += 1
+        except OSError as exc:
+            raise ts.StoreError(f"cannot back up to {backup}: {exc}") from exc
 
 
 class Tool:
@@ -112,13 +142,8 @@ def cmd_init(tool: Tool) -> int:
         if not tool.args.replace:
             raise tp.PlanError(f"{tool.path} exists; pass --replace to back it up")
         stamp = now().replace("-", "").replace(":", "")
-        backup = tool.dir / f"tracks.json.bak-{stamp}"
-        try:
-            # Copied, not renamed: a failed write must leave the old plan live.
-            backup.write_bytes(tool.path.read_bytes())
-        except OSError as exc:
-            raise ts.StoreError(f"cannot back up to {backup}: {exc}") from exc
-        print(f"backup={backup}")
+        # Copied, not renamed: a failed write must leave the old plan live.
+        print(f"backup={write_backup(tool.path, stamp)}")
     tool.commit(doc, f"init: {len(doc['tracks'])} lane(s)")
     print(f"result=written\nlanes={len(doc['tracks'])}")
     return 0
@@ -178,9 +203,13 @@ def cmd_place(tool: Tool) -> int:
     tp.insert(doc, issue, spot)
     # --after-source has no operator to refuse to, so it reports and goes on.
     notes = _check_order(doc, meta, issue, args.force or not explicit)
+    loose = None
     if moved:
+        tp.prune_edges(track)
         loose = tp.loosens(track, tp.find_lane(doc, spot.lane))
-        notes += [loose] if loose else []
+    elif not explicit and not spot.by_source:
+        loose = tp.unvetted_level(doc, spot.lane)
+    notes += [loose] if loose else []
     source = args.source or meta.get(issue).source
     if source is not None and source != issue:
         doc.setdefault("lineage", {}).setdefault(str(issue), source)
@@ -248,7 +277,9 @@ def cmd_batch(tool: Tool) -> int:
     for member in fresh:
         if str(member) in batches or tp.anchor_of(doc, member) != member:
             raise tp.PlanError(f"#{member} is already in another batch")
-        _unqueue(doc, member)
+        left = tp.track_of(doc, member)
+        if _unqueue(doc, member):
+            tp.prune_edges(left)
     if fresh:
         batches[str(anchor)] = known + fresh
         meta = tool.meta(doc, prs=False)
@@ -393,6 +424,7 @@ def cmd_rebalance(tool: Tool) -> int:
     meta = tool.meta(doc)
     plan = copy.deepcopy(doc)
     outcome = tp.rebalance(plan, meta, tool.args.min_items, tool.args.tolerance)
+    steps = [(s.issues, s.source, s.to) for s in outcome.moves]
     for note in outcome.notes:
         print(f"note={note}")
     for step in outcome.moves:
@@ -402,7 +434,10 @@ def cmd_rebalance(tool: Tool) -> int:
             for policy in plan["policies"]:
                 if policy["id"] == step.policy:
                     policy["applied"] = now()
+    if steps:
+        print(f"proposal={proposal_id(steps)}")
     if outcome.moves and tool.args.apply:
+        check_expected(tool.args.expect, steps)
         moves = "; ".join(
             f"{refs(s.issues)} lane {s.source} -> {s.to} ({s.why})"
             for s in outcome.moves
@@ -432,9 +467,12 @@ def cmd_suggest_split(tool: Tool) -> int:
     best = good[0]
     print(f"split={refs(best.issues)}")
     print(f"weight={best.weight}\ncomponents={','.join(best.components) or '-'}")
+    steps = [(best.issues, "split")]
+    print(f"proposal={proposal_id(steps)}")
     if not args.apply:
         print("result=proposed")
         return 0
+    check_expected(args.expect, steps)
     lane = tp.open_lane(doc, best)
     tool.commit(doc, f"suggest-split: {refs(best.issues)} -> new lane {lane}")
     print(f"lane={lane}\nresult=applied")
@@ -508,11 +546,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = add("rebalance", cmd_rebalance, "refill a drained lane", writes=False)
     sub.add_argument("--apply", action="store_true")
+    sub.add_argument("--expect", metavar="ID", help="the proposal= being applied")
     sub.add_argument("--min-items", type=count, default=MIN_ITEMS)
     sub.add_argument("--tolerance", type=count, default=TOLERANCE)
 
     sub = add("suggest-split", cmd_suggest_split, "propose a new lane", writes=False)
     sub.add_argument("--apply", action="store_true")
+    sub.add_argument("--expect", metavar="ID", help="the proposal= being applied")
     sub.add_argument("--min-items", type=count, default=SPLIT_ITEMS)
     sub.add_argument("--min-weight", type=count, default=SPLIT_WEIGHT)
 
@@ -539,6 +579,8 @@ def main(argv: list[str]) -> int:
         args = parser.parse_args(argv)
         if getattr(args, "source", None) and getattr(args, "after_source", 1) is False:
             parser.error("--source goes with --after-source")
+        if hasattr(args, "apply") and args.apply != (args.expect is not None):
+            parser.error("--apply and --expect ID (the proposal= line) go together")
     except SystemExit as exc:
         return int(exc.code or 0)
     tool = Tool(args)

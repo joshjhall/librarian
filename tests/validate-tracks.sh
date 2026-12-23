@@ -93,7 +93,8 @@ test_end_to_end_from_a_linked_worktree() {
     run_in "$LINKED" "$TRACKS" --meta "$META" rebalance
     assert_contains "$OUT" "result=proposed" "rebalance proposes for the drained lane"
     assert_equals "$before" "$(command cksum <"$PLAN")" "a proposal writes nothing"
-    run_in "$LINKED" "$TRACKS" --meta "$META" rebalance --apply
+    local shown="${OUT##*proposal=}"
+    run_in "$LINKED" "$TRACKS" --meta "$META" rebalance --apply --expect "${shown%%[!0-9a-f]*}"
     assert_contains "$OUT" "result=applied" "rebalance --apply moves the block"
     run_in "$LINKED" "$TRACKS" --meta "$META" status
     assert_equals "0" "$RC" "status reads the result"

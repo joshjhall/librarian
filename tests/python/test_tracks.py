@@ -51,6 +51,11 @@ class Plan:
         doc = {"issues": found, "prs": prs or {}}
         self.meta.write_text(json.dumps(doc), encoding="utf-8")
 
+    def apply(self, command):
+        """Apply what the command proposes now; with no proposal, an unused id."""
+        found = re.search(r"^proposal=(\w+)$", self.run(command)[1], re.M)
+        return self.run(command, "--apply", "--expect", found[1] if found else "x")
+
     def run(self, *argv, meta=True):
         flags = ["--status-dir", str(self.dir)]
         if meta:
@@ -102,8 +107,8 @@ WRITES = [
     ("advance", 0, 2),
     ("batch", 2, 3),
     ("policy", "add", "--on-drain", 1, "--from", 0, "--issues", 6),
-    ("rebalance", "--apply"),
-    ("suggest-split", "--apply"),
+    ("rebalance", "--apply", "--expect", "x"),
+    ("suggest-split", "--apply", "--expect", "x"),
     ("status",),
 ]
 
@@ -213,6 +218,18 @@ def test_init_replaces_only_when_told_and_keeps_a_backup(plan, tmp_path):
     assert f"backup={backup}" in out
     assert backup.read_bytes() == before
     assert plan.lane(0)["issues"] == [7]
+
+
+def test_backups_never_overwrite_each_other(plan, tmp_path, monkeypatch):
+    monkeypatch.setattr(tracks, "now", lambda: "2026-12-23T00:00:00Z")
+    first = plan.path.read_bytes()
+    composition = tmp_path / "composed.json"
+    composition.write_text('{"tracks": [{"lane": 0, "issues": [7]}]}', "utf-8")
+    for _ in range(3):
+        assert plan.run("init", "--from", composition, "--replace")[0] == 0
+    backups = sorted(plan.dir.glob("tracks.json.bak-*"))
+    assert [b.name[-7:] for b in backups] == ["000000Z", "0000Z-1", "0000Z-2"]
+    assert backups[0].read_bytes() == first
 
 
 def test_init_refuses_a_malformed_composition(unchanged, tmp_path):
@@ -340,6 +357,27 @@ def test_moving_to_a_looser_lane_is_noted(plan):
     plan.write(doc)
     out = plan.run("place", 6, "--lane", 1)[1]
     assert "note=lane 1 runs at L4, looser than lane 0's L2" in out
+
+
+@pytest.mark.parametrize(("levels", "noted"), [((2, 4), True), ((4, 4), False)])
+def test_a_sourceless_follow_up_in_a_looser_lane_is_noted(plan, levels, noted):
+    doc = plan.doc
+    for track, level in zip(doc["tracks"], levels, strict=True):
+        track["autonomy_level"] = level
+    plan.write(doc)
+    out = plan.run("place", 9, "--after-source")[1]
+    assert "lane=1\n" in out
+    assert ("note=no source lane sets this issue's level; lane 1" in out) is noted
+
+
+def test_leaving_or_reordering_a_lane_drops_its_false_edges(plan):
+    doc = plan.doc
+    doc["tracks"][0]["deps_honored"] = ["#2->#3", "#3->#4", "#5->#6"]
+    plan.write(doc)
+    plan.run("place", 3, "--after", 4)
+    assert plan.lane(0)["deps_honored"] == ["#2->#3", "#5->#6"]
+    plan.run("batch", 2, 5)
+    assert plan.lane(0)["deps_honored"] == ["#2->#3"]
 
 
 # --- advance -------------------------------------------------------------------
@@ -502,7 +540,7 @@ def test_rebalance_proposes_without_writing_then_applies(plan):
     assert plan.path.read_bytes() == before
     assert not (plan.dir / ".tracks.lock").exists()
 
-    applied = plan.run("rebalance", "--apply")[1]
+    applied = plan.apply("rebalance")[1]
     assert applied == proposal.replace("result=proposed", "result=applied")
     assert plan.lane(0)["issues"] == [1, 2, 3, 4]
     assert plan.lane(1)["issues"] == [10, 5, 6]
@@ -510,7 +548,7 @@ def test_rebalance_proposes_without_writing_then_applies(plan):
 
 
 def test_rebalance_with_nothing_to_do_does_not_write(unchanged):
-    rc, out, _ = unchanged.run("rebalance", "--apply")
+    rc, out, _ = unchanged.apply("rebalance")
     assert (rc, out) == (0, "note=no lane has drained\nresult=none\n")
 
 
@@ -521,7 +559,7 @@ def test_policy_is_applied_once(plan):
     assert "when lane 1 drains, move #6, #3 from lane 0 [waiting] - operator" in listing
     assert "policies waiting: 1" in plan.run("status")[1]
     drain_lane_1(plan)
-    out = plan.run("rebalance", "--apply")[1]
+    out = plan.apply("rebalance")[1]
     assert "reason=policy 1" in out
     assert plan.lane(1)["issues"] == [10, 3, 6]
     assert "applied" in json.loads(plan.run("policy", "list", "--json")[1])[0]
@@ -533,7 +571,7 @@ def test_blocked_policy_writes_nothing(plan):
     drain_lane_1(plan)
     plan.issues(i6={"body": "Depends on #2"})
     before = plan.path.read_bytes()
-    rc, out, _ = plan.run("rebalance", "--apply")
+    rc, out, _ = plan.apply("rebalance")
     assert rc == 0
     assert "note=policy 1 blocked: #6 depends on #2" in out
     assert out.endswith("result=blocked\n")
@@ -571,18 +609,41 @@ def test_suggest_split_only_writes_with_apply(plan):
     before = plan.path.read_bytes()
     rc, out, _ = plan.run("suggest-split")
     assert rc == 0
-    assert out == "split=#4, #5\nweight=16\ncomponents=component/x\nresult=proposed\n"
+    assert out.startswith("split=#4, #5\nweight=16\ncomponents=component/x\n")
+    assert out.endswith("result=proposed\n")
     assert plan.path.read_bytes() == before
 
-    assert "lane=2\nresult=applied" in plan.run("suggest-split", "--apply")[1]
+    assert "lane=2\nresult=applied" in plan.apply("suggest-split")[1]
     assert plan.lane(2) == {"lane": 2, "dispatched": False, "issues": [4, 5]}
     assert plan.lane(0)["issues"] == [1, 2, 3, 6]
+
+
+@pytest.mark.parametrize(
+    ("command", "change"),
+    [
+        ("rebalance", {"state": "closed"}),
+        ("suggest-split", {"labels": ["component/x"], "body": "plugins/a/x.sh"}),
+    ],
+)
+def test_apply_does_only_what_was_shown(plan, command, change):
+    alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
+    drain_lane_1(plan)
+    plan.issues(i4=alike, i5=alike)
+    shown = re.search(r"proposal=(\w+)", plan.run(command)[1])[1]
+    plan.issues(i4=alike, i5=alike, i6=change)
+    before = plan.path.read_bytes()
+    rc, _, err = plan.run(command, "--apply", "--expect", shown)
+    assert rc == 1
+    assert "the proposal changed" in err
+    assert plan.run(command, "--apply")[0] == 2, "--apply alone names no proposal"
+    assert plan.run(command, "--expect", shown)[0] == 2
+    assert plan.path.read_bytes() == before
 
 
 def test_suggest_split_collision_is_explained_and_not_applied(unchanged):
     alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
     unchanged.issues(prs={"10": ["plugins/a/x.sh"]}, i4=alike, i5=alike)
-    rc, out, _ = unchanged.run("suggest-split", "--apply")
+    rc, out, _ = unchanged.apply("suggest-split")
     assert rc == 0
     assert "overlaps lane 1's in-flight #10" in out
     assert out.endswith("result=none\n")
@@ -643,6 +704,22 @@ def test_a_source_in_no_lane_is_traced_to_its_own_source(plan, forge):
     out = plan.run("place", 9, "--after-source", meta=False)[1]
     assert "lane=0\nposition=3\nreason=follow-up of #20, after #3" in out
     assert forge.asked[1:] == [20, 21]
+
+
+def test_tracing_a_source_ends_on_a_cycle(plan, forge):
+    forge.bodies = {9: "Refs #20", 20: "Refs #21", 21: "Refs #20"}
+    assert plan.run("place", 9, "--after-source", meta=False)[0] == 0
+    assert forge.asked[1:] == [20, 21]
+
+
+def test_a_recorded_source_is_not_fetched(plan, forge):
+    doc = plan.doc
+    doc["lineage"] = {"20": 3}
+    plan.write(doc)
+    forge.bodies = {9: "Refs #20"}
+    out = plan.run("place", 9, "--after-source", meta=False)[1]
+    assert "after #3" in out
+    assert forge.asked[1:] == []
 
 
 def test_a_source_the_forge_does_not_have_is_not_an_error(plan, forge):

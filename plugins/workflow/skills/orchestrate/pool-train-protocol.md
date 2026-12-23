@@ -218,8 +218,8 @@ session drives this by, on each sweep:
 1. Noting which lanes freed a slot (a lane whose golem's PR merged).
 2. **Rebalancing, when a freed lane's queue is empty.** Run
    `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh rebalance` and act on its `result=`:
-   - `proposed`: show the `move=` lines, then run it again with `--apply` (a
-     routine gate: wait for the operator's yes at L1–L2).
+   - `proposed`: show the `move=` lines, then run it again with `--apply --expect
+     {proposal}` (a routine gate: wait for the operator's yes at L1–L2).
    - `blocked`: a stored operator policy is unsafe now. Take the `note=` lines to
      the operator and hold the slot until they answer; never substitute a move.
    - `none`: the slot goes to the global fallback below.

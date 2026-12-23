@@ -249,6 +249,12 @@ def test_dependency_moves_with_its_dependent():
     assert doc["tracks"][1]["deps_honored"] == ["#3->#5"]
 
 
+def test_prune_edges():
+    track = {"issues": [3, 1, 2], "deps_honored": ["#1->#2", "#1->#3", "#4->#1"]}
+    tp.prune_edges(track)
+    assert track["deps_honored"] == ["#1->#2"]
+
+
 def test_in_flight_pr_overlap_blocks():
     doc = plan([1, 2, 3, 4, 5], [6])
     facts = meta({5: "touches x.sh"}, prs={1: ["plugins/x.sh"]})
@@ -303,6 +309,13 @@ def test_default_rule_passes_over_issues_a_waiting_policy_names():
     doc["tracks"][1]["issues"] = [6]
     balance(doc, meta())
     assert lanes(doc)[1] == [6, 5], "the policy still has its issue to move"
+
+
+def test_the_default_block_is_contiguous_around_reserved_issues():
+    doc = plan([1, 2, 3, 4, 5, 6], [7], policies=[POLICY | {"issues": [5]}])
+    doc["policies"][0]["on_drain"] = [9]
+    balance(doc, meta(), tolerance=0)
+    assert lanes(doc) == [[1, 2, 3, 4, 5], [7, 6]], "#4 would leave from behind #5"
 
 
 def test_next_donor_is_tried_when_the_heaviest_cannot_give():

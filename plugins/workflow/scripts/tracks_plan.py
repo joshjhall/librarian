@@ -156,6 +156,8 @@ class Placement:
     index: int
     source: int | None
     why: str
+    # False when no source chose the lane.
+    by_source: bool = True
 
 
 def _after(doc: dict, meta: Meta, track: dict, issue: int, index: int) -> int:
@@ -224,7 +226,7 @@ def _least_overlap(doc: dict, meta: Meta, issue: int, source: int | None) -> Pla
     left = total - shared[best["lane"]]
     why = f"{origin}; least overlap with other lanes ({left} path(s))"
     end = len(best["issues"])
-    return Placement(best["lane"], end, source, why)
+    return Placement(best["lane"], end, source, why, by_source=False)
 
 
 def place_after(doc: dict, meta: Meta, issue: int, target: int) -> Placement:
@@ -292,6 +294,16 @@ def loosens(donor: dict, target: dict) -> str | None:
     )
 
 
+def unvetted_level(doc: dict, lane: int) -> str | None:
+    """Why a lane picked without a source needs a look, or None.
+
+    Nothing says how much autonomy the operator would give such an issue, so a
+    lane looser than the strictest one is worth saying aloud.
+    """
+    loose = loosens(min(doc["tracks"], key=level), find_lane(doc, lane))
+    return f"no source lane sets this issue's level; {loose}" if loose else None
+
+
 def reserved(doc: dict, lane: int) -> dict[int, int]:
     """Lane items a waiting policy will move out of ``lane`` -> its policy id."""
     return {
@@ -340,13 +352,29 @@ def splits_lineage(doc: dict, meta: Meta, track: dict, block: list[int]) -> bool
     return any(_kin(doc, meta, a, b) for a in staying for b in block)
 
 
+def _ends(edge: str) -> list[int]:
+    return [int(n) for n in edge.replace("#", "").split("->")]
+
+
+def prune_edges(track: dict) -> None:
+    """Drop each deps_honored edge the lane's current order no longer honors."""
+    at = {issue: n for n, issue in enumerate(track["issues"])}
+    if "deps_honored" in track:
+        track["deps_honored"] = [
+            edge
+            for edge in track["deps_honored"]
+            if all(n in at for n in _ends(edge))
+            and at[_ends(edge)[0]] < at[_ends(edge)[1]]
+        ]
+
+
 def move(doc: dict, donor: dict, target: dict, block: list[int]) -> None:
     donor["issues"] = [i for i in donor["issues"] if i not in block]
     target["issues"] += block
     # deps_honored lists in-lane edges, so an edge leaves with its endpoints.
     kept, gone = [], []
     for edge in donor.get("deps_honored", []):
-        ends = {int(n) for n in edge.replace("#", "").split("->")}
+        ends = set(_ends(edge))
         if ends <= set(block):
             gone.append(edge)
         elif not ends & set(block):
@@ -476,10 +504,15 @@ def _tail_block(
 
     When no tail does, the one that leaves the smallest gap, provided that is an
     improvement. Moving weight w turns a gap g into g - 2w. Items a waiting policy
-    names are passed over: they are promised to the lane it names.
+    names are promised to the lane it names: those at the very end are passed
+    over, and one further up ends the scan, so the block is always contiguous.
     """
     kept = reserved(doc, donor["lane"])
-    items = [i for i in open_items(doc, meta, queue(donor)) if i not in kept]
+    items = open_items(doc, meta, queue(donor))
+    while items and items[-1] in kept:
+        items.pop()
+    bar = max((n for n, i in enumerate(items) if i in kept), default=-1)
+    items = items[bar + 1 :]
     best: list[int] = []
     best_gap = gap
     moved = 0

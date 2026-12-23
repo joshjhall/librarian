@@ -6,9 +6,12 @@ in-flight lane head, also the files its open PR/MR changes.
 
 GitHub is read with one GraphQL query per CHUNK issues, so the call count does
 not grow with the queue. GitLab is read with one `issues?iids[]=` call per CHUNK
-plus the MR lookups. `--meta FILE` replaces both for an offline run:
+plus the MR lookups. Dependencies come from the body, plus GitHub's native
+blocked-by links; GitLab has no such field on every tier, so there only the body
+counts. `--meta FILE` replaces both for an offline run (`blocked_by` optional):
 
-  {"issues": {"12": {"state": "open", "labels": ["effort/small"], "body": ""}},
+  {"issues": {"12": {"state": "open", "labels": ["effort/small"], "body": "",
+                     "blocked_by": [11]}},
    "prs": {"12": ["plugins/x.sh"]}}
 
 An issue the forge does not return is an error, never a guess: a missing weight
@@ -20,6 +23,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote
@@ -31,14 +35,22 @@ EFFORT_WEIGHT = {"trivial": 1, "small": 2, "medium": 4, "large": 8}
 # An unlabelled issue counts as medium, so unknown work is not read as free.
 DEFAULT_WEIGHT = EFFORT_WEIGHT["medium"]
 
-_DEP = re.compile(r"\b(?:blocked[ -]by|depends[ -]on):?((?:[\s,]|and\b|#\d+)+)", re.I)
+# At most 9 digits: a longer run is no issue number, and int() refuses a huge one.
+_REF = r"#(\d{1,9})\b"
+# Emphasis and a colon may follow the phrase: `**Blocked by:** #5`.
+_DEP = re.compile(r"(?<![^\W_])(?:blocked[ -]by|depends[ -]on)[*_: \t]*", re.I)
+_DEP_RUN = re.compile(r"(?:[ \t*_]|,\s*|and\b|#\d{1,9}\b)*", re.I)
+# One line under the phrase: maybe a bullet or number, maybe a checkbox.
+_DEP_ITEM = re.compile(
+    r"\s*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?(?=[*_]*#\d)"
+)
 # In order of how clearly the phrase names a source. `Refs` is last because it is
 # also used for loose cross-references.
 _SOURCE = [
-    re.compile(r"\bfollow-?\s?up\s+(?:of|to|from)\s+(?:PR\s+)?#(\d+)", re.I),
-    re.compile(r"\bdeferred\s+from\s+(?:PR\s+)?#(\d+)", re.I),
-    re.compile(r"\bfound\s+(?:in|on|by|while|during)\b[^.\n#]{0,60}#(\d+)", re.I),
-    re.compile(r"\brefs:?\s+(?:PR\s+)?#(\d+)", re.I),
+    re.compile(r"\bfollow-?\s?up\s+(?:of|to|from)\s+(?:PR\s+)?" + _REF, re.I),
+    re.compile(r"\bdeferred\s+from\s+(?:PR\s+)?" + _REF, re.I),
+    re.compile(r"\bfound\s+(?:in|on|by|while|during)\b[^.\n#]{0,60}" + _REF, re.I),
+    re.compile(r"\brefs:?\s+(?:PR\s+)?" + _REF, re.I),
 ]
 _URL = re.compile(r"\w+://\S+")
 _EXT = "sh|py|js|mjs|cjs|ts|tsx|jsx|md|yml|yaml|json|jsonl|toml|css|html|rs|go|rb|swift"
@@ -107,9 +119,21 @@ def body_paths(body: str) -> frozenset[str]:
 
 
 def body_deps(body: str) -> frozenset[int]:
-    return frozenset(
-        int(n) for run in _DEP.findall(body) for n in re.findall(r"#(\d+)", run)
-    )
+    """Issues named after "Blocked by" or "Depends on", inline or as a list."""
+    found: set[int] = set()
+    for phrase in _DEP.finditer(body):
+        run = _DEP_RUN.match(body, phrase.end())
+        found.update(int(n) for n in re.findall(_REF, run[0]))
+        if body[run.end() : run.end() + 1] not in ("\n", "\r") or "#" in run[0]:
+            continue
+        item = _DEP_ITEM.match(body, run.end())
+        while item:
+            run = _DEP_RUN.match(body, item.end())
+            found.update(int(n) for n in re.findall(_REF, run[0]))
+            # The rest of the line may mention other issues in passing.
+            end = body.find("\n", run.end())
+            item = _DEP_ITEM.match(body, end) if end >= 0 else None
+    return frozenset(found)
 
 
 def body_source(body: str) -> int | None:
@@ -120,13 +144,16 @@ def body_source(body: str) -> int | None:
     return None
 
 
-def make_issue(number: int, state: str, labels: list[str], body: str) -> Issue:
+def make_issue(
+    number: int, state: str, labels: list[str], body: str, native: Iterable[int] = ()
+) -> Issue:
+    """``native`` is the forge's own blocked-by links, added to the body's."""
     return Issue(
         number=number,
         state="closed" if state.lower() in ("closed", "merged") else "open",
         labels=frozenset(labels),
         paths=body_paths(body),
-        deps=body_deps(body) - {number},
+        deps=(body_deps(body) | set(native)) - {number},
         source=body_source(body),
     )
 
@@ -159,6 +186,7 @@ def from_file(path: Path) -> Meta:
                 item.get("state", "open"),
                 list(item.get("labels", [])),
                 item.get("body", ""),
+                [int(n) for n in item.get("blocked_by", [])],
             )
         for key, files in raw.get("prs", {}).items():
             meta.prs[int(key)] = frozenset(files)
@@ -221,9 +249,12 @@ class GitHub:
         found = {}
         for at in range(0, len(numbers), CHUNK):
             repo = self._query(
-                " ".join(
+                "nameWithOwner "
+                + " ".join(
                     f"i{n}:issue(number:{n})"
-                    "{state body labels(first:50){nodes{name}}}"
+                    "{state body labels(first:50){nodes{name}}"
+                    "blockedBy(first:50){pageInfo{hasNextPage}"
+                    "nodes{number repository{nameWithOwner}}}}"
                     for n in numbers[at : at + CHUNK]
                 ),
                 partial=absent_ok,
@@ -235,7 +266,18 @@ class GitHub:
                 if item is None:
                     raise MetaError(f"the forge has no issue #{n}")
                 labels = [node["name"] for node in item["labels"]["nodes"]]
-                found[n] = make_issue(n, item["state"], labels, item["body"] or "")
+                blocked = item["blockedBy"]
+                if blocked["pageInfo"]["hasNextPage"]:
+                    raise MetaError(f"#{n} is blocked by over 50 issues")
+                # Another repository's number would name the wrong issue here.
+                native = [
+                    node["number"]
+                    for node in blocked["nodes"]
+                    if node["repository"]["nameWithOwner"] == repo["nameWithOwner"]
+                ]
+                found[n] = make_issue(
+                    n, item["state"], labels, item["body"] or "", native
+                )
         return found
 
     def open_pr_files(self, number: int) -> frozenset[str] | None:

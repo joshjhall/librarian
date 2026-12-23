@@ -33,8 +33,8 @@ the main checkout's status dir from any worktree.
 | `policy add --on-drain L[,L] --from L --issues N,… [--note TEXT]` | Store a standing operator rule |
 | `policy list [--json]`, `policy rm ID` | Show or delete rules |
 | `status [--json]` | Per lane: head, remaining issues, count, weight |
-| `rebalance [--apply]` | Refill a drained lane. Without `--apply` it only prints the move |
-| `suggest-split [--apply]` | Propose a new lane. Without `--apply` it only prints it |
+| `rebalance [--apply --expect ID]` | Refill a drained lane. Without `--apply` it only prints the move |
+| `suggest-split [--apply --expect ID]` | Propose a new lane. Without `--apply` it only prints it |
 
 | Exit | Meaning |
 | --- | --- |
@@ -43,6 +43,10 @@ the main checkout's status dir from any worktree.
 | 2 | Usage |
 | 3 | The plan is missing, malformed or locked, or Python 3.11+ is absent |
 | 4 | The forge could not supply issue metadata, or a `--comment` did not post (the batch is recorded; run it again to retry) |
+
+**`--apply` needs the `proposal=` id of the run you showed**, as `--expect ID`. The
+command recomputes, and refuses if an issue changed enough to alter the proposal:
+show the new one and ask again.
 
 On exit 3 for a malformed plan, show the operator the listed problems. Restore a
 `tracks.json.bak-*` or fix the named field with them; never recompose on your own.
@@ -54,12 +58,17 @@ On exit 3 for a malformed plan, show the operator the listed problems. Restore a
 body names it wrongly or not at all. A source that already merged still decides
 the lane, and the follow-up lands after the head. With no source in any lane, the
 issue goes to the lane that leaves the least file overlap with the others; ties
-go to the lightest lane.
+go to the lightest lane. If that lane has a higher autonomy level than the
+strictest lane, a `note=` line says so.
+
+Dependencies are `Blocked by #N` and `Depends on #N` in the body, inline or as a
+list below the phrase, plus GitHub's native blocked-by links. GitLab links are not
+read.
 
 `place --after`, `place --lane` and `batch` refuse a result that runs an issue
 before, or beside, open work it depends on. `--force` accepts it, for an operator
 who said so. `--after-source` cannot ask, so it reports the same thing as a
-`note=` line: show that to the operator.
+`note=` line. Show the operator every `note=` line.
 
 ## Rebalance
 
@@ -73,8 +82,9 @@ It acts only when a lane has nothing queued. For each drained lane:
    needs more than `--min-items` queued (default 3).
 
 A block never splits a lineage or a batch, never leaves a dependency behind, and
-never overlaps the donor's in-flight PR. The default rule also passes over issues
-a waiting policy names.
+never overlaps the donor's in-flight PR. The default rule leaves the
+issues a waiting policy names: it passes over those at the end of the lane, and
+takes nothing ahead of one further up.
 
 **Neither rule moves work into a lane with a higher autonomy level** than the
 donor's (no recorded level counts as L1), because that would drop a gate the

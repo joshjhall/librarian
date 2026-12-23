@@ -25,6 +25,7 @@ tm = load_tool("plugins/workflow/scripts/tracks_meta.py")
         # The clearer phrase wins, wherever it stands.
         ("Refs #12\nFollow-up to #13", 13),
         ("Related: #1626, #1058", None),
+        (f"Refs #{'9' * 5000}", None),
         ("It was found. Later #4 broke", None),
         ("", None),
     ],
@@ -40,6 +41,15 @@ def test_body_source(body, source):
         ("depends-on: #4\nDepends on #5", {4, 5}),
         ("Depends on the weather, see #6", set()),
         ("Related: #7", set()),
+        ("**Blocked by:** #5", {5}),
+        ("**Depends on**: **#5**, #6", {5, 6}),
+        ("_Blocked by_ #5", {5}),
+        ("## Depends on\n\n- #5\n- [ ] #6 (also #7)\n\nText #8", {5, 6}),
+        ("Blocked by:\r\n* #5\r\n2. #6, #7\r\n- see #8", {5, 6, 7}),
+        ("Blocked by:\n#5", {5}),
+        ("Depends on #5\n- #6 is a sibling", {5}),
+        ("unblocked by #5", set()),
+        (f"Depends on #{'9' * 5000}", set()),
     ],
 )
 def test_body_deps(body, deps):
@@ -96,8 +106,10 @@ def test_branch_issue():
 
 def test_from_file(tmp_path):
     path = tmp_path / "meta.json"
-    path.write_text('{"issues": {"1": {"body": "Refs #2"}}, "prs": {"1": ["a.sh"]}}')
+    issue = {"body": "Refs #2. Depends on #3", "blocked_by": [4]}
+    path.write_text(json.dumps({"issues": {"1": issue}, "prs": {"1": ["a.sh"]}}))
     meta = tm.from_file(path)
+    assert meta.get(1).deps == {3, 4}
     assert meta.get(1).source == 2
     assert meta.prs == {1: frozenset({"a.sh"})}
     with pytest.raises(tm.MetaError, match="no metadata for #9"):
@@ -138,20 +150,28 @@ def test_run_failures_are_loud(monkeypatch):
 class FakeGh:
     """Answers GraphQL queries from a table, recording every call."""
 
-    def __init__(self, issues, prs=None, branches=None):
+    def __init__(self, issues, prs=None, branches=None, blocked=None, more=False):
+        self.blocked, self.more = blocked or {}, more
         self.issues, self.prs, self.branches = issues, prs or {}, branches or {}
         self.calls = []
 
     def __call__(self, argv, partial=False):
         query = argv[-1]
         self.calls.append(query)
-        repo = {}
+        repo = {"nameWithOwner": "o/r"}
         for n in map(int, re.findall(r"i\d+:issue\(number:(\d+)\)", query)):
             item = self.issues.get(n)
             repo[f"i{n}"] = item and {
                 "state": item[0],
                 "body": item[1],
                 "labels": {"nodes": [{"name": "effort/small"}]},
+                "blockedBy": {
+                    "pageInfo": {"hasNextPage": self.more},
+                    "nodes": [
+                        {"number": b, "repository": {"nameWithOwner": name}}
+                        for b, name in self.blocked.get(n, [])
+                    ],
+                },
             }
         for n in map(int, re.findall(r"n\d+:issueOrPullRequest\(number:(\d+)", query)):
             repo[f"n{n}"] = (
@@ -169,7 +189,7 @@ class FakeGh:
             if int(found[1]) in self.prs:
                 ours = 100 + int(found[1])
                 nodes.append({"number": ours, "isCrossRepository": False})
-            page = {"hasNextPage": False}
+            page = {"hasNextPage": self.more}
             repo["pullRequests"] = {"nodes": nodes, "pageInfo": page}
         found = re.search(r"pullRequest\(number:(\d+)\)", query)
         if found:
@@ -209,6 +229,25 @@ def test_github_call_count_does_not_follow_the_queue(monkeypatch, size, calls):
     monkeypatch.setattr(tm, "run", fake)
     tm.fetch(tm.GitHub("feature/issue-"), set(range(1, size + 1)), set())
     assert len(fake.calls) == calls
+
+
+def test_native_blockers_count_as_dependencies(monkeypatch):
+    issues = {1: ("OPEN", "Depends on #2")}
+    fake = FakeGh(issues, blocked={1: [(3, "o/r"), (4, "other/repo")]})
+    monkeypatch.setattr(tm, "run", fake)
+    assert tm.fetch(tm.GitHub("p"), {1}, set()).get(1).deps == {2, 3}
+
+
+def test_a_cut_off_list_is_an_error(monkeypatch):
+    monkeypatch.setattr(tm, "run", FakeGh({1: ("OPEN", "")}, more=True))
+    with pytest.raises(tm.MetaError, match="blocked by over 50"):
+        tm.GitHub("p").issues([1])
+    with pytest.raises(tm.MetaError, match="over 100 open PRs"):
+        tm.GitHub("feature/issue-").open_pr_files(1)
+    row = {"iid": 9, "source_project_id": 2, "target_project_id": 1}
+    monkeypatch.setattr(tm, "run", lambda *a: json.dumps([row] * 100))
+    with pytest.raises(tm.MetaError, match="100 or more open MRs"):
+        tm.GitLab("p").open_pr_files(1)
 
 
 def test_a_fork_pr_is_never_the_golems(monkeypatch):
