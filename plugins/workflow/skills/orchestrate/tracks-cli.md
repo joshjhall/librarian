@@ -75,9 +75,10 @@ tool checks whether the issue's author can push to the repo (#1657):
 | Cannot push, or the lookup failed | **Refused** (exit 1) without `--force` | Placed, with a `note=` naming the author |
 
 Looser means a higher autonomy level. `--source` does not skip the check. The check
-covers the lane only: a placed issue can still join a waiting batch (§ Batches). On a
-refusal, ask the operator, then use `--force` or `place --lane`; never pass
-`--force` on your own. With `--meta`, an author counts as trusted only when the
+covers the lane only: a placed issue can still join a waiting batch (§ Batches). When
+a `note=` doubts the author, ask the operator before that issue is dispatched, alone
+or in a batch. On a refusal, ask the operator, then use `--force` or `place --lane`;
+never pass `--force` on your own. With `--meta`, an author counts as trusted only when the
 file says `"author_can_push": true`.
 
 Dependencies are `Blocked by #N` and `Depends on #N` in the body, inline or as a

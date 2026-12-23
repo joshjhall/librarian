@@ -68,7 +68,8 @@ Authoritative status comes from **PR + issue-label state**. The
 1. **When tracks are active, keep the plan current — only through
    `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh`** (`tracks-cli.md`). Queue each new
    golem-filed follow-up with `place {N} --after-source --comment`. If it refuses the
-   author, ask the operator (`tracks-cli.md` § Placing a follow-up). Then run `suggest-batches`, and act
+   author, or a `note=` doubts the author, ask the operator before that issue is
+   dispatched (`tracks-cli.md` § Placing a follow-up). Then run `suggest-batches`, and act
    on it by its `level=` (`tracks-cli.md` § Batches). Handle a lane whose PR merged per
    `pool-train-protocol.md` § Lane-aware serial refill. Lane sizes: `tracks.sh status`.
 

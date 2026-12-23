@@ -440,7 +440,9 @@ def test_gitlab_reads_back_to_the_first_note(monkeypatch):
         ("ann", False, "ADMIN", None, ("ann", False)),
         (None, False, "ADMIN", None, ("a deleted account", False)),
         # Our own issue needs no lookup, but our own access still counts.
+        ("bot", True, "ADMIN", None, ("bot", True)),
         ("bot", True, "MAINTAIN", None, ("bot", True)),
+        ("bot", True, "WRITE", None, ("bot", True)),
         ("bot", True, "READ", None, ("bot", False)),
         ("bot", True, None, None, ("bot", False)),
     ],
