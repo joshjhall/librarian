@@ -50,6 +50,9 @@ _DEP_ITEM = re.compile(rf"\s*{_BULLET}?{_BOX}")
 _DEP_NEXT = re.compile(
     rf"(?:\n[ \t]*(?:{_BULLET}|and[ \t]+)?|\s*{_BULLET}){_BOX}", re.I
 )
+# What leaves an inline run open, so that the lines below continue it: a trailing
+# comma, `and`, or both, with or without closing emphasis around them.
+_DEP_OPEN = re.compile(r"[*_ \t]*(?:,[,*_ \t\r]*(?:and\b)?|and\b)[*_ \t\r]*", re.I)
 # In order of how clearly the phrase names a source. `Refs` is last because it is
 # also used for loose cross-references.
 _SOURCE = [
@@ -135,9 +138,10 @@ def body_deps(body: str) -> frozenset[int]:
         found.update(int(n) for n in re.findall(_REF, run[0]))
         if phrase.start() < listed:
             continue
-        refs = run[0].rstrip()
-        if refs.endswith(","):  # `Depends on #1,` and then bullets
-            item = _DEP_NEXT.match(body, run.start() + len(refs))
+        refs = run[0].rstrip(", \t\r\n*_")
+        is_open = _DEP_OPEN.match(body, run.start() + len(refs))
+        if is_open:  # `Depends on #1,` or `Depends on #1 and`, then bullets
+            item = _DEP_NEXT.match(body, is_open.end())
         elif "#" not in refs and body[run.end() : run.end() + 1] in ("\n", "\r"):
             item = _DEP_ITEM.match(body, run.end())
         else:
