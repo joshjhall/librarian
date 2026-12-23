@@ -312,6 +312,21 @@ test_merged_results_commit_read_once() {
     assert_equals "1" "$(command grep -cxF "$COMMIT_EP" "$FX/calls")" "the commit was read once"
 }
 
+test_merged_results_commit_changes_between_polls() {
+    # The target branch moved mid-wait: a newer pipeline on a second merge
+    # commit. Judging it by the first commit would drop it and pass.
+    local merge2
+    merge2="$(command printf 'e%.0s' $(command seq 1 40))"
+    local ep2="projects/:id/repository/commits/$merge2"
+    mres_case "[$(mres 13 success),$(mres 14 failed "$merge2")]" "[$PUSH_OK]"
+    fx "$(mrp 1)" "[$(mres 13 running)]" .1
+    fx "$ep2" "{\"id\":\"$merge2\",\"parent_ids\":[\"$TARGET\",\"$HEAD\"]}"
+    run_cwg "$MR" --level 3 --interval 0
+    assert_exit 1 "$RC" "the newer pipeline on the new merge commit is the one judged"
+    assert_equals "1" "$(command grep -cxF "$COMMIT_EP" "$FX/calls")" "the first commit was read once"
+    assert_equals "1" "$(command grep -cxF "$ep2" "$FX/calls")" "the second commit was read once"
+}
+
 # --- pagination ------------------------------------------------------------------
 
 test_two_page_mr_list() {
@@ -688,6 +703,7 @@ run_test test_merged_results_only "merged-results pipeline only: green passes, r
 run_test test_merged_results_mixed "merged-results + head pipelines: every one must be green (#1451)"
 run_test test_merged_results_for_earlier_head_ignored "a merged-results pipeline for an earlier head is ignored (#1451)"
 run_test test_merged_results_commit_read_once "the merge commit is read once across polls (#1451)"
+run_test test_merged_results_commit_changes_between_polls "a new merge commit mid-wait is read and judged (#1451)"
 run_test test_two_page_mr_list "a 2-page MR pipeline list is read in full"
 run_test test_page_cap_is_exit_3 "the page cap -> exit 3, no page past it"
 run_test test_tool_errors_exit_3 "glab non-zero / unparseable / missing field / auth error -> exit 3"
