@@ -10,8 +10,8 @@ Terms:
   queue      the issues after the head
   pending    a lane that was never dispatched; its head is still to do
   remaining  the queue, plus the head of a pending lane
-Lane sizes are always compared by effort weight, never by issue count. A closed
-issue left in a queue counts as done.
+Lane sizes are compared by effort weight, never by issue count. Only the
+`min_items` thresholds count issues. A closed issue left in a queue counts as done.
 """
 
 from __future__ import annotations
@@ -156,8 +156,6 @@ class Placement:
     index: int
     source: int | None
     why: str
-    # False when no source chose the lane.
-    by_source: bool = True
 
 
 def _after(doc: dict, meta: Meta, track: dict, issue: int, index: int) -> int:
@@ -226,7 +224,7 @@ def _least_overlap(doc: dict, meta: Meta, issue: int, source: int | None) -> Pla
     left = total - shared[best["lane"]]
     why = f"{origin}; least overlap with other lanes ({left} path(s))"
     end = len(best["issues"])
-    return Placement(best["lane"], end, source, why, by_source=False)
+    return Placement(best["lane"], end, source, why)
 
 
 def place_after(doc: dict, meta: Meta, issue: int, target: int) -> Placement:
@@ -295,13 +293,13 @@ def loosens(donor: dict, target: dict) -> str | None:
 
 
 def unvetted_level(doc: dict, lane: int) -> str | None:
-    """Why a lane picked without a source needs a look, or None.
+    """Why a lane that no operator picked needs a look, or None.
 
-    Nothing says how much autonomy the operator would give such an issue, so a
-    lane looser than the strictest one is worth saying aloud.
+    The issue's own text decides such a lane, by its source or its paths, and
+    anyone who can edit the issue can write that text.
     """
     loose = loosens(min(doc["tracks"], key=level), find_lane(doc, lane))
-    return f"no source lane sets this issue's level; {loose}" if loose else None
+    return f"no operator chose this lane; {loose}" if loose else None
 
 
 def reserved(doc: dict, lane: int) -> dict[int, int]:
@@ -401,7 +399,8 @@ class Move:
 class Rebalance:
     moves: list[Move] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    blocked: bool = False
+    # Lanes whose stored policy is unsafe now.
+    blocked: list[int] = field(default_factory=list)
 
 
 def rebalance(doc: dict, meta: Meta, min_items: int, tolerance: int) -> Rebalance:
@@ -419,14 +418,17 @@ def _refill(
     doc: dict, meta: Meta, target: dict, min_items: int, tolerance: int, out: Rebalance
 ) -> None:
     lane = target["lane"]
+    fired = {m.policy for m in out.moves}
     for policy in doc.get("policies", []):
-        if "applied" in policy or lane not in policy["on_drain"]:
+        if "applied" in policy or policy["id"] in fired:
+            continue
+        if lane not in policy["on_drain"]:
             continue
         verdict = _policy_move(doc, meta, target, policy, out)
         if verdict is None:
             continue
         if not verdict:
-            out.blocked = True
+            out.blocked.append(lane)
         return
     donors = [
         t

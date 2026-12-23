@@ -26,6 +26,7 @@ tm = load_tool("plugins/workflow/scripts/tracks_meta.py")
         ("Refs #12\nFollow-up to #13", 13),
         ("Related: #1626, #1058", None),
         (f"Refs #{'9' * 5000}", None),
+        ("Follow-up of #0\nRefs #0", None),
         ("It was found. Later #4 broke", None),
         ("", None),
     ],
@@ -49,6 +50,7 @@ def test_body_source(body, source):
         ("Blocked by:\n#5", {5}),
         ("Depends on #5\n- #6 is a sibling", {5}),
         ("unblocked by #5", set()),
+        ("Depends on #0, #5", {5}),
         (f"Depends on #{'9' * 5000}", set()),
     ],
 )
@@ -229,6 +231,12 @@ def test_github_call_count_does_not_follow_the_queue(monkeypatch, size, calls):
     monkeypatch.setattr(tm, "run", fake)
     tm.fetch(tm.GitHub("feature/issue-"), set(range(1, size + 1)), set())
     assert len(fake.calls) == calls
+
+
+def test_a_pr_that_ships_the_citing_issue_is_no_source(monkeypatch):
+    fake = FakeGh({1: ("OPEN", "Refs #50")}, branches={50: "feature/issue-1"})
+    monkeypatch.setattr(tm, "run", fake)
+    assert tm.fetch(tm.GitHub("feature/issue-"), {1}, set()).get(1).source is None
 
 
 def test_native_blockers_count_as_dependencies(monkeypatch):

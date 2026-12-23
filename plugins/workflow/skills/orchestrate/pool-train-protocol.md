@@ -220,9 +220,11 @@ session drives this by, on each sweep:
    `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh rebalance` and act on its `result=`:
    - `proposed`: show the `move=` lines, then run it again with `--apply --expect
      {proposal}` (a routine gate: wait for the operator's yes at L1–L2).
-   - `blocked`: a stored operator policy is unsafe now. Take the `note=` lines to
-     the operator and hold the slot until they answer; never substitute a move.
    - `none`: the slot goes to the global fallback below.
+   - Any result with a `blocked_lanes=` line (`blocked`: no lane could move): a
+     stored operator policy is unsafe now. Take the `note=` lines to the operator
+     and **hold those lanes' slots** until they answer: in step 3, leave them out of
+     `laneSlots` and pass `pool.size` lower by one each, or the global pass fills them.
 3. Passing each open lane's **remaining** queue (the issues after `head`, with
    predicted files) as `tracks` and the freed lane indices as `laneSlots` to the
    `pool` mode call above.

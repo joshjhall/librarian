@@ -249,6 +249,13 @@ def test_dependency_moves_with_its_dependent():
     assert doc["tracks"][1]["deps_honored"] == ["#3->#5"]
 
 
+def test_an_edge_the_move_cuts_is_dropped():
+    doc = plan([1, 2, 3, 4, 5], [6])
+    doc["tracks"][0]["deps_honored"] = ["#2->#5", "#4->#5"]
+    tp.move(doc, *doc["tracks"], [4, 5])
+    assert [t["deps_honored"] for t in doc["tracks"]] == [[], ["#4->#5"]]
+
+
 def test_prune_edges():
     track = {"issues": [3, 1, 2], "deps_honored": ["#1->#2", "#1->#3", "#4->#1"]}
     tp.prune_edges(track)
@@ -283,7 +290,7 @@ def test_unsafe_policy_is_blocked_without_a_fallback(bodies, prs, why):
     doc = plan([1, 2, 3, 4, 5], [6], policies=[copy.deepcopy(POLICY)])
     before = copy.deepcopy(doc)
     result = balance(doc, meta(bodies, prs=prs))
-    assert result.blocked and result.moves == [] and doc == before
+    assert result.blocked == [1] and result.moves == [] and doc == before
     assert any(why in n for n in result.notes)
 
 
@@ -294,6 +301,13 @@ def test_policy_that_does_not_apply_leaves_the_default_rule(change):
     doc = plan([1, 2, 3, 4, 5], [6], policies=[POLICY | change])
     result = balance(doc, meta(), tolerance=0)
     assert result.moves[0].policy is None and lanes(doc)[1] == [6, 4, 5]
+
+
+def test_a_policy_for_two_drained_lanes_fires_once():
+    doc = plan([1, 2, 3, 4, 5], [6], [7], policies=[POLICY | {"on_drain": [1, 2]}])
+    result = balance(doc, meta())
+    assert [(m.to, m.policy) for m in result.moves] == [(1, 1)]
+    assert not any("policy 1" in n for n in result.notes)
 
 
 def test_policy_with_no_such_donor_is_noted():
@@ -338,7 +352,7 @@ def test_work_never_moves_to_a_looser_level(donor, target, moves, policies):
             track["autonomy_level"] = level
     result = balance(doc, meta())
     assert bool(result.moves) is moves
-    assert result.blocked is bool(policies and not moves)
+    assert result.blocked == ([1] if policies and not moves else [])
     if not moves:
         assert any("looser than lane 0's" in n for n in result.notes)
 
@@ -390,6 +404,17 @@ def test_split_by_weight():
 )
 def test_no_cluster_no_split(bodies, labels):
     assert split(plan([1, 2, 3, 4, 5, 6]), meta(bodies, labels=labels)) == []
+
+
+def test_split_keeps_a_lineage_together():
+    doc = plan([1, 2, 3, 4, 5, 6, 7], lineage={"7": 4})
+    assert split(doc, meta(SAME, labels=AREA))[0].issues == [2, 3, 4, 5, 6, 7]
+
+
+def test_split_survives_a_dependency_cycle():
+    loop = {2: "ui/app.ts\nDepends on #3", 3: "ui/app.ts\nDepends on #2"}
+    found = split(plan([1, 2, 3, 4, 5, 6]), meta(SAME | loop, labels=AREA))
+    assert found[0].issues == [4, 5, 6, 2, 3]
 
 
 def test_split_collision_is_rejected():

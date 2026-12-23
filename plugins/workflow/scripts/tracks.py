@@ -207,7 +207,7 @@ def cmd_place(tool: Tool) -> int:
     if moved:
         tp.prune_edges(track)
         loose = tp.loosens(track, tp.find_lane(doc, spot.lane))
-    elif not explicit and not spot.by_source:
+    elif not explicit:
         loose = tp.unvetted_level(doc, spot.lane)
     notes += [loose] if loose else []
     source = args.source or meta.get(issue).source
@@ -280,10 +280,12 @@ def cmd_batch(tool: Tool) -> int:
         left = tp.track_of(doc, member)
         if _unqueue(doc, member):
             tp.prune_edges(left)
+            loose = tp.loosens(left, home)
+            notes += [f"#{member}: {loose}"] if loose else []
     if fresh:
         batches[str(anchor)] = known + fresh
         meta = tool.meta(doc, prs=False)
-        notes = _check_order(doc, meta, anchor, args.force)
+        notes += _check_order(doc, meta, anchor, args.force)
         tool.commit(doc, f"batch: #{anchor} also resolves {refs(fresh)}")
     print(f"result={'batched' if fresh else 'unchanged'}\nanchor={anchor}")
     print(f"members={refs(batches[str(anchor)])}")
@@ -434,6 +436,8 @@ def cmd_rebalance(tool: Tool) -> int:
             for policy in plan["policies"]:
                 if policy["id"] == step.policy:
                     policy["applied"] = now()
+    if outcome.blocked:
+        print(f"blocked_lanes={','.join(str(n) for n in outcome.blocked)}")
     if steps:
         print(f"proposal={proposal_id(steps)}")
     if outcome.moves and tool.args.apply:

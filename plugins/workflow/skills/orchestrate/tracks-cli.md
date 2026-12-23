@@ -18,7 +18,8 @@ the main checkout's status dir from any worktree.
   remaining work and can still be moved.
 - **Weight**: trivial 1, small 2, medium 4, large 8. A missing effort label counts
   as medium and `status` lists it. A batch weighs the sum of its members, and a
-  closed issue weighs nothing. Lane sizes are always compared by weight.
+  closed issue weighs nothing. Lane sizes are compared by weight; only the
+  `--min-items` thresholds count issues.
 
 ## Subcommands
 
@@ -58,8 +59,8 @@ On exit 3 for a malformed plan, show the operator the listed problems. Restore a
 body names it wrongly or not at all. A source that already merged still decides
 the lane, and the follow-up lands after the head. With no source in any lane, the
 issue goes to the lane that leaves the least file overlap with the others; ties
-go to the lightest lane. If that lane has a higher autonomy level than the
-strictest lane, a `note=` line says so.
+go to the lightest lane. Issue text decides all of this, so whenever the lane has a
+higher autonomy level than the strictest lane, a `note=` line says so.
 
 Dependencies are `Blocked by #N` and `Depends on #N` in the body, inline or as a
 list below the phrase, plus GitHub's native blocked-by links. GitLab links are not
@@ -68,7 +69,9 @@ read.
 `place --after`, `place --lane` and `batch` refuse a result that runs an issue
 before, or beside, open work it depends on. `--force` accepts it, for an operator
 who said so. `--after-source` cannot ask, so it reports the same thing as a
-`note=` line. Show the operator every `note=` line.
+`note=` line. `batch` and the operator forms of `place` also note a queued issue
+that moves to a lane with a higher autonomy level. Show the operator every `note=`
+line.
 
 ## Rebalance
 
@@ -76,7 +79,9 @@ It acts only when a lane has nothing queued. For each drained lane:
 
 1. **A stored policy that names the lane wins.** It fires once. If the move would
    break a dependency or overlap the donor's in-flight PR, the result is
-   `blocked`, with no fallback to the default rule: ask the operator.
+   blocked, with no fallback to the default rule: ask the operator. The
+   `blocked_lanes=` line names each such lane, also when another lane got a move;
+   `result=blocked` means there was no move at all.
 2. **Otherwise it takes the shortest tail block of the heaviest lane** that brings
    the two weights within `--tolerance` (default 4, one medium issue). The donor
    needs more than `--min-items` queued (default 3).

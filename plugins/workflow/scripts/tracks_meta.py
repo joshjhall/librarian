@@ -35,8 +35,8 @@ EFFORT_WEIGHT = {"trivial": 1, "small": 2, "medium": 4, "large": 8}
 # An unlabelled issue counts as medium, so unknown work is not read as free.
 DEFAULT_WEIGHT = EFFORT_WEIGHT["medium"]
 
-# At most 9 digits: a longer run is no issue number, and int() refuses a huge one.
-_REF = r"#(\d{1,9})\b"
+# No #0, and at most 9 digits: neither is an issue, and int() refuses a huge run.
+_REF = r"#([1-9]\d{0,8})\b"
 # Emphasis and a colon may follow the phrase: `**Blocked by:** #5`.
 _DEP = re.compile(r"(?<![^\W_])(?:blocked[ -]by|depends[ -]on)[*_: \t]*", re.I)
 _DEP_RUN = re.compile(r"(?:[ \t*_]|,\s*|and\b|#\d{1,9}\b)*", re.I)
@@ -418,7 +418,7 @@ class GitLab:
 
 def branch_issue(branch: str, prefix: str) -> int | None:
     rest = branch.removeprefix(prefix) if branch.startswith(prefix) else ""
-    return int(rest) if rest.isascii() and rest.isdigit() else None
+    return (int(rest) or None) if rest.isascii() and rest.isdigit() else None
 
 
 def _name_sources(forge: GitHub | GitLab, issues: dict[int, Issue]) -> dict[int, Issue]:

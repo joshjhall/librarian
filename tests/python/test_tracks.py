@@ -89,6 +89,13 @@ def drain_lane_1(plan):
     plan.write(doc)
 
 
+def set_levels(plan, *levels):
+    doc = plan.doc
+    for track, level in zip(doc["tracks"], levels, strict=True):
+        track["autonomy_level"] = level
+    plan.write(doc)
+
+
 # --- every write ---------------------------------------------------------------
 
 
@@ -351,23 +358,27 @@ def test_after_source_reports_a_broken_order_and_goes_on(plan):
 
 
 def test_moving_to_a_looser_lane_is_noted(plan):
-    doc = plan.doc
-    doc["tracks"][0]["autonomy_level"] = 2
-    doc["tracks"][1]["autonomy_level"] = 4
-    plan.write(doc)
+    set_levels(plan, 2, 4)
     out = plan.run("place", 6, "--lane", 1)[1]
     assert "note=lane 1 runs at L4, looser than lane 0's L2" in out
 
 
 @pytest.mark.parametrize(("levels", "noted"), [((2, 4), True), ((4, 4), False)])
-def test_a_sourceless_follow_up_in_a_looser_lane_is_noted(plan, levels, noted):
-    doc = plan.doc
-    for track, level in zip(doc["tracks"], levels, strict=True):
-        track["autonomy_level"] = level
-    plan.write(doc)
+@pytest.mark.parametrize("body", ["", "Refs #11"], ids=["sourceless", "by source"])
+def test_a_follow_up_in_a_looser_lane_is_noted(plan, body, levels, noted):
+    set_levels(plan, *levels)
+    plan.issues(i9={"body": body})
     out = plan.run("place", 9, "--after-source")[1]
     assert "lane=1\n" in out
-    assert ("note=no source lane sets this issue's level; lane 1" in out) is noted
+    note = "note=no operator chose this lane; lane 1 runs at L4, looser than lane 0's"
+    assert (note in out) is noted
+
+
+def test_batching_into_a_looser_lane_is_noted(plan):
+    set_levels(plan, 2, 4)
+    out = plan.run("batch", 11, 3)[1]
+    assert "note=#3: lane 1 runs at L4, looser than lane 0's L2" in out
+    assert "note=" not in plan.run("batch", 2, 4)[1]
 
 
 def test_leaving_or_reordering_a_lane_drops_its_false_edges(plan):
@@ -417,6 +428,18 @@ def test_advance_refusals(plan, lane, issue, message):
     assert rc == 1
     assert message in err
     assert plan.path.read_bytes() == before
+
+
+def test_advance_counts_a_pending_lanes_head_as_skipped(plan):
+    doc = plan.doc
+    doc["tracks"][0]["dispatched"] = False
+    plan.write(doc)
+    before = plan.path.read_bytes()
+    rc, _, err = plan.run("advance", 0, 2)
+    assert rc == 1
+    assert "skip #1" in err
+    assert plan.path.read_bytes() == before
+    assert "skipped=#1\n" in plan.run("advance", 0, 2, "--force")[1]
 
 
 def test_advance_passes_closed_issues(plan):
@@ -469,6 +492,13 @@ def test_batch_refusals(plan, argv, message):
     assert rc == 1
     assert message in err
     assert plan.path.read_bytes() == before
+
+
+def test_a_batch_can_grow(plan):
+    plan.run("batch", 2, 3)
+    assert "members=#2, #3, #4" in plan.run("batch", 2, 4)[1]
+    assert plan.doc["batches"] == {"2": [2, 3, 4]}
+    assert plan.lane(0)["issues"] == [1, 2, 5, 6]
 
 
 def test_batch_comment_failure_keeps_the_batch_and_can_be_retried(plan, monkeypatch):
@@ -574,7 +604,7 @@ def test_blocked_policy_writes_nothing(plan):
     rc, out, _ = plan.apply("rebalance")
     assert rc == 0
     assert "note=policy 1 blocked: #6 depends on #2" in out
-    assert out.endswith("result=blocked\n")
+    assert out.endswith("blocked_lanes=1\nresult=blocked\n")
     assert plan.path.read_bytes() == before
 
 
@@ -601,6 +631,19 @@ def test_policy_rm(plan):
 
 
 # --- suggest-split -------------------------------------------------------------
+
+
+def test_a_blocked_lane_is_named_beside_another_lanes_move(plan):
+    drain_lane_1(plan)
+    doc = plan.doc
+    doc["tracks"].append({"lane": 2, "issues": [20], "head": 20})
+    plan.write(doc)
+    plan.run("policy", "add", "--on-drain", 1, "--from", 0, "--issues", 2)
+    plan.issues(i3={"body": "Depends on #2"})
+    out = plan.run("rebalance", "--tolerance", 0)[1]
+    assert "-> lane 2\n" in out
+    assert "blocked_lanes=1\n" in out
+    assert out.endswith("result=proposed\n")
 
 
 def test_suggest_split_only_writes_with_apply(plan):
@@ -734,3 +777,16 @@ def test_forge_choice(tmp_path):
         argv = ["--status-dir", str(tmp_path), "--forge", name, "status"]
         args = tracks.build_parser().parse_args(argv)
         assert isinstance(tracks.Tool(args).forge, kind)
+
+
+def test_the_branch_prefix_can_be_overridden(plan, monkeypatch):
+    prefixes = []
+
+    def fetch(forge, numbers, heads):
+        prefixes.append(forge.prefix)
+        raise tracks.tm.MetaError("stop here")
+
+    monkeypatch.setattr(tracks.tm, "fetch", fetch)
+    monkeypatch.setenv("GOLEM_BRANCH_PREFIX", "work/")
+    assert plan.run("status", meta=False)[0] == 4
+    assert prefixes == ["work/"]
