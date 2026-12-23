@@ -15,7 +15,8 @@
 # The LOC-counting rules are NOT re-derived. The two `# >>> shared:loc-*` awk
 # regions below are kept byte-for-byte identical to
 # check-decomposition/patterns.sh by tests/validate-shared-scanner-sync.sh, and so
-# is loc-attributes-awk.sh, the fragment each sources from its own directory. The
+# are loc-attributes-awk.sh, which each sources from its own directory, and
+# int-env.sh, which that script carries inline. The
 # plugins install independently (workflow without review-audit), so one library
 # sourced by both is impossible — and a third drifting copy of the LOC rules is
 # exactly what #663 was filed to kill.
@@ -203,36 +204,13 @@ fi
     exit 2
 }
 
-# >>> shared:int-env-sh (kept in sync with check-decomposition/patterns.sh by tests/validate-shared-scanner-sync.sh)
-# int_env NAME DEFAULT — set NAME to its value as a plain integer, or to DEFAULT
-# when it is unset or not an integer. Follows int() as _int_env() in
-# loc_engine.py uses it: surrounding whitespace, a sign, leading zeros and single
-# underscores between digits are all accepted. awk graded a raw `abc` against 0
-# (#1652). A value over 15 digits is capped there: it is still beyond any line
-# count, and awk would print a longer one as 1e+20.
-# Two differences from int() remain: a non-ASCII digit falls back to the default
-# here, and evidence text shows the capped value.
-int_env() {
-    local value="${!1-}" sign=""
-    value="${value#"${value%%[![:space:]]*}"}"
-    value="${value%"${value##*[![:space:]]}"}"
-    case "$value" in
-        -*) sign="-" value="${value#-}" ;;
-        +*) value="${value#+}" ;;
-    esac
-    case "$value" in
-        '' | *[!0123456789_]* | _* | *_ | *__*) sign="" value="$2" ;;
-    esac
-    value="${value//_/}"
-    value="${value#"${value%%[!0]*}"}"
-    if [ -z "$value" ]; then
-        sign="" value=0
-    elif [ "${#value}" -gt 15 ]; then
-        value=999999999999999
-    fi
-    printf -v "$1" '%s' "$sign$value"
+# int_env, which reads a numeric override the way the Python primary does.
+# shellcheck source=./int-env.sh
+. "$_here/int-env.sh" || {
+    echo "Error: sizing: cannot load $_here/int-env.sh" >&2
+    echo "  This scanner refuses to report 'no findings' when it cannot scan." >&2
+    exit 2
 }
-# <<< shared:int-env-sh
 
 # Review-lens thresholds — deliberately LOOSER than the audit lens
 # (check-decomposition ships 300/500): an audit sweeps a whole repo and can

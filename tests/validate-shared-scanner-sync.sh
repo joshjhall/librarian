@@ -75,8 +75,8 @@
 # the live example). Comments INSIDE a region are compared like any other line.
 #
 # Synthetic tamper checks (tests/validate-shared-scanner-sync/, sourced below)
-# prove the detector fires (mirrors the negative-fixture
-# discipline of tests/validate-template-sync.sh, the exemplar for this gate).
+# prove the detector fires (mirrors the negative-fixture discipline of
+# tests/validate-template-sync.sh, the exemplar for this gate).
 #
 # Pure bash + coreutils; no node/jq. Full /usr/bin/* paths per project shell
 # convention. Uses the shared harness assertions.
@@ -112,8 +112,9 @@ source "$SCRIPT_DIR/lib/fragments.sh"
 SHARED_PAIRS=(
     "plugins/review-audit/skills/check-code-health/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|debug-print-scan debugger-scan is-test-file yaml-list-parser"
     "plugins/dev-core/skills/loop-make-it-tested/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|py-public-symbols"
-    "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/sizing.sh|loc-helpers-awk loc-measure-awk int-env-sh bloat-config bloat-spec split-shape-awk unit-segmenters-awk bundle-seam-awk lang-table"
+    "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/sizing.sh|loc-helpers-awk loc-measure-awk bloat-config bloat-spec split-shape-awk unit-segmenters-awk bundle-seam-awk lang-table"
     "plugins/workflow/skills/ship-issue/sizing.sh|plugins/workflow/skills/ship-issue/split-verify.sh|unit-segmenters-awk"
+    "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/int-env.sh|int-env-sh"
     "plugins/review-audit/skills/check-decomposition/loc-attributes-awk.sh|plugins/workflow/skills/ship-issue/loc-attributes-awk.sh|loc-attributes-awk"
     "plugins/review-audit/skills/check-decomposition/loc_engine.py+plugins/review-audit/skills/check-decomposition/prose_spec.py+plugins/review-audit/skills/check-decomposition/loc_attributes.py|plugins/workflow/skills/ship-issue/loc_engine.py+plugins/workflow/skills/ship-issue/prose_spec.py+plugins/workflow/skills/ship-issue/loc_attributes.py|loc-tables-py loc-helpers-py loc-unit-py loc-measure-py bloat-spec-py split-shape-py bundle-seam-py loc-attributes-py"
 )
@@ -140,10 +141,12 @@ SIZING="$REPO_ROOT/plugins/workflow/skills/ship-issue/sizing.sh"
 SPLIT_VERIFY="$REPO_ROOT/plugins/workflow/skills/ship-issue/split-verify.sh"
 # The awk attribute readers (#1623), a fragment each host above sources. ship-issue's
 # two hosts share one copy, so this is a two-way pair, not a three-way one.
+# SHIP_INT_ENV (#1661) is the same shape, except that patterns.sh keeps int_env inline.
 # shellcheck disable=SC2034  # read by the sourced fragment
 {
     DECOMP_ATTR_AWK="${DECOMP_PATTERNS%/*}/loc-attributes-awk.sh"
     SIZING_ATTR_AWK="${SIZING%/*}/loc-attributes-awk.sh"
+    SHIP_INT_ENV="${SIZING%/*}/int-env.sh"
 }
 # The Python pair's two MEMBERS (#772, #1611) — `+`-joined file lists, not single
 # paths. Since the split, no single file holds every shared Python region: the

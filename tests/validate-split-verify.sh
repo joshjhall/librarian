@@ -876,6 +876,37 @@ test_suite_split_loss_surfaces_as_loc_drift() {
         "suite split: drift is measured against the snapshot's real classification (#1495)"
 }
 
+# A malformed tolerance falls back to 40, and an integer in any spelling int()
+# accepts is honored, in both runtimes (#1661). The split keeps its one unit and
+# loses 100 lines, so LOC drift is the only finding that can catch it: bash used to
+# print `split-verified` for every value here but the plain `40`.
+test_malformed_tolerance_still_reports_drift() {
+    local orig="$WORKDIR/tol-orig.py" lossy="$WORKDIR/tol-lossy.py" value want
+    { command printf 'def f():\n' && command seq -f '    x = %g' 1 150; } >"$orig"
+    { command printf 'def f():\n' && command seq -f '    x = %g' 1 50; } >"$lossy"
+    while IFS='|' read -r value want; do
+        SPLIT_LOC_TOLERANCE="$value" run_verify "$orig" "$lossy"
+        assert_parity
+        assert_contains "$VERIFY_OUT" "split lost 100 production LOC" \
+            "SPLIT_LOC_TOLERANCE='$value' reports the lost lines"
+        assert_contains "$VERIFY_OUT" "(tolerance $want)" "SPLIT_LOC_TOLERANCE='$value' reads as $want"
+        assert_not_contains "$VERIFY_OUT" "split-verified" "SPLIT_LOC_TOLERANCE='$value' is not a pass"
+    done <<'EOF'
+40|40
+abc|40
+ 40 |40
++40|40
++99|99
+-10|-10
+EOF
+
+    # An honored override still loosens the check, so the default is not simply
+    # always in force.
+    SPLIT_LOC_TOLERANCE=' +100 ' run_verify "$orig" "$lossy"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "split-verified" "a tolerance of 100 allows a loss of 100"
+}
+
 # Duplicate unit names: two same-named suites are ONE name in the unit set, so
 # the test count must dedupe the same way in both runtimes (a python set vs the
 # bash `!seen[$1]++`). Parity alone cannot see a divergence no fixture triggers.
@@ -3386,21 +3417,21 @@ test_usage_contract() {
     assert_equals "1" "$rc" "a missing result file exits 1"
 }
 
-# The bash fallback sources two sibling fragments: the py line scanner (#1570) and
-# the attribute readers (#1623). Without either one the run must refuse (exit 2, no
+# The bash fallback sources three sibling fragments: the py line scanner (#1570), the
+# attribute readers (#1623) and int_env (#1661). Without any one of them the run must refuse (exit 2, no
 # row), never report a verdict. The intact copy is the control: the same copied
-# script verifies when both are there.
+# script verifies when all are there.
 test_missing_fragment_fails_loud() {
     local dir="$WORKDIR/no-fragment" src rc=0 out frag
     src="$(command dirname "$VERIFY_SH")"
     setup_code_fixtures
     command mkdir -p "$dir"
-    command cp "$VERIFY_SH" "$src/split-verify-kinds.sh" "$src/loc-attributes-awk.sh" "$dir/"
+    command cp "$VERIFY_SH" "$src/split-verify-kinds.sh" "$src/loc-attributes-awk.sh" "$src/int-env.sh" "$dir/"
     out="$(SPLIT_VERIFY_FORCE_BASH=1 command bash "$dir/split-verify.sh" "$ORIG" "$KEPT" "$MOVED" 2>/dev/null)" || rc=$?
     assert_equals "0" "$rc" "control: the copied script runs with its fragments beside it"
     assert_contains "$out" "split-verified" "control: and it verifies the sound split"
 
-    for frag in split-verify-kinds.sh loc-attributes-awk.sh; do
+    for frag in split-verify-kinds.sh loc-attributes-awk.sh int-env.sh; do
         command rm "$dir/$frag"
         rc=0
         out="$(SPLIT_VERIFY_FORCE_BASH=1 command bash "$dir/split-verify.sh" "$ORIG" "$KEPT" "$MOVED" 2>"$dir/err")" || rc=$?
@@ -3623,6 +3654,7 @@ run_test test_suite_split_lost_test_is_detected "Suite split: a dropped test_* c
 run_test test_backslash_path_is_classified_verbatim "Backslash in a path is not expanded before test-file classification (#1651)"
 run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test paths: a dropped test_* is still lost (#1495)"
 run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
+run_test test_malformed_tolerance_still_reports_drift "A malformed SPLIT_LOC_TOLERANCE never passes a lossy split (#1661)"
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"
 run_test test_rust_mod_tests_extraction_verifies "rust: a mod tests; extraction to tests.rs verifies (#1495)"
 run_test test_rust_inline_tests_moved_to_integration "rust: inline mod tests moved to tests/ verifies; a dropped member is lost (#1497)"
@@ -3654,6 +3686,6 @@ run_test test_non_bundle_split_is_unaffected "Check 5 guard: a non-bundle split 
 run_test test_orphan_list_truncates_at_three_with_a_count "Check 5: the orphan list truncates at 3 with a (+N more) count (#729)"
 run_test test_tsv_contract_is_five_columns "Output honors the 5-column TSV contract"
 run_test test_usage_contract "Usage / missing-file contract"
-run_test test_missing_fragment_fails_loud "A missing sourced fragment fails loud (#1570, #1623)"
+run_test test_missing_fragment_fails_loud "A missing sourced fragment fails loud (#1570, #1623, #1661)"
 
 generate_report

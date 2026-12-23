@@ -391,7 +391,7 @@ test_plan_lens_fails_loud_without_engine() {
     # in production, since the shim prefers python3>=3.11 — is never exercised.
     # That is the [[self-skipping-test-hides-the-risky-branch]] shape: the test
     # passes while covering only the arm that does not run.
-    command cp "$PLAN_SH" "$iso/"
+    command cp "$PLAN_SH" "${PLAN_SH%/*}/int-env.sh" "$iso/"
     rc=0
     PLAN_LENS_FORCE_BASH=1 command bash "$iso/plan-lens.sh" "$PLAN_LIST" >/dev/null 2>&1 || rc=$?
     assert_equals "2" "$rc" \
@@ -698,6 +698,34 @@ test_plan_lens_env_override_is_validated() {
     assert_plan_parity
     assert_equals "" "$PLAN_OUT" \
         "PLAN_HEADROOM_MIN_ESTIMATE=abc falls back to the default floor"
+
+    # A signed or padded integer is honored, as int() does (#1661). The estimate of
+    # 20 is under the default floor, so a row here means the override was read.
+    local value
+    for value in '+5' ' 5 '; do
+        PLAN_HEADROOM_MIN_ESTIMATE="$value" run_plan "$PLAN_LIST" "$est"
+        assert_plan_parity
+        assert_contains "$PLAN_OUT" "size-headroom" "PLAN_HEADROOM_MIN_ESTIMATE='$value' reads as 5"
+    done
+}
+
+# plan-lens.sh sources int_env from a sibling fragment (#1661). Without it the scan
+# must refuse (exit 2, no row). The intact copy is the control.
+test_plan_lens_missing_fragment_fails_loud() {
+    local iso="$WORKDIR/iso-no-fragment" rc=0 out src="${PLAN_SH%/*}"
+    command mkdir -p "$iso"
+    setup_over_threshold
+    command cp "$PLAN_SH" "$src/sizing.sh" "$src/loc-attributes-awk.sh" "$src/int-env.sh" "$iso/"
+    out="$(PLAN_LENS_FORCE_BASH=1 command bash "$iso/plan-lens.sh" "$LIST" 2>/dev/null)" || rc=$?
+    assert_equals "0" "$rc" "control: the copied script runs with its fragment beside it"
+    assert_contains "$out" "file-length" "control: and it sizes the file"
+
+    command rm "${iso:?}/int-env.sh"
+    rc=0
+    out="$(PLAN_LENS_FORCE_BASH=1 command bash "$iso/plan-lens.sh" "$LIST" 2>"$iso/err")" || rc=$?
+    assert_equals "2" "$rc" "a missing int-env.sh exits 2"
+    assert_equals "" "$out" "a missing int-env.sh prints no row"
+    assert_contains "$(command cat "$iso/err")" "plan-lens: cannot load $iso/int-env.sh" "the error names the fragment"
 }
 
 # --- planned NEW files (#1279) ----------------------------------------------
@@ -836,7 +864,7 @@ test_plan_lens_fails_loud_when_engine_fails() {
     local iso="$WORKDIR/iso-failing" rc=0 out
     command mkdir -p "$iso"
     setup_near_budget
-    command cp "$PLAN_SH" "$iso/"
+    command cp "$PLAN_SH" "${PLAN_SH%/*}/int-env.sh" "$iso/"
     command printf '#!/usr/bin/env bash\necho "stub engine failure" >&2\nexit 3\n' >"$iso/sizing.sh"
     out="$(PLAN_LENS_FORCE_BASH=1 command bash "$iso/plan-lens.sh" "$PLAN_LIST" 2>/dev/null)" || rc=$?
     assert_equals "2" "$rc" "bash: a failing engine exits 2"
@@ -1004,7 +1032,7 @@ test_plan_lens_malformed_record_is_fatal_and_named() {
     rtlo="$(command printf '\342\200\256')"
     command mkdir -p "$iso"
     setup_over_threshold
-    command cp "$PLAN_SH" "$PLAN_PY" "$iso/"
+    command cp "$PLAN_SH" "${PLAN_SH%/*}/int-env.sh" "$PLAN_PY" "$iso/"
     for shape in word negative decimal budget sign empty hostile short long; do
         {
             command printf '%s\t900\t900\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' "$OVER_FILE"
@@ -1152,6 +1180,7 @@ test_plan_lens_unknown_language_keeps_its_columns() {
 run_test test_plan_lens_tolerates_malformed_estimate_rows "#756: a malformed estimate row is skipped, not fatal and not growth"
 run_test test_plan_lens_negative_estimates_are_malformed "#756: a negative estimate is malformed in BOTH runtimes (cycle-3 drift)"
 run_test test_plan_lens_env_override_is_validated "#756: a malformed/negative env override falls back, never inverts the floor"
+run_test test_plan_lens_missing_fragment_fails_loud "#1661: a missing int-env.sh exits 2 with no rows"
 run_test test_plan_lens_usage_contract "#756: plan-lens usage / missing-file / empty-list contract"
 run_test test_measure_record_fields_agree_across_runtimes "#756: the measure record's unconsumed fields are pinned across runtimes"
 run_test test_measure_mode_does_not_disturb_review_output "#756 AC6: the review lens is unchanged by the measure-mode seam"

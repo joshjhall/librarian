@@ -77,8 +77,7 @@ DEFAULT_MIN_ESTIMATE = 25
 def _int_env(name: str, default: int) -> int:
     """Read an integer threshold from the environment, falling back to DEFAULT.
 
-    Mirrors _int_env in sizing.py / patterns.py so thresholds.yml values pass
-    through identically in every scanner.
+    Parses like _int_env in loc_engine.py, except that a negative also falls back.
     """
     val = os.environ.get(name, "")
     try:
@@ -86,9 +85,8 @@ def _int_env(name: str, default: int) -> int:
     except ValueError:
         return default
     # A NEGATIVE threshold is nonsense and must not silently invert the gate: a
-    # floor below zero would make every estimate clear it. The bash twin's
-    # ${VAR:-N} keeps whatever string it is handed, so both impls fall back to
-    # the default rather than honoring a negative.
+    # floor below zero would make every estimate clear it. plan-lens.sh falls back
+    # the same way.
     return parsed if parsed >= 0 else default
 
 

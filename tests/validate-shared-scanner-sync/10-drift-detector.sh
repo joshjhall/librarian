@@ -229,6 +229,7 @@ test_detector_fires_on_bash_region_drift() {
                 sed_expr='s/int_env AGENT_HIGH 400/int_env AGENT_HIGH 900/'
                 ;;
             int-env-sh)
+                duplicate_file="$SHIP_INT_ENV"
                 sed_expr='s/sign="" value="$2" ;;/sign="" value=0 ;;/'
                 ;;
             bloat-spec)
@@ -248,7 +249,7 @@ test_detector_fires_on_bash_region_drift() {
         duplicate="$(extract_shared "$duplicate_file" "$region" | normalize)"
 
         assert_not_empty "$canonical" "check-decomposition ${region} extract is non-empty"
-        assert_not_empty "$duplicate" "sizing ${region} extract is non-empty"
+        assert_not_empty "$duplicate" "ship-issue ${region} extract is non-empty"
 
         baseline="differs"
         [ "$canonical" = "$duplicate" ] && baseline="matches"
@@ -267,7 +268,7 @@ test_detector_fires_on_bash_region_drift() {
         drift="none"
         [ "$canonical" != "$tampered" ] && drift="detected"
         assert_equals "detected" "$drift" \
-            "a one-line edit to sizing's ${region} copy is detected as drift"
+            "a one-line edit to ship-issue's ${region} copy is detected as drift"
     done
 }
 
