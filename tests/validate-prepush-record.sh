@@ -155,12 +155,13 @@ test_an_unreadable_recorded_list_is_not_covered() {
 }
 
 # streams <cmd> <env assignment> — run <cmd> with one setup step broken, and
-# leave its stdout and stderr in $SANDBOX/so and $SANDBOX/se.
+# leave its stdout, stderr and exit status in $SANDBOX/so, se and rc.
 streams() {
-    local extra=""
+    local extra="" rc=0
     [ "$1" = covers ] || extra=1
     env "${GIT_SCRUB[@]/#/-u}" "$2" "$REAL_BASH" "$RECORD" "$1" --remote origin --branch feature/x \
-        --sha "$SHA1" --paths "$A" --root "$R" ${extra:+--scope full} >"$SANDBOX/so" 2>"$SANDBOX/se" || :
+        --sha "$SHA1" --paths "$A" --root "$R" ${extra:+--scope full} >"$SANDBOX/so" 2>"$SANDBOX/se" || rc=$?
+    command printf '%s' "$rc" >"$SANDBOX/rc"
 }
 
 test_a_setup_failure_reports_on_the_documented_stream() {
@@ -175,9 +176,12 @@ test_a_setup_failure_reports_on_the_documented_stream() {
         esac
         streams covers "$env"
         assert_equals "$why" "$(command cat "$SANDBOX/so")" "covers: '$why' is the one stdout line"
+        # 0 would mean "covered", and CI would skip its test legs (#1624).
+        assert_equals "1" "$(command cat "$SANDBOX/rc")" "covers: '$why' exits 1"
         streams write "$env"
         assert_equals "" "$(command cat "$SANDBOX/so")" "write: nothing on stdout"
         assert_contains "$(command cat "$SANDBOX/se")" "not recorded: $why" "write: '$why' is on stderr"
+        assert_equals "1" "$(command cat "$SANDBOX/rc")" "write: '$why' exits 1"
     done
 }
 

@@ -523,6 +523,18 @@ undecidable;
 `LIBRARIAN_PREPUSH_SERIAL=1` runs the shards one after another (memory-tight
 host); the #1054 branch-delete short-circuit still skips everything.
 
+**At most N pre-push suites run at once on a host** (#1604,
+`bin/prepush-slots.sh`), so parallel golems do not oversubscribe the CPU. N is a
+quarter of the cores, at least 1; `LIBRARIAN_PREPUSH_SLOTS` sets it and `0` turns
+the cap off. A push with no free slot prints `waiting for a pre-push slot` and waits
+up to `LIBRARIAN_PREPUSH_SLOT_WAIT` (600 s), then runs anyway: the suite is never
+skipped. **A waiting push is not hung, so don't kill it.** Slots live in `/tmp`, so
+the cap is per container. The cap trades burst time for load: with 2 slots, four
+pushes at once took 209 s to all finish against 184 s uncapped, at about half the load
+(`docs/verification/prepush-slots-e2e-1604.md`). A test that runs the hook must set
+`LIBRARIAN_PREPUSH_SLOTS=0` or its own `LIBRARIAN_PREPUSH_SLOT_DIR`, since the suite
+around it already holds a slot.
+
 **PR CI narrows too, and the full matrix runs once per merge** (#1329), behind
 the repository variable `CI_TIERING` (unset means every run is full, as before).
 Four things to know:
@@ -593,8 +605,10 @@ path-mapped and runs **per fragment**: `tests/lib/fragment-select.sh` picks the
 fragments whose code names a changed path. A one-script `golem-launch.sh` push
 measured 263 s → 150 s.
 Add a new `plugins/`-wide scan to that gate, never to a fragment.
-**Push with a 900 s timeout** — it covers the slower full fallback above
-with headroom — or 1800 s under `LIBRARIAN_PREPUSH_SERIAL=1`. Running
+**Push with a 1500 s timeout, in the background** (a foreground Bash call stops at
+600 s): 900 s covers the slower full fallback above with headroom, plus up to 600 s
+waiting for a slot. Under `LIBRARIAN_PREPUSH_SERIAL=1`
+use 2400 s. Running
 `just test` or `just lint` first pays for the same gates twice and buys no
 safety: the hook runs *after* and is what blocks the push. Run the **targeted**
 gate for what changed when it is cheap (`tests/lint-action-pins.sh` is 2 s for a

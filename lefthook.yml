@@ -148,6 +148,9 @@ commit-msg:
 # ============================================================================
 pre-push:
   parallel: true
+  # Without this, lefthook 2.2.4 holds each command's output until it finishes, so
+  # a push waiting for a slot (#1604) prints nothing for up to ten minutes.
+  follow: true
   commands:
     validate-manifests:
       run: node tests/validate-manifests.mjs
@@ -162,7 +165,8 @@ pre-push:
     # CI's full matrix is the coverage guarantee), with every shard at once, and
     # falls back to the full suite on any path it cannot map.
     # LIBRARIAN_PREPUSH_FULL=1 forces the full suite; LIBRARIAN_PREPUSH_SERIAL=1
-    # runs the shards one after another (memory-tight host).
+    # runs the shards one after another (memory-tight host). Only so many of these
+    # run at once on a host, and the rest wait: bin/prepush-slots.sh (#1604).
     #
     # `use_stdin` is load-bearing twice: git passes the pushed refs on STDIN and
     # nowhere else, and the wrapper needs them both for the #1054 pure-delete

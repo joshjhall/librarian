@@ -54,12 +54,20 @@
 # Not seen here: single cases a green suite skipped (skip_test, e.g. no tmux).
 # Those first run in the full run before the merge.
 #
+# AT MOST N SUITES RUN AT ONCE on this host (#1604). A push waits for a slot just
+# before the suite starts and frees it as soon as the suite ends. The wait is
+# bounded, and the suite then runs anyway. See bin/prepush-slots.sh for the
+# LIBRARIAN_PREPUSH_SLOTS and LIBRARIAN_PREPUSH_SLOT_WAIT settings.
+#
 # PREPUSH_RUN_ALL overrides the runner path (tests stub it).
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN_ALL="${PREPUSH_RUN_ALL:-$ROOT/tests/run-all.sh}"
+
+# shellcheck source=bin/prepush-slots.sh
+. "$ROOT/bin/prepush-slots.sh"
 
 REMOTE="${1:-}"
 
@@ -104,7 +112,7 @@ agnix error-free"
 # run-all.sh appends the label of every skipped stage here.
 skip_log="$(command mktemp "${TMPDIR:-/tmp}/prepush-skips.XXXXXX")" || skip_log=""
 list=""
-trap 'command rm -rf ${skip_log:+"$skip_log"} ${list:+"$list"}' EXIT
+trap 'prepush_slot_release; command rm -rf ${skip_log:+"$skip_log"} ${list:+"$list"}' EXIT
 
 # record_pass <full|narrowed> <paths file> — after a green run, one record per
 # pushed branch whose tip is the commit the suite ran on. Always returns 0.
@@ -148,10 +156,22 @@ record_pass() {
     return 0
 }
 
+# run_suite [flag...] — the suite, in a slot. Returns the suite's status.
+run_suite() {
+    local rc=0
+    prepush_slot_take
+    # The wait can be long. If the tree changed during it, the suite does not test
+    # what was pushed, and record_pass must not say it did.
+    [ "$(clean_head)" = "$tested_head" ] || tested_head=""
+    # shellcheck disable=SC2086  # mode is empty or one flag
+    LIBRARIAN_SKIP_LOG="$skip_log" bash "$RUN_ALL" $mode "$@" || rc=$?
+    prepush_slot_release
+    return "$rc"
+}
+
 run_full() {
     command printf 'quality-gates: FULL SUITE — %s\n' "$1"
-    # shellcheck disable=SC2086  # mode is empty or one flag
-    LIBRARIAN_SKIP_LOG="$skip_log" bash "$RUN_ALL" $mode || return $?
+    run_suite || return $?
     record_pass full /dev/null
 }
 
@@ -246,6 +266,5 @@ command printf '%s\n' "$sorted" >"$list"
 
 command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
     "$(command awk 'NF' "$list" | command wc -l | command tr -d ' ')"
-# shellcheck disable=SC2086  # mode is empty or one flag
-LIBRARIAN_SKIP_LOG="$skip_log" bash "$RUN_ALL" $mode --changed-files "$list" || exit $?
+run_suite --changed-files "$list" || exit $?
 record_pass narrowed "$list"

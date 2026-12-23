@@ -1,6 +1,6 @@
 ---
 name: push-hang-is-the-prepush-suite
-description: "A git push that hangs while fetches are instant is the lefthook pre-push suite, not the network — give it ~10 min, never --no-verify"
+description: "A git push that hangs while fetches are instant is the lefthook pre-push suite, not the network — run it in the background, never --no-verify"
 type: feedback
 metadata:
   node_type: memory
@@ -27,7 +27,9 @@ asymmetry that sharp is a local hook, not congestion — cf.
 exits 124 while printing the lefthook banner and per-gate progress, naming the
 culprit directly.
 
-**Fix:** re-run the push with `timeout: 600000` on the Bash call. Do **not** reach
+**How to apply:** re-run the push with `run_in_background` on the Bash call. A foreground
+call stops at 600 s, and the hook may first wait that long for a free slot
+(`waiting for a pre-push slot`, `bin/prepush-slots.sh`). Do **not** reach
 for `--no-verify` ([[no-noverify-fix-the-lint]]) — and note the hook is not even
-failing here, just slow, so there is nothing to "fix" but the budget. Start any push
-from this repo with a generous timeout rather than discovering the hang.
+failing here, just slow, so there is nothing to "fix" but the budget. Start every
+push from this repo in the background rather than discovering the hang.

@@ -23,7 +23,7 @@ settle it.**
 
 **Pre-push runs the FULL suite (~165s), so a `git push` of the release branch
 exceeds a 2-minute Bash timeout and silently leaves nothing on the remote.**
-Push with a 600s timeout and verify with `git ls-remote origin <branch>` — see
+Push in the background and verify with `git ls-remote origin <branch>` — see
 [[never-tail-a-git-push]].
 
 **The `gh pr merge` of the release PR is blocked by the auto-mode classifier as
