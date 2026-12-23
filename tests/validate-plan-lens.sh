@@ -982,6 +982,23 @@ test_plan_lens_malformed_record_is_fatal_and_named() {
     done
 }
 
+# The record check itself failing is not a clean scan (#1639). The stub fails only
+# that awk call, recognised by its field-count test, and passes the rest through.
+test_plan_lens_record_check_failure_is_fatal() {
+    local stub="$WORKDIR/awk-stub" real rc=0 out
+    real="$(command -v awk)"
+    setup_over_threshold
+    command mkdir -p "$stub"
+    command printf '#!/bin/sh\ncase "$*" in *"NF == 13"*) cat >/dev/null; exit 1 ;; esac\nexec "%s" "$@"\n' \
+        "$real" >"$stub/awk"
+    command chmod +x "$stub/awk"
+    out="$(command env -uBASH_ENV PATH="$stub:$PATH" PLAN_LENS_FORCE_BASH=1 \
+        bash "$PLAN_SH" "$LIST" 2>&1)" || rc=$?
+    assert_equals "2" "$rc" "bash: a failed record check exits 2"
+    assert_contains "$out" "could not check the sizing records (awk exit 1)" "bash: the error says which step failed"
+    assert_not_contains "$out" "file-length" "bash: no finding is reported"
+}
+
 # An EMPTY field must not shift the record (#1639). A file of no known language
 # has an empty `lang`; bash's tab-IFS `read` collapsed it, and the file was graded
 # against a budget of 0 ("500 is already over its high budget ... (>0)").
@@ -1017,5 +1034,6 @@ run_test test_plan_lens_fails_loud_when_engine_fails "#1279: a present-but-faili
 run_test test_plan_lens_unsized_note_is_sanitized "#1279: the 'not sized' note strips control and bidi bytes identically"
 run_test test_plan_lens_rejects_a_tab_in_the_file_list "#1639: a tab in the file list exits 1 and names the line, in both runtimes"
 run_test test_plan_lens_malformed_record_is_fatal_and_named "#1639: a malformed sizing record exits 2, is named, and leaves no partial report"
+run_test test_plan_lens_record_check_failure_is_fatal "#1639: a failed record check exits 2 with no rows"
 run_test test_plan_lens_unknown_language_keeps_its_columns "#1639: an empty lang field does not shift the bash record"
 generate_report

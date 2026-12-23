@@ -222,6 +222,18 @@ def test_unresolvable_list_warns_but_succeeds(run_main, file_list, engine):
     assert "(2 non-empty lines)" in err
 
 
+@pytest.mark.parametrize(("estimate", "warns"), [("200", False), ("0", True)])
+def test_planned_new_file_counts_as_resolved(
+    run_main, file_list, engine, tmp_path, estimate, warns
+):
+    engine()
+    sidecar = tmp_path / "est.tsv"
+    sidecar.write_text(f"{estimate}\tplanned.py\n", encoding="utf-8")
+    rc, _, err = run_main(lens, ["plan-lens.py", file_list("planned.py"), str(sidecar)])
+    assert rc == 0
+    assert ("(1 non-empty lines)" in err) is warns
+
+
 def test_real_engine_projects_an_estimate(run_main, file_list, tmp_path):
     source = tmp_path / "near.py"
     source.write_text("x = 1\n" * 460, encoding="utf-8")

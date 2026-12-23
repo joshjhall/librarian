@@ -113,8 +113,9 @@ _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\200\252|\342\2
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
 
 # strip_control TEXT — TEXT made safe to reflect to a terminal, in two passes
-# because one tool cannot do both portably. Mirrors _strip_control() in
-# plan-lens.py.
+# because one tool cannot do both portably. Same job as _strip_control() in
+# plan-lens.py, but only for the characters below: that one drops everything
+# unprintable, UTF-8 C1 controls (U+0080-U+009F) included, and this does not.
 # (1) tr strips single-byte C0 controls + DEL (ESC, BEL, ...), which could move
 #     the cursor, hide following output, or drive an OSC title-bar sequence.
 #     Tab (\011) is kept so columns and indentation still read.
