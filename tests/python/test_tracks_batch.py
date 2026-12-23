@@ -342,9 +342,12 @@ def test_a_follow_up_joins_a_waiting_batch_at_l4(waiting, posted):
     assert tracks.tr.read_log(waiting.doc).placed.keys() == {9}, "report still dates it"
 
 
-@pytest.mark.parametrize("level", [1, 2, 3])
-def test_below_l4_the_operator_is_asked(waiting, posted, level):
-    set_levels(waiting, level, level)
+@pytest.mark.parametrize(
+    "levels", [(1, 1), (2, 2), (3, 3), (4, 3)], ids=["L1", "L2", "L3", "looser L4"]
+)
+def test_the_operator_is_asked_unless_every_lane_is_l4(waiting, posted, levels):
+    """Issue text picks the lane, so an L4 lane beside an L3 one is no approval."""
+    set_levels(waiting, *levels)
     out = waiting.run("place", 9, "--after-source", "--comment")[1]
     assert "it fits batch #2" in out
     assert "once approved, run `tracks.sh batch 2 9 --comment`" in out
@@ -661,6 +664,16 @@ def test_leaving_a_batch_that_closed_says_nothing(waiting):
     waiting.run("advance", 0, 2)
     waiting.issues(i2={"state": "closed"}, i3={"state": "closed"})
     rc, out, _ = waiting.run("advance", 0, 4)
+    assert rc == 0
+    assert "note=" not in out
+
+
+@pytest.mark.parametrize("flags", [(2,), (4, "--force")], ids=["dispatch", "skip"])
+def test_a_batch_that_never_ran_is_not_reported_as_left_open(waiting, flags):
+    doc = waiting.doc
+    doc["tracks"][0] |= {"issues": [2, 4, 5, 6], "head": 2, "dispatched": False}
+    waiting.write(doc)
+    rc, out, _ = waiting.run("advance", 0, *flags)
     assert rc == 0
     assert "note=" not in out
 

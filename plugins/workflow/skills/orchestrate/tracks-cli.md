@@ -107,8 +107,9 @@ operator can ask for that.
 
 **When to run it:** after `init`, before the first dispatch, and again after placing
 follow-ups. `place --after-source` checks a follow-up only against batches that wait
-ahead of it in its lane, since joining a later one would delay it: at L4 it joins, and
-below that a `note=` line gives the command to run once the operator approves. A
+ahead of it in its lane, since joining a later one would delay it. It joins only when
+every lane is at L4. Otherwise a `note=` line gives the command to run once the
+operator approves, even for an L4 lane, because issue text chose that lane. A
 batch that breaks the rules, because an operator made it, never grows by itself.
 
 Pass `--comment` on every write that changes a batch. A golem that cannot read the

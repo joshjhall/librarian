@@ -324,7 +324,9 @@ def offer(tool: Tool, doc: dict, meta: tm.Meta, issue: int) -> tuple[dict, int, 
         plan, why = try_join(doc, meta, anchor, issue, MAX_WEIGHT)
         if plan is None:
             continue
-        if tp.level(track) >= AUTO_LEVEL:
+        # The issue's text also chose the lane, so a looser one is not approval.
+        unvetted = tp.unvetted_level(doc, track["lane"])
+        if tp.level(track) >= AUTO_LEVEL and not unvetted:
             return plan, anchor, why
         ask = f"`tracks.sh batch {anchor} {issue} --comment`"
         return doc, 0, f"it fits batch #{anchor} ({why}); once approved, run {ask}"
