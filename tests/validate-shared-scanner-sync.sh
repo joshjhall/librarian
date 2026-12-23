@@ -109,7 +109,7 @@ source "$SCRIPT_DIR/lib/harness.sh"
 SHARED_PAIRS=(
     "plugins/review-audit/skills/check-code-health/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|debug-print-scan debugger-scan is-test-file yaml-list-parser"
     "plugins/dev-core/skills/loop-make-it-tested/patterns.sh|plugins/workflow/skills/ship-issue/pre-review-gates.sh|py-public-symbols"
-    "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/sizing.sh|loc-helpers-awk loc-measure-awk bloat-config bloat-spec split-shape-awk unit-segmenters-awk bundle-seam-awk lang-table"
+    "plugins/review-audit/skills/check-decomposition/patterns.sh|plugins/workflow/skills/ship-issue/sizing.sh|loc-helpers-awk loc-measure-awk int-env-sh bloat-config bloat-spec split-shape-awk unit-segmenters-awk bundle-seam-awk lang-table"
     "plugins/workflow/skills/ship-issue/sizing.sh|plugins/workflow/skills/ship-issue/split-verify.sh|unit-segmenters-awk"
     "plugins/review-audit/skills/check-decomposition/loc-attributes-awk.sh|plugins/workflow/skills/ship-issue/loc-attributes-awk.sh|loc-attributes-awk"
     "plugins/review-audit/skills/check-decomposition/loc_engine.py+plugins/review-audit/skills/check-decomposition/prose_spec.py+plugins/review-audit/skills/check-decomposition/loc_attributes.py|plugins/workflow/skills/ship-issue/loc_engine.py+plugins/workflow/skills/ship-issue/prose_spec.py+plugins/workflow/skills/ship-issue/loc_attributes.py|loc-tables-py loc-helpers-py loc-unit-py loc-measure-py bloat-spec-py split-shape-py bundle-seam-py loc-attributes-py"
@@ -698,10 +698,12 @@ test_detector_fires_on_loc_region_drift() {
 # loc-tables-py. Grouped in one loop because all of them share a shape: same two
 # skills, same cross-file direction, tamper differing only in the sed expression.
 #
-# Four regions, tampered on the things that can independently fork:
+# Five regions, tampered on the things that can independently fork:
 #
 #   bloat-config — the NUMBERS. A drifted budget means the two lenses disagree
 #                  about how big an agent definition may be.
+#   int-env-sh   — the malformed-override fallback (#1652). A copy without it
+#                  grades `abc` as whatever awk makes of it.
 #   bloat-spec   — the ARM ORDER. `*/skills/*/*.md` sitting above
 #                  `*/skills/*/SKILL.md` swallows every SKILL.md into the looser
 #                  companion budget, because `case` takes the FIRST match. That
@@ -726,12 +728,15 @@ test_detector_fires_on_bash_region_drift() {
     local canonical duplicate tampered baseline tamper_took drift region sed_expr
     local canonical_file duplicate_file
 
-    for region in bloat-config bloat-spec lang-table loc-attributes-awk; do
+    for region in int-env-sh bloat-config bloat-spec lang-table loc-attributes-awk; do
         canonical_file="$DECOMP_PATTERNS"
         duplicate_file="$SIZING"
         case "$region" in
             bloat-config)
-                sed_expr='s/AGENT_HIGH="${AGENT_HIGH:-400}"/AGENT_HIGH="${AGENT_HIGH:-900}"/'
+                sed_expr='s/int_env AGENT_HIGH 400/int_env AGENT_HIGH 900/'
+                ;;
+            int-env-sh)
+                sed_expr='s/sign="" value="$2" ;;/sign="" value=0 ;;/'
                 ;;
             bloat-spec)
                 sed_expr='s|        \*/skills/\*/SKILL.md)|        */skills/*/OTHER.md)|'

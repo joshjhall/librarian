@@ -380,3 +380,40 @@ EOF
         "thresholds: raising DECOMP_LOC_WARN silences the same file" \
         DECOMP_LOC_WARN=900
 }
+
+# A path holding a literal backslash-t is reported as given, and so is a bundle
+# root (#1651). awk -v expanded either into a real tab, which shifted every later
+# column of the row at exit 0.
+test_backslash_path_is_kept_verbatim() {
+    local d f list sh_out
+    d="$(fresh_dir)"
+    f="$d/a\\tb.py"
+    command printf 'def a(x):\n    return x\n\ndef b(x):\n    return x\n\ndef c(x):\n    return x\n' >"$f"
+    list="$(list_of "$f")"
+    # emit_rows selects on column 3, so a shifted row is already gone here.
+    sh_out="$(emit_rows sh "$list" file-length)"
+    assert_contains "$sh_out" "$f" "backslash path: reported verbatim (bash)"
+    if [ "$HAVE_PY" -eq 1 ]; then
+        assert_equals "$(emit_rows py "$list" file-length)" "$sh_out" \
+            "backslash path: both runtimes print the same row"
+    fi
+}
+
+# DECOMP_* and the shared bloat budgets fall back on a malformed override (#1652).
+# Both files are over their DEFAULT budget. awk compares a raw `abc` as a string,
+# where every number sorts below it, so an unvalidated override silenced them.
+test_malformed_threshold_override_falls_back() {
+    local d py md i
+    d="$(fresh_dir)"
+    command mkdir -p "$d/docs"
+    py="$d/long.py"
+    md="$d/docs/long.md"
+    for ((i = 0; i < 310; i++)); do command printf 'x%d = %d\n' "$i" "$i"; done >"$py"
+    for ((i = 0; i < 510; i++)); do command printf 'line %d\n' "$i"; done >"$md"
+    assert_fires "$(list_of "$py")" file-length "(>300" \
+        "override: DECOMP_LOC_WARN=abc grades against the default" DECOMP_LOC_WARN=abc
+    assert_fires "$(list_of "$md")" doc-file-bloat "long.md" \
+        "override: DOC_WARN=abc grades against the default" DOC_WARN=abc
+    assert_silent "$(list_of "$md")" doc-file-bloat \
+        "override counter: a valid DOC_WARN is still honored" DOC_WARN=+600
+}

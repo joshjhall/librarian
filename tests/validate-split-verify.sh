@@ -735,7 +735,7 @@ test_testfile_lost_suite_is_detected() {
 # NON-test path keeps the suites out of LOC, where they are test units. Since
 # #1495 they are still UNITS — a dropped suite is lost content at any path — so
 # the path predicate governs LOC alone, and the evidence says what LOC excluded.
-# A regression dropping the path predicate entirely — or dropping `-v path` from
+# A regression dropping the path predicate entirely — or dropping AWK_PATH from
 # production_loc(), which makes is_test_file() see an empty string — turns
 # exactly one of these two cases red, which is what tells the two failures apart.
 test_non_testfile_suites_count_as_units_not_loc() {
@@ -754,6 +754,22 @@ test_non_testfile_suites_count_as_units_not_loc() {
         "non-test path: describe() suites stay out of production LOC, and it says so (#1495)"
     assert_contains "$VERIFY_OUT" "all 3 top-level unit(s) preserved (3 test)" \
         "non-test path: describe() suites are still units for preservation (#1495)"
+}
+
+# A name whose backslash escape would EXPAND into a test-file name is not a test
+# file (#1651): `t\145st` is not `test`. awk -v expanded it, so bash classified
+# the split as test code where python did not.
+test_backslash_path_is_classified_verbatim() {
+    setup_testfile_fixtures
+    local d="$WORKDIR/tf-esc"
+    command mkdir -p "$d"
+    command cp "$TF_ORIG" "$d/a.t\\145st.ts"
+    command cp "$TF_KEPT" "$d/b.t\\145st.ts"
+    command cp "$TF_MOVED" "$d/c.t\\145st.ts"
+    run_verify "$d/a.t\\145st.ts" "$d/b.t\\145st.ts" "$d/c.t\\145st.ts"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "(3 test unit(s) excluded from LOC)" \
+        "backslash path: classified by its literal name, not the expanded one (#1651)"
 }
 
 # --- #1495: a TEST-SUITE split verifies its test cases, not only its helpers ---
@@ -3604,6 +3620,7 @@ run_test test_testfile_lost_suite_is_detected "Test file: a dropped describe() s
 run_test test_non_testfile_suites_count_as_units_not_loc "Non-test path: describe() suites are units, excluded from LOC only (#851/#1495)"
 run_test test_suite_split_counts_test_units "Suite split: test_* units counted; temp snapshot classified by real path (#1495)"
 run_test test_suite_split_lost_test_is_detected "Suite split: a dropped test_* case is named as lost (#1495)"
+run_test test_backslash_path_is_classified_verbatim "Backslash in a path is not expanded before test-file classification (#1651)"
 run_test test_suite_split_lost_test_at_nontest_paths "Suite split at non-test paths: a dropped test_* is still lost (#1495)"
 run_test test_suite_split_loss_surfaces_as_loc_drift "Suite split: lost test code surfaces as LOC drift at tolerance 0 (#1495)"
 run_test test_duplicate_test_unit_names_count_once "Duplicate unit names count once in both runtimes (#1495)"

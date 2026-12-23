@@ -185,6 +185,8 @@ run_fragment_test test_doc_file_bloat "doc-file-bloat: docs/*.md arms, not ai-fi
 run_fragment_test test_size_verdict_exclusivity "exclusivity: one size verdict per file — type budget XOR file-length (#701)"
 run_fragment_test test_god_module "god-module: concern spread required, size alone insufficient"
 run_fragment_test test_skips_and_thresholds "skips: lock files; thresholds: project-overridable"
+run_fragment_test test_backslash_path_is_kept_verbatim "a literal backslash in a path is not an escape, in either runtime (#1651)"
+run_fragment_test test_malformed_threshold_override_falls_back "a malformed threshold override falls back to the default (#1652)"
 run_fragment_test test_memory_bundle_bloat "memory: bundle index/concept budgets, configurable root, never code-sized (#700)"
 run_fragment_test test_memory_split_guidance "memory: topic-cluster index split, anti-orphan concept split (#700)"
 run_fragment_test test_memory_gitignored_reachability "memory: a gitignored bundle file is still classified (#578/#700)"

@@ -1050,6 +1050,49 @@ test_plan_lens_negative_threshold_is_not_a_garbled_record() {
         "a negative warning budget is graded, not refused"
 }
 
+# A malformed threshold override falls back to the default, and an integer in any
+# spelling int() accepts is honored, on the all-bash path (#1652). The 20-line
+# fixture is under every honored budget, so awk grading `abc` against 0 shows as a
+# false `(>0)` row. The 1000-line one is over 500 and 600, so it shows which
+# budget was used.
+test_plan_lens_malformed_threshold_override_matches_python() {
+    local small="$WORKDIR/ovr-small.py" big="$WORKDIR/ovr-big.py"
+    local list="$WORKDIR/ovr-list.txt" value want rc
+    make_py_file "$small" 10
+    make_py_file "$big" 500
+    command printf '%s\n' "$small" "$big" >"$list"
+    while IFS='|' read -r value want; do
+        REVIEW_LOC_WARN="$value" REVIEW_LOC_HIGH=5000 SIZING_FORCE_BASH=1 run_plan "$list"
+        assert_plan_parity
+        assert_not_contains "$PLAN_OUT" "$small" "REVIEW_LOC_WARN='$value' leaves a small file silent"
+        if [ -n "$want" ]; then
+            assert_contains "$PLAN_OUT" "1000 production LOC (>$want)" "REVIEW_LOC_WARN='$value' grades against $want"
+        else
+            assert_equals "" "$PLAN_OUT" "REVIEW_LOC_WARN='$value' is over every file"
+        fi
+        rc=0
+        REVIEW_LOC_WARN="$value" SIZING_FORCE_BASH=1 PLAN_LENS_FORCE_BASH=1 \
+            command bash "$PLAN_SH" "$list" >/dev/null 2>&1 || rc=$?
+        assert_equals "0" "$rc" "bash: REVIEW_LOC_WARN='$value' exits 0"
+        if [ "$HAVE_PY" = "1" ]; then
+            rc=0
+            REVIEW_LOC_WARN="$value" command python3 "$PLAN_PY" "$list" >/dev/null 2>&1 || rc=$?
+            assert_equals "0" "$rc" "python: REVIEW_LOC_WARN='$value' exits 0"
+        fi
+    done <<'EOF'
+abc|500
+12abc|500
+5.5|500
+1__0|500
++|500
+500 |500
+ +600 |600
+0600|600
+6_00|600
+99999999999999999999|
+EOF
+}
+
 # The bash body splits records on \037 with the path last, so a \037 in the path
 # itself stays in the path instead of shifting the columns.
 test_plan_lens_unit_separator_path_is_kept_verbatim() {
@@ -1118,6 +1161,7 @@ run_test test_plan_lens_tab_error_is_sanitized_and_yields_to_the_diff_error "#16
 run_test test_plan_lens_backslash_path_is_kept_verbatim "#1639: a literal backslash in a path is not an escape, in either runtime"
 run_test test_plan_lens_malformed_record_is_fatal_and_named "#1639: a malformed sizing record exits 2, is named, and leaves no partial report"
 run_test test_plan_lens_negative_threshold_is_not_a_garbled_record "#1639: a negative threshold override is graded, not refused as a garbled record"
+run_test test_plan_lens_malformed_threshold_override_matches_python "#1652: a malformed threshold override falls back to the default in both runtimes"
 run_test test_plan_lens_unit_separator_path_is_kept_verbatim "#1639: a unit separator in a path does not shift the bash record"
 run_test test_plan_lens_record_check_failure_is_fatal "#1639: a failed record check exits 2 with no rows"
 run_test test_plan_lens_unknown_language_keeps_its_columns "#1639: an empty lang field does not shift the bash record"
