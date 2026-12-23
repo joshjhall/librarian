@@ -67,6 +67,8 @@ def test_bare_attributes(la: ModuleType, line: str, lang: str, want: str) -> Non
         ("cfg(all(test,unix))", True),
         ("cfg(all(any(all(not(a), b), c), test))", True),
         (r'cfg(all(feature = "a\"),(", test))', True),
+        ("cfg(all(test, test))", True),
+        ("cfg( all( unix, test ) )", True),
         ("cfg(any(test, unix))", False),
         ("cfg(not(test))", False),
         ("cfg(all(unix, any(test, x)))", False),
@@ -88,12 +90,13 @@ def test_cfg_test_src(la: ModuleType, cfg: str, want: bool) -> None:
     "cfg",
     [
         "cfg(all(" + "a, " * 50000 + "unix))",
+        "cfg(all(" + "test, " * 50000,
         "cfg(all(" + "any(a, not(b)), " * 20000 + "unix))",
         "cfg(all(" + "(" * 50000,
         "cfg(all(" + '"a", ' * 50000,
         "cfg(all(" + " " * 50000 + "unix))",
     ],
-    ids=["arguments", "nested", "open", "strings", "blanks"],
+    ids=["arguments", "tests", "nested", "open", "strings", "blanks"],
 )
 def test_cfg_test_src_is_linear(la: ModuleType, cfg: str) -> None:
     start = time.monotonic()

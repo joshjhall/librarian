@@ -686,6 +686,10 @@ test alone in all|#[cfg(all(test))]
 test before a nested any|#[cfg(all(test, any(unix, windows)))]
 test after three nested levels|#[cfg(all(any(all(not(a), b), c), test))]
 test beside a string argument|#[cfg(all(feature = "a),(b", test))]
+test beside a string with an escaped quote|#[cfg(all(feature = "a\\"),(", test))]
+test twice in all|#[cfg(all(test, test))]
+test in all with blanks inside the brackets|#[cfg( all( unix, test ) )]
+test in all before another cfg|#[cfg(all(test, unix))] #[cfg(unix)]
 test in all after another attribute|#[allow(dead_code)] #[cfg(all(test, unix))]
 EOF
 
@@ -723,6 +727,9 @@ EOF
     # matches must not take exponential time.
     command printf '#[cfg(all(%sunix))]\nfn alpha() {\n}\n' "$(repeat_text 5000 'any(a, not(b)), ')" >"$f"
     assert_sized_quickly "$f" "1 top-level units" "rust: a cfg of many arguments is read (#1221)"
+    # Each `test` was a place to split the list, so an unclosed one took quadratic time.
+    command printf '#[cfg(all(%s\nfn alpha() {\n}\n' "$(repeat_text 20000 'test, ')" >"$f"
+    assert_sized_quickly "$f" "1 top-level units" "rust: an unclosed cfg of many tests is read (#1221)"
 }
 
 # An item on the line that CLOSES a multi-line attribute (#1612), or on a later line

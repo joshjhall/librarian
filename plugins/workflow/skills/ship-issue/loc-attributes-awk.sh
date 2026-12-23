@@ -177,14 +177,22 @@ function fold_lines(L, V, n, lang,   i, k, inside) {
 # builds only (#1221). The awk half of CFG_TEST_SRC in the .py primaries, which
 # carries the reasoning. is_attr_test() and the whole-file region rule of each
 # host both call it, so the two cannot disagree.
-function is_cfg_test(line,    str, nest, arg, i) {
+#
+# awk has no lookahead, so `other` spells out an argument that is not `test`, one
+# letter at a time from the end of the word. No gsub(): in mawk it is quadratic in the
+# number of replacements.
+function is_cfg_test(line,    str, nest, arg, other, i) {
     if (!index(line, "#[cfg(")) return 0
     if (cfg_test_rx == "") {
         str = "\"([^\"\\\\]|\\\\.)*\""
         nest = "[(]([^()\"]|" str ")*[)]"
         for (i = 0; i < 2; i++) nest = "[(]([^()\"]|" str "|" nest ")*[)]"
-        arg = "([^(),\"]|" str "|" nest ")*"
-        cfg_test_rx = "^(#\\[([^]\"]|" str ")*\\][ \t]*)*#\\[cfg[(](test|all[(](" arg ",)*[ \t]*test[ \t]*(," arg ")*[)])[)]\\]"
+        nest = str "|" nest
+        arg = "([^(),\"]|" nest ")*"
+        other = "[ \t]*([^(),\" \t]|" nest ")" arg
+        for (i = 4; i > 0; i--)
+            other = "(([^(),\"" substr("test", i, 1) (i == 1 ? " \t" : "") "]|" nest ")" arg "|" substr("test", i, 1) other ")?"
+        cfg_test_rx = "^(#\\[([^]\"]|" str ")*\\][ \t]*)*#\\[cfg[(][ \t]*(test|all[(]([ \t]*" other ",)*[ \t]*test[ \t]*(," arg ")*[)])[ \t]*[)]\\]"
     }
     return line ~ cfg_test_rx
 }
