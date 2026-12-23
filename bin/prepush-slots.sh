@@ -37,8 +37,10 @@
 #
 # A HOOK THAT DIED WHILE ITS SUITE RUNS ON still holds its slot (#1682). A signal
 # to the hook alone does not reach the suite. So the suite records its own pid, as a
-# symlink `suite.<hook pid>` beside the slot. The slot is stale only once that
+# symlink `suite.<i>.<hook pid>` beside the slot. The slot is stale only once that
 # process is gone too, and a hook that is terminated leaves it behind until then.
+# The <i> keeps the record safe from a later hook that gets the same pid: it takes
+# another slot, so it makes and removes another record.
 # Not covered: a hook killed in the moment before the record is made, and shards that
 # outlive a run-all.sh that was SIGKILLed as well. Either lets extra suites run until
 # the orphans finish.
@@ -86,10 +88,13 @@ _prepush_alive() {
 # _prepush_holder_alive <pid> — is it a running pre-push hook?
 _prepush_holder_alive() { _prepush_alive "$1" prepush-quality-gates; }
 
+# _prepush_suite_record <slot path> <holder pid> — where that holder's suite is recorded.
+_prepush_suite_record() { command printf '%s' "${1%/*}/suite.${1##*.}.$2"; }
+
 # _prepush_suite_alive <slot path> <holder pid> — is the suite that holder started
 # still running?
 _prepush_suite_alive() {
-    _prepush_alive "$(command readlink "${1%/*}/suite.$2" 2>/dev/null)" run-all
+    _prepush_alive "$(command readlink "$(_prepush_suite_record "$1" "$2")" 2>/dev/null)" run-all
 }
 
 # _prepush_reclaim <slot path> — remove it if its holder and its suite are gone.
@@ -110,7 +115,7 @@ _prepush_reclaim() {
     # unreadable slot is one that is already gone.
     if owner="$(command readlink "$slot" 2>/dev/null)" && ! _prepush_holder_alive "$owner" &&
         ! _prepush_suite_alive "$slot" "$owner"; then
-        command rm -f "${slot%/*}/suite.$owner" "$slot" &&
+        command rm -f "$(_prepush_suite_record "$slot" "$owner")" "$slot" &&
             command printf 'quality-gates: reclaimed a pre-push slot left by pid %s\n' "$owner"
     fi
     command rm -f "$guard"
@@ -190,7 +195,7 @@ prepush_slot_run() {
     fi
     # shellcheck disable=SC2016  # $$ is the new process
     bash -c 'command ln -sfn "$$" "$0" 2>/dev/null; exec bash "$@"' \
-        "${_PREPUSH_SLOT%/*}/suite.$$" "$@"
+        "$(_prepush_suite_record "$_PREPUSH_SLOT" "$$")" "$@"
 }
 
 prepush_slot_release() {
@@ -201,7 +206,7 @@ prepush_slot_release() {
         _PREPUSH_SLOT=""
         return 0
     fi
-    command rm -f "${_PREPUSH_SLOT%/*}/suite.$$"
+    command rm -f "$(_prepush_suite_record "$_PREPUSH_SLOT" "$$")"
     [ "$(command readlink "$_PREPUSH_SLOT" 2>/dev/null)" != "$$" ] || command rm -f "$_PREPUSH_SLOT"
     _PREPUSH_SLOT=""
 }

@@ -219,7 +219,7 @@ test_the_suite_gets_its_arguments_in_a_slot() {
         LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=1 prepush_slot_take
         rc=0
         prepush_slot_run "$echo_args" --parallel --changed-files "a list" || rc=$?
-        [ -L "$D/suite.$$" ] && command printf ' rc=%s' "$rc"
+        [ -L "$D/suite.0.$$" ] && command printf ' rc=%s' "$rc"
     )" "arguments and status pass through, and the suite is recorded"
     assert_equals "$want" "$(
         _PREPUSH_SLOT="$D/missing/slot.0" rc=0
@@ -236,10 +236,39 @@ test_a_reused_suite_pid_does_not_hold_a_slot() {
     HELPERS="$HELPERS $other"
     dead_pid
     command ln -s "$DEAD" "$D/slot.0"
-    command ln -s "$other" "$D/suite.$DEAD"
+    command ln -s "$other" "$D/suite.0.$DEAD"
     assert_contains "$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)" \
         "reclaimed a pre-push slot left by pid $DEAD" \
         "a live pid that is not a suite does not keep a dead push's slot"
+}
+
+test_a_reused_hook_pid_does_not_free_a_running_suites_slot() {
+    # This process stands for both hooks: the dead one whose suite runs on in slot 0,
+    # and a later one that got the same pid.
+    local i=0 taken
+    fresh reused-hook
+    command ln -s "$$" "$D/slot.0"
+    (_PREPUSH_SLOT="$D/slot.0" && HOLD=1 prepush_slot_run "$STUB") >/dev/null 2>&1 &
+    while [ ! -s "$RUNS/stub-pid" ] && [ "$i" -lt 200 ]; do
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    HELD="$(command cat "$RUNS/stub-pid")"
+    taken="$(
+        LIBRARIAN_PREPUSH_SLOT_DIR="$D" LIBRARIAN_PREPUSH_SLOTS=2 prepush_slot_take
+        command printf '%s' "$_PREPUSH_SLOT"
+        prepush_slot_run -c : run-all
+        prepush_slot_release
+    )"
+    assert_equals "$D/slot.1" "$taken" "the later push takes the other slot"
+    assert_true "[ ! -L $D/slot.1 ]" "and frees it"
+    assert_equals "" "$(_prepush_reclaim "$D/slot.0")" "slot 0 is not reclaimed"
+    assert_equals "$$" "$(command readlink "$D/slot.0")" "while the first suite runs"
+    kill -TERM "$HELD"
+    assert_true "gone $HELD" "the first suite ends"
+    HELD=""
+    assert_contains "$(_prepush_reclaim "$D/slot.0")" "reclaimed" "and then it is"
+    assert_equals "" "$(command ls -A "$D")" "leaving nothing behind"
 }
 
 test_a_reused_pid_does_not_hold_a_slot() {
@@ -595,6 +624,7 @@ run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed
 run_test test_a_suite_seen_only_under_the_guard_keeps_the_slot "a suite seen only under the guard keeps the slot"
 run_test test_the_suite_gets_its_arguments_in_a_slot "the suite gets its arguments and runs, recorded or not"
 run_test test_a_reused_suite_pid_does_not_hold_a_slot "a reused suite pid does not hold a slot"
+run_test test_a_reused_hook_pid_does_not_free_a_running_suites_slot "a reused hook pid does not free a running suite's slot"
 run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
 run_test test_our_own_pid_does_not_hold_a_slot "a stale slot with our own pid is reclaimed"
 run_test test_an_undescribed_live_pid_holds_its_slot "a live pid that ps cannot describe holds its slot"
