@@ -257,6 +257,15 @@ def posted(monkeypatch):
     return found
 
 
+def comments(monkeypatch, *bodies):
+    """The trusted comments on an issue, newest first."""
+
+    def newest(_, number, wanted):
+        return next((body for body in bodies if wanted(body)), None)
+
+    monkeypatch.setattr(tm.GitHub, "trusted_comment", newest)
+
+
 def test_apply_posts_a_scope_that_batch_scope_reads_back(plan, posted, monkeypatch):
     plan.issues(i2=small(), i4=small())
     shown = values(plan.run("suggest-batches")[1], "proposal")[0]
@@ -265,7 +274,7 @@ def test_apply_posts_a_scope_that_batch_scope_reads_back(plan, posted, monkeypat
     ((number, body),) = posted
     assert number == 2
     plan.path.unlink()
-    monkeypatch.setattr(tm.GitHub, "trusted_comments", lambda *_: [body])
+    comments(monkeypatch, body)
     out = plan.run("batch-scope", 2, meta=False)[1]
     assert out == "anchor=2\nmembers=#2, #4\nsource=comment\n"
 
@@ -284,12 +293,8 @@ def test_every_comment_is_tried_and_each_failure_named(plan, monkeypatch):
     assert plan.doc["batches"] == {"2": [2, 3], "5": [5, 6]}
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [("suggest-batches", "--comment"), ("place", 9, "--lane", 1, "--comment")],
-)
-def test_comment_needs_a_write_that_can_batch(plan, argv):
-    assert plan.run(*argv)[0] == 2
+def test_comment_needs_apply(plan):
+    assert plan.run("suggest-batches", "--comment")[0] == 2
 
 
 # --- a follow-up placed mid-run ------------------------------------------------
@@ -346,6 +351,24 @@ def test_a_follow_up_that_does_not_qualify_is_only_placed(waiting, facts):
     assert waiting.doc["batches"] == {"2": [2, 3]}
 
 
+@pytest.mark.parametrize(("effort", "joins"), [("trivial", True), ("small", False)])
+def test_a_follow_up_joins_only_up_to_the_cap(waiting, effort, joins):
+    two = {"labels": ["effort/small"], "body": "Follow-up of #1"}
+    waiting.issues(i2=two, i3=two, i4=small(), i9=two)
+    waiting.run("batch", 2, 4)
+    waiting.issues(
+        i2=two, i3=two, i4=small(), i9=two | {"labels": [f"effort/{effort}"]}
+    )
+    waiting.run("place", 9, "--after-source")
+    assert waiting.doc["batches"] == {"2": [2, 3, 4] + ([9] if joins else [])}
+
+
+def test_a_closed_member_does_not_stop_a_batch_growing(waiting):
+    waiting.issues(i2=small(), i3=small() | {"state": "closed"}, i9=small())
+    waiting.run("place", 9, "--after-source")
+    assert waiting.doc["batches"] == {"2": [2, 3, 9]}
+
+
 def test_a_dispatched_batch_takes_no_more(waiting):
     waiting.run("advance", 0, 2)
     waiting.run("place", 9, "--after-source")
@@ -355,6 +378,55 @@ def test_a_dispatched_batch_takes_no_more(waiting):
 def test_an_operators_place_never_joins(waiting):
     waiting.run("place", 9, "--after", 3)
     assert waiting.doc["batches"] == {"2": [2, 3]}
+
+
+# --- a member taken out again --------------------------------------------------
+
+
+@pytest.mark.parametrize("where", [("--lane", 1), ("--after", 2)])
+def test_place_takes_a_member_out_of_its_batch(waiting, posted, where):
+    rc, out, err = waiting.run("place", 3, *where, "--comment")
+    assert rc == 0, err
+    assert "result=moved\nissue=3\n" in out
+    assert "note=" not in out
+    assert "batches" not in waiting.doc or waiting.doc["batches"] == {}
+    lane = waiting.lane(1 if where[0] == "--lane" else 0)["issues"]
+    assert lane == ([10, 11, 3] if where[0] == "--lane" else [1, 2, 3, 4, 5, 6])
+    assert waiting.doc["rationale"][-1].endswith("left batch #2")
+    ((number, body),) = posted
+    assert number == 2
+    assert tb.marked(body, 2) == [2]
+
+
+def test_the_rest_of_the_batch_stays(waiting):
+    waiting.run("batch", 2, 4)
+    out = waiting.run("place", 3, "--lane", 1)[1]
+    assert waiting.doc["batches"] == {"2": [2, 4]}
+    assert "a scope comment on #2 is out of date; run `tracks.sh batch 2" in out
+
+
+def test_a_member_left_open_by_a_dispatched_batch_is_queued_again(waiting):
+    waiting.run("advance", 0, 2)
+    rc, out, _ = waiting.run("place", 3, "--after", 2)
+    assert rc == 0
+    assert "note=batch #2 was dispatched; check that its golem dropped it" in out
+    assert waiting.lane(0)["issues"] == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_closed_member_is_not_queued_again(waiting):
+    waiting.issues(i3={"state": "closed"})
+    assert waiting.run("place", 3, "--lane", 1)[0] == 1
+    assert waiting.doc["batches"] == {"2": [2, 3]}
+
+
+def test_batch_alone_posts_the_scope_again(waiting, posted):
+    before = waiting.path.read_bytes()
+    assert waiting.run("batch", 2)[0] == 2, "nothing to do without --comment"
+    rc, out, _ = waiting.run("batch", 2, "--comment")
+    assert rc == 0
+    assert "result=unchanged" in out
+    assert [n for n, _ in posted] == [2]
+    assert waiting.path.read_bytes() == before
 
 
 def test_dependencies_outside_the_plan_are_fetched(waiting, monkeypatch):
@@ -396,19 +468,33 @@ def test_scope_from_the_plan(waiting, issue, out):
 
 
 @pytest.mark.parametrize(
-    ("comments", "members"),
+    ("bodies", "members"),
     [
         (["<!-- tracks-batch: 25 26 -->\r\ntext"], "#25, #26"),
         (["<!-- tracks-batch: 25 27 -->", "<!-- tracks-batch: 25 26 -->"], "#25, #27"),
         (["<!-- tracks-batch: 26 25 -->"], "#25"),
         (["as in `<!-- tracks-batch: 25 26 -->`"], "#25"),
         (["<!-- tracks-batch: 25 x -->"], "#25"),
+        (
+            ["`<!-- tracks-batch: 25 27 -->`", "<!-- tracks-batch: 25 26 -->"],
+            "#25, #26",
+        ),
+        (["<!-- tracks-batch: 25 -->", "<!-- tracks-batch: 25 26 -->"], "#25"),
         ([], "#25"),
     ],
-    ids=["marker", "newest wins", "another anchor", "quoted", "malformed", "none"],
+    ids=[
+        "marker",
+        "newest wins",
+        "another anchor",
+        "quoted",
+        "malformed",
+        "a quote does not hide an older marker",
+        "a batch since emptied",
+        "none",
+    ],
 )
-def test_scope_from_a_comment(waiting, monkeypatch, comments, members):
-    monkeypatch.setattr(tm.GitHub, "trusted_comments", lambda *_: comments)
+def test_scope_from_a_comment(waiting, monkeypatch, bodies, members):
+    comments(monkeypatch, *bodies)
     out = waiting.run("batch-scope", 25, meta=False)[1]
     assert values(out, "members") == [members]
 

@@ -26,7 +26,7 @@ import datetime
 import json
 import re
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote
@@ -36,9 +36,15 @@ GITHUB_CHUNK = 200
 # GitLab caps per_page at 100.
 GITLAB_CHUNK = 50
 CALL_TIMEOUT = 60
-# Who may set a golem's scope in a comment: those who can push.
-TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+# Who may set a golem's scope in a comment: those who can push. GitHub reports
+# `maintain` as write and `triage` as read.
+GITHUB_PUSH = ("admin", "write")
 GITLAB_DEVELOPER = 30
+# Pages of 100 comments to read before giving up.
+COMMENT_PAGES = 50
+# A comment's author as the forge names one, and a test of a comment's body.
+Author = int | str | None
+Wanted = Callable[[str], bool]
 
 EFFORT_WEIGHT = {"trivial": 1, "small": 2, "medium": 4, "large": 8}
 SEVERITIES = ("critical", "high", "medium", "low")
@@ -285,6 +291,29 @@ def call_json(argv: list[str], partial: bool = False) -> object:
         raise MetaError(f"{argv[0]} did not answer with JSON: {out[:200]}") from exc
 
 
+def _member(argv: list[str]) -> dict | None:
+    """The forge's record of one member, or None when it knows no such member."""
+    try:
+        return call_json(argv)
+    except MetaError as exc:
+        # Not a member at all is an answer; any other failure is not.
+        if re.search(r"\b404 not found|\bHTTP 404\b", str(exc), re.I):
+            return None
+        raise
+
+
+def _newest(
+    comments: Iterable[tuple[str, Author]],
+    wanted: Wanted,
+    trusted: Callable[[Author], bool],
+) -> str | None:
+    """The first ``wanted`` comment by a trusted author.
+
+    Only the author of a wanted one is looked up: each costs a call.
+    """
+    return next((b for b, who in comments if wanted(b) and trusted(who)), None)
+
+
 class GitHub:
     """Reads through `gh api graphql`; `{owner}`/`{repo}` are filled in by gh."""
 
@@ -406,25 +435,40 @@ class GitHub:
                     found[n] = issue
         return found
 
-    def trusted_comments(self, number: int, needle: str) -> list[str]:
-        """Comments with ``needle`` by this repo's own people, newest first.
+    def trusted_comment(self, number: int, wanted: Wanted) -> str | None:
+        """The newest ``wanted`` comment by someone who can push here, or None.
 
         Anyone can comment on a public issue, so nobody else's may set scope.
         """
-        repo = self.query(
-            f"issue(number:{number}){{comments(last:100){{pageInfo{{hasPreviousPage}}"
-            " nodes{body authorAssociation viewerDidAuthor}}}"
-        )
-        comments = repo["issue"]["comments"]
-        found = [
-            node["body"]
-            for node in reversed(comments["nodes"])
-            if needle in node["body"]
-            and (node["viewerDidAuthor"] or node["authorAssociation"] in TRUSTED)
-        ]
-        if not found and comments["pageInfo"]["hasPreviousPage"]:
-            raise MetaError(f"#{number} has over 100 comments; the last 100 were read")
-        return found
+        return _newest(self._comments(number), wanted, self._can_push)
+
+    def _comments(self, number: int) -> Iterator[tuple[str, str | None]]:
+        """(body, author) newest first; the author is None for our own comment."""
+        before = ""
+        for _ in range(COMMENT_PAGES):
+            repo = self.query(
+                f"issue(number:{number}){{comments(last:100{before}){{"
+                "pageInfo{hasPreviousPage startCursor}"
+                " nodes{body viewerDidAuthor author{login}}}}"
+            )
+            comments = repo["issue"]["comments"]
+            for node in reversed(comments["nodes"]):
+                # A deleted account has no author, and can push nowhere.
+                login = (node["author"] or {"login": ""})["login"]
+                yield node["body"], None if node["viewerDidAuthor"] else login
+            if not comments["pageInfo"]["hasPreviousPage"]:
+                return
+            before = f",before:{json.dumps(comments['pageInfo']['startCursor'])}"
+        raise MetaError(f"#{number} has over {COMMENT_PAGES * 100} comments")
+
+    def _can_push(self, login: str | None) -> bool:
+        if login is None:
+            return True
+        if not login:
+            return False
+        path = f"repos/{{owner}}/{{repo}}/collaborators/{quote(login, safe='')}"
+        row = _member(["gh", "api", f"{path}/permission"])
+        return row is not None and row["permission"] in GITHUB_PUSH
 
     def comment(self, number: int, body: str) -> None:
         run(["gh", "issue", "comment", str(number), "--body", body])
@@ -502,27 +546,24 @@ class GitLab:
         # GitLab numbers issues and MRs separately, so `#N` is always an issue.
         return {}
 
-    def trusted_comments(self, number: int, needle: str) -> list[str]:
+    def trusted_comment(self, number: int, wanted: Wanted) -> str | None:
+        """As on GitHub: the newest ``wanted`` note by a developer or above."""
+        return _newest(self._comments(number), wanted, self._is_developer)
+
+    def _comments(self, number: int) -> Iterator[tuple[str, int]]:
         path = f"projects/:id/issues/{number}/notes?per_page=100"
-        rows = call_json(["glab", "api", f"{path}&sort=desc&order_by=created_at"])
-        found = [
-            row["body"]
-            for row in rows
-            if needle in row["body"] and self._is_developer(row["author"]["id"])
-        ]
-        if not found and len(rows) == 100:
-            raise MetaError(f"#{number} has 100 or more notes; the last 100 were read")
-        return found
+        for page in range(1, COMMENT_PAGES + 1):
+            order = f"sort=desc&order_by=created_at&page={page}"
+            rows = call_json(["glab", "api", f"{path}&{order}"])
+            for row in rows:
+                yield row["body"], row["author"]["id"]
+            if len(rows) < 100:
+                return
+        raise MetaError(f"#{number} has {COMMENT_PAGES * 100} or more notes")
 
     def _is_developer(self, user: int) -> bool:
-        try:
-            row = call_json(["glab", "api", f"projects/:id/members/all/{user}"])
-        except MetaError as exc:
-            # Not a member at all, which is an answer; any other failure is not.
-            if re.search(r"\b404 not found|\bHTTP 404\b", str(exc), re.I):
-                return False
-            raise
-        return row["access_level"] >= GITLAB_DEVELOPER
+        row = _member(["glab", "api", f"projects/:id/members/all/{user}"])
+        return row is not None and row["access_level"] >= GITLAB_DEVELOPER
 
     def comment(self, number: int, body: str) -> None:
         run(["glab", "issue", "note", str(number), "--message", body])

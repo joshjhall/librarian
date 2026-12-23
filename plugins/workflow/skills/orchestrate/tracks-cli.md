@@ -28,9 +28,9 @@ checkout's status dir from any worktree.
 | --- | --- |
 | `init --from FILE [--replace]` | Write an approved composition (`-` reads stdin). `--replace` backs up the existing plan first |
 | `place N --after-source [--source M] [--comment]` | Queue follow-up N after its source and that source's earlier follow-ups, or in a waiting batch it fits (§ Batches). Also adds N to `.followup-seen` |
-| `place N --after M [--force]`, `place N --lane L [--force]` | Operator priority: queue N, or move it if queued, after M or at the end of lane L |
+| `place N --after M [--comment] [--force]`, `place N --lane L [--comment] [--force]` | Operator priority: queue N, or move it if queued, after M or at the end of lane L. Takes a member out of its batch; `--comment` then updates the anchor's scope |
 | `advance LANE N [--force]` | Set the lane's head and mark the lane dispatched. Refuses to go back or to skip open queued issues without `--force` |
-| `batch ANCHOR N… [--comment] [--force]` | One golem resolves all of them: members leave their lanes. `--comment` posts the scope on the anchor |
+| `batch ANCHOR N… [--comment] [--force]` | One golem resolves all of them: members leave their lanes. `--comment` posts the scope on the anchor; `batch ANCHOR --comment` only posts it again |
 | `suggest-batches [--lane L] [--max-weight N] [--apply --expect ID [--comment]]` | Propose batches (§ Batches). Without `--apply` it only prints them |
 | `batch-scope N` | Print the anchor and members of N's batch, and where that was read. Works without a plan |
 | `check-closed N [M…] [--wait SECONDS]` | Exit 1 unless every member of N's batch, or every issue named, is closed |
@@ -115,7 +115,9 @@ Pass `--comment` on every write that changes a batch. A golem that cannot read t
 plan, such as one in a container, learns its scope from that comment. What the golem
 does with a batch: `next-issue/batch-scope.md`.
 
-`advance` prints a `note=` when the batch it leaves still has an open member.
+**To take a member out**, `place` it with `--lane` or `--after`. A golem can drop a
+member, and `advance` prints a `note=` when the batch it leaves still has an open
+one. Queue each of those again this way, or its work is lost to the run.
 
 ## Rebalance
 

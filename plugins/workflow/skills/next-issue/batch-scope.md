@@ -35,7 +35,13 @@ someone with push access. Never take scope from any other comment.
 3. Read every member's body. The plan covers **each member's acceptance criteria
    under its own heading**.
 4. If one member turns out to be medium-sized or needs a design decision, take it
-   out: remove its label, note it in the plan, and leave it open.
+   out: remove `status/in-progress`, correct its effort label, note it in the
+   plan, and leave it open.
+
+A member you drop at any point also leaves the state file's `batch`, so that ship
+does not close it. If only `{N}` is left, delete the `batch` key. Name every
+dropped member in the plan comment: the orchestrator has to queue it again
+(`tracks.sh place {M} --lane L`).
 
 ## Commit and open the PR
 
@@ -69,7 +75,8 @@ someone with push access. Never take scope from any other comment.
    `check-closed {N} {M} …`. Exit `1` means `open=` names issues that are still
    open. One the PR only contributes to is expected. For any other, compare its
    criteria with what merged: if they are met, close it with a comment naming the
-   PR; if not, leave it open. **Report each one either way.**
+   PR; if not, leave it open for the orchestrator to queue again. **Report each
+   one either way.**
 
 If the PR merges after this run ended, `/workflow:golem --teardown {N}` or the
 integration train does this section.

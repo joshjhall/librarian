@@ -339,14 +339,11 @@ def test_place_refusals(unchanged, argv, message):
     assert not unchanged.seen.exists()
 
 
-def test_a_batch_member_is_placed_only_through_its_anchor(plan):
+def test_after_source_leaves_a_batch_member_where_it_is(plan):
     doc = plan.doc
     doc["batches"] = {"3": [3, 7]}
     plan.write(doc)
     before = plan.path.read_bytes()
-    rc, _, err = plan.run("place", 7, "--lane", 1)
-    assert rc == 1
-    assert "batched under #3; move the anchor" in err
     assert plan.run("place", 7, "--after-source")[1].startswith("result=unchanged")
     assert plan.path.read_bytes() == before
 
@@ -549,7 +546,7 @@ def test_batch_comment_failure_keeps_the_batch_and_can_be_retried(plan, monkeypa
     monkeypatch.setattr(tracks.tm.GitHub, "comment", broken)
     rc, _, err = plan.run("batch", 2, 3, "--comment")
     assert rc == 4
-    assert "the batch is recorded" in err
+    assert "the plan is written" in err
     assert plan.doc["batches"] == {"2": [2, 3]}
 
     monkeypatch.setattr(

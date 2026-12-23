@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
-import json
 import re
 import time
 from collections.abc import Iterable
@@ -30,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import tracks_meta as tm
+import tracks_moves as mv
 import tracks_plan as tp
 from tracks_render import refs
 
@@ -48,49 +47,6 @@ MARKER = "<!-- tracks-batch:"
 _MARKER = re.compile(rf"^{MARKER}((?: [1-9]\d{{0,8}})+) -->\s*$", re.M)
 
 
-# --- shared by every command that proposes or moves --------------------------
-
-
-def proposal_id(steps: list[tuple]) -> str:
-    """Names one exact set of moves, so --apply can tell it is still that one."""
-    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()[:12]
-
-
-def check_expected(expected: str, steps: list[tuple]) -> None:
-    if expected != proposal_id(steps):
-        raise tp.PlanError(
-            "the proposal changed since it was shown; run without --apply and get"
-            " what it prints approved"
-        )
-
-
-def unqueue(doc: dict, issue: int) -> bool:
-    """Take a queued issue out of its lane so it can be placed again."""
-    track = tp.track_of(doc, issue)
-    if track is None:
-        return False
-    if issue not in track["issues"]:
-        anchor = tp.anchor_of(doc, issue)
-        raise tp.PlanError(f"#{issue} is batched under #{anchor}; move the anchor")
-    if issue not in tp.remaining(track):
-        raise tp.PlanError(f"#{issue} was already dispatched in lane {track['lane']}")
-    if track["issues"] == [issue]:
-        raise tp.PlanError(f"#{issue} is lane {track['lane']}'s only issue")
-    track["issues"].remove(issue)
-    if track.get("head") == issue:
-        # Only a pending lane's head is movable; the next issue takes its place.
-        track["head"] = track["issues"][0]
-    return True
-
-
-def check_order(doc: dict, meta: tm.Meta, issue: int, force: bool) -> list[str]:
-    """Refuse a place that breaks the build order; forced, return the breaks."""
-    broken = tp.broken_order(doc, meta, issue)
-    if broken and not force:
-        raise tp.PlanError("; ".join(broken) + " (--force to do it anyway)")
-    return broken
-
-
 # --- the rules ---------------------------------------------------------------
 
 
@@ -103,10 +59,22 @@ def scope_of(doc: dict, anchor: int) -> list[int]:
 def join(doc: dict, anchor: int, issue: int) -> dict | None:
     """Put ``issue`` in the anchor's batch. Returns the lane it left, if any."""
     left = tp.track_of(doc, issue)
-    if unqueue(doc, issue):
+    if mv.unqueue(doc, issue):
         tp.prune_edges(left)
     doc.setdefault("batches", {}).setdefault(str(anchor), [anchor]).append(issue)
     return left
+
+
+def leave(doc: dict, issue: int) -> int | None:
+    """Take a member out of its batch, in no lane yet. Returns the anchor it left."""
+    anchor = tp.anchor_of(doc, issue)
+    if anchor == issue:
+        return None
+    batches = doc["batches"]
+    batches[str(anchor)].remove(issue)
+    if scope_of(doc, anchor) == [anchor]:
+        del batches[str(anchor)]
+    return anchor
 
 
 def unfit(doc: dict, meta: tm.Meta, issue: int) -> str | None:
@@ -238,18 +206,21 @@ def learn_deps(tool: Tool, doc: dict, meta: tm.Meta, issues: Iterable[int]) -> N
 def post_scope(tool: Tool, doc: dict, anchor: int) -> None:
     """Tell a golem that cannot read the plan what it resolves."""
     scope = scope_of(doc, anchor)
-    body = (
-        f"{MARKER} {' '.join(str(n) for n in scope)} -->\n"
-        f"**Batch scope:** the golem for #{anchor} also resolves {refs(scope[1:])}"
-        " in the same PR. Cover each issue's acceptance criteria, and give"
-        " each its own closing line in the PR body."
+    text = (
+        f"the golem for #{anchor} also resolves {refs(scope[1:])} in the same PR."
+        " Cover each issue's acceptance criteria, and give each its own closing"
+        " line in the PR body."
+        if scope[1:]
+        else f"the golem for #{anchor} resolves only this issue now."
     )
+    marker = f"{MARKER} {' '.join(str(n) for n in scope)} -->"
+    body = f"{marker}\n**Batch scope:** {text}"
     try:
         tool.forge.comment(anchor, body)
     except tm.MetaError as exc:
         again = " ".join(str(n) for n in scope)
         raise tm.MetaError(
-            f"the batch is recorded, but the comment did not post ({exc});"
+            f"the plan is written, but the comment did not post ({exc});"
             f" run `tracks.sh batch {again} --comment` to retry"
         ) from exc
     print("comment=posted")
@@ -258,7 +229,7 @@ def post_scope(tool: Tool, doc: dict, anchor: int) -> None:
 def cmd_batch(tool: Tool) -> int:
     anchor, args = tool.args.anchor, tool.args
     members = [m for m in dict.fromkeys(args.members) if m != anchor]
-    if not members:
+    if not members and not args.comment:
         raise tp.PlanError("a batch needs a member besides its anchor")
     doc = tool.load()
     home = next((t for t in doc["tracks"] if anchor in t["issues"]), None)
@@ -281,7 +252,7 @@ def cmd_batch(tool: Tool) -> int:
         done = [i for i in (anchor, *fresh) if meta.get(i).closed]
         if done:
             raise tp.PlanError(f"{refs(done)} closed already; batch only open issues")
-        notes += check_order(doc, meta, anchor, args.force)
+        notes += mv.check_order(doc, meta, anchor, args.force)
         tool.commit(doc, f"batch: #{anchor} also resolves {refs(fresh)}")
     print(f"result={'batched' if fresh else 'unchanged'}\nanchor={anchor}")
     print(f"members={refs(scope_of(doc, anchor))}")
@@ -304,14 +275,14 @@ def cmd_suggest_batches(tool: Tool) -> int:
     for note in notes:
         print(f"note={note}")
     if args.apply:
-        check_expected(args.expect, steps)
+        mv.check_expected(args.expect, steps)
     for batch in found:
         print(f"batch={refs(batch.members)}\nlane={batch.lane}\nlevel={batch.level}")
         print(f"weight={batch.weight}\nreason={batch.why}")
     if not found:
         print("result=none")
         return 0
-    print(f"proposal={proposal_id(steps)}")
+    print(f"proposal={mv.proposal_id(steps)}")
     if not args.apply:
         print("result=proposed")
         return 0
@@ -355,6 +326,15 @@ def offer(tool: Tool, doc: dict, meta: tm.Meta, issue: int) -> tuple[dict, int, 
     return doc, 0, ""
 
 
+def marked(body: str, anchor: int) -> list[int]:
+    """The scope a comment sets for ``anchor``, or [] when it sets none."""
+    for found in _MARKER.finditer(body):
+        scope = list(dict.fromkeys(int(n) for n in found[1].split()))
+        if scope[0] == anchor:
+            return scope
+    return []
+
+
 def read_scope(tool: Tool, issue: int) -> tuple[list[int], str]:
     """The batch ``issue`` belongs to, anchor first, and where that was read.
 
@@ -367,14 +347,11 @@ def read_scope(tool: Tool, issue: int) -> tuple[list[int], str]:
             return scope_of(doc, tp.anchor_of(doc, issue)), "plan"
     if not tool.args.meta:
         try:
-            bodies = tool.forge.trusted_comments(issue, MARKER)
+            body = tool.forge.trusted_comment(issue, lambda b: bool(marked(b, issue)))
         except (KeyError, TypeError) as exc:
             raise tm.MetaError(f"unexpected answer from the forge: {exc!r}") from exc
-        for body in bodies:
-            for found in _MARKER.finditer(body):
-                scope = list(dict.fromkeys(int(n) for n in found[1].split()))
-                if scope[0] == issue:
-                    return scope, "comment"
+        if body is not None:
+            return marked(body, issue), "comment"
     return [issue], "none"
 
 
@@ -419,8 +396,9 @@ def add_parsers(add, number, count) -> None:
     """The batch subcommands; ``add`` and the two types are tracks.py's own."""
     sub = add("batch", cmd_batch, "let one golem resolve several issues")
     sub.add_argument("anchor", type=number)
-    sub.add_argument("members", type=number, nargs="+")
-    sub.add_argument("--comment", action="store_true")
+    sub.add_argument("members", type=number, nargs="*")
+    text = "post the scope on the anchor; without members, only that"
+    sub.add_argument("--comment", action="store_true", help=text)
     sub.add_argument("--force", action="store_true")
 
     sub = add("suggest-batches", cmd_suggest_batches, "propose batches", writes=False)
@@ -441,9 +419,7 @@ def add_parsers(add, number, count) -> None:
 
 
 def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if not getattr(args, "comment", False):
-        return
-    if getattr(args, "apply", True) is False:
+    if getattr(args, "comment", False) and getattr(args, "apply", True) is False:
         parser.error("--comment goes with --apply")
-    if getattr(args, "after_source", True) is False:
-        parser.error("--comment goes with --after-source")
+    if getattr(args, "anchor", None) and not (args.members or args.comment):
+        parser.error("batch needs a member, or --comment to post the scope again")

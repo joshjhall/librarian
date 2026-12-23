@@ -25,6 +25,7 @@ from pathlib import Path
 
 import tracks_batch as tb
 import tracks_meta as tm
+import tracks_moves as mv
 import tracks_plan as tp
 import tracks_report as tr
 import tracks_store as ts
@@ -149,7 +150,8 @@ def cmd_place(tool: Tool) -> int:
     meta = tool.meta(doc, tp.members_of(doc, issue), prs=not explicit)
     if meta.get(issue).closed:
         raise tp.PlanError(f"#{issue} is closed")
-    moved = tb.unqueue(doc, issue)
+    left = tb.leave(doc, issue)
+    moved = left is not None or mv.unqueue(doc, issue)
     if args.after is not None:
         if args.after == issue:
             raise tp.PlanError(f"#{issue} cannot be placed after itself")
@@ -164,7 +166,7 @@ def cmd_place(tool: Tool) -> int:
     if not explicit:
         doc, joined, why = tb.offer(tool, doc, meta, issue)
     # --after-source has no operator to refuse to, so it reports and goes on.
-    notes = tb.check_order(doc, meta, joined or issue, args.force or not explicit)
+    notes = mv.check_order(doc, meta, joined or issue, args.force or not explicit)
     notes += [why] if why and not joined else []
     loose = None
     if moved:
@@ -173,6 +175,11 @@ def cmd_place(tool: Tool) -> int:
     elif not explicit:
         loose = tp.unvetted_level(doc, spot.lane)
     notes += [loose] if loose else []
+    if left is not None and left not in tp.remaining(track):
+        notes.append(f"batch #{left} was dispatched; check that its golem dropped it")
+    if left is not None and not args.comment:
+        again = f"`tracks.sh batch {left} --comment`"
+        notes.append(f"a scope comment on #{left} is out of date; run {again}")
     source = args.source or meta.get(issue).source
     if source is not None and source != issue:
         doc.setdefault("lineage", {}).setdefault(str(issue), source)
@@ -180,6 +187,8 @@ def cmd_place(tool: Tool) -> int:
     line = f"place: #{issue} {verb} on lane {spot.lane} ({spot.why})"
     if joined:
         line += f"; joined batch #{joined} ({why})"
+    if left is not None:
+        line += f"; left batch #{left}"
     tool.commit(doc, line)
     print(f"result={verb}\nissue={issue}\nlane={spot.lane}")
     if joined:
@@ -194,8 +203,8 @@ def cmd_place(tool: Tool) -> int:
         raise ts.StoreError(
             f"#{issue} is placed, but .followup-seen was not updated: {exc}"
         ) from exc
-    if joined and args.comment:
-        tb.post_scope(tool, doc, joined)
+    if args.comment and (joined or left):
+        tb.post_scope(tool, doc, joined or left)
     return 0
 
 
@@ -320,9 +329,9 @@ def cmd_rebalance(tool: Tool) -> int:
     if outcome.blocked:
         print(f"blocked_lanes={','.join(str(n) for n in outcome.blocked)}")
     if steps:
-        print(f"proposal={tb.proposal_id(steps)}")
+        print(f"proposal={mv.proposal_id(steps)}")
     if tool.args.apply:
-        tb.check_expected(tool.args.expect, steps)
+        mv.check_expected(tool.args.expect, steps)
         moves = "; ".join(
             f"{refs(s.issues)} lane {s.source} -> {s.to} ({s.why})"
             for s in outcome.moves
@@ -348,14 +357,14 @@ def cmd_suggest_split(tool: Tool) -> int:
     good = [s for s in found if not s.rejected]
     steps = [(s.issues, "split") for s in good[:1]]
     if args.apply:
-        tb.check_expected(args.expect, steps)
+        mv.check_expected(args.expect, steps)
     if not good:
         print("result=none")
         return 0
     best = good[0]
     print(f"split={refs(best.issues)}")
     print(f"weight={best.weight}\ncomponents={','.join(best.components) or '-'}")
-    print(f"proposal={tb.proposal_id(steps)}")
+    print(f"proposal={mv.proposal_id(steps)}")
     if not args.apply:
         print("result=proposed")
         return 0
@@ -420,7 +429,7 @@ def build_parser() -> argparse.ArgumentParser:
     where.add_argument("--lane", type=count)
     sub.add_argument("--source", type=number)
     sub.add_argument("--force", action="store_true")
-    sub.add_argument("--comment", action="store_true", help="when it joins a batch")
+    sub.add_argument("--comment", action="store_true", help="when it changes a batch")
 
     sub = add("advance", cmd_advance, "set a lane's head as dispatched")
     sub.add_argument("lane", type=count)

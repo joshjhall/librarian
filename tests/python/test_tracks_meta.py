@@ -395,66 +395,120 @@ def test_comment(monkeypatch, forge, argv):
     assert calls == [argv]
 
 
+class FakeComments:
+    """gh answering the comment pages, then each author's permission."""
+
+    def __init__(self, pages, permission=None):
+        self.pages = pages  # oldest page first, as the forge numbers them
+        self.permission = permission or {}
+        self.asked = []
+
+    def __call__(self, argv, partial=False):
+        if argv[2] != "graphql":
+            login = argv[2].split("/")[-2]
+            self.asked.append(login)
+            level = self.permission.get(login)
+            if level is None:
+                raise tm.MetaError(f"gh exited 1: {login} is not a user (HTTP 404)")
+            return json.dumps({"permission": level})
+        cursor = re.search(r'before:"(\d+)"', argv[-1])
+        at = int(cursor[1]) if cursor else len(self.pages) - 1
+        nodes = [
+            {
+                "body": body,
+                "viewerDidAuthor": login == "me",
+                "author": {"login": login} if login else None,
+            }
+            for body, login in self.pages[at]
+        ]
+        info = {"hasPreviousPage": at > 0, "startCursor": str(at - 1)}
+        found = {"issue": {"comments": {"pageInfo": info, "nodes": nodes}}}
+        return json.dumps({"data": {"repository": found}})
+
+
+def wanted(body):
+    return body.startswith("MARK")
+
+
 @pytest.mark.parametrize(
-    ("role", "mine", "trusted"),
+    ("login", "permission", "trusted"),
     [
-        ("OWNER", False, True),
-        ("MEMBER", False, True),
-        ("COLLABORATOR", False, True),
-        ("CONTRIBUTOR", False, False),
-        ("NONE", False, False),
-        ("NONE", True, True),
+        ("ann", "admin", True),
+        ("ann", "write", True),
+        # An organization member or a collaborator can be limited to this.
+        ("ann", "read", False),
+        ("ann", "none", False),
+        ("ann", None, False),
+        ("me", None, True),
+        (None, None, False),
     ],
 )
-def test_github_scope_comments_need_a_trusted_author(monkeypatch, role, mine, trusted):
-    def node(body, role="OWNER", mine=False):
-        return {"body": body, "authorAssociation": role, "viewerDidAuthor": mine}
-
-    nodes = [node("MARK old"), node("other"), node("MARK new", role, mine)]
-    page = {"pageInfo": {"hasPreviousPage": True}, "nodes": nodes}
-    repo = {"issue": {"comments": page}}
-    answer = json.dumps({"data": {"repository": repo}})
-    monkeypatch.setattr(tm, "run", lambda *_: answer)
-    found = tm.GitHub("p").trusted_comments(2, "MARK")
-    assert found == (["MARK new", "MARK old"] if trusted else ["MARK old"])
-    with pytest.raises(tm.MetaError, match="over 100 comments"):
-        tm.GitHub("p").trusted_comments(2, "ABSENT")
+def test_github_scope_needs_push_access(monkeypatch, login, permission, trusted):
+    page = [("MARK old", "me"), ("other", "eve"), ("MARK new", login)]
+    fake = FakeComments([page], {login: permission})
+    monkeypatch.setattr(tm, "run", fake)
+    found = tm.GitHub("p").trusted_comment(2, wanted)
+    assert found == ("MARK new" if trusted else "MARK old")
+    assert "eve" not in fake.asked, "only the author of a wanted comment"
 
 
-def test_gitlab_scope_notes_need_a_developer(monkeypatch):
-    levels = {1: 30, 2: 20}
+def test_github_an_unknown_permission_is_loud(monkeypatch):
+    fake = FakeComments([[("MARK", "ann")]])
+
+    def forbidden(argv, partial=False):
+        if argv[2] == "graphql":
+            return fake(argv)
+        raise tm.MetaError("gh exited 1: Must have push access (HTTP 403)")
+
+    monkeypatch.setattr(tm, "run", forbidden)
+    with pytest.raises(tm.MetaError, match="HTTP 403"):
+        tm.GitHub("p").trusted_comment(2, wanted)
+
+
+def test_github_reads_back_to_the_first_comment(monkeypatch):
+    pages = [[("MARK", "me")], [("x", "me")], [("y MARK", "me")]]
+    monkeypatch.setattr(tm, "run", FakeComments(pages))
+    assert tm.GitHub("p").trusted_comment(2, wanted) == "MARK"
+    assert tm.GitHub("p").trusted_comment(2, lambda body: False) is None
+    monkeypatch.setattr(tm, "COMMENT_PAGES", 2)
+    with pytest.raises(tm.MetaError, match="over 200 comments"):
+        tm.GitHub("p").trusted_comment(2, wanted)
+
+
+def fake_notes(monkeypatch, pages, levels, error="404 Not found (HTTP 404)"):
+    """glab answering the note pages, newest first, then each author's level."""
 
     def fake(argv, partial=False):
         if "/notes?" in argv[-1]:
-            return json.dumps(
-                [{"body": f"MARK {n}", "author": {"id": n}} for n in (3, 2, 1)]
-            )
+            page = int(argv[-1].rsplit("page=", 1)[1])
+            rows = pages[page - 1]
+            return json.dumps([{"body": b, "author": {"id": n}} for b, n in rows])
         user = int(argv[-1].rsplit("/", 1)[1])
         if user not in levels:
-            raise tm.MetaError("glab exited 1: 404 Not found (HTTP 404)")
+            raise tm.MetaError(f"glab exited 1: {error}")
         return json.dumps({"access_level": levels[user]})
 
     monkeypatch.setattr(tm, "run", fake)
-    assert tm.GitLab("p").trusted_comments(2, "MARK") == ["MARK 1"]
+
+
+def test_gitlab_scope_notes_need_a_developer(monkeypatch):
+    page = [(f"MARK {n}", n) for n in (3, 2, 1)]
+    fake_notes(monkeypatch, [page], {1: 30, 2: 20})
+    assert tm.GitLab("p").trusted_comment(2, wanted) == "MARK 1"
+    fake_notes(monkeypatch, [page], {}, "HTTP 502 for user 4041")
     with pytest.raises(tm.MetaError, match="HTTP 502 for user 4041"):
-        monkeypatch.setattr(tm, "run", _boom_after_notes("HTTP 502 for user 4041"))
-        tm.GitLab("p").trusted_comments(2, "MARK")
+        tm.GitLab("p").trusted_comment(2, wanted)
 
 
-def _boom_after_notes(message):
-    def fake(argv, partial=False):
-        if "/notes?" in argv[-1]:
-            return json.dumps([{"body": "MARK", "author": {"id": 4041}}])
-        raise tm.MetaError(message)
-
-    return fake
-
-
-def test_gitlab_a_full_page_without_a_scope_note_is_loud(monkeypatch):
-    note = {"body": "x", "author": {"id": 1}}
-    monkeypatch.setattr(tm, "run", lambda *_: json.dumps([note] * 100))
+def test_gitlab_reads_back_to_the_first_note(monkeypatch):
+    full = [("x", 1)] * 100
+    fake_notes(monkeypatch, [full, [("MARK", 1)]], {1: 40})
+    assert tm.GitLab("p").trusted_comment(2, wanted) == "MARK"
+    fake_notes(monkeypatch, [full, []], {1: 40})
+    assert tm.GitLab("p").trusted_comment(2, wanted) is None
+    monkeypatch.setattr(tm, "COMMENT_PAGES", 1)
     with pytest.raises(tm.MetaError, match="100 or more notes"):
-        tm.GitLab("p").trusted_comments(2, "MARK")
+        tm.GitLab("p").trusted_comment(2, wanted)
 
 
 def test_github_missing_issue_and_empty_answer(monkeypatch):
