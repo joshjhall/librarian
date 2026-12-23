@@ -15,11 +15,9 @@
 #                  [--rerun-wait S]
 #
 #   --base      the PR's base ref, e.g. origin/main. The workflow is then
-#               full_run_workflow in .claude/ci-tiering.yml, read from the base,
-#               else --head, else this checkout (merge-ready.sh's order), and
-#               ci.yml when none sets it. Read here, not by the caller, because
-#               a PR can write the file: its value must never be part of a
-#               command line someone composes (#1618).
+#               full_run_workflow in the base's .claude/ci-tiering.yml, or ci.yml
+#               when the base sets none. The PR's own copy is never read: it
+#               could name a workflow that always passes (#1618).
 #   --workflow  name the workflow file instead (default ci.yml).
 #
 # THE FULL RUN IS A RE-RUN OF THE PR'S OWN pull_request RUN (#1456). The
@@ -65,7 +63,7 @@
 #   1  the full run failed       -> ci-monitor-protocol.md triage, lock released
 #   2  usage error
 #   3  gh failed or answered nonsense, no pull_request run exists on the head,
-#      the re-run never registered, or --base/--head is not in this clone. Fail loud, NEVER read as a pass.
+#      the re-run never registered, or --base is not in this clone. Fail loud, NEVER read as a pass.
 #   4  head moved                -> re-run ci-wait.sh --expect-head on the new head
 #   9  still running at --timeout-min -> re-invoke (it joins the same run)
 #
@@ -161,24 +159,19 @@ case "$base" in
     -*) die_usage "--base must be a base ref, got '$base'" ;;
 esac
 
-# tiering_config — print the first .claude/ci-tiering.yml found, base first: the
-# head and a golem's checkout of it are the PR author's. ls-tree tells a tree
+# base_config — print the base's .claude/ci-tiering.yml, or nothing when it has
+# none. Only the base's: the head and a golem's checkout of it are the PR
+# author's, who could name a trivially green workflow. ls-tree tells a tree
 # without the file from a ref this clone cannot read, which is exit 3.
-tiering_config() {
-    local ref entry top
-    for ref in "$base" "$head"; do
-        entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)" ||
-            die_gh "cannot read $ref in this clone, so cannot tell which workflow is the full run — git fetch it and re-run"
-        [ -n "$entry" ] || continue
-        command git show "$ref:.claude/ci-tiering.yml" || die_gh "cannot read .claude/ci-tiering.yml at $ref"
-        return 0
-    done
-    top="$(command git rev-parse --show-toplevel)" || die_gh "not inside a git checkout"
-    [ ! -e "$top/.claude/ci-tiering.yml" ] || command cat "$top/.claude/ci-tiering.yml" ||
-        die_gh "cannot read $top/.claude/ci-tiering.yml"
+base_config() {
+    local entry
+    entry="$(command git ls-tree --full-tree "$base" .claude/ci-tiering.yml 2>/dev/null)" ||
+        die_gh "cannot read $base in this clone, so cannot tell which workflow is the full run — git fetch it and re-run"
+    [ -z "$entry" ] || command git show "$base:.claude/ci-tiering.yml" ||
+        die_gh "cannot read .claude/ci-tiering.yml at $base"
 }
 if [ -n "$base" ]; then
-    config="$(tiering_config)" || exit $?
+    config="$(base_config)" || exit $?
     # Absent key: the default below. An empty value is a mistake, not a default.
     if workflow="$(yaml_scalar full_run_workflow /dev/stdin <<<"$config")"; then
         [ -n "$workflow" ] || die_usage ".claude/ci-tiering.yml: full_run_workflow is empty"

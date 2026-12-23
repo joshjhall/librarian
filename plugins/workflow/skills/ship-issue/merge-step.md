@@ -19,9 +19,9 @@ merge or `arm` below, on the exact head you will merge:
 <skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --base origin/{base}
 ```
 
-Run `git fetch origin` first. The script reads the file's `full_run_workflow`
-itself (default `ci.yml`), from the base when the base has the file. Never copy
-that value into a command: a PR can write the file (#1618). The script works on
+Run `git fetch origin` first. The script reads `full_run_workflow` from the
+base's file itself (default `ci.yml`), never from the PR's copy, which could name
+a workflow that always passes (#1618). The script works on
 the head's own **`pull_request`** run, the only one the required check reads (a
 dispatched run's gate is ignored, #1456). It reuses that run if it passed, joins
 it if in flight, or re-runs all its jobs (any attempt after the first is full),
@@ -38,7 +38,7 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 
 No file means CI is not tiered: skip this section. But a
 `ci-full-run-missing` refusal below always means run it, even if this checkout
-has no file: `tiering=` names where it was found, and `--base` finds the same one.
+has no file: `tiering=` names where it was found.
 
 ## Merge, then prune
 

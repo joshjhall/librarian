@@ -614,7 +614,7 @@ run_in_repo() {
 }
 asked_for() { command sed -n 's/^run list --workflow \(.*\) --commit .*/\1/p' "$SB/state/gh.log"; }
 
-test_workflow_is_read_from_the_base_first() {
+test_workflow_is_read_from_the_base_only() {
     need_jq || return 0
     local SHA none base head
     command rm -rf "$SB/repo"
@@ -628,9 +628,9 @@ test_workflow_is_read_from_the_base_first() {
     run_in_repo "$head" --base "$base"
     assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "base and head both have it: the base's name"
     run_in_repo "$head" --base "$none"
-    assert_equals "0 trivial.yml" "$RC $(asked_for)" "only the head has it"
+    assert_equals "0 ci.yml" "$RC $(asked_for)" "only the PR's head has it: never its name"
     run_in_repo "$none" --base "$none"
-    assert_equals "0 trivial.yml" "$RC $(asked_for)" "only the checkout has it"
+    assert_equals "0 ci.yml" "$RC $(asked_for)" "only the checkout has it: never its name"
     g checkout -q "$none"
     run_in_repo "$none" --base "$none"
     assert_equals "0 ci.yml" "$RC $(asked_for)" "nothing has it: the default"
@@ -657,9 +657,6 @@ test_a_bad_configured_workflow_is_refused() {
     run_in_repo "$SHA" --base origin/typo
     assert_exit 3 "$RC" "a base this clone cannot read is exit 3, never the default"
     assert_contains "$OUT" "cannot read origin/typo" "and names it"
-    commit_config -
-    run_in_repo "$SHA_B" --base "$SHA"
-    assert_exit 3 "$RC" "so is an unfetched head, when the base has no file"
 }
 
 run_test test_latest_green_run_is_reused "reuse: a head whose latest pull_request run passed re-runs nothing"
@@ -684,7 +681,7 @@ run_test test_gh_failures_are_exit_3 "gh: every failed gh call is exit 3, never 
 run_test test_gh_hint_block_does_not_become_the_head "gh: a gh 2.106 hint block (stderr or stdout) never becomes the head (#1424)"
 run_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer with no SHA line is exit 3, never head-moved"
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
-run_test test_workflow_is_read_from_the_base_first "workflow: --base reads the name from the base, then the head, then the checkout"
+run_test test_workflow_is_read_from_the_base_only "workflow: --base reads the name from the base, never from the PR's own copy"
 run_test test_a_bad_configured_workflow_is_refused "workflow: an unusable configured name is refused before any gh call"
 
 generate_report

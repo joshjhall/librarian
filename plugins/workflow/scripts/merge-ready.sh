@@ -49,7 +49,8 @@
 #   ci_head  the head CI judged; with several --ci-out, the first that is not --head
 #   review   exact | rebased | none — how the review covers --head
 #   tiering  none | <ref> | checkout — where .claude/ci-tiering.yml was found,
-#            the base before --head before the checkout; for a ref, read it with `git show <ref>:.claude/ci-tiering.yml`
+#            the base before --head before the checkout. Take the
+#            file's values from the base only
 #
 # Exit codes:
 #   0  ready     -> merge with --match-head-commit <head>
@@ -172,8 +173,8 @@ root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
 # switched on, or a head that deletes the file, must not read as untiered.
 # origin/HEAD is often unset, hence the names beside it. ls-tree, because it
 # tells a tree without the file (empty) from a ref it cannot read (non-zero).
-# Bases first: the head, and a golem's checkout of it, are the PR author's.
-# ci-full-run.sh --base reads the full-run workflow's name in the same order.
+# Bases first: the head, and a golem's checkout of it, are the PR author's. They
+# can only make the repo tiered. The file's VALUES are taken from the base alone.
 tiering=none
 bases=(origin/HEAD origin/main origin/master)
 named_base="${base:-$rebased}"

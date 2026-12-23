@@ -428,6 +428,10 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing` alone, do the full run' "and it does not loop back to step (g)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
     assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base origin/{base}$' "the script, not the caller, reads the workflow name"
+    # A PR that supplies the file could excuse its own red check.
+    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'git show origin/{base}:.claude/ci-tiering.yml' "the ignored gate's name comes from the base"
+    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'take the name from the head or the checkout' "and never from the PR"
+    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'A copy only in the PR never earns that' "the train too"
     # A fetch after the check, or none, leaves a stale base to read tiering from.
     local doc
     for doc in ship-issue/merge-step ship-issue/ci-review-protocol; do
