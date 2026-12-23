@@ -348,7 +348,8 @@ EOF_CASES
 }
 
 # An item on the line that CLOSES a multi-line attribute (#1612), or on a later line
-# (#1629). The Rust rows, and why this went wrong, are in 04-rust.sh.
+# (#1629). The Rust rows, and why this went wrong, are in
+# 11-test-attributes.sh.
 test_swift_item_on_the_line_closing_an_attribute() {
     local f label units words attrs pairs
     assert_closing_line_rows <<'EOF'

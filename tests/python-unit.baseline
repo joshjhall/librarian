@@ -20,4 +20,3 @@ plugins/review-audit/skills/okf-migrate/transforms.py
 plugins/workflow/skills/ship-issue/loc_engine.py
 plugins/workflow/skills/ship-issue/prose_spec.py
 plugins/workflow/skills/ship-issue/sizing.py
-plugins/workflow/skills/ship-issue/split-verify.py
