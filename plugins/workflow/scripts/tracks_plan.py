@@ -248,7 +248,58 @@ def insert(doc: dict, issue: int, spot: Placement) -> None:
         doc.setdefault("lineage", {})[str(issue)] = spot.source
 
 
+def broken_order(doc: dict, meta: Meta, issue: int) -> list[str]:
+    """Open work that ``issue``'s place in the plan runs out of build order."""
+    home = track_of(doc, issue)
+    needs = deps_of(doc, meta, issue)
+    found = []
+    for track in doc["tracks"]:
+        items = open_items(doc, meta, remaining(track))
+        top = in_flight(doc, meta, track)
+        if top is not None:
+            items.insert(0, top)
+        for item in items:
+            if item == issue:
+                continue
+            apart = f"in lane {track['lane']}" if track is not home else ""
+            ahead = track["issues"].index(item) < (
+                home["issues"].index(issue) if track is home else 0
+            )
+            if item in needs and (apart or not ahead):
+                found.append(
+                    f"#{issue} depends on #{item}, {apart or 'queued after it'}"
+                )
+            if issue in deps_of(doc, meta, item) and (apart or ahead):
+                found.append(f"#{item}, {apart or 'queued ahead'}, depends on #{issue}")
+    return found
+
+
 # --- moving a block ----------------------------------------------------------
+
+
+def level(track: dict) -> int:
+    # No recorded level means L1, as everywhere else in the pipeline.
+    return track.get("autonomy_level", 1)
+
+
+def loosens(donor: dict, target: dict) -> str | None:
+    """Why moving work would drop a human gate the operator chose, or None."""
+    if level(target) <= level(donor):
+        return None
+    return (
+        f"lane {target['lane']} runs at L{level(target)}, looser than"
+        f" lane {donor['lane']}'s L{level(donor)}"
+    )
+
+
+def reserved(doc: dict, lane: int) -> dict[int, int]:
+    """Lane items a waiting policy will move out of ``lane`` -> its policy id."""
+    return {
+        anchor_of(doc, i): policy["id"]
+        for policy in doc.get("policies", [])
+        if "applied" not in policy and policy["from"] == lane
+        for i in policy["issues"]
+    }
 
 
 def blockers(doc: dict, meta: Meta, track: dict, block: list[int]) -> list[str]:
@@ -366,6 +417,10 @@ def _refill(
                 f"lane {lane} drained; lane {donor['lane']} is in tolerance"
             )
             return
+        loose = loosens(donor, target)
+        if loose:
+            out.notes.append(f"nothing moved from lane {donor['lane']}: {loose}")
+            continue
         block = _tail_block(doc, meta, donor, gap, tolerance)
         if not block:
             out.notes.append(f"lane {donor['lane']} has no tail block that can move")
@@ -403,6 +458,9 @@ def _policy_move(
     if not block:
         return None
     reasons = blockers(doc, meta, donor, block)
+    loose = loosens(donor, target)
+    if loose:
+        reasons.append(loose)
     if reasons:
         out.notes += [f"policy {pid} blocked: {r}" for r in reasons]
         return False
@@ -417,9 +475,11 @@ def _tail_block(
     """The shortest legal tail that brings the gap within tolerance.
 
     When no tail does, the one that leaves the smallest gap, provided that is an
-    improvement. Moving weight w turns a gap g into g - 2w.
+    improvement. Moving weight w turns a gap g into g - 2w. Items a waiting policy
+    names are passed over: they are promised to the lane it names.
     """
-    items = open_items(doc, meta, queue(donor))
+    kept = reserved(doc, donor["lane"])
+    items = [i for i in open_items(doc, meta, queue(donor)) if i not in kept]
     best: list[int] = []
     best_gap = gap
     moved = 0
@@ -506,6 +566,10 @@ def suggest_split(
         split = Split(group, total, names)
         for track in doc["tracks"]:
             area = in_flight_area(doc, meta, track)
+            kept = reserved(doc, track["lane"])
+            split.rejected += [
+                f"#{i} is reserved by policy {kept[i]}" for i in group if i in kept
+            ]
             split.rejected += [
                 f"#{i} overlaps lane {track['lane']}'s in-flight #{head(track)}"
                 for i in group
@@ -528,10 +592,9 @@ def open_lane(doc: dict, split: Split) -> int:
     donors = [t for t in doc["tracks"] if set(t["issues"]) & set(split.issues)]
     lane = max(t["lane"] for t in doc["tracks"]) + 1
     new = {"lane": lane, "dispatched": False, "issues": []}
-    levels = [t["autonomy_level"] for t in donors if "autonomy_level" in t]
-    if levels:
+    if any("autonomy_level" in t for t in donors):
         # The strictest donor level: a new lane never loosens a gate.
-        new["autonomy_level"] = min(levels)
+        new["autonomy_level"] = min(level(t) for t in donors)
     for donor in donors:
         move(doc, donor, new, [i for i in donor["issues"] if i in split.issues])
     new["issues"] = list(split.issues)

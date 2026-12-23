@@ -56,7 +56,6 @@ in_dir "$REPO" git -c user.name=t -c user.email=t@example.invalid \
     -c commit.gpgsign=false commit -q --allow-empty -m init
 in_dir "$REPO" git worktree add -q "$LINKED" 2>/dev/null
 STATUS="$REPO/.worktrees/.status"
-command mkdir -p "$STATUS"
 PLAN="$STATUS/tracks.json"
 META="$SANDBOX/meta.json"
 COMPOSED="$SANDBOX/composed.json"
@@ -76,6 +75,8 @@ PY
 
 # From a LINKED worktree: the plan must land in the main checkout's status dir.
 test_end_to_end_from_a_linked_worktree() {
+    # The first write in a repo: no status dir exists yet.
+    assert_true "[ ! -e '$STATUS' ]" "the status dir is absent before init"
     run_in "$LINKED" "$TRACKS" init --from "$COMPOSED"
     assert_equals "0" "$RC" "init writes the plan ($OUT)"
     assert_file_exists "$PLAN" "the plan is in the main checkout's status dir"
@@ -85,7 +86,7 @@ test_end_to_end_from_a_linked_worktree() {
     assert_equals "0" "$RC" "advance dispatches a lane ($OUT)"
     run_in "$LINKED" "$TRACKS" --meta "$META" place 7 --after-source
     assert_contains "$OUT" "position=2" "place puts a follow-up after its source"
-    run_in "$LINKED" "$TRACKS" batch 3 4
+    run_in "$LINKED" "$TRACKS" --meta "$META" batch 3 4
     assert_contains "$OUT" "members=#3, #4" "batch records its members"
     local before
     before="$(command cksum <"$PLAN")"

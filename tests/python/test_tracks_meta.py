@@ -155,26 +155,31 @@ class FakeGh:
             }
         for n in map(int, re.findall(r"n\d+:issueOrPullRequest\(number:(\d+)", query)):
             repo[f"n{n}"] = (
-                {"headRefName": self.branches[n]} if n in self.branches else {}
+                {
+                    "headRefName": self.branches[n].removeprefix("fork:"),
+                    "isCrossRepository": self.branches[n].startswith("fork:"),
+                }
+                if n in self.branches
+                else {}
             )
         found = re.search(r'headRefName:"feature/issue-(\d+)"', query)
         if found:
-            pages = self.prs.get(int(found[1]))
+            # Always a fork's PR first; ours is numbered 100 + the issue.
+            nodes = [{"number": 99, "isCrossRepository": True}]
+            if int(found[1]) in self.prs:
+                ours = 100 + int(found[1])
+                nodes.append({"number": ours, "isCrossRepository": False})
+            page = {"hasNextPage": False}
+            repo["pullRequests"] = {"nodes": nodes, "pageInfo": page}
+        found = re.search(r"pullRequest\(number:(\d+)\)", query)
+        if found:
+            pages = self.prs[int(found[1]) - 100]
             at = 1 if "after:" in query else 0
-            repo["pullRequests"] = {
-                "nodes": pages
-                and [
-                    {
-                        "files": {
-                            "nodes": [{"path": p} for p in pages[at]],
-                            "pageInfo": {
-                                "hasNextPage": at + 1 < len(pages),
-                                "endCursor": "c",
-                            },
-                        }
-                    }
-                ]
-                or []
+            repo["pullRequest"] = {
+                "files": {
+                    "nodes": [{"path": p} for p in pages[at]],
+                    "pageInfo": {"hasNextPage": at + 1 < len(pages), "endCursor": "c"},
+                }
             }
         return json.dumps({"data": {"repository": repo}})
 
@@ -206,6 +211,57 @@ def test_github_call_count_does_not_follow_the_queue(monkeypatch, size, calls):
     assert len(fake.calls) == calls
 
 
+def test_a_fork_pr_is_never_the_golems(monkeypatch):
+    fake = FakeGh({1: ("OPEN", "Refs #50")}, branches={50: "fork:feature/issue-40"})
+    monkeypatch.setattr(tm, "run", fake)
+    meta = tm.fetch(tm.GitHub("feature/issue-"), set(), {1})
+    assert meta.prs == {}, "the only PR on the branch comes from a fork"
+    assert meta.get(1).source == 50, "a fork's branch names no issue"
+
+    row = {"iid": 9, "source_project_id": 2, "target_project_id": 1}
+    monkeypatch.setattr(tm, "run", lambda *a: json.dumps([row]))
+    assert tm.GitLab("p").open_pr_files(1) is None
+    monkeypatch.setattr(tm, "run", lambda *a: "[]")
+    assert tm.GitLab("p").open_pr_files(1) is None
+
+
+def test_only_not_found_reads_as_absent(monkeypatch):
+    def answer(kind):
+        body = {"data": {"repository": {"n5": None, "i5": None}}}
+        body["errors"] = [{"type": kind, "message": "m"}]
+        monkeypatch.setattr(tm, "run", lambda *a: json.dumps(body))
+
+    forge = tm.GitHub("p")
+    answer("NOT_FOUND")
+    assert forge.pr_issues([5]) == {}
+    assert tm.fetch_source(forge, 5) is None
+    with pytest.raises(tm.MetaError, match="NOT_FOUND"):
+        forge.issues([5])
+    answer("FORBIDDEN")
+    with pytest.raises(tm.MetaError, match="FORBIDDEN"):
+        forge.pr_issues([5])
+
+
+def test_fetch_source_names_the_issue_behind_a_pr(monkeypatch):
+    fake = FakeGh({7: ("CLOSED", "Refs #50")}, branches={50: "feature/issue-2"})
+    monkeypatch.setattr(tm, "run", fake)
+    assert tm.fetch_source(tm.GitHub("feature/issue-"), 7).source == 2
+
+
+@pytest.mark.parametrize(
+    ("forge", "argv"),
+    [
+        (tm.GitHub, ["gh", "issue", "comment", "2", "--body", "b"]),
+        (tm.GitLab, ["glab", "issue", "note", "2", "--message", "b"]),
+    ],
+)
+def test_comment(monkeypatch, forge, argv):
+    calls = []
+    monkeypatch.setattr(tm, "run", calls.append)
+    forge("p").comment(2, "b")
+    assert calls == [argv]
+
+
 def test_github_missing_issue_and_empty_answer(monkeypatch):
     monkeypatch.setattr(tm, "run", FakeGh({}))
     with pytest.raises(tm.MetaError, match="no issue #1"):
@@ -224,7 +280,10 @@ def test_gitlab_fetch(monkeypatch):
             row = {"iid": 1, "state": "opened", "labels": ["effort::large"]}
             return json.dumps([row | {"description": None}])
         if "source_branch=feature%2Fissue-1" in argv[-1]:
-            return '[{"iid": 9}]'
+            row = {"iid": 9, "source_project_id": 1, "target_project_id": 1}
+            fork = {"iid": 8, "source_project_id": 2, "target_project_id": 1}
+            return json.dumps([fork, row])
+        assert "/merge_requests/9/" in argv[-1]
         page = 100 if argv[-1].endswith("page=1") else 1
         return json.dumps([{"new_path": f"f{page}-{i}.py"} for i in range(page)])
 

@@ -26,9 +26,9 @@ the main checkout's status dir from any worktree.
 | --- | --- |
 | `init --from FILE [--replace]` | Write an approved composition (`-` reads stdin). `--replace` backs up the existing plan first |
 | `place N --after-source [--source M]` | Queue follow-up N after its source and that source's earlier follow-ups. Also adds N to `.followup-seen` |
-| `place N --after M`, `place N --lane L` | Operator priority: queue N, or move it if queued, after M or at the end of lane L |
-| `advance LANE N [--force]` | Set the lane's head and mark the lane dispatched. Refuses to go back or to skip queued issues without `--force` |
-| `batch ANCHOR N… [--comment]` | One golem resolves all of them: members leave their lanes. `--comment` posts the scope on the anchor |
+| `place N --after M [--force]`, `place N --lane L [--force]` | Operator priority: queue N, or move it if queued, after M or at the end of lane L |
+| `advance LANE N [--force]` | Set the lane's head and mark the lane dispatched. Refuses to go back or to skip open queued issues without `--force` |
+| `batch ANCHOR N… [--comment] [--force]` | One golem resolves all of them: members leave their lanes. `--comment` posts the scope on the anchor |
 | `note "TEXT"` | Append a rationale line, for a decision no other subcommand records |
 | `policy add --on-drain L[,L] --from L --issues N,… [--note TEXT]` | Store a standing operator rule |
 | `policy list [--json]`, `policy rm ID` | Show or delete rules |
@@ -56,6 +56,11 @@ the lane, and the follow-up lands after the head. With no source in any lane, th
 issue goes to the lane that leaves the least file overlap with the others; ties
 go to the lightest lane.
 
+`place --after`, `place --lane` and `batch` refuse a result that runs an issue
+before, or beside, open work it depends on. `--force` accepts it, for an operator
+who said so. `--after-source` cannot ask, so it reports the same thing as a
+`note=` line: show that to the operator.
+
 ## Rebalance
 
 It acts only when a lane has nothing queued. For each drained lane:
@@ -68,7 +73,12 @@ It acts only when a lane has nothing queued. For each drained lane:
    needs more than `--min-items` queued (default 3).
 
 A block never splits a lineage or a batch, never leaves a dependency behind, and
-never overlaps the donor's in-flight PR.
+never overlaps the donor's in-flight PR. The default rule also passes over issues
+a waiting policy names.
+
+**Neither rule moves work into a lane with a higher autonomy level** than the
+donor's (no recorded level counts as L1), because that would drop a gate the
+operator chose. If the operator wants it, use `place --lane`.
 
 Record a rule the operator states in conversation as a policy rather than a note,
 so it runs without anyone remembering it. "When lane 1 or 2 empties, move #1490

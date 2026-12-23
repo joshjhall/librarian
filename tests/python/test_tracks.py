@@ -126,6 +126,12 @@ def test_malformed_plan_is_exit_3_and_untouched(plan, argv, text, message):
     assert not plan.seen.exists()
 
 
+def test_an_empty_note_is_refused(unchanged):
+    rc, _, err = unchanged.run("note", " \n ")
+    assert rc == 1
+    assert "the note is empty" in err
+
+
 def test_missing_plan_and_metadata(plan):
     plan.meta.unlink()
     assert plan.run("status")[0] == 4
@@ -179,6 +185,17 @@ def test_init_from_file_and_stdin(plan, tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(BASE)))
     assert plan.run("init", "--from", "-")[0] == 0
     assert plan.doc["tracks"] == BASE["tracks"]
+
+
+def test_init_makes_the_status_dir_and_other_writes_do_not(plan, run_main):
+    composition = plan.dir.parent / "composed.json"
+    composition.write_text(json.dumps(BASE), encoding="utf-8")
+    fresh = plan.dir.parent / "a/.status"
+    flags = ["--status-dir", str(fresh)]
+    assert run_main(tracks, [*flags, "note", "x"])[0] == 3
+    assert not fresh.exists()
+    assert run_main(tracks, [*flags, "init", "--from", str(composition)])[0] == 0
+    assert (fresh / "tracks.json").exists()
 
 
 def test_init_replaces_only_when_told_and_keeps_a_backup(plan, tmp_path):
@@ -277,6 +294,54 @@ def test_place_refusals(unchanged, argv, message):
     assert not unchanged.seen.exists()
 
 
+def test_a_batch_member_is_placed_only_through_its_anchor(plan):
+    doc = plan.doc
+    doc["batches"] = {"3": [3, 7]}
+    plan.write(doc)
+    before = plan.path.read_bytes()
+    rc, _, err = plan.run("place", 7, "--lane", 1)
+    assert rc == 1
+    assert "batched under #3; move the anchor" in err
+    assert plan.run("place", 7, "--after-source")[1].startswith("result=unchanged")
+    assert plan.path.read_bytes() == before
+
+
+ORDER = [
+    (("place", 3, "--after", 5), {"i4": {"body": "Depends on #3"}}, "#4, queued ahead"),
+    (("place", 3, "--lane", 1), {"i3": {"body": "Depends on #2"}}, "#2, in lane 0"),
+    (("batch", 2, 5), {"i5": {"body": "Depends on #4"}}, "#2 depends on #4"),
+]
+
+
+@pytest.mark.parametrize(("argv", "facts", "message"), ORDER)
+def test_a_broken_build_order_needs_force(plan, argv, facts, message):
+    plan.issues(**facts)
+    before = plan.path.read_bytes()
+    rc, _, err = plan.run(*argv)
+    assert rc == 1
+    assert message in err
+    assert plan.path.read_bytes() == before
+    rc, out, _ = plan.run(*argv, "--force")
+    assert rc == 0
+    assert "note=" in out and message in out
+
+
+def test_after_source_reports_a_broken_order_and_goes_on(plan):
+    plan.issues(i9={"body": "Follow-up of #2\nDepends on #11"})
+    rc, out, _ = plan.run("place", 9, "--after-source")
+    assert rc == 0
+    assert "note=#9 depends on #11, in lane 1" in out
+
+
+def test_moving_to_a_looser_lane_is_noted(plan):
+    doc = plan.doc
+    doc["tracks"][0]["autonomy_level"] = 2
+    doc["tracks"][1]["autonomy_level"] = 4
+    plan.write(doc)
+    out = plan.run("place", 6, "--lane", 1)[1]
+    assert "note=lane 1 runs at L4, looser than lane 0's L2" in out
+
+
 # --- advance -------------------------------------------------------------------
 
 
@@ -314,6 +379,14 @@ def test_advance_refusals(plan, lane, issue, message):
     assert rc == 1
     assert message in err
     assert plan.path.read_bytes() == before
+
+
+def test_advance_passes_closed_issues(plan):
+    plan.issues(i2={"state": "closed"}, i3={"state": "closed"})
+    rc, out, _ = plan.run("advance", 0, 4)
+    assert rc == 0
+    assert "skipped=none" in out
+    assert "skip" not in plan.doc["rationale"][-1]
 
 
 def test_advance_force_says_what_it_skipped(plan):
@@ -518,21 +591,65 @@ def test_suggest_split_collision_is_explained_and_not_applied(unchanged):
 # --- metadata from the forge ---------------------------------------------------
 
 
-def test_metadata_is_asked_for_what_the_command_needs(plan, monkeypatch):
-    asked = []
+@pytest.fixture
+def forge(monkeypatch):
+    """A forge that knows only the bodies given, and records what was asked."""
 
-    def fetch(forge, numbers, heads):
-        asked.append((sorted(numbers), sorted(heads)))
-        found = {n: tracks.tm.make_issue(n, "open", [], "") for n in numbers}
-        return tracks.tm.Meta(issues=found)
+    class Forge:
+        bodies: dict[int, str] = {}
+        closed: set[int] = set()
+        asked: list = []
+
+        def issue(self, number):
+            state = "closed" if number in self.closed else "open"
+            return tracks.tm.make_issue(number, state, [], self.bodies.get(number, ""))
+
+    fake = Forge()
+    fake.asked = []
+
+    def fetch(_, numbers, heads):
+        fake.asked.append((sorted(numbers), sorted(heads)))
+        return tracks.tm.Meta(issues={n: fake.issue(n) for n in numbers | heads})
+
+    def fetch_source(_, number):
+        fake.asked.append(number)
+        return fake.issue(number) if number in fake.bodies else None
 
     monkeypatch.setattr(tracks.tm, "fetch", fetch)
+    monkeypatch.setattr(tracks.tm, "fetch_source", fetch_source)
+    return fake
+
+
+ALL = [1, 2, 3, 4, 5, 6, 10, 11]
+
+
+def test_metadata_is_asked_for_what_the_command_needs(plan, forge):
     plan.run("place", 9, "--lane", 1, meta=False)
-    assert asked == [([9], [])]
-    asked.clear()
+    assert forge.asked == [(sorted([*ALL, 9]), [])]
+    forge.asked.clear()
     plan.run("place", 8, "--after-source", meta=False)
-    assert asked == [([1, 2, 3, 4, 5, 6, 9, 10, 11], [1, 10]), ([8], [])]
+    assert forge.asked == [(sorted([*ALL, 8, 9]), [1, 10])]
     assert plan.lane(1)["issues"] == [10, 11, 9, 8]
+
+
+def test_a_batched_anchor_can_be_moved(plan, forge):
+    assert plan.run("batch", 3, 9, meta=False)[0] == 0
+    assert plan.run("place", 3, "--after", 5, meta=False)[0] == 0
+    assert plan.lane(0)["issues"] == [1, 2, 4, 5, 3, 6]
+
+
+def test_a_source_in_no_lane_is_traced_to_its_own_source(plan, forge):
+    forge.bodies = {9: "Follow-up of #20", 20: "Refs #21", 21: "Refs #3"}
+    out = plan.run("place", 9, "--after-source", meta=False)[1]
+    assert "lane=0\nposition=3\nreason=follow-up of #20, after #3" in out
+    assert forge.asked[1:] == [20, 21]
+
+
+def test_a_source_the_forge_does_not_have_is_not_an_error(plan, forge):
+    forge.bodies = {9: "Refs #99"}
+    rc, out, _ = plan.run("place", 9, "--after-source", meta=False)
+    assert rc == 0
+    assert "source #99 is in no lane" in out
 
 
 def test_forge_choice(tmp_path):

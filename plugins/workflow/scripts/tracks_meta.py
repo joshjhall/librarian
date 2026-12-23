@@ -208,12 +208,16 @@ class GitHub:
         )
         argv = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}"]
         data = call_json([*argv, "-f", f"query={query}"], partial)
+        for error in data.get("errors") or []:
+            # Only a number that does not exist may read as an absent answer.
+            if not partial or error.get("type") != "NOT_FOUND":
+                raise MetaError(f"gh answered with an error: {str(error)[:200]}")
         repo = (data.get("data") or {}).get("repository")
         if repo is None:
             raise MetaError(f"gh answered without repository data: {str(data)[:200]}")
         return repo
 
-    def issues(self, numbers: list[int]) -> dict[int, Issue]:
+    def issues(self, numbers: list[int], absent_ok: bool = False) -> dict[int, Issue]:
         found = {}
         for at in range(0, len(numbers), CHUNK):
             repo = self._query(
@@ -221,10 +225,13 @@ class GitHub:
                     f"i{n}:issue(number:{n})"
                     "{state body labels(first:50){nodes{name}}}"
                     for n in numbers[at : at + CHUNK]
-                )
+                ),
+                partial=absent_ok,
             )
             for n in numbers[at : at + CHUNK]:
                 item = repo.get(f"i{n}")
+                if item is None and absent_ok:
+                    continue
                 if item is None:
                     raise MetaError(f"the forge has no issue #{n}")
                 labels = [node["name"] for node in item["labels"]["nodes"]]
@@ -232,25 +239,41 @@ class GitHub:
         return found
 
     def open_pr_files(self, number: int) -> frozenset[str] | None:
-        """Files of the open PR on the issue's branch, or None without one."""
+        """Files of the open PR on the issue's branch, or None without one.
+
+        A fork can use the same branch name, so only PRs from this repository
+        count: anyone can open the other kind.
+        """
         branch = json.dumps(f"{self.prefix}{number}")
+        repo = self._query(
+            f"pullRequests(headRefName:{branch},states:OPEN,first:100)"
+            "{pageInfo{hasNextPage} nodes{number isCrossRepository}}"
+        )
+        if repo["pullRequests"]["pageInfo"]["hasNextPage"]:
+            raise MetaError(f"over 100 open PRs use the branch name of #{number}")
+        ours = [
+            node["number"]
+            for node in repo["pullRequests"]["nodes"]
+            if not node["isCrossRepository"]
+        ]
+        if not ours:
+            return None
+        return frozenset().union(*(self._pr_files(pull) for pull in ours))
+
+    def _pr_files(self, pull: int) -> set[str]:
         files: set[str] = set()
         after = ""
         while True:
             repo = self._query(
-                f"pullRequests(headRefName:{branch},states:OPEN,first:1)"
-                f"{{nodes{{files(first:100{after}){{pageInfo{{hasNextPage endCursor}}"
-                "nodes{path}}}}"
+                f"pullRequest(number:{pull}){{files(first:100{after})"
+                "{pageInfo{hasNextPage endCursor} nodes{path}}}"
             )
-            nodes = repo["pullRequests"]["nodes"]
-            if not nodes:
-                return None
-            page = nodes[0]["files"]
+            page = repo["pullRequest"]["files"]
             if page is None:
-                raise MetaError(f"the forge did not list the files of #{number}'s PR")
+                raise MetaError(f"the forge did not list the files of PR #{pull}")
             files.update(node["path"] for node in page["nodes"])
             if not page["pageInfo"]["hasNextPage"]:
-                return frozenset(files)
+                return files
             after = f",after:{json.dumps(page['pageInfo']['endCursor'])}"
 
     def pr_issues(self, numbers: list[int]) -> dict[int, int]:
@@ -260,15 +283,17 @@ class GitHub:
             repo = self._query(
                 " ".join(
                     f"n{n}:issueOrPullRequest(number:{n})"
-                    "{... on PullRequest{headRefName}}"
+                    "{... on PullRequest{headRefName isCrossRepository}}"
                     for n in numbers[at : at + CHUNK]
                 ),
                 # A body may cite a number that does not exist; that is no PR.
                 partial=True,
             )
             for n in numbers[at : at + CHUNK]:
-                branch = (repo.get(f"n{n}") or {}).get("headRefName", "")
-                issue = branch_issue(branch, self.prefix)
+                pull = repo.get(f"n{n}") or {}
+                if not pull or pull["isCrossRepository"]:
+                    continue
+                issue = branch_issue(pull["headRefName"], self.prefix)
                 if issue is not None:
                     found[n] = issue
         return found
@@ -283,7 +308,7 @@ class GitLab:
     def __init__(self, branch_prefix: str) -> None:
         self.prefix = branch_prefix
 
-    def issues(self, numbers: list[int]) -> dict[int, Issue]:
+    def issues(self, numbers: list[int], absent_ok: bool = False) -> dict[int, Issue]:
         found = {}
         for at in range(0, len(numbers), CHUNK):
             chunk = numbers[at : at + CHUNK]
@@ -299,7 +324,7 @@ class GitLab:
                     n, item["state"], labels, item["description"] or ""
                 )
             for n in chunk:
-                if n not in found:
+                if n not in found and not absent_ok:
                     raise MetaError(f"the forge has no issue #{n}")
         return found
 
@@ -309,11 +334,23 @@ class GitLab:
             [
                 "glab",
                 "api",
-                f"projects/:id/merge_requests?state=opened&source_branch={branch}",
+                "projects/:id/merge_requests?state=opened&per_page=100"
+                f"&source_branch={branch}",
             ]
         )
-        if not rows:
+        if len(rows) == 100:
+            raise MetaError(f"100 or more open MRs use the branch name of #{number}")
+        # As on GitHub: a fork's MR can carry the same branch name.
+        ours = [
+            row["iid"]
+            for row in rows
+            if row["source_project_id"] == row["target_project_id"]
+        ]
+        if not ours:
             return None
+        return frozenset().union(*(self._mr_files(iid) for iid in ours))
+
+    def _mr_files(self, iid: int) -> set[str]:
         files: set[str] = set()
         page = 1
         while True:
@@ -321,13 +358,12 @@ class GitLab:
                 [
                     "glab",
                     "api",
-                    f"projects/:id/merge_requests/{rows[0]['iid']}/diffs"
-                    f"?per_page=100&page={page}",
+                    f"projects/:id/merge_requests/{iid}/diffs?per_page=100&page={page}",
                 ]
             )
             files.update(d["new_path"] for d in diffs)
             if len(diffs) < 100:
-                return frozenset(files)
+                return files
             page += 1
 
     def pr_issues(self, numbers: list[int]) -> dict[int, int]:
@@ -343,17 +379,25 @@ def branch_issue(branch: str, prefix: str) -> int | None:
     return int(rest) if rest.isascii() and rest.isdigit() else None
 
 
+def _name_sources(forge: GitHub | GitLab, issues: dict[int, Issue]) -> dict[int, Issue]:
+    """Replace a source that is a golem's PR with the issue that PR ships.
+
+    "Deferred from PR #N" names a PR; the lanes hold issues.
+    """
+    cited = {i.source for i in issues.values() if i.source is not None}
+    shipped = forge.pr_issues(sorted(cited - set(issues)))
+    named = dict(issues)
+    for n, issue in issues.items():
+        if issue.source in shipped:
+            source = shipped[issue.source]
+            named[n] = replace(issue, source=None if source == n else source)
+    return named
+
+
 def fetch(forge: GitHub | GitLab, numbers: set[int], heads: set[int]) -> Meta:
     """Metadata for ``numbers``, plus PR files for the open issues in ``heads``."""
     try:
-        meta = Meta(issues=forge.issues(sorted(numbers | heads)))
-        # "Deferred from PR #N" names a PR; the lanes hold issues.
-        cited = {i.source for i in meta.issues.values() if i.source is not None}
-        shipped = forge.pr_issues(sorted(cited - set(meta.issues)))
-        for n, issue in meta.issues.items():
-            if issue.source in shipped:
-                source = shipped[issue.source]
-                meta.issues[n] = replace(issue, source=None if source == n else source)
+        meta = Meta(issues=_name_sources(forge, forge.issues(sorted(numbers | heads))))
         for head in sorted(heads):
             if meta.issues[head].closed:
                 continue
@@ -363,3 +407,12 @@ def fetch(forge: GitHub | GitLab, numbers: set[int], heads: set[int]) -> Meta:
     except (KeyError, TypeError, AttributeError) as exc:
         raise MetaError(f"unexpected answer from the forge: {exc!r}") from exc
     return meta
+
+
+def fetch_source(forge: GitHub | GitLab, number: int) -> Issue | None:
+    """A cited source, or None: a body may cite a PR or a number that is unused."""
+    try:
+        found = forge.issues([number], absent_ok=True)
+        return _name_sources(forge, found).get(number)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise MetaError(f"unexpected answer from the forge: {exc!r}") from exc

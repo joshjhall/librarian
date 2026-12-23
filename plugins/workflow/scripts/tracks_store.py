@@ -197,9 +197,15 @@ def save(path: Path, doc: dict) -> None:
 
 
 @contextlib.contextmanager
-def locked(status_dir: Path) -> Iterator[None]:
-    """Hold the plan's lock, so two sessions cannot lose each other's edit."""
+def locked(status_dir: Path, create: bool = False) -> Iterator[None]:
+    """Hold the plan's lock, so two sessions cannot lose each other's edit.
+
+    ``create`` makes the status dir first: `init` can be the first thing that
+    ever writes there.
+    """
     try:
+        if create:
+            status_dir.mkdir(parents=True, exist_ok=True)
         handle = open(status_dir / ".tracks.lock", "a", encoding="utf-8")
     except OSError as exc:
         raise StoreError(f"cannot lock {status_dir}: {exc}") from exc

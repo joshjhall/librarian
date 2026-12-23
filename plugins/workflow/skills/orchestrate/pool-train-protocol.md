@@ -200,10 +200,9 @@ It returns `tracks` = `{ tracks, deferred, cross_track_overlap, rationale }`:
   never loops (mirrors `next-issue/dependency-queue.md` § Dependency Queue cycle
   handling).
 
-Once approved, `scripts/tracks.sh init` writes the composition to
-`.worktrees/.status/tracks.json` (schema: `schemas/tracks.schema.json`), carrying
-the per-track `autonomy_level` chosen at setup and a per-lane `head` pointer (the
-last-dispatched issue).
+Once approved, `scripts/tracks.sh init` writes it to `.worktrees/.status/tracks.json`
+(schema: `schemas/tracks.schema.json`), with the per-track `autonomy_level` chosen at
+setup and a per-lane `head` pointer (the last-dispatched issue).
 
 **Lane state changes only through `scripts/tracks.sh`** (#1647): never edit the
 file by hand or with jq. Every subcommand, including placing a follow-up and

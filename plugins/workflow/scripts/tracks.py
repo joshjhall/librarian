@@ -21,7 +21,7 @@ import datetime
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import tracks_meta as tm
@@ -62,18 +62,40 @@ class Tool:
         doc.setdefault("rationale", []).append(f"{doc['updated']} tracks.sh {line}")
         ts.save(self.path, doc)
 
-    def meta(self, doc: dict, only: set[int] | None = None) -> tm.Meta:
-        """Metadata for ``only``, or for every lane item and batch member."""
+    def facts(self, numbers: set[int], heads: set[int]) -> tm.Meta:
         if self.args.meta:
             return tm.from_file(Path(self.args.meta))
-        if only is not None:
-            return tm.fetch(self.forge, only, set())
-        wanted: set[int] = set()
+        return tm.fetch(self.forge, numbers, heads)
+
+    def meta(self, doc: dict, extra: Iterable[int] = (), prs: bool = True) -> tm.Meta:
+        """Metadata for every lane item, batch member and ``extra`` issue.
+
+        ``prs`` also reads the files of each in-flight PR.
+        """
+        wanted = set(extra)
         for track in doc["tracks"]:
             for issue in track["issues"]:
                 wanted |= tp.members_of(doc, issue)
         heads = {tp.head(t) for t in doc["tracks"] if t["issues"] and not tp.pending(t)}
-        return tm.fetch(self.forge, wanted, heads)
+        return self.facts(wanted, heads if prs else set())
+
+    def trace(self, doc: dict, meta: tm.Meta, source: int | None) -> None:
+        """Add to ``meta`` each ancestor from ``source`` up to one in a lane.
+
+        A source that merged under an earlier plan is in no lane, so nothing
+        else has read which issue it came from.
+        """
+        seen: set[int] = set()
+        while source is not None and source not in seen:
+            if tp.track_of(doc, source) is not None:
+                return
+            seen.add(source)
+            recorded = str(source) in doc.get("lineage", {})
+            if source not in meta.issues and not recorded and not self.args.meta:
+                found = tm.fetch_source(self.forge, source)
+                if found is not None:
+                    meta.issues[source] = found
+            source = tp.source_of(doc, meta, source)
 
 
 # --- edits -------------------------------------------------------------------
@@ -121,6 +143,14 @@ def _unqueue(doc: dict, issue: int) -> bool:
     return True
 
 
+def _check_order(doc: dict, meta: tm.Meta, issue: int, force: bool) -> list[str]:
+    """Refuse a place that breaks the build order; forced, return the breaks."""
+    broken = tp.broken_order(doc, meta, issue)
+    if broken and not force:
+        raise tp.PlanError("; ".join(broken) + " (--force to do it anyway)")
+    return broken
+
+
 def cmd_place(tool: Tool) -> int:
     args = tool.args
     issue = args.issue
@@ -132,10 +162,7 @@ def cmd_place(tool: Tool) -> int:
         ts.append_seen(tool.dir, issue)
         print(f"result=unchanged\nissue={issue}\nlane={track['lane']}")
         return 0
-    meta = tool.meta(doc, {issue} if explicit else None)
-    if not explicit and not args.meta:
-        extra = tm.fetch(tool.forge, {issue}, set())
-        meta.issues.update(extra.issues)
+    meta = tool.meta(doc, tp.members_of(doc, issue), prs=not explicit)
     if meta.get(issue).closed:
         raise tp.PlanError(f"#{issue} is closed")
     moved = _unqueue(doc, issue)
@@ -146,8 +173,14 @@ def cmd_place(tool: Tool) -> int:
     elif args.lane is not None:
         spot = tp.place_in_lane(doc, issue, args.lane)
     else:
+        tool.trace(doc, meta, args.source or tp.source_of(doc, meta, issue))
         spot = tp.place_after_source(doc, meta, issue, args.source)
     tp.insert(doc, issue, spot)
+    # --after-source has no operator to refuse to, so it reports and goes on.
+    notes = _check_order(doc, meta, issue, args.force or not explicit)
+    if moved:
+        loose = tp.loosens(track, tp.find_lane(doc, spot.lane))
+        notes += [loose] if loose else []
     source = args.source or meta.get(issue).source
     if source is not None and source != issue:
         doc.setdefault("lineage", {}).setdefault(str(issue), source)
@@ -156,6 +189,8 @@ def cmd_place(tool: Tool) -> int:
     ts.append_seen(tool.dir, issue)
     print(f"result={verb}\nissue={issue}\nlane={spot.lane}")
     print(f"position={spot.index}\nreason={spot.why}")
+    for note in notes:
+        print(f"note={note}")
     return 0
 
 
@@ -173,6 +208,10 @@ def cmd_advance(tool: Tool) -> int:
         return 0
     old = tp.head_index(track)
     skipped = track["issues"][old + (0 if tp.pending(track) else 1) : at]
+    if skipped:
+        # An issue closed elsewhere is done, so passing it skips nothing.
+        between = {n for i in skipped for n in tp.members_of(doc, i)}
+        skipped = tp.open_items(doc, tool.facts(between, set()), skipped)
     if at < old and not force:
         raise tp.PlanError(
             f"#{issue} is behind lane {lane}'s head #{tp.head(track)}; going back"
@@ -203,6 +242,7 @@ def cmd_batch(tool: Tool) -> int:
     batches = doc.setdefault("batches", {})
     known = batches.get(str(anchor), [anchor])
     fresh = [m for m in members if m not in known]
+    notes: list[str] = []
     if fresh and anchor not in tp.remaining(home):
         raise tp.PlanError(f"anchor #{anchor} was already dispatched")
     for member in fresh:
@@ -211,9 +251,13 @@ def cmd_batch(tool: Tool) -> int:
         _unqueue(doc, member)
     if fresh:
         batches[str(anchor)] = known + fresh
+        meta = tool.meta(doc, prs=False)
+        notes = _check_order(doc, meta, anchor, args.force)
         tool.commit(doc, f"batch: #{anchor} also resolves {refs(fresh)}")
     print(f"result={'batched' if fresh else 'unchanged'}\nanchor={anchor}")
     print(f"members={refs(batches[str(anchor)])}")
+    for note in notes:
+        print(f"note={note}")
     if args.comment:
         scope = [m for m in batches[str(anchor)] if m != anchor]
         body = (
@@ -443,6 +487,7 @@ def build_parser() -> argparse.ArgumentParser:
     where.add_argument("--after", type=number)
     where.add_argument("--lane", type=count)
     sub.add_argument("--source", type=number)
+    sub.add_argument("--force", action="store_true")
 
     sub = add("advance", cmd_advance, "set a lane's head as dispatched")
     sub.add_argument("lane", type=count)
@@ -453,6 +498,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("anchor", type=number)
     sub.add_argument("members", type=number, nargs="+")
     sub.add_argument("--comment", action="store_true")
+    sub.add_argument("--force", action="store_true")
 
     sub = add("note", cmd_note, "append a rationale line")
     sub.add_argument("text")
@@ -498,7 +544,7 @@ def main(argv: list[str]) -> int:
     tool = Tool(args)
     try:
         if args.writes or getattr(args, "apply", False):
-            with ts.locked(tool.dir):
+            with ts.locked(tool.dir, create=args.command == "init"):
                 return args.run(tool)
         return args.run(tool)
     except tp.PlanError as exc:

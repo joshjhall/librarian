@@ -282,12 +282,68 @@ def test_unsafe_policy_is_blocked_without_a_fallback(bodies, prs, why):
 
 
 @pytest.mark.parametrize(
-    "change", [{"applied": "2026-12-22T00:00:00Z"}, {"on_drain": [2]}, {"issues": [40]}]
+    "change", [{"applied": "2026-12-22T00:00:00Z"}, {"issues": [40]}, {"from": 9}]
 )
 def test_policy_that_does_not_apply_leaves_the_default_rule(change):
     doc = plan([1, 2, 3, 4, 5], [6], policies=[POLICY | change])
     result = balance(doc, meta(), tolerance=0)
     assert result.moves[0].policy is None and lanes(doc)[1] == [6, 4, 5]
+
+
+def test_policy_with_no_such_donor_is_noted():
+    doc = plan([1, 2, 3, 4, 5], [6], policies=[POLICY | {"from": 9}])
+    assert "lane 9 cannot supply lane 1" in balance(doc, meta()).notes[0]
+
+
+def test_default_rule_passes_over_issues_a_waiting_policy_names():
+    # The policy waits for lane 1, but lane 2 drains first.
+    doc = plan([1, 2, 3, 4, 5], [6, 7], [8], policies=[POLICY | {"issues": [5]}])
+    balance(doc, meta(), tolerance=0)
+    assert lanes(doc) == [[1, 2, 5], [6, 7], [8, 3, 4]]
+    doc["tracks"][1]["issues"] = [6]
+    balance(doc, meta())
+    assert lanes(doc)[1] == [6, 5], "the policy still has its issue to move"
+
+
+def test_next_donor_is_tried_when_the_heaviest_cannot_give():
+    doc = plan([1, 2, 3, 4, 5, 6], [10, 11, 12, 13], [20])
+    result = balance(doc, meta({6: "x.sh"}, prs={1: ["d/x.sh"]}), tolerance=0)
+    assert result.moves[0].source == 1
+    assert lanes(doc)[2] == [20, 13]
+    assert "lane 0 has no tail block" in result.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("donor", "target", "moves"),
+    [(2, 4, False), (None, 4, False), (None, 1, True), (3, 3, True), (4, 2, True)],
+)
+@pytest.mark.parametrize("policies", [[], [POLICY]], ids=["default", "policy"])
+def test_work_never_moves_to_a_looser_level(donor, target, moves, policies):
+    doc = plan([1, 2, 3, 4, 5], [6], policies=copy.deepcopy(policies))
+    for track, level in zip(doc["tracks"], (donor, target), strict=True):
+        if level is not None:
+            track["autonomy_level"] = level
+    result = balance(doc, meta())
+    assert bool(result.moves) is moves
+    assert result.blocked is bool(policies and not moves)
+    if not moves:
+        assert any("looser than lane 0's" in n for n in result.notes)
+
+
+@pytest.mark.parametrize(
+    ("bodies", "closed", "broken"),
+    [
+        ({3: "Depends on #4"}, (), ["#3 depends on #4, queued after it"]),
+        ({3: "Depends on #6"}, (), ["#3 depends on #6, in lane 1"]),
+        ({2: "Depends on #3"}, (), ["#2, queued ahead, depends on #3"]),
+        ({7: "Depends on #3"}, (), ["#7, in lane 1, depends on #3"]),
+        ({3: "Depends on #1", 4: "Depends on #3"}, (), []),
+        ({3: "Depends on #4"}, (4,), []),
+    ],
+)
+def test_broken_order(bodies, closed, broken):
+    doc = plan([1, 2, 3, 4], [6, 7])
+    assert tp.broken_order(doc, meta(bodies, closed=closed), 3) == broken
 
 
 # --- suggest-split -----------------------------------------------------------
@@ -327,6 +383,20 @@ def test_split_collision_is_rejected():
     doc = plan([1, 2, 3, 4], [10, 5, 6])
     found = split(doc, meta(SAME, labels=AREA, prs={10: ["ui/app.ts"]}))
     assert "overlaps lane 1's in-flight #10" in found[0].rejected[0]
+
+
+def test_split_leaves_a_waiting_policy_its_issues():
+    doc = plan([1, 2, 3, 4, 5, 6], [7], policies=[POLICY | {"issues": [5]}])
+    found = split(doc, meta(SAME, labels=AREA))
+    assert found[0].rejected == ["#5 is reserved by policy 1"]
+
+
+def test_split_counts_an_unset_level_as_the_strictest():
+    doc = plan([1, 2, 3, 4], [10, 5, 6])
+    doc["tracks"][0]["autonomy_level"] = 4
+    found = split(doc, meta(SAME, labels=AREA))
+    tp.open_lane(doc, found[0])
+    assert doc["tracks"][2]["autonomy_level"] == 1
 
 
 def test_split_that_breaks_a_dependency_is_rejected():
