@@ -145,6 +145,29 @@ test_old_python_is_refused() {
     assert_contains "$OUT" "needs python3 >= 3.11" "and is named"
 }
 
+# The wrapper picks the forge from the remote and passes on the branch prefix.
+test_forge_and_branch_prefix_reach_the_tool() {
+    local lab="$SANDBOX/lab" bin="$SANDBOX/lab-bin" dir="$SANDBOX/lab-status" calls
+    command mkdir -p "$bin" "$dir"
+    in_dir "$SANDBOX" git init -q "$lab"
+    in_dir "$lab" git remote add origin https://gitlab.com/o/r.git
+    printf '%s\n' '{"tracks": [{"lane": 0, "issues": [1], "head": 1}]}' >"$dir/tracks.json"
+    command cat >"$bin/glab" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >>"$SANDBOX/glab.calls"
+case "\$*" in
+*merge_requests*) echo '[]' ;;
+*) echo '[{"iid": 1, "state": "opened", "labels": [], "description": ""}]' ;;
+esac
+STUB
+    command chmod +x "$bin/glab"
+    run_in "$lab" env PATH="$bin:$PATH" GOLEM_BRANCH_PREFIX=work/ \
+        "$TRACKS" --status-dir "$dir" status
+    assert_equals "0" "$RC" "status reads a GitLab remote through glab ($OUT)"
+    calls="$(command cat "$SANDBOX/glab.calls" 2>/dev/null || true)"
+    assert_contains "$calls" "source_branch=work%2F1" "with the configured branch prefix"
+}
+
 # --- docs name no other writer -----------------------------------------------
 
 # Prints FILE:LINE for each markdown block that has tracks.json written by
@@ -220,6 +243,7 @@ run_test test_end_to_end_from_a_linked_worktree "end to end, from a linked workt
 run_test test_status_dir_overrides "status dir: env, flag, and none"
 run_test test_exit_codes "exit codes through the wrapper"
 run_test test_old_python_is_refused "python older than 3.11 is refused"
+run_test test_forge_and_branch_prefix_reach_the_tool "forge and branch prefix reach the tool"
 run_test test_doc_scan_fires "the doc scan flags writers and allows readers"
 run_test test_docs_name_no_other_writer "docs name no other writer"
 

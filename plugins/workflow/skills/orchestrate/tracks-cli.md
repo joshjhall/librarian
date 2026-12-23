@@ -81,7 +81,8 @@ It acts only when a lane has nothing queued. For each drained lane:
    break a dependency or overlap the donor's in-flight PR, the result is
    blocked, with no fallback to the default rule: ask the operator. The
    `blocked_lanes=` line names each such lane, also when another lane got a move;
-   `result=blocked` means there was no move at all.
+   `result=blocked` means there was no move at all. A policy whose issues have all
+   left the donor's queue keeps waiting, and a `note=` line says how to remove it.
 2. **Otherwise it takes the shortest tail block of the heaviest lane** that brings
    the two weights within `--tolerance` (default 4, one medium issue). The donor
    needs more than `--min-items` queued (default 3).

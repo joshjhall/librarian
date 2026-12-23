@@ -303,6 +303,14 @@ def test_policy_that_does_not_apply_leaves_the_default_rule(change):
     assert result.moves[0].policy is None and lanes(doc)[1] == [6, 4, 5]
 
 
+def test_a_policy_with_nothing_left_says_how_to_remove_it():
+    doc = plan([1, 2, 3, 4, 5], [6], policies=[POLICY | {"issues": [4, 40]}])
+    result = balance(doc, meta(closed=(4,)))
+    (note,) = [n for n in result.notes if "nothing left" in n]
+    assert note.endswith("tracks.sh policy rm 1")
+    assert "applied" not in doc["policies"][0]
+
+
 def test_a_policy_for_two_drained_lanes_fires_once():
     doc = plan([1, 2, 3, 4, 5], [6], [7], policies=[POLICY | {"on_drain": [1, 2]}])
     result = balance(doc, meta())

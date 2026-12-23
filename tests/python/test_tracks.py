@@ -156,6 +156,8 @@ def test_missing_plan_and_metadata(plan):
 def test_a_held_lock_refuses_writes_but_not_reads(unchanged):
     with tracks.ts.locked(unchanged.dir):
         assert unchanged.run("note", "x")[0] == 3
+        for command in ("rebalance", "suggest-split"):
+            assert unchanged.run(command, "--apply", "--expect", "x")[0] == 3
         assert unchanged.run("status")[0] == 0
         assert unchanged.run("rebalance")[0] == 0
 
@@ -237,6 +239,25 @@ def test_backups_never_overwrite_each_other(plan, tmp_path, monkeypatch):
     backups = sorted(plan.dir.glob("tracks.json.bak-*"))
     assert [b.name[-7:] for b in backups] == ["000000Z", "0000Z-1", "0000Z-2"]
     assert backups[0].read_bytes() == first
+
+
+def test_a_failed_replace_leaves_the_old_plan_live(unchanged, tmp_path, monkeypatch):
+    composition = tmp_path / "composed.json"
+    composition.write_text('{"tracks": [{"lane": 0, "issues": [7]}]}', "utf-8")
+
+    def full(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tracks.ts.os, "replace", full)
+        rc, _, err = unchanged.run("init", "--from", composition, "--replace")
+    assert rc == 3
+    assert "disk full" in err
+
+    monkeypatch.setattr(tracks, "open", full, raising=False)
+    rc, _, err = unchanged.run("init", "--from", composition, "--replace")
+    assert rc == 3
+    assert "cannot back up" in err
 
 
 def test_init_refuses_a_malformed_composition(unchanged, tmp_path):
@@ -595,6 +616,25 @@ def test_rebalance_proposes_without_writing_then_applies(plan):
     assert "rebalance: #5, #6 lane 0 -> 1" in plan.doc["rationale"][-1]
 
 
+@pytest.mark.parametrize(
+    ("queued", "flags", "result"),
+    [
+        (3, (), "none"),
+        (4, (), "proposed"),
+        (3, ("--min-items", 2), "proposed"),
+        # Small issues weigh 2, so the default tolerance of 4 is two of them.
+        (2, ("--min-items", 0), "none"),
+        (2, ("--min-items", 0, "--tolerance", 3), "proposed"),
+    ],
+)
+def test_rebalance_thresholds(plan, queued, flags, result):
+    drain_lane_1(plan)
+    doc = plan.doc
+    doc["tracks"][0]["issues"] = list(range(1, queued + 2))
+    plan.write(doc)
+    assert plan.run("rebalance", *flags)[1].endswith(f"result={result}\n")
+
+
 def test_rebalance_with_nothing_to_do_does_not_write(unchanged):
     rc, out, _ = unchanged.run("rebalance")
     assert (rc, out) == (0, "note=no lane has drained\nresult=none\n")
@@ -677,6 +717,26 @@ def test_suggest_split_only_writes_with_apply(plan):
     assert "lane=2\nresult=applied" in plan.apply("suggest-split")[1]
     assert plan.lane(2) == {"lane": 2, "dispatched": False, "issues": [4, 5]}
     assert plan.lane(0)["issues"] == [1, 2, 3, 6]
+
+
+@pytest.mark.parametrize(
+    ("efforts", "flags", "result"),
+    [
+        (["small"] * 4, (), "none"),
+        (["small"] * 5, (), "proposed"),
+        (["large", "small", "trivial"], (), "none"),
+        (["large", "medium"], (), "proposed"),
+        (["small"] * 4, ("--min-items", 4), "proposed"),
+        (["small"] * 4, ("--min-weight", 8), "proposed"),
+    ],
+)
+def test_suggest_split_thresholds(plan, efforts, flags, result):
+    alike = {
+        f"i{n}": {"labels": [f"effort/{e}", "component/x"], "body": "plugins/a/x.sh"}
+        for n, e in enumerate(efforts, start=2)
+    }
+    plan.issues(**alike)
+    assert plan.run("suggest-split", *flags)[1].endswith(f"result={result}\n")
 
 
 @pytest.mark.parametrize(

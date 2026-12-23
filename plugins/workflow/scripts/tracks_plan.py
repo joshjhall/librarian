@@ -486,6 +486,11 @@ def _policy_move(
             f"policy {pid}: no longer queued in lane {donor['lane']}: {names}"
         )
     if not block:
+        # It waits until the operator says otherwise: an issue can be re-queued.
+        out.notes.append(
+            f"policy {pid} has nothing left to move; if the rule is finished, run"
+            f" tracks.sh policy rm {pid}"
+        )
         return None
     reasons = blockers(doc, meta, donor, block)
     loose = loosens(donor, target)
