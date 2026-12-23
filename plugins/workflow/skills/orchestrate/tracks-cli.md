@@ -77,9 +77,10 @@ tool checks whether the issue's author can push to the repo (#1657):
 Looser means a higher autonomy level. `--source` does not skip the check. The check
 covers the lane only: a placed issue can still join a waiting batch (§ Batches). When
 a `note=` doubts the author, ask the operator before that issue is dispatched, alone
-or in a batch. On a refusal, ask the operator, then use `--force` or `place --lane`;
-never pass `--force` on your own. With `--meta`, an author counts as trusted only when the
-file says `"author_can_push": true`.
+or in a batch. The plan's `rationale` line for the placement keeps the doubt, so a
+session that did not see the note can still find it. On a refusal, ask the operator,
+then use `--force` or `place --lane`; never pass `--force` on your own. With `--meta`,
+an author counts as trusted only when the file says `"author_can_push": true`.
 
 Dependencies are `Blocked by #N` and `Depends on #N` in the body, inline or as a
 list below the phrase, plus GitHub's native blocked-by links. GitLab links are not

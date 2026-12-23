@@ -370,6 +370,9 @@ def test_only_an_author_who_can_push_picks_a_looser_lane(
         assert plan.path.read_bytes() == before and not plan.seen.exists()
     else:
         assert plan.lane(1)["issues"] == [10, 11, 9]
+        logged = plan.doc["rationale"][-1]
+        assert (said in logged) is doubted
+        assert ("looser than lane 0's L2" in logged) is (levels == (2, 4))
 
 
 @pytest.mark.parametrize(("levels", "rc"), [((2, 4), 1), ((4, 4), 0)])
@@ -386,6 +389,7 @@ def test_a_failed_author_lookup_fails_closed(plan, monkeypatch, levels, rc):
     assert got == rc
     why = "#9's author could not be checked (gh exited 1: HTTP 403)"
     assert (f"refused: {why};" in err) if rc else (f"note={why}\n" in out)
+    assert plan.doc["rationale"][-1].endswith(f"; {why}") is not bool(rc)
 
 
 def test_an_operator_placement_does_not_ask_who_wrote_the_issue(plan):

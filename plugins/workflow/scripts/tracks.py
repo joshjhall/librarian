@@ -205,6 +205,8 @@ def cmd_place(tool: Tool) -> int:
         line += f"; joined batch #{joined} ({why})"
     if left is not None:
         line += f"; left batch #{left}"
+    # In the plan too: a later session dispatches the issue without this output.
+    line += "".join(f"; {why}" for why in vetting)
     tool.commit(doc, line)
     print(f"result={verb}\nissue={issue}\nlane={spot.lane}")
     if joined:
