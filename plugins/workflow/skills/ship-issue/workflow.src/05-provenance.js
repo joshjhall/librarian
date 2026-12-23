@@ -81,7 +81,10 @@
 //     files?:     string[],                // FULL changed-file scope (skill: git diff --name-only origin/main...HEAD)
 //     diff?:      string,                  // FULL precomputed diff for context
 //     prComments?: [{ id, author, path?, line?, body, url? }],  // pr-cycle only
-//     issue?:     { number, title }        // for scope-drift + defer-issue context
+//     issue?:     { number, title, body?, batch? }  // for scope-drift + defer-issue context;
+//                                          // batch: [{ number, title, body }], the other
+//                                          // issues this PR resolves (#1646); with it,
+//                                          // the anchor's own `body` is required too
 //     run?:       string,                  // review-loop run nonce from review-scratch.sh's
 //                                          // `run=` line (#1157), stamped into the result
 //     tokenCeiling?: number,               // opt-in per-cycle output-token ceiling (#553)

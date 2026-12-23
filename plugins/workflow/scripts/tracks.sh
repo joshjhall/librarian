@@ -7,8 +7,8 @@
 #   tracks.sh [--status-dir DIR] [--forge gh|glab] [--meta FILE] <subcommand> …
 #
 # Subcommands: init place advance batch note policy status report
-#   rebalance suggest-split
-# Exit: 0 done or nothing to do  1 refused  2 usage  3 plan or runtime problem
+#   rebalance suggest-split suggest-batches batch-scope check-closed
+# Exit: 0 done or nothing to do  1 refused, or an issue is open  2 usage  3 plan or runtime problem
 #   4 forge problem
 #
 # Python 3.11+ with no bash twin, by design: a second implementation of the

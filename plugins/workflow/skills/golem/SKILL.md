@@ -323,6 +323,10 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   glab issue update {N} --unlabel "status/pr-pending"         # GitLab
   ```
 
+  **A batch golem** (`tracks.sh batch-scope N` names several members) needs the
+  sweep on every member, then the check that each one closed:
+  `next-issue/batch-scope.md` § *After the merge*.
+
   **Prune the orphaned REMOTE branch here too (#653 AC4).** `worktree-rm.sh`
   deletes the worktree and the **local** branch (`git branch -D`); nothing in
   this path touches the remote. On the same parked / L1–L2 paths, ship's own

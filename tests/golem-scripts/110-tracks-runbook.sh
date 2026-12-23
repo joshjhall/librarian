@@ -307,6 +307,25 @@ test_runbook_renders_lane_serially() {
     assert_contains "$RUN_OUT" "serial" "the lane is labelled serial"
 }
 
+# A batch's members are in no lane, so only their anchor's entry can show them.
+test_runbook_names_batch_members() {
+    local sb plan
+    new_sandbox sb
+    plant_tracks "$sb"
+    plan="$sb/.worktrees/.status/tracks.json"
+    command sed 's/"deferred"/"batches": {"77": [77, 80], "44": [44, 81, 82]}, "deferred"/' \
+        "$plan" >"$plan.new"
+    command mv "$plan.new" "$plan"
+    run_runbook "$sb" render --no-staleness
+    assert_exit 0 "$RUN_RC" "a plan with batches renders"
+    assert_contains "$RUN_OUT" "batch: the same golem also resolves #80" \
+        "a lane head names its members"
+    assert_contains "$RUN_OUT" "batch: the same golem also resolves #81, #82" \
+        "and so does a queued anchor"
+    assert_equals "2" "$(command grep -c 'batch:' <<<"$RUN_OUT")" \
+        "an issue outside a batch gets no such line"
+}
+
 # CARRY-THROUGH: rationale, deferred, cross_track_overlap, and the build-order
 # edges all reach the runbook — the context the operator needs to choose WHICH
 # lane to spend on, rather than just starting at lane 0.

@@ -15,103 +15,6 @@ tm = load_tool("plugins/workflow/scripts/tracks_meta.py")
 
 
 @pytest.mark.parametrize(
-    ("body", "source"),
-    [
-        ("Follow-up to #1585.", 1585),
-        ("follow up of #7", 7),
-        ("Deferred from PR #1628 (review cycle 0, finding 1).", 1628),
-        ("Found while shipping #1611 (PR #1613).", 1611),
-        ("Found in the pre-PR review of #1587.", 1587),
-        ("Refs #12", 12),
-        # The clearer phrase wins, wherever it stands.
-        ("Refs #12\nFollow-up to #13", 13),
-        ("Related: #1626, #1058", None),
-        (f"Refs #{'9' * 5000}", None),
-        ("Follow-up of #0\nRefs #0", None),
-        ("It was found. Later #4 broke", None),
-        ("", None),
-    ],
-)
-def test_body_source(body, source):
-    assert tm.body_source(body) == source
-
-
-@pytest.mark.parametrize(
-    ("body", "deps"),
-    [
-        ("Blocked by #1 and #2, #3", {1, 2, 3}),
-        ("depends-on: #4\nDepends on #5", {4, 5}),
-        ("Depends on the weather, see #6", set()),
-        ("Related: #7", set()),
-        ("**Blocked by:** #5", {5}),
-        ("**Depends on**: **#5**, #6", {5, 6}),
-        ("_Blocked by_ #5", {5}),
-        ("## Depends on\n\n- #5\n- [ ] #6 (also #7)\n\nText #8", {5, 6}),
-        ("Blocked by:\r\n* #5\r\n2. #6, #7\r\n- see #8", {5, 6, 7}),
-        ("Blocked by:\n#5", {5}),
-        ("Depends on #5\n- #6 is a sibling", {5}),
-        ("unblocked by #5", set()),
-        ("Depends on:\n- #5\n\n#6 was the first report", {5}),
-        ("Depends on:\n- #5\n\n- #6\n#7", {5, 6, 7}),
-        ("Blocked by:\n- #5 depends on\n- #6\n\nDepends on:\n- #7", {5, 6, 7}),
-        ("Blocked by:\n- #5 depends on #8\n- #6", {5, 6, 8}),
-        ("Depends on:\n- #1,\n- #2,\r\n- #3\n", {1, 2, 3}),
-        ("Depends on:\n- #1,\n  #2\n- #3", {1, 2, 3}),
-        ("Depends on:\n- #1,\n\n#2 was the first report", {1}),
-        ("Depends on:\n- #1,\n  and #2\n- #3", {1, 2, 3}),
-        ("Depends on:\n- #1 and\n  #2\n- #3", {1, 2, 3}),
-        ("Depends on:\n- #1\n  and #2\n- #3", {1, 2, 3}),
-        ("Blocked by #1,\n\n#2 was the first report", {1}),
-        ("Blocked by #1,\r\n\r\n#2 was the first report", {1}),
-        ("Blocked by #1,\n#2 and\n#3\nand #4", {1, 2, 3, 4}),
-        ("Blocked by #1,\n- #2,\n- #3", {1, 2, 3}),
-        ("Blocked by #1 and\n- #2\n- #3", {1, 2, 3}),
-        ("Blocked by #1, and\r\n- #2", {1, 2}),
-        ("**Blocked by #1,**\n- #2", {1, 2}),
-        ("**Blocked by #1 and**\n\n* #2", {1, 2}),
-        ("Blocked by **#1**, **and**\n#2", {1, 2}),
-        ("Blocked by #1 and\n\n#2 was the first report", {1}),
-        ("Blocked by #1 and\n- see #2", {1}),
-        ("**Blocked by #1**\n- #2 is a sibling", {1}),
-        ("Blocked by #1,,\n- #2", {1, 2}),
-        ("Blocked by #1 and see #2", {1}),
-        ("Depends on #0, #5", {5}),
-        (f"Depends on #{'9' * 5000}", set()),
-    ],
-)
-def test_body_deps(body, deps):
-    assert tm.body_deps(body) == deps
-
-
-def test_body_paths():
-    body = (
-        "`plugins/workflow/scripts/ci-wait.sh:12` and/or ci-full-run.sh, "
-        "under tests/golem-scripts/, never plugins/ alone. "
-        "See https://github.com/o/r/blob/main/x.py for v0.23.0."
-    )
-    assert tm.body_paths(body) == {
-        "plugins/workflow/scripts/ci-wait.sh",
-        "ci-full-run.sh",
-        "tests/golem-scripts/",
-    }
-
-
-@pytest.mark.parametrize(
-    ("a", "b", "hit"),
-    [
-        ("x.sh", "dir/x.sh", 1),
-        ("ax.sh", "dir/x.sh", 0),
-        ("a/b/", "a/b/c.py", 1),
-        ("a/b/", "a/bc/c.py", 0),
-        ("a/x.sh", "b/x.sh", 0),
-    ],
-)
-def test_overlap(a, b, hit):
-    assert tm.overlap(frozenset({a}), frozenset({b})) == hit
-    assert tm.overlap(frozenset({b}), frozenset({a})) == hit
-
-
-@pytest.mark.parametrize(
     ("labels", "weight"),
     [
         (["effort/trivial"], 1),
@@ -393,6 +296,134 @@ def test_comment(monkeypatch, forge, argv):
     monkeypatch.setattr(tm, "run", calls.append)
     forge("p").comment(2, "b")
     assert calls == [argv]
+
+
+class FakeComments:
+    """gh answering the comment pages, then each author's permission."""
+
+    def __init__(self, pages, permission=None):
+        self.pages = pages  # oldest page first, as the forge numbers them
+        self.permission = permission or {}
+        self.asked = []
+
+    def __call__(self, argv, partial=False):
+        if argv[2] != "graphql":
+            login = argv[2].split("/")[-2]
+            self.asked.append(login)
+            level = self.permission.get(login)
+            if level is None:
+                raise tm.MetaError(f"gh exited 1: {login} is not a user (HTTP 404)")
+            return json.dumps({"permission": level})
+        cursor = re.search(r'before:"(\d+)"', argv[-1])
+        at = int(cursor[1]) if cursor else len(self.pages) - 1
+        nodes = [
+            {
+                "body": body,
+                "viewerDidAuthor": login == "me",
+                "author": {"login": login} if login else None,
+            }
+            for body, login in self.pages[at]
+        ]
+        info = {"hasPreviousPage": at > 0, "startCursor": str(at - 1)}
+        found = {"issue": {"comments": {"pageInfo": info, "nodes": nodes}}}
+        return json.dumps({"data": {"repository": found}})
+
+
+def wanted(body):
+    return body.startswith("MARK")
+
+
+@pytest.mark.parametrize(
+    ("login", "permission", "trusted"),
+    [
+        ("ann", "admin", True),
+        ("ann", "write", True),
+        # An organization member or a collaborator can be limited to this.
+        ("ann", "read", False),
+        ("ann", "none", False),
+        ("ann", None, False),
+        ("me", None, True),
+        (None, None, False),
+    ],
+)
+def test_github_scope_needs_push_access(monkeypatch, login, permission, trusted):
+    page = [("MARK old", "me"), ("other", "eve"), ("MARK new", login)]
+    fake = FakeComments([page], {login: permission})
+    monkeypatch.setattr(tm, "run", fake)
+    found = tm.GitHub("p").trusted_comment(2, wanted)
+    assert found == ("MARK new" if trusted else "MARK old")
+    assert "eve" not in fake.asked, "only the author of a wanted comment"
+
+
+def test_each_author_is_looked_up_once():
+    asked = []
+
+    def trusted(who):
+        asked.append(who)
+        return who == "ann"
+
+    comments = [(f"MARK {n}", "eve") for n in range(50)] + [("MARK", "ann")]
+    assert tm._newest(comments, wanted, trusted) == "MARK"
+    assert asked == ["eve", "ann"]
+
+
+def test_github_an_unknown_permission_is_loud(monkeypatch):
+    fake = FakeComments([[("MARK", "ann")]])
+
+    def forbidden(argv, partial=False):
+        if argv[2] == "graphql":
+            return fake(argv)
+        raise tm.MetaError("gh exited 1: Must have push access (HTTP 403)")
+
+    monkeypatch.setattr(tm, "run", forbidden)
+    with pytest.raises(tm.MetaError, match="HTTP 403"):
+        tm.GitHub("p").trusted_comment(2, wanted)
+
+
+def test_github_reads_back_to_the_first_comment(monkeypatch):
+    pages = [[("MARK", "me")], [("x", "me")], [("y MARK", "me")]]
+    monkeypatch.setattr(tm, "run", FakeComments(pages))
+    assert tm.GitHub("p").trusted_comment(2, wanted) == "MARK"
+    assert tm.GitHub("p").trusted_comment(2, lambda body: False) is None
+    monkeypatch.setattr(tm, "COMMENT_PAGES", 2)
+    with pytest.raises(tm.MetaError, match="over 200 comments"):
+        tm.GitHub("p").trusted_comment(2, wanted)
+
+
+def fake_notes(monkeypatch, pages, levels, error="404 Not found (HTTP 404)"):
+    """glab answering the note pages, newest first, then each author's level."""
+
+    def fake(argv, partial=False):
+        if "/notes?" in argv[-1]:
+            page = int(argv[-1].rsplit("page=", 1)[1])
+            rows = pages[page - 1]
+            return json.dumps([{"body": b, "author": {"id": n}} for b, n in rows])
+        user = int(argv[-1].rsplit("/", 1)[1])
+        if user not in levels:
+            raise tm.MetaError(f"glab exited 1: {error}")
+        return json.dumps({"access_level": levels[user]})
+
+    monkeypatch.setattr(tm, "run", fake)
+
+
+def test_gitlab_scope_notes_need_a_developer(monkeypatch):
+    page = [(f"MARK {n}", n) for n in (3, 2, 1)]
+    fake_notes(monkeypatch, [page], {1: 30, 2: 20})
+    assert tm.GitLab("p").trusted_comment(2, wanted) == "MARK 1"
+    fake_notes(monkeypatch, [page], {}, "HTTP 502 for user 4041")
+    with pytest.raises(tm.MetaError, match="HTTP 502 for user 4041"):
+        tm.GitLab("p").trusted_comment(2, wanted)
+
+
+def test_gitlab_reads_back_to_the_first_note(monkeypatch):
+    full = [("x", 1)] * 100
+    fake_notes(monkeypatch, [full, [("MARK", 1)]], {1: 40})
+    assert tm.GitLab("p").trusted_comment(2, wanted) == "MARK"
+    fake_notes(monkeypatch, [full, []], {1: 40})
+    assert tm.GitLab("p").trusted_comment(2, wanted) is None
+    monkeypatch.setattr(tm, "COMMENT_PAGES", 1)
+    with pytest.raises(tm.MetaError, match="100 or more notes"):
+        tm.GitLab("p").trusted_comment(2, wanted)
 
 
 def test_github_missing_issue_and_empty_answer(monkeypatch):

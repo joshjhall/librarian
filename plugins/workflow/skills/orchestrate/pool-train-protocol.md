@@ -205,8 +205,8 @@ Once approved, `scripts/tracks.sh init` writes it to `.worktrees/.status/tracks.
 setup and a per-lane `head` pointer (the last-dispatched issue).
 
 **Lane state changes only through `scripts/tracks.sh`** (#1647): never edit the
-file by hand or with jq. Every subcommand, including placing a follow-up and
-recording a batch, is in `tracks-cli.md`.
+file by hand or with jq. Every subcommand is in `tracks-cli.md`. A **batch** is one
+queue entry: dispatch one golem, for its anchor (§ Batches there).
 
 **Lane-aware serial refill.** Once tracks are active, Phase P refill is
 lane-scoped: a freed slot pulls **its own track's next queued issue** rather than
@@ -226,7 +226,8 @@ session drives this by, on each sweep:
      answer: in step 3, omit them from `laneSlots` and lower `pool.size` by one each.
 3. Passing each open lane's **remaining** queue (the issues after `head`, with
    predicted files) as `tracks` and the freed lane indices as `laneSlots` to the
-   `pool` mode call above.
+   `pool` mode call above. Leave batch members out of `backlog`: they are in no lane,
+   so the global fallback would dispatch them a second time.
 4. After dispatching a lane's next issue, recording it as that lane's head:
    `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh advance {lane} {issue}`.
 
@@ -274,7 +275,9 @@ composition into running golems is the four-step **setup flow** from
 4. **Dispatch.** Save the approved composition to a scratch file with `dispatched:
    false` on each lane and its chosen (capped) `autonomy_level`, then write the
    plan with `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh init --from <file>`
-   (`--replace` backs up and supersedes an earlier plan). Then dispatch **one
+   (`--replace` backs up and supersedes an earlier plan). Run `tracks.sh
+   suggest-batches` and get its proposal approved unless every lane is L4
+   (`tracks-cli.md` § Batches). Then dispatch **one
    worktree golem per track head** at that level, running `tracks.sh advance
    {lane} {head}` after each launch (Phase D — `scripts/worktree-new.sh {head}` +
    `scripts/golem-launch.sh launch {head}`, one bare `tmux new-session` per head).
@@ -304,7 +307,7 @@ one is incomplete.
 Step 4 becomes:
 
 1. Write the approved composition with `tracks.sh init --from <file>`, as step 4
-   above does, plus `dispatched: false` at the **top level** (what marks the plan
+   above does (batches included), plus `dispatched: false` at the **top level** (what marks the plan
    as banked) and the composer's `rationale`.
 2. Render the runbook — `${CLAUDE_PLUGIN_ROOT}/scripts/tracks-runbook.sh render`.
    Per lane it emits the **head's** launch command, the lane's remaining issues in
@@ -360,10 +363,7 @@ It flips only the **lane's** flag. The top-level `dispatched: false` records tha
 this plan was banked, not how far it has got, and the re-render guard above keys
 on it: setting it would make the next `--runbook` reshuffle a plan mid-execution.
 
-Keeping the renderer read-only is deliberate: a tool that mutated the plan while
-displaying it could not be run to *look* at a plan without changing it, and the
-whole point of banking one is that the operator stays in control of when
-anything advances.
+The renderer is read-only on purpose: looking at a plan must not change it.
 
 **Non-goals.** No scheduling, throttling, or automatic drip-feed — the point is
 returning control to the human, not automating the pacing. No token estimation:
@@ -385,9 +385,7 @@ with nothing to launch it. The two modes answer opposite questions: dispatch ask
 time". Combining them yields the cost of composing a plan and none of the work.
 An unattended run that wants to bound its burn should dispatch **fewer lanes**,
 which throttles the real dial (concurrent golems) rather than deferring
-everything to a session that will not come. This is a disposition, not an
-enforced guard: nothing in the tooling rejects the combination, so it is on the
-caller not to compose one.
+everything to a session that will not come. Nothing in the tooling enforces this.
 
 ## Phase T — Integration Train
 

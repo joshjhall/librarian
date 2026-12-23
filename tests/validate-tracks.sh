@@ -88,6 +88,12 @@ test_end_to_end_from_a_linked_worktree() {
     assert_contains "$OUT" "position=2" "place puts a follow-up after its source"
     run_in "$LINKED" "$TRACKS" --meta "$META" batch 3 4
     assert_contains "$OUT" "members=#3, #4" "batch records its members"
+    run_in "$LINKED" "$TRACKS" --meta "$META" batch-scope 4
+    assert_contains "$OUT" "anchor=3" "a member's anchor is read from the plan ($OUT)"
+    assert_contains "$OUT" "source=plan" "and the source is named"
+    run_in "$LINKED" "$TRACKS" --meta "$META" check-closed 3
+    assert_equals "1" "$RC" "check-closed fails while a member is open"
+    assert_contains "$OUT" "open=#3, #4" "and names each one"
     local before
     before="$(command cksum <"$PLAN")"
     run_in "$LINKED" "$TRACKS" --meta "$META" rebalance

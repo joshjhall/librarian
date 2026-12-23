@@ -65,6 +65,7 @@ Write using the Write tool:
 | `platform`     | yes      | `github` or `gitlab`                                 |
 | `autonomy_level` | no     | Autonomy level 1–4 per `orchestrate/autonomy-levels.md` (#174) — the sole autonomy field. Set via `--level N`; absent → L1. `severity/critical` caps at L3 |
 | `plan_comment_url` | no   | URL of posted plan comment (L4 plan-auto-passed path only) |
+| `batch`        | no       | Every issue this run resolves, the anchor (`issue`) first; only the anchor if reduced to it. Absent: ship looks the scope up (`batch-scope.md`) |
 | `contexts`     | no       | Domain contexts for this issue                       |
 | `active_loops` | no       | Implementation loops to execute                      |
 | `checkpoint`   | no       | Phase transition checkpoint (see below)              |

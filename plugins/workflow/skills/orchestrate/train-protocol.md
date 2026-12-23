@@ -218,7 +218,8 @@ of it. Leave them open, and report each with the reason.
 
    Then read the PR's state and prune the branch as `ship-issue/merge-step.md`
    § *Merge, then prune* does. The golem's worktree holds the branch, so leave
-   out `--delete-branch`. If the pin is refused, the head moved: start over. If
+   out `--delete-branch`. For a batch (`tracks.sh batch-scope {N}`), then do
+   `next-issue/batch-scope.md` § *After the merge*. If the pin is refused, the head moved: start over. If
    the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
    it, push with the `armed`-chained command in § *Drive the loop* (Phase R never
    pushes), and start over with `--rebased origin/{base}`. Take such PRs **one at

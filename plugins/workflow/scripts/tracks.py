@@ -8,23 +8,24 @@ Every write validates the plan before and after the edit, replaces the file in
 one rename, sets `updated`, and appends one dated `rationale` line. A refused or
 failed command leaves the file as it was.
 
-Exit codes: 0 done, or nothing to do; 1 refused, the plan is unchanged;
-2 usage; 3 tracks.json missing, malformed or unwritable; 4 issue metadata
-unavailable, or a scope comment that did not post.
+Exit codes: 0 done, or nothing to do; 1 refused, the plan is unchanged, or
+`check-closed` found an open issue; 2 usage; 3 tracks.json missing, malformed or
+unwritable; 4 issue metadata unavailable, or a scope comment that did not post.
 """
 
 from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import os
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+import tracks_batch as tb
 import tracks_meta as tm
+import tracks_moves as mv
 import tracks_plan as tp
 import tracks_report as tr
 import tracks_store as ts
@@ -42,19 +43,6 @@ WINDOW_HOURS = 6
 
 def now() -> str:
     return tr.clock().strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def proposal_id(steps: list[tuple]) -> str:
-    """Names one exact set of moves, so --apply can tell it is still that one."""
-    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()[:12]
-
-
-def check_expected(expected: str, steps: list[tuple]) -> None:
-    if expected != proposal_id(steps):
-        raise tp.PlanError(
-            "the proposal changed since it was shown; run without --apply and get"
-            " what it prints approved"
-        )
 
 
 def write_backup(path: Path, stamp: str) -> Path:
@@ -148,33 +136,6 @@ def cmd_init(tool: Tool) -> int:
     return 0
 
 
-def _unqueue(doc: dict, issue: int) -> bool:
-    """Take a queued issue out of its lane so it can be placed again."""
-    track = tp.track_of(doc, issue)
-    if track is None:
-        return False
-    if issue not in track["issues"]:
-        anchor = tp.anchor_of(doc, issue)
-        raise tp.PlanError(f"#{issue} is batched under #{anchor}; move the anchor")
-    if issue not in tp.remaining(track):
-        raise tp.PlanError(f"#{issue} was already dispatched in lane {track['lane']}")
-    if track["issues"] == [issue]:
-        raise tp.PlanError(f"#{issue} is lane {track['lane']}'s only issue")
-    track["issues"].remove(issue)
-    if track.get("head") == issue:
-        # Only a pending lane's head is movable; the next issue takes its place.
-        track["head"] = track["issues"][0]
-    return True
-
-
-def _check_order(doc: dict, meta: tm.Meta, issue: int, force: bool) -> list[str]:
-    """Refuse a place that breaks the build order; forced, return the breaks."""
-    broken = tp.broken_order(doc, meta, issue)
-    if broken and not force:
-        raise tp.PlanError("; ".join(broken) + " (--force to do it anyway)")
-    return broken
-
-
 def cmd_place(tool: Tool) -> int:
     args = tool.args
     issue = args.issue
@@ -189,7 +150,8 @@ def cmd_place(tool: Tool) -> int:
     meta = tool.meta(doc, tp.members_of(doc, issue), prs=not explicit)
     if meta.get(issue).closed:
         raise tp.PlanError(f"#{issue} is closed")
-    moved = _unqueue(doc, issue)
+    left = tb.leave(doc, issue)
+    moved = left is not None or mv.unqueue(doc, issue)
     if args.after is not None:
         if args.after == issue:
             raise tp.PlanError(f"#{issue} cannot be placed after itself")
@@ -200,8 +162,12 @@ def cmd_place(tool: Tool) -> int:
         tool.trace(doc, meta, args.source or tp.source_of(doc, meta, issue))
         spot = tp.place_after_source(doc, meta, issue, args.source)
     tp.insert(doc, issue, spot)
+    joined, why = 0, ""
+    if not explicit:
+        doc, joined, why = tb.offer(tool, doc, meta, issue)
     # --after-source has no operator to refuse to, so it reports and goes on.
-    notes = _check_order(doc, meta, issue, args.force or not explicit)
+    notes = mv.check_order(doc, meta, joined or issue, args.force or not explicit)
+    notes += [why] if why and not joined else []
     loose = None
     if moved:
         tp.prune_edges(track)
@@ -209,21 +175,38 @@ def cmd_place(tool: Tool) -> int:
     elif not explicit:
         loose = tp.unvetted_level(doc, spot.lane)
     notes += [loose] if loose else []
+    if left is not None and left not in tp.remaining(track):
+        notes.append(f"batch #{left} was dispatched; check that its golem dropped it")
+    changed = joined or left
+    again = f"`tracks.sh batch {changed} --comment`"
+    if changed and not args.comment:
+        notes.append(f"a scope comment on #{changed} is out of date; run {again}")
     source = args.source or meta.get(issue).source
     if source is not None and source != issue:
         doc.setdefault("lineage", {}).setdefault(str(issue), source)
     verb = "moved" if moved else "placed"
-    tool.commit(doc, f"place: #{issue} {verb} on lane {spot.lane} ({spot.why})")
+    line = f"place: #{issue} {verb} on lane {spot.lane} ({spot.why})"
+    if joined:
+        line += f"; joined batch #{joined} ({why})"
+    if left is not None:
+        line += f"; left batch #{left}"
+    tool.commit(doc, line)
     print(f"result={verb}\nissue={issue}\nlane={spot.lane}")
-    print(f"position={spot.index}\nreason={spot.why}")
+    if joined:
+        print(f"batch={refs(tb.scope_of(doc, joined))}\nreason={why}")
+    else:
+        print(f"position={spot.index}\nreason={spot.why}")
     for note in notes:
         print(f"note={note}")
     try:
         ts.append_seen(tool.dir, issue)
     except ts.StoreError as exc:
-        raise ts.StoreError(
-            f"#{issue} is placed, but .followup-seen was not updated: {exc}"
-        ) from exc
+        text = f"#{issue} is placed, but .followup-seen was not updated: {exc}"
+        if changed and args.comment:
+            text += f". The scope comment was not posted either; run {again}"
+        raise ts.StoreError(text) from exc
+    if changed and args.comment:
+        tb.post_scope(tool, doc, changed)
     return 0
 
 
@@ -240,6 +223,7 @@ def cmd_advance(tool: Tool) -> int:
         print(f"result=unchanged\nlane={lane}\nhead={issue}")
         return 0
     old = tp.head_index(track)
+    left = None if tp.pending(track) else tp.head(track)
     skipped = track["issues"][old + (0 if tp.pending(track) else 1) : at]
     if skipped:
         # An issue closed elsewhere is done, so passing it skips nothing.
@@ -260,59 +244,9 @@ def cmd_advance(tool: Tool) -> int:
     note = f" (forced, skipping {refs(skipped)})" if skipped else ""
     tool.commit(doc, f"advance: lane {lane} head -> #{issue}{note}")
     print(f"result=advanced\nlane={lane}\nhead={issue}\nskipped={refs(skipped)}")
-    return 0
-
-
-def cmd_batch(tool: Tool) -> int:
-    anchor, args = tool.args.anchor, tool.args
-    members = [m for m in dict.fromkeys(args.members) if m != anchor]
-    if not members:
-        raise tp.PlanError("a batch needs a member besides its anchor")
-    doc = tool.load()
-    home = next((t for t in doc["tracks"] if anchor in t["issues"]), None)
-    if home is None:
-        raise tp.PlanError(f"anchor #{anchor} is in no lane; place it first")
-    batches = doc.setdefault("batches", {})
-    known = batches.get(str(anchor), [anchor])
-    fresh = [m for m in members if m not in known]
-    notes: list[str] = []
-    if fresh and anchor not in tp.remaining(home):
-        raise tp.PlanError(f"anchor #{anchor} was already dispatched")
-    for member in fresh:
-        if str(member) in batches or tp.anchor_of(doc, member) != member:
-            raise tp.PlanError(f"#{member} is already in another batch")
-        left = tp.track_of(doc, member)
-        if _unqueue(doc, member):
-            tp.prune_edges(left)
-            loose = tp.loosens(left, home)
-            notes += [f"#{member}: {loose}"] if loose else []
-    if fresh:
-        batches[str(anchor)] = known + fresh
-        meta = tool.meta(doc, prs=False)
-        done = [i for i in (anchor, *fresh) if meta.get(i).closed]
-        if done:
-            raise tp.PlanError(f"{refs(done)} closed already; batch only open issues")
-        notes += _check_order(doc, meta, anchor, args.force)
-        tool.commit(doc, f"batch: #{anchor} also resolves {refs(fresh)}")
-    print(f"result={'batched' if fresh else 'unchanged'}\nanchor={anchor}")
-    print(f"members={refs(batches[str(anchor)])}")
-    for note in notes:
+    note = tb.left_open(tool, doc, left)
+    if note:
         print(f"note={note}")
-    if args.comment:
-        scope = [m for m in batches[str(anchor)] if m != anchor]
-        body = (
-            f"**Batch scope:** the golem for #{anchor} also resolves {refs(scope)}"
-            " in the same PR. Cover each issue's acceptance criteria, and give"
-            " each its own closing line in the PR body."
-        )
-        try:
-            tool.forge.comment(anchor, body)
-        except tm.MetaError as exc:
-            raise tm.MetaError(
-                f"the batch is recorded, but the comment did not post ({exc});"
-                " run the same command again to retry"
-            ) from exc
-        print("comment=posted")
     return 0
 
 
@@ -397,9 +331,9 @@ def cmd_rebalance(tool: Tool) -> int:
     if outcome.blocked:
         print(f"blocked_lanes={','.join(str(n) for n in outcome.blocked)}")
     if steps:
-        print(f"proposal={proposal_id(steps)}")
+        print(f"proposal={mv.proposal_id(steps)}")
     if tool.args.apply:
-        check_expected(tool.args.expect, steps)
+        mv.check_expected(tool.args.expect, steps)
         moves = "; ".join(
             f"{refs(s.issues)} lane {s.source} -> {s.to} ({s.why})"
             for s in outcome.moves
@@ -425,14 +359,14 @@ def cmd_suggest_split(tool: Tool) -> int:
     good = [s for s in found if not s.rejected]
     steps = [(s.issues, "split") for s in good[:1]]
     if args.apply:
-        check_expected(args.expect, steps)
+        mv.check_expected(args.expect, steps)
     if not good:
         print("result=none")
         return 0
     best = good[0]
     print(f"split={refs(best.issues)}")
     print(f"weight={best.weight}\ncomponents={','.join(best.components) or '-'}")
-    print(f"proposal={proposal_id(steps)}")
+    print(f"proposal={mv.proposal_id(steps)}")
     if not args.apply:
         print("result=proposed")
         return 0
@@ -497,17 +431,14 @@ def build_parser() -> argparse.ArgumentParser:
     where.add_argument("--lane", type=count)
     sub.add_argument("--source", type=number)
     sub.add_argument("--force", action="store_true")
+    sub.add_argument("--comment", action="store_true", help="when it changes a batch")
 
     sub = add("advance", cmd_advance, "set a lane's head as dispatched")
     sub.add_argument("lane", type=count)
     sub.add_argument("issue", type=number)
     sub.add_argument("--force", action="store_true")
 
-    sub = add("batch", cmd_batch, "let one golem resolve several issues")
-    sub.add_argument("anchor", type=number)
-    sub.add_argument("members", type=number, nargs="+")
-    sub.add_argument("--comment", action="store_true")
-    sub.add_argument("--force", action="store_true")
+    tb.add_parsers(add, number, count)
 
     sub = add("note", cmd_note, "append a rationale line")
     sub.add_argument("text")
@@ -557,6 +488,7 @@ def main(argv: list[str]) -> int:
             parser.error("--source goes with --after-source")
         if hasattr(args, "apply") and args.apply != (args.expect is not None):
             parser.error("--apply and --expect ID (the proposal= line) go together")
+        tb.check_args(parser, args)
     except SystemExit as exc:
         return int(exc.code or 0)
     tool = Tool(args)

@@ -54,7 +54,8 @@ behavior is noted inline per check; environment variables referenced here
    warning as a note for the completion summary and proceed.
 
 1. **Check for plan drift** (optional) — fetch the issue body and check for
-   "Affected Files" or "Acceptance Criteria" sections. If either exists,
+   "Affected Files" or "Acceptance Criteria" sections. For a batch (`batch` in the
+   state file), do this for every member and name the member in each finding. If either exists,
    run drift analysis (see `drift-detect` skill for full workflow):
 
    - Compare planned files from the issue against actual files from

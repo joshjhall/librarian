@@ -1,0 +1,52 @@
+"""tracks_moves — what every tracks.sh command that moves queued issues shares.
+
+A proposal's id, taking an issue out of its lane, and the build-order check.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+import tracks_meta as tm
+import tracks_plan as tp
+
+
+def proposal_id(steps: list[tuple]) -> str:
+    """Names one exact set of moves, so --apply can tell it is still that one."""
+    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()[:12]
+
+
+def check_expected(expected: str, steps: list[tuple]) -> None:
+    if expected != proposal_id(steps):
+        raise tp.PlanError(
+            "the proposal changed since it was shown; run without --apply and get"
+            " what it prints approved"
+        )
+
+
+def unqueue(doc: dict, issue: int) -> bool:
+    """Take a queued issue out of its lane so it can be placed again."""
+    track = tp.track_of(doc, issue)
+    if track is None:
+        return False
+    if issue not in track["issues"]:
+        anchor = tp.anchor_of(doc, issue)
+        raise tp.PlanError(f"#{issue} is batched under #{anchor}; move the anchor")
+    if issue not in tp.remaining(track):
+        raise tp.PlanError(f"#{issue} was already dispatched in lane {track['lane']}")
+    if track["issues"] == [issue]:
+        raise tp.PlanError(f"#{issue} is lane {track['lane']}'s only issue")
+    track["issues"].remove(issue)
+    if track.get("head") == issue:
+        # Only a pending lane's head is movable; the next issue takes its place.
+        track["head"] = track["issues"][0]
+    return True
+
+
+def check_order(doc: dict, meta: tm.Meta, issue: int, force: bool) -> list[str]:
+    """Refuse a place that breaks the build order; forced, return the breaks."""
+    broken = tp.broken_order(doc, meta, issue)
+    if broken and not force:
+        raise tp.PlanError("; ".join(broken) + " (--force to do it anyway)")
+    return broken

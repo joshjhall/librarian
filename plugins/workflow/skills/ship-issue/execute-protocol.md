@@ -26,6 +26,10 @@ procedure in one file instead of breaking mid-sequence across two.
 
    - If already on a feature branch, stay on it
 
+1. **Batch?** If the state file's `batch` names several issues (SKILL.md Step 1
+   fills it in), load `next-issue/batch-scope.md` first: each `Closes #{N}`, label
+   change and issue comment below applies to **every** member.
+
 1. **Stage and commit**. The commit message MUST include `Closes #{N}` in
    the body:
 
@@ -245,7 +249,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      `scripts/seed-worktree-trust.sh` use. Do **not** reuse it to decide
      `--delete-branch` above: that is a question about the branch, not the
      caller (#653).
-     d. Delete the state file (`.claude/memory/tmp/next-issue-{N}.json`)
+     d. **Batch only:** check that every member closed (`batch-scope.md` § *After the
+     merge*), then delete the state file (`.claude/memory/tmp/next-issue-{N}.json`)
      e. Show the PR URL, then **exit** — skip the L1–L2 labeling/comment steps
      below and Step 5.
 
@@ -333,6 +338,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    does it for you on a golem run; finishing by hand means
    `gh issue edit {N} --remove-label "status/pr-pending"`
    (GitLab: `glab issue update {N} --unlabel "status/pr-pending"`).
+   {batch only: do that for every member, then run
+   `tracks.sh check-closed {N} --wait 60`, which names any still open}
    ```
 
    Then STOP — do not proceed to Step 5.
@@ -359,6 +366,8 @@ Proceed with the steps below only when the review ran and came back `clean`.
 1. Ensure on `main` (or warn if on a different branch and confirm)
 
 1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
+   — for a batch, in the state file's `batch`, one such line and each label change
+   and comment below **per member** (`next-issue/batch-scope.md`)
 
 1. **Verify** the commit message includes `Closes #{N}`
 
@@ -377,6 +386,9 @@ Proceed with the steps below only when the review ran and came back `clean`.
    - GitHub: `gh issue edit {N} --remove-label "status/in-progress"`
    - GitLab: `glab issue update {N} --unlabel "status/in-progress"`
 
+1. **Batch only:** check that every member closed (`batch-scope.md` § *After the
+   merge*; here the push is the merge)
+
 1. **Delete state file** (remove `.claude/memory/tmp/next-issue-{N}.json`;
    the `Closes` keyword auto-closes the issue on push)
 
@@ -385,6 +397,8 @@ Proceed with the steps below only when the review ran and came back `clean`.
 ## Option 3 — Commit only (no push)
 
 1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
+   — for a batch, in the state file's `batch`, one such line and each label change
+   and comment below **per member** (`next-issue/batch-scope.md`)
 
 1. **Verify** the commit message includes `Closes #{N}`
 

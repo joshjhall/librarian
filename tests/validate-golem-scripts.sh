@@ -834,6 +834,7 @@ run_fragment_test test_runbook_head_command_matches_golem_launch_print "tracks-r
 run_fragment_test test_runbook_lane_takes_plan_owner "tracks-runbook: a lane launched from a banked plan is stamped with the plan's owner, lane beats plan (#1360)"
 run_fragment_test test_runbook_threads_per_lane_level "tracks-runbook: each lane's own autonomy_level reaches its command (#673)"
 run_fragment_test test_runbook_renders_lane_serially "tracks-runbook: only the lane head is runnable; the rest queue behind it (#673)"
+run_fragment_test test_runbook_names_batch_members "tracks-runbook: an anchor names its batch members (#1646)"
 run_fragment_test test_runbook_carries_composition_context "tracks-runbook: rationale/deferred/overlap/deps_honored reach the runbook (#673)"
 run_fragment_test test_runbook_partial_execution_stable "tracks-runbook: a partially-executed plan renders correctly (#673)"
 run_fragment_test test_runbook_absent_dispatched_reads_as_dispatched "tracks-runbook: an absent dispatched reads as dispatched at BOTH levels (#673)"

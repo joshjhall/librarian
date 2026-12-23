@@ -23,57 +23,36 @@ or a missed dependency would move the wrong work.
 from __future__ import annotations
 
 import datetime
+import functools
 import json
 import re
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote
+
+from tracks_body import body_deps, body_paths, body_source
 
 # Measured: 122 issues answer in 0.9 s, as one query of about 20 KB.
 GITHUB_CHUNK = 200
 # GitLab caps per_page at 100.
 GITLAB_CHUNK = 50
 CALL_TIMEOUT = 60
+# Who may set a golem's scope in a comment: those who can push. GitHub reports
+# `maintain` as write and `triage` as read.
+GITHUB_PUSH = ("admin", "write")
+GITLAB_DEVELOPER = 30
+# Pages of 100 comments to read before giving up.
+COMMENT_PAGES = 50
+# A comment's author as the forge names one, and a test of a comment's body.
+Author = int | str | None
+Wanted = Callable[[str], bool]
 
 EFFORT_WEIGHT = {"trivial": 1, "small": 2, "medium": 4, "large": 8}
 SEVERITIES = ("critical", "high", "medium", "low")
 # An unlabelled issue counts as medium, so unknown work is not read as free.
 DEFAULT_WEIGHT = EFFORT_WEIGHT["medium"]
-
-# No #0, and at most 9 digits: neither is an issue, and int() refuses a huge run.
-_REF = r"#([1-9]\d{0,8})\b"
-# Emphasis and a colon may follow the phrase: `**Blocked by:** #5`.
-_DEP = re.compile(r"(?<![^\W_])(?:blocked[ -]by|depends[ -]on)[*_: \t]*", re.I)
-# References joined by commas and `and`, which may sit on either side of a line break.
-_DEP_RUN = re.compile(r"(?:[ \t*_]|,\s*|\s*\band\b\s*(?=[*_]*#\d)|#\d{1,9}\b)*", re.I)
-_PARAGRAPH_END = re.compile(r"\n[ \t\r]*\n")
-_BULLET = r"(?:(?:[-*+]|\d+[.)])[ \t]+)"
-_BOX = r"(?:\[[ xX]\][ \t]+)?(?=[*_]*#\d)"
-# The first line under the phrase, and each line after it. Past a blank line only a
-# bullet continues the list: `#2 was the first report` there is a new paragraph.
-_DEP_ITEM = re.compile(rf"\s*{_BULLET}?{_BOX}")
-_DEP_NEXT = re.compile(
-    rf"(?:\n[ \t]*(?:{_BULLET}|and[ \t]+)?|\s*{_BULLET}){_BOX}", re.I
-)
-# What leaves an inline run open, so that the lines below continue it: a trailing
-# comma, `and`, or both, with or without closing emphasis around them.
-_DEP_OPEN = re.compile(r"[*_ \t]*(?:,[,*_ \t\r]*(?:and\b)?|and\b)[*_ \t\r]*", re.I)
-# In order of how clearly the phrase names a source. `Refs` is last because it is
-# also used for loose cross-references.
-_SOURCE = [
-    re.compile(r"\bfollow-?\s?up\s+(?:of|to|from)\s+(?:PR\s+)?" + _REF, re.I),
-    re.compile(r"\bdeferred\s+from\s+(?:PR\s+)?" + _REF, re.I),
-    re.compile(r"\bfound\s+(?:in|on|by|while|during)\b[^.\n#]{0,60}" + _REF, re.I),
-    re.compile(r"\brefs:?\s+(?:PR\s+)?" + _REF, re.I),
-]
-# Bounded and anchored, so one long word is not rescanned from each letter.
-_URL = re.compile(r"\b\w{1,32}://\S+")
-_EXT = "sh|py|js|mjs|cjs|ts|tsx|jsx|md|yml|yaml|json|jsonl|toml|css|html|rs|go|rb|swift"
-_PATH = re.compile(
-    rf"(?<![\w./-])(?:[\w.-]+/)+(?:[\w.-]*\w)?|(?<![\w./-])[\w.-]*\w\.(?:{_EXT})\b"
-)
 
 
 class MetaError(Exception):
@@ -140,58 +119,6 @@ def parse_time(text: str | None) -> datetime.datetime | None:
     return found if found.tzinfo else found.replace(tzinfo=datetime.UTC)
 
 
-def body_paths(body: str) -> frozenset[str]:
-    """Repo paths the body names: `dir/`, `dir/file`, or a bare `file.ext`."""
-    found = set()
-    for token in _PATH.findall(_URL.sub(" ", body)):
-        token = token.removeprefix("./")
-        # Prose such as `and/or` is not a path: require a file extension, or a
-        # trailing slash marking a directory.
-        # `plugins/` alone would overlap nearly every issue, so a directory needs
-        # two levels to say anything.
-        deep = token.endswith("/") and token.count("/") > 1
-        if deep or re.search(rf"\.(?:{_EXT})$", token):
-            found.add(token)
-    return frozenset(found)
-
-
-def body_deps(body: str) -> frozenset[int]:
-    """Issues named after "Blocked by" or "Depends on", inline or as a list."""
-    found: set[int] = set()
-    listed = 0  # where the last list ended; a phrase before it is inside that list
-    for phrase in _DEP.finditer(body):
-        stop = _PARAGRAPH_END.search(body, phrase.end())
-        run = _DEP_RUN.match(body, phrase.end(), stop.start() if stop else len(body))
-        found.update(int(n) for n in re.findall(_REF, run[0]))
-        if phrase.start() < listed:
-            continue
-        refs = run[0].rstrip(", \t\r\n*_")
-        is_open = _DEP_OPEN.match(body, run.start() + len(refs))
-        if is_open:  # `Depends on #1,` or `Depends on #1 and`, then bullets
-            item = _DEP_NEXT.match(body, is_open.end())
-        elif "#" not in refs and body[run.end() : run.end() + 1] in ("\n", "\r"):
-            item = _DEP_ITEM.match(body, run.end())
-        else:
-            continue
-        while item:
-            # An item is one line: a run past a trailing comma would eat the next
-            # item. The rest of the line may mention other issues in passing.
-            end = body.find("\n", item.end())
-            listed = end if end >= 0 else len(body)
-            run = _DEP_RUN.match(body, item.end(), listed)
-            found.update(int(n) for n in re.findall(_REF, run[0]))
-            item = _DEP_NEXT.match(body, end) if end >= 0 else None
-    return frozenset(found)
-
-
-def body_source(body: str) -> int | None:
-    for pattern in _SOURCE:
-        match = pattern.search(body)
-        if match:
-            return int(match.group(1))
-    return None
-
-
 def make_issue(
     number: int,
     state: str,
@@ -214,24 +141,6 @@ def make_issue(
         created=parse_time(times[0]),
         closed_at=parse_time(times[1]),
     )
-
-
-def _same(a: str, b: str) -> bool:
-    if a == b:
-        return True
-    short, long = sorted((a, b), key=len)
-    if short.endswith("/"):
-        return long.startswith(short) or f"/{short}" in f"/{long}"
-    return long.endswith(f"/{short}")
-
-
-def overlap(a: frozenset[str], b: frozenset[str]) -> int:
-    """How many of ``a``'s paths touch ``b``.
-
-    A body often names a file without its directory, so `x.sh` matches
-    `dir/x.sh`, and `dir/` matches everything below it.
-    """
-    return sum(1 for p in a if any(_same(p, q) for q in b))
 
 
 def from_file(path: Path) -> Meta:
@@ -280,6 +189,31 @@ def call_json(argv: list[str], partial: bool = False) -> object:
         return json.loads(out)
     except ValueError as exc:
         raise MetaError(f"{argv[0]} did not answer with JSON: {out[:200]}") from exc
+
+
+def _member(argv: list[str]) -> dict | None:
+    """The forge's record of one member, or None when it knows no such member."""
+    try:
+        return call_json(argv)
+    except MetaError as exc:
+        # Not a member at all is an answer; any other failure is not.
+        if re.search(r"\b404 not found|\bHTTP 404\b", str(exc), re.I):
+            return None
+        raise
+
+
+def _newest(
+    comments: Iterable[tuple[str, Author]],
+    wanted: Wanted,
+    trusted: Callable[[Author], bool],
+) -> str | None:
+    """The first ``wanted`` comment by a trusted author.
+
+    Only the author of a wanted one is looked up, and only once: each lookup
+    costs a call, and anyone can post many wanted comments on a public issue.
+    """
+    vetted = functools.cache(trusted)
+    return next((b for b, who in comments if wanted(b) and vetted(who)), None)
 
 
 class GitHub:
@@ -403,6 +337,41 @@ class GitHub:
                     found[n] = issue
         return found
 
+    def trusted_comment(self, number: int, wanted: Wanted) -> str | None:
+        """The newest ``wanted`` comment by someone who can push here, or None.
+
+        Anyone can comment on a public issue, so nobody else's may set scope.
+        """
+        return _newest(self._comments(number), wanted, self._can_push)
+
+    def _comments(self, number: int) -> Iterator[tuple[str, str | None]]:
+        """(body, author) newest first; the author is None for our own comment."""
+        before = ""
+        for _ in range(COMMENT_PAGES):
+            repo = self.query(
+                f"issue(number:{number}){{comments(last:100{before}){{"
+                "pageInfo{hasPreviousPage startCursor}"
+                " nodes{body viewerDidAuthor author{login}}}}"
+            )
+            comments = repo["issue"]["comments"]
+            for node in reversed(comments["nodes"]):
+                # A deleted account has no author, and can push nowhere.
+                login = (node["author"] or {"login": ""})["login"]
+                yield node["body"], None if node["viewerDidAuthor"] else login
+            if not comments["pageInfo"]["hasPreviousPage"]:
+                return
+            before = f",before:{json.dumps(comments['pageInfo']['startCursor'])}"
+        raise MetaError(f"#{number} has over {COMMENT_PAGES * 100} comments")
+
+    def _can_push(self, login: str | None) -> bool:
+        if login is None:
+            return True
+        if not login:
+            return False
+        path = f"repos/{{owner}}/{{repo}}/collaborators/{quote(login, safe='')}"
+        row = _member(["gh", "api", f"{path}/permission"])
+        return row is not None and row["permission"] in GITHUB_PUSH
+
     def comment(self, number: int, body: str) -> None:
         run(["gh", "issue", "comment", str(number), "--body", body])
 
@@ -478,6 +447,25 @@ class GitLab:
     def pr_issues(self, numbers: list[int]) -> dict[int, int]:
         # GitLab numbers issues and MRs separately, so `#N` is always an issue.
         return {}
+
+    def trusted_comment(self, number: int, wanted: Wanted) -> str | None:
+        """As on GitHub: the newest ``wanted`` note by a developer or above."""
+        return _newest(self._comments(number), wanted, self._is_developer)
+
+    def _comments(self, number: int) -> Iterator[tuple[str, int]]:
+        path = f"projects/:id/issues/{number}/notes?per_page=100"
+        for page in range(1, COMMENT_PAGES + 1):
+            order = f"sort=desc&order_by=created_at&page={page}"
+            rows = call_json(["glab", "api", f"{path}&{order}"])
+            for row in rows:
+                yield row["body"], row["author"]["id"]
+            if len(rows) < 100:
+                return
+        raise MetaError(f"#{number} has {COMMENT_PAGES * 100} or more notes")
+
+    def _is_developer(self, user: int) -> bool:
+        row = _member(["glab", "api", f"projects/:id/members/all/{user}"])
+        return row is not None and row["access_level"] >= GITLAB_DEVELOPER
 
     def comment(self, number: int, body: str) -> None:
         run(["glab", "issue", "note", str(number), "--message", body])
