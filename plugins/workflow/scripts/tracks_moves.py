@@ -1,6 +1,7 @@
 """tracks_moves — what every tracks.sh command that moves queued issues shares.
 
-A proposal's id, taking an issue out of its lane, and the build-order check.
+A proposal's id, taking an issue out of its lane, and the build-order and author
+checks.
 """
 
 from __future__ import annotations
@@ -50,3 +51,14 @@ def check_order(doc: dict, meta: tm.Meta, issue: int, force: bool) -> list[str]:
     if broken and not force:
         raise tp.PlanError("; ".join(broken) + " (--force to do it anyway)")
     return broken
+
+
+def check_author(doubt: str | None, loose: str | None, force: bool) -> list[str]:
+    """Refuse a lane that the text of an author we do not trust made looser.
+
+    ``doubt`` is why the author is not trusted, and ``loose`` why the lane needs a
+    look; None when there is no such reason. Returns what to tell the operator.
+    """
+    if doubt and loose and not force:
+        raise tp.PlanError(f"{doubt}; {loose} (--force to do it anyway)")
+    return [why for why in (doubt, loose) if why]

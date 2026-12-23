@@ -27,6 +27,7 @@ import tracks_batch as tb
 import tracks_meta as tm
 import tracks_moves as mv
 import tracks_plan as tp
+import tracks_rebalance as rb
 import tracks_report as tr
 import tracks_store as ts
 from tracks_render import refs
@@ -114,6 +115,20 @@ class Tool:
                     meta.issues[source] = found
             source = tp.source_of(doc, meta, source)
 
+    def distrust(self, meta: tm.Meta, issue: int) -> str | None:
+        """Why the issue's author may not pick its lane, or None when they may."""
+        if self.args.meta:
+            if meta.get(issue).author_can_push:
+                return None
+            return f"--meta does not say that #{issue}'s author can push here"
+        try:
+            who, can_push = tm.issue_author(self.forge, issue)
+        except tm.MetaError as exc:
+            # Not knowing the author is not trusting them. One line, for `note=`.
+            why = " ".join(str(exc).split())
+            return f"#{issue}'s author could not be checked ({why})"
+        return None if can_push else f"#{issue}'s author, {who}, cannot push here"
+
 
 # --- edits -------------------------------------------------------------------
 
@@ -162,19 +177,19 @@ def cmd_place(tool: Tool) -> int:
         tool.trace(doc, meta, args.source or tp.source_of(doc, meta, issue))
         spot = tp.place_after_source(doc, meta, issue, args.source)
     tp.insert(doc, issue, spot)
-    joined, why = 0, ""
+    joined, why, vetting = 0, "", []
     if not explicit:
+        loose = tp.unvetted_level(doc, spot.lane)
+        vetting = mv.check_author(tool.distrust(meta, issue), loose, args.force)
         doc, joined, why = tb.offer(tool, doc, meta, issue)
-    # --after-source has no operator to refuse to, so it reports and goes on.
+    # --after-source has no operator to ask about the order, so it reports and goes on.
     notes = mv.check_order(doc, meta, joined or issue, args.force or not explicit)
     notes += [why] if why and not joined else []
-    loose = None
+    notes += vetting
     if moved:
         tp.prune_edges(track)
         loose = tp.loosens(track, tp.find_lane(doc, spot.lane))
-    elif not explicit:
-        loose = tp.unvetted_level(doc, spot.lane)
-    notes += [loose] if loose else []
+        notes += [loose] if loose else []
     if left is not None and left not in tp.remaining(track):
         notes.append(f"batch #{left} was dispatched; check that its golem dropped it")
     changed = joined or left
@@ -190,6 +205,8 @@ def cmd_place(tool: Tool) -> int:
         line += f"; joined batch #{joined} ({why})"
     if left is not None:
         line += f"; left batch #{left}"
+    # In the plan too: a later session dispatches the issue without this output.
+    line += "".join(f"; {why}" for why in vetting)
     tool.commit(doc, line)
     print(f"result={verb}\nissue={issue}\nlane={spot.lane}")
     if joined:
@@ -317,7 +334,7 @@ def cmd_rebalance(tool: Tool) -> int:
     doc = tool.load()
     meta = tool.meta(doc)
     plan = copy.deepcopy(doc)
-    outcome = tp.rebalance(plan, meta, tool.args.min_items, tool.args.tolerance)
+    outcome = rb.rebalance(plan, meta, tool.args.min_items, tool.args.tolerance)
     steps = [(s.issues, s.source, s.to) for s in outcome.moves]
     for note in outcome.notes:
         print(f"note={note}")
@@ -351,7 +368,7 @@ def cmd_suggest_split(tool: Tool) -> int:
     doc = tool.load()
     meta = tool.meta(doc)
     args = tool.args
-    found = tp.suggest_split(doc, meta, args.min_items, args.min_weight)
+    found = rb.suggest_split(doc, meta, args.min_items, args.min_weight)
     for split in found:
         if split.rejected:
             why = "; ".join(split.rejected)
@@ -370,7 +387,7 @@ def cmd_suggest_split(tool: Tool) -> int:
     if not args.apply:
         print("result=proposed")
         return 0
-    lane = tp.open_lane(doc, best)
+    lane = rb.open_lane(doc, best)
     tool.commit(doc, f"suggest-split: {refs(best.issues)} -> new lane {lane}")
     print(f"lane={lane}\nresult=applied")
     return 0

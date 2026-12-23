@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from test_tracks import Plan, set_levels, tracks
+from tracks_helpers import Plan, set_levels, tracks
 
 tb = tracks.tb
 tm = tracks.tm
@@ -514,6 +514,7 @@ def test_dependencies_outside_the_plan_are_fetched(waiting, monkeypatch):
 
     monkeypatch.setattr(tm, "fetch", fetch)
     monkeypatch.setattr(tm, "fetch_sources", fetch_sources)
+    monkeypatch.setattr(tm, "issue_author", lambda *_: ("golem", True))
     waiting.run("place", 9, "--after-source", meta=False)
     assert asked == [{20}]
     assert waiting.doc["batches"] == {"2": [2, 3, 9]}
@@ -540,6 +541,24 @@ def test_suggest_batches_fetches_dependencies_outside_the_plan(plan, monkeypatch
     assert rc == 0, err
     assert asked == [{20}]
     assert values(out, "batch") == ["#2, #4"]
+
+
+# #1657: the author check covers the lane, not the batch waiting in it.
+@pytest.mark.parametrize(("levels", "rc"), [((4, 4), 0), ((4, 2), 1)])
+def test_an_untrusted_author_joins_a_batch_only_where_the_lane_allows(
+    waiting, levels, rc
+):
+    set_levels(waiting, *levels)
+    stranger = small() | {"author_can_push": False}
+    waiting.issues(i2=small(), i3=small(), i9=stranger)
+    before = waiting.path.read_bytes()
+    got, out, err = waiting.run("place", 9, "--after-source")
+    assert got == rc, err
+    assert "#9's author can push" in (err if rc else out)
+    if rc:
+        assert waiting.path.read_bytes() == before
+    else:
+        assert waiting.doc["batches"] == {"2": [2, 3, 9]}
 
 
 def test_a_failed_followup_seen_names_the_comment_that_was_not_posted(waiting, posted):

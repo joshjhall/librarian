@@ -29,7 +29,9 @@ def test_weight(labels, weight):
 
 
 @pytest.mark.parametrize(
-    "body", ["a" * 65_000, "- #1 depends on\n" * 4_000], ids=["word", "list"]
+    "body",
+    ["a" * 65_000, "- #1 depends on\n" * 4_000, "a" + "_" * 65_000 + "b"],
+    ids=["word", "list", "emphasis"],
 )
 def test_a_hostile_body_parses_fast(body):
     start = time.process_time()
@@ -77,6 +79,10 @@ def test_from_file(tmp_path):
     assert meta.get(1).created == tm.parse_time(times["created_at"])
     assert meta.get(1).closed_at == tm.parse_time(times["closed_at"])
     assert meta.prs == {1: frozenset({"a.sh"})}
+    for value, trusted in ((None, False), ("true", False), (True, True)):
+        issue["author_can_push"] = value
+        path.write_text(json.dumps({"issues": {"1": issue}}))
+        assert tm.from_file(path).get(1).author_can_push is trusted
     with pytest.raises(tm.MetaError, match="no metadata for #9"):
         meta.get(9)
     path.write_text("[]")
@@ -424,6 +430,61 @@ def test_gitlab_reads_back_to_the_first_note(monkeypatch):
     monkeypatch.setattr(tm, "COMMENT_PAGES", 1)
     with pytest.raises(tm.MetaError, match="100 or more notes"):
         tm.GitLab("p").trusted_comment(2, wanted)
+
+
+@pytest.mark.parametrize(
+    ("login", "ours", "viewer", "permission", "expected"),
+    [
+        ("ann", False, "READ", "write", ("ann", True)),
+        ("ann", False, "ADMIN", "read", ("ann", False)),
+        ("ann", False, "ADMIN", None, ("ann", False)),
+        (None, False, "ADMIN", None, ("a deleted account", False)),
+        # Our own issue needs no lookup, but our own access still counts.
+        ("bot", True, "ADMIN", None, ("bot", True)),
+        ("bot", True, "MAINTAIN", None, ("bot", True)),
+        ("bot", True, "WRITE", None, ("bot", True)),
+        ("bot", True, "READ", None, ("bot", False)),
+        ("bot", True, None, None, ("bot", False)),
+    ],
+)
+def test_github_issue_author(monkeypatch, login, ours, viewer, permission, expected):
+    lookup = FakeComments([], {login: permission})
+
+    def fake(argv, partial=False):
+        if argv[2] != "graphql":
+            return lookup(argv)
+        author = {"login": login} if login else None
+        issue = {"viewerDidAuthor": ours, "author": author}
+        found = {"viewerPermission": viewer, "issue": issue}
+        return json.dumps({"data": {"repository": found}})
+
+    monkeypatch.setattr(tm, "run", fake)
+    assert tm.issue_author(tm.GitHub("p"), 2) == expected
+    assert lookup.asked == ([] if ours or not login else [login])
+
+
+@pytest.mark.parametrize(
+    ("level", "trusted"), [(40, True), (30, True), (20, False), (None, False)]
+)
+def test_gitlab_issue_author(monkeypatch, level, trusted):
+    def fake(argv, partial=False):
+        if argv[-1] == "projects/:id/issues/2":
+            return json.dumps({"author": {"id": 7, "username": "ann"}})
+        assert argv[-1] == "projects/:id/members/all/7"
+        if level is None:
+            raise tm.MetaError("glab exited 1: 404 Not found (HTTP 404)")
+        return json.dumps({"access_level": level})
+
+    monkeypatch.setattr(tm, "run", fake)
+    assert tm.issue_author(tm.GitLab("p"), 2) == ("ann", trusted)
+
+
+@pytest.mark.parametrize("forge", [tm.GitHub("p"), tm.GitLab("p")])
+def test_an_unreadable_author_is_a_meta_error(monkeypatch, forge):
+    answer = {"data": {"repository": {"issue": None}}, "author": None}
+    monkeypatch.setattr(tm, "run", lambda *a: json.dumps(answer))
+    with pytest.raises(tm.MetaError, match="unexpected answer"):
+        tm.issue_author(forge, 2)
 
 
 def test_github_missing_issue_and_empty_answer(monkeypatch):

@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 import tracks_meta as tm
 import tracks_plan as tp
 import tracks_pulls as tl
+import tracks_rebalance as rb
 import tracks_store as ts
 from tracks_render import refs, render
 
@@ -502,7 +503,7 @@ def _lane(
 def _rebalance(doc: dict, meta: tm.Meta, setup: Setup) -> dict:
     """What `tracks.sh rebalance` would propose now, on a copy of the plan."""
     plan = copy.deepcopy(doc)
-    outcome = tp.rebalance(plan, meta, setup.min_items, setup.tolerance)
+    outcome = rb.rebalance(plan, meta, setup.min_items, setup.tolerance)
     return {
         "moves": [
             {"issues": m.issues, "from": m.source, "to": m.to, "reason": m.why}

@@ -9,10 +9,11 @@ queue holds, so the call count does not grow with it. GitLab is read with one
 `issues?iids[]=` call per GITLAB_CHUNK plus the MR lookups. Dependencies come from
 the body, plus GitHub's native blocked-by links; GitLab has no such field on every
 tier, so there only the body counts. `--meta FILE` replaces both for an offline run
-(`blocked_by` and the two times are optional):
+(`blocked_by`, `author_can_push` and the two times are optional):
 
   {"issues": {"12": {"state": "closed", "labels": ["effort/small"], "body": "",
-                     "blocked_by": [11], "created_at": "2026-12-01T10:00:00Z",
+                     "blocked_by": [11], "author_can_push": true,
+                     "created_at": "2026-12-01T10:00:00Z",
                      "closed_at": "2026-12-02T10:00:00Z"}},
    "prs": {"12": ["plugins/x.sh"]}}
 
@@ -43,6 +44,8 @@ CALL_TIMEOUT = 60
 # `maintain` as write and `triage` as read.
 GITHUB_PUSH = ("admin", "write")
 GITLAB_DEVELOPER = 30
+# The same people, as GraphQL names our own access.
+VIEWER_PUSH = ("ADMIN", "MAINTAIN", "WRITE")
 # Pages of 100 comments to read before giving up.
 COMMENT_PAGES = 50
 # A comment's author as the forge names one, and a test of a comment's body.
@@ -69,6 +72,8 @@ class Issue:
     source: int | None = None
     created: datetime.datetime | None = None
     closed_at: datetime.datetime | None = None
+    # Only --meta sets this; `issue_author` asks the forge.
+    author_can_push: bool = False
 
     @property
     def closed(self) -> bool:
@@ -148,7 +153,7 @@ def from_file(path: Path) -> Meta:
         raw = json.loads(path.read_text(encoding="utf-8"))
         meta = Meta()
         for key, item in raw.get("issues", {}).items():
-            meta.issues[int(key)] = make_issue(
+            found = make_issue(
                 int(key),
                 item.get("state", "open"),
                 list(item.get("labels", [])),
@@ -156,6 +161,8 @@ def from_file(path: Path) -> Meta:
                 [int(n) for n in item.get("blocked_by", [])],
                 (item.get("created_at"), item.get("closed_at")),
             )
+            trusted = item.get("author_can_push") is True
+            meta.issues[int(key)] = replace(found, author_can_push=trusted)
         for key, files in raw.get("prs", {}).items():
             meta.prs[int(key)] = frozenset(files)
     except (OSError, ValueError, AttributeError, TypeError) as exc:
@@ -363,6 +370,19 @@ class GitHub:
             before = f",before:{json.dumps(comments['pageInfo']['startCursor'])}"
         raise MetaError(f"#{number} has over {COMMENT_PAGES * 100} comments")
 
+    def issue_author(self, number: int) -> tuple[str, bool]:
+        """Who wrote the issue, and whether they can push here."""
+        repo = self.query(
+            f"viewerPermission issue(number:{number})"
+            "{viewerDidAuthor author{login}}"
+        )
+        issue = repo["issue"]
+        login = (issue["author"] or {"login": ""})["login"]
+        if issue["viewerDidAuthor"]:
+            # An app is no collaborator, so its login has no permission to look up.
+            return login, repo["viewerPermission"] in VIEWER_PUSH
+        return login or "a deleted account", self._can_push(login)
+
     def _can_push(self, login: str | None) -> bool:
         if login is None:
             return True
@@ -463,6 +483,10 @@ class GitLab:
                 return
         raise MetaError(f"#{number} has {COMMENT_PAGES * 100} or more notes")
 
+    def issue_author(self, number: int) -> tuple[str, bool]:
+        author = call_json(["glab", "api", f"projects/:id/issues/{number}"])["author"]
+        return author["username"], self._is_developer(author["id"])
+
     def _is_developer(self, user: int) -> bool:
         row = _member(["glab", "api", f"projects/:id/members/all/{user}"])
         return row is not None and row["access_level"] >= GITLAB_DEVELOPER
@@ -504,6 +528,14 @@ def fetch(forge: GitHub | GitLab, numbers: set[int], heads: set[int]) -> Meta:
     except (KeyError, TypeError, AttributeError) as exc:
         raise MetaError(f"unexpected answer from the forge: {exc!r}") from exc
     return meta
+
+
+def issue_author(forge: GitHub | GitLab, number: int) -> tuple[str, bool]:
+    """Who wrote the issue, and whether they can push to this repository."""
+    try:
+        return forge.issue_author(number)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise MetaError(f"unexpected answer from the forge: {exc!r}") from exc
 
 
 def fetch_source(forge: GitHub | GitLab, number: int) -> Issue | None:

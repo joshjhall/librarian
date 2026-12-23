@@ -27,7 +27,7 @@ checkout's status dir from any worktree.
 | Subcommand | Effect |
 | --- | --- |
 | `init --from FILE [--replace]` | Write an approved composition (`-` reads stdin). `--replace` backs up the existing plan first |
-| `place N --after-source [--source M] [--comment]` | Queue follow-up N after its source and that source's earlier follow-ups, or in a waiting batch it fits (§ Batches). Also adds N to `.followup-seen` |
+| `place N --after-source [--source M] [--comment] [--force]` | Queue follow-up N after its source and that source's earlier follow-ups, or in a waiting batch it fits (§ Batches). Also adds N to `.followup-seen` |
 | `place N --after M [--comment] [--force]`, `place N --lane L [--comment] [--force]` | Operator priority: queue N, or move it if queued, after M or at the end of lane L. Takes a member out of its batch; `--comment` then updates the anchor's scope |
 | `advance LANE N [--force]` | Set the lane's head and mark the lane dispatched. Refuses to go back or to skip open queued issues without `--force` |
 | `batch ANCHOR N… [--comment] [--force]` | One golem resolves all of them: members leave their lanes. `--comment` posts the scope on the anchor; `batch ANCHOR --comment` only posts it again |
@@ -64,10 +64,23 @@ On exit 3 for a malformed plan, show the operator the listed problems. Restore a
 body names it wrongly or not at all. A source that already merged still decides
 the lane, and the follow-up lands after the head. With no source in any lane, the
 issue goes to the lane that leaves the least file overlap with the others; ties
-go to the lightest lane. Issue text decides all of this, so whenever the lane has a
-higher autonomy level than the strictest lane, a `note=` line says so. The tool
-does not read the author: before placing, check that the account the golems file
-issues with wrote it. Ask the operator about any other author.
+go to the lightest lane.
+
+Issue text decides all of this, and on a public repo anyone can write it, so the
+tool checks whether the issue's author can push to the repo (#1657):
+
+| Author | Lane looser than the strictest lane | Any other lane |
+| --- | --- | --- |
+| Can push | Placed, with a `note=` | Placed |
+| Cannot push, or the lookup failed | **Refused** (exit 1) without `--force` | Placed, with a `note=` naming the author |
+
+Looser means a higher autonomy level. `--source` does not skip the check. The check
+covers the lane only: a placed issue can still join a waiting batch (§ Batches). When
+a `note=` doubts the author, ask the operator before that issue is dispatched, alone
+or in a batch. The plan's `rationale` line for the placement keeps the doubt, so a
+session that did not see the note can still find it. On a refusal, ask the operator,
+then use `--force` or `place --lane`; never pass `--force` on your own. With `--meta`,
+an author counts as trusted only when the file says `"author_can_push": true`.
 
 Dependencies are `Blocked by #N` and `Depends on #N` in the body, inline or as a
 list below the phrase, plus GitHub's native blocked-by links. GitLab links are not
@@ -75,7 +88,7 @@ read.
 
 `place --after`, `place --lane` and `batch` refuse a result that runs an issue
 before, or beside, open work it depends on. `--force` accepts it, for an operator
-who said so. `--after-source` cannot ask, so it reports the same thing as a
+who said so. `--after-source` does not refuse for order; it reports the same as a
 `note=` line. `batch` and the operator forms of `place` also note a queued issue
 that moves to a lane with a higher autonomy level. Show the operator every `note=`
 line.

@@ -1,7 +1,8 @@
 """Unit tests for plugins/workflow/scripts/tracks.py, the CLI (#1647).
 
-The placement and rebalance rules are tested in test_tracks_plan.py. These cases
-cover what the CLI adds: what it writes, what it refuses, and its exit codes.
+The rules are tested in test_tracks_plan.py and test_tracks_rebalance.py. These
+cases cover what the CLI adds: what it writes, what it refuses, and its exit
+codes. `rebalance`, `policy` and `suggest-split` are in test_tracks_proposals.py.
 """
 
 from __future__ import annotations
@@ -11,63 +12,7 @@ import json
 import re
 
 import pytest
-from conftest import load_tool
-
-tracks = load_tool("plugins/workflow/scripts/tracks.py")
-
-BASE = {
-    "tracks": [
-        {"lane": 0, "issues": [1, 2, 3, 4, 5, 6], "head": 1, "dispatched": True},
-        {"lane": 1, "issues": [10, 11], "head": 10, "dispatched": True},
-    ],
-    "rationale": ["composed"],
-}
-
-
-class Plan:
-    """A status dir holding one plan, and a way to run the CLI on it."""
-
-    def __init__(self, tmp_path, run_main):
-        self.dir = tmp_path / "status"
-        self.dir.mkdir()
-        self.path = self.dir / "tracks.json"
-        self.seen = self.dir / ".followup-seen"
-        self.meta = tmp_path / "meta.json"
-        self._run_main = run_main
-        self.write(BASE)
-        self.issues()
-
-    def write(self, doc):
-        self.path.write_text(json.dumps(doc), encoding="utf-8")
-
-    def issues(self, prs=None, **fields):
-        """Issues 1-29, open and small; ``i9={...}`` overrides one of them."""
-        found = {
-            str(n): {"state": "open", "labels": ["effort/small"], "body": ""}
-            for n in range(1, 30)
-        }
-        for name, change in fields.items():
-            found[name[1:]].update(change)
-        doc = {"issues": found, "prs": prs or {}}
-        self.meta.write_text(json.dumps(doc), encoding="utf-8")
-
-    def apply(self, command):
-        """Apply what the command proposes now; with no proposal, an unused id."""
-        found = re.search(r"^proposal=(\w+)$", self.run(command)[1], re.M)
-        return self.run(command, "--apply", "--expect", found[1] if found else "x")
-
-    def run(self, *argv, meta=True):
-        flags = ["--status-dir", str(self.dir)]
-        if meta:
-            flags += ["--meta", str(self.meta)]
-        return self._run_main(tracks, [*flags, *[str(a) for a in argv]])
-
-    @property
-    def doc(self):
-        return json.loads(self.path.read_text(encoding="utf-8"))
-
-    def lane(self, number):
-        return next(t for t in self.doc["tracks"] if t["lane"] == number)
+from tracks_helpers import BASE, Plan, set_levels, tracks
 
 
 @pytest.fixture
@@ -81,19 +26,6 @@ def unchanged(plan):
     before = plan.path.read_bytes()
     yield plan
     assert plan.path.read_bytes() == before
-
-
-def drain_lane_1(plan):
-    doc = plan.doc
-    doc["tracks"][1]["issues"] = [10]
-    plan.write(doc)
-
-
-def set_levels(plan, *levels):
-    doc = plan.doc
-    for track, level in zip(doc["tracks"], levels, strict=True):
-        track["autonomy_level"] = level
-    plan.write(doc)
 
 
 # --- every write ---------------------------------------------------------------
@@ -402,6 +334,71 @@ def test_a_follow_up_in_a_looser_lane_is_noted(plan, body, levels, noted):
     assert (note in out) is noted
 
 
+# The strictest lane is lane 0; #9 follows #11 onto lane 1.
+@pytest.mark.parametrize(
+    ("levels", "trusted", "flags", "rc", "doubted"),
+    [
+        pytest.param((2, 4), True, (), 0, False, id="looser, trusted"),
+        pytest.param((2, 4), False, (), 1, True, id="looser, untrusted"),
+        pytest.param((2, 4), False, ("--force",), 0, True, id="looser, forced"),
+        pytest.param((2, 4), False, ("--source", 11), 1, True, id="looser, --source"),
+        pytest.param((4, 4), True, (), 0, False, id="equal, trusted"),
+        pytest.param((4, 4), False, (), 0, True, id="equal, untrusted"),
+        pytest.param((4, 2), True, (), 0, False, id="stricter, trusted"),
+        pytest.param((4, 2), False, (), 0, True, id="stricter, untrusted"),
+    ],
+)
+@pytest.mark.parametrize("offline", [True, False], ids=["--meta", "forge"])
+def test_only_an_author_who_can_push_picks_a_looser_lane(
+    plan, monkeypatch, levels, trusted, flags, rc, doubted, offline
+):
+    set_levels(plan, *levels)
+    plan.issues(i9={"body": "Refs #11", "author_can_push": trusted})
+    if not offline:
+        facts = tracks.tm.from_file(plan.meta)
+        monkeypatch.setattr(tracks.tm, "fetch", lambda *_: facts)
+        # The source gets the opposite answer, so asking about #11 fails here.
+        authors = {9: ("eve", trusted), 11: ("golem", not trusted)}
+        monkeypatch.setattr(tracks.tm, "issue_author", lambda _, n: authors[n])
+    before = plan.path.read_bytes()
+    got, out, err = plan.run("place", 9, "--after-source", *flags, meta=offline)
+    assert got == rc
+    said = "#9's author can push" if offline else "#9's author, eve, cannot push here"
+    assert (said in (err if rc else out)) is doubted
+    if rc:
+        assert "looser than lane 0's L2" in err and "--force" in err
+        assert plan.path.read_bytes() == before and not plan.seen.exists()
+    else:
+        assert plan.lane(1)["issues"] == [10, 11, 9]
+        logged = plan.doc["rationale"][-1]
+        assert (said in logged) is doubted
+        assert ("looser than lane 0's L2" in logged) is (levels == (2, 4))
+
+
+@pytest.mark.parametrize(("levels", "rc"), [((2, 4), 1), ((4, 4), 0)])
+def test_a_failed_author_lookup_fails_closed(plan, monkeypatch, levels, rc):
+    def down(*_):
+        raise tracks.tm.MetaError("gh exited 1:\nHTTP 403")
+
+    set_levels(plan, *levels)
+    plan.issues(i9={"body": "Refs #11"})
+    facts = tracks.tm.from_file(plan.meta)
+    monkeypatch.setattr(tracks.tm, "fetch", lambda *_: facts)
+    monkeypatch.setattr(tracks.tm, "issue_author", down)
+    got, out, err = plan.run("place", 9, "--after-source", meta=False)
+    assert got == rc
+    why = "#9's author could not be checked (gh exited 1: HTTP 403)"
+    assert (f"refused: {why};" in err) if rc else (f"note={why}\n" in out)
+    assert plan.doc["rationale"][-1].endswith(f"; {why}") is not bool(rc)
+
+
+def test_an_operator_placement_does_not_ask_who_wrote_the_issue(plan):
+    set_levels(plan, 2, 4)
+    plan.issues(i9={"author_can_push": False})
+    rc, out, _ = plan.run("place", 9, "--lane", 1)
+    assert rc == 0 and "note=" not in out
+
+
 def test_batching_into_a_looser_lane_is_noted(plan):
     set_levels(plan, 2, 4)
     out = plan.run("batch", 11, 3)[1]
@@ -593,199 +590,6 @@ def test_status_head_states(plan):
     assert rows[0]["remaining_count"] == 6
 
 
-# --- rebalance and policies ----------------------------------------------------
-
-
-def test_rebalance_proposes_without_writing_then_applies(plan):
-    drain_lane_1(plan)
-    before = plan.path.read_bytes()
-    rc, proposal, _ = plan.run("rebalance")
-    assert rc == 0
-    assert "move=#5, #6 lane 0 -> lane 1" in proposal
-    assert proposal.endswith("result=proposed\n")
-    assert plan.path.read_bytes() == before
-    assert not (plan.dir / ".tracks.lock").exists()
-
-    applied = plan.apply("rebalance")[1]
-    assert applied == proposal.replace("result=proposed", "result=applied")
-    assert plan.lane(0)["issues"] == [1, 2, 3, 4]
-    assert plan.lane(1)["issues"] == [10, 5, 6]
-    assert "rebalance: #5, #6 lane 0 -> 1" in plan.doc["rationale"][-1]
-
-
-@pytest.mark.parametrize(
-    ("queued", "flags", "result"),
-    [
-        (3, (), "none"),
-        (4, (), "proposed"),
-        (3, ("--min-items", 2), "proposed"),
-        # Small issues weigh 2, so the default tolerance of 4 is two of them.
-        (2, ("--min-items", 0), "none"),
-        (2, ("--min-items", 0, "--tolerance", 3), "proposed"),
-    ],
-)
-def test_rebalance_thresholds(plan, queued, flags, result):
-    drain_lane_1(plan)
-    doc = plan.doc
-    doc["tracks"][0]["issues"] = list(range(1, queued + 2))
-    plan.write(doc)
-    assert plan.run("rebalance", *flags)[1].endswith(f"result={result}\n")
-
-
-def test_rebalance_with_nothing_to_do_does_not_write(unchanged):
-    rc, out, _ = unchanged.run("rebalance")
-    assert (rc, out) == (0, "note=no lane has drained\nresult=none\n")
-
-
-def test_policy_is_applied_once(plan):
-    add = ("policy", "add", "--on-drain", "1", "--from", 0, "--issues", "6,#3")
-    assert plan.run(*add, "--note", "operator")[1] == "result=added\npolicy=1\n"
-    listing = plan.run("policy", "list")[1]
-    assert "when lane 1 drains, move #6, #3 from lane 0 [waiting] - operator" in listing
-    assert "policies waiting: 1" in plan.run("status")[1]
-    drain_lane_1(plan)
-    out = plan.apply("rebalance")[1]
-    assert "reason=policy 1" in out
-    assert plan.lane(1)["issues"] == [10, 3, 6]
-    assert "applied" in json.loads(plan.run("policy", "list", "--json")[1])[0]
-    assert json.loads(plan.run("status", "--json")[1])["policies_waiting"] == []
-
-
-def test_blocked_policy_writes_nothing(plan):
-    plan.run("policy", "add", "--on-drain", 1, "--from", 0, "--issues", 6)
-    drain_lane_1(plan)
-    plan.issues(i6={"body": "Depends on #2"})
-    before = plan.path.read_bytes()
-    rc, out, _ = plan.run("rebalance")
-    assert rc == 0
-    assert "note=policy 1 blocked: #6 depends on #2" in out
-    assert out.endswith("blocked_lanes=1\nresult=blocked\n")
-    assert plan.path.read_bytes() == before
-
-
-@pytest.mark.parametrize(
-    ("argv", "message"),
-    [
-        (("add", "--on-drain", 0, "--from", 0, "--issues", 6), "from itself"),
-        (("add", "--on-drain", 1, "--from", 0, "--issues", 1), "#1 is not queued"),
-        (("add", "--on-drain", 1, "--from", 4, "--issues", 6), "no lane 4"),
-        (("rm", 3), "no policy 3"),
-    ],
-)
-def test_policy_refusals(unchanged, argv, message):
-    rc, _, err = unchanged.run("policy", *argv)
-    assert rc == 1
-    assert message in err
-
-
-def test_policy_rm(plan):
-    for issue in (5, 6):
-        plan.run("policy", "add", "--on-drain", 1, "--from", 0, "--issues", issue)
-    assert plan.run("policy", "rm", 1)[0] == 0
-    assert [p["id"] for p in plan.doc["policies"]] == [2]
-
-
-# --- suggest-split -------------------------------------------------------------
-
-
-def test_a_blocked_lane_is_named_beside_another_lanes_move(plan):
-    drain_lane_1(plan)
-    doc = plan.doc
-    doc["tracks"].append({"lane": 2, "issues": [20], "head": 20})
-    plan.write(doc)
-    plan.run("policy", "add", "--on-drain", 1, "--from", 0, "--issues", 2)
-    plan.issues(i3={"body": "Depends on #2"})
-    out = plan.run("rebalance", "--tolerance", 0)[1]
-    assert "-> lane 2\n" in out
-    assert "blocked_lanes=1\n" in out
-    assert out.endswith("result=proposed\n")
-
-
-def test_suggest_split_only_writes_with_apply(plan):
-    alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
-    plan.issues(i4=alike, i5=alike)
-    before = plan.path.read_bytes()
-    rc, out, _ = plan.run("suggest-split")
-    assert rc == 0
-    assert out.startswith("split=#4, #5\nweight=16\ncomponents=component/x\n")
-    assert out.endswith("result=proposed\n")
-    assert plan.path.read_bytes() == before
-
-    assert "lane=2\nresult=applied" in plan.apply("suggest-split")[1]
-    assert plan.lane(2) == {"lane": 2, "dispatched": False, "issues": [4, 5]}
-    assert plan.lane(0)["issues"] == [1, 2, 3, 6]
-
-
-@pytest.mark.parametrize(
-    ("efforts", "flags", "result"),
-    [
-        (["small"] * 4, (), "none"),
-        (["small"] * 5, (), "proposed"),
-        (["large", "small", "trivial"], (), "none"),
-        (["large", "medium"], (), "proposed"),
-        (["small"] * 4, ("--min-items", 4), "proposed"),
-        (["small"] * 4, ("--min-weight", 8), "proposed"),
-    ],
-)
-def test_suggest_split_thresholds(plan, efforts, flags, result):
-    alike = {
-        f"i{n}": {"labels": [f"effort/{e}", "component/x"], "body": "plugins/a/x.sh"}
-        for n, e in enumerate(efforts, start=2)
-    }
-    plan.issues(**alike)
-    assert plan.run("suggest-split", *flags)[1].endswith(f"result={result}\n")
-
-
-@pytest.mark.parametrize(
-    ("command", "change"),
-    [
-        ("rebalance", {"state": "closed"}),
-        ("suggest-split", {"labels": ["component/x"], "body": "plugins/a/x.sh"}),
-    ],
-)
-def test_apply_does_only_what_was_shown(plan, command, change):
-    alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
-    drain_lane_1(plan)
-    plan.issues(i4=alike, i5=alike)
-    shown = re.search(r"proposal=(\w+)", plan.run(command)[1])[1]
-    plan.issues(i4=alike, i5=alike, i6=change)
-    before = plan.path.read_bytes()
-    rc, _, err = plan.run(command, "--apply", "--expect", shown)
-    assert rc == 1
-    assert "the proposal changed" in err
-    assert plan.run(command, "--apply")[0] == 2, "--apply alone names no proposal"
-    assert plan.run(command, "--expect", shown)[0] == 2
-    assert plan.path.read_bytes() == before
-
-
-@pytest.mark.parametrize("command", ["rebalance", "suggest-split"])
-def test_apply_refuses_when_the_proposal_is_gone(unchanged, command):
-    rc, out, err = unchanged.run(command, "--apply", "--expect", "0123456789ab")
-    assert rc == 1
-    assert "the proposal changed" in err
-    assert "result=" not in out
-
-
-def test_every_blocked_lane_is_named(plan):
-    drain_lane_1(plan)
-    doc = plan.doc
-    doc["tracks"].append({"lane": 2, "issues": [20], "head": 20})
-    plan.write(doc)
-    plan.run("policy", "add", "--on-drain", "1,2", "--from", 0, "--issues", 2)
-    plan.issues(i3={"body": "Depends on #2"})
-    out = plan.run("rebalance")[1]
-    assert out.endswith("blocked_lanes=1,2\nresult=blocked\n")
-
-
-def test_suggest_split_collision_is_explained_and_not_applied(unchanged):
-    alike = {"labels": ["effort/large", "component/x"], "body": "plugins/a/x.sh"}
-    unchanged.issues(prs={"10": ["plugins/a/x.sh"]}, i4=alike, i5=alike)
-    rc, out, _ = unchanged.run("suggest-split")
-    assert rc == 0
-    assert "overlaps lane 1's in-flight #10" in out
-    assert out.endswith("result=none\n")
-
-
 # --- metadata from the forge ---------------------------------------------------
 
 
@@ -815,6 +619,7 @@ def forge(monkeypatch):
 
     monkeypatch.setattr(tracks.tm, "fetch", fetch)
     monkeypatch.setattr(tracks.tm, "fetch_source", fetch_source)
+    monkeypatch.setattr(tracks.tm, "issue_author", lambda *_: ("golem", True))
     return fake
 
 
