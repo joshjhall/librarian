@@ -8,9 +8,10 @@
 # added to it, so the seam was taken while the file was already open.
 #
 # NOT a standalone tool: it is `.`-sourced by pre-review-gates.sh and has no
-# main. It carries no `# >>> shared:` sentinel region, which is precisely why
-# this block was the seam chosen — the region-sync pairs in
-# tests/validate-shared-scanner-sync.sh are untouched by the move.
+# main. This block was the seam chosen because it carried no `# >>> shared:`
+# sentinel region, so the move left the region-sync pairs in
+# tests/validate-shared-scanner-sync.sh untouched. It has gained one since:
+# rust-inline-test (#1676), paired with loop-make-it-tested/patterns.sh.
 #
 # The boundary is resolved by bash's LATE BINDING, in both directions:
 #   upward   — calls is_test_file, is_test_skipped, matches_declared_test_pattern
@@ -419,6 +420,25 @@ EOF
     return 1
 }
 
+# >>> shared:rust-inline-test (kept in sync with loop-make-it-tested/patterns.sh by tests/validate-shared-scanner-sync.sh)
+# rust_has_inline_test FILE — true when FILE has an attribute that compiles code
+# for test builds only: `#[cfg(test)]`, or `#[cfg(all(...))]` with `test` as a
+# direct argument in any position (#1676). `any(test, ..)` and `not(test)` hold in
+# other builds, and `feature = "test"` is a string, so none of them counts. Same
+# rule as CFG_TEST_SRC in ship-issue/loc_attributes.py: the other arguments may
+# nest brackets three levels deep. Read one line at a time.
+rust_has_inline_test() {
+    local str='"([^"\\]|\\.)*"' nest arg blank='[[:blank:]]*'
+    nest="[(]([^()\"]|${str})*[)]"
+    nest="[(]([^()\"]|${str}|${nest})*[)]"
+    nest="[(]([^()\"]|${str}|${nest})*[)]"
+    arg="([^(),\"]|${str}|${nest})*"
+    LC_ALL=C command grep -qE -- \
+        "#\\[cfg[(]${blank}(test|all[(](${arg},)*${blank}test${blank}(,${arg})*[)])${blank}[)]\\]" \
+        "$1" 2>/dev/null
+}
+# <<< shared:rust-inline-test
+
 scan_missing_tests() {
     local file="$1"
 
@@ -533,7 +553,7 @@ scan_missing_tests() {
                     return
                 fi
             fi
-            command grep -q -- '#\[cfg(test)\]' "$file" 2>/dev/null && return
+            rust_has_inline_test "$file" && return
             [ -d "${dirname}/../tests" ] && return
             ;;
         rb | java | kt)

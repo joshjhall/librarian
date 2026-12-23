@@ -296,6 +296,25 @@ py_symbol_is_public() {
 }
 # <<< shared:py-public-symbols
 
+# >>> shared:rust-inline-test (kept in sync with ship-issue/test-discovery.sh by tests/validate-shared-scanner-sync.sh)
+# rust_has_inline_test FILE — true when FILE has an attribute that compiles code
+# for test builds only: `#[cfg(test)]`, or `#[cfg(all(...))]` with `test` as a
+# direct argument in any position (#1676). `any(test, ..)` and `not(test)` hold in
+# other builds, and `feature = "test"` is a string, so none of them counts. Same
+# rule as CFG_TEST_SRC in ship-issue/loc_attributes.py: the other arguments may
+# nest brackets three levels deep. Read one line at a time.
+rust_has_inline_test() {
+    local str='"([^"\\]|\\.)*"' nest arg blank='[[:blank:]]*'
+    nest="[(]([^()\"]|${str})*[)]"
+    nest="[(]([^()\"]|${str}|${nest})*[)]"
+    nest="[(]([^()\"]|${str}|${nest})*[)]"
+    arg="([^(),\"]|${str}|${nest})*"
+    LC_ALL=C command grep -qE -- \
+        "#\\[cfg[(]${blank}(test|all[(](${arg},)*${blank}test${blank}(,${arg})*[)])${blank}[)]\\]" \
+        "$1" 2>/dev/null
+}
+# <<< shared:rust-inline-test
+
 while IFS= read -r file; do
     [ -f "$file" ] || continue
 
@@ -346,7 +365,7 @@ while IFS= read -r file; do
             ;;
         rs)
             # Rust: check for mod tests in same file or tests/ directory
-            if command grep -q '#\[cfg(test)\]' "$file" 2>/dev/null; then
+            if rust_has_inline_test "$file"; then
                 has_test=true
             elif [ -d "${dirname}/../tests" ]; then
                 has_test=true

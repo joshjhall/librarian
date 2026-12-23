@@ -22,6 +22,30 @@ test_missing_test_file_fires() {
     assert_equals "HIGH" "$(field "$row" 5)" "missing test for a source file is HIGH"
 }
 
+# Rust inline tests: `test` as a direct argument of cfg(all(..)) counts, a cfg that
+# also holds in other builds does not (#1676). The full case table runs against
+# loop-make-it-tested, whose copy of the matcher the shared-scanner gate pins equal.
+test_rust_cfg_all_test_is_an_inline_test() {
+    local d rows name
+    d="$(fresh_dir)"
+    command mkdir -p "$d/src"
+    command printf '#[cfg(test)]\nmod tests {}\n' >"$d/src/plain.rs"
+    command printf '#[cfg(all(test, unix))]\nmod tests {}\n' >"$d/src/first.rs"
+    command printf '#[cfg(all(unix, test))]\nmod tests {}\n' >"$d/src/last.rs"
+    command printf '#[cfg(any(test, unix))]\nmod tests {}\n' >"$d/src/either.rs"
+    command printf '#[cfg(not(test))]\nmod tests {}\n' >"$d/src/negated.rs"
+    command printf '#[cfg(all(unix, feature = "test"))]\nmod tests {}\n' >"$d/src/feature.rs"
+    run_gate "$(make_list "$d/src" plain.rs first.rs last.rs either.rs negated.rs feature.rs)"
+
+    rows="$(category_rows "$GATE_OUT" "missing-test-file")"
+    for name in plain first last; do
+        assert_not_contains "$rows" "$name.rs" "$name.rs holds an inline test module (#1676)"
+    done
+    for name in either negated feature; do
+        assert_contains "$rows" "$name.rs" "$name.rs has no test-only module (#1676)"
+    done
+}
+
 # --- missing-test-file: repo-rooted tests/ for js/ts (#555) -----------------
 
 # The headline #555 case. A .js source whose ONLY test lives under a repo-rooted

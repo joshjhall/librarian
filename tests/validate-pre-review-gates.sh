@@ -120,6 +120,7 @@ run_fragment_test test_debug_statement_fires_on_python_regex_argument "debug-sta
 run_fragment_test test_indented_scanner_pattern_literal_does_not_self_match "an indented scanner pattern literal self-matches no debug arm — anchoring, not a guard (#604)"
 run_fragment_test test_ai_slop_skips_test_files "ai-slop skips test files (fixture generators), control in real source still fires (#599)"
 run_fragment_test test_missing_test_file_fires "missing-test-file detector fires (line 1, HIGH) for an orphan source"
+run_fragment_test test_rust_cfg_all_test_is_an_inline_test "rust: cfg(all(test, ..)) counts as an inline test; any/not/feature do not (#1676)"
 run_fragment_test test_repo_rooted_js_test_detected "repo-rooted tests/ + cross-extension test suppresses missing-test-file (#555)"
 run_fragment_test test_repo_rooted_stem_forms_all_match "all 18 stem x suffix alternatives + every extension + reverse cross-extension match (#555)"
 run_fragment_test test_repo_rooted_probe_rejects_foreign_extensions "the js/ts extension allowlist is a real filter — a same-stem .py does not match (#555)"

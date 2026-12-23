@@ -89,6 +89,12 @@ def test_cfg_test_src(la: ModuleType, cfg: str, want: bool) -> None:
     assert (re.fullmatch(la.CFG_TEST_SRC, cfg) is not None) is want
 
 
+def test_loop_make_it_tested_copy_is_equal(la: ModuleType) -> None:
+    """dev-core cannot import from the workflow plugin, so it holds a copy (#1676)."""
+    tested = load_tool("plugins/dev-core/skills/loop-make-it-tested/patterns.py")
+    assert tested.CFG_TEST_SRC == la.CFG_TEST_SRC
+
+
 @pytest.mark.parametrize(
     "cfg",
     [

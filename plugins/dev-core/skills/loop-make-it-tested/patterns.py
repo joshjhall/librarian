@@ -43,6 +43,22 @@ SKIP_GLOBS = (
 PY_PUBLIC_FUNC_RE = re.compile(r"^def [a-zA-Z][a-zA-Z0-9_]*\(")
 GO_EXPORTED_FUNC_RE = re.compile(r"^func [A-Z][a-zA-Z0-9]*\(")
 
+# A Rust `cfg` that holds in test builds only (#1676): `cfg(test)`, or `cfg(all(...))`
+# with `test` as a direct argument in any position. A copy of CFG_TEST_SRC in the
+# workflow plugin's ship-issue/loc_attributes.py, which explains the pattern;
+# tests/python/test_loc_attributes.py pins the two equal. The bash half is
+# rust_has_inline_test() in patterns.sh.
+_CFG_STRING = r'"(?:[^"\\]|\\.)*"'
+_CFG_NESTED = r"\((?:[^()\"]|" + _CFG_STRING + r")*\)"
+for _ in range(2):
+    _CFG_NESTED = r"\((?:[^()\"]|" + _CFG_STRING + "|" + _CFG_NESTED + r")*\)"
+_CFG_ARG = r"(?:[^(),\"]|" + _CFG_STRING + "|" + _CFG_NESTED + ")*"
+CFG_TEST_SRC = (
+    r"cfg\([ \t]*(?:test|all\((?:(?![ \t]*test[ \t]*[,)])" + _CFG_ARG + r",)*"
+    r"[ \t]*test[ \t]*(?:," + _CFG_ARG + r")*\))[ \t]*\)"
+)
+RUST_INLINE_TEST_RE = re.compile(r"#\[" + CFG_TEST_SRC + r"\]")
+
 # --- module public-API policy (#606) ----------------------------------------
 # Port of patterns.sh's py_public_symbols_gate / py_symbol_is_public. Kept as a
 # structural mirror of the bash rather than rewritten idiomatically (e.g. via
@@ -228,7 +244,7 @@ def scan_file(path: str, lines: list[str]) -> None:
         if os.path.isfile(f"{dirname}/{name_no_ext}_test.go"):
             has_test = True
     elif ext == "rs":
-        if any(re.search(r"#\[cfg\(test\)\]", ln) for ln in lines):
+        if any(RUST_INLINE_TEST_RE.search(ln) for ln in lines):
             has_test = True
         elif os.path.isdir(f"{dirname}/../tests"):
             has_test = True

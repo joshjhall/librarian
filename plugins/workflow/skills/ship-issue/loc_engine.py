@@ -770,37 +770,10 @@ def find_units(lines: list[str], lang: str) -> list[Unit]:
 
 
 # >>> shared:loc-measure-py (sync: check-decomposition/loc_engine.py)
-def measure(
-    lines: list[str], lang: str, units: list[Unit], test_file: bool = False
-) -> dict:
-    """The generic sizing layer: total / blank / comment / test-excluded /
-    production LOC, max nesting depth, and top-level unit count.
-
-    TEST_FILE (#851) is is_test_file(path) — "the tests ARE this file's
-    content". It does NOT change what gets CLASSIFIED as test code; it changes
-    whether that classification SUBTRACTS. `test_excluded` is reported either
-    way, because it stays a truthful diagnostic, but in a test file those lines
-    count toward production and its test units count toward `units`.
-
-    Keeping the two questions separate is what preserves the same-file path
-    untouched: a Rust `#[cfg(test)]` region or a py `if __name__` block inside a
-    NON-test-file path still subtracts exactly as before, because TEST_REGION_RE
-    keys off CONTENT while test_file keys off PATH. The old code answered only
-    the content question and then subtracted unconditionally, which is why a
-    separate-file test measured ~0 production LOC.
-
-    Defaults to False so a caller holding no path (a raw line list) keeps the
-    pre-#851 arithmetic rather than silently reclassifying.
-
-    The audit lens (check-decomposition/patterns.py) and the review lens
-    (ship-issue/sizing.py) carry byte-identical copies, pinned by
-    tests/validate-shared-scanner-sync.sh; the same computation is transcribed
-    into awk in the shared:loc-measure-awk region of both bash fallbacks."""
+def find_test_lines(lines: list[str], lang: str, units: list[Unit]) -> set[int]:
+    """1-based lines inside a test unit, or in a region a test marker introduces."""
     total = len(lines)
-    comment_rx = COMMENT_RE.get(lang)
     region_rx = TEST_REGION_RE.get(lang)
-
-    # Lines inside a test unit, or after a whole-file test-region marker.
     test_lines = set()
     for u in units:
         if u.is_test:
@@ -843,6 +816,39 @@ def measure(
                 stop = after.end if after is not None else total
                 test_lines.update(range(first, stop + 1))
                 break
+    return test_lines
+
+
+def measure(
+    lines: list[str], lang: str, units: list[Unit], test_file: bool = False
+) -> dict:
+    """The generic sizing layer: total / blank / comment / test-excluded /
+    production LOC, max nesting depth, and top-level unit count.
+
+    TEST_FILE (#851) is is_test_file(path) — "the tests ARE this file's
+    content". It does NOT change what gets CLASSIFIED as test code; it changes
+    whether that classification SUBTRACTS. `test_excluded` is reported either
+    way, because it stays a truthful diagnostic, but in a test file those lines
+    count toward production and its test units count toward `units`.
+
+    Keeping the two questions separate is what preserves the same-file path
+    untouched: a Rust `#[cfg(test)]` region or a py `if __name__` block inside a
+    NON-test-file path still subtracts exactly as before, because TEST_REGION_RE
+    keys off CONTENT while test_file keys off PATH. The old code answered only
+    the content question and then subtracted unconditionally, which is why a
+    separate-file test measured ~0 production LOC.
+
+    Defaults to False so a caller holding no path (a raw line list) keeps the
+    pre-#851 arithmetic rather than silently reclassifying.
+
+    The audit lens (check-decomposition/patterns.py) and the review lens
+    (ship-issue/sizing.py) carry byte-identical copies, pinned by
+    tests/validate-shared-scanner-sync.sh; the same computation is transcribed
+    into awk in the shared:loc-measure-awk region of both bash fallbacks."""
+    total = len(lines)
+    comment_rx = COMMENT_RE.get(lang)
+
+    test_lines = find_test_lines(lines, lang, units)
 
     blank = 0
     comment = 0

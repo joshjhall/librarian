@@ -283,10 +283,24 @@ awk_lib() {
 AWKLIB
 }
 
-# production_loc FILE LANG [CLASS_PATH] — production LOC (total minus
-# blank/comment/test). CLASS_PATH (#1495), when given, is the path that
+# production_loc FILE LANG [CLASS_PATH] [hold|like HELD_FILE] — production LOC
+# (total minus blank/comment/test). CLASS_PATH (#1495), when given, is the path that
 # is_test_file() classifies instead of FILE: the pre-split snapshot is usually a
 # temp path that is never a test path, while the same logical file is.
+#
+# `hold` (#1498): FILE is the original, and what its LOC counted as production is
+# WRITTEN to HELD_FILE: `u<TAB>name` per unit, `l<TAB>text` per line.
+#
+# `like`: FILE is a result at a test path, and HELD_FILE describes an original
+# measured as a production file. Its test code is then subtracted like the
+# original's was, or moved tests would mask an equal production loss. A unit the
+# original did not count as production (a helper out of `mod tests`, or from under
+# a `# --- tests ---` banner) is test code there. So is a line ahead of the first
+# unit that the original did not count: a `use super::*;` or an `import pytest`.
+# Production code that moved there still counts, because moving it is not a loss.
+# So does an import line that both files keep, which SPLIT_LOC_TOLERANCE covers as
+# in any split. A line of punctuation only (`});`) recurs everywhere, so it goes
+# with the line before it. Mirrors mark_moved_tests() in the .py port.
 production_loc() {
     # `path` (#851): is_test_file() decides whether test units SUBTRACT
     # from production LOC, and it keys off the PATH. Without it every file
@@ -295,8 +309,19 @@ production_loc() {
     # the parity gate exists to catch.
     # It goes in through ENVIRON, not -v: awk expands backslash escapes in a -v
     # value (#1651).
-    AWK_PATH="${3:-$1}" LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
-    BEGIN { path = ENVIRON["AWK_PATH"] }
+    AWK_PATH="${3:-$1}" AWK_MODE="${4:-}" AWK_HELD="${5:-}" LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    BEGIN {
+        path = ENVIRON["AWK_PATH"]
+        mode = ENVIRON["AWK_MODE"]
+        held = ENVIRON["AWK_HELD"]
+        if (mode == "like") {
+            while ((getline row < held) > 0) {
+                if (substr(row, 1, 1) == "u") was_prod[substr(row, 3)] = 1
+                else was_line[substr(row, 3)] = 1
+            }
+            close(held)
+        }
+    }
     { L[NR] = $0 }
     END {
         total = NR
@@ -328,13 +353,22 @@ production_loc() {
                 us[nu] = i
                 if (pending_test) { ut[nu] = 1; pending_test = 0 }
                 else if (is_test_header(line, lang)) ut[nu] = 1
-                else ut[nu] = 0
+                else ut[nu] = (mode == "like" && !(unit_name(line, lang) in was_prod))
             }
         }
         for (i = 1; i <= nu; i++) uend[i] = (i < nu) ? us[i + 1] - 1 : total
         for (i = 1; i <= nu; i++) {
             if (!ut[i]) continue
             for (j = us[i]; j <= uend[i]; j++) tl[j] = 1
+        }
+        if (mode == "like") {
+            lim = nu ? us[1] - 1 : total
+            counts = 0
+            for (i = 1; i <= lim; i++) {
+                if (L[i] !~ /^[ \t\r]*$/)
+                    counts = (L[i] in was_line) && (counts || L[i] ~ /[A-Za-z0-9_]/)
+                if (!counts) tl[i] = 1
+            }
         }
         for (i = 1; i <= total; i++) {
             hit = 0
@@ -372,12 +406,18 @@ production_loc() {
                 break
             }
         }
+        if (mode == "hold") {
+            for (i = 1; i <= nu; i++)
+                if (!(us[i] in tl)) print "u\t" unit_name(V[us[i]], lang) > held
+            for (i = 1; i <= total; i++) if (!(i in tl)) print "l\t" L[i] > held
+            close(held)
+        }
         # tf (#851): a TEST FILE by path convention counts its test lines as
         # production — the same rule sizing.sh and the .py primaries apply, and
         # a divergence here surfaces as a parity failure. A test line still
         # falls through to the blank/comment tally when tf, or its blanks and
         # comments would be counted as code.
-        tf = is_test_file(path)
+        tf = (mode != "like" && is_test_file(path))
         blank = 0; comment = 0; test_excluded = 0
         for (i = 1; i <= total; i++) {
             if (i in tl) { test_excluded++; if (!tf) continue }
@@ -873,7 +913,6 @@ ORIG_CLASS_PATH="${RESULTS[0]}"
 sv_is_test_path "$ORIGINAL" && ORIG_CLASS_PATH="$ORIGINAL"
 ORIG_TEST_FILE=0
 sv_is_test_path "$ORIG_CLASS_PATH" && ORIG_TEST_FILE=1
-ORIG_PROD="$(production_loc "$ORIGINAL" "$ORIG_LANG" "$ORIG_CLASS_PATH")"
 ORIG_UNITS_FILE="$(command mktemp)"
 ORIG_TEST_UNITS_FILE="$(command mktemp)"
 RESULT_UNITS_FILE="$(command mktemp)"
@@ -884,7 +923,10 @@ LOST_FILE="$(command mktemp)"
 PRESERVED_FILE="$(command mktemp)"
 LINES_FILE="$(command mktemp)"
 ORIG_VIEW_FILE="$(command mktemp)"
-trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$RESULT_KEYS_FILE" "$RESULT_KINDS_FILE" "$LOST_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE"' EXIT
+ORIG_HELD_FILE="$(command mktemp)"
+trap 'command rm -f "$ORIG_UNITS_FILE" "$ORIG_TEST_UNITS_FILE" "$RESULT_UNITS_FILE" "$RESULT_TOKENS_FILE" "$RESULT_KEYS_FILE" "$RESULT_KINDS_FILE" "$LOST_FILE" "$PRESERVED_FILE" "$LINES_FILE" "$ORIG_VIEW_FILE" "$ORIG_HELD_FILE"' EXIT
+
+ORIG_PROD="$(production_loc "$ORIGINAL" "$ORIG_LANG" "$ORIG_CLASS_PATH" hold "$ORIG_HELD_FILE")"
 
 unit_names "$ORIGINAL" "$ORIG_LANG" >"$ORIG_TEST_UNITS_FILE"
 command cut -f1 "$ORIG_TEST_UNITS_FILE" | command sort -u >"$ORIG_UNITS_FILE"
@@ -905,7 +947,13 @@ RESULT_PROD=0
 RESULT_COUNT=0
 for f in "${RESULTS[@]}"; do
     flang="$(lang_of "$f")"
-    p="$(production_loc "$f" "$flang")"
+    # Like with like (#1498): see production_loc().
+    mode=""
+    if [ "$ORIG_TEST_FILE" = "0" ] && [ -n "$flang" ] && [ "$flang" != "md" ] &&
+        sv_is_test_path "$f"; then
+        mode=like
+    fi
+    p="$(production_loc "$f" "$flang" "$f" "$mode" "$ORIG_HELD_FILE")"
     RESULT_PROD=$((RESULT_PROD + p))
     RESULT_COUNT=$((RESULT_COUNT + 1))
     # RESULT_KEYS_FILE is NOT deduplicated (#1510): the per-key count is the
