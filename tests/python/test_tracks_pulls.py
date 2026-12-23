@@ -102,7 +102,7 @@ def test_review_cycle(headlines, cycle):
 class FakeGh:
     """Answers the aliased pullRequests query from tables, recording each call."""
 
-    def __init__(self, merged=None, live=None, total=None):
+    def __init__(self, merged=None, live=None, total=0):
         self.merged, self.live, self.total = merged or {}, live or {}, total
         self.calls = []
 
@@ -112,7 +112,7 @@ class FakeGh:
         aliases = re.findall(r'(([mo])(\d+)):pullRequests\(headRefName:"p\3"', argv[-1])
         for alias, kind, n in aliases:
             nodes = (self.merged if kind == "m" else self.live).get(int(n), [])
-            total = len(nodes) if self.total is None else self.total
+            total = max(len(nodes), self.total if nodes else 0)
             repo[alias] = {"nodes": nodes, "totalCount": total}
         return json.dumps({"data": {"repository": repo}})
 
@@ -188,9 +188,13 @@ def test_forks_cannot_hide_or_block_our_pr(monkeypatch):
 
 
 def test_bad_forge_answers_are_loud(monkeypatch):
-    monkeypatch.setattr(tm, "run", FakeGh(total=21))
+    fork_only = FakeGh(live={1: [open_pr(9, isCrossRepository=True)]}, total=21)
+    monkeypatch.setattr(tm, "run", fork_only)
     with pytest.raises(tm.MetaError, match="over 20 open PRs"):
         tl.fetch(tm.GitHub("p"), {1}, set())
+    monkeypatch.setattr(tm, "run", FakeGh({1: [merged_pr(9, fork=True)]}, total=11))
+    with pytest.raises(tm.MetaError, match="over 10 merged PRs"):
+        tl.fetch(tm.GitHub("p"), set(), {1})
     monkeypatch.setattr(tm, "run", lambda *a: '{"data": {"repository": {}}}')
     with pytest.raises(tm.MetaError, match="unexpected answer"):
         tl.fetch(tm.GitHub("p"), {1}, set())

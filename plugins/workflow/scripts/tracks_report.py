@@ -240,14 +240,20 @@ def _added(
 # --- trend -------------------------------------------------------------------
 
 
-def flow(finished: int, added: int) -> dict:
+def flow(finished: int, added: int, hours: float) -> dict:
     """Net change with a verdict. Within 10% of the traffic is flat."""
     net = finished - added
     if abs(net) * 10 <= finished + added:
         verdict = "flat"
     else:
         verdict = "converging" if net > 0 else "growing"
-    return {"finished": finished, "added": added, "net": net, "verdict": verdict}
+    return {
+        "finished": finished,
+        "added": added,
+        "net": net,
+        "per_hour": round(net / hours, 2),
+        "verdict": verdict,
+    }
 
 
 def estimate(left: int, trend: dict, merges: int, hours: float, now: Time) -> dict:
@@ -397,8 +403,8 @@ def build(doc: dict, meta: tm.Meta, pulls: tl.Pulls, setup: Setup) -> dict:
         if p.merged_at is not None and p.merged_at >= since
     }
     trend = {
-        "count": flow(len(finished), len(added)),
-        "weight": flow(weigh(finished), weigh(added)),
+        "count": flow(len(finished), len(added), hours),
+        "weight": flow(weigh(finished), weigh(added), hours),
     }
     families = lineages(doc, meta, items)
     left = sum(row["open_weight"] for row in lanes)
@@ -494,7 +500,8 @@ def _head_text(row: dict) -> str:
 def _flow_text(name: str, trend: dict) -> str:
     return (
         f"  by {name}: {trend['verdict']}"
-        f" ({trend['finished']} finished, {trend['added']} added)"
+        f" ({trend['finished']} finished, {trend['added']} added,"
+        f" net {trend['per_hour']:+g} per hour)"
     )
 
 

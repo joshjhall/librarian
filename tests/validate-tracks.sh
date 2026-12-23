@@ -206,7 +206,7 @@ pull = {
 if re.search(r"(?<!:)pullRequests\(", query):
     repo["pullRequests"] = {"pageInfo": {"hasNextPage": False}, "nodes": [pull]}
 for n in re.findall(r"m(\d+):pullRequests", query):
-    repo["m" + n] = {"nodes": []}
+    repo["m" + n] = {"totalCount": 0, "nodes": []}
 for n in re.findall(r"o(\d+):pullRequests", query):
     repo["o" + n] = {"totalCount": 1, "nodes": [pull]}
 print(json.dumps({"data": {"repository": repo}}))

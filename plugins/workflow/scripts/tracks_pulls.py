@@ -30,6 +30,7 @@ from urllib.parse import quote
 
 import tracks_meta as tm
 
+MAX_MERGED = 10
 MAX_OPEN = 20
 _CYCLE = re.compile(r"\breview cycle (\d{1,4})\b", re.I)
 _PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -43,7 +44,8 @@ _GITLAB_CI = {
 }
 
 _MERGED = (
-    "(headRefName:%s,states:MERGED,last:10){nodes{number mergedAt isCrossRepository}}"
+    f"(headRefName:%s,states:MERGED,last:{MAX_MERGED})"
+    "{totalCount nodes{number mergedAt isCrossRepository}}"
 )
 _OPEN = (
     f"(headRefName:%s,states:OPEN,last:{MAX_OPEN})"
@@ -130,6 +132,17 @@ def ci_state(contexts: dict | None, mergeable: str, gate: str) -> str:
     return "narrowed" if failed else "passing"
 
 
+def _ours(found: dict, limit: int, what: str) -> list[dict]:
+    """The PRs that are not from a fork.
+
+    The page holds the newest ones. When forks alone fill it, ours may be missing.
+    """
+    ours = [node for node in found["nodes"] if not node["isCrossRepository"]]
+    if found["totalCount"] > limit and not ours:
+        raise tm.MetaError(f"over {limit} {what}, and the newest are all from forks")
+    return ours
+
+
 def _github(forge: tm.GitHub, heads: set[int], items: list[int], gate: str) -> Pulls:
     pulls: Pulls = {}
     for at in range(0, len(items), tm.GITHUB_CHUNK):
@@ -142,22 +155,15 @@ def _github(forge: tm.GitHub, heads: set[int], items: list[int], gate: str) -> P
                 fields.append(f"o{n}:pullRequests{_OPEN % branch}")
         repo = forge.query(" ".join(fields))
         for n in chunk:
+            what = f"PRs use the branch name of #{n}"
             pulls[n] = [
                 Pull(node["number"], "merged", tm.parse_time(node["mergedAt"]))
-                for node in repo[f"m{n}"]["nodes"]
-                if not node["isCrossRepository"]
+                for node in _ours(repo[f"m{n}"], MAX_MERGED, f"merged {what}")
             ]
             if n not in heads:
                 continue
-            live = repo[f"o{n}"]
-            ours = [node for node in live["nodes"] if not node["isCrossRepository"]]
-            # The page holds the newest PRs. Forks alone can fill it.
-            if live["totalCount"] > MAX_OPEN and not ours:
-                raise tm.MetaError(
-                    f"over {MAX_OPEN} open PRs use the branch name of #{n}, and the"
-                    " newest are all from forks"
-                )
-            pulls[n] += [_github_open(node, gate) for node in ours]
+            live = _ours(repo[f"o{n}"], MAX_OPEN, f"open {what}")
+            pulls[n] += [_github_open(node, gate) for node in live]
     return pulls
 
 

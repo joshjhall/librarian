@@ -122,6 +122,13 @@ def test_a_first_head_ignores_merges_from_before_the_run():
     assert (lane["stage"], lane["pr"]) == ("merged", 41)
 
 
+def test_without_a_known_start_any_merge_finishes_the_head():
+    run = Run(([1, 2], 1), start=None)
+    run.merged(1, 40, 500)
+    lane = run.report()["lanes"][0]
+    assert (lane["stage"], lane["pr"], lane["open_issues"]) == ("merged", 40, 1)
+
+
 def test_a_contributes_merge_is_done_though_the_issue_is_open():
     run = Run(([1, 2, 3], 2))
     run.merged(1, 40, 2)
@@ -227,7 +234,9 @@ def test_an_undated_issue_is_original():
     ],
 )
 def test_flow(finished, added, verdict):
-    assert tr.flow(finished, added)["verdict"] == verdict
+    trend = tr.flow(finished, added, 6)
+    assert trend["verdict"] == verdict
+    assert trend["per_hour"] == round((finished - added) / 6, 2)
 
 
 def busy_run(merges=3, inflow=0, effort="small"):
@@ -278,7 +287,7 @@ def test_no_eta_when_nothing_is_left():
 
 
 def test_an_eta_past_the_calendar_has_no_date():
-    eta = tr.estimate(10**9, tr.flow(1, 0), 3, 8760, NOW)
+    eta = tr.estimate(10**9, tr.flow(1, 0, 8760), 3, 8760, NOW)
     assert eta["at"] is None and eta["hours"] > 0
 
 
@@ -421,7 +430,16 @@ def test_last_lane_counts_the_head_and_the_rebalance_is_only_proposed():
     (move,) = report["rebalance"]["moves"]
     assert (move["from"], move["to"]) == (0, 1)
     assert json.dumps(run.doc) == before
-    assert "rebalance would move" in tr.render(report)
+    text_lines = tr.render(report).splitlines()
+    assert any(line.startswith("rebalance would move") for line in text_lines)
+    last = "finishes last: lane 0 (weight 16); lightest: lane 1 (8); spread 8"
+    assert last in text_lines
+
+
+def test_a_root_outside_the_plan_is_marked():
+    run = Run(([6], 6), start=10)
+    run.issue(6, created=4, source=99)
+    assert "  #99 (not in the plan) converging: gen 1:" in tr.render(run.report())
 
 
 # --- which PRs are read --------------------------------------------------------
@@ -468,7 +486,7 @@ def test_text():
         "lane 5: #11 not dispatched; 1 queued, 1 issue(s) open, weight 2",
         "merged: 1 PR(s), 0.17 per hour",
         "added: 1 issue(s), weight 2; 1 since the run began",
-        "  by count: converging (2 finished, 1 added)",
+        "  by count: converging (2 finished, 1 added, net +0.17 per hour)",
         "lineages: 5 open, 2 done",
         "  #1 flat: gen 0: 1 of 1 open, weight 2, severity low; gen 1: 1 of 1 open,"
         " weight 2, severity low; gen 0 -> 1: 1 -> 1 filed, weight 2 -> 2",
@@ -540,6 +558,12 @@ def test_the_command_prints_text_or_json_and_writes_nothing(cli):
         "notes",
     ]
     assert (cli.dir / "tracks.json").read_bytes() == before
+
+
+@pytest.mark.parametrize(("flags", "hours"), [((), 6), (("--window", 12), 12)])
+def test_the_window_reaches_the_report(cli, monkeypatch, flags, hours):
+    monkeypatch.setattr(tr, "clock", lambda: ago(-100))
+    assert json.loads(cli("report", "--json", *flags)[1])["window_hours"] == hours
 
 
 @pytest.mark.parametrize("window", ["0", "8761", "1.5", "x", "9" * 5000])

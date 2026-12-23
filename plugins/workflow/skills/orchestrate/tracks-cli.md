@@ -133,7 +133,8 @@ back before `init`.
   it is larger; else `flat`. Judge the run by the headline.
 - **Done** is a closed issue, or any issue at or before a merged head. A PR that
   only contributes to its issue leaves it open, and the queue still counts it done.
-  `advance` is therefore the done marker. A `note:` names a passed issue that is
+  `advance` is therefore the done marker. Run it when you launch the head: a PR merged
+  before it reads as an earlier slice. A `note:` names a passed issue that is
   open with no merged PR.
 - **CI** is `passing`, `pending`, `failing`, `none`, `conflict` (no CI will run),
   `narrowed` (only the `merge_gate_check` of `.claude/ci-tiering.yml` is red, as it is
@@ -156,7 +157,7 @@ not applicable.
 | `lanes[]` | `lane`, `head`, `stage` (`pending`, `no-pr`, `open`, `merged`, `closed`), `pr`, `draft`, `ci`, `review_cycle`, `remaining[]`, `remaining_count`, `remaining_weight`, `drained`, `unlabelled[]`; with the head: `open_issues`, `open_weight` |
 | `throughput` | `merged[]` (PR numbers), `per_hour` |
 | `inflow` | `issues[]` and `weight` in the window, `total` for the run |
-| `flow` | `count` and `weight`, each with `finished`, `added`, `net`, `verdict` |
+| `flow` | `count` and `weight`, each with `finished`, `added`, `net`, `per_hour` (net), `verdict` |
 | `lineages[]` | `root`, `in_plan`, `verdict`, `open_weight`, `generations[]` (`generation`, `count`, `weight`, `open[]`, `open_weight`, `open_severities[]`) |
 | `eta` | `hours`, `at`, `reason` (set when there is no ETA) |
 | `imbalance` | `last_lane`, `last_weight`, `lightest_lane`, `lightest_weight`, `spread` |
