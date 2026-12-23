@@ -5,10 +5,9 @@
 # were never reached by the glob-driven corpus:
 #
 #   ship-issue/sizing.py             the review-lens size scanner
-#   ship-issue/split-verify.py       proves a decomposition lost nothing
 #
-# The scripts/ tools and plan-lens.py moved to pytest (#1409, #1414, #1639) and
-# need no fixture here.
+# The scripts/ tools, plan-lens.py and split-verify.py moved to pytest (#1409,
+# #1414, #1639, #1499) and need no fixture here.
 #
 # Sourced by tests/coverage-python.sh, which creates WORKDIR and its EXIT trap
 # BEFORE this file. This fragment only BUILDS FIXTURES and exports the path-list
@@ -16,15 +15,13 @@
 #
 # The fixture SHAPES are deliberately the ones the behavioral gates already
 # build — validate-sizing-scanner.sh's def-per-two-lines Python file and
-# `added<TAB>0<TAB>path` numstat row, validate-split-verify.sh's parse_*/render_all
-# original and its three splits. Same shapes, not a second
+# `added<TAB>0<TAB>path` numstat row. Same shapes, not a second
 # drifting set (#748 AC3): a corpus that invents its own inputs stops resembling what the gates pin, and then measures code paths
 # nothing asserts about.
 #
 # NOTE: unlike the tests/ fragments, nothing here asserts — coverage-python.sh is
-# a Codecov driver, not a test suite. The behavioural gates for these tools are
-# tests/validate-sizing-scanner.sh and
-# tests/validate-split-verify.sh; this corpus is kept in lockstep with them.
+# a Codecov driver, not a test suite. The behavioural gate for this tool is
+# tests/validate-sizing-scanner.sh; this corpus is kept in lockstep with it.
 
 # The path-list / fixture-path variables below are the corpus's EXPORT surface:
 # they are read by the driver loop in tests/coverage-python.sh, which sources
@@ -131,94 +128,3 @@ printf '1\t0\t%s\n' "$WFDIR/over.py" >"$SIZING_NUMSTAT_TRIVIAL"
 # A numstat naming a file NOT in the scan list -> the unmatched-row arm.
 SIZING_NUMSTAT_ORPHAN="$WFDIR/numstat-orphan.txt"
 printf '50\t0\t%s\n' "$WFDIR/not-in-list.py" >"$SIZING_NUMSTAT_ORPHAN"
-
-# =============================================================================
-# split-verify.py — <original> <post-split> [results...]
-# =============================================================================
-#
-# The parse_*/render_all original from tests/validate-split-verify.sh, split
-# three ways: soundly, with a unit dropped, and with the fan-in left dangling.
-SPLIT_ORIG="$WFDIR/split-orig.py"
-{
-    printf 'def parse_entry(x):\n    return x + 1\n\n'
-    printf 'def parse_header(x):\n    return x + 2\n\n'
-    printf 'def parse_body(x):\n    return x + 3\n\n'
-    printf 'def render_all(x):\n    return parse_entry(x) + parse_header(x) + parse_body(x)\n'
-} >"$SPLIT_ORIG"
-
-# Sound split: the parse_* family moved out, the original keeps render_all and
-# imports what it moved -> split-verified.
-SPLIT_KEPT="$WFDIR/split-kept.py"
-{
-    printf 'from parse import parse_entry, parse_header, parse_body\n\n'
-    printf 'def render_all(x):\n    return parse_entry(x) + parse_header(x) + parse_body(x)\n'
-} >"$SPLIT_KEPT"
-SPLIT_MOVED="$WFDIR/split-parse.py"
-{
-    printf 'def parse_entry(x):\n    return x + 1\n\n'
-    printf 'def parse_header(x):\n    return x + 2\n\n'
-    printf 'def parse_body(x):\n    return x + 3\n'
-} >"$SPLIT_MOVED"
-
-# Lossy split: parse_body vanished entirely -> split-unit-lost (+ loc-drift).
-SPLIT_LOSSY="$WFDIR/split-lossy.py"
-{
-    printf 'def parse_entry(x):\n    return x + 1\n\n'
-    printf 'def parse_header(x):\n    return x + 2\n'
-} >"$SPLIT_LOSSY"
-
-# Dangling fan-in: render_all still CALLS parse_entry but nothing defines or
-# imports it in the result set -> split-fanin-dangling.
-SPLIT_DANGLE="$WFDIR/split-dangle.py"
-printf 'def render_all(x):\n    return parse_entry(x)\n' >"$SPLIT_DANGLE"
-
-# Markdown: a heading moved out WITHOUT a link back -> split-heading-unreachable;
-# and the same split WITH the link -> the reachable arm.
-SPLIT_MD_ORIG="$WFDIR/split-orig.md"
-{
-    printf '# Guide\n\n'
-    printf '## Setup\n\nSetup prose.\n\n'
-    printf '## Advanced\n\nAdvanced prose.\n'
-} >"$SPLIT_MD_ORIG"
-SPLIT_MD_KEPT_NOLINK="$WFDIR/split-kept-nolink.md"
-{
-    printf '# Guide\n\n'
-    printf '## Setup\n\nSetup prose.\n'
-} >"$SPLIT_MD_KEPT_NOLINK"
-SPLIT_MD_KEPT_LINK="$WFDIR/split-kept-link.md"
-{
-    printf '# Guide\n\n'
-    printf '## Setup\n\nSetup prose.\n\n'
-    printf 'See [Advanced](split-advanced.md).\n'
-} >"$SPLIT_MD_KEPT_LINK"
-SPLIT_MD_MOVED="$WFDIR/split-advanced.md"
-{
-    printf '# Advanced\n\n'
-    printf '## Advanced\n\nAdvanced prose.\n'
-} >"$SPLIT_MD_MOVED"
-
-# Memory bundle (#729): a concept extracted from a bundle must be named by an
-# index. Both arms — orphaned (no index line) and indexed.
-SPLIT_MEM_ROOT="$WFDIR/membundle"
-mkdir -p "$SPLIT_MEM_ROOT/.claude/memory"
-SPLIT_MEM_ORIG="$SPLIT_MEM_ROOT/.claude/memory/big-concept.md"
-{
-    printf '# Big concept\n\n'
-    printf '## First idea\n\nFirst prose.\n\n'
-    printf '## Second idea\n\nSecond prose.\n'
-} >"$SPLIT_MEM_ORIG"
-SPLIT_MEM_KEPT="$SPLIT_MEM_ROOT/.claude/memory/big-concept-kept.md"
-{
-    printf '# Big concept\n\n'
-    printf '## First idea\n\nFirst prose.\n'
-} >"$SPLIT_MEM_KEPT"
-SPLIT_MEM_MOVED="$SPLIT_MEM_ROOT/.claude/memory/second-idea.md"
-{
-    printf '# Second idea\n\n'
-    printf '## Second idea\n\nSecond prose.\n'
-} >"$SPLIT_MEM_MOVED"
-SPLIT_MEM_INDEX="$SPLIT_MEM_ROOT/.claude/memory/MEMORY.md"
-printf '# Memory index\n\n- [Second idea](second-idea.md) — hook\n' >"$SPLIT_MEM_INDEX"
-
-# A named file that does not exist -> the missing-file usage arm.
-SPLIT_GHOST="$WFDIR/split-ghost-never-created.py"

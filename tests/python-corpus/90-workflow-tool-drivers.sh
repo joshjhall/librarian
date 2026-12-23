@@ -6,10 +6,9 @@
 # tests/coverage-python.sh:
 #
 #   ship-issue/sizing.py             the review-lens size scanner
-#   ship-issue/split-verify.py       proves a decomposition lost nothing
 #
-# The scripts/ tools and plan-lens.py were RETIRED from here (#1409, #1413, #1414,
-# #1639): their coverage now comes from their pytest modules under
+# The scripts/ tools, plan-lens.py and split-verify.py were RETIRED from here
+# (#1409, #1413, #1414, #1639, #1499): their coverage now comes from their pytest modules under
 # tests/python/, uploaded under the Codecov `python-unit` flag. Epic #1408's children retire the rest the same way
 # as their modules land.
 #
@@ -36,8 +35,7 @@
 # variable rather than as a silently smaller measurement.
 #
 # NOTE: nothing here asserts — coverage-python.sh is a Codecov driver, not a test
-# suite. The behavioural gates for these tools are tests/validate-sizing-scanner.sh
-# and tests/validate-split-verify.sh.
+# suite. The behavioural gate for sizing.py is tests/validate-sizing-scanner.sh.
 #
 # tests/validate-coverage-corpus.sh's test_declared_tools_have_drivers searches
 # THIS FILE as well as the entry point — a declared tool whose driver block is
@@ -45,8 +43,7 @@
 
 # --- The non-patterns.py workflow tools (#748) -------------------------------
 # Each is declared in NON_PATTERNS_TOOLS above and driven here. None is
-# file-list shaped in the way the glob loop assumes, which is exactly why they fell out of that loop in the first place: split-verify.py
-# takes <original> <post-split> [results...]. Driving them means writing their
+# file-list shaped in the way the glob loop assumes, which is exactly why they fell out of that loop in the first place. Driving them means writing their
 # real CLI, not extending a glob.
 
 # --- ship-issue/sizing.py — the review-lens size scanner ---------------------
@@ -107,49 +104,6 @@ if [ -f "$SIZING_PY" ]; then
         "$SIZING_PY" "$SIZING_EMPTY_LIST" >/dev/null 2>&1 || true
     run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
         "$SIZING_PY" "$SIZING_UNREAD_LIST" >/dev/null 2>&1 || true
-    run_count=$((run_count + 1))
-fi
-
-# --- ship-issue/split-verify.py — <original> <post-split> [results...] -------
-SPLITV_PY="$PLUGINS_DIR/workflow/skills/ship-issue/split-verify.py"
-if [ -f "$SPLITV_PY" ]; then
-    # Sound split -> split-verified (all four properties hold).
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_ORIG" "$SPLIT_KEPT" "$SPLIT_MOVED" >/dev/null 2>&1 || true
-    # A unit dropped -> split-unit-lost (+ the LOC-conservation arm).
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_ORIG" "$SPLIT_KEPT" "$SPLIT_LOSSY" >/dev/null 2>&1 || true
-    # A call site left dangling -> split-fanin-dangling.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_ORIG" "$SPLIT_DANGLE" >/dev/null 2>&1 || true
-    # Markdown: heading moved out with NO link back -> split-heading-unreachable;
-    # then the same split WITH the link -> the reachable arm.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_MD_ORIG" "$SPLIT_MD_KEPT_NOLINK" "$SPLIT_MD_MOVED" \
-        >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_MD_ORIG" "$SPLIT_MD_KEPT_LINK" "$SPLIT_MD_MOVED" \
-        >/dev/null 2>&1 || true
-    # Memory bundle (#729): extracted concept with no index line ->
-    # split-memory-orphan; then with MEMORY.md naming it -> the indexed arm.
-    (cd "$SPLIT_MEM_ROOT" && MEMORY_BUNDLE_ROOT=".claude/memory" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_MEM_ORIG" "$SPLIT_MEM_KEPT" "$SPLIT_MEM_MOVED" \
-        >/dev/null 2>&1) || true
-    (cd "$SPLIT_MEM_ROOT" && MEMORY_BUNDLE_ROOT=".claude/memory" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_MEM_ORIG" "$SPLIT_MEM_KEPT" "$SPLIT_MEM_MOVED" \
-        "$SPLIT_MEM_INDEX" >/dev/null 2>&1) || true
-    # Negative-path arms: usage (none / one argument) and a named file that does
-    # not exist, on both the original and the result side.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_ORIG" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_GHOST" "$SPLIT_KEPT" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SPLITV_PY" "$SPLIT_ORIG" "$SPLIT_GHOST" >/dev/null 2>&1 || true
     run_count=$((run_count + 1))
 fi
 

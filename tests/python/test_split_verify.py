@@ -1,0 +1,455 @@
+"""Unit tests for ship-issue/split-verify.py (#1499).
+
+split-verify.sh keeps a bash body for hosts without Python 3.11, so
+tests/validate-split-verify.sh stays the parity contract between the two. These
+cases cover the Python functions one at a time. The member helpers it imports
+have their own module, test_split_members.py.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from conftest import load_tool
+
+sv = load_tool("plugins/workflow/skills/ship-issue/split-verify.py")
+
+
+def units_of(lines: list[str], lang: str) -> list:
+    return sv.find_units(lines, lang)
+
+
+def body_of(src: str, lang: str) -> dict[str, list[str]]:
+    """test_container_body() called the way main() calls it."""
+    lines = src.split("\n")
+    kinds = sv.line_kinds(lines, lang)
+    units = units_of(sv.without_text(lines, kinds), lang)
+    return sv.test_container_body(
+        sv.container_view(lines, lang, units), lang, units, kinds
+    )
+
+
+# --- reading and markdown ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        (b"", []),
+        (b"a\nb\n", ["a", "b"]),
+        (b"a\nb", ["a", "b"]),
+        (b"a\n\n", ["a", ""]),
+        # Only \n splits: a lone \r, \f or U+2028 stays inside its line (#980).
+        (b"a\rb\n", ["a\rb"]),
+        (b"a\r\nb\r\n", ["a\r", "b\r"]),
+        (b"a\x0cb\n", ["a\x0cb"]),
+        ("a\u2028b\n".encode(), ["a\u2028b"]),
+        (b"\xff\n", ["\ufffd"]),
+    ],
+)
+def test_read_lines(tmp_path: Path, raw: bytes, want: list[str]) -> None:
+    path = tmp_path / "f.txt"
+    path.write_bytes(raw)
+    assert sv.read_lines(str(path)) == want
+
+
+def test_md_headings_skip_fenced_blocks() -> None:
+    lines = [
+        "# One ",
+        "```sh",
+        "# not a heading",
+        "```",
+        "## Two",
+        "~~~",
+        "## nor this",
+        "~~~",
+        "####### seven",
+        "#nospace",
+        "###### Six",
+    ]
+    assert sv.md_headings(lines) == ["One", "Two", "Six"]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Usage", "usage"),
+        ("Two Words", "two-words"),
+        ("What's new, 2.0?", "whats-new-20"),
+        ("already-dashed", "already-dashed"),
+    ],
+)
+def test_md_anchor(text: str, want: str) -> None:
+    assert sv.md_anchor(text) == want
+
+
+# --- units, lines and tokens -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("lang", "src", "want"),
+    [
+        ("py", "def a():\n    pass\ndef test_b():\n    pass", ({"a"}, {"test_b"})),
+        (
+            "rs",
+            "mod h {\n}\n#[cfg(test)]\nmod h {\n}",
+            ({"h"}, {"h"}),
+        ),
+        ("md", "# Title\n\n## Part", (set(), set())),
+        ("", "def a():", (set(), set())),
+    ],
+)
+def test_unit_names(lang: str, src: str, want: tuple) -> None:
+    assert sv.unit_names(src.split("\n"), lang) == want
+
+
+@pytest.mark.parametrize(
+    ("line", "want"),
+    [
+        ("  x = 1\r", "x = 1"),
+        ("a\tb", "a b"),
+        ("*counter += 1;", "*counter += 1;"),
+        ("# a py comment", "# a py comment"),
+        ("user = 1", "user = 1"),
+        ("", None),
+        (" \t", None),
+        ("\f", None),
+        ("{", None),
+        ("  }", None),
+        ("};", None),
+        ("// note", None),
+        ("/* note", None),
+        ("use super::*;", None),
+        ("pub use a::b;", None),
+    ],
+)
+def test_significant_line(line: str, want: str | None) -> None:
+    assert sv.significant_line(line) == want
+
+
+def test_line_counts_folds_indentation_and_drops_noise() -> None:
+    assert sv.line_counts(["x();", "    x();", "}", "", "y();"]) == {
+        "x();": 2,
+        "y();": 1,
+    }
+
+
+def test_referenced_tokens() -> None:
+    assert sv.referenced_tokens(["a.b($c)", "a-d_1"]) == {"a", "b", "$c", "d_1"}
+
+
+# --- attributes and container bodies -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "lang", "depth", "want"),
+    [
+        ("@Test", "swift", 0, 0),
+        ("@Test @MainActor", "swift", 0, 0),
+        ("@Test // why", "swift", 0, 0),
+        ("@MainActor var x = f()", "swift", 0, -1),
+        ("@pytest.mark.skip # why", "py", 0, 0),
+        ("@a(b, [c", "py", 0, 2),
+        ("d])", "py", 2, 0),
+        ("still open", "py", 1, 1),
+        ("@a(b).c(d)", "py", 0, -1),
+        ("#[cfg(test)]", "rs", 0, 0),
+        ("#[cfg(test)] mod t {", "rs", 0, -1),
+        ("#[cfg(", "rs", 0, 2),
+        ("", "py", 0, 0),
+        ("x = 1", "py", 0, -1),
+    ],
+)
+def test_scan_attributes(line: str, lang: str, depth: int, want: int) -> None:
+    assert sv.scan_attributes(line, lang, depth) == want
+
+
+@pytest.mark.parametrize(
+    ("lang", "src", "want"),
+    [
+        # A macro case is not a unit, so only the body can demand it.
+        (
+            "rs",
+            "#[cfg(test)]\nmod tests {\n    use super::*;\n    check!(a, 1);\n}",
+            {"tests": ["check!(a, 1);"]},
+        ),
+        # The header a method becomes when it moves out, without `self`.
+        (
+            "py",
+            "class TestA:\n    def test_a(self):\n        assert x",
+            {"TestA": ["def test_a():", "assert x"]},
+        ),
+        # A column-zero statement in the span is body (#1546).
+        (
+            "py",
+            "class TestA:\n    x = 1\nsetup()\ndef f():\n    pass",
+            {"TestA": ["x = 1", "setup()"]},
+        ),
+        # A decorator run that ends at the next header decorates that unit...
+        (
+            "py",
+            "class TestA:\n    x = 1\n@deco(\n    1,\n)\ndef f():\n    pass",
+            {"TestA": ["x = 1"]},
+        ),
+        # ...and one that ends anywhere else is body.
+        (
+            "py",
+            "class TestA:\n    x = 1\n@deco\n\ndef f():\n    pass",
+            {"TestA": ["x = 1", "@deco"]},
+        ),
+        # A run whose brackets never balance, or that meets code, is body too.
+        (
+            "py",
+            "class TestA:\n    x = 1\n@deco(\n    1,",
+            {"TestA": ["x = 1", "@deco(", "1,"]},
+        ),
+        (
+            "py",
+            "class TestA:\n    x = 1\n@deco(\n) + 1\ndef f():\n    pass",
+            {"TestA": ["x = 1", "@deco(", ") + 1"]},
+        ),
+        # An attribute the next header's own line closes belongs to that header.
+        (
+            "swift",
+            "class A: XCTestCase {\n    x()\n}\n@Foo(\n    1\n) func b() {\n}",
+            {"A": ["x()"]},
+        ),
+        ("py", "class Prod:\n    x = 1", {}),
+    ],
+)
+def test_container_body_lines(lang: str, src: str, want: dict) -> None:
+    assert body_of(src, lang) == want
+
+
+@pytest.mark.parametrize(
+    ("src", "want"),
+    [
+        ("    def test_a(self):", "    def test_a():"),
+        ("    def test_a(self, x):", "    def test_a(x):"),
+        ("    def test_a(cls):", "    def test_a(cls):"),
+        ('    def test_a(self: "T"):', '    def test_a(self: "T"):'),
+    ],
+)
+def test_container_view_drops_the_receiver(src: str, want: str) -> None:
+    lines = ["class TestA:", src, "        pass"]
+    assert sv.container_view(lines, "py", units_of(lines, "py"))[1] == want
+
+
+def test_container_view_blanks_a_wrapped_receiver() -> None:
+    lines = ["class TestA:", "    def test_a(", "        self,", "        x,", "    ):"]
+    view = sv.container_view(lines, "py", units_of(lines, "py"))
+    assert view == ["class TestA:", "    def test_a(", "", "        x,", "    ):"]
+
+
+def test_container_view_keeps_a_nested_receiver() -> None:
+    lines = [
+        "class TestA:",
+        "    class Fake:",
+        "        def go(self):",
+        "            pass",
+    ]
+    assert sv.container_view(lines, "py", units_of(lines, "py")) == lines
+
+
+def test_container_view_leaves_other_languages_and_production_alone() -> None:
+    rust = ["#[cfg(test)]", "mod tests {", "    fn a(self) {}", "}"]
+    assert sv.container_view(rust, "rs", units_of(rust, "rs")) is rust
+    prod = ["class Prod:", "    def a(self):", "        pass"]
+    assert sv.container_view(prod, "py", units_of(prod, "py")) == prod
+
+
+# --- mark_moved_tests --------------------------------------------------------
+
+
+def marked(src: str, names: set[str], prod_lines: set[str]) -> list[tuple[str, int]]:
+    """(name, start) of each unit marked as test code."""
+    lines = src.split("\n")
+    units = sv.mark_moved_tests(lines, units_of(lines, "py"), names, prod_lines)
+    return sorted((u.name, u.start) for u in units if u.is_test)
+
+
+def test_mark_moved_tests_marks_units_the_original_did_not_count() -> None:
+    src = "def prod():\n    pass\ndef helper():\n    pass\ndef test_a():\n    pass"
+    assert marked(src, {"prod"}, set()) == [("helper", 3), ("test_a", 5)]
+
+
+def test_mark_moved_tests_judges_the_preamble_by_its_text() -> None:
+    # `import kept` was production in the original. `)` has no word of its own,
+    # so it goes with the line before it, whatever the original held.
+    src = "import kept\nimport pytest\n)\ndef test_a():\n    pass"
+    assert marked(src, set(), {"import kept", ")"}) == [
+        ("", 2),
+        ("", 3),
+        ("test_a", 4),
+    ]
+
+
+def test_mark_moved_tests_without_units_measures_only_known_lines() -> None:
+    lines = ["import kept", "import pytest"]
+    units = sv.mark_moved_tests(lines, [], set(), {"import kept"})
+    assert [u.start for u in units if u.is_test] == [2]
+    assert sv.measure(lines, "py", units, False)["production"] == 1
+
+
+# --- main: one verdict per check ---------------------------------------------
+
+PROD = "def parse(x):\n    return x\n\n\n"
+CALLER = "def render(x):\n    return parse(x)\n"
+
+
+@pytest.fixture
+def verify(tmp_path: Path, monkeypatch, run_main):
+    """Write {name: text}, run main() over them, return (rc, rows, stderr)."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SPLIT_LOC_TOLERANCE", raising=False)
+    monkeypatch.setenv("MEMORY_BUNDLE_ROOT", ".claude/memory")
+
+    def call(files: dict[str, str], *extra: str) -> tuple[int, list, str]:
+        for name, text in files.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        rc, out, err = run_main(sv, ["split-verify.py", *files, *extra])
+        return rc, [line.split("\t") for line in out.splitlines()], err
+
+    return call
+
+
+def categories(rows: list) -> list[str]:
+    return [row[2] for row in rows]
+
+
+def test_main_sound_split(verify) -> None:
+    rc, rows, _err = verify(
+        {"orig.py": PROD + CALLER, "kept.py": CALLER, "moved.py": PROD}
+    )
+    assert rc == 0
+    assert [row[:3] + row[4:] for row in rows] == [
+        ["orig.py", "1", "split-verified", "HIGH"]
+    ]
+    assert "all 2 top-level unit(s) preserved, no dangling" in rows[0][3]
+
+
+def test_main_lost_unit_with_a_live_caller_dangles(verify) -> None:
+    rc, rows, _err = verify({"orig.py": PROD + CALLER, "kept.py": CALLER})
+    assert rc == 0
+    assert categories(rows) == ["split-unit-lost", "split-fanin-dangling"]
+    assert "absent after: parse" in rows[0][3]
+
+
+def test_main_lost_unit_without_a_caller_does_not_dangle(verify) -> None:
+    _rc, rows, _err = verify({"orig.py": PROD + CALLER, "kept.py": PROD})
+    assert categories(rows) == ["split-unit-lost"]
+
+
+def test_main_lists_five_lost_units_and_counts_the_rest(verify) -> None:
+    orig = "".join(f"def u{i}():\n    pass\n" for i in range(7))
+    _rc, rows, _err = verify({"orig.py": orig, "kept.py": "x = 1\n"})
+    assert rows[0][3].endswith("absent after: u0, u1, u2, u3, u4 (+2 more)")
+
+
+@pytest.mark.parametrize(
+    ("dropped", "want"), [(40, "split-verified"), (41, "split-loc-drift")]
+)
+def test_main_loc_tolerance_boundary(verify, dropped: int, want: str) -> None:
+    head = "def big():\n"
+    line = "    x = 1\n"
+    _rc, rows, _err = verify(
+        {"orig.py": head + line * (dropped + 1), "kept.py": head + line}
+    )
+    assert categories(rows) == [want]
+
+
+def test_main_test_class_is_vouched_for_by_its_members(verify) -> None:
+    orig = PROD + "class TestP:\n    def test_a(self):\n        assert parse(1)\n"
+    moved = "def test_a():\n    assert parse(1)\n"
+    _rc, rows, _err = verify(
+        {"orig.py": orig, "kept.py": PROD, "tests/test_p.py": moved}
+    )
+    assert categories(rows) == ["split-verified"]
+    assert "1 test container(s) verified by their members" in rows[0][3]
+
+
+def test_main_test_class_missing_a_body_line_is_lost(verify) -> None:
+    orig = PROD + "class TestP:\n    def test_a(self):\n        assert parse(1)\n"
+    _rc, rows, _err = verify(
+        {"orig.py": orig, "kept.py": PROD, "tests/test_p.py": "def test_a():\n    1\n"}
+    )
+    assert categories(rows) == ["split-unit-lost"]
+    assert "TestP" in rows[0][3]
+
+
+def test_main_result_that_does_not_scan_supplies_nothing(verify) -> None:
+    # An unclosed string: the `def` after it cannot be told from string text.
+    _rc, rows, _err = verify(
+        {"orig.py": PROD + CALLER, "kept.py": CALLER, "moved.py": 's = """\n' + PROD}
+    )
+    assert "split-unit-lost" in categories(rows)
+
+
+MD_ORIG = "# Guide\n\n## Setup\n\ntext\n\n## Far Away\n\nmore\n"
+MD_KEPT = "# Guide\n\n## Setup\n\ntext\n"
+MD_MOVED = "## Far Away\n\nmore\n"
+
+
+@pytest.mark.parametrize(
+    ("link", "want"),
+    [
+        ("", "split-heading-unreachable"),
+        ("[x](other.md)", "split-heading-unreachable"),
+        ("[x](detail.md)", "split-verified"),
+        ("[x](sub/detail.md#top)", "split-verified"),
+        ("[x](#far-away)", "split-verified"),
+    ],
+)
+def test_main_markdown_reachability(verify, link: str, want: str) -> None:
+    _rc, rows, _err = verify(
+        {"orig.md": MD_ORIG, "kept.md": MD_KEPT + link + "\n", "detail.md": MD_MOVED}
+    )
+    assert categories(rows) == [want]
+
+
+def test_main_heading_in_no_result_is_unreachable(verify) -> None:
+    kept = MD_KEPT + "[x](detail.md)\n"
+    _rc, rows, _err = verify({"orig.md": MD_ORIG, "kept.md": kept, "detail.md": "a\n"})
+    assert categories(rows) == ["split-heading-unreachable"]
+    assert "Far Away" in rows[0][3]
+
+
+@pytest.mark.parametrize(
+    ("index", "want"),
+    [
+        ("# Index\n", "split-memory-orphan"),
+        ("# Index\n\n- [b](second.md) - hook\n", "split-verified"),
+    ],
+)
+@pytest.mark.parametrize("index_name", ["MEMORY.md", "index.md", "index-topic.md"])
+def test_main_memory_concept_needs_an_index_line(
+    verify, tmp_path: Path, index_name: str, index: str, want: str
+) -> None:
+    root = tmp_path / ".claude/memory"
+    root.mkdir(parents=True)
+    (root / index_name).write_text(index, encoding="utf-8")
+    (root / "notes.txt").write_text("second.md", encoding="utf-8")
+    _rc, rows, _err = verify(
+        {
+            "before.md": "# A\n\n# B\n",
+            ".claude/memory/first.md": "# A\n\n[b](second.md)\n",
+            ".claude/memory/second.md": "# B\n",
+        }
+    )
+    assert categories(rows) == [want]
+
+
+@pytest.mark.parametrize("files", [{}, {"orig.py": PROD}])
+def test_main_usage_error(verify, files: dict[str, str]) -> None:
+    rc, rows, err = verify(files)
+    assert (rc, rows) == (1, [])
+    assert err.startswith("Usage: split-verify.py")
+
+
+def test_main_names_a_missing_file(verify) -> None:
+    rc, rows, err = verify({"orig.py": PROD}, "gone.py")
+    assert (rc, rows) == (1, [])
+    assert err == "Error: file not found: gone.py\n"
