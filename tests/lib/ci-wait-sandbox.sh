@@ -62,6 +62,7 @@ case "$1 $2" in
         # apart, so it never advances the head sequence.
         case "$*" in *mergeable*)
             echo "merge $repo" >>"$sb/merge.log"
+            echo read >>"$sb/order.log" # with the sleep stub's lines: what ran between two reads
             n="$(wc -l <"$sb/merge.log")"; n=$((n))
             m="MERGEABLE CLEAN"
             if [ -f "$sb/merge" ]; then
@@ -163,11 +164,12 @@ echo "$t"
 echo $((t + 300)) >"$sb/clock"
 STUB
 
-# sleep stub: the poll interval (0 in these tests) returns at once; anything
-# else (bounded-run's watcher) gets the real sleep so the bound still fires.
+# sleep stub: a poll interval (0, or 7 where a case checks the spacing) is logged
+# to order.log and returns at once; anything else (bounded-run's watcher) gets
+# the real sleep so the bound still fires.
 command cat >"$STUB_BIN/sleep" <<STUB
 #!/usr/bin/env bash
-[ "\$1" = "0" ] && exit 0
+case "\$1" in 0 | 7) echo "sleep \$1" >>"\${CIW_SB:?}/order.log"; exit 0 ;; esac
 exec "$REAL_SLEEP" "\$@"
 STUB
 command chmod +x "$STUB_BIN/gh" "$STUB_BIN/date" "$STUB_BIN/sleep"
@@ -177,7 +179,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid" "$SB/merge" "$SB/merge.log"
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid" "$SB/merge" "$SB/merge.log" "$SB/order.log"
     : >"$SB/gh.log"
     : >"$SB/view.log"
     : >"$SB/runs.log"

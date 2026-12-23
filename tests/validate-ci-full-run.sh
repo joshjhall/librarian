@@ -495,6 +495,12 @@ test_run_for_another_sha_fails_loud() {
 
 # --- A PR that conflicts with its base (#1642) --------------------------------------
 
+# reads_and_sleeps — the mergeability reads and the script's own sleeps, in call
+# order: "read,sleep 5,read,".
+reads_and_sleeps() {
+    gh_log | command sed -n -e 's/.*mergeable.*/read/p' -e '/^sleep /p' | command tr '\n' ','
+}
+
 test_conflicting_pr_is_exit_5() {
     need_jq || return 0
     # The #1633 shape: a conflicting PR gets no pull_request run at all.
@@ -522,7 +528,7 @@ test_conflicting_pr_is_exit_5() {
     run_cfr --interval 5
     assert_exit 5 "$RC" "spaced reads: exit 5"
     assert_equals "read,sleep 5,read," \
-        "$(gh_log | command sed -n -e 's/.*mergeable.*/read/p' -e '/^sleep /p' | command tr '\n' ',')" \
+        "$(reads_and_sleeps)" \
         "the confirming read waits one poll interval"
 }
 
@@ -588,6 +594,7 @@ test_unknown_mergeability_is_not_a_conflict() {
     command printf '%s\n' "UNKNOWN UNKNOWN" "CONFLICTING DIRTY" >"$SB/state/merge"
     run_cfr --rerun-wait 240
     assert_exit 5 "$RC" "no run, UNKNOWN settling into CONFLICTING: exit 5"
+    assert_equals "read,sleep 5,read,sleep 5,read," "$(reads_and_sleeps)" "every settling read is spaced from the one before"
     # ...which one failed read does not cut short...
     reset "[]"
     command printf '%s\n' "UNKNOWN UNKNOWN" ERR "CONFLICTING DIRTY" >"$SB/state/merge"

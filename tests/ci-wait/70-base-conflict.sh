@@ -98,6 +98,33 @@ test_conflict_on_the_last_poll_is_confirmed() {
     done
 }
 
+# Back to back, both reads could return the same stale pre-rebase answer. The
+# last poll has no poll sleep after it, so the confirming read brings its own.
+test_last_poll_confirmation_is_spaced() {
+    need_jq || return 0
+    local level n i want
+    for level in 4 2; do
+        reset '[]'
+        merge_states "UNKNOWN UNKNOWN"
+        run_cw 7 --level "$level" --expect-head "$SHA_A"
+        n="$(merge_reads)"
+        reset '[]'
+        : >"$SB/merge"
+        want=""
+        for ((i = 1; i <= n; i++)); do
+            [ "$i" -eq "$n" ] || command printf 'UNKNOWN UNKNOWN\n' >>"$SB/merge"
+            want="${want}read,sleep 7,"
+        done
+        command printf 'CONFLICTING DIRTY\n' >>"$SB/merge"
+        # Not run_cw: it pins --interval 0.
+        RC=0
+        OUT="$(cw_env "$CW" 7 --level "$level" --interval 7 --expect-head "$SHA_A" 2>&1)" || RC=$?
+        assert_exit 5 "$RC" "L$level: CONFLICTING on the last poll -> exit 5"
+        assert_equals "${want}read," "$(command tr '\n' ',' <"$SB/order.log")" \
+            "L$level: the confirming read waits one poll interval"
+    done
+}
+
 # Right after a rebase the first read can still be the old answer. Ending there
 # would answer the rebase with "rebase" again. An UNKNOWN between two
 # conflicting reads breaks the streak.
