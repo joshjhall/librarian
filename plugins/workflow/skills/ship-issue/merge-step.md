@@ -20,9 +20,9 @@ merge or `arm` below, on the exact head you will merge:
 ```
 
 Run `git fetch origin` first. The script reads `full_run_workflow` from the
-base's file itself (default `ci.yml`), never from the PR's copy, which could name
-a workflow that always passes (#1618). The script works on
-the head's own **`pull_request`** run, the only one the required check reads (a
+base's file itself (`ci.yml` when the file does not set it), never from the PR's
+copy, which could name a workflow that always passes (#1618). It works on the
+head's own **`pull_request`** run, the only one the required check reads (a
 dispatched run's gate is ignored, #1456). It reuses that run if it passed, joins
 it if in flight, or re-runs all its jobs (any attempt after the first is full),
 then waits on **that run's ID** (~12 min). Run it with `run_in_background`
@@ -39,8 +39,8 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 No file means CI is not tiered: skip this section. But a
 `ci-full-run-missing` refusal below always means run it, even if this checkout
 has no file: `tiering=` names where it was found. If that is not the base, this
-PR adds the file: when its workflow is not `ci.yml` the script exits `3`, and a
-human must confirm the name, then pass `--workflow` in place of `--base`.
+PR adds the file and `--base` always exits `3`: **STOP for a human** to confirm
+the workflow name, then pass it as `--workflow` in place of `--base`.
 
 ## Merge, then prune
 

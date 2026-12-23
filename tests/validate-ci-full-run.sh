@@ -613,6 +613,8 @@ run_in_repo() {
     reset "[$(run_json 101 completed success pull_request 2026-12-07T10:00:00Z)]"
     command printf '%s\n' "$h" >"$SB/state/heads"
     view_json completed success 1 "$h" >"$SB/state/view.101"
+    # NO_CI_YML: the repo has no such workflow, so gh cannot list its runs.
+    [ -z "${NO_CI_YML:-}" ] || : >"$SB/state/fail.run-list"
     RC=0
     OUT="$(cd "$RUN_DIR" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" \
         PATH="$STUB_BIN:$PATH" "$CFR" 7 --head "$h" --interval 0 "$@" 2>&1)" || RC=$?
@@ -637,13 +639,6 @@ test_workflow_is_read_from_the_base_only() {
     run_in_repo "$head" --base "$base"
     assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "the same from a subdirectory"
     RUN_DIR="$SB/repo"
-    run_in_repo "$head" --base "$none"
-    assert_equals "0 ci.yml" "$RC $(asked_for)" "only the PR's head has it: never its name"
-    run_in_repo "$none" --base "$none"
-    assert_equals "0 ci.yml" "$RC $(asked_for)" "only the checkout has it: never its name"
-    g checkout -q "$none"
-    run_in_repo "$none" --base "$none"
-    assert_equals "0 ci.yml" "$RC $(asked_for)" "nothing has it: the default"
     commit_config 'merge_gate_check: Merge gate'
     run_in_repo "$none" --base "$SHA"
     assert_equals "0 ci.yml" "$RC $(asked_for)" "a file without the key: the default"
@@ -686,24 +681,30 @@ test_a_bad_configured_workflow_is_refused() {
     assert_contains "$OUT" "cannot read origin/typo" "and names it"
 }
 
-# The PR that switches tiering on: its base has no file to name the workflow.
-test_a_base_without_config_points_at_workflow() {
+# The PR that switches tiering on: its base has no file, so nothing trusted names
+# the workflow. A green ci.yml run must not stand in for it, and neither may the
+# refusal depend on ci.yml being absent.
+test_a_base_without_config_is_refused() {
     need_jq || return 0
-    local SHA none
+    local SHA none head h NO_CI_YML
     command rm -rf "$SB/repo"
     command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
     commit_config -
     none="$SHA"
-    run_in_repo "$none" --base "$none"
-    command printf '[]\n' >"$SB/state/runs.json"
-    RC=0
-    OUT="$(cd "$SB/repo" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" \
-        PATH="$STUB_BIN:$PATH" "$CFR" 7 --head "$none" --base "$none" --interval 0 2>&1)" || RC=$?
-    assert_exit 3 "$RC" "no ci.yml run on the head"
-    assert_contains "$OUT" "pass --workflow" "says how a PR that adds the config gets its full run"
-    reset '[]'
-    run_cfr
-    assert_not_contains "$OUT" "pass --workflow" "but not when the caller already named it"
+    commit_config 'full_run_workflow: full.yml'
+    head="$SHA"
+    for NO_CI_YML in "" 1; do
+        for h in "$head" "$none"; do
+            run_in_repo "$h" --base "$none"
+            assert_exit 3 "$RC" "the base has no config (ci.yml ${NO_CI_YML:+not }in the repo)"
+            assert_contains "$OUT" "pass it with --workflow" "and says what to do"
+            assert_not_contains "$OUT" "result=" "never a result"
+            assert_equals "" "$(gh_log)" "before any gh call"
+        done
+    done
+    NO_CI_YML=""
+    run_in_repo "$head" --workflow full.yml
+    assert_equals "0 full.yml" "$RC $(asked_for)" "the confirmed name, passed with --workflow"
 }
 
 run_test test_latest_green_run_is_reused "reuse: a head whose latest pull_request run passed re-runs nothing"
@@ -730,6 +731,6 @@ run_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer w
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
 run_test test_workflow_is_read_from_the_base_only "workflow: --base reads the name from the base, never from the PR's own copy"
 run_test test_a_bad_configured_workflow_is_refused "workflow: an unusable configured name is refused before any gh call"
-run_test test_a_base_without_config_points_at_workflow "workflow: a base without the config points at --workflow"
+run_test test_a_base_without_config_is_refused "workflow: a base without the config is exit 3, whether or not ci.yml exists"
 
 generate_report

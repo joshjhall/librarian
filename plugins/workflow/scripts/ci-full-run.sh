@@ -16,8 +16,10 @@
 #
 #   --base      the PR's base ref, e.g. origin/main. The workflow is then
 #               full_run_workflow in the base's .claude/ci-tiering.yml, or ci.yml
-#               when the base sets none. The PR's own copy is never read: it
-#               could name a workflow that always passes (#1618).
+#               when that file does not set it. The PR's own copy is never read:
+#               it could name a workflow that always passes (#1618). A base
+#               without the file is exit 3: the PR adds it, so a human must
+#               confirm the workflow and it is passed with --workflow.
 #   --workflow  name the workflow file instead. One of the two is required: a
 #               silent ci.yml could report a pass of some other workflow than
 #               the one the repo configured as its full run.
@@ -65,7 +67,8 @@
 #   1  the full run failed       -> ci-monitor-protocol.md triage, lock released
 #   2  usage error
 #   3  gh failed or answered nonsense, no pull_request run exists on the head,
-#      the re-run never registered, or --base is not in this clone. Fail loud, NEVER read as a pass.
+#      the re-run never registered, or --base is not in this clone
+#      or has no .claude/ci-tiering.yml. Fail loud, NEVER read as a pass.
 #   4  head moved                -> re-run ci-wait.sh --expect-head on the new head
 #   9  still running at --timeout-min -> re-invoke (it joins the same run)
 #
@@ -173,19 +176,21 @@ full_ref() {
     esac
 }
 
-# base_config — print the base's .claude/ci-tiering.yml, or nothing when it has
-# none. Only the base's: the head and a golem's checkout of it are the PR
-# author's, who could name a trivially green workflow. ls-tree tells a tree
-# without the file from a ref this clone cannot read, which is exit 3.
+# base_config — print the base's .claude/ci-tiering.yml. Only the base's: the
+# head and a golem's checkout of it are the PR author's, who could name a
+# trivially green workflow. ls-tree tells a tree without the file from a ref this
+# clone cannot read. Both are exit 3: guessing ci.yml for a base without the file
+# could pass on another workflow than the one the PR is configuring.
 base_config() {
     local entry ref
     ref="$(full_ref "$base")"
     entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)" ||
         die_gh "cannot read $base in this clone, so cannot tell which workflow is the full run — git fetch it and re-run"
-    [ -z "$entry" ] || command git show "$ref:.claude/ci-tiering.yml" ||
+    [ -n "$entry" ] ||
+        die_gh "$base has no .claude/ci-tiering.yml, so nothing trusted names the full run — have a human confirm the workflow, then pass it with --workflow instead of --base"
+    command git show "$ref:.claude/ci-tiering.yml" ||
         die_gh "cannot read .claude/ci-tiering.yml at $base"
 }
-no_config=""
 if [ -n "$base" ]; then
     config="$(base_config)" || exit $?
     # Absent key: the default below. An empty value is a mistake, not a default.
@@ -202,7 +207,6 @@ if [ -n "$base" ]; then
             esac
         done <<<"$config"
     fi
-    [ -n "$config" ] || no_config="; $base has no .claude/ci-tiering.yml to name another workflow, so if this PR adds it, have a human confirm the name and pass --workflow"
 fi
 workflow="${workflow:-ci.yml}"
 case "$workflow" in
@@ -377,7 +381,7 @@ latest="${listing%%$'\n'*}"
 run_id=""
 read -r run_id _ _ _ <<<"$latest" || true
 [ -n "$run_id" ] ||
-    die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run$no_config"
+    die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run"
 
 # --- 3. Reuse / 4. Join ------------------------------------------------------------
 src=""
