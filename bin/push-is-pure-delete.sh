@@ -8,7 +8,8 @@
 #   quality-gates (lefthook pre-push)   bash tests/run-all.sh  (~700s)
 #
 # WHY THIS EXISTS. `git push origin --delete <branch>` ran the entire test
-# suite before git transferred anything. lefthook's `glob:` is evaluated from
+# suite before git transferred anything. lefthook's `glob:` (which the hook used
+# until #1702) is evaluated from
 # `PushFiles()`, which is `git diff --name-only HEAD @{push}` — it compares HEAD
 # to its upstream and never looks at the ref being pushed, so on a delete the
 # file list is non-empty anyway, the glob matches, and the gate runs. Measured

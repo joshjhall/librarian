@@ -15,6 +15,8 @@
 #   - pure delete               -> nothing runs (#1054 short-circuit kept)
 #   - empty / garbage stdin, an unknown local or remote sha, a new ref with no
 #     resolvable base (new or rewritten) -> FULL suite, with the reason printed
+#   - no path that starts the suite (docs/ only, or an empty range) -> nothing
+#     runs (#1692, #1702)
 #   - LIBRARIAN_PREPUSH_FULL=1  -> FULL suite
 #   - LIBRARIAN_PREPUSH_SERIAL=1 -> no --parallel
 #
@@ -60,12 +62,13 @@ g() {
 
 # Repo shape:  main: c1 (a.txt) --- c2 (b.txt)         <- origin/main
 #              feature (from c1):  c3 (plugins/x.sh) --- c4 (tests/y.sh)
-command mkdir -p "$R/bin"
+command mkdir -p "$R/bin" "$R/tests/lib"
 env "${GIT_SCRUB[@]/#/-u}" git init -q -b main "$R" 2>/dev/null ||
     env "${GIT_SCRUB[@]/#/-u}" git init -q "$R"
 g checkout -q -B main
 command cp "$WRAPPER" "$GUARD" "$REPO_ROOT/bin/prepush-record.sh" "$REPO_ROOT/bin/bounded-run.sh" \
     "$REPO_ROOT/bin/prepush-slots.sh" "$R/bin/"
+command cp "$REPO_ROOT/tests/lib/narrow.sh" "$R/tests/lib/"
 echo a >"$R/a.txt"
 g add -A && g commit -qm c1
 C1="$(g rev-parse HEAD)"
@@ -257,15 +260,93 @@ test_deleted_file_is_listed() {
 plugins/x.sh" "the deleted file's path is listed"
 }
 
-test_empty_range_still_runs_the_runner() {
-    # A decidable range with no changed paths (remote == local) hands the
-    # runner an empty list. Only the hand-off is pinned here; narrow_init's
-    # empty-list fail-open is test_empty_list_forces_full_suite (narrowing suite).
+test_empty_range_starts_nothing() {
+    # A tag on a commit the remote has, or a branch cut from main and not changed.
     local out
-    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C4
+    out="$(wrap "refs/tags/v1 $C2 refs/tags/v1 $ZERO40
 ")"
-    assert_contains "$out" "ARGS: --parallel --changed-files" "the runner is still invoked on an empty range"
-    assert_not_contains "$out" "skipped" "an empty range is not treated as a pure delete"
+    assert_contains "$out" "skipped — no changed path starts the suite" "a known, empty range is skipped, and said"
+    assert_not_contains "$out" "ARGS:" "the runner is not invoked"
+}
+
+# --- Which paths start the suite (#1692, #1702) --------------------------------
+
+# push_paths <path...> — the wrapper's output for a push adding just those paths.
+# DEL=1: for a push deleting them, over a remote that has them.
+push_paths() {
+    local p from to
+    g checkout -q -B paths "$C4"
+    for p in "$@"; do
+        command mkdir -p "$(command dirname "$R/$p")"
+        echo new >>"$R/$p"
+    done
+    g add -A && g commit -qm add
+    from="$C4"
+    to="$(g rev-parse HEAD)"
+    if [ -n "${DEL:-}" ]; then
+        g rm -q -- "$@" && g commit -qm del
+        from="$to"
+        to="$(g rev-parse HEAD)"
+    fi
+    g checkout -q feature
+    wrap "refs/heads/paths $to refs/heads/paths $from
+"
+}
+
+test_paths_that_start_the_suite() {
+    local p
+    for p in plugins/p/deep.sh tests/new.sh tests/lib/new.sh tests/shards/new.sh tests/run-all.sh \
+        bin/new.sh bin/deep/new.sh .github/new.yml .github/workflows/new.yml lefthook.yml "plugins/caf$(command printf '\303\251').md"; do
+        assert_contains "$(push_paths "$p")" "ARGS: --parallel --changed-files" "a push adding $p starts the suite"
+        assert_contains "$(DEL=1 push_paths "$p")" "ARGS: --parallel --changed-files" "a push only deleting $p starts it too"
+    done
+}
+
+test_paths_that_do_not_start_the_suite() {
+    local out
+    out="$(push_paths docs/a.md docs/bin/b.sh ruff.toml)"
+    assert_contains "$out" "skipped — no changed path starts the suite" "docs/ and root config files start nothing"
+    assert_not_contains "$out" "ARGS:" "the runner is not invoked"
+    assert_not_contains "$(DEL=1 push_paths docs/a.md)" "ARGS:" "deleting a docs/ file starts nothing either"
+    out="$(push_paths docs/a.md bin/new.sh)"
+    assert_contains "$out" "LIST:
+bin/new.sh
+docs/a.md" "one path that starts it is enough, and the list keeps every path"
+}
+
+test_a_new_full_suite_path_starts_the_suite() {
+    # The wrapper reads narrow.sh's own rule, so a new arm needs no second edit.
+    local out
+    assert_not_contains "$(push_paths newdir/x)" "ARGS:" "control: newdir/ starts nothing today"
+    command awk '{ print } /^narrow_failopen_reason\(\)/ { f = 1 }
+        f && /case "\$1" in/ { print "        newdir/*) command printf new ;;"; f = 0 }' \
+        "$REPO_ROOT/tests/lib/narrow.sh" >"$SANDBOX/narrow-new.sh"
+    g checkout -q -B paths "$C4"
+    command mkdir -p "$R/newdir"
+    echo x >"$R/newdir/x"
+    g add -A && g commit -qm newdir
+    command cp "$SANDBOX/narrow-new.sh" "$R/tests/lib/narrow.sh"
+    out="$(wrap "refs/heads/paths $(g rev-parse HEAD) refs/heads/paths $C4
+")"
+    g checkout -q -f feature
+    assert_contains "$out" "ARGS: --parallel --changed-files" "with an arm for newdir/, it starts the suite"
+}
+
+test_an_undecidable_selection_runs_full() {
+    local out
+    command mv "$R/tests/lib/narrow.sh" "$SANDBOX/narrow-away.sh"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+")"
+    command mv "$SANDBOX/narrow-away.sh" "$R/tests/lib/narrow.sh"
+    assert_full_run "$out" "cannot read tests/lib/narrow.sh" "no narrow.sh"
+
+    # A failed sort must not read as an empty range.
+    command mkdir -p "$SANDBOX/badsort"
+    command printf '#!/usr/bin/env bash\nexit 2\n' >"$SANDBOX/badsort/sort"
+    command chmod +x "$SANDBOX/badsort/sort"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+" PATH="$SANDBOX/badsort:$PATH")"
+    assert_full_run "$out" "cannot read the change list" "sort fails"
 }
 
 # rebase_fixture — main gains a commit touching tests/lib/ (shared plumbing that
@@ -625,23 +706,70 @@ test_record_failure_never_fails_the_push() {
     assert_equals "" "$(record)" "LIBRARIAN_PREPUSH_RECORD=0 records nothing"
 }
 
-test_lefthook_passes_the_remote_literally() {
-    # Runs lefthook.yml's own block the way lefthook does: {1} pasted in raw.
-    local body d="$SANDBOX/lh" remote rc
-    body="$(command awk '
-        /^    quality-gates:/ { inj = 1 }
-        inj && /^      run: \|/ { inb = 1; next }
-        inb && !/^        / { exit }
-        inb { sub(/^        /, ""); print }' "$REPO_ROOT/lefthook.yml")"
-    assert_contains "$body" "{1}" "the block was found and takes the remote's name"
-    command mkdir -p "$d/bin"
-    command printf '#!/usr/bin/env bash\nprintf "%%s|%%s" "$1" "$(cat)" >"%s/got"\nexit 3\n' "$d" >"$d/bin/prepush-quality-gates.sh"
-    for remote in origin 'https://h/r?a=1&b=$HOME' 'x;true' "it's"; do
-        rc=0
-        (cd "$d" && command printf 'refs' | sh -c "${body%%"{1}"*}$remote${body#*"{1}"}") >/dev/null 2>&1 || rc=$?
-        assert_equals "$remote|refs" "$(command cat "$d/got")" "the hook gets it literally, and the refs on stdin: $remote"
-        assert_equals "3" "$rc" "and a red gate stays red: $remote"
+# --- Through lefthook itself ---------------------------------------------------
+
+# hook_filters <lefthook.yml> — every key that filters paths on the pre-push hook
+# or on its quality-gates entry, plus NO-ENTRY when that entry is not a script.
+hook_filters() {
+    command awk '
+        /^[^ #]/ { inp = ($0 == "pre-push:"); ins = inq = 0 }
+        inp && /^  [^ #]/ { ins = ($0 == "  scripts:"); inq = 0 }
+        inp && /^    [^ #]/ { inq = (ins && $0 == "    quality-gates.sh:"); if (inq) found = 1 }
+        inp && /^  (glob|exclude|files|exclude_tags|only|skip):/ { print $1 }
+        inq && /^      (glob|exclude|files|file_types|root|only):/ { print $1 }
+        END { if (!found) print "NO-ENTRY" }' "$1"
+}
+
+test_lefthook_does_not_filter_paths() {
+    local hook="$REPO_ROOT/lefthook.yml" fx="$SANDBOX/lefthook-fx.yml" k
+    assert_equals "" "$(hook_filters "$hook")" "quality-gates is a script and lefthook filters none of its paths"
+    for k in glob exclude files; do
+        K="      $k: x" command awk '{ print } $0 == "    quality-gates.sh:" { print ENVIRON["K"] }' "$hook" >"$fx"
+        assert_equals "$k:" "$(hook_filters "$fx")" "a $k filter on the script is reported"
+        K="  $k: x" command awk '{ print } $0 == "pre-push:" { print ENVIRON["K"] }' "$hook" >"$fx"
+        assert_equals "$k:" "$(hook_filters "$fx")" "a hook-level $k filter is reported"
     done
+    command sed 's/^  scripts:/  commands:/' "$hook" >"$fx"
+    assert_equals "NO-ENTRY" "$(hook_filters "$fx")" "a command, which lefthook skips on a deletion, is reported"
+}
+
+test_real_lefthook_push() {
+    # This repo's lefthook.yml and script, real pushes, a stub wrapper that fails.
+    # Needs lefthook, so CI skips it.
+    if ! command -v lefthook >/dev/null 2>&1; then
+        skip_test "lefthook not installed"
+        return
+    fi
+    local L="$SANDBOX/lh" url="$SANDBOX/r;true&x=\$HOME'.git" out rc
+    l() { env "${GIT_SCRUB[@]/#/-u}" -uLEFTHOOK git -C "$L" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+    env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$url"
+    env "${GIT_SCRUB[@]/#/-u}" git init -q "$L"
+    l checkout -q -B main
+    command mkdir -p "$L/bin" "$L/docs"
+    command cp "$REPO_ROOT/lefthook.yml" "$L/"
+    command cp -R "$REPO_ROOT/bin/lefthook" "$L/bin/"
+    command printf '#!/usr/bin/env bash\nprintf "%%s|%%s" "$1" "$(cat)" >"%s/got"\nexit 3\n' "$SANDBOX" >"$L/bin/prepush-quality-gates.sh"
+    echo a >"$L/bin/a.sh"
+    l add -A && l commit -qm one
+    l remote add origin "$url"
+    l push -q -u origin main
+    l rm -q bin/a.sh && l commit -qm "delete only"
+    # Installed last: the commit hooks would judge the fixture's commits.
+    (cd "$L" && env "${GIT_SCRUB[@]/#/-u}" lefthook install) >/dev/null 2>&1
+
+    command rm -f "$SANDBOX/got"
+    rc=0
+    out="$(l push origin main 2>&1)" || rc=$?
+    assert_file_exists "$SANDBOX/got" "a push that only deletes a file starts the hook"
+    assert_equals "origin|refs/heads/main $(l rev-parse main) refs/heads/main $(l rev-parse main~1)" \
+        "$(command cat "$SANDBOX/got" 2>/dev/null)" "it gets the remote's name, and the refs on stdin"
+    assert_equals "1" "$rc" "and a red gate blocks the push: $out"
+
+    command rm -f "$SANDBOX/got"
+    rc=0
+    l push "$url" main >/dev/null 2>&1 || rc=$?
+    assert_contains "$(command cat "$SANDBOX/got" 2>/dev/null)" "$url|refs/heads/main" "a URL with shell characters arrives literally"
+    assert_equals "1" "$rc" "and a red gate stays red"
 }
 
 test_lefthook_shows_the_wait() {
@@ -649,7 +777,7 @@ test_lefthook_shows_the_wait() {
     # waits for a slot (#1604) looks hung.
     local block
     block="$(command awk '/^[^ #]/ { inp = ($0 == "pre-push:") } inp' "$REPO_ROOT/lefthook.yml")"
-    assert_contains "$block" "quality-gates:" "the pre-push block was found"
+    assert_contains "$block" "quality-gates.sh:" "the pre-push block was found"
     assert_contains "$block" "
   follow: true
 " "pre-push output is shown as it is printed"
@@ -674,7 +802,11 @@ run_test test_runner_exit_code_propagates "the runner's failure fails the hook"
 run_test test_multi_ref_push_unions_and_skips_deletes "multi-ref push: union of ranges, deletes contribute nothing"
 run_test test_rename_lists_both_paths "rename: both the old and the new path are listed"
 run_test test_deleted_file_is_listed "deleted file: its path is listed"
-run_test test_empty_range_still_runs_the_runner "empty range: the runner still runs"
+run_test test_empty_range_starts_nothing "empty range: nothing runs (#1702)"
+run_test test_paths_that_start_the_suite "start: plugins/, tests/ and every full-suite path, changed or deleted (#1692, #1702)"
+run_test test_paths_that_do_not_start_the_suite "start: docs/ and root config files do not"
+run_test test_a_new_full_suite_path_starts_the_suite "start: a new narrow.sh arm starts the suite with no second edit"
+run_test test_an_undecidable_selection_runs_full "start: an undecidable selection runs the full suite"
 run_test test_rebased_force_push_diffs_from_merge_base "rebased force-push: the list is merge-base..local, not old-tip..local (#1318)"
 run_test test_rebase_past_a_stale_origin_main_only_widens "rebase past a stale origin/main: the list only widens"
 run_test test_rewritten_push_replaces_not_unions "rewritten push: the merge-base replaces the old tip, never unions with it"
@@ -694,7 +826,8 @@ run_test test_untested_tree_is_not_recorded "record: none when the suite did not
 run_test test_a_narrowed_push_waits_for_a_slot "slots: a narrowed push waits for one too (#1604)"
 run_test test_a_tree_changed_during_the_wait_is_not_recorded "record: none when the tree changed while waiting for a slot"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
-run_test test_lefthook_passes_the_remote_literally "record: lefthook passes the remote literally; no value turns a red gate green"
+run_test test_lefthook_does_not_filter_paths "lefthook: no path filter on the hook, and it is a script"
+run_test test_real_lefthook_push "lefthook: a deletion-only push runs the hook; any remote arrives literally; red stays red (#1702)"
 run_test test_lefthook_shows_the_wait "slots: lefthook shows the waiting line at once"
 run_test test_wrapper_is_executable "the wrapper is executable"
 

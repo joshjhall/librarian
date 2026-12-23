@@ -488,15 +488,15 @@ what #834 and #932 each did before this split. A new shard needs its file, a
 `_skips_header_written=` assignments must stay at **column 0** in that file.
 
 **`git push` already runs the suite — narrowed and in parallel — so do not run
-it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step is
-`bin/prepush-quality-gates.sh`, globbed to `plugins/**`, `tests/**`,
-`bin/**`, `.github/**`, and `lefthook.yml`. That covers every path
-`narrow_failopen_reason` names (rule 2 below), and
-`tests/validate-prepush-narrowing.sh` fails if it stops doing so (#1692). A push
-that touches only other paths, such as `docs/` or a root config file, does not
-start the suite, even if a stage maps them. Nor does a push that only deletes
-files, because lefthook drops deleted paths before it matches the glob. CI checks
-both before the merge.
+it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step runs
+`bin/prepush-quality-gates.sh`, which starts the suite when the push changes or
+deletes a path under `plugins/` or `tests/`, or one `narrow_failopen_reason` names
+(rule 2 below). It calls that function, so there is no second list to keep in step
+(#1692). A push that touches only other paths, such as `docs/` or a root config
+file, does not start the suite, even if a stage maps them. CI checks it before the
+merge. The step is a lefthook **script**, not a command: lefthook skips a pre-push
+command when no pushed path still exists, so a push that only deletes files would
+start nothing (#1702).
 The hook reads the pushed refs from git's stdin, lists the
 paths the push changes, and runs `tests/run-all.sh --parallel --changed-files
 <list>`: only the stages those paths can affect, with all the shards at once.

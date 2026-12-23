@@ -12,7 +12,12 @@
 #   1. every pushed ref is a deletion  -> nothing (#1054, bin/push-is-pure-delete.sh)
 #   2. LIBRARIAN_PREPUSH_FULL=1        -> the full suite
 #   3. the pushed range is undecidable -> the full suite (says why)
-#   4. otherwise                       -> run-all.sh --changed-files <list>, which
+#   4. no changed path starts the suite -> nothing. plugins/, tests/ and every path
+#      narrow_failopen_reason names start it; docs/ does not, since no stage maps
+#      most of docs/ and a prose-only push would run the full suite (#1692). CI
+#      checks such a push before the merge. The choice is made here and not by a
+#      lefthook `glob:`, which never sees a deleted path (#1702).
+#   5. otherwise                       -> run-all.sh --changed-files <list>, which
 #      narrows by text match and itself falls back to the full suite on any
 #      path it cannot map (tests/lib/narrow.sh — read its header for the
 #      approximation's limits).
@@ -241,7 +246,10 @@ changed_paths() {
             why="git diff $base $lsha failed"
             return 1
         }
-        [ -z "$out" ] || command printf '%s\n' "$out"
+        [ -z "$out" ] || command printf '%s\n' "$out" || {
+            why="cannot write the change list"
+            return 1
+        }
     done <<<"$refs"
     if [ "$saw" -eq 0 ]; then
         why="no ref lines on stdin"
@@ -261,7 +269,33 @@ if ! changed_paths >"$list"; then
     run_full "${why:-pushed range undecidable}"
     exit $?
 fi
-sorted="$(command awk 'NF' "$list" | LC_ALL=C command sort -u)"
+sorted="$(command awk 'NF' "$list" | LC_ALL=C command sort -u)" || {
+    run_full "cannot read the change list"
+    exit $?
+}
+
+# starts_suite — succeeds when some path in $sorted starts the suite. An empty list
+# starts nothing: the range is known here, and the push changes no file (a tag on a
+# commit the remote has, say).
+starts_suite() {
+    local p
+    while IFS= read -r p; do
+        p="${p#\"}" # git quotes a path with unusual characters
+        case "$p" in plugins/* | tests/*) return 0 ;; esac
+        [ -z "$(narrow_failopen_reason "$p")" ] || return 0
+    done <<<"$sorted"
+    return 1
+}
+
+# shellcheck source=tests/lib/narrow.sh
+if ! . "$ROOT/tests/lib/narrow.sh" || ! command -v narrow_failopen_reason >/dev/null; then
+    run_full "cannot read tests/lib/narrow.sh"
+    exit $?
+fi
+if ! starts_suite; then
+    command printf 'quality-gates: skipped — no changed path starts the suite; CI checks this push before the merge\n'
+    exit 0
+fi
 command printf '%s\n' "$sorted" >"$list"
 
 command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
