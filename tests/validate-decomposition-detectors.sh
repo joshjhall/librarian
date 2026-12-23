@@ -147,7 +147,8 @@ source_fragments "$SCRIPT_DIR/validate-decomposition-detectors" \
     07-split-shape.sh \
     08-fanin-decline.sh \
     09-bloat.sh \
-    10-memory-bundle.sh
+    10-memory-bundle.sh \
+    11-test-attributes.sh
 
 # --- Dispatch ---------------------------------------------------------------
 run_fragment_test test_seam_python "python: def-family seam, span/fan-in/target, test exclusion"
