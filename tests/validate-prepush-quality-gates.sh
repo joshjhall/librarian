@@ -340,6 +340,25 @@ test_an_undecidable_selection_runs_full() {
     command mv "$SANDBOX/narrow-away.sh" "$R/tests/lib/narrow.sh"
     assert_full_run "$out" "cannot read tests/lib/narrow.sh" "no narrow.sh"
 
+    # The file is there but the rule is not. A bin/ path needs the rule.
+    g checkout -q -B paths "$C4"
+    echo x >"$R/bin/new.sh"
+    g add -A && g commit -qm bin
+    command printf ':\n' >"$R/tests/lib/narrow.sh"
+    out="$(wrap "refs/heads/paths $(g rev-parse HEAD) refs/heads/paths $C4
+")"
+    assert_full_run "$out" "cannot read tests/lib/narrow.sh" "narrow.sh without its rule"
+
+    # The sorted list disappears before it is read back (narrow.sh is sourced
+    # between the two).
+    g checkout -q -- tests/lib/narrow.sh
+    command mkdir -p "$SANDBOX/gonetmp"
+    command printf 'command rm -f "%s"/prepush-changed.*\n' "$SANDBOX/gonetmp" >>"$R/tests/lib/narrow.sh"
+    out="$(wrap "refs/heads/paths $(g rev-parse HEAD) refs/heads/paths $C4
+" TMPDIR="$SANDBOX/gonetmp")"
+    g checkout -q -f feature
+    assert_full_run "$out" "cannot read the sorted change list" "the sorted list is gone"
+
     # A failed sort must not read as an empty range.
     command mkdir -p "$SANDBOX/badsort"
     command printf '#!/usr/bin/env bash\nexit 2\n' >"$SANDBOX/badsort/sort"

@@ -7,9 +7,9 @@ metadata:
 ---
 
 `lefthook.yml`'s **pre-push** `quality-gates` step runs `tests/run-all.sh`
-(through `bin/prepush-quality-gates.sh`), globbed to `plugins/**`, `tests/**`,
-`bin/**`, `.github/**`, and `lefthook.yml`. Nearly all work in this repo touches
-one of those, so a push runs the suite, narrowed to the changed paths or in full
+(through `bin/prepush-quality-gates.sh`) when the push changes or deletes a path
+under `plugins/` or `tests/`, or one `narrow_failopen_reason` names. Nearly all
+work in this repo touches one of those, so a push runs the suite, narrowed to the changed paths or in full
 when it cannot narrow, whether or not it was already run by hand.
 
 **Why:** running it locally first and then pushing pays the same ~5–9 min twice
