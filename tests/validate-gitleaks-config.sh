@@ -157,6 +157,8 @@ test_fixture_tokens_commit_clean() {
     local dir f
     dir="$(new_repo fixtures with-config)"
     for f in tests/validate-source-detectors/10-security.sh \
+        tests/validate-source-detectors/12-security-token-boundary.sh \
+        tests/lib/source-detectors-sandbox.sh \
         tests/validate-loop-detectors.sh \
         tests/validate-python-ports.sh; do
         # A renamed fixture would leave the sandbox near-empty and the scan clean

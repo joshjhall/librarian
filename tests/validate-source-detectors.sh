@@ -51,8 +51,8 @@
 #
 # THIS FILE IS A THIN ENTRY POINT (issue #859, following the #564 convention).
 # The cases live in per-area fragments under tests/validate-source-detectors/,
-# and the shared drivers (emit_rows / assert_fires / assert_silent / fresh_dir /
-# make_list, plus HAVE_PY / WORKDIR) live in
+# and the shared drivers (emit_rows / assert_fires / assert_silent /
+# assert_row_count / fresh_dir / make_list, plus HAVE_PY / WORKDIR) live in
 # tests/lib/source-detectors-sandbox.sh. The explicit FRAGMENTS list below fixes
 # the source order and is guarded, so an unwired fragment cannot silently
 # contribute zero tests.
@@ -91,12 +91,14 @@ source "$SCRIPT_DIR/lib/source-detectors-sandbox.sh"
 
 source_fragments "$SCRIPT_DIR/validate-source-detectors" \
     10-security.sh \
+    12-security-token-boundary.sh \
     20-code-health.sh
 
 # --- Run all tests ----------------------------------------------------------
 # Dispatch order is deliberate and is NOT definition order — preserved exactly
 # as it stood before the split.
 run_fragment_test test_security_secrets "check-security: AWS/GitHub/Stripe/PEM secrets + credential denylist + env.example skip"
+run_fragment_test test_security_token_boundary "check-security: GitHub/Stripe token left boundary + full-length rules (#1656)"
 run_fragment_test test_security_injection "check-security: py/js/rb SQL interpolation + concatenation + parameterized negative"
 run_fragment_test test_security_xss "check-security: React/Vue/safe-filter/Blade XSS arms"
 run_fragment_test test_security_crypto "check-security: md5/ECB fire, commented crypto skipped (comment boundary)"

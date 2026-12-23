@@ -184,7 +184,7 @@ EOF
 command printf 'gh = "%s"\n' "$GH_TOK" >>"$FIXDIR/app.py"
 # Token boundary (#1656): an identifier, a short glued token, and full-length
 # glued ones. This gate only compares the two impls; which lines fire is asserted
-# in validate-source-detectors/10-security.sh.
+# in validate-source-detectors/12-security-token-boundary.sh.
 command printf '%s\n' \
     'def weighs_by_effort_and_skips_closed_issues(): return 1' \
     "ta${STRIPE_TOK} = 1" \
