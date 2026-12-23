@@ -679,6 +679,29 @@ def is_comment(lang: str, line: str) -> bool:
     return rx is not None and rx.match(line) is not None
 
 
+# GitHub and Stripe tokens. Each pattern has two ways to match:
+#   1. The prefix does not continue an identifier. Without this, `ghs_` matched
+#      inside `weighs_by_effort_and_skips_closed_issues` (#1656).
+#   2. The prefix is followed by a full-length token body, whatever precedes it.
+#      A real token can sit right after an escape that ends in a letter or digit
+#      (`\n`, `%3D`, `\u003d`, `ESC[32m`), and an identifier rarely has an
+#      unbroken alphanumeric run that long. `ghs_` has two full forms: 36
+#      characters, and the `ghs_APPID_JWT` form GitHub made the default in 2026.
+# Accepted false positive: `task_live_` plus 24 or more unbroken alphanumerics.
+# Accepted miss: a shorter or non-standard token glued to a letter, digit or `_`.
+# Keep in step with the same names in patterns.sh.
+GITHUB_TOKEN_PATTERN = (
+    r"(^|[^A-Za-z0-9_])(ghp_|gho_|ghs_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{20,}"
+    r"|(ghp_|gho_|ghs_|ghu_|ghr_)[A-Za-z0-9]{36}"
+    r"|ghs_[A-Za-z0-9]+_eyJ[A-Za-z0-9_-]{20,}"
+    r"|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"
+)
+STRIPE_KEY_PATTERN = (
+    r"(^|[^A-Za-z0-9_])(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}"
+    r"|(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{24}"
+)
+
+
 def scan_file(path: str) -> None:
     try:
         lines = read_lines(path)
@@ -705,10 +728,10 @@ def scan_file(path: str) -> None:
         if re.search(r"AKIA[0-9A-Z]{16}", line):
             emit(path, idx, "hardcoded-secret", "AWS access key pattern: " + cap(line))
 
-        if re.search(r"(ghp_|gho_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}", line):
+        if re.search(GITHUB_TOKEN_PATTERN, line):
             emit(path, idx, "hardcoded-secret", "GitHub token pattern: " + cap(line))
 
-        if re.search(r"(sk_live_|rk_live_|pk_live_)[A-Za-z0-9]{20,}", line):
+        if re.search(STRIPE_KEY_PATTERN, line):
             emit(path, idx, "hardcoded-secret", "Stripe live key pattern: " + cap(line))
 
         if re.search(r"BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY", line):
