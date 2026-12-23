@@ -974,19 +974,23 @@ test_plan_lens_tab_error_is_sanitized_and_yields_to_the_diff_error() {
 # other. awk -v expanded it into a real one, and the bash record check then
 # refused the whole list. The estimate row covers the lookup by path as well.
 test_plan_lens_backslash_path_is_kept_verbatim() {
-    local odd="$WORKDIR/a\\tb.py" list="$WORKDIR/bs-list.txt" est="$WORKDIR/bs-est.tsv" review
+    local odd="$WORKDIR/a\\tb.py" list="$WORKDIR/bs-list.txt" est="$WORKDIR/bs-est.tsv"
+    local stat="$WORKDIR/bs-numstat.tsv" review
     make_py_file "$odd" 780
     command printf '%s\n' "$odd" >"$list"
     command printf '100\t%s\n' "$odd" >"$est"
+    # The review lens reads a real 3-column numstat, not the plan's 2-column shape.
+    command printf '100\t0\t%s\n' "$odd" >"$stat"
     # SIZING_FORCE_BASH too, or sizing.sh hands the measurement to python.
     SIZING_FORCE_BASH=1 run_plan "$list" "$est"
     assert_plan_parity
     assert_contains "$PLAN_OUT" "$odd" "the path is reported verbatim"
-    assert_contains "$PLAN_OUT" "100" "the estimate for the path is found"
-    review="$(SIZING_FORCE_BASH=1 command bash "$SIZING_SH" "$list" "$est" 2>&1 || true)"
+    assert_contains "$PLAN_OUT" "this plan adds ~100 more" "the estimate for the path is found"
+    review="$(SIZING_FORCE_BASH=1 command bash "$SIZING_SH" "$list" "$stat" 2>&1 || true)"
     assert_contains "$review" "$odd" "the review lens reports the path verbatim (bash)"
+    assert_contains "$review" "which added 100 more lines" "the numstat row for the path is found (bash)"
     if [ "$HAVE_PY" = "1" ]; then
-        assert_equals "$(command python3 "$SIZING_PY" "$list" "$est" 2>&1 || true)" "$review" \
+        assert_equals "$(command python3 "$SIZING_PY" "$list" "$stat" 2>&1 || true)" "$review" \
             "the review lens agrees across runtimes on a backslash path"
     fi
 }
