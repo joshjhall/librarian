@@ -4,7 +4,8 @@
 # What is pinned, most of it through the real bin/prepush-quality-gates.sh with
 # the suite replaced by a stub (PREPUSH_RUN_ALL):
 #   - concurrent pushes never run more than N suites, and every suite runs
-#   - a slot left by a SIGKILLed push, or whose pid was reused, is reclaimed
+#   - a slot left by a SIGKILLed push, or whose pid was reused, is reclaimed, but
+#     not while that push's suite still runs
 #   - a push that is interrupted frees its own slot
 #   - a live pid that `ps` cannot describe still holds its slot
 #   - a slot that changed hands while being reclaimed is left alone
@@ -54,7 +55,10 @@ count() { set -- "$RUNS"/running.*; [ -e "$1" ] && echo "$#" || echo 0; }
 echo "$$" >"$RUNS/stub-pid"
 count >>"$RUNS/seen"
 if [ -n "${HOLD:-}" ]; then
-    exec sleep 60
+    # Not exec: the suite must still look like run-all. Its sleep ends with it.
+    trap 'kill "$!"; exit 143' TERM
+    sleep 60 &
+    wait
 fi
 i=0
 while [ -n "${MEET:-}" ] && [ "$i" -lt 200 ] && [ ! -e "$RUNS/met" ]; do
@@ -147,7 +151,7 @@ test_without_the_cap_they_overlap() {
 }
 
 test_a_killed_push_frees_its_slot() {
-    local hook i=0 out
+    local hook suite i=0 out
     fresh killed
     # Not through push(): $! must be the hook itself. TMPDIR, because a SIGKILLed
     # hook cannot remove its own temp file.
@@ -158,15 +162,42 @@ test_a_killed_push_frees_its_slot() {
         command sleep 0.1
         i=$((i + 1))
     done
-    HELPERS="$HELPERS $(command cat "$RUNS/stub-pid")"
+    suite="$(command cat "$RUNS/stub-pid")"
     assert_equals "$hook" "$(command readlink "$D/slot.0")" "the running push holds the slot"
     kill -KILL "$hook"
     wait "$hook" 2>/dev/null || :
     assert_equals "$hook" "$(command readlink "$D/slot.0")" "SIGKILL leaves the slot behind"
+    # The suite did not get the signal and runs on, so the slot is still in use.
+    assert_true "kill -0 $suite" "the suite outlives the hook"
+    out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=2)"
+    assert_not_contains "$out" "reclaimed" "a slot whose suite still runs is not reclaimed"
+    assert_contains "$out" "no pre-push slot after" "the next push waits for it"
+    assert_equals "$hook" "$(command readlink "$D/slot.0")" "and leaves it in place"
+    kill -TERM "$suite"
+    i=0
+    while kill -0 "$suite" 2>/dev/null && [ "$i" -lt 200 ]; do
+        command sleep 0.1
+        i=$((i + 1))
+    done
     out="$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)"
-    assert_contains "$out" "reclaimed a pre-push slot left by pid $hook" "the next push reclaims it"
+    assert_contains "$out" "reclaimed a pre-push slot left by pid $hook" "once the suite has ended it is reclaimed"
     assert_not_contains "$out" "waiting for" "without waiting"
-    assert_equals "1" "$(suites_run)" "and runs"
+    assert_equals "2" "$(suites_run)" "both pushes ran their suite"
+    assert_equals "" "$(command ls -A "$D")" "and no record of the dead suite is left"
+}
+
+test_a_reused_suite_pid_does_not_hold_a_slot() {
+    local other
+    fresh reused-suite
+    command sleep 120 >/dev/null 2>&1 &
+    other=$!
+    HELPERS="$HELPERS $other"
+    dead_pid
+    command ln -s "$DEAD" "$D/slot.0"
+    command ln -s "$other" "$D/suite.$DEAD"
+    assert_contains "$(push LIBRARIAN_PREPUSH_SLOTS=1 LIBRARIAN_PREPUSH_SLOT_WAIT=5)" \
+        "reclaimed a pre-push slot left by pid $DEAD" \
+        "a live pid that is not a suite does not keep a dead push's slot"
 }
 
 test_a_reused_pid_does_not_hold_a_slot() {
@@ -433,7 +464,8 @@ test_a_bad_setting_is_reported() {
 run_test test_no_more_than_n_run_at_once "concurrent pushes: at most N suites at once"
 run_test test_n_really_run_at_once "concurrent pushes: N suites do run together"
 run_test test_without_the_cap_they_overlap "control: with the cap off they overlap"
-run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed"
+run_test test_a_killed_push_frees_its_slot "a SIGKILLed push's slot is reclaimed once its suite ends"
+run_test test_a_reused_suite_pid_does_not_hold_a_slot "a reused suite pid does not hold a slot"
 run_test test_a_reused_pid_does_not_hold_a_slot "a reused pid does not hold a slot"
 run_test test_our_own_pid_does_not_hold_a_slot "a stale slot with our own pid is reclaimed"
 run_test test_an_undescribed_live_pid_holds_its_slot "a live pid that ps cannot describe holds its slot"

@@ -164,7 +164,7 @@ run_suite() {
     # what was pushed, and record_pass must not say it did.
     [ "$(clean_head)" = "$tested_head" ] || tested_head=""
     # shellcheck disable=SC2086  # mode is empty or one flag
-    LIBRARIAN_SKIP_LOG="$skip_log" bash "$RUN_ALL" $mode "$@" || rc=$?
+    LIBRARIAN_SKIP_LOG="$skip_log" prepush_slot_run "$RUN_ALL" $mode "$@" || rc=$?
     prepush_slot_release
     return "$rc"
 }
