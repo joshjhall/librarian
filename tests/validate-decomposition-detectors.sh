@@ -178,6 +178,7 @@ run_fragment_test test_split_shape_suppressed_for_memory_bundles "shape: bundle 
 run_fragment_test test_fanin_over_cap "fan-in: bare-count shape (over cap, and module-level references)"
 run_fragment_test test_adjacency_required "adjacency: interleaved family rejected, contiguous family accepted"
 run_fragment_test test_decline_reasons "decline: generated / cohesive / mutually-referential, each with a reason"
+run_fragment_test test_missing_attribute_fragment_fails_loud "a missing loc-attributes-awk.sh fails loud (#1623)"
 run_fragment_test test_ai_file_bloat "ai-file-bloat: warn/high arms, flat+nested agent globs (moved from #204 gate)"
 run_fragment_test test_companion_md_bloat "companion_md: skills/*/other.md arms + SKILL.md ordering (#589)"
 run_fragment_test test_doc_file_bloat "doc-file-bloat: docs/*.md arms, not ai-file-bloat (moved from #204 gate)"

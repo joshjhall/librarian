@@ -734,3 +734,26 @@ EOF
     assert_fires "$list" file-length "1 top-level units" "rs: a long run of # is read (#1612)" DECOMP_LOC_WARN=1
     assert_true "[ $((SECONDS - start)) -lt 8 ]" "rs: a long run of # is read in linear time (#1612)"
 }
+
+# The bash fallback sources its attribute readers from a sibling fragment (#1623).
+# Without it the scan must refuse (exit 2, no row): an empty scan at exit 0 reads as
+# clean. The intact copy is the control.
+test_missing_attribute_fragment_fails_loud() {
+    local dir="$WORKDIR/no-attr" rc=0 out
+    command mkdir -p "$dir"
+    command printf 'def alpha(x):\n%s\n' "$(command printf '    x += %d\n' 1 2 3 4 5 6 7 8)" >"$dir/mod.py"
+    command printf '%s\n' "$dir/mod.py" >"$dir/list.txt"
+    command cp "$SH" "$SKILL_DIR/loc-attributes-awk.sh" "$dir/"
+    # shellcheck disable=SC2086  # BASE_ENV is a deliberate word-split list
+    out="$(/usr/bin/env PATTERNS_FORCE_BASH=1 $BASE_ENV "$REAL_BASH" "$dir/patterns.sh" "$dir/list.txt" 2>/dev/null)" || rc=$?
+    assert_equals "0" "$rc" "control: the copied scanner runs with its fragment beside it"
+    assert_contains "$out" "file-length" "control: and it sizes the file"
+
+    command rm "$dir/loc-attributes-awk.sh"
+    rc=0
+    # shellcheck disable=SC2086  # BASE_ENV is a deliberate word-split list
+    out="$(/usr/bin/env PATTERNS_FORCE_BASH=1 $BASE_ENV "$REAL_BASH" "$dir/patterns.sh" "$dir/list.txt" 2>"$dir/err")" || rc=$?
+    assert_equals "2" "$rc" "a missing attribute fragment exits 2"
+    assert_equals "" "$out" "a missing attribute fragment prints no row"
+    assert_contains "$(command cat "$dir/err")" "cannot load $dir/loc-attributes-awk.sh" "the error names the fragment"
+}

@@ -22,7 +22,8 @@
 #     scope=full|narrowed
 #     paths:
 #     <one changed path per line, sorted, as `git diff --name-only` prints it>
-# scope=full covers every path. scope=narrowed covers only the listed ones.
+# scope=full covers every path. scope=narrowed covers only the listed ones. Both
+# describe what is covered, which CUMULATIVE below may build from several runs.
 #
 # WHY A REF AND NOT A COMMIT STATUS (measured 2026-12-22). A status needs
 # `statuses=write`, which the token that pushes from the dev container does not
@@ -39,10 +40,22 @@
 #   - RULESETS: this repo's target the default branch only, and Actions `push`
 #     triggers fire only for branches and tags.
 #
-# NO CHAINING. A fast-forward push tests only <remote-sha>..<sha>, and its record
-# lists only those paths. Earlier pushes' passes are NOT carried over: their
-# stages ran on an earlier commit, which says nothing about this one. So a
-# follow-up push whose own range is narrower than the PR's runs narrowed in CI.
+# CUMULATIVE (#1614). A fast-forward push tests only <remote-sha>..<sha>, so
+# `write` adds what the existing record covers to what this run covered, and a
+# follow-up push can still cover the whole PR. It does so only when
+#   - the existing record's commit is an ancestor of --sha, and
+#   - every path that differs between those two commits is in this run's list.
+# Every other path then has the content the recorded pass ran on. That one test
+# holds for the ordinary follow-up push and for a retry after a failed push, and
+# fails when a push in between left no record (skipped gate, dirty tree,
+# --no-verify): its paths differ and are not in the list. A list is a net diff, so
+# a change that was later reverted can be missing from it too. That also fails.
+# A rewritten push fails the first test. A record that is missing or cannot be read
+# carries nothing either. In each case `write` records this run alone.
+# A narrowed run that carries a full pass is recorded as scope=full.
+# TRADE-OFF, accepted: stages mapped only to earlier paths are not re-run on later
+# commits until the full run before the merge. A later commit that breaks one
+# shows up there, not in the PR's first CI attempt.
 #
 # Exit codes:
 #   write   0 recorded; 1 not recorded (reason on stderr). Callers must not
@@ -155,6 +168,11 @@ read_record() {
     fi
     REC_SHA="$(command printf '%s\n' "$body" | command sed -n '2s/^sha=//p')"
     REC_SCOPE="$(command printf '%s\n' "$body" | command sed -n '3s/^scope=//p')"
+    # Checked before anything prints it: anyone who can push can write a record.
+    is_sha "$REC_SHA" || {
+        why="unreadable record"
+        return 1
+    }
     case "$REC_SCOPE" in
         full | narrowed) ;;
         *)
@@ -196,7 +214,7 @@ if [ "$CMD" = covers ]; then
         exit 1
     fi
     if [ "$REC_SHA" != "$SHA" ]; then
-        command printf 'the record is for %s, not %s\n' "${REC_SHA:-?}" "$SHA"
+        command printf 'the record is for %s, not %s\n' "$REC_SHA" "$SHA"
         exit 1
     fi
     # An empty list has nothing to prove, and would read as covered.
@@ -215,11 +233,47 @@ if [ "$CMD" = covers ]; then
             exit 1
         fi
     fi
-    command printf 'pre-push passed (%s) on %s\n' "$REC_SCOPE" "$SHA"
+    command printf 'pre-push passed on %s, coverage: %s\n' "$SHA" "$REC_SCOPE"
     exit 0
 fi
 
 # --- write -----------------------------------------------------------------------
+# carry — add the existing record's coverage to COVER and WANT (see CUMULATIVE).
+# Returns 1 with the reason in $why, leaving both as they were.
+COVER="$SCOPE"
+carry() {
+    local untested
+    read_record || return 1
+    if ! git -C "$ROOT" merge-base --is-ancestor "$REC_SHA" "$SHA" 2>/dev/null; then
+        why="the record is for $REC_SHA, which is not an ancestor"
+        return 1
+    fi
+    # --no-renames, as the hook lists paths.
+    git -C "$ROOT" diff --no-renames --name-only "$REC_SHA" "$SHA" >"$TMP/diff" 2>/dev/null &&
+        LC_ALL=C command sort -u "$TMP/diff" >"$TMP/since" &&
+        LC_ALL=C command comm -23 "$TMP/since" "$WANT" >"$TMP/untested" &&
+        LC_ALL=C command sort -u "$WANT" "$REC_PATHS" >"$TMP/union" || {
+        why="cannot compare with the record for $REC_SHA"
+        return 1
+    }
+    if [ -s "$TMP/untested" ]; then
+        untested="$(command sed -n 1p "$TMP/untested")"
+        why="this run did not test $untested, changed since the record for $REC_SHA"
+        return 1
+    fi
+    WANT="$TMP/union"
+    [ "$REC_SCOPE" = narrowed ] || COVER=full
+}
+note=""
+# A full run already covers everything.
+if [ "$SCOPE" = narrowed ]; then
+    if carry; then
+        note=", with the $REC_SCOPE coverage recorded on $REC_SHA"
+    elif [ "$why" != "no record" ]; then # the normal case on a first push
+        note=" (nothing carried over: $why)"
+    fi
+fi
+
 # Drop records whose branch is gone. First, because a stale `x` blocks `x/y`.
 if net ls-remote "$REMOTE" 'refs/heads/*' "$REF_PREFIX*" >"$TMP/refs" 2>/dev/null; then
     stale=()
@@ -239,7 +293,7 @@ else
 fi
 
 {
-    command printf 'prepush-record v1\nsha=%s\nscope=%s\npaths:\n' "$SHA" "$SCOPE"
+    command printf 'prepush-record v1\nsha=%s\nscope=%s\npaths:\n' "$SHA" "$COVER"
     command cat "$WANT"
 } >"$TMP/message"
 tree="$(git -C "$ROOT" hash-object -t tree -w --stdin </dev/null 2>/dev/null)" && [ -n "$tree" ] ||
@@ -251,4 +305,4 @@ commit="$(GIT_AUTHOR_NAME=prepush-record GIT_AUTHOR_EMAIL=prepush-record@localho
     fail "cannot create the record commit"
 net push -q "$REMOTE" "+$commit:$REF" >/dev/null 2>"$TMP/err" ||
     fail "push of $REF failed: $(command tail -n 1 "$TMP/err")"
-command printf 'prepush-record: recorded a %s pass on %s at %s\n' "$SCOPE" "$SHA" "$REF"
+command printf 'prepush-record: recorded a %s pass on %s at %s%s\n' "$SCOPE" "$SHA" "$REF" "$note"

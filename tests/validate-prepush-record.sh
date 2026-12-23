@@ -39,9 +39,22 @@ g checkout -q -B main
 echo a >"$R/a"
 g add -A && g commit -qm c1
 SHA1="$(g rev-parse HEAD)"
-echo b >"$R/a"
-g commit -qam c2
+command mkdir -p "$R/tests"
+echo c >"$R/tests/c.sh"
+g add -A && g commit -qm c2
 SHA2="$(g rev-parse HEAD)"
+echo d >"$R/tests/d.sh"
+g add -A && g commit -qm c3
+SHA3="$(g rev-parse HEAD)"
+# A sibling of SHA2: descends from SHA1 only.
+SIDE="$(g commit-tree -p "$SHA1" -m side "$SHA1^{tree}")"
+# On top of SHA2, with its change to tests/c.sh undone.
+UNDO="$(g commit-tree -p "$SHA2" -m undo "$SHA1^{tree}")"
+# On top of SHA2, with tests/c.sh renamed and its content unchanged.
+g checkout -q --detach "$SHA2"
+g mv tests/c.sh tests/e.sh && g commit -qm rename
+RENAMED="$(g rev-parse HEAD)"
+g checkout -q main
 g remote add origin "$BARE"
 g push -q origin main "main:refs/heads/feature/x"
 # A clone that never saw the records, standing in for the CI checkout.
@@ -69,12 +82,19 @@ write() { # write <branch> <sha> <scope> <paths file> [extra...]
 covers() { # covers <branch> <sha> <paths file>
     rec "$CI" covers --remote origin --branch "$1" --sha "$2" --paths "$3"
 }
+# seed <write args> — the same, as the only record on that branch.
+seed() {
+    g push -q origin ":refs/prepush/$1" 2>/dev/null || :
+    write "$@" >/dev/null
+}
 remote_refs() { gg -C "$BARE" for-each-ref --format='%(refname)' "$@"; }
 
 AB="$(paths ab plugins/a.sh "plugins/b c.sh")"
 A="$(paths a plugins/a.sh)"
 C="$(paths c tests/c.sh)"
 ABC="$(paths abc plugins/a.sh "plugins/b c.sh" tests/c.sh)"
+D="$(paths d tests/d.sh)"
+CD="$(paths cd tests/c.sh tests/d.sh)"
 EMPTY="$SANDBOX/empty"
 : >"$EMPTY"
 
@@ -84,7 +104,7 @@ test_round_trip() {
     assert_contains "$out" "rc=0" "write succeeds"
     out="$(covers feature/x "$SHA1" "$AB")"
     assert_contains "$out" "rc=0" "a fresh clone reads the record and it covers the same paths"
-    assert_contains "$out" "pre-push passed (narrowed) on $SHA1" "naming the scope and SHA"
+    assert_contains "$out" "pre-push passed on $SHA1, coverage: narrowed" "naming the scope and SHA"
     assert_contains "$(covers feature/x "$SHA1" "$A")" "rc=0" "a subset of the recorded paths is covered"
 }
 
@@ -182,11 +202,123 @@ test_full_scope_covers_everything() {
     assert_contains "$(covers feature/x "$SHA1" "$ABC")" "rc=0" "a full pass covers any path"
 }
 
-test_a_new_record_replaces_the_old_one() {
-    write feature/x "$SHA1" full "$EMPTY" >/dev/null
+test_a_follow_up_adds_to_the_record() {
+    local out
+    seed feature/x "$SHA1" narrowed "$AB"
+    out="$(write feature/x "$SHA2" narrowed "$C")"
+    assert_contains "$out" "rc=0" "the write succeeds"
+    assert_contains "$out" "with the narrowed coverage recorded on $SHA1" "and says what it carried"
+    out="$(covers feature/x "$SHA2" "$ABC")"
+    assert_contains "$out" "rc=0" "the new record covers both path lists"
+    assert_contains "$out" "coverage: narrowed" "still narrowed"
+    assert_contains "$(covers feature/x "$SHA2" "$D")" "rc=1" "and nothing outside them"
+    write feature/x "$SHA3" narrowed "$D" >/dev/null
+    assert_contains "$(covers feature/x "$SHA3" "$(paths abcd plugins/a.sh "plugins/b c.sh" tests/c.sh tests/d.sh)")" "rc=0" \
+        "a third push still covers the first one's paths"
+}
+
+test_full_and_narrowed_combine() {
+    seed feature/x "$SHA1" full "$EMPTY"
+    assert_contains "$(write feature/x "$SHA2" narrowed "$C")" "with the full coverage recorded on $SHA1" \
+        "a narrowed push over a full pass says so"
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "coverage: full" "and stays full coverage"
+    seed feature/x "$SHA1" narrowed "$A"
+    write feature/x "$SHA2" full "$EMPTY" >/dev/null
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "coverage: full" "a full push over a narrowed pass is full"
+}
+
+test_an_unrecorded_push_is_never_covered() {
+    # SHA2 went out without a record. It changed tests/c.sh, which SHA1's record lists.
+    local out scope
+    for scope in narrowed full; do
+        seed feature/x "$SHA1" "$scope" "$ABC"
+        out="$(write feature/x "$SHA3" narrowed "$D")"
+        assert_contains "$out" "rc=0" "$scope: the write succeeds"
+        assert_contains "$out" "nothing carried over: this run did not test tests/c.sh, changed since the record for $SHA1" \
+            "$scope: naming the untested path"
+        assert_contains "$(covers feature/x "$SHA3" "$D")" "rc=0" "$scope: this run's own path is covered"
+        assert_contains "$(covers feature/x "$SHA3" "$C")" "rc=1" "$scope: the path the unrecorded push changed is not"
+    done
+    seed feature/x "$SHA1" narrowed "$A"
+    write feature/x "$SHA3" narrowed "$CD" >/dev/null
+    assert_contains "$(covers feature/x "$SHA3" "$ABC")" "rc=1" "control: b c.sh is in neither list"
+    assert_contains "$(covers feature/x "$SHA3" "$A")" "rc=0" "a later run that tested everything since the record carries it"
+}
+
+test_a_reverted_change_is_not_covered() {
+    # The hook passed on SHA2 and its push failed. UNDO restores tests/c.sh, so the
+    # net diff that is pushed does not list it, yet SHA2's pass ran on other content.
+    local scope
+    for scope in narrowed full; do
+        seed feature/x "$SHA2" "$scope" "$C"
+        assert_contains "$(write feature/x "$UNDO" narrowed "$A")" "this run did not test tests/c.sh" "$scope: the revert is noticed"
+        assert_contains "$(covers feature/x "$UNDO" "$C")" "rc=1" "$scope: the reverted path is not covered"
+    done
+}
+
+test_a_renamed_path_counts_as_changed() {
+    # Rename detection would list only the new name, and hide that tests/c.sh is gone.
+    seed feature/x "$SHA2" narrowed "$C"
+    assert_contains "$(write feature/x "$RENAMED" narrowed "$(paths e tests/e.sh)")" "this run did not test tests/c.sh" \
+        "the old name is noticed"
+    assert_contains "$(covers feature/x "$RENAMED" "$C")" "rc=1" "and is not covered"
+}
+
+test_a_rewrite_carries_nothing() {
+    local out
+    seed feature/x "$SHA2" full "$EMPTY"
+    out="$(write feature/x "$SIDE" narrowed "$C")"
+    assert_contains "$out" "nothing carried over: the record is for $SHA2, which is not an ancestor" "the old tip is refused"
+    assert_contains "$(covers feature/x "$SIDE" "$C")" "rc=0" "the rewritten tip gets its own record"
+    assert_contains "$(covers feature/x "$SIDE" "$A")" "rc=1" "and none of the old coverage"
+}
+
+test_a_retried_push_keeps_its_coverage() {
+    # Each try is recorded before its push, which then fails: the remote stays on SHA1.
+    seed feature/x "$SHA1" narrowed "$AB"
     write feature/x "$SHA2" narrowed "$C" >/dev/null
-    assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "the new record covers its own paths"
-    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=1" "and carries nothing from an earlier SHA, even a full pass"
+    write feature/x "$SHA2" narrowed "$C" >/dev/null
+    assert_contains "$(covers feature/x "$SHA2" "$ABC")" "rc=0" "the retry does not lose what the first try carried"
+    write feature/x "$SHA3" narrowed "$CD" >/dev/null
+    assert_contains "$(covers feature/x "$SHA3" "$ABC")" "rc=0" "nor does a retry with a commit on top"
+}
+
+test_an_unusable_record_records_this_run_alone() {
+    local c out
+    g push -q origin ":refs/prepush/feature/x"
+    out="$(write feature/x "$SHA2" narrowed "$C")"
+    assert_contains "$out" "rc=0" "no record: the write succeeds"
+    assert_not_contains "$out" "carried" "and a first push says nothing of carrying"
+    g push -q origin "+$SHA1:refs/prepush/feature/x"
+    out="$(write feature/x "$SHA2" narrowed "$C")"
+    assert_contains "$out" "nothing carried over: unreadable record" "a malformed record is said"
+    assert_contains "$out" "rc=0" "and does not stop the write"
+    assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "this run's paths are covered"
+    assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=1" "and only those"
+
+    # A symbolic name would resolve here, to the very commit being recorded.
+    c="$(command printf 'prepush-record v1\nsha=HEAD\nscope=full\npaths:\n' | g commit-tree "$(g rev-parse "$SHA1^{tree}")")"
+    g push -q origin "+$c:refs/prepush/feature/x"
+    out="$(write feature/x "$SHA3" narrowed "$D")"
+    assert_contains "$out" "nothing carried over: unreadable record" "a record that names no full SHA carries nothing"
+    assert_contains "$(covers feature/x "$SHA3" "$A")" "rc=1" "not even its full scope"
+    # Nor may its text reach the terminal, from either command.
+    c="$(command printf 'prepush-record v1\nsha=\033[2Jforged\nscope=full\npaths:\n' | g commit-tree "$(g rev-parse "$SHA1^{tree}")")"
+    g push -q origin "+$c:refs/prepush/feature/x"
+    out="$(covers feature/x "$SHA3" "$A")"
+    assert_contains "$out" "unreadable record" "covers: a bad sha= is unreadable"
+    assert_not_contains "$out" "forged" "covers: and is not echoed"
+    assert_not_contains "$(write feature/x "$SHA3" narrowed "$D")" "forged" "write: nor here"
+
+    # A comm that fails must not read as "nothing untested".
+    command mkdir -p "$SANDBOX/badcomm"
+    command printf '#!/usr/bin/env bash\nexit 2\n' >"$SANDBOX/badcomm/comm"
+    command chmod +x "$SANDBOX/badcomm/comm"
+    seed feature/x "$SHA1" full "$EMPTY"
+    out="$(PATH="$SANDBOX/badcomm:$PATH" write feature/x "$SHA2" narrowed "$C")"
+    assert_contains "$out" "nothing carried over: cannot compare" "a failed comparison carries nothing"
+    assert_contains "$(covers feature/x "$SHA2" "$C")" "rc=0" "the run is still recorded"
+    assert_contains "$(covers feature/x "$SHA2" "$A")" "rc=1" "without the old full coverage"
 }
 
 test_write_does_not_run_the_pre_push_hook() {
@@ -286,7 +418,14 @@ run_test test_an_unreadable_recorded_list_is_not_covered "covers: a recorded lis
 run_test test_a_setup_failure_reports_on_the_documented_stream "covers and write: a setup failure is on the documented stream"
 run_test test_malformed_record_is_not_covered "covers: a malformed or forged-looking record is 1"
 run_test test_full_scope_covers_everything "covers: a full pass covers any path"
-run_test test_a_new_record_replaces_the_old_one "write: a new record carries no coverage from an earlier SHA"
+run_test test_a_follow_up_adds_to_the_record "write: a follow-up push adds to the record (#1614)"
+run_test test_full_and_narrowed_combine "write: full and narrowed passes combine to full"
+run_test test_an_unrecorded_push_is_never_covered "write: an unrecorded push in between is never covered"
+run_test test_a_reverted_change_is_not_covered "write: a change reverted since the record is not covered"
+run_test test_a_renamed_path_counts_as_changed "write: the old name of a renamed path counts as changed"
+run_test test_a_rewrite_carries_nothing "write: a rewritten push carries nothing"
+run_test test_a_retried_push_keeps_its_coverage "write: a retried push keeps its coverage"
+run_test test_an_unusable_record_records_this_run_alone "write: an unusable record falls back to this run alone"
 run_test test_write_does_not_run_the_pre_push_hook "write: does not re-enter the pre-push hook"
 run_test test_write_deletes_only_records_of_gone_branches "write: deletes records of gone branches, nothing else"
 run_test test_refused_cleanup_still_records "write: a refused cleanup warns and still records"

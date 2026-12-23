@@ -70,6 +70,14 @@ test_skip_patterns:
   # tests/python/test_py_line_kinds.py, which runs the string directly.
   - "plugins/workflow/skills/ship-issue/split-verify-kinds.sh"
 
+  # LOC_ATTR_AWK, the awk attribute readers of the sizing scanners, extracted as a
+  # sourced fragment (#1623); one synced copy per plugin. Each assigns one string
+  # of awk source and has no entry point. sizing.sh, split-verify.sh and
+  # check-decomposition's patterns.sh exit 2 if it is missing; covered through
+  # their suites and pinned by tests/validate-shared-scanner-sync.sh.
+  - "plugins/workflow/skills/ship-issue/loc-attributes-awk.sh"
+  - "plugins/review-audit/skills/check-decomposition/loc-attributes-awk.sh"
+
   # worktree-rm.sh's leftover-directory cluster, extracted as a sourced fragment
   # (#1096). Covered through validate-golem-scripts.sh's worktree-rm areas.
   - "plugins/workflow/scripts/worktree-rm-leftover.sh"

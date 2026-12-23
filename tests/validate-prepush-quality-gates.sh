@@ -397,21 +397,43 @@ tests/y.sh" "$(record)" "a green narrowed run records the SHA and exactly the pa
     assert_contains "$(record)" "scope=full" "a green full run records full scope"
 }
 
-test_a_follow_up_push_records_only_its_own_paths() {
-    local c5
+# ff_commit <name> — commit tests/<name>.sh on the scratch branch `ff`; prints its SHA.
+ff_commit() {
+    echo "$1" >"$R/tests/$1.sh"
+    g add -A && g commit -qm "c-$1"
+    g rev-parse HEAD
+}
+
+test_a_follow_up_push_adds_to_the_record() {
+    local c5 c6 c7
     push_hook rec "$STUB" "$NEW_REF"
     g checkout -q -b ff "$C4"
-    echo z >"$R/tests/z.sh"
-    g add -A && g commit -qm c-ff
-    c5="$(g rev-parse HEAD)"
+    c5="$(ff_commit z)"
     hook_run rec "$STUB" "refs/heads/ff $c5 refs/heads/feature $C4
 "
-    g checkout -q feature
     assert_equals "prepush-record v1
 sha=$c5
 scope=narrowed
 paths:
-tests/z.sh" "$(record)" "a fast-forward push claims only the paths it tested on this SHA"
+plugins/x.sh
+tests/y.sh
+tests/z.sh" "$(record)" "a fast-forward over the recorded tip covers both pushes' paths (#1614)"
+
+    # c6 goes out unrecorded, so c7 is pushed over a tip the record is not for.
+    c6="$(ff_commit z6)"
+    hook_run rec "$STUB" "refs/heads/ff $c6 refs/heads/feature $c5
+" LIBRARIAN_PREPUSH_RECORD=0
+    assert_contains "$(record)" "sha=$c5" "control: the push in between left no record"
+    c7="$(ff_commit z7)"
+    hook_run rec "$STUB" "refs/heads/ff $c7 refs/heads/feature $c6
+"
+    g checkout -q feature
+    assert_equals "0" "$HOOK_RC" "the push passes"
+    assert_equals "prepush-record v1
+sha=$c7
+scope=narrowed
+paths:
+tests/z7.sh" "$(record)" "after an unrecorded push, only this push's own paths are covered"
 }
 
 test_a_rewritten_push_drops_the_old_record() {
@@ -603,7 +625,7 @@ run_test test_rewritten_push_replaces_not_unions "rewritten push: the merge-base
 run_test test_non_ancestor_without_base_runs_full "non-ancestor remote sha with no resolvable base: full suite"
 run_test test_non_ancestor_honours_base_ref "non-ancestor remote sha: PREPUSH_BASE_REF overrides the merge-base ref"
 run_test test_green_run_is_recorded "record: a green run records its SHA, scope and paths (#1606)"
-run_test test_a_follow_up_push_records_only_its_own_paths "record: a follow-up push claims only what it tested"
+run_test test_a_follow_up_push_adds_to_the_record "record: a follow-up push adds to the record; an unrecorded one ends the chain"
 run_test test_a_rewritten_push_drops_the_old_record "record: a rewritten push drops the old record"
 run_test test_only_branches_are_recorded "record: a tag push records nothing"
 run_test test_a_run_with_a_skipped_gate_is_not_recorded "record: none when a gate skipped"
