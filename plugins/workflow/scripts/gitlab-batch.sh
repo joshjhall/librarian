@@ -130,7 +130,7 @@ gb_chain() {
 }
 
 # gb_ties I CHAIN — read the merged-results commits of entry I's MR pipelines
-# until one was built from its expected sha, as ci-wait-gitlab.sh does (#1699).
+# until one that ran was built from its expected sha, as ci-wait-gitlab.sh does (#1699).
 # Leaves the `--merge-commit COMMIT:FILE` arguments for `green` in GB_TIES. Which
 # commit to read next, and when to stop, is gitlab-pipelines.py's call.
 gb_ties() {

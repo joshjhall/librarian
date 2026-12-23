@@ -345,6 +345,23 @@ def test_green_merged_results(source, pipelines, head, result, tmp_path, run_mai
     assert (rc, kv(out)["result"]) == (0, result)
 
 
+@pytest.mark.parametrize("older", ["failed", "running"])
+def test_green_skipped_merge_commit_replaces_nothing(older, tmp_path, run_main):
+    # The target moved: two merge commits of one head, the newer one skipped.
+    rows = [
+        src(1, "success"),
+        src(2, older, MRE, SQUASH),
+        src(3, "skipped", MRE, MERGE),
+    ]
+    argv = ["green", "--sha", SHA, "--page-size", "9", "--max-pages", "3"]
+    argv += ["--mr", write(tmp_path, "mr", {"head_pipeline": None})]
+    for c in (MERGE, SQUASH):
+        path = write(tmp_path, c, {"id": c, "parent_ids": [TARGET, SHA]})
+        argv += ["--merge-commit", f"{c}:{path}"]
+    out = run_main(gb, [*argv, "--chain", write(tmp_path, "p", rows)])[1]
+    assert kv(out)["result"] == ("fail" if older == "failed" else "pending")
+
+
 def test_green_summary_is_sanitized(tmp_path, run_main):
     page = [{**src(1, "failed"), "ref": "x,state=merged\u202e"}]
     argv = ["green", "--sha", SHA, *PAGING, "--chain", write(tmp_path, "p", page)]

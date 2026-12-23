@@ -236,6 +236,18 @@ def test_merge_ref_walks_back_to_the_heads_commit(tmp_path, run_main):
     assert asked == [newer, MERGE_C]
 
 
+@pytest.mark.parametrize(
+    ("statuses", "want"),
+    [(["skipped"], "f" * 40), (["skipped", "failed"], "-"), (["success"], "-")],
+)
+def test_merge_ref_reads_past_a_skipped_tied_commit(tmp_path, run_main, statuses, want):
+    rows = [pl(9 - i, s, MERGE_REF, MERGE_C) for i, s in enumerate(statuses)]
+    f = write(tmp_path, "p.json", [*rows, pl(4, "failed", MERGE_REF, "f" * 40)])
+    c = write(tmp_path, "c.json", merge_commit(TARGET, HEAD))
+    out = merge_ref(run_main, f, extra=("--merge-commit", f"{MERGE_C}:{c}"))[1]
+    assert kv(out) == {"merge_sha": want}
+
+
 def test_merge_ref_is_bounded(tmp_path, run_main):
     shas = [f"{i:040x}" for i in range(gp.MAX_MERGE_COMMITS + 1)]
     rows = [pl(100 - i, "success", MERGE_REF, c) for i, c in enumerate(shas)]

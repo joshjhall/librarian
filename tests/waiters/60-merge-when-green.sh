@@ -264,6 +264,19 @@ test_merge_batch_merged_results_out_of_order() {
     assert_not_contains "$(mg_calls)" "--method PUT" "not merged"
 }
 
+# Two merge commits of the reviewed sha: the newer run was skipped, the older failed.
+test_merge_batch_skipped_merged_results_hides_nothing() {
+    mg_mres failed
+    wfx "$(mg_mrp 7)" "[$(mg_pl 80 "$MG_SHA2" skipped refs/merge-requests/7/merge),$(mg_pl 79 "$MG_MERGE" failed refs/merge-requests/7/merge)]"
+    wfx "$(mg_shap "$MG_SHA")" "[$(mg_pl 71 "$MG_SHA" success)]"
+    wfx "glab api projects/grp%2Fapp/repository/commits/$MG_SHA2" "{\"id\":\"$MG_SHA2\",\"parent_ids\":[\"$MG_LAND\",\"$MG_SHA\"]}"
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA" mergeable "" "$(mg_pl 80 "$MG_SHA2" skipped refs/merge-requests/7/merge)")"
+    run_mg
+    assert_exit 1 "$RC" "a failure behind a skipped run of the same head -> 1: $ERR"
+    assert_contains "$OUT" "state=skipped-red" "it still counts"
+    assert_not_contains "$(mg_calls)" "--method PUT" "not merged"
+}
+
 test_merge_batch_later_pages() {
     local ep
     mg_ready

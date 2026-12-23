@@ -298,10 +298,13 @@ def head_pipeline(raw: object, where: str) -> dict | None:
 
 
 def green(
-    pipelines: list[dict], sha: str, head: dict | None, merge_sha: str | None = None
+    pipelines: list[dict],
+    sha: str,
+    head: dict | None,
+    merge_shas: frozenset[str] = frozenset(),
 ) -> tuple[str, list[dict]]:
-    """May `sha` merge? `merge_sha` is the merged-results commit built from it."""
-    own = {p["id"]: p for p in pipelines if p["sha"] in (sha, merge_sha)}
+    """May `sha` merge? `merge_shas` are the merged-results commits built from it."""
+    own = {p["id"]: p for p in pipelines if p["sha"] == sha or p["sha"] in merge_shas}
     latest: dict[object, dict] = {}
     for i in sorted(own):
         p = own[i]
@@ -428,7 +431,7 @@ def cmd_green(args: list[str]) -> list[str]:
         {"--sha", "--mr", "--merge-commit", "--chain", "--page-size", "--max-pages"},
     )
     sha, path = need_sha(flags), need(flags, "--mr")
-    merge_sha = gp.tied_merge_sha(flags.get("--merge-commit", []), sha)
+    merge_shas = gp.tied_merge_shas(flags.get("--merge-commit", []), sha)
     chains, size, cap = chain_args(flags)
     pipelines = [
         p
@@ -437,7 +440,7 @@ def cmd_green(args: list[str]) -> list[str]:
         for p in parse_sourced(page, f)
     ]
     head = head_pipeline(gp.load_json(path), path)
-    result, kept = green(pipelines, sha, head, merge_sha)
+    result, kept = green(pipelines, sha, head, merge_shas)
     listed = token_list(f"{p['id']}:{p['ref']}:{p['status']}" for p in kept)
     return [f"result={result}", f"summary={listed}"]
 

@@ -25,7 +25,9 @@ Subcommands (stdout is bare `key=value` lines):
       on ref `refs/merge-requests/<iid>/merge`) the caller must read, or
       `merge_sha=-` when it has read enough. The caller fetches it, adds it as a
       --merge-commit, and asks again. Commits are taken newest pipeline first,
-      until one was built from SHA (#1698), and at most MAX_MERGE_COMMITS of them.
+      until one was built from SHA and has a pipeline that was not skipped (#1698),
+      and at most MAX_MERGE_COMMITS of them. A skipped run must not hide an older
+      failure for SHA from `gitlab-batch.py green`, where it replaces nothing.
 
   reduce --sha SHA [--merge-commit COMMIT:FILE]... [--page-size N]
          [--max-pages M] --chain F1[,F2...]...
@@ -180,9 +182,9 @@ def read_ties(specs: Iterable[str], sha: str) -> dict[str, bool]:
     return ties
 
 
-def tied_merge_sha(specs: Iterable[str], sha: str) -> str | None:
-    """The first --merge-commit built from `sha`, if any. gitlab-batch.py's too."""
-    return next((c for c, tied in read_ties(specs, sha).items() if tied), None)
+def tied_merge_shas(specs: Iterable[str], sha: str) -> frozenset[str]:
+    """Every --merge-commit built from `sha`. gitlab-batch.py uses it too."""
+    return frozenset(c for c, tied in read_ties(specs, sha).items() if tied)
 
 
 def as_page(doc: object, where: str) -> list:
@@ -260,24 +262,26 @@ def merge_commits(pipelines: Iterable[dict], mr: int) -> list[str]:
     return shas
 
 
-def next_merge_sha(commits: list[str], ties: dict[str, bool]) -> str | None:
-    """The next commit to read; None once one is tied, or all have been read."""
+def next_merge_sha(
+    commits: list[str], ties: dict[str, bool], ran: set[str]
+) -> str | None:
+    """The next commit to read; None once a tied one is in `ran`, or all are read."""
     for commit in commits:
         if commit not in ties:
             return commit
-        if ties[commit]:
+        if ties[commit] and commit in ran:
             return None
     return None
 
 
 def select(
-    pipelines: Iterable[dict], sha: str, merge_sha: str | None = None
+    pipelines: Iterable[dict], sha: str, merge_shas: frozenset[str] = frozenset()
 ) -> list[dict]:
-    """Union by id, keep `sha` and `merge_sha`, then the latest per ref; by id."""
+    """Union by id, keep `sha` and `merge_shas`, then the latest per ref; by id."""
     by_id = {p["id"]: p for p in pipelines}
     latest: dict[str, dict] = {}
     for p in by_id.values():
-        if p["sha"] not in (sha, merge_sha):
+        if p["sha"] != sha and p["sha"] not in merge_shas:
             continue
         cur = latest.get(p["ref"])
         if cur is None or p["id"] > cur["id"]:
@@ -388,17 +392,19 @@ def cmd_merge_ref(args: list[str]) -> list[str]:
     if "--mr" not in flags:
         raise UsageError("merge-ref needs --mr IID")
     mr = positive_int("--mr", flags["--mr"][-1])
-    commits = merge_commits(read_chains(flags), mr)
+    pipelines = read_chains(flags)
+    commits = merge_commits(pipelines, mr)
     ties = read_ties(flags.get("--merge-commit", []), sha)
-    return [f"merge_sha={next_merge_sha(commits, ties) or '-'}"]
+    ran = {p["sha"] for p in pipelines if p["status"] != "skipped"}
+    return [f"merge_sha={next_merge_sha(commits, ties, ran) or '-'}"]
 
 
 def cmd_reduce(args: list[str]) -> list[str]:
     flags = parse_chain_flags(args, {"--sha", "--merge-commit"})
     sha = need_sha(flags)
     pipelines = read_chains(flags)
-    merge_sha = tied_merge_sha(flags.get("--merge-commit", []), sha)
-    kept = select(pipelines, sha, merge_sha)
+    merge_shas = tied_merge_shas(flags.get("--merge-commit", []), sha)
+    kept = select(pipelines, sha, merge_shas)
     return [
         f"result={reduce_state(kept)}",
         f"pipelines={len(kept)}",
