@@ -176,16 +176,47 @@ fi
     exit 2
 }
 
+# >>> shared:int-env-sh (kept in sync with ship-issue/sizing.sh by tests/validate-shared-scanner-sync.sh)
+# int_env NAME DEFAULT — set NAME to its value as a plain integer, or to DEFAULT
+# when it is unset or not an integer. Follows int() as _int_env() in
+# loc_engine.py uses it: surrounding whitespace, a sign, leading zeros and single
+# underscores between digits are all accepted. awk graded a raw `abc` against 0
+# (#1652). A value over 15 digits is capped there: it is still beyond any line
+# count, and awk would print a longer one as 1e+20.
+# Two differences from int() remain: a non-ASCII digit falls back to the default
+# here, and evidence text shows the capped value.
+int_env() {
+    local value="${!1-}" sign=""
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in
+        -*) sign="-" value="${value#-}" ;;
+        +*) value="${value#+}" ;;
+    esac
+    case "$value" in
+        '' | *[!0123456789_]* | _* | *_ | *__*) sign="" value="$2" ;;
+    esac
+    value="${value//_/}"
+    value="${value#"${value%%[!0]*}"}"
+    if [ -z "$value" ]; then
+        sign="" value=0
+    elif [ "${#value}" -gt 15 ]; then
+        value=999999999999999
+    fi
+    printf -v "$1" '%s' "$sign$value"
+}
+# <<< shared:int-env-sh
+
 # Thresholds — env-overridable, defaults identical to patterns.py's _int_env
 # fallbacks and to thresholds.yml.
-DECOMP_LOC_WARN="${DECOMP_LOC_WARN:-300}"
-DECOMP_LOC_HIGH="${DECOMP_LOC_HIGH:-500}"
-DECOMP_SEAM_MIN_UNITS="${DECOMP_SEAM_MIN_UNITS:-3}"
-DECOMP_SEAM_MIN_LINES="${DECOMP_SEAM_MIN_LINES:-40}"
-DECOMP_SEAM_MAX_FANIN="${DECOMP_SEAM_MAX_FANIN:-3}"
-DECOMP_GOD_UNITS="${DECOMP_GOD_UNITS:-12}"
-DECOMP_GOD_CONCERNS="${DECOMP_GOD_CONCERNS:-3}"
-DECOMP_COHESIVE_MAX_UNITS="${DECOMP_COHESIVE_MAX_UNITS:-2}"
+int_env DECOMP_LOC_WARN 300
+int_env DECOMP_LOC_HIGH 500
+int_env DECOMP_SEAM_MIN_UNITS 3
+int_env DECOMP_SEAM_MIN_LINES 40
+int_env DECOMP_SEAM_MAX_FANIN 3
+int_env DECOMP_GOD_UNITS 12
+int_env DECOMP_GOD_CONCERNS 3
+int_env DECOMP_COHESIVE_MAX_UNITS 2
 # >>> shared:bloat-config (kept in sync with ship-issue/sizing.sh by tests/validate-shared-scanner-sync.sh)
 # Bloat table — migrated from check-ai-config with its variable names intact so
 # an operator's existing overrides keep working after the move.
@@ -197,26 +228,26 @@ DECOMP_COHESIVE_MAX_UNITS="${DECOMP_COHESIVE_MAX_UNITS:-2}"
 # budgets count TOTAL lines because the files load WHOLE into context, and that
 # cost does not depend on which lens is looking. The review lens stays
 # survivable through its growth disposition instead (sizing.sh's awk END).
-CLAUDE_MD_WARN="${CLAUDE_MD_WARN:-400}"
-CLAUDE_MD_HIGH="${CLAUDE_MD_HIGH:-600}"
-SKILL_WARN="${SKILL_WARN:-300}"
-SKILL_HIGH="${SKILL_HIGH:-500}"
-AGENT_WARN="${AGENT_WARN:-250}"
-AGENT_HIGH="${AGENT_HIGH:-400}"
-DOC_WARN="${DOC_WARN:-500}"
-DOC_HIGH="${DOC_HIGH:-800}"
+int_env CLAUDE_MD_WARN 400
+int_env CLAUDE_MD_HIGH 600
+int_env SKILL_WARN 300
+int_env SKILL_HIGH 500
+int_env AGENT_WARN 250
+int_env AGENT_HIGH 400
+int_env DOC_WARN 500
+int_env DOC_HIGH 800
 # Skill companion prose (#589) — the reference files a SKILL.md loads on demand.
 # Before this arm they matched nothing and fell through to DECOMP_LOC_*, the code
 # thresholds; same defect #700 fixed for the memory bundle.
-COMPANION_WARN="${COMPANION_WARN:-400}"
-COMPANION_HIGH="${COMPANION_HIGH:-650}"
+int_env COMPANION_WARN 400
+int_env COMPANION_HIGH 650
 # Memory-bundle budgets (#700) — index is a READ limit, concept is the cost of
 # one recalled fact. Before #700 a bundle file matched no bloat arm and fell
 # through to DECOMP_LOC_*, the code thresholds.
-MEMORY_INDEX_WARN="${MEMORY_INDEX_WARN:-150}"
-MEMORY_INDEX_HIGH="${MEMORY_INDEX_HIGH:-250}"
-MEMORY_CONCEPT_WARN="${MEMORY_CONCEPT_WARN:-200}"
-MEMORY_CONCEPT_HIGH="${MEMORY_CONCEPT_HIGH:-350}"
+int_env MEMORY_INDEX_WARN 150
+int_env MEMORY_INDEX_HIGH 250
+int_env MEMORY_CONCEPT_WARN 200
+int_env MEMORY_CONCEPT_HIGH 350
 
 # Bundle root — configurable, EMPTY disables memory classification entirely
 # (no bundle configured -> no findings, no error). Normalized so `.claude/memory`,
@@ -356,8 +387,10 @@ while IFS= read -r file; do
     esac
     # <<< shared:bloat-spec
 
-    LC_ALL=C command awk \
-        -v path="$file" -v lang="$lang" \
+    # Paths go in through ENVIRON, not -v: awk expands backslash escapes in a -v
+    # value, so a literal `\t` in a name became a real tab in the row (#1651).
+    AWK_PATH="$file" AWK_BUNDLE_ROOT="$MEMORY_BUNDLE_ROOT" LC_ALL=C command awk \
+        -v lang="$lang" \
         -v loc_warn="$DECOMP_LOC_WARN" -v loc_high="$DECOMP_LOC_HIGH" \
         -v seam_min_units="$DECOMP_SEAM_MIN_UNITS" \
         -v seam_min_lines="$DECOMP_SEAM_MIN_LINES" \
@@ -366,7 +399,8 @@ while IFS= read -r file; do
         -v cohesive_max="$DECOMP_COHESIVE_MAX_UNITS" \
         -v b_warn="$b_warn" -v b_high="$b_high" \
         -v b_type="$b_type" -v b_cat="$b_cat" \
-        -v b_kind="$b_kind" -v b_root="$MEMORY_BUNDLE_ROOT" "$LOC_ATTR_AWK"'
+        -v b_kind="$b_kind" "$LOC_ATTR_AWK"'
+    BEGIN { path = ENVIRON["AWK_PATH"]; b_root = ENVIRON["AWK_BUNDLE_ROOT"] }
     # ---- helpers -----------------------------------------------------------
     # family_prefix: snake_case splits at the first underscore; camel/Pascal at
     # the first internal A-Z. A leading RUN of uppercase is an acronym and stays

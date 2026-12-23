@@ -280,12 +280,15 @@ AWKLIB
 # is_test_file() classifies instead of FILE: the pre-split snapshot is usually a
 # temp path that is never a test path, while the same logical file is.
 production_loc() {
-    # `-v path` (#851): is_test_file() decides whether test units SUBTRACT
+    # `path` (#851): is_test_file() decides whether test units SUBTRACT
     # from production LOC, and it keys off the PATH. Without it every file
     # would look like a non-test file here while sizing.sh saw the truth —
     # the two halves of one verification disagreeing, which is exactly what
     # the parity gate exists to catch.
-    LC_ALL=C command awk -v lang="$2" -v path="${3:-$1}" "$(awk_lib)"'
+    # It goes in through ENVIRON, not -v: awk expands backslash escapes in a -v
+    # value (#1651).
+    AWK_PATH="${3:-$1}" LC_ALL=C command awk -v lang="$2" "$(awk_lib)"'
+    BEGIN { path = ENVIRON["AWK_PATH"] }
     { L[NR] = $0 }
     END {
         total = NR
@@ -854,8 +857,9 @@ sv_is_test_path() {
     # The program starts on a NEW line: $(awk_lib) strips its trailing newline,
     # so code appended on the same line lands inside the library's closing
     # `# <<<` comment and never runs (every path then reads as a test path).
-    LC_ALL=C command awk -v p="$1" "$(awk_lib)"'
-    BEGIN { exit (is_test_file(p) ? 0 : 1) }' </dev/null
+    # ENVIRON, not -v, for the path: see production_loc().
+    AWK_PATH="$1" LC_ALL=C command awk "$(awk_lib)"'
+    BEGIN { exit (is_test_file(ENVIRON["AWK_PATH"]) ? 0 : 1) }' </dev/null
 }
 ORIG_CLASS_PATH="${RESULTS[0]}"
 sv_is_test_path "$ORIGINAL" && ORIG_CLASS_PATH="$ORIGINAL"
