@@ -170,6 +170,28 @@ test_record_refuses() {
     assert_not_contains "$RUN_OUT" "already recorded" "and is not reported as a duplicate"
 }
 
+test_failed_write_leaves_no_row() {
+    jq_missing && {
+        skip_test "jq absent"
+        return 0
+    }
+    local dir="$WORK/full"
+    state "$WORK/w.json" 9 '{"at":"2026-01-06T10:00:00Z","r_measured":3}'
+    # A zero file-size limit stands in for a full disk: the create works and the
+    # write fails.
+    RUN_RC=0
+    RUN_OUT="$(
+        trap '' XFSZ
+        ulimit -f 0
+        HANDOFF_R_DIR="$dir" "$REAL_BASH" "$HANDOFF_R" record "$WORK/w.json" 2>&1
+    )" || RUN_RC=$?
+    assert_exit 1 "$RUN_RC" "a failed write is an error"
+    assert_contains "$RUN_OUT" "could not write" "the error says the write failed"
+    assert_equals "" "$(command find "$dir" -type f)" "no partial row is left behind"
+    run "$dir" record "$WORK/w.json"
+    assert_exit 0 "$RUN_RC" "the same handoff can then be recorded"
+}
+
 test_usage_errors() {
     local args
     for args in "" "record" "record a b" "print x" "bogus"; do
@@ -245,6 +267,7 @@ run_test test_two_branches_merge_clean "two branches that each record a handoff 
 run_test test_shared_table_control_conflicts "control: the old shared table conflicts"
 run_test test_record_writes_the_marker_values "record copies the marker's values"
 run_test test_record_refuses "record refuses duplicates and unusable markers"
+run_test test_failed_write_leaves_no_row "a failed write leaves no partial row"
 run_test test_usage_errors "bad arguments print the usage line"
 run_test test_record_needs_jq "record without jq is exit 2"
 run_test test_print_orders_and_rejects "print orders rows and rejects malformed ones"

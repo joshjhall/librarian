@@ -931,26 +931,29 @@ rs|cfg(test) marks a macro block after a string that ends on its line|450|150|#[
 EOF
 }
 
-# The bash fallback sources its attribute readers from a sibling fragment (#1623).
-# Without it the scan must refuse (exit 2, no row): an empty scan at exit 0 reads as
-# clean. The intact copy is the control.
-test_missing_attribute_fragment_fails_loud() {
-    local dir="$WORKDIR/no-attr" f="$WORKDIR/no-attr.py" src rc=0 out
+# The bash fallback sources its attribute readers (#1623) and int_env (#1661) from
+# sibling fragments. Without either the scan must refuse (exit 2, no row): an empty
+# scan at exit 0 reads as clean. The intact copy is the control.
+test_missing_fragment_fails_loud() {
+    local dir="$WORKDIR/no-attr" f="$WORKDIR/no-attr.py" src rc=0 out frag
     src="$(command dirname "$SIZING_SH")"
     make_py_file "$f" 1200
     command mkdir -p "$dir"
     command printf '%s\n' "$f" >"$dir/list.txt"
-    command cp "$SIZING_SH" "$src/loc-attributes-awk.sh" "$dir/"
+    command cp "$SIZING_SH" "$src/loc-attributes-awk.sh" "$src/int-env.sh" "$dir/"
     out="$(SIZING_FORCE_BASH=1 command bash "$dir/sizing.sh" "$dir/list.txt" 2>/dev/null)" || rc=$?
-    assert_equals "0" "$rc" "control: the copied script runs with its fragment beside it"
+    assert_equals "0" "$rc" "control: the copied script runs with its fragments beside it"
     assert_contains "$out" "file-length" "control: and it sizes the file"
 
-    command rm "$dir/loc-attributes-awk.sh"
-    rc=0
-    out="$(SIZING_FORCE_BASH=1 command bash "$dir/sizing.sh" "$dir/list.txt" 2>"$dir/err")" || rc=$?
-    assert_equals "2" "$rc" "a missing attribute fragment exits 2"
-    assert_equals "" "$out" "a missing attribute fragment prints no row"
-    assert_contains "$(command cat "$dir/err")" "cannot load $dir/loc-attributes-awk.sh" "the error names the fragment"
+    for frag in loc-attributes-awk.sh int-env.sh; do
+        command rm "${dir:?}/${frag:?}"
+        rc=0
+        out="$(SIZING_FORCE_BASH=1 command bash "$dir/sizing.sh" "$dir/list.txt" 2>"$dir/err")" || rc=$?
+        assert_equals "2" "$rc" "a missing $frag exits 2"
+        assert_equals "" "$out" "a missing $frag prints no row"
+        assert_contains "$(command cat "$dir/err")" "cannot load $dir/$frag" "the error names $frag"
+        command cp "$src/$frag" "$dir/"
+    done
 }
 
 # --- a file UNDER threshold stays silent -------------------------------------
@@ -1486,7 +1489,7 @@ run_test test_per_language_thresholds_differ "Per-language thresholds are consul
 run_test test_swift_is_modeled_in_the_review_lens "swift: segmenter, comment model, test exclusion, 400/700 pair (#728)"
 run_test test_rust_go_segmenters_reach_the_review_lens "rust/go: impl clustering, receiver methods, mid-file test region (#727)"
 run_test test_item_on_the_line_closing_an_attribute "rust/swift: an item on the line closing a multi-line attribute starts a unit (#1612)"
-run_test test_missing_attribute_fragment_fails_loud "A missing loc-attributes-awk.sh fails loud (#1623)"
+run_test test_missing_fragment_fails_loud "A missing sourced fragment fails loud (#1623, #1661)"
 run_test test_agent_md_is_classified_by_type "#724: an agent definition is sized by its own budget, not as a generic doc"
 run_test test_classified_prose_gets_exactly_one_verdict "#724/#701: a classified prose file gets exactly one size verdict"
 run_test test_skill_and_companion_arms_stay_ordered "#724: SKILL.md and its companion get different budgets (arm order)"
