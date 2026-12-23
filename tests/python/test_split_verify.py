@@ -380,6 +380,118 @@ def test_main_test_class_missing_a_body_line_is_lost(verify) -> None:
     assert "TestP" in rows[0][3]
 
 
+TEST_CLASS = """\
+class TestP:
+    def check(self, x):
+        y = x
+        assert y
+
+    def test_a(self):
+        assert parse(1)
+"""
+MOVED_TESTS = """\
+def check(x):
+    y = x
+    assert y
+
+
+def test_a():
+    assert parse(1)
+"""
+
+
+def test_main_moved_tests_do_not_mask_a_production_loss(verify, monkeypatch) -> None:
+    # `check` has no test mark of its own once it is at top level (#1498).
+    monkeypatch.setenv("SPLIT_LOC_TOLERANCE", "0")
+    orig = "def parse(x):\n    a = x\n    b = a\n    return b\n\n\n" + TEST_CLASS
+    _rc, rows, _err = verify(
+        {"orig.py": orig, "kept.py": PROD, "tests/test_p.py": MOVED_TESTS}
+    )
+    assert categories(rows) == ["split-loc-drift"]
+    assert "split lost 2 production LOC: 4 before, 2 across" in rows[0][3]
+
+
+def test_main_snapshot_is_classified_by_its_real_path(verify) -> None:
+    # orig.py is a temp name; tests/test_p.py is the same file's real path (#1495),
+    # and a test file's cases are its own LOC (#851).
+    helper = "def helper():\n    return 1\n"
+    case = "def test_a():\n    assert helper()\n"
+    _rc, rows, _err = verify(
+        {"orig.py": helper + case, "tests/test_p.py": helper, "tests/test_q.py": case}
+    )
+    assert categories(rows) == ["split-verified"]
+    assert "4 -> 4 production LOC" in rows[0][3]
+
+
+def test_main_nested_member_is_matched_by_its_qualified_key(verify) -> None:
+    fake = "class Fake:\n    def go(self):\n        return 1\n"
+    nested = "".join(f"    {line}\n" for line in fake.splitlines())
+    _rc, rows, _err = verify(
+        {
+            "orig.py": PROD + "class TestP:\n" + nested,
+            "kept.py": PROD,
+            "tests/test_p.py": fake,
+        }
+    )
+    assert categories(rows) == ["split-verified"]
+
+
+SETUP = "    def setup(self):\n        pass\n"
+# Holds the text of a dropped `setup`, so only the unit count can tell it is gone.
+DECOY = "def wrap():\n    def setup():\n        pass\n"
+
+
+@pytest.mark.parametrize(
+    ("orig", "kept", "lost"),
+    [
+        # Two containers each hold a `setup`; one survives (#1510).
+        (
+            f"class TestP:\n{SETUP}class TestQ:\n{SETUP}",
+            "def setup():\n    pass\n",
+            "TestP, TestQ",
+        ),
+        # The survivor was a top-level unit all along, so it cannot vouch (#1497).
+        (
+            f"def setup():\n    pass\nclass TestP:\n{SETUP}",
+            "def setup():\n    pass\n",
+            "TestP",
+        ),
+    ],
+)
+def test_main_surviving_copy_does_not_vouch_for_a_dropped_member(
+    verify, orig: str, kept: str, lost: str
+) -> None:
+    _rc, rows, _err = verify({"orig.py": orig, "kept.py": kept, "moved.py": DECOY})
+    assert categories(rows) == ["split-unit-lost"]
+    assert rows[0][3].endswith(f"absent after: {lost}")
+
+
+RS_PROD = "mod h {\n    pub fn go() {}\n}\n"
+RS_CASE = "#[test]\nfn t_1() {\n    assert!(true);\n}\n"
+RS_TEST_MOD = "mod h {\n    #[test]\n    fn t_1() {\n        assert!(true);\n    }\n}\n"
+RS_ORIG = f"{RS_PROD}#[cfg(test)]\n{RS_TEST_MOD}"
+
+
+@pytest.mark.parametrize(
+    ("moved", "want"),
+    [
+        # The test module moved whole: its path is what marks it as a test.
+        (RS_TEST_MOD, ["split-verified"]),
+        # Only its members moved: the production `h` is not that module surviving.
+        (RS_CASE, ["split-verified"]),
+        # It is gone. The production `h` still resolves callers, so none dangle.
+        ("#[test]\nfn t_2() {}\n", ["split-unit-lost"]),
+    ],
+)
+def test_main_name_shared_by_production_and_test(
+    verify, moved: str, want: list[str]
+) -> None:
+    _rc, rows, _err = verify(
+        {"orig.rs": RS_ORIG, "src/lib.rs": RS_PROD, "tests/it.rs": moved}
+    )
+    assert categories(rows) == want
+
+
 def test_main_result_that_does_not_scan_supplies_nothing(verify) -> None:
     # An unclosed string: the `def` after it cannot be told from string text.
     _rc, rows, _err = verify(
