@@ -85,7 +85,17 @@ BLOCK_OPEN_RE = re.compile(r"[\[({][ \t\r]*$")
 # A word at the start of a Swift declaration line, attribute or modifier, and the
 # tokens that decide where an attribute's arguments end.
 ATTR_WORD_RE = re.compile(r"[ \t]*@?[A-Za-z_][A-Za-z0-9_.]*")
-ATTR_ARG_RE = re.compile(r'#+"|/\*|"(?:[^"\\]|\\.)*"|[()"]')
+# A run of `#` is a token with or without the quote after it: tried again from
+# each of its positions, a long one takes quadratic time (#1635).
+ATTR_ARG_RE = re.compile(r'#+"?|/\*|"(?:[^"\\]|\\.)*"|[()"]')
+
+# The most tokens an attribute reader takes (#1636): from one line, or from one
+# attribute over all its lines in read_attributes(), where the end of a line
+# counts as one too. For each token the awk half copies the rest of the line and
+# the attribute so far, so without a limit a long one takes quadratic time. It
+# counts tokens, not length: awk counts bytes and this file characters, so a
+# length limit would not be the same one in both.
+ATTR_TOKEN_LIMIT = 10000
 
 # What may lead a line that an attribute is on, for fold_attributes(): a Rust
 # attribute, or a Swift word with the parenthesis that opens its arguments. Then
@@ -103,30 +113,35 @@ STRING_REST_RE = re.compile(r'(?:[^"\\]|\\.)*"')
 ATTR_GAP_RE = re.compile(r"[ \t]*/\*.*?\*/")
 
 
-def args_end(text: str) -> int:
+def args_end(text: str, left: int) -> tuple[int, int]:
     """Length of the parenthesized argument list TEXT opens with, or 0 when it
-    does not close on this line. A string, a raw string (`#"a 5" b"#`) or a
-    block comment is skipped whole, so a parenthesis or quote inside it does not
-    count; one left open makes the rest unreadable."""
+    does not close on this line, or not within LEFT tokens. Also how many of
+    those remain. A string, a raw string (`#"a 5" b"#`) or a block comment is
+    skipped whole, so a parenthesis or quote inside it does not count; one left
+    open makes the rest unreadable."""
     depth = at = 0
-    while m := ATTR_ARG_RE.search(text, at):
+    while left > 0:
+        left -= 1
+        m = ATTR_ARG_RE.search(text, at)
+        if m is None:
+            break
         tok = m.group(0)
         at = m.end()
         if tok == '"':
-            return 0
-        if tok == "/*" or tok[0] == "#":
+            return 0, left
+        if tok == "/*" or (tok[0] == "#" and tok[-1] == '"'):
             closer = "*/" if tok == "/*" else '"' + tok[:-1]
             at = text.find(closer, at)
             if at < 0:
-                return 0
+                return 0, left
             at += len(closer)
         elif tok == "(":
             depth += 1
         elif tok == ")":
             depth -= 1
             if depth == 0:
-                return at
-    return 0
+                return at, left
+    return 0, left
 
 
 def bare_attributes(line: str, lang: str) -> str:
@@ -142,12 +157,17 @@ def bare_attributes(line: str, lang: str) -> str:
     if lang != "swift" or "@" not in line:
         return line
     out = ""
-    while m := ATTR_WORD_RE.match(line):
+    left = ATTR_TOKEN_LIMIT
+    while left > 0:
+        left -= 1
+        m = ATTR_WORD_RE.match(line)
+        if m is None:
+            break
         out += m.group(0)
         line = line[m.end() :]
         if "@" not in m.group(0) or not line.startswith("("):
             continue
-        end = args_end(line)
+        end, left = args_end(line, left)
         if not end:
             break
         out += " "
@@ -169,22 +189,24 @@ def read_attributes(
 
     Every single-line rule then applies to it unchanged. The lines between those
     two are argument text, so one at column zero reads as indented and cannot
-    pass for an item. No other line changes, and none is added or removed, so
-    line numbers hold. Read content (blank and comment counts, body comparison)
-    from the original lines, not from this.
+    pass for an item. That holds with no item on the closing line too, and for a
+    closing line that starts with argument text (#1629). No other line changes,
+    and none is added or removed, so line numbers hold. Read content (blank and
+    comment counts, body comparison) from the original lines, not from this.
 
     The folded attribute drops its blanks, strings, quoted brackets, comments
     and inner square brackets, so `#[cfg(` / `test` / `)]` is still
     `#[cfg(test)]` and no pattern has to read past a nested bracket. A closing
-    line with no item on it stays as it is, for attr_pending() to follow to a
-    later line. That needs a test attribute whole on one line: `#[cfg(` / `test`
-    / `)]` over an item on the next line marks nothing.
+    line with no item on it is not folded: attr_pending() follows it to a later
+    line. That needs a test attribute whole on one line: `#[cfg(` / `test` /
+    `)]` over an item on the next line marks nothing.
 
     HEADER_RX is the language's UNIT_RE entry. A column-zero unit header while
     an attribute is still open means the brackets were misread, so the reader
     starts afresh there instead of losing the rest of the file. So does a line
     that starts another attribute no deeper than the open one: the open one was
-    commented out, or never closes."""
+    commented out, or never closes. An attribute over ATTR_TOKEN_LIMIT is
+    dropped, and its lines stay as they are."""
     opened: dict[int, int] = {}
     if lang not in ATTR_LEAD_RE:
         return lines, opened
@@ -192,7 +214,7 @@ def read_attributes(
     opener = "@" if lang == "swift" else "#["
     out = list(lines)
     head = closer = ""
-    depth = mark = open_indent = start = 0
+    depth = mark = open_indent = start = steps = 0
     for i, line in enumerate(lines):
         indent = len(line) - len(line.lstrip(" \t"))
         if not closer and indent <= open_indent and line.startswith(opener, indent):
@@ -206,9 +228,16 @@ def read_attributes(
             head = closer = ""
             open_indent = indent
             start = i
+            steps = 0
         was_open = depth > 0
         rest = line
         while True:
+            steps += 1
+            if steps > ATTR_TOKEN_LIMIT:
+                was_open = False
+                depth = 0
+                closer = ""
+                break
             if closer:
                 if closer == "\\":
                     m = STRING_REST_RE.match(rest)
@@ -259,9 +288,12 @@ def read_attributes(
             if item and not item.startswith(("//", "/*")):
                 out[i] = head + rest
                 opened[i] = start
-                for k in range(start + 1, i):
-                    if out[k][:1] not in (" ", "\t"):
-                        out[k] = " " + out[k]
+                inside = i
+            else:
+                inside = i if line[0] in ")]" else i + 1
+            for k in range(start + 1, inside):
+                if out[k][:1] not in (" ", "\t"):
+                    out[k] = " " + out[k]
     return out, opened
 
 
@@ -281,10 +313,8 @@ def attr_pending(line: str, lang: str, is_header: bool, pending: bool) -> bool:
     next unit, a PRODUCTION one, as test code.
 
     KNOWN LIMIT: column-zero text inside a block comment between an attribute and
-    its unit clears the flag too. So does column-zero text inside a multi-line
-    attribute whose item is on a LATER line, since read_attributes() folds only
-    an item on the closing line: `@Test` / `@available(` / `iOS 17, *` / `)` /
-    `func t()` leaves `t` unmarked.
+    its unit clears the flag too. Inside a multi-line attribute it does not:
+    read_attributes() has indented it (#1629).
 
     Only a COLUMN-ZERO attribute may set the flag (#727). Both ATTR_TEST_RE
     patterns tolerate leading whitespace, so an INDENTED attribute inside a

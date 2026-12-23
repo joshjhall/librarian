@@ -346,3 +346,62 @@ EOF_CASES
     assert_fires "$(list_of "$f")" decomposition-seam "declaration user_* family" \
         "swift: a unit is named past its attribute arguments (#1587)" DECOMP_LOC_WARN=1
 }
+
+# An item on the line that CLOSES a multi-line attribute (#1612), or on a later line
+# (#1629). The Rust rows, and why this went wrong, are in 04-rust.sh.
+test_swift_item_on_the_line_closing_an_attribute() {
+    local f label units words attrs pairs
+    assert_closing_line_rows <<'EOF'
+swift|@Test marks the item on its closing line|2|3|@Test(\n    "n"\n) func t() {\n    y()\n}
+swift|@Test closing on an indented line marks its item|2|3|@Test("n",\n      .tags(.x)) func t() {\n    y()\n}
+swift|@Test with unindented arguments marks its item|2|3|@Test(\n"n"\n) func t() {\n    y()\n}
+swift|@Test before a wrapped attribute marks the item|2|3|@Test @available(\n    iOS 17, *\n) func t() {\n    y()\n}
+swift|@Test on the closing line marks its item|2|3|@available(\n    iOS 17, *\n) @Test func t() {\n    y()\n}
+swift|@Test with two wrapped attributes marks the item|2|3|@Test(\n    "n"\n) @available(\n    iOS 17, *\n) func t() {\n    y()\n}
+swift|@Test with a closer in a string and a comment marks its item|2|3|@Test(\n    "a ) b", // see )\n    /* ) */ .x\n) func t() {\n    y()\n}
+swift|@Test with a multi-line string marks its item|2|3|@Test("""\n    a ) "b"\n    """) func t() {\n    y()\n}
+swift|@Test with an extended string marks its item|2|3|@Test(\n    #"a " )"#\n) func t() {\n    y()\n}
+swift|@Test with an extended multi-line string marks its item|2|3|@Test(#"""\n    a )"""\n    """#) func t() {\n    y()\n}
+swift|an XCTest function on the closing line is a test|2|3|@available(\n    iOS 17, *\n) func testIt() {\n    y()\n}
+swift|@available on a struct is a production unit|3|0|@available(\n    iOS 17, *\n) struct Foo {\n    y()\n}
+swift|a modifier before a wrapped attribute is a production unit|3|0|public @available(\n    iOS 17, *\n) final class Foo {\n    y()\n}
+swift|@Test above a wrapped attribute with unindented arguments marks the item|2|3|@Test\n@available(\niOS 17, *\n) func t() {\n    y()\n}
+swift|@Test above an unindented wrapped attribute marks the item on the next line|2|3|@Test\n@available(\niOS 17, *\n)\nfunc t() {\n    y()\n}
+swift|@Test above a wrapped attribute closing after unindented text marks the item on the next line|2|3|@Test\n@available(\niOS 17,\n*)\nfunc t() {\n    y()\n}
+swift|@Test above an unindented wrapped attribute on a non-unit item marks nothing after it|2|0|@Test\n@available(\niOS 17, *\n)\nnonisolated func t() {\n    y()\n}
+swift|@Test on a non-unit item marks nothing after it|2|0|@Test(\n    "n"\n) nonisolated func t() {\n    y()\n}
+swift|@Test with its item on the next line is unchanged|2|3|@Test(\n    "n"\n)\nfunc t() {\n    y()\n}
+swift|@Test with a comment after its closer is unchanged|2|3|@Test(\n    "n"\n) // why\nfunc t() {\n    y()\n}
+swift|@Test with a comment before its item marks it|2|3|@Test(\n    "n"\n) /* a */ /* b */ func t() {\n    y()\n}
+swift|a header ends an attribute that never closes|3|3|@A(\nfunc c() {\n}\n@Test(\n    "n"\n) func t() {\n    y()\n}
+swift|@Test marks an item that wraps its own parameters|2|5|@Test(\n    "n"\n) func t(\n    a: Int\n) {\n    y()\n}
+swift|a commented-out attribute does not hide the next one|2|3|/*\n@Test(\n*/\n@Test(\n    "n"\n) func t() {\n    y()\n}
+swift|an attribute that never closes loses no later unit|3|0|@available(\nstruct Foo {\n    y()\n}
+swift|a header ends an attribute whose string never closes|3|3|@A("""\nfunc c() {\n}\n@Test(\n1\n) func t() {\n    y()\n}
+EOF
+
+    # A long run of # in the arguments (#1635), and many brackets (#1636).
+    f="$(fresh_dir)/long.swift"
+    command printf '@A(%s) func b() {\n}\n' "$(repeat_text 40000 '#')" >"$f"
+    assert_sized_quickly "$f" "1 top-level units" "swift: a long run of # is read (#1635)"
+    command printf '@A(%s\nfunc b() {\n}\n' "$(repeat_text 200000 '()')" >"$f"
+    assert_sized_quickly "$f" "1 top-level units" "swift: a line of many tokens is read (#1636)"
+
+    # The token limit on a one-line attribute is the same in both runtimes. Over
+    # it the arguments are not read, so t is not a unit.
+    # One line has one limit, however many attributes share it.
+    while IFS='|' read -r label units words attrs pairs; do
+        command printf '%s%sfunc t() {\n}\nfunc b() {\n}\n' \
+            "$(repeat_text "$words" '@A ')" \
+            "$(repeat_text "$attrs" "@B($(repeat_text "$pairs" '()')) ")" >"$f"
+        assert_fires "$(list_of "$f")" file-length "$units top-level units" \
+            "swift: $label (#1636)" DECOMP_LOC_WARN=1
+    done <<'EOF'
+arguments at the token limit|2|0|1|4998
+arguments over the token limit|1|0|1|4999
+attributes at the token limit|2|9995|1|1
+attributes over the token limit|1|9996|1|1
+two argument lists within the token limit|2|0|2|2490
+two argument lists over the token limit|1|0|2|2600
+EOF
+}
