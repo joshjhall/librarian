@@ -185,12 +185,24 @@ base_config() {
     [ -z "$entry" ] || command git show "$ref:.claude/ci-tiering.yml" ||
         die_gh "cannot read .claude/ci-tiering.yml at $base"
 }
+no_config=""
 if [ -n "$base" ]; then
     config="$(base_config)" || exit $?
     # Absent key: the default below. An empty value is a mistake, not a default.
     if workflow="$(yaml_scalar full_run_workflow /dev/stdin <<<"$config")"; then
         [ -n "$workflow" ] || die_usage ".claude/ci-tiering.yml: full_run_workflow is empty"
+    else
+        # yaml_scalar reads only a column-0 `key:`. An indented, quoted, ` :`-spaced
+        # or BOM-prefixed key is a setting it missed, never an absent one.
+        while IFS= read -r line; do
+            line="${line%%[[:space:]]#*}"
+            case "$line" in
+                '#'*) ;;
+                *full_run_workflow*) die_usage ".claude/ci-tiering.yml: write full_run_workflow as a plain 'full_run_workflow: FILE' line, got '$line'" ;;
+            esac
+        done <<<"$config"
     fi
+    [ -n "$config" ] || no_config="; $base has no .claude/ci-tiering.yml to name another workflow, so if this PR adds it, have a human confirm the name and pass --workflow"
 fi
 workflow="${workflow:-ci.yml}"
 case "$workflow" in
@@ -365,7 +377,7 @@ latest="${listing%%$'\n'*}"
 run_id=""
 read -r run_id _ _ _ <<<"$latest" || true
 [ -n "$run_id" ] ||
-    die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run"
+    die_gh "no pull_request run of $workflow on $head: the required Merge gate comes only from that event (#1456), so there is nothing to reuse or re-run$no_config"
 
 # --- 3. Reuse / 4. Join ------------------------------------------------------------
 src=""

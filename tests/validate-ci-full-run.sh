@@ -669,9 +669,41 @@ test_a_bad_configured_workflow_is_refused() {
         assert_equals "" "$(gh_log)" "before any gh call: '$v'"
     done
     assert_true "[ ! -e '$SB/pwned' ]" "and nothing in it ran"
+    for v in 'full_run_workflow : x.yml' '  full_run_workflow: x.yml' '"full_run_workflow": x.yml' $'\xef\xbb\xbffull_run_workflow: x.yml'; do
+        commit_config "$v"
+        run_in_repo "$SHA" --base "$SHA"
+        assert_exit 2 "$RC" "a spelling the parser misses is not an absent key: '$v'"
+        assert_contains "$OUT" "write full_run_workflow as a plain" "and says how to write it: '$v'"
+        assert_equals "" "$(gh_log)" "before any gh call: '$v'"
+    done
+    for v in '# full_run_workflow: x.yml' '  # full_run_workflow: x.yml' 'merge_gate_check: Gate # not full_run_workflow'; do
+        commit_config "$v"
+        run_in_repo "$SHA" --base "$SHA"
+        assert_equals "0 ci.yml" "$RC $(asked_for)" "a comment sets nothing: '$v'"
+    done
     run_in_repo "$SHA" --base origin/typo
     assert_exit 3 "$RC" "a base this clone cannot read is exit 3, never the default"
     assert_contains "$OUT" "cannot read origin/typo" "and names it"
+}
+
+# The PR that switches tiering on: its base has no file to name the workflow.
+test_a_base_without_config_points_at_workflow() {
+    need_jq || return 0
+    local SHA none
+    command rm -rf "$SB/repo"
+    command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
+    commit_config -
+    none="$SHA"
+    run_in_repo "$none" --base "$none"
+    command printf '[]\n' >"$SB/state/runs.json"
+    RC=0
+    OUT="$(cd "$SB/repo" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" \
+        PATH="$STUB_BIN:$PATH" "$CFR" 7 --head "$none" --base "$none" --interval 0 2>&1)" || RC=$?
+    assert_exit 3 "$RC" "no ci.yml run on the head"
+    assert_contains "$OUT" "pass --workflow" "says how a PR that adds the config gets its full run"
+    reset '[]'
+    run_cfr
+    assert_not_contains "$OUT" "pass --workflow" "but not when the caller already named it"
 }
 
 run_test test_latest_green_run_is_reused "reuse: a head whose latest pull_request run passed re-runs nothing"
@@ -698,5 +730,6 @@ run_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer w
 run_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
 run_test test_workflow_is_read_from_the_base_only "workflow: --base reads the name from the base, never from the PR's own copy"
 run_test test_a_bad_configured_workflow_is_refused "workflow: an unusable configured name is refused before any gh call"
+run_test test_a_base_without_config_points_at_workflow "workflow: a base without the config points at --workflow"
 
 generate_report

@@ -38,7 +38,9 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 
 No file means CI is not tiered: skip this section. But a
 `ci-full-run-missing` refusal below always means run it, even if this checkout
-has no file: `tiering=` names where it was found.
+has no file: `tiering=` names where it was found. If that is not the base, this
+PR adds the file: when its workflow is not `ci.yml` the script exits `3`, and a
+human must confirm the name, then pass `--workflow` in place of `--base`.
 
 ## Merge, then prune
 
