@@ -1005,11 +1005,14 @@ test_plan_lens_malformed_record_is_fatal_and_named() {
     command mkdir -p "$iso"
     setup_over_threshold
     command cp "$PLAN_SH" "$PLAN_PY" "$iso/"
-    for shape in word budget empty hostile short long; do
+    for shape in word negative decimal budget sign empty hostile short long; do
         {
             command printf '%s\t900\t900\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' "$OVER_FILE"
             case "$shape" in
                 word) command printf 'garbled.py\t9\tx\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' ;;
+                negative) command printf 'garbled.py\t9\t-1\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' ;;
+                decimal) command printf 'garbled.py\t9\t9\t4\t0\t0\tpy\t500\t800.0\t0\t0\t\t\n' ;;
+                sign) command printf 'garbled.py\t9\t9\t4\t0\t0\tpy\t500\t800\t-\t0\t\t\n' ;;
                 budget) command printf 'garbled.py\t9\t9\t4\t0\t0\tpy\t500\t800\t0\tn/a\t\t\n' ;;
                 empty) command printf 'garbled.py\t\t9\t4\t0\t0\tpy\t500\t800\t0\t0\t\t\n' ;;
                 hostile) command printf 'garbled.py\t9\t%s[31m%sx\n' "$esc" "$rtlo" ;;
@@ -1033,6 +1036,31 @@ test_plan_lens_malformed_record_is_fatal_and_named() {
             assert_equals "$out" "$PLAN_PY_OUT" "the record error is identical in both runtimes ($shape)"
         fi
     done
+}
+
+# A negative threshold override reaches the record as given. It is not a garbled
+# record: the list is still sized (#1639 review).
+test_plan_lens_negative_threshold_is_not_a_garbled_record() {
+    local src="$WORKDIR/negbudget.py" list="$WORKDIR/negbudget-list.txt"
+    make_py_file "$src" 20
+    command printf '%s\n' "$src" >"$list"
+    REVIEW_LOC_WARN=-1 SIZING_FORCE_BASH=1 run_plan "$list"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "already over its warning budget: 40 production LOC (>-1)" \
+        "a negative warning budget is graded, not refused"
+}
+
+# The bash body splits records on \037 with the path last, so a \037 in the path
+# itself stays in the path instead of shifting the columns.
+test_plan_lens_unit_separator_path_is_kept_verbatim() {
+    local odd list="$WORKDIR/us-list.txt"
+    odd="$WORKDIR/a$(command printf '\037')b.py"
+    make_py_file "$odd" 900
+    command printf '%s\n' "$odd" >"$list"
+    SIZING_FORCE_BASH=1 run_plan "$list"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "$(command printf '%s\t1\tfile-length\t' "$odd")" \
+        "a path holding a unit separator is reported verbatim"
 }
 
 # The record check itself failing is not a clean scan (#1639). The stub fails only
@@ -1089,6 +1117,8 @@ run_test test_plan_lens_rejects_a_tab_in_the_file_list "#1639: a tab in the file
 run_test test_plan_lens_tab_error_is_sanitized_and_yields_to_the_diff_error "#1639: the bash tab error strips terminal controls, and a diff header with a tab is still a diff"
 run_test test_plan_lens_backslash_path_is_kept_verbatim "#1639: a literal backslash in a path is not an escape, in either runtime"
 run_test test_plan_lens_malformed_record_is_fatal_and_named "#1639: a malformed sizing record exits 2, is named, and leaves no partial report"
+run_test test_plan_lens_negative_threshold_is_not_a_garbled_record "#1639: a negative threshold override is graded, not refused as a garbled record"
+run_test test_plan_lens_unit_separator_path_is_kept_verbatim "#1639: a unit separator in a path does not shift the bash record"
 run_test test_plan_lens_record_check_failure_is_fatal "#1639: a failed record check exits 2 with no rows"
 run_test test_plan_lens_unknown_language_keeps_its_columns "#1639: an empty lang field does not shift the bash record"
 generate_report

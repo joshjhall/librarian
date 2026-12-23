@@ -165,10 +165,11 @@ def read_estimates(path: str) -> dict[str, int]:
     return counts
 
 
-# The metrics record's width, and the columns scan_record() reads as counts:
-# total, production, units, then the four budgets. Mirrored in the bash fallback.
+# The metrics record's width, and the columns scan_record() reads as integers:
+# total, production and units, then the four budgets. Mirrored in the bash fallback.
 RECORD_FIELDS = 13
-_COUNT_COLUMNS = (1, 2, 3, 7, 8, 9, 10)
+_COUNT_COLUMNS = (1, 2, 3)
+_BUDGET_COLUMNS = (7, 8, 9, 10)
 
 
 def record_is_valid(fields: list[str]) -> bool:
@@ -176,11 +177,14 @@ def record_is_valid(fields: list[str]) -> bool:
 
     The width is EXACT: an extra field means a tab got into one of the others and
     every later column has shifted. isascii() because isdigit() alone accepts
-    digits the bash twin's [0-9] does not.
+    digits the bash twin's [0-9] does not. A budget may be negative: the engine
+    passes an override such as REVIEW_LOC_WARN=-1 through as given.
     """
-    return len(fields) == RECORD_FIELDS and all(
-        fields[i].isascii() and fields[i].isdigit() for i in _COUNT_COLUMNS
-    )
+    if len(fields) != RECORD_FIELDS:
+        return False
+    numbers = [fields[i] for i in _COUNT_COLUMNS]
+    numbers += [fields[i].removeprefix("-") for i in _BUDGET_COLUMNS]
+    return all(n.isascii() and n.isdigit() for n in numbers)
 
 
 def measure_all(file_list: str) -> list[list[str]]:

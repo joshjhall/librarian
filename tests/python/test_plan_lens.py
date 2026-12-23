@@ -125,12 +125,23 @@ def test_tab_error_strips_terminal_escapes(run_main, file_list):
         record("bad.py", units="-1"),
         record("bad.py", warn="5.0"),
         record("bad.py", b_high="n/a"),
+        record("bad.py", b_warn="-"),
         # ARABIC-INDIC FIVE: isdigit() accepts it, the bash twin's [0-9] does not.
         record("bad.py", total="\u0665"),
         record("bad.py")[:12],
         [*record("bad.py"), "extra"],
     ],
-    ids=["word", "empty", "negative", "float", "budget", "unicode", "short", "long"],
+    ids=[
+        "word",
+        "empty",
+        "negative",
+        "float",
+        "budget",
+        "sign",
+        "unicode",
+        "short",
+        "long",
+    ],
 )
 def test_malformed_record_names_the_row_and_emits_nothing(
     capsys, file_list, engine, tmp_path, bad
@@ -146,6 +157,12 @@ def test_malformed_record_names_the_row_and_emits_nothing(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "Offending record: bad.py\t" in captured.err
+
+
+@pytest.mark.parametrize("column", ["warn", "high", "b_warn", "b_high"])
+def test_a_negative_budget_is_a_valid_record(column):
+    # REVIEW_LOC_WARN=-1 is passed through by the engine as given.
+    assert lens.record_is_valid(record(**{column: -1}))
 
 
 def test_malformed_record_message(capsys, engine):
@@ -313,7 +330,8 @@ def test_already_over_budget(
 @pytest.mark.parametrize(
     ("production", "estimate", "certainty"),
     [
-        (460, 24, None),  # below the floor
+        (490, 24, None),  # crosses the budget, but is below the floor
+        (490, 25, "MEDIUM"),  # exactly on the floor
         (460, 40, None),  # lands exactly on the budget
         (460, 41, "MEDIUM"),
         (460, 340, "MEDIUM"),  # lands exactly on the high budget
@@ -342,11 +360,17 @@ def test_unknown_language_is_called_this_file(scan):
 
 @pytest.mark.parametrize(
     ("estimate", "certainty"),
-    [(24, None), (500, None), (501, "MEDIUM"), (800, "MEDIUM"), (801, "HIGH")],
+    [(500, None), (501, "MEDIUM"), (800, "MEDIUM"), (801, "HIGH")],
 )
 def test_planned_new_file(scan, tmp_path, estimate, certainty):
     found = scan(estimate, path=tmp_path / "new.py", production=0)
     assert [r[4] for r in found] == ([certainty] if certainty else [])
+
+
+@pytest.mark.parametrize(("floor", "rows"), [("601", 0), ("600", 1)])
+def test_planned_new_file_below_the_floor(scan, tmp_path, monkeypatch, floor, rows):
+    monkeypatch.setenv("PLAN_HEADROOM_MIN_ESTIMATE", floor)
+    assert len(scan(600, path=tmp_path / "new.py", production=0)) == rows
 
 
 def test_new_file_without_an_estimate_is_not_sized(capsys, tmp_path):

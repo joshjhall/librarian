@@ -261,7 +261,8 @@ fi
 [ -n "$_measured" ] || exit 0
 
 # Check every record before the first row is emitted, mirroring record_is_valid()
-# in plan-lens.py: exactly 13 fields, numeric counts. The same pass re-delimits
+# in plan-lens.py: exactly 13 fields, numeric counts, and budgets that may carry a
+# minus sign (REVIEW_LOC_WARN=-1 passes through). The same pass re-delimits
 # for the `read` below. TAB is IFS WHITESPACE, so `read` collapses an EMPTY field
 # and shifts the rest -- `lang` is empty for a Makefile, which was graded against
 # a budget of 0. \037 is not whitespace. The path goes LAST, where `read` keeps
@@ -271,8 +272,8 @@ _records="$(command printf '%s\n' "$_measured" | LC_ALL=C command awk -F'\t' '
     bad != "" { next }
     {
         ok = (NF == 13)
-        for (i = 2; i <= 11; i++)
-            if ((i <= 4 || i >= 8) && $i !~ /^[0-9]+$/) ok = 0
+        for (i = 2; i <= 4; i++) if ($i !~ /^[0-9]+$/) ok = 0
+        for (i = 8; i <= 11; i++) if ($i !~ /^-?[0-9]+$/) ok = 0
         if (!ok) { bad = $0; next }
         row = $2
         for (i = 3; i <= 13; i++) row = row "\037" $i
