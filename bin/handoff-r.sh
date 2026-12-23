@@ -40,7 +40,8 @@ record() {
     [ -r "$state" ] || die "cannot read state file: $state"
 
     # First line: the file name's stem. Second line: the row. The note is free
-    # text, so its whitespace runs become single spaces and `|` becomes `/`.
+    # text, so runs of whitespace and control characters become single spaces
+    # and `|` becomes `/`. `at` has one accepted form, so name order is time order.
     # Slurped, so an empty file is an error rather than no output at exit 0.
     # A reading that is not a number could add or empty a field, so it is refused.
     row="$(command jq -rs '
@@ -53,9 +54,9 @@ record() {
             | all(type == "number" or type == "null") then .
           else error("a handoff_marker reading is not a number or null") end
         | ($m.at // "" | tostring) as $at
-        | if ($at | test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)\\z")) then .
-          else error("handoff_marker.at is not an ISO timestamp") end
-        | ($m.r_measured_note // "" | tostring | gsub("[[:space:]]+"; " ") | gsub("\\|"; "/")
+        | if ($at | test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")) then .
+          else error("handoff_marker.at is not UTC, as YYYY-MM-DDTHH:MM:SSZ") end
+        | ($m.r_measured_note // "" | tostring | gsub("[[:space:][:cntrl:]]+"; " ") | gsub("\\|"; "/")
             | sub("^ "; "") | sub(" $"; "")) as $note
         | "\($issue)-\($at | gsub(":"; ""))",
           ([$at[0:10], $issue, ($m.context_tokens // "—"), ($m.pct_of_threshold // "—"),

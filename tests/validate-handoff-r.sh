@@ -113,7 +113,7 @@ test_record_writes_the_marker_values() {
         return 0
     }
     local dir="$WORK/values"
-    state "$WORK/v.json" 9 '{"context_tokens":181000,"pct_of_threshold":103,"at":"2026-01-02T10:00:00Z","r_measured":0,"r_measured_note":" a\tb\n c | d "}'
+    state "$WORK/v.json" 9 '{"context_tokens":181000,"pct_of_threshold":103,"at":"2026-01-02T10:00:00Z","r_measured":0,"r_measured_note":" a\tb\n c\u001b\u0007 | d "}'
     run "$dir" record "$WORK/v.json"
     assert_equals "$dir/9-2026-01-02T100000Z.tsv" "$RUN_OUT" "prints the file it created"
     assert_equals "2026-01-02${TAB}9${TAB}181000${TAB}103${TAB}0${TAB}a b c / d" \
@@ -139,11 +139,23 @@ test_record_refuses() {
     assert_contains "$RUN_OUT" "already recorded" "the error says why"
     assert_contains "$(command cat "$dir"/*.tsv)" "${TAB}3${TAB}" "the first row is untouched"
 
-    for m in null '"yes"' '{"r_measured":3}' '{"at":"../../x","r_measured":3}' '{"at":"2026-01-02T10:00:00Z/../x"}'; do
+    for m in null '"yes"'; do
         state "$WORK/r.json" 9 "$m"
         run "$dir" record "$WORK/r.json"
         assert_exit 1 "$RUN_RC" "marker $m is refused"
+        assert_contains "$RUN_OUT" "no handoff_marker" "marker $m is refused for its type"
     done
+    # The reason is asserted too: a bad path would also fail later, at the create.
+    # The last two are valid ISO times whose names would sort out of time order.
+    for m in '' '../../x' '2026-01-02T10:00:00Z/../x' '2026-01-02T10:00:00.5Z' '2026-01-02T10:00:00+0200'; do
+        state "$WORK/r.json" 9 "{\"at\":\"$m\",\"r_measured\":3}"
+        run "$dir" record "$WORK/r.json"
+        assert_exit 1 "$RUN_RC" "timestamp '$m' is refused"
+        assert_contains "$RUN_OUT" "at is not UTC" "timestamp '$m' is refused by the guard"
+    done
+    state "$WORK/r.json" 9 '{"r_measured":3}'
+    run "$dir" record "$WORK/r.json"
+    assert_contains "$RUN_OUT" "at is not UTC" "a marker with no timestamp is refused"
     for m in '"r_measured":""' '"r_measured":"3\t4"' '"context_tokens":"x|y"' '"pct_of_threshold":""'; do
         state "$WORK/r.json" 9 "{\"at\":\"2026-01-04T10:00:00Z\",$m}"
         run "$dir" record "$WORK/r.json"
@@ -157,9 +169,11 @@ test_record_refuses() {
     : >"$WORK/empty.json"
     run "$dir" record "$WORK/empty.json"
     assert_exit 1 "$RUN_RC" "an empty state file is refused"
-    command cat "$WORK/a.json" "$WORK/b.json" >"$WORK/two.json"
+    state "$WORK/r.json" 9 '{"at":"2026-01-04T10:00:00Z","r_measured":3}'
+    command cat "$WORK/r.json" "$WORK/r.json" >"$WORK/two.json"
     run "$dir" record "$WORK/two.json"
     assert_exit 1 "$RUN_RC" "a state file holding two documents is refused"
+    assert_contains "$RUN_OUT" "want one JSON document" "the error says why"
     run "$dir" record "$WORK/absent.json"
     assert_exit 1 "$RUN_RC" "a missing state file is refused"
     assert_equals "1" "$(command find "$dir" -type f | command grep -c .)" "no refused call wrote a file"
