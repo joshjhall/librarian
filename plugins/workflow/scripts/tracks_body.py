@@ -10,16 +10,18 @@ import re
 # No #0, and at most 9 digits: neither is an issue, and int() refuses a huge run.
 _REF = r"#([1-9]\d{0,8})\b"
 # Emphasis marks. `_unmarked` removes them first, so no `_DEP*` or `_SOURCE` pattern
-# handles them. `keep` stays: a code span; a line of marks alone, which is a rule
-# (`***`) and ends a list; or a `* ` bullet. An underscore inside a word stays too.
+# handles them. `keep` stays: an escaped backtick or backslash, so that it opens no
+# code span; a code span; a line of marks alone, which is a rule (`***`) and ends a
+# list; or a `* ` bullet. An underscore inside a word stays too.
 _EMPHASIS = re.compile(
-    r"(?P<keep>(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)"
+    r"(?P<keep>\\[\\`]|(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)"
     r"|^[ \t]*[*_][*_ \t]*(?=\r?$)|^[ \t]*\*(?=[ \t]))"
     r"|\*+|(?<!_)_+\b|\b_+",
     re.M,
 )
 # Stars around the end of a word, as in `cross*refs*`. Not `note**Refs #5**`, where
-# they open a phrase, and not after a digit: `Refs #5**now**` still names #5.
+# they open a phrase, and not after a digit: `Refs #5**now**` still names #5. In
+# `note**Refs** #5` they wrap the end of a word too, so it names no source.
 _STAR_IN_WORD = re.compile(r"(?<=[^\W\d])\*+(?=\w+:?\*)")
 _DEP = re.compile(r"\b(?:blocked[ -]by|depends[ -]on)[: \t]*", re.I)
 # References joined by commas and `and`, which may sit on either side of a line break.

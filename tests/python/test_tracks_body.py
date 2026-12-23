@@ -47,11 +47,15 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         # A stray backtick opens no code span, on its own line or with a later one.
         ("a ` stray **Follow-up of** #5", 5),
         ("a ` stray\n**Follow-up of** #5\nanother ` stray", 5),
+        # Nor does an escaped one. An escaped backslash leaves the backtick alone.
+        (r"\` **Follow-up of** #5 `x`", 5),
+        (r"\\`**Follow-up of** #5`", None),
         # Marks inside a word or a code span are not emphasis around a phrase.
         ("cross*refs* #5", None),
         ("cross**refs** #5", None),
         ("cross*refs:* #5", None),
         ("pro*found* in #5", None),
+        ("note**Refs** #5", None),
         ("cross_refs_ #5", None),
         ("Follow-up of #5_x", None),
         ("`**Follow-up of** #5`", None),
@@ -111,6 +115,7 @@ def test_body_source(body, source):
         ("* **Blocked by:**\n  * __#1__\n  * [ ] *#2*", {1, 2}),
         ("Blocked by #1_x and #2", set()),
         ("`**Blocked by** #1`", set()),
+        (r"\` **Blocked by** #1 `x`", {1}),
         # A rule ends the list, whatever marks draw it.
         ("Blocked by:\n- #1\n***\n- #2", {1}),
         ("Blocked by:\r\n- #1\r\n\r\n___\r\n\r\n- #2", {1}),
