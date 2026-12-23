@@ -188,9 +188,8 @@ def merge_commit(*parents, sha=MERGE_C):
         (merge_commit(TARGET, OLD), None),
         # The head as FIRST parent is the target side, not the merged source.
         (merge_commit(HEAD, OLD), None),
-        (merge_commit(HEAD), None),
-        (merge_commit(), None),
-        (merge_commit(TARGET, OLD, HEAD), None),
+        # No merge commit at all: the merge ref IS the head.
+        (merge_commit(OLD, sha=HEAD), HEAD),
     ],
 )
 def test_tied_merge_sha(commit, expected):
@@ -236,13 +235,14 @@ def test_merge_ref_bad_sha_is_exit_3(tmp_path, run_main):
     ],
 )
 def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
-    # The older run for the same head is superseded by the newer one.
+    # Pipeline 2 is an earlier failed run on the same merge commit: when the
+    # commit is tied, the newer run must supersede it.
     f = write(
         tmp_path,
         "p.json",
         [
             pl(1, "success"),
-            pl(2, "failed", MERGE_REF, "e" * 40),
+            pl(2, "failed", MERGE_REF, MERGE_C),
             pl(3, status, MERGE_REF, MERGE_C),
         ],
     )
@@ -260,6 +260,8 @@ def test_reduce_merge_commit(tmp_path, run_main, source, status, result, count):
         ({"message": "404 Commit Not Found"}, "missing field 'id'"),
         ({"id": MERGE_C}, "missing field 'parent_ids'"),
         ({"id": MERGE_C, "parent_ids": HEAD}, "is str"),
+        (merge_commit(HEAD), "has 1 parents"),
+        (merge_commit(TARGET, OLD, HEAD), "has 3 parents"),
     ],
 )
 def test_reduce_unreadable_merge_commit_is_exit_3(tmp_path, run_main, doc, needle):

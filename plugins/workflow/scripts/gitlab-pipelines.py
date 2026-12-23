@@ -46,9 +46,11 @@ Reduction rules:
     never SHA. It is kept when --merge-commit is its commit AND that commit's
     second parent is SHA: GitLab merges the MR head (second parent) into the
     target branch (first). One built for an earlier head is dropped like any
-    other earlier pipeline. The MR's current `merge_ref` is NOT the test: GitLab
-    recomputes it when the target branch moves, so it stops matching a pipeline
-    that is still the valid one for this head (measured on gitlab-org/gitlab).
+    other earlier pipeline, and a commit without exactly two parents is exit 3,
+    because its source head cannot be told. The MR's current `merge_ref` is NOT
+    the test: GitLab recomputes it when the target branch moves, so it stops
+    matching a pipeline that is still the valid one for this head (measured on
+    gitlab-org/gitlab).
   * The latest pipeline (highest id) per `ref` is kept. One push routinely
     creates a branch `push` pipeline AND a `merge_request_event` pipeline on
     `refs/merge-requests/<iid>/head` — different refs, so BOTH must be green;
@@ -141,7 +143,15 @@ def tied_merge_sha(commit: object, sha: str, where: str) -> str | None:
         )
     merge_sha = require(commit, "id", str, where)
     parents = require(commit, "parent_ids", list, where)
-    return merge_sha if len(parents) == 2 and parents[1] == sha else None
+    if merge_sha == sha:
+        return merge_sha
+    # Dropping a pipeline whose source cannot be told would hide a red one.
+    if len(parents) != 2:
+        raise InputError(
+            f"{where}: merge-ref commit has {len(parents)} parents, expected 2; "
+            "cannot tell which head it was built from"
+        )
+    return merge_sha if parents[1] == sha else None
 
 
 def as_page(doc: object, where: str) -> list:
