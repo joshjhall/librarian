@@ -8,7 +8,8 @@
 #   quality-gates (lefthook pre-push)   bash tests/run-all.sh  (~700s)
 #
 # WHY THIS EXISTS. `git push origin --delete <branch>` ran the entire test
-# suite before git transferred anything. lefthook's `glob:` is evaluated from
+# suite before git transferred anything. lefthook's `glob:` (which the hook used
+# until #1702) is evaluated from
 # `PushFiles()`, which is `git diff --name-only HEAD @{push}` — it compares HEAD
 # to its upstream and never looks at the ref being pushed, so on a delete the
 # file list is non-empty anyway, the glob matches, and the gate runs. Measured
@@ -50,7 +51,8 @@ refs=$(cat)
 
 # No ref lines at all: cannot prove a deletion, so run the gate. This also
 # covers a caller that forgot `use_stdin`, where stdin is empty rather than
-# wrong — the failure is a needless suite run, never a skipped one.
+# wrong. bin/prepush-quality-gates.sh then runs the full suite, unless the remote
+# already has HEAD, which is how it recognises an up-to-date push.
 [ -n "$refs" ] || exit 1
 
 saw_ref=0

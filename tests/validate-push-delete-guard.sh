@@ -2,10 +2,11 @@
 # pre-push pure-delete guard (#1054).
 #
 # `git push origin --delete <branch>` transfers no objects and changes no file,
-# but lefthook's `glob:` is computed from `PushFiles()` -- `git diff --name-only
-# HEAD @{push}` -- which compares HEAD to its upstream and NEVER looks at the ref
-# being pushed. So on a delete the file list is non-empty anyway, the glob
-# matches, and `quality-gates` ran the whole ~700s suite to delete a ref.
+# but lefthook's `glob:` (which the hook used until #1702) is computed from
+# `PushFiles()` -- `git diff --name-only HEAD @{push}` -- which compares HEAD to its
+# upstream and NEVER looks at the ref being pushed. So on a delete the file list was
+# non-empty anyway, the glob matched, and `quality-gates` ran the whole ~700s suite
+# to delete a ref. Without a glob the hook starts on every push, deletes included.
 #
 # bin/push-is-pure-delete.sh reads git's ref lines and answers "is every pushed
 # ref a deletion". This gate pins both directions, because only one of them is
@@ -131,8 +132,7 @@ test_delete_marker_with_nonzero_sha_rejected() {
 # --- Fails closed -----------------------------------------------------------
 
 test_empty_stdin_fails_closed() {
-    # Also the forgot-use_stdin case: stdin is empty rather than wrong, so the
-    # cost of the mistake is a needless suite run, never a skipped one.
+    # Also the forgot-use_stdin case, where stdin is empty rather than wrong.
     assert_equals "1" "$(guard_exit "")" \
         "empty stdin fails closed (run the gate)"
 }
@@ -157,10 +157,11 @@ test_lefthook_invokes_the_guard() {
     # Two hops since #1020: lefthook runs the pre-push wrapper, and the wrapper
     # runs the guard before anything else. Each hop is pinned at its own call
     # site, so dropping either one fails here rather than in a comment match.
-    # The call may sit on its own line of a `run: |` block (#1606);
-    # validate-prepush-quality-gates.sh executes that block.
-    assert_true "command grep -qE '^[[:space:]]*(run: )?bash bin/prepush-quality-gates\.sh' '$LEFTHOOK'" \
-        "quality-gates runs the pre-push wrapper"
+    # lefthook runs it as a script (#1702); validate-prepush-quality-gates.sh
+    # executes that script.
+    assert_true "command grep -qE '^    quality-gates\.sh:$' '$LEFTHOOK'" "lefthook runs the quality-gates script"
+    assert_true "command grep -qE '^exec bash bin/prepush-quality-gates\.sh' '$REPO_ROOT/bin/lefthook/pre-push/quality-gates.sh'" \
+        "the script runs the pre-push wrapper"
     assert_true "command grep -qE '^if .*bash \"\\\$ROOT/bin/push-is-pure-delete\.sh\"; then' '$PREPUSH'" \
         "the wrapper actually calls the guard"
 }

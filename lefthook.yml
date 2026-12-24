@@ -5,6 +5,9 @@
 # Tooling is provided by the containers devcontainer (dev-tools feature).
 # Every container-only tool skips gracefully when run on a bare host.
 
+# Where `scripts:` entries live: <source_dir>/<hook>/<name>.
+source_dir: bin/lefthook
+
 # ============================================================================
 # Pre-commit stage: runs on `git commit`
 # ============================================================================
@@ -151,22 +154,17 @@ pre-push:
   # Without this, lefthook 2.2.4 holds each command's output until it finishes, so
   # a push waiting for a slot (#1604) prints nothing for up to ten minutes.
   follow: true
-  commands:
-    validate-manifests:
-      run: node tests/validate-manifests.mjs
-
+  scripts:
     # Skill/agent/workflow quality gates. Runs tests/run-all.sh — the entry point
-    # CI uses — through bin/prepush-quality-gates.sh, gated to pushes that touch
-    # plugin artifacts, the gates themselves, or a path narrow.sh sends to the full
-    # suite. Skips on a bare host without node (run-all.sh degrades on its own when
-    # jq is absent).
+    # CI uses — through bin/prepush-quality-gates.sh. Skips on a bare host without
+    # node (run-all.sh degrades on its own when jq is absent).
     #
-    # The glob MUST match every path narrow_failopen_reason names, or that rule
-    # never gets to apply (#1692); validate-prepush-narrowing.sh compares the two.
-    # docs/** is left out on purpose: no stage maps most of docs/, so a prose-only
-    # push would fall back to the full suite. CI checks it before the merge.
-    # A push that only DELETES files is skipped whatever the glob says: lefthook
-    # drops paths that no longer exist before matching.
+    # A SCRIPT, NOT A COMMAND, AND NO PATH FILTER HERE (#1702). lefthook 2.2.4
+    # skips a pre-push command when no pushed path still exists, so a push that only
+    # deletes files never started the suite. Dropping `glob:` or setting `files:`
+    # does not change that. The wrapper decides instead, from the refs git passes:
+    # it starts the suite for plugins/, tests/, and every path narrow.sh sends to
+    # the full suite, and for nothing else (a docs/-only push starts nothing).
     #
     # NARROWED + PARALLEL (#1020): the wrapper runs only the stages this push's
     # changed paths can affect (a TEXT-MATCH APPROXIMATION — tests/lib/narrow.sh;
@@ -176,32 +174,20 @@ pre-push:
     # runs the shards one after another (memory-tight host). Only so many of these
     # run at once on a host, and the rest wait: bin/prepush-slots.sh (#1604).
     #
-    # `use_stdin` is load-bearing twice: git passes the pushed refs on STDIN and
-    # nowhere else, and the wrapper needs them both for the #1054 pure-delete
-    # short-circuit (a branch DELETE changes no file, but lefthook's `glob:` is
-    # computed from `git diff HEAD @{push}` and still matches) and to compute the
-    # pushed range — lefthook's {push_files} has that same blind spot. lefthook
-    # buffers a copy per consumer, so reading it here starves no other command.
-    quality-gates:
-      glob:
-        - "plugins/**"
-        - "tests/**"
-        - "bin/**"
-        - ".github/**"
-        - "lefthook.yml"
+    # `use_stdin` is load-bearing: git passes the pushed refs on STDIN and nowhere
+    # else, and the wrapper needs them for the #1054 pure-delete short-circuit and
+    # to compute the pushed range. lefthook's {push_files} is `git diff HEAD
+    # @{push}`, which never looks at the ref being pushed. lefthook buffers a copy
+    # per consumer, so reading it here starves no other command.
+    quality-gates.sh:
+      runner: bash
       use_stdin: true
       skip:
         - run: "! command -v node >/dev/null 2>&1"
-      # {1} is the remote's name: a green run is recorded there so the PR's
-      # first CI attempt can skip repeating it (#1606, bin/prepush-record.sh).
-      # THE HEREDOC IS LOAD-BEARING. lefthook pastes {1} in raw and strips quotes
-      # around it, and on `git push <url>` it is the URL. Measured on 2.2.4: an
-      # `&` or `;` in it split this line and a RED gate exited 0.
-      run: |
-        IFS= read -r remote <<'REMOTE'
-        {1}
-        REMOTE
-        bash bin/prepush-quality-gates.sh "$remote"
+
+  commands:
+    validate-manifests:
+      run: node tests/validate-manifests.mjs
 
     typos:
       skip:

@@ -11,8 +11,16 @@
 # WHAT IT RUNS, decided in this order:
 #   1. every pushed ref is a deletion  -> nothing (#1054, bin/push-is-pure-delete.sh)
 #   2. LIBRARIAN_PREPUSH_FULL=1        -> the full suite
-#   3. the pushed range is undecidable -> the full suite (says why)
-#   4. otherwise                       -> run-all.sh --changed-files <list>, which
+#   3. no refs, and the remote has HEAD -> nothing. git runs this hook for an
+#      up-to-date push too, with an empty stdin. Without the second half, a hook
+#      that lost its stdin would skip every push.
+#   4. the pushed range is undecidable -> the full suite (says why)
+#   5. no changed path starts the suite -> nothing. plugins/, tests/ and every path
+#      narrow_failopen_reason names start it; docs/ does not, since no stage maps
+#      most of docs/ and a prose-only push would run the full suite (#1692). CI
+#      checks such a push before the merge. The choice is made here and not by a
+#      lefthook `glob:`, which never sees a deleted path (#1702).
+#   6. otherwise                       -> run-all.sh --changed-files <list>, which
 #      narrows by text match and itself falls back to the full suite on any
 #      path it cannot map (tests/lib/narrow.sh — read its header for the
 #      approximation's limits).
@@ -180,6 +188,12 @@ if [ "${LIBRARIAN_PREPUSH_FULL:-}" = "1" ]; then
     exit $?
 fi
 
+if [ -z "$refs" ] && [ -n "$REMOTE" ] &&
+    [ -n "$(git -C "$ROOT" for-each-ref --count=1 --contains HEAD "refs/remotes/$REMOTE/" 2>/dev/null)" ]; then
+    command printf 'quality-gates: skipped — nothing to push, %s already has HEAD\n' "$REMOTE"
+    exit 0
+fi
+
 has_commit() {
     git -C "$ROOT" cat-file -e "$1^{commit}" 2>/dev/null
 }
@@ -200,7 +214,7 @@ base_for_new_ref() {
 # returns non-zero with the reason in $why when the range is undecidable.
 why=""
 changed_paths() {
-    local line lref lsha rref rsha base saw=0 out
+    local line lref lsha rref rsha base saw=0 out rewritten
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         read -r lref lsha rref rsha <<<"$line"
@@ -210,6 +224,7 @@ changed_paths() {
         fi
         [ "$lref" = "(delete)" ] && continue
         saw=1
+        rewritten=""
         if ! has_commit "$lsha"; then
             why="local sha $lsha is not a commit here"
             return 1
@@ -229,6 +244,7 @@ changed_paths() {
             else
                 # Rewritten push (rebase + force-push): rsha is the OLD tip on
                 # the OLD base, so rsha..lsha would carry main's commits too.
+                rewritten=1
                 base="$(base_for_new_ref "$lsha")" || {
                     why="non-fast-forward push of $rref has no resolvable base (set PREPUSH_BASE_REF)"
                     return 1
@@ -241,7 +257,16 @@ changed_paths() {
             why="git diff $base $lsha failed"
             return 1
         }
-        [ -z "$out" ] || command printf '%s\n' "$out"
+        # A branch rewound to a commit its base already has: the remote's files do
+        # change, and this range cannot say which.
+        if [ -n "$rewritten" ] && [ -z "$out" ]; then
+            why="non-fast-forward push of $rref adds nothing to its base"
+            return 1
+        fi
+        [ -z "$out" ] || command printf '%s\n' "$out" || {
+            why="cannot write the change list"
+            return 1
+        }
     done <<<"$refs"
     if [ "$saw" -eq 0 ]; then
         why="no ref lines on stdin"
@@ -261,8 +286,43 @@ if ! changed_paths >"$list"; then
     run_full "${why:-pushed range undecidable}"
     exit $?
 fi
-sorted="$(command awk 'NF' "$list" | LC_ALL=C command sort -u)"
-command printf '%s\n' "$sorted" >"$list"
+sorted="$(command awk 'NF' "$list" | LC_ALL=C command sort -u)" || {
+    run_full "cannot read the change list"
+    exit $?
+}
+
+command printf '%s\n' "$sorted" >"$list" || {
+    run_full "cannot write the sorted change list"
+    exit $?
+}
+
+# starts_suite — 0 when some path in the list starts the suite, 1 when none does, 2
+# when the list cannot be read. An empty list starts nothing: the range is known
+# here, and the push changes no file (a tag on a commit the remote has, say).
+starts_suite() {
+    local p
+    while IFS= read -r p; do
+        p="${p#\"}" # git quotes a path with unusual characters
+        case "$p" in plugins/* | tests/*) return 0 ;; esac
+        [ -z "$(narrow_failopen_reason "$p")" ] || return 0
+    done <"$list" || return 2
+    return 1
+}
+
+# shellcheck source=tests/lib/narrow.sh
+if ! . "$ROOT/tests/lib/narrow.sh" || ! command -v narrow_failopen_reason >/dev/null; then
+    run_full "cannot read tests/lib/narrow.sh"
+    exit $?
+fi
+starts=0
+starts_suite || starts=$?
+if [ "$starts" -gt 1 ]; then
+    run_full "cannot read the sorted change list"
+    exit $?
+elif [ "$starts" -eq 1 ]; then
+    command printf 'quality-gates: skipped — no changed path starts the suite; CI checks this push before the merge\n'
+    exit 0
+fi
 
 command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
     "$(command awk 'NF' "$list" | command wc -l | command tr -d ' ')"
