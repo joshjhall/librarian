@@ -1067,11 +1067,12 @@ test_subdirectory_index_routing() {
 
     # ANY DEPTH (#1750). `a/b/index.md` was cut down to `index.md`, so a present
     # deep index was reported and a missing one was reported under the wrong name.
+    # `/a/x/index.md` and `a/x/index.md` name one file here, so they give one row.
     b="$(fresh_bundle)"
     command mkdir -p "$b/a/b/c"
     command printf -- '# Deep\n' >"$b/a/b/index.md"
     command cp "$b/a/b/index.md" "$b/a/b/c/index.md"
-    command printf -- '# Index\n\n* [B](a/b/index.md)\n* [C](/a/b/c/index.md)\n* [X](a/x/index.md)\n* [Y](./a/b/y/index.md)\n' >"$b/MEMORY.md"
+    command printf -- '# Index\n\n* [B](a/b/index.md)\n* [C](/a/b/c/index.md)\n* [X](/a/x/index.md) [X](a/x/index.md)\n* [Y](./a/b/y/index.md)\n' >"$b/MEMORY.md"
     # A URL is no sub-index, extra slashes do not make a target absolute, and a path
     # that climbs out of the bundle is absent even when a file is there.
     command printf -- '* [U](https://x.test/s/index.md)\n* [S](//a/b/index.md)\n* [D](.//a/b/index.md)\n* [O](../%s/a/b/index.md)\n* [I](a/../a/b/index.md)\n' \
