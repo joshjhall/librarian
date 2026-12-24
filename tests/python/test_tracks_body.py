@@ -76,6 +76,7 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         ("**Follow**-up of #5", 5),
         ("**Follow**-**up** from #5", 5),
         ("**Follow**\nup of #5", 5),
+        ("**Follow**\r\nup of #5", 5),
         ("They follow\n\nup of #5", None),
         ("", None),
     ],
@@ -139,15 +140,95 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "> ```\n> {}\n\ntext",
         "- ```\n  {}\n  ```",
         "1. a\n2. ```\n\n   {}\ntext",
+        "1) ```\n   {}\n   ```",
+        "+ ```\n  {}\n  ```",
+        "* ```\n  {}\n  ```",
+        "- - ```\n    {}\n    ```",
+        "- - \n    ```\n    {}\n    ```",
+        "- a\n\n     ```\n     {}\n     ```",
+        # A mark indented by four spaces does not close it.
+        "```\n    ```\n{}\n```",
         "- a\n\n  ```\n  {}\n  ```",
         "- a\n\ntext\n\n  ```\n{}\n  ```",
+        # A quote after a list is not in it, with or without a space after its mark.
+        "- x\n> ```\n>{}\n> ```",
+        "- x\n> ```\n> {}\n> ```",
+        "- a\n  - b\n\n  ```\n  {}\n  ```",
+        "- a\n  > q\n\n  ```\n  {}\n  ```",
+        "- > ```\n  > {}\n  > ```",
+        "> - a\n>\n>   ```\n>   {}\n>   ```",
+        "-\ta\n\n\t```\n\t{}\n\t```",
+        # A rule is not a list, so the fence under it is in no list item.
+        "- - -\n\n  ```\n{}\n  ```",
+        "Title\n-\n  ```\n{}\n  ```",
+        "* * *\r\n  ```\r\n{}\r\n  ```",
+        "> - - -\n>   ```\n> {}\n>   ```",
     ],
 )
-def test_marks_in_a_fenced_block_are_not_emphasis(fenced):
-    body = fenced.format("**Follow-up of** #5")
+@pytest.mark.parametrize("mark", ["", "**"])
+def test_a_phrase_in_a_fenced_block_is_not_read(fenced, mark):
+    body = fenced.format(f"{mark}Follow-up of{mark} #5")
     assert tb.body_source(body) is None
-    assert tb.body_source(f"{body}\n**Refs** #6") == 6
-    assert tb.body_deps(fenced.format("**Blocked by** #5")) == set()
+    assert tb.body_source(f"{body}\nRefs #6") == 6
+    body = fenced.format(f"{mark}Blocked by{mark} #5")
+    assert tb.body_deps(body) == set()
+    assert tb.body_deps(f"{body}\nBlocked by #6") == {6}
+
+
+@pytest.mark.parametrize("span", ["`{}`", "``{} ` x``", "`a\n{}`", "**`{}`**"])
+def test_a_phrase_in_a_code_span_is_not_read(span):
+    assert tb.body_source(span.format("Follow-up of #5")) is None
+    assert tb.body_source(span.format("Follow-up of #5") + " Refs #6") == 6
+    assert tb.body_deps(span.format("Blocked by #5")) == set()
+    assert tb.body_deps(span.format("Blocked by #5") + " Blocked by #6") == {6}
+
+
+@pytest.mark.parametrize(
+    "before", ["a ` stray\n\n", "a ` stray ", "```\na\n\n", "~~~\n", r"\` a "]
+)
+def test_stray_code_marks_hide_no_plain_phrase(before):
+    assert tb.body_source(f"{before}Follow-up of #5\n\nsee `x`") == 5
+    assert tb.body_deps(f"{before}Blocked by #5\n\nsee `x`") == {5}
+
+
+@pytest.mark.parametrize("phrase", ["Follow-up of", "Follow-up to", "Deferred from"])
+@pytest.mark.parametrize(
+    "form", ["{}: #5", "{}: PR #5", "**{}**: #5", "**{}:** #5", "_{}_: #5", "*{}: #5*"]
+)
+def test_a_source_phrase_may_end_in_a_colon(phrase, form):
+    assert tb.body_source(form.format(phrase)) == 5
+
+
+@pytest.mark.parametrize("words", [("Blocked", "by"), ("Depends", "on")])
+@pytest.mark.parametrize(
+    ("form", "deps"),
+    [
+        ("**{}** {} #5", {5}),
+        ("{} **{}** #5", {5}),
+        ("_{}_ _{}_: #5", {5}),
+        ("**{}**-{} #5", {5}),
+        ("{}-**{}** #5", {5}),
+        ("**{}**-**{}** #5", {5}),
+        ("**{}**\n{} #5", {5}),
+        ("**{}**\r\n{} #5", {5}),
+        ("{}\n\n{} #5", set()),
+        ("**{}**\r\n\r\n**{}** #5", set()),
+        ("{}\n- {} #5", set()),
+        ("{}{} #5", set()),
+    ],
+)
+def test_either_word_of_a_dependency_may_be_marked(words, form, deps):
+    assert tb.body_deps(form.format(*words)) == deps
+
+
+def test_code_beside_a_phrase_does_not_change_it():
+    assert tb.body_source("Found while running `a b` for #5") == 5
+    assert tb.body_source("Found in `x.py`, not #5") is None
+    assert tb.body_source("Found in `#5`") is None
+    assert tb.body_source("Found while running `grep #` for #5") == 5
+    assert tb.body_source("`found in` #5") is None
+    assert tb.body_deps("Blocked by #1, `#2`, #3") == {1}
+    assert tb.body_deps("Blocked by:\n- #1\n```\nx\n```\n- #2") == {1}
 
 
 @pytest.mark.parametrize(
@@ -171,10 +252,60 @@ def test_a_fence_hides_nothing_after_it(before):
 
 @pytest.mark.parametrize(
     "before",
-    ["> ```\n> a\n", "- ```\n  a\n", "- x\n\n  ```\n  a\n", "``` a ` b\n"],
+    [
+        "> ```\n> a\n",
+        "- ```\n  a\n",
+        "- x\n\n  ```\n  a\n",
+        "``` a ` b\n",
+        # Under a nested list, the fence is still in the outer item.
+        "- a\n  - b\n\n  ```\n  x",
+        "- a\n  > q\n\n  ```\n  x",
+        "> - a\n>\n>   ```\n>   x\n>",
+        "1) ```\n   a\n",
+        "- \n  ```\n  a\n",
+        "- \r\n  ```\r\n  a\r\n",
+        "- - ```\n    a\n  b\n",
+        # Indented by four spaces, a mark is code: it opens nothing.
+        "a\n\n    ```\n",
+        "a\n\n    ~~~\n",
+        "-     ```\n",
+        # Five spaces after a list mark are one space and then code.
+        "-     x\n\n  ```\n  a\n",
+    ],
 )
 def test_a_later_fence_does_not_pair_with_an_ended_one(before):
-    body = f"{before}\n**Follow-up of** #5\n\n```\nb\n```"
+    after = "#5\n\n```\nb\n```"
+    assert tb.body_source(f"{before}\n**Follow-up of** {after}") == 5
+    assert tb.body_deps(f"{before}\n**Blocked by** {after}") == {5}
+
+
+@pytest.mark.parametrize("item", ["1. ```\n   x", "1) ```\n   x", "-   ```\n    x"])
+def test_a_line_indented_less_than_the_item_text_ends_its_fence(item):
+    assert tb.body_source(f"{item}\n  Follow-up of #5\n   ```") == 5
+    assert tb.body_deps(f"{item}\n  Blocked by #5\n   ```") == {5}
+
+
+@pytest.mark.parametrize(("depth", "source"), [(20, None), (21, 5)])
+def test_a_fence_nested_too_deep_is_read_as_text(depth, source):
+    quote = ">" * depth
+    body = f"{quote} ```\n{quote} Follow-up of #5\n{quote} ```"
+    assert tb.body_source(body) == source
+
+
+@pytest.mark.parametrize(
+    "body", ["a\n\n    - ```\n      {}\n\nb", "> ```\n    > {}\n\nb"]
+)
+def test_a_container_mark_indented_as_code_opens_nothing(body):
+    assert tb.body_source(body.format("Follow-up of #5")) == 5
+
+
+def test_a_later_fence_does_not_pair_with_one_under_a_rule():
+    body = "- - -\n\n  ```\nx\n  ```\n\nBlocked by #6\n\n```\ny\n```"
+    assert tb.body_deps(body) == {6}
+
+
+def test_no_fence_is_read_after_an_unclosed_one():
+    body = "```\na\n\n~~~\n**Follow-up of** #5\n~~~"
     assert tb.body_source(body) == 5
 
 
