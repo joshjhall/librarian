@@ -561,3 +561,40 @@ def test_every_mover_on_an_index_line_is_repointed(tmp_path):
     assert tree["ops/index.md"] == "# ops\n\n- [A](a.md) and T — h\n"
     assert tree["golem/index.md"] == "# golem\n\n- A and [T](t.md) — h\n"
     assert edit_fields(plan(root, rules)) == []
+
+
+def test_co_movers_are_appended_to_an_existing_index_one_entry_each(tmp_path):
+    files = {
+        "MEMORY.md": "- [A](a.md) and [T](t.md) — h\n",
+        "body.md": "[A](a.md)\n",
+        "g/index.md": "# g\n\n- [Z](z.md)\n",
+        "g/z.md": "z",
+        "a.md": "a",
+        "t.md": "t",
+    }
+    rules = ["file:a.md = g", "file:t.md = g"]
+    root = write_bundle(tmp_path, files)
+    tree = move(root, *rules)
+    assert tree["g/index.md"] == (
+        "# g\n\n- [Z](z.md)\n- [A](a.md) and T — h\n- A and [T](t.md) — h\n"
+    )
+    assert edit_fields(plan(root, rules)) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "rules", "note"),
+    [
+        (
+            "MEMORY.md",
+            ["file:a.md = ops", "file:t.md = g"],
+            "point at the §8 directory index for ops/, g/",
+        ),
+        ("MEMORY.md", ["file:?.md = g"], "point at the §8 directory index for g/"),
+        ("body.md", ["file:?.md = g"], "follow moved concept(s) to their new path"),
+    ],
+)
+def test_the_plan_note_names_each_sub_index_once(tmp_path, name, rules, note):
+    files = {name: "- [A](a.md) and [T](t.md)\n", "a.md": "a", "t.md": "t"}
+    root = write_bundle(tmp_path, files)
+    (edit,) = [e for e in plan(root, rules) if e.kind == "replace-line"]
+    assert edit.note == note

@@ -317,3 +317,26 @@ test_a_literal_escape_in_a_hook_survives_into_a_new_index() {
     assert_contains "$(command cat "$APPLIED_ROOT/golem/index.md")" \
         '- [T](t.md) - matches \n and \\ literally' "the created index keeps the hook as written"
 }
+
+test_co_movers_are_appended_to_an_existing_index() {
+    local driver drivers="run_sh" cfg
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.append.$$"
+    write_taxonomy "$cfg" "file:a.md = golem" "file:t.md = golem"
+    for driver in $drivers; do
+        APPLIED_ROOT="$(fresh_bundle "$WORKDIR")"
+        write_concept "$APPLIED_ROOT" "index-golem.md" '- [A](a.md) and [T](t.md) - h'
+        write_concept "$APPLIED_ROOT" "golem/index.md" '- [Z](z.md) - z'
+        write_concept "$APPLIED_ROOT" "golem/z.md" 'z'
+        write_concept "$APPLIED_ROOT" "a.md" 'a'
+        write_concept "$APPLIED_ROOT" "t.md" 't'
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        assert_equals "- [Z](z.md) - z
+- [A](a.md) and T - h
+- A and [T](t.md) - h" "$(command cat "$APPLIED_ROOT/golem/index.md")" \
+            "$driver: one entry per concept is appended"
+        assert_no_index_defects
+    done
+}
