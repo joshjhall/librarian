@@ -95,6 +95,8 @@ def test_apply_one_edit(tmp_path, kind, line, new, after):
         # An unterminated last line gains a whole CRLF, not a bare LF.
         ("1\r\n2", "insert-line", 1, "X", "X\r\n1\r\n2\r\n"),
         ("1\r\n2", "replace-line", 2, "X", "1\r\nX\r\n"),
+        # A lone CR at the end needs only the LF.
+        ("1\r\n2\r", "insert-line", 1, "X", "X\r\n1\r\n2\r\n"),
         # A CRLF line moved into an LF file takes the LF.
         ("1\n", "insert-block", 2, "X\r", "1\nX\n"),
         # A mixed file: a replaced line keeps its own ending.
@@ -120,6 +122,26 @@ def test_a_failed_ending_check_is_not_read_as_terminated(tmp_path):
     """Answering False would write a bare LF after the last line."""
     with pytest.raises(OSError):
         migrate._is_unterminated(str(tmp_path / "missing.md"))
+
+
+def test_a_failed_ending_check_writes_no_file(tmp_path, monkeypatch):
+    """The second file's check fails; the first must not be written either."""
+    root = write_bundle(tmp_path, {})
+    root.mkdir(parents=True, exist_ok=True)
+    names = ("a.md", "b.md")
+    for name in names:
+        (root / name).write_bytes(b"1\r\n2")
+
+    def check(path):
+        if path.endswith("b.md"):
+            raise OSError("unreadable")
+        return True
+
+    monkeypatch.setattr(migrate, "_is_unterminated", check)
+    edits = [edit(root, name, "insert-line", line=1, new="X") for name in names]
+    with pytest.raises(OSError, match="unreadable"):
+        apply(root, *edits)
+    assert [(root / name).read_bytes() for name in names] == [b"1\r\n2"] * 2
 
 
 @pytest.mark.parametrize("order", [1, -1])

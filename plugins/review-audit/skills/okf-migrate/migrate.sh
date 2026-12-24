@@ -616,6 +616,11 @@ if [ -s "$WORK/moves" ]; then
     done <"$WORK/moves"
 fi
 _CR="$(command printf '\r')"
+# RENDER EVERY FILE, THEN WRITE. A read that fails on a later file must not leave
+# the earlier ones already rewritten (contract.md: no partial apply). Each result
+# goes to $WORK/out.<n>, and $WORK/writes maps <n> to its ENCODED target.
+_out=0
+: >"$WORK/writes"
 while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     [ -n "$target_enc" ] || continue
     # The ENCODED form matches the records; the DECODED form is the real path.
@@ -678,17 +683,18 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
 
     command grep -F "	:$target_enc	" "$WORK/edits.lines" >"$WORK/group" || continue
 
+    _out=$((_out + 1))
+    command printf '%s\t%s\n' "$_out" "$target_enc" >>"$WORK/writes"
+
     command grep -F '	:create	' "$WORK/group" >"$WORK/creates" 2>/dev/null || :
     if [ -s "$WORK/creates" ]; then
-        _dir="${target%/*}"
-        [ "$_dir" = "$target" ] || command mkdir -p "$_dir"
         # ONE DECODER for every field: unpad handles the `\n` a create body
         # carries AND the `\t`/`\\` esc_field adds. The old `sed 's/\\n/…/'`
         # here was a SECOND decoder over already-escaped bytes, so an escaped
         # backslash survived into the file (`---` was written as `---\`).
         _body="$(command cut -f6 "$WORK/creates" | command head -n1)"
-        unpad "$_body" >"$target"
-        command printf '\n' >>"$target"
+        unpad "$_body" >"$WORK/out.$_out"
+        command printf '\n' >>"$WORK/out.$_out"
         continue
     fi
 
@@ -769,8 +775,15 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
         esac
         command mv "$WORK/buf.new" "$WORK/buf"
     done <"$WORK/group.sorted"
-    command cp "$WORK/buf" "$target"
+    command mv "$WORK/buf" "$WORK/out.$_out"
 done <"$WORK/targets"
+
+while IFS="$(command printf '\t')" read -r _out target_enc; do
+    target="$(unpad "$target_enc")"
+    _dir="${target%/*}"
+    [ "$_dir" = "$target" ] || command mkdir -p "$_dir"
+    command cp "$WORK/out.$_out" "$target"
+done <"$WORK/writes"
 
 # --- renames, after every line edit ------------------------------------------
 #

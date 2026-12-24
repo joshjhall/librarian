@@ -238,6 +238,8 @@ test_parity_crlf_bundle_bytes() {
         command printf -- '# Old\r\n\r\nHand-written.' >"$root/old/index.md"
         command printf -- '---\r\nname: a\r\n---\r\n[[ins]]\r\n' >"$root/feedback/ins.md"
         command printf -- '---\r\ntype:\r\n---\r\n' >"$root/feedback/rep.md"
+        # Ends in a lone CR, so it needs only the LF.
+        command printf -- '---\r\nname: c\r\n---\r\nend\r' >"$root/feedback/cr.md"
 
         "$run" apply "$root" --transform backfill-type --confirm --allow-dirty
         "$run" apply "$root" --transform wikilink-convert --confirm --allow-dirty
@@ -248,6 +250,9 @@ test_parity_crlf_bundle_bytes() {
             "$run: an inserted type and a converted link end in CRLF"
         assert_bytes "$root/feedback/rep.md" '---\r\ntype: feedback\r\n---\r\n' \
             "$run: a replaced type ends in CRLF"
+        assert_bytes "$root/feedback/cr.md" \
+            '---\r\ntype: feedback\r\nname: c\r\n---\r\nend\r\n' \
+            "$run: a last line ending in a lone CR gains only the LF"
         assert_bytes "$root/MEMORY.md" \
             '- [O](old/index.md) - o\r\n- [N](new/index.md) - n\r\n' \
             "$run: a repointed index line ends in CRLF"
@@ -313,31 +318,37 @@ test_parity_mixed_line_endings_bytes() {
 
 # A FAILED LINE-ENDING PROBE STOPS THE APPLY (#1727). Read as "terminated" or as
 # "LF file", it would write bare LFs into a CRLF file. The bash twin of
-# test_a_failed_ending_check_is_not_read_as_terminated: a stub on PATH fails only
-# the probe's own call and passes every other call through.
+# test_a_failed_ending_check_writes_no_file: a stub on PATH fails only the probe's
+# SECOND call and passes every other call through, so the first file is already
+# rendered when the apply stops. Writing it would be a partial apply.
 test_bash_failed_ending_probe_stops_the_apply() {
     local root before stub tool probe real
     for tool in head tail; do
         case "$tool" in head) probe='-n 1' ;; *) probe='-c 1' ;; esac
         real="$(command -v "$tool")"
         stub="$(command mktemp -d "$WORKDIR/stub.XXXXXX")"
-        # The marker proves the stub was reached; without it a PATH that never
+        # `reached` proves the failing call was made; without it a PATH that never
         # took effect would look like some other failure.
         command cat >"$stub/$tool" <<STUB
 #!/bin/sh
-case "\$*" in "$probe "*/buf) : >"$stub/reached"; exit 1 ;; esac
+case "\$*" in "$probe "*/buf)
+    if [ -e "$stub/first" ]; then : >"$stub/reached"; exit 1; fi
+    : >"$stub/first"
+    ;;
+esac
 exec "$real" "\$@"
 STUB
         command chmod +x "$stub/$tool"
         root="$(fresh_bundle "$WORKDIR")"
         command mkdir -p "$root/feedback"
         command printf -- '---\r\nname: a\r\n---\r\nend' >"$root/feedback/a.md"
+        command cp "$root/feedback/a.md" "$root/feedback/b.md"
         before="$(tree_digest "$root")"
         BASH_ENV="" PATH="$stub:$PATH" \
             run_sh apply "$root" --transform backfill-type --confirm --allow-dirty
-        assert_file_exists "$stub/reached" "$tool: the probe's call was the one that failed"
+        assert_file_exists "$stub/reached" "$tool: the second file's probe was the call that failed"
         assert_exit 1 "$OKF_RC" "$tool: a failed probe is a failed apply"
-        assert_equals "$before" "$(tree_digest "$root")" "$tool: nothing was written"
+        assert_equals "$before" "$(tree_digest "$root")" "$tool: neither file was written"
     done
 }
 

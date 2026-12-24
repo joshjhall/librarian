@@ -645,13 +645,14 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
             continue
         by_file.setdefault(edit.path, []).append(edit)
 
+    # RENDER EVERY FILE, THEN WRITE. A read that fails on a later file must not
+    # leave the earlier ones already rewritten (contract.md: no partial apply).
+    rendered: dict[str, str] = {}
     for path in sorted(by_file):
         group = by_file[path]
         creates = [e for e in group if e.kind == "create"]
         if creates:
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(creates[0].new)
+            rendered[path] = creates[0].new
             continue
         lines = read_lines(path)
         # THE FILE'S OWN LINE ENDING, read from its first line (#1727). An
@@ -678,8 +679,12 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
                 at = min(max(idx, 0), len(lines))
                 for offset, piece in enumerate(edit.new.split("\n")):
                     lines.insert(at + offset, _with_ending(piece, crlf))
+        rendered[path] = "\n".join(lines) + "\n"
+
+    for path, text in rendered.items():
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(lines) + "\n")
+            fh.write(text)
 
     # RENAMES RUN LAST, after every link rewrite. A rewrite reads the file at
     # its OLD path, so renaming first would leave those edits pointed at a path
