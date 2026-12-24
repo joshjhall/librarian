@@ -53,6 +53,57 @@ test_move_rewrites_every_inbound_link() {
         "no stale link survives in the second directory either"
 }
 
+test_two_concepts_moving_together_keep_their_relative_link() {
+    local root cfg body
+    root="$(fresh_bundle "$WORKDIR")"
+    command mkdir -p "$root/sub"
+    write_concept "$root" "MEMORY.md" '# Memory
+
+- [Anchor](anchor.md) — a hook'
+    write_concept "$root" "anchor.md" '---
+type: feedback
+---
+
+Body.'
+    # BOTH of these move, TOGETHER, and one links the other by a RELATIVE path.
+    # The link must be recomputed from where the referring file will LAND, not
+    # from where it sits now — the common case when a whole bucket relocates at
+    # once, and the branch `rewritten_target` takes only when the referrer is
+    # itself in the move set.
+    write_concept "$root" "sub/alpha.md" '---
+type: feedback
+---
+
+See [Beta](beta.md) for details.'
+    write_concept "$root" "sub/beta.md" '---
+type: feedback
+---
+
+Body.'
+
+    cfg="$WORKDIR/cfg.pair.$$"
+    write_taxonomy "$cfg" "dir:sub* = moved"
+    OKF_RC=0
+    OKF_OUT="$(PATTERNS_FORCE_BASH=1 OKF_BUNDLE_ROOT="$root" \
+        OKF_MIGRATE_CONFIG_DIR="$cfg" \
+        OKF_PINNED_VERSION="${OKF_TEST_VERSION:-0.2}" \
+        command bash "$OKF_MIGRATE_SH" apply --transform move-concept \
+        --confirm --allow-dirty 2>&1)" || OKF_RC=$?
+    assert_exit 0 "$OKF_RC" "both concepts move cleanly"
+
+    assert_file_exists "$root/moved/alpha.md" "the referring concept moved"
+    assert_file_exists "$root/moved/beta.md" "the referenced concept moved too"
+
+    # They landed in the SAME directory, so the sibling link is unchanged — and
+    # that is the assertion: a rewriter computing from the OLD location would
+    # have produced `../moved/beta.md`, which resolves outside the new directory.
+    body="$(command cat "$root/moved/alpha.md")"
+    assert_contains "$body" "(beta.md)" \
+        "the relative link is recomputed from where the referrer LANDS"
+    assert_not_contains "$body" "../" \
+        "...not from where it used to sit (no stale ../ prefix)"
+}
+
 test_index_pointer_follows_the_move() {
     local root
     root="$(move_fixture)"
