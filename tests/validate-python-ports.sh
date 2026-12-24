@@ -1313,126 +1313,22 @@ EOF
     done <<<"$ports_list"
 }
 
-# md_slug, called directly in BOTH runtimes and compared (#730).
+# md_slug's awk copy, called directly (#730).
 #
-# WHY THIS IS NOT COVERED BY THE CORPUS PARITY ABOVE. sizing.py used to hardcode
-# a markdown unit's name to "section" while its own awk twin — and the audit lens
-# — slugged the heading text. That fork produced NO output difference, so corpus
-# parity was green and correct to be: this lens never surfaces a unit NAME, only
-# a COUNT. #730 unified the code; per [[surviving-mutation-may-be-a-real-no-op]]
-# the unreachable half is recorded as unreachable in sizing.py rather than given
-# a test that cannot fail, and THIS test covers the half that IS reachable —
-# md_slug's own slugging rules, exercised by calling it.
+# The corpus parity above cannot cover it: the review lens reports a COUNT of
+# markdown units, never a unit NAME, so a wrong slug changes no output there.
 #
-# Both runtimes are driven from one case table so a rule can never be asserted
-# of one and not the other. The awk side is invoked through the same
-# `function md_slug` living in the shared:loc-helpers-awk region, so this is a
-# genuine cross-language check rather than python-vs-python.
-#
-# The two Python paths point at loc_engine.py, NOT at the entry scanners (#772).
-# `md_slug` and `find_units` are shared-region code, and since the split that
-# region lives in the sibling module — the entry only re-exports what it calls.
-# Probing the module that DEFINES the shared code keeps this a test of the
-# shared halves rather than of the import wiring; the entry's re-export is
-# covered by the corpus parity runs, which execute the entry end-to-end.
-DECOMP_PY="$PLUGINS_DIR/review-audit/skills/check-decomposition/loc_engine.py"
-SIZING_PY_PORT="$PLUGINS_DIR/workflow/skills/ship-issue/loc_engine.py"
+# The Python half is tests/python/test_loc_engine.py's test_md_slug (#1410). The
+# rows below also stand in that table, so a rule added there belongs here too.
 SIZING_SH_PORT="$PLUGINS_DIR/workflow/skills/ship-issue/sizing.sh"
 # The audit lens's bash half. `family_prefix` lives OUTSIDE the shared region
 # there (it is audit-lens-only on the bash side), so its awk twin is extracted
 # from this file rather than from sizing.sh.
 DECOMP_SH_PORT="$PLUGINS_DIR/review-audit/skills/check-decomposition/patterns.sh"
 
-test_py_md_slug_direct() {
-    local out rc=0 awk_out
-    if [ ! -f "$DECOMP_PY" ] || [ ! -f "$SIZING_PY_PORT" ]; then
-        skip_test "check-decomposition/patterns.py or ship-issue/sizing.py not present"
-        return 0
-    fi
-
-    # --- both Python copies, driven from one table --------------------------
-    command cat >"$WORKDIR/md_slug.py" <<'PY'
-import importlib.util, os, sys
-
-def load(name, path):
-    # Resolve loc_attributes (#1611) to THIS copy's sibling, not to whichever
-    # copy was loaded first.
-    sys.path.insert(0, os.path.dirname(path))
-    sys.modules.pop("loc_attributes", None)
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-audit = load("decomp_patterns", sys.argv[1])
-review = load("sizing_py", sys.argv[2])
-
-cases = [
-    ("Install on Linux", "install_on_linux"),
-    ("  Leading space", "leading_space"),
-    ("Trailing space   ", "trailing_space"),
-    ("MiXeD CaSe", "mixed_case"),
-    ("punctuation!!! here", "punctuation_here"),
-    ("digits 123 kept", "digits_123_kept"),
-    ("---", ""),
-    ("", ""),
-]
-
-bad = 0
-
-# The CALL SITE, not just the function. md_slug agreeing in isolation does not
-# prove find_units actually uses it: a wrong variable passed at the call site
-# would leave every case above green while markdown units came out misnamed.
-# This drives find_units(lines, "md") in BOTH lenses and reads Unit.name back.
-#
-# It is NOT a test-that-cannot-fail: reverting sizing.py's md arm to the old
-# hardcoded "section" fails this immediately. What IS unreachable is the
-# EMITTED output (this lens reports unit counts, never names) — recorded as
-# such in sizing.py rather than asserted here.
-md_lines = [
-    "# Install on Linux",
-    "body",
-    "# Configure the Daemon",
-    "body",
-]
-for label, mod in (("audit", audit), ("review", review)):
-    got = [u.name for u in mod.find_units(md_lines, "md")]
-    want = ["install_on_linux", "configure_the_daemon"]
-    if got != want:
-        bad += 1
-        print("FAIL %s find_units(md) names -> %r, expected %r" % (label, got, want))
-
-# A heading that slugs to empty must still yield the "section" fallback rather
-# than an empty name — the `or "section"` half of the expression.
-for label, mod in (("audit", audit), ("review", review)):
-    got = [u.name for u in mod.find_units(["# ---", "body"], "md")]
-    if got != ["section"]:
-        bad += 1
-        print("FAIL %s find_units(md) empty-slug fallback -> %r" % (label, got))
-
-for text, expected in cases:
-    a = audit.md_slug(text)
-    r = review.md_slug(text)
-    if a != expected:
-        bad += 1
-        print("FAIL audit md_slug(%r) -> %r, expected %r" % (text, a, expected))
-    if r != expected:
-        bad += 1
-        print("FAIL review md_slug(%r) -> %r, expected %r" % (text, r, expected))
-    if a != r:
-        bad += 1
-        print("FAIL md_slug(%r): audit %r != review %r" % (text, a, r))
-if bad == 0:
-    print("OK")
-PY
-    out="$(python3 "$WORKDIR/md_slug.py" "$DECOMP_PY" "$SIZING_PY_PORT" 2>&1)" || rc=$?
-    assert_equals "0" "$rc" "the direct md_slug probe ran without error"
-    assert_equals "OK" "$out" \
-        "md_slug: both Python lenses agree with the expected slug for every rule (#730)"
-
-    # --- the awk twin, same table -------------------------------------------
-    # Extracts the shared awk md_slug from sizing.sh and drives it directly, so a
-    # Python-only unification cannot pass while the bash fallback still differs.
+test_awk_md_slug_direct() {
+    local awk_out
+    # Extracts the shared awk md_slug from sizing.sh and drives it directly.
     if [ ! -f "$SIZING_SH_PORT" ]; then
         skip_test "ship-issue/sizing.sh not present"
         return 0
@@ -1472,121 +1368,17 @@ PY
         "md_slug: the shared awk twin produces the same slug for every rule (#730)"
 }
 
-# family_prefix, called directly in BOTH Python copies and the shared awk twin.
+# family_prefix's awk copy, called directly (#772).
 #
-# THE SIBLING OF md_slug ABOVE, and untested until #772 for the same reason it
-# is easy to miss: `family_prefix` decides which units CLUSTER, and a cluster is
-# only ever surfaced as an aggregate — a seam span, a unit count, a split shape.
-# So a wrong family produces a differently-grouped but still perfectly
-# well-formed finding. The end-to-end fixtures in validate-decomposition-detectors.sh
-# assert those aggregates and would keep passing through a rule change here, as
-# long as the fixture's units happened to still group the same way.
+# `family_prefix` decides which units CLUSTER, and a cluster is only ever
+# surfaced as an aggregate: a seam span, a unit count, a split shape. So a wrong
+# family gives a differently grouped but well-formed finding, which the
+# end-to-end fixtures in validate-decomposition-detectors.sh can miss.
 #
-# The rules, all four exercised below: snake_case splits at the first
-# underscore; camelCase/PascalCase at the first INTERNAL uppercase (index 1, so
-# a leading capital is not itself the split); a leading RUN of uppercase is an
-# ACRONYM and stays whole (#778); the result is lowercased, which is what puts
-# `ParseEntry` and `parse_entry` in one family.
-#
-# Driven from ONE case table across all three runtimes, so a rule can never be
-# asserted of one impl and not the others — the same discipline as md_slug.
-test_py_family_prefix_direct() {
-    local out rc=0 awk_out
-    if [ ! -f "$DECOMP_PY" ] || [ ! -f "$SIZING_PY_PORT" ]; then
-        skip_test "check-decomposition or ship-issue loc_engine.py not present"
-        return 0
-    fi
-
-    command cat >"$WORKDIR/family_prefix.py" <<'PY'
-import importlib.util, os, sys
-
-def load(name, path):
-    # Resolve loc_attributes (#1611) to THIS copy's sibling, not to whichever
-    # copy was loaded first.
-    sys.path.insert(0, os.path.dirname(path))
-    sys.modules.pop("loc_attributes", None)
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-audit = load("decomp_loc_engine", sys.argv[1])
-review = load("sizing_loc_engine", sys.argv[2])
-
-cases = [
-    # snake_case: split at the FIRST underscore.
-    ("parse_entry", "parse"),
-    ("parse_header_body", "parse"),
-    # camelCase: split at the first internal uppercase.
-    ("parseEntry", "parse"),
-    # PascalCase: the LEADING capital is not the split point (i starts at 1),
-    # and the result lowercases — so this lands in the same family as the two
-    # above, which is the whole point of the rule.
-    #
-    # ALSO the row that bounds #778's acronym branch from below: a leading run
-    # of length ONE is not an acronym, so this must fall through to the
-    # camelCase scan untouched. Drop the run-length guard and it regresses to
-    # `p` — which is why this row is load-bearing in both directions.
-    ("ParseEntry", "parse"),
-    # No separator at all: the whole name, lowercased.
-    ("parse", "parse"),
-    # ACRONYM PREFIX (#778). A leading RUN of uppercase is one word, so the run
-    # survives whole instead of collapsing to its first letter. These rows were
-    # the DEFECT until #778: `HTTPServer` -> `h` made the seam row propose
-    # `api/h.ts` at HIGH certainty — a confident wrong filename, which is worse
-    # than no finding at all. Idiomatic in ts/go/rs/swift, all of which have
-    # segmenters here, so this is ordinary code and not an exotic shape.
-    ("HTTPServer", "http"),
-    ("XMLParser", "xml"),
-    ("IOError", "io"),
-    # Two acronyms back to back: the FIRST run wins and the back-off gives the
-    # `H` to `Http`, so this joins the `XMLParser` family rather than making its
-    # own. Pins the back-off boundary, not just that a run is consumed.
-    ("XMLHttpRequest", "xml"),
-    # All-caps with NO lowercase after the run: nothing to back off to, so the
-    # run is the whole name. Was `p` before #778 and pinned as such; these two
-    # rows are the same defect as the acronym rows above, and flipping them is
-    # part of the fix rather than collateral.
-    ("PARSE", "parse"),
-    ("MAX", "max"),
-    # The MINIMAL no-back-off case: a run of exactly 2 with nothing after it,
-    # where the run-length guard and the end-of-name guard are both at their
-    # boundary simultaneously. The rows above are all 3+, so without this one
-    # the length-2 corner is only reached by extrapolation.
-    ("IO", "io"),
-    # SCREAMING_CASE with an underscore still takes the underscore branch, which
-    # runs FIRST and is untouched by #778.
-    ("MAX_RETRIES", "max"),
-    # A LEADING underscore is not a split (find returns 0, and the rule
-    # requires > 0) — so a private helper keeps its full stem rather than
-    # collapsing every `_foo`/`_bar` into one empty family.
-    ("_private", "_private"),
-]
-
-bad = 0
-for name, expected in cases:
-    a = audit.family_prefix(name)
-    r = review.family_prefix(name)
-    if a != expected:
-        bad += 1
-        print("FAIL audit family_prefix(%r) -> %r, expected %r" % (name, a, expected))
-    if r != expected:
-        bad += 1
-        print("FAIL review family_prefix(%r) -> %r, expected %r" % (name, r, expected))
-    if a != r:
-        bad += 1
-        print("FAIL family_prefix(%r): audit %r != review %r" % (name, a, r))
-
-if bad == 0:
-    print("OK")
-PY
-    out="$(python3 "$WORKDIR/family_prefix.py" "$DECOMP_PY" "$SIZING_PY_PORT" 2>&1)" || rc=$?
-
-    assert_equals "0" "$rc" "the direct family_prefix probe ran without error"
-    assert_equals "OK" "$out" \
-        "family_prefix: both Python lenses agree with the expected family for every rule (#772)"
-
-    # --- the awk twin, same table -------------------------------------------
+# The Python half, with the reason for each row, is tests/python/test_loc_engine.py's
+# test_family_prefix (#1410).
+test_awk_family_prefix_direct() {
+    local awk_out
     # patterns.sh carries family_prefix OUTSIDE the shared region (it is
     # audit-lens-only on the bash side), so it is extracted from there.
     if [ ! -f "$DECOMP_SH_PORT" ]; then
@@ -1632,8 +1424,8 @@ PY
         command printf '%s\n' 'END { if (bad == 0) print "OK" }'
     } >"$WORKDIR/family_prefix_drive.awk"
 
-    # Same rows as the Python table above, in the same order — the two tables
-    # are one case list expressed twice, so a row added to one belongs in both.
+    # These rows also stand in test_family_prefix's table, so a rule added there
+    # belongs here too.
     awk_out="$(command printf '%s\n' \
         "parse_entry	parse" \
         "parse_header_body	parse" \
@@ -2009,8 +1801,8 @@ run_test test_every_force_bash_var_is_set "Every port's *_FORCE_BASH var is set 
 run_test test_py_is_test_file_direct "check-code-health/patterns.py: is_test_file called directly, both branches (#605)"
 run_test test_py_debug_family_direct "check-code-health/patterns.py: debug families called directly + emission order (#687)"
 run_test test_py_read_yaml_list_direct "check-code-health/patterns.py: _read_yaml_list quote/whitespace/section rules match the bash twin (#686)"
-run_test test_py_md_slug_direct "md_slug: both Python lenses and the shared awk twin agree (#730)"
-run_test test_py_family_prefix_direct "family_prefix: both Python lenses and the awk twin agree (#772)"
+run_test test_awk_md_slug_direct "md_slug: the shared awk copy gives the expected slugs (#730)"
+run_test test_awk_family_prefix_direct "family_prefix: the awk copy gives the expected families (#772)"
 run_test test_py_read_lines_grep_equivalence "read_lines: every port's line model matches grep -n (#980)"
 run_test test_py_evidence_carries_no_cr "evidence: no port emits a CR over a CRLF file (#902 via #980)"
 run_test test_crlf_evidence_is_nonvacuous "evidence: the CRLF fixture is non-vacuous (reaches a detector)"

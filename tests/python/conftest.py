@@ -31,7 +31,7 @@ def load_tool(relpath: str) -> ModuleType:
     The tool's own directory goes on ``sys.path`` first, so its sibling imports
     resolve to the copy beside it. Note that ``sys.modules`` caches siblings by
     their bare name, so tests of TWO copies of a pair must not rely on the
-    sibling being re-imported per copy.
+    sibling being re-imported per copy. ``load_tool_with_own_siblings`` does that.
     """
     path = REPO_ROOT / relpath
     if not path.is_file():
@@ -57,6 +57,23 @@ def load_tool(relpath: str) -> ModuleType:
         sys.modules.pop(module_name, None)
         raise
     return module
+
+
+def load_tool_with_own_siblings(relpath: str) -> ModuleType:
+    """``load_tool``, but every sibling import resolves to the copy beside the tool.
+
+    For a synced tool that imports another synced tool: plain ``load_tool`` would
+    hand the second copy the siblings the first one cached, so a defect in the
+    second copy's sibling would go untested. The cache is put back afterwards.
+    """
+    names = {p.stem for p in (REPO_ROOT / relpath).parent.glob("*.py")}
+    saved = {name: sys.modules.pop(name) for name in names & sys.modules.keys()}
+    try:
+        return load_tool(relpath)
+    finally:
+        for name in names:
+            sys.modules.pop(name, None)
+        sys.modules.update(saved)
 
 
 def synced_copies(basename: str) -> list[str]:
