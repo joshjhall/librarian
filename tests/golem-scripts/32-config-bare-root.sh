@@ -313,19 +313,49 @@ test_misplaced_refusal_unlocks_a_locked_worktree() {
 }
 
 # git records a resolved path, so through a symlinked .worktrees the right place has
-# another name. The move recipe would tell the reader to move the live worktree away.
-test_misplaced_refusal_knows_a_symlinked_worktree_dir() {
-    local srv
-    _bare_pair srv || return 1
-    plant_tmux_stub "$srv"
-    command mkdir -p "$srv/real"
-    command ln -s "$srv/real" "$srv/a.git/.worktrees"
-    _bare_git -C "$srv/a.git" worktree add -q "$srv/a.git/.worktrees/issue-9" -b feature/issue-9
-    assert_contains "$(command git -C "$srv/a.git" worktree list)" "$srv/real/issue-9" "control: git records the resolved path"
-    _bare_run "$srv" a.git "$WT_RM" 9
-    assert_not_contains "$RUN_OUT" "worktree move" "it is not called misplaced"
-    assert_contains "$RUN_OUT" "resolves outside the repo root" "the containment check answers instead"
-    assert_true "[ -e '$srv/real/issue-9/.git' ]" "the worktree survives"
+# another name. It is still registered: not misplaced, and above all not a leftover,
+# which teardown deletes without the uncommitted-changes check. The link target may be
+# inside the root or outside it, and an ordinary checkout is exposed the same way.
+test_teardown_knows_a_symlinked_worktree_dir() {
+    local srv where host rel dir real label
+    for where in inside outside; do
+        for host in bare checkout; do
+            label="$host, target $where"
+            _bare_pair srv || return 1
+            rel=a.git dir="$srv/a.git"
+            [ "$host" = bare ] || rel=.. dir="${srv%/srv}"
+            plant_tmux_stub "$srv"
+            real="$dir/store"
+            [ "$where" = inside ] || real="$dir-real"
+            command mkdir -p "$real"
+            command rm -rf "$dir/.worktrees"
+            command ln -s "$real" "$dir/.worktrees"
+            _bare_git -C "$dir" worktree add -q "$dir/.worktrees/issue-9" -b feature/issue-9
+            assert_contains "$(command git -C "$dir" worktree list)" "$real/issue-9" \
+                "$label: control: git records the resolved path"
+
+            command printf 'work\n' >"$real/issue-9/uncommitted.txt"
+            _bare_run "$srv" "$rel" "$WT_RM" 9
+            assert_exit 1 "$RUN_RC" "$label: a dirty worktree is refused"
+            assert_contains "$RUN_OUT" "has uncommitted changes" "$label: the refusal says why"
+            assert_true "[ -e '$real/issue-9/uncommitted.txt' ]" "$label: the uncommitted file survives"
+
+            # Git refuses to remove a locked one even with --force, and it stays
+            # registered, so the re-read after that failure must recognize it too.
+            command rm -f "$real/issue-9/uncommitted.txt"
+            _bare_git -C "$dir" worktree lock "$real/issue-9"
+            _bare_run "$srv" "$rel" "$WT_RM" 9
+            assert_exit 1 "$RUN_RC" "$label: a locked worktree is refused"
+            assert_true "[ -e '$real/issue-9/.git' ]" "$label: the locked worktree survives"
+            _bare_git -C "$dir" worktree unlock "$real/issue-9"
+
+            _bare_run "$srv" "$rel" "$WT_RM" 9
+            assert_exit 0 "$RUN_RC" "$label: a clean one is torn down"
+            assert_contains "$RUN_OUT" "removed worktree" "$label: by git, not as a leftover"
+            assert_true "[ ! -e '$real/issue-9' ]" "$label: the worktree is gone"
+            assert_equals "" "$(command git -C "$dir" branch --list feature/issue-9)" "$label: and its branch"
+        done
+    done
 }
 
 # safe.bareRepository=explicit makes git refuse a discovered bare repo. Both scripts

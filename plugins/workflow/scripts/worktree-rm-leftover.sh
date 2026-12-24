@@ -24,6 +24,7 @@
 # THE PARENT'S GLOBALS this file touches (do not add more without listing them):
 #
 #   reads   root     the main-checkout root (adopt_if_deregistered)
+#           wt_reg   the worktree's path as git lists it (adopt_if_deregistered)
 #           wt       the worktree path relative to root (adopt_if_deregistered)
 #           GOLEM_RENAME_TIMEOUT  the rename bound, defaulted by config.sh
 #   writes  removed  set to 1 once something was torn down (remove_leftover_dir,
@@ -571,7 +572,7 @@ adopt_if_deregistered() {
     post_rc=0
     post_list="$(command git worktree list --porcelain 2>/dev/null)" || post_rc=$?
     if [ "$post_rc" -ne 0 ] ||
-        command grep -Fqx -- "worktree $root/$wt" <<<"$post_list"; then
+        command grep -Fqx -- "worktree $wt_reg" <<<"$post_list"; then
         # Either git failed WITHOUT deregistering, or the re-read
         # could not be evaluated at all. Both mean there is no leftover
         # directory this run may adopt, so keep the refusal — but state

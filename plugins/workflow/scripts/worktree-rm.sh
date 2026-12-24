@@ -495,6 +495,29 @@ EOF
     return 0
 }
 
+# worktree_registered_as <porcelain> <dir> — echo the path under which git lists the
+# worktree that IS <dir>, or nothing. git records resolved paths, so behind a symlinked
+# GOLEM_WORKTREE_DIR the same directory has another spelling, and reading it as
+# unregistered would delete it as a leftover, uncommitted work included. A symlink at
+# <dir> itself is not matched: leftover_is_worktree_residue refuses that one.
+worktree_registered_as() {
+    local porcelain="$1" dir="$2" line
+    [ ! -L "$dir" ] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*)
+                if [ "${line#worktree }" -ef "$dir" ]; then
+                    command printf '%s\n' "${line#worktree }"
+                    return 0
+                fi
+                ;;
+        esac
+    done <<EOF
+$porcelain
+EOF
+    return 0
+}
+
 # worktree_is_locked <porcelain> <path> — 0 when git holds that worktree locked. Git
 # then refuses to move it, and `prune` skips it silently.
 worktree_is_locked() {
@@ -533,8 +556,16 @@ listed=0
 # form exits 0 and reports the worktree absent. Unguarded by a test for the
 # reason recorded in worktree-new.sh.
 wt_list="$(command git worktree list --porcelain)"
-if command grep -Fqx -- "worktree $root/$wt" <<<"$wt_list"; then
+# wt_reg is the path as git lists it. It differs from $root/$wt only behind a symlink.
+wt_reg="$root/$wt"
+if command grep -Fqx -- "worktree $wt_reg" <<<"$wt_list"; then
     listed=1
+else
+    same_dir="$(worktree_registered_as "$wt_list" "$root/$wt")"
+    if [ -n "$same_dir" ]; then
+        wt_reg="$same_dir"
+        listed=1
+    fi
 fi
 
 # Name mode resolves its branch from the porcelain just captured, rather than
@@ -543,7 +574,7 @@ fi
 # leave this script believing the worktree is registered while its branch lookup
 # saw it gone. One capture, both answers.
 if [ "$wt_mode" = "name" ] && [ "$listed" -eq 1 ]; then
-    br="$(resolve_worktree_branch "$wt_list" "$root/$wt")"
+    br="$(resolve_worktree_branch "$wt_list" "$wt_reg")"
 fi
 
 # A bare repo's worktree can sit where these scripts do not look: before #1585 the
@@ -554,8 +585,7 @@ fi
 # behaviour. The root itself is excluded because git cannot move a main worktree.
 # A registration whose directory is gone holds the branch just the same; it needs a
 # prune, which is left to the reader because the directory may only be unmounted.
-# git records resolved paths, so a symlinked worktree dir is the SAME directory under
-# another name, not a misplaced one: the checks below answer for it.
+# The -ef test leaves a symlink at $wt itself to cleanup_leftover_dir, which refuses it.
 if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; then
     elsewhere="$(worktree_holding_branch "$wt_list" "$br")"
     if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ] && ! [ "$elsewhere" -ef "$root/$wt" ]; then
