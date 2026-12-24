@@ -21,6 +21,9 @@ list — load the first two when running analysis.
 1. Confirm each MEDIUM row by reading the hook or CI file it names. Drop it when
    the tool or test does run by a route the scan cannot follow (a container
    image's entrypoint, a remote config, a script more than two calls deep).
+1. For `unshared-test-selector`, check first that the named text selects *tests*.
+   When CI always runs the full suite, `test-tiers.md` allows it: report the slow
+   feedback, not a coverage gap.
 1. **Optional judgment step — does this logic need tests?** When the repo has a
    test entry point, look for code that decides what is deleted, kept or
    published (`core.md` section 6) and has no test. Report it as
@@ -41,6 +44,10 @@ list — load the first two when running analysis.
 - **missing-baseline-docs** — no `CLAUDE.md`/`AGENTS.md` pair, or no exact lint,
   test and hook-install commands
 - **untiered-tests** — pre-push and CI both run the full suite, with no selector
+- **unshared-test-selector** — only one of pre-push and CI selects tests, or each
+  selects its own way
+- **incomplete-test-selector** — a selector shows no full-suite fallback, or CI
+  shows no label that forces the full suite
 
 A repo with no hook file or no CI gets one row saying so, not one per tool.
 
@@ -54,16 +61,14 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - whether a tool runs at its listed stage; any hook stage counts
 - whether CI has a security stage, the merge gate's shape and the secret scan's
   commit range
-- whether pre-push and CI share one test selector and one mapping source, its
-  full-suite fallback, and its override label; a selector on either side silences
-  `untiered-tests`
 - any language without a baseline slice; only shell and Python exist today
 
 A non-zero exit means the scan did not run (git cannot read the repo, or
 `baseline.tsv` is missing). Report that, never a clean result.
 
-Two limits follow from reading text rather than running it. A tool that a CI
-file merely *installs* counts as run. In `checker`'s diff mode, any changed file
+Three limits follow from reading text rather than running it. A tool that a CI
+file merely *installs* counts as run. A test entry point that both sides call
+counts as one selector, even when only one side passes the flag that narrows it. In `checker`'s diff mode, any changed file
 triggers the repo-wide check, so a row may predate the diff.
 
 ## When to Use

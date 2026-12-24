@@ -84,14 +84,25 @@ without() { # TOOL-ERE FILE... — drop every mention of a tool
     for f in "$@"; do edit "$f" "s/$rx/zzz/g"; done
 }
 
+# A whole test selector: the label, the fallback and the diff. The base repo keeps
+# it in its test entry point, which both sides call.
+selector() {
+    command cat <<'EOF'
+case "$PR_LABELS" in *ci::full-tests*) ALL=1 ;; esac
+[ -f tests/map ] || { echo "full suite: no map"; ALL=1; }
+[ -n "$ALL" ] || git diff --name-only "$BASE...HEAD"
+EOF
+}
+
 CI=.github/workflows/ci.yml
 render "$FX/good" github
 (
     cd "$FX/good"
     printf '# Agents\n' >CLAUDE.md
     command ln -s CLAUDE.md AGENTS.md
-    printf 'git diff --name-only | xargs bash tests/run.sh\n' >tests/run_changed.sh
-    edit lefthook.yml 's#bash tests/run.sh#bash tests/run_changed.sh#'
+    selector >"$WORKDIR/run.sh"
+    command cat tests/run.sh >>"$WORKDIR/run.sh"
+    command cat "$WORKDIR/run.sh" >tests/run.sh
 )
 fixture good ""
 
@@ -147,7 +158,7 @@ printf 'extends:\n  - ../shared.yml\n' >>lefthook.yml
 
 fixture hook-script-too-deep "missing-baseline-tool lefthook.yml MEDIUM"
 without gitleaks lefthook.yml "$CI" bin/install-tools.sh
-edit lefthook.yml 's#bash tests/run_changed.sh#bash tests/run_changed.sh; bash bin/l1.sh#'
+edit lefthook.yml 's#bash tests/run.sh#bash tests/run.sh; bash bin/l1.sh#'
 printf 'bash bin/l2.sh\n' >bin/l1.sh
 printf 'bash bin/l3.sh\n' >bin/l2.sh
 printf 'gitleaks detect\n' >bin/l3.sh
@@ -241,7 +252,7 @@ printf 'gitleaks detect\n' >ci/steps/scan.sh
 
 fixture ci-no-lint-too-deep "missing-ci-config $CI MEDIUM"
 printf 'jobs:\n  all:\n    steps:\n      - run: bash tests/run.sh\n      - run: just l1\n' >"$CI"
-printf 'echo hi\n' >tests/run.sh
+selector >tests/run.sh
 printf 'l1: l2\nl2: l3\nl3: l4\nl4:\n    dprint check\n' >>justfile
 
 # A quote opens a command after a YAML key; ci-check-data-only has it as data.
@@ -335,7 +346,7 @@ commit-msg:
 pre-push:
   jobs:
     - run: typos
-    - run: ./tests/run_changed.sh
+    - run: ./tests/run.sh
 EOF
 
 fixture config-absent "missing-tool-config ruff.toml HIGH"
@@ -373,23 +384,23 @@ edit justfile 's/^test:/check-all:/'
 fixture entry-alternate-name ""
 command mv tests/run.sh tests/run-all.sh
 edit justfile 's#tests/run.sh#tests/run-all.sh#'
-edit tests/run_changed.sh 's#tests/run.sh#tests/run-all.sh#'
+edit lefthook.yml 's#tests/run.sh#tests/run-all.sh#'
 
 # No tests/run.sh, but another single entry point. pre-push does not call it, so
 # the row's evidence shows WHICH entry was found (test_evidence_is_actionable).
 fixture entry-just "missing-test-entry lefthook.yml MEDIUM"
 command rm tests/run.sh
-without 'bash tests.run_changed.sh' lefthook.yml
+without 'bash tests.run.sh' lefthook.yml
 
 fixture entry-make "missing-test-entry lefthook.yml MEDIUM"
 command rm tests/run.sh
-without 'bash tests.run_changed.sh' lefthook.yml
+without 'bash tests.run.sh' lefthook.yml
 edit justfile 's/^test:/check-all:/'
 printf 'test:\n\tpytest\n' >Makefile
 
 fixture entry-npm "missing-test-entry lefthook.yml MEDIUM"
 command rm tests/run.sh
-without 'bash tests.run_changed.sh' lefthook.yml
+without 'bash tests.run.sh' lefthook.yml
 edit justfile 's/^test:/check-all:/'
 printf '{"scripts": {"test": "node --test"}}\n' >package.json
 
@@ -400,10 +411,126 @@ edit justfile 's/^test:/check-all:/'
 printf 'test:\n\t# to do\n\n' >Makefile
 
 fixture entry-not-in-prepush "missing-test-entry lefthook.yml MEDIUM"
-without 'bash tests.run_changed.sh' lefthook.yml
+without 'bash tests.run.sh' lefthook.yml
 
 fixture untiered "untiered-tests lefthook.yml MEDIUM"
-edit lefthook.yml 's#tests/run_changed.sh#tests/run.sh#'
+command cp "$FX/scaffold-github/tests/run.sh" tests/run.sh
+
+# --- one selector for both sides. Each fixture starts from a repo whose entry
+# point always runs everything, then gives pre-push and CI their own way in.
+PUSH_SEL=bin/select.sh
+two_sides() { # pre-push-command ci-command
+    command cp "$FX/scaffold-github/tests/run.sh" tests/run.sh
+    edit lefthook.yml "s#bash tests/run.sh#$1#"
+    edit "$CI" "s#just test#$2#"
+}
+selector_script() { # path — a complete selector that hands over to the entry point
+    {
+        selector
+        echo 'bash tests/run.sh'
+    } >"$1"
+}
+
+fixture selector-shared-script ""
+two_sides 'bash bin/select.sh' 'bash bin/select.sh'
+selector_script "$PUSH_SEL"
+
+# Both wrappers source one mapping through a variable the scan cannot evaluate, as
+# librarian's do. Neither wrapper has to be the shared file itself.
+fixture selector-shared-library ""
+two_sides 'bash bin/push.sh' 'bash bin/ci.sh'
+command mkdir lib
+selector >lib/map.sh
+printf '. "$HERE/lib/map.sh"\nbash tests/run.sh\n' >bin/push.sh
+printf '. "$HERE/lib/map.sh"\nbash tests/run.sh\n' >bin/ci.sh
+
+# Each side finds its own changed paths but hands them to one script. The entry
+# point does not count as that script (selector-different-inline).
+fixture selector-shared-consumer ""
+two_sides 'git diff --name-only @{push} | bash bin/pick.sh' 'git diff --name-only origin/main | bash bin/pick.sh'
+printf 'bash tests/run.sh\n' >bin/pick.sh
+printf '      - run: run_full=1\n        if: contains(labels, "full")\n' >>"$CI"
+
+fixture selector-shared-python ""
+two_sides 'python3 bin/select_tests.py; just test' 'python3 bin/select_tests.py --ci'
+printf 'LABEL = "ci::full-tests"\nFULL_SUITE = ["tests"]\nchanged_paths = []\n' >bin/select_tests.py
+printf '      - run: bash tests/run.sh\n' >>"$CI"
+
+# The tool is not the test entry point, which is its own finding.
+fixture selector-shared-tool "missing-test-entry lefthook.yml MEDIUM
+missing-test-entry $CI MEDIUM"
+two_sides 'pytest --testmon' 'pytest -q --testmon $FULL_SUITE'
+printf '    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
+
+fixture selector-shared-recipe ""
+two_sides 'just picked' 'just picked'
+printf 'picked:\n    git diff --name-only | xargs bash tests/run.sh || just run-full ci::full-tests\n    FULL_SUITE=1\n' >>justfile
+
+fixture selector-push-only "unshared-test-selector $CI MEDIUM"
+two_sides 'bash bin/select.sh' 'just test'
+selector_script "$PUSH_SEL"
+
+fixture selector-ci-only "unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'bash tests/run.sh' 'bash bin/select.sh'
+selector_script "$PUSH_SEL"
+
+fixture selector-different "unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'bash bin/select.sh' 'bash bin/ci-pick.sh'
+selector_script "$PUSH_SEL"
+selector_script bin/ci-pick.sh
+
+# Two copies are two selectors, in any language. The bare `//` line is a comment.
+fixture selector-different-js "unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'node bin/a.js; just test' 'node bin/b.js; just test'
+printf '//\nconst changed_paths = [];\nconst label = "ci::full-tests";\nconst FULL_SUITE = 1;\n' >bin/a.js
+command cp bin/a.js bin/b.js
+
+# The entry point alone does not make two inline selectors one.
+fixture selector-different-inline "unshared-test-selector lefthook.yml MEDIUM
+incomplete-test-selector lefthook.yml MEDIUM
+incomplete-test-selector $CI MEDIUM
+incomplete-test-selector $CI MEDIUM"
+two_sides 'git diff --name-only @{push} | xargs bash tests/run.sh' 'git diff --name-only origin/main | xargs bash tests/run.sh'
+
+# One shared selector gets one fallback row, not one per side. The label's own line
+# mentions the full suite, which is the override and not the fallback.
+fixture selector-no-fallback "incomplete-test-selector lefthook.yml MEDIUM"
+two_sides 'bash bin/select.sh' 'bash bin/select.sh'
+printf 'case "$PR_LABELS" in *ci::full-tests*) full_suite=1 ;; esac\ngit diff --name-only | xargs bash tests/run.sh\n' >"$PUSH_SEL"
+
+# A comment that claims the fallback is not one.
+fixture selector-fallback-in-comment "incomplete-test-selector lefthook.yml MEDIUM"
+two_sides 'bash bin/select.sh' 'bash bin/select.sh'
+printf '# falls back to the full suite\ngit diff --name-only | xargs bash tests/run.sh # ci::full-tests\nLABEL=ci::full-tests\n' >"$PUSH_SEL"
+
+fixture selector-no-label "incomplete-test-selector $CI MEDIUM"
+two_sides 'bash bin/select.sh' 'bash bin/select.sh'
+selector_script "$PUSH_SEL"
+edit "$PUSH_SEL" '/ci::full-tests/d'
+
+# A diff that only feeds a linter selects no tests.
+fixture selector-lints-only "untiered-tests lefthook.yml MEDIUM"
+two_sides 'bash tests/run.sh' 'just test'
+printf '    changed-lint:\n      run: git diff --name-only | xargs shellcheck\n' >>lefthook.yml
+
+# lefthook runs `scripts:` entries from <source_dir>/<stage>/, .lefthook by default.
+for how in default source-dir job; do
+    fixture "hook-script-$how" ""
+    dir=.lefthook
+    [ "$how" = default ] || dir=bin/hooks
+    command mkdir -p "$dir/pre-push"
+    printf 'bash tests/run.sh\n' >"$dir/pre-push/gates.sh"
+    [ "$how" = default ] || printf 'source_dir: "bin/hooks"\n' >>lefthook.yml
+    if [ "$how" = job ]; then
+        edit lefthook.yml 's#run: bash tests/run.sh#script: "gates.sh"#'
+    else
+        edit lefthook.yml 's#run: bash tests/run.sh#gates.sh:#'
+    fi
+done
+
+# The same entry with no such file: pre-push really runs nothing.
+fixture hook-script-missing "missing-test-entry lefthook.yml MEDIUM"
+edit lefthook.yml 's#run: bash tests/run.sh#gates.sh:#'
 
 fixture agents-absent "missing-baseline-docs AGENTS.md HIGH"
 command rm AGENTS.md
@@ -438,8 +565,7 @@ printf '# Demo\n\nPlease run the linters and the tests.\n' >README.md
 # Only the scaffold's own scripts and a vendored one are shell, so no shell tool
 # is owed.
 fixture not-a-shell-repo ""
-command rm bin/b.sh tests/run_changed.sh .shellcheckrc
-edit lefthook.yml 's#tests/run_changed.sh#tests/run.sh --affected#'
+command rm bin/b.sh .shellcheckrc
 without '(shellcheck|shfmt)' lefthook.yml justfile bin/install-tools.sh
 command mkdir vendor
 printf 'echo hi\n' >vendor/x.sh
@@ -447,7 +573,7 @@ printf 'echo hi\n' >vendor/x.sh
 fixture no-code ""
 command rm -r bin/a.py bin/b.sh tests ruff.toml
 edit justfile '/tests.run.sh/d'
-edit lefthook.yml '/tests.run_changed.sh/d'
+edit lefthook.yml '/tests.run.sh/d'
 
 # --- scans -------------------------------------------------------------------
 scan() { # impl name
@@ -511,6 +637,37 @@ test_evidence_is_actionable() {
         assert_contains "$(command cat "$OUT/entry-$entry.sh.raw")" "($entry test)" "$entry test is accepted as the entry point"
     done
     assert_contains "$(command cat "$OUT/tool-config-name-only.sh.raw")" "dprint is in neither" "a config filename is not a run of the tool"
+}
+
+test_selector_rows_name_both_sides() {
+    local name row
+    for name in push-only ci-only different; do
+        row="$(command cat "$OUT/selector-$name.sh.raw")"
+        assert_contains "$row" "bin/select.sh" "selector-$name names the selector"
+        assert_contains "$(printf "%s" "$row" | command cut -f4)" "lefthook.yml" "selector-$name names the hook file"
+        assert_contains "$(printf '%s' "$row" | command cut -f4)" "$CI" "selector-$name names the CI file"
+    done
+    assert_contains "$(command cat "$OUT/selector-different.sh.raw")" \
+        "pre-push (lefthook.yml via bin/select.sh) and CI ($CI via bin/ci-pick.sh)" "two selectors are both named"
+    assert_contains "$(command cat "$OUT/selector-ci-only.sh.raw")" \
+        "pre-push (lefthook.yml) shows no test selector" "the side without one is named"
+    assert_contains "$(command cat "$OUT/selector-no-fallback.sh.raw")" "no full-suite fallback" "the fallback gap is named"
+    assert_contains "$(command cat "$OUT/selector-no-label.sh.raw")" "ci::full-tests" "the label gap is named"
+}
+
+# This repo is the reference selector (bin/ci-select.sh, tests/lib/narrow.sh), so a
+# row here is a false one. The missing-ci-check rows prove the scan ran.
+test_librarian_selector_is_silent() {
+    local impl cmd out
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        out="$(cd "$REPO_ROOT" && $cmd "$WORKDIR/list" 2>/dev/null)"
+        assert_contains "$out" "missing-ci-check" "$impl: librarian was scanned"
+        assert_not_contains "$out" "test-selector" "$impl: librarian has one complete selector"
+        assert_not_contains "$out" "untiered-tests" "$impl: and it is seen as a selector"
+        assert_not_contains "$out" "missing-test-entry" "$impl: its pre-push is followed to the entry point"
+    done
 }
 
 test_docs_gaps_are_named() {
@@ -663,6 +820,8 @@ test_table_matches_slices() {
 for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_python_half_ran "the Python scanner is tested as well as the bash fallback"
 run_test test_evidence_is_actionable "evidence names the file, tool and spec section"
+run_test test_selector_rows_name_both_sides "a selector row names both sides"
+run_test test_librarian_selector_is_silent "librarian's own selector yields no row"
 run_test test_docs_gaps_are_named "the docs row names exactly the missing commands"
 run_test test_input_contract "input contract: empty list, diff, missing table"
 run_test test_runs_from_a_subdirectory "the scan starts at the git root"

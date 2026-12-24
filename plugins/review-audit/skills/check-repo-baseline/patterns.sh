@@ -178,6 +178,10 @@ DOC_LINT_RX="(just|make|$PKG) +lint|lefthook +run|pre-commit +run|ruff +check|dp
 DOC_TEST_RX="$TEST_CALL_RX|cargo +(test|nextest)|go +test|pytest|bats +tests?"
 DOC_HOOK_RX='(lefthook|pre-commit) +install|(just|make) +[a-z-]*hooks'
 SELECTOR_RX='changed[-_]|[-_]changed|affected|narrow|testmon|paths-filter|ci::full-tests|diff .*--name-only'
+# A tool that is itself the selector: two sides that both run it share one.
+SELECTOR_TOOL_RX='testmon|nx +affected|--changedSince|--changed-since'
+FALLBACK_RX='full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)|--all([^-a-z]|$)'
+LABEL_RX='ci::full-tests|labels.*full|full.*labels'
 
 emit() { # rel category evidence certainty
     printf '%s\t1\t%s\t%s\t%s\n' "$ROOT/$1" "$2" "$3" "$4"
@@ -270,6 +274,23 @@ refs() { # text -> "kind name" per thing the text runs
         command sed -E 's/^.*(just|make) +([^ ]*)$/\1 \2/' || true
     printf '%s\n' "$1" | command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash)([^A-Za-z0-9_]|$)' |
         command sed -E -e 's/[^A-Za-z0-9_]$//' -e 's/^/file /' || true
+}
+
+hook_scripts() { # text -> text with each lefthook `scripts:` name as the path it runs
+    local source stage="" line path
+    local rx="^([ $TAB]+(- +)?(script: *)?)[\"']?([A-Za-z0-9_.-]+[.](sh|bash))[\"']?:?[ $TAB]*\$"
+    source="$(printf '%s\n' "$1" |
+        command sed -nE "s/^source_dir: *[\"']?([A-Za-z0-9_.\/-]+).*/\\1/p" | command tail -n 1)"
+    while IFS= read -r line; do
+        case "$line" in "" | " "* | "$TAB"*) ;; *) stage="${line%%:*}" ;; esac
+        if [[ "$line" =~ $rx ]]; then
+            path="${source:-.lefthook}/$stage/${BASH_REMATCH[4]}"
+            if is_file "$path"; then line="${BASH_REMATCH[1]}$path:"; fi
+        fi
+        printf '%s\n' "$line"
+    done <<EOF
+$1
+EOF
 }
 
 script() { # a repo script named as $1; `$ROOT/x.sh` arrives as `ROOT/x.sh`
@@ -417,6 +438,124 @@ has_config() { # `a|b|file:text`
     return 1
 }
 
+# --- the test selector ---
+# One side's (pre-push's or CI's) selector, as far as text shows it. A line that
+# only feeds a linter (`git diff --name-only | xargs shellcheck`) selects no tests.
+selecting() { # text -> its selecting lines
+    printf '%s\n' "$1" | command grep -E -- "$SELECTOR_RX" |
+        command grep -vE -- "(^|[^A-Za-z0-9_])($lint_rx)([^A-Za-z0-9_]|\$)" || true
+}
+
+programs() { # text -> basenames of the scripts it names, sorted
+    printf '%s\n' "$1" |
+        command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)([^A-Za-z0-9_]|$)' |
+        command sed -E -e 's/[^A-Za-z0-9_]$//' -e 's#.*/##' | command sort -u || true
+}
+
+selector_files() { # text -> tracked scripts it names whose own text selects
+    # By basename, because `$DIR/x.sh` has no readable directory.
+    local f named
+    named="$({
+        programs "$1"
+        echo //
+        printf '%s\n' "$TRACKED"
+    } | command awk '
+        $0 == "//" { tracked = 1; next }
+        !tracked { want[$0] = 1; next }
+        /^[A-Za-z0-9_.\/@+-]+$/ { n = $0; sub(/.*\//, "", n); if (n in want) print }')"
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        if [ -n "$(selecting "$(clean "$f")")" ]; then printf '%s\n' "$f"; fi
+    done <<EOF
+$named
+EOF
+}
+
+common() { # text text: some non-blank line is in both, ignoring outer blanks
+    {
+        printf '%s\n' "$1"
+        echo //
+        printf '%s\n' "$2"
+    } | command awk '
+        $0 == "//" { second = 1; next }
+        { gsub(/^[ \t\v\f]+|[ \t\v\f]+$/, "") }
+        $0 == "" { next }
+        !second { seen[$0] = 1; next }
+        $0 in seen { found = 1 }
+        END { exit (found ? 0 : 1) }'
+}
+
+inline() { # text files -> its lines that are not in those files
+    # The text goes first: a selecting line is never `//`, but a file may hold one.
+    {
+        printf '%s\n' "$1"
+        echo //
+        clean_list "$2"
+    } | command awk '
+        $0 == "//" { inside = 1; next }
+        { gsub(/^[ \t\v\f]+|[ \t\v\f]+$/, "") }
+        !inside { own[$0] = 1; next }
+        { delete own[$0] }
+        END { for (line in own) print line }'
+}
+
+not_entry() { # text -> its script names, less the test entry points
+    programs "$1" | command grep -vE '^run([-_]all)?[.]sh$' || true
+}
+
+shares() { # the sides reach one selecting script, hand their selection to one
+    # script that is not just the test entry point, run one selecting tool, or run
+    # the same line outside a script (one recipe). Two scripts holding the same
+    # line are two copies.
+    common "$push_files" "$cisel_files" ||
+        common "$(not_entry "$push_lines")" "$(not_entry "$cisel_lines")" ||
+        { matches "$push_lines" "$SELECTOR_TOOL_RX" && matches "$cisel_lines" "$SELECTOR_TOOL_RX"; } ||
+        common "$(inline "$push_lines" "$push_files")" "$(inline "$cisel_lines" "$cisel_files")"
+}
+
+falls_back() { # text; the label's own line shows the override, not the fallback
+    printf '%s\n' "$1" | command grep -viE -- "$LABEL_RX" |
+        command grep -iE -- "$FALLBACK_RX" >/dev/null
+}
+
+no_fallback() { # config where
+    emit "$1" "incomplete-test-selector" \
+        "The test selector in $2 shows no full-suite fallback: run everything on an unmapped, deleted or cross-cutting path [test-tiers.md]" MEDIUM
+}
+
+scan_selector() { # rows for a selector the sides do not share, or an incomplete one
+    local push_where="${push_files%%"$NL"*}" ci_where="${cisel_files%%"$NL"*}"
+    local push_body="$prepush" ci_body="$ci_text" shared=0 push_ok=1 ci_ok=1
+    push_where="$hook_target${push_where:+ via $push_where}"
+    ci_where="$ci_target${ci_where:+ via $ci_where}"
+    [ -z "$push_files" ] || push_body="$(clean_list "$push_files")"
+    [ -z "$cisel_files" ] || ci_body="$(clean_list "$cisel_files")"
+    if shares; then shared=1; fi
+    if [ "$shared$push_sel$ci_sel" = 011 ]; then
+        emit "$hook_target" "unshared-test-selector" \
+            "pre-push ($push_where) and CI ($ci_where) select tests in different ways: call one selector script from both [test-tiers.md]" MEDIUM
+    elif [ "$shared$ci_sel" = 01 ]; then
+        emit "$hook_target" "unshared-test-selector" \
+            "CI ($ci_where) selects tests but pre-push ($hook_target) shows no test selector: call one selector script from both [test-tiers.md]" MEDIUM
+    elif [ "$shared" -eq 0 ]; then
+        emit "$ci_target" "unshared-test-selector" \
+            "pre-push ($push_where) selects tests but CI ($ci_target) shows no test selector: call one selector script from both [test-tiers.md]" MEDIUM
+    fi
+    if [ "$push_sel" -eq 1 ] && ! falls_back "$push_body"; then push_ok=0; fi
+    if [ "$ci_sel" -eq 1 ] && ! falls_back "$ci_body"; then ci_ok=0; fi
+    if [ "$shared" -eq 1 ]; then
+        # One selector: either side may show its fallback, and it gets one row.
+        if [ "$push_ok$ci_ok" != 00 ]; then push_ok=1; fi
+        ci_ok=1
+    fi
+    [ "$push_ok" -eq 1 ] || no_fallback "$hook_target" "$push_where"
+    [ "$ci_ok" -eq 1 ] || no_fallback "$ci_target" "$ci_where"
+    if [ "$ci_sel" -eq 1 ] && ! (printf '%s\n' "$ci_text$NL$ci_body" | command grep -iE -- "$LABEL_RX" >/dev/null); then
+        emit "$ci_target" "incomplete-test-selector" \
+            "CI selects tests ($ci_where) but shows no label that forces the full suite: honor ci::full-tests [test-tiers.md]" MEDIUM
+    fi
+}
+
 # --- inventory ---------------------------------------------------------------
 TRACKED="$(command git -C "$ROOT" ls-files -z | command tr '\0' '\n' |
     command grep -vE '(^|/)(vendor|node_modules|third_party|[.]?venv|dist|build)/' || true)"
@@ -434,7 +573,7 @@ fi
 
 HOOK_FILE="$(first_file lefthook.yml lefthook.yaml .lefthook.yml .lefthook.yaml)"
 HOOKS=""
-[ -z "$HOOK_FILE" ] || HOOKS="$(clean "$HOOK_FILE")"
+[ -z "$HOOK_FILE" ] || HOOKS="$(hook_scripts "$(clean "$HOOK_FILE")")"
 JUST="$(
     clean justfile Justfile .justfile
     clean_list "$(listing just .just)"
@@ -569,6 +708,14 @@ push_tests=0
 ci_tests=0
 if has "$prepush" "$TEST_CALL_RX"; then push_tests=1; fi
 if has "$ci_text" "$TEST_CALL_RX"; then ci_tests=1; fi
+push_lines="$(selecting "$prepush")"
+push_files="$(selector_files "$prepush")"
+cisel_lines="$(selecting "$ci_text")"
+cisel_files="$(selector_files "$ci_text")"
+push_sel=0
+ci_sel=0
+[ -z "$push_lines$push_files" ] || push_sel=1
+[ -z "$cisel_lines$cisel_files" ] || ci_sel=1
 if [ "$has_code" -eq 1 ] && [ -z "$entry" ]; then
     emit tests/run.sh "missing-test-entry" \
         "No single test entry point: add tests/run.sh, called by pre-push and CI [core.md section 6]" HIGH
@@ -581,10 +728,15 @@ elif [ "$has_code" -eq 1 ]; then
         emit "$ci_target" "missing-test-entry" \
             "CI does not appear to call the test entry point ($entry) [core.md section 6]" MEDIUM
     fi
-    if [ "$push_tests$ci_tests" = 11 ] && ! matches "$prepush$NL$ci_text" "$SELECTOR_RX"; then
+    if [ "$push_tests$ci_tests$push_sel$ci_sel" = 1100 ]; then
         emit "$hook_target" "untiered-tests" \
             "pre-push and CI both run the full test suite and no test selector was found: narrow pre-push to the diff [test-tiers.md]" MEDIUM
     fi
+fi
+# A side that runs no tests at all already has its missing-test-entry row.
+if [ "$has_code" -eq 1 ] && [ "$push_sel$ci_sel" != 00 ] &&
+    [ "$push_tests$push_sel" != 00 ] && [ "$ci_tests$ci_sel" != 00 ]; then
+    scan_selector
 fi
 
 # --- docs --- (a missing README.md is check-docs-organization's finding)
