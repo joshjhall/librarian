@@ -566,13 +566,13 @@ class Side:
         )
 
 
-def scan_selector(push: Side, ci: Side, both_test: bool) -> None:
+def scan_selector(push: Side, ci: Side, both_exist: bool) -> None:
     """Rows for a selector the two sides do not share, or an incomplete one.
 
-    Without BOTH_TEST one side runs no tests, so there is nothing to share: that
-    gap has its own row, and only the selector that exists is checked."""
+    BOTH_EXIST is false when there is no pre-push stage or no CI. That gap has its
+    own row, so only the selector that does exist is checked."""
     shared = push.shares(ci)
-    if not both_test:
+    if not both_exist:
         pass
     elif push.found and ci.found and not shared:
         emit(
@@ -783,8 +783,7 @@ def scan(table: list[list[str]]) -> None:
                 "MEDIUM",
             )
     if has_code and selects:
-        both_test = (push_tests or push_side.found) and (ci_tests or ci_side.found)
-        scan_selector(push_side, ci_side, both_test)
+        scan_selector(push_side, ci_side, bool(prepush and ci_files))
 
     # --- docs --- (a missing README.md is check-docs-organization's finding)
     agent_docs = [f for f in ("CLAUDE.md", "AGENTS.md") if is_file(f)]

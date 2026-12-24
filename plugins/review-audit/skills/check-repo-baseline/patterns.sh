@@ -556,10 +556,10 @@ no_fallback() { # config where
 }
 
 scan_selector() { # rows for a selector the sides do not share, or an incomplete one
-    # Unless both sides run tests there is nothing to share: that gap has its own
-    # row, and only the selector that exists is checked.
-    local both_test=1
-    if [ "$push_tests$push_sel" = 00 ] || [ "$ci_tests$ci_sel" = 00 ]; then both_test=0; fi
+    # With no pre-push stage or no CI, that gap has its own row, so only the
+    # selector that does exist is checked.
+    local both_exist=1
+    if [ -z "$prepush" ] || [ -z "$ci_files" ]; then both_exist=0; fi
     local push_where="${push_files%%"$NL"*}" ci_where="${cisel_files%%"$NL"*}"
     local push_body ci_body shared=0 push_ok=1 ci_ok=1
     push_where="$hook_target${push_where:+ via $push_where}"
@@ -568,7 +568,7 @@ scan_selector() { # rows for a selector the sides do not share, or an incomplete
     push_body="$prepush$NL$(clean_list "$push_files")"
     ci_body="$ci_text$NL$(clean_list "$cisel_files")"
     if shares; then shared=1; fi
-    if [ "$both_test" -eq 0 ]; then
+    if [ "$both_exist" -eq 0 ]; then
         :
     elif [ "$shared$push_sel$ci_sel" = 011 ]; then
         emit "$hook_target" "unshared-test-selector" \

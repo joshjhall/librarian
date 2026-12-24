@@ -319,7 +319,8 @@ done
 
 # A reusable workflow in another repo cannot be read, so nothing here is certain.
 fixture ci-reusable-remote "missing-ci-config $CI MEDIUM
-missing-test-entry $CI MEDIUM"
+missing-test-entry $CI MEDIUM
+unshared-test-selector $CI MEDIUM"
 printf 'jobs:\n  all:\n    uses: org/shared/.github/workflows/ci.yml@v1\n' >"$CI"
 
 fixture nested-jobs ""
@@ -368,12 +369,14 @@ fixture ci-absent "missing-ci-config $CI HIGH"
 command rm -r .github
 
 fixture ci-no-lint "missing-ci-config $CI HIGH
-missing-test-entry $CI MEDIUM"
+missing-test-entry $CI MEDIUM
+unshared-test-selector $CI MEDIUM"
 printf 'jobs:\n  build:\n    steps:\n      - run: docker build .\n' >"$CI"
 
 fixture ci-no-lint-remote "missing-ci-config .gitlab-ci.yml MEDIUM
 missing-test-entry .gitlab-ci.yml MEDIUM
-missing-baseline-tool lefthook.yml MEDIUM"
+missing-baseline-tool lefthook.yml MEDIUM
+unshared-test-selector .gitlab-ci.yml MEDIUM"
 command rm -r .github
 printf 'include:\n  - remote: https://example.com/ci.yml\n' >.gitlab-ci.yml
 
@@ -410,7 +413,8 @@ command rm tests/run.sh
 edit justfile 's/^test:/check-all:/'
 printf 'test:\n\t# to do\n\n' >Makefile
 
-fixture entry-not-in-prepush "missing-test-entry lefthook.yml MEDIUM"
+fixture entry-not-in-prepush "missing-test-entry lefthook.yml MEDIUM
+unshared-test-selector lefthook.yml MEDIUM"
 without 'bash tests.run.sh' lefthook.yml
 
 fixture untiered "untiered-tests lefthook.yml MEDIUM"
@@ -570,16 +574,24 @@ for how in full-run full-matrix fall-back falls-open falling-back; do
     printf '    env:\n      ALL: full_labels\n' >>"$CI"
 done
 
-# The other side runs no tests, which is its own row. The selector that exists is
-# still checked, and there is nothing for it to share.
+# The other side runs no tests at all: the selector is still on one side only, and
+# it is still checked.
 fixture selector-ci-runs-nothing "missing-test-entry $CI MEDIUM
+unshared-test-selector $CI MEDIUM
 incomplete-test-selector lefthook.yml MEDIUM"
 two_sides 'git diff --name-only | xargs bash tests/run.sh' 'true'
 
 fixture selector-push-runs-nothing "missing-test-entry lefthook.yml MEDIUM
+unshared-test-selector lefthook.yml MEDIUM
 incomplete-test-selector $CI MEDIUM
 incomplete-test-selector $CI MEDIUM"
 two_sides 'true' 'git diff --name-only | xargs bash tests/run.sh'
+
+# With no CI there are not two files to compare, but the selector is still checked.
+fixture selector-no-ci "missing-ci-config $CI HIGH
+incomplete-test-selector lefthook.yml MEDIUM"
+two_sides 'git diff --name-only | xargs bash tests/run.sh' 'just test'
+command rm "$CI"
 
 # One command on both sides is one selector, however each file quotes or lists it.
 for how in plain quoted; do
@@ -634,7 +646,8 @@ for how in default source-dir job; do
 done
 
 # The same entry with no such file: pre-push really runs nothing.
-fixture hook-script-missing "missing-test-entry lefthook.yml MEDIUM"
+fixture hook-script-missing "missing-test-entry lefthook.yml MEDIUM
+unshared-test-selector lefthook.yml MEDIUM"
 edit lefthook.yml 's#run: bash tests/run.sh#gates.sh:#'
 
 fixture agents-absent "missing-baseline-docs AGENTS.md HIGH"

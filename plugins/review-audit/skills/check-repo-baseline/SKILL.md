@@ -46,7 +46,8 @@ list — load the first two when running analysis.
   test and hook-install commands
 - **untiered-tests** — pre-push and CI both run the full suite, with no selector
 - **unshared-test-selector** — only one of pre-push and CI selects tests, or each
-  selects its own way
+  selects its own way. With no pre-push stage or no CI at all, only the
+  `missing-hook-config` or `missing-ci-config` row says so
 - **incomplete-test-selector** — a selector shows no full-suite fallback, or CI
   shows no label that forces the full suite
 
