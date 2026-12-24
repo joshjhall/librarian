@@ -257,6 +257,45 @@ Body.'
         "python refuses the write-through too — the runtimes agree on the boundary"
 }
 
+test_dots_after_a_missing_directory_are_refused() {
+    local copy root cfg guard before rc out
+    # The planner normalizes every destination, so only a planner that forgot to
+    # can reach this guard. This copy forgets. `new/../../escaped` resolves
+    # through its nearest existing ancestor to the bundle root, which passes.
+    copy="$(command mktemp -d "$WORKDIR/dots.XXXXXX")"
+    command cp -R "$SKILL_DIR/." "$copy/"
+    command sed 's|new_rel="$(normalize_rel "$target_dir/${rel##\*/}")"|new_rel="$target_dir/${rel##*/}"|' \
+        "$SKILL_DIR/moves.sh" >"$copy/moves.sh"
+    if command cmp -s "$SKILL_DIR/moves.sh" "$copy/moves.sh"; then
+        assert_true false "the fixture edit changed nothing"
+        return
+    fi
+    cfg="$WORKDIR/cfg.dots.$$"
+    write_taxonomy "$cfg" "index:index-golem.md = new/../../escaped"
+
+    # First the move guard; then, with it removed, the guard on written files.
+    for guard in move write; do
+        if [ "$guard" = write ]; then
+            command sed '/^        refuse_climbing "\$ROOT\/\$_n"$/d' \
+                "$SKILL_DIR/migrate.sh" >"$copy/migrate.sh"
+            if command cmp -s "$SKILL_DIR/migrate.sh" "$copy/migrate.sh"; then
+                assert_true false "the move guard was not removed"
+                return
+            fi
+        fi
+        root="$(move_fixture)"
+        before="$(tree_digest "$root")"
+        rc=0
+        out="$(PATTERNS_FORCE_BASH=1 OKF_BUNDLE_ROOT="$root" \
+            OKF_MIGRATE_CONFIG_DIR="$cfg" OKF_PINNED_VERSION="0.2" \
+            command bash "$copy/migrate.sh" apply --transform move-concept \
+            --confirm --allow-dirty 2>&1)" || rc=$?
+        assert_exit 2 "$rc" "$guard guard: a .. after a missing directory is refused"
+        assert_contains "$out" 'holds a `..`' "$guard guard: the refusal names the reason"
+        assert_equals "$before" "$(tree_digest "$root")" "$guard guard: nothing was written"
+    done
+}
+
 test_hidden_directories_are_not_part_of_the_bundle() {
     local root py_rows sh_rows
     root="$(fresh_bundle "$WORKDIR")"

@@ -131,6 +131,17 @@ def non_directory_parent(path: str) -> str:
     return ""
 
 
+def climbs(path: str, root: str) -> bool:
+    """True when PATH, a path under ROOT, holds a `..` component below ROOT.
+
+    The root check resolves the nearest EXISTING ancestor, so it cannot see a
+    `..` after a directory that does not exist yet: `<root>/new/../../x` passes
+    it and is written outside. Every transform normalizes its paths, so refusing
+    one costs nothing. ROOT itself may hold a `..`: the caller chose it.
+    """
+    return ".." in path.removeprefix(root).split(os.sep)
+
+
 def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
     """Write EDITS, refusing any path not in ALLOWLIST or not under ROOT.
 
@@ -205,26 +216,30 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
                 + " is not a directory — refusing to write under it",
                 2,
             )
-        if edit.kind != "move":
-            continue
-        # THE DESTINATION IS THE NEW SURFACE A MOVE INTRODUCES — every other
-        # transform only ever writes a path that already existed in the bundle.
-        # It is where a taxonomy rule spelled `= ../../etc` would aim, so it is
-        # resolved through its nearest EXISTING ancestor (the directory itself
-        # need not exist yet) and required to land under the root.
-        probe = os.path.dirname(os.path.join(root, edit.new)) or root
-        while probe != root and not os.path.isdir(probe):
-            parent = os.path.dirname(probe) or root
-            if parent == probe:
-                break
-            probe = parent
-        if not under_root(probe, root):
+        if edit.kind == "move":
+            # THE DESTINATION IS THE NEW SURFACE A MOVE INTRODUCES — every other
+            # transform only ever writes a path that already existed in the bundle.
+            # It is where a taxonomy rule spelled `= ../../etc` would aim, so it is
+            # resolved through its nearest EXISTING ancestor (the directory itself
+            # need not exist yet) and required to land under the root.
+            probe = os.path.dirname(os.path.join(root, edit.new)) or root
+            while probe != root and not os.path.isdir(probe):
+                parent = os.path.dirname(probe) or root
+                if parent == probe:
+                    break
+                probe = parent
+            if not under_root(probe, root):
+                return fail(
+                    "apply refused: "
+                    + edit.new
+                    + " resolves outside the bundle root "
+                    + root
+                    + " — refusing to move through it",
+                    2,
+                )
+        if climbs(written, root):
             return fail(
-                "apply refused: "
-                + edit.new
-                + " resolves outside the bundle root "
-                + root
-                + " — refusing to move through it",
+                "apply refused: " + written + " holds a `..` — refusing to follow it",
                 2,
             )
 

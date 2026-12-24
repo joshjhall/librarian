@@ -243,6 +243,29 @@ def test_every_refusal_happens_before_the_first_write(tmp_path, capsys):
         assert snapshot(tmp_path) == before
 
 
+@pytest.mark.parametrize("kind", ["create", "move"])
+def test_dots_after_a_missing_directory_are_refused(tmp_path, capsys, kind):
+    """The nearest existing ancestor of new/../../x is the root, which passes."""
+    root = write_bundle(tmp_path / "b", {"a.md": "1\n", "b.md": "1\n"})
+    good = edit(root, "a.md", "replace-line", line=1, new="WRITTEN")
+    out = "new/../../escaped/b.md"
+    bad = {
+        "create": edit(root, out, "create", new="X"),
+        "move": edit(root, "b.md", "move", old="b.md", new=out),
+    }
+    before = snapshot(tmp_path)
+    assert apply(root, good, bad[kind]) == 2
+    assert "holds a `..`" in capsys.readouterr().err
+    assert snapshot(tmp_path) == before
+
+
+def test_dots_in_the_root_itself_are_allowed(tmp_path):
+    write_bundle(tmp_path / "b", {"a.md": "1\n"})
+    root = tmp_path / "b" / ".." / "b"
+    assert apply(root, edit(root, "a.md", "replace-line", line=1, new="X")) == 0
+    assert (tmp_path / "b" / "a.md").read_text() == "X\n"
+
+
 def test_a_path_missing_from_the_plan_is_refused(tmp_path, capsys):
     root = write_bundle(tmp_path, {"a.md": "1\n", "b.md": "1\n"})
     edits = [
