@@ -69,6 +69,14 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         ("`**Follow-up of** #5`", None),
         ("``_Refs_ ` #5``", None),
         ("`Follow-up of *#5*`", None),
+        # Either half of a spaced or hyphenated phrase may carry the marks.
+        ("**Follow** up of #5", 5),
+        ("Follow **up** of #5", 5),
+        ("_Follow_ _up_ to #5", 5),
+        ("**Follow**-up of #5", 5),
+        ("**Follow**-**up** from #5", 5),
+        ("**Follow**\nup of #5", 5),
+        ("They follow\n\nup of #5", None),
         ("", None),
     ],
 )
@@ -113,6 +121,61 @@ def test_no_code_span_crosses_into_a_new_block(between):
 @pytest.mark.parametrize("line", ["## a ` b", "| a ` b |", "<!-- a ` b -->", "``` a"])
 def test_no_code_span_leaves_a_one_line_block(line):
     assert tb.body_deps(f"{line}\n**Blocked by** #5, see `x` or ``` y") == {5}
+
+
+@pytest.mark.parametrize(
+    "fenced",
+    [
+        "```\n{}\n```",
+        "~~~\n{}\n~~~",
+        "```md\n\n{}\n\n```\n",
+        "```\r\n{}\r\n```\r\n",
+        "````\n```\n{}\n```\n````",
+        "```\n~~~\n{}\n```",
+        "```\n> ```\n{}\n```",
+        "``` a\n``` b\n{}\n`````",
+        "text\n  ```\n  {}\n  ```",
+        "> ```\n> {}\n> ```",
+        "> ```\n> {}\n\ntext",
+        "- ```\n  {}\n  ```",
+        "1. a\n2. ```\n\n   {}\ntext",
+        "- a\n\n  ```\n  {}\n  ```",
+        "- a\n\ntext\n\n  ```\n{}\n  ```",
+    ],
+)
+def test_marks_in_a_fenced_block_are_not_emphasis(fenced):
+    body = fenced.format("**Follow-up of** #5")
+    assert tb.body_source(body) is None
+    assert tb.body_source(f"{body}\n**Refs** #6") == 6
+    assert tb.body_deps(fenced.format("**Blocked by** #5")) == set()
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "```",  # never closed
+        "~~~\na\n```",  # another mark does not close it
+        "````\na\n```",  # nor does a shorter run
+        "```\na\n``` b",  # nor does one with text after it
+        "``` a ` b\n",  # no fence: its info string has a backtick
+        "``\na\n``",
+        "```\na\n```\n```\nb\n```",
+        "> ```\n> a\n",  # ends with its quote
+        "- ```\n  a\n",  # ends with its list item
+    ],
+)
+def test_a_fence_hides_nothing_after_it(before):
+    assert tb.body_source(f"{before}\n**Follow-up of** #5") == 5
+    assert tb.body_deps(f"{before}\n**Blocked by** #5") == {5}
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["> ```\n> a\n", "- ```\n  a\n", "- x\n\n  ```\n  a\n", "``` a ` b\n"],
+)
+def test_a_later_fence_does_not_pair_with_an_ended_one(before):
+    body = f"{before}\n**Follow-up of** #5\n\n```\nb\n```"
+    assert tb.body_source(body) == 5
 
 
 @pytest.mark.parametrize("wrap", ["\n", "\r\n", "\n  ", "\n#", "\n<b>", "\n**b** "])
