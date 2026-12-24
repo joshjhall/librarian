@@ -818,9 +818,11 @@ hook_filters() {
 test_lefthook_does_not_filter_paths() {
     local hook="$REPO_ROOT/lefthook.yml" fx="$SANDBOX/lefthook-fx.yml" k
     assert_equals "" "$(hook_filters "$hook")" "quality-gates is a script and lefthook filters none of its paths"
-    for k in glob exclude files; do
+    for k in glob exclude files file_types root only; do
         K="      $k: x" command awk '{ print } $0 == "    quality-gates.sh:" { print ENVIRON["K"] }' "$hook" >"$fx"
         assert_equals "$k:" "$(hook_filters "$fx")" "a $k filter on the script is reported"
+    done
+    for k in glob exclude files exclude_tags only skip; do
         K="  $k: x" command awk '{ print } $0 == "pre-push:" { print ENVIRON["K"] }' "$hook" >"$fx"
         assert_equals "$k:" "$(hook_filters "$fx")" "a hook-level $k filter is reported"
     done
