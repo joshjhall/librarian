@@ -552,11 +552,12 @@ no_fallback() { # config where
 
 scan_selector() { # rows for a selector the sides do not share, or an incomplete one
     local push_where="${push_files%%"$NL"*}" ci_where="${cisel_files%%"$NL"*}"
-    local push_body="$prepush" ci_body="$ci_text" shared=0 push_ok=1 ci_ok=1
+    local push_body ci_body shared=0 push_ok=1 ci_ok=1
     push_where="$hook_target${push_where:+ via $push_where}"
     ci_where="$ci_target${ci_where:+ via $ci_where}"
-    [ -z "$push_files" ] || push_body="$(clean_list "$push_files")"
-    [ -z "$cisel_files" ] || ci_body="$(clean_list "$cisel_files")"
+    # The fallback may sit in a selecting script or next to the call to it.
+    push_body="$prepush$NL$(clean_list "$push_files")"
+    ci_body="$ci_text$NL$(clean_list "$cisel_files")"
     if shares; then shared=1; fi
     if [ "$shared$push_sel$ci_sel" = 011 ]; then
         emit "$hook_target" "unshared-test-selector" \
@@ -577,7 +578,7 @@ scan_selector() { # rows for a selector the sides do not share, or an incomplete
     fi
     [ "$push_ok" -eq 1 ] || no_fallback "$hook_target" "$push_where"
     [ "$ci_ok" -eq 1 ] || no_fallback "$ci_target" "$ci_where"
-    if [ "$ci_sel" -eq 1 ] && ! (printf '%s\n' "$ci_text$NL$ci_body" | command grep -iE -- "$LABEL_RX" >/dev/null); then
+    if [ "$ci_sel" -eq 1 ] && ! (printf '%s\n' "$ci_body" | command grep -iE -- "$LABEL_RX" >/dev/null); then
         emit "$ci_target" "incomplete-test-selector" \
             "CI selects tests ($ci_where) but shows no label that forces the full suite: honor ci::full-tests [test-tiers.md]" MEDIUM
     fi

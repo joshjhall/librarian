@@ -535,6 +535,35 @@ two_sides 'bash bin/select.sh' 'bash bin/ci-pick.sh'
 selector_script "$PUSH_SEL"
 printf 'git diff --name-only | xargs bash tests/run.sh\nLABEL=ci::full-tests\n' >bin/ci-pick.sh
 
+# The fallback sits on the hook line, not in the selecting script.
+fixture selector-fallback-at-call ""
+two_sides 'bash bin/select.sh || bash tests/run.sh --all' 'bash bin/select.sh'
+printf 'git diff --name-only | xargs bash tests/run.sh\nLABEL=ci::full-tests\n' >"$PUSH_SEL"
+
+# A directory the scan cannot read leaves the name, which both sides share.
+for how in variable dotdot; do
+    fixture "selector-dir-$how" ""
+    dir='$A/$B'
+    [ "$how" = variable ] || dir=bin/../ci
+    two_sides "bash $dir/select.sh; just test" "bash $dir/select.sh; just test"
+    command mkdir ci
+    selector_script "$PUSH_SEL"
+    selector_script ci/select.sh
+done
+
+# Both sides hand their diff to one script that is not in the repo.
+fixture selector-untracked-consumer ""
+two_sides 'git diff --name-only @{push} | bash gen/pick.sh; just test' 'git diff --name-only origin/main | bash gen/pick.sh; just test'
+printf '      - run: run_full=1\n        if: contains(labels, "full")\n' >>"$CI"
+
+# Every wording that counts as a fallback, with the label worded the other way.
+for how in full-run full-matrix fall-back falls-open falling-back; do
+    fixture "selector-says-$how" ""
+    two_sides 'bash bin/select.sh' 'bash bin/select.sh'
+    printf 'git diff --name-only | xargs bash tests/run.sh || echo "%s"\n' "$how" >"$PUSH_SEL"
+    printf '    env:\n      ALL: full_labels\n' >>"$CI"
+done
+
 # The entry point alone does not make two inline selectors one.
 fixture selector-different-inline "unshared-test-selector lefthook.yml MEDIUM
 incomplete-test-selector lefthook.yml MEDIUM

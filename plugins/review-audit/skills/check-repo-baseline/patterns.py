@@ -500,7 +500,8 @@ class Side:
         self.files = [
             p for p in self.tracked if p in names and self.selecting(clean(p))
         ]
-        self.body = [ln for p in self.files for ln in clean(p)] or text
+        # The fallback may sit in a selecting script or next to the call to it.
+        self.body = text + [ln for p in self.files for ln in clean(p)]
         self.found = bool(self.lines or self.files)
         # Selecting lines outside those files: in the config or a recipe.
         inside = {ln.strip(_BLANK) for p in self.files for ln in clean(p)}
@@ -559,7 +560,7 @@ class Side:
         )
 
 
-def scan_selector(push: Side, ci: Side, ci_text: list[str]) -> None:
+def scan_selector(push: Side, ci: Side) -> None:
     """Rows for a selector the two sides do not share, or an incomplete one."""
     shared = push.shares(ci)
     if push.found and ci.found and not shared:
@@ -595,7 +596,7 @@ def scan_selector(push: Side, ci: Side, ci_text: list[str]) -> None:
             "MEDIUM",
         )
     label = re.compile(LABEL_RX, re.I | re.A)
-    if ci.found and not any(map(label.search, ci_text + ci.body)):
+    if ci.found and not any(map(label.search, ci.body)):
         emit(
             ci.config,
             "incomplete-test-selector",
@@ -777,7 +778,7 @@ def scan(table: list[list[str]]) -> None:
         and (push_tests or push_side.found)
         and (ci_tests or ci_side.found)
     ):
-        scan_selector(push_side, ci_side, ci_text)
+        scan_selector(push_side, ci_side)
 
     # --- docs --- (a missing README.md is check-docs-organization's finding)
     agent_docs = [f for f in ("CLAUDE.md", "AGENTS.md") if is_file(f)]
