@@ -26,18 +26,20 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
             return top ? path[top] "/" : ""
         }
         function push(indent, is_item) { at[++top] = indent; item[top] = is_item; path[top] = last }
-        # A line that ends in a backslash takes the next one in. 64 is MAX_JOINED.
-        function show(text) {
-            if (held != "" && last == held_at && held_text ~ /\\$/ && joined < 64) {
+        # A line that ends in a backslash, or that YAML folds, takes the next one in.
+        # 64 is MAX_JOINED.
+        function show(text, fold, plain) {
+            if (held != "" && last == held_at && held_text != "" && (fold || held_text ~ /\\$/) && joined < 64) {
                 sub(/ *\\$/, "", held_text)
-                held_text = substr(held_text " " text, 1, 2000)
+                held_text = held_text " " text
+                held_text = substr(plain ? unquote(held_text) : held_text, 1, 2000)
                 joined++
                 return
             }
             flush()
             held = "Y\t" NR "\t" last "\t"
             held_at = last
-            held_text = text
+            held_text = plain ? unquote(text) : text
             joined = 0
         }
         function flush() { if (held != "") print held held_text }
@@ -51,9 +53,17 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
             sub(/ +$/, "")
             text = $0
             sub(/^ +/, "", text)
-            if (text == "") next
+            if (text == "") { gap = 1; next }
+            near = !gap
+            gap = 0
             indent = length($0) - length(text)
-            if (block >= 0 && indent > block) { show(text); next }
+            if (block >= 0 && indent > block) {
+                if (base < 0) base = indent
+                fold = (folds && near && level && indent == base)
+                level = (indent == base)
+                show(text, fold, 0)
+                next
+            }
             block = -1
             if (text == "---") next
             fresh = 0
@@ -84,8 +94,14 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
                 fresh = 1
             }
             sub(/^&[A-Za-z0-9_-]+ */, "", text)
-            if (fresh && text ~ /^[|>][-+0-9]*$/) { block = holder; text = "" }
-            show(unquote(text))
+            if (fresh && text ~ /^[|>][-+0-9]*$/) {
+                block = holder
+                base = -1
+                folds = (text ~ /^>/)
+                level = 0
+                text = ""
+            }
+            show(text, near && !fresh, 1)
         }
         END { flush() }'
 }
@@ -117,8 +133,27 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
     } | HOOK_FILE="$HOOK_FILE" command awk -F '\t' "$RULES_AWK"'
         function invokes(line, rx) {
             line = unsaid(line)
-            gsub(/(^|[ ;&|({!])(just|make|uvx|npx|bunx|pipx run|uv run|poetry run|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+/, " ", line)
-            return line ~ ("(^|[ ;&|({])(" rx ")([ ;&|)]|$)")
+            gsub(/(^|[ ;&|({!])(just|make|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+/, " ", line)
+            return line ~ ("(^|[ ;&|({])(" rx ")([@ ;&|)]|$)")
+        }
+        # LINE with no runner that finds or fetches the tool: the host need not have it.
+        function unfetched(line) {
+            gsub(/(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)( +-[^ ;&|]*)* +[^ ;&|]+/, " ", line)
+            return line
+        }
+        function setting(text) { na++; aline[na] = number; aowner[na] = owner; akey[na] = key; aval[na] = substr(text, 1, 1000) # MAX_SETTING
+            sets[owner, key] = 1
+            if ((key == "skip" || key == "only") && guards(aval[na])) sets[owner, "guard"] = 1
+            if (key == "stage_fixed" && aval[na] == "true") sets[owner, "restage"] = 1
+        }
+        # The stage, each level under it and the entry itself may hold a setting.
+        function inherits(path, what,    n, i, part, owner) {
+            n = split(path, part, "/")
+            for (i = 1; i <= n; i++) {
+                owner = (i > 1 ? owner "/" : "") part[i]
+                if ((owner, what) in sets) return 1
+            }
+            return 0
         }
         function guards(text) { return text ~ /(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) |version/ }
         function entry(path) {
@@ -175,54 +210,51 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             rest = substr(where, RSTART + RLENGTH)
             sub(/\/$/, "", key)
             text = value
-            if (key == "skip" || key == "only") {
-                keep = (where ~ /\/run$/ || index(value, "run:"))
-                if (keep && where !~ /\/run$/) {
-                    sub(/^.*run: *["\047]?/, "", text)
-                    sub(/["\047} \]]*$/, "", text)
+            if (key != "skip" && key != "only") { if (value != "" && !index(rest, "/")) setting(text) }
+            else if (where ~ /\/run$/) setting(text)
+            else { # a flow map or list, one `run:` or more
+                count = split(value, parts, "run:")
+                for (i = 2; i <= count; i++) {
+                    sub(/^[ "\047]*/, "", parts[i])
+                    sub(/["\047}{ ,\]]*$/, "", parts[i])
+                    setting(parts[i])
                 }
-            } else keep = (value != "" && !index(rest, "/"))
-            if (keep) { na++; aline[na] = number; aowner[na] = owner; akey[na] = key; aval[na] = substr(text, 1, 1000) } # MAX_SETTING
+            }
         }
         where ~ /\/(skip|only)(\/|$)/ || where !~ /^(pre-commit|commit-msg|pre-push)\// { next }
         where ~ /\/(run|script)$/ {
             path = where
             sub(/\/(run|script)$/, "", path)
             entry(path)
-            if (where ~ /\/run$/) { nr++; rpath[nr] = path; rval[nr] = value }
+            if (where ~ /\/run$/) { nr++; rval[nr] = value; if (!(path in head)) head[path] = nr; else after[tail[path]] = nr; tail[path] = nr }
             next
         }
         match(where, /^[a-z-]+\/scripts\/[^\/]+/) { entry(substr(where, 1, RLENGTH)) }
         END {
             for (e = 1; e <= ne; e++) {
                 path = entries[e]
-                split("", has)
-                guarded = own_list = cached = files = restage = 0
-                for (i = 1; i <= na; i++) {
-                    if (index(path "/", aowner[i] "/") != 1) continue
-                    has[akey[i]] = 1
-                    if (akey[i] == "skip" || akey[i] == "only") { if (guards(aval[i])) guarded = 1 }
-                    if (akey[i] == "stage_fixed" && aval[i] == "true") restage = 1
-                }
-                for (i = 1; i <= nr; i++) {
-                    if (rpath[i] != path) continue
+                own_list = cached = files = 0
+                guarded = inherits(path, "guard")
+                restage = inherits(path, "restage")
+                for (i = head[path]; i; i = after[i]) {
                     if (guards(rval[i])) guarded = 1
                     if (rval[i] ~ /--(cached|staged)/) cached = own_list = 1
                     if (index(rval[i], "{staged_files}")) own_list = 1
-                    if (index(rval[i], "{files}") && ("files" in has)) files = 1
+                    if (index(rval[i], "{files}") && inherits(path, "files")) files = 1
                     if (index(rval[i], "git add")) restage = 1
                 }
                 for (t = 1; t <= nt; t++) {
-                    used = fixes = 0
-                    for (i = 1; i <= nr; i++) {
-                        if (rpath[i] != path || !invokes(rval[i], rx[t])) continue
+                    used = fixes = on_host = 0
+                    for (i = head[path]; i; i = after[i]) {
+                        if (!invokes(rval[i], rx[t])) continue
                         used = 1
+                        if (invokes(unfetched(rval[i]), rx[t])) on_host = 1
                         if (fix[t] != "-" && rval[i] ~ fix[t] && rval[i] !~ /--(check|diff|dry-run)/) fixes = 1
                     }
                     if (!used) continue
-                    if (!guarded) note("unguarded", tool[t])
+                    if (on_host && !guarded) note("unguarded", tool[t])
                     if (path !~ /^pre-commit/) continue
-                    if (staged[t] && !(("glob" in has) || ("file_types" in has) || files || cached)) note("unscoped", tool[t])
+                    if (staged[t] && !(inherits(path, "glob") || inherits(path, "file_types") || files || cached)) note("unscoped", tool[t])
                     if (staged[t] && !(own_list || files)) note("whole", tool[t])
                     if (fixes && !restage) note("unstaged", tool[t])
                 }

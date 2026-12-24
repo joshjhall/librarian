@@ -110,22 +110,27 @@ def _unquote(value: str) -> str:
 
 def flatten(lines: Iterable[str]) -> list[Row]:
     """LINES as (line number, path, value). A map key with no value still gets a
-    row; each line of a block scalar gets one, all with the scalar's path. A line
-    that ends in a backslash takes the next one in, as the shell reads it."""
+    row; each line of a `|` scalar gets one, all with the scalar's path. A line that
+    ends in a backslash takes the next one in, as the shell reads it, and so does
+    one that YAML folds: in a `>` scalar, or a value that runs over its line."""
     out: list[Row] = []
     stack: list[tuple[int, bool, str]] = []  # indent, is a list item, full path
     counts: dict[str, int] = {}
     block, last, joined = -1, "", 0
+    # The block scalar's first indent, whether it folds, whether the last line sat
+    # at that indent, and whether a blank line came since.
+    base, folds, level, gap = -1, False, False, False
 
-    def add(number: int, value: str) -> None:
+    def add(number: int, value: str, fold: bool, plain: bool) -> None:
         nonlocal joined
         start, path, head = out[-1] if out else (0, "", "")
-        if path == last and head.endswith("\\") and joined < MAX_JOINED:
-            joined_text = f"{head[:-1].rstrip(' ')} {value}"
-            out[-1] = (start, last, _cut(joined_text, MAX_LINE))
+        cut = head.endswith("\\")
+        if path == last and head and (cut or fold) and joined < MAX_JOINED:
+            value = f"{head[:-1].rstrip(' ') if cut else head} {value}"
+            out[-1] = (start, last, _cut(_unquote(value) if plain else value, MAX_LINE))
             joined += 1
             return
-        out.append((number, last, value))
+        out.append((number, last, _unquote(value) if plain else value))
         joined = 0
 
     def pop(indent: int, items_only: bool) -> str:
@@ -142,10 +147,15 @@ def flatten(lines: Iterable[str]) -> list[Row]:
         text = line.lstrip(" ")
         indent = len(line) - len(text)
         if not text:
+            gap = True
             continue
+        near, gap = not gap, False
         if block >= 0:
             if indent > block:
-                add(number, text)
+                base = indent if base < 0 else base
+                fold = folds and near and level and indent == base
+                level = indent == base
+                add(number, text, fold, False)
                 continue
             block = -1
         if text == "---":
@@ -167,9 +177,9 @@ def flatten(lines: Iterable[str]) -> list[Row]:
             holder, text, fresh = indent, text[m.end() :].lstrip(" "), True
         text = _ANCHOR.sub("", text)
         if fresh and _BLOCK.match(text):
-            block = holder
+            block, base, folds, level = holder, -1, text[0] == ">", False
             text = ""
-        add(number, _unquote(text))
+        add(number, text, near and not fresh, True)
     return out
 
 
@@ -187,11 +197,13 @@ _ENTRY = re.compile(
 # An entry may be named `glob` or `run`; a mark keeps its name from reading as one.
 _NAMED = re.compile("^([a-z-]+/(commands|scripts)/)")
 _ATTR = re.compile(r"/(skip|only|glob|files|file_types|stage_fixed)(/|$)")
-# Words whose argument is not a tool this line itself runs: another runner that
-# fetches or finds the tool, and a probe for it.
+# Words whose argument is not a tool this line itself runs: a recipe, a probe.
 _INDIRECT = re.compile(
-    r"(^|[ ;&|({!])(just|make|uvx|npx|bunx|pipx run|uv run|poetry run"
-    r"|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+"
+    r"(^|[ ;&|({!])(just|make|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+"
+)
+# A runner that finds or fetches the tool, so the host need not have it.
+_FETCHED = re.compile(
+    r"(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)( +-[^ ;&|]*)* +[^ ;&|]+"
 )
 _PROBE = re.compile(
     r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) +[\"']?[A-Za-z0-9_./-]+"
@@ -242,9 +254,13 @@ def attributes(rows: list[Row]) -> list[tuple[int, str, str, str]]:
         if key in ("skip", "only"):
             if not (path.endswith("/run") or "run:" in value):
                 continue
-            if not path.endswith("/run"):  # a flow map or list
-                value = re.sub(r"""^.*run: *["']?""", "", value)
-                value = re.sub(r"""["'} \]]*$""", "", value)
+            if not path.endswith("/run"):  # a flow map or list, one `run:` or more
+                for part in value.split("run:")[1:]:
+                    part = re.sub(r"""["'}{ ,\]]*$""", "", part.lstrip(" \"'"))
+                    out.append(
+                        (number, path[: m.start()], key, _cut(part, MAX_SETTING))
+                    )
+                continue
         elif not value or "/" in rest:
             continue
         out.append((number, path[: m.start()], key, _cut(value, MAX_SETTING)))
@@ -254,7 +270,7 @@ def attributes(rows: list[Row]) -> list[tuple[int, str, str, str]]:
 def invokes(line: str, pattern: str) -> bool:
     """LINE runs PATTERN itself: in command position, not printed, not probed."""
     line = _INDIRECT.sub(" ", _PRINTS.sub(" ", line))
-    return bool(re.search(f"(^|[ ;&|({{])({pattern})([ ;&|)]|$)", line))
+    return bool(re.search(f"(^|[ ;&|({{])({pattern})([@ ;&|)]|$)", line))
 
 
 def scan_entries(inp: Inputs, emit: Emit) -> None:
@@ -269,8 +285,16 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
         if tool.name not in names:
             names.append(tool.name)
 
+    owned: dict[str, list[tuple[int, str, str, str]]] = {}
+    for attr in attrs:
+        owned.setdefault(attr[1], []).append(attr)
     for entry in hook_entries(rows):
-        mine = [a for a in attrs if (entry.path + "/").startswith(a[1] + "/")]
+        parts = entry.path.split("/")
+        mine = [
+            attr
+            for depth in range(1, len(parts) + 1)
+            for attr in owned.get("/".join(parts[:depth]), ())
+        ]
         keys = {key for _, _, key, _ in mine}
         guarded = any(
             _GUARD.search(value)
@@ -285,7 +309,8 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
             lines = [ln for ln in entry.run if invokes(ln, tool.pattern)]
             if not lines:
                 continue
-            if not guarded:
+            on_host = any(invokes(_FETCHED.sub(" ", ln), tool.pattern) for ln in lines)
+            if on_host and not guarded:
                 note(unguarded, tool)
             if not entry.path.startswith(STAGES[0]):
                 continue

@@ -65,6 +65,9 @@ hook shfmt 's/run: /run: command -v shfmt >\/dev\/null || exit 0; /'
 fixture guard-flow-list ""
 set_guard shfmt 'skip: [{run: "! command -v shfmt"}]'
 
+fixture guard-flow-list-of-two "$GUARD"
+set_guard shfmt 'skip: [{run: "! command -v git"}, {run: "! command -v shfmt"}, merge]'
+
 fixture guard-only ""
 set_guard shfmt 'only: [{run: "command -v shfmt"}]'
 
@@ -75,12 +78,14 @@ fixture guard-only-inverted "$GUARD"
 set_guard shfmt 'only: [{run: "! command -v shfmt"}]'
 
 # The same entry guards a build tool only where the repo builds with it.
-for how in toolchain optional; do
-    want=""
-    [ "$how" = optional ] || want="$GUARD"
-    fixture "guard-cargo-$how" "$want"
-    [ "$how" = optional ] || printf '[package]\n' >Cargo.toml
-    printf '    clippy:\n      skip:\n        - run: "! command -v cargo >/dev/null 2>&1"\n      run: cargo clippy\n' >>lefthook.yml
+for how in cargo:Cargo.toml go:go.mod swift:Package.swift cargo:; do
+    tool="${how%%:*}"
+    file="${how#*:}"
+    want="$GUARD"
+    [ -n "$file" ] || want=""
+    fixture "guard-toolchain-$tool${file:+-built}" "$want"
+    [ -z "$file" ] || printf 'x\n' >"$file"
+    printf '    build:\n      skip:\n        - run: "! command -v %s >/dev/null 2>&1"\n      run: %s build\n' "$tool" "$tool" >>lefthook.yml
 done
 
 fixture guard-in-repo-script "$GUARD"
@@ -162,6 +167,22 @@ rewrites 'typos -w' 'dprint fmt' 'taplo fmt' 'rumdl fmt' 'ruff format'
 
 fixture scope-no-restage-long "$SCOPE"
 rewrites 'typos --write-changes' 'taplo format' 'rumdl check --fix' 'ruff check --fix' 'shfmt --write'
+
+# YAML folds each of these into the one line its author wrote.
+fixture scope-folded-check ""
+hook shfmt '/stage_fixed/d'
+hook shfmt 's/^      run: .*/      run: >-\
+        shfmt -w\
+        --diff {staged_files}/'
+
+fixture scope-value-over-two-lines "$SCOPE"
+hook shfmt 's/^      run: .*/      run: "shfmt -w\
+        bin\/*.sh"/'
+
+fixture scope-through-a-runner "$SCOPE"
+unguard ruff-check
+hook ruff-check '/glob:/d'
+hook ruff-check 's/run: ruff/run: uvx ruff/'
 
 fixture scope-git-add ""
 hook shfmt '/stage_fixed/d'
@@ -399,9 +420,12 @@ edit "$CI" "s/^  security:/  security:\\
 fixture secret-action "$SECRET"
 printf '  leaks:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n      - uses: gitleaks/gitleaks-action@%s # v2.3.9\n' "$SHA" "$SHA" >>"$CI"
 
-# Two steps that print, then scan files only; the first job just prints.
-for how in "x=\$(echo 'a; b') gitleaks dir ." "echo 'a; b' && gitleaks dir ."; do
-    fixture "secret-after-a-message-${how%%[= ]*}" "$SECRET"
+# Each step scans files only, behind a message or folded over lines; the first job
+# just prints.
+for how in "x=\$(echo 'a; b') gitleaks dir ." ">
+          gitleaks
+          dir ." "echo 'a; b' && gitleaks dir ."; do
+    fixture "secret-after-a-message-$(printf "%s" "$how" | command tr -cd "a-z" | command cut -c1-5)" "$SECRET"
     printf '  words:\n    steps:\n      - run: echo gitleaks dir .\n  leaks:\n    steps:\n      - run: %s\n' "$how" >>"$CI"
 done
 
@@ -480,10 +504,12 @@ guard-absent-twice|No skip guard for: shfmt, typos.
 guard-absent-colon-names|No skip guard for: shfmt.
 guard-inverted|Inverted skip guard (line
 guard-only-inverted|Inverted skip guard (line
-guard-cargo-toolchain|build toolchain or an in-repo script (line
+guard-toolchain-cargo-built|build toolchain or an in-repo script (line
 guard-in-repo-script|build toolchain or an in-repo script (line
 guard-git|build toolchain or an in-repo script (line
 scope-no-glob|no glob: for: shellcheck
+scope-value-over-two-lines|does not pass {staged_files} to: shfmt
+scope-through-a-runner|no glob: for: ruff
 scope-whole-tree|does not pass {staged_files} to: shellcheck
 scope-no-restage|no stage_fixed: true for: shfmt
 scope-no-restage-short|no stage_fixed: true for: typos, dprint, taplo, rumdl, ruff
@@ -563,6 +589,20 @@ cut: x \
 next: y
 folded: >-
   text
+  more \
+  text
+
+  after a blank
+    deeper
+  back
+  again
+quoted: "one
+  two
+  three"
+list2: [a,
+  b,
+
+  c]
 empty:
 YAML
     # Past every cap: a long line, a long joined command, a deep path.

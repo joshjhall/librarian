@@ -43,7 +43,26 @@ def rows(text: str) -> list[tuple[int, str, str]]:
             "run: |\n  a\n  b: c\nnext: 1",
             [(1, "run", ""), (2, "run", "a"), (3, "run", "b: c"), (4, "next", "1")],
         ),
-        ("a: x\n  y", [(1, "a", "x"), (2, "a", "y")]),
+        # YAML folds a value that runs over its line, quoted or not ...
+        ("a: x\n  y\n  z\nb: 1", [(1, "a", "x y z"), (4, "b", "1")]),
+        ("a: 'x\n  y'", [(1, "a", "x y")]),
+        ("a: [x,\n  y]", [(1, "a", "[x, y]")]),
+        ("a:\n  x\n  y", [(1, "a", ""), (2, "a", "x y")]),
+        # ... and a `>` scalar, but not over a blank or a deeper line.
+        (
+            "a: >-\n  x\n  y\n\n  z\n    deep\n  w\n  v",
+            [
+                (1, "a", ""),
+                (2, "a", "x y"),
+                (5, "a", "z"),
+                (6, "a", "deep"),
+                (7, "a", "w v"),
+            ],
+        ),
+        (
+            "a: >\n  x\nb: |\n  y\n  z",
+            [(1, "a", ""), (2, "a", "x"), (3, "b", ""), (4, "b", "y"), (5, "b", "z")],
+        ),
         ("a: &anchor 1", [(1, "a", "1")]),
         ("a: 'x'\nb: \"y\"", [(1, "a", "x"), (2, "b", "y")]),
         # A slash in a key would read as another path level.
@@ -60,7 +79,7 @@ def rows(text: str) -> list[tuple[int, str, str]]:
         ),
         ("a: x \\\nb: y", [(1, "a", "x \\"), (2, "b", "y")]),
         # Only a leading `&name` is an anchor.
-        ("a: x\n  && y 2>&1", [(1, "a", "x"), (2, "a", "&& y 2>&1")]),
+        ("a: x\n  && y 2>&1", [(1, "a", "x && y 2>&1")]),
     ],
 )
 def test_flatten(text, expected):
@@ -126,9 +145,8 @@ def test_some_lists_at_most_five(numbers, text):
         ("@printf 'no; shfmt'", False),
         ("true || echo shfmt is missing", False),
         ("echo formatting; shfmt -w x.sh", True),
-        ("uvx shfmt -d x.sh", False),
-        ("uv run --frozen shfmt -d x.sh", False),
-        ("npx --yes -q shfmt -d x.sh", False),
+        ("uvx shfmt@3.14 -d x.sh", True),
+        ("just shfmt", False),
         ("make -j; shfmt -d x.sh", True),
         ("command -v shfmt", False),
         ("command -v shfmt && shfmt -d x.sh", True),
@@ -141,12 +159,43 @@ def test_invokes_needs_the_tool_in_command_position(line, expected):
 
 
 @pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("uvx shfmt -d x.sh", False),
+        ("uv run --frozen shfmt -d x.sh", False),
+        ("npx --yes -q shfmt -d x.sh", False),
+        ("npx x; shfmt -d x.sh", True),
+    ],
+)
+def test_a_runner_brings_its_own_tool(line, expected):
+    assert rules.invokes(rules._FETCHED.sub(" ", line), "shfmt") is expected
+
+
+@pytest.mark.parametrize("runner", ["uvx", "uv run --frozen", "npx --yes"])
+def test_a_fetched_tool_needs_scoping_but_no_guard(runner):
+    text = HOOK.replace("run: shfmt", f"run: {runner} shfmt")
+    text = text.replace('      glob: "*.sh"\n', "").replace("command -v shfmt", "true")
+    assert "no glob: for: shfmt" in only(scan_hook(text))[1]
+
+
+def test_every_run_in_a_flow_list_is_read():
+    block = '      skip:\n        - run: "! command -v shfmt"\n'
+    assert block in HOOK
+    both = "[{run: '! command -v git'}, {run: '! command -v shfmt'}, merge]"
+    found = scan_hook(HOOK.replace(block, f"      skip: {both}\n"))
+    assert "build toolchain" in only(found)[1]
+    split = both.replace(", ", ",\n        ")
+    assert scan_hook(HOOK.replace(block, f"      skip: {split}\n")) == found
+
+
+@pytest.mark.parametrize(
     ("probe", "tracked", "expected"),
     [
         ("command -v git", set(), True),
         ("command -v cargo", {"Cargo.toml"}, True),
         ("command -v cargo", set(), False),
         ('command -v "go', {"go.mod"}, True),
+        ("command -v swift", {"Package.swift"}, True),
         ("command -v node", {"package.json"}, False),
     ],
 )
@@ -575,9 +624,11 @@ secret:scan:
         ("echo scanning && gitleaks dir .", "reads files and no commits"),
         ("x=$(echo a) gitleaks dir .", "reads files and no commits"),
         ("echo start; gitleaks detect --log-opts=-1", "only the last commit"),
+        (">\n          gitleaks\n          dir .", "reads files and no commits"),
+        ("gitleaks git\n          --log-opts=-1", "only the last commit"),
     ],
 )
-def test_a_message_before_a_scan_does_not_hide_it(step, text):
+def test_a_scan_is_found_after_a_message_or_over_lines(step, text):
     assert text in only(scan_workflow(secret_job("push", "0", step)))[1]
 
 

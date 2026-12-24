@@ -89,6 +89,7 @@ Silence on these is **not** a pass. Say so in the report when they matter:
   and which results the gate accepts as success
 - a tool with no checked row in `baseline.tsv`. The guard, scoping and version
   rules read only the tools that table names
+- whether the host has the runner (`uvx`, `npx`) that a hook entry calls
 - pull-request jobs split over several workflows. `needs` cannot cross files, and
   branch protection, which can require each job, is not in the repo
 - the order of the lint, test and security stages. `needs`, stage lists and separate
