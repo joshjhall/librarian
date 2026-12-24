@@ -436,6 +436,57 @@ test_renamed_file_keeps_its_growth_signal() {
     out="$SCAN_OUT"
     assert_contains "$out" "pushed it over" \
         "a brace-form rename resolves to its post-rename path (growth preserved)"
+
+    # Braces that belong to a filename are not the rename form.
+    command printf '600\t0\told{x}.py => %s\n' "$OVER_FILE" >"$numstat"
+    run_scan "$LIST" "$numstat"
+    assert_parity
+    assert_contains "$SCAN_OUT" "pushed it over" \
+        "a rename from a name holding braces resolves to its post-rename path"
+
+    # Both at once: braces in a parent directory and on each side of the segment.
+    command mkdir -p "$WORKDIR/b{c}"
+    command cp "$OVER_FILE" "$WORKDIR/b{c}/w{2}.py"
+    command printf '%s\n' "$WORKDIR/b{c}/w{2}.py" >"$WORKDIR/brace-list.txt"
+    command printf '600\t0\t%s/b{c}/{v{1}.py => w{2}.py}\n' "$WORKDIR" >"$numstat"
+    run_scan "$WORKDIR/brace-list.txt" "$numstat"
+    assert_parity
+    assert_contains "$SCAN_OUT" "pushed it over" \
+        "a segment rename between names holding braces resolves to its post-rename path"
+
+    # Whole-path renames whose braces must not be spliced: a pair in both names,
+    # then a lone brace that only the old name holds.
+    local old
+    for old in '{e}.py' 'lone{.py'; do
+        command printf '600\t0\t%s => %s\n' "$old" "$WORKDIR/b{c}/w{2}.py" >"$numstat"
+        run_scan "$WORKDIR/brace-list.txt" "$numstat"
+        assert_parity
+        assert_contains "$SCAN_OUT" "pushed it over" \
+            "a whole-path rename from $old to a name holding braces resolves"
+    done
+
+    # A parent directory whose own name holds an arrow, bare or spaced as git
+    # spaces the rename: the arrow that counts is the one inside the braces.
+    local parent
+    for parent in 'p=>q' 'p => q'; do
+        command mkdir -p "$WORKDIR/$parent"
+        command cp "$OVER_FILE" "$WORKDIR/$parent/new.py"
+        command printf '%s\n' "$WORKDIR/$parent/new.py" >"$WORKDIR/arrow-list.txt"
+        command printf '600\t0\t%s/{old.py => new.py}\n' "$WORKDIR/$parent" >"$numstat"
+        run_scan "$WORKDIR/arrow-list.txt" "$numstat"
+        assert_parity
+        assert_contains "$SCAN_OUT" "pushed it over" \
+            "a rename under the directory $parent resolves to its post-rename path"
+    done
+
+    # A bare arrow in a name that was not renamed is not a rename.
+    command cp "$OVER_FILE" "$WORKDIR/x=>y.py"
+    command printf '%s\n' "$WORKDIR/x=>y.py" >"$WORKDIR/arrow-list.txt"
+    command printf '600\t0\t%s\n' "$WORKDIR/x=>y.py" >"$numstat"
+    run_scan "$WORKDIR/arrow-list.txt" "$numstat"
+    assert_parity
+    assert_contains "$SCAN_OUT" "pushed it over" \
+        "a plain path holding a bare arrow is matched whole"
 }
 
 # --- AC5: the OTHER decline reasons ------------------------------------------

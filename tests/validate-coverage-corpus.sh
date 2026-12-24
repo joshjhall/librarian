@@ -248,7 +248,7 @@ test_declared_are_not_patterns_ports() {
 # variable to be passed to a real run_coverage invocation.
 #
 # The invocations are LINE-CONTINUED — `run_coverage run --parallel-mode ... \`
-# on one line, `"$SIZING_PY" "$SIZING_LIST" ...` on the next — so the match must
+# on one line, `"$MIGRATE_PY" check ...` on the next — so the match must
 # run over logical lines, not physical ones. Comment lines are dropped first, and
 # backslash-continuations are then joined, so prose describing a driver can never
 # stand in for one and a real multi-line invocation is still seen.
@@ -262,8 +262,8 @@ test_declared_tools_have_drivers() {
     # `cat` into the pipe rather than passing both paths to grep, and the
     # difference is load-bearing rather than stylistic: grep prefixes every match
     # with `filename:` as soon as it is given two or more files, so the `sed
-    # 's/=.*$//'` below would yield `tests/coverage-python.sh:SIZING_PY` instead
-    # of `SIZING_PY`. Every tool would then resolve to a variable name that does
+    # 's/=.*$//'` below would yield `tests/coverage-python.sh:MIGRATE_PY` instead
+    # of `MIGRATE_PY`. Every tool would then resolve to a variable name that does
     # not exist, be reported `no-driver-variable`, and this gate would fail on a
     # perfectly well-driven corpus. Concatenated content has no filenames in it
     # and cannot acquire that prefix.
@@ -283,7 +283,7 @@ test_declared_tools_have_drivers() {
         base="${tool##*/}"
 
         # The variable whose assignment ends in this basename, e.g.
-        # `SIZING_PY="$PLUGINS_DIR/workflow/skills/ship-issue/sizing.py"` -> SIZING_PY.
+        # `MIGRATE_PY="$PLUGINS_DIR/review-audit/skills/okf-migrate/migrate.py"` -> MIGRATE_PY.
         # POSIX classes only (BSD grep has no \w), and the `=` boundary is what
         # keeps this matching an assignment rather than any mention.
         var="$(printf '%s\n' "$sources" |
@@ -350,18 +350,10 @@ EOF
     fi
 }
 
-# The corpus fragment that builds these fixtures must be SOURCED. An unlisted
-# fragment leaves its path-list variables unbound, which `set -u` turns into a
-# hard failure — but only when the script actually runs, which needs coverage.py.
-# Asserting the wiring statically keeps it honest on hosts that skip.
+# The DRIVER fragment (#779) must be SOURCED: a declared tool whose driver block
+# never runs is measured by nothing. Running the script would show it, but that
+# needs coverage.py, so the wiring is asserted statically for hosts that skip.
 test_workflow_fragment_is_wired() {
-    local frag="$SCRIPT_DIR/python-corpus/80-workflow-tools.sh"
-    assert_file_exists "$frag" "The workflow-tools corpus fragment exists"
-    assert_file_contains "$COVERAGE_SH" "80-workflow-tools" \
-        "coverage-python.sh sources the 80-workflow-tools fragment"
-
-    # The DRIVER fragment (#779), same reasoning one phase later: the fixtures
-    # above are useless if the block that feeds them to the tools is unsourced.
     assert_file_exists "$DRIVERS_SH" "The workflow-tool driver fragment exists"
     assert_file_contains "$COVERAGE_SH" "90-workflow-tool-drivers" \
         "coverage-python.sh sources the 90-workflow-tool-drivers fragment"
@@ -375,6 +367,6 @@ run_test test_no_stale_declaration "No stale NON_PATTERNS_TOOLS declaration"
 run_test test_declared_are_not_patterns_ports "Declared tools exclude patterns.py ports"
 run_test test_declared_tools_have_drivers "Declared tools have drivers"
 run_test test_imported_modules_are_imported "Imported modules are actually imported"
-run_test test_workflow_fragment_is_wired "Workflow-tools corpus fragment is wired"
+run_test test_workflow_fragment_is_wired "Workflow-tool driver fragment is wired"
 
 generate_report

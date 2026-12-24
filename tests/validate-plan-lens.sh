@@ -600,7 +600,7 @@ test_plan_lens_high_band_on_already_over() {
 # The sidecar's SECOND rename shape. git prints a rename either as
 # `old.py => new.py` (whole path) or `a/{x => y}/f.py` (one segment), and the
 # brace branch is a separate code path in both impls — python slices around
-# index("{")/index("}"), awk does the same by hand. Only the whole-path form was
+# the brace pair, awk does the same by hand. Only the whole-path form was
 # fixtured, so a broken brace branch silently read the estimate as 0 and the file
 # could never be raised, which is the case the lens most wants to see.
 # validate-sizing-scanner.sh fixtures this shape for the review lens; the plan
@@ -618,6 +618,57 @@ test_plan_lens_brace_rename_shape() {
     assert_plan_parity
     assert_contains "$PLAN_OUT" "size-headroom" \
         "a {old => new} segment rename resolves to its post-rename path and keeps its estimate"
+
+    # Braces that belong to a filename are not the rename form.
+    command printf '200\t0\told{x}.py => %s\n' "$NEAR_FILE" >"$est"
+    run_plan "$PLAN_LIST" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "size-headroom" \
+        "a rename from a name holding braces resolves to its post-rename path"
+
+    # Both at once: braces in a parent directory and on each side of the segment.
+    command mkdir -p "$WORKDIR/b{c}"
+    command cp "$NEAR_FILE" "$WORKDIR/b{c}/w{2}.py"
+    command printf '%s\n' "$WORKDIR/b{c}/w{2}.py" >"$WORKDIR/brace-list.txt"
+    command printf '200\t0\t%s/b{c}/{v{1}.py => w{2}.py}\n' "$WORKDIR" >"$est"
+    run_plan "$WORKDIR/brace-list.txt" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "size-headroom" \
+        "a segment rename between names holding braces resolves to its post-rename path"
+
+    # Whole-path renames whose braces must not be spliced: a pair in both names,
+    # then a lone brace that only the old name holds.
+    local old
+    for old in '{e}.py' 'lone{.py'; do
+        command printf '200\t0\t%s => %s\n' "$old" "$WORKDIR/b{c}/w{2}.py" >"$est"
+        run_plan "$WORKDIR/brace-list.txt" "$est"
+        assert_plan_parity
+        assert_contains "$PLAN_OUT" "size-headroom" \
+            "a whole-path rename from $old to a name holding braces resolves"
+    done
+
+    # A parent directory whose own name holds an arrow, bare or spaced as git
+    # spaces the rename: the arrow that counts is the one inside the braces.
+    local parent
+    for parent in 'p=>q' 'p => q'; do
+        command mkdir -p "$WORKDIR/$parent"
+        command cp "$NEAR_FILE" "$WORKDIR/$parent/new.py"
+        command printf '%s\n' "$WORKDIR/$parent/new.py" >"$WORKDIR/arrow-list.txt"
+        command printf '200\t0\t%s/{old.py => new.py}\n' "$WORKDIR/$parent" >"$est"
+        run_plan "$WORKDIR/arrow-list.txt" "$est"
+        assert_plan_parity
+        assert_contains "$PLAN_OUT" "size-headroom" \
+            "a rename under the directory $parent resolves to its post-rename path"
+    done
+
+    # A bare arrow in a name that was not renamed is not a rename.
+    command cp "$NEAR_FILE" "$WORKDIR/x=>y.py"
+    command printf '%s\n' "$WORKDIR/x=>y.py" >"$WORKDIR/arrow-list.txt"
+    command printf '200\t0\t%s\n' "$WORKDIR/x=>y.py" >"$est"
+    run_plan "$WORKDIR/arrow-list.txt" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "size-headroom" \
+        "a plain path holding a bare arrow is matched whole"
 }
 
 run_test test_plan_lens_headroom_fires_on_projection "#756 AC2: an under-budget file whose projection crosses emits size-headroom"

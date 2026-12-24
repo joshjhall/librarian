@@ -182,23 +182,37 @@ estimate_for() {
     # holding a literal `\t` would stop matching its own row (#1639).
     AWK_WANT="$1" LC_ALL=C command awk -F'\t' '
         BEGIN { want = ENVIRON["AWK_WANT"] }
-        function post_rename(f,   ob, cb, inner, arrow, after) {
-            if (index(f, "=>") == 0) return f
-            ob = index(f, "{")
-            if (ob > 0) {
-                cb = index(f, "}")
-                if (cb > ob) {
-                    inner = substr(f, ob + 1, cb - ob - 1)
-                    arrow = index(inner, "=>")
-                    after = (arrow > 0) ? substr(inner, arrow + 2) : inner
-                    gsub(/^[ \t]+|[ \t]+$/, "", after)
-                    f = substr(f, 1, ob - 1) after substr(f, cb + 1)
+        # Position of the first brace, scanning from i by step, that has no
+        # partner before it on that side; 0 if none.
+        function unpaired(s, brace, partner, i, step,   depth, ch) {
+            for (; i >= 1 && i <= length(s); i += step) {
+                ch = substr(s, i, 1)
+                if (ch == partner) depth++
+                else if (ch == brace && depth-- == 0) return i
+            }
+            return 0
+        }
+        function post_rename(f,   at, step, before, after, ob, cb, side) {
+            step = index(f, " => ")
+            if (step == 0) return f
+            # The braces of the rename are the pair its arrow splits, so each is
+            # unpaired on its side. A filename may hold balanced ones, and a
+            # directory may hold an arrow, so every arrow is tried.
+            for (at = step; step > 0; at += step) {
+                before = substr(f, 1, at - 1)
+                after = substr(f, at + 4)
+                ob = unpaired(before, "{", "}", length(before), -1)
+                cb = unpaired(after, "}", "{", 1, 1)
+                if (ob > 0 && cb > 0) {
+                    side = substr(after, 1, cb - 1)
+                    gsub(/^[ \t]+|[ \t]+$/, "", side)
+                    f = substr(before, 1, ob - 1) side substr(after, cb + 1)
                     gsub(/\/\//, "/", f)
                     return f
                 }
+                step = index(substr(f, at + 1), " => ")
             }
-            arrow = index(f, "=>")
-            after = substr(f, arrow + 2)
+            after = substr(f, index(f, " => ") + 4)
             gsub(/^[ \t]+|[ \t]+$/, "", after)
             return after
         }

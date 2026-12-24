@@ -97,6 +97,19 @@ def emit(path: str, line_no: int, category: str, evidence: str, certainty: str) 
     )
 
 
+def unpaired_brace(text: str, brace: str, partner: str) -> int:
+    """Index of the first `brace` with no `partner` before it, or -1."""
+    depth = 0
+    for i, char in enumerate(text):
+        if char == partner:
+            depth += 1
+        elif char == brace:
+            if depth == 0:
+                return i
+            depth -= 1
+    return -1
+
+
 def sidecar_path(field: str) -> str:
     """The POST-rename path from a sidecar path field.
 
@@ -110,16 +123,26 @@ def sidecar_path(field: str) -> str:
     carry a rename, but accepting the same shape means a caller can feed a real
     numstat file (e.g. estimates derived from a prior branch) without surprise.
     """
-    if "=>" not in field:
+    arrow = " => "
+    if arrow not in field:
         return field
-    start = field.find("{")
-    if start != -1:
-        end = field.find("}", start)
-        if end != -1:
-            inner = field[start + 1 : end]
-            after = inner.split("=>", 1)[1].strip() if "=>" in inner else inner
-            return (field[:start] + after + field[end + 1 :]).replace("//", "/")
-    return field.split("=>", 1)[1].strip()
+    # The rename's own braces are the pair its arrow splits, so each is unpaired
+    # on its side. A filename may hold balanced ones (`a/{x{1}.py => y.py}`), and
+    # a directory may hold an arrow (`x => y/{a.py => b.py}`), so every arrow is
+    # tried. A name holding a lone brace is ambiguous in git's output and is not
+    # resolved.
+    at = field.find(arrow)
+    while at != -1:
+        before, after = field[:at], field[at + len(arrow) :]
+        from_end = unpaired_brace(before[::-1], "{", "}")
+        end = unpaired_brace(after, "}", "{")
+        if from_end != -1 and end != -1:
+            start = len(before) - 1 - from_end
+            return (before[:start] + after[:end].strip() + after[end + 1 :]).replace(
+                "//", "/"
+            )
+        at = field.find(arrow, at + 1)
+    return field.split(arrow, 1)[1].strip()
 
 
 def read_estimates(path: str) -> dict[str, int]:
