@@ -70,10 +70,18 @@ test_classified_prose_gets_exactly_one_verdict() {
     # Both thresholds are genuinely exceeded — without this the test could pass
     # by the file being under one of them, which is the trap described above.
     assert_contains "$out" "ai-file-bloat" "the file is over its per-type budget"
-    assert_true "[ 900 -gt 700 ]" "the fixture also exceeds the generic md warning (both paths compete)"
-
     assert_not_contains "$out" "file-length" \
         "a classified prose file gets its bloat row INSTEAD of file-length, never both (#701)"
+
+    # The control: the SAME bytes at an unclassified path do get a file-length
+    # row, so the generic path competes at this size (#1733).
+    local plain_md="$WORKDIR/one-verdict/huge-notes.md"
+    command cp "$agent_md" "$plain_md"
+    command printf '%s\n' "$plain_md" >"$list"
+    run_scan "$list"
+    assert_parity
+    assert_contains "$SCAN_OUT" "file-length" \
+        "the same content also exceeds the generic md warning (both paths compete)"
 }
 
 # --- #724: arm ORDER is load-bearing -----------------------------------------
