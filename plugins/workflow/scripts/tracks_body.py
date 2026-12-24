@@ -21,8 +21,10 @@ _BLOCK_START = re.compile(
     re.I,
 )
 _QUOTED = re.compile(r"[ \t]*>")
-# What stands before a line's own text: indent, quote marks, list marks.
-_LEAD = re.compile(r"(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*")
+# The mark that opens a container: a quote, or a list item and the spaces to its text.
+_CONTAINER = re.compile(r" *(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| |(?=\r?$)))")
+# Deeper nesting than this is read as text, so that one long line stays cheap.
+_MAX_DEPTH = 20
 _FENCE = re.compile(r"`{3,}(?=[^`]*$)|~{3,}")
 # Emphasis marks. `_unmarked` removes them first, so no `_DEP*` or `_SOURCE` pattern
 # handles them. `keep` stays: an escaped backtick or backslash, so that it opens no
@@ -90,21 +92,33 @@ def body_paths(body: str) -> frozenset[str]:
     return frozenset(found)
 
 
-def _fence_end(lines: list[str], start: int, run: str, item: int) -> int | None:
-    """Where the block that `run` opens on line `start` ends, or None if it never does.
+def _inside(line: str, held: list[int]) -> tuple[int, str]:
+    """How many of the containers in `held` still hold the line, and its text there.
 
-    `item` is the indent of the list item that holds the block, 0 if none does.
+    A container is the width of a list item's indent and mark, or 0 for a quote.
     """
-    quoted = bool(_QUOTED.match(lines[start]))
-    margin = " \t>" if quoted else " \t"
+    for depth, width in enumerate(held):
+        if width:
+            # A blank line does not end a list item.
+            if line.strip() and line[:width].strip():
+                return depth, line
+            line = line[width:]
+        else:
+            text = line.lstrip(" ")
+            if not text.startswith(">"):
+                return depth, line
+            line = text[1:].removeprefix(" ")
+    return len(held), line
+
+
+def _fence_end(lines: list[str], start: int, run: str, held: list[int]) -> int | None:
+    """Where the block that `run` opens on line `start` ends, or None if never."""
     for at in range(start + 1, len(lines)):
-        text = lines[at].lstrip(margin)
+        depth, text = _inside(lines[at], held)
         # A fenced block ends with the quote or the list item that holds it.
-        if quoted and not _QUOTED.match(lines[at]):
+        if depth < len(held):
             return at
-        if text.strip() and len(lines[at]) - len(text) < item:
-            return at
-        mark = text.rstrip()
+        mark = text.strip()
         if len(mark) >= len(run) and not mark.strip(run[0]):
             return at + 1
     return None
@@ -113,19 +127,21 @@ def _fence_end(lines: list[str], start: int, run: str, item: int) -> int | None:
 def _sections(body: str) -> list[tuple[bool, str]]:
     """The body in order, as (is a fenced block, text) pairs."""
     lines = body.splitlines(keepends=True)
+    spaced = [line.expandtabs(4) for line in lines]
     sections = []
-    done = at = item = 0
+    held: list[int] = []
+    done = at = 0
     while at < len(lines):
-        lead = _LEAD.match(lines[at])[0]
-        if lead.strip(" \t>"):
-            item = len(lead)
-        elif lines[at].strip() and len(lead) < item:
-            item = 0
-        fence = _FENCE.match(lines[at], len(lead))
+        depth, text = _inside(spaced[at], held)
+        del held[depth:]
+        while len(held) < _MAX_DEPTH and (mark := _CONTAINER.match(text)):
+            held.append(0 if ">" in mark[0] else mark.end())
+            text = text[mark.end() :]
+        fence = _FENCE.match(text.lstrip(" "))
         if not fence:
             at += 1
             continue
-        end = _fence_end(lines, at, fence[0], item)
+        end = _fence_end(spaced, at, fence[0], held)
         if end is None:
             # Never closed. Read the rest as text, so that it hides nothing. Looking for
             # more fences there would rescan the body from each unclosed one.

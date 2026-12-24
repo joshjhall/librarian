@@ -141,6 +141,14 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "1. a\n2. ```\n\n   {}\ntext",
         "- a\n\n  ```\n  {}\n  ```",
         "- a\n\ntext\n\n  ```\n{}\n  ```",
+        # A quote after a list is not in it, with or without a space after its mark.
+        "- x\n> ```\n>{}\n> ```",
+        "- x\n> ```\n> {}\n> ```",
+        "- a\n  - b\n\n  ```\n  {}\n  ```",
+        "- a\n  > q\n\n  ```\n  {}\n  ```",
+        "- > ```\n  > {}\n  > ```",
+        "> - a\n>\n>   ```\n>   {}\n>   ```",
+        "-\ta\n\n\t```\n\t{}\n\t```",
     ],
 )
 def test_marks_in_a_fenced_block_are_not_emphasis(fenced):
@@ -171,10 +179,25 @@ def test_a_fence_hides_nothing_after_it(before):
 
 @pytest.mark.parametrize(
     "before",
-    ["> ```\n> a\n", "- ```\n  a\n", "- x\n\n  ```\n  a\n", "``` a ` b\n"],
+    [
+        "> ```\n> a\n",
+        "- ```\n  a\n",
+        "- x\n\n  ```\n  a\n",
+        "``` a ` b\n",
+        # Under a nested list, the fence is still in the outer item.
+        "- a\n  - b\n\n  ```\n  x",
+        "- a\n  > q\n\n  ```\n  x",
+        "> - a\n>\n>   ```\n>   x\n>",
+    ],
 )
 def test_a_later_fence_does_not_pair_with_an_ended_one(before):
-    body = f"{before}\n**Follow-up of** #5\n\n```\nb\n```"
+    after = "#5\n\n```\nb\n```"
+    assert tb.body_source(f"{before}\n**Follow-up of** {after}") == 5
+    assert tb.body_deps(f"{before}\n**Blocked by** {after}") == {5}
+
+
+def test_no_fence_is_read_after_an_unclosed_one():
+    body = "```\na\n\n~~~\n**Follow-up of** #5\n~~~"
     assert tb.body_source(body) == 5
 
 
