@@ -1,7 +1,7 @@
 """Unit tests for okf-migrate/migrate.py: config, discovery, rendering, CLI (#1412).
 
-Everything that writes is in test_migrate_apply.py. tests/validate-okf-migrate.sh
-owns the real process and the bash twin.
+Everything that writes is in test_apply.py and test_migrate_apply.py.
+tests/validate-okf-migrate.sh owns the real process and the bash twin.
 """
 
 from __future__ import annotations
@@ -42,14 +42,6 @@ def test_config_readers_survive_an_unreadable_file(tmp_path):
     missing = str(tmp_path / "none.yml")
     assert migrate.read_config_list(missing, "s", "k") == []
     assert migrate.read_config_scalar(missing, "s", "k", "dflt") == "dflt"
-    with pytest.raises(OSError):
-        migrate._read_config_lines(missing)
-
-
-def test_read_config_lines_splits_on_newline_only(tmp_path):
-    path = tmp_path / "t.yml"
-    path.write_bytes(b"a\rb\x0cc\r\nd\n")
-    assert migrate._read_config_lines(str(path)) == ["a\rb\x0cc\r", "d"]
 
 
 @pytest.mark.parametrize(
