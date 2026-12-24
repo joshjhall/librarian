@@ -630,6 +630,14 @@ CASES
 fixture secret-condition-on-the-step "$SECRET"
 printf "  leaks:\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n        if: github.event_name == 'push' || github.event_name == 'pull_request'\n" >>"$CI"
 
+fixture secret-condition-over-two-lines ""
+printf "  leaks:\n    if: |\n      github.event_name == 'pull_request' &&\n      github.actor != 'bot'\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n" >>"$CI"
+
+# A job of the same name in an earlier file says nothing about this one.
+fixture secret-same-job-in-two-files "$SECRET"
+printf "on: push\njobs:\n  leaks:\n    if: github.event_name == 'pull_request'\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n" >.github/workflows/a.yml
+printf '  leaks:\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n' >>"$CI"
+
 fixture secret-not-a-pull-request "$SECRET"
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" "s/^  security:/  security:\\
@@ -720,6 +728,7 @@ fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when
 |rules:\n    - !reference [.x, rules]\n    - if: $CI_MERGE_REQUEST_IID
 |rules:\n    - *other\n    - if: $CI_MERGE_REQUEST_IID
 |rules: [{if: "${X}", when: never}, {if: $CI_MERGE_REQUEST_IID}]
+|rules: [{if: $CI_COMMIT_TAG, when: "never"}, {if: $CI_MERGE_REQUEST_IID}]
 fires|rules: [{if: $CI_MERGE_REQUEST_IID}, {when: always}]
 |rules: [{if: $CI_MERGE_REQUEST_IID}]
 fires|rules: [{if: $CI_COMMIT_BRANCH, changes: [merge_request_templates/a]}]
