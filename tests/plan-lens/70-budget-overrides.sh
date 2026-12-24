@@ -33,8 +33,8 @@ test_plan_lens_env_override_is_validated() {
     command printf '%s\n' "$tight" >"$PLAN_LIST"
     make_estimate "$est" "$tight" 20
 
-    # THE DISCRIMINATING ARM. Unvalidated, awk reads -10 numerically, 5 clears
-    # it, and a headroom row appears. Validated, the floor stays 25 and 5 is
+    # THE DISCRIMINATING ARM. Unvalidated, awk reads -10 numerically, 20 clears
+    # it, and a headroom row appears. Validated, the floor stays 25 and 20 is
     # below it, so the file is silent.
     PLAN_HEADROOM_MIN_ESTIMATE=-10 run_plan "$PLAN_LIST" "$est"
     assert_plan_parity
