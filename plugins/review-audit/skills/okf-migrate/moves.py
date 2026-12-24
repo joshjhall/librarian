@@ -5,7 +5,7 @@ rather than a preference: transforms.py had 136 production LOC of headroom
 (364/500) when this was written and this body is ~190, which would have
 projected it to 554 — over budget. migrate.py was ALREADY over (505/500), so it
 gains only dispatch wiring. Same seam transforms.py itself represents: the
-driver writes, the transform bodies decide.
+driver writes (in apply.py since #1048), the transform bodies decide.
 
 WHAT THIS TRANSFORM IS FOR. OKF concept IDs are the bundle path minus `.md`
 (spec §3), so nesting is native to the format and a flat bundle throws away the
@@ -23,8 +23,8 @@ so the single inbound-link pass covers both.
 
 THE CENTRAL CONTRACT, inherited from transforms.py: every function here is PURE
 with respect to the filesystem. It reads files and returns Edit objects; it
-never writes one, never renames one, and never shells out to git. The driver is
-the only writer.
+never writes one, never renames one, and never shells out to git. Only
+apply.py writes.
 
 Python 3.11+; mirrored by moves.sh for the bash-3.2 fallback. The two must agree
 on output byte for byte — that is the language boundary, per CLAUDE.md
@@ -412,7 +412,7 @@ def plan_directory_indexes(
                     )
             # ONE EDIT FOR THE WHOLE BLOCK, not one per arriving concept, and
             # that is a correctness requirement rather than tidiness. Edits to a
-            # file are applied HIGHEST LINE FIRST (migrate.py apply_edits), and
+            # file are applied HIGHEST LINE FIRST (apply.py apply_edits), and
             # each insert clamps against the GROWING list — so N separate
             # appends at len+1, len+2, len+3 land out of order: measured with
             # three concepts, `c1, c2, c3` was written as `c1, c3, c2`. Both

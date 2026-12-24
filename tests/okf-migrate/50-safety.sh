@@ -257,6 +257,74 @@ Body.'
         "python refuses the write-through too — the runtimes agree on the boundary"
 }
 
+test_dots_after_a_missing_directory_are_refused() {
+    local copy root cfg guard before rc out
+    # The planner normalizes every destination, so only a planner that forgot to
+    # can reach this guard. This copy forgets. `new/../../escaped` resolves
+    # through its nearest existing ancestor to the bundle root, which passes.
+    copy="$(command mktemp -d "$WORKDIR/dots.XXXXXX")"
+    command cp -R "$SKILL_DIR/." "$copy/"
+    command sed 's|new_rel="$(normalize_rel "$target_dir/${rel##\*/}")"|new_rel="$target_dir/${rel##*/}"|' \
+        "$SKILL_DIR/moves.sh" >"$copy/moves.sh"
+    if command cmp -s "$SKILL_DIR/moves.sh" "$copy/moves.sh"; then
+        assert_true false "the fixture edit changed nothing"
+        return
+    fi
+    cfg="$WORKDIR/cfg.dots.$$"
+    write_taxonomy "$cfg" "index:index-golem.md = new/../../escaped"
+
+    # First the move guard; then, with it removed, the guard on written files.
+    for guard in move write; do
+        if [ "$guard" = write ]; then
+            command sed '/^        refuse_climbing "\$ROOT\/\$_n"$/d' \
+                "$SKILL_DIR/migrate.sh" >"$copy/migrate.sh"
+            if command cmp -s "$SKILL_DIR/migrate.sh" "$copy/migrate.sh"; then
+                assert_true false "the move guard was not removed"
+                return
+            fi
+        fi
+        root="$(move_fixture)"
+        before="$(tree_digest "${root%/*}")"
+        rc=0
+        out="$(PATTERNS_FORCE_BASH=1 OKF_BUNDLE_ROOT="$root" \
+            OKF_MIGRATE_CONFIG_DIR="$cfg" OKF_PINNED_VERSION="0.2" \
+            command bash "$copy/migrate.sh" apply --transform move-concept \
+            --confirm --allow-dirty 2>&1)" || rc=$?
+        assert_exit 2 "$rc" "$guard guard: a .. after a missing directory is refused"
+        assert_contains "$out" 'holds a `..`' "$guard guard: the refusal names the reason"
+        # The escape lands BESIDE the root, so the parent is what must not change.
+        # The digest lists files only; the directory gets its own check.
+        assert_equals "$before" "$(tree_digest "${root%/*}")" \
+            "$guard guard: nothing was written, inside the bundle or beside it"
+        assert_true "[ ! -e '${root%/*}/escaped' ]" \
+            "$guard guard: the directory outside the bundle was not created"
+    done
+}
+
+test_dots_in_the_root_itself_are_allowed() {
+    local root
+    # The caller chose the root, so only a `..` BELOW it is refused. A move
+    # reaches both guards: the destination check and the written-file check.
+    root="$(move_fixture)"
+    run_moves apply "$root/../memory" --transform move-concept --confirm --allow-dirty
+    assert_exit 0 "$OKF_RC" "a .. in the bundle root itself is not refused"
+    assert_file_exists "$root/golem/golem-thing.md" "the move was applied"
+}
+
+test_dots_inside_a_name_are_allowed() {
+    local root cfg rc=0
+    # Only a whole `..` component climbs. A name that merely ends in dots does not.
+    root="$(move_fixture)"
+    cfg="$WORKDIR/cfg.dotname.$$"
+    write_taxonomy "$cfg" "index:index-golem.md = v1.."
+    PATTERNS_FORCE_BASH=1 OKF_BUNDLE_ROOT="$root" \
+        OKF_MIGRATE_CONFIG_DIR="$cfg" OKF_PINNED_VERSION="0.2" \
+        command bash "$OKF_MIGRATE_SH" apply --transform move-concept \
+        --confirm --allow-dirty >/dev/null 2>&1 || rc=$?
+    assert_exit 0 "$rc" "a directory name ending in two dots is not refused"
+    assert_file_exists "$root/v1../golem-thing.md" "the move was applied"
+}
+
 test_hidden_directories_are_not_part_of_the_bundle() {
     local root py_rows sh_rows
     root="$(fresh_bundle "$WORKDIR")"

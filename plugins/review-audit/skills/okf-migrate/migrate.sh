@@ -603,6 +603,17 @@ refuse_non_directory() {
         exit 2
     fi
 }
+# refuse_climbing PATH — refuse a `..` below $ROOT. The walks below resolve the
+# nearest EXISTING ancestor, so `new/../../x` passes them while `new` is absent.
+refuse_climbing() {
+    case "${1#"$ROOT"}/" in
+        */../*)
+            command printf 'ERROR: apply refused: %s holds a `..` — refusing to follow it\n' \
+                "$1" >&2
+            exit 2
+            ;;
+    esac
+}
 if [ -s "$WORK/moves" ]; then
     while IFS="$(command printf '\t')" read -r _t _p _k _l _o _n _note || [ -n "$_t" ]; do
         [ -n "$_t" ] || continue
@@ -624,6 +635,7 @@ if [ -s "$WORK/moves" ]; then
                 exit 2
                 ;;
         esac
+        refuse_climbing "$ROOT/$_n"
     done <"$WORK/moves"
 fi
 _CR="$(command printf '\r')"
@@ -680,8 +692,7 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     if [ -d "$_probe_t" ]; then
         _preal_t="$(cd "$_probe_t" && command pwd -P)"
         # The unresolved remainder is appended verbatim: it contains no symlink
-        # to follow (none of it exists), and any `..` in it was already
-        # normalized away by the transform that produced the path.
+        # to follow (none of it exists), and refuse_climbing below stops a `..`.
         _treal="$_preal_t${_tdir#"$_probe_t"}/${target##*/}"
     fi
     case "$_treal" in
@@ -692,6 +703,7 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
             exit 2
             ;;
     esac
+    refuse_climbing "$target"
 
     command grep -F "	:$target_enc	" "$WORK/edits.lines" >"$WORK/group" || continue
 

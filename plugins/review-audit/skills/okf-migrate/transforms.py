@@ -1,12 +1,12 @@
 """okf-migrate — transform bodies.
 
 Split from migrate.py, which is the driver (CLI, bundle discovery, plan
-rendering, the apply safety gates). This module holds the per-transform logic:
+rendering). This module holds the per-transform logic:
 what each one would change, expressed as EDITS, never as writes.
 
 THE CENTRAL CONTRACT: every function here is PURE with respect to the
-filesystem. It reads files and returns Edit objects; it never writes one. The
-driver is the only writer, and it writes only what a plan listed. That is what
+filesystem. It reads files and returns Edit objects; it never writes one. Only
+apply.py writes, and it writes only what a plan listed. That is what
 makes `plan` a genuine preview rather than a rehearsal that might diverge — and
 it is why an `apply` that discovered a new file would be a bug rather than a
 permitted widening.

@@ -140,7 +140,7 @@ test_missing_transforms_fragment_fails_loud() {
         return
     fi
     # A copy per module, so each is missing on its own.
-    for module in transforms.py moves.py move_links.py; do
+    for module in transforms.py moves.py move_links.py apply.py; do
         copy="$(command mktemp -d "$WORKDIR/broke-py.XXXXXX")"
         command cp -R "$SKILL_DIR/." "$copy/"
         command rm -f "$copy/$module"
@@ -148,9 +148,9 @@ test_missing_transforms_fragment_fails_loud() {
         out="$(OKF_BUNDLE_ROOT="$root" OKF_PINNED_VERSION="0.2" \
             command python3 "$copy/migrate.py" check 2>&1)" || rc=$?
         assert_exit 1 "$rc" "a missing $module is a loud TOOL-side failure too"
-        # The message names EVERY transform module: naming only one could send the
+        # The message names EVERY sibling module: naming only one could send the
         # operator to check a file that is present.
-        assert_contains "$out" "transforms.py/moves.py/move_links.py not found" \
+        assert_contains "$out" "transforms.py/moves.py/move_links.py/apply.py not found" \
             "missing $module: python gives an actionable message"
         assert_not_contains "$out" "Traceback" "missing $module: no stack trace reaches the operator"
     done

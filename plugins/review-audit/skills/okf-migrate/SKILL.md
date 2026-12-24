@@ -205,8 +205,9 @@ one way while the migration rewrote the rest the other.
 
 ## Runtime
 
-Python 3.11+ primary (`migrate.py` + `transforms.py`), with a bash-3.2 fallback
-(`migrate.sh` + `transforms.sh`) selected by the standard shim;
+Python 3.11+ primary (`migrate.py`, which plans, and `apply.py`, which writes,
+plus `transforms.py`, `moves.py` and `move_links.py`), with a bash-3.2 fallback
+(`migrate.sh` + `transforms.sh` + `moves.sh`) selected by the standard shim;
 `PATTERNS_FORCE_BASH=1` forces bash. The two must agree on output — that is the
 language boundary, and `tests/okf-migrate/60-parity.sh` pins it per case for all
 three modes, including a byte-compare of the applied tree.

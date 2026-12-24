@@ -1,7 +1,7 @@
 """Shared bundle fixtures for the OKF tool tests (#1412).
 
-Imported by test_transforms, test_moves, test_migrate, test_migrate_apply and
-test_bundle_graph. Holds no assertions of its own.
+Imported by test_transforms, test_moves, test_apply, test_migrate,
+test_migrate_apply and test_bundle_graph. Holds no assertions of its own.
 """
 
 from __future__ import annotations
