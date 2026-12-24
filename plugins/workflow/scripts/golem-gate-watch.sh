@@ -325,7 +325,7 @@ UNRESOLVED_SESS_MSG="tmux session unresolvable — gate state unknown (repo root
 # filter passes it verbatim, emit_transitions prints it even while priming, and
 # liveness_summary does not count it.
 WATCH_ID="gate-watch"
-BLIND_MSG="cannot list golem sessions (repo root unresolvable; was the start directory deleted?) — gates are NOT being reported"
+BLIND_MSG="cannot list golem sessions (repo root unresolvable; was the start directory deleted?) — gates may be missing from this report"
 _blind_row() {
     command printf '%s\t%s\n' "$WATCH_ID" "$BLIND_MSG"
 }

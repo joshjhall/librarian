@@ -65,6 +65,7 @@ EOF
             "$REAL_BASH" "$SCRIPTS/$script" "$@" 2>/dev/null || true)"
     assert_contains "$DDW_OUT" "[poll2]" "$what: $script $*: control: it reached the second sweep"
     assert_true "[ ! -e '$gone' ]" "$what: $script $*: control: the directory is gone"
+    return 0 # non-zero means the setup failed, not that a control did
 }
 
 # The watches, one per line: script and arguments, then what the second sweep must
@@ -89,7 +90,11 @@ _ddw_each() {
             *) DDW_PANE2='Would you like to proceed?' ;;
         esac
         # shellcheck disable=SC2086 # a script name plus its arguments
-        _ddw_run "$1" $cmd
+        if ! _ddw_run "$1" $cmd; then
+            # Do not fall through: DDW_OUT still holds the previous row's output.
+            assert_true false "$1: $cmd: sandbox setup failed"
+            continue
+        fi
         "$2" "${DDW_OUT#*"[poll2]"}" "${row#*|}" "$cmd"
     done 3<<<"$_DDW_TABLE"
 }
