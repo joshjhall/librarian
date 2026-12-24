@@ -403,6 +403,10 @@ EOT
                 if (index(value, "{") != 1) images(value)
             }
         }
+        function full_depth(path, text) {
+            if (path == "variables/GIT_DEPTH") return text == "0"
+            return path == "variables" && text ~ /GIT_DEPTH: *["\047]?0|^[*]/
+        }
         function job(    n, part, name, inner, head, choice, run) {
             n = split(where, part, "/")
             if (gitlab) {
@@ -431,9 +435,8 @@ EOT
                 if (index(value, "/checkout@")) checkout[name] = 1
                 if (index(value, "/gitleaks-action")) action[name] = 1
             }
-            if ((inner ~ /\/fetch-depth$/ && value == "0") || (inner ~ /\/with$/ && value ~ /fetch-depth: *["\047]?0/) ||
-                index(value, "--unshallow") || inner == "extends" || (inner == "variables/GIT_DEPTH" && value == "0") ||
-                (inner == "variables" && value ~ /GIT_DEPTH: *["\047]?0/)) deep[name] = 1
+            if ((inner ~ /\/fetch-depth$/ && value == "0") || (inner ~ /\/with$/ && value ~ /fetch-depth: *["\047]?0|^[*]/) ||
+                index(value, "--unshallow") || inner == "extends" || inner == "<<" || full_depth(inner, value)) deep[name] = 1
             run = unsaid(value)
             if (run ~ ("(^|[ ;&|(/])gitleaks +" flags "(detect|git|dir|directory|file|protect)([ ;&|)]|$)")) {
                 scans[name]++
@@ -504,7 +507,7 @@ EOT
             job()
             if (triggers("push")) on_push = 1
             if (triggers("pull_request")) on_pr = 1
-            if (where == "variables/GIT_DEPTH" && value == "0") all_deep = 1
+            if (full_depth(where, value) || (where ~ /^(before_script|default)(\/|$)/ && index(value, "--unshallow"))) all_deep = 1
         }
         END {
             finish()

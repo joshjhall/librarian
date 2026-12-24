@@ -106,6 +106,15 @@ set_guard shfmt 'skip: [{run: "! command -v git"}, {run: "! command -v shfmt"}, 
 fixture guard-only ""
 set_guard shfmt 'only: [{run: "command -v shfmt"}]'
 
+# Each way to ask whether a tool is there, as a guard and turned around.
+for how in which type hash; do
+    fixture "guard-with-$how" ""
+    hook shfmt "s/command -v shfmt/$how shfmt/"
+
+    fixture "guard-inverted-$how" "$GUARD"
+    hook shfmt "s/\"! command -v shfmt/\"$how shfmt/"
+done
+
 fixture guard-inverted "$GUARD"
 hook shfmt 's/"! command/"command/'
 
@@ -253,6 +262,10 @@ done
 fixture scope-dry-run ""
 hook shfmt '/stage_fixed/d'
 hook shfmt 's/^      run: shfmt/      run: shfmt --dry-run/'
+
+fixture scope-staged-list ""
+hook shellcheck '/glob:/d'
+hook shellcheck 's/^      run: .*/      run: git diff --name-only --staged | xargs shellcheck/'
 
 fixture scope-diff-filter "$SCOPE"
 hook shfmt '/stage_fixed/d'
@@ -586,6 +599,24 @@ done
 
 gitlab_fixture secret-gitlab-only-merge-requests ""
 printf '\nsecret:scan:\n  variables:\n    GIT_DEPTH: "0"\n  only: [merge_requests]\n  script:\n    - gitleaks git --log-opts=main..HEAD\n' >>.gitlab-ci.yml
+
+# Full history, set for every job at once or taken from another job.
+n=0
+for how in 'variables: {GIT_DEPTH: 0}' 'before_script: [git fetch --unshallow]' \
+    'default:\n  before_script:\n    - git fetch --unshallow' \
+    '.full: &full\n  variables: {GIT_DEPTH: 0}\nsecret:scan:\n  <<: *full' \
+    'secret:scan:\n  variables: *full'; do
+    n=$((n + 1))
+    gitlab_fixture "secret-gitlab-inherited-depth-$n" ""
+    case "$how" in
+        # A job of its own, beside the scaffold's, which keeps its depth.
+        .full* | secret*) printf '\n%b\n  script:\n    - gitleaks git\n' "$how" >>.gitlab-ci.yml ;;
+        *)
+            edit .gitlab-ci.yml '/GIT_DEPTH/d'
+            printf '\n%b\n' "$how" >>.gitlab-ci.yml
+            ;;
+    esac
+done
 
 gitlab_fixture secret-gitlab-global-depth ""
 edit .gitlab-ci.yml '/GIT_DEPTH/d' 's/^variables:/variables:\

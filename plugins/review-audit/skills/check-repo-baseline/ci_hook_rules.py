@@ -555,24 +555,35 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
             job.action |= "/gitleaks-action" in value
         job.deep |= inner.endswith("/fetch-depth") and value == "0"
         job.deep |= inner.endswith("/with") and bool(
-            re.search(r"""fetch-depth: *["']?0""", value)
+            re.search(r"""fetch-depth: *["']?0|^[*]""", value)
         )
-        job.deep |= "--unshallow" in value or inner == "extends"
-        job.deep |= inner == "variables/GIT_DEPTH" and value == "0"
-        job.deep |= inner == "variables" and bool(
-            re.search(r"""GIT_DEPTH: *["']?0""", value)
-        )
+        # What a job inherits is not followed, so it may well be the full depth.
+        job.deep |= "--unshallow" in value or inner in ("extends", "<<")
+        job.deep |= full_depth(inner, value)
         run = _PRINTS.sub(" ", value)
         if _GITLEAKS.search(run):
             job.scans.append(run)
     return jobs
 
 
+def full_depth(path: str, value: str) -> bool:
+    """A GitLab setting that clones the whole history, or an alias that may."""
+    if path == "variables/GIT_DEPTH":
+        return value == "0"
+    return path == "variables" and bool(
+        re.search(r"""GIT_DEPTH: *["']?0|^[*]""", value)
+    )
+
+
 def scan_secret_range(
     path: str, rows: list[Row], jobs: dict[str, Job], gitlab: bool, emit: Emit
 ) -> None:
     on_push = gitlab or triggered_by(rows, "push")
-    deep = any(p == "variables/GIT_DEPTH" and v == "0" for _, p, v in rows)
+    deep = any(
+        full_depth(p, v)
+        or (p.split("/")[0] in ("before_script", "default") and "--unshallow" in v)
+        for _, p, v in rows
+    )
     causes = set()
     for job in jobs.values():
         if not job.scans and not job.action:

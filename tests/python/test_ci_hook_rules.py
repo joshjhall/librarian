@@ -390,7 +390,8 @@ def test_a_well_formed_hook_entry_is_silent():
     [
         # A setting with no value, and a key that only sits below one.
         HOOK.replace(
-            "      stage_fixed", "      files:\n        a: b\n      stage_fixed"
+            "      stage_fixed",
+            "      files:\n        a:\n          b: c\n      stage_fixed",
         ),
         # An entry that names no checked tool.
         HOOK + "\n    other:\n      run: make x",

@@ -107,6 +107,7 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - whether delete, keep or publish logic has tests. Which code decides that is a
   judgment; the optional step above covers it
 - `runs-on: ubuntu-latest` and other runner labels, which are not images
+- a clone depth set outside the file: a GitLab project setting, or an included file
 - the commit range of a gitleaks run that CI reaches only through a script
 - pins and images written as a variable (`$VERSION`, `${{ matrix.image }}`)
 - hook guards and scoping outside lefthook (husky, pre-commit)
