@@ -621,11 +621,12 @@ if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; the
         if worktree_has_submodules "$elsewhere"; then
             # Not `mv` + `git worktree repair`: that breaks the submodules' relative git
             # links, and a teardown could then no longer see uncommitted work in them.
+            # The status must override submodule.<name>.ignore, which can hide that work.
             {
                 command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
                 command echo "  Nothing was removed. It has submodules, so git cannot move it. Check it for work to"
                 command echo "  keep, unpushed submodule commits included, then remove it there and re-run:"
-                command printf '    git -C %q status\n' "$elsewhere"
+                command printf '    git -C %q status --ignore-submodules=none\n' "$elsewhere"
                 command printf '%s' "$unlock"
                 command printf '    git -C %q worktree remove --force %q\n' "$root" "$elsewhere"
             } >&2

@@ -351,8 +351,17 @@ test_misplaced_refusal_with_submodules_prints_a_removal() {
             _bare_git -C "$srv/a.git" worktree move "$srv/moved" "$wt" || return 1
         fi
         _bare_git -C "$srv/a.git" worktree lock "$wt"
+        if [ "$state" = populated ]; then
+            _bare_git -C "$wt" config submodule.lib.ignore all
+            command printf 'work\n' >"$wt/lib/uncommitted.txt"
+            assert_equals "" "$(_bare_eval "$wt" 'git status --porcelain')" "control: a plain status hides the submodule's work"
+        fi
         _bare_run "$srv" a.git "$WT_RM" 9
         assert_exit 1 "$RUN_RC" "$state: it is refused"
+        if [ "$state" = populated ]; then
+            assert_contains "$(_bare_eval "$srv" "$(command grep -E '^    git .* status' <<<"$RUN_OUT")")" "lib" \
+                "the printed check shows it"
+        fi
         if [ "$state" = uninitialized ]; then
             assert_equals no "$refused" "$state control: git moves it"
             assert_contains "$RUN_OUT" "worktree move" "$state: it offers the move"
