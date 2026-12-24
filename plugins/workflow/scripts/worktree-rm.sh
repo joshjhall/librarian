@@ -554,9 +554,11 @@ fi
 # behaviour. The root itself is excluded because git cannot move a main worktree.
 # A registration whose directory is gone holds the branch just the same; it needs a
 # prune, which is left to the reader because the directory may only be unmounted.
+# git records resolved paths, so a symlinked worktree dir is the SAME directory under
+# another name, not a misplaced one: the checks below answer for it.
 if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; then
     elsewhere="$(worktree_holding_branch "$wt_list" "$br")"
-    if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ]; then
+    if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ] && ! [ "$elsewhere" -ef "$root/$wt" ]; then
         unlock=""
         if worktree_is_locked "$wt_list" "$elsewhere"; then
             printf -v unlock '    git -C %q worktree unlock %q\n' "$root" "$elsewhere"

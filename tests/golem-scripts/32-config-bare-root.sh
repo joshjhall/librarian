@@ -312,6 +312,22 @@ test_misplaced_refusal_unlocks_a_locked_worktree() {
     done
 }
 
+# git records a resolved path, so through a symlinked .worktrees the right place has
+# another name. The move recipe would tell the reader to move the live worktree away.
+test_misplaced_refusal_knows_a_symlinked_worktree_dir() {
+    local srv
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    command mkdir -p "$srv/real"
+    command ln -s "$srv/real" "$srv/a.git/.worktrees"
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/a.git/.worktrees/issue-9" -b feature/issue-9
+    assert_contains "$(command git -C "$srv/a.git" worktree list)" "$srv/real/issue-9" "control: git records the resolved path"
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_not_contains "$RUN_OUT" "worktree move" "it is not called misplaced"
+    assert_contains "$RUN_OUT" "resolves outside the repo root" "the containment check answers instead"
+    assert_true "[ -e '$srv/real/issue-9/.git' ]" "the worktree survives"
+}
+
 # safe.bareRepository=explicit makes git refuse a discovered bare repo. Both scripts
 # must stop with git's reason before they change anything (#1608): the README
 # promises it, and _bare_run runs as a human and as an orchestrator, whose ownership
