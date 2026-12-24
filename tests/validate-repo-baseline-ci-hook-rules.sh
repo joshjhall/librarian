@@ -422,17 +422,26 @@ fixture security-word-only "missing-ci-config $CI HIGH
 missing-ci-check $CI MEDIUM"
 command cp "$FX/security-absent/$CI" "$CI"
 without gitleaks bin/install-tools.sh
-printf '      - run: docker run --security-opt seccomp=unconfined img\n      - run: echo "TODO security scan"\n' >>"$CI"
+printf '      - run: docker run --security-opt seccomp=unconfined img\n      - run: echo "TODO security scan"\n      - run: printf "lint; security"\n' >>"$CI"
+
+# The same message in a script that CI runs.
+fixture security-word-in-script "missing-ci-config $CI HIGH
+missing-ci-check $CI MEDIUM"
+command cp "$FX/security-absent/$CI" "$CI"
+without gitleaks bin/install-tools.sh
+printf 'true; echo no security scan yet\n' >>tests/run.sh
 
 fixture security-other-tool "missing-ci-check $CI MEDIUM"
 command cp "$FX/security-absent/$CI" "$CI"
 without gitleaks bin/install-tools.sh
 printf '      - run: trivy fs .\n' >>"$CI"
 
-gitlab_fixture security-gitlab-template "missing-ci-check .gitlab-ci.yml MEDIUM"
-edit .gitlab-ci.yml 's/(security|gitleaks|secret)/other/g'
-without gitleaks bin/install-tools.sh
-printf '\ninclude:\n  - template: Jobs/Secret-Detection.gitlab-ci.yml\n' >>.gitlab-ci.yml
+for how in SAST Secret-Detection Dependency-Scanning Container-Scanning DAST; do
+    gitlab_fixture "security-gitlab-$how" "missing-ci-check .gitlab-ci.yml MEDIUM"
+    edit .gitlab-ci.yml 's/(security|gitleaks|secret)/other/g'
+    without gitleaks bin/install-tools.sh
+    printf '\ninclude:\n  - template: Jobs/%s.gitlab-ci.yml\n' "$how" >>.gitlab-ci.yml
+done
 
 scan_all
 
@@ -533,6 +542,13 @@ folded: >-
   text
 empty:
 YAML
+    # Past every cap: a long line, a long joined command, a deep path.
+    command awk 'BEGIN {
+        while (length(x) < 1500) x = x "abc-"
+        print "long: " x x
+        print "cmd: |\n  " x " \\\n  " x " \\\n  " x
+        for (i = 0; i < 700; i++) { printf "%*s%s:\n", i, "", (i % 2) ? "k" : "- k"; }
+    }' >>"$f"
     printf '%s x\n\ttab: 1\n' "$(printf -- '- %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)" >>"$f"
     # One line past each cap: joined lines and key length.
     command awk 'BEGIN {

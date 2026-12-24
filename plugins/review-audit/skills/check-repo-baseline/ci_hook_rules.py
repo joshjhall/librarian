@@ -28,9 +28,10 @@ Runs = Callable[[list[str], list[str], str], bool]
 SECURITY_RX = (
     "gitleaks|trufflehog|detect-secrets|git-secrets|trivy|grype|semgrep|codeql"
     "|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast"
-    "|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|security"
+    "|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|[Ss]ecurity"
     "|secret[-_ ]?(scan|detection)[a-z]*"
-    "|SAST|Secret-Detection|Dependency-Scanning"  # GitLab's own CI templates
+    # GitLab's own CI templates and components
+    "|[SD]AST|dast|Secret-Detection|([Dd]ependency|[Cc]ontainer)-[Ss]canning"
 )
 
 
@@ -74,6 +75,10 @@ _BLOCK = re.compile(r"[|>][-+0-9]*$")
 MAX_DASHES = 16
 # Lines one backslash-continued command may span, for the same reason.
 MAX_JOINED = 64
+# Characters read of a line, and kept of a path. Some patterns take time with the
+# square of a line; paths would take memory with the square of the nesting depth.
+MAX_LINE = 2000
+MAX_PATH = 500
 # Characters read of a key, which every row below it repeats, and of a hook setting,
 # which some patterns search from each position.
 MAX_KEY = 200
@@ -101,7 +106,8 @@ def flatten(lines: Iterable[str]) -> list[Row]:
         nonlocal joined
         start, path, head = out[-1] if out else (0, "", "")
         if path == last and head.endswith("\\") and joined < MAX_JOINED:
-            out[-1] = (start, last, f"{head[:-1].rstrip(' ')} {value}")
+            joined_text = f"{head[:-1].rstrip(' ')} {value}"
+            out[-1] = (start, last, joined_text[:MAX_LINE])
             joined += 1
             return
         out.append((number, last, value))
@@ -117,7 +123,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
 
     for number, line in enumerate(lines, 1):
         dashes = 0
-        line = line.replace("\t", " ").rstrip(" ")
+        line = line[:MAX_LINE].replace("\t", " ").rstrip(" ")
         text = line.lstrip(" ")
         indent = len(line) - len(text)
         if not text:
@@ -135,13 +141,13 @@ def flatten(lines: Iterable[str]) -> list[Row]:
             parent = pop(indent, True)
             index = counts.get(parent, 0)
             counts[parent] = index + 1
-            last = f"{parent}{index}"
+            last = f"{parent}{index}"[:MAX_PATH]
             stack.append((indent, True, last))
             holder, indent = indent, indent + m.end()
             text, fresh = text[m.end() :], True
         if m := _KEY.match(text):
             key = _unquote(m.group(1).rstrip(" ")).replace("/", "_")[:MAX_KEY]
-            last = pop(indent, False) + key
+            last = (pop(indent, False) + key)[:MAX_PATH]
             stack.append((indent, False, last))
             holder, text, fresh = indent, text[m.end() :].lstrip(" "), True
         text = _ANCHOR.sub("", text)
@@ -370,7 +376,9 @@ def scan_versions(inp: Inputs, emit: Emit) -> None:
         hits = [
             (path, number)
             for path, lines in inp.versioned.items()
-            for number, line in enumerate((ln.replace("\t", " ") for ln in lines), 1)
+            for number, line in enumerate(
+                (ln[:MAX_LINE].replace("\t", " ") for ln in lines), 1
+            )
             if rx.search(line.lower())
             or (
                 tool.name == "ruff"
@@ -419,7 +427,8 @@ _LAST_COMMIT = re.compile(
 # Text that says "security" and scans nothing: a token permission, an option of
 # another tool (`docker run --security-opt`), a printed message.
 _NOT_A_SCAN = re.compile(
-    "security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) [^;&|]*"
+    "security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) "
+    """([^;&|"']|"[^"]*"|'[^']*')*(["'][^;&|]*)?"""
 )
 # A branch that can choose the scan's range: it names a commit, and `|| true` or
 # its like does not choose anything.

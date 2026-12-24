@@ -8,7 +8,7 @@
 #
 # shellcheck disable=SC2154 # patterns.sh sets the globals
 
-SECURITY_RX='gitleaks|trufflehog|detect-secrets|git-secrets|trivy|grype|semgrep|codeql|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|security|secret[-_ ]?(scan|detection)[a-z]*|SAST|Secret-Detection|Dependency-Scanning'
+SECURITY_RX='gitleaks|trufflehog|detect-secrets|git-secrets|trivy|grype|semgrep|codeql|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|[Ss]ecurity|secret[-_ ]?(scan|detection)[a-z]*|[SD]AST|dast|Secret-Detection|([Dd]ependency|[Cc]ontainer)-[Ss]canning'
 
 flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
     command awk '
@@ -30,7 +30,7 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
         function show(text) {
             if (held != "" && last == held_at && held_text ~ /\\$/ && joined < 64) {
                 sub(/ *\\$/, "", held_text)
-                held_text = held_text " " text
+                held_text = substr(held_text " " text, 1, 2000)
                 joined++
                 return
             }
@@ -46,6 +46,7 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
             key_rx = "^(\"[^\"]*\"|\047[^\047]*\047|[^]\"\047{}[,:&*!|>%@`]([^:]|:+[^ :])*):( |$)"
         }
         {
+            $0 = substr($0, 1, 2000) # MAX_LINE; 500 below is MAX_PATH
             gsub(/\t/, " ")
             sub(/ +$/, "")
             text = $0
@@ -61,7 +62,7 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
                 dashes++
                 size = RLENGTH
                 parent = pop(indent, 1)
-                last = parent (count[parent]++ + 0)
+                last = substr(parent (count[parent]++ + 0), 1, 500)
                 push(indent, 1)
                 holder = indent
                 indent += size
@@ -76,7 +77,7 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
                 key = unquote(key)
                 gsub(/\//, "_", key)
                 key = substr(key, 1, 200) # MAX_KEY
-                last = pop(indent, 0) key
+                last = substr(pop(indent, 0) key, 1, 500)
                 push(indent, 0)
                 sub(/^ +/, "", text)
                 holder = indent
@@ -278,7 +279,7 @@ scan_versions() {
             # Tracked spelling only: a case-insensitive disk also has `Justfile`.
             case "$NL$TRACKED$NL" in *"$NL$f$NL"*) ;; *) continue ;; esac
             [ -n "$f" ] || continue
-            clean "$f" | F="$f" command awk '{ gsub(/\t/, " "); print "L\t" ENVIRON["F"] "\t" NR "\t" $0 }'
+            clean "$f" | F="$f" command awk '{ gsub(/\t/, " "); print "L\t" ENVIRON["F"] "\t" NR "\t" substr($0, 1, 2000) }'
         done <<EOT
 tools.versions
 .tool-versions
@@ -479,7 +480,7 @@ emit_rows() { # stdin: file, category, evidence, certainty
 # Text that says "security" and scans nothing: a token permission, an option of
 # another tool (`docker run --security-opt`), a printed message.
 drop_non_scans() {
-    command sed -E 's/security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) [^;&|]*/ /g'
+    command sed -E "s/security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) ([^;&|\"']|\"[^\"]*\"|'[^']*')*([\"'][^;&|]*)?/ /g"
 }
 
 scan_ci_hooks() {

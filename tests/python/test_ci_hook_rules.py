@@ -68,7 +68,7 @@ def test_flatten(text, expected):
 
 
 def test_long_keys_and_settings_are_cut():
-    ((_, path, _),) = rules.flatten(["k" * 5000 + ": x"])
+    ((_, path, _),) = rules.flatten(["k" * 1500 + ": x"])
     assert path == "k" * rules.MAX_KEY
     setting = (1, "pre-commit/commands/a/skip/0/run", "x" * 5000)
     ((_, _, _, value),) = rules.attributes([setting])
@@ -78,6 +78,20 @@ def test_long_keys_and_settings_are_cut():
 def test_flatten_bounds_the_lines_one_command_spans():
     found = rules.flatten(["run: |", *["  x \\"] * (rules.MAX_JOINED + 2)])
     assert [number for number, _, _ in found] == [1, 2, rules.MAX_JOINED + 3]
+
+
+def test_flatten_bounds_the_path_a_deep_file_builds():
+    deep = [" " * i + "k" * 150 + ":" for i in range(1000)]
+    assert max(len(path) for _, path, _ in rules.flatten(deep)) == rules.MAX_PATH
+    nested = [" " * (2 * i) + "-" for i in range(600)]
+    assert max(len(path) for _, path, _ in rules.flatten(nested)) == rules.MAX_PATH
+
+
+def test_flatten_bounds_a_line_and_a_joined_command():
+    long = "x" * rules.MAX_LINE
+    assert len(rules.flatten(["k: |", "  " + long])[1][2]) == rules.MAX_LINE - 2
+    joined = rules.flatten(["k: |", f"  {long[:1500]} \\", f"  {long[:1500]}"])
+    assert len(joined[1][2]) == rules.MAX_LINE
 
 
 def test_flatten_bounds_the_levels_one_line_opens():
@@ -562,6 +576,45 @@ def test_a_long_run_of_flags_is_read_in_linear_time():
     assert scan_workflow(secret_job("push", "1", line)) == []
 
 
+@pytest.mark.parametrize(
+    ("job", "fires"),
+    [
+        ("container: node:latest", True),
+        ("container: node:22.11.0", False),
+        ("container:\n      image: node", True),
+        ("services:\n      db:\n        image: redis:7", True),
+        ("container: ${{ vars.IMAGE || 'x' }}", False),
+        ("container: {image: node:latest}", False),  # a flow map is not read
+    ],
+)
+def test_a_github_job_image_needs_an_exact_version(job, fires):
+    found = scan_workflow(f"on: push\njobs:\n  a:\n    {job}")
+    assert ["CI image(s)" in row[2] for row in found] == ([True] if fires else [])
+
+
+@pytest.mark.parametrize(
+    ("text", "fires"),
+    [
+        ("image: debian:latest", True),
+        ("job:\n  image:\n    name: node:latest", True),
+        ("job:\n  services: [postgres:16.4, redis:7]", True),
+        ("job:\n  services: [postgres:16.4, 'redis:7.4.1']", False),
+        ("variables:\n  image: demo", False),
+    ],
+)
+def test_a_gitlab_image_needs_an_exact_version(text, fires):
+    found = scan(gitlab={".gitlab-ci.yml": text.splitlines()})
+    assert ["CI image(s)" in row[2] for row in found] == ([True] if fires else [])
+
+
+@pytest.mark.parametrize(
+    "line", ["-shfmt" * 50000, "required-version =" + "9" * 200000]
+)
+def test_a_long_line_is_searched_for_versions_in_bounded_time(line):
+    ruff = rules.Tool("ruff", "ruff", ["pre-commit"], "ref", True, "")
+    assert scan(tools=[SHFMT, ruff], versioned={"ruff.toml": [line, line]}) == []
+
+
 def test_a_job_that_runs_on_pull_requests_only_always_has_a_base():
     text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
     guard = "  s:\n    if: github.event_name == 'pull_request'\n"
@@ -592,10 +645,21 @@ def test_a_gitlab_job_may_set_or_inherit_its_depth(extra, fires):
         ("security-events: write", True),
         ("run: docker run --security-opt seccomp=unconfined img", True),
         ('run: echo "TODO security scan"', True),
+        ('run: echo "add lint & security; soon"', True),
+        ("run: echo 'a | security scan' \"b; security\"", True),
+        ('run: "echo security scan"', True),
+        ("run: printf 'security scan'", True),
         ("run: echo start; gitleaks detect", False),
+        ('run: "echo start; gitleaks detect"', False),
+        ('run: echo "a; b" && gitleaks detect', False),
         ("name: security scan", False),
         ("- template: Jobs/SAST.gitlab-ci.yml", False),
         ("- template: Jobs/Secret-Detection.gitlab-ci.yml", False),
+        ("- template: Jobs/Dependency-Scanning.gitlab-ci.yml", False),
+        ("- template: Jobs/Container-Scanning.gitlab-ci.yml", False),
+        ("- template: DAST.gitlab-ci.yml", False),
+        ("- template: API-Security.gitlab-ci.yml", False),
+        ("- component: gitlab.com/components/container-scanning/x@5.1", False),
     ],
 )
 def test_ci_needs_a_security_stage(text, fires):
