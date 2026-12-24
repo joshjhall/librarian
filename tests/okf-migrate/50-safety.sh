@@ -311,6 +311,20 @@ test_dots_in_the_root_itself_are_allowed() {
     assert_file_exists "$root/golem/golem-thing.md" "the move was applied"
 }
 
+test_dots_inside_a_name_are_allowed() {
+    local root cfg rc=0
+    # Only a whole `..` component climbs. A name that merely ends in dots does not.
+    root="$(move_fixture)"
+    cfg="$WORKDIR/cfg.dotname.$$"
+    write_taxonomy "$cfg" "index:index-golem.md = v1.."
+    PATTERNS_FORCE_BASH=1 OKF_BUNDLE_ROOT="$root" \
+        OKF_MIGRATE_CONFIG_DIR="$cfg" OKF_PINNED_VERSION="0.2" \
+        command bash "$OKF_MIGRATE_SH" apply --transform move-concept \
+        --confirm --allow-dirty >/dev/null 2>&1 || rc=$?
+    assert_exit 0 "$rc" "a directory name ending in two dots is not refused"
+    assert_file_exists "$root/v1../golem-thing.md" "the move was applied"
+}
+
 test_hidden_directories_are_not_part_of_the_bundle() {
     local root py_rows sh_rows
     root="$(fresh_bundle "$WORKDIR")"

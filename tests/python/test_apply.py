@@ -266,6 +266,16 @@ def test_dots_in_the_root_itself_are_allowed(tmp_path):
     assert (tmp_path / "b" / "a.md").read_text() == "X\n"
 
 
+@pytest.mark.parametrize("name", ["v1..v2.md", "v1../b.md", "..notes/b.md"])
+def test_dots_inside_a_name_are_allowed(tmp_path, name):
+    """Only a whole `..` component climbs."""
+    root = write_bundle(tmp_path, {"b.md": "1\n", name: "2\n"})
+    line = edit(root, name, "replace-line", line=1, new="X")
+    assert apply(root, line) == 0
+    assert apply(root, edit(root, "b.md", "move", old="b.md", new=f"g/{name}")) == 0
+    assert snapshot(root) == {name: b"X\n", f"g/{name}": b"1\n"}
+
+
 def test_a_path_missing_from_the_plan_is_refused(tmp_path, capsys):
     root = write_bundle(tmp_path, {"a.md": "1\n", "b.md": "1\n"})
     edits = [
