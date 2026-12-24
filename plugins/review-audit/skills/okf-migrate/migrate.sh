@@ -696,14 +696,16 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     # THE FILE'S OWN LINE ENDING, read from its first line (#1727). An inserted
     # line takes it; a replaced line keeps the ending of the line it replaces.
     # awk splits on `\n` only, so a CRLF line carries its `\r` as content.
-    _first=""
-    IFS= read -r _first <"$target" || :
+    # Each read is a plain assignment so that `set -e` stops on a failed one. In a
+    # case word its status is lost, and a failure would pass for "terminated".
+    _first="$(command head -n 1 "$WORK/buf")"
     _eol=""
     case "$_first" in *"$_CR") _eol="$_CR" ;; esac
     if [ -n "$_eol" ]; then
         # An unterminated last line gets its newline from awk's print, so it
         # needs its `\r` too. (`$( )` strips a final newline, leaving nothing.)
-        case "$(command tail -c 1 "$target")" in
+        _last="$(command tail -c 1 "$WORK/buf")"
+        case "$_last" in
             '' | "$_CR") ;;
             *) command printf '%s' "$_CR" >>"$WORK/buf" ;;
         esac

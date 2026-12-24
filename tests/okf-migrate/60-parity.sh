@@ -160,14 +160,15 @@ Body.'
 # type_rules_config RULE... — a config dir whose type_inference.rules is exactly
 # RULE..., everything else shipped.
 type_rules_config() {
-    local dir rule
+    local dir
     dir="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
-    command sed -e 's/^type_inference:$/type_inference_disabled:/' \
-        "$SKILL_DIR/thresholds.yml" >"$dir/thresholds.yml"
-    command printf 'type_inference:\n  rules:\n' >>"$dir/thresholds.yml"
-    for rule in "$@"; do
-        command printf '    - "%s"\n' "$rule" >>"$dir/thresholds.yml"
-    done
+    RULES="$(command printf '    - "%s"\n' "$@")" command awk '
+        /^[^ #]/ { section = $0; in_rules = 0 }
+        section == "type_inference:" && $0 == "  rules:" {
+            print; print ENVIRON["RULES"]; in_rules = 1; next
+        }
+        in_rules && /^    - / { next }
+        { print }' "$SKILL_DIR/thresholds.yml" >"$dir/thresholds.yml"
     command printf '%s' "$dir"
 }
 
@@ -307,6 +308,36 @@ test_parity_mixed_line_endings_bytes() {
         assert_exit 0 "$OKF_RC" "$run: move-concept applies"
         assert_bytes "$root/mid/index.md" '# Mid\n- [M](mid-a.md) - m\n' \
             "$run: a CRLF line appended to an LF index takes its LF"
+    done
+}
+
+# A FAILED LINE-ENDING PROBE STOPS THE APPLY (#1727). Read as "terminated" or as
+# "LF file", it would write bare LFs into a CRLF file. The bash twin of
+# test_a_failed_ending_check_is_not_read_as_terminated: a stub on PATH fails only
+# the probe's own call and passes every other call through.
+test_bash_failed_ending_probe_stops_the_apply() {
+    local root before stub tool probe real
+    for tool in head tail; do
+        case "$tool" in head) probe='-n 1' ;; *) probe='-c 1' ;; esac
+        real="$(command -v "$tool")"
+        stub="$(command mktemp -d "$WORKDIR/stub.XXXXXX")"
+        # The marker proves the stub was reached; without it a PATH that never
+        # took effect would look like some other failure.
+        command cat >"$stub/$tool" <<STUB
+#!/bin/sh
+case "\$*" in "$probe "*/buf) : >"$stub/reached"; exit 1 ;; esac
+exec "$real" "\$@"
+STUB
+        command chmod +x "$stub/$tool"
+        root="$(fresh_bundle "$WORKDIR")"
+        command mkdir -p "$root/feedback"
+        command printf -- '---\r\nname: a\r\n---\r\nend' >"$root/feedback/a.md"
+        before="$(tree_digest "$root")"
+        BASH_ENV="" PATH="$stub:$PATH" \
+            run_sh apply "$root" --transform backfill-type --confirm --allow-dirty
+        assert_file_exists "$stub/reached" "$tool: the probe's call was the one that failed"
+        assert_exit 1 "$OKF_RC" "$tool: a failed probe is a failed apply"
+        assert_equals "$before" "$(tree_digest "$root")" "$tool: nothing was written"
     done
 }
 
