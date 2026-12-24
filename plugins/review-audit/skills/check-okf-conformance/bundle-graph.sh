@@ -160,12 +160,13 @@ index_targets() {
             s = $0
             while (match(s, /\]\([^)]*\.md\)/)) {
                 t = substr(s, RSTART + 2, RLENGTH - 3)
-                # A `<dir>/index.md` target keeps its directory — it names a §8
-                # SUB-INDEX, and collapsing it to `index.md` like any other
-                # target made every sub-index read as dangling (#934).
-                sub(/^\//, "", t)
+                # A `<dir>/index.md` target keeps its directory, at any depth:
+                # it names a §8 SUB-INDEX, and collapsing it to `index.md` like
+                # any other target made every sub-index read as dangling (#934,
+                # #1750). A URL names no file here, so it is not one.
+                sub(/^\/+/, "", t)
                 sub(/^\.\//, "", t)
-                if (t ~ /^[^\/]+\/index\.md$/) {
+                if (t ~ /\/index\.md$/ && index(t, "://") == 0) {
                     print t "\t" NR
                     n++
                     s = substr(s, RSTART + RLENGTH)

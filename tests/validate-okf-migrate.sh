@@ -199,6 +199,8 @@ run_fragment_test test_a_code_sample_in_a_copied_line_is_matched_by_run_length "
 run_fragment_test test_a_section_link_follows_its_concept "a #section link follows a moved concept with its suffix, in both runtimes (#1743)"
 run_fragment_test test_a_moved_concept_keeps_its_links_to_files_that_stay "a moved concept's links to files that stay still resolve (#1744)"
 run_fragment_test test_a_live_link_claims_the_entry_over_a_code_sample "a code sample never outranks a live index line (#1749)"
+run_fragment_test test_a_copied_line_keeps_its_links_to_files_that_are_not_concepts "a copied line's directory and file links keep their targets (#1755)"
+run_fragment_test test_a_titled_link_claims_the_entry_when_no_plain_link_does "a concept linked only by a titled link keeps its hook (#1755)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"
@@ -211,5 +213,6 @@ run_fragment_test test_parity_unreadable_index_stops_the_apply "an unreadable in
 run_fragment_test test_parity_crlf_line_with_two_movers "a CRLF line naming two moved concepts keeps the right endings, in both runtimes (#1727)"
 run_fragment_test test_bash_failed_ending_probe_stops_the_apply "a failed line-ending probe stops the bash apply before it writes (#1727)"
 run_fragment_test test_parity_refusal_exit_codes "bash and python agree on every refusal's exit code"
+run_fragment_test test_the_plan_does_not_depend_on_the_locale "bash plans and applies in byte order in a locale that sorts otherwise (#1751)"
 
 generate_report

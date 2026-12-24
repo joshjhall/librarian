@@ -148,7 +148,57 @@ def test_split_target(target, parts):
 )
 def test_entry_line(line, here, expected):
     mapping = {"a.md": "ops/a.md", "t.md": "g/t.md", "u.md": "g/u.md"}
-    assert move_links.entry_line(line, here, "g/t.md", mapping) == expected
+    assert move_links.entry_line(line, here, "g/t.md", mapping, "/none") == expected
+
+
+@pytest.mark.parametrize(
+    ("link", "here", "expected"),
+    [
+        ("[d](docs/)", "MEMORY.md", "[d](../docs/)"),
+        ("[up](..)", "MEMORY.md", "[up](../..)"),
+        ("[g](g/)", "MEMORY.md", "[g](./)"),
+        ('[p]( pic.png#v "P" )', "MEMORY.md", '[p](../pic.png#v "P")'),
+        ("[d](./)", "docs/index.md", "[d](../docs/)"),
+        # From an index already in the destination nothing moves.
+        ("[p](../pic.png)", "g/index-extra.md", "[p](../pic.png)"),
+        # Kept: rooted, missing, a section of this page, a URL, a code sample.
+        ("[r](/pic.png)", "MEMORY.md", "[r](/pic.png)"),
+        ("[n](no.png)", "MEMORY.md", "[n](no.png)"),
+        ("[h](#h)", "MEMORY.md", "[h](#h)"),
+        ("[w](https://x.test/)", "MEMORY.md", "[w](https://x.test/)"),
+        ("`[d](docs/)`", "MEMORY.md", "`[d](docs/)`"),
+    ],
+)
+def test_entry_line_recomputes_a_link_to_a_file_that_is_no_concept(
+    tmp_path, link, here, expected
+):
+    root = write_bundle(tmp_path, {"docs/k.md": "k", "pic.png": "p", "g/z.md": "z"})
+    mapping = {"t.md": "g/t.md"}
+    line = "[T](/t.md) " + link
+    got = move_links.entry_line(line, here, "g/t.md", mapping, str(root))
+    assert got == "[T](t.md) " + expected
+
+
+@pytest.mark.parametrize(
+    ("link", "here", "claim"),
+    [
+        ('[T](t.md "T")', "MEMORY.md", ("g/t.md", "a [T](t.md) b")),
+        ("[T]( /t.md  'T' )", "sub/index.md", ("g/t.md", "a [T](/t.md) b")),
+        ('[R](r.md "R")', "MEMORY.md", ("r2.md", "a [R](r.md) b")),
+        ("[T](t.md)", "MEMORY.md", ("", "")),
+        ('[T](t.md#x "T")', "MEMORY.md", ("", "")),
+        ('[S](s.md "S")', "MEMORY.md", ("", "")),
+        ('[P](p.png "P")', "MEMORY.md", ("", "")),
+        # The destination index already holds the line.
+        ('[T](../t.md "T")', "g/index.md", ("", "")),
+        ('[R](r.md "R")', "index.md", ("", "")),
+    ],
+)
+def test_titled_claim(link, here, claim):
+    line = "a " + link + " b"
+    match = move_links.LINK_RE.search(line)
+    mapping = {"t.md": "g/t.md", "r.md": "r2.md"}
+    assert move_links.titled_claim(line, match, here, mapping) == claim
 
 
 @pytest.mark.parametrize(

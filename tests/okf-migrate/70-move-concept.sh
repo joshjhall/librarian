@@ -1449,17 +1449,18 @@ test_entry_line_matches_python_on_adversarial_shapes() {
         '- `[Thing](/thing.md)` [S](s.md) — its own link in a code span' \
         '- [`S`](s.md) a ` [S](s.md) [Thing](thing.md) — a lone backtick' \
         '- [W](https://x.test/a.md#b) [P](p.png) [Thing](thing.md) — not concepts' \
+        '- [Thing](thing.md) [M](metadata.yml#x "M") [D](./) [U](..) [N](no.yml) `[M](metadata.yml)`' \
         '- [a][b](thing.md) — a reference-style decoy first'; do
         sh_out="$(OKF_MIGRATE_SKILL_DIR="$SKILL_DIR" command bash -c '
             . "$0/moves.sh" 2>/dev/null || true
-            entry_line "$1" "index-golem.md" "sub/thing.md" "$2"
+            entry_line "$1" "index-golem.md" "sub/thing.md" "$2" "$0"
         ' "$SKILL_DIR" "$shape" "$mapping" 2>/dev/null)"
         py_out="$(command python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import moves
 sys.stdout.write(moves.entry_line(
-    sys.argv[2], "index-golem.md", "sub/thing.md", {"thing.md": "sub/thing.md"}))
+    sys.argv[2], "index-golem.md", "sub/thing.md", {"thing.md": "sub/thing.md"}, sys.argv[1]))
 ' "$SKILL_DIR" "$shape" 2>/dev/null)"
         assert_equals "$py_out" "$sh_out" \
             "bash and python localize identically: $shape"
@@ -1469,7 +1470,7 @@ sys.stdout.write(moves.entry_line(
     # pass against two functions that both do nothing.
     sh_out="$(OKF_MIGRATE_SKILL_DIR="$SKILL_DIR" command bash -c '
         . "$0/moves.sh" 2>/dev/null || true
-        entry_line "$1" "index-golem.md" "sub/thing.md" "$2"
+        entry_line "$1" "index-golem.md" "sub/thing.md" "$2" "$0"
     ' "$SKILL_DIR" '- [Thing]( thing.md ) — hook' "$mapping" 2>/dev/null)"
     assert_contains "$sh_out" "](thing.md)" \
         "the padded-target shape is genuinely retargeted, not passed through"

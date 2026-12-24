@@ -223,10 +223,10 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     index may write `./foo.md` or `sub/foo.md` for the same concept, and the
     graph is keyed by basename throughout.
 
-    A `<dir>/index.md` target is the ONE case where the directory survives, kept
-    as `"<dir>/index.md"` so the caller can tell a §8 SUB-INDEX from a concept.
-    Collapsing it to `index.md` like any other target is what made every
-    sub-index read as a dangling pointer (#934).
+    A `<dir>/index.md` target is the ONE case where the directory survives, at any
+    depth, so the caller can tell a §8 SUB-INDEX from a concept. Collapsing it to
+    `index.md` like any other target is what made every sub-index read as a
+    dangling pointer (#934, #1750). A URL names no file here, so it is not one.
     """
     out: list[tuple[str, int]] = []
     for i, line in enumerate(lines, start=1):
@@ -237,7 +237,7 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
             cleaned = target.lstrip("/")
             if cleaned.startswith("./"):
                 cleaned = cleaned[2:]
-            if cleaned.endswith("/index.md") and cleaned.count("/") == 1:
+            if cleaned.endswith("/index.md") and "://" not in cleaned:
                 out.append((cleaned, i))
                 continue
             out.append((target.rsplit("/", 1)[-1], i))

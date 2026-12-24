@@ -345,7 +345,7 @@ fi
 # returned zero files and every transform silently found nothing to do, which
 # reads exactly like a clean bundle. Strip the root prefix first, then judge only
 # what lies beneath it.
-command find "$ROOT" -type f -name '*.md' | command sort >"$WORK/every.all"
+command find "$ROOT" -type f -name '*.md' | LC_ALL=C command sort >"$WORK/every.all"
 : >"$WORK/every"
 while IFS= read -r _p || [ -n "$_p" ]; do
     [ -n "$_p" ] || continue
@@ -429,8 +429,8 @@ KNOWN="$(command tr '\n' ',' <"$WORK/known" | command sed -e 's/,$//' -e 's/,/, 
 
 render_check() {
     local t count files
-    command cut -f1,2 "$WORK/edits" | command sort -u >"$WORK/tf"
-    field 1 "$WORK/edits" | command sort -u >"$WORK/tnames"
+    command cut -f1,2 "$WORK/edits" | LC_ALL=C command sort -u >"$WORK/tf"
+    field 1 "$WORK/edits" | LC_ALL=C command sort -u >"$WORK/tnames"
     while IFS= read -r t || [ -n "$t" ]; do
         [ -n "$t" ] || continue
         # NOT -F here: `^` must stay an anchor. The key is a transform NAME
@@ -457,7 +457,7 @@ render_check() {
 
 render_plan() {
     local t p k l o n note cur=""
-    field 2 "$WORK/edits" | command sort -u >"$WORK/files"
+    field 2 "$WORK/edits" | LC_ALL=C command sort -u >"$WORK/files"
     while IFS= read -r cur || [ -n "$cur" ]; do
         [ -n "$cur" ] || continue
         _shown="$(unpad "$cur")"
@@ -466,7 +466,7 @@ render_plan() {
         # which basic grep would read as a regex escape and fail to match — the
         # file would render a header with no hunks under it. Fixed, not worked
         # around: every match on an encoded field is fixed-string.
-        command grep -F "	:$cur	" "$WORK/edits" | command sort -t"$(command printf '\t')" -k4,4 |
+        command grep -F "	:$cur	" "$WORK/edits" | LC_ALL=C command sort -t"$(command printf '\t')" -k4,4 |
             while IFS="$(command printf '\t')" read -r t p k l o n note; do
                 t="$(unpad "$t")"
                 k="$(unpad "$k")"
@@ -576,7 +576,7 @@ fi
 # dangling, which is the exact failure move-concept exists to prevent.
 command grep -F '	:move	' "$WORK/edits" >"$WORK/moves" 2>/dev/null || :
 command grep -vF '	:move	' "$WORK/edits" >"$WORK/edits.lines" 2>/dev/null || :
-field 2 "$WORK/edits.lines" | command sort -u >"$WORK/targets"
+field 2 "$WORK/edits.lines" | LC_ALL=C command sort -u >"$WORK/targets"
 ROOT_REAL="$(cd "$ROOT" && command pwd -P)"
 
 # PRE-FLIGHT: every MOVE destination is checked before ANY edit is written.
@@ -731,7 +731,7 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     # LEXICAL reverse sort, not -nr: the line field is colon-prefixed (so not
     # numeric) and zero-padded (so lexical order IS numeric order). See
     # emit_edit in transforms.sh for what a tie costs.
-    command sort -t"$(command printf '\t')" -k4,4r "$WORK/group" >"$WORK/group.sorted"
+    LC_ALL=C command sort -t"$(command printf '\t')" -k4,4r "$WORK/group" >"$WORK/group.sorted"
     while IFS="$(command printf '\t')" read -r t p k l o n note || [ -n "$t" ]; do
         [ -n "$t" ] || continue
         k="$(unpad "$k")"
@@ -810,7 +810,7 @@ done <"$WORK/writes"
 # bug. A `git mv` failing for any other reason falls back too — the move is the
 # contract, the history is the bonus.
 if [ -s "$WORK/moves" ]; then
-    command sort -t"$(command printf '\t')" -k5,5 "$WORK/moves" >"$WORK/moves.sorted"
+    LC_ALL=C command sort -t"$(command printf '\t')" -k5,5 "$WORK/moves" >"$WORK/moves.sorted"
     while IFS="$(command printf '\t')" read -r t p k l o n note || [ -n "$t" ]; do
         [ -n "$t" ] || continue
         o="$(unpad "$o")"
