@@ -55,6 +55,9 @@ test_index_rule_with_a_fallback_moves_once() {
         "index:index-golem.md = a/b" "file:*.md = core"
     assert_settles_in_both "golem/t.md" \
         "index:index-golem.md = ./golem" "file:*.md = core"
+    # A directory whose name reads as an option to a tool given the path bare.
+    assert_settles_in_both "-d/t.md" \
+        "index:index-golem.md = -d" "file:*.md = core"
 }
 
 test_own_directory_index_does_not_route_a_concept_out() {
@@ -106,4 +109,27 @@ test_a_placed_concept_stays_without_index_md_configured() {
     # The move writes golem/index.md even when index.md is not a configured name.
     OKF_INDEX_NAMES="index-golem.md" assert_settles_in_both "golem/t.md" \
         "index:index-golem.md = golem" "file:*.md = core"
+}
+
+test_an_unconfigured_index_md_routes_nothing_outside_its_directory() {
+    # index_names omits index.md, so neither file below may route r.md or s.md.
+    local driver drivers="run_sh" root cfg
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.unconfigured.$$"
+    write_taxonomy "$cfg" "index:index.md = core" "file:moves.md = core"
+    for driver in $drivers; do
+        root="$(fresh_bundle "$WORKDIR")"
+        write_concept "$root" "index.md" '- [R](r.md) - h'
+        write_concept "$root" "golem/index.md" '- [S](../s.md) - h'
+        write_concept "$root" "r.md" 'x'
+        write_concept "$root" "s.md" 'x'
+        write_concept "$root" "moves.md" 'x'
+        OKF_INDEX_NAMES="index-golem.md" OKF_MIGRATE_CONFIG_DIR="$cfg" \
+            "$driver" apply "$root" --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        # Proves the taxonomy was live, so the two below are not vacuous.
+        assert_file_exists "$root/core/moves.md" "$driver: the control concept moves"
+        assert_file_exists "$root/r.md" "$driver: a root index.md does not route r.md"
+        assert_file_exists "$root/s.md" "$driver: golem/index.md does not route s.md"
+    done
 }

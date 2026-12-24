@@ -227,7 +227,7 @@ resolve_destination() {
     own_index="${dir:+$dir/index.md}"
     listed=0
     if [ -n "$dir" ] &&
-        command grep -Fx "$(command printf '%s\t%s' "$rel" "$own_index")" "$members" >/dev/null; then
+        command grep -Fx -e "$(command printf '%s\t%s' "$rel" "$own_index")" "$members" >/dev/null; then
         listed=1
     fi
 
@@ -362,7 +362,7 @@ plan_moves() {
         # Planned away here rather than refused at apply time, so the answer is
         # the established collision policy (skip this move, exit 0) and so both
         # runtimes still agree on the exit code.
-        if command grep -Fx "$new_rel" "$taken" >/dev/null 2>&1; then
+        if command grep -Fx -e "$new_rel" "$taken" >/dev/null 2>&1; then
             continue
         fi
         if [ -e "$root/$new_rel" ] || [ -L "$root/$new_rel" ]; then
@@ -648,7 +648,7 @@ EOF
                 # blind to it — same shape as the append-ordering bug above.
                 # An exact match against a PARSED target settles it: prose is
                 # not a link, and neither is a fenced example.
-                command grep -Fx "$base" "$_named" >/dev/null 2>&1 && continue
+                command grep -Fx -e "$base" "$_named" >/dev/null 2>&1 && continue
                 line="$(OKF_K="$new_rel" command awk -F"$(command printf '\t')" \
                     '$1 == ENVIRON["OKF_K"] { sub(/^[^\t]*\t/, ""); print; exit }' "$claimed")"
                 if [ -n "$line" ]; then

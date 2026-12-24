@@ -178,6 +178,7 @@ run_fragment_test test_own_directory_index_does_not_route_a_concept_out "the gen
 run_fragment_test test_the_index_hop_never_relocates_a_concept "an index reaching a concept through its directory index never moves it elsewhere (#1725)"
 run_fragment_test test_an_unlisted_concept_is_not_held "a concept its directory index does not name still follows the later rules (#1725)"
 run_fragment_test test_a_placed_concept_stays_without_index_md_configured "a placed concept stays put when index_names omits index.md (#1725)"
+run_fragment_test test_an_unconfigured_index_md_routes_nothing_outside_its_directory "an index.md index_names omits routes no concept outside its directory (#1725)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"
