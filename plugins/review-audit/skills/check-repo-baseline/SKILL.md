@@ -87,6 +87,10 @@ Silence on these is **not** a pass. Say so in the report when they matter:
   necessity
 - whether a job left out of the merge gate's `needs` is informational or forgotten,
   and which results the gate accepts as success
+- a tool with no checked row in `baseline.tsv`. The guard, scoping and version
+  rules read only the tools that table names
+- pull-request jobs split over several workflows. `needs` cannot cross files, and
+  branch protection, which can require each job, is not in the repo
 - the order of the lint, test and security stages. `needs`, stage lists and separate
   workflows all set one, and a stage may have any name
 - a skip guard inside a CI step. The same `if` or `command -v` may choose an

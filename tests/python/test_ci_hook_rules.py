@@ -123,6 +123,9 @@ def test_some_lists_at_most_five(numbers, text):
         ("set -e; shfmt -d x.sh", True),
         ("(shfmt)", True),
         ("echo shfmt is missing", False),
+        ("@printf 'no; shfmt'", False),
+        ("true || echo shfmt is missing", False),
+        ("echo formatting; shfmt -w x.sh", True),
         ("uvx shfmt -d x.sh", False),
         ("uv run --frozen shfmt -d x.sh", False),
         ("npx --yes -q shfmt -d x.sh", False),
@@ -456,7 +459,9 @@ def test_a_near_gate_is_known_by_name_or_shape(name, near):
 
 
 def test_a_merge_gate_may_read_all_results_as_json():
-    assert scan_workflow(GATE.replace("join(needs.*.result)", "toJSON(needs)")) == []
+    for call in ("toJSON(needs)", "toJson( needs )"):
+        assert scan_workflow(GATE.replace("join(needs.*.result)", call)) == []
+    assert scan_workflow(GATE.replace("always()", "Always( )")) == []
 
 
 def test_only_two_or_more_pull_request_jobs_need_a_gate():
@@ -564,6 +569,40 @@ secret:scan:
     assert bool(found) is fires
 
 
+@pytest.mark.parametrize(
+    ("step", "text"),
+    [
+        ("echo scanning && gitleaks dir .", "reads files and no commits"),
+        ("x=$(echo a) gitleaks dir .", "reads files and no commits"),
+        ("echo start; gitleaks detect --log-opts=-1", "only the last commit"),
+    ],
+)
+def test_a_message_before_a_scan_does_not_hide_it(step, text):
+    assert text in only(scan_workflow(secret_job("push", "0", step)))[1]
+
+
+def test_a_printed_scan_is_not_one():
+    assert scan_workflow(secret_job("push", "0", "echo gitleaks dir .")) == []
+
+
+@pytest.mark.parametrize(
+    ("guard", "fires"),
+    [
+        ("[ ! -x bin/x.sh ]", True),
+        ("! test -f ./bin/x.sh", True),
+        ("[[ ! -e 'bin/x.sh' ]]", True),
+        ("! command -v bin/x.sh", True),
+        ("bin/x.sh", False),  # it runs, and its answer decides
+        ("bash -e bin/x.sh --docs-only", False),
+    ],
+)
+def test_only_a_presence_test_of_a_script_is_needless(guard, fires):
+    text = HOOK.replace('"! command -v shfmt"', f'"{guard}"')
+    text = text.replace("run: shfmt", "run: command -v shfmt && shfmt")
+    found = scan_hook(text, frozenset({"bin/x.sh"}))
+    assert ["in-repo script" in row[2] for row in found] == ([True] if fires else [])
+
+
 def test_a_step_name_is_not_a_scan():
     text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
     text += "\n        name: Run gitleaks detect"
@@ -605,6 +644,14 @@ def test_a_github_job_image_needs_an_exact_version(job, fires):
 def test_a_gitlab_image_needs_an_exact_version(text, fires):
     found = scan(gitlab={".gitlab-ci.yml": text.splitlines()})
     assert ["CI image(s)" in row[2] for row in found] == ([True] if fires else [])
+
+
+@pytest.mark.parametrize("fill", ["x", "é"])
+def test_a_line_is_cut_at_the_same_byte_as_in_bash(fill):
+    pad = fill * (rules.MAX_LINE // len(fill.encode()) - 20)
+    kept, lost = f"{pad} shfmt 3.14.1", f"{pad}{fill * 20} shfmt 3.14.1"
+    assert len(scan(tools=[SHFMT], versioned={"a": [kept, kept]})) == 1
+    assert scan(tools=[SHFMT], versioned={"a": [lost, lost]}) == []
 
 
 @pytest.mark.parametrize(
@@ -651,6 +698,9 @@ def test_a_gitlab_job_may_set_or_inherit_its_depth(extra, fires):
         ("run: printf 'security scan'", True),
         ("run: echo start; gitleaks detect", False),
         ('run: "echo start; gitleaks detect"', False),
+        ("run: echo don't scan security", True),
+        ("run: echo $(date) no security scan", True),
+        ("run: echo don't scan; gitleaks detect", False),
         ('run: echo "a; b" && gitleaks detect', False),
         ("name: security scan", False),
         ("- template: Jobs/SAST.gitlab-ci.yml", False),
@@ -658,6 +708,7 @@ def test_a_gitlab_job_may_set_or_inherit_its_depth(extra, fires):
         ("- template: Jobs/Dependency-Scanning.gitlab-ci.yml", False),
         ("- template: Jobs/Container-Scanning.gitlab-ci.yml", False),
         ("- template: DAST.gitlab-ci.yml", False),
+        ("- component: gitlab.com/components/dast/x@5.1", False),
         ("- template: API-Security.gitlab-ci.yml", False),
         ("- component: gitlab.com/components/container-scanning/x@5.1", False),
     ],

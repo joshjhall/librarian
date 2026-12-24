@@ -87,6 +87,11 @@ fixture guard-in-repo-script "$GUARD"
 hook tests 's/^      run:/      skip: [{run: "[ ! -x tests\/run.sh ]"}]\
       run:/'
 
+# A script that is run to decide is not tested for presence.
+fixture guard-condition-script ""
+hook tests 's/^      run:/      skip: [{run: "bash -e tests\/run.sh --docs-only"}]\
+      run:/'
+
 fixture guard-git "$GUARD"
 hook check-merge-conflict 's/^      run:/      skip: [{run: "! command -v git"}]\
       run:/'
@@ -196,6 +201,17 @@ printf 'fallback:\n    uvx ruff@0.16.10 check .\n' >>justfile
 fixture version-after-a-tab "duplicated-tool-version .tool-versions MEDIUM"
 printf 'shfmt\t3.14.1\n' >.tool-versions
 
+# A line is read up to byte 2000 in both runtimes, whatever its characters.
+long_line() { command awk -v c="$1" -v n="$2" 'BEGIN { while (i++ < n) s = s c; print "x := " s " shfmt 3.14.1" }'; }
+for how in 'x 1900' 'é 950'; do
+    fixture "version-in-long-line-${how##* }" "duplicated-tool-version justfile MEDIUM"
+    long_line "${how% *}" "${how#* }" >>justfile
+done
+for how in 'x 2100' 'é 1050'; do
+    fixture "version-past-line-cap-${how##* }" ""
+    long_line "${how% *}" "${how#* }" >>justfile
+done
+
 fixture version-not-a-copy ""
 printf '# shfmt 3.14.1 is pinned in tools.versions\nenv:\n  NODE_VERSION: "22.11.0"\n  SHFMT_VERSION: from-pin\n' >>"$CI"
 
@@ -279,7 +295,7 @@ job merge-gate '/always/d'
 edit "$CI" 's/RESULTS: .*/RESULTS: ok/'
 
 fixture gate-reads-json ""
-edit "$CI" 's/RESULTS: .*/RESULTS: ${{ toJSON(needs) }}/'
+edit "$CI" 's/RESULTS: .*/RESULTS: ${{ toJson( needs ) }}/' 's/always\(\)/Always()/'
 
 fixture gate-depends-on-nothing "$GATE"
 job merge-gate '/needs: \[/d'
@@ -383,6 +399,12 @@ edit "$CI" "s/^  security:/  security:\\
 fixture secret-action "$SECRET"
 printf '  leaks:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n      - uses: gitleaks/gitleaks-action@%s # v2.3.9\n' "$SHA" "$SHA" >>"$CI"
 
+# Two steps that print, then scan files only; the first job just prints.
+for how in "x=\$(echo 'a; b') gitleaks dir ." "echo 'a; b' && gitleaks dir ."; do
+    fixture "secret-after-a-message-${how%%[= ]*}" "$SECRET"
+    printf '  words:\n    steps:\n      - run: echo gitleaks dir .\n  leaks:\n    steps:\n      - run: %s\n' "$how" >>"$CI"
+done
+
 gitlab_fixture secret-gitlab-shallow "partial-secret-scan .gitlab-ci.yml MEDIUM"
 edit .gitlab-ci.yml '/GIT_DEPTH/d'
 
@@ -423,6 +445,7 @@ missing-ci-check $CI MEDIUM"
 command cp "$FX/security-absent/$CI" "$CI"
 without gitleaks bin/install-tools.sh
 printf '      - run: docker run --security-opt seccomp=unconfined img\n      - run: echo "TODO security scan"\n      - run: printf "lint; security"\n' >>"$CI"
+printf "      - run: echo 'lint; security' \$(date) don't scan security\n" >>"$CI"
 
 # The same message in a script that CI runs.
 fixture security-word-in-script "missing-ci-config $CI HIGH
@@ -434,7 +457,7 @@ printf 'true; echo no security scan yet\n' >>tests/run.sh
 fixture security-other-tool "missing-ci-check $CI MEDIUM"
 command cp "$FX/security-absent/$CI" "$CI"
 without gitleaks bin/install-tools.sh
-printf '      - run: trivy fs .\n' >>"$CI"
+printf "      - run: echo 'a; b' && trivy fs .\n" >>"$CI"
 
 for how in SAST Secret-Detection Dependency-Scanning Container-Scanning DAST; do
     gitlab_fixture "security-gitlab-$how" "missing-ci-check .gitlab-ci.yml MEDIUM"

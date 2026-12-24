@@ -86,6 +86,21 @@ MAX_SETTING = 1000
 _ANCHOR = re.compile(r"^&[A-Za-z0-9_-]+ *")
 
 
+def _cut(text: str, size: int) -> str:
+    """The first SIZE bytes, the unit the bash twin counts in."""
+    if len(text) * 4 <= size or (text.isascii() and len(text) <= size):
+        return text
+    return text[:size].encode("utf-8")[:size].decode("utf-8", "ignore")
+
+
+# A printed message, up to the next command or the end of its `$(...)`.
+_MESSAGE = (
+    "(^|[^A-Za-z0-9_-])(echo|printf) "
+    """([$][(][^()]*[)]|[^;&|()"']|"[^"]*"|'[^']*')*(["'][^;&|()]*)?"""
+)
+_PRINTS = re.compile(_MESSAGE)
+
+
 def _unquote(value: str) -> str:
     if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
         quote, value = value[0], value[1:-1]
@@ -107,7 +122,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
         start, path, head = out[-1] if out else (0, "", "")
         if path == last and head.endswith("\\") and joined < MAX_JOINED:
             joined_text = f"{head[:-1].rstrip(' ')} {value}"
-            out[-1] = (start, last, joined_text[:MAX_LINE])
+            out[-1] = (start, last, _cut(joined_text, MAX_LINE))
             joined += 1
             return
         out.append((number, last, value))
@@ -123,7 +138,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
 
     for number, line in enumerate(lines, 1):
         dashes = 0
-        line = line[:MAX_LINE].replace("\t", " ").rstrip(" ")
+        line = _cut(line, MAX_LINE).replace("\t", " ").rstrip(" ")
         text = line.lstrip(" ")
         indent = len(line) - len(text)
         if not text:
@@ -141,13 +156,13 @@ def flatten(lines: Iterable[str]) -> list[Row]:
             parent = pop(indent, True)
             index = counts.get(parent, 0)
             counts[parent] = index + 1
-            last = f"{parent}{index}"[:MAX_PATH]
+            last = _cut(f"{parent}{index}", MAX_PATH)
             stack.append((indent, True, last))
             holder, indent = indent, indent + m.end()
             text, fresh = text[m.end() :], True
         if m := _KEY.match(text):
-            key = _unquote(m.group(1).rstrip(" ")).replace("/", "_")[:MAX_KEY]
-            last = (pop(indent, False) + key)[:MAX_PATH]
+            key = _cut(_unquote(m.group(1).rstrip(" ")).replace("/", "_"), MAX_KEY)
+            last = _cut(pop(indent, False) + key, MAX_PATH)
             stack.append((indent, False, last))
             holder, text, fresh = indent, text[m.end() :].lstrip(" "), True
         text = _ANCHOR.sub("", text)
@@ -172,7 +187,6 @@ _ENTRY = re.compile(
 # An entry may be named `glob` or `run`; a mark keeps its name from reading as one.
 _NAMED = re.compile("^([a-z-]+/(commands|scripts)/)")
 _ATTR = re.compile(r"/(skip|only|glob|files|file_types|stage_fixed)(/|$)")
-_SPEAKS = re.compile(r"^@?(command +)?(echo|printf) ")
 # Words whose argument is not a tool this line itself runs: another runner that
 # fetches or finds the tool, and a probe for it.
 _INDIRECT = re.compile(
@@ -186,7 +200,12 @@ _GUARD = re.compile(r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) |version")
 _REDIRECT = re.compile(r"[0-9&]?>(&[0-9]| *[^ ;&|]+)")
 _SKIPS_PRESENT = re.compile(r"^(command +-v|which|type|hash) +[^;&|]*$")
 _ONLY_ABSENT = re.compile(r"^! *(command +-v|which|type|hash) +[^;&|]*$")
-_SCRIPT = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs)")
+# A script whose presence is tested; one that is run instead decides by itself.
+_SCRIPT = re.compile(
+    r"((^|[ ;&|(!])(test|\[\[?) +(! +)?-[efrsx]"
+    r"|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash))"
+    r""" +["']?([.]/)?([A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs))"""
+)
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
 STAGES = "pre-commit commit-msg pre-push".split()
@@ -228,15 +247,13 @@ def attributes(rows: list[Row]) -> list[tuple[int, str, str, str]]:
                 value = re.sub(r"""["'} \]]*$""", "", value)
         elif not value or "/" in rest:
             continue
-        out.append((number, path[: m.start()], key, value[:MAX_SETTING]))
+        out.append((number, path[: m.start()], key, _cut(value, MAX_SETTING)))
     return out
 
 
 def invokes(line: str, pattern: str) -> bool:
     """LINE runs PATTERN itself: in command position, not printed, not probed."""
-    if _SPEAKS.match(line):
-        return False
-    line = _INDIRECT.sub(" ", line)
+    line = _INDIRECT.sub(" ", _PRINTS.sub(" ", line))
     return bool(re.search(f"(^|[ ;&|({{])({pattern})([ ;&|)]|$)", line))
 
 
@@ -304,10 +321,7 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
             inverted.append(number)
         if any(core_part(m.group(0), inp.tracked) for m in _PROBE.finditer(value)):
             needless.append(number)
-        elif any(
-            re.sub("^[.]/", "", m.group(0)) in inp.tracked
-            for m in _SCRIPT.finditer(value)
-        ):
+        elif any(m.group(8) in inp.tracked for m in _SCRIPT.finditer(value)):
             needless.append(number)
     if inverted:
         emit(
@@ -377,7 +391,7 @@ def scan_versions(inp: Inputs, emit: Emit) -> None:
             (path, number)
             for path, lines in inp.versioned.items()
             for number, line in enumerate(
-                (ln[:MAX_LINE].replace("\t", " ") for ln in lines), 1
+                (_cut(ln, MAX_LINE).replace("\t", " ") for ln in lines), 1
             )
             if rx.search(line.lower())
             or (
@@ -426,10 +440,7 @@ _LAST_COMMIT = re.compile(
 )
 # Text that says "security" and scans nothing: a token permission, an option of
 # another tool (`docker run --security-opt`), a printed message.
-_NOT_A_SCAN = re.compile(
-    "security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) "
-    """([^;&|"']|"[^"]*"|'[^']*')*(["'][^;&|]*)?"""
-)
+_NOT_A_SCAN = re.compile("security-events *:|--security[a-z-]*|" + _MESSAGE)
 # A branch that can choose the scan's range: it names a commit, and `|| true` or
 # its like does not choose anything.
 _DECIDES = re.compile(r"(^|[ ;&|])(if|case) |:-|:[+]|[|][|]")
@@ -444,7 +455,9 @@ _RANGE_WORD = re.compile(
 _GATE_NAME = re.compile(
     "^gate$|(merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass)|required-checks"
 )
-_NEEDS_RESULT = re.compile(r"needs[^ ]*result|toJSON[(]needs[)]")
+# Matched in lower case: GitHub reads function names in any.
+_NEEDS_RESULT = re.compile(r"needs[^ ]*result|tojson *[(] *needs *[)]")
+_ALWAYS = re.compile(r"always *[(] *[)]")
 _NOT_JOBS = (
     "stages default variables include workflow image services cache before_script"
     " after_script spec"
@@ -490,8 +503,8 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
         if inner.split("/")[-1] == "name":
             continue  # a label, whatever command it quotes
         job.needs |= inner.split("/")[0] == "needs"
-        job.always |= inner == "if" and "always()" in value
-        job.result |= bool(_NEEDS_RESULT.search(value))
+        job.always |= inner == "if" and bool(_ALWAYS.search(value.lower()))
+        job.result |= bool(_NEEDS_RESULT.search(value.lower()))
         choice = _GIVES_UP.sub(" ", value)
         job.decides |= bool(
             _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
@@ -510,8 +523,9 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
         job.deep |= inner == "variables" and bool(
             re.search(r"""GIT_DEPTH: *["']?0""", value)
         )
-        if _GITLEAKS.search(value) and not _SPEAKS.match(value):
-            job.scans.append(value)
+        run = _PRINTS.sub(" ", value)
+        if _GITLEAKS.search(run):
+            job.scans.append(run)
     return jobs
 
 

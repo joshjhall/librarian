@@ -101,7 +101,11 @@ RULES_AWK='
     function some(list) {
         return (size[list] == 1 ? "line " : "lines ") nums[list] (size[list] > 5 ? ", ..." : "")
     }
-    function says(line) { return line ~ /^@?(command +)?(echo|printf) / }
+    # LINE with each printed message gone, up to the next command or the end of its $(...).
+    function unsaid(line) {
+        gsub(/(^|[^A-Za-z0-9_-])(echo|printf) ([$][(][^()]*[)]|[^;&|()"\047]|"[^"]*"|\047[^\047]*\047)*(["\047][^;&|()]*)?/, " ", line)
+        return line
+    }
     function out(file, category, evidence) { print file "\t" category "\t" evidence "\tMEDIUM" }
 '
 
@@ -112,7 +116,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
         printf '%s\n' "$HOOKS" | flatten
     } | HOOK_FILE="$HOOK_FILE" command awk -F '\t' "$RULES_AWK"'
         function invokes(line, rx) {
-            if (says(line)) return 0
+            line = unsaid(line)
             gsub(/(^|[ ;&|({!])(just|make|uvx|npx|bunx|pipx run|uv run|poetry run|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+/, " ", line)
             return line ~ ("(^|[ ;&|({])(" rx ")([ ;&|)]|$)")
         }
@@ -141,9 +145,11 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
                 if (core_part(name)) return 1
             }
             rest = text
-            while (match(rest, /[A-Za-z0-9_.\/-]+[.](sh|bash|py|js|mjs)/)) {
+            # A script whose presence is tested; one that is run instead decides by itself.
+            while (match(rest, /((^|[ ;&|(!])(test|\[\[?) +(! +)?-[efrsx]|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash)) +["\047]?[A-Za-z0-9_.\/-]+[.](sh|bash|py|js|mjs)/)) {
                 name = substr(rest, RSTART, RLENGTH)
                 rest = substr(rest, RSTART + RLENGTH)
+                sub(/.*[ "\047]/, "", name)
                 sub(/^[.]\//, "", name)
                 if (name in tracked) return 1
             }
@@ -360,7 +366,7 @@ EOT
                 if (index(value, "{") != 1) images(value)
             }
         }
-        function job(    n, part, name, inner, head, choice) {
+        function job(    n, part, name, inner, head, choice, run) {
             n = split(where, part, "/")
             if (gitlab) {
                 if (part[1] ~ /^(stages|default|variables|include|workflow|image|services|cache|before_script|after_script|spec)$/) return
@@ -377,8 +383,8 @@ EOT
             if (name ~ /^gate$|(merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass)|required-checks/) named[name] = 1
             if (inner ~ /(^|\/)name$/) return # a label, whatever command it quotes
             if (head == "needs") needs[name] = 1
-            if (inner == "if" && index(value, "always()")) always[name] = 1
-            if (value ~ /needs[^ ]*result|toJSON[(]needs[)]/) result[name] = 1
+            if (inner == "if" && tolower(value) ~ /always *[(] *[)]/) always[name] = 1
+            if (tolower(value) ~ /needs[^ ]*result|tojson *[(] *needs *[)]/) result[name] = 1
             choice = value
             gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|"\047]([^;&|"\047]|"[^"]*"|\047[^\047]*\047)*|$)/, " ", choice)
             if (choice ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/ &&
@@ -391,11 +397,12 @@ EOT
             if ((inner ~ /\/fetch-depth$/ && value == "0") || (inner ~ /\/with$/ && value ~ /fetch-depth: *["\047]?0/) ||
                 index(value, "--unshallow") || inner == "extends" || (inner == "variables/GIT_DEPTH" && value == "0") ||
                 (inner == "variables" && value ~ /GIT_DEPTH: *["\047]?0/)) deep[name] = 1
-            if (value ~ ("(^|[ ;&|(/])gitleaks +" flags "(detect|git|dir|directory|file|protect)( |$)") && !says(value)) {
+            run = unsaid(value)
+            if (run ~ ("(^|[ ;&|(/])gitleaks +" flags "(detect|git|dir|directory|file|protect)( |$)")) {
                 scans[name]++
-                if (value ~ ("gitleaks +" flags "(dir|directory|file|protect)( |$)|--no-git|--staged")) tree[name]++
-                else if (index(value, "..")) ranged[name]++
-                if (value ~ /HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["\047]?-(n *)?1(["\047 ]|$)/) newest[name] = 1
+                if (run ~ ("gitleaks +" flags "(dir|directory|file|protect)( |$)|--no-git|--staged")) tree[name]++
+                else if (index(run, "..")) ranged[name]++
+                if (run ~ /HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["\047]?-(n *)?1(["\047 ]|$)/) newest[name] = 1
             }
         }
         function triggers(event) {
@@ -480,7 +487,7 @@ emit_rows() { # stdin: file, category, evidence, certainty
 # Text that says "security" and scans nothing: a token permission, an option of
 # another tool (`docker run --security-opt`), a printed message.
 drop_non_scans() {
-    command sed -E "s/security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) ([^;&|\"']|\"[^\"]*\"|'[^']*')*([\"'][^;&|]*)?/ /g"
+    command sed -E "s/security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) ([$][(][^()]*[)]|[^;&|()\"']|\"[^\"]*\"|'[^']*')*([\"'][^;&|()]*)?/ /g"
 }
 
 scan_ci_hooks() {
