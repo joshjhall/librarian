@@ -73,6 +73,12 @@ MARKER='lint-allow-shared-tmp-body:'
 # a space is prose closing a quoted "/tmp/".
 NAME_START="([[:alnum:]_.{\$<%-]|[\"'][[:alnum:]_{\$<%])"
 SCRATCH_PATTERN="(^|[^[:alnum:]_.}/~*)]|[[:space:]]-[[:alpha:]]|file://)((/var)?/tmp|/dev/shm)/${NAME_START}|\\\$(TMPDIR|\\{TMPDIR[^}]*\\})[\"']?/${NAME_START}"
+# A /tmp continuing a quoted or placeholder root (`"$ROOT"/tmp/x`, `<repo>/tmp/x`)
+# is contained too, but one character of left boundary cannot tell it from
+# `"/tmp/x"` or `>/tmp/x`, so it is dropped before the match. The quoted part
+# must end in a name character, or the `","` of `["a","/tmp/x"]` would count.
+# The price: a spaceless `<in>/tmp/out` redirect pair reads as a placeholder.
+CONTAINED_SED="s#(\"[^\"[:space:]]*[[:alnum:]_}]\"|'[^'[:space:]]*[[:alnum:]_}]'|<[^<>[:space:]]+>)(/var)?/tmp/#\\1/#g"
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
 SCRATCH_MARKER='lint-allow-shared-tmp:'
@@ -115,10 +121,11 @@ while IFS= read -r md; do
         case "$hit" in
             *"$SCRATCH_MARKER"*) continue ;;
         esac
-        # Drop mktemp templates, then ask whether a fixed name is still there.
-        fixed="$hit"
+        # Drop contained paths and mktemp templates, then ask whether a fixed
+        # name is still there.
+        fixed="$(command printf '%s\n' "$hit" | command sed -E "$CONTAINED_SED")"
         case "$hit" in
-            *mktemp*) fixed="$(command printf '%s\n' "$hit" | command sed -E "$TEMPLATE_SED")" ;;
+            *mktemp*) fixed="$(command printf '%s\n' "$fixed" | command sed -E "$TEMPLATE_SED")" ;;
         esac
         if has "$SCRATCH_PATTERN" "$fixed"; then
             SCRATCH_HITS="${SCRATCH_HITS}    ${md#"$SCAN_ROOT"/}:${hit}
