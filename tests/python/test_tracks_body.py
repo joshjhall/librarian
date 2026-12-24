@@ -151,11 +151,38 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "-\ta\n\n\t```\n\t{}\n\t```",
     ],
 )
-def test_marks_in_a_fenced_block_are_not_emphasis(fenced):
-    body = fenced.format("**Follow-up of** #5")
+@pytest.mark.parametrize("mark", ["", "**"])
+def test_a_phrase_in_a_fenced_block_is_not_read(fenced, mark):
+    body = fenced.format(f"{mark}Follow-up of{mark} #5")
     assert tb.body_source(body) is None
-    assert tb.body_source(f"{body}\n**Refs** #6") == 6
-    assert tb.body_deps(fenced.format("**Blocked by** #5")) == set()
+    assert tb.body_source(f"{body}\nRefs #6") == 6
+    body = fenced.format(f"{mark}Blocked by{mark} #5")
+    assert tb.body_deps(body) == set()
+    assert tb.body_deps(f"{body}\nBlocked by #6") == {6}
+
+
+@pytest.mark.parametrize("span", ["`{}`", "``{} ` x``", "`a\n{}`", "**`{}`**"])
+def test_a_phrase_in_a_code_span_is_not_read(span):
+    assert tb.body_source(span.format("Follow-up of #5")) is None
+    assert tb.body_source(span.format("Follow-up of #5") + " Refs #6") == 6
+    assert tb.body_deps(span.format("Blocked by #5")) == set()
+    assert tb.body_deps(span.format("Blocked by #5") + " Blocked by #6") == {6}
+
+
+@pytest.mark.parametrize(
+    "before", ["a ` stray\n\n", "a ` stray ", "```\na\n\n", "~~~\n", r"\` a "]
+)
+def test_stray_code_marks_hide_no_plain_phrase(before):
+    assert tb.body_source(f"{before}Follow-up of #5\n\nsee `x`") == 5
+    assert tb.body_deps(f"{before}Blocked by #5\n\nsee `x`") == {5}
+
+
+def test_code_beside_a_phrase_does_not_change_it():
+    assert tb.body_source("Found while running `a b` for #5") == 5
+    assert tb.body_source("Found in `x.py`, not #5") is None
+    assert tb.body_source("Found in `#5`") is None
+    assert tb.body_deps("Blocked by #1, `#2`, #3") == {1}
+    assert tb.body_deps("Blocked by:\n- #1\n```\nx\n```\n- #2") == {1}
 
 
 @pytest.mark.parametrize(

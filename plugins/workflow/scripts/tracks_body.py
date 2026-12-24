@@ -26,13 +26,13 @@ _CONTAINER = re.compile(r" *(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| |(?=\r?
 # Deeper nesting than this is read as text, so that one long line stays cheap.
 _MAX_DEPTH = 20
 _FENCE = re.compile(r"`{3,}(?=[^`]*$)|~{3,}")
-# Emphasis marks. `_unmarked` removes them first, so no `_DEP*` or `_SOURCE` pattern
+# Emphasis marks. `_prose` removes them first, so no `_DEP*` or `_SOURCE` pattern
 # handles them. `keep` stays: an escaped backtick or backslash, so that it opens no
-# code span; a code span; a line of marks alone, which is a rule (`***`) and ends a
-# list; or a `* ` bullet. An underscore inside a word stays too.
+# code span; a line of marks alone, which is a rule (`***`) and ends a list; or a `* `
+# bullet. An underscore inside a word stays too. `code` is a code span.
 _EMPHASIS = re.compile(
-    r"(?P<keep>\\[\\`]|(?<!`)(?P<ticks>`+)(?!`)(?s:.+?)(?<!`)(?P=ticks)(?!`)"
-    r"|^[ \t]*[*_][*_ \t]*(?=\r?$)|^[ \t]*\*(?=[ \t]))"
+    r"(?P<keep>\\[\\`]|^[ \t]*[*_][*_ \t]*(?=\r?$)|^[ \t]*\*(?=[ \t]))"
+    r"|(?P<code>(?<!`)(?P<ticks>`+)(?!`)(?s:.+?)(?<!`)(?P=ticks)(?!`))"
     r"|\*+|(?<!_)_+\b|\b_+",
     re.M,
 )
@@ -167,22 +167,34 @@ def _blocks(body: str) -> list[str]:
     return blocks
 
 
-def _unmarked(body: str) -> str:
-    """The body with a space in place of each run of emphasis marks outside code."""
+def _masked(code: str) -> str:
+    """Code with nothing left to read as a phrase or a reference."""
+    # Not removed: a fenced block still ends a list, and a span still takes up room.
+    return re.sub(r"[\w#]", "`", code)
+
+
+def _plain(mark: re.Match[str]) -> str:
     # A space, not nothing: `word**Blocked by` must not become one word.
+    return _masked(mark["code"]) if mark["code"] else mark["keep"] or " "
+
+
+def _prose(body: str) -> str:
+    """The body with its code masked and a space in place of each run of emphasis marks.
+
+    Code is a fenced block or a backtick span. Text indented as code, or inside a
+    `<pre>` or `<code>` tag, is still read as prose.
+    """
     return "".join(
-        text
+        _masked(text)
         if is_fenced
-        else "".join(
-            _EMPHASIS.sub(lambda m: m["keep"] or " ", block) for block in _blocks(text)
-        )
+        else "".join(_EMPHASIS.sub(_plain, block) for block in _blocks(text))
         for is_fenced, text in _sections(body)
     )
 
 
 def body_deps(body: str) -> frozenset[int]:
     """Issues named after "Blocked by" or "Depends on", inline or as a list."""
-    body = _unmarked(body)
+    body = _prose(body)
     found: set[int] = set()
     listed = 0  # where the last list ended; a phrase before it is inside that list
     for phrase in _DEP.finditer(body):
@@ -213,7 +225,7 @@ def body_deps(body: str) -> frozenset[int]:
 def body_source(body: str) -> int | None:
     """The issue or PR this one came from, by the clearest phrase that names one."""
     # `cross*refs* #5` is one word, not `Refs #5`. An underscore keeps it one.
-    body = _unmarked(_STAR_IN_WORD.sub("_", body))
+    body = _prose(_STAR_IN_WORD.sub("_", body))
     for pattern in _SOURCE:
         match = pattern.search(body)
         if match:
