@@ -443,6 +443,16 @@ test_renamed_file_keeps_its_growth_signal() {
     assert_parity
     assert_contains "$SCAN_OUT" "pushed it over" \
         "a rename from a name holding braces resolves to its post-rename path"
+
+    # Both at once: braces in a parent directory and on each side of the segment.
+    command mkdir -p "$WORKDIR/b{c}"
+    command cp "$OVER_FILE" "$WORKDIR/b{c}/w{2}.py"
+    command printf '%s\n' "$WORKDIR/b{c}/w{2}.py" >"$WORKDIR/brace-list.txt"
+    command printf '600\t0\t%s/b{c}/{v{1}.py => w{2}.py}\n' "$WORKDIR" >"$numstat"
+    run_scan "$WORKDIR/brace-list.txt" "$numstat"
+    assert_parity
+    assert_contains "$SCAN_OUT" "pushed it over" \
+        "a segment rename between names holding braces resolves to its post-rename path"
 }
 
 # --- AC5: the OTHER decline reasons ------------------------------------------

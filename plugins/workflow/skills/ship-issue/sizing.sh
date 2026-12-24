@@ -306,15 +306,25 @@ added_for() {
     # holding a literal `\t` would stop matching its own row (#1639).
     AWK_WANT="$1" LC_ALL=C command awk -F'\t' '
         BEGIN { want = ENVIRON["AWK_WANT"] }
+        # Position of the first brace, scanning from i by step, that has no
+        # partner before it on that side; 0 if none.
+        function unpaired(s, brace, partner, i, step,   depth, ch) {
+            for (; i >= 1 && i <= length(s); i += step) {
+                ch = substr(s, i, 1)
+                if (ch == partner) depth++
+                else if (ch == brace && depth-- == 0) return i
+            }
+            return 0
+        }
         function post_rename(f,   arrow, before, after, ob, cb, side) {
             arrow = index(f, "=>")
             if (arrow == 0) return f
             before = substr(f, 1, arrow - 1)
             after = substr(f, arrow + 2)
-            # Braces are the rename form only when they enclose the arrow; a
-            # filename may hold its own (a{b}.py => c.py).
-            ob = match(before, /[{][^{}]*$/)
-            cb = index(after, "}")
+            # The braces of the rename are the pair the arrow splits, so each is
+            # unpaired on its side; a filename may hold balanced ones.
+            ob = unpaired(before, "{", "}", length(before), -1)
+            cb = unpaired(after, "}", "{", 1, 1)
             if (ob > 0 && cb > 0) {
                 side = substr(after, 1, cb - 1)
                 gsub(/^[ \t]+|[ \t]+$/, "", side)

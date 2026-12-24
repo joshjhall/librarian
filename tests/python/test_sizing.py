@@ -219,6 +219,10 @@ def test_cohesive_limit_is_configurable(monkeypatch, limit, expected):
         ("a{b}.py => c{d}.py", "c{d}.py"),
         ("a.py => {b}.py", "{b}.py"),
         ("a{b}/{x => y}/f.py", "a{b}/y/f.py"),
+        ("a/{x{1}.py => y.py}", "a/y.py"),
+        ("a/{z.py => w{2}.py}", "a/w{2}.py"),
+        ("{d}/g.py => h/{i}", "h/{i}"),
+        ("{e}.py => {j}.py", "{j}.py"),
     ],
 )
 def test_numstat_path(field, expected):

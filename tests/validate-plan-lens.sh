@@ -625,6 +625,16 @@ test_plan_lens_brace_rename_shape() {
     assert_plan_parity
     assert_contains "$PLAN_OUT" "size-headroom" \
         "a rename from a name holding braces resolves to its post-rename path"
+
+    # Both at once: braces in a parent directory and on each side of the segment.
+    command mkdir -p "$WORKDIR/b{c}"
+    command cp "$NEAR_FILE" "$WORKDIR/b{c}/w{2}.py"
+    command printf '%s\n' "$WORKDIR/b{c}/w{2}.py" >"$WORKDIR/brace-list.txt"
+    command printf '200\t0\t%s/b{c}/{v{1}.py => w{2}.py}\n' "$WORKDIR" >"$est"
+    run_plan "$WORKDIR/brace-list.txt" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "size-headroom" \
+        "a segment rename between names holding braces resolves to its post-rename path"
 }
 
 run_test test_plan_lens_headroom_fires_on_projection "#756 AC2: an under-budget file whose projection crosses emits size-headroom"

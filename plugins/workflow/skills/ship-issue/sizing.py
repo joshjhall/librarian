@@ -220,6 +220,19 @@ def decline_reason(path: str, lines: list[str], m: dict) -> str:
     return "no low-coupling seam found — units are mutually referential"
 
 
+def unpaired_brace(text: str, brace: str, partner: str) -> int:
+    """Index of the first `brace` with no `partner` before it, or -1."""
+    depth = 0
+    for i, char in enumerate(text):
+        if char == partner:
+            depth += 1
+        elif char == brace:
+            if depth == 0:
+                return i
+            depth -= 1
+    return -1
+
+
 def numstat_path(field: str) -> str:
     """The POST-rename path from a `git diff --numstat` path field.
 
@@ -239,14 +252,18 @@ def numstat_path(field: str) -> str:
     if "=>" not in field:
         return field
     before, after = field.split("=>", 1)
-    # Braces are the rename form only when they enclose the arrow; a filename may
-    # hold its own (`a{b}.py => c.py`, `a{b}/{x => y}/f.py`).
-    start = before.rfind("{")
-    if start > before.rfind("}") and "}" in after:
-        new, rest = after.split("}", 1)
+    # The rename's own braces are the pair the arrow splits, so each is unpaired
+    # on its side. A filename may hold balanced ones (`a/{x{1}.py => y.py}`). One
+    # holding a lone brace is ambiguous in git's output and is not resolved.
+    from_end = unpaired_brace(before[::-1], "{", "}")
+    end = unpaired_brace(after, "}", "{")
+    if from_end != -1 and end != -1:
+        start = len(before) - 1 - from_end
         # An empty side means the segment was dropped entirely
         # (`a/{x => }/f.py`), which collapses the duplicated separator.
-        return (before[:start] + new.strip() + rest).replace("//", "/")
+        return (before[:start] + after[:end].strip() + after[end + 1 :]).replace(
+            "//", "/"
+        )
     return after.strip()
 
 
