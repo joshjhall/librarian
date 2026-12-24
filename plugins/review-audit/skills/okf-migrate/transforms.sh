@@ -341,6 +341,9 @@ infer_type() {
         source="${source%"${source##*[![:space:]]}"}"
         target="${target#"${target%%[![:space:]]*}"}"
         case "$source" in *:*) ;; *) continue ;; esac
+        # An empty target names no type, so the rule is skipped and a later rule
+        # may still match, as in the python twin's parse_type_rules (#1726).
+        [ -n "$target" ] || continue
         pattern="${source#*:}"
         source="${source%%:*}"
 

@@ -236,6 +236,10 @@ def parse_type_rules(raw: list[str]) -> list[tuple[str, str, str]]:
         if "=" not in item or ":" not in item.split("=", 1)[0]:
             continue
         left, right = item.split("=", 1)
+        # An empty target names no type. Kept, it wrote `type: ` with no value and
+        # planned the same edit again on every run (#1726).
+        if not right.strip():
+            continue
         source, pattern = left.split(":", 1)
         out.append((source.strip(), pattern.strip(), right.strip()))
     return out

@@ -157,6 +157,51 @@ Body.'
     assert_equals "$py_rc" "$sh_rc" "bash agrees on the ambiguity code"
 }
 
+# type_rules_config RULE... — a config dir whose type_inference.rules is exactly
+# RULE..., everything else shipped.
+type_rules_config() {
+    local dir rule
+    dir="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
+    command sed -e 's/^type_inference:$/type_inference_disabled:/' \
+        "$SKILL_DIR/thresholds.yml" >"$dir/thresholds.yml"
+    command printf 'type_inference:\n  rules:\n' >>"$dir/thresholds.yml"
+    for rule in "$@"; do
+        command printf '    - "%s"\n' "$rule" >>"$dir/thresholds.yml"
+    done
+    command printf '%s' "$dir"
+}
+
+# A TYPE RULE WITH NO TARGET (#1726) is malformed, so it is skipped: alone it
+# leaves the file ambiguous, and before a usable rule it does not shadow it.
+test_parity_type_rule_with_an_empty_target() {
+    local root before run OKF_MIGRATE_CONFIG_DIR
+    if [ "$OKF_HAVE_PY" -ne 1 ]; then
+        skip_test "python3 >= 3.11 unavailable — parity needs both runtimes"
+        return
+    fi
+    # shellcheck disable=SC2034  # OKF_MIGRATE_CONFIG_DIR is read by run_py/run_sh
+    for run in run_py run_sh; do
+        root="$(fresh_bundle "$WORKDIR")"
+        write_concept "$root" "a.md" '---
+name: a
+---'
+        before="$(tree_digest "$root")"
+
+        OKF_MIGRATE_CONFIG_DIR="$(type_rules_config 'file:*.md =')"
+        "$run" apply "$root" --transform backfill-type --confirm --allow-dirty
+        assert_exit 3 "$OKF_RC" "$run: an empty target leaves the file ambiguous"
+        assert_contains "$OKF_OUT" "no inference rule matched" \
+            "$run: the refusal is the ambiguity, not a config failure"
+        assert_equals "$before" "$(tree_digest "$root")" "$run: nothing was written"
+
+        OKF_MIGRATE_CONFIG_DIR="$(type_rules_config 'file:*.md =' 'file:*.md = user')"
+        "$run" apply "$root" --transform backfill-type --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$run: a later usable rule still applies"
+        assert_contains "$(command cat "$root/a.md")" "type: user" \
+            "$run: the later rule supplied the type"
+    done
+}
+
 test_parity_path_containing_a_tab() {
     local root tabbed py_root
     if [ "$OKF_HAVE_PY" -ne 1 ]; then

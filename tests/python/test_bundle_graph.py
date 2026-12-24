@@ -326,9 +326,6 @@ def test_a_configured_index_name_routes_the_bundle(tmp_path, monkeypatch):
     assert scan(root) == [orphan("b.md")]
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="#1726: sub-indexes use splitlines"
-)
 def test_a_sub_index_line_number_counts_newlines_only(tmp_path):
     root = write_bundle(tmp_path, {"sub/index.md": "a\x0cb\n- [Gone](gone.md)\n"})
     assert scan(root) == [dangling("sub/index.md", 2, "gone.md")]

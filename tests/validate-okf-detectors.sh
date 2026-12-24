@@ -925,6 +925,20 @@ test_memory_dangling_index() {
     list="$(list_bundle "$b")"
     assert_silent "$list" memory-dangling-index \
         "okf: an index naming a sibling index is not dangling"
+
+    # A FORM FEED IS NOT A LINE BREAK in a sub-index either (#1726). Python read
+    # sub-indexes with splitlines() and reported line 3 where bash said 2, so
+    # the LINE column is asserted per runtime, not only the category.
+    b="$(graph_bundle)"
+    command mkdir -p "$b/sub"
+    command printf -- 'a\fb\n- [Gone](gone.md)\n' >"$b/sub/index.md"
+    list="$(list_bundle "$b")"
+    assert_equals "2" "$(emit_rows sh "$list" memory-dangling-index | command cut -f2)" \
+        "okf: a sub-index line number counts newlines only (bash)"
+    if [ "$HAVE_PY" -eq 1 ]; then
+        assert_equals "2" "$(emit_rows py "$list" memory-dangling-index | command cut -f2)" \
+            "okf: a sub-index line number counts newlines only (python)"
+    fi
 }
 
 # §8 SUB-INDEX ROUTING (#934). The graph used to enumerate the ROOT LEVEL ONLY
