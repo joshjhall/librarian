@@ -635,6 +635,17 @@ test_plan_lens_brace_rename_shape() {
     assert_plan_parity
     assert_contains "$PLAN_OUT" "size-headroom" \
         "a segment rename between names holding braces resolves to its post-rename path"
+
+    # Whole-path renames whose braces must not be spliced: a pair in both names,
+    # then a lone brace that only the old name holds.
+    local old
+    for old in '{e}.py' 'lone{.py'; do
+        command printf '200\t0\t%s => %s\n' "$old" "$WORKDIR/b{c}/w{2}.py" >"$est"
+        run_plan "$WORKDIR/brace-list.txt" "$est"
+        assert_plan_parity
+        assert_contains "$PLAN_OUT" "size-headroom" \
+            "a whole-path rename from $old to a name holding braces resolves"
+    done
 }
 
 run_test test_plan_lens_headroom_fires_on_projection "#756 AC2: an under-budget file whose projection crosses emits size-headroom"

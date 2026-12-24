@@ -453,6 +453,17 @@ test_renamed_file_keeps_its_growth_signal() {
     assert_parity
     assert_contains "$SCAN_OUT" "pushed it over" \
         "a segment rename between names holding braces resolves to its post-rename path"
+
+    # Whole-path renames whose braces must not be spliced: a pair in both names,
+    # then a lone brace that only the old name holds.
+    local old
+    for old in '{e}.py' 'lone{.py'; do
+        command printf '600\t0\t%s => %s\n' "$old" "$WORKDIR/b{c}/w{2}.py" >"$numstat"
+        run_scan "$WORKDIR/brace-list.txt" "$numstat"
+        assert_parity
+        assert_contains "$SCAN_OUT" "pushed it over" \
+            "a whole-path rename from $old to a name holding braces resolves"
+    done
 }
 
 # --- AC5: the OTHER decline reasons ------------------------------------------
