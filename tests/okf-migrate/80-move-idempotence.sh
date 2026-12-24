@@ -495,6 +495,11 @@ test_a_moved_concept_keeps_its_links_to_files_that_stay() {
         $'t.md\t[B](a/b) [Bs](a/b/) [A](a) [As](a/)\na/b/z.md\tz' \
         $'a/b/t.md\t[B](.) [Bs](./) [A](..) [As](../)' \
         "file:t.md = a/b"
+    # The bundle root as a directory link: from the root, from below, and into it.
+    assert_bundle_moves \
+        $'t.md\t[R](.) [Rs](./)\nsub/u.md\t[R](..) [Rs](../)\nsub/v.md\t[R](..) [Rs](../)' \
+        $'golem/t.md\t[R](..) [Rs](../)\na/b/u.md\t[R](../..) [Rs](../../)\nv.md\t[R](.) [Rs](./)' \
+        "file:t.md = golem" "file:u.md = a/b" "file:v.md = ."
     # A title is kept. A code sample keeps its text beside an identical live link,
     # and still follows a concept that moves.
     assert_bundle_moves \

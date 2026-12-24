@@ -56,6 +56,11 @@ def test_rewritten_target(tmp_path, target, here, expected):
         ("golem", "t.md", "."),
         ("golem/", "t.md", "./"),
         ("golem/z.md", "t.md", "z.md"),
+        # The bundle root itself.
+        (".", "t.md", ".."),
+        ("./", "t.md", "../"),
+        ("..", "docs/u.md", "."),
+        ("../", "docs/u.md", "./"),
         ('s.md "T"', "t.md", '../s.md "T"'),
         ('docs/ "T"', "t.md", '../docs/ "T"'),
         ("../s.md", "docs/u.md", "s.md"),

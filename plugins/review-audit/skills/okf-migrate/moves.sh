@@ -785,8 +785,8 @@ lookup_mapping() {
 
 # relative_to DEST FROM_DIR — DEST expressed relative to FROM_DIR.
 #
-# The python twin gets this from os.path.relpath. Written out because BSD has no
-# `realpath --relative-to`, and the paths here need not exist.
+# Both runtimes write this out. BSD has no `realpath --relative-to`, and the
+# python twin's docstring says why it does not use os.path.relpath.
 relative_to() {
     local dest="$1" from="$2" d_head f_head up=""
     # Strip the shared leading segments.
