@@ -2,7 +2,8 @@
 
 Split from moves.py on size: moves.py decides WHICH files move and which index
 lines are written, and this module decides what each link becomes. The bash twin
-keeps both halves in moves.sh, under the same function names.
+keeps both halves in moves.sh, under the same function names except follow_links,
+which is inlined in its rewrite_inbound_links.
 
 Nothing here writes. rewritten_target() asks the filesystem one question, whether
 a link's target exists.

@@ -110,7 +110,7 @@ test_absent_bundle_is_silent_exit_zero() {
 }
 
 test_missing_transforms_fragment_fails_loud() {
-    local root copy copy2 out rc=0
+    local root copy copy2 module out rc=0
     root="$(modes_bundle)"
 
     # AC8's "runtime-missing fails loud". The transform bodies are a SOURCED
@@ -139,17 +139,21 @@ test_missing_transforms_fragment_fails_loud() {
         skip_test "python3 >= 3.11 unavailable — the python half of this case"
         return
     fi
-    command rm -f "$copy/transforms.py"
-    rc=0
-    out="$(OKF_BUNDLE_ROOT="$root" OKF_PINNED_VERSION="0.2" \
-        command python3 "$copy/migrate.py" check 2>&1)" || rc=$?
-    assert_exit 1 "$rc" "a missing transforms.py is a loud TOOL-side failure too"
-    # The message names BOTH transform modules: python cannot tell which import
-    # failed from a single ImportError, and naming only one would send the
-    # operator to check a file that is present.
-    assert_contains "$out" "transforms.py/moves.py/move_links.py not found" \
-        "python gives the SAME actionable message, not a raw traceback"
-    assert_not_contains "$out" "Traceback" "no stack trace reaches the operator"
+    # A copy per module, so each is missing on its own.
+    for module in transforms.py moves.py move_links.py; do
+        copy="$(command mktemp -d "$WORKDIR/broke-py.XXXXXX")"
+        command cp -R "$SKILL_DIR/." "$copy/"
+        command rm -f "$copy/$module"
+        rc=0
+        out="$(OKF_BUNDLE_ROOT="$root" OKF_PINNED_VERSION="0.2" \
+            command python3 "$copy/migrate.py" check 2>&1)" || rc=$?
+        assert_exit 1 "$rc" "a missing $module is a loud TOOL-side failure too"
+        # The message names EVERY transform module: naming only one could send the
+        # operator to check a file that is present.
+        assert_contains "$out" "transforms.py/moves.py/move_links.py not found" \
+            "missing $module: python gives an actionable message"
+        assert_not_contains "$out" "Traceback" "missing $module: no stack trace reaches the operator"
+    done
 
     # THE SAME GUARD FOR moves.sh, which is a SECOND sourced sibling and would
     # otherwise fail differently: a bare `.` of a missing file under `set -e`
