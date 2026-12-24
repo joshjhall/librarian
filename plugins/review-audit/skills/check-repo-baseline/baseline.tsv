@@ -18,22 +18,25 @@
 #            the test-entry check covers them, so they are listed, not checked.
 #            GitLab validates .gitlab-ci.yml itself, hence `hooks` for its lint.
 #   applies  always | github | gitlab (which CI platform the repo has)
-#   stage    hook stage to add it to
+#   stage    hook stages it must run at, comma-separated
 #   ref      spec section
-# slice	tool	pattern	config	need	checked	applies	stage	ref
-core	gitleaks	gitleaks	.gitleaks.toml|gitleaks.toml	optional	hooks+ci	always	pre-commit	core.md section 2
-core	typos	typos	_typos.toml|typos.toml|.typos.toml|pyproject.toml:[tool.typos	required	hooks+ci	always	pre-push	core.md section 2
-core	dprint	dprint	dprint.json|dprint.jsonc|.dprint.json|.dprint.jsonc	required	hooks+ci	always	pre-commit	core.md section 2
-core	taplo	taplo	.taplo.toml|taplo.toml	optional	hooks+ci	always	pre-commit	core.md section 2
-core	rumdl	rumdl	.rumdl.toml|rumdl.toml|pyproject.toml:[tool.rumdl	required	hooks+ci	always	pre-commit	core.md section 2
-core	conform	conform	.conform.yaml|.conform.yml	required	hooks+ci	always	commit-msg	core.md section 2
-core	actionlint	actionlint	-	none	hooks+ci	github	pre-commit	core.md section 2
-core	GitLab CI lint	glab ci lint|gitlab-ci-lint|gitlab-ci-local|ci/lint	-	none	hooks	gitlab	pre-commit	core.md section 2
-shell	shellcheck	shellcheck	.shellcheckrc|shellcheckrc	required	hooks+ci	always	pre-commit	languages/shell.md
-shell	shfmt	shfmt	-	none	hooks+ci	always	pre-commit	languages/shell.md
-shell	bats-core	-	-	none	none	always	-	languages/shell.md
-shell	bash	-	-	none	none	always	-	languages/shell.md
-python	ruff	ruff	ruff.toml|.ruff.toml|pyproject.toml:[tool.ruff	required	hooks+ci	always	pre-commit	languages/python.md
-python	uv	-	-	none	none	always	-	languages/python.md
-python	pytest	-	-	none	none	always	-	languages/python.md
-python	python	-	-	none	none	always	-	languages/python.md
+#   files    staged = it checks files, so a pre-commit entry passes it the staged
+#            ones; `-` = it reads the index, the message or one fixed file
+#   fix      ERE for a run that rewrites files, which must re-stage them
+# slice	tool	pattern	config	need	checked	applies	stage	ref	files	fix
+core	gitleaks	gitleaks	.gitleaks.toml|gitleaks.toml	optional	hooks+ci	always	pre-commit	core.md section 2	-	-
+core	typos	typos	_typos.toml|typos.toml|.typos.toml|pyproject.toml:[tool.typos	required	hooks+ci	always	pre-push	core.md section 2	staged	typos .*(-w|--write-changes)
+core	dprint	dprint	dprint.json|dprint.jsonc|.dprint.json|.dprint.jsonc	required	hooks+ci	always	pre-commit,pre-push	core.md section 2	staged	dprint +fmt
+core	taplo	taplo	.taplo.toml|taplo.toml	optional	hooks+ci	always	pre-commit,pre-push	core.md section 2	staged	taplo +(fmt|format)
+core	rumdl	rumdl	.rumdl.toml|rumdl.toml|pyproject.toml:[tool.rumdl	required	hooks+ci	always	pre-commit	core.md section 2	staged	rumdl +(fmt|check .*--fix)
+core	conform	conform	.conform.yaml|.conform.yml	required	hooks+ci	always	commit-msg	core.md section 2	-	-
+core	actionlint	actionlint	-	none	hooks+ci	github	pre-commit	core.md section 2	staged	-
+core	GitLab CI lint	glab ci lint|gitlab-ci-lint|gitlab-ci-local|ci/lint	-	none	hooks	gitlab	pre-commit	core.md section 2	-	-
+shell	shellcheck	shellcheck	.shellcheckrc|shellcheckrc	required	hooks+ci	always	pre-commit	languages/shell.md	staged	-
+shell	shfmt	shfmt	-	none	hooks+ci	always	pre-commit	languages/shell.md	staged	shfmt .*-w
+shell	bats-core	-	-	none	none	always	-	languages/shell.md	-	-
+shell	bash	-	-	none	none	always	-	languages/shell.md	-	-
+python	ruff	ruff	ruff.toml|.ruff.toml|pyproject.toml:[tool.ruff	required	hooks+ci	always	pre-commit	languages/python.md	staged	ruff +(format|check .*--fix)
+python	uv	-	-	none	none	always	-	languages/python.md	-	-
+python	pytest	-	-	none	none	always	-	languages/python.md	-	-
+python	python	-	-	none	none	always	-	languages/python.md	-	-

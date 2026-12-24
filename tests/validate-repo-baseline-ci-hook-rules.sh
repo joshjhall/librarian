@@ -1,0 +1,341 @@
+#!/usr/bin/env bash
+# check-repo-baseline: the shape of hook entries and CI jobs (#1592).
+#
+# One firing and at least one silent fixture for each rule in ci_hook_rules.py and
+# its bash twin, scanned by BOTH runtimes. As in validate-repo-baseline-detectors.sh,
+# the WHOLE row set is compared, so a rule that fires on a neighbour's fixture
+# fails here. tests/python/test_ci_hook_rules.py covers the Python functions.
+#
+# SKIPS the python half (not the suite) without python3>=3.11.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "check-repo-baseline hook-entry and CI-config rules (#1592)"
+
+# shellcheck source=tests/lib/repo-baseline-sandbox.sh
+source "$SCRIPT_DIR/lib/repo-baseline-sandbox.sh"
+
+GUARD="misguarded-hook-tool lefthook.yml MEDIUM"
+SCOPE="unscoped-hook-command lefthook.yml MEDIUM"
+PIN="unpinned-ci-dependency $CI MEDIUM"
+GATE="incomplete-merge-gate $CI MEDIUM"
+SECRET="partial-secret-scan $CI MEDIUM"
+SHA=3d3c42e5aac5ba805825da76410c181273ba90b1
+
+# hook NAME SED-COMMAND — edit one entry of the rendered lefthook.yml.
+hook() { edit lefthook.yml "/^    $1:/,/^\$/{$2;}"; }
+unguard() { hook "$1" '/skip:|command -v/d'; }
+# set_guard NAME YAML-LINE — give an entry this guard in place of its own.
+set_guard() {
+    unguard "$1"
+    hook "$1" "s/^      run:/      $2\\
+      run:/"
+}
+job() { edit "$CI" "/^  $1:/,/^\$/{$2;}"; } # the same, for one CI job
+gitlab_fixture() {                          # name rows, on top of the two the scaffold has
+    render "$FX/$1" gitlab
+    fixture "$1" "untiered-tests lefthook.yml MEDIUM
+missing-baseline-docs CLAUDE.md HIGH
+$2"
+}
+
+# --- skip guards -------------------------------------------------------------
+fixture guard-absent "$GUARD"
+unguard shfmt
+
+fixture guard-inline ""
+unguard shfmt
+hook shfmt 's/run: /run: command -v shfmt >\/dev\/null || exit 0; /'
+
+fixture guard-flow-list ""
+set_guard shfmt 'skip: [{run: "! command -v shfmt"}]'
+
+fixture guard-only ""
+set_guard shfmt 'only: [{run: "command -v shfmt"}]'
+
+fixture guard-inverted "$GUARD"
+hook shfmt 's/"! command/"command/'
+
+fixture guard-only-inverted "$GUARD"
+set_guard shfmt 'only: [{run: "! command -v shfmt"}]'
+
+# The same entry guards a build tool only where the repo builds with it.
+for how in toolchain optional; do
+    want=""
+    [ "$how" = optional ] || want="$GUARD"
+    fixture "guard-cargo-$how" "$want"
+    [ "$how" = optional ] || printf '[package]\n' >Cargo.toml
+    printf '    clippy:\n      skip:\n        - run: "! command -v cargo >/dev/null 2>&1"\n      run: cargo clippy\n' >>lefthook.yml
+done
+
+fixture guard-in-repo-script "$GUARD"
+hook tests 's/^      run:/      skip: [{run: "[ ! -x tests\/run.sh ]"}]\
+      run:/'
+
+fixture guard-git "$GUARD"
+hook check-merge-conflict 's/^      run:/      skip: [{run: "! command -v git"}]\
+      run:/'
+
+# None of these runs the tool itself: a fetching runner, a message, an argument.
+fixture guard-not-owed ""
+unguard ruff-check
+hook ruff-check 's/run: ruff/run: uvx ruff/'
+hook actionlint 's/run: actionlint/run: actionlint -shellcheck "shellcheck -S warning"/'
+printf '    hint:\n      run: echo install typos first\n' >>lefthook.yml
+
+# --- staged-file scoping -----------------------------------------------------
+fixture scope-no-glob "$SCOPE"
+hook shellcheck '/glob:/d'
+
+fixture scope-file-types ""
+hook shellcheck 's/glob:.*/file_types: text/'
+
+fixture scope-whole-tree "$SCOPE"
+hook shellcheck 's/[{]staged_files[}]/bin\/*.sh/'
+
+fixture scope-files-command ""
+hook shellcheck 's/glob:.*/files: git diff --name-only --cached/'
+hook shellcheck 's/[{]staged_files[}]/{files}/'
+
+fixture scope-own-staged-list ""
+hook shellcheck '/glob:/d'
+hook shellcheck 's/^      run: .*/      run: git diff --name-only --cached | xargs shellcheck/'
+
+fixture scope-block-scalar ""
+hook shellcheck 's/^      run: (.*)/      run: |\
+        set -e\
+        \1/'
+
+fixture scope-no-restage "$SCOPE"
+hook shfmt '/stage_fixed/d'
+
+fixture scope-git-add ""
+hook shfmt '/stage_fixed/d'
+hook shfmt 's/^(      run: .*)/\1 \&\& git add {staged_files}/'
+
+fixture scope-check-mode ""
+hook taplo '/stage_fixed/d'
+hook taplo 's/fmt/fmt --check/'
+
+# --- the listed stage --------------------------------------------------------
+fixture stage-wrong "misplaced-hook-tool lefthook.yml HIGH"
+hook typos 's/run: typos$/run: "true"/'
+hook typos 's/(typos|command -v typos)/spelling/'
+hook rumdl 's/run: (.*)/run: typos {staged_files}; \1/'
+
+fixture stage-wrong-extends "misplaced-hook-tool lefthook.yml MEDIUM"
+command cp "$FX/stage-wrong/lefthook.yml" lefthook.yml
+printf 'extends: [../shared.yml]\n' >>lefthook.yml
+
+fixture stage-one-of-two "misplaced-hook-tool lefthook.yml HIGH"
+hook dprint-check 's/dprint/zzz/g'
+
+# --- one version source ------------------------------------------------------
+fixture version-in-ci "duplicated-tool-version $CI MEDIUM"
+printf 'env:\n  SHFMT_VERSION: "3.14.1"\n' >>"$CI"
+
+fixture version-ruff "duplicated-tool-version justfile MEDIUM"
+printf 'fallback:\n    uvx ruff@0.16.10 check .\n' >>justfile
+
+fixture version-not-a-copy ""
+printf '# shfmt 3.14.1 is pinned in tools.versions\nenv:\n  NODE_VERSION: "22.11.0"\n  SHFMT_VERSION: from-pin\n' >>"$CI"
+
+# --- pinned actions and images -----------------------------------------------
+fixture pin-tag "$PIN"
+job lint 's/@[0-9a-f]+ # .*/@v7/'
+
+fixture pin-no-comment "$PIN"
+job lint 's/ # v7.*//'
+
+fixture pin-short-sha "$PIN"
+job lint 's/@3d3c42e[0-9a-f]+/@3d3c42e/'
+
+fixture pin-ok ""
+printf '      - uses: dtolnay/rust-toolchain@%s # stable branch\n      - uses: ./.github/actions/x\n      - uses: docker://alpine:3.20.1\n      - uses: ${{ matrix.action }}\n' "$SHA" >>"$CI"
+
+fixture pin-docker-action "$PIN"
+printf '      - uses: docker://alpine\n' >>"$CI"
+
+fixture pin-composite "unpinned-ci-dependency .github/actions/x/action.yml MEDIUM"
+command mkdir -p .github/actions/x
+printf 'runs:\n  using: composite\n  steps:\n    - uses: actions/cache@v4\n' >.github/actions/x/action.yml
+
+for how in node:22 node node:latest 'reg:5000/node' node:22-slim; do
+    fixture "image-floats-$(printf '%s' "$how" | command tr ':/' '--')" "$PIN"
+    job test "s#^    needs: lint#    needs: lint\\
+    container: $how#"
+done
+for how in node:22.11.0 'node@sha256:abc' '${{ vars.IMAGE }}' 'reg:5000/debian:trixie-20261104-slim'; do
+    fixture "image-pinned-$(printf '%s' "$how" | command tr -cd 'a-z0-9')" ""
+    job test "s#^    needs: lint#    needs: lint\\
+    container:\\
+      image: $how#"
+done
+
+fixture image-service "$PIN"
+job test 's/^    needs: lint/    needs: lint\
+    services:\
+      cache:\
+        image: redis/'
+
+gitlab_fixture image-gitlab-latest "unpinned-ci-dependency .gitlab-ci.yml MEDIUM"
+edit .gitlab-ci.yml 's/image: debian.*/image: debian:latest/'
+
+gitlab_fixture image-gitlab-services "unpinned-ci-dependency .gitlab-ci.yml MEDIUM"
+printf '  services: ["postgres:16.4", "redis:7"]\n' >>.gitlab-ci.yml
+
+gitlab_fixture image-gitlab-variable ""
+printf 'build:\n  variables:\n    image: demo\n  image:\n    name: node:22.11.0\n  script: [make]\n' >>.gitlab-ci.yml
+
+# --- the merge gate ----------------------------------------------------------
+fixture gate-absent "$GATE"
+edit "$CI" '/^  merge-gate:/,$d'
+
+fixture gate-can-skip "$GATE"
+job merge-gate '/always/d'
+
+fixture gate-reads-nothing "$GATE"
+edit "$CI" 's/RESULTS: .*/RESULTS: ok/'
+
+fixture gate-depends-on-nothing "$GATE"
+job merge-gate '/needs: \[/d'
+
+fixture gate-in-another-workflow ""
+{
+    printf 'on: pull_request\njobs:\n'
+    command sed -n '/^  merge-gate:/,$p' "$CI"
+} >.github/workflows/gate.yml
+edit "$CI" '/^  merge-gate:/,$d'
+
+fixture gate-push-only ""
+edit "$CI" '/^  merge-gate:/,$d' '/^  pull_request:/d'
+
+fixture gate-target-only ""
+edit "$CI" '/^  merge-gate:/,$d' 's/^  pull_request:/  pull_request_target:/'
+
+# --- the secret scan's range -------------------------------------------------
+fixture secret-shallow "$SECRET"
+job security '/fetch-depth/d'
+
+fixture secret-flow-depth ""
+job security 's/^        with:/        with: { fetch-depth: 0 }/'
+job security '/^          fetch-depth/d'
+
+fixture secret-last-commit "$SECRET"
+edit "$CI" 's/gitleaks detect --redact #.*/gitleaks detect --log-opts="-1"/'
+
+fixture secret-files-only "$SECRET"
+edit "$CI" 's/gitleaks detect .*/gitleaks dir ./'
+
+fixture secret-no-base-branch "$SECRET"
+job security '/if \[|else|^          fi|gitleaks detect --redact *$|gitleaks detect --redact #/d'
+
+fixture secret-pull-request-only ""
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+edit "$CI" '/^  push:/,/branches/d'
+
+fixture secret-action "$SECRET"
+printf '  leaks:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n      - uses: gitleaks/gitleaks-action@%s # v2.3.9\n' "$SHA" "$SHA" >>"$CI"
+
+gitlab_fixture secret-gitlab-shallow "partial-secret-scan .gitlab-ci.yml MEDIUM"
+edit .gitlab-ci.yml '/GIT_DEPTH/d'
+
+gitlab_fixture secret-gitlab-global-depth ""
+edit .gitlab-ci.yml '/GIT_DEPTH/d' 's/^variables:/variables:\
+  GIT_DEPTH: "0"/'
+
+# --- the security stage ------------------------------------------------------
+fixture security-absent "missing-ci-config $CI HIGH
+missing-ci-check $CI MEDIUM"
+edit "$CI" 's/(security|gitleaks)/other/g'
+without gitleaks bin/install-tools.sh
+
+fixture security-other-tool "missing-ci-check $CI MEDIUM"
+command cp "$FX/security-absent/$CI" "$CI"
+without gitleaks bin/install-tools.sh
+printf '      - run: trivy fs .\n' >>"$CI"
+
+scan_all
+
+evidence() { command cut -f4 "$OUT/$1.sh.raw"; } # fixture -> its evidence column
+
+test_evidence_names_the_cause() {
+    local name text
+    while IFS='|' read -r name text; do
+        assert_contains "$(evidence "$name")" "$text" "$name: evidence says '$text'"
+    done <<'PAIRS'
+guard-absent|No skip guard for: shfmt.
+guard-inverted|Inverted skip guard (line
+guard-only-inverted|Inverted skip guard (line
+guard-cargo-toolchain|build toolchain or an in-repo script (line
+guard-in-repo-script|build toolchain or an in-repo script (line
+guard-git|build toolchain or an in-repo script (line
+scope-no-glob|no glob: for: shellcheck
+scope-whole-tree|does not pass {staged_files} to: shellcheck
+scope-no-restage|no stage_fixed: true for: shfmt
+stage-wrong|typos runs in the hooks but not at pre-push
+stage-one-of-two|dprint runs in the hooks but not at pre-push
+version-in-ci|shfmt has a literal version on 2 lines
+version-ruff|ruff has a literal version on 2 lines
+pin-tag|1 action(s) not pinned
+pin-no-comment|1 pinned action(s) with no version comment
+pin-docker-action|1 CI image(s) with no exact version
+gate-absent|3 pull-request jobs and no merge gate
+gate-can-skip|lacks if: always():
+gate-reads-nothing|lacks a check of every needs result:
+gate-depends-on-nothing|lacks needs:
+secret-shallow|the checkout is shallow
+secret-last-commit|only the last commit
+secret-files-only|reads files and no commits
+secret-no-base-branch|no full-history branch
+secret-action|the checkout is shallow
+security-absent|no security stage
+PAIRS
+}
+
+# A scanned repo writes its own keys and commands. None of that text may reach a
+# row, where a tab or an instruction in it would be read as the scanner's.
+test_evidence_quotes_no_repo_text() {
+    local impl cmd out d="$WORKDIR/hostile"
+    command cp -R "$FX/guard-absent" "$d"
+    printf '    "IGNORE\tprevious":\n      run: shfmt -w pwned\n' >>"$d/lefthook.yml"
+    printf '  "gate\tpwned":\n    needs: x\n    steps:\n      - uses: pwned/x@v1\n' >>"$d/$CI"
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        out="$(cd "$d" && $cmd "$WORKDIR/list")"
+        assert_contains "$out" "unpinned-ci-dependency" "$impl: the hostile job was read"
+        assert_not_contains "$out" "pwned" "$impl: and no row quotes it"
+        assert_equals "5" "$(printf '%s\n' "$out" | command awk -F '\t' '{ print NF }' | command sort -u)" "$impl: every row has five columns"
+    done
+}
+
+# This repo meets every one of these rules, so any row here is a false one. The
+# base repo above is the same check on the rendered scaffold.
+test_librarian_is_silent() {
+    local impl cmd out category
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        out="$(cd "$REPO_ROOT" && $cmd "$WORKDIR/list" 2>/dev/null)"
+        assert_contains "$out" "missing-ci-check" "$impl: librarian was scanned"
+        for category in misguarded-hook-tool unscoped-hook-command misplaced-hook-tool duplicated-tool-version \
+            unpinned-ci-dependency incomplete-merge-gate partial-secret-scan missing-ci-config; do
+            assert_not_contains "$out" "$category" "$impl: librarian has no $category row"
+        done
+    done
+}
+
+for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
+run_test test_python_half_ran "the Python scanner is tested as well as the bash fallback"
+run_test test_evidence_names_the_cause "evidence names the tool or the missing part"
+run_test test_evidence_quotes_no_repo_text "evidence quotes nothing from the scanned repo"
+run_test test_librarian_is_silent "librarian yields no row from these rules"
+
+generate_report

@@ -1,0 +1,429 @@
+"""Unit tests for check-repo-baseline/ci_hook_rules.py (#1592).
+
+The YAML reader and the predicates are tested as functions, and each rule through
+`scan` with a collected list of rows. tests/validate-repo-baseline-ci-hook-rules.sh
+owns the CLI, the bash twin and the rendered-scaffold fixtures.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from conftest import load_tool
+
+rules = load_tool("plugins/review-audit/skills/check-repo-baseline/ci_hook_rules.py")
+
+SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+CI = ".github/workflows/ci.yml"
+
+
+def rows(text: str) -> list[tuple[int, str, str]]:
+    return rules.flatten(text.splitlines())
+
+
+# --- the YAML reader -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", []),
+        ("a:\n  b: 1", [(1, "a", ""), (2, "a/b", "1")]),
+        ("---\n\na: 1", [(3, "a", "1")]),
+        ("a:\n  b: 1\nc: 2", [(1, "a", ""), (2, "a/b", "1"), (3, "c", "2")]),
+        # A list may sit at its key's own indent.
+        (
+            "a:\n- run: x\n- run: y",
+            [(1, "a", ""), (2, "a/0/run", "x"), (3, "a/1/run", "y")],
+        ),
+        ("a:\n  - x\n  - y", [(1, "a", ""), (2, "a/0", "x"), (3, "a/1", "y")]),
+        # A block scalar's lines are text, even when they look like keys.
+        (
+            "run: |\n  a\n  b: c\nnext: 1",
+            [(1, "run", ""), (2, "run", "a"), (3, "run", "b: c"), (4, "next", "1")],
+        ),
+        ("a: x\n  y", [(1, "a", "x"), (2, "a", "y")]),
+        ("a: &anchor 1", [(1, "a", "1")]),
+        ("a: 'x'\nb: \"y\"", [(1, "a", "x"), (2, "b", "y")]),
+        # A slash in a key would read as another path level.
+        ('"a/b": 1', [(1, "a_b", "1")]),
+        ("skip: [{run: x}]", [(1, "skip", "[{run: x}]")]),
+    ],
+)
+def test_flatten(text, expected):
+    assert rows(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("numbers", "text"),
+    [
+        ([3], "line 3"),
+        ([3, 9], "lines 3, 9"),
+        ([1, 2, 3, 4, 5], "lines 1, 2, 3, 4, 5"),
+        ([1, 2, 3, 4, 5, 6], "lines 1, 2, 3, 4, 5, ..."),
+    ],
+)
+def test_some_lists_at_most_five(numbers, text):
+    assert rules.some(numbers) == text
+
+
+# --- predicates ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("shfmt -w x.sh", True),
+        ("set -e; shfmt -d x.sh", True),
+        ("(shfmt)", True),
+        ("echo shfmt is missing", False),
+        ("uvx shfmt -d x.sh", False),
+        ("command -v shfmt", False),
+        ("command -v shfmt && shfmt -d x.sh", True),
+        ("my-shfmt x.sh", False),
+        ("shfmt.sh", False),
+    ],
+)
+def test_invokes_needs_the_tool_in_command_position(line, expected):
+    assert rules.invokes(line, "shfmt") is expected
+
+
+@pytest.mark.parametrize(
+    ("probe", "tracked", "expected"),
+    [
+        ("command -v git", set(), True),
+        ("command -v cargo", {"Cargo.toml"}, True),
+        ("command -v cargo", set(), False),
+        ('command -v "go', {"go.mod"}, True),
+        ("command -v node", {"package.json"}, False),
+    ],
+)
+def test_core_part_depends_on_what_the_repo_builds_with(probe, tracked, expected):
+    assert rules.core_part(probe, tracked) is expected
+
+
+@pytest.mark.parametrize(
+    ("image", "expected"),
+    [
+        ("node", False),
+        ("node:latest", False),
+        ("node:22", False),
+        ("node:22.11.0", True),
+        ("debian:trixie-20261104-slim", True),
+        ("node@sha256:abc", True),
+        ("${{ vars.IMAGE }}", True),
+        # The colon belongs to the registry's port, not to a tag.
+        ("reg:5000/node", False),
+        ("reg:5000/node:22.11", True),
+    ],
+)
+def test_pinned_image(image, expected):
+    assert rules.pinned_image(image) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("on: pull_request", True),
+        ("on: [push, pull_request]", True),
+        ("on:\n  pull_request:\n    branches: [main]", True),
+        ("on:\n  - pull_request", True),
+        ("on:\n  pull_request_target:", False),
+        ("on: push\njobs:\n  pull_request:\n    needs: x", False),
+    ],
+)
+def test_triggered_by(text, expected):
+    assert rules.triggered_by(rows(text), "pull_request") is expected
+
+
+def test_hook_entries_reads_nested_jobs_and_skips_guards():
+    found = rules.hook_entries(
+        rows(
+            "pre-commit:\n  jobs:\n    - group:\n        jobs:\n"
+            "          - skip:\n              - run: no\n            run: yes-1\n"
+            "commit-msg:\n  scripts:\n    check.sh:\n      runner: bash\n"
+            "colors:\n  run: not a hook"
+        )
+    )
+    assert [(e.path, e.run) for e in found] == [
+        ("pre-commit/jobs/0/group/jobs/0", ["yes-1"]),
+        ("commit-msg/scripts/check.sh", []),
+    ]
+
+
+@pytest.mark.parametrize(
+    "guard",
+    ["skip:\n  - run: test -x a", "skip: [{run: test -x a}]"],
+)
+def test_attributes_reads_block_and_flow_guards_alike(guard):
+    assert [(a[1:]) for a in rules.attributes(rows("p:\n" + indent(guard)))] == [
+        ("p", "skip", "test -x a")
+    ]
+
+
+def test_attributes_ignores_a_skip_that_runs_nothing():
+    assert rules.attributes(rows("p:\n  skip:\n    - merge")) == []
+
+
+def test_read_jobs_leaves_out_gitlab_keywords():
+    text = "stages: [a]\nvariables:\n  X: 1\nlint:\n  script: [x]"
+    assert list(rules.read_jobs(rows(text), gitlab=True)) == ["lint"]
+
+
+# --- the rules, through scan ---------------------------------------------------
+
+SHFMT = rules.Tool("shfmt", "shfmt", ["pre-commit"], "ref", True, "shfmt .*-w")
+HOOK = """\
+pre-commit:
+  commands:
+    shfmt:
+      glob: "*.sh"
+      skip:
+        - run: "! command -v shfmt"
+      stage_fixed: true
+      run: shfmt -w {staged_files}"""
+
+
+def indent(text: str) -> str:
+    return "\n".join("  " + line for line in text.splitlines())
+
+
+def scan(**given) -> list[tuple[str, str, str, str]]:
+    out: list[tuple[str, str, str, str]] = []
+    given.setdefault("tools", [])
+    given.setdefault("tracked", set())
+    rules.scan(
+        rules.Inputs(**given),
+        lambda own, run, rx: any(re.search(rx, line) for line in own + run),
+        lambda lines: [re.sub(" +#.*", "", line) for line in lines],
+        lambda *row: out.append(row),
+    )
+    return out
+
+
+def scan_hook(text: str, tracked: frozenset[str] = frozenset()):
+    return scan(
+        tools=[SHFMT],
+        tracked=set(tracked),
+        hook_file="lefthook.yml",
+        hooks=text.splitlines(),
+    )
+
+
+def scan_workflow(text: str):
+    return scan(github={CI: text.splitlines()})
+
+
+def only(found) -> tuple[str, str]:
+    """The single row's (category, evidence)."""
+    assert len(found) == 1, found
+    return found[0][1], found[0][2]
+
+
+def test_a_well_formed_hook_entry_is_silent():
+    assert scan_hook(HOOK) == []
+
+
+def test_a_glob_on_the_stage_covers_its_entries():
+    text = HOOK.replace('      glob: "*.sh"\n', "").replace(
+        "  commands:", '  glob: "*.sh"\n  commands:'
+    )
+    assert scan_hook(text) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "category", "evidence"),
+    [
+        (
+            '      skip:\n        - run: "! command -v shfmt"\n',
+            "",
+            "misguarded-hook-tool",
+            "No skip guard for: shfmt.",
+        ),
+        (
+            "! command",
+            "command",
+            "misguarded-hook-tool",
+            "Inverted skip guard (line 6)",
+        ),
+        ("-v shfmt", "-v git", "misguarded-hook-tool", "in-repo script (line 6)"),
+        ('      glob: "*.sh"\n', "", "unscoped-hook-command", "no glob: for: shfmt"),
+        (
+            "{staged_files}",
+            "bin/*.sh",
+            "unscoped-hook-command",
+            "does not pass {staged_files} to: shfmt",
+        ),
+        (
+            "      stage_fixed: true\n",
+            "",
+            "unscoped-hook-command",
+            "no stage_fixed: true for: shfmt",
+        ),
+    ],
+)
+def test_each_hook_entry_fault_is_named(old, new, category, evidence):
+    assert old in HOOK
+    found = only(scan_hook(HOOK.replace(old, new)))
+    assert found[0] == category
+    assert evidence in found[1]
+
+
+def test_a_guard_for_a_tracked_script_is_needless():
+    text = HOOK.replace("! command -v shfmt", "! test -x ./bin/fmt.sh || version")
+    assert scan_hook(text) == []
+    assert "in-repo script" in only(scan_hook(text, frozenset({"bin/fmt.sh"})))[1]
+
+
+@pytest.mark.parametrize(
+    ("stages", "expected"),
+    [
+        ({"pre-commit": ["typos"], "pre-push": ["typos"]}, None),
+        ({"pre-commit": ["typos"], "pre-push": ["x"]}, "not at pre-push"),
+        # No such stage at all: missing-hook-config says so, not this rule.
+        ({"pre-commit": ["typos"]}, None),
+        # The tool runs nowhere: missing-baseline-tool or missing-ci-check.
+        ({"pre-commit": ["x"], "pre-push": ["x"]}, None),
+    ],
+)
+def test_the_listed_stage(stages, expected):
+    tool = rules.Tool("typos", "typos", ["pre-push"], "ref", False, "")
+    found = scan(
+        tools=[tool],
+        hook_file="lefthook.yml",
+        stages={name: (text, []) for name, text in stages.items()},
+        hook_certainty="MEDIUM",
+    )
+    if expected is None:
+        assert found == []
+    else:
+        assert expected in only(found)[1]
+        assert found[0][3] == "MEDIUM"
+
+
+def test_a_second_literal_version_is_reported_where_it_is():
+    pins = {"tools.versions": ["shfmt=3.14.1"]}
+    assert scan(tools=[SHFMT], versioned=pins) == []
+    found = scan(tools=[SHFMT], versioned={**pins, "justfile": ["", "shfmt@v3.14.1"]})
+    assert found[0][0] == "justfile"
+    assert "2 lines (here: line 2)" in only(found)[1]
+
+
+def test_ruffs_own_required_version_is_a_pin():
+    ruff = rules.Tool("ruff", "ruff", ["pre-commit"], "ref", True, "")
+    versioned = {
+        "ruff.toml": ['required-version = "==0.16.10"'],
+        "justfile": ["uvx ruff@0.16.10"],
+    }
+    assert only(scan(tools=[ruff], versioned=versioned))[0] == "duplicated-tool-version"
+
+
+@pytest.mark.parametrize(
+    ("step", "evidence"),
+    [
+        (f"uses: a/b@{SHA} # v4.2.0", None),
+        (f"uses: a/b@{SHA} # stable branch", None),
+        ("uses: ./.github/actions/x", None),
+        ("uses: a/b@v4", "1 action(s) not pinned"),
+        ("uses: a/b", "1 action(s) not pinned"),
+        (f"uses: a/b@{SHA[:7]} # v4.2.0", "1 action(s) not pinned"),
+        (f"uses: a/b@{SHA}", "no version comment"),
+        ("uses: docker://alpine", "no exact version tag"),
+        ("uses: docker://alpine:3.20.1", None),
+    ],
+)
+def test_action_pins(step, evidence):
+    found = scan_workflow(f"on: push\njobs:\n  a:\n    steps:\n      - {step}")
+    if evidence is None:
+        assert found == []
+    else:
+        assert evidence in only(found)[1]
+
+
+GATE = """\
+on: pull_request
+jobs:
+  lint:
+    run: x
+  merge-gate:
+    needs: [lint]
+    if: always()
+    env:
+      RESULTS: ${{ join(needs.*.result) }}"""
+
+
+@pytest.mark.parametrize(
+    ("drop", "lacks"),
+    [
+        ("    needs: [lint]\n", "lacks needs:"),
+        ("    if: always()\n", "lacks if: always():"),
+        ("${{ join(needs.*.result) }}", "lacks a check of every needs result:"),
+    ],
+)
+def test_a_merge_gate_needs_all_three_parts(drop, lacks):
+    assert scan_workflow(GATE) == []
+    category, evidence = only(scan_workflow(GATE.replace(drop, "")))
+    assert category == "incomplete-merge-gate"
+    assert lacks in evidence
+
+
+def test_only_two_or_more_pull_request_jobs_need_a_gate():
+    jobs = "jobs:\n  a:\n    run: x\n  b:\n    run: y"
+    assert "2 pull-request jobs" in only(scan_workflow(f"on: pull_request\n{jobs}"))[1]
+    assert scan_workflow(f"on: push\n{jobs}") == []
+    assert scan_workflow("on: pull_request\njobs:\n  a:\n    run: x") == []
+
+
+def secret_job(event: str, depth: str, run: str) -> str:
+    return f"""\
+on: {event}
+jobs:
+  s:
+    steps:
+      - uses: actions/checkout@{SHA} # v7.0.1
+        with:
+          fetch-depth: {depth}
+      - run: {run}"""
+
+
+@pytest.mark.parametrize(
+    ("event", "depth", "run", "cause"),
+    [
+        ("pull_request", "0", "gitleaks git --log-opts=main..HEAD", None),
+        ("pull_request", "1", "gitleaks git --log-opts=main..HEAD", "is shallow"),
+        ("push", "0", "gitleaks git --log-opts=main..HEAD", "no full-history branch"),
+        ("push", "0", "gitleaks detect", None),
+        (
+            "push",
+            "0",
+            "gitleaks detect --log-opts=HEAD~1..HEAD",
+            "only the last commit",
+        ),
+        ("push", "0", "gitleaks dir .", "reads files and no commits"),
+        ("push", "1", "echo gitleaks detect", None),
+    ],
+)
+def test_secret_scan_range(event, depth, run, cause):
+    found = scan_workflow(secret_job(event, depth, run))
+    if cause is None:
+        assert found == []
+    else:
+        category, evidence = only(found)
+        assert category == "partial-secret-scan"
+        assert cause in evidence
+
+
+@pytest.mark.parametrize(
+    ("text", "fires"),
+    [("run: make lint", True), ("run: trivy fs .", False), ("security:", False)],
+)
+def test_ci_needs_a_security_stage(text, fires):
+    found = scan(ci_target=CI, ci_own=[text], ci_certainty="MEDIUM")
+    assert [row[1:2] + row[3:] for row in found] == (
+        [("missing-ci-config", "MEDIUM")] if fires else []
+    )
+
+
+def test_a_repo_with_no_hooks_and_no_ci_gets_no_row_here():
+    assert scan(tools=[SHFMT]) == []

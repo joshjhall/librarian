@@ -11,7 +11,9 @@ severity:
     secret_scan: high # gitleaks: a missed secret cannot be un-published
     other: medium
   missing-tool-config: low
-  missing-ci-config: high
+  missing-ci-config:
+    no_ci_or_lint: high
+    no_security_stage: medium
   missing-ci-check: medium
   missing-test-entry:
     no_entry: high
@@ -20,6 +22,15 @@ severity:
   untiered-tests: low
   unshared-test-selector: low
   incomplete-test-selector: medium # an unmapped change can skip its tests silently
+  misguarded-hook-tool:
+    inverted: medium # the check never runs where the tool is installed
+    other: low # a commit is blocked, or a broken setup reads as a skip
+  unscoped-hook-command: low
+  misplaced-hook-tool: medium
+  duplicated-tool-version: low
+  unpinned-ci-dependency: medium
+  incomplete-merge-gate: medium # a skipped job counts as passed
+  partial-secret-scan: high # same reason as secret_scan above
 
 # Minimum confidence thresholds for reporting
 min_confidence:

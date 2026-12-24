@@ -40,6 +40,14 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Seeded for a caller that loads this file by path. Keep the `from X import`
+# spelling: the category gates follow it to find the slugs a sibling emits.
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from ci_hook_rules import Inputs, Tool  # noqa: E402
+from ci_hook_rules import scan as scan_ci_hooks  # noqa: E402
+
 STAGES = "pre-commit commit-msg pre-push".split()
 HOOK_FILES = "lefthook.yml lefthook.yaml .lefthook.yml .lefthook.yaml".split()
 # Other hook runners. Not the baseline's, so they still earn a
@@ -56,6 +64,10 @@ TEST_ENTRIES = (
     " test/run.sh test/run-all.sh test/run_all.sh"
 ).split()
 JUST_FILES = "justfile Justfile .justfile".split()
+# Where a tool version may be pinned, besides the hooks, CI and recipes that use it.
+PIN_FILES = (
+    "tools.versions .tool-versions mise.toml .mise.toml ruff.toml .ruff.toml"
+).split()
 MAKE_FILES = "Makefile makefile GNUmakefile".split()
 
 VENDORED = re.compile(r"(^|/)(vendor|node_modules|third_party|[.]?venv|dist|build)/")
@@ -226,8 +238,12 @@ _CONFIG_NAME = re.compile(
 )
 
 
+def clean_lines(lines: list[str]) -> list[str]:
+    return [_CONFIG_NAME.sub(r"\1", _COMMENT.sub("", ln)) for ln in lines]
+
+
 def clean(rel: str) -> list[str]:
-    return [_CONFIG_NAME.sub(r"\1", _COMMENT.sub("", ln)) for ln in raw(rel)]
+    return clean_lines(raw(rel))
 
 
 def has(lines: list[str], pattern: str) -> bool:
@@ -668,12 +684,14 @@ def scan(table: list[list[str]]) -> None:
     ci_target = ".github/workflows/ci.yml"
     if ci_files and ci_target not in ci_files:
         ci_target = ci_files[0]
-    parts = _listing(".gitlab/ci", ".yml", ".yaml") if gitlab else []
-    for name in _names(".github/actions"):
-        parts += [
-            f".github/actions/{name}/action.yml",
-            f".github/actions/{name}/action.yaml",
-        ]
+    includes = _listing(".gitlab/ci", ".yml", ".yaml") if gitlab else []
+    actions = [
+        f".github/actions/{name}/action.{ext}"
+        for name in _names(".github/actions")
+        for ext in ("yml", "yaml")
+        if is_file(f".github/actions/{name}/action.{ext}")
+    ]
+    parts = includes + actions
     ci_own = [ln for f in ci_files + parts for ln in clean(f)]
     ci_run, ci_cut = repo.expand(ci_own)
     if has(ci_own + ci_run, PRE_COMMIT_RX):
@@ -713,15 +731,16 @@ def scan(table: list[list[str]]) -> None:
     # --- tools --- (with neither hooks nor CI lint, the rows above say it once)
     if repo.hook_file or others or ci_lint:
         for row in checked:
-            _, tool, pattern, config, need, where, _, stage, ref = row
+            _, tool, pattern, config, need, where, _, stage, ref, _, _ = row
+            stage = stage.replace(",", " and ")
             in_hooks = runs(hook_own, hook_run, pattern)
             in_ci = runs(ci_own, ci_run, pattern)
             if not in_hooks and not in_ci:
                 emit(
                     hook_target,
                     "missing-baseline-tool",
-                    f"{tool} is in neither the hooks nor CI: add it to the {stage}"
-                    f" stage of {hook_target} and to CI lint [{ref}]",
+                    f"{tool} is in neither the hooks nor CI: add it to {stage}"
+                    f" in {hook_target} and to CI lint [{ref}]",
                     "MEDIUM" if hook_opaque or hook_cut or ci_opaque else "HIGH",
                 )
                 continue
@@ -741,6 +760,42 @@ def scan(table: list[list[str]]) -> None:
                     f"{tool} is used but its config is missing: add {want} [{ref}]",
                     "HIGH",
                 )
+
+    # --- the shape of the hook entries and CI jobs ---
+    stages = {s: section(repo.hooks, s) for s in STAGES}
+    versioned = [*PIN_FILES, repo.hook_file, *ci_files, *parts]
+    versioned += [*JUST_FILES, *_listing("just", ".just"), *MAKE_FILES]
+    scan_ci_hooks(
+        Inputs(
+            tools=[
+                Tool(
+                    name=row[1],
+                    pattern=row[2],
+                    stages=row[7].split(","),
+                    ref=row[8],
+                    staged=row[9] == "staged",
+                    fix="" if row[10] == "-" else row[10],
+                )
+                for row in checked
+            ],
+            tracked=set(tracked),
+            hook_file=repo.hook_file,
+            hooks=repo.hooks,
+            stages={s: (own, repo.expand(own)[0]) for s, own in stages.items() if own},
+            hook_certainty="MEDIUM" if hook_opaque or hook_cut else "HIGH",
+            github={f: raw(f) for f in workflows + actions},
+            gitlab={f: raw(f) for f in gitlab + includes},
+            # git's own spelling only: a case-insensitive disk also has `Justfile`
+            versioned={f: clean(f) for f in versioned if f in tracked},
+            ci_target=ci_target if ci_files else "",
+            ci_own=ci_own,
+            ci_run=ci_run,
+            ci_certainty="MEDIUM" if ci_opaque else "HIGH",
+        ),
+        runs,
+        clean_lines,
+        emit,
+    )
 
     # --- tests ---
     prepush = section(repo.hooks, STAGES[2])

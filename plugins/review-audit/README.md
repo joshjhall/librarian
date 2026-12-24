@@ -43,7 +43,8 @@ deterministic `patterns.sh` pre-scan with LLM analysis:
   the schema floor (`type`, frontmatter, reserved files, version pin) plus
   whole-bundle graph health (orphans, dangling index lines, staleness)
 - `check-repo-baseline` — repo hygiene against `dev-core`'s `repo-baseline` spec:
-  missing hooks, linters, tool config, CI lint, test entry point and agent docs.
+  missing hooks, linters, tool config, test entry point and agent docs, plus
+  hook entries and CI jobs that do not have the shape the spec asks for.
   Files under `audit/missing-baseline`
 
 Migration is a separate skill, because it WRITES where every scanner above only

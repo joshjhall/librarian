@@ -17,13 +17,20 @@ compatible_with: "finding-schema.md >= 1.0"
 | `missing-hook-config`   | HIGH; MEDIUM for a stage when lefthook extends other config | high, medium   |
 | `missing-baseline-tool` | HIGH; MEDIUM when hooks or CI use config or scripts the scan could not read to the end | high, medium  |
 | `missing-tool-config`   | HIGH                                                        | low            |
-| `missing-ci-config`     | HIGH; MEDIUM for "no lint" on the same condition for CI | high           |
+| `missing-ci-config`     | HIGH; MEDIUM for "no lint" or "no security stage" on the same condition for CI | high, medium |
 | `missing-ci-check`      | MEDIUM (CI may reach the tool indirectly)                   | medium         |
 | `missing-test-entry`    | HIGH when absent; MEDIUM when apparently not called         | high, medium   |
 | `missing-baseline-docs` | HIGH when a file is absent; MEDIUM for missing commands     | low            |
 | `untiered-tests`        | MEDIUM                                                      | low            |
 | `unshared-test-selector` | MEDIUM (the selector may be reached indirectly)            | low            |
 | `incomplete-test-selector` | MEDIUM (the fallback may be worded another way)          | medium         |
+| `misguarded-hook-tool`  | MEDIUM (the tool may never be absent)                       | medium, low    |
+| `unscoped-hook-command` | MEDIUM (the command may find the files itself)              | low            |
+| `misplaced-hook-tool`   | HIGH; MEDIUM when the hook config could not be read to the end | medium      |
+| `duplicated-tool-version` | MEDIUM (another check may keep the copies equal)          | low            |
+| `unpinned-ci-dependency` | MEDIUM (the image may be built in the same run)            | medium         |
+| `incomplete-merge-gate` | MEDIUM (branch protection may require every job)            | medium         |
+| `partial-secret-scan`   | MEDIUM (another step may fetch the history)                 | high           |
 
 The `file` column names the file to add or edit, so it may not exist yet. `line`
 is always 1. Evidence ends with the spec section in brackets, relative to
