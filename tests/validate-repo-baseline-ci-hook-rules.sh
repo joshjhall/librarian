@@ -312,6 +312,10 @@ hook taplo 's/fmt/fmt --check/'
 fixture scope-check-beside-a-rewrite "$SCOPE"
 hook ruff-check 's/^      run: .*/      run: ruff check --fix {staged_files} \&\& ruff format --check {staged_files}/'
 
+fixture scope-check-before-a-rewrite "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: (.*)/      run: taplo fmt --check {staged_files}; \1/'
+
 fixture scope-check-after-a-redirect ""
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt 2>\&1 --check/'
@@ -618,6 +622,9 @@ fires;0 == github.event.pull_request.number
 ;contains(fromJSON('["pull_request"]'), github.event_name)
 ;github.event.pull_request.number > 0
 ;github.event.pull_request.head.repo.full_name == github.repository
+;'pull_request' == github.event_name
+;github.event_name == 'pull_request' && !contains(github.actor, 'bot')
+;${{ github.event_name == 'pull_request' && (a || b) }}
 CASES
 
 fixture secret-condition-on-the-step "$SECRET"
