@@ -1444,6 +1444,10 @@ test_entry_line_matches_python_on_adversarial_shapes() {
         $'- [Thing](\tthing.md\t) and [\tOther\t](other.md) — tabs beside a field' \
         $'- [a\tb](thing.md) — a tab inside the label' \
         '- [Other](other.md#part) and [Thing](thing.md) — an anchored link' \
+        '- [Thing](thing.md) and [more](thing.md#part) — its own section' \
+        '- [Thing](thing.md) `[S](s.md)` [S](s.md) — an inline code sample' \
+        '- [`S`](s.md) a ` [S](s.md) [Thing](thing.md) — a lone backtick' \
+        '- [W](https://x.test/a.md#b) [P](p.png) [Thing](thing.md) — not concepts' \
         '- [a][b](thing.md) — a reference-style decoy first'; do
         sh_out="$(OKF_MIGRATE_SKILL_DIR="$SKILL_DIR" command bash -c '
             . "$0/moves.sh" 2>/dev/null || true

@@ -372,11 +372,15 @@ def _entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str])
     """
 
     def localize(match: re.Match[str]) -> str:
-        target = match.group(2).strip()
-        if _moved_to(target, here_rel, mapping) == new_rel:
-            return "[" + match.group(1) + "](" + os.path.basename(new_rel) + ")"
-        # Without the `#section`, so an anchored concept link counts too.
-        if "://" in target or not re.search(r"\.md(#|$)", target):
+        concept = re.fullmatch(r"(.*?\.md)(#.*)?", match.group(2).strip())
+        if not concept or "://" in concept.group(1):
+            return match.group(0)
+        if _moved_to(concept.group(1), here_rel, mapping) == new_rel:
+            target = os.path.basename(new_rel) + (concept.group(2) or "")
+            return "[" + match.group(1) + "](" + target + ")"
+        # A link inside an inline code span is SAMPLE TEXT, like a fenced one.
+        in_code = line[: match.start()].count("`") % 2 == 1
+        if in_code and "`" in line[match.end() :]:
             return match.group(0)
         return match.group(1)
 

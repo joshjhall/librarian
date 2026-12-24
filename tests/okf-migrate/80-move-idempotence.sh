@@ -182,10 +182,11 @@ test_two_concepts_never_share_a_dash_leading_destination() {
 
 # assert_index_line_becomes INDEX LINE EXPECTED RULES... — one apply over a.md,
 # t.md and an INDEX holding only LINE turns that line into EXPECTED in each
-# runtime, a second apply changes nothing, and both runtimes print the same plan.
+# runtime, a second apply changes nothing, and both runtimes print the same plan
+# and write the same tree.
 # Leaves the last bundle's root in APPLIED_ROOT.
 assert_index_line_becomes() {
-    local index="$1" line="$2" expected="$3" drivers="run_sh" driver cfg once plan_sh=""
+    local index="$1" line="$2" expected="$3" drivers="run_sh" driver cfg once plan_sh="" tree_sh=""
     shift 3
     [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
     cfg="$WORKDIR/cfg.line.$$"
@@ -207,6 +208,8 @@ assert_index_line_becomes() {
         assert_equals "$expected" "$(command cat "$APPLIED_ROOT/$index")" \
             "$driver: every moved link in $index is repointed"
         once="$(tree_digest "$APPLIED_ROOT")"
+        [ -n "$tree_sh" ] || tree_sh="$once"
+        assert_equals "$tree_sh" "$once" "$driver: the tree matches the other runtime"
 
         OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
             --transform move-concept --confirm --allow-dirty
@@ -244,6 +247,8 @@ test_the_destination_index_lists_an_arrival_it_already_named_once() {
         '- [T](../t.md) - h' '- [T](t.md) - h' "file:t.md = golem"
     assert_index_line_becomes "golem/index.md" \
         '- [T](/t.md) - h' '- [T](/golem/t.md) - h' "file:t.md = golem"
+    assert_index_line_becomes "golem/index.md" \
+        $'- [T]( ../t.md\t) - h' '- [T](t.md) - h' "file:t.md = golem"
 }
 
 # assert_no_index_defects — the real validator finds no dangling or multiply
@@ -305,10 +310,4 @@ test_a_literal_escape_in_a_hook_survives_into_a_new_index() {
         '- [T](golem/index.md) - matches \n and \\ literally' "file:t.md = golem"
     assert_contains "$(command cat "$APPLIED_ROOT/golem/index.md")" \
         '- [T](t.md) - matches \n and \\ literally' "the created index keeps the hook as written"
-    # APPLIED_ROOT is python's tree when it ran, so check bash's own tree too.
-    OKF_HAVE_PY=0 assert_index_line_becomes "index-golem.md" \
-        '- [T](t.md) - matches \n literally' \
-        '- [T](golem/index.md) - matches \n literally' "file:t.md = golem"
-    assert_contains "$(command cat "$APPLIED_ROOT/golem/index.md")" \
-        '- [T](t.md) - matches \n literally' "bash keeps the hook as written"
 }

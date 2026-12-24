@@ -407,25 +407,40 @@ plan_moves() {
 # the untrimmed `group(0)`. The WHOLE `[label](target)` construct is replaced, not
 # the bare `(target)`, which would hit a parenthetical like `see (thing.md)`.
 entry_line() {
-    local rest="$1" out="" label target trimmed whole new
+    local rest="$1" out="" before="" label target concept section whole new ticks
     while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
         [ -n "$target" ] || continue
-        trimmed="$(trim_spaces "$target")"
         whole="[$label]($target)"
-        if [ "$(moved_to "$trimmed" "$2" "$4")" = "$3" ]; then
-            new="[$label](${3##*/})"
-        else
-            # Without the `#section`, so an anchored concept link counts too.
-            case "$trimmed" in
-                *://*) continue ;;
-                *.md | *.md'#'*) new="$label" ;;
-                *) continue ;;
-            esac
-        fi
         # A miss would splice the whole line in twice, so leave the link alone.
         case "$rest" in *"$whole"*) ;; *) continue ;; esac
-        out="$out${rest%%"$whole"*}$new"
+        before="$before${rest%%"$whole"*}"
+        out="$out${rest%%"$whole"*}"
         rest="${rest#*"$whole"}"
+        concept="$(trim_spaces "$target")"
+        section=""
+        case "$concept" in
+            *.md'#'*)
+                section="#${concept#*.md#}"
+                concept="${concept%%.md#*}.md"
+                ;;
+        esac
+        new="$label"
+        case "$concept" in
+            *://*) new="$whole" ;;
+            *.md)
+                # A link inside an inline code span is SAMPLE TEXT, like a fenced
+                # one: an odd number of backticks before it and one after.
+                ticks="${before//[!\`]/}"
+                if [ "$(moved_to "$concept" "$2" "$4")" = "$3" ]; then
+                    new="[$label](${3##*/}$section)"
+                elif [ $((${#ticks} % 2)) -eq 1 ]; then
+                    case "$rest" in *'`'*) new="$whole" ;; esac
+                fi
+                ;;
+            *) new="$whole" ;;
+        esac
+        out="$out$new"
+        before="$before$whole"
     done <<EOF
 $(scan_links "$1")
 EOF
