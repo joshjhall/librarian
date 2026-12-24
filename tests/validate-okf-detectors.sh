@@ -1234,6 +1234,42 @@ test_memory_missing_why() {
 }
 
 # ============================================================================
+# EVERY DEPTH (#1761). Only first-level directories were walked, so a concept in
+# `a/b/` got no graph or health check at all and a broken bundle read as clean.
+test_every_directory_depth_is_walked() {
+    local b list runtime runtimes="sh" typed='---\ntype: user\n---\n\nBody.\n'
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    # x/ and x/y/ have no index.md, so neither is judged. x/y/z/ below them is.
+    command mkdir -p "$b/a/b/c d" "$b/x/y/z" "$b/a/.hidden" "$WORKDIR/deep-out.$$"
+    command printf -- '# Index\n' >"$b/MEMORY.md"
+    command printf -- '# D\n' | command tee "$b/a/index.md" "$b/a/b/c d/index.md" \
+        "$b/x/y/z/index.md" "$b/a/.hidden/index.md" "$WORKDIR/deep-out.$$/index.md" >/dev/null
+    command printf -- '# B\n\n* [Lost](lost.md)\n* [Old](old.md)\n* [Why](why.md)\n' >"$b/a/b/index.md"
+    command printf -- "$typed" | command tee "$b/a/one.md" "$b/a/b/two.md" \
+        "$b/a/b/c d/three.md" "$b/x/skip.md" "$b/x/y/skip.md" "$b/x/y/z/four.md" \
+        "$b/a/.hidden/h.md" "$WORKDIR/deep-out.$$/leak.md" >/dev/null
+    command printf -- '---\ntype: user\nstale_after: 2020-01-01\nstale_check: the pin\n---\n\nBody.\n' >"$b/a/b/old.md"
+    command printf -- '---\ntype: feedback\n---\n\n**Why:** x\n' >"$b/a/b/why.md"
+    # A symlinked directory below the first level is not followed either.
+    command ln -s "$WORKDIR/deep-out.$$" "$b/a/b/ln"
+    list="$(list_bundle "$b")"
+    for runtime in $runtimes; do
+        assert_equals "a/b/c d/three.md:1:Concept is named by no index
+a/b/index.md:3:Index names a file that does not exist: lost.md
+a/b/old.md:1:Memory is past its stale_after date (2020-01-01): the pin
+a/b/two.md:1:Concept is named by no index
+a/b/why.md:1:Body is missing a section required for this type: **How to apply:**
+a/one.md:1:Concept is named by no index
+x/y/z/four.md:1:Concept is named by no index" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' -v root="$b/" '$3 ~ /^memory-/ {
+                    print substr($1, length(root) + 1) ":" $2 ":" $4 }' | LC_ALL=C command sort)" \
+            "okf: every directory depth is walked, and only judged with an index.md ($runtime)"
+    done
+}
+
+# ============================================================================
 # PORTABILITY (#669 AC) — a bundle with a DIFFERENT type vocabulary and
 # DIFFERENT index naming validates correctly with ZERO code changes.
 #
@@ -1698,6 +1734,7 @@ run_test test_subdirectory_index_routing "check-okf-conformance: §8 sub-index r
 run_test test_memory_multi_index "check-okf-conformance: two indexes claiming one concept vs a repeated line"
 run_test test_memory_stale "check-okf-conformance: staleness against an INJECTED date, quoting stale_check"
 run_test test_memory_missing_why "check-okf-conformance: per-type body requirements, and unconfigured types"
+run_test test_every_directory_depth_is_walked "check-okf-conformance: graph and health checks reach every directory depth (#1761)"
 run_test test_health_is_configurable "check-okf-conformance: a foreign vocabulary + index naming works by config alone"
 run_test test_frontmatter_scoping_parity "check-okf-conformance: frontmatter keys are metadata-scoped, and a nested type does not shadow"
 run_test test_fm_has_finds_a_non_first_key "check-okf-conformance: a type declared after other keys is found (fm_has row boundary)"

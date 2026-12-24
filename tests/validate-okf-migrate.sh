@@ -204,6 +204,7 @@ run_fragment_test test_a_moved_concept_keeps_its_links_to_files_that_stay "a mov
 run_fragment_test test_a_live_link_claims_the_entry_over_a_code_sample "a code sample never outranks a live index line (#1749)"
 run_fragment_test test_a_copied_line_keeps_its_links_to_files_that_are_not_concepts "a copied line's directory and file links keep their targets (#1755)"
 run_fragment_test test_a_titled_link_claims_the_entry_when_no_plain_link_does "a concept linked only by a titled link keeps its hook (#1755)"
+run_fragment_test test_a_title_holding_a_parenthesis_is_read_whole "a link title holding a ) is read whole (#1762)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"

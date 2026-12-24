@@ -243,6 +243,34 @@ def test_orphans_and_dangling_lines_at_both_levels(tmp_path):
     ]
 
 
+def test_every_directory_depth_is_walked(tmp_path):
+    files = {
+        "MEMORY.md": "# M\n",
+        "a/index.md": "# A\n",
+        "a/one.md": concept(),
+        "a/b/index.md": "- [Lost](lost.md)\n- [Old](old.md)\n",
+        "a/b/two.md": concept(),
+        "a/b/old.md": "---\nstatus: deprecated\n---\n",
+        # x/ and x/y/ have no index.md: neither is judged, but x/y/z/ is.
+        "x/skip.md": concept(),
+        "x/y/skip.md": "---\nstatus: deprecated\n---\n",
+        "x/y/z/index.md": "# Z\n",
+        "x/y/z/deep.md": concept(),
+        "a/.hidden/index.md": "# H\n",
+        "a/.hidden/h.md": concept(),
+    }
+    root = write_bundle(tmp_path / "b", files)
+    outside = {"index.md": "# O\n", "leak.md": concept()}
+    (root / "a/b/ln").symlink_to(write_bundle(tmp_path / "out", outside))
+    assert scan(root) == [
+        orphan("a/one.md"),
+        dangling("a/b/index.md", 1, "lost.md"),
+        orphan("a/b/two.md"),
+        orphan("x/y/z/deep.md"),
+        ("a/b/old.md", 1, "memory-stale", graph.L_STALE_DEPRECATED, "MEDIUM"),
+    ]
+
+
 def test_a_bundle_without_an_index_has_no_orphans(tmp_path):
     assert scan(write_bundle(tmp_path, {"a.md": concept()})) == []
 
