@@ -364,7 +364,7 @@ jobs:
           [ "$(rumdl --version)" = "rumdl $rumdl_version" ] || { echo "rumdl on PATH is '$(rumdl --version)', not the pinned $rumdl_version"; exit 1; }
 
       # lefthook runs test_real_lefthook_push in
-      # tests/validate-prepush-quality-gates.sh, the only check that lefthook itself
+      # tests/prepush-quality-gates/40-lefthook.sh, the only check that lefthook itself
       # starts the pre-push suite on a push that only deletes files (#1702). That is
       # undocumented lefthook behaviour, so a bump must be able to turn CI red
       # (#1708). Pinned and verified as rumdl is above. The release asset is the bare

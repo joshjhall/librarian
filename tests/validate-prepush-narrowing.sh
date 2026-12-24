@@ -170,7 +170,7 @@ test_unmapped_path_among_mapped_ones_forces_full_suite() {
 
 # A push that DELETES a file lists that path (the wrapper diffs with
 # --no-renames, pinned by test_deleted_file_is_listed in
-# validate-prepush-quality-gates.sh). The mapping is textual and must stay so:
+# prepush-quality-gates/10-range.sh). The mapping is textual and must stay so:
 # an "absent from the tree, so ignore it" shortcut would turn a deletion nobody
 # maps into a narrowed run — the same fail-closed-to-less shape as the cycle-4
 # rename bug (#1294). Each case first proves the path really is absent, so the
