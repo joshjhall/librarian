@@ -548,7 +548,19 @@ def test_main_without_growth_data_is_informational(run_main, write, sidecar_rows
 
 @pytest.mark.parametrize(
     "name",
-    ["Cargo.lock", "a.json", "a.YAML", "notes.txt", "x-lock.json", "go.sum", "a.toml"],
+    [
+        "Cargo.lock",
+        "a.json",
+        "a.YAML",
+        "a.yml",
+        "a.toml",
+        "a.ini",
+        "a.cfg",
+        "a.conf",
+        "notes.txt",
+        "x-lock.json",
+        "go.sum",
+    ],
 )
 @pytest.mark.parametrize("mode", [[], ["--measure"]], ids=["review", "measure"])
 def test_data_files_are_skipped(run_main, write, name, mode):
