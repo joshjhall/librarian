@@ -115,6 +115,9 @@ def test_split_target(target, parts):
         ("[T](t.md) see [more](t.md#x)", "MEMORY.md", "[T](t.md) see [more](t.md#x)"),
         ("[T](/t.md) [more](/t.md#x)", "MEMORY.md", "[T](t.md) [more](t.md#x)"),
         ("[T](../t.md) [more](../t.md#x)", "sub/index.md", "[T](t.md) [more](t.md#x)"),
+        # A title is kept on the concept's own link and dropped with another's target.
+        ('[T](/t.md "T") [S](s.md "S")', "MEMORY.md", '[T](t.md "T") S'),
+        ('[T](t.md) `[S](s.md "S")`', "MEMORY.md", '[T](t.md) `[S](s.md "S")`'),
         # The concept's own link is rewritten even in a code span, so the entry
         # always names it.
         ("see `[T](/t.md)` [S](s.md)", "MEMORY.md", "see `[T](t.md)` S"),
@@ -166,6 +169,13 @@ def test_entry_line(line, here, expected):
         # A section link names the concept itself: g/index.md has no such heading.
         ("[T](t.md) [m](t.md#x)", "MEMORY.md", "[T](g/index.md) [m](g/t.md#x)", ["g"]),
         ("[m](/t.md#x)", "sub/index.md", "[m](/g/t.md#x)", []),
+        # So does a titled link.
+        (
+            '[T](t.md) [m](t.md "M")',
+            "MEMORY.md",
+            '[T](g/index.md) [m](g/t.md "M")',
+            ["g"],
+        ),
     ],
 )
 def test_follow_links_from_an_index(line, here, expected, used):

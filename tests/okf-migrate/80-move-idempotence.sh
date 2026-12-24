@@ -467,6 +467,11 @@ test_a_section_link_follows_its_concept() {
         $'index-golem.md\t- [T](golem/index.md) see [more](golem/t.md#x)\nother.md\tsee [T](golem/t.md#x), [R](/golem/t.md#x) and [T](golem/t.md)\nsub/o.md\t[T](../golem/t.md#x)\ngolem/t.md\t[self](t.md#x)\ngolem/index.md\t# golem\\n\\n- [T](t.md) see [more](t.md#x)' \
         "index:index-golem.md = golem"
     assert_no_index_defects
+    # So does a titled link, beside the plain link that claims the entry.
+    assert_bundle_moves \
+        $'index-golem.md\t- [T](t.md) see [more](t.md "M t") and [S](s.md "S")\nt.md\tt\ns.md\ts' \
+        $'index-golem.md\t- [T](golem/index.md) see [more](golem/t.md "M t") and [S](s.md "S")\ngolem/index.md\t# golem\\n\\n- [T](t.md) see [more](t.md "M t") and S' \
+        "file:t.md = golem"
     # From the destination index, and a section link alone claims no entry.
     assert_bundle_moves \
         $'golem/index.md\t- [more](../t.md#x) - h\nMEMORY.md\t- [part](/t.md#x) - p\nt.md\tt' \
