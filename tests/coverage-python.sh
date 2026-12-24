@@ -61,12 +61,10 @@
 # and the Cobertura emit. Adding a fixture means editing the ONE fragment for
 # that detector family.
 #
-# The BESPOKE drivers for the non-patterns.py tools live in a fragment too, as of
-# #779: they had been appended here inline by #748, pushing this file past its
-# shell budget while the paragraph above declared it thin — the comment asserting
-# an intent the code no longer met. They are sourced from their own list further
-# down, in a later phase than the fixture fragments; see that block for why the
-# two lists cannot be merged.
+# No tool needs a bespoke driver today: NON_PATTERNS_TOOLS is empty, and the
+# fragment that held the drivers was deleted with the last of them (#1748). If a
+# tool is ever declared there again, its driver goes in this file, after the glob
+# loop, where COVERAGE_FILE is already exported.
 #
 # Pure bash-3.2 + coreutils + python3; no network, no jq.
 
@@ -150,7 +148,7 @@ OUT_XML="$REPO_ROOT/coverage.xml"
 #
 # THE DECLARED LIST. Repo-relative paths, one per line, of every shipped Python
 # file that is NOT named patterns.py and therefore is not reached by the
-# glob-driven loop below. Each has an explicit driver further down.
+# glob-driven loop below. An entry needs an explicit driver in this file.
 #
 # This list is a CONTRACT, not a comment: tests/validate-coverage-corpus.sh
 # parses it out of this file and fails when
@@ -564,42 +562,6 @@ set --
     run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
     "$PLUGINS_DIR/review-audit/skills/check-docs-organization/patterns.py" \
     "$DOCS_ORG_EDGE_LIST" >/dev/null 2>&1) || true
-
-# --- Driver fragments (#779) -------------------------------------------------
-# Bespoke drivers for the NON_PATTERNS_TOOLS entries above: tools that are not
-# file-list shaped in the way the glob loop assumes. That list is empty today
-# (#1411, #1412), so the fragment holds no driver.
-#
-# A SECOND, SEPARATELY-POSITIONED SOURCE POINT, not an addition to the fixture
-# list above — the two lists are two PHASES, not one list split by accident.
-# Fixture fragments must be sourced BEFORE the glob driver loop (they build what
-# it feeds on); driver fragments must be sourced AFTER it, once COVERAGE_FILE
-# points into WORKDIR. Appending this file to the 10-…70- list would run every
-# invocation in it before COVERAGE_FILE was exported, scattering data files
-# outside WORKDIR where `combine` never finds them — a quiet loss of exactly the
-# measurement the fragment exists to collect.
-#
-# An explicit ordered list rather than a glob, for the reason tests/lib/fragments.sh
-# states: adding a file must not be enough on its own, you must say where it runs.
-# Fail-loud on a missing fragment (never a silent skip) — under `set -u` an
-# unsourced driver would otherwise surface only as a smaller measurement.
-#
-# A space-separated list that happens to hold ONE entry today. Kept as a list —
-# and word-split on purpose — so adding the next bespoke driver is an edit to
-# this line rather than a change of shape.
-DRIVER_FRAGMENTS="90-workflow-tool-drivers"
-
-# shellcheck disable=SC2086  # deliberate word-splitting: this is a list, not one name
-for _dfrag in $DRIVER_FRAGMENTS; do
-    _dfrag_path="$SCRIPT_DIR/python-corpus/${_dfrag}.sh"
-    if [ ! -f "$_dfrag_path" ]; then
-        printf '[FAIL] python-coverage — driver fragment missing: %s\n' "$_dfrag_path" >&2
-        exit 1
-    fi
-    # shellcheck source=/dev/null  # path is composed at runtime from the list above
-    . "$_dfrag_path"
-done
-unset _dfrag _dfrag_path
 
 # Restore perms so the trap `rm -rf` can clean WORKDIR without warnings.
 chmod 644 "$DOCS_UNREADABLE" "$DOCS_UNREADABLE_PY" 2>/dev/null || true
