@@ -178,9 +178,12 @@ DOC_LINT_RX="(just|make|$PKG) +lint|lefthook +run|pre-commit +run|ruff +check|dp
 DOC_TEST_RX="$TEST_CALL_RX|cargo +(test|nextest)|go +test|pytest|bats +tests?"
 DOC_HOOK_RX='(lefthook|pre-commit) +install|(just|make) +[a-z-]*hooks'
 SELECTOR_RX='changed[-_]|[-_]changed|affected|narrow|testmon|paths-filter|ci::full-tests|diff .*--name-only'
-# A tool that is itself the selector: two sides that both run it share one.
+# A tool that is itself the selector: two sides that run the same one share it.
 SELECTOR_TOOL_RX='testmon|nx +affected|--changedSince|--changed-since'
-FALLBACK_RX='full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)|--all([^-a-z]|$)'
+FALLBACK_RX='full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)'
+# `--all` is a fallback only on a line that runs something (`git fetch --all`).
+ALL_RX='--all([^-a-z]|$)'
+ALL_CALL_RX="$TEST_CALL_RX|run-many|[A-Za-z0-9_-]+[.](sh|bash|py|js|mjs|ts|rb)"
 LABEL_RX='ci::full-tests|labels.*full|full.*labels'
 
 emit() { # rel category evidence certainty
@@ -446,25 +449,42 @@ selecting() { # text -> its selecting lines
         command grep -vE -- "(^|[^A-Za-z0-9_])($lint_rx)([^A-Za-z0-9_]|\$)" || true
 }
 
-programs() { # text -> basenames of the scripts it names, sorted
-    printf '%s\n' "$1" |
-        command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)([^A-Za-z0-9_]|$)' |
-        command sed -E -e 's/[^A-Za-z0-9_]$//' -e 's#.*/##' | command sort -u || true
+programs() { # text -> the tracked scripts it names, in tracked order
+    # The path as written, or without its first part (`$ROOT/x.sh` arrives as
+    # `ROOT/x.sh`). A directory the scan cannot read leaves only the basename, which
+    # every tracked script of that name matches. One that matches nothing is `?` and
+    # its basename.
+    {
+        printf '%s\n' "$TRACKED"
+        echo //
+        printf '%s\n' "$1" |
+            command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)([^A-Za-z0-9_]|$)' |
+            command sed -E -e 's/[^A-Za-z0-9_]$//' | command sort -u || true
+    } | command awk '
+        function base(p) { sub(/.*\//, "", p); return p }
+        $0 == "//" { named = 1; next }
+        !named {
+            if ($0 ~ /^[A-Za-z0-9_.\/@+-]+$/) { path[++n] = $0; tracked[$0] = 1; bases[base($0)] = 1 }
+            next
+        }
+        {
+            while ($0 ~ /^[.]?\//) sub(/^[.]?\//, "")
+            short = $0
+            sub(/^[^\/]*\//, "", short)
+            dots = ($0 ~ /[.][.]/)
+            if (!dots && ($0 in tracked)) want[$0] = 1
+            else if (!dots && (short in tracked)) want[short] = 1
+            else if (base($0) in bases) wantbase[base($0)] = 1
+            else print "?" base($0)
+        }
+        END { for (i = 1; i <= n; i++) if ((path[i] in want) || (base(path[i]) in wantbase)) print path[i] }'
 }
 
 selector_files() { # text -> tracked scripts it names whose own text selects
-    # By basename, because `$DIR/x.sh` has no readable directory.
     local f named
-    named="$({
-        programs "$1"
-        echo //
-        printf '%s\n' "$TRACKED"
-    } | command awk '
-        $0 == "//" { tracked = 1; next }
-        !tracked { want[$0] = 1; next }
-        /^[A-Za-z0-9_.\/@+-]+$/ { n = $0; sub(/.*\//, "", n); if (n in want) print }')"
+    named="$(programs "$1")"
     while IFS= read -r f; do
-        [ -n "$f" ] || continue
+        case "$f" in "" | "?"*) continue ;; esac
         if [ -n "$(selecting "$(clean "$f")")" ]; then printf '%s\n' "$f"; fi
     done <<EOF
 $named
@@ -500,22 +520,29 @@ inline() { # text files -> its lines that are not in those files
 }
 
 not_entry() { # text -> its script names, less the test entry points
-    programs "$1" | command grep -vE '^run([-_]all)?[.]sh$' || true
+    programs "$1" | command grep -vE '(^|[/?])run([-_]all)?[.]sh$' || true
+}
+
+tools() { # text -> the selecting tools it runs, with `--changedSince` spelled one way
+    printf '%s\n' "$1" | command grep -oE -- "$SELECTOR_TOOL_RX" |
+        command tr -d ' -' | command tr '[:upper:]' '[:lower:]' || true
 }
 
 shares() { # the sides reach one selecting script, hand their selection to one
-    # script that is not just the test entry point, run one selecting tool, or run
-    # the same line outside a script (one recipe). Two scripts holding the same
+    # script that is not just the test entry point, run the same selecting tool, or
+    # run the same line outside a script (one recipe). Two scripts holding the same
     # line are two copies.
     common "$push_files" "$cisel_files" ||
         common "$(not_entry "$push_lines")" "$(not_entry "$cisel_lines")" ||
-        { matches "$push_lines" "$SELECTOR_TOOL_RX" && matches "$cisel_lines" "$SELECTOR_TOOL_RX"; } ||
+        common "$(tools "$push_lines")" "$(tools "$cisel_lines")" ||
         common "$(inline "$push_lines" "$push_files")" "$(inline "$cisel_lines" "$cisel_files")"
 }
 
 falls_back() { # text; the label's own line shows the override, not the fallback
-    printf '%s\n' "$1" | command grep -viE -- "$LABEL_RX" |
-        command grep -iE -- "$FALLBACK_RX" >/dev/null
+    local text
+    text="$(printf '%s\n' "$1" | command grep -viE -- "$LABEL_RX")" || true
+    printf '%s\n' "$text" | command grep -iE -- "$FALLBACK_RX" >/dev/null ||
+        has "$(printf '%s\n' "$text" | command grep -iE -- "$ALL_RX" || true)" "$ALL_CALL_RX"
 }
 
 no_fallback() { # config where

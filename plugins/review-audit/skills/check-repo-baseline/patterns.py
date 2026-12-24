@@ -91,12 +91,12 @@ SELECTOR_RX = (
     "|ci::full-tests|diff .*--name-only"
 )
 
-# A tool that is itself the selector: two sides that both run it share one.
+# A tool that is itself the selector: two sides that run the same one share it.
 SELECTOR_TOOL_RX = "testmon|nx +affected|--changedSince|--changed-since"
-FALLBACK_RX = (
-    "full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)"
-    "|--all([^-a-z]|$)"
-)
+FALLBACK_RX = "full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)"
+# `--all` is a fallback only on a line that runs something (`git fetch --all`).
+ALL_RX = "--all([^-a-z]|$)"
+ALL_CALL_RX = TEST_CALL_RX + "|run-many|[A-Za-z0-9_-]+[.](sh|bash|py|js|mjs|ts|rb)"
 LABEL_RX = "ci::full-tests|labels.*full|full.*labels"
 
 ROOT = "."
@@ -489,20 +489,16 @@ class Side:
     """One side's (pre-push's or CI's) test selector, as far as text shows it.
 
     A line that only feeds a linter (`git diff --name-only | xargs shellcheck`)
-    selects no tests. `files` are the scripts the side names, by basename because
-    `$DIR/x.sh` has no readable directory, whose own text selects.
+    selects no tests. `files` are the scripts the side names whose own text selects.
     """
 
     def __init__(self, config: str, text: list[str], tracked: list[str], lint: str):
         self.config, self.lint = config, lint
+        self.tracked = [p for p in tracked if _PLAIN_PATH.match(p)]
         self.lines = self.selecting(text)
         names = self.programs(text)
         self.files = [
-            p
-            for p in tracked
-            if p.rsplit("/", 1)[-1] in names
-            and _PLAIN_PATH.match(p)
-            and self.selecting(clean(p))
+            p for p in self.tracked if p in names and self.selecting(clean(p))
         ]
         self.body = [ln for p in self.files for ln in clean(p)] or text
         self.found = bool(self.lines or self.files)
@@ -515,28 +511,50 @@ class Side:
         rx = re.compile(SELECTOR_RX)
         return [ln for ln in lines if rx.search(ln) and not has([ln], self.lint)]
 
-    @staticmethod
-    def programs(lines: list[str]) -> set[str]:
-        return {
-            m.group(0).rsplit("/", 1)[-1] for ln in lines for m in _PROGRAM.finditer(ln)
-        }
+    def programs(self, lines: list[str]) -> set[str]:
+        """The tracked scripts LINES name: the path as written, or without its first
+        part (`$ROOT/x.sh` arrives as `ROOT/x.sh`). A directory the scan cannot read
+        leaves only the basename, which every tracked script of that name matches.
+        One that matches nothing is `?` and its basename."""
+        found: set[str] = set()
+        for name in {m.group(0) for ln in lines for m in _PROGRAM.finditer(ln)}:
+            while name.startswith(("./", "/")):
+                name = name.split("/", 1)[1]
+            base = name.rsplit("/", 1)[-1]
+            exact = [name, name.split("/", 1)[-1]] if ".." not in name else []
+            hits = [p for p in exact if p in self.tracked][:1]
+            hits = hits or [p for p in self.tracked if p.rsplit("/", 1)[-1] == base]
+            found.update(hits or ["?" + base])
+        return found
 
     def falls_back(self) -> bool:
         # The label's own line shows the override, not the fallback.
-        rx, label = (re.compile(r, re.I | re.A) for r in (FALLBACK_RX, LABEL_RX))
-        return any(rx.search(ln) and not label.search(ln) for ln in self.body)
+        rx, label, every = (
+            re.compile(r, re.I | re.A) for r in (FALLBACK_RX, LABEL_RX, ALL_RX)
+        )
+        return any(
+            rx.search(ln) or (every.search(ln) and has([ln], ALL_CALL_RX))
+            for ln in self.body
+            if not label.search(ln)
+        )
+
+    def tools(self) -> set[str]:
+        """Selecting tools run, with `--changedSince` spelled one way."""
+        rx = re.compile(SELECTOR_TOOL_RX)
+        found = {m.group(0) for ln in self.lines for m in rx.finditer(ln)}
+        return {re.sub("[ -]", "", tool).lower() for tool in found}
 
     def shares(self, other: Side) -> bool:
         """Both reach one selecting script, hand their selection to one script
-        that is not just the test entry point, run one selecting tool, or run the
+        that is not just the test entry point, run the same selecting tool, or run the
         same line outside a script (one recipe). Two scripts holding the same line
         are two copies."""
         entries = {f.rsplit("/", 1)[-1] for f in TEST_ENTRIES}
-        tool = re.compile(SELECTOR_TOOL_RX)
+        both = self.programs(self.lines) & other.programs(other.lines)
         return bool(
             set(self.files) & set(other.files)
-            or (self.programs(self.lines) & other.programs(other.lines)) - entries
-            or all(any(map(tool.search, s.lines)) for s in (self, other))
+            or {p for p in both if re.split("[/?]", p)[-1] not in entries}
+            or self.tools() & other.tools()
             or self.inline & other.inline
         )
 

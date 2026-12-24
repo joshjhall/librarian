@@ -485,6 +485,56 @@ two_sides 'node bin/a.js; just test' 'node bin/b.js; just test'
 printf '//\nconst changed_paths = [];\nconst label = "ci::full-tests";\nconst FULL_SUITE = 1;\n' >bin/a.js
 command cp bin/a.js bin/b.js
 
+# One name in two directories is two selectors, and so is one name for two
+# consumers of an inline diff.
+fixture selector-same-name "unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'bash bin/select.sh' 'bash ./ci/select.sh'
+command mkdir ci
+selector_script "$PUSH_SEL"
+selector_script ci/select.sh
+
+fixture selector-same-name-consumer "unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'git diff --name-only @{push} | bash bin/pick.sh' 'git diff --name-only origin/main | bash ci/pick.sh'
+command mkdir ci
+printf 'bash tests/run.sh\n' | command tee bin/pick.sh >ci/pick.sh
+printf '      - run: run_full=1\n        if: contains(labels, "full")\n' >>"$CI"
+printf '    full-suite:\n      run: "true"\n' >>lefthook.yml
+
+# An unrelated script that shares the entry point's name is not on either side.
+fixture selector-unrelated-name "untiered-tests lefthook.yml MEDIUM"
+two_sides 'bash tests/run.sh' 'bash tests/run.sh'
+command mkdir -p examples/x
+selector >examples/x/run.sh
+
+# Two selecting tools are two selectors.
+fixture selector-different-tool "missing-test-entry lefthook.yml MEDIUM
+missing-test-entry $CI MEDIUM
+unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'pytest --testmon $FULL_SUITE' 'nx affected -t test $FULL_SUITE'
+printf '    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
+
+# One tool in two spellings, whose only fallback is the entry point with --all.
+fixture selector-tool-spelling ""
+two_sides 'jest --changedSince=main; bash tests/run.sh --all' 'jest --changed-since=main; bash tests/run.sh --all'
+printf '    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
+
+fixture selector-nx "missing-test-entry lefthook.yml MEDIUM
+missing-test-entry $CI MEDIUM"
+two_sides 'nx affected -t test || nx run-many --all -t test' 'nx  affected -t test'
+printf '    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
+
+# Neither --all here runs every test.
+fixture selector-unrelated-all "incomplete-test-selector lefthook.yml MEDIUM"
+two_sides 'jest --changedSince=main; bash tests/run.sh --all-targets' 'jest --changedSince=main; bash tests/run.sh'
+printf '      - run: git fetch --all\n    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
+
+# Only CI's selector is incomplete, so only CI gets the fallback row.
+fixture selector-one-incomplete "unshared-test-selector lefthook.yml MEDIUM
+incomplete-test-selector $CI MEDIUM"
+two_sides 'bash bin/select.sh' 'bash bin/ci-pick.sh'
+selector_script "$PUSH_SEL"
+printf 'git diff --name-only | xargs bash tests/run.sh\nLABEL=ci::full-tests\n' >bin/ci-pick.sh
+
 # The entry point alone does not make two inline selectors one.
 fixture selector-different-inline "unshared-test-selector lefthook.yml MEDIUM
 incomplete-test-selector lefthook.yml MEDIUM

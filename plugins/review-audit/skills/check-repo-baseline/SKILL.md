@@ -21,8 +21,9 @@ list — load the first two when running analysis.
 1. Confirm each MEDIUM row by reading the hook or CI file it names. Drop it when
    the tool or test does run by a route the scan cannot follow (a container
    image's entrypoint, a remote config, a script more than two calls deep).
-1. For `unshared-test-selector`, check first that the named text selects *tests*.
-   When CI always runs the full suite, `test-tiers.md` allows it: report the slow
+1. For both `*-test-selector` rows, check first that the named text selects
+   *tests*. A changed-file list saved on one line and linted on the next looks the
+   same to the scan: drop the row. When CI always runs the full suite, `test-tiers.md` allows it: report the slow
    feedback, not a coverage gap.
 1. **Optional judgment step — does this logic need tests?** When the repo has a
    test entry point, look for code that decides what is deleted, kept or
@@ -66,10 +67,16 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 A non-zero exit means the scan did not run (git cannot read the repo, or
 `baseline.tsv` is missing). Report that, never a clean result.
 
-Three limits follow from reading text rather than running it. A tool that a CI
-file merely *installs* counts as run. A test entry point that both sides call
-counts as one selector, even when only one side passes the flag that narrows it. In `checker`'s diff mode, any changed file
-triggers the repo-wide check, so a row may predate the diff.
+Four limits follow from reading text rather than running it:
+
+- A tool that a CI file merely *installs* counts as run.
+- A test entry point that both sides call counts as one selector, even when only
+  one side passes the flag that narrows it.
+- A changed-file list counts as a test selector unless a linter is named on the
+  same line. A lint-only list split over two lines therefore also silences
+  `untiered-tests`.
+- In `checker`'s diff mode, any changed file triggers the repo-wide check, so a
+  row may predate the diff.
 
 ## When to Use
 
