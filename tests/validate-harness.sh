@@ -257,6 +257,46 @@ test_skip_test_increments_counter() {
     assert_contains "$out" "STATUS=skipped" "skip_test sets TEST_STATUS=skipped"
 }
 
+# _skip_suite <body> — run a one-test suite whose test body is <body> in a fresh
+# bash, through the real run_test + generate_report. Echoes its output, then rc=N.
+_skip_suite() {
+    command env BODY="$1" bash -c '
+        . "$1"
+        probe() { eval "$BODY"; }
+        run_test probe "probe"
+        generate_report
+    ' _ "$SCRIPT_DIR/lib/harness.sh" 2>&1 && command echo "rc=0" || command echo "rc=$?"
+}
+
+# A skip must not erase a failure the same test already recorded (#1723).
+test_skip_after_failure_still_fails_the_suite() {
+    local out
+    out="$(_skip_suite '_fail "should fail"; skip_test "no tool"')"
+    assert_contains "$out" "should fail" "the failure is printed"
+    assert_contains "$out" "SKIP (no tool)" "the skip reason is still printed"
+    assert_contains "$out" "Failed:  1" "the test counts as failed"
+    assert_contains "$out" "Skipped: 0" "and not also as skipped"
+    assert_contains "$out" "rc=1" "the suite exits non-zero"
+}
+
+# The other order: the failure replaces the skip, so the test counts once.
+test_failure_after_skip_counts_once() {
+    local out
+    out="$(_skip_suite 'skip_test "no tool"; _fail "should fail"')"
+    assert_contains "$out" "Failed:  1" "the test counts as failed"
+    assert_contains "$out" "Skipped: 0" "and no longer as skipped"
+    assert_contains "$out" "rc=1" "the suite exits non-zero"
+}
+
+test_skip_only_still_passes_the_suite() {
+    local out
+    out="$(_skip_suite 'skip_test "no tool"; skip_test "no other tool"')"
+    assert_contains "$out" "Passed:  0" "a skipped test is not a pass"
+    assert_contains "$out" "Failed:  0" "nor a failure"
+    assert_contains "$out" "Skipped: 1" "two skips in one test count once"
+    assert_contains "$out" "rc=0" "the suite still passes"
+}
+
 # --- extract_contract -------------------------------------------------------
 #
 # extract_contract is shared infrastructure two prose-contract gates now depend
@@ -905,6 +945,9 @@ run_test test_assert_valid_json_fail_reports "assert_valid_json: malformed JSON 
 run_test test_assert_valid_json_jq_absent_skips "assert_valid_json: jq-absent path is silent"
 
 run_test test_skip_test_increments_counter "skip_test: increments TESTS_SKIPPED and sets TEST_STATUS"
+run_test test_skip_after_failure_still_fails_the_suite "skip_test: a skip after a failure still fails the suite (#1723)"
+run_test test_failure_after_skip_counts_once "skip_test: a failure after a skip counts only as failed (#1723)"
+run_test test_skip_only_still_passes_the_suite "skip_test: a test that only skips counts once and the suite passes (#1723)"
 
 run_test test_extract_contract_happy_path "extract_contract: returns the marked block"
 run_test test_extract_contract_missing_id_fails "extract_contract: missing id fails loud"

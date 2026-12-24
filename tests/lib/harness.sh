@@ -98,6 +98,10 @@ _fail() {
     local message="$1"
     shift
     if [ "$TEST_STATUS" != "failed" ]; then
+        # A failure replaces an earlier skip, so the test is counted once.
+        if [ "$TEST_STATUS" = "skipped" ]; then
+            TESTS_SKIPPED=$((TESTS_SKIPPED - 1))
+        fi
         printf '%s\n' "${_C_RED}FAIL${_C_RESET}"
         TEST_STATUS="failed"
     fi
@@ -137,6 +141,11 @@ EOF
 skip_test() {
     local reason="$1"
     printf '%s\n' "${_C_YELLOW}SKIP${_C_RESET} (${reason})"
+    # A failure already recorded by this test stands: overwriting it would drop
+    # the failure from the count and let the suite exit 0 (#1723).
+    if [ "$TEST_STATUS" = "failed" ]; then
+        return 0
+    fi
     if [ "$TEST_STATUS" != "skipped" ]; then
         TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
     fi
