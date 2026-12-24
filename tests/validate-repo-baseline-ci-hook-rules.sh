@@ -98,6 +98,10 @@ for how in 'uvx --from shfmt' 'uv run --with shfmt' 'npx -p shfmt'; do
     hook shfmt "s/run: shfmt/run: $how shfmt/"
 done
 
+fixture guard-owed-after-a-fetched-tool "$GUARD"
+unguard shfmt
+hook shfmt 's/run: shfmt/run: uvx --from a b; shfmt/'
+
 # A message is no probe, whatever words it holds.
 for how in 'unknown file type found' 'typos version is old'; do
     fixture "guard-message-${how%% *}" "$GUARD"
@@ -307,9 +311,18 @@ fixture scope-check-after-a-redirect ""
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt 2>\&1 --check/'
 
-fixture scope-separator-in-quotes ""
+# A separator inside a word or a $(...) does not part the check from its command.
+n=0
+for how in '"a|b"' "'a|b'" '$(ls a | grep b)' '`ls a; ls b`'; do
+    n=$((n + 1))
+    fixture "scope-separator-in-a-word-$n" ""
+    hook taplo '/stage_fixed/d'
+    hook taplo "s/fmt/fmt -o $how --check/"
+done
+
+fixture scope-rewrite-in-a-substitution "$SCOPE"
 hook taplo '/stage_fixed/d'
-hook taplo 's/fmt/fmt -o "a|b" --check/'
+hook taplo 's/^      run: (.*)/      run: x=$(\1) --check/'
 
 fixture scope-rewrite-in-a-quoted-command "$SCOPE"
 hook taplo '/stage_fixed/d'
@@ -594,6 +607,10 @@ fires;github.event.pull_request.number == 0
 fires;github.event.pull_request.title == ''
 fires;null == github.event.pull_request
 fires;github.event.pull_request.number <= 0
+fires;github.event.pull_request.head.repo.fork != true
+fires;false == github.event.pull_request.draft
+fires;0 == github.event.pull_request.number
+;contains(fromJSON('["pull_request"]'), github.event_name)
 ;github.event.pull_request.number > 0
 ;github.event.pull_request.head.repo.full_name == github.repository
 CASES
@@ -684,7 +701,6 @@ fires|only:\n    refs:\n      - merge_requests\n      - main
 fires|only: {refs: [main, merge_requests]}
 |only: {refs: merge_requests}
 fires|only: {changes: [merge_requests]}
-|rules:\n    - if: $X\n      variables:\n        BASE_SHA: main
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - if: $CI_COMMIT_BRANCH
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when: always
 |rules:\n    - if: $CI_COMMIT_TAG\n      when: never\n    - if: $CI_MERGE_REQUEST_IID
@@ -695,8 +711,10 @@ fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when
 fires|rules: [{if: $CI_MERGE_REQUEST_IID}, {when: always}]
 fires|rules:\n    - if: $CI_MERGE_REQUEST_IID == null
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event\x7cweb/
-|rules:\n    - if: $X\n      variables: {BASE: main}
-fires|rules:\n    - if: $X\n      variables:\n        LOG_LEVEL: debug
+fires|rules:\n    - if: $X\n      variables: {BASE: main}
+fires|rules:\n    - if: $X\n      variables:\n        BASE: ${A:-b}
+fires|rules:\n    - if: $CI_PIPELINE_SOURCE !~ /merge_request_event/
+|rules:\n    - if: $CI_MERGE_REQUEST_IID != ""
 CASES
 
 # Full history, set for every job at once or taken from another job.

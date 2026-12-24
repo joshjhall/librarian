@@ -225,6 +225,7 @@ _SCRIPT = re.compile(
     r"|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash))"
     r""" +["']?([.]/)?([A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs))(?![A-Za-z0-9_./-])"""
 )
+_SUBSTITUTION = re.compile("[$][(][^()]*[)]|`[^`]*`")
 _WORD = re.compile(""""[^" ]*"|'[^' ]*'""")
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
@@ -285,8 +286,12 @@ def invokes(line: str, pattern: str) -> bool:
 
 def commands(line: str) -> list[str]:
     """The commands of LINE, with no message, redirect or quoted word: a separator in
-    one parts nothing. A quoted text with a space may be a command, so it stays."""
-    line = _WORD.sub("x", _REDIRECT.sub("", _PRINTS.sub(" ", line)))
+    one parts nothing. A quoted text with a space may be a command, so it stays, and a
+    `$(...)` moves to the end as commands of its own."""
+    line = _REDIRECT.sub("", _PRINTS.sub(" ", line))
+    while m := _SUBSTITUTION.search(line):
+        line = f"{line[: m.start()]}x{line[m.end() :]};{m.group(0)[1:-1]}"
+    line = _WORD.sub("x", line)
     return re.split("[;&|]+", line)
 
 
@@ -599,10 +604,6 @@ def read_start(job: Job, inner: str, value: str) -> None:
         job.start(way, value if parts[2] == "if" else "")
         if parts[2] == "when" and value == "never":
             job.never.add(way)
-        # Variables set for one rule may hold the range for that event.
-        if parts[2] == "variables":
-            text = " ".join([*parts[3:], value]).lower()
-            job.decides |= bool(_RANGE_WORD.search(text))
 
 
 def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:

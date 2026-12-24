@@ -161,6 +161,9 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
         function rewrites(line, rx,    n, i, part) {
             line = unsaid(line)
             gsub(/[0-9&]?>(&[0-9]| *[^ ;&|]+)/, "", line)
+            # A $(...) moves to the end, as commands of its own.
+            while (match(line, /[$][(][^()]*[)]|`[^`]*`/))
+                line = substr(line, 1, RSTART - 1) "x" substr(line, RSTART + RLENGTH) ";" substr(line, RSTART + 1, RLENGTH - 2)
             # A separator in a quoted word parts nothing. With a space, it may be a command.
             gsub(/"[^" ]*"|\047[^\047 ]*\047/, "x", line)
             n = split(line, part, /[;&|]+/)
@@ -471,8 +474,6 @@ EOT
             way = part[1] "/" part[2]
             start(name, way, part[3] == "if" ? value : "")
             if (part[3] == "when" && value == "never") never[name, way] = 1
-            # Variables set for one rule may hold the range for that event.
-            if (part[3] == "variables" && tolower(substr(inner, length(way) + 11) " " value) ~ range_word) decides[name] = 1
         }
         # A job that only change requests start, whichever way it starts, has a base.
         function find_bases(    i, name) {
@@ -507,7 +508,7 @@ EOT
             choice = (inner ~ /(^|\/)if$/ || head == "rules" || head == "only") ? "" : value
             gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|"\047]([^;&|"\047]|"[^"]*"|\047[^\047]*\047)*|$)/, " ", choice)
             if (choice ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/ &&
-                tolower(choice) ~ range_word) decides[name] = 1
+                tolower(choice) ~ /(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha|ref|range|commits?|event|log-opts)([^a-z]|$)/) decides[name] = 1
             if (inner ~ /uses$/) {
                 if (index(value, "/checkout@")) checkout[name] = 1
                 if (index(value, "/gitleaks-action")) action[name] = 1
@@ -565,8 +566,7 @@ EOT
                 }
             }
         }
-        BEGIN { range_word = "(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha|ref|range|commits?|event|log-opts)([^a-z]|$)"
-            flags = "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level|report-format|report-path|source)) +[^- ][^ ]* +|-[^ ]+ +)*" }
+        BEGIN { flags = "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level|report-format|report-path|source)) +[^- ][^ ]* +|-[^ ]+ +)*" }
         $1 == "@" {
             finish()
             gitlab = ($2 == "gitlab")
