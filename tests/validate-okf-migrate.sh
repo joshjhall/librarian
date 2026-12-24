@@ -191,6 +191,8 @@ run_fragment_test test_a_tab_padded_link_is_repointed_like_any_other "an empty l
 run_fragment_test test_a_literal_escape_in_a_hook_survives_into_a_new_index "a literal backslash-n in a hook stays on one line in a created index (#1741)"
 run_fragment_test test_the_destination_index_lists_an_arrival_it_already_named_once "a destination index that already named an arrival lists it once (#1729)"
 run_fragment_test test_a_redundant_spelling_of_the_target_changes_nothing "a ./golem target behaves exactly like golem, in both runtimes (#1729)"
+run_fragment_test test_a_move_to_the_bundle_root_names_the_concept_directly "a move to the bundle root plans no directory index, in both runtimes (#1729)"
+run_fragment_test test_bash_normalizes_a_path_as_python_does "normalize_rel keeps stacked leading .. segments, as os.path.normpath does (#1729)"
 run_fragment_test test_a_code_sample_in_a_copied_line_is_matched_by_run_length "a code sample closes at a backtick run of its own length (#1741)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"

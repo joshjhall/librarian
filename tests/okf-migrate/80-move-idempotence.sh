@@ -270,6 +270,56 @@ test_a_redundant_spelling_of_the_target_changes_nothing() {
     done
 }
 
+test_a_move_to_the_bundle_root_names_the_concept_directly() {
+    local driver drivers="run_sh" cfg plan_sh="" tree_sh="" once
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.root.$$"
+    write_taxonomy "$cfg" "file:t.md = ."
+    for driver in $drivers; do
+        APPLIED_ROOT="$(fresh_bundle "$WORKDIR")"
+        write_concept "$APPLIED_ROOT" "MEMORY.md" '- [T](sub/t.md) - h'
+        write_concept "$APPLIED_ROOT" "sub/t.md" 't'
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" plan "$APPLIED_ROOT" --transform move-concept
+        OKF_OUT="${OKF_OUT//"$APPLIED_ROOT"/}"
+        assert_contains "$OKF_OUT" "sub/t.md" "$driver: the move is planned"
+        assert_not_contains "$OKF_OUT" "index.md" "$driver: no directory index is planned"
+        [ -n "$plan_sh" ] || plan_sh="$OKF_OUT"
+        assert_equals "$plan_sh" "$OKF_OUT" "$driver: the plan matches the other runtime"
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the first apply succeeds"
+        assert_file_exists "$APPLIED_ROOT/t.md" "$driver: t.md lands at the root"
+        assert_equals '- [T](t.md) - h' "$(command cat "$APPLIED_ROOT/MEMORY.md")" \
+            "$driver: the index names the concept itself"
+        once="$(tree_digest "$APPLIED_ROOT")"
+        [ -n "$tree_sh" ] || tree_sh="$once"
+        assert_equals "$tree_sh" "$once" "$driver: the tree matches the other runtime"
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
+            --transform move-concept --confirm --allow-dirty
+        assert_equals "$once" "$(tree_digest "$APPLIED_ROOT")" "$driver: the second run changes nothing"
+    done
+}
+
+test_bash_normalizes_a_path_as_python_does() {
+    local path expected got
+    # Expected values are os.path.normpath's.
+    while read -r path expected; do
+        got="$(command bash -c '. "$0/transforms.sh"; . "$0/moves.sh"; normalize_rel "$1"' \
+            "$SKILL_DIR" "$path")"
+        assert_equals "$expected" "$got" "normalize_rel $path"
+    done <<'EOF'
+./golem/t.md golem/t.md
+x/../golem/./t.md golem/t.md
+../../a ../../a
+../../../a ../../../a
+a/../../../b ../../b
+../a/../../b ../../b
+EOF
+}
+
 test_a_code_sample_in_a_copied_line_is_matched_by_run_length() {
     local line
     # Each sample keeps its link; only the prose link after it becomes a label.
