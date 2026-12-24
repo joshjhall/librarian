@@ -150,9 +150,9 @@ run_uv() {
     local d
     new_sandbox UV_SB || return 1
     command mkdir -p "$UV_SB/pip" "$UV_SB/image"
-    command printf '#!/bin/sh\necho "uv %s (x)"\n' "$1" >"$UV_SB/pip/uv"
-    command printf '#!/bin/sh\necho "uv %s (x)"\n' "$2" >"$UV_SB/image/uv"
-    command printf '#!/bin/sh\n[ "$*" = "-m pip uninstall -y uv" ] && rm "%s/pip/uv"\n' "$UV_SB" >"$UV_SB/image/python"
+    command printf '#!/usr/bin/env bash\necho "uv %s (x)"\n' "$1" >"$UV_SB/pip/uv"
+    command printf '#!/usr/bin/env bash\necho "uv %s (x)"\n' "$2" >"$UV_SB/image/uv"
+    command printf '#!/usr/bin/env bash\n[ "$*" = "-m pip uninstall -y uv" ] && rm "%s/pip/uv"\n' "$UV_SB" >"$UV_SB/image/python"
     for d in pip/uv image/uv image/python; do command chmod +x "$UV_SB/$d"; done
     UV_RC=0
     PATH="$UV_SB/pip:$UV_SB/image:$PATH" /usr/bin/env -uBASH_ENV "$REAL_BASH" -c '
