@@ -78,10 +78,10 @@ its own concept and keeps the others as plain text. Repointing the root index st
 obvious-looking answer and produces a bundle the validator faults as
 `memory-dangling-index` — the root index is not what routes a nested file.
 
-**Links keep their target.** A `#section` link follows its concept with the suffix
-kept, and in an index it names the concept itself. A moved concept's relative links
-to files that stay are recomputed from its new directory. A link whose target does
-not exist is left as written.
+**Links keep their target.** A link with a `#section` or a title follows its concept
+with that suffix kept, and in an index it names the concept itself. A moved concept's
+relative links to files that stay are recomputed from its new directory. A link whose
+target does not exist, or a code sample naming a file that stays, is left as written.
 
 **A second run keeps a concept where an `index:` rule put it.** The rule follows
 the relocated line through `golem/index.md`, so a broader fallback listed after

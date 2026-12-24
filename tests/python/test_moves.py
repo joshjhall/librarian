@@ -537,6 +537,11 @@ def test_co_movers_are_appended_to_an_existing_index_one_entry_each(tmp_path):
         ),
         ("MEMORY.md", ["file:?.md = g"], "point at the §8 directory index for g/"),
         ("body.md", ["file:?.md = g"], "follow moved concept(s) to their new path"),
+        (
+            "body.md",
+            ["file:?.md = g", "file:body.md = h"],
+            "keep links valid from this file's new directory",
+        ),
     ],
 )
 def test_the_plan_note_names_each_sub_index_once(tmp_path, name, rules, note):

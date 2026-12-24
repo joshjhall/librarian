@@ -32,6 +32,9 @@ move_links = load_tool(f"{SKILLS}/okf-migrate/move_links.py")
         ("../t.md#x", "sub/x.md", "../g/t.md#x"),
         ("t.md#x", "mate.md", "t.md#x"),
         ("t.md#", "MEMORY.md", "g/t.md#"),
+        # So does a titled one.
+        ('t.md "T"', "MEMORY.md", 'g/t.md "T"'),
+        ("/t.md#x 'T'", "sub/x.md", "/g/t.md#x 'T'"),
         ("other.md#x", "MEMORY.md", ""),
         ("https://x.test/t.md#x", "MEMORY.md", ""),
     ],
@@ -53,6 +56,8 @@ def test_rewritten_target(tmp_path, target, here, expected):
         ("golem", "t.md", "."),
         ("golem/", "t.md", "./"),
         ("golem/z.md", "t.md", "z.md"),
+        ('s.md "T"', "t.md", '../s.md "T"'),
+        ('docs/ "T"', "t.md", '../docs/ "T"'),
         ("../s.md", "docs/u.md", "s.md"),
         ("d.md", "docs/u.md", "docs/d.md"),
         # Above the bundle, whatever directory the tool runs in.
@@ -88,10 +93,14 @@ def test_a_moving_files_link_to_a_file_that_stays(
         ("run.py#L3", ("run.py", "#L3")),
         ("#x", ("", "#x")),
         ("p.png", ("p.png", "")),
+        ('t.md "T"', ("t.md", ' "T"')),
+        ("t.md#x \t'T'", ("t.md", "#x \t'T'")),
+        ('p.png "see a.md#x"', ("p.png", ' "see a.md#x"')),
+        ("a b.md", ("a b.md", "")),
     ],
 )
-def test_split_section(target, parts):
-    assert move_links.split_section(target) == parts
+def test_split_target(target, parts):
+    assert move_links.split_target(target) == parts
 
 
 @pytest.mark.parametrize(
@@ -169,6 +178,16 @@ def test_follow_links_from_an_index(line, here, expected, used):
     assert move_links.follow_links(line, here, mapping, {"ops", "g"}, "") == (
         expected or line,
         used,
+    )
+
+
+def test_a_code_sample_follows_only_a_concept_that_moves(tmp_path):
+    root = write_bundle(tmp_path, {"s.md": "s", "t.md": "t", "u.md": "u"})
+    mapping = {"t.md": "g/t.md", "u.md": "h/u.md"}
+    line = "`[S](s.md)` [S](s.md) `[U](u.md)` `[U](u.md#x)`"
+    assert move_links.follow_links(line, "t.md", mapping, set(), str(root)) == (
+        "`[S](s.md)` [S](../s.md) `[U](../h/u.md)` `[U](../h/u.md#x)`",
+        [],
     )
 
 

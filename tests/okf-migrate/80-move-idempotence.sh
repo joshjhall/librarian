@@ -386,7 +386,7 @@ test_a_literal_escape_in_a_hook_survives_into_a_new_index() {
 # assert_bundle_moves FILES EXPECTED RULES... — apply over FILES (`path<TAB>body`
 # rows) and compare each EXPECTED row (`path<TAB>content`, literal `\n` for a line
 # break) in each runtime. The plans and trees match, and a second apply changes
-# nothing. Leaves the last bundle's root in APPLIED_ROOT.
+# nothing. Leaves the last bundle's root in APPLIED_ROOT. The plan is in OKF_FIRST_PLAN.
 assert_bundle_moves() {
     local files="$1" expected="$2" drivers="run_sh" driver cfg path body once plan_sh="" tree_sh=""
     shift 2
@@ -402,6 +402,7 @@ assert_bundle_moves() {
         OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" plan "$APPLIED_ROOT" --transform move-concept
         OKF_OUT="${OKF_OUT//"$APPLIED_ROOT"/}"
         [ -n "$plan_sh" ] || plan_sh="$OKF_OUT"
+        OKF_FIRST_PLAN="$plan_sh"
         assert_equals "$plan_sh" "$OKF_OUT" "$driver: the plan matches the other runtime"
 
         OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
@@ -479,6 +480,19 @@ test_a_moved_concept_keeps_its_links_to_files_that_stay() {
         $'t.md\t[S](s.md) [p](./s.md#p) [R](/s.md) [P](p.png#v) [D](sub/) [Z](golem/z.md) [N](none.md) [H](#h) [W](https://x.test/s.md)\ns.md\ts\np.png\tp\nsub/k.md\tk\ngolem/z.md\tz' \
         $'golem/t.md\t[S](../s.md) [p](../s.md#p) [R](/s.md) [P](../p.png#v) [D](../sub/) [Z](z.md) [N](none.md) [H](#h) [W](https://x.test/s.md)' \
         "file:t.md = golem"
+    # The destination itself and its parent, as directory links.
+    assert_bundle_moves \
+        $'t.md\t[B](a/b) [Bs](a/b/) [A](a) [As](a/)\na/b/z.md\tz' \
+        $'a/b/t.md\t[B](.) [Bs](./) [A](..) [As](../)' \
+        "file:t.md = a/b"
+    # A title is kept. A code sample keeps its text beside an identical live link,
+    # and still follows a concept that moves.
+    assert_bundle_moves \
+        $'t.md\t[S](s.md "S t") [P](p.png  \'P\') [U](u.md#x "U") `[S](s.md)` [S](s.md) `[U](u.md)`\ns.md\ts\np.png\tp\nu.md\tu' \
+        $'golem/t.md\t[S](../s.md "S t") [P](../p.png  \'P\') [U](../h/u.md#x "U") `[S](s.md)` [S](../s.md) `[U](../h/u.md)`' \
+        "file:t.md = golem" "file:u.md = h"
+    assert_contains "$OKF_FIRST_PLAN" "keep links valid from this file's new directory" \
+        "the plan says why the moved file's links change"
     # Out of a directory: to the root, to a sibling directory, and past the bundle.
     # A bundle is $WORKDIR/case.X/.claude/memory, so four levels up from sub/ is $WORKDIR.
     command printf 'k\n' >"$WORKDIR/keep.md"

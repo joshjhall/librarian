@@ -27,17 +27,23 @@ LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
 # of a format into a false claim about a bundle's contents.
 FENCE_RE = re.compile(r"^[ \t]*(```|~~~)")
 
+# Where a link's quoted title starts: the ` "Title"` of `[a](t.md "Title")`.
+TITLE_RE = re.compile(r"[ \t]+[\"']")
 
-def split_section(target: str) -> tuple[str, str]:
-    """TARGET as (path, `#section` suffix), the suffix empty when there is none.
+
+def split_target(target: str) -> tuple[str, str]:
+    """TARGET as (path, suffix): the suffix is its `#section` and quoted title, if any.
 
     The split is at the first `.md#`, so a `#` inside a filename stays in the path.
     """
+    found = TITLE_RE.search(target)
+    title = target[found.start() :] if found else ""
+    target = target.removesuffix(title)
     concept = re.fullmatch(r"(.*?\.md)(#.*)?", target)
     if concept:
-        return (concept.group(1), concept.group(2) or "")
+        return (concept.group(1), (concept.group(2) or "") + title)
     path, mark, section = target.partition("#")
-    return (path, mark + section)
+    return (path, mark + section + title)
 
 
 def moved_to(target: str, here_rel: str, mapping: dict[str, str]) -> str:
@@ -45,7 +51,8 @@ def moved_to(target: str, here_rel: str, mapping: dict[str, str]) -> str:
 
     A `#section` link names a part of a file, so it gets "" too. That keeps it from
     claiming an index entry or being sent to a directory's index.md, which has no
-    such heading (#1743). Split the suffix off first to follow one.
+    such heading (#1743). A titled link gets "" as well. Split the suffix off first
+    to follow either.
     """
     if "://" in target or not target.endswith(".md"):
         return ""
@@ -81,14 +88,14 @@ def rewritten_target(
     dangling — and dangling index pointers are precisely the silent un-recall
     this transform exists to prevent.
 
-    The OUTPUT form always matches the INPUT form, `#section` suffix included.
+    The OUTPUT form always matches the INPUT form, `#section` and title included.
     Converting link style is wikilink-convert's job (§6.1); a move transform that
     also restyled links would make its own diff unreviewable.
     """
-    path, section = split_section(target)
+    path, suffix = split_target(target)
     new_rel = moved_to(path, here_rel, mapping)
     if path.startswith("/"):
-        return "/" + new_rel + section if new_rel else ""
+        return "/" + new_rel + suffix if new_rel else ""
     if not new_rel:
         # The target stays. Its relative link still breaks when the file HOLDING it
         # moves (#1744). Only a target that exists is recomputed: a link that was
@@ -104,7 +111,7 @@ def rewritten_target(
     # case when a whole bucket relocates at once.
     new_here = mapping.get(here_rel, here_rel)
     slash = "/" if path.endswith("/") else ""
-    return relative_to(new_rel, os.path.dirname(new_here)) + slash + section
+    return relative_to(new_rel, os.path.dirname(new_here)) + slash + suffix
 
 
 def follow_links(
@@ -135,6 +142,11 @@ def follow_links(
             new_target = relative_to(sub_index, os.path.dirname(here_rel))
         else:
             new_target = rewritten_target(target, here_rel, mapping, root)
+        # A code sample follows a concept that moves, but one naming a file that
+        # stays is only an example of the syntax, so it keeps its text.
+        stays = not moved_to(split_target(target)[0], here_rel, mapping)
+        if stays and in_code_span(line, match.start(), match.end()):
+            return match.group(0)
         if not new_target:
             return match.group(0)
         return "[" + match.group(1) + "](" + new_target + ")"
@@ -173,13 +185,13 @@ def entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str]) 
     """
 
     def localize(match: re.Match[str]) -> str:
-        path, section = split_section(match.group(2).strip())
+        path, suffix = split_target(match.group(2).strip())
         if not path.endswith(".md") or "://" in path:
             return match.group(0)
         # Even inside a code span: that link may be the one that claimed this line,
         # and an entry that never names its concept would orphan it.
         if moved_to(path, here_rel, mapping) == new_rel:
-            target = os.path.basename(new_rel) + section
+            target = os.path.basename(new_rel) + suffix
             return "[" + match.group(1) + "](" + target + ")"
         # A link inside an inline code span is SAMPLE TEXT, like a fenced one.
         if in_code_span(line, match.start(), match.end()):

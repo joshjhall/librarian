@@ -431,17 +431,19 @@ in_code_span() {
     return 1
 }
 
-# split_section TARGET — set LINK_PATH to TARGET's path and LINK_SECTION to its
-# `#section` suffix, empty when there is none.
+# split_target TARGET — set LINK_PATH to TARGET's path and LINK_SUFFIX to its
+# `#section` and quoted title (`t.md#x "Title"`), empty when there is neither.
 #
 # The split is at the first `.md#`, so a `#` inside a filename stays in the path.
-split_section() {
-    case "$1" in
-        *.md'#'*) LINK_PATH="${1%%.md#*}.md" ;;
-        *.md) LINK_PATH="$1" ;;
-        *) LINK_PATH="${1%%#*}" ;;
+split_target() {
+    local bare="${1%%[[:blank:]][\"\']*}"
+    [ "$bare" = "$1" ] || bare="${bare%"${bare##*[![:blank:]]}"}"
+    case "$bare" in
+        *.md'#'*) LINK_PATH="${bare%%.md#*}.md" ;;
+        *.md) LINK_PATH="$bare" ;;
+        *) LINK_PATH="${bare%%#*}" ;;
     esac
-    LINK_SECTION="${1#"$LINK_PATH"}"
+    LINK_SUFFIX="${1#"$LINK_PATH"}"
 }
 
 # entry_line LINE HERE_REL NEW_REL MAPPING_FILE — LINE, read from the index
@@ -466,7 +468,7 @@ entry_line() {
         before="$before${rest%%"$whole"*}"
         out="$out${rest%%"$whole"*}"
         rest="${rest#*"$whole"}"
-        split_section "$(trim_spaces "$target")"
+        split_target "$(trim_spaces "$target")"
         new="$label"
         case "$LINK_PATH" in
             *://*) new="$whole" ;;
@@ -476,7 +478,7 @@ entry_line() {
                 # claimed this line, and an entry that never names its concept
                 # would orphan it.
                 if [ "$(moved_to "$LINK_PATH" "$2" "$4")" = "$3" ]; then
-                    new="[$label](${3##*/}$LINK_SECTION)"
+                    new="[$label](${3##*/}$LINK_SUFFIX)"
                 elif in_code_span "$before" "$whole" "$rest"; then
                     new="$whole"
                 fi
@@ -809,7 +811,8 @@ relative_to() {
 #
 # A `#section` link names a part of a file, so it gets empty too. That keeps it
 # from claiming an index entry or being sent to a directory's index.md, which has
-# no such heading (#1743). Split the suffix off first to follow one.
+# no such heading (#1743). A titled link gets empty as well. Split the suffix off
+# first to follow either.
 moved_to() {
     local target="$1" here_dir=""
     case "$target" in *://*) return 0 ;; esac
@@ -830,17 +833,17 @@ moved_to() {
 # every pointer in the other form dangling — the silent un-recall this transform
 # exists to prevent.
 #
-# The OUTPUT form always matches the INPUT form, `#section` suffix included.
+# The OUTPUT form always matches the INPUT form, `#section` and title included.
 # Restyling links is wikilink-convert's job (§6.1); doing it here would make this
 # diff unreviewable.
 rewritten_target() {
     local here_rel="$2" mapping="$3" root="$4"
     local new_rel new_here here_dir="" new_here_dir="" slash=""
-    split_section "$1"
+    split_target "$1"
     new_rel="$(moved_to "$LINK_PATH" "$here_rel" "$mapping")"
     case "$LINK_PATH" in
         /*)
-            [ -z "$new_rel" ] || command printf '/%s%s' "$new_rel" "$LINK_SECTION"
+            [ -z "$new_rel" ] || command printf '/%s%s' "$new_rel" "$LINK_SUFFIX"
             return 0
             ;;
         */) slash="/" ;;
@@ -861,7 +864,7 @@ rewritten_target() {
     # when a whole bucket relocates at once.
     [ -n "$new_here" ] || new_here="$here_rel"
     case "$new_here" in */*) new_here_dir="${new_here%/*}" ;; esac
-    command printf '%s%s%s' "$(relative_to "$new_rel" "$new_here_dir")" "$slash" "$LINK_SECTION"
+    command printf '%s%s%s' "$(relative_to "$new_rel" "$new_here_dir")" "$slash" "$LINK_SUFFIX"
 }
 
 # has_sub_index DIR CLAIMED_FILE — true when an index line was relocated into
@@ -886,7 +889,7 @@ has_sub_index() {
 rewrite_inbound_links() {
     local root="$1" list="$2" mapping="$3" claimed="${4:-}"
     local path here_rel here_dir line n in_fence changed rest label target
-    local new_target t sub_dir used note _isidx _rw_trim _rw_old
+    local new_target t sub_dir used note before _isidx _rw_trim _rw_old _rw_lead
     [ -s "$mapping" ] || return 0
 
     while IFS= read -r path || [ -n "$path" ]; do
@@ -927,12 +930,17 @@ rewrite_inbound_links() {
             # CHANGED accumulates the rewritten text and REST holds what is still
             # to scan, so a replacement can never land on an earlier link that was
             # just rewritten to the same text.
+            #
+            # BEFORE holds the original text already scanned, for in_code_span.
             changed=""
+            before=""
             rest="$line"
             used=""
             while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
                 _rw_old="[$label]($target)"
+                # A miss would splice the whole line in twice, so leave it alone.
+                case "$rest" in *"$_rw_old"*) ;; *) continue ;; esac
                 # TESTED TRIMMED, REPLACED RAW, as in entry_line.
                 _rw_trim="$(trim_spaces "$target")"
                 sub_dir=""
@@ -957,13 +965,25 @@ rewrite_inbound_links() {
                 else
                     new_target="$(rewritten_target "$_rw_trim" "$here_rel" "$mapping" "$root")"
                 fi
-                [ -n "$new_target" ] || continue
-                # A miss would splice the whole line in twice, so leave it alone.
-                case "$rest" in *"$_rw_old"*) ;; *) continue ;; esac
                 # The quotes inside the expansions make the needle LITERAL — a
                 # label containing `[` or `*` would otherwise be read as a glob.
-                changed="$changed${rest%%"$_rw_old"*}[$label]($new_target)"
+                _rw_lead="${rest%%"$_rw_old"*}"
                 rest="${rest#*"$_rw_old"}"
+                # A code sample follows a concept that moves, but one naming a file
+                # that stays is only an example of the syntax, so it keeps its text.
+                split_target "$_rw_trim"
+                if [ -z "$(moved_to "$LINK_PATH" "$here_rel" "$mapping")" ] &&
+                    in_code_span "$before$_rw_lead" "$_rw_old" "$rest"; then
+                    new_target=""
+                fi
+                before="$before$_rw_lead$_rw_old"
+                # An unchanged link is copied too: left in REST, a later link with
+                # the same text would match it instead.
+                if [ -n "$new_target" ]; then
+                    changed="$changed${_rw_lead}[$label]($new_target)"
+                else
+                    changed="$changed$_rw_lead$_rw_old"
+                fi
             done <<EOF
 $(scan_links "$line")
 EOF
