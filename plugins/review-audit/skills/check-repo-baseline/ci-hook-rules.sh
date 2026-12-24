@@ -8,7 +8,7 @@
 #
 # shellcheck disable=SC2154 # patterns.sh sets the globals
 
-SECURITY_RX='gitleaks|trufflehog|detect-secrets|git-secrets|trivy|grype|semgrep|codeql|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|[Ss]ecurity|secret[-_ ]?(scan|detection)[a-z]*|[SD]AST|dast|Secret-Detection|([Dd]ependency|[Cc]ontainer)-[Ss]canning'
+SECURITY_RX='gitleaks|trufflehog|detect-secrets|git-secrets|trivy|grype|semgrep|codeql|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|[Ss]ecurity|secret[-_ ]?(scan|detection)[a-z]*|[SD]AST|dast|Secret-Detection|(dependency|Dependency|container|Container)-[Ss]canning'
 
 flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
     command awk '

@@ -31,7 +31,7 @@ SECURITY_RX = (
     "|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|[Ss]ecurity"
     "|secret[-_ ]?(scan|detection)[a-z]*"
     # GitLab's own CI templates and components
-    "|[SD]AST|dast|Secret-Detection|([Dd]ependency|[Cc]ontainer)-[Ss]canning"
+    "|[SD]AST|dast|Secret-Detection|(dependency|Dependency|container|Container)-[Ss]canning"
 )
 
 
