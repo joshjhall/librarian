@@ -551,6 +551,10 @@ no_fallback() { # config where
 }
 
 scan_selector() { # rows for a selector the sides do not share, or an incomplete one
+    # Unless both sides run tests there is nothing to share: that gap has its own
+    # row, and only the selector that exists is checked.
+    local both_test=1
+    if [ "$push_tests$push_sel" = 00 ] || [ "$ci_tests$ci_sel" = 00 ]; then both_test=0; fi
     local push_where="${push_files%%"$NL"*}" ci_where="${cisel_files%%"$NL"*}"
     local push_body ci_body shared=0 push_ok=1 ci_ok=1
     push_where="$hook_target${push_where:+ via $push_where}"
@@ -559,7 +563,9 @@ scan_selector() { # rows for a selector the sides do not share, or an incomplete
     push_body="$prepush$NL$(clean_list "$push_files")"
     ci_body="$ci_text$NL$(clean_list "$cisel_files")"
     if shares; then shared=1; fi
-    if [ "$shared$push_sel$ci_sel" = 011 ]; then
+    if [ "$both_test" -eq 0 ]; then
+        :
+    elif [ "$shared$push_sel$ci_sel" = 011 ]; then
         emit "$hook_target" "unshared-test-selector" \
             "pre-push ($push_where) and CI ($ci_where) select tests in different ways: call one selector script from both [test-tiers.md]" MEDIUM
     elif [ "$shared$ci_sel" = 01 ]; then
@@ -761,9 +767,7 @@ elif [ "$has_code" -eq 1 ]; then
             "pre-push and CI both run the full test suite and no test selector was found: narrow pre-push to the diff [test-tiers.md]" MEDIUM
     fi
 fi
-# A side that runs no tests at all already has its missing-test-entry row.
-if [ "$has_code" -eq 1 ] && [ "$push_sel$ci_sel" != 00 ] &&
-    [ "$push_tests$push_sel" != 00 ] && [ "$ci_tests$ci_sel" != 00 ]; then
+if [ "$has_code" -eq 1 ] && [ "$push_sel$ci_sel" != 00 ]; then
     scan_selector
 fi
 

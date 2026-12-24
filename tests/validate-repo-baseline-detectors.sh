@@ -564,6 +564,17 @@ for how in full-run full-matrix fall-back falls-open falling-back; do
     printf '    env:\n      ALL: full_labels\n' >>"$CI"
 done
 
+# The other side runs no tests, which is its own row. The selector that exists is
+# still checked, and there is nothing for it to share.
+fixture selector-ci-runs-nothing "missing-test-entry $CI MEDIUM
+incomplete-test-selector lefthook.yml MEDIUM"
+two_sides 'git diff --name-only | xargs bash tests/run.sh' 'true'
+
+fixture selector-push-runs-nothing "missing-test-entry lefthook.yml MEDIUM
+incomplete-test-selector $CI MEDIUM
+incomplete-test-selector $CI MEDIUM"
+two_sides 'true' 'git diff --name-only | xargs bash tests/run.sh'
+
 # The entry point alone does not make two inline selectors one.
 fixture selector-different-inline "unshared-test-selector lefthook.yml MEDIUM
 incomplete-test-selector lefthook.yml MEDIUM
@@ -735,14 +746,22 @@ test_selector_rows_name_both_sides() {
 }
 
 # This repo is the reference selector (bin/ci-select.sh, tests/lib/narrow.sh), so a
-# row here is a false one. The missing-ci-check rows prove the scan ran.
+# row here is a false one. A copy without the pre-push script must get a row, which
+# proves the scan reads this repo at all.
 test_librarian_selector_is_silent() {
-    local impl cmd out
+    local impl cmd out broken="$WORKDIR/librarian"
+    command mkdir "$broken"
+    command git -C "$REPO_ROOT" checkout-index -a --prefix="$broken/"
+    command rm "$broken/bin/lefthook/pre-push/quality-gates.sh"
+    command git -C "$broken" init -q .
+    command git -C "$broken" add -A
     for impl in $IMPLS; do
         cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
         [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        out="$(cd "$broken" && $cmd "$WORKDIR/list" 2>/dev/null)"
+        assert_contains "$out" "missing-test-entry" "$impl: a librarian with no pre-push script gets a row"
         out="$(cd "$REPO_ROOT" && $cmd "$WORKDIR/list" 2>/dev/null)"
-        assert_contains "$out" "missing-ci-check" "$impl: librarian was scanned"
+        assert_equals "0" "$?" "$impl: librarian was scanned"
         assert_not_contains "$out" "test-selector" "$impl: librarian has one complete selector"
         assert_not_contains "$out" "untiered-tests" "$impl: and it is seen as a selector"
         assert_not_contains "$out" "missing-test-entry" "$impl: its pre-push is followed to the entry point"
