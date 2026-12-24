@@ -273,6 +273,13 @@ test_args_gate_fails_when_a_source_stops_parsing() {
     done
 }
 
+# The dropped row's build arg is wrong, and no other source goes empty.
+test_args_gate_fails_on_one_unread_row() {
+    run_args_gate "${ARGS_OK/1.52.0/1.52.2}" "${CORE_OK/typos=/ typos=}"
+    assert_equals "1" "$RC" "an indented pin row fails rather than leaving the comparison"
+    assert_contains "$OUT" "core/tools.versions:  typos=1.52.0" "and the message shows the row"
+}
+
 test_args_gate_passes_on_the_live_tree() {
     RC=0
     OUT="$(bash "$ARGS_GATE" 2>&1)" || RC=$?
@@ -312,6 +319,7 @@ run_test test_args_gate_ignores_environment "args gate: environment key -> 1"
 run_test test_args_gate_reads_past_blanks_and_outdented_comments "args gate: blank line + outdented comment -> 0"
 run_test test_args_gate_fails_on_a_duplicated_arg "args gate: duplicated arg -> 1"
 run_test test_args_gate_fails_when_a_source_stops_parsing "args gate: unparsed source -> 1"
+run_test test_args_gate_fails_on_one_unread_row "args gate: one unread row -> 1"
 run_test test_args_gate_passes_on_the_live_tree "args gate: live tree -> 0"
 run_test test_live_tree_is_aligned_or_skips "live tree aligned or skipped"
 

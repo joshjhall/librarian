@@ -42,14 +42,16 @@ test_every_pin_has_an_equal_build_arg() {
         "each pin has an equal build arg in .devcontainer/docker-compose.yml"
 }
 
-# A source that stops parsing drops its tools from the comparison above, which
-# would then pass on the rest.
+# A source, or one row of it, that stops parsing drops its tools from the
+# comparison above, which would then pass on the rest.
 test_every_pin_source_parses() {
-    local src empty=""
+    local src empty="" unread=""
     for src in $TOOL_PIN_SOURCES; do
         [ -n "$(tool_pins_in "$T" "$src")" ] || empty="$empty $src"
+        unread="$unread$(unread_pin_rows "$T" "$src" | command sed "s|^|$src: |")"
     done
     assert_equals "" "$empty" "every pin source yields at least one pin"
+    assert_equals "" "$unread" "every row of a pin source is a comment or tool=version"
 }
 
 run_test test_every_pin_has_an_equal_build_arg "every overridable pin has an equal build arg"

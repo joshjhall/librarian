@@ -177,11 +177,27 @@ test_uv_pinned_pip_copy_is_kept() {
 test_uv_fails_when_no_copy_is_pinned() {
     run_uv 0.14.0 0.12.0 0.13.10
     assert_equals "1" "$UV_RC" "an image with no pinned uv fails rather than passing"
+    assert_true "[ -e '$UV_SB/pip/uv' ]" "and the uv it does have is not uninstalled"
 }
 
 test_script_calls_uv_helper_with_the_pin() {
     assert_file_contains "$POST_CREATE" '^drop_unpinned_pip_uv "\$UV_PIN" || {$' \
         "post-create.sh runs the helper against the pin and acts on a failure"
+}
+
+# The REAL call site and its failure block, with the helper stubbed to fail.
+test_script_stops_when_uv_helper_fails() {
+    local out rc=0
+    out="$(/usr/bin/env -uBASH_ENV "$REAL_BASH" -c '
+        set -euo pipefail
+        UV_PIN=0.13.10
+        drop_unpinned_pip_uv() { return 1; }
+        eval "$(command awk "/^drop_unpinned_pip_uv \"/,/^\}/" "$1")"
+        echo "KEPT GOING"
+    ' _ "$POST_CREATE" 2>&1)" || rc=$?
+    assert_equals "1" "$rc" "post-create stops on an unpinned uv: $out"
+    assert_contains "$out" "not the pinned 0.13.10" "and names the pin"
+    assert_not_contains "$out" "KEPT GOING" "nothing after the block runs"
 }
 
 test_suite "devcontainer post-create .codegraph link + uv pin (#1173, #1674)"
@@ -197,5 +213,6 @@ run_test test_uv_wrong_pip_copy_is_removed "a wrong pip uv is removed, exposing 
 run_test test_uv_pinned_pip_copy_is_kept "a pinned pip uv is kept"
 run_test test_uv_fails_when_no_copy_is_pinned "no pinned uv anywhere -> 1"
 run_test test_script_calls_uv_helper_with_the_pin "post-create.sh calls the uv helper with the pin"
+run_test test_script_stops_when_uv_helper_fails "post-create.sh stops when the uv helper fails"
 
 generate_report

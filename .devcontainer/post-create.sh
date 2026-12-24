@@ -24,11 +24,17 @@ command -v node >/dev/null || {
 # UV_VERSION build arg. ~/.local/bin/uv, first on PATH, comes from the image's
 # Python layer, which runs before the Dockerfile declares that ARG and so always
 # installs the containers default (#1674). uv refuses to run in a repo that pins
-# another version, so remove the pip copy when it is the wrong one. Delete this
-# once containers declares UV_VERSION before that layer.
+# another version, so remove the pip copy when it is the wrong one, but only if the
+# next copy on PATH is the pinned one: an image built before the pin moved has
+# none, and could be left with no uv. Delete this once containers declares
+# UV_VERSION before that layer.
 # Sliced out and driven by tests/validate-post-create.sh, like the helpers below.
 drop_unpinned_pip_uv() {
+    local next
     [ "$(uv --version 2>/dev/null | awk '{ print $2 }')" != "$1" ] || return 0
+    # The copy PATH finds once the first is gone (PATH may list a directory twice).
+    next="$(type -aP uv | awk 'NR == 1 { first = $0 } $0 != first && !n++')"
+    [ -n "$next" ] && [ "$("$next" --version 2>/dev/null | awk '{ print $2 }')" = "$1" ] || return 1
     python -m pip uninstall -y uv || true
     hash -r
     [ "$(uv --version 2>/dev/null | awk '{ print $2 }')" = "$1" ]

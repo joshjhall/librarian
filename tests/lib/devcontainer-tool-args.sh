@@ -32,6 +32,17 @@ tool_pins_in() {
     esac
 }
 
+# unread_pin_rows <templates-dir> <source>: each row of a tools.versions file that
+# is not blank, a comment or an exact `tool=version`. tool_pins_in could skip such a
+# row, and its tool would leave the comparison unnoticed. Nothing for a .toml.tmpl,
+# which holds one pin.
+unread_pin_rows() {
+    case "$2" in
+        *.toml.tmpl) ;;
+        *) command awk '!/^[[:space:]]*(#|$)/ && !/^[a-z][a-z0-9-]*=[^[:space:]=]+$/' "$1/$2" ;;
+    esac
+}
+
 # repo_baseline_tool_pins <templates-dir>: `tool version` for every pinned tool the
 # devcontainer could share.
 repo_baseline_tool_pins() {
