@@ -724,7 +724,7 @@ scan_log() {
 # FAIL LOUD ON A MISSING SIBLING, never scan on with the health pass silently
 # off. bundle-graph.sh travels with patterns.sh exactly as bundle_graph.py
 # travels with patterns.py — a copy of the skill without it is not a copy of the
-# skill, a rule tests/validate-okf-detectors.sh:640-645 records after an omitted
+# skill, a rule tests/okf-detectors/20-runtime.sh records after an omitted
 # bundle_graph.py once made assertions pass for entirely the wrong reason. A
 # bare `source` of a missing file under `set -e` would abort too, but with
 # bash's terse "No such file"; this says which file, beside what, and why the

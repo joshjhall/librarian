@@ -127,3 +127,100 @@ tree_digest() {
         command cat "$f"
     done
 }
+
+# move_fixture — a bundle whose taxonomy routes `golem-thing.md` into `golem/`,
+# printing `<root>`.
+#
+# THE INBOUND LINKS COME FROM TWO DIFFERENT DIRECTORIES (root and `sub/`) and in
+# BOTH live link forms — `/`-rooted (what wikilink-convert emits) and plain
+# relative (what a hand-written index uses). One fixture covering one form would
+# leave the other silently unrewritten, and dangling pointers are the whole risk.
+move_fixture() {
+    local root
+    root="$(fresh_bundle "$WORKDIR")"
+    # EVERY ROOT-LEVEL concept is named by the root index. The reversibility case
+    # (AC6) asserts zero memory-orphan rows, and a concept the FIXTURE left
+    # unindexed would produce one no matter how the move behaved — an assertion
+    # failing for a reason unrelated to its claim, which is worse than none.
+    #
+    # `sub/deep.md` is deliberately NOT named here. §8 routes a nested concept
+    # through its OWN directory index, so a root line naming it would be a
+    # genuine memory-dangling-index — a fixture encoding a spec violation and
+    # then asserting the tool cleans it up. `sub/` has no index.md, so the
+    # validator skips that directory entirely and deep.md is not an orphan; it
+    # is here purely as a second INBOUND-LINK site for AC3.
+    write_concept "$root" "MEMORY.md" '# Memory
+
+- [Golem thing](golem-thing.md) — a hook
+- [Other](other.md) — a hook'
+    write_concept "$root" "index-golem.md" '# Golem
+
+- [Golem thing](golem-thing.md) — a hook'
+    write_concept "$root" "golem-thing.md" '---
+type: feedback
+---
+
+Body.'
+    write_concept "$root" "other.md" '---
+type: feedback
+---
+
+See [Golem thing](/golem-thing.md).'
+    write_concept "$root" "sub/deep.md" '---
+type: feedback
+---
+
+See [Golem thing](../golem-thing.md).'
+    command printf '%s' "$root"
+}
+
+# write_taxonomy DIR RULES... — write DIR/thresholds.yml with RULES as its
+# taxonomy rules, printing nothing.
+#
+# The shipped default is an EMPTY rule list (70-move-concept.sh pins that), so every
+# other case here needs a configured copy. The override is written to a private
+# skill dir and pointed at with $OKF_MIGRATE_CONFIG_DIR rather than editing the
+# repo's own thresholds.yml — a fixture that mutated the shipped file would
+# leave the tree dirty and could not run in parallel with its siblings.
+write_taxonomy() {
+    local dir="$1"
+    shift
+    local rule
+    command mkdir -p "$dir"
+    command sed -e 's/^taxonomy:$/taxonomy_disabled:/' \
+        "$SKILL_DIR/thresholds.yml" >"$dir/thresholds.yml"
+    command printf 'taxonomy:\n  rules:\n' >>"$dir/thresholds.yml"
+    for rule in "$@"; do
+        command printf '    - %s\n' "$rule" >>"$dir/thresholds.yml"
+    done
+}
+
+# run_moves MODE ROOT [ARGS...] — run_sh with a golem taxonomy configured.
+# shellcheck disable=SC2034  # OKF_OUT/OKF_RC are read by the fragments.
+run_moves() {
+    local mode="$1" root="$2"
+    shift 2
+    local cfg="$WORKDIR/cfg.$$"
+    write_taxonomy "$cfg" "index:index-golem.md = golem"
+    OKF_RC=0
+    OKF_OUT="$(PATTERNS_FORCE_BASH=1 OKF_BUNDLE_ROOT="$root" \
+        OKF_MIGRATE_CONFIG_DIR="$cfg" \
+        OKF_PINNED_VERSION="${OKF_TEST_VERSION:-0.2}" \
+        command bash "$OKF_MIGRATE_SH" "$mode" "$@" 2>&1)" || OKF_RC=$?
+}
+
+# run_moves_py MODE ROOT [ARGS...] — the PYTHON primary with the same taxonomy.
+# run_moves forces bash, so without this sibling no move-concept case speaks for
+# the python runtime at all.
+# shellcheck disable=SC2034  # OKF_OUT/OKF_RC are read by the fragments.
+run_moves_py() {
+    local mode="$1" root="$2"
+    shift 2
+    local cfg="$WORKDIR/cfg.$$"
+    write_taxonomy "$cfg" "index:index-golem.md = golem"
+    OKF_RC=0
+    OKF_OUT="$(OKF_BUNDLE_ROOT="$root" \
+        OKF_MIGRATE_CONFIG_DIR="$cfg" \
+        OKF_PINNED_VERSION="${OKF_TEST_VERSION:-0.2}" \
+        command python3 "$OKF_MIGRATE_PY" "$mode" "$@" 2>&1)" || OKF_RC=$?
+}
