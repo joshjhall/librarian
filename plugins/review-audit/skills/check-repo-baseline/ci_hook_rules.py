@@ -589,11 +589,11 @@ def read_start(job: Job, inner: str, value: str) -> None:
             job.start("only " + ref, ref)
     elif parts[0] == "rules" and value[:1] not in ("*", "!"):  # not an alias
         if len(parts) < 3:  # a flow map, or a flow list of them
-            for index, item in enumerate(value.split("}")):
-                if "{" in item:
-                    job.start(f"{inner} {index}", item)
-                    if _NEVER.search(item):
-                        job.never.add(f"{inner} {index}")
+            items = re.split("[}] *, *[{]", value) if "{" in value else []
+            for index, item in enumerate(items):
+                job.start(f"{inner} {index}", item)
+                if _NEVER.search(item):
+                    job.never.add(f"{inner} {index}")
             return
         way = "/".join(parts[:2])
         job.start(way, value if parts[2] == "if" else "")

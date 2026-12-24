@@ -311,6 +311,10 @@ fixture scope-separator-in-quotes ""
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt -o "a|b" --check/'
 
+fixture scope-rewrite-in-a-quoted-command "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: (.*)/      run: sh -c 'set -e; \\1'/"
+
 fixture scope-rewrite-before-a-pipe "$SCOPE"
 hook taplo '/stage_fixed/d'
 hook taplo 's/^      run: (.*)/      run: \1 | tee --check/'
@@ -594,6 +598,9 @@ fires;github.event.pull_request.number <= 0
 ;github.event.pull_request.head.repo.full_name == github.repository
 CASES
 
+fixture secret-condition-on-the-step "$SECRET"
+printf "  leaks:\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n        if: github.event_name == 'push' || github.event_name == 'pull_request'\n" >>"$CI"
+
 fixture secret-not-a-pull-request "$SECRET"
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" "s/^  security:/  security:\\
@@ -683,6 +690,8 @@ fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when
 |rules:\n    - if: $CI_COMMIT_TAG\n      when: never\n    - if: $CI_MERGE_REQUEST_IID
 |rules:\n    - {if: $CI_COMMIT_TAG, when: never}\n    - if: $CI_MERGE_REQUEST_IID
 |rules:\n    - !reference [.x, rules]\n    - if: $CI_MERGE_REQUEST_IID
+|rules:\n    - *other\n    - if: $CI_MERGE_REQUEST_IID
+|rules: [{if: "${X}", when: never}, {if: $CI_MERGE_REQUEST_IID}]
 fires|rules: [{if: $CI_MERGE_REQUEST_IID}, {when: always}]
 fires|rules:\n    - if: $CI_MERGE_REQUEST_IID == null
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event\x7cweb/

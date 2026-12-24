@@ -461,8 +461,8 @@ EOT
             if (inner !~ /^rules(\/|$)/ || value ~ /^[*!]/) return # not an alias
             n = split(inner, part, "/")
             if (n < 3) { # a flow map, or a flow list of them
-                n = split(value, part, /}/)
-                for (i = 1; i <= n; i++) if (index(part[i], "{")) {
+                n = index(value, "{") ? split(value, part, /[}] *, *[{]/) : 0
+                for (i = 1; i <= n; i++) {
                     start(name, inner " " i, part[i])
                     if (part[i] ~ /when: *["\047]?never/) never[name, inner " " i] = 1
                 }
