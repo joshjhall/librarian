@@ -205,6 +205,14 @@ def test_bundle_sections(ps: ModuleType, src: str, want: list[str]) -> None:
             "root keeps one pointer line per sub-index",
             "HIGH",
         ),
+        # Two sections is the fewest that can split, in both arms.
+        (
+            "index",
+            "## A\n## B",
+            "index split: 2 topic clusters (a, b) -> index-<topic>.md; "
+            "root keeps one pointer line per sub-index",
+            "HIGH",
+        ),
         (
             "index",
             "# T",
@@ -218,6 +226,20 @@ def test_bundle_sections(ps: ModuleType, src: str, want: list[str]) -> None:
             "concept split: extract second_one to notes/topics/second_one.md AND add "
             "its index line (an extracted concept with no index line is an orphan)",
             "HIGH",
+        ),
+        (
+            "concept",
+            "## A\n## B",
+            "concept split: extract b to notes/topics/b.md AND add "
+            "its index line (an extracted concept with no index line is an orphan)",
+            "HIGH",
+        ),
+        (
+            "concept",
+            "# T",
+            "declined: single lesson — no second concept to extract "
+            "(1 sections); tighten the prose instead",
+            "LOW",
         ),
         (
             "concept",
