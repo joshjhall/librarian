@@ -185,6 +185,28 @@ def test_a_source_phrase_may_end_in_a_colon(phrase, form):
     assert tb.body_source(form.format(phrase)) == 5
 
 
+@pytest.mark.parametrize("words", [("Blocked", "by"), ("Depends", "on")])
+@pytest.mark.parametrize(
+    ("form", "deps"),
+    [
+        ("**{}** {} #5", {5}),
+        ("{} **{}** #5", {5}),
+        ("_{}_ _{}_: #5", {5}),
+        ("**{}**-{} #5", {5}),
+        ("{}-**{}** #5", {5}),
+        ("**{}**-**{}** #5", {5}),
+        ("**{}**\n{} #5", {5}),
+        ("**{}**\r\n{} #5", {5}),
+        ("{}\n\n{} #5", set()),
+        ("**{}**\r\n\r\n**{}** #5", set()),
+        ("{}\n- {} #5", set()),
+        ("{}{} #5", set()),
+    ],
+)
+def test_either_word_of_a_dependency_may_be_marked(words, form, deps):
+    assert tb.body_deps(form.format(*words)) == deps
+
+
 def test_code_beside_a_phrase_does_not_change_it():
     assert tb.body_source("Found while running `a b` for #5") == 5
     assert tb.body_source("Found in `x.py`, not #5") is None

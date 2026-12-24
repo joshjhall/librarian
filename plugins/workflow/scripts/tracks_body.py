@@ -40,7 +40,12 @@ _EMPHASIS = re.compile(
 # they open a phrase, and not after a digit: `Refs #5**now**` still names #5. In
 # `note**Refs** #5` they wrap the end of a word too, so it names no source.
 _STAR_IN_WORD = re.compile(r"(?<=[^\W\d])\*+(?=\w+:?\*)")
-_DEP = re.compile(r"\b(?:blocked[ -]by|depends[ -]on)[: \t]*", re.I)
+# Between the two words of a phrase: `**Follow** up` and `**Follow**-**up**` have extra
+# spaces once the marks are gone. The phrase may wrap, but not into a new paragraph.
+_GAP = r"[ \t]{0,3}-?[ \t]{0,3}(?:\r?\n)?[ \t]{0,3}"
+_DEP = re.compile(
+    rf"\b(?:blocked(?=[\s-]){_GAP}by|depends(?=[\s-]){_GAP}on)[: \t]*", re.I
+)
 # References joined by commas and `and`, which may sit on either side of a line break.
 _DEP_RUN = re.compile(r"(?:[ \t]|,\s*|\s*\band\b\s*(?=#\d)|#\d{1,9}\b)*", re.I)
 _PARAGRAPH_END = re.compile(r"\n[ \t\r]*\n")
@@ -61,11 +66,7 @@ _TO_REF = r"(?: ?:)?\s+(?:PR\s+)?" + _REF
 # In order of how clearly the phrase names a source. `Refs` is last because it is
 # also used for loose cross-references.
 _SOURCE = [
-    # `**Follow** up` and `**Follow**-**up**` have extra spaces once the marks are gone.
-    re.compile(
-        r"\bfollow[ \t]{0,3}-?[ \t]{0,3}\n?[ \t]{0,3}up\s+(?:of|to|from)" + _TO_REF,
-        re.I,
-    ),
+    re.compile(rf"\bfollow{_GAP}up\s+(?:of|to|from)" + _TO_REF, re.I),
     re.compile(r"\bdeferred\s+from" + _TO_REF, re.I),
     re.compile(r"\bfound\s+(?:in|on|by|while|during)\b[^.\n#]{0,60}" + _REF, re.I),
     re.compile(r"\brefs" + _TO_REF, re.I),
