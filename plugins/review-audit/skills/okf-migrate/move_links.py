@@ -20,7 +20,22 @@ import re
 # `\S` or `\w` — both are LITERALS in BSD grep, so the bash twin would match
 # nothing on macOS while this matched everything, silently (CLAUDE.md § Runtime
 # policy (3)). A negated class agrees across both dialects.
-LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
+#
+# A quoted title is read whole, because it may hold a `)` (#1762). It starts at the
+# first blank before a quote, and a backslash escapes the quote that would close it.
+# When it never closes, or something other than `)` follows, the link ends at the
+# first `)`, as it does without a title.
+LINK_RE = re.compile(
+    r"""
+    \[([^\]]*)\]
+    \((
+        (?:(?![ \t]["'])[^)])*
+        [ \t](?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')[ \t]*
+        |[^)]+
+    )\)
+    """,
+    re.VERBOSE,
+)
 
 # A fenced code block delimiter. Same rule convert_wikilinks applies and for the
 # same reason: a link inside a fence is SAMPLE TEXT. This repo's memories
@@ -194,9 +209,7 @@ def titled_claim(
     The link loses its title in the returned line. check-okf-conformance does not
     read a titled link, so an entry that kept it would leave its concept a
     memory-orphan (#1755). A link with a `#section` claims nothing, and neither does
-    one in the destination index itself, whose line is already there. Nor does a title
-    holding a `)`: LINK_RE ends the link there, so the rest of the title would be left
-    behind in the entry. ("", "") then.
+    one in the destination index itself, whose line is already there. ("", "") then.
     """
     path, suffix = split_target(match.group(2).strip())
     if not WHOLE_TITLE_RE.fullmatch(suffix):

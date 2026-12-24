@@ -54,6 +54,7 @@ C_MISSING_WHY = "memory-missing-why"
 # Evidence labels, likewise mirrored.
 L_ORPHAN = "Concept is named by no index"
 L_DANGLING = "Index names a file that does not exist"
+L_DANGLING_SUB = "Index names a subdirectory index that does not exist"
 L_MULTI = "Concept is named by more than one index"
 L_STALE_DATE = "Memory is past its stale_after date"
 L_STALE_DEPRECATED = "Memory is marked status: deprecated"
@@ -234,6 +235,15 @@ def sub_index_missing(root: str, target: str) -> bool:
     return not os.path.isfile(at)
 
 
+def breaks_a_row(name: str) -> bool:
+    """True for a file name that would split a finding into two lines or six columns.
+
+    The bash twin's lists are delimited the same way, so it could not keep such a
+    name whole either.
+    """
+    return "\n" in name or "\t" in name
+
+
 def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     """Every `<basename>.md` an index line points at, with its 1-based line.
 
@@ -246,6 +256,11 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     depth, so the caller can tell a §8 SUB-INDEX from a concept. Collapsing it to
     `index.md` like any other target is what made every sub-index read as a
     dangling pointer (#934, #1750). A URL names no file here, so it is not one.
+    It also keeps ONE leading `/`, which means "from the bundle root": in a
+    subdirectory's index that is another place than a relative target (#1764).
+
+    A target holding a tab is dropped: a link cannot hold one, and a row that quoted
+    it would gain a column.
     """
     out: list[tuple[str, int]] = []
     for i, line in enumerate(lines, start=1):
@@ -253,11 +268,11 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
         if not hits:
             hits = _BARE_MD_RE.findall(line)
         for target in hits:
-            cleaned = re.sub(r"^(\.?/)+", "", target)
-            if cleaned.endswith("/index.md") and "://" not in cleaned:
+            cleaned = re.sub(r"^(\.?/)+", "/" if target.startswith("/") else "", target)
+            if not cleaned.endswith("/index.md") or "://" in cleaned:
+                cleaned = target.rsplit("/", 1)[-1]
+            if "\t" not in cleaned:
                 out.append((cleaned, i))
-                continue
-            out.append((target.rsplit("/", 1)[-1], i))
     return out
 
 
@@ -345,7 +360,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     root's concepts AND names each subdirectory's `index.md`; that subdirectory's
     index routes its own concepts. Judging a nested concept against the ROOT
     index would report an orphan for every correctly-nested file, so each
-    directory is checked against its own index instead.
+    directory, at any depth, is checked against its own index instead.
 
     THIS USED TO BE ROOT-LEVEL-ONLY, and the docstring here said per-directory
     checking "stays out until someone needs it". #934 needed it: okf-migrate's
@@ -355,7 +370,9 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     keyed targets by basename and `golem/index.md` reduced to `index.md`, which
     is not a root-level concept.
 
-    A SUBDIRECTORY WITH NO index.md IS NOT JUDGED. Its files are not orphans:
+    A SUBDIRECTORY WITH NO index.md IS NOT JUDGED, but the walk still continues
+    below it: move-concept to `a/b` writes `a/b/index.md` and no `a/index.md`
+    (#1761). Its files are not orphans:
     §8 makes the directory index the routing mechanism, so a directory that has
     not adopted one has no claim to check against, and reporting there would
     fire on every repo that keeps unrelated markdown beside its bundle.
@@ -377,23 +394,9 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
 
     indexes: list[str] = []
     concepts: list[str] = []
-    # SYMLINKED DIRECTORIES ARE SKIPPED, and this is a SAFETY boundary rather
-    # than tidiness — the same line okf-migrate's collect_bundle() draws on the
-    # write side, for the same reason: this toolset's whole premise is running
-    # against SOMEONE ELSE'S bundle. `os.path.isdir` FOLLOWS a symlink, so a
-    # bundle containing `evil -> /somewhere/else` had this pass descend into it
-    # and emit findings naming files outside the bundle root. Measured: a
-    # `leaked-name.md` under the symlink target appeared in the scanner's own
-    # output as a memory-orphan row.
-    subdirs = [
-        name
-        for name in entries
-        if os.path.isdir(os.path.join(root, name))
-        and not name.startswith(".")
-        and not os.path.islink(os.path.join(root, name))
-    ]
     for name in entries:
-        if not name.endswith(".md"):
+        # A name no row can carry is skipped at every level, directories too.
+        if not name.endswith(".md") or breaks_a_row(name):
             continue
         # THE ROOT LEVEL NEEDS THE SAME SYMLINK GUARD AS THE SUBDIRECTORIES.
         # `os.path.isfile` FOLLOWS a symlink, so `leaked.md -> /outside/x.md` was
@@ -430,6 +433,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     for idx in indexes:
         seen_in_this_index: set[str] = set()
         for target, line_no in index_targets(read(idx)):
+            target = target.removeprefix("/")
             if target in seen_in_this_index:
                 # One index naming a concept twice is a duplicate LINE, not a
                 # multi-index: multi-index is about two DIFFERENT indexes both
@@ -453,7 +457,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
                     os.path.join(root, src),
                     line_no,
                     C_DANGLING_INDEX,
-                    "Index names a subdirectory index that does not exist: " + target,
+                    L_DANGLING_SUB + ": " + target,
                     "HIGH",
                 )
             continue
@@ -505,11 +509,11 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     # --- graph: each SUBDIRECTORY against its own index.md (§8) --------------
     #
     # ONE LEVEL PER INDEX. A directory's index routes that directory's concepts,
-    # exactly as the root index routes the root's — so the two passes are the
-    # same rule applied at two levels, not a special case.
+    # exactly as the root index routes the root's — so this is the same rule
+    # applied at every depth (#1761), not a special case.
     #
-    # A DIRECTORY WITHOUT AN index.md IS SKIPPED ENTIRELY, never walked for
-    # orphans. §8 makes the directory index the routing mechanism, so a directory
+    # A DIRECTORY WITHOUT AN index.md IS NOT JUDGED, though the directories below
+    # it are. §8 makes the directory index the routing mechanism, so a directory
     # that has not adopted one has nothing to be judged against; reporting there
     # would fire on every repo keeping unrelated markdown beside its bundle —
     # the "fires on everything" shape the root-level pass guards against above,
@@ -517,9 +521,22 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     #
     # The kept directories' concepts are COLLECTED here, as paths relative to
     # `root`, and the health pass below consumes them — see its own note.
+    #
+    # SYMLINKED DIRECTORIES ARE SKIPPED, and this is a SAFETY boundary rather
+    # than tidiness — the same line okf-migrate's collect_bundle() draws on the
+    # write side, for the same reason: this toolset's whole premise is running
+    # against SOMEONE ELSE'S bundle. Following `evil -> /somewhere/else` emitted
+    # findings naming files outside the bundle root. Measured: a `leaked-name.md`
+    # under the symlink target appeared as a memory-orphan row. os.walk does not
+    # descend into a symlink unless asked to.
     nested_concepts: list[str] = []
-    for sub in subdirs:
-        sub_dir = os.path.join(root, sub)
+    for sub_dir, dirnames, _ in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames if not d.startswith(".") and not breaks_a_row(d)
+        )
+        if sub_dir == root:
+            continue
+        sub = os.path.relpath(sub_dir, root)
         sub_index = os.path.join(sub_dir, "index.md")
         if not os.path.isfile(sub_index) or os.path.islink(sub_index):
             continue
@@ -534,6 +551,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             n
             for n in sub_entries
             if n.endswith(".md")
+            and not breaks_a_row(n)
             and n not in RESERVED
             and os.path.isfile(os.path.join(sub_dir, n))
             and not os.path.islink(os.path.join(sub_dir, n))
@@ -544,16 +562,23 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             continue
         sub_named: dict[str, int] = {}
         for target, line_no in index_targets(sub_lines):
-            sub_named.setdefault(target.rsplit("/", 1)[-1], line_no)
+            sub_named.setdefault(target, line_no)
         sub_set = set(sub_concepts)
         for target in sorted(sub_named):
             if target == "index.md" or target in sub_set:
                 continue
+            label = L_DANGLING
+            if target.endswith("/index.md"):
+                # Resolved from THIS directory unless it starts with `/` (#1764).
+                at = target if target.startswith("/") else sub + "/" + target
+                if not sub_index_missing(root, at):
+                    continue
+                label = L_DANGLING_SUB
             emit(
                 sub_index,
                 sub_named[target],
                 C_DANGLING_INDEX,
-                L_DANGLING + ": " + target,
+                label + ": " + target,
                 "HIGH",
             )
         for name in sub_concepts:
@@ -578,7 +603,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     # finding named, rather than the class" shape recorded twice already here.
     #
     # Nested concepts come only from directories that HAVE an index.md — the
-    # walk above skips the others entirely, and that boundary is deliberate
+    # walk above does not judge the others, and that boundary is deliberate
     # (a directory without an index has not adopted §8 routing, so this pass
     # has no claim on its files either).
     for name in concepts + nested_concepts:
@@ -599,7 +624,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             # when the memory did not write one.
             evidence = L_STALE_DATE + " (" + stale_after + ")"
             if stale_check:
-                evidence += ": " + stale_check
+                evidence += ": " + stale_check.replace("\t", " ")
             emit(path, 1, C_STALE, evidence, "MEDIUM")
 
         required = body_requirements.get(field(fields, "type"), [])

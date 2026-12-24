@@ -1067,11 +1067,12 @@ test_subdirectory_index_routing() {
 
     # ANY DEPTH (#1750). `a/b/index.md` was cut down to `index.md`, so a present
     # deep index was reported and a missing one was reported under the wrong name.
+    # `/a/x/index.md` and `a/x/index.md` name one file here, so they give one row.
     b="$(fresh_bundle)"
     command mkdir -p "$b/a/b/c"
     command printf -- '# Deep\n' >"$b/a/b/index.md"
     command cp "$b/a/b/index.md" "$b/a/b/c/index.md"
-    command printf -- '# Index\n\n* [B](a/b/index.md)\n* [C](/a/b/c/index.md)\n* [X](a/x/index.md)\n* [Y](./a/b/y/index.md)\n' >"$b/MEMORY.md"
+    command printf -- '# Index\n\n* [B](a/b/index.md)\n* [C](/a/b/c/index.md)\n* [X](/a/x/index.md) [X](a/x/index.md)\n* [Y](./a/b/y/index.md)\n' >"$b/MEMORY.md"
     # A URL is no sub-index, extra slashes do not make a target absolute, and a path
     # that climbs out of the bundle is absent even when a file is there.
     command printf -- '* [U](https://x.test/s/index.md)\n* [S](//a/b/index.md)\n* [D](.//a/b/index.md)\n* [O](../%s/a/b/index.md)\n* [I](a/../a/b/index.md)\n' \
@@ -1231,6 +1232,123 @@ test_memory_missing_why() {
     list="$(list_bundle "$b")"
     assert_silent "$list" memory-missing-why \
         "okf: a directory with no index.md is not health-checked"
+}
+
+# ============================================================================
+# EVERY DEPTH (#1761). Only first-level directories were walked, so a concept in
+# `a/b/` got no graph or health check at all and a broken bundle read as clean.
+test_every_directory_depth_is_walked() {
+    local b list runtime runtimes="sh" typed='---\ntype: user\n---\n\nBody.\n'
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    # x/ and x/y/ have no index.md, so neither is judged. x/y/z/ below them is.
+    command mkdir -p "$b/a/b/c d" "$b/x/y/z" "$b/a/.hidden" "$WORKDIR/deep-out.$$"
+    command printf -- '# Index\n' >"$b/MEMORY.md"
+    command printf -- '# D\n' | command tee "$b/a/index.md" "$b/a/b/c d/index.md" \
+        "$b/x/y/z/index.md" "$b/a/.hidden/index.md" "$WORKDIR/deep-out.$$/index.md" >/dev/null
+    command printf -- '# B\n\n* [Lost](lost.md)\n* [Old](old.md)\n* [Why](why.md)\n' >"$b/a/b/index.md"
+    command printf -- "$typed" | command tee "$b/a/one.md" "$b/a/b/two.md" \
+        "$b/a/b/c d/three.md" "$b/x/skip.md" "$b/x/y/skip.md" "$b/x/y/z/four.md" \
+        "$b/a/.hidden/h.md" "$WORKDIR/deep-out.$$/leak.md" >/dev/null
+    command printf -- '---\ntype: user\nstale_after: 2020-01-01\nstale_check: the pin\n---\n\nBody.\n' >"$b/a/b/old.md"
+    command printf -- '---\ntype: feedback\n---\n\n**Why:** x\n' >"$b/a/b/why.md"
+    # A symlinked directory below the first level is not followed either.
+    command ln -s "$WORKDIR/deep-out.$$" "$b/a/b/ln"
+    list="$(list_bundle "$b")"
+    for runtime in $runtimes; do
+        assert_equals "a/b/c d/three.md:1:Concept is named by no index
+a/b/index.md:3:Index names a file that does not exist: lost.md
+a/b/old.md:1:Memory is past its stale_after date (2020-01-01): the pin
+a/b/two.md:1:Concept is named by no index
+a/b/why.md:1:Body is missing a section required for this type: **How to apply:**
+a/one.md:1:Concept is named by no index
+x/y/z/four.md:1:Concept is named by no index" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' -v root="$b/" '$3 ~ /^memory-/ {
+                    print substr($1, length(root) + 1) ":" $2 ":" $4 }' | LC_ALL=C command sort)" \
+            "okf: every directory depth is walked, and only judged with an index.md ($runtime)"
+    done
+}
+
+# A SUBDIRECTORY'S INDEX NAMING A MISSING SUB-INDEX (#1764). Its targets were cut to
+# `index.md` and skipped, so only the root index could report one.
+test_a_subdirectory_index_reports_a_missing_sub_index() {
+    local b list runtime runtimes="sh"
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    command mkdir -p "$b/a/b"
+    command printf -- '* [A](a/index.md)\n' >"$b/index.md"
+    # Line 3 holds only targets that exist. On line 4 each target would exist if it
+    # were resolved from the other place: the bundle root, or this directory.
+    command printf -- '* [B](b/index.md) [G](gone/index.md)\n* [G](./gone/index.md)\n* [T](../index.md) [B](/a/b/index.md) [S](index.md)\n* [R](/b/index.md) [D](a/b/index.md)\n* [O](../../%s/a/b/index.md) [L](ln/index.md)\n* [U](https://x.test/s/index.md)\n' \
+        "${b##*/}" >"$b/a/index.md"
+    command printf -- '* [C](../c/index.md)\n* [A](../index.md)\n' >"$b/a/b/index.md"
+    command ln -s "$b/a/b" "$b/a/ln"
+    list="$(list_bundle "$b")"
+    for runtime in $runtimes; do
+        assert_equals "$(command printf '%s\n' "a/b/index.md:1:../c/index.md" \
+            "a/index.md:1:gone/index.md" "a/index.md:4:/b/index.md" "a/index.md:4:a/b/index.md" \
+            "a/index.md:5:../../${b##*/}/a/b/index.md" "a/index.md:5:ln/index.md" |
+            command sed 's/:\([^:]*\)$/:Index names a subdirectory index that does not exist: \1/' |
+            LC_ALL=C command sort)" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' -v root="$b/" '$3 ~ /^memory-/ {
+                    print substr($1, length(root) + 1) ":" $2 ":" $4 }' | LC_ALL=C command sort)" \
+            "okf: a subdirectory index's missing sub-index is reported, at any depth ($runtime)"
+    done
+}
+
+# A NAME HOLDING A NEWLINE NEVER LEADS OUT OF THE BUNDLE. The bash twin keeps its lists
+# one name per line, so `x<newline>..` read the bundle's parent, and the second half
+# of a file name could reach a symlink the walk had skipped.
+test_a_name_holding_a_newline_stays_in_the_bundle() {
+    local b out list runtime runtimes="sh" nl=$'\n'
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    out="${b%/*}"
+    command mkdir -p "$out/away" "$b/x$nl../away" "$b/y$nl.." "$b/sub"
+    command printf -- '# I\n' | command tee "$out/index.md" "$out/away/index.md" \
+        "$b/MEMORY.md" "$b/sub/index.md" >/dev/null
+    command printf -- '---\ntype: user\nstatus: deprecated\nstale_check: LEAK\n---\n\nBody.\n' |
+        command tee "$out/leak.md" "$out/away/leak.md" "$b/x${nl}ln.md" "$b/sub/x${nl}ln.md" >/dev/null
+    command ln -s "$out/leak.md" "$b/ln.md"
+    command ln -s "$out/leak.md" "$b/sub/ln.md"
+    # The control: a row for this file proves that the pass ran.
+    command printf -- '---\ntype: user\n---\n\nBody.\n' >"$b/sub/kept.md"
+    list="$WORKDIR/newline-list.$$"
+    command printf '%s\n' "$b/MEMORY.md" "$b/sub/index.md" "$b/sub/kept.md" >"$list"
+    for runtime in $runtimes; do
+        assert_equals "$b/sub/kept.md:Concept is named by no index" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' '$3 ~ /^memory-/ { print $1 ":" $4 }')" \
+            "okf: a name holding a newline is skipped, never followed ($runtime)"
+    done
+}
+
+# A TAB NEVER ADDS A COLUMN. A target such as `go<TAB>ne/index.md` moved the certainty
+# to a sixth field, and the bash twin read `ne/index.md` as the line number.
+test_a_tab_never_adds_a_column() {
+    local b list runtime runtimes="sh" t=$'\t'
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    command mkdir -p "$b/a" "$b/d${t}x"
+    command printf -- '* [A](a/index.md)\n* [G](go\tne/index.md) [H](mis\tsing.md)\n' >"$b/MEMORY.md"
+    command printf -- '* [G](go\tHIGH/index.md) [H](mis\tsing.md)\n* [K](gone.md)\n' >"$b/a/index.md"
+    command printf -- '# D\n' >"$b/d${t}x/index.md"
+    command printf -- '---\ntype: user\n---\n\nBody.\n' |
+        command tee "$b/r${t}s.md" "$b/a/r${t}s.md" "$b/d${t}x/c.md" >/dev/null
+    command printf -- '---\ntype: user\nstale_after: 2020-01-01\nstale_check: one\ttwo\n---\n\nBody.\n' >"$b/a/old.md"
+    list="$WORKDIR/tab-list.$$"
+    command printf '%s\n' "$b/MEMORY.md" "$b/a/index.md" "$b/a/old.md" >"$list"
+    for runtime in $runtimes; do
+        assert_equals "5:a/index.md:2:Index names a file that does not exist: gone.md
+5:a/old.md:1:Concept is named by no index
+5:a/old.md:1:Memory is past its stale_after date (2020-01-01): one two" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' -v root="$b/" '/\tmemory-/ {
+                    print NF ":" substr($1, length(root) + 1) ":" $2 ":" $4 }' | LC_ALL=C command sort)" \
+            "okf: every row has five columns, whatever holds a tab ($runtime)"
+    done
 }
 
 # ============================================================================
@@ -1698,6 +1816,10 @@ run_test test_subdirectory_index_routing "check-okf-conformance: §8 sub-index r
 run_test test_memory_multi_index "check-okf-conformance: two indexes claiming one concept vs a repeated line"
 run_test test_memory_stale "check-okf-conformance: staleness against an INJECTED date, quoting stale_check"
 run_test test_memory_missing_why "check-okf-conformance: per-type body requirements, and unconfigured types"
+run_test test_every_directory_depth_is_walked "check-okf-conformance: graph and health checks reach every directory depth (#1761)"
+run_test test_a_name_holding_a_newline_stays_in_the_bundle "check-okf-conformance: a name holding a newline never leads out of the bundle"
+run_test test_a_tab_never_adds_a_column "check-okf-conformance: a tab in a name, target or stale_check never adds a column"
+run_test test_a_subdirectory_index_reports_a_missing_sub_index "check-okf-conformance: a subdirectory index naming a missing sub-index is reported (#1764)"
 run_test test_health_is_configurable "check-okf-conformance: a foreign vocabulary + index naming works by config alone"
 run_test test_frontmatter_scoping_parity "check-okf-conformance: frontmatter keys are metadata-scoped, and a nested type does not shadow"
 run_test test_fm_has_finds_a_non_first_key "check-okf-conformance: a type declared after other keys is found (fm_has row boundary)"

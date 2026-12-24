@@ -127,11 +127,15 @@ def test_is_index(base, names, expected):
         ("- [A](a.md), unlike b.md", ["a.md"]),
         ("- [S](sub/index.md)", ["sub/index.md"]),
         ("- [S](./sub/index.md)", ["sub/index.md"]),
-        ("- [S](/sub/index.md)", ["sub/index.md"]),
+        # A leading `/` is kept: it means "from the bundle root".
+        ("- [S](/sub/index.md)", ["/sub/index.md"]),
         ("- [S](x/sub/index.md)", ["x/sub/index.md"]),
-        ("- [S](//x/y/sub/index.md)", ["x/y/sub/index.md"]),
+        ("- [S](//x/y/sub/index.md)", ["/x/y/sub/index.md"]),
         ("- [S](.//x/./sub/index.md)", ["x/./sub/index.md"]),
         ("- [S](../x/index.md)", ["../x/index.md"]),
+        # A target holding a tab is dropped, and its line has no bare mention.
+        ("- [S](a\tb/index.md) [A](a\tb.md) [B](b.md)", ["b.md"]),
+        ("- [S](a\tb.md)", []),
         # A URL names no file in the bundle.
         ("- [S](https://x.test/sub/index.md)", ["index.md"]),
         ("- [P](p.png) only", []),
@@ -240,6 +244,81 @@ def test_orphans_and_dangling_lines_at_both_levels(tmp_path):
         orphan("a.md"),
         dangling("sub/index.md", 3, "lost.md"),
         orphan("sub/b.md"),
+    ]
+
+
+def test_every_directory_depth_is_walked(tmp_path):
+    files = {
+        "MEMORY.md": "# M\n",
+        "a/index.md": "# A\n",
+        "a/one.md": concept(),
+        "a/b/index.md": "- [Lost](lost.md)\n- [Old](old.md)\n",
+        "a/b/two.md": concept(),
+        "a/b/old.md": "---\nstatus: deprecated\n---\n",
+        # x/ and x/y/ have no index.md: neither is judged, but x/y/z/ is.
+        "x/skip.md": concept(),
+        "x/y/skip.md": "---\nstatus: deprecated\n---\n",
+        "x/y/z/index.md": "# Z\n",
+        "x/y/z/deep.md": concept(),
+        "a/.hidden/index.md": "# H\n",
+        "a/.hidden/h.md": concept(),
+    }
+    root = write_bundle(tmp_path / "b", files)
+    outside = {"index.md": "# O\n", "leak.md": concept()}
+    (root / "a/b/ln").symlink_to(write_bundle(tmp_path / "out", outside))
+    assert scan(root) == [
+        orphan("a/one.md"),
+        dangling("a/b/index.md", 1, "lost.md"),
+        orphan("a/b/two.md"),
+        orphan("x/y/z/deep.md"),
+        ("a/b/old.md", 1, "memory-stale", graph.L_STALE_DEPRECATED, "MEDIUM"),
+    ]
+
+
+@pytest.mark.parametrize("char", ["\n", "\t"])
+def test_a_name_no_row_can_carry_is_skipped(tmp_path, char):
+    files = {
+        "MEMORY.md": "# M\n",
+        f"x{char}.md": concept(),
+        "a/index.md": "# A\n",
+        f"a/x{char}.md": concept(),
+        f"a/y{char}z/index.md": "# Z\n",
+        f"a/y{char}z/c.md": concept(),
+    }
+    assert scan(write_bundle(tmp_path, files)) == []
+
+
+def test_a_subdirectory_index_reports_a_missing_sub_index(tmp_path):
+    lines = [
+        "- [B](b/index.md) [Gone](gone/index.md)",
+        "- [Again](./gone/index.md)",
+        # Up to an index that exists, down from the bundle root, and itself.
+        "- [Top](../index.md) [Abs](/a/b/index.md) [Self](index.md)",
+        # From the bundle root these exist under a/ only, and the reverse.
+        "- [Abs](/b/index.md) [Rel](a/b/index.md)",
+        # Out of the bundle, and through a symlink, whatever sits there.
+        "- [Out](../../b/a/b/index.md) [Ln](ln/index.md)",
+        "- [U](https://x.test/s/index.md)",
+    ]
+    files = {
+        "index.md": "- [A](a/index.md)\n",
+        "a/index.md": "\n".join(lines) + "\n",
+        "a/b/index.md": "- [Up](../c/index.md)\n- [A](../index.md)\n",
+    }
+    root = write_bundle(tmp_path / "b", files)
+    (root / "a/ln").symlink_to(root / "a/b")
+
+    def missing(index, line, target):
+        evidence = f"{graph.L_DANGLING_SUB}: {target}"
+        return (index, line, "memory-dangling-index", evidence, "HIGH")
+
+    assert scan(root) == [
+        missing("a/index.md", 5, "../../b/a/b/index.md"),
+        missing("a/index.md", 4, "/b/index.md"),
+        missing("a/index.md", 4, "a/b/index.md"),
+        missing("a/index.md", 1, "gone/index.md"),
+        missing("a/index.md", 5, "ln/index.md"),
+        missing("a/b/index.md", 1, "../c/index.md"),
     ]
 
 

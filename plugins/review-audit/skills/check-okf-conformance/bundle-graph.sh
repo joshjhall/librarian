@@ -41,6 +41,7 @@ C_MISSING_WHY="memory-missing-why"
 
 L_ORPHAN="Concept is named by no index"
 L_DANGLING="Index names a file that does not exist"
+L_DANGLING_SUB="Index names a subdirectory index that does not exist"
 L_MULTI="Concept is named by more than one index"
 L_STALE_DATE="Memory is past its stale_after date"
 L_STALE_DEPRECATED="Memory is marked status: deprecated"
@@ -185,16 +186,22 @@ index_targets() {
                 # A `<dir>/index.md` target keeps its directory, at any depth:
                 # it names a §8 SUB-INDEX, and collapsing it to `index.md` like
                 # any other target made every sub-index read as dangling (#934,
-                # #1750). A URL names no file here, so it is not one.
-                sub(/^(\.?\/)+/, "", t)
+                # #1750). A URL names no file here, so it is not one. It also
+                # keeps ONE leading `/`, which means "from the bundle root": in
+                # the index of a subdirectory that is another place than a
+                # relative target (#1764).
+                #
+                # A target holding a tab is dropped: a link cannot hold one, and
+                # it would split this row, which is itself tab-delimited.
+                sub(/^(\.?\/)+/, (t ~ /^\//) ? "/" : "", t)
                 if (t ~ /\/index\.md$/ && index(t, "://") == 0) {
-                    print t "\t" NR
+                    if (t !~ /\t/) print t "\t" NR
                     n++
                     s = substr(s, RSTART + RLENGTH)
                     continue
                 }
                 sub(/^.*\//, "", t)
-                print t "\t" NR
+                if (t !~ /\t/) print t "\t" NR
                 n++
                 s = substr(s, RSTART + RLENGTH)
             }
@@ -298,12 +305,36 @@ okf_today() {
     fi
 }
 
+# list_subdirectories ROOT [PREFIX] — every directory below ROOT/PREFIX, at any
+# depth, as a path relative to ROOT. Parents come first, as in python's os.walk.
+#
+# SYMLINKED DIRECTORIES ARE SKIPPED — a SAFETY boundary, not tidiness, and the
+# same line okf-migrate's collect_bundle draws on the write side: this toolset
+# runs against SOMEONE ELSE'S bundle. The `*/` glob form FOLLOWS a symlink, so
+# `evil -> /somewhere/else` was descended and its files reported under the
+# bundle's name. Measured in BOTH runtimes before fixing.
+#
+# SO IS A NAME HOLDING A NEWLINE, here and for the `.md` files below. The lists are
+# read back one line at a time, so a directory `x<newline>..` would send the scan to
+# the bundle's parent. No row could name such a file either: a row is one line. A
+# name holding a TAB is skipped too, because it would add a column to the row.
+list_subdirectories() {
+    local dir
+    for dir in "$1/${2:-}"*; do
+        [ -d "$dir" ] || continue
+        [ -L "$dir" ] && continue
+        case "${dir##*/}" in .* | *[$'\n\t']*) continue ;; esac
+        dir="${dir#"$1"/}"
+        command printf '%s\n' "$dir"
+        list_subdirectories "$1" "$dir/"
+    done
+}
+
 # scan_bundle ROOT — the whole-bundle pass.
 #
-# THE ROOT LEVEL ONLY, not a recursive walk — the same deliberate scope limit
-# the python twin documents: OKF §8 gives each directory its own index.md, so
-# judging a concept in sub/ against the ROOT index would report an orphan for
-# every correctly-nested file.
+# EACH DIRECTORY, at any depth, is judged against ITS OWN index.md, as OKF §8
+# routes it. Judging a concept in sub/ against the ROOT index would report an
+# orphan for every correctly-nested file.
 scan_bundle() {
     local root="$1" f base names now
     [ -n "$root" ] || return 0
@@ -325,6 +356,7 @@ scan_bundle() {
         # in an outside file appeared verbatim in a memory-stale row.
         [ -L "$f" ] && continue
         base="${f##*/}"
+        case "$base" in *[$'\n\t']*) continue ;; esac
         if is_index "$base" "$names"; then
             indexes="${indexes}${base}
 "
@@ -348,6 +380,7 @@ scan_bundle() {
         targets="$(index_targets "$root/$idx")"
         while IFS="$TAB" read -r target line_no; do
             [ -n "$target" ] || continue
+            target="${target#/}"
             # One index naming a concept twice is a duplicate LINE, not a
             # multi-index — that category is about two DIFFERENT indexes.
             case "$seen_here" in
@@ -391,7 +424,7 @@ EOF
                     first_idx="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] { print $2; exit }')"
                     first_line="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] { print $3; exit }')"
                     emit "$root/$first_idx" "$first_line" "$C_DANGLING_INDEX" \
-                        "Index names a subdirectory index that does not exist: $target" "HIGH"
+                        "$L_DANGLING_SUB: $target" "HIGH"
                 fi
                 continue
                 ;;
@@ -451,26 +484,18 @@ EOF
 
     # Each SUBDIRECTORY against its own index.md (§8). ONE LEVEL PER INDEX: a
     # directory's index routes that directory's concepts exactly as the root
-    # index routes the root's, so this is the same rule at two levels rather
-    # than a special case.
+    # index routes the root's, so this is the same rule at every depth (#1761)
+    # rather than a special case.
     #
-    # A DIRECTORY WITHOUT AN index.md IS SKIPPED ENTIRELY. §8 makes the directory
-    # index the routing mechanism, so a directory that has not adopted one has
-    # nothing to be judged against; reporting there would fire on every repo
-    # keeping unrelated markdown beside its bundle.
-    local sub sub_dir sub_index sub_named sub_concepts sub_base sub_targets
+    # A DIRECTORY WITHOUT AN index.md IS NOT JUDGED, though the directories below
+    # it are: move-concept to `a/b` writes `a/b/index.md` and no `a/index.md`. §8
+    # makes the directory index the routing mechanism, so a directory that has not
+    # adopted one has nothing to be judged against; reporting there would fire on
+    # every repo keeping unrelated markdown beside its bundle.
+    local sub sub_index sub_named sub_concepts sub_base sub_targets at label
     local nested_concepts=""
-    # SYMLINKED DIRECTORIES ARE SKIPPED — a SAFETY boundary, not tidiness, and
-    # the same line okf-migrate's collect_bundle draws on the write side: this
-    # toolset runs against SOMEONE ELSE'S bundle. The `*/` glob form FOLLOWS a
-    # symlink, so `evil -> /somewhere/else` was descended and its files reported
-    # under the bundle's name. Measured in BOTH runtimes before fixing.
-    for sub_dir in "$root"/*/; do
-        [ -d "$sub_dir" ] || continue
-        [ -L "${sub_dir%/}" ] && continue
-        sub="${sub_dir%/}"
-        sub="${sub##*/}"
-        case "$sub" in .*) continue ;; esac
+    while IFS= read -r sub; do
+        [ -n "$sub" ] || continue
         sub_index="$root/$sub/index.md"
         [ -f "$sub_index" ] || continue
         [ -L "$sub_index" ] && continue
@@ -479,7 +504,6 @@ EOF
         sub_targets="$(index_targets "$sub_index")"
         while IFS="$TAB" read -r target line_no; do
             [ -n "$target" ] || continue
-            target="${target##*/}"
             case "$sub_named" in
                 *"
 $target$TAB"*) continue ;;
@@ -497,7 +521,7 @@ EOF
             # its in-bundle name while its bytes came from outside.
             [ -L "$sub_base" ] && continue
             sub_base="${sub_base##*/}"
-            case "$sub_base" in index.md | log.md) continue ;; esac
+            case "$sub_base" in index.md | log.md | *[$'\n\t']*) continue ;; esac
             sub_concepts="${sub_concepts}${sub_base}
 "
         done
@@ -511,8 +535,18 @@ $sub_concepts" in
 $target
 "*) continue ;;
             esac
+            label="$L_DANGLING"
+            case "$target" in
+                */index.md)
+                    # Resolved from THIS directory unless it starts with `/` (#1764).
+                    at="$sub/$target"
+                    case "$target" in /*) at="$target" ;; esac
+                    sub_index_missing "$root" "$at" || continue
+                    label="$L_DANGLING_SUB"
+                    ;;
+            esac
             emit "$sub_index" "$line_no" "$C_DANGLING_INDEX" \
-                "$L_DANGLING: $target" "HIGH"
+                "$label: $target" "HIGH"
         done <<EOF
 $(command printf '%s' "$sub_named")
 EOF
@@ -531,7 +565,9 @@ $sub_base$TAB"*) continue ;;
         done <<EOF
 $sub_concepts
 EOF
-    done
+    done <<EOF
+$(list_subdirectories "$root")
+EOF
 
     # Health: staleness and per-type body requirements.
     #
@@ -544,7 +580,7 @@ EOF
     # reporting success, which would have read as the migration FIXING them.
     #
     # Nested concepts come only from directories that HAVE an index.md, because
-    # the walk above skips the others entirely; that boundary is deliberate.
+    # the walk above does not judge the others; that boundary is deliberate.
     #
     # The config is read ONCE, outside the per-file loop. Reading it inside meant
     # re-parsing thresholds.yml for every concept — 222 redundant parses on this
@@ -564,7 +600,7 @@ EOF
             # QUOTE THE MEMORY'S OWN stale_check (#669) — that field names the
             # sentence to re-verify, so it beats "may be out of date".
             ev="$L_STALE_DATE ($stale_after)"
-            [ -n "$stale_check" ] && ev="$ev: $stale_check"
+            [ -n "$stale_check" ] && ev="$ev: ${stale_check//"$TAB"/ }"
             emit "$f" 1 "$C_STALE" "$ev" "MEDIUM"
         fi
 

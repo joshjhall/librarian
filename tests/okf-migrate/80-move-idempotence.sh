@@ -583,12 +583,36 @@ test_a_titled_link_claims_the_entry_when_no_plain_link_does() {
     assert_bundle_moves \
         $'MEMORY.md\t- [T](t.md#x "T") and `[T](t.md "T")` - h\nt.md\tt' \
         $'golem/index.md\t# golem\\n\\n- [t](t.md)' "$rule"
-    # A `)` in the title ends the link early, so no part of the title is copied.
+    # A `)` in the title does not end the link.
     assert_bundle_moves \
         $'MEMORY.md\t- [T](t.md "T (old)") - h\nt.md\tt' \
-        $'golem/index.md\t# golem\\n\\n- [t](t.md)' "$rule"
+        $'MEMORY.md\t- [T](golem/t.md "T (old)") - h\ngolem/index.md\t# golem\\n\\n- [T](t.md) - h' "$rule"
     # In the destination index the line is already there, so it is not copied.
     assert_bundle_moves \
         $'golem/index.md\t- [T](../t.md "T") - h\nt.md\tt' \
         $'golem/index.md\t- [T](t.md "T") - h\\n- [t](t.md)' "$rule"
+}
+
+# Every case holds a `)` in a title (#1762). O is the link that must vanish whole.
+test_a_title_holding_a_parenthesis_is_read_whole() {
+    local title want
+    for title in $'\t"x (y)"' '"x (y)"' "'x (y)'" '"it'"'"'s (y)"' '"q \" (y)"' '"(y) \\"' '")" '; do
+        # The expected text goes through printf %b, so its backslashes are doubled.
+        want="$(command printf '%s' "$title" | command sed 's/\\/&&/g')"
+        assert_bundle_moves \
+            $'MEMORY.md\t- [T](t.md) and [O](o.md '"$title"$') - h\nt.md\tt\no.md\to' \
+            $'MEMORY.md\t- [T](golem/index.md) and [O](o.md '"$want"$') - h\ngolem/index.md\t# golem\\n\\n- [T](t.md) and O - h' \
+            "file:t.md = golem"
+        assert_no_index_defects
+    done
+    # An unclosed title, or text after it, leaves the link ending at the first `)`.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md) [O](o.md "x) [P](o.md "y" z) - h\nt.md\tt\no.md\to' \
+        $'golem/index.md\t# golem\\n\\n- [T](t.md) O P - h' \
+        "file:t.md = golem"
+    # So does one whose last character is a backslash, which escapes nothing.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md) [O](o.md "x) h\\\nt.md\tt\no.md\to' \
+        $'golem/index.md\t# golem\\n\\n- [T](t.md) O h\\\\' \
+        "file:t.md = golem"
 }

@@ -109,6 +109,29 @@ def test_split_target(target, parts):
 
 
 @pytest.mark.parametrize(
+    ("line", "targets"),
+    [
+        ('[a](t.md "x (y)") [b](u.md)', ['t.md "x (y)"', "u.md"]),
+        ("[a](t.md\t'(x)' ) b)", ["t.md\t'(x)' "]),
+        # The other kind of quote, and an escaped one, do not close the title.
+        ('[a](t.md "it\'s (x)")', ['t.md "it\'s (x)"']),
+        (r'[a](t.md "q \" (x) \\") b")', [r't.md "q \" (x) \\"']),
+        # No whole title before the `)`, so the link ends at the first `)`.
+        ('[a](t.md "x) [b](u.md)', ['t.md "x', "u.md"]),
+        ('[a](t.md "x) [b](u.md "y")', ['t.md "x', 'u.md "y"']),
+        ('[a](t.md "x (y)" z)', ['t.md "x (y']),
+        ('[a](t.md "x)\\', ['t.md "x']),
+        # The quote stands after the link, not in it.
+        ('[a](t.md) (see "x (y)")', ["t.md"]),
+        ('[a](t"x(y)")', ['t"x(y']),
+        ("[a]() [b](u.md)", ["u.md"]),
+    ],
+)
+def test_link_re_reads_a_quoted_title_whole(line, targets):
+    assert [m.group(2) for m in move_links.LINK_RE.finditer(line)] == targets
+
+
+@pytest.mark.parametrize(
     ("line", "here", "expected"),
     [
         ("- [T](t.md) — hook", "MEMORY.md", "- [T](t.md) — hook"),
@@ -123,6 +146,9 @@ def test_split_target(target, parts):
         # A title is kept on the concept's own link and dropped with another's target.
         ('[T](/t.md "T") [S](s.md "S")', "MEMORY.md", '[T](t.md "T") S'),
         ('[T](t.md) `[S](s.md "S")`', "MEMORY.md", '[T](t.md) `[S](s.md "S")`'),
+        # Whatever the title holds (#1762).
+        ('[T](t.md) [S](s.md "x (y)") h', "MEMORY.md", "[T](t.md) S h"),
+        ('[T](/t.md "x (y)") h', "MEMORY.md", '[T](t.md "x (y)") h'),
         # The concept's own link is rewritten even in a code span, so the entry
         # always names it.
         ("see `[T](/t.md)` [S](s.md)", "MEMORY.md", "see `[T](t.md)` S"),
@@ -187,9 +213,9 @@ def test_entry_line_recomputes_a_link_to_a_file_that_is_no_concept(
         ('[R](r.md "R")', "MEMORY.md", ("r2.md", "a [R](r.md) b")),
         ("[T](t.md)", "MEMORY.md", ("", "")),
         ('[T](t.md#x "T")', "MEMORY.md", ("", "")),
-        # The link ends at the first `)`, inside the title.
-        ('[T](t.md "T (old)")', "MEMORY.md", ("", "")),
-        ('[T](t.md ")")', "MEMORY.md", ("", "")),
+        # A `)` inside the title does not end the link.
+        ('[T](t.md "T (old)")', "MEMORY.md", ("g/t.md", "a [T](t.md) b")),
+        ('[T](t.md ")")', "MEMORY.md", ("g/t.md", "a [T](t.md) b")),
         ('[S](s.md "S")', "MEMORY.md", ("", "")),
         ('[P](p.png "P")', "MEMORY.md", ("", "")),
         # The destination index already holds the line.

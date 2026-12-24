@@ -65,6 +65,37 @@ normalize_rel() {
 # nothing on the line.
 LINK_SEP="$(command printf '\037')"
 
+# quoted_target TEXT — true when TEXT, which follows a link's `(`, starts with a
+# target whose quoted title closes right before a `)`. Sets QUOTED_TARGET to that
+# target, title included.
+#
+# A title may hold a `)`, so the link cannot end at the first one (#1762). The title
+# starts at the first blank before a quote, and a backslash escapes the quote that
+# would close it. Same rule as the first alternative in python's LINK_RE.
+quoted_target() {
+    local rest quote plain
+    case "$1" in *[[:blank:]][\"\']*) ;; *) return 1 ;; esac
+    plain="${1%%[[:blank:]][\"\']*}"
+    case "$plain" in *')'*) return 1 ;; esac
+    rest="${1#"$plain"?}"
+    quote="${rest%"${rest#?}"}"
+    rest="${rest#?}"
+    while :; do
+        plain="${rest%%["$quote"\\]*}"
+        [ "$plain" != "$rest" ] || return 1
+        rest="${rest#"$plain"}"
+        case "$rest" in
+            "$quote"*) break ;;
+            \\) return 1 ;;
+        esac
+        rest="${rest#??}"
+    done
+    rest="${rest#?}"
+    rest="${rest#"${rest%%[![:blank:]]*}"}"
+    case "$rest" in ')'*) ;; *) return 1 ;; esac
+    QUOTED_TARGET="${1%"$rest"}"
+}
+
 # scan_links LINE — print one `label<LINK_SEP>target` row per markdown link on LINE.
 #
 # The shared link parser for both passes below, so the two cannot disagree about
@@ -96,11 +127,15 @@ scan_links() {
         case "$after" in '('*) ;; *) continue ;; esac
         after="${after#(}"
         case "$after" in *')'*) ;; *) continue ;; esac
-        target="${after%%)*}"
+        if quoted_target "$after"; then
+            target="$QUOTED_TARGET"
+        else
+            target="${after%%)*}"
+        fi
         # `([^)]+)` requires at least one character; `[a]()` is not a link.
         [ -n "$target" ] || continue
         command printf '%s%s%s\n' "$label" "$LINK_SEP" "$target"
-        rest="${after#*)}"
+        rest="${after#"$target")}"
     done
 }
 
@@ -453,9 +488,7 @@ split_target() {
 # The caller drops the title from the entry: check-okf-conformance does not read a
 # titled link, so an entry that kept it would leave its concept a memory-orphan
 # (#1755). A link with a `#section` claims nothing, and neither does one in the
-# destination index itself, whose line is already there. Nor does a title holding a
-# `)`: scan_links ends the link there, so the rest of the title would be left behind
-# in the entry.
+# destination index itself, whose line is already there.
 titled_claim() {
     local dir="" title
     CLAIM_REL=""
