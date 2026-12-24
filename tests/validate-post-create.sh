@@ -143,7 +143,48 @@ test_no_link_when_cache_absent() {
     assert_equals "" "$out" "nothing is reported when nothing is linked"
 }
 
-test_suite "devcontainer post-create .codegraph link (#1173)"
+# run_uv <pip-copy version> <image-copy version> <pin>: the REAL sliced uv helper
+# against two fake uv copies, the pip one first on PATH. The fake `python -m pip
+# uninstall` deletes that copy. Sets UV_RC and UV_SB.
+run_uv() {
+    local d
+    new_sandbox UV_SB || return 1
+    command mkdir -p "$UV_SB/pip" "$UV_SB/image"
+    command printf '#!/bin/sh\necho "uv %s (x)"\n' "$1" >"$UV_SB/pip/uv"
+    command printf '#!/bin/sh\necho "uv %s (x)"\n' "$2" >"$UV_SB/image/uv"
+    command printf '#!/bin/sh\n[ "$*" = "-m pip uninstall -y uv" ] && rm "%s/pip/uv"\n' "$UV_SB" >"$UV_SB/image/python"
+    for d in pip/uv image/uv image/python; do command chmod +x "$UV_SB/$d"; done
+    UV_RC=0
+    PATH="$UV_SB/pip:$UV_SB/image:$PATH" /usr/bin/env -uBASH_ENV "$REAL_BASH" -c '
+        set -euo pipefail
+        eval "$(command awk "/^drop_unpinned_pip_uv\\(\\) \\{/,/^\\}/" "$1")"
+        drop_unpinned_pip_uv "$2"
+    ' _ "$POST_CREATE" "$3" >/dev/null 2>&1 || UV_RC=$?
+}
+
+test_uv_wrong_pip_copy_is_removed() {
+    run_uv 0.14.0 0.13.10 0.13.10
+    assert_equals "0" "$UV_RC" "the pinned image copy is what PATH now finds"
+    assert_true "[ ! -e '$UV_SB/pip/uv' ]" "the unpinned pip copy is gone"
+}
+
+test_uv_pinned_pip_copy_is_kept() {
+    run_uv 0.13.10 0.13.10 0.13.10
+    assert_equals "0" "$UV_RC" "a pinned uv passes"
+    assert_true "[ -e '$UV_SB/pip/uv' ]" "nothing is uninstalled when the version already matches"
+}
+
+test_uv_fails_when_no_copy_is_pinned() {
+    run_uv 0.14.0 0.12.0 0.13.10
+    assert_equals "1" "$UV_RC" "an image with no pinned uv fails rather than passing"
+}
+
+test_script_calls_uv_helper_with_the_pin() {
+    assert_file_contains "$POST_CREATE" '^drop_unpinned_pip_uv "\$UV_PIN" || {$' \
+        "post-create.sh runs the helper against the pin and acts on a failure"
+}
+
+test_suite "devcontainer post-create .codegraph link + uv pin (#1173, #1674)"
 
 run_test test_helper_slices_out "the link helper slices out of post-create.sh"
 run_test test_script_calls_helper_with_the_volume_path "post-create.sh calls the helper with /cache/codegraph"
@@ -152,5 +193,9 @@ run_test test_leaves_existing_directory_alone "an existing .codegraph directory 
 run_test test_leaves_dangling_link_alone "a dangling .codegraph link is left alone"
 run_test test_leaves_existing_link_alone "an existing .codegraph link is left alone"
 run_test test_no_link_when_cache_absent "no link when the cache dir is absent"
+run_test test_uv_wrong_pip_copy_is_removed "a wrong pip uv is removed, exposing the pinned one"
+run_test test_uv_pinned_pip_copy_is_kept "a pinned pip uv is kept"
+run_test test_uv_fails_when_no_copy_is_pinned "no pinned uv anywhere -> 1"
+run_test test_script_calls_uv_helper_with_the_pin "post-create.sh calls the uv helper with the pin"
 
 generate_report

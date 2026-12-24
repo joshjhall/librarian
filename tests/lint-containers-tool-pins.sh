@@ -12,9 +12,12 @@
 #
 # WHAT IT COMPARES. For every tool in the template pin files
 # (core/ + shell/ tools.versions, python/ ruff.toml + uv.toml required-version),
-# the containers default `<TOOL>_VERSION="${<TOOL>_VERSION:-X}"` read from
-# lib/** at the EXACT commit the superproject records for the submodule — not
-# the working checkout, which may sit on any commit. A tool containers does not
+# the version the image installs: the `<TOOL>_VERSION` build arg from
+# .devcontainer/docker-compose.yml when set (#1674), else the containers default
+# `<TOOL>_VERSION="${<TOOL>_VERSION:-X}"`. Containers is read at the EXACT commit
+# the superproject records for the submodule — not the working checkout, which
+# may sit on any commit. A build arg the Dockerfile there does not declare fails:
+# Docker ignores it, so the image would ship the default. A tool containers does not
 # pin (shellcheck, bats, ruff today) is reported and allowed: there is nothing
 # to agree with. A tool pinned twice inside containers with two different values
 # fails too, since "the image's version" is then undefined.
@@ -37,10 +40,16 @@ REPO_ROOT="${CONTAINERS_PINS_REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
+# shellcheck source=tests/lib/devcontainer-tool-args.sh
+source "$SCRIPT_DIR/lib/devcontainer-tool-args.sh"
 
 SKIP_EXIT_CODE=77
 T="$REPO_ROOT/plugins/dev-core/skills/repo-baseline/templates"
 SUB="$REPO_ROOT/containers"
+COMPOSE="$REPO_ROOT/.devcontainer/docker-compose.yml"
+# containers pins these for its own CI and does not install them in the image, so
+# its default says nothing about the devcontainer.
+CI_ONLY_IN_CONTAINERS="shellcheck"
 
 test_suite "repo-baseline template pins agree with the containers build"
 
@@ -78,16 +87,12 @@ if [ ! -s "$WORK/containers" ]; then
     exit 1
 fi
 
+# The version ARGs the Dockerfile declares; Docker drops any other build arg.
+command git -C "$SUB" show "$PIN:Dockerfile" |
+    command sed -n -E 's/^ARG ([A-Z0-9_]+_VERSION)(=.*)?$/\1/p' >"$WORK/declared"
+
 # --- template side ---------------------------------------------------------
-{
-    for f in "$T/core/tools.versions" "$T/shell/tools.versions"; do
-        command awk -F= '/^[a-z]/ { print $1 " " $2 }' "$f"
-    done
-    for t in ruff uv; do
-        v="$(command sed -n 's/^required-version = "==\(.*\)"$/\1/p' "$T/python/$t"*.toml.tmpl)"
-        [ -n "$v" ] && command printf '%s %s\n' "$t" "$v"
-    done
-} >"$WORK/template"
+repo_baseline_tool_pins "$T" >"$WORK/template"
 
 # The same floor on the template side. A format change (an uppercase key, a
 # leading space, a renamed required-version line) yields zero template rows, and
@@ -114,10 +119,22 @@ test_containers_pins_are_unambiguous() {
 }
 
 test_template_pins_match_containers() {
-    local tool ver upper cver drift="" unpinned=""
+    local tool ver var cver arg drift="" unpinned=""
     while read -r tool ver; do
-        upper="$(command printf '%s' "$tool" | command tr '[:lower:]-' '[:upper:]_')"
-        cver="$(command awk -v k="$upper" '$1 == k { print $2; exit }' "$WORK/containers")"
+        var="$(tool_version_var "$tool")"
+        cver="$(command awk -v k="${var%_VERSION}" '$1 == k { print $2; exit }' "$WORK/containers")"
+        arg="$(compose_build_arg "$COMPOSE" "$var")"
+        if [ -n "$arg" ]; then
+            if ! command grep -qxF "$var" "$WORK/declared"; then
+                drift="$drift
+  $tool: build arg $var is not declared by the Dockerfile in containers@${PIN:0:7}, so it has no effect"
+            elif [ "$arg" != "$ver" ]; then
+                drift="$drift
+  $tool: template $ver, build arg $var $arg"
+            fi
+            continue
+        fi
+        case " $CI_ONLY_IN_CONTAINERS " in *" $tool "*) cver="" ;; esac
         if [ -z "$cver" ]; then
             unpinned="$unpinned $tool"
         elif [ "$cver" != "$ver" ]; then
@@ -125,9 +142,20 @@ test_template_pins_match_containers() {
   $tool: template $ver, containers@${PIN:0:7} $cver"
         fi
     done <"$WORK/template"
-    [ -n "$unpinned" ] && command printf '  not pinned by containers (allowed):%s\n' "$unpinned"
+    [ -n "$unpinned" ] && command printf '  not installed at a containers pin (allowed):%s\n' "$unpinned"
     assert_equals "" "$drift" \
-        "every template tool pin matches the containers build at the pinned submodule commit"
+        "every template tool pin matches what the image installs at the pinned submodule commit"
+}
+
+# TOOLS_WITHOUT_BUILD_ARG excuses a tool from lint-devcontainer-tool-args.sh. The
+# excuse ends when containers starts taking a version for it.
+test_no_build_arg_exemptions_still_hold() {
+    local tool stale=""
+    for tool in $TOOLS_WITHOUT_BUILD_ARG; do
+        command grep -qxF "$(tool_version_var "$tool")" "$WORK/declared" && stale="$stale $tool"
+    done
+    assert_equals "" "$stale" \
+        "containers@${PIN:0:7} takes no version build arg for a TOOLS_WITHOUT_BUILD_ARG tool"
 }
 
 # "Not pinned by containers" is allowed per tool, so a broken name mapping would
@@ -137,8 +165,8 @@ MIN_SHARED="${CONTAINERS_PINS_MIN_SHARED:-5}"
 test_enough_tools_were_compared() {
     local tool ver upper shared=0
     while read -r tool ver; do
-        upper="$(command printf '%s' "$tool" | command tr '[:lower:]-' '[:upper:]_')"
-        command awk -v k="$upper" '$1 == k { f = 1 } END { exit !f }' "$WORK/containers" &&
+        upper="$(tool_version_var "$tool")"
+        command awk -v k="${upper%_VERSION}" '$1 == k { f = 1 } END { exit !f }' "$WORK/containers" &&
             shared=$((shared + 1))
     done <"$WORK/template"
     assert_true "[ $shared -ge $MIN_SHARED ]" \
@@ -147,6 +175,7 @@ test_enough_tools_were_compared() {
 
 run_test test_containers_pins_are_unambiguous "containers pins each shared tool once"
 run_test test_template_pins_match_containers "template pins match containers@pin"
+run_test test_no_build_arg_exemptions_still_hold "tools exempt from a build arg still cannot take one"
 run_test test_enough_tools_were_compared "enough tools were actually compared"
 
 generate_report

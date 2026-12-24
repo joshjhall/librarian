@@ -52,6 +52,8 @@ run_stage "repo-baseline test tiers" bash "$SCRIPT_DIR/validate-repo-baseline-te
 # version gates (the rendered-repo hooks case in the stage above, in pre-push).
 # 77 where the submodule is absent (CI).
 run_stage "repo-baseline pins agree with the containers build" bash "$SCRIPT_DIR/lint-containers-tool-pins.sh"
+# The half of the check above that needs no submodule, so CI runs it (#1674).
+run_stage "devcontainer build args match the tool pins" bash "$SCRIPT_DIR/lint-devcontainer-tool-args.sh"
 run_stage "baseline tool-pin reader + CI rumdl install" bash "$SCRIPT_DIR/validate-baseline-tool-pin.sh"
 run_stage "containers tool-pin gate behavior" bash "$SCRIPT_DIR/validate-containers-tool-pins.sh"
 run_stage "review-lens sizing scanner (growth-aware)" bash "$SCRIPT_DIR/validate-sizing-scanner.sh"

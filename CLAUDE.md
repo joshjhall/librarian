@@ -334,13 +334,15 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   (#492), not the full diff.
 
 - **The `containers` submodule is pinned** (`update = none`). It builds the
-  devcontainer (`build.context: ../containers`), and its `<TOOL>_VERSION`
-  defaults are the reference for the `repo-baseline` template tool pins: a
-  shared tool must carry the **same** version in both, or the image's tool fails
-  the rendered repo's version gate in every pre-push.
-  `tests/lint-containers-tool-pins.sh` enforces it against the exact recorded
-  submodule commit (77 in CI, which has no submodule). Bump the submodule
-  deliberately, and move the template pins with it in the same PR.
+  devcontainer (`build.context: ../containers`). The `repo-baseline` template
+  pins are the one source of the shared tool versions (#1674), and
+  `.devcontainer/docker-compose.yml` passes each as a `<TOOL>_VERSION` build arg:
+  a tool the image ships at another version fails the rendered repo's version
+  gate in every pre-push. So a submodule bump moves no pinned tool. To move one,
+  edit the pin, its `tools.sha256` rows and the build arg together, then rebuild
+  the container. `tests/lint-devcontainer-tool-args.sh` checks pin against build
+  arg and runs in CI. `tests/lint-containers-tool-pins.sh` checks that the
+  recorded submodule commit honors the arg (77 in CI, which has no submodule).
 
 - **A gitleaks hit on prose is a false positive with a sanctioned fix** (#872).
   The pre-commit `gitleaks protect --staged` auto-discovers the root
@@ -637,8 +639,9 @@ see `.github/workflows/ci.yml`. It installs `rumdl` too (#1289), at the
 repo-baseline `tools.versions` pin read through `bin/baseline-tool-pin.sh` and
 sha-verified against `tools.sha256`. Without it the `.claude/memory/` markdown
 gate skips in CI, and a rumdl bump breaks local pushes while main stays green.
-It installs `lefthook` the same way (#1708), so the test that pushes through the
-real hook runs there; `LIBRARIAN_LEFTHOOK_REQUIRED=1` makes its skip a failure.
+It installs `typos` (#1674) and `lefthook` (#1708) the same way, the latter so
+the test that pushes through the real hook runs there;
+`LIBRARIAN_LEFTHOOK_REQUIRED=1` makes its skip a failure.
 `ruff`, `shellcheck`, and `shfmt` also run in the lefthook pre-commit hook.
 
 **A gate whose tool is absent exits the reserved sentinel 77 — never 0.**

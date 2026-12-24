@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Behavior gate for tests/lint-containers-tool-pins.sh — every arm, against a
+# Behavior gate for tests/lint-containers-tool-pins.sh and
+# tests/lint-devcontainer-tool-args.sh — every arm, against a
 # throwaway superproject + containers repo, so the gate is proven to FIRE and not
 # only to pass on today's tree. Each case is built on the arm that disagrees when
 # its logic is removed:
@@ -12,6 +13,11 @@
 #   ruff/uv pin unparseable         -> 1   (the python-pin floor)
 #   no tool matches (mapping broke) -> 1   (everything "unpinned" must not pass)
 #   recorded commit not available   -> 77, never 0
+#   build arg pins past the default -> 0   (the image installs the arg)
+#   build arg differs from the pin  -> 1
+#   Dockerfile lacks the ARG        -> 1   (Docker would ignore the build arg)
+#   CI-only containers default      -> 0   (shellcheck is not in the image)
+#   exempt tool gains an ARG        -> 1   (the exemption is stale)
 
 set -uo pipefail
 
@@ -21,6 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/harness.sh"
 
 GATE="$SCRIPT_DIR/lint-containers-tool-pins.sh"
+ARGS_GATE="$SCRIPT_DIR/lint-devcontainer-tool-args.sh"
 
 test_suite "lint-containers-tool-pins fires on every arm"
 
@@ -34,6 +41,10 @@ g() { /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -c user.email=t@t -c user.name=t "
 # make_case <varname> <containers-lib-body> <core-versions> [uv] [ruff]
 # A superproject whose `containers` gitlink points at a commit in a sibling
 # containers repo, exposed at <sp>/containers via symlink so `git -C` reaches it.
+# Two globals, reset by each case that sets them: DOCKERFILE is the containers
+# Dockerfile, BUILD_ARGS the lines under the compose file's build.args.
+DOCKERFILE=""
+BUILD_ARGS=""
 make_case() {
     local __out="$1" lib="$2" core="$3" uv="${4:-0.13.7}" ruff="${5:-0.17.4}" _d _c _sp _sha
     _d="$(command mktemp -d "$WORKDIR/case.XXXXXX")"
@@ -42,11 +53,14 @@ make_case() {
     command mkdir -p "$_c/lib/features" "$_sp"
     g init -q "$_c"
     command printf '%b' "$lib" >"$_c/lib/features/tools.sh"
+    command printf 'FROM x\n%b' "$DOCKERFILE" >"$_c/Dockerfile"
     g -C "$_c" add -A && g -C "$_c" commit -qm c
     _sha="$(g -C "$_c" rev-parse HEAD)"
     g init -q "$_sp"
     local T="$_sp/plugins/dev-core/skills/repo-baseline/templates"
-    command mkdir -p "$T/core" "$T/shell" "$T/python"
+    command mkdir -p "$T/core" "$T/shell" "$T/python" "$_sp/.devcontainer"
+    command printf 'services:\n  dev:\n    build:\n      args:\n        BASE_IMAGE: x\n%b    environment:\n      A: b\n' \
+        "$BUILD_ARGS" >"$_sp/.devcontainer/docker-compose.yml"
     command printf '%b' "$core" >"$T/core/tools.versions"
     command printf '# shell slice\nshfmt=3.14.1\n' >"$T/shell/tools.versions"
     command printf 'required-version = "==%s"\n' "$uv" >"$T/python/uv.toml.tmpl"
@@ -160,6 +174,88 @@ test_absent_commit_skips_with_77() {
     assert_equals "77" "$RC" "an unavailable submodule commit is a skip (77), never a pass"
 }
 
+ARG_TYPOS='ARG TYPOS_VERSION=\n'
+
+test_build_arg_overrides_the_default() {
+    local sp DOCKERFILE="$ARG_TYPOS" BUILD_ARGS='        TYPOS_VERSION: "1.51.1"\n'
+    make_case sp "$LIB_OK" 'typos=1.51.1\njust=1.59.0\n'
+    run_gate "$sp"
+    assert_equals "0" "$RC" "a pin the build arg passes agrees, whatever the containers default: $OUT"
+}
+
+test_build_arg_drift_fails() {
+    local sp DOCKERFILE="$ARG_TYPOS" BUILD_ARGS='        TYPOS_VERSION: "1.51.1"\n'
+    # The default equals the pin, so only reading the build arg can fail this.
+    make_case sp "$LIB_OK" "$CORE_OK"
+    run_gate "$sp"
+    assert_equals "1" "$RC" "a build arg that differs from the pin fails"
+    assert_contains "$OUT" "typos: template 1.52.0, build arg TYPOS_VERSION 1.51.1" "naming both values"
+}
+
+test_undeclared_build_arg_fails() {
+    local sp BUILD_ARGS='        TYPOS_VERSION: "1.52.0"\n'
+    make_case sp "$LIB_OK" "$CORE_OK"
+    run_gate "$sp"
+    assert_equals "1" "$RC" "a build arg the Dockerfile does not declare fails"
+    assert_contains "$OUT" "TYPOS_VERSION is not declared by the Dockerfile" "and says why"
+}
+
+test_ci_only_containers_pin_is_ignored() {
+    local sp
+    make_case sp "${LIB_OK}SHELLCHECK_VERSION=\"\${SHELLCHECK_VERSION:-0.12.0}\"\n" "${CORE_OK}shellcheck=0.11.0\n"
+    run_gate "$sp"
+    assert_equals "0" "$RC" "a containers pin that never reaches the image is not drift: $OUT"
+    assert_contains "$OUT" "(allowed): shellcheck" "and it is reported, not silent"
+}
+
+test_stale_exemption_fails() {
+    local sp DOCKERFILE='ARG SHELLCHECK_VERSION=\n'
+    make_case sp "$LIB_OK" "$CORE_OK"
+    run_gate "$sp"
+    assert_equals "1" "$RC" "an exempt tool that containers can now override fails"
+    assert_contains "$OUT" "takes no version build arg" "and it is the exemption check that fired"
+}
+
+# --- lint-devcontainer-tool-args.sh ---------------------------------------
+ARGS_OK='        # TYPOS_VERSION: "0.0.0"\n        TYPOS_VERSION: "1.52.0"\n        JUST_VERSION: 1.59.0 # note\n        SHFMT_VERSION: "3.14.1"\n        UV_VERSION: "0.13.7"\n'
+
+# run_args_gate <build-args> [core-versions]
+run_args_gate() {
+    local sp BUILD_ARGS="$1"
+    make_case sp "$LIB_OK" "${2-$CORE_OK}"
+    RC=0
+    OUT="$(CONTAINERS_PINS_REPO_ROOT="$sp" bash "$ARGS_GATE" 2>&1)" || RC=$?
+}
+
+test_args_gate_passes_when_equal() {
+    run_args_gate "$ARGS_OK"
+    assert_equals "0" "$RC" "equal build args pass, and ruff needs none: $OUT"
+}
+
+test_args_gate_fails_on_a_different_value() {
+    run_args_gate "${ARGS_OK/1.52.0/1.52.2}"
+    assert_equals "1" "$RC" "a build arg that differs from its pin fails"
+    assert_contains "$OUT" "typos: pinned 1.52.0, build arg TYPOS_VERSION is 1.52.2" "naming both values"
+}
+
+test_args_gate_fails_on_a_missing_arg() {
+    run_args_gate "$ARGS_OK" "${CORE_OK}dprint=0.65.0\n"
+    assert_equals "1" "$RC" "a pin with no build arg fails"
+    assert_contains "$OUT" "build arg DPRINT_VERSION is not set" "naming the missing arg"
+}
+
+test_args_gate_ignores_environment() {
+    run_args_gate "${ARGS_OK/        TYPOS_VERSION: \"1.52.0\"\\n/}    environment:\n      TYPOS_VERSION: \"1.52.0\"\n"
+    assert_equals "1" "$RC" "the same key under environment: is not a build arg"
+    assert_contains "$OUT" "build arg TYPOS_VERSION is not set" "and it reads as missing"
+}
+
+test_args_gate_passes_on_the_live_tree() {
+    RC=0
+    OUT="$(bash "$ARGS_GATE" 2>&1)" || RC=$?
+    assert_equals "0" "$RC" "the live compose file passes every pin: $OUT"
+}
+
 # The live tree, so the suite also notices if the real pins drift — but only
 # where the real submodule is present; elsewhere the gate's own 77 is expected.
 test_live_tree_is_aligned_or_skips() {
@@ -181,6 +277,16 @@ run_test test_unparseable_python_pin_fails "unparseable ruff or uv pin -> 1"
 run_test test_ruff_drift_fails_when_containers_pins_it "ruff drift -> 1"
 run_test test_no_shared_tools_fails "no tool matched -> 1"
 run_test test_absent_commit_skips_with_77 "absent submodule commit -> 77"
+run_test test_build_arg_overrides_the_default "build arg equal to the pin -> 0"
+run_test test_build_arg_drift_fails "build arg drift -> 1"
+run_test test_undeclared_build_arg_fails "undeclared build arg -> 1"
+run_test test_ci_only_containers_pin_is_ignored "CI-only containers pin -> 0"
+run_test test_stale_exemption_fails "stale build-arg exemption -> 1"
+run_test test_args_gate_passes_when_equal "args gate: equal -> 0"
+run_test test_args_gate_fails_on_a_different_value "args gate: different -> 1"
+run_test test_args_gate_fails_on_a_missing_arg "args gate: missing -> 1"
+run_test test_args_gate_ignores_environment "args gate: environment key -> 1"
+run_test test_args_gate_passes_on_the_live_tree "args gate: live tree -> 0"
 run_test test_live_tree_is_aligned_or_skips "live tree aligned or skipped"
 
 generate_report

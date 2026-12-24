@@ -36,6 +36,26 @@ services:
         # Dev tooling: dprint, taplo, shellcheck, shfmt, lefthook, conform,
         # gitleaks, actionlint, rumdl, typos, just, Claude Code CLI.
         INCLUDE_DEV_TOOLS: "true"
+        # Versions of the tools above that the repo also pins (#1674). The
+        # source is the repo-baseline templates (core/ and shell/
+        # tools.versions, python/uv.toml.tmpl); CI installs from the same pins.
+        # Without these, a containers bump would move each tool to the image's
+        # default. Change a pin there and here together:
+        # tests/lint-devcontainer-tool-args.sh fails on a difference. Rebuild
+        # the container to pick a change up.
+        TYPOS_VERSION: "1.52.2"
+        DPRINT_VERSION: "0.65.0"
+        TAPLO_VERSION: "0.10.0"
+        RUMDL_VERSION: "0.3.9"
+        ACTIONLINT_VERSION: "1.7.12"
+        GITLEAKS_VERSION: "8.30.1"
+        CONFORM_VERSION: "0.1.0-alpha.33"
+        LEFTHOOK_VERSION: "2.2.4"
+        JUST_VERSION: "1.59.0"
+        SHFMT_VERSION: "3.14.1"
+        # Reaches only /usr/local/bin/uv: the image's Python layer installs its
+        # own uv before this ARG is declared. post-create.sh removes that copy.
+        UV_VERSION: "0.13.10"
         # Additional dev tools
         INCLUDE_OP: "true"
         # Report Claude agent state to the host monitor (Bartender Top Shelf)

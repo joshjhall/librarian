@@ -331,12 +331,20 @@ jobs:
       # reach main by any path that skipped a local pre-push. Installed from the
       # release tarball rather than `cargo install` (which would build from source
       # and cost minutes) — the gate skips with sentinel 77 when typos is absent,
-      # so without this step it would sit inert here.
+      # so without this step it would sit inert here. Pinned and verified as rumdl
+      # is below, so CI and the devcontainer run the same typos (#1674).
       - name: Install typos
         run: |
-          typos_version="1.52.0"
-          url="https://github.com/crate-ci/typos/releases/download/v${typos_version}/typos-v${typos_version}-x86_64-unknown-linux-musl.tar.gz"
-          curl -fsSL "$url" | sudo tar -xz -C /usr/local/bin ./typos
+          typos_version="$(bash bin/baseline-tool-pin.sh version typos)" || exit 1
+          typos_sha256="$(bash bin/baseline-tool-pin.sh sha256 typos-x86_64)" || exit 1
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$tmp/typos.tar.gz" \
+            "https://github.com/crate-ci/typos/releases/download/v${typos_version}/typos-v${typos_version}-x86_64-unknown-linux-musl.tar.gz"
+          printf '%s  %s\n' "$typos_sha256" "$tmp/typos.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/typos.tar.gz" -C "$tmp" ./typos
+          sudo install -m 0755 "$tmp/typos" /usr/local/bin/typos
+          rm -rf "$tmp"
+          [ "$(typos --version)" = "typos-cli $typos_version" ] || { echo "typos on PATH is '$(typos --version)', not the pinned $typos_version"; exit 1; }
 
       # rumdl powers tests/lint-markdown.sh (`Markdown lint (.claude/memory/)`).
       # Without this step that gate exits 77 and renders `[SKIP]` here, so a
