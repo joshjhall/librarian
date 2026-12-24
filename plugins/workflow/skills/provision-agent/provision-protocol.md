@@ -282,7 +282,7 @@ pipeline. SKILL.md Steps 1, 3, 4, and 5 surround this step.
    tmux new-session -d -s claude "
        claude --permission-mode auto '/workflow:next-issue ${ISSUE} --level 4' ; \
        claude --permission-mode auto '/workflow:ship-issue';
-       echo \$? > /tmp/golem-rc
+       echo \$? > /tmp/golem-rc  # lint-allow-shared-tmp: the container has its own /tmp
    "
    echo "Autonomous golem started for issue #${ISSUE} in tmux session 'claude'"
    echo "Attach with: tmux attach -t claude"
@@ -292,7 +292,7 @@ pipeline. SKILL.md Steps 1, 3, 4, and 5 surround this step.
    while tmux has-session -t claude 2>/dev/null; do command sleep 10; done
    command kill "$POLLER_PID" 2>/dev/null || true
 
-   rc="$(command cat /tmp/golem-rc 2>/dev/null || echo 1)"
+   rc="$(command cat /tmp/golem-rc 2>/dev/null || echo 1)"  # lint-allow-shared-tmp: the container has its own /tmp
    pr="$(command gh pr list --head "$AGENT_ID" --state open \
        --json number --jq '.[0].number' 2>/dev/null)"
    if [ "$rc" = "0" ] && [ -n "$pr" ]; then

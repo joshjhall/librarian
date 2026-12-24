@@ -206,7 +206,7 @@ including `env -S`), and a version suffix is stripped (`python3.11`, `perl5`).
 *extensions* already map — a file must resolve alike by name and by content.
 
 **An extensionless file with no recognizable shebang stays `—`, deliberately.**
-That is the `/tmp/run` case from #858's reproduction, and it is a decision rather
+That is the bare `run` file from #858's reproduction, and it is a decision rather
 than a remaining gap: with neither a tabled name nor a shebang there is no
 evidence of a language, and defaulting to `sh` would apply a `#` comment model to
 arbitrary binaries and data files — re-creating precisely the language-blind

@@ -8,13 +8,25 @@
 #   `--notes-file "/tmp/…"` (quoted)            -> 1
 #   two hits in one file                        -> 1, both lines named
 #   worktree `.claude/tmp/…` body path          -> 0   (the control)
-#   `/tmp/` in a non-publishing redirect        -> 0   (flag is required)
-#   a flag spelled inside a longer word         -> 0   (left boundary)
+#   a flag spelled inside a longer word         -> not a PUBLISH hit
+#   -- fixed-name scratch rule (#1426) --
+#   every #1426 recipe, in fences and prose     -> 1, each line named
+#   /var/tmp, /dev/shm, $TMPDIR, ${TMPDIR:-/tmp} -> 1, each line named
+#   a `{N}` / `$VAR` inside the name            -> 1   (still shared)
+#   paths that only CONTAIN /tmp/, bare /tmp    -> 0   (left boundary, name)
+#   `${X:-/tmp/a}`, `-o/tmp/a`, `file:///tmp/a`, `"$TMPDIR"/a` -> 1
+#   a mktemp XXXXXX template                    -> 0; beside a fixed name -> 1
+#   an XXX placeholder mktemp does not expand   -> 1
+#   a glob or escaped name (`/tmp/*.txt`)       -> 1; `**/tmp/**` prose -> 0
+#   scratch marker                              -> 0, but never for a publish,
+#     in any spelling of its value (`-F/tmp/x`, `=@/tmp/x`, `"${B:-/tmp/x}"`)
+#   both rules broken in one tree               -> 1, both reported
 #   marker-exempted hit                         -> 0
 #   marked + unmarked hit in one file           -> 1, only the unmarked named
 #   zero markdown files under the root          -> 1   (floor, never vacuous)
 #   nonexistent scan root                       -> 1, root named
 #   grep absent from PATH                       -> 77  (skip sentinel, never 0)
+#   grep erroring on a file or on a hit         -> 1   (not scanned, never 0)
 #   live plugins/ tree                          -> 0, AND deferred-findings.md
 #     still carries the before-create and after-create checks (a protocol that
 #     dropped them would leave this gate green over the #1425 failure)
@@ -88,15 +100,173 @@ gh issue create -F ./tmp/x.md'
     assert_equals "0" "$RC" "a worktree-relative body path passes (control)"
 }
 
-test_non_publish_tmp_passes() {
-    run_case 'git diff --name-only origin/main...HEAD > /tmp/pre-review-files.txt
-see /tmp/corpora for the cache'
-    assert_equals "0" "$RC" "/tmp without a publish-from-file flag is out of scope"
+test_scratch_recipes_fire() {
+    run_case '```bash
+git diff --name-only origin/main...HEAD > /tmp/pre-review-files.txt
+bash pre-review-gates.sh /tmp/pre-review-files.txt /tmp/pre-review-numstat.txt
+```
+  /tmp/plan-files.txt /tmp/plan-estimates.tsv
+/tmp/at-line-start.txt
+write the list to `/tmp/drift-detect-files.txt` first
+git diff >/tmp/no-space.txt
+write the list to **/tmp/files.txt** first'
+    assert_equals "1" "$RC" "the #1426 recipes fail the gate"
+    local n
+    for n in 2 3 5 6 7 8 9; do
+        assert_contains "$OUT" "SKILL.md:$n:" "scratch line $n is named"
+    done
+    assert_contains "$OUT" "7 fixed-name /tmp scratch path(s)" "count reflects every line"
+    assert_not_contains "$OUT" "PUBLISH BODY" "scratch is not reported as a publish"
+}
+
+test_scratch_other_roots_fire() {
+    run_case 'sort a > /var/tmp/a.txt
+sort a > /dev/shm/b.txt
+sort a > "$TMPDIR/c.txt"
+sort a > "${TMPDIR}/d.txt"
+sort a > "${TMPDIR:-/tmp}/e.txt"'
+    assert_equals "1" "$RC" "every shared scratch root fails"
+    local n
+    for n in 1 2 3 4 5; do
+        assert_contains "$OUT" "SKILL.md:$n:" "scratch root on line $n is named"
+    done
+}
+
+test_scratch_glued_spellings_fire() {
+    run_case 'git diff > "${LIST:-/tmp/files.txt}"
+LOG=${LOG:=/tmp/run.log}
+sort -o/tmp/list.txt a
+curl file:///tmp/x.txt
+sort a > "$TMPDIR"/c.txt
+sort a > "${TMPDIR:-/tmp}"/d.txt'
+    assert_equals "1" "$RC" "a path glued to an expansion, flag or scheme fails"
+    local n
+    for n in 1 2 3 4 5 6; do
+        assert_contains "$OUT" "SKILL.md:$n:" "glued spelling on line $n is named"
+    done
+}
+
+test_scratch_variable_name_fires() {
+    run_case 'sort a > /tmp/{N}.txt
+sort a > /tmp/$N.txt
+sort a > /tmp/<issue>.txt
+sort a > /tmp/.lock
+sort a > /tmp/"$N".txt
+sort a > "/tmp/"$N'
+    assert_equals "1" "$RC" "a placeholder in the name is still a shared path"
+    assert_contains "$OUT" "SKILL.md:1:" "the {N} name is named"
+    assert_contains "$OUT" "SKILL.md:2:" "the \$N name is named"
+    assert_contains "$OUT" "SKILL.md:3:" "the <issue> name is named"
+    assert_contains "$OUT" "SKILL.md:4:" "a dotfile name is named"
+    assert_contains "$OUT" "SKILL.md:5:" "a name opening with a quote is named"
+    assert_contains "$OUT" "SKILL.md:6:" "a name after a closing quote is named"
+}
+
+test_scratch_glob_name_fires() {
+    run_case 'cat /tmp/*.txt
+rm -f /tmp/*-files.txt
+rm /tmp/?.txt
+rm /tmp/[ab].txt
+rm -rf /tmp/*
+rm "/tmp/"*.txt
+sort a > /tmp/\$N.txt
+clear **/tmp/*.txt** first'
+    assert_equals "1" "$RC" "a glob over a shared root fails"
+    local n
+    for n in 1 2 3 4 5 6 7 8; do
+        assert_contains "$OUT" "SKILL.md:$n:" "glob or escaped name on line $n is named"
+    done
+    run_case 'host **/tmp/** is shared, never use **/tmp/**.
+host **`/tmp/`** is shared, and so is */tmp/*
+case "$p" in */tmp/*) ;; esac
+rm -f .claude/tmp/*.txt "$ROOT"/tmp/*.txt'
+    assert_equals "0" "$RC" "emphasis around a bare root and in-tree globs pass (control)"
+}
+
+test_marker_never_excuses_publish_spellings() {
+    run_case 'gh issue create -F/tmp/x.md # lint-allow-shared-tmp: x
+gh api x -F body=@/tmp/x.md # lint-allow-shared-tmp: x
+gh pr create --body-file "${B:-/tmp/b.md}" # lint-allow-shared-tmp: x
+gh api x --field body=@"$TMPDIR/x.md" # lint-allow-shared-tmp: x
+gh release create v1 -dF /tmp/n.md # lint-allow-shared-tmp: x
+args: ["--body-file","/tmp/x.md"] # lint-allow-shared-tmp: x
+gh pr create "--body-file" /tmp/x.md # lint-allow-shared-tmp: x'
+    assert_equals "1" "$RC" "no publish spelling is excused by the scratch marker"
+    local n
+    for n in 1 2 3 4 5 6 7; do
+        assert_contains "$OUT" "SKILL.md:$n:" "marked publish on line $n is named"
+    done
+    assert_contains "$OUT" "7 shared /tmp body recipe(s)" "each is reported as a publish"
+    run_case 'gh issue create --body-file .claude/tmp/x.md > /tmp/out # lint-allow-shared-tmp: x
+gh issue create -F .claude/tmp/x.md>/tmp/out # lint-allow-shared-tmp: x
+gh pr create --body-file "$ROOT"/tmp/x.md
+gh api x -F body=@.claude/tmp/x.md
+grep -F pat /tmp/x # lint-allow-shared-tmp: x'
+    assert_equals "0" "$RC" "an in-tree body beside marked scratch passes (control)"
+}
+
+test_scratch_contained_tmp_passes() {
+    run_case 'git diff > .claude/tmp/files.txt
+git diff > ./tmp/files.txt
+cat .claude/memory/tmp/next-issue-5.json ${ROOT}/tmp/x ~/tmp/y
+ls $(pwd)/tmp/x
+ls "${ROOT}"/tmp/x "$REPO"/tmp/x <repo>/tmp/x '"'"'$REPO'"'"'/tmp/x
+not a fixed `/tmp` name, never in host `/tmp`; host `/tmp/` is shared
+never in host "/tmp/". The "/tmp/" root is shared; is it "/tmp/"? yes
+WORK=$(mktemp -d)'
+    assert_equals "0" "$RC" "in-tree tmp dirs and a bare /tmp pass (control)"
+    run_case 'ls "$REPO"/tmp/x > "/tmp/a"
+ls <repo>/tmp/x >/tmp/b
+args: ["a","/tmp/c"]
+echo "$X">"/tmp/d"'
+    assert_contains "$OUT" "SKILL.md:1:" "a contained path does not excuse a quoted host path"
+    assert_contains "$OUT" "SKILL.md:2:" "a contained path does not excuse a redirect"
+    assert_contains "$OUT" "SKILL.md:3:" "a quoted list item is not a contained path"
+    assert_contains "$OUT" "SKILL.md:4:" "a spaceless quoted redirect is not a contained path"
+}
+
+test_scratch_mktemp_template() {
+    run_case 'mktemp /tmp/scan.XXXXXX
+WORK="$(mktemp -d "/tmp/scan.XXXXXX")"
+mktemp /tmp/scan.XXXXXX; echo ok
+mktemp /tmp/scan.XXXXXX|cat
+create it with `mktemp /tmp/scan.XXXXXX` first
+WORK=$(mktemp /tmp/scan.XXXXXX)
+WORK="$(mktemp "${TMPDIR:-/tmp}/scan.XXXXXX")"'
+    assert_equals "0" "$RC" "a mktemp template is unique per call"
+    run_case 'mktemp /tmp/scan.XXXXXX > /tmp/files.txt'
+    assert_equals "1" "$RC" "a template does not excuse a fixed name on its line"
+    run_case 'sort a > /tmp/issue-XXX
+mktemp /tmp/XXX/fixed'
+    assert_equals "1" "$RC" "an XXX placeholder is not a template"
+    assert_contains "$OUT" "SKILL.md:1:" "XXX without mktemp is named"
+    assert_contains "$OUT" "SKILL.md:2:" "XXX that does not end the path is named"
+}
+
+test_scratch_marker() {
+    run_case 'echo 0 > /tmp/rc # lint-allow-shared-tmp: per-container /tmp
+echo 0 > /tmp/other'
+    assert_equals "1" "$RC" "an unmarked scratch line still fails beside a marked one"
+    assert_contains "$OUT" "SKILL.md:2:" "the unmarked line is named"
+    assert_not_contains "$OUT" "SKILL.md:1:" "the marked line is not"
+    run_case 'sort a > /tmp/x # lint-allow-shared-tmp-body: skips both rules'
+    assert_equals "0" "$RC" "the body marker also skips the scratch rule"
+    run_case 'gh issue create --body-file /tmp/x.md # lint-allow-shared-tmp: nope'
+    assert_equals "1" "$RC" "the scratch marker never excuses a publish"
+}
+
+test_both_rules_report() {
+    run_case 'gh issue create --body-file /tmp/x.md
+sort a > /tmp/y.txt'
+    assert_equals "1" "$RC" "both rules broken fails"
+    assert_contains "$OUT" "1 shared /tmp body recipe(s)" "the publish is reported"
+    assert_contains "$OUT" "1 fixed-name /tmp scratch path(s)" "the scratch path is reported too"
 }
 
 test_flag_inside_word_passes() {
     run_case 'the xx-F /tmp/a.md and foo--body-file /tmp/b.md shapes are not flags'
-    assert_equals "0" "$RC" "a flag fused to a longer token is not matched"
+    assert_not_contains "$OUT" "PUBLISH BODY" "a flag fused to a longer token is not a publish"
+    assert_contains "$OUT" "FIXED-NAME SCRATCH" "its /tmp path still breaks the scratch rule"
 }
 
 test_marker_exempts() {
@@ -141,10 +311,33 @@ test_missing_tool_skips_77() {
     assert_contains "$OUT" "[SKIP]" "the skip is announced"
 }
 
+# A grep that errors (exit 2) must fail the gate: read as "no match", it would
+# print [ok] over a tree nobody scanned. STUB_AT picks the failing call: `-nE` is
+# the per-file scan, `-E` the classification of a hit.
+test_grep_error_fails() {
+    local bin root at
+    bin="$(command mktemp -d "$WORKDIR/stub.XXXXXX")"
+    root="$(command mktemp -d "$WORKDIR/case.XXXXXX")"
+    command printf 'sort a > /tmp/x\n' >"$root/a.md"
+    command cat >"$bin/grep" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = "\$STUB_AT" ] && exit 2
+exec "$(type -P grep)" "\$@"
+EOF
+    command chmod +x "$bin/grep"
+    for at in -nE -E; do
+        RC=0
+        OUT="$(env -uBASH_ENV STUB_AT="$at" PATH="$bin:$PATH" SHARED_TMP_BODY_LINT_ROOT="$root" \
+            "$BASH" "$GATE" 2>&1)" || RC=$?
+        assert_equals "1" "$RC" "a grep error at $at fails the gate"
+        assert_contains "$OUT" "grep failed on" "the grep error at $at is named"
+    done
+}
+
 test_live_tree_clean() {
     RC=0
     OUT="$(bash "$GATE" 2>&1)" || RC=$?
-    assert_equals "0" "$RC" "live plugins/ publishes no body from host /tmp"
+    assert_equals "0" "$RC" "live plugins/ keeps no body or fixed-name scratch in host /tmp"
 }
 
 # has_fixed <file> <literal>: fixed-string match, so `{`, `(` and `#` in the
@@ -168,13 +361,23 @@ run_test test_short_and_equals_forms_fire "-F / --body-file= -> 1, both named"
 run_test test_quoted_path_fires "quoted --notes-file / --body-file -> 1"
 run_test test_other_shared_scratch_fires "/var/tmp, /dev/shm, \$TMPDIR -> 1, all named"
 run_test test_worktree_path_passes ".claude/tmp body path -> 0"
-run_test test_non_publish_tmp_passes "/tmp redirect, no flag -> 0"
-run_test test_flag_inside_word_passes "flag fused into a word -> 0"
+run_test test_scratch_recipes_fire "#1426 scratch recipes -> 1, all named"
+run_test test_scratch_other_roots_fire "/var/tmp, /dev/shm, TMPDIR scratch -> 1"
+run_test test_scratch_glued_spellings_fire "\${X:-/tmp/a}, -o/tmp/a, file://, quoted TMPDIR -> 1"
+run_test test_scratch_variable_name_fires "{N} / \$N in the name -> 1"
+run_test test_scratch_glob_name_fires "/tmp/*.txt, ?, [ab] -> 1; **/tmp/** -> 0"
+run_test test_marker_never_excuses_publish_spellings "-F/tmp, =@/tmp, :-/tmp + scratch marker -> 1"
+run_test test_scratch_contained_tmp_passes "in-tree tmp, bare /tmp -> 0"
+run_test test_scratch_mktemp_template "mktemp template -> 0, plus fixed -> 1"
+run_test test_scratch_marker "lint-allow-shared-tmp -> 0, not for a publish"
+run_test test_both_rules_report "publish + scratch -> both reported"
+run_test test_flag_inside_word_passes "flag fused into a word -> not a publish"
 run_test test_marker_exempts "lint-allow-shared-tmp-body -> 0"
 run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
 run_test test_empty_root_fails "0 files -> 1"
 run_test test_missing_root_fails "nonexistent root -> 1"
 run_test test_missing_tool_skips_77 "grep absent -> 77"
+run_test test_grep_error_fails "grep exit 2 -> 1, never [ok]"
 run_test test_live_tree_clean "live tree -> 0"
 run_test test_live_protocol_checks_present "live before/after-create checks present"
 

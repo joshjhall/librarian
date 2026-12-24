@@ -184,11 +184,21 @@ Generate a drift report following the format in `contract.md`.
 ### Step 5 — Run Deterministic Pre-Scan (Optional)
 
 If `patterns.sh` is available and a file list can be constructed from the diff,
-run it for deterministic checks:
+write Step 2's planned paths to `.claude/tmp/drift-detect-planned.txt`, one per
+line, and run the deterministic checks from the repo root:
 
 ```bash
-git diff --name-only origin/main...HEAD > /tmp/drift-detect-files.txt
-./patterns.sh /tmp/drift-detect-files.txt
+mkdir -p .claude/tmp
+git diff --name-only origin/main...HEAD > .claude/tmp/drift-detect-files.txt
+<skill-base-dir>/patterns.sh .claude/tmp/drift-detect-files.txt .claude/tmp/drift-detect-planned.txt
+```
+
+`<skill-base-dir>` is the path in this skill's invocation header. Keep both lists
+in this checkout: host `/tmp` is shared, so a concurrent run could swap in its
+own list before the scan (#1426). Afterwards, remove both:
+
+```bash
+rm -f .claude/tmp/drift-detect-files.txt .claude/tmp/drift-detect-planned.txt
 ```
 
 Merge any TSV findings into the report alongside the LLM-judged findings.

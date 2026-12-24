@@ -77,9 +77,14 @@ behavior is noted inline per check; environment variables referenced here
    a. Generate the file list AND the growth sidecar from the diff:
 
    ```bash
-   git diff --name-only origin/main...HEAD > /tmp/pre-review-files.txt
-   git diff --numstat   origin/main...HEAD > /tmp/pre-review-numstat.txt
+   mkdir -p .claude/tmp
+   git diff --name-only origin/main...HEAD > .claude/tmp/pre-review-files.txt
+   git diff --numstat   origin/main...HEAD > .claude/tmp/pre-review-numstat.txt
    ```
+
+   Both files live in **this worktree**, never in host `/tmp`: every golem on
+   the host shares that, so another run could overwrite the list before the
+   scanner reads it, and the gate would scan *its* files (#1426).
 
    The `--numstat` sidecar is what makes the sizing scanner **growth-aware**
    (#695): it carries added/deleted counts per file, so a one-line touch to a
@@ -89,7 +94,7 @@ behavior is noted inline per check; environment variables referenced here
    the size lens silently stops finding anything actionable. Generate it.
 
    **`$1` is the `--name-only` list, never the diff itself.** The two commands
-   above differ by one flag and both write to `/tmp`, so handing the diff to
+   above differ by one flag and write side by side, so handing the diff to
    `$1` is an easy slip — and it used to be a silent one: every diff line was
    read as a path, matched nothing, and the scan exited 0 with no output,
    indistinguishable from a clean result on a pre-ship gate (#809 recorded
@@ -97,11 +102,17 @@ behavior is noted inline per check; environment variables referenced here
    and warns when nothing in a non-empty list resolves. If you see either
    message, fix the input and re-run — do not read the refusal as a pass.
 
-   b. Run the pre-review scanner (locate `pre-review-gates.sh` in the same
-   directory as the skill file):
+   b. Run the pre-review scanner from the repo root (`<skill-base-dir>` is the
+   path in this skill's invocation header):
 
    ```bash
-   bash pre-review-gates.sh /tmp/pre-review-files.txt /tmp/pre-review-numstat.txt
+   bash <skill-base-dir>/pre-review-gates.sh .claude/tmp/pre-review-files.txt .claude/tmp/pre-review-numstat.txt
+   ```
+
+   Then remove both lists, so no untracked scratch is left to block teardown:
+
+   ```bash
+   rm -f .claude/tmp/pre-review-files.txt .claude/tmp/pre-review-numstat.txt
    ```
 
    c. Parse TSV output — each line: `file\tline\tcategory\tevidence\tcertainty`

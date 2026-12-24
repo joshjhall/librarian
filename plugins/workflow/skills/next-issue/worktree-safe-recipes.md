@@ -53,10 +53,10 @@ Measured in an isolated session, deterministic across repeats:
 | `X=$(cmd); echo "$X"` — command substitution anywhere | **refused** |
 | `/literal/path/script.sh --arg "$UNSET_VAR"` | **refused** |
 | `mkdir -p d && cat > d/f <<'EOF' … EOF` — compound + heredoc | **refused** |
-| `bash tests/x.sh > /tmp/x.log 2>&1; echo $?` — interpreter, then `$?` | **refused** |
+| `bash tests/x.sh > /tmp/x.log 2>&1; echo $?` — interpreter, then `$?` | **refused** <!-- lint-allow-shared-tmp: measured spelling, not a recipe --> |
 | `bash tests/x.sh; echo $?` / `bash tests/x.sh > l 2>&1 \|\| echo $?` | **refused** |
-| `bash tests/x.sh > /tmp/x.log 2>&1` — alone, or `&& echo ok` | allowed |
-| `tests/x.sh > /tmp/x.log 2>&1; echo $?` — no `bash` prefix | allowed |
+| `bash tests/x.sh > /tmp/x.log 2>&1` — alone, or `&& echo ok` | allowed <!-- lint-allow-shared-tmp: measured spelling, not a recipe --> |
+| `tests/x.sh > /tmp/x.log 2>&1; echo $?` — no `bash` prefix | allowed <!-- lint-allow-shared-tmp: measured spelling, not a recipe --> |
 | `python3 - <<'EOF' … EOF` — stdin heredoc, body names no git | allowed |
 | `python3 - <<'EOF' … EOF` — body runs `git` | **refused** |
 | `golem-work.sh register bash "git push (pre-push suite)"` | **refused** |
@@ -94,21 +94,23 @@ re-measure against the copy you are actually running.
 ### Capturing a gate's exit code
 
 The interpreter rows are the ones a golem hits first, because `CLAUDE.md`'s
-capture-don't-pipe rule (#854) used to be spelled `bash tests/run-all.sh >
-/tmp/run.log 2>&1; echo $?`. The redirect is not the trigger — a `bash tests/x.sh`
+capture-don't-pipe rule (#854) used to put a `bash` prefix on
+`tests/run-all.sh > <log> 2>&1; echo $?`. The redirect is not the trigger — a `bash tests/x.sh`
 call **followed by a `$?` read** is. Drop the prefix — `run-all.sh` is
 executable, so
 
 ```bash
-tests/run-all.sh > /tmp/run.log 2>&1; echo $?
+tests/run-all.sh > .claude/tmp/run.log 2>&1; echo $?
 ```
 
 keeps the log and the exit code in an isolated session and outside one alike.
+Run `mkdir -p .claude/tmp` first. A log in host `/tmp` is shared by every golem,
+so you can read another run's verdict (#1426).
 
 Not every gate is executable (14 of the 132 top-level `tests/*.sh` are mode
 `100644` — check with `git ls-files -s`); a bare call to one exits `126`,
 "Permission denied", having run nothing. For those, run
-`bash tests/x.sh > /tmp/x.log 2>&1` with **no** `$?` read and take the
+`bash tests/x.sh > .claude/tmp/x.log 2>&1` with **no** `$?` read and take the
 verdict from the gate's own `Summary`/`FAIL` lines in the log. Never trust a
 background task's exit code instead: it is the wrapper's, and reports `0` over
 a gate that never ran.
@@ -218,6 +220,7 @@ Two gaps the gate cannot close, both stated rather than left implicit:
   A bare `$(...)` is genuinely refused too, but it fails *loudly* (the step
   stops) where the `eval` shape fails *silently*, and sweeping it would touch
   ~31 further recipes. Filed as **#819**.
+
 - **Inline prose directives.** The gate scans fenced `bash` blocks only, so a
   sentence like *"Resolve the disposition with
   `${CLAUDE_PLUGIN_ROOT}/scripts/autonomy-resolve.sh gate …`"* is invisible to
