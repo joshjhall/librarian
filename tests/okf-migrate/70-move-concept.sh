@@ -1440,6 +1440,10 @@ test_entry_line_matches_python_on_adversarial_shapes() {
         '- [a [b] c](thing.md) — a bracketed span mid-label' \
         '- [a]](thing.md) — a stray close before the paren' \
         '- [Thing]() — an empty target' \
+        '- [](thing.md) and [](other.md) — empty labels' \
+        $'- [Thing](\tthing.md\t) and [\tOther\t](other.md) — tabs beside a field' \
+        $'- [a\tb](thing.md) — a tab inside the label' \
+        '- [Other](other.md#part) and [Thing](thing.md) — an anchored link' \
         '- [a][b](thing.md) — a reference-style decoy first'; do
         sh_out="$(OKF_MIGRATE_SKILL_DIR="$SKILL_DIR" command bash -c '
             . "$0/moves.sh" 2>/dev/null || true

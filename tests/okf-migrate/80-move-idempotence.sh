@@ -275,3 +275,40 @@ test_a_copied_line_names_only_its_own_concept() {
         "golem/index.md links only its own concept"
     assert_no_index_defects
 }
+
+test_a_rewritten_link_is_never_rewritten_again() {
+    # The first link's new text equals the second link's old text. No real move set
+    # reaches this (an occupied destination is skipped), so call the rewriter.
+    local dir="$WORKDIR/twice" out
+    command mkdir -p "$dir"
+    command printf '%s\n' '[x](a.md) [x](b/a.md)' >"$dir/body.md"
+    command printf '%s\n' "$dir/body.md" >"$dir/list"
+    command printf 'a.md\tb/a.md\nb/a.md\tc/a.md\n' >"$dir/mapping"
+    out="$(OKF_MIGRATE_INDEX_NAMES="MEMORY.md" command bash -c '
+        . "$0/transforms.sh"
+        . "$0/moves.sh"
+        rewrite_inbound_links "$1" "$1/list" "$1/mapping"
+    ' "$SKILL_DIR" "$dir")"
+    assert_contains "$out" "[x](b/a.md) [x](c/a.md)" "each link is rewritten exactly once"
+}
+
+test_a_tab_padded_link_is_repointed_like_any_other() {
+    assert_index_line_becomes "index-golem.md" \
+        $'- [](a.md) and [T](t.md\t) - h' \
+        '- [](ops/index.md) and [T](golem/index.md) - h' \
+        "file:a.md = ops" "file:t.md = golem"
+}
+
+test_a_literal_escape_in_a_hook_survives_into_a_new_index() {
+    assert_index_line_becomes "index-golem.md" \
+        '- [T](t.md) - matches \n and \\ literally' \
+        '- [T](golem/index.md) - matches \n and \\ literally' "file:t.md = golem"
+    assert_contains "$(command cat "$APPLIED_ROOT/golem/index.md")" \
+        '- [T](t.md) - matches \n and \\ literally' "the created index keeps the hook as written"
+    # APPLIED_ROOT is python's tree when it ran, so check bash's own tree too.
+    OKF_HAVE_PY=0 assert_index_line_becomes "index-golem.md" \
+        '- [T](t.md) - matches \n literally' \
+        '- [T](golem/index.md) - matches \n literally' "file:t.md = golem"
+    assert_contains "$(command cat "$APPLIED_ROOT/golem/index.md")" \
+        '- [T](t.md) - matches \n literally' "bash keeps the hook as written"
+}

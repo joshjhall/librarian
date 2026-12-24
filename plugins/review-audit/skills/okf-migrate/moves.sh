@@ -59,7 +59,13 @@ normalize_rel() {
     command printf '%s' "$out"
 }
 
-# scan_links LINE — print one `label<TAB>target` row per markdown link on LINE.
+# LINK_SEP separates the fields of a scan_links row. NOT a tab: `read` treats a tab
+# in IFS as whitespace, so an empty label shifted the target into its place and a
+# tab beside a field was dropped, and the rebuilt `[label](target)` then matched
+# nothing on the line.
+LINK_SEP="$(command printf '\037')"
+
+# scan_links LINE — print one `label<LINK_SEP>target` row per markdown link on LINE.
 #
 # The shared link parser for both passes below, so the two cannot disagree about
 # what a link IS. Pure parameter expansion rather than sed: BSD sed has no
@@ -93,17 +99,17 @@ scan_links() {
         target="${after%%)*}"
         # `([^)]+)` requires at least one character; `[a]()` is not a link.
         [ -n "$target" ] || continue
-        command printf '%s\t%s\n' "$label" "$target"
+        command printf '%s%s%s\n' "$label" "$LINK_SEP" "$target"
         rest="${after#*)}"
     done
 }
 
-# trim_spaces TEXT — TEXT without leading or trailing spaces, matching the
+# trim_spaces TEXT — TEXT without leading or trailing whitespace, matching the
 # `.strip()` python applies to a link target.
 trim_spaces() {
     local text="$1"
-    text="${text#"${text%%[! ]*}"}"
-    command printf '%s' "${text%"${text##*[! ]}"}"
+    text="${text#"${text%%[![:space:]]*}"}"
+    command printf '%s' "${text%"${text##*[![:space:]]}"}"
 }
 
 # --- index membership --------------------------------------------------------
@@ -174,7 +180,7 @@ index_members() {
             esac
             [ "$_fence" -eq 0 ] || continue
             case "$line" in *']('*) ;; *) continue ;; esac
-            while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
+            while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
                 target="$(trim_spaces "$target")"
                 case "$target" in
@@ -402,19 +408,22 @@ plan_moves() {
 # the bare `(target)`, which would hit a parenthetical like `see (thing.md)`.
 entry_line() {
     local rest="$1" out="" label target trimmed whole new
-    while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
+    while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
         [ -n "$target" ] || continue
         trimmed="$(trim_spaces "$target")"
         whole="[$label]($target)"
         if [ "$(moved_to "$trimmed" "$2" "$4")" = "$3" ]; then
             new="[$label](${3##*/})"
         else
+            # Without the `#section`, so an anchored concept link counts too.
             case "$trimmed" in
                 *://*) continue ;;
-                *.md) new="$label" ;;
+                *.md | *.md'#'*) new="$label" ;;
                 *) continue ;;
             esac
         fi
+        # A miss would splice the whole line in twice, so leave the link alone.
+        case "$rest" in *"$whole"*) ;; *) continue ;; esac
         out="$out${rest%%"$whole"*}$new"
         rest="${rest#*"$whole"}"
     done <<EOF
@@ -493,7 +502,7 @@ plan_directory_indexes() {
             esac
             [ "$_pdi_fence" -eq 0 ] || continue
             case "$line" in *']('*) ;; *) continue ;; esac
-            while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
+            while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
                 new_rel="$(moved_to "$(trim_spaces "$target")" \
                     "${path#"$root"/}" "$mapping")"
@@ -579,7 +588,7 @@ EOF
                 esac
                 [ "$_nf" -eq 0 ] || continue
                 case "$_nl" in *']('*) ;; *) continue ;; esac
-                while IFS="$(command printf '\t')" read -r _nlbl _ntgt || [ -n "$_nlbl" ]; do
+                while IFS="$LINK_SEP" read -r _nlbl _ntgt || [ -n "$_nlbl" ]; do
                     [ -n "$_ntgt" ] || continue
                     _ntgt="$(trim_spaces "$_ntgt")"
                     # A link to the concept's OLD path follows it here in this
@@ -653,7 +662,8 @@ EOF
             # is the operator's prose and is what makes the entry useful to recall
             # against. A bare regenerated link would silently discard it.
             [ -n "$line" ] || line="- [${base%.md}]($base)"
-            body="$body\n$line"
+            # Escaped first, so a literal `\n` in the hook is not read as a separator.
+            body="$body\n$(esc_field "$line")"
             count=$((count + 1))
         done <"$mapping"
         [ "$count" -gt 0 ] || continue
@@ -817,7 +827,7 @@ rewrite_inbound_links() {
             changed=""
             rest="$line"
             used=""
-            while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
+            while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
                 _rw_old="[$label]($target)"
                 # TESTED TRIMMED, REPLACED RAW, as in entry_line.
@@ -845,6 +855,8 @@ rewrite_inbound_links() {
                     new_target="$(rewritten_target "$_rw_trim" "$here_rel" "$mapping")"
                 fi
                 [ -n "$new_target" ] || continue
+                # A miss would splice the whole line in twice, so leave it alone.
+                case "$rest" in *"$_rw_old"*) ;; *) continue ;; esac
                 # The quotes inside the expansions make the needle LITERAL — a
                 # label containing `[` or `*` would otherwise be read as a glob.
                 changed="$changed${rest%%"$_rw_old"*}[$label]($new_target)"

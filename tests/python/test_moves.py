@@ -217,6 +217,7 @@ def test_rewritten_target(target, here, expected):
         ("[A](a.md) and [T](/t.md)", "MEMORY.md", "A and [T](t.md)"),
         ("[S](s.md) [T]( t.md )", "MEMORY.md", "S [T](t.md)"),
         ("[T](t.md) [T2](./t.md) [U](u.md)", "MEMORY.md", "[T](t.md) [T2](t.md) U"),
+        ("[S](s.md#part) [](u.md) [T](t.md)", "MEMORY.md", "S  [T](t.md)"),
         # Same filename, different concept.
         ("[X](t.md) [T](../t.md)", "sub/index.md", "X [T](t.md)"),
         # Not a concept link.

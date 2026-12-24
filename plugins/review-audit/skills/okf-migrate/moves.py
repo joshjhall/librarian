@@ -375,7 +375,8 @@ def _entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str])
         target = match.group(2).strip()
         if _moved_to(target, here_rel, mapping) == new_rel:
             return "[" + match.group(1) + "](" + os.path.basename(new_rel) + ")"
-        if "://" in target or not target.endswith(".md"):
+        # Without the `#section`, so an anchored concept link counts too.
+        if "://" in target or not re.search(r"\.md(#|$)", target):
             return match.group(0)
         return match.group(1)
 

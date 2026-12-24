@@ -185,6 +185,9 @@ run_fragment_test test_two_concepts_never_share_a_dash_leading_destination "two 
 run_fragment_test test_every_mover_on_an_index_line_is_repointed "every moved link on one index line is repointed in one run, in both runtimes (#1737)"
 run_fragment_test test_a_nested_index_is_repointed_relative_to_itself "a nested index's repointed link resolves from its own directory (#1729)"
 run_fragment_test test_a_copied_line_names_only_its_own_concept "a copied index line links only its own concept, and the validator is clean (#1741)"
+run_fragment_test test_a_rewritten_link_is_never_rewritten_again "bash never rewrites a link it just rewrote (#1737)"
+run_fragment_test test_a_tab_padded_link_is_repointed_like_any_other "an empty label or a tab-padded target is repointed, in both runtimes (#1737)"
+run_fragment_test test_a_literal_escape_in_a_hook_survives_into_a_new_index "a literal backslash-n in a hook stays on one line in a created index (#1741)"
 run_fragment_test test_the_destination_index_lists_an_arrival_it_already_named_once "a destination index that already named an arrival lists it once (#1729)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
