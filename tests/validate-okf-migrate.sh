@@ -186,6 +186,8 @@ run_fragment_test test_every_mover_on_an_index_line_is_repointed "every moved li
 run_fragment_test test_a_nested_index_is_repointed_relative_to_itself "a nested index's repointed link resolves from its own directory (#1729)"
 run_fragment_test test_a_copied_line_names_only_its_own_concept "a copied index line links only its own concept, and the validator is clean (#1741)"
 run_fragment_test test_co_movers_are_appended_to_an_existing_index "co-movers from one line are appended to an existing index, one entry each (#1741)"
+run_fragment_test test_a_directory_index_omits_concepts_in_its_subdirectories "golem/index.md never lists a concept that lands in golem/deep/ (#1741)"
+run_fragment_test test_arrivals_are_listed_in_destination_order "arrivals are listed in destination order whatever directory they came from (#1741)"
 run_fragment_test test_a_rewritten_link_is_never_rewritten_again "bash never rewrites a link it just rewrote (#1737)"
 run_fragment_test test_a_tab_padded_link_is_repointed_like_any_other "an empty label or a tab-padded target is repointed, in both runtimes (#1737)"
 run_fragment_test test_a_literal_escape_in_a_hook_survives_into_a_new_index "a literal backslash-n in a hook stays on one line in a created index (#1741)"

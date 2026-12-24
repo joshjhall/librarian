@@ -485,6 +485,21 @@ EOF
     command printf '%s' "$out$rest"
 }
 
+# arrivals_in DIR MAPPING_FILE — the new paths landing directly in DIR, sorted.
+#
+# The EXACT parent, as python's os.path.dirname: `"$dir"/*` also matches a path in
+# a subdirectory. A path with no slash lands at the root, which gets no index.
+# Bytewise, as python's sorted(): the mapping is in source order, which differs
+# when arrivals come from different directories.
+arrivals_in() {
+    local old new
+    while IFS="$(command printf '\t')" read -r old new || [ -n "$old" ]; do
+        case "$new" in */*) ;; *) continue ;; esac
+        [ "${new%/*}" = "$1" ] || continue
+        command printf '%s\n' "$new"
+    done <"$2" | LC_ALL=C command sort
+}
+
 # plan_directory_indexes ROOT FILE_LIST MAPPING_FILE CLAIMED_OUT
 #
 # Emits `create` edits for each new directory's index.md AND writes
@@ -582,7 +597,7 @@ EOF
 
     # One index per NEW directory.
     dirs="$(command cut -f2 "$mapping" | command sed -e 's|/[^/]*$||' |
-        command grep -v '^$' | command sort -u)"
+        command grep -v '^$' | LC_ALL=C command sort -u)"
     while IFS= read -r dir || [ -n "$dir" ]; do
         [ -n "$dir" ] || continue
         # A SYMLINKED directory index is NOT "existing". The read path
@@ -654,9 +669,8 @@ EOF
             done <"$root/$dir/index.md"
             _block=""
             _n=0
-            while IFS="$(command printf '\t')" read -r _o new_rel || [ -n "$_o" ]; do
+            while IFS= read -r new_rel; do
                 [ -n "$new_rel" ] || continue
-                case "$new_rel" in "$dir"/*) ;; *) continue ;; esac
                 base="${new_rel##*/}"
                 # ALREADY-NAMED MEANS A REAL LINK, not a substring. This tested
                 # `($base)` anywhere in the file, so an index whose PROSE
@@ -690,7 +704,9 @@ EOF
                     _block="$line"
                 fi
                 _n=$((_n + 1))
-            done <"$mapping"
+            done <<EOF
+$(arrivals_in "$dir" "$mapping")
+EOF
             command rm -f "$_named"
             if [ "$_n" -gt 0 ]; then
                 emit_edit "move-concept" "$root/$dir/index.md" "insert-block" \
@@ -701,9 +717,8 @@ EOF
         fi
         body="# $dir\n"
         count=0
-        while IFS="$(command printf '\t')" read -r _o new_rel || [ -n "$_o" ]; do
+        while IFS= read -r new_rel; do
             [ -n "$new_rel" ] || continue
-            case "$new_rel" in "$dir"/*) ;; *) continue ;; esac
             base="${new_rel##*/}"
             # ENVIRON, NEVER `awk -v`: a `-v` assignment is escape-processed, so
             # a path legitimately containing a backslash is mangled and the
@@ -718,7 +733,9 @@ EOF
             # Escaped first, so a literal `\n` in the hook is not read as a separator.
             body="$body\n$(esc_field "$line")"
             count=$((count + 1))
-        done <"$mapping"
+        done <<EOF
+$(arrivals_in "$dir" "$mapping")
+EOF
         [ "$count" -gt 0 ] || continue
         emit_edit "move-concept" "$root/$dir/index.md" "create" "0" "" "$body" \
             "create the §8 directory index for $dir/ naming $count moved concept(s)"

@@ -271,36 +271,12 @@ test_a_redundant_spelling_of_the_target_changes_nothing() {
 }
 
 test_a_move_to_the_bundle_root_names_the_concept_directly() {
-    local driver drivers="run_sh" cfg plan_sh="" tree_sh="" once
-    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
-    cfg="$WORKDIR/cfg.root.$$"
-    write_taxonomy "$cfg" "file:t.md = ."
-    for driver in $drivers; do
-        APPLIED_ROOT="$(fresh_bundle "$WORKDIR")"
-        write_concept "$APPLIED_ROOT" "MEMORY.md" '- [T](sub/t.md) - h'
-        write_concept "$APPLIED_ROOT" "sub/t.md" 't'
-
-        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" plan "$APPLIED_ROOT" --transform move-concept
-        OKF_OUT="${OKF_OUT//"$APPLIED_ROOT"/}"
-        assert_contains "$OKF_OUT" "sub/t.md" "$driver: the move is planned"
-        assert_not_contains "$OKF_OUT" "index.md" "$driver: no directory index is planned"
-        [ -n "$plan_sh" ] || plan_sh="$OKF_OUT"
-        assert_equals "$plan_sh" "$OKF_OUT" "$driver: the plan matches the other runtime"
-
-        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
-            --transform move-concept --confirm --allow-dirty
-        assert_exit 0 "$OKF_RC" "$driver: the first apply succeeds"
-        assert_file_exists "$APPLIED_ROOT/t.md" "$driver: t.md lands at the root"
-        assert_equals '- [T](t.md) - h' "$(command cat "$APPLIED_ROOT/MEMORY.md")" \
-            "$driver: the index names the concept itself"
-        once="$(tree_digest "$APPLIED_ROOT")"
-        [ -n "$tree_sh" ] || tree_sh="$once"
-        assert_equals "$tree_sh" "$once" "$driver: the tree matches the other runtime"
-
-        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
-            --transform move-concept --confirm --allow-dirty
-        assert_equals "$once" "$(tree_digest "$APPLIED_ROOT")" "$driver: the second run changes nothing"
-    done
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](sub/t.md) - h\nsub/t.md\tt' \
+        $'MEMORY.md\t- [T](t.md) - h\nt.md\tt' "file:t.md = ."
+    assert_equals "MEMORY.md
+t.md" "$(cd "$APPLIED_ROOT" && command find . -type f | command sed 's|^\./||' | LC_ALL=C command sort)" \
+        "no directory index is created"
 }
 
 test_bash_normalizes_a_path_as_python_does() {
@@ -407,25 +383,77 @@ test_a_literal_escape_in_a_hook_survives_into_a_new_index() {
         '- [T](t.md) - matches \n and \\ literally' "the created index keeps the hook as written"
 }
 
-test_co_movers_are_appended_to_an_existing_index() {
-    local driver drivers="run_sh" cfg
+# assert_bundle_moves FILES EXPECTED RULES... — apply over FILES (`path<TAB>body`
+# rows) and compare each EXPECTED row (`path<TAB>content`, literal `\n` for a line
+# break) in each runtime. The plans and trees match, and a second apply changes
+# nothing. Leaves the last bundle's root in APPLIED_ROOT.
+assert_bundle_moves() {
+    local files="$1" expected="$2" drivers="run_sh" driver cfg path body once plan_sh="" tree_sh=""
+    shift 2
     [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
-    cfg="$WORKDIR/cfg.append.$$"
-    write_taxonomy "$cfg" "file:a.md = golem" "file:t.md = golem"
+    cfg="$WORKDIR/cfg.bundle.$$"
+    write_taxonomy "$cfg" "$@"
     for driver in $drivers; do
         APPLIED_ROOT="$(fresh_bundle "$WORKDIR")"
-        write_concept "$APPLIED_ROOT" "index-golem.md" '- [A](a.md) and [T](t.md) - h'
-        write_concept "$APPLIED_ROOT" "golem/index.md" '- [Z](z.md) - z'
-        write_concept "$APPLIED_ROOT" "golem/z.md" 'z'
-        write_concept "$APPLIED_ROOT" "a.md" 'a'
-        write_concept "$APPLIED_ROOT" "t.md" 't'
+        while IFS=$'\t' read -r path body; do
+            write_concept "$APPLIED_ROOT" "$path" "$body"
+        done <<<"$files"
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" plan "$APPLIED_ROOT" --transform move-concept
+        OKF_OUT="${OKF_OUT//"$APPLIED_ROOT"/}"
+        [ -n "$plan_sh" ] || plan_sh="$OKF_OUT"
+        assert_equals "$plan_sh" "$OKF_OUT" "$driver: the plan matches the other runtime"
+
         OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
             --transform move-concept --confirm --allow-dirty
-        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
-        assert_equals "- [Z](z.md) - z
-- [A](a.md) and T - h
-- A and [T](t.md) - h" "$(command cat "$APPLIED_ROOT/golem/index.md")" \
-            "$driver: one entry per concept is appended"
-        assert_no_index_defects
+        assert_exit 0 "$OKF_RC" "$driver: the first apply succeeds"
+        while IFS=$'\t' read -r path body; do
+            assert_equals "$(command printf '%b' "$body")" \
+                "$(command cat "$APPLIED_ROOT/$path")" "$driver: $path"
+        done <<<"$expected"
+        once="$(tree_digest "$APPLIED_ROOT")"
+        [ -n "$tree_sh" ] || tree_sh="$once"
+        assert_equals "$tree_sh" "$once" "$driver: the tree matches the other runtime"
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the second apply succeeds"
+        assert_equals "$once" "$(tree_digest "$APPLIED_ROOT")" "$driver: the second run changes nothing"
     done
+}
+
+test_co_movers_are_appended_to_an_existing_index() {
+    assert_bundle_moves \
+        $'index-golem.md\t- [A](a.md) and [T](t.md) - h\ngolem/index.md\t- [Z](z.md) - z\ngolem/z.md\tz\na.md\ta\nt.md\tt' \
+        $'index-golem.md\t- [A](golem/index.md) and [T](golem/index.md) - h\ngolem/index.md\t- [Z](z.md) - z\\n- [A](a.md) and T - h\\n- A and [T](t.md) - h' \
+        "file:a.md = golem" "file:t.md = golem"
+    assert_no_index_defects
+}
+
+test_a_directory_index_omits_concepts_in_its_subdirectories() {
+    # Both indexes are created, then both are appended to. The content is asserted
+    # rather than the validator's verdict: it reads any two-level `a/b/index.md`
+    # link as dangling.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [A](a.md) and [T](t.md) - h\na.md\ta\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [A](a.md) and T - h\ngolem/deep/index.md\t# golem/deep\\n\\n- A and [T](t.md) - h' \
+        "file:a.md = golem" "file:t.md = golem/deep"
+    assert_bundle_moves \
+        $'MEMORY.md\t- [A](a.md) and [T](t.md) - h\na.md\ta\nt.md\tt\ngolem/index.md\t- [Z](z.md) - z\ngolem/z.md\tz\ngolem/deep/index.md\t- [Y](y.md) - y\ngolem/deep/y.md\ty' \
+        $'golem/index.md\t- [Z](z.md) - z\\n- [A](a.md) and T - h\ngolem/deep/index.md\t- [Y](y.md) - y\\n- A and [T](t.md) - h' \
+        "file:a.md = golem" "file:t.md = golem/deep"
+}
+
+test_arrivals_are_listed_in_destination_order() {
+    # Source order (x/b.md, y/a.md) is the reverse of destination order.
+    assert_bundle_moves \
+        $'x/b.md\tb\ny/a.md\ta' \
+        $'golem/index.md\t# golem\\n\\n- [a](a.md)\\n- [b](b.md)' \
+        "dir:x = golem" "dir:y = golem"
+    assert_no_index_defects
+    assert_bundle_moves \
+        $'x/b.md\tb\ny/a.md\ta\ngolem/index.md\t- [Z](z.md) - z\ngolem/z.md\tz' \
+        $'golem/index.md\t- [Z](z.md) - z\\n- [a](a.md)\\n- [b](b.md)' \
+        "dir:x = golem" "dir:y = golem"
+    assert_no_index_defects
 }
