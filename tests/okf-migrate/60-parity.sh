@@ -212,10 +212,11 @@ assert_bytes() {
 }
 
 # A CRLF BUNDLE (#1727). Both runtimes wrote a bare LF here, so agreement alone
-# could not see it: every file is asserted against its expected BYTES. All four
-# transforms run in one apply — adopt-bundle creates an LF index, backfill-type
-# inserts and replaces, wikilink-convert edits in place, and move-concept appends
-# to one CRLF index and creates a new LF one from a claimed CRLF line.
+# could not see it: every file is asserted against its expected BYTES. The four
+# transforms run as separate applies on one bundle, in this order: backfill-type
+# inserts and replaces, wikilink-convert edits in place, move-concept appends to
+# one CRLF index and creates a new LF one from a claimed CRLF line, and
+# adopt-bundle creates an LF index.
 test_parity_crlf_bundle_bytes() {
     local root run cfg
     if [ "$OKF_HAVE_PY" -ne 1 ]; then
@@ -237,7 +238,6 @@ test_parity_crlf_bundle_bytes() {
         command printf -- '---\r\nname: a\r\n---\r\n[[ins]]\r\n' >"$root/feedback/ins.md"
         command printf -- '---\r\ntype:\r\n---\r\n' >"$root/feedback/rep.md"
 
-        # adopt-bundle and MEMORY.md frontmatter are asserted elsewhere.
         "$run" apply "$root" --transform backfill-type --confirm --allow-dirty
         "$run" apply "$root" --transform wikilink-convert --confirm --allow-dirty
         "$run" apply "$root" --transform move-concept --confirm --allow-dirty
@@ -267,7 +267,8 @@ test_parity_crlf_bundle_bytes() {
 }
 
 # MIXED ENDINGS (#1727). A replaced line keeps ITS OWN ending, not the file's, and
-# a line claimed from a CRLF index takes the LF of the index it is appended to.
+# a line claimed from a CRLF index takes the LF of the index it is appended to. An
+# inserted line takes the ending of the file's FIRST line, whatever follows it.
 test_parity_mixed_line_endings_bytes() {
     local root run cfg
     if [ "$OKF_HAVE_PY" -ne 1 ]; then
@@ -286,6 +287,8 @@ test_parity_mixed_line_endings_bytes() {
         command printf -- '# Mid\n' >"$root/mid/index.md"
         command printf -- '---\r\ntype:\n---\r\n' >"$root/feedback/crlf.md"
         command printf -- '---\ntype:\r\n---\n' >"$root/feedback/lf.md"
+        command printf -- '---\r\nname: a\n---\n' >"$root/feedback/ins-crlf.md"
+        command printf -- '---\nname: a\r\n---\r\n' >"$root/feedback/ins-lf.md"
 
         "$run" apply "$root" --transform backfill-type --confirm --allow-dirty
         assert_exit 0 "$OKF_RC" "$run: backfill-type applies to mixed files"
@@ -293,6 +296,12 @@ test_parity_mixed_line_endings_bytes() {
             "$run: an LF line replaced in a CRLF file stays LF"
         assert_bytes "$root/feedback/lf.md" '---\ntype: feedback\r\n---\n' \
             "$run: a CRLF line replaced in an LF file stays CRLF"
+        assert_bytes "$root/feedback/ins-crlf.md" \
+            '---\r\ntype: feedback\r\nname: a\n---\n' \
+            "$run: a line inserted after a CRLF first line ends in CRLF"
+        assert_bytes "$root/feedback/ins-lf.md" \
+            '---\ntype: feedback\nname: a\r\n---\r\n' \
+            "$run: a line inserted after an LF first line ends in LF"
 
         "$run" apply "$root" --transform move-concept --confirm --allow-dirty
         assert_exit 0 "$OKF_RC" "$run: move-concept applies"

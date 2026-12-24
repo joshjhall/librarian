@@ -100,6 +100,9 @@ def test_apply_one_edit(tmp_path, kind, line, new, after):
         # A mixed file: a replaced line keeps its own ending.
         ("1\r\n2\n3\r\n", "replace-line", 2, "X", "1\r\nX\n3\r\n"),
         ("1\n2\r\n", "replace-line", 2, "X", "1\nX\r\n"),
+        # An inserted line takes the FIRST line's ending.
+        ("1\r\n2\n", "insert-line", 2, "X", "1\r\nX\r\n2\n"),
+        ("1\n2\r\n", "insert-line", 2, "X", "1\nX\n2\r\n"),
         ("", "insert-line", 1, "X", "X\n"),
     ],
 )
