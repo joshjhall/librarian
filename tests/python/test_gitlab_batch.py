@@ -247,6 +247,7 @@ def test_settled_incomplete_chain_is_exit_3(tmp_path, run_main):
 
 
 MRE = "merge_request_event"
+TRAIN = "refs/merge-requests/7/train"
 
 
 def src(pid, status, source="push", sha=SHA):
@@ -273,6 +274,8 @@ def src(pid, status, source="push", sha=SHA):
         ),
         # Nor does a success on another ref.
         ([{**src(1, "failed"), "ref": "dev"}, src(2, "success")], None, "fail"),
+        # A merge-train run on SHA itself counts here; the CI wait drops it (#1701).
+        ([src(1, "success"), {**src(2, "failed", MRE), "ref": TRAIN}], None, "fail"),
         # A skipped run replaces nothing.
         ([src(1, "failed"), src(2, "skipped"), src(3, "success", "web")], None, "fail"),
         # Merged-results: head_pipeline is on a synthetic commit.

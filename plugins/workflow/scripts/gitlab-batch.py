@@ -38,8 +38,9 @@ Subcommands:
         --max-pages M --chain ... [--chain ...]
       May the MR in FILE be merged at SHA, as far as CI goes? Prints
       `result=pass|fail|skipped|pending` and `summary=<id:ref:status,...>`.
-      It counts the pipelines `gitlab-pipelines.py reduce` counts: those for SHA,
-      and merged-results ones whose --merge-commit was built from SHA (#1699).
+      It counts the pipelines for SHA, and merged-results ones whose
+      --merge-commit was built from SHA (#1699), as `gitlab-pipelines.py reduce`
+      does without --mr: a merge-train pipeline whose sha IS SHA counts here.
       It is stricter about them, because a pass here merges:
       - at least one pipeline must have succeeded. All skipped (`[ci skip]`) is
         `skipped`: nothing ran, so nothing vouches for the commit;

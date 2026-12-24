@@ -49,14 +49,15 @@
 #                    mergeability check still running, a merge in progress
 # "Green" counts the pipelines ci-wait-gitlab.sh counts: every one for the sha, and
 # a merged-results one whose merge commit was built from the sha, so an MR with
-# only those can merge. It is stricter about them, because here it merges: only a
-# push or MR re-run replaces the run before it, a skipped run replaces nothing, at
-# least one must have succeeded, AND the MR's head pipeline must be green even when
-# it is none of them (a merge train's). An MR with no such pipeline waits to the
-# ceiling. A merged-results pipeline ran against the target branch as it was then;
-# whether that is still good enough is GitLab's mergeability check to say. As in
-# GitLab's own check, an MR from a fork can be green on pipelines that ran in the
-# fork, under its owner's CI settings.
+# only those can merge. One on the sha itself counts here even when it is a merge
+# train's, which that script drops (#1701). It is stricter about them, because
+# here it merges: only a push or MR re-run replaces the run before it, a skipped
+# run replaces nothing, at least one must have succeeded, AND the MR's head
+# pipeline must be green even when it is none of them (a merge train's). An MR
+# with no such pipeline waits to the ceiling. A merged-results pipeline ran
+# against the target branch as it was then; whether that is still good enough is
+# GitLab's mergeability check to say. As in GitLab's own check, an MR from a fork
+# can be green on pipelines that ran in the fork, under its owner's CI settings.
 #
 # The merge call always carries `sha=`, so GitLab itself refuses a head that moves
 # after the last read, and `should_remove_source_branch=false`: the branch stays

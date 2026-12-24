@@ -339,6 +339,26 @@ test_merged_results_commit_changes_between_polls() {
     assert_equals "1" "$(command grep -cxF "$ep2" "$FX/calls")" "the second commit was read once"
 }
 
+# --- merge-train pipelines (#1701) --------------------------------------------------
+
+test_train_pipelines_never_count() {
+    local st sha train
+    # On its own commit, and on the head itself (a fast-forward project).
+    for sha in "$MERGE_C" "$HEAD"; do
+        for st in failed running success; do
+            train="$(pl 14 "$st" "refs/merge-requests/$MR/train" "$sha")"
+            # No commit fixture: reading the train commit would be exit 3.
+            mr_case "[$train]" "[$PUSH_OK,$train]"
+            run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+            assert_exit 0 "$RC" "a $st train pipeline on ${sha%"${sha#?}"}… leaves a green head passing"
+            assert_equals "1" "$(val pipelines "$OUT")" "it is not counted"
+            mr_case "[$train]" "[]"
+            run_cwg "$MR" --level 3 --elapsed-min 45 --interval 0
+            assert_exit 9 "$RC" "a $st train pipeline alone is pending, never a verdict"
+        done
+    done
+}
+
 # --- pagination ------------------------------------------------------------------
 
 test_two_page_mr_list() {
@@ -721,6 +741,7 @@ run_test test_merged_results_for_earlier_head_ignored "a merged-results pipeline
 run_test test_merged_results_out_of_order "a red pipeline behind a newer one for an earlier head is seen (#1698)"
 run_test test_merged_results_commit_read_once "the merge commit is read once across polls (#1451)"
 run_test test_merged_results_commit_changes_between_polls "a new merge commit mid-wait is read and judged (#1451)"
+run_test test_train_pipelines_never_count "a merge-train pipeline never passes, fails or holds the wait (#1701)"
 run_test test_two_page_mr_list "a 2-page MR pipeline list is read in full"
 run_test test_page_cap_is_exit_3 "the page cap -> exit 3, no page past it"
 run_test test_tool_errors_exit_3 "glab non-zero / unparseable / missing field / auth error -> exit 3"
