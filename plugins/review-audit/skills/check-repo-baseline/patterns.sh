@@ -154,6 +154,12 @@ if [ ! -r "$TABLE" ] || ! (command grep '^[^#]' "$TABLE" >/dev/null); then
     echo "Error: patterns.sh: baseline.tsv is missing or empty" >&2
     exit 1
 fi
+if [ ! -f "$_here/ci-hook-rules.sh" ]; then
+    echo "Error: patterns.sh: ci-hook-rules.sh is missing beside it; refusing a partial scan that would read as clean" >&2
+    exit 1
+fi
+# shellcheck source=plugins/review-audit/skills/check-repo-baseline/ci-hook-rules.sh
+. "$_here/ci-hook-rules.sh"
 
 # Byte semantics everywhere: the repo's files may hold any encoding.
 export LC_ALL=C
@@ -661,16 +667,18 @@ done
 ci_files="$(printf '%s\n' "$ci_files" | command sed '/^$/d')"
 ci_target=.github/workflows/ci.yml
 if [ -n "$ci_files" ] && ! is_file "$ci_target"; then ci_target="${ci_files%%"$NL"*}"; fi
-parts=""
-[ -z "$gitlab" ] || parts="$(listing .gitlab/ci .yml .yaml)"
+includes=""
+[ -z "$gitlab" ] || includes="$(listing .gitlab/ci .yml .yaml)"
+actions=""
 warn_control .github/actions
-for f in "$ROOT"/.github/actions/*/action.yml "$ROOT"/.github/actions/*/action.yaml; do
-    [ -f "$f" ] || continue
-    f="${f#"$ROOT/"}"
-    case "$f" in *[[:cntrl:]]*) continue ;; esac
-    parts="$parts$NL$f"
+for d in "$ROOT"/.github/actions/*; do
+    d="${d#"$ROOT/"}"
+    case "$d" in *[[:cntrl:]]*) continue ;; esac
+    for f in "$d/action.yml" "$d/action.yaml"; do
+        if is_file "$f"; then actions="$actions$NL$f"; fi
+    done
 done
-ci_own="$(clean_list "$ci_files$NL$parts")"
+ci_own="$(clean_list "$ci_files$NL$includes$NL$actions")"
 expand "$ci_own"
 if has "$ci_own$NL$EXPANDED" "$PRE_COMMIT_RX"; then
     ci_own="$ci_own$NL$(clean .pre-commit-config.yaml)"
@@ -685,14 +693,14 @@ if [ "$ci_cut" -eq 1 ] || matches "$ci_own" '^include:|uses: *[^ .][^ ]*/[.]gith
 # Rows that apply to this repo: its slices, its CI platform. A function, because
 # bash 3.2 ends "$(" at the ")" of a case pattern written inside it.
 applicable_rows() {
-    local slice tool pattern config need where applies stage ref
-    while IFS="$TAB" read -r slice tool pattern config need where applies stage ref; do
+    local slice tool pattern config need where applies stage ref files fix
+    while IFS="$TAB" read -r slice tool pattern config need where applies stage ref files fix; do
         case "$slice" in '' | '#'*) continue ;; esac
         [ "$where" != none ] || continue
         case "$SLICES" in *" $slice "*) ;; *) continue ;; esac
         case "$platforms" in *" $applies "*) ;; *) continue ;; esac
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$tool" "$pattern" "$config" "$need" "$where" "$stage" "$ref"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$tool" "$pattern" "$config" "$need" "$where" "$stage" "$ref" "$files" "$fix"
     done <"$TABLE"
 }
 checked="$(applicable_rows)"
@@ -711,14 +719,14 @@ fi
 tool_cert=HIGH
 if [ "$hook_cut" -eq 1 ] || [ "$hook_cert" = MEDIUM ] || [ "$ci_cert" = MEDIUM ]; then tool_cert=MEDIUM; fi
 if [ -n "$HOOK_FILE$other_hook" ] || [ "$ci_lint" -eq 1 ]; then
-    while IFS="$TAB" read -r tool pattern config need where stage ref; do
+    while IFS="$TAB" read -r tool pattern config need where stage ref _ _; do
         in_hooks=0
         in_ci=0
         if runs "$hook_own" "$hook_run" "$pattern"; then in_hooks=1; fi
         if runs "$ci_own" "$ci_run" "$pattern"; then in_ci=1; fi
         if [ "$in_hooks$in_ci" = 00 ]; then
             emit "$hook_target" "missing-baseline-tool" \
-                "$tool is in neither the hooks nor CI: add it to the $stage stage of $hook_target and to CI lint [$ref]" "$tool_cert"
+                "$tool is in neither the hooks nor CI: add it to ${stage//,/ and } in $hook_target and to CI lint [$ref]" "$tool_cert"
             continue
         fi
         if [ "$ci_lint$in_ci$where" = "10hooks+ci" ]; then
@@ -734,6 +742,9 @@ if [ -n "$HOOK_FILE$other_hook" ] || [ "$ci_lint" -eq 1 ]; then
 $checked
 EOF
 fi
+
+# --- the shape of the hook entries and CI jobs --- (twin of ci_hook_rules.py)
+scan_ci_hooks
 
 # --- tests -------------------------------------------------------------------
 prepush="$(section "$HOOKS" pre-push)"

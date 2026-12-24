@@ -23,11 +23,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-# The ONE place the spec's location is named. #1270 will delete this copy in
-# favor of joshjhall/containers-db's baseline/; that change repoints this line.
-SPEC_DIR="$REPO_ROOT/plugins/dev-core/skills/repo-baseline"
-SK="$REPO_ROOT/plugins/review-audit/skills/check-repo-baseline"
-BATCH=6
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
@@ -36,74 +31,10 @@ source "$REPO_ROOT/bin/bounded-run.sh"
 
 test_suite "check-repo-baseline detector fixtures (#1218)"
 
-IMPLS="sh"
-if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    IMPLS="sh py"
-fi
-
-# PHYSICAL path: on macOS $TMPDIR is a symlink and git prints the resolved one.
-WORKDIR="$(command mktemp -d)"
-WORKDIR="$(cd "$WORKDIR" && command pwd -P)"
-trap 'command rm -rf "$WORKDIR"' EXIT
-FX="$WORKDIR/fx"
-OUT="$WORKDIR/out"
-command mkdir -p "$FX" "$OUT"
-printf 'README.md\njustfile\n' >"$WORKDIR/list"
-: >"$WORKDIR/empty"
+# shellcheck source=tests/lib/repo-baseline-sandbox.sh
+source "$SCRIPT_DIR/lib/repo-baseline-sandbox.sh"
 
 # --- fixtures ----------------------------------------------------------------
-render() { # dir platform
-    bash "$SPEC_DIR/templates/render.sh" --slices shell,python --ci "$2" --out "$1" >/dev/null
-    printf 'echo hi\n' >"$1/bin/b.sh"
-    printf 'print(1)\n' >"$1/bin/a.py"
-    printf '# Demo\n\nRun `just lint`, `just test` and `just install-hooks`.\n' >"$1/README.md"
-}
-
-# fixture NAME EXPECTED — start NAME from the clean base and enter it. EXPECTED is
-# one `category file certainty` row per line, or empty for a clean scan.
-NAMES=""
-fixture() {
-    NAMES="$NAMES $1"
-    printf '%s\n' "$2" | command sed '/^$/d' | command sort >"$OUT/$1.want"
-    [ -d "$FX/$1" ] || command cp -R "$FX/good" "$FX/$1"
-    cd "$FX/$1"
-}
-
-# edit FILE SED-EXPR... — portable in-place sed.
-edit() {
-    local f="$1" args=() e
-    shift
-    for e in "$@"; do args+=(-e "$e"); done
-    command sed -E "${args[@]}" "$f" >"$WORKDIR/edit.tmp"
-    command cat "$WORKDIR/edit.tmp" >"$f"
-}
-
-without() { # TOOL-ERE FILE... — drop every mention of a tool
-    local rx="$1" f
-    shift
-    for f in "$@"; do edit "$f" "s/$rx/zzz/g"; done
-}
-
-# A whole test selector: the label, the fallback and the diff. The base repo keeps
-# it in its test entry point, which both sides call.
-selector() {
-    command cat <<'EOF'
-case "$PR_LABELS" in *ci::full-tests*) ALL=1 ;; esac
-[ -f tests/map ] || { echo "full suite: no map"; ALL=1; }
-[ -n "$ALL" ] || git diff --name-only "$BASE...HEAD"
-EOF
-}
-
-CI=.github/workflows/ci.yml
-render "$FX/good" github
-(
-    cd "$FX/good"
-    printf '# Agents\n' >CLAUDE.md
-    command ln -s CLAUDE.md AGENTS.md
-    selector >"$WORKDIR/run.sh"
-    command cat tests/run.sh >>"$WORKDIR/run.sh"
-    command cat "$WORKDIR/run.sh" >tests/run.sh
-)
 fixture good ""
 
 # The scaffold as rendered. Its two rows are true: it ships no agent docs, and it
@@ -250,7 +181,9 @@ printf '      - run: bash ci/all.sh\n' >>"$CI"
 printf 'bash "$SCRIPT_DIR/steps/scan.sh"\n' >ci/all.sh
 printf 'gitleaks detect\n' >ci/steps/scan.sh
 
-fixture ci-no-lint-too-deep "missing-ci-config $CI MEDIUM"
+# These jobs run no lint and no secret scan: two gaps in one file.
+fixture ci-no-lint-too-deep "missing-ci-config $CI MEDIUM
+missing-ci-config $CI MEDIUM"
 printf 'jobs:\n  all:\n    steps:\n      - run: bash tests/run.sh\n      - run: just l1\n' >"$CI"
 selector >tests/run.sh
 printf 'l1: l2\nl2: l3\nl3: l4\nl4:\n    dprint check\n' >>justfile
@@ -267,10 +200,10 @@ printf 'if true; then just lint; fi\n' >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A workflow file named after the tool is the tool; its config file is not
-# (tool-config-name-only).
-fixture ci-reusable-named-after-tool ""
+# (tool-config-name-only). So the one row is for the hooks, which lost it.
+fixture ci-reusable-named-after-tool "misplaced-hook-tool lefthook.yml HIGH"
 without gitleaks lefthook.yml "$CI" bin/install-tools.sh
-printf '  secrets:\n    uses: org/shared/.github/workflows/gitleaks.yml@v1\n' >>"$CI"
+printf '  secrets:\n    uses: org/shared/.github/workflows/gitleaks.yml@3d3c42e5aac5ba805825da76410c181273ba90b1 # v1.2.0\n' >>"$CI"
 
 fixture ci-through-just-dir ""
 without '(typos|dprint|taplo|rumdl|actionlint|shellcheck|shfmt|ruff)' bin/install-tools.sh
@@ -290,7 +223,7 @@ without 'just ' "$CI"
 printf '      - run: make lint\n      - run: make test\n' >>"$CI"
 
 # CI may run the whole pre-commit config, through the CLI or the action.
-for how in 'run: pre-commit run --all-files' 'uses: pre-commit/action@v3'; do
+for how in 'run: pre-commit run --all-files' 'uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1'; do
     case "$how" in run*) name=ci-through-pre-commit ;; *) name=ci-through-pre-commit-action ;; esac
     fixture "$name" "missing-hook-config lefthook.yml HIGH"
     command mv lefthook.yml .pre-commit-config.yaml
@@ -319,35 +252,56 @@ done
 
 # A reusable workflow in another repo cannot be read, so nothing here is certain.
 fixture ci-reusable-remote "missing-ci-config $CI MEDIUM
+missing-ci-config $CI MEDIUM
+unpinned-ci-dependency $CI MEDIUM
 missing-test-entry $CI MEDIUM
 unshared-test-selector $CI MEDIUM"
 printf 'jobs:\n  all:\n    uses: org/shared/.github/workflows/ci.yml@v1\n' >"$CI"
 
+# Settings on a group apply to the jobs inside it.
 fixture nested-jobs ""
 command cat >lefthook.yml <<'EOF'
 pre-commit:
   jobs:
     - name: fixers
+      skip:
+        - run: "! command -v dprint >/dev/null 2>&1"
+      stage_fixed: true
       group:
         jobs:
           - run: dprint fmt {staged_files}
+            glob: "*.json"
           - run: taplo fmt {staged_files}
+            glob: "*.toml"
           - run: shfmt -w {staged_files}
+            glob: "*.sh"
           - run: ruff check {staged_files}
+            glob: "*.py"
     - name: checks
+      glob: ["*.md", "*.yml", "*.sh"]
+      skip:
+        - run: "! command -v rumdl >/dev/null 2>&1"
       group:
         jobs:
           - run: gitleaks protect --staged
           - run: rumdl check {staged_files}
-          - run: actionlint
+          - run: actionlint {staged_files}
           - run: shellcheck {staged_files}
 commit-msg:
   jobs:
     - run: conform enforce --commit-msg-file {1}
+      skip: [{run: "! command -v conform >/dev/null 2>&1"}]
 pre-push:
   jobs:
-    - run: typos
     - run: ./tests/run.sh
+    - name: whole-tree
+      skip:
+        - run: "! command -v typos >/dev/null 2>&1"
+      group:
+        jobs:
+          - run: typos
+          - run: dprint check
+          - run: taplo fmt --check
 EOF
 
 fixture config-absent "missing-tool-config ruff.toml HIGH"
@@ -369,11 +323,13 @@ fixture ci-absent "missing-ci-config $CI HIGH"
 command rm -r .github
 
 fixture ci-no-lint "missing-ci-config $CI HIGH
+missing-ci-config $CI HIGH
 missing-test-entry $CI MEDIUM
 unshared-test-selector $CI MEDIUM"
 printf 'jobs:\n  build:\n    steps:\n      - run: docker build .\n' >"$CI"
 
 fixture ci-no-lint-remote "missing-ci-config .gitlab-ci.yml MEDIUM
+missing-ci-config .gitlab-ci.yml MEDIUM
 missing-test-entry .gitlab-ci.yml MEDIUM
 missing-baseline-tool lefthook.yml MEDIUM
 unshared-test-selector .gitlab-ci.yml MEDIUM"
@@ -423,10 +379,10 @@ command cp "$FX/scaffold-github/tests/run.sh" tests/run.sh
 # --- one selector for both sides. Each fixture starts from a repo whose entry
 # point always runs everything, then gives pre-push and CI their own way in.
 PUSH_SEL=bin/select.sh
-two_sides() { # pre-push-command ci-command
+two_sides() { # pre-push-command ci-command; the scaffold's own command stays as it is
     command cp "$FX/scaffold-github/tests/run.sh" tests/run.sh
-    edit lefthook.yml "s#bash tests/run.sh#$1#"
-    edit "$CI" "s#just test#$2#"
+    [ "$1" = "bash tests/run.sh" ] || edit lefthook.yml "s#bash tests/run.sh#$1#"
+    [ "$2" = "just test" ] || edit "$CI" "s#just test#$2#"
 }
 selector_script() { # path — a complete selector that hands over to the entry point
     {
@@ -653,7 +609,7 @@ edit "$PUSH_SEL" '/ci::full-tests/d'
 # A diff that only feeds a linter selects no tests.
 fixture selector-lints-only "untiered-tests lefthook.yml MEDIUM"
 two_sides 'bash tests/run.sh' 'just test'
-printf '    changed-lint:\n      run: git diff --name-only | xargs shellcheck\n' >>lefthook.yml
+printf '    changed-lint:\n      skip:\n        - run: "! command -v shellcheck"\n      run: git diff --name-only | xargs shellcheck\n' >>lefthook.yml
 
 # lefthook runs `scripts:` entries from <source_dir>/<stage>/, .lefthook by default.
 for how in default source-dir job; do
@@ -725,55 +681,7 @@ edit justfile '/tests.run.sh/d'
 edit lefthook.yml 's#bash tests/run.sh#git diff --name-only#'
 
 # --- scans -------------------------------------------------------------------
-scan() { # impl name
-    cd "$FX/$2"
-    local rc=0
-    if [ "$1" = py ]; then
-        python3 "$SK/patterns.py" "$WORKDIR/list" >"$OUT/$2.$1.raw" 2>"$OUT/$2.$1.err" || rc=$?
-    else
-        PATTERNS_FORCE_BASH=1 bash "$SK/patterns.sh" "$WORKDIR/list" >"$OUT/$2.$1.raw" 2>"$OUT/$2.$1.err" || rc=$?
-    fi
-    printf '%s' "$rc" >"$OUT/$2.$1.rc"
-}
-
-n=0
-for name in $NAMES; do
-    (
-        cd "$FX/$name"
-        command git init -q .
-        command git add -A
-        for impl in $IMPLS; do scan "$impl" "$name"; done
-    ) &
-    n=$((n + 1))
-    [ $((n % BATCH)) -ne 0 ] || wait
-done
-wait
-cd "$REPO_ROOT"
-
-rows() { # impl name -> `category file certainty`, sorted
-    command awk -F '\t' -v r="$FX/$2/" 'index($1, r) == 1 { $1 = substr($1, length(r) + 1) }
-        { print $3 " " $1 " " $5 }' "$OUT/$2.$1.raw" | command sort
-}
-
-test_fixture() {
-    local impl
-    for impl in $IMPLS; do
-        assert_equals "0" "$(command cat "$OUT/$CASE.$impl.rc")" "$CASE ($impl): exits 0"
-        assert_equals "$(command cat "$OUT/$CASE.want")" "$(rows "$impl" "$CASE")" "$CASE ($impl): exact row set"
-        assert_equals "" "$(command cat "$OUT/$CASE.$impl.err")" "$CASE ($impl): nothing on stderr"
-    done
-    [ "$IMPLS" = sh ] ||
-        assert_equals "$(command cat "$OUT/$CASE.sh.raw")" "$(command cat "$OUT/$CASE.py.raw")" "$CASE: runtimes emit identical bytes"
-}
-
-# A suite that tested only the fallback must not read as a full pass.
-test_python_half_ran() {
-    if [ "$IMPLS" = sh ]; then
-        skip_test "no python3 >= 3.11: patterns.py and runtime parity were not tested"
-        return
-    fi
-    assert_equals "sh py" "$IMPLS" "both runtimes ran"
-}
+scan_all
 
 test_evidence_is_actionable() {
     local raw entry
@@ -784,6 +692,12 @@ test_evidence_is_actionable() {
     assert_contains "$(command cat "$OUT/ci-check-absent.sh.raw")" "typos runs in the hooks" "a CI gap names the tool"
     for entry in just make npm; do
         assert_contains "$(command cat "$OUT/entry-$entry.sh.raw")" "($entry test)" "$entry test is accepted as the entry point"
+    done
+    # Both rows read `missing-ci-config`, so only the evidence tells the gaps apart.
+    for entry in no-lint-too-deep reusable-remote; do
+        raw="$(command cat "$OUT/ci-$entry.sh.raw")"
+        assert_contains "$raw" "CI runs no lint" "ci-$entry: the lint gap is named"
+        assert_contains "$raw" "CI has no security stage" "ci-$entry: and so is the security gap"
     done
     assert_contains "$(command cat "$OUT/tool-config-name-only.sh.raw")" "dprint is in neither" "a config filename is not a run of the tool"
 }
@@ -837,10 +751,12 @@ test_docs_gaps_are_named() {
 }
 
 test_input_contract() {
-    local impl cmd rc out
+    local impl cmd rc out want
     printf 'diff --git a/x b/x\n' >"$WORKDIR/diff"
     command mkdir "$WORKDIR/notable"
-    command cp "$SK/patterns.sh" "$SK/patterns.py" "$WORKDIR/notable/"
+    command mkdir "$WORKDIR/norules"
+    command cp "$SK"/patterns.* "$SK"/ci*rules.* "$WORKDIR/notable/"
+    command cp "$SK"/patterns.* "$SK/baseline.tsv" "$WORKDIR/norules/"
     for impl in $IMPLS; do
         cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
         [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
@@ -853,6 +769,13 @@ test_input_contract() {
         out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/notable} "$WORKDIR/list" 2>&1)" || rc=$?
         assert_equals "1" "$rc" "$impl: a missing baseline.tsv fails loud"
         assert_contains "$out" "baseline.tsv is missing" "$impl: and says so"
+        rc=0
+        out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/norules} "$WORKDIR/list" 2>"$OUT/norules.err")" || rc=$?
+        assert_equals "1" "$rc" "$impl: a missing rules file fails loud"
+        assert_equals "" "$out" "$impl: before any row is printed"
+        want="ci-hook-rules.sh is missing beside it; refusing a partial scan"
+        [ "$impl" = sh ] || want=ci_hook_rules
+        assert_contains "$(command cat "$OUT/norules.err")" "$want" "$impl: and names it"
     done
 }
 

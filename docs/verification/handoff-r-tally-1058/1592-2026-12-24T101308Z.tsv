@@ -1,0 +1,1 @@
+2026-12-24	1592	266646	152	6	read state/marker/issue, loaded ship-issue, read the review step, one request lost to a cwd drift, recomputed scope, printed the fix delta; frozen at the request that rewrote the scratch scope files
