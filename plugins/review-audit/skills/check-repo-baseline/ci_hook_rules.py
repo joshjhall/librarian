@@ -498,9 +498,11 @@ _GATE_NAME = re.compile(
 )
 # A job for change requests has a base; one for every other event has none.
 _REQUEST = re.compile("(pull|merge)_request|merge_group|CI_MERGE_REQUEST_")
+# A term that also holds with no request: `!= x`, `== null` and what GitHub takes for
+# null, a negation, or a push named beside the request. `!= null` asks for one.
 _NO_REQUEST = re.compile(
-    "!= *[\"']?((pull|merge)_request|merge_group)|(^|[ {])![^=]"
-    "|(^|[^a-z_])push([^a-z_]|$)"
+    """!= *([^n"' ]|n[^u]|["'][^"'])|== *(null|false|0([^0-9]|$)|""|'')"""
+    "|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)"
 )
 _GROUP = re.compile("[(][^()]*[)]")
 _ONLY_REF = re.compile("^only(/refs)?(/[0-9]+)?$")
@@ -548,13 +550,14 @@ class Job:
 
 
 def only_requests(text: str) -> bool:
-    """TEXT, a condition, holds for a change request only: each `||` alternative
-    asks for one. Groups are replaced by their own answer, the innermost first."""
+    """TEXT, a condition, holds for a change request only: each alternative asks for
+    one, whether `||` or the `|` of a pattern parts them. Groups are replaced by their
+    own answer, the innermost first."""
 
     def asks(part: str) -> bool:
         return all(
             any(_REQUEST.search(t) and not _NO_REQUEST.search(t) for t in alt)
-            for alt in (either.split("&&") for either in part.split("||"))
+            for alt in (either.split("&&") for either in re.split("[|]+", part))
         )
 
     while m := _GROUP.search(text):
@@ -573,15 +576,21 @@ def read_start(job: Job, inner: str, value: str) -> None:
         for ref in filter(None, refs):
             job.start("only " + ref, ref)
     elif parts[0] == "rules" and value[:1] not in ("*", "!"):  # not an alias
+        if len(parts) < 3:  # a flow map, or a flow list of them
+            for index, item in enumerate(value.split("}")):
+                if "{" in item:
+                    job.start(f"{inner} {index}", item)
+                    if _NEVER.search(item):
+                        job.never.add(f"{inner} {index}")
+            return
         way = "/".join(parts[:2])
-        if len(parts) > 1 or value:
-            job.start(way, value if len(parts) < 3 or parts[2] == "if" else "")
-        if inner == f"{way}/when" and value == "never":
-            job.never.add(way)
-        if len(parts) == 2 and _NEVER.search(value):
+        job.start(way, value if parts[2] == "if" else "")
+        if parts[2] == "when" and value == "never":
             job.never.add(way)
         # Variables set for one rule may hold the range for that event.
-        job.decides |= len(parts) > 2 and parts[2] == "variables"
+        if parts[2] == "variables":
+            text = " ".join([*parts[3:], value]).lower()
+            job.decides |= bool(_RANGE_WORD.search(text))
 
 
 def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:

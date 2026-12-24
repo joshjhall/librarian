@@ -303,6 +303,14 @@ hook taplo 's/fmt/fmt --check/'
 fixture scope-check-beside-a-rewrite "$SCOPE"
 hook ruff-check 's/^      run: .*/      run: ruff check --fix {staged_files} \&\& ruff format --check {staged_files}/'
 
+fixture scope-check-after-a-redirect ""
+hook taplo '/stage_fixed/d'
+hook taplo 's/fmt/fmt 2>\&1 --check/'
+
+fixture scope-rewrite-before-a-pipe "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: (.*)/      run: \1 | tee --check/'
+
 fixture scope-rewrite-in-a-message ""
 hook ruff-check 's/^      run: .*/      run: ruff check {staged_files} || echo "run ruff format; then commit"/'
 
@@ -560,6 +568,23 @@ command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" "s/^  security:/  security:\\
     if: github.event_name == 'push' || github.event_name == 'pull_request'/"
 
+# Groups, negations and tests that also hold with no pull request.
+n=0
+while IFS=';' read -r want how; do
+    n=$((n + 1))
+    fixture "secret-condition-$n" "${want:+$SECRET}"
+    printf '  leaks:\n    if: %s\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n' "$how" >>"$CI"
+done <<'CASES'
+fires;(x && github.event_name == 'pull_request') || y
+;always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+fires;contains(fromJSON('["push", "pull_request"]'), github.event_name)
+fires;${{ !github.event.pull_request.draft }}
+fires;github.event.pull_request.draft == false
+fires;github.event.pull_request == null
+;github.event.pull_request != null
+;github.event.pull_request.head.repo.full_name == github.repository
+CASES
+
 fixture secret-not-a-pull-request "$SECRET"
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" "s/^  security:/  security:\\
@@ -643,6 +668,12 @@ fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - if: 
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when: always
 |rules:\n    - if: $CI_COMMIT_TAG\n      when: never\n    - if: $CI_MERGE_REQUEST_IID
 |rules:\n    - {if: $CI_COMMIT_TAG, when: never}\n    - if: $CI_MERGE_REQUEST_IID
+|rules:\n    - !reference [.x, rules]\n    - if: $CI_MERGE_REQUEST_IID
+fires|rules: [{if: $CI_MERGE_REQUEST_IID}, {when: always}]
+fires|rules:\n    - if: $CI_MERGE_REQUEST_IID == null
+fires|rules:\n    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event\x7cweb/
+|rules:\n    - if: $X\n      variables: {BASE: main}
+fires|rules:\n    - if: $X\n      variables:\n        LOG_LEVEL: debug
 CASES
 
 # Full history, set for every job at once or taken from another job.

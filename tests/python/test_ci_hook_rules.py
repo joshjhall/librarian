@@ -739,6 +739,19 @@ MR = "if: $CI_PIPELINE_SOURCE == 'merge_request_event'"
         (f"rules:\n    - {MR}\n      when: never\n    - when: always", True),
         (f"rules:\n    - {MR}\n    - !reference [.x, rules]", False),
         ("rules:\n    - if: $X\n      variables: {BASE: main}", False),
+        ("rules:\n    - if: $X\n      variables:\n        BASE_SHA: main", False),
+        ("rules:\n    - if: $X\n      variables: {LOG_LEVEL: debug}", True),
+        (f"rules: [{{{MR}}}]", False),
+        (f"rules: [{{{MR}}}, {{when: always}}]", True),
+        (f"rules: [{{when: never, if: $X}}, {{{MR}}}]", False),
+        ("rules:\n    - if: $CI_MERGE_REQUEST_IID == null", True),
+        ('rules:\n    - if: $CI_MERGE_REQUEST_IID == ""', True),
+        ("rules:\n    - if: $CI_MERGE_REQUEST_IID != null", False),
+        ('rules:\n    - if: $CI_MERGE_REQUEST_IID != ""', False),
+        ('rules:\n    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"', False),
+        ("rules:\n    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event|web/", True),
+        ("rules:\n    - if: $S =~ /^(merge_request_event|merge_group)$/", False),
+        ("rules:\n    - if: $S !~ /merge_request_event/", True),
     ],
 )
 def test_a_gitlab_merge_request_job_always_has_a_base(rule, fires):
@@ -888,6 +901,13 @@ PR = "github.event_name == 'pull_request'"
         ('contains(fromJSON(\'["push", "pull_request"]\'), github.event_name)', True),
         ("${{ !github.event.pull_request.draft }}", True),
         ("github.event_name != 'pull_request'", True),
+        ("github.event.pull_request", False),
+        ("github.event.pull_request != null", False),
+        ("github.event.pull_request == null", True),
+        ("github.event.pull_request.draft == false", True),
+        ("github.event.pull_request.head.repo.fork != true", True),
+        ("github.event.pull_request.head.repo.full_name == github.repository", False),
+        (f"{PR} && github.event.pull_request.draft == false", False),
     ],
 )
 def test_a_job_that_only_pull_requests_start_always_has_a_base(condition, fires):
