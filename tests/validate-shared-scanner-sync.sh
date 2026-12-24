@@ -533,17 +533,17 @@ test_label_for_disambiguates_the_pairs() {
 # never fire. Both are silent — no error, no empty output, just weaker findings
 # — which is why they need a structural assertion rather than a behavioral one.
 #
-# Asserted on BOTH copies of the region and against BOTH runtimes' tables, NOT
-# copy-vs-copy: a defect present in both passes an equality check by
-# construction ([[parity-gate-hides-shared-defect]]). The awk half is checked by
-# its `if (lang == "xx")` arms and the Python half by its dict keys, so the two
-# spellings of the same table are each held to the segmenter set independently.
+# This holds the two awk halves to it, by their `if (lang == "xx")` arms. Each
+# copy is checked against the segmenter set, NOT copy-vs-copy: a defect present
+# in both passes an equality check by construction
+# ([[parity-gate-hides-shared-defect]]). The Python halves are held to the same
+# set, in both directions, by tests/python/test_loc_engine.py (#1410).
 #
 # The segmenter set is read from EXT_LANG's VALUES (the language keys), not its
 # keys (the extensions): `ts`/`tsx`/`mjs` all map to `js`, and it is the mapped
 # language the shape table is keyed by.
 test_split_shape_covers_every_segmenter_language() {
-    local file label langs lang body found
+    local file label langs lang body
 
     # The language set, derived from the shared loc-tables-py region rather than
     # hardcoded — a list retyped here would be a third copy of the same fact and
@@ -563,18 +563,6 @@ test_split_shape_covers_every_segmenter_language() {
     [ "$count" -ge 6 ] && enough="yes"
     assert_equals "yes" "$enough" "EXT_LANG yields the full language set (>= 6, got ${count})"
 
-    # --- Python halves: every segmenter language is a SPLIT_SHAPE key --------
-    for file in "$DECOMP_PATTERNS_PY" "$SIZING_PY"; do
-        label="$(label_for_multi "$file")"
-        body="$(extract_shared_multi "$file" split-shape-py)"
-        assert_not_empty "$body" "${label}: split-shape-py region is non-empty"
-
-        for lang in $langs; do
-            assert_contains "$body" "\"${lang}\":" \
-                "${label}: SPLIT_SHAPE has a ${lang} arm (segmenter exists for it)"
-        done
-    done
-
     # --- awk halves: every segmenter language has an `if (lang == ...)` arm --
     for file in "$DECOMP_PATTERNS" "$SIZING"; do
         label="$(label_for_multi "$file")"
@@ -584,23 +572,6 @@ test_split_shape_covers_every_segmenter_language() {
         for lang in $langs; do
             assert_contains "$body" "lang == \"${lang}\"" \
                 "${label}: awk split_shape has a ${lang} arm (segmenter exists for it)"
-        done
-    done
-
-    # --- the converse: no shape for a language nothing segments -------------
-    # Dead advice, and the direction a hand-added arm drifts. Read the Python
-    # table's keys back out and require each to be in the segmenter set.
-    for file in "$DECOMP_PATTERNS_PY" "$SIZING_PY"; do
-        label="$(label_for_multi "$file")"
-        for lang in $(extract_shared_multi "$file" split-shape-py |
-            command sed -n '/^SPLIT_SHAPE = {/,/^}/p' |
-            command sed -n 's/^[[:space:]]*"\([^"]*\)":.*$/\1/p'); do
-            found="no"
-            for l2 in $langs; do
-                [ "$lang" = "$l2" ] && found="yes"
-            done
-            assert_equals "yes" "$found" \
-                "${label}: SPLIT_SHAPE key ${lang} is a language some segmenter produces"
         done
     done
 }
@@ -935,7 +906,7 @@ run_fragment_test test_detector_fires_on_py_region_drift "Drift detector fires a
 run_fragment_test test_detector_fires_on_loc_region_drift "Drift detector fires across the LOC-engine pair (#695)"
 run_fragment_test test_detector_fires_on_segmenter_region_drift "Drift detector fires across the unit-segmenter pair (#695)"
 run_fragment_test test_detector_fires_on_split_shape_region_drift "Drift detector fires across the split-shape awk pair (#725)"
-run_test test_split_shape_covers_every_segmenter_language "Split-shape keys and segmenter languages are the same set (#725)"
+run_test test_split_shape_covers_every_segmenter_language "Both awk split_shape copies cover every segmenter language (#725)"
 run_fragment_test test_detector_fires_on_bash_region_drift "Drift detector fires across the bash-source regions: prose classification, lang table, attribute readers (#724, #844, #1623)"
 run_fragment_test test_detector_fires_on_python_primary_drift "Drift detector fires across every region of the Python-primary pair (#730)"
 run_test test_live_comparison_respects_indentation_by_language "Live comparison: Python indent drift fails, shell nesting depth passes (#1619)"

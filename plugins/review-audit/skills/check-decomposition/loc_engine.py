@@ -452,7 +452,8 @@ EXT_LANG = {
 # Keyed by the same language keys the segmenters use (EXT_LANG's values), so
 # advice and measurement can never disagree about what a file IS. That invariant
 # is asserted structurally: a language with a segmenter and no shape, or a shape
-# for a language nothing segments, fails tests/validate-shared-scanner-sync.sh.
+# for a language nothing segments, fails tests/python/test_loc_engine.py. The awk
+# copies are held to it by tests/validate-shared-scanner-sync.sh.
 # It is what makes adding a language (#726 TypeScript, #727 Rust/Go, #728 Swift)
 # a one-table edit rather than two that must be remembered together.
 #

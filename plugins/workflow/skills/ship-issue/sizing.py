@@ -195,7 +195,8 @@ def thresholds_for(lang: str) -> tuple[int, int]:
 # direction #725's unified split shape and #729's bundle guidance move toward).
 # At that moment the two lenses would have named the same heading differently —
 # which is the bug this unification pre-empts. The reachable half (md_slug's own
-# slugging rules) IS fixtured, in tests/validate-python-ports.sh.
+# slugging rules) IS fixtured: this copy in tests/python/test_loc_engine.py, the
+# awk copy in tests/validate-python-ports.sh.
 def decline_reason(path: str, lines: list[str], m: dict) -> str:
     """WHY a long file was not flagged as splittable.
 

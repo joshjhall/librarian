@@ -180,9 +180,9 @@ plugins/workflow/skills/ship-issue/sizing.py"
 #
 # The third category, and the one that makes the completeness rule honest rather
 # than merely strict. These files have NO CLI: they are imported by a scanner
-# that IS driven above (sizing.py imports loc_engine/prose_spec; so does
-# check-decomposition's patterns.py). Their lines execute under `coverage run`
-# through that importer, so they are genuinely measured — verified, not assumed:
+# that IS driven above (okf-migrate's migrate.py imports transforms.py). Their
+# lines execute under `coverage run` through that importer, so they are
+# genuinely measured — verified, not assumed:
 # each reports 50-97% line-rate in coverage.xml.
 #
 # They are listed rather than exempted by a path pattern because the completeness
@@ -194,21 +194,17 @@ plugins/workflow/skills/ship-issue/sizing.py"
 # measure the module through an entry point nothing in production uses, reporting
 # coverage of a path no caller takes.
 #
+# A module with a tests/python/ module leaves this list: pytest-cov measures it.
+#
 # Adding a library module? List it here AND make sure a driven tool imports it.
 # The gate checks both — an entry nothing imports fails as surely as an undriven
 # scanner, because a module no importer reaches is measured by nothing.
 #
 # shellcheck disable=SC2034  # read by tests/validate-coverage-corpus.sh
 IMPORTED_MODULES="\
-plugins/review-audit/skills/check-decomposition/loc_attributes.py
-plugins/review-audit/skills/check-decomposition/loc_engine.py
-plugins/review-audit/skills/check-decomposition/prose_spec.py
 plugins/review-audit/skills/check-okf-conformance/bundle_graph.py
 plugins/review-audit/skills/okf-migrate/moves.py
-plugins/review-audit/skills/okf-migrate/transforms.py
-plugins/workflow/skills/ship-issue/loc_attributes.py
-plugins/workflow/skills/ship-issue/loc_engine.py
-plugins/workflow/skills/ship-issue/prose_spec.py"
+plugins/review-audit/skills/okf-migrate/transforms.py"
 
 # --- Synthetic corpus lifecycle ---------------------------------------------
 WORKDIR="$(mktemp -d)"
