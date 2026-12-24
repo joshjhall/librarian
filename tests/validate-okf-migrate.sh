@@ -133,6 +133,7 @@ run_fragment_test test_apply_writes_only_planned_paths "apply touches only paths
 run_fragment_test test_multiple_edits_to_one_file_keep_their_order "two transforms on ONE file apply highest-line-first — no shifted or lost lines"
 run_fragment_test test_symlinked_concept_is_never_written_through "a .md symlink is never written through — apply stays inside the bundle root (AC7)"
 run_fragment_test test_dots_after_a_missing_directory_are_refused "a .. after a missing directory is refused before anything is written, for a move and for a write"
+run_fragment_test test_dots_in_the_root_itself_are_allowed "a .. in the bundle root itself is accepted — only one below the root is refused"
 run_fragment_test test_hidden_directories_are_not_part_of_the_bundle "a hidden directory under the bundle root is not part of the bundle, in both runtimes"
 run_fragment_test test_plan_only_transform_refuses_apply "a plan-only transform renders in plan and REFUSES apply at exit 2"
 run_fragment_test test_plan_only_transforms_are_visible_in_check "both plan-only transforms are NAMED in check output, never silently omitted"

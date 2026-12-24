@@ -284,7 +284,7 @@ test_dots_after_a_missing_directory_are_refused() {
             fi
         fi
         root="$(move_fixture)"
-        before="$(tree_digest "$root")"
+        before="$(tree_digest "${root%/*}")"
         rc=0
         out="$(PATTERNS_FORCE_BASH=1 OKF_BUNDLE_ROOT="$root" \
             OKF_MIGRATE_CONFIG_DIR="$cfg" OKF_PINNED_VERSION="0.2" \
@@ -292,8 +292,23 @@ test_dots_after_a_missing_directory_are_refused() {
             --confirm --allow-dirty 2>&1)" || rc=$?
         assert_exit 2 "$rc" "$guard guard: a .. after a missing directory is refused"
         assert_contains "$out" 'holds a `..`' "$guard guard: the refusal names the reason"
-        assert_equals "$before" "$(tree_digest "$root")" "$guard guard: nothing was written"
+        # The escape lands BESIDE the root, so the parent is what must not change.
+        # The digest lists files only; the directory gets its own check.
+        assert_equals "$before" "$(tree_digest "${root%/*}")" \
+            "$guard guard: nothing was written, inside the bundle or beside it"
+        assert_true "[ ! -e '${root%/*}/escaped' ]" \
+            "$guard guard: the directory outside the bundle was not created"
     done
+}
+
+test_dots_in_the_root_itself_are_allowed() {
+    local root
+    # The caller chose the root, so only a `..` BELOW it is refused. A move
+    # reaches both guards: the destination check and the written-file check.
+    root="$(move_fixture)"
+    run_moves apply "$root/../memory" --transform move-concept --confirm --allow-dirty
+    assert_exit 0 "$OKF_RC" "a .. in the bundle root itself is not refused"
+    assert_file_exists "$root/golem/golem-thing.md" "the move was applied"
 }
 
 test_hidden_directories_are_not_part_of_the_bundle() {
