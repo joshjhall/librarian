@@ -87,6 +87,8 @@ Silence on these is **not** a pass. Say so in the report when they matter:
   necessity
 - whether a job left out of the merge gate's `needs` is informational or forgotten,
   and which results the gate accepts as success
+- whether a check that may fail is meant to be informational: `allow_failure` on a
+  GitLab job, `continue-on-error` on a GitHub job or step
 - a tool with no checked row in `baseline.tsv`. The guard, scoping and version
   rules read only the tools that table names
 - whether the host has the runner (`uvx`, `npx`) that a hook entry calls

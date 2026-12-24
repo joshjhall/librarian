@@ -219,9 +219,9 @@ _ONLY_ABSENT = re.compile(r"^! *(command +-v|which|type|hash) +[^;&|]*$")
 _SCRIPT = re.compile(
     r"((^|[ ;&|(!])(test|\[\[?) +(! +)?-[efrsx]"
     r"|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash))"
-    r""" +["']?([.]/)?([A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs))"""
+    r""" +["']?([.]/)?([A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs))(?![A-Za-z0-9_./-])"""
 )
-_CHECK_ONLY = re.compile(r"--(check|diff|dry-run)")
+_CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
 STAGES = "pre-commit commit-msg pre-push".split()
 TOOLCHAINS = {"cargo": "Cargo.toml", "go": "go.mod", "swift": "Package.swift"}
@@ -458,13 +458,14 @@ _GITLEAKS_FLAGS = (
 )
 _GITLEAKS = re.compile(
     f"(^|[ ;&|(/])gitleaks +{_GITLEAKS_FLAGS}"
-    "(detect|git|dir|directory|file|protect)( |$)"
+    "(detect|git|dir|directory|file|protect)([ ;&|)]|$)"
 )
 _TREE_ONLY = re.compile(
-    f"gitleaks +{_GITLEAKS_FLAGS}(dir|directory|file|protect)( |$)|--no-git|--staged"
+    f"gitleaks +{_GITLEAKS_FLAGS}(dir|directory|file|protect)([ ;&|)]|$)"
+    "|--no-git|--staged"
 )
 _LAST_COMMIT = re.compile(
-    r"""HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["']?-(n *)?1(["' ]|$)"""
+    r"""HEAD~1?([^0-9~]|$)|HEAD\^|--log-opts[= ]["']?-(n *)?1(["' ]|$)"""
 )
 # A commit range (`base..HEAD`), and not a path through `../`.
 _RANGE = re.compile(r"""([^ /.="']|[^ =]["'])[.][.]([^/]|$)|=["']?[.][.][^/ ."']""")
@@ -483,8 +484,12 @@ _RANGE_WORD = re.compile(
     "|ref|range|commits?|event|log-opts)([^a-z]|$)"
 )
 _GATE_NAME = re.compile(
-    "^gate$|(merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass)|required-checks"
+    "^gate$|(^|[^a-z])((merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass(ed)?)"
+    "|required-checks)([^a-z]|$)"
 )
+# A job for change requests has a base; one for every other event has none.
+_REQUEST = re.compile("(pull|merge)_request")
+_NO_REQUEST = re.compile("!= *[\"']?(pull|merge)_request")
 # Matched in lower case: GitHub reads function names in any.
 _NEEDS_RESULT = re.compile(r"needs[^ ]*result|tojson *[(] *needs *[)]")
 _ALWAYS = re.compile(r"always *[(] *[)]")
@@ -540,7 +545,9 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
             _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
         )
         if inner == "if" or inner.split("/")[0] in ("rules", "only"):
-            job.decides |= "pull_request" in value or "merge_request" in value
+            job.decides |= bool(
+                _REQUEST.search(value) and not _NO_REQUEST.search(value)
+            )
         if inner.endswith("uses"):
             job.checkout |= "/checkout@" in value
             job.action |= "/gitleaks-action" in value

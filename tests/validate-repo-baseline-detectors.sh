@@ -773,7 +773,7 @@ test_input_contract() {
         out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/norules} "$WORKDIR/list" 2>"$OUT/norules.err")" || rc=$?
         assert_equals "1" "$rc" "$impl: a missing rules file fails loud"
         assert_equals "" "$out" "$impl: before any row is printed"
-        want=ci-hook-rules.sh
+        want="ci-hook-rules.sh is missing beside it; refusing a partial scan"
         [ "$impl" = sh ] || want=ci_hook_rules
         assert_contains "$(command cat "$OUT/norules.err")" "$want" "$impl: and names it"
     done

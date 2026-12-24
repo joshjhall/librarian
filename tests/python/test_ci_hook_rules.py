@@ -201,6 +201,31 @@ def test_a_fetched_tool_needs_scoping_but_no_guard(runner):
     assert "no glob: for: shfmt" in only(scan_hook(text))[1]
 
 
+@pytest.mark.parametrize(
+    ("flag", "fires"),
+    [("--check", False), ("--diff", False), ("--diff-filter=d", True)],
+)
+def test_a_formatter_in_check_mode_changes_nothing(flag, fires):
+    text = HOOK.replace("      stage_fixed: true\n", "")
+    text = text.replace("shfmt -w", f"shfmt {flag} -w")
+    assert ["stage_fixed" in row[2] for row in scan_hook(text)] == [True] * fires
+
+
+@pytest.mark.parametrize(
+    ("probe", "found"),
+    [
+        ("test ! -f app.js", ["app.js"]),
+        ("test ! -f app.json", []),
+        ("test ! -f app.js.bak", []),
+        ("test ! -f app.js/x", []),
+        ("[ -f a.sh ];test -f 'b.py'", ["a.sh", "b.py"]),
+        ("test -f a.sh;test -f b.sh", ["a.sh", "b.sh"]),
+    ],
+)
+def test_a_script_test_names_the_whole_path(probe, found):
+    assert [m.group(8) for m in rules._SCRIPT.finditer(probe)] == found
+
+
 def test_every_run_in_a_flow_list_is_read():
     block = '      skip:\n        - run: "! command -v shfmt"\n'
     assert block in HOOK
@@ -493,6 +518,7 @@ def test_ruffs_own_required_version_is_a_pin():
         ("uses: a/b", "1 action(s) not pinned"),
         (f"uses: a/b@{SHA[:7]} # v4.2.0", "1 action(s) not pinned"),
         (f"uses: a/b@{SHA}", "no version comment"),
+        (f"uses: a/b@{SHA} # checkout action", "no version comment"),
         ("uses: docker://alpine", "no exact version tag"),
         ("uses: docker://alpine:3.20.1", None),
     ],
@@ -537,10 +563,18 @@ def test_a_merge_gate_needs_all_three_parts(drop, lacks):
     [
         *(
             (n, True)
-            for n in ("gate", "pr_gate", "all-green", "ci-ok", "required-checks")
+            for n in (
+                "gate",
+                "pr_gate",
+                "all-green",
+                "ci-ok",
+                "ci-passed",
+                "required-checks",
+            )
         ),
         ("done", True),  # known by its needs and always(), not by its name
         ("deploy", False),
+        ("ci-gateway", False),
     ],
 )
 def test_a_near_gate_is_known_by_name_or_shape(name, near):
@@ -591,6 +625,10 @@ jobs:
         ),
         ("push", "0", "gitleaks git --log-opts=HEAD^..HEAD", "only the last commit"),
         ("push", "0", "gitleaks git --log-opts='HEAD~ HEAD'", "only the last commit"),
+        ("push", "0", "gitleaks git --log-opts=HEAD~..HEAD", "only the last commit"),
+        ("push", "0", "gitleaks git --log-opts=HEAD~~..HEAD", "no full-history"),
+        ("push", "0", "gitleaks dir; true", "reads files and no commits"),
+        ("push", "1", "x=$(gitleaks detect)", "is shallow"),
         ("push", "0", 'gitleaks git --log-opts="-n 1"', "only the last commit"),
         ("push", "0", "gitleaks git --log-opts=a..HEAD || true", "no full-history"),
         ("push", "0", "[ -n $BASE ] || BASE=x; gitleaks git --log-opts=$BASE..", None),
@@ -647,6 +685,7 @@ def test_a_scan_is_read_across_continued_lines():
     [
         ("rules:\n    - if: $CI_PIPELINE_SOURCE == 'merge_request_event'", False),
         ("only: [merge_requests]", False),
+        ("rules:\n    - if: $CI_PIPELINE_SOURCE != 'merge_request_event'", True),
         ("only: [main]", True),
     ],
 )
@@ -820,6 +859,23 @@ def test_a_gitlab_job_may_set_or_inherit_its_depth(extra, fires):
         ("run: echo don't scan; gitleaks detect", False),
         ('run: echo "a; b" && gitleaks detect', False),
         ("name: security scan", False),
+        *(
+            (f"run: {tool}", False)
+            for tool in (
+                "cargo deny check",
+                "cargo-audit",
+                "npm audit",
+                "pnpm audit",
+                "yarn  audit",
+                "semgrep ci",
+                "codeql database create",
+                "pip-audit",
+                "govulncheck ./...",
+                "secret_scanning",
+                "secret-detection",
+            )
+        ),
+        ("run: cargo build", True),
         ("- template: Jobs/SAST.gitlab-ci.yml", False),
         ("- template: Jobs/Secret-Detection.gitlab-ci.yml", False),
         ("- template: Jobs/Dependency-Scanning.gitlab-ci.yml", False),

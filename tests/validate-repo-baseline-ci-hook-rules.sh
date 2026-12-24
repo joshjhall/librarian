@@ -130,6 +130,17 @@ for how in '! test -f ./tests/run.sh' "[[ ! -e 'tests/run.sh' ]]" '! command -v 
       run:#"
 done
 
+# Two tests with nothing but `;` between them: the second one is read too.
+fixture guard-second-script "$GUARD"
+hook tests 's/^      run:/      skip: [{run: "test -f x.sh;test -f tests\/run.sh"}]\
+      run:/'
+
+# The path tested is not the tracked file whose name it starts with.
+fixture guard-longer-path ""
+printf 'x\n' >app.js
+hook tests 's/^      run:/      skip: [{run: "test ! -f app.json || test ! -f app.js\/x"}]\
+      run:/'
+
 # A script that is run to decide is not tested for presence.
 fixture guard-condition-script ""
 hook tests 's/^      run:/      skip: [{run: "bash -e tests\/run.sh --docs-only"}]\
@@ -224,6 +235,10 @@ unguard ruff-check
 hook ruff-check '/glob:/d'
 hook ruff-check 's/run: ruff/run: uvx ruff@0.16.10/'
 
+fixture scope-diff-filter "$SCOPE"
+hook shfmt '/stage_fixed/d'
+hook shfmt 's/^      run: .*/      run: git diff --cached --diff-filter=d --name-only | xargs shfmt -w/'
+
 fixture scope-git-add ""
 hook shfmt '/stage_fixed/d'
 hook shfmt 's/^(      run: .*)/\1 \&\& git add {staged_files}/'
@@ -292,6 +307,9 @@ job lint 's/@[0-9a-f]+ # .*/@v7/'
 
 fixture pin-no-comment "$PIN"
 job lint 's/ # v7.*//'
+
+fixture pin-comment-names-no-version "$PIN"
+job lint 's/ # v7.*/ # checkout action/'
 
 fixture pin-short-sha "$PIN"
 job lint 's/@3d3c42e[0-9a-f]+/@3d3c42e/'
@@ -374,6 +392,10 @@ for how in gate pr_gate all-green ci-ok required-checks; do
     job merge-gate '/needs: \[|always/d'
     edit "$CI" 's/RESULTS: .*/RESULTS: ok/' "s/^  merge-gate:/  $how:/"
 done
+
+fixture gate-name-gateway "$GATE"
+job merge-gate '/needs: \[|always/d'
+edit "$CI" 's/RESULTS: .*/RESULTS: ok/' "s/^  merge-gate:/  ci-gateway:/"
 
 fixture gate-known-by-shape "$GATE"
 edit "$CI" 's/RESULTS: .*/RESULTS: ok/' 's/^  merge-gate:/  done:/'
@@ -477,6 +499,11 @@ command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" "s/^  security:/  security:\\
     if: github.event_name == 'pull_request'/"
 
+fixture secret-not-a-pull-request "$SECRET"
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+edit "$CI" "s/^  security:/  security:\\
+    if: github.event_name != 'pull_request'/"
+
 fixture secret-action "$SECRET"
 printf '  leaks:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n      - uses: gitleaks/gitleaks-action@%s # v2.3.9\n' "$SHA" "$SHA" >>"$CI"
 
@@ -499,6 +526,9 @@ while IFS='|' read -r want how; do
     fixture "secret-range-form-$n" "${want:+$SECRET}"
     printf '  leaks:\n    steps:\n      - run: %s\n' "$how" >>"$CI"
 done <<'CASES'
+fires|gitleaks git --log-opts=HEAD~..HEAD
+fires|gitleaks dir; true
+|gitleaks git --log-opts=HEAD~~..HEAD || test $BASE
 fires|gitleaks git --log-opts=main...HEAD
 fires|gitleaks git --log-opts=..HEAD
 fires|gitleaks git --log-opts=main..
@@ -573,6 +603,20 @@ command cp "$FX/security-absent/$CI" "$CI"
 without gitleaks bin/install-tools.sh
 printf "      - run: echo 'a; b' && trivy fs .\n" >>"$CI"
 
+n=0
+while IFS= read -r how; do
+    n=$((n + 1))
+    fixture "security-tool-$n" "missing-ci-check $CI MEDIUM"
+    command cp "$FX/security-absent/$CI" "$CI"
+    without gitleaks bin/install-tools.sh
+    printf '      - run: %s\n' "$how" >>"$CI"
+done <<'CASES'
+cargo deny check
+cargo-audit
+pnpm  audit --prod
+x || secret_scanning
+CASES
+
 for how in SAST Secret-Detection Dependency-Scanning Container-Scanning DAST; do
     gitlab_fixture "security-gitlab-$how" "missing-ci-check .gitlab-ci.yml MEDIUM"
     edit .gitlab-ci.yml 's/(security|gitleaks|secret)/other/g'
@@ -628,6 +672,11 @@ secret-no-choice-of-range|no full-history branch
 secret-step-name|no full-history branch
 gate-name-pr_gate|looks like the merge gate but lacks needs, if: always()
 gate-name-ci-ok|looks like the merge gate but lacks needs, if: always()
+gate-name-gateway|pull-request jobs and no merge gate
+pin-comment-names-no-version|no version comment
+scope-diff-filter|no stage_fixed: true for: shfmt
+secret-range-form-1|it reads only the last commit
+secret-range-form-2|it reads files and no commits
 gate-known-by-shape|looks like the merge gate but lacks a check of every needs result
 secret-every-cause|no base; it reads files and no commits; it reads only the last commit; the checkout is shallow.
 secret-action|the checkout is shallow

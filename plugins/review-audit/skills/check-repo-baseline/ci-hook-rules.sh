@@ -181,9 +181,14 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             }
             rest = text
             # A script whose presence is tested; one that is run instead decides by itself.
-            while (match(rest, /((^|[ ;&|(!])(test|\[\[?) +(! +)?-[efrsx]|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash)) +["\047]?[A-Za-z0-9_.\/-]+[.](sh|bash|py|js|mjs)/)) {
+            while (match(rest, /((^|[ ;&|(!])(test|\[\[?) +(! +)?-[efrsx]|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash)) +["\047]?[A-Za-z0-9_.\/-]+[.](sh|bash|py|js|mjs)([^A-Za-z0-9_.\/-]|$)/)) {
                 name = substr(rest, RSTART, RLENGTH)
                 rest = substr(rest, RSTART + RLENGTH)
+                # Give back the character that ended the name: it may start the next test.
+                if (name ~ /[^A-Za-z0-9_.\/-]$/) {
+                    rest = substr(name, length(name)) rest
+                    name = substr(name, 1, length(name) - 1)
+                }
                 sub(/.*[ "\047]/, "", name)
                 sub(/^[.]\//, "", name)
                 if (name in tracked) return 1
@@ -249,7 +254,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
                         if (!invokes(rval[i], rx[t])) continue
                         used = 1
                         if (invokes(unfetched(rval[i]), rx[t])) on_host = 1
-                        if (fix[t] != "-" && rval[i] ~ fix[t] && rval[i] !~ /--(check|diff|dry-run)/) fixes = 1
+                        if (fix[t] != "-" && rval[i] ~ fix[t] && rval[i] !~ /--(check|diff|dry-run)([ =;&|)]|$)/) fixes = 1
                     }
                     if (!used) continue
                     if (on_host && !guarded) note("unguarded", tool[t])
@@ -412,7 +417,7 @@ EOT
             if (!(name in line)) { line[name] = number; jobs[++nj] = name }
             head = inner
             sub(/\/.*/, "", head)
-            if (name ~ /^gate$|(merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass)|required-checks/) named[name] = 1
+            if (name ~ /^gate$|(^|[^a-z])((merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass(ed)?)|required-checks)([^a-z]|$)/) named[name] = 1
             if (inner ~ /(^|\/)name$/) return # a label, whatever command it quotes
             if (head == "needs") needs[name] = 1
             if (inner == "if" && tolower(value) ~ /always *[(] *[)]/) always[name] = 1
@@ -421,7 +426,7 @@ EOT
             gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|"\047]([^;&|"\047]|"[^"]*"|\047[^\047]*\047)*|$)/, " ", choice)
             if (choice ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/ &&
                 tolower(choice) ~ /(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha|ref|range|commits?|event|log-opts)([^a-z]|$)/) decides[name] = 1
-            if ((inner == "if" || head == "rules" || head == "only") && value ~ /pull_request|merge_request/) decides[name] = 1
+            if ((inner == "if" || head == "rules" || head == "only") && value ~ /(pull|merge)_request/ && value !~ /!= *["\047]?(pull|merge)_request/) decides[name] = 1
             if (inner ~ /uses$/) {
                 if (index(value, "/checkout@")) checkout[name] = 1
                 if (index(value, "/gitleaks-action")) action[name] = 1
@@ -430,11 +435,11 @@ EOT
                 index(value, "--unshallow") || inner == "extends" || (inner == "variables/GIT_DEPTH" && value == "0") ||
                 (inner == "variables" && value ~ /GIT_DEPTH: *["\047]?0/)) deep[name] = 1
             run = unsaid(value)
-            if (run ~ ("(^|[ ;&|(/])gitleaks +" flags "(detect|git|dir|directory|file|protect)( |$)")) {
+            if (run ~ ("(^|[ ;&|(/])gitleaks +" flags "(detect|git|dir|directory|file|protect)([ ;&|)]|$)")) {
                 scans[name]++
-                if (run ~ ("gitleaks +" flags "(dir|directory|file|protect)( |$)|--no-git|--staged")) tree[name]++
+                if (run ~ ("gitleaks +" flags "(dir|directory|file|protect)([ ;&|)]|$)|--no-git|--staged")) tree[name]++
                 else if (run ~ /([^ \/.="\047]|[^ =]["\047])[.][.]([^\/]|$)|=["\047]?[.][.][^\/ ."\047]/) ranged[name]++
-                if (run ~ /HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["\047]?-(n *)?1(["\047 ]|$)/) newest[name] = 1
+                if (run ~ /HEAD~1?([^0-9~]|$)|HEAD\^|--log-opts[= ]["\047]?-(n *)?1(["\047 ]|$)/) newest[name] = 1
             }
         }
         function triggers(event) {
