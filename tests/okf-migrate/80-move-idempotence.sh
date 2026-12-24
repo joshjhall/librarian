@@ -133,3 +133,22 @@ test_an_unconfigured_index_md_routes_nothing_outside_its_directory() {
         assert_file_exists "$root/s.md" "$driver: golem/index.md does not route s.md"
     done
 }
+
+test_a_dash_leading_concept_already_listed_is_not_listed_twice() {
+    # The destination index already names -t.md, so the move adds no second line.
+    local driver drivers="run_sh" root cfg
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.dash.$$"
+    write_taxonomy "$cfg" "file:-t.md = golem"
+    for driver in $drivers; do
+        root="$(fresh_bundle "$WORKDIR")"
+        write_concept "$root" "golem/index.md" '- [T](-t.md) - h'
+        write_concept "$root" "-t.md" 'x'
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        assert_file_exists "$root/golem/-t.md" "$driver: the concept moves"
+        assert_equals "1" "$(command grep -cF -e '(-t.md)' "$root/golem/index.md")" \
+            "$driver: golem/index.md lists it once"
+    done
+}
