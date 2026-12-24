@@ -152,3 +152,24 @@ test_a_dash_leading_concept_already_listed_is_not_listed_twice() {
             "$driver: golem/index.md lists it once"
     done
 }
+
+test_two_concepts_never_share_a_dash_leading_destination() {
+    # Both x/t.md and y/t.md resolve to -d/t.md, and neither is there at plan
+    # time, so only the planned-destinations check stops the second overwriting it.
+    local driver drivers="run_sh" root cfg
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.collide.$$"
+    write_taxonomy "$cfg" "file:t.md = -d"
+    for driver in $drivers; do
+        root="$(fresh_bundle "$WORKDIR")"
+        write_concept "$root" "x/t.md" 'from x'
+        write_concept "$root" "y/t.md" 'from y'
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        assert_equals "from x" "$(command cat "$root/-d/t.md" 2>/dev/null)" \
+            "$driver: the first concept takes the destination"
+        assert_equals "from y" "$(command cat "$root/y/t.md" 2>/dev/null)" \
+            "$driver: the second stays where it was"
+    done
+}

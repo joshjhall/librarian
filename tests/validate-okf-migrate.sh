@@ -180,6 +180,7 @@ run_fragment_test test_an_unlisted_concept_is_not_held "a concept its directory 
 run_fragment_test test_a_placed_concept_stays_without_index_md_configured "a placed concept stays put when index_names omits index.md (#1725)"
 run_fragment_test test_an_unconfigured_index_md_routes_nothing_outside_its_directory "an index.md index_names omits routes no concept outside its directory (#1725)"
 run_fragment_test test_a_dash_leading_concept_already_listed_is_not_listed_twice "a dash-leading concept its new index already names is not listed twice (#1725)"
+run_fragment_test test_two_concepts_never_share_a_dash_leading_destination "two concepts never land on one dash-leading destination (#1725)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"
