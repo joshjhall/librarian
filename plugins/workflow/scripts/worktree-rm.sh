@@ -533,6 +533,22 @@ EOF
     return 1
 }
 
+# worktree_has_submodules <path> — 0 when git would refuse to move that worktree for
+# its submodules. Git's own rule, measured on 2.56.1: anything in the worktree's
+# modules/ dir (`git submodule deinit` does not empty it), or a gitlink with a
+# repository in it. A submodule that was never initialized does not stop a move.
+worktree_has_submodules() {
+    local gitdir entry
+    gitdir="$(command git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+    [ -z "$(command ls -A "$gitdir/modules" 2>/dev/null)" ] || return 0
+    while IFS= read -r -d '' entry; do
+        case "$entry" in
+            "160000 "*) [ ! -e "$1/${entry#*$'\t'}/.git" ] || return 0 ;;
+        esac
+    done < <(command git -C "$1" ls-files -s -z 2>/dev/null)
+    return 1
+}
+
 root="$(repo_root)"
 cd "$root"
 if [ "$wt_mode" = "issue" ]; then
@@ -599,6 +615,19 @@ if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; the
                 command echo "  Nothing was removed. If it is gone for good, drop the registration, then re-run:"
                 command printf '%s' "$unlock"
                 command printf '    git -C %q worktree prune\n' "$root"
+            } >&2
+            exit 1
+        fi
+        if worktree_has_submodules "$elsewhere"; then
+            # Not `mv` + `git worktree repair`: that breaks the submodules' relative git
+            # links, and a teardown could then no longer see uncommitted work in them.
+            {
+                command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
+                command echo "  Nothing was removed. It has submodules, so git cannot move it. Check it for work to"
+                command echo "  keep, unpushed submodule commits included, then remove it there and re-run:"
+                command printf '    git -C %q status\n' "$elsewhere"
+                command printf '%s' "$unlock"
+                command printf '    git -C %q worktree remove --force %q\n' "$root" "$elsewhere"
             } >&2
             exit 1
         fi

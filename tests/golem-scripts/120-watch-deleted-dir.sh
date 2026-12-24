@@ -144,6 +144,25 @@ test_mode_check_once_exits_2_when_it_cannot_list() {
     done
 }
 
+# The same for the owner CLI, which reads the list through a pipe: the failure must
+# survive it. config.sh is what golem-owner.sh sources, so the override goes there.
+test_owner_list_exits_2_when_it_cannot_list() {
+    local sb copy listing want rc
+    new_sandbox sb || return 1
+    copy="$(command mktemp -d "$WORKDIR/ddw.XXXXXX")" || return 1
+    command cp -R "$SCRIPTS" "$copy/scripts"
+    for listing in works:0 fails:2; do
+        want="${listing#*:}"
+        [ "$want" = 0 ] || command printf 'golem_list_sessions() { return 1; }\n' >>"$copy/scripts/config.sh"
+        plant_tmux_stub "$copy"
+        rc=0
+        (cd "$sb" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGOLEM_ORCHESTRATOR -uCLAUDE_CODE_SESSION_ID \
+            HOME="$copy" PATH="$copy/bin:$PATH" TMUX= TMUX_STUB_LOG="$copy/tmux.log" \
+            "$REAL_BASH" "$copy/scripts/golem-owner.sh" list >/dev/null 2>&1) || rc=$?
+        assert_exit "$want" "$rc" "list exits $want when the listing ${listing%:*}"
+    done
+}
+
 # In a submodule the root is the superproject, whose sessions and keys are not this
 # repo's, so moving there would change what the watch sees.
 test_enter_root_moves_only_within_the_same_repo() {

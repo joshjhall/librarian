@@ -726,3 +726,29 @@ test_blind_row_is_never_swallowed_or_counted() {
     assert_contains "$out" "[poll2][poll3][poll4]" "a standing blind row is deduped and makes no summary alone"
     assert_contains "$out" "1 alive, 0 idle, 0 stalled, 0 gated, 0 died (1 golems)" "the summary counts only golems"
 }
+
+# The root can resolve while listing sessions fails. The sweep must say so, and still
+# report the golems it knows from cache files.
+test_liveness_blind_row_when_only_the_listing_fails() {
+    local tmp out
+    tmp="$(command mktemp -d)" || return 1
+    command mkdir -p "$tmp/status"
+    command printf 'x\n' >"$tmp/feed"
+    command printf '{}\n' >"$tmp/status/golem-7.json"
+    out="$(
+        source "$GATE_WATCH"
+        repo_root() { command printf '%s\n' "$tmp"; }
+        tmux() { return 1; }
+        feed_snapshot() { command printf 'golem-7\tplan gate\n'; }
+        # shellcheck disable=SC2034 # read by the sourced script
+        OWNER_ALL=1
+        owner_sessions() { return 0; }
+        command printf '[works]%s' "$(liveness_snapshot "$tmp/status" "$tmp/feed")"
+        owner_sessions() { return 1; }
+        command printf '[fails]%s' "$(liveness_snapshot "$tmp/status" "$tmp/feed")"
+    )"
+    assert_not_contains "${out%%"[fails]"*}" "cannot list golem sessions" "control: a working listing prints no blind row"
+    assert_contains "${out#*"[fails]"}" "cannot list golem sessions" "a failed listing prints the blind row"
+    assert_contains "${out#*"[fails]"}" "golem-7"$'\t'"gated" "and still reports the golem known from its cache file"
+    command rm -rf "$tmp"
+}

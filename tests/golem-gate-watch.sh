@@ -139,6 +139,7 @@ run_fragment_test test_pane_liveness_class "pane_liveness_class: spinner=working
 run_fragment_test test_emit_transitions_dedup "emit_transitions: prime/standing/new/changed/re-gate dedup"
 run_fragment_test test_liveness_stabilize_strips_age "liveness_stabilize: mtime age stripped to a stable class; other lines verbatim (#489)"
 run_fragment_test test_blind_row_is_never_swallowed_or_counted "The blind-watch row prints while priming, dedups, and is not a golem in the summary (#1671)"
+run_fragment_test test_liveness_blind_row_when_only_the_listing_fails "liveness_snapshot: a failed session listing prints the blind row and keeps the cache golems (#1671)"
 run_fragment_test test_liveness_stream_dedup "liveness stream: steady state silent, class change emits (#489 AC1/AC2/AC4)"
 run_fragment_test test_liveness_summary_counts "liveness_summary: aggregate class counts; empty snapshot silent (#489)"
 run_fragment_test test_summary_due "summary_due: cadence gate; 0/non-numeric interval disables (#489)"

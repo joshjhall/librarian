@@ -312,6 +312,64 @@ test_misplaced_refusal_unlocks_a_locked_worktree() {
     done
 }
 
+# Git will not move a worktree with submodules, not even after `submodule deinit`, so
+# the refusal prints a check and a removal in place of the move. A submodule that was
+# never initialized does not stop git, so that worktree still gets the move.
+test_misplaced_refusal_with_submodules_prints_a_removal() {
+    local srv state wt base refused
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    _bare_git init -q "$srv/lib" && _bare_git -C "$srv/lib" commit -q --allow-empty -m lib || return 1
+    wt="$srv/elsewhere-9"
+    # Skip only here: skip_test after a failed assertion would hide the failure.
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/seed-lib" -b with-lib
+    if ! _bare_git -C "$srv/seed-lib" -c protocol.file.allow=always submodule --quiet add "$srv/lib" lib; then
+        skip_test "git submodule add unavailable"
+        return
+    fi
+    _bare_git -C "$srv/seed-lib" commit -qm "add lib" || return 1
+    for state in populated deinit removed embedded uninitialized; do
+        base=with-lib
+        [ "$state" != embedded ] || base=HEAD
+        _bare_git -C "$srv/a.git" worktree add -q "$wt" -b feature/issue-9 "$base" || return 1
+        case "$state" in
+            populated | deinit | removed)
+                _bare_git -C "$wt" -c protocol.file.allow=always submodule --quiet update --init || return 1
+                ;;
+            embedded)
+                # A clone added as a gitlink: its repository is not in modules/.
+                _bare_git clone -q "$srv/lib" "$wt/lib" && _bare_git -C "$wt" add lib &&
+                    _bare_git -C "$wt" commit -qm "embed lib" || return 1
+                ;;
+        esac
+        [ "$state" != deinit ] || _bare_git -C "$wt" submodule --quiet deinit --all
+        # No gitlink left in the index: only the worktree's modules/ dir remains.
+        [ "$state" != removed ] || { _bare_git -C "$wt" rm -qf lib && _bare_git -C "$wt" commit -qm "drop lib"; }
+        refused=yes
+        if _bare_git -C "$srv/a.git" worktree move "$wt" "$srv/moved"; then
+            refused=no
+            _bare_git -C "$srv/a.git" worktree move "$srv/moved" "$wt" || return 1
+        fi
+        _bare_git -C "$srv/a.git" worktree lock "$wt"
+        _bare_run "$srv" a.git "$WT_RM" 9
+        assert_exit 1 "$RUN_RC" "$state: it is refused"
+        if [ "$state" = uninitialized ]; then
+            assert_equals no "$refused" "$state control: git moves it"
+            assert_contains "$RUN_OUT" "worktree move" "$state: it offers the move"
+        else
+            assert_equals yes "$refused" "$state control: git refuses to move it"
+            assert_contains "$RUN_OUT" "has submodules, so git cannot move it" "$state: the refusal says why"
+            assert_not_contains "$RUN_OUT" "worktree move" "$state: it offers no move"
+        fi
+        assert_true "[ -e '$wt/.git' ]" "$state: the worktree survives"
+        _bare_eval "$srv" "$(command grep -E '^    (mkdir|git) ' <<<"$RUN_OUT")" >/dev/null
+        _bare_run "$srv" a.git "$WT_RM" 9
+        assert_exit 0 "$RUN_RC" "$state: after the printed commands, teardown succeeds"
+        assert_true "[ ! -e '$wt' ]" "$state: the worktree is gone"
+        assert_equals "" "$(command git -C "$srv/a.git" branch --list feature/issue-9)" "$state: the branch is gone"
+    done
+}
+
 # git records a resolved path, so through a symlinked .worktrees the right place has
 # another name. It is still registered: not misplaced, and above all not a leftover,
 # which teardown deletes without the uncommitted-changes check. The link target may be
