@@ -23,12 +23,12 @@ For each deferrable finding collected in the pre-PR pass and every loop cycle:
 ## The body file: unique, in the worktree, checked twice
 
 The body file lives in **this worktree**, never in host `/tmp` (#1425). A fixed
-`/tmp/deferred-finding-{n}.md` is shared by every golem and every repo on the
+`deferred-finding-{n}.md` there is shared by every golem and every repo on the
 host; the `Write` tool refuses to overwrite a file it has not read, so the write
 fails and `gh issue create` posts **another golem's stale body** — at exit 0.
 `mktemp` does not fix it: an existing unread file fails `Write` the same way.
 `tests/lint-shared-tmp-body.sh` fails any recipe that publishes a body file
-from host `/tmp`.
+from host `/tmp`, or keeps scratch at a fixed name there (#1426).
 
 Spell every path literally — this runs worktree-isolated
 (`next-issue/worktree-safe-recipes.md`). With `{pr_number}`, the review

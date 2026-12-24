@@ -26,12 +26,14 @@ review lens rejecting finished implementations.
 ## The step
 
 1. **Build the candidate list** — the files the plan will create or modify, from
-   the exploration you just did. One path per line.
+   the exploration you just did. One path per line, in
+   `.claude/tmp/plan-files.txt`. Keep both inputs in **this worktree**, never in
+   host `/tmp`, where another golem's plan can overwrite them (#1426).
 
 1. **Estimate added lines per file.** This is a guess, and it is allowed to be
    rough: it decides whether a row is raised, not what the plan says. Write
-   `added<TAB>path` rows (the same shape `git diff --numstat` uses, so a real
-   numstat file is accepted unchanged). A file the plan **creates** needs an
+   `added<TAB>path` rows to `.claude/tmp/plan-estimates.tsv` (the same shape
+   `git diff --numstat` uses, so a real numstat file is accepted unchanged). A file the plan **creates** needs an
    estimate too: it is sized from 0, so the estimate is the whole projection
    (#1279). Without one, the lens prints `not sized` to stderr.
 
@@ -41,7 +43,14 @@ review lens rejecting finished implementations.
 
    ```bash
    <skill-base-dir>/../ship-issue/plan-lens.sh \
-     /tmp/plan-files.txt /tmp/plan-estimates.tsv
+     .claude/tmp/plan-files.txt .claude/tmp/plan-estimates.tsv
+   ```
+
+   Then remove both inputs. A leftover would make the next run's `Write` fail
+   (it refuses to overwrite an unread file), and can block teardown:
+
+   ```bash
+   rm -f .claude/tmp/plan-files.txt .claude/tmp/plan-estimates.tsv
    ```
 
    Inside a golem worktree, substitute `<skill-base-dir>` with this skill's
