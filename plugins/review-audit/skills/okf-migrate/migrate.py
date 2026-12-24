@@ -541,6 +541,24 @@ def under_root(path: str, root: str) -> bool:
     return real_path == real_root or real_path.startswith(real_root + os.sep)
 
 
+def _with_ending(line: str, crlf: bool) -> str:
+    """LINE carrying the `\\r` of a CRLF terminator when CRLF, else without one.
+
+    read_lines splits on `\\n` only, so a CRLF line keeps its `\\r` as content.
+    """
+    return line.removesuffix("\r") + ("\r" if crlf else "")
+
+
+def _is_unterminated(path: str) -> bool:
+    """True when PATH's last line has no newline (an empty file has no line)."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return False
+    return bool(data) and not data.endswith(b"\n")
+
+
 def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
     """Write EDITS, refusing any path not in ALLOWLIST or not under ROOT.
 
@@ -636,13 +654,20 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
                 fh.write(creates[0].new)
             continue
         lines = read_lines(path)
+        # THE FILE'S OWN LINE ENDING, read from its first line (#1727). An
+        # inserted line takes it; a replaced line keeps the ending of the line it
+        # replaces, so a mixed file is not normalized behind the plan's back.
+        crlf = bool(lines) and lines[0].endswith("\r")
+        if crlf and _is_unterminated(path):
+            # The write below terminates the last line, so it needs its `\r` too.
+            lines[-1] = _with_ending(lines[-1], True)
         for edit in sorted(group, key=lambda e: e.line, reverse=True):
             idx = edit.line - 1
             if edit.kind == "replace-line":
                 if 0 <= idx < len(lines):
-                    lines[idx] = edit.new
+                    lines[idx] = _with_ending(edit.new, lines[idx].endswith("\r"))
             elif edit.kind == "insert-line":
-                lines.insert(min(max(idx, 0), len(lines)), edit.new)
+                lines.insert(min(max(idx, 0), len(lines)), _with_ending(edit.new, crlf))
             elif edit.kind == "insert-block":
                 # SEVERAL lines as ONE edit. move-concept appends a whole ordered
                 # block this way because N separate appends interleave — edits
@@ -652,7 +677,7 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
                 # the two characters `\n` from being split.
                 at = min(max(idx, 0), len(lines))
                 for offset, piece in enumerate(edit.new.split("\n")):
-                    lines.insert(at + offset, piece)
+                    lines.insert(at + offset, _with_ending(piece, crlf))
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
 

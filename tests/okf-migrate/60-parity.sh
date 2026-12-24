@@ -202,6 +202,66 @@ name: a
     done
 }
 
+# assert_bytes FILE EXPECTED MSG — FILE holds exactly EXPECTED (a printf format).
+# Compared through `od`, so a stray CR or missing final newline shows in the diff
+# instead of being stripped by `$( )`.
+assert_bytes() {
+    # shellcheck disable=SC2059  # EXPECTED is a format on purpose
+    assert_equals "$(command printf -- "$2" | command od -An -c)" \
+        "$(command od -An -c <"$1")" "$3"
+}
+
+# A CRLF BUNDLE (#1727). Both runtimes wrote a bare LF here, so agreement alone
+# could not see it: every file is asserted against its expected BYTES. All four
+# transforms run in one apply — adopt-bundle creates an LF index, backfill-type
+# inserts and replaces, wikilink-convert edits in place, and move-concept appends
+# to one CRLF index and creates a new LF one from a claimed CRLF line.
+test_parity_crlf_bundle_bytes() {
+    local root run cfg
+    if [ "$OKF_HAVE_PY" -ne 1 ]; then
+        skip_test "python3 >= 3.11 unavailable — parity needs both runtimes"
+        return
+    fi
+    cfg="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
+    write_taxonomy "$cfg" "file:old-*.md = old" "file:new-*.md = new"
+    # shellcheck disable=SC2034  # OKF_MIGRATE_CONFIG_DIR is read by run_py/run_sh
+    local OKF_MIGRATE_CONFIG_DIR="$cfg"
+    for run in run_py run_sh; do
+        root="$(fresh_bundle "$WORKDIR")"
+        command mkdir -p "$root/feedback" "$root/old"
+        command printf -- '- [O](old-a.md) - o\r\n- [N](new-a.md) - n\r\n' >"$root/MEMORY.md"
+        command printf -- '---\r\ntype: user\r\n---\r\n' >"$root/old-a.md"
+        command printf -- '---\r\ntype: user\r\n---\r\n' >"$root/new-a.md"
+        # Unterminated on purpose: the append must not leave a bare LF behind it.
+        command printf -- '# Old\r\n\r\nHand-written.' >"$root/old/index.md"
+        command printf -- '---\r\nname: a\r\n---\r\n[[ins]]\r\n' >"$root/feedback/ins.md"
+        command printf -- '---\r\ntype:\r\n---\r\n' >"$root/feedback/rep.md"
+
+        # adopt-bundle and MEMORY.md frontmatter are asserted elsewhere.
+        "$run" apply "$root" --transform backfill-type --confirm --allow-dirty
+        "$run" apply "$root" --transform wikilink-convert --confirm --allow-dirty
+        "$run" apply "$root" --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$run: the CRLF bundle applies"
+        assert_bytes "$root/feedback/ins.md" \
+            '---\r\ntype: feedback\r\nname: a\r\n---\r\n[ins](/feedback/ins.md)\r\n' \
+            "$run: an inserted type and a converted link end in CRLF"
+        assert_bytes "$root/feedback/rep.md" '---\r\ntype: feedback\r\n---\r\n' \
+            "$run: a replaced type ends in CRLF"
+        assert_bytes "$root/MEMORY.md" \
+            '- [O](old/index.md) - o\r\n- [N](new/index.md) - n\r\n' \
+            "$run: a repointed index line ends in CRLF"
+        assert_bytes "$root/old/index.md" \
+            '# Old\r\n\r\nHand-written.\r\n- [O](old-a.md) - o\r\n' \
+            "$run: an appended index line ends in CRLF"
+        assert_bytes "$root/new/index.md" '# new\n\n- [N](new-a.md) - n\n' \
+            "$run: a new directory index is LF throughout"
+
+        "$run" apply "$root" --transform adopt-bundle --confirm --allow-dirty
+        assert_not_contains "$(command od -An -c <"$root/index.md")" '\r' \
+            "$run: adopt-bundle writes an LF index with no mixed endings"
+    done
+}
+
 test_parity_path_containing_a_tab() {
     local root tabbed py_root
     if [ "$OKF_HAVE_PY" -ne 1 ]; then

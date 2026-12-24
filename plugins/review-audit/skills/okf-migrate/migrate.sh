@@ -615,6 +615,7 @@ if [ -s "$WORK/moves" ]; then
         esac
     done <"$WORK/moves"
 fi
+_CR="$(command printf '\r')"
 while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     [ -n "$target_enc" ] || continue
     # The ENCODED form matches the records; the DECODED form is the real path.
@@ -692,6 +693,21 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     fi
 
     command cp "$target" "$WORK/buf"
+    # THE FILE'S OWN LINE ENDING, read from its first line (#1727). An inserted
+    # line takes it; a replaced line keeps the ending of the line it replaces.
+    # awk splits on `\n` only, so a CRLF line carries its `\r` as content.
+    _first=""
+    IFS= read -r _first <"$target" || :
+    _eol=""
+    case "$_first" in *"$_CR") _eol="$_CR" ;; esac
+    if [ -n "$_eol" ]; then
+        # An unterminated last line gets its newline from awk's print, so it
+        # needs its `\r` too. (`$( )` strips a final newline, leaving nothing.)
+        case "$(command tail -c 1 "$target")" in
+            '' | "$_CR") ;;
+            *) command printf '%s' "$_CR" >>"$WORK/buf" ;;
+        esac
+    fi
     # LEXICAL reverse sort, not -nr: the line field is colon-prefixed (so not
     # numeric) and zero-padded (so lexical order IS numeric order). See
     # emit_edit in transforms.sh for what a tie costs.
@@ -712,8 +728,8 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
         # bytes arrive verbatim. Also covers `\\`, `\n` and friends.
         case "$k" in
             replace-line)
-                OKF_NEW="$n" command awk \
-                    'NR==ln{print ENVIRON["OKF_NEW"]; next}{print}' \
+                OKF_NEW="${n%"$_CR"}" command awk \
+                    'NR==ln{print ENVIRON["OKF_NEW"] ($0 ~ /\r$/ ? "\r" : ""); next}{print}' \
                     ln="$l" "$WORK/buf" >"$WORK/buf.new"
                 ;;
             insert-block)
@@ -724,10 +740,13 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
                 # two cases distinct, and splitting on the real newline here is
                 # what consumes the distinction. (Splitting on a literal `\n`
                 # instead would both fail to split AND corrupt regex content.)
-                OKF_NEW="$n" command awk \
+                OKF_NEW="$n" OKF_EOL="$_eol" command awk \
                     'function emit(  k, parts, i) {
                          k = split(ENVIRON["OKF_NEW"], parts, /\n/)
-                         for (i = 1; i <= k; i++) print parts[i]
+                         for (i = 1; i <= k; i++) {
+                             sub(/\r$/, "", parts[i])
+                             print parts[i] ENVIRON["OKF_EOL"]
+                         }
                      }
                      NR==ln{emit()}{print}
                      END{if (ln > NR) emit()}' \
@@ -739,7 +758,7 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
                 # python twin's list.insert clamped and wrote it. move-concept
                 # appends to an existing directory index, so the line that makes
                 # a moved concept recallable was the one going missing (#934).
-                OKF_NEW="$n" command awk \
+                OKF_NEW="${n%"$_CR"}$_eol" command awk \
                     'NR==ln{print ENVIRON["OKF_NEW"]}{print}
                      END{if (ln > NR) print ENVIRON["OKF_NEW"]}' \
                     ln="$l" "$WORK/buf" >"$WORK/buf.new"

@@ -85,6 +85,34 @@ def test_apply_one_edit(tmp_path, kind, line, new, after):
     assert (root / "a.md").read_text() == after
 
 
+@pytest.mark.parametrize(
+    ("before", "kind", "line", "new", "after"),
+    [
+        ("1\r\n2\r\n", "insert-line", 2, "X", "1\r\nX\r\n2\r\n"),
+        ("1\r\n2\r\n", "insert-block", 3, "X\nY\r", "1\r\n2\r\nX\r\nY\r\n"),
+        ("1\r\n2\r\n", "replace-line", 2, "X", "1\r\nX\r\n"),
+        ("1\r\n2\r\n", "replace-line", 2, "X\r", "1\r\nX\r\n"),
+        # An unterminated last line gains a whole CRLF, not a bare LF.
+        ("1\r\n2", "insert-line", 1, "X", "X\r\n1\r\n2\r\n"),
+        ("1\r\n2", "replace-line", 2, "X", "1\r\nX\r\n"),
+        # A CRLF line moved into an LF file takes the LF.
+        ("1\n", "insert-block", 2, "X\r", "1\nX\n"),
+        # A mixed file: a replaced line keeps its own ending.
+        ("1\r\n2\n3\r\n", "replace-line", 2, "X", "1\r\nX\n3\r\n"),
+        ("1\n2\r\n", "replace-line", 2, "X", "1\nX\r\n"),
+        ("", "insert-line", 1, "X", "X\n"),
+    ],
+)
+def test_an_edit_follows_the_files_line_ending(
+    tmp_path, before, kind, line, new, after
+):
+    root = write_bundle(tmp_path, {})
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "a.md").write_bytes(before.encode())
+    assert apply(root, edit(root, "a.md", kind, line=line, new=new)) == 0
+    assert (root / "a.md").read_bytes() == after.encode()
+
+
 @pytest.mark.parametrize("order", [1, -1])
 def test_line_numbers_refer_to_the_file_as_planned(tmp_path, order):
     """An insert must not shift the target of an edit further down."""

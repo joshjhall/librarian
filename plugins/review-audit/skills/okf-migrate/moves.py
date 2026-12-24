@@ -460,8 +460,11 @@ def plan_directory_indexes(
             base = os.path.basename(new_rel)
             # The ORIGINAL index line, localized to this directory — its hook text
             # is the operator's prose and is what makes the entry useful to recall
-            # against. Regenerating a bare link would silently discard it.
-            body.append(claimed.get(new_rel) or "- [" + base[:-3] + "](" + base + ")")
+            # against. Regenerating a bare link would silently discard it. A line
+            # claimed from a CRLF index carries `\r`; this new file is LF
+            # throughout (#1727).
+            line = claimed.get(new_rel, "").removesuffix("\r")
+            body.append(line or "- [" + base[:-3] + "](" + base + ")")
         edits.append(
             Edit(
                 "move-concept",
