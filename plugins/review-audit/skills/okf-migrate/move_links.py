@@ -31,6 +31,9 @@ FENCE_RE = re.compile(r"^[ \t]*(```|~~~)")
 # Where a link's quoted title starts: the ` "Title"` of `[a](t.md "Title")`.
 TITLE_RE = re.compile(r"[ \t]+[\"']")
 
+# A suffix that is one whole quoted title and nothing else.
+WHOLE_TITLE_RE = re.compile(r"""[ \t]+(["']).*\1""")
+
 
 def split_target(target: str) -> tuple[str, str]:
     """TARGET as (path, suffix): the suffix is its `#section` and quoted title, if any.
@@ -78,9 +81,16 @@ def relative_to(dest: str, from_dir: str) -> str:
 
 
 def rewritten_target(
-    target: str, here_rel: str, mapping: dict[str, str], root: str
+    target: str,
+    here_rel: str,
+    mapping: dict[str, str],
+    root: str,
+    new_here: str = "",
 ) -> str:
     """TARGET rewritten for the move set, or "" when it needs no change.
+
+    NEW_HERE is the file the link will be read from, when that is not HERE_REL: the
+    index a line is being copied into, or by default where HERE_REL itself moves.
 
     Handles BOTH live link forms, which is not a nicety: #671's wikilink-convert
     emits the `/`-rooted bundle-relative form, while this repo's MEMORY.md and
@@ -95,13 +105,14 @@ def rewritten_target(
     """
     path, suffix = split_target(target)
     new_rel = moved_to(path, here_rel, mapping)
+    new_here = new_here or mapping.get(here_rel, "")
     if path.startswith("/"):
         return "/" + new_rel + suffix if new_rel else ""
     if not new_rel:
         # The target stays. Its relative link still breaks when the file HOLDING it
         # moves (#1744). Only a target that exists is recomputed: a link that was
         # already broken, a URL and link-shaped prose keep their text.
-        if here_rel not in mapping or not path:
+        if not new_here or not path:
             return ""
         new_rel = os.path.normpath(os.path.join(os.path.dirname(here_rel), path))
         if not os.path.exists(os.path.join(root, new_rel)):
@@ -110,9 +121,9 @@ def rewritten_target(
     # from where that file will LAND, not from where it sits now. Missing this
     # breaks exactly the links between two files that move together — the common
     # case when a whole bucket relocates at once.
-    new_here = mapping.get(here_rel, here_rel)
+    new_dir = os.path.dirname(new_here or here_rel)
     slash = "/" if path.endswith("/") else ""
-    return relative_to(new_rel, os.path.dirname(new_here)) + slash + suffix
+    return relative_to(new_rel, new_dir) + slash + suffix
 
 
 def follow_links(
@@ -175,20 +186,52 @@ def in_code_span(line: str, start: int, end: int) -> bool:
     return False
 
 
-def entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str]) -> str:
+def titled_claim(
+    line: str, match: re.Match[str], here_rel: str, mapping: dict[str, str]
+) -> tuple[str, str]:
+    """(new_rel, line) when MATCH, a titled link on LINE, may claim an entry.
+
+    The link loses its title in the returned line. check-okf-conformance does not
+    read a titled link, so an entry that kept it would leave its concept a
+    memory-orphan (#1755). A link with a `#section` claims nothing, and neither does
+    one in the destination index itself, whose line is already there. Nor does a title
+    holding a `)`: LINK_RE ends the link there, so the rest of the title would be left
+    behind in the entry. ("", "") then.
+    """
+    path, suffix = split_target(match.group(2).strip())
+    if not WHOLE_TITLE_RE.fullmatch(suffix):
+        return ("", "")
+    new_rel = moved_to(path, here_rel, mapping)
+    if not new_rel or here_rel == os.path.join(os.path.dirname(new_rel), "index.md"):
+        return ("", "")
+    link = "[" + match.group(1) + "](" + path + ")"
+    return (new_rel, line[: match.start()] + link + line[match.end() :])
+
+
+def entry_line(
+    line: str, here_rel: str, new_rel: str, mapping: dict[str, str], root: str
+) -> str:
     """LINE, read from the index HERE_REL, as NEW_REL's entry in its new index.
 
     The line keeps its prose, but it names ONE concept there. Its link to NEW_REL
     becomes the sibling filename, and a link to any other `.md` file becomes its
     label text: copied unchanged it would resolve from the wrong directory
     (memory-dangling-index), and made relative it would name that concept in a
-    second index (memory-multi-index) (#1741).
+    second index (memory-multi-index) (#1741). A relative link to anything else, such
+    as a directory or an image, is recomputed from the new index's directory (#1755).
     """
+    new_index = os.path.join(os.path.dirname(new_rel), "index.md")
 
     def localize(match: re.Match[str]) -> str:
-        path, suffix = split_target(match.group(2).strip())
-        if not path.endswith(".md") or "://" in path:
+        target = match.group(2).strip()
+        path, suffix = split_target(target)
+        if "://" in path:
             return match.group(0)
+        if not path.endswith(".md"):
+            moved = rewritten_target(target, here_rel, mapping, root, new_index)
+            if not moved or in_code_span(line, match.start(), match.end()):
+                return match.group(0)
+            return "[" + match.group(1) + "](" + moved + ")"
         # Even inside a code span: that link may be the one that claimed this line,
         # and an entry that never names its concept would orphan it.
         if moved_to(path, here_rel, mapping) == new_rel:

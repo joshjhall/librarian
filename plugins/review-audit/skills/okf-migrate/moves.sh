@@ -204,7 +204,7 @@ index_members() {
 $(scan_links "$line")
 EOF
         done <"$path"
-    done <"$list" | command sort -u
+    done <"$list" | LC_ALL=C command sort -u
 }
 
 # --- destination resolution --------------------------------------------------
@@ -446,20 +446,43 @@ split_target() {
     LINK_SUFFIX="${1#"$LINK_PATH"}"
 }
 
-# entry_line LINE HERE_REL NEW_REL MAPPING_FILE — LINE, read from the index
+# titled_claim TARGET HERE_REL MAPPING_FILE — set CLAIM_REL to the concept that
+# TARGET, a titled link in the index HERE_REL, may claim an entry for, and LINK_PATH
+# to TARGET without its title. CLAIM_REL is empty when it claims nothing.
+#
+# The caller drops the title from the entry: check-okf-conformance does not read a
+# titled link, so an entry that kept it would leave its concept a memory-orphan
+# (#1755). A link with a `#section` claims nothing, and neither does one in the
+# destination index itself, whose line is already there. Nor does a title holding a
+# `)`: scan_links ends the link there, so the rest of the title would be left behind
+# in the entry.
+titled_claim() {
+    local dir="" title
+    CLAIM_REL=""
+    split_target "$1"
+    title="${LINK_SUFFIX#"${LINK_SUFFIX%%[![:blank:]]*}"}"
+    case "$title" in \"*\" | \'*\') ;; *) return 0 ;; esac
+    CLAIM_REL="$(moved_to "$LINK_PATH" "$2" "$3")"
+    case "$CLAIM_REL" in */*) dir="${CLAIM_REL%/*}/" ;; esac
+    [ "$2" != "${dir}index.md" ] || CLAIM_REL=""
+}
+
+# entry_line LINE HERE_REL NEW_REL MAPPING_FILE ROOT — LINE, read from the index
 # HERE_REL, as NEW_REL's entry in its new directory's index.
 #
 # The line keeps its prose, but it names ONE concept there. Its link to NEW_REL
 # becomes the sibling filename, and a link to any other `.md` file becomes its
 # label text: copied unchanged it would resolve from the wrong directory
 # (memory-dangling-index), and made relative it would name that concept in a
-# second index (memory-multi-index) (#1741).
+# second index (memory-multi-index) (#1741). A relative link to anything else, such
+# as a directory or an image, is recomputed from the new index's directory (#1755).
 #
 # TESTED TRIMMED, REPLACED RAW — python tests `group(2).strip()` while replacing
 # the untrimmed `group(0)`. The WHOLE `[label](target)` construct is replaced, not
 # the bare `(target)`, which would hit a parenthetical like `see (thing.md)`.
 entry_line() {
-    local rest="$1" out="" before="" label target whole new
+    local rest="$1" out="" before="" label target whole new new_index="index.md"
+    case "$3" in */*) new_index="${3%/*}/index.md" ;; esac
     while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
         [ -n "$target" ] || continue
         whole="[$label]($target)"
@@ -468,7 +491,8 @@ entry_line() {
         before="$before${rest%%"$whole"*}"
         out="$out${rest%%"$whole"*}"
         rest="${rest#*"$whole"}"
-        split_target "$(trim_spaces "$target")"
+        target="$(trim_spaces "$target")"
+        split_target "$target"
         new="$label"
         case "$LINK_PATH" in
             *://*) new="$whole" ;;
@@ -483,7 +507,14 @@ entry_line() {
                     new="$whole"
                 fi
                 ;;
-            *) new="$whole" ;;
+            *)
+                new="$(rewritten_target "$target" "$2" "$4" "$5" "$new_index")"
+                if [ -z "$new" ] || in_code_span "$before" "$whole" "$rest"; then
+                    new="$whole"
+                else
+                    new="[$label]($new)"
+                fi
+                ;;
         esac
         out="$out$new"
         before="$before$whole"
@@ -533,14 +564,16 @@ arrivals_in() {
 plan_directory_indexes() {
     local root="$1" list="$2" mapping="$3" claimed="$4"
     local dirs path line new_rel dir base body count target label
-    local sampled claims whole lead before rest _pdi_fence _pdi_t _named _nf _nl _nt _nlbl _ntgt
+    local titled sampled claims entry whole lead before rest _pdi_fence _pdi_t _named _nf _nl _nt _nlbl _ntgt
     : >"$claimed"
     [ -s "$mapping" ] || return 0
 
     # Which line named each moved concept, keyed by its NEW path.
     #
     # A link inside a code span is usually a SAMPLE of the syntax, so it claims a
-    # concept only when no live link does, whatever the order (#1749).
+    # concept only when no live link does, whatever the order (#1749). A live link
+    # with a title ranks between the two (#1755).
+    titled="$(command mktemp)"
     sampled="$(command mktemp)"
     while IFS= read -r path || [ -n "$path" ]; do
         [ -n "$path" ] || continue
@@ -590,11 +623,18 @@ plan_directory_indexes() {
                 lead="$before${rest%%"$whole"*}"
                 before="$lead$whole"
                 rest="${rest#*"$whole"}"
-                new_rel="$(moved_to "$(trim_spaces "$target")" \
-                    "${path#"$root"/}" "$mapping")"
-                [ -n "$new_rel" ] || continue
+                target="$(trim_spaces "$target")"
+                new_rel="$(moved_to "$target" "${path#"$root"/}" "$mapping")"
                 claims="$claimed"
-                if in_code_span "$lead" "$whole" "$rest"; then
+                entry="$line"
+                if [ -z "$new_rel" ]; then
+                    titled_claim "$target" "${path#"$root"/}" "$mapping"
+                    [ -n "$CLAIM_REL" ] || continue
+                    in_code_span "$lead" "$whole" "$rest" && continue
+                    new_rel="$CLAIM_REL"
+                    claims="$titled"
+                    entry="${lead}[$label]($LINK_PATH)$rest"
+                elif in_code_span "$lead" "$whole" "$rest"; then
                     claims="$sampled"
                 fi
                 # EXACT FIELD EQUALITY, not a regex. Python's twin is a dict —
@@ -610,15 +650,15 @@ plan_directory_indexes() {
                     continue
                 fi
                 command printf '%s\t%s\n' "$new_rel" \
-                    "$(entry_line "$line" "${path#"$root"/}" "$new_rel" "$mapping")" >>"$claims"
+                    "$(entry_line "$entry" "${path#"$root"/}" "$new_rel" "$mapping" "$root")" >>"$claims"
             done <<EOF
 $(scan_links "$line")
 EOF
         done <"$path"
     done <"$list"
     # Appended, because every reader takes the FIRST row for a concept.
-    command cat "$sampled" >>"$claimed"
-    command rm -f "$sampled"
+    command cat "$titled" "$sampled" >>"$claimed"
+    command rm -f "$titled" "$sampled"
 
     # One index per NEW directory.
     dirs="$(command cut -f2 "$mapping" | command sed -e 's|/[^/]*$||' |
@@ -827,8 +867,10 @@ moved_to() {
     lookup_mapping "$(normalize_rel "$here_dir${target#/}")" "$3"
 }
 
-# rewritten_target TARGET HERE_REL MAPPING_FILE ROOT — TARGET rewritten for the
-# move set, or empty when it needs no change.
+# rewritten_target TARGET HERE_REL MAPPING_FILE ROOT [NEW_HERE] — TARGET rewritten
+# for the move set, or empty when it needs no change. NEW_HERE is the file the link
+# will be read from, when that is not HERE_REL: the index a line is being copied
+# into, or by default where HERE_REL itself moves.
 #
 # HANDLES BOTH LIVE LINK FORMS, which is not a nicety: wikilink-convert emits the
 # `/`-rooted bundle-relative form, while a hand-written MEMORY.md / index-*.md
@@ -851,7 +893,7 @@ rewritten_target() {
             ;;
         */) slash="/" ;;
     esac
-    new_here="$(lookup_mapping "$here_rel" "$mapping")"
+    new_here="${5:-$(lookup_mapping "$here_rel" "$mapping")}"
     if [ -z "$new_rel" ]; then
         # The target stays. Its relative link still breaks when the file HOLDING it
         # moves (#1744). Only a target that exists is recomputed: a link that was

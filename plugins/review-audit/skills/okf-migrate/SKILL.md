@@ -80,8 +80,15 @@ obvious-looking answer and produces a bundle the validator faults as
 
 **Links keep their target.** A link with a `#section` or a title follows its concept
 with that suffix kept, and in an index it names the concept itself. A moved concept's
-relative links to files that stay are recomputed from its new directory. A link whose
+relative links to files that stay are recomputed from its new directory, and so are a
+relocated index line's links to directories and non-`.md` files. A link whose
 target does not exist, or a code sample naming a file that stays, is left as written.
+
+**A titled link's line is copied only when no plain link names the concept.** The new
+entry drops that link's title, because the validator does not read titled links. The
+old index keeps linking the concept itself, not the sub-index.
+A titled link with a `#section`, or with a `)` in its title, does not count: the concept
+gets a generic entry, without the line's text.
 
 **A second run keeps a concept where an `index:` rule put it.** The rule follows
 the relocated line through `golem/index.md`, so a broader fallback listed after

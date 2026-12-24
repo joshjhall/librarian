@@ -1064,6 +1064,36 @@ test_subdirectory_index_routing() {
     list="$(list_bundle "$b")"
     assert_fires "$list" memory-dangling-index "gone/index.md" \
         "okf: a root line naming an ABSENT sub-index is still dangling"
+
+    # ANY DEPTH (#1750). `a/b/index.md` was cut down to `index.md`, so a present
+    # deep index was reported and a missing one was reported under the wrong name.
+    b="$(fresh_bundle)"
+    command mkdir -p "$b/a/b/c"
+    command printf -- '# Deep\n' >"$b/a/b/index.md"
+    command cp "$b/a/b/index.md" "$b/a/b/c/index.md"
+    command printf -- '# Index\n\n* [B](a/b/index.md)\n* [C](/a/b/c/index.md)\n* [X](a/x/index.md)\n* [Y](./a/b/y/index.md)\n' >"$b/MEMORY.md"
+    # A URL is no sub-index, extra slashes do not make a target absolute, and a path
+    # that climbs out of the bundle is absent even when a file is there.
+    command printf -- '* [U](https://x.test/s/index.md)\n* [S](//a/b/index.md)\n* [D](.//a/b/index.md)\n* [O](../%s/a/b/index.md)\n* [I](a/../a/b/index.md)\n' \
+        "${b##*/}" >>"$b/MEMORY.md"
+    # Nor is a file reached through a symlinked directory, even back out of it.
+    command ln -s "$b/a" "$b/ln"
+    command printf -- '* [L](ln/b/index.md)\n* [M](ln/../a/b/index.md)\n' >>"$b/MEMORY.md"
+    list="$(list_bundle "$b")"
+    local runtimes="sh" runtime expected
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    expected="5:Index names a subdirectory index that does not exist: a/x/index.md
+6:Index names a subdirectory index that does not exist: a/b/y/index.md
+7:Index names a file that does not exist: index.md
+10:Index names a subdirectory index that does not exist: ../${b##*/}/a/b/index.md
+12:Index names a subdirectory index that does not exist: ln/b/index.md
+13:Index names a subdirectory index that does not exist: ln/../a/b/index.md"
+    for runtime in $runtimes; do
+        assert_equals "$(command printf '%s\n' "$expected" | LC_ALL=C command sort)" \
+            "$(emit_rows "$runtime" "$list" memory-dangling-index |
+                command awk -F'\t' '{ print $2 ":" $4 }' | LC_ALL=C command sort)" \
+            "okf: only a MISSING deep sub-index is dangling, under its full path ($runtime)"
+    done
 }
 
 test_memory_multi_index() {

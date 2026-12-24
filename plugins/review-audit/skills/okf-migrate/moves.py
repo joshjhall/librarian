@@ -44,6 +44,7 @@ from move_links import (
     in_code_span,
     moved_to,
     rewritten_target,
+    titled_claim,
 )
 from transforms import Edit, read_lines
 
@@ -325,8 +326,10 @@ def plan_directory_indexes(
         by_dir.setdefault(directory, []).append(new_rel)
 
     # A link inside a code span is usually a SAMPLE of the syntax, so it claims a
-    # concept only when no live link does, whatever the order (#1749).
+    # concept only when no live link does, whatever the order (#1749). A live link
+    # with a title ranks between the two (#1755).
     live: dict[str, str] = {}
+    titled: dict[str, str] = {}
     sampled: dict[str, str] = {}
     for path in sorted(every):
         # ONLY AN INDEX CAN CLAIM A CONCEPT. This loop used to read EVERY file,
@@ -351,13 +354,18 @@ def plan_directory_indexes(
                 continue
             for match in LINK_RE.finditer(line):
                 new_rel = moved_to(match.group(2).strip(), here_rel, mapping)
-                if not new_rel:
-                    continue
+                entry, claims = line, live
                 in_span = in_code_span(line, match.start(), match.end())
-                claims = sampled if in_span else live
-                if new_rel not in claims:
-                    claims[new_rel] = entry_line(line, here_rel, new_rel, mapping)
-    claimed = {**sampled, **live}
+                if new_rel and in_span:
+                    claims = sampled
+                elif not new_rel and not in_span:
+                    claims = titled
+                    new_rel, entry = titled_claim(line, match, here_rel, mapping)
+                if new_rel and new_rel not in claims:
+                    claims[new_rel] = entry_line(
+                        entry, here_rel, new_rel, mapping, root
+                    )
+    claimed = {**sampled, **titled, **live}
 
     edits: list[Edit] = []
     for directory in sorted(by_dir):

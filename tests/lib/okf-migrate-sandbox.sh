@@ -103,15 +103,19 @@ run_sh() {
 # checking nothing. This publishes the list length as OKF_LISTED, which every
 # caller asserts non-zero BEFORE trusting a zero-row result. The trap is
 # documented at tests/validate-okf-authoring.sh:849-866.
+#
+# A validator that exits non-zero also prints no rows, so the exit status is asserted
+# here, for every caller.
 # shellcheck disable=SC2034  # OKF_ROWS/OKF_LISTED are read by the fragments.
 validator_rows() {
-    local root="$1" list
+    local root="$1" list rc=0
     list="$(command mktemp)"
     command find "$root" -type f -name '*.md' | command sort >"$list"
     OKF_LISTED="$(command wc -l <"$list" | command tr -d ' ')"
     OKF_ROWS="$(OKF_BUNDLE_ROOT="$root" OKF_PINNED_VERSION="${OKF_TEST_VERSION:-0.2}" \
-        command python3 "$OKF_VALIDATOR_PY" "$list" 2>/dev/null)" || OKF_ROWS=""
+        command python3 "$OKF_VALIDATOR_PY" "$list" 2>/dev/null)" || rc=$?
     command rm -f "$list"
+    assert_equals "0" "$rc" "the validator ran to the end"
 }
 
 # tree_digest ROOT — a stable digest of every file's path and content, for

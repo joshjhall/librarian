@@ -215,6 +215,25 @@ def is_index(basename: str, index_names: list[str]) -> bool:
     return False
 
 
+def sub_index_missing(root: str, target: str) -> bool:
+    """True unless TARGET is a real file reached from ROOT without leaving the bundle.
+
+    A path that climbs above ROOT, or passes through a symlink, is missing whatever
+    sits at its end, and is never followed.
+    """
+    at, depth = root, 0
+    for part in target.split("/"):
+        if part in ("", "."):
+            continue
+        depth += -1 if part == ".." else 1
+        if depth < 0:
+            return True
+        at = os.path.join(at, part)
+        if os.path.islink(at):
+            return True
+    return not os.path.isfile(at)
+
+
 def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     """Every `<basename>.md` an index line points at, with its 1-based line.
 
@@ -223,10 +242,10 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     index may write `./foo.md` or `sub/foo.md` for the same concept, and the
     graph is keyed by basename throughout.
 
-    A `<dir>/index.md` target is the ONE case where the directory survives, kept
-    as `"<dir>/index.md"` so the caller can tell a §8 SUB-INDEX from a concept.
-    Collapsing it to `index.md` like any other target is what made every
-    sub-index read as a dangling pointer (#934).
+    A `<dir>/index.md` target is the ONE case where the directory survives, at any
+    depth, so the caller can tell a §8 SUB-INDEX from a concept. Collapsing it to
+    `index.md` like any other target is what made every sub-index read as a
+    dangling pointer (#934, #1750). A URL names no file here, so it is not one.
     """
     out: list[tuple[str, int]] = []
     for i, line in enumerate(lines, start=1):
@@ -234,10 +253,8 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
         if not hits:
             hits = _BARE_MD_RE.findall(line)
         for target in hits:
-            cleaned = target.lstrip("/")
-            if cleaned.startswith("./"):
-                cleaned = cleaned[2:]
-            if cleaned.endswith("/index.md") and cleaned.count("/") == 1:
+            cleaned = re.sub(r"^(\.?/)+", "", target)
+            if cleaned.endswith("/index.md") and "://" not in cleaned:
                 out.append((cleaned, i))
                 continue
             out.append((target.rsplit("/", 1)[-1], i))
@@ -430,8 +447,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             # sub-index is skipped by the directory walk below, so counting it
             # as present here would leave its directory silently unchecked while
             # no dangling row fired either — the gap reading as a clean pass.
-            _sub = os.path.join(root, target)
-            if not os.path.isfile(_sub) or os.path.islink(_sub):
+            if sub_index_missing(root, target):
                 src, line_no = named[target][0]
                 emit(
                     os.path.join(root, src),

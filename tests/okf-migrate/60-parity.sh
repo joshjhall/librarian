@@ -507,3 +507,51 @@ T.'
     assert_contains "$(command cat "$root/feedback/odd	name.md")" "type: feedback" \
         "the tab-bearing file was actually migrated, not silently skipped"
 }
+
+# folding_locale — an installed locale that sorts `a` before `B`, or empty. Chosen
+# by behaviour: a missing locale silently falls back to C.
+folding_locale() {
+    local name
+    for name in $(command locale -a 2>/dev/null); do
+        if [ "$(command printf 'B\na\n' | LC_ALL="$name" command sort 2>/dev/null)" = $'a\nB' ]; then
+            command printf '%s' "$name"
+            return 0
+        fi
+    done
+}
+
+test_the_plan_does_not_depend_on_the_locale() {
+    local loc dir out
+    loc="$(folding_locale)"
+    if [ -z "$loc" ]; then
+        skip_test "no installed locale sorts differently from C"
+        return
+    fi
+    # assert_bundle_moves compares plans, trees and the EXPECTED text, in both runtimes.
+    local -x LC_ALL="$loc"
+    # Two indexes name one concept: the first in byte order supplies the entry.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [A](a.md) - from MEMORY\nindex-golem.md\t- [A](a.md) - from index-golem\na.md\ta' \
+        $'golem/index.md\t# golem\\n\\n- [A](a.md) - from MEMORY' "file:a.md = golem"
+    # Mixed-case arrivals into one directory.
+    assert_bundle_moves \
+        $'x/a.md\ta\ny/B.md\tb' \
+        $'golem/index.md\t# golem\\n\\n- [B](B.md)\\n- [a](a.md)' \
+        "dir:x = golem" "dir:y = golem"
+    # Two new directories that differ in case, each holding edits to several files.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [A](a.md) and [B](B.md)\na.md\t[B](B.md)\nB.md\t[A](a.md)' \
+        $'low/index.md\t# low\\n\\n- [A](a.md) and B\nUp/index.md\t# Up\\n\\n- A and [B](B.md)' \
+        "file:a.md = low" "file:B.md = Up"
+    # The plan is sorted again when it is rendered, so ask for the directory order.
+    dir="$WORKDIR/locale"
+    command mkdir -p "$dir"
+    : >"$dir/list"
+    command printf 'a.md\tlow/a.md\nB.md\tUp/B.md\n' >"$dir/mapping"
+    out="$(command bash -c '
+        . "$0/transforms.sh"
+        . "$0/moves.sh"
+        plan_directory_indexes "$1" "$1/list" "$1/mapping" "$1/claimed"
+    ' "$SKILL_DIR" "$dir" | command grep -o '# [a-zA-Z]*' | command tr '\n' ' ')"
+    assert_equals "# Up # low " "$out" "new directories are planned in byte order"
+}

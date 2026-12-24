@@ -289,6 +289,7 @@ def test_only_a_live_index_line_claims_the_entry(tmp_path):
 
 REAL = "- [A](a.md) — the real hook\n"
 SAMPLE = "- [Other](other.md) — write it as `[A](a.md)` here\n"
+TITLED = '- [A](a.md "A") — the titled hook\n'
 
 
 @pytest.mark.parametrize(
@@ -298,8 +299,20 @@ SAMPLE = "- [Other](other.md) — write it as `[A](a.md)` here\n"
         ({"MEMORY.md": REAL + SAMPLE}, REAL),
         ({"MEMORY.md": SAMPLE, "index-z.md": REAL}, REAL),
         ({"MEMORY.md": SAMPLE}, "- Other — write it as `[A](a.md)` here\n"),
+        # A titled link ranks between the two, and its entry drops the title (#1755).
+        ({"MEMORY.md": TITLED + REAL}, REAL),
+        ({"MEMORY.md": SAMPLE + TITLED}, "- [A](a.md) — the titled hook\n"),
+        ({"MEMORY.md": '- `[A](a.md "A")`\n'}, "- [a](a.md)\n"),
     ],
-    ids=["sample-first", "sample-last", "other-index", "only-a-sample"],
+    ids=[
+        "sample-first",
+        "sample-last",
+        "other-index",
+        "only-a-sample",
+        "titled-first",
+        "titled-over-sample",
+        "titled-sample",
+    ],
 )
 def test_a_live_link_claims_the_entry_over_a_code_sample(tmp_path, files, entry):
     root = write_bundle(tmp_path, {**files, "a.md": "a", "other.md": "o"})

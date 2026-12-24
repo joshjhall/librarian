@@ -150,6 +150,28 @@ is_index() {
     return 1
 }
 
+# sub_index_missing ROOT TARGET — true unless TARGET is a real file reached from ROOT
+# without leaving the bundle. A path that climbs above ROOT, or passes through a
+# symlink, is missing whatever sits at its end, and is never followed.
+sub_index_missing() {
+    local at="$1" rest="$2/" depth=0 part
+    while [ -n "$rest" ]; do
+        part="${rest%%/*}"
+        rest="${rest#*/}"
+        case "$part" in
+            '' | .) continue ;;
+            ..)
+                [ "$depth" -gt 0 ] || return 0
+                depth=$((depth - 1))
+                ;;
+            *) depth=$((depth + 1)) ;;
+        esac
+        at="$at/$part"
+        [ ! -L "$at" ] || return 0
+    done
+    [ ! -f "$at" ]
+}
+
 # index_targets FILE — `<basename>.md<TAB><line>` for every concept an index
 # line points at. Markdown link targets first, else bare mentions on that line,
 # mirroring the python twin's two regexes. Only the basename is kept.
@@ -160,12 +182,12 @@ index_targets() {
             s = $0
             while (match(s, /\]\([^)]*\.md\)/)) {
                 t = substr(s, RSTART + 2, RLENGTH - 3)
-                # A `<dir>/index.md` target keeps its directory — it names a §8
-                # SUB-INDEX, and collapsing it to `index.md` like any other
-                # target made every sub-index read as dangling (#934).
-                sub(/^\//, "", t)
-                sub(/^\.\//, "", t)
-                if (t ~ /^[^\/]+\/index\.md$/) {
+                # A `<dir>/index.md` target keeps its directory, at any depth:
+                # it names a §8 SUB-INDEX, and collapsing it to `index.md` like
+                # any other target made every sub-index read as dangling (#934,
+                # #1750). A URL names no file here, so it is not one.
+                sub(/^(\.?\/)+/, "", t)
+                if (t ~ /\/index\.md$/ && index(t, "://") == 0) {
                     print t "\t" NR
                     n++
                     s = substr(s, RSTART + RLENGTH)
@@ -358,7 +380,7 @@ EOF
                 # sub-index is skipped by the directory walk, so counting it
                 # present would leave its directory silently unchecked while no
                 # dangling row fired either.
-                if [ ! -f "$root/$target" ] || [ -L "$root/$target" ]; then
+                if sub_index_missing "$root" "$target"; then
                     # ENVIRON, NEVER `awk -v`: a `-v` assignment is
                     # escape-processed, so a target containing the two
                     # characters `\n` decodes and stops matching the literal

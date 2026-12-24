@@ -432,17 +432,17 @@ test_co_movers_are_appended_to_an_existing_index() {
 }
 
 test_a_directory_index_omits_concepts_in_its_subdirectories() {
-    # Both indexes are created, then both are appended to. The content is asserted
-    # rather than the validator's verdict: it reads any two-level `a/b/index.md`
-    # link as dangling.
+    # Both indexes are created, then both are appended to.
     assert_bundle_moves \
         $'MEMORY.md\t- [A](a.md) and [T](t.md) - h\na.md\ta\nt.md\tt' \
         $'golem/index.md\t# golem\\n\\n- [A](a.md) and T - h\ngolem/deep/index.md\t# golem/deep\\n\\n- A and [T](t.md) - h' \
         "file:a.md = golem" "file:t.md = golem/deep"
+    assert_no_index_defects
     assert_bundle_moves \
         $'MEMORY.md\t- [A](a.md) and [T](t.md) - h\na.md\ta\nt.md\tt\ngolem/index.md\t- [Z](z.md) - z\ngolem/z.md\tz\ngolem/deep/index.md\t- [Y](y.md) - y\ngolem/deep/y.md\ty' \
         $'golem/index.md\t- [Z](z.md) - z\\n- [A](a.md) and T - h\ngolem/deep/index.md\t- [Y](y.md) - y\\n- A and [T](t.md) - h' \
         "file:a.md = golem" "file:t.md = golem/deep"
+    assert_no_index_defects
 }
 
 test_arrivals_are_listed_in_destination_order() {
@@ -534,4 +534,61 @@ test_a_live_link_claims_the_entry_over_a_code_sample() {
     # With no live link anywhere, the sample still names the concept.
     assert_bundle_moves "$files$sample" \
         $'golem/index.md\t# golem\\n\\n- Other - write it as `[A](a.md)` here' "$rule"
+}
+
+test_a_copied_line_keeps_its_links_to_files_that_are_not_concepts() {
+    # A directory, the parent, an image with a section and a title, a rooted link, a
+    # missing file, a URL and a code sample.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md) see [d](sub/) [up](..) [p](p.png#v "P") [r](/p.png) [n](no.png) [w](https://x.test/p.png) `[p](p.png)` [p](p.png)\nt.md\tt\np.png\tp\nsub/k.md\tk' \
+        $'MEMORY.md\t- [T](golem/index.md) see [d](sub/) [up](..) [p](p.png#v "P") [r](/p.png) [n](no.png) [w](https://x.test/p.png) `[p](p.png)` [p](p.png)\ngolem/index.md\t# golem\\n\\n- [T](t.md) see [d](../sub/) [up](../..) [p](../p.png#v "P") [r](/p.png) [n](no.png) [w](https://x.test/p.png) `[p](p.png)` [p](../p.png)' \
+        "file:t.md = golem"
+    assert_no_index_defects
+    # Appended two levels down, from a nested index.
+    assert_bundle_moves \
+        $'sub/index.md\t- [T](t.md) see [d](./) [p](../p.png)\nsub/t.md\tt\np.png\tp\na/b/index.md\t- [Z](z.md) - z\na/b/z.md\tz' \
+        $'a/b/index.md\t- [Z](z.md) - z\\n- [T](t.md) see [d](../../sub/) [p](../../p.png)' \
+        "file:t.md = a/b"
+}
+
+# assert_no_orphan — the validator reports no orphan in APPLIED_ROOT.
+assert_no_orphan() {
+    [ "$OKF_HAVE_PY" -eq 1 ] || return 0
+    validator_rows "$APPLIED_ROOT"
+    assert_true "[ '$OKF_LISTED' -gt 0 ]" "the validator had files to read"
+    assert_not_contains "$OKF_ROWS" "memory-orphan" "every concept is named by an index"
+}
+
+test_a_titled_link_claims_the_entry_when_no_plain_link_does() {
+    local rule="file:t.md = golem"
+    # The hook moves. The entry's own link drops the title, and nothing else does.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md "T") - hook, [p](p.png "P")\nt.md\tt\np.png\tp' \
+        $'MEMORY.md\t- [T](golem/t.md "T") - hook, [p](p.png "P")\ngolem/index.md\t# golem\\n\\n- [T](t.md) - hook, [p](../p.png "P")' \
+        "$rule"
+    assert_no_index_defects
+    assert_no_orphan
+    # A single-quoted title, with padding around it.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T]( t.md  \'T\' ) - hook\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [T](t.md) - hook' "$rule"
+    # It ranks below a plain link and above a code sample, whatever the order.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md "T") - titled\nindex-z.md\t- [T](t.md) - plain\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [T](t.md) - plain' "$rule"
+    assert_bundle_moves \
+        $'MEMORY.md\t- write `[T](t.md)` here\nindex-z.md\t- [T](t.md "T") - titled\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [T](t.md) - titled' "$rule"
+    # With a section, or in a code sample, it claims nothing.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md#x "T") and `[T](t.md "T")` - h\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [t](t.md)' "$rule"
+    # A `)` in the title ends the link early, so no part of the title is copied.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md "T (old)") - h\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [t](t.md)' "$rule"
+    # In the destination index the line is already there, so it is not copied.
+    assert_bundle_moves \
+        $'golem/index.md\t- [T](../t.md "T") - h\nt.md\tt' \
+        $'golem/index.md\t- [T](t.md "T") - h\\n- [t](t.md)' "$rule"
 }

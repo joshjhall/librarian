@@ -128,7 +128,12 @@ def test_is_index(base, names, expected):
         ("- [S](sub/index.md)", ["sub/index.md"]),
         ("- [S](./sub/index.md)", ["sub/index.md"]),
         ("- [S](/sub/index.md)", ["sub/index.md"]),
-        ("- [S](x/sub/index.md)", ["index.md"]),
+        ("- [S](x/sub/index.md)", ["x/sub/index.md"]),
+        ("- [S](//x/y/sub/index.md)", ["x/y/sub/index.md"]),
+        ("- [S](.//x/./sub/index.md)", ["x/./sub/index.md"]),
+        ("- [S](../x/index.md)", ["../x/index.md"]),
+        # A URL names no file in the bundle.
+        ("- [S](https://x.test/sub/index.md)", ["index.md"]),
         ("- [P](p.png) only", []),
         ("", []),
     ],
@@ -265,6 +270,31 @@ def test_a_sub_index_that_will_not_be_walked_is_dangling(tmp_path, symlinked):
     ((path, line, category, evidence, _),) = scan(root)
     assert (path, line, category) == ("MEMORY.md", 1, "memory-dangling-index")
     assert evidence.endswith("does not exist: sub/index.md")
+
+
+@pytest.mark.parametrize(
+    ("target", "missing"),
+    [
+        ("a/b/index.md", False),
+        ("a/../a/./b//index.md", False),
+        ("a/index.md", True),
+        ("a/b", True),
+        # Out of the bundle, though the path leads back to a real file.
+        ("../root/a/b/index.md", True),
+        ("a/../../root/a/b/index.md", True),
+        # Through a symlinked directory, though it points inside the bundle.
+        ("ln/b/index.md", True),
+        ("ln/../a/b/index.md", True),
+        ("a/b/ln.md", True),
+    ],
+)
+def test_sub_index_missing(tmp_path, target, missing):
+    root = tmp_path / "root"
+    (root / "a/b").mkdir(parents=True)
+    (root / "a/b/index.md").write_text("# B\n")
+    (root / "ln").symlink_to(root / "a")
+    (root / "a/b/ln.md").symlink_to(root / "a/b/index.md")
+    assert graph.sub_index_missing(str(root), target) is missing
 
 
 def test_symlinks_are_never_followed(tmp_path):
