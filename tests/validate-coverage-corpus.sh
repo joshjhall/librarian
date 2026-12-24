@@ -346,6 +346,10 @@ test_undriven_tools_are_reported() {
     assert_equals " $tool(declared-but-never-invoked)" "$(undriven_tools "$tool" "$fixture")" \
         "an invocation inside a comment is not a driver"
 
+    printf '%s\n' "$assign" 'chmod 644 "$NEW_PY"' >"$fixture"
+    assert_equals " $tool(declared-but-never-invoked)" "$(undriven_tools "$tool" "$fixture")" \
+        "a use outside run_coverage is not a driver"
+
     printf '%s\n' "$assign" 'run_coverage run --parallel-mode \' '    "$NEW_PY" check' >"$fixture"
     assert_equals "" "$(undriven_tools "$tool" "$fixture")" \
         "a line-continued invocation is a driver"
