@@ -168,6 +168,52 @@ test_status_checkpoint_gap_clears_suppression() {
         "the reappear is never collapsed to a heartbeat — the gap cleared the prior signature (#488)"
 }
 
+# A sweep that could not list the sessions (#1671) warns, still renders what the
+# cache knows, and is a gap: the next good sweep prints in full.
+test_status_checkpoint_blind_sweep_warns_and_clears_suppression() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (golem-status table needs jq)"
+        return 0
+    fi
+    local sb out good blind after verbose
+    new_sandbox sb
+    command printf '%s' \
+        '{ "golem": "golem-42", "issue": 42, "state": "impl", "blocking": false }' \
+        >"$sb/.worktrees/.status/golem-42.json"
+    out="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV HOME="$sb" TMUX= TMUX_TMPDIR="$sb/.tmux" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            "$REAL_BASH" -c '
+                source "$1"
+                listed=0
+                status_sessions() { return "$listed"; }
+                render_checkpoint 60
+                render_checkpoint 60
+                printf "[blind]\n"
+                listed=1
+                render_checkpoint 60
+                printf "[after]\n"
+                listed=0
+                render_checkpoint 60
+                printf "[verbose]\n"
+                listed=1
+                render_status
+            ' _ "$STATUS" 2>/dev/null || true)"
+    good="${out%%"[blind]"*}"
+    blind="${out#*"[blind]"}"
+    after="${blind#*"[after]"}"
+    verbose="${after#*"[verbose]"}"
+    after="${after%%"[verbose]"*}"
+    blind="${blind%%"[after]"*}"
+    assert_contains "$good" "no change since" "control: an unchanged good sweep collapses"
+    assert_contains "$blind" "cannot list golem sessions" "the blind sweep warns"
+    assert_contains "$blind" "STATUS CHECKPOINT" "and still renders the cached golems"
+    assert_contains "$after" "STATUS CHECKPOINT" "the next good sweep prints in full"
+    assert_not_contains "$after" "cannot list" "without the warning"
+    assert_contains "$verbose" "cannot list golem sessions" "the verbose render warns too"
+    assert_contains "$verbose" "golem-42" "and still shows the cached golem"
+}
+
 # Regression (#488, review Bug 2): the blank separator line between the pool
 # header and the STATUS CHECKPOINT title (present in the pre-#488 render) must
 # survive the buffer restructure — a byte-layout parity check.

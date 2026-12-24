@@ -144,7 +144,8 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     115-owner.sh \
     116-owner-real-tmux.sh \
     117-prefix-match-real-tmux.sh \
-    118-session-name-real-tmux.sh
+    118-session-name-real-tmux.sh \
+    120-watch-deleted-dir.sh
 
 # On a narrowed pre-push run only, dispatch just the fragments whose text names
 # a changed path (#1330); every other run dispatches all of them. The manifest
@@ -424,6 +425,15 @@ run_fragment_test test_separate_git_dir_is_its_own_root "config.sh: a --separate
 run_fragment_test test_bare_root_shared_by_every_deriver "merge-queue / golem-work: a bare repo has its own lock and status dir (#1585)"
 run_fragment_test test_bare_siblings_tear_down_apart "worktree-new/-rm: sibling bare repos work and tear down issue 7 apart (#1585)"
 run_fragment_test test_bare_migration_recipe "worktree-rm: a worktree moved per the README migration is removable (#1585)"
+run_fragment_test test_bare_teardown_with_no_enclosing_repo "worktree-rm: a bare host outside any checkout tears down fully, dirty tree refused (#1595)"
+run_fragment_test test_bare_teardown_inside_another_checkout "worktree-rm: a bare host inside a checkout tears down only its own issue 9 (#1595)"
+run_fragment_test test_bare_misplaced_worktree_is_refused_with_the_move "worktree-rm: a worktree beside the bare repo is refused whole, with a working move recipe (#1595)"
+run_fragment_test test_misplaced_refusal_checkouts_and_stale_entries "worktree-rm: the misplaced-worktree refusal spares ordinary checkouts, and offers a prune for a stale entry (#1595)"
+run_fragment_test test_misplaced_refusal_unlocks_a_locked_worktree "worktree-rm: the refusal prints an unlock for a locked worktree, present or gone (#1595)"
+run_fragment_test test_misplaced_refusal_with_submodules_prints_no_removal "worktree-rm: a misplaced worktree with submodules, which git cannot move, is left to the user, with no forced removal printed (#1595)"
+run_fragment_test test_teardown_knows_a_symlinked_worktree_dir "worktree-rm: a worktree behind a symlinked .worktrees is still checked for uncommitted work, and torn down (#1595)"
+run_fragment_test test_bare_teardown_refuses_a_symlink_at_the_worktree_path "worktree-rm: a symlink at a bare repo's worktree path is refused, target untouched (#1595)"
+run_fragment_test test_bare_explicit_refuses_before_changing_anything "worktree-new/-rm: safe.bareRepository=explicit stops both with git's reason, nothing changed (#1608)"
 run_fragment_test test_config_session_owned_decisions "config.sh: golem_session_owned — owned by path or stamp, foreign, unreadable (#1357)"
 run_fragment_test test_config_session_for_resolution "config.sh: golem_session_for never returns another repo's legacy golem-N (#1357)"
 run_fragment_test test_config_list_sessions_this_repo_only "config.sh: golem_list_sessions lists only this repo's golems (#1357)"
@@ -598,6 +608,7 @@ run_fragment_test test_status_checkpoint_suppresses_noop_sweep "golem-status: --
 run_fragment_test test_status_checkpoint_reemits_on_state_change "golem-status: --checkpoint re-emits promptly on a row state change after suppression (#488)"
 run_fragment_test test_status_verbose_no_raw_feed_dump "golem-status: verbose render shows a feed count, not the raw JSON tail (#488)"
 run_fragment_test test_status_checkpoint_gap_clears_suppression "golem-status: an empty-state gap clears suppression — a reappearing golem re-renders, not a heartbeat (#488)"
+run_fragment_test test_status_checkpoint_blind_sweep_warns_and_clears_suppression "golem-status: a sweep that cannot list sessions warns, still renders the cache, and clears suppression (#1671)"
 run_fragment_test test_status_checkpoint_pool_header_blank_line "golem-status: --checkpoint keeps the blank line between pool header and title (#488)"
 run_fragment_test test_status_checkpoint_oneshot_shows_cache_mirror_note "golem-status: one-shot --checkpoint still shows the cache-mirror caveat (#488)"
 run_fragment_test test_status_checkpoint_zero_golem_heartbeat_single_line "golem-status: zero-golem heartbeat count is a clean single-line 0, not a split grep -c (#488)"
@@ -908,5 +919,15 @@ run_fragment_test test_session_real_tmux_two_repos_same_issue "session names (#1
 run_fragment_test test_session_real_tmux_decoy_legacy_survives_teardown "session names (#1357): worktree-rm 7 never kills another directory's legacy golem-7, and warns"
 run_fragment_test test_session_real_tmux_owned_legacy_is_recognised_and_killed "session names (#1357): this worktree's own legacy golem-7 is resolved, blocks a relaunch, and is killed"
 run_fragment_test test_session_real_tmux_teardown_kills_only_own_scoped_session "session names (#1357): one repo's teardown leaves the other repo's golem #7 running"
+
+# 120-watch-deleted-dir.sh (#1671)
+run_fragment_test test_watch_survives_its_start_dir "watches: deleting the start worktree mid-watch does not blind any of them (#1671)"
+run_fragment_test test_watch_says_when_the_repo_is_gone "watches: with the whole repo gone, each says on stdout that it could not look (#1671)"
+run_fragment_test test_mode_check_once_exits_2_when_it_cannot_list "golem-mode-check: one-shot exits 2 when it cannot list sessions (#1671)"
+run_fragment_test test_owner_list_exits_2_when_it_cannot_list "golem-owner: list exits 2 when it cannot list sessions (#1671)"
+run_fragment_test test_enter_root_moves_only_within_the_same_repo "config.sh: golem_enter_root moves a subdirectory to the root (#1671)"
+run_fragment_test test_enter_root_stays_put_in_a_submodule "config.sh: golem_enter_root stays put in a submodule (#1671)"
+run_fragment_test test_enter_root_stays_out_of_an_unreadable_bare_root "config.sh: golem_enter_root stays put when git refuses the bare root (#1671)"
+run_fragment_test test_owner_list_sessions_reports_a_failed_listing "ownership: owner_list_sessions fails when it could not list, and not on an empty fleet (#1671)"
 
 generate_report

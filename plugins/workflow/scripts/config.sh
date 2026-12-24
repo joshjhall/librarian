@@ -904,7 +904,7 @@ golem_root_of_common_dir() {
 # Prints the absolute root on stdout and returns 0; prints nothing and returns 1
 # when not inside a git repository, or when git is too old to answer (#1551).
 repo_root() {
-    local super_root common_dir
+    local super_root common_dir why
     # Submodule case: when these scripts run from inside a git SUBMODULE working
     # tree (the golem flow vendored into a consuming repo as a submodule),
     # --git-common-dir below resolves to <superproject>/.git/modules/<name>, so
@@ -969,7 +969,14 @@ repo_root() {
     )"
     _git_path_answer_ok "$common_dir" || return 1
     if [ -z "$common_dir" ]; then
-        command echo "repo-root: not inside a git repository" >&2
+        # The probes above hide git's stderr, so ask again for the reason. A repo git
+        # REFUSES to read (safe.bareRepository=explicit, dubious ownership) is not
+        # "not a repository", and saying so sends the reader the wrong way (#1608).
+        why="$(LC_ALL=C _repo_root_git rev-parse --git-dir 2>&1 >/dev/null || true)"
+        case "$why" in
+            '' | *"not a git repository"*) command echo "repo-root: not inside a git repository" >&2 ;;
+            *) command printf 'repo-root: %s\n' "$why" >&2 ;;
+        esac
         return 1
     fi
     # --path-format=absolute should guarantee absolute, but stay defensive.
@@ -978,6 +985,25 @@ repo_root() {
         *) common_dir="$(command pwd)/$common_dir" ;;
     esac
     golem_root_of_common_dir "$common_dir"
+}
+
+# golem_enter_root — cd to the repo root, so a loop outlives the directory it was
+# started from: git answers nothing in a deleted cwd, and a watch started from a
+# golem's worktree went blind when that worktree was torn down (#1671). For the
+# long-running watches only, once, before the loop.
+# Moves ONLY when git at the root names the same common dir. In a submodule the
+# root is the superproject, whose session prefix and repo keys differ; a bare repo
+# under safe.bareRepository=explicit cannot be read from its root at all. There it
+# stays put, and the sweep's own cannot-list report covers a later deletion.
+golem_enter_root() {
+    local root here there probe="rev-parse --path-format=absolute --git-common-dir"
+    root="$(repo_root 2>/dev/null)" || return 0
+    # shellcheck disable=SC2086  # intentional word-split of the constant probe
+    here="$(_repo_root_git $probe 2>/dev/null)" || return 0
+    # shellcheck disable=SC2086
+    there="$(cd "$root" 2>/dev/null && _repo_root_git $probe 2>/dev/null)" || return 0
+    [ -n "$here" ] && [ "$here" -ef "$there" ] || return 0
+    cd "$root" 2>/dev/null || return 0
 }
 
 # git_answers_path_format — 0 unless the git on PATH lacks `--path-format`; then 1

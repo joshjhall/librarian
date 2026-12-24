@@ -364,8 +364,9 @@ test_old_git_cli_says_gates_are_not_reported() {
     done
     # Outside a repo the feed path is unresolvable too, but the git is not to blame.
     command mkdir -p "$tmp/nogit/repo"
-    _old_git_cli "$tmp/nogit" "$PATH" --once >/dev/null 2>"$tmp/err"
+    out="$(_old_git_cli "$tmp/nogit" "$PATH" --once 2>"$tmp/err")"
     assert_equals "0" "$?" "--once exits 0 outside a repo"
+    assert_contains "$out" "cannot list golem sessions" "--once says on stdout that it could not look (#1671)"
     assert_not_contains "$(command cat "$tmp/err")" "older than 2.31" "a working git outside a repo is not called old"
 }
 
@@ -703,4 +704,51 @@ test_emit_existing_rejected_elsewhere() {
     out="$(bounded_run 10 bash "$GATE_WATCH" --stream --emit-existing junk 2>&1)" || rc=$?
     assert_equals "2" "$rc" "A trailing extra arg exits 2 rather than being ignored"
     assert_contains "$out" "unexpected argument" "...with a message naming it"
+}
+
+# The blind-watch row (#1671) is about the watch, not a golem: priming must not
+# swallow it, a standing one is still deduped, and the summary does not count it.
+test_blind_row_is_never_swallowed_or_counted() {
+    local out
+    out="$(
+        source "$GATE_WATCH"
+        blind="$(_blind_row)"
+        emit_transitions "$blind"$'\n'"golem-7"$'\t'"plan gate" 1
+        command printf '[poll2]'
+        emit_transitions "$blind" 0
+        command printf '[poll3]'
+        liveness_summary "$blind"
+        command printf '[poll4]'
+        liveness_summary "$blind"$'\n'"golem-7"$'\t'"alive, working"
+    )"
+    assert_contains "${out%%"[poll2]"*}" "cannot list golem sessions" "priming still prints the blind row"
+    assert_not_contains "$out" "golem-7"$'\t' "control: priming stays silent for a golem"
+    assert_contains "$out" "[poll2][poll3][poll4]" "a standing blind row is deduped and makes no summary alone"
+    assert_contains "$out" "1 alive, 0 idle, 0 stalled, 0 gated, 0 died (1 golems)" "the summary counts only golems"
+}
+
+# The root can resolve while listing sessions fails. The sweep must say so, and still
+# report the golems it knows from cache files.
+test_liveness_blind_row_when_only_the_listing_fails() {
+    local tmp out
+    tmp="$(command mktemp -d)" || return 1
+    command mkdir -p "$tmp/status"
+    command printf 'x\n' >"$tmp/feed"
+    command printf '{}\n' >"$tmp/status/golem-7.json"
+    out="$(
+        source "$GATE_WATCH"
+        repo_root() { command printf '%s\n' "$tmp"; }
+        tmux() { return 1; }
+        feed_snapshot() { command printf 'golem-7\tplan gate\n'; }
+        # shellcheck disable=SC2034 # read by the sourced script
+        OWNER_ALL=1
+        owner_sessions() { return 0; }
+        command printf '[works]%s' "$(liveness_snapshot "$tmp/status" "$tmp/feed")"
+        owner_sessions() { return 1; }
+        command printf '[fails]%s' "$(liveness_snapshot "$tmp/status" "$tmp/feed")"
+    )"
+    assert_not_contains "${out%%"[fails]"*}" "cannot list golem sessions" "control: a working listing prints no blind row"
+    assert_contains "${out#*"[fails]"}" "cannot list golem sessions" "a failed listing prints the blind row"
+    assert_contains "${out#*"[fails]"}" "golem-7"$'\t'"gated" "and still reports the golem known from its cache file"
+    command rm -rf "$tmp"
 }

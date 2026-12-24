@@ -178,15 +178,19 @@ owner_visible() {
 
 # owner_list_sessions [all:0|1] — the ONE enumerator of live golem sessions,
 # filtered to the default read view unless all=1. Prints one golem-N per line.
+# Returns 1, printing nothing, when the sessions could not be listed: a caller must
+# report that, never read the empty output as "no golems" (#1671).
 owner_list_sessions() {
-    local all="${1:-0}" s
+    local all="${1:-0}" s ids
     command -v tmux >/dev/null 2>&1 || return 0
     # config.sh's golem_list_sessions is the enumerator (#1357). It lists only
     # THIS repo's golems (another repo's same-numbered session is not ours), and
     # warns on stderr when it cannot resolve the repo root rather than going quiet.
-    golem_list_sessions | while IFS= read -r s; do
+    ids="$(golem_list_sessions)" || return 1
+    while IFS= read -r s; do
+        [ -n "$s" ] || continue
         if owner_visible "$s" "$all"; then command echo "$s"; fi
-    done
+    done <<<"$ids"
     return 0
 }
 
@@ -273,7 +277,7 @@ _owner_can_look() {
 # 2 if the id is bad or ownership cannot be checked. A reason does not lift the
 # latter: with no repo root the override could not be logged.
 owner_require() {
-    local g action="$2" reason="${3:-}" me o
+    local g action="$2" reason="${3:-}" me o why
     g="$(owner_normalize_golem "$1")" || {
         command echo "golem-owner: not a golem id: '$1'" >&2
         return 2
@@ -284,6 +288,8 @@ owner_require() {
         # A human (no identity) is never refused, as below.
         if [ -n "$me" ] && ! _owner_can_look; then
             command echo "golem-owner: REFUSED $action on $g — cannot check who owns it: git is missing, is older than 2.31, or cannot read this repository." >&2
+            why="$(repo_root 2>&1 >/dev/null || true)" # git's own reason (#1608)
+            [ -z "$why" ] || command printf '  %s\n' "$why" >&2
             return 2
         fi
         return 0 # nothing there to own
@@ -361,7 +367,7 @@ owner_main() {
             _owner_need_root || return 2
             owner_list_sessions "$all" | while IFS= read -r s; do
                 command printf '%s\t%s\n' "$s" "$(owner_of "$s")"
-            done
+            done || return 2
             ;;
         *)
             command echo "usage: golem-owner.sh self | of <N> | require <N> --action <a> [--cross-owner <reason>] | list [--all]" >&2

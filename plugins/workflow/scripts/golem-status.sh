@@ -163,6 +163,10 @@ status_sessions() {
     owner_list_sessions "$OWNER_ALL"
 }
 
+# Printed on stdout by both renders when status_sessions fails, in place of the
+# "No active golems" an empty list would otherwise produce (#1671).
+SESSIONS_UNLISTED_MSG="WARNING: cannot list golem sessions (repo root unresolvable; was the start directory deleted?) — live golems may be missing below."
+
 # Checkpoint change-suppression state (#488). In a long-lived `--watch` loop the
 # same process re-invokes render_checkpoint every sweep; these carry the prior
 # sweep's actionable-state signature (and the wall-clock of the last full emit)
@@ -294,8 +298,11 @@ collect_cache() {
 render_status() {
     collect_cache
 
-    sessions="$(status_sessions)"
+    _rs_listed=1
+    sessions="$(status_sessions)" || _rs_listed=0
+    [ "$_rs_listed" -eq 1 ] || command echo "$SESSIONS_UNLISTED_MSG"
     if [ "${#cache[@]}" -eq 0 ] && [ -z "$sessions" ] && [ ! -f "$pool" ]; then
+        [ "$_rs_listed" -eq 1 ] || return 0
         command echo "No active golems (no $status_dir/*.json, no golem-* tmux sessions)."
         return 0
     fi
@@ -690,7 +697,12 @@ emit_checkpoint_row() {
 render_checkpoint() {
     _rc_interval="${1:-}"
     collect_cache
-    cp_sessions="$( (status_sessions | "$TR" '\n' ' ') || true)"
+    _rc_listed=1
+    cp_sessions="$(status_sessions)" || _rc_listed=0
+    cp_sessions="${cp_sessions//$'\n'/ }"
+    if [ "$_rc_listed" -eq 0 ]; then
+        command echo "$SESSIONS_UNLISTED_MSG"
+    fi
 
     # Both early returns below clear the prior signature (#488). A sweep that
     # renders no table is a GAP in the operator's view: if we left cp_prev_sig
@@ -700,7 +712,8 @@ render_checkpoint() {
     # hiding the vanish→reappear transition. Clearing forces the next successful
     # render to print in full (treated as the first sweep after the gap).
     if [ "${#cache[@]}" -eq 0 ] && [ -z "$cp_sessions" ] && [ ! -f "$pool" ]; then
-        command echo "No active golems (no $status_dir/*.json, no golem-* tmux sessions)."
+        [ "$_rc_listed" -eq 0 ] ||
+            command echo "No active golems (no $status_dir/*.json, no golem-* tmux sessions)."
         cp_prev_sig=""
         cp_last_emit_at=""
         return 0
@@ -721,6 +734,10 @@ render_checkpoint() {
     # so they go into cp_body but NOT cp_sig.
     cp_body=""
     cp_sig=""
+    # A blind sweep never matches a good one, so the table prints in full both when
+    # the sessions become unlistable and when they are back (#1671).
+    [ "$_rc_listed" -eq 1 ] || cp_sig="unlisted
+"
 
     # Pool header (same shape as render_status) — buffered, and folded into the
     # signature (size/slots/backlog/queue are discrete, actionable state). The
@@ -1011,6 +1028,7 @@ if ! is_positive_int "$interval"; then
     exit 2
 fi
 
+golem_enter_root
 command echo "Status sweep every ${interval}s (level $level). Ctrl-C to stop." >&2
 while :; do
     "$render_fn" "$interval"

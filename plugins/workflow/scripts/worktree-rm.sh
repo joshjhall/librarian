@@ -476,6 +476,79 @@ EOF
     return 0
 }
 
+# worktree_holding_branch <porcelain> <branch> — echo the path of the worktree
+# that has <branch> checked out, or nothing. The reverse lookup of
+# resolve_worktree_branch, parsed the same way.
+worktree_holding_branch() {
+    local porcelain="$1" want="$2" line path=""
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*) path="${line#worktree }" ;;
+            "branch refs/heads/$want")
+                command printf '%s\n' "$path"
+                return 0
+                ;;
+        esac
+    done <<EOF
+$porcelain
+EOF
+    return 0
+}
+
+# worktree_registered_as <porcelain> <dir> — echo the path under which git lists the
+# worktree that IS <dir>, or nothing. git records resolved paths, so behind a symlinked
+# GOLEM_WORKTREE_DIR the same directory has another spelling, and reading it as
+# unregistered would delete it as a leftover, uncommitted work included. A symlink at
+# <dir> itself is not matched: leftover_is_worktree_residue refuses that one.
+worktree_registered_as() {
+    local porcelain="$1" dir="$2" line
+    [ ! -L "$dir" ] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*)
+                if [ "${line#worktree }" -ef "$dir" ]; then
+                    command printf '%s\n' "${line#worktree }"
+                    return 0
+                fi
+                ;;
+        esac
+    done <<EOF
+$porcelain
+EOF
+    return 0
+}
+
+# worktree_is_locked <porcelain> <path> — 0 when git holds that worktree locked. Git
+# then refuses to move it, and `prune` skips it silently.
+worktree_is_locked() {
+    local porcelain="$1" want="$2" line path=""
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*) path="${line#worktree }" ;;
+            locked | "locked "*) [ "$path" != "$want" ] || return 0 ;;
+        esac
+    done <<EOF
+$porcelain
+EOF
+    return 1
+}
+
+# worktree_has_submodules <path> — 0 when git would refuse to move that worktree for
+# its submodules. Git's own rule, measured on 2.56.1: anything in the worktree's
+# modules/ dir (`git submodule deinit` does not empty it), or a gitlink with a
+# repository in it. A submodule that was never initialized does not stop a move.
+worktree_has_submodules() {
+    local gitdir entry
+    gitdir="$(command git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+    [ -z "$(command ls -A "$gitdir/modules" 2>/dev/null)" ] || return 0
+    while IFS= read -r -d '' entry; do
+        case "$entry" in
+            "160000 "*) [ ! -e "$1/${entry#*$'\t'}/.git" ] || return 0 ;;
+        esac
+    done < <(command git -C "$1" ls-files -s -z 2>/dev/null)
+    return 1
+}
+
 root="$(repo_root)"
 cd "$root"
 if [ "$wt_mode" = "issue" ]; then
@@ -499,8 +572,16 @@ listed=0
 # form exits 0 and reports the worktree absent. Unguarded by a test for the
 # reason recorded in worktree-new.sh.
 wt_list="$(command git worktree list --porcelain)"
-if command grep -Fqx -- "worktree $root/$wt" <<<"$wt_list"; then
+# wt_reg is the path as git lists it. It differs from $root/$wt only behind a symlink.
+wt_reg="$root/$wt"
+if command grep -Fqx -- "worktree $wt_reg" <<<"$wt_list"; then
     listed=1
+else
+    same_dir="$(worktree_registered_as "$wt_list" "$root/$wt")"
+    if [ -n "$same_dir" ]; then
+        wt_reg="$same_dir"
+        listed=1
+    fi
 fi
 
 # Name mode resolves its branch from the porcelain just captured, rather than
@@ -509,7 +590,60 @@ fi
 # leave this script believing the worktree is registered while its branch lookup
 # saw it gone. One capture, both answers.
 if [ "$wt_mode" = "name" ] && [ "$listed" -eq 1 ]; then
-    br="$(resolve_worktree_branch "$wt_list" "$root/$wt")"
+    br="$(resolve_worktree_branch "$wt_list" "$wt_reg")"
+fi
+
+# A bare repo's worktree can sit where these scripts do not look: before #1585 the
+# root was the parent, so a hand-made one is at <parent>/.worktrees/issue-N (#1595).
+# Teardown would kill the session and drop the scratch dirs, then die on git's
+# "cannot delete branch ... used by worktree". Refuse here instead, while nothing
+# has changed. Only for a root with no .git entry: an ordinary checkout keeps its
+# behaviour. The root itself is excluded because git cannot move a main worktree.
+# A registration whose directory is gone holds the branch just the same; it needs a
+# prune, which is left to the reader because the directory may only be unmounted.
+# The -ef test leaves a symlink at $wt itself to cleanup_leftover_dir, which refuses it.
+if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; then
+    elsewhere="$(worktree_holding_branch "$wt_list" "$br")"
+    if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ] && ! [ "$elsewhere" -ef "$root/$wt" ]; then
+        unlock=""
+        if worktree_is_locked "$wt_list" "$elsewhere"; then
+            printf -v unlock '    git -C %q worktree unlock %q\n' "$root" "$elsewhere"
+        fi
+        if [ ! -e "$elsewhere" ]; then
+            {
+                command printf 'worktree-rm: %s is registered to %q, which no longer exists.\n' "$br" "$elsewhere"
+                command echo "  Nothing was removed. If it is gone for good, drop the registration, then re-run:"
+                command printf '%s' "$unlock"
+                command printf '    git -C %q worktree prune\n' "$root"
+            } >&2
+            exit 1
+        fi
+        if worktree_has_submodules "$elsewhere"; then
+            # No command is printed: `git worktree remove` needs --force here, and no short
+            # check shows all the work that would delete. Nor `mv` + `git worktree repair`:
+            # it breaks the submodules' relative git links, and a teardown could then no
+            # longer see uncommitted work in them.
+            {
+                command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
+                command echo "  Nothing was removed. It has submodules, so git cannot move it. Save any work in it,"
+                command echo "  unpushed commits inside the submodules included: removing it deletes them. Then"
+                command echo "  remove that worktree yourself and re-run."
+            } >&2
+            exit 1
+        fi
+        {
+            command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
+            if [ -e "$root/$wt" ]; then
+                # `git worktree move` onto an existing directory nests inside it.
+                command printf '  %q already exists but is not a registered worktree. Check it and move it away first.\n' "$root/$wt"
+            fi
+            command echo "  Nothing was removed. Move the worktree there, then re-run:"
+            command printf '%s' "$unlock"
+            command printf '    mkdir -p %q\n' "$root/$GOLEM_WORKTREE_DIR"
+            command printf '    git -C %q worktree move %q %q\n' "$root" "$elsewhere" "$root/$wt"
+        } >&2
+        exit 1
+    fi
 fi
 
 # CHECK BEFORE MUTATING (#813). A failing `git worktree remove` DEREGISTERS the

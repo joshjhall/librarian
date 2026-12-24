@@ -337,7 +337,7 @@ report_correction() {
 
 # check_once <fix?> — scan every live golem-* session once. Echoes one line per
 # finding; returns 0 when every golem is healthy, 1 when drift was found and (in
-# fix mode) could not be corrected.
+# fix mode) could not be corrected, 2 when the sessions could not be listed.
 #
 # The return code is STICKY-WORST across the fleet, never last-write-wins. A
 # single scalar reassigned per golem would let a later golem's clean fix
@@ -351,7 +351,12 @@ check_once() {
     _co_unresolved=0
     # The ONE enumerator (golem-owner.sh): mine + unknown-owner by default, the
     # whole host under --all. A peer orchestrator's golem is not swept at all.
-    _co_sessions="$(owner_list_sessions "$all_owners")"
+    if ! _co_sessions="$(owner_list_sessions "$all_owners")"; then
+        # On stdout, where the findings go: a caller reading only that must not
+        # take a failed look for an empty fleet (#1671).
+        command echo "CANNOT LIST golem sessions (repo root unresolvable; was the start directory deleted?) — permission modes were NOT checked."
+        return 2
+    fi
     if [ -z "$_co_sessions" ]; then
         command echo "No live golem-* tmux sessions."
         return 0
@@ -706,6 +711,7 @@ if [ "$watch" -eq 0 ]; then
     exit $?
 fi
 
+golem_enter_root
 command echo "Mode-drift check every ${interval}s (fix=$fix). Ctrl-C to stop." >&2
 while :; do
     check_once "$fix" || true
