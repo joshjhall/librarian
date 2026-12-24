@@ -134,13 +134,23 @@ is_index_name() {
 # `index:index-golem.md` rule silently matched nothing. Emitting every index
 # lets RULE ORDER arbitrate, which is the first-match-wins semantics the rest of
 # this grammar already has — stated by the operator, not by the filesystem.
+#
+# A SUBDIRECTORY'S index.md IS READ EVEN WHEN index_names OMITS IT, but only for
+# the concepts beside it. The move writes that file whatever the config says, and
+# resolve_destination needs it to recognise a concept already placed.
 index_members() {
-    local root="$1" list="$2" path base rel_index here line label target resolved _fence _t
+    local root="$1" list="$2" own_dir siblings_only path base rel_index here line label target resolved _fence _t
     while IFS= read -r path || [ -n "$path" ]; do
         [ -n "$path" ] || continue
         base="${path##*/}"
-        is_index_name "$base" || continue
         rel_index="${path#"$root"/}"
+        siblings_only=0
+        own_dir=""
+        if ! is_index_name "$base"; then
+            [ "$base" = "index.md" ] && [ "$rel_index" != "$base" ] || continue
+            siblings_only=1
+            own_dir="${rel_index%/*}"
+        fi
         here="${path%/*}"
         _fence=0
         while IFS= read -r line || [ -n "$line" ]; do
@@ -170,6 +180,10 @@ index_members() {
                 else
                     resolved="$(normalize_rel "${here#"$root"/}/$target")"
                 fi
+                if [ "$siblings_only" -eq 1 ]; then
+                    case "$resolved" in */*) ;; *) continue ;; esac
+                    [ "${resolved%/*}" = "$own_dir" ] || continue
+                fi
                 command printf '%s\t%s\n' "$resolved" "$rel_index"
             done <<EOF
 $(scan_links "$line")
@@ -189,14 +203,33 @@ EOF
 # A file matching NO rule STAYS PUT, which is why this transform needs no
 # ambiguity channel: not matching is a complete answer ("not part of the
 # taxonomy"), unlike backfill-type where it leaves a required key unfilled.
+#
+# AN `index` RULE MUST STILL RECOGNISE A CONCEPT IT ALREADY PLACED. The move
+# repoints the matched index line at the new directory's index.md, so on the next
+# run the index names the concept only through that file. Without following that
+# hop the rule stops matching and a later fallback moves the concept again
+# (#1725). Three limits, all about the concept's OWN directory index:
+#
+#   * that index must name the concept. A file merely sitting in the directory
+#     was not routed there by anyone;
+#   * the hop counts only when the rule's target is the directory the concept is
+#     already in, so it can hold a concept in place but never relocate one;
+#   * the directory's index.md is written by the move, so it says where the
+#     concept IS. It never routes the concept somewhere else.
 resolve_destination() {
     local rel="$1" rules="$2" members="$3"
-    local base dir rule source pattern target idx_rel idx_base
+    local base dir rule source pattern target idx_rel idx_base own_index listed placed
     base="${rel##*/}"
     case "$rel" in
         */*) dir="${rel%/*}" ;;
         *) dir="" ;;
     esac
+    own_index="${dir:+$dir/index.md}"
+    listed=0
+    if [ -n "$dir" ] &&
+        command grep -Fx -e "$(command printf '%s\t%s' "$rel" "$own_index")" "$members" >/dev/null; then
+        listed=1
+    fi
 
     while IFS= read -r rule || [ -n "$rule" ]; do
         [ -n "$rule" ] || continue
@@ -214,8 +247,16 @@ resolve_destination() {
 
         case "$source" in
             index)
+                placed=0
+                if [ "$listed" -eq 1 ] && [ "$(normalize_rel "$target")" = "$dir" ]; then
+                    placed=1
+                fi
                 while IFS="$(command printf '\t')" read -r _c idx_rel || [ -n "$_c" ]; do
-                    [ "$_c" = "$rel" ] || continue
+                    if [ "$_c" = "$rel" ]; then
+                        [ "$placed" -eq 1 ] || [ "$idx_rel" != "$own_index" ] || continue
+                    else
+                        [ "$placed" -eq 1 ] && [ "$_c" = "$own_index" ] || continue
+                    fi
                     idx_base="${idx_rel##*/}"
                     # shellcheck disable=SC2254  # pattern is config, glob intended
                     case "$idx_base" in $pattern)
@@ -321,7 +362,7 @@ plan_moves() {
         # Planned away here rather than refused at apply time, so the answer is
         # the established collision policy (skip this move, exit 0) and so both
         # runtimes still agree on the exit code.
-        if command grep -Fx "$new_rel" "$taken" >/dev/null 2>&1; then
+        if command grep -Fx -e "$new_rel" "$taken" >/dev/null 2>&1; then
             continue
         fi
         if [ -e "$root/$new_rel" ] || [ -L "$root/$new_rel" ]; then
@@ -607,7 +648,7 @@ EOF
                 # blind to it — same shape as the append-ordering bug above.
                 # An exact match against a PARSED target settles it: prose is
                 # not a link, and neither is a fenced example.
-                command grep -Fx "$base" "$_named" >/dev/null 2>&1 && continue
+                command grep -Fx -e "$base" "$_named" >/dev/null 2>&1 && continue
                 line="$(OKF_K="$new_rel" command awk -F"$(command printf '\t')" \
                     '$1 == ENVIRON["OKF_K"] { sub(/^[^\t]*\t/, ""); print; exit }' "$claimed")"
                 if [ -n "$line" ]; then

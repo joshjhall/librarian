@@ -84,7 +84,8 @@ FRAGMENTS="10-modes.sh
 40-wikilinks.sh
 50-safety.sh
 60-parity.sh
-70-move-concept.sh"
+70-move-concept.sh
+80-move-idempotence.sh"
 
 # shellcheck disable=SC2086  # deliberate word-splitting: FRAGMENTS is a list
 source_fragments "$SCRIPT_DIR/okf-migrate" $FRAGMENTS
@@ -171,6 +172,16 @@ run_fragment_test test_move_apply_requires_confirm "apply without --confirm refu
 run_fragment_test test_move_destination_outside_the_bundle_is_refused "a taxonomy rule aiming outside the bundle root is refused, writing nothing"
 run_fragment_test test_neutered_rewriter_fails_the_inbound_fixture "MUTATION: with the inbound-link rewriter neutered, the AC3/AC4 fixtures go stale (AC8)"
 run_fragment_test test_move_parity_between_runtimes "bash and python produce byte-identical moved trees"
+
+run_fragment_test test_index_rule_with_a_fallback_moves_once "a concept an index: rule placed stays there on a second run, in both runtimes (#1725)"
+run_fragment_test test_own_directory_index_does_not_route_a_concept_out "the generated directory index never routes its concept to another directory (#1725)"
+run_fragment_test test_the_index_hop_never_relocates_a_concept "an index reaching a concept through its directory index never moves it elsewhere (#1725)"
+run_fragment_test test_a_rule_on_the_directory_index_itself_holds_its_concept "a rule matching the directory index itself holds the concept there (#1725)"
+run_fragment_test test_an_unlisted_concept_is_not_held "a concept its directory index does not name still follows the later rules (#1725)"
+run_fragment_test test_a_placed_concept_stays_without_index_md_configured "a placed concept stays put when index_names omits index.md (#1725)"
+run_fragment_test test_an_unconfigured_index_md_routes_nothing_outside_its_directory "an index.md index_names omits routes no concept outside its directory (#1725)"
+run_fragment_test test_a_dash_leading_concept_already_listed_is_not_listed_twice "a dash-leading concept its new index already names is not listed twice (#1725)"
+run_fragment_test test_two_concepts_never_share_a_dash_leading_destination "two concepts never land on one dash-leading destination (#1725)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"

@@ -1,0 +1,181 @@
+# shellcheck shell=bash
+# okf-migrate — move-concept idempotence across several taxonomy rules (#1725).
+#
+# Fragment of tests/validate-okf-migrate.sh. Sourced, not executed.
+#
+# 70-move-concept.sh pins idempotence with ONE rule, where a rule that stops
+# matching after the move leaves the concept put and looks correct. These cases
+# add a second rule, which is what picks the concept up when the first lets go.
+#
+# Both runtimes are asserted against the expected location, not only against each
+# other: both had this defect, so a parity comparison alone passed.
+
+# assert_settles DRIVER DESTINATION RULES... — apply RULES twice through DRIVER
+# (run_sh or run_py). `t.md` must be at DESTINATION after each run, and the second
+# run must change nothing. Leaves the tree digest in SETTLED_TREE.
+assert_settles() {
+    local driver="$1" destination="$2" root cfg once
+    shift 2
+    root="$(fresh_bundle "$WORKDIR")"
+    write_concept "$root" "index-golem.md" '- [T](t.md) - h'
+    write_concept "$root" "t.md" 'x'
+    cfg="$WORKDIR/cfg.settles.$$"
+    write_taxonomy "$cfg" "$@"
+
+    OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+        --transform move-concept --confirm --allow-dirty
+    assert_exit 0 "$OKF_RC" "$driver: the first apply succeeds"
+    assert_file_exists "$root/$destination" "$driver: the first run moves it to $destination"
+    once="$(tree_digest "$root")"
+
+    OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+        --transform move-concept --confirm --allow-dirty
+    assert_exit 0 "$OKF_RC" "$driver: the second apply succeeds"
+    assert_file_exists "$root/$destination" "$driver: the second run leaves it at $destination"
+    SETTLED_TREE="$(tree_digest "$root")"
+    assert_equals "$once" "$SETTLED_TREE" "$driver: applying twice equals applying once"
+}
+
+# assert_settles_in_both DESTINATION RULES... — assert_settles for each runtime,
+# then compare the two trees. Bash is asserted even where python is unavailable.
+assert_settles_in_both() {
+    local tree_sh
+    assert_settles run_sh "$@"
+    tree_sh="$SETTLED_TREE"
+    [ "$OKF_HAVE_PY" -eq 1 ] || return 0
+    assert_settles run_py "$@"
+    assert_equals "$tree_sh" "$SETTLED_TREE" "both runtimes settle on the same tree"
+}
+
+test_index_rule_with_a_fallback_moves_once() {
+    assert_settles_in_both "golem/t.md" \
+        "index:index-golem.md = golem" "file:*.md = core"
+    # A nested target, and one spelled with a redundant `./`.
+    assert_settles_in_both "a/b/t.md" \
+        "index:index-golem.md = a/b" "file:*.md = core"
+    assert_settles_in_both "golem/t.md" \
+        "index:index-golem.md = ./golem" "file:*.md = core"
+    # A directory whose name reads as an option to a tool given the path bare.
+    assert_settles_in_both "-d/t.md" \
+        "index:index-golem.md = -d" "file:*.md = core"
+}
+
+test_own_directory_index_does_not_route_a_concept_out() {
+    # On the second run the generated golem/index.md matches the first rule.
+    assert_settles_in_both "golem/t.md" \
+        "index:index.md = core" "index:index-golem.md = golem"
+}
+
+# placed_fixture INDEX_LINE — a bundle where t.md already sits in golem/, whose
+# index holds INDEX_LINE. index-golem.md links that index. Prints the root.
+placed_fixture() {
+    local root
+    root="$(fresh_bundle "$WORKDIR")"
+    write_concept "$root" "index-golem.md" '- [T](golem/index.md) - h'
+    write_concept "$root" "golem/index.md" "$1"
+    write_concept "$root" "golem/t.md" 'x'
+    command printf '%s' "$root"
+}
+
+# assert_placed_moves_to DESTINATION INDEX_LINE RULES... — one apply over
+# placed_fixture in each runtime leaves t.md at DESTINATION.
+assert_placed_moves_to() {
+    local destination="$1" index_line="$2" driver drivers="run_sh" root cfg
+    shift 2
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.placed.$$"
+    write_taxonomy "$cfg" "$@"
+    for driver in $drivers; do
+        root="$(placed_fixture "$index_line")"
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        assert_file_exists "$root/$destination" "$driver: t.md is at $destination"
+    done
+}
+
+test_the_index_hop_never_relocates_a_concept() {
+    # index-golem.md reaches t.md through golem/index.md, but its rule aims at ops.
+    assert_placed_moves_to "core/t.md" '- [T](t.md) - h' \
+        "index:index-golem.md = ops" "file:*.md = core"
+}
+
+test_a_rule_on_the_directory_index_itself_holds_its_concept() {
+    # The first rule matches golem/index.md directly, with no hop, and aims at golem.
+    assert_placed_moves_to "golem/t.md" '- [T](t.md) - h' \
+        "index:index.md = golem" "file:*.md = core"
+}
+
+test_an_unlisted_concept_is_not_held() {
+    assert_placed_moves_to "core/t.md" '- [Other](other.md) - h' \
+        "index:index-golem.md = golem" "file:*.md = core"
+}
+
+test_a_placed_concept_stays_without_index_md_configured() {
+    # The move writes golem/index.md even when index.md is not a configured name.
+    OKF_INDEX_NAMES="index-golem.md" assert_settles_in_both "golem/t.md" \
+        "index:index-golem.md = golem" "file:*.md = core"
+}
+
+test_an_unconfigured_index_md_routes_nothing_outside_its_directory() {
+    # index_names omits index.md, so neither file below may route r.md or s.md.
+    local driver drivers="run_sh" root cfg
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.unconfigured.$$"
+    write_taxonomy "$cfg" "index:index.md = core" "file:moves.md = core"
+    for driver in $drivers; do
+        root="$(fresh_bundle "$WORKDIR")"
+        write_concept "$root" "index.md" '- [R](r.md) - h'
+        write_concept "$root" "golem/index.md" '- [S](../s.md) - h'
+        write_concept "$root" "r.md" 'x'
+        write_concept "$root" "s.md" 'x'
+        write_concept "$root" "moves.md" 'x'
+        OKF_INDEX_NAMES="index-golem.md" OKF_MIGRATE_CONFIG_DIR="$cfg" \
+            "$driver" apply "$root" --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        # Proves the taxonomy was live, so the two below are not vacuous.
+        assert_file_exists "$root/core/moves.md" "$driver: the control concept moves"
+        assert_file_exists "$root/r.md" "$driver: a root index.md does not route r.md"
+        assert_file_exists "$root/s.md" "$driver: golem/index.md does not route s.md"
+    done
+}
+
+test_a_dash_leading_concept_already_listed_is_not_listed_twice() {
+    # The destination index already names -t.md, so the move adds no second line.
+    local driver drivers="run_sh" root cfg
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.dash.$$"
+    write_taxonomy "$cfg" "file:-t.md = golem"
+    for driver in $drivers; do
+        root="$(fresh_bundle "$WORKDIR")"
+        write_concept "$root" "golem/index.md" '- [T](-t.md) - h'
+        write_concept "$root" "-t.md" 'x'
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        assert_file_exists "$root/golem/-t.md" "$driver: the concept moves"
+        assert_equals "1" "$(command grep -cF -e '(-t.md)' "$root/golem/index.md")" \
+            "$driver: golem/index.md lists it once"
+    done
+}
+
+test_two_concepts_never_share_a_dash_leading_destination() {
+    # Both x/t.md and y/t.md resolve to -d/t.md, and neither is there at plan
+    # time, so only the planned-destinations check stops the second overwriting it.
+    local driver drivers="run_sh" root cfg
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.collide.$$"
+    write_taxonomy "$cfg" "file:t.md = -d"
+    for driver in $drivers; do
+        root="$(fresh_bundle "$WORKDIR")"
+        write_concept "$root" "x/t.md" 'from x'
+        write_concept "$root" "y/t.md" 'from y'
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        assert_equals "from x" "$(command cat "$root/-d/t.md" 2>/dev/null)" \
+            "$driver: the first concept takes the destination"
+        assert_equals "from y" "$(command cat "$root/y/t.md" 2>/dev/null)" \
+            "$driver: the second stays where it was"
+    done
+}

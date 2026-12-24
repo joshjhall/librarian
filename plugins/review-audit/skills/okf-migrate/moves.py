@@ -93,12 +93,19 @@ def index_members(
     Returning every index instead lets RULE ORDER arbitrate, which is the
     first-match-wins semantics the rest of this grammar already has, stated by
     the operator rather than by the filesystem.
+
+    A SUBDIRECTORY'S index.md IS READ EVEN WHEN index_names OMITS IT, but only for
+    the concepts beside it. The move writes that file whatever the config says,
+    and resolve_destination needs it to recognise a concept already placed.
     """
     members: dict[str, list[str]] = {}
     for path in sorted(every):
-        if not is_index_name(os.path.basename(path), index_names):
-            continue
+        base = os.path.basename(path)
         rel_index = os.path.relpath(path, root)
+        own_dir = os.path.dirname(rel_index)
+        siblings_only = not is_index_name(base, index_names)
+        if siblings_only and (base != "index.md" or not own_dir):
+            continue
         here = os.path.dirname(path)
         in_fence = False
         for line in read_lines(path):
@@ -122,6 +129,8 @@ def index_members(
                     resolved = os.path.normpath(
                         os.path.relpath(os.path.join(here, target), root)
                     )
+                if siblings_only and os.path.dirname(resolved) != own_dir:
+                    continue
                 bucket = members.setdefault(resolved, [])
                 if rel_index not in bucket:
                     bucket.append(rel_index)
@@ -142,12 +151,31 @@ def resolve_destination(
     transform needs no ambiguity channel: not matching is a complete answer
     ("this file is not part of the taxonomy"), unlike backfill-type where not
     matching leaves a required key unfilled.
+
+    AN `index` RULE MUST STILL RECOGNISE A CONCEPT IT ALREADY PLACED. The move
+    repoints the matched index line at the new directory's index.md, so on the
+    next run the index names the concept only through that file. Without following
+    that hop the rule stops matching and a later fallback moves the concept again
+    (#1725). Three limits, all about the concept's OWN directory index:
+
+    - that index must name the concept. A file merely sitting in the directory was
+      not routed there by anyone;
+    - the hop counts only when the rule's target is the directory the concept is
+      already in, so it can hold a concept in place but never relocate one;
+    - the directory's index.md is written by the move, so it says where the
+      concept IS. It never routes the concept somewhere else.
     """
     base = os.path.basename(rel)
     directory = os.path.dirname(rel)
+    own_index = directory + "/index.md" if directory else ""
     for source, pattern, target in rules:
         if source == "index":
-            for index_rel in member_of.get(rel, []):
+            namers = member_of.get(rel, [])
+            if own_index in namers and os.path.normpath(target) == directory:
+                namers = namers + member_of.get(own_index, [])
+            else:
+                namers = [n for n in namers if n != own_index]
+            for index_rel in namers:
                 if fnmatch.fnmatch(os.path.basename(index_rel), pattern):
                     return target
             continue
