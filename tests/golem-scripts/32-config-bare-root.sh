@@ -252,3 +252,41 @@ test_bare_misplaced_worktree_is_refused_with_the_move() {
     assert_exit 0 "$RUN_RC" "after the printed commands, teardown succeeds"
     assert_true "[ ! -e '$srv/a.git/.worktrees/issue-9' ]" "and the worktree is gone"
 }
+
+# safe.bareRepository=explicit makes git refuse a discovered bare repo. Both scripts
+# must stop with git's reason before they change anything (#1608): the README
+# promises it, and _bare_run runs as a human and as an orchestrator, whose ownership
+# gate answers first.
+test_bare_explicit_refuses_before_changing_anything() {
+    local srv key from who script before label
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/wt-a" -b wt-a
+    _bare_run "$srv" a.git "$WT_NEW" 9
+    assert_exit 0 "$RUN_RC" "control: worktree-new works under git's default"
+    key="$srv/.cache/librarian-review/$(_bare_eval "$srv/a.git" golem_repo_id)"
+    command mkdir -p "$key/golem-9"
+    command printf '[safe]\n\tbareRepository = explicit\n' >"$srv/.gitconfig"
+    before="$(command ls "$srv/a.git/.worktrees")"
+    command rm -f "$srv/tmux.log"
+
+    for from in a.git wt-a; do
+        for who in "" orch-1; do
+            for script in "$WT_NEW:10" "$WT_RM:9"; do
+                # wt-a resolves its repo, so an orchestrator is stopped there by the
+                # ownership rule for golem 9, not by git.
+                [ "$from-$who-${script##*:}" != wt-a-orch-1-9 ] || continue
+                label="${script##*/} from $from as ${who:-a human}"
+                GOLEM_ORCHESTRATOR="$who" CLAUDE_CODE_SESSION_ID='' \
+                    _bare_run "$srv" "$from" "${script%:*}" "${script##*:}"
+                assert_true "[ '$RUN_RC' -ne 0 ]" "$label: exits non-zero"
+                assert_contains "$RUN_OUT" "cannot use bare repository" "$label: shows git's refusal"
+                assert_equals "$before" "$(command ls "$srv/a.git/.worktrees")" "$label: .worktrees is unchanged"
+                assert_true "[ -d '$key/golem-9' ]" "$label: the scratch dir survives"
+            done
+        done
+    done
+    assert_true "[ -e '$srv/a.git/.worktrees/issue-9/.git' ]" "the worktree survives"
+    assert_true "[ ! -e '$srv/.worktrees' ]" "nothing is created beside the repo"
+    assert_not_contains "$(command cat "$srv/tmux.log" 2>/dev/null || true)" "kill-session" "no session is killed"
+}

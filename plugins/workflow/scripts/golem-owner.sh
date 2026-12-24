@@ -273,7 +273,7 @@ _owner_can_look() {
 # 2 if the id is bad or ownership cannot be checked. A reason does not lift the
 # latter: with no repo root the override could not be logged.
 owner_require() {
-    local g action="$2" reason="${3:-}" me o
+    local g action="$2" reason="${3:-}" me o why
     g="$(owner_normalize_golem "$1")" || {
         command echo "golem-owner: not a golem id: '$1'" >&2
         return 2
@@ -284,6 +284,8 @@ owner_require() {
         # A human (no identity) is never refused, as below.
         if [ -n "$me" ] && ! _owner_can_look; then
             command echo "golem-owner: REFUSED $action on $g — cannot check who owns it: git is missing, is older than 2.31, or cannot read this repository." >&2
+            why="$(repo_root 2>&1 >/dev/null || true)" # git's own reason (#1608)
+            [ -z "$why" ] || command printf '  %s\n' "$why" >&2
             return 2
         fi
         return 0 # nothing there to own

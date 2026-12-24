@@ -149,7 +149,8 @@ session name or scratch directory. A bare repo named by a `.git` file beside it
 (`hub/.bare` plus `hub/.git`) keeps `hub` as its root.
 
 With git's `safe.bareRepository=explicit`, `worktree-new.sh` and `worktree-rm.sh`
-stop with git's own error on a plain bare repo, before they change anything.
+stop with git's own error on a plain bare repo, before they change anything
+(#1608).
 
 Before #1585 the root was the parent, `srv`. The scripts do not use a worktree
 you placed there by hand. `worktree-rm.sh` refuses to tear it down, removes
