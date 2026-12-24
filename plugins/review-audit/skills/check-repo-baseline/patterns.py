@@ -582,15 +582,20 @@ def scan_selector(push: Side, ci: Side, both_exist: bool) -> None:
             " ways: call one selector script from both [test-tiers.md]",
             "MEDIUM",
         )
-    elif not shared:
-        name, side, other, lacks = "pre-push", push, "CI", ci
-        if ci.found:
-            name, side, other, lacks = "CI", ci, "pre-push", push
+    elif ci.found and not shared:
         emit(
-            lacks.config,
+            push.config,
             "unshared-test-selector",
-            f"{name} ({side.where}) selects tests but {other} ({lacks.config}) shows"
-            " no test selector: call one selector script from both [test-tiers.md]",
+            f"CI ({ci.where}) selects tests but pre-push ({push.config}) shows no"
+            " test selector: call one selector script from both [test-tiers.md]",
+            "MEDIUM",
+        )
+    elif not shared:
+        emit(
+            ci.config,
+            "unshared-test-selector",
+            f"pre-push ({push.where}) selects tests but CI ({ci.config}) shows no"
+            " test selector: call one selector script from both [test-tiers.md]",
             "MEDIUM",
         )
     sides = [s for s in (push, ci) if s.found]
