@@ -23,8 +23,8 @@ list — load the first two when running analysis.
    image's entrypoint, a remote config, a script more than two calls deep).
 1. For both `*-test-selector` rows, check first that the named text selects
    *tests*. A changed-file list saved on one line and linted on the next looks the
-   same to the scan: drop the row. When CI always runs the full suite, `test-tiers.md` allows it: report the slow
-   feedback, not a coverage gap.
+   same to the scan: drop the row. When CI always runs the full suite,
+   `test-tiers.md` allows it: report the slow feedback, not a coverage gap.
 1. **Optional judgment step — does this logic need tests?** When the repo has a
    test entry point, look for code that decides what is deleted, kept or
    published (`core.md` section 6) and has no test. Report it as
