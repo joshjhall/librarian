@@ -76,6 +76,7 @@ tb = load_tool("plugins/workflow/scripts/tracks_body.py")
         ("**Follow**-up of #5", 5),
         ("**Follow**-**up** from #5", 5),
         ("**Follow**\nup of #5", 5),
+        ("**Follow**\r\nup of #5", 5),
         ("They follow\n\nup of #5", None),
         ("", None),
     ],
@@ -140,6 +141,11 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "- ```\n  {}\n  ```",
         "1. a\n2. ```\n\n   {}\ntext",
         "1) ```\n   {}\n   ```",
+        "- - ```\n    {}\n    ```",
+        "- -\n    ```\n    {}\n    ```",
+        "- a\n\n     ```\n     {}\n     ```",
+        # A mark indented by four spaces does not close it.
+        "```\n    ```\n{}\n```",
         "- a\n\n  ```\n  {}\n  ```",
         "- a\n\ntext\n\n  ```\n{}\n  ```",
         # A quote after a list is not in it, with or without a space after its mark.
@@ -253,6 +259,13 @@ def test_a_fence_hides_nothing_after_it(before):
         "1) ```\n   a\n",
         "-\n  ```\n  a\n",
         "-\r\n  ```\r\n  a\r\n",
+        "- - ```\n    a\n  b\n",
+        # Indented by four spaces, a mark is code: it opens nothing.
+        "a\n\n    ```\n",
+        "a\n\n    ~~~\n",
+        "-     ```\n",
+        # Five spaces after a list mark are one space and then code.
+        "-     x\n\n  ```\n  a\n",
     ],
 )
 def test_a_later_fence_does_not_pair_with_an_ended_one(before):
@@ -266,6 +279,13 @@ def test_a_fence_nested_too_deep_is_read_as_text(depth, source):
     quote = ">" * depth
     body = f"{quote} ```\n{quote} Follow-up of #5\n{quote} ```"
     assert tb.body_source(body) == source
+
+
+@pytest.mark.parametrize(
+    "body", ["a\n\n    - ```\n      {}\n\nb", "> ```\n    > {}\n\nb"]
+)
+def test_a_container_mark_indented_as_code_opens_nothing(body):
+    assert tb.body_source(body.format("Follow-up of #5")) == 5
 
 
 def test_a_later_fence_does_not_pair_with_one_under_a_rule():

@@ -21,15 +21,17 @@ _BLOCK_START = re.compile(
     re.I,
 )
 _QUOTED = re.compile(r"[ \t]*>")
+_QUOTE_MARK = re.compile(r" {0,3}> ?")
 # The mark that opens a container: a quote, or a list item and the spaces to its text.
-# A rule such as `- - -` opens none.
+# A rule such as `- - -` opens none. Nor does any mark indented by four spaces or more,
+# here and in `_FENCE`: that is code.
 _CONTAINER = re.compile(
     r"(?! *([-*])(?: *\1){2,} *\r?$)"
-    r" *(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| |(?=\r?$)))"
+    r" {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| |(?=\r?$)))"
 )
 # Deeper nesting than this is read as text, so that one long line stays cheap.
 _MAX_DEPTH = 20
-_FENCE = re.compile(r"`{3,}(?=[^`]*$)|~{3,}")
+_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 # Emphasis marks. `_prose` removes them first, so no `_DEP*` or `_SOURCE` pattern
 # handles them. `keep` stays: an escaped backtick or backslash, so that it opens no
 # code span; a line of marks alone, which is a rule (`***`) and ends a list; or a `* `
@@ -110,10 +112,10 @@ def _inside(line: str, held: list[int]) -> tuple[int, str]:
                 return depth, line
             line = line[width:]
         else:
-            text = line.lstrip(" ")
-            if not text.startswith(">"):
+            mark = _QUOTE_MARK.match(line)
+            if not mark:
                 return depth, line
-            line = text[1:].removeprefix(" ")
+            line = line[mark.end() :]
     return len(held), line
 
 
@@ -124,8 +126,8 @@ def _fence_end(lines: list[str], start: int, run: str, held: list[int]) -> int |
         # A fenced block ends with the quote or the list item that holds it.
         if depth < len(held):
             return at
-        mark = text.strip()
-        if len(mark) >= len(run) and not mark.strip(run[0]):
+        mark = _FENCE.match(text)
+        if mark and mark[1].startswith(run) and not text[mark.end() :].strip():
             return at + 1
     return None
 
@@ -143,11 +145,11 @@ def _sections(body: str) -> list[tuple[bool, str]]:
         while len(held) < _MAX_DEPTH and (mark := _CONTAINER.match(text)):
             held.append(0 if ">" in mark[0] else mark.end())
             text = text[mark.end() :]
-        fence = _FENCE.match(text.lstrip(" "))
+        fence = _FENCE.match(text)
         if not fence:
             at += 1
             continue
-        end = _fence_end(spaced, at, fence[0], held)
+        end = _fence_end(spaced, at, fence[1], held)
         if end is None:
             # Never closed. Read the rest as text, so that it hides nothing. Looking for
             # more fences there would rescan the body from each unclosed one.
@@ -188,7 +190,8 @@ def _prose(body: str) -> str:
     """The body with its code masked and a space in place of each run of emphasis marks.
 
     Code is a fenced block or a backtick span. Text indented as code, or inside a
-    `<pre>` or `<code>` tag, is still read as prose.
+    `<pre>` or `<code>` tag, is still read as prose. An unindented line ends a list
+    item, even where Markdown reads it as the item's wrapped text.
     """
     return "".join(
         _masked(text)
