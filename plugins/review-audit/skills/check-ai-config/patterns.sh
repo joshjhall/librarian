@@ -243,8 +243,11 @@ check_agent_frontmatter() {
     # appears in project-local `.claude/agents/`. Gating on the nested glob alone
     # — as this did — meant the layout this repo mandates got NO frontmatter
     # validation at all, the same blind spot #494 fixed for the bloat detector.
+    #
+    # Matched against "/$file", here and in the gates below, so a top-level
+    # agents/b.md satisfies */agents/*.md like a nested one (#1734).
     nested=0
-    case "$file" in
+    case "/$file" in
         */agents/*/*.md) nested=1 ;;
         */agents/*.md) ;;
         *) return ;;
@@ -328,7 +331,7 @@ check_skill_frontmatter() {
     basename=$(command basename "$file")
     dirname=$(command dirname "$file")
 
-    case "$file" in
+    case "/$file" in
         */skills/*/SKILL.md) ;;
         *) return ;;
     esac
@@ -376,7 +379,7 @@ check_skill_frontmatter() {
 check_claude_md_drift() {
     local file="$1"
 
-    case "$file" in
+    case "/$file" in
         */CLAUDE.md | */AGENTS.md) ;;
         *) return ;;
     esac
@@ -413,17 +416,18 @@ check_claude_md_drift() {
 check_config_inconsistency() {
     local file="$1"
 
-    case "$file" in
+    case "/$file" in
         */skills/*.md | */agents/*.md) ;;
         *) return ;;
     esac
 
     # The <root>/plugins dir this file lives under (first occurrence, mirroring
-    # python's path.split("/plugins/")[0]).
+    # python's _plugins_dir_for). Leading plugins/ first, so the outermost root
+    # wins as it does for ./plugins/.
     local plugins_dir
     case "$file" in
-        */plugins/*) plugins_dir="${file%%/plugins/*}/plugins" ;;
         plugins/*) plugins_dir="plugins" ;;
+        */plugins/*) plugins_dir="${file%%/plugins/*}/plugins" ;;
         *) return ;;
     esac
 
