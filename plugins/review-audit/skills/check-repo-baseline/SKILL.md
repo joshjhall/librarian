@@ -100,8 +100,9 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - whether a condition also holds with no pull or merge request, beyond a negation or
   a comparison with null, false, zero or an empty string. Such a job counts as one that
   always has a base commit
-- a base commit that a GitLab rule sets through its own `variables`. The job is
-  reported as having none on a push
+- a base commit that a GitLab rule sets through its own `variables`, or a job that
+  `only: variables` limits to merge requests. Each is reported as having no base on a
+  push
 - what an aliased or `!reference` item in a job's `rules` starts. It is left out, so
   the other items decide whether the job always has a base commit
 - whether CI text that names security is a scan. The word alone satisfies the rule,

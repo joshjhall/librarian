@@ -98,6 +98,11 @@ for how in 'uvx --from shfmt' 'uv run --with shfmt' 'npx -p shfmt'; do
     hook shfmt "s/run: shfmt/run: $how shfmt/"
 done
 
+# Every flag that takes a value, so neither runtime's list can lose one.
+fixture guard-not-owed-every-flag ""
+unguard shfmt
+hook shfmt 's/run: shfmt/run: uvx -p a -w a -c a -C a -P a --from a --with a --with-editable a --with-requirements a --package a --python a --spec a --pip-args a --extra a --group a --only-group a --directory a --project a --env-file a --index a --default-index a --index-url a --workspace a shfmt/'
+
 fixture guard-owed-after-a-fetched-tool "$GUARD"
 unguard shfmt
 hook shfmt 's/run: shfmt/run: uvx --from a b; shfmt/'
@@ -709,6 +714,11 @@ fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when
 |rules:\n    - *other\n    - if: $CI_MERGE_REQUEST_IID
 |rules: [{if: "${X}", when: never}, {if: $CI_MERGE_REQUEST_IID}]
 fires|rules: [{if: $CI_MERGE_REQUEST_IID}, {when: always}]
+|rules: [{if: $CI_MERGE_REQUEST_IID}]
+fires|rules: [{if: $CI_COMMIT_BRANCH, changes: [merge_request_templates/a]}]
+|rules: [{if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""}]
+fires|rules:\n    - if: $CI_MERGE_REQUEST_IID == ""
+|rules:\n    - if: $CI_PIPELINE_SOURCE =~ /^(merge_request_event\x7cmerge_group)$/
 fires|rules:\n    - if: $CI_MERGE_REQUEST_IID == null
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event\x7cweb/
 fires|rules:\n    - if: $X\n      variables: {BASE: main}

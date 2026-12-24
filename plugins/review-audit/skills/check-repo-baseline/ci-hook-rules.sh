@@ -165,7 +165,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             while (match(line, /[$][(][^()]*[)]|`[^`]*`/))
                 line = substr(line, 1, RSTART - 1) "x" substr(line, RSTART + RLENGTH) ";" substr(line, RSTART + 1, RLENGTH - 2)
             # A separator in a quoted word parts nothing. With a space, it may be a command.
-            gsub(/"[^" ]*"|\047[^\047 ]*\047/, "x", line)
+            gsub(/"[^" ]*[;&|][^" ]*"|\047[^\047 ]*[;&|][^\047 ]*\047/, "x", line)
             n = split(line, part, /[;&|]+/)
             for (i = 1; i <= n; i++)
                 if (part[i] ~ rx && part[i] !~ /--(check|diff|dry-run)([ =;&|)]|$)/) return 1
@@ -466,7 +466,9 @@ EOT
             if (n < 3) { # a flow map, or a flow list of them
                 n = index(value, "{") ? split(value, part, /[}] *, *[{]/) : 0
                 for (i = 1; i <= n; i++) {
-                    start(name, inner " " i, part[i])
+                    way = match(part[i], /(^|[^a-z_])if: *("([^"\\]|\\.)*"|\047[^\047]*\047|[^,]*)/) ? substr(part[i], RSTART, RLENGTH) : ""
+                    gsub(/\\/, "", way)
+                    start(name, inner " " i, way)
                     if (part[i] ~ /when: *["\047]?never/) never[name, inner " " i] = 1
                 }
                 return

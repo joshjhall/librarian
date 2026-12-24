@@ -226,7 +226,7 @@ _SCRIPT = re.compile(
     r""" +["']?([.]/)?([A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs))(?![A-Za-z0-9_./-])"""
 )
 _SUBSTITUTION = re.compile("[$][(][^()]*[)]|`[^`]*`")
-_WORD = re.compile(""""[^" ]*"|'[^' ]*'""")
+_WORD = re.compile(""""[^" ]*[;&|][^" ]*"|'[^' ]*[;&|][^' ]*'""")
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
 STAGES = "pre-commit commit-msg pre-push".split()
@@ -285,8 +285,8 @@ def invokes(line: str, pattern: str) -> bool:
 
 
 def commands(line: str) -> list[str]:
-    """The commands of LINE, with no message, redirect or quoted word: a separator in
-    one parts nothing. A quoted text with a space may be a command, so it stays, and a
+    """The commands of LINE, with no message or redirect. A separator in a quoted
+    word parts nothing. A quoted text with a space may be a command, so it stays, and a
     `$(...)` moves to the end as commands of its own."""
     line = _REDIRECT.sub("", _PRINTS.sub(" ", line))
     while m := _SUBSTITUTION.search(line):
@@ -520,6 +520,7 @@ _NO_REQUEST = re.compile(
 )
 _GROUP = re.compile("[(][^()]*[)]")
 _ONLY_REF = re.compile("^only(/refs)?(/[0-9]+)?$")
+_FLOW_IF = re.compile(r"""(^|[^a-z_])if: *("([^"\\]|\\.)*"|'[^']*'|[^,]*)""")
 _FLOW_REFS = re.compile(r"refs: *(\[[^]]*|[^,}]*)")
 _NEVER = re.compile("""when: *["']?never""")
 # Matched in lower case: GitHub reads function names in any.
@@ -596,7 +597,9 @@ def read_start(job: Job, inner: str, value: str) -> None:
         if len(parts) < 3:  # a flow map, or a flow list of them
             items = re.split("[}] *, *[{]", value) if "{" in value else []
             for index, item in enumerate(items):
-                job.start(f"{inner} {index}", item)
+                asked = _FLOW_IF.search(item)
+                text = asked.group(0).replace("\\", "") if asked else ""
+                job.start(f"{inner} {index}", text)
                 if _NEVER.search(item):
                     job.never.add(f"{inner} {index}")
             return
