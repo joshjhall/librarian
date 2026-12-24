@@ -430,6 +430,9 @@ entry_line() {
             *.md)
                 # A link inside an inline code span is SAMPLE TEXT, like a fenced
                 # one: an odd number of backticks before it and one after.
+                # NEW_REL's own link is rewritten even there: it may be the one that
+                # claimed this line, and an entry that never names its concept
+                # would orphan it.
                 ticks="${before//[!\`]/}"
                 if [ "$(moved_to "$concept" "$2" "$4")" = "$3" ]; then
                     new="[$label](${3##*/}$section)"

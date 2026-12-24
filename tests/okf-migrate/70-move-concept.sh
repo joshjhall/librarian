@@ -1446,6 +1446,7 @@ test_entry_line_matches_python_on_adversarial_shapes() {
         '- [Other](other.md#part) and [Thing](thing.md) — an anchored link' \
         '- [Thing](thing.md) and [more]( /thing.md#part ) — its own section, rewritten' \
         '- [Thing](thing.md) `[S](s.md)` [S](s.md) — an inline code sample' \
+        '- `[Thing](/thing.md)` [S](s.md) — its own link in a code span' \
         '- [`S`](s.md) a ` [S](s.md) [Thing](thing.md) — a lone backtick' \
         '- [W](https://x.test/a.md#b) [P](p.png) [Thing](thing.md) — not concepts' \
         '- [a][b](thing.md) — a reference-style decoy first'; do
@@ -1551,7 +1552,7 @@ test_bracketed_label_in_a_body_file_is_left_alone() {
         skip_test "python3 >= 3.11 unavailable"
         return 0
     fi
-    # THE SECOND PARSER, reached only from a BODY file. rewrite_inbound_links'
+    # ONCE A SECOND PARSER. rewrite_inbound_links'
     # general per-line rewrite used to re-implement the link walk instead of
     # calling scan_links, so it did not inherit the bracketed-label fix. Measured
     # before this fix, on the body line below: bash emitted
@@ -1559,10 +1560,8 @@ test_bracketed_label_in_a_body_file_is_left_alone() {
     # AND the target rewritten — while python's LINK_RE finds no link there and
     # left the line untouched.
     #
-    # A BODY file specifically, because the index path never reaches this loop:
-    # an index line matching a claimed value is intercepted earlier and goes
-    # through entry_line, which was already built on the fixed scan_links.
-    # That is why the index-side fixture above passed while this was broken.
+    # Index and body lines now share one per-link loop. This fixture covers the
+    # BODY outcome, where a link follows the concept itself, not a sub-index.
     #
     # The SECOND line is the vacuity guard: an ordinary link in the same file
     # must still be rewritten, or this case would pass against a rewriter that

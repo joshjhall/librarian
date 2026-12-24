@@ -375,6 +375,8 @@ def _entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str])
         concept = re.fullmatch(r"(.*?\.md)(#.*)?", match.group(2).strip())
         if not concept or "://" in concept.group(1):
             return match.group(0)
+        # Even inside a code span: that link may be the one that claimed this line,
+        # and an entry that never names its concept would orphan it.
         if _moved_to(concept.group(1), here_rel, mapping) == new_rel:
             target = os.path.basename(new_rel) + (concept.group(2) or "")
             return "[" + match.group(1) + "](" + target + ")"

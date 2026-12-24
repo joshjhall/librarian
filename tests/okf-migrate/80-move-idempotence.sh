@@ -231,6 +231,12 @@ test_every_mover_on_an_index_line_is_repointed() {
         '- [A](a.md) and [T]( /t.md ) - h' \
         '- [A](golem/index.md) and [T](golem/index.md) - h' \
         "index:index-golem.md = golem"
+    # Each gets its own entry, and the two runtimes' trees were compared above.
+    assert_equals "# golem
+
+- [A](a.md) and T - h
+- A and [T](t.md) - h" "$(command cat "$APPLIED_ROOT/golem/index.md")" "one entry per concept"
+    assert_no_index_defects
 }
 
 test_a_nested_index_is_repointed_relative_to_itself() {
