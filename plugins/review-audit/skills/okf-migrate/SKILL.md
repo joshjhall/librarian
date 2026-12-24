@@ -87,6 +87,8 @@ target does not exist, or a code sample naming a file that stays, is left as wri
 **A titled link's line is copied only when no plain link names the concept.** The new
 entry drops that link's title, because the validator does not read titled links. The
 old index keeps linking the concept itself, not the sub-index.
+A titled link with a `#section`, or with a `)` in its title, does not count: the concept
+gets a generic entry, without the line's text.
 
 **A second run keeps a concept where an `index:` rule put it.** The rule follows
 the relocated line through `golem/index.md`, so a broader fallback listed after
