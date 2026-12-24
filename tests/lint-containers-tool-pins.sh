@@ -12,12 +12,14 @@
 #
 # WHAT IT COMPARES. For every tool in the template pin files
 # (core/ + shell/ tools.versions, python/ ruff.toml + uv.toml required-version),
-# the version the image installs: the `<TOOL>_VERSION` build arg from
+# the version the build is given: the `<TOOL>_VERSION` build arg from
 # .devcontainer/docker-compose.yml when set (#1674), else the containers default
 # `<TOOL>_VERSION="${<TOOL>_VERSION:-X}"`. Containers is read at the EXACT commit
 # the superproject records for the submodule — not the working checkout, which
 # may sit on any commit. A build arg the Dockerfile there does not declare fails:
-# Docker ignores it, so the image would ship the default. A tool containers does not
+# Docker ignores it, so the image would ship the default. It does NOT check that
+# the ARG comes before the layer that installs the tool: uv has a copy installed
+# earlier, which .devcontainer/post-create.sh handles. A tool containers does not
 # pin (shellcheck, bats, ruff today) is reported and allowed: there is nothing
 # to agree with. A tool pinned twice inside containers with two different values
 # fails too, since "the image's version" is then undefined.
@@ -144,7 +146,7 @@ test_template_pins_match_containers() {
     done <"$WORK/template"
     [ -n "$unpinned" ] && command printf '  not installed at a containers pin (allowed):%s\n' "$unpinned"
     assert_equals "" "$drift" \
-        "every template tool pin matches what the image installs at the pinned submodule commit"
+        "every template tool pin matches the version the containers build is given at the pinned submodule commit"
 }
 
 # TOOLS_WITHOUT_BUILD_ARG excuses a tool from lint-devcontainer-tool-args.sh. The

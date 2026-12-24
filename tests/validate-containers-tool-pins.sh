@@ -250,6 +250,16 @@ test_args_gate_ignores_environment() {
     assert_contains "$OUT" "build arg TYPOS_VERSION is not set" "and it reads as missing"
 }
 
+test_args_gate_reads_past_blanks_and_outdented_comments() {
+    run_args_gate "${ARGS_OK/        JUST_VERSION/\\n# note\\n        JUST_VERSION}"
+    assert_equals "0" "$RC" "a blank line or a column-0 comment does not end build.args: $OUT"
+}
+
+test_args_gate_fails_on_a_duplicated_arg() {
+    run_args_gate "$ARGS_OK        TYPOS_VERSION: \"1.52.2\"\n"
+    assert_equals "1" "$RC" "a build arg set twice fails, even when the first value is the pin"
+}
+
 # One source at a time, with every other pin still equal to its build arg.
 test_args_gate_fails_when_a_source_stops_parsing() {
     local sp src BUILD_ARGS="$ARGS_OK"
@@ -299,6 +309,8 @@ run_test test_args_gate_passes_when_equal "args gate: equal -> 0"
 run_test test_args_gate_fails_on_a_different_value "args gate: different -> 1"
 run_test test_args_gate_fails_on_a_missing_arg "args gate: missing -> 1"
 run_test test_args_gate_ignores_environment "args gate: environment key -> 1"
+run_test test_args_gate_reads_past_blanks_and_outdented_comments "args gate: blank line + outdented comment -> 0"
+run_test test_args_gate_fails_on_a_duplicated_arg "args gate: duplicated arg -> 1"
 run_test test_args_gate_fails_when_a_source_stops_parsing "args gate: unparsed source -> 1"
 run_test test_args_gate_passes_on_the_live_tree "args gate: live tree -> 0"
 run_test test_live_tree_is_aligned_or_skips "live tree aligned or skipped"

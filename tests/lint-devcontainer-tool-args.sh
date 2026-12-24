@@ -8,7 +8,7 @@
 # devcontainer then disagrees with CI, which installs from the pins.
 #
 # Reads tracked files only, so it runs in CI. lint-containers-tool-pins.sh asks
-# the other half (does the image honor the arg?), needs the submodule, and exits
+# the other half (does the Dockerfile declare the arg?), needs the submodule, and exits
 # 77 there. Negative fixtures: tests/validate-containers-tool-pins.sh.
 #
 # bash-3.2 / BSD clean per CLAUDE.md § Runtime policy.

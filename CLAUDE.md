@@ -342,7 +342,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   edit the pin, its `tools.sha256` rows and the build arg together, then rebuild
   the container. `tests/lint-devcontainer-tool-args.sh` checks pin against build
   arg and runs in CI. `tests/lint-containers-tool-pins.sh` checks that the
-  recorded submodule commit honors the arg (77 in CI, which has no submodule).
+  recorded submodule commit declares the arg (77 in CI, which has no submodule).
 
 - **A gitleaks hit on prose is a false positive with a sanctioned fix** (#872).
   The pre-commit `gitleaks protect --staged` auto-discovers the root

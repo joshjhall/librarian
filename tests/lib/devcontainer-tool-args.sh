@@ -2,7 +2,7 @@
 # Readers shared by the two tool-pin gates (#1674):
 #
 #   tests/lint-devcontainer-tool-args.sh   pin == compose build arg (runs in CI)
-#   tests/lint-containers-tool-pins.sh     pin == what the image really installs
+#   tests/lint-containers-tool-pins.sh     the pinned Dockerfile declares that arg
 #                                          (needs the containers submodule)
 #
 # Sourced, never executed. bash-3.2 / BSD clean.
