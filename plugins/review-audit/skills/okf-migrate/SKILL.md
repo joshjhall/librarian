@@ -77,6 +77,10 @@ sub-index. Repointing the root index straight at `golem/thing.md` is the
 obvious-looking answer and produces a bundle the validator faults as
 `memory-dangling-index` — the root index is not what routes a nested file.
 
+**A second run keeps a concept where an `index:` rule put it.** The rule follows
+the relocated line through `golem/index.md`, so a broader fallback listed after
+it (`file:*.md = core`) does not move the concept again.
+
 ## The transforms
 
 | Transform | What it does | `apply` |

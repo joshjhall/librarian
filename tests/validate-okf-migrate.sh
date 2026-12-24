@@ -84,7 +84,8 @@ FRAGMENTS="10-modes.sh
 40-wikilinks.sh
 50-safety.sh
 60-parity.sh
-70-move-concept.sh"
+70-move-concept.sh
+80-move-idempotence.sh"
 
 # shellcheck disable=SC2086  # deliberate word-splitting: FRAGMENTS is a list
 source_fragments "$SCRIPT_DIR/okf-migrate" $FRAGMENTS
@@ -171,6 +172,9 @@ run_fragment_test test_move_apply_requires_confirm "apply without --confirm refu
 run_fragment_test test_move_destination_outside_the_bundle_is_refused "a taxonomy rule aiming outside the bundle root is refused, writing nothing"
 run_fragment_test test_neutered_rewriter_fails_the_inbound_fixture "MUTATION: with the inbound-link rewriter neutered, the AC3/AC4 fixtures go stale (AC8)"
 run_fragment_test test_move_parity_between_runtimes "bash and python produce byte-identical moved trees"
+
+run_fragment_test test_index_rule_with_a_fallback_moves_once "a concept an index: rule placed stays there on a second run, in both runtimes (#1725)"
+run_fragment_test test_own_directory_index_does_not_route_a_concept_out "the generated directory index never routes its concept to another directory (#1725)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"

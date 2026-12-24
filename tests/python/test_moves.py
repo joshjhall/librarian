@@ -409,15 +409,44 @@ def test_move_is_pure_deterministic_and_idempotent(tmp_path, name):
     assert edit_fields(plan(root, rules)) == [], "a second pass still finds work"
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="#1725: a fallback rule moves it again"
+@pytest.mark.parametrize(
+    ("rules", "landed"),
+    [
+        ([GOLEM_RULE, "file:*.md = core"], "golem/t.md"),
+        (["index:index-golem.md = a/b", "file:*.md = core"], "a/b/t.md"),
+        (["index:index-golem.md = ./golem", "file:*.md = core"], "golem/t.md"),
+        # The generated golem/index.md names the concept, and matches this rule.
+        (["index:index.md = core", GOLEM_RULE], "golem/t.md"),
+        # Rule order still decides: an earlier match wins on both runs.
+        (["file:t.md = core", GOLEM_RULE], "core/t.md"),
+    ],
 )
-def test_an_index_rule_with_a_fallback_is_idempotent(tmp_path):
+def test_an_index_rule_with_a_fallback_is_idempotent(tmp_path, rules, landed):
     """The move repoints the index line that the first rule matched on."""
-    rules = [GOLEM_RULE, "file:*.md = core"]
     root = write_bundle(tmp_path, {"index-golem.md": "- [T](t.md)\n", "t.md": "x"})
-    move(root, *rules)
+    assert landed in move(root, *rules)
     assert edit_fields(plan(root, rules)) == []
+
+
+@pytest.mark.parametrize(
+    ("rules", "directory"),
+    [
+        ([("index", "index-golem.md", "golem"), ("file", "*", "core")], "golem"),
+        # Reaching the concept through golem/index.md never moves it out of golem/.
+        ([("index", "index-golem.md", "ops"), ("file", "*", "core")], "core"),
+        ([("index", "index.md", "core")], ""),
+        ([("index", "index.md", "golem"), ("file", "*", "core")], "golem"),
+        # Another index naming it directly still routes it.
+        ([("index", "MEMORY.md", "core")], "core"),
+        ([("dir", "golem", "ops"), ("index", "index-golem.md", "golem")], "ops"),
+    ],
+)
+def test_resolve_destination_of_a_placed_concept(rules, directory):
+    members = {
+        "golem/t.md": ["MEMORY.md", "golem/index.md"],
+        "golem/index.md": ["index-golem.md"],
+    }
+    assert moves.resolve_destination("golem/t.md", rules, members) == directory
 
 
 @pytest.mark.xfail(

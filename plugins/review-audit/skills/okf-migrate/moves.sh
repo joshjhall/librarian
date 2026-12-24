@@ -189,14 +189,26 @@ EOF
 # A file matching NO rule STAYS PUT, which is why this transform needs no
 # ambiguity channel: not matching is a complete answer ("not part of the
 # taxonomy"), unlike backfill-type where it leaves a required key unfilled.
+#
+# AN `index` RULE MUST STILL RECOGNISE A CONCEPT IT ALREADY PLACED. The move
+# repoints the matched index line at the new directory's index.md, so on the next
+# run the index names the concept only through that file. Without following that
+# hop the rule stops matching and a later fallback moves the concept again
+# (#1725). Two limits, both about the concept's OWN directory index:
+#
+#   * the hop counts only when the rule's target is the directory the concept is
+#     already in, so it can hold a concept in place but never relocate one;
+#   * the directory's index.md is written by the move, so it says where the
+#     concept IS. It never routes the concept somewhere else.
 resolve_destination() {
     local rel="$1" rules="$2" members="$3"
-    local base dir rule source pattern target idx_rel idx_base
+    local base dir rule source pattern target idx_rel idx_base own_index placed
     base="${rel##*/}"
     case "$rel" in
         */*) dir="${rel%/*}" ;;
         *) dir="" ;;
     esac
+    own_index="${dir:+$dir/index.md}"
 
     while IFS= read -r rule || [ -n "$rule" ]; do
         [ -n "$rule" ] || continue
@@ -214,8 +226,16 @@ resolve_destination() {
 
         case "$source" in
             index)
+                placed=0
+                if [ -n "$dir" ] && [ "$(normalize_rel "$target")" = "$dir" ]; then
+                    placed=1
+                fi
                 while IFS="$(command printf '\t')" read -r _c idx_rel || [ -n "$_c" ]; do
-                    [ "$_c" = "$rel" ] || continue
+                    if [ "$_c" = "$rel" ]; then
+                        [ "$placed" -eq 1 ] || [ "$idx_rel" != "$own_index" ] || continue
+                    else
+                        [ "$placed" -eq 1 ] && [ "$_c" = "$own_index" ] || continue
+                    fi
                     idx_base="${idx_rel##*/}"
                     # shellcheck disable=SC2254  # pattern is config, glob intended
                     case "$idx_base" in $pattern)
