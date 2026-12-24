@@ -356,6 +356,7 @@ EOT
             head = inner
             sub(/\/.*/, "", head)
             if (name ~ /^gate$|(merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass)|required-checks/) named[name] = 1
+            if (inner ~ /(^|\/)name$/) return # a label, whatever command it quotes
             if (head == "needs") needs[name] = 1
             if (inner == "if" && index(value, "always()")) always[name] = 1
             if (value ~ /needs[^ ]*result|toJSON[(]needs[)]/) result[name] = 1
@@ -417,7 +418,7 @@ EOT
                 }
             }
         }
-        BEGIN { flags = "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level|report-format|report-path|source)) +[^ ]+ +|-[^ ]+ +)*" }
+        BEGIN { flags = "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level|report-format|report-path|source)) +[^- ][^ ]* +|-[^ ]+ +)*" }
         $1 == "@" {
             finish()
             gitlab = ($2 == "gitlab")

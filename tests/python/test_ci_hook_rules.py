@@ -50,6 +50,8 @@ def rows(text: str) -> list[tuple[int, str, str]]:
         ('"a/b": 1', [(1, "a_b", "1")]),
         ("skip: [{run: x}]", [(1, "skip", "[{run: x}]")]),
         ("- - x", [(1, "0/0", "x")]),
+        # Only a leading `&name` is an anchor.
+        ("a: x\n  && y 2>&1", [(1, "a", "x"), (2, "a", "&& y 2>&1")]),
     ],
 )
 def test_flatten(text, expected):
@@ -395,6 +397,10 @@ def test_a_merge_gate_needs_all_three_parts(drop, lacks):
     assert lacks in evidence
 
 
+def test_a_merge_gate_may_read_all_results_as_json():
+    assert scan_workflow(GATE.replace("join(needs.*.result)", "toJSON(needs)")) == []
+
+
 def test_only_two_or_more_pull_request_jobs_need_a_gate():
     jobs = "jobs:\n  a:\n    run: x\n  b:\n    run: y"
     assert "2 pull-request jobs" in only(scan_workflow(f"on: pull_request\n{jobs}"))[1]
@@ -446,6 +452,18 @@ def test_secret_scan_range(event, depth, run, cause):
         category, evidence = only(found)
         assert category == "partial-secret-scan"
         assert cause in evidence
+
+
+def test_a_step_name_is_not_a_scan():
+    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
+    text += "\n        name: Run gitleaks detect"
+    assert "no full-history" in only(scan_workflow(text))[1]
+
+
+def test_a_long_run_of_flags_is_read_in_linear_time():
+    # Exponential backtracking would never finish this one.
+    line = "gitleaks " + "-c " * 5000 + "x"
+    assert scan_workflow(secret_job("push", "1", line)) == []
 
 
 def test_a_job_that_runs_on_pull_requests_only_always_has_a_base():

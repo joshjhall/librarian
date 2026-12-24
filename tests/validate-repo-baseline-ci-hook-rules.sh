@@ -49,6 +49,10 @@ $2"
 fixture guard-absent "$GUARD"
 unguard shfmt
 
+fixture guard-absent-twice "$GUARD"
+unguard shfmt
+unguard typos
+
 fixture guard-inline ""
 unguard shfmt
 hook shfmt 's/run: /run: command -v shfmt >\/dev\/null || exit 0; /'
@@ -203,6 +207,10 @@ printf '  services: ["postgres:16.4", "redis:7"]\n' >>.gitlab-ci.yml
 gitlab_fixture image-gitlab-variable ""
 printf 'build:\n  variables:\n    image: demo\n  image:\n    name: node:22.11.0\n  script: [make]\n' >>.gitlab-ci.yml
 
+fixture pin-many "$PIN"
+printf '  many:\n    steps:\n' >>"$CI"
+for how in 1 2 3 4 5 6; do printf '      - uses: org/a%s@v1\n' "$how" >>"$CI"; done
+
 # --- the merge gate ----------------------------------------------------------
 fixture gate-absent "$GATE"
 edit "$CI" '/^  merge-gate:/,$d'
@@ -212,6 +220,13 @@ job merge-gate '/always/d'
 
 fixture gate-reads-nothing "$GATE"
 edit "$CI" 's/RESULTS: .*/RESULTS: ok/'
+
+fixture gate-lacks-two-parts "$GATE"
+job merge-gate '/always/d'
+edit "$CI" 's/RESULTS: .*/RESULTS: ok/'
+
+fixture gate-reads-json ""
+edit "$CI" 's/RESULTS: .*/RESULTS: ${{ toJSON(needs) }}/'
 
 fixture gate-depends-on-nothing "$GATE"
 job merge-gate '/needs: \[/d'
@@ -260,6 +275,17 @@ edit "$CI" 's/gitleaks detect --redact #.*/git fetch --unshallow; gitleaks detec
 
 fixture secret-no-base-branch "$SECRET"
 job security '/if \[|else|^          fi|gitleaks detect --redact *$|gitleaks detect --redact #/d'
+
+fixture secret-step-name "$SECRET"
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+edit "$CI" 's/name: Secret scan.*/name: Run gitleaks detect/'
+
+# Every cause at once, so both runtimes must order and join them alike.
+fixture secret-every-cause "$SECRET"
+command cp "$FX/secret-last-commit/$CI" "$CI"
+job security '/fetch-depth/d'
+printf '  files:\n    steps:\n      - run: gitleaks dir .\n' >>"$CI"
+printf '  range:\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n' >>"$CI"
 
 fixture secret-pull-request-only ""
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
@@ -311,6 +337,7 @@ test_evidence_names_the_cause() {
         assert_contains "$(evidence "$name")" "$text" "$name: evidence says '$text'"
     done <<'PAIRS'
 guard-absent|No skip guard for: shfmt.
+guard-absent-twice|No skip guard for: shfmt, typos.
 guard-inverted|Inverted skip guard (line
 guard-only-inverted|Inverted skip guard (line
 guard-cargo-toolchain|build toolchain or an in-repo script (line
@@ -325,16 +352,21 @@ stage-one-of-two|dprint runs in the hooks but not at pre-push
 version-in-ci|shfmt has a literal version on 2 lines
 version-ruff|ruff has a literal version on 2 lines
 pin-tag|1 action(s) not pinned
+pin-many|6 action(s) not pinned
+pin-many|, ...)
 pin-no-comment|1 pinned action(s) with no version comment
 pin-docker-action|1 CI image(s) with no exact version
 gate-absent|3 pull-request jobs and no merge gate
 gate-can-skip|lacks if: always():
 gate-reads-nothing|lacks a check of every needs result:
+gate-lacks-two-parts|lacks if: always(), a check of every needs result:
 gate-depends-on-nothing|lacks needs:
 secret-shallow|the checkout is shallow
 secret-last-commit|only the last commit
 secret-files-only|reads files and no commits
 secret-no-base-branch|no full-history branch
+secret-step-name|no full-history branch
+secret-every-cause|no base; it reads files and no commits; it reads only the last commit; the checkout is shallow.
 secret-action|the checkout is shallow
 security-absent|no security stage
 PAIRS
@@ -355,6 +387,49 @@ test_evidence_quotes_no_repo_text() {
         assert_not_contains "$out" "pwned" "$impl: and no row quotes it"
         assert_equals "5" "$(printf '%s\n' "$out" | command awk -F '\t' '{ print NF }' | command sort -u)" "$impl: every row has five columns"
     done
+}
+
+# The two YAML readers, row for row, on shapes the rendered scaffold does not hold.
+test_yaml_readers_agree() {
+    local f="$WORKDIR/edge.yml" sh_rows
+    command cat >"$f" <<'YAML'
+---
+a: &anchor 1
+b: |
+  key: not one
+    - nor an item
+"c/d": "say \"hi\""
+'e': 'it'
+list:
+- run: x
+  name: "y"
+- - deep
+  - z
+plain: one
+  && two 2>&1
+flow: [{run: x}]
+url: http://host:80/x
+folded: >-
+  text
+empty:
+YAML
+    printf '%s x\n\ttab: 1\n' "$(printf -- '- %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)" >>"$f"
+    # shellcheck source=plugins/review-audit/skills/check-repo-baseline/ci-hook-rules.sh
+    sh_rows="$(. "$SK/ci-hook-rules.sh" && flatten <"$f")"
+    assert_contains "$sh_rows" "&& two 2>&1" "sh: a continued command keeps its text"
+    if [ "$IMPLS" = sh ]; then return; fi
+    assert_equals "$(
+        python3 - "$SK" "$f" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+sys.dont_write_bytecode = True
+from ci_hook_rules import flatten
+
+for row in flatten(open(sys.argv[2]).read().splitlines()):
+    print("Y", *row, sep="\t")
+PY
+    )" "$sh_rows" "both readers print the same rows"
 }
 
 # This repo meets every one of these rules, so any row here is a false one. The
@@ -380,6 +455,7 @@ for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_python_half_ran "the Python scanner is tested as well as the bash fallback"
 run_test test_evidence_names_the_cause "evidence names the tool or the missing part"
 run_test test_evidence_quotes_no_repo_text "evidence quotes nothing from the scanned repo"
+run_test test_yaml_readers_agree "the bash and Python YAML readers agree"
 run_test test_librarian_is_silent "librarian yields no row from these rules"
 
 generate_report

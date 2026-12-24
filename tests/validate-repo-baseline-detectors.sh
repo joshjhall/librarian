@@ -693,6 +693,12 @@ test_evidence_is_actionable() {
     for entry in just make npm; do
         assert_contains "$(command cat "$OUT/entry-$entry.sh.raw")" "($entry test)" "$entry test is accepted as the entry point"
     done
+    # Both rows read `missing-ci-config`, so only the evidence tells the gaps apart.
+    for entry in no-lint-too-deep reusable-remote; do
+        raw="$(command cat "$OUT/ci-$entry.sh.raw")"
+        assert_contains "$raw" "CI runs no lint" "ci-$entry: the lint gap is named"
+        assert_contains "$raw" "CI has no security stage" "ci-$entry: and so is the security gap"
+    done
     assert_contains "$(command cat "$OUT/tool-config-name-only.sh.raw")" "dprint is in neither" "a config filename is not a run of the tool"
 }
 

@@ -71,7 +71,7 @@ _BLOCK = re.compile(r"[|>][-+0-9]*$")
 # List levels one line may open. Each repeats the whole path, so a line of nothing
 # but dashes would otherwise cost its length squared.
 MAX_DASHES = 16
-_ANCHOR = re.compile(r"&[A-Za-z0-9_-]+ *")
+_ANCHOR = re.compile(r"^&[A-Za-z0-9_-]+ *")
 
 
 def _unquote(value: str) -> str:
@@ -126,7 +126,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
             last = pop(indent, False) + key
             stack.append((indent, False, last))
             holder, text, fresh = indent, text[m.end() :].lstrip(" "), True
-        text = _ANCHOR.sub("", text, count=1) if text[:1] == "&" else text
+        text = _ANCHOR.sub("", text)
         if fresh and _BLOCK.match(text):
             block = holder
             text = ""
@@ -380,10 +380,11 @@ _GITLAB_IMAGE = re.compile(
     r"^([^/]+/)?(image|image/name|services|services/[0-9]+|services/[0-9]+/name)$"
 )
 _GOOD_TAG = re.compile("[0-9][.][0-9]|[0-9]{8}")
-# Flags may precede the subcommand; these take their value as the next word.
+# Flags may precede the subcommand; these take their value as the next word. No
+# value starts with a dash: two ways to read one flag would cost exponential time.
 _GITLEAKS_FLAGS = (
     "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level"
-    "|report-format|report-path|source)) +[^ ]+ +|-[^ ]+ +)*"
+    "|report-format|report-path|source)) +[^- ][^ ]* +|-[^ ]+ +)*"
 )
 _GITLEAKS = re.compile(
     f"(^|[ ;&|(/])gitleaks +{_GITLEAKS_FLAGS}"
@@ -444,6 +445,8 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
             name, inner = parts[1], "/".join(parts[2:])
         job = jobs.setdefault(name, Job(number))
         job.named = bool(_GATE_NAME.search(name))
+        if inner.split("/")[-1] == "name":
+            continue  # a label, whatever command it quotes
         job.needs |= inner.split("/")[0] == "needs"
         job.always |= inner == "if" and "always()" in value
         job.result |= bool(_NEEDS_RESULT.search(value))
