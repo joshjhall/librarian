@@ -15,8 +15,11 @@
 _ddw_run() {
     local what="$1" script="$2" sb stub gone
     shift 2
-    new_sandbox sb
-    sb="$(cd "$sb" && command pwd -P)"
+    # The stub sleep runs `rm -rf` on a path under $sb, so a failed sandbox must stop
+    # here: an empty $sb would resolve to the current directory, the real checkout.
+    new_sandbox sb || return 1
+    [ -n "$sb" ] && sb="$(cd "$sb" && command pwd -P)" || return 1
+    [ "$sb" != "$(cd "$REPO_ROOT" && command pwd -P)" ] || return 1
     stub="$(command mktemp -d "$WORKDIR/ddw.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" worktree add -q "$sb/.worktrees/issue-7" -b feature/issue-7 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" worktree add -q "$sb/.worktrees/issue-8" -b feature/issue-8 2>/dev/null
@@ -110,12 +113,12 @@ test_watch_says_when_the_repo_is_gone() { _ddw_each repo _ddw_says_blind; }
 # repo's, so moving there would change what the watch sees.
 test_enter_root_moves_only_within_the_same_repo() {
     local sb sub out
-    new_sandbox sb
+    new_sandbox sb || return 1
     sb="$(cd "$sb" && command pwd -P)"
     command mkdir -p "$sb/deep"
     out="$(cd "$sb/deep" && . "$CONFIG" && golem_enter_root && command pwd -P)"
     assert_equals "$sb" "$out" "a subdirectory moves to the root"
-    new_sandbox sub
+    new_sandbox sub || return 1
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c protocol.file.allow=always \
         submodule add -q "$sub" mod 2>/dev/null; then
         skip_test "git submodule add unavailable: the submodule half did not run"
@@ -127,9 +130,25 @@ test_enter_root_moves_only_within_the_same_repo() {
     assert_equals "$sb/mod" "$out" "a submodule stays put"
 }
 
+# Under safe.bareRepository=explicit git reads a bare repo from its linked worktree
+# but not from the bare root, so moving there would blind the watch.
+test_enter_root_stays_out_of_an_unreadable_bare_root() {
+    local seed w out
+    new_sandbox seed || return 1
+    w="$(command mktemp -d "$WORKDIR/ddw.XXXXXX")" || return 1
+    w="$(cd "$w" && command pwd -P)" || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git clone -q --bare "$seed" "$w/a.git" || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$w/a.git" worktree add -q "$w/wt" -b wt 2>/dev/null || return 1
+    out="$(cd "$w/wt" && export HOME="$w" && . "$CONFIG" && golem_enter_root && command pwd -P)"
+    assert_equals "$w/a.git" "$out" "control: a readable bare root is moved to"
+    command printf '[safe]\n\tbareRepository = explicit\n' >"$w/.gitconfig"
+    out="$(cd "$w/wt" && export HOME="$w" && . "$CONFIG" && golem_enter_root && command pwd -P)"
+    assert_equals "$w/wt" "$out" "an unreadable bare root is not"
+}
+
 test_owner_list_sessions_reports_a_failed_listing() {
     local sb dir rc
-    new_sandbox sb
+    new_sandbox sb || return 1
     command mkdir -p "$sb/bin" "$WORKDIR/ddw-norepo"
     command printf '#!/usr/bin/env bash\nexit 1\n' >"$sb/bin/tmux" # no server running
     command chmod +x "$sb/bin/tmux"
