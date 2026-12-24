@@ -484,8 +484,9 @@ render_plan() {
                     continue
                 fi
                 if [ "$k" = "create" ]; then
-                    command printf '%s\n' "$n" | command sed -e 's/\\n/\
-/g' | while IFS= read -r bl || [ -n "$bl" ]; do
+                    # `unpad` above already decoded the separators. Decoding again
+                    # would split a hook holding a literal `\n`.
+                    command printf '%s\n' "$n" | while IFS= read -r bl || [ -n "$bl" ]; do
                         command printf '+%s\n' "$bl"
                     done
                     continue

@@ -210,19 +210,88 @@ def test_rewritten_target(target, here, expected):
 
 
 @pytest.mark.parametrize(
-    ("line", "only", "expected"),
+    ("line", "here", "expected"),
     [
-        ("- [T](t.md) — hook", "", "- [T](N) — hook"),
-        ("[W](https://x.test/a.md) [T](t.md)", "", "[W](https://x.test/a.md) [T](N)"),
-        ("[P](p.png) [T](t.md)", "", "[P](p.png) [T](N)"),
-        ("[S](s.md) [T](t.md)", "", "[S](N) [T](t.md)"),
-        ("[S](s.md) [T](t.md)", "t.md", "[S](s.md) [T](N)"),
-        ("[S](s.md)", "t.md", "[S](s.md)"),
-        ("no link", "", "no link"),
+        ("- [T](t.md) — hook", "MEMORY.md", "- [T](t.md) — hook"),
+        # Another concept, moving or not, keeps only its label.
+        ("[A](a.md) and [T](/t.md)", "MEMORY.md", "A and [T](t.md)"),
+        ("[S](s.md) [T]( t.md )", "MEMORY.md", "S [T](t.md)"),
+        ("[T](t.md) [T2](./t.md) [U](u.md)", "MEMORY.md", "[T](t.md) [T2](t.md) U"),
+        ("[S](s.md#part) [](u.md) [T](t.md)", "MEMORY.md", "S  [T](t.md)"),
+        ("[T](t.md) see [more](t.md#x)", "MEMORY.md", "[T](t.md) see [more](t.md#x)"),
+        ("[T](/t.md) [more](/t.md#x)", "MEMORY.md", "[T](t.md) [more](t.md#x)"),
+        ("[T](../t.md) [more](../t.md#x)", "sub/index.md", "[T](t.md) [more](t.md#x)"),
+        # The concept's own link is rewritten even in a code span, so the entry
+        # always names it.
+        ("see `[T](/t.md)` [S](s.md)", "MEMORY.md", "see `[T](t.md)` S"),
+        # Another concept's code sample stays as written; a backticked label is a link.
+        ("[T](t.md) `[S](s.md)` [S](s.md)", "MEMORY.md", "[T](t.md) `[S](s.md)` S"),
+        ("[`S`](s.md) a ` [S](s.md) [T](t.md)", "MEMORY.md", "`S` a ` S [T](t.md)"),
+        # A span closes at a run of the SAME length, whatever other runs it holds.
+        ("[T](t.md) ``[S](s.md)`` b", "MEMORY.md", "[T](t.md) ``[S](s.md)`` b"),
+        ("`` ` [S](s.md) `` [T](t.md)", "MEMORY.md", "`` ` [S](s.md) `` [T](t.md)"),
+        ("[T](t.md) `` a ` [S](s.md) `", "MEMORY.md", "[T](t.md) `` a ` [S](s.md) `"),
+        ("[T](t.md) `` a ` [S](s.md) b", "MEMORY.md", "[T](t.md) `` a ` S b"),
+        ("[T](t.md) `a [S`](s.md) b", "MEMORY.md", "[T](t.md) `a S` b"),
+        # Same filename, different concept.
+        ("[X](t.md) [T](../t.md)", "sub/index.md", "X [T](t.md)"),
+        # Not a concept link.
+        (
+            "[W](https://x.test/a.md) [P](p.png) [T](t.md)",
+            "MEMORY.md",
+            "[W](https://x.test/a.md) [P](p.png) [T](t.md)",
+        ),
+        ("(t.md) [T](t.md)", "MEMORY.md", "(t.md) [T](t.md)"),
     ],
 )
-def test_retarget_line(line, only, expected):
-    assert moves._retarget_line(line, "N", only) == expected
+def test_entry_line(line, here, expected):
+    mapping = {"a.md": "ops/a.md", "t.md": "g/t.md", "u.md": "g/u.md"}
+    assert moves._entry_line(line, here, "g/t.md", mapping) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "here", "expected", "used"),
+    [
+        # Two movers with different destinations, the second in the rooted form.
+        (
+            "[A](a.md) [T](/t.md)",
+            "MEMORY.md",
+            "[A](ops/index.md) [T](g/index.md)",
+            ["ops", "g"],
+        ),
+        # Two movers sharing one destination name it once in the plan's note.
+        ("[T](t.md) [U](u.md)", "MEMORY.md", "[T](g/index.md) [U](g/index.md)", ["g"]),
+        # From a nested index, beside the destination and inside it.
+        ("[T](../t.md)", "sub/index.md", "[T](../g/index.md)", ["g"]),
+        ("[T](/t.md)", "sub/index.md", "[T](../g/index.md)", ["g"]),
+        ("[T](../t.md)", "g/index-extra.md", "[T](index.md)", ["g"]),
+        ("[T](../t.md)", "g/index.md", "[T](t.md)", []),
+        # A mover landing at the root has no sub-index, so it is named directly.
+        ("[R](old/r.md) [T](t.md)", "MEMORY.md", "[R](r.md) [T](g/index.md)", ["g"]),
+        ("[S](s.md) [W](https://x.test/t.md)", "MEMORY.md", None, []),
+    ],
+)
+def test_follow_links_from_an_index(line, here, expected, used):
+    mapping = {
+        "a.md": "ops/a.md",
+        "t.md": "g/t.md",
+        "u.md": "g/u.md",
+        "old/r.md": "r.md",
+    }
+    assert moves._follow_links(line, here, mapping, {"ops", "g"}) == (
+        expected or line,
+        used,
+    )
+
+
+def test_follow_links_never_rewrites_a_link_twice():
+    """The first rewrite spells the second link's original text."""
+    mapping = {"a.md": "b/a.md", "b/a.md": "c/a.md"}
+    line = "[x](a.md) [x](b/a.md)"
+    assert moves._follow_links(line, "body.md", mapping, set()) == (
+        "[x](b/a.md) [x](c/a.md)",
+        [],
+    )
 
 
 # --- links follow the move -----------------------------------------------------
@@ -323,7 +392,7 @@ def test_only_a_live_index_line_claims_the_entry(tmp_path):
     }
     root = write_bundle(tmp_path, files)
     (edit,), claimed = index_edits(root, {"t.md": "golem/t.md"})
-    assert claimed == {"golem/t.md": "- [T](/t.md) — the real hook"}
+    assert claimed == {"golem/t.md": "- [T](t.md) — the real hook"}
     assert edit.new == "# golem\n\n- [T](t.md) — the real hook\n"
 
 
@@ -470,10 +539,90 @@ def test_an_unconfigured_directory_index_names_only_its_siblings(tmp_path):
     }
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="#1729: the target stays root-relative"
-)
 def test_a_nested_index_is_repointed_relative_to_itself(tmp_path):
     files = {"sub/index.md": "- [T](../t.md) — hook\n", "t.md": "x\n"}
     tree = move(write_bundle(tmp_path, files), "file:t.md = golem")
     assert tree["sub/index.md"] == "- [T](../golem/index.md) — hook\n"
+
+
+@pytest.mark.parametrize("target", ["../t.md", "/t.md"])
+def test_the_destination_index_lists_an_arrival_it_already_named_once(tmp_path, target):
+    files = {"g/index.md": f"- [T]({target}) — hook\n", "t.md": "x\n"}
+    tree = move(write_bundle(tmp_path, files), "file:t.md = g")
+    landed = "/g/t.md" if target.startswith("/") else "t.md"
+    assert tree["g/index.md"] == f"- [T]({landed}) — hook\n"
+
+
+@pytest.mark.parametrize("target", ["./golem", "golem/.", "x/../golem"])
+@pytest.mark.parametrize(
+    ("index", "becomes"),
+    [("sub/index.md", "../golem/index.md"), ("golem/index.md", "t.md")],
+)
+def test_a_redundant_spelling_of_the_target_changes_nothing(
+    tmp_path, target, index, becomes
+):
+    files = {index: "- [T](../t.md) — hook\n", "t.md": "x\n"}
+    root = write_bundle(tmp_path, files)
+    tree = move(root, f"file:t.md = {target}")
+    assert tree[index] == f"- [T]({becomes}) — hook\n"
+    assert "- [T](t.md) — hook\n" in tree["golem/index.md"]
+    assert mapping_for(root, f"file:t.md = {target}") == {}
+
+
+def test_a_target_naming_the_bundle_root_moves_a_concept_up(tmp_path):
+    root = write_bundle(tmp_path, {"sub/t.md": "x\n", "a.md": "[T](sub/t.md)\n"})
+    assert mapping_for(root, "file:t.md = .") == {"sub/t.md": "t.md"}
+    assert move(root, "file:t.md = .")["a.md"] == "[T](t.md)\n"
+
+
+def test_every_mover_on_an_index_line_is_repointed(tmp_path):
+    rules = ["file:a.md = ops", GOLEM_RULE, "file:*.md = core"]
+    files = {
+        "index-golem.md": "- [A](a.md) and [T](t.md) — h\n",
+        "a.md": "a",
+        "t.md": "t",
+    }
+    root = write_bundle(tmp_path, files)
+    tree = move(root, *rules)
+    assert tree["index-golem.md"] == "- [A](ops/index.md) and [T](golem/index.md) — h\n"
+    assert {"ops/a.md", "golem/t.md"} <= set(tree)
+    assert tree["ops/index.md"] == "# ops\n\n- [A](a.md) and T — h\n"
+    assert tree["golem/index.md"] == "# golem\n\n- A and [T](t.md) — h\n"
+    assert edit_fields(plan(root, rules)) == []
+
+
+def test_co_movers_are_appended_to_an_existing_index_one_entry_each(tmp_path):
+    files = {
+        "MEMORY.md": "- [A](a.md) and [T](t.md) — h\n",
+        "body.md": "[A](a.md)\n",
+        "g/index.md": "# g\n\n- [Z](z.md)\n",
+        "g/z.md": "z",
+        "a.md": "a",
+        "t.md": "t",
+    }
+    rules = ["file:a.md = g", "file:t.md = g"]
+    root = write_bundle(tmp_path, files)
+    tree = move(root, *rules)
+    assert tree["g/index.md"] == (
+        "# g\n\n- [Z](z.md)\n- [A](a.md) and T — h\n- A and [T](t.md) — h\n"
+    )
+    assert edit_fields(plan(root, rules)) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "rules", "note"),
+    [
+        (
+            "MEMORY.md",
+            ["file:a.md = ops", "file:t.md = g"],
+            "point at the §8 directory index for ops/, g/",
+        ),
+        ("MEMORY.md", ["file:?.md = g"], "point at the §8 directory index for g/"),
+        ("body.md", ["file:?.md = g"], "follow moved concept(s) to their new path"),
+    ],
+)
+def test_the_plan_note_names_each_sub_index_once(tmp_path, name, rules, note):
+    files = {name: "- [A](a.md) and [T](t.md)\n", "a.md": "a", "t.md": "t"}
+    root = write_bundle(tmp_path, files)
+    (edit,) = [e for e in plan(root, rules) if e.kind == "replace-line"]
+    assert edit.note == note
