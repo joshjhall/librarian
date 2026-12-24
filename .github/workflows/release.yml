@@ -118,6 +118,25 @@ jobs:
           rm -rf "$tmp"
           [ "$(rumdl --version)" = "rumdl $rumdl_version" ] || { echo "rumdl on PATH is '$(rumdl --version)', not the pinned $rumdl_version"; exit 1; }
 
+      # lefthook runs test_real_lefthook_push in
+      # tests/validate-prepush-quality-gates.sh, the only check that lefthook itself
+      # starts the pre-push suite on a push that only deletes files (#1702). That is
+      # undocumented lefthook behaviour, so a bump must be able to turn CI red
+      # (#1708). Pinned and verified as rumdl is above. The release asset is the bare
+      # binary, so there is nothing to extract. LIBRARIAN_LEFTHOOK_REQUIRED on the
+      # suite step below turns that test's skip into a failure.
+      - name: Install lefthook
+        run: |
+          lefthook_version="$(bash bin/baseline-tool-pin.sh version lefthook)" || exit 1
+          lefthook_sha256="$(bash bin/baseline-tool-pin.sh sha256 lefthook-x86_64)" || exit 1
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$tmp/lefthook" \
+            "https://github.com/evilmartians/lefthook/releases/download/v${lefthook_version}/lefthook_${lefthook_version}_Linux_x86_64"
+          printf '%s  %s\n' "$lefthook_sha256" "$tmp/lefthook" | sha256sum -c -
+          sudo install -m 0755 "$tmp/lefthook" /usr/local/bin/lefthook
+          rm -rf "$tmp"
+          [ "$(lefthook version)" = "$lefthook_version" ] || { echo "lefthook on PATH is '$(lefthook version)', not the pinned $lefthook_version"; exit 1; }
+
       # Single entry point — tests/run-all.sh owns the full gate list (manifest
       # validation, structural lint, contract + behavioral gates, action-pin
       # format, release-toolchain coverage, …). Calling it here rather than
@@ -126,6 +145,8 @@ jobs:
       # suite would have rejected (issue #143). Mirrors ci.yml's quality-gates
       # job — same command, same anti-drift rationale.
       - name: Run test suite (shard ${{ matrix.shard }})
+        env:
+          LIBRARIAN_LEFTHOOK_REQUIRED: "1"
         run: bash tests/run-all.sh --shard ${{ matrix.shard }}
 
       - name: Assert VERSION matches the tag

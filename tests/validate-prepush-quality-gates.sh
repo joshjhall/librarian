@@ -857,20 +857,35 @@ test_script_passes_everything_through() {
     done
 }
 
+# require_tool <tool> — true when it is on PATH. Otherwise the test skips, or
+# fails under LIBRARIAN_LEFTHOOK_REQUIRED=1: CI installs these tools, so a missing
+# one there means the test silently stopped running (#1708).
+require_tool() {
+    command -v "$1" >/dev/null 2>&1 && return 0
+    if [ "${LIBRARIAN_LEFTHOOK_REQUIRED:-}" = 1 ]; then
+        _fail "$1 is not installed, and LIBRARIAN_LEFTHOOK_REQUIRED=1 needs it"
+    else
+        skip_test "$1 not installed"
+    fi
+    return 1
+}
+
+test_a_missing_tool_fails_where_required() {
+    # In a subshell, so the fixture's verdict is not this test's.
+    verdict() { (LIBRARIAN_LEFTHOOK_REQUIRED="$1" && { require_tool "$2" >/dev/null || :; } && echo "$TEST_STATUS"); }
+    local start="$TEST_STATUS"
+    assert_equals "failed" "$(verdict 1 no-such-tool-1708)" "a missing tool fails the test where it is required"
+    assert_equals "skipped" "$(verdict "" no-such-tool-1708)" "and skips it elsewhere"
+    assert_equals "$start" "$(verdict 1 bash)" "control: a present tool does neither"
+}
+
 test_real_lefthook_push() {
     # This repo's lefthook.yml and script, real pushes, a stub wrapper that
     # exits with the status in $SANDBOX/rc. The other pre-push commands are excluded:
     # they fail in this fixture, and would block the push whatever the stub returned.
-    # Needs lefthook, so CI skips it.
-    if ! command -v lefthook >/dev/null 2>&1; then
-        skip_test "lefthook not installed"
-        return
-    fi
+    require_tool lefthook || return 0
     # lefthook.yml skips the script without node.
-    if ! command -v node >/dev/null 2>&1; then
-        skip_test "node not installed"
-        return
-    fi
+    require_tool node || return 0
     local L="$SANDBOX/lh" url="$SANDBOX/r;true&x=\$HOME'.git" out rc
     l() { env "${GIT_SCRUB[@]/#/-u}" -uLEFTHOOK \
         LEFTHOOK_EXCLUDE=validate-manifests,typos,dprint-check,taplo-check git -C "$L" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
@@ -975,6 +990,7 @@ run_test test_record_failure_never_fails_the_push "record: a failed or disabled 
 run_test test_lefthook_does_not_filter_paths "lefthook: no path filter on the hook, and it is a script"
 run_test test_lefthook_finds_the_script "lefthook: source_dir leads to the script"
 run_test test_script_passes_everything_through "lefthook: the script passes the remote, the refs and the exit code through"
+run_test test_a_missing_tool_fails_where_required "lefthook: a missing lefthook or node fails where CI requires it (#1708)"
 run_test test_real_lefthook_push "lefthook: a deletion-only push runs the hook; any remote arrives literally; red stays red (#1702)"
 run_test test_lefthook_shows_the_wait "slots: lefthook shows the waiting line at once"
 run_test test_wrapper_is_executable "the wrapper is executable"

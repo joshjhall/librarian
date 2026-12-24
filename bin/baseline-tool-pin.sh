@@ -11,8 +11,8 @@
 # devcontainer image's `<TOOL>_VERSION` defaults, so a reader here gets the same
 # version the image ships and the template installs into rendered repos.
 #
-# Consumers today: rumdl in .github/workflows/ci.yml and release.yml (#1289).
-# Before that, CI installed no rumdl at all, so `Markdown lint (.claude/memory/)`
+# Consumers today: rumdl (#1289) and lefthook (#1708) in .github/workflows/ci.yml
+# and release.yml. Before #1289, CI installed no rumdl at all, so `Markdown lint (.claude/memory/)`
 # skipped there and a rumdl bump could break every local pre-push while main
 # stayed green. #1226 extends this accessor to the rest of the tools CI installs
 # (typos is still hardcoded in ci.yml). #1270 may move the pin SOURCE to
