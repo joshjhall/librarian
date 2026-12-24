@@ -235,6 +235,15 @@ def sub_index_missing(root: str, target: str) -> bool:
     return not os.path.isfile(at)
 
 
+def breaks_a_row(name: str) -> bool:
+    """True for a file name that would split a finding into two lines or six columns.
+
+    The bash twin's lists are delimited the same way, so it could not keep such a
+    name whole either.
+    """
+    return "\n" in name or "\t" in name
+
+
 def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     """Every `<basename>.md` an index line points at, with its 1-based line.
 
@@ -249,6 +258,9 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     dangling pointer (#934, #1750). A URL names no file here, so it is not one.
     It also keeps ONE leading `/`, which means "from the bundle root": in a
     subdirectory's index that is another place than a relative target (#1764).
+
+    A target holding a tab is dropped: a link cannot hold one, and a row that quoted
+    it would gain a column.
     """
     out: list[tuple[str, int]] = []
     for i, line in enumerate(lines, start=1):
@@ -257,10 +269,10 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
             hits = _BARE_MD_RE.findall(line)
         for target in hits:
             cleaned = re.sub(r"^(\.?/)+", "/" if target.startswith("/") else "", target)
-            if cleaned.endswith("/index.md") and "://" not in cleaned:
+            if not cleaned.endswith("/index.md") or "://" in cleaned:
+                cleaned = target.rsplit("/", 1)[-1]
+            if "\t" not in cleaned:
                 out.append((cleaned, i))
-                continue
-            out.append((target.rsplit("/", 1)[-1], i))
     return out
 
 
@@ -383,9 +395,8 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     indexes: list[str] = []
     concepts: list[str] = []
     for name in entries:
-        # A name holding a newline is skipped at every level, directories too: a row
-        # is one line, and the bash twin's lists would split such a name in two.
-        if not name.endswith(".md") or "\n" in name:
+        # A name no row can carry is skipped at every level, directories too.
+        if not name.endswith(".md") or breaks_a_row(name):
             continue
         # THE ROOT LEVEL NEEDS THE SAME SYMLINK GUARD AS THE SUBDIRECTORIES.
         # `os.path.isfile` FOLLOWS a symlink, so `leaked.md -> /outside/x.md` was
@@ -521,7 +532,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     nested_concepts: list[str] = []
     for sub_dir, dirnames, _ in os.walk(root):
         dirnames[:] = sorted(
-            d for d in dirnames if not d.startswith(".") and "\n" not in d
+            d for d in dirnames if not d.startswith(".") and not breaks_a_row(d)
         )
         if sub_dir == root:
             continue
@@ -540,7 +551,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             n
             for n in sub_entries
             if n.endswith(".md")
-            and "\n" not in n
+            and not breaks_a_row(n)
             and n not in RESERVED
             and os.path.isfile(os.path.join(sub_dir, n))
             and not os.path.islink(os.path.join(sub_dir, n))
@@ -613,7 +624,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             # when the memory did not write one.
             evidence = L_STALE_DATE + " (" + stale_after + ")"
             if stale_check:
-                evidence += ": " + stale_check
+                evidence += ": " + stale_check.replace("\t", " ")
             emit(path, 1, C_STALE, evidence, "MEDIUM")
 
         required = body_requirements.get(field(fields, "type"), [])

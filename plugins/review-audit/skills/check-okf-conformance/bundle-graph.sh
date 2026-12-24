@@ -190,15 +190,18 @@ index_targets() {
                 # keeps ONE leading `/`, which means "from the bundle root": in
                 # the index of a subdirectory that is another place than a
                 # relative target (#1764).
+                #
+                # A target holding a tab is dropped: a link cannot hold one, and
+                # it would split this row, which is itself tab-delimited.
                 sub(/^(\.?\/)+/, (t ~ /^\//) ? "/" : "", t)
                 if (t ~ /\/index\.md$/ && index(t, "://") == 0) {
-                    print t "\t" NR
+                    if (t !~ /\t/) print t "\t" NR
                     n++
                     s = substr(s, RSTART + RLENGTH)
                     continue
                 }
                 sub(/^.*\//, "", t)
-                print t "\t" NR
+                if (t !~ /\t/) print t "\t" NR
                 n++
                 s = substr(s, RSTART + RLENGTH)
             }
@@ -313,13 +316,14 @@ okf_today() {
 #
 # SO IS A NAME HOLDING A NEWLINE, here and for the `.md` files below. The lists are
 # read back one line at a time, so a directory `x<newline>..` would send the scan to
-# the bundle's parent. No row could name such a file either: a row is one line.
+# the bundle's parent. No row could name such a file either: a row is one line. A
+# name holding a TAB is skipped too, because it would add a column to the row.
 list_subdirectories() {
     local dir
     for dir in "$1/${2:-}"*; do
         [ -d "$dir" ] || continue
         [ -L "$dir" ] && continue
-        case "${dir##*/}" in .* | *$'\n'*) continue ;; esac
+        case "${dir##*/}" in .* | *[$'\n\t']*) continue ;; esac
         dir="${dir#"$1"/}"
         command printf '%s\n' "$dir"
         list_subdirectories "$1" "$dir/"
@@ -352,7 +356,7 @@ scan_bundle() {
         # in an outside file appeared verbatim in a memory-stale row.
         [ -L "$f" ] && continue
         base="${f##*/}"
-        case "$base" in *$'\n'*) continue ;; esac
+        case "$base" in *[$'\n\t']*) continue ;; esac
         if is_index "$base" "$names"; then
             indexes="${indexes}${base}
 "
@@ -517,7 +521,7 @@ EOF
             # its in-bundle name while its bytes came from outside.
             [ -L "$sub_base" ] && continue
             sub_base="${sub_base##*/}"
-            case "$sub_base" in index.md | log.md | *$'\n'*) continue ;; esac
+            case "$sub_base" in index.md | log.md | *[$'\n\t']*) continue ;; esac
             sub_concepts="${sub_concepts}${sub_base}
 "
         done
@@ -596,7 +600,7 @@ EOF
             # QUOTE THE MEMORY'S OWN stale_check (#669) — that field names the
             # sentence to re-verify, so it beats "may be out of date".
             ev="$L_STALE_DATE ($stale_after)"
-            [ -n "$stale_check" ] && ev="$ev: $stale_check"
+            [ -n "$stale_check" ] && ev="$ev: ${stale_check//"$TAB"/ }"
             emit "$f" 1 "$C_STALE" "$ev" "MEDIUM"
         fi
 

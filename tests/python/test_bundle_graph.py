@@ -133,6 +133,9 @@ def test_is_index(base, names, expected):
         ("- [S](//x/y/sub/index.md)", ["/x/y/sub/index.md"]),
         ("- [S](.//x/./sub/index.md)", ["x/./sub/index.md"]),
         ("- [S](../x/index.md)", ["../x/index.md"]),
+        # A target holding a tab is dropped, and its line has no bare mention.
+        ("- [S](a\tb/index.md) [A](a\tb.md) [B](b.md)", ["b.md"]),
+        ("- [S](a\tb.md)", []),
         # A URL names no file in the bundle.
         ("- [S](https://x.test/sub/index.md)", ["index.md"]),
         ("- [P](p.png) only", []),
@@ -272,14 +275,15 @@ def test_every_directory_depth_is_walked(tmp_path):
     ]
 
 
-def test_a_name_holding_a_newline_is_skipped(tmp_path):
+@pytest.mark.parametrize("char", ["\n", "\t"])
+def test_a_name_no_row_can_carry_is_skipped(tmp_path, char):
     files = {
         "MEMORY.md": "# M\n",
-        "x\n.md": concept(),
+        f"x{char}.md": concept(),
         "a/index.md": "# A\n",
-        "a/x\n.md": concept(),
-        "a/y\nz/index.md": "# Z\n",
-        "a/y\nz/c.md": concept(),
+        f"a/x{char}.md": concept(),
+        f"a/y{char}z/index.md": "# Z\n",
+        f"a/y{char}z/c.md": concept(),
     }
     assert scan(write_bundle(tmp_path, files)) == []
 

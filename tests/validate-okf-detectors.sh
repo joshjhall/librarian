@@ -1325,6 +1325,32 @@ test_a_name_holding_a_newline_stays_in_the_bundle() {
     done
 }
 
+# A TAB NEVER ADDS A COLUMN. A target such as `go<TAB>ne/index.md` moved the certainty
+# to a sixth field, and the bash twin read `ne/index.md` as the line number.
+test_a_tab_never_adds_a_column() {
+    local b list runtime runtimes="sh" t=$'\t'
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    command mkdir -p "$b/a" "$b/d${t}x"
+    command printf -- '* [A](a/index.md)\n* [G](go\tne/index.md) [H](mis\tsing.md)\n' >"$b/MEMORY.md"
+    command printf -- '* [G](go\tHIGH/index.md) [H](mis\tsing.md)\n* [K](gone.md)\n' >"$b/a/index.md"
+    command printf -- '# D\n' >"$b/d${t}x/index.md"
+    command printf -- '---\ntype: user\n---\n\nBody.\n' |
+        command tee "$b/r${t}s.md" "$b/a/r${t}s.md" "$b/d${t}x/c.md" >/dev/null
+    command printf -- '---\ntype: user\nstale_after: 2020-01-01\nstale_check: one\ttwo\n---\n\nBody.\n' >"$b/a/old.md"
+    list="$WORKDIR/tab-list.$$"
+    command printf '%s\n' "$b/MEMORY.md" "$b/a/index.md" "$b/a/old.md" >"$list"
+    for runtime in $runtimes; do
+        assert_equals "5:a/index.md:2:Index names a file that does not exist: gone.md
+5:a/old.md:1:Concept is named by no index
+5:a/old.md:1:Memory is past its stale_after date (2020-01-01): one two" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' -v root="$b/" '/\tmemory-/ {
+                    print NF ":" substr($1, length(root) + 1) ":" $2 ":" $4 }' | LC_ALL=C command sort)" \
+            "okf: every row has five columns, whatever holds a tab ($runtime)"
+    done
+}
+
 # ============================================================================
 # PORTABILITY (#669 AC) — a bundle with a DIFFERENT type vocabulary and
 # DIFFERENT index naming validates correctly with ZERO code changes.
@@ -1792,6 +1818,7 @@ run_test test_memory_stale "check-okf-conformance: staleness against an INJECTED
 run_test test_memory_missing_why "check-okf-conformance: per-type body requirements, and unconfigured types"
 run_test test_every_directory_depth_is_walked "check-okf-conformance: graph and health checks reach every directory depth (#1761)"
 run_test test_a_name_holding_a_newline_stays_in_the_bundle "check-okf-conformance: a name holding a newline never leads out of the bundle"
+run_test test_a_tab_never_adds_a_column "check-okf-conformance: a tab in a name, target or stale_check never adds a column"
 run_test test_a_subdirectory_index_reports_a_missing_sub_index "check-okf-conformance: a subdirectory index naming a missing sub-index is reported (#1764)"
 run_test test_health_is_configurable "check-okf-conformance: a foreign vocabulary + index naming works by config alone"
 run_test test_frontmatter_scoping_parity "check-okf-conformance: frontmatter keys are metadata-scoped, and a nested type does not shadow"
