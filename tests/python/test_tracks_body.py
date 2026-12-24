@@ -141,6 +141,8 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "- ```\n  {}\n  ```",
         "1. a\n2. ```\n\n   {}\ntext",
         "1) ```\n   {}\n   ```",
+        "+ ```\n  {}\n  ```",
+        "* ```\n  {}\n  ```",
         "- - ```\n    {}\n    ```",
         "- - \n    ```\n    {}\n    ```",
         "- a\n\n     ```\n     {}\n     ```",

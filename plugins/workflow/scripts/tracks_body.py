@@ -193,7 +193,8 @@ def _prose(body: str) -> str:
     `<pre>` or `<code>` tag, is still read as prose. A fence mark inside a `<pre>` tag
     or an HTML comment still opens a block, so it can hide the text up to a later fence
     mark. A list mark and a space always open a list item, and an unindented line always
-    ends it, even where Markdown reads either one as a paragraph's wrapped text.
+    ends it, even where Markdown reads either one as a paragraph's wrapped text. A mark
+    with nothing after it, not even a space, opens none: `-` may underline a heading.
     """
     return "".join(
         _masked(text)
