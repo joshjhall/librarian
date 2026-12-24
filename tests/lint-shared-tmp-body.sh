@@ -31,13 +31,15 @@
 # ambiguous it fires, and the marker is the way out: a `**/tmp/x` glob looks the
 # same as a bold host path. Two rare spellings pass: `_`-emphasis around a path,
 # since a directory name may end in `_`, and the spaceless `<in>/tmp/out` pair.
+# A publish is recognized by its flag and value on ONE line; through any other
+# spelling (`--body "$(cat /tmp/x)"`, a `\` continuation) it fires as scratch.
 #
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
 #
 # EXEMPTION, the same marker shape as lint-shell-portability.sh's `lint-allow-*`:
 # `lint-allow-shared-tmp-body: <reason>` skips a line for both rules, and
 # `lint-allow-shared-tmp: <reason>` for the scratch rule ONLY — it never excuses
-# a publish.
+# a publish the first rule recognizes.
 #
 # ROOT OVERRIDE: SHARED_TMP_BODY_LINT_ROOT points the scan at a fixture tree
 # (tests/validate-shared-tmp-body.sh plants fire/clean cases there).
@@ -66,7 +68,12 @@ if [ ! -d "$SCAN_ROOT" ]; then
     exit 1
 fi
 
-PATTERN="(^|[^[:alnum:]_-])(--body-file|--notes-file|-F)([[:space:]]+|=)[\"'\`]?((/var)?/tmp/|/dev/shm/|\\\$\\{?TMPDIR)"
+# A publish is a from-file flag whose VALUE holds a shared root, however the value
+# is spelled: `-F /tmp/x`, `-F/tmp/x`, `-F body=@/tmp/x`, `"${B:-/tmp/x}"`. The value
+# ends at a space or a shell operator, so `-F a.md > /tmp/out` is scratch.
+PUBLISH_FLAG="(--body-file|--notes-file|--field|-[[:alpha:]]*F)"
+PUBLISH_ROOT="([^[:space:]<>|;&]*[^[:alnum:]_.}/~)[:space:]<>|;&])?((/var)?/tmp|/dev/shm)/|[^[:space:]<>|;&]*\\\$\\{?TMPDIR"
+PATTERN="(^|[^[:alnum:]_-])${PUBLISH_FLAG}[\"']?([[:space:]]+|=)?(${PUBLISH_ROOT})"
 MARKER='lint-allow-shared-tmp-body:'
 
 # The left boundary is what tells host /tmp from a path that contains it. `:` is
@@ -75,14 +82,18 @@ MARKER='lint-allow-shared-tmp-body:'
 # to a short flag (`sort -o/tmp/x`) or to `file://`, and $TMPDIR with the closing
 # quote on either side of the slash.
 # A name may open with a quote (`/tmp/"$N".txt`), but a quote then punctuation or
-# a space is prose closing a quoted "/tmp/".
-NAME_START="([[:alnum:]_.{\$<%-]|[\"'][[:alnum:]_{\$<%])"
+# a space is prose closing a quoted "/tmp/". A glob opens a name too: `/tmp/*.txt`
+# reads or deletes every other agent's files.
+NAME_START="([[:alnum:]_.{\$<%*?[\\\\@+~=#-]|[\"'][[:alnum:]_{\$<%*[])"
 SCRATCH_PATTERN="(^|[^[:alnum:]_.}/~)]|[[:space:]]-[[:alpha:]]|file://)((/var)?/tmp|/dev/shm)/${NAME_START}|\\\$(TMPDIR|\\{TMPDIR[^}]*\\})[\"']?/${NAME_START}"
 # A /tmp continuing a quoted or placeholder root (`"$ROOT"/tmp/x`, `<repo>/tmp/x`)
 # is contained too, but one character of left boundary cannot tell it from
 # `"/tmp/x"` or `>/tmp/x`, so it is dropped before the match. The quoted part
 # must end in a name character, or the `","` of `["a","/tmp/x"]` would count.
 CONTAINED_SED="s#(\"[^\"[:space:]]*[[:alnum:]_}]\"|'[^'[:space:]]*[[:alnum:]_}]'|<[^<>[:space:]]+>)(/var)?/tmp/#\\1/#g"
+# Emphasis around a bare root (`**/tmp/**`) is prose, not a glob, and so is a glob
+# for a directory at any depth (`*/tmp/*`).
+CONTAINED_SED="${CONTAINED_SED};s#\\*+[\"'\`]?((/var)?/tmp|/dev/shm)/[\"'\`]?\\*+([^[:alnum:]_./-]|[.]([[:space:]]|\$)|\$)#\\3#g"
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
 SCRATCH_MARKER='lint-allow-shared-tmp:'
@@ -117,7 +128,9 @@ while IFS= read -r md; do
         case "$hit" in
             *"$MARKER"*) continue ;;
         esac
-        if has "$PATTERN" "$hit"; then
+        # Drop contained paths first: `--body-file "$ROOT"/tmp/x` is in-tree.
+        fixed="$(command printf '%s\n' "$hit" | command sed -E "$CONTAINED_SED")"
+        if has "$PATTERN" "$fixed"; then
             HITS="${HITS}    ${md#"$SCAN_ROOT"/}:${hit}
 "
             continue
@@ -125,9 +138,7 @@ while IFS= read -r md; do
         case "$hit" in
             *"$SCRATCH_MARKER"*) continue ;;
         esac
-        # Drop contained paths and mktemp templates, then ask whether a fixed
-        # name is still there.
-        fixed="$(command printf '%s\n' "$hit" | command sed -E "$CONTAINED_SED")"
+        # Drop mktemp templates, then ask whether a fixed name is still there.
         case "$hit" in
             *mktemp*) fixed="$(command printf '%s\n' "$fixed" | command sed -E "$TEMPLATE_SED")" ;;
         esac

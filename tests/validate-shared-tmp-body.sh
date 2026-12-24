@@ -17,7 +17,9 @@
 #   `${X:-/tmp/a}`, `-o/tmp/a`, `file:///tmp/a`, `"$TMPDIR"/a` -> 1
 #   a mktemp XXXXXX template                    -> 0; beside a fixed name -> 1
 #   an XXX placeholder mktemp does not expand   -> 1
-#   scratch marker                              -> 0, but never for a publish
+#   a glob or escaped name (`/tmp/*.txt`)       -> 1; `**/tmp/**` prose -> 0
+#   scratch marker                              -> 0, but never for a publish,
+#     in any spelling of its value (`-F/tmp/x`, `=@/tmp/x`, `"${B:-/tmp/x}"`)
 #   both rules broken in one tree               -> 1, both reported
 #   marker-exempted hit                         -> 0
 #   marked + unmarked hit in one file           -> 1, only the unmarked named
@@ -160,6 +162,49 @@ sort a > "/tmp/"$N'
     assert_contains "$OUT" "SKILL.md:6:" "a name after a closing quote is named"
 }
 
+test_scratch_glob_name_fires() {
+    run_case 'cat /tmp/*.txt
+rm -f /tmp/*-files.txt
+rm /tmp/?.txt
+rm /tmp/[ab].txt
+rm -rf /tmp/*
+rm "/tmp/"*.txt
+sort a > /tmp/\$N.txt
+clear **/tmp/*.txt** first'
+    assert_equals "1" "$RC" "a glob over a shared root fails"
+    local n
+    for n in 1 2 3 4 5 6 7 8; do
+        assert_contains "$OUT" "SKILL.md:$n:" "glob or escaped name on line $n is named"
+    done
+    run_case 'host **/tmp/** is shared, never use **/tmp/**.
+host **`/tmp/`** is shared, and so is */tmp/*
+case "$p" in */tmp/*) ;; esac
+rm -f .claude/tmp/*.txt "$ROOT"/tmp/*.txt'
+    assert_equals "0" "$RC" "emphasis around a bare root and in-tree globs pass (control)"
+}
+
+test_marker_never_excuses_publish_spellings() {
+    run_case 'gh issue create -F/tmp/x.md # lint-allow-shared-tmp: x
+gh api x -F body=@/tmp/x.md # lint-allow-shared-tmp: x
+gh pr create --body-file "${B:-/tmp/b.md}" # lint-allow-shared-tmp: x
+gh api x --field body=@"$TMPDIR/x.md" # lint-allow-shared-tmp: x
+gh release create v1 -dF /tmp/n.md # lint-allow-shared-tmp: x
+args: ["--body-file","/tmp/x.md"] # lint-allow-shared-tmp: x
+gh pr create "--body-file" /tmp/x.md # lint-allow-shared-tmp: x'
+    assert_equals "1" "$RC" "no publish spelling is excused by the scratch marker"
+    local n
+    for n in 1 2 3 4 5 6 7; do
+        assert_contains "$OUT" "SKILL.md:$n:" "marked publish on line $n is named"
+    done
+    assert_contains "$OUT" "7 shared /tmp body recipe(s)" "each is reported as a publish"
+    run_case 'gh issue create --body-file .claude/tmp/x.md > /tmp/out # lint-allow-shared-tmp: x
+gh issue create -F .claude/tmp/x.md>/tmp/out # lint-allow-shared-tmp: x
+gh pr create --body-file "$ROOT"/tmp/x.md
+gh api x -F body=@.claude/tmp/x.md
+grep -F pat /tmp/x # lint-allow-shared-tmp: x'
+    assert_equals "0" "$RC" "an in-tree body beside marked scratch passes (control)"
+}
+
 test_scratch_contained_tmp_passes() {
     run_case 'git diff > .claude/tmp/files.txt
 git diff > ./tmp/files.txt
@@ -167,7 +212,7 @@ cat .claude/memory/tmp/next-issue-5.json ${ROOT}/tmp/x ~/tmp/y
 ls $(pwd)/tmp/x
 ls "${ROOT}"/tmp/x "$REPO"/tmp/x <repo>/tmp/x '"'"'$REPO'"'"'/tmp/x
 not a fixed `/tmp` name, never in host `/tmp`; host `/tmp/` is shared
-never in host "/tmp/". The "/tmp/" root is shared
+never in host "/tmp/". The "/tmp/" root is shared; is it "/tmp/"? yes
 WORK=$(mktemp -d)'
     assert_equals "0" "$RC" "in-tree tmp dirs and a bare /tmp pass (control)"
     run_case 'ls "$REPO"/tmp/x > "/tmp/a"
@@ -320,6 +365,8 @@ run_test test_scratch_recipes_fire "#1426 scratch recipes -> 1, all named"
 run_test test_scratch_other_roots_fire "/var/tmp, /dev/shm, TMPDIR scratch -> 1"
 run_test test_scratch_glued_spellings_fire "\${X:-/tmp/a}, -o/tmp/a, file://, quoted TMPDIR -> 1"
 run_test test_scratch_variable_name_fires "{N} / \$N in the name -> 1"
+run_test test_scratch_glob_name_fires "/tmp/*.txt, ?, [ab] -> 1; **/tmp/** -> 0"
+run_test test_marker_never_excuses_publish_spellings "-F/tmp, =@/tmp, :-/tmp + scratch marker -> 1"
 run_test test_scratch_contained_tmp_passes "in-tree tmp, bare /tmp -> 0"
 run_test test_scratch_mktemp_template "mktemp template -> 0, plus fixed -> 1"
 run_test test_scratch_marker "lint-allow-shared-tmp -> 0, not for a publish"
