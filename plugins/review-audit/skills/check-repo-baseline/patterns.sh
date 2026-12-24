@@ -505,7 +505,8 @@ common() { # text text: some non-blank line is in both, ignoring outer blanks
         END { exit (found ? 0 : 1) }'
 }
 
-inline() { # text files -> its lines that are not in those files
+inline() { # text files -> its commands that are not in those files, without what
+    # YAML puts around them: a list dash, `run:` or `script:`, and quotes.
     # The text goes first: a selecting line is never `//`, but a file may hold one.
     {
         printf '%s\n' "$1"
@@ -513,7 +514,11 @@ inline() { # text files -> its lines that are not in those files
         clean_list "$2"
     } | command awk '
         $0 == "//" { inside = 1; next }
-        { gsub(/^[ \t\v\f]+|[ \t\v\f]+$/, "") }
+        {
+            gsub(/^[ \t\v\f]+|[ \t\v\f]+$/, "")
+            sub(/^(- +)?((run|script): *)?["\047]?/, "")
+            sub(/["\047]$/, "")
+        }
         !inside { own[$0] = 1; next }
         { delete own[$0] }
         END { for (line in own) print line }'

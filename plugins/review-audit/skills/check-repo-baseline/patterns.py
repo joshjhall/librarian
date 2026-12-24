@@ -482,6 +482,8 @@ def has_config(spec: str) -> bool:
 
 _PROGRAM = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)(?![A-Za-z0-9_])")
 _BLANK = " \t\v\f"
+# What YAML puts around a command: a list dash, `run:` or `script:`, and quotes.
+_YAML_WRAP = re.compile(r"""^(- +)?((run|script): *)?["']?|["']$""")
 _PLAIN_PATH = re.compile(r"^[A-Za-z0-9_./@+-]+$")
 
 
@@ -504,9 +506,13 @@ class Side:
         self.body = text + [ln for p in self.files for ln in clean(p)]
         self.found = bool(self.lines or self.files)
         # Selecting lines outside those files: in the config or a recipe.
-        inside = {ln.strip(_BLANK) for p in self.files for ln in clean(p)}
-        self.inline = {ln.strip(_BLANK) for ln in self.lines} - inside
+        inside = {self.command(ln) for p in self.files for ln in clean(p)}
+        self.inline = {self.command(ln) for ln in self.lines} - inside
         self.where = f"{config} via {self.files[0]}" if self.files else config
+
+    @staticmethod
+    def command(line: str) -> str:
+        return _YAML_WRAP.sub("", line.strip(_BLANK))
 
     def selecting(self, lines: list[str]) -> list[str]:
         rx = re.compile(SELECTOR_RX)

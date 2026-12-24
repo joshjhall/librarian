@@ -493,6 +493,12 @@ command mkdir ci
 selector_script "$PUSH_SEL"
 selector_script ci/select.sh
 
+fixture selector-same-name-rooted "unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'bash $ROOT/bin/select.sh' 'bash $ROOT/ci/select.sh'
+command mkdir ci
+selector_script "$PUSH_SEL"
+selector_script ci/select.sh
+
 fixture selector-same-name-consumer "unshared-test-selector lefthook.yml MEDIUM"
 two_sides 'git diff --name-only @{push} | bash bin/pick.sh' 'git diff --name-only origin/main | bash ci/pick.sh'
 command mkdir ci
@@ -574,6 +580,15 @@ fixture selector-push-runs-nothing "missing-test-entry lefthook.yml MEDIUM
 incomplete-test-selector $CI MEDIUM
 incomplete-test-selector $CI MEDIUM"
 two_sides 'true' 'git diff --name-only | xargs bash tests/run.sh'
+
+# One command on both sides is one selector, however each file quotes or lists it.
+for how in plain quoted; do
+    fixture "selector-same-command-$how" ""
+    q=
+    [ "$how" = plain ] || q='"'
+    two_sides 'npx turbo run test --affected $FULL_SUITE; just test' "${q}npx turbo run test --affected \$FULL_SUITE; just test$q"
+    printf '    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
+done
 
 # The entry point alone does not make two inline selectors one.
 fixture selector-different-inline "unshared-test-selector lefthook.yml MEDIUM
