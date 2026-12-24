@@ -17,8 +17,9 @@
 #      assert_file_defines (#830), so the prose comments that quote these lines
 #      can never satisfy the assertion.
 #
-# The step's BEHAVIOR (download, verify, refuse on a bad hash) was exercised by
-# hand when the step landed. It needs the network, so it is not repeated here.
+# The rumdl step's BEHAVIOR (download, verify, refuse on a bad hash) was exercised
+# by hand when it landed, since it needs the network. The lefthook step (#1708) is
+# executed here instead, with stubs for curl and sudo.
 
 set -euo pipefail
 
@@ -28,7 +29,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
 
-test_suite "baseline tool-pin reader + CI rumdl install (#1289)"
+test_suite "baseline tool-pin reader + CI rumdl + lefthook installs (#1289, #1708)"
 
 READER="$REPO_ROOT/bin/baseline-tool-pin.sh"
 CI_YML="$REPO_ROOT/.github/workflows/ci.yml"
@@ -220,6 +221,96 @@ test_workflows_install_the_pinned_rumdl() {
         "ci.yml's PATH check names rumdl"
 }
 
+# step_body <workflow> <step name> — that step's `run: |` body, dedented.
+step_body() {
+    N="      - name: $2" command awk '
+        /^      - / { ins = ($0 == ENVIRON["N"]); inb = 0; next }
+        ins && /^        run: \|$/ { inb = 1; next }
+        inb && NF && !/^          / { inb = 0 }
+        inb { print substr($0, 11) }' "$1"
+}
+
+# suite_requires_lefthook <workflow> — yes when the step that runs the suite sets
+# LIBRARIAN_LEFTHOOK_REQUIRED. On any other step it would do nothing.
+suite_requires_lefthook() {
+    command awk '
+        /^      - / { ins = ($0 == "      - name: Run test suite (shard ${{ matrix.shard }})"); in_env = 0; next }
+        /^  [^ ]/ { ins = 0 }
+        ins && /^        [^ ]/ { in_env = ($0 == "        env:") }
+        ins && in_env && $0 == "          LIBRARIAN_LEFTHOOK_REQUIRED: \"1\"" { yes = 1 }
+        END { print (yes ? "yes" : "no") }' "$1"
+}
+
+# run_lefthook_step <workflow> <pinned sha> <version the binary reports>
+# Runs the step as GitHub does (`bash -e`), from the repo root. curl writes a fake
+# lefthook, and sudo's `install` lands in $LH/bin, never in /usr/local/bin.
+run_lefthook_step() {
+    LH="$WORK/lh"
+    command rm -rf "$LH"
+    command mkdir -p "$LH/bin" "$LH/tmp"
+    command printf '#!/usr/bin/env sh\necho %s\n' "$3" >"$LH/asset"
+    command printf 'lefthook=9.8.7\n' >"$LH/versions"
+    command printf 'lefthook-x86_64 %s\n' "${2:-$(command sha256sum "$LH/asset" | command cut -d' ' -f1)}" >"$LH/sha"
+    command cat >"$LH/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) out="$2"; shift ;;
+        https://*) echo "$1" >"$LH/url" ;;
+    esac
+    shift
+done
+cp "$LH/asset" "$out"
+STUB
+    command cat >"$LH/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+[ "$1 $2 $3 $5" = "install -m 0755 /usr/local/bin/lefthook" ] || exit 9
+install -m 0755 "$4" "$LH/bin/lefthook"
+STUB
+    command chmod +x "$LH/bin/curl" "$LH/bin/sudo"
+    step_body "$1" "Install lefthook" >"$LH/step.sh"
+    RC=0
+    OUT="$(cd "$REPO_ROOT" && export LH && TMPDIR="$LH/tmp" PATH="$LH/bin:$PATH" BASH_ENV='' \
+        BASELINE_TOOL_VERSIONS="$LH/versions" BASELINE_TOOL_SHA256="$LH/sha" bash -e "$LH/step.sh" 2>&1)" || RC=$?
+}
+
+test_workflows_install_the_pinned_lefthook() {
+    if ! command -v sha256sum >/dev/null 2>&1; then
+        skip_test "sha256sum not installed"
+        return 0
+    fi
+    local w b
+    for w in "$CI_YML" "$REL_YML"; do
+        b="$(command basename "$w")"
+        run_lefthook_step "$w" "" 9.8.7
+        assert_not_empty "$(command cat "$LH/step.sh")" "$b has an Install lefthook step"
+        assert_exit 0 "$RC" "$b installs a verified lefthook: $OUT"
+        assert_true "[ -x '$LH/bin/lefthook' ]" "$b puts it on PATH"
+        assert_equals "https://github.com/evilmartians/lefthook/releases/download/v9.8.7/lefthook_9.8.7_Linux_x86_64" \
+            "$(command cat "$LH/url" 2>/dev/null)" "$b downloads the version tools.versions pins"
+
+        run_lefthook_step "$w" "$GOOD_SHA" 9.8.7
+        assert_true "[ '$RC' -ne 0 ]" "$b fails on a download that does not match the pinned sha"
+        assert_true "[ ! -e '$LH/bin/lefthook' ]" "$b installs nothing it could not verify"
+
+        run_lefthook_step "$w" "" 1.0.0
+        assert_exit 1 "$RC" "$b refuses a lefthook that is not the pinned version"
+        assert_contains "$OUT" "not the pinned 9.8.7" "$b says which version it wanted"
+
+        # The step alone does not make the test run: without this, a leg that lost
+        # lefthook would skip it and stay green.
+        assert_equals "yes" "$(suite_requires_lefthook "$w")" "$b fails the suite when lefthook is missing"
+        command awk '
+            /^          LIBRARIAN_LEFTHOOK_REQUIRED:/ { next }
+            { print }
+            $0 == "      - name: Install lefthook" { print "        env:"; print "          LIBRARIAN_LEFTHOOK_REQUIRED: \"1\"" }' "$w" >"$WORK/moved.yml"
+        assert_file_contains "$WORK/moved.yml" 'LIBRARIAN_LEFTHOOK_REQUIRED: "1"' "the fixture still sets it, on another step"
+        assert_equals "no" "$(suite_requires_lefthook "$WORK/moved.yml")" "$b: the variable on another step does not count"
+    done
+    assert_file_contains "$CI_YML" 'command -v lefthook >/dev/null || { echo "lefthook missing on PATH"; exit 1; }' \
+        "ci.yml's PATH check names lefthook"
+}
+
 run_test test_version_happy_path "version resolves X.Y.Z and pre-release pins"
 run_test test_sha256_happy_path "sha256 resolves a 64-hex pin"
 run_test test_missing_key_fails_loud "a missing or empty key fails loud"
@@ -231,5 +322,6 @@ run_test test_bad_usage_fails "bad usage exits 2"
 run_test test_live_rumdl_pin_resolves "the repo's live rumdl pins resolve"
 run_test test_every_pinned_tool_has_both_sha_rows "every pinned tool has a version and both arch sha rows"
 run_test test_workflows_install_the_pinned_rumdl "ci.yml + release.yml install the pinned, verified rumdl"
+run_test test_workflows_install_the_pinned_lefthook "ci.yml + release.yml install the pinned, verified lefthook (#1708)"
 
 generate_report

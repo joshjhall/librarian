@@ -637,6 +637,8 @@ see `.github/workflows/ci.yml`. It installs `rumdl` too (#1289), at the
 repo-baseline `tools.versions` pin read through `bin/baseline-tool-pin.sh` and
 sha-verified against `tools.sha256`. Without it the `.claude/memory/` markdown
 gate skips in CI, and a rumdl bump breaks local pushes while main stays green.
+It installs `lefthook` the same way (#1708), so the test that pushes through the
+real hook runs there; `LIBRARIAN_LEFTHOOK_REQUIRED=1` makes its skip a failure.
 `ruff`, `shellcheck`, and `shfmt` also run in the lefthook pre-commit hook.
 
 **A gate whose tool is absent exits the reserved sentinel 77 — never 0.**

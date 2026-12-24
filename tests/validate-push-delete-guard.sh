@@ -145,13 +145,10 @@ test_garbage_stdin_fails_closed() {
 
 # --- The wiring, without which the guard is inert ---------------------------
 
-test_lefthook_passes_stdin() {
-    # git passes the refs on stdin and NOWHERE else -- not argv, not env. Drop
-    # `use_stdin` and the guard reads empty, fails closed, and the suite runs
-    # again: the bug returns silently, with every test above still green.
-    assert_true "command grep -q 'use_stdin: true' '$LEFTHOOK'" \
-        "quality-gates passes stdin through to the guard"
-}
+# git passes the refs on stdin and NOWHERE else -- not argv, not env. Drop
+# `use_stdin` and the guard reads empty, fails closed, and the suite runs again:
+# the bug returns silently, with every test above still green. The hook entry is
+# checked in validate-prepush-quality-gates.sh, test_lefthook_entry_is_exact (#1709).
 
 test_lefthook_invokes_the_guard() {
     # Two hops since #1020: lefthook runs the pre-push wrapper, and the wrapper
@@ -180,7 +177,6 @@ run_test test_zero_sha_without_delete_marker_rejected "a zero sha without (delet
 run_test test_delete_marker_with_nonzero_sha_rejected "(delete) with a non-zero sha is rejected"
 run_test test_empty_stdin_fails_closed "empty stdin fails closed"
 run_test test_garbage_stdin_fails_closed "garbage stdin fails closed"
-run_test test_lefthook_passes_stdin "lefthook passes stdin to the guard"
 run_test test_lefthook_invokes_the_guard "lefthook -> wrapper -> guard wiring is intact"
 run_test test_guard_is_executable "the guard is executable"
 
