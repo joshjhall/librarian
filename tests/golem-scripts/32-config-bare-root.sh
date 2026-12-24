@@ -243,9 +243,17 @@ test_bare_misplaced_worktree_is_refused_with_the_move() {
     assert_contains "$RUN_OUT" "is checked out at $srv/.worktrees/issue-9" "it names the worktree"
     assert_contains "$RUN_OUT" "Nothing was removed" "it says nothing changed"
     assert_not_contains "$RUN_OUT" "worktree unlock" "it prints no unlock for an unlocked one"
+    assert_not_contains "$RUN_OUT" "already exists" "it warns of no leftover target when there is none"
     assert_true "[ -e '$srv/.worktrees/issue-9/.git' ]" "the worktree survives"
     assert_true "[ -d '$key/golem-9' ]" "the scratch dir survives"
     assert_not_contains "$(command cat "$srv/tmux.log" 2>/dev/null || true)" "kill-session" "no session is killed"
+
+    # git would nest the worktree inside a leftover target directory, so say so.
+    command mkdir -p "$srv/a.git/.worktrees/issue-9"
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 1 "$RUN_RC" "a leftover target directory is refused too"
+    assert_contains "$RUN_OUT" "$srv/a.git/.worktrees/issue-9 already exists" "and named, to be moved away first"
+    command rmdir "$srv/a.git/.worktrees/issue-9"
 
     recipe="$(command grep -E '^    (mkdir|git) ' <<<"$RUN_OUT")"
     _bare_eval "$srv" "$recipe" >/dev/null

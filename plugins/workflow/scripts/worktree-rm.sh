@@ -572,6 +572,10 @@ if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; the
         fi
         {
             command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
+            if [ -e "$root/$wt" ]; then
+                # `git worktree move` onto an existing directory nests inside it.
+                command printf '  %q already exists but is not a registered worktree. Check it and move it away first.\n' "$root/$wt"
+            fi
             command echo "  Nothing was removed. Move the worktree there, then re-run:"
             command printf '%s' "$unlock"
             command printf '    mkdir -p %q\n' "$root/$GOLEM_WORKTREE_DIR"
