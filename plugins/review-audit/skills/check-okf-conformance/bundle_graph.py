@@ -523,8 +523,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             and not os.path.islink(os.path.join(sub_dir, n))
         ]
         try:
-            with open(sub_index, "r", encoding="utf-8", errors="replace") as fh:
-                sub_lines = fh.read().splitlines()
+            sub_lines = read_lines(sub_index)
         except OSError:
             continue
         sub_named: dict[str, int] = {}

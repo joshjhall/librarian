@@ -33,10 +33,9 @@ def clean_env(monkeypatch):
 # --- config --------------------------------------------------------------------
 
 
-def test_read_lines_is_the_transforms_one():
-    """A local `read_lines` would shadow it and raise where it returns [] (#980)."""
-    module = sys.modules[migrate.read_lines.__module__]
-    assert Path(module.__file__).name == "transforms.py"
+def test_the_swallowing_reader_is_not_in_migrate():
+    """transforms.read_lines answers [] on a read error; apply writes what it reads."""
+    assert not hasattr(migrate, "read_lines")
 
 
 def test_config_readers_survive_an_unreadable_file(tmp_path):

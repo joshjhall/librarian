@@ -593,6 +593,16 @@ ROOT_REAL="$(cd "$ROOT" && command pwd -P)"
 # The DESTINATION is the new surface a move introduces; every other transform
 # only writes a path that already existed in the bundle. Resolved through its
 # nearest EXISTING ancestor, since the directory need not exist yet.
+# refuse_non_directory PATH — a regular file or a dangling symlink where a
+# directory belongs makes mkdir fail, and it runs once writing has begun. The
+# walks below only visit paths that are not directories.
+refuse_non_directory() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        command printf 'ERROR: apply refused: %s is not a directory — refusing to write under it\n' \
+            "$1" >&2
+        exit 2
+    fi
+}
 if [ -s "$WORK/moves" ]; then
     while IFS="$(command printf '\t')" read -r _t _p _k _l _o _n _note || [ -n "$_t" ]; do
         [ -n "$_t" ] || continue
@@ -601,6 +611,7 @@ if [ -s "$WORK/moves" ]; then
         [ "${_n%/*}" != "$_n" ] || _ndir="$ROOT"
         _probe="$_ndir"
         while [ "$_probe" != "/" ] && [ ! -d "$_probe" ]; do
+            refuse_non_directory "$_probe"
             _probe="${_probe%/*}"
             [ -n "$_probe" ] || _probe="/"
         done
@@ -615,6 +626,12 @@ if [ -s "$WORK/moves" ]; then
         esac
     done <"$WORK/moves"
 fi
+_CR="$(command printf '\r')"
+# RENDER EVERY FILE, THEN WRITE. A read that fails on a later file must not leave
+# the earlier ones already rewritten (contract.md: no partial apply). Each result
+# goes to $WORK/out.<n>, and $WORK/writes maps <n> to its ENCODED target.
+_out=0
+: >"$WORK/writes"
 while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     [ -n "$target_enc" ] || continue
     # The ENCODED form matches the records; the DECODED form is the real path.
@@ -655,6 +672,7 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     [ "$_tdir" != "$target" ] || _tdir="."
     _probe_t="$_tdir"
     while [ "$_probe_t" != "/" ] && [ ! -d "$_probe_t" ]; do
+        refuse_non_directory "$_probe_t"
         _probe_t="${_probe_t%/*}"
         [ -n "$_probe_t" ] || _probe_t="/"
     done
@@ -677,21 +695,39 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
 
     command grep -F "	:$target_enc	" "$WORK/edits.lines" >"$WORK/group" || continue
 
+    _out=$((_out + 1))
+    command printf '%s\t%s\n' "$_out" "$target_enc" >>"$WORK/writes"
+
     command grep -F '	:create	' "$WORK/group" >"$WORK/creates" 2>/dev/null || :
     if [ -s "$WORK/creates" ]; then
-        _dir="${target%/*}"
-        [ "$_dir" = "$target" ] || command mkdir -p "$_dir"
         # ONE DECODER for every field: unpad handles the `\n` a create body
         # carries AND the `\t`/`\\` esc_field adds. The old `sed 's/\\n/…/'`
         # here was a SECOND decoder over already-escaped bytes, so an escaped
         # backslash survived into the file (`---` was written as `---\`).
         _body="$(command cut -f6 "$WORK/creates" | command head -n1)"
-        unpad "$_body" >"$target"
-        command printf '\n' >>"$target"
+        unpad "$_body" >"$WORK/out.$_out"
+        command printf '\n' >>"$WORK/out.$_out"
         continue
     fi
 
     command cp "$target" "$WORK/buf"
+    # THE FILE'S OWN LINE ENDING, read from its first line (#1727). An inserted
+    # line takes it; a replaced line keeps the ending of the line it replaces.
+    # awk splits on `\n` only, so a CRLF line carries its `\r` as content.
+    # Each read is a plain assignment so that `set -e` stops on a failed one. In a
+    # case word its status is lost, and a failure would pass for "terminated".
+    _first="$(command head -n 1 "$WORK/buf")"
+    _eol=""
+    case "$_first" in *"$_CR") _eol="$_CR" ;; esac
+    if [ -n "$_eol" ]; then
+        # An unterminated last line gets its newline from awk's print, so it
+        # needs its `\r` too. (`$( )` strips a final newline, leaving nothing.)
+        _last="$(command tail -c 1 "$WORK/buf")"
+        case "$_last" in
+            '' | "$_CR") ;;
+            *) command printf '%s' "$_CR" >>"$WORK/buf" ;;
+        esac
+    fi
     # LEXICAL reverse sort, not -nr: the line field is colon-prefixed (so not
     # numeric) and zero-padded (so lexical order IS numeric order). See
     # emit_edit in transforms.sh for what a tie costs.
@@ -712,8 +748,8 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
         # bytes arrive verbatim. Also covers `\\`, `\n` and friends.
         case "$k" in
             replace-line)
-                OKF_NEW="$n" command awk \
-                    'NR==ln{print ENVIRON["OKF_NEW"]; next}{print}' \
+                OKF_NEW="${n%"$_CR"}" command awk \
+                    'NR==ln{print ENVIRON["OKF_NEW"] ($0 ~ /\r$/ ? "\r" : ""); next}{print}' \
                     ln="$l" "$WORK/buf" >"$WORK/buf.new"
                 ;;
             insert-block)
@@ -724,10 +760,13 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
                 # two cases distinct, and splitting on the real newline here is
                 # what consumes the distinction. (Splitting on a literal `\n`
                 # instead would both fail to split AND corrupt regex content.)
-                OKF_NEW="$n" command awk \
+                OKF_NEW="$n" OKF_EOL="$_eol" command awk \
                     'function emit(  k, parts, i) {
                          k = split(ENVIRON["OKF_NEW"], parts, /\n/)
-                         for (i = 1; i <= k; i++) print parts[i]
+                         for (i = 1; i <= k; i++) {
+                             sub(/\r$/, "", parts[i])
+                             print parts[i] ENVIRON["OKF_EOL"]
+                         }
                      }
                      NR==ln{emit()}{print}
                      END{if (ln > NR) emit()}' \
@@ -739,7 +778,7 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
                 # python twin's list.insert clamped and wrote it. move-concept
                 # appends to an existing directory index, so the line that makes
                 # a moved concept recallable was the one going missing (#934).
-                OKF_NEW="$n" command awk \
+                OKF_NEW="${n%"$_CR"}$_eol" command awk \
                     'NR==ln{print ENVIRON["OKF_NEW"]}{print}
                      END{if (ln > NR) print ENVIRON["OKF_NEW"]}' \
                     ln="$l" "$WORK/buf" >"$WORK/buf.new"
@@ -748,8 +787,15 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
         esac
         command mv "$WORK/buf.new" "$WORK/buf"
     done <"$WORK/group.sorted"
-    command cp "$WORK/buf" "$target"
+    command mv "$WORK/buf" "$WORK/out.$_out"
 done <"$WORK/targets"
+
+while IFS="$(command printf '\t')" read -r _out target_enc; do
+    target="$(unpad "$target_enc")"
+    _dir="${target%/*}"
+    [ "$_dir" = "$target" ] || command mkdir -p "$_dir"
+    command cp "$WORK/out.$_out" "$target"
+done <"$WORK/writes"
 
 # --- renames, after every line edit ------------------------------------------
 #

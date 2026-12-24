@@ -425,21 +425,11 @@ def test_transform_plans_an_edit_exactly_where_one_is_due(tmp_path, transform, b
             "backfill-type",
             "crlf",
             "---\r\ntype: user\r\nname: a\r\n---\r\n\r\n[[user-a]]\r\n",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="#1727: the inserted line ends in a bare LF",
-            ),
         ),
         pytest.param(
             "backfill-type",
             "crlf-empty-type",
             "---\r\ntype: user\r\nname: a\r\n---\r\n",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="#1727: the replaced line ends in a bare LF",
-            ),
         ),
         (
             "wikilink-convert",
@@ -477,11 +467,6 @@ def test_transform_output_bytes_for_odd_line_shapes(
     assert (root / "user-a.md").read_bytes() == expected.encode("utf-8")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="#1726: an empty target is kept as a rule",
-)
 def test_a_type_rule_with_no_target_is_skipped():
     """Kept, it writes `type: ` and plans the same edit again on every run."""
     assert transforms.parse_type_rules(["file:*.md ="]) == []

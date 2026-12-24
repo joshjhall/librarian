@@ -74,7 +74,6 @@ try:
         backfill_type,
         convert_wikilinks,
         parse_type_rules,
-        read_lines,
         strip_quotes,
     )
 except ImportError:
@@ -99,10 +98,9 @@ RESERVED = ("index.md", "log.md")
 VALIDATOR_DIR = os.path.join(os.path.dirname(_HERE), "check-okf-conformance")
 
 
-# NOT named read_lines: this module IMPORTS transforms.read_lines at the top,
-# and a same-named local would SHADOW it for the apply path below (which relies
-# on the transforms version swallowing OSError and returning []). Measured --
-# the shadow made an unreadable file RAISE where it used to yield no edits.
+# NOT transforms.read_lines, which answers [] for an unreadable file. That suits a
+# plan, where no lines means no edits, but the apply path WRITES what it read:
+# there an unreadable index was replaced by only the lines being added (#1727).
 def _read_config_lines(path: str) -> list[str]:
     r"""PATH's lines under grep's line model: split on `\n` ONLY (#980).
 
@@ -541,6 +539,38 @@ def under_root(path: str, root: str) -> bool:
     return real_path == real_root or real_path.startswith(real_root + os.sep)
 
 
+def _with_ending(line: str, crlf: bool) -> str:
+    """LINE carrying the `\\r` of a CRLF terminator when CRLF, else without one.
+
+    _read_config_lines splits on `\\n` only, so a CRLF line keeps its `\\r` as content.
+    """
+    return line.removesuffix("\r") + ("\r" if crlf else "")
+
+
+def _is_unterminated(path: str) -> bool:
+    """True when PATH's last line has no newline (an empty file has no line).
+
+    A read error propagates: answering False would write a bare LF unnoticed.
+    """
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return bool(data) and not data.endswith(b"\n")
+
+
+def non_directory_parent(path: str) -> str:
+    """The nearest ancestor of `path` that exists but is not a directory, or "".
+
+    A regular file or a dangling symlink where a directory belongs makes
+    makedirs fail, and it runs once writing has begun.
+    """
+    parent = os.path.dirname(path)
+    while parent and not os.path.isdir(parent):
+        if os.path.lexists(parent):
+            return parent
+        parent = os.path.dirname(parent)
+    return ""
+
+
 def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
     """Write EDITS, refusing any path not in ALLOWLIST or not under ROOT.
 
@@ -572,6 +602,16 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
     # the right message and left the bundle's links rewritten to point outside
     # it — a refusal that had already done most of the damage.
     for edit in edits:
+        # A SYMLINK IS NEVER WRITTEN THROUGH, as in the bash twin. The walk below
+        # cannot see a DANGLING one: it does not "exist", so the walk checks its
+        # in-root parent, and open() would then create the target outside.
+        if edit.kind != "move" and os.path.islink(edit.path):
+            return fail(
+                "apply refused: "
+                + edit.path
+                + " is a symlink — refusing to write through it",
+                2,
+            )
         # Resolved through the nearest EXISTING ancestor: move-concept creates
         # `<root>/<dir>/index.md` for a directory that does not exist yet, so
         # requiring the path itself to resolve would refuse a legitimate
@@ -595,6 +635,15 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
         if edit.path not in allowlist:
             return fail(
                 "apply refused: " + edit.path + " is not in the reviewed plan", 2
+            )
+        written = os.path.join(root, edit.new) if edit.kind == "move" else edit.path
+        blocker = non_directory_parent(written)
+        if blocker:
+            return fail(
+                "apply refused: "
+                + blocker
+                + " is not a directory — refusing to write under it",
+                2,
             )
         if edit.kind != "move":
             continue
@@ -627,22 +676,30 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
             continue
         by_file.setdefault(edit.path, []).append(edit)
 
+    # RENDER EVERY FILE, THEN WRITE. A read that fails on a later file must not
+    # leave the earlier ones already rewritten (contract.md: no partial apply).
+    rendered: dict[str, str] = {}
     for path in sorted(by_file):
         group = by_file[path]
         creates = [e for e in group if e.kind == "create"]
         if creates:
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(creates[0].new)
+            rendered[path] = creates[0].new
             continue
-        lines = read_lines(path)
+        lines = _read_config_lines(path)
+        # THE FILE'S OWN LINE ENDING, read from its first line (#1727). An
+        # inserted line takes it; a replaced line keeps the ending of the line it
+        # replaces, so a mixed file is not normalized behind the plan's back.
+        crlf = bool(lines) and lines[0].endswith("\r")
+        if crlf and _is_unterminated(path):
+            # The write below terminates the last line, so it needs its `\r` too.
+            lines[-1] = _with_ending(lines[-1], True)
         for edit in sorted(group, key=lambda e: e.line, reverse=True):
             idx = edit.line - 1
             if edit.kind == "replace-line":
                 if 0 <= idx < len(lines):
-                    lines[idx] = edit.new
+                    lines[idx] = _with_ending(edit.new, lines[idx].endswith("\r"))
             elif edit.kind == "insert-line":
-                lines.insert(min(max(idx, 0), len(lines)), edit.new)
+                lines.insert(min(max(idx, 0), len(lines)), _with_ending(edit.new, crlf))
             elif edit.kind == "insert-block":
                 # SEVERAL lines as ONE edit. move-concept appends a whole ordered
                 # block this way because N separate appends interleave — edits
@@ -652,9 +709,13 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
                 # the two characters `\n` from being split.
                 at = min(max(idx, 0), len(lines))
                 for offset, piece in enumerate(edit.new.split("\n")):
-                    lines.insert(at + offset, piece)
+                    lines.insert(at + offset, _with_ending(piece, crlf))
+        rendered[path] = "\n".join(lines) + "\n"
+
+    for path, text in rendered.items():
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(lines) + "\n")
+            fh.write(text)
 
     # RENAMES RUN LAST, after every link rewrite. A rewrite reads the file at
     # its OLD path, so renaming first would leave those edits pointed at a path

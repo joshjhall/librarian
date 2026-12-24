@@ -85,6 +85,105 @@ def test_apply_one_edit(tmp_path, kind, line, new, after):
     assert (root / "a.md").read_text() == after
 
 
+@pytest.mark.parametrize(
+    ("before", "kind", "line", "new", "after"),
+    [
+        ("1\r\n2\r\n", "insert-line", 2, "X", "1\r\nX\r\n2\r\n"),
+        ("1\r\n2\r\n", "insert-block", 3, "X\nY\r", "1\r\n2\r\nX\r\nY\r\n"),
+        ("1\r\n2\r\n", "replace-line", 2, "X", "1\r\nX\r\n"),
+        ("1\r\n2\r\n", "replace-line", 2, "X\r", "1\r\nX\r\n"),
+        # An unterminated last line gains a whole CRLF, not a bare LF.
+        ("1\r\n2", "insert-line", 1, "X", "X\r\n1\r\n2\r\n"),
+        ("1\r\n2", "replace-line", 2, "X", "1\r\nX\r\n"),
+        # A lone CR at the end needs only the LF.
+        ("1\r\n2\r", "insert-line", 1, "X", "X\r\n1\r\n2\r\n"),
+        # A CRLF line moved into an LF file takes the LF.
+        ("1\n", "insert-block", 2, "X\r", "1\nX\n"),
+        # A mixed file: a replaced line keeps its own ending.
+        ("1\r\n2\n3\r\n", "replace-line", 2, "X", "1\r\nX\n3\r\n"),
+        ("1\n2\r\n", "replace-line", 2, "X", "1\nX\r\n"),
+        # An inserted line takes the FIRST line's ending.
+        ("1\r\n2\n", "insert-line", 2, "X", "1\r\nX\r\n2\n"),
+        ("1\n2\r\n", "insert-line", 2, "X", "1\nX\n2\r\n"),
+        ("", "insert-line", 1, "X", "X\n"),
+    ],
+)
+def test_an_edit_follows_the_files_line_ending(
+    tmp_path, before, kind, line, new, after
+):
+    root = write_bundle(tmp_path, {})
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "a.md").write_bytes(before.encode())
+    assert apply(root, edit(root, "a.md", kind, line=line, new=new)) == 0
+    assert (root / "a.md").read_bytes() == after.encode()
+
+
+def test_a_failed_ending_check_is_not_read_as_terminated(tmp_path):
+    """Answering False would write a bare LF after the last line."""
+    with pytest.raises(OSError):
+        migrate._is_unterminated(str(tmp_path / "missing.md"))
+
+
+def test_a_failed_ending_check_writes_no_file(tmp_path, monkeypatch):
+    """The second file's check fails; the first must not be written either."""
+    root = write_bundle(tmp_path, {})
+    root.mkdir(parents=True, exist_ok=True)
+    names = ("a.md", "b.md")
+    for name in names:
+        (root / name).write_bytes(b"1\r\n2")
+
+    def check(path):
+        if path.endswith("b.md"):
+            raise OSError("unreadable")
+        return True
+
+    monkeypatch.setattr(migrate, "_is_unterminated", check)
+    edits = [edit(root, name, "insert-line", line=1, new="X") for name in names]
+    edits.append(edit(root, "a-new/index.md", "create", new="N\n"))
+    with pytest.raises(OSError, match="unreadable"):
+        apply(root, *edits)
+    assert [(root / name).read_bytes() for name in names] == [b"1\r\n2"] * 2
+    assert not (root / "a-new").exists()
+
+
+def test_an_unreadable_file_writes_no_file(tmp_path):
+    """Read as empty, b.md would be replaced by just the inserted line."""
+    root = write_bundle(tmp_path, {"a.md": "1\n"})
+    (root / "b.md").mkdir()  # open() raises for any user, root included
+    names = ("a.md", "b.md")
+    edits = [edit(root, name, "insert-line", line=1, new="X") for name in names]
+    with pytest.raises(OSError):
+        apply(root, *edits)
+    assert (root / "a.md").read_text() == "1\n"
+
+
+@pytest.mark.parametrize("shape", ["file", "dangling"])
+@pytest.mark.parametrize("name", ["z/index.md", "z/y/index.md"])
+def test_a_parent_that_is_not_a_directory_is_refused(tmp_path, capsys, shape, name):
+    root = write_bundle(tmp_path, {"a.md": "1\n"})
+    if shape == "file":
+        (root / "z").write_text("x\n")
+    else:
+        (root / "z").symlink_to("missing")
+    good = edit(root, "a.md", "replace-line", line=1, new="WRITTEN")
+    assert apply(root, good, edit(root, name, "create", new="N\n")) == 2
+    assert apply(root, good, edit(root, "a.md", "move", old="a.md", new=name)) == 2
+    assert capsys.readouterr().err.count("z is not a directory") == 2
+    assert (root / "a.md").read_text() == "1\n"
+
+
+@pytest.mark.parametrize("target", ["../out.md", "missing.md", "a.md"])
+def test_a_symlink_is_never_written_through(tmp_path, capsys, target):
+    """A dangling link does not "exist", so the root check alone misses it."""
+    root = write_bundle(tmp_path / "b", {"a.md": "1\n"})
+    (root / "index.md").symlink_to(root / target)
+    assert apply(root, edit(root, "index.md", "create", new="N\n")) == 2
+    assert "is a symlink" in capsys.readouterr().err
+    assert (root / "a.md").read_text() == "1\n"
+    assert not (root / "missing.md").exists()
+    assert not (root / "../out.md").exists()
+
+
 @pytest.mark.parametrize("order", [1, -1])
 def test_line_numbers_refer_to_the_file_as_planned(tmp_path, order):
     """An insert must not shift the target of an edit further down."""
@@ -121,9 +220,7 @@ def test_every_refusal_happens_before_the_first_write(tmp_path, capsys):
     (root / "leak.md").symlink_to(tmp_path / "out.md")
     good = edit(root, "a.md", "replace-line", line=1, new="WRITTEN")
     bad = {
-        "leak.md resolves outside": edit(
-            root, "leak.md", "replace-line", line=1, new="X"
-        ),
+        "leak.md is a symlink": edit(root, "leak.md", "replace-line", line=1, new="X"),
         "../new/x.md resolves outside": edit(root, "../new/x.md", "create", new="X"),
         "to move through it": edit(
             root, "b.md", "move", old="b.md", new="../../escaped/b.md"

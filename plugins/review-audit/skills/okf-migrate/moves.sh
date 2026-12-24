@@ -753,7 +753,10 @@ EOF
                 '$1 == ENVIRON["OKF_K"] { sub(/^[^\t]*\t/, ""); print; exit }' "$claimed")"
             # The ORIGINAL index line, localized to this directory — its hook text
             # is the operator's prose and is what makes the entry useful to recall
-            # against. A bare regenerated link would silently discard it.
+            # against. A bare regenerated link would silently discard it. A line
+            # claimed from a CRLF index carries `\r`; this new file is LF
+            # throughout (#1727).
+            line="${line%"$(command printf '\r')"}"
             [ -n "$line" ] || line="- [${base%.md}]($base)"
             # Escaped first, so a literal `\n` in the hook is not read as a separator.
             body="$body\n$(esc_field "$line")"
