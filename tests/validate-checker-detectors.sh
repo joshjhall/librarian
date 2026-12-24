@@ -456,10 +456,13 @@ test_top_level_paths() {
     d="$(fresh_dir)"
     command mkdir -p "$d/agents/n" "$d/skills/x" "$d/src/myagents" "$d/src/myskills/x" \
         "$d/plugins/demo/plugins/inner/skills/s"
-    for path in agents/b.md agents/n/n.md skills/x/SKILL.md \
+    for path in agents/b.md skills/x/SKILL.md \
         src/myagents/b.md src/myskills/x/SKILL.md; do
         command printf '%s\n' "# No frontmatter" >"$d/$path"
     done
+    # Valid apart from its name, so its row can only come from the nested layout.
+    command printf '%s\n' "---" "name: x" "description: y" "tools: Read" "model: opus" "---" \
+        >"$d/agents/n/wrong.md"
     for path in CLAUDE.md AGENTS.md MYCLAUDE.md; do
         command printf '%s\n' 'Bad ref `bin/ghost.sh` here.' >"$d/$path"
     done
@@ -483,7 +486,7 @@ test_top_level_paths() {
         done
     done <<'ROWS'
 agents/b.md|agent-frontmatter|HIGH|Missing YAML frontmatter (no opening ---)
-agents/n/n.md|agent-frontmatter|HIGH|Missing YAML frontmatter (no opening ---)
+agents/n/wrong.md|agent-frontmatter|HIGH|Agent file should be named n.md, found wrong.md
 skills/x/SKILL.md|skill-frontmatter|HIGH|Missing YAML frontmatter (no opening ---)
 CLAUDE.md|claude-md-drift|MEDIUM|Referenced path not found: bin/ghost.sh
 AGENTS.md|claude-md-drift|MEDIUM|Referenced path not found: bin/ghost.sh
