@@ -646,6 +646,20 @@ test_plan_lens_brace_rename_shape() {
         assert_contains "$PLAN_OUT" "size-headroom" \
             "a whole-path rename from $old to a name holding braces resolves"
     done
+
+    # A parent directory whose own name holds an arrow, bare or spaced as git
+    # spaces the rename: the arrow that counts is the one inside the braces.
+    local parent
+    for parent in 'p=>q' 'p => q'; do
+        command mkdir -p "$WORKDIR/$parent"
+        command cp "$NEAR_FILE" "$WORKDIR/$parent/new.py"
+        command printf '%s\n' "$WORKDIR/$parent/new.py" >"$WORKDIR/arrow-list.txt"
+        command printf '200\t0\t%s/{old.py => new.py}\n' "$WORKDIR/$parent" >"$est"
+        run_plan "$WORKDIR/arrow-list.txt" "$est"
+        assert_plan_parity
+        assert_contains "$PLAN_OUT" "size-headroom" \
+            "a rename under the directory $parent resolves to its post-rename path"
+    done
 }
 
 run_test test_plan_lens_headroom_fires_on_projection "#756 AC2: an under-budget file whose projection crosses emits size-headroom"

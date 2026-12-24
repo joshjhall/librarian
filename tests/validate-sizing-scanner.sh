@@ -464,6 +464,20 @@ test_renamed_file_keeps_its_growth_signal() {
         assert_contains "$SCAN_OUT" "pushed it over" \
             "a whole-path rename from $old to a name holding braces resolves"
     done
+
+    # A parent directory whose own name holds an arrow, bare or spaced as git
+    # spaces the rename: the arrow that counts is the one inside the braces.
+    local parent
+    for parent in 'p=>q' 'p => q'; do
+        command mkdir -p "$WORKDIR/$parent"
+        command cp "$OVER_FILE" "$WORKDIR/$parent/new.py"
+        command printf '%s\n' "$WORKDIR/$parent/new.py" >"$WORKDIR/arrow-list.txt"
+        command printf '600\t0\t%s/{old.py => new.py}\n' "$WORKDIR/$parent" >"$numstat"
+        run_scan "$WORKDIR/arrow-list.txt" "$numstat"
+        assert_parity
+        assert_contains "$SCAN_OUT" "pushed it over" \
+            "a rename under the directory $parent resolves to its post-rename path"
+    done
 }
 
 # --- AC5: the OTHER decline reasons ------------------------------------------

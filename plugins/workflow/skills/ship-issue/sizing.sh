@@ -316,22 +316,27 @@ added_for() {
             }
             return 0
         }
-        function post_rename(f,   arrow, before, after, ob, cb, side) {
-            arrow = index(f, "=>")
-            if (arrow == 0) return f
-            before = substr(f, 1, arrow - 1)
-            after = substr(f, arrow + 2)
-            # The braces of the rename are the pair the arrow splits, so each is
-            # unpaired on its side; a filename may hold balanced ones.
-            ob = unpaired(before, "{", "}", length(before), -1)
-            cb = unpaired(after, "}", "{", 1, 1)
-            if (ob > 0 && cb > 0) {
-                side = substr(after, 1, cb - 1)
-                gsub(/^[ \t]+|[ \t]+$/, "", side)
-                f = substr(before, 1, ob - 1) side substr(after, cb + 1)
-                gsub(/\/\//, "/", f)
-                return f
+        function post_rename(f,   at, step, before, after, ob, cb, side) {
+            step = index(f, " => ")
+            if (step == 0) return f
+            # The braces of the rename are the pair its arrow splits, so each is
+            # unpaired on its side. A filename may hold balanced ones, and a
+            # directory may hold an arrow, so every arrow is tried.
+            for (at = step; step > 0; at += step) {
+                before = substr(f, 1, at - 1)
+                after = substr(f, at + 4)
+                ob = unpaired(before, "{", "}", length(before), -1)
+                cb = unpaired(after, "}", "{", 1, 1)
+                if (ob > 0 && cb > 0) {
+                    side = substr(after, 1, cb - 1)
+                    gsub(/^[ \t]+|[ \t]+$/, "", side)
+                    f = substr(before, 1, ob - 1) side substr(after, cb + 1)
+                    gsub(/\/\//, "/", f)
+                    return f
+                }
+                step = index(substr(f, at + 1), " => ")
             }
+            after = substr(f, index(f, " => ") + 4)
             gsub(/^[ \t]+|[ \t]+$/, "", after)
             return after
         }

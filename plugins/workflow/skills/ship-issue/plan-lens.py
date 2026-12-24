@@ -123,20 +123,26 @@ def sidecar_path(field: str) -> str:
     carry a rename, but accepting the same shape means a caller can feed a real
     numstat file (e.g. estimates derived from a prior branch) without surprise.
     """
-    if "=>" not in field:
+    arrow = " => "
+    if arrow not in field:
         return field
-    before, after = field.split("=>", 1)
-    # The rename's own braces are the pair the arrow splits, so each is unpaired
-    # on its side. A filename may hold balanced ones (`a/{x{1}.py => y.py}`). One
-    # holding a lone brace is ambiguous in git's output and is not resolved.
-    from_end = unpaired_brace(before[::-1], "{", "}")
-    end = unpaired_brace(after, "}", "{")
-    if from_end != -1 and end != -1:
-        start = len(before) - 1 - from_end
-        return (before[:start] + after[:end].strip() + after[end + 1 :]).replace(
-            "//", "/"
-        )
-    return after.strip()
+    # The rename's own braces are the pair its arrow splits, so each is unpaired
+    # on its side. A filename may hold balanced ones (`a/{x{1}.py => y.py}`), and
+    # a directory may hold an arrow (`x => y/{a.py => b.py}`), so every arrow is
+    # tried. A name holding a lone brace is ambiguous in git's output and is not
+    # resolved.
+    at = field.find(arrow)
+    while at != -1:
+        before, after = field[:at], field[at + len(arrow) :]
+        from_end = unpaired_brace(before[::-1], "{", "}")
+        end = unpaired_brace(after, "}", "{")
+        if from_end != -1 and end != -1:
+            start = len(before) - 1 - from_end
+            return (before[:start] + after[:end].strip() + after[end + 1 :]).replace(
+                "//", "/"
+            )
+        at = field.find(arrow, at + 1)
+    return field.split(arrow, 1)[1].strip()
 
 
 def read_estimates(path: str) -> dict[str, int]:
