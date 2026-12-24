@@ -242,6 +242,7 @@ test_bare_misplaced_worktree_is_refused_with_the_move() {
     assert_exit 1 "$RUN_RC" "the teardown is refused"
     assert_contains "$RUN_OUT" "is checked out at $srv/.worktrees/issue-9" "it names the worktree"
     assert_contains "$RUN_OUT" "Nothing was removed" "it says nothing changed"
+    assert_not_contains "$RUN_OUT" "worktree unlock" "it prints no unlock for an unlocked one"
     assert_true "[ -e '$srv/.worktrees/issue-9/.git' ]" "the worktree survives"
     assert_true "[ -d '$key/golem-9' ]" "the scratch dir survives"
     assert_not_contains "$(command cat "$srv/tmux.log" 2>/dev/null || true)" "kill-session" "no session is killed"
@@ -282,6 +283,25 @@ test_misplaced_refusal_checkouts_and_stale_entries() {
     _bare_run "$srv" a.git "$WT_RM" 9
     assert_exit 0 "$RUN_RC" "after the printed prune, teardown succeeds"
     assert_equals "" "$(command git -C "$srv/a.git" branch --list feature/issue-9)" "and the branch is gone"
+}
+
+# Git will not move or prune a locked worktree, so the printed commands unlock it.
+test_misplaced_refusal_unlocks_a_locked_worktree() {
+    local srv state
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    for state in present gone; do
+        _bare_git -C "$srv/a.git" worktree add -q "$srv/elsewhere-9" -b feature/issue-9
+        _bare_git -C "$srv/a.git" worktree lock --reason "on a usb disk" "$srv/elsewhere-9"
+        [ "$state" = present ] || command rm -rf "$srv/elsewhere-9"
+        _bare_run "$srv" a.git "$WT_RM" 9
+        assert_exit 1 "$RUN_RC" "$state: a locked misplaced worktree is refused"
+        assert_contains "$RUN_OUT" "worktree unlock" "$state: it prints the unlock"
+        _bare_eval "$srv" "$(command grep -E '^    (mkdir|git) ' <<<"$RUN_OUT")" >/dev/null
+        _bare_run "$srv" a.git "$WT_RM" 9
+        assert_exit 0 "$RUN_RC" "$state: after the printed commands, teardown succeeds"
+        assert_equals "" "$(command git -C "$srv/a.git" branch --list feature/issue-9)" "$state: the branch is gone"
+    done
 }
 
 # safe.bareRepository=explicit makes git refuse a discovered bare repo. Both scripts

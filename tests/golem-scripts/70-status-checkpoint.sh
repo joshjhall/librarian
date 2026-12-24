@@ -175,7 +175,7 @@ test_status_checkpoint_blind_sweep_warns_and_clears_suppression() {
         skip_test "jq not available (golem-status table needs jq)"
         return 0
     fi
-    local sb out good blind after
+    local sb out good blind after verbose
     new_sandbox sb
     command printf '%s' \
         '{ "golem": "golem-42", "issue": 42, "state": "impl", "blocking": false }' \
@@ -195,16 +195,23 @@ test_status_checkpoint_blind_sweep_warns_and_clears_suppression() {
                 printf "[after]\n"
                 listed=0
                 render_checkpoint 60
+                printf "[verbose]\n"
+                listed=1
+                render_status
             ' _ "$STATUS" 2>/dev/null || true)"
     good="${out%%"[blind]"*}"
     blind="${out#*"[blind]"}"
     after="${blind#*"[after]"}"
+    verbose="${after#*"[verbose]"}"
+    after="${after%%"[verbose]"*}"
     blind="${blind%%"[after]"*}"
     assert_contains "$good" "no change since" "control: an unchanged good sweep collapses"
     assert_contains "$blind" "cannot list golem sessions" "the blind sweep warns"
     assert_contains "$blind" "STATUS CHECKPOINT" "and still renders the cached golems"
     assert_contains "$after" "STATUS CHECKPOINT" "the next good sweep prints in full"
     assert_not_contains "$after" "cannot list" "without the warning"
+    assert_contains "$verbose" "cannot list golem sessions" "the verbose render warns too"
+    assert_contains "$verbose" "golem-42" "and still shows the cached golem"
 }
 
 # Regression (#488, review Bug 2): the blank separator line between the pool

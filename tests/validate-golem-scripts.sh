@@ -429,6 +429,7 @@ run_fragment_test test_bare_teardown_with_no_enclosing_repo "worktree-rm: a bare
 run_fragment_test test_bare_teardown_inside_another_checkout "worktree-rm: a bare host inside a checkout tears down only its own issue 9 (#1595)"
 run_fragment_test test_bare_misplaced_worktree_is_refused_with_the_move "worktree-rm: a worktree beside the bare repo is refused whole, with a working move recipe (#1595)"
 run_fragment_test test_misplaced_refusal_checkouts_and_stale_entries "worktree-rm: the misplaced-worktree refusal spares ordinary checkouts, and offers a prune for a stale entry (#1595)"
+run_fragment_test test_misplaced_refusal_unlocks_a_locked_worktree "worktree-rm: the refusal prints an unlock for a locked worktree, present or gone (#1595)"
 run_fragment_test test_bare_explicit_refuses_before_changing_anything "worktree-new/-rm: safe.bareRepository=explicit stops both with git's reason, nothing changed (#1608)"
 run_fragment_test test_config_session_owned_decisions "config.sh: golem_session_owned — owned by path or stamp, foreign, unreadable (#1357)"
 run_fragment_test test_config_session_for_resolution "config.sh: golem_session_for never returns another repo's legacy golem-N (#1357)"

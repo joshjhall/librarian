@@ -495,6 +495,21 @@ EOF
     return 0
 }
 
+# worktree_is_locked <porcelain> <path> — 0 when git holds that worktree locked. Git
+# then refuses to move it, and `prune` skips it silently.
+worktree_is_locked() {
+    local porcelain="$1" want="$2" line path=""
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*) path="${line#worktree }" ;;
+            locked | "locked "*) [ "$path" != "$want" ] || return 0 ;;
+        esac
+    done <<EOF
+$porcelain
+EOF
+    return 1
+}
+
 root="$(repo_root)"
 cd "$root"
 if [ "$wt_mode" = "issue" ]; then
@@ -542,10 +557,15 @@ fi
 if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; then
     elsewhere="$(worktree_holding_branch "$wt_list" "$br")"
     if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ]; then
+        unlock=""
+        if worktree_is_locked "$wt_list" "$elsewhere"; then
+            printf -v unlock '    git -C %q worktree unlock %q\n' "$root" "$elsewhere"
+        fi
         if [ ! -e "$elsewhere" ]; then
             {
                 command printf 'worktree-rm: %s is registered to %q, which no longer exists.\n' "$br" "$elsewhere"
                 command echo "  Nothing was removed. If it is gone for good, drop the registration, then re-run:"
+                command printf '%s' "$unlock"
                 command printf '    git -C %q worktree prune\n' "$root"
             } >&2
             exit 1
@@ -553,6 +573,7 @@ if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; the
         {
             command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
             command echo "  Nothing was removed. Move the worktree there, then re-run:"
+            command printf '%s' "$unlock"
             command printf '    mkdir -p %q\n' "$root/$GOLEM_WORKTREE_DIR"
             command printf '    git -C %q worktree move %q %q\n' "$root" "$elsewhere" "$root/$wt"
         } >&2
