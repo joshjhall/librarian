@@ -179,3 +179,69 @@ test_two_concepts_never_share_a_dash_leading_destination() {
             "$driver: the second stays where it was"
     done
 }
+
+# assert_index_line_becomes INDEX LINE EXPECTED RULES... — one apply over a.md,
+# t.md and an INDEX holding only LINE turns that line into EXPECTED in each
+# runtime, a second apply changes nothing, and both runtimes print the same plan.
+# Leaves the last bundle's root in APPLIED_ROOT.
+assert_index_line_becomes() {
+    local index="$1" line="$2" expected="$3" drivers="run_sh" driver cfg once plan_sh=""
+    shift 3
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.line.$$"
+    write_taxonomy "$cfg" "$@"
+    for driver in $drivers; do
+        APPLIED_ROOT="$(fresh_bundle "$WORKDIR")"
+        write_concept "$APPLIED_ROOT" "$index" "$line"
+        write_concept "$APPLIED_ROOT" "a.md" 'a'
+        write_concept "$APPLIED_ROOT" "t.md" 't'
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" plan "$APPLIED_ROOT" --transform move-concept
+        OKF_OUT="${OKF_OUT//"$APPLIED_ROOT"/}"
+        [ -n "$plan_sh" ] || plan_sh="$OKF_OUT"
+        assert_equals "$plan_sh" "$OKF_OUT" "$driver: the plan matches the other runtime"
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the first apply succeeds"
+        assert_equals "$expected" "$(command cat "$APPLIED_ROOT/$index")" \
+            "$driver: every moved link in $index is repointed"
+        once="$(tree_digest "$APPLIED_ROOT")"
+
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the second apply succeeds"
+        assert_equals "$once" "$(tree_digest "$APPLIED_ROOT")" \
+            "$driver: the second run changes nothing"
+    done
+}
+
+test_every_mover_on_an_index_line_is_repointed() {
+    assert_index_line_becomes "index-golem.md" \
+        '- [A](a.md) and [T](t.md) - h' \
+        '- [A](ops/index.md) and [T](golem/index.md) - h' \
+        "file:a.md = ops" "index:index-golem.md = golem" "file:*.md = core"
+    assert_file_exists "$APPLIED_ROOT/ops/a.md" "a.md is in ops/"
+    assert_file_exists "$APPLIED_ROOT/golem/t.md" "t.md stays in golem/ after two runs"
+    # One destination for both, the second link rooted and padded.
+    assert_index_line_becomes "index-golem.md" \
+        '- [A](a.md) and [T]( /t.md ) - h' \
+        '- [A](golem/index.md) and [T](golem/index.md) - h' \
+        "index:index-golem.md = golem"
+}
+
+test_a_nested_index_is_repointed_relative_to_itself() {
+    assert_index_line_becomes "sub/index.md" \
+        '- [T](../t.md) and [A](/a.md) - h' \
+        '- [T](../golem/index.md) and [A](deep/index.md) - h' \
+        "file:t.md = golem" "file:a.md = sub/deep"
+    assert_file_exists "$APPLIED_ROOT/sub/../golem/index.md" "the first link resolves"
+    assert_file_exists "$APPLIED_ROOT/sub/deep/index.md" "the second link resolves"
+}
+
+test_the_destination_index_lists_an_arrival_it_already_named_once() {
+    assert_index_line_becomes "golem/index.md" \
+        '- [T](../t.md) - h' '- [T](t.md) - h' "file:t.md = golem"
+    assert_index_line_becomes "golem/index.md" \
+        '- [T](/t.md) - h' '- [T](/golem/t.md) - h' "file:t.md = golem"
+}

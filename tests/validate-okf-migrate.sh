@@ -182,6 +182,9 @@ run_fragment_test test_a_placed_concept_stays_without_index_md_configured "a pla
 run_fragment_test test_an_unconfigured_index_md_routes_nothing_outside_its_directory "an index.md index_names omits routes no concept outside its directory (#1725)"
 run_fragment_test test_a_dash_leading_concept_already_listed_is_not_listed_twice "a dash-leading concept its new index already names is not listed twice (#1725)"
 run_fragment_test test_two_concepts_never_share_a_dash_leading_destination "two concepts never land on one dash-leading destination (#1725)"
+run_fragment_test test_every_mover_on_an_index_line_is_repointed "every moved link on one index line is repointed in one run, in both runtimes (#1737)"
+run_fragment_test test_a_nested_index_is_repointed_relative_to_itself "a nested index's repointed link resolves from its own directory (#1729)"
+run_fragment_test test_the_destination_index_lists_an_arrival_it_already_named_once "a destination index that already named an arrival lists it once (#1729)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"

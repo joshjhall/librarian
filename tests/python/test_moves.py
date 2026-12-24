@@ -210,19 +210,62 @@ def test_rewritten_target(target, here, expected):
 
 
 @pytest.mark.parametrize(
-    ("line", "only", "expected"),
+    ("line", "expected"),
     [
-        ("- [T](t.md) — hook", "", "- [T](N) — hook"),
-        ("[W](https://x.test/a.md) [T](t.md)", "", "[W](https://x.test/a.md) [T](N)"),
-        ("[P](p.png) [T](t.md)", "", "[P](p.png) [T](N)"),
-        ("[S](s.md) [T](t.md)", "", "[S](N) [T](t.md)"),
-        ("[S](s.md) [T](t.md)", "t.md", "[S](s.md) [T](N)"),
-        ("[S](s.md)", "t.md", "[S](s.md)"),
-        ("no link", "", "no link"),
+        ("- [T](t.md) — hook", "- [T](N) — hook"),
+        ("[W](https://x.test/a.md) [T](t.md)", "[W](https://x.test/a.md) [T](N)"),
+        ("[P](p.png) [T](t.md)", "[P](p.png) [T](N)"),
+        ("[S](s.md) [T](t.md)", "[S](N) [T](t.md)"),
+        ("no link", "no link"),
     ],
 )
-def test_retarget_line(line, only, expected):
-    assert moves._retarget_line(line, "N", only) == expected
+def test_retarget_line(line, expected):
+    assert moves._retarget_line(line, "N") == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "here", "expected", "used"),
+    [
+        # Two movers with different destinations, the second in the rooted form.
+        (
+            "[A](a.md) [T](/t.md)",
+            "MEMORY.md",
+            "[A](ops/index.md) [T](g/index.md)",
+            ["ops", "g"],
+        ),
+        # Two movers sharing one destination name it once in the plan's note.
+        ("[T](t.md) [U](u.md)", "MEMORY.md", "[T](g/index.md) [U](g/index.md)", ["g"]),
+        # From a nested index, beside the destination and inside it.
+        ("[T](../t.md)", "sub/index.md", "[T](../g/index.md)", ["g"]),
+        ("[T](/t.md)", "sub/index.md", "[T](../g/index.md)", ["g"]),
+        ("[T](../t.md)", "g/index-extra.md", "[T](index.md)", ["g"]),
+        ("[T](../t.md)", "g/index.md", "[T](t.md)", []),
+        # A mover landing at the root has no sub-index, so it is named directly.
+        ("[R](old/r.md) [T](t.md)", "MEMORY.md", "[R](r.md) [T](g/index.md)", ["g"]),
+        ("[S](s.md) [W](https://x.test/t.md)", "MEMORY.md", None, []),
+    ],
+)
+def test_follow_links_from_an_index(line, here, expected, used):
+    mapping = {
+        "a.md": "ops/a.md",
+        "t.md": "g/t.md",
+        "u.md": "g/u.md",
+        "old/r.md": "r.md",
+    }
+    assert moves._follow_links(line, here, mapping, {"ops", "g"}) == (
+        expected or line,
+        used,
+    )
+
+
+def test_follow_links_never_rewrites_a_link_twice():
+    """The first rewrite spells the second link's original text."""
+    mapping = {"a.md": "b/a.md", "b/a.md": "c/a.md"}
+    line = "[x](a.md) [x](b/a.md)"
+    assert moves._follow_links(line, "body.md", mapping, set()) == (
+        "[x](b/a.md) [x](c/a.md)",
+        [],
+    )
 
 
 # --- links follow the move -----------------------------------------------------
@@ -470,10 +513,29 @@ def test_an_unconfigured_directory_index_names_only_its_siblings(tmp_path):
     }
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="#1729: the target stays root-relative"
-)
 def test_a_nested_index_is_repointed_relative_to_itself(tmp_path):
     files = {"sub/index.md": "- [T](../t.md) — hook\n", "t.md": "x\n"}
     tree = move(write_bundle(tmp_path, files), "file:t.md = golem")
     assert tree["sub/index.md"] == "- [T](../golem/index.md) — hook\n"
+
+
+@pytest.mark.parametrize("target", ["../t.md", "/t.md"])
+def test_the_destination_index_lists_an_arrival_it_already_named_once(tmp_path, target):
+    files = {"g/index.md": f"- [T]({target}) — hook\n", "t.md": "x\n"}
+    tree = move(write_bundle(tmp_path, files), "file:t.md = g")
+    landed = "/g/t.md" if target.startswith("/") else "t.md"
+    assert tree["g/index.md"] == f"- [T]({landed}) — hook\n"
+
+
+def test_every_mover_on_an_index_line_is_repointed(tmp_path):
+    rules = ["file:a.md = ops", GOLEM_RULE, "file:*.md = core"]
+    files = {
+        "index-golem.md": "- [A](a.md) and [T](t.md) — h\n",
+        "a.md": "a",
+        "t.md": "t",
+    }
+    root = write_bundle(tmp_path, files)
+    tree = move(root, *rules)
+    assert tree["index-golem.md"] == "- [A](ops/index.md) and [T](golem/index.md) — h\n"
+    assert {"ops/a.md", "golem/t.md"} <= set(tree)
+    assert edit_fields(plan(root, rules)) == []

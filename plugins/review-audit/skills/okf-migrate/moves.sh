@@ -98,6 +98,14 @@ scan_links() {
     done
 }
 
+# trim_spaces TEXT — TEXT without leading or trailing spaces, matching the
+# `.strip()` python applies to a link target.
+trim_spaces() {
+    local text="$1"
+    text="${text#"${text%%[! ]*}"}"
+    command printf '%s' "${text%"${text##*[! ]}"}"
+}
+
 # --- index membership --------------------------------------------------------
 
 # is_index_name BASE — true when BASE names an index, per $OKF_MIGRATE_INDEX_NAMES
@@ -168,6 +176,7 @@ index_members() {
             case "$line" in *']('*) ;; *) continue ;; esac
             while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
+                target="$(trim_spaces "$target")"
                 case "$target" in
                     *.md) ;;
                     *) continue ;;
@@ -379,16 +388,8 @@ plan_moves() {
 
 # --- plan_directory_indexes --------------------------------------------------
 
-# retarget_line LINE BASE [ONLY_TARGET] — LINE with a bundle-internal `.md` link
-# target replaced by BASE.
-#
-# ONLY_TARGET names WHICH link to retarget; empty means the first
-# bundle-internal `.md` link, the original behavior. Naming it matters on a
-# multi-link line: the sub-index repoint decides its directory from the link that
-# RESOLVES into a relocated directory, which need not be the first — retargeting
-# the first anyway rewrote a STATIONARY file's link to the moved concept's
-# sub-index and left the real mover dangling. Measured on
-# `- see [Stay](stays-put.md) then [Thing](golem-thing.md)`.
+# retarget_line LINE BASE — LINE with its first bundle-internal `.md` link target
+# replaced by BASE.
 retarget_line() {
     # SCANS PAST non-`.md` and URL links to the first genuinely relinkable one,
     # matching the python twin. Inspecting only the FIRST link and bailing when
@@ -402,7 +403,6 @@ retarget_line() {
     # to drift.
     _rt_line="$1"
     _rt_base="$2"
-    _rt_only="${3:-}"
     _rt_target=""
     _rt_label=""
     while IFS="$(command printf '\t')" read -r _rt_lbl _rt_tgt || [ -n "$_rt_lbl" ]; do
@@ -412,20 +412,8 @@ retarget_line() {
         # made `[Thing]( thing.md )` fail the `*.md` case and pass through
         # unchanged, while python retargeted it: measured, and pre-existing
         # rather than introduced by the URL-scanning rewrite.
-        _rt_trim="$_rt_tgt"
-        while :; do
-            case "$_rt_trim" in
-                ' '*) _rt_trim="${_rt_trim# }" ;;
-                *' ') _rt_trim="${_rt_trim% }" ;;
-                *) break ;;
-            esac
-        done
+        _rt_trim="$(trim_spaces "$_rt_tgt")"
         case "$_rt_trim" in *://*) continue ;; esac
-        # Compared against the TRIMMED target, matching python's
-        # `target != only_target` over `group(2).strip()`.
-        if [ -n "$_rt_only" ] && [ "$_rt_trim" != "$_rt_only" ]; then
-            continue
-        fi
         case "$_rt_trim" in
             *.md)
                 _rt_target="$_rt_tgt"
@@ -478,7 +466,7 @@ EOF
 # concept named by NO index. Measured: a memory-orphan on a clean apply.
 plan_directory_indexes() {
     local root="$1" list="$2" mapping="$3" claimed="$4"
-    local dirs path here line old_rel new_rel dir base body count target label
+    local dirs path line new_rel dir base body count target label
     local _pdi_fence _pdi_t _named _nf _nl _nt _nlbl _ntgt
     : >"$claimed"
     [ -s "$mapping" ] || return 0
@@ -497,11 +485,6 @@ plan_directory_indexes() {
         # The same `is_index_name` gate index_members and rewrite_inbound_links
         # already apply; this was the one link scanner in the file without it.
         is_index_name "${path##*/}" || continue
-        here="${path#"$root"/}"
-        case "$here" in
-            */*) here="${here%/*}" ;;
-            *) here="" ;;
-        esac
         _pdi_fence=0
         while IFS= read -r line || [ -n "$line" ]; do
             # FENCED CODE IS SKIPPED — the guard `index_members` and
@@ -531,17 +514,8 @@ plan_directory_indexes() {
             case "$line" in *']('*) ;; *) continue ;; esac
             while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
-                case "$target" in
-                    *.md) ;;
-                    *) continue ;;
-                esac
-                case "$target" in *://*) continue ;; esac
-                if [ "${target#/}" != "$target" ]; then
-                    old_rel="$(normalize_rel "${target#/}")"
-                else
-                    old_rel="$(normalize_rel "${here:+$here/}$target")"
-                fi
-                new_rel="$(lookup_mapping "$old_rel" "$mapping")"
+                new_rel="$(moved_to "$(trim_spaces "$target")" \
+                    "${path#"$root"/}" "$mapping")"
                 [ -n "$new_rel" ] || continue
                 # EXACT FIELD EQUALITY, not a regex. Python's twin is a dict —
                 # `claimed.setdefault(mapping[old_rel], line)` — so the key is
@@ -625,7 +599,11 @@ EOF
                 case "$_nl" in *']('*) ;; *) continue ;; esac
                 while IFS="$(command printf '\t')" read -r _nlbl _ntgt || [ -n "$_nlbl" ]; do
                     [ -n "$_ntgt" ] || continue
-                    command printf '%s\n' "$_ntgt" >>"$_named"
+                    _ntgt="$(trim_spaces "$_ntgt")"
+                    # A link to the concept's OLD path follows it here in this
+                    # same run, so it names the concept too.
+                    command printf '%s\n%s\n' "$_ntgt" \
+                        "$(rewritten_target "$_ntgt" "$dir/index.md" "$mapping")" >>"$_named"
                 done <<EOF
 $(scan_links "$_nl")
 EOF
@@ -648,7 +626,7 @@ EOF
                 # blind to it — same shape as the append-ordering bug above.
                 # An exact match against a PARSED target settles it: prose is
                 # not a link, and neither is a fenced example.
-                command grep -Fx -e "$base" "$_named" >/dev/null 2>&1 && continue
+                command grep -Fx -e "$base" -e "/$new_rel" "$_named" >/dev/null 2>&1 && continue
                 line="$(OKF_K="$new_rel" command awk -F"$(command printf '\t')" \
                     '$1 == ENVIRON["OKF_K"] { sub(/^[^\t]*\t/, ""); print; exit }' "$claimed")"
                 if [ -n "$line" ]; then
@@ -751,6 +729,19 @@ relative_to() {
     command printf '%s' "$up$dest"
 }
 
+# moved_to TARGET HERE_REL MAPPING_FILE — where the file TARGET names, read from
+# HERE_REL, is moving; empty if it stays.
+moved_to() {
+    local target="$1" here_dir=""
+    case "$target" in *://*) return 0 ;; esac
+    case "$target" in
+        /*.md) ;;
+        *.md) case "$2" in */*) here_dir="${2%/*}/" ;; esac ;;
+        *) return 0 ;;
+    esac
+    lookup_mapping "$(normalize_rel "$here_dir${target#/}")" "$3"
+}
+
 # rewritten_target TARGET HERE_REL MAPPING_FILE — TARGET rewritten for the move
 # set, or empty when it needs no change.
 #
@@ -764,28 +755,15 @@ relative_to() {
 # wikilink-convert's job (§6.1); doing it here would make this diff unreviewable.
 rewritten_target() {
     local target="$1" here_rel="$2" mapping="$3"
-    local rooted=0 old_rel new_rel here_dir new_here new_here_dir
-    case "$target" in *://*) return 0 ;; esac
-    case "$target" in
-        *.md) ;;
-        *) return 0 ;;
-    esac
-    if [ "${target#/}" != "$target" ]; then
-        rooted=1
-        old_rel="$(normalize_rel "${target#/}")"
-    else
-        case "$here_rel" in
-            */*) here_dir="${here_rel%/*}" ;;
-            *) here_dir="" ;;
-        esac
-        old_rel="$(normalize_rel "${here_dir:+$here_dir/}$target")"
-    fi
-    new_rel="$(lookup_mapping "$old_rel" "$mapping")"
+    local new_rel new_here new_here_dir
+    new_rel="$(moved_to "$target" "$here_rel" "$mapping")"
     [ -n "$new_rel" ] || return 0
-    if [ "$rooted" -eq 1 ]; then
-        command printf '/%s' "$new_rel"
-        return 0
-    fi
+    case "$target" in
+        /*)
+            command printf '/%s' "$new_rel"
+            return 0
+            ;;
+    esac
     # The REFERRING file may itself be moving, so the relative link is recomputed
     # from where that file will LAND, not where it sits now. Missing this breaks
     # exactly the links between two files that move together — the common case
@@ -799,7 +777,17 @@ rewritten_target() {
     relative_to "$new_rel" "$new_here_dir"
 }
 
-# rewrite_inbound_links ROOT FILE_LIST MAPPING_FILE
+# has_sub_index DIR CLAIMED_FILE — true when an index line was relocated into
+# DIR's index.md. CLAIMED's first field carries the new paths.
+has_sub_index() {
+    [ -n "$1" ] && [ -n "$2" ] && [ -s "$2" ] || return 1
+    OKF_D="$1" command awk -F"$(command printf '\t')" \
+        'index($1, "/") { d = $1; sub(/\/[^\/]*$/, "", d)
+           if (d == ENVIRON["OKF_D"]) { found = 1; exit } }
+         END { exit !found }' "$2" 2>/dev/null
+}
+
+# rewrite_inbound_links ROOT FILE_LIST MAPPING_FILE [CLAIMED_FILE]
 #
 # "EVERY inbound reference" is the acceptance criterion (AC3) and the reason this
 # is a whole-bundle pass: a file linked from two different directories must have
@@ -810,14 +798,24 @@ rewritten_target() {
 # one pass satisfies both criteria and there is no second code path to drift.
 rewrite_inbound_links() {
     local root="$1" list="$2" mapping="$3" claimed="${4:-}"
-    local path here_rel line n in_fence changed label target new_target t
-    local claimed_line sub_dir moved_new moved_target _cand old_rel _isidx
-    local _rw_trim _rw_old _rw_new
+    local path here_rel here_dir line n in_fence changed rest label target
+    local new_target t sub_dir used note _isidx _rw_trim _rw_old
     [ -s "$mapping" ] || return 0
 
     while IFS= read -r path || [ -n "$path" ]; do
         [ -n "$path" ] || continue
         here_rel="${path#"$root"/}"
+        case "$here_rel" in
+            */*) here_dir="${here_rel%/*}" ;;
+            *) here_dir="" ;;
+        esac
+        # ONLY AN INDEX RELOCATES A LINE, and that is a property of WHERE the line
+        # lives, not of what it says. Keying on the claimed TEXT was wrong both
+        # ways: a body line equal to an index line was repointed at the bucket's
+        # `index.md`, and a second index naming the concept with a DIFFERENT hook
+        # was not.
+        _isidx=0
+        is_index_name "${here_rel##*/}" && _isidx=1
         n=0
         in_fence=0
         while IFS= read -r line || [ -n "$line" ]; do
@@ -832,143 +830,61 @@ rewrite_inbound_links() {
             [ "$in_fence" -eq 0 ] || continue
             case "$line" in *']('*) ;; *) continue ;; esac
 
-            # A line RELOCATED into a new directory index must not also be
-            # repointed at the concept: it would then be named by two indexes,
-            # which is memory-multi-index — a HIGH finding and a real ambiguity
-            # about which index owns the concept. Repoint it at the SUB-INDEX
-            # instead (§8: the root names the bucket, the bucket names its
-            # concepts).
-            # ONLY AN INDEX RELOCATES A LINE — being an index entry is a property
-            # of WHERE the line lives, not of what it says.
+            # EACH LINK IS DECIDED ON ITS OWN. Deciding once per line repointed
+            # only the first mover and left the others dangling (#1737).
             #
-            # RESOLVED BY LINK TARGET, NOT BY LINE TEXT. This used to look the
-            # line up in `claimed` by its exact prose, and that was actively
-            # wrong: `claimed` holds ONE line per moved concept (the first seen,
-            # alphabetically), so when TWO indexes name the same concept with
-            # DIFFERENT hooks — a terse root summary and a longer topic-index
-            # line, ordinary in this repo's own bundle — only the first matched.
-            # The second fell through to the generic rewrite below and was
-            # repointed straight at the concept, which the real validator reports
-            # as memory-dangling-index. Identical in the python twin, so
-            # byte-parity was blind to it.
-            _isidx=0
-            is_index_name "${here_rel##*/}" && _isidx=1
-            if [ "$_isidx" -eq 1 ]; then
-                # EVERY LINK ON THE LINE, not just the first, and the winner is
-                # the first one that RESOLVES INTO A RELOCATED DIRECTORY. This
-                # used to inspect the first bundle-internal `.md` link and break
-                # unconditionally, so an index line whose first link names a
-                # STATIONARY file aborted the decision: the line fell through to
-                # the generic rewrite and the concept that DID move was
-                # repointed straight at its new path, which the real validator
-                # reports as memory-dangling-index. Measured on
-                # `- see [Stay](stays-put.md) then [Thing](golem-thing.md)`.
-                #
-                # A directory only owns a sub-index when a concept was actually
-                # RELOCATED into it — `claimed`'s first field carries those new
-                # paths, the same set python builds as sub_index_of. Testing
-                # that INSIDE the loop is what makes a non-resolving link a
-                # non-candidate rather than a veto over the rest of the line.
-                sub_dir=""
-                moved_target=""
-                while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
-                    [ -n "$target" ] || continue
-                    case "$target" in *://*) continue ;; esac
-                    case "$target" in
-                        *.md) ;;
-                        *) continue ;;
-                    esac
-                    if [ "${target#/}" != "$target" ]; then
-                        old_rel="$(normalize_rel "${target#/}")"
-                    else
-                        case "$here_rel" in
-                            */*) t="${here_rel%/*}" ;;
-                            *) t="" ;;
-                        esac
-                        old_rel="$(normalize_rel "${t:+$t/}$target")"
-                    fi
-                    moved_new="$(lookup_mapping "$old_rel" "$mapping")"
-                    case "$moved_new" in
-                        */*) ;;
-                        *) continue ;;
-                    esac
-                    _cand="${moved_new%/*}"
-                    [ -n "$claimed" ] && [ -s "$claimed" ] || continue
-                    if OKF_D="$_cand" command awk -F"$(command printf '\t')" \
-                        '{ d = $1; sub(/\/[^\/]*$/, "", d)
-                           if (d == ENVIRON["OKF_D"]) { found = 1; exit } }
-                         END { exit !found }' "$claimed" 2>/dev/null; then
-                        sub_dir="$_cand"
-                        moved_target="$target"
-                        break
-                    fi
-                done <<EOF
-$(scan_links "$line")
-EOF
-                if [ -n "$sub_dir" ]; then
-                    claimed_line="$(retarget_line "$line" "$sub_dir/index.md" "$moved_target")"
-                    if [ "$claimed_line" != "$line" ]; then
-                        emit_edit "move-concept" "$path" "replace-line" "$n" \
-                            "$line" "$claimed_line" \
-                            "point at the §8 directory index for $sub_dir/"
-                    fi
-                    continue
-                fi
-            fi
-
-            # BUILT ON scan_links, NOT A SECOND HAND-ROLLED WALK. This loop used
-            # to re-implement the parser, and it therefore did NOT inherit
-            # scan_links' bracketed-label fix: on a body line
-            # `See [see [1]](golem-thing.md) for detail.` it committed to the
-            # outer `[`, matched the SECOND `]`, and emitted
-            # `[see [1](golem/golem-thing.md)` — silently eating one `]` and
-            # rewriting a target python leaves alone (its LINK_RE finds no link
-            # there at all). Measured live on that exact fixture, both runtimes.
-            # This file already warns that "two parsers over one format is two
-            # things to drift"; this was the drift.
+            # BUILT ON scan_links, NOT A SECOND HAND-ROLLED WALK: a private parser
+            # here once missed scan_links' bracketed-label fix and corrupted
+            # `See [see [1]](golem-thing.md) for detail.`
             #
-            # A FAITHFUL PORT of python's loop, which iterates matches over the
-            # ORIGINAL line while replacing into the accumulator, one occurrence
-            # at a time (`changed.replace(match.group(0), …, 1)`). Two identical
-            # links on one line therefore rewrite left to right, because after
-            # the first replacement the first remaining occurrence is the second
-            # link.
-            changed="$line"
+            # CHANGED accumulates the rewritten text and REST holds what is still
+            # to scan, so a replacement can never land on an earlier link that was
+            # just rewritten to the same text.
+            changed=""
+            rest="$line"
+            used=""
             while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
-                # TRIMMED like python's `match.group(2).strip()`, and the
-                # replacement drops the padding exactly as python's rebuilt
-                # `[label](target)` does — the same tested-trimmed/replaced-raw
-                # split retarget_line documents.
-                _rw_trim="$target"
-                while :; do
-                    case "$_rw_trim" in
-                        ' '*) _rw_trim="${_rw_trim# }" ;;
-                        *' ') _rw_trim="${_rw_trim% }" ;;
-                        *) break ;;
-                    esac
-                done
-                new_target="$(rewritten_target "$_rw_trim" "$here_rel" "$mapping")"
-                [ -n "$new_target" ] || continue
                 _rw_old="[$label]($target)"
-                _rw_new="[$label]($new_target)"
-                # LITERAL first-occurrence replacement. The quotes inside the
-                # expansions are what make the needle a literal string rather
-                # than a glob — unquoted, a label containing `[` or `*` would be
-                # read as a pattern, which is the very shape this fix is about.
-                case "$changed" in
-                    *"$_rw_old"*)
-                        changed="${changed%%"$_rw_old"*}$_rw_new${changed#*"$_rw_old"}"
-                        ;;
-                esac
+                # TESTED TRIMMED, REPLACED RAW, as in retarget_line.
+                _rw_trim="$(trim_spaces "$target")"
+                sub_dir=""
+                if [ "$_isidx" -eq 1 ]; then
+                    t="$(moved_to "$_rw_trim" "$here_rel" "$mapping")"
+                    case "$t" in */*) sub_dir="${t%/*}" ;; esac
+                fi
+                # A link to a concept in a relocated directory names that
+                # SUB-INDEX (§8's routing: the root names the bucket, the bucket
+                # names its concepts), because the validator reports an index
+                # naming a nested concept directly as memory-dangling-index. The
+                # sub-index itself names the arriving concept, never itself.
+                if [ "$here_rel" != "$sub_dir/index.md" ] &&
+                    has_sub_index "$sub_dir" "$claimed"; then
+                    case ", $used, " in
+                        *", $sub_dir/, "*) ;;
+                        *) used="${used:+$used, }$sub_dir/" ;;
+                    esac
+                    # Resolved from the index holding the link, not the bundle
+                    # root (#1729).
+                    new_target="$(relative_to "$sub_dir/index.md" "$here_dir")"
+                else
+                    new_target="$(rewritten_target "$_rw_trim" "$here_rel" "$mapping")"
+                fi
+                [ -n "$new_target" ] || continue
+                # The quotes inside the expansions make the needle LITERAL — a
+                # label containing `[` or `*` would otherwise be read as a glob.
+                changed="$changed${rest%%"$_rw_old"*}[$label]($new_target)"
+                rest="${rest#*"$_rw_old"}"
             done <<EOF
 $(scan_links "$line")
 EOF
+            changed="$changed$rest"
 
             if [ "$changed" != "$line" ]; then
+                note="follow moved concept(s) to their new path"
+                [ -z "$used" ] || note="point at the §8 directory index for $used"
                 emit_edit "move-concept" "$path" "replace-line" "$n" \
-                    "$line" "$changed" \
-                    "follow moved concept(s) to their new path"
+                    "$line" "$changed" "$note"
             fi
         done <"$path"
     done <"$list"
