@@ -53,7 +53,7 @@ The plan on the issue named the expected rows first. Both repos matched it:
   `partial-secret-scan` row, because its gate job and full-history fallback are in
   place.
 
-## Rerun after the review fixes (scanner 2b5a77745048)
+## Rerun after the review fixes (scanner f2c12c653dd3)
 
 VERIFIED — live, 2026-12-24. The review of PR #1745 changed the rules after the runs
 above, so both repos were scanned again with the rules at that commit. Nothing
