@@ -52,3 +52,13 @@ The plan on the issue named the expected rows first. Both repos matched it:
 - containers: the two categories above, and no `incomplete-merge-gate` or
   `partial-secret-scan` row, because its gate job and full-history fallback are in
   place.
+
+## Rerun after the review fixes (scanner 2b5a77745048)
+
+VERIFIED — live, 2026-12-24. The review of PR #1745 changed the rules after the runs
+above, so both repos were scanned again with the rules at that commit. Nothing
+moved, and both runtimes emitted identical bytes:
+
+- librarian: the same six rows, none from the new rules.
+- containers, still at 64d9399236ca: the same twelve rows, with the same tools and
+  action counts as in the table.
