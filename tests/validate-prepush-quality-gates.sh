@@ -554,6 +554,9 @@ test_a_skipped_suite_is_not_recorded() {
 "
     assert_contains "$HOOK_OUT" "no changed path starts the suite" "control: the suite did not start"
     assert_equals "" "$(record)" "so no pass is recorded for CI"
+    push_hook rec "$STUB" "refs/heads/docsonly $d refs/heads/feature $C4
+" LIBRARIAN_PREPUSH_FULL=1
+    assert_full_run "$HOOK_OUT" "LIBRARIAN_PREPUSH_FULL=1" "the full override still wins"
     g checkout -q feature
 }
 
@@ -566,10 +569,12 @@ test_an_up_to_date_push_starts_nothing() {
     assert_full_run "$HOOK_OUT" "no ref lines on stdin" "no refs, and only another remote has HEAD"
     g update-ref refs/remotes/origin/feature "$C4"
     hook_run origin "$STUB" ""
-    g update-ref -d refs/remotes/origin/feature
     assert_equals "0" "$HOOK_RC" "an up-to-date push passes"
     assert_contains "$HOOK_OUT" "nothing to push, origin already has HEAD" "it says why nothing ran"
     assert_not_contains "$HOOK_OUT" "ARGS:" "and the runner is not invoked"
+    hook_run origin "$STUB" "" LIBRARIAN_PREPUSH_FULL=1
+    g update-ref -d refs/remotes/origin/feature
+    assert_full_run "$HOOK_OUT" "LIBRARIAN_PREPUSH_FULL=1" "the full override still wins"
 }
 
 # ff_commit <name> — commit tests/<name>.sh on the scratch branch `ff`; prints its SHA.
