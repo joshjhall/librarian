@@ -102,6 +102,15 @@ printf '    hint:\n      run: echo install typos first\n' >>lefthook.yml
 fixture scope-no-glob "$SCOPE"
 hook shellcheck '/glob:/d'
 
+# A sibling entry with a setting's name lends no setting, and is read itself.
+fixture scope-entry-named-glob "$SCOPE"
+hook shellcheck '/glob:/d'
+edit lefthook.yml 's/^    typos:/    glob:/'
+
+fixture guard-absent-entry-named-only "$GUARD"
+unguard shfmt
+edit lefthook.yml 's/^    shfmt:/    only:/'
+
 fixture scope-file-types ""
 hook shellcheck 's/glob:.*/file_types: text/'
 
@@ -209,6 +218,16 @@ edit .gitlab-ci.yml 's/image: debian.*/image: debian:latest/'
 gitlab_fixture image-gitlab-services "unpinned-ci-dependency .gitlab-ci.yml MEDIUM"
 printf '  services: ["postgres:16.4", "redis:7"]\n' >>.gitlab-ci.yml
 
+fixture image-mapping "$PIN"
+job test 's/^    needs: lint/    needs: lint\
+    container:\
+      image: node:latest/'
+
+for how in 'image:\n    name: node:latest' 'services:\n    - redis:7' 'services:\n    - name: redis'; do
+    gitlab_fixture "image-gitlab-$(printf '%s' "$how" | command tr -cd 'a-z')" "unpinned-ci-dependency .gitlab-ci.yml MEDIUM"
+    printf "build:\n  $how\n  script: [make]\n" >>.gitlab-ci.yml
+done
+
 gitlab_fixture image-gitlab-variable ""
 printf 'build:\n  variables:\n    image: demo\n  image:\n    name: node:22.11.0\n  script: [make]\n' >>.gitlab-ci.yml
 
@@ -299,6 +318,11 @@ fixture secret-choice-of-range ""
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
 job security 's/^    steps:/    steps:\
       - run: test "$BASE" || BASE=main/'
+
+fixture secret-message-is-no-choice "$SECRET"
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+job security 's/^    steps:/    steps:\
+      - run: git fetch || echo "no; if base is set"/'
 
 fixture secret-choice-after-giving-up ""
 command cp "$FX/secret-no-base-branch/$CI" "$CI"

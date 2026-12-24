@@ -160,7 +160,8 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
         BEGIN { target = ENVIRON["HOOK_FILE"] }
         $1 == "T" { tool[++nt] = $2; rx[nt] = $3; staged[nt] = ($4 == "staged"); fix[nt] = $5; next }
         $1 == "F" { tracked[$2] = 1; next }
-        { row() }
+        # An entry may be named `glob` or `run`; a mark keeps its name from reading as one.
+        { row(); sub(/^[a-z-]+\/(commands|scripts)\//, "&=", where) }
         match(where, /\/(skip|only|glob|files|file_types|stage_fixed)(\/|$)/) {
             owner = substr(where, 1, RSTART - 1)
             key = substr(where, RSTART + 1, RLENGTH - 1)
@@ -378,7 +379,7 @@ EOT
             if (inner == "if" && index(value, "always()")) always[name] = 1
             if (value ~ /needs[^ ]*result|toJSON[(]needs[)]/) result[name] = 1
             choice = value
-            gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|][^;&|]*|$)/, " ", choice)
+            gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|"\047]([^;&|"\047]|"[^"]*"|\047[^\047]*\047)*|$)/, " ", choice)
             if (choice ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/ &&
                 tolower(choice) ~ /(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha|ref|range|commits?|event|log-opts)([^a-z]|$)/) decides[name] = 1
             if ((inner == "if" || head == "rules" || head == "only") && value ~ /pull_request|merge_request/) decides[name] = 1

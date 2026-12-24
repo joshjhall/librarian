@@ -162,6 +162,8 @@ _ENTRY = re.compile(
     r"^((pre-commit|commit-msg|pre-push)(/.*)?)/(run|script)$"
     r"|^((pre-commit|commit-msg|pre-push)/scripts/[^/]+)(/|$)"
 )
+# An entry may be named `glob` or `run`; a mark keeps its name from reading as one.
+_NAMED = re.compile("^([a-z-]+/(commands|scripts)/)")
 _ATTR = re.compile(r"/(skip|only|glob|files|file_types|stage_fixed)(/|$)")
 _SPEAKS = re.compile(r"^@?(command +)?(echo|printf) ")
 # Words whose argument is not a tool this line itself runs: another runner that
@@ -232,7 +234,7 @@ def invokes(line: str, pattern: str) -> bool:
 
 
 def scan_entries(inp: Inputs, emit: Emit) -> None:
-    rows = flatten(inp.hooks)
+    rows = [(n, _NAMED.sub(r"\1=", path), v) for n, path, v in flatten(inp.hooks)]
     attrs = attributes(rows)
     unguarded: list[str] = []
     unscoped: list[str] = []
@@ -419,7 +421,8 @@ _TOKEN_SCOPE = re.compile("security-events *:")
 # its like does not choose anything.
 _DECIDES = re.compile(r"(^|[ ;&|])(if|case) |:-|:[+]|[|][|]")
 _GIVES_UP = re.compile(
-    r"[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|][^;&|]*|$)"
+    "[|][|] *(true|:|exit|return|echo|printf)"
+    """([;&]|[^A-Za-z0-9_;&|"']([^;&|"']|"[^"]*"|'[^']*')*|$)"""
 )
 _RANGE_WORD = re.compile(
     "(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha"

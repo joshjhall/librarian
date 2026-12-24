@@ -419,6 +419,25 @@ def test_a_merge_gate_needs_all_three_parts(drop, lacks):
     assert lacks in evidence
 
 
+@pytest.mark.parametrize(
+    ("name", "near"),
+    [
+        *(
+            (n, True)
+            for n in ("gate", "pr_gate", "all-green", "ci-ok", "required-checks")
+        ),
+        ("done", True),  # known by its needs and always(), not by its name
+        ("deploy", False),
+    ],
+)
+def test_a_near_gate_is_known_by_name_or_shape(name, near):
+    text = f"on: pull_request\njobs:\n  lint:\n    run: x\n  {name}:\n    run: y"
+    if name == "done":
+        text += "\n    needs: [lint]\n    if: always()"
+    evidence = only(scan_workflow(text))[1]
+    assert ("looks like the merge gate" in evidence) is near
+
+
 def test_a_merge_gate_may_read_all_results_as_json():
     assert scan_workflow(GATE.replace("join(needs.*.result)", "toJSON(needs)")) == []
 
@@ -492,6 +511,8 @@ GIVE_UPS = ["true", ":", "exit", "exit 1", "return 0", "echo no base", "printf b
         *((f"x || {word}; test $BASE || BASE=y", False) for word in GIVE_UPS),
         ("x || true && test $BASE || BASE=y", False),
         ("x || returned $BASE", False),
+        ("x || echo 'no; if base'", True),
+        ('x || echo "no; if base" || test $BASE || y', False),
         ("if [ -f y ]; then z; fi", True),
         ('if [ -z "$BASE_SHA" ]; then z; fi', False),
     ],
