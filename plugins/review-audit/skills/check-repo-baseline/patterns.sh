@@ -508,10 +508,12 @@ common() { # text text: some non-blank line is in both, ignoring outer blanks
 inline() { # text files -> its commands that are not in those files, without what
     # YAML puts around them: a list dash, `run:` or `script:`, and quotes.
     # The text goes first: a selecting line is never `//`, but a file may hold one.
+    # It has a followed script's lines as `spoken` leaves them, so match both forms.
     {
         printf '%s\n' "$1"
         echo //
         clean_list "$2"
+        clean_list "$2" | spoken
     } | command awk '
         $0 == "//" { inside = 1; next }
         {

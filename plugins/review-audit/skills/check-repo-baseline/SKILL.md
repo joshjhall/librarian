@@ -68,13 +68,16 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 A non-zero exit means the scan did not run (git cannot read the repo, or
 `baseline.tsv` is missing). Report that, never a clean result.
 
-Five limits follow from reading text rather than running it:
+Six limits follow from reading text rather than running it:
 
 - A tool that a CI file merely *installs* counts as run.
 - A test entry point that both sides call counts as one selector, even when only
   one side passes the flag that narrows it.
 - Two inline selectors that name the same script on the selecting line count as
   one selector, even when that script is only an argument or a test runner.
+- One shared selecting script counts as one selector. The scan does not check that
+  both sides use one path-to-test mapping, so two wrappers that share only a
+  changed-file helper and keep their own mappings get no row.
 - A changed-file list counts as a test selector unless a linter is named on the
   same line. A lint-only list split over two lines therefore also silences
   `untiered-tests`.

@@ -489,6 +489,16 @@ two_sides 'node bin/a.js; just test' 'node bin/b.js; just test'
 printf '//\nconst changed_paths = [];\nconst label = "ci::full-tests";\nconst FULL_SUITE = 1;\n' >bin/a.js
 command cp bin/a.js bin/b.js
 
+# Copies stay two selectors when the diff sits inside a message, which the scan
+# rewrites as it follows the script.
+fixture selector-different-logged "unshared-test-selector lefthook.yml MEDIUM"
+two_sides 'bash bin/select.sh' 'bash bin/ci-pick.sh'
+for f in "$PUSH_SEL" bin/ci-pick.sh; do
+    printf 'echo "files: $(git diff --name-only $BASE)"\n' >"$f"
+    selector >>"$f"
+    echo 'bash tests/run.sh' >>"$f"
+done
+
 # One name in two directories is two selectors, and so is one name for two
 # consumers of an inline diff.
 fixture selector-same-name "unshared-test-selector lefthook.yml MEDIUM"
@@ -560,6 +570,12 @@ for how in variable dotdot; do
     selector_script "$PUSH_SEL"
     selector_script ci/select.sh
 done
+
+# A path with a space is never matched, so that script does not count as reached.
+fixture selector-dir-space "untiered-tests lefthook.yml MEDIUM"
+two_sides 'bash $A/$B/select.sh; just test' 'bash $A/$B/select.sh; just test'
+command mkdir "my dir"
+selector_script "my dir/select.sh"
 
 # Both sides hand their diff to one script that is not in the repo.
 fixture selector-untracked-consumer ""

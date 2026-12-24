@@ -503,10 +503,12 @@ class Side:
             p for p in self.tracked if p in names and self.selecting(clean(p))
         ]
         # The fallback may sit in a selecting script or next to the call to it.
-        self.body = text + [ln for p in self.files for ln in clean(p)]
+        body = [ln for p in self.files for ln in clean(p)]
+        self.body = text + body
         self.found = bool(self.lines or self.files)
-        # Selecting lines outside those files: in the config or a recipe.
-        inside = {self.command(ln) for p in self.files for ln in clean(p)}
+        # Selecting lines outside those files: in the config or a recipe. TEXT holds
+        # a followed script's lines as `spoken` leaves them, so match both forms.
+        inside = {self.command(ln) for ln in [*body, *map(spoken, body)]}
         self.inline = {self.command(ln) for ln in self.lines} - inside
         self.where = f"{config} via {self.files[0]}" if self.files else config
 
