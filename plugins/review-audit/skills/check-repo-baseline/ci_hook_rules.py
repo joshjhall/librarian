@@ -264,8 +264,10 @@ def attributes(rows: list[Row]) -> list[tuple[int, str, str, str]]:
                         (number, path[: m.start()], key, _cut(part, MAX_SETTING))
                     )
                 continue
-        elif not value or "/" in rest:
+        elif "/" in rest:
             continue
+        # The key counts even with no value: `glob: package.json` arrives empty,
+        # since the caller blanks bare config names.
         out.append((number, path[: m.start()], key, _cut(value, MAX_SETTING)))
     return out
 

@@ -215,7 +215,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             rest = substr(where, RSTART + RLENGTH)
             sub(/\/$/, "", key)
             text = value
-            if (key != "skip" && key != "only") { if (value != "" && !index(rest, "/")) setting(text) }
+            if (key != "skip" && key != "only") { if (!index(rest, "/")) setting(text) } # `glob: package.json` arrives empty
             else if (where ~ /\/run$/) setting(text)
             else { # a flow map or list, one `run:` or more
                 count = split(value, parts, "run:")

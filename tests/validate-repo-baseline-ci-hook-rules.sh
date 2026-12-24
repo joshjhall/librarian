@@ -83,6 +83,12 @@ fixture guard-not-owed-npx ""
 unguard shfmt
 hook shfmt 's/run: shfmt/run: npx --yes -q shfmt/'
 
+for how in bunx 'pipx run' 'poetry run'; do
+    fixture "guard-not-owed-${how%% *}" ""
+    unguard shfmt
+    hook shfmt "s/run: shfmt/run: $how shfmt/"
+done
+
 fixture guard-owed-after-make "$GUARD"
 unguard shfmt
 hook shfmt 's/run: shfmt/run: make -j; shfmt/'
@@ -234,6 +240,19 @@ $SCOPE"
 unguard ruff-check
 hook ruff-check '/glob:/d'
 hook ruff-check 's/run: ruff/run: uvx ruff@0.16.10/'
+
+# A glob may name one config file, in each way YAML writes it.
+n=0
+for how in '"package.json"' 'lefthook.yml' '[package.json]' '\
+        - package.json'; do
+    n=$((n + 1))
+    fixture "scope-glob-is-a-config-name-$n" ""
+    hook shellcheck "s/glob: .*/glob: $how/"
+done
+
+fixture scope-dry-run ""
+hook shfmt '/stage_fixed/d'
+hook shfmt 's/^      run: shfmt/      run: shfmt --dry-run/'
 
 fixture scope-diff-filter "$SCOPE"
 hook shfmt '/stage_fixed/d'
@@ -387,7 +406,7 @@ fixture gate-reads-json ""
 edit "$CI" 's/RESULTS: .*/RESULTS: ${{ toJson( needs ) }}/' 's/always\(\)/Always()/'
 
 # Known by its name with no other part, or by its shape under any name.
-for how in gate pr_gate all-green ci-ok required-checks; do
+for how in gate pr_gate all-green ci-ok ci-success required-checks; do
     fixture "gate-name-$how" "$GATE"
     job merge-gate '/needs: \[|always/d'
     edit "$CI" 's/RESULTS: .*/RESULTS: ok/' "s/^  merge-gate:/  $how:/"
@@ -615,6 +634,12 @@ cargo deny check
 cargo-audit
 pnpm  audit --prod
 x || secret_scanning
+npm audit
+yarn audit
+semgrep ci
+codeql database create
+pip-audit
+govulncheck ./...
 CASES
 
 for how in SAST Secret-Detection Dependency-Scanning Container-Scanning DAST; do
@@ -699,6 +724,16 @@ test_evidence_quotes_no_repo_text() {
         assert_not_contains "$out" "pwned" "$impl: and no row quotes it"
         assert_equals "5" "$(printf '%s\n' "$out" | command awk -F '\t' '{ print NF }' | command sort -u)" "$impl: every row has five columns"
     done
+}
+
+# The table of scan names is written out in each runtime.
+test_security_names_agree() {
+    local rx
+    # shellcheck source=plugins/review-audit/skills/check-repo-baseline/ci-hook-rules.sh
+    rx="$(. "$SK/ci-hook-rules.sh" && printf '%s' "$SECURITY_RX")"
+    assert_contains "$rx" "gitleaks|" "sh: the table was read"
+    if [ "$IMPLS" = sh ]; then return; fi
+    assert_equals "$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SK" python3 -c 'from ci_hook_rules import SECURITY_RX; print(SECURITY_RX)')" "$rx" "both runtimes know the same scans"
 }
 
 # The two YAML readers, row for row, on shapes the rendered scaffold does not hold.
@@ -803,6 +838,7 @@ for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_python_half_ran "the Python scanner is tested as well as the bash fallback"
 run_test test_evidence_names_the_cause "evidence names the tool or the missing part"
 run_test test_evidence_quotes_no_repo_text "evidence quotes nothing from the scanned repo"
+run_test test_security_names_agree "both runtimes hold the same table of security scans"
 run_test test_yaml_readers_agree "the bash and Python YAML readers agree"
 run_test test_librarian_is_silent "librarian yields no row from these rules"
 

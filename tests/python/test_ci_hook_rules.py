@@ -194,7 +194,9 @@ def test_one_host_run_needs_a_guard_whatever_else_is_fetched(order):
     assert "No skip guard for: shfmt" in only(scan_hook(text))[1]
 
 
-@pytest.mark.parametrize("runner", ["uvx", "uv run --frozen", "npx --yes"])
+@pytest.mark.parametrize(
+    "runner", ["uvx", "uv run --frozen", "npx --yes", "bunx", "pipx run", "poetry run"]
+)
 def test_a_fetched_tool_needs_scoping_but_no_guard(runner):
     text = HOOK.replace("run: shfmt", f"run: {runner} shfmt")
     text = text.replace('      glob: "*.sh"\n', "").replace("command -v shfmt", "true")
@@ -203,7 +205,12 @@ def test_a_fetched_tool_needs_scoping_but_no_guard(runner):
 
 @pytest.mark.parametrize(
     ("flag", "fires"),
-    [("--check", False), ("--diff", False), ("--diff-filter=d", True)],
+    [
+        ("--check", False),
+        ("--diff", False),
+        ("--dry-run", False),
+        ("--diff-filter=d", True),
+    ],
 )
 def test_a_formatter_in_check_mode_changes_nothing(flag, fires):
     text = HOOK.replace("      stage_fixed: true\n", "")
@@ -224,6 +231,11 @@ def test_a_formatter_in_check_mode_changes_nothing(flag, fires):
 )
 def test_a_script_test_names_the_whole_path(probe, found):
     assert [m.group(8) for m in rules._SCRIPT.finditer(probe)] == found
+
+
+@pytest.mark.parametrize("glob", ["", '""', "\n        -"])
+def test_a_glob_blanked_by_the_caller_still_scopes_the_entry(glob):
+    assert scan_hook(HOOK.replace('glob: "*.sh"', f"glob: {glob}")) == []
 
 
 def test_every_run_in_a_flow_list_is_read():
@@ -569,6 +581,7 @@ def test_a_merge_gate_needs_all_three_parts(drop, lacks):
                 "all-green",
                 "ci-ok",
                 "ci-passed",
+                "ci-success",
                 "required-checks",
             )
         ),
