@@ -354,8 +354,32 @@ test_teardown_knows_a_symlinked_worktree_dir() {
             assert_contains "$RUN_OUT" "removed worktree" "$label: by git, not as a leftover"
             assert_true "[ ! -e '$real/issue-9' ]" "$label: the worktree is gone"
             assert_equals "" "$(command git -C "$dir" branch --list feature/issue-9)" "$label: and its branch"
+
+            # Teardown by name reads the branch from the registration.
+            _bare_git -C "$dir" worktree add -q "$dir/.worktrees/probe-x" -b scratch/probe
+            _bare_run "$srv" "$rel" "$WT_RM" probe-x
+            assert_exit 0 "$RUN_RC" "$label: teardown by name succeeds"
+            assert_true "[ ! -e '$real/probe-x' ]" "$label: the named worktree is gone"
+            assert_equals "" "$(command git -C "$dir" branch --list scratch/probe)" "$label: and its branch"
         done
     done
+}
+
+# A symlink at the worktree path itself, pointing at a hand-placed worktree, is not that
+# worktree's place: teardown refuses it and touches neither the link nor the target.
+test_bare_teardown_refuses_a_symlink_at_the_worktree_path() {
+    local srv
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/hand-9" -b feature/issue-9
+    command printf 'work\n' >"$srv/hand-9/uncommitted.txt"
+    command mkdir -p "$srv/a.git/.worktrees"
+    command ln -s "$srv/hand-9" "$srv/a.git/.worktrees/issue-9"
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 1 "$RUN_RC" "the symlink is refused"
+    assert_contains "$RUN_OUT" "is a symlink" "the refusal says why"
+    assert_true "[ -L '$srv/a.git/.worktrees/issue-9' ]" "the link survives"
+    assert_true "[ -e '$srv/hand-9/uncommitted.txt' ]" "the target's uncommitted file survives"
 }
 
 # safe.bareRepository=explicit makes git refuse a discovered bare repo. Both scripts

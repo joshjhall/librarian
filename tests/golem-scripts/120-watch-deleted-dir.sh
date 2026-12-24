@@ -114,6 +114,36 @@ _ddw_says_blind() {
 test_watch_survives_its_start_dir() { _ddw_each start _ddw_still_sees; }
 test_watch_says_when_the_repo_is_gone() { _ddw_each repo _ddw_says_blind; }
 
+# One-shot, the exit status is what a caller reads: 2 is "could not look", never the 0
+# of a healthy fleet. Outside a repo the script stops earlier, also at 2, so reaching
+# this one needs a root that resolves at startup and a listing that fails after it:
+# a copy of the scripts whose golem_list_sessions fails.
+test_mode_check_once_exits_2_when_it_cannot_list() {
+    local sb copy listing rc out
+    new_sandbox sb || return 1
+    copy="$(command mktemp -d "$WORKDIR/ddw.XXXXXX")" || return 1
+    command cp -R "$SCRIPTS" "$copy/scripts"
+    plant_tmux_stub "$copy"
+    for listing in works fails; do
+        [ "$listing" = works ] ||
+            command printf 'golem_list_sessions() { return 1; }\n' >>"$copy/scripts/golem-owner.sh"
+        rc=0
+        out="$(cd "$sb" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGOLEM_ORCHESTRATOR -uCLAUDE_CODE_SESSION_ID \
+            HOME="$copy" PATH="$copy/bin:$PATH" TMUX= TMUX_STUB_LOG="$copy/tmux.log" \
+            GOLEM_PLUGIN_PROBE="$copy/no-plugin-probe" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            "$REAL_BASH" "$copy/scripts/golem-mode-check.sh" 2>/dev/null)" || rc=$?
+        if [ "$listing" = works ]; then
+            assert_exit 0 "$rc" "control: an empty fleet exits 0"
+            assert_contains "$out" "No live golem" "control: and says so"
+            continue
+        fi
+        assert_exit 2 "$rc" "a failed listing exits 2"
+        assert_contains "$out" "CANNOT LIST golem sessions" "stdout says it could not look"
+        assert_not_contains "$out" "No live golem" "it does not claim there are no sessions"
+    done
+}
+
 # In a submodule the root is the superproject, whose sessions and keys are not this
 # repo's, so moving there would change what the watch sees.
 test_enter_root_moves_only_within_the_same_repo() {
