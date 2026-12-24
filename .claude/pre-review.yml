@@ -105,26 +105,13 @@ test_skip_patterns:
   # the python sibling it mirrors.
   - "plugins/review-audit/skills/check-okf-conformance/bundle-graph.sh"
 
-  # okf-migrate's transform bodies (slice D, #671) — the same structural fact as
-  # bundle-graph.sh above, in both runtimes. transforms.sh is `.`-sourced by
-  # migrate.sh (its header says "Sourced by migrate.sh, never executed on its
-  # own") and transforms.py is imported by migrate.py; neither has an entry
-  # point, so a test named after either file could not invoke it. Both are
-  # covered end-to-end through tests/validate-okf-migrate.sh, which drives them
-  # via migrate.{sh,py} in both runtimes and byte-compares the applied trees.
-  #
-  # The .py entry is what the row for bundle_graph.py would need too — verified
-  # by probing the scanner against it on main, where it reports the identical
-  # missing-test-file + untested-public-api pair. Left alone here: that file is
-  # not this PR's business, and silencing it from an unrelated diff would be the
-  # preference-not-structure move rule 2 forbids.
+  # okf-migrate's bash transform bodies (#671, #934) — the same structural fact
+  # as bundle-graph.sh above: both are `.`-sourced by migrate.sh and have no entry
+  # point, so a test named after either file could not invoke it. Both are covered
+  # end-to-end through tests/validate-okf-migrate.sh. Their python twins have
+  # pytest modules (#1412), so they need no entry.
   - "plugins/review-audit/skills/okf-migrate/transforms.sh"
-  - "plugins/review-audit/skills/okf-migrate/transforms.py"
-  # moves.{sh,py} (slice J, #934) — the same structural fact: transform bodies
-  # with no entry point, sourced/imported by migrate.{sh,py} and covered
-  # end-to-end through tests/validate-okf-migrate.sh.
   - "plugins/review-audit/skills/okf-migrate/moves.sh"
-  - "plugins/review-audit/skills/okf-migrate/moves.py"
 
   # DELIBERATELY ABSENT — these still fire, and should:
   #

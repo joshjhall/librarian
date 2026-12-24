@@ -11,7 +11,3 @@
 #
 # One repo-relative path per line. A synced pair is two lines, retired together
 # by its one shared module.
-plugins/review-audit/skills/check-okf-conformance/bundle_graph.py
-plugins/review-audit/skills/okf-migrate/migrate.py
-plugins/review-audit/skills/okf-migrate/moves.py
-plugins/review-audit/skills/okf-migrate/transforms.py
