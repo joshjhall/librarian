@@ -148,13 +148,14 @@ test_garbage_stdin_fails_closed() {
 # git passes the refs on stdin and NOWHERE else -- not argv, not env. Drop
 # `use_stdin` and the guard reads empty, fails closed, and the suite runs again:
 # the bug returns silently, with every test above still green. The hook entry is
-# checked in validate-prepush-quality-gates.sh, test_lefthook_entry_is_exact (#1709).
+# checked in prepush-quality-gates/40-lefthook.sh, test_lefthook_entry_is_exact
+# (#1709).
 
 test_lefthook_invokes_the_guard() {
     # Two hops since #1020: lefthook runs the pre-push wrapper, and the wrapper
     # runs the guard before anything else. Each hop is pinned at its own call
     # site, so dropping either one fails here rather than in a comment match.
-    # lefthook runs it as a script (#1702); validate-prepush-quality-gates.sh
+    # lefthook runs it as a script (#1702); prepush-quality-gates/40-lefthook.sh
     # executes that script.
     assert_true "command grep -qE '^    quality-gates\.sh:$' '$LEFTHOOK'" "lefthook runs the quality-gates script"
     assert_true "command grep -qE '^exec bash bin/prepush-quality-gates\.sh' '$REPO_ROOT/bin/lefthook/pre-push/quality-gates.sh'" \

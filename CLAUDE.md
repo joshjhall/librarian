@@ -213,8 +213,8 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
 
 - **The big test suites are SPLIT: thin entry point + sourced fragments** (#564).
   Split suites (among them `validate-golem-scripts`, `golem-gate-watch`, `validate-release`,
-  `validate-golem-notify`, `validate-worktree-guard`, `validate-ci-wait`, plus the `coverage-python`
-  corpus, and `validate-workflow-helpers.mjs` on the node side) keep only a
+  `validate-golem-notify`, `validate-worktree-guard`, `validate-ci-wait`, `validate-prepush-quality-gates`,
+  plus the `coverage-python` corpus, and `validate-workflow-helpers.mjs` on the node side) keep only a
   header, path consts and the dispatch list; the cases live in
   `tests/<suite>/NN-<area>.sh` and the shared plumbing in
   `tests/lib/<suite>-sandbox.sh`. **Add a case to the fragment that owns the
