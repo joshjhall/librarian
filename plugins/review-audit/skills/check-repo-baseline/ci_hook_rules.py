@@ -73,6 +73,10 @@ _BLOCK = re.compile(r"[|>][-+0-9]*$")
 MAX_DASHES = 16
 # Lines one backslash-continued command may span, for the same reason.
 MAX_JOINED = 64
+# Characters read of a key, which every row below it repeats, and of a hook setting,
+# which some patterns search from each position.
+MAX_KEY = 200
+MAX_SETTING = 1000
 _ANCHOR = re.compile(r"^&[A-Za-z0-9_-]+ *")
 
 
@@ -135,7 +139,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
             holder, indent = indent, indent + m.end()
             text, fresh = text[m.end() :], True
         if m := _KEY.match(text):
-            key = _unquote(m.group(1).rstrip(" ")).replace("/", "_")
+            key = _unquote(m.group(1).rstrip(" ")).replace("/", "_")[:MAX_KEY]
             last = pop(indent, False) + key
             stack.append((indent, False, last))
             holder, text, fresh = indent, text[m.end() :].lstrip(" "), True
@@ -215,7 +219,7 @@ def attributes(rows: list[Row]) -> list[tuple[int, str, str, str]]:
                 value = re.sub(r"""["'} \]]*$""", "", value)
         elif not value or "/" in rest:
             continue
-        out.append((number, path[: m.start()], key, value))
+        out.append((number, path[: m.start()], key, value[:MAX_SETTING]))
     return out
 
 
@@ -414,7 +418,9 @@ _TOKEN_SCOPE = re.compile("security-events *:")
 # A branch that can choose the scan's range: it names a commit, and `|| true` or
 # its like does not choose anything.
 _DECIDES = re.compile(r"(^|[ ;&|])(if|case) |:-|:[+]|[|][|]")
-_GIVES_UP = re.compile(r"[|][|] *(true|:|exit|return|echo|printf)([^A-Za-z0-9_].*|$)")
+_GIVES_UP = re.compile(
+    r"[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|][^;&|]*|$)"
+)
 _RANGE_WORD = re.compile(
     "(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha"
     "|ref|range|commits?|event|log-opts)([^a-z]|$)"
@@ -470,7 +476,7 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
         job.needs |= inner.split("/")[0] == "needs"
         job.always |= inner == "if" and "always()" in value
         job.result |= bool(_NEEDS_RESULT.search(value))
-        choice = _GIVES_UP.sub("", value)
+        choice = _GIVES_UP.sub(" ", value)
         job.decides |= bool(
             _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
         )

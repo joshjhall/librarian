@@ -75,6 +75,7 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
                 sub(/ +$/, "", key)
                 key = unquote(key)
                 gsub(/\//, "_", key)
+                key = substr(key, 1, 200) # MAX_KEY
                 last = pop(indent, 0) key
                 push(indent, 0)
                 sub(/^ +/, "", text)
@@ -173,7 +174,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
                     sub(/["\047} \]]*$/, "", text)
                 }
             } else keep = (value != "" && !index(rest, "/"))
-            if (keep) { na++; aline[na] = number; aowner[na] = owner; akey[na] = key; aval[na] = text }
+            if (keep) { na++; aline[na] = number; aowner[na] = owner; akey[na] = key; aval[na] = substr(text, 1, 1000) } # MAX_SETTING
         }
         where ~ /\/(skip|only)(\/|$)/ || where !~ /^(pre-commit|commit-msg|pre-push)\// { next }
         where ~ /\/(run|script)$/ {
@@ -377,7 +378,7 @@ EOT
             if (inner == "if" && index(value, "always()")) always[name] = 1
             if (value ~ /needs[^ ]*result|toJSON[(]needs[)]/) result[name] = 1
             choice = value
-            gsub(/[|][|] *(true|:|exit|return|echo|printf)([^A-Za-z0-9_].*|$)/, "", choice)
+            gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|][^;&|]*|$)/, " ", choice)
             if (choice ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/ &&
                 tolower(choice) ~ /(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha|ref|range|commits?|event|log-opts)([^a-z]|$)/) decides[name] = 1
             if ((inner == "if" || head == "rules" || head == "only") && value ~ /pull_request|merge_request/) decides[name] = 1

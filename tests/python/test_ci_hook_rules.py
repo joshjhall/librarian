@@ -58,12 +58,21 @@ def rows(text: str) -> list[tuple[int, str, str]]:
             "run: |\n  x \\\n    -y \\\n  z\n  w",
             [(1, "run", ""), (2, "run", "x -y z"), (5, "run", "w")],
         ),
+        ("a: x \\\nb: y", [(1, "a", "x \\"), (2, "b", "y")]),
         # Only a leading `&name` is an anchor.
         ("a: x\n  && y 2>&1", [(1, "a", "x"), (2, "a", "&& y 2>&1")]),
     ],
 )
 def test_flatten(text, expected):
     assert rows(text) == expected
+
+
+def test_long_keys_and_settings_are_cut():
+    ((_, path, _),) = rules.flatten(["k" * 5000 + ": x"])
+    assert path == "k" * rules.MAX_KEY
+    setting = (1, "pre-commit/commands/a/skip/0/run", "x" * 5000)
+    ((_, _, _, value),) = rules.attributes([setting])
+    assert value == "x" * rules.MAX_SETTING
 
 
 def test_flatten_bounds_the_lines_one_command_spans():
@@ -473,10 +482,16 @@ def test_secret_scan_range(event, depth, run, cause):
         assert cause in evidence
 
 
+GIVE_UPS = ["true", ":", "exit", "exit 1", "return 0", "echo no base", "printf base"]
+
+
 @pytest.mark.parametrize(
     ("step", "fires"),
     [
-        ("mkdir x || true", True),
+        *((f"mkdir x || {word}", True) for word in GIVE_UPS),
+        *((f"x || {word}; test $BASE || BASE=y", False) for word in GIVE_UPS),
+        ("x || true && test $BASE || BASE=y", False),
+        ("x || returned $BASE", False),
         ("if [ -f y ]; then z; fi", True),
         ('if [ -z "$BASE_SHA" ]; then z; fi', False),
     ],

@@ -300,6 +300,11 @@ command cp "$FX/secret-no-base-branch/$CI" "$CI"
 job security 's/^    steps:/    steps:\
       - run: test "$BASE" || BASE=main/'
 
+fixture secret-choice-after-giving-up ""
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+job security 's/^    steps:/    steps:\
+      - run: git fetch || true; test "$BASE" || BASE=main/'
+
 fixture secret-step-name "$SECRET"
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
 job security 's/^    steps:/    steps:\
@@ -452,11 +457,20 @@ lint:md:
       -y \
     z
 odd:: key
+cut: x \
+next: y
 folded: >-
   text
 empty:
 YAML
     printf '%s x\n\ttab: 1\n' "$(printf -- '- %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)" >>"$f"
+    # One line past each cap: joined lines and key length.
+    command awk 'BEGIN {
+        print "long: |"
+        for (i = 0; i < 70; i++) print "  " i " \\"
+        for (i = 0; i < 300; i++) key = key "k"
+        print key ": x"
+    }' >>"$f"
     # shellcheck source=plugins/review-audit/skills/check-repo-baseline/ci-hook-rules.sh
     sh_rows="$(. "$SK/ci-hook-rules.sh" && flatten <"$f")"
     assert_contains "$sh_rows" "&& two 2>&1" "sh: a continued command keeps its text"

@@ -87,6 +87,8 @@ Silence on these is **not** a pass. Say so in the report when they matter:
   necessity
 - whether a job left out of the merge gate's `needs` is informational or forgotten,
   and which results the gate accepts as success
+- the order of the lint, test and security stages. `needs`, stage lists and separate
+  workflows all set one, and a stage may have any name
 - a skip guard inside a CI step. The same `if` or `command -v` may choose an
   installer, so the text does not show whether a check was skipped
 - whether delete, keep or publish logic has tests. Which code decides that is a
