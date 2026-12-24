@@ -5,12 +5,13 @@
 # named patterns.py, and so are not reached by the glob-driven loop in
 # tests/coverage-python.sh:
 #
-#   ship-issue/sizing.py             the review-lens size scanner
+#   okf-migrate/migrate.py           the OKF migration engine
 #
-# The scripts/ tools, plan-lens.py and split-verify.py were RETIRED from here
-# (#1409, #1413, #1414, #1639, #1499): their coverage now comes from their pytest modules under
-# tests/python/, uploaded under the Codecov `python-unit` flag. Epic #1408's children retire the rest the same way
-# as their modules land.
+# The scripts/ tools, plan-lens.py, split-verify.py and sizing.py were RETIRED
+# from here (#1409, #1413, #1414, #1639, #1499, #1411): their coverage now comes
+# from their pytest modules under tests/python/, uploaded under the Codecov
+# `python-unit` flag. Epic #1408's children retire the rest the same way as their
+# modules land.
 #
 # WHY THIS FILE EXISTS. #748 added these drivers straight into the entry point,
 # which had declared itself a THIN ENTRY POINT under the #564 split-suite
@@ -20,7 +21,7 @@
 #
 # THIS FRAGMENT IS SOURCED IN A DIFFERENT PHASE THAN THE FIXTURE FRAGMENTS, and
 # that is the reason it is sourced from its own list rather than appended to the
-# `10-…80-` one. Those build fixtures and must run BEFORE the glob driver loop;
+# `10-…70-` one. Those build fixtures and must run BEFORE the glob driver loop;
 # these are drivers and must run AFTER it, once COVERAGE_FILE is exported and the
 # ports have been driven. Two phases, two source points — appending this file to
 # the fixture list would run every invocation below before COVERAGE_FILE was set,
@@ -30,82 +31,21 @@
 #   WORKDIR / PLUGINS_DIR   paths
 #   run_coverage            the resolved coverage runner (function, not a string)
 #   run_count               the tally the final [ok] line reports
-# plus the fixture path-list variables that tests/python-corpus/80-workflow-tools.sh
+# plus the fixture path-list variables that tests/python-corpus/70-okf.sh
 # exports. Under `set -u` an ordering mistake surfaces immediately as an unbound
 # variable rather than as a silently smaller measurement.
 #
 # NOTE: nothing here asserts — coverage-python.sh is a Codecov driver, not a test
-# suite. The behavioural gate for sizing.py is tests/validate-sizing-scanner.sh.
+# suite. The behavioural gate for migrate.py is tests/validate-okf-migrate.sh.
 #
 # tests/validate-coverage-corpus.sh's test_declared_tools_have_drivers searches
 # THIS FILE as well as the entry point — a declared tool whose driver block is
 # deleted from here must still fail that gate (#779 AC3, verified by mutation).
 
-# --- The non-patterns.py workflow tools (#748) -------------------------------
-# Each is declared in NON_PATTERNS_TOOLS above and driven here. None is
-# file-list shaped in the way the glob loop assumes, which is exactly why they fell out of that loop in the first place. Driving them means writing their
-# real CLI, not extending a glob.
-
-# --- ship-issue/sizing.py — the review-lens size scanner ---------------------
-SIZING_PY="$PLUGINS_DIR/workflow/skills/ship-issue/sizing.py"
-if [ -f "$SIZING_PY" ]; then
-    # Thresholds tuned down so the compact fixtures reach the over-budget and
-    # classified-prose arms; the corpus stays small while the branches still fire.
-    #
-    # They are INLINE assignments on each invocation rather than an
-    # `env $VARS run_coverage` prefix: `env` execs a BINARY and cannot invoke a
-    # shell function, so that shape would fail every call — silently, since each
-    # is `|| true`, leaving the driver looking fine while measuring nothing.
-
-    # No numstat at all -> every over-threshold file reported LOW/informational.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        SKILL_WARN=40 SKILL_HIGH=80 DOC_WARN=30 DOC_HIGH=50 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_LIST" >/dev/null 2>&1 || true
-    # BIG growth -> the crossed/blocking disposition.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        SKILL_WARN=40 SKILL_HIGH=80 DOC_WARN=30 DOC_HIGH=50 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_LIST" "$SIZING_NUMSTAT_BIG" >/dev/null 2>&1 || true
-    # TRIVIAL growth -> the pre-existing-debt arm (a one-line touch is not this
-    # PR's debt), the disposition that distinguishes this lens from the audit one.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        SKILL_WARN=40 SKILL_HIGH=80 DOC_WARN=30 DOC_HIGH=50 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_LIST" "$SIZING_NUMSTAT_TRIVIAL" >/dev/null 2>&1 || true
-    # A numstat row matching nothing in the list -> the unmatched-row arm.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        SKILL_WARN=40 SKILL_HIGH=80 DOC_WARN=30 DOC_HIGH=50 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_LIST" "$SIZING_NUMSTAT_ORPHAN" >/dev/null 2>&1 || true
-    # Default (untuned) thresholds -> the under-budget early-return path.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_LIST" >/dev/null 2>&1 || true
-    # --measure mode: the 13-field metrics record plan-lens.py consumes.
-    REVIEW_LOC_WARN=100 REVIEW_LOC_HIGH=200 AGENT_WARN=50 AGENT_HIGH=100 \
-        SKILL_WARN=40 SKILL_HIGH=80 DOC_WARN=30 DOC_HIGH=50 \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" --measure "$SIZING_LIST" >/dev/null 2>&1 || true
-    # Memory-bundle classification arms (index vs concept), and the opted-out
-    # empty-root early return.
-    MEMORY_BUNDLE_ROOT=".claude/memory" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_LIST" >/dev/null 2>&1 || true
-    MEMORY_BUNDLE_ROOT='' \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_LIST" >/dev/null 2>&1 || true
-    # Negative-path arms: usage (no argument), list-not-found (OSError), empty
-    # list (early return), unreadable file (per-file OSError read arm).
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_NOFILE_LIST" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_EMPTY_LIST" >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$SIZING_PY" "$SIZING_UNREAD_LIST" >/dev/null 2>&1 || true
-    run_count=$((run_count + 1))
-fi
+# --- The non-patterns.py tools (#748) ----------------------------------------
+# Each is declared in NON_PATTERNS_TOOLS in the entry point and driven here. None
+# is file-list shaped in the way the glob loop assumes, which is why they fell out
+# of that loop. Driving them means writing their real CLI, not extending a glob.
 
 # --- okf-migrate/migrate.py — the OKF migration engine (slice D, #671) -------
 #

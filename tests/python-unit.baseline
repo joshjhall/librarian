@@ -15,4 +15,3 @@ plugins/review-audit/skills/check-okf-conformance/bundle_graph.py
 plugins/review-audit/skills/okf-migrate/migrate.py
 plugins/review-audit/skills/okf-migrate/moves.py
 plugins/review-audit/skills/okf-migrate/transforms.py
-plugins/workflow/skills/ship-issue/sizing.py

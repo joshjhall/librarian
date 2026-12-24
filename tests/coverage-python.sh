@@ -3,8 +3,7 @@
 #
 # Emits a Cobertura coverage.xml for EVERY Python file under plugins/ — the
 # patterns.py pre-scan ports plus the non-port tools behind the same runtime
-# policy (ship-issue/sizing.py, #748;
-# okf-migrate/migrate.py, #671) — so CI can upload it to Codecov. A tool
+# policy (okf-migrate/migrate.py, #671) — so CI can upload it to Codecov. A tool
 # with a tests/python/ pytest module is measured there instead (#1409) and is
 # retired from NON_PATTERNS_TOOLS below.
 #
@@ -173,8 +172,7 @@ OUT_XML="$REPO_ROOT/coverage.xml"
 # shellcheck disable=SC2034  # read by tests/validate-coverage-corpus.sh, which
 # parses this declaration out of this file rather than keeping a second copy.
 NON_PATTERNS_TOOLS="\
-plugins/review-audit/skills/okf-migrate/migrate.py
-plugins/workflow/skills/ship-issue/sizing.py"
+plugins/review-audit/skills/okf-migrate/migrate.py"
 
 # --- Library modules, measured TRANSITIVELY via their importers (#772, #776) --
 #
@@ -217,7 +215,7 @@ trap 'rm -rf "$WORKDIR"' EXIT
 # tests/ suites this script has no run_test counters, so an unwired fragment
 # surfaces immediately as an unbound path-list variable under `set -u` rather
 # than as a silently smaller pass count.
-for _frag in 10-ai-config 20-source 30-lifecycle 40-loop-drift 50-docs 60-decomposition 70-okf 80-workflow-tools; do
+for _frag in 10-ai-config 20-source 30-lifecycle 40-loop-drift 50-docs 60-decomposition 70-okf; do
     _frag_path="$SCRIPT_DIR/python-corpus/${_frag}.sh"
     if [ ! -f "$_frag_path" ]; then
         printf '[FAIL] python-coverage — corpus fragment missing: %s\n' "$_frag_path" >&2
@@ -570,17 +568,15 @@ set --
     "$DOCS_ORG_EDGE_LIST" >/dev/null 2>&1) || true
 
 # --- Driver fragments (#779) -------------------------------------------------
-# The drivers for the non-patterns.py workflow tool (sizing.py) and
-# okf-migrate's migrate.py. Each is
-# declared in NON_PATTERNS_TOOLS above; none is file-list shaped in the way the
-# glob loop assumes, which is exactly why they fell out of that loop and need
-# bespoke drivers written against their real CLIs.
+# The driver for okf-migrate's migrate.py. It is declared in NON_PATTERNS_TOOLS
+# above and is not file-list shaped in the way the glob loop assumes, so it needs
+# a bespoke driver written against its real CLI.
 #
 # A SECOND, SEPARATELY-POSITIONED SOURCE POINT, not an addition to the fixture
 # list above — the two lists are two PHASES, not one list split by accident.
 # Fixture fragments must be sourced BEFORE the glob driver loop (they build what
 # it feeds on); driver fragments must be sourced AFTER it, once COVERAGE_FILE
-# points into WORKDIR. Appending this file to the 10-…80- list would run every
+# points into WORKDIR. Appending this file to the 10-…70- list would run every
 # invocation in it before COVERAGE_FILE was exported, scattering data files
 # outside WORKDIR where `combine` never finds them — a quiet loss of exactly the
 # measurement the fragment exists to collect.
@@ -608,7 +604,6 @@ done
 unset _dfrag _dfrag_path
 
 # Restore perms so the trap `rm -rf` can clean WORKDIR without warnings.
-chmod 644 "$SIZING_UNREAD" 2>/dev/null || true
 chmod 644 "$DOCS_UNREADABLE" "$DOCS_UNREADABLE_PY" 2>/dev/null || true
 chmod 755 "$DOCS_SB/locked" 2>/dev/null || true
 chmod 644 "$SRC_UNREAD" 2>/dev/null || true
