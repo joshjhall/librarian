@@ -215,6 +215,25 @@ def is_index(basename: str, index_names: list[str]) -> bool:
     return False
 
 
+def sub_index_missing(root: str, target: str) -> bool:
+    """True unless TARGET is a real file reached from ROOT without leaving the bundle.
+
+    A path that climbs above ROOT, or passes through a symlink, is missing whatever
+    sits at its end, and is never followed.
+    """
+    at, depth = root, 0
+    for part in target.split("/"):
+        if part in ("", "."):
+            continue
+        depth += -1 if part == ".." else 1
+        if depth < 0:
+            return True
+        at = os.path.join(at, part)
+        if os.path.islink(at):
+            return True
+    return not os.path.isfile(at)
+
+
 def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     """Every `<basename>.md` an index line points at, with its 1-based line.
 
@@ -428,11 +447,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             # sub-index is skipped by the directory walk below, so counting it
             # as present here would leave its directory silently unchecked while
             # no dangling row fired either — the gap reading as a clean pass.
-            # A target that climbs out of the bundle is absent from it, whatever
-            # sits at that path, and is never looked up.
-            _sub = os.path.join(root, target)
-            _outside = os.path.normpath(target).split("/")[0] == ".."
-            if _outside or not os.path.isfile(_sub) or os.path.islink(_sub):
+            if sub_index_missing(root, target):
                 src, line_no = named[target][0]
                 emit(
                     os.path.join(root, src),

@@ -150,22 +150,26 @@ is_index() {
     return 1
 }
 
-# leaves_bundle TARGET — true when TARGET, read from the bundle root, climbs above
-# it. Lexical: nothing outside the bundle is ever looked up.
-leaves_bundle() {
-    local rest="$1/" depth=0
+# sub_index_missing ROOT TARGET — true unless TARGET is a real file reached from ROOT
+# without leaving the bundle. A path that climbs above ROOT, or passes through a
+# symlink, is missing whatever sits at its end, and is never followed.
+sub_index_missing() {
+    local at="$1" rest="$2/" depth=0 part
     while [ -n "$rest" ]; do
-        case "${rest%%/*}" in
-            '' | .) ;;
+        part="${rest%%/*}"
+        rest="${rest#*/}"
+        case "$part" in
+            '' | .) continue ;;
             ..)
                 [ "$depth" -gt 0 ] || return 0
                 depth=$((depth - 1))
                 ;;
             *) depth=$((depth + 1)) ;;
         esac
-        rest="${rest#*/}"
+        at="$at/$part"
+        [ ! -L "$at" ] || return 0
     done
-    return 1
+    [ ! -f "$at" ]
 }
 
 # index_targets FILE — `<basename>.md<TAB><line>` for every concept an index
@@ -376,8 +380,7 @@ EOF
                 # sub-index is skipped by the directory walk, so counting it
                 # present would leave its directory silently unchecked while no
                 # dangling row fired either.
-                # A target that climbs out of the bundle is absent from it.
-                if leaves_bundle "$target" || [ ! -f "$root/$target" ] || [ -L "$root/$target" ]; then
+                if sub_index_missing "$root" "$target"; then
                     # ENVIRON, NEVER `awk -v`: a `-v` assignment is
                     # escape-processed, so a target containing the two
                     # characters `\n` decodes and stops matching the literal

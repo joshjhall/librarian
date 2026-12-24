@@ -272,6 +272,31 @@ def test_a_sub_index_that_will_not_be_walked_is_dangling(tmp_path, symlinked):
     assert evidence.endswith("does not exist: sub/index.md")
 
 
+@pytest.mark.parametrize(
+    ("target", "missing"),
+    [
+        ("a/b/index.md", False),
+        ("a/../a/./b//index.md", False),
+        ("a/index.md", True),
+        ("a/b", True),
+        # Out of the bundle, though the path leads back to a real file.
+        ("../root/a/b/index.md", True),
+        ("a/../../root/a/b/index.md", True),
+        # Through a symlinked directory, though it points inside the bundle.
+        ("ln/b/index.md", True),
+        ("ln/../a/b/index.md", True),
+        ("a/b/ln.md", True),
+    ],
+)
+def test_sub_index_missing(tmp_path, target, missing):
+    root = tmp_path / "root"
+    (root / "a/b").mkdir(parents=True)
+    (root / "a/b/index.md").write_text("# B\n")
+    (root / "ln").symlink_to(root / "a")
+    (root / "a/b/ln.md").symlink_to(root / "a/b/index.md")
+    assert graph.sub_index_missing(str(root), target) is missing
+
+
 def test_symlinks_are_never_followed(tmp_path):
     secret = "---\nstatus: deprecated\n---\n"
     outside = write_bundle(tmp_path / "out", {"x.md": secret, "index.md": "# I\n"})

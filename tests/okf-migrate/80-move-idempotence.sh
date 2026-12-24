@@ -568,6 +568,10 @@ test_a_titled_link_claims_the_entry_when_no_plain_link_does() {
         "$rule"
     assert_no_index_defects
     assert_no_orphan
+    # A single-quoted title, with padding around it.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T]( t.md  \'T\' ) - hook\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [T](t.md) - hook' "$rule"
     # It ranks below a plain link and above a code sample, whatever the order.
     assert_bundle_moves \
         $'MEMORY.md\t- [T](t.md "T") - titled\nindex-z.md\t- [T](t.md) - plain\nt.md\tt' \
