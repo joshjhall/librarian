@@ -62,3 +62,48 @@ test_own_directory_index_does_not_route_a_concept_out() {
     assert_settles_in_both "golem/t.md" \
         "index:index.md = core" "index:index-golem.md = golem"
 }
+
+# placed_fixture INDEX_LINE — a bundle where t.md already sits in golem/, whose
+# index holds INDEX_LINE. index-golem.md links that index. Prints the root.
+placed_fixture() {
+    local root
+    root="$(fresh_bundle "$WORKDIR")"
+    write_concept "$root" "index-golem.md" '- [T](golem/index.md) - h'
+    write_concept "$root" "golem/index.md" "$1"
+    write_concept "$root" "golem/t.md" 'x'
+    command printf '%s' "$root"
+}
+
+# assert_placed_moves_to DESTINATION INDEX_LINE RULES... — one apply over
+# placed_fixture in each runtime leaves t.md at DESTINATION.
+assert_placed_moves_to() {
+    local destination="$1" index_line="$2" driver drivers="run_sh" root cfg
+    shift 2
+    [ "$OKF_HAVE_PY" -eq 0 ] || drivers="run_sh run_py"
+    cfg="$WORKDIR/cfg.placed.$$"
+    write_taxonomy "$cfg" "$@"
+    for driver in $drivers; do
+        root="$(placed_fixture "$index_line")"
+        OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$root" \
+            --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$driver: the apply succeeds"
+        assert_file_exists "$root/$destination" "$driver: t.md is at $destination"
+    done
+}
+
+test_the_index_hop_never_relocates_a_concept() {
+    # index-golem.md reaches t.md through golem/index.md, but its rule aims at ops.
+    assert_placed_moves_to "core/t.md" '- [T](t.md) - h' \
+        "index:index-golem.md = ops" "file:*.md = core"
+}
+
+test_an_unlisted_concept_is_not_held() {
+    assert_placed_moves_to "core/t.md" '- [Other](other.md) - h' \
+        "index:index-golem.md = golem" "file:*.md = core"
+}
+
+test_a_placed_concept_stays_without_index_md_configured() {
+    # The move writes golem/index.md even when index.md is not a configured name.
+    OKF_INDEX_NAMES="index-golem.md" assert_settles_in_both "golem/t.md" \
+        "index:index-golem.md = golem" "file:*.md = core"
+}

@@ -165,8 +165,8 @@ adopt:
 #
 #   index   glob against the BASENAME of the index file that already points at
 #           the concept (`MEMORY.md` or any `index*.md`). A concept already in
-#           <directory> also matches through that directory's index.md, so a
-#           second run leaves it there. Its own directory's index.md never routes
+#           <directory> and listed in that directory's index.md also matches
+#           through it, so a second run leaves it there. Its own directory's index.md never routes
 #           it elsewhere; use `dir` for that
 #   file    glob against the concept's BASENAME
 #   dir     glob against its current bundle-relative DIRECTORY

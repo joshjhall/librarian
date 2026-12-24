@@ -449,6 +449,27 @@ def test_resolve_destination_of_a_placed_concept(rules, directory):
     assert moves.resolve_destination("golem/t.md", rules, members) == directory
 
 
+def test_a_concept_its_directory_index_does_not_name_is_not_held():
+    """Sitting in golem/ is not the same as having been routed there."""
+    members = {"golem/index.md": ["index-golem.md"], "golem/t.md": ["MEMORY.md"]}
+    rules = [("index", "index-golem.md", "golem"), ("index", "MEMORY.md", "core")]
+    assert moves.resolve_destination("golem/t.md", rules, members) == "core"
+
+
+def test_an_unconfigured_directory_index_names_only_its_siblings(tmp_path):
+    files = {
+        "catalog.md": "- [G](golem/index.md)\n",
+        "index.md": "- [R](r.md)\n",
+        "golem/index.md": "- [T](t.md)\n- [R](../r.md)\n",
+    }
+    root = write_bundle(tmp_path, files)
+    every = [str(root / n) for n in files]
+    assert moves.index_members(str(root), every, ["catalog.md"]) == {
+        "golem/index.md": ["catalog.md"],
+        "golem/t.md": ["golem/index.md"],
+    }
+
+
 @pytest.mark.xfail(
     strict=True, raises=AssertionError, reason="#1729: the target stays root-relative"
 )
