@@ -1,8 +1,8 @@
 """Unit tests for plugins/review-audit/skills/okf-migrate/moves.py (#1412).
 
 A move is only safe when every inbound link and the index pointer follow it, so
-most cases here are about link rewriting. tests/okf-migrate/70-move-concept.sh
-owns the bash twin and the parity between the two.
+most cases here are about link rewriting. tests/okf-migrate/7*-move-*.sh
+own the bash twin and the parity between the two.
 """
 
 from __future__ import annotations

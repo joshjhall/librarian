@@ -85,6 +85,9 @@ FRAGMENTS="10-modes.sh
 50-safety.sh
 60-parity.sh
 70-move-concept.sh
+71-move-index-append.sh
+72-move-taxonomy.sh
+73-move-link-parsing.sh
 80-move-idempotence.sh"
 
 # shellcheck disable=SC2086  # deliberate word-splitting: FRAGMENTS is a list

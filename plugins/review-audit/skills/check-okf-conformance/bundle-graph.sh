@@ -236,7 +236,7 @@ index_targets() {
 # this comment claimed "exactly one level"; the code never enforced that, and a
 # maintainer who "fixed" the code to match would have BROKEN parity rather than
 # restored it (#669 review cycle 2). Pinned by a two-level fixture in
-# tests/validate-okf-detectors.sh.
+# tests/okf-detectors/40-config.sh.
 #
 # THE SCOPING IS THE POINT, and an earlier version of this function had the
 # comment without the code: it stripped indentation from every line and returned
