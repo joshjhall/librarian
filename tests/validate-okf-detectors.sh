@@ -1269,6 +1269,61 @@ x/y/z/four.md:1:Concept is named by no index" \
     done
 }
 
+# A SUBDIRECTORY'S INDEX NAMING A MISSING SUB-INDEX (#1764). Its targets were cut to
+# `index.md` and skipped, so only the root index could report one.
+test_a_subdirectory_index_reports_a_missing_sub_index() {
+    local b list runtime runtimes="sh"
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    command mkdir -p "$b/a/b"
+    command printf -- '* [A](a/index.md)\n' >"$b/index.md"
+    # Line 3 holds only targets that exist. On line 4 each target would exist if it
+    # were resolved from the other place: the bundle root, or this directory.
+    command printf -- '* [B](b/index.md) [G](gone/index.md)\n* [G](./gone/index.md)\n* [T](../index.md) [B](/a/b/index.md) [S](index.md)\n* [R](/b/index.md) [D](a/b/index.md)\n* [O](../../%s/a/b/index.md) [L](ln/index.md)\n* [U](https://x.test/s/index.md)\n' \
+        "${b##*/}" >"$b/a/index.md"
+    command printf -- '* [C](../c/index.md)\n* [A](../index.md)\n' >"$b/a/b/index.md"
+    command ln -s "$b/a/b" "$b/a/ln"
+    list="$(list_bundle "$b")"
+    for runtime in $runtimes; do
+        assert_equals "$(command printf '%s\n' "a/b/index.md:1:../c/index.md" \
+            "a/index.md:1:gone/index.md" "a/index.md:4:/b/index.md" "a/index.md:4:a/b/index.md" \
+            "a/index.md:5:../../${b##*/}/a/b/index.md" "a/index.md:5:ln/index.md" |
+            command sed 's/:\([^:]*\)$/:Index names a subdirectory index that does not exist: \1/' |
+            LC_ALL=C command sort)" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' -v root="$b/" '$3 ~ /^memory-/ {
+                    print substr($1, length(root) + 1) ":" $2 ":" $4 }' | LC_ALL=C command sort)" \
+            "okf: a subdirectory index's missing sub-index is reported, at any depth ($runtime)"
+    done
+}
+
+# A NAME HOLDING A NEWLINE NEVER LEADS OUT OF THE BUNDLE. The bash twin keeps its lists
+# one name per line, so `x<newline>..` read the bundle's parent, and the second half
+# of a file name could reach a symlink the walk had skipped.
+test_a_name_holding_a_newline_stays_in_the_bundle() {
+    local b out list runtime runtimes="sh" nl=$'\n'
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    b="$(fresh_bundle)"
+    out="${b%/*}"
+    command mkdir -p "$out/away" "$b/x$nl../away" "$b/y$nl.." "$b/sub"
+    command printf -- '# I\n' | command tee "$out/index.md" "$out/away/index.md" \
+        "$b/MEMORY.md" "$b/sub/index.md" >/dev/null
+    command printf -- '---\ntype: user\nstatus: deprecated\nstale_check: LEAK\n---\n\nBody.\n' |
+        command tee "$out/leak.md" "$out/away/leak.md" "$b/x${nl}ln.md" "$b/sub/x${nl}ln.md" >/dev/null
+    command ln -s "$out/leak.md" "$b/ln.md"
+    command ln -s "$out/leak.md" "$b/sub/ln.md"
+    # The control: a row for this file proves that the pass ran.
+    command printf -- '---\ntype: user\n---\n\nBody.\n' >"$b/sub/kept.md"
+    list="$WORKDIR/newline-list.$$"
+    command printf '%s\n' "$b/MEMORY.md" "$b/sub/index.md" "$b/sub/kept.md" >"$list"
+    for runtime in $runtimes; do
+        assert_equals "$b/sub/kept.md:Concept is named by no index" \
+            "$(OKF_BUNDLE_ROOT="$FIXTURE_ROOT" run_impl "$runtime" "$list" |
+                command awk -F'\t' '$3 ~ /^memory-/ { print $1 ":" $4 }')" \
+            "okf: a name holding a newline is skipped, never followed ($runtime)"
+    done
+}
+
 # ============================================================================
 # PORTABILITY (#669 AC) — a bundle with a DIFFERENT type vocabulary and
 # DIFFERENT index naming validates correctly with ZERO code changes.
@@ -1735,6 +1790,8 @@ run_test test_memory_multi_index "check-okf-conformance: two indexes claiming on
 run_test test_memory_stale "check-okf-conformance: staleness against an INJECTED date, quoting stale_check"
 run_test test_memory_missing_why "check-okf-conformance: per-type body requirements, and unconfigured types"
 run_test test_every_directory_depth_is_walked "check-okf-conformance: graph and health checks reach every directory depth (#1761)"
+run_test test_a_name_holding_a_newline_stays_in_the_bundle "check-okf-conformance: a name holding a newline never leads out of the bundle"
+run_test test_a_subdirectory_index_reports_a_missing_sub_index "check-okf-conformance: a subdirectory index naming a missing sub-index is reported (#1764)"
 run_test test_health_is_configurable "check-okf-conformance: a foreign vocabulary + index naming works by config alone"
 run_test test_frontmatter_scoping_parity "check-okf-conformance: frontmatter keys are metadata-scoped, and a nested type does not shadow"
 run_test test_fm_has_finds_a_non_first_key "check-okf-conformance: a type declared after other keys is found (fm_has row boundary)"

@@ -41,6 +41,7 @@ C_MISSING_WHY="memory-missing-why"
 
 L_ORPHAN="Concept is named by no index"
 L_DANGLING="Index names a file that does not exist"
+L_DANGLING_SUB="Index names a subdirectory index that does not exist"
 L_MULTI="Concept is named by more than one index"
 L_STALE_DATE="Memory is past its stale_after date"
 L_STALE_DEPRECATED="Memory is marked status: deprecated"
@@ -185,8 +186,11 @@ index_targets() {
                 # A `<dir>/index.md` target keeps its directory, at any depth:
                 # it names a §8 SUB-INDEX, and collapsing it to `index.md` like
                 # any other target made every sub-index read as dangling (#934,
-                # #1750). A URL names no file here, so it is not one.
-                sub(/^(\.?\/)+/, "", t)
+                # #1750). A URL names no file here, so it is not one. It also
+                # keeps ONE leading `/`, which means "from the bundle root": in
+                # the index of a subdirectory that is another place than a
+                # relative target (#1764).
+                sub(/^(\.?\/)+/, (t ~ /^\//) ? "/" : "", t)
                 if (t ~ /\/index\.md$/ && index(t, "://") == 0) {
                     print t "\t" NR
                     n++
@@ -306,13 +310,16 @@ okf_today() {
 # runs against SOMEONE ELSE'S bundle. The `*/` glob form FOLLOWS a symlink, so
 # `evil -> /somewhere/else` was descended and its files reported under the
 # bundle's name. Measured in BOTH runtimes before fixing.
+#
+# SO IS A NAME HOLDING A NEWLINE, here and for the `.md` files below. The lists are
+# read back one line at a time, so a directory `x<newline>..` would send the scan to
+# the bundle's parent. No row could name such a file either: a row is one line.
 list_subdirectories() {
     local dir
-    for dir in "$1/${2:-}"*/; do
-        dir="${dir%/}"
+    for dir in "$1/${2:-}"*; do
         [ -d "$dir" ] || continue
         [ -L "$dir" ] && continue
-        case "${dir##*/}" in .*) continue ;; esac
+        case "${dir##*/}" in .* | *$'\n'*) continue ;; esac
         dir="${dir#"$1"/}"
         command printf '%s\n' "$dir"
         list_subdirectories "$1" "$dir/"
@@ -345,6 +352,7 @@ scan_bundle() {
         # in an outside file appeared verbatim in a memory-stale row.
         [ -L "$f" ] && continue
         base="${f##*/}"
+        case "$base" in *$'\n'*) continue ;; esac
         if is_index "$base" "$names"; then
             indexes="${indexes}${base}
 "
@@ -368,6 +376,7 @@ scan_bundle() {
         targets="$(index_targets "$root/$idx")"
         while IFS="$TAB" read -r target line_no; do
             [ -n "$target" ] || continue
+            target="${target#/}"
             # One index naming a concept twice is a duplicate LINE, not a
             # multi-index — that category is about two DIFFERENT indexes.
             case "$seen_here" in
@@ -411,7 +420,7 @@ EOF
                     first_idx="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] { print $2; exit }')"
                     first_line="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] { print $3; exit }')"
                     emit "$root/$first_idx" "$first_line" "$C_DANGLING_INDEX" \
-                        "Index names a subdirectory index that does not exist: $target" "HIGH"
+                        "$L_DANGLING_SUB: $target" "HIGH"
                 fi
                 continue
                 ;;
@@ -479,7 +488,7 @@ EOF
     # makes the directory index the routing mechanism, so a directory that has not
     # adopted one has nothing to be judged against; reporting there would fire on
     # every repo keeping unrelated markdown beside its bundle.
-    local sub sub_index sub_named sub_concepts sub_base sub_targets
+    local sub sub_index sub_named sub_concepts sub_base sub_targets at label
     local nested_concepts=""
     while IFS= read -r sub; do
         [ -n "$sub" ] || continue
@@ -491,7 +500,6 @@ EOF
         sub_targets="$(index_targets "$sub_index")"
         while IFS="$TAB" read -r target line_no; do
             [ -n "$target" ] || continue
-            target="${target##*/}"
             case "$sub_named" in
                 *"
 $target$TAB"*) continue ;;
@@ -509,7 +517,7 @@ EOF
             # its in-bundle name while its bytes came from outside.
             [ -L "$sub_base" ] && continue
             sub_base="${sub_base##*/}"
-            case "$sub_base" in index.md | log.md) continue ;; esac
+            case "$sub_base" in index.md | log.md | *$'\n'*) continue ;; esac
             sub_concepts="${sub_concepts}${sub_base}
 "
         done
@@ -523,8 +531,18 @@ $sub_concepts" in
 $target
 "*) continue ;;
             esac
+            label="$L_DANGLING"
+            case "$target" in
+                */index.md)
+                    # Resolved from THIS directory unless it starts with `/` (#1764).
+                    at="$sub/$target"
+                    case "$target" in /*) at="$target" ;; esac
+                    sub_index_missing "$root" "$at" || continue
+                    label="$L_DANGLING_SUB"
+                    ;;
+            esac
             emit "$sub_index" "$line_no" "$C_DANGLING_INDEX" \
-                "$L_DANGLING: $target" "HIGH"
+                "$label: $target" "HIGH"
         done <<EOF
 $(command printf '%s' "$sub_named")
 EOF

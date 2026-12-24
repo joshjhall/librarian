@@ -54,6 +54,7 @@ C_MISSING_WHY = "memory-missing-why"
 # Evidence labels, likewise mirrored.
 L_ORPHAN = "Concept is named by no index"
 L_DANGLING = "Index names a file that does not exist"
+L_DANGLING_SUB = "Index names a subdirectory index that does not exist"
 L_MULTI = "Concept is named by more than one index"
 L_STALE_DATE = "Memory is past its stale_after date"
 L_STALE_DEPRECATED = "Memory is marked status: deprecated"
@@ -246,6 +247,8 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
     depth, so the caller can tell a §8 SUB-INDEX from a concept. Collapsing it to
     `index.md` like any other target is what made every sub-index read as a
     dangling pointer (#934, #1750). A URL names no file here, so it is not one.
+    It also keeps ONE leading `/`, which means "from the bundle root": in a
+    subdirectory's index that is another place than a relative target (#1764).
     """
     out: list[tuple[str, int]] = []
     for i, line in enumerate(lines, start=1):
@@ -253,7 +256,7 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
         if not hits:
             hits = _BARE_MD_RE.findall(line)
         for target in hits:
-            cleaned = re.sub(r"^(\.?/)+", "", target)
+            cleaned = re.sub(r"^(\.?/)+", "/" if target.startswith("/") else "", target)
             if cleaned.endswith("/index.md") and "://" not in cleaned:
                 out.append((cleaned, i))
                 continue
@@ -380,7 +383,9 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     indexes: list[str] = []
     concepts: list[str] = []
     for name in entries:
-        if not name.endswith(".md"):
+        # A name holding a newline is skipped at every level, directories too: a row
+        # is one line, and the bash twin's lists would split such a name in two.
+        if not name.endswith(".md") or "\n" in name:
             continue
         # THE ROOT LEVEL NEEDS THE SAME SYMLINK GUARD AS THE SUBDIRECTORIES.
         # `os.path.isfile` FOLLOWS a symlink, so `leaked.md -> /outside/x.md` was
@@ -417,6 +422,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     for idx in indexes:
         seen_in_this_index: set[str] = set()
         for target, line_no in index_targets(read(idx)):
+            target = target.removeprefix("/")
             if target in seen_in_this_index:
                 # One index naming a concept twice is a duplicate LINE, not a
                 # multi-index: multi-index is about two DIFFERENT indexes both
@@ -440,7 +446,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
                     os.path.join(root, src),
                     line_no,
                     C_DANGLING_INDEX,
-                    "Index names a subdirectory index that does not exist: " + target,
+                    L_DANGLING_SUB + ": " + target,
                     "HIGH",
                 )
             continue
@@ -514,7 +520,9 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
     # descend into a symlink unless asked to.
     nested_concepts: list[str] = []
     for sub_dir, dirnames, _ in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        dirnames[:] = sorted(
+            d for d in dirnames if not d.startswith(".") and "\n" not in d
+        )
         if sub_dir == root:
             continue
         sub = os.path.relpath(sub_dir, root)
@@ -532,6 +540,7 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             n
             for n in sub_entries
             if n.endswith(".md")
+            and "\n" not in n
             and n not in RESERVED
             and os.path.isfile(os.path.join(sub_dir, n))
             and not os.path.islink(os.path.join(sub_dir, n))
@@ -542,16 +551,23 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             continue
         sub_named: dict[str, int] = {}
         for target, line_no in index_targets(sub_lines):
-            sub_named.setdefault(target.rsplit("/", 1)[-1], line_no)
+            sub_named.setdefault(target, line_no)
         sub_set = set(sub_concepts)
         for target in sorted(sub_named):
             if target == "index.md" or target in sub_set:
                 continue
+            label = L_DANGLING
+            if target.endswith("/index.md"):
+                # Resolved from THIS directory unless it starts with `/` (#1764).
+                at = target if target.startswith("/") else sub + "/" + target
+                if not sub_index_missing(root, at):
+                    continue
+                label = L_DANGLING_SUB
             emit(
                 sub_index,
                 sub_named[target],
                 C_DANGLING_INDEX,
-                L_DANGLING + ": " + target,
+                label + ": " + target,
                 "HIGH",
             )
         for name in sub_concepts:

@@ -127,9 +127,10 @@ def test_is_index(base, names, expected):
         ("- [A](a.md), unlike b.md", ["a.md"]),
         ("- [S](sub/index.md)", ["sub/index.md"]),
         ("- [S](./sub/index.md)", ["sub/index.md"]),
-        ("- [S](/sub/index.md)", ["sub/index.md"]),
+        # A leading `/` is kept: it means "from the bundle root".
+        ("- [S](/sub/index.md)", ["/sub/index.md"]),
         ("- [S](x/sub/index.md)", ["x/sub/index.md"]),
-        ("- [S](//x/y/sub/index.md)", ["x/y/sub/index.md"]),
+        ("- [S](//x/y/sub/index.md)", ["/x/y/sub/index.md"]),
         ("- [S](.//x/./sub/index.md)", ["x/./sub/index.md"]),
         ("- [S](../x/index.md)", ["../x/index.md"]),
         # A URL names no file in the bundle.
@@ -268,6 +269,52 @@ def test_every_directory_depth_is_walked(tmp_path):
         orphan("a/b/two.md"),
         orphan("x/y/z/deep.md"),
         ("a/b/old.md", 1, "memory-stale", graph.L_STALE_DEPRECATED, "MEDIUM"),
+    ]
+
+
+def test_a_name_holding_a_newline_is_skipped(tmp_path):
+    files = {
+        "MEMORY.md": "# M\n",
+        "x\n.md": concept(),
+        "a/index.md": "# A\n",
+        "a/x\n.md": concept(),
+        "a/y\nz/index.md": "# Z\n",
+        "a/y\nz/c.md": concept(),
+    }
+    assert scan(write_bundle(tmp_path, files)) == []
+
+
+def test_a_subdirectory_index_reports_a_missing_sub_index(tmp_path):
+    lines = [
+        "- [B](b/index.md) [Gone](gone/index.md)",
+        "- [Again](./gone/index.md)",
+        # Up to an index that exists, down from the bundle root, and itself.
+        "- [Top](../index.md) [Abs](/a/b/index.md) [Self](index.md)",
+        # From the bundle root these exist under a/ only, and the reverse.
+        "- [Abs](/b/index.md) [Rel](a/b/index.md)",
+        # Out of the bundle, and through a symlink, whatever sits there.
+        "- [Out](../../b/a/b/index.md) [Ln](ln/index.md)",
+        "- [U](https://x.test/s/index.md)",
+    ]
+    files = {
+        "index.md": "- [A](a/index.md)\n",
+        "a/index.md": "\n".join(lines) + "\n",
+        "a/b/index.md": "- [Up](../c/index.md)\n- [A](../index.md)\n",
+    }
+    root = write_bundle(tmp_path / "b", files)
+    (root / "a/ln").symlink_to(root / "a/b")
+
+    def missing(index, line, target):
+        evidence = f"{graph.L_DANGLING_SUB}: {target}"
+        return (index, line, "memory-dangling-index", evidence, "HIGH")
+
+    assert scan(root) == [
+        missing("a/index.md", 5, "../../b/a/b/index.md"),
+        missing("a/index.md", 4, "/b/index.md"),
+        missing("a/index.md", 4, "a/b/index.md"),
+        missing("a/index.md", 1, "gone/index.md"),
+        missing("a/index.md", 5, "ln/index.md"),
+        missing("a/b/index.md", 1, "../c/index.md"),
     ]
 
 
