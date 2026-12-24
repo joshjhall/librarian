@@ -136,10 +136,22 @@ def test_bloat_spec_budget(
         ("p/docs/CLAUDE.md", "CLAUDE.md"),
         ("p/skills/s/agents/a.md", "agent definition"),
         ("p/skills/s/docs/a.md", "skill companion"),
-        # Every pattern needs a leading directory.
-        ("CLAUDE.md", None),
-        ("docs/a.md", None),
-        ("agents/a.md", None),
+        # A top-level path matches like a nested one. The first three rows here
+        # expected None until #1724: they recorded a defect, not a choice.
+        ("CLAUDE.md", "CLAUDE.md"),
+        ("docs/a.md", "documentation"),
+        ("agents/a.md", "agent definition"),
+        ("AGENTS.md", "CLAUDE.md"),
+        ("agents/a/a.md", "agent definition"),
+        ("skills/s/SKILL.md", "skill definition"),
+        ("skills/s/ref.md", "skill companion"),
+        ("./docs/a.md", "documentation"),
+        ("/abs/CLAUDE.md", "CLAUDE.md"),
+        # A name that only ends the same way does not match.
+        ("MYCLAUDE.md", None),
+        ("mydocs/a.md", None),
+        ("myagents/a.md", None),
+        ("myskills/s/SKILL.md", None),
         ("p/skills/s/run.sh", None),
         ("p/docs/a.txt", None),
         ("p/README.md", None),

@@ -132,21 +132,24 @@ def bloat_spec(path: str) -> tuple[int, int, str, str] | None:
             "memory concept",
             "ai-file-bloat",
         )
-    if _glob(path, "*/CLAUDE.md") or _glob(path, "*/AGENTS.md"):
+    # The leading slash lets a top-level `docs/a.md` satisfy `*/docs/*.md` like a
+    # nested one (#1724).
+    rooted = "/" + path
+    if _glob(rooted, "*/CLAUDE.md") or _glob(rooted, "*/AGENTS.md"):
         return (
             _int_env("CLAUDE_MD_WARN", 400),
             _int_env("CLAUDE_MD_HIGH", 600),
             "CLAUDE.md",
             "ai-file-bloat",
         )
-    if _glob(path, "*/skills/*/SKILL.md"):
+    if _glob(rooted, "*/skills/*/SKILL.md"):
         return (
             _int_env("SKILL_WARN", 300),
             _int_env("SKILL_HIGH", 500),
             "skill definition",
             "ai-file-bloat",
         )
-    if _glob(path, "*/agents/*/*.md") or _glob(path, "*/agents/*.md"):
+    if _glob(rooted, "*/agents/*/*.md") or _glob(rooted, "*/agents/*.md"):
         # Both agent layouts: the FLAT agents/<name>.md Claude Code discovers,
         # and the nested agents/<name>/<name>.md a harness-bearing agent uses.
         return (
@@ -155,7 +158,7 @@ def bloat_spec(path: str) -> tuple[int, int, str, str] | None:
             "agent definition",
             "ai-file-bloat",
         )
-    if _glob(path, "*/skills/*/*.md"):
+    if _glob(rooted, "*/skills/*/*.md"):
         # Skill COMPANION prose (#589) — a reference file a SKILL.md tells the
         # agent to load. MUST stay below the SKILL.md arm above, which is the
         # narrower pattern: these arms are sequential, so hoisting this one
@@ -171,7 +174,7 @@ def bloat_spec(path: str) -> tuple[int, int, str, str] | None:
             "skill companion",
             "ai-file-bloat",
         )
-    if _glob(path, "*/docs/*.md"):
+    if _glob(rooted, "*/docs/*.md"):
         return (
             _int_env("DOC_WARN", 500),
             _int_env("DOC_HIGH", 800),

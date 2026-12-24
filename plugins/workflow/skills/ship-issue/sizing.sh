@@ -452,7 +452,8 @@ while IFS= read -r file; do
 
     # Bloat spec — mirrors bloat_spec() in patterns.py, in the same order (the
     # first matching arm wins, so */agents/*.md never reaches the docs arm, and
-    # the memory-bundle arm above pre-empts all four).
+    # the memory-bundle arm above pre-empts all four). Matched against "/$file" so
+    # a top-level docs/a.md satisfies */docs/*.md like a nested one (#1724).
     b_warn=0
     b_high=0
     b_type=""
@@ -471,7 +472,7 @@ while IFS= read -r file; do
             b_cat="ai-file-bloat"
             ;;
     esac
-    [ -n "$b_kind" ] || case "$file" in
+    [ -n "$b_kind" ] || case "/$file" in
         */CLAUDE.md | */AGENTS.md)
             b_warn=$CLAUDE_MD_WARN
             b_high=$CLAUDE_MD_HIGH

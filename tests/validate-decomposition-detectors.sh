@@ -185,6 +185,7 @@ run_fragment_test test_missing_attribute_fragment_fails_loud "a missing loc-attr
 run_fragment_test test_ai_file_bloat "ai-file-bloat: warn/high arms, flat+nested agent globs (moved from #204 gate)"
 run_fragment_test test_companion_md_bloat "companion_md: skills/*/other.md arms + SKILL.md ordering (#589)"
 run_fragment_test test_doc_file_bloat "doc-file-bloat: docs/*.md arms, not ai-file-bloat (moved from #204 gate)"
+run_fragment_test test_top_level_path_bloat "a top-level CLAUDE.md, docs/, agents/ or skills/ path gets its prose budget (#1724)"
 run_fragment_test test_size_verdict_exclusivity "exclusivity: one size verdict per file — type budget XOR file-length (#701)"
 run_fragment_test test_god_module "god-module: concern spread required, size alone insufficient"
 run_fragment_test test_skips_and_thresholds "skips: lock files; thresholds: project-overridable"

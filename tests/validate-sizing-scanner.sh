@@ -915,6 +915,35 @@ test_every_bloat_arm_reaches_the_review_lens() {
     assert_contains "$mem_row" "ai-file-bloat" "a memory index stays ai-file-bloat"
 }
 
+# --- #1724: a top-level relative path is classified like a nested one ---------
+# This lens is handed `git diff` paths, so `docs/a.md` is the ordinary spelling
+# here. The fixtures above are absolute and never reach it.
+test_top_level_paths_are_classified() {
+    local root="$WORKDIR/top-level" list="$WORKDIR/top-level.txt" prev="$PWD"
+    local needle
+    command mkdir -p "$root/docs" "$root/agents" "$root/skills/s" "$root/mydocs"
+    make_md_file "$root/CLAUDE.md" 700
+    make_md_file "$root/docs/a.md" 900
+    make_md_file "$root/agents/b.md" 500
+    make_md_file "$root/skills/s/SKILL.md" 520
+    make_md_file "$root/mydocs/a.md" 900
+    command printf '%s\n' CLAUDE.md docs/a.md agents/b.md skills/s/SKILL.md \
+        mydocs/a.md >"$list"
+
+    cd "$root" || return 1
+    run_scan "$list"
+    cd "$prev" || return 1
+    assert_parity
+
+    for needle in "CLAUDE.md	1	ai-file-bloat	CLAUDE.md exceeds" \
+        "docs/a.md	1	doc-file-bloat	documentation exceeds" \
+        "agents/b.md	1	ai-file-bloat	agent definition exceeds" \
+        "skills/s/SKILL.md	1	ai-file-bloat	skill definition exceeds" \
+        "mydocs/a.md	1	file-length	"; do
+        assert_contains "$SCAN_OUT" "$needle" "top-level ${needle%%	*} is sized by its own type"
+    done
+}
+
 # --- #724: the `material` disposition on CLASSIFIED prose --------------------
 # test_material_growth_is_actionable covers this branch on the production-LOC
 # path only. scan_prose (and the awk `b_material` arm) carry their own copy of
@@ -1244,6 +1273,7 @@ run_test test_classified_prose_gets_exactly_one_verdict "#724/#701: a classified
 run_test test_skill_and_companion_arms_stay_ordered "#724: SKILL.md and its companion get different budgets (arm order)"
 run_test test_prose_trivial_touch_is_not_blocking "#724: prose keeps the growth disposition (AC4 holds for classified files)"
 run_test test_every_bloat_arm_reaches_the_review_lens "#724: every bloat arm (memory/CLAUDE.md/docs) reaches the review lens"
+run_test test_top_level_paths_are_classified "#1724: a top-level CLAUDE.md, docs/, agents/ or skills/ path is classified like a nested one"
 run_test test_bundle_seam_reaches_the_review_lens "#729: bundle-shaped seam on the review lens, generic seam suppressed"
 run_test test_nested_dir_inside_bundle_keeps_bundle_rules "#729: a nested docs/ or agents/ dir inside the bundle keeps bundle rules"
 run_test test_bundle_root_is_configurable_and_normalized "#729: MEMORY_BUNDLE_ROOT spellings and empty-means-off agree across lenses"

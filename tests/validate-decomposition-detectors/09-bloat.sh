@@ -171,6 +171,49 @@ test_doc_file_bloat() {
 }
 
 # ============================================================================
+# Top-level relative paths (#1724). Every other fixture here is absolute, so it
+# always has a directory before the name. `docs/a.md`, as a caller spells it from
+# the repo root, has none, and it fell through to the code thresholds.
+# ============================================================================
+test_top_level_path_bloat() {
+    local d list path cat label prev="$PWD"
+    local env_over="CLAUDE_MD_HIGH=3 SKILL_HIGH=3 AGENT_HIGH=3 COMPANION_HIGH=3 DOC_HIGH=3"
+    d="$(fresh_dir)"
+    command mkdir -p "$d/docs" "$d/agents" "$d/skills/s" "$d/mydocs"
+    for path in CLAUDE.md AGENTS.md docs/a.md agents/b.md skills/s/SKILL.md \
+        skills/s/ref.md mydocs/a.md; do
+        command printf '%s\n' l1 l2 l3 l4 l5 l6 l7 >"$d/$path"
+    done
+
+    # A relative list entry resolves against the cwd.
+    cd "$d" || return 1
+    # shellcheck disable=SC2086  # env_over is a deliberate word-split list
+    while IFS='|' read -r path cat label; do
+        list="$(list_of "$path")"
+        assert_fires "$list" "$cat" "$label exceeds high threshold" \
+            "top-level $path is sized as $label" $env_over
+        assert_silent "$list" file-length \
+            "top-level $path gets no code-size row" $env_over
+    done <<'ROWS'
+CLAUDE.md|ai-file-bloat|CLAUDE.md
+AGENTS.md|ai-file-bloat|CLAUDE.md
+docs/a.md|doc-file-bloat|documentation
+agents/b.md|ai-file-bloat|agent definition
+skills/s/SKILL.md|ai-file-bloat|skill definition
+skills/s/ref.md|ai-file-bloat|skill companion
+ROWS
+
+    # A name that only ends the same way keeps the code thresholds.
+    list="$(list_of "mydocs/a.md")"
+    # shellcheck disable=SC2086  # env_over is a deliberate word-split list
+    {
+        assert_fires "$list" file-length "mydocs/a.md" "mydocs/ is not docs/" $env_over
+        assert_silent "$list" doc-file-bloat "mydocs/ gets no documentation row" $env_over
+    }
+    cd "$prev" || return 1
+}
+
+# ============================================================================
 # Size-verdict exclusivity (#701) — a classified file gets its per-type budget
 # and NOT the generic production-LOC file-length verdict.
 #
