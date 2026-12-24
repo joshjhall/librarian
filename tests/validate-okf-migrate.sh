@@ -196,6 +196,9 @@ run_fragment_test test_a_redundant_spelling_of_the_target_changes_nothing "a ./g
 run_fragment_test test_a_move_to_the_bundle_root_names_the_concept_directly "a move to the bundle root plans no directory index, in both runtimes (#1729)"
 run_fragment_test test_bash_normalizes_a_path_as_python_does "normalize_rel keeps stacked leading .. segments, as os.path.normpath does (#1729)"
 run_fragment_test test_a_code_sample_in_a_copied_line_is_matched_by_run_length "a code sample closes at a backtick run of its own length (#1741)"
+run_fragment_test test_a_section_link_follows_its_concept "a #section link follows a moved concept with its suffix, in both runtimes (#1743)"
+run_fragment_test test_a_moved_concept_keeps_its_links_to_files_that_stay "a moved concept's links to files that stay still resolve (#1744)"
+run_fragment_test test_a_live_link_claims_the_entry_over_a_code_sample "a code sample never outranks a live index line (#1749)"
 
 run_fragment_test test_parity_check_mode "bash and python agree byte-for-byte in check mode"
 run_fragment_test test_parity_plan_mode "bash and python agree byte-for-byte in plan mode"

@@ -431,6 +431,19 @@ in_code_span() {
     return 1
 }
 
+# split_section TARGET — set LINK_PATH to TARGET's path and LINK_SECTION to its
+# `#section` suffix, empty when there is none.
+#
+# The split is at the first `.md#`, so a `#` inside a filename stays in the path.
+split_section() {
+    case "$1" in
+        *.md'#'*) LINK_PATH="${1%%.md#*}.md" ;;
+        *.md) LINK_PATH="$1" ;;
+        *) LINK_PATH="${1%%#*}" ;;
+    esac
+    LINK_SECTION="${1#"$LINK_PATH"}"
+}
+
 # entry_line LINE HERE_REL NEW_REL MAPPING_FILE — LINE, read from the index
 # HERE_REL, as NEW_REL's entry in its new directory's index.
 #
@@ -444,7 +457,7 @@ in_code_span() {
 # the untrimmed `group(0)`. The WHOLE `[label](target)` construct is replaced, not
 # the bare `(target)`, which would hit a parenthetical like `see (thing.md)`.
 entry_line() {
-    local rest="$1" out="" before="" label target concept section whole new
+    local rest="$1" out="" before="" label target whole new
     while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
         [ -n "$target" ] || continue
         whole="[$label]($target)"
@@ -453,24 +466,17 @@ entry_line() {
         before="$before${rest%%"$whole"*}"
         out="$out${rest%%"$whole"*}"
         rest="${rest#*"$whole"}"
-        concept="$(trim_spaces "$target")"
-        section=""
-        case "$concept" in
-            *.md'#'*)
-                section="#${concept#*.md#}"
-                concept="${concept%%.md#*}.md"
-                ;;
-        esac
+        split_section "$(trim_spaces "$target")"
         new="$label"
-        case "$concept" in
+        case "$LINK_PATH" in
             *://*) new="$whole" ;;
             *.md)
                 # A link inside an inline code span is SAMPLE TEXT, like a fenced one.
                 # NEW_REL's own link is rewritten even there: it may be the one that
                 # claimed this line, and an entry that never names its concept
                 # would orphan it.
-                if [ "$(moved_to "$concept" "$2" "$4")" = "$3" ]; then
-                    new="[$label](${3##*/}$section)"
+                if [ "$(moved_to "$LINK_PATH" "$2" "$4")" = "$3" ]; then
+                    new="[$label](${3##*/}$LINK_SECTION)"
                 elif in_code_span "$before" "$whole" "$rest"; then
                     new="$whole"
                 fi
@@ -525,11 +531,15 @@ arrivals_in() {
 plan_directory_indexes() {
     local root="$1" list="$2" mapping="$3" claimed="$4"
     local dirs path line new_rel dir base body count target label
-    local _pdi_fence _pdi_t _named _nf _nl _nt _nlbl _ntgt
+    local sampled claims whole lead before rest _pdi_fence _pdi_t _named _nf _nl _nt _nlbl _ntgt
     : >"$claimed"
     [ -s "$mapping" ] || return 0
 
     # Which line named each moved concept, keyed by its NEW path.
+    #
+    # A link inside a code span is usually a SAMPLE of the syntax, so it claims a
+    # concept only when no live link does, whatever the order (#1749).
+    sampled="$(command mktemp)"
     while IFS= read -r path || [ -n "$path" ]; do
         [ -n "$path" ] || continue
         # ONLY AN INDEX CAN CLAIM A CONCEPT. This loop used to read EVERY file,
@@ -570,11 +580,21 @@ plan_directory_indexes() {
             esac
             [ "$_pdi_fence" -eq 0 ] || continue
             case "$line" in *']('*) ;; *) continue ;; esac
+            before=""
+            rest="$line"
             while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
+                whole="[$label]($target)"
+                lead="$before${rest%%"$whole"*}"
+                before="$lead$whole"
+                rest="${rest#*"$whole"}"
                 new_rel="$(moved_to "$(trim_spaces "$target")" \
                     "${path#"$root"/}" "$mapping")"
                 [ -n "$new_rel" ] || continue
+                claims="$claimed"
+                if in_code_span "$lead" "$whole" "$rest"; then
+                    claims="$sampled"
+                fi
                 # EXACT FIELD EQUALITY, not a regex. Python's twin is a dict —
                 # `claimed.setdefault(mapping[old_rel], line)` — so the key is
                 # compared literally. A BRE `^$new_rel\t` reads every `.` in a
@@ -584,16 +604,19 @@ plan_directory_indexes() {
                 # below use, so writer and readers agree on what a key IS.
                 if OKF_K="$new_rel" command awk -F"$(command printf '\t')" \
                     '$1 == ENVIRON["OKF_K"] { found = 1; exit } END { exit !found }' \
-                    "$claimed" 2>/dev/null; then
+                    "$claims" 2>/dev/null; then
                     continue
                 fi
                 command printf '%s\t%s\n' "$new_rel" \
-                    "$(entry_line "$line" "${path#"$root"/}" "$new_rel" "$mapping")" >>"$claimed"
+                    "$(entry_line "$line" "${path#"$root"/}" "$new_rel" "$mapping")" >>"$claims"
             done <<EOF
 $(scan_links "$line")
 EOF
         done <"$path"
     done <"$list"
+    # Appended, because every reader takes the FIRST row for a concept.
+    command cat "$sampled" >>"$claimed"
+    command rm -f "$sampled"
 
     # One index per NEW directory.
     dirs="$(command cut -f2 "$mapping" | command sed -e 's|/[^/]*$||' |
@@ -662,7 +685,7 @@ EOF
                     # A link to the concept's OLD path follows it here in this
                     # same run, so it names the concept too.
                     command printf '%s\n%s\n' "$_ntgt" \
-                        "$(rewritten_target "$_ntgt" "$dir/index.md" "$mapping")" >>"$_named"
+                        "$(rewritten_target "$_ntgt" "$dir/index.md" "$mapping" "$root")" >>"$_named"
                 done <<EOF
 $(scan_links "$_nl")
 EOF
@@ -764,10 +787,6 @@ lookup_mapping() {
 # `realpath --relative-to`, and the paths here need not exist.
 relative_to() {
     local dest="$1" from="$2" d_head f_head up=""
-    if [ -z "$from" ]; then
-        command printf '%s' "$dest"
-        return 0
-    fi
     # Strip the shared leading segments.
     while [ -n "$from" ]; do
         d_head="${dest%%/*}"
@@ -780,11 +799,17 @@ relative_to() {
         up="$up../"
         case "$from" in */*) from="${from#*/}" ;; *) from="" ;; esac
     done
-    command printf '%s' "$up$dest"
+    dest="$up$dest"
+    dest="${dest%/}"
+    command printf '%s' "${dest:-.}"
 }
 
 # moved_to TARGET HERE_REL MAPPING_FILE — where the file TARGET names, read from
 # HERE_REL, is moving; empty if it stays.
+#
+# A `#section` link names a part of a file, so it gets empty too. That keeps it
+# from claiming an index entry or being sent to a directory's index.md, which has
+# no such heading (#1743). Split the suffix off first to follow one.
 moved_to() {
     local target="$1" here_dir=""
     case "$target" in *://*) return 0 ;; esac
@@ -796,8 +821,8 @@ moved_to() {
     lookup_mapping "$(normalize_rel "$here_dir${target#/}")" "$3"
 }
 
-# rewritten_target TARGET HERE_REL MAPPING_FILE — TARGET rewritten for the move
-# set, or empty when it needs no change.
+# rewritten_target TARGET HERE_REL MAPPING_FILE ROOT — TARGET rewritten for the
+# move set, or empty when it needs no change.
 #
 # HANDLES BOTH LIVE LINK FORMS, which is not a nicety: wikilink-convert emits the
 # `/`-rooted bundle-relative form, while a hand-written MEMORY.md / index-*.md
@@ -805,30 +830,38 @@ moved_to() {
 # every pointer in the other form dangling — the silent un-recall this transform
 # exists to prevent.
 #
-# The OUTPUT form always matches the INPUT form. Restyling links is
-# wikilink-convert's job (§6.1); doing it here would make this diff unreviewable.
+# The OUTPUT form always matches the INPUT form, `#section` suffix included.
+# Restyling links is wikilink-convert's job (§6.1); doing it here would make this
+# diff unreviewable.
 rewritten_target() {
-    local target="$1" here_rel="$2" mapping="$3"
-    local new_rel new_here new_here_dir
-    new_rel="$(moved_to "$target" "$here_rel" "$mapping")"
-    [ -n "$new_rel" ] || return 0
-    case "$target" in
+    local here_rel="$2" mapping="$3" root="$4"
+    local new_rel new_here here_dir="" new_here_dir="" slash=""
+    split_section "$1"
+    new_rel="$(moved_to "$LINK_PATH" "$here_rel" "$mapping")"
+    case "$LINK_PATH" in
         /*)
-            command printf '/%s' "$new_rel"
+            [ -z "$new_rel" ] || command printf '/%s%s' "$new_rel" "$LINK_SECTION"
             return 0
             ;;
+        */) slash="/" ;;
     esac
+    new_here="$(lookup_mapping "$here_rel" "$mapping")"
+    if [ -z "$new_rel" ]; then
+        # The target stays. Its relative link still breaks when the file HOLDING it
+        # moves (#1744). Only a target that exists is recomputed: a link that was
+        # already broken, a URL and link-shaped prose keep their text.
+        [ -n "$new_here" ] && [ -n "$LINK_PATH" ] || return 0
+        case "$here_rel" in */*) here_dir="${here_rel%/*}/" ;; esac
+        new_rel="$(normalize_rel "$here_dir$LINK_PATH")"
+        [ -e "$root/$new_rel" ] || return 0
+    fi
     # The REFERRING file may itself be moving, so the relative link is recomputed
     # from where that file will LAND, not where it sits now. Missing this breaks
     # exactly the links between two files that move together — the common case
     # when a whole bucket relocates at once.
-    new_here="$(lookup_mapping "$here_rel" "$mapping")"
     [ -n "$new_here" ] || new_here="$here_rel"
-    case "$new_here" in
-        */*) new_here_dir="${new_here%/*}" ;;
-        *) new_here_dir="" ;;
-    esac
-    relative_to "$new_rel" "$new_here_dir"
+    case "$new_here" in */*) new_here_dir="${new_here%/*}" ;; esac
+    command printf '%s%s%s' "$(relative_to "$new_rel" "$new_here_dir")" "$slash" "$LINK_SECTION"
 }
 
 # has_sub_index DIR CLAIMED_FILE — true when an index line was relocated into
@@ -922,7 +955,7 @@ rewrite_inbound_links() {
                     # root (#1729).
                     new_target="$(relative_to "$sub_dir/index.md" "$here_dir")"
                 else
-                    new_target="$(rewritten_target "$_rw_trim" "$here_rel" "$mapping")"
+                    new_target="$(rewritten_target "$_rw_trim" "$here_rel" "$mapping" "$root")"
                 fi
                 [ -n "$new_target" ] || continue
                 # A miss would splice the whole line in twice, so leave it alone.
@@ -938,6 +971,8 @@ EOF
 
             if [ "$changed" != "$line" ]; then
                 note="follow moved concept(s) to their new path"
+                [ -z "$(lookup_mapping "$here_rel" "$mapping")" ] ||
+                    note="keep links valid from this file's new directory"
                 [ -z "$used" ] || note="point at the §8 directory index for $used"
                 emit_edit "move-concept" "$path" "replace-line" "$n" \
                     "$line" "$changed" "$note"

@@ -457,3 +457,52 @@ test_arrivals_are_listed_in_destination_order() {
         "dir:x = golem" "dir:y = golem"
     assert_no_index_defects
 }
+
+test_a_section_link_follows_its_concept() {
+    # In an index the section link names the concept itself: golem/index.md has no
+    # such heading.
+    assert_bundle_moves \
+        $'index-golem.md\t- [T](t.md) see [more](t.md#x)\nother.md\tsee [T](t.md#x), [R](/t.md#x) and [T](t.md)\nsub/o.md\t[T](../t.md#x)\nt.md\t[self](t.md#x)' \
+        $'index-golem.md\t- [T](golem/index.md) see [more](golem/t.md#x)\nother.md\tsee [T](golem/t.md#x), [R](/golem/t.md#x) and [T](golem/t.md)\nsub/o.md\t[T](../golem/t.md#x)\ngolem/t.md\t[self](t.md#x)\ngolem/index.md\t# golem\\n\\n- [T](t.md) see [more](t.md#x)' \
+        "index:index-golem.md = golem"
+    assert_no_index_defects
+    # From the destination index, and a section link alone claims no entry.
+    assert_bundle_moves \
+        $'golem/index.md\t- [more](../t.md#x) - h\nMEMORY.md\t- [part](/t.md#x) - p\nt.md\tt' \
+        $'golem/index.md\t- [more](t.md#x) - h\\n- [t](t.md)\nMEMORY.md\t- [part](/golem/t.md#x) - p' \
+        "file:t.md = golem"
+    assert_no_index_defects
+}
+
+test_a_moved_concept_keeps_its_links_to_files_that_stay() {
+    assert_bundle_moves \
+        $'t.md\t[S](s.md) [p](./s.md#p) [R](/s.md) [P](p.png#v) [D](sub/) [Z](golem/z.md) [N](none.md) [H](#h) [W](https://x.test/s.md)\ns.md\ts\np.png\tp\nsub/k.md\tk\ngolem/z.md\tz' \
+        $'golem/t.md\t[S](../s.md) [p](../s.md#p) [R](/s.md) [P](../p.png#v) [D](../sub/) [Z](z.md) [N](none.md) [H](#h) [W](https://x.test/s.md)' \
+        "file:t.md = golem"
+    # Out of a directory: to the root, to a sibling directory, and past the bundle.
+    # A bundle is $WORKDIR/case.X/.claude/memory, so four levels up from sub/ is $WORKDIR.
+    command printf 'k\n' >"$WORKDIR/keep.md"
+    assert_bundle_moves \
+        $'sub/t.md\t[S](../s.md) [K](k.md) [D](./) [O](../../../../keep.md)\nsub/k.md\tk\ns.md\ts' \
+        $'t.md\t[S](s.md) [K](sub/k.md) [D](sub/) [O](../../../keep.md)' \
+        "file:t.md = ."
+    assert_bundle_moves \
+        $'sub/t.md\t[S](../s.md) [K](k.md) [D](./) [O](../../../../keep.md)\nsub/k.md\tk\ns.md\ts' \
+        $'a/b/t.md\t[S](../../s.md) [K](../../sub/k.md) [D](../../sub/) [O](../../../../../keep.md)' \
+        "file:t.md = a/b"
+}
+
+test_a_live_link_claims_the_entry_over_a_code_sample() {
+    local real='- [A](a.md) - the real hook'
+    local sample='- [Other](other.md) - write it as `[A](a.md)` here'
+    local entry=$'golem/index.md\t# golem\\n\\n- [A](a.md) - the real hook'
+    local rule="file:a.md = golem" files=$'a.md\ta\nother.md\to\nMEMORY.md\t'
+    assert_bundle_moves "$files$sample"$'\n'"index-z.md"$'\t'"$real" "$entry" "$rule"
+    assert_index_line_becomes "MEMORY.md" "$sample"$'\n'"$real" \
+        "${sample/a.md/golem/index.md}"$'\n'"${real/a.md/golem/index.md}" "$rule"
+    assert_equals $'# golem\n\n'"$real" "$(command cat "$APPLIED_ROOT/golem/index.md")" \
+        "the live line is the entry though the sample comes first"
+    # With no live link anywhere, the sample still names the concept.
+    assert_bundle_moves "$files$sample" \
+        $'golem/index.md\t# golem\\n\\n- Other - write it as `[A](a.md)` here' "$rule"
+}

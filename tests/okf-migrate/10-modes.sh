@@ -147,7 +147,7 @@ test_missing_transforms_fragment_fails_loud() {
     # The message names BOTH transform modules: python cannot tell which import
     # failed from a single ImportError, and naming only one would send the
     # operator to check a file that is present.
-    assert_contains "$out" "transforms.py/moves.py not found" \
+    assert_contains "$out" "transforms.py/moves.py/move_links.py not found" \
         "python gives the SAME actionable message, not a raw traceback"
     assert_not_contains "$out" "Traceback" "no stack trace reaches the operator"
 
