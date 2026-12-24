@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# okf-migrate — move-concept idempotence across several taxonomy rules (#1725).
+# okf-migrate — move-concept idempotence across several taxonomy rules (#1725),
+# and how an index line follows its concepts (#1737, #1729, #1741).
 #
 # Fragment of tests/validate-okf-migrate.sh. Sourced, not executed.
 #
@@ -255,6 +256,44 @@ test_the_destination_index_lists_an_arrival_it_already_named_once() {
         '- [T](/t.md) - h' '- [T](/golem/t.md) - h' "file:t.md = golem"
     assert_index_line_becomes "golem/index.md" \
         $'- [T]( ../t.md\t) - h' '- [T](t.md) - h' "file:t.md = golem"
+}
+
+test_a_redundant_spelling_of_the_target_changes_nothing() {
+    local target
+    for target in "./golem" "golem/." "x/../golem"; do
+        assert_index_line_becomes "sub/index.md" \
+            '- [T](../t.md) - h' '- [T](../golem/index.md) - h' "file:t.md = $target"
+        assert_file_exists "$APPLIED_ROOT/golem/t.md" "$target lands in golem/"
+        assert_index_line_becomes "golem/index.md" \
+            '- [T](../t.md) - h' '- [T](t.md) - h' "file:t.md = $target"
+        assert_no_index_defects
+    done
+}
+
+test_a_code_sample_in_a_copied_line_is_matched_by_run_length() {
+    local line
+    # Each sample keeps its link; only the prose link after it becomes a label.
+    for line in '``[S](s.md)``' '`` ` [S](s.md) ``' '`` a ` [S](s.md) `'; do
+        assert_index_line_becomes "index-golem.md" \
+            "- [T](t.md) $line [A](a.md)" "- [T](golem/index.md) $line [A](a.md)" \
+            "file:t.md = golem"
+        assert_equals "# golem
+
+- [T](t.md) $line A" "$(command cat "$APPLIED_ROOT/golem/index.md")" "the sample $line is kept"
+    done
+    # An unclosed run is prose, and a span closing inside the link does not hold it.
+    assert_index_line_becomes "index-golem.md" \
+        '- [T](t.md) `` a ` [A](a.md) b' '- [T](golem/index.md) `` a ` [A](a.md) b' \
+        "file:t.md = golem"
+    assert_equals '# golem
+
+- [T](t.md) `` a ` A b' "$(command cat "$APPLIED_ROOT/golem/index.md")" "an unclosed run is prose"
+    assert_index_line_becomes "index-golem.md" \
+        '- [T](t.md) `a [A`](a.md) b' '- [T](golem/index.md) `a [A`](a.md) b' \
+        "file:t.md = golem"
+    assert_equals '# golem
+
+- [T](t.md) `a A` b' "$(command cat "$APPLIED_ROOT/golem/index.md")" "a link is not split by a span"
 }
 
 # assert_no_index_defects — the real validator finds no dangling or multiply

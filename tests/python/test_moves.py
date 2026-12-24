@@ -227,6 +227,12 @@ def test_rewritten_target(target, here, expected):
         # Another concept's code sample stays as written; a backticked label is a link.
         ("[T](t.md) `[S](s.md)` [S](s.md)", "MEMORY.md", "[T](t.md) `[S](s.md)` S"),
         ("[`S`](s.md) a ` [S](s.md) [T](t.md)", "MEMORY.md", "`S` a ` S [T](t.md)"),
+        # A span closes at a run of the SAME length, whatever other runs it holds.
+        ("[T](t.md) ``[S](s.md)`` b", "MEMORY.md", "[T](t.md) ``[S](s.md)`` b"),
+        ("`` ` [S](s.md) `` [T](t.md)", "MEMORY.md", "`` ` [S](s.md) `` [T](t.md)"),
+        ("[T](t.md) `` a ` [S](s.md) `", "MEMORY.md", "[T](t.md) `` a ` [S](s.md) `"),
+        ("[T](t.md) `` a ` [S](s.md) b", "MEMORY.md", "[T](t.md) `` a ` S b"),
+        ("[T](t.md) `a [S`](s.md) b", "MEMORY.md", "[T](t.md) `a S` b"),
         # Same filename, different concept.
         ("[X](t.md) [T](../t.md)", "sub/index.md", "X [T](t.md)"),
         # Not a concept link.
@@ -545,6 +551,28 @@ def test_the_destination_index_lists_an_arrival_it_already_named_once(tmp_path, 
     tree = move(write_bundle(tmp_path, files), "file:t.md = g")
     landed = "/g/t.md" if target.startswith("/") else "t.md"
     assert tree["g/index.md"] == f"- [T]({landed}) — hook\n"
+
+
+@pytest.mark.parametrize("target", ["./golem", "golem/.", "x/../golem"])
+@pytest.mark.parametrize(
+    ("index", "becomes"),
+    [("sub/index.md", "../golem/index.md"), ("golem/index.md", "t.md")],
+)
+def test_a_redundant_spelling_of_the_target_changes_nothing(
+    tmp_path, target, index, becomes
+):
+    files = {index: "- [T](../t.md) — hook\n", "t.md": "x\n"}
+    root = write_bundle(tmp_path, files)
+    tree = move(root, f"file:t.md = {target}")
+    assert tree[index] == f"- [T]({becomes}) — hook\n"
+    assert "- [T](t.md) — hook\n" in tree["golem/index.md"]
+    assert mapping_for(root, f"file:t.md = {target}") == {}
+
+
+def test_a_target_naming_the_bundle_root_moves_a_concept_up(tmp_path):
+    root = write_bundle(tmp_path, {"sub/t.md": "x\n", "a.md": "[T](sub/t.md)\n"})
+    assert mapping_for(root, "file:t.md = .") == {"sub/t.md": "t.md"}
+    assert move(root, "file:t.md = .")["a.md"] == "[T](t.md)\n"
 
 
 def test_every_mover_on_an_index_line_is_repointed(tmp_path):

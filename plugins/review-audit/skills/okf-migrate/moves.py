@@ -242,7 +242,9 @@ def plan_moves(
         target_dir = resolve_destination(rel, rules, member_of)
         if not target_dir:
             continue
-        new_rel = os.path.join(target_dir, os.path.basename(rel))
+        # NORMALIZED, so every later comparison and relative link sees one spelling
+        # of a directory the rule may write as `./golem`.
+        new_rel = os.path.normpath(os.path.join(target_dir, os.path.basename(rel)))
         if new_rel == rel:
             continue
         # A DESTINATION COLLISION IS SKIPPED, NEVER OVERWRITTEN. Two concepts
@@ -361,6 +363,26 @@ def _follow_links(
     return (LINK_RE.sub(follow, line), used)
 
 
+def _in_code_span(line: str, start: int, end: int) -> bool:
+    """True when LINE[START:END] lies inside one inline code span.
+
+    A span opens at a run of backticks and closes at the next run of the SAME
+    length; a run that never closes is ordinary text.
+    """
+    runs = [(run.start(), len(run.group())) for run in re.finditer("`+", line)]
+    i = 0
+    while i < len(runs) and runs[i][0] < start:
+        later = range(i + 1, len(runs))
+        close = next((j for j in later if runs[j][1] == runs[i][1]), None)
+        if close is None:
+            i += 1
+        elif runs[close][0] >= start:
+            return runs[close][0] >= end
+        else:
+            i = close + 1
+    return False
+
+
 def _entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str]) -> str:
     """LINE, read from the index HERE_REL, as NEW_REL's entry in its new index.
 
@@ -381,8 +403,7 @@ def _entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str])
             target = os.path.basename(new_rel) + (concept.group(2) or "")
             return "[" + match.group(1) + "](" + target + ")"
         # A link inside an inline code span is SAMPLE TEXT, like a fenced one.
-        in_code = line[: match.start()].count("`") % 2 == 1
-        if in_code and "`" in line[match.end() :]:
+        if _in_code_span(line, match.start(), match.end()):
             return match.group(0)
         return match.group(1)
 

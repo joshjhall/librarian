@@ -48,7 +48,7 @@ normalize_rel() {
             "" | ".") continue ;;
             "..")
                 case "$out" in
-                    "" | "..") out="${out:+$out/}.." ;;
+                    "" | ".." | */..) out="${out:+$out/}.." ;;
                     */*) out="${out%/*}" ;;
                     *) out="" ;;
                 esac
@@ -356,7 +356,9 @@ plan_moves() {
         is_index_name "${rel##*/}" && continue
         target_dir="$(resolve_destination "$rel" "$rules" "$members")"
         [ -n "$target_dir" ] || continue
-        new_rel="$target_dir/${rel##*/}"
+        # NORMALIZED, so every later comparison and relative link sees one spelling
+        # of a directory the rule may write as `./golem`.
+        new_rel="$(normalize_rel "$target_dir/${rel##*/}")"
         [ "$new_rel" != "$rel" ] || continue
         # A DESTINATION COLLISION IS SKIPPED, NEVER OVERWRITTEN. Two concepts
         # with the same basename routed to one directory would otherwise have
@@ -394,6 +396,41 @@ plan_moves() {
 
 # --- plan_directory_indexes --------------------------------------------------
 
+# next_run TEXT [RUN] — find the first run of backticks in TEXT, or the first one
+# exactly as long as RUN. Sets RUN_FOUND to it and RUN_REST to what follows it.
+next_run() {
+    local rest="$1" tick='`'
+    while :; do
+        case "$rest" in *"$tick"*) ;; *) return 1 ;; esac
+        RUN_FOUND="${rest#"${rest%%"$tick"*}"}"
+        RUN_FOUND="${RUN_FOUND%%[!"$tick"]*}"
+        rest="${rest#*"$RUN_FOUND"}"
+        [ "$RUN_FOUND" != "${2:-$RUN_FOUND}" ] || break
+    done
+    RUN_REST="$rest"
+}
+
+# in_code_span BEFORE LINK AFTER — true when LINK, standing between BEFORE and
+# AFTER on its line, lies inside one inline code span.
+#
+# A span opens at a run of backticks and closes at the next run of the SAME
+# length; a run that never closes is ordinary text.
+in_code_span() {
+    local before="$1" open
+    while next_run "$before"; do
+        open="$RUN_FOUND"
+        before="$RUN_REST"
+        if next_run "$before" "$open"; then
+            before="$RUN_REST"
+        elif next_run "$2" "$open"; then
+            return 1
+        elif next_run "$3" "$open"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # entry_line LINE HERE_REL NEW_REL MAPPING_FILE — LINE, read from the index
 # HERE_REL, as NEW_REL's entry in its new directory's index.
 #
@@ -407,7 +444,7 @@ plan_moves() {
 # the untrimmed `group(0)`. The WHOLE `[label](target)` construct is replaced, not
 # the bare `(target)`, which would hit a parenthetical like `see (thing.md)`.
 entry_line() {
-    local rest="$1" out="" before="" label target concept section whole new ticks
+    local rest="$1" out="" before="" label target concept section whole new
     while IFS="$LINK_SEP" read -r label target || [ -n "$label" ]; do
         [ -n "$target" ] || continue
         whole="[$label]($target)"
@@ -428,16 +465,14 @@ entry_line() {
         case "$concept" in
             *://*) new="$whole" ;;
             *.md)
-                # A link inside an inline code span is SAMPLE TEXT, like a fenced
-                # one: an odd number of backticks before it and one after.
+                # A link inside an inline code span is SAMPLE TEXT, like a fenced one.
                 # NEW_REL's own link is rewritten even there: it may be the one that
                 # claimed this line, and an entry that never names its concept
                 # would orphan it.
-                ticks="${before//[!\`]/}"
                 if [ "$(moved_to "$concept" "$2" "$4")" = "$3" ]; then
                     new="[$label](${3##*/}$section)"
-                elif [ $((${#ticks} % 2)) -eq 1 ]; then
-                    case "$rest" in *'`'*) new="$whole" ;; esac
+                elif in_code_span "$before" "$whole" "$rest"; then
+                    new="$whole"
                 fi
                 ;;
             *) new="$whole" ;;
