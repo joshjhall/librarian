@@ -28,12 +28,11 @@ COMPOSE="$REPO_ROOT/.devcontainer/docker-compose.yml"
 test_suite "devcontainer build args match the repo-baseline tool pins"
 
 test_every_pin_has_an_equal_build_arg() {
-    local pins tool ver var got compared=0 problems=""
+    local pins tool ver var got problems=""
     pins="$(repo_baseline_tool_pins "$T")"
     while read -r tool ver; do
         [ -n "$tool" ] || continue
         case " $TOOLS_WITHOUT_BUILD_ARG " in *" $tool "*) continue ;; esac
-        compared=$((compared + 1))
         var="$(tool_version_var "$tool")"
         got="$(compose_build_arg "$COMPOSE" "$var")"
         [ "$got" = "$ver" ] || problems="$problems
@@ -41,10 +40,19 @@ test_every_pin_has_an_equal_build_arg() {
     done <<<"$pins"
     assert_equals "" "$problems" \
         "each pin has an equal build arg in .devcontainer/docker-compose.yml"
-    # Zero comparisons means the pin format stopped parsing, not agreement.
-    assert_true "[ $compared -gt 0 ]" "at least one pin was compared (got $compared)"
+}
+
+# A source that stops parsing drops its tools from the comparison above, which
+# would then pass on the rest.
+test_every_pin_source_parses() {
+    local src empty=""
+    for src in $TOOL_PIN_SOURCES; do
+        [ -n "$(tool_pins_in "$T" "$src")" ] || empty="$empty $src"
+    done
+    assert_equals "" "$empty" "every pin source yields at least one pin"
 }
 
 run_test test_every_pin_has_an_equal_build_arg "every overridable pin has an equal build arg"
+run_test test_every_pin_source_parses "every pin source still parses"
 
 generate_report

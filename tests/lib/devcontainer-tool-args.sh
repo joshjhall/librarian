@@ -14,17 +14,30 @@
 # shellcheck disable=SC2034 # read by the sourcing gates
 TOOLS_WITHOUT_BUILD_ARG="shellcheck bats ruff"
 
-# repo_baseline_tool_pins <templates-dir>: prints `tool version` for every
-# pinned tool the devcontainer could share: core/ + shell/ tools.versions, and
-# the python slice's ruff/uv required-version.
+# The files the pins come from, relative to the templates directory.
+TOOL_PIN_SOURCES="core/tools.versions shell/tools.versions python/ruff.toml.tmpl python/uv.toml.tmpl"
+
+# tool_pins_in <templates-dir> <source>: prints `tool version` for each pin in one
+# source, a tools.versions file or a `required-version` template (ruff, uv).
+tool_pins_in() {
+    local tool ver
+    case "$2" in
+        *.toml.tmpl)
+            tool="${2##*/}"
+            tool="${tool%.toml.tmpl}"
+            ver="$(command sed -n 's/^required-version = "==\(.*\)"$/\1/p' "$1/$2")"
+            [ -z "$ver" ] || command printf '%s %s\n' "$tool" "$ver"
+            ;;
+        *) command awk -F= '/^[a-z]/ { print $1 " " $2 }' "$1/$2" ;;
+    esac
+}
+
+# repo_baseline_tool_pins <templates-dir>: `tool version` for every pinned tool the
+# devcontainer could share.
 repo_baseline_tool_pins() {
-    local f t v
-    for f in "$1/core/tools.versions" "$1/shell/tools.versions"; do
-        command awk -F= '/^[a-z]/ { print $1 " " $2 }' "$f"
-    done
-    for t in ruff uv; do
-        v="$(command sed -n 's/^required-version = "==\(.*\)"$/\1/p' "$1/python/$t.toml.tmpl")"
-        [ -z "$v" ] || command printf '%s %s\n' "$t" "$v"
+    local src
+    for src in $TOOL_PIN_SOURCES; do
+        tool_pins_in "$1" "$src"
     done
 }
 

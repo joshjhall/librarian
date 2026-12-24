@@ -250,6 +250,19 @@ test_args_gate_ignores_environment() {
     assert_contains "$OUT" "build arg TYPOS_VERSION is not set" "and it reads as missing"
 }
 
+# One source at a time, with every other pin still equal to its build arg.
+test_args_gate_fails_when_a_source_stops_parsing() {
+    local sp src BUILD_ARGS="$ARGS_OK"
+    for src in core/tools.versions shell/tools.versions python/ruff.toml.tmpl python/uv.toml.tmpl; do
+        make_case sp "$LIB_OK" "$CORE_OK"
+        command printf '# reworded\n' >"$sp/plugins/dev-core/skills/repo-baseline/templates/$src"
+        RC=0
+        OUT="$(CONTAINERS_PINS_REPO_ROOT="$sp" bash "$ARGS_GATE" 2>&1)" || RC=$?
+        assert_equals "1" "$RC" "no pins in $src fails"
+        assert_contains "$OUT" "$src" "and the message names $src"
+    done
+}
+
 test_args_gate_passes_on_the_live_tree() {
     RC=0
     OUT="$(bash "$ARGS_GATE" 2>&1)" || RC=$?
@@ -286,6 +299,7 @@ run_test test_args_gate_passes_when_equal "args gate: equal -> 0"
 run_test test_args_gate_fails_on_a_different_value "args gate: different -> 1"
 run_test test_args_gate_fails_on_a_missing_arg "args gate: missing -> 1"
 run_test test_args_gate_ignores_environment "args gate: environment key -> 1"
+run_test test_args_gate_fails_when_a_source_stops_parsing "args gate: unparsed source -> 1"
 run_test test_args_gate_passes_on_the_live_tree "args gate: live tree -> 0"
 run_test test_live_tree_is_aligned_or_skips "live tree aligned or skipped"
 
