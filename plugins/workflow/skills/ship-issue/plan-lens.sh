@@ -182,23 +182,22 @@ estimate_for() {
     # holding a literal `\t` would stop matching its own row (#1639).
     AWK_WANT="$1" LC_ALL=C command awk -F'\t' '
         BEGIN { want = ENVIRON["AWK_WANT"] }
-        function post_rename(f,   ob, cb, inner, arrow, after) {
-            if (index(f, "=>") == 0) return f
-            ob = index(f, "{")
-            if (ob > 0) {
-                cb = index(f, "}")
-                if (cb > ob) {
-                    inner = substr(f, ob + 1, cb - ob - 1)
-                    arrow = index(inner, "=>")
-                    after = (arrow > 0) ? substr(inner, arrow + 2) : inner
-                    gsub(/^[ \t]+|[ \t]+$/, "", after)
-                    f = substr(f, 1, ob - 1) after substr(f, cb + 1)
-                    gsub(/\/\//, "/", f)
-                    return f
-                }
-            }
+        function post_rename(f,   arrow, before, after, ob, cb, side) {
             arrow = index(f, "=>")
+            if (arrow == 0) return f
+            before = substr(f, 1, arrow - 1)
             after = substr(f, arrow + 2)
+            # Braces are the rename form only when they enclose the arrow; a
+            # filename may hold its own (a{b}.py => c.py).
+            ob = match(before, /[{][^{}]*$/)
+            cb = index(after, "}")
+            if (ob > 0 && cb > 0) {
+                side = substr(after, 1, cb - 1)
+                gsub(/^[ \t]+|[ \t]+$/, "", side)
+                f = substr(before, 1, ob - 1) side substr(after, cb + 1)
+                gsub(/\/\//, "/", f)
+                return f
+            }
             gsub(/^[ \t]+|[ \t]+$/, "", after)
             return after
         }

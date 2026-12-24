@@ -279,6 +279,10 @@ def test_real_engine_projects_an_estimate(run_main, file_list, tmp_path):
         ("a/{x => y}/f.py", "a/y/f.py"),
         ("a/{x => }/f.py", "a/f.py"),
         ("a/{x => y", "y"),
+        ("a{b}.py => c.py", "c.py"),
+        ("a{b}.py => c{d}.py", "c{d}.py"),
+        ("a.py => {b}.py", "{b}.py"),
+        ("a{b}/{x => y}/f.py", "a{b}/y/f.py"),
     ],
 )
 def test_sidecar_path(field, expected):

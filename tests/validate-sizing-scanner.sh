@@ -436,6 +436,13 @@ test_renamed_file_keeps_its_growth_signal() {
     out="$SCAN_OUT"
     assert_contains "$out" "pushed it over" \
         "a brace-form rename resolves to its post-rename path (growth preserved)"
+
+    # Braces that belong to a filename are not the rename form.
+    command printf '600\t0\told{x}.py => %s\n' "$OVER_FILE" >"$numstat"
+    run_scan "$LIST" "$numstat"
+    assert_parity
+    assert_contains "$SCAN_OUT" "pushed it over" \
+        "a rename from a name holding braces resolves to its post-rename path"
 }
 
 # --- AC5: the OTHER decline reasons ------------------------------------------

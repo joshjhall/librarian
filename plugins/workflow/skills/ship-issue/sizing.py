@@ -238,17 +238,16 @@ def numstat_path(field: str) -> str:
     """
     if "=>" not in field:
         return field
-    start = field.find("{")
-    if start != -1:
-        end = field.find("}", start)
-        if end != -1:
-            inner = field[start + 1 : end]
-            after = inner.split("=>", 1)[1].strip() if "=>" in inner else inner
-            # An empty side means the segment was dropped entirely
-            # (`a/{x => }/f.py`), which collapses the duplicated separator.
-            joined = field[:start] + after + field[end + 1 :]
-            return joined.replace("//", "/")
-    return field.split("=>", 1)[1].strip()
+    before, after = field.split("=>", 1)
+    # Braces are the rename form only when they enclose the arrow; a filename may
+    # hold its own (`a{b}.py => c.py`, `a{b}/{x => y}/f.py`).
+    start = before.rfind("{")
+    if start > before.rfind("}") and "}" in after:
+        new, rest = after.split("}", 1)
+        # An empty side means the segment was dropped entirely
+        # (`a/{x => }/f.py`), which collapses the duplicated separator.
+        return (before[:start] + new.strip() + rest).replace("//", "/")
+    return after.strip()
 
 
 def read_numstat(path: str) -> dict[str, int]:

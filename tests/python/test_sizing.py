@@ -22,7 +22,15 @@ COHESIVE = "single cohesive unit — no internal seam to cut"
 @pytest.fixture(autouse=True)
 def default_environment(monkeypatch):
     """Drop every knob a caller's shell could carry into the scanner."""
-    prefixes = ("REVIEW_", "MEMORY_", "AGENT_", "SKILL_", "DOC_", "CLAUDE_MD_")
+    prefixes = (
+        "REVIEW_",
+        "MEMORY_",
+        "AGENT_",
+        "SKILL_",
+        "DOC_",
+        "CLAUDE_MD_",
+        "COMPANION_",
+    )
     for name in list(os.environ):
         if name.startswith(prefixes):
             monkeypatch.delenv(name)
@@ -207,7 +215,10 @@ def test_cohesive_limit_is_configurable(monkeypatch, limit, expected):
         ("a/{ => y}/f.py", "a/y/f.py"),
         ("{x => y}/f.py", "y/f.py"),
         ("a/{x => y", "y"),
-        ("a{b}.py => c.py", "ab.py => c.py"),
+        ("a{b}.py => c.py", "c.py"),
+        ("a{b}.py => c{d}.py", "c{d}.py"),
+        ("a.py => {b}.py", "{b}.py"),
+        ("a{b}/{x => y}/f.py", "a{b}/y/f.py"),
     ],
 )
 def test_numstat_path(field, expected):

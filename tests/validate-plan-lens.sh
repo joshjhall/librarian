@@ -600,7 +600,7 @@ test_plan_lens_high_band_on_already_over() {
 # The sidecar's SECOND rename shape. git prints a rename either as
 # `old.py => new.py` (whole path) or `a/{x => y}/f.py` (one segment), and the
 # brace branch is a separate code path in both impls — python slices around
-# index("{")/index("}"), awk does the same by hand. Only the whole-path form was
+# the brace pair, awk does the same by hand. Only the whole-path form was
 # fixtured, so a broken brace branch silently read the estimate as 0 and the file
 # could never be raised, which is the case the lens most wants to see.
 # validate-sizing-scanner.sh fixtures this shape for the review lens; the plan
@@ -618,6 +618,13 @@ test_plan_lens_brace_rename_shape() {
     assert_plan_parity
     assert_contains "$PLAN_OUT" "size-headroom" \
         "a {old => new} segment rename resolves to its post-rename path and keeps its estimate"
+
+    # Braces that belong to a filename are not the rename form.
+    command printf '200\t0\told{x}.py => %s\n' "$NEAR_FILE" >"$est"
+    run_plan "$PLAN_LIST" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "size-headroom" \
+        "a rename from a name holding braces resolves to its post-rename path"
 }
 
 run_test test_plan_lens_headroom_fires_on_projection "#756 AC2: an under-budget file whose projection crosses emits size-headroom"
