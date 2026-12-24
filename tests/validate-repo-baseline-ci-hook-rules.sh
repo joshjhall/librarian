@@ -307,6 +307,10 @@ fixture scope-check-after-a-redirect ""
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt 2>\&1 --check/'
 
+fixture scope-separator-in-quotes ""
+hook taplo '/stage_fixed/d'
+hook taplo 's/fmt/fmt -o "a|b" --check/'
+
 fixture scope-rewrite-before-a-pipe "$SCOPE"
 hook taplo '/stage_fixed/d'
 hook taplo 's/^      run: (.*)/      run: \1 | tee --check/'
@@ -582,6 +586,11 @@ fires;${{ !github.event.pull_request.draft }}
 fires;github.event.pull_request.draft == false
 fires;github.event.pull_request == null
 ;github.event.pull_request != null
+fires;github.event.pull_request.number == 0
+fires;github.event.pull_request.title == ''
+fires;null == github.event.pull_request
+fires;github.event.pull_request.number <= 0
+;github.event.pull_request.number > 0
 ;github.event.pull_request.head.repo.full_name == github.repository
 CASES
 
@@ -664,6 +673,11 @@ done <<'CASES'
 fires|only: [main, merge_requests]
 fires|only:\n    refs:\n      - merge_requests\n      - main
 |only:\n    refs: [merge_requests]\n    changes: [src/*]
+|only: {refs: [merge_requests], changes: [src/*]}
+fires|only: {refs: [main, merge_requests]}
+|only: {refs: merge_requests}
+fires|only: {changes: [merge_requests]}
+|rules:\n    - if: $X\n      variables:\n        BASE_SHA: main
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - if: $CI_COMMIT_BRANCH
 fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when: always
 |rules:\n    - if: $CI_COMMIT_TAG\n      when: never\n    - if: $CI_MERGE_REQUEST_IID

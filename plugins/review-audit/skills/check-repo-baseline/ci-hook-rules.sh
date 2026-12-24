@@ -161,6 +161,8 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
         function rewrites(line, rx,    n, i, part) {
             line = unsaid(line)
             gsub(/[0-9&]?>(&[0-9]| *[^ ;&|]+)/, "", line)
+            # A separator in a quoted word parts nothing. With a space, it may be a command.
+            gsub(/"[^" ]*"|\047[^\047 ]*\047/, "x", line)
             n = split(line, part, /[;&|]+/)
             for (i = 1; i <= n; i++)
                 if (part[i] ~ rx && part[i] !~ /--(check|diff|dry-run)([ =;&|)]|$)/) return 1
@@ -426,7 +428,7 @@ EOT
                 m = split(either[i], both, /&&/)
                 for (k = 1; k <= m; k++)
                     if (both[k] ~ /(pull|merge)_request|merge_group|CI_MERGE_REQUEST_/ &&
-                        both[k] !~ /!= *([^n"\047 ]|n[^u]|["\047][^"\047])|== *(null|false|0([^0-9]|$)|""|\047\047)|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)/) found = 1
+                        both[k] !~ /!= *([^n"\047 ]|n[^u]|["\047][^"\047])|== *(null|false|0([^0-9]|$)|""|\047\047)|(null|false|""|\047\047|(^|[^0-9])0) *==|<|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)/) found = 1
                 if (!found) return 0
             }
             return n > 0
@@ -445,10 +447,12 @@ EOT
             starts[name, way] = substr(starts[name, way] " " text, 1, 2000)
         }
         # Note a GitHub `if`, a GitLab `rules` item or an `only` ref.
-        function read_start(name, inner,    n, i, part, way) {
+        function read_start(name, inner, value,    n, i, part, way) {
             if (inner == "if") { start(name, inner, value); return }
             if (inner ~ /^only(\/refs)?(\/[0-9]+)?$/) {
                 n = 1
+                if (index(value, "{") == 1) value = match(value, /refs: *(\[[^]]*|[^,}]*)/) ? substr(value, RSTART + 5, RLENGTH - 5) : ""
+                sub(/^ +/, "", value)
                 part[1] = value
                 if (value ~ /^\[/) n = split(value, part, "[][,\"\047 ]+")
                 for (i = 1; i <= n; i++) if (part[i] != "") start(name, "only " part[i], part[i])
@@ -498,7 +502,7 @@ EOT
             if (head == "needs") needs[name] = 1
             if (inner == "if" && tolower(value) ~ /always *[(] *[)]/) always[name] = 1
             if (tolower(value) ~ /needs[^ ]*result|tojson *[(] *needs *[)]/) result[name] = 1
-            read_start(name, inner)
+            read_start(name, inner, value)
             # A condition says whether something runs, not which range it scans.
             choice = (inner ~ /(^|\/)if$/ || head == "rules" || head == "only") ? "" : value
             gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|"\047]([^;&|"\047]|"[^"]*"|\047[^\047]*\047)*|$)/, " ", choice)

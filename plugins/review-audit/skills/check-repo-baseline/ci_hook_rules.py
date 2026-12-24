@@ -225,6 +225,7 @@ _SCRIPT = re.compile(
     r"|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash))"
     r""" +["']?([.]/)?([A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs))(?![A-Za-z0-9_./-])"""
 )
+_WORD = re.compile(""""[^" ]*"|'[^' ]*'""")
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
 STAGES = "pre-commit commit-msg pre-push".split()
@@ -282,6 +283,13 @@ def invokes(line: str, pattern: str) -> bool:
     return bool(re.search(f"(^|[ ;&|({{])({pattern})([@ ;&|)]|$)", line))
 
 
+def commands(line: str) -> list[str]:
+    """The commands of LINE, with no message, redirect or quoted word: a separator in
+    one parts nothing. A quoted text with a space may be a command, so it stays."""
+    line = _WORD.sub("x", _REDIRECT.sub("", _PRINTS.sub(" ", line)))
+    return re.split("[;&|]+", line)
+
+
 def scan_entries(inp: Inputs, emit: Emit) -> None:
     rows = [(n, _NAMED.sub(r"\1=", path), v) for n, path, v in flatten(inp.hooks)]
     attrs = attributes(rows)
@@ -331,7 +339,7 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
             fixes = tool.fix and any(
                 re.search(tool.fix, part) and not _CHECK_ONLY.search(part)
                 for ln in lines
-                for part in re.split("[;&|]+", _REDIRECT.sub("", _PRINTS.sub(" ", ln)))
+                for part in commands(ln)
             )
             if fixes and not restage:
                 note(unstaged, tool)
@@ -502,10 +510,12 @@ _REQUEST = re.compile("(pull|merge)_request|merge_group|CI_MERGE_REQUEST_")
 # null, a negation, or a push named beside the request. `!= null` asks for one.
 _NO_REQUEST = re.compile(
     """!= *([^n"' ]|n[^u]|["'][^"'])|== *(null|false|0([^0-9]|$)|""|'')"""
+    """|(null|false|""|''|(^|[^0-9])0) *==|<"""
     "|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)"
 )
 _GROUP = re.compile("[(][^()]*[)]")
 _ONLY_REF = re.compile("^only(/refs)?(/[0-9]+)?$")
+_FLOW_REFS = re.compile(r"refs: *(\[[^]]*|[^,}]*)")
 _NEVER = re.compile("""when: *["']?never""")
 # Matched in lower case: GitHub reads function names in any.
 _NEEDS_RESULT = re.compile(r"needs[^ ]*result|tojson *[(] *needs *[)]")
@@ -572,6 +582,8 @@ def read_start(job: Job, inner: str, value: str) -> None:
     if inner == "if":
         job.start(inner, value)
     elif _ONLY_REF.match(inner):
+        if value[:1] == "{":
+            value = m.group(1) if (m := _FLOW_REFS.search(value)) else ""
         refs = re.split("[][,\"' ]+", value) if value[:1] == "[" else [value]
         for ref in filter(None, refs):
             job.start("only " + ref, ref)
