@@ -478,6 +478,11 @@ test_a_section_link_follows_its_concept() {
         $'golem/index.md\t- [more](t.md#x) - h\\n- [t](t.md)\nMEMORY.md\t- [part](/golem/t.md#x) - p' \
         "file:t.md = golem"
     assert_no_index_defects
+    # A `#` inside a file name is part of the path, in both runtimes.
+    assert_bundle_moves \
+        $'o.md\t[P](a#b.md) [s](a#b.md#x) [K](k#v.md#x)\na#b.md\t[K](k#v.md) [s](k#v.md#x)\nk#v.md\tk' \
+        $'o.md\t[P](golem/a#b.md) [s](golem/a#b.md#x) [K](k#v.md#x)\ngolem/a#b.md\t[K](../k#v.md) [s](../k#v.md#x)' \
+        "file:a#b.md = golem"
 }
 
 test_a_moved_concept_keeps_its_links_to_files_that_stay() {
