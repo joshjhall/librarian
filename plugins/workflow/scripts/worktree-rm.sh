@@ -476,6 +476,25 @@ EOF
     return 0
 }
 
+# worktree_holding_branch <porcelain> <branch> — echo the path of the worktree
+# that has <branch> checked out, or nothing. The reverse lookup of
+# resolve_worktree_branch, parsed the same way.
+worktree_holding_branch() {
+    local porcelain="$1" want="$2" line path=""
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*) path="${line#worktree }" ;;
+            "branch refs/heads/$want")
+                command printf '%s\n' "$path"
+                return 0
+                ;;
+        esac
+    done <<EOF
+$porcelain
+EOF
+    return 0
+}
+
 root="$(repo_root)"
 cd "$root"
 if [ "$wt_mode" = "issue" ]; then
@@ -510,6 +529,25 @@ fi
 # saw it gone. One capture, both answers.
 if [ "$wt_mode" = "name" ] && [ "$listed" -eq 1 ]; then
     br="$(resolve_worktree_branch "$wt_list" "$root/$wt")"
+fi
+
+# A bare repo's worktree can sit where these scripts do not look: before #1585 the
+# root was the parent, so a hand-made one is at <parent>/.worktrees/issue-N (#1595).
+# Teardown would kill the session and drop the scratch dirs, then die on git's
+# "cannot delete branch ... used by worktree". Refuse here instead, while nothing
+# has changed. Only for a root with no .git entry: an ordinary checkout keeps its
+# behaviour. The root itself is excluded because git cannot move a main worktree.
+if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; then
+    elsewhere="$(worktree_holding_branch "$wt_list" "$br")"
+    if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ] && [ -e "$elsewhere" ]; then
+        {
+            command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
+            command echo "  Nothing was removed. Move the worktree there, then re-run:"
+            command printf '    mkdir -p %q\n' "$root/$GOLEM_WORKTREE_DIR"
+            command printf '    git -C %q worktree move %q %q\n' "$root" "$elsewhere" "$root/$wt"
+        } >&2
+        exit 1
+    fi
 fi
 
 # CHECK BEFORE MUTATING (#813). A failing `git worktree remove` DEREGISTERS the

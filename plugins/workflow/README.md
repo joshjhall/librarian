@@ -151,8 +151,9 @@ session name or scratch directory. A bare repo named by a `.git` file beside it
 With git's `safe.bareRepository=explicit`, `worktree-new.sh` and `worktree-rm.sh`
 stop with git's own error on a plain bare repo, before they change anything.
 
-Before #1585 the root was the parent, `srv`. The scripts do not find a worktree
-you placed there by hand, so move it once:
+Before #1585 the root was the parent, `srv`. The scripts do not use a worktree
+you placed there by hand. `worktree-rm.sh` refuses to tear it down, removes
+nothing, and prints the commands that move it (#1595). Move it once:
 
 ```bash
 mkdir -p /srv/a.git/.worktrees

@@ -173,3 +173,82 @@ test_bare_migration_recipe() {
     assert_contains "$RUN_OUT" "removed" "it removes it"
     assert_true "[ ! -e '$srv/a.git/.worktrees/issue-8' ]" "the moved worktree is gone"
 }
+
+# _bare_teardown_case <outer|alone> — issue #1595's acceptance for one layout. The
+# sandbox puts srv/ inside a checkout (outer); `alone` deletes that checkout's .git,
+# so git run from srv/ finds no repo at all.
+_bare_teardown_case() {
+    local layout="$1" srv seed wt key stat st head
+    _bare_pair srv || return 1
+    seed="${srv%/srv}"
+    plant_tmux_stub "$srv"
+    if [ "$layout" = outer ]; then
+        _bare_git -C "$seed" worktree add -q "$seed/.worktrees/issue-9" -b feature/issue-9
+        assert_true "[ -e '$seed/.worktrees/issue-9/.git' ]" "$layout control: the outer repo has its own issue-9"
+        command mkdir -p "$seed/.worktrees/.status"
+        command printf '{}\n' >"$seed/.worktrees/.status/golem-9.json"
+    else
+        command rm -rf "$seed/.git"
+        assert_equals "" "$(cd "$srv" && command git rev-parse --git-dir 2>/dev/null)" \
+            "$layout control: srv is in no repo"
+    fi
+    _bare_run "$srv" a.git "$WT_NEW" 9
+    assert_exit 0 "$RUN_RC" "$layout: worktree-new works"
+    wt="$srv/a.git/.worktrees/issue-9"
+    stat="$srv/a.git/.worktrees/.status"
+    key="$srv/.cache/librarian-review/$(_bare_eval "$srv/a.git" golem_repo_id)"
+    command mkdir -p "$stat" "$key/golem-9" "$key/solo-9"
+    command printf '{}\n' >"$stat/golem-9.json"
+    command printf '{}\n' >"$stat/golem-9.work.jsonl"
+
+    command printf 'work\n' >"$wt/uncommitted.txt"
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 1 "$RUN_RC" "$layout: a dirty worktree is refused"
+    assert_contains "$RUN_OUT" "has uncommitted changes" "$layout: the refusal says why"
+    for st in "$wt/uncommitted.txt" "$stat/golem-9.json" "$key/golem-9"; do
+        assert_true "[ -e '$st' ]" "$layout: the refusal keeps ${st##*/}"
+    done
+    command rm -f "$wt/uncommitted.txt"
+
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 0 "$RUN_RC" "$layout: teardown succeeds"
+    for st in "$wt" "$stat/golem-9.json" "$stat/golem-9.work.jsonl" "$key/golem-9" "$key/solo-9"; do
+        assert_true "[ ! -e '$st' ]" "$layout: teardown removes ${st##*/}"
+    done
+    head="$(command git -C "$srv/a.git" branch --list feature/issue-9)"
+    assert_equals "" "$head" "$layout: teardown deletes the branch"
+    if [ "$layout" = outer ]; then
+        assert_true "[ -e '$seed/.worktrees/issue-9/.git' ]" "the outer repo's worktree survives"
+        assert_true "[ -e '$seed/.worktrees/.status/golem-9.json' ]" "the outer repo's status file survives"
+        head="$(command git -C "$seed" branch --list feature/issue-9)"
+        assert_contains "$head" "feature/issue-9" "the outer repo's branch survives"
+    fi
+}
+
+test_bare_teardown_with_no_enclosing_repo() { _bare_teardown_case alone; }
+test_bare_teardown_inside_another_checkout() { _bare_teardown_case outer; }
+
+# A worktree placed beside the bare repo by hand: refused whole, and the printed
+# commands really fix it.
+test_bare_misplaced_worktree_is_refused_with_the_move() {
+    local srv key recipe
+    _bare_pair srv || return 1
+    plant_tmux_stub "$srv"
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/.worktrees/issue-9" -b feature/issue-9
+    key="$srv/.cache/librarian-review/$(_bare_eval "$srv/a.git" golem_repo_id)"
+    command mkdir -p "$key/golem-9"
+    command rm -f "$srv/tmux.log"
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 1 "$RUN_RC" "the teardown is refused"
+    assert_contains "$RUN_OUT" "is checked out at $srv/.worktrees/issue-9" "it names the worktree"
+    assert_contains "$RUN_OUT" "Nothing was removed" "it says nothing changed"
+    assert_true "[ -e '$srv/.worktrees/issue-9/.git' ]" "the worktree survives"
+    assert_true "[ -d '$key/golem-9' ]" "the scratch dir survives"
+    assert_not_contains "$(command cat "$srv/tmux.log" 2>/dev/null || true)" "kill-session" "no session is killed"
+
+    recipe="$(command grep -E '^    (mkdir|git) ' <<<"$RUN_OUT")"
+    _bare_eval "$srv" "$recipe" >/dev/null
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 0 "$RUN_RC" "after the printed commands, teardown succeeds"
+    assert_true "[ ! -e '$srv/a.git/.worktrees/issue-9' ]" "and the worktree is gone"
+}
