@@ -704,3 +704,24 @@ test_emit_existing_rejected_elsewhere() {
     assert_equals "2" "$rc" "A trailing extra arg exits 2 rather than being ignored"
     assert_contains "$out" "unexpected argument" "...with a message naming it"
 }
+
+# The blind-watch row (#1671) is about the watch, not a golem: priming must not
+# swallow it, a standing one is still deduped, and the summary does not count it.
+test_blind_row_is_never_swallowed_or_counted() {
+    local out
+    out="$(
+        source "$GATE_WATCH"
+        blind="$(_blind_row)"
+        emit_transitions "$blind"$'\n'"golem-7"$'\t'"plan gate" 1
+        command printf '[poll2]'
+        emit_transitions "$blind" 0
+        command printf '[poll3]'
+        liveness_summary "$blind"
+        command printf '[poll4]'
+        liveness_summary "$blind"$'\n'"golem-7"$'\t'"alive, working"
+    )"
+    assert_contains "${out%%"[poll2]"*}" "cannot list golem sessions" "priming still prints the blind row"
+    assert_not_contains "$out" "golem-7"$'\t' "control: priming stays silent for a golem"
+    assert_contains "$out" "[poll2][poll3][poll4]" "a standing blind row is deduped and makes no summary alone"
+    assert_contains "$out" "1 alive, 0 idle, 0 stalled, 0 gated, 0 died (1 golems)" "the summary counts only golems"
+}

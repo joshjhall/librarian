@@ -327,6 +327,8 @@ test_owner_panes_unresolvable_session_reported() {
     assert_equals "0" "$rc" "panes_snapshot exits 0 with an unresolvable session"
     assert_contains "$out" "golem-5" "The unresolvable golem is named, not skipped"
     assert_contains "$out" "tmux session unresolvable" "The row says why its gate is unknown"
+    # In a repo: with no root at all the gate is kept instead (#1671).
+    /usr/bin/env -uGIT_DIR -uGIT_INDEX_FILE -uGIT_WORK_TREE -uGIT_COMMON_DIR git init -q "$tmp"
     rc=0
     (
         cd "$tmp" || exit 9
@@ -541,9 +543,9 @@ test_bare_repo_keys_exclude_the_parent() {
 # AC2, no resolvable local key: from a cwd that is no git repo, golem_repo_id
 # fails, feed_snapshot prints every repo'd line qualified, and _local_repo_keys
 # is empty — no qualified id is provably ours, so each is surfaced (fail toward
-# surfacing) while a bare ghost is still dropped by the trace probe. The CLI
-# cannot reach this (with no root it resolves no feed at all), so the function
-# is called on an explicit feed path from the sourced script.
+# surfacing). A bare gate is surfaced too: no trace can be looked up without a
+# root, so finding none proves nothing. A --stream reaches this when its repo root
+# stops resolving mid-run (#1671); here the function is called directly.
 test_no_local_key_surfaces_qualified_gate() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (feed_snapshot no-ops without jq)"
@@ -558,7 +560,7 @@ test_no_local_key_surfaces_qualified_gate() {
     ts="$(command date -u +%FT%TZ)"
     {
         command printf '{"ts":"%s","golem":"golem-3","repo":"repoX-9","event":"gate","message":"keyless gate"}\n' "$ts"
-        command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"bare ghost"}\n' "$ts"
+        command printf '{"ts":"%s","golem":"golem-8","event":"gate","message":"bare gate"}\n' "$ts"
     } >"$tmp/feed.jsonl"
     _gw_qual_stub_bin "$tmp/stub-bin"
     QUAL_RC=0
@@ -574,8 +576,8 @@ test_no_local_key_surfaces_qualified_gate() {
     assert_equals "0" "$QUAL_RC" "no local key resolves outside a git repo, and the live snapshot runs"
     assert_contains "$QUAL_OUT" "golem-3@repoX-9"$'\t'"keyless gate" \
         "with no resolvable local key a qualified gate is surfaced, not ghost-dropped (#1538)"
-    assert_not_contains "$QUAL_OUT" "golem-8" \
-        "a bare gate with no trace is still dropped as a ghost (#446)"
+    assert_contains "$QUAL_OUT" "golem-8" \
+        "a bare gate whose traces cannot be looked up is kept, not dropped as a ghost (#1671)"
 }
 
 # Path (c) of _local_repo_keys (#1544): golem_repo_id resolves but the

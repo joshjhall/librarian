@@ -320,6 +320,16 @@ DIED_MSG_PREFIX="⚠ died — API error"
 # be derived (#1357): its gate state is unknown, so say so instead of omitting it.
 UNRESOLVED_SESS_MSG="tmux session unresolvable — gate state unknown (repo root?)"
 
+# The row a sweep emits when it could not look (#1671): silence on stdout reads as
+# "nothing waiting". Its id is the watch's own, not a golem's, so the ownership
+# filter passes it verbatim, emit_transitions prints it even while priming, and
+# liveness_summary does not count it.
+WATCH_ID="gate-watch"
+BLIND_MSG="cannot list golem sessions (repo root unresolvable; was the start directory deleted?) — gates are NOT being reported"
+_blind_row() {
+    command printf '%s\t%s\n' "$WATCH_ID" "$BLIND_MSG"
+}
+
 # Resolve the MAIN checkout's status dir (the feed lives there even when invoked
 # from a worktree). repo_root (from config.sh) is bare-repo-safe.
 resolve_status_dir() {
@@ -453,6 +463,9 @@ golem_has_live_trace() {
         tmux has-session -t "=$tsess" 2>/dev/null; then
         return 0
     fi
+    # With no root none of the probes below can find a trace, so finding none proves
+    # nothing: keep the gate (#1671).
+    root="$(repo_root 2>/dev/null)" || return 0
     status_dir="$(resolve_status_dir 2>/dev/null || true)"
     # 2. Status-cache file keyed by the full golem id (`golem-N.json`) — the real
     #    cache naming, and the trace a headless/container golem carries with no
@@ -471,8 +484,7 @@ golem_has_live_trace() {
     if [ -n "$status_dir" ]; then
         [ -e "$status_dir/issue-$n.json" ] && return 0
     fi
-    root="$(repo_root 2>/dev/null || true)"
-    if [ -n "$root" ] && [ -d "$root/$GOLEM_WORKTREE_DIR/issue-$n" ]; then
+    if [ -d "$root/$GOLEM_WORKTREE_DIR/issue-$n" ]; then
         return 0
     fi
     return 1
@@ -544,6 +556,14 @@ feed_snapshot_live() {
                 command printf '%s\t%s\n' "$g" "$msg"
             fi
         done
+}
+
+# stream_feed_snapshot <feed> — what each --stream poll emits: the live feed gates in
+# view, plus the blind row when the root no longer resolves. The feed may then be
+# gone with the repo, and an unreadable feed otherwise reads as "no gates" (#1671).
+stream_feed_snapshot() {
+    repo_root >/dev/null 2>&1 || _blind_row
+    [ -z "$1" ] || feed_snapshot_live "$1" | owner_scope
 }
 
 # --- portable string→string map (bash 3.2 has no `declare -A`) --------------
@@ -618,7 +638,9 @@ emit_transitions() {
         prev="$(_map_get "$LAST_EMIT" "$golem")"
         if [ "$prev" != "$key" ]; then
             LAST_EMIT="$(_map_set "$LAST_EMIT" "$golem" "$key")"
-            [ "$prime" = "1" ] || command printf '%s\t%s\n' "$golem" "$msg"
+            if [ "$prime" != "1" ] || [ "$golem" = "$WATCH_ID" ]; then
+                command printf '%s\t%s\n' "$golem" "$msg"
+            fi
         fi
     done <<<"$snapshot"
     # Forget golems no longer gated, so a future re-gate is a fresh transition:
@@ -725,7 +747,10 @@ owner_scope() {
 panes_snapshot() {
     command -v tmux >/dev/null 2>&1 || return 0
     local sessions sess tsess pane root
-    sessions="$(owner_sessions)"
+    if ! sessions="$(owner_sessions)"; then
+        _blind_row
+        return 0
+    fi
     [ -z "$sessions" ] && return 0
     # Empty root just disables the #1203 activity gate (fail open to the alert).
     root="$(repo_root 2>/dev/null || true)"
@@ -1033,23 +1058,26 @@ _fmt_age() {
 # sweep covers headless/container golems with no TTY). A golem currently at a
 # fresh feed gate is reported as gated rather than stalled. Golems with no
 # detectable activity proxy at all are skipped (nothing to assert about them).
-# No-op (success) when the status dir is unresolved.
+# With no repo root it can judge nothing, and says so in one row (#1671).
 liveness_snapshot() {
     local status_dir="$1" feed="$2"
-    local root
-    root="$(repo_root 2>/dev/null || true)"
-    [ -z "$root" ] && return 0
+    local root sessions=""
+    if ! root="$(repo_root 2>/dev/null)"; then
+        _blind_row
+        return 0
+    fi
 
     # Set of golem numbers to consider: union of live sessions + cache files.
     # Space-delimited string set (dedup on insert) — bash 3.2 has no associative
     # arrays; keys are bare integers so a space-delimited set is exact and cheap.
     local golems=" " sess n f
     if command -v tmux >/dev/null 2>&1; then
+        sessions="$(owner_sessions)" || _blind_row
         while IFS= read -r sess; do
             [ -z "$sess" ] && continue
             n="${sess#golem-}"
             _set_has "$golems" "$n" || golems="${golems}${n} "
-        done < <(owner_sessions)
+        done <<<"$sessions"
     fi
     if [ -n "$status_dir" ] && [ -d "$status_dir" ]; then
         for f in "$status_dir"/golem-*.json "$status_dir"/issue-*.json; do
@@ -1304,6 +1332,7 @@ liveness_summary() {
     local alive=0 idle=0 stalled=0 gated=0 died=0 total=0
     while IFS=$'\t' read -r golem msg; do
         [ -z "$golem" ] && continue
+        [ "$golem" = "$WATCH_ID" ] && continue
         total=$((total + 1))
         case "$msg" in
             *"died — API error"*) died=$((died + 1)) ;;
@@ -1380,6 +1409,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
         exit 2
     fi
 
+    case "$mode" in --stream*) golem_enter_root ;; esac
     status_dir="$(resolve_status_dir || true)"
     feed="${status_dir:+$status_dir/feed.jsonl}"
     # On a git too old to name the root, every mode would otherwise print nothing,
@@ -1405,10 +1435,10 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             # only genuine transitions thereafter. feed_snapshot_live
             # applies the #446 ghost filter so a torn-down golem never streams as a
             # fresh transition.
-            [ -n "$feed" ] && emit_transitions "$(feed_snapshot_live "$feed" | owner_scope)" "$prime"
+            emit_transitions "$(stream_feed_snapshot "$feed")" "$prime"
             while :; do
                 "$SLEEP" "$interval"
-                [ -n "$feed" ] && emit_transitions "$(feed_snapshot_live "$feed" | owner_scope)" 0
+                emit_transitions "$(stream_feed_snapshot "$feed")" 0
             done
             ;;
         --stream-panes)

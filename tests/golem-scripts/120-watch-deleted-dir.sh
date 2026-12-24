@@ -1,0 +1,142 @@
+# shellcheck shell=bash
+# The long-running golem watches when their start directory disappears (#1671).
+#
+# git answers nothing in a deleted cwd, so a watch started from a golem's worktree
+# listed no sessions after that worktree's teardown, and reported an empty fleet.
+#
+# Sourced by tests/validate-golem-scripts.sh, which defines the path consts and
+# sources tests/lib/golem-sandbox.sh BEFORE this file.
+
+# _ddw_run <start|repo> <script> [args...] — run a watch from worktree issue-8 for
+# two sweeps. Between them the stub `sleep` deletes that worktree (start) or the
+# whole repo, and gives golem-7 something new to report: a feed gate, and the pane
+# in $DDW_PANE2. Stubs live outside the repo. Sets DDW_OUT to STDOUT alone, with
+# `[poll2]` between the sweeps.
+_ddw_run() {
+    local what="$1" script="$2" sb stub gone
+    shift 2
+    new_sandbox sb
+    sb="$(cd "$sb" && command pwd -P)"
+    stub="$(command mktemp -d "$WORKDIR/ddw.XXXXXX")" || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" worktree add -q "$sb/.worktrees/issue-7" -b feature/issue-7 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" worktree add -q "$sb/.worktrees/issue-8" -b feature/issue-8 2>/dev/null
+    # Past planning, so golem-7's plan-mode footer is drift.
+    command mkdir -p "$sb/.worktrees/issue-7/.claude/memory/tmp"
+    command printf '{"phase":"implement"}\n' >"$sb/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
+    gone="$sb/.worktrees/issue-8"
+    [ "$what" = start ] || gone="$sb"
+    command printf '%s\n' "$DDW_PANE1" >"$stub/pane"
+    command printf '%s\n' "$DDW_PANE2" >"$stub/pane2"
+    command cat >"$stub/tmux" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+    ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
+    has-session) case "\$*" in *'$(sb_session "$sb" 7)'*) exit 0 ;; *) exit 1 ;; esac ;;
+    capture-pane) command cat "$stub/pane" ;;
+    show-options) exit 1 ;;
+esac
+exit 0
+EOF
+    command cat >"$stub/sleep" <<EOF
+#!/usr/bin/env bash
+if [ -e "$stub/slept" ]; then
+    kill -TERM "\$PPID"
+    exit 0
+fi
+: >"$stub/slept"
+command rm -rf "$gone"
+command mv "$stub/pane2" "$stub/pane"
+if [ -d "$sb/.worktrees/.status" ]; then
+    printf '{"ts":"%s","golem":"golem-7","event":"gate","message":"new feed gate"}\n' \
+        "\$(date -u +%FT%TZ)" >>"$sb/.worktrees/.status/feed.jsonl"
+fi
+printf '[poll2]\n'
+EOF
+    command chmod +x "$stub/tmux" "$stub/sleep"
+    # bounded_run is only the backstop: the stub sleep ends the watch. It stays outside
+    # the stubbed PATH because its own watchdog sleeps too.
+    DDW_OUT="$(cd "$sb/.worktrees/issue-8" && . "$REPO_ROOT/bin/bounded-run.sh" &&
+        bounded_run 30 /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGOLEM_ORCHESTRATOR -uCLAUDE_CODE_SESSION_ID \
+            HOME="$stub" PATH="$stub:$PATH" TMUX= GOLEM_PLUGIN_PROBE="$stub/no-plugin-probe" \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status GOLEM_BASE_REF=HEAD \
+            "$REAL_BASH" "$SCRIPTS/$script" "$@" 2>/dev/null || true)"
+    assert_contains "$DDW_OUT" "[poll2]" "$what: $script $*: control: it reached the second sweep"
+    assert_true "[ ! -e '$gone' ]" "$what: $script $*: control: the directory is gone"
+}
+
+# The watches, one per line: script and arguments, then what the second sweep must
+# say about golem-7 when only the start directory is gone. (A checkpoint sweep that
+# still sees the same fleet collapses to one "no change" line.)
+_DDW_TABLE='golem-mode-check.sh --watch --interval 1|golem-7 — DRIFT
+golem-gate-watch.sh --stream|new feed gate
+golem-gate-watch.sh --stream-panes|plan gate
+golem-gate-watch.sh --stream-liveness|golem-7
+golem-status.sh --watch --interval 1|golem-7
+golem-status.sh --checkpoint --watch --interval 1|no change since'
+
+# _ddw_each <start|repo> <check-fn> — run every row, passing the second sweep's
+# stdout, the expected text and a label to <check-fn>.
+_ddw_each() {
+    local row cmd DDW_OUT DDW_PANE1 DDW_PANE2
+    while IFS= read -r row <&3; do
+        cmd="${row%%|*}"
+        DDW_PANE1='esc to interrupt'
+        case "$cmd" in
+            *mode-check*) DDW_PANE2="$(command printf '> \n  \342\217\270 plan mode on (shift+tab to cycle)')" ;;
+            *) DDW_PANE2='Would you like to proceed?' ;;
+        esac
+        # shellcheck disable=SC2086 # a script name plus its arguments
+        _ddw_run "$1" $cmd
+        "$2" "${DDW_OUT#*"[poll2]"}" "${row#*|}" "$cmd"
+    done 3<<<"$_DDW_TABLE"
+}
+
+_ddw_still_sees() {
+    assert_contains "$1" "$2" "$3: the next sweep still sees golem-7"
+    assert_not_contains "$1" "cannot list" "$3: and does not call itself blind"
+}
+
+_ddw_says_blind() {
+    assert_contains "$(command tr '[:upper:]' '[:lower:]' <<<"$1")" "cannot list golem sessions" \
+        "$3: stdout says it could not look"
+    assert_not_contains "$1" "No live golem" "$3: it does not claim there are no sessions"
+    assert_not_contains "$1" "No active golems" "$3: it does not claim an empty fleet"
+}
+
+test_watch_survives_its_start_dir() { _ddw_each start _ddw_still_sees; }
+test_watch_says_when_the_repo_is_gone() { _ddw_each repo _ddw_says_blind; }
+
+# In a submodule the root is the superproject, whose sessions and keys are not this
+# repo's, so moving there would change what the watch sees.
+test_enter_root_moves_only_within_the_same_repo() {
+    local sb sub out
+    new_sandbox sb
+    sb="$(cd "$sb" && command pwd -P)"
+    command mkdir -p "$sb/deep"
+    out="$(cd "$sb/deep" && . "$CONFIG" && golem_enter_root && command pwd -P)"
+    assert_equals "$sb" "$out" "a subdirectory moves to the root"
+    new_sandbox sub
+    if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c protocol.file.allow=always \
+        submodule add -q "$sub" mod 2>/dev/null; then
+        skip_test "git submodule add unavailable: the submodule half did not run"
+        return
+    fi
+    out="$(cd "$sb/mod" && . "$CONFIG" && repo_root)"
+    assert_equals "$sb" "$out" "control: the submodule's root is the superproject"
+    out="$(cd "$sb/mod" && . "$CONFIG" && golem_enter_root && command pwd -P)"
+    assert_equals "$sb/mod" "$out" "a submodule stays put"
+}
+
+test_owner_list_sessions_reports_a_failed_listing() {
+    local sb dir rc
+    new_sandbox sb
+    command mkdir -p "$sb/bin" "$WORKDIR/ddw-norepo"
+    command printf '#!/usr/bin/env bash\nexit 1\n' >"$sb/bin/tmux" # no server running
+    command chmod +x "$sb/bin/tmux"
+    for dir in "0:$sb" "1:$WORKDIR/ddw-norepo"; do
+        rc=0
+        (cd "${dir#*:}" && PATH="$sb/bin:$PATH" && . "$CONFIG" && . "$SCRIPTS/golem-owner.sh" &&
+            owner_list_sessions) >/dev/null 2>&1 || rc=$?
+        assert_equals "${dir%%:*}" "$rc" "owner_list_sessions in ${dir#*:}"
+    done
+}

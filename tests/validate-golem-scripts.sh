@@ -144,7 +144,8 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     115-owner.sh \
     116-owner-real-tmux.sh \
     117-prefix-match-real-tmux.sh \
-    118-session-name-real-tmux.sh
+    118-session-name-real-tmux.sh \
+    120-watch-deleted-dir.sh
 
 # On a narrowed pre-push run only, dispatch just the fragments whose text names
 # a changed path (#1330); every other run dispatches all of them. The manifest
@@ -912,5 +913,11 @@ run_fragment_test test_session_real_tmux_two_repos_same_issue "session names (#1
 run_fragment_test test_session_real_tmux_decoy_legacy_survives_teardown "session names (#1357): worktree-rm 7 never kills another directory's legacy golem-7, and warns"
 run_fragment_test test_session_real_tmux_owned_legacy_is_recognised_and_killed "session names (#1357): this worktree's own legacy golem-7 is resolved, blocks a relaunch, and is killed"
 run_fragment_test test_session_real_tmux_teardown_kills_only_own_scoped_session "session names (#1357): one repo's teardown leaves the other repo's golem #7 running"
+
+# 120-watch-deleted-dir.sh (#1671)
+run_fragment_test test_watch_survives_its_start_dir "watches: deleting the start worktree mid-watch does not blind any of them (#1671)"
+run_fragment_test test_watch_says_when_the_repo_is_gone "watches: with the whole repo gone, each says on stdout that it could not look (#1671)"
+run_fragment_test test_enter_root_moves_only_within_the_same_repo "config.sh: golem_enter_root moves to the root, but stays put in a submodule (#1671)"
+run_fragment_test test_owner_list_sessions_reports_a_failed_listing "ownership: owner_list_sessions fails when it could not list, and not on an empty fleet (#1671)"
 
 generate_report
