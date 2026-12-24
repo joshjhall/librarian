@@ -364,8 +364,9 @@ test_old_git_cli_says_gates_are_not_reported() {
     done
     # Outside a repo the feed path is unresolvable too, but the git is not to blame.
     command mkdir -p "$tmp/nogit/repo"
-    _old_git_cli "$tmp/nogit" "$PATH" --once >/dev/null 2>"$tmp/err"
+    out="$(_old_git_cli "$tmp/nogit" "$PATH" --once 2>"$tmp/err")"
     assert_equals "0" "$?" "--once exits 0 outside a repo"
+    assert_contains "$out" "cannot list golem sessions" "--once says on stdout that it could not look (#1671)"
     assert_not_contains "$(command cat "$tmp/err")" "older than 2.31" "a working git outside a repo is not called old"
 }
 

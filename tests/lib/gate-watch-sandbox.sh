@@ -358,7 +358,7 @@ _run_once_snapshot() {
 # As _run_once_snapshot, but runs the script with `jq` stubbed OFF $PATH so the
 # `command -v jq >/dev/null 2>&1 || return 0` guard in feed_snapshot() fires.
 # The script reaches coreutils via absolute /usr/bin/* paths, so a hermetic PATH
-# (bash itself, plus the script's `bash` invoker) is enough — only `jq` and
+# (bash itself, the script's `bash` invoker, and git) is enough — only `jq` and
 # `command -v jq` resolve through PATH in the feed-snapshot path. Sets SNAP_RC
 # and SNAP_OUT like its sibling.
 _run_once_snapshot_no_jq() {
@@ -383,7 +383,8 @@ _run_once_snapshot_no_jq() {
     _stamp_feed_traces "$tmp/.worktrees/.status" "$@"
 
     # A PATH dir holding only `bash` (the script's interpreter, also re-invoked
-    # via `bash "$GATE_WATCH"`), deliberately WITHOUT a `jq` symlink, so
+    # via `bash "$GATE_WATCH"`) and `git` (without it no root resolves, and the run
+    # never reaches the jq guard), deliberately WITHOUT a `jq` symlink, so
     # `command -v jq` fails inside the script. Resolve the real bash so the stub
     # works even if the harness was launched via an absolute path.
     local stub_bin real_bash
@@ -391,6 +392,7 @@ _run_once_snapshot_no_jq() {
     command mkdir -p "$stub_bin"
     real_bash="$(command -v bash)"
     command ln -s "$real_bash" "$stub_bin/bash"
+    command ln -s "$(command -v git)" "$stub_bin/git"
 
     # BASH_ENV is sourced by every non-interactive bash before it runs; some
     # environments (e.g. this devcontainer's /etc/bash_env) RESET $PATH there,

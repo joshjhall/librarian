@@ -253,6 +253,37 @@ test_bare_misplaced_worktree_is_refused_with_the_move() {
     assert_true "[ ! -e '$srv/a.git/.worktrees/issue-9' ]" "and the worktree is gone"
 }
 
+# The refusal's edges: an ordinary checkout keeps git's own error, and a stale
+# registration (the directory is gone) is refused with a prune, not a move.
+test_misplaced_refusal_checkouts_and_stale_entries() {
+    local srv seed key
+    _bare_pair srv || return 1
+    seed="${srv%/srv}"
+    plant_tmux_stub "$srv"
+    plant_tmux_stub "$seed"
+    _bare_git -C "$seed" worktree add -q "$seed/elsewhere-9" -b feature/issue-9
+    assert_true "[ -e '$seed/elsewhere-9/.git' ]" "control: the checkout has issue 9 elsewhere"
+    _bare_run "$seed" . "$WT_RM" 9
+    assert_not_contains "$RUN_OUT" "Nothing was removed" "an ordinary checkout is not refused"
+    assert_contains "$RUN_OUT" "feature/issue-9" "it reaches the branch step instead"
+
+    _bare_git -C "$srv/a.git" worktree add -q "$srv/elsewhere-9" -b feature/issue-9
+    command rm -rf "$srv/elsewhere-9"
+    assert_contains "$(command git -C "$srv/a.git" worktree list --porcelain)" "elsewhere-9" \
+        "control: the stale entry is still registered"
+    key="$srv/.cache/librarian-review/$(_bare_eval "$srv/a.git" golem_repo_id)"
+    command mkdir -p "$key/golem-9"
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 1 "$RUN_RC" "a stale entry is refused"
+    assert_contains "$RUN_OUT" "no longer exists" "it says the directory is gone"
+    assert_not_contains "$RUN_OUT" "worktree move" "it does not offer to move nothing"
+    assert_true "[ -d '$key/golem-9' ]" "the scratch dir survives"
+    _bare_eval "$srv" "$(command grep -E '^    git ' <<<"$RUN_OUT")" >/dev/null
+    _bare_run "$srv" a.git "$WT_RM" 9
+    assert_exit 0 "$RUN_RC" "after the printed prune, teardown succeeds"
+    assert_equals "" "$(command git -C "$srv/a.git" branch --list feature/issue-9)" "and the branch is gone"
+}
+
 # safe.bareRepository=explicit makes git refuse a discovered bare repo. Both scripts
 # must stop with git's reason before they change anything (#1608): the README
 # promises it, and _bare_run runs as a human and as an orchestrator, whose ownership

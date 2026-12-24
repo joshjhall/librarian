@@ -702,7 +702,6 @@ render_checkpoint() {
     cp_sessions="${cp_sessions//$'\n'/ }"
     if [ "$_rc_listed" -eq 0 ]; then
         command echo "$SESSIONS_UNLISTED_MSG"
-        cp_prev_sig="" # a blind sweep is a gap too, see below
     fi
 
     # Both early returns below clear the prior signature (#488). A sweep that
@@ -735,6 +734,10 @@ render_checkpoint() {
     # so they go into cp_body but NOT cp_sig.
     cp_body=""
     cp_sig=""
+    # A blind sweep never matches a good one, so the table prints in full both when
+    # the sessions become unlistable and when they are back (#1671).
+    [ "$_rc_listed" -eq 1 ] || cp_sig="unlisted
+"
 
     # Pool header (same shape as render_status) — buffered, and folded into the
     # signature (size/slots/backlog/queue are discrete, actionable state). The

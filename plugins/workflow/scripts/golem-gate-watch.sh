@@ -558,7 +558,7 @@ feed_snapshot_live() {
         done
 }
 
-# stream_feed_snapshot <feed> — what each --stream poll emits: the live feed gates in
+# stream_feed_snapshot <feed> — what --once and each --stream poll emit: the live feed gates in
 # view, plus the blind row when the root no longer resolves. The feed may then be
 # gone with the repo, and an unreadable feed otherwise reads as "no gates" (#1671).
 stream_feed_snapshot() {
@@ -1422,7 +1422,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
 
     case "$mode" in
         --once)
-            [ -n "$feed" ] && feed_snapshot_live "$feed" | owner_scope
+            stream_feed_snapshot "$feed"
             exit 0
             ;;
         --once-panes)

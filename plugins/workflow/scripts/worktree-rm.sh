@@ -537,9 +537,19 @@ fi
 # "cannot delete branch ... used by worktree". Refuse here instead, while nothing
 # has changed. Only for a root with no .git entry: an ordinary checkout keeps its
 # behaviour. The root itself is excluded because git cannot move a main worktree.
+# A registration whose directory is gone holds the branch just the same; it needs a
+# prune, which is left to the reader because the directory may only be unmounted.
 if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; then
     elsewhere="$(worktree_holding_branch "$wt_list" "$br")"
-    if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ] && [ -e "$elsewhere" ]; then
+    if [ -n "$elsewhere" ] && [ "$elsewhere" != "$root" ]; then
+        if [ ! -e "$elsewhere" ]; then
+            {
+                command printf 'worktree-rm: %s is registered to %q, which no longer exists.\n' "$br" "$elsewhere"
+                command echo "  Nothing was removed. If it is gone for good, drop the registration, then re-run:"
+                command printf '    git -C %q worktree prune\n' "$root"
+            } >&2
+            exit 1
+        fi
         {
             command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
             command echo "  Nothing was removed. Move the worktree there, then re-run:"
