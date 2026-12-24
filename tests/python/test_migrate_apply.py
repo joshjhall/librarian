@@ -139,9 +139,23 @@ def test_a_failed_ending_check_writes_no_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(migrate, "_is_unterminated", check)
     edits = [edit(root, name, "insert-line", line=1, new="X") for name in names]
+    edits.append(edit(root, "a-new/index.md", "create", new="N\n"))
     with pytest.raises(OSError, match="unreadable"):
         apply(root, *edits)
     assert [(root / name).read_bytes() for name in names] == [b"1\r\n2"] * 2
+    assert not (root / "a-new").exists()
+
+
+@pytest.mark.parametrize("target", ["../out.md", "missing.md", "a.md"])
+def test_a_symlink_is_never_written_through(tmp_path, capsys, target):
+    """A dangling link does not "exist", so the root check alone misses it."""
+    root = write_bundle(tmp_path / "b", {"a.md": "1\n"})
+    (root / "index.md").symlink_to(root / target)
+    assert apply(root, edit(root, "index.md", "create", new="N\n")) == 2
+    assert "is a symlink" in capsys.readouterr().err
+    assert (root / "a.md").read_text() == "1\n"
+    assert not (root / "missing.md").exists()
+    assert not (root / "../out.md").exists()
 
 
 @pytest.mark.parametrize("order", [1, -1])
@@ -180,9 +194,7 @@ def test_every_refusal_happens_before_the_first_write(tmp_path, capsys):
     (root / "leak.md").symlink_to(tmp_path / "out.md")
     good = edit(root, "a.md", "replace-line", line=1, new="WRITTEN")
     bad = {
-        "leak.md resolves outside": edit(
-            root, "leak.md", "replace-line", line=1, new="X"
-        ),
+        "leak.md is a symlink": edit(root, "leak.md", "replace-line", line=1, new="X"),
         "../new/x.md resolves outside": edit(root, "../new/x.md", "create", new="X"),
         "to move through it": edit(
             root, "b.md", "move", old="b.md", new="../../escaped/b.md"

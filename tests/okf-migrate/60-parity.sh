@@ -138,6 +138,19 @@ test_parity_refusal_exit_codes() {
     assert_equals "2" "$py_rc" "python refuses a plan-only transform with 2"
     assert_equals "$py_rc" "$sh_rc" "bash agrees on the plan-only code"
 
+    # A write through a DANGLING symlink -> 2 in both. The planned create sees no
+    # index.md, so only the apply guard keeps the write inside the bundle.
+    local run linked
+    for run in run_py run_sh; do
+        linked="$(fresh_bundle "$WORKDIR")"
+        command printf -- '---\ntype: user\n---\n' >"$linked/a.md"
+        command ln -s "$linked.outside" "$linked/index.md"
+        "$run" apply "$linked" --transform adopt-bundle --confirm --allow-dirty
+        assert_exit 2 "$OKF_RC" "$run refuses to write through a dangling symlink"
+        assert_equals "absent" "$([ -e "$linked.outside" ] && echo present || echo absent)" \
+            "$run: nothing was created outside the bundle"
+    done
+
     # An ambiguity -> 3 in both. A DIFFERENT code from the refusals above, and
     # the impls must agree on which is which: a caller branches on these, so a
     # divergence would route one runtime's "needs a human" into the other's
@@ -322,7 +335,11 @@ test_parity_mixed_line_endings_bytes() {
 # SECOND call and passes every other call through, so the first file is already
 # rendered when the apply stops. Writing it would be a partial apply.
 test_bash_failed_ending_probe_stops_the_apply() {
-    local root before stub tool probe real
+    local root before stub tool probe real cfg
+    cfg="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
+    write_taxonomy "$cfg" "file:new-*.md = A"
+    # shellcheck disable=SC2034  # OKF_MIGRATE_CONFIG_DIR is read by run_sh
+    local OKF_MIGRATE_CONFIG_DIR="$cfg"
     for tool in head tail; do
         case "$tool" in head) probe='-n 1' ;; *) probe='-c 1' ;; esac
         real="$(command -v "$tool")"
@@ -349,6 +366,19 @@ STUB
         assert_file_exists "$stub/reached" "$tool: the second file's probe was the call that failed"
         assert_exit 1 "$OKF_RC" "$tool: a failed probe is a failed apply"
         assert_equals "$before" "$(tree_digest "$root")" "$tool: neither file was written"
+
+        # A CREATE is held back too: A/index.md is rendered before MEMORY.md is
+        # probed. `first` still exists, so this time the first probe fails.
+        command rm -f "$stub/reached"
+        root="$(fresh_bundle "$WORKDIR")"
+        command printf -- '- [N](new-a.md) - n\r\n' >"$root/MEMORY.md"
+        command printf -- '---\r\ntype: user\r\n---\r\n' >"$root/new-a.md"
+        before="$(tree_digest "$root")"
+        BASH_ENV="" PATH="$stub:$PATH" \
+            run_sh apply "$root" --transform move-concept --confirm --allow-dirty
+        assert_file_exists "$stub/reached" "$tool: the index probe was the call that failed"
+        assert_exit 1 "$OKF_RC" "$tool: a failed probe stops the move"
+        assert_equals "$before" "$(tree_digest "$root")" "$tool: no index was created"
     done
 }
 

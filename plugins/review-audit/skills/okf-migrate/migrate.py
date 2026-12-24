@@ -590,6 +590,16 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
     # the right message and left the bundle's links rewritten to point outside
     # it — a refusal that had already done most of the damage.
     for edit in edits:
+        # A SYMLINK IS NEVER WRITTEN THROUGH, as in the bash twin. The walk below
+        # cannot see a DANGLING one: it does not "exist", so the walk checks its
+        # in-root parent, and open() would then create the target outside.
+        if edit.kind != "move" and os.path.islink(edit.path):
+            return fail(
+                "apply refused: "
+                + edit.path
+                + " is a symlink — refusing to write through it",
+                2,
+            )
         # Resolved through the nearest EXISTING ancestor: move-concept creates
         # `<root>/<dir>/index.md` for a directory that does not exist yet, so
         # requiring the path itself to resolve would refuse a legitimate
