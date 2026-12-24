@@ -93,11 +93,13 @@ def emit(path: str, line_no: str, category: str, message: str, certainty: str) -
 
 
 def _glob(path: str, pattern: str) -> bool:
-    """`case "$path" in <pattern>)` — an unanchored shell glob over the full path.
+    """`case "/$path" in <pattern>)` — a shell glob over the full path. The leading
+    slash lets a top-level `agents/b.md` satisfy `*/agents/*.md` like a nested one
+    (#1734); callers still emit `path` as given.
     Shell globs are whole-string matches, so `*/agents/*/*.md` etc. work as in
     bash; fnmatch treats `*` as not crossing... it DOES cross '/', matching shell
     `case` semantics here (bash `case` globs are not path-aware)."""
-    return _fnmatch.fnmatchcase(path, pattern)
+    return _fnmatch.fnmatchcase("/" + path, pattern)
 
 
 def get_frontmatter(lines: list[str], key: str) -> str:
@@ -321,10 +323,11 @@ def check_claude_md_drift(path: str, lines: list[str]) -> None:
 
 def _plugins_dir_for(path: str) -> str | None:
     """The `<root>/plugins` directory for a file living under it, or None."""
-    if "/plugins/" in path:
-        return path.split("/plugins/")[0] + "/plugins"
+    # Leading `plugins/` first: the outermost root wins, as it does for `./plugins/`.
     if path.startswith("plugins/"):
         return "plugins"
+    if "/plugins/" in path:
+        return path.split("/plugins/")[0] + "/plugins"
     return None
 
 

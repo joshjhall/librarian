@@ -446,6 +446,66 @@ test_config_inconsistency() {
         "config-inconsistency: resolvable + non-plugin refs are silent"
 }
 
+# ============================================================================
+# Top-level relative paths (#1734). Every other fixture here is absolute, so it
+# always has a directory before the name. `agents/b.md`, as a caller spells it
+# from a plugin root, has none, and every path gate skipped it.
+# ============================================================================
+test_top_level_paths() {
+    local d list path cat certainty evidence impl want got prev="$PWD"
+    d="$(fresh_dir)"
+    command mkdir -p "$d/agents/n" "$d/skills/x" "$d/src/myagents" "$d/src/myskills/x" \
+        "$d/plugins/demo/plugins/inner/skills/s"
+    for path in agents/b.md agents/n/n.md skills/x/SKILL.md \
+        src/myagents/b.md src/myskills/x/SKILL.md; do
+        command printf '%s\n' "# No frontmatter" >"$d/$path"
+    done
+    for path in CLAUDE.md AGENTS.md MYCLAUDE.md; do
+        command printf '%s\n' 'Bad ref `bin/ghost.sh` here.' >"$d/$path"
+    done
+    # A plugins/ dir inside a plugin: the reference resolves against the outer one.
+    path="plugins/demo/plugins/inner/skills/s/SKILL.md"
+    command printf '%s\n' 'Ghost `demo:ghost` bad.' >"$d/$path"
+
+    # A relative list entry resolves against the cwd.
+    cd "$d" || return 1
+    while IFS='|' read -r path cat certainty evidence; do
+        for impl in run_sh run_py; do
+            [ "$impl" = run_sh ] || [ "$HAVE_PY" -eq 1 ] || continue
+            # The whole row, so the path column is pinned as given.
+            want="$(command printf '%s\t1\t%s\t%s\t%s' "$path" "$cat" "$evidence" "$certainty")"
+            list="$(list_of "$path")"
+            got="$("$impl" "$cat" "$list")"
+            assert_equals "$want" "$got" "top-level $path emits its $cat row ($impl)"
+            list="$(list_of "./$path")"
+            got="$("$impl" "$cat" "$list")"
+            assert_equals "./$want" "$got" "./$path emits the same row ($impl)"
+        done
+    done <<'ROWS'
+agents/b.md|agent-frontmatter|HIGH|Missing YAML frontmatter (no opening ---)
+agents/n/n.md|agent-frontmatter|HIGH|Missing YAML frontmatter (no opening ---)
+skills/x/SKILL.md|skill-frontmatter|HIGH|Missing YAML frontmatter (no opening ---)
+CLAUDE.md|claude-md-drift|MEDIUM|Referenced path not found: bin/ghost.sh
+AGENTS.md|claude-md-drift|MEDIUM|Referenced path not found: bin/ghost.sh
+plugins/demo/plugins/inner/skills/s/SKILL.md|config-inconsistency|MEDIUM|Referenced agent/skill not found: demo:ghost
+ROWS
+
+    # A flat skills/ or agents/ root holding plugins/ is the one layout where the
+    # cross-reference gate itself, not the plugins-root lookup, sees a top-level name.
+    command mkdir -p "$d/agents/plugins/demo"
+    command printf '%s\n' 'Ghost `demo:ghost` bad.' >"$d/agents/plugins/demo/c.md"
+    list="$(list_of "agents/plugins/demo/c.md")"
+    assert_fires config-inconsistency "$list" "demo:ghost" \
+        "config-inconsistency: a top-level agents/ path reaches the check"
+
+    # A name that only ends the same way is still not a config file.
+    list="$(list_of src/myagents/b.md src/myskills/x/SKILL.md MYCLAUDE.md)"
+    for cat in agent-frontmatter skill-frontmatter claude-md-drift; do
+        assert_silent "$cat" "$list" "look-alike names stay silent for $cat"
+    done
+    cd "$prev" || return 1
+}
+
 # --- Drive -------------------------------------------------------------------
 if [ "$HAVE_PY" -eq 0 ] && [ ! -f "$SH" ]; then
     skip_test "no python3>=3.11 and no patterns.sh — nothing to assert"
@@ -460,5 +520,6 @@ run_test test_hook_safety "hook-safety: destructive commands + secret leaks vs b
 run_test test_harness_logic "harness-logic: ref-collision, bare agentType, unsafe interp, install"
 run_test test_claude_md_drift "claude-md-drift: missing backtick path vs existing/template/glob"
 run_test test_config_inconsistency "config-inconsistency: broken plugin:name ref vs resolvable/non-plugin"
+run_test test_top_level_paths "top-level relative paths: same rows as the ./ form (#1734)"
 
 generate_report
