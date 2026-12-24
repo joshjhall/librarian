@@ -22,6 +22,8 @@ compatible_with: "finding-schema.md >= 1.0"
 | `missing-test-entry`    | HIGH when absent; MEDIUM when apparently not called         | high, medium   |
 | `missing-baseline-docs` | HIGH when a file is absent; MEDIUM for missing commands     | low            |
 | `untiered-tests`        | MEDIUM                                                      | low            |
+| `unshared-test-selector` | MEDIUM (the selector may be reached indirectly)            | low            |
+| `incomplete-test-selector` | MEDIUM (the fallback may be worded another way)          | medium         |
 
 The `file` column names the file to add or edit, so it may not exist yet. `line`
 is always 1. Evidence ends with the spec section in brackets, relative to

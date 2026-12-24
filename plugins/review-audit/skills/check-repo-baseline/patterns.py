@@ -91,6 +91,14 @@ SELECTOR_RX = (
     "|ci::full-tests|diff .*--name-only"
 )
 
+# A tool that is itself the selector: two sides that run the same one share it.
+SELECTOR_TOOL_RX = "testmon|nx +affected|--changedSince|--changed-since"
+FALLBACK_RX = "full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)"
+# `--all` is a fallback only on a line that runs something (`git fetch --all`).
+ALL_RX = "--all([^-a-z]|$)"
+ALL_CALL_RX = TEST_CALL_RX + "|run-many|[A-Za-z0-9_-]+[.](sh|bash|py|js|mjs|ts|rb)"
+LABEL_RX = "ci::full-tests|labels.*full|full.*labels"
+
 ROOT = "."
 
 
@@ -356,11 +364,33 @@ def has_recipe(lines: list[str], tool: str, name: str) -> bool:
     return any(ln.strip() for ln in recipe(lines, tool, name))
 
 
+_SOURCE_DIR = re.compile(r"source_dir: *[\"']?([A-Za-z0-9_./-]+)")
+_HOOK_SCRIPT = re.compile(
+    r"^([ \t]+(- +)?(script: *)?)[\"']?([A-Za-z0-9_.-]+[.](sh|bash))[\"']?:?[ \t]*$"
+)
+
+
+def hook_scripts(lines: list[str]) -> list[str]:
+    """LINES with each lefthook `scripts:` name as the path lefthook runs."""
+    source, stage, out = ".lefthook", "", []
+    for ln in lines:
+        if m := _SOURCE_DIR.match(ln):
+            source = m.group(1)
+    for ln in lines:
+        if ln and ln[0] not in " \t":
+            stage = ln.split(":", 1)[0]
+        if m := _HOOK_SCRIPT.match(ln):
+            path = f"{source}/{stage}/{m.group(4)}"
+            ln = f"{m.group(1)}{path}:" if is_file(path) else ln
+        out.append(ln)
+    return out
+
+
 class Repo:
     def __init__(self, tracked: list[str]) -> None:
         self.names = {p.rsplit("/", 1)[-1] for p in tracked}
         self.hook_file = next((f for f in HOOK_FILES if is_file(f)), "")
-        self.hooks = clean(self.hook_file) if self.hook_file else []
+        self.hooks = hook_scripts(clean(self.hook_file)) if self.hook_file else []
         self.just = [ln for f in JUST_FILES for ln in clean(f)]
         self.just += [ln for f in _listing("just", ".just") for ln in clean(f)]
         self.make = [ln for f in MAKE_FILES for ln in clean(f)]
@@ -450,6 +480,150 @@ def has_config(spec: str) -> bool:
     return False
 
 
+_PROGRAM = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)(?![A-Za-z0-9_])")
+_BLANK = " \t\v\f"
+# What YAML puts around a command: a list dash, `run:` or `script:`, and quotes.
+_YAML_WRAP = re.compile(r"""^(- +)?((run|script): *)?["']?|["']$""")
+_PLAIN_PATH = re.compile(r"^[A-Za-z0-9_./@+-]+$")
+
+
+class Side:
+    """One side's (pre-push's or CI's) test selector, as far as text shows it.
+
+    A line that only feeds a linter (`git diff --name-only | xargs shellcheck`)
+    selects no tests. `files` are the scripts the side names whose own text selects.
+    """
+
+    def __init__(self, config: str, text: list[str], tracked: list[str], lint: str):
+        self.config, self.lint = config, lint
+        self.tracked = [p for p in tracked if _PLAIN_PATH.match(p)]
+        self.lines = self.selecting(text)
+        names = self.programs(text)
+        self.files = [
+            p for p in self.tracked if p in names and self.selecting(clean(p))
+        ]
+        # The fallback may sit in a selecting script or next to the call to it.
+        body = [ln for p in self.files for ln in clean(p)]
+        self.body = text + body
+        self.found = bool(self.lines or self.files)
+        # Selecting lines outside those files: in the config or a recipe. TEXT holds
+        # a followed script's lines as `spoken` leaves them, so match both forms.
+        inside = {self.command(ln) for ln in [*body, *map(spoken, body)]}
+        self.inline = {self.command(ln) for ln in self.lines} - inside
+        self.where = f"{config} via {self.files[0]}" if self.files else config
+
+    @staticmethod
+    def command(line: str) -> str:
+        return _YAML_WRAP.sub("", line.strip(_BLANK))
+
+    def selecting(self, lines: list[str]) -> list[str]:
+        rx = re.compile(SELECTOR_RX)
+        return [ln for ln in lines if rx.search(ln) and not has([ln], self.lint)]
+
+    def programs(self, lines: list[str]) -> set[str]:
+        """The tracked scripts LINES name: the path as written, or without its first
+        part (`$ROOT/x.sh` arrives as `ROOT/x.sh`). A directory the scan cannot read
+        leaves only the basename, which every tracked script of that name matches.
+        One that matches nothing is `?` and its basename."""
+        found: set[str] = set()
+        for name in {m.group(0) for ln in lines for m in _PROGRAM.finditer(ln)}:
+            while name.startswith(("./", "/")):
+                name = name.split("/", 1)[1]
+            base = name.rsplit("/", 1)[-1]
+            exact = [name, name.split("/", 1)[-1]] if ".." not in name else []
+            hits = [p for p in exact if p in self.tracked][:1]
+            hits = hits or [p for p in self.tracked if p.rsplit("/", 1)[-1] == base]
+            found.update(hits or ["?" + base])
+        return found
+
+    def falls_back(self) -> bool:
+        # The label's own line shows the override, not the fallback.
+        rx, label, every = (
+            re.compile(r, re.I | re.A) for r in (FALLBACK_RX, LABEL_RX, ALL_RX)
+        )
+        return any(
+            rx.search(ln) or (every.search(ln) and has([ln], ALL_CALL_RX))
+            for ln in self.body
+            if not label.search(ln)
+        )
+
+    def tools(self) -> set[str]:
+        """Selecting tools run, with `--changedSince` spelled one way."""
+        rx = re.compile(SELECTOR_TOOL_RX)
+        found = {m.group(0) for ln in self.lines for m in rx.finditer(ln)}
+        return {re.sub("[ -]", "", tool).lower() for tool in found}
+
+    def shares(self, other: Side) -> bool:
+        """Both reach one selecting script, hand their selection to one script
+        that is not just the test entry point, run the same selecting tool, or run the
+        same line outside a script (one recipe). Two scripts holding the same line
+        are two copies."""
+        entries = {f.rsplit("/", 1)[-1] for f in TEST_ENTRIES}
+        both = self.programs(self.lines) & other.programs(other.lines)
+        return bool(
+            set(self.files) & set(other.files)
+            or {p for p in both if re.split("[/?]", p)[-1] not in entries}
+            or self.tools() & other.tools()
+            or self.inline & other.inline
+        )
+
+
+def scan_selector(push: Side, ci: Side, both_exist: bool) -> None:
+    """Rows for a selector the two sides do not share, or an incomplete one.
+
+    BOTH_EXIST is false when there is no pre-push stage or no CI. That gap has its
+    own row, so only the selector that does exist is checked."""
+    shared = push.shares(ci)
+    if not both_exist:
+        pass
+    elif push.found and ci.found and not shared:
+        emit(
+            push.config,
+            "unshared-test-selector",
+            f"pre-push ({push.where}) and CI ({ci.where}) select tests in different"
+            " ways: call one selector script from both [test-tiers.md]",
+            "MEDIUM",
+        )
+    elif ci.found and not shared:
+        emit(
+            push.config,
+            "unshared-test-selector",
+            f"CI ({ci.where}) selects tests but pre-push ({push.config}) shows no"
+            " test selector: call one selector script from both [test-tiers.md]",
+            "MEDIUM",
+        )
+    elif not shared:
+        emit(
+            ci.config,
+            "unshared-test-selector",
+            f"pre-push ({push.where}) selects tests but CI ({ci.config}) shows no"
+            " test selector: call one selector script from both [test-tiers.md]",
+            "MEDIUM",
+        )
+    sides = [s for s in (push, ci) if s.found]
+    unsafe = [s for s in sides if not s.falls_back()]
+    if shared and len(unsafe) < len(sides):
+        unsafe = []
+    for side in unsafe[:1] if shared else unsafe:
+        emit(
+            side.config,
+            "incomplete-test-selector",
+            f"The test selector in {side.where} shows no full-suite fallback: run"
+            " everything on an unmapped, deleted or cross-cutting path"
+            " [test-tiers.md]",
+            "MEDIUM",
+        )
+    label = re.compile(LABEL_RX, re.I | re.A)
+    if ci.found and not any(map(label.search, ci.body)):
+        emit(
+            ci.config,
+            "incomplete-test-selector",
+            f"CI selects tests ({ci.where}) but shows no label that forces the full"
+            " suite: honor ci::full-tests [test-tiers.md]",
+            "MEDIUM",
+        )
+
+
 def scan(table: list[list[str]]) -> None:
     tracked = _git("-C", ROOT, *"ls-files -z".split()).replace("\0", "\n").split("\n")
     tracked = [p for p in tracked if p and not VENDORED.search(p)]
@@ -517,7 +691,8 @@ def scan(table: list[list[str]]) -> None:
         for row in table
         if row[5] != "none" and row[0] in slices and row[6] in platforms
     ]
-    ci_lint = runs(ci_own, ci_run, "|".join([LINT_RX] + [r[2] for r in checked]))
+    lint_rx = "|".join([LINT_RX] + [r[2] for r in checked])
+    ci_lint = runs(ci_own, ci_run, lint_rx)
     if not ci_files:
         emit(
             ci_target,
@@ -578,6 +753,9 @@ def scan(table: list[list[str]]) -> None:
     if not entry and any(re.search(r'"test" *:', ln) for ln in raw("package.json")):
         entry = "npm test"
     push_tests, ci_tests = has(prepush, TEST_CALL_RX), has(ci_text, TEST_CALL_RX)
+    push_side = Side(hook_target, prepush, tracked, lint_rx)
+    ci_side = Side(ci_target, ci_text, tracked, lint_rx)
+    selects = push_side.found or ci_side.found
     if has_code and not entry:
         emit(
             "tests/run.sh",
@@ -603,8 +781,7 @@ def scan(table: list[list[str]]) -> None:
                 " [core.md section 6]",
                 "MEDIUM",
             )
-        selector = re.compile(SELECTOR_RX)
-        if push_tests and ci_tests and not any(map(selector.search, prepush + ci_text)):
+        if push_tests and ci_tests and not selects:
             emit(
                 hook_target,
                 "untiered-tests",
@@ -612,6 +789,8 @@ def scan(table: list[list[str]]) -> None:
                 " was found: narrow pre-push to the diff [test-tiers.md]",
                 "MEDIUM",
             )
+    if has_code and selects:
+        scan_selector(push_side, ci_side, bool(prepush and ci_files))
 
     # --- docs --- (a missing README.md is check-docs-organization's finding)
     agent_docs = [f for f in ("CLAUDE.md", "AGENTS.md") if is_file(f)]

@@ -18,6 +18,8 @@ severity:
     not_called: medium
   missing-baseline-docs: low
   untiered-tests: low
+  unshared-test-selector: low
+  incomplete-test-selector: medium # an unmapped change can skip its tests silently
 
 # Minimum confidence thresholds for reporting
 min_confidence:
