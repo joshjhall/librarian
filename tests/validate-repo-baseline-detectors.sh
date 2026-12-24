@@ -618,6 +618,15 @@ for how in plain quoted; do
     printf '    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
 done
 
+# Every name the entry point can have is left out, not only run.sh.
+for name in run-all run_all; do
+    fixture "selector-different-inline-$name" "unshared-test-selector lefthook.yml MEDIUM"
+    two_sides "git diff --name-only @{push} | bash tests/$name.sh \$FULL_SUITE" "git diff --name-only origin/main | bash tests/$name.sh \$FULL_SUITE"
+    command mv tests/run.sh "tests/$name.sh"
+    edit justfile "s#tests/run[.]sh#tests/$name.sh#"
+    printf '    env:\n      FULL: contains(labels, "full")\n' >>"$CI"
+done
+
 # The entry point alone does not make two inline selectors one.
 fixture selector-different-inline "unshared-test-selector lefthook.yml MEDIUM
 incomplete-test-selector lefthook.yml MEDIUM
@@ -708,6 +717,12 @@ fixture no-code ""
 command rm -r bin/a.py bin/b.sh tests ruff.toml
 edit justfile '/tests.run.sh/d'
 edit lefthook.yml '/tests.run.sh/d'
+
+# The same repo with a selecting line on one side: no code, so no selector row.
+fixture no-code-selector ""
+command rm -r bin/a.py bin/b.sh tests ruff.toml
+edit justfile '/tests.run.sh/d'
+edit lefthook.yml 's#bash tests/run.sh#git diff --name-only#'
 
 # --- scans -------------------------------------------------------------------
 scan() { # impl name
