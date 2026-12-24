@@ -116,6 +116,12 @@ def test_an_edit_follows_the_files_line_ending(
     assert (root / "a.md").read_bytes() == after.encode()
 
 
+def test_a_failed_ending_check_is_not_read_as_terminated(tmp_path):
+    """Answering False would write a bare LF after the last line."""
+    with pytest.raises(OSError):
+        migrate._is_unterminated(str(tmp_path / "missing.md"))
+
+
 @pytest.mark.parametrize("order", [1, -1])
 def test_line_numbers_refer_to_the_file_as_planned(tmp_path, order):
     """An insert must not shift the target of an edit further down."""

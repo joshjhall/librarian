@@ -550,12 +550,12 @@ def _with_ending(line: str, crlf: bool) -> str:
 
 
 def _is_unterminated(path: str) -> bool:
-    """True when PATH's last line has no newline (an empty file has no line)."""
-    try:
-        with open(path, "rb") as fh:
-            data = fh.read()
-    except OSError:
-        return False
+    """True when PATH's last line has no newline (an empty file has no line).
+
+    A read error propagates: answering False would write a bare LF unnoticed.
+    """
+    with open(path, "rb") as fh:
+        data = fh.read()
     return bool(data) and not data.endswith(b"\n")
 
 
