@@ -17,6 +17,38 @@ command -v node >/dev/null || {
     exit 1
 }
 
+# drop_unpinned_pip_uv <pinned version>
+#   Leave the uv on PATH at the pinned version, or return 1.
+#
+# The image carries two copies. /usr/local/bin/uv follows docker-compose.yml's
+# UV_VERSION build arg. ~/.local/bin/uv, first on PATH, comes from the image's
+# Python layer, which runs before the Dockerfile declares that ARG and so always
+# installs the containers default (#1674). uv refuses to run in a repo that pins
+# another version, so remove the pip copy when it is the wrong one, but only if PATH
+# then finds the pinned one: an image built before the pin moved has none, and could
+# be left with no uv. Delete this once containers declares UV_VERSION before that
+# layer.
+# Sliced out and driven by tests/validate-post-create.sh, like the helpers below.
+drop_unpinned_pip_uv() {
+    local pip="$HOME/.local/bin/uv" next
+    [ "$(uv --version 2>/dev/null | awk '{ print $2 }')" != "$1" ] || return 0
+    # The copy PATH finds once pip's is gone. By path, not by position: PATH may list
+    # a directory twice, or put pip's copy second.
+    next="$(type -aP uv | awk -v pip="$pip" '$0 != pip && !n++')"
+    [ -n "$next" ] && [ "$("$next" --version 2>/dev/null | awk '{ print $2 }')" = "$1" ] || return 1
+    python -m pip uninstall -y uv || true
+    hash -r
+    [ "$(uv --version 2>/dev/null | awk '{ print $2 }')" = "$1" ]
+}
+
+echo "==> Ensuring uv is the pinned build..."
+UV_PIN="$(bash "$(dirname "${BASH_SOURCE[0]}")/../bin/python-test-pin.sh" uv)"
+drop_unpinned_pip_uv "$UV_PIN" || {
+    echo "ERROR: uv on PATH is '$(uv --version 2>&1 || true)', not the pinned $UV_PIN."
+    echo "       Rebuild the container: UV_VERSION in .devcontainer/docker-compose.yml sets it."
+    exit 1
+}
+
 # ruff powers tests/lint-python.sh (lint + format of the Python pre-scan tools)
 # and the lefthook pre-commit hooks. It is a lint dependency of the same standing
 # as lefthook and node above, so it gets the same fail-loud treatment rather than

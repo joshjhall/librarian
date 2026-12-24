@@ -384,9 +384,9 @@ answer rather than a false green:
 - **CI does not install or run** dprint, taplo, rumdl, gitleaks, shfmt,
   actionlint, or conform — they run in the hooks only. The § 1 rule "CI runs
   every check with no skips" is therefore not met.
-- **Only ruff and typos are pinned** (ruff via `ruff.toml` + `bin/ruff-version.sh`;
-  typos as a literal in `ci.yml`, not a single source). The rest come unpinned
-  from the devcontainer.
+- **Every always-on tool but shellcheck is pinned once** (ruff in `ruff.toml`,
+  the rest in the templates' `tools.versions`, passed to the devcontainer as
+  build args). CI and the devcontainer still take shellcheck from the distro.
 - **CI is not split into lint/test/security stages** — every gate runs inside
   `tests/run-all.sh`, sharded as a matrix, behind a single merge gate.
 - **No trailing-whitespace, EOF-newline, or large-file hook.**
