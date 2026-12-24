@@ -79,7 +79,7 @@ try:
     )
 except ImportError:
     sys.stderr.write(
-        "ERROR: transforms.py/moves.py not found beside migrate.py in "
+        "ERROR: transforms.py/moves.py/move_links.py not found beside migrate.py in "
         + _HERE
         + " — no transform can run, and an empty plan would read as a bundle"
         + " needing no migration\n"

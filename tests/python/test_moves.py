@@ -185,115 +185,6 @@ def test_a_symlink_at_the_destination_skips_that_move(tmp_path, dangling):
     assert dangling or list(outside.iterdir()) == []
 
 
-# --- one link ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("target", "here", "expected"),
-    [
-        ("t.md", "MEMORY.md", "g/t.md"),
-        ("./t.md", "MEMORY.md", "g/t.md"),
-        ("/t.md", "sub/x.md", "/g/t.md"),
-        ("../t.md", "sub/x.md", "../g/t.md"),
-        ("t.md", "sub/x.md", ""),
-        ("other.md", "MEMORY.md", ""),
-        ("https://x.test/t.md", "MEMORY.md", ""),
-        ("t.png", "MEMORY.md", ""),
-        # The referring file moves too, so the link is relative to its landing spot.
-        ("t.md", "mate.md", "t.md"),
-        ("t.md", "far.md", "../g/t.md"),
-    ],
-)
-def test_rewritten_target(target, here, expected):
-    mapping = {"t.md": "g/t.md", "mate.md": "g/mate.md", "far.md": "h/far.md"}
-    assert moves._rewritten_target(target, here, mapping) == expected
-
-
-@pytest.mark.parametrize(
-    ("line", "here", "expected"),
-    [
-        ("- [T](t.md) — hook", "MEMORY.md", "- [T](t.md) — hook"),
-        # Another concept, moving or not, keeps only its label.
-        ("[A](a.md) and [T](/t.md)", "MEMORY.md", "A and [T](t.md)"),
-        ("[S](s.md) [T]( t.md )", "MEMORY.md", "S [T](t.md)"),
-        ("[T](t.md) [T2](./t.md) [U](u.md)", "MEMORY.md", "[T](t.md) [T2](t.md) U"),
-        ("[S](s.md#part) [](u.md) [T](t.md)", "MEMORY.md", "S  [T](t.md)"),
-        ("[T](t.md) see [more](t.md#x)", "MEMORY.md", "[T](t.md) see [more](t.md#x)"),
-        ("[T](/t.md) [more](/t.md#x)", "MEMORY.md", "[T](t.md) [more](t.md#x)"),
-        ("[T](../t.md) [more](../t.md#x)", "sub/index.md", "[T](t.md) [more](t.md#x)"),
-        # The concept's own link is rewritten even in a code span, so the entry
-        # always names it.
-        ("see `[T](/t.md)` [S](s.md)", "MEMORY.md", "see `[T](t.md)` S"),
-        # Another concept's code sample stays as written; a backticked label is a link.
-        ("[T](t.md) `[S](s.md)` [S](s.md)", "MEMORY.md", "[T](t.md) `[S](s.md)` S"),
-        ("[`S`](s.md) a ` [S](s.md) [T](t.md)", "MEMORY.md", "`S` a ` S [T](t.md)"),
-        # A span closes at a run of the SAME length, whatever other runs it holds.
-        ("[T](t.md) ``[S](s.md)`` b", "MEMORY.md", "[T](t.md) ``[S](s.md)`` b"),
-        ("`` ` [S](s.md) `` [T](t.md)", "MEMORY.md", "`` ` [S](s.md) `` [T](t.md)"),
-        ("[T](t.md) `` a ` [S](s.md) `", "MEMORY.md", "[T](t.md) `` a ` [S](s.md) `"),
-        ("[T](t.md) `` a ` [S](s.md) b", "MEMORY.md", "[T](t.md) `` a ` S b"),
-        ("[T](t.md) `a [S`](s.md) b", "MEMORY.md", "[T](t.md) `a S` b"),
-        # Same filename, different concept.
-        ("[X](t.md) [T](../t.md)", "sub/index.md", "X [T](t.md)"),
-        # Not a concept link.
-        (
-            "[W](https://x.test/a.md) [P](p.png) [T](t.md)",
-            "MEMORY.md",
-            "[W](https://x.test/a.md) [P](p.png) [T](t.md)",
-        ),
-        ("(t.md) [T](t.md)", "MEMORY.md", "(t.md) [T](t.md)"),
-    ],
-)
-def test_entry_line(line, here, expected):
-    mapping = {"a.md": "ops/a.md", "t.md": "g/t.md", "u.md": "g/u.md"}
-    assert moves._entry_line(line, here, "g/t.md", mapping) == expected
-
-
-@pytest.mark.parametrize(
-    ("line", "here", "expected", "used"),
-    [
-        # Two movers with different destinations, the second in the rooted form.
-        (
-            "[A](a.md) [T](/t.md)",
-            "MEMORY.md",
-            "[A](ops/index.md) [T](g/index.md)",
-            ["ops", "g"],
-        ),
-        # Two movers sharing one destination name it once in the plan's note.
-        ("[T](t.md) [U](u.md)", "MEMORY.md", "[T](g/index.md) [U](g/index.md)", ["g"]),
-        # From a nested index, beside the destination and inside it.
-        ("[T](../t.md)", "sub/index.md", "[T](../g/index.md)", ["g"]),
-        ("[T](/t.md)", "sub/index.md", "[T](../g/index.md)", ["g"]),
-        ("[T](../t.md)", "g/index-extra.md", "[T](index.md)", ["g"]),
-        ("[T](../t.md)", "g/index.md", "[T](t.md)", []),
-        # A mover landing at the root has no sub-index, so it is named directly.
-        ("[R](old/r.md) [T](t.md)", "MEMORY.md", "[R](r.md) [T](g/index.md)", ["g"]),
-        ("[S](s.md) [W](https://x.test/t.md)", "MEMORY.md", None, []),
-    ],
-)
-def test_follow_links_from_an_index(line, here, expected, used):
-    mapping = {
-        "a.md": "ops/a.md",
-        "t.md": "g/t.md",
-        "u.md": "g/u.md",
-        "old/r.md": "r.md",
-    }
-    assert moves._follow_links(line, here, mapping, {"ops", "g"}) == (
-        expected or line,
-        used,
-    )
-
-
-def test_follow_links_never_rewrites_a_link_twice():
-    """The first rewrite spells the second link's original text."""
-    mapping = {"a.md": "b/a.md", "b/a.md": "c/a.md"}
-    line = "[x](a.md) [x](b/a.md)"
-    assert moves._follow_links(line, "body.md", mapping, set()) == (
-        "[x](b/a.md) [x](c/a.md)",
-        [],
-    )
-
-
 # --- links follow the move -----------------------------------------------------
 
 
@@ -396,6 +287,25 @@ def test_only_a_live_index_line_claims_the_entry(tmp_path):
     assert edit.new == "# golem\n\n- [T](t.md) — the real hook\n"
 
 
+REAL = "- [A](a.md) — the real hook\n"
+SAMPLE = "- [Other](other.md) — write it as `[A](a.md)` here\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "entry"),
+    [
+        ({"MEMORY.md": SAMPLE + REAL}, REAL),
+        ({"MEMORY.md": REAL + SAMPLE}, REAL),
+        ({"MEMORY.md": SAMPLE, "index-z.md": REAL}, REAL),
+        ({"MEMORY.md": SAMPLE}, "- Other — write it as `[A](a.md)` here\n"),
+    ],
+    ids=["sample-first", "sample-last", "other-index", "only-a-sample"],
+)
+def test_a_live_link_claims_the_entry_over_a_code_sample(tmp_path, files, entry):
+    root = write_bundle(tmp_path, {**files, "a.md": "a", "other.md": "o"})
+    assert move(root, "file:a.md = golem")["golem/index.md"] == "# golem\n\n" + entry
+
+
 def test_arrivals_are_appended_to_an_existing_index_in_order(tmp_path):
     """Three arrivals, because separate appends only scramble from three up."""
     hooks = "".join(f"- [C{i}](c{i}.md) — hook {i}\n" for i in (1, 2, 3))
@@ -449,6 +359,14 @@ CORPUS = {
             "t.md": "[U](u.md)\n",
             "u.md": "[T](/t.md) [S](stay.md)\n",
             "stay.md": "[T](t.md)\n",
+        },
+        [GOLEM_RULE],
+    ),
+    "sections-and-stayers": (
+        {
+            "index-golem.md": "- [T](t.md) see [more](t.md#x)\n",
+            "t.md": "[S](s.md) [part](s.md#p) [self](t.md#x)\n",
+            "s.md": "[T](t.md#x)\n",
         },
         [GOLEM_RULE],
     ),
@@ -619,6 +537,11 @@ def test_co_movers_are_appended_to_an_existing_index_one_entry_each(tmp_path):
         ),
         ("MEMORY.md", ["file:?.md = g"], "point at the §8 directory index for g/"),
         ("body.md", ["file:?.md = g"], "follow moved concept(s) to their new path"),
+        (
+            "body.md",
+            ["file:?.md = g", "file:body.md = h"],
+            "keep links valid from this file's new directory",
+        ),
     ],
 )
 def test_the_plan_note_names_each_sub_index_once(tmp_path, name, rules, note):

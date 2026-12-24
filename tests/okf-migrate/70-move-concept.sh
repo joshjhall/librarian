@@ -1074,7 +1074,7 @@ Body.'
     # BOTH of these move, TOGETHER, and one links the other by a RELATIVE path.
     # The link must be recomputed from where the referring file will LAND, not
     # from where it sits now — the common case when a whole bucket relocates at
-    # once, and the branch `_rewritten_target` takes only when the referrer is
+    # once, and the branch `rewritten_target` takes only when the referrer is
     # itself in the move set.
     write_concept "$root" "sub/alpha.md" '---
 type: feedback
@@ -1458,7 +1458,7 @@ test_entry_line_matches_python_on_adversarial_shapes() {
 import sys
 sys.path.insert(0, sys.argv[1])
 import moves
-sys.stdout.write(moves._entry_line(
+sys.stdout.write(moves.entry_line(
     sys.argv[2], "index-golem.md", "sub/thing.md", {"thing.md": "sub/thing.md"}))
 ' "$SKILL_DIR" "$shape" 2>/dev/null)"
         assert_equals "$py_out" "$sh_out" \

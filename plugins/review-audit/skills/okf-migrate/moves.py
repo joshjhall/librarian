@@ -35,21 +35,17 @@ from __future__ import annotations
 
 import fnmatch
 import os
-import re
 
+from move_links import (
+    FENCE_RE,
+    LINK_RE,
+    entry_line,
+    follow_links,
+    in_code_span,
+    moved_to,
+    rewritten_target,
+)
 from transforms import Edit, read_lines
-
-# A markdown link's target: the `(...)` of `[label](target)`. Deliberately not
-# `\S` or `\w` — both are LITERALS in BSD grep, so the bash twin would match
-# nothing on macOS while this matched everything, silently (CLAUDE.md § Runtime
-# policy (3)). A negated class agrees across both dialects.
-LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
-
-# A fenced code block delimiter. Same rule convert_wikilinks applies and for the
-# same reason: a link inside a fence is SAMPLE TEXT. This repo's memories
-# document link syntax constantly, and rewriting an example turns documentation
-# of a format into a false claim about a bundle's contents.
-FENCE_RE = re.compile(r"^[ \t]*(```|~~~)")
 
 
 def parse_taxonomy_rules(raw: list[str]) -> list[tuple[str, str, str]]:
@@ -285,131 +281,6 @@ def plan_moves(
     return (edits, mapping)
 
 
-def _moved_to(target: str, here_rel: str, mapping: dict[str, str]) -> str:
-    """Where the file TARGET names, read from HERE_REL, is moving; "" if it stays."""
-    if "://" in target or not target.endswith(".md"):
-        return ""
-    if target.startswith("/"):
-        old_rel = os.path.normpath(target.lstrip("/"))
-    else:
-        old_rel = os.path.normpath(os.path.join(os.path.dirname(here_rel), target))
-    return mapping.get(old_rel, "")
-
-
-def _relative_to(dest: str, from_dir: str) -> str:
-    """DEST, a bundle-relative path, as a link written in FROM_DIR."""
-    return os.path.relpath(dest, from_dir) if from_dir else dest
-
-
-def _rewritten_target(target: str, here_rel: str, mapping: dict[str, str]) -> str:
-    """TARGET rewritten for the move set, or "" when it needs no change.
-
-    Handles BOTH live link forms, which is not a nicety: #671's wikilink-convert
-    emits the `/`-rooted bundle-relative form, while this repo's MEMORY.md and
-    index-*.md files were hand-written with plain relative targets. A rewriter
-    that understood only one would leave every pointer in the other form
-    dangling — and dangling index pointers are precisely the silent un-recall
-    this transform exists to prevent.
-
-    The OUTPUT form always matches the INPUT form. Converting link style is
-    wikilink-convert's job (§6.1); a move transform that also restyled links
-    would make its own diff unreviewable.
-    """
-    new_rel = _moved_to(target, here_rel, mapping)
-    if not new_rel:
-        return ""
-    if target.startswith("/"):
-        return "/" + new_rel
-    # The REFERRING file may itself be moving, so the relative link is recomputed
-    # from where that file will LAND, not from where it sits now. Missing this
-    # breaks exactly the links between two files that move together — the common
-    # case when a whole bucket relocates at once.
-    new_here = mapping.get(here_rel, here_rel)
-    return _relative_to(new_rel, os.path.dirname(new_here))
-
-
-def _follow_links(
-    line: str, here_rel: str, mapping: dict[str, str], sub_dirs: set[str]
-) -> tuple[str, list[str]]:
-    """LINE with EVERY link to a moved file repointed, and the sub-indexes used.
-
-    SUB_DIRS holds the directories whose index.md now routes a relocated index
-    line, and is empty when HERE_REL is not an index. A link to a concept in one
-    of them names that SUB-INDEX (§8's routing: the root names the bucket, the
-    bucket names its concepts), because the validator reports an index naming a
-    nested concept directly as memory-dangling-index.
-
-    EACH LINK IS DECIDED ON ITS OWN. Deciding once per line repointed only the
-    first mover and left the others dangling (#1737).
-    """
-    used: list[str] = []
-
-    def follow(match: re.Match[str]) -> str:
-        target = match.group(2).strip()
-        directory = os.path.dirname(_moved_to(target, here_rel, mapping))
-        sub_index = directory + "/index.md"
-        # The sub-index itself names the arriving concept, never itself.
-        if directory in sub_dirs and here_rel != sub_index:
-            if directory not in used:
-                used.append(directory)
-            # Resolved from the index holding the link, not the bundle root (#1729).
-            new_target = _relative_to(sub_index, os.path.dirname(here_rel))
-        else:
-            new_target = _rewritten_target(target, here_rel, mapping)
-        if not new_target:
-            return match.group(0)
-        return "[" + match.group(1) + "](" + new_target + ")"
-
-    return (LINK_RE.sub(follow, line), used)
-
-
-def _in_code_span(line: str, start: int, end: int) -> bool:
-    """True when LINE[START:END] lies inside one inline code span.
-
-    A span opens at a run of backticks and closes at the next run of the SAME
-    length; a run that never closes is ordinary text.
-    """
-    runs = [(run.start(), len(run.group())) for run in re.finditer("`+", line)]
-    i = 0
-    while i < len(runs) and runs[i][0] < start:
-        later = range(i + 1, len(runs))
-        close = next((j for j in later if runs[j][1] == runs[i][1]), None)
-        if close is None:
-            i += 1
-        elif runs[close][0] >= start:
-            return runs[close][0] >= end
-        else:
-            i = close + 1
-    return False
-
-
-def _entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str]) -> str:
-    """LINE, read from the index HERE_REL, as NEW_REL's entry in its new index.
-
-    The line keeps its prose, but it names ONE concept there. Its link to NEW_REL
-    becomes the sibling filename, and a link to any other `.md` file becomes its
-    label text: copied unchanged it would resolve from the wrong directory
-    (memory-dangling-index), and made relative it would name that concept in a
-    second index (memory-multi-index) (#1741).
-    """
-
-    def localize(match: re.Match[str]) -> str:
-        concept = re.fullmatch(r"(.*?\.md)(#.*)?", match.group(2).strip())
-        if not concept or "://" in concept.group(1):
-            return match.group(0)
-        # Even inside a code span: that link may be the one that claimed this line,
-        # and an entry that never names its concept would orphan it.
-        if _moved_to(concept.group(1), here_rel, mapping) == new_rel:
-            target = os.path.basename(new_rel) + (concept.group(2) or "")
-            return "[" + match.group(1) + "](" + target + ")"
-        # A link inside an inline code span is SAMPLE TEXT, like a fenced one.
-        if _in_code_span(line, match.start(), match.end()):
-            return match.group(0)
-        return match.group(1)
-
-    return LINK_RE.sub(localize, line)
-
-
 def plan_directory_indexes(
     root: str,
     every: list[str],
@@ -453,7 +324,10 @@ def plan_directory_indexes(
             continue
         by_dir.setdefault(directory, []).append(new_rel)
 
-    claimed: dict[str, str] = {}
+    # A link inside a code span is usually a SAMPLE of the syntax, so it claims a
+    # concept only when no live link does, whatever the order (#1749).
+    live: dict[str, str] = {}
+    sampled: dict[str, str] = {}
     for path in sorted(every):
         # ONLY AN INDEX CAN CLAIM A CONCEPT. This loop used to read EVERY file,
         # so a BODY file's prose that happened to link the moved concept — "See
@@ -476,9 +350,14 @@ def plan_directory_indexes(
             if in_fence or "](" not in line:
                 continue
             for match in LINK_RE.finditer(line):
-                new_rel = _moved_to(match.group(2).strip(), here_rel, mapping)
-                if new_rel and new_rel not in claimed:
-                    claimed[new_rel] = _entry_line(line, here_rel, new_rel, mapping)
+                new_rel = moved_to(match.group(2).strip(), here_rel, mapping)
+                if not new_rel:
+                    continue
+                in_span = in_code_span(line, match.start(), match.end())
+                claims = sampled if in_span else live
+                if new_rel not in claims:
+                    claims[new_rel] = entry_line(line, here_rel, new_rel, mapping)
+    claimed = {**sampled, **live}
 
     edits: list[Edit] = []
     for directory in sorted(by_dir):
@@ -519,7 +398,9 @@ def plan_directory_indexes(
                     # A link to the concept's OLD path follows it here in this
                     # same run, so it names the concept too.
                     already_named.add(
-                        _rewritten_target(_target, directory + "/index.md", mapping)
+                        rewritten_target(
+                            _target, directory + "/index.md", mapping, root
+                        )
                     )
             # ONE EDIT FOR THE WHOLE BLOCK, not one per arriving concept, and
             # that is a correctness requirement rather than tidiness. Edits to a
@@ -663,10 +544,12 @@ def rewrite_inbound_links(
                 continue
             if in_fence or "](" not in line:
                 continue
-            changed, used = _follow_links(line, here_rel, mapping, sub_dirs)
+            changed, used = follow_links(line, here_rel, mapping, sub_dirs, root)
             if changed == line:
                 continue
             note = "follow moved concept(s) to their new path"
+            if here_rel in mapping:
+                note = "keep links valid from this file's new directory"
             if used:
                 note = "point at the §8 directory index for " + ", ".join(
                     directory + "/" for directory in used

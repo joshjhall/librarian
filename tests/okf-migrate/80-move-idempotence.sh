@@ -386,7 +386,7 @@ test_a_literal_escape_in_a_hook_survives_into_a_new_index() {
 # assert_bundle_moves FILES EXPECTED RULES... — apply over FILES (`path<TAB>body`
 # rows) and compare each EXPECTED row (`path<TAB>content`, literal `\n` for a line
 # break) in each runtime. The plans and trees match, and a second apply changes
-# nothing. Leaves the last bundle's root in APPLIED_ROOT.
+# nothing. Leaves the last bundle's root in APPLIED_ROOT. The plan is in OKF_FIRST_PLAN.
 assert_bundle_moves() {
     local files="$1" expected="$2" drivers="run_sh" driver cfg path body once plan_sh="" tree_sh=""
     shift 2
@@ -402,6 +402,7 @@ assert_bundle_moves() {
         OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" plan "$APPLIED_ROOT" --transform move-concept
         OKF_OUT="${OKF_OUT//"$APPLIED_ROOT"/}"
         [ -n "$plan_sh" ] || plan_sh="$OKF_OUT"
+        OKF_FIRST_PLAN="$plan_sh"
         assert_equals "$plan_sh" "$OKF_OUT" "$driver: the plan matches the other runtime"
 
         OKF_MIGRATE_CONFIG_DIR="$cfg" "$driver" apply "$APPLIED_ROOT" \
@@ -456,4 +457,81 @@ test_arrivals_are_listed_in_destination_order() {
         $'golem/index.md\t- [Z](z.md) - z\\n- [a](a.md)\\n- [b](b.md)' \
         "dir:x = golem" "dir:y = golem"
     assert_no_index_defects
+}
+
+test_a_section_link_follows_its_concept() {
+    # In an index the section link names the concept itself: golem/index.md has no
+    # such heading.
+    assert_bundle_moves \
+        $'index-golem.md\t- [T](t.md) see [more](t.md#x)\nother.md\tsee [T](t.md#x), [R](/t.md#x) and [T](t.md)\nsub/o.md\t[T](../t.md#x)\nt.md\t[self](t.md#x)' \
+        $'index-golem.md\t- [T](golem/index.md) see [more](golem/t.md#x)\nother.md\tsee [T](golem/t.md#x), [R](/golem/t.md#x) and [T](golem/t.md)\nsub/o.md\t[T](../golem/t.md#x)\ngolem/t.md\t[self](t.md#x)\ngolem/index.md\t# golem\\n\\n- [T](t.md) see [more](t.md#x)' \
+        "index:index-golem.md = golem"
+    assert_no_index_defects
+    # So does a titled link, beside the plain link that claims the entry.
+    assert_bundle_moves \
+        $'index-golem.md\t- [T](t.md) see [more](t.md "M t") and [S](s.md "S")\nt.md\tt\ns.md\ts' \
+        $'index-golem.md\t- [T](golem/index.md) see [more](golem/t.md "M t") and [S](s.md "S")\ngolem/index.md\t# golem\\n\\n- [T](t.md) see [more](t.md "M t") and S' \
+        "file:t.md = golem"
+    # From the destination index, and a section link alone claims no entry.
+    assert_bundle_moves \
+        $'golem/index.md\t- [more](../t.md#x) - h\nMEMORY.md\t- [part](/t.md#x) - p\nt.md\tt' \
+        $'golem/index.md\t- [more](t.md#x) - h\\n- [t](t.md)\nMEMORY.md\t- [part](/golem/t.md#x) - p' \
+        "file:t.md = golem"
+    assert_no_index_defects
+    # A `#` inside a file name is part of the path, in both runtimes.
+    assert_bundle_moves \
+        $'o.md\t[P](a#b.md) [s](a#b.md#x) [K](k#v.md#x)\na#b.md\t[K](k#v.md) [s](k#v.md#x)\nk#v.md\tk' \
+        $'o.md\t[P](golem/a#b.md) [s](golem/a#b.md#x) [K](k#v.md#x)\ngolem/a#b.md\t[K](../k#v.md) [s](../k#v.md#x)' \
+        "file:a#b.md = golem"
+}
+
+test_a_moved_concept_keeps_its_links_to_files_that_stay() {
+    assert_bundle_moves \
+        $'t.md\t[S](s.md) [p](./s.md#p) [R](/s.md) [P](p.png#v) [D](sub/) [Z](golem/z.md) [N](none.md) [H](#h) [W](https://x.test/s.md)\ns.md\ts\np.png\tp\nsub/k.md\tk\ngolem/z.md\tz' \
+        $'golem/t.md\t[S](../s.md) [p](../s.md#p) [R](/s.md) [P](../p.png#v) [D](../sub/) [Z](z.md) [N](none.md) [H](#h) [W](https://x.test/s.md)' \
+        "file:t.md = golem"
+    # The destination itself and its parent, as directory links.
+    assert_bundle_moves \
+        $'t.md\t[B](a/b) [Bs](a/b/) [A](a) [As](a/)\na/b/z.md\tz' \
+        $'a/b/t.md\t[B](.) [Bs](./) [A](..) [As](../)' \
+        "file:t.md = a/b"
+    # The bundle root as a directory link: from the root, from below, and into it.
+    assert_bundle_moves \
+        $'t.md\t[R](.) [Rs](./)\nsub/u.md\t[R](..) [Rs](../)\nsub/v.md\t[R](..) [Rs](../)' \
+        $'golem/t.md\t[R](..) [Rs](../)\na/b/u.md\t[R](../..) [Rs](../../)\nv.md\t[R](.) [Rs](./)' \
+        "file:t.md = golem" "file:u.md = a/b" "file:v.md = ."
+    # A title is kept. A code sample keeps its text beside an identical live link,
+    # and still follows a concept that moves.
+    assert_bundle_moves \
+        $'t.md\t[S](s.md "S t") [P](p.png  \'P\') [U](u.md#x "U") `[S](s.md)` [S](s.md) `[U](u.md)`\ns.md\ts\np.png\tp\nu.md\tu' \
+        $'golem/t.md\t[S](../s.md "S t") [P](../p.png  \'P\') [U](../h/u.md#x "U") `[S](s.md)` [S](../s.md) `[U](../h/u.md)`' \
+        "file:t.md = golem" "file:u.md = h"
+    assert_contains "$OKF_FIRST_PLAN" "keep links valid from this file's new directory" \
+        "the plan says why the moved file's links change"
+    # Out of a directory: to the root, to a sibling directory, and past the bundle.
+    # A bundle is $WORKDIR/case.X/.claude/memory, so four levels up from sub/ is $WORKDIR.
+    command printf 'k\n' >"$WORKDIR/keep.md"
+    assert_bundle_moves \
+        $'sub/t.md\t[S](../s.md) [K](k.md) [D](./) [O](../../../../keep.md)\nsub/k.md\tk\ns.md\ts' \
+        $'t.md\t[S](s.md) [K](sub/k.md) [D](sub/) [O](../../../keep.md)' \
+        "file:t.md = ."
+    assert_bundle_moves \
+        $'sub/t.md\t[S](../s.md) [K](k.md) [D](./) [O](../../../../keep.md)\nsub/k.md\tk\ns.md\ts' \
+        $'a/b/t.md\t[S](../../s.md) [K](../../sub/k.md) [D](../../sub/) [O](../../../../../keep.md)' \
+        "file:t.md = a/b"
+}
+
+test_a_live_link_claims_the_entry_over_a_code_sample() {
+    local real='- [A](a.md) - the real hook'
+    local sample='- [Other](other.md) - write it as `[A](a.md)` here'
+    local entry=$'golem/index.md\t# golem\\n\\n- [A](a.md) - the real hook'
+    local rule="file:a.md = golem" files=$'a.md\ta\nother.md\to\nMEMORY.md\t'
+    assert_bundle_moves "$files$sample"$'\n'"index-z.md"$'\t'"$real" "$entry" "$rule"
+    assert_index_line_becomes "MEMORY.md" "$sample"$'\n'"$real" \
+        "${sample/a.md/golem/index.md}"$'\n'"${real/a.md/golem/index.md}" "$rule"
+    assert_equals $'# golem\n\n'"$real" "$(command cat "$APPLIED_ROOT/golem/index.md")" \
+        "the live line is the entry though the sample comes first"
+    # With no live link anywhere, the sample still names the concept.
+    assert_bundle_moves "$files$sample" \
+        $'golem/index.md\t# golem\\n\\n- Other - write it as `[A](a.md)` here' "$rule"
 }
