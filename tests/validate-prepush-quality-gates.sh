@@ -309,7 +309,9 @@ test_paths_that_do_not_start_the_suite() {
     out="$(push_paths docs/a.md docs/bin/b.sh ruff.toml)"
     assert_contains "$out" "skipped — no changed path starts the suite" "docs/ and root config files start nothing"
     assert_not_contains "$out" "ARGS:" "the runner is not invoked"
-    assert_not_contains "$(DEL=1 push_paths docs/a.md)" "ARGS:" "deleting a docs/ file starts nothing either"
+    out="$(DEL=1 push_paths docs/a.md)"
+    assert_contains "$out" "skipped — no changed path starts the suite" "deleting a docs/ file starts nothing either"
+    assert_not_contains "$out" "ARGS:" "the runner is not invoked for it"
     out="$(push_paths docs/a.md bin/new.sh)"
     assert_contains "$out" "LIST:
 bin/new.sh
@@ -319,7 +321,7 @@ docs/a.md" "one path that starts it is enough, and the list keeps every path"
 test_a_new_full_suite_path_starts_the_suite() {
     # The wrapper reads narrow.sh's own rule, so a new arm needs no second edit.
     local out
-    assert_not_contains "$(push_paths newdir/x)" "ARGS:" "control: newdir/ starts nothing today"
+    assert_contains "$(push_paths newdir/x)" "skipped — no changed path starts the suite" "control: newdir/ starts nothing today"
     command awk '{ print } /^narrow_failopen_reason\(\)/ { f = 1 }
         f && /case "\$1" in/ { print "        newdir/*) command printf new ;;"; f = 0 }' \
         "$REPO_ROOT/tests/lib/narrow.sh" >"$SANDBOX/narrow-new.sh"
