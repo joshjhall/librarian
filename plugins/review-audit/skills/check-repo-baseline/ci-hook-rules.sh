@@ -155,7 +155,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             }
             return 0
         }
-        function guards(text) { return text ~ /(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) |version/ }
+        function guards(text) { return text ~ /(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) | (--)?version([ ;&|)>]|$)/ }
         function entry(path) {
             if (!(path in seen)) { seen[path] = 1; entries[++ne] = path }
         }
@@ -433,7 +433,7 @@ EOT
             if (run ~ ("(^|[ ;&|(/])gitleaks +" flags "(detect|git|dir|directory|file|protect)( |$)")) {
                 scans[name]++
                 if (run ~ ("gitleaks +" flags "(dir|directory|file|protect)( |$)|--no-git|--staged")) tree[name]++
-                else if (index(run, "..")) ranged[name]++
+                else if (run ~ /([^ \/.="\047]|[^ =]["\047])[.][.]([^\/]|$)|=["\047]?[.][.][^\/ ."\047]/) ranged[name]++
                 if (run ~ /HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["\047]?-(n *)?1(["\047 ]|$)/) newest[name] = 1
             }
         }

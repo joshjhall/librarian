@@ -171,6 +171,29 @@ def test_a_runner_brings_its_own_tool(line, expected):
     assert rules.invokes(rules._FETCHED.sub(" ", line), "shfmt") is expected
 
 
+@pytest.mark.parametrize(
+    ("guard", "fires"),
+    [
+        ("shfmt --version >/dev/null", False),
+        ("shfmt version", False),
+        ("shfmt --target-version 3", True),
+        ("cat .shfmt-version", True),
+    ],
+)
+def test_a_version_probe_is_a_guard(guard, fires):
+    text = HOOK.replace("! command -v shfmt", f"! {guard}")
+    assert ["No skip guard" in row[2] for row in scan_hook(text)] == [True] * fires
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_one_host_run_needs_a_guard_whatever_else_is_fetched(order):
+    runs = ["uvx shfmt -d {staged_files}", "shfmt -d {staged_files}"][::order]
+    text = HOOK.replace("command -v shfmt", "true").replace(
+        "run: shfmt -w {staged_files}", "run: |\n        " + "\n        ".join(runs)
+    )
+    assert "No skip guard for: shfmt" in only(scan_hook(text))[1]
+
+
 @pytest.mark.parametrize("runner", ["uvx", "uv run --frozen", "npx --yes"])
 def test_a_fetched_tool_needs_scoping_but_no_guard(runner):
     text = HOOK.replace("run: shfmt", f"run: {runner} shfmt")
@@ -652,6 +675,28 @@ def test_only_a_presence_test_of_a_script_is_needless(guard, fires):
     text = text.replace("run: shfmt", "run: command -v shfmt && shfmt")
     found = scan_hook(text, frozenset({"bin/x.sh"}))
     assert ["in-repo script" in row[2] for row in found] == ([True] if fires else [])
+
+
+@pytest.mark.parametrize(
+    ("args", "ranged"),
+    [
+        ("--log-opts=main..HEAD", True),
+        ("--log-opts=main...HEAD", True),
+        ('--log-opts="$BASE..HEAD"', True),
+        ('--log-opts "$BASE".."$HEAD"', True),
+        ("--log-opts=${{ github.base_ref }}..HEAD", True),
+        ("--log-opts=..HEAD", True),
+        ("--log-opts=main..", True),
+        ("--config ../.gitleaks.toml", False),
+        ("--report-path=../out.json", False),
+        ("--config a/../b.toml", False),
+        ("--config '../b.toml'", False),
+        ("..", False),
+    ],
+)
+def test_a_parent_directory_is_not_a_commit_range(args, ranged):
+    found = scan_workflow(secret_job("push", "0", f"gitleaks git {args}"))
+    assert bool(found) is ranged
 
 
 def test_a_step_name_is_not_a_scan():

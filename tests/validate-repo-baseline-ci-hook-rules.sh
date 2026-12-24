@@ -58,6 +58,26 @@ fixture guard-absent-colon-names "$GUARD"
 unguard shfmt
 edit lefthook.yml 's/^    shfmt:/    lint:sh:/' 's/^    typos:/    lint:words:/'
 
+fixture guard-version-option "$GUARD"
+unguard ruff-check
+hook ruff-check 's/run: ruff check/run: ruff check --target-version py311/'
+
+fixture guard-version-probe ""
+set_guard shfmt 'skip: [{run: "! shfmt --version"}]'
+
+# One run fetches the tool and one does not, in each order.
+fixture guard-fetched-then-host "$GUARD"
+unguard shfmt
+hook shfmt 's/^      run: (.*)/      run: |\
+        uvx \1\
+        \1/'
+
+fixture guard-host-then-fetched "$GUARD"
+unguard shfmt
+hook shfmt 's/^      run: (.*)/      run: |\
+        \1\
+        uvx \1/'
+
 fixture guard-inline ""
 unguard shfmt
 hook shfmt 's/run: /run: command -v shfmt >\/dev\/null || exit 0; /'
@@ -179,10 +199,12 @@ fixture scope-value-over-two-lines "$SCOPE"
 hook shfmt 's/^      run: .*/      run: "shfmt -w\
         bin\/*.sh"/'
 
-fixture scope-through-a-runner "$SCOPE"
+# The version it fetches is also a second copy of the pin.
+fixture scope-through-a-runner "duplicated-tool-version lefthook.yml MEDIUM
+$SCOPE"
 unguard ruff-check
 hook ruff-check '/glob:/d'
-hook ruff-check 's/run: ruff/run: uvx ruff/'
+hook ruff-check 's/run: ruff/run: uvx ruff@0.16.10/'
 
 fixture scope-git-add ""
 hook shfmt '/stage_fixed/d'
@@ -428,6 +450,12 @@ for how in "x=\$(echo 'a; b') gitleaks dir ." ">
     fixture "secret-after-a-message-$(printf "%s" "$how" | command tr -cd "a-z" | command cut -c1-5)" "$SECRET"
     printf '  words:\n    steps:\n      - run: echo gitleaks dir .\n  leaks:\n    steps:\n      - run: %s\n' "$how" >>"$CI"
 done
+
+fixture secret-config-in-parent ""
+printf '  leaks:\n    steps:\n      - run: gitleaks git --config ../.gitleaks.toml\n' >>"$CI"
+
+fixture secret-range-only "$SECRET"
+printf '  leaks:\n    steps:\n      - run: gitleaks git --log-opts="$BASE"..HEAD\n' >>"$CI"
 
 gitlab_fixture secret-gitlab-shallow "partial-secret-scan .gitlab-ci.yml MEDIUM"
 edit .gitlab-ci.yml '/GIT_DEPTH/d'

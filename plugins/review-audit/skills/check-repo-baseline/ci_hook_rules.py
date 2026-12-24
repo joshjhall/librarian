@@ -208,7 +208,10 @@ _FETCHED = re.compile(
 _PROBE = re.compile(
     r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) +[\"']?[A-Za-z0-9_./-]+"
 )
-_GUARD = re.compile(r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) |version")
+# `x version` and `x --version` probe too; `--target-version` is an option.
+_GUARD = re.compile(
+    r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) | (--)?version([ ;&|)>]|$)"
+)
 _REDIRECT = re.compile(r"[0-9&]?>(&[0-9]| *[^ ;&|]+)")
 _SKIPS_PRESENT = re.compile(r"^(command +-v|which|type|hash) +[^;&|]*$")
 _ONLY_ABSENT = re.compile(r"^! *(command +-v|which|type|hash) +[^;&|]*$")
@@ -463,6 +466,8 @@ _TREE_ONLY = re.compile(
 _LAST_COMMIT = re.compile(
     r"""HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["']?-(n *)?1(["' ]|$)"""
 )
+# A commit range (`base..HEAD`), and not a path through `../`.
+_RANGE = re.compile(r"""([^ /.="']|[^ =]["'])[.][.]([^/]|$)|=["']?[.][.][^/ ."']""")
 # Text that says "security" and scans nothing: a token permission, an option of
 # another tool (`docker run --security-opt`), a printed message.
 _NOT_A_SCAN = re.compile("security-events *:|--security[a-z-]*|" + _MESSAGE)
@@ -575,7 +580,7 @@ def scan_secret_range(
             job.scans
             and on_push
             and not job.decides
-            and all(".." in ln for ln in job.scans if ln not in tree)
+            and all(_RANGE.search(ln) for ln in job.scans if ln not in tree)
         ):
             causes.add("it has no full-history branch for a push with no base")
     if causes:
