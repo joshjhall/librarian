@@ -11,8 +11,11 @@
 
 # --- helpers (used only by this area, so they stay here) --------------------
 
-# _bare_git <args...> — git with the hook environment scrubbed.
-_bare_git() { /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git "$@" >/dev/null 2>&1; }
+# _bare_git <args...> — git with the hook environment scrubbed, and an identity of
+# its own so a commit works where no global one is set (a CI runner).
+_bare_git() {
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -c user.email=t@example.com -c user.name=t "$@" >/dev/null 2>&1
+}
 
 # _bare_eval <dir> <snippet> — run <snippet> in <dir> with config.sh sourced.
 _bare_eval() {
