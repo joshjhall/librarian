@@ -37,11 +37,6 @@ def apply(root, *edits):
 # --- read_lines_or_raise -------------------------------------------------------
 
 
-def test_the_swallowing_reader_is_not_here():
-    """transforms.read_lines answers [] on a read error; apply writes what it reads."""
-    assert not hasattr(writer, "read_lines")
-
-
 def test_the_reader_raises_on_an_unreadable_file(tmp_path):
     with pytest.raises(OSError):
         writer.read_lines_or_raise(str(tmp_path / "none.yml"))
@@ -162,7 +157,7 @@ def test_a_failed_ending_check_writes_no_file(tmp_path, monkeypatch):
 
 
 def test_an_unreadable_file_writes_no_file(tmp_path):
-    """Read as empty, b.md would be replaced by just the inserted line."""
+    """transforms.read_lines would answer [] here, and b.md would lose its text."""
     root = write_bundle(tmp_path, {"a.md": "1\n"})
     (root / "b.md").mkdir()  # open() raises for any user, root included
     names = ("a.md", "b.md")
