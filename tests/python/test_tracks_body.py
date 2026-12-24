@@ -139,6 +139,7 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "> ```\n> {}\n\ntext",
         "- ```\n  {}\n  ```",
         "1. a\n2. ```\n\n   {}\ntext",
+        "1) ```\n   {}\n   ```",
         "- a\n\n  ```\n  {}\n  ```",
         "- a\n\ntext\n\n  ```\n{}\n  ```",
         # A quote after a list is not in it, with or without a space after its mark.
@@ -149,6 +150,10 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "- > ```\n  > {}\n  > ```",
         "> - a\n>\n>   ```\n>   {}\n>   ```",
         "-\ta\n\n\t```\n\t{}\n\t```",
+        # A rule is not a list, so the fence under it is in no list item.
+        "- - -\n\n  ```\n{}\n  ```",
+        "* * *\r\n  ```\r\n{}\r\n  ```",
+        "> - - -\n>   ```\n> {}\n>   ```",
     ],
 )
 @pytest.mark.parametrize("mark", ["", "**"])
@@ -245,12 +250,27 @@ def test_a_fence_hides_nothing_after_it(before):
         "- a\n  - b\n\n  ```\n  x",
         "- a\n  > q\n\n  ```\n  x",
         "> - a\n>\n>   ```\n>   x\n>",
+        "1) ```\n   a\n",
+        "-\n  ```\n  a\n",
+        "-\r\n  ```\r\n  a\r\n",
     ],
 )
 def test_a_later_fence_does_not_pair_with_an_ended_one(before):
     after = "#5\n\n```\nb\n```"
     assert tb.body_source(f"{before}\n**Follow-up of** {after}") == 5
     assert tb.body_deps(f"{before}\n**Blocked by** {after}") == {5}
+
+
+@pytest.mark.parametrize(("depth", "source"), [(20, None), (21, 5)])
+def test_a_fence_nested_too_deep_is_read_as_text(depth, source):
+    quote = ">" * depth
+    body = f"{quote} ```\n{quote} Follow-up of #5\n{quote} ```"
+    assert tb.body_source(body) == source
+
+
+def test_a_later_fence_does_not_pair_with_one_under_a_rule():
+    body = "- - -\n\n  ```\nx\n  ```\n\nBlocked by #6\n\n```\ny\n```"
+    assert tb.body_deps(body) == {6}
 
 
 def test_no_fence_is_read_after_an_unclosed_one():

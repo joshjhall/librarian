@@ -22,7 +22,11 @@ _BLOCK_START = re.compile(
 )
 _QUOTED = re.compile(r"[ \t]*>")
 # The mark that opens a container: a quote, or a list item and the spaces to its text.
-_CONTAINER = re.compile(r" *(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| |(?=\r?$)))")
+# A rule such as `- - -` opens none.
+_CONTAINER = re.compile(
+    r"(?! *([-*])(?: *\1){2,} *\r?$)"
+    r" *(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| |(?=\r?$)))"
+)
 # Deeper nesting than this is read as text, so that one long line stays cheap.
 _MAX_DEPTH = 20
 _FENCE = re.compile(r"`{3,}(?=[^`]*$)|~{3,}")
