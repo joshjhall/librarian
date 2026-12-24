@@ -177,6 +177,14 @@ def test_stray_code_marks_hide_no_plain_phrase(before):
     assert tb.body_deps(f"{before}Blocked by #5\n\nsee `x`") == {5}
 
 
+@pytest.mark.parametrize("phrase", ["Follow-up of", "Follow-up to", "Deferred from"])
+@pytest.mark.parametrize(
+    "form", ["{}: #5", "{}: PR #5", "**{}**: #5", "**{}:** #5", "_{}_: #5", "*{}: #5*"]
+)
+def test_a_source_phrase_may_end_in_a_colon(phrase, form):
+    assert tb.body_source(form.format(phrase)) == 5
+
+
 def test_code_beside_a_phrase_does_not_change_it():
     assert tb.body_source("Found while running `a b` for #5") == 5
     assert tb.body_source("Found in `x.py`, not #5") is None

@@ -55,19 +55,20 @@ _DEP_NEXT = re.compile(
 # What leaves an inline run open, so that the lines below continue it: a trailing
 # comma, `and`, or both.
 _DEP_OPEN = re.compile(r"[ \t]*(?:,[, \t\r]*(?:and\b)?|and\b)[ \t\r]*", re.I)
+# What stands between a source phrase and its reference. `**Refs**: #5` has a space
+# before its colon once the marks are gone.
+_TO_REF = r"(?: ?:)?\s+(?:PR\s+)?" + _REF
 # In order of how clearly the phrase names a source. `Refs` is last because it is
 # also used for loose cross-references.
 _SOURCE = [
     # `**Follow** up` and `**Follow**-**up**` have extra spaces once the marks are gone.
     re.compile(
-        r"\bfollow[ \t]{0,3}-?[ \t]{0,3}\n?[ \t]{0,3}up\s+(?:of|to|from)\s+(?:PR\s+)?"
-        + _REF,
+        r"\bfollow[ \t]{0,3}-?[ \t]{0,3}\n?[ \t]{0,3}up\s+(?:of|to|from)" + _TO_REF,
         re.I,
     ),
-    re.compile(r"\bdeferred\s+from\s+(?:PR\s+)?" + _REF, re.I),
+    re.compile(r"\bdeferred\s+from" + _TO_REF, re.I),
     re.compile(r"\bfound\s+(?:in|on|by|while|during)\b[^.\n#]{0,60}" + _REF, re.I),
-    # `**Refs**: #5` has a space before its colon once the marks are gone.
-    re.compile(r"\brefs(?: ?:)?\s+(?:PR\s+)?" + _REF, re.I),
+    re.compile(r"\brefs" + _TO_REF, re.I),
 ]
 # Bounded and anchored, so one long word is not rescanned from each letter.
 _URL = re.compile(r"\b\w{1,32}://\S+")
