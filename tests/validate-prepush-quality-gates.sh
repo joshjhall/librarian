@@ -830,6 +830,51 @@ test_lefthook_does_not_filter_paths() {
     assert_equals "NO-ENTRY" "$(hook_filters "$fx")" "a command, which lefthook skips on a deletion, is reported"
 }
 
+# hook_entry <lefthook.yml> — the pre-push quality-gates.sh entry's own lines,
+# without comments and blank lines.
+hook_entry() {
+    command awk '
+        /^[[:space:]]*(#|$)/ { next }
+        /^[^ ]/ { inp = ($0 == "pre-push:"); ins = inq = 0; next }
+        inp && /^  [^ ]/ { ins = ($0 == "  scripts:"); inq = 0; next }
+        inp && /^    [^ ]/ { inq = (ins && $0 == "    quality-gates.sh:"); next }
+        inq { print }' "$1"
+}
+
+test_lefthook_entry_is_exact() {
+    # The whole entry, so nothing in it can change unseen (#1709). Without
+    # use_stdin the wrapper gets no refs. Any skip but the node one can stop the
+    # suite from starting. A key added on purpose is added here too.
+    local hook="$REPO_ROOT/lefthook.yml" fx="$SANDBOX/lefthook-fx.yml" want no_stdin
+    local stdin='      use_stdin: true' node='        - run: "! command -v node >/dev/null 2>&1"'
+    want="      runner: bash
+$stdin
+      skip:
+$node"
+    no_stdin="      runner: bash
+      skip:
+$node"
+    assert_equals "$want" "$(hook_entry "$hook")" "quality-gates.sh reads stdin and skips only without node"
+
+    # fx_entry <awk program> — the entry after that edit. Each edit must land.
+    fx_entry() {
+        STDIN="$stdin" NODE="$node" command awk "$1" "$hook" >"$fx"
+        command cmp -s "$hook" "$fx" && echo "EDIT-DID-NOT-LAND"
+        hook_entry "$fx"
+    }
+    assert_equals "$no_stdin" "$(fx_entry '$0 == ENVIRON["STDIN"] { sub(/use_stdin/, "# use_stdin") } { print }')" \
+        "a commented-out use_stdin is noticed"
+    assert_equals "$no_stdin" "$(fx_entry '$0 == ENVIRON["STDIN"] { next } { print } /^    (typos|validate-manifests):$/ { print ENVIRON["STDIN"] }')" \
+        "a use_stdin on another entry does not count"
+    assert_equals "$want
+        - ref: main" "$(fx_entry '{ print } $0 == ENVIRON["NODE"] { print "        - ref: main" }')" \
+        "an extra skip condition is noticed"
+    assert_equals "      runner: bash
+$stdin
+      skip: true" "$(fx_entry '$0 == ENVIRON["NODE"] { next } /^    quality-gates.sh:$/ { q = 1 } q && $0 == "      skip:" { $0 = $0 " true"; q = 0 } { print }')" \
+        "skip: true is noticed"
+}
+
 # hook_script <lefthook.yml> — where lefthook looks for the quality-gates script.
 hook_script() {
     command awk '/^source_dir: / { print $2 "/pre-push/quality-gates.sh" }' "$1"
@@ -988,6 +1033,7 @@ run_test test_a_narrowed_push_waits_for_a_slot "slots: a narrowed push waits for
 run_test test_a_tree_changed_during_the_wait_is_not_recorded "record: none when the tree changed while waiting for a slot"
 run_test test_record_failure_never_fails_the_push "record: a failed or disabled record never fails the push"
 run_test test_lefthook_does_not_filter_paths "lefthook: no path filter on the hook, and it is a script"
+run_test test_lefthook_entry_is_exact "lefthook: the entry reads stdin, and only a missing node skips it (#1709)"
 run_test test_lefthook_finds_the_script "lefthook: source_dir leads to the script"
 run_test test_script_passes_everything_through "lefthook: the script passes the remote, the refs and the exit code through"
 run_test test_a_missing_tool_fails_where_required "lefthook: a missing lefthook or node fails where CI requires it (#1708)"
