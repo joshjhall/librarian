@@ -1,17 +1,14 @@
 # shellcheck shell=bash
 # workflow Python tools DRIVERS — python coverage invocations (issue #779).
 #
-# The `coverage run` driver blocks for the shipped Python tools that are not
-# named patterns.py, and so are not reached by the glob-driven loop in
-# tests/coverage-python.sh:
+# The place for `coverage run` driver blocks for shipped Python tools that are
+# not named patterns.py, and so are not reached by the glob-driven loop in
+# tests/coverage-python.sh.
 #
-#   okf-migrate/migrate.py           the OKF migration engine
-#
-# The scripts/ tools, plan-lens.py, split-verify.py and sizing.py were RETIRED
-# from here (#1409, #1413, #1414, #1639, #1499, #1411): their coverage now comes
-# from their pytest modules under tests/python/, uploaded under the Codecov
-# `python-unit` flag. Epic #1408's children retire the rest the same way as their
-# modules land.
+# No driver is left here. The scripts/ tools, plan-lens.py, split-verify.py,
+# sizing.py and okf-migrate's migrate.py were RETIRED (#1409, #1411, #1412,
+# #1413, #1414, #1639, #1499): their coverage now comes from their pytest modules
+# under tests/python/, uploaded under the Codecov `python-unit` flag.
 #
 # WHY THIS FILE EXISTS. #748 added these drivers straight into the entry point,
 # which had declared itself a THIN ENTRY POINT under the #564 split-suite
@@ -36,100 +33,8 @@
 # variable rather than as a silently smaller measurement.
 #
 # NOTE: nothing here asserts — coverage-python.sh is a Codecov driver, not a test
-# suite. The behavioural gate for migrate.py is tests/validate-okf-migrate.sh.
+# suite.
 #
 # tests/validate-coverage-corpus.sh's test_declared_tools_have_drivers searches
 # THIS FILE as well as the entry point — a declared tool whose driver block is
 # deleted from here must still fail that gate (#779 AC3, verified by mutation).
-
-# --- The non-patterns.py tools (#748) ----------------------------------------
-# Each is declared in NON_PATTERNS_TOOLS in the entry point and driven here. None
-# is file-list shaped in the way the glob loop assumes, which is why they fell out
-# of that loop. Driving them means writing their real CLI, not extending a glob.
-
-# --- okf-migrate/migrate.py — the OKF migration engine (slice D, #671) -------
-#
-# THE ONLY WRITING TOOL IN THIS CORPUS, and that changes the driver's shape. Each
-# `apply` MUTATES its bundle, so every apply arm gets a FRESH COPY of the
-# pristine template built in 70-okf.sh. Reusing one bundle would run the second
-# apply against an already-migrated tree — every transform would find nothing to
-# do, the arms would report as covered, and the measurement would be of the
-# early-return paths rather than the transforms. Quietly wrong coverage, which is
-# worse than none.
-#
-# transforms.py is measured TRANSITIVELY here: migrate.py imports it at module
-# load, so its lines execute under every invocation below. That is why it is
-# declared in IMPORTED_MODULES rather than given a driver of its own — it has no
-# CLI, and a bespoke one would measure a path no caller takes.
-MIGRATE_PY="$PLUGINS_DIR/review-audit/skills/okf-migrate/migrate.py"
-if [ -f "$MIGRATE_PY" ]; then
-    # check + plan over the read-only template: both renderers, every transform's
-    # planning arm, and the plan-only notes.
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_SRC" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" check >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_SRC" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" plan >/dev/null 2>&1 || true
-
-    # A full apply on a throwaway copy — all three transforms' WRITE arms.
-    OKF_MIG_A="$WORKDIR/okf-mig-a/.claude/memory"
-    mkdir -p "$(dirname "$OKF_MIG_A")"
-    cp -R "$OKF_MIGRATE_SRC" "$OKF_MIG_A"
-    OKF_BUNDLE_ROOT="$OKF_MIG_A" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" apply --confirm --allow-dirty >/dev/null 2>&1 || true
-    # A SECOND apply on the now-migrated tree — the idempotent no-edit arms.
-    OKF_BUNDLE_ROOT="$OKF_MIG_A" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" apply --confirm --allow-dirty >/dev/null 2>&1 || true
-
-    # --transform filtering, on its own fresh copy.
-    OKF_MIG_B="$WORKDIR/okf-mig-b/.claude/memory"
-    mkdir -p "$(dirname "$OKF_MIG_B")"
-    cp -R "$OKF_MIGRATE_SRC" "$OKF_MIG_B"
-    OKF_BUNDLE_ROOT="$OKF_MIG_B" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" apply --transform wikilink-convert --confirm --allow-dirty \
-        >/dev/null 2>&1 || true
-
-    # Refusal + ambiguity arms: missing --confirm (2), a plan-only transform (2),
-    # an unmatched type (3). None writes, so they share a bundle.
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_SRC" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" apply >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_SRC" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" apply --transform split-index --confirm >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_AMBIG" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" apply --transform backfill-type --confirm --allow-dirty \
-        >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_AMBIG" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" check >/dev/null 2>&1 || true
-
-    # adopt_bundle's idempotent early return (an index already exists).
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_ADOPTED" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" check >/dev/null 2>&1 || true
-
-    # Negative / edge arms: usage, unknown mode, unknown flag, a flag missing its
-    # value, an absent bundle root, an empty root, and an unresolvable pin.
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" --help >/dev/null 2>&1 || true
-    run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" bogus-mode >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_SRC" run_coverage run --parallel-mode \
-        --source="$PLUGINS_DIR" "$MIGRATE_PY" check --bogus-flag >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_SRC" run_coverage run --parallel-mode \
-        --source="$PLUGINS_DIR" "$MIGRATE_PY" check --transform >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_SRC" run_coverage run --parallel-mode \
-        --source="$PLUGINS_DIR" "$MIGRATE_PY" check --format >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="$OKF_MIGRATE_ABSENT" OKF_PINNED_VERSION="0.2" \
-        run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" check >/dev/null 2>&1 || true
-    OKF_BUNDLE_ROOT="" run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
-        "$MIGRATE_PY" check >/dev/null 2>&1 || true
-    run_count=$((run_count + 1))
-fi

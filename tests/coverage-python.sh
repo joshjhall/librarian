@@ -3,9 +3,9 @@
 #
 # Emits a Cobertura coverage.xml for EVERY Python file under plugins/ — the
 # patterns.py pre-scan ports plus the non-port tools behind the same runtime
-# policy (okf-migrate/migrate.py, #671) — so CI can upload it to Codecov. A tool
-# with a tests/python/ pytest module is measured there instead (#1409) and is
-# retired from NON_PATTERNS_TOOLS below.
+# policy (#748), so CI can upload it to Codecov. A non-port tool with a
+# tests/python/ pytest module is measured there instead (#1409) and is retired
+# from NON_PATTERNS_TOOLS below.
 #
 # The corpus is keyed on "every Python file we ship", NOT on the patterns.py
 # filename convention. That distinction IS #748: the driver loop below is still
@@ -164,24 +164,23 @@ OUT_XML="$REPO_ROOT/coverage.xml"
 # with nothing to notice. Keying the check on every Python file we ship is what
 # makes falling out of the convention loud instead of silent.
 #
-# Adding a Python tool? Add it here AND give it a driver below. The gate will
-# tell you if you do only one.
+# EMPTY TODAY: every such tool now has a tests/python/ module, which pytest-cov
+# measures. A new tool gets a module too (tests/lint-python-unit-tests.sh), not
+# an entry here. Keep the declaration: the gate fails if it cannot find it.
 #
 # A LIBRARY MODULE goes in IMPORTED_MODULES instead — see that list below.
 #
 # shellcheck disable=SC2034  # read by tests/validate-coverage-corpus.sh, which
 # parses this declaration out of this file rather than keeping a second copy.
 NON_PATTERNS_TOOLS="\
-plugins/review-audit/skills/okf-migrate/migrate.py"
+"
 
 # --- Library modules, measured TRANSITIVELY via their importers (#772, #776) --
 #
 # The third category, and the one that makes the completeness rule honest rather
 # than merely strict. These files have NO CLI: they are imported by a scanner
-# that IS driven above (okf-migrate's migrate.py imports transforms.py). Their
-# lines execute under `coverage run` through that importer, so they are
-# genuinely measured — verified, not assumed:
-# each reports 50-97% line-rate in coverage.xml.
+# that IS driven above. Their lines execute under `coverage run` through that
+# importer, so they are genuinely measured.
 #
 # They are listed rather than exempted by a path pattern because the completeness
 # gate's question is "is this file accounted for?", and "imported by something
@@ -193,6 +192,7 @@ plugins/review-audit/skills/okf-migrate/migrate.py"
 # coverage of a path no caller takes.
 #
 # A module with a tests/python/ module leaves this list: pytest-cov measures it.
+# That emptied the list (#1412).
 #
 # Adding a library module? List it here AND make sure a driven tool imports it.
 # The gate checks both — an entry nothing imports fails as surely as an undriven
@@ -200,9 +200,7 @@ plugins/review-audit/skills/okf-migrate/migrate.py"
 #
 # shellcheck disable=SC2034  # read by tests/validate-coverage-corpus.sh
 IMPORTED_MODULES="\
-plugins/review-audit/skills/check-okf-conformance/bundle_graph.py
-plugins/review-audit/skills/okf-migrate/moves.py
-plugins/review-audit/skills/okf-migrate/transforms.py"
+"
 
 # --- Synthetic corpus lifecycle ---------------------------------------------
 WORKDIR="$(mktemp -d)"
@@ -568,9 +566,9 @@ set --
     "$DOCS_ORG_EDGE_LIST" >/dev/null 2>&1) || true
 
 # --- Driver fragments (#779) -------------------------------------------------
-# The driver for okf-migrate's migrate.py. It is declared in NON_PATTERNS_TOOLS
-# above and is not file-list shaped in the way the glob loop assumes, so it needs
-# a bespoke driver written against its real CLI.
+# Bespoke drivers for the NON_PATTERNS_TOOLS entries above: tools that are not
+# file-list shaped in the way the glob loop assumes. That list is empty today
+# (#1411, #1412), so the fragment holds no driver.
 #
 # A SECOND, SEPARATELY-POSITIONED SOURCE POINT, not an addition to the fixture
 # list above — the two lists are two PHASES, not one list split by accident.

@@ -781,60 +781,7 @@ Body.'
         "$(command printf '%s\n' "$body" | command sed -n 's/.*(\([^)]*\.md\)).*/\1/p' |
             command tr '\n' ' ' | command sed -e 's/ $//')" \
         "the appended block preserves sorted order (not c1, c3, c2)"
-
-    # THE PYTHON PATH GETS THE SAME ORDER ASSERTION, not just parity. The
-    # ordering defect was present in BOTH runtimes identically, so the
-    # whole-tree parity test could not have caught it — and this fragment drives
-    # the bash twin everywhere else, which is how the first mutation round of
-    # this very fixture proved nothing (it mutated moves.py, which no case here
-    # exercises). Asserting the ORDER against python closes that.
-    if [ "$OKF_HAVE_PY" -ne 1 ]; then
-        return 0
-    fi
-    local root_py body_py cfg_py
-    cfg_py="$WORKDIR/cfg.order.$$"
-    write_taxonomy "$cfg_py" "index:index-golem.md = golem"
-    root_py="$(fresh_bundle "$WORKDIR")"
-    command mkdir -p "$root_py/golem"
-    write_concept "$root_py" "MEMORY.md" '# Memory
-
-- [Golem](golem/index.md) — bucket'
-    write_concept "$root_py" "golem/index.md" '# golem
-
-- [Zero](zero.md) — a hook'
-    write_concept "$root_py" "golem/zero.md" '---
-type: feedback
----
-
-Body.'
-    write_concept "$root_py" "index-golem.md" '# Golem
-
-- [C one](c1.md) — a hook
-- [C two](c2.md) — a hook
-- [C three](c3.md) — a hook'
-    write_concept "$root_py" "c1.md" '---
-type: feedback
----
-
-Body.'
-    write_concept "$root_py" "c2.md" '---
-type: feedback
----
-
-Body.'
-    write_concept "$root_py" "c3.md" '---
-type: feedback
----
-
-Body.'
-    OKF_MIGRATE_CONFIG_DIR="$cfg_py" run_py apply "$root_py" \
-        --transform move-concept --confirm --allow-dirty
-    assert_exit 0 "$OKF_RC" "the python impl applies cleanly"
-    body_py="$(command cat "$root_py/golem/index.md")"
-    assert_equals "zero.md c1.md c2.md c3.md" \
-        "$(command printf '%s\n' "$body_py" | command sed -n 's/.*(\([^)]*\.md\)).*/\1/p' |
-            command tr '\n' ' ' | command sed -e 's/ $//')" \
-        "the PYTHON append path preserves sorted order too"
+    # tests/python/test_moves.py asserts the same order for python.
 }
 
 test_appended_line_keeps_literal_escape_sequences() {
@@ -1319,55 +1266,6 @@ Body.'
         "the symlink itself is untouched, never replaced or followed"
 }
 
-test_symlinked_move_destination_is_skipped_in_python() {
-    local root outside before
-    if [ "$OKF_HAVE_PY" -ne 1 ]; then
-        skip_test "python3 >= 3.11 unavailable"
-        return 0
-    fi
-    # THE SAME FIXTURE AGAINST THE PYTHON PRIMARY. run_moves forces bash, so the
-    # case above cannot speak for this runtime at all — and the two genuinely
-    # diverged here before the fix was moved to plan time: python's os.rename
-    # replaced the link node and completed the move at exit 0, bash's `mv`
-    # followed it out of the bundle. Both now plan the move away.
-    root="$(fresh_bundle "$WORKDIR")"
-    command mkdir -p "$root/golem"
-    outside="$WORKDIR/pyoutdir.$$"
-    command mkdir -p "$outside"
-
-    write_concept "$root" "MEMORY.md" '# Memory
-
-- [Thing](golem-thing.md) — a hook'
-    write_concept "$root" "index-golem.md" '# Golem
-
-- [Thing](golem-thing.md) — a hook'
-    write_concept "$root" "golem-thing.md" '---
-type: feedback
----
-
-MOVING-CONCEPT'
-    write_concept "$root" "golem/index.md" '# golem
-
-- [Zero](zero.md) — a hook'
-    write_concept "$root" "golem/zero.md" '---
-type: feedback
----
-
-Body.'
-    command ln -s "$outside" "$root/golem/golem-thing.md"
-    before="$(command ls -A "$outside" | command wc -l | command tr -d ' ')"
-
-    run_moves_py apply "$root" --transform move-concept --confirm --allow-dirty
-    assert_exit 0 "$OKF_RC" "python agrees on the exit code (parity)"
-    assert_equals "$before" \
-        "$(command ls -A "$outside" | command wc -l | command tr -d ' ')" \
-        "the external directory gained nothing"
-    assert_file_exists "$root/golem-thing.md" \
-        "the concept stays put in python too"
-    assert_true "[ -L '$root/golem/golem-thing.md' ]" \
-        "the symlink node is NOT replaced — python planned the move away"
-}
-
 test_retarget_skips_a_leading_url_link() {
     local root body
     root="$(fresh_bundle "$WORKDIR")"
@@ -1847,63 +1745,6 @@ PLAIN'
         "both runtimes generate the dotted directory index identically"
     assert_equals "$py_index2" "$sh_index2" \
         "...and the plain one too"
-}
-
-test_read_index_names_resolves_without_a_preloaded_path() {
-    local out
-    if [ "$OKF_HAVE_PY" -ne 1 ]; then
-        skip_test "python3 >= 3.11 unavailable"
-        return 0
-    fi
-    # THE sys.path INSERT IS THE POINT. read_index_names imports the validator,
-    # which is a SIBLING SKILL DIRECTORY rather than an installed package — so
-    # without inserting VALIDATOR_DIR the import fails, the function falls back
-    # to librarian's defaults, and $OKF_INDEX_NAMES is SILENTLY IGNORED. That is
-    # exactly the bug this fixture pins, and it only appeared to work under a
-    # trace that had already inserted the path.
-    #
-    # Invoked WITHOUT any path preloading, which is what a real CLI run does.
-    # THE VALIDATOR BRANCH, reached only with NO env override — the override
-    # returns early, so a fixture that sets it never exercises the import
-    # (measured: removing the sys.path insert left such a fixture green).
-    #
-    # Asserted against a FIXTURE thresholds.yml whose index_names differ from
-    # the hardcoded fallback. Comparing against the validator's REAL list cannot
-    # detect the bug, because librarian's config and the fallback are the same
-    # three names — the two branches are indistinguishable by their output on
-    # this repo, which is precisely how the first version of this case stayed
-    # green under mutation.
-    local fake_validator
-    fake_validator="$WORKDIR/fakeval.$$"
-    command mkdir -p "$fake_validator"
-    command cp "$SKILL_DIR/../check-okf-conformance/patterns.py" \
-        "$SKILL_DIR/../check-okf-conformance/bundle_graph.py" "$fake_validator/" 2>/dev/null
-    command sed -e 's/^    - MEMORY\.md$/    - SENTINEL-INDEX.md/' \
-        "$SKILL_DIR/../check-okf-conformance/thresholds.yml" >"$fake_validator/thresholds.yml"
-    out="$(command env -uOKF_INDEX_NAMES python3 -c "
-import sys, os
-sys.path.insert(0, '$SKILL_DIR')
-import migrate
-migrate.VALIDATOR_DIR = '$fake_validator'
-print(' '.join(migrate.read_index_names()))
-" 2>&1)"
-    # The SENTINEL proves the import actually read that thresholds.yml. Without
-    # the sys.path insert the import fails and the hardcoded fallback answers,
-    # which carries no sentinel.
-    assert_contains "$out" "SENTINEL-INDEX.md" \
-        "read_index_names IMPORTED the validator rather than falling back"
-
-    # ...and the env override is honored even on that bare path.
-    out="$(OKF_INDEX_NAMES="catalog.md toc.md" command python3 -c "
-import sys
-sys.path.insert(0, '$SKILL_DIR')
-import migrate
-print(' '.join(migrate.read_index_names()))
-" 2>&1)"
-    assert_contains "$out" "catalog.md" "the env override is honored"
-    assert_contains "$out" "toc.md" "...including every name in it"
-    assert_not_contains "$out" "MEMORY.md" \
-        "an override REPLACES the defaults rather than extending them"
 }
 
 test_destination_collision_leaves_the_file_put() {

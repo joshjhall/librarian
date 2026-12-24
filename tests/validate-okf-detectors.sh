@@ -1377,67 +1377,13 @@ test_fm_has_finds_a_non_first_key() {
 }
 
 # ============================================================================
-# UNIT: the config parser and the index matcher, called DIRECTLY (#669).
+# A CONFIGURED INDEX NAME THAT IS ALSO A GLOB matches itself, in bash (#669).
 #
-# Every fixture above drives these through the scanner end-to-end, which proves
-# the behavior but leaves the helpers unreferenced by name — `untested-public-api`
-# flags exactly that, and it is right to: an end-to-end fixture exercises only
-# the input shapes the bundle happens to contain, so a boundary no fixture spells
-# (an absent key vs a key configured empty, a name that is both a literal and a
-# pattern) is asserted nowhere. check-decomposition's sibling module is unit-
-# tested the same way, and its own comment names literal-vs-glob root matching
-# "the arm most at risk of a parity split" — the class the is_index bug landed in.
-#
-# Asserted against BOTH runtimes, since a helper is where the two can silently
-# diverge while the TSV still matches on this repo's own bundle.
+# tests/python/test_bundle_graph.py calls the python helpers directly. Sourcing
+# patterns.sh would execute it, so the bash twin is driven through the scanner
+# with an OKF_INDEX_NAMES override.
 # ============================================================================
-test_config_helpers_direct() {
-    local cfg out
-
-    if [ "$HAVE_PY" -eq 1 ]; then
-        # No env override needed: every call below passes its names explicitly,
-        # so read_index_names() (the only reader of $OKF_INDEX_NAMES) is not on
-        # this path.
-        out="$(python3 -c "
-import sys
-sys.path.insert(0, '$SK')
-from bundle_graph import is_index, read_config_list
-
-# is_index: a name that is simultaneously a valid literal and a valid glob must
-# match ITSELF. This is the divergent case — a fixture using 'index-*.md' passes
-# with and without the two-pass literal-first order.
-print('bracket-literal', is_index('notes[1].md', ['notes[1].md']))
-print('glob-still-works', is_index('index-extra.md', ['index-*.md']))
-print('glob-no-false-hit', is_index('MEMORY.md', ['index-*.md']))
-print('question-literal', is_index('a?b.md', ['a?b.md']))
-
-# read_config_list: ABSENT key vs key-present-with-no-items are different
-# answers (None vs []), and the caller depends on the difference to tell 'use the
-# default' from 'the operator configured none'. Collapsing them would make a rule
-# impossible to turn off, and no end-to-end fixture can see it.
-print('absent-key', read_config_list('$SK/thresholds.yml', 'no_such_key_here') is None)
-print('present-key', read_config_list('$SK/thresholds.yml', 'index_names'))
-" 2>&1)" || true
-
-        assert_contains "$out" "bracket-literal True" \
-            "okf/unit: a bracketed index name matches itself (python)"
-        assert_contains "$out" "glob-still-works True" \
-            "okf/unit: a genuine glob default still matches (python)"
-        assert_contains "$out" "glob-no-false-hit False" \
-            "okf/unit: the glob does not match an unrelated name (python)"
-        assert_contains "$out" "question-literal True" \
-            "okf/unit: a '?'-bearing literal name matches itself (python)"
-        assert_contains "$out" "absent-key True" \
-            "okf/unit: an ABSENT config key returns None, not an empty list (python)"
-        assert_contains "$out" "MEMORY.md" \
-            "okf/unit: a present config key returns its items (python)"
-    fi
-
-    # The bash twin, driven through the same is_index contract. Sourcing
-    # patterns.sh would execute it, so the function is exercised by invoking the
-    # scanner with an OKF_INDEX_NAMES override and observing the classification
-    # it produces — the only bash-side seam that does not require refactoring the
-    # scanner into a library.
+test_bracketed_index_name_in_bash() {
     local b list
     b="$(fresh_bundle)"
     command printf -- '# Bracketed\n\n* [Alpha](alpha.md) - a thing\n' >"$b/notes[1].md"
@@ -1711,7 +1657,7 @@ run_test test_memory_missing_why "check-okf-conformance: per-type body requireme
 run_test test_health_is_configurable "check-okf-conformance: a foreign vocabulary + index naming works by config alone"
 run_test test_frontmatter_scoping_parity "check-okf-conformance: frontmatter keys are metadata-scoped, and a nested type does not shadow"
 run_test test_fm_has_finds_a_non_first_key "check-okf-conformance: a type declared after other keys is found (fm_has row boundary)"
-run_test test_config_helpers_direct "check-okf-conformance: is_index + read_config_list called directly (both runtimes)"
+run_test test_bracketed_index_name_in_bash "check-okf-conformance: a bracketed index name matches itself (bash)"
 run_test test_index_sizing_is_delegated "check-okf-conformance: index sizing stays delegated to check-decomposition"
 
 generate_report

@@ -89,9 +89,8 @@ patterns_ports() {
 # Parsed with a pure-bash line walk rather than sed: the repo targets BSD sed on
 # macOS, where the GNU range/regex spellings this would want are literals (see
 # CLAUDE.md § runtime policy, #679). A `\|` or `\s` here would silently match
-# nothing, the declared set would read as EMPTY, and an empty declared set makes
-# every non-patterns tool look undriven — a gate that fails loudly for the wrong
-# reason on exactly one platform.
+# nothing, on exactly one platform. An empty list is valid today, so that would
+# read as "nothing declared"; hence the walker's found/not-found status.
 declared_tools() {
     _parse_list 'NON_PATTERNS_TOOLS="'
 }
@@ -121,28 +120,39 @@ accounted_files() {
         command grep -v '^[[:space:]]*$' | command sort -u
 }
 
-# _parse_list <opening-token> — shared walker for both declarations.
+# _parse_list <opening-token> [file] — shared walker for both declarations.
+# Prints the entries, sorted. An EMPTY list is valid and prints nothing. Returns
+# 1 when the declaration is absent or its closing quote is, so that "nothing
+# declared" and "could not read the declaration" stay distinguishable.
 _parse_list() {
-    local file="$COVERAGE_SH" token="$1" line inside=""
+    local entries
+    entries="$(_walk_list "$@")" || return 1
+    printf '%s\n' "$entries" | { command grep -v '^[[:space:]]*$' || true; } | command sort
+}
+
+_walk_list() {
+    local token="$1" file="${2:-$COVERAGE_SH}" line state="absent"
     while IFS= read -r line; do
-        case "$line" in
-            "$token"*)
-                inside="yes"
-                # The opening line carries `NAME="\` — a line continuation, so
-                # it holds no path itself.
-                continue
-                ;;
-        esac
-        [ -n "$inside" ] || continue
+        if [ "$state" = "absent" ]; then
+            case "$line" in
+                "$token"*) line="${line#"$token"}" ;;
+                *) continue ;;
+            esac
+            state="open"
+            # `NAME="\` — a line continuation, so this line holds no path.
+            [ "$line" != "\\" ] || continue
+        fi
         case "$line" in
             *'"')
                 # Closing line: strip the trailing quote and emit the path.
                 printf '%s\n' "${line%\"}"
-                inside=""
+                state="closed"
+                break
                 ;;
             *) printf '%s\n' "$line" ;;
         esac
-    done <"$file" | command grep -v '^[[:space:]]*$' | command sort
+    done <"$file"
+    [ "$state" = "closed" ]
 }
 
 # --- tests -------------------------------------------------------------------
@@ -152,14 +162,48 @@ _parse_list() {
 # below trivially empty and the suite would pass while checking nothing — the
 # tautological-pass shape.
 test_inputs_non_empty() {
-    local shipped ports declared
+    local shipped ports found
     shipped="$(shipped_python_files)"
     ports="$(patterns_ports)"
-    declared="$(declared_tools)"
 
     assert_not_empty "$shipped" "Shipped Python file list is non-empty (gate is not a no-op)"
     assert_not_empty "$ports" "patterns.py port list is non-empty"
-    assert_not_empty "$declared" "NON_PATTERNS_TOOLS parsed out of coverage-python.sh is non-empty"
+
+    # The two declarations may be EMPTY (every tool has a pytest module, #1412),
+    # but each must be FOUND: an unreadable one would also look empty.
+    found=yes
+    declared_tools >/dev/null || found=no
+    assert_equals "yes" "$found" "NON_PATTERNS_TOOLS is found in coverage-python.sh"
+    found=yes
+    imported_modules >/dev/null || found=no
+    assert_equals "yes" "$found" "IMPORTED_MODULES is found in coverage-python.sh"
+}
+
+# parse_case <label> <want-status> <want-entries> <file-text> — run the parser
+# over a fixture. A decoy assignment follows each one, so a walk that misses the
+# closing quote picks up the decoy.
+parse_case() {
+    local label="$1" want_rc="$2" want="$3" fixture="$WORKDIR_CC/parse.sh" got rc=0
+    printf '%s\nDECOY="x"\n' "$4" >"$fixture"
+    got="$(_parse_list 'NON_PATTERNS_TOOLS="' "$fixture")" || rc=$?
+    assert_equals "$want_rc" "$rc" "$label: status"
+    assert_equals "$want" "$got" "$label: entries"
+}
+
+test_parser_tells_empty_from_missing() {
+    local nl='
+'
+    parse_case "empty, one line" 0 "" 'NON_PATTERNS_TOOLS=""'
+    parse_case "empty, continued" 0 "" "NON_PATTERNS_TOOLS=\"\\${nl}\""
+    parse_case "two entries" 0 "a.py${nl}b.py" "NON_PATTERNS_TOOLS=\"\\${nl}b.py${nl}a.py\""
+    parse_case "missing" 1 "" 'OTHER_TOOLS="a.py"'
+    parse_case "only mentioned in a comment" 1 "" '# NON_PATTERNS_TOOLS="a.py"'
+
+    # No decoy here: its quote would close the list.
+    local rc=0
+    printf 'NON_PATTERNS_TOOLS="\\\na.py\n' >"$WORKDIR_CC/open.sh"
+    _parse_list 'NON_PATTERNS_TOOLS="' "$WORKDIR_CC/open.sh" >/dev/null || rc=$?
+    assert_equals 1 "$rc" "unterminated: status"
 }
 
 # THE POINT OF THE GATE. A shipped .py that is neither a patterns.py port nor a
@@ -360,6 +404,7 @@ test_workflow_fragment_is_wired() {
 }
 
 run_test test_inputs_non_empty "Gate inputs are non-empty"
+run_test test_parser_tells_empty_from_missing "The parser tells an empty list from a missing one"
 run_test test_no_undriven_python_file "No shipped Python file is undriven"
 run_test test_pytest_arm_is_load_bearing "The pytest-module arm is load-bearing"
 run_test test_no_double_measurement "No tool is measured by both a driver and pytest"
