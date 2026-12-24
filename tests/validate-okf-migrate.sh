@@ -207,6 +207,8 @@ run_fragment_test test_parity_path_containing_a_tab "a filename containing a tab
 run_fragment_test test_parity_type_rule_with_an_empty_target "a type rule with an empty target is skipped in both runtimes (#1726)"
 run_fragment_test test_parity_crlf_bundle_bytes "a CRLF bundle keeps CRLF on every inserted and replaced line, in both runtimes (#1727)"
 run_fragment_test test_parity_mixed_line_endings_bytes "a mixed-ending file keeps each replaced line's own ending, in both runtimes (#1727)"
+run_fragment_test test_parity_unreadable_index_stops_the_apply "an unreadable index stops the apply before it writes, in both runtimes (#1727)"
+run_fragment_test test_parity_crlf_line_with_two_movers "a CRLF line naming two moved concepts keeps the right endings, in both runtimes (#1727)"
 run_fragment_test test_bash_failed_ending_probe_stops_the_apply "a failed line-ending probe stops the bash apply before it writes (#1727)"
 run_fragment_test test_parity_refusal_exit_codes "bash and python agree on every refusal's exit code"
 

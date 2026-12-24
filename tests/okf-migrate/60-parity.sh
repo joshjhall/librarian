@@ -404,6 +404,69 @@ STUB
     done
 }
 
+# AN UNREADABLE INDEX STOPS THE APPLY. Python read it as empty and replaced the
+# operator's file with only the arriving line, at exit 0, where bash stopped.
+test_parity_unreadable_index_stops_the_apply() {
+    local root run cfg before
+    if [ "$OKF_HAVE_PY" -ne 1 ]; then
+        skip_test "python3 >= 3.11 unavailable — parity needs both runtimes"
+        return
+    fi
+    cfg="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
+    write_taxonomy "$cfg" "file:old-*.md = old"
+    # shellcheck disable=SC2034  # OKF_MIGRATE_CONFIG_DIR is read by run_py/run_sh
+    local OKF_MIGRATE_CONFIG_DIR="$cfg"
+    for run in run_py run_sh; do
+        root="$(fresh_bundle "$WORKDIR")"
+        command mkdir -p "$root/old"
+        command printf -- '- [O](old-a.md) - o\n' >"$root/MEMORY.md"
+        command printf -- '---\ntype: user\n---\n' >"$root/old-a.md"
+        command printf -- '# Old\n\nHand-written.\n' >"$root/old/index.md"
+        before="$(tree_digest "$root")"
+        # Write-only, so a runtime that ignores the failed read CAN overwrite it.
+        command chmod 200 "$root/old/index.md"
+        if [ -r "$root/old/index.md" ]; then
+            skip_test "running as root — no file is unreadable"
+            return
+        fi
+        "$run" apply "$root" --transform move-concept --confirm --allow-dirty
+        command chmod 644 "$root/old/index.md"
+        assert_exit 1 "$OKF_RC" "$run: an unreadable index is a failed apply"
+        assert_equals "$before" "$(tree_digest "$root")" "$run: no file was written"
+    done
+}
+
+# A CRLF LINE NAMING TWO MOVED CONCEPTS: the source line keeps its one CRLF, and
+# each copy takes the ending of the index it lands in (#1727 with #1737).
+test_parity_crlf_line_with_two_movers() {
+    local root run cfg
+    if [ "$OKF_HAVE_PY" -ne 1 ]; then
+        skip_test "python3 >= 3.11 unavailable — parity needs both runtimes"
+        return
+    fi
+    cfg="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
+    write_taxonomy "$cfg" "file:old-*.md = old" "file:new-*.md = new"
+    # shellcheck disable=SC2034  # OKF_MIGRATE_CONFIG_DIR is read by run_py/run_sh
+    local OKF_MIGRATE_CONFIG_DIR="$cfg"
+    for run in run_py run_sh; do
+        root="$(fresh_bundle "$WORKDIR")"
+        command mkdir -p "$root/old"
+        command printf -- '- [N](new-a.md) and [O](old-a.md) - both\r\n' >"$root/MEMORY.md"
+        command printf -- '---\ntype: user\n---\n' >"$root/old-a.md"
+        command cp "$root/old-a.md" "$root/new-a.md"
+        command printf -- '# Old\r\n' >"$root/old/index.md"
+        "$run" apply "$root" --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$run: the move applies"
+        assert_bytes "$root/MEMORY.md" \
+            '- [N](new/index.md) and [O](old/index.md) - both\r\n' \
+            "$run: the source line keeps one CRLF"
+        assert_bytes "$root/old/index.md" '# Old\r\n- N and [O](old-a.md) - both\r\n' \
+            "$run: the copy in a CRLF index ends in CRLF"
+        assert_bytes "$root/new/index.md" '# new\n\n- [N](new-a.md) and O - both\n' \
+            "$run: the copy in a new index is LF"
+    done
+}
+
 test_parity_path_containing_a_tab() {
     local root tabbed py_root
     if [ "$OKF_HAVE_PY" -ne 1 ]; then

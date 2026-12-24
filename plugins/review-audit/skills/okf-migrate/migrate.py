@@ -74,7 +74,6 @@ try:
         backfill_type,
         convert_wikilinks,
         parse_type_rules,
-        read_lines,
         strip_quotes,
     )
 except ImportError:
@@ -99,10 +98,9 @@ RESERVED = ("index.md", "log.md")
 VALIDATOR_DIR = os.path.join(os.path.dirname(_HERE), "check-okf-conformance")
 
 
-# NOT named read_lines: this module IMPORTS transforms.read_lines at the top,
-# and a same-named local would SHADOW it for the apply path below (which relies
-# on the transforms version swallowing OSError and returning []). Measured --
-# the shadow made an unreadable file RAISE where it used to yield no edits.
+# NOT transforms.read_lines, which answers [] for an unreadable file. That suits a
+# plan, where no lines means no edits, but the apply path WRITES what it read:
+# there an unreadable index was replaced by only the lines being added (#1727).
 def _read_config_lines(path: str) -> list[str]:
     r"""PATH's lines under grep's line model: split on `\n` ONLY (#980).
 
@@ -544,7 +542,7 @@ def under_root(path: str, root: str) -> bool:
 def _with_ending(line: str, crlf: bool) -> str:
     """LINE carrying the `\\r` of a CRLF terminator when CRLF, else without one.
 
-    read_lines splits on `\\n` only, so a CRLF line keeps its `\\r` as content.
+    _read_config_lines splits on `\\n` only, so a CRLF line keeps its `\\r` as content.
     """
     return line.removesuffix("\r") + ("\r" if crlf else "")
 
@@ -687,7 +685,7 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
         if creates:
             rendered[path] = creates[0].new
             continue
-        lines = read_lines(path)
+        lines = _read_config_lines(path)
         # THE FILE'S OWN LINE ENDING, read from its first line (#1727). An
         # inserted line takes it; a replaced line keeps the ending of the line it
         # replaces, so a mixed file is not normalized behind the plan's back.

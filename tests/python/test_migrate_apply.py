@@ -146,6 +146,17 @@ def test_a_failed_ending_check_writes_no_file(tmp_path, monkeypatch):
     assert not (root / "a-new").exists()
 
 
+def test_an_unreadable_file_writes_no_file(tmp_path):
+    """Read as empty, b.md would be replaced by just the inserted line."""
+    root = write_bundle(tmp_path, {"a.md": "1\n"})
+    (root / "b.md").mkdir()  # open() raises for any user, root included
+    names = ("a.md", "b.md")
+    edits = [edit(root, name, "insert-line", line=1, new="X") for name in names]
+    with pytest.raises(OSError):
+        apply(root, *edits)
+    assert (root / "a.md").read_text() == "1\n"
+
+
 @pytest.mark.parametrize("shape", ["file", "dangling"])
 @pytest.mark.parametrize("name", ["z/index.md", "z/y/index.md"])
 def test_a_parent_that_is_not_a_directory_is_refused(tmp_path, capsys, shape, name):

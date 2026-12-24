@@ -1548,12 +1548,11 @@ NO_CONTENT_READ = {
 #
 # Paths are relative to PLUGINS_DIR, passed in as argv[2].
 # Each entry is (module path relative to PLUGINS_DIR, attribute name). The
-# attribute is NAMED rather than assumed: migrate.py's config reader is
-# deliberately `_read_config_lines`, not `read_lines`, because migrate.py
-# IMPORTS transforms.read_lines and a same-named local would shadow it for the
-# apply path (measured: the shadow turned an unreadable file from "no edits"
-# into a raise). Naming the attribute here is what lets the test follow that
-# decision instead of silently probing the wrong function.
+# attribute is NAMED rather than assumed: migrate.py's reader is deliberately
+# `_read_config_lines`, not `read_lines`, because it RAISES on an unreadable file
+# where transforms.read_lines answers []. The apply path needs the raise: it
+# writes back what it read (#1727). Naming the attribute here is what lets the
+# test follow that decision instead of silently probing the wrong function.
 EXTRA_READERS = [
     ("review-audit/skills/okf-migrate/transforms.py", "read_lines"),
     ("review-audit/skills/okf-migrate/migrate.py", "_read_config_lines"),
