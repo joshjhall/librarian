@@ -73,7 +73,8 @@ taxonomy:
 **Moves follow §8's index structure, not the intuitive one.** A concept landing
 in `golem/` is routed by a generated `golem/index.md`; the line that used to
 name it is *relocated* there, and the old index keeps one line naming the
-sub-index. Repointing the root index straight at `golem/thing.md` is the
+sub-index. On a line that names several concepts, each relocated copy links only
+its own concept and keeps the others as plain text. Repointing the root index straight at `golem/thing.md` is the
 obvious-looking answer and produces a bundle the validator faults as
 `memory-dangling-index` — the root index is not what routes a nested file.
 

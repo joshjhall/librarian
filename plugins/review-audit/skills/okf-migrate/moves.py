@@ -361,6 +361,27 @@ def _follow_links(
     return (LINK_RE.sub(follow, line), used)
 
 
+def _entry_line(line: str, here_rel: str, new_rel: str, mapping: dict[str, str]) -> str:
+    """LINE, read from the index HERE_REL, as NEW_REL's entry in its new index.
+
+    The line keeps its prose, but it names ONE concept there. Its link to NEW_REL
+    becomes the sibling filename, and a link to any other `.md` file becomes its
+    label text: copied unchanged it would resolve from the wrong directory
+    (memory-dangling-index), and made relative it would name that concept in a
+    second index (memory-multi-index) (#1741).
+    """
+
+    def localize(match: re.Match[str]) -> str:
+        target = match.group(2).strip()
+        if _moved_to(target, here_rel, mapping) == new_rel:
+            return "[" + match.group(1) + "](" + os.path.basename(new_rel) + ")"
+        if "://" in target or not target.endswith(".md"):
+            return match.group(0)
+        return match.group(1)
+
+    return LINK_RE.sub(localize, line)
+
+
 def plan_directory_indexes(
     root: str,
     every: list[str],
@@ -380,8 +401,8 @@ def plan_directory_indexes(
 
     So a move does not merely REPOINT an index line, it RELOCATES it: the line
     leaves the root index and lands in the new directory's index, and the root
-    gains one line naming the sub-index. That is why this returns the lines it
-    claimed — the caller must delete them from wherever they came from, and a
+    gains one line naming the sub-index. That is why this returns the entry lines
+    it claimed — the caller must delete them from wherever they came from, and a
     line rewritten in place AND copied here would leave the concept named twice
     (memory-multi-index, also a HIGH finding).
 
@@ -418,7 +439,7 @@ def plan_directory_indexes(
         # already apply; this was the one link scanner in the file without it.
         if not is_index_name(os.path.basename(path), index_names or []):
             continue
-        here = os.path.dirname(os.path.relpath(path, root))
+        here_rel = os.path.relpath(path, root)
         in_fence = False
         for line in read_lines(path):
             if FENCE_RE.match(line):
@@ -427,15 +448,9 @@ def plan_directory_indexes(
             if in_fence or "](" not in line:
                 continue
             for match in LINK_RE.finditer(line):
-                target = match.group(2).strip()
-                if "://" in target or not target.endswith(".md"):
-                    continue
-                if target.startswith("/"):
-                    old_rel = os.path.normpath(target.lstrip("/"))
-                else:
-                    old_rel = os.path.normpath(os.path.join(here, target))
-                if old_rel in mapping:
-                    claimed.setdefault(mapping[old_rel], line)
+                new_rel = _moved_to(match.group(2).strip(), here_rel, mapping)
+                if new_rel and new_rel not in claimed:
+                    claimed[new_rel] = _entry_line(line, here_rel, new_rel, mapping)
 
     edits: list[Edit] = []
     for directory in sorted(by_dir):
@@ -505,11 +520,8 @@ def plan_directory_indexes(
                 # not a link, and neither is a fenced example.
                 if base in already_named or "/" + new_rel in already_named:
                     continue
-                line = claimed.get(new_rel)
                 rendered_lines.append(
-                    _retarget_line(line, base)
-                    if line
-                    else "- [" + base[:-3] + "](" + base + ")"
+                    claimed.get(new_rel) or "- [" + base[:-3] + "](" + base + ")"
                 )
             if rendered_lines:
                 edits.append(
@@ -537,15 +549,10 @@ def plan_directory_indexes(
         body = ["# " + directory, ""]
         for new_rel in sorted(by_dir[directory]):
             base = os.path.basename(new_rel)
-            line = claimed.get(new_rel)
-            if line:
-                # The ORIGINAL index line, retargeted to the sibling basename —
-                # its hook text is the operator's prose and is what makes the
-                # entry useful to recall against. Regenerating a bare link would
-                # silently discard it.
-                body.append(_retarget_line(line, base))
-            else:
-                body.append("- [" + base[:-3] + "](" + base + ")")
+            # The ORIGINAL index line, localized to this directory — its hook text
+            # is the operator's prose and is what makes the entry useful to recall
+            # against. Regenerating a bare link would silently discard it.
+            body.append(claimed.get(new_rel) or "- [" + base[:-3] + "](" + base + ")")
         edits.append(
             Edit(
                 "move-concept",
@@ -560,16 +567,6 @@ def plan_directory_indexes(
             )
         )
     return (edits, claimed)
-
-
-def _retarget_line(line: str, base: str) -> str:
-    """LINE with its first bundle-internal `.md` link target replaced by BASE."""
-    for match in LINK_RE.finditer(line):
-        target = match.group(2).strip()
-        if "://" in target or not target.endswith(".md"):
-            continue
-        return line.replace(match.group(0), "[" + match.group(1) + "](" + base + ")", 1)
-    return line
 
 
 def is_index_name(base: str, index_names: list[str]) -> bool:

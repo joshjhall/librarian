@@ -388,64 +388,45 @@ plan_moves() {
 
 # --- plan_directory_indexes --------------------------------------------------
 
-# retarget_line LINE BASE — LINE with its first bundle-internal `.md` link target
-# replaced by BASE.
-retarget_line() {
-    # SCANS PAST non-`.md` and URL links to the first genuinely relinkable one,
-    # matching the python twin. Inspecting only the FIRST link and bailing when
-    # it is not `.md` diverged on an ordinary shape: for
-    # `- [source](https://example.com) [Thing](thing.md) — hook` python
-    # retargeted the `.md` link while bash left the line untouched — a live
-    # byte-parity break in both directory-index builders.
-    #
-    # Built on scan_links, the shared parser the rest of this file uses, rather
-    # than a second hand-rolled walk: two parsers over one format is two things
-    # to drift.
-    _rt_line="$1"
-    _rt_base="$2"
-    _rt_target=""
-    _rt_label=""
-    while IFS="$(command printf '\t')" read -r _rt_lbl _rt_tgt || [ -n "$_rt_lbl" ]; do
-        [ -n "$_rt_tgt" ] || continue
-        # TESTED TRIMMED, REPLACED RAW — python tests `group(2).strip()` while
-        # substituting the untrimmed `group(0)`. Testing the raw target here
-        # made `[Thing]( thing.md )` fail the `*.md` case and pass through
-        # unchanged, while python retargeted it: measured, and pre-existing
-        # rather than introduced by the URL-scanning rewrite.
-        _rt_trim="$(trim_spaces "$_rt_tgt")"
-        case "$_rt_trim" in *://*) continue ;; esac
-        case "$_rt_trim" in
-            *.md)
-                _rt_target="$_rt_tgt"
-                _rt_label="$_rt_lbl"
-                break
-                ;;
-        esac
+# entry_line LINE HERE_REL NEW_REL MAPPING_FILE — LINE, read from the index
+# HERE_REL, as NEW_REL's entry in its new directory's index.
+#
+# The line keeps its prose, but it names ONE concept there. Its link to NEW_REL
+# becomes the sibling filename, and a link to any other `.md` file becomes its
+# label text: copied unchanged it would resolve from the wrong directory
+# (memory-dangling-index), and made relative it would name that concept in a
+# second index (memory-multi-index) (#1741).
+#
+# TESTED TRIMMED, REPLACED RAW — python tests `group(2).strip()` while replacing
+# the untrimmed `group(0)`. The WHOLE `[label](target)` construct is replaced, not
+# the bare `(target)`, which would hit a parenthetical like `see (thing.md)`.
+entry_line() {
+    local rest="$1" out="" label target trimmed whole new
+    while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
+        [ -n "$target" ] || continue
+        trimmed="$(trim_spaces "$target")"
+        whole="[$label]($target)"
+        if [ "$(moved_to "$trimmed" "$2" "$4")" = "$3" ]; then
+            new="[$label](${3##*/})"
+        else
+            case "$trimmed" in
+                *://*) continue ;;
+                *.md) new="$label" ;;
+                *) continue ;;
+            esac
+        fi
+        out="$out${rest%%"$whole"*}$new"
+        rest="${rest#*"$whole"}"
     done <<EOF
-$(scan_links "$_rt_line")
+$(scan_links "$1")
 EOF
-    if [ -z "$_rt_target" ]; then
-        command printf '%s' "$_rt_line"
-        return 0
-    fi
-    # REPLACE THE WHOLE `[label](target)` CONSTRUCT, not the bare `(target)`
-    # spelling — the python twin replaces `match.group(0)`, the full link. On
-    # `- see (thing.md) then [Thing](thing.md) — hook` a bare-`(target)` search
-    # hits the leading PARENTHETICAL and rewrites that instead of the link,
-    # while python rewrites the link: measured, a byte-parity break in both
-    # directory-index builders. The whole-repo parity fixtures cannot catch it
-    # — they are bounded by the shapes this repo's own bundle happens to
-    # contain, and no index line here is spelled that way.
-    _rt_whole="[$_rt_label]($_rt_target)"
-    _rt_pre="${_rt_line%%"$_rt_whole"*}"
-    _rt_post="${_rt_line#*"$_rt_whole"}"
-    command printf '%s[%s](%s)%s' "$_rt_pre" "$_rt_label" "$_rt_base" "$_rt_post"
+    command printf '%s' "$out$rest"
 }
 
 # plan_directory_indexes ROOT FILE_LIST MAPPING_FILE CLAIMED_OUT
 #
 # Emits `create` edits for each new directory's index.md AND writes
-# `new_rel<TAB>original_index_line` rows to CLAIMED_OUT.
+# `new_rel<TAB>entry_line` rows to CLAIMED_OUT.
 #
 # OKF §8 GIVES EACH DIRECTORY ITS OWN index.md, and that is what makes a nested
 # concept reachable: `golem/thing.md` is routed by `golem/index.md`, never by
@@ -529,7 +510,8 @@ plan_directory_indexes() {
                     "$claimed" 2>/dev/null; then
                     continue
                 fi
-                command printf '%s\t%s\n' "$new_rel" "$line" >>"$claimed"
+                command printf '%s\t%s\n' "$new_rel" \
+                    "$(entry_line "$line" "${path#"$root"/}" "$new_rel" "$mapping")" >>"$claimed"
             done <<EOF
 $(scan_links "$line")
 EOF
@@ -629,11 +611,7 @@ EOF
                 command grep -Fx -e "$base" -e "/$new_rel" "$_named" >/dev/null 2>&1 && continue
                 line="$(OKF_K="$new_rel" command awk -F"$(command printf '\t')" \
                     '$1 == ENVIRON["OKF_K"] { sub(/^[^\t]*\t/, ""); print; exit }' "$claimed")"
-                if [ -n "$line" ]; then
-                    line="$(retarget_line "$line" "$base")"
-                else
-                    line="- [${base%.md}]($base)"
-                fi
+                [ -n "$line" ] || line="- [${base%.md}]($base)"
                 # EACH LINE IS ESCAPED FIRST, THEN joined with a literal `\n`.
                 # The order is the whole contract, exactly as esc_field/unpad
                 # already document it: escaping per line turns a content
@@ -671,15 +649,11 @@ EOF
             # migrate.sh's apply path.
             line="$(OKF_K="$new_rel" command awk -F"$(command printf '\t')" \
                 '$1 == ENVIRON["OKF_K"] { sub(/^[^\t]*\t/, ""); print; exit }' "$claimed")"
-            if [ -n "$line" ]; then
-                # The ORIGINAL index line, retargeted to the sibling basename —
-                # its hook text is the operator's prose and is what makes the
-                # entry useful to recall against. A bare regenerated link would
-                # silently discard it.
-                body="$body\n$(retarget_line "$line" "$base")"
-            else
-                body="$body\n- [${base%.md}]($base)"
-            fi
+            # The ORIGINAL index line, localized to this directory — its hook text
+            # is the operator's prose and is what makes the entry useful to recall
+            # against. A bare regenerated link would silently discard it.
+            [ -n "$line" ] || line="- [${base%.md}]($base)"
+            body="$body\n$line"
             count=$((count + 1))
         done <"$mapping"
         [ "$count" -gt 0 ] || continue
@@ -846,7 +820,7 @@ rewrite_inbound_links() {
             while IFS="$(command printf '\t')" read -r label target || [ -n "$label" ]; do
                 [ -n "$target" ] || continue
                 _rw_old="[$label]($target)"
-                # TESTED TRIMMED, REPLACED RAW, as in retarget_line.
+                # TESTED TRIMMED, REPLACED RAW, as in entry_line.
                 _rw_trim="$(trim_spaces "$target")"
                 sub_dir=""
                 if [ "$_isidx" -eq 1 ]; then

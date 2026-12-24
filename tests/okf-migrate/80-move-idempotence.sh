@@ -245,3 +245,33 @@ test_the_destination_index_lists_an_arrival_it_already_named_once() {
     assert_index_line_becomes "golem/index.md" \
         '- [T](/t.md) - h' '- [T](/golem/t.md) - h' "file:t.md = golem"
 }
+
+# assert_no_index_defects — the real validator finds no dangling or multiply
+# indexed concept in APPLIED_ROOT.
+assert_no_index_defects() {
+    [ "$OKF_HAVE_PY" -eq 1 ] || return 0
+    validator_rows "$APPLIED_ROOT"
+    assert_true "[ '$OKF_LISTED' -gt 0 ]" "the validator had files to read"
+    assert_not_contains "$OKF_ROWS" "memory-dangling-index" "no index line dangles"
+    assert_not_contains "$OKF_ROWS" "memory-multi-index" "no concept is in two indexes"
+}
+
+test_a_copied_line_names_only_its_own_concept() {
+    # Two movers with different destinations.
+    assert_index_line_becomes "index-golem.md" \
+        '- [A](a.md) and [T](t.md) - h' \
+        '- [A](ops/index.md) and [T](golem/index.md) - h' \
+        "file:a.md = ops" "file:t.md = golem"
+    assert_contains "$(command cat "$APPLIED_ROOT/ops/index.md")" "- [A](a.md) and T - h" \
+        "ops/index.md links only its own concept"
+    assert_contains "$(command cat "$APPLIED_ROOT/golem/index.md")" "- A and [T](t.md) - h" \
+        "golem/index.md links only its own concept"
+    assert_no_index_defects
+    # A stationary concept first, then the mover.
+    assert_index_line_becomes "index-golem.md" \
+        '- [A](a.md) and [T](t.md) - h' \
+        '- [A](a.md) and [T](golem/index.md) - h' "file:t.md = golem"
+    assert_contains "$(command cat "$APPLIED_ROOT/golem/index.md")" "- A and [T](t.md) - h" \
+        "golem/index.md links only its own concept"
+    assert_no_index_defects
+}

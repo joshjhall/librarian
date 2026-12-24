@@ -210,17 +210,27 @@ def test_rewritten_target(target, here, expected):
 
 
 @pytest.mark.parametrize(
-    ("line", "expected"),
+    ("line", "here", "expected"),
     [
-        ("- [T](t.md) — hook", "- [T](N) — hook"),
-        ("[W](https://x.test/a.md) [T](t.md)", "[W](https://x.test/a.md) [T](N)"),
-        ("[P](p.png) [T](t.md)", "[P](p.png) [T](N)"),
-        ("[S](s.md) [T](t.md)", "[S](N) [T](t.md)"),
-        ("no link", "no link"),
+        ("- [T](t.md) — hook", "MEMORY.md", "- [T](t.md) — hook"),
+        # Another concept, moving or not, keeps only its label.
+        ("[A](a.md) and [T](/t.md)", "MEMORY.md", "A and [T](t.md)"),
+        ("[S](s.md) [T]( t.md )", "MEMORY.md", "S [T](t.md)"),
+        ("[T](t.md) [T2](./t.md) [U](u.md)", "MEMORY.md", "[T](t.md) [T2](t.md) U"),
+        # Same filename, different concept.
+        ("[X](t.md) [T](../t.md)", "sub/index.md", "X [T](t.md)"),
+        # Not a concept link.
+        (
+            "[W](https://x.test/a.md) [P](p.png) [T](t.md)",
+            "MEMORY.md",
+            "[W](https://x.test/a.md) [P](p.png) [T](t.md)",
+        ),
+        ("(t.md) [T](t.md)", "MEMORY.md", "(t.md) [T](t.md)"),
     ],
 )
-def test_retarget_line(line, expected):
-    assert moves._retarget_line(line, "N") == expected
+def test_entry_line(line, here, expected):
+    mapping = {"a.md": "ops/a.md", "t.md": "g/t.md", "u.md": "g/u.md"}
+    assert moves._entry_line(line, here, "g/t.md", mapping) == expected
 
 
 @pytest.mark.parametrize(
@@ -366,7 +376,7 @@ def test_only_a_live_index_line_claims_the_entry(tmp_path):
     }
     root = write_bundle(tmp_path, files)
     (edit,), claimed = index_edits(root, {"t.md": "golem/t.md"})
-    assert claimed == {"golem/t.md": "- [T](/t.md) — the real hook"}
+    assert claimed == {"golem/t.md": "- [T](t.md) — the real hook"}
     assert edit.new == "# golem\n\n- [T](t.md) — the real hook\n"
 
 
@@ -538,4 +548,6 @@ def test_every_mover_on_an_index_line_is_repointed(tmp_path):
     tree = move(root, *rules)
     assert tree["index-golem.md"] == "- [A](ops/index.md) and [T](golem/index.md) — h\n"
     assert {"ops/a.md", "golem/t.md"} <= set(tree)
+    assert tree["ops/index.md"] == "# ops\n\n- [A](a.md) and T — h\n"
+    assert tree["golem/index.md"] == "# golem\n\n- A and [T](t.md) — h\n"
     assert edit_fields(plan(root, rules)) == []
