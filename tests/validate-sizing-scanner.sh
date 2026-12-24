@@ -478,6 +478,15 @@ test_renamed_file_keeps_its_growth_signal() {
         assert_contains "$SCAN_OUT" "pushed it over" \
             "a rename under the directory $parent resolves to its post-rename path"
     done
+
+    # A bare arrow in a name that was not renamed is not a rename.
+    command cp "$OVER_FILE" "$WORKDIR/x=>y.py"
+    command printf '%s\n' "$WORKDIR/x=>y.py" >"$WORKDIR/arrow-list.txt"
+    command printf '600\t0\t%s\n' "$WORKDIR/x=>y.py" >"$numstat"
+    run_scan "$WORKDIR/arrow-list.txt" "$numstat"
+    assert_parity
+    assert_contains "$SCAN_OUT" "pushed it over" \
+        "a plain path holding a bare arrow is matched whole"
 }
 
 # --- AC5: the OTHER decline reasons ------------------------------------------

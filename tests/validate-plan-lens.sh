@@ -660,6 +660,15 @@ test_plan_lens_brace_rename_shape() {
         assert_contains "$PLAN_OUT" "size-headroom" \
             "a rename under the directory $parent resolves to its post-rename path"
     done
+
+    # A bare arrow in a name that was not renamed is not a rename.
+    command cp "$NEAR_FILE" "$WORKDIR/x=>y.py"
+    command printf '%s\n' "$WORKDIR/x=>y.py" >"$WORKDIR/arrow-list.txt"
+    command printf '200\t0\t%s\n' "$WORKDIR/x=>y.py" >"$est"
+    run_plan "$WORKDIR/arrow-list.txt" "$est"
+    assert_plan_parity
+    assert_contains "$PLAN_OUT" "size-headroom" \
+        "a plain path holding a bare arrow is matched whole"
 }
 
 run_test test_plan_lens_headroom_fires_on_projection "#756 AC2: an under-budget file whose projection crosses emits size-headroom"
