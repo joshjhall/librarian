@@ -145,10 +145,18 @@ sort a > "${TMPDIR:-/tmp}"/d.txt'
 
 test_scratch_variable_name_fires() {
     run_case 'sort a > /tmp/{N}.txt
-sort a > /tmp/$N.txt'
+sort a > /tmp/$N.txt
+sort a > /tmp/<issue>.txt
+sort a > /tmp/.lock
+sort a > /tmp/"$N".txt
+sort a > "/tmp/"$N'
     assert_equals "1" "$RC" "a placeholder in the name is still a shared path"
     assert_contains "$OUT" "SKILL.md:1:" "the {N} name is named"
     assert_contains "$OUT" "SKILL.md:2:" "the \$N name is named"
+    assert_contains "$OUT" "SKILL.md:3:" "the <issue> name is named"
+    assert_contains "$OUT" "SKILL.md:4:" "a dotfile name is named"
+    assert_contains "$OUT" "SKILL.md:5:" "a name opening with a quote is named"
+    assert_contains "$OUT" "SKILL.md:6:" "a name after a closing quote is named"
 }
 
 test_scratch_contained_tmp_passes() {
@@ -157,6 +165,7 @@ git diff > ./tmp/files.txt
 cat .claude/memory/tmp/next-issue-5.json ${ROOT}/tmp/x ~/tmp/y
 ls $(pwd)/tmp/x **/tmp/x
 not a fixed `/tmp` name, never in host `/tmp`; host `/tmp/` is shared
+never in host "/tmp/". The "/tmp/" root is shared
 WORK=$(mktemp -d)'
     assert_equals "0" "$RC" "in-tree tmp dirs and a bare /tmp pass (control)"
 }
@@ -165,7 +174,9 @@ test_scratch_mktemp_template() {
     run_case 'mktemp /tmp/scan.XXXXXX
 WORK="$(mktemp -d "/tmp/scan.XXXXXX")"
 mktemp /tmp/scan.XXXXXX; echo ok
-mktemp /tmp/scan.XXXXXX|cat'
+mktemp /tmp/scan.XXXXXX|cat
+WORK=$(mktemp /tmp/scan.XXXXXX)
+WORK="$(mktemp "${TMPDIR:-/tmp}/scan.XXXXXX")"'
     assert_equals "0" "$RC" "a mktemp template is unique per call"
     run_case 'mktemp /tmp/scan.XXXXXX > /tmp/files.txt'
     assert_equals "1" "$RC" "a template does not excuse a fixed name on its line"

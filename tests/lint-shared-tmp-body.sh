@@ -69,7 +69,9 @@ MARKER='lint-allow-shared-tmp-body:'
 # and so is `-`, for a `${LIST:-/tmp/x}` default. The other arms are a path glued
 # to a short flag (`sort -o/tmp/x`) or to `file://`, and $TMPDIR with the closing
 # quote on either side of the slash.
-NAME_START='[[:alnum:]_.{$<%-]'
+# A name may open with a quote (`/tmp/"$N".txt`), but a quote then punctuation or
+# a space is prose closing a quoted "/tmp/".
+NAME_START="([[:alnum:]_.{\$<%-]|[\"'][[:alnum:]_{\$<%])"
 SCRATCH_PATTERN="(^|[^[:alnum:]_.}/~*)]|[[:space:]]-[[:alpha:]]|file://)((/var)?/tmp|/dev/shm)/${NAME_START}|\\\$(TMPDIR|\\{TMPDIR[^}]*\\})[\"']?/${NAME_START}"
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
