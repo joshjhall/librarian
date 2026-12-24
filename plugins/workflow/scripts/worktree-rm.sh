@@ -619,22 +619,15 @@ if [ "$wt_mode" = "issue" ] && [ "$listed" -eq 0 ] && [ ! -e "$root/.git" ]; the
             exit 1
         fi
         if worktree_has_submodules "$elsewhere"; then
-            check="-c status.showUntrackedFiles=all status --ignore-submodules=none"
-            # Not `mv` + `git worktree repair`: that breaks the submodules' relative git
-            # links, and a teardown could then no longer see uncommitted work in them.
-            # The check must not depend on the reader's config: showUntrackedFiles=no and
-            # submodule.<name>.ignore both hide work, the latter at every nesting level,
-            # so each submodule is asked too. An embedded clone has no .gitmodules entry,
-            # which `submodule foreach` needs; the first status already covers it.
+            # No command is printed: `git worktree remove` needs --force here, and no short
+            # check shows all the work that would delete. Nor `mv` + `git worktree repair`:
+            # it breaks the submodules' relative git links, and a teardown could then no
+            # longer see uncommitted work in them.
             {
                 command printf 'worktree-rm: %s is checked out at %q, not at %q.\n' "$br" "$elsewhere" "$root/$wt"
-                command echo "  Nothing was removed. It has submodules, so git cannot move it. Check it for work to"
-                command echo "  keep, unpushed submodule commits included, then remove it there and re-run:"
-                command printf '    git -C %q %s\n' "$elsewhere" "$check"
-                [ ! -f "$elsewhere/.gitmodules" ] ||
-                    command printf "    git -C %q submodule foreach --recursive 'git %s'\n" "$elsewhere" "$check"
-                command printf '%s' "$unlock"
-                command printf '    git -C %q worktree remove --force %q\n' "$root" "$elsewhere"
+                command echo "  Nothing was removed. It has submodules, so git cannot move it. Save any work in it,"
+                command echo "  unpushed commits inside the submodules included: removing it deletes them. Then"
+                command echo "  remove that worktree yourself and re-run."
             } >&2
             exit 1
         fi

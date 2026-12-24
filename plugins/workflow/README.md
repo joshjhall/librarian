@@ -161,8 +161,9 @@ mkdir -p /srv/a.git/.worktrees
 git -C /srv/a.git worktree move /srv/.worktrees/issue-N /srv/a.git/.worktrees/issue-N
 ```
 
-Git cannot move a worktree with an initialized submodule. For one of those,
-`worktree-rm.sh` prints the commands that check it and remove it in place.
+Git cannot move a worktree with an initialized submodule. Save any work in it,
+unpushed commits inside the submodules included, remove it yourself, then re-run
+`worktree-rm.sh`.
 
 Status files (`srv/.worktrees/.status`) are not moved. Finish or relaunch any
 golem that was running across the upgrade. Files the scripts read from the root

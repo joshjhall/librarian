@@ -430,7 +430,7 @@ run_fragment_test test_bare_teardown_inside_another_checkout "worktree-rm: a bar
 run_fragment_test test_bare_misplaced_worktree_is_refused_with_the_move "worktree-rm: a worktree beside the bare repo is refused whole, with a working move recipe (#1595)"
 run_fragment_test test_misplaced_refusal_checkouts_and_stale_entries "worktree-rm: the misplaced-worktree refusal spares ordinary checkouts, and offers a prune for a stale entry (#1595)"
 run_fragment_test test_misplaced_refusal_unlocks_a_locked_worktree "worktree-rm: the refusal prints an unlock for a locked worktree, present or gone (#1595)"
-run_fragment_test test_misplaced_refusal_with_submodules_prints_a_removal "worktree-rm: a misplaced worktree with submodules, which git cannot move, gets a check and a removal (#1595)"
+run_fragment_test test_misplaced_refusal_with_submodules_prints_no_removal "worktree-rm: a misplaced worktree with submodules, which git cannot move, is left to the user, with no forced removal printed (#1595)"
 run_fragment_test test_teardown_knows_a_symlinked_worktree_dir "worktree-rm: a worktree behind a symlinked .worktrees is still checked for uncommitted work, and torn down (#1595)"
 run_fragment_test test_bare_teardown_refuses_a_symlink_at_the_worktree_path "worktree-rm: a symlink at a bare repo's worktree path is refused, target untouched (#1595)"
 run_fragment_test test_bare_explicit_refuses_before_changing_anything "worktree-new/-rm: safe.bareRepository=explicit stops both with git's reason, nothing changed (#1608)"
