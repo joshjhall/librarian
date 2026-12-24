@@ -379,10 +379,10 @@ command cp "$FX/scaffold-github/tests/run.sh" tests/run.sh
 # --- one selector for both sides. Each fixture starts from a repo whose entry
 # point always runs everything, then gives pre-push and CI their own way in.
 PUSH_SEL=bin/select.sh
-two_sides() { # pre-push-command ci-command
+two_sides() { # pre-push-command ci-command; the scaffold's own command stays as it is
     command cp "$FX/scaffold-github/tests/run.sh" tests/run.sh
-    edit lefthook.yml "s#bash tests/run.sh#$1#"
-    edit "$CI" "s#just test#$2#"
+    [ "$1" = "bash tests/run.sh" ] || edit lefthook.yml "s#bash tests/run.sh#$1#"
+    [ "$2" = "just test" ] || edit "$CI" "s#just test#$2#"
 }
 selector_script() { # path — a complete selector that hands over to the entry point
     {

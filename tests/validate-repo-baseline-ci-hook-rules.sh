@@ -53,6 +53,11 @@ fixture guard-absent-twice "$GUARD"
 unguard shfmt
 unguard typos
 
+# Both names hold a colon, so each must still be an entry of its own.
+fixture guard-absent-colon-names "$GUARD"
+unguard shfmt
+edit lefthook.yml 's/^    shfmt:/    lint:sh:/' 's/^    typos:/    lint:words:/'
+
 fixture guard-inline ""
 unguard shfmt
 hook shfmt 's/run: /run: command -v shfmt >\/dev\/null || exit 0; /'
@@ -255,6 +260,15 @@ job security '/^          fetch-depth/d'
 fixture secret-last-commit "$SECRET"
 edit "$CI" 's/gitleaks detect --redact #.*/gitleaks detect --log-opts="-1"/'
 
+for how in '"HEAD^..HEAD"' '"HEAD~ HEAD"' '"-n 1"'; do
+    fixture "secret-last-$(printf '%s' "$how" | command tr -cd 'A-Zn1^~')" "$SECRET"
+    edit "$CI" "s/gitleaks detect --redact #.*/gitleaks detect --log-opts=$how/"
+done
+
+fixture secret-continued-line "$SECRET"
+edit "$CI" 's/gitleaks detect --redact #.*/gitleaks detect \\\
+              --log-opts="-1"/'
+
 fixture secret-files-only "$SECRET"
 edit "$CI" 's/gitleaks detect .*/gitleaks dir ./'
 
@@ -276,9 +290,21 @@ edit "$CI" 's/gitleaks detect --redact #.*/git fetch --unshallow; gitleaks detec
 fixture secret-no-base-branch "$SECRET"
 job security '/if \[|else|^          fi|gitleaks detect --redact *$|gitleaks detect --redact #/d'
 
+fixture secret-no-choice-of-range "$SECRET"
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+job security 's/^    steps:/    steps:\
+      - run: mkdir x || true/'
+
+fixture secret-choice-of-range ""
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+job security 's/^    steps:/    steps:\
+      - run: test "$BASE" || BASE=main/'
+
 fixture secret-step-name "$SECRET"
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
-edit "$CI" 's/name: Secret scan.*/name: Run gitleaks detect/'
+job security 's/^    steps:/    steps:\
+      - name: Run gitleaks detect\
+        run: make/'
 
 # Every cause at once, so both runtimes must order and join them alike.
 fixture secret-every-cause "$SECRET"
@@ -305,6 +331,14 @@ edit .gitlab-ci.yml '/GIT_DEPTH/d'
 gitlab_fixture secret-gitlab-extends ""
 edit .gitlab-ci.yml 's/^( +)GIT_DEPTH.*/\1X: 1\
   extends: .deep/'
+
+# `secret:scan` is a job of its own, and one that a push starts.
+for how in push merge_request; do
+    want=""
+    [ "$how" = merge_request ] || want="partial-secret-scan .gitlab-ci.yml MEDIUM"
+    gitlab_fixture "secret-gitlab-$how" "$want"
+    printf '\nsecret:scan:\n  variables:\n    GIT_DEPTH: "0"\n  rules:\n    - if: $CI_PIPELINE_SOURCE == "%s_event"\n  script:\n    - gitleaks git --log-opts=main..HEAD\n' "$how" >>.gitlab-ci.yml
+done
 
 gitlab_fixture secret-gitlab-global-depth ""
 edit .gitlab-ci.yml '/GIT_DEPTH/d' 's/^variables:/variables:\
@@ -338,6 +372,7 @@ test_evidence_names_the_cause() {
     done <<'PAIRS'
 guard-absent|No skip guard for: shfmt.
 guard-absent-twice|No skip guard for: shfmt, typos.
+guard-absent-colon-names|No skip guard for: shfmt.
 guard-inverted|Inverted skip guard (line
 guard-only-inverted|Inverted skip guard (line
 guard-cargo-toolchain|build toolchain or an in-repo script (line
@@ -363,8 +398,10 @@ gate-lacks-two-parts|lacks if: always(), a check of every needs result:
 gate-depends-on-nothing|lacks needs:
 secret-shallow|the checkout is shallow
 secret-last-commit|only the last commit
+secret-continued-line|only the last commit
 secret-files-only|reads files and no commits
 secret-no-base-branch|no full-history branch
+secret-no-choice-of-range|no full-history branch
 secret-step-name|no full-history branch
 secret-every-cause|no base; it reads files and no commits; it reads only the last commit; the checkout is shallow.
 secret-action|the checkout is shallow
@@ -409,6 +446,12 @@ plain: one
   && two 2>&1
 flow: [{run: x}]
 url: http://host:80/x
+lint:md:
+  run: |
+    x \
+      -y \
+    z
+odd:: key
 folded: >-
   text
 empty:

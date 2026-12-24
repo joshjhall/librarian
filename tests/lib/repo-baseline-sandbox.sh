@@ -47,19 +47,24 @@ fixture() {
     cd "$FX/$1"
 }
 
-# edit FILE SED-EXPR... — portable in-place sed.
+# edit FILE SED-EXPR... — portable in-place sed. An edit that changes nothing would
+# leave a silent fixture passing on the clean base, so it stops the suite.
 edit() {
     local f="$1" args=() e
     shift
     for e in "$@"; do args+=(-e "$e"); done
     command sed -E "${args[@]}" "$f" >"$WORKDIR/edit.tmp"
+    if command cmp -s "$WORKDIR/edit.tmp" "$f"; then
+        printf 'fixture %s: no line of %s matches: %s\n' "${PWD##*/}" "$f" "$*" >&2
+        exit 1
+    fi
     command cat "$WORKDIR/edit.tmp" >"$f"
 }
 
 without() { # TOOL-ERE FILE... — drop every mention of a tool
     local rx="$1" f
     shift
-    for f in "$@"; do edit "$f" "s/$rx/zzz/g"; done
+    for f in "$@"; do ! command grep -qE "$rx" "$f" || edit "$f" "s/$rx/zzz/g"; done
 }
 
 # A whole test selector: the label, the fallback and the diff. The base repo keeps

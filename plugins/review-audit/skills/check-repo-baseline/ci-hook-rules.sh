@@ -26,9 +26,24 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
             return top ? path[top] "/" : ""
         }
         function push(indent, is_item) { at[++top] = indent; item[top] = is_item; path[top] = last }
+        # A line that ends in a backslash takes the next one in. 64 is MAX_JOINED.
+        function show(text) {
+            if (held != "" && last == held_at && held_text ~ /\\$/ && joined < 64) {
+                sub(/ *\\$/, "", held_text)
+                held_text = held_text " " text
+                joined++
+                return
+            }
+            flush()
+            held = "Y\t" NR "\t" last "\t"
+            held_at = last
+            held_text = text
+            joined = 0
+        }
+        function flush() { if (held != "") print held held_text }
         BEGIN {
             block = -1
-            key_rx = "^(\"[^\"]*\"|\047[^\047]*\047|[^]\"\047{}[,:&*!|>%@`][^:]*):( |$)"
+            key_rx = "^(\"[^\"]*\"|\047[^\047]*\047|[^]\"\047{}[,:&*!|>%@`]([^:]|:+[^ :])*):( |$)"
         }
         {
             gsub(/\t/, " ")
@@ -37,7 +52,7 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
             sub(/^ +/, "", text)
             if (text == "") next
             indent = length($0) - length(text)
-            if (block >= 0 && indent > block) { print "Y\t" NR "\t" last "\t" text; next }
+            if (block >= 0 && indent > block) { show(text); next }
             block = -1
             if (text == "---") next
             fresh = 0
@@ -68,8 +83,9 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
             }
             sub(/^&[A-Za-z0-9_-]+ */, "", text)
             if (fresh && text ~ /^[|>][-+0-9]*$/) { block = holder; text = "" }
-            print "Y\t" NR "\t" last "\t" unquote(text)
-        }'
+            show(unquote(text))
+        }
+        END { flush() }'
 }
 
 # Shared by the awk programs below. `row` splits a `Y` line; its value may hold
@@ -132,7 +148,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             return 0
         }
         function guard_shape(key, text) {
-            gsub(/ *[0-9&]?>(&[0-9]| *[^ ;&|]+)/, "", text)
+            gsub(/[0-9&]?>(&[0-9]| *[^ ;&|]+)/, "", text)
             gsub(/^ +| +$/, "", text)
             if (key == "skip") return text ~ /^(command +-v|which|type|hash) +[^;&|]*$/
             return text ~ /^! *(command +-v|which|type|hash) +[^;&|]*$/
@@ -283,7 +299,7 @@ EOT
     } | command awk -F '\t' "$RULES_AWK"'
         $1 == "T" {
             tool[++nt] = $2
-            rx[nt] = "(^|[^a-z0-9])(" $3 ")[a-z_-]*[] =:@/\"\047v]*[0-9]+[.][0-9]+[.][0-9]+"
+            rx[nt] = "(^|[^a-z0-9])(" $3 ")[a-z_-]*[] =:@/\"\047]*v?[0-9]+[.][0-9]+[.][0-9]+"
             next
         }
         {
@@ -335,13 +351,13 @@ EOT
                     ref = value
                     if (!sub(/.*@/, "", ref)) ref = ""
                     if (length(ref) != 40 || ref !~ /^[0-9a-f]+$/) add("loose", number)
-                    else if (raw[number] !~ /#.*([0-9]|branch|main|master|stable|nightly)/) add("silent", number)
+                    else if (raw[number] !~ /^[^#]*#.*([0-9]|branch|main|master|stable|nightly)/) add("silent", number)
                 }
             } else if (gitlab ? (where ~ /^([^\/]+\/)?(image|image\/name|services|services\/[0-9]+|services\/[0-9]+\/name)$/ && where !~ /^variables\//) : where ~ /^jobs\/[^\/]+\/(container|container\/image|services\/[^\/]+\/image)$/) {
                 if (index(value, "{") != 1) images(value)
             }
         }
-        function job(    n, part, name, inner, head) {
+        function job(    n, part, name, inner, head, choice) {
             n = split(where, part, "/")
             if (gitlab) {
                 if (part[1] ~ /^(stages|default|variables|include|workflow|image|services|cache|before_script|after_script|spec)$/) return
@@ -360,7 +376,10 @@ EOT
             if (head == "needs") needs[name] = 1
             if (inner == "if" && index(value, "always()")) always[name] = 1
             if (value ~ /needs[^ ]*result|toJSON[(]needs[)]/) result[name] = 1
-            if (value ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/) decides[name] = 1
+            choice = value
+            gsub(/[|][|] *(true|:|exit|return|echo|printf)([^A-Za-z0-9_].*|$)/, "", choice)
+            if (choice ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/ &&
+                tolower(choice) ~ /(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha|ref|range|commits?|event|log-opts)([^a-z]|$)/) decides[name] = 1
             if ((inner == "if" || head == "rules" || head == "only") && value ~ /pull_request|merge_request/) decides[name] = 1
             if (inner ~ /uses$/) {
                 if (index(value, "/checkout@")) checkout[name] = 1

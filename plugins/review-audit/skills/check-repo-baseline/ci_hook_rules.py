@@ -65,12 +65,14 @@ class Inputs:
     ci_certainty: str = "HIGH"
 
 
-_KEY = re.compile(r"""("[^"]*"|'[^']*'|[^]"'{}[,:&*!|>%@`][^:]*):( |$)""")
+_KEY = re.compile(r"""("[^"]*"|'[^']*'|[^]"'{}[,:&*!|>%@`]([^:]|:+[^ :])*):( |$)""")
 _DASH = re.compile(r"-( +|$)")
 _BLOCK = re.compile(r"[|>][-+0-9]*$")
 # List levels one line may open. Each repeats the whole path, so a line of nothing
 # but dashes would otherwise cost its length squared.
 MAX_DASHES = 16
+# Lines one backslash-continued command may span, for the same reason.
+MAX_JOINED = 64
 _ANCHOR = re.compile(r"^&[A-Za-z0-9_-]+ *")
 
 
@@ -83,11 +85,22 @@ def _unquote(value: str) -> str:
 
 def flatten(lines: Iterable[str]) -> list[Row]:
     """LINES as (line number, path, value). A map key with no value still gets a
-    row; each line of a block scalar gets one, all with the scalar's path."""
+    row; each line of a block scalar gets one, all with the scalar's path. A line
+    that ends in a backslash takes the next one in, as the shell reads it."""
     out: list[Row] = []
     stack: list[tuple[int, bool, str]] = []  # indent, is a list item, full path
     counts: dict[str, int] = {}
-    block, last = -1, ""
+    block, last, joined = -1, "", 0
+
+    def add(number: int, value: str) -> None:
+        nonlocal joined
+        start, path, head = out[-1] if out else (0, "", "")
+        if path == last and head.endswith("\\") and joined < MAX_JOINED:
+            out[-1] = (start, last, f"{head[:-1].rstrip(' ')} {value}")
+            joined += 1
+            return
+        out.append((number, last, value))
+        joined = 0
 
     def pop(indent: int, items_only: bool) -> str:
         while stack and (
@@ -106,7 +119,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
             continue
         if block >= 0:
             if indent > block:
-                out.append((number, last, text))
+                add(number, text)
                 continue
             block = -1
         if text == "---":
@@ -130,7 +143,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
         if fresh and _BLOCK.match(text):
             block = holder
             text = ""
-        out.append((number, last, _unquote(text)))
+        add(number, _unquote(text))
     return out
 
 
@@ -157,7 +170,7 @@ _PROBE = re.compile(
     r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) +[\"']?[A-Za-z0-9_./-]+"
 )
 _GUARD = re.compile(r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) |version")
-_REDIRECT = re.compile(r" *[0-9&]?>(&[0-9]| *[^ ;&|]+)")
+_REDIRECT = re.compile(r"[0-9&]?>(&[0-9]| *[^ ;&|]+)")
 _SKIPS_PRESENT = re.compile(r"^(command +-v|which|type|hash) +[^;&|]*$")
 _ONLY_ABSENT = re.compile(r"^! *(command +-v|which|type|hash) +[^;&|]*$")
 _SCRIPT = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs)")
@@ -344,7 +357,7 @@ _RUFF_PIN = re.compile(r"^ *required-version *=.*[0-9]+[.][0-9]+")
 def scan_versions(inp: Inputs, emit: Emit) -> None:
     for tool in inp.tools:
         rx = re.compile(
-            f"(^|[^a-z0-9])({tool.pattern})[a-z_-]*[] =:@/\"'v]*"
+            f"(^|[^a-z0-9])({tool.pattern})[a-z_-]*[] =:@/\"']*v?"
             "[0-9]+[.][0-9]+[.][0-9]+"
         )
         hits = [
@@ -372,7 +385,7 @@ def scan_versions(inp: Inputs, emit: Emit) -> None:
 
 # --- CI ----------------------------------------------------------------------
 _SHA = re.compile(r"^[0-9a-f]+$")
-_PIN_COMMENT = re.compile(r"#.*([0-9]|branch|main|master|stable|nightly)")
+_PIN_COMMENT = re.compile(r"^[^#]*#.*([0-9]|branch|main|master|stable|nightly)")
 _GITHUB_IMAGE = re.compile(
     r"^jobs/[^/]+/(container|container/image|services/[^/]+/image)$"
 )
@@ -398,7 +411,14 @@ _LAST_COMMIT = re.compile(
 )
 # A token permission, not a security stage.
 _TOKEN_SCOPE = re.compile("security-events *:")
+# A branch that can choose the scan's range: it names a commit, and `|| true` or
+# its like does not choose anything.
 _DECIDES = re.compile(r"(^|[ ;&|])(if|case) |:-|:[+]|[|][|]")
+_GIVES_UP = re.compile(r"[|][|] *(true|:|exit|return|echo|printf)([^A-Za-z0-9_].*|$)")
+_RANGE_WORD = re.compile(
+    "(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha"
+    "|ref|range|commits?|event|log-opts)([^a-z]|$)"
+)
 _GATE_NAME = re.compile(
     "^gate$|(merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass)|required-checks"
 )
@@ -450,7 +470,10 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
         job.needs |= inner.split("/")[0] == "needs"
         job.always |= inner == "if" and "always()" in value
         job.result |= bool(_NEEDS_RESULT.search(value))
-        job.decides |= bool(_DECIDES.search(value))
+        choice = _GIVES_UP.sub("", value)
+        job.decides |= bool(
+            _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
+        )
         if inner == "if" or inner.split("/")[0] in ("rules", "only"):
             job.decides |= "pull_request" in value or "merge_request" in value
         if inner.endswith("uses"):

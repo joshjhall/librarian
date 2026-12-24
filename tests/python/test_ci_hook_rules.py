@@ -50,12 +50,25 @@ def rows(text: str) -> list[tuple[int, str, str]]:
         ('"a/b": 1', [(1, "a_b", "1")]),
         ("skip: [{run: x}]", [(1, "skip", "[{run: x}]")]),
         ("- - x", [(1, "0/0", "x")]),
+        # A key may hold a colon; the one before a space or the end closes it.
+        ("lint:md:\n  run: a:b: c", [(1, "lint:md", ""), (2, "lint:md/run", "a:b: c")]),
+        ("url: http://h:80/x", [(1, "url", "http://h:80/x")]),
+        # A trailing backslash takes the next line in.
+        (
+            "run: |\n  x \\\n    -y \\\n  z\n  w",
+            [(1, "run", ""), (2, "run", "x -y z"), (5, "run", "w")],
+        ),
         # Only a leading `&name` is an anchor.
         ("a: x\n  && y 2>&1", [(1, "a", "x"), (2, "a", "&& y 2>&1")]),
     ],
 )
 def test_flatten(text, expected):
     assert rows(text) == expected
+
+
+def test_flatten_bounds_the_lines_one_command_spans():
+    found = rules.flatten(["run: |", *["  x \\"] * (rules.MAX_JOINED + 2)])
+    assert [number for number, _, _ in found] == [1, 2, rules.MAX_JOINED + 3]
 
 
 def test_flatten_bounds_the_levels_one_line_opens():
@@ -433,6 +446,12 @@ jobs:
             "gitleaks detect --log-opts=HEAD~1..HEAD",
             "only the last commit",
         ),
+        ("push", "0", "gitleaks git --log-opts=HEAD^..HEAD", "only the last commit"),
+        ("push", "0", "gitleaks git --log-opts='HEAD~ HEAD'", "only the last commit"),
+        ("push", "0", 'gitleaks git --log-opts="-n 1"', "only the last commit"),
+        ("push", "0", "gitleaks git --log-opts=a..HEAD || true", "no full-history"),
+        ("push", "0", "[ -n $BASE ] || BASE=x; gitleaks git --log-opts=$BASE..", None),
+        ("push", "0", "gitleaks git --log-opts=${BASE:-x}..HEAD", None),
         ("push", "0", "gitleaks dir .", "reads files and no commits"),
         ("push", "1", "echo gitleaks detect", None),
         ("push", "0", "gitleaks detect --log-opts=HEAD~10..HEAD", "no full-history"),
@@ -452,6 +471,44 @@ def test_secret_scan_range(event, depth, run, cause):
         category, evidence = only(found)
         assert category == "partial-secret-scan"
         assert cause in evidence
+
+
+@pytest.mark.parametrize(
+    ("step", "fires"),
+    [
+        ("mkdir x || true", True),
+        ("if [ -f y ]; then z; fi", True),
+        ('if [ -z "$BASE_SHA" ]; then z; fi', False),
+    ],
+)
+def test_only_a_choice_of_range_counts_as_a_fallback(step, fires):
+    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
+    assert bool(scan_workflow(f"{text}\n      - run: {step}")) is fires
+
+
+def test_a_scan_is_read_across_continued_lines():
+    text = secret_job("push", "0", "|\n          gitleaks git \\\n            --no-git")
+    assert "reads files and no commits" in only(scan_workflow(text))[1]
+
+
+@pytest.mark.parametrize(
+    ("rule", "fires"),
+    [
+        ("rules:\n    - if: $CI_PIPELINE_SOURCE == 'merge_request_event'", False),
+        ("only: [merge_requests]", False),
+        ("only: [main]", True),
+    ],
+)
+def test_a_gitlab_merge_request_job_always_has_a_base(rule, fires):
+    text = f"""\
+variables:
+  GIT_DEPTH: 0
+secret:scan:
+  {rule}
+  script:
+    - gitleaks git --log-opts=main..HEAD"""
+    found = scan(gitlab={".gitlab-ci.yml": text.splitlines()})
+    assert bool(found) is fires
 
 
 def test_a_step_name_is_not_a_scan():
