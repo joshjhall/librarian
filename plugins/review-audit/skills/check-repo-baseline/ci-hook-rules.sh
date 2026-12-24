@@ -8,7 +8,7 @@
 #
 # shellcheck disable=SC2154 # patterns.sh sets the globals
 
-SECURITY_RX='gitleaks|trufflehog|detect-secrets|git-secrets|trivy|grype|semgrep|codeql|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|security|secret[-_ ]?(scan|detection)[a-z]*'
+SECURITY_RX='gitleaks|trufflehog|detect-secrets|git-secrets|trivy|grype|semgrep|codeql|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|security|secret[-_ ]?(scan|detection)[a-z]*|SAST|Secret-Detection|Dependency-Scanning'
 
 flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
     command awk '
@@ -112,7 +112,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
     } | HOOK_FILE="$HOOK_FILE" command awk -F '\t' "$RULES_AWK"'
         function invokes(line, rx) {
             if (says(line)) return 0
-            gsub(/(^|[ ;&|({!])(just|make|uvx|npx|bunx|pipx run|uv run|poetry run|command +-v|which|type|hash) +[^ ;&|]+/, " ", line)
+            gsub(/(^|[ ;&|({!])(just|make|uvx|npx|bunx|pipx run|uv run|poetry run|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+/, " ", line)
             return line ~ ("(^|[ ;&|({])(" rx ")([ ;&|)]|$)")
         }
         function guards(text) { return text ~ /(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) |version/ }
@@ -476,8 +476,14 @@ emit_rows() { # stdin: file, category, evidence, certainty
     done
 }
 
+# Text that says "security" and scans nothing: a token permission, an option of
+# another tool (`docker run --security-opt`), a printed message.
+drop_non_scans() {
+    command sed -E 's/security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) [^;&|]*/ /g'
+}
+
 scan_ci_hooks() {
-    local hook_shape_cert=HIGH own
+    local hook_shape_cert=HIGH own reached
     if [ "$hook_cut" -eq 1 ] || [ "$hook_cert" = MEDIUM ]; then hook_shape_cert=MEDIUM; fi
     if [ -n "$HOOK_FILE" ]; then
         scan_entries | emit_rows
@@ -485,9 +491,9 @@ scan_ci_hooks() {
     fi
     scan_versions | emit_rows
     scan_ci | emit_rows
-    # `security-events: write` is a token permission, not a stage.
-    own="$(printf '%s\n' "$ci_own" | command sed 's/security-events *://g')"
-    if [ -n "$ci_files" ] && ! runs "$own" "$ci_run" "$SECURITY_RX"; then
+    own="$(printf '%s\n' "$ci_own" | drop_non_scans)"
+    reached="$(printf '%s\n' "$ci_run" | drop_non_scans)"
+    if [ -n "$ci_files" ] && ! runs "$own" "$reached" "$SECURITY_RX"; then
         emit "$ci_target" "missing-ci-config" \
             "CI has no security stage: add a job that scans the change for secrets and audits dependencies [core.md section 3]" "$ci_cert"
     fi

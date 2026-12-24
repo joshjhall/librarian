@@ -110,6 +110,9 @@ def test_some_lists_at_most_five(numbers, text):
         ("(shfmt)", True),
         ("echo shfmt is missing", False),
         ("uvx shfmt -d x.sh", False),
+        ("uv run --frozen shfmt -d x.sh", False),
+        ("npx --yes -q shfmt -d x.sh", False),
+        ("make -j; shfmt -d x.sh", True),
         ("command -v shfmt", False),
         ("command -v shfmt && shfmt -d x.sh", True),
         ("my-shfmt x.sh", False),
@@ -565,8 +568,16 @@ def test_a_job_that_runs_on_pull_requests_only_always_has_a_base():
     assert scan_workflow(text.replace("  s:\n", guard)) == []
 
 
-@pytest.mark.parametrize(("extra", "fires"), [("", True), ("\n  extends: .x", False)])
-def test_a_gitlab_job_may_inherit_its_depth(extra, fires):
+@pytest.mark.parametrize(
+    ("extra", "fires"),
+    [
+        ("", True),
+        ("\n  extends: .x", False),
+        ('\n  variables: {GIT_DEPTH: "0"}', False),
+        ("\n  variables: {GIT_DEPTH: 20}", True),
+    ],
+)
+def test_a_gitlab_job_may_set_or_inherit_its_depth(extra, fires):
     text = f"leaks:\n  script: [x]{extra}\n  before_script:\n    - gitleaks detect"
     found = scan(gitlab={".gitlab-ci.yml": text.splitlines()})
     assert bool(found) is fires
@@ -579,6 +590,12 @@ def test_a_gitlab_job_may_inherit_its_depth(extra, fires):
         ("run: trivy fs .", False),
         ("security:", False),
         ("security-events: write", True),
+        ("run: docker run --security-opt seccomp=unconfined img", True),
+        ('run: echo "TODO security scan"', True),
+        ("run: echo start; gitleaks detect", False),
+        ("name: security scan", False),
+        ("- template: Jobs/SAST.gitlab-ci.yml", False),
+        ("- template: Jobs/Secret-Detection.gitlab-ci.yml", False),
     ],
 )
 def test_ci_needs_a_security_stage(text, fires):
@@ -586,6 +603,12 @@ def test_ci_needs_a_security_stage(text, fires):
     assert [row[1:2] + row[3:] for row in found] == (
         [("missing-ci-config", "MEDIUM")] if fires else []
     )
+
+
+def test_a_message_in_a_reached_script_is_no_security_stage():
+    found = scan(ci_target=CI, ci_run=['echo "no security scan yet"'])
+    assert [row[1] for row in found] == ["missing-ci-config"]
+    assert scan(ci_target=CI, ci_run=["trivy fs ."]) == []
 
 
 def test_a_repo_with_no_hooks_and_no_ci_gets_no_row_here():

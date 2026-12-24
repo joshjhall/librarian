@@ -30,6 +30,7 @@ SECURITY_RX = (
     "|osv-scanner|snyk|bandit|pip-audit|govulncheck|dependency-review|sast"
     "|cargo[ -](audit|deny)|(npm|pnpm|yarn) +audit|security"
     "|secret[-_ ]?(scan|detection)[a-z]*"
+    "|SAST|Secret-Detection|Dependency-Scanning"  # GitLab's own CI templates
 )
 
 
@@ -170,7 +171,7 @@ _SPEAKS = re.compile(r"^@?(command +)?(echo|printf) ")
 # fetches or finds the tool, and a probe for it.
 _INDIRECT = re.compile(
     r"(^|[ ;&|({!])(just|make|uvx|npx|bunx|pipx run|uv run|poetry run"
-    r"|command +-v|which|type|hash) +[^ ;&|]+"
+    r"|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+"
 )
 _PROBE = re.compile(
     r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) +[\"']?[A-Za-z0-9_./-]+"
@@ -415,8 +416,11 @@ _TREE_ONLY = re.compile(
 _LAST_COMMIT = re.compile(
     r"""HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["']?-(n *)?1(["' ]|$)"""
 )
-# A token permission, not a security stage.
-_TOKEN_SCOPE = re.compile("security-events *:")
+# Text that says "security" and scans nothing: a token permission, an option of
+# another tool (`docker run --security-opt`), a printed message.
+_NOT_A_SCAN = re.compile(
+    "security-events *:|--security[a-z-]*|(^|[^A-Za-z0-9_-])(echo|printf) [^;&|]*"
+)
 # A branch that can choose the scan's range: it names a commit, and `|| true` or
 # its like does not choose anything.
 _DECIDES = re.compile(r"(^|[ ;&|])(if|case) |:-|:[+]|[|][|]")
@@ -627,8 +631,10 @@ def scan(
         scan_stages(inp, runs, emit)
     scan_versions(inp, emit)
     scan_ci(inp, clean, emit)
-    own = [_TOKEN_SCOPE.sub("", ln) for ln in inp.ci_own]
-    if inp.ci_target and not runs(own, inp.ci_run, SECURITY_RX):
+    own, reached = (
+        [_NOT_A_SCAN.sub(" ", ln) for ln in lines] for lines in (inp.ci_own, inp.ci_run)
+    )
+    if inp.ci_target and not runs(own, reached, SECURITY_RX):
         emit(
             inp.ci_target,
             "missing-ci-config",

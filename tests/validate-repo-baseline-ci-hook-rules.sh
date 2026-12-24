@@ -95,6 +95,12 @@ hook check-merge-conflict 's/^      run:/      skip: [{run: "! command -v git"}]
 fixture guard-not-owed ""
 unguard ruff-check
 hook ruff-check 's/run: ruff/run: uvx ruff/'
+
+fixture guard-not-owed-runner-flag ""
+unguard ruff-check
+hook ruff-check 's/run: ruff/run: uv run --frozen ruff/'
+
+fixture guard-not-owed-other-tool ""
 hook actionlint 's/run: actionlint/run: actionlint -shellcheck "shellcheck -S warning"/'
 printf '    hint:\n      run: echo install typos first\n' >>lefthook.yml
 
@@ -132,6 +138,25 @@ hook shellcheck 's/^      run: (.*)/      run: |\
 
 fixture scope-no-restage "$SCOPE"
 hook shfmt '/stage_fixed/d'
+
+# Every tool that rewrites files, in each spelling its `fix` pattern names.
+rewrites() { # COMMAND... — give each an entry of its own that never re-stages
+    local run n=0
+    for run in "$@"; do
+        n=$((n + 1))
+        edit lefthook.yml "s/^    shfmt:/    rewrite-$n:\\
+      glob: \"*\"\\
+      skip: [{run: \"! command -v ${run%% *}\"}]\\
+      run: $run {staged_files}\\
+\\
+    shfmt:/"
+    done
+}
+fixture scope-no-restage-short "$SCOPE"
+rewrites 'typos -w' 'dprint fmt' 'taplo fmt' 'rumdl fmt' 'ruff format'
+
+fixture scope-no-restage-long "$SCOPE"
+rewrites 'typos --write-changes' 'taplo format' 'rumdl check --fix' 'ruff check --fix' 'shfmt --write'
 
 fixture scope-git-add ""
 hook shfmt '/stage_fixed/d'
@@ -214,6 +239,10 @@ job test 's/^    needs: lint/    needs: lint\
 
 gitlab_fixture image-gitlab-latest "unpinned-ci-dependency .gitlab-ci.yml MEDIUM"
 edit .gitlab-ci.yml 's/image: debian.*/image: debian:latest/'
+
+gitlab_fixture image-gitlab-included "unpinned-ci-dependency .gitlab/ci/build.yml MEDIUM"
+command mkdir -p .gitlab/ci
+printf 'build:\n  image: node:latest\n  script: [make]\n' >.gitlab/ci/build.yml
 
 gitlab_fixture image-gitlab-services "unpinned-ci-dependency .gitlab-ci.yml MEDIUM"
 printf '  services: ["postgres:16.4", "redis:7"]\n' >>.gitlab-ci.yml
@@ -357,6 +386,10 @@ printf '  leaks:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n      
 gitlab_fixture secret-gitlab-shallow "partial-secret-scan .gitlab-ci.yml MEDIUM"
 edit .gitlab-ci.yml '/GIT_DEPTH/d'
 
+gitlab_fixture secret-gitlab-flow-depth ""
+edit .gitlab-ci.yml '/GIT_DEPTH/d'
+edit .gitlab-ci.yml 's/^( +)variables: *$/\1variables: {GIT_DEPTH: "0"}/'
+
 gitlab_fixture secret-gitlab-extends ""
 edit .gitlab-ci.yml 's/^( +)GIT_DEPTH.*/\1X: 1\
   extends: .deep/'
@@ -385,10 +418,21 @@ command cp "$FX/security-absent/$CI" "$CI"
 without gitleaks bin/install-tools.sh
 printf 'permissions:\n  security-events: write\n' >>"$CI"
 
+fixture security-word-only "missing-ci-config $CI HIGH
+missing-ci-check $CI MEDIUM"
+command cp "$FX/security-absent/$CI" "$CI"
+without gitleaks bin/install-tools.sh
+printf '      - run: docker run --security-opt seccomp=unconfined img\n      - run: echo "TODO security scan"\n' >>"$CI"
+
 fixture security-other-tool "missing-ci-check $CI MEDIUM"
 command cp "$FX/security-absent/$CI" "$CI"
 without gitleaks bin/install-tools.sh
 printf '      - run: trivy fs .\n' >>"$CI"
+
+gitlab_fixture security-gitlab-template "missing-ci-check .gitlab-ci.yml MEDIUM"
+edit .gitlab-ci.yml 's/(security|gitleaks|secret)/other/g'
+without gitleaks bin/install-tools.sh
+printf '\ninclude:\n  - template: Jobs/Secret-Detection.gitlab-ci.yml\n' >>.gitlab-ci.yml
 
 scan_all
 
@@ -410,6 +454,8 @@ guard-git|build toolchain or an in-repo script (line
 scope-no-glob|no glob: for: shellcheck
 scope-whole-tree|does not pass {staged_files} to: shellcheck
 scope-no-restage|no stage_fixed: true for: shfmt
+scope-no-restage-short|no stage_fixed: true for: typos, dprint, taplo, rumdl, ruff
+scope-no-restage-long|no stage_fixed: true for: typos, taplo, rumdl, ruff, shfmt
 stage-wrong|typos runs in the hooks but not at pre-push
 stage-ci-only|typos runs in CI but not at pre-push
 stage-one-of-two|dprint runs in the hooks but not at pre-push
