@@ -27,6 +27,11 @@
 # `${ROOT}/tmp/…`), and a template a `mktemp` on the same line expands
 # (`mktemp /tmp/x.XXXXXX`), which is unique per call. Prose is scanned as well as fences: agents run inline recipes too.
 #
+# LIMITS, chosen. This reads text, it does not parse shell. Where a spelling is
+# ambiguous it fires, and the marker is the way out: a `**/tmp/x` glob looks the
+# same as a bold host path. Two rare spellings pass: `_`-emphasis around a path,
+# since a directory name may end in `_`, and the spaceless `<in>/tmp/out` pair.
+#
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
 #
 # EXEMPTION, the same marker shape as lint-shell-portability.sh's `lint-allow-*`:
@@ -72,12 +77,11 @@ MARKER='lint-allow-shared-tmp-body:'
 # A name may open with a quote (`/tmp/"$N".txt`), but a quote then punctuation or
 # a space is prose closing a quoted "/tmp/".
 NAME_START="([[:alnum:]_.{\$<%-]|[\"'][[:alnum:]_{\$<%])"
-SCRATCH_PATTERN="(^|[^[:alnum:]_.}/~*)]|[[:space:]]-[[:alpha:]]|file://)((/var)?/tmp|/dev/shm)/${NAME_START}|\\\$(TMPDIR|\\{TMPDIR[^}]*\\})[\"']?/${NAME_START}"
+SCRATCH_PATTERN="(^|[^[:alnum:]_.}/~)]|[[:space:]]-[[:alpha:]]|file://)((/var)?/tmp|/dev/shm)/${NAME_START}|\\\$(TMPDIR|\\{TMPDIR[^}]*\\})[\"']?/${NAME_START}"
 # A /tmp continuing a quoted or placeholder root (`"$ROOT"/tmp/x`, `<repo>/tmp/x`)
 # is contained too, but one character of left boundary cannot tell it from
 # `"/tmp/x"` or `>/tmp/x`, so it is dropped before the match. The quoted part
 # must end in a name character, or the `","` of `["a","/tmp/x"]` would count.
-# The price: a spaceless `<in>/tmp/out` redirect pair reads as a placeholder.
 CONTAINED_SED="s#(\"[^\"[:space:]]*[[:alnum:]_}]\"|'[^'[:space:]]*[[:alnum:]_}]'|<[^<>[:space:]]+>)(/var)?/tmp/#\\1/#g"
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"

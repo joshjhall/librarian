@@ -106,13 +106,14 @@ bash pre-review-gates.sh /tmp/pre-review-files.txt /tmp/pre-review-numstat.txt
   /tmp/plan-files.txt /tmp/plan-estimates.tsv
 /tmp/at-line-start.txt
 write the list to `/tmp/drift-detect-files.txt` first
-git diff >/tmp/no-space.txt'
+git diff >/tmp/no-space.txt
+write the list to **/tmp/files.txt** first'
     assert_equals "1" "$RC" "the #1426 recipes fail the gate"
     local n
-    for n in 2 3 5 6 7 8; do
+    for n in 2 3 5 6 7 8 9; do
         assert_contains "$OUT" "SKILL.md:$n:" "scratch line $n is named"
     done
-    assert_contains "$OUT" "6 fixed-name /tmp scratch path(s)" "count reflects every line"
+    assert_contains "$OUT" "7 fixed-name /tmp scratch path(s)" "count reflects every line"
     assert_not_contains "$OUT" "PUBLISH BODY" "scratch is not reported as a publish"
 }
 
@@ -163,8 +164,8 @@ test_scratch_contained_tmp_passes() {
     run_case 'git diff > .claude/tmp/files.txt
 git diff > ./tmp/files.txt
 cat .claude/memory/tmp/next-issue-5.json ${ROOT}/tmp/x ~/tmp/y
-ls $(pwd)/tmp/x **/tmp/x
-ls "${ROOT}"/tmp/x "$REPO"/tmp/x <repo>/tmp/x
+ls $(pwd)/tmp/x
+ls "${ROOT}"/tmp/x "$REPO"/tmp/x <repo>/tmp/x '"'"'$REPO'"'"'/tmp/x
 not a fixed `/tmp` name, never in host `/tmp`; host `/tmp/` is shared
 never in host "/tmp/". The "/tmp/" root is shared
 WORK=$(mktemp -d)'
@@ -184,6 +185,7 @@ test_scratch_mktemp_template() {
 WORK="$(mktemp -d "/tmp/scan.XXXXXX")"
 mktemp /tmp/scan.XXXXXX; echo ok
 mktemp /tmp/scan.XXXXXX|cat
+create it with `mktemp /tmp/scan.XXXXXX` first
 WORK=$(mktemp /tmp/scan.XXXXXX)
 WORK="$(mktemp "${TMPDIR:-/tmp}/scan.XXXXXX")"'
     assert_equals "0" "$RC" "a mktemp template is unique per call"
