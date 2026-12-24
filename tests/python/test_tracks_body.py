@@ -142,7 +142,7 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "1. a\n2. ```\n\n   {}\ntext",
         "1) ```\n   {}\n   ```",
         "- - ```\n    {}\n    ```",
-        "- -\n    ```\n    {}\n    ```",
+        "- - \n    ```\n    {}\n    ```",
         "- a\n\n     ```\n     {}\n     ```",
         # A mark indented by four spaces does not close it.
         "```\n    ```\n{}\n```",
@@ -158,6 +158,7 @@ def test_no_code_span_leaves_a_one_line_block(line):
         "-\ta\n\n\t```\n\t{}\n\t```",
         # A rule is not a list, so the fence under it is in no list item.
         "- - -\n\n  ```\n{}\n  ```",
+        "Title\n-\n  ```\n{}\n  ```",
         "* * *\r\n  ```\r\n{}\r\n  ```",
         "> - - -\n>   ```\n> {}\n>   ```",
     ],
@@ -222,6 +223,8 @@ def test_code_beside_a_phrase_does_not_change_it():
     assert tb.body_source("Found while running `a b` for #5") == 5
     assert tb.body_source("Found in `x.py`, not #5") is None
     assert tb.body_source("Found in `#5`") is None
+    assert tb.body_source("Found while running `grep #` for #5") == 5
+    assert tb.body_source("`found in` #5") is None
     assert tb.body_deps("Blocked by #1, `#2`, #3") == {1}
     assert tb.body_deps("Blocked by:\n- #1\n```\nx\n```\n- #2") == {1}
 
@@ -257,8 +260,8 @@ def test_a_fence_hides_nothing_after_it(before):
         "- a\n  > q\n\n  ```\n  x",
         "> - a\n>\n>   ```\n>   x\n>",
         "1) ```\n   a\n",
-        "-\n  ```\n  a\n",
-        "-\r\n  ```\r\n  a\r\n",
+        "- \n  ```\n  a\n",
+        "- \r\n  ```\r\n  a\r\n",
         "- - ```\n    a\n  b\n",
         # Indented by four spaces, a mark is code: it opens nothing.
         "a\n\n    ```\n",

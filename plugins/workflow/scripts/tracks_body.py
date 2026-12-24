@@ -27,7 +27,7 @@ _QUOTE_MARK = re.compile(r" {0,3}> ?")
 # here and in `_FENCE`: that is code.
 _CONTAINER = re.compile(
     r"(?! *([-*])(?: *\1){2,} *\r?$)"
-    r" {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| |(?=\r?$)))"
+    r" {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S)| ))"
 )
 # Deeper nesting than this is read as text, so that one long line stays cheap.
 _MAX_DEPTH = 20
@@ -190,8 +190,9 @@ def _prose(body: str) -> str:
     """The body with its code masked and a space in place of each run of emphasis marks.
 
     Code is a fenced block or a backtick span. Text indented as code, or inside a
-    `<pre>` or `<code>` tag, is still read as prose. An unindented line ends a list
-    item, even where Markdown reads it as the item's wrapped text.
+    `<pre>` or `<code>` tag, is still read as prose. A list mark and a space always
+    open a list item, and an unindented line always ends it, even where Markdown reads
+    either one as a paragraph's wrapped text.
     """
     return "".join(
         _masked(text)
