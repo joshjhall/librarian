@@ -100,6 +100,12 @@ test_the_index_hop_never_relocates_a_concept() {
         "index:index-golem.md = ops" "file:*.md = core"
 }
 
+test_a_rule_on_the_directory_index_itself_holds_its_concept() {
+    # The first rule matches golem/index.md directly, with no hop, and aims at golem.
+    assert_placed_moves_to "golem/t.md" '- [T](t.md) - h' \
+        "index:index.md = golem" "file:*.md = core"
+}
+
 test_an_unlisted_concept_is_not_held() {
     assert_placed_moves_to "core/t.md" '- [Other](other.md) - h' \
         "index:index-golem.md = golem" "file:*.md = core"
