@@ -257,8 +257,47 @@ test_parity_crlf_bundle_bytes() {
             "$run: a new directory index is LF throughout"
 
         "$run" apply "$root" --transform adopt-bundle --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$run: adopt-bundle applies"
+        # Non-empty first: a missing index would satisfy the no-CR check.
+        assert_contains "$(command cat "$root/index.md")" "okf_version" \
+            "$run: adopt-bundle wrote the index"
         assert_not_contains "$(command od -An -c <"$root/index.md")" '\r' \
             "$run: adopt-bundle writes an LF index with no mixed endings"
+    done
+}
+
+# MIXED ENDINGS (#1727). A replaced line keeps ITS OWN ending, not the file's, and
+# a line claimed from a CRLF index takes the LF of the index it is appended to.
+test_parity_mixed_line_endings_bytes() {
+    local root run cfg
+    if [ "$OKF_HAVE_PY" -ne 1 ]; then
+        skip_test "python3 >= 3.11 unavailable — parity needs both runtimes"
+        return
+    fi
+    cfg="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
+    write_taxonomy "$cfg" "file:mid-*.md = mid"
+    # shellcheck disable=SC2034  # OKF_MIGRATE_CONFIG_DIR is read by run_py/run_sh
+    local OKF_MIGRATE_CONFIG_DIR="$cfg"
+    for run in run_py run_sh; do
+        root="$(fresh_bundle "$WORKDIR")"
+        command mkdir -p "$root/feedback" "$root/mid"
+        command printf -- '- [M](mid-a.md) - m\r\n' >"$root/MEMORY.md"
+        command printf -- '---\ntype: user\n---\n' >"$root/mid-a.md"
+        command printf -- '# Mid\n' >"$root/mid/index.md"
+        command printf -- '---\r\ntype:\n---\r\n' >"$root/feedback/crlf.md"
+        command printf -- '---\ntype:\r\n---\n' >"$root/feedback/lf.md"
+
+        "$run" apply "$root" --transform backfill-type --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$run: backfill-type applies to mixed files"
+        assert_bytes "$root/feedback/crlf.md" '---\r\ntype: feedback\n---\r\n' \
+            "$run: an LF line replaced in a CRLF file stays LF"
+        assert_bytes "$root/feedback/lf.md" '---\ntype: feedback\r\n---\n' \
+            "$run: a CRLF line replaced in an LF file stays CRLF"
+
+        "$run" apply "$root" --transform move-concept --confirm --allow-dirty
+        assert_exit 0 "$OKF_RC" "$run: move-concept applies"
+        assert_bytes "$root/mid/index.md" '# Mid\n- [M](mid-a.md) - m\n' \
+            "$run: a CRLF line appended to an LF index takes its LF"
     done
 }
 

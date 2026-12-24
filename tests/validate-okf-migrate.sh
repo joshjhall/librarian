@@ -206,6 +206,7 @@ run_fragment_test test_parity_applied_tree "bash and python produce byte-identic
 run_fragment_test test_parity_path_containing_a_tab "a filename containing a tab migrates identically in both runtimes"
 run_fragment_test test_parity_type_rule_with_an_empty_target "a type rule with an empty target is skipped in both runtimes (#1726)"
 run_fragment_test test_parity_crlf_bundle_bytes "a CRLF bundle keeps CRLF on every inserted and replaced line, in both runtimes (#1727)"
+run_fragment_test test_parity_mixed_line_endings_bytes "a mixed-ending file keeps each replaced line's own ending, in both runtimes (#1727)"
 run_fragment_test test_parity_refusal_exit_codes "bash and python agree on every refusal's exit code"
 
 generate_report
