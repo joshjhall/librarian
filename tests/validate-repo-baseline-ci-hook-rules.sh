@@ -78,6 +78,15 @@ hook shfmt 's/^      run: (.*)/      run: |\
         \1\
         uvx \1/'
 
+# A runner's flags are not the tool, and neither is what follows a recipe.
+fixture guard-not-owed-npx ""
+unguard shfmt
+hook shfmt 's/run: shfmt/run: npx --yes -q shfmt/'
+
+fixture guard-owed-after-make "$GUARD"
+unguard shfmt
+hook shfmt 's/run: shfmt/run: make -j; shfmt/'
+
 fixture guard-inline ""
 unguard shfmt
 hook shfmt 's/run: /run: command -v shfmt >\/dev\/null || exit 0; /'
@@ -111,6 +120,15 @@ done
 fixture guard-in-repo-script "$GUARD"
 hook tests 's/^      run:/      skip: [{run: "[ ! -x tests\/run.sh ]"}]\
       run:/'
+
+n=0
+for how in '! test -f ./tests/run.sh' "[[ ! -e 'tests/run.sh' ]]" '! command -v tests/run.sh'; do
+    n=$((n + 1))
+    fixture "guard-in-repo-script-$n" "$GUARD"
+    hook tests "s#^      run:#      skip:\\
+        - run: \"$how\"\\
+      run:#"
+done
 
 # A script that is run to decide is not tested for presence.
 fixture guard-condition-script ""
@@ -241,6 +259,16 @@ printf 'env:\n  SHFMT_VERSION: "3.14.1"\n' >>"$CI"
 fixture version-ruff "duplicated-tool-version justfile MEDIUM"
 printf 'fallback:\n    uvx ruff@0.16.10 check .\n' >>justfile
 
+for how in Makefile mise.toml just/lint.just .github/actions/x/action.yml; do
+    fixture "version-in-${how##*/}" "duplicated-tool-version $how MEDIUM"
+    command mkdir -p "$(command dirname "$how")"
+    printf 'SHFMT_VERSION = "3.14.1"\n' >"$how"
+done
+
+fixture version-in-ignored-file ""
+printf 'mise.toml\n' >>.gitignore
+printf 'shfmt = "3.14.1"\n' >mise.toml
+
 fixture version-after-a-tab "duplicated-tool-version .tool-versions MEDIUM"
 printf 'shfmt\t3.14.1\n' >.tool-versions
 
@@ -339,6 +367,16 @@ edit "$CI" 's/RESULTS: .*/RESULTS: ok/'
 
 fixture gate-reads-json ""
 edit "$CI" 's/RESULTS: .*/RESULTS: ${{ toJson( needs ) }}/' 's/always\(\)/Always()/'
+
+# Known by its name with no other part, or by its shape under any name.
+for how in gate pr_gate all-green ci-ok required-checks; do
+    fixture "gate-name-$how" "$GATE"
+    job merge-gate '/needs: \[|always/d'
+    edit "$CI" 's/RESULTS: .*/RESULTS: ok/' "s/^  merge-gate:/  $how:/"
+done
+
+fixture gate-known-by-shape "$GATE"
+edit "$CI" 's/RESULTS: .*/RESULTS: ok/' 's/^  merge-gate:/  done:/'
 
 fixture gate-depends-on-nothing "$GATE"
 job merge-gate '/needs: \[/d'
@@ -454,6 +492,27 @@ done
 fixture secret-config-in-parent ""
 printf '  leaks:\n    steps:\n      - run: gitleaks git --config ../.gitleaks.toml\n' >>"$CI"
 
+# How a range is written, and what may stand in for the choice of one.
+n=0
+while IFS='|' read -r want how; do
+    n=$((n + 1))
+    fixture "secret-range-form-$n" "${want:+$SECRET}"
+    printf '  leaks:\n    steps:\n      - run: %s\n' "$how" >>"$CI"
+done <<'CASES'
+fires|gitleaks git --log-opts=main...HEAD
+fires|gitleaks git --log-opts=..HEAD
+fires|gitleaks git --log-opts=main..
+fires|x || :; gitleaks git --log-opts=a..HEAD
+fires|x || exit 1; gitleaks git --log-opts=a..HEAD
+fires|x || return 0; gitleaks git --log-opts=a..HEAD
+fires|x || printf base; gitleaks git --log-opts=a..HEAD
+|x || exit 1; test $BASE || BASE=a; gitleaks git --log-opts=$BASE..HEAD
+|gitleaks git --config a/../b.toml
+|gitleaks git --report-path=../out.json
+|gitleaks git --log-opts=${BASE:-x}..HEAD
+|gitleaks git --log-opts=${BASE:+x}..HEAD
+CASES
+
 fixture secret-range-only "$SECRET"
 printf '  leaks:\n    steps:\n      - run: gitleaks git --log-opts="$BASE"..HEAD\n' >>"$CI"
 
@@ -475,6 +534,9 @@ for how in push merge_request; do
     gitlab_fixture "secret-gitlab-$how" "$want"
     printf '\nsecret:scan:\n  variables:\n    GIT_DEPTH: "0"\n  rules:\n    - if: $CI_PIPELINE_SOURCE == "%s_event"\n  script:\n    - gitleaks git --log-opts=main..HEAD\n' "$how" >>.gitlab-ci.yml
 done
+
+gitlab_fixture secret-gitlab-only-merge-requests ""
+printf '\nsecret:scan:\n  variables:\n    GIT_DEPTH: "0"\n  only: [merge_requests]\n  script:\n    - gitleaks git --log-opts=main..HEAD\n' >>.gitlab-ci.yml
 
 gitlab_fixture secret-gitlab-global-depth ""
 edit .gitlab-ci.yml '/GIT_DEPTH/d' 's/^variables:/variables:\
@@ -564,6 +626,9 @@ secret-files-only|reads files and no commits
 secret-no-base-branch|no full-history branch
 secret-no-choice-of-range|no full-history branch
 secret-step-name|no full-history branch
+gate-name-pr_gate|looks like the merge gate but lacks needs, if: always()
+gate-name-ci-ok|looks like the merge gate but lacks needs, if: always()
+gate-known-by-shape|looks like the merge gate but lacks a check of every needs result
 secret-every-cause|no base; it reads files and no commits; it reads only the last commit; the checkout is shallow.
 secret-action|the checkout is shallow
 security-absent|no security stage

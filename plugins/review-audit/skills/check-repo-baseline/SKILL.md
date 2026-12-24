@@ -90,6 +90,12 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - a tool with no checked row in `baseline.tsv`. The guard, scoping and version
   rules read only the tools that table names
 - whether the host has the runner (`uvx`, `npx`) that a hook entry calls
+- which tool a skip guard probes. A guard may test the runner or a wrapper, so any
+  probe on the entry or its stage counts, even one for another tool
+- whether CI text that names security is a scan. The word alone satisfies the rule,
+  as a job name or as a label, a path filter or an environment
+- whether CI installs each tool it runs. An image or a script may bring it
+- which paths a selector's fallback covers: unmapped, deleted or cross-cutting
 - pull-request jobs split over several workflows. `needs` cannot cross files, and
   branch protection, which can require each job, is not in the repo
 - the order of the lint, test and security stages. `needs`, stage lists and separate

@@ -348,6 +348,27 @@ def test_a_well_formed_hook_entry_is_silent():
     assert scan_hook(HOOK) == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A setting with no value, and a key that only sits below one.
+        HOOK.replace(
+            "      stage_fixed", "      files:\n        a: b\n      stage_fixed"
+        ),
+        # An entry that names no checked tool.
+        HOOK + "\n    other:\n      run: make x",
+        # A formatter outside pre-commit owes a guard, but no scoping.
+        HOOK + "\npre-push:\n  commands:\n    f:\n"
+        '      skip: [{run: "! command -v shfmt"}]\n      run: shfmt -w .',
+        # A guard under a key that is no hook stage.
+        HOOK + "\nextra:\n  f:\n    skip:\n      - run: command -v git",
+    ],
+)
+def test_a_hook_file_part_outside_the_rules_is_silent(text):
+    assert text != HOOK
+    assert scan_hook(text) == []
+
+
 def test_a_glob_on_the_stage_covers_its_entries():
     text = HOOK.replace('      glob: "*.sh"\n', "").replace(
         "  commands:", '  glob: "*.sh"\n  commands:'
