@@ -234,9 +234,7 @@ def index_targets(lines: list[str]) -> list[tuple[str, int]]:
         if not hits:
             hits = _BARE_MD_RE.findall(line)
         for target in hits:
-            cleaned = target.lstrip("/")
-            if cleaned.startswith("./"):
-                cleaned = cleaned[2:]
+            cleaned = re.sub(r"^(\.?/)+", "", target)
             if cleaned.endswith("/index.md") and "://" not in cleaned:
                 out.append((cleaned, i))
                 continue
@@ -430,8 +428,11 @@ def scan_bundle(root: str, emit, thresholds_path: str) -> None:
             # sub-index is skipped by the directory walk below, so counting it
             # as present here would leave its directory silently unchecked while
             # no dangling row fired either — the gap reading as a clean pass.
+            # A target that climbs out of the bundle is absent from it, whatever
+            # sits at that path, and is never looked up.
             _sub = os.path.join(root, target)
-            if not os.path.isfile(_sub) or os.path.islink(_sub):
+            _outside = os.path.normpath(target).split("/")[0] == ".."
+            if _outside or not os.path.isfile(_sub) or os.path.islink(_sub):
                 src, line_no = named[target][0]
                 emit(
                     os.path.join(root, src),

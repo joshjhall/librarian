@@ -130,6 +130,8 @@ def test_is_index(base, names, expected):
         ("- [S](/sub/index.md)", ["sub/index.md"]),
         ("- [S](x/sub/index.md)", ["x/sub/index.md"]),
         ("- [S](//x/y/sub/index.md)", ["x/y/sub/index.md"]),
+        ("- [S](.//x/./sub/index.md)", ["x/./sub/index.md"]),
+        ("- [S](../x/index.md)", ["../x/index.md"]),
         # A URL names no file in the bundle.
         ("- [S](https://x.test/sub/index.md)", ["index.md"]),
         ("- [P](p.png) only", []),

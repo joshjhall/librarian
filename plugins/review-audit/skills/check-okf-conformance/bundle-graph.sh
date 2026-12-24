@@ -150,6 +150,24 @@ is_index() {
     return 1
 }
 
+# leaves_bundle TARGET — true when TARGET, read from the bundle root, climbs above
+# it. Lexical: nothing outside the bundle is ever looked up.
+leaves_bundle() {
+    local rest="$1/" depth=0
+    while [ -n "$rest" ]; do
+        case "${rest%%/*}" in
+            '' | .) ;;
+            ..)
+                [ "$depth" -gt 0 ] || return 0
+                depth=$((depth - 1))
+                ;;
+            *) depth=$((depth + 1)) ;;
+        esac
+        rest="${rest#*/}"
+    done
+    return 1
+}
+
 # index_targets FILE — `<basename>.md<TAB><line>` for every concept an index
 # line points at. Markdown link targets first, else bare mentions on that line,
 # mirroring the python twin's two regexes. Only the basename is kept.
@@ -164,8 +182,7 @@ index_targets() {
                 # it names a §8 SUB-INDEX, and collapsing it to `index.md` like
                 # any other target made every sub-index read as dangling (#934,
                 # #1750). A URL names no file here, so it is not one.
-                sub(/^\/+/, "", t)
-                sub(/^\.\//, "", t)
+                sub(/^(\.?\/)+/, "", t)
                 if (t ~ /\/index\.md$/ && index(t, "://") == 0) {
                     print t "\t" NR
                     n++
@@ -359,7 +376,8 @@ EOF
                 # sub-index is skipped by the directory walk, so counting it
                 # present would leave its directory silently unchecked while no
                 # dangling row fired either.
-                if [ ! -f "$root/$target" ] || [ -L "$root/$target" ]; then
+                # A target that climbs out of the bundle is absent from it.
+                if leaves_bundle "$target" || [ ! -f "$root/$target" ] || [ -L "$root/$target" ]; then
                     # ENVIRON, NEVER `awk -v`: a `-v` assignment is
                     # escape-processed, so a target containing the two
                     # characters `\n` decodes and stops matching the literal

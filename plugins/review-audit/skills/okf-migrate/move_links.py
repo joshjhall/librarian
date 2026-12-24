@@ -31,6 +31,9 @@ FENCE_RE = re.compile(r"^[ \t]*(```|~~~)")
 # Where a link's quoted title starts: the ` "Title"` of `[a](t.md "Title")`.
 TITLE_RE = re.compile(r"[ \t]+[\"']")
 
+# A suffix that is one whole quoted title and nothing else.
+WHOLE_TITLE_RE = re.compile(r"""[ \t]+(["']).*\1""")
+
 
 def split_target(target: str) -> tuple[str, str]:
     """TARGET as (path, suffix): the suffix is its `#section` and quoted title, if any.
@@ -191,10 +194,12 @@ def titled_claim(
     The link loses its title in the returned line. check-okf-conformance does not
     read a titled link, so an entry that kept it would leave its concept a
     memory-orphan (#1755). A link with a `#section` claims nothing, and neither does
-    one in the destination index itself, whose line is already there. ("", "") then.
+    one in the destination index itself, whose line is already there. Nor does a title
+    holding a `)`: LINK_RE ends the link there, so the rest of the title would be left
+    behind in the entry. ("", "") then.
     """
     path, suffix = split_target(match.group(2).strip())
-    if not suffix or suffix.startswith("#"):
+    if not WHOLE_TITLE_RE.fullmatch(suffix):
         return ("", "")
     new_rel = moved_to(path, here_rel, mapping)
     if not new_rel or here_rel == os.path.join(os.path.dirname(new_rel), "index.md"):

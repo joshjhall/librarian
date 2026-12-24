@@ -187,6 +187,9 @@ def test_entry_line_recomputes_a_link_to_a_file_that_is_no_concept(
         ('[R](r.md "R")', "MEMORY.md", ("r2.md", "a [R](r.md) b")),
         ("[T](t.md)", "MEMORY.md", ("", "")),
         ('[T](t.md#x "T")', "MEMORY.md", ("", "")),
+        # The link ends at the first `)`, inside the title.
+        ('[T](t.md "T (old)")', "MEMORY.md", ("", "")),
+        ('[T](t.md ")")', "MEMORY.md", ("", "")),
         ('[S](s.md "S")', "MEMORY.md", ("", "")),
         ('[P](p.png "P")', "MEMORY.md", ("", "")),
         # The destination index already holds the line.

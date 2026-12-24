@@ -453,12 +453,15 @@ split_target() {
 # The caller drops the title from the entry: check-okf-conformance does not read a
 # titled link, so an entry that kept it would leave its concept a memory-orphan
 # (#1755). A link with a `#section` claims nothing, and neither does one in the
-# destination index itself, whose line is already there.
+# destination index itself, whose line is already there. Nor does a title holding a
+# `)`: scan_links ends the link there, so the rest of the title would be left behind
+# in the entry.
 titled_claim() {
-    local dir=""
+    local dir="" title
     CLAIM_REL=""
     split_target "$1"
-    case "$LINK_SUFFIX" in '' | '#'*) return 0 ;; esac
+    title="${LINK_SUFFIX#"${LINK_SUFFIX%%[![:blank:]]*}"}"
+    case "$title" in \"*\" | \'*\') ;; *) return 0 ;; esac
     CLAIM_REL="$(moved_to "$LINK_PATH" "$2" "$3")"
     case "$CLAIM_REL" in */*) dir="${CLAIM_REL%/*}/" ;; esac
     [ "$2" != "${dir}index.md" ] || CLAIM_REL=""

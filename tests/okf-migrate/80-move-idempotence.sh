@@ -579,6 +579,10 @@ test_a_titled_link_claims_the_entry_when_no_plain_link_does() {
     assert_bundle_moves \
         $'MEMORY.md\t- [T](t.md#x "T") and `[T](t.md "T")` - h\nt.md\tt' \
         $'golem/index.md\t# golem\\n\\n- [t](t.md)' "$rule"
+    # A `)` in the title ends the link early, so no part of the title is copied.
+    assert_bundle_moves \
+        $'MEMORY.md\t- [T](t.md "T (old)") - h\nt.md\tt' \
+        $'golem/index.md\t# golem\\n\\n- [t](t.md)' "$rule"
     # In the destination index the line is already there, so it is not copied.
     assert_bundle_moves \
         $'golem/index.md\t- [T](../t.md "T") - h\nt.md\tt' \
