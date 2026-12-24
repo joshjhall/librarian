@@ -119,6 +119,10 @@ fixture scope-git-add ""
 hook shfmt '/stage_fixed/d'
 hook shfmt 's/^(      run: .*)/\1 \&\& git add {staged_files}/'
 
+fixture scope-flag-in-a-path ""
+hook shfmt '/stage_fixed/d'
+hook shfmt 's/shfmt .*[{]/shfmt -d bin\/my-wrapper.sh {/'
+
 fixture scope-check-mode ""
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt --check/'
@@ -133,6 +137,9 @@ fixture stage-wrong-extends "misplaced-hook-tool lefthook.yml MEDIUM"
 command cp "$FX/stage-wrong/lefthook.yml" lefthook.yml
 printf 'extends: [../shared.yml]\n' >>lefthook.yml
 
+fixture stage-ci-only "misplaced-hook-tool lefthook.yml HIGH"
+hook typos 's/typos/spelling/g'
+
 fixture stage-one-of-two "misplaced-hook-tool lefthook.yml HIGH"
 hook dprint-check 's/dprint/zzz/g'
 
@@ -142,6 +149,9 @@ printf 'env:\n  SHFMT_VERSION: "3.14.1"\n' >>"$CI"
 
 fixture version-ruff "duplicated-tool-version justfile MEDIUM"
 printf 'fallback:\n    uvx ruff@0.16.10 check .\n' >>justfile
+
+fixture version-after-a-tab "duplicated-tool-version .tool-versions MEDIUM"
+printf 'shfmt\t3.14.1\n' >.tool-versions
 
 fixture version-not-a-copy ""
 printf '# shfmt 3.14.1 is pinned in tools.versions\nenv:\n  NODE_VERSION: "22.11.0"\n  SHFMT_VERSION: from-pin\n' >>"$CI"
@@ -233,6 +243,21 @@ edit "$CI" 's/gitleaks detect --redact #.*/gitleaks detect --log-opts="-1"/'
 fixture secret-files-only "$SECRET"
 edit "$CI" 's/gitleaks detect .*/gitleaks dir ./'
 
+fixture secret-ten-commits ""
+edit "$CI" 's/gitleaks detect --redact #.*/gitleaks detect --log-opts="HEAD~10..HEAD"/'
+
+for how in '--config .gitleaks.toml dir .' '-c x.toml protect' 'detect --no-git' 'git --staged'; do
+    fixture "secret-tree-$(printf '%s' "$how" | command tr -cd 'a-z')" "$SECRET"
+    edit "$CI" "s#gitleaks detect .*#gitleaks $how#"
+done
+
+fixture secret-flag-value-is-no-command ""
+edit "$CI" 's/gitleaks detect --redact #.*/gitleaks --verbose detect --source dir/'
+
+fixture secret-unshallow ""
+job security '/fetch-depth/d'
+edit "$CI" 's/gitleaks detect --redact #.*/git fetch --unshallow; gitleaks detect --redact/'
+
 fixture secret-no-base-branch "$SECRET"
 job security '/if \[|else|^          fi|gitleaks detect --redact *$|gitleaks detect --redact #/d'
 
@@ -240,11 +265,20 @@ fixture secret-pull-request-only ""
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" '/^  push:/,/branches/d'
 
+fixture secret-pull-request-job ""
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+edit "$CI" "s/^  security:/  security:\\
+    if: github.event_name == 'pull_request'/"
+
 fixture secret-action "$SECRET"
 printf '  leaks:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n      - uses: gitleaks/gitleaks-action@%s # v2.3.9\n' "$SHA" "$SHA" >>"$CI"
 
 gitlab_fixture secret-gitlab-shallow "partial-secret-scan .gitlab-ci.yml MEDIUM"
 edit .gitlab-ci.yml '/GIT_DEPTH/d'
+
+gitlab_fixture secret-gitlab-extends ""
+edit .gitlab-ci.yml 's/^( +)GIT_DEPTH.*/\1X: 1\
+  extends: .deep/'
 
 gitlab_fixture secret-gitlab-global-depth ""
 edit .gitlab-ci.yml '/GIT_DEPTH/d' 's/^variables:/variables:\
@@ -255,6 +289,12 @@ fixture security-absent "missing-ci-config $CI HIGH
 missing-ci-check $CI MEDIUM"
 edit "$CI" 's/(security|gitleaks)/other/g'
 without gitleaks bin/install-tools.sh
+
+fixture security-permission-only "missing-ci-config $CI HIGH
+missing-ci-check $CI MEDIUM"
+command cp "$FX/security-absent/$CI" "$CI"
+without gitleaks bin/install-tools.sh
+printf 'permissions:\n  security-events: write\n' >>"$CI"
 
 fixture security-other-tool "missing-ci-check $CI MEDIUM"
 command cp "$FX/security-absent/$CI" "$CI"
@@ -280,6 +320,7 @@ scope-no-glob|no glob: for: shellcheck
 scope-whole-tree|does not pass {staged_files} to: shellcheck
 scope-no-restage|no stage_fixed: true for: shfmt
 stage-wrong|typos runs in the hooks but not at pre-push
+stage-ci-only|typos runs in CI but not at pre-push
 stage-one-of-two|dprint runs in the hooks but not at pre-push
 version-in-ci|shfmt has a literal version on 2 lines
 version-ruff|ruff has a literal version on 2 lines
@@ -319,11 +360,14 @@ test_evidence_quotes_no_repo_text() {
 # This repo meets every one of these rules, so any row here is a false one. The
 # base repo above is the same check on the rendered scaffold.
 test_librarian_is_silent() {
-    local impl cmd out category
+    local impl cmd out category rc
     for impl in $IMPLS; do
         cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
         [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
-        out="$(cd "$REPO_ROOT" && $cmd "$WORKDIR/list" 2>/dev/null)"
+        rc=0
+        out="$(cd "$REPO_ROOT" && $cmd "$WORKDIR/list" 2>"$OUT/librarian.err")" || rc=$?
+        assert_equals "0" "$rc" "$impl: the scan of librarian finished"
+        assert_equals "" "$(command cat "$OUT/librarian.err")" "$impl: with nothing on stderr"
         assert_contains "$out" "missing-ci-check" "$impl: librarian was scanned"
         for category in misguarded-hook-tool unscoped-hook-command misplaced-hook-tool duplicated-tool-version \
             unpinned-ci-dependency incomplete-merge-gate partial-secret-scan missing-ci-config; do

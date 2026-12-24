@@ -68,6 +68,9 @@ class Inputs:
 _KEY = re.compile(r"""("[^"]*"|'[^']*'|[^]"'{}[,:&*!|>%@`][^:]*):( |$)""")
 _DASH = re.compile(r"-( +|$)")
 _BLOCK = re.compile(r"[|>][-+0-9]*$")
+# List levels one line may open. Each repeats the whole path, so a line of nothing
+# but dashes would otherwise cost its length squared.
+MAX_DASHES = 16
 _ANCHOR = re.compile(r"&[A-Za-z0-9_-]+ *")
 
 
@@ -95,6 +98,7 @@ def flatten(lines: Iterable[str]) -> list[Row]:
         return stack[-1][2] + "/" if stack else ""
 
     for number, line in enumerate(lines, 1):
+        dashes = 0
         line = line.replace("\t", " ").rstrip(" ")
         text = line.lstrip(" ")
         indent = len(line) - len(text)
@@ -108,7 +112,8 @@ def flatten(lines: Iterable[str]) -> list[Row]:
         if text == "---":
             continue
         fresh = False
-        while m := _DASH.match(text):
+        while dashes < MAX_DASHES and (m := _DASH.match(text)):
+            dashes += 1
             parent = pop(indent, True)
             index = counts.get(parent, 0)
             counts[parent] = index + 1
@@ -321,11 +326,12 @@ def scan_stages(inp: Inputs, runs: Runs, emit: Emit) -> None:
     for tool in inp.tools:
         at = [s for s, text in inp.stages.items() if runs(*text, tool.pattern)]
         gaps = [s for s in tool.stages if s in inp.stages and s not in at]
-        if at and gaps:
+        where = "the hooks" if at else "CI"
+        if gaps and (at or runs(inp.ci_own, inp.ci_run, tool.pattern)):
             emit(
                 inp.hook_file,
                 "misplaced-hook-tool",
-                f"{tool.name} runs in the hooks but not at {' or '.join(gaps)}: add it"
+                f"{tool.name} runs in {where} but not at {' or '.join(gaps)}: add it"
                 f" there [{tool.ref}]",
                 inp.hook_certainty,
             )
@@ -344,7 +350,7 @@ def scan_versions(inp: Inputs, emit: Emit) -> None:
         hits = [
             (path, number)
             for path, lines in inp.versioned.items()
-            for number, line in enumerate(lines, 1)
+            for number, line in enumerate((ln.replace("\t", " ") for ln in lines), 1)
             if rx.search(line.lower())
             or (
                 tool.name == "ruff"
@@ -374,15 +380,23 @@ _GITLAB_IMAGE = re.compile(
     r"^([^/]+/)?(image|image/name|services|services/[0-9]+|services/[0-9]+/name)$"
 )
 _GOOD_TAG = re.compile("[0-9][.][0-9]|[0-9]{8}")
+# Flags may precede the subcommand; these take their value as the next word.
+_GITLEAKS_FLAGS = (
+    "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level"
+    "|report-format|report-path|source)) +[^ ]+ +|-[^ ]+ +)*"
+)
 _GITLEAKS = re.compile(
-    r"(^|[ ;&|(/])gitleaks +(-[^ ]+ +)*(detect|git|dir|directory|file|protect)( |$)"
+    f"(^|[ ;&|(/])gitleaks +{_GITLEAKS_FLAGS}"
+    "(detect|git|dir|directory|file|protect)( |$)"
 )
 _TREE_ONLY = re.compile(
-    r"gitleaks +(-[^ ]+ +)*(dir|directory|file|protect)( |$)|--no-git|--staged"
+    f"gitleaks +{_GITLEAKS_FLAGS}(dir|directory|file|protect)( |$)|--no-git|--staged"
 )
 _LAST_COMMIT = re.compile(
-    r"""HEAD~1|HEAD\^|HEAD~ |--log-opts[= ]["']?-(n *)?1(["' ]|$)"""
+    r"""HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["']?-(n *)?1(["' ]|$)"""
 )
+# A token permission, not a security stage.
+_TOKEN_SCOPE = re.compile("security-events *:")
 _DECIDES = re.compile(r"(^|[ ;&|])(if|case) |:-|:[+]|[|][|]")
 _GATE_NAME = re.compile(
     "^gate$|(merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass)|required-checks"
@@ -578,7 +592,8 @@ def scan(
         scan_stages(inp, runs, emit)
     scan_versions(inp, emit)
     scan_ci(inp, clean, emit)
-    if inp.ci_target and not runs(inp.ci_own, inp.ci_run, SECURITY_RX):
+    own = [_TOKEN_SCOPE.sub("", ln) for ln in inp.ci_own]
+    if inp.ci_target and not runs(own, inp.ci_run, SECURITY_RX):
         emit(
             inp.ci_target,
             "missing-ci-config",

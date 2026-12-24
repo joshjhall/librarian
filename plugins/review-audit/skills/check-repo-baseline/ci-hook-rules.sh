@@ -41,7 +41,9 @@ flatten() { # stdin YAML -> `Y<TAB>line<TAB>a/b/0/c<TAB>value`
             block = -1
             if (text == "---") next
             fresh = 0
-            while (match(text, /^-( +|$)/)) {
+            dashes = 0
+            while (dashes < 16 && match(text, /^-( +|$)/)) { # MAX_DASHES
+                dashes++
                 size = RLENGTH
                 parent = pop(indent, 1)
                 last = parent (count[parent]++ + 0)
@@ -215,8 +217,8 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
         }'
 }
 
-scan_stages() { # a tool that runs in the hooks, but not at each stage it is listed for
-    local tool pattern stages ref stage own n=0 names="" at="" gaps
+scan_stages() { # a tool that runs, but not at each hook stage it is listed for
+    local tool pattern stages ref stage own n=0 names="" at="" gaps where
     local texts=() reached=()
     for stage in pre-commit commit-msg pre-push; do
         own="$(section "$HOOKS" "$stage")"
@@ -239,9 +241,11 @@ scan_stages() { # a tool that runs in the hooks, but not at each stage it is lis
             case "$names " in *" $stage "*) ;; *) continue ;; esac
             case "$at " in *" $stage "*) ;; *) gaps="$gaps or $stage" ;; esac
         done
-        if [ -n "$at" ] && [ -n "$gaps" ]; then
+        where="the hooks"
+        [ -n "$at" ] || where=CI
+        if [ -n "$gaps" ] && { [ -n "$at" ] || runs "$ci_own" "$ci_run" "$pattern"; }; then
             emit "$HOOK_FILE" "misplaced-hook-tool" \
-                "$tool runs in the hooks but not at ${gaps# or }: add it there [$ref]" "$hook_shape_cert"
+                "$tool runs in $where but not at ${gaps# or }: add it there [$ref]" "$hook_shape_cert"
         fi
     done <<EOT
 $checked
@@ -364,11 +368,11 @@ EOT
             if ((inner ~ /\/fetch-depth$/ && value == "0") || (inner ~ /\/with$/ && value ~ /fetch-depth: *["\047]?0/) ||
                 index(value, "--unshallow") || inner == "extends" || (inner == "variables/GIT_DEPTH" && value == "0") ||
                 (inner == "variables" && value ~ /GIT_DEPTH: *["\047]?0/)) deep[name] = 1
-            if (value ~ /(^|[ ;&|(\/])gitleaks +(-[^ ]+ +)*(detect|git|dir|directory|file|protect)( |$)/ && !says(value)) {
+            if (value ~ ("(^|[ ;&|(/])gitleaks +" flags "(detect|git|dir|directory|file|protect)( |$)") && !says(value)) {
                 scans[name]++
-                if (value ~ /gitleaks +(-[^ ]+ +)*(dir|directory|file|protect)( |$)|--no-git|--staged/) tree[name]++
+                if (value ~ ("gitleaks +" flags "(dir|directory|file|protect)( |$)|--no-git|--staged")) tree[name]++
                 else if (index(value, "..")) ranged[name]++
-                if (value ~ /HEAD~1|HEAD\^|HEAD~ |--log-opts[= ]["\047]?-(n *)?1(["\047 ]|$)/) newest[name] = 1
+                if (value ~ /HEAD~1([^0-9]|$)|HEAD\^|HEAD~ |--log-opts[= ]["\047]?-(n *)?1(["\047 ]|$)/) newest[name] = 1
             }
         }
         function triggers(event) {
@@ -413,6 +417,7 @@ EOT
                 }
             }
         }
+        BEGIN { flags = "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level|report-format|report-path|source)) +[^ ]+ +|-[^ ]+ +)*" }
         $1 == "@" {
             finish()
             gitlab = ($2 == "gitlab")
@@ -450,7 +455,7 @@ emit_rows() { # stdin: file, category, evidence, certainty
 }
 
 scan_ci_hooks() {
-    local hook_shape_cert=HIGH
+    local hook_shape_cert=HIGH own
     if [ "$hook_cut" -eq 1 ] || [ "$hook_cert" = MEDIUM ]; then hook_shape_cert=MEDIUM; fi
     if [ -n "$HOOK_FILE" ]; then
         scan_entries | emit_rows
@@ -458,7 +463,9 @@ scan_ci_hooks() {
     fi
     scan_versions | emit_rows
     scan_ci | emit_rows
-    if [ -n "$ci_files" ] && ! runs "$ci_own" "$ci_run" "$SECURITY_RX"; then
+    # `security-events: write` is a token permission, not a stage.
+    own="$(printf '%s\n' "$ci_own" | command sed 's/security-events *://g')"
+    if [ -n "$ci_files" ] && ! runs "$own" "$ci_run" "$SECURITY_RX"; then
         emit "$ci_target" "missing-ci-config" \
             "CI has no security stage: add a job that scans the change for secrets and audits dependencies [core.md section 3]" "$ci_cert"
     fi

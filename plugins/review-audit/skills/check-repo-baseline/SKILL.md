@@ -65,7 +65,7 @@ list — load the first two when running analysis.
   inverted, or it guards the build toolchain or an in-repo script
 - **unscoped-hook-command** — a pre-commit linter lacks `glob:` or
   `{staged_files}`, or a formatter does not re-stage what it rewrites
-- **misplaced-hook-tool** — a tool runs in the hooks but not at a stage
+- **misplaced-hook-tool** — a tool runs in the hooks or CI, but not at a hook stage
   `core.md` lists for it
 - **duplicated-tool-version** — one tool has a literal version on several lines
 - **unpinned-ci-dependency** — an action with no commit SHA or no version comment,
@@ -81,10 +81,16 @@ A repo with no hook file or no CI gets one row saying so, not one per tool.
 
 Silence on these is **not** a pass. Say so in the report when they matter:
 
-- whether one accessor reads each tool version. The scan counts literal copies
-  only, and leaves out devcontainer build args, which repeat the pin by necessity
+- whether one accessor reads each tool version. An accessor can be any script or
+  expression, so no text marks one. The scan counts literal
+  copies only, and leaves out devcontainer build args, which repeat the pin by
+  necessity
 - whether a job left out of the merge gate's `needs` is informational or forgotten,
   and which results the gate accepts as success
+- a skip guard inside a CI step. The same `if` or `command -v` may choose an
+  installer, so the text does not show whether a check was skipped
+- whether delete, keep or publish logic has tests. Which code decides that is a
+  judgment; the optional step above covers it
 - `runs-on: ubuntu-latest` and other runner labels, which are not images
 - the commit range of a gitleaks run that CI reaches only through a script
 - pins and images written as a variable (`$VERSION`, `${{ matrix.image }}`)

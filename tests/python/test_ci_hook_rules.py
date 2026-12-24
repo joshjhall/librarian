@@ -49,10 +49,17 @@ def rows(text: str) -> list[tuple[int, str, str]]:
         # A slash in a key would read as another path level.
         ('"a/b": 1', [(1, "a_b", "1")]),
         ("skip: [{run: x}]", [(1, "skip", "[{run: x}]")]),
+        ("- - x", [(1, "0/0", "x")]),
     ],
 )
 def test_flatten(text, expected):
     assert rows(text) == expected
+
+
+def test_flatten_bounds_the_levels_one_line_opens():
+    ((_, path, value),) = rules.flatten(["- " * 5000 + "x"])
+    assert path.count("/") == rules.MAX_DASHES - 1
+    assert value.startswith("- ")
 
 
 @pytest.mark.parametrize(
@@ -302,12 +309,32 @@ def test_the_listed_stage(stages, expected):
         assert found[0][3] == "MEDIUM"
 
 
+@pytest.mark.parametrize(("ci", "fires"), [(["run: typos"], True), (["x"], False)])
+def test_a_tool_only_ci_runs_is_misplaced(ci, fires):
+    found = scan(
+        tools=[rules.Tool("typos", "typos", ["pre-push"], "ref", False, "")],
+        hook_file="lefthook.yml",
+        stages={"pre-push": (["x"], [])},
+        ci_own=ci,
+    )
+    assert [row[2] for row in found] == (
+        ["typos runs in CI but not at pre-push: add it there [ref]"] if fires else []
+    )
+
+
 def test_a_second_literal_version_is_reported_where_it_is():
     pins = {"tools.versions": ["shfmt=3.14.1"]}
     assert scan(tools=[SHFMT], versioned=pins) == []
     found = scan(tools=[SHFMT], versioned={**pins, "justfile": ["", "shfmt@v3.14.1"]})
     assert found[0][0] == "justfile"
     assert "2 lines (here: line 2)" in only(found)[1]
+
+
+def test_a_version_after_a_tab_counts():
+    versioned = {"tools.versions": ["shfmt=3.14.1"], "Makefile": ["SHFMT\t= 3.14.1"]}
+    assert only(scan(tools=[SHFMT], versioned=versioned))[0] == (
+        "duplicated-tool-version"
+    )
 
 
 def test_ruffs_own_required_version_is_a_pin():
@@ -402,6 +429,13 @@ jobs:
         ),
         ("push", "0", "gitleaks dir .", "reads files and no commits"),
         ("push", "1", "echo gitleaks detect", None),
+        ("push", "0", "gitleaks detect --log-opts=HEAD~10..HEAD", "no full-history"),
+        ("push", "0", "gitleaks --config x.toml dir .", "reads files and no commits"),
+        ("push", "0", "gitleaks -c x.toml protect", "reads files and no commits"),
+        ("push", "0", "gitleaks detect --no-git", "reads files and no commits"),
+        ("push", "0", "gitleaks git --staged", "reads files and no commits"),
+        ("push", "0", "gitleaks --verbose detect --source dir", None),
+        ("push", "1", "git fetch --unshallow; gitleaks detect", None),
     ],
 )
 def test_secret_scan_range(event, depth, run, cause):
@@ -414,9 +448,27 @@ def test_secret_scan_range(event, depth, run, cause):
         assert cause in evidence
 
 
+def test_a_job_that_runs_on_pull_requests_only_always_has_a_base():
+    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
+    guard = "  s:\n    if: github.event_name == 'pull_request'\n"
+    assert scan_workflow(text.replace("  s:\n", guard)) == []
+
+
+@pytest.mark.parametrize(("extra", "fires"), [("", True), ("\n  extends: .x", False)])
+def test_a_gitlab_job_may_inherit_its_depth(extra, fires):
+    text = f"leaks:\n  script: [x]{extra}\n  before_script:\n    - gitleaks detect"
+    found = scan(gitlab={".gitlab-ci.yml": text.splitlines()})
+    assert bool(found) is fires
+
+
 @pytest.mark.parametrize(
     ("text", "fires"),
-    [("run: make lint", True), ("run: trivy fs .", False), ("security:", False)],
+    [
+        ("run: make lint", True),
+        ("run: trivy fs .", False),
+        ("security:", False),
+        ("security-events: write", True),
+    ],
 )
 def test_ci_needs_a_security_stage(text, fires):
     found = scan(ci_target=CI, ci_own=[text], ci_certainty="MEDIUM")

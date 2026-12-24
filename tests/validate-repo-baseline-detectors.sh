@@ -200,8 +200,8 @@ printf 'if true; then just lint; fi\n' >bin/checks.sh
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
 # A workflow file named after the tool is the tool; its config file is not
-# (tool-config-name-only).
-fixture ci-reusable-named-after-tool ""
+# (tool-config-name-only). So the one row is for the hooks, which lost it.
+fixture ci-reusable-named-after-tool "misplaced-hook-tool lefthook.yml HIGH"
 without gitleaks lefthook.yml "$CI" bin/install-tools.sh
 printf '  secrets:\n    uses: org/shared/.github/workflows/gitleaks.yml@3d3c42e5aac5ba805825da76410c181273ba90b1 # v1.2.0\n' >>"$CI"
 
@@ -745,7 +745,7 @@ test_docs_gaps_are_named() {
 }
 
 test_input_contract() {
-    local impl cmd rc out
+    local impl cmd rc out want
     printf 'diff --git a/x b/x\n' >"$WORKDIR/diff"
     command mkdir "$WORKDIR/notable"
     command mkdir "$WORKDIR/norules"
@@ -767,7 +767,9 @@ test_input_contract() {
         out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/norules} "$WORKDIR/list" 2>"$OUT/norules.err")" || rc=$?
         assert_equals "1" "$rc" "$impl: a missing rules file fails loud"
         assert_equals "" "$out" "$impl: before any row is printed"
-        assert_contains "$(command cat "$OUT/norules.err")" "ci" "$impl: and names it"
+        want=ci-hook-rules.sh
+        [ "$impl" = sh ] || want=ci_hook_rules
+        assert_contains "$(command cat "$OUT/norules.err")" "$want" "$impl: and names it"
     done
 }
 
