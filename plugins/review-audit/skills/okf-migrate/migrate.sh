@@ -593,6 +593,16 @@ ROOT_REAL="$(cd "$ROOT" && command pwd -P)"
 # The DESTINATION is the new surface a move introduces; every other transform
 # only writes a path that already existed in the bundle. Resolved through its
 # nearest EXISTING ancestor, since the directory need not exist yet.
+# refuse_non_directory PATH — a regular file or a dangling symlink where a
+# directory belongs makes mkdir fail, and it runs once writing has begun. The
+# walks below only visit paths that are not directories.
+refuse_non_directory() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        command printf 'ERROR: apply refused: %s is not a directory — refusing to write under it\n' \
+            "$1" >&2
+        exit 2
+    fi
+}
 if [ -s "$WORK/moves" ]; then
     while IFS="$(command printf '\t')" read -r _t _p _k _l _o _n _note || [ -n "$_t" ]; do
         [ -n "$_t" ] || continue
@@ -601,6 +611,7 @@ if [ -s "$WORK/moves" ]; then
         [ "${_n%/*}" != "$_n" ] || _ndir="$ROOT"
         _probe="$_ndir"
         while [ "$_probe" != "/" ] && [ ! -d "$_probe" ]; do
+            refuse_non_directory "$_probe"
             _probe="${_probe%/*}"
             [ -n "$_probe" ] || _probe="/"
         done
@@ -661,6 +672,7 @@ while IFS= read -r target_enc || [ -n "$target_enc" ]; do
     [ "$_tdir" != "$target" ] || _tdir="."
     _probe_t="$_tdir"
     while [ "$_probe_t" != "/" ] && [ ! -d "$_probe_t" ]; do
+        refuse_non_directory "$_probe_t"
         _probe_t="${_probe_t%/*}"
         [ -n "$_probe_t" ] || _probe_t="/"
     done

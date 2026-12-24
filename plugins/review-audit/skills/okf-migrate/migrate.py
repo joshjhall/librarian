@@ -559,6 +559,20 @@ def _is_unterminated(path: str) -> bool:
     return bool(data) and not data.endswith(b"\n")
 
 
+def non_directory_parent(path: str) -> str:
+    """The nearest ancestor of `path` that exists but is not a directory, or "".
+
+    A regular file or a dangling symlink where a directory belongs makes
+    makedirs fail, and it runs once writing has begun.
+    """
+    parent = os.path.dirname(path)
+    while parent and not os.path.isdir(parent):
+        if os.path.lexists(parent):
+            return parent
+        parent = os.path.dirname(parent)
+    return ""
+
+
 def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
     """Write EDITS, refusing any path not in ALLOWLIST or not under ROOT.
 
@@ -623,6 +637,15 @@ def apply_edits(edits: list[Edit], allowlist: set, root: str) -> int:
         if edit.path not in allowlist:
             return fail(
                 "apply refused: " + edit.path + " is not in the reviewed plan", 2
+            )
+        written = os.path.join(root, edit.new) if edit.kind == "move" else edit.path
+        blocker = non_directory_parent(written)
+        if blocker:
+            return fail(
+                "apply refused: "
+                + blocker
+                + " is not a directory — refusing to write under it",
+                2,
             )
         if edit.kind != "move":
             continue

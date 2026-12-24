@@ -146,6 +146,21 @@ def test_a_failed_ending_check_writes_no_file(tmp_path, monkeypatch):
     assert not (root / "a-new").exists()
 
 
+@pytest.mark.parametrize("shape", ["file", "dangling"])
+@pytest.mark.parametrize("name", ["z/index.md", "z/y/index.md"])
+def test_a_parent_that_is_not_a_directory_is_refused(tmp_path, capsys, shape, name):
+    root = write_bundle(tmp_path, {"a.md": "1\n"})
+    if shape == "file":
+        (root / "z").write_text("x\n")
+    else:
+        (root / "z").symlink_to("missing")
+    good = edit(root, "a.md", "replace-line", line=1, new="WRITTEN")
+    assert apply(root, good, edit(root, name, "create", new="N\n")) == 2
+    assert apply(root, good, edit(root, "a.md", "move", old="a.md", new=name)) == 2
+    assert capsys.readouterr().err.count("z is not a directory") == 2
+    assert (root / "a.md").read_text() == "1\n"
+
+
 @pytest.mark.parametrize("target", ["../out.md", "missing.md", "a.md"])
 def test_a_symlink_is_never_written_through(tmp_path, capsys, target):
     """A dangling link does not "exist", so the root check alone misses it."""

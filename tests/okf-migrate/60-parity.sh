@@ -151,6 +151,28 @@ test_parity_refusal_exit_codes() {
             "$run: nothing was created outside the bundle"
     done
 
+    # A move into a "directory" that is a file or a dangling symlink -> 2 in both,
+    # before MEMORY.md (which sorts first) is rewritten.
+    local cfg shape before
+    cfg="$(command mktemp -d "$WORKDIR/cfg.XXXXXX")"
+    write_taxonomy "$cfg" "file:new-*.md = zed"
+    for run in run_py run_sh; do
+        for shape in file dangling; do
+            linked="$(fresh_bundle "$WORKDIR")"
+            command printf -- '- [N](new-a.md) - n\n' >"$linked/MEMORY.md"
+            command printf -- '---\ntype: user\n---\n' >"$linked/new-a.md"
+            case "$shape" in
+                file) command printf 'x\n' >"$linked/zed" ;;
+                *) command ln -s missing "$linked/zed" ;;
+            esac
+            before="$(tree_digest "$linked")"
+            OKF_MIGRATE_CONFIG_DIR="$cfg" \
+                "$run" apply "$linked" --transform move-concept --confirm --allow-dirty
+            assert_exit 2 "$OKF_RC" "$run: a $shape in place of the directory is refused"
+            assert_equals "$before" "$(tree_digest "$linked")" "$run: $shape: nothing was written"
+        done
+    done
+
     # An ambiguity -> 3 in both. A DIFFERENT code from the refusals above, and
     # the impls must agree on which is which: a caller branches on these, so a
     # divergence would route one runtime's "needs a human" into the other's
