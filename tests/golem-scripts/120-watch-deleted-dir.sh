@@ -163,19 +163,26 @@ test_owner_list_exits_2_when_it_cannot_list() {
     done
 }
 
-# In a submodule the root is the superproject, whose sessions and keys are not this
-# repo's, so moving there would change what the watch sees.
 test_enter_root_moves_only_within_the_same_repo() {
-    local sb sub out
+    local sb out
     new_sandbox sb || return 1
     sb="$(cd "$sb" && command pwd -P)"
     command mkdir -p "$sb/deep"
     out="$(cd "$sb/deep" && . "$CONFIG" && golem_enter_root && command pwd -P)"
     assert_equals "$sb" "$out" "a subdirectory moves to the root"
+}
+
+# In a submodule the root is the superproject, whose sessions and keys are not this
+# repo's, so moving there would change what the watch sees. A test of its own, because
+# its skip would hide a failure asserted before it.
+test_enter_root_stays_put_in_a_submodule() {
+    local sb sub out
+    new_sandbox sb || return 1
+    sb="$(cd "$sb" && command pwd -P)"
     new_sandbox sub || return 1
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c protocol.file.allow=always \
         submodule add -q "$sub" mod 2>/dev/null; then
-        skip_test "git submodule add unavailable: the submodule half did not run"
+        skip_test "git submodule add unavailable"
         return
     fi
     out="$(cd "$sb/mod" && . "$CONFIG" && repo_root)"

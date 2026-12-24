@@ -319,9 +319,10 @@ test_misplaced_refusal_unlocks_a_locked_worktree() {
 # the refusal prints a check and a removal in place of the move. A submodule that was
 # never initialized does not stop git, so that worktree still gets the move.
 test_misplaced_refusal_with_submodules_prints_a_removal() {
-    local srv state wt base refused
+    local srv state wt base refused out
     _bare_pair srv || return 1
     plant_tmux_stub "$srv"
+    _bare_git init -q "$srv/leaf" && _bare_git -C "$srv/leaf" commit -q --allow-empty -m leaf || return 1
     _bare_git init -q "$srv/lib" && _bare_git -C "$srv/lib" commit -q --allow-empty -m lib || return 1
     wt="$srv/elsewhere-9"
     # Skip only here: skip_test after a failed assertion would hide the failure.
@@ -331,6 +332,12 @@ test_misplaced_refusal_with_submodules_prints_a_removal() {
         return
     fi
     _bare_git -C "$srv/seed-lib" commit -qm "add lib" || return 1
+    # lib gets a submodule of its own that git is told to ignore.
+    _bare_git -C "$srv/lib" -c protocol.file.allow=always submodule --quiet add "$srv/leaf" leaf &&
+        _bare_git -C "$srv/lib" config -f .gitmodules submodule.leaf.ignore all &&
+        _bare_git -C "$srv/lib" add .gitmodules && _bare_git -C "$srv/lib" commit -qm "add leaf" &&
+        _bare_git -C "$srv/seed-lib/lib" -c protocol.file.allow=always pull -q &&
+        _bare_git -C "$srv/seed-lib" commit -qam "lib with leaf" || return 1
     for state in populated deinit removed embedded uninitialized; do
         base=with-lib
         [ "$state" != embedded ] || base=HEAD
@@ -355,15 +362,23 @@ test_misplaced_refusal_with_submodules_prints_a_removal() {
         fi
         _bare_git -C "$srv/a.git" worktree lock "$wt"
         if [ "$state" = populated ]; then
+            _bare_git -C "$wt" -c protocol.file.allow=always submodule --quiet update --init --recursive || return 1
             _bare_git -C "$wt" config submodule.lib.ignore all
-            command printf 'work\n' >"$wt/lib/uncommitted.txt"
-            assert_equals "" "$(_bare_eval "$wt" 'git status --porcelain')" "control: a plain status hides the submodule's work"
+            for out in "$wt" "$wt/lib" "$wt/lib/leaf"; do
+                _bare_git -C "$out" config status.showUntrackedFiles no
+                command printf 'work\n' >"$out/work-in-${out##*/}.txt"
+            done
+            assert_equals "" "$(_bare_eval "$wt" 'git status --porcelain')" "control: a plain status hides all of it"
         fi
         _bare_run "$srv" a.git "$WT_RM" 9
         assert_exit 1 "$RUN_RC" "$state: it is refused"
         if [ "$state" = populated ]; then
-            assert_contains "$(_bare_eval "$srv" "$(command grep -E '^    git .* status' <<<"$RUN_OUT")")" "lib" \
-                "the printed check shows it"
+            out="$(_bare_eval "$srv" "$(command grep -E '^    git .* status ' <<<"$RUN_OUT")")"
+            assert_contains "$out" "work-in-elsewhere-9.txt" "the printed check shows the worktree's own work"
+            assert_contains "$out" "work-in-lib.txt" "and a submodule's"
+            assert_contains "$out" "work-in-leaf.txt" "and a nested submodule's"
+        elif [ "$state" = embedded ]; then
+            assert_not_contains "$RUN_OUT" "submodule foreach" "an embedded clone gets no foreach, which would fail"
         fi
         if [ "$state" = uninitialized ]; then
             assert_equals no "$refused" "$state control: git moves it"

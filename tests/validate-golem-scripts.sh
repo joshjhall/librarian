@@ -925,7 +925,8 @@ run_fragment_test test_watch_survives_its_start_dir "watches: deleting the start
 run_fragment_test test_watch_says_when_the_repo_is_gone "watches: with the whole repo gone, each says on stdout that it could not look (#1671)"
 run_fragment_test test_mode_check_once_exits_2_when_it_cannot_list "golem-mode-check: one-shot exits 2 when it cannot list sessions (#1671)"
 run_fragment_test test_owner_list_exits_2_when_it_cannot_list "golem-owner: list exits 2 when it cannot list sessions (#1671)"
-run_fragment_test test_enter_root_moves_only_within_the_same_repo "config.sh: golem_enter_root moves to the root, but stays put in a submodule (#1671)"
+run_fragment_test test_enter_root_moves_only_within_the_same_repo "config.sh: golem_enter_root moves a subdirectory to the root (#1671)"
+run_fragment_test test_enter_root_stays_put_in_a_submodule "config.sh: golem_enter_root stays put in a submodule (#1671)"
 run_fragment_test test_enter_root_stays_out_of_an_unreadable_bare_root "config.sh: golem_enter_root stays put when git refuses the bare root (#1671)"
 run_fragment_test test_owner_list_sessions_reports_a_failed_listing "ownership: owner_list_sessions fails when it could not list, and not on an empty fleet (#1671)"
 
