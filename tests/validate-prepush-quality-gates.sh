@@ -857,6 +857,11 @@ test_real_lefthook_push() {
         skip_test "lefthook not installed"
         return
     fi
+    # lefthook.yml skips the script without node.
+    if ! command -v node >/dev/null 2>&1; then
+        skip_test "node not installed"
+        return
+    fi
     local L="$SANDBOX/lh" url="$SANDBOX/r;true&x=\$HOME'.git" out rc
     l() { env "${GIT_SCRUB[@]/#/-u}" -uLEFTHOOK \
         LEFTHOOK_EXCLUDE=validate-manifests,typos,dprint-check,taplo-check git -C "$L" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
