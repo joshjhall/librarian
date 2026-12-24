@@ -61,10 +61,20 @@ edit() {
     command cat "$WORKDIR/edit.tmp" >"$f"
 }
 
-without() { # TOOL-ERE FILE... — drop every mention of a tool
-    local rx="$1" f
+# without TOOL-ERE FILE... — drop every mention of a tool. Some of the files may not
+# name it, but if none does, the suite stops, as for `edit`.
+without() {
+    local rx="$1" f found=0
     shift
-    for f in "$@"; do ! command grep -qE "$rx" "$f" || edit "$f" "s/$rx/zzz/g"; done
+    for f in "$@"; do
+        command grep -qE "$rx" "$f" || continue
+        edit "$f" "s/$rx/zzz/g"
+        found=1
+    done
+    [ "$found" -eq 1 ] || {
+        printf 'fixture %s: no file names: %s (looked in: %s)\n' "${PWD##*/}" "$rx" "$*" >&2
+        exit 1
+    }
 }
 
 # A whole test selector: the label, the fallback and the diff. The base repo keeps

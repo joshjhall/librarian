@@ -137,8 +137,9 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             return line ~ ("(^|[ ;&|({])(" rx ")([@ ;&|)]|$)")
         }
         # LINE with no runner that finds or fetches the tool: the host need not have it.
+        # The flags named here take the next word as their value.
         function unfetched(line) {
-            gsub(/(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)( +-[^ ;&|]*)* +[^ ;&|]+/, " ", line)
+            gsub(/(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)( +(-[pwcCP]|--(from|with|with-editable|with-requirements|package|python|spec|pip-args|extra|group|only-group|directory|project|env-file|index|default-index|index-url|workspace)) +[^- ;&|][^ ;&|]*| +-[^ ;&|]*)* +[^ ;&|]+/, " ", line)
             return line
         }
         function setting(text) { na++; aline[na] = number; aowner[na] = owner; akey[na] = key; aval[na] = substr(text, 1, 1000) # MAX_SETTING
@@ -155,7 +156,16 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             }
             return 0
         }
-        function guards(text) { return text ~ /(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) | (--)?version([ ;&|)>]|$)/ }
+        function guards(text) { return unsaid(text) ~ /(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) | (--)?version([ ;&|)>]|$)/ }
+        # LINE holds a command that rewrites files: a check beside it does not excuse it.
+        function rewrites(line, rx,    n, i, part) {
+            line = unsaid(line)
+            gsub(/[0-9&]?>(&[0-9]| *[^ ;&|]+)/, "", line)
+            n = split(line, part, /[;&|]+/)
+            for (i = 1; i <= n; i++)
+                if (part[i] ~ rx && part[i] !~ /--(check|diff|dry-run)([ =;&|)]|$)/) return 1
+            return 0
+        }
         function entry(path) {
             if (!(path in seen)) { seen[path] = 1; entries[++ne] = path }
         }
@@ -254,7 +264,7 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
                         if (!invokes(rval[i], rx[t])) continue
                         used = 1
                         if (invokes(unfetched(rval[i]), rx[t])) on_host = 1
-                        if (fix[t] != "-" && rval[i] ~ fix[t] && rval[i] !~ /--(check|diff|dry-run)([ =;&|)]|$)/) fixes = 1
+                        if (fix[t] != "-" && rewrites(rval[i], fix[t])) fixes = 1
                     }
                     if (!used) continue
                     if (on_host && !guarded) note("unguarded", tool[t])
@@ -407,6 +417,59 @@ EOT
             if (path == "variables/GIT_DEPTH") return text == "0"
             return path == "variables" && text ~ /GIT_DEPTH: *["\047]?0|^[*]/
         }
+        # TEXT asks for a change request in each `||` alternative.
+        function asks(text,    n, m, i, k, either, both, found) {
+            n = split(text, either, /[|][|]/)
+            for (i = 1; i <= n; i++) {
+                found = 0
+                m = split(either[i], both, /&&/)
+                for (k = 1; k <= m; k++)
+                    if (both[k] ~ /(pull|merge)_request|merge_group|CI_MERGE_REQUEST_/ &&
+                        both[k] !~ /!= *["\047]?((pull|merge)_request|merge_group)|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)/) found = 1
+                if (!found) return 0
+            }
+            return n > 0
+        }
+        # The same with groups, each replaced by its own answer, the innermost first.
+        function only_requests(text,    at, size) {
+            while (match(text, /[(][^()]*[)]/)) {
+                at = RSTART
+                size = RLENGTH
+                text = substr(text, 1, at - 1) (asks(substr(text, at + 1, size - 2)) ? " pull_request " : " other ") substr(text, at + size)
+            }
+            return asks(text)
+        }
+        function start(name, way, text) {
+            if (!((name, way) in starts)) { sjob[++ns] = name; sway[ns] = way }
+            starts[name, way] = substr(starts[name, way] " " text, 1, 2000)
+        }
+        # Note a GitHub `if`, a GitLab `rules` item or an `only` ref.
+        function read_start(name, inner,    n, i, part, way) {
+            if (inner == "if") { start(name, inner, value); return }
+            if (inner ~ /^only(\/refs)?(\/[0-9]+)?$/) {
+                n = 1
+                part[1] = value
+                if (value ~ /^\[/) n = split(value, part, "[][,\"\047 ]+")
+                for (i = 1; i <= n; i++) if (part[i] != "") start(name, "only " part[i], part[i])
+                return
+            }
+            if (inner !~ /^rules(\/|$)/ || value ~ /^[*!]/) return # not an alias
+            n = split(inner, part, "/")
+            way = part[1] (n > 1 ? "/" part[2] : "")
+            if (n > 1 || value != "") start(name, way, (n < 3 || part[3] == "if") ? value : "")
+            if ((n == 3 && part[3] == "when" && value == "never") || (n == 2 && value ~ /when: *["\047]?never/)) never[name, way] = 1
+            # Variables set for one rule may hold the range for that event.
+            if (n > 2 && part[3] == "variables") decides[name] = 1
+        }
+        # A job that only change requests start, whichever way it starts, has a base.
+        function find_bases(    i, name) {
+            for (i = 1; i <= ns; i++) {
+                name = sjob[i]
+                if ((name, sway[i]) in never) continue
+                if (!(name in based)) based[name] = 1
+                if (!only_requests(starts[name, sway[i]])) based[name] = 0
+            }
+        }
         function job(    n, part, name, inner, head, choice, run) {
             n = split(where, part, "/")
             if (gitlab) {
@@ -426,11 +489,12 @@ EOT
             if (head == "needs") needs[name] = 1
             if (inner == "if" && tolower(value) ~ /always *[(] *[)]/) always[name] = 1
             if (tolower(value) ~ /needs[^ ]*result|tojson *[(] *needs *[)]/) result[name] = 1
-            choice = value
+            read_start(name, inner)
+            # A condition says whether something runs, not which range it scans.
+            choice = (inner ~ /(^|\/)if$/ || head == "rules" || head == "only") ? "" : value
             gsub(/[|][|] *(true|:|exit|return|echo|printf)([;&]|[^A-Za-z0-9_;&|"\047]([^;&|"\047]|"[^"]*"|\047[^\047]*\047)*|$)/, " ", choice)
             if (choice ~ /(^|[ ;&|])(if|case) |:-|:[+]|[|][|]/ &&
                 tolower(choice) ~ /(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha|ref|range|commits?|event|log-opts)([^a-z]|$)/) decides[name] = 1
-            if ((inner == "if" || head == "rules" || head == "only") && value ~ /(pull|merge)_request/ && value !~ /!= *["\047]?(pull|merge)_request/) decides[name] = 1
             if (inner ~ /uses$/) {
                 if (index(value, "/checkout@")) checkout[name] = 1
                 if (index(value, "/gitleaks-action")) action[name] = 1
@@ -453,13 +517,14 @@ EOT
         }
         function secret_row(    i, j, commits, last, shallow, files, text) {
             commits = last = shallow = files = 0
+            find_bases()
             for (i = 1; i <= nj; i++) {
                 j = jobs[i]
                 if (!scans[j] && !action[j]) continue
                 if (scans[j] && tree[j] == scans[j]) { files = 1; continue }
                 if ((gitlab || checkout[j]) && !(all_deep || deep[j])) shallow = 1
                 if (newest[j]) last = 1
-                else if (scans[j] && on_push && !decides[j] && ranged[j] + tree[j] == scans[j]) commits = 1
+                else if (scans[j] && on_push && !decides[j] && !based[j] && ranged[j] + tree[j] == scans[j]) commits = 1
             }
             # Alphabetical, as the Python twin sorts them.
             text = ""
@@ -492,12 +557,12 @@ EOT
             finish()
             gitlab = ($2 == "gitlab")
             file = $3
-            nj = on_pr = all_deep = 0
+            nj = ns = on_pr = all_deep = 0
             on_push = gitlab
             split("", raw); split("", size); split("", nums); split("", line); split("", jobs)
             split("", named); split("", needs); split("", always); split("", result); split("", decides)
             split("", checkout); split("", action); split("", deep); split("", scans); split("", tree)
-            split("", ranged); split("", newest)
+            split("", ranged); split("", newest); split("", starts); split("", never); split("", based)
             next
         }
         $1 == "R" { raw[$2] = $3; next }

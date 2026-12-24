@@ -201,9 +201,13 @@ _ATTR = re.compile(r"/(skip|only|glob|files|file_types|stage_fixed)(/|$)")
 _INDIRECT = re.compile(
     r"(^|[ ;&|({!])(just|make|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+"
 )
-# A runner that finds or fetches the tool, so the host need not have it.
+# A runner that finds or fetches the tool, so the host need not have it. The flags
+# named here take the next word as their value; no value starts with a dash.
 _FETCHED = re.compile(
-    r"(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)( +-[^ ;&|]*)* +[^ ;&|]+"
+    r"(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)"
+    r"( +(-[pwcCP]|--(from|with|with-editable|with-requirements|package|python|spec"
+    r"|pip-args|extra|group|only-group|directory|project|env-file|index|default-index"
+    r"|index-url|workspace)) +[^- ;&|][^ ;&|]*| +-[^ ;&|]*)* +[^ ;&|]+"
 )
 _PROBE = re.compile(
     r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) +[\"']?[A-Za-z0-9_./-]+"
@@ -302,7 +306,7 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
         ]
         keys = {key for _, _, key, _ in mine}
         guarded = any(
-            _GUARD.search(value)
+            _GUARD.search(_PRINTS.sub(" ", value))
             for value in entry.run + [v for _, _, k, v in mine if k in ("skip", "only")]
         )
         own_list = any(map(_OWN_LIST.search, entry.run))
@@ -323,8 +327,11 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
                 note(unscoped, tool)
             if tool.staged and not (own_list or files):
                 note(whole, tool)
+            # One command at a time: a check beside a rewrite does not excuse it.
             fixes = tool.fix and any(
-                re.search(tool.fix, ln) and not _CHECK_ONLY.search(ln) for ln in lines
+                re.search(tool.fix, part) and not _CHECK_ONLY.search(part)
+                for ln in lines
+                for part in re.split("[;&|]+", _REDIRECT.sub("", _PRINTS.sub(" ", ln)))
             )
             if fixes and not restage:
                 note(unstaged, tool)
@@ -490,8 +497,14 @@ _GATE_NAME = re.compile(
     "|required-checks)([^a-z]|$)"
 )
 # A job for change requests has a base; one for every other event has none.
-_REQUEST = re.compile("(pull|merge)_request")
-_NO_REQUEST = re.compile("!= *[\"']?(pull|merge)_request")
+_REQUEST = re.compile("(pull|merge)_request|merge_group|CI_MERGE_REQUEST_")
+_NO_REQUEST = re.compile(
+    "!= *[\"']?((pull|merge)_request|merge_group)|(^|[ {])![^=]"
+    "|(^|[^a-z_])push([^a-z_]|$)"
+)
+_GROUP = re.compile("[(][^()]*[)]")
+_ONLY_REF = re.compile("^only(/refs)?(/[0-9]+)?$")
+_NEVER = re.compile("""when: *["']?never""")
 # Matched in lower case: GitHub reads function names in any.
 _NEEDS_RESULT = re.compile(r"needs[^ ]*result|tojson *[(] *needs *[)]")
 _ALWAYS = re.compile(r"always *[(] *[)]")
@@ -521,6 +534,54 @@ class Job:
     decides: bool = False
     action: bool = False
     scans: list[str] = field(default_factory=list)
+    # each way to start it -> its condition; `never` holds the ways that do not
+    starts: dict[str, str] = field(default_factory=dict)
+    never: set[str] = field(default_factory=set)
+
+    def start(self, way: str, text: str) -> None:
+        self.starts[way] = _cut(f"{self.starts.get(way, '')} {text}", MAX_LINE)
+
+    def always_has_base(self) -> bool:
+        """Only change requests start the job, whichever way it starts."""
+        ways = [text for way, text in self.starts.items() if way not in self.never]
+        return bool(ways) and all(map(only_requests, ways))
+
+
+def only_requests(text: str) -> bool:
+    """TEXT, a condition, holds for a change request only: each `||` alternative
+    asks for one. Groups are replaced by their own answer, the innermost first."""
+
+    def asks(part: str) -> bool:
+        return all(
+            any(_REQUEST.search(t) and not _NO_REQUEST.search(t) for t in alt)
+            for alt in (either.split("&&") for either in part.split("||"))
+        )
+
+    while m := _GROUP.search(text):
+        answer = " pull_request " if asks(m.group(0)[1:-1]) else " other "
+        text = text[: m.start()] + answer + text[m.end() :]
+    return asks(text)
+
+
+def read_start(job: Job, inner: str, value: str) -> None:
+    """Note a GitHub `if`, a GitLab `rules` item or an `only` ref."""
+    parts = inner.split("/")
+    if inner == "if":
+        job.start(inner, value)
+    elif _ONLY_REF.match(inner):
+        refs = re.split("[][,\"' ]+", value) if value[:1] == "[" else [value]
+        for ref in filter(None, refs):
+            job.start("only " + ref, ref)
+    elif parts[0] == "rules" and value[:1] not in ("*", "!"):  # not an alias
+        way = "/".join(parts[:2])
+        if len(parts) > 1 or value:
+            job.start(way, value if len(parts) < 3 or parts[2] == "if" else "")
+        if inner == f"{way}/when" and value == "never":
+            job.never.add(way)
+        if len(parts) == 2 and _NEVER.search(value):
+            job.never.add(way)
+        # Variables set for one rule may hold the range for that event.
+        job.decides |= len(parts) > 2 and parts[2] == "variables"
 
 
 def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
@@ -542,13 +603,12 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
         job.needs |= inner.split("/")[0] == "needs"
         job.always |= inner == "if" and bool(_ALWAYS.search(value.lower()))
         job.result |= bool(_NEEDS_RESULT.search(value.lower()))
-        choice = _GIVES_UP.sub(" ", value)
-        job.decides |= bool(
-            _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
-        )
-        if inner == "if" or inner.split("/")[0] in ("rules", "only"):
+        read_start(job, inner, value)
+        # A condition says whether something runs, not which range it scans.
+        if not re.search("(^|/)if$|^(rules|only)(/|$)", inner):
+            choice = _GIVES_UP.sub(" ", value)
             job.decides |= bool(
-                _REQUEST.search(value) and not _NO_REQUEST.search(value)
+                _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
             )
         if inner.endswith("uses"):
             job.checkout |= "/checkout@" in value
@@ -599,7 +659,7 @@ def scan_secret_range(
         elif (
             job.scans
             and on_push
-            and not job.decides
+            and not (job.decides or job.always_has_base())
             and all(_RANGE.search(ln) for ln in job.scans if ln not in tree)
         ):
             causes.add("it has no full-history branch for a push with no base")

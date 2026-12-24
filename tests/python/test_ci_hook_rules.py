@@ -165,6 +165,11 @@ def test_invokes_needs_the_tool_in_command_position(line, expected):
         ("uv run --frozen shfmt -d x.sh", False),
         ("npx --yes -q shfmt -d x.sh", False),
         ("npx x; shfmt -d x.sh", True),
+        ("uvx --from shfmt shfmt -d x.sh", False),
+        ("uv run --with shfmt --frozen shfmt -d x.sh", False),
+        ("npx -p shfmt shfmt -d x.sh", False),
+        ("uvx --isolated shfmt -d x.sh", False),
+        ("uvx --from a b; shfmt -d x.sh", True),
     ],
 )
 def test_a_runner_brings_its_own_tool(line, expected):
@@ -178,6 +183,9 @@ def test_a_runner_brings_its_own_tool(line, expected):
         ("shfmt version", False),
         ("shfmt --target-version 3", True),
         ("cat .shfmt-version", True),
+        ("echo 'shfmt version is old'", True),
+        ("echo unknown file type found", True),
+        ("echo a; command -v shfmt || echo b", False),
     ],
 )
 def test_a_version_probe_is_a_guard(guard, fires):
@@ -215,6 +223,22 @@ def test_a_fetched_tool_needs_scoping_but_no_guard(runner):
 def test_a_formatter_in_check_mode_changes_nothing(flag, fires):
     text = HOOK.replace("      stage_fixed: true\n", "")
     text = text.replace("shfmt -w", f"shfmt {flag} -w")
+    assert ["stage_fixed" in row[2] for row in scan_hook(text)] == [True] * fires
+
+
+@pytest.mark.parametrize(
+    ("run", "fires"),
+    [
+        ("shfmt -w {staged_files} && shfmt --check {staged_files}", True),
+        ("shfmt --check {staged_files}; shfmt -w {staged_files}", True),
+        ("shfmt --check -w {staged_files} | cat", False),
+        ("shfmt -w {staged_files} 2>&1 --check", False),
+        ("shfmt -d {staged_files} || echo 'no; run shfmt -w'", False),
+    ],
+)
+def test_a_check_excuses_only_its_own_command(run, fires):
+    text = HOOK.replace("      stage_fixed: true\n", "")
+    text = text.replace("shfmt -w {staged_files}", run)
     assert ["stage_fixed" in row[2] for row in scan_hook(text)] == [True] * fires
 
 
@@ -694,6 +718,9 @@ def test_a_scan_is_read_across_continued_lines():
     assert "reads files and no commits" in only(scan_workflow(text))[1]
 
 
+MR = "if: $CI_PIPELINE_SOURCE == 'merge_request_event'"
+
+
 @pytest.mark.parametrize(
     ("rule", "fires"),
     [
@@ -701,6 +728,17 @@ def test_a_scan_is_read_across_continued_lines():
         ("only: [merge_requests]", False),
         ("rules:\n    - if: $CI_PIPELINE_SOURCE != 'merge_request_event'", True),
         ("only: [main]", True),
+        ("only: merge_requests", False),
+        ("only: [main, merge_requests]", True),
+        ("only:\n    - merge_requests\n    - main", True),
+        ("only: {refs: [merge_requests]}", False),
+        (f"rules:\n    - {MR}\n    - if: $CI_COMMIT_BRANCH", True),
+        (f"rules:\n    - {MR}\n    - when: always", True),
+        (f"rules:\n    - when: never\n    - {MR}", False),
+        (f"rules:\n    - {{if: $CI_COMMIT_TAG, when: never}}\n    - {MR}", False),
+        (f"rules:\n    - {MR}\n      when: never\n    - when: always", True),
+        (f"rules:\n    - {MR}\n    - !reference [.x, rules]", False),
+        ("rules:\n    - if: $X\n      variables: {BASE: main}", False),
     ],
 )
 def test_a_gitlab_merge_request_job_always_has_a_base(rule, fires):
@@ -832,10 +870,36 @@ def test_a_long_line_is_searched_for_versions_in_bounded_time(line):
     assert scan(tools=[SHFMT, ruff], versioned={"ruff.toml": [line, line]}) == []
 
 
-def test_a_job_that_runs_on_pull_requests_only_always_has_a_base():
+PR = "github.event_name == 'pull_request'"
+
+
+@pytest.mark.parametrize(
+    ("condition", "fires"),
+    [
+        (PR, False),
+        (f"${{{{ {PR} && (a || b) }}}}", False),
+        (f"always() && ({PR} || github.event_name == 'merge_group')", False),
+        (f"|\n      {PR} &&\n      github.actor != 'x'", False),
+        (f"{PR} && !contains(github.actor, 'bot')", False),
+        ("contains(fromJSON('[\"pull_request\"]'), github.event_name)", False),
+        (f"github.event_name == 'push' || {PR}", True),
+        (f"{PR} || github.ref == 'refs/heads/main'", True),
+        (f"(a && {PR}) || b", True),
+        ('contains(fromJSON(\'["push", "pull_request"]\'), github.event_name)', True),
+        ("${{ !github.event.pull_request.draft }}", True),
+        ("github.event_name != 'pull_request'", True),
+    ],
+)
+def test_a_job_that_only_pull_requests_start_always_has_a_base(condition, fires):
     text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
-    guard = "  s:\n    if: github.event_name == 'pull_request'\n"
-    assert scan_workflow(text.replace("  s:\n", guard)) == []
+    guard = f"  s:\n    if: {condition}\n"
+    assert bool(scan_workflow(text.replace("  s:\n", guard))) is fires
+
+
+def test_a_step_condition_chooses_no_range():
+    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
+    text += f"\n        if: github.event_name == 'push' || {PR}"
+    assert "no full-history" in only(scan_workflow(text))[1]
 
 
 @pytest.mark.parametrize(
