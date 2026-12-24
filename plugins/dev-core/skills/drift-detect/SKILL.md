@@ -184,7 +184,7 @@ Generate a drift report following the format in `contract.md`.
 ### Step 5 — Run Deterministic Pre-Scan (Optional)
 
 If `patterns.sh` is available and a file list can be constructed from the diff,
-write Step 1's planned paths to `.claude/tmp/drift-detect-planned.txt`, one per
+write Step 2's planned paths to `.claude/tmp/drift-detect-planned.txt`, one per
 line, and run the deterministic checks from the repo root:
 
 ```bash
