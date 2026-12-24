@@ -277,6 +277,12 @@ def test_a_later_fence_does_not_pair_with_an_ended_one(before):
     assert tb.body_deps(f"{before}\n**Blocked by** {after}") == {5}
 
 
+@pytest.mark.parametrize("item", ["1. ```\n   x", "1) ```\n   x", "-   ```\n    x"])
+def test_a_line_indented_less_than_the_item_text_ends_its_fence(item):
+    assert tb.body_source(f"{item}\n  Follow-up of #5\n   ```") == 5
+    assert tb.body_deps(f"{item}\n  Blocked by #5\n   ```") == {5}
+
+
 @pytest.mark.parametrize(("depth", "source"), [(20, None), (21, 5)])
 def test_a_fence_nested_too_deep_is_read_as_text(depth, source):
     quote = ">" * depth
