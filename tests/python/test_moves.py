@@ -219,6 +219,8 @@ def test_rewritten_target(target, here, expected):
         ("[T](t.md) [T2](./t.md) [U](u.md)", "MEMORY.md", "[T](t.md) [T2](t.md) U"),
         ("[S](s.md#part) [](u.md) [T](t.md)", "MEMORY.md", "S  [T](t.md)"),
         ("[T](t.md) see [more](t.md#x)", "MEMORY.md", "[T](t.md) see [more](t.md#x)"),
+        ("[T](/t.md) [more](/t.md#x)", "MEMORY.md", "[T](t.md) [more](t.md#x)"),
+        ("[T](../t.md) [more](../t.md#x)", "sub/index.md", "[T](t.md) [more](t.md#x)"),
         # An inline code sample stays as written, and a backticked label is a link.
         ("[T](t.md) `[S](s.md)` [S](s.md)", "MEMORY.md", "[T](t.md) `[S](s.md)` S"),
         ("[`S`](s.md) a ` [S](s.md) [T](t.md)", "MEMORY.md", "`S` a ` S [T](t.md)"),
