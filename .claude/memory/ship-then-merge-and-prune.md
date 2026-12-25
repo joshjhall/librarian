@@ -29,3 +29,9 @@ status/pr-pending`. Do NOT do this if CI is red or the review requested changes
 — surface that instead. Relates to [[never-timeout-human-gate]] (still WAIT
 at genuine human choice gates like shipping mode; this is about not stopping
 *after* the work is verified green).
+
+**In an orchestrated run too** (operator, 2026-12-23), after every merge: the
+golem deletes the remote branch, then the orchestrator verifies the merge, removes
+the worktree and the local branch, and updates local main
+(`git fetch origin main && git merge --ff-only origin/main`). If uncommitted notes
+block the update, back them up and merge them by hand; never stash.
