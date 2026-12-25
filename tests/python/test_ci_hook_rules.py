@@ -1,8 +1,9 @@
 """Unit tests for check-repo-baseline/ci_hook_rules.py (#1592).
 
-The YAML reader and the predicates are tested as functions, and each rule through
-`scan` with a collected list of rows. tests/validate-repo-baseline-ci-hook-rules.sh
-owns the CLI, the bash twin and the rendered-scaffold fixtures.
+The predicates are tested as functions, and each rule through `scan` with a collected
+list of rows. The YAML reader and the CI jobs have modules of their own.
+tests/validate-repo-baseline-ci-hook-rules.sh owns the CLI, the bash twin and the
+rendered-scaffold fixtures.
 """
 
 from __future__ import annotations
@@ -22,101 +23,10 @@ def rows(text: str) -> list[tuple[int, str, str]]:
     return rules.flatten(text.splitlines())
 
 
-# --- the YAML reader -----------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("", []),
-        ("a:\n  b: 1", [(1, "a", ""), (2, "a/b", "1")]),
-        ("---\n\na: 1", [(3, "a", "1")]),
-        ("a:\n  b: 1\nc: 2", [(1, "a", ""), (2, "a/b", "1"), (3, "c", "2")]),
-        # A list may sit at its key's own indent.
-        (
-            "a:\n- run: x\n- run: y",
-            [(1, "a", ""), (2, "a/0/run", "x"), (3, "a/1/run", "y")],
-        ),
-        ("a:\n  - x\n  - y", [(1, "a", ""), (2, "a/0", "x"), (3, "a/1", "y")]),
-        # A block scalar's lines are text, even when they look like keys.
-        (
-            "run: |\n  a\n  b: c\nnext: 1",
-            [(1, "run", ""), (2, "run", "a"), (3, "run", "b: c"), (4, "next", "1")],
-        ),
-        # YAML folds a value that runs over its line, quoted or not ...
-        ("a: x\n  y\n  z\nb: 1", [(1, "a", "x y z"), (4, "b", "1")]),
-        ("a: 'x\n  y'", [(1, "a", "x y")]),
-        ("a: [x,\n  y]", [(1, "a", "[x, y]")]),
-        ("a:\n  x\n  y", [(1, "a", ""), (2, "a", "x y")]),
-        # ... and a `>` scalar, but not over a blank or a deeper line.
-        (
-            "a: >-\n  x\n  y\n\n  z\n    deep\n  w\n  v",
-            [
-                (1, "a", ""),
-                (2, "a", "x y"),
-                (5, "a", "z"),
-                (6, "a", "deep"),
-                (7, "a", "w v"),
-            ],
-        ),
-        (
-            "a: >\n  x\nb: |\n  y\n  z",
-            [(1, "a", ""), (2, "a", "x"), (3, "b", ""), (4, "b", "y"), (5, "b", "z")],
-        ),
-        ("a: &anchor 1", [(1, "a", "1")]),
-        ("a: 'x'\nb: \"y\"", [(1, "a", "x"), (2, "b", "y")]),
-        # A slash in a key would read as another path level.
-        ('"a/b": 1', [(1, "a_b", "1")]),
-        ("skip: [{run: x}]", [(1, "skip", "[{run: x}]")]),
-        ("- - x", [(1, "0/0", "x")]),
-        # A key may hold a colon; the one before a space or the end closes it.
-        ("lint:md:\n  run: a:b: c", [(1, "lint:md", ""), (2, "lint:md/run", "a:b: c")]),
-        ("url: http://h:80/x", [(1, "url", "http://h:80/x")]),
-        # A trailing backslash takes the next line in.
-        (
-            "run: |\n  x \\\n    -y \\\n  z\n  w",
-            [(1, "run", ""), (2, "run", "x -y z"), (5, "run", "w")],
-        ),
-        ("a: x \\\nb: y", [(1, "a", "x \\"), (2, "b", "y")]),
-        # Only a leading `&name` is an anchor.
-        ("a: x\n  && y 2>&1", [(1, "a", "x && y 2>&1")]),
-    ],
-)
-def test_flatten(text, expected):
-    assert rows(text) == expected
-
-
-def test_long_keys_and_settings_are_cut():
-    ((_, path, _),) = rules.flatten(["k" * 1500 + ": x"])
-    assert path == "k" * rules.MAX_KEY
+def test_long_settings_are_cut():
     setting = (1, "pre-commit/commands/a/skip/0/run", "x" * 5000)
     ((_, _, _, value),) = rules.attributes([setting])
     assert value == "x" * rules.MAX_SETTING
-
-
-def test_flatten_bounds_the_lines_one_command_spans():
-    found = rules.flatten(["run: |", *["  x \\"] * (rules.MAX_JOINED + 2)])
-    assert [number for number, _, _ in found] == [1, 2, rules.MAX_JOINED + 3]
-
-
-def test_flatten_bounds_the_path_a_deep_file_builds():
-    deep = [" " * i + "k" * 150 + ":" for i in range(1000)]
-    assert max(len(path) for _, path, _ in rules.flatten(deep)) == rules.MAX_PATH
-    nested = [" " * (2 * i) + "-" for i in range(600)]
-    assert max(len(path) for _, path, _ in rules.flatten(nested)) == rules.MAX_PATH
-
-
-def test_flatten_bounds_a_line_and_a_joined_command():
-    long = "x" * rules.MAX_LINE
-    assert len(rules.flatten(["k: |", "  " + long])[1][2]) == rules.MAX_LINE - 2
-    joined = rules.flatten(["k: |", f"  {long[:1500]} \\", f"  {long[:1500]}"])
-    assert len(joined[1][2]) == rules.MAX_LINE
-
-
-def test_flatten_bounds_the_levels_one_line_opens():
-    ((_, path, value),) = rules.flatten(["- " * 5000 + "x"])
-    assert path.count("/") == rules.MAX_DASHES - 1
-    assert value.startswith("- ")
 
 
 @pytest.mark.parametrize(
@@ -315,21 +225,6 @@ def test_pinned_image(image, expected):
     assert rules.pinned_image(image) is expected
 
 
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("on: pull_request", True),
-        ("on: [push, pull_request]", True),
-        ("on:\n  pull_request:\n    branches: [main]", True),
-        ("on:\n  - pull_request", True),
-        ("on:\n  pull_request_target:", False),
-        ("on: push\njobs:\n  pull_request:\n    needs: x", False),
-    ],
-)
-def test_triggered_by(text, expected):
-    assert rules.triggered_by(rows(text), "pull_request") is expected
-
-
 def test_hook_entries_reads_nested_jobs_and_skips_guards():
     found = rules.hook_entries(
         rows(
@@ -357,11 +252,6 @@ def test_attributes_reads_block_and_flow_guards_alike(guard):
 
 def test_attributes_ignores_a_skip_that_runs_nothing():
     assert rules.attributes(rows("p:\n  skip:\n    - merge")) == []
-
-
-def test_read_jobs_leaves_out_gitlab_keywords():
-    text = "stages: [a]\nvariables:\n  X: 1\nlint:\n  script: [x]"
-    assert list(rules.read_jobs(rows(text), gitlab=True)) == ["lint"]
 
 
 # --- the rules, through scan ---------------------------------------------------
@@ -645,161 +535,20 @@ def test_only_two_or_more_pull_request_jobs_need_a_gate():
     assert scan_workflow("on: pull_request\njobs:\n  a:\n    run: x") == []
 
 
-def secret_job(event: str, depth: str, run: str) -> str:
-    return f"""\
-on: {event}
+def test_a_scan_that_misses_commits_gets_one_row_with_every_cause():
+    text = f"""\
+on: push
 jobs:
-  s:
+  a:
     steps:
       - uses: actions/checkout@{SHA} # v7.0.1
-        with:
-          fetch-depth: {depth}
-      - run: {run}"""
-
-
-@pytest.mark.parametrize(
-    ("event", "depth", "run", "cause"),
-    [
-        ("pull_request", "0", "gitleaks git --log-opts=main..HEAD", None),
-        ("pull_request", "1", "gitleaks git --log-opts=main..HEAD", "is shallow"),
-        ("push", "0", "gitleaks git --log-opts=main..HEAD", "no full-history branch"),
-        ("push", "0", "gitleaks detect", None),
-        (
-            "push",
-            "0",
-            "gitleaks detect --log-opts=HEAD~1..HEAD",
-            "only the last commit",
-        ),
-        ("push", "0", "gitleaks git --log-opts=HEAD^..HEAD", "only the last commit"),
-        ("push", "0", "gitleaks git --log-opts='HEAD~ HEAD'", "only the last commit"),
-        ("push", "0", "gitleaks git --log-opts=HEAD~..HEAD", "only the last commit"),
-        ("push", "0", "gitleaks git --log-opts=HEAD~~..HEAD", "no full-history"),
-        ("push", "0", "gitleaks dir; true", "reads files and no commits"),
-        ("push", "1", "x=$(gitleaks detect)", "is shallow"),
-        ("push", "0", 'gitleaks git --log-opts="-n 1"', "only the last commit"),
-        ("push", "0", "gitleaks git --log-opts=a..HEAD || true", "no full-history"),
-        ("push", "0", "[ -n $BASE ] || BASE=x; gitleaks git --log-opts=$BASE..", None),
-        ("push", "0", "gitleaks git --log-opts=${BASE:-x}..HEAD", None),
-        ("push", "0", "gitleaks dir .", "reads files and no commits"),
-        ("push", "1", "echo gitleaks detect", None),
-        ("push", "0", "gitleaks detect --log-opts=HEAD~10..HEAD", "no full-history"),
-        ("push", "0", "gitleaks --config x.toml dir .", "reads files and no commits"),
-        ("push", "0", "gitleaks -c x.toml protect", "reads files and no commits"),
-        ("push", "0", "gitleaks detect --no-git", "reads files and no commits"),
-        ("push", "0", "gitleaks git --staged", "reads files and no commits"),
-        ("push", "0", "gitleaks --verbose detect --source dir", None),
-        ("push", "1", "git fetch --unshallow; gitleaks detect", None),
-    ],
-)
-def test_secret_scan_range(event, depth, run, cause):
-    found = scan_workflow(secret_job(event, depth, run))
-    if cause is None:
-        assert found == []
-    else:
-        category, evidence = only(found)
-        assert category == "partial-secret-scan"
-        assert cause in evidence
-
-
-GIVE_UPS = ["true", ":", "exit", "exit 1", "return 0", "echo no base", "printf base"]
-
-
-@pytest.mark.parametrize(
-    ("step", "fires"),
-    [
-        *((f"mkdir x || {word}", True) for word in GIVE_UPS),
-        *((f"x || {word}; test $BASE || BASE=y", False) for word in GIVE_UPS),
-        ("x || true && test $BASE || BASE=y", False),
-        ("x || returned $BASE", False),
-        ("x || echo 'no; if base'", True),
-        ('x || echo "no; if base" || test $BASE || y', False),
-        ("if [ -f y ]; then z; fi", True),
-        ('if [ -z "$BASE_SHA" ]; then z; fi', False),
-    ],
-)
-def test_only_a_choice_of_range_counts_as_a_fallback(step, fires):
-    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
-    assert bool(scan_workflow(f"{text}\n      - run: {step}")) is fires
-
-
-def test_a_scan_is_read_across_continued_lines():
-    text = secret_job("push", "0", "|\n          gitleaks git \\\n            --no-git")
-    assert "reads files and no commits" in only(scan_workflow(text))[1]
-
-
-MR = "if: $CI_PIPELINE_SOURCE == 'merge_request_event'"
-
-
-@pytest.mark.parametrize(
-    ("rule", "fires"),
-    [
-        ("rules:\n    - if: $CI_PIPELINE_SOURCE == 'merge_request_event'", False),
-        ("only: [merge_requests]", False),
-        ("rules:\n    - if: $CI_PIPELINE_SOURCE != 'merge_request_event'", True),
-        ("only: [main]", True),
-        ("only: merge_requests", False),
-        ("only: [main, merge_requests]", True),
-        ("only:\n    - merge_requests\n    - main", True),
-        ("only: {refs: [merge_requests]}", False),
-        ("only: {refs: [merge_requests], changes: [a]}", False),
-        ("only: {refs: [main, merge_requests]}", True),
-        ("only: {refs: merge_requests}", False),
-        ("only: {changes: [merge_requests]}", True),
-        (f"rules:\n    - {MR}\n    - if: $CI_COMMIT_BRANCH", True),
-        (f"rules:\n    - {MR}\n    - when: always", True),
-        (f"rules:\n    - when: never\n    - {MR}", False),
-        (f"rules:\n    - {{if: $CI_COMMIT_TAG, when: never}}\n    - {MR}", False),
-        (f"rules:\n    - {MR}\n      when: never\n    - when: always", True),
-        (f"rules:\n    - {MR}\n    - !reference [.x, rules]", False),
-        ("rules:\n    - if: $X\n      variables: {BASE: main}", True),
-        ("rules:\n    - if: $X\n      variables:\n        BASE: ${A:-b}", True),
-        (f"rules: [{{{MR}}}]", False),
-        (f"rules: [{{{MR}}}, {{when: always}}]", True),
-        (f"rules: [{{when: never, if: $X}}, {{{MR}}}]", False),
-        (f'rules: [{{if: "${{X}}", when: never}}, {{{MR}}}]', False),
-        (f"rules:\n    - {{variables: {{A: b}}, when: never}}\n    - {MR}", False),
-        (f"rules:\n    - *other\n    - {MR}", False),
-        ("rules: [{if: $X, changes: [merge_request_templates/a]}]", True),
-        ('rules: [{changes: [a], if: "$S == \\"merge_request_event\\""}]', False),
-        ("only: {variables: [$S == 'merge_request_event']}", True),
-        ("rules:\n    - if: $CI_MERGE_REQUEST_IID == null", True),
-        ('rules:\n    - if: $CI_MERGE_REQUEST_IID == ""', True),
-        ("rules:\n    - if: $CI_MERGE_REQUEST_IID != null", False),
-        ('rules:\n    - if: $CI_MERGE_REQUEST_IID != ""', False),
-        ('rules:\n    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"', False),
-        ("rules:\n    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event|web/", True),
-        ("rules:\n    - if: $S =~ /^(merge_request_event|merge_group)$/", False),
-        ("rules:\n    - if: $S !~ /merge_request_event/", True),
-    ],
-)
-def test_a_gitlab_merge_request_job_always_has_a_base(rule, fires):
-    text = f"""\
-variables:
-  GIT_DEPTH: 0
-secret:scan:
-  {rule}
-  script:
-    - gitleaks git --log-opts=main..HEAD"""
-    found = scan(gitlab={".gitlab-ci.yml": text.splitlines()})
-    assert bool(found) is fires
-
-
-@pytest.mark.parametrize(
-    ("step", "text"),
-    [
-        ("echo scanning && gitleaks dir .", "reads files and no commits"),
-        ("x=$(echo a) gitleaks dir .", "reads files and no commits"),
-        ("echo start; gitleaks detect --log-opts=-1", "only the last commit"),
-        (">\n          gitleaks\n          dir .", "reads files and no commits"),
-        ("gitleaks git\n          --log-opts=-1", "only the last commit"),
-    ],
-)
-def test_a_scan_is_found_after_a_message_or_over_lines(step, text):
-    assert text in only(scan_workflow(secret_job("push", "0", step)))[1]
-
-
-def test_a_printed_scan_is_not_one():
-    assert scan_workflow(secret_job("push", "0", "echo gitleaks dir .")) == []
+      - run: gitleaks detect
+  b:
+    steps:
+      - run: gitleaks dir ."""
+    category, evidence = only(scan_workflow(text))
+    assert category == "partial-secret-scan"
+    assert "reads files and no commits; the checkout is shallow. Scan" in evidence
 
 
 @pytest.mark.parametrize(
@@ -818,40 +567,6 @@ def test_only_a_presence_test_of_a_script_is_needless(guard, fires):
     text = text.replace("run: shfmt", "run: command -v shfmt && shfmt")
     found = scan_hook(text, frozenset({"bin/x.sh"}))
     assert ["in-repo script" in row[2] for row in found] == ([True] if fires else [])
-
-
-@pytest.mark.parametrize(
-    ("args", "ranged"),
-    [
-        ("--log-opts=main..HEAD", True),
-        ("--log-opts=main...HEAD", True),
-        ('--log-opts="$BASE..HEAD"', True),
-        ('--log-opts "$BASE".."$HEAD"', True),
-        ("--log-opts=${{ github.base_ref }}..HEAD", True),
-        ("--log-opts=..HEAD", True),
-        ("--log-opts=main..", True),
-        ("--config ../.gitleaks.toml", False),
-        ("--report-path=../out.json", False),
-        ("--config a/../b.toml", False),
-        ("--config '../b.toml'", False),
-        ("..", False),
-    ],
-)
-def test_a_parent_directory_is_not_a_commit_range(args, ranged):
-    found = scan_workflow(secret_job("push", "0", f"gitleaks git {args}"))
-    assert bool(found) is ranged
-
-
-def test_a_step_name_is_not_a_scan():
-    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
-    text += "\n        name: Run gitleaks detect"
-    assert "no full-history" in only(scan_workflow(text))[1]
-
-
-def test_a_long_run_of_flags_is_read_in_linear_time():
-    # Exponential backtracking would never finish this one.
-    line = "gitleaks " + "-c " * 5000 + "x"
-    assert scan_workflow(secret_job("push", "1", line)) == []
 
 
 @pytest.mark.parametrize(
@@ -899,66 +614,6 @@ def test_a_line_is_cut_at_the_same_byte_as_in_bash(fill):
 def test_a_long_line_is_searched_for_versions_in_bounded_time(line):
     ruff = rules.Tool("ruff", "ruff", ["pre-commit"], "ref", True, "")
     assert scan(tools=[SHFMT, ruff], versioned={"ruff.toml": [line, line]}) == []
-
-
-PR = "github.event_name == 'pull_request'"
-
-
-@pytest.mark.parametrize(
-    ("condition", "fires"),
-    [
-        (PR, False),
-        (f"${{{{ {PR} && (a || b) }}}}", False),
-        (f"always() && ({PR} || github.event_name == 'merge_group')", False),
-        (f"|\n      {PR} &&\n      github.actor != 'x'", False),
-        (f"{PR} && !contains(github.actor, 'bot')", False),
-        ("contains(fromJSON('[\"pull_request\"]'), github.event_name)", False),
-        (f"github.event_name == 'push' || {PR}", True),
-        (f"{PR} || github.ref == 'refs/heads/main'", True),
-        (f"(a && {PR}) || b", True),
-        ('contains(fromJSON(\'["push", "pull_request"]\'), github.event_name)', True),
-        ("${{ !github.event.pull_request.draft }}", True),
-        ("github.event_name != 'pull_request'", True),
-        ("github.event.pull_request", False),
-        ("github.event.pull_request != null", False),
-        ("github.event.pull_request == null", True),
-        ("github.event.pull_request.draft == false", True),
-        ("github.event.pull_request.number == 0", True),
-        ("github.event.pull_request.title == ''", True),
-        ("null == github.event.pull_request", True),
-        ("github.event.pull_request.number <= 0", True),
-        ("github.event.pull_request.number > 0", False),
-        ("'pull_request' == github.event_name", False),
-        ("github.event.pull_request.head.repo.fork != true", True),
-        ("github.event.pull_request.head.repo.full_name == github.repository", False),
-        (f"{PR} && github.event.pull_request.draft == false", False),
-    ],
-)
-def test_a_job_that_only_pull_requests_start_always_has_a_base(condition, fires):
-    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
-    guard = f"  s:\n    if: {condition}\n"
-    assert bool(scan_workflow(text.replace("  s:\n", guard))) is fires
-
-
-def test_a_step_condition_chooses_no_range():
-    text = secret_job("push", "0", "gitleaks git --log-opts=main..HEAD")
-    text += f"\n        if: github.event_name == 'push' || {PR}"
-    assert "no full-history" in only(scan_workflow(text))[1]
-
-
-@pytest.mark.parametrize(
-    ("extra", "fires"),
-    [
-        ("", True),
-        ("\n  extends: .x", False),
-        ('\n  variables: {GIT_DEPTH: "0"}', False),
-        ("\n  variables: {GIT_DEPTH: 20}", True),
-    ],
-)
-def test_a_gitlab_job_may_set_or_inherit_its_depth(extra, fires):
-    text = f"leaks:\n  script: [x]{extra}\n  before_script:\n    - gitleaks detect"
-    found = scan(gitlab={".gitlab-ci.yml": text.splitlines()})
-    assert bool(found) is fires
 
 
 @pytest.mark.parametrize(

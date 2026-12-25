@@ -5,10 +5,8 @@ and CI around it have the shape core.md section 8 lists: skip guards, staged-fil
 scoping, one version source, pinned actions and images, a merge gate, a secret
 scan over the whole range, the listed stage, and a CI security stage.
 
-Those are questions about one hook entry or one CI job, so the text is read as
-YAML paths first. `flatten` is a small reader for the YAML these files use: maps,
-dash lists, block scalars and continued values. A flow map or list stays raw text.
-It is not a YAML parser, and a rule that cannot read a value stays silent.
+Those are questions about one hook entry or one CI job, so yaml_paths.py reads the
+text as YAML paths first, and ci_jobs.py folds a CI file's paths into jobs.
 
 Evidence never quotes the scanned repo. It holds tool names from baseline.tsv,
 counts and line numbers. ci-hook-rules.sh is the bash twin; keep every regex here
@@ -18,10 +16,13 @@ readable the same way by POSIX awk.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
-Row = tuple[int, str, str]  # line number, `a/b/0/c` path, value
+from ci_jobs import Job, read_jobs, secret_range_gaps, triggered_by
+from shell_text import MESSAGE, PRINTS
+from yaml_paths import MAX_LINE, Row, cut, flatten
+
 Emit = Callable[[str, str, str, str], None]
 Runs = Callable[[list[str], list[str], str], bool]
 
@@ -65,122 +66,6 @@ class Inputs:
     ci_own: list[str] = field(default_factory=list)
     ci_run: list[str] = field(default_factory=list)
     ci_certainty: str = "HIGH"
-
-
-_KEY = re.compile(r"""("[^"]*"|'[^']*'|[^]"'{}[,:&*!|>%@`]([^:]|:+[^ :])*):( |$)""")
-_DASH = re.compile(r"-( +|$)")
-_BLOCK = re.compile(r"[|>][-+0-9]*$")
-# List levels one line may open. Each repeats the whole path, so a line of nothing
-# but dashes would otherwise cost its length squared.
-MAX_DASHES = 16
-# Lines one backslash-continued command may span, for the same reason.
-MAX_JOINED = 64
-# Characters read of a line, and kept of a path. Some patterns take time with the
-# square of a line; paths would take memory with the square of the nesting depth.
-MAX_LINE = 2000
-MAX_PATH = 500
-# Characters read of a key, which every row below it repeats, and of a hook setting,
-# which some patterns search from each position.
-MAX_KEY = 200
-MAX_SETTING = 1000
-_ANCHOR = re.compile(r"^&[A-Za-z0-9_-]+ *")
-
-
-def _cut(text: str, size: int) -> str:
-    """The first SIZE bytes, the unit the bash twin counts in."""
-    if len(text) * 4 <= size or (text.isascii() and len(text) <= size):
-        return text
-    return text[:size].encode("utf-8")[:size].decode("utf-8", "ignore")
-
-
-# A printed message, up to the next command or the end of its `$(...)`.
-_MESSAGE = (
-    "(^|[^A-Za-z0-9_-])(echo|printf) "
-    """([$][(][^()]*[)]|[^;&|()"']|"[^"]*"|'[^']*')*(["'][^;&|()]*)?"""
-)
-_PRINTS = re.compile(_MESSAGE)
-
-
-def _unquote(value: str) -> str:
-    if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
-        quote, value = value[0], value[1:-1]
-        return value.replace('\\"', '"') if quote == '"' else value
-    return value
-
-
-def flatten(lines: Iterable[str]) -> list[Row]:
-    """LINES as (line number, path, value). A map key with no value still gets a
-    row; each line of a `|` scalar gets one, all with the scalar's path. A line that
-    ends in a backslash takes the next one in, as the shell reads it, and so does
-    one that YAML folds: in a `>` scalar, or a value that runs over its line."""
-    out: list[Row] = []
-    stack: list[tuple[int, bool, str]] = []  # indent, is a list item, full path
-    counts: dict[str, int] = {}
-    block, last, joined = -1, "", 0
-    # The block scalar's first indent, whether it folds, whether the last line sat
-    # at that indent, and whether a blank line came since.
-    base, folds, level, gap = -1, False, False, False
-
-    def add(number: int, value: str, fold: bool, plain: bool) -> None:
-        nonlocal joined
-        start, path, head = out[-1] if out else (0, "", "")
-        cut = head.endswith("\\")
-        if path == last and head and (cut or fold) and joined < MAX_JOINED:
-            value = f"{head[:-1].rstrip(' ') if cut else head} {value}"
-            out[-1] = (start, last, _cut(_unquote(value) if plain else value, MAX_LINE))
-            joined += 1
-            return
-        out.append((number, last, _unquote(value) if plain else value))
-        joined = 0
-
-    def pop(indent: int, items_only: bool) -> str:
-        while stack and (
-            stack[-1][0] > indent
-            or (stack[-1][0] == indent and (stack[-1][1] or not items_only))
-        ):
-            stack.pop()
-        return stack[-1][2] + "/" if stack else ""
-
-    for number, line in enumerate(lines, 1):
-        dashes = 0
-        line = _cut(line, MAX_LINE).replace("\t", " ").rstrip(" ")
-        text = line.lstrip(" ")
-        indent = len(line) - len(text)
-        if not text:
-            gap = True
-            continue
-        near, gap = not gap, False
-        if block >= 0:
-            if indent > block:
-                base = indent if base < 0 else base
-                fold = folds and near and level and indent == base
-                level = indent == base
-                add(number, text, fold, False)
-                continue
-            block = -1
-        if text == "---":
-            continue
-        fresh = False
-        while dashes < MAX_DASHES and (m := _DASH.match(text)):
-            dashes += 1
-            parent = pop(indent, True)
-            index = counts.get(parent, 0)
-            counts[parent] = index + 1
-            last = _cut(f"{parent}{index}", MAX_PATH)
-            stack.append((indent, True, last))
-            holder, indent = indent, indent + m.end()
-            text, fresh = text[m.end() :], True
-        if m := _KEY.match(text):
-            key = _cut(_unquote(m.group(1).rstrip(" ")).replace("/", "_"), MAX_KEY)
-            last = _cut(pop(indent, False) + key, MAX_PATH)
-            stack.append((indent, False, last))
-            holder, text, fresh = indent, text[m.end() :].lstrip(" "), True
-        text = _ANCHOR.sub("", text)
-        if fresh and _BLOCK.match(text):
-            block, base, folds, level = holder, -1, text[0] == ">", False
-            text = ""
-        add(number, text, near and not fresh, True)
-    return out
 
 
 def some(numbers: list[int]) -> str:
@@ -229,6 +114,8 @@ _SUBSTITUTION = re.compile("[$][(][^()]*[)]|`[^`]*`")
 _WORD = re.compile(""""[^" ]*[;&|][^" ]*"|'[^' ]*[;&|][^' ]*'""")
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
+# Characters read of a hook setting, which some patterns search from each position.
+MAX_SETTING = 1000
 STAGES = "pre-commit commit-msg pre-push".split()
 TOOLCHAINS = {"cargo": "Cargo.toml", "go": "go.mod", "swift": "Package.swift"}
 
@@ -266,21 +153,19 @@ def attributes(rows: list[Row]) -> list[tuple[int, str, str, str]]:
             if not path.endswith("/run"):  # a flow map or list, one `run:` or more
                 for part in value.split("run:")[1:]:
                     part = re.sub(r"""["'}{ ,\]]*$""", "", part.lstrip(" \"'"))
-                    out.append(
-                        (number, path[: m.start()], key, _cut(part, MAX_SETTING))
-                    )
+                    out.append((number, path[: m.start()], key, cut(part, MAX_SETTING)))
                 continue
         elif "/" in rest:
             continue
         # The key counts even with no value: `glob: package.json` arrives empty,
         # since the caller blanks bare config names.
-        out.append((number, path[: m.start()], key, _cut(value, MAX_SETTING)))
+        out.append((number, path[: m.start()], key, cut(value, MAX_SETTING)))
     return out
 
 
 def invokes(line: str, pattern: str) -> bool:
     """LINE runs PATTERN itself: in command position, not printed, not probed."""
-    line = _INDIRECT.sub(" ", _PRINTS.sub(" ", line))
+    line = _INDIRECT.sub(" ", PRINTS.sub(" ", line))
     return bool(re.search(f"(^|[ ;&|({{])({pattern})([@ ;&|)]|$)", line))
 
 
@@ -288,7 +173,7 @@ def commands(line: str) -> list[str]:
     """The commands of LINE, with no message or redirect. A separator in a quoted
     word parts nothing. A quoted text with a space may be a command, so it stays, and a
     `$(...)` moves to the end as commands of its own."""
-    line = _REDIRECT.sub("", _PRINTS.sub(" ", line))
+    line = _REDIRECT.sub("", PRINTS.sub(" ", line))
     line = _WORD.sub("x", line)  # first, so a quoted paren cannot hide a `$(...)`
     while m := _SUBSTITUTION.search(line):
         line = f"{line[: m.start()]}x{line[m.end() :]};{m.group(0)[1:-1]}"
@@ -320,7 +205,7 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
         ]
         keys = {key for _, _, key, _ in mine}
         guarded = any(
-            _GUARD.search(_PRINTS.sub(" ", value))
+            _GUARD.search(PRINTS.sub(" ", value))
             for value in entry.run + [v for _, _, k, v in mine if k in ("skip", "only")]
         )
         own_list = any(map(_OWN_LIST.search, entry.run))
@@ -442,7 +327,7 @@ def scan_versions(inp: Inputs, emit: Emit) -> None:
             (path, number)
             for path, lines in inp.versioned.items()
             for number, line in enumerate(
-                (_cut(ln, MAX_LINE).replace("\t", " ") for ln in lines), 1
+                (cut(ln, MAX_LINE).replace("\t", " ") for ln in lines), 1
             )
             if rx.search(line.lower())
             or (
@@ -473,64 +358,9 @@ _GITLAB_IMAGE = re.compile(
     r"^([^/]+/)?(image|image/name|services|services/[0-9]+|services/[0-9]+/name)$"
 )
 _GOOD_TAG = re.compile("[0-9][.][0-9]|[0-9]{8}")
-# Flags may precede the subcommand; these take their value as the next word. No
-# value starts with a dash: two ways to read one flag would cost exponential time.
-_GITLEAKS_FLAGS = (
-    "((-[bcfilrs]|--(baseline-path|config|exit-code|gitleaks-ignore-path|log-level"
-    "|report-format|report-path|source)) +[^- ][^ ]* +|-[^ ]+ +)*"
-)
-_GITLEAKS = re.compile(
-    f"(^|[ ;&|(/])gitleaks +{_GITLEAKS_FLAGS}"
-    "(detect|git|dir|directory|file|protect)([ ;&|)]|$)"
-)
-_TREE_ONLY = re.compile(
-    f"gitleaks +{_GITLEAKS_FLAGS}(dir|directory|file|protect)([ ;&|)]|$)"
-    "|--no-git|--staged"
-)
-_LAST_COMMIT = re.compile(
-    r"""HEAD~1?([^0-9~]|$)|HEAD\^|--log-opts[= ]["']?-(n *)?1(["' ]|$)"""
-)
-# A commit range (`base..HEAD`), and not a path through `../`.
-_RANGE = re.compile(r"""([^ /.="']|[^ =]["'])[.][.]([^/]|$)|=["']?[.][.][^/ ."']""")
 # Text that says "security" and scans nothing: a token permission, an option of
 # another tool (`docker run --security-opt`), a printed message.
-_NOT_A_SCAN = re.compile("security-events *:|--security[a-z-]*|" + _MESSAGE)
-# A branch that can choose the scan's range: it names a commit, and `|| true` or
-# its like does not choose anything.
-_DECIDES = re.compile(r"(^|[ ;&|])(if|case) |:-|:[+]|[|][|]")
-_GIVES_UP = re.compile(
-    "[|][|] *(true|:|exit|return|echo|printf)"
-    """([;&]|[^A-Za-z0-9_;&|"']([^;&|"']|"[^"]*"|'[^']*')*|$)"""
-)
-_RANGE_WORD = re.compile(
-    "(^|[^a-z])(base|before|after|from|since|start|first|prev|previous|parent|sha"
-    "|ref|range|commits?|event|log-opts)([^a-z]|$)"
-)
-_GATE_NAME = re.compile(
-    "^gate$|(^|[^a-z])((merge|pr|ci)[-_]?gate|all-green|ci-(ok|success|pass(ed)?)"
-    "|required-checks)([^a-z]|$)"
-)
-# A job for change requests has a base; one for every other event has none.
-_REQUEST = re.compile("(pull|merge)_request|merge_group|CI_MERGE_REQUEST_")
-# A term that also holds with no request: `!= x`, `== null` and what GitHub takes for
-# null, a negation, or a push named beside the request. `!= null` asks for one.
-_NO_REQUEST = re.compile(
-    """!= *([^n"' ]|n[^u]|["'][^"'])|== *(null|false|0([^0-9]|$)|""|'')"""
-    """|(null|false|""|''|(^|[^0-9])0) *==|<"""
-    "|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)"
-)
-_GROUP = re.compile("[(][^()]*[)]")
-_ONLY_REF = re.compile("^only(/refs)?(/[0-9]+)?$")
-_FLOW_IF = re.compile(r"""(^|[^a-z_])if: *("([^"\\]|\\.)*"|'[^']*'|[^,]*)""")
-_FLOW_REFS = re.compile(r"refs: *(\[[^]]*|[^,}]*)")
-_NEVER = re.compile("""when: *["']?never""")
-# Matched in lower case: GitHub reads function names in any.
-_NEEDS_RESULT = re.compile(r"needs[^ ]*result|tojson *[(] *needs *[)]")
-_ALWAYS = re.compile(r"always *[(] *[)]")
-_NOT_JOBS = (
-    "stages default variables include workflow image services cache before_script"
-    " after_script spec"
-).split()
+_NOT_A_SCAN = re.compile("security-events *:|--security[a-z-]*|" + MESSAGE)
 
 
 def pinned_image(image: str) -> bool:
@@ -541,171 +371,18 @@ def pinned_image(image: str) -> bool:
     return ":" in name and bool(_GOOD_TAG.search(name.split(":", 1)[1]))
 
 
-@dataclass
-class Job:
-    line: int
-    needs: bool = False
-    always: bool = False
-    result: bool = False
-    named: bool = False
-    checkout: bool = False
-    deep: bool = False
-    decides: bool = False
-    action: bool = False
-    scans: list[str] = field(default_factory=list)
-    # each way to start it -> its condition; `never` holds the ways that do not
-    starts: dict[str, str] = field(default_factory=dict)
-    never: set[str] = field(default_factory=set)
-
-    def start(self, way: str, text: str) -> None:
-        self.starts[way] = _cut(f"{self.starts.get(way, '')} {text}", MAX_LINE)
-
-    def always_has_base(self) -> bool:
-        """Only change requests start the job, whichever way it starts."""
-        ways = [text for way, text in self.starts.items() if way not in self.never]
-        return bool(ways) and all(map(only_requests, ways))
-
-
-def only_requests(text: str) -> bool:
-    """TEXT, a condition, holds for a change request only: each alternative asks for
-    one, whether `||` or the `|` of a pattern parts them. Groups are replaced by their
-    own answer, the innermost first."""
-
-    def asks(part: str) -> bool:
-        return all(
-            any(_REQUEST.search(t) and not _NO_REQUEST.search(t) for t in alt)
-            for alt in (either.split("&&") for either in re.split("[|]+", part))
-        )
-
-    while m := _GROUP.search(text):
-        answer = " pull_request " if asks(m.group(0)[1:-1]) else " other "
-        text = text[: m.start()] + answer + text[m.end() :]
-    return asks(text)
-
-
-def read_start(job: Job, inner: str, value: str) -> None:
-    """Note a GitHub `if`, a GitLab `rules` item or an `only` ref."""
-    parts = inner.split("/")
-    if inner == "if":
-        job.start(inner, value)
-    elif _ONLY_REF.match(inner):
-        if value[:1] == "{":
-            value = m.group(1) if (m := _FLOW_REFS.search(value)) else ""
-        refs = re.split("[][,\"' ]+", value) if value[:1] == "[" else [value]
-        for ref in filter(None, refs):
-            job.start("only " + ref, ref)
-    elif parts[0] == "rules" and value[:1] not in ("*", "!"):  # not an alias
-        if len(parts) < 3:  # a flow map, or a flow list of them
-            items = re.split("[}] *, *[{]", value) if "{" in value else []
-            for index, item in enumerate(items):
-                asked = _FLOW_IF.search(item)
-                text = asked.group(0).replace("\\", "") if asked else ""
-                job.start(f"{inner} {index}", text)
-                if _NEVER.search(item):
-                    job.never.add(f"{inner} {index}")
-            return
-        way = "/".join(parts[:2])
-        job.start(way, value if parts[2] == "if" else "")
-        if parts[2] == "when" and value == "never":
-            job.never.add(way)
-
-
-def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
-    jobs: dict[str, Job] = {}
-    for number, path, value in rows:
-        parts = path.split("/")
-        if gitlab:
-            if parts[0] in _NOT_JOBS:
-                continue
-            name, inner = parts[0], "/".join(parts[1:])
-        else:
-            if parts[0] != "jobs" or len(parts) < 2:
-                continue
-            name, inner = parts[1], "/".join(parts[2:])
-        job = jobs.setdefault(name, Job(number))
-        job.named = bool(_GATE_NAME.search(name))
-        if inner.split("/")[-1] == "name":
-            continue  # a label, whatever command it quotes
-        job.needs |= inner.split("/")[0] == "needs"
-        job.always |= inner == "if" and bool(_ALWAYS.search(value.lower()))
-        job.result |= bool(_NEEDS_RESULT.search(value.lower()))
-        read_start(job, inner, value)
-        # A condition says whether something runs, not which range it scans.
-        if not re.search("(^|/)if$|^(rules|only)(/|$)", inner):
-            choice = _GIVES_UP.sub(" ", value)
-            job.decides |= bool(
-                _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
-            )
-        if inner.endswith("uses"):
-            job.checkout |= "/checkout@" in value
-            job.action |= "/gitleaks-action" in value
-        job.deep |= inner.endswith("/fetch-depth") and value == "0"
-        job.deep |= inner.endswith("/with") and bool(
-            re.search(r"""fetch-depth: *["']?0|^[*]""", value)
-        )
-        # What a job inherits is not followed, so it may well be the full depth.
-        job.deep |= "--unshallow" in value or inner in ("extends", "<<")
-        job.deep |= full_depth(inner, value)
-        run = _PRINTS.sub(" ", value)
-        if _GITLEAKS.search(run):
-            job.scans.append(run)
-    return jobs
-
-
-def full_depth(path: str, value: str) -> bool:
-    """A GitLab setting that clones the whole history, or an alias that may."""
-    if path == "variables/GIT_DEPTH":
-        return value == "0"
-    return path == "variables" and bool(
-        re.search(r"""GIT_DEPTH: *["']?0|^[*]""", value)
-    )
-
-
 def scan_secret_range(
     path: str, rows: list[Row], jobs: dict[str, Job], gitlab: bool, emit: Emit
 ) -> None:
-    on_push = gitlab or triggered_by(rows, "push")
-    deep = any(
-        full_depth(p, v)
-        or (p.split("/")[0] in ("before_script", "default") and "--unshallow" in v)
-        for _, p, v in rows
-    )
-    causes = set()
-    for job in jobs.values():
-        if not job.scans and not job.action:
-            continue
-        tree = [ln for ln in job.scans if _TREE_ONLY.search(ln)]
-        if job.scans and len(tree) == len(job.scans):
-            causes.add("it reads files and no commits")
-            continue
-        if (gitlab or job.checkout) and not (deep or job.deep):
-            causes.add("the checkout is shallow")
-        if any(map(_LAST_COMMIT.search, job.scans)):
-            causes.add("it reads only the last commit")
-        elif (
-            job.scans
-            and on_push
-            and not (job.decides or job.always_has_base())
-            and all(_RANGE.search(ln) for ln in job.scans if ln not in tree)
-        ):
-            causes.add("it has no full-history branch for a push with no base")
-    if causes:
+    if causes := secret_range_gaps(rows, jobs, gitlab):
         emit(
             path,
             "partial-secret-scan",
             "The gitleaks job does not cover the whole change:"
-            f" {'; '.join(sorted(causes))}. Scan base..HEAD on a full checkout,"
+            f" {'; '.join(causes)}. Scan base..HEAD on a full checkout,"
             " or everything with no base [core.md section 3]",
             "MEDIUM",
         )
-
-
-def triggered_by(rows: list[Row], event: str) -> bool:
-    rx = re.compile(f"(^|[^a-z_]){event}([^a-z_]|$)")
-    return any(
-        re.match("on(/[^/]*)?$", path) and rx.search(path[2:] + " " + value)
-        for _, path, value in rows
-    )
 
 
 def scan_pins(
