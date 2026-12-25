@@ -5,6 +5,96 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.24.0] - 2026-12-25
+
+### Added
+
+- Skip narrowed PR legs when pre-push already passed (#1617)
+- Gate each orchestrate train merge on the exact head (#1631)
+- Make the pre-push record cumulative across a branch's pushes (#1633)
+- Refuse a tiered merge without the full CI run (#1640)
+- Make tracks.sh the only writer of tracks.json (#1654)
+- Report the queue trend of a long tracks run (#1670)
+- Batch related small issues into one golem (#1677)
+- Cap concurrent pre-push suites per host (#1680)
+- Report a test selector pre-push and CI do not share (#1740)
+- Check the shape of hook entries and CI jobs (#1745)
+
+### CI/CD
+
+- Run the real pre-push test in CI and check its hook entry (#1711)
+
+### Changed
+
+- Split the awk attribute readers into a fragment (#1641)
+- Move the sizing suite's segmenter cases into a fragment (#1673)
+- Split tracks_plan.py and check issue authors (#1686)
+- Split the split-verify and test-attribute suites into fragments (#1687)
+- Split token-boundary cases out of 10-security.sh (#1694)
+- Split the pre-push wrapper suite into fragments (#1713)
+- Split the sizing-scanner suite into more fragments (#1732)
+- Split validate-plan-lens.sh into fragments (#1738)
+- Move okf-migrate's apply step into apply.py (#1763)
+- Remove the empty workflow-tool coverage fragment (#1765)
+- Split the two oversized OKF test files (#1767)
+- Split check-repo-baseline and bound its long-line scan (#1770)
+
+### Documentation
+
+- Say which rewritten push drops the pre-push record (#1672)
+- Trim CLAUDE.md, move test-run logs out of shared /tmp (#1423) (#1771)
+
+### Fixed
+
+- Keep bounded_run from announcing a KILLed watcher (#1632)
+- Read an item on the line that closes a multi-line attribute (#1628)
+- Delete the pre-push record with the merged branch (#1650)
+- Reject a tab-carrying file-list line in plan-lens (#1649)
+- Keep backslash paths and reject malformed size overrides (#1659)
+- End the CI wait on a PR that conflicts with its base (#1653)
+- Read the split tolerance and headroom floor like Python int() (#1663)
+- Read wrapped test attributes with unindented arguments (#1665)
+- Record each handoff R row in its own file (#1667)
+- Wait for a PR's CI run that has not registered yet (#1675)
+- Exclude cfg(all(test, ..)) modules from production LOC (#1678)
+- Stop moved inline tests masking a LOC loss in split-verify (#1681)
+- Require a left boundary before GitHub and Stripe token prefixes (#1689)
+- Keep a pre-push slot while a dead hook's suite runs (#1688)
+- Count merged-results pipelines in the GitLab CI wait (#1697)
+- Start the pre-push suite on every full-suite path (#1700)
+- Tie GitLab merged-results pipelines to the MR head in both waiters (#1704)
+- Never count merge-train pipelines in the GitLab CI wait (#1705)
+- Start the pre-push suite on a push that only deletes files (#1706)
+- Keep recipe scratch lists out of shared host /tmp (#1710)
+- Find a follow-up's source when it is bold or italic (#1695)
+- Do not read a relation phrase quoted as code (#1696) (#1720)
+- Resolve renames with braces, unit-test sizing.py (#1722)
+- Size top-level prose paths by their own budgets (#1731)
+- Keep a failure when the same test also skips (#1735)
+- Golem scripts on a bare repo or a vanished root (#1717)
+- Scan top-level agent, skill and CLAUDE.md paths (#1736)
+- Keep a concept where its index rule placed it (#1739)
+- Repoint every moved link on an index line (#1742)
+- Keep every link valid when move-concept moves a file (#1754)
+- Give OKF inputs one answer and keep CRLF endings (#1752)
+- Keep index links and order right in the OKF tools (#1760)
+- Check OKF bundles at every depth (#1766)
+- Fix five accepted findings in the hook and CI rules (#1759)
+- Run conform in the rendered CI and fix the patch-ID rule (#1769)
+- Add the 50-lint-parity shard so no leg nears its cap (#1773)
+
+### Miscellaneous
+
+- Pin tool versions once for the image and CI (#1721)
+
+### Testing
+
+- Pin the delays between mergeability reads (#1669)
+- Pin the awk attribute token limit after a dropped attribute (#1668)
+- Pin the glab stub's unset-lib branch and field-kind arms (#1693)
+- Unit-test both copies of the shared scanner engines (#1719)
+- Add pytest unit tests for the OKF tools (#1730)
+
 ## [0.23.0] - 2026-12-22
 
 ### Added
@@ -1311,6 +1401,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.24.0]: https://github.com/joshjhall/librarian/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/joshjhall/librarian/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/joshjhall/librarian/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/joshjhall/librarian/compare/v0.20.0...v0.21.0
