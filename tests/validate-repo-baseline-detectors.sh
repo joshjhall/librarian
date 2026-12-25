@@ -751,12 +751,10 @@ test_docs_gaps_are_named() {
 }
 
 test_input_contract() {
-    local impl cmd rc out want
+    local impl cmd rc out part lone="$WORKDIR/lone"
     printf 'diff --git a/x b/x\n' >"$WORKDIR/diff"
     command mkdir "$WORKDIR/notable"
-    command mkdir "$WORKDIR/norules"
-    command cp "$SK"/patterns.* "$SK"/ci*rules.* "$WORKDIR/notable/"
-    command cp "$SK"/patterns.* "$SK/baseline.tsv" "$WORKDIR/norules/"
+    command cp "$SK"/*.sh "$SK"/*.py "$WORKDIR/notable/"
     for impl in $IMPLS; do
         cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
         [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
@@ -769,13 +767,21 @@ test_input_contract() {
         out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/notable} "$WORKDIR/list" 2>&1)" || rc=$?
         assert_equals "1" "$rc" "$impl: a missing baseline.tsv fails loud"
         assert_contains "$out" "baseline.tsv is missing" "$impl: and says so"
-        rc=0
-        out="$(cd "$FX/bare" && ${cmd/"$SK"/$WORKDIR/norules} "$WORKDIR/list" 2>"$OUT/norules.err")" || rc=$?
-        assert_equals "1" "$rc" "$impl: a missing rules file fails loud"
-        assert_equals "" "$out" "$impl: before any row is printed"
-        want="ci-hook-rules.sh is missing beside it; refusing a partial scan"
-        [ "$impl" = sh ] || want=ci_hook_rules
-        assert_contains "$(command cat "$OUT/norules.err")" "$want" "$impl: and names it"
+        # Every sibling the scanner is split into, missing one at a time.
+        for part in "$SK"/*."$impl"; do
+            part="${part##*/}"
+            [ "$part" != "patterns.$impl" ] || continue
+            command rm -rf "$lone"
+            command mkdir "$lone"
+            command cp "$SK"/*.sh "$SK"/*.py "$SK/baseline.tsv" "$lone/"
+            command rm "$lone/$part"
+            rc=0
+            out="$(cd "$FX/bare" && ${cmd/"$SK"/$lone} "$WORKDIR/list" 2>"$OUT/lone.err")" || rc=$?
+            assert_equals "1" "$rc" "$impl: a missing $part fails loud"
+            assert_equals "" "$out" "$impl: before any row is printed"
+            [ "$impl" = py ] || part="$part is missing beside it; refusing a partial scan"
+            assert_contains "$(command cat "$OUT/lone.err")" "${part%.py}" "$impl: and names it"
+        done
     done
 }
 
@@ -903,7 +909,7 @@ run_test test_evidence_is_actionable "evidence names the file, tool and spec sec
 run_test test_selector_rows_name_both_sides "a selector row names both sides"
 run_test test_librarian_selector_is_silent "librarian's own selector yields no row"
 run_test test_docs_gaps_are_named "the docs row names exactly the missing commands"
-run_test test_input_contract "input contract: empty list, diff, missing table"
+run_test test_input_contract "input contract: empty list, diff, missing table or sibling"
 run_test test_runs_from_a_subdirectory "the scan starts at the git root"
 run_test test_git_failure_is_loud "a git failure is an error, not a clean scan"
 run_test test_crafted_line_is_quick "a crafted echo line cannot stall the scan"
