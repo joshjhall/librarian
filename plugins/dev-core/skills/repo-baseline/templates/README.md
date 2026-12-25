@@ -70,10 +70,19 @@ if they were. A complete file keeps its real extension.
   commit-msg runs conform; pre-push runs whole-tree checks and `bash tests/run.sh`.
 - **CI** calls the same entry points the hooks do: `bin/install-tools.sh`, then
   `just lint` (stage `lint`), `just test` (stage `test`), and gitleaks over the
-  change range (stage `security`), plus a `merge-gate` job on GitHub. Slices add
-  to `just lint`, `tests/run.sh`, and `bin/install-tools.sh` rather than adding
-  jobs, so one install step covers every tool and nothing runs twice. The
-  per-slice CI blocks in the slice docs are the **single-slice** form.
+  change range (stage `security`), plus a `merge-gate` job on GitHub. The `lint`
+  job also runs conform over the change's commits, so a commit made without the
+  hooks is still checked. It checks merge commits too, as the hook does: update a
+  branch by rebasing, because a `Merge branch …` message fails. Commits made in
+  the forge's UI or by a dependency bot need a conventional subject too. Pushes to
+  `main` on GitHub, and to a protected branch or tag on GitLab, are not checked
+  again. GitLab runs pipelines for merge requests, protected branches, and tags
+  only, so a feature branch gets its first pipeline, secret scan included, when
+  its MR opens. GitHub works the same way. For earlier detection turn on the
+  forge's secret push protection. Slices add to `just lint`, `tests/run.sh`, and
+  `bin/install-tools.sh` rather than adding jobs, so one install step covers every
+  tool and nothing runs twice. The per-slice CI blocks in the slice docs are the
+  **single-slice** form.
 - **`tests/run.sh`** reports each slice as `[ok]`, `[FAIL]`, `[SKIP]` (runner
   absent, exit 77), or `[none]` (no test files). With `CI=true` — set by both CI
   templates — a skip fails the run.

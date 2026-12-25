@@ -3,6 +3,18 @@
 # stage list IS the merge gate: require "Pipelines must succeed" on the project.
 stages: [lint, test, security]
 
+# Merge requests and the default branch, like the GitHub workflow, plus other
+# protected branches and tags. Without the first rule GitLab creates no MR
+# pipeline, and the lint and security jobs never see the MR's base commit. A
+# protected branch that is also an MR's source gets both pipelines on purpose: one
+# gates the branch, the other the merge.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_REF_PROTECTED == "true"
+    - if: $CI_COMMIT_TAG
+
 default:
   # Pinned tag, never :latest. Debian-based so bin/install-tools.sh has bash.
   image: debian:trixie-20261104-slim
@@ -26,8 +38,21 @@ variables:
 
 lint:
   stage: lint
+  variables:
+    GIT_DEPTH: 0 # conform reads the change's whole commit range
   script:
     - just lint
+    # A commit made without the hooks is caught here, in the MR pipeline. A
+    # protected branch or a tag is not checked again: it keeps GitLab's own merge
+    # commits, which conform rejects. A merged-results pipeline's HEAD is such a
+    # merge commit too, so the range then ends at the MR head.
+    - |
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        tip="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+        conform enforce --revision-range "$CI_MERGE_REQUEST_DIFF_BASE_SHA..$tip"
+      else
+        echo "commit messages: checked in merge request pipelines only"
+      fi
 
 test:
   stage: test

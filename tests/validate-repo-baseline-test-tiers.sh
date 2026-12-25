@@ -107,6 +107,16 @@ $CONTRACT_RULES
 EOF
     [[ "$rules" == *"#1277"* ]] ||
         command printf 'contract does not cross-reference #1277\n'
+    # #1601: --stable ignores whitespace, and commit-by-commit matching accepts a
+    # range that dropped or reordered commits. Joined lines, so a reflow is free.
+    local flat
+    flat="$(command printf '%s' "$rules" | command tr -s '\n ' '  ')"
+    [[ "$flat" == *'`git patch-id --verbatim` values in the same order'* ]] ||
+        command printf 'patch-identical rule does not compare --verbatim IDs in order\n'
+    [[ "$flat" == *'the whole pushed range matches **one** already-tested range'* ]] ||
+        command printf 'patch-identical rule does not match the whole range to one tested range\n'
+    [[ "$flat" == *'no patch ID, such as a merge, never qualifies'* ]] ||
+        command printf 'patch-identical rule does not disqualify a range holding a merge\n'
     # AC: the Rust selector stays PROVISIONAL until its slice (#1214) exists.
     local chunk rust=""
     while IFS= read -r chunk; do
@@ -333,6 +343,19 @@ test_fixture_contract_rule_missing_fires() {
         "A dropped contract rule is reported"
 }
 
+test_fixture_patch_id_rule_weakened_fires() {
+    local f="$WORKDIR/tiers-patch-id.md"
+    command sed 's/`git patch-id --verbatim`/`git patch-id --stable`/' "$TIERS" >"$f"
+    assert_contains "$(tiers_problems "$f")" "does not compare --verbatim IDs in order" \
+        "A rule that compares whitespace-blind --stable IDs is reported"
+    command sed 's/\*\*one\*\* already-tested range/already-tested ranges/' "$TIERS" >"$f"
+    assert_contains "$(tiers_problems "$f")" "does not match the whole range to one tested range" \
+        "A rule that pools IDs from several tested ranges is reported"
+    command sed 's/never qualifies\./may qualify./' "$TIERS" >"$f"
+    assert_contains "$(tiers_problems "$f")" "does not disqualify a range holding a merge" \
+        "A rule that lets a merge-holding range skip is reported"
+}
+
 test_fixture_contract_without_1277_fires() {
     local f="$WORKDIR/tiers-1277.md"
     command sed 's/#1277/#0000/g' "$TIERS" >"$f"
@@ -465,6 +488,7 @@ run_test test_core_points_at_tiers "core.md points at the tiers and carries the 
 run_test test_deleted_path_gap_is_open "The deleted-path fallback is an open gap citing #1296"
 run_test test_fixture_tier_row_missing_fires "Fixture: a missing tier row is reported"
 run_test test_fixture_contract_rule_missing_fires "Fixture: a missing contract rule is reported"
+run_test test_fixture_patch_id_rule_weakened_fires "Fixture: a weakened patch-identical rule is reported"
 run_test test_fixture_contract_without_1277_fires "Fixture: a missing #1277 cross-reference is reported"
 run_test test_fixture_slice_without_selector_fires "Fixture: a misplaced selector is reported"
 run_test test_fixture_fenced_heading_does_not_open_section "Fixture: a fenced heading opens no section"

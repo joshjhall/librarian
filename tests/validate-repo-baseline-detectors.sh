@@ -72,7 +72,7 @@ fixture other-runner-husky "missing-hook-config lefthook.yml HIGH
 missing-ci-check $CI MEDIUM"
 command mkdir .husky
 command mv lefthook.yml .husky/pre-commit
-without conform bin/install-tools.sh
+without conform "$CI" bin/install-tools.sh
 
 fixture crlf ""
 for f in lefthook.yml justfile "$CI"; do

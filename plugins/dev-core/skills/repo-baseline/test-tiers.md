@@ -53,9 +53,15 @@ The selector is where repos get tiering wrong, so its guarantees are fixed:
 - **An override forces the full suite.** An MR/PR label, `ci::full-tests` on
   both forges, at the MR gate, and an environment variable at pre-push, each
   select everything.
-- **A patch-identical rebase may skip, and records it.** When every pushed
-  commit's `git patch-id --stable` matches a commit already tested, pre-push may
-  skip the tests; it prints the skip, and still runs the lints.
+- **A patch-identical rebase may skip, and records it.** When the whole pushed
+  range matches **one** already-tested range, with the same
+  `git patch-id --verbatim` values in the same order, pre-push may skip the
+  tests; it prints the skip, and still runs the lints. Use `--verbatim` (git
+  2.39+), never `--stable`: `--stable` ignores whitespace, so a change to Python
+  or YAML indentation counts as already tested. Compare the range, not each
+  commit: a rebase that drops or reorders commits matches commit by commit, yet
+  builds a tree nobody tested. A range holding a commit with no patch ID, such as
+  a merge, never qualifies.
 - **A red default branch blocks merges.** Once the MR gate runs a subset, the
   post-merge full run is the coverage guarantee — so a red default branch must
   block further merges until it is green again, or a defect the subset missed
