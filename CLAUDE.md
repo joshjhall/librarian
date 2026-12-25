@@ -40,7 +40,7 @@ docs/verification/                # evidence for issues that can't be fully
 containers/                       # pinned submodule — builds the devcontainer only
 ```
 
-Each plugin has `.claude-plugin/plugin.json` (name/version/description) and
+Each plugin has `plugins/<name>/.claude-plugin/plugin.json` (name/version/description) and
 auto-discovered `skills/` and `agents/` directories.
 
 **Agent files MUST be flat: `agents/<name>.md`.** Claude Code discovers plugin
@@ -55,11 +55,11 @@ always sanity-check packaging with `claude plugin marketplace add <path>` +
 `claude plugin details <name>@librarian` (manifest validation does not exercise
 component discovery).
 
-**Bundled hooks need `hooks/hooks.json`.** A hook script dropped in
-`hooks/<name>.sh` is NOT registered on its own — `claude plugin details` shows
+**Bundled hooks need `plugins/<name>/hooks/hooks.json`.** A hook script dropped in
+`plugins/<name>/hooks/<script>.sh` is NOT registered on its own — `claude plugin details` shows
 `Hooks (0)` and installing the plugin wires up nothing. The plugin must ship
-`hooks/hooks.json` mapping the event (e.g. `Notification`) to a `command` that
-invokes the script via `${CLAUDE_PLUGIN_ROOT}/hooks/<name>.sh`. After adding or
+`plugins/<name>/hooks/hooks.json` mapping the event (e.g. `Notification`) to a `command` that
+invokes the script via `${CLAUDE_PLUGIN_ROOT}/hooks/<script>.sh`. After adding or
 changing it, re-verify with `claude plugin details <name>@librarian` showing
 `Hooks (N)` — same discovery gotcha as the flat-agents rule above.
 
@@ -95,14 +95,14 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   spelling has two independent reasons to fail). The operative property is
   evaluability, **not** the presence of a `$`: an inline-assigned variable is
   fine, while a command substitution is not.
-  **This is many recipes, not one.** `golem/SKILL.md` § Phase C was merely the
+  **This is many recipes, not one.** `plugins/workflow/skills/golem/SKILL.md` § Phase C was merely the
   first found: Phase C delegates to `/workflow:next-issue`, which chains
   `/workflow:ship-issue` in-turn at L3–L4, so **every** recipe those two skills
   execute runs worktree-isolated too. The boundary is isolation, not cwd — a
   detached tmux/container golem sets its cwd at launch and is **not** affected.
   The measured spelling matrix, the boundary condition, and the two safe
   rewriting patterns live in **one** companion,
-  `next-issue/worktree-safe-recipes.md`; read it before adding or editing a
+  `plugins/workflow/skills/next-issue/worktree-safe-recipes.md`; read it before adding or editing a
   recipe in `next-issue/`, `ship-issue/`, or `golem/`, and do not re-derive the
   rule from memory. `tests/lint-worktree-recipes.sh` (run by `tests/run-all.sh`,
   so it gates CI and pre-push) enforces it.
@@ -131,7 +131,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   because it is **silent**: the pattern stops matching, the scanner emits zero
   rows, and the scan still exits 0, so macOS sees a clean report of nothing.
   Prefer a pure-bash parse over `sed` for simple formats (`read_yaml_list` in
-  `ship-issue/pre-review-gates.sh` is the worked example); mark a deliberate
+  `plugins/workflow/skills/ship-issue/pre-review-gates.sh` is the worked example); mark a deliberate
   exception `# lint-allow-gnu-regex: <reason>`.
   (4) No **GNU-only `env --unset=VAR`** (#932): BSD `env` has no long options at
   all — it reads `--unset=VAR` as `-u` with the operand `nset=VAR` and dies
@@ -264,8 +264,8 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   moved.
 
 - **The two biggest `workflow.js` harnesses are GENERATED — edit the fragment,
-  never the artifact** (#806). `ship-issue/workflow.js` and
-  `codebase-audit/workflow.js` are the byte concatenation of the ordered
+  never the artifact** (#806). `plugins/workflow/skills/ship-issue/workflow.js` and
+  `plugins/review-audit/skills/codebase-audit/workflow.js` are the byte concatenation of the ordered
   fragments in their `workflow.src/` sibling directory. After editing any
   fragment run `just gen-workflow-js`; `tests/lint-workflow-js-generated.sh`
   (run by `tests/run-all.sh`, so it gates CI and pre-push) fails the tree while
@@ -289,14 +289,14 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   production-LOC budget. Measured 2026-08-25: ship-issue 916 and codebase-audit
   803 are over it; orchestrate 797 and code-reviewer 670 are over `warn` only,
   and rebase-agent 331 / ci-fixer 310 are well under. Re-measure with
-  `ship-issue/plan-lens.sh` before enrolling another. Note the `@generated`
+  `plugins/workflow/skills/ship-issue/plan-lens.sh` before enrolling another. Note the `@generated`
   banner does **not** silence the size row (verified) — this convention is
   justified by editing ergonomics, not by quieting the lens.
 
 - **`ship-issue`'s review step runs the Workflow harness — it is not optional,
   and it overrides a general "don't use workflows" default.** `ci-review-protocol.md`
   step (c) and `pre-ship-validation.md` check #6 both say to invoke the **Workflow
-  tool** with `ship-issue/workflow.js`. That harness fans five review dimensions
+  tool** with `plugins/workflow/skills/ship-issue/workflow.js`. That harness fans five review dimensions
   out as one parallel barrier under a shared budget, then runs a fresh judge whose
   ordered rule list computes blocking-vs-deferrable. A hand-rolled substitute —
   one general-purpose subagent per cycle — is not a cheaper version of it; it is a
@@ -359,7 +359,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   so it gates CI and pre-push) budgets every `plugins/**/*.md` by file type.
   Three rules to know:
   (1) **One threshold table.** The budgets are
-  `check-decomposition/thresholds.yml`'s `bloat_thresholds` — the same table the
+  `plugins/review-audit/skills/check-decomposition/thresholds.yml`'s `bloat_thresholds` — the same table the
   audit lens, the review lens, and index health read. The gate **parses** it; it
   keeps no copy. Never hardcode a prose threshold in a consumer, for the reason
   stated in that file: two tables over the same files that must agree is exactly
@@ -425,7 +425,7 @@ so you could read another golem's run as your own (#1714).
 
 No `bash` prefix, on purpose (#1247): a worktree-isolated golem session refuses
 `bash <script>` followed by a `$?` read, and the bare executable keeps both the
-log and the code (`next-issue/worktree-safe-recipes.md`).
+log and the code (`plugins/workflow/skills/next-issue/worktree-safe-recipes.md`).
 
 The runner mirrors its failure verdict — banner plus the names of the failed
 stages — to **stderr**, which a stdout-only pipe cannot swallow, so a piped run
