@@ -581,7 +581,7 @@ repeat() { # text count
 # read it then must take a long run of path characters or of a word in one pass.
 test_long_line_is_quick() {
     local impl cmd rc out how count line n=0 d
-    for how in '"$(' '$(a)' a / .sh 'diff ' 'full '; do
+    for how in '"$(' '$(a)' a / .sh 'diff ' 'full ' 'labels '; do
         n=$((n + 1))
         count=40000
         case "$how" in *'$('*) ;; *) count=$((800000 / ${#how})) ;; esac

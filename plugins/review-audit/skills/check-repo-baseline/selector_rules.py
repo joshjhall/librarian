@@ -60,6 +60,12 @@ class Side:
     ) -> None:
         self.config, self.lint = config, lint
         self.tracked = [p for p in tracked if _PLAIN_PATH.match(p)]
+        # Indexed once: the scanned repo picks both how many scripts a line names and
+        # how many files there are.
+        self.known = set(self.tracked)
+        self.named: dict[str, list[str]] = {}
+        for p in self.tracked:
+            self.named.setdefault(p.rsplit("/", 1)[-1], []).append(p)
         self.lines = self.selecting(text)
         names = self.programs(text)
         self.files = [
@@ -94,9 +100,8 @@ class Side:
                 name = name.split("/", 1)[1]
             base = name.rsplit("/", 1)[-1]
             exact = [name, name.split("/", 1)[-1]] if ".." not in name else []
-            hits = [p for p in exact if p in self.tracked][:1]
-            hits = hits or [p for p in self.tracked if p.rsplit("/", 1)[-1] == base]
-            found.update(hits or ["?" + base])
+            hits = [p for p in exact if p in self.known][:1]
+            found.update(hits or self.named.get(base) or ["?" + base])
         return found
 
     def falls_back(self) -> bool:
