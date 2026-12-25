@@ -159,6 +159,20 @@ echo 'took:' "it's $(ruff check $(git ls-files |
 EOF
 printf '      - run: bash bin/checks.sh\n' >>"$CI"
 
+# A `$(` left open runs the next words, whatever text comes before it. Each line
+# holds the one form that a single branch of the first-open rule reads, and the only
+# run of its tool (#1607).
+fixture ci-check-in-open-substitution ""
+without '(typos|dprint|taplo|rumdl|actionlint)' bin/install-tools.sh justfile
+command cat >bin/checks.sh <<'EOF'
+echo (a $(typos |
+echo "a (b" $(dprint check |
+echo "a (b $(taplo fmt |
+echo "cost $" $(rumdl check . |
+echo $HOME: $(actionlint |
+EOF
+printf '      - run: bash bin/checks.sh\n' >>"$CI"
+
 # A script outside the repo is not read, so it cannot vouch for a tool. It leaves
 # the answer uncertain, as does a chain deeper than the scan follows.
 fixture ci-script-outside-repo "missing-baseline-tool lefthook.yml MEDIUM"
@@ -558,6 +572,63 @@ test_crafted_line_is_quick() {
     done
 }
 
+repeat() { # text count
+    command awk -v s="$1" -v n="$2" 'BEGIN { while (i++ < n) printf "%s", s }'
+}
+
+# So must a long line of substitutions, which took time with the square of its length
+# or worse (#1607). It is left as it is, and the scan says so once.
+test_long_line_is_quick() {
+    local impl cmd rc out how line n=0 d
+    for how in '"$(' '$(a)'; do
+        n=$((n + 1))
+        d="$WORKDIR/long$n"
+        command cp -R "$FX/ci-check-data-only" "$d"
+        line="echo $(repeat "$how" 40000)"
+        # Twice, so that a warning for each would show.
+        printf '%s\n%s\n' "$line" "$line" >>"$d/bin/versions.sh"
+        for impl in $IMPLS; do
+            cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+            [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+            rc=0
+            out="$(cd "$d" && bounded_run 30 $cmd "$WORKDIR/list" 2>"$OUT/long.err")" || rc=$?
+            assert_equals "0" "$rc" "$impl: 40000 of $how are scanned in time (124 is a timeout)"
+            assert_equals "$(command cat "$OUT/ci-check-data-only.$impl.raw")" "${out//"$d"/$FX/ci-check-data-only}" \
+                "$impl: and change no row"
+            assert_equals "Warning: patterns.$impl: an echo or printf line is over 2000 bytes; its text is read as commands" \
+                "$(command cat "$OUT/long.err")" "$impl: and the shortcut is reported once"
+        done
+    done
+}
+
+# Both runtimes count bytes: a printed tool name is dropped from a line of 2000 and
+# read as a run in one of 2001, so the CI gap goes away.
+test_long_line_limit_is_in_bytes() {
+    local impl cmd out fill size count d="$WORKDIR/limit"
+    command cp -R "$FX/ci-check-data-only" "$d"
+    command cp "$d/bin/versions.sh" "$WORKDIR/versions.sh"
+    for fill in x é; do
+        count=1980
+        [ "$fill" = x ] || count=990
+        for size in 2000 2001; do
+            # 5 for `echo `, 1980 of fill, 7 for ` typos `, and the rest in `a`.
+            printf 'echo %s%s typos \n' "$(repeat a $((size - 1992)))" "$(repeat "$fill" "$count")" >"$WORKDIR/line"
+            assert_equals "$((size + 1))" "$(($(command wc -c <"$WORKDIR/line")))" "the $fill line has $size bytes"
+            command cat "$WORKDIR/versions.sh" "$WORKDIR/line" >"$d/bin/versions.sh"
+            for impl in $IMPLS; do
+                cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+                [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+                out="$(cd "$d" && $cmd "$WORKDIR/list" 2>/dev/null)"
+                if [ "$size" = 2000 ]; then
+                    assert_contains "$out" "missing-ci-check" "$impl: $size bytes of $fill are still a message"
+                else
+                    assert_equals "" "$out" "$impl: $size bytes of $fill are read as commands"
+                fi
+            done
+        done
+    done
+}
+
 # A workflow's name is the scanned repo's to choose, and it can reach the file
 # column. It must not be able to write a row of its own.
 test_hostile_ci_name() {
@@ -631,6 +702,8 @@ run_test test_input_contract "input contract: empty list, diff, missing table or
 run_test test_runs_from_a_subdirectory "the scan starts at the git root"
 run_test test_git_failure_is_loud "a git failure is an error, not a clean scan"
 run_test test_crafted_line_is_quick "a crafted echo line cannot stall the scan"
+run_test test_long_line_is_quick "a long line of substitutions cannot stall the scan"
+run_test test_long_line_limit_is_in_bytes "both runtimes stop reading a message at the same byte"
 run_test test_hostile_ci_name "a hostile workflow name cannot forge a row"
 run_test test_table_matches_core "baseline.tsv agrees with core.md"
 run_test test_table_matches_slices "baseline.tsv agrees with the language slices"

@@ -98,3 +98,35 @@ def test_refs_are_what_a_line_runs(line, expected):
 )
 def test_spoken_keeps_only_what_runs(line, left):
     assert text.spoken(line) == left
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "echo (a $(typos |",
+        'echo "a (b" $(typos |',
+        'echo "a (b $(typos |',
+        'echo "cost $" $(typos |',
+        "echo $HOME: $(typos |",
+    ],
+)
+def test_text_after_an_open_substitution_runs(line):
+    assert text.spoken(line) == "typos |"
+
+
+@pytest.mark.parametrize("fill", ["x", "é"])
+def test_a_long_message_is_left_whole_and_reported_once(fill, capsys, monkeypatch):
+    monkeypatch.setattr(text, "_told", set())
+    room = text.MAX_MESSAGE - len("echo ")
+    fits = "echo " + fill * (room // len(fill.encode()))
+    long = fits + "yy"
+    assert text.spoken(fits) == ""
+    assert capsys.readouterr().err == ""
+    assert [text.spoken(long), text.spoken(long)] == [long, long]
+    assert capsys.readouterr().err.count("over 2000 bytes") == 1
+
+
+def test_a_long_line_that_prints_nothing_is_not_reported(capsys):
+    line = "typos " + "x" * text.MAX_MESSAGE
+    assert text.spoken(line) == line
+    assert capsys.readouterr().err == ""

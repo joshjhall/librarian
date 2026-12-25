@@ -7,6 +7,7 @@ patterns.sh, under the same names.
 from __future__ import annotations
 
 import re
+import sys
 
 TEST_ENTRIES = (
     "tests/run.sh tests/run-all.sh tests/run_all.sh"
@@ -105,6 +106,7 @@ _RECIPE_REF = re.compile(
 # A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
 # Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
 _SPEAK = r"^[ \t]*@?(?:command +)?(?:echo|printf) "
+_SPEAKS = re.compile(_SPEAK)
 _MESSAGE = re.compile(_SPEAK + r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*')*""")
 # The shell runs a `$(...)` inside a message unless single quotes or a backslash
 # protect it, so the text before one must be whole strings, then at most one open
@@ -139,9 +141,32 @@ def refs(lines: list[str]) -> set[tuple[str, str]]:
     return found
 
 
+# Bytes of a printed line that `spoken` rewrites. The rewriting takes time with the
+# square of the line or worse, and the scanned repo writes the line.
+MAX_MESSAGE = 2000
+_told: set[str] = set()
+
+
+def _too_long(line: str) -> bool:
+    """LINE is over MAX_MESSAGE in bytes, the unit the bash twin counts in."""
+    if len(line) * 4 <= MAX_MESSAGE:
+        return False
+    if len(line.encode("utf-8", "replace")) <= MAX_MESSAGE:
+        return False
+    if not _told:
+        _told.add("long")
+        sys.stderr.write(
+            f"Warning: patterns.py: an echo or printf line is over {MAX_MESSAGE}"
+            " bytes; its text is read as commands\n"
+        )
+    return True
+
+
 def spoken(line: str) -> str:
-    """LINE without the text it only prints; what that text feeds is kept."""
-    if not _MESSAGE.match(line):
+    """LINE without the text it only prints; what that text feeds is kept. A line that
+    is too long stays whole, so a tool it only names may count as run, but no tool it
+    runs is reported as missing."""
+    if not _SPEAKS.match(line) or _too_long(line):
         return line
     # Innermost first, blank each plain pair of parentheses, so that the `)` that
     # ends a substitution is the next one, and move each substitution to the end

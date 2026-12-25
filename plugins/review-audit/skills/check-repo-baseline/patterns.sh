@@ -341,6 +341,24 @@ BEFORE="(^[ $TAB]*@?[a-z]+ $MESSAGE_ARGS(\"([^\"\\\\]|\\\\.)*)?([\$][(][^()]*)*)
 IN_QUOTES='([$]*(\\.|[^"\\$(])|[(])*'
 TO_FIRST_OPEN="^[ $TAB]*@?[a-z]+ ([\$]*(>&|&>|\\\\.|[^\"'|;&\\\\\$(]|\"${IN_QUOTES}[\$]*\"|'[^']*')|[(])*(\"${IN_QUOTES})?[\$]*[\$][(]"
 
+# Bytes of a printed line that `spoken` rewrites. The rewriting takes time with the
+# square of the line or worse, and the scanned repo writes the line. A longer line
+# stays whole, so a tool it only names may count as run, but no tool it runs is
+# reported as missing.
+MAX_MESSAGE=2000
+MARK="$(printf '\001')"
+LONG_TOLD=0
+
+warn_long() { # text; once per scan, so not from a subshell
+    [ "$LONG_TOLD" -eq 0 ] || return 0
+    if printf '%s\n' "$1" | command awk -v rx="$MESSAGE" -v max="$MAX_MESSAGE" '
+        length($0) > max && $0 ~ rx { found = 1 }
+        END { exit (found ? 0 : 1) }'; then
+        LONG_TOLD=1
+        echo "Warning: patterns.sh: an echo or printf line is over $MAX_MESSAGE bytes; its text is read as commands" >&2
+    fi
+}
+
 spoken() { # stdin minus the text it only prints; what that text feeds is kept
     # The shell runs a `$(...)` inside a message unless single quotes or a
     # backslash protect it. Innermost first, each plain pair of parentheses is
@@ -349,7 +367,10 @@ spoken() { # stdin minus the text it only prints; what that text feeds is kept
     # continues on the next line, so the rest of this one runs. Backticks stay
     # text: in a message they are nearly always markdown (run `just lint`).
     # A quote left at the front never closed on its line, so it is all message.
-    command sed -E -e "/$MESSAGE/!b" \
+    # sed cannot count that far portably, so awk marks the lines it must leave alone.
+    command awk -v rx="$MESSAGE" -v max="$MAX_MESSAGE" -v mark="$MARK" '
+        length($0) > max && $0 ~ rx { $0 = mark $0 }
+        { print }' | command sed -E -e "s/^$MARK//" -e 't' -e "/$MESSAGE/!b" \
         -e ':sub' -e 's/([^$])[(]([^()]*)[)]/\1 \2 /g' -e 'tsub' \
         -e "s/$BEFORE([^()]*)[)](.*)\$/\\1\\8;\\7/" -e 'tsub' \
         -e "s/$TO_FIRST_OPEN//" -e 't' \
@@ -374,6 +395,7 @@ expand() {
         done <<EOF
 $(refs "$frontier" | command sort -u)
 EOF
+        warn_long "$new"
         frontier="$(printf '%s\n' "$new" | spoken)"
         out="$out$NL$frontier"
     done
