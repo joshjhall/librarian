@@ -201,9 +201,13 @@ _ATTR = re.compile(r"/(skip|only|glob|files|file_types|stage_fixed)(/|$)")
 _INDIRECT = re.compile(
     r"(^|[ ;&|({!])(just|make|command +-v|which|type|hash)( +-[^ ;&|]*)* +[^ ;&|]+"
 )
-# A runner that finds or fetches the tool, so the host need not have it.
+# A runner that finds or fetches the tool, so the host need not have it. The flags
+# named here take the next word as their value; no value starts with a dash.
 _FETCHED = re.compile(
-    r"(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)( +-[^ ;&|]*)* +[^ ;&|]+"
+    r"(^|[ ;&|({!])(uvx|npx|bunx|pipx run|uv run|poetry run)"
+    r"( +(-[pwcCP]|--(from|with|with-editable|with-requirements|package|python|spec"
+    r"|pip-args|extra|group|only-group|directory|project|env-file|index|default-index"
+    r"|index-url|workspace)) +[^- ;&|][^ ;&|]*| +-[^ ;&|]*)* +[^ ;&|]+"
 )
 _PROBE = re.compile(
     r"(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) +[\"']?[A-Za-z0-9_./-]+"
@@ -221,6 +225,8 @@ _SCRIPT = re.compile(
     r"|(^|[^A-Za-z0-9_-])(command +-v|which|type|hash))"
     r""" +["']?([.]/)?([A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs))(?![A-Za-z0-9_./-])"""
 )
+_SUBSTITUTION = re.compile("[$][(][^()]*[)]|`[^`]*`")
+_WORD = re.compile(""""[^" ]*[;&|][^" ]*"|'[^' ]*[;&|][^' ]*'""")
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
 STAGES = "pre-commit commit-msg pre-push".split()
@@ -278,6 +284,18 @@ def invokes(line: str, pattern: str) -> bool:
     return bool(re.search(f"(^|[ ;&|({{])({pattern})([@ ;&|)]|$)", line))
 
 
+def commands(line: str) -> list[str]:
+    """The commands of LINE, with no message or redirect. A separator in a quoted
+    word parts nothing. A quoted text with a space may be a command, so it stays, and a
+    `$(...)` moves to the end as commands of its own."""
+    line = _REDIRECT.sub("", _PRINTS.sub(" ", line))
+    line = _WORD.sub("x", line)  # first, so a quoted paren cannot hide a `$(...)`
+    while m := _SUBSTITUTION.search(line):
+        line = f"{line[: m.start()]}x{line[m.end() :]};{m.group(0)[1:-1]}"
+    line = _WORD.sub("x", line)
+    return re.split("[;&|]+", line)
+
+
 def scan_entries(inp: Inputs, emit: Emit) -> None:
     rows = [(n, _NAMED.sub(r"\1=", path), v) for n, path, v in flatten(inp.hooks)]
     attrs = attributes(rows)
@@ -302,7 +320,7 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
         ]
         keys = {key for _, _, key, _ in mine}
         guarded = any(
-            _GUARD.search(value)
+            _GUARD.search(_PRINTS.sub(" ", value))
             for value in entry.run + [v for _, _, k, v in mine if k in ("skip", "only")]
         )
         own_list = any(map(_OWN_LIST.search, entry.run))
@@ -323,8 +341,11 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
                 note(unscoped, tool)
             if tool.staged and not (own_list or files):
                 note(whole, tool)
+            # One command at a time: a check beside a rewrite does not excuse it.
             fixes = tool.fix and any(
-                re.search(tool.fix, ln) and not _CHECK_ONLY.search(ln) for ln in lines
+                re.search(tool.fix, part) and not _CHECK_ONLY.search(part)
+                for ln in lines
+                for part in commands(ln)
             )
             if fixes and not restage:
                 note(unstaged, tool)
@@ -490,8 +511,19 @@ _GATE_NAME = re.compile(
     "|required-checks)([^a-z]|$)"
 )
 # A job for change requests has a base; one for every other event has none.
-_REQUEST = re.compile("(pull|merge)_request")
-_NO_REQUEST = re.compile("!= *[\"']?(pull|merge)_request")
+_REQUEST = re.compile("(pull|merge)_request|merge_group|CI_MERGE_REQUEST_")
+# A term that also holds with no request: `!= x`, `== null` and what GitHub takes for
+# null, a negation, or a push named beside the request. `!= null` asks for one.
+_NO_REQUEST = re.compile(
+    """!= *([^n"' ]|n[^u]|["'][^"'])|== *(null|false|0([^0-9]|$)|""|'')"""
+    """|(null|false|""|''|(^|[^0-9])0) *==|<"""
+    "|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)"
+)
+_GROUP = re.compile("[(][^()]*[)]")
+_ONLY_REF = re.compile("^only(/refs)?(/[0-9]+)?$")
+_FLOW_IF = re.compile(r"""(^|[^a-z_])if: *("([^"\\]|\\.)*"|'[^']*'|[^,]*)""")
+_FLOW_REFS = re.compile(r"refs: *(\[[^]]*|[^,}]*)")
+_NEVER = re.compile("""when: *["']?never""")
 # Matched in lower case: GitHub reads function names in any.
 _NEEDS_RESULT = re.compile(r"needs[^ ]*result|tojson *[(] *needs *[)]")
 _ALWAYS = re.compile(r"always *[(] *[)]")
@@ -521,6 +553,61 @@ class Job:
     decides: bool = False
     action: bool = False
     scans: list[str] = field(default_factory=list)
+    # each way to start it -> its condition; `never` holds the ways that do not
+    starts: dict[str, str] = field(default_factory=dict)
+    never: set[str] = field(default_factory=set)
+
+    def start(self, way: str, text: str) -> None:
+        self.starts[way] = _cut(f"{self.starts.get(way, '')} {text}", MAX_LINE)
+
+    def always_has_base(self) -> bool:
+        """Only change requests start the job, whichever way it starts."""
+        ways = [text for way, text in self.starts.items() if way not in self.never]
+        return bool(ways) and all(map(only_requests, ways))
+
+
+def only_requests(text: str) -> bool:
+    """TEXT, a condition, holds for a change request only: each alternative asks for
+    one, whether `||` or the `|` of a pattern parts them. Groups are replaced by their
+    own answer, the innermost first."""
+
+    def asks(part: str) -> bool:
+        return all(
+            any(_REQUEST.search(t) and not _NO_REQUEST.search(t) for t in alt)
+            for alt in (either.split("&&") for either in re.split("[|]+", part))
+        )
+
+    while m := _GROUP.search(text):
+        answer = " pull_request " if asks(m.group(0)[1:-1]) else " other "
+        text = text[: m.start()] + answer + text[m.end() :]
+    return asks(text)
+
+
+def read_start(job: Job, inner: str, value: str) -> None:
+    """Note a GitHub `if`, a GitLab `rules` item or an `only` ref."""
+    parts = inner.split("/")
+    if inner == "if":
+        job.start(inner, value)
+    elif _ONLY_REF.match(inner):
+        if value[:1] == "{":
+            value = m.group(1) if (m := _FLOW_REFS.search(value)) else ""
+        refs = re.split("[][,\"' ]+", value) if value[:1] == "[" else [value]
+        for ref in filter(None, refs):
+            job.start("only " + ref, ref)
+    elif parts[0] == "rules" and value[:1] not in ("*", "!"):  # not an alias
+        if len(parts) < 3:  # a flow map, or a flow list of them
+            items = re.split("[}] *, *[{]", value) if "{" in value else []
+            for index, item in enumerate(items):
+                asked = _FLOW_IF.search(item)
+                text = asked.group(0).replace("\\", "") if asked else ""
+                job.start(f"{inner} {index}", text)
+                if _NEVER.search(item):
+                    job.never.add(f"{inner} {index}")
+            return
+        way = "/".join(parts[:2])
+        job.start(way, value if parts[2] == "if" else "")
+        if parts[2] == "when" and value == "never":
+            job.never.add(way)
 
 
 def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
@@ -542,13 +629,12 @@ def read_jobs(rows: list[Row], gitlab: bool) -> dict[str, Job]:
         job.needs |= inner.split("/")[0] == "needs"
         job.always |= inner == "if" and bool(_ALWAYS.search(value.lower()))
         job.result |= bool(_NEEDS_RESULT.search(value.lower()))
-        choice = _GIVES_UP.sub(" ", value)
-        job.decides |= bool(
-            _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
-        )
-        if inner == "if" or inner.split("/")[0] in ("rules", "only"):
+        read_start(job, inner, value)
+        # A condition says whether something runs, not which range it scans.
+        if not re.search("(^|/)if$|^(rules|only)(/|$)", inner):
+            choice = _GIVES_UP.sub(" ", value)
             job.decides |= bool(
-                _REQUEST.search(value) and not _NO_REQUEST.search(value)
+                _DECIDES.search(choice) and _RANGE_WORD.search(choice.lower())
             )
         if inner.endswith("uses"):
             job.checkout |= "/checkout@" in value
@@ -599,7 +685,7 @@ def scan_secret_range(
         elif (
             job.scans
             and on_push
-            and not job.decides
+            and not (job.decides or job.always_has_base())
             and all(_RANGE.search(ln) for ln in job.scans if ln not in tree)
         ):
             causes.add("it has no full-history branch for a push with no base")

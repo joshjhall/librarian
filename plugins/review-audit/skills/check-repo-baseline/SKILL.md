@@ -92,8 +92,19 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - a tool with no checked row in `baseline.tsv`. The guard, scoping and version
   rules read only the tools that table names
 - whether the host has the runner (`uvx`, `npx`) that a hook entry calls
+- the tool behind a runner flag the scan does not know to take a value. It knows the
+  common ones (`--from`, `--with`, `-p`); after another, a fetched tool may be
+  reported as unguarded
 - which tool a skip guard probes. A guard may test the runner or a wrapper, so any
   probe on the entry or its stage counts, even one for another tool
+- whether a condition also holds with no pull or merge request, beyond a negation or
+  a comparison with null, false, zero or an empty string, or in the part of a condition
+  past its first 2000 characters. Such a job counts as one that always has a base commit
+- a base commit that a GitLab rule sets through its own `variables`, or a job that
+  `only: variables` limits to merge requests. Each is reported as having no base on a
+  push
+- what an aliased or `!reference` item in a job's `rules` starts. It is left out, so
+  the other items decide whether the job always has a base commit
 - whether CI text that names security is a scan. The word alone satisfies the rule,
   as a job name or as a label, a path filter or an environment
 - whether CI installs each tool it runs. An image or a script may bring it

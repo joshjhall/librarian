@@ -89,6 +89,31 @@ for how in bunx 'pipx run' 'poetry run'; do
     hook shfmt "s/run: shfmt/run: $how shfmt/"
 done
 
+# Neither is the value of a runner's flag.
+n=0
+for how in 'uvx --from shfmt' 'uv run --with shfmt' 'npx -p shfmt'; do
+    n=$((n + 1))
+    fixture "guard-not-owed-flag-value-$n" ""
+    unguard shfmt
+    hook shfmt "s/run: shfmt/run: $how shfmt/"
+done
+
+# Every flag that takes a value, so neither runtime's list can lose one.
+fixture guard-not-owed-every-flag ""
+unguard shfmt
+hook shfmt 's/run: shfmt/run: uvx -p a -w a -c a -C a -P a --from a --with a --with-editable a --with-requirements a --package a --python a --spec a --pip-args a --extra a --group a --only-group a --directory a --project a --env-file a --index a --default-index a --index-url a --workspace a shfmt/'
+
+fixture guard-owed-after-a-fetched-tool "$GUARD"
+unguard shfmt
+hook shfmt 's/run: shfmt/run: uvx --from a b; shfmt/'
+
+# A message is no probe, whatever words it holds.
+for how in 'unknown file type found' 'typos version is old'; do
+    fixture "guard-message-${how%% *}" "$GUARD"
+    unguard typos
+    hook typos "s/^      run: (.*)/      run: \\1 || echo \"$how\"/"
+done
+
 fixture guard-owed-after-make "$GUARD"
 unguard shfmt
 hook shfmt 's/run: shfmt/run: make -j; shfmt/'
@@ -282,6 +307,46 @@ hook shfmt 's/shfmt .*[{]/shfmt -d bin\/my-wrapper.sh {/'
 fixture scope-check-mode ""
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt --check/'
+
+# A check beside a rewrite does not excuse it, and a message is neither.
+fixture scope-check-beside-a-rewrite "$SCOPE"
+hook ruff-check 's/^      run: .*/      run: ruff check --fix {staged_files} \&\& ruff format --check {staged_files}/'
+
+fixture scope-check-before-a-rewrite "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: (.*)/      run: taplo fmt --check {staged_files}; \1/'
+
+fixture scope-check-after-a-redirect ""
+hook taplo '/stage_fixed/d'
+hook taplo 's/fmt/fmt 2>\&1 --check/'
+
+# A separator inside a word or a $(...) does not part the check from its command.
+n=0
+for how in '"a|b"' "'a|b'" '$(ls a | grep b)' '`ls a; ls b`' '$(ls a | grep -E "(a|b)")' "\$(ls a | grep -E '(a|b)')"; do
+    n=$((n + 1))
+    fixture "scope-separator-in-a-word-$n" ""
+    hook taplo '/stage_fixed/d'
+    hook taplo "s/fmt/fmt -o $how --check/"
+done
+
+fixture scope-rewrite-beside-a-quoted-paren "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/fmt/fmt $(ls a | grep -E "(a|b)")/'
+
+fixture scope-rewrite-in-a-substitution "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: (.*)/      run: x=$(\1) --check/'
+
+fixture scope-rewrite-in-a-quoted-command "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: (.*)/      run: sh -c 'set -e; \\1'/"
+
+fixture scope-rewrite-before-a-pipe "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: (.*)/      run: \1 | tee --check/'
+
+fixture scope-rewrite-in-a-message ""
+hook ruff-check 's/^      run: .*/      run: ruff check {staged_files} || echo "run ruff format; then commit"/'
 
 # --- the listed stage --------------------------------------------------------
 fixture stage-wrong "misplaced-hook-tool lefthook.yml HIGH"
@@ -531,6 +596,52 @@ command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" "s/^  security:/  security:\\
     if: github.event_name == 'pull_request'/"
 
+# A push starts the job as well, so the scan has no base then.
+fixture secret-push-or-pull-request "$SECRET"
+command cp "$FX/secret-no-base-branch/$CI" "$CI"
+edit "$CI" "s/^  security:/  security:\\
+    if: github.event_name == 'push' || github.event_name == 'pull_request'/"
+
+# Groups, negations and tests that also hold with no pull request.
+n=0
+while IFS=';' read -r want how; do
+    n=$((n + 1))
+    fixture "secret-condition-$n" "${want:+$SECRET}"
+    printf '  leaks:\n    if: %s\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n' "$how" >>"$CI"
+done <<'CASES'
+fires;(x && github.event_name == 'pull_request') || y
+;always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+fires;contains(fromJSON('["push", "pull_request"]'), github.event_name)
+fires;${{ !github.event.pull_request.draft }}
+fires;github.event.pull_request.draft == false
+fires;github.event.pull_request == null
+;github.event.pull_request != null
+fires;github.event.pull_request.number == 0
+fires;github.event.pull_request.title == ''
+fires;null == github.event.pull_request
+fires;github.event.pull_request.number <= 0
+fires;github.event.pull_request.head.repo.fork != true
+fires;false == github.event.pull_request.draft
+fires;0 == github.event.pull_request.number
+;contains(fromJSON('["pull_request"]'), github.event_name)
+;github.event.pull_request.number > 0
+;github.event.pull_request.head.repo.full_name == github.repository
+;'pull_request' == github.event_name
+;github.event_name == 'pull_request' && !contains(github.actor, 'bot')
+;${{ github.event_name == 'pull_request' && (a || b) }}
+CASES
+
+fixture secret-condition-on-the-step "$SECRET"
+printf "  leaks:\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n        if: github.event_name == 'push' || github.event_name == 'pull_request'\n" >>"$CI"
+
+fixture secret-condition-over-two-lines ""
+printf "  leaks:\n    if: |\n      github.event_name == 'pull_request' &&\n      github.actor != 'bot'\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n" >>"$CI"
+
+# A job of the same name in an earlier file says nothing about this one.
+fixture secret-same-job-in-two-files "$SECRET"
+printf "on: push\njobs:\n  leaks:\n    if: github.event_name == 'pull_request'\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n" >.github/workflows/a.yml
+printf '  leaks:\n    steps:\n      - run: gitleaks git --log-opts=main..HEAD\n' >>"$CI"
+
 fixture secret-not-a-pull-request "$SECRET"
 command cp "$FX/secret-no-base-branch/$CI" "$CI"
 edit "$CI" "s/^  security:/  security:\\
@@ -599,6 +710,42 @@ done
 
 gitlab_fixture secret-gitlab-only-merge-requests ""
 printf '\nsecret:scan:\n  variables:\n    GIT_DEPTH: "0"\n  only: [merge_requests]\n  script:\n    - gitleaks git --log-opts=main..HEAD\n' >>.gitlab-ci.yml
+
+# Every way to start the job must be a merge request, not just one of them.
+n=0
+while IFS='|' read -r want how; do
+    n=$((n + 1))
+    gitlab_fixture "secret-gitlab-starts-$n" "${want:+partial-secret-scan .gitlab-ci.yml MEDIUM}"
+    printf '\nsecret:scan:\n  variables:\n    GIT_DEPTH: "0"\n  %b\n  script:\n    - gitleaks git --log-opts=$BASE..HEAD\n' "$how" >>.gitlab-ci.yml
+done <<'CASES'
+fires|only: [main, merge_requests]
+fires|only:\n    refs:\n      - merge_requests\n      - main
+|only:\n    refs: [merge_requests]\n    changes: [src/*]
+|only: {refs: [merge_requests], changes: [src/*]}
+fires|only: {refs: [main, merge_requests]}
+|only: {refs: merge_requests}
+fires|only: {changes: [merge_requests]}
+fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - if: $CI_COMMIT_BRANCH
+fires|rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - when: always
+|rules:\n    - if: $CI_COMMIT_TAG\n      when: never\n    - if: $CI_MERGE_REQUEST_IID
+|rules:\n    - {if: $CI_COMMIT_TAG, when: never}\n    - if: $CI_MERGE_REQUEST_IID
+|rules:\n    - !reference [.x, rules]\n    - if: $CI_MERGE_REQUEST_IID
+|rules:\n    - *other\n    - if: $CI_MERGE_REQUEST_IID
+|rules: [{if: "${X}", when: never}, {if: $CI_MERGE_REQUEST_IID}]
+|rules: [{if: $CI_COMMIT_TAG, when: "never"}, {if: $CI_MERGE_REQUEST_IID}]
+fires|rules: [{if: $CI_MERGE_REQUEST_IID}, {when: always}]
+|rules: [{if: $CI_MERGE_REQUEST_IID}]
+fires|rules: [{if: $CI_COMMIT_BRANCH, changes: [merge_request_templates/a]}]
+|rules: [{if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""}]
+fires|rules:\n    - if: $CI_MERGE_REQUEST_IID == ""
+|rules:\n    - if: $CI_PIPELINE_SOURCE =~ /^(merge_request_event\x7cmerge_group)$/
+fires|rules:\n    - if: $CI_MERGE_REQUEST_IID == null
+fires|rules:\n    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event\x7cweb/
+fires|rules:\n    - if: $X\n      variables: {BASE: main}
+fires|rules:\n    - if: $X\n      variables:\n        BASE: ${A:-b}
+fires|rules:\n    - if: $CI_PIPELINE_SOURCE !~ /merge_request_event/
+|rules:\n    - if: $CI_MERGE_REQUEST_IID != ""
+CASES
 
 # Full history, set for every job at once or taken from another job.
 n=0
@@ -757,6 +904,17 @@ test_evidence_quotes_no_repo_text() {
     done
 }
 
+# An edit that removes nothing must stop the suite: its fixture tests nothing.
+test_without_needs_a_match() {
+    local out rc=0
+    out="$(cd "$FX/good" && without no-such-tool README.md justfile 2>&1)" || rc=$?
+    assert_equals "1" "$rc" "no file names the tool: the suite stops"
+    assert_contains "$out" "fixture good: no file names: no-such-tool" "it names the fixture and the pattern"
+    rc=0
+    (cd "$FX/guard-absent" && without gitleaks README.md lefthook.yml) || rc=$?
+    assert_equals "0" "$rc" "one file of two is enough"
+}
+
 # The table of scan names is written out in each runtime.
 test_security_names_agree() {
     local rx
@@ -869,6 +1027,7 @@ for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_python_half_ran "the Python scanner is tested as well as the bash fallback"
 run_test test_evidence_names_the_cause "evidence names the tool or the missing part"
 run_test test_evidence_quotes_no_repo_text "evidence quotes nothing from the scanned repo"
+run_test test_without_needs_a_match "without() stops the suite when it removes nothing"
 run_test test_security_names_agree "both runtimes hold the same table of security scans"
 run_test test_yaml_readers_agree "the bash and Python YAML readers agree"
 run_test test_librarian_is_silent "librarian yields no row from these rules"
