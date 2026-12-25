@@ -10,6 +10,7 @@
 #   - render.sh selects rows by slice and CI platform, is deterministic, and
 #     refuses bad input without writing anything;
 #   - every rendered file parses, and the rendered CI and scripts lint clean;
+#   - both rendered CI configs run conform over exactly the change's commits;
 #   - AC1: a shell+python render, committed in a scratch repo, passes its own
 #     pre-commit, commit-msg, and pre-push hooks and `just lint` / `just test`,
 #     and a seeded lint error makes the hook FAIL (so the green is not vacuous).
@@ -394,6 +395,158 @@ test_rendered_ci_pins() {
     assert_not_contains "$(command grep 'uses:' "$out/.github/workflows/ci.yml" | command grep -vE '@[0-9a-f]{40} # v')" \
         "uses:" "No GitHub action is left unpinned"
     assert_contains "$(command cat "$out/.github/workflows/ci.yml")" "if: always()" "The merge gate runs if: always()"
+}
+
+# commit_repo <dir> — a clone with a `clean` branch, a `topic` branch carrying one
+# bad commit message under a good one, a `merged` branch whose only bad message is
+# its own merge commit, and the synthetic merge of each that CI checks out as HEAD.
+# `stacked` adds one good commit on top of `topic`. origin/main has moved past the fork point, and its own extra
+# commit is bad, so a range that wrongly includes the base side fails too.
+commit_repo() {
+    local d="$1" o="$1.origin" b
+    sgit init -q -b main "$o"
+    sgit -C "$o" config user.email t@example.com
+    sgit -C "$o" config user.name t
+    sgit -C "$o" config commit.gpgsign false
+    command cp "$TEMPLATES/core/conform.yaml.tmpl" "$o/.conform.yaml"
+    sgit -C "$o" add -A
+    sgit -C "$o" commit -q -m "chore: base"
+    sgit -C "$o" checkout -q -b clean
+    sgit -C "$o" commit -q --allow-empty -m "feat: clean change"
+    sgit -C "$o" checkout -q -b topic main
+    sgit -C "$o" commit -q --allow-empty -m "forgot the hooks"
+    sgit -C "$o" commit -q --allow-empty -m "fix: good tip"
+    sgit -C "$o" checkout -q -b stacked
+    sgit -C "$o" commit -q --allow-empty -m "feat: stacked change"
+    sgit -C "$o" checkout -q -b merged main
+    sgit -C "$o" commit -q --allow-empty -m "feat: before the merge"
+    sgit -C "$o" merge -q --no-ff -m "Merge branch 'clean' into merged" clean
+    sgit -C "$o" checkout -q main
+    sgit -C "$o" commit -q --allow-empty -m "unrelated base commit"
+    sgit clone -q "$o" "$d"
+    sgit -C "$d" config user.email t@example.com
+    sgit -C "$d" config user.name t
+    sgit -C "$d" config commit.gpgsign false
+    for b in clean topic merged; do
+        sgit -C "$d" checkout -q -b "merge-$b" origin/main
+        sgit -C "$d" merge -q --no-ff -m "Merge $b into main" "origin/$b"
+    done
+}
+
+# run_commit_step <repo> <checkout> <body> <env...>
+# Runs a rendered CI step's own shell body the way the runners do (errexit +
+# pipefail), at <checkout>, and prints its exit code. conform is the stub in
+# $WORKDIR/stub-conform unless CONFORM_REAL=1.
+run_commit_step() {
+    local repo="$1" at="$2" body="$3" rc=0 path="$WORKDIR/stub-conform:$PATH"
+    shift 3
+    [ "${CONFORM_REAL:-0}" = 1 ] && path="$PATH"
+    sgit -C "$repo" checkout -q --detach "$at"
+    (cd "$repo" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+        -uCI_MERGE_REQUEST_DIFF_BASE_SHA -uCI_MERGE_REQUEST_SOURCE_BRANCH_SHA \
+        PATH="$path" "$@" bash -eo pipefail -c "$body") >"$WORKDIR/commit-step.log" 2>&1 || rc=$?
+    command printf '%s\n' "$rc"
+}
+
+# commit_step_cases <repo> <github-body> <gitlab-body> <label>
+commit_step_cases() {
+    local d="$1" gh="$2" gl="$3" label="$4" b want base tip merge
+    for b in clean topic merged; do
+        want=1
+        [ "$b" = clean ] && want=0
+        tip="$(sgit -C "$d" rev-parse "origin/$b")"
+        merge="$(sgit -C "$d" rev-parse "merge-$b")"
+        base="$(sgit -C "$d" merge-base origin/main "$tip")"
+        assert_equals "$want" "$(run_commit_step "$d" "$merge" "$gh")" \
+            "$label: GitHub PR, $b branch"
+        assert_equals "$want" "$(run_commit_step "$d" "$tip" "$gl" CI_COMMIT_SHA="$tip" \
+            CI_MERGE_REQUEST_DIFF_BASE_SHA="$base")" \
+            "$label: GitLab MR pipeline, $b branch"
+        assert_equals "$want" "$(run_commit_step "$d" "$merge" "$gl" CI_COMMIT_SHA="$merge" \
+            CI_MERGE_REQUEST_DIFF_BASE_SHA="$base" CI_MERGE_REQUEST_SOURCE_BRANCH_SHA="$tip")" \
+            "$label: GitLab merged-results pipeline, $b branch"
+    done
+
+    # An MR into a non-default branch: only the MR's own base excludes topic's bad commit.
+    base="$(sgit -C "$d" rev-parse origin/topic)"
+    tip="$(sgit -C "$d" rev-parse origin/stacked)"
+    assert_equals 0 "$(run_commit_step "$d" "$tip" "$gl" CI_COMMIT_SHA="$tip" \
+        CI_MERGE_REQUEST_DIFF_BASE_SHA="$base")" "$label: GitLab honors the MR's own base"
+
+    # A protected branch or a tag keeps its merge commits for good, so a check
+    # there could never go green again.
+    tip="$(sgit -C "$d" rev-parse origin/merged)"
+    assert_equals 0 "$(run_commit_step "$d" "$tip" "$gl" CI_COMMIT_SHA="$tip")" \
+        "$label: GitLab does not re-check history outside an MR pipeline"
+    assert_contains "$(command cat "$WORKDIR/commit-step.log")" "merge request pipelines only" "$label: ...and says so"
+}
+
+# github_commit_body / gitlab_commit_body — the shell body each rendered config
+# runs conform with; empty when it runs none.
+GITHUB_COMMIT_STEP='.jobs.lint.steps[] | select(.run // "" | test("^conform enforce"))'
+github_commit_body() { yq "$GITHUB_COMMIT_STEP | .run" "$WORKDIR/full/.github/workflows/ci.yml"; }
+gitlab_commit_body() { yq '.lint.script[] | select(test("conform enforce"))' "$WORKDIR/full/.gitlab-ci.yml"; }
+
+test_rendered_ci_runs_conform() {
+    # Installing conform is not running it (#1593). Execute each platform's own
+    # step body against real commit ranges: a grep would pass on a wrong range.
+    if ! command -v yq >/dev/null 2>&1; then
+        skip_test "yq not installed"
+        return
+    fi
+    local gh="$WORKDIR/full/.github/workflows/ci.yml" gl="$WORKDIR/full/.gitlab-ci.yml"
+    local step="$GITHUB_COMMIT_STEP" gh_body gl_body
+    gh_body="$(github_commit_body)"
+    gl_body="$(gitlab_commit_body)"
+    assert_not_empty "$gh_body" "The rendered GitHub lint job runs conform"
+    assert_not_empty "$gl_body" "The rendered GitLab lint job runs conform"
+    [ -n "$gh_body" ] && [ -n "$gl_body" ] || return 0
+
+    # The wiring around the body, which executing the body cannot see.
+    assert_equals "github.event_name == 'pull_request'" "$(yq "$step | .if" "$gh")" \
+        "GitHub runs it on every pull request"
+    # The body reads HEAD's parents, so the checkout must be the default ref (the
+    # PR's merge commit) with history.
+    assert_equals '{"fetch-depth":0}' \
+        "$(yq -o=json -I=0 '.jobs.lint.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with' "$gh")" \
+        "...in a full-depth checkout of the PR's merge commit"
+    assert_equals "0" "$(yq '.lint.variables.GIT_DEPTH' "$gl")" "GitLab's lint job clones at full depth"
+    # Without the first rule GitLab makes no MR pipeline, so the MR base the lint
+    # and security jobs read is never set and neither checks the change's range.
+    # Whole rules, not just their `if`: a `when: never` would disable one.
+    assert_equals '{"if":"$CI_PIPELINE_SOURCE == \"merge_request_event\""}
+{"if":"$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"}
+{"if":"$CI_COMMIT_REF_PROTECTED == \"true\""}
+{"if":"$CI_COMMIT_TAG"}' "$(yq -o=json -I=0 '.workflow.rules[]' "$gl")" "GitLab creates MR, protected-branch, and tag pipelines"
+
+    # A stand-in with conform's range semantics, so the cases run where conform
+    # is absent (librarian's own CI). The next test runs them on the real binary.
+    command mkdir -p "$WORKDIR/stub-conform"
+    command cat >"$WORKDIR/stub-conform/conform" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1 $2" = "enforce --revision-range" ] || exit 64
+subjects="$(git log --format=%s "$3")" || exit 65
+[ -n "$subjects" ] || exit 0
+bad="$(printf '%s\n' "$subjects" | grep -vE '^[a-z]+(\([a-z-]+\))?: ' || true)"
+[ -z "$bad" ] || { printf 'bad: %s\n' "$bad"; exit 1; }
+EOF
+    command chmod +x "$WORKDIR/stub-conform/conform"
+    commit_repo "$WORKDIR/commits"
+    commit_step_cases "$WORKDIR/commits" "$gh_body" "$gl_body" "stub conform"
+}
+
+test_rendered_ci_conform_real_binary() {
+    # Its own test, so a host without conform shows a skip, not a stub-only pass.
+    local t
+    for t in yq conform; do
+        if ! command -v "$t" >/dev/null 2>&1; then
+            skip_test "$t not installed"
+            return
+        fi
+    done
+    commit_repo "$WORKDIR/commits-real"
+    CONFORM_REAL=1 commit_step_cases "$WORKDIR/commits-real" "$(github_commit_body)" "$(gitlab_commit_body)" "real conform"
 }
 
 test_rendered_gitlab_tool_cache() {
@@ -797,6 +950,8 @@ run_test test_render_refuses_bad_manifest "render.sh refuses a bad manifest with
 run_test test_rendered_files_parse "Every rendered file parses"
 run_test test_rendered_files_lint "Rendered scripts, workflow, and justfile lint clean"
 run_test test_rendered_ci_pins "Rendered CI pins images and actions"
+run_test test_rendered_ci_runs_conform "Both rendered CI configs run conform over the change's commits"
+run_test test_rendered_ci_conform_real_binary "The rendered commit checks behave the same under the real conform"
 run_test test_rendered_gitlab_tool_cache "Rendered GitLab CI caches tool downloads keyed on the pin files"
 run_test test_run_sh_reports_skip_and_none "The rendered tests/run.sh reports SKIP, none, and FAIL honestly"
 run_test test_every_download_has_a_hash "Every tool install-tools.sh fetches has a pinned sha256"

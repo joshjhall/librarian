@@ -131,7 +131,7 @@ check rather than a list that drifts.
 
 | Stage      | Runs                                                              |
 | ---------- | ----------------------------------------------------------------- |
-| `lint`     | every always-on tool + every slice's linters, whole tree, no skips |
+| `lint`     | every always-on tool + every slice's linters, whole tree, no skips; conform over the change's commits, merge commits included (so rebase rather than merge) |
 | `test`     | the single test entry point (§ 6)                                  |
 | `security` | gitleaks over the change's whole range (the PR/MR base to `HEAD`; the **full history** when there is no base — never just the last commit), dependency audit from each slice |
 
@@ -157,7 +157,7 @@ jobs:
     steps:
       - uses: actions/checkout@<40-char-sha> # vX.Y.Z
       - run: bin/install-tools.sh # installs every pinned tool; fails if one is missing
-      - run: just lint
+      - run: just lint # then conform over the PR's commits: templates/core/ci/github-ci.yml.tmpl
   test:
     needs: lint
     runs-on: ubuntu-24.04
@@ -199,7 +199,7 @@ stage **skips** the gate, and GitHub treats a skipped required check as passing.
 ### GitLab CI
 
 ```yaml
-stages: [lint, test, security]
+stages: [lint, test, security] # plus `workflow: rules` for MR pipelines (templates/core/ci/gitlab-ci.yml.tmpl)
 
 default:
   image: registry.example.com/dev-tools:1.4.2 # pinned tag, never :latest
@@ -209,7 +209,7 @@ default:
 lint:
   stage: lint
   script:
-    - just lint
+    - just lint # then conform over the change's commits: templates/core/ci/gitlab-ci.yml.tmpl
 
 test:
   stage: test

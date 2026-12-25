@@ -16,8 +16,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # conform reads the PR's whole commit range
       - run: bash bin/install-tools.sh
       - run: just lint
+      # A commit made without the hooks is caught here. HEAD is GitHub's own merge
+      # commit, which conform rejects; its parents are the base it merged into and
+      # the PR head. The event's base.sha can lag a rebase, so it is not used.
+      - name: Commit messages (the PR's commits)
+        if: github.event_name == 'pull_request'
+        run: conform enforce --revision-range "HEAD^1..HEAD^2"
 
   test:
     needs: lint
