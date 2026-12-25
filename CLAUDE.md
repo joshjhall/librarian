@@ -187,29 +187,12 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   format) and one end-to-end path. Don't grow a function-level shell suite for
   Python, and don't count `tests/python-corpus/` coverage as testing, because
   that corpus asserts nothing by design.
-  **The harness (#1409).** The pins live in `tests/requirements.txt` (pytest
-  equals the repo-baseline slice's pin), and every consumer reads a version
-  through `bin/python-test-pin.sh <pytest|pytest-cov|uv>`, never a copy.
-  `tests/python/conftest.py` provides `load_tool("plugins/…/x.py")`, which
-  handles hyphenated names and sibling imports, and `synced_copies(basename)`
-  for parametrizing a synced pair. `bin/run-pytest.sh` (`just pytest`) resolves
-  its runner in this order: a bounded-probe `uv run`, then python3 ≥ 3.11 with
-  pytest, then exit 77. Two gates enforce the convention:
-  - **`tests/validate-pytest.sh`** runs the suite. It fails on pytest exit 5 (no
-    tests collected) and when nothing passed. It skips with 77 only when there is
-    no runner, and CI sets `LIBRARIAN_PYTEST_REQUIRED=1`, which turns that skip
-    into a failure.
-  - **`tests/lint-python-unit-tests.sh`** is the ratchet. Every tracked non-port
-    `plugins/**/*.py` needs a `tests/python/test_<stem>.py`, where the stem is
-    the basename with `-` mapped to `_`. The only exception is a tool listed in
-    `tests/python-unit.baseline`, and that list may only shrink: an entry whose
-    module now exists fails, and so does a stale entry.
-
-  So a new tool lands with its module, and never with a baseline line. Coverage
-  goes to Codecov under the `python-unit` flag. When a tool's module lands,
-  retire the tool from `tests/coverage-python.sh`'s `NON_PATTERNS_TOOLS` and
-  delete its corpus driver; `validate-coverage-corpus.sh` fails on a tool it
-  measures both ways. Children #1410–#1414 migrate the remaining tools.
+  **A new tool lands with its module, and never with a
+  `tests/python-unit.baseline` line.** `tests/validate-pytest.sh` runs the suite
+  (`just pytest`), and `tests/lint-python-unit-tests.sh` fails a tool that has no
+  module. The runner order, pins, `conftest.py` helpers, gate exit codes and
+  coverage steps are in
+  [`tests/ARCHITECTURE.md` § Python unit tests (pytest)](tests/ARCHITECTURE.md#python-unit-tests-pytest).
 
 - **The big test suites are SPLIT: thin entry point + sourced fragments** (#564).
   Split suites (among them `validate-golem-scripts`, `golem-gate-watch`, `validate-release`,
