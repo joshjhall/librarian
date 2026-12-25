@@ -20,6 +20,8 @@ test_suite "check-repo-baseline test-selector rules (#1591)"
 
 # shellcheck source=tests/lib/repo-baseline-sandbox.sh
 source "$SCRIPT_DIR/lib/repo-baseline-sandbox.sh"
+# shellcheck source=bin/bounded-run.sh
+source "$REPO_ROOT/bin/bounded-run.sh"
 
 # The scaffold as rendered, whose entry point selects nothing.
 render "$FX/scaffold-github" github
@@ -283,6 +285,23 @@ test_selector_rows_name_both_sides() {
     assert_contains "$(command cat "$OUT/selector-no-label.sh.raw")" "ci::full-tests" "the label gap is named"
 }
 
+# The fallback check reads a selector's lines whole. A long word with a dash in it
+# must not take time with the square of its length (#1607).
+test_long_all_line_is_quick() {
+    local impl cmd rc out d="$WORKDIR/longall"
+    command cp -R "$FX/selector-no-fallback" "$d"
+    command awk 'BEGIN { printf "git fetch --all "; while (i++ < 400000) printf "a-"; print "" }' >>"$d/$PUSH_SEL"
+    for impl in $IMPLS; do
+        cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+        [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+        rc=0
+        out="$(cd "$d" && bounded_run 30 $cmd "$WORKDIR/list")" || rc=$?
+        assert_equals "0" "$rc" "$impl: the line is scanned in time (124 is a timeout)"
+        assert_equals "$(command cat "$OUT/selector-no-fallback.$impl.raw")" "${out//"$d"/$FX/selector-no-fallback}" \
+            "$impl: and changes no row"
+    done
+}
+
 # This repo is the reference selector (bin/ci-select.sh, tests/lib/narrow.sh), so a
 # row here is a false one. A copy without the pre-push script must get a row, which
 # proves the scan reads this repo at all.
@@ -309,6 +328,7 @@ test_librarian_selector_is_silent() {
 for CASE in $NAMES; do run_test test_fixture "fixture: $CASE"; done
 run_test test_python_half_ran "the Python scanner is tested as well as the bash fallback"
 run_test test_selector_rows_name_both_sides "a selector row names both sides"
+run_test test_long_all_line_is_quick "a long line in a selector cannot stall the scan"
 run_test test_librarian_selector_is_silent "librarian's own selector yields no row"
 
 generate_report

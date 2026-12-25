@@ -633,6 +633,28 @@ test_long_line_limit_is_in_bytes() {
     done
 }
 
+# A path of 4096 bytes is followed to the script that runs typos; no file can have a
+# longer one, so neither runtime reads it.
+test_long_path_limit() {
+    local impl cmd out size d="$WORKDIR/pathlimit"
+    command cp -R "$FX/ci-check-data-only" "$d"
+    echo 'typos .' >"$d/bin/t.sh"
+    for size in 4096 4097; do
+        command cp "$FX/ci-check-data-only/bin/versions.sh" "$d/bin/versions.sh"
+        printf 'bash %sbin/t.sh\n' "$(repeat / $((size - 8)))" >>"$d/bin/versions.sh"
+        for impl in $IMPLS; do
+            cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
+            [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
+            out="$(cd "$d" && $cmd "$WORKDIR/list")"
+            if [ "$size" = 4096 ]; then
+                assert_equals "" "$out" "$impl: a path of $size bytes is followed"
+            else
+                assert_contains "$out" "missing-ci-check" "$impl: a path of $size bytes is not"
+            fi
+        done
+    done
+}
+
 # A workflow's name is the scanned repo's to choose, and it can reach the file
 # column. It must not be able to write a row of its own.
 test_hostile_ci_name() {
@@ -708,6 +730,7 @@ run_test test_git_failure_is_loud "a git failure is an error, not a clean scan"
 run_test test_crafted_line_is_quick "a crafted echo line cannot stall the scan"
 run_test test_long_line_is_quick "a long line of substitutions cannot stall the scan"
 run_test test_long_line_limit_is_in_bytes "both runtimes stop reading a message at the same byte"
+run_test test_long_path_limit "both runtimes stop reading a path at the same byte"
 run_test test_hostile_ci_name "a hostile workflow name cannot forge a row"
 run_test test_table_matches_core "baseline.tsv agrees with core.md"
 run_test test_table_matches_slices "baseline.tsv agrees with the language slices"

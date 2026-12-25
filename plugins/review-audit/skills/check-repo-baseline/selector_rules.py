@@ -29,7 +29,11 @@ SELECTOR_TOOL_RX = "testmon|nx +affected|--changedSince|--changed-since"
 FALLBACK_RX = "full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)"
 # `--all` is a fallback only on a line that runs something (`git fetch --all`).
 ALL_RX = "--all([^-a-z]|$)"
-ALL_CALL_RX = TEST_CALL_RX + "|run-many|[A-Za-z0-9_-]+[.](sh|bash|py|js|mjs|ts|rb)"
+# The lookbehind is for time too: `has` lets a name start after any `-` inside it.
+ALL_CALL_RX = (
+    TEST_CALL_RX + "|run-many"
+    "|(?<![A-Za-z0-9_-])[A-Za-z0-9_-]+[.](sh|bash|py|js|mjs|ts|rb)"
+)
 LABEL_RX = "ci::full-tests|^(?>.*?labels).*full|^(?>.*?full).*labels"
 
 _BLANK = " \t\v\f"

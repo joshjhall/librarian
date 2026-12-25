@@ -1,7 +1,8 @@
 """What a line of shell, YAML or a recipe names, runs or only prints (#1218, #1747).
 
-patterns.py and selector_rules.py both read text with these. The bash twins are in
-patterns.sh, under the same names.
+patterns.py, selector_rules.py, ci_jobs.py and ci_hook_rules.py read text with these.
+The bash twins are in patterns.sh, under the same names; those of MESSAGE and PRINTS
+are in ci-hook-rules.sh.
 """
 
 from __future__ import annotations

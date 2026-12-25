@@ -160,3 +160,17 @@ def test_the_label_pairs_two_words_in_either_order(line, expected):
 def test_a_diff_selects_from_its_first_word():
     assert side("x.yml", "diff diff a --name-only").found
     assert not side("x.yml", "--name-only diff a").found
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("tests/pick-x.sh --all", True),
+        ("--all $(-x.py)", True),
+        ("--all a.b.js", True),
+        ("git fetch --all a-b", False),
+        ("git fetch --all a.shell", False),
+    ],
+)
+def test_all_is_a_fallback_only_where_something_runs(line, expected):
+    assert side("x.yml", DIFF, line).falls_back() is expected
