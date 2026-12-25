@@ -239,6 +239,8 @@ def test_a_formatter_in_check_mode_changes_nothing(flag, fires):
         ("shfmt '-w' {staged_files}", True),
         ("shfmt \"-w\" -w '' {staged_files}", True),
         ("shfmt -w `ls a | grep b` --check {staged_files}", False),
+        ("shfmt -w $(ls a | grep -E '(a|b)') --check {staged_files}", False),
+        ("shfmt -w $(ls a | grep -E '(a|b)') {staged_files}", True),
         ("x=$(shfmt -w {staged_files}) --check", True),
         ("shfmt -d {staged_files} || echo 'no; run shfmt -w'", False),
     ],

@@ -161,6 +161,8 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
         function rewrites(line, rx,    n, i, part) {
             line = unsaid(line)
             gsub(/[0-9&]?>(&[0-9]| *[^ ;&|]+)/, "", line)
+            # Quoted words go first, so a quoted paren cannot hide a $(...).
+            gsub(/"[^" ]*[;&|][^" ]*"|\047[^\047 ]*[;&|][^\047 ]*\047/, "x", line)
             # A $(...) moves to the end, as commands of its own.
             while (match(line, /[$][(][^()]*[)]|`[^`]*`/))
                 line = substr(line, 1, RSTART - 1) "x" substr(line, RSTART + RLENGTH) ";" substr(line, RSTART + 1, RLENGTH - 2)

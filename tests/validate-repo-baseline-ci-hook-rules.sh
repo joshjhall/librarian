@@ -322,12 +322,16 @@ hook taplo 's/fmt/fmt 2>\&1 --check/'
 
 # A separator inside a word or a $(...) does not part the check from its command.
 n=0
-for how in '"a|b"' "'a|b'" '$(ls a | grep b)' '`ls a; ls b`'; do
+for how in '"a|b"' "'a|b'" '$(ls a | grep b)' '`ls a; ls b`' '$(ls a | grep -E "(a|b)")' "\$(ls a | grep -E '(a|b)')"; do
     n=$((n + 1))
     fixture "scope-separator-in-a-word-$n" ""
     hook taplo '/stage_fixed/d'
     hook taplo "s/fmt/fmt -o $how --check/"
 done
+
+fixture scope-rewrite-beside-a-quoted-paren "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/fmt/fmt $(ls a | grep -E "(a|b)")/'
 
 fixture scope-rewrite-in-a-substitution "$SCOPE"
 hook taplo '/stage_fixed/d'

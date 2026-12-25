@@ -289,6 +289,7 @@ def commands(line: str) -> list[str]:
     word parts nothing. A quoted text with a space may be a command, so it stays, and a
     `$(...)` moves to the end as commands of its own."""
     line = _REDIRECT.sub("", _PRINTS.sub(" ", line))
+    line = _WORD.sub("x", line)  # first, so a quoted paren cannot hide a `$(...)`
     while m := _SUBSTITUTION.search(line):
         line = f"{line[: m.start()]}x{line[m.end() :]};{m.group(0)[1:-1]}"
     line = _WORD.sub("x", line)
