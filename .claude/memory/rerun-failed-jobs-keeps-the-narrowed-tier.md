@@ -1,9 +1,9 @@
 ---
 name: rerun-failed-jobs-keeps-the-narrowed-tier
 description: "Under CI tiering, \"Re-run failed jobs\" re-runs only Merge gate and keeps attempt 1's narrowed select output, so it stays red; the full run needs \"Re-run all jobs\""
+type: feedback
 metadata:
   node_type: memory
-  type: feedback
   originSessionId: 785e4813-3408-4c8e-a4cc-1162708fd099
   modified: 2026-12-21T05:18:15.561Z
 ---

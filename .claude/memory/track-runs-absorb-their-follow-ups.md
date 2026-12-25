@@ -1,9 +1,9 @@
 ---
 name: track-runs-absorb-their-follow-ups
 description: "In an orchestrate tracks run, every follow-up a golem files goes onto a track (its source lane) as it is filed, never the general backlog"
+type: feedback
 metadata:
   node_type: memory
-  type: feedback
   originSessionId: 785e4813-3408-4c8e-a4cc-1162708fd099
   modified: 2026-12-21T14:53:40.660Z
 ---
