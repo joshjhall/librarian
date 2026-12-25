@@ -47,6 +47,24 @@ if HERE not in sys.path:
 
 from ci_hook_rules import Inputs, Tool  # noqa: E402
 from ci_hook_rules import scan as scan_ci_hooks  # noqa: E402
+from selector_rules import Side, scan_selector  # noqa: E402
+from shell_text import (  # noqa: E402
+    DOC_HOOK_RX,
+    DOC_LINT_RX,
+    DOC_TEST_RX,
+    LINT_RX,
+    PRE_COMMIT_RX,
+    TEST_CALL_RX,
+    TEST_ENTRIES,
+    clean_lines,
+    has,
+    has_recipe,
+    recipe,
+    refs,
+    runs,
+    section,
+    spoken,
+)
 
 STAGES = "pre-commit commit-msg pre-push".split()
 HOOK_FILES = "lefthook.yml lefthook.yaml .lefthook.yml .lefthook.yaml".split()
@@ -58,10 +76,6 @@ OTHER_HOOKS = (
 OTHER_CI = (
     ".circleci/config.yml .travis.yml azure-pipelines.yml bitbucket-pipelines.yml"
     " Jenkinsfile"
-).split()
-TEST_ENTRIES = (
-    "tests/run.sh tests/run-all.sh tests/run_all.sh"
-    " test/run.sh test/run-all.sh test/run_all.sh"
 ).split()
 JUST_FILES = "justfile Justfile .justfile".split()
 # Where a tool version may be pinned, besides the hooks, CI and recipes that use it.
@@ -84,32 +98,6 @@ CODE = re.compile(
     r"[.](sh|bash|bats|py|js|jsx|mjs|cjs|ts|tsx|rs|go|rb|java|kt|swift|c|cc|cpp"
     r"|h|hpp|cs|php|scala|ex|exs|lua|pl)$"
 )
-
-# CI that runs the pre-commit framework runs every hook in its config.
-PRE_COMMIT_RX = "pre-commit +run|pre-commit/action"
-LINT_RX = "[a-z]*lint|clippy|prettier|pre-commit"
-PKG = "(npm|pnpm|yarn|bun)( +run)?"
-TEST_CALL_RX = (
-    "just +test|make +(test|check)|" + PKG + " +test|tests?/run[A-Za-z0-9_-]*[.]sh"
-)
-DOC_LINT_RX = (
-    "(just|make|" + PKG + ") +lint|lefthook +run|pre-commit +run|ruff +check"
-    "|dprint +check|rumdl +check|shellcheck +-|cargo +clippy"
-)
-DOC_TEST_RX = TEST_CALL_RX + "|cargo +(test|nextest)|go +test|pytest|bats +tests?"
-DOC_HOOK_RX = "(lefthook|pre-commit) +install|(just|make) +[a-z-]*hooks"
-SELECTOR_RX = (
-    "changed[-_]|[-_]changed|affected|narrow|testmon|paths-filter"
-    "|ci::full-tests|diff .*--name-only"
-)
-
-# A tool that is itself the selector: two sides that run the same one share it.
-SELECTOR_TOOL_RX = "testmon|nx +affected|--changedSince|--changed-since"
-FALLBACK_RX = "full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(back|open)"
-# `--all` is a fallback only on a line that runs something (`git fetch --all`).
-ALL_RX = "--all([^-a-z]|$)"
-ALL_CALL_RX = TEST_CALL_RX + "|run-many|[A-Za-z0-9_-]+[.](sh|bash|py|js|mjs|ts|rb)"
-LABEL_RX = "ci::full-tests|labels.*full|full.*labels"
 
 ROOT = "."
 
@@ -230,138 +218,8 @@ def raw(rel: str) -> list[str]:
         return []
 
 
-_COMMENT = re.compile(r"(^|[ \t\v\f])#.*$")
-# A tool's CONFIG filename (`dprint.json` in a paths filter) is not a run of the
-# tool. A path segment before it (a reusable workflow named gitleaks.yml) is kept.
-_CONFIG_NAME = re.compile(
-    r"(^|[^A-Za-z0-9/_.-])[._]?[a-z]+[.](jsonc|json|toml|yaml|yml)"
-)
-
-
-def clean_lines(lines: list[str]) -> list[str]:
-    return [_CONFIG_NAME.sub(r"\1", _COMMENT.sub("", ln)) for ln in lines]
-
-
 def clean(rel: str) -> list[str]:
     return clean_lines(raw(rel))
-
-
-def has(lines: list[str], pattern: str) -> bool:
-    """Any line names PATTERN as a whole word."""
-    rx = re.compile("(^|[^A-Za-z0-9_])(" + pattern + ")([^A-Za-z0-9_]|$)")
-    return any(rx.search(ln) for ln in lines)
-
-
-def runs(own: list[str], reached: list[str], pattern: str) -> bool:
-    """OWN names PATTERN, or REACHED (expansion) invokes it.
-
-    `typos)` is an invocation only when the `(` is on the line, and `typos|` never
-    is: both are otherwise case labels, which are data.
-    """
-    lead = "[^A-Za-z0-9_\"']"
-    rx = re.compile(
-        f"(^|{lead})({pattern})([@ ;&<>]|$)|[(]([^()]*{lead})?({pattern})[)]"
-    )
-    return has(own, pattern) or any(rx.search(ln) for ln in reached)
-
-
-def section(lines: list[str], key: str) -> list[str]:
-    """The top-level `KEY:` block."""
-    out, on = [], False
-    for ln in lines:
-        if ln and ln[0] not in " \t":
-            on = ln.startswith(key + ":")
-        if on:
-            out.append(ln)
-    return out
-
-
-_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*")
-_HEADER = re.compile(r"^[^:]*:([^=]|$)")
-
-
-def recipe(lines: list[str], tool: str, name: str) -> list[str]:
-    """A just/make recipe body, plus `TOOL dep` for each prerequisite."""
-    out, on = [], False
-    for ln in lines:
-        if ln and ln[0] not in " \t":
-            head = ln[1:] if ln[0] == "@" else ln
-            m = _NAME.match(head)
-            on = bool(m and m.group(0) == name and _HEADER.match(head))
-            if on:
-                deps = head.rsplit(":", 1)[1].replace("(", " ").replace(")", " ")
-                out.extend(f"{tool} {dep}" for dep in deps.split())
-                continue
-        if on:
-            out.append(ln)
-    return out
-
-
-_HOOK_REF = re.compile(r"lefthook run [a-z-]+")
-# Command position only: a message that says "run just lint" runs nothing. A quote
-# may open the command only after a YAML key or dash; in a script it opens data.
-_RECIPE_REF = re.compile(
-    r"(^[ \t]*(- +)?((run|script): *)?|^[ \t]*(- +|(- +)?(run|script): *)[\"']"
-    r"|[;&|({!] *|(then|do|else|if) +)"
-    r"@?(?P<tool>just|make) +[A-Za-z_][A-Za-z0-9_-]*"
-)
-# A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
-# Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
-_SPEAK = r"^[ \t]*@?(?:command +)?(?:echo|printf) "
-_MESSAGE = re.compile(_SPEAK + r"""(>&|&>|\\.|[^"'|;&\\]|"([^"\\]|\\.)*"|'[^']*')*""")
-# The shell runs a `$(...)` inside a message unless single quotes or a backslash
-# protect it, so the text before one must be whole strings, then at most one open
-# double quote, then any substitutions this one is nested in. Backticks stay text:
-# in a message they are nearly always markdown (run `just lint`). The `(?>` stops
-# `>&>` from being split two ways, which would take exponential time on a long run
-# of them. Used only on lines that match _MESSAGE.
-_SUBSTITUTION = re.compile(
-    r"""(^[ \t]*@?[a-z]+ (?>>&|&>|\\.|[^"'|;&\\]|"(?:[^"\\]|\\.)*"|'[^']*')*"""
-    r"""(?:"(?:[^"\\]|\\.)*)?(?:[$][(][^()]*)*)[$][(]([^()]*)[)](.*)$"""
-)
-# The message up to its FIRST such `$(`: no token here can step over one.
-_TO_FIRST_OPEN = re.compile(
-    r"""^[ \t]*@?[a-z]+ (?>[$]*(?:>&|&>|\\.|[^"'|;&\\$(]|"""
-    r""""(?:[$]*(?:\\.|[^"\\$(])|[(])*[$]*"|'[^']*')|[(])*"""
-    r"""(?:"(?:[$]*(?:\\.|[^"\\$(])|[(])*)?[$]*[$][(]"""
-)
-# Any other pair of parentheses, such as the inner one of `$((n + 1))`.
-_PLAIN_PAIR = re.compile(r"([^$])[(]([^()]*)[)]")
-_FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
-
-
-def refs(lines: list[str]) -> set[tuple[str, str]]:
-    found = set()
-    for ln in lines:
-        for m in _HOOK_REF.finditer(ln):
-            found.add(("lefthook", m.group(0).split()[-1]))
-        for m in _RECIPE_REF.finditer(ln):
-            found.add((m.group("tool"), m.group(0).split()[-1]))
-        for m in _FILE_REF.finditer(ln):
-            found.add(("file", m.group(0)))
-    return found
-
-
-def spoken(line: str) -> str:
-    """LINE without the text it only prints; what that text feeds is kept."""
-    if not _MESSAGE.match(line):
-        return line
-    # Innermost first, blank each plain pair of parentheses, so that the `)` that
-    # ends a substitution is the next one, and move each substitution to the end
-    # as its own command.
-    while True:
-        line, pairs = _PLAIN_PAIR.subn(r"\1 \2 ", line)
-        if pairs:
-            continue
-        if not (m := _SUBSTITUTION.match(line)):
-            break
-        line = f"{m.group(1)}{m.group(3)};{m.group(2)}"
-    # What is still open continues on the next line, so the rest of this one runs.
-    if m := _TO_FIRST_OPEN.match(line):
-        return line[m.end() :]
-    rest = _MESSAGE.sub("", line)
-    # A quote left at the front never closed on this line, so it is all message.
-    return "" if rest[:1] in ("'", '"') else rest
 
 
 def script(path: str) -> list[str]:
@@ -373,11 +231,6 @@ def script(path: str) -> list[str]:
     if not is_file(path) and "/" in path:
         path = path.split("/", 1)[1]
     return clean(path)
-
-
-def has_recipe(lines: list[str], tool: str, name: str) -> bool:
-    """The recipe exists and does something; a comment-only body does not."""
-    return any(ln.strip() for ln in recipe(lines, tool, name))
 
 
 _SOURCE_DIR = re.compile(r"source_dir: *[\"']?([A-Za-z0-9_./-]+)")
@@ -494,150 +347,6 @@ def has_config(spec: str) -> bool:
         if is_file(name) and (not text or any(text in ln for ln in raw(name))):
             return True
     return False
-
-
-_PROGRAM = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)(?![A-Za-z0-9_])")
-_BLANK = " \t\v\f"
-# What YAML puts around a command: a list dash, `run:` or `script:`, and quotes.
-_YAML_WRAP = re.compile(r"""^(- +)?((run|script): *)?["']?|["']$""")
-_PLAIN_PATH = re.compile(r"^[A-Za-z0-9_./@+-]+$")
-
-
-class Side:
-    """One side's (pre-push's or CI's) test selector, as far as text shows it.
-
-    A line that only feeds a linter (`git diff --name-only | xargs shellcheck`)
-    selects no tests. `files` are the scripts the side names whose own text selects.
-    """
-
-    def __init__(self, config: str, text: list[str], tracked: list[str], lint: str):
-        self.config, self.lint = config, lint
-        self.tracked = [p for p in tracked if _PLAIN_PATH.match(p)]
-        self.lines = self.selecting(text)
-        names = self.programs(text)
-        self.files = [
-            p for p in self.tracked if p in names and self.selecting(clean(p))
-        ]
-        # The fallback may sit in a selecting script or next to the call to it.
-        body = [ln for p in self.files for ln in clean(p)]
-        self.body = text + body
-        self.found = bool(self.lines or self.files)
-        # Selecting lines outside those files: in the config or a recipe. TEXT holds
-        # a followed script's lines as `spoken` leaves them, so match both forms.
-        inside = {self.command(ln) for ln in [*body, *map(spoken, body)]}
-        self.inline = {self.command(ln) for ln in self.lines} - inside
-        self.where = f"{config} via {self.files[0]}" if self.files else config
-
-    @staticmethod
-    def command(line: str) -> str:
-        return _YAML_WRAP.sub("", line.strip(_BLANK))
-
-    def selecting(self, lines: list[str]) -> list[str]:
-        rx = re.compile(SELECTOR_RX)
-        return [ln for ln in lines if rx.search(ln) and not has([ln], self.lint)]
-
-    def programs(self, lines: list[str]) -> set[str]:
-        """The tracked scripts LINES name: the path as written, or without its first
-        part (`$ROOT/x.sh` arrives as `ROOT/x.sh`). A directory the scan cannot read
-        leaves only the basename, which every tracked script of that name matches.
-        One that matches nothing is `?` and its basename."""
-        found: set[str] = set()
-        for name in {m.group(0) for ln in lines for m in _PROGRAM.finditer(ln)}:
-            while name.startswith(("./", "/")):
-                name = name.split("/", 1)[1]
-            base = name.rsplit("/", 1)[-1]
-            exact = [name, name.split("/", 1)[-1]] if ".." not in name else []
-            hits = [p for p in exact if p in self.tracked][:1]
-            hits = hits or [p for p in self.tracked if p.rsplit("/", 1)[-1] == base]
-            found.update(hits or ["?" + base])
-        return found
-
-    def falls_back(self) -> bool:
-        # The label's own line shows the override, not the fallback.
-        rx, label, every = (
-            re.compile(r, re.I | re.A) for r in (FALLBACK_RX, LABEL_RX, ALL_RX)
-        )
-        return any(
-            rx.search(ln) or (every.search(ln) and has([ln], ALL_CALL_RX))
-            for ln in self.body
-            if not label.search(ln)
-        )
-
-    def tools(self) -> set[str]:
-        """Selecting tools run, with `--changedSince` spelled one way."""
-        rx = re.compile(SELECTOR_TOOL_RX)
-        found = {m.group(0) for ln in self.lines for m in rx.finditer(ln)}
-        return {re.sub("[ -]", "", tool).lower() for tool in found}
-
-    def shares(self, other: Side) -> bool:
-        """Both reach one selecting script, hand their selection to one script
-        that is not just the test entry point, run the same selecting tool, or run the
-        same line outside a script (one recipe). Two scripts holding the same line
-        are two copies."""
-        entries = {f.rsplit("/", 1)[-1] for f in TEST_ENTRIES}
-        both = self.programs(self.lines) & other.programs(other.lines)
-        return bool(
-            set(self.files) & set(other.files)
-            or {p for p in both if re.split("[/?]", p)[-1] not in entries}
-            or self.tools() & other.tools()
-            or self.inline & other.inline
-        )
-
-
-def scan_selector(push: Side, ci: Side, both_exist: bool) -> None:
-    """Rows for a selector the two sides do not share, or an incomplete one.
-
-    BOTH_EXIST is false when there is no pre-push stage or no CI. That gap has its
-    own row, so only the selector that does exist is checked."""
-    shared = push.shares(ci)
-    if not both_exist:
-        pass
-    elif push.found and ci.found and not shared:
-        emit(
-            push.config,
-            "unshared-test-selector",
-            f"pre-push ({push.where}) and CI ({ci.where}) select tests in different"
-            " ways: call one selector script from both [test-tiers.md]",
-            "MEDIUM",
-        )
-    elif ci.found and not shared:
-        emit(
-            push.config,
-            "unshared-test-selector",
-            f"CI ({ci.where}) selects tests but pre-push ({push.config}) shows no"
-            " test selector: call one selector script from both [test-tiers.md]",
-            "MEDIUM",
-        )
-    elif not shared:
-        emit(
-            ci.config,
-            "unshared-test-selector",
-            f"pre-push ({push.where}) selects tests but CI ({ci.config}) shows no"
-            " test selector: call one selector script from both [test-tiers.md]",
-            "MEDIUM",
-        )
-    sides = [s for s in (push, ci) if s.found]
-    unsafe = [s for s in sides if not s.falls_back()]
-    if shared and len(unsafe) < len(sides):
-        unsafe = []
-    for side in unsafe[:1] if shared else unsafe:
-        emit(
-            side.config,
-            "incomplete-test-selector",
-            f"The test selector in {side.where} shows no full-suite fallback: run"
-            " everything on an unmapped, deleted or cross-cutting path"
-            " [test-tiers.md]",
-            "MEDIUM",
-        )
-    label = re.compile(LABEL_RX, re.I | re.A)
-    if ci.found and not any(map(label.search, ci.body)):
-        emit(
-            ci.config,
-            "incomplete-test-selector",
-            f"CI selects tests ({ci.where}) but shows no label that forces the full"
-            " suite: honor ci::full-tests [test-tiers.md]",
-            "MEDIUM",
-        )
 
 
 def scan(table: list[list[str]]) -> None:
@@ -808,8 +517,8 @@ def scan(table: list[list[str]]) -> None:
     if not entry and any(re.search(r'"test" *:', ln) for ln in raw("package.json")):
         entry = "npm test"
     push_tests, ci_tests = has(prepush, TEST_CALL_RX), has(ci_text, TEST_CALL_RX)
-    push_side = Side(hook_target, prepush, tracked, lint_rx)
-    ci_side = Side(ci_target, ci_text, tracked, lint_rx)
+    push_side = Side(hook_target, prepush, tracked, lint_rx, clean)
+    ci_side = Side(ci_target, ci_text, tracked, lint_rx, clean)
     selects = push_side.found or ci_side.found
     if has_code and not entry:
         emit(
@@ -845,7 +554,7 @@ def scan(table: list[list[str]]) -> None:
                 "MEDIUM",
             )
     if has_code and selects:
-        scan_selector(push_side, ci_side, bool(prepush and ci_files))
+        scan_selector(push_side, ci_side, bool(prepush and ci_files), emit)
 
     # --- docs --- (a missing README.md is check-docs-organization's finding)
     agent_docs = [f for f in ("CLAUDE.md", "AGENTS.md") if is_file(f)]

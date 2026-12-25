@@ -76,6 +76,7 @@ run_stage "check-lifecycle detector fixtures" bash "$SCRIPT_DIR/validate-lifecyc
 run_stage "check-decomposition detector fixtures" bash "$SCRIPT_DIR/validate-decomposition-detectors.sh"
 run_stage "check-okf-conformance detector fixtures" bash "$SCRIPT_DIR/validate-okf-detectors.sh"
 run_stage "check-repo-baseline detector fixtures" bash "$SCRIPT_DIR/validate-repo-baseline-detectors.sh"
+run_stage "check-repo-baseline test-selector rules" bash "$SCRIPT_DIR/validate-repo-baseline-selector.sh"
 run_stage "check-repo-baseline hook-entry and CI-config rules" bash "$SCRIPT_DIR/validate-repo-baseline-ci-hook-rules.sh"
 run_stage "audit-memory semantic-pass contract" bash "$SCRIPT_DIR/validate-memory-semantics.sh"
 run_stage "okf-author + okf-librarian authoring loop" bash "$SCRIPT_DIR/validate-okf-authoring.sh"
