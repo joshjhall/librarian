@@ -2,8 +2,8 @@
 #
 # Delivery and suite-infrastructure stages (#1332): the CI waiters, merge queue,
 # pre-review gates and review/stop decisions, label/forge helpers and release toolchain, plus the
-# gates over the test runner itself (lint-gate integrity, skip visibility,
-# narrowing, tiers, --parallel, bounded_run).
+# gates over the test runner itself (skip visibility, narrowing, tiers,
+# --parallel, bounded_run). Lint-gate integrity moved to 50-lint-parity (#1772).
 #
 # Split out of 20-golem and 30-scanners because 20-golem had reached 1041s of
 # its 1200s cap. Evidence: docs/verification/shard-balance-e2e-1332.md.
@@ -20,7 +20,6 @@
 # A golem stage by theme, here for BALANCE (37s in run 50941280588): 20-golem is
 # already at the floor without it. It does not source golem-sandbox.sh.
 run_stage "golem-gate-watch feed snapshot" bash "$SCRIPT_DIR/golem-gate-watch.sh"
-run_stage "Lint-gate integrity (resolution + skip reporting)" bash "$SCRIPT_DIR/validate-lint-gates.sh"
 run_stage "Skip visibility (step summary + agnix install branches)" bash "$SCRIPT_DIR/validate-skip-visibility.sh"
 run_stage "run-all verdict reporting (pipe-safe failure)" bash "$SCRIPT_DIR/validate-run-all-reporting.sh"
 run_stage "pre-push pure-delete guard" bash "$SCRIPT_DIR/validate-push-delete-guard.sh"

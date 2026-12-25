@@ -205,19 +205,21 @@ jobs:
           - 20-golem
           - 30-scanners
           - 40-delivery
+          - 50-lint-parity
     # 20, RE-DERIVED for a shard rather than inherited from the serial job's 40
     # (#960 AC6). The 40 was sized for all ~96 stages on one runner (~22 min).
     # Left at 20 deliberately. #1332 added 40-delivery when 20-golem reached
-    # 1041s of this cap (run 50945669159). The cap bounds a hang; tightening it
+    # 1041s of this cap (run 50945669159), and #1772 added 50-lint-parity when
+    # 30-scanners was cancelled at it three times. The cap bounds a hang; tightening it
     # to track a balanced partition would convert normal growth into the opaque
     # cancellation described below.
     #
     # THE FLOOR IS `Shell portability` — indivisible, and essentially the whole
     # 10-portability leg (554s of 557s in run 50941280588). No partition
     # finishes sooner than that one stage. It is a structural bound, not a fixed
-    # number: the stage read 464-704s across same-day runs, since each leg gets
+    # number: the stage read 446-782s across two days of runs, since each leg gets
     # its own runner. Compare legs within one run, never across two. Per-run
-    # numbers: docs/verification/shard-balance-e2e-1332.md.
+    # numbers: docs/verification/shard-balance-e2e-1772.md.
     #
     # SETUP IS NOT THE LEVER — measured for #964 AC1, because the issue proposed
     # per-shard conditional setup on an estimate of ~120s/leg. Summing every

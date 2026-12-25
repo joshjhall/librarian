@@ -14,8 +14,9 @@
 #   prepush_slot_release  give it back, unless our suite still runs. Safe to call
 #                         twice, or with none held.
 #
-#   LIBRARIAN_PREPUSH_SLOTS      N. Default max(1, cores / 4), since a suite is
-#                                four shards. 0 turns the cap off.
+#   LIBRARIAN_PREPUSH_SLOTS      N. Default max(1, cores / 4), from when
+#                                a suite was four shards (#1604). #1772 split the
+#                                same work over five. 0 turns the cap off.
 #   LIBRARIAN_PREPUSH_SLOT_WAIT  longest wait in seconds. Default 600.
 #   LIBRARIAN_PREPUSH_SLOT_DIR   where the slots live. Default
 #                                /tmp/librarian-prepush-slots.<uid>.

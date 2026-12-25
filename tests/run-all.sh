@@ -212,7 +212,7 @@ run_stage() {
 # Keep this a column-0, double-quoted one-liner: bin/ci-select.sh (#1329) READS
 # it to enumerate the manifest the way run-all.sh does, and fails to full when
 # it cannot find it.
-SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh 40-delivery.sh"
+SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh 40-delivery.sh 50-lint-parity.sh"
 
 # shellcheck source=tests/lib/shards.sh
 source "$SCRIPT_DIR/lib/shards.sh"

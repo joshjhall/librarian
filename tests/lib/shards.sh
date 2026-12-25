@@ -26,7 +26,7 @@
 #
 # Usage, from run-all.sh (which has already defined run_stage):
 #
-#     SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh 40-delivery.sh"
+#     SHARDS="10-portability.sh 20-golem.sh 30-scanners.sh 40-delivery.sh 50-lint-parity.sh"
 #     source_shards "$SCRIPT_DIR/shards" $SHARDS
 #
 # Pure bash-3.2 + coreutils. `command`-prefixed tool calls per #443.

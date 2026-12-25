@@ -1,16 +1,16 @@
 # shellcheck shell=bash
-# Scanner, detector, contract and prose stages, plus three balance-motivated
-# arrivals (#960, re-balanced #964 and #1332).
+# Scanner, detector, contract and prose stages (#960, re-balanced #964, #1332
+# and #1772).
 #
 # The long tail: the check-* detector fixtures, the skill and agent structural
-# gates, the doc/prose budgets and the manifest sync checks. The two largest
-# stages, shellcheck (145s) and the bash<->python differential (134s, both run
-# 50941280588), are here for balance, not theme.
+# gates, the doc/prose budgets and the manifest sync checks. This leg hit its
+# 1200s cap on slow runners, so #1772 moved shellcheck and the bash<->python
+# parity gates to 50-lint-parity.
 #
-# NO SHARD ABSORBS A HEAVY GATE FOR FREE. Measure all four leg sums within one
-# run before adding one, and never compare across runs: this shard's sum ranged
-# 580-852s over five pre-#1332 runs with little code change, because each leg
-# gets its own runner. Numbers: docs/verification/shard-balance-e2e-1332.md.
+# NO SHARD ABSORBS A HEAVY GATE FOR FREE. Measure all the leg sums within one
+# run before adding one, and never compare across runs: each leg gets its own
+# runner, and this one's stages took 1.5 times as long on a slow runner as on a
+# fast one. Numbers: docs/verification/shard-balance-e2e-1772.md.
 #
 # SOURCED by tests/run-all.sh (and by tests/validate-shards.sh with a stub
 # run_stage), never executed — hence no shebang. Sourcing with a stub run_stage
@@ -203,7 +203,7 @@ run_stage "Prose classifier extension tables" bash "$SCRIPT_DIR/lint-classifier-
 # Deliberately stated as a shape rather than a number — measured 2026-09-17 it
 # ranged 6s idle to 36s under load (three concurrent sessions, load avg ~7) for
 # byte-identical code, so any single figure carried forward here would be wrong
-# most of the time. Re-measure all four legs, in one run, before adding another
+# most of the time. Re-measure all the legs, in one run, before adding another
 # heavy gate to this shard — per this shard's header.
 run_stage "Analyzer-crash guards on lint gates" bash "$SCRIPT_DIR/validate-analyzer-guards.sh"
 run_stage "check-* deterministic coverage tool" bash "$SCRIPT_DIR/validate-patterns-coverage.sh"
@@ -219,23 +219,6 @@ run_stage "OKF bundle gate behavior" bash "$SCRIPT_DIR/validate-okf-bundle-gate.
 # by .github/workflows/memory-staleness.yml, and only its BEHAVIOR is gated here.
 run_stage "Memory staleness reporter + clock-free OKF gate" bash "$SCRIPT_DIR/validate-memory-staleness-report.sh"
 run_stage "Memory baseline pre-commit guard" bash "$SCRIPT_DIR/validate-check-memory-baselines.sh"
-
-# --- Balance-motivated arrivals (#964) --------------------------------------
-#
-# The three stages below do NOT belong to this shard's theme. They came from
-# 10-portability, where they sat on top of the indivisible `Shell portability`
-# stage. Each will read as misplaced here, and that is the trade #964 made
-# knowingly. If you move one back, re-measure all four leg sums first. (Of the
-# other two, `bounded_run behavior` moved on to 40-delivery in #1332, and the
-# coverage-driver listener gate went away with that driver in #1414.)
-#
-# None of these sources tests/lib/golem-sandbox.sh, which is why they were
-# eligible to move at all: the worktree-mutating suites must stay together in
-# 20-golem (see that shard's header, and
-# validate-shards.sh::test_worktree_mutating_stages_share_one_shard).
-run_stage "Python-port contract + bash parity" bash "$SCRIPT_DIR/validate-python-ports.sh"
-run_stage "Pre-scan bash<->python differential" bash "$SCRIPT_DIR/validate-prescan-differential.sh"
-run_stage "Shellcheck (bundled shell scripts)" bash "$SCRIPT_DIR/lint-shellcheck.sh"
 
 # apt hardening (#983). Two gates over one fix: the lint checks that every
 # workflow apt-get is ROUTED through bin/apt-install.sh (the acceptance criterion
