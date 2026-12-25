@@ -202,7 +202,9 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   header, path consts and the dispatch list; the cases live in
   `tests/<suite>/NN-<area>.sh` and the shared plumbing in
   `tests/lib/<suite>-sandbox.sh`. **Add a case to the fragment that owns the
-  area, never to the entry point.** Four rules that are easy to get wrong:
+  area, never to the entry point.** A scan across `plugins/` is the exception:
+  it goes in the always-run `tests/validate-golem-tree-invariants.sh`, because a
+  narrowed push can skip a fragment. Four rules that are easy to get wrong:
   (1) fragments are **sourced, not executed** — no shebang, a `# shellcheck
   shell=bash` directive instead (without it shellcheck errors SC2148);
   (2) a const in the entry point that only the fragments read needs a
