@@ -54,6 +54,7 @@ jobs:
           - 20-golem
           - 30-scanners
           - 40-delivery
+          - 50-lint-parity
     # 20, mirroring ci.yml's per-shard cap and its derivation. The cap bounds a
     # HANG; it does not ration normal growth. validate-shards.sh fails if this
     # list differs from run-all.sh's SHARDS manifest.

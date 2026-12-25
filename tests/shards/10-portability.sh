@@ -6,12 +6,12 @@
 # be subdivided and is essentially the whole leg (554s of 557s in run
 # 50941280588), so no arrangement of the shards finishes sooner than that one
 # stage. The bound is STRUCTURAL, not a number: on near-identical code the stage
-# read 464s, 554s and 704s in three same-day runs, because each leg gets its own
+# read 446s to 782s across two days of runs, because each leg gets its own
 # runner. Pair a stage time only with a leg total from the same run. Per-run
-# numbers: docs/verification/shard-balance-e2e-1332.md.
+# numbers: docs/verification/shard-balance-e2e-1772.md.
 #
 # The other language-level gates (shellcheck, the bash<->python differential,
-# python-port parity) live in 30-scanners for balance, not theme (#964).
+# python-port parity) live in 50-lint-parity (#1772).
 #
 # TIERED (#1331): on a narrowed pre-push the stage runs its SMOKE subset
 # (changed scripts + canaries + every negative fixture; see tests/lib/tier.sh),
