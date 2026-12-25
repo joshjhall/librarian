@@ -210,7 +210,7 @@ jobs:
     # (#960 AC6). The 40 was sized for all ~96 stages on one runner (~22 min).
     # Left at 20 deliberately. #1332 added 40-delivery when 20-golem reached
     # 1041s of this cap (run 50945669159), and #1772 added 50-lint-parity when
-    # 30-scanners was cancelled at it twice. The cap bounds a hang; tightening it
+    # 30-scanners was cancelled at it three times. The cap bounds a hang; tightening it
     # to track a balanced partition would convert normal growth into the opaque
     # cancellation described below.
     #

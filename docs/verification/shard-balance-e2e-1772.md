@@ -1,6 +1,6 @@
 # Shard balance after adding `50-lint-parity` (#1772)
 
-Status: **re-summed; first CI run of the new split pending.**
+Status: **measured.** The first full run of the new split is below.
 
 Figures are stage seconds from full CI runs of 2026-12-24 and 2026-12-25, except
 where a section says otherwise. Each leg gets its own runner, so compare legs
@@ -92,6 +92,23 @@ real stage times added up under the new split, not runs of it.
 
 The slowest leg of any passing run falls from 1158 s to 787 s, and that 787 s is
 `10-portability`, which no split can shorten.
+
+## Measured after the move
+
+The first full run of the five-leg split, 51752764653 attempt 1 (PR #1773, commit
+`2c81c7b`). Every leg passed. Stage time includes the shard partition check, which
+every leg runs.
+
+| Leg              | Stage seconds | Job wall clock |
+| ---------------- | ------------: | -------------: |
+| `10-portability` |           604 |            626 |
+| `20-golem`       |           662 |            722 |
+| `30-scanners`    |           466 |            506 |
+| `40-delivery`    |           656 |            687 |
+| `50-lint-parity` |           495 |            517 |
+
+The slowest leg finished 478 s under the cap. This is one run, not a slow-runner
+case: the section below covers that.
 
 ## The slow runner
 
