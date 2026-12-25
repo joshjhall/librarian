@@ -1,0 +1,1 @@
+2026-12-24	1411	187253	107	4	4 requests incl. the first write: state file + marker + PR status, ship-issue skill load, merge/background-work protocol reads + CI checks, then the waits. Only the merge was left, no code re-read

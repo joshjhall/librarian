@@ -198,29 +198,34 @@ parity gate, `validate-python-ports.sh`, because base macOS runs the bash fallba
 that the TSV contract is shared with.
 
 - **Layout.** There is one module per tool, `tests/python/test_<stem>.py`, where
-  the stem is the basename minus `.py`, with `-` mapped to `_`. A synced pair
-  gets one module parametrized over `conftest.synced_copies()`. Tools are loaded
-  by path with `conftest.load_tool()`, never imported as packages.
-- **Runner.** `bin/run-pytest.sh` runs the pinned `uv run --no-project
-  --with-requirements tests/requirements.txt` path first. Its probe is bounded
-  with `bin/bounded-run.sh`, so a stalled network skips instead of wedging the
-  suite. Next it tries python3 ≥ 3.11 with pytest importable. With no runner it
-  exits 77.
-- **Gate.** `validate-pytest.sh` (shard `30-scanners`, always-run when narrowed)
-  fails on exit 5 (no tests collected) and on a run where no test passed. A 77
-  is a skip locally but a failure in CI, where `LIBRARIAN_PYTEST_REQUIRED=1` is
-  set.
-- **Ratchet.** `lint-python-unit-tests.sh` (shard `10-portability`) fails a new
-  non-port tool that has no module, or whose module defines no test. It also
-  fails a `python-unit.baseline` entry whose module now exists, a stale entry,
-  and a baselined port. The baseline only shrinks.
-- **Pins.** Versions are read through `bin/python-test-pin.sh`, and
-  `validate-python-test-pin.sh` pins pytest to the repo-baseline slice.
+  the stem is the basename minus `.py`, with `-` mapped to `_`.
+- **Helpers.** `tests/python/conftest.py` provides two. `load_tool("plugins/…/x.py")`
+  loads a tool by path, never as a package, and handles hyphenated names and
+  sibling imports. `synced_copies(basename)` parametrizes the one module a synced
+  pair gets.
+- **Runner.** `bin/run-pytest.sh` (`just pytest`) runs the pinned `uv run
+  --no-project --with-requirements tests/requirements.txt` path first. Its probe
+  is bounded with `bin/bounded-run.sh`, so a stalled network skips instead of
+  wedging the suite. Next it tries python3 ≥ 3.11 with pytest importable. With no
+  runner it exits 77.
+- **Gate.** `tests/validate-pytest.sh` (shard `30-scanners`, always-run when
+  narrowed) runs the suite. It fails on pytest exit 5 (no tests collected) and on
+  a run where no test passed. It skips with 77 only when there is no runner, and
+  CI sets `LIBRARIAN_PYTEST_REQUIRED=1`, which turns that skip into a failure.
+- **Ratchet.** `tests/lint-python-unit-tests.sh` (shard `10-portability`) checks
+  every tracked non-port `plugins/**/*.py`. It fails a tool that has no module, or
+  whose module defines no test. The only exception is a tool listed in
+  `tests/python-unit.baseline`, and that list may only shrink: an entry whose
+  module now exists fails, and so do a stale entry and a baselined port.
+- **Pins.** The pins live in `tests/requirements.txt`. Every consumer reads a
+  version through `bin/python-test-pin.sh <pytest|pytest-cov|uv>`, never a copy,
+  and `validate-python-test-pin.sh` pins pytest to the repo-baseline slice.
 - **Coverage.** The CI `coverage` job runs the suite with
   `PYTEST_COVERAGE_XML` and uploads `coverage-pytest.xml` under the Codecov
-  `python-unit` flag. A tool with a module leaves `coverage-python.sh`'s
-  `NON_PATTERNS_TOOLS`, and `validate-coverage-corpus.sh` counts the module as
-  accounting for it.
+  `python-unit` flag. When a tool's module lands, retire the tool from
+  `tests/coverage-python.sh`'s `NON_PATTERNS_TOOLS` and delete its corpus driver.
+  `validate-coverage-corpus.sh` counts the module as accounting for the tool, and
+  fails on a tool it measures both ways.
 
 ## Conventions for new validators
 

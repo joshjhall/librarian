@@ -52,6 +52,11 @@ lost, and never reconstruct it afterwards; the row then says `null`.
 Rows named `<issue>-<date>-<NN>.tsv` were migrated from the old table, which kept
 no timestamps. `NN` is the row's order within its issue.
 
+Four rows from late December 2026 (`1221-…-04`, `1411-…-06`, `1591-…-05` and
+`1743-…-05`) use the same form. They were copied from issue and PR comments that
+did not give the marker's timestamp. `print` lists each of them before the
+timestamped rows of its issue, although it was that issue's last handoff.
+
 The #1056 row predates this doc. The per-request figures were withheld under
 that verification doc's normalization policy
 (`context-threshold-rederivation-1056.md` § Limits), so they show as `—`.

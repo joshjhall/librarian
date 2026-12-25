@@ -29,6 +29,7 @@ plugins/
 tests/validate-manifests.mjs      # zero-dep manifest validator (CI + pre-commit/pre-push)
 tests/lib/                        # shared harness, assertions, per-suite sandboxes
 tests/<suite>/                    # per-area fragments of a split suite (see below)
+docs/development/                 # how the pre-push hook and CI choose what to run
 docs/verification/                # evidence for issues that can't be fully
                                   #   exercised in-session; one file per issue.
                                   #   Two shapes: a completed end-to-end report,
@@ -39,7 +40,7 @@ docs/verification/                # evidence for issues that can't be fully
 containers/                       # pinned submodule — builds the devcontainer only
 ```
 
-Each plugin has `.claude-plugin/plugin.json` (name/version/description) and
+Each plugin has `plugins/<name>/.claude-plugin/plugin.json` (name/version/description) and
 auto-discovered `skills/` and `agents/` directories.
 
 **Agent files MUST be flat: `agents/<name>.md`.** Claude Code discovers plugin
@@ -54,11 +55,11 @@ always sanity-check packaging with `claude plugin marketplace add <path>` +
 `claude plugin details <name>@librarian` (manifest validation does not exercise
 component discovery).
 
-**Bundled hooks need `hooks/hooks.json`.** A hook script dropped in
-`hooks/<name>.sh` is NOT registered on its own — `claude plugin details` shows
+**Bundled hooks need `plugins/<name>/hooks/hooks.json`.** A hook script dropped in
+`plugins/<name>/hooks/<script>.sh` is NOT registered on its own — `claude plugin details` shows
 `Hooks (0)` and installing the plugin wires up nothing. The plugin must ship
-`hooks/hooks.json` mapping the event (e.g. `Notification`) to a `command` that
-invokes the script via `${CLAUDE_PLUGIN_ROOT}/hooks/<name>.sh`. After adding or
+`plugins/<name>/hooks/hooks.json` mapping the event (e.g. `Notification`) to a `command` that
+invokes the script via `${CLAUDE_PLUGIN_ROOT}/hooks/<script>.sh`. After adding or
 changing it, re-verify with `claude plugin details <name>@librarian` showing
 `Hooks (N)` — same discovery gotcha as the flat-agents rule above.
 
@@ -94,14 +95,14 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   spelling has two independent reasons to fail). The operative property is
   evaluability, **not** the presence of a `$`: an inline-assigned variable is
   fine, while a command substitution is not.
-  **This is many recipes, not one.** `golem/SKILL.md` § Phase C was merely the
+  **This is many recipes, not one.** `plugins/workflow/skills/golem/SKILL.md` § Phase C was merely the
   first found: Phase C delegates to `/workflow:next-issue`, which chains
   `/workflow:ship-issue` in-turn at L3–L4, so **every** recipe those two skills
   execute runs worktree-isolated too. The boundary is isolation, not cwd — a
   detached tmux/container golem sets its cwd at launch and is **not** affected.
   The measured spelling matrix, the boundary condition, and the two safe
   rewriting patterns live in **one** companion,
-  `next-issue/worktree-safe-recipes.md`; read it before adding or editing a
+  `plugins/workflow/skills/next-issue/worktree-safe-recipes.md`; read it before adding or editing a
   recipe in `next-issue/`, `ship-issue/`, or `golem/`, and do not re-derive the
   rule from memory. `tests/lint-worktree-recipes.sh` (run by `tests/run-all.sh`,
   so it gates CI and pre-push) enforces it.
@@ -130,7 +131,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   because it is **silent**: the pattern stops matching, the scanner emits zero
   rows, and the scan still exits 0, so macOS sees a clean report of nothing.
   Prefer a pure-bash parse over `sed` for simple formats (`read_yaml_list` in
-  `ship-issue/pre-review-gates.sh` is the worked example); mark a deliberate
+  `plugins/workflow/skills/ship-issue/pre-review-gates.sh` is the worked example); mark a deliberate
   exception `# lint-allow-gnu-regex: <reason>`.
   (4) No **GNU-only `env --unset=VAR`** (#932): BSD `env` has no long options at
   all — it reads `--unset=VAR` as `-u` with the operand `nset=VAR` and dies
@@ -187,29 +188,12 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   format) and one end-to-end path. Don't grow a function-level shell suite for
   Python, and don't count `tests/python-corpus/` coverage as testing, because
   that corpus asserts nothing by design.
-  **The harness (#1409).** The pins live in `tests/requirements.txt` (pytest
-  equals the repo-baseline slice's pin), and every consumer reads a version
-  through `bin/python-test-pin.sh <pytest|pytest-cov|uv>`, never a copy.
-  `tests/python/conftest.py` provides `load_tool("plugins/…/x.py")`, which
-  handles hyphenated names and sibling imports, and `synced_copies(basename)`
-  for parametrizing a synced pair. `bin/run-pytest.sh` (`just pytest`) resolves
-  its runner in this order: a bounded-probe `uv run`, then python3 ≥ 3.11 with
-  pytest, then exit 77. Two gates enforce the convention:
-  - **`tests/validate-pytest.sh`** runs the suite. It fails on pytest exit 5 (no
-    tests collected) and when nothing passed. It skips with 77 only when there is
-    no runner, and CI sets `LIBRARIAN_PYTEST_REQUIRED=1`, which turns that skip
-    into a failure.
-  - **`tests/lint-python-unit-tests.sh`** is the ratchet. Every tracked non-port
-    `plugins/**/*.py` needs a `tests/python/test_<stem>.py`, where the stem is
-    the basename with `-` mapped to `_`. The only exception is a tool listed in
-    `tests/python-unit.baseline`, and that list may only shrink: an entry whose
-    module now exists fails, and so does a stale entry.
-
-  So a new tool lands with its module, and never with a baseline line. Coverage
-  goes to Codecov under the `python-unit` flag. When a tool's module lands,
-  retire the tool from `tests/coverage-python.sh`'s `NON_PATTERNS_TOOLS` and
-  delete its corpus driver; `validate-coverage-corpus.sh` fails on a tool it
-  measures both ways. Children #1410–#1414 migrate the remaining tools.
+  **A new tool lands with its module, and never with a
+  `tests/python-unit.baseline` line.** `tests/validate-pytest.sh` runs the suite
+  (`just pytest`), and `tests/lint-python-unit-tests.sh` fails a tool that has no
+  module. The runner order, pins, `conftest.py` helpers, gate exit codes and
+  coverage steps are in
+  [`tests/ARCHITECTURE.md` § Python unit tests (pytest)](tests/ARCHITECTURE.md#python-unit-tests-pytest).
 
 - **The big test suites are SPLIT: thin entry point + sourced fragments** (#564).
   Split suites (among them `validate-golem-scripts`, `golem-gate-watch`, `validate-release`,
@@ -218,7 +202,9 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   header, path consts and the dispatch list; the cases live in
   `tests/<suite>/NN-<area>.sh` and the shared plumbing in
   `tests/lib/<suite>-sandbox.sh`. **Add a case to the fragment that owns the
-  area, never to the entry point.** Four rules that are easy to get wrong:
+  area, never to the entry point.** A scan across `plugins/` is the exception:
+  it goes in the always-run `tests/validate-golem-tree-invariants.sh`, because a
+  narrowed push can skip a fragment. Four rules that are easy to get wrong:
   (1) fragments are **sourced, not executed** — no shebang, a `# shellcheck
   shell=bash` directive instead (without it shellcheck errors SC2148);
   (2) a const in the entry point that only the fragments read needs a
@@ -280,8 +266,8 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   moved.
 
 - **The two biggest `workflow.js` harnesses are GENERATED — edit the fragment,
-  never the artifact** (#806). `ship-issue/workflow.js` and
-  `codebase-audit/workflow.js` are the byte concatenation of the ordered
+  never the artifact** (#806). `plugins/workflow/skills/ship-issue/workflow.js` and
+  `plugins/review-audit/skills/codebase-audit/workflow.js` are the byte concatenation of the ordered
   fragments in their `workflow.src/` sibling directory. After editing any
   fragment run `just gen-workflow-js`; `tests/lint-workflow-js-generated.sh`
   (run by `tests/run-all.sh`, so it gates CI and pre-push) fails the tree while
@@ -305,14 +291,14 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   production-LOC budget. Measured 2026-08-25: ship-issue 916 and codebase-audit
   803 are over it; orchestrate 797 and code-reviewer 670 are over `warn` only,
   and rebase-agent 331 / ci-fixer 310 are well under. Re-measure with
-  `ship-issue/plan-lens.sh` before enrolling another. Note the `@generated`
+  `plugins/workflow/skills/ship-issue/plan-lens.sh` before enrolling another. Note the `@generated`
   banner does **not** silence the size row (verified) — this convention is
   justified by editing ergonomics, not by quieting the lens.
 
 - **`ship-issue`'s review step runs the Workflow harness — it is not optional,
   and it overrides a general "don't use workflows" default.** `ci-review-protocol.md`
   step (c) and `pre-ship-validation.md` check #6 both say to invoke the **Workflow
-  tool** with `ship-issue/workflow.js`. That harness fans five review dimensions
+  tool** with `plugins/workflow/skills/ship-issue/workflow.js`. That harness fans five review dimensions
   out as one parallel barrier under a shared budget, then runs a fresh judge whose
   ordered rule list computes blocking-vs-deferrable. A hand-rolled substitute —
   one general-purpose subagent per cycle — is not a cheaper version of it; it is a
@@ -375,7 +361,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   so it gates CI and pre-push) budgets every `plugins/**/*.md` by file type.
   Three rules to know:
   (1) **One threshold table.** The budgets are
-  `check-decomposition/thresholds.yml`'s `bloat_thresholds` — the same table the
+  `plugins/review-audit/skills/check-decomposition/thresholds.yml`'s `bloat_thresholds` — the same table the
   audit lens, the review lens, and index health read. The gate **parses** it; it
   keeps no copy. Never hardcode a prose threshold in a consumer, for the reason
   stated in that file: two tables over the same files that must agree is exactly
@@ -432,12 +418,16 @@ tail -45` exits **0 on a red suite**: a pipeline reports its *last* command's
 status, so the caller reads `tail`'s success. Capture instead, and read the code:
 
 ```bash
-tests/run-all.sh > /tmp/run.log 2>&1; echo $?
+mkdir -p .claude/tmp
+tests/run-all.sh > .claude/tmp/run.log 2>&1; echo $?
 ```
+
+The log is gitignored and private to this checkout. A log in host `/tmp` is shared,
+so you could read another golem's run as your own (#1714).
 
 No `bash` prefix, on purpose (#1247): a worktree-isolated golem session refuses
 `bash <script>` followed by a `$?` read, and the bare executable keeps both the
-log and the code (`next-issue/worktree-safe-recipes.md`).
+log and the code (`plugins/workflow/skills/next-issue/worktree-safe-recipes.md`).
 
 The runner mirrors its failure verdict — banner plus the names of the failed
 stages — to **stderr**, which a stdout-only pipe cannot swallow, so a piped run
@@ -489,141 +479,29 @@ what #834 and #932 each did before this split. A new shard needs its file, a
 `run_shards_parallel`, `_par_cleanup` and the bare `SKIP_EXIT_CODE=` /
 `_skips_header_written=` assignments must stay at **column 0** in that file.
 
-**`git push` already runs the suite — narrowed and in parallel — so do not run
-it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step runs
-`bin/prepush-quality-gates.sh`, which starts the suite when the push changes or
-deletes a path under `plugins/` or `tests/`, or one `narrow_failopen_reason` names
-(rule 2 below). It calls that function, so there is no second list to keep in step
-(#1692). A push that touches only other paths, such as `docs/` or a root config
-file, does not start the suite, even if a stage maps them. CI checks it before the
-merge. The step is a lefthook **script**, not a command: lefthook skips a pre-push
-command when no pushed path still exists, so a push that only deletes files would
-start nothing (#1702).
-The hook reads the pushed refs from git's stdin, lists the
-paths the push changes, and runs `tests/run-all.sh --parallel --changed-files
-<list>`: only the stages those paths can affect, with all the shards at once.
-The range is `<remote-sha>..<local-sha>` only for a **fast-forward**. A
-rewritten push (rebase + `--force-with-lease`, so the remote tip is not an
-ancestor) diffs from the merge-base with the base ref, like a new branch does
-(#1318). Diffing from the old tip would pull in every commit main gained since,
-and one `bin/` or `tests/lib/` path among them forces the full suite. A stale
-local `origin/main` only widens the list, never narrows it.
+**`git push` already runs the suite, so do not run it by hand first** (#1020).
+The pre-push hook runs the stages your change can affect, in parallel, and blocks
+the push on a failure. The exception is a push that changes nothing under
+`plugins/`, `tests/` or a path that forces the full suite (such as `bin/`): it
+starts no suite, even when a gate reads the changed file, as several read this
+one. CI is its first check, so run that gate yourself. On every push:
 
-**Narrowing is a text-match approximation, not a coverage guarantee.** A stage
-is selected when its gate (or a fragment dir it names) mentions a changed path,
-its basename, or its owning skill directory. It cannot follow indirect
-dependencies: change a sourced helper `lib/foo.sh` whose consumer is the only
-file a gate names, and the gate that really exercises `foo.sh` is narrowed out —
-and if `foo.sh`'s basename appears in some unrelated gate, the path even reads as
-mapped. **A full shard-matrix run of the merge head plus the merge invariant is
-the actual coverage guarantee; a narrowed run is a fast early signal.** Every narrowed run says
-`NARROWED RUN … NOT a full pass` at the end, and prints `[NARROWED]` per stage it
-skipped. The rules, all in `tests/lib/narrow.sh`:
-(1) **always run** — every `lint-*` gate, `validate-shards`, manifest validation,
-`probe-bsd-regex`, and any gate whose text walks the tree (`git ls-files`, a
-`find` over `plugins`/`REPO_ROOT`/the memory dir); the two per-file lints
-(shell portability, shellcheck) scan only the changed scripts (portability adds
-its smoke canaries) but still run their own
-negative fixtures; (2) **fall back to the full suite** for any path under
-`tests/lib/`, `tests/shards/`, `bin/`, `.github/`, for `tests/run-all.sh` and
-`lefthook.yml`, for any path **no** stage maps, and whenever the pushed range is
-undecidable;
-(3) `LIBRARIAN_PREPUSH_FULL=1` forces the full suite and
-`LIBRARIAN_PREPUSH_SERIAL=1` runs the shards one after another (memory-tight
-host); the #1054 branch-delete short-circuit still skips everything.
+- **Push in the background with a 1500 s timeout** (2400 s under
+  `LIBRARIAN_PREPUSH_SERIAL=1`). A foreground Bash call stops at 600 s.
+- **A push that prints `waiting for a pre-push slot` is not hung, so don't kill
+  it.** It runs after at most `LIBRARIAN_PREPUSH_SLOT_WAIT` (600 s).
+- **Never pass `--no-verify`.** Fix what the hook reports.
+- **A `NARROWED RUN` is an early signal, not a full pass.** The merge head needs a
+  full CI run, which the ship merge step supplies (`ci-full-run.sh`). Until then
+  the Merge gate check is red on purpose.
+- Before pushing, run only the **targeted** gate for what changed, when it is
+  cheap. Run the full suite (`just test-parallel`) only while iterating on a
+  failure, or when a late failure is expensive, such as before pushing a tag.
 
-**At most N pre-push suites run at once on a host** (#1604,
-`bin/prepush-slots.sh`), so parallel golems do not oversubscribe the CPU. N is a
-quarter of the cores, at least 1; `LIBRARIAN_PREPUSH_SLOTS` sets it and `0` turns
-the cap off. A push with no free slot prints `waiting for a pre-push slot` and waits
-up to `LIBRARIAN_PREPUSH_SLOT_WAIT` (600 s), then runs anyway: the suite is never
-skipped. **A waiting push is not hung, so don't kill it.** Slots live in `/tmp`, so
-the cap is per container. The cap trades burst time for load: with 2 slots, four
-pushes at once took 209 s to all finish against 184 s uncapped, at about half the load
-(`docs/verification/prepush-slots-e2e-1604.md`). A test that runs the hook must set
-`LIBRARIAN_PREPUSH_SLOTS=0` or its own `LIBRARIAN_PREPUSH_SLOT_DIR`, since the suite
-around it already holds a slot.
-
-**PR CI narrows too, and the full matrix runs once per merge** (#1329), behind
-the repository variable `CI_TIERING` (unset means every run is full, as before).
-Four things to know:
-(1) **One selector.** `ci.yml`'s `select` job runs `bin/ci-select.sh`, which
-feeds `narrow_init` the PR's merge-base range (`base...head`). Each shard leg
-gets `--changed-files` only on `mode=narrowed`. Anything undecidable, the
-`ci::full-tests` label, and every non-PR event run full.
-A PR head that pre-push **already passed** skips the shard legs
-(`mode=prepush`, #1606). After a green run on a clean checkout of the pushed
-commit, the hook pushes a record to `refs/prepush/<branch>` through
-`bin/prepush-record.sh`. `select` honours it only when it names the exact head
-and covers every changed path; any doubt runs narrowed. The hook records nothing
-if a gate skipped (77), bar the `SKIPS_OK` list in
-`bin/prepush-quality-gates.sh`. The record is cumulative (#1614): a
-push adds its paths to the existing record's, but only when that record's commit
-is an ancestor and this push tested every path that differs from it. A push that
-rewrites the recorded commit, or one that follows an unrecorded push whose
-changes it did not test, carries nothing. The accepted cost: stages mapped to
-earlier paths are not re-run on later commits until the full run before the
-merge. It is a ref because the container's token cannot write commit statuses.
-`LIBRARIAN_PREPUSH_RECORD=0` turns recording off.
-(2) **The Merge gate is red on any run that was not full.** A narrowed pass must
-not satisfy the required check, or a human merge of a narrowed-only head would
-bypass the full run. `tests/validate-merge-gate.sh` executes the gate's `run:`
-body to pin it.
-(3) **The ship merge step supplies the full run.** `ci-full-run.sh` (workflow
-plugin) runs before every merge or `arm`, pinned to the head about to merge. It
-works on the head's own `pull_request` run: it reuses it if it passed, joins it
-in flight, or re-runs all its jobs, and ci.yml's `select` treats any attempt
-after the first as full. It re-runs only a narrowed run, read from the leg job
-names, which carry select's mode. A full run that failed is a real failure. It
-never dispatches. The ruleset ignores a
-`workflow_dispatch` run's Merge gate, even a newer green one (#1456, measured on
-PR #1454). It waits on the run's ID and never reads the check rollup.
-Review-cycle waits pass `ci-wait.sh --ignore-check "Merge gate"`. Both read
-`.claude/ci-tiering.yml`, which is committed only when tiering is switched on.
-(4) **Activation is ordered and operator-gated**:
-`docs/verification/ci-tiering-tally-1329.md` carries the runbook (rulesets,
-release, variable, config file) and the before/after CI-minute tally.
-
-**Three sweep-heavy gates also have a SMOKE tier, and the full sweep runs
-weekly** (#1331). Those gates are shell portability, the pre-scan differential,
-and lint-gate integrity. They resolve `LIBRARIAN_TEST_TIER` through
-`tests/lib/tier.sh`:
-
-- **Smoke** on a narrowed run. It keeps the negative fixtures, the changed files,
-  and a canary set, and escalates to full when a sweep's own subject changed.
-- **Full** otherwise. `LIBRARIAN_TEST_TIER=full` and `LIBRARIAN_PREPUSH_FULL=1`
-  also force full, and an unknown value fails loud.
-- **Where each tier runs.** A narrowed PR leg (CI tiering on, #1329) runs smoke.
-  The merge head's full run, main, and tags run full.
-  `.github/workflows/regression-tier.yml` runs the full sweeps weekly.
-  When red, it opens or comments on a tracking issue through
-  `bin/regression-tier.sh`.
-- **Adding a gate to the weekly tier.** Wire it as `bin/regression-tier.sh run
-  tests/<gate>.sh` there. `validate-shards.sh` accepts that spelling as a
-  dispatch, so a gate in no shard and no schedule still fails.
-
-**Measured** 2026-12-22 (#1332, one box, four shards, load average 8–12; record
-in `docs/verification/shard-balance-e2e-1332.md`): the narrowed run for a change
-to one plugin script (`plugins/workflow/scripts/context-budget.sh`) takes
-**222 s** (74 stages ran, 2 skipped, 90 narrowed out). The full-suite
-parallel fallback took **407 s and 686 s** on this change's first two pushes.
-Absolute numbers swing with host load, so compare within one session.
-Since #1330 the `golem/worktree helper scripts` tree scans are their own
-always-run stage (`validate-golem-tree-invariants.sh`). The suite itself is
-path-mapped and runs **per fragment**: `tests/lib/fragment-select.sh` picks the
-fragments whose code names a changed path. A one-script `golem-launch.sh` push
-measured 263 s → 150 s.
-Add a new `plugins/`-wide scan to that gate, never to a fragment.
-**Push with a 1500 s timeout, in the background** (a foreground Bash call stops at
-600 s): 900 s covers the slower full fallback above with headroom, plus up to 600 s
-waiting for a slot. Under `LIBRARIAN_PREPUSH_SERIAL=1`
-use 2400 s. Running
-`just test` or `just lint` first pays for the same gates twice and buys no
-safety: the hook runs *after* and is what blocks the push. Run the **targeted**
-gate for what changed when it is cheap (`tests/lint-action-pins.sh` is 2 s for a
-pinned `uses:`), and reach for the full local suite (`just test-parallel`) only
-while iterating on a failure, or when a late failure is expensive - mid-release,
-or before pushing a tag.
+Narrowing rules, the slot cap, CI tiering, the smoke tier and timings are in
+[`docs/development/pre-push-and-ci.md`](docs/development/pre-push-and-ci.md). Read
+it before you change the hook, `tests/lib/narrow.sh`, a shard matrix or a workflow,
+or write a test that runs the hook.
 
 **Linting is language-by-language and gated in CI + pre-push.** Formatting/lint
 for JSON/YAML/TOML/markdown is dprint/taplo/rumdl (via `just lint`). The two

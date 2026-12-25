@@ -190,13 +190,16 @@ gh pr create --body-file "${B:-/tmp/b.md}" # lint-allow-shared-tmp: x
 gh api x --field body=@"$TMPDIR/x.md" # lint-allow-shared-tmp: x
 gh release create v1 -dF /tmp/n.md # lint-allow-shared-tmp: x
 args: ["--body-file","/tmp/x.md"] # lint-allow-shared-tmp: x
-gh pr create "--body-file" /tmp/x.md # lint-allow-shared-tmp: x'
+gh pr create "--body-file" /tmp/x.md # lint-allow-shared-tmp: x
+gh release create v1 --notes-file "/tmp/n.md" # lint-allow-shared-tmp: x
+gh issue create --body-file /var/tmp/a.md # lint-allow-shared-tmp: x
+gh issue create -F /dev/shm/b.md # lint-allow-shared-tmp: x'
     assert_equals "1" "$RC" "no publish spelling is excused by the scratch marker"
     local n
-    for n in 1 2 3 4 5 6 7; do
+    for n in 1 2 3 4 5 6 7 8 9 10; do
         assert_contains "$OUT" "SKILL.md:$n:" "marked publish on line $n is named"
     done
-    assert_contains "$OUT" "7 shared /tmp body recipe(s)" "each is reported as a publish"
+    assert_contains "$OUT" "10 shared /tmp body recipe(s)" "each is reported as a publish"
     run_case 'gh issue create --body-file .claude/tmp/x.md > /tmp/out # lint-allow-shared-tmp: x
 gh issue create -F .claude/tmp/x.md>/tmp/out # lint-allow-shared-tmp: x
 gh pr create --body-file "$ROOT"/tmp/x.md

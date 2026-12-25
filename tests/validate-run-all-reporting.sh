@@ -207,13 +207,19 @@ test_verdict_states_the_capture_recipe() {
     local err
     err="$(run_mini_suite stderr 1)"
 
-    assert_contains "$err" "> /tmp/run.log 2>&1" \
+    assert_contains "$err" "> .claude/tmp/run.log 2>&1" \
         "the failure verdict states the capture-not-pipe recipe"
     # #1247: `bash <script> …; echo $?` is refused in a worktree-isolated golem
     # session, so the advice the suite prints must be the bare-executable form.
     # Pinned positively: an absence check alone passes on ANY other spelling.
-    assert_contains "$err" "instead:  tests/run-all.sh > /tmp/run.log 2>&1; echo \$?" \
+    assert_contains "$err" "          tests/run-all.sh > .claude/tmp/run.log 2>&1; echo \$?" \
         "the verdict's capture recipe is the bare-executable form"
+    # #1714: the log is private to the checkout, and a fresh one has no
+    # .claude/tmp, so the recipe has to create it before the redirect opens.
+    assert_contains "$err" "instead:  mkdir -p .claude/tmp" \
+        "the verdict's capture recipe creates the log directory first"
+    assert_not_contains "$err" "> /tmp/" \
+        "the verdict's capture recipe does not write to the shared /tmp"
     assert_not_contains "$err" "bash tests/run-all.sh >" \
         "the verdict's capture recipe has no bash prefix (refused when isolated)"
 }
@@ -248,14 +254,22 @@ test_docs_carry_the_capture_recipe() {
         "tests/README.md documents capturing the suite rather than piping it"
     # #1247: the documented recipe must be one a golem can actually run —
     # pinned positively, since the absence checks below pass on any other form.
-    assert_file_contains "$SCRIPT_DIR/../CLAUDE.md" "^tests/run-all.sh > /tmp/run.log 2>&1; echo \\\$?" \
+    assert_file_contains "$SCRIPT_DIR/../CLAUDE.md" "^tests/run-all.sh > \\.claude/tmp/run.log 2>&1; echo \\\$?" \
         "CLAUDE.md's capture recipe is the bare-executable form"
-    assert_file_contains "$SCRIPT_DIR/README.md" "\`tests/run-all.sh > /tmp/run.log 2>&1; echo \\\$?\`" \
+    assert_file_contains "$SCRIPT_DIR/README.md" "\`tests/run-all.sh > \\.claude/tmp/run.log 2>&1; echo \\\$?\`" \
         "tests/README.md's capture recipe is the bare-executable form"
     assert_file_not_contains "$SCRIPT_DIR/../CLAUDE.md" "bash tests/run-all.sh >" \
         "CLAUDE.md's capture recipe has no bash prefix (refused when isolated)"
     assert_file_not_contains "$SCRIPT_DIR/README.md" "bash tests/run-all.sh >" \
         "tests/README.md's capture recipe has no bash prefix (refused when isolated)"
+    # #1714: never a log in host /tmp, which every checkout on the machine shares.
+    local doc
+    for doc in "$SCRIPT_DIR/../CLAUDE.md" "$SCRIPT_DIR/README.md"; do
+        assert_file_contains "$doc" "mkdir -p \\.claude/tmp" \
+            "${doc##*/}'s capture recipe creates the log directory first"
+        assert_file_not_contains "$doc" "> /tmp/run.log" \
+            "${doc##*/}'s capture recipe does not write to the shared /tmp"
+    done
 }
 
 run_test test_failure_reaches_stderr "a failing verdict reaches stderr (survives | tail)"
