@@ -20,12 +20,13 @@
 - [Librarian adapts to repo policy via config](librarian-adapts-to-repo-policy-via-config.md) — policy is setup-time TOML read by scripts, never prose
 - [Python tools get pytest unit tests](python-tools-get-pytest-unit-tests.md) — no bash twin → pytest via uv (dev dep OK); shell tests only the CLI contract; ports keep the parity gate
 - [Never time out a human gate](never-timeout-human-gate.md) — WAIT indefinitely for the answer; never lapse and decide alone
+- [Ask at the review limit](ask-at-the-review-limit.md) — cycles used up with something blocking or unreviewed: ask EACH time
 - [Ask before choosing the issue repo](ask-before-choosing-issue-repo.md) — a cross-repo follow-up is the user's call; don't default
 - [Surface follow-ups before declaring done](surface-followups-before-declaring-done.md) — list every deferred finding + a recommendation, and ASK
 - [Track runs absorb their follow-ups](track-runs-absorb-their-follow-ups.md) — a golem-filed follow-up joins its source lane as filed, never the general backlog
 - [L3 broker plan-gate](l3-broker-plan-gate.md) — present each plan in-session, human decides HERE; never route to a TTY
 - [Orchestrate broker-then-send](orchestrate-broker-then-send.md) — orchestrator SENDS the keystroke after approval; never hand back
-- [Ship then merge and prune](ship-then-merge-and-prune.md) — non-autonomous ship carries through to merge+prune once green + clean
+- [Ship then merge and prune](ship-then-merge-and-prune.md) — carry through to merge+prune once green + clean; orchestrated runs also update local main
 - [Umbrella Closes vs Contributes](umbrella-issue-closes-vs-contributes.md) — one slice → "Contributes to #N" + follow-up
 - [Closes trailer in squash commit](closes-trailer-in-squash-commit.md) — the squash COMMIT auto-closes even if the PR body says Contributes
 - [Closing keyword fires from prose](closing-keyword-fires-from-prose.md) — explaining the trailer in prose closes the issue; verify state AFTER merge
