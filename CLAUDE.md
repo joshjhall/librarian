@@ -416,8 +416,12 @@ tail -45` exits **0 on a red suite**: a pipeline reports its *last* command's
 status, so the caller reads `tail`'s success. Capture instead, and read the code:
 
 ```bash
-tests/run-all.sh > /tmp/run.log 2>&1; echo $?
+mkdir -p .claude/tmp
+tests/run-all.sh > .claude/tmp/run.log 2>&1; echo $?
 ```
+
+The log is gitignored and private to this checkout. A log in host `/tmp` is shared,
+so you could read another golem's run as your own (#1714).
 
 No `bash` prefix, on purpose (#1247): a worktree-isolated golem session refuses
 `bash <script>` followed by a `$?` read, and the bare executable keeps both the
