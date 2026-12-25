@@ -5,6 +5,8 @@ tests/validate-repo-baseline-selector.sh owns the CLI, the bash twin and the fix
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from conftest import load_tool
 
@@ -138,3 +140,23 @@ def test_a_shared_selector_gets_one_fallback_row_and_ci_the_label_row():
         ("p", True, False),
         ("c", False, True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("if labels has full", True),
+        ("full run from labels", True),
+        ("x labels labels y full", True),
+        ("full fullabels", True),  # from the first `full`, not the last
+        ("fullabels", False),
+        ("labels only", False),
+    ],
+)
+def test_the_label_pairs_two_words_in_either_order(line, expected):
+    assert bool(re.search(rules.LABEL_RX, line)) is expected
+
+
+def test_a_diff_selects_from_its_first_word():
+    assert side("x.yml", "diff diff a --name-only").found
+    assert not side("x.yml", "--name-only diff a").found

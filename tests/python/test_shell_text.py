@@ -82,6 +82,20 @@ def test_refs_are_what_a_line_runs(line, expected):
 
 
 @pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("a.sh/b.sh c.py", {"a.sh/b.sh"}),  # the longest path in a run
+        ("$D/a.sh-old", {"D/a.sh"}),
+        (".sh x.shell", set()),
+        ("a" * (text.MAX_PATH - 3) + ".sh", {"a" * (text.MAX_PATH - 3) + ".sh"}),
+        ("a" * (text.MAX_PATH - 2) + ".sh", set()),  # longer than a file's path
+    ],
+)
+def test_paths_are_whole_runs_of_path_characters(line, expected):
+    assert text.paths([line], "sh|bash") == expected
+
+
+@pytest.mark.parametrize(
     ("line", "left"),
     [
         ("typos .", "typos ."),
@@ -114,11 +128,11 @@ def test_text_after_an_open_substitution_runs(line):
     assert text.spoken(line) == "typos |"
 
 
-@pytest.mark.parametrize("fill", ["x", "é"])
+@pytest.mark.parametrize("fill", ["x", "é", "\udce9"])  # the last: not UTF-8
 def test_a_long_message_is_left_whole_and_reported_once(fill, capsys, monkeypatch):
     monkeypatch.setattr(text, "_told", set())
     room = text.MAX_MESSAGE - len("echo ")
-    fits = "echo " + fill * (room // len(fill.encode()))
+    fits = "echo " + fill * (room // len(fill.encode("utf-8", "surrogateescape")))
     long = fits + "yy"
     assert text.spoken(fits) == ""
     assert capsys.readouterr().err == ""

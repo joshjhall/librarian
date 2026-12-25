@@ -115,7 +115,8 @@ def test_flatten_bounds_the_levels_one_line_opens():
         ("abc", 5, "abc"),
         ("abcdef", 5, "abcde"),
         ("ééé", 4, "éé"),
-        ("ééé", 5, "éé"),  # no half of a character is left behind
+        ("ééé", 5, "éé\udcc3"),  # the half character stays, as a raw byte
+        ("\udce9" * 4, 3, "\udce9" * 3),  # so does a byte that is not UTF-8
     ],
 )
 def test_cut_counts_bytes(text, size, expected):

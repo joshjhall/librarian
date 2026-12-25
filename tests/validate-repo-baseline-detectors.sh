@@ -577,14 +577,17 @@ repeat() { # text count
 }
 
 # So must a long line of substitutions, which took time with the square of its length
-# or worse (#1607). It is left as it is, and the scan says so once.
+# or worse (#1607). It is left as it is, and the scan says so once. The patterns that
+# read it then must take a long run of path characters or of a word in one pass.
 test_long_line_is_quick() {
-    local impl cmd rc out how line n=0 d
-    for how in '"$(' '$(a)'; do
+    local impl cmd rc out how count line n=0 d
+    for how in '"$(' '$(a)' a / .sh 'diff ' 'full '; do
         n=$((n + 1))
+        count=40000
+        case "$how" in *'$('*) ;; *) count=$((800000 / ${#how})) ;; esac
         d="$WORKDIR/long$n"
         command cp -R "$FX/ci-check-data-only" "$d"
-        line="echo $(repeat "$how" 40000)"
+        line="echo $(repeat "$how" "$count")"
         # Twice, so that a warning for each would show.
         printf '%s\n%s\n' "$line" "$line" >>"$d/bin/versions.sh"
         for impl in $IMPLS; do
@@ -592,7 +595,7 @@ test_long_line_is_quick() {
             [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
             rc=0
             out="$(cd "$d" && bounded_run 30 $cmd "$WORKDIR/list" 2>"$OUT/long.err")" || rc=$?
-            assert_equals "0" "$rc" "$impl: 40000 of $how are scanned in time (124 is a timeout)"
+            assert_equals "0" "$rc" "$impl: $count of $how are scanned in time (124 is a timeout)"
             assert_equals "$(command cat "$OUT/ci-check-data-only.$impl.raw")" "${out//"$d"/$FX/ci-check-data-only}" \
                 "$impl: and change no row"
             assert_equals "Warning: patterns.$impl: an echo or printf line is over 2000 bytes; its text is read as commands" \
@@ -604,25 +607,26 @@ test_long_line_is_quick() {
 # Both runtimes count bytes: a printed tool name is dropped from a line of 2000 and
 # read as a run in one of 2001, so the CI gap goes away.
 test_long_line_limit_is_in_bytes() {
-    local impl cmd out fill size count d="$WORKDIR/limit"
+    local impl cmd out fill name size count d="$WORKDIR/limit"
     command cp -R "$FX/ci-check-data-only" "$d"
     command cp "$d/bin/versions.sh" "$WORKDIR/versions.sh"
-    for fill in x é; do
-        count=1980
-        [ "$fill" = x ] || count=990
+    # The last is one byte that is not UTF-8, as in a Latin-1 file.
+    for fill in x é $'\351'; do
+        count=1980 name="$fill"
+        case "$fill" in x) ;; é) count=990 ;; *) name=Latin-1 ;; esac
         for size in 2000 2001; do
             # 5 for `echo `, 1980 of fill, 7 for ` typos `, and the rest in `a`.
             printf 'echo %s%s typos \n' "$(repeat a $((size - 1992)))" "$(repeat "$fill" "$count")" >"$WORKDIR/line"
-            assert_equals "$((size + 1))" "$(($(command wc -c <"$WORKDIR/line")))" "the $fill line has $size bytes"
+            assert_equals "$((size + 1))" "$(($(command wc -c <"$WORKDIR/line")))" "the $name line has $size bytes"
             command cat "$WORKDIR/versions.sh" "$WORKDIR/line" >"$d/bin/versions.sh"
             for impl in $IMPLS; do
                 cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
                 [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"
                 out="$(cd "$d" && $cmd "$WORKDIR/list" 2>/dev/null)"
                 if [ "$size" = 2000 ]; then
-                    assert_contains "$out" "missing-ci-check" "$impl: $size bytes of $fill are still a message"
+                    assert_contains "$out" "missing-ci-check" "$impl: $size bytes of $name are still a message"
                 else
-                    assert_equals "" "$out" "$impl: $size bytes of $fill are read as commands"
+                    assert_equals "" "$out" "$impl: $size bytes of $name are read as commands"
                 fi
             done
         done

@@ -14,14 +14,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from shell_text import PRINTS
 from yaml_paths import MAX_LINE, Row, cut
 
-# A printed message, up to the next command or the end of its `$(...)`.
-MESSAGE = (
-    "(^|[^A-Za-z0-9_-])(echo|printf) "
-    """([$][(][^()]*[)]|[^;&|()"']|"[^"]*"|'[^']*')*(["'][^;&|()]*)?"""
-)
-PRINTS = re.compile(MESSAGE)
 # Flags may precede the subcommand; these take their value as the next word. No
 # value starts with a dash: two ways to read one flag would cost exponential time.
 _GITLEAKS_FLAGS = (

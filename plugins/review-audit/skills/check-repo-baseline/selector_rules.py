@@ -13,13 +13,16 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from shell_text import TEST_CALL_RX, TEST_ENTRIES, has, spoken
+from shell_text import TEST_CALL_RX, TEST_ENTRIES, has, paths, spoken
 
 Emit = Callable[[str, str, str, str], None]
 
+# `^(?>.*?a).*b` is `a.*b` from the first `a` only. Trying each `a` in turn takes time
+# with the square of the line, and the scanned repo writes the line. The bash twin has
+# the plain form, which grep reads in one pass.
 SELECTOR_RX = (
     "changed[-_]|[-_]changed|affected|narrow|testmon|paths-filter"
-    "|ci::full-tests|diff .*--name-only"
+    "|ci::full-tests|^(?>.*?diff ).*--name-only"
 )
 # A tool that is itself the selector: two sides that run the same one share it.
 SELECTOR_TOOL_RX = "testmon|nx +affected|--changedSince|--changed-since"
@@ -27,9 +30,8 @@ FALLBACK_RX = "full[-_ ]?(suite|run|matrix)|run[-_ ]?full|fall(s|ing)?[-_ ]?(bac
 # `--all` is a fallback only on a line that runs something (`git fetch --all`).
 ALL_RX = "--all([^-a-z]|$)"
 ALL_CALL_RX = TEST_CALL_RX + "|run-many|[A-Za-z0-9_-]+[.](sh|bash|py|js|mjs|ts|rb)"
-LABEL_RX = "ci::full-tests|labels.*full|full.*labels"
+LABEL_RX = "ci::full-tests|^(?>.*?labels).*full|^(?>.*?full).*labels"
 
-_PROGRAM = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)(?![A-Za-z0-9_])")
 _BLANK = " \t\v\f"
 # What YAML puts around a command: a list dash, `run:` or `script:`, and quotes.
 _YAML_WRAP = re.compile(r"""^(- +)?((run|script): *)?["']?|["']$""")
@@ -83,7 +85,7 @@ class Side:
         leaves only the basename, which every tracked script of that name matches.
         One that matches nothing is `?` and its basename."""
         found: set[str] = set()
-        for name in {m.group(0) for ln in lines for m in _PROGRAM.finditer(ln)}:
+        for name in paths(lines, "sh|bash|py|js|mjs|ts|rb"):
             while name.startswith(("./", "/")):
                 name = name.split("/", 1)[1]
             base = name.rsplit("/", 1)[-1]

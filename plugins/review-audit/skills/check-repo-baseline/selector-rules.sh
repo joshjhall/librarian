@@ -29,9 +29,7 @@ programs() { # text -> the tracked scripts it names, in tracked order
     {
         printf '%s\n' "$TRACKED"
         echo //
-        printf '%s\n' "$1" |
-            command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash|py|js|mjs|ts|rb)([^A-Za-z0-9_]|$)' |
-            command sed -E -e 's/[^A-Za-z0-9_]$//' | command sort -u || true
+        paths "$1" 'sh|bash|py|js|mjs|ts|rb' | command sort -u
     } | command awk '
         function base(p) { sub(/.*\//, "", p); return p }
         $0 == "//" { named = 1; next }

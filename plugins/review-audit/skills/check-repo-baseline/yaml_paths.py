@@ -34,10 +34,15 @@ _ANCHOR = re.compile(r"^&[A-Za-z0-9_-]+ *")
 
 
 def cut(text: str, size: int) -> str:
-    """The first SIZE bytes, the unit the bash twin counts in."""
+    """The first SIZE bytes, the unit the bash twin counts in. Like awk there, it keeps
+    the bytes of a character it cuts through, and bytes that are not UTF-8."""
     if len(text) * 4 <= size or (text.isascii() and len(text) <= size):
         return text
-    return text[:size].encode("utf-8")[:size].decode("utf-8", "ignore")
+    return (
+        text[:size]
+        .encode("utf-8", "surrogateescape")[:size]
+        .decode("utf-8", "surrogateescape")
+    )
 
 
 def _unquote(value: str) -> str:

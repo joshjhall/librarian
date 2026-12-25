@@ -103,6 +103,13 @@ _RECIPE_REF = re.compile(
     r"|[;&|({!] *|(then|do|else|if) +)"
     r"@?(?P<tool>just|make) +[A-Za-z_][A-Za-z0-9_-]*"
 )
+# A printed message anywhere in a CI or hook command, up to the next command or the
+# end of its `$(...)`.
+MESSAGE = (
+    "(^|[^A-Za-z0-9_-])(echo|printf) "
+    """([$][(][^()]*[)]|[^;&|()"']|"[^"]*"|'[^']*')*(["'][^;&|()]*)?"""
+)
+PRINTS = re.compile(MESSAGE)
 # A leading echo/printf and its arguments, up to an unquoted `|`, `;` or `&`.
 # Redirections (`>&2`, `&>log`) and escapes (`\;`) are part of the arguments.
 _SPEAK = r"^[ \t]*@?(?:command +)?(?:echo|printf) "
@@ -126,7 +133,19 @@ _TO_FIRST_OPEN = re.compile(
 )
 # Any other pair of parentheses, such as the inner one of `$((n + 1))`.
 _PLAIN_PAIR = re.compile(r"([^$])[(]([^()]*)[)]")
-_FILE_REF = re.compile(r"[A-Za-z0-9_./-]+[.](sh|bash)(?![A-Za-z0-9_])")
+# No file has a longer path. Reading one takes time with the square of its length.
+MAX_PATH = 4096
+
+
+def paths(lines: list[str], suffixes: str) -> set[str]:
+    """Each path in LINES that ends in one of SUFFIXES."""
+    # A path starts where its characters do. Without the lookbehind, a long run of
+    # them that ends in no suffix is tried again from each one.
+    rx = re.compile(
+        f"(?<![A-Za-z0-9_./-])[A-Za-z0-9_./-]+[.]({suffixes})(?![A-Za-z0-9_])"
+    )
+    found = {m.group(0) for ln in lines for m in rx.finditer(ln)}
+    return {path for path in found if len(path) <= MAX_PATH}
 
 
 def refs(lines: list[str]) -> set[tuple[str, str]]:
@@ -136,9 +155,7 @@ def refs(lines: list[str]) -> set[tuple[str, str]]:
             found.add(("lefthook", m.group(0).split()[-1]))
         for m in _RECIPE_REF.finditer(ln):
             found.add((m.group("tool"), m.group(0).split()[-1]))
-        for m in _FILE_REF.finditer(ln):
-            found.add(("file", m.group(0)))
-    return found
+    return found | {("file", path) for path in paths(lines, "sh|bash")}
 
 
 # Bytes of a printed line that `spoken` rewrites. The rewriting takes time with the
@@ -151,7 +168,7 @@ def _too_long(line: str) -> bool:
     """LINE is over MAX_MESSAGE in bytes, the unit the bash twin counts in."""
     if len(line) * 4 <= MAX_MESSAGE:
         return False
-    if len(line.encode("utf-8", "replace")) <= MAX_MESSAGE:
+    if len(line.encode("utf-8", "surrogateescape")) <= MAX_MESSAGE:
         return False
     if not _told:
         _told.add("long")

@@ -194,9 +194,10 @@ def read_lines(path: str) -> list[str]:
     r"""PATH's lines under grep's line model: split on `\n` ONLY (#980).
 
     `newline=""` keeps a lone `\r` from becoming a line break. A CRLF's `\r`
-    stays in the line, as it does under grep; clean() drops it.
+    stays in the line, as it does under grep; clean() drops it. A byte that is not
+    UTF-8 is kept as it is, so that byte limits count what the bash twin counts.
     """
-    with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+    with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="") as fh:
         lines = fh.read().split("\n")
     if lines and lines[-1] == "":
         lines.pop()

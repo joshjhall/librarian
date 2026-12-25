@@ -19,7 +19,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ci_jobs import MESSAGE, PRINTS, Job, read_jobs, secret_range_gaps, triggered_by
+from ci_jobs import Job, read_jobs, secret_range_gaps, triggered_by
+from shell_text import MESSAGE, PRINTS
 from yaml_paths import MAX_LINE, Row, cut, flatten
 
 Emit = Callable[[str, str, str, str], None]

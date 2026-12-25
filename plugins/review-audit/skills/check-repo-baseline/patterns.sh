@@ -277,8 +277,16 @@ refs() { # text -> "kind name" per thing the text runs
     printf '%s\n' "$1" |
         command grep -oE "$RECIPE_REF" |
         command sed -E 's/^.*(just|make) +([^ ]*)$/\1 \2/' || true
-    printf '%s\n' "$1" | command grep -oE '[A-Za-z0-9_./-]+[.](sh|bash)([^A-Za-z0-9_]|$)' |
-        command sed -E -e 's/[^A-Za-z0-9_]$//' -e 's/^/file /' || true
+    paths "$1" 'sh|bash' | command sed 's/^/file /'
+}
+
+paths() { # text suffixes -> each path in it that ends in one
+    # One run of path characters a line, so that a long run is read once. `grep -o`
+    # tries it again from each character. No file has a path over 4096 bytes, and the
+    # callers take time with the square of its length.
+    printf '%s\n' "$1" | command tr -c 'A-Za-z0-9_./\n-' '\n' |
+        command sed -nE "s/^(.+[.]($2))([^A-Za-z0-9_].*)?\$/\\1/p" |
+        command awk 'length($0) <= 4096'
 }
 
 hook_scripts() { # text -> text with each lefthook `scripts:` name as the path it runs
