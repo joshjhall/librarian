@@ -6,6 +6,7 @@ tests/validate-repo-baseline-selector.sh owns the CLI, the bash twin and the fix
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 from conftest import load_tool
@@ -174,3 +175,12 @@ def test_a_diff_selects_from_its_first_word():
 )
 def test_all_is_a_fallback_only_where_something_runs(line, expected):
     assert side("x.yml", DIFF, line).falls_back() is expected
+
+
+def test_many_names_and_many_files_are_looked_up_once():
+    # One pass over the files per name takes over 15 seconds here, an index far under 1.
+    tracked = {f"d/{i}.sh": [] for i in range(20000)}
+    names = " ".join(f"z{i}.sh" for i in range(20000))
+    start = time.monotonic()
+    assert len(side("x.yml", files=tracked).programs([names])) == 20000
+    assert time.monotonic() - start < 5
