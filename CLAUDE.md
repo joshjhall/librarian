@@ -481,7 +481,10 @@ what #834 and #932 each did before this split. A new shard needs its file, a
 
 **`git push` already runs the suite, so do not run it by hand first** (#1020).
 The pre-push hook runs the stages your change can affect, in parallel, and blocks
-the push on a failure. On every push:
+the push on a failure. The exception is a push that changes nothing under
+`plugins/`, `tests/` or a path that forces the full suite (such as `bin/`): it
+starts no suite, even when a gate reads the changed file, as several read this
+one. CI is its first check, so run that gate yourself. On every push:
 
 - **Push in the background with a 1500 s timeout** (2400 s under
   `LIBRARIAN_PREPUSH_SERIAL=1`). A foreground Bash call stops at 600 s.

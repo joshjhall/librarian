@@ -6,8 +6,8 @@ needs are in [`CLAUDE.md`](../../CLAUDE.md) § Common commands.
 
 ## What a push runs
 
-**`git push` already runs the suite — narrowed and in parallel — so do not run
-it by hand first** (#1020). lefthook's **pre-push** `quality-gates` step runs
+`git push` runs the suite, narrowed and in parallel (#1020).
+lefthook's **pre-push** `quality-gates` step runs
 `bin/prepush-quality-gates.sh`, which starts the suite when the push changes or
 deletes a path under `plugins/` or `tests/`, or one `narrow_failopen_reason` names
 (rule 2 below). It calls that function, so there is no second list to keep in step
@@ -58,7 +58,7 @@ host); the #1054 branch-delete short-circuit still skips everything.
 quarter of the cores, at least 1; `LIBRARIAN_PREPUSH_SLOTS` sets it and `0` turns
 the cap off. A push with no free slot prints `waiting for a pre-push slot` and waits
 up to `LIBRARIAN_PREPUSH_SLOT_WAIT` (600 s), then runs anyway: the suite is never
-skipped. **A waiting push is not hung, so don't kill it.** Slots live in `/tmp`, so
+skipped. Slots live in `/tmp`, so
 the cap is per container. The cap trades burst time for load: with 2 slots, four
 pushes at once took 209 s to all finish against 184 s uncapped, at about half the load
 (`docs/verification/prepush-slots-e2e-1604.md`). A test that runs the hook must set
@@ -140,14 +140,9 @@ always-run stage (`validate-golem-tree-invariants.sh`). The suite itself is
 path-mapped and runs **per fragment**: `tests/lib/fragment-select.sh` picks the
 fragments whose code names a changed path. A one-script `golem-launch.sh` push
 measured 263 s → 150 s.
-Add a new `plugins/`-wide scan to that gate, never to a fragment.
-**Push with a 1500 s timeout, in the background** (a foreground Bash call stops at
-600 s): 900 s covers the slower full fallback above with headroom, plus up to 600 s
-waiting for a slot. Under `LIBRARIAN_PREPUSH_SERIAL=1`
-use 2400 s. Running
-`just test` or `just lint` first pays for the same gates twice and buys no
-safety: the hook runs *after* and is what blocks the push. Run the **targeted**
-gate for what changed when it is cheap (`tests/lint-action-pins.sh` is 2 s for a
-pinned `uses:`), and reach for the full local suite (`just test-parallel`) only
-while iterating on a failure, or when a late failure is expensive - mid-release,
-or before pushing a tag.
+
+The push timeout in `CLAUDE.md` follows from these numbers: 900 s covers the slower
+full fallback with headroom, plus up to 600 s waiting for a slot. Running `just test`
+or `just lint` before a push pays for the same gates twice and buys no safety,
+because the hook runs *after* and is what blocks the push. A targeted gate is cheap
+by comparison: `tests/lint-action-pins.sh` takes 2 s for a pinned `uses:`.
