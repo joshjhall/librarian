@@ -46,9 +46,9 @@ sweep, or an equivalent `CronCreate` `/workflow:orchestrate status` render (see
 `monitor-protocol.md` § Loop → the Worker-Pool exception). Without it the pool
 never detects a freed slot:
 
-1. **Free slots.** The Phase M sweep already detects merged PRs; for each merged
-   golem, prune its worktree (`${CLAUDE_PLUGIN_ROOT}/scripts/worktree-rm.sh {N}`, which also deletes the
-   branch). That frees a slot. Own golems only: before a rebase or merge run `${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh
+1. **Free slots.** The Phase M sweep already detects merged PRs. For each merged golem,
+   `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh check {N}`; on exit 0 only, `scripts/worktree-rm.sh {N}`. That
+   frees a slot (a lane's golem: § Lane-aware serial refill, step 4). Own golems only: before a rebase or merge run `${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh
    require {N}` with `--action rebase` or `--action train-merge`; any non-zero exit or a guard that cannot run = stop.
 
 1. **Refill decision.** If `pool.queue == "accepting"` **and** a slot is
@@ -228,8 +228,9 @@ session drives this by, on each sweep:
    predicted files) as `tracks` and the freed lane indices as `laneSlots` to the
    `pool` mode call above. Leave batch members out of `backlog`: they are in no lane,
    so the global fallback would dispatch them a second time.
-4. After dispatching a lane's next issue, recording it as that lane's head:
-   `${CLAUDE_PLUGIN_ROOT}/scripts/tracks.sh advance {lane} {issue}`.
+4. For each pick from its own lane, and each lane with nothing left:
+   `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh refill {lane}` checks the finished golem, tears it
+   down, launches the next issue and advances the lane (`lane-cli.md`).
 
 The harness then, per freed lane slot, dispatches that lane's queue head — unless
 it collides with in-flight or already-picked work, in which case it **holds the

@@ -57,6 +57,8 @@ merge anything a golem leaves for them.
 - `pool-train-protocol.md` — Phase P (worker pool) full step-by-step protocol
 - `tracks-cli.md` — `tracks.sh`, the only way to change the track plan: placing
   follow-ups, advancing heads, batches, policies, rebalance, new lanes
+- `lane-cli.md` — `lane.sh`: is a merged golem safe to tear down, refill its lane,
+  and watch a tracks run for merges, new issues, dead sessions and questions
 - `train-protocol.md` — Phase T (integration train) full step-by-step protocol
 - `merge-protocol.md` — cross-PR rebase conflict classification + test-runner
   detection + integration-train sequencing/CI-subset policy (all LIVE)

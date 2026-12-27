@@ -252,6 +252,7 @@ run_fragment_test test_plugin_dir_preflight_reports_without_changing_exit "golem
 run_fragment_test test_plugin_dir_bad_action_exits_2 "golem-launch plugin-dir: an unknown action exits 2 (#1281)"
 run_fragment_test test_launch_auth_token_quoting_round_trips "golem-launch: a metachar token round-trips through the token file (#1153)"
 run_fragment_test test_launch_auth_inherited_token_not_in_tmux_env "golem-launch: an inherited token never reaches tmux's env or argv (#1153)"
+run_fragment_test test_launch_session_identity_not_in_tmux_env "golem-launch: the launching session's identity never reaches tmux's env (#1777)"
 run_fragment_test test_launch_auth_relative_tmpdir_path_is_absolute "golem-launch: a relative TMPDIR still yields an absolute token-file path (#1153)"
 run_fragment_test test_launch_auth_unwritable_tmpdir_refuses_launch "golem-launch: a resolved token with no writable token file refuses (exit 3), never an argv fallback (#1153, #1160)"
 run_fragment_test test_launch_auth_unwritable_tmpdir_without_token_still_dispatches "golem-launch: an unwritable TMPDIR alone does not refuse a tokenless launch (#1160)"

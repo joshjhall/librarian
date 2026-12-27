@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from tracks_helpers import tracks
+from tracks_helpers import Plan, tracks
 
 mv = tracks.mv
 tm = tracks.tm
@@ -76,3 +76,37 @@ def test_only_a_doubted_author_in_a_looser_lane_is_refused(doubt, loose, said, f
             mv.check_author(doubt, loose, force)
     else:
         assert mv.check_author(doubt, loose, force) == said
+
+
+# Through the real writer, so its wording and the reader's cannot drift apart.
+@pytest.mark.parametrize("answer", [("mallory", False), tm.MetaError("a; b"), None])
+def test_doubted_reads_what_place_writes(tmp_path, run_main, monkeypatch, answer):
+    plan = Plan(tmp_path, run_main)
+
+    def author(_forge, _issue):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    if answer is None:
+        plan.issues(i9={"author_can_push": False})
+    else:
+        monkeypatch.setattr(tm, "issue_author", author)
+        real = tracks.Tool.distrust
+
+        def ask_the_forge(tool, meta, issue):
+            monkeypatch.setattr(tool.args, "meta", None)
+            return real(tool, meta, issue)
+
+        monkeypatch.setattr(tracks.Tool, "distrust", ask_the_forge)
+    code, out, err = plan.run("place", 9, "--after-source")
+    assert code == 0, out + err
+    assert mv.doubted(plan.doc, {2, 9}) == [9]
+    assert mv.doubted(plan.doc, {2, 3}) == []
+
+
+def test_a_trusted_author_or_a_note_is_no_doubt(tmp_path, run_main):
+    plan = Plan(tmp_path, run_main)
+    plan.run("place", 9, "--after-source")
+    plan.run("note", "#9's author, x, cannot push here")
+    assert mv.doubted(plan.doc, {9}) == []

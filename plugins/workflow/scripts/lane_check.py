@@ -1,0 +1,183 @@
+"""lane_check — is a golem finished, and safe to tear down? (#1777) Read-only.
+
+Prints one `key=value` line per fact, then the verdict:
+
+  safe=yes|no|unknown
+  reasons=…   what is known to be wrong
+  unknown=…   what could not be read
+
+A fact that could not be read is never counted as good. The worktree is the last
+copy of anything the golem did not push, so a wrong "safe" loses work.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import lane_forge as lf
+import tracks_meta as tm
+import tracks_pulls as tl
+from lane_env import Done, Env, one_line
+
+EXIT = {"yes": 0, "no": 1, "unknown": 3}
+
+
+@dataclass(frozen=True)
+class Options:
+    # Issues that may stay open: the PR only contributes to them.
+    allow_open: frozenset[int] = frozenset()
+    # The repository runs no CI on a PR.
+    no_ci: bool = False
+    # Seconds to wait for the forge to close the issues of a merged PR.
+    wait: float = 0
+
+
+@dataclass
+class Verdict:
+    facts: dict[str, object] = field(default_factory=dict)
+    reasons: list[str] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)
+
+    @property
+    def safe(self) -> str:
+        if self.reasons:
+            return "no"
+        return "unknown" if self.unknown else "yes"
+
+    @property
+    def code(self) -> int:
+        return EXIT[self.safe]
+
+    def lines(self) -> list[str]:
+        return [
+            *(f"{key}={value}" for key, value in self.facts.items()),
+            f"safe={self.safe}",
+            f"reasons={','.join(self.reasons) or 'none'}",
+            f"unknown={'; '.join(self.unknown) or 'none'}",
+        ]
+
+
+def ci_word(checks: dict | None, gate: str) -> str:
+    """What the checks on the PR's head prove about the full CI.
+
+    With tiered CI only the merge gate of the PR's own run says that every leg
+    ran (ci-full-run.sh): a green one from another event does not count, and
+    neither does a green leg. Without a gate every check has to pass.
+    """
+    if not gate:
+        return tl.ci_state(checks, "", "")
+    if not checks or not checks["nodes"]:
+        return "none"
+    if checks["totalCount"] > len(checks["nodes"]):
+        return "unknown"
+    found = [
+        tl.outcome(node)
+        for node in tl.latest(checks["nodes"])
+        if tl.check_name(node) == gate
+        and ((node.get("checkSuite") or {}).get("workflowRun") or {}).get("event")
+        == "pull_request"
+    ]
+    if not found:
+        return "no-gate"
+    # Two workflows can name a job alike; every one has to pass.
+    return next((o for o in ("failing", "pending") if o in found), "passing")
+
+
+def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
+    path = env.worktree(issue)
+    if not path.exists():
+        out.facts["worktree"] = "absent"
+        return
+    out.facts["worktree"] = path
+    top = env.git(path, "rev-parse", "--show-toplevel")
+    # A directory that lost its .git gets the answer of the main checkout.
+    if top.rc != 0 or Path(top.out.strip()).resolve() != path.resolve():
+        out.unknown.append(f"worktree: git does not read {path} as a worktree")
+        return
+    head = env.git(path, "rev-parse", "HEAD")
+    dirty = env.git(path, "status", "--porcelain")
+    if head.rc != 0 or dirty.rc != 0:
+        failed: Done = head if head.rc != 0 else dirty
+        out.unknown.append(f"worktree: git failed ({failed.why})")
+        return
+    out.facts["worktree_head"] = head.out.strip()
+    out.facts["dirty"] = len(dirty.out.splitlines())
+    if dirty.out.strip():
+        out.reasons.append("worktree-dirty")
+    if pull and head.out.strip() != pull.head:
+        out.reasons.append("worktree-other-head")
+
+
+def _issues(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:
+    done = env.script(
+        "tracks.sh",
+        *("--status-dir", env.status_dir, "check-closed", issue, "--wait", int(wait)),
+        timeout=wait + 120,
+    )
+    named = done.value("open")
+    try:
+        # 0 and 1 are its answers, and both name the open issues; a crash is 1 too.
+        if done.rc not in (0, 1):
+            raise ValueError
+        left = set() if named == "none" else numbers(named)
+    except ValueError:
+        out.unknown.append(f"issues: {done.why}")
+        return
+    out.facts["issues_closed"] = done.value("closed")
+    out.facts["issues_open"] = named
+    if left - options.allow_open:
+        out.reasons.append("issue-open")
+
+
+def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
+    out = Verdict(facts={"golem": f"golem-{issue}"})
+    branch = None
+    try:
+        branch = lf.read_branch(forge, issue)
+    except tm.MetaError as exc:
+        out.unknown.append(f"forge: {one_line(str(exc))}")
+    pull = branch.pull if branch else None
+    if pull:
+        out.facts |= {
+            "pr": pull.number,
+            "pr_state": pull.state,
+            "pr_head": pull.head,
+            "merge_commit": pull.merge_commit or "none",
+        }
+        if pull.state != "merged":
+            out.reasons.append(f"pr-{pull.state}")
+    elif branch:
+        out.facts["pr"] = "none"
+        out.reasons.append("pr-none")
+    _worktree(env, issue, pull, out)
+    merged = pull is not None and pull.state == "merged"
+    # Nothing is about to close the issues of a PR that is not merged.
+    _issues(env, issue, options, options.wait if merged else 0, out)
+    if pull:
+        word = ci_word(pull.checks, env.gate)
+        out.facts["ci"] = word
+        if word == "unknown":
+            out.unknown.append("ci: the head has more checks than one page")
+        elif word != "passing" and not (word == "none" and options.no_ci):
+            out.reasons.append(f"ci-{word}")
+    if branch:
+        out.facts["branch"] = "present" if branch.exists else "gone"
+        if branch.exists:
+            out.reasons.append("branch-present")
+    return out
+
+
+def report(verdict: Verdict) -> int:
+    print("\n".join(verdict.lines()))
+    return verdict.code
+
+
+def numbers(text: str) -> frozenset[int]:
+    """The issues of a `--allow-open 12,#13` value."""
+    refs: Iterable[str] = (ref.strip().lstrip("#") for ref in text.split(","))
+    found = frozenset(int(ref) for ref in refs)
+    if not all(n > 0 for n in found):
+        raise ValueError(text)
+    return found

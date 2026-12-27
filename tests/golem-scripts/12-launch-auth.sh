@@ -374,6 +374,29 @@ test_launch_auth_inherited_token_not_in_tmux_env() {
         "the golem still receives the inherited token via the file"
 }
 
+# A launch from inside a Claude Code session (#1777): what names THAT session must
+# not reach the env tmux would freeze globally, while configuration must.
+test_launch_session_identity_not_in_tmux_env() {
+    local sb envlog name
+    new_sandbox sb
+    envlog="$sb/tmux-env.log"
+    run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_ENV_LOG="$envlog" \
+        CLAUDECODE=1777-id CLAUDE_PID=1777-id CLAUDE_CODE_SESSION_ID=1777-id \
+        CLAUDE_CODE_CHILD_SESSION=1777-id CLAUDE_CODE_MESSAGING_TOKEN=1777-id \
+        CLAUDE_CODE_MESSAGING_SOCKET=1777-id CLAUDE_CONFIG_DIR="$sb/config-1777"
+    assert_exit 0 "$RUN_RC" "launch from inside a session dispatches (exit 0)"
+    # lint-allow-unanchored: $envlog is a per-run env dump, no committed prose
+    assert_file_contains "$envlog" "CLAUDE_CONFIG_DIR=$sb/config-1777" \
+        "control: configuration still reaches the golem"
+    for name in CLAUDECODE CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION \
+        CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET; do
+        # lint-allow-unanchored: $envlog is a per-run env dump, no committed prose
+        assert_file_not_contains "$envlog" "$name=1777-id" "$name stays out of tmux's env"
+    done
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "GOLEM_ORCHESTRATOR=1777-id" \
+        "the golem still records the launching session as its owner"
+}
+
 # A RELATIVE TMPDIR: the session sources the token file after tmux -c has moved
 # it into the worktree, so the path must already be absolute. run_launch_auth
 # cds into $sb, so TMPDIR=. lands the file there; the session command runs from

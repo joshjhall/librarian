@@ -233,7 +233,7 @@ Authoritative status comes from **PR + issue-label state**. The
 
    **Nothing starts that fresh session but you (#1057).** The golem checkpoints
    and ends its turn, but cannot exit its own process — so it sits idle at its
-   prompt until relaunched. On every `HANDOFF DUE` row, run:
+   prompt until relaunched. On every `HANDOFF DUE` row or `event=handoff` line, run:
 
    ```bash
    ${CLAUDE_PLUGIN_ROOT}/scripts/golem-handoff-relaunch.sh relaunch {N}
@@ -344,6 +344,11 @@ Monitor({                                       # modes: plan-mode drift (#659)
   description: "golem permission-mode drift (auto-corrected, reported loudly)",
   persistent: true,
 })
+Monitor({                                       # tracks runs only (#1777)
+  command: "${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh watch",
+  description: "merged heads, new issues, dead sessions, handoffs, questions",
+  persistent: true,
+})
 ```
 
 The **mode channel** is a third co-equal watch, and it catches a failure the
@@ -357,6 +362,10 @@ filing it as noise. Because it is phase-gated (drift only when plan mode
 coexists with evidence of post-planning work), a golem legitimately designing in
 plan mode produces no line and is never corrected — a correction there would
 skip the very gate its level exists to enforce.
+
+The **run channel** reports what the others miss, such as a golem that asked a
+question while a background shell keeps its pane busy. It repeats nothing after a
+re-arm. `lane-cli.md` § `watch` says what to do on each event.
 
 Each emitted `golem-{N}\t<message>` line is **one fresh gate** → raise it to the
 operator and point them at `${CLAUDE_PLUGIN_ROOT}/scripts/golem-attach.sh {N}`. The watcher emits only on the

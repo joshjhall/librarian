@@ -1,0 +1,195 @@
+"""Unit tests for plugins/workflow/scripts/lane_check.py (#1777)."""
+
+from __future__ import annotations
+
+import pytest
+from lane_helpers import (
+    Done,
+    FakeForge,
+    add_worktree,
+    closed,
+    contexts,
+    git,
+    lc,
+    make_env,
+    pull,
+    run,
+    still_open,
+)
+
+GATE = "Merge gate"
+
+
+@pytest.fixture
+def env(tmp_path):
+    return make_env(tmp_path, answers={"tracks.sh": closed(7)})
+
+
+@pytest.fixture
+def forge():
+    found = FakeForge()
+    found.pulls[7] = [pull()]
+    return found
+
+
+def check(env, forge, **options):
+    return lc.check(env, forge, 7, lc.Options(**options))
+
+
+def test_a_finished_golem_is_safe(env, forge):
+    head = add_worktree(env.root, 7)
+    forge.pulls[7] = [pull(head=head)]
+    out = check(env, forge)
+    assert (out.safe, out.code) == ("yes", 0)
+    lines = out.lines()
+    for line in (
+        "pr=40",
+        "pr_state=merged",
+        f"pr_head={head}",
+        "dirty=0",
+        "ci=passing",
+    ):
+        assert line in lines
+    assert lines[-3:] == ["safe=yes", "reasons=none", "unknown=none"]
+
+
+def test_an_absent_worktree_has_nothing_to_lose(env, forge):
+    out = check(env, forge)
+    assert out.safe == "yes" and out.facts["worktree"] == "absent"
+
+
+@pytest.mark.parametrize(
+    ("pulls", "reason"),
+    [
+        ([], "pr-none"),
+        ([pull(state="OPEN")], "pr-open"),
+        ([pull(state="CLOSED")], "pr-closed"),
+        ([pull(checks=[run(conclusion="FAILURE")])], "ci-failing"),
+        ([pull(checks=[run(status="IN_PROGRESS")])], "ci-pending"),
+        ([pull(checks=contexts())], "ci-none"),
+    ],
+)
+def test_each_forge_reason_refuses(env, forge, pulls, reason):
+    forge.pulls[7] = pulls
+    out = check(env, forge)
+    assert (out.reasons, out.code) == ([reason], 1)
+
+
+def test_a_branch_that_still_exists_refuses(env, forge):
+    forge.branches.add(7)
+    assert check(env, forge).reasons == ["branch-present"]
+
+
+def test_an_open_issue_refuses_unless_allowed(env, forge):
+    env.answers["tracks.sh"] = still_open(7, 8)
+    out = check(env, forge, allow_open=frozenset({7}))
+    assert out.reasons == ["issue-open"]
+    assert out.facts["issues_open"] == "#7, #8"
+    assert check(env, forge, allow_open=frozenset({7, 8})).safe == "yes"
+
+
+def test_a_worktree_with_uncommitted_or_other_work_refuses(env, forge):
+    head = add_worktree(env.root, 7)
+    (env.worktree(7) / "new.txt").write_text("x")
+    forge.pulls[7] = [pull(head=head)]
+    out = check(env, forge)
+    assert (out.reasons, out.facts["dirty"]) == (["worktree-dirty"], 1)
+    git(env.worktree(7), "add", ".")
+    git(env.worktree(7), "commit", "-qm", "not pushed")
+    assert check(env, forge).reasons == ["worktree-other-head"]
+
+
+def test_a_worktree_git_cannot_read_is_unknown(env, forge):
+    add_worktree(env.root, 7)
+    # Without its .git the directory gets the main checkout's answers.
+    (env.worktree(7) / ".git").unlink()
+    out = check(env, forge)
+    assert (out.safe, out.code) == ("unknown", 3)
+    assert "does not read" in out.unknown[0]
+
+
+def test_a_failed_forge_call_is_unknown_never_safe(env, forge):
+    forge.error = "gh exited 1: no network"
+    out = check(env, forge)
+    assert (out.safe, out.code, out.reasons) == ("unknown", 3, [])
+    assert "no network" in out.lines()[-1]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Done(4, "", "gh exited 1"),
+        Done(-1, "", "no answer"),
+        # A crash also exits 1, the code for "an issue is open".
+        Done(1, "", "Traceback"),
+        Done(0, "open=what\n"),
+    ],
+)
+def test_an_unread_issue_state_is_unknown(env, forge, answer):
+    env.answers["tracks.sh"] = answer
+    out = check(env, forge)
+    assert out.safe == "unknown" and out.unknown[0].startswith("issues: ")
+
+
+def test_a_known_reason_wins_over_an_unknown(env, forge):
+    env.answers["tracks.sh"] = Done(4)
+    forge.branches.add(7)
+    out = check(env, forge)
+    assert (out.safe, out.code) == ("no", 1)
+    assert len(out.unknown) == 1, "and the unknown is still listed"
+
+
+def test_waiting_is_only_for_a_merged_pull(env, forge):
+    check(env, forge, wait=30)
+    forge.pulls[7] = [pull(state="OPEN")]
+    check(env, forge, wait=30)
+    assert [call[-1] for call in env.calls] == ["30", "0"]
+
+
+def test_no_ci_accepts_only_the_absence_of_checks(env, forge):
+    forge.pulls[7] = [pull(checks=contexts())]
+    assert check(env, forge, no_ci=True).safe == "yes"
+    forge.pulls[7] = [pull(checks=[run(conclusion="FAILURE")])]
+    assert check(env, forge, no_ci=True).reasons == ["ci-failing"]
+
+
+def test_more_checks_than_one_page_is_unknown(env, forge):
+    forge.pulls[7] = [pull(checks=contexts(run(), total=101))]
+    out = check(env, forge)
+    assert out.safe == "unknown" and "more checks" in out.unknown[0]
+
+
+OLD, NEW = "2026-12-01T09:00:00Z", "2026-12-01T11:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("nodes", "word"),
+    [
+        ([run(GATE), run()], "passing"),
+        ([run(GATE, "FAILURE"), run()], "failing"),
+        ([run(GATE, status="QUEUED")], "pending"),
+        ([run()], "no-gate"),
+        # The ruleset ignores a dispatched run's gate, so it proves nothing.
+        ([run(GATE, event="workflow_dispatch")], "no-gate"),
+        ([run(GATE, "FAILURE"), run(GATE, event="workflow_dispatch")], "failing"),
+        # A re-run replaces the narrowed run's red gate.
+        ([run(GATE, "FAILURE", startedAt=OLD), run(GATE, startedAt=NEW)], "passing"),
+        ([run(GATE, startedAt=OLD), run(GATE, "FAILURE", startedAt=NEW)], "failing"),
+        # Checks that the gate does not cover are not the full CI.
+        ([run(GATE), run("coverage", "FAILURE")], "passing"),
+    ],
+)
+def test_with_tiered_ci_the_gate_of_the_pull_request_run_decides(nodes, word):
+    assert lc.ci_word(contexts(*nodes), GATE) == word
+
+
+def test_with_tiered_ci_no_checks_or_a_cut_page():
+    assert lc.ci_word(None, GATE) == lc.ci_word(contexts(), GATE) == "none"
+    assert lc.ci_word(contexts(run(GATE), total=101), GATE) == "unknown"
+
+
+def test_numbers():
+    assert lc.numbers("12, #13") == {12, 13}
+    for bad in ("", "0", "x", "1,,2"):
+        with pytest.raises(ValueError):
+            lc.numbers(bad)

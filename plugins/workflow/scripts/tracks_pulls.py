@@ -77,7 +77,7 @@ def review_cycle(headlines: Iterable[str]) -> int | None:
     return max((int(n) for h in headlines for n in _CYCLE.findall(h)), default=None)
 
 
-def _latest(nodes: list[dict]) -> list[dict]:
+def latest(nodes: list[dict]) -> list[dict]:
     """Drop the superseded runs of a check; the forge lists every run.
 
     Two jobs of one workflow that share a name cannot be told from a re-run.
@@ -104,7 +104,7 @@ def check_name(node: dict) -> str:
     return node["name"] if node["__typename"] == "CheckRun" else node["context"]
 
 
-def _outcome(node: dict) -> str:
+def outcome(node: dict) -> str:
     if node["__typename"] == "CheckRun":
         if node["status"] != "COMPLETED":
             return "pending"
@@ -127,11 +127,11 @@ def ci_state(contexts: dict | None, mergeable: str, gate: str) -> str:
     if contexts["totalCount"] > len(contexts["nodes"]):
         # A failure on this page may have been re-run on a page not read.
         return "unknown"
-    found = [(check_name(n), _outcome(n)) for n in _latest(contexts["nodes"])]
-    failed = {name for name, outcome in found if outcome == "failing"}
+    found = [(check_name(n), outcome(n)) for n in latest(contexts["nodes"])]
+    failed = {name for name, word in found if word == "failing"}
     if failed - {gate}:
         return "failing"
-    if any(outcome == "pending" for _, outcome in found):
+    if any(word == "pending" for _, word in found):
         return "pending"
     return "narrowed" if failed else "passing"
 

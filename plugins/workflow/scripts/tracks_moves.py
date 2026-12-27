@@ -8,9 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections.abc import Iterable
 
 import tracks_meta as tm
 import tracks_plan as tp
+
+# What `Tool.distrust` in tracks.py says, as `place` keeps it in the plan's log.
+# The tests run the real writer against this.
+_DOUBT = re.compile(
+    r"#(\d+)'s author"
+    r"(?:, [^;]*?, cannot push here| could not be checked| can push here)"
+)
 
 
 def proposal_id(steps: list[tuple]) -> str:
@@ -62,3 +71,18 @@ def check_author(doubt: str | None, loose: str | None, force: bool) -> list[str]
     if doubt and loose and not force:
         raise tp.PlanError(f"{doubt}; {loose} (--force to do it anyway)")
     return [why for why in (doubt, loose) if why]
+
+
+def doubted(doc: dict, issues: Iterable[int]) -> list[int]:
+    """Those of ``issues`` that the plan's log says an unvetted author wrote.
+
+    `tracks.sh place` accepts such an issue, but an operator has to look at it
+    before it is dispatched (tracks-cli.md § Placing a follow-up).
+    """
+    named = {
+        int(number)
+        for line in doc.get("rationale", [])
+        if " tracks.sh place: " in line
+        for number in _DOUBT.findall(line)
+    }
+    return sorted(named & set(issues))
