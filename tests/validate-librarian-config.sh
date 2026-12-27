@@ -392,6 +392,7 @@ test_broken_registry() {
     registry_refused "extra column" "$row\t-\td\textra\n"
     registry_refused "empty column" "a.b\t\tboth\tE\t-\td\n"
     registry_refused "empty column hidden by an extra one" "a.b\t\tboth\tE\t-\td\te\n"
+    registry_refused "empty first column" "\tstring\tboth\tE\t-\td\n"
     registry_refused "empty last column" "$row\t-\t\n"
 }
 
