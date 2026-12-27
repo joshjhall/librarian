@@ -172,6 +172,13 @@ for _name in $(compgen -e); do
     esac
 done
 unset _pre_config_exports _name
+
+# What Claude Code exports into a Bash tool call to say which session it is.
+SESSION_IDENTITY_VARS="CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_ENTRYPOINT
+    CLAUDE_CODE_EXECPATH CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED
+    CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR
+    CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN
+    CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS"
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
 # shellcheck source=./golem-auth.sh
@@ -935,8 +942,17 @@ case "$cmd" in
         # Likewise the owner pin (#1360): it rides -e above, and frozen into the
         # server's global env it would mis-attribute a later human-launched golem.
         export -n GOLEM_ORCHESTRATOR 2>/dev/null || true
+        # And what identifies the LAUNCHING Claude Code session (#1777): a golem
+        # that inherits it reads as a child of a session it is not part of.
+        # Configuration (CLAUDE_CONFIG_DIR, CLAUDE_CODE_USE_*) still propagates.
+        # shellcheck disable=SC2086,SC2163 # a word-split list of NAMES, deliberately
+        export -n $SESSION_IDENTITY_VARS 2>/dev/null || true
+        # A server that already runs gives a session ITS environment, not ours, so
+        # the session drops them itself too. Unquoted echo puts the list on one line.
+        # shellcheck disable=SC2086 # a word-split list of NAMES, deliberately
+        forget="unset $(command echo $SESSION_IDENTITY_VARS); "
         if ! tmux new-session -d -s "$SESS" -c "$wt" "${env_args[@]}" sh -c \
-            "${auth_prefix}claude$MODEL_FLAG --permission-mode auto '/workflow:next-issue $N --level $LEVEL' ; claude$MODEL_FLAG --permission-mode auto '/workflow:ship-issue'"; then
+            "${forget}${auth_prefix}claude$MODEL_FLAG --permission-mode auto '/workflow:next-issue $N --level $LEVEL' ; claude$MODEL_FLAG --permission-mode auto '/workflow:ship-issue'"; then
             # The session never ran, so nothing will source-and-delete the file.
             [ -n "$auth_file" ] && command rm -f "$auth_file"
             command echo "golem-launch: tmux new-session failed for golem-$N" >&2

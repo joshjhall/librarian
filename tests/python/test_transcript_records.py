@@ -81,6 +81,15 @@ def test_raw_separator_inside_a_string_is_one_record(tmp_path, sep):
     assert read_bytes(tmp_path, f"{line}\n".encode()) == [{"s": f"a{sep}b"}]
 
 
+def test_tail_reads_only_the_end_and_drops_the_cut_line(tmp_path):
+    path = tmp_path / "t.jsonl"
+    path.write_bytes(b'{"n": 1}\n{"n": 2}\n{"n": 3}\n')
+    assert list(reader.iter_records(path, tail_bytes=13)) == [{"n": 3}]
+    whole = [{"n": 1}, {"n": 2}, {"n": 3}]
+    assert list(reader.iter_records(path, tail_bytes=1000)) == whole
+    assert list(reader.iter_records(path)) == whole
+
+
 # --- through each tool ---------------------------------------------------------
 
 

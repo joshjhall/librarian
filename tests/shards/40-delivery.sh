@@ -99,3 +99,7 @@ run_stage "post-merge remote prune" bash "$SCRIPT_DIR/validate-prune-remote-bran
 # The only writer of the orchestrate plan (#1647): the tracks.sh wrapper contract,
 # and that no workflow doc shows another way to write tracks.json. ~2s.
 run_stage "tracks.json single writer" bash "$SCRIPT_DIR/validate-tracks.sh"
+
+# The lane.sh wrapper contract, and one refill that drives the real sibling
+# scripts against stub gh, tmux and claude (#1777). ~5s.
+run_stage "lane.sh check, refill and watch" bash "$SCRIPT_DIR/validate-lane.sh"

@@ -374,6 +374,53 @@ test_launch_auth_inherited_token_not_in_tmux_env() {
         "the golem still receives the inherited token via the file"
 }
 
+# A launch from inside a Claude Code session (#1777): what names THAT session must
+# not reach the env tmux would freeze globally, while configuration must.
+test_launch_session_identity_not_in_tmux_env() {
+    local sb envlog name
+    new_sandbox sb
+    envlog="$sb/tmux-env.log"
+    run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_ENV_LOG="$envlog" \
+        CLAUDECODE=1777-id CLAUDE_PID=1777-id CLAUDE_CODE_SESSION_ID=1777-id \
+        CLAUDE_CODE_CHILD_SESSION=1777-id CLAUDE_CODE_MESSAGING_TOKEN=1777-id \
+        CLAUDE_CODE_MESSAGING_SOCKET=1777-id CLAUDE_EFFORT=1777-id \
+        CLAUDE_CODE_ENTRYPOINT=1777-id CLAUDE_CODE_EXECPATH=1777-id \
+        CLAUDE_CODE_SESSION_ATTENDED=1777-id CLAUDE_CODE_CHILD_NOTES_DIR=1777-id \
+        CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS=1777-id CLAUDE_CONFIG_DIR="$sb/config-1777"
+    assert_exit 0 "$RUN_RC" "launch from inside a session dispatches (exit 0)"
+    # lint-allow-unanchored: $envlog is a per-run env dump, no committed prose
+    assert_file_contains "$envlog" "CLAUDE_CONFIG_DIR=$sb/config-1777" \
+        "control: configuration still reaches the golem"
+    for name in CLAUDECODE CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION \
+        CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_EFFORT \
+        CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH CLAUDE_CODE_SESSION_ATTENDED \
+        CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS; do
+        # lint-allow-unanchored: $envlog is a per-run env dump, no committed prose
+        assert_file_not_contains "$envlog" "$name=1777-id" "$name stays out of tmux's env"
+    done
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "GOLEM_ORCHESTRATOR=1777-id" \
+        "the golem still records the launching session as its owner"
+}
+
+# A server that already runs hands a session ITS environment, whatever the
+# launcher exports (#1777), so run the session command as such a server would.
+test_launch_session_identity_dropped_by_session() {
+    local sb seen
+    new_sandbox sb
+    run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_CMD_LOG="$sb/session-cmd"
+    assert_exit 0 "$RUN_RC" "launch dispatches (exit 0)"
+    command mkdir -p "$sb/fakebin"
+    command printf '%s\n' '#!/usr/bin/env sh' \
+        'echo "${CLAUDECODE-unset} ${CLAUDE_CODE_SESSION_ID-unset} ${CLAUDE_CODE_MESSAGING_TOKEN-unset} ${CLAUDE_CONFIG_DIR-unset}"' \
+        >"$sb/fakebin/claude"
+    command chmod +x "$sb/fakebin/claude"
+    seen="$(/usr/bin/env -uBASH_ENV -uENV PATH="$sb/fakebin:$PATH" CLAUDECODE=1 \
+        CLAUDE_CODE_SESSION_ID=old CLAUDE_CODE_MESSAGING_TOKEN=old CLAUDE_CONFIG_DIR=kept \
+        sh -c "$(command cat "$sb/session-cmd")" 2>&1)" || true
+    assert_equals "unset unset unset kept
+unset unset unset kept" "$seen" "both claude runs lose the identity and keep the configuration"
+}
+
 # A RELATIVE TMPDIR: the session sources the token file after tmux -c has moved
 # it into the worktree, so the path must already be absolute. run_launch_auth
 # cds into $sb, so TMPDIR=. lands the file there; the session command runs from
