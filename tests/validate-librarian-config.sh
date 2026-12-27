@@ -328,6 +328,30 @@ test_hostile_directory_name() {
     done
 }
 
+# A lone byte 80-9F drives an 8-bit terminal. Python escapes it, bash writes `?`.
+test_non_utf8_directory_name() {
+    local rt name
+    fresh
+    as_another_user
+    for name in $'\303\251' $'a\23331m' $'a\365\233\200\200'; do
+        # macOS refuses to create a name that is not UTF-8.
+        command mkdir "$R/$name" "$R/$name/.git" 2>/dev/null || continue
+        toml "$R/$name/librarian.toml" ''
+        CWD="$R/$name"
+        for rt in $RUNTIMES; do
+            load "$rt" get golem.level
+            assert_exit 4 "$RC" "$rt: non-ASCII name: exit code"
+            if [ "$name" = $'\303\251' ]; then
+                assert_equals "librarian-config: $R/$name/.git: is owned by another user" \
+                    "${ERR%%, so *}" "$rt: a UTF-8 name is printed as it is"
+            else
+                assert_equals "" "$(command printf '%s' "$ERR" | LC_ALL=C command tr -d '\040-\176')" \
+                    "$rt: a name that is not UTF-8: no raw byte is printed"
+            fi
+        done
+    done
+}
+
 # The host's own file is not a repo's, so nobody else's ownership matters.
 test_foreign_config_dir_is_the_repo() {
     fresh
@@ -775,6 +799,7 @@ run_test test_repo_root "repo root lookup"
 run_test test_config_dir_is_the_repo "a config dir that is a repo"
 run_test test_foreign_repo_file "a repo file owned by another user (#1783)"
 run_test test_hostile_directory_name "a hostile directory name in the refusal"
+run_test test_non_utf8_directory_name "a directory name that is not UTF-8"
 run_test test_foreign_config_dir_is_the_repo "a config dir that is another user's repo"
 run_test test_trusted_roots_values "repo.trusted_roots values"
 run_test test_each_path_is_checked "both .git and librarian.toml are checked"

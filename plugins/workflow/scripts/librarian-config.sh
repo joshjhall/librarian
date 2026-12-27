@@ -60,6 +60,13 @@ die_config() {
         $'\342\201[\246\247\250\251]'; do
         msg="${msg//$pat/?}"
     done
+    # A lone byte 80-9F is also a control character to an 8-bit terminal, so text
+    # that is not UTF-8 loses every high byte. F4-FF count as invalid because
+    # glibc's iconv passes code points above U+10FFFF.
+    if [ -n "$(command printf '%s' "$msg" | command tr -d '\000-\363')" ] ||
+        ! command printf '%s' "$msg" | command iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+        msg="$(command printf '%s' "$msg" | command tr '\200-\377' '[?*]')"
+    fi
     command printf 'librarian-config: %s\n' "$msg" >&2
     exit 4
 }
