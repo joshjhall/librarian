@@ -25,7 +25,7 @@
 # record), not its name: any script can call itself `next-issue-review` and
 # return `clean: true`. Nor may it be an earlier attempt's run: the copy carries
 # the run id as `saved_from`, a run already saved as another attempt is refused,
-# and so is one recorded before {dir}/attempt<k>.head, which the caller writes
+# and so is one started before {dir}/attempt<k>.head, which the caller writes
 # just before it starts the harness and which must exist.
 #
 # It then runs review-engagement.sh on the copy, so an unengaged dimension is
@@ -119,8 +119,8 @@ command rm -f -- "$out" || not_saved "cannot replace '$out'"
 command -v jq >/dev/null 2>&1 || not_saved "jq is required but was not found on PATH"
 
 # Only Claude Code's own session store counts as a source.
-store="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/projects"
-store="$(cd "$store" 2>/dev/null && command pwd -P)" || not_saved "no Claude Code session store at '$store'"
+store_path="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/projects"
+store="$(cd "$store_path" 2>/dev/null && command pwd -P)" || not_saved "no Claude Code session store at '$store_path'"
 real="$(cd "$transcripts" 2>/dev/null && command pwd -P)" || not_saved "cannot enter the transcript dir '$transcripts'"
 # Exactly <store>/<project>/<session>/subagents/workflows/<runId>. A `*` in a case
 # pattern matches slashes, so the path is rebuilt from its segments and compared.
@@ -164,8 +164,14 @@ command jq -j '.script // ""' "$record" | command cmp -s - "$harness" ||
 head_file="$dir/attempt$attempt.head"
 [ -f "$head_file" ] ||
     not_saved "'$head_file' is missing: write it just before starting the harness, so an earlier run cannot pass as this attempt's"
-if [ "$head_file" -nt "$record" ]; then
-    not_saved "run $run_id finished before attempt $attempt started, so it is an earlier attempt's"
+# Compare the START: an abandoned run can finish after the next attempt begins.
+# GNU stat first: BSD stat rejects -c, but GNU reads -f as "file system".
+head_epoch="$(command stat -c %Y "$head_file" 2>/dev/null || command stat -f %m "$head_file" 2>/dev/null)" ||
+    not_saved "cannot read the modification time of '$head_file'"
+started="$(command jq -r '.startTime | if type == "number" then . / 1000 | floor else "" end' "$record")" || started=""
+[ -n "$started" ] || not_saved "the record of run $run_id has no start time, so it cannot be tied to attempt $attempt"
+if [ "$started" -lt "$head_epoch" ]; then
+    not_saved "run $run_id started before attempt $attempt did, so it is an earlier attempt's"
 fi
 
 for other in "$dir"/attempt*.json; do

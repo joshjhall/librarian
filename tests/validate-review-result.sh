@@ -77,6 +77,7 @@ host_run() {
         >"$T/agent-a1.jsonl"
     command jq -n --arg id "$1" --arg run "$NONCE" --rawfile script "$SHIP/workflow.js" --argjson clean "$CLEAN_RESULT" '{
         runId: $id, workflowName: "next-issue-review", status: "completed", script: $script,
+        startTime: (now * 1000 | floor),
         result: ($clean | .run = $run)
         } | '"${2:-.}" >"$SESSION/workflows/$1.json"
 }
@@ -101,6 +102,9 @@ test_clean_cycle_leaves_its_result_on_disk() {
     assert_equals "$D/attempt1.json" "$(val result)" "result= names the attempt file"
     assert_equals "true" "$(val clean)" "clean= is the harness's verdict"
     assert_equals "true" "$(val measured)" "the engagement was measured"
+    assert_equals "1" "$(val cycle)" "cycle= is the harness's cycle stamp"
+    assert_equals "1" "$(val dimensions)" "dimensions= counts the reviewers"
+    assert_equals "0" "$(val unengaged)" "unengaged= counts none"
     assert_equals "$(command jq -cS '.result' "$SESSION/workflows/wf_clean.json")" \
         "$(command jq -cS 'del(.saved_from, .dimension_metrics, .engagement_measured)' "$D/attempt1.json")" \
         "the file holds exactly what the harness returned"
@@ -131,6 +135,7 @@ test_an_unengaged_dimension_is_folded_in() {
     save
     assert_exit 0 "$RC" "the cycle is saved"
     assert_equals "false" "$(val clean)" "but a dimension that read nothing makes it unclean"
+    assert_equals "1" "$(val unengaged)" "unengaged= counts it"
     assert_equals "false" "$(command jq '.clean' "$D/attempt1.json")" "in the file too"
 }
 
@@ -205,7 +210,7 @@ test_a_failed_save_removes_the_old_file() {
 
     resave_first
     sb env CLAUDE_CONFIG_DIR="$SANDBOX/no-config" "$RR" save --issue 7 --attempt 1 --transcript-dir "$saved"
-    refused "no Claude Code session store" "a missing session store"
+    refused "no Claude Code session store at '$SANDBOX/no-config/projects'" "a missing session store"
 
     resave_first
     command mkdir -p "$bare"
@@ -235,11 +240,14 @@ test_an_earlier_attempts_run_is_refused() {
 
     # Attempt 1 never saved: only the .head file tells its run from attempt 2's.
     fresh
-    host_run wf_old
-    command touch -t 202001010000 "$SESSION/workflows/wf_old.json"
+    # Its record is written last, as when an abandoned run finishes late.
     command touch "$D/attempt2.head"
+    host_run wf_old '.startTime = 1577836800000'
     save 2
-    refused "finished before attempt 2 started" "a run older than the attempt's .head"
+    refused "started before attempt 2 did" "a run started before the attempt's .head"
+    host_run wf_old 'del(.startTime)'
+    save 2
+    refused "has no start time" "a record with no start time"
 
     command rm -f "$D/attempt2.head"
     save 2
