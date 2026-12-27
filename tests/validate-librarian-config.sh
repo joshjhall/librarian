@@ -307,6 +307,34 @@ test_foreign_repo_file() {
     expect "an empty variable leaves the file's list" 0 "2" get golem.level
 }
 
+# Whoever owns the checkout also chose its name, which the refusal prints.
+test_hostile_directory_name() {
+    local rt dir
+    fresh
+    as_another_user
+    dir="$R/"$'a\033[31m\nb\302\233\330\234\342\200\256\342\201\246c'
+    command mkdir "$dir" "$dir/.git"
+    toml "$dir/librarian.toml" ''
+    CWD="$dir"
+    for rt in $RUNTIMES; do
+        load "$rt" get golem.level
+        assert_exit 4 "$RC" "$rt: hostile name: exit code"
+        assert_equals "librarian-config: $R/a?[31m?b????c/.git: is owned by another user" \
+            "${ERR%%, so *}" "$rt: hostile name: control characters are replaced"
+        assert_equals "${ERR//[[:cntrl:]]/}" "$ERR" "$rt: hostile name: one plain line"
+    done
+}
+
+# The host's own file is not a repo's, so nobody else's ownership matters.
+test_foreign_config_dir_is_the_repo() {
+    fresh
+    as_another_user
+    command mkdir "$H/.claude/.git"
+    toml "$SYS" '[golem]\nlevel = 2\n'
+    CWD="$H/.claude"
+    expect "a foreign config dir that is a repo" 0 "2" get golem.level
+}
+
 test_trusted_roots_values() {
     fresh
     toml "$SYS" '[repo]\ntrusted_roots = ["/ok", "rel"]\n'
@@ -738,6 +766,8 @@ run_test test_config_dir "system file location"
 run_test test_repo_root "repo root lookup"
 run_test test_config_dir_is_the_repo "a config dir that is a repo"
 run_test test_foreign_repo_file "a repo file owned by another user (#1783)"
+run_test test_hostile_directory_name "a hostile directory name in the refusal"
+run_test test_foreign_config_dir_is_the_repo "a config dir that is another user's repo"
 run_test test_trusted_roots_values "repo.trusted_roots values"
 run_test test_each_path_is_checked "both .git and librarian.toml are checked"
 run_test test_owner_lookup_fails "an owner that cannot be read"

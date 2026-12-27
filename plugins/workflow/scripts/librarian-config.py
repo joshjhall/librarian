@@ -379,7 +379,8 @@ def main() -> int:
     except UsageError as exc:
         code, out, err = 2, "", f"{exc}\n{USAGE}"
     except ConfigError as exc:
-        code, out, err = 4, "", str(exc)
+        # Another user can choose the paths in a message.
+        code, out, err = 4, "", CONTROL_RE.sub("?", str(exc))
     else:
         err = ""
     if err:

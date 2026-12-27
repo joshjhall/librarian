@@ -48,8 +48,19 @@ EOF
     exit 2
 }
 
+# Bytes 80-9F, listed because a high-byte range is not portable in a bracket.
+C1=$'\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
+
+# Another user can choose the paths in a message, so control characters (the set
+# check_text refuses) become `?`: they could drive the terminal or fake a line.
 die_config() {
-    command printf 'librarian-config: %s\n' "$1" >&2
+    local msg="$1" pat
+    for pat in '[[:cntrl:]]' $'\302['"$C1"']' $'\330\234' \
+        $'\342\200[\216\217\250\251\252\253\254\255\256]' \
+        $'\342\201[\246\247\250\251]'; do
+        msg="${msg//$pat/?}"
+    done
+    command printf 'librarian-config: %s\n' "$msg" >&2
     exit 4
 }
 
@@ -115,9 +126,6 @@ known_table() {
 }
 
 # --- value checks ------------------------------------------------------------
-# Bytes 80-9F, listed because a high-byte range is not portable in a bracket.
-C1=$'\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
-
 # Refuses C0, DEL, C1 (C2 80-9F), U+061C, U+200E-200F, U+2028-202E and
 # U+2066-2069, spelled as UTF-8. librarian-config.py's CONTROL_RE is the same set.
 check_text() { # TEXT WHERE
