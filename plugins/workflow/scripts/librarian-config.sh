@@ -1,0 +1,448 @@
+#!/usr/bin/env bash
+# librarian-config — read one setting from env, repo, system or default (#1384).
+#
+#   get KEY   print the key's value (a list prints one item per line)
+#   list      print key<TAB>value<TAB>source for every key
+#
+# Files: ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/librarian.toml (system) and
+# librarian.toml at the checkout root (repo). Both are validated on every call.
+# Keys live in librarian-config.keys.tsv. Contract: docs/librarian-config.md.
+#
+# Exit codes: 0 = value printed; 2 = usage error or no such key; 3 = unset with
+# no default; 4 = config unusable. 1 is never deliberate, so a crash is not an
+# answer.
+#
+# Runtime: librarian-config.py (Python 3.11+, tomllib) is the primary. This bash
+# body is the fallback and parses only a strict TOML subset: anything else exits
+# 4, never a guess and never a default. PATTERNS_FORCE_BASH=1 forces it. Parity:
+# tests/validate-librarian-config.sh. bash-3.2 and BSD clean.
+set -euo pipefail
+
+# CDPATH: a caller's exported one would redirect a relative path, or echo it.
+_here="$(CDPATH='' cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [ "${PATTERNS_FORCE_BASH:-0}" != "1" ] && [ -f "$_here/librarian-config.py" ] &&
+    command -v python3 >/dev/null 2>&1 &&
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    exec python3 -I "$_here/librarian-config.py" "$@"
+fi
+
+# Byte semantics: [[:cntrl:]] and tr must not depend on the caller's locale.
+export LC_ALL=C
+
+SCHEMA_VERSION=1
+FILE_NAME="librarian.toml"
+REGISTRY="$_here/librarian-config.keys.tsv"
+TAB=$'\t'
+NL=$'\n'
+BS='\'
+DQ='"'
+
+die_usage() {
+    command printf 'librarian-config: %s\n' "$1" >&2
+    command cat >&2 <<'EOF'
+Usage: librarian-config <get KEY|list>
+  get KEY   print the key's value (a list prints one item per line)
+  list      print key<TAB>value<TAB>source for every key
+EOF
+    exit 2
+}
+
+die_config() {
+    command printf 'librarian-config: %s\n' "$1" >&2
+    exit 4
+}
+
+# --- registry ----------------------------------------------------------------
+# Parallel arrays, one slot per key. A list value is its items joined by newlines,
+# which no item can contain; the *_SET flag tells an empty list from an unset key.
+K_NAME=()
+K_TYPE=()
+K_SCOPE=()
+K_ENV=()
+K_DEFAULT=()
+SYS_SET=()
+SYS_VAL=()
+REPO_SET=()
+REPO_VAL=()
+K_N=0
+
+load_registry() {
+    local line tabs name type scope env default
+    [ -f "$REGISTRY" ] && [ -r "$REGISTRY" ] ||
+        die_config "$REGISTRY: cannot read the key registry"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in '' | '#'*) continue ;; esac
+        # Six non-empty columns, checked before `read`: tab is IFS whitespace, so
+        # it would collapse an empty column and absorb an extra one.
+        tabs="${line//[!$TAB]/}"
+        case "${#tabs}:$line" in
+            5:"$TAB"* | 5:*"$TAB" | 5:*"$TAB$TAB"*) tabs="" ;;
+        esac
+        [ "${#tabs}" -eq 5 ] || die_config "$REGISTRY: malformed registry row: $line"
+        IFS="$TAB" read -r name type scope env default _ <<<"$line"
+        K_NAME[K_N]="$name"
+        K_TYPE[K_N]="$type"
+        K_SCOPE[K_N]="$scope"
+        K_ENV[K_N]="$env"
+        K_DEFAULT[K_N]="$default"
+        SYS_SET[K_N]=0
+        SYS_VAL[K_N]=""
+        REPO_SET[K_N]=0
+        REPO_VAL[K_N]=""
+        K_N=$((K_N + 1))
+    done <"$REGISTRY"
+    [ "$K_N" -gt 0 ] || die_config "$REGISTRY: the key registry is empty"
+}
+
+# key_index NAME — sets KI, or returns 1.
+key_index() {
+    KI=0
+    while [ "$KI" -lt "$K_N" ]; do
+        [ "${K_NAME[KI]}" != "$1" ] || return 0
+        KI=$((KI + 1))
+    done
+    return 1
+}
+
+known_table() {
+    local i=0
+    while [ "$i" -lt "$K_N" ]; do
+        [ "${K_NAME[i]%%.*}" != "$1" ] || return 0
+        i=$((i + 1))
+    done
+    return 1
+}
+
+# --- value checks ------------------------------------------------------------
+# Bytes 80-9F, listed because a high-byte range is not portable in a bracket.
+C1=$'\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
+
+# Refuses C0, DEL, C1 (C2 80-9F), U+061C, U+200E-200F, U+2028-202E and
+# U+2066-2069, spelled as UTF-8. librarian-config.py's CONTROL_RE is the same set.
+check_text() { # TEXT WHERE
+    [ -n "$1" ] || die_config "$2: is empty; remove it to use the default"
+    case "$1" in
+        *[[:cntrl:]]* | *$'\302'["$C1"]* | *$'\330\234'* | \
+            *$'\342\200'[$'\216\217\250\251\252\253\254\255\256']* | \
+            *$'\342\201'[$'\246\247\250\251']*)
+            die_config "$2: contains a control character"
+            ;;
+    esac
+}
+
+INT_RE='^(0|-?[1-9][0-9]*)$'
+
+check_int() { # TEXT TYPE WHERE
+    local range="${2#int:}"
+    [[ "$1" =~ $INT_RE ]] || die_config "$3: must be an integer"
+    # Longer than any range here, and past what `[ -lt ]` can compare.
+    if [ "${#1}" -gt 10 ] || [ "$1" -lt "${range%-*}" ] || [ "$1" -gt "${range#*-}" ]; then
+        die_config "$3: must be an integer from ${range%-*} to ${range#*-}"
+    fi
+}
+
+# split_items TEXT WHERE — sets OUT to the whitespace-separated items.
+split_items() {
+    local item had_f=0
+    OUT=""
+    case "$-" in *f*) had_f=1 ;; esac
+    set -f
+    local IFS=" $TAB$NL"
+    # shellcheck disable=SC2086  # splitting is the point; globbing is off
+    for item in $1; do
+        check_text "$item" "$2: item"
+        OUT="${OUT:+$OUT$NL}$item"
+    done
+    [ "$had_f" = 1 ] || set +f
+}
+
+# from_text TEXT TYPE WHERE — check an env value or a registry default; sets OUT.
+from_text() {
+    case "$2" in
+        list) split_items "$1" "$3" ;;
+        string)
+            check_text "$1" "$3"
+            OUT="$1"
+            ;;
+        *)
+            check_int "$1" "$2" "$3"
+            OUT="$1"
+            ;;
+    esac
+}
+
+# --- the TOML subset ---------------------------------------------------------
+# Every pattern accepts only text tomllib reads the same way.
+TAIL_RE="^[ $TAB]*(#.*)?\$"
+TABLE_RE="^\\[[ $TAB]*([A-Za-z0-9_-]+)[ $TAB]*\\](.*)\$"
+PAIR_RE="^([A-Za-z0-9_-]+)[ $TAB]*=[ $TAB]*(.*)\$"
+BASIC_RE='^"([^"\\]*)"(.*)$'
+LITERAL_RE="^'([^']*)'(.*)\$"
+NUMBER_RE='^(0|-?[1-9][0-9]*)(.*)$'
+
+WHERE="" # "<file>: line N", for messages
+REST=""  # the unparsed remainder of the line
+
+die_subset() {
+    die_config "$WHERE: malformed, or TOML the bash fallback does not read ($1); see docs/librarian-config.md, or install python3 >= 3.11"
+}
+
+ltrim() { REST="${REST#"${REST%%[! $TAB]*}"}"; }
+
+take_string() { # consumes a string from REST into STR
+    [[ "$REST" =~ $BASIC_RE ]] || [[ "$REST" =~ $LITERAL_RE ]] || return 1
+    STR="${BASH_REMATCH[1]}"
+    REST="${BASH_REMATCH[2]}"
+}
+
+take_array() { # REST starts after `[`; sets VAL
+    VAL=""
+    while :; do
+        ltrim
+        case "$REST" in
+            ']'*) break ;;
+        esac
+        take_string || die_subset "an array must hold strings, on one line"
+        check_text "$STR" "$WHERE: item"
+        VAL="${VAL:+$VAL$NL}$STR"
+        ltrim
+        case "$REST" in
+            ,*) REST="${REST#,}" ;;
+            ']'*) ;;
+            *) die_subset "expected , or ]" ;;
+        esac
+    done
+    REST="${REST:1}"
+}
+
+# take_value — consumes REST; sets KIND (string|list|int) and VAL.
+take_value() {
+    if take_string; then
+        KIND=string
+        VAL="$STR"
+    elif [ "${REST:0:1}" = "[" ]; then
+        KIND=list
+        REST="${REST:1}"
+        take_array
+    elif [[ "$REST" =~ $NUMBER_RE ]]; then
+        KIND=int
+        VAL="${BASH_REMATCH[1]}"
+        REST="${BASH_REMATCH[2]}"
+    else
+        die_subset "unsupported value"
+    fi
+    [[ "$REST" =~ $TAIL_RE ]] || die_subset "text after the value"
+}
+
+check_schema_version() { # KIND VAL FILE
+    [ "$1" = int ] && [ "${2#-}" = "$2" ] && [ "$2" != 0 ] ||
+        die_config "$3: schema_version must be $SCHEMA_VERSION"
+    if [ "${#2}" -gt 9 ] || [ "$2" -gt "$SCHEMA_VERSION" ]; then
+        die_config "$3: schema_version was written for a newer librarian (this one reads $SCHEMA_VERSION); update the plugin"
+    fi
+}
+
+# store FILE LAYER NAME — check KIND/VAL against the registry and record it.
+store() {
+    local file="$1" layer="$2" name="$3" type want
+    key_index "$name" || die_config "$file: unknown key: $name"
+    case "${K_SCOPE[KI]}" in
+        both | "$layer") ;;
+        *) die_config "$file: $name belongs in the ${K_SCOPE[KI]}-level file" ;;
+    esac
+    type="${K_TYPE[KI]}"
+    want="${type%%:*}"
+    [ "$KIND" = "$want" ] || die_config "$file: $name: must be of type $want"
+    case "$want" in
+        string) check_text "$VAL" "$file: $name" ;;
+        int) check_int "$VAL" "$type" "$file: $name" ;;
+    esac
+    if [ "$layer" = system ]; then
+        SYS_SET[KI]=1
+        SYS_VAL[KI]="$VAL"
+    else
+        REPO_SET[KI]=1
+        REPO_VAL[KI]="$VAL"
+    fi
+}
+
+# check_bytes FILE — reject what tomllib rejects and `read` would hide: control
+# bytes (NUL included) and invalid UTF-8. CR is refused too: outside the subset.
+check_bytes() {
+    local n high
+    n="$(command tr -d '\011\012\040-\176\200-\377' <"$1" | command wc -c)" ||
+        die_config "$1: cannot read"
+    [ "$((n))" -eq 0 ] ||
+        die_config "$1: contains a control character or a CRLF line ending"
+    n="$(command tr -d '\000-\177' <"$1" | command wc -c)" || die_config "$1: cannot read"
+    [ "$((n))" -eq 0 ] || command iconv -f UTF-8 -t UTF-8 <"$1" >/dev/null 2>&1 ||
+        die_config "$1: is not valid UTF-8, or iconv is missing to check it"
+    # glibc's iconv passes code points above U+10FFFF: lead bytes F5-FF, and F4
+    # before 90-BF. The second tr folds 90-BF to 90, leaving one pair to look for.
+    n="$(command tr -d '\000-\364' <"$1" | command wc -c)" || die_config "$1: cannot read"
+    high="$(command tr '\220-\277' '[\220*]' <"$1")" || die_config "$1: cannot read"
+    case "$((n)):$high" in
+        0:*$'\364\220'*) ;;
+        0:*) return 0 ;;
+    esac
+    die_config "$1: is not valid UTF-8"
+}
+
+# exists PATH — true for anything there, dangling symlinks included. Only "no such
+# file" is absent: a permission error must not read as all defaults.
+exists() {
+    local why
+    if [ -e "$1" ] || [ -L "$1" ]; then return 0; fi
+    why="$(command ls -d -- "$1" 2>&1 >/dev/null)" && return 0
+    case "$why" in
+        *"No such file or directory"*) return 1 ;;
+        *) die_config "$1: cannot tell whether it exists: $why" ;;
+    esac
+}
+
+# read_layer FILE LAYER — parse and fully validate one file, if it is there.
+read_layer() {
+    local file="$1" layer="$2" line n=0 table="" name version=0 seen="$NL"
+    exists "$file" || return 0
+    [ -f "$file" ] || die_config "$file: is not a regular file"
+    [ -r "$file" ] || die_config "$file: cannot read: permission denied"
+    check_bytes "$file"
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        WHERE="$file: line $n"
+        REST="$line"
+        ltrim
+        [[ "$REST" =~ $TAIL_RE ]] && continue
+        if [[ "$REST" =~ $TABLE_RE ]]; then
+            table="${BASH_REMATCH[1]}"
+            REST="${BASH_REMATCH[2]}"
+            [[ "$REST" =~ $TAIL_RE ]] || die_subset "text after the table header"
+            known_table "$table" || die_config "$file: unknown key or table: $table"
+            name="[$table]"
+        elif [[ "$REST" =~ $PAIR_RE ]]; then
+            name="${table:+$table.}${BASH_REMATCH[1]}"
+            REST="${BASH_REMATCH[2]}"
+            take_value
+            if [ "$name" = schema_version ]; then
+                check_schema_version "$KIND" "$VAL" "$file"
+                version=1
+            else
+                store "$file" "$layer" "$name"
+            fi
+        else
+            die_subset "not a table header or a key = value line"
+        fi
+        case "$seen" in *"$NL$name$NL"*) die_config "$WHERE: duplicate $name" ;; esac
+        seen="$seen$name$NL"
+    done <"$file"
+    [ "$version" = 1 ] ||
+        die_config "$file: schema_version is missing; add \`schema_version = $SCHEMA_VERSION\`"
+}
+
+# --- layers and precedence ---------------------------------------------------
+load_layers() {
+    local system dir name=CLAUDE_CONFIG_DIR
+    if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+        system="$CLAUDE_CONFIG_DIR/$FILE_NAME"
+    elif [ -n "${HOME:-}" ]; then
+        name=HOME
+        system="$HOME/.claude/$FILE_NAME"
+    else
+        die_config "cannot locate the system-level file: CLAUDE_CONFIG_DIR and HOME are unset"
+    fi
+    # Relative to a checkout, it would let the repo supply the system-level file.
+    case "$system" in
+        /*) ;;
+        *) die_config "cannot locate the system-level file: $name is not an absolute path" ;;
+    esac
+    read_layer "$system" system
+
+    dir="$(pwd -P 2>/dev/null)" && [ -d "$dir" ] ||
+        die_config "cannot read the current directory"
+    # No git call: a hook's GIT_DIR must not choose which repo's file is read.
+    while ! exists "${dir%/}/.git"; do
+        [ "$dir" != / ] || return 0
+        dir="${dir%/*}"
+        dir="${dir:-/}"
+    done
+    dir="${dir%/}"
+    ! exists "$dir/.$FILE_NAME" ||
+        die_config "$dir/.$FILE_NAME: is not read; rename it to $FILE_NAME"
+    # A config dir that is itself a repo has one file, not two.
+    [ "$dir/$FILE_NAME" -ef "$system" ] || read_layer "$dir/$FILE_NAME" repo
+}
+
+# resolve INDEX — env > repo > system > default; sets VAL and SOURCE.
+resolve() {
+    local env="${K_ENV[$1]}" type="${K_TYPE[$1]}"
+    VAL="${!env:-}" # an empty variable is unset, as in config.sh's `:=`
+    if [ -n "$VAL" ]; then
+        from_text "$VAL" "$type" "environment: $env"
+        VAL="$OUT"
+        SOURCE="env"
+    elif [ "${REPO_SET[$1]}" = 1 ]; then
+        VAL="${REPO_VAL[$1]}"
+        SOURCE=repo
+    elif [ "${SYS_SET[$1]}" = 1 ]; then
+        VAL="${SYS_VAL[$1]}"
+        SOURCE=system
+    elif [ "${K_DEFAULT[$1]}" = - ]; then
+        SOURCE="unset"
+    else
+        from_text "${K_DEFAULT[$1]}" "$type" "registry default of ${K_NAME[$1]}"
+        VAL="$OUT"
+        SOURCE=default
+    fi
+}
+
+# render TYPE — VAL as one line: a list as a TOML array, an unset key as `-`.
+render() {
+    local item out=""
+    if [ "$SOURCE" = unset ]; then
+        VAL="-"
+    elif [ "$1" = list ]; then
+        if [ -n "$VAL" ]; then
+            while IFS= read -r item; do
+                # Unquoted assignment, quoted parts: bash 3.2 and 5.2 disagree
+                # about backslashes in every other spelling.
+                item=${item//"$BS"/"$BS$BS"}
+                item=${item//"$DQ"/"$BS$DQ"}
+                out="${out:+$out, }\"$item\""
+            done <<<"$VAL"
+        fi
+        VAL="[$out]"
+    fi
+}
+
+cmd_list() {
+    local i=0
+    load_layers
+    local rows=""
+    while [ "$i" -lt "$K_N" ]; do
+        resolve "$i"
+        render "${K_TYPE[i]}"
+        rows="$rows${K_NAME[i]}$TAB$VAL$TAB$SOURCE$NL"
+        i=$((i + 1))
+    done
+    command printf '%s' "$rows"
+}
+
+cmd_get() {
+    local i
+    key_index "$1" || die_usage "no such key: ${1//[[:cntrl:]]/?}"
+    i="$KI"
+    load_layers
+    resolve "$i"
+    [ "$SOURCE" != unset ] || exit 3
+    # An empty list prints nothing, not a blank line.
+    [ -z "$VAL" ] || command printf '%s\n' "$VAL"
+}
+
+load_registry
+if [ "$#" -eq 1 ] && [ "$1" = list ]; then
+    cmd_list
+elif [ "$#" -eq 2 ] && [ "$1" = get ]; then
+    cmd_get "$2"
+else
+    die_usage "expected \`get KEY\` or \`list\`"
+fi

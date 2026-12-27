@@ -1,0 +1,16 @@
+# librarian.toml key registry: the one table of config keys (#1384).
+# Read by librarian-config.py and by librarian-config.sh's bash fallback; the doc
+# table in docs/librarian-config.md is checked against it.
+#
+# Columns, TAB-separated: key, type, scope, env, default, description.
+#   key      <table>.<name>
+#   type     string | list | int:MIN-MAX
+#   scope    which file may set it: system | repo | both
+#   env      the variable that overrides it
+#   default  `-` for none; a list's items are space-separated
+worktree.dir	string	system	GOLEM_WORKTREE_DIR	.worktrees	Directory holding per-issue worktrees
+worktree.local_files	list	system	GOLEM_WORKTREE_LOCAL_FILES	.env .claude/settings.local.json	Gitignored files copied into a new worktree
+golem.model	string	both	GOLEM_MODEL	-	Model a golem runs on; unset inherits the session default
+golem.level	int:1-4	both	GOLEM_LEVEL	4	Autonomy level a golem launches at
+branch.prefix	string	repo	GOLEM_BRANCH_PREFIX	feature/issue-	Prefix of an issue branch name
+branch.base_ref	string	repo	GOLEM_BASE_REF	origin/main	Ref that new worktree branches fork from
