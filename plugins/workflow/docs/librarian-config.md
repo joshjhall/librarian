@@ -49,14 +49,17 @@ as written for a newer librarian.
 | `worktree.dir` | string | system | `GOLEM_WORKTREE_DIR` | `.worktrees` |
 | `worktree.local_files` | list | system | `GOLEM_WORKTREE_LOCAL_FILES` | `.env .claude/settings.local.json` |
 | `golem.model` | string | both | `GOLEM_MODEL` | none |
-| `golem.level` | int:1-4 | both | `GOLEM_LEVEL` | `4` |
+| `golem.level` | int:1-4 | both:min | `GOLEM_LEVEL` | `4` |
 | `branch.prefix` | string | repo | `GOLEM_BRANCH_PREFIX` | `feature/issue-` |
 | `branch.base_ref` | string | repo | `GOLEM_BASE_REF` | `origin/main` |
+| `repo.trusted_roots` | list | system | `LIBRARIAN_TRUSTED_ROOTS` | none |
 
 The source of this table is `scripts/librarian-config.keys.tsv`, which both
 runtimes read. To add a key, add its row there and here.
 `tests/validate-librarian-config.sh` fails when the two differ.
 
+- **`both:min`** means either file may set the key, and the smaller value wins.
+  See [Precedence](#precedence).
 - A **list** is an array of strings. In an env override or a default, its items
   are separated by whitespace. `[]` is a set, empty list.
 - An empty string is refused. Remove the key to get the default.
@@ -71,8 +74,41 @@ runtimes read. To add a key, add its row there and here.
 Environment, then repo, then system, then the default. An environment variable
 set to the empty string counts as unset.
 
+`golem.level` is the exception between the two files. When both set it, the
+**smaller** value wins, so a repo or a branch can ask for more oversight but can
+never exceed the level the host's file sets. `list` names the file whose value won.
+The environment still outranks both, and with only one file setting the key, that
+file's value is used.
+
 Both files are checked in full on every call, even when the environment supplies
 the value.
+
+## Who owns the repo's file
+
+Another user of the same host can plant a `.git` and a `librarian.toml` in a
+shared directory such as `/tmp`. So when a repo has a `librarian.toml`, both it
+and `.git` must belong to the current user, or every call exits 4. For a symlink,
+the owner of the link counts, not that of its target. A checkout with no
+`librarian.toml` is not checked.
+
+A checkout mounted into a container can have a different owner. To trust it, list
+it in the system-level file:
+
+```toml
+schema_version = 1
+
+[repo]
+trusted_roots = ["/workspace"]
+```
+
+Or set `LIBRARIAN_TRUSTED_ROOTS=/workspace`, for example in the container's
+environment. A path containing a space needs the file.
+
+- Each entry is an absolute path with symlinks resolved, as `pwd -P` prints it.
+  A relative one is refused.
+- An entry covers every checkout at or below it, so one covers a repo and its
+  worktrees. `/` turns the check off.
+- Don't list a directory that other users can write to.
 
 ## Command
 
@@ -93,7 +129,7 @@ the value.
 | 4 | The configuration is unusable, and stderr names the file and the problem |
 
 **Never treat exit 4 as "use the default".** It covers an unreadable or malformed
-file, an unknown key, a key in the wrong file, a wrong type or value, a bad
+file, a repo file owned by another user, an unknown key, a key in the wrong file, a wrong type or value, a bad
 `schema_version`, and an invalid environment override. Exit 1 is never
 deliberate, so treat it as a crash.
 

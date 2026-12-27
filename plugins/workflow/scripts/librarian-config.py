@@ -30,6 +30,7 @@ import tomllib
 
 SCHEMA_VERSION = 1
 FILE_NAME = "librarian.toml"
+TRUST_KEY = "repo.trusted_roots"
 REGISTRY = Path(__file__).resolve().parent / "librarian-config.keys.tsv"
 USAGE = """Usage: librarian-config <get KEY|list>
   get KEY   print the key's value (a list prints one item per line)
@@ -212,7 +213,7 @@ def read_layer(path: Path, layer: str, registry: Mapping[str, Key]) -> dict[str,
             key = registry.get(full)
             if key is None:
                 raise ConfigError(f"{path}: unknown key: {printable(full)}")
-            if key.scope not in ("both", layer):
+            if key.scope not in ("both", "both:min", layer):
                 raise ConfigError(
                     f"{path}: {full} belongs in the {key.scope}-level file"
                 )
@@ -244,12 +245,57 @@ def same_file(one: Path, other: Path) -> bool:
         return False
 
 
+def owner_uid(path: Path) -> int:
+    """Who owns path itself: a planted symlink must not borrow its target's owner."""
+    try:
+        return path.lstat().st_uid
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot read its owner: {exc.strerror}") from exc
+
+
+def trusted_roots(
+    registry: Mapping[str, Key], env: Mapping[str, str], system: dict[str, Value]
+) -> list[str]:
+    """The directories the host trusts. The repo file is never consulted."""
+    if TRUST_KEY not in registry:
+        raise ConfigError(f"{REGISTRY}: the key registry has no {TRUST_KEY}")
+    value, _ = resolve(registry[TRUST_KEY], env, [("system", system)])
+    entries = value if isinstance(value, list) else []
+    for entry in entries:
+        if not entry.startswith("/"):
+            raise ConfigError(f"{TRUST_KEY}: {entry} is not an absolute path")
+    return entries
+
+
+def is_trusted(root: Path, entries: list[str]) -> bool:
+    """Whether root is one of the entries or below one. Compared as bytes."""
+    path = os.fsencode(root).rstrip(b"/") + b"/"
+    return any(
+        path.startswith(entry.encode("utf-8", "surrogateescape").rstrip(b"/") + b"/")
+        for entry in entries
+    )
+
+
+def check_owner(root: Path, trusted: list[str]) -> None:
+    """Refuse a repo file that another user could have planted (#1783)."""
+    if is_trusted(root, trusted):
+        return
+    for path in (root / ".git", root / FILE_NAME):
+        if owner_uid(path) != os.geteuid():
+            raise ConfigError(
+                f"{path}: is owned by another user, so {root / FILE_NAME} is not"
+                f" read; to trust it, add {root} to {TRUST_KEY} in the system-level"
+                " file or to LIBRARIAN_TRUSTED_ROOTS"
+            )
+
+
 def load_layers(
     env: Mapping[str, str], cwd: Path, registry: Mapping[str, Key]
 ) -> list[tuple[str, dict[str, Value]]]:
     """Both file layers, highest precedence first."""
     system_path = system_file(env)
     system = read_layer(system_path, "system", registry)
+    trusted = trusted_roots(registry, env, system)
     repo: dict[str, Value] = {}
     root = find_repo_root(cwd)
     if root is not None:
@@ -257,7 +303,8 @@ def load_layers(
         if exists(hidden):
             raise ConfigError(f"{hidden}: is not read; rename it to {FILE_NAME}")
         # A config dir that is itself a repo has one file, not two.
-        if not same_file(root / FILE_NAME, system_path):
+        if exists(root / FILE_NAME) and not same_file(root / FILE_NAME, system_path):
+            check_owner(root, trusted)
             repo = read_layer(root / FILE_NAME, "repo", registry)
     return [("repo", repo), ("system", system)]
 
@@ -265,13 +312,18 @@ def load_layers(
 def resolve(
     key: Key, env: Mapping[str, str], layers: list[tuple[str, dict[str, Value]]]
 ) -> tuple[Value | None, str]:
-    """The key's value and where it came from: env > repo > system > default."""
+    """The key's value and where it came from: env > repo > system > default.
+
+    A ``both:min`` key takes the smaller of the two files' values instead (#1782).
+    """
     raw = env.get(key.env)
     if raw:  # an empty variable is unset, as in config.sh's `:=`
         return from_text(raw, key, f"environment: {key.env}"), "env"
-    for source, values in layers:
-        if key.name in values:
-            return values[key.name], source
+    found = [(values[key.name], name) for name, values in layers if key.name in values]
+    if found and key.scope == "both:min":
+        return min(found, key=lambda item: int(item[0]))  # a tie keeps the first
+    if found:
+        return found[0]
     if key.default == "-":
         return None, "unset"
     return from_text(key.default, key, f"registry default of {key.name}"), "default"
