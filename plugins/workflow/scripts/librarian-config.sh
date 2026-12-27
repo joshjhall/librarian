@@ -31,6 +31,7 @@ export LC_ALL=C
 
 SCHEMA_VERSION=1
 FILE_NAME="librarian.toml"
+TRUST_KEY="repo.trusted_roots"
 REGISTRY="$_here/librarian-config.keys.tsv"
 TAB=$'\t'
 NL=$'\n'
@@ -47,8 +48,26 @@ EOF
     exit 2
 }
 
+# Bytes 80-9F, listed because a high-byte range is not portable in a bracket.
+C1=$'\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
+
+# Another user can choose the paths in a message, so control characters (the set
+# check_text refuses) become `?`: they could drive the terminal or fake a line.
 die_config() {
-    command printf 'librarian-config: %s\n' "$1" >&2
+    local msg="$1" pat
+    for pat in '[[:cntrl:]]' $'\302['"$C1"']' $'\330\234' \
+        $'\342\200[\216\217\250\251\252\253\254\255\256]' \
+        $'\342\201[\246\247\250\251]'; do
+        msg="${msg//$pat/?}"
+    done
+    # A lone byte 80-9F is also a control character to an 8-bit terminal, so text
+    # that is not UTF-8 loses every high byte. F4-FF count as invalid because
+    # glibc's iconv passes code points above U+10FFFF.
+    if [ -n "$(command printf '%s' "$msg" | command tr -d '\000-\363')" ] ||
+        ! command printf '%s' "$msg" | command iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+        msg="$(command printf '%s' "$msg" | command tr '\200-\377' '[?*]')"
+    fi
+    command printf 'librarian-config: %s\n' "$msg" >&2
     exit 4
 }
 
@@ -114,9 +133,6 @@ known_table() {
 }
 
 # --- value checks ------------------------------------------------------------
-# Bytes 80-9F, listed because a high-byte range is not portable in a bracket.
-C1=$'\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
-
 # Refuses C0, DEL, C1 (C2 80-9F), U+061C, U+200E-200F, U+2028-202E and
 # U+2066-2069, spelled as UTF-8. librarian-config.py's CONTROL_RE is the same set.
 check_text() { # TEXT WHERE
@@ -247,7 +263,7 @@ store() {
     local file="$1" layer="$2" name="$3" type want
     key_index "$name" || die_config "$file: unknown key: $name"
     case "${K_SCOPE[KI]}" in
-        both | "$layer") ;;
+        both | both:min | "$layer") ;;
         *) die_config "$file: $name belongs in the ${K_SCOPE[KI]}-level file" ;;
     esac
     type="${K_TYPE[KI]}"
@@ -340,6 +356,48 @@ read_layer() {
 }
 
 # --- layers and precedence ---------------------------------------------------
+# load_trusted — sets TRUSTED to the directories the host trusts, one per line.
+# Runs before the repo file is read, so that file has no say.
+load_trusted() {
+    local entry
+    key_index "$TRUST_KEY" || die_config "$REGISTRY: the key registry has no $TRUST_KEY"
+    resolve "$KI"
+    TRUSTED="$VAL"
+    [ -n "$TRUSTED" ] || return 0
+    while IFS= read -r entry; do
+        case "$entry" in
+            /*) ;;
+            *) die_config "$TRUST_KEY: $entry is not an absolute path" ;;
+        esac
+    done <<<"$TRUSTED"
+}
+
+# is_trusted ROOT — whether ROOT is a trusted directory or below one.
+is_trusted() {
+    local entry
+    [ -n "$TRUSTED" ] || return 1
+    while IFS= read -r entry; do
+        while [ "$entry" != "${entry%/}" ]; do entry="${entry%/}"; done
+        case "$1/" in "$entry/"*) return 0 ;; esac
+    done <<<"$TRUSTED"
+    return 1
+}
+
+# check_owner ROOT — refuse a repo file that another user could have planted
+# (#1783). `ls -n` and not `[ -O ]`, which follows a symlink to its target's owner.
+check_owner() {
+    local path me row owner
+    ! is_trusted "$1" || return 0
+    me="$(command id -u)" && [ -n "$me" ] || die_config "cannot read the current user id"
+    for path in "$1/.git" "$1/$FILE_NAME"; do
+        row="$(command ls -ldn -- "$path" 2>/dev/null)" ||
+            die_config "$path: cannot read its owner"
+        read -r _ _ owner _ <<<"$row"
+        [ "$owner" = "$me" ] ||
+            die_config "$path: is owned by another user, so $1/$FILE_NAME is not read; if you trust everyone who can write to ${1:-/}, add it to $TRUST_KEY in the system-level file or to LIBRARIAN_TRUSTED_ROOTS"
+    done
+}
+
 load_layers() {
     local system dir name=CLAUDE_CONFIG_DIR
     if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
@@ -356,6 +414,7 @@ load_layers() {
         *) die_config "cannot locate the system-level file: $name is not an absolute path" ;;
     esac
     read_layer "$system" system
+    load_trusted
 
     dir="$(pwd -P 2>/dev/null)" && [ -d "$dir" ] ||
         die_config "cannot read the current directory"
@@ -369,10 +428,14 @@ load_layers() {
     ! exists "$dir/.$FILE_NAME" ||
         die_config "$dir/.$FILE_NAME: is not read; rename it to $FILE_NAME"
     # A config dir that is itself a repo has one file, not two.
-    [ "$dir/$FILE_NAME" -ef "$system" ] || read_layer "$dir/$FILE_NAME" repo
+    [ "$dir/$FILE_NAME" -ef "$system" ] && return 0
+    exists "$dir/$FILE_NAME" || return 0
+    check_owner "$dir"
+    read_layer "$dir/$FILE_NAME" repo
 }
 
-# resolve INDEX — env > repo > system > default; sets VAL and SOURCE.
+# resolve INDEX — env > repo > system > default; sets VAL and SOURCE. A both:min
+# key takes the smaller of the two files' values instead (#1782).
 resolve() {
     local env="${K_ENV[$1]}" type="${K_TYPE[$1]}"
     VAL="${!env:-}" # an empty variable is unset, as in config.sh's `:=`
@@ -380,7 +443,9 @@ resolve() {
         from_text "$VAL" "$type" "environment: $env"
         VAL="$OUT"
         SOURCE="env"
-    elif [ "${REPO_SET[$1]}" = 1 ]; then
+    elif [ "${REPO_SET[$1]}" = 1 ] &&
+        ! { [ "${K_SCOPE[$1]}" = both:min ] && [ "${SYS_SET[$1]}" = 1 ] &&
+            [ "${SYS_VAL[$1]}" -lt "${REPO_VAL[$1]}" ]; }; then
         VAL="${REPO_VAL[$1]}"
         SOURCE=repo
     elif [ "${SYS_SET[$1]}" = 1 ]; then

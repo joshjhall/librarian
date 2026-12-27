@@ -5,12 +5,14 @@
 # Columns, TAB-separated: key, type, scope, env, default, description.
 #   key      <table>.<name>
 #   type     string | list | int:MIN-MAX
-#   scope    which file may set it: system | repo | both
+#   scope    which file may set it: system | repo | both | both:min (integers only:
+#            the smaller value wins, so a repo can lower the host's but not raise it)
 #   env      the variable that overrides it
 #   default  `-` for none; a list's items are space-separated
 worktree.dir	string	system	GOLEM_WORKTREE_DIR	.worktrees	Directory holding per-issue worktrees
 worktree.local_files	list	system	GOLEM_WORKTREE_LOCAL_FILES	.env .claude/settings.local.json	Gitignored files copied into a new worktree
 golem.model	string	both	GOLEM_MODEL	-	Model a golem runs on; unset inherits the session default
-golem.level	int:1-4	both	GOLEM_LEVEL	4	Autonomy level a golem launches at
+golem.level	int:1-4	both:min	GOLEM_LEVEL	4	Autonomy level a golem launches at
 branch.prefix	string	repo	GOLEM_BRANCH_PREFIX	feature/issue-	Prefix of an issue branch name
 branch.base_ref	string	repo	GOLEM_BASE_REF	origin/main	Ref that new worktree branches fork from
+repo.trusted_roots	list	system	LIBRARIAN_TRUSTED_ROOTS	-	Directories whose checkouts are read whoever owns them

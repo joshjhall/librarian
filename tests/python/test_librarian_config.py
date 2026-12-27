@@ -37,7 +37,8 @@ def test_shipped_registry_loads_and_every_default_is_valid():
     registry = lc.load_registry()
     assert "golem.level" in registry
     for key in registry.values():
-        assert key.scope in ("system", "repo", "both")
+        assert key.scope in ("system", "repo", "both", "both:min")
+        assert key.scope != "both:min" or key.type.startswith("int:")
         assert key.name.count(".") == 1
         lc.resolve(key, {}, [])  # raises when a default fails its own type
 
@@ -233,6 +234,24 @@ def test_resolve_order():
     assert lc.resolve(STRING, {}, []) == (None, "unset")
 
 
+@pytest.mark.parametrize(
+    ("repo", "system", "expected"),
+    [
+        ("4", "1", ("1", "system")),
+        ("2", "3", ("2", "repo")),
+        ("2", "2", ("2", "repo")),
+        ("10", "9", ("9", "system")),  # numbers, not strings
+    ],
+)
+def test_resolve_both_min_takes_the_smaller(repo, system, expected):
+    key = lc.Key("t.i", "int:1-20", "both:min", "T_I", "4")
+    layers = [("repo", {"t.i": repo}), ("system", {"t.i": system})]
+    assert lc.resolve(key, {}, layers) == expected
+    assert lc.resolve(key, {}, layers[:1]) == (repo, "repo")
+    assert lc.resolve(key, {}, layers[1:]) == (system, "system")
+    assert lc.resolve(key, {"T_I": "20"}, layers) == ("20", "env")
+
+
 def test_an_empty_list_layer_beats_the_default():
     assert lc.resolve(LIST, {}, [("repo", {"t.l": []})]) == ([], "repo")
 
@@ -254,7 +273,7 @@ def test_run_get(host):
     env, repo, system = host
     system.write_text("schema_version = 1\n[golem]\nlevel = 1\nmodel = 'm'\n")
     (repo / "librarian.toml").write_text("schema_version = 1\n[golem]\nlevel = 2\n")
-    assert lc.run(["get", "golem.level"], env, repo) == (0, "2\n")
+    assert lc.run(["get", "golem.level"], env, repo) == (0, "1\n")
     assert lc.run(["get", "golem.model"], env, repo) == (0, "m\n")
     assert lc.run(["get", "golem.level"], env, system.parent) == (0, "1\n")
 
@@ -290,6 +309,51 @@ def test_a_hidden_repo_file_is_refused(host):
     (repo / ".librarian.toml").write_text("")
     with pytest.raises(lc.ConfigError, match="rename it to librarian.toml"):
         lc.load_layers(env, repo, lc.load_registry())
+
+
+# --- ownership -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("foreign", [".git", "librarian.toml"])
+def test_a_foreign_owner_is_refused_unless_trusted(host, monkeypatch, foreign):
+    env, repo, _ = host
+    (repo / "librarian.toml").write_text("schema_version = 1\n[golem]\nlevel = 2\n")
+    me = lc.os.geteuid()
+    monkeypatch.setattr(lc, "owner_uid", lambda p: me + (p.name == foreign))
+    with pytest.raises(lc.ConfigError, match=f"{foreign}: is owned by another user"):
+        lc.run(["get", "golem.level"], env, repo)
+    env["LIBRARIAN_TRUSTED_ROOTS"] = str(repo)
+    assert lc.run(["get", "golem.level"], env, repo) == (0, "2\n")
+
+
+def test_owner_uid_does_not_follow_a_symlink(tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "nowhere")
+    assert lc.owner_uid(link) == lc.os.geteuid()
+    with pytest.raises(lc.ConfigError, match="cannot read its owner"):
+        lc.owner_uid(tmp_path / "none")
+
+
+@pytest.mark.parametrize(
+    ("root", "entries", "expected"),
+    [
+        ("/a/repo", ["/a/repo"], True),
+        ("/a/repo", ["/x", "/a//"], True),
+        ("/a/repo", ["/"], True),
+        ("/", ["/"], True),
+        ("/a/repo2", ["/a/repo"], False),
+        ("/a", ["/a/repo"], False),
+        ("/a/repo", ["/a/*", "/a/rep?"], False),
+        ("/a", [], False),
+    ],
+)
+def test_is_trusted(root, entries, expected):
+    assert lc.is_trusted(lc.Path(root), entries) is expected
+
+
+def test_trusted_roots_needs_its_registry_row():
+    with pytest.raises(lc.ConfigError, match="has no repo.trusted_roots"):
+        lc.trusted_roots(KEYS, {}, {})
 
 
 def test_a_config_dir_that_is_a_repo_is_read_once(host):

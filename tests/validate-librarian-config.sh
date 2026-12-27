@@ -102,16 +102,45 @@ test_defaults() {
 
 test_precedence() {
     fresh
-    toml "$SYS" '[golem]\nlevel = 1\n'
-    toml "$REPO" '[golem]\nlevel = 2\n'
-    ENVS=("HOME=$H" "GOLEM_LEVEL=3")
-    expect "env beats repo" 0 "3" get golem.level
-    ENVS=("HOME=$H" "GOLEM_LEVEL=")
-    expect "empty env is unset; repo beats system" 0 "2" get golem.level
+    toml "$SYS" '[golem]\nlevel = 1\nmodel = "host"\n'
+    toml "$REPO" '[golem]\nmodel = "repo"\n'
+    ENVS=("HOME=$H" "GOLEM_MODEL=env")
+    expect "env beats repo" 0 "env" get golem.model
+    ENVS=("HOME=$H" "GOLEM_MODEL=")
+    expect "empty env is unset; repo beats system" 0 "repo" get golem.model
     command rm "$REPO"
     expect "system beats default" 0 "1" get golem.level
     command rm "$SYS"
     expect "default last" 0 "4" get golem.level
+}
+
+# level SYSTEM REPO WANT SOURCE — golem.level with these file values (- for no key).
+level() {
+    local rt
+    toml "$SYS" ''
+    toml "$REPO" ''
+    [ "$1" = - ] || toml "$SYS" "[golem]\nlevel = $1\n"
+    [ "$2" = - ] || toml "$REPO" "[golem]\nlevel = $2\n"
+    for rt in $RUNTIMES; do
+        load "$rt" list
+        assert_exit 0 "$RC" "$rt: system $1, repo $2: exit code"
+        assert_contains "$OUT" "golem.level${TAB}$3${TAB}$4" "$rt: system $1, repo $2"
+    done
+}
+
+test_repo_may_only_lower_the_level() {
+    fresh
+    level 1 4 1 system
+    level 2 3 2 system
+    level 3 2 2 repo
+    level 2 2 2 repo
+    level - 3 3 repo
+    level 3 - 3 system
+    level - - 4 default
+    toml "$SYS" '[golem]\nlevel = 1\n'
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    ENVS=("HOME=$H" "GOLEM_LEVEL=3")
+    expect "env outranks both files" 0 "3" get golem.level
 }
 
 test_list_command() {
@@ -124,7 +153,8 @@ worktree.local_files${TAB}[\"a b\", \"c\\\"d\", \"e\\\\f&\"]${TAB}system
 golem.model${TAB}-${TAB}unset
 golem.level${TAB}4${TAB}default
 branch.prefix${TAB}issue/${TAB}repo
-branch.base_ref${TAB}origin/dev${TAB}env" list
+branch.base_ref${TAB}origin/dev${TAB}env
+repo.trusted_roots${TAB}-${TAB}unset" list
 }
 
 # A partial table would read as a complete one.
@@ -213,6 +243,195 @@ test_config_dir_is_the_repo() {
     toml "$SYS" '[worktree]\ndir = "wt"\n'
     CWD="$H/.claude"
     expect "one file, read as system" 0 "wt" get worktree.dir
+}
+
+# --- ownership (#1783) ---------------------------------------------------------
+# Without root nothing here can be chowned, so stubs change who is asking (both
+# runtimes) or who `ls` says the owner is (bash; pytest covers python).
+
+# as_another_user — put `id` and `python3` stubs on PATH that report another uid.
+as_another_user() {
+    local stub="$WORK/other-user" real
+    if [ ! -d "$stub" ]; then
+        command mkdir "$stub"
+        command printf '#!/usr/bin/env sh\necho 99999\n' >"$stub/id"
+        command chmod +x "$stub/id"
+        if real="$(command -v python3)"; then
+            command cat >"$stub/run.py" <<'EOF'
+import os, runpy, sys
+os.geteuid = lambda: 99999
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+EOF
+            command printf '#!/usr/bin/env sh\n[ "$2" = -c ] && exec "%s" "$@"\nshift\nexec "%s" -I "%s" "$@"\n' \
+                "$real" "$real" "$stub/run.py" >"$stub/python3"
+            command chmod +x "$stub/python3"
+        fi
+    fi
+    ENVS=("HOME=$H" "PATH=$stub:$PATH")
+}
+
+test_foreign_repo_file() {
+    local bad_entry
+    fresh
+    as_another_user
+    expect "no repo file: nothing to refuse" 0 "4" get golem.level
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    refuses "another user's repo" "$R/.git: is owned by another user"
+    refuses "the message names the opt-in and its risk" "if you trust everyone who can write to $R, add it to repo.trusted_roots"
+    command printf 'not toml' >"$REPO"
+    refuses "refused before it is parsed" "is owned by another user"
+
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    toml "$SYS" "[repo]\ntrusted_roots = ['$R']\n"
+    expect "trusted by its own path" 0 "2" get golem.level
+    toml "$SYS" "[repo]\ntrusted_roots = ['/nowhere', '${R%/*}//']\n"
+    expect "trusted by a parent, second in the list" 0 "2" get golem.level
+    toml "$SYS" "[repo]\ntrusted_roots = ['/']\n"
+    expect "/ trusts everything" 0 "2" get golem.level
+    # The last two would cover the repo only as a glob.
+    for bad_entry in "${R%o}" "$R/sub" "$H" "${R%/*}/*" "${R%o}?"; do
+        toml "$SYS" "[repo]\ntrusted_roots = ['$bad_entry']\n"
+        refuses "$bad_entry does not cover the repo" "is owned by another user"
+    done
+    command rm "$SYS"
+    ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=/nowhere $R")
+    expect "trusted through the environment" 0 "2" get golem.level
+    # The variable replaces the file's list, so it can also narrow it.
+    toml "$SYS" "[repo]\ntrusted_roots = ['$R']\n"
+    as_another_user
+    ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=/nowhere")
+    refuses "the environment replaces the file's list" "is owned by another user"
+    as_another_user
+    ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=")
+    expect "an empty variable leaves the file's list" 0 "2" get golem.level
+}
+
+# Whoever owns the checkout also chose its name, which the refusal prints.
+test_hostile_directory_name() {
+    local rt dir
+    fresh
+    as_another_user
+    # ESC, newline and DEL; U+009B, 061C, 200E, 200F, 2028-202E, 2066-2069.
+    dir="$R/"$'a\033[31m\n\177b\302\233\330\234\342\200\216\342\200\217'
+    dir="$dir"$'\342\200\250\342\200\251\342\200\252\342\200\253\342\200\254\342\200\255\342\200\256'
+    dir="$dir"$'\342\201\246\342\201\247\342\201\250\342\201\251c'
+    command mkdir "$dir" "$dir/.git"
+    toml "$dir/librarian.toml" ''
+    CWD="$dir"
+    for rt in $RUNTIMES; do
+        load "$rt" get golem.level
+        assert_exit 4 "$RC" "$rt: hostile name: exit code"
+        assert_equals "librarian-config: $R/a?[31m??b???????????????c/.git: is owned by another user" \
+            "${ERR%%, so *}" "$rt: hostile name: control characters are replaced"
+        assert_equals "${ERR//[[:cntrl:]]/}" "$ERR" "$rt: hostile name: one plain line"
+    done
+}
+
+# A lone byte 80-9F drives an 8-bit terminal. Python escapes it, bash writes `?`.
+test_non_utf8_directory_name() {
+    local rt name
+    fresh
+    as_another_user
+    for name in $'\303\251' $'a\23331m' $'a\365\233\200\200'; do
+        # macOS refuses to create a name that is not UTF-8.
+        command mkdir "$R/$name" "$R/$name/.git" 2>/dev/null || continue
+        toml "$R/$name/librarian.toml" ''
+        CWD="$R/$name"
+        for rt in $RUNTIMES; do
+            load "$rt" get golem.level
+            assert_exit 4 "$RC" "$rt: non-ASCII name: exit code"
+            if [ "$name" = $'\303\251' ]; then
+                assert_equals "librarian-config: $R/$name/.git: is owned by another user" \
+                    "${ERR%%, so *}" "$rt: a UTF-8 name is printed as it is"
+            else
+                assert_equals "" "$(command printf '%s' "$ERR" | LC_ALL=C command tr -d '\040-\176')" \
+                    "$rt: a name that is not UTF-8: no raw byte is printed"
+            fi
+        done
+    done
+}
+
+# The host's own file is not a repo's, so nobody else's ownership matters.
+test_foreign_config_dir_is_the_repo() {
+    fresh
+    as_another_user
+    command mkdir "$H/.claude/.git"
+    toml "$SYS" '[golem]\nlevel = 2\n'
+    CWD="$H/.claude"
+    expect "a foreign config dir that is a repo" 0 "2" get golem.level
+}
+
+test_trusted_roots_values() {
+    local list
+    fresh
+    toml "$SYS" '[repo]\ntrusted_roots = ["/ok", "rel"]\n'
+    refuses "a relative entry" "rel is not an absolute path"
+    for list in '""' '"", "/ok"' '"/ok", ""'; do
+        toml "$SYS" "[repo]\ntrusted_roots = [$list]\n"
+        refuses "an empty entry in [$list]" "item: is empty"
+    done
+    command rm "$SYS"
+    ENVS=("HOME=$H" "LIBRARIAN_TRUSTED_ROOTS=.")
+    refuses "a relative entry in the environment" "is not an absolute path"
+    ENVS=("HOME=$H")
+    bad "a repo cannot trust itself" "repo.trusted_roots belongs in the system-level file" '[repo]\ntrusted_roots = ["/"]\n'
+}
+
+test_each_path_is_checked() {
+    local stub="$WORK/ls-stub" name real
+    real="$(command -v ls)"
+    fresh
+    command mkdir "$stub"
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    ENVS=("HOME=$H" "PATH=$stub:$PATH")
+    for name in .git librarian.toml; do
+        command printf '#!/usr/bin/env sh\ncase "$*" in -ldn*"/%s") echo "-rw-r--r-- 1 99999 0 0 x" ;; *) exec "%s" "$@" ;; esac\n' \
+            "$name" "$real" >"$stub/ls"
+        command chmod +x "$stub/ls"
+        load bash get golem.level
+        assert_exit 4 "$RC" "bash: only $name is foreign"
+        assert_contains "$ERR" "$R/$name: is owned by another user" "bash: $name is named"
+    done
+}
+
+# An owner that cannot be read must not count as ours.
+test_owner_lookup_fails() {
+    local stub="$WORK/broken-lookup" real body
+    real="$(command -v ls)"
+    fresh
+    command mkdir "$stub"
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    ENVS=("HOME=$H" "PATH=$stub:$PATH")
+    for body in 'exit 1' 'exit 0'; do
+        command printf '#!/usr/bin/env sh\n%s\n' "$body" >"$stub/id"
+        command chmod +x "$stub/id"
+        load bash get golem.level
+        assert_exit 4 "$RC" "bash: id: $body"
+        assert_equals "" "$OUT" "bash: id: $body: prints no value"
+        assert_contains "$ERR" "cannot read the current user id" "bash: id: $body: says why"
+    done
+    command rm "$stub/id"
+    command printf '#!/usr/bin/env sh\ncase "$1" in -ldn) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$stub/ls"
+    command chmod +x "$stub/ls"
+    load bash get golem.level
+    assert_exit 4 "$RC" "bash: ls fails"
+    assert_equals "" "$OUT" "bash: ls fails: prints no value"
+    assert_contains "$ERR" "cannot read its owner" "bash: ls fails: says why"
+}
+
+# The link's owner counts: following it would let a planted link borrow a
+# target's owner. Shown from the other side, with our link to root's directory.
+test_symlink_owner() {
+    if [ "$(command id -u)" = 0 ]; then
+        skip_test "root owns both the link and its target"
+        return 0
+    fi
+    fresh
+    command rmdir "$R/.git"
+    command ln -s / "$R/.git"
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    expect "our own link to a root-owned directory" 0 "2" get golem.level
 }
 
 # --- fail loud ----------------------------------------------------------------
@@ -474,6 +693,19 @@ test_non_utf8_locale() {
     toml "$H/hé/librarian.toml" '[golem]\nlevel = 1\n'
     ENVS=("CLAUDE_CONFIG_DIR=$H/hé" "LOCPATH=$loc" "LC_ALL=$name")
     expect "a non-ASCII config dir" 0 "1" get golem.level
+
+    # The same bytes must match as a trusted root, from the file and the variable.
+    command mkdir "$R/hé" "$R/hé/.git"
+    toml "$R/hé/librarian.toml" '[golem]\nlevel = 2\n'
+    CWD="$R/hé"
+    as_another_user
+    ENVS=("${ENVS[@]}" "LOCPATH=$loc" "LC_ALL=$name")
+    refuses "a non-ASCII repo, not trusted" "is owned by another user"
+    toml "$SYS" "[repo]\ntrusted_roots = ['$R/hé']\n"
+    expect "a non-ASCII trusted root in the file" 0 "2" get golem.level
+    command rm "$SYS"
+    ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=$R/hé")
+    expect "a non-ASCII trusted root in the environment" 0 "2" get golem.level
 }
 
 # A relative call must find its own directory, not one an exported CDPATH names.
@@ -544,6 +776,8 @@ test_doc_matches_registry() {
 test_defaults_match_config_sh() {
     local key env default got n=0
     while IFS='|' read -r key _ _ env default; do
+        # Read by the loader alone; config.sh has no such setting.
+        [ "$key" != repo.trusted_roots ] || continue
         n=$((n + 1))
         [ "$default" != none ] || default=""
         # shellcheck disable=SC2016  # expanded by the child shell
@@ -555,6 +789,7 @@ test_defaults_match_config_sh() {
 
 run_test test_defaults "defaults, and exit 3 for a key without one"
 run_test test_precedence "env > repo > system > default"
+run_test test_repo_may_only_lower_the_level "golem.level: the repo may only lower it (#1782)"
 run_test test_list_command "list prints key, value and source"
 run_test test_list_command_refuses "list prints no rows from a bad config"
 run_test test_lists "list values"
@@ -562,6 +797,14 @@ run_test test_subset_spellings "every spelling in the bash subset"
 run_test test_config_dir "system file location"
 run_test test_repo_root "repo root lookup"
 run_test test_config_dir_is_the_repo "a config dir that is a repo"
+run_test test_foreign_repo_file "a repo file owned by another user (#1783)"
+run_test test_hostile_directory_name "a hostile directory name in the refusal"
+run_test test_non_utf8_directory_name "a directory name that is not UTF-8"
+run_test test_foreign_config_dir_is_the_repo "a config dir that is another user's repo"
+run_test test_trusted_roots_values "repo.trusted_roots values"
+run_test test_each_path_is_checked "both .git and librarian.toml are checked"
+run_test test_owner_lookup_fails "an owner that cannot be read"
+run_test test_symlink_owner "a symlink's own owner counts"
 run_test test_unreadable_files "an unreadable file is not 'all defaults'"
 run_test test_permission_denied "permission errors"
 run_test test_malformed "malformed files"
