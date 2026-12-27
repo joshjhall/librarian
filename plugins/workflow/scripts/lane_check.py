@@ -12,6 +12,8 @@ copy of anything the golem did not push, so a wrong "safe" loses work.
 
 from __future__ import annotations
 
+import os
+import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -22,9 +24,12 @@ import tracks_meta as tm
 import tracks_pulls as tl
 from lane_env import Done, Env, LaneError, live_golems, one_line
 
-# How golem-transcript-liveness.sh describes most finished golems: the last call was
+# How golem-transcript-liveness.sh describes most finished golems: the turn called
 # Bash, which can leave work running. Its other exits 2 say that it saw no answer.
 _TURN_ENDED = "turn ended after a background-capable tool"
+_TOOLS = re.compile(re.escape(_TURN_ENDED) + r" \(([^)]*)\)")
+# These are started to outlive the turn, so after them the golem may still wait.
+_OUTLIVE = {"Monitor", "Workflow"}
 # A gate that did not run. GitHub counts these as passed.
 _NOT_RUN = {"SKIPPED", "NEUTRAL"}
 EXIT = {"yes": 0, "no": 1, "unknown": 3}
@@ -95,6 +100,32 @@ def ci_word(checks: dict | None, gate: str) -> str:
     return next((o for o in ("failing", "pending") if o in found), "passing")
 
 
+def _same_link(env: Env, top: Path, path: str) -> bool:
+    """Whether a "modified" symlink still has its committed target.
+
+    On a macOS bind mount git can report an unchanged link as modified for good.
+    worktree-rm.sh passes those too (#768).
+    """
+    try:
+        target = os.readlink(top / path)
+    except OSError:
+        return False
+    blob = env.git(top, "cat-file", "blob", f":{path}")
+    return blob.rc == 0 and blob.out == target
+
+
+def _changes(env: Env, top: Path, status: str) -> int:
+    """How many paths a `status --porcelain -z` names, without unchanged links."""
+    rows = iter(status.split("\0")[:-1])
+    count = 0
+    for row in rows:
+        kind, path = row[:2], row[3:]
+        if "R" in kind or "C" in kind:
+            next(rows, None)  # the old name
+        count += not (kind == " M" and _same_link(env, top, path))
+    return count
+
+
 def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
     path = env.worktree(issue)
     if not path.exists():
@@ -107,15 +138,16 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
         out.unknown.append(f"worktree: git does not read {path} as a worktree")
         return
     head = env.git(path, "rev-parse", "HEAD")
-    # Whatever status.showUntrackedFiles says: teardown deletes those files too.
-    dirty = env.git(path, "status", "--porcelain", "--untracked-files=normal")
+    # Whatever git is configured to leave out: teardown deletes that work too.
+    show_all = ("--untracked-files=normal", "--ignore-submodules=none")
+    dirty = env.git(path, "status", "--porcelain", "-z", *show_all)
     if head.rc != 0 or dirty.rc != 0:
         failed: Done = head if head.rc != 0 else dirty
         out.unknown.append(f"worktree: git failed ({failed.why})")
         return
     out.facts["worktree_head"] = head.out.strip()
-    out.facts["dirty"] = len(dirty.out.splitlines())
-    if dirty.out.strip():
+    out.facts["dirty"] = _changes(env, path, dirty.out)
+    if out.facts["dirty"]:
         out.reasons.append("worktree-dirty")
     if pull and head.out.strip() != pull.head:
         out.reasons.append("worktree-other-head")
@@ -151,9 +183,11 @@ def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
         if not busy or time.monotonic() >= deadline:
             break
         time.sleep(POLL_SECONDS)
-    if done.rc != 0 and _TURN_ENDED not in done.err:
-        out.unknown.append(f"session: {done.why}")
-        return
+    if done.rc != 0:
+        tools = _TOOLS.search(done.err)
+        if not tools or _OUTLIVE & set(tools[1].split(",")):
+            out.unknown.append(f"session: {done.why}")
+            return
     out.facts["session"] = done.out.strip() if done.rc == 0 else "turn-ended"
     if busy:
         out.reasons.append("golem-busy")

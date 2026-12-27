@@ -251,6 +251,18 @@ test_a_watch_restart_repeats_nothing() {
     command rm "$SANDBOX/gh-down"
 }
 
+# Read wrong, the worktree would look absent, and `check` would skip its files.
+test_the_operators_worktree_dir_and_prefix_are_used() {
+    in_dir "$REPO" git worktree add -q -b work/9 "$REPO/trees/issue-9"
+    : >"$REPO/trees/issue-9/new.txt"
+    in_dir "$REPO" git rev-parse HEAD >"$SANDBOX/head-9"
+    run_in "$REPO" env GOLEM_WORKTREE_DIR=trees GOLEM_BRANCH_PREFIX=work/ "$LANE" check 9
+    assert_equals "1" "$RC" "its files are seen ($OUT)"
+    assert_contains "$OUT" "/trees/issue-9" "in the operator's worktree dir"
+    assert_contains "$OUT" "reasons=worktree-dirty" "and refused"
+    assert_contains "$OUT" "local_branch=$(command cat "$SANDBOX/head-9")" "with the operator's prefix"
+}
+
 # --- wrapper -----------------------------------------------------------------
 
 test_refusals() {
@@ -276,6 +288,7 @@ test_refusals() {
 
 run_test test_a_lane_end_to_end "a lane from first dispatch to last teardown"
 run_test test_a_watch_restart_repeats_nothing "a watch restart repeats nothing"
+run_test test_the_operators_worktree_dir_and_prefix_are_used "the operator's worktree dir and branch prefix"
 run_test test_refusals "help, usage, no repo, GitLab and old python"
 
 generate_report

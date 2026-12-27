@@ -209,7 +209,7 @@ def clock(monkeypatch):
         (Done(0, "idle\n"), "idle", []),
         (Done(0, "errored\n"), "errored", []),
         # How most finished golems read.
-        (Done(2, "", f"x: {lc._TURN_ENDED} (Bash)"), "turn-ended", []),
+        (Done(2, "", f"x: {lc._TURN_ENDED} (Bash,Read) — y"), "turn-ended", []),
     ],
 )
 def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
@@ -226,6 +226,9 @@ def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
         Done(1),
         Done(-1, "", "no answer"),
         Done(2, "", "no transcript dir for /w"),
+        # Started to outlive the turn, so the golem may be waiting for it.
+        Done(2, "", f"{lc._TURN_ENDED} (Monitor) — indeterminate"),
+        Done(2, "", f"{lc._TURN_ENDED} (Bash,Workflow) — indeterminate"),
         Done(2, "", "stale 'working' transcript (1300s > 1200s)"),
     ],
 )
@@ -288,6 +291,56 @@ def test_an_unread_session_list_is_unknown(env, forge):
 def test_only_an_absent_tmux_server_means_no_session(env, forge, said, safe):
     env.tmux.append(Done(1, "", said))
     assert check(env, forge).safe == safe
+
+
+def test_an_unchanged_link_that_git_calls_modified_is_clean(env, forge, monkeypatch):
+    add_worktree(env.root, 7)
+    link = env.worktree(7) / "AGENTS.md"
+    link.symlink_to("CLAUDE.md")
+    git(env.worktree(7), "add", ".")
+    git(env.worktree(7), "commit", "-qm", "link")
+    forge.pulls[7] = [pull(head=git(env.worktree(7), "rev-parse", "HEAD"))]
+    real, stale = type(env).git, " M AGENTS.md\0"
+
+    def stat_is_stale(self, where, *args):
+        return Done(0, stale) if "status" in args else real(self, where, *args)
+
+    monkeypatch.setattr(type(env), "git", stat_is_stale)
+    out = check(env, forge)
+    assert (out.safe, out.facts["dirty"]) == ("yes", 0)
+    stale += " M other.txt\0"
+    out = check(env, forge)
+    assert (out.reasons, out.facts["dirty"]) == (["worktree-dirty"], 1)
+    stale = " M AGENTS.md\0"
+    link.unlink()
+    link.symlink_to("elsewhere")
+    assert check(env, forge).reasons == ["worktree-dirty"]
+
+
+def test_a_rename_is_one_change(env, forge):
+    add_worktree(env.root, 7)
+    (env.worktree(7) / "a.txt").write_text("text")
+    git(env.worktree(7), "add", ".")
+    git(env.worktree(7), "commit", "-qm", "file")
+    git(env.worktree(7), "mv", "a.txt", "b.txt")
+    assert check(env, forge).facts["dirty"] == 1
+
+
+def test_work_in_a_submodule_counts_whatever_git_is_configured_to_ignore(env, forge):
+    add_worktree(env.root, 7)
+    inner = env.worktree(7) / "sub"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "a.txt").write_text("text")
+    git(inner, "add", ".")
+    git(inner, "commit", "-qm", "inner")
+    git(env.worktree(7), "add", ".")
+    git(env.worktree(7), "commit", "-qm", "outer")
+    git(env.root, "config", "diff.ignoreSubmodules", "all")
+    forge.pulls[7] = [pull(head=git(env.worktree(7), "rev-parse", "HEAD"))]
+    assert check(env, forge).safe == "yes"
+    (inner / "a.txt").write_text("changed")
+    assert check(env, forge).reasons == ["worktree-dirty"]
 
 
 def test_untracked_files_count_whatever_git_is_configured_to_show(env, forge):
