@@ -78,18 +78,28 @@ dead-ends visibly at the cap instead of looping uncounted.
 caller passing `--partial true`. A zero from a dimension that did not look is
 not the zero that `C4-zero` treats as convergence.
 
-## Running the measurement
+## Saving the result
 
-Run it once per cycle, after the harness returns and before the convergence
-check. `<transcript-dir>` is the "Transcript dir" line the Workflow tool result
-prints. Substitute `<skill-base-dir>` per `next-issue/worktree-safe-recipes.md`
-(#815):
+`review-result.sh save` runs the measurement (#1314). Call it once per cycle,
+after the harness returns and before the convergence check. Both review loops
+carry the recipe.
 
-```bash
-<skill-base-dir>/../../scripts/review-engagement.sh "<transcript-dir>" "$cycle_result_json"
-# -> measured=true|false  dimensions=N  unengaged=N
-```
+The harness has no filesystem, so it cannot write `attempt<k>.json`. Claude Code
+records what each finished run returned, and the script copies that record. It
+takes no result content, because the golem must never author its own review
+verdict: the auto-mode classifier blocks such a write, and it is right to.
 
-The script exits 2 and leaves the result untouched when the dir or result file
-is unreadable. On `measured=false`, say so in the cycle report. That cycle's
-engagement rests on the harness's evidence contract alone.
+It exits 1 and leaves **no** `attempt<k>.json` when the run did not complete, the
+record is missing or belongs to another issue, run or earlier attempt, or the
+write or measurement fails. That cycle has no result, so it can never be clean.
+**Rerun the cycle.** Do not write the file, skip the check, or ask an operator to
+choose between them.
+
+A cycle stopped at the wall-time bound returned nothing, so it has no result
+either. Its recovered partials feed resolve-or-defer only; never build a result
+file from them. With no file the convergence check cannot run, so advance both
+`attempt` and `cycle`, omit the delta args, and rerun, or take the dead-end once
+either cap is reached.
+
+On `measured=false`, say so in the cycle report. That cycle's engagement rests on
+the harness's evidence contract alone.

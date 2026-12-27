@@ -275,6 +275,10 @@ die() {
     exit 2
 }
 
+# $_resave is the one way out of an unusable file. It must never suggest writing
+# the file: a golem cannot author its own review verdict (#1314).
+_resave="save it with review-result.sh, and if that fails rerun the cycle"
+
 # refuse <message> — a PROVENANCE refusal (#1150, #1157): this run cannot vouch
 # for its input, so NO verdict is safe. Exit 2 like die, but lead stderr with
 # the stable marker line `refusal=provenance`. The recipes key on that marker,
@@ -413,7 +417,7 @@ read_findings() {
     # `jq empty` is the validity probe: `jq -e .` misreports a valid `false`/
     # `null` document as invalid.
     if ! command jq empty "$1" >/dev/null 2>&1; then
-        die "review-convergence: result file '$1' is not valid JSON"
+        die "review-convergence: result file '$1' is not valid JSON — $_resave"
     fi
     # `.line_start` is interpolated into the fingerprint as a NUMBER, so unlike
     # `.file`/`.category` it never passes through `field`. That asymmetry rests on
@@ -450,10 +454,10 @@ read_findings() {
 # message instead of a bare jq crash, as in no_review_signal.
 check_provenance() {
     if [ ! -r "$1" ]; then
-        refuse "review-convergence: cannot read result file '$1'"
+        refuse "review-convergence: cannot read result file '$1' — $_resave"
     fi
     if ! command jq empty "$1" >/dev/null 2>&1; then
-        refuse "review-convergence: result file '$1' is not valid JSON"
+        refuse "review-convergence: result file '$1' is not valid JSON — $_resave"
     fi
     # `tojson` renders a missing field as `null` and a string as `"7"`, so
     # neither can masquerade as the number 7 in the string comparisons below.
@@ -461,7 +465,7 @@ check_provenance() {
     _prov_issue="$(command jq -r 'if type == "object" then (.issue | tojson) else "null" end' "$1")"
     _prov_run="$(command jq -r 'if type == "object" then (.run | tojson) else "null" end' "$1")"
     if [ "$2" = "result" ] && [ "$_prov_cycle" != "null" ] && [ "$_prov_cycle" != "$cycle" ]; then
-        refuse "review-convergence: result file '$1' is for cycle $_prov_cycle, not --cycle $cycle — a stale or foreign result file; re-extract this cycle's harness result (#1150)"
+        refuse "review-convergence: result file '$1' is for cycle $_prov_cycle, not --cycle $cycle — a stale or foreign result file; $_resave (#1150)"
     fi
     if [ "$2" = "result" ]; then
         _prov_what="result file"
@@ -470,12 +474,12 @@ check_provenance() {
     fi
     if [ "$_prov_issue" != "$issue" ]; then
         # A null stamp is not a stale file: the harness that wrote it had no
-        # usable args.issue, so re-extracting returns the same null. Say so,
-        # or the operator re-extracts forever.
+        # usable args.issue, so saving it again returns the same null. Say so,
+        # or the operator re-saves forever.
         if [ "$_prov_issue" = "null" ]; then
             refuse "review-convergence: $_prov_what '$1' has issue null, not --issue $issue — it carries no issue stamp: either a pre-#1150 or foreign file, or the harness ran without args.issue.number; re-run the harness with issue: { number: $issue } (#1150)"
         fi
-        refuse "review-convergence: $_prov_what '$1' has issue $_prov_issue, not --issue $issue — a stale or foreign result file; re-extract it from this run's harness output (#1150)"
+        refuse "review-convergence: $_prov_what '$1' has issue $_prov_issue, not --issue $issue — a stale or foreign result file; $_resave (#1150)"
     fi
     # `tojson` quotes a string, so the run compares as `"<id>"`: a numeric or
     # null `.run` can never equal it by spelling.
@@ -483,7 +487,7 @@ check_provenance() {
         if [ "$_prov_run" = "null" ]; then
             refuse "review-convergence: $_prov_what '$1' has run null, not --run $run — it carries no run stamp: either a pre-#1157 or foreign file, or the harness ran without a valid args.run; re-run the harness with run: \"$run\" (#1157)"
         fi
-        refuse "review-convergence: $_prov_what '$1' has run $_prov_run, not --run $run — written by a different review run of this issue (a re-run, or a re-attempt reusing the filename); re-extract it from this run's harness output (#1157)"
+        refuse "review-convergence: $_prov_what '$1' has run $_prov_run, not --run $run — written by a different review run of this issue (a re-run, or a re-attempt reusing the filename); $_resave (#1157)"
     fi
 }
 

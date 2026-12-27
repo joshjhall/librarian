@@ -56,7 +56,7 @@ test_foreign_issue_result_is_refused_not_stopped() {
         --result "$f" --delta-lines 40
     err="$REFUSED_ERR"
     assert_contains "$err" "has issue 999, not --issue 1150" "the message names both issues"
-    assert_contains "$err" "re-extract" "the message says what to do"
+    assert_contains "$err" "rerun the cycle" "the message says what to do"
 }
 
 test_result_without_issue_is_refused_when_issue_is_asserted() {
@@ -153,7 +153,7 @@ test_foreign_run_result_is_refused() {
     refused "a same-issue same-cycle other-run --result" --cycle 1 --max-cycles 5 --issue 1150 \
         --run "$T_RUN" --result "$f" --delta-lines 40
     assert_contains "$REFUSED_ERR" "has run \"0123456789abcdef\", not --run $T_RUN" "the message names both runs"
-    assert_contains "$REFUSED_ERR" "re-extract" "the message says what to do"
+    assert_contains "$REFUSED_ERR" "rerun the cycle" "the message says what to do"
 }
 
 test_foreign_run_prev_result_is_refused_on_a_zero_cycle() {
@@ -273,6 +273,7 @@ test_unusable_current_result_is_refused() {
     refused "a missing --result" --cycle 1 --max-cycles 5 --issue 1150 --run "$T_RUN" \
         --result "$FIXTURES/prov-cur-absent.json" --delta-lines 40
     assert_contains "$REFUSED_ERR" "cannot read result file" "a missing --result names the read failure"
+    assert_contains "$REFUSED_ERR" "rerun the cycle" "and says to rerun the cycle (#1314)"
     refused "an invalid-JSON --result" --cycle 1 --max-cycles 5 --issue 1150 --run "$T_RUN" \
         --result "$FIXTURES/prov-cur-invalid.json" --delta-lines 40
 }
@@ -319,6 +320,7 @@ test_unusable_prev_result_is_refused_on_a_zero_cycle() {
     refused "a missing --prev-result" --cycle 2 --max-cycles 5 --issue 1150 --run "$T_RUN" \
         --result "$cur" --prev-result "$FIXTURES/prov-does-not-exist.json" --delta-lines 40
     assert_contains "$REFUSED_ERR" "cannot read result file" "a missing --prev-result names the read failure"
+    assert_contains "$REFUSED_ERR" "rerun the cycle" "and says to rerun the cycle (#1314)"
     refused "an invalid-JSON --prev-result" --cycle 2 --max-cycles 5 --issue 1150 --run "$T_RUN" \
         --result "$cur" --prev-result "$FIXTURES/prov-invalid.json" --delta-lines 40
     assert_contains "$REFUSED_ERR" "is not valid JSON" "an invalid --prev-result names the parse failure"

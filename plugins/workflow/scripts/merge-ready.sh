@@ -167,7 +167,9 @@ case "$rebased" in
 esac
 
 head_file="${result%.json}.head"
-for f in "${ci_outs[@]}" "$result" "$head_file"; do
+[ -f "$result" ] && [ -r "$result" ] ||
+    die_evidence "cannot read evidence file '$result' — save it with review-result.sh, and if that fails rerun the cycle"
+for f in "${ci_outs[@]}" "$head_file"; do
     [ -f "$f" ] && [ -r "$f" ] || die_evidence "cannot read evidence file '$f'"
 done
 # The head is recorded before the cycle runs, so a newer one belongs to a re-run

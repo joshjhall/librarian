@@ -349,27 +349,31 @@ review loop" step (f), and in the script header:
 
 Substitute `<skill-base-dir>` and the `{...}` placeholders with literal values
 — worktree-isolated when ship is chained in-turn (#815,
-`next-issue/worktree-safe-recipes.md`). Write each cycle's result as
-`{dir}/attempt<attempt>.json` in the scratch dir from step a2 — keyed on the
+`next-issue/worktree-safe-recipes.md`). Each cycle's result is
+`{dir}/attempt{attempt}.json` in the scratch dir from step a2 — keyed on the
 attempt, since an uncharged trip reuses its cycle number (#1120) — so `--prev-result`
 only ever names this run's cycles (#1094).
 
-Before consulting the predicate, fold the transcript-measured engagement into
-the cycle result — the harness cannot see its dimensions' tool calls, so this is
-the step that catches a dimension that answered `findings: []` without reading
-anything (#1111). `<transcript-dir>` is the "Transcript dir" the Workflow tool
-result printed; full contract in `review-engagement.md`:
+Before consulting the predicate, **save this cycle's result** (#1314). The script
+copies what the harness returned from Claude Code's own record of the run, then
+folds in the measured engagement (#1111). `<transcript-dir>` is the "Transcript
+dir" the Workflow tool result printed:
 
 ```bash
-<skill-base-dir>/../../scripts/review-engagement.sh "<transcript-dir>" "$cycle_result_json"
-# -> measured=true|false  dimensions=N  unengaged=N
+<skill-base-dir>/../../scripts/review-result.sh save --issue {N} --attempt {attempt} \
+  --transcript-dir "<transcript-dir>"
+# -> result={dir}/attempt{attempt}.json  cycle=N  clean=…  measured=…  unengaged=N
 ```
+
+**Never write or edit that file yourself**: it is the review's verdict, not yours.
+Exit `1` means this cycle has no result, so it is not clean: rerun it
+(`review-engagement.md` § *Saving the result*).
 
 ```bash
 <skill-base-dir>/../../scripts/review-convergence.sh check \
   --issue {N} --run {run} --cycle "$cycle" --max-cycles "$cap" \
   --attempt "$attempt" --max-attempts "$attempt_cap" \
-  --result "$cycle_result_json" \
+  --result "{dir}/attempt{attempt}.json" \
   --delta-lines "$delta_lines" \
   [--prev-result "$prior_cycle_json" ...] \
   [--prev-delta-lines "$prev_delta_lines"] \
@@ -411,9 +415,9 @@ protection.
 
 **Exception — a provenance refusal is not a fallback case (#1150, #1157).** A
 stderr line `refusal=provenance` means a result file is missing, unreadable, or
-another issue's, cycle's, or run's, or `--issue`/`--run` was omitted. Usually a
-failed extraction left an older file at the path: re-extract this cycle's
-harness result into the scratch dir and re-run the check. Never fall back, and
+another issue's, cycle's, or run's, or `--issue`/`--run` was omitted. Save
+this cycle's result again with `review-result.sh`; if that fails, rerun the
+cycle. Then re-run the check. Never fall back, and
 never drop `--issue` or `--run` to silence it.
 
 > **Standing rule — `blocking: []` is not a merge signal** (#580). Read every
