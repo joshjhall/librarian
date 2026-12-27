@@ -57,11 +57,6 @@ def _add_check_flags(parser: argparse.ArgumentParser) -> None:
         metavar="SECONDS",
         help="after a merge, wait this long for closed issues and an idle golem",
     )
-    parser.add_argument(
-        "--session-ended",
-        action="store_true",
-        help="an operator looked, and no process of the golem is left",
-    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -70,7 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="is golem N finished? read-only")
     check.add_argument("issue", type=_positive)
     _add_check_flags(check)
-    refill = sub.add_parser("refill", help="start the lane's next issue")
+    refill = sub.add_parser(
+        "refill", help="start the lane's next issue, once its old golem is torn down"
+    )
     refill.add_argument("lane", type=_seconds)
     refill.add_argument("--level", type=int, choices=range(1, 5))
     refill.add_argument(
@@ -92,7 +89,7 @@ def dispatch(env: Env, args: argparse.Namespace) -> int:
     forge = tm.GitHub(env.prefix)
     if args.command == "watch":
         return lw.watch(env, forge, args.interval, args.once)
-    options = lc.Options(args.allow_open, args.no_ci, args.wait, args.session_ended)
+    options = lc.Options(args.allow_open, args.no_ci, args.wait)
     if args.command == "check":
         return lc.report(lc.check(env, forge, args.issue, options))
     want = lr.Request(args.lane, args.level, args.vetted, args.dry_run, options)

@@ -157,6 +157,18 @@ golem_turn() {
         "$2" >"$SANDBOX/projects/$slug/s.jsonl"
 }
 
+# tear_down N — refill names the teardown of finished golem N, and an operator runs it.
+tear_down() {
+    run_in "$REPO" "$LANE" refill 0
+    assert_equals "1" "$RC" "a finished head that is still there stops the refill ($OUT)"
+    assert_contains "$OUT" "result=teardown-needed" "and is named"
+    assert_true "[ -d '$REPO/.worktrees/issue-$1' ]" "its worktree is left alone"
+    assert_contains "$(command cat "$SANDBOX/sessions")" "-$1" "and so is its session"
+    run_in "$REPO" bash -c "$(printf '%s\n' "$OUT" | command sed -n 's/^run=//p')"
+    assert_equals "0" "$RC" "the command that it prints works ($OUT)"
+    assert_true "[ ! -e '$REPO/.worktrees/issue-$1' ]" "and removes the worktree"
+}
+
 # golem_waits N — golem N armed a Monitor, was told of an event, and ended its turn.
 golem_waits() {
     local slug
@@ -233,6 +245,8 @@ test_a_lane_end_to_end() {
     assert_equals "4" "$RC" "another orchestrator is refused ($OUT)"
     assert_true "[ -d '$REPO/.worktrees/issue-1' ]" "and nothing was torn down"
 
+    tear_down 1
+
     : >"$SANDBOX/tmux-down"
     run_in "$REPO" "$LANE" refill 0
     assert_equals "5" "$RC" "a failed launch stops the refill ($OUT)"
@@ -244,13 +258,13 @@ test_a_lane_end_to_end() {
     assert_equals "0" "$RC" "the same command goes on from there ($OUT)"
     assert_contains "$OUT" "result=refilled" "and refills the lane"
     assert_equals "2" "$(plan_head)" "which moved"
-    assert_true "[ ! -e '$REPO/.worktrees/issue-1' ]" "the finished worktree is gone"
 
     in_dir "$REPO" git rev-parse HEAD >"$SANDBOX/head-2"
     : >"$SANDBOX/open"
     golem_turn 2 end_turn
+    tear_down 2
     run_in "$REPO" "$LANE" refill 0
-    assert_equals "0" "$RC" "an empty lane is torn down ($OUT)"
+    assert_equals "0" "$RC" "an empty lane is fine ($OUT)"
     assert_contains "$OUT" "result=drained" "and reported as drained"
     assert_equals "" "$(command cat "$SANDBOX/sessions")" "no session is left"
 }

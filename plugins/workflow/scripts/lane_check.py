@@ -44,9 +44,6 @@ class Options:
     # Seconds to wait, once the PR merged, for its issues to close, and then again
     # for the golem to end its turn.
     wait: float = 0
-    # An operator looked: no process of this golem is left. It has no effect on a
-    # golem with a tmux session.
-    session_ended: bool = False
 
 
 @dataclass
@@ -169,7 +166,7 @@ def _look(env: Env, issue: int) -> tuple[str, list[str]]:
     return ("idle" if tasks.ended else "working"), []
 
 
-def _session(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:
+def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
     """Teardown kills the session, and a golem still has steps after its merge.
 
     A golem without a tmux session gets the same look: somebody may have resumed
@@ -179,7 +176,7 @@ def _session(env: Env, issue: int, options: Options, wait: float, out: Verdict) 
     live = False
     try:
         live = issue in live_golems(env)
-        if not live and (options.session_ended or not env.worktree(issue).exists()):
+        if not live and not env.worktree(issue).exists():
             out.facts["session"] = "none"
             return
         while True:
@@ -199,18 +196,6 @@ def _session(env: Env, issue: int, options: Options, wait: float, out: Verdict) 
     elif question := lane_asking.pending(env.worktree(issue)):
         out.facts["asks"] = one_line(question.text)
         out.reasons.append("golem-asking")
-
-
-def _woke_up(env: Env, issue: int, out: Verdict) -> None:
-    """Look once more: a golem can start again while the rest is read."""
-    if out.facts.get("session") != "idle" or out.reasons or out.unknown:
-        return
-    try:
-        out.facts["session"] = _look(env, issue)[0]
-    except LaneError as exc:
-        out.unknown.append(f"session: {exc}")
-    if out.facts["session"] != "idle":
-        out.reasons.append("golem-busy")
 
 
 def _issues(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:
@@ -259,7 +244,7 @@ def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
     wait = options.wait if merged else 0
     _issues(env, issue, options, wait, out)
     # A wait of its own: an issue that may stay open uses up the first one.
-    _session(env, issue, options, wait, out)
+    _session(env, issue, wait, out)
     # After the waits, so that a commit made during them is seen.
     _worktree(env, issue, pull, out)
     if pull:
@@ -275,7 +260,6 @@ def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
         out.facts["branch"] = "present" if branch.exists else "gone"
         if branch.exists:
             out.reasons.append("branch-present")
-    _woke_up(env, issue, out)
     return out
 
 

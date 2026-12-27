@@ -6,7 +6,7 @@
 # skills/orchestrate/lane-cli.md, or `lane.sh <subcommand> --help`.
 #
 #   lane.sh check N       is golem N finished, and safe to tear down? Read-only
-#   lane.sh refill LANE   check the head, tear it down, start the lane's next issue
+#   lane.sh refill LANE   check the head, and start the lane's next issue once it is torn down
 #   lane.sh watch         one line per event of the run
 #
 # Exit: 0 safe or done  1 no, and nothing was changed  2 usage

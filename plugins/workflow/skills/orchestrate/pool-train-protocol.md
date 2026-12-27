@@ -230,8 +230,9 @@ session drives this by, on each sweep:
    `pool` mode call above. Leave batch members out of `backlog`: they are in no lane,
    so the global fallback would dispatch them a second time.
 4. For each pick from its own lane, and each lane with nothing left:
-   `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh refill {lane}` checks the finished golem, tears it
-   down, launches the next issue and advances the lane (`lane-cli.md`; GitLab: its § GitLab).
+   `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh refill {lane}` checks the finished golem. On
+   `teardown-needed`, run its `run=` command, then the same `refill` again: it launches the
+   next issue and advances the lane (`lane-cli.md`; GitLab: its § GitLab).
 
 The harness then, per freed lane slot, dispatches that lane's queue head — unless
 it collides with in-flight or already-picked work, in which case it **holds the

@@ -11,7 +11,7 @@ steps by hand (§ GitLab).
 | Command | Effect |
 | --- | --- |
 | `check N` | Say whether golem N is finished and safe to tear down. Read-only |
-| `refill LANE` | Check the lane's head, tear it down, launch the next issue, move the lane |
+| `refill LANE` | Check the lane's head. Once it is torn down, launch the next issue and move the lane |
 | `watch` | Print one line per event of the run, until stopped |
 
 | Exit | Meaning |
@@ -51,8 +51,8 @@ refuse, because every worktree has some, but **teardown deletes them**.
 for example after an API error. A `golem-busy` that stays can be a task whose process
 died, because only its end is recorded. A golem without a tmux session gets the same
 check, since somebody may have resumed it by hand. In each case look for the golem
-(`golem-attach.sh N`, `ps`) and end it once it has finished. Then pass
-`--session-ended`.
+(`golem-attach.sh N`, `ps`). Once you know that it has finished, tear it down with
+`worktree-rm.sh N`.
 
 Options, also for `refill`:
 
@@ -62,14 +62,16 @@ Options, also for `refill`:
   them.
 - `--no-ci`: accept a head with no checks, in a repo without CI. A failed check still
   refuses.
-- `--session-ended`: an operator looked, and no process of the golem is left. Never pass
-  this on a guess. It has no effect while the golem has a tmux session.
 
 ## `refill`
 
-1. Preflight: you own both golems, and `check` says the head is safe.
-2. `worktree-rm.sh` for the head, `worktree-new.sh` and `golem-launch.sh` for the
-   next issue, then its `golem-N.json`.
+`refill` **never removes a worktree, a branch or a session**. You do that, after you
+read what `check` says.
+
+1. Preflight: you own both golems, `check` says the head is safe, and its worktree and
+   session are gone. If they are still there, it prints `result=teardown-needed` and the
+   command to run (`run=`), and exits 1.
+2. `worktree-new.sh` and `golem-launch.sh` for the next issue, then its `golem-N.json`.
 3. `tracks.sh advance`. `refill` never writes the plan itself.
 
 The next issue is the first open one in the lane's queue, or the head of a lane that
@@ -79,7 +81,8 @@ capped at L3. `--dry-run` stops after the preflight.
 | `result=` | Next action |
 | --- | --- |
 | `refilled` | None |
-| `drained` | The lane has nothing left and its golem was torn down. Run `tracks.sh rebalance` |
+| `teardown-needed` | The head is finished. Read the facts above the line, run the command in `run=`, then run `refill` again |
+| `drained` | The lane has nothing left, and its last golem is gone. Run `tracks.sh rebalance` |
 | `refused`, `unknown`, `not-owned` | Read `reasons=`, `unknown=` and `reason=` |
 | `stopped` | Fix what `step=` and `reason=` name, then run the same command again. It goes on from there and never launches a golem twice |
 
@@ -96,7 +99,7 @@ nothing. It covers your golems and those with no known owner.
 
 | `event=` | Next action |
 | --- | --- |
-| `merged` | `lane.sh refill LANE --wait 60`. On `golem-busy`, run it again later: the event is not repeated |
+| `merged` | `lane.sh refill LANE --wait 60`, then what its `result=` says. On `golem-busy`, run it again later: the event is not repeated |
 | `closed` | The PR was closed without a merge. Ask the operator |
 | `gone` | The head has no session and its PR did not merge. Look at its worktree, then relaunch it |
 | `handoff` | `golem-handoff-relaunch.sh relaunch N` |

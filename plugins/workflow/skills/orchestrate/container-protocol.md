@@ -48,9 +48,10 @@ after the golem's PR is merged or abandoned.
 
 **Worktree golem (Mode 2).** After a merge, first run
 `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh check {N}` and stop unless it exits 0
-(`lane-cli.md`; on GitLab, its § GitLab); `lane.sh refill` does both steps for
-a lane's golem. Removing the worktree, deleting its branch, **and killing its `tmux`
-session is a single step** — `worktree-rm.sh` does all three (#27):
+(`lane-cli.md`; on GitLab, its § GitLab). For a lane's golem `lane.sh refill` runs
+that check and prints the command below, but never runs it. Removing the worktree,
+deleting its branch, **and killing its `tmux` session is a single step** —
+`worktree-rm.sh` does all three (#27):
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/worktree-rm.sh {N}

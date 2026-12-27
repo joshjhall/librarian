@@ -1,20 +1,24 @@
 """lane_refill — start a lane's next issue once its head is finished (#1777).
 
-  preflight   ownership, the author of the next issue, `check` of the head
-  teardown    worktree-rm.sh for the head
+  preflight   ownership, the author of the next issue, `check` of the head, and
+              that the head was torn down
   create      worktree-new.sh for the next issue
   launch      golem-launch.sh, then the status cache
   advance     tracks.sh advance, the only writer of the plan
 
+It never removes a worktree, a branch or a session. For a finished head that is
+still there it prints the worktree-rm.sh command and stops.
+
 A refusal in the preflight changes nothing. A later step that fails stops the
 run with the lane unmoved, and running the same command again goes on from there:
-what is already torn down, created or launched is left as it is.
+what is already created or launched is left as it is.
 """
 
 from __future__ import annotations
 
 import datetime
 import json
+import shlex
 import time
 from dataclasses import dataclass
 
@@ -29,7 +33,7 @@ from tracks_render import refs
 REFUSED, UNKNOWN, NOT_OWNED, STOPPED = 1, 3, 4, 5
 # golem-owner.sh's own refusal code.
 OWNER_REFUSED = 4
-# Teardown can run a consumer's hook, and a fetch can be slow.
+# A fetch can be slow.
 STEP_TIMEOUT = 900
 # A session whose command dies at once is gone within this time.
 SETTLE_SECONDS = 2
@@ -185,8 +189,6 @@ def _write_cache(env: Env, issue: int, level: int) -> str | None:
 def carry_out(env: Env, want: Request, move: Move) -> list[str]:
     """Do what ``move`` says. Returns notes for the operator."""
     notes = []
-    if move.done is not None:
-        _run(env, "teardown", "worktree-rm.sh", move.done)
     if move.next is None:
         return notes
     if not move.live:
@@ -235,6 +237,13 @@ def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
         if verdict.code != 0:
             why = f"golem-{move.done} is not safe to tear down"
             raise Refused(verdict.code, why)
+        left = verdict.facts["worktree"], verdict.facts["session"]
+        if left != ("absent", "none"):
+            remove = [str(env.scripts / "worktree-rm.sh"), str(move.done)]
+            _say(result="teardown-needed", lane=want.lane, done=move.done)
+            _say(run=shlex.join(remove))
+            _say(hint="refill deletes nothing; run that, then this command again")
+            return REFUSED
     facts = {"lane": want.lane, "done": _name(move.done), "next": _name(move.next)}
     if move.next is not None:
         facts["level"] = move.level

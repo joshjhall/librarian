@@ -21,7 +21,7 @@ from lane_helpers import (
     write_plan,
 )
 
-STEPS = ["worktree-rm.sh", "worktree-new.sh", "golem-launch.sh", "tracks.sh"]
+STEPS = ["worktree-new.sh", "golem-launch.sh", "tracks.sh"]
 SCHEMA = REPO_ROOT / "plugins/workflow/skills/orchestrate/schemas"
 
 
@@ -39,7 +39,6 @@ class Host:
             {
                 "golem-owner.sh": self.owner,
                 "autonomy-resolve.sh": self.level,
-                "worktree-rm.sh": self.step("worktree-rm.sh"),
                 "worktree-new.sh": self.step("worktree-new.sh"),
                 "golem-launch.sh": self.step("golem-launch.sh"),
                 "tracks.sh": self.tracks,
@@ -197,9 +196,8 @@ def test_a_preflight_that_cannot_answer_changes_nothing(env, host, refill, what)
 @pytest.mark.parametrize(
     ("broken", "step", "ran"),
     [
-        ("worktree-rm.sh", "teardown", STEPS[:1]),
-        ("worktree-new.sh", "create", STEPS[:2]),
-        ("golem-launch.sh", "launch", STEPS[:3]),
+        ("worktree-new.sh", "create", STEPS[:1]),
+        ("golem-launch.sh", "launch", STEPS[:2]),
         ("advance", "advance", STEPS),
     ],
 )
@@ -238,13 +236,13 @@ def test_a_rerun_after_a_failed_advance_does_not_launch_twice(env, host, refill)
     env.calls.clear()
     del host.fail["advance"]
     assert refill()[0] == 0
-    assert env.ran() == ["worktree-rm.sh", "tracks.sh"]
+    assert env.ran() == ["tracks.sh"]
 
 
 def test_a_rerun_records_a_live_golem_that_has_no_cache(env, host, refill):
     host.live = {2: "me"}
     assert refill()[0] == 0
-    assert env.ran() == ["worktree-rm.sh", "tracks.sh"]
+    assert env.ran() == ["tracks.sh"]
     path = env.status_dir / "golem-2.json"
     assert json.loads(path.read_text())["orchestrator"] == "me"
     path.write_text("kept")
@@ -255,7 +253,7 @@ def test_a_rerun_records_a_live_golem_that_has_no_cache(env, host, refill):
 def test_a_rerun_after_a_failed_launch_keeps_the_new_worktree(env, host, refill):
     add_worktree(env.root, 2)
     assert refill()[0] == 0
-    assert env.ran() == ["worktree-rm.sh", "golem-launch.sh", "tracks.sh"]
+    assert env.ran() == ["golem-launch.sh", "tracks.sh"]
 
 
 @pytest.mark.parametrize("damage", ["other branch", "no git"])
@@ -270,11 +268,46 @@ def test_a_leftover_directory_is_not_launched_in(env, host, refill, damage):
     assert "golem-launch.sh" not in env.ran()
 
 
-def test_an_empty_lane_is_only_torn_down(env, refill):
+@pytest.mark.parametrize("issues", [[1, 2], [1]])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_finished_head_that_is_still_there_is_left_to_the_operator(
+    env, host, forge, refill, monkeypatch, tmp_path, issues, dry_run
+):
+    monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "projects"))
+    write_plan(env, lane(issues=issues))
+    forge.pulls[1] = [pull(head=add_worktree(env.root, 1))]
+    folder = lc.lane_tasks.transcripts_dir(env.worktree(1))
+    folder.mkdir(parents=True)
+    ended = {"type": "assistant", "message": {"stop_reason": "end_turn"}}
+    (folder / "s.jsonl").write_text(json.dumps(ended), encoding="utf-8")
+    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
+    # With its session, without it, and with only the session left.
+    for live, there in ((True, True), (False, True), (True, False)):
+        host.live = {1: "me"} if live else {}
+        if not there:
+            git(env.root, "worktree", "remove", str(env.worktree(1)))
+        code, said = refill(dry_run=dry_run)
+        assert (code, said["safe"], said["result"]) == (1, "yes", "teardown-needed")
+        assert said["run"] == f"{env.scripts / 'worktree-rm.sh'} 1"
+        assert env.ran() == [], "nothing is removed, created or launched"
+        assert env.worktree(1).exists() == there
+    host.live = {}
+    assert refill(dry_run=dry_run)[0] == 0
+
+
+def test_an_unsafe_head_gets_no_teardown_command(env, forge, refill):
+    add_worktree(env.root, 1)
+    forge.pulls[1] = [pull(state="OPEN")]
+    env.answers["golem-transcript-liveness.sh"] = Done(0, "working\n")
+    said = refill()[1]
+    assert said["result"] == "refused" and "run" not in said
+
+
+def test_an_empty_lane_is_drained(env, refill):
     write_plan(env, lane(issues=[1]))
     code, said = refill()
     assert (code, said["result"], said["next"]) == (0, "drained", "none")
-    assert env.ran() == ["worktree-rm.sh"]
+    assert env.ran() == []
 
 
 def test_issues_closed_elsewhere_are_passed(env, forge, refill):
@@ -288,7 +321,7 @@ def test_a_lane_never_dispatched_starts_at_its_head(env, refill):
     write_plan(env, lane(dispatched=False))
     code, said = refill()
     assert (code, said["done"], said["next"]) == (0, "none", "1")
-    assert env.ran() == STEPS[1:], "there is no golem to check or tear down"
+    assert env.ran() == STEPS, "there is no golem to check"
 
 
 @pytest.mark.parametrize(

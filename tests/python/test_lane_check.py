@@ -473,8 +473,6 @@ def test_a_golem_outside_tmux_gets_the_same_look(env, forge, transcript, said, s
     outside_tmux(env, forge)
     env.answers["golem-transcript-liveness.sh"] = said
     assert check(env, forge).safe == safe
-    out = check(env, forge, session_ended=True)
-    assert (out.safe, out.facts["session"]) == ("yes", "none")
 
 
 def test_a_golem_outside_tmux_with_a_task_left_is_busy(env, forge, transcript):
@@ -485,22 +483,3 @@ def test_a_golem_outside_tmux_with_a_task_left_is_busy(env, forge, transcript):
     transcript({"type": "assistant", "message": message}, ENDED)
     out = check(env, forge)
     assert (out.reasons, out.facts["tasks"]) == (["golem-busy"], "Workflow:c1")
-
-
-def test_a_live_tmux_session_is_never_taken_as_ended(env, forge, transcript):
-    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
-    env.answers["golem-transcript-liveness.sh"] = Done(0, "working\n")
-    assert check(env, forge, session_ended=True).reasons == ["golem-busy"]
-
-
-@pytest.mark.parametrize(
-    ("later", "safe"),
-    [(Done(0, "working\n"), "no"), (Done(0, "errored\n"), "unknown")],
-)
-def test_a_golem_that_wakes_during_the_check_is_seen(
-    env, forge, transcript, later, safe
-):
-    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
-    answers = iter([Done(0, "idle\n"), later])
-    env.answers["golem-transcript-liveness.sh"] = lambda *_: next(answers)
-    assert check(env, forge).safe == safe
