@@ -68,6 +68,7 @@ full fan-out, and pass its verdict to the harness below as `reviewRoute`:
 <skill-base-dir>/../../scripts/review-scratch.sh init --issue {N}   # cycle 1 only
 <skill-base-dir>/../../scripts/review-scratch.sh path --issue {N}   # every later cycle
 git diff --name-only origin/main...HEAD > "{dir}/files.txt"
+git rev-parse HEAD > "{dir}/attempt{attempt}.head"   # every attempt, before the harness starts (#1314)
 # Pass the diff size and the HIGH pre-scan categories too — without them the
 # R6-max-lines ceiling and the R4-prescan carve-out can never fire:
 <skill-base-dir>/../../scripts/review-route.sh check \
@@ -366,8 +367,8 @@ dir" the Workflow tool result printed:
 ```
 
 **Never write or edit that file yourself**: it is the review's verdict, not yours.
-Exit `1` means this cycle has no result, so it is not clean: rerun it
-(`review-engagement.md` § *Saving the result*).
+Exit `1` means this cycle has no result, so it is not clean. Skip the check below
+and rerun the cycle, within the bound in `review-engagement.md` § *No result*.
 
 ```bash
 <skill-base-dir>/../../scripts/review-convergence.sh check \
@@ -378,7 +379,7 @@ Exit `1` means this cycle has no result, so it is not clean: rerun it
   [--prev-result "$prior_cycle_json" ...] \
   [--prev-delta-lines "$prev_delta_lines"] \
   [--delta-files "$delta_files_list"] \
-  --partial "<true if budget_exhausted or wall-timed-out, else false>"
+  --partial "<true if budget_exhausted, else false>"
 # -> verdict=continue|stop  rule=C0-attempt-cap|…|C8-novel  reason=<slug>
 #    next_scope=full|narrow  charged=true|false  warn=final-full-review|<empty>
 ```
@@ -399,7 +400,8 @@ commit: that measures the fix rather than the reviewed surface, and on a
 as maximally narrow and fires `C3` on a review that had genuinely converged.
 Carry the value forward as the next cycle's `--prev-delta-lines`.
 
-Pass `--partial true` on a `budget_exhausted` **or** wall-timed-out cycle: the
+A wall-timed-out cycle has no result to check: follow `review-engagement.md`
+§ *No result*. Pass `--partial true` on a `budget_exhausted` cycle: the
 predicate then refuses to converge (rule `C2`), matching the existing rule that
 a partial cycle can never read as clean. The one case that **adds** a cycle is
 `C3` — a zero-finding cycle on a delta narrower than its predecessor does not

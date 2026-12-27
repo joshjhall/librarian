@@ -41,11 +41,17 @@ sb() {
 sb git init -q
 val() { command printf '%s\n' "$OUT" | command sed -n "s/^$1=//p"; }
 
-# fresh — start a review run for issue 7. Sets D (scratch dir) and NONCE.
+# fresh — start a review run for issue 7, with the .head file each loop writes
+# before the harness starts. Sets D (scratch dir) and NONCE.
 fresh() {
+    local k
     sb "$SCRIPTS/review-scratch.sh" init --issue 7
     D="$(val dir)"
     NONCE="$(val run)"
+    for k in 1 2; do
+        command printf 'abc\n' >"$D/attempt$k.head"
+        command touch -t 202001010000 "$D/attempt$k.head"
+    done
 }
 
 # host_run <id> [jq-filter] — write what Claude Code leaves behind for a finished
@@ -57,10 +63,11 @@ host_run() {
     command printf '{"description":"review:security","model":"sonnet"}\n' >"$T/agent-a1.meta.json"
     command printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Read"}],"usage":{"output_tokens":9}}}\n' \
         >"$T/agent-a1.jsonl"
-    command jq -n --arg id "$1" --arg run "$NONCE" '{
-        runId: $id, workflowName: "next-issue-review", status: "completed",
+    command jq -n --arg id "$1" --arg run "$NONCE" --rawfile script "$SHIP/workflow.js" '{
+        runId: $id, workflowName: "next-issue-review", status: "completed", script: $script,
         result: {cycle: 1, issue: 7, run: $run, blocking: [], deferrable: [],
             budget_exhausted: false, dimensions_skipped: [], clean: true,
+            token_report: {dimensions_run: 1},
             dimension_engagement: {security: {requires_code_reading: true}}}
         } | '"${2:-.}" >"$SESSION/workflows/$1.json"
 }
@@ -125,7 +132,14 @@ test_unusable_records_are_refused() {
         'status "killed"|.status = "killed" | del(.result)' \
         'returned no result object|del(.result)' \
         'returned no result object|.result = "{\"clean\":true}"' \
-        'other than a review cycle|.result = {clean: true}' \
+        'other than a review cycle|del(.result.blocking)' \
+        'other than a review cycle|del(.result.deferrable)' \
+        'other than a review cycle|.result.clean = "true"' \
+        'other than a review cycle|del(.result.budget_exhausted)' \
+        'other than a review cycle|del(.result.cycle)' \
+        'did not run the bundled review harness|.script = "export const meta = {name: \"next-issue-review\"}"' \
+        'did not run the bundled review harness|.script += " "' \
+        'did not run the bundled review harness|del(.script)' \
         'not the review harness|.workflowName = "orchestrate-monitor"' \
         'reviewed issue 8, not 7|.result.issue = 8' \
         'carries run stamp "0123456789abcdef"|.result.run = "0123456789abcdef"' \
@@ -173,9 +187,31 @@ test_an_earlier_attempts_run_is_refused() {
     fresh
     host_run wf_old
     command touch -t 202001010000 "$SESSION/workflows/wf_old.json"
-    command printf 'abc\n' >"$D/attempt2.head"
+    command touch "$D/attempt2.head"
     save 2
     refused "finished before attempt 2 started" "a run older than the attempt's .head"
+
+    command rm -f "$D/attempt2.head"
+    save 2
+    refused "attempt2.head' is missing" "an attempt with no .head"
+}
+
+test_a_run_without_reviewers_is_refused() {
+    fresh
+    host_run wf_empty
+    command rm -f "$T"/agent-*
+    save
+    refused "holds no reviewer transcript" "dimensions reported, no reviewer transcript"
+    host_run wf_noreport 'del(.result.token_report)'
+    command rm -f "$T"/agent-*
+    save
+    refused "holds no reviewer transcript" "no dimension count, no reviewer transcript"
+
+    # A narrowed cycle whose delta touches no dimension is complete with none run.
+    host_run wf_none '.result.token_report.dimensions_run = 0 | .result.dimension_engagement = {}'
+    command rm -f "$T"/agent-*
+    save
+    assert_exit 0 "$RC" "a cycle that selected no dimension is saved"
 }
 
 test_a_failed_write_is_not_a_clean_cycle() {
@@ -196,7 +232,8 @@ test_a_failed_measurement_is_not_saved() {
     host_run wf_meas
     # A copy of the scripts whose measurement fails, as an unreadable transcript would.
     local bin="$SANDBOX/scripts"
-    command mkdir -p "$bin"
+    command mkdir -p "$bin" "$SANDBOX/skills/ship-issue"
+    command cp "$SHIP/workflow.js" "$SANDBOX/skills/ship-issue/"
     command cp "$SCRIPTS/review-result.sh" "$SCRIPTS/review-scratch.sh" "$SCRIPTS/config.sh" "$bin/"
     command printf '#!/usr/bin/env bash\nexit 2\n' >"$bin/review-engagement.sh"
     command chmod +x "$bin/review-engagement.sh"
@@ -216,6 +253,34 @@ test_only_the_session_store_is_a_source() {
     T="$SESSION/workflows"
     save
     refused "not a Workflow transcript dir under" "a dir that is not a transcript dir"
+    # Deeper in the store, such as a project's memory dir, which agents may write.
+    command mkdir -p "$SESSION/memory/x"
+    command cp -R "$SANDBOX/forged/." "$SESSION/memory/x/"
+    T="$SESSION/memory/x/subagents/workflows/wf_forged"
+    save
+    refused "not a Workflow transcript dir under" "a tree nested deeper in the store"
+    # Symlinks inside the store that lead out of it.
+    command ln -s "$SANDBOX/forged/subagents/workflows/wf_forged" "$SESSION/subagents/workflows/wf_link"
+    T="$SESSION/subagents/workflows/wf_link"
+    save
+    refused "not a Workflow transcript dir under" "a symlinked transcript dir"
+    host_run wf_reclink
+    command mv "$SESSION/workflows/wf_reclink.json" "$SANDBOX/forged/rec.json"
+    command ln -s "$SANDBOX/forged/rec.json" "$SESSION/workflows/wf_reclink.json"
+    save
+    refused "no record of run wf_reclink" "a symlinked record"
+}
+
+test_config_dir_moves_the_store() {
+    fresh
+    host_run wf_cfg
+    command mkdir -p "$SANDBOX/cfg"
+    command cp -R "$SANDBOX/home/.claude/projects" "$SANDBOX/cfg/"
+    T="$SANDBOX/cfg/projects/-repo/session-1/subagents/workflows/wf_cfg"
+    sb env CLAUDE_CONFIG_DIR="$SANDBOX/cfg" "$RR" save --issue 7 --attempt 1 --transcript-dir "$T"
+    assert_exit 0 "$RC" "a store under CLAUDE_CONFIG_DIR is read"
+    save
+    refused "not a Workflow transcript dir under" "the same dir without CLAUDE_CONFIG_DIR"
 }
 
 test_usage_errors_touch_nothing() {
@@ -240,6 +305,10 @@ test_both_loops_save_through_the_script() {
         assert_file_contains "$SHIP/$f" 'Never write or edit that file yourself' "$f forbids a hand-written result"
         flat="$(command tr -s ' \n' ' ' <"$SHIP/$f")"
         assert_not_contains "$flat" "harness result to \`{dir}" "$f no longer tells the golem to write it"
+        assert_not_contains "$flat" "cycle's result as \`{dir}" "$f no longer tells the golem to write it (pre-PR wording)"
+        assert_not_contains "$flat" "budget_exhausted or wall-timed-out" "$f does not check a stopped run, which has no result"
+        assert_contains "$flat" "git rev-parse HEAD > \"{dir}/attempt{attempt}.head\"" "$f writes the .head file"
+        assert_contains "$flat" "§ *No result*" "$f points at the rerun bound"
     done
 }
 
@@ -249,9 +318,11 @@ run_test test_an_unengaged_dimension_is_folded_in "an unengaged dimension is fol
 run_test test_unusable_records_are_refused "unusable run records are refused"
 run_test test_a_failed_save_removes_the_old_file "a failed save removes the old file"
 run_test test_an_earlier_attempts_run_is_refused "an earlier attempt's run is refused"
+run_test test_a_run_without_reviewers_is_refused "a run without reviewers is refused"
 run_test test_a_failed_write_is_not_a_clean_cycle "a failed write is not a clean cycle"
 run_test test_a_failed_measurement_is_not_saved "a failed measurement is not saved"
 run_test test_only_the_session_store_is_a_source "only the session store is a source"
+run_test test_config_dir_moves_the_store "CLAUDE_CONFIG_DIR moves the store"
 run_test test_usage_errors_touch_nothing "usage errors touch nothing"
 run_test test_both_loops_save_through_the_script "both review loops save through the script"
 

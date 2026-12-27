@@ -89,17 +89,30 @@ records what each finished run returned, and the script copies that record. It
 takes no result content, because the golem must never author its own review
 verdict: the auto-mode classifier blocks such a write, and it is right to.
 
-It exits 1 and leaves **no** `attempt<k>.json` when the run did not complete, the
-record is missing or belongs to another issue, run or earlier attempt, or the
-write or measurement fails. That cycle has no result, so it can never be clean.
-**Rerun the cycle.** Do not write the file, skip the check, or ask an operator to
-choose between them.
+It exits 1 and leaves **no** `attempt<k>.json` when:
 
-A cycle stopped at the wall-time bound returned nothing, so it has no result
-either. Its recovered partials feed resolve-or-defer only; never build a result
-file from them. With no file the convergence check cannot run, so advance both
-`attempt` and `cycle`, omit the delta args, and rerun, or take the dead-end once
-either cap is reached.
+- the run did not complete, or its record is missing
+- the run did not use the bundled harness, or left no reviewer transcript
+- the record belongs to another issue, run, or earlier attempt
+- `attempt<k>.head` is missing: both loops write it just before the harness starts
+- the write or the measurement fails
 
-On `measured=false`, say so in the cycle report. That cycle's engagement rests on
-the harness's evidence contract alone.
+On `measured=false`, say so in the cycle report. That cycle selected no review
+dimension, so there was nothing to measure.
+
+## No result
+
+A failed save leaves the cycle without a result, and so does a stop at the
+wall-time bound, because a stopped run returned nothing. Such a cycle is never
+clean. Do not write the file, skip the review, or ask an operator to choose
+between them. The convergence check cannot run without the file, so its caps do
+not apply. Bound the rerun here:
+
+1. Advance **both** `attempt` and `cycle`, and omit the delta args.
+1. **Take the dead-end** when either cap is reached, or when a save fails twice in a
+   row for the same reason. A repeat means the environment is broken (Claude
+   Code's record layout moved, `jq` is missing), and another review will not fix it.
+1. Otherwise rerun the cycle.
+
+A stopped run's recovered partials feed resolve-or-defer only. Never build a
+result file from them.

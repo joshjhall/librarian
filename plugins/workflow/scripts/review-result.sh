@@ -19,14 +19,22 @@
 # The layout is Claude Code's, not a documented contract. If it moves, every
 # save fails loud here; nothing falls back to another source.
 #
-# A record is refused unless it is a completed `next-issue-review` run whose
-# result is a whole cycle result, stamped with this issue and this scratch dir's
-# run nonce. Nor may it be an earlier attempt's: the copy carries the run id as
-# `saved_from`, a run already saved as another attempt is refused, and so is one
-# recorded before {dir}/attempt<k>.head, when the caller wrote that file.
+# A record is refused unless it is a completed run of the bundled review harness
+# whose result is a whole cycle result, stamped with this issue and this scratch
+# dir's run nonce. The harness is recognised by its bytes (`.script` in the
+# record), not its name: any script can call itself `next-issue-review` and
+# return `clean: true`. Nor may it be an earlier attempt's run: the copy carries
+# the run id as `saved_from`, a run already saved as another attempt is refused,
+# and so is one recorded before {dir}/attempt<k>.head, which the caller writes
+# just before it starts the harness and which must exist.
 #
 # It then runs review-engagement.sh on the copy, so an unengaged dimension is
-# folded in before anything can read the file.
+# folded in before anything can read the file. A run that says dimensions ran but
+# left no reviewer transcript is refused: nothing shows that a review happened.
+#
+# Residual: the store is found through CLAUDE_CONFIG_DIR or HOME, and its files
+# belong to the user, so a caller set on forging a record still can. This removes
+# the need to write a verdict by hand; it is not a sandbox against the caller.
 #
 # On ANY failure after the arguments parse, no attempt<k>.json is left, not even
 # one from an earlier save: a file that survived a failed save would read as this
@@ -112,15 +120,17 @@ command -v jq >/dev/null 2>&1 || not_saved "jq is required but was not found on 
 store="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/projects"
 store="$(cd "$store" 2>/dev/null && command pwd -P)" || not_saved "no Claude Code session store at '$store'"
 real="$(cd "$transcripts" 2>/dev/null && command pwd -P)" || not_saved "cannot enter the transcript dir '$transcripts'"
-case "$real" in
-    "$store"/*/subagents/workflows/*) ;;
-    *) not_saved "'$real' is not a Workflow transcript dir under '$store'" ;;
-esac
-run_id="${real##*/}"
-session="${real%/subagents/workflows/"$run_id"}"
-[ "$session" != "$real" ] || not_saved "'$real' is not a Workflow transcript dir"
-record="$session/workflows/$run_id.json"
-[ -f "$record" ] && [ -r "$record" ] || not_saved "Claude Code has no record of run $run_id at '$record' (stopped, or still running?)"
+# Exactly <store>/<project>/<session>/subagents/workflows/<runId>. A `*` in a case
+# pattern matches slashes, so the path is rebuilt from its segments and compared.
+IFS=/ read -r project session_id sub kind run_id extra <<EOF
+${real#"$store"/}
+EOF
+if [ -z "$run_id" ] || [ -n "$extra" ] || [ "$sub/$kind" != "subagents/workflows" ] ||
+    [ "$real" != "$store/$project/$session_id/subagents/workflows/$run_id" ]; then
+    not_saved "'$real' is not a Workflow transcript dir under '$store'"
+fi
+record="$store/$project/$session_id/workflows/$run_id.json"
+[ -f "$record" ] && [ ! -L "$record" ] && [ -r "$record" ] || not_saved "Claude Code has no record of run $run_id at '$record' (stopped, or still running?)"
 
 # One line, `ok` or the reason. `.result` is absent on a stopped or crashed run.
 why="$(command jq -r --arg id "$run_id" --argjson issue "$issue" --arg run "$run" '
@@ -139,8 +149,15 @@ why="$(command jq -r --arg id "$run_id" --argjson issue "$issue" --arg run "$run
     end' "$record" 2>/dev/null)" || why="'$record' is not valid JSON"
 [ "$why" = "ok" ] || not_saved "$why"
 
+harness="$SCRIPT_DIR/../skills/ship-issue/workflow.js"
+[ -r "$harness" ] || not_saved "cannot read the bundled harness '$harness' to compare with the run"
+command jq -j '.script // ""' "$record" | command cmp -s - "$harness" ||
+    not_saved "run $run_id did not run the bundled review harness '$harness'"
+
 head_file="$dir/attempt$attempt.head"
-if [ -e "$head_file" ] && [ "$head_file" -nt "$record" ]; then
+[ -f "$head_file" ] ||
+    not_saved "'$head_file' is missing: write it just before starting the harness, so an earlier run cannot pass as this attempt's"
+if [ "$head_file" -nt "$record" ]; then
     not_saved "run $run_id finished before attempt $attempt started, so it is an earlier attempt's"
 fi
 
@@ -156,6 +173,14 @@ trap "command rm -f -- '$tmp'" EXIT
 command jq --arg id "$run_id" '.result + {saved_from: $id}' "$record" >"$tmp" || not_saved "could not copy the result into '$dir'"
 measured="$("$SCRIPT_DIR/review-engagement.sh" "$real" "$tmp")" ||
     not_saved "the engagement measurement failed (reason above)"
+# A narrowed cycle may select no dimension at all; that run has no reviewers to find.
+case "$measured" in
+    measured=true*) ;;
+    *)
+        [ "$(command jq -r '.token_report.dimensions_run? // "unknown"' "$tmp")" = "0" ] ||
+            not_saved "run $run_id reports review dimensions but '$real' holds no reviewer transcript"
+        ;;
+esac
 summary="$(command jq -r '"cycle=\(.cycle)\nclean=\(.clean)"' "$tmp")" || not_saved "the saved copy is unreadable"
 command mv -f -- "$tmp" "$out" || not_saved "could not move the result to '$out'"
 

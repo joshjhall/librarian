@@ -228,7 +228,7 @@ the harness as a background task and, at each poll, **call**
 the threshold in prose (#327); on `stop`, `TaskStop` it and recover partials with
 `${CLAUDE_PLUGIN_ROOT}/scripts/recover-journal-partials.sh <transcriptDir>/journal.jsonl`.
 A wall-timed-out cycle is **partial → `clean` forced false**, identical to
-`budget_exhausted` — it never terminates the review loop as clean (#224).
+`budget_exhausted`, but has no result: skip step (f), see `review-engagement.md` § *No result* (#224).
 
 d. **Resolve or defer**:
 
@@ -326,8 +326,8 @@ copies it from Claude Code's record of the run and folds in the engagement (#111
 # -> result={dir}/attempt{attempt}.json  cycle=N  clean=…  measured=…  unengaged=N
 ```
 
-**Never write or edit that file yourself.** Exit `1` means this cycle has no result,
-so it is not clean: rerun it (`review-engagement.md` § *Saving the result*).
+**Never write or edit that file yourself.** Exit `1` means no result, so not clean:
+skip the check and rerun the cycle, bounded by `review-engagement.md` § *No result*.
 
 ```bash
 # substitute <skill-base-dir>: next-issue/worktree-safe-recipes.md (#815)
@@ -339,7 +339,7 @@ so it is not clean: rerun it (`review-engagement.md` § *Saving the result*).
   [--prev-result "$prior_cycle_json" ...] \
   [--prev-delta-lines "$prev_delta_lines"] \
   [--delta-files "$delta_files_list"] \
-  --partial "<true if budget_exhausted or wall-timed-out, else false>" \
+  --partial "<true if budget_exhausted, else false>" \
   > "{dir}/attempt{attempt}.convergence" &&
   cat "{dir}/attempt{attempt}.convergence"
 # -> verdict=continue|stop  rule=C0-attempt-cap|…|C8-novel  capped_over=<rule|>
