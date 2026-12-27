@@ -55,7 +55,8 @@ class Stopped(Exception):
 class Request:
     lane: int
     level: int | None = None
-    vetted: bool = False
+    # Issues with a doubted author that an operator read.
+    vetted: frozenset[int] = frozenset()
     dry_run: bool = False
     options: Options = Options()
 
@@ -110,12 +111,13 @@ def prepare(env: Env, forge: tm.GitHub, doc: dict, want: Request) -> Move:
     if item is None:
         return Move(done, None)
     _require_owned(env, item, "lane-refill")
-    doubted = mv.doubted(doc, tp.members_of(doc, item))
-    if doubted and not want.vetted:
+    members = tp.members_of(doc, item)
+    doubted = [n for n in mv.doubted(doc, members) if n not in want.vetted]
+    if doubted:
         raise Refused(
             REFUSED,
             f"the plan's log doubts the author of {refs(doubted)}; ask the operator"
-            " to read the issue, then pass --vetted",
+            f" to read it, then pass --vetted {','.join(map(str, doubted))}",
         )
     level = _level(env, doc, meta, track, item, want.level)
     return Move(done, item, level, item in live_golems(env))
@@ -152,7 +154,7 @@ def _launch(env: Env, issue: int, level: int) -> None:
 
 
 def _write_cache(env: Env, issue: int, level: int) -> str | None:
-    """Write golem-N.json; the reason when that failed.
+    """Write golem-N.json; what is missing from it, if anything.
 
     The golem already runs, so a cache that cannot be written is only a note.
     """
@@ -168,12 +170,15 @@ def _write_cache(env: Env, issue: int, level: int) -> str | None:
         "started": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     # Empty for a human at a plain terminal: then the golem has no owner.
-    if owner := env.script("golem-owner.sh", "self").out.strip():
-        row["orchestrator"] = owner
+    owner = env.script("golem-owner.sh", "self")
+    if owner.rc == 0 and owner.out.strip():
+        row["orchestrator"] = owner.out.strip()
     try:
         write_atomic(path, json.dumps(row, indent=2) + "\n")
     except OSError as exc:
         return f"{path} was not written: {exc.strerror}"
+    if owner.rc != 0:
+        return f"{path} names no owner: golem-owner.sh self: {owner.why}"
     return None
 
 

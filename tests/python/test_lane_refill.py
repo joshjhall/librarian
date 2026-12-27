@@ -48,7 +48,7 @@ class Host:
 
     def owner(self, command, issue="", *_):
         if command == "self":
-            return Done(0, f"{self.me}\n")
+            return self.fail.get("self") or Done(0, f"{self.me}\n")
         if command == "list":
             rows = [f"golem-{n}\t{o}\n" for n, o in self.live.items()]
             return self.fail.get("list") or Done(0, "".join(rows))
@@ -144,6 +144,15 @@ def test_a_golem_that_a_human_started_has_no_owner(env, host, refill):
     assert refill()[0] == 0
     row = json.loads((env.status_dir / "golem-2.json").read_text())
     assert row["issue"] == 2 and "orchestrator" not in row
+
+
+def test_an_unread_owner_is_noted_and_does_not_stop_the_advance(env, host, refill):
+    host.fail["self"] = Done(2, "", "no repo root")
+    code, said = refill()
+    assert (code, said["result"]) == (0, "refilled")
+    assert "names no owner" in said["note"] and "no repo root" in said["note"]
+    row = json.loads((env.status_dir / "golem-2.json").read_text())
+    assert "orchestrator" not in row
 
 
 def test_an_unsafe_head_changes_nothing(env, forge, refill):
@@ -312,7 +321,8 @@ def test_a_doubted_author_needs_an_operator(env, refill):
     assert (code, said["result"]) == (1, "refused")
     assert "#2" in said["reason"] and "--vetted" in said["reason"]
     assert env.ran() == []
-    assert refill(vetted=True)[0] == 0
+    assert refill(vetted=frozenset({3}))[0] == 1, "another issue was read"
+    assert refill(vetted=frozenset({2}))[0] == 0
 
 
 def test_a_dry_run_changes_nothing(env, refill):

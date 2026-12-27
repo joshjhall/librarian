@@ -402,3 +402,26 @@ def test_the_loop_waits_between_polls(monkeypatch):
         next(ticks)
     assert waits == [30, 30]
     assert len(list(lw._ticks(30, once=True))) == 1
+
+
+def test_a_running_watch_tells_the_second_failure_and_saves_each_poll(
+    env, golems, forge, monkeypatch, capsys
+):
+    forge.pulls = {1: [light(40)]}
+    seen = []
+
+    def between_polls(_):
+        saved = json.loads((env.status_dir / "run-watch.json").read_text())
+        seen.append((capsys.readouterr().out.splitlines(), saved["reported"]))
+        forge.error = "gh exited 1: no network"
+        if len(seen) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(lw.time, "sleep", between_polls)
+    with pytest.raises(KeyboardInterrupt):
+        lw.watch(env, forge, 1, False)
+    (first, saved), (second, _), (third, _) = seen
+    assert first == ["event=merged golem=golem-1 lane=0 pr=40"]
+    assert saved == {"pull:1": "merged 40"}
+    assert second == [], "one failure is a blip"
+    assert [line.split()[1] for line in third] == ["source=forge", "source=issues"]

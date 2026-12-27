@@ -97,6 +97,18 @@ class Pages(FakeForge):
         return page
 
 
+def test_new_issues_are_read_across_pages():
+    pages = [[issue(9, LATER), issue(8, LATER)], [issue(7, LATER), issue(6, BEFORE)]]
+
+    class TwoPages(Pages):
+        def query(self, fields, partial=False):
+            self.issues_new = pages[len(self.queries)]
+            return super().query(fields)
+
+    found = lf.new_issues(TwoPages(), tm.parse_time(START))
+    assert [i.number for i in found] == [7, 8, 9]
+
+
 def test_new_issues_never_cuts_a_long_list_silently():
     forge = Pages()
     forge.issues_new = [issue(9, LATER)]

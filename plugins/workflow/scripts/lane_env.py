@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Iterator, Mapping
@@ -20,6 +21,12 @@ SCRIPTS = Path(__file__).resolve().parent
 CALL_TIMEOUT = 120
 # The exit code of a call that never ran, or never finished.
 NOT_RUN = -1
+
+
+# What `tmux ls` says when no server runs, or when it has no session.
+_NO_SESSIONS = re.compile(
+    r"no server running|no sessions|error connecting to .*No such file or directory"
+)
 
 
 class LaneError(Exception):
@@ -51,9 +58,12 @@ class Done:
 
 
 def call(argv: list[str], cwd: Path, timeout: float = CALL_TIMEOUT) -> Done:
+    # What lane.sh passes to lane.py is not for a golem that `refill` launches.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LANE_")}
     try:
         done = subprocess.run(
             argv,
+            env=env,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -86,8 +96,8 @@ class Env:
         return cls(
             root=Path(environ["LANE_ROOT"]),
             status_dir=Path(environ["LANE_STATUS_DIR"]),
-            worktree_dir=environ.get("GOLEM_WORKTREE_DIR") or cls.worktree_dir,
-            prefix=environ.get("GOLEM_BRANCH_PREFIX") or cls.prefix,
+            worktree_dir=environ.get("LANE_WORKTREE_DIR") or cls.worktree_dir,
+            prefix=environ.get("LANE_BRANCH_PREFIX") or cls.prefix,
             gate=environ.get("LANE_GATE", ""),
             forge=environ.get("LANE_FORGE") or cls.forge,
         )
@@ -105,6 +115,9 @@ class Env:
 
     def git(self, where: Path, *args: str) -> Done:
         return call(["git", *args], where)
+
+    def tmux_ls(self) -> Done:
+        return call(["tmux", "ls"], self.root)
 
     @contextlib.contextmanager
     def lock(self, name: str) -> Iterator[None]:
@@ -124,6 +137,12 @@ class Env:
 
 def live_golems(env: Env) -> dict[int, str]:
     """Every live golem of this repository, and its owner."""
+    # golem-owner.sh reads every failure of tmux as "no sessions".
+    seen = env.tmux_ls()
+    if seen.rc != 0:
+        if _NO_SESSIONS.search(seen.err):
+            return {}
+        raise LaneError(f"cannot list the tmux sessions: {seen.why}")
     done = env.script("golem-owner.sh", "list", "--all")
     if done.rc != 0:
         raise LaneError(f"cannot list the golem sessions: {done.why}")

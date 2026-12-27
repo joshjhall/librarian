@@ -55,7 +55,7 @@ def _add_check_flags(parser: argparse.ArgumentParser) -> None:
         type=_seconds,
         default=0,
         metavar="SECONDS",
-        help="how long to wait for the forge to close a merged PR's issues",
+        help="after a merge, wait this long for closed issues and an idle golem",
     )
 
 
@@ -70,8 +70,10 @@ def build_parser() -> argparse.ArgumentParser:
     refill.add_argument("--level", type=int, choices=range(1, 5))
     refill.add_argument(
         "--vetted",
-        action="store_true",
-        help="an operator read the next issue, whose author cannot push here",
+        type=lc.numbers,
+        default=frozenset(),
+        metavar="N,…",
+        help="issues that an operator read, whose author cannot push here",
     )
     refill.add_argument("--dry-run", action="store_true")
     _add_check_flags(refill)

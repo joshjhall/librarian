@@ -41,6 +41,7 @@ class FakeEnv(Env):
     # script name -> a Done, or a function of the arguments that returns one
     answers: dict = field(default_factory=dict)
     calls: list = field(default_factory=list)
+    tmux: list = field(default_factory=lambda: [Done(0)])
 
     def script(self, name, *args, timeout=0):
         self.calls.append((name, *(str(a) for a in args)))
@@ -48,6 +49,9 @@ class FakeEnv(Env):
         if answer is None:
             raise AssertionError(f"unexpected call of {name} {args}")
         return answer(*(str(a) for a in args)) if callable(answer) else answer
+
+    def tmux_ls(self):
+        return self.tmux[-1]
 
     def ran(self):
         """The calls that change something, without their options."""

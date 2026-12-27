@@ -251,6 +251,20 @@ def test_an_unread_session_list_is_unknown(env, forge):
     assert out.safe == "unknown" and out.unknown[0].startswith("session: ")
 
 
+@pytest.mark.parametrize(
+    ("said", "safe"),
+    [
+        ("no server running on /tmp/tmux-1/default", "yes"),
+        ("error connecting to /tmp/tmux-1/default (No such file or directory)", "yes"),
+        ("error connecting to /tmp/tmux-1/default (Permission denied)", "unknown"),
+        ("cannot run tmux: No such file or directory", "unknown"),
+    ],
+)
+def test_only_an_absent_tmux_server_means_no_session(env, forge, said, safe):
+    env.tmux.append(Done(1, "", said))
+    assert check(env, forge).safe == safe
+
+
 def test_untracked_files_count_whatever_git_is_configured_to_show(env, forge):
     head = add_worktree(env.root, 7)
     forge.pulls[7] = [pull(head=head)]

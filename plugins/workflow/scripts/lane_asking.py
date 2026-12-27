@@ -22,11 +22,13 @@ LAST_PARAGRAPHS = 3
 
 _CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`", re.S)
 _URL = re.compile(r"https?://\S+")
-_QUESTION = re.compile(r"[^.!?\n]*\?(?=[\s\"')\]*_]|$)")
+# A sentence up to its end. The dot in `config.yaml` or `v1.2` does not end one.
+_SENTENCE = r"(?:[^.!?\n]|\.(?=\S))*"
+_QUESTION = re.compile(_SENTENCE + r"\?(?=[\s\"')\]*_]|$)")
 _REQUEST = re.compile(
-    r"[^.!?\n]*\b(?:let me know|please (?:confirm|advise|choose|decide)"
+    _SENTENCE + r"\b(?:let me know|please (?:confirm|advise|choose|decide)"
     r"|(?:waiting|wait) for your|need your (?:decision|approval|input|go-ahead)"
-    r"|your call)\b[^.!?\n]*",
+    r"|your call)\b" + _SENTENCE,
     re.I,
 )
 

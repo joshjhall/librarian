@@ -18,6 +18,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
+# config.sh exports its DEFAULTS. golem-launch.sh, a child of `refill`, would take
+# them for the operator's settings and freeze them into the tmux server (#1125),
+# so they are un-exported again below.
+_exported_before=" $(compgen -e | command tr '\n' ' ') "
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh"
 # shellcheck source=./forge-platform.sh
@@ -49,9 +53,17 @@ if [ -f .claude/ci-tiering.yml ]; then
     gate="$(yaml_scalar merge_gate_check .claude/ci-tiering.yml || true)"
 fi
 
+for _name in $(compgen -e); do
+    case "$_exported_before" in *" $_name "*) continue ;; esac
+    # shellcheck disable=SC2163 # the variable that _name names, deliberately
+    export -n "$_name"
+done
+
 LANE_ROOT="$root"
+LANE_WORKTREE_DIR="$GOLEM_WORKTREE_DIR"
+LANE_BRANCH_PREFIX="$GOLEM_BRANCH_PREFIX"
 LANE_STATUS_DIR="$(golem_join_status_dir "$root")"
 LANE_FORGE="$(fp_detect)"
 LANE_GATE="$gate"
-export LANE_ROOT LANE_STATUS_DIR LANE_FORGE LANE_GATE
+export LANE_ROOT LANE_WORKTREE_DIR LANE_BRANCH_PREFIX LANE_STATUS_DIR LANE_FORGE LANE_GATE
 exec python3 "$SCRIPT_DIR/lane.py" "$@"

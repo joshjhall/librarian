@@ -23,8 +23,8 @@ def test_env_reads_what_the_wrapper_resolved():
     env = le.Env.read(
         BASE
         | {
-            "GOLEM_WORKTREE_DIR": "wt",
-            "GOLEM_BRANCH_PREFIX": "work/",
+            "LANE_WORKTREE_DIR": "wt",
+            "LANE_BRANCH_PREFIX": "work/",
             "LANE_GATE": "Merge gate",
             "LANE_FORGE": "glab",
         }
@@ -35,7 +35,7 @@ def test_env_reads_what_the_wrapper_resolved():
 
 
 def test_an_absolute_worktree_dir_replaces_the_root():
-    env = le.Env.read(BASE | {"GOLEM_WORKTREE_DIR": "/abs"})
+    env = le.Env.read(BASE | {"LANE_WORKTREE_DIR": "/abs"})
     assert env.worktree(7) == Path("/abs/issue-7")
 
 
@@ -92,3 +92,11 @@ def test_write_atomic_leaves_the_old_file_when_it_fails(tmp_path, monkeypatch):
         le.write_atomic(path, "new")
     assert path.read_text() == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["f.json"], "no temp file is left"
+
+
+def test_a_script_does_not_inherit_what_lane_sh_passed(tmp_path, monkeypatch):
+    monkeypatch.setenv("LANE_ROOT", "/r")
+    monkeypatch.setenv("GOLEM_LEVEL", "3")
+    env = script(tmp_path, 'echo "lane=${LANE_ROOT-unset}"; echo "level=$GOLEM_LEVEL"')
+    done = env.script("x.sh")
+    assert (done.value("lane"), done.value("level")) == ("unset", "3")

@@ -70,8 +70,8 @@ capped at L3. `--dry-run` stops after the preflight.
 | `stopped` | Fix what `step=` and `reason=` name, then run the same command again. It goes on from there and never launches a golem twice |
 
 `refill` refuses a next issue when the plan's log doubts its author (`tracks-cli.md`
-§ Placing a follow-up). Ask the operator to read the issue. Pass `--vetted` only
-after they agree.
+§ Placing a follow-up). Ask the operator to read the issue. Pass `--vetted N` only
+after they agree. It covers that issue and no other.
 
 ## `watch`
 

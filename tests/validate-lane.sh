@@ -112,13 +112,14 @@ if command == "-V":
     print("tmux 3.5a")
 elif command == "ls":
     print("".join(n + ": 1 windows\n" for n in names), end="")
-    sys.exit(0 if names else 1)
+    sys.exit(0 if names else "no server running on /tmp/tmux-0/default")
 elif command == "has-session":
     sys.exit(0 if after("-t") in names else 1)
 elif command == "new-session":
     if (stub / "tmux-down").exists():
         sys.exit("tmux: cannot start")
     listed.write_text("\n".join([*names, after("-s")]) + "\n")
+    (stub / "tmux-env").write_text("\n".join(sorted(os.environ)))
 elif command == "kill-session":
     if after("-t") not in names:
         sys.exit("can't find session: " + after("-t"))
@@ -162,6 +163,11 @@ test_a_lane_end_to_end() {
     assert_contains "$(command cat "$SANDBOX/sessions")" "-1" "and a session"
     assert_contains "$(command cat "$STATUS/golem-1.json")" '"orchestrator": "orch-1"' \
         "and a status cache that names its owner"
+    # A new tmux server keeps this environment for every later session (#1125).
+    assert_equals "" "$(command grep -E '^(LANE_|CONTEXT_BUDGET_|GOLEM_STALL_)' "$SANDBOX/tmux-env" || true)" \
+        "and no default or private variable of lane.sh reaches tmux"
+    assert_contains "$(command cat "$SANDBOX/tmux-env")" "GOLEM_BASE_REF" \
+        "while a setting of the operator does"
 
     # From the golem's own worktree: the main checkout is still the one used.
     run_in "$REPO/.worktrees/issue-1" "$LANE" check 1

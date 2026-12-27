@@ -34,6 +34,11 @@ def asked(*records):
         # The prototype missed a question that something follows.
         ("Should I merge?\n\nThe suite still runs.", "Should I merge?"),
         ("First?\nSecond?", "Second?"),
+        (
+            "Ok. Update config.yaml to v1.2 or not?",
+            "Update config.yaml to v1.2 or not?",
+        ),
+        ("Done. Let me know if lane.sh is ok.", "Let me know if lane.sh is ok"),
         ("All done. Please confirm the plan.", "Please confirm the plan"),
         ("I am waiting for your approval.", "I am waiting for your approval"),
         ("Let me know which one", "Let me know which one"),

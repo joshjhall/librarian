@@ -383,13 +383,18 @@ test_launch_session_identity_not_in_tmux_env() {
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_ENV_LOG="$envlog" \
         CLAUDECODE=1777-id CLAUDE_PID=1777-id CLAUDE_CODE_SESSION_ID=1777-id \
         CLAUDE_CODE_CHILD_SESSION=1777-id CLAUDE_CODE_MESSAGING_TOKEN=1777-id \
-        CLAUDE_CODE_MESSAGING_SOCKET=1777-id CLAUDE_CONFIG_DIR="$sb/config-1777"
+        CLAUDE_CODE_MESSAGING_SOCKET=1777-id CLAUDE_EFFORT=1777-id \
+        CLAUDE_CODE_ENTRYPOINT=1777-id CLAUDE_CODE_EXECPATH=1777-id \
+        CLAUDE_CODE_SESSION_ATTENDED=1777-id CLAUDE_CODE_CHILD_NOTES_DIR=1777-id \
+        CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS=1777-id CLAUDE_CONFIG_DIR="$sb/config-1777"
     assert_exit 0 "$RUN_RC" "launch from inside a session dispatches (exit 0)"
     # lint-allow-unanchored: $envlog is a per-run env dump, no committed prose
     assert_file_contains "$envlog" "CLAUDE_CONFIG_DIR=$sb/config-1777" \
         "control: configuration still reaches the golem"
     for name in CLAUDECODE CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION \
-        CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET; do
+        CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_EFFORT \
+        CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH CLAUDE_CODE_SESSION_ATTENDED \
+        CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS; do
         # lint-allow-unanchored: $envlog is a per-run env dump, no committed prose
         assert_file_not_contains "$envlog" "$name=1777-id" "$name stays out of tmux's env"
     done
