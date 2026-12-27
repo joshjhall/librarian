@@ -39,6 +39,18 @@ sb() {
         HOME="$SANDBOX/home" "$@" 2>&1)" || RC=$?
 }
 sb git init -q
+
+# What the harness returns for a clean cycle 1, built by its own constructor: a
+# key it renames or drops then fails here, not on every live save.
+CLEAN_RESULT="$(command node --input-type=module -e '
+    const { extractHelpers, SHIP } = await import(process.argv[1]);
+    const args = { cycle: 1, issue: { number: 7 }, run: "placeholder" };
+    const { emptyResult } = extractHelpers(SHIP, ["emptyResult"], args);
+    console.log(JSON.stringify(emptyResult({
+        dimensionsRun: 1,
+        dimensionEngagement: { security: { requires_code_reading: true } },
+    })));
+' "$SCRIPT_DIR/lib/extract-helpers.mjs")"
 val() { command printf '%s\n' "$OUT" | command sed -n "s/^$1=//p"; }
 
 # fresh — start a review run for issue 7, with the .head file each loop writes
@@ -63,12 +75,9 @@ host_run() {
     command printf '{"description":"review:security","model":"sonnet"}\n' >"$T/agent-a1.meta.json"
     command printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Read"}],"usage":{"output_tokens":9}}}\n' \
         >"$T/agent-a1.jsonl"
-    command jq -n --arg id "$1" --arg run "$NONCE" --rawfile script "$SHIP/workflow.js" '{
+    command jq -n --arg id "$1" --arg run "$NONCE" --rawfile script "$SHIP/workflow.js" --argjson clean "$CLEAN_RESULT" '{
         runId: $id, workflowName: "next-issue-review", status: "completed", script: $script,
-        result: {cycle: 1, issue: 7, run: $run, blocking: [], deferrable: [],
-            budget_exhausted: false, dimensions_skipped: [], clean: true,
-            token_report: {dimensions_run: 1},
-            dimension_engagement: {security: {requires_code_reading: true}}}
+        result: ($clean | .run = $run)
         } | '"${2:-.}" >"$SESSION/workflows/$1.json"
 }
 
@@ -93,7 +102,7 @@ test_clean_cycle_leaves_its_result_on_disk() {
     assert_equals "true" "$(val clean)" "clean= is the harness's verdict"
     assert_equals "true" "$(val measured)" "the engagement was measured"
     assert_equals "$(command jq -cS '.result' "$SESSION/workflows/wf_clean.json")" \
-        "$(command jq -cS 'del(.saved_from, .dimension_metrics, .engagement_measured, .unengaged_dimensions)' "$D/attempt1.json")" \
+        "$(command jq -cS 'del(.saved_from, .dimension_metrics, .engagement_measured)' "$D/attempt1.json")" \
         "the file holds exactly what the harness returned"
 
     # The consumer the missing file used to strand.
@@ -157,6 +166,9 @@ test_unusable_records_are_refused() {
     command printf '{"runId":' >"$SESSION/workflows/wf_bad.json"
     save
     refused "not valid JSON" "a truncated record"
+    : >"$SESSION/workflows/wf_bad.json"
+    save
+    refused "is empty" "an empty record"
     command rm -f "$SESSION/workflows/wf_bad.json"
     save
     refused "no record of run wf_bad" "a missing record"
@@ -170,6 +182,38 @@ test_a_failed_save_removes_the_old_file() {
     host_run wf_second '.status = "failed" | del(.result)'
     save
     refused 'status "failed"' "a failed re-save"
+
+    # The earliest failures must remove it too.
+    local saved="$T" bare="$SANDBOX/bare/scripts" nojq="$SANDBOX/nojq" tool
+    resave_first() {
+        fresh
+        host_run wf_first
+        saved="$T"
+        save
+        assert_exit 0 "$RC" "precondition: attempt 1 is saved"
+    }
+    resave_first
+    T="$SANDBOX/no-such-dir"
+    save
+    refused "cannot enter the transcript dir" "a missing transcript dir"
+
+    resave_first
+    sb env CLAUDE_CONFIG_DIR="$SANDBOX/no-config" "$RR" save --issue 7 --attempt 1 --transcript-dir "$saved"
+    refused "no Claude Code session store" "a missing session store"
+
+    resave_first
+    command mkdir -p "$bare"
+    command cp "$SCRIPTS"/review-*.sh "$SCRIPTS/config.sh" "$bare/"
+    sb "$bare/review-result.sh" save --issue 7 --attempt 1 --transcript-dir "$saved"
+    refused "cannot read the bundled harness" "a missing bundled harness"
+
+    resave_first
+    command mkdir -p "$nojq"
+    for tool in env bash git dirname basename rm cat sed awk tr cut head cksum mkdir chmod stat id ls od; do
+        command ln -sf "$(command -v "$tool")" "$nojq/$tool"
+    done
+    sb env -uBASH_ENV PATH="$nojq" "$RR" save --issue 7 --attempt 1 --transcript-dir "$saved"
+    refused "jq is required" "no jq on PATH"
 }
 
 test_an_earlier_attempts_run_is_refused() {

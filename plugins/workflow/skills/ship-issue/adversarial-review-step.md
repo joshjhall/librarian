@@ -446,9 +446,11 @@ A `budget_exhausted` cycle
 findings**: `clean` is false even with zero blocking findings (some dimension
 in `dimensions_skipped` never ran, or the run was stopped mid-flight), so
 neither terminates the loop as clean — it must be re-run (fresh budget) or, at
-the cap, hit the dead-end below. Never merge on a partial cycle. If `cycle`
-exceeds `REVIEW_MAX_CYCLES`, or `budget_exhausted` is true, or the cycle was
-wall-timed-out (whether or not blocking findings remain):
+the cap, hit the dead-end below. Never merge on a partial cycle. A wall-timed-out
+cycle is rerun first, and comes here only when `review-engagement.md`
+§ *No result* says to take the dead-end. If it does, or `cycle` exceeds
+`REVIEW_MAX_CYCLES`, or `budget_exhausted` is true (whether or not blocking
+findings remain):
 
 - **Interactive**: ask — **Fix remaining blocking findings now, ship anyway,
   or defer them?** (cut short the review vs. extend it by raising

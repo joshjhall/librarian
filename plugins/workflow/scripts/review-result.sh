@@ -35,6 +35,8 @@
 # Residual: the store is found through CLAUDE_CONFIG_DIR or HOME, and its files
 # belong to the user, so a caller set on forging a record still can. This removes
 # the need to write a verdict by hand; it is not a sandbox against the caller.
+# Nor are the args the harness ran with checked: the caller chooses `reviewRoute`,
+# `diff` and the delta args, so it can still narrow what was reviewed.
 #
 # On ANY failure after the arguments parse, no attempt<k>.json is left, not even
 # one from an earlier save: a file that survived a failed save would read as this
@@ -147,6 +149,8 @@ why="$(command jq -r --arg id "$run_id" --argjson issue "$issue" --arg run "$run
           elif .run != $run then "run \($id) carries run stamp \(.run | tojson), not \($run)"
           else "ok" end
     end' "$record" 2>/dev/null)" || why="'$record' is not valid JSON"
+# jq prints nothing for an empty file and exits 0.
+[ -n "$why" ] || why="'$record' is empty"
 [ "$why" = "ok" ] || not_saved "$why"
 
 harness="$SCRIPT_DIR/../skills/ship-issue/workflow.js"

@@ -211,8 +211,9 @@
 #   only `.cycle` was checked, and an unstamped file passed. A caller without
 #   them now gets exit 2 naming the flag, never a verdict on unverified input.
 #
-# C2 sits directly under it and is the safety rule: a budget-exhausted or
-# wall-timed-out cycle can never be a convergence stop. It is partial, not
+# C2 sits directly under it and is the safety rule: a budget-exhausted cycle can
+# never be a convergence stop. (A wall-timed-out cycle returned no result, so it
+# never reaches this check: review-engagement.md, No result.) It is partial, not
 # converged — its zero/duplicate/refuted counts describe the dimensions that ran,
 # not the review. This mirrors `computeClean` forcing `clean` false on
 # `budget_exhausted`. Only the cap may end a partial run.
@@ -258,7 +259,7 @@ USAGE="Usage: review-convergence check --cycle N --max-cycles N --result FILE --
   --prev-delta-lines N  lines of diff the previous cycle reviewed
   --delta-files FILE    newline-delimited paths in this cycle's delta
                         (git diff --name-only), for the recursive check
-  --partial true|false  whether the cycle was budget-exhausted or timed out
+  --partial true|false  whether the cycle was budget-exhausted
   --run ID              this review loop's run nonce: review-scratch.sh's run=
                         line ([A-Za-z0-9._-], 1-64 chars). REQUIRED. Every
                         result file must carry \"run\": \"ID\" or the check is
