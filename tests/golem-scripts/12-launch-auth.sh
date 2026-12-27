@@ -397,6 +397,25 @@ test_launch_session_identity_not_in_tmux_env() {
         "the golem still records the launching session as its owner"
 }
 
+# A server that already runs hands a session ITS environment, whatever the
+# launcher exports (#1777), so run the session command as such a server would.
+test_launch_session_identity_dropped_by_session() {
+    local sb seen
+    new_sandbox sb
+    run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_CMD_LOG="$sb/session-cmd"
+    assert_exit 0 "$RUN_RC" "launch dispatches (exit 0)"
+    command mkdir -p "$sb/fakebin"
+    command printf '%s\n' '#!/bin/sh' \
+        'echo "${CLAUDECODE-unset} ${CLAUDE_CODE_SESSION_ID-unset} ${CLAUDE_CODE_MESSAGING_TOKEN-unset} ${CLAUDE_CONFIG_DIR-unset}"' \
+        >"$sb/fakebin/claude"
+    command chmod +x "$sb/fakebin/claude"
+    seen="$(/usr/bin/env -uBASH_ENV -uENV PATH="$sb/fakebin:$PATH" CLAUDECODE=1 \
+        CLAUDE_CODE_SESSION_ID=old CLAUDE_CODE_MESSAGING_TOKEN=old CLAUDE_CONFIG_DIR=kept \
+        sh -c "$(command cat "$sb/session-cmd")" 2>&1)" || true
+    assert_equals "unset unset unset kept
+unset unset unset kept" "$seen" "both claude runs lose the identity and keep the configuration"
+}
+
 # A RELATIVE TMPDIR: the session sources the token file after tmux -c has moved
 # it into the worktree, so the path must already be absolute. run_launch_auth
 # cds into $sb, so TMPDIR=. lands the file there; the session command runs from

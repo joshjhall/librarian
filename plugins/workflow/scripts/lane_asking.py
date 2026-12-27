@@ -64,8 +64,9 @@ def _text(record: dict) -> str:
     content = record["message"].get("content")
     if isinstance(content, str):
         return content
-    blocks = (b for b in content or [] if isinstance(b, dict))
-    return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+    blocks = content if isinstance(content, list) else []
+    texts = (b.get("text") for b in blocks if isinstance(b, dict))
+    return "".join(text for text in texts if isinstance(text, str))
 
 
 def last_question(records: Iterable[dict]) -> Asking | None:

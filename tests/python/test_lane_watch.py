@@ -222,6 +222,36 @@ def test_a_handoff_that_cannot_be_read_is_unknown(env, golems, poll):
     assert "source=handoff:golem-1" in lines[0] and "pane unreadable" in lines[0]
 
 
+@pytest.mark.parametrize("state", ['{"checkpoint": "text"}', "[1]", "7", "{"])
+def test_a_malformed_golem_state_is_unknown_and_ends_nothing(env, golems, poll, state):
+    mark_handoff(env)
+    path = env.worktree(1) / ".claude/memory/tmp/next-issue-1.json"
+    path.write_text(state)
+    golems.live[5] = "me"
+    say(env, 5, "Merge it?")
+    code, lines = poll()
+    assert (code, len(lines)) == (3, 2)
+    assert "event=unknown source=handoff:golem-1" in lines[0]
+    assert "golem-5" in lines[1], "the other golems are still read"
+
+
+def test_an_unread_owner_hides_nothing(golems, poll):
+    golems.live = {}
+    golems.broken = {"of"}
+    code, lines = poll()
+    assert code == 3
+    assert "event=unknown source=owner:1" in lines[0]
+    assert lines[1:] == ["event=gone golem=golem-1 lane=0"]
+
+
+def test_an_unread_self_reads_no_golem(env, golems, poll):
+    golems.broken = {"self"}
+    say(env, 1, "Merge it?")
+    code, lines = poll()
+    assert (code, len(lines)) == (3, 1)
+    assert "event=unknown source=sessions" in lines[0]
+
+
 def test_only_issues_the_plan_does_not_know_are_new(env, forge, poll):
     lane = {"lane": 0, "issues": [1, 2], "head": 1}
     write_plan(env, lane, batches={"2": [2, 6]})

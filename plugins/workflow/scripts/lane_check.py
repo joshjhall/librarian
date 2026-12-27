@@ -110,6 +110,19 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
         out.reasons.append("worktree-other-head")
 
 
+def _local_branch(env: Env, issue: int, pull: lf.Pull, out: Verdict) -> None:
+    """Teardown deletes this branch, also when the worktree is already gone."""
+    ref = f"refs/heads/{env.branch(issue)}"
+    done = env.git(env.root, "for-each-ref", "--format=%(objectname)", ref)
+    if done.rc != 0:
+        out.unknown.append(f"local branch: git failed ({done.why})")
+        return
+    tip = done.out.strip()
+    out.facts["local_branch"] = tip or "absent"
+    if tip and tip != pull.head:
+        out.reasons.append("local-branch-other-head")
+
+
 def _issues(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:
     done = env.script(
         "tracks.sh",
@@ -152,6 +165,8 @@ def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
         out.facts["pr"] = "none"
         out.reasons.append("pr-none")
     _worktree(env, issue, pull, out)
+    if pull:
+        _local_branch(env, issue, pull, out)
     merged = pull is not None and pull.state == "merged"
     # Nothing is about to close the issues of a PR that is not merged.
     _issues(env, issue, options, options.wait if merged else 0, out)

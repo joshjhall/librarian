@@ -211,6 +211,17 @@ def test_a_rerun_after_a_failed_advance_does_not_launch_twice(env, host, refill)
     assert env.ran() == ["worktree-rm.sh", "tracks.sh"]
 
 
+def test_a_rerun_records_a_live_golem_that_has_no_cache(env, host, refill):
+    host.live = {2: "me"}
+    assert refill()[0] == 0
+    assert env.ran() == ["worktree-rm.sh", "tracks.sh"]
+    path = env.status_dir / "golem-2.json"
+    assert json.loads(path.read_text())["orchestrator"] == "me"
+    path.write_text("kept")
+    assert refill()[0] == 0
+    assert path.read_text() == "kept"
+
+
 def test_a_rerun_after_a_failed_launch_keeps_the_new_worktree(env, host, refill):
     add_worktree(env.root, 2)
     assert refill()[0] == 0

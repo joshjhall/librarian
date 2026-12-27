@@ -142,10 +142,6 @@ def still_open(*issues):
 
 def add_worktree(root, issue):
     """A real linked worktree on the issue's branch; returns its HEAD."""
-    if not (root / ".git").exists():
-        root.mkdir(exist_ok=True)
-        git(root, "init", "-q")
-        git(root, "commit", "-q", "--allow-empty", "-m", "init")
     path = root / ".worktrees" / f"issue-{issue}"
     git(root, "worktree", "add", "-q", "-b", f"feature/issue-{issue}", str(path))
     return git(path, "rev-parse", "HEAD")
@@ -161,6 +157,8 @@ def write_plan(env, *lanes, **extra):
 
 def make_env(tmp_path, **fields):
     root = tmp_path / "repo"
-    root.mkdir(exist_ok=True)
+    root.mkdir()
+    git(root, "init", "-q")
+    git(root, "commit", "-q", "--allow-empty", "-m", "init")
     status = root / ".worktrees" / ".status"
     return FakeEnv(root=root, status_dir=status, **fields)

@@ -31,12 +31,13 @@ Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown
 | `pr-none`, `pr-open`, `pr-closed` | The newest PR from the golem's branch did not merge. PRs from forks do not count |
 | `worktree-dirty` | Uncommitted or untracked files |
 | `worktree-other-head` | The worktree is not at the merged commit, so it may hold unpushed work |
+| `local-branch-other-head` | The golem's local branch is not at the merged commit. Teardown deletes that branch |
 | `issue-open` | An issue of the batch is open (`tracks.sh check-closed`) |
 | `ci-failing`, `ci-pending`, `ci-none`, `ci-no-gate` | The full CI did not pass on the PR's head |
 | `branch-present` | The remote branch still exists. `scripts/prune-remote-branch.sh` removes it |
 
-A worktree that is already gone is fine: there is nothing left to lose. With tiered CI
-(`merge_gate_check` in `.claude/ci-tiering.yml`), only that check, from the PR's own
+A worktree that is already gone is fine if the local branch is gone too, or is at the
+merged commit. With tiered CI (`merge_gate_check` in `.claude/ci-tiering.yml`), only that check, from the PR's own
 run, proves the full CI. Otherwise every check must pass.
 
 Options, also for `refill`:

@@ -947,8 +947,12 @@ case "$cmd" in
         # Configuration (CLAUDE_CONFIG_DIR, CLAUDE_CODE_USE_*) still propagates.
         # shellcheck disable=SC2086,SC2163 # a word-split list of NAMES, deliberately
         export -n $SESSION_IDENTITY_VARS 2>/dev/null || true
+        # A server that already runs gives a session ITS environment, not ours, so
+        # the session drops them itself too. Unquoted echo puts the list on one line.
+        # shellcheck disable=SC2086 # a word-split list of NAMES, deliberately
+        forget="unset $(command echo $SESSION_IDENTITY_VARS); "
         if ! tmux new-session -d -s "$SESS" -c "$wt" "${env_args[@]}" sh -c \
-            "${auth_prefix}claude$MODEL_FLAG --permission-mode auto '/workflow:next-issue $N --level $LEVEL' ; claude$MODEL_FLAG --permission-mode auto '/workflow:ship-issue'"; then
+            "${forget}${auth_prefix}claude$MODEL_FLAG --permission-mode auto '/workflow:next-issue $N --level $LEVEL' ; claude$MODEL_FLAG --permission-mode auto '/workflow:ship-issue'"; then
             # The session never ran, so nothing will source-and-delete the file.
             [ -n "$auth_file" ] && command rm -f "$auth_file"
             command echo "golem-launch: tmux new-session failed for golem-$N" >&2

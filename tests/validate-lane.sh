@@ -82,7 +82,9 @@ for n in re.findall(r"\bp(\d+):pullRequests\(", query):
                  "conclusion": "SUCCESS", "startedAt": "2026-12-01T10:00:00Z",
                  "checkSuite": {"app": None, "workflowRun": {
                      "event": "pull_request", "workflow": {"id": "w"}}}}
-        rollup = {"contexts": {"totalCount": 1, "nodes": [check]}}
+        # Red, and not the gate: only a check that knows the gate passes this head.
+        other = dict(check, name="coverage", conclusion="FAILURE")
+        rollup = {"contexts": {"totalCount": 2, "nodes": [check, other]}}
         nodes = [{"number": 40, "state": "MERGED", "isCrossRepository": False,
                   "headRefOid": sha, "mergedAt": "2100-01-01T00:00:00Z",
                   "closedAt": None, "mergeCommit": {"oid": sha},
@@ -172,6 +174,13 @@ test_a_lane_end_to_end() {
     assert_equals "0" "$RC" "a merged golem is safe ($OUT)"
     assert_contains "$OUT" "ci=passing" "by the merge gate that the repo configures"
 
+    # A git hook exports GIT_DIR, and `check` must not answer for that repository.
+    in_dir "$SANDBOX" git init -q "$SANDBOX/other"
+    run_in "$REPO" env GIT_DIR="$SANDBOX/other/.git" "$LANE" check 1
+    assert_equals "0" "$RC" "an inherited GIT_DIR changes nothing ($OUT)"
+    assert_contains "$OUT" "worktree_head=$(command cat "$SANDBOX/head-1")" \
+        "the golem's own worktree was read"
+
     : >"$SANDBOX/gh-down"
     run_in "$REPO" "$LANE" check 1
     assert_equals "3" "$RC" "a failed gh is unknown ($OUT)"
@@ -242,17 +251,8 @@ test_refusals() {
     assert_contains "$OUT" "needs python3 >= 3.11" "and is named"
 }
 
-# A git hook exports GIT_DIR. `check` must not answer for that repository.
-test_a_hooks_git_env_is_ignored() {
-    in_dir "$SANDBOX" git init -q "$SANDBOX/other"
-    run_in "$REPO" env GIT_DIR="$SANDBOX/other/.git" "$LANE" check 1
-    assert_equals "0" "$RC" "the merged golem still reads as safe ($OUT)"
-    assert_contains "$OUT" "ci=passing" "with this repository's merge gate"
-}
-
 run_test test_a_lane_end_to_end "a lane from first dispatch to last teardown"
 run_test test_a_watch_restart_repeats_nothing "a watch restart repeats nothing"
 run_test test_refusals "help, usage, no repo, GitLab and old python"
-run_test test_a_hooks_git_env_is_ignored "an inherited GIT_DIR is ignored"
 
 generate_report

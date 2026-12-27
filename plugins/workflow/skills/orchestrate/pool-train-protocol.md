@@ -279,9 +279,9 @@ composition into running golems is the four-step **setup flow** from
    (`--replace` backs up and supersedes an earlier plan). Run `tracks.sh
    suggest-batches` and get its proposal approved unless every lane is L4
    (`tracks-cli.md` § Batches). Then dispatch **one
-   worktree golem per track head** at that level, running `tracks.sh advance
-   {lane} {head}` after each launch (Phase D — `scripts/worktree-new.sh {head}` +
-   `scripts/golem-launch.sh launch {head}`, one bare `tmux new-session` per head).
+   worktree golem per track head** at that level with `lane.sh refill {lane}`: it
+   creates the worktree, launches the head and advances the lane (`lane-cli.md`; on
+   GitLab, launch each head by Phase D, then `tracks.sh advance {lane} {head}`).
    Run the Phase D `golem-launch.sh preflight` **once before the first head**,
    including its plugin-root `additionalDirectories` offer
    (`dispatch-protocol.md`, #1281), so no golem parks on an outside-read prompt.

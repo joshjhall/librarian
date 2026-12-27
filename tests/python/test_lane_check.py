@@ -96,11 +96,44 @@ def test_a_worktree_with_uncommitted_or_other_work_refuses(env, forge):
     assert (out.reasons, out.facts["dirty"]) == (["worktree-dirty"], 1)
     git(env.worktree(7), "add", ".")
     git(env.worktree(7), "commit", "-qm", "not pushed")
-    assert check(env, forge).reasons == ["worktree-other-head"]
+    assert check(env, forge).reasons == [
+        "worktree-other-head",
+        "local-branch-other-head",
+    ]
+
+
+def test_a_local_branch_with_unpushed_work_refuses_without_its_worktree(env, forge):
+    head = add_worktree(env.root, 7)
+    forge.pulls[7] = [pull(head=head)]
+    git(env.root, "worktree", "remove", str(env.worktree(7)))
+    out = check(env, forge)
+    assert (out.safe, out.facts["local_branch"]) == ("yes", head)
+    tree = git(env.root, "rev-parse", "HEAD^{tree}")
+    ahead = git(env.root, "commit-tree", tree, "-p", head, "-m", "not pushed")
+    git(env.root, "update-ref", "refs/heads/feature/issue-7", ahead)
+    out = check(env, forge)
+    assert (out.reasons, out.code) == (["local-branch-other-head"], 1)
+
+
+@pytest.mark.parametrize("command", ["HEAD", "status", "for-each-ref"])
+def test_a_failed_git_command_is_unknown(env, forge, monkeypatch, command):
+    head = add_worktree(env.root, 7)
+    forge.pulls[7] = [pull(head=head)]
+    real = type(env).git
+
+    def broken(self, where, *args):
+        if command in args:
+            return Done(128, "", "fatal: bad index")
+        return real(self, where, *args)
+
+    monkeypatch.setattr(type(env), "git", broken)
+    out = check(env, forge)
+    assert (out.safe, out.code) == ("unknown", 3)
+    assert "git failed" in out.unknown[0] and "bad index" in out.unknown[0]
 
 
 def test_a_worktree_git_cannot_read_is_unknown(env, forge):
-    add_worktree(env.root, 7)
+    forge.pulls[7] = [pull(head=add_worktree(env.root, 7))]
     # Without its .git the directory gets the main checkout's answers.
     (env.worktree(7) / ".git").unlink()
     out = check(env, forge)
@@ -159,6 +192,12 @@ def test_more_checks_than_one_page_is_unknown(env, forge):
     assert out.safe == "unknown" and "more checks" in out.unknown[0]
 
 
+def other_workflow(conclusion):
+    node = run(GATE, conclusion)
+    node["checkSuite"]["workflowRun"]["workflow"] = {"id": "other"}
+    return node
+
+
 OLD, NEW = "2026-12-01T09:00:00Z", "2026-12-01T11:00:00Z"
 
 
@@ -175,6 +214,9 @@ OLD, NEW = "2026-12-01T09:00:00Z", "2026-12-01T11:00:00Z"
         # A re-run replaces the narrowed run's red gate.
         ([run(GATE, "FAILURE", startedAt=OLD), run(GATE, startedAt=NEW)], "passing"),
         ([run(GATE, startedAt=OLD), run(GATE, "FAILURE", startedAt=NEW)], "failing"),
+        # Two workflows with one job name: both have to pass.
+        ([run(GATE), other_workflow("FAILURE")], "failing"),
+        ([run(GATE), other_workflow("SUCCESS")], "passing"),
         # Checks that the gate does not cover are not the full CI.
         ([run(GATE), run("coverage", "FAILURE")], "passing"),
     ],

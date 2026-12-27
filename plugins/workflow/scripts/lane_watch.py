@@ -245,8 +245,12 @@ class Poll:
             return None  # the golem has not written its state yet
         except ValueError as exc:
             raise Unread(f"{path}: {exc}") from exc
-        checkpoint = state.get("checkpoint") if isinstance(state, dict) else None
-        marker = (checkpoint or {}).get("handoff_marker")
+        checkpoint = state.get("checkpoint") if isinstance(state, dict) else state
+        if checkpoint is None:
+            return None
+        if not isinstance(state, dict) or not isinstance(checkpoint, dict):
+            raise Unread(f"{path}: not a golem's state")
+        marker = checkpoint.get("handoff_marker")
         if not isinstance(marker, dict) or marker.get("r_measured") is not None:
             return None
         done = self.env.script("golem-handoff-relaunch.sh", "check", issue)
