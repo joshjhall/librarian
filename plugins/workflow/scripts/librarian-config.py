@@ -81,8 +81,15 @@ def printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
+# C0, DEL, C1, the Unicode line separators and the bidi controls: what can drive a
+# terminal or disguise a value. librarian-config.sh's check_text has the same set.
+CONTROL_RE = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+)
+
+
 def has_control(text: str) -> bool:
-    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in text)
+    return CONTROL_RE.search(text) is not None
 
 
 def split_items(text: str) -> list[str]:
@@ -213,13 +220,18 @@ def read_layer(path: Path, layer: str, registry: Mapping[str, Key]) -> dict[str,
 
 
 def system_file(env: Mapping[str, str]) -> Path:
-    if env.get("CLAUDE_CONFIG_DIR"):
-        return Path(env["CLAUDE_CONFIG_DIR"]) / FILE_NAME
-    if env.get("HOME"):
-        return Path(env["HOME"]) / ".claude" / FILE_NAME
-    raise ConfigError(
-        "cannot locate the system-level file: CLAUDE_CONFIG_DIR and HOME are unset"
-    )
+    name = next((n for n in ("CLAUDE_CONFIG_DIR", "HOME") if env.get(n)), None)
+    if name is None:
+        raise ConfigError(
+            "cannot locate the system-level file: CLAUDE_CONFIG_DIR and HOME are unset"
+        )
+    base = Path(env[name])
+    # Relative to a checkout, it would let the repo supply the system-level file.
+    if not base.is_absolute():
+        raise ConfigError(
+            f"cannot locate the system-level file: {name} is not an absolute path"
+        )
+    return (base if name == "CLAUDE_CONFIG_DIR" else base / ".claude") / FILE_NAME
 
 
 def same_file(one: Path, other: Path) -> bool:

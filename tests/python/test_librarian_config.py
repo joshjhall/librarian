@@ -81,6 +81,8 @@ def test_from_toml_accepts(key, raw, expected):
         (STRING, ""),
         (STRING, "a\nb"),
         (STRING, "a\x7f"),
+        (STRING, "a\u009b"),  # C1: a one-character escape sequence
+        (LIST, ["a\u202e"]),  # a bidi override
         (LIST, "a"),
         (LIST, [1]),
         (LIST, [""]),
@@ -192,6 +194,12 @@ def test_system_file(env, expected):
 def test_system_file_needs_a_home():
     with pytest.raises(lc.ConfigError, match="cannot locate"):
         lc.system_file({"HOME": ""})
+
+
+@pytest.mark.parametrize("name", ["HOME", "CLAUDE_CONFIG_DIR"])
+def test_system_file_refuses_a_relative_directory(name):
+    with pytest.raises(lc.ConfigError, match=f"{name} is not an absolute path"):
+        lc.system_file({name: ".claude"})
 
 
 def test_find_repo_root_takes_the_nearest(tmp_path):

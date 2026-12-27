@@ -14,8 +14,11 @@ Scripts read it through one command, `scripts/librarian-config.sh`.
 | system | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/librarian.toml` | Choices about this host |
 | repo | `librarian.toml` at the root of the checkout | That repo's working policy |
 
-Both are optional. The repo root is the nearest directory at or above the current
-one that contains `.git`. Outside a repo there is no repo level.
+Both are optional. `CLAUDE_CONFIG_DIR`, or `HOME` without it, must be an absolute
+path, so that a checkout cannot supply the system-level file.
+
+The repo root is the nearest directory at or above the current one that contains
+`.git`. Outside a repo there is no repo level.
 
 A linked worktree reads **its own** copy, so a branch can change the policy that
 applies to it. A check that must resist that, such as a merge gate, should read
@@ -57,7 +60,8 @@ runtimes read. To add a key, add its row there and here.
 - A **list** is an array of strings. In an env override or a default, its items
   are separated by whitespace. `[]` is a set, empty list.
 - An empty string is refused. Remove the key to get the default.
-- Control characters are refused in every value.
+- Control characters are refused in every value, as are Unicode line separators
+  and bidirectional controls.
 - Nothing else about a string is checked. A repo's file is written by whoever can
   commit to it, so a consumer must quote the value and refuse a leading `-` before
   passing it to `git` or a launch command.

@@ -182,6 +182,13 @@ test_config_dir() {
     expect "CLAUDE_CONFIG_DIR wins over HOME" 0 "2" get golem.level
     ENVS=("CLAUDE_CONFIG_DIR=")
     refuses "neither variable set" "cannot locate the system-level file"
+    # From a checkout, either would read a committed file as the system level.
+    command mkdir "$R/.claude"
+    toml "$R/.claude/librarian.toml" '[worktree]\ndir = "planted"\n'
+    ENVS=("HOME=$H" "CLAUDE_CONFIG_DIR=.claude")
+    refuses "relative CLAUDE_CONFIG_DIR" "CLAUDE_CONFIG_DIR is not an absolute path" worktree.dir
+    ENVS=("HOME=.")
+    refuses "relative HOME" "HOME is not an absolute path" worktree.dir
 }
 
 test_repo_root() {
@@ -278,6 +285,10 @@ test_schema_version() {
     refuses "empty file" "schema_version is missing"
     command printf 'schema_version = 2\n' >"$REPO"
     refuses "newer version" "newer librarian"
+    command printf 'schema_version = 18446744073709551617\n' >"$REPO"
+    refuses "past 64 bits" "newer librarian"
+    command printf 'schema_version = -1\n' >"$REPO"
+    refuses "negative" "schema_version must be 1"
     command printf 'schema_version = 0\n' >"$REPO"
     refuses "zero" "schema_version must be 1"
     command printf 'schema_version = "1"\n' >"$REPO"
@@ -317,6 +328,50 @@ test_bad_env() {
     done
     ENVS=("HOME=$H" "GOLEM_MODEL=a${TAB}b")
     refuses "control character" "GOLEM_MODEL" golem.model
+    ENVS=("HOME=$H" "GOLEM_WORKTREE_LOCAL_FILES=ok a"$'\001'"b")
+    refuses "control character in a list item" "GOLEM_WORKTREE_LOCAL_FILES" worktree.local_files
+}
+
+test_unusual_env() {
+    fresh
+    ENVS=("HOME=$H" "GOLEM_WORKTREE_LOCAL_FILES= ")
+    expect "a blank list is empty, not defaulted" 0 "" get worktree.local_files
+    ENVS=("HOME=$H" "GOLEM_WORKTREE_DIR=a"$'\377'"b")
+    expect "a non-UTF-8 value round-trips" 0 "a"$'\377'"b" get worktree.dir
+}
+
+# Each refused range at both ends, and the nearest characters that are allowed.
+test_hidden_characters() {
+    local c
+    fresh
+    for c in '\0302\0200' '\0302\0233' '\0302\0237' '\0330\0234' \
+        '\0342\0200\0216' '\0342\0200\0217' '\0342\0200\0250' '\0342\0200\0256' \
+        '\0342\0201\0246' '\0342\0201\0251'; do
+        bad "hidden character $c" "control character" "[golem]\nmodel = \"a${c}b\"\n"
+    done
+    for c in '\0302\0240' '\0330\0233' '\0342\0200\0215' '\0342\0200\0220' \
+        '\0342\0200\0247' '\0342\0200\0257' '\0342\0201\0245' '\0342\0201\0252' '\0303\0200'; do
+        toml "$REPO" "[golem]\nmodel = \"a${c}b\"\n"
+        expect "allowed neighbour $c" 0 "$(command printf 'a%bb' "$c")" get golem.model
+    done
+}
+
+test_removed_directory() {
+    local rt force gone
+    fresh
+    gone="$R/gone"
+    for rt in $RUNTIMES; do
+        force=1
+        [ "$rt" = bash ] || force=0
+        command mkdir "$gone"
+        RC=0
+        OUT="$(cd "$gone" && command rmdir "$gone" &&
+            command env -i "PATH=$PATH" "PATTERNS_FORCE_BASH=$force" "HOME=$H" \
+                "$REAL_BASH" "$LOADER" get golem.level 2>"$WORK/err")" || RC=$?
+        assert_exit 4 "$RC" "$rt: removed directory: exit code"
+        assert_equals "" "$OUT" "$rt: removed directory: prints no value"
+        assert_contains "$(command cat "$WORK/err")" "cannot read the current directory" "$rt: removed directory: says why"
+    done
 }
 
 test_usage() {
@@ -438,6 +493,9 @@ run_test test_malformed "malformed files"
 run_test test_schema_version "schema_version"
 run_test test_unknown_misplaced_and_mistyped "unknown, misplaced and mistyped keys"
 run_test test_bad_env "invalid environment overrides"
+run_test test_unusual_env "blank and non-UTF-8 environment values"
+run_test test_hidden_characters "C1, line-separator and bidi characters"
+run_test test_removed_directory "a removed current directory"
 run_test test_usage "usage errors"
 run_test test_outside_the_subset "bash refuses what it cannot parse"
 run_test test_falls_back_without_python "falls back to bash unforced"
