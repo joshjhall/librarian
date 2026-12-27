@@ -430,7 +430,7 @@ test_falls_back_without_python() {
     local stub="$WORK/stub"
     fresh
     command mkdir "$stub"
-    command printf '#!/bin/sh\nexit 1\n' >"$stub/python3"
+    command printf '#!/usr/bin/env sh\nexit 1\n' >"$stub/python3"
     command chmod +x "$stub/python3"
     toml "$REPO" '[golem]\nlevel = 2\n'
     ENVS=("HOME=$H" "PATH=$stub:$PATH")
