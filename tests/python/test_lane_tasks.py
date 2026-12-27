@@ -37,8 +37,9 @@ def told(text):
     return {"type": "user", "message": {"content": text}}
 
 
-def note(task="t1", status="completed", tail=""):
-    row = f"<status>{status}</status>\n" if status else ""
+def note(task="t1", status="completed", tail="", call=""):
+    row = f"<tool-use-id>{call}</tool-use-id>\n" if call else ""
+    row += f"<status>{status}</status>\n" if status else ""
     return (
         f"<task-notification>\n<task-id>{task}</task-id>\n{row}"
         f"<summary>s</summary>\n{tail}</task-notification>"
@@ -117,8 +118,23 @@ def test_a_launch_whose_result_is_not_understood_still_counts():
     assert running(use("Workflow"), odd, END) == ["Workflow:c1"]
 
 
-def test_a_stopped_task_has_ended_unless_the_stop_failed():
-    stop = use("TaskStop", "c2", task_id="t1")
+def test_an_end_can_name_the_call_instead_of_a_known_task():
+    odd = [use("Workflow"), result(new="shape"), END]
+    assert running(*odd, told(note("t9", call="c1")), END) == []
+    kept = [
+        note("t9", call="c2"),
+        note("t9", call="c1", status=""),
+        note("t9", tail="<tool-use-id>c1</tool-use-id>"),
+    ]
+    for text in kept:
+        assert running(*odd, told(text), END) == ["Workflow:c1"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "key"), [("TaskStop", "task_id"), ("KillShell", "shell_id")]
+)
+def test_a_stopped_task_has_ended_unless_the_stop_failed(tool, key):
+    stop = use(tool, "c2", **{key: "t1"})
     assert running(*BASH, stop, result("c2"), END) == []
     assert running(*BASH, stop, result("c2", error=True), END) == ["Bash:t1"]
 
@@ -131,11 +147,13 @@ def test_a_message_wakes_an_ended_agent(to):
     assert running(*AGENT, told(note()), *other, END) == []
 
 
-def test_a_wake_up_counts_until_it_comes_or_is_cancelled():
-    sleep = [use("ScheduleWakeup", delaySeconds=60), result()]
-    assert running(*sleep, END) == ["ScheduleWakeup:c1"]
-    assert running(*sleep, END, told(note("x")), END) == ["ScheduleWakeup:c1"]
-    assert running(*sleep, END, told("go on"), END) == []
+def test_a_wake_up_counts_until_its_time_or_until_it_is_cancelled():
+    sleep = [use("ScheduleWakeup", delaySeconds=5), result()]
+    # Whatever was said in between: that does not cancel it.
+    tasks = lt.collect([*sleep, END, told("go on"), END])
+    start = lt.datetime.datetime.fromisoformat("2026-12-01T10:00:00+00:00").timestamp()
+    assert tasks.running(start + 119) == ["ScheduleWakeup:c1"]
+    assert tasks.running(start + 121) == []
     assert running(*sleep, use("ScheduleWakeup", "c2", stop=True), result("c2")) == []
 
 
@@ -145,8 +163,12 @@ def test_a_cron_job_counts_until_it_is_deleted():
     assert running(*cron, use("CronDelete", "c2", id="t1"), result("c2"), END) == []
 
 
-def test_a_subagents_own_records_are_not_the_golems():
-    assert running(*(r | {"isSidechain": True} for r in BASH), END) == []
+def test_a_subagents_task_counts_but_its_turns_do_not():
+    inner = [r | {"isSidechain": True} for r in BASH]
+    assert running(*inner, END) == ["Bash:t1"]
+    assert running(*inner, END, told(note()), END) == []
+    assert lt.collect([END, *inner]).ended
+    assert not lt.collect([told("go"), END | {"isSidechain": True}]).ended
 
 
 def test_a_turn_has_ended_only_when_nothing_came_after_it():
@@ -176,6 +198,14 @@ def test_a_task_from_before_a_clear_still_runs(folder):
     assert (tasks.running(NOW), tasks.ended) == (["Bash:t1"], True)
     write(folder / "a.jsonl", [told(note()), END], age=1)
     assert lt.read(lt.Path("/w/issue-7")).running(NOW) == []
+
+
+def test_a_task_in_a_subagents_own_transcript_counts(folder):
+    write(folder / "a.jsonl", [told("go"), END], age=1)
+    inner = folder / "a" / "subagents" / "workflows" / "wf_1"
+    inner.mkdir(parents=True)
+    write(inner / "agent-1.jsonl", [r | {"isSidechain": True} for r in BASH], age=9)
+    assert lt.read(lt.Path("/w/issue-7")).running(NOW) == ["Bash:t1"]
 
 
 def test_a_transcript_that_cannot_be_read_gives_no_answer(folder):

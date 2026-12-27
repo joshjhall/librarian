@@ -27,6 +27,7 @@ _AGENTS = {"Agent", "Task"}
 _ID_KEYS = ("backgroundTaskId", "taskId", "agentId", "id")
 _ENDED = {"completed", "failed", "killed", "stopped"}
 _NOTE = "<task-notification>"
+_LATE = 60
 
 
 def _blocks(content: object, kind: str) -> list[dict]:
@@ -49,10 +50,18 @@ def _tag(text: str, name: str) -> str:
     return found[1].strip() if found else ""
 
 
-def _expiry(record: dict, result: dict) -> float | None:
-    """When a Monitor with a time limit is over, as epoch seconds."""
-    limit = result.get("timeoutMs")
-    if result.get("persistent") is not False or not isinstance(limit, int | float):
+def _expiry(record: dict, name: str, given: dict) -> float | None:
+    """When a call ends by itself, as epoch seconds: only these two do."""
+    result = record["toolUseResult"]
+    limit = None
+    if name == "Monitor" and result.get("persistent") is False:
+        limit = result.get("timeoutMs")
+    elif name == "ScheduleWakeup":
+        limit = given.get("delaySeconds")
+        if isinstance(limit, int | float):
+            # The harness keeps the delay in this range, and can be a bit late.
+            limit = (min(max(limit, 60), 3600) + _LATE) * 1000
+    if not isinstance(limit, int | float):
         return None
     try:
         start = datetime.datetime.fromisoformat(str(record.get("timestamp")))
@@ -81,8 +90,13 @@ class Tasks:
         ]
 
     def add(self, record: dict) -> None:
+        # A subagent's own tasks count too, but its turns are not the golem's.
+        ended = self.ended
+        self._add(record)
         if record.get("isSidechain"):
-            return
+            self.ended = ended
+
+    def _add(self, record: dict) -> None:
         message = record.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if record.get("type") == "assistant":
@@ -98,9 +112,7 @@ class Tasks:
             if not results:
                 self._told(_prompt(record, content))
         elif record.get("type") == "attachment":
-            text = _prompt(record, None)
-            if text.startswith(_NOTE):
-                self._told(text)
+            self._told(_prompt(record, None))
 
     def _called(self, block: dict) -> None:
         given = block.get("input")
@@ -108,7 +120,8 @@ class Tasks:
         call, name = str(block.get("id")), str(block.get("name"))
         self._calls[call] = {"name": name, "input": given}
         if name == "ScheduleWakeup" and given.get("stop"):
-            self._woke()
+            for other in [c for c, n in self._open.items() if n == name]:
+                del self._open[other]
         elif name in _LAUNCHES or given.get("run_in_background"):
             self._open[call] = name
 
@@ -140,12 +153,11 @@ class Tasks:
                     self._call_of[result[key]] = call
         if name in _AGENTS and result.get("status") == "completed":
             self._open.pop(call, None)  # it ran in the foreground
-        if name == "Monitor" and (end := _expiry(record, result)) is not None:
+        if (end := _expiry(record, name, given)) is not None:
             self._expires[call] = end
 
     def _told(self, text: str) -> None:
         if not text.startswith(_NOTE):
-            self._woke()
             return
         # What follows is text of the task, which can hold any tag.
         head = text.split("<summary>")[0]
@@ -155,11 +167,6 @@ class Tasks:
 
     def _end(self, task: str) -> None:
         self._open.pop(self._call_of.get(task, ""), None)
-
-    def _woke(self) -> None:
-        """A new prompt came, or the wake-up was cancelled."""
-        for call in [c for c, name in self._open.items() if name == "ScheduleWakeup"]:
-            del self._open[call]
 
 
 def collect(records: Iterable[dict]) -> Tasks:
@@ -176,12 +183,13 @@ def read(worktree: Path) -> Tasks | None:
     leaves its tasks running.
     """
     try:
-        paths = list(transcripts_dir(worktree).glob("*.jsonl"))
+        folder = transcripts_dir(worktree)
+        if not any(folder.glob("*.jsonl")):
+            return None
+        paths = [*folder.glob("*.jsonl"), *folder.glob("*/subagents/**/*.jsonl")]
         paths.sort(key=lambda path: path.stat().st_mtime)
         for path in paths:
             path.open("rb").close()  # iter_records only warns
     except OSError:
-        return None
-    if not paths:
         return None
     return collect(record for path in paths for record in iter_records(path))

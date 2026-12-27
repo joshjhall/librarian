@@ -13,7 +13,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -62,7 +62,16 @@ class Done:
         return ""
 
 
-def call(argv: list[str], cwd: Path, timeout: float = CALL_TIMEOUT) -> Done:
+def _text(raw: bytes) -> str:
+    return raw.decode("utf-8", errors="replace")
+
+
+def call(
+    argv: list[str],
+    cwd: Path,
+    timeout: float = CALL_TIMEOUT,
+    decode: Callable[[bytes], str] = _text,
+) -> Done:
     # What lane.sh passes to lane.py is not for a golem that `refill` launches.
     env = {k: v for k, v in os.environ.items() if not k.startswith("LANE_")}
     try:
@@ -72,8 +81,6 @@ def call(argv: list[str], cwd: Path, timeout: float = CALL_TIMEOUT) -> Done:
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            text=True,
-            errors="replace",
             timeout=timeout,
             check=False,
         )
@@ -81,7 +88,7 @@ def call(argv: list[str], cwd: Path, timeout: float = CALL_TIMEOUT) -> Done:
         return Done(NOT_RUN, err=f"{Path(argv[0]).name} gave no answer in {timeout}s")
     except OSError as exc:
         return Done(NOT_RUN, err=f"cannot run {argv[0]}: {exc.strerror}")
-    return Done(done.returncode, done.stdout, done.stderr)
+    return Done(done.returncode, decode(done.stdout), _text(done.stderr))
 
 
 @dataclass(frozen=True)
@@ -119,7 +126,8 @@ class Env:
         return call(argv, self.root, timeout)
 
     def git(self, where: Path, *args: str) -> Done:
-        return call(["git", *args], where)
+        # fsdecode, so that a path in the answer still names its file.
+        return call(["git", *args], where, decode=os.fsdecode)
 
     def tmux_ls(self) -> Done:
         return call(["tmux", "ls"], self.root)

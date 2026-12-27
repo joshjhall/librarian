@@ -18,6 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import lane_asking
 import lane_forge as lf
 import lane_tasks
 import tracks_meta as tm
@@ -78,7 +79,12 @@ def ci_word(checks: dict | None, gate: str) -> str:
     neither does a green leg or a skipped gate. Without a gate every check has to pass.
     """
     if not gate:
-        return tl.ci_state(checks, "", "")
+        word = tl.ci_state(checks, "", "")
+        if word == "passing" and all(
+            node.get("conclusion") in _NOT_RUN for node in checks["nodes"]
+        ):
+            return "none"
+        return word
     if not checks or not checks["nodes"]:
         return "none"
     if checks["totalCount"] > len(checks["nodes"]):
@@ -145,6 +151,35 @@ def _hidden_changes(env: Env, top: Path) -> int:
     return count
 
 
+def _submodules(env: Env, top: Path) -> list[tuple[Path, str]]:
+    """Every submodule with a checkout, and the commit that is recorded for it."""
+    listed = env.git(top, "ls-files", "-s", "-z")
+    if listed.rc != 0:
+        raise LaneError(f"git failed ({listed.why})")
+    rows = (row.partition("\t") for row in listed.out.split("\0")[:-1])
+    links = [
+        (top / path, meta.split()[1]) for meta, _, path in rows if meta[:6] == "160000"
+    ]
+    return [(path, commit) for path, commit in links if (path / ".git").exists()]
+
+
+def _submodule_work(env: Env, top: Path) -> int:
+    """How many submodules hold work that the superproject's status cannot show.
+
+    Teardown deletes a submodule's repository, so a commit, also a detached one or
+    a stash, is lost when neither its remote nor the superproject has it.
+    """
+    count = 0
+    for path, commit in _submodules(env, top):
+        kept = ("--not", "--remotes", "--tags", commit)
+        own = env.git(path, "rev-list", "-1", "--all", "--reflog", *kept)
+        if own.rc != 0:
+            raise LaneError(f"git failed ({own.why})")
+        hidden = _hidden_changes(env, path) + _submodule_work(env, path)
+        count += bool(own.out.strip()) or bool(hidden)
+    return count
+
+
 def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
     path = env.worktree(issue)
     if not path.exists():
@@ -157,8 +192,9 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
         out.unknown.append(f"worktree: git does not read {path} as a worktree")
         return
     head = env.git(path, "rev-parse", "HEAD")
-    # Whatever git is configured to leave out: teardown deletes that work too.
-    show_all = ("--untracked-files=normal", "--ignore-submodules=none")
+    # Whatever status.* and submodule.* leave out. Files that an ignore rule names
+    # are only counted: every worktree has some, and teardown deletes them.
+    show_all = ("--untracked-files=normal", "--ignore-submodules=none", "--ignored")
     dirty = env.git(path, "status", "--porcelain", "-z", *show_all)
     if head.rc != 0 or dirty.rc != 0:
         failed: Done = head if head.rc != 0 else dirty
@@ -166,11 +202,15 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
         return
     out.facts["worktree_head"] = head.out.strip()
     try:
-        hidden = _hidden_changes(env, path)
+        hidden = _hidden_changes(env, path) + _submodule_work(env, path)
     except LaneError as exc:
         out.unknown.append(f"worktree: {exc}")
         return
-    out.facts["dirty"] = _changes(env, path, dirty.out) + hidden
+    rows = dirty.out.split("\0")
+    ignored = [row for row in rows if row.startswith("!! ")]
+    changed = "\0".join(row for row in rows if not row.startswith("!! "))
+    out.facts["dirty"] = _changes(env, path, changed) + hidden
+    out.facts["ignored"] = len(ignored)
     if out.facts["dirty"]:
         out.reasons.append("worktree-dirty")
     if pull and head.out.strip() != pull.head:
@@ -213,12 +253,23 @@ def _look(env: Env, issue: int) -> tuple[str, list[str]]:
     return ("idle" if tasks.ended else "working"), []
 
 
+def _outside_tmux(env: Env, issue: int, out: Verdict) -> None:
+    """A golem that somebody resumed by hand has no session, but it still writes."""
+    word = "none"
+    if env.worktree(issue).exists():
+        done = env.script("golem-transcript-liveness.sh", env.worktree(issue))
+        if done.rc == 0 and done.out.strip() in ("working", "background"):
+            word = done.out.strip()
+            out.reasons.append("golem-busy")
+    out.facts["session"] = word
+
+
 def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
     """Teardown kills the session, and a golem still has steps after its merge."""
     deadline = time.monotonic() + wait
     try:
         if issue not in live_golems(env):
-            out.facts["session"] = "none"
+            _outside_tmux(env, issue, out)
             return
         while True:
             word, running = _look(env, issue)
@@ -233,6 +284,9 @@ def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
         out.facts["tasks"] = one_line(",".join(running))
     if word != "idle":
         out.reasons.append("golem-busy")
+    elif question := lane_asking.pending(env.worktree(issue)):
+        out.facts["asks"] = one_line(question.text)
+        out.reasons.append("golem-asking")
 
 
 def _issues(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:

@@ -97,5 +97,11 @@ def last_question(records: Iterable[dict]) -> Asking | None:
     return Asking(key, question) if question else None
 
 
+def pending(worktree: Path) -> Asking | None:
+    """The question that the golem of ``worktree`` waits on, if any."""
+    newest = newest_transcript(worktree)
+    return read(newest) if newest else None
+
+
 def read(transcript: Path) -> Asking | None:
     return last_question(iter_records(transcript, tail_bytes=TAIL_BYTES))

@@ -30,10 +30,11 @@ Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown
 | Reason | Meaning |
 | --- | --- |
 | `pr-none`, `pr-open`, `pr-closed` | The newest PR from the golem's branch did not merge. PRs from forks do not count |
-| `worktree-dirty` | Uncommitted or untracked files, also in a file that `skip-worktree` or `assume-unchanged` hides from git |
+| `worktree-dirty` | Uncommitted or untracked files, also in a file that `skip-worktree` or `assume-unchanged` hides from git, or a commit or stash that only a submodule has |
 | `worktree-other-head` | The worktree is not at the merged commit, so it may hold unpushed work |
 | `local-branch-other-head` | The golem's local branch is not at the merged commit. Teardown deletes that branch |
 | `golem-busy` | Its session still works, or a task it started has not ended (`tasks=`). Run the command again later |
+| `golem-asking` | Its turn ended on a question (`asks=`). Relay it (`gate-brokering.md`); if it needs no answer, end the session |
 | `issue-open` | An issue of the batch is open (`tracks.sh check-closed`) |
 | `ci-failing`, `ci-pending`, `ci-none`, `ci-no-gate` | The full CI did not pass on the PR's head |
 | `branch-present` | The remote branch still exists. `scripts/prune-remote-branch.sh` removes it |
@@ -42,6 +43,9 @@ A worktree that is already gone is fine if the local branch is gone too, or is a
 merged commit. With tiered CI (`merge_gate_check` in `.claude/ci-tiering.yml`), only that check, from the PR's own
 run, proves the full CI, and checks outside it do not count. Otherwise every check
 must pass.
+
+`ignored=` counts the files and directories that an ignore rule names. They do not
+refuse, because every worktree has some, but **teardown deletes them**.
 
 `unknown=session: …` means that the session is alive but its transcript does not show
 that it finished, for example after an API error. A `golem-busy` that stays can be a
