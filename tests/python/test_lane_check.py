@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from lane_helpers import (
     Done,
@@ -32,6 +34,28 @@ def forge():
     found = FakeForge()
     found.pulls[7] = [pull()]
     return found
+
+
+ENDED = {"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}}
+
+
+@pytest.fixture(autouse=True)
+def projects(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "projects"))
+
+
+@pytest.fixture
+def transcript(env):
+    """Writes golem 7's transcript; at first it is one ended turn."""
+    folder = lc.lane_tasks.transcripts_dir(env.worktree(7))
+    folder.mkdir(parents=True)
+
+    def write(*records):
+        text = "".join(json.dumps(record) + "\n" for record in records)
+        (folder / "s.jsonl").write_text(text, encoding="utf-8")
+
+    write(ENDED)
+    return write
 
 
 def check(env, forge, **options):
@@ -117,7 +141,7 @@ def test_a_local_branch_with_unpushed_work_refuses_without_its_worktree(env, for
     assert (out.reasons, out.code) == (["local-branch-other-head"], 1)
 
 
-@pytest.mark.parametrize("command", ["HEAD", "status", "for-each-ref"])
+@pytest.mark.parametrize("command", ["HEAD", "status", "ls-files", "for-each-ref"])
 def test_a_failed_git_command_is_unknown(env, forge, monkeypatch, command):
     head = add_worktree(env.root, 7)
     forge.pulls[7] = [pull(head=head)]
@@ -207,12 +231,13 @@ def clock(monkeypatch):
         (Done(0, "working\n"), "working", ["golem-busy"]),
         (Done(0, "background\n"), "background", ["golem-busy"]),
         (Done(0, "idle\n"), "idle", []),
-        (Done(0, "errored\n"), "errored", []),
         # How most finished golems read.
-        (Done(2, "", f"x: {lc._TURN_ENDED} (Bash,Read) — y"), "turn-ended", []),
+        (Done(2, "", f"x: {lc._TURN_ENDED} (Bash,Read) — y"), "idle", []),
     ],
 )
-def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
+def test_a_golem_that_still_works_refuses(
+    env, forge, transcript, answer, word, reasons
+):
     env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
     env.answers["golem-transcript-liveness.sh"] = answer
     out = check(env, forge)
@@ -226,13 +251,16 @@ def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
         Done(1),
         Done(-1, "", "no answer"),
         Done(2, "", "no transcript dir for /w"),
-        # Started to outlive the turn, so the golem may be waiting for it.
-        Done(2, "", f"{lc._TURN_ENDED} (Monitor) — indeterminate"),
-        Done(2, "", f"{lc._TURN_ENDED} (Bash,Workflow) — indeterminate"),
+        # Stopped in the middle of something.
+        Done(0, "errored\n"),
+        Done(0, ""),
+        Done(0, "a new word\n"),
         Done(2, "", "stale 'working' transcript (1300s > 1200s)"),
     ],
 )
-def test_a_live_golem_whose_state_was_not_read_is_unknown(env, forge, answer):
+def test_a_live_golem_whose_state_was_not_read_is_unknown(
+    env, forge, transcript, answer
+):
     env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
     env.answers["golem-transcript-liveness.sh"] = answer
     out = check(env, forge)
@@ -240,12 +268,46 @@ def test_a_live_golem_whose_state_was_not_read_is_unknown(env, forge, answer):
     assert out.unknown[0].startswith("session: ")
 
 
+@pytest.mark.parametrize("said", [Done(0, "idle\n"), Done(2, "", lc._TURN_ENDED)])
+def test_a_golem_with_a_task_left_is_busy_whatever_its_last_turn_did(
+    env, forge, transcript, said
+):
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = said
+    launch = {"type": "tool_use", "id": "c1", "name": "Monitor", "input": {}}
+    transcript(
+        {
+            "type": "assistant",
+            "message": {"stop_reason": "tool_use", "content": [launch]},
+        },
+        ENDED,
+    )
+    out = check(env, forge)
+    assert (out.safe, out.reasons) == ("no", ["golem-busy"])
+    assert (out.facts["session"], out.facts["tasks"]) == ("background", "Monitor:c1")
+
+
+def test_a_golem_that_was_just_told_something_is_busy(env, forge, transcript):
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
+    transcript(ENDED, {"type": "user", "message": {"content": "one more thing"}})
+    assert check(env, forge).reasons == ["golem-busy"]
+
+
+def test_a_finished_golem_without_a_readable_transcript_is_unknown(env, forge):
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
+    assert check(env, forge).safe == "unknown"
+
+
 def test_the_words_of_the_liveness_script_are_still_its_words():
     script = lc.Env.scripts / "golem-transcript-liveness.sh"
     assert lc._TURN_ENDED in script.read_text(encoding="utf-8")
 
 
-def test_a_wait_lets_the_golem_finish_and_sees_what_it_did(env, forge, clock):
+def test_a_wait_lets_the_golem_finish_and_sees_what_it_did(
+    env, forge, clock, transcript
+):
     head = add_worktree(env.root, 7)
     forge.pulls[7] = [pull(head=head)]
     env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
@@ -260,7 +322,9 @@ def test_a_wait_lets_the_golem_finish_and_sees_what_it_did(env, forge, clock):
     assert check(env, forge, wait=30).reasons == ["worktree-dirty"]
 
 
-def test_an_issue_that_stays_open_does_not_use_up_the_golems_wait(env, forge, clock):
+def test_an_issue_that_stays_open_does_not_use_up_the_golems_wait(
+    env, forge, clock, transcript
+):
     def closing(*args):
         clock.now += int(args[-1])
         return still_open(7)
@@ -410,3 +474,25 @@ def test_numbers():
     for bad in ("", "0", "x", "1,,2"):
         with pytest.raises(ValueError):
             lc.numbers(bad)
+
+
+@pytest.mark.parametrize("flag", ["--skip-worktree", "--assume-unchanged"])
+def test_an_edit_that_an_index_flag_hides_is_dirty(env, forge, flag):
+    add_worktree(env.root, 7)
+    top = env.worktree(7)
+    (top / "a b.txt").write_text("text")
+    (top / "link").symlink_to("a")
+    git(top, "add", ".")
+    git(top, "commit", "-qm", "files")
+    forge.pulls[7] = [pull(head=git(top, "rev-parse", "HEAD"))]
+    git(top, "update-index", flag, "a b.txt", "link")
+    assert check(env, forge).safe == "yes", "the flag alone changes nothing"
+    (top / "a b.txt").write_text("edited")
+    out = check(env, forge)
+    assert (out.reasons, out.facts["dirty"]) == (["worktree-dirty"], 1)
+    (top / "link").unlink()
+    (top / "link").symlink_to("b")
+    assert check(env, forge).facts["dirty"] == 2
+    (top / "a b.txt").unlink()
+    (top / "link").unlink()
+    assert check(env, forge).facts["dirty"] == 0, "an absent file holds no work"

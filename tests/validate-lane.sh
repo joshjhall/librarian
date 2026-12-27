@@ -157,6 +157,20 @@ golem_turn() {
         "$2" >"$SANDBOX/projects/$slug/s.jsonl"
 }
 
+# golem_waits N — golem N armed a Monitor, was told of an event, and ended its turn.
+golem_waits() {
+    local slug
+    golem_turn "$1" end_turn
+    slug="$(cd "$REPO/.worktrees/issue-$1" && pwd -P | command tr '/.' '--')"
+    {
+        printf '%s\n' '{"type":"assistant","message":{"id":"a","stop_reason":"tool_use","content":[{"type":"tool_use","id":"c1","name":"Monitor","input":{}}]}}' \
+            '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]},"toolUseResult":{"taskId":"t1","persistent":true}}' \
+            '{"type":"user","message":{"content":"<task-notification>\n<task-id>t1</task-id>\n<summary>s</summary>\n</task-notification>"}}'
+        command cat "$SANDBOX/projects/$slug/s.jsonl"
+    } >"$SANDBOX/waiting.jsonl"
+    command mv "$SANDBOX/waiting.jsonl" "$SANDBOX/projects/$slug/s.jsonl"
+}
+
 # --- one lane, from its first dispatch to its last teardown ------------------
 
 test_a_lane_end_to_end() {
@@ -191,6 +205,10 @@ test_a_lane_end_to_end() {
     run_in "$REPO" "$LANE" check 1
     assert_equals "1" "$RC" "a golem that still works is not torn down ($OUT)"
     assert_contains "$OUT" "reasons=golem-busy" "and is named"
+    golem_waits 1
+    run_in "$REPO" "$LANE" check 1
+    assert_equals "1" "$RC" "nor is one whose Monitor still runs ($OUT)"
+    assert_contains "$OUT" "tasks=Monitor:t1" "and the task is named"
     golem_turn 1 end_turn
     run_in "$REPO" "$LANE" check 1
     assert_equals "0" "$RC" "a merged golem is safe ($OUT)"

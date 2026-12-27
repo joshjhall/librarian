@@ -13,23 +13,20 @@ copy of anything the golem did not push, so a wrong "safe" loses work.
 from __future__ import annotations
 
 import os
-import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import lane_forge as lf
+import lane_tasks
 import tracks_meta as tm
 import tracks_pulls as tl
 from lane_env import Done, Env, LaneError, live_golems, one_line
 
 # How golem-transcript-liveness.sh describes most finished golems: the turn called
-# Bash, which can leave work running. Its other exits 2 say that it saw no answer.
+# a tool that can leave work running. lane_tasks then says whether it did.
 _TURN_ENDED = "turn ended after a background-capable tool"
-_TOOLS = re.compile(re.escape(_TURN_ENDED) + r" \(([^)]*)\)")
-# These are started to outlive the turn, so after them the golem may still wait.
-_OUTLIVE = {"Monitor", "Workflow"}
 # A gate that did not run. GitHub counts these as passed.
 _NOT_RUN = {"SKIPPED", "NEUTRAL"}
 EXIT = {"yes": 0, "no": 1, "unknown": 3}
@@ -126,6 +123,28 @@ def _changes(env: Env, top: Path, status: str) -> int:
     return count
 
 
+def _hidden_changes(env: Env, top: Path) -> int:
+    """How many changed files `status` leaves out because of an index flag.
+
+    These are skip-worktree and assume-unchanged. An absent file holds no work.
+    """
+    listed = env.git(top, "ls-files", "-v", "-z")
+    if listed.rc != 0:
+        raise LaneError(f"git failed ({listed.why})")
+    count = 0
+    for row in listed.out.split("\0")[:-1]:
+        tag, path = row[0], row[2:]
+        if not (tag == "S" or tag.islower()) or not os.path.lexists(top / path):
+            continue
+        if os.path.islink(top / path):
+            count += not _same_link(env, top, path)
+            continue
+        want = env.git(top, "rev-parse", f":{path}")
+        have = env.git(top, "hash-object", "--", path)
+        count += want.rc != 0 or have.rc != 0 or want.out != have.out
+    return count
+
+
 def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
     path = env.worktree(issue)
     if not path.exists():
@@ -146,7 +165,12 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
         out.unknown.append(f"worktree: git failed ({failed.why})")
         return
     out.facts["worktree_head"] = head.out.strip()
-    out.facts["dirty"] = _changes(env, path, dirty.out)
+    try:
+        hidden = _hidden_changes(env, path)
+    except LaneError as exc:
+        out.unknown.append(f"worktree: {exc}")
+        return
+    out.facts["dirty"] = _changes(env, path, dirty.out) + hidden
     if out.facts["dirty"]:
         out.reasons.append("worktree-dirty")
     if pull and head.out.strip() != pull.head:
@@ -166,30 +190,48 @@ def _local_branch(env: Env, issue: int, pull: lf.Pull, out: Verdict) -> None:
         out.reasons.append("local-branch-other-head")
 
 
+def _look(env: Env, issue: int) -> tuple[str, list[str]]:
+    """What a live golem does, and the tasks it still has.
+
+    Only an ended turn with no task left is finished. An API error is not: the
+    golem stopped in the middle of something.
+    """
+    done = env.script("golem-transcript-liveness.sh", env.worktree(issue))
+    word = done.out.strip()
+    if done.rc == 0 and word in ("working", "background"):
+        return word, []
+    if done.rc == 0 and word != "idle":
+        raise LaneError(f"its last turn did not end normally ({one_line(word)})")
+    if done.rc != 0 and _TURN_ENDED not in done.err:
+        raise LaneError(done.why)
+    tasks = lane_tasks.read(env.worktree(issue))
+    if tasks is None:
+        raise LaneError("cannot read its transcripts")
+    if running := tasks.running(time.time()):
+        return "background", running
+    # A message or a notification came, and the golem has not answered yet.
+    return ("idle" if tasks.ended else "working"), []
+
+
 def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
     """Teardown kills the session, and a golem still has steps after its merge."""
     deadline = time.monotonic() + wait
     try:
-        live = issue in live_golems(env)
+        if issue not in live_golems(env):
+            out.facts["session"] = "none"
+            return
+        while True:
+            word, running = _look(env, issue)
+            if word == "idle" or time.monotonic() >= deadline:
+                break
+            time.sleep(POLL_SECONDS)
     except LaneError as exc:
         out.unknown.append(f"session: {exc}")
         return
-    if not live:
-        out.facts["session"] = "none"
-        return
-    while True:
-        done = env.script("golem-transcript-liveness.sh", env.worktree(issue))
-        busy = done.rc == 0 and done.out.strip() in ("working", "background")
-        if not busy or time.monotonic() >= deadline:
-            break
-        time.sleep(POLL_SECONDS)
-    if done.rc != 0:
-        tools = _TOOLS.search(done.err)
-        if not tools or _OUTLIVE & set(tools[1].split(",")):
-            out.unknown.append(f"session: {done.why}")
-            return
-    out.facts["session"] = done.out.strip() if done.rc == 0 else "turn-ended"
-    if busy:
+    out.facts["session"] = word
+    if running:
+        out.facts["tasks"] = one_line(",".join(running))
+    if word != "idle":
         out.reasons.append("golem-busy")
 
 

@@ -30,10 +30,10 @@ Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown
 | Reason | Meaning |
 | --- | --- |
 | `pr-none`, `pr-open`, `pr-closed` | The newest PR from the golem's branch did not merge. PRs from forks do not count |
-| `worktree-dirty` | Uncommitted or untracked files |
+| `worktree-dirty` | Uncommitted or untracked files, also in a file that `skip-worktree` or `assume-unchanged` hides from git |
 | `worktree-other-head` | The worktree is not at the merged commit, so it may hold unpushed work |
 | `local-branch-other-head` | The golem's local branch is not at the merged commit. Teardown deletes that branch |
-| `golem-busy` | Its session still works, so the steps after its merge are not finished. Run the command again later |
+| `golem-busy` | Its session still works, or a task it started has not ended (`tasks=`). Run the command again later |
 | `issue-open` | An issue of the batch is open (`tracks.sh check-closed`) |
 | `ci-failing`, `ci-pending`, `ci-none`, `ci-no-gate` | The full CI did not pass on the PR's head |
 | `branch-present` | The remote branch still exists. `scripts/prune-remote-branch.sh` removes it |
@@ -44,7 +44,9 @@ run, proves the full CI, and checks outside it do not count. Otherwise every che
 must pass.
 
 `unknown=session: …` means that the session is alive but its transcript does not show
-whether it works. Look at it (`golem-attach.sh N`), and end it once it has finished.
+that it finished, for example after an API error. A `golem-busy` that stays can be a
+task whose process died, because only its end is recorded. In both cases look at the
+session (`golem-attach.sh N`), and end it once it has finished.
 
 Options, also for `refill`:
 

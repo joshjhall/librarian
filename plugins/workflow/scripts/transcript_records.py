@@ -1,9 +1,9 @@
 """Read the JSON records of a Claude Code transcript (JSONL).
 
 The one reader behind token_attribute_engine.py, delegation-adoption.py,
-measure-spawn-prefix.py and lane_asking.py. The first three used to carry their
-own copies, and the copies drifted: one tolerated undecodable bytes and two
-crashed on them (#1575).
+measure-spawn-prefix.py, lane_asking.py and lane_tasks.py. The first three used
+to carry their own copies, and the copies drifted: one tolerated undecodable
+bytes and two crashed on them (#1575).
 """
 
 from __future__ import annotations
