@@ -185,8 +185,9 @@ def check_schema_version(data: dict[str, object], path: Path) -> None:
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise ConfigError(f"{path}: schema_version must be {SCHEMA_VERSION}")
     if version > SCHEMA_VERSION:
+        # Not echoed: formatting a huge hex integer raises ValueError.
         raise ConfigError(
-            f"{path}: schema_version {version} was written for a newer librarian"
+            f"{path}: schema_version was written for a newer librarian"
             f" (this one reads {SCHEMA_VERSION}); update the plugin"
         )
 

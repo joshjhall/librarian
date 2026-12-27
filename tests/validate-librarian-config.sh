@@ -340,13 +340,20 @@ test_unusual_env() {
     expect "a non-UTF-8 value round-trips" 0 "a"$'\377'"b" get worktree.dir
 }
 
-# Each refused range at both ends, and the nearest characters that are allowed.
+# Every refused character, since bash lists them one by one, and the nearest
+# characters that are allowed.
 test_hidden_characters() {
-    local c
+    local c n=128 c1=""
     fresh
-    for c in '\0302\0200' '\0302\0233' '\0302\0237' '\0330\0234' \
-        '\0342\0200\0216' '\0342\0200\0217' '\0342\0200\0250' '\0342\0200\0256' \
-        '\0342\0201\0246' '\0342\0201\0251'; do
+    while [ "$n" -le 159 ]; do
+        c1="$c1 $(command printf '\\0302\\0%o' "$n")"
+        n=$((n + 1))
+    done
+    assert_contains "$c1" '\0302\0237' "the C1 list was built"
+    for c in $c1 '\0330\0234' '\0342\0200\0216' '\0342\0200\0217' \
+        '\0342\0200\0250' '\0342\0200\0251' '\0342\0200\0252' '\0342\0200\0253' \
+        '\0342\0200\0254' '\0342\0200\0255' '\0342\0200\0256' \
+        '\0342\0201\0246' '\0342\0201\0247' '\0342\0201\0250' '\0342\0201\0251'; do
         bad "hidden character $c" "control character" "[golem]\nmodel = \"a${c}b\"\n"
     done
     for c in '\0302\0240' '\0330\0233' '\0342\0200\0215' '\0342\0200\0220' \

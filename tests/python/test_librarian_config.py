@@ -153,6 +153,7 @@ def test_read_layer(write):
         ('[t]\n"\\u001b[2J" = 1\n', r"unknown key: t\.\?\[2J"),
         ("[t\n", "malformed TOML"),
         ("x = " + "[" * 100_000, "malformed TOML"),
+        ("[t]\ni = 0x" + "f" * 5000, "from 1 to 4"),
     ],
 )
 def test_read_layer_refuses(write, body, message):
@@ -168,6 +169,8 @@ def test_read_layer_refuses(write, body, message):
         (True, "must be 1"),
         ("1", "must be 1"),
         (2, "newer"),
+        # Too long for str(), and tomllib reads it as hex.
+        pytest.param(16**5000, "newer", id="huge"),
     ],
 )
 def test_schema_version_refuses(tmp_path, version, message):

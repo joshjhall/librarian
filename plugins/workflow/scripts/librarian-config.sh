@@ -237,7 +237,7 @@ check_schema_version() { # KIND VAL FILE
     [ "$1" = int ] && [ "${2#-}" = "$2" ] && [ "$2" != 0 ] ||
         die_config "$3: schema_version must be $SCHEMA_VERSION"
     if [ "${#2}" -gt 9 ] || [ "$2" -gt "$SCHEMA_VERSION" ]; then
-        die_config "$3: schema_version $2 was written for a newer librarian (this one reads $SCHEMA_VERSION); update the plugin"
+        die_config "$3: schema_version was written for a newer librarian (this one reads $SCHEMA_VERSION); update the plugin"
     fi
 }
 
