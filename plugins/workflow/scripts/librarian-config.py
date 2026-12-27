@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""librarian-config: read one setting from env, repo, system or default (#1384).
+
+Primary implementation; ``librarian-config.sh`` execs it on python3 >= 3.11 and
+is otherwise a bash fallback over a strict TOML subset. The contract (locations,
+precedence, exit codes, subset) is in ``docs/librarian-config.md``; parity is
+pinned by ``tests/validate-librarian-config.sh``.
+
+Exit codes: 0 value printed, 2 usage error or no such key, 3 unset with no
+default, 4 config unusable. 1 is never deliberate, so a crash is not an answer.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+if sys.version_info < (3, 11):  # noqa: UP036  # run by hand on an older python3
+    sys.stderr.write(
+        "librarian-config: needs python3 >= 3.11; run librarian-config.sh instead\n"
+    )
+    sys.exit(4)
+
+import tomllib
+
+SCHEMA_VERSION = 1
+FILE_NAME = "librarian.toml"
+REGISTRY = Path(__file__).resolve().parent / "librarian-config.keys.tsv"
+USAGE = """Usage: librarian-config <get KEY|list>
+  get KEY   print the key's value (a list prints one item per line)
+  list      print key<TAB>value<TAB>source for every key"""
+
+Value = str | list[str]
+
+
+class ConfigError(Exception):
+    """The configuration cannot be trusted (exit 4)."""
+
+
+class UsageError(Exception):
+    """The command line is wrong (exit 2)."""
+
+
+@dataclass(frozen=True)
+class Key:
+    """One row of the registry."""
+
+    name: str
+    type: str
+    scope: str
+    env: str
+    default: str
+
+
+def load_registry(path: Path = REGISTRY) -> dict[str, Key]:
+    """Read the key registry; a missing or misshapen one is a ConfigError."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{path}: cannot read the key registry: {exc}") from exc
+    keys: dict[str, Key] = {}
+    for line in text.split("\n"):
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 6 or not all(fields):
+            raise ConfigError(f"{path}: malformed registry row: {line}")
+        keys[fields[0]] = Key(*fields[:5])
+    if not keys:
+        raise ConfigError(f"{path}: the key registry is empty")
+    return keys
+
+
+def printable(text: str) -> str:
+    """Replace control characters, so a hostile key name cannot drive the terminal."""
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def has_control(text: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in text)
+
+
+def split_items(text: str) -> list[str]:
+    """Split an env or registry list the way an unquoted shell expansion does."""
+    return [item for item in re.split(r"[ \t\n]+", text) if item]
+
+
+def check_text(text: str, where: str) -> str:
+    if not text:
+        raise ConfigError(f"{where}: is empty; remove it to use the default")
+    if has_control(text):
+        raise ConfigError(f"{where}: contains a control character")
+    return text
+
+
+def check_int(number: int, key: Key, where: str) -> str:
+    low, high = key.type.removeprefix("int:").split("-")
+    if not int(low) <= number <= int(high):
+        raise ConfigError(f"{where}: must be an integer from {low} to {high}")
+    return str(number)
+
+
+def from_toml(raw: object, key: Key, where: str) -> Value:
+    """Check a parsed TOML value against the key's type."""
+    if key.type == "string":
+        if not isinstance(raw, str):
+            raise ConfigError(f"{where}: must be a string")
+        return check_text(raw, where)
+    if key.type == "list":
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+            raise ConfigError(f"{where}: must be an array of strings")
+        return [check_text(item, f"{where}: item") for item in raw]
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        raise ConfigError(f"{where}: must be an integer")
+    return check_int(raw, key, where)
+
+
+def from_text(raw: str, key: Key, where: str) -> Value:
+    """Check a value that arrives as text: an env var or a registry default."""
+    if key.type == "string":
+        return check_text(raw, where)
+    if key.type == "list":
+        return [check_text(item, f"{where}: item") for item in split_items(raw)]
+    if not re.fullmatch(r"0|-?[1-9][0-9]{0,8}", raw):
+        raise ConfigError(f"{where}: must be an integer")
+    return check_int(int(raw), key, where)
+
+
+def exists(path: Path) -> bool:
+    """Whether anything is at path, dangling symlinks included.
+
+    Only "no such file" means absent. A permission error must not, or a config
+    behind an unsearchable directory would read as all defaults.
+    """
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise ConfigError(
+            f"{path}: cannot tell whether it exists: {exc.strerror}"
+        ) from exc
+    return True
+
+
+def find_repo_root(start: Path) -> Path | None:
+    """The nearest directory at or above start holding a .git, or None."""
+    for directory in (start, *start.parents):
+        if exists(directory / ".git"):
+            return directory
+    return None
+
+
+def parse_file(path: Path) -> dict[str, object]:
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ConfigError(f"{path}: is not a regular file")
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot read: {exc.strerror}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise ConfigError(f"{path}: malformed TOML: {printable(str(exc))}") from exc
+
+
+def check_schema_version(data: dict[str, object], path: Path) -> None:
+    version = data.get("schema_version")
+    if version is None:
+        raise ConfigError(
+            f"{path}: schema_version is missing;"
+            f" add `schema_version = {SCHEMA_VERSION}`"
+        )
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise ConfigError(f"{path}: schema_version must be {SCHEMA_VERSION}")
+    if version > SCHEMA_VERSION:
+        raise ConfigError(
+            f"{path}: schema_version {version} was written for a newer librarian"
+            f" (this one reads {SCHEMA_VERSION}); update the plugin"
+        )
+
+
+def read_layer(path: Path, layer: str, registry: Mapping[str, Key]) -> dict[str, Value]:
+    """Read and fully validate one file. An absent file is an empty layer."""
+    if not exists(path):
+        return {}
+    data = parse_file(path)
+    check_schema_version(data, path)
+    tables = {name.split(".")[0] for name in registry}
+    values: dict[str, Value] = {}
+    for table, body in data.items():
+        if table == "schema_version":
+            continue
+        if table not in tables:
+            raise ConfigError(f"{path}: unknown key or table: {printable(table)}")
+        if not isinstance(body, dict):
+            raise ConfigError(f"{path}: {table} must be a table")
+        for name, raw in body.items():
+            full = f"{table}.{name}"
+            key = registry.get(full)
+            if key is None:
+                raise ConfigError(f"{path}: unknown key: {printable(full)}")
+            if key.scope not in ("both", layer):
+                raise ConfigError(
+                    f"{path}: {full} belongs in the {key.scope}-level file"
+                )
+            values[full] = from_toml(raw, key, f"{path}: {full}")
+    return values
+
+
+def system_file(env: Mapping[str, str]) -> Path:
+    if env.get("CLAUDE_CONFIG_DIR"):
+        return Path(env["CLAUDE_CONFIG_DIR"]) / FILE_NAME
+    if env.get("HOME"):
+        return Path(env["HOME"]) / ".claude" / FILE_NAME
+    raise ConfigError(
+        "cannot locate the system-level file: CLAUDE_CONFIG_DIR and HOME are unset"
+    )
+
+
+def same_file(one: Path, other: Path) -> bool:
+    try:
+        return one.samefile(other)
+    except OSError:
+        return False
+
+
+def load_layers(
+    env: Mapping[str, str], cwd: Path, registry: Mapping[str, Key]
+) -> list[tuple[str, dict[str, Value]]]:
+    """Both file layers, highest precedence first."""
+    system_path = system_file(env)
+    system = read_layer(system_path, "system", registry)
+    repo: dict[str, Value] = {}
+    root = find_repo_root(cwd)
+    if root is not None:
+        hidden = root / f".{FILE_NAME}"
+        if exists(hidden):
+            raise ConfigError(f"{hidden}: is not read; rename it to {FILE_NAME}")
+        # A config dir that is itself a repo has one file, not two.
+        if not same_file(root / FILE_NAME, system_path):
+            repo = read_layer(root / FILE_NAME, "repo", registry)
+    return [("repo", repo), ("system", system)]
+
+
+def resolve(
+    key: Key, env: Mapping[str, str], layers: list[tuple[str, dict[str, Value]]]
+) -> tuple[Value | None, str]:
+    """The key's value and where it came from: env > repo > system > default."""
+    raw = env.get(key.env)
+    if raw:  # an empty variable is unset, as in config.sh's `:=`
+        return from_text(raw, key, f"environment: {key.env}"), "env"
+    for source, values in layers:
+        if key.name in values:
+            return values[key.name], source
+    if key.default == "-":
+        return None, "unset"
+    return from_text(key.default, key, f"registry default of {key.name}"), "default"
+
+
+def render(value: Value | None) -> str:
+    """One-line form for `list`: a list as a TOML array, an unset key as `-`."""
+    if value is None:
+        return "-"
+    if isinstance(value, str):
+        return value
+    quoted = (item.replace("\\", "\\\\").replace('"', '\\"') for item in value)
+    return "[" + ", ".join(f'"{item}"' for item in quoted) + "]"
+
+
+def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> tuple[int, str]:
+    """Return the exit code and stdout for one command line."""
+    registry = load_registry()
+    if argv == ["list"]:
+        layers = load_layers(env, cwd, registry)
+        rows = []
+        for key in registry.values():
+            value, source = resolve(key, env, layers)
+            rows.append(f"{key.name}\t{render(value)}\t{source}\n")
+        return 0, "".join(rows)
+    if len(argv) != 2 or argv[0] != "get":
+        raise UsageError("expected `get KEY` or `list`")
+    if argv[1] not in registry:
+        raise UsageError(f"no such key: {printable(argv[1])}")
+    value, _ = resolve(registry[argv[1]], env, load_layers(env, cwd, registry))
+    if value is None:
+        return 3, ""
+    items = [value] if isinstance(value, str) else value
+    return 0, "".join(f"{item}\n" for item in items)
+
+
+def main() -> int:
+    # Bytes in, bytes out: a non-UTF-8 path in the environment must round-trip.
+    env = {
+        name.decode("utf-8", "surrogateescape"): value.decode(
+            "utf-8", "surrogateescape"
+        )
+        for name, value in os.environb.items()
+    }
+    try:
+        try:
+            cwd = Path.cwd()
+        except OSError as exc:
+            raise ConfigError(
+                f"cannot read the current directory: {exc.strerror}"
+            ) from exc
+        code, out = run(sys.argv[1:], env, cwd)
+    except UsageError as exc:
+        code, out, err = 2, "", f"{exc}\n{USAGE}"
+    except ConfigError as exc:
+        code, out, err = 4, "", str(exc)
+    else:
+        err = ""
+    if err:
+        sys.stderr.buffer.write(
+            f"librarian-config: {err}\n".encode("utf-8", "backslashreplace")
+        )
+    sys.stdout.buffer.write(out.encode("utf-8", "surrogateescape"))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -39,6 +39,7 @@ run_stage "review dimension engagement measurement" bash "$SCRIPT_DIR/validate-r
 run_stage "review routing decision" bash "$SCRIPT_DIR/validate-review-route.sh"
 run_stage "review scratch dir per run" bash "$SCRIPT_DIR/validate-review-scratch.sh"
 run_stage "autonomy-resolver decision table + parity" bash "$SCRIPT_DIR/validate-autonomy-resolve.sh"
+run_stage "librarian.toml loader: precedence, fail-loud, parity" bash "$SCRIPT_DIR/validate-librarian-config.sh"
 run_stage "ephemeral-port allocation + retry" bash "$SCRIPT_DIR/validate-free-port.sh"
 # The ORDERING of a status-label transition (#636/#921): add first, remove only
 # on success, so a failed add can never strip the existing label and leave an
