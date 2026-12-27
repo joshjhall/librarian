@@ -105,6 +105,25 @@ test_foreign_prev_result_is_refused_on_a_zero_cycle() {
     assert_contains "$err" "has issue 999" "the message names the foreign issue"
 }
 
+test_every_prev_result_refusal_offers_a_way_out() {
+    # Rerunning the CURRENT cycle never rewrites an earlier attempt's file, so
+    # that advice loops. Every refusal of a --prev-result must instead say to
+    # leave it out, and to keep --prev-delta-lines (C3 needs it).
+    local cur bad
+    cur="$(stamped wayout-cur 2 1150 "")"
+    command printf 'not json\n' >"$FIXTURES/prov-wayout-garbage.json"
+    for bad in "$FIXTURES/prov-wayout-absent.json" "$FIXTURES/prov-wayout-garbage.json" \
+        "$(stamped wayout-issue 1 999 "")" "$(stamped wayout-noissue 1 null "")" \
+        "$(stamped wayout-run 1 1150 "" '"0123456789abcdef"')" "$(stamped wayout-norun 1 1150 "" null)"; do
+        refused "--prev-result ${bad##*/}" --cycle 2 --max-cycles 5 --issue 1150 --run "$T_RUN" \
+            --result "$cur" --prev-result "$bad" --delta-lines 40 --prev-delta-lines 40
+        assert_contains "$REFUSED_ERR" "leave out this --prev-result but keep --prev-delta-lines" \
+            "${bad##*/}: the message offers a way out"
+        assert_not_contains "$REFUSED_ERR" "rerun the cycle" "${bad##*/}: it does not advise a rerun"
+        assert_not_contains "$REFUSED_ERR" "re-run the harness" "${bad##*/}: nor a harness re-run"
+    done
+}
+
 test_foreign_prev_result_is_refused_among_valid_ones() {
     # The bad file is the SECOND --prev-result: every occurrence is checked,
     # not only the first.
@@ -320,8 +339,8 @@ test_unusable_prev_result_is_refused_on_a_zero_cycle() {
     command printf '[1,2]\n' >"$FIXTURES/prov-array.json"
     refused "a missing --prev-result" --cycle 2 --max-cycles 5 --issue 1150 --run "$T_RUN" \
         --result "$cur" --prev-result "$FIXTURES/prov-does-not-exist.json" --delta-lines 40
-    assert_contains "$REFUSED_ERR" "cannot read result file" "a missing --prev-result names the read failure"
-    assert_contains "$REFUSED_ERR" "rerun the cycle" "and says to rerun the cycle (#1314)"
+    assert_contains "$REFUSED_ERR" "cannot read prior-cycle result" "a missing --prev-result names the read failure"
+    assert_contains "$REFUSED_ERR" "leave out this --prev-result" "and says to leave the file out (#1314)"
     refused "an invalid-JSON --prev-result" --cycle 2 --max-cycles 5 --issue 1150 --run "$T_RUN" \
         --result "$cur" --prev-result "$FIXTURES/prov-invalid.json" --delta-lines 40
     assert_contains "$REFUSED_ERR" "is not valid JSON" "an invalid --prev-result names the parse failure"

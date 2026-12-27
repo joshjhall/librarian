@@ -279,6 +279,11 @@ die() {
 # $_resave is the one way out of an unusable file. It must never suggest writing
 # the file: a golem cannot author its own review verdict (#1314).
 _resave="save it with review-result.sh, and if that fails rerun the cycle"
+# An earlier cycle's file needs its own way out: rerunning THIS cycle never
+# rewrites it, so $_resave would send the caller round forever. Leaving it out is
+# safe, since repeats then count as novel and the loop continues. Dropping
+# --prev-delta-lines too would disarm C3-narrow-zero and allow an early stop.
+_resave_prev="save that attempt again with review-result.sh and its own --attempt, and if that fails or the refusal repeats, leave out this --prev-result but keep --prev-delta-lines"
 
 # refuse <message> — a PROVENANCE refusal (#1150, #1157): this run cannot vouch
 # for its input, so NO verdict is safe. Exit 2 like die, but lead stderr with
@@ -454,11 +459,22 @@ read_findings() {
 # cycle). The `type == "object"` guard turns a non-object into a refusal
 # message instead of a bare jq crash, as in no_review_signal.
 check_provenance() {
+    if [ "$2" = "result" ]; then
+        _prov_what="result file"
+        _prov_fix="$_resave"
+        _prov_fix_issue="re-run the harness with issue: { number: $issue }"
+        _prov_fix_run="re-run the harness with run: \"$run\""
+    else
+        _prov_what="prior-cycle result"
+        _prov_fix="$_resave_prev"
+        _prov_fix_issue="$_resave_prev"
+        _prov_fix_run="$_resave_prev"
+    fi
     if [ ! -r "$1" ]; then
-        refuse "review-convergence: cannot read result file '$1' — $_resave"
+        refuse "review-convergence: cannot read $_prov_what '$1' — $_prov_fix"
     fi
     if ! command jq empty "$1" >/dev/null 2>&1; then
-        refuse "review-convergence: result file '$1' is not valid JSON — $_resave"
+        refuse "review-convergence: $_prov_what '$1' is not valid JSON — $_prov_fix"
     fi
     # `tojson` renders a missing field as `null` and a string as `"7"`, so
     # neither can masquerade as the number 7 in the string comparisons below.
@@ -468,27 +484,22 @@ check_provenance() {
     if [ "$2" = "result" ] && [ "$_prov_cycle" != "null" ] && [ "$_prov_cycle" != "$cycle" ]; then
         refuse "review-convergence: result file '$1' is for cycle $_prov_cycle, not --cycle $cycle — a stale or foreign result file. If --cycle is right, saving it again changes nothing: rerun the cycle with cycle $cycle in the harness args (#1150)"
     fi
-    if [ "$2" = "result" ]; then
-        _prov_what="result file"
-    else
-        _prov_what="prior-cycle result"
-    fi
     if [ "$_prov_issue" != "$issue" ]; then
         # A null stamp is not a stale file: the harness that wrote it had no
         # usable args.issue, so saving it again returns the same null. Say so,
         # or the operator re-saves forever.
         if [ "$_prov_issue" = "null" ]; then
-            refuse "review-convergence: $_prov_what '$1' has issue null, not --issue $issue — it carries no issue stamp: either a pre-#1150 or foreign file, or the harness ran without args.issue.number; re-run the harness with issue: { number: $issue } (#1150)"
+            refuse "review-convergence: $_prov_what '$1' has issue null, not --issue $issue — it carries no issue stamp: either a pre-#1150 or foreign file, or the harness ran without args.issue.number; $_prov_fix_issue (#1150)"
         fi
-        refuse "review-convergence: $_prov_what '$1' has issue $_prov_issue, not --issue $issue — a stale or foreign result file; $_resave (#1150)"
+        refuse "review-convergence: $_prov_what '$1' has issue $_prov_issue, not --issue $issue — a stale or foreign result file; $_prov_fix (#1150)"
     fi
     # `tojson` quotes a string, so the run compares as `"<id>"`: a numeric or
     # null `.run` can never equal it by spelling.
     if [ "$_prov_run" != "\"$run\"" ]; then
         if [ "$_prov_run" = "null" ]; then
-            refuse "review-convergence: $_prov_what '$1' has run null, not --run $run — it carries no run stamp: either a pre-#1157 or foreign file, or the harness ran without a valid args.run; re-run the harness with run: \"$run\" (#1157)"
+            refuse "review-convergence: $_prov_what '$1' has run null, not --run $run — it carries no run stamp: either a pre-#1157 or foreign file, or the harness ran without a valid args.run; $_prov_fix_run (#1157)"
         fi
-        refuse "review-convergence: $_prov_what '$1' has run $_prov_run, not --run $run — written by a different review run of this issue (a re-run, or a re-attempt reusing the filename); $_resave (#1157)"
+        refuse "review-convergence: $_prov_what '$1' has run $_prov_run, not --run $run — written by a different review run of this issue (a re-run, or a re-attempt reusing the filename); $_prov_fix (#1157)"
     fi
 }
 
