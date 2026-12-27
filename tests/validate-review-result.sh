@@ -254,6 +254,59 @@ test_an_earlier_attempts_run_is_refused() {
     refused "attempt2.head' is missing" "an attempt with no .head"
 }
 
+# boundary_runs <label> <cmd...> — with attempt 1's .head at a known second, <cmd>
+# saves a run that started within that second and refuses one from just before it.
+boundary_runs() {
+    local label="$1"
+    shift
+    fresh
+    # 1577836800 is this UTC time as an epoch, so no `stat` is needed to know it.
+    command env TZ=UTC touch -t 202001010000 "$D/attempt1.head"
+    host_run wf_same '.startTime = 1577836800 * 1000 + 500'
+    sb "$@" "$RR" save --issue 7 --attempt 1 --transcript-dir "$T"
+    assert_exit 0 "$RC" "$label: a run started in the same second as the .head is saved"
+    assert_equals "$D/attempt1.json" "$(val result)" "$label: and its file is named"
+    host_run wf_before '.startTime = 1577836800 * 1000 - 1'
+    sb "$@" "$RR" save --issue 7 --attempt 1 --transcript-dir "$T"
+    refused "started before attempt 1 did" "$label: a run started 1 ms before that second"
+}
+
+test_the_start_time_boundary_is_the_heads_second() {
+    boundary_runs "host stat" env
+}
+
+# Linux always takes the GNU arm, so stubs stand in for the others. -uBASH_ENV
+# stops a profile from restoring PATH, and each stub logs its calls to prove it ran.
+test_the_bsd_stat_arm_and_an_unreadable_mtime() {
+    local bsd="$SANDBOX/bsd-stat" none="$SANDBOX/no-stat" log="$SANDBOX/stat.log" real
+    real="$(command -v stat)"
+    command mkdir -p "$bsd" "$none"
+    # BSD stat: no -c, and `-f %m FILE` prints the mtime.
+    command cat >"$bsd/stat" <<EOF
+#!/bin/sh
+echo "\$1 \$2" >>'$log'
+[ "\$1 \$2" = "-f %m" ] && [ "\$#" -eq 3 ] || { echo "stat: illegal option" >&2; exit 1; }
+'$real' -c %Y "\$3" 2>/dev/null || '$real' -f %m "\$3"
+EOF
+    command cat >"$none/stat" <<EOF
+#!/bin/sh
+echo "\$1 \$2" >>'$log'
+exit 1
+EOF
+    command chmod +x "$bsd/stat" "$none/stat"
+
+    : >"$log"
+    boundary_runs "BSD stat" env -uBASH_ENV PATH="$bsd:$PATH"
+    assert_equals "-c %Y,-f %m,-c %Y,-f %m," "$(command tr '\n' ',' <"$log")" "both runs reached the BSD arm"
+
+    : >"$log"
+    fresh
+    host_run wf_nostat
+    sb env -uBASH_ENV PATH="$none:$PATH" "$RR" save --issue 7 --attempt 1 --transcript-dir "$T"
+    refused "cannot read the modification time of '$D/attempt1.head'" "a stat that fails both ways"
+    assert_equals "-c %Y,-f %m," "$(command tr '\n' ',' <"$log")" "both arms were tried"
+}
+
 test_a_run_without_reviewers_is_refused() {
     fresh
     host_run wf_empty
@@ -376,6 +429,8 @@ run_test test_an_unengaged_dimension_is_folded_in "an unengaged dimension is fol
 run_test test_unusable_records_are_refused "unusable run records are refused"
 run_test test_a_failed_save_removes_the_old_file "a failed save removes the old file"
 run_test test_an_earlier_attempts_run_is_refused "an earlier attempt's run is refused"
+run_test test_the_start_time_boundary_is_the_heads_second "a run in the .head's own second is accepted"
+run_test test_the_bsd_stat_arm_and_an_unreadable_mtime "the BSD stat arm works, and an unreadable mtime is refused"
 run_test test_a_run_without_reviewers_is_refused "a run without reviewers is refused"
 run_test test_a_failed_write_is_not_a_clean_cycle "a failed write is not a clean cycle"
 run_test test_a_failed_measurement_is_not_saved "a failed measurement is not saved"
