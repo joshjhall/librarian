@@ -127,6 +127,25 @@ branch.prefix${TAB}issue/${TAB}repo
 branch.base_ref${TAB}origin/dev${TAB}env" list
 }
 
+# A partial table would read as a complete one.
+test_list_command_refuses() {
+    local rt
+    fresh
+    toml "$REPO" '[golem]\nlvl = 2\n'
+    for rt in $RUNTIMES; do
+        load "$rt" list
+        assert_exit 4 "$RC" "$rt: list with a bad file"
+        assert_equals "" "$OUT" "$rt: list with a bad file prints no rows"
+    done
+    command rm "$REPO"
+    ENVS=("HOME=$H" "GOLEM_LEVEL=high") # a key in the middle of the registry
+    for rt in $RUNTIMES; do
+        load "$rt" list
+        assert_exit 4 "$RC" "$rt: list with a bad env value"
+        assert_equals "" "$OUT" "$rt: list with a bad env value prints no rows"
+    done
+}
+
 test_lists() {
     fresh
     toml "$SYS" '[worktree]\nlocal_files = ["a b", "*",]  # trailing comma\n'
@@ -134,6 +153,8 @@ test_lists() {
 *" get worktree.local_files
     toml "$SYS" '[worktree]\nlocal_files = []\n'
     expect "an empty list is set, not defaulted" 0 "" get worktree.local_files
+    load bash list
+    assert_contains "$OUT" "worktree.local_files${TAB}[]${TAB}system" "bash: list prints an empty list as []"
     ENVS=("HOME=$H" "GOLEM_WORKTREE_LOCAL_FILES= x  * ")
     expect "env splits on whitespace without globbing" 0 "x
 *" get worktree.local_files
@@ -148,6 +169,8 @@ test_subset_spellings() {
     expect "a literal string keeps its backslash" 0 "C:\\x" get golem.model
     toml "$REPO" '[golem]\nmodel = "é"\n'
     expect "UTF-8 value" 0 "é" get golem.model
+    toml "$REPO" '[golem]\nmodel = "\0364\0217\0277\0277"\n'
+    expect "U+10FFFF, the last code point" 0 $'\364\217\277\277' get golem.model
 }
 
 test_config_dir() {
@@ -242,6 +265,11 @@ test_malformed() {
     bad "NUL byte" "librarian.toml" '[golem]\nmodel = "a\0000b"\n'
     bad "escape byte in a comment" "librarian.toml" '# \0033[2J\n'
     bad "invalid UTF-8" "librarian.toml" '# \0377\n'
+    # glibc's iconv accepts all four of these.
+    bad "above U+10FFFF" "librarian.toml" '# \0364\0220\0200\0200\n'
+    bad "above U+10FFFF, last pair" "librarian.toml" '# \0364\0277\0200\0200\n'
+    bad "lead byte F5" "librarian.toml" '# \0365\0200\0200\0200\n'
+    bad "five-byte sequence" "librarian.toml" '# \0370\0210\0200\0200\0200\n'
 }
 
 test_schema_version() {
@@ -332,6 +360,41 @@ test_outside_the_subset() {
     outside "multi-line array" "$SYS" '[worktree]\nlocal_files = [\n  "a",\n]\n' "a" worktree.local_files
 }
 
+# The route base macOS takes: nothing forced, and a python3 too old to use.
+test_falls_back_without_python() {
+    local stub="$WORK/stub"
+    fresh
+    command mkdir "$stub"
+    command printf '#!/bin/sh\nexit 1\n' >"$stub/python3"
+    command chmod +x "$stub/python3"
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    ENVS=("HOME=$H" "PATH=$stub:$PATH")
+    load python get golem.level
+    assert_exit 0 "$RC" "an old python3 falls back to bash"
+    assert_equals "2" "$OUT" "the fallback reads the file"
+}
+
+# registry_refused LABEL TEXT — both runtimes, on a copy with this registry.
+registry_refused() {
+    command printf '%b' "$2" >"$WORK/broken/librarian-config.keys.tsv"
+    refuses "$1" "registry"
+}
+
+test_broken_registry() {
+    local LOADER="$WORK/broken/librarian-config.sh" row='a.b\tstring\tboth\tE'
+    fresh
+    command mkdir "$WORK/broken"
+    command cp "$SCRIPTS/librarian-config.sh" "$SCRIPTS/librarian-config.py" "$WORK/broken/"
+    refuses "missing registry" "cannot read the key registry"
+    registry_refused "empty" ''
+    registry_refused "only a comment" '# x\n'
+    registry_refused "short row" "$row\t-\n"
+    registry_refused "extra column" "$row\t-\td\textra\n"
+    registry_refused "empty column" "a.b\t\tboth\tE\t-\td\n"
+    registry_refused "empty column hidden by an extra one" "a.b\t\tboth\tE\t-\td\te\n"
+    registry_refused "empty last column" "$row\t-\t\n"
+}
+
 # --- one source of truth --------------------------------------------------------
 
 # rows — the registry as `key|type|scope|env|default`.
@@ -362,6 +425,7 @@ test_defaults_match_config_sh() {
 run_test test_defaults "defaults, and exit 3 for a key without one"
 run_test test_precedence "env > repo > system > default"
 run_test test_list_command "list prints key, value and source"
+run_test test_list_command_refuses "list prints no rows from a bad config"
 run_test test_lists "list values"
 run_test test_subset_spellings "every spelling in the bash subset"
 run_test test_config_dir "system file location"
@@ -375,6 +439,8 @@ run_test test_unknown_misplaced_and_mistyped "unknown, misplaced and mistyped ke
 run_test test_bad_env "invalid environment overrides"
 run_test test_usage "usage errors"
 run_test test_outside_the_subset "bash refuses what it cannot parse"
+run_test test_falls_back_without_python "falls back to bash unforced"
+run_test test_broken_registry "a broken key registry"
 run_test test_doc_matches_registry "the documented schema is the registry"
 run_test test_defaults_match_config_sh "defaults agree with config.sh"
 if [ "$RUNTIMES" = bash ]; then

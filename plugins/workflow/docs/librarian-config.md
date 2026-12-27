@@ -58,6 +58,9 @@ runtimes read. To add a key, add its row there and here.
   are separated by whitespace. `[]` is a set, empty list.
 - An empty string is refused. Remove the key to get the default.
 - Control characters are refused in every value.
+- Nothing else about a string is checked. A repo's file is written by whoever can
+  commit to it, so a consumer must quote the value and refuse a leading `-` before
+  passing it to `git` or a launch command.
 
 ## Precedence
 

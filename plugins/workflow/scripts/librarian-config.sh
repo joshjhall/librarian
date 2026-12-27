@@ -66,13 +66,19 @@ REPO_VAL=()
 K_N=0
 
 load_registry() {
-    local line name type scope env default desc
+    local line tabs name type scope env default
     [ -f "$REGISTRY" ] && [ -r "$REGISTRY" ] ||
         die_config "$REGISTRY: cannot read the key registry"
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in '' | '#'*) continue ;; esac
-        IFS="$TAB" read -r name type scope env default desc <<<"$line"
-        [ -n "$desc" ] || die_config "$REGISTRY: malformed registry row: $line"
+        # Six non-empty columns, checked before `read`: tab is IFS whitespace, so
+        # it would collapse an empty column and absorb an extra one.
+        tabs="${line//[!$TAB]/}"
+        case "${#tabs}:$line" in
+            5:"$TAB"* | 5:*"$TAB" | 5:*"$TAB$TAB"*) tabs="" ;;
+        esac
+        [ "${#tabs}" -eq 5 ] || die_config "$REGISTRY: malformed registry row: $line"
+        IFS="$TAB" read -r name type scope env default _ <<<"$line"
         K_NAME[K_N]="$name"
         K_TYPE[K_N]="$type"
         K_SCOPE[K_N]="$scope"
@@ -251,7 +257,7 @@ store() {
 # check_bytes FILE — reject what tomllib rejects and `read` would hide: control
 # bytes (NUL included) and invalid UTF-8. CR is refused too: outside the subset.
 check_bytes() {
-    local n
+    local n high
     n="$(command tr -d '\011\012\040-\176\200-\377' <"$1" | command wc -c)" ||
         die_config "$1: cannot read"
     [ "$((n))" -eq 0 ] ||
@@ -259,6 +265,15 @@ check_bytes() {
     n="$(command tr -d '\000-\177' <"$1" | command wc -c)" || die_config "$1: cannot read"
     [ "$((n))" -eq 0 ] || command iconv -f UTF-8 -t UTF-8 <"$1" >/dev/null 2>&1 ||
         die_config "$1: is not valid UTF-8, or iconv is missing to check it"
+    # glibc's iconv passes code points above U+10FFFF: lead bytes F5-FF, and F4
+    # before 90-BF. The second tr folds 90-BF to 90, leaving one pair to look for.
+    n="$(command tr -d '\000-\364' <"$1" | command wc -c)" || die_config "$1: cannot read"
+    high="$(command tr '\220-\277' '[\220*]' <"$1")" || die_config "$1: cannot read"
+    case "$((n)):$high" in
+        0:*$'\364\220'*) ;;
+        0:*) return 0 ;;
+    esac
+    die_config "$1: is not valid UTF-8"
 }
 
 # exists PATH — true for anything there, dangling symlinks included. Only "no such
