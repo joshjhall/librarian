@@ -148,6 +148,15 @@ plan_head() {
         "$STATUS/tracks.json"
 }
 
+# golem_turn N STOP_REASON — the transcript of golem N, whose last message stopped so.
+golem_turn() {
+    local slug
+    slug="$(cd "$REPO/.worktrees/issue-$1" && pwd -P | command tr '/.' '--')"
+    command mkdir -p "$SANDBOX/projects/$slug"
+    printf '{"type":"assistant","isSidechain":false,"message":{"id":"m","stop_reason":"%s","content":[]}}\n' \
+        "$2" >"$SANDBOX/projects/$slug/s.jsonl"
+}
+
 # --- one lane, from its first dispatch to its last teardown ------------------
 
 test_a_lane_end_to_end() {
@@ -176,6 +185,13 @@ test_a_lane_end_to_end() {
 
     in_dir "$REPO" git rev-parse HEAD >"$SANDBOX/head-1"
     printf '2\n' >"$SANDBOX/open"
+    run_in "$REPO" "$LANE" check 1
+    assert_equals "3" "$RC" "a live session without a transcript is unknown ($OUT)"
+    golem_turn 1 tool_use
+    run_in "$REPO" "$LANE" check 1
+    assert_equals "1" "$RC" "a golem that still works is not torn down ($OUT)"
+    assert_contains "$OUT" "reasons=golem-busy" "and is named"
+    golem_turn 1 end_turn
     run_in "$REPO" "$LANE" check 1
     assert_equals "0" "$RC" "a merged golem is safe ($OUT)"
     assert_contains "$OUT" "ci=passing" "by the merge gate that the repo configures"
@@ -214,6 +230,7 @@ test_a_lane_end_to_end() {
 
     in_dir "$REPO" git rev-parse HEAD >"$SANDBOX/head-2"
     : >"$SANDBOX/open"
+    golem_turn 2 end_turn
     run_in "$REPO" "$LANE" refill 0
     assert_equals "0" "$RC" "an empty lane is torn down ($OUT)"
     assert_contains "$OUT" "result=drained" "and reported as drained"

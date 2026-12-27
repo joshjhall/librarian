@@ -209,7 +209,7 @@ def clock(monkeypatch):
         (Done(0, "idle\n"), "idle", []),
         (Done(0, "errored\n"), "errored", []),
         # How most finished golems read.
-        (Done(2, "", "indeterminate"), "unclear", []),
+        (Done(2, "", f"x: {lc._TURN_ENDED} (Bash)"), "turn-ended", []),
     ],
 )
 def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
@@ -220,14 +220,26 @@ def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
 
 
 @pytest.mark.parametrize(
-    "answer", [Done(3, "", "jq not on PATH"), Done(1), Done(-1, "", "no answer")]
+    "answer",
+    [
+        Done(3, "", "jq not on PATH"),
+        Done(1),
+        Done(-1, "", "no answer"),
+        Done(2, "", "no transcript dir for /w"),
+        Done(2, "", "stale 'working' transcript (1300s > 1200s)"),
+    ],
 )
-def test_a_liveness_probe_that_did_not_run_is_unknown(env, forge, answer):
+def test_a_live_golem_whose_state_was_not_read_is_unknown(env, forge, answer):
     env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
     env.answers["golem-transcript-liveness.sh"] = answer
     out = check(env, forge)
     assert (out.safe, out.code) == ("unknown", 3)
     assert out.unknown[0].startswith("session: ")
+
+
+def test_the_words_of_the_liveness_script_are_still_its_words():
+    script = lc.Env.scripts / "golem-transcript-liveness.sh"
+    assert lc._TURN_ENDED in script.read_text(encoding="utf-8")
 
 
 def test_a_wait_lets_the_golem_finish_and_sees_what_it_did(env, forge, clock):
@@ -308,6 +320,9 @@ OLD, NEW = "2026-12-01T09:00:00Z", "2026-12-01T11:00:00Z"
         # A re-run replaces the narrowed run's red gate.
         ([run(GATE, "FAILURE", startedAt=OLD), run(GATE, startedAt=NEW)], "passing"),
         ([run(GATE, startedAt=OLD), run(GATE, "FAILURE", startedAt=NEW)], "failing"),
+        # A gate that did not run proves nothing.
+        ([run(GATE, "SKIPPED"), run()], "no-gate"),
+        ([run(GATE, "NEUTRAL")], "no-gate"),
         # Two workflows with one job name: both have to pass.
         ([run(GATE), other_workflow("FAILURE")], "failing"),
         ([run(GATE), other_workflow("SUCCESS")], "passing"),

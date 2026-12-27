@@ -22,8 +22,11 @@ import tracks_meta as tm
 import tracks_pulls as tl
 from lane_env import Done, Env, LaneError, live_golems, one_line
 
-# golem-transcript-liveness.sh: it looked, and cannot tell working from idle.
-INDETERMINATE = 2
+# How golem-transcript-liveness.sh describes most finished golems: the last call was
+# Bash, which can leave work running. Its other exits 2 say that it saw no answer.
+_TURN_ENDED = "turn ended after a background-capable tool"
+# A gate that did not run. GitHub counts these as passed.
+_NOT_RUN = {"SKIPPED", "NEUTRAL"}
 EXIT = {"yes": 0, "no": 1, "unknown": 3}
 # Between two looks at a golem that still works.
 POLL_SECONDS = 5
@@ -70,7 +73,7 @@ def ci_word(checks: dict | None, gate: str) -> str:
 
     With tiered CI only the merge gate of the PR's own run says that every leg
     ran (ci-full-run.sh): a green one from another event does not count, and
-    neither does a green leg. Without a gate every check has to pass.
+    neither does a green leg or a skipped gate. Without a gate every check has to pass.
     """
     if not gate:
         return tl.ci_state(checks, "", "")
@@ -82,6 +85,7 @@ def ci_word(checks: dict | None, gate: str) -> str:
         tl.outcome(node)
         for node in tl.latest(checks["nodes"])
         if tl.check_name(node) == gate
+        and node.get("conclusion") not in _NOT_RUN
         and ((node.get("checkSuite") or {}).get("workflowRun") or {}).get("event")
         == "pull_request"
     ]
@@ -146,12 +150,10 @@ def _session(env: Env, issue: int, deadline: float, out: Verdict) -> None:
         if not busy or time.monotonic() >= deadline:
             break
         time.sleep(POLL_SECONDS)
-    if done.rc not in (0, INDETERMINATE):
-        out.unknown.append(f"session: golem-transcript-liveness.sh: {done.why}")
+    if done.rc != 0 and _TURN_ENDED not in done.err:
+        out.unknown.append(f"session: {done.why}")
         return
-    # A turn that ended after a Bash call reads as indeterminate, which is how most
-    # finished golems look, so that answer does not refuse.
-    out.facts["session"] = done.out.strip() if done.rc == 0 else "unclear"
+    out.facts["session"] = done.out.strip() if done.rc == 0 else "turn-ended"
     if busy:
         out.reasons.append("golem-busy")
 

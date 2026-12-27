@@ -42,6 +42,9 @@ A worktree that is already gone is fine if the local branch is gone too, or is a
 merged commit. With tiered CI (`merge_gate_check` in `.claude/ci-tiering.yml`), only that check, from the PR's own
 run, proves the full CI. Otherwise every check must pass.
 
+`unknown=session: …` means that the session is alive but its transcript does not show
+whether it works. Look at it (`golem-attach.sh N`), and end it once it has finished.
+
 Options, also for `refill`:
 
 - `--wait SECONDS`: after a merge, wait for the issues to close and for the golem to

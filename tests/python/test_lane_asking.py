@@ -124,3 +124,5 @@ def test_only_the_end_of_a_long_transcript_is_read(tmp_path, monkeypatch):
     old = [json.dumps(user("x" * 300)) for _ in range(5)]
     path.write_text("\n".join([*old, json.dumps(says("Merge?"))]) + "\n")
     assert la.read(path).text == "Merge?"
+    monkeypatch.setattr(la, "TAIL_BYTES", 40)
+    assert la.read(path) is None, "the record is longer than what is read"

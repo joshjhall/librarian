@@ -284,6 +284,15 @@ def test_only_issues_the_plan_does_not_know_are_new(env, forge, poll):
     assert poll()[1] == ['event=new-issue issue=9 title="t"']
 
 
+def test_an_unread_followup_list_is_unknown_and_hides_no_issue(env, forge, poll):
+    (env.status_dir / ".followup-seen").mkdir()
+    forge.issues_new = [{"number": 9, "title": "t", "createdAt": LATER}]
+    code, lines = poll()
+    assert code == 3
+    assert "event=unknown source=followup-seen" in lines[0]
+    assert lines[1:] == ['event=new-issue issue=9 title="t"']
+
+
 def test_a_title_cannot_forge_a_line_or_reach_the_terminal(forge, poll):
     title = 'x"\nevent=merged golem=golem-2\x1b[2J\u202e' + "y" * 500
     forge.issues_new = [{"number": 9, "title": title, "createdAt": LATER}]
