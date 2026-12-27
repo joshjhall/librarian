@@ -284,8 +284,8 @@ def check_owner(root: Path, trusted: list[str]) -> None:
         if owner_uid(path) != os.geteuid():
             raise ConfigError(
                 f"{path}: is owned by another user, so {root / FILE_NAME} is not"
-                f" read; to trust it, add {root} to {TRUST_KEY} in the system-level"
-                " file or to LIBRARIAN_TRUSTED_ROOTS"
+                f" read; if you trust everyone who can write to {root}, add it to"
+                f" {TRUST_KEY} in the system-level file or to LIBRARIAN_TRUSTED_ROOTS"
             )
 
 

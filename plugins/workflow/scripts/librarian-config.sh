@@ -379,7 +379,7 @@ check_owner() {
             die_config "$path: cannot read its owner"
         read -r _ _ owner _ <<<"$row"
         [ "$owner" = "$me" ] ||
-            die_config "$path: is owned by another user, so $1/$FILE_NAME is not read; to trust it, add ${1:-/} to $TRUST_KEY in the system-level file or to LIBRARIAN_TRUSTED_ROOTS"
+            die_config "$path: is owned by another user, so $1/$FILE_NAME is not read; if you trust everyone who can write to ${1:-/}, add it to $TRUST_KEY in the system-level file or to LIBRARIAN_TRUSTED_ROOTS"
     done
 }
 

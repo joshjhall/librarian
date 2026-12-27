@@ -278,7 +278,7 @@ test_foreign_repo_file() {
     expect "no repo file: nothing to refuse" 0 "4" get golem.level
     toml "$REPO" '[golem]\nlevel = 2\n'
     refuses "another user's repo" "$R/.git: is owned by another user"
-    refuses "the message names the opt-in" "add $R to repo.trusted_roots"
+    refuses "the message names the opt-in and its risk" "if you trust everyone who can write to $R, add it to repo.trusted_roots"
     command printf 'not toml' >"$REPO"
     refuses "refused before it is parsed" "is owned by another user"
 
@@ -289,7 +289,8 @@ test_foreign_repo_file() {
     expect "trusted by a parent, second in the list" 0 "2" get golem.level
     toml "$SYS" "[repo]\ntrusted_roots = ['/']\n"
     expect "/ trusts everything" 0 "2" get golem.level
-    for bad_entry in "${R%o}" "$R/sub" "$H"; do
+    # The last two would cover the repo only as a glob.
+    for bad_entry in "${R%o}" "$R/sub" "$H" "${R%/*}/*" "${R%o}?"; do
         toml "$SYS" "[repo]\ntrusted_roots = ['$bad_entry']\n"
         refuses "$bad_entry does not cover the repo" "is owned by another user"
     done
@@ -324,6 +325,31 @@ test_each_path_is_checked() {
         assert_exit 4 "$RC" "bash: only $name is foreign"
         assert_contains "$ERR" "$R/$name: is owned by another user" "bash: $name is named"
     done
+}
+
+# An owner that cannot be read must not count as ours.
+test_owner_lookup_fails() {
+    local stub="$WORK/broken-lookup" real body
+    real="$(command -v ls)"
+    fresh
+    command mkdir "$stub"
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    ENVS=("HOME=$H" "PATH=$stub:$PATH")
+    for body in 'exit 1' 'exit 0'; do
+        command printf '#!/usr/bin/env sh\n%s\n' "$body" >"$stub/id"
+        command chmod +x "$stub/id"
+        load bash get golem.level
+        assert_exit 4 "$RC" "bash: id: $body"
+        assert_equals "" "$OUT" "bash: id: $body: prints no value"
+        assert_contains "$ERR" "cannot read the current user id" "bash: id: $body: says why"
+    done
+    command rm "$stub/id"
+    command printf '#!/usr/bin/env sh\ncase "$1" in -ldn) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$stub/ls"
+    command chmod +x "$stub/ls"
+    load bash get golem.level
+    assert_exit 4 "$RC" "bash: ls fails"
+    assert_equals "" "$OUT" "bash: ls fails: prints no value"
+    assert_contains "$ERR" "cannot read its owner" "bash: ls fails: says why"
 }
 
 # The link's owner counts: following it would let a planted link borrow a
@@ -693,6 +719,7 @@ run_test test_config_dir_is_the_repo "a config dir that is a repo"
 run_test test_foreign_repo_file "a repo file owned by another user (#1783)"
 run_test test_trusted_roots_values "repo.trusted_roots values"
 run_test test_each_path_is_checked "both .git and librarian.toml are checked"
+run_test test_owner_lookup_fails "an owner that cannot be read"
 run_test test_symlink_owner "a symlink's own owner counts"
 run_test test_unreadable_files "an unreadable file is not 'all defaults'"
 run_test test_permission_denied "permission errors"

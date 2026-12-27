@@ -343,6 +343,7 @@ def test_owner_uid_does_not_follow_a_symlink(tmp_path):
         ("/", ["/"], True),
         ("/a/repo2", ["/a/repo"], False),
         ("/a", ["/a/repo"], False),
+        ("/a/repo", ["/a/*", "/a/rep?"], False),
         ("/a", [], False),
     ],
 )
