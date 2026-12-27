@@ -22,6 +22,8 @@ import tracks_meta as tm
 import tracks_pulls as tl
 from lane_env import Done, Env, LaneError, live_golems, one_line
 
+# golem-transcript-liveness.sh: it looked, and cannot tell working from idle.
+INDETERMINATE = 2
 EXIT = {"yes": 0, "no": 1, "unknown": 3}
 # Between two looks at a golem that still works.
 POLL_SECONDS = 5
@@ -144,8 +146,11 @@ def _session(env: Env, issue: int, deadline: float, out: Verdict) -> None:
         if not busy or time.monotonic() >= deadline:
             break
         time.sleep(POLL_SECONDS)
+    if done.rc not in (0, INDETERMINATE):
+        out.unknown.append(f"session: golem-transcript-liveness.sh: {done.why}")
+        return
     # A turn that ended after a Bash call reads as indeterminate, which is how most
-    # finished golems look, so only evidence of work refuses.
+    # finished golems look, so that answer does not refuse.
     out.facts["session"] = done.out.strip() if done.rc == 0 else "unclear"
     if busy:
         out.reasons.append("golem-busy")

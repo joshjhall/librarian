@@ -28,7 +28,10 @@ class Golems:
         self.handoff = "state=due\nreason=x\n"
         self.broken = set()
         env.answers["golem-owner.sh"] = self.owner
-        env.answers["golem-handoff-relaunch.sh"] = lambda *_: Done(0, self.handoff)
+        env.answers["golem-handoff-relaunch.sh"] = self.check_handoff
+
+    def check_handoff(self, *_):
+        return self.handoff if isinstance(self.handoff, Done) else Done(0, self.handoff)
 
     def owner(self, command, issue="", *_):
         if command in self.broken:
@@ -214,12 +217,32 @@ def test_a_handoff_is_reported_per_marker(env, golems, poll):
     assert poll()[1] == ["event=handoff golem=golem-1 state=resume-due"]
 
 
-def test_a_handoff_that_cannot_be_read_is_unknown(env, golems, poll):
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ("state=unknown\nreason=pane unreadable\n", "pane unreadable"),
+        (Done(2, "", "boom"), "boom"),
+        (Done(1, "state=due\n"), "exit 1"),
+        ("", "no output"),
+    ],
+)
+def test_a_handoff_that_cannot_be_read_is_unknown(env, golems, poll, answer, why):
     mark_handoff(env)
-    golems.handoff = "state=unknown\nreason=pane unreadable\n"
+    golems.handoff = answer
     code, lines = poll()
     assert (code, len(lines)) == (3, 1)
-    assert "source=handoff:golem-1" in lines[0] and "pane unreadable" in lines[0]
+    assert "event=unknown source=handoff:golem-1" in lines[0] and why in lines[0]
+
+
+def test_a_failure_is_forgotten_once_its_source_no_longer_applies(golems, poll):
+    golems.live, golems.broken = {}, {"of"}
+    assert "source=owner:1" in poll()[1][0]
+    golems.live = {1: "me"}
+    assert poll() == (0, []), "with a session its owner is not looked up"
+    golems.live = {}
+    lines = poll(once=False)[1]
+    assert not any("owner:1" in line for line in lines), "one new failure is a blip"
+    assert "source=owner:1" in poll(once=False)[1][0], "the second is told again"
 
 
 @pytest.mark.parametrize("state", ['{"checkpoint": "text"}', "[1]", "7", "{"])

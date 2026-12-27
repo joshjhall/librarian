@@ -84,6 +84,12 @@ def test_new_issues_stop_at_the_start_of_the_run(forge):
     assert [i.number for i in found] == [8, 9], "oldest first, the start included"
 
 
+def test_an_odd_issue_is_an_error_not_an_absent_one(forge):
+    forge.issues_new = [{"number": 9}]
+    with pytest.raises(tm.MetaError, match="unexpected answer"):
+        lf.new_issues(forge, tm.parse_time(START))
+
+
 class Pages(FakeForge):
     def query(self, fields, partial=False):
         page = super().query(fields)

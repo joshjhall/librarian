@@ -30,6 +30,7 @@ class Host:
 
     def __init__(self, env):
         self.env = env
+        self.me = "me"
         self.live = {}
         self.owners = {}
         self.fail = {}  # script name -> Done
@@ -47,7 +48,7 @@ class Host:
 
     def owner(self, command, issue="", *_):
         if command == "self":
-            return Done(0, "me\n")
+            return Done(0, f"{self.me}\n")
         if command == "list":
             rows = [f"golem-{n}\t{o}\n" for n, o in self.live.items()]
             return self.fail.get("list") or Done(0, "".join(rows))
@@ -136,6 +137,13 @@ def test_the_status_cache_follows_its_schema(env, refill):
     assert not unknown and set(schema["required"]) <= set(row)
     assert row["state"] in schema["properties"]["state"]["enum"]
     assert row["golem"] == "golem-2" and row["orchestrator"] == "me"
+
+
+def test_a_golem_that_a_human_started_has_no_owner(env, host, refill):
+    host.me = ""
+    assert refill()[0] == 0
+    row = json.loads((env.status_dir / "golem-2.json").read_text())
+    assert row["issue"] == 2 and "orchestrator" not in row
 
 
 def test_an_unsafe_head_changes_nothing(env, forge, refill):

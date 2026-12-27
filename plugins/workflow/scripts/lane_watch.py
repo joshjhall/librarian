@@ -112,6 +112,7 @@ class Poll:
         self.state = state
         self.patience = patience
         self.unread = False
+        self.asked: set[str] = set()
 
     # --- reporting -----------------------------------------------------------
 
@@ -139,6 +140,7 @@ class Poll:
 
     def ask(self, source: str, read, *args):
         """``read(*args)``, or None after noting that the source did not answer."""
+        self.asked.add(source)
         try:
             found = read(*args)
         except (tm.MetaError, ts.StoreError, LaneError, Unread, OSError) as exc:
@@ -146,6 +148,21 @@ class Poll:
             return None
         self.answered(source)
         return found
+
+    def forget_unasked(self) -> None:
+        """Drop the failures of a golem's sources that no longer apply.
+
+        Kept, they would count towards a later failure, or hide it.
+        """
+        told = {
+            s.removeprefix("unknown:")
+            for s in self.state.reported
+            if s.startswith("unknown:")
+        }
+        for source in {*self.state.failing, *told} - self.asked:
+            if ":" in source:
+                self.state.failing.pop(source, None)
+                self.clear(f"unknown:{source}")
 
     # --- sources -------------------------------------------------------------
 
@@ -160,6 +177,8 @@ class Poll:
             live, me = sessions
             for issue in sorted(n for n, owner in live.items() if visible(owner, me)):
                 self.golem(issue)
+        if doc is not None and sessions is not None:
+            self.forget_unasked()
 
     def sessions(self) -> tuple[dict[int, str], str]:
         me = self.env.script("golem-owner.sh", "self")

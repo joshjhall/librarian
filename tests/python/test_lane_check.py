@@ -219,6 +219,17 @@ def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
     assert (out.facts["session"], out.reasons) == (word, reasons)
 
 
+@pytest.mark.parametrize(
+    "answer", [Done(3, "", "jq not on PATH"), Done(1), Done(-1, "", "no answer")]
+)
+def test_a_liveness_probe_that_did_not_run_is_unknown(env, forge, answer):
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = answer
+    out = check(env, forge)
+    assert (out.safe, out.code) == ("unknown", 3)
+    assert out.unknown[0].startswith("session: ")
+
+
 def test_a_wait_lets_the_golem_finish_and_sees_what_it_did(env, forge, clock):
     head = add_worktree(env.root, 7)
     forge.pulls[7] = [pull(head=head)]
