@@ -312,14 +312,17 @@ test_hostile_directory_name() {
     local rt dir
     fresh
     as_another_user
-    dir="$R/"$'a\033[31m\nb\302\233\330\234\342\200\256\342\201\246c'
+    # ESC, newline and DEL; U+009B, 061C, 200E, 200F, 2028-202E, 2066-2069.
+    dir="$R/"$'a\033[31m\n\177b\302\233\330\234\342\200\216\342\200\217'
+    dir="$dir"$'\342\200\250\342\200\251\342\200\252\342\200\253\342\200\254\342\200\255\342\200\256'
+    dir="$dir"$'\342\201\246\342\201\247\342\201\250\342\201\251c'
     command mkdir "$dir" "$dir/.git"
     toml "$dir/librarian.toml" ''
     CWD="$dir"
     for rt in $RUNTIMES; do
         load "$rt" get golem.level
         assert_exit 4 "$RC" "$rt: hostile name: exit code"
-        assert_equals "librarian-config: $R/a?[31m?b????c/.git: is owned by another user" \
+        assert_equals "librarian-config: $R/a?[31m??b???????????????c/.git: is owned by another user" \
             "${ERR%%, so *}" "$rt: hostile name: control characters are replaced"
         assert_equals "${ERR//[[:cntrl:]]/}" "$ERR" "$rt: hostile name: one plain line"
     done
@@ -336,9 +339,14 @@ test_foreign_config_dir_is_the_repo() {
 }
 
 test_trusted_roots_values() {
+    local list
     fresh
     toml "$SYS" '[repo]\ntrusted_roots = ["/ok", "rel"]\n'
     refuses "a relative entry" "rel is not an absolute path"
+    for list in '""' '"", "/ok"' '"/ok", ""'; do
+        toml "$SYS" "[repo]\ntrusted_roots = [$list]\n"
+        refuses "an empty entry in [$list]" "item: is empty"
+    done
     command rm "$SYS"
     ENVS=("HOME=$H" "LIBRARIAN_TRUSTED_ROOTS=.")
     refuses "a relative entry in the environment" "is not an absolute path"
