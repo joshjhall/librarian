@@ -109,7 +109,8 @@ clean. Do not write the file, skip the review, or ask an operator to choose
 between them. The convergence check cannot run without the file, so its caps do
 not apply. Bound the rerun here:
 
-1. Advance **both** `attempt` and `cycle`, and omit the delta args.
+1. Advance **both** `attempt` and `cycle`, and omit the delta args. Later checks
+   take `--prev-result` and `--prev-delta-lines` only from cycles that were saved.
 1. **Take the dead-end** when either cap is reached, or when a save fails twice in a
    row for the same reason. A repeat means the environment is broken (Claude
    Code's record layout moved, `jq` is missing), and another review will not fix it.

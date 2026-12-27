@@ -163,6 +163,8 @@ test_unusable_records_are_refused() {
     done
     fresh
     host_run wf_bad '.script += " "'
+    save
+    assert_not_contains "$OUT" "LIBRARIAN_HARNESS" "no override hint when the override is unset"
     sb env LIBRARIAN_HARNESS_SHIP_ISSUE=/x/workflow.js "$RR" save --issue 7 --attempt 1 --transcript-dir "$T"
     refused "LIBRARIAN_HARNESS_SHIP_ISSUE is set" "a harness substituted by the override"
     fresh
