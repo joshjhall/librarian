@@ -92,7 +92,8 @@ verdict: the auto-mode classifier blocks such a write, and it is right to.
 It exits 1 and leaves **no** `attempt<k>.json` when:
 
 - the run did not complete, or its record is missing
-- the run did not use the bundled harness, or left no reviewer transcript
+- the run did not use the bundled harness (one substituted through
+  `LIBRARIAN_HARNESS_SHIP_ISSUE` never saves), or left no reviewer transcript
 - the record belongs to another issue, run, or earlier attempt
 - `attempt<k>.head` is missing: both loops write it just before the harness starts
 - the write or the measurement fails

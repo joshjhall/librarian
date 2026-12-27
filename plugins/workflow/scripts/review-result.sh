@@ -155,8 +155,11 @@ why="$(command jq -r --arg id "$run_id" --argjson issue "$issue" --arg run "$run
 
 harness="$SCRIPT_DIR/../skills/ship-issue/workflow.js"
 [ -r "$harness" ] || not_saved "cannot read the bundled harness '$harness' to compare with the run"
+hint=""
+[ -z "${LIBRARIAN_HARNESS_SHIP_ISSUE:-}" ] ||
+    hint=" (LIBRARIAN_HARNESS_SHIP_ISSUE is set, and a harness it substitutes cannot be saved: unset it first)"
 command jq -j '.script // ""' "$record" | command cmp -s - "$harness" ||
-    not_saved "run $run_id did not run the bundled review harness '$harness'"
+    not_saved "run $run_id did not run the bundled review harness '$harness'$hint"
 
 head_file="$dir/attempt$attempt.head"
 [ -f "$head_file" ] ||

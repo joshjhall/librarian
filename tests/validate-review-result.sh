@@ -35,7 +35,7 @@ command mkdir -p "$REPO" "$SESSION/workflows" "$SESSION/subagents/workflows"
 # sb <cmd...> — run in the sandbox repo and HOME. Combined output in OUT, status in RC.
 sb() {
     RC=0
-    OUT="$(cd "$REPO" && command env "${GIT_SCRUB[@]/#/-u}" -uGOLEM_ID -uCLAUDE_CONFIG_DIR \
+    OUT="$(cd "$REPO" && command env "${GIT_SCRUB[@]/#/-u}" -uGOLEM_ID -uCLAUDE_CONFIG_DIR -uLIBRARIAN_HARNESS_SHIP_ISSUE \
         HOME="$SANDBOX/home" "$@" 2>&1)" || RC=$?
 }
 sb git init -q
@@ -161,6 +161,10 @@ test_unusable_records_are_refused() {
         save
         refused "$reason" "$filter"
     done
+    fresh
+    host_run wf_bad '.script += " "'
+    sb env LIBRARIAN_HARNESS_SHIP_ISSUE=/x/workflow.js "$RR" save --issue 7 --attempt 1 --transcript-dir "$T"
+    refused "LIBRARIAN_HARNESS_SHIP_ISSUE is set" "a harness substituted by the override"
     fresh
     host_run wf_bad
     command printf '{"runId":' >"$SESSION/workflows/wf_bad.json"
