@@ -419,8 +419,8 @@ protection.
 **Exception — a provenance refusal is not a fallback case (#1150, #1157).** A
 stderr line `refusal=provenance` means a result file is missing, unreadable, or
 another issue's, cycle's, or run's, or `--issue`/`--run` was omitted. Save
-this cycle's result again with `review-result.sh`; if that fails, rerun the
-cycle. Then re-run the check. Never fall back, and
+this cycle's result again with `review-result.sh`; if that fails, or the refusal
+is about the cycle number, rerun the cycle. Then re-run the check. Never fall back, and
 never drop `--issue` or `--run` to silence it.
 
 > **Standing rule — `blocking: []` is not a merge signal** (#580). Read every

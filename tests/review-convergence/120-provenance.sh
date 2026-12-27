@@ -88,6 +88,7 @@ test_foreign_cycle_result_is_refused_with_matching_issue() {
     refused "a right-issue wrong-cycle --result" --cycle 2 --max-cycles 5 --issue 1150 --run "$T_RUN" \
         --result "$f" --delta-lines 40
     assert_contains "$REFUSED_ERR" "is for cycle 1, not --cycle 2" "the message names both cycles"
+    assert_contains "$REFUSED_ERR" "rerun the cycle with cycle 2 in the harness args" "and says a re-save cannot fix it"
 }
 
 test_foreign_prev_result_is_refused_on_a_zero_cycle() {

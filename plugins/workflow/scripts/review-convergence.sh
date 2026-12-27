@@ -466,7 +466,7 @@ check_provenance() {
     _prov_issue="$(command jq -r 'if type == "object" then (.issue | tojson) else "null" end' "$1")"
     _prov_run="$(command jq -r 'if type == "object" then (.run | tojson) else "null" end' "$1")"
     if [ "$2" = "result" ] && [ "$_prov_cycle" != "null" ] && [ "$_prov_cycle" != "$cycle" ]; then
-        refuse "review-convergence: result file '$1' is for cycle $_prov_cycle, not --cycle $cycle — a stale or foreign result file; $_resave (#1150)"
+        refuse "review-convergence: result file '$1' is for cycle $_prov_cycle, not --cycle $cycle — a stale or foreign result file. If --cycle is right, saving it again changes nothing: rerun the cycle with cycle $cycle in the harness args (#1150)"
     fi
     if [ "$2" = "result" ]; then
         _prov_what="result file"
