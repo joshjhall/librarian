@@ -297,6 +297,14 @@ test_foreign_repo_file() {
     command rm "$SYS"
     ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=/nowhere $R")
     expect "trusted through the environment" 0 "2" get golem.level
+    # The variable replaces the file's list, so it can also narrow it.
+    toml "$SYS" "[repo]\ntrusted_roots = ['$R']\n"
+    as_another_user
+    ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=/nowhere")
+    refuses "the environment replaces the file's list" "is owned by another user"
+    as_another_user
+    ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=")
+    expect "an empty variable leaves the file's list" 0 "2" get golem.level
 }
 
 test_trusted_roots_values() {
@@ -625,6 +633,19 @@ test_non_utf8_locale() {
     toml "$H/hé/librarian.toml" '[golem]\nlevel = 1\n'
     ENVS=("CLAUDE_CONFIG_DIR=$H/hé" "LOCPATH=$loc" "LC_ALL=$name")
     expect "a non-ASCII config dir" 0 "1" get golem.level
+
+    # The same bytes must match as a trusted root, from the file and the variable.
+    command mkdir "$R/hé" "$R/hé/.git"
+    toml "$R/hé/librarian.toml" '[golem]\nlevel = 2\n'
+    CWD="$R/hé"
+    as_another_user
+    ENVS=("${ENVS[@]}" "LOCPATH=$loc" "LC_ALL=$name")
+    refuses "a non-ASCII repo, not trusted" "is owned by another user"
+    toml "$SYS" "[repo]\ntrusted_roots = ['$R/hé']\n"
+    expect "a non-ASCII trusted root in the file" 0 "2" get golem.level
+    command rm "$SYS"
+    ENVS=("${ENVS[@]}" "LIBRARIAN_TRUSTED_ROOTS=$R/hé")
+    expect "a non-ASCII trusted root in the environment" 0 "2" get golem.level
 }
 
 # A relative call must find its own directory, not one an exported CDPATH names.
