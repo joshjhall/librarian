@@ -391,6 +391,9 @@ test_usage() {
             assert_exit 2 "$RC" "$rt: '$args' is a usage error"
             assert_contains "$ERR" "Usage:" "$rt: '$args' prints usage"
         done
+        load "$rt" get $'a\033[2J'
+        assert_exit 2 "$RC" "$rt: a key with an escape byte"
+        assert_contains "$ERR" "no such key: a?[2J" "$rt: the escape byte is not echoed"
     done
 }
 
@@ -434,6 +437,19 @@ test_falls_back_without_python() {
     load python get golem.level
     assert_exit 0 "$RC" "an old python3 falls back to bash"
     assert_equals "2" "$OUT" "the fallback reads the file"
+}
+
+# An empty or relative PYTHONPATH entry must not run a file the checkout supplies.
+test_checkout_code_does_not_run() {
+    local rt
+    fresh
+    command printf 'open("%s", "w").close()\n' "$WORK/planted" >"$R/sitecustomize.py"
+    ENVS=("HOME=$H" "PYTHONPATH=.")
+    for rt in $RUNTIMES; do
+        load "$rt" get golem.level
+        assert_equals "4" "$OUT" "$rt: still answers"
+        assert_true "[ ! -e '$WORK/planted' ]" "$rt: sitecustomize.py from the checkout did not run"
+    done
 }
 
 # registry_refused LABEL TEXT — both runtimes, on a copy with this registry.
@@ -506,6 +522,7 @@ run_test test_removed_directory "a removed current directory"
 run_test test_usage "usage errors"
 run_test test_outside_the_subset "bash refuses what it cannot parse"
 run_test test_falls_back_without_python "falls back to bash unforced"
+run_test test_checkout_code_does_not_run "a checkout's sitecustomize.py"
 run_test test_broken_registry "a broken key registry"
 run_test test_doc_matches_registry "the documented schema is the registry"
 run_test test_defaults_match_config_sh "defaults agree with config.sh"
