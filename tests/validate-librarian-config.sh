@@ -460,6 +460,22 @@ test_missing_iconv() {
     assert_contains "$ERR" "iconv is missing" "and says why"
 }
 
+# A non-ASCII path must be found in every locale, not read as "no file".
+test_non_utf8_locale() {
+    local loc="$WORK/locale" name=en_US.ISO-8859-1
+    fresh
+    command mkdir "$loc"
+    if ! command -v localedef >/dev/null 2>&1 ||
+        ! command localedef -i en_US -f ISO-8859-1 "$loc/$name" >/dev/null 2>&1; then
+        skip_test "cannot build an ISO-8859-1 locale here"
+        return 0
+    fi
+    command mkdir "$H/hé"
+    toml "$H/hé/librarian.toml" '[golem]\nlevel = 1\n'
+    ENVS=("CLAUDE_CONFIG_DIR=$H/hé" "LOCPATH=$loc" "LC_ALL=$name")
+    expect "a non-ASCII config dir" 0 "1" get golem.level
+}
+
 # A relative call must find its own directory, not one an exported CDPATH names.
 test_cdpath() {
     local force
@@ -559,6 +575,7 @@ run_test test_usage "usage errors"
 run_test test_outside_the_subset "bash refuses what it cannot parse"
 run_test test_falls_back_without_python "falls back to bash unforced"
 run_test test_missing_iconv "a host without iconv"
+run_test test_non_utf8_locale "a non-UTF-8 locale"
 run_test test_cdpath "an exported CDPATH"
 run_test test_checkout_code_does_not_run "a checkout's sitecustomize.py"
 run_test test_broken_registry "a broken key registry"

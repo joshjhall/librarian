@@ -226,7 +226,9 @@ def system_file(env: Mapping[str, str]) -> Path:
         raise ConfigError(
             "cannot locate the system-level file: CLAUDE_CONFIG_DIR and HOME are unset"
         )
-    base = Path(env[name])
+    # main() decoded the environment as UTF-8, but a path must use the filesystem's
+    # encoding, or a non-ASCII one would look absent in another locale.
+    base = Path(os.fsdecode(env[name].encode("utf-8", "surrogateescape")))
     # Relative to a checkout, it would let the repo supply the system-level file.
     if not base.is_absolute():
         raise ConfigError(
@@ -307,7 +309,7 @@ def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> tuple[int, str]:
 
 
 def main() -> int:
-    # Bytes in, bytes out: a non-UTF-8 path in the environment must round-trip.
+    # Bytes in, bytes out: a non-UTF-8 value in the environment must round-trip.
     env = {
         name.decode("utf-8", "surrogateescape"): value.decode(
             "utf-8", "surrogateescape"

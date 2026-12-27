@@ -205,6 +205,13 @@ def test_system_file_refuses_a_relative_directory(name):
         lc.system_file({name: ".claude"})
 
 
+def test_system_file_uses_the_filesystem_encoding(monkeypatch):
+    # An ISO-8859-1 locale: the path must come out as the bytes that went in.
+    monkeypatch.setattr(lc.os, "fsdecode", lambda raw: raw.decode("latin-1"))
+    path = lc.system_file({"CLAUDE_CONFIG_DIR": "/h\u00e9"})
+    assert str(path).encode("latin-1") == b"/h\xc3\xa9/librarian.toml"
+
+
 def test_find_repo_root_takes_the_nearest(tmp_path):
     inner = tmp_path / "a" / "b"
     inner.mkdir(parents=True)
