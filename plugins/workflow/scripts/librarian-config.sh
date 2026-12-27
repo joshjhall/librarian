@@ -18,7 +18,8 @@
 # tests/validate-librarian-config.sh. bash-3.2 and BSD clean.
 set -euo pipefail
 
-_here="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
+# CDPATH: a caller's exported one would redirect a relative path, or echo it.
+_here="$(CDPATH='' cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [ "${PATTERNS_FORCE_BASH:-0}" != "1" ] && [ -f "$_here/librarian-config.py" ] &&
     command -v python3 >/dev/null 2>&1 &&
     python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then

@@ -271,6 +271,7 @@ test_malformed() {
     bad "duplicate table" "librarian.toml" '[golem]\nlevel = 2\n[golem]\n'
     bad "NUL byte" "librarian.toml" '[golem]\nmodel = "a\0000b"\n'
     bad "escape byte in a comment" "librarian.toml" '# \0033[2J\n'
+    bad "DEL in a string" "librarian.toml" '[golem]\nmodel = "a\0177b"\n'
     bad "invalid UTF-8" "librarian.toml" '# \0377\n'
     # glibc's iconv accepts all four of these.
     bad "above U+10FFFF" "librarian.toml" '# \0364\0220\0200\0200\n'
@@ -328,6 +329,8 @@ test_bad_env() {
     done
     ENVS=("HOME=$H" "GOLEM_MODEL=a${TAB}b")
     refuses "control character" "GOLEM_MODEL" golem.model
+    ENVS=("HOME=$H" "GOLEM_MODEL=a"$'\177'"b")
+    refuses "DEL" "control character" golem.model
     ENVS=("HOME=$H" "GOLEM_WORKTREE_LOCAL_FILES=ok a"$'\001'"b")
     refuses "control character in a list item" "GOLEM_WORKTREE_LOCAL_FILES" worktree.local_files
 }
@@ -439,6 +442,39 @@ test_falls_back_without_python() {
     assert_equals "2" "$OUT" "the fallback reads the file"
 }
 
+test_missing_iconv() {
+    local stub="$WORK/no-iconv"
+    fresh
+    command mkdir "$stub"
+    command printf '#!/usr/bin/env sh\nexit 127\n' >"$stub/iconv"
+    command chmod +x "$stub/iconv"
+    ENVS=("HOME=$H" "PATH=$stub:$PATH")
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    load bash get golem.level
+    assert_exit 0 "$RC" "an ASCII file does not need iconv"
+    assert_equals "2" "$OUT" "an ASCII file is read"
+    toml "$REPO" '[golem]\nlevel = 2 # é\n'
+    load bash get golem.level
+    assert_exit 4 "$RC" "a non-ASCII file cannot be checked"
+    assert_equals "" "$OUT" "an unchecked file prints no value"
+    assert_contains "$ERR" "iconv is missing" "and says why"
+}
+
+# A relative call must find its own directory, not one an exported CDPATH names.
+test_cdpath() {
+    local force
+    fresh
+    command mkdir "$R/tool" "$R/decoy" "$R/decoy/tool"
+    command cp "$LOADER" "$SCRIPTS/librarian-config.py" "$REGISTRY" "$R/tool/"
+    for force in 1 0; do
+        RC=0
+        OUT="$(cd "$R" && command env -i "PATH=$PATH" "HOME=$H" "PATTERNS_FORCE_BASH=$force" \
+            "CDPATH=$R/decoy:." "$REAL_BASH" tool/librarian-config.sh get golem.level 2>&1)" || RC=$?
+        assert_exit 0 "$RC" "relative call with CDPATH, force=$force"
+        assert_equals "4" "$OUT" "relative call with CDPATH, force=$force: output"
+    done
+}
+
 # An empty or relative PYTHONPATH entry must not run a file the checkout supplies.
 test_checkout_code_does_not_run() {
     local rt
@@ -522,6 +558,8 @@ run_test test_removed_directory "a removed current directory"
 run_test test_usage "usage errors"
 run_test test_outside_the_subset "bash refuses what it cannot parse"
 run_test test_falls_back_without_python "falls back to bash unforced"
+run_test test_missing_iconv "a host without iconv"
+run_test test_cdpath "an exported CDPATH"
 run_test test_checkout_code_does_not_run "a checkout's sitecustomize.py"
 run_test test_broken_registry "a broken key registry"
 run_test test_doc_matches_registry "the documented schema is the registry"

@@ -228,3 +228,97 @@ def test_resolve_order():
 
 def test_an_empty_list_layer_beats_the_default():
     assert lc.resolve(LIST, {}, [("repo", {"t.l": []})]) == ([], "repo")
+
+
+# --- whole runs ----------------------------------------------------------------
+
+
+@pytest.fixture
+def host(tmp_path):
+    """An empty home and an empty repo: (env, repo root, system-level file)."""
+    system = tmp_path / "home" / ".claude" / "librarian.toml"
+    system.parent.mkdir(parents=True)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    return {"HOME": str(tmp_path / "home")}, repo, system
+
+
+def test_run_get(host):
+    env, repo, system = host
+    system.write_text("schema_version = 1\n[golem]\nlevel = 1\nmodel = 'm'\n")
+    (repo / "librarian.toml").write_text("schema_version = 1\n[golem]\nlevel = 2\n")
+    assert lc.run(["get", "golem.level"], env, repo) == (0, "2\n")
+    assert lc.run(["get", "golem.model"], env, repo) == (0, "m\n")
+    assert lc.run(["get", "golem.level"], env, system.parent) == (0, "1\n")
+
+
+def test_run_get_unset_and_list_values(host):
+    env, repo, _ = host
+    assert lc.run(["get", "golem.model"], env, repo) == (3, "")
+    env["GOLEM_WORKTREE_LOCAL_FILES"] = "a b"
+    assert lc.run(["get", "worktree.local_files"], env, repo) == (0, "a\nb\n")
+
+
+def test_run_list_has_a_row_per_key(host):
+    env, repo, _ = host
+    code, out = lc.run(["list"], env, repo)
+    rows = [line.split("\t") for line in out.splitlines()]
+    assert code == 0
+    assert [row[0] for row in rows] == list(lc.load_registry())
+    assert ["golem.model", "-", "unset"] in rows
+    assert ["golem.level", "4", "default"] in rows
+
+
+@pytest.mark.parametrize(
+    "argv", [[], ["get"], ["get", "a", "b"], ["list", "x"], ["get", "no.such"]]
+)
+def test_run_usage_errors(host, argv):
+    env, repo, _ = host
+    with pytest.raises(lc.UsageError):
+        lc.run(argv, env, repo)
+
+
+def test_a_hidden_repo_file_is_refused(host):
+    env, repo, _ = host
+    (repo / ".librarian.toml").write_text("")
+    with pytest.raises(lc.ConfigError, match="rename it to librarian.toml"):
+        lc.load_layers(env, repo, lc.load_registry())
+
+
+def test_a_config_dir_that_is_a_repo_is_read_once(host):
+    env, _, system = host
+    (system.parent / ".git").mkdir()
+    system.write_text("schema_version = 1\n[worktree]\ndir = 'wt'\n")
+    layers = lc.load_layers(env, system.parent, lc.load_registry())
+    assert layers == [("repo", {}), ("system", {"worktree.dir": "wt"})]
+
+
+def test_a_path_that_cannot_be_checked_is_not_absent(tmp_path):
+    (tmp_path / "file").write_text("")
+    with pytest.raises(lc.ConfigError, match="cannot tell whether it exists"):
+        lc.exists(tmp_path / "file" / "librarian.toml")
+
+
+def test_a_directory_is_not_a_config_file(tmp_path):
+    with pytest.raises(lc.ConfigError, match="is not a regular file"):
+        lc.parse_file(tmp_path)
+
+
+def test_main_reports_on_stderr_and_exits(host, monkeypatch, capfdbinary):
+    env, repo, _ = host
+    monkeypatch.setenv("HOME", env["HOME"])
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("GOLEM_LEVEL", "3")
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(lc.sys, "argv", ["librarian-config", "get", "golem.level"])
+    assert lc.main() == 0
+    monkeypatch.setenv("GOLEM_LEVEL", "9")
+    assert lc.main() == 4
+    monkeypatch.setattr(lc.sys, "argv", ["librarian-config", "frob"])
+    assert lc.main() == 2
+    lc.sys.stdout.flush()
+    lc.sys.stderr.flush()
+    out, err = capfdbinary.readouterr()
+    assert out == b"3\n"
+    assert b"GOLEM_LEVEL: must be an integer from 1 to 4" in err
+    assert b"Usage: librarian-config" in err
