@@ -36,6 +36,7 @@ run_stage "shared threshold-check library units" bash "$SCRIPT_DIR/validate-thre
 run_stage "pre-review-gates scan categories + skip policy" bash "$SCRIPT_DIR/validate-pre-review-gates.sh"
 run_stage "review convergence stop decision" bash "$SCRIPT_DIR/validate-review-convergence.sh"
 run_stage "review dimension engagement measurement" bash "$SCRIPT_DIR/validate-review-engagement.sh"
+run_stage "review result saved from the host record" bash "$SCRIPT_DIR/validate-review-result.sh"
 run_stage "review routing decision" bash "$SCRIPT_DIR/validate-review-route.sh"
 run_stage "review scratch dir per run" bash "$SCRIPT_DIR/validate-review-scratch.sh"
 run_stage "autonomy-resolver decision table + parity" bash "$SCRIPT_DIR/validate-autonomy-resolve.sh"

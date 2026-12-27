@@ -214,7 +214,7 @@ test_unreadable_prev_result_fails_loud() {
     "$RC" check --issue "$T_ISSUE" --run "$T_RUN" --cycle 2 --max-cycles 5 --result "$FIXTURES/novel.json" \
         --prev-result "$FIXTURES/gone.json" --delta-lines 400 >/dev/null 2>&1 || rc=$?
     assert_exit "2" "$rc" "an unreadable --prev-result exits 2, not a verdict computed from partial history"
-    assert_contains "$err" "cannot read result file" "the message names the unreadable prior-cycle file"
+    assert_contains "$err" "cannot read prior-cycle result" "the message names the unreadable prior-cycle file"
 }
 
 test_malformed_prev_result_fails_loud() {

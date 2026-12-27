@@ -200,6 +200,7 @@ run_fragment_test test_matching_provenance_yields_a_verdict "matching provenance
 run_fragment_test test_missing_issue_is_refused "check without --issue -> exit 2 (#1157)"
 run_fragment_test test_missing_run_is_refused "check without --run -> exit 2 (#1157)"
 run_fragment_test test_foreign_run_result_is_refused "a same-issue same-cycle other-run result is refused (#1157)"
+run_fragment_test test_every_prev_result_refusal_offers_a_way_out "every --prev-result refusal says to leave the file out (#1314)"
 run_fragment_test test_foreign_run_prev_result_is_refused_on_a_zero_cycle "an other-run --prev-result is refused on a zero cycle (#1157)"
 run_fragment_test test_unstamped_run_is_refused "a null or absent run stamp is refused (#1157)"
 run_fragment_test test_non_string_run_does_not_match "a numeric run does not match (#1157)"

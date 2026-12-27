@@ -228,7 +228,7 @@ the harness as a background task and, at each poll, **call**
 the threshold in prose (#327); on `stop`, `TaskStop` it and recover partials with
 `${CLAUDE_PLUGIN_ROOT}/scripts/recover-journal-partials.sh <transcriptDir>/journal.jsonl`.
 A wall-timed-out cycle is **partial → `clean` forced false**, identical to
-`budget_exhausted` — it never terminates the review loop as clean (#224).
+`budget_exhausted`, but has no result: skip step (f), see `review-engagement.md` § *No result* (#224).
 
 d. **Resolve or defer**:
 
@@ -316,28 +316,30 @@ on a review that had genuinely converged, defeating #596's early stop.
 
 Carry the value forward as the next cycle's `--prev-delta-lines`.
 
-Before consulting the predicate, fold the transcript-measured engagement into
-the cycle result — the harness cannot see its dimensions' tool calls, so this is
-the step that catches a dimension that answered `findings: []` without reading
-anything (#1111). `<transcript-dir>` is the "Transcript dir" the Workflow tool
-result printed; full contract in `review-engagement.md`:
+Before consulting the predicate, **save this cycle's result** (#1314). The script
+copies it from Claude Code's record of the run and folds in the engagement (#1111).
+`<transcript-dir>` is the "Transcript dir" the Workflow tool result printed:
 
 ```bash
-<skill-base-dir>/../../scripts/review-engagement.sh "<transcript-dir>" "$cycle_result_json"
-# -> measured=true|false  dimensions=N  unengaged=N
+<skill-base-dir>/../../scripts/review-result.sh save --issue {N} --attempt {attempt} \
+  --transcript-dir "<transcript-dir>"
+# -> result={dir}/attempt{attempt}.json  cycle=N  clean=…  measured=…  unengaged=N
 ```
+
+**Never write or edit that file yourself.** Exit `1` means no result, so not clean:
+skip the check and rerun the cycle, bounded by `review-engagement.md` § *No result*.
 
 ```bash
 # substitute <skill-base-dir>: next-issue/worktree-safe-recipes.md (#815)
 <skill-base-dir>/../../scripts/review-convergence.sh check \
   --issue {N} --run {run} --cycle "$cycle" --max-cycles "$cap" \
   --attempt "$attempt" --max-attempts "$attempt_cap" \
-  --result "$cycle_result_json" \
+  --result "{dir}/attempt{attempt}.json" \
   --delta-lines "$delta_lines" \
   [--prev-result "$prior_cycle_json" ...] \
   [--prev-delta-lines "$prev_delta_lines"] \
   [--delta-files "$delta_files_list"] \
-  --partial "<true if budget_exhausted or wall-timed-out, else false>" \
+  --partial "<true if budget_exhausted, else false>" \
   > "{dir}/attempt{attempt}.convergence" &&
   cat "{dir}/attempt{attempt}.convergence"
 # -> verdict=continue|stop  rule=C0-attempt-cap|…|C8-novel  capped_over=<rule|>
@@ -346,7 +348,7 @@ result printed; full contract in `review-engagement.md`:
 ```
 
 **Keep that file (#1616).** The orchestrate train merges this PR from another
-session, and `review-scratch.sh evidence` reads the verdict there. Write the
+session, and `review-scratch.sh evidence` reads the verdict there. Save the
 result JSON first: a JSON newer than its verdict is refused.
 
 **`next_scope` (#656)** is the scope advice for the **next** cycle, emitted on
@@ -420,14 +422,12 @@ Write that one line, `verdict=stop` or `verdict=continue`, to
 `{dir}/attempt{attempt}.convergence`, or the train finds no verdict (#1616).
 
 **Exception (#1150, #1157):** a stderr line `refusal=provenance` means a result
-file is unusable or another issue's, cycle's, or run's — re-extract it and re-run
-the check; never fall back or drop `--issue`/`--run` (`adversarial-review-step.md`).
+file is unusable or not this cycle's — save it again, or rerun the cycle; never
+fall back or drop `--issue`/`--run` (`adversarial-review-step.md`).
 
-Write each trip's harness result to `{dir}/attempt<attempt>.json` (step a's
-scratch dir, #1094) so the next cycle can pass it as
-`--prev-result` (repeatable — duplicate detection is against **all** earlier
-cycles, not just the previous one). On cycle 1 omit `--prev-result` and
-`--prev-delta-lines`.
+Each trip's saved `{dir}/attempt{attempt}.json` stays in step a's scratch dir
+(#1094) so the next cycle can pass it as `--prev-result` (repeatable: duplicates
+are judged against **all** earlier cycles). On cycle 1 omit both `--prev-*` flags.
 
 The helper owns the decision; the loop acts on `verdict` (#596). It replaced the
 bare `cycle >= cap` counter, which #567's 26-cycle batch showed is **both** too

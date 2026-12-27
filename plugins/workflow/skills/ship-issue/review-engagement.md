@@ -78,18 +78,43 @@ dead-ends visibly at the cap instead of looping uncounted.
 caller passing `--partial true`. A zero from a dimension that did not look is
 not the zero that `C4-zero` treats as convergence.
 
-## Running the measurement
+## Saving the result
 
-Run it once per cycle, after the harness returns and before the convergence
-check. `<transcript-dir>` is the "Transcript dir" line the Workflow tool result
-prints. Substitute `<skill-base-dir>` per `next-issue/worktree-safe-recipes.md`
-(#815):
+`review-result.sh save` runs the measurement (#1314). Call it once per cycle,
+after the harness returns and before the convergence check. Both review loops
+carry the recipe.
 
-```bash
-<skill-base-dir>/../../scripts/review-engagement.sh "<transcript-dir>" "$cycle_result_json"
-# -> measured=true|false  dimensions=N  unengaged=N
-```
+The harness has no filesystem, so it cannot write `attempt<k>.json`. Claude Code
+records what each finished run returned, and the script copies that record. It
+takes no result content, because the golem must never author its own review
+verdict: the auto-mode classifier blocks such a write, and it is right to.
 
-The script exits 2 and leaves the result untouched when the dir or result file
-is unreadable. On `measured=false`, say so in the cycle report. That cycle's
-engagement rests on the harness's evidence contract alone.
+It exits 1 and leaves **no** `attempt<k>.json` when:
+
+- the run did not complete, or its record is missing
+- the run did not use the bundled harness (one substituted through
+  `LIBRARIAN_HARNESS_SHIP_ISSUE` never saves), or left no reviewer transcript
+- the record belongs to another issue, run, or earlier attempt
+- `attempt<k>.head` is missing: both loops write it just before the harness starts
+- the write or the measurement fails
+
+On `measured=false`, say so in the cycle report. That cycle selected no review
+dimension, so there was nothing to measure.
+
+## No result
+
+A failed save leaves the cycle without a result, and so does a stop at the
+wall-time bound, because a stopped run returned nothing. Such a cycle is never
+clean. Do not write the file, skip the review, or ask an operator to choose
+between them. The convergence check cannot run without the file, so its caps do
+not apply. Bound the rerun here:
+
+1. Advance **both** `attempt` and `cycle`, and omit the delta args. Later checks
+   take `--prev-result` and `--prev-delta-lines` only from cycles that were saved.
+1. **Take the dead-end** when either cap is reached, or when a save fails twice in a
+   row for the same reason. A repeat means the environment is broken (Claude
+   Code's record layout moved, `jq` is missing), and another review will not fix it.
+1. Otherwise rerun the cycle.
+
+A stopped run's recovered partials feed resolve-or-defer only. Never build a
+result file from them.

@@ -68,6 +68,7 @@ full fan-out, and pass its verdict to the harness below as `reviewRoute`:
 <skill-base-dir>/../../scripts/review-scratch.sh init --issue {N}   # cycle 1 only
 <skill-base-dir>/../../scripts/review-scratch.sh path --issue {N}   # every later cycle
 git diff --name-only origin/main...HEAD > "{dir}/files.txt"
+git rev-parse HEAD > "{dir}/attempt{attempt}.head"   # every attempt, before the harness starts (#1314)
 # Pass the diff size and the HIGH pre-scan categories too — without them the
 # R6-max-lines ceiling and the R4-prescan carve-out can never fire:
 <skill-base-dir>/../../scripts/review-route.sh check \
@@ -329,7 +330,8 @@ bundled helper you **call** each poll, so it cannot drift:
   completion summary.
 
 c. **Resolve the blocking findings**: for each finding in `blocking`, make
-the fix in the working tree, then amend or add a commit. Re-run step (b)
+the fix in the working tree, then amend or add a commit. Re-run steps (a2)
+(with `path`, never `init`; it writes this attempt's `.head`) and (b)
 (advancing `attempt` every trip and `cycle` only on `charged=true`, below) until
 `clean` is true **and** the convergence predicate
 says stop, or the predicate stops at the `REVIEW_MAX_CYCLES` cap. On each
@@ -349,32 +351,36 @@ review loop" step (f), and in the script header:
 
 Substitute `<skill-base-dir>` and the `{...}` placeholders with literal values
 — worktree-isolated when ship is chained in-turn (#815,
-`next-issue/worktree-safe-recipes.md`). Write each cycle's result as
-`{dir}/attempt<attempt>.json` in the scratch dir from step a2 — keyed on the
+`next-issue/worktree-safe-recipes.md`). Each cycle's result is
+`{dir}/attempt{attempt}.json` in the scratch dir from step a2 — keyed on the
 attempt, since an uncharged trip reuses its cycle number (#1120) — so `--prev-result`
 only ever names this run's cycles (#1094).
 
-Before consulting the predicate, fold the transcript-measured engagement into
-the cycle result — the harness cannot see its dimensions' tool calls, so this is
-the step that catches a dimension that answered `findings: []` without reading
-anything (#1111). `<transcript-dir>` is the "Transcript dir" the Workflow tool
-result printed; full contract in `review-engagement.md`:
+Before consulting the predicate, **save this cycle's result** (#1314). The script
+copies what the harness returned from Claude Code's own record of the run, then
+folds in the measured engagement (#1111). `<transcript-dir>` is the "Transcript
+dir" the Workflow tool result printed:
 
 ```bash
-<skill-base-dir>/../../scripts/review-engagement.sh "<transcript-dir>" "$cycle_result_json"
-# -> measured=true|false  dimensions=N  unengaged=N
+<skill-base-dir>/../../scripts/review-result.sh save --issue {N} --attempt {attempt} \
+  --transcript-dir "<transcript-dir>"
+# -> result={dir}/attempt{attempt}.json  cycle=N  clean=…  measured=…  unengaged=N
 ```
+
+**Never write or edit that file yourself**: it is the review's verdict, not yours.
+Exit `1` means this cycle has no result, so it is not clean. Skip the check below
+and rerun the cycle, within the bound in `review-engagement.md` § *No result*.
 
 ```bash
 <skill-base-dir>/../../scripts/review-convergence.sh check \
   --issue {N} --run {run} --cycle "$cycle" --max-cycles "$cap" \
   --attempt "$attempt" --max-attempts "$attempt_cap" \
-  --result "$cycle_result_json" \
+  --result "{dir}/attempt{attempt}.json" \
   --delta-lines "$delta_lines" \
   [--prev-result "$prior_cycle_json" ...] \
   [--prev-delta-lines "$prev_delta_lines"] \
   [--delta-files "$delta_files_list"] \
-  --partial "<true if budget_exhausted or wall-timed-out, else false>"
+  --partial "<true if budget_exhausted, else false>"
 # -> verdict=continue|stop  rule=C0-attempt-cap|…|C8-novel  reason=<slug>
 #    next_scope=full|narrow  charged=true|false  warn=final-full-review|<empty>
 ```
@@ -395,7 +401,8 @@ commit: that measures the fix rather than the reviewed surface, and on a
 as maximally narrow and fires `C3` on a review that had genuinely converged.
 Carry the value forward as the next cycle's `--prev-delta-lines`.
 
-Pass `--partial true` on a `budget_exhausted` **or** wall-timed-out cycle: the
+A wall-timed-out cycle has no result to check: follow `review-engagement.md`
+§ *No result*. Pass `--partial true` on a `budget_exhausted` cycle: the
 predicate then refuses to converge (rule `C2`), matching the existing rule that
 a partial cycle can never read as clean. The one case that **adds** a cycle is
 `C3` — a zero-finding cycle on a delta narrower than its predecessor does not
@@ -411,10 +418,11 @@ protection.
 
 **Exception — a provenance refusal is not a fallback case (#1150, #1157).** A
 stderr line `refusal=provenance` means a result file is missing, unreadable, or
-another issue's, cycle's, or run's, or `--issue`/`--run` was omitted. Usually a
-failed extraction left an older file at the path: re-extract this cycle's
-harness result into the scratch dir and re-run the check. Never fall back, and
-never drop `--issue` or `--run` to silence it.
+another issue's, cycle's, or run's, or `--issue`/`--run` was omitted. Follow the
+message: it differs for this cycle's file and for a `--prev-result`, which a
+rerun cannot repair. A rerun counts as in `review-engagement.md` § *No result*;
+if this cycle's file is refused twice in a row for the same reason, take the
+dead-end. Never fall back, and never drop `--issue` or `--run` to silence it.
 
 > **Standing rule — `blocking: []` is not a merge signal** (#580). Read every
 > finding on merit, including the deferrables, and fix anything that is a live
@@ -440,9 +448,11 @@ A `budget_exhausted` cycle
 findings**: `clean` is false even with zero blocking findings (some dimension
 in `dimensions_skipped` never ran, or the run was stopped mid-flight), so
 neither terminates the loop as clean — it must be re-run (fresh budget) or, at
-the cap, hit the dead-end below. Never merge on a partial cycle. If `cycle`
-exceeds `REVIEW_MAX_CYCLES`, or `budget_exhausted` is true, or the cycle was
-wall-timed-out (whether or not blocking findings remain):
+the cap, hit the dead-end below. Never merge on a partial cycle. A wall-timed-out
+cycle is rerun first, and comes here only when `review-engagement.md`
+§ *No result* says to take the dead-end. If it does, or `cycle` exceeds
+`REVIEW_MAX_CYCLES`, or `budget_exhausted` is true (whether or not blocking
+findings remain):
 
 - **Interactive**: ask — **Fix remaining blocking findings now, ship anyway,
   or defer them?** (cut short the review vs. extend it by raising

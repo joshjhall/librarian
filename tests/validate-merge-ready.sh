@@ -175,6 +175,7 @@ test_unreadable_evidence_is_exit_3() {
     command printf '%s\n' "$A" >"$SANDBOX/attempt9.head"
     run --head "$A" --verdict stop --result "$SANDBOX/attempt9.json"
     assert_exit 3 "$RC" "a cycle that wrote its head but no result"
+    assert_contains "$OUT" "rerun the cycle" "and says to rerun the cycle (#1314)"
     review true false "$A"
     command touch -t 202001010000 "$RES"
     run --head "$A" --verdict stop

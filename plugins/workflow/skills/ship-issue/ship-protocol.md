@@ -334,8 +334,9 @@ These env vars toggle non-default behavior; all are opt-in:
 > reviews, the wall timeout bounds *how long any one* review may hang, and the
 > predicate decides *whether another one is worth running*. A wall-timed-out
 > cycle is **partial** — it can never read as `clean`, exactly like
-> `budget_exhausted`, and the predicate likewise refuses to converge on it (rule
-> `C2`), so a truncated review can never end the loop by either route.
+> `budget_exhausted`. The predicate refuses to converge on a budget-exhausted
+> cycle (rule `C2`). A wall-timed-out one has no result to check, so
+> `review-engagement.md` § *No result* bounds its rerun.
 
 ## Step 5 — Context Reset & Continue
 
