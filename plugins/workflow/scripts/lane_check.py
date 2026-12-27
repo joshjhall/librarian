@@ -12,7 +12,6 @@ copy of anything the golem did not push, so a wrong "safe" loses work.
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -21,9 +20,10 @@ from pathlib import Path
 import lane_asking
 import lane_forge as lf
 import lane_tasks
+import lane_tree
 import tracks_meta as tm
 import tracks_pulls as tl
-from lane_env import Done, Env, LaneError, live_golems, one_line
+from lane_env import Env, LaneError, live_golems, one_line
 
 # How golem-transcript-liveness.sh describes most finished golems: the turn called
 # a tool that can leave work running. lane_tasks then says whether it did.
@@ -44,6 +44,9 @@ class Options:
     # Seconds to wait, once the PR merged, for its issues to close, and then again
     # for the golem to end its turn.
     wait: float = 0
+    # An operator looked: no process of this golem is left. It has no effect on a
+    # golem with a tmux session.
+    session_ended: bool = False
 
 
 @dataclass
@@ -103,83 +106,6 @@ def ci_word(checks: dict | None, gate: str) -> str:
     return next((o for o in ("failing", "pending") if o in found), "passing")
 
 
-def _same_link(env: Env, top: Path, path: str) -> bool:
-    """Whether a "modified" symlink still has its committed target.
-
-    On a macOS bind mount git can report an unchanged link as modified for good.
-    worktree-rm.sh passes those too (#768).
-    """
-    try:
-        target = os.readlink(top / path)
-    except OSError:
-        return False
-    blob = env.git(top, "cat-file", "blob", f":{path}")
-    return blob.rc == 0 and blob.out == target
-
-
-def _changes(env: Env, top: Path, status: str) -> int:
-    """How many paths a `status --porcelain -z` names, without unchanged links."""
-    rows = iter(status.split("\0")[:-1])
-    count = 0
-    for row in rows:
-        kind, path = row[:2], row[3:]
-        if "R" in kind or "C" in kind:
-            next(rows, None)  # the old name
-        count += not (kind == " M" and _same_link(env, top, path))
-    return count
-
-
-def _hidden_changes(env: Env, top: Path) -> int:
-    """How many changed files `status` leaves out because of an index flag.
-
-    These are skip-worktree and assume-unchanged. An absent file holds no work.
-    """
-    listed = env.git(top, "ls-files", "-v", "-z")
-    if listed.rc != 0:
-        raise LaneError(f"git failed ({listed.why})")
-    count = 0
-    for row in listed.out.split("\0")[:-1]:
-        tag, path = row[0], row[2:]
-        if not (tag == "S" or tag.islower()) or not os.path.lexists(top / path):
-            continue
-        if os.path.islink(top / path):
-            count += not _same_link(env, top, path)
-            continue
-        want = env.git(top, "rev-parse", f":{path}")
-        have = env.git(top, "hash-object", "--", path)
-        count += want.rc != 0 or have.rc != 0 or want.out != have.out
-    return count
-
-
-def _submodules(env: Env, top: Path) -> list[tuple[Path, str]]:
-    """Every submodule with a checkout, and the commit that is recorded for it."""
-    listed = env.git(top, "ls-files", "-s", "-z")
-    if listed.rc != 0:
-        raise LaneError(f"git failed ({listed.why})")
-    rows = (row.partition("\t") for row in listed.out.split("\0")[:-1])
-    links = [
-        (top / path, meta.split()[1]) for meta, _, path in rows if meta[:6] == "160000"
-    ]
-    return [(path, commit) for path, commit in links if (path / ".git").exists()]
-
-
-def _submodule_work(env: Env, top: Path) -> int:
-    """How many submodules hold work that the superproject's status cannot show.
-
-    Teardown deletes a submodule's repository, so a commit, also a detached one or
-    a stash, is lost when neither its remote nor the superproject has it.
-    """
-    count = 0
-    for path, commit in _submodules(env, top):
-        kept = ("--not", "--remotes", "--tags", commit)
-        own = env.git(path, "rev-list", "-1", "--all", "--reflog", *kept)
-        if own.rc != 0:
-            raise LaneError(f"git failed ({own.why})")
-        hidden = _hidden_changes(env, path) + _submodule_work(env, path)
-        count += bool(own.out.strip()) or bool(hidden)
-    return count
-
-
 def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
     path = env.worktree(issue)
     if not path.exists():
@@ -192,25 +118,15 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
         out.unknown.append(f"worktree: git does not read {path} as a worktree")
         return
     head = env.git(path, "rev-parse", "HEAD")
-    # Whatever status.* and submodule.* leave out. Files that an ignore rule names
-    # are only counted: every worktree has some, and teardown deletes them.
-    show_all = ("--untracked-files=normal", "--ignore-submodules=none", "--ignored")
-    dirty = env.git(path, "status", "--porcelain", "-z", *show_all)
-    if head.rc != 0 or dirty.rc != 0:
-        failed: Done = head if head.rc != 0 else dirty
-        out.unknown.append(f"worktree: git failed ({failed.why})")
+    if head.rc != 0:
+        out.unknown.append(f"worktree: git failed ({head.why})")
         return
     out.facts["worktree_head"] = head.out.strip()
     try:
-        hidden = _hidden_changes(env, path) + _submodule_work(env, path)
+        out.facts["dirty"], out.facts["ignored"] = lane_tree.look(env, path)
     except LaneError as exc:
         out.unknown.append(f"worktree: {exc}")
         return
-    rows = dirty.out.split("\0")
-    ignored = [row for row in rows if row.startswith("!! ")]
-    changed = "\0".join(row for row in rows if not row.startswith("!! "))
-    out.facts["dirty"] = _changes(env, path, changed) + hidden
-    out.facts["ignored"] = len(ignored)
     if out.facts["dirty"]:
         out.reasons.append("worktree-dirty")
     if pull and head.out.strip() != pull.head:
@@ -231,7 +147,7 @@ def _local_branch(env: Env, issue: int, pull: lf.Pull, out: Verdict) -> None:
 
 
 def _look(env: Env, issue: int) -> tuple[str, list[str]]:
-    """What a live golem does, and the tasks it still has.
+    """What a golem does, and the tasks it still has.
 
     Only an ended turn with no task left is finished. An API error is not: the
     golem stopped in the middle of something.
@@ -253,23 +169,18 @@ def _look(env: Env, issue: int) -> tuple[str, list[str]]:
     return ("idle" if tasks.ended else "working"), []
 
 
-def _outside_tmux(env: Env, issue: int, out: Verdict) -> None:
-    """A golem that somebody resumed by hand has no session, but it still writes."""
-    word = "none"
-    if env.worktree(issue).exists():
-        done = env.script("golem-transcript-liveness.sh", env.worktree(issue))
-        if done.rc == 0 and done.out.strip() in ("working", "background"):
-            word = done.out.strip()
-            out.reasons.append("golem-busy")
-    out.facts["session"] = word
+def _session(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:
+    """Teardown kills the session, and a golem still has steps after its merge.
 
-
-def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
-    """Teardown kills the session, and a golem still has steps after its merge."""
+    A golem without a tmux session gets the same look: somebody may have resumed
+    it by hand, or its tmux server is one that this shell does not see.
+    """
     deadline = time.monotonic() + wait
+    live = False
     try:
-        if issue not in live_golems(env):
-            _outside_tmux(env, issue, out)
+        live = issue in live_golems(env)
+        if not live and (options.session_ended or not env.worktree(issue).exists()):
+            out.facts["session"] = "none"
             return
         while True:
             word, running = _look(env, issue)
@@ -277,6 +188,7 @@ def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
                 break
             time.sleep(POLL_SECONDS)
     except LaneError as exc:
+        out.facts["session"] = "live" if live else "not-in-tmux"
         out.unknown.append(f"session: {exc}")
         return
     out.facts["session"] = word
@@ -287,6 +199,18 @@ def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
     elif question := lane_asking.pending(env.worktree(issue)):
         out.facts["asks"] = one_line(question.text)
         out.reasons.append("golem-asking")
+
+
+def _woke_up(env: Env, issue: int, out: Verdict) -> None:
+    """Look once more: a golem can start again while the rest is read."""
+    if out.facts.get("session") != "idle" or out.reasons or out.unknown:
+        return
+    try:
+        out.facts["session"] = _look(env, issue)[0]
+    except LaneError as exc:
+        out.unknown.append(f"session: {exc}")
+    if out.facts["session"] != "idle":
+        out.reasons.append("golem-busy")
 
 
 def _issues(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:
@@ -335,7 +259,7 @@ def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
     wait = options.wait if merged else 0
     _issues(env, issue, options, wait, out)
     # A wait of its own: an issue that may stay open uses up the first one.
-    _session(env, issue, wait, out)
+    _session(env, issue, options, wait, out)
     # After the waits, so that a commit made during them is seen.
     _worktree(env, issue, pull, out)
     if pull:
@@ -351,6 +275,7 @@ def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
         out.facts["branch"] = "present" if branch.exists else "gone"
         if branch.exists:
             out.reasons.append("branch-present")
+    _woke_up(env, issue, out)
     return out
 
 

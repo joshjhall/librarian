@@ -57,6 +57,11 @@ def _add_check_flags(parser: argparse.ArgumentParser) -> None:
         metavar="SECONDS",
         help="after a merge, wait this long for closed issues and an idle golem",
     )
+    parser.add_argument(
+        "--session-ended",
+        action="store_true",
+        help="an operator looked, and no process of the golem is left",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -87,7 +92,7 @@ def dispatch(env: Env, args: argparse.Namespace) -> int:
     forge = tm.GitHub(env.prefix)
     if args.command == "watch":
         return lw.watch(env, forge, args.interval, args.once)
-    options = lc.Options(args.allow_open, args.no_ci, args.wait)
+    options = lc.Options(args.allow_open, args.no_ci, args.wait, args.session_ended)
     if args.command == "check":
         return lc.report(lc.check(env, forge, args.issue, options))
     want = lr.Request(args.lane, args.level, args.vetted, args.dry_run, options)

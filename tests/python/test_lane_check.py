@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 from lane_helpers import (
@@ -30,7 +29,7 @@ def env(tmp_path):
         answers={
             "tracks.sh": closed(7),
             "golem-owner.sh": Done(0),
-            "golem-transcript-liveness.sh": Done(2, "", "no transcript dir"),
+            "golem-transcript-liveness.sh": Done(0, "idle\n"),
         },
     )
 
@@ -45,13 +44,13 @@ def forge():
 ENDED = {"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}}
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def projects(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "projects"))
 
 
-@pytest.fixture
-def transcript(env):
+@pytest.fixture(autouse=True)
+def transcript(env, projects):
     """Writes golem 7's transcript; at first it is one ended turn."""
     folder = lc.lane_tasks.transcripts_dir(env.worktree(7))
     folder.mkdir(parents=True)
@@ -300,9 +299,11 @@ def test_a_golem_that_was_just_told_something_is_busy(env, forge, transcript):
     assert check(env, forge).reasons == ["golem-busy"]
 
 
-def test_a_finished_golem_without_a_readable_transcript_is_unknown(env, forge):
+def test_a_finished_golem_without_a_readable_transcript_is_unknown(
+    env, forge, monkeypatch, tmp_path
+):
     env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
-    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
+    monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "elsewhere"))
     assert check(env, forge).safe == "unknown"
 
 
@@ -361,56 +362,6 @@ def test_an_unread_session_list_is_unknown(env, forge):
 def test_only_an_absent_tmux_server_means_no_session(env, forge, said, safe):
     env.tmux.append(Done(1, "", said))
     assert check(env, forge).safe == safe
-
-
-def test_an_unchanged_link_that_git_calls_modified_is_clean(env, forge, monkeypatch):
-    add_worktree(env.root, 7)
-    link = env.worktree(7) / "AGENTS.md"
-    link.symlink_to("CLAUDE.md")
-    git(env.worktree(7), "add", ".")
-    git(env.worktree(7), "commit", "-qm", "link")
-    forge.pulls[7] = [pull(head=git(env.worktree(7), "rev-parse", "HEAD"))]
-    real, stale = type(env).git, " M AGENTS.md\0"
-
-    def stat_is_stale(self, where, *args):
-        return Done(0, stale) if "status" in args else real(self, where, *args)
-
-    monkeypatch.setattr(type(env), "git", stat_is_stale)
-    out = check(env, forge)
-    assert (out.safe, out.facts["dirty"]) == ("yes", 0)
-    stale += " M other.txt\0"
-    out = check(env, forge)
-    assert (out.reasons, out.facts["dirty"]) == (["worktree-dirty"], 1)
-    stale = " M AGENTS.md\0"
-    link.unlink()
-    link.symlink_to("elsewhere")
-    assert check(env, forge).reasons == ["worktree-dirty"]
-
-
-def test_a_rename_is_one_change(env, forge):
-    add_worktree(env.root, 7)
-    (env.worktree(7) / "a.txt").write_text("text")
-    git(env.worktree(7), "add", ".")
-    git(env.worktree(7), "commit", "-qm", "file")
-    git(env.worktree(7), "mv", "a.txt", "b.txt")
-    assert check(env, forge).facts["dirty"] == 1
-
-
-def test_work_in_a_submodule_counts_whatever_git_is_configured_to_ignore(env, forge):
-    add_worktree(env.root, 7)
-    inner = env.worktree(7) / "sub"
-    inner.mkdir()
-    git(inner, "init", "-q")
-    (inner / "a.txt").write_text("text")
-    git(inner, "add", ".")
-    git(inner, "commit", "-qm", "inner")
-    git(env.worktree(7), "add", ".")
-    git(env.worktree(7), "commit", "-qm", "outer")
-    git(env.root, "config", "diff.ignoreSubmodules", "all")
-    forge.pulls[7] = [pull(head=git(env.worktree(7), "rev-parse", "HEAD"))]
-    assert check(env, forge).safe == "yes"
-    (inner / "a.txt").write_text("changed")
-    assert check(env, forge).reasons == ["worktree-dirty"]
 
 
 def test_untracked_files_count_whatever_git_is_configured_to_show(env, forge):
@@ -482,28 +433,6 @@ def test_numbers():
             lc.numbers(bad)
 
 
-@pytest.mark.parametrize("flag", ["--skip-worktree", "--assume-unchanged"])
-def test_an_edit_that_an_index_flag_hides_is_dirty(env, forge, flag):
-    add_worktree(env.root, 7)
-    top = env.worktree(7)
-    (top / "a b.txt").write_text("text")
-    (top / "link").symlink_to("a")
-    git(top, "add", ".")
-    git(top, "commit", "-qm", "files")
-    forge.pulls[7] = [pull(head=git(top, "rev-parse", "HEAD"))]
-    git(top, "update-index", flag, "a b.txt", "link")
-    assert check(env, forge).safe == "yes", "the flag alone changes nothing"
-    (top / "a b.txt").write_text("edited")
-    out = check(env, forge)
-    assert (out.reasons, out.facts["dirty"]) == (["worktree-dirty"], 1)
-    (top / "link").unlink()
-    (top / "link").symlink_to("b")
-    assert check(env, forge).facts["dirty"] == 2
-    (top / "a b.txt").unlink()
-    (top / "link").unlink()
-    assert check(env, forge).facts["dirty"] == 0, "an absent file holds no work"
-
-
 def test_a_golem_that_asked_something_is_not_finished(env, forge, transcript):
     env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
     env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
@@ -516,94 +445,62 @@ def test_a_golem_that_asked_something_is_not_finished(env, forge, transcript):
     assert out.facts["asks"] == "Shall I file the follow-ups?"
 
 
-@pytest.mark.parametrize("word", ["working", "background"])
-def test_a_golem_outside_tmux_is_seen_while_it_writes(env, forge, word):
-    forge.pulls[7] = [pull(head=add_worktree(env.root, 7))]
-    env.answers["golem-transcript-liveness.sh"] = Done(0, f"{word}\n")
-    out = check(env, forge)
-    assert (out.facts["session"], out.reasons) == (word, ["golem-busy"])
-    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
-    assert check(env, forge).safe == "yes"
-
-
-def test_ignored_files_are_counted_but_do_not_refuse(env, forge):
-    add_worktree(env.root, 7)
-    top = env.worktree(7)
-    (top / ".gitignore").write_text("*.log\n")
-    git(top, "add", ".")
-    git(top, "commit", "-qm", "ignore")
-    forge.pulls[7] = [pull(head=git(top, "rev-parse", "HEAD"))]
-    (top / "a.log").touch()
-    out = check(env, forge)
-    assert (out.safe, out.facts["dirty"], out.facts["ignored"]) == ("yes", 0, 1)
-
-
-def test_a_hidden_edit_in_a_file_with_an_odd_name_is_dirty(env, forge):
-    add_worktree(env.root, 7)
-    top = env.worktree(7)
-    names = ["a\rb", os.fsdecode(b"c\xffd")]
-    try:
-        for name in names:
-            (top / name).write_text("text")
-    except OSError:
-        pytest.skip("this file system takes no such name")
-    git(top, "add", ".")
-    git(top, "commit", "-qm", "files")
-    forge.pulls[7] = [pull(head=git(top, "rev-parse", "HEAD"))]
-    git(top, "update-index", "--skip-worktree", *names)
-    assert check(env, forge).safe == "yes"
-    for name in names:
-        (top / name).write_text("edited")
-    assert check(env, forge).facts["dirty"] == 2
-
-
 def test_checks_that_were_all_skipped_prove_nothing():
     skipped = [run(conclusion="SKIPPED"), run("b", conclusion="NEUTRAL")]
     assert lc.ci_word(contexts(*skipped), "") == "none"
     assert lc.ci_word(contexts(*skipped, run("c")), "") == "passing"
 
 
-@pytest.fixture
-def module(env, forge, tmp_path):
-    """The checkout of a submodule in golem 7's worktree."""
-    source = tmp_path / "source"
-    source.mkdir()
-    git(source, "init", "-q")
-    (source / "f.txt").write_text("text")
-    git(source, "add", ".")
-    git(source, "commit", "-qm", "init")
-    add_worktree(env.root, 7)
-    top = env.worktree(7)
-    allow = ("-c", "protocol.file.allow=always")
-    git(top, *allow, "submodule", "add", "-q", str(source), "sub")
-    git(top, "commit", "-qm", "sub")
-    forge.pulls[7] = [pull(head=git(top, "rev-parse", "HEAD"))]
-    return top / "sub"
+def outside_tmux(env, forge):
+    forge.pulls[7] = [pull(head=add_worktree(env.root, 7))]
 
 
-def test_a_commit_that_only_a_submodule_has_is_dirty(env, forge, module):
-    assert check(env, forge).safe == "yes"
-    recorded = git(module, "rev-parse", "HEAD")
-    git(module, "checkout", "-q", "--detach")
-    git(module, "commit", "-q", "--allow-empty", "-m", "work")
-    git(module, "checkout", "-q", recorded)
-    assert git(env.worktree(7), "status", "--porcelain") == ""
+@pytest.mark.parametrize(
+    ("said", "safe"),
+    [
+        (Done(0, "working\n"), "no"),
+        (Done(0, "background\n"), "no"),
+        (Done(0, "idle\n"), "yes"),
+        (Done(2, "", lc._TURN_ENDED), "yes"),
+        (Done(0, "errored\n"), "unknown"),
+        (Done(2, "", "stale 'working' transcript (1300s > 1200s)"), "unknown"),
+        (Done(2, "", "no transcript dir for /w"), "unknown"),
+        (Done(3, "", "jq not on PATH"), "unknown"),
+        (Done(-1, "", "no answer"), "unknown"),
+    ],
+)
+def test_a_golem_outside_tmux_gets_the_same_look(env, forge, transcript, said, safe):
+    outside_tmux(env, forge)
+    env.answers["golem-transcript-liveness.sh"] = said
+    assert check(env, forge).safe == safe
+    out = check(env, forge, session_ended=True)
+    assert (out.safe, out.facts["session"]) == ("yes", "none")
+
+
+def test_a_golem_outside_tmux_with_a_task_left_is_busy(env, forge, transcript):
+    outside_tmux(env, forge)
+    env.answers["golem-transcript-liveness.sh"] = Done(2, "", lc._TURN_ENDED)
+    launch = {"type": "tool_use", "id": "c1", "name": "Workflow", "input": {}}
+    message = {"stop_reason": "tool_use", "content": [launch]}
+    transcript({"type": "assistant", "message": message}, ENDED)
     out = check(env, forge)
-    assert (out.reasons, out.facts["dirty"]) == (["worktree-dirty"], 1)
+    assert (out.reasons, out.facts["tasks"]) == (["golem-busy"], "Workflow:c1")
 
 
-def test_a_hidden_edit_in_a_submodule_is_dirty(env, forge, module):
-    git(module, "update-index", "--skip-worktree", "f.txt")
-    (module / "f.txt").write_text("edited")
-    assert check(env, forge).reasons == ["worktree-dirty"]
+def test_a_live_tmux_session_is_never_taken_as_ended(env, forge, transcript):
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = Done(0, "working\n")
+    assert check(env, forge, session_ended=True).reasons == ["golem-busy"]
 
 
-def test_a_submodule_that_git_cannot_read_is_unknown(env, forge, module, monkeypatch):
-    real = type(env).git
-
-    def broken(self, where, *args):
-        failed = "rev-list" in args
-        return Done(128, "", "fatal: bad") if failed else real(self, where, *args)
-
-    monkeypatch.setattr(type(env), "git", broken)
-    assert check(env, forge).safe == "unknown"
+@pytest.mark.parametrize(
+    ("later", "safe"),
+    [(Done(0, "working\n"), "no"), (Done(0, "errored\n"), "unknown")],
+)
+def test_a_golem_that_wakes_during_the_check_is_seen(
+    env, forge, transcript, later, safe
+):
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    answers = iter([Done(0, "idle\n"), later])
+    env.answers["golem-transcript-liveness.sh"] = lambda *_: next(answers)
+    assert check(env, forge).safe == safe

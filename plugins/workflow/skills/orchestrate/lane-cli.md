@@ -30,7 +30,7 @@ Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown
 | Reason | Meaning |
 | --- | --- |
 | `pr-none`, `pr-open`, `pr-closed` | The newest PR from the golem's branch did not merge. PRs from forks do not count |
-| `worktree-dirty` | Uncommitted or untracked files, also in a file that `skip-worktree` or `assume-unchanged` hides from git, or a commit or stash that only a submodule has |
+| `worktree-dirty` | Uncommitted or untracked files, also in a file that `skip-worktree` or `assume-unchanged` hides from git, or a commit, tag or stash that only the worktree's copy of a submodule has |
 | `worktree-other-head` | The worktree is not at the merged commit, so it may hold unpushed work |
 | `local-branch-other-head` | The golem's local branch is not at the merged commit. Teardown deletes that branch |
 | `golem-busy` | Its session still works, or a task it started has not ended (`tasks=`). Run the command again later |
@@ -47,10 +47,12 @@ must pass.
 `ignored=` counts the files and directories that an ignore rule names. They do not
 refuse, because every worktree has some, but **teardown deletes them**.
 
-`unknown=session: …` means that the session is alive but its transcript does not show
-that it finished, for example after an API error. A `golem-busy` that stays can be a
-task whose process died, because only its end is recorded. In both cases look at the
-session (`golem-attach.sh N`), and end it once it has finished.
+`unknown=session: …` means that the golem's transcript does not show that it finished,
+for example after an API error. A `golem-busy` that stays can be a task whose process
+died, because only its end is recorded. A golem without a tmux session gets the same
+check, since somebody may have resumed it by hand. In each case look for the golem
+(`golem-attach.sh N`, `ps`) and end it once it has finished. Then pass
+`--session-ended`.
 
 Options, also for `refill`:
 
@@ -60,6 +62,8 @@ Options, also for `refill`:
   them.
 - `--no-ci`: accept a head with no checks, in a repo without CI. A failed check still
   refuses.
+- `--session-ended`: an operator looked, and no process of the golem is left. Never pass
+  this on a guess. It has no effect while the golem has a tmux session.
 
 ## `refill`
 

@@ -62,7 +62,8 @@ def test_the_flags_reach_the_command(wrapped, monkeypatch):
     monkeypatch.setenv("LANE_BRANCH_PREFIX", "work/")
     monkeypatch.setattr(lane.lr, "refill", refill)
     argv = "refill 2 --level 3 --vetted 6 --dry-run --allow-open 4,5 --no-ci --wait 9"
+    argv += " --session-ended"
     assert lane.main(argv.split()) == 5
-    options = lane.lc.Options(frozenset({4, 5}), True, 9)
+    options = lane.lc.Options(frozenset({4, 5}), True, 9, True)
     assert seen["want"] == lane.lr.Request(2, 3, frozenset({6}), True, options)
     assert seen["forge"].prefix == "work/"

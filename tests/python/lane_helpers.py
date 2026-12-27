@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 
 from conftest import load_tool
@@ -18,7 +19,10 @@ lane = load_tool("plugins/workflow/scripts/lane.py")
 lc, lr, lw, tm, ts = lane.lc, lane.lr, lane.lw, lane.tm, lane.ts
 lf, tl = lc.lf, lc.tl
 le = load_tool("plugins/workflow/scripts/lane_env.py")
-Done, Env = lc.Done, lc.Env
+tree = lc.lane_tree
+# The copy of lane_env that the tools themselves use.
+used = sys.modules[lc.Env.__module__]
+Done, Env, LaneError = used.Done, used.Env, used.LaneError
 
 START = "2026-12-01T10:00:00Z"
 LATER = "2026-12-01T12:00:00Z"
@@ -26,12 +30,12 @@ BEFORE = "2026-11-01T10:00:00Z"
 HEAD = "a" * 40
 
 
-def git(where, *args):
+def git(where, *args, check=True):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     argv = ["git", *who, "-c", "commit.gpgsign=false", *args]
     done = subprocess.run(
-        argv, cwd=where, env=clean, check=True, capture_output=True, text=True
+        argv, cwd=where, env=clean, check=check, capture_output=True, text=True
     )
     return done.stdout.strip()
 
