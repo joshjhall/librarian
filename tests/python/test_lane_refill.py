@@ -202,6 +202,19 @@ def test_a_session_that_dies_at_once_is_a_failed_launch(env, host, refill):
     assert not (env.status_dir / "golem-2.json").exists()
 
 
+def test_an_unread_session_list_after_the_launch_is_a_stop(env, host, refill):
+    launch = env.answers["golem-launch.sh"]
+
+    def answer(*args):
+        host.fail["list"] = Done(2, "", "no repo root")
+        return launch(*args)
+
+    env.answers["golem-launch.sh"] = answer
+    code, said = refill()
+    assert (code, said["result"], said["step"]) == (5, "stopped", "launch")
+    assert "tracks.sh" not in env.ran()
+
+
 def test_a_rerun_after_a_failed_advance_does_not_launch_twice(env, host, refill):
     host.fail["advance"] = Done(3, "", "locked")
     assert refill()[0] == 5

@@ -47,9 +47,10 @@ sweep, or an equivalent `CronCreate` `/workflow:orchestrate status` render (see
 never detects a freed slot:
 
 1. **Free slots.** The Phase M sweep already detects merged PRs. For each merged golem,
-   `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh check {N}`; on exit 0 only, `scripts/worktree-rm.sh {N}`. That
-   frees a slot (a lane's golem: § Lane-aware serial refill, step 4). Own golems only: before a rebase or merge run `${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh
-   require {N}` with `--action rebase` or `--action train-merge`; any non-zero exit or a guard that cannot run = stop.
+   `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh check {N}`; on exit 0 only, `scripts/worktree-rm.sh
+   {N}`. That frees a slot (GitLab: `lane-cli.md` § GitLab; a lane's golem: § Lane-aware serial refill, step 4).
+   Own golems only: before a rebase or merge run `${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N}` with
+   `--action rebase` or `--action train-merge`; any non-zero exit or a guard that cannot run = stop.
 
 1. **Refill decision.** If `pool.queue == "accepting"` **and** a slot is
    free **and** the backlog is non-empty, compute the refill plan. Gather:
@@ -230,7 +231,7 @@ session drives this by, on each sweep:
    so the global fallback would dispatch them a second time.
 4. For each pick from its own lane, and each lane with nothing left:
    `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh refill {lane}` checks the finished golem, tears it
-   down, launches the next issue and advances the lane (`lane-cli.md`).
+   down, launches the next issue and advances the lane (`lane-cli.md`; GitLab: its § GitLab).
 
 The harness then, per freed lane slot, dispatches that lane's queue head — unless
 it collides with in-flight or already-picked work, in which case it **holds the
@@ -280,8 +281,8 @@ composition into running golems is the four-step **setup flow** from
    suggest-batches` and get its proposal approved unless every lane is L4
    (`tracks-cli.md` § Batches). Then dispatch **one
    worktree golem per track head** at that level with `lane.sh refill {lane}`: it
-   creates the worktree, launches the head and advances the lane (`lane-cli.md`; on
-   GitLab, launch each head by Phase D, then `tracks.sh advance {lane} {head}`).
+   creates the worktree, launches the head and advances the lane (`lane-cli.md`;
+   GitLab: launch each head by Phase D, then `tracks.sh advance {lane} {head}`).
    Run the Phase D `golem-launch.sh preflight` **once before the first head**,
    including its plugin-root `additionalDirectories` offer
    (`dispatch-protocol.md`, #1281), so no golem parks on an outside-read prompt.

@@ -309,6 +309,28 @@ def test_a_golem_without_a_transcript_is_unknown(golems, poll):
     assert code == 3 and "source=transcript:golem-6" in line
 
 
+def test_an_unreadable_transcript_is_unknown(poll, monkeypatch):
+    # Not by chmod: root reads everything.
+    monkeypatch.setattr(lw.os, "access", lambda *_: False)
+    code, (line,) = poll()
+    assert code == 3
+    assert "source=transcript:golem-1" in line and "cannot read" in line
+
+
+def test_a_plan_without_a_start_counts_from_the_first_watch(env, forge, poll):
+    write_plan(env, {"lane": 0, "issues": [1, 2], "head": 1}, rationale=[])
+    forge.issues_new = [{"number": 9, "title": "old", "createdAt": LATER}]
+    forge.pulls = {1: [light(40)]}
+    assert poll() == (0, []), "both are older than this watch"
+    later = "2100-01-01T00:00:00Z"
+    forge.issues_new = [{"number": 10, "title": "new", "createdAt": later}]
+    forge.pulls = {1: [light(40, ended=later)]}
+    assert [line.split()[0] for line in poll()[1]] == [
+        "event=merged",
+        "event=new-issue",
+    ]
+
+
 def test_no_plan_at_the_start_is_an_error(env, golems, forge):
     (env.status_dir / "tracks.json").unlink()
     with pytest.raises(lw.ts.StoreError, match="no plan"):

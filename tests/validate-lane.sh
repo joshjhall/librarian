@@ -129,7 +129,7 @@ elif command == "set-option":
 elif command == "show-options" and option(args[-1]).exists():
     print(option(args[-1]).read_text())
 STUB
-printf '#!/bin/sh\nexit 0\n' >"$BIN/claude"
+printf '#!/usr/bin/env sh\nexit 0\n' >"$BIN/claude"
 command chmod +x "$BIN/gh" "$BIN/tmux" "$BIN/claude"
 
 REPO="$SANDBOX/repo"

@@ -122,6 +122,20 @@ class Env:
             yield
 
 
+def live_golems(env: Env) -> dict[int, str]:
+    """Every live golem of this repository, and its owner."""
+    done = env.script("golem-owner.sh", "list", "--all")
+    if done.rc != 0:
+        raise LaneError(f"cannot list the golem sessions: {done.why}")
+    rows = (line.split("\t") for line in done.out.splitlines() if line)
+    try:
+        return {int(name.removeprefix("golem-")): owner for name, owner in rows}
+    except ValueError as exc:
+        raise LaneError(f"cannot read golem-owner.sh list: {one_line(done.out)}") from (
+            exc
+        )
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Replace ``path`` in one rename, so no reader sees half a file."""
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)

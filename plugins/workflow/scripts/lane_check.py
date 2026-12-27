@@ -12,6 +12,7 @@ copy of anything the golem did not push, so a wrong "safe" loses work.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,9 +20,11 @@ from pathlib import Path
 import lane_forge as lf
 import tracks_meta as tm
 import tracks_pulls as tl
-from lane_env import Done, Env, one_line
+from lane_env import Done, Env, LaneError, live_golems, one_line
 
 EXIT = {"yes": 0, "no": 1, "unknown": 3}
+# Between two looks at a golem that still works.
+POLL_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -30,7 +33,8 @@ class Options:
     allow_open: frozenset[int] = frozenset()
     # The repository runs no CI on a PR.
     no_ci: bool = False
-    # Seconds to wait for the forge to close the issues of a merged PR.
+    # Seconds to wait, once the PR merged, for its issues to close and for the
+    # golem to end its turn.
     wait: float = 0
 
 
@@ -97,7 +101,8 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
         out.unknown.append(f"worktree: git does not read {path} as a worktree")
         return
     head = env.git(path, "rev-parse", "HEAD")
-    dirty = env.git(path, "status", "--porcelain")
+    # Whatever status.showUntrackedFiles says: teardown deletes those files too.
+    dirty = env.git(path, "status", "--porcelain", "--untracked-files=normal")
     if head.rc != 0 or dirty.rc != 0:
         failed: Done = head if head.rc != 0 else dirty
         out.unknown.append(f"worktree: git failed ({failed.why})")
@@ -121,6 +126,29 @@ def _local_branch(env: Env, issue: int, pull: lf.Pull, out: Verdict) -> None:
     out.facts["local_branch"] = tip or "absent"
     if tip and tip != pull.head:
         out.reasons.append("local-branch-other-head")
+
+
+def _session(env: Env, issue: int, deadline: float, out: Verdict) -> None:
+    """Teardown kills the session, and a golem still has steps after its merge."""
+    try:
+        live = issue in live_golems(env)
+    except LaneError as exc:
+        out.unknown.append(f"session: {exc}")
+        return
+    if not live:
+        out.facts["session"] = "none"
+        return
+    while True:
+        done = env.script("golem-transcript-liveness.sh", env.worktree(issue))
+        busy = done.rc == 0 and done.out.strip() in ("working", "background")
+        if not busy or time.monotonic() >= deadline:
+            break
+        time.sleep(POLL_SECONDS)
+    # A turn that ended after a Bash call reads as indeterminate, which is how most
+    # finished golems look, so only evidence of work refuses.
+    out.facts["session"] = done.out.strip() if done.rc == 0 else "unclear"
+    if busy:
+        out.reasons.append("golem-busy")
 
 
 def _issues(env: Env, issue: int, options: Options, wait: float, out: Verdict) -> None:
@@ -164,12 +192,16 @@ def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
     elif branch:
         out.facts["pr"] = "none"
         out.reasons.append("pr-none")
+    merged = pull is not None and pull.state == "merged"
+    # Nothing is about to close the issues of a PR that is not merged.
+    wait = options.wait if merged else 0
+    deadline = time.monotonic() + wait
+    _issues(env, issue, options, wait, out)
+    _session(env, issue, deadline, out)
+    # After the waits, so that a commit made during them is seen.
     _worktree(env, issue, pull, out)
     if pull:
         _local_branch(env, issue, pull, out)
-    merged = pull is not None and pull.state == "merged"
-    # Nothing is about to close the issues of a PR that is not merged.
-    _issues(env, issue, options, options.wait if merged else 0, out)
     if pull:
         word = ci_word(pull.checks, env.gate)
         out.facts["ci"] = word

@@ -23,7 +23,7 @@ import tracks_moves as mv
 import tracks_plan as tp
 import tracks_store as ts
 from lane_check import Options, check
-from lane_env import Env, LaneError, one_line, write_atomic
+from lane_env import Env, LaneError, live_golems, one_line, write_atomic
 from tracks_render import refs
 
 REFUSED, UNKNOWN, NOT_OWNED, STOPPED = 1, 3, 4, 5
@@ -96,20 +96,6 @@ def _require_owned(env: Env, issue: int, action: str) -> None:
         raise Refused(NOT_OWNED, one_line(done.err))
     if done.rc != 0:
         raise Refused(UNKNOWN, f"cannot check who owns golem-{issue}: {done.why}")
-
-
-def live_golems(env: Env) -> dict[int, str]:
-    """Every live golem of this repository, and its owner."""
-    done = env.script("golem-owner.sh", "list", "--all")
-    if done.rc != 0:
-        raise LaneError(f"cannot list the golem sessions: {done.why}")
-    rows = (line.split("\t") for line in done.out.splitlines() if line)
-    try:
-        return {int(name.removeprefix("golem-")): owner for name, owner in rows}
-    except ValueError as exc:
-        raise LaneError(f"cannot read golem-owner.sh list: {one_line(done.out)}") from (
-            exc
-        )
 
 
 def prepare(env: Env, forge: tm.GitHub, doc: dict, want: Request) -> Move:

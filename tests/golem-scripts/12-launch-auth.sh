@@ -405,7 +405,7 @@ test_launch_session_identity_dropped_by_session() {
     run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_CMD_LOG="$sb/session-cmd"
     assert_exit 0 "$RUN_RC" "launch dispatches (exit 0)"
     command mkdir -p "$sb/fakebin"
-    command printf '%s\n' '#!/bin/sh' \
+    command printf '%s\n' '#!/usr/bin/env sh' \
         'echo "${CLAUDECODE-unset} ${CLAUDE_CODE_SESSION_ID-unset} ${CLAUDE_CODE_MESSAGING_TOKEN-unset} ${CLAUDE_CONFIG_DIR-unset}"' \
         >"$sb/fakebin/claude"
     command chmod +x "$sb/fakebin/claude"

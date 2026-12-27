@@ -30,8 +30,7 @@ import tracks_meta as tm
 import tracks_plan as tp
 import tracks_report as tr
 import tracks_store as ts
-from lane_env import Env, LaneError, one_line, write_atomic
-from lane_refill import live_golems
+from lane_env import Env, LaneError, live_golems, one_line, write_atomic
 
 STATE_VERSION = 1
 # One failed read is often a blip; the second in a row is reported.

@@ -22,7 +22,9 @@ GATE = "Merge gate"
 
 @pytest.fixture
 def env(tmp_path):
-    return make_env(tmp_path, answers={"tracks.sh": closed(7)})
+    return make_env(
+        tmp_path, answers={"tracks.sh": closed(7), "golem-owner.sh": Done(0)}
+    )
 
 
 @pytest.fixture
@@ -176,7 +178,74 @@ def test_waiting_is_only_for_a_merged_pull(env, forge):
     check(env, forge, wait=30)
     forge.pulls[7] = [pull(state="OPEN")]
     check(env, forge, wait=30)
-    assert [call[-1] for call in env.calls] == ["30", "0"]
+    waits = [call[-1] for call in env.calls if call[0] == "tracks.sh"]
+    assert waits == ["30", "0"]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock that only sleeping moves; ``naps`` holds what to do at each."""
+
+    class Clock:
+        now = 0
+        naps = ()
+
+        def sleep(self, seconds):
+            self.now += seconds
+            for nap in self.naps:
+                nap()
+
+    clock = Clock()
+    monkeypatch.setattr(lc.time, "sleep", clock.sleep)
+    monkeypatch.setattr(lc.time, "monotonic", lambda: clock.now)
+    return clock
+
+
+@pytest.mark.parametrize(
+    ("answer", "word", "reasons"),
+    [
+        (Done(0, "working\n"), "working", ["golem-busy"]),
+        (Done(0, "background\n"), "background", ["golem-busy"]),
+        (Done(0, "idle\n"), "idle", []),
+        (Done(0, "errored\n"), "errored", []),
+        # How most finished golems read.
+        (Done(2, "", "indeterminate"), "unclear", []),
+    ],
+)
+def test_a_golem_that_still_works_refuses(env, forge, answer, word, reasons):
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = answer
+    out = check(env, forge)
+    assert (out.facts["session"], out.reasons) == (word, reasons)
+
+
+def test_a_wait_lets_the_golem_finish_and_sees_what_it_did(env, forge, clock):
+    head = add_worktree(env.root, 7)
+    forge.pulls[7] = [pull(head=head)]
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = lambda *_: Done(
+        0, "idle\n" if clock.now >= 10 else "working\n"
+    )
+    assert check(env, forge, wait=5).reasons == ["golem-busy"]
+    clock.now = 0
+    assert check(env, forge, wait=30).safe == "yes"
+    clock.now = 0
+    clock.naps = [(env.worktree(7) / "late.txt").touch]
+    assert check(env, forge, wait=30).reasons == ["worktree-dirty"]
+
+
+def test_an_unread_session_list_is_unknown(env, forge):
+    env.answers["golem-owner.sh"] = Done(2, "", "no repo root")
+    out = check(env, forge)
+    assert out.safe == "unknown" and out.unknown[0].startswith("session: ")
+
+
+def test_untracked_files_count_whatever_git_is_configured_to_show(env, forge):
+    head = add_worktree(env.root, 7)
+    forge.pulls[7] = [pull(head=head)]
+    git(env.root, "config", "status.showUntrackedFiles", "no")
+    (env.worktree(7) / "new.txt").touch()
+    assert check(env, forge).reasons == ["worktree-dirty"]
 
 
 def test_no_ci_accepts_only_the_absence_of_checks(env, forge):
