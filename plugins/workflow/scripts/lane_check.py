@@ -38,8 +38,8 @@ class Options:
     allow_open: frozenset[int] = frozenset()
     # The repository runs no CI on a PR.
     no_ci: bool = False
-    # Seconds to wait, once the PR merged, for its issues to close and for the
-    # golem to end its turn.
+    # Seconds to wait, once the PR merged, for its issues to close, and then again
+    # for the golem to end its turn.
     wait: float = 0
 
 
@@ -134,8 +134,9 @@ def _local_branch(env: Env, issue: int, pull: lf.Pull, out: Verdict) -> None:
         out.reasons.append("local-branch-other-head")
 
 
-def _session(env: Env, issue: int, deadline: float, out: Verdict) -> None:
+def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
     """Teardown kills the session, and a golem still has steps after its merge."""
+    deadline = time.monotonic() + wait
     try:
         live = issue in live_golems(env)
     except LaneError as exc:
@@ -202,9 +203,9 @@ def check(env: Env, forge: tm.GitHub, issue: int, options: Options) -> Verdict:
     merged = pull is not None and pull.state == "merged"
     # Nothing is about to close the issues of a PR that is not merged.
     wait = options.wait if merged else 0
-    deadline = time.monotonic() + wait
     _issues(env, issue, options, wait, out)
-    _session(env, issue, deadline, out)
+    # A wait of its own: an issue that may stay open uses up the first one.
+    _session(env, issue, wait, out)
     # After the waits, so that a commit made during them is seen.
     _worktree(env, issue, pull, out)
     if pull:

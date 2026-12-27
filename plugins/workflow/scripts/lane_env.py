@@ -34,7 +34,12 @@ class LaneError(Exception):
 
 
 def one_line(text: str, limit: int = 300) -> str:
-    return " ".join(text.split())[:limit]
+    """``text`` on one line, with every unprintable character escaped.
+
+    Error text can quote a branch, a title or a hook, so it can hold anything.
+    """
+    flat = " ".join(text.split())
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in flat)[:limit]
 
 
 @dataclass(frozen=True)

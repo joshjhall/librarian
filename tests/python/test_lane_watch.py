@@ -144,6 +144,26 @@ def test_a_merge_from_before_the_dispatch_is_not_this_golems(env, forge, poll):
     assert poll() == (0, []), "merged before the lane moved to it"
 
 
+@pytest.mark.parametrize(
+    ("cache", "told"),
+    [
+        ({"started": "2026-12-01T11:00:00Z"}, True),
+        ({"started": "2026-12-01T12:30:00Z"}, False),
+        ({"started": BEFORE}, False),  # from an earlier run
+        ({"started": "soon"}, False),
+        ({}, False),
+        ([], False),
+    ],
+)
+def test_a_merge_between_the_launch_and_a_late_advance(env, forge, poll, cache, told):
+    forge.pulls = {1: [light(40, ended=LATER)]}
+    advanced = "2026-12-01T13:00:00Z tracks.sh advance: lane 0 head -> #1"
+    log = [f"{START} tracks.sh init: 1", advanced]
+    write_plan(env, {"lane": 0, "issues": [1, 2], "head": 1}, rationale=log)
+    (env.status_dir / "golem-1.json").write_text(json.dumps(cache))
+    assert [line.split()[0] for line in poll()[1]] == ["event=merged"] * told
+
+
 def test_a_lane_that_was_never_dispatched_is_not_watched(env, golems, poll):
     golems.live = {}
     write_plan(env, {"lane": 0, "issues": [1], "head": 1, "dispatched": False})
@@ -243,6 +263,18 @@ def test_a_failure_is_forgotten_once_its_source_no_longer_applies(golems, poll):
     lines = poll(once=False)[1]
     assert not any("owner:1" in line for line in lines), "one new failure is a blip"
     assert "source=owner:1" in poll(once=False)[1][0], "the second is told again"
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["{}", '{"checkpoint": {}}', '{"checkpoint": {"handoff_marker": null}}'],
+)
+def test_a_golem_without_a_handoff_is_quiet(env, poll, state):
+    mark_handoff(env)
+    path = env.worktree(1) / ".claude/memory/tmp/next-issue-1.json"
+    path.write_text(state)
+    assert poll() == (0, [])
+    assert not [call for call in env.calls if call[0] == "golem-handoff-relaunch.sh"]
 
 
 @pytest.mark.parametrize("state", ['{"checkpoint": "text"}', "[1]", "7", "{"])

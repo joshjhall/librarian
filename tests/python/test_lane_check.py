@@ -257,6 +257,19 @@ def test_a_wait_lets_the_golem_finish_and_sees_what_it_did(env, forge, clock):
     assert check(env, forge, wait=30).reasons == ["worktree-dirty"]
 
 
+def test_an_issue_that_stays_open_does_not_use_up_the_golems_wait(env, forge, clock):
+    def closing(*args):
+        clock.now += int(args[-1])
+        return still_open(7)
+
+    env.answers["tracks.sh"] = closing
+    env.answers["golem-owner.sh"] = Done(0, "golem-7\tme\n")
+    env.answers["golem-transcript-liveness.sh"] = lambda *_: Done(
+        0, "idle\n" if clock.now >= 40 else "working\n"
+    )
+    assert check(env, forge, wait=30, allow_open=frozenset({7})).safe == "yes"
+
+
 def test_an_unread_session_list_is_unknown(env, forge):
     env.answers["golem-owner.sh"] = Done(2, "", "no repo root")
     out = check(env, forge)

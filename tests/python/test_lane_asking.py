@@ -126,3 +126,10 @@ def test_only_the_end_of_a_long_transcript_is_read(tmp_path, monkeypatch):
     assert la.read(path).text == "Merge?"
     monkeypatch.setattr(la, "TAIL_BYTES", 40)
     assert la.read(path) is None, "the record is longer than what is read"
+
+
+def test_transcripts_are_under_home_by_default(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_PROJECTS_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    found = la.transcripts_dir(la.Path("/w/repo/.worktrees/issue-7"))
+    assert found == tmp_path / ".claude/projects/-w-repo--worktrees-issue-7"

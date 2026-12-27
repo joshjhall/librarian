@@ -210,7 +210,7 @@ class Poll:
                 self.clear(f"gone:{issue}")
             if branches is None:
                 continue
-            since = log.advanced.get((lane, issue)) or self.start(log)
+            since = self.dispatched(log, lane, issue)
             pull = branches[issue].pull
             # An earlier run can have used the same branch name.
             ended = pull and pull.ended and pull.ended >= since
@@ -233,6 +233,24 @@ class Poll:
     def start(self, log: tr.Log) -> datetime.datetime:
         # A plan that was not made by `tracks.sh init` does not say when it began.
         return log.started or tm.parse_time(self.state.since)
+
+    def dispatched(self, log: tr.Log, lane: int, issue: int) -> datetime.datetime:
+        """When this run started the golem: a PR from before that is not its own.
+
+        `refill` launches before it advances, and a failed advance can be repeated
+        much later, so golem-N.json can know an earlier time than the plan's log.
+        """
+        start = self.start(log)
+        advanced = log.advanced.get((lane, issue))
+        if advanced is None:
+            return start
+        try:
+            path = self.env.status_dir / f"golem-{issue}.json"
+            launched = tm.parse_time(json.loads(path.read_text("utf-8"))["started"])
+        except (OSError, ValueError, LookupError, TypeError, tm.MetaError):
+            return advanced
+        # An older file is from an earlier run.
+        return min(launched, advanced) if launched >= start else advanced
 
     def new_issues(self, doc: dict, log: tr.Log) -> None:
         seen = self.ask("followup-seen", ts.read_seen, self.env.status_dir)

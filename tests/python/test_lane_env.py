@@ -100,3 +100,8 @@ def test_a_script_does_not_inherit_what_lane_sh_passed(tmp_path, monkeypatch):
     env = script(tmp_path, 'echo "lane=${LANE_ROOT-unset}"; echo "level=$GOLEM_LEVEL"')
     done = env.script("x.sh")
     assert (done.value("lane"), done.value("level")) == ("unset", "3")
+
+
+def test_one_line_cannot_reach_the_terminal():
+    assert le.one_line("a\n b\x1b[2J\u202ec é") == r"a b\x1b[2J\u202ec é"
+    assert le.one_line("abc", 2) == "ab"

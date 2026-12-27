@@ -40,15 +40,16 @@ Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown
 
 A worktree that is already gone is fine if the local branch is gone too, or is at the
 merged commit. With tiered CI (`merge_gate_check` in `.claude/ci-tiering.yml`), only that check, from the PR's own
-run, proves the full CI. Otherwise every check must pass.
+run, proves the full CI, and checks outside it do not count. Otherwise every check
+must pass.
 
 `unknown=session: …` means that the session is alive but its transcript does not show
 whether it works. Look at it (`golem-attach.sh N`), and end it once it has finished.
 
 Options, also for `refill`:
 
-- `--wait SECONDS`: after a merge, wait for the issues to close and for the golem to
-  end its turn. Use it right after a merge.
+- `--wait SECONDS`: after a merge, wait up to this long for the issues to close, and
+  then again for the golem to end its turn. Use it right after a merge.
 - `--allow-open N,…`: these issues may stay open, because the PR only contributes to
   them.
 - `--no-ci`: accept a head with no checks, in a repo without CI. A failed check still
