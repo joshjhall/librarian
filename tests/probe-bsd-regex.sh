@@ -428,7 +428,7 @@ probe_printable() {
     want="$(command printf "$3")"
     # shellcheck disable=SC2059 # as above
     got="$(
-        LC_ALL=C
+        export LC_ALL=C
         eval "$_LC_CODE"
         printable "$(command printf "$2")"
     )" || v=ERROR

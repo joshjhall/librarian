@@ -120,7 +120,7 @@ for path, out in ((sys.argv[2], lines), (sys.argv[3], want)):
 EOF
     # A subshell, so the script's functions stay out of the suite.
     (
-        LC_ALL=C
+        export LC_ALL=C
         eval "$src"
         while IFS= read -r line; do
             printable "$line"
