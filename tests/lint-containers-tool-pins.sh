@@ -26,7 +26,8 @@
 #
 # EXIT CODES
 #   0   every shared pin agrees
-#   1   drift (named, with both values)
+#   1   drift (named, with both values), or a git call failed (named, with its
+#       status and git's own message)
 #   77  did not run: the recorded submodule commit is not available locally
 #       (CI checks out without submodules). Never 0 — a skip must not read as a
 #       pass (#538/#571). Run `git submodule update --init containers` to enable.
@@ -55,31 +56,51 @@ CI_ONLY_IN_CONTAINERS="shellcheck"
 
 test_suite "repo-baseline template pins agree with the containers build"
 
+WORK="$(command mktemp -d)" || exit 2
+trap 'command rm -rf "$WORK"' EXIT
+
+# run_git <max-ok-status> <outfile> <git args...>: git's stdout goes to <outfile>
+# and its status to GIT_RC. A status above <max-ok-status> ends the gate, naming
+# the command, the status and git's own message (#1840). A git killed by a signal
+# writes no message, so the status line has to stand alone.
+GIT_RC=0
+run_git() {
+    local ok="$1" out="$2"
+    shift 2
+    GIT_RC=0
+    command git "$@" >"$out" 2>"$WORK/git-stderr" || GIT_RC=$?
+    if [ "$GIT_RC" -gt "$ok" ]; then
+        command printf 'lint-containers-tool-pins: `git %s` failed with status %s:\n' "$*" "$GIT_RC" >&2
+        command cat "$WORK/git-stderr" >&2
+        exit 1
+    fi
+    command cat "$WORK/git-stderr" >&2
+}
+
 # --- the pinned containers commit -----------------------------------------
-PIN="$(command git -C "$REPO_ROOT" ls-tree HEAD containers 2>/dev/null |
-    command awk '$2 == "commit" { print $3 }')"
+run_git 0 "$WORK/gitlink" -C "$REPO_ROOT" ls-tree HEAD containers
+PIN="$(command awk '$2 == "commit" { print $3 }' "$WORK/gitlink")"
 if [ -z "$PIN" ]; then
     command printf 'lint-containers-tool-pins: no containers gitlink in HEAD\n' >&2
     exit 1
 fi
-if ! command git -C "$SUB" cat-file -e "$PIN^{commit}" 2>/dev/null; then
+# For a bare object name, `cat-file -e` exits 1 when the object is absent and 128
+# on a real error. With a `^{commit}` suffix both are 128, so leave it off.
+GIT_RC=1
+[ ! -d "$SUB" ] || run_git 1 /dev/null -C "$SUB" cat-file -e "$PIN"
+if [ "$GIT_RC" -ne 0 ]; then
     skip_test "GATE DID NOT RUN — containers commit $PIN not available locally (git submodule update --init containers)"
     generate_report
     exit "$SKIP_EXIT_CODE"
 fi
 
 # --- containers side: TOOL VERSION per default, from lib/** at $PIN --------
-WORK="$(command mktemp -d)" || exit 2
-trap 'command rm -rf "$WORK"' EXIT
-
-# `git grep` exits 1 on NO match, and tests/lib/harness.sh (sourced above)
-# turns on `set -e` + pipefail — so a zero-match grep would abort this script
-# silently, before the floor below could say why. Tolerate exactly that status;
-# a real git error (2+) still aborts loudly.
-{ command git -C "$SUB" grep -h -E \
+# `git grep` exits 1 on NO match. Tolerate exactly that status, so the floor below
+# can say why; a real git error (2+) ends the gate in run_git.
+run_git 1 "$WORK/defaults" -C "$SUB" grep -h -E \
     '^[[:space:]]*[A-Z0-9_]+_VERSION="\$\{[A-Z0-9_]+_VERSION:-[^}]+\}"' \
-    "$PIN" -- 'lib/' 2>/dev/null || [ "$?" -eq 1 ]; } |
-    command sed -E 's/^[[:space:]]*([A-Z0-9_]+)_VERSION="\$\{[A-Z0-9_]+_VERSION:-([^}]+)\}".*/\1 \2/' |
+    "$PIN" -- 'lib/'
+command sed -E 's/^[[:space:]]*([A-Z0-9_]+)_VERSION="\$\{[A-Z0-9_]+_VERSION:-([^}]+)\}".*/\1 \2/' "$WORK/defaults" |
     command sort -u >"$WORK/containers"
 
 # A defensive floor: zero parsed pins means the pattern stopped matching, not
@@ -90,8 +111,8 @@ if [ ! -s "$WORK/containers" ]; then
 fi
 
 # The version ARGs the Dockerfile declares; Docker drops any other build arg.
-command git -C "$SUB" show "$PIN:Dockerfile" |
-    command sed -n -E 's/^ARG ([A-Z0-9_]+_VERSION)(=.*)?$/\1/p' >"$WORK/declared"
+run_git 0 "$WORK/Dockerfile" -C "$SUB" show "$PIN:Dockerfile"
+command sed -n -E 's/^ARG ([A-Z0-9_]+_VERSION)(=.*)?$/\1/p' "$WORK/Dockerfile" >"$WORK/declared"
 
 # --- template side ---------------------------------------------------------
 repo_baseline_tool_pins "$T" >"$WORK/template"
