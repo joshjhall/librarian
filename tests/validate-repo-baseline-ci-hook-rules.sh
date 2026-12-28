@@ -335,7 +335,8 @@ done
 # is scanned with --check, then as a real rewrite.
 n=0
 for how in '$(ls a | grep "(x)")' "\$(ls a | grep '(x)')" '$(ls a | grep "(x y)")' '"a b|c"' '"a \\"b | c"' "'a | b'" '"$(ls a | grep "(a|b)")"' \
-    '"a \\"b|c"' 'a\\;b' '> "a b"' '$(ls a 2>err | grep b)'; do
+    '"a \\"b|c"' 'a\\;b' '> "a b"' '$(ls a 2>err | grep b)' \
+    '2>\&1' ">'x;y'" '$(ls "x y" 2>err; ls)' '`ls a 2>err; ls`'; do
     n=$((n + 1))
     fixture "scope-quoted-argument-$n" ""
     hook taplo '/stage_fixed/d'
@@ -371,6 +372,10 @@ hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t' {staged_files
 fixture scope-escaped-quote-before-a-quoted-separator ""
 hook taplo '/stage_fixed/d'
 hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t a|b' --check {staged_files}/"
+
+fixture scope-check-between-two-escaped-quotes "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: .*/      run: taplo fmt -o \\"a {staged_files}; ls \\"x --check/'
 
 # Nor can a redirect sign in a quoted text.
 fixture scope-check-after-a-quoted-redirect-sign "$SCOPE"
