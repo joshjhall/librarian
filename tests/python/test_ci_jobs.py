@@ -257,6 +257,9 @@ def named(events):
         (named('["pull_request","schedule"]'), True),
         (named('["workflow_dispatch", "pull_request"]'), True),
         (named('["pull_request", "merge_group"]'), False),
+        (named("[]"), True),
+        ("github['event_name'] == 'pull_request'", False),
+        ("github.event['pull_request'].number", False),
         (f'{PR} && contains(fromJSON(\'["a", "b"]\'), github.actor)', False),
         (
             'contains(fromJSON(\'["a", "b"]\'), github.event.pull_request.base.ref)',

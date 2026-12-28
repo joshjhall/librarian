@@ -120,6 +120,9 @@ fires;contains(fromJSON('["pull_request","schedule"]'), github.event_name)
 fires;contains(fromJSON('["workflow_dispatch", "pull_request"]'), github.event_name)
 ;contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
 ;github.event_name == 'pull_request' && contains(fromJSON('["a", "b"]'), github.actor)
+;github['event_name'] == 'pull_request'
+;github.event['pull_request'].number
+fires;contains(fromJSON('[]'), github.event_name)
 ;github.event.pull_request.number > 0
 ;github.event.pull_request.head.repo.full_name == github.repository
 ;'pull_request' == github.event_name

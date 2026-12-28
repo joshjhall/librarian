@@ -348,6 +348,15 @@ fixture scope-quoted-argument-in-a-quoted-command ""
 hook taplo '/stage_fixed/d'
 hook taplo "s/^      run: .*/      run: sh -c 'set -e; taplo fmt -o \"a b|c\" --check {staged_files}'/"
 
+# A --check on the command next to it does not excuse the rewrite, on either side.
+fixture scope-check-after-a-quoted-argument "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o 'a b|c' {staged_files}; ls --check/"
+
+fixture scope-check-before-a-quoted-argument "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: ls 'a b|c' --check; taplo fmt {staged_files}/"
+
 fixture scope-rewrite-split-by-a-quoted-word "$SCOPE"
 hook shfmt '/stage_fixed/d'
 hook shfmt "s/^      run: .*/      run: sh -c 'set -e; shfmt -x \"a;b\" -w {staged_files} | cat'/"
