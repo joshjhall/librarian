@@ -510,7 +510,7 @@ run_in_watch() {
 # derivation in golem-token-scrape.sh so fixtures land where the script looks.
 slug_for() {
     local p="$1"
-    command echo "${p//[\/.]/-}"
+    command echo "${p//[!a-zA-Z0-9]/-}"
 }
 
 # plant_transcript <sandbox> <issue-N> <jsonl-body> — write a Claude Code session

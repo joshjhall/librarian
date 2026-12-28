@@ -636,7 +636,7 @@ _run_liveness_snapshot_transcript() {
     local fake_projects wt slug
     fake_projects="$tmp/claude-projects"
     wt="$tmp/.worktrees/issue-7"
-    slug="${wt//[\/.]/-}"
+    slug="${wt//[!a-zA-Z0-9]/-}"
     if [ -n "$transcript" ]; then
         command mkdir -p "$fake_projects/$slug"
         command printf '%s\n' "$transcript" >"$fake_projects/$slug/session.jsonl"
@@ -893,7 +893,7 @@ _run_panes_registry() {
     esac
     local wt="$tmp/.worktrees/issue-9" slug idx
     if [ -n "${REG_TRANSCRIPT_AGE:-}" ]; then
-        slug="${wt//[\/.]/-}"
+        slug="${wt//[!a-zA-Z0-9]/-}"
         command mkdir -p "$tmp/projects/$slug"
         command printf '%s\n' '{"type":"user"}' >"$tmp/projects/$slug/s.jsonl"
         _gw_backdate "$REG_TRANSCRIPT_AGE" "$tmp/projects/$slug/s.jsonl"

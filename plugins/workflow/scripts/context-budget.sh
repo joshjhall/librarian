@@ -21,8 +21,7 @@
 # script rather than a flag on that one — a `--mode` switch would put a summing
 # branch and a last-record branch in one body, and picking the wrong one yields a
 # number that is wrong by orders of magnitude while still looking like a token
-# count. Only the transcript-RESOLUTION idiom is shared (deliberately duplicated,
-# ~10 lines; see that script's header for the slug rule).
+# count. Only the transcript RESOLUTION is shared (transcript-dir.sh).
 #
 # WHAT COUNTS AS CONTEXT. `input_tokens + cache_read_input_tokens +
 # cache_creation_input_tokens` on the newest top-level record. All three are
@@ -78,7 +77,7 @@
 #   CONTEXT_BUDGET_THRESHOLD  Handoff threshold, tokens.        Default: 175000
 #   CONTEXT_BUDGET_FLOOR      Measured session floor, tokens.   Default: 104000
 #   CLAUDE_PROJECTS_DIR       Base dir holding per-project transcript dirs.
-#                             Default: $HOME/.claude/projects
+#                             Default: ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
 #   CLAUDE_CODE_SESSION_ID    Set by Claude Code, never by an operator. When the
 #                             worktree arg is the caller's own cwd, the transcript
 #                             is found as <base>/*/<id>.jsonl before the slug dir
@@ -223,11 +222,17 @@ if [ "$CONTEXT_BUDGET_THRESHOLD" -le 0 ]; then
     exit 1
 fi
 
-# Absolute worktree path → Claude Code project-dir slug. Claude Code names each
-# project transcript dir after the absolute cwd with every `/` and `.` replaced
-# by `-` (verified on-disk: /workspace/librarian/.worktrees/issue-784 →
-# -workspace-librarian--worktrees-issue-784). Resolve to absolute first so a
-# relative worktree arg maps to the same slug the session produced.
+# No dirname: this runs with a stripped PATH too.
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ] || SCRIPT_DIR=.
+# shellcheck source=./transcript-dir.sh
+. "$SCRIPT_DIR/transcript-dir.sh" || {
+    command echo "context-budget: cannot load $SCRIPT_DIR/transcript-dir.sh" >&2
+    exit 2
+}
+
+# Claude Code names a project's transcript folder after its absolute path
+# (transcript-dir.sh has the rule), so make a relative argument absolute first.
 case "$worktree" in
     /*) abs="$worktree" ;;
     *) abs="$(command pwd)/$worktree" ;;
@@ -286,12 +291,8 @@ done
 # pwd)` before the loop — so the empty string unambiguously means `/`.
 [ -n "$abs" ] || abs="/"
 
-# Pattern substitution (`${v//[set]/repl}`) is bash-3.2 available — NOT a banned
-# case-conversion (${v,,}/${v^^}); see tests/lint-shell-portability.sh.
-slug="${abs//[\/.]/-}"
-
-base="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
-project_dir="$base/$slug"
+base="$(transcript_projects_dir)"
+project_dir="$(transcript_dir "$abs")" || exit 2
 
 shopt -s nullglob
 

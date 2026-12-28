@@ -1,0 +1,152 @@
+"""Unit tests for transcript_dirs.py and transcript-dir.sh (#1786).
+
+Every case runs through both, so the two cannot drift apart.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from conftest import REPO_ROOT, load_tool
+
+SCRIPTS = "plugins/workflow/scripts"
+td = load_tool(f"{SCRIPTS}/transcript_dirs.py")
+NAMES = ("CLAUDE_PROJECTS_DIR", "CLAUDE_CONFIG_DIR")
+
+
+@pytest.fixture(autouse=True)
+def clean(monkeypatch):
+    for name in NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", "/h")
+
+
+def shell(path, **env):
+    lib = REPO_ROOT / SCRIPTS / "transcript-dir.sh"
+    return subprocess.run(
+        ["bash", "-c", '. "$1"; transcript_dir "$2"', "_", str(lib), path],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def both(path):
+    done = shell(path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.rstrip("\n") == str(td.transcripts_dir(Path(path)))
+    return done.stdout.rstrip("\n")
+
+
+# The folders that Claude Code 2.1.358 made for these directories.
+A200 = "/tmp/tmp.KmAfg5nnoI/w/" + "a" * 230
+MEASURED = [
+    ("/w/repo/.worktrees/issue-7", "-w-repo--worktrees-issue-7"),
+    ("/w/sp ace", "-w-sp-ace"),
+    ("/w/und_er", "-w-und-er"),
+    ("/w/pl+us@at", "-w-pl-us-at"),
+    ("/w/co:lon,com", "-w-co-lon-com"),
+    ("/w/UPPER~t", "-w-UPPER-t"),
+    ("/w/h\u00e9", "-w-h-"),
+    ("/w/nfd-e\u0301x", "-w-nfd-e-x"),
+    ("/w/CJK\u6f22\u5b57", "-w-CJK--"),
+    ("/w/emo\U0001f600ji", "-w-emo--ji"),
+    (A200, "-tmp-tmp-KmAfg5nnoI-w-" + "a" * 178 + "-i4m2gq"),
+]
+
+
+@pytest.mark.parametrize(("path", "name"), MEASURED)
+def test_the_measured_names(path, name):
+    assert both(path) == f"/h/.claude/projects/{name}"
+
+
+@pytest.mark.parametrize(
+    ("path", "cut"),
+    [
+        ("/" + "a" * 199, False),
+        ("/" + "a" * 200, True),
+        # 200 units, but more bytes.
+        ("/" + "\u00e9" * 199, False),
+        ("/" + "\u00e9" * 200, True),
+        ("/" + "\U0001f600" * 99 + "a", False),
+        ("/" + "\U0001f600" * 100, True),
+        ("/a\tb\nc", False),
+        # One whose hash is negative in JavaScript, and one whose hash is not.
+        ("/" + "ab" * 120, True),
+        ("/" + "xyz" * 80, True),
+    ],
+)
+def test_a_long_name_is_cut_and_hashed(path, cut):
+    name = Path(both(path)).name
+    assert (len(name) > 200) == cut
+    assert not cut or name[200] == "-"
+
+
+@pytest.mark.parametrize(
+    ("env", "base"),
+    [
+        ({}, "/h/.claude/projects"),
+        ({"CLAUDE_CONFIG_DIR": "/c"}, "/c/projects"),
+        ({"CLAUDE_PROJECTS_DIR": "/p"}, "/p"),
+        ({"CLAUDE_PROJECTS_DIR": "/p", "CLAUDE_CONFIG_DIR": "/c"}, "/p"),
+        ({"CLAUDE_PROJECTS_DIR": "", "CLAUDE_CONFIG_DIR": ""}, "/h/.claude/projects"),
+    ],
+)
+def test_where_the_projects_are(monkeypatch, env, base):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert both("/w") == f"{base}/-w"
+
+
+def test_the_shell_version_does_not_depend_on_the_locale():
+    for locale in ("C", "C.UTF-8", "en_US.UTF-8"):
+        assert shell("/w/h\u00e9", LC_ALL=locale).stdout.endswith("/-w-h-\n")
+
+
+def test_the_shell_version_never_answers_with_the_folder_of_all_projects(tmp_path):
+    bash = subprocess.run(
+        ["bash", "-c", "command -v bash"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    (tmp_path / "bash").symlink_to(bash)
+    # No od and no awk. BASH_ENV could bring PATH back.
+    for path, env in (("w", {}), ("/h\u00e9", {"PATH": str(tmp_path), "BASH_ENV": ""})):
+        done = shell(path, **env)
+        assert (done.returncode, done.stdout) == (1, "")
+        assert "transcript-dir: " in done.stderr
+
+
+READERS = ["golem-token-scrape.sh", "golem-transcript-liveness.sh", "context-budget.sh"]
+
+
+@pytest.mark.parametrize("script", READERS)
+def test_the_shell_readers_look_in_that_folder(tmp_path, monkeypatch, script):
+    """Without a transcript each one names the folder it looked in."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    worktree = tmp_path / "my repo_1/.worktrees/issue-7"
+    args = ["check"] if script == "context-budget.sh" else []
+    done = subprocess.run(
+        [str(REPO_ROOT / SCRIPTS / script), *args, str(worktree)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode in (2, 3)
+    if done.returncode == 3:
+        pytest.skip("jq is not installed")
+    assert f"({td.transcripts_dir(worktree)})" in done.stderr
+
+
+@pytest.mark.parametrize(
+    "tool", ["delegation-adoption.py", "measure-spawn-prefix.py", "token-attribute.py"]
+)
+def test_the_reports_look_there_too(tmp_path, monkeypatch, tool, capsys):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    assert load_tool(f"{SCRIPTS}/{tool}").main([]) != 0
+    assert (
+        f"no transcript root at {tmp_path}/config/projects" in capsys.readouterr().err
+    )

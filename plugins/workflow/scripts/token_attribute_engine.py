@@ -167,10 +167,6 @@ def _require_python() -> None:
         )
 
 
-def transcript_root() -> pathlib.Path:
-    return pathlib.Path.home() / ".claude" / "projects"
-
-
 def _blocks(record: dict) -> list:
     """The content blocks of a record, normalized to a list.
 

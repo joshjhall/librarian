@@ -51,6 +51,12 @@ test_skip_patterns:
   # which source or execute the parent.
   - "plugins/workflow/scripts/golem-gate-watch-classifiers.sh"
 
+  # Names the folder of a directory's transcripts, for the shell readers (#1786).
+  # It defines functions and has no entry point; its readers exit 2 if it is
+  # missing. Covered through tests/python/test_transcript_dirs.py, which sources it
+  # and compares it with transcript_dirs.py.
+  - "plugins/workflow/scripts/transcript-dir.sh"
+
   # The prompt-line classifier (pane_prompt_line_class and its readers), split
   # out of the classifiers fragment over the same budget (#1502). Sourced by
   # golem-gate-watch.sh right after the classifiers, failing loud if missing;

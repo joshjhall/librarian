@@ -10,8 +10,7 @@
 # worktree golem (Mode 2) whose transcript is host-readable.
 #
 # It resolves the golem worktree's Claude Code project directory
-# (`<projects>/<slug>/`, where <slug> is the worktree's absolute path with every
-# `/` and `.` replaced by `-`), picks the newest-mtime `*.jsonl` session
+# (transcript-dir.sh names it), picks the newest-mtime `*.jsonl` session
 # transcript there, and sums `message.usage.output_tokens` over the TOP-LEVEL
 # records only (`isSidechain == false` / absent). `output_tokens` is the
 # "work produced" signal — cache-read/creation inputs balloon and are not work —
@@ -36,7 +35,7 @@
 #
 # Config (env-overridable; defaults match Claude Code's on-disk layout):
 #   CLAUDE_PROJECTS_DIR  Base dir holding per-project transcript dirs.
-#                        Default: $HOME/.claude/projects
+#                        Default: ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
 #
 # Usage:
 #   golem-token-scrape.sh <worktree-dir>
@@ -80,21 +79,22 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 3
 fi
 
-# Absolute worktree path → Claude Code project-dir slug. Claude Code names each
-# project transcript dir after the absolute cwd with every `/` and `.` replaced
-# by `-` (verified on-disk: /workspace/librarian/.worktrees/issue-254 →
-# -workspace-librarian--worktrees-issue-254). Resolve to absolute first so a
-# relative worktree arg maps to the same slug the golem's session produced.
+# No dirname: this runs with a stripped PATH too.
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ] || SCRIPT_DIR=.
+# shellcheck source=./transcript-dir.sh
+. "$SCRIPT_DIR/transcript-dir.sh" || {
+    command echo "golem-token-scrape: cannot load $SCRIPT_DIR/transcript-dir.sh" >&2
+    exit 2
+}
+
+# Claude Code names a project's transcript folder after its absolute path
+# (transcript-dir.sh has the rule), so make a relative argument absolute first.
 case "$worktree" in
     /*) abs="$worktree" ;;
     *) abs="$(command pwd)/$worktree" ;;
 esac
-# Pattern substitution (`${v//[set]/repl}`) is bash-3.2 available — NOT a banned
-# case-conversion (${v,,}/${v^^}); see tests/lint-shell-portability.sh.
-slug="${abs//[\/.]/-}"
-
-base="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
-project_dir="$base/$slug"
+project_dir="$(transcript_dir "$abs")" || exit 2
 
 if [ ! -d "$project_dir" ]; then
     command echo "golem-token-scrape: no transcript dir for $worktree ($project_dir)" >&2

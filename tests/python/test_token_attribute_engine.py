@@ -258,11 +258,6 @@ def test_main_sessions_skips_a_subagents_dir_at_session_depth(tmp_path):
     assert eng.main_sessions(tmp_path) == []
 
 
-def test_transcript_root_is_under_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    assert eng.transcript_root() == tmp_path / ".claude" / "projects"
-
-
 # --- Bash classification -------------------------------------------------------
 
 

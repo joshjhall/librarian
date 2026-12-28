@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lane_asking import transcripts_dir
+from transcript_dirs import transcripts_dir
 from transcript_records import iter_records
 
 # These go on after the call returns. A Bash call does so only when its input or

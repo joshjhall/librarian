@@ -79,6 +79,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+from transcript_dirs import projects_dir  # noqa: E402
 from transcript_records import iter_records  # noqa: E402
 
 MIN_PYTHON = (3, 11)
@@ -130,10 +131,6 @@ def _require_python() -> None:
             f"Install a newer python3 or run via the sibling "
             f"delegation-adoption.sh shim."
         )
-
-
-def transcript_root() -> pathlib.Path:
-    return pathlib.Path.home() / ".claude" / "projects"
 
 
 def _agent_type(jsonl: pathlib.Path) -> str:
@@ -439,11 +436,11 @@ def main(argv: list[str] | None = None) -> int:
         "--root",
         type=pathlib.Path,
         default=None,
-        help="transcript root (default: ~/.claude/projects)",
+        help="transcript root (default: where Claude Code keeps them)",
     )
     args = parser.parse_args(argv)
 
-    root = args.root or transcript_root()
+    root = args.root or projects_dir()
     if not root.is_dir():
         print(f"delegation-adoption: no transcript root at {root}", file=sys.stderr)
         return 3

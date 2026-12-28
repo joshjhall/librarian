@@ -15,8 +15,8 @@
 # reproduction.
 #
 # It resolves the golem worktree's Claude Code transcript exactly as
-# golem-token-scrape.sh does (`<projects>/<slug>/`, <slug> = the worktree's
-# absolute path with every `/` and `.` replaced by `-`; newest-mtime `*.jsonl`),
+# golem-token-scrape.sh does (the folder that transcript-dir.sh names;
+# newest-mtime `*.jsonl`),
 # then classifies from STRUCTURED transcript fields — NOT a scrollback text
 # scan. That structural read is what makes it immune by construction to the
 # self-trip problem `pane_liveness_class` had to footer-anchor around (#246): a
@@ -154,7 +154,7 @@
 #
 # Config (env-overridable; defaults match Claude Code's on-disk layout):
 #   CLAUDE_PROJECTS_DIR    Base dir holding per-project transcript dirs.
-#                          Default: $HOME/.claude/projects
+#                          Default: ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
 #   GOLEM_STALL_THRESHOLD  Seconds a transcript may sit unmodified before a
 #                          `working` verdict is demoted to stale/indeterminate.
 #                          Default 1200 (matches golem-gate-watch.sh's liveness
@@ -288,23 +288,20 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 3
 fi
 
-# Absolute worktree path → Claude Code project-dir slug. Claude Code names each
-# project transcript dir after the absolute cwd with every `/` and `.` replaced
-# by `-` (verified on-disk: /workspace/librarian/.worktrees/issue-248 →
-# -workspace-librarian--worktrees-issue-248). Resolve to absolute first so a
-# relative worktree arg maps to the same slug the golem's session produced. This
-# resolution block is intentionally identical to golem-token-scrape.sh's — the
-# two scrape the SAME transcript for different signals; keep them in sync.
+# shellcheck source=./transcript-dir.sh
+. "$SCRIPT_DIR/transcript-dir.sh" || {
+    command echo "golem-transcript-liveness: cannot load $SCRIPT_DIR/transcript-dir.sh" >&2
+    exit 2
+}
+
+# Claude Code names a project's transcript folder after its absolute path
+# (transcript-dir.sh has the rule), so make a relative argument absolute first.
 case "$worktree" in
     /*) abs="$worktree" ;;
     *) abs="$(command pwd)/$worktree" ;;
 esac
-# Pattern substitution (`${v//[set]/repl}`) is bash-3.2 available — NOT a banned
-# case-conversion (${v,,}/${v^^}); see tests/lint-shell-portability.sh.
-slug="${abs//[\/.]/-}"
-
-base="${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"
-project_dir="$base/$slug"
+# On a failure the registry below can still answer.
+project_dir="$(transcript_dir "$abs")" || project_dir=""
 
 if [ ! -d "$project_dir" ]; then
     # MODE 3 registry-only path (#949). No host-visible transcript — a container

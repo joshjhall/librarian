@@ -151,7 +151,7 @@ plan_head() {
 # golem_turn N STOP_REASON — the transcript of golem N, whose last message stopped so.
 golem_turn() {
     local slug
-    slug="$(cd "$REPO/.worktrees/issue-$1" && pwd -P | command tr '/.' '--')"
+    slug="$(cd "$REPO/.worktrees/issue-$1" && pwd -P | LC_ALL=C command tr -c 'a-zA-Z0-9\n' '-')"
     command mkdir -p "$SANDBOX/projects/$slug"
     printf '{"type":"assistant","isSidechain":false,"message":{"id":"m","stop_reason":"%s","content":[]}}\n' \
         "$2" >"$SANDBOX/projects/$slug/s.jsonl"
@@ -173,7 +173,7 @@ tear_down() {
 golem_waits() {
     local slug
     golem_turn "$1" end_turn
-    slug="$(cd "$REPO/.worktrees/issue-$1" && pwd -P | command tr '/.' '--')"
+    slug="$(cd "$REPO/.worktrees/issue-$1" && pwd -P | LC_ALL=C command tr -c 'a-zA-Z0-9\n' '-')"
     {
         printf '%s\n' '{"type":"assistant","message":{"id":"a","stop_reason":"tool_use","content":[{"type":"tool_use","id":"c1","name":"Monitor","input":{}}]}}' \
             '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]},"toolUseResult":{"taskId":"t1","persistent":true}}' \
