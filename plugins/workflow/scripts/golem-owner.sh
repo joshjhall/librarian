@@ -244,11 +244,12 @@ _owner_note_unverified() {
 # _owner_feed_dir_ok <dir> — 0 when a @golem_status_dir value is safe to append a
 # feed line under (#1373). Any process on the tmux server can set that option, so
 # it must be an absolute, existing directory, and neither it nor its feed.jsonl
-# may be a symlink. A symlinked PARENT is fine (/tmp on macOS), and the
-# name is not checked, since GOLEM_STATUS_DIR may be any path.
+# may be a symlink. A final `.` or `..` is refused because `[ -L link/. ]` follows
+# the link. A symlinked PARENT is fine (/tmp on macOS), and the name is not
+# checked, since GOLEM_STATUS_DIR may be any path.
 _owner_feed_dir_ok() {
     case "$1" in
-        *[[:cntrl:]]*) return 1 ;;
+        *[[:cntrl:]]* | */. | */..) return 1 ;;
         /*) ;;
         *) return 1 ;;
     esac
@@ -275,7 +276,8 @@ owner_log_override() {
     while :; do
         case "$theirs" in ?*/) theirs="${theirs%/}" ;; *) break ;; esac
     done
-    if [ -n "$theirs" ] && [ "$theirs" != "$mine" ]; then
+    # -ef: one directory under two spellings must not get the line twice.
+    if [ -n "$theirs" ] && [ "$theirs" != "$mine" ] && ! [ "$theirs" -ef "$mine" ]; then
         if _owner_feed_dir_ok "$theirs"; then
             command printf '%s\n' "$line" >>"$theirs/feed.jsonl"
         else
