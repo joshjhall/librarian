@@ -93,10 +93,13 @@ fi
 # invocation from another cwd, or a `source` -- the same reasoning the SCRIPT_DIR
 # computation elsewhere in these scanners uses.
 # The multi-byte Unicode format characters the reflected line must not carry:
-# the zero-width family (U+200B-200F), bidi overrides/embeddings (U+202A-202E),
-# bidi isolates (U+2066-2069) and BOM (U+FEFF). A bidi override is the dangerous
-# one: it makes the reflected text RENDER reversed, so a hostile path can display
-# as something other than what it is.
+# the zero-width family (U+200B-200F), word joiner (U+2060), Arabic letter mark
+# (U+061C), bidi overrides/embeddings (U+202A-202E), bidi isolates (U+2066-2069),
+# BOM (U+FEFF) and the C1 controls (U+0080-009F). A bidi override makes the
+# reflected text RENDER reversed, so a hostile path can display as something
+# other than what it is; U+009B is a one-character CSI some terminals act on.
+# Every copy of this set changes together (#1024); tests/validate-prescan-strip.sh
+# runs each one, and its python twin if it has one.
 #
 # Built with printf as LITERAL UTF-8 bytes, not written as \xNN escapes -- those
 # are a GNU sed extension that BSD sed reads as literal text, which is the silent
@@ -105,26 +108,41 @@ fi
 # matches byte-wise and can split a character.
 #
 # This is what keeps the bash fallback in step with _strip_control() in the
-# python primary, whose isprintable() rejects category Cf for free. Without it
-# the two runtimes diverge on exactly the path the fallback exists to serve
-# (measured: RTLO survived in bash, was stripped in python).
+# python primary, whose isprintable() rejects categories Cc and Cf for free.
+# Without it the two runtimes diverge on exactly the path the fallback exists to
+# serve (measured: RTLO survived in bash, was stripped in python). The list is
+# NOT all of Cf: python also drops, for example, U+00AD, U+2061-2064 and the tag
+# characters (U+E0000-E007F), and this does not. A byte that is not valid UTF-8,
+# such as a lone \233, is kept here and printed as U+FFFD by python: bytes
+# 0x80-0x9F are also UTF-8 continuation bytes, so deleting them would corrupt text.
 _PRESCAN_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\330\234|\342\201\240')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\200|\302\201|\302\202|\302\203|\302\204|\302\205|\302\206|\302\207')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\210|\302\211|\302\212|\302\213|\302\214|\302\215|\302\216|\302\217')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\220|\302\221|\302\222|\302\223|\302\224|\302\225|\302\226|\302\227')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\230|\302\231|\302\232|\302\233|\302\234|\302\235|\302\236|\302\237')"
 
 # strip_control TEXT — TEXT made safe to reflect to a terminal, in two passes
 # because one tool cannot do both portably. Same job as _strip_control() in
-# plan-lens.py, but only for the characters below: that one drops everything
-# unprintable, UTF-8 C1 controls (U+0080-U+009F) included, and this does not.
+# plan-lens.py, but only for the characters listed: that one drops everything
+# unprintable, such as U+2028 and U+00A0, and this does not.
 # (1) tr strips single-byte C0 controls + DEL (ESC, BEL, ...), which could move
 #     the cursor, hide following output, or drive an OSC title-bar sequence.
 #     Tab (\011) is kept so columns and indentation still read.
 # (2) sed strips the multi-byte format characters listed above, which tr cannot
-#     express (`tr -d '[:cntrl:]'` is C0-only in the C locale, measured).
+#     express (`tr -d '[:cntrl:]'` is C0-only in the C locale, measured). It
+#     loops until nothing changes: deleting one sequence can join the bytes
+#     either side into another (\302 + U+200B + \233 leaves U+009B). LC_ALL=C
+#     keeps invalid UTF-8 from failing BSD tr or sed.
+# Only the first 1000 characters are kept: each pass of that loop can remove as
+# little as one sequence, so an unbounded line could stall it for minutes. In a C
+# locale bash counts bytes here, so the cut can split a character.
 strip_control() {
-    command printf '%s' "$1" |
-        command tr -d '\000-\010\013-\037\177' |
-        command sed -E "s/(${_PRESCAN_BIDI_BYTES})//g"
+    command printf '%s' "${1:0:1000}" |
+        LC_ALL=C command tr -d '\000-\010\013-\037\177' |
+        LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES})//g" -e 'ta'
 }
 
 assert_file_list_shape() {

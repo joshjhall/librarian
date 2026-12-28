@@ -191,7 +191,8 @@ env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
 # comes from the PR branch, git's stderr names paths (#1404). A terminal escape
 # there would reach the operator's terminal or an agent transcript. EXCERPT_CTL
 # holds, as literal byte strings, every C0 control but TAB/LF/CR, DEL, the
-# UTF-8 C1 controls, and the zero-width/bidi/isolate/BOM set #1390 strips. Pure
+# UTF-8 C1 controls, and the zero-width/bidi/isolate/BOM set #1390 strips, with
+# U+061C and U+2060 (#1024). Pure
 # bash on purpose: no tr/sed that a stripped PATH could remove, no bracket class
 # whose meaning moves with the locale. A RAW 8-bit C1 byte (a lone 0x9B) is
 # deliberately not listed: under LC_ALL=C bash matches bytes, and 0x80-0x9F are
@@ -215,7 +216,7 @@ done
 for _o in '\342\200\213' '\342\200\214' '\342\200\215' '\342\200\216' \
     '\342\200\217' '\342\200\252' '\342\200\253' '\342\200\254' '\342\200\255' \
     '\342\200\256' '\342\201\246' '\342\201\247' '\342\201\250' '\342\201\251' \
-    '\357\273\277'; do
+    '\357\273\277' '\330\234' '\342\201\240'; do
     # shellcheck disable=SC2059 # as above: a zero-width/bidi/BOM character
     command printf -v _c "$_o"
     EXCERPT_CTL+=("$_c")

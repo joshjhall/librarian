@@ -120,6 +120,7 @@ run_fragment_test test_missing_tr_fails_loud_instead_of_blanking_a_label "an abs
 run_fragment_test test_autolink_in_a_label_name_is_neutralized "a bare url in a label name cannot become an autolink"
 run_fragment_test test_bidi_override_in_a_label_name_is_neutralized "a bidi override in a label name cannot reverse the report (#999)"
 run_fragment_test test_zero_width_chars_in_a_label_name_are_neutralized "zero-width/isolate/BOM characters are made visible (#999)"
+run_fragment_test test_c1_and_added_format_chars_in_a_label_name_are_neutralized "C1 controls, U+061C and U+2060 are made visible (#1024)"
 run_fragment_test test_ordinary_non_ascii_in_a_label_name_still_renders "ordinary non-ASCII still renders — not reject-all-non-ASCII (#999)"
 run_fragment_test test_shared_library_is_syntactically_valid "every shipped script parses (a comment apostrophe can break the awk block)"
 run_fragment_test test_reconciler_missing_shared_parser_exits_two "the reconciler's OWN missing-parser guard exits 2 (the twin)"

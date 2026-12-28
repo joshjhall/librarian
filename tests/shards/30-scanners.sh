@@ -154,6 +154,8 @@ run_stage "Suite verdict reporting" bash "$SCRIPT_DIR/lint-suite-reporting.sh"
 # the source instead, and covers every arm at every site.
 run_stage "Scanner extension-dispatch case parity" bash "$SCRIPT_DIR/lint-scanner-case-dispatch.sh"
 run_stage "Pre-scan input-shape guard" bash "$SCRIPT_DIR/lint-prescan-input-guard.sh"
+# What that guard echoes back must carry no control or invisible character (#1024).
+run_stage "Pre-scan echoed-line strip" bash "$SCRIPT_DIR/validate-prescan-strip.sh"
 
 # The evidence-field twin of the guard above, and warranted for the same two
 # reasons (#902): truncate_chars is copied byte-identically into 15 files, and

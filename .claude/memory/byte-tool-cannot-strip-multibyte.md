@@ -22,7 +22,10 @@ byte sequences with `printf` as LITERAL UTF-8 and match them with `sed -E`:
 turns the strip into a silent no-op ([[gnu-host-cannot-mutate-a-gnu-ism]]).
 Use an alternation rather than a bracket class — a bracket over multi-byte
 sequences matches byte-wise and can split a character. The set worth covering:
-zero-width U+200B-200F, bidi U+202A-202E and U+2066-2069, BOM U+FEFF.
+zero-width U+200B-200F and U+2060, bidi U+061C, U+202A-202E and U+2066-2069,
+BOM U+FEFF, and the C1 controls U+0080-009F (U+009B is a CSI). When deleting,
+loop until nothing changes: removing one sequence can join its neighbours into
+another.
 
 **How to measure it — three probes that lie.** (1) Grepping COMBINED stdout+stderr:
 the raw text often appears on stdout too and masks the stderr difference. Compare

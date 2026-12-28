@@ -426,7 +426,8 @@ test_report_falls_back_when_labels_are_rejected() {
     # U+200B once their inner sequence is deleted, so a single sed pass would
     # leak it; a lone invalid byte \377, which must not empty the line; EVERY
     # multi-byte sequence the strip enumerates (C1 U+0080-009F, zero-width
-    # U+200B-200F, bidi U+202A-202E, isolates U+2066-2069, BOM U+FEFF),
+    # U+200B-200F, bidi U+202A-202E, isolates U+2066-2069, BOM U+FEFF,
+    # U+061C, U+2060),
     # written out here independently of the script, so dropping or mistyping
     # any one entry fails; and two characters that must survive: e-acute
     # (\303\251) and U+00A0 NBSP (\302\240), the neighbour just past the C1
@@ -439,6 +440,7 @@ test_report_falls_back_when_labels_are_rejected() {
     stripped="${stripped} \\342\\200\\213 \\342\\200\\214 \\342\\200\\215 \\342\\200\\216 \\342\\200\\217"
     stripped="${stripped} \\342\\200\\252 \\342\\200\\253 \\342\\200\\254 \\342\\200\\255 \\342\\200\\256"
     stripped="${stripped} \\342\\201\\246 \\342\\201\\247 \\342\\201\\250 \\342\\201\\251 \\357\\273\\277"
+    stripped="${stripped} \\330\\234 \\342\\201\\240"
     local seq fix='' eacute nbsp ff
     eacute="$(command printf '\303\251')" nbsp="$(command printf '\302\240')"
     ff="$(command printf '\377')"
