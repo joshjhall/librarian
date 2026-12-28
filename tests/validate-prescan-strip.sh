@@ -43,6 +43,11 @@ GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
 
 # "<code point> <octal UTF-8>" for the whole set.
 SET=()
+# C0 but NUL (bash cannot hold it), TAB (kept) and LF (ends the line), and DEL.
+for _i in 001 002 003 004 005 006 007 010 013 014 015 016 017 020 021 022 023 \
+    024 025 026 027 030 031 032 033 034 035 036 037 177; do
+    SET+=("C0-${_i} \\${_i}")
+done
 for _i in 0 1 2 3; do
     for _j in 0 1 2 3 4 5 6 7; do
         SET+=("C1-2${_i}${_j} \\302\\2${_i}${_j}")
@@ -56,10 +61,11 @@ SET+=('U+061C \330\234' 'U+2060 \342\201\240' 'U+FEFF \357\273\277'
     'U+2068 \342\201\250' 'U+2069 \342\201\251')
 
 # NAMES[i] / CHARS[i] — each member as a label and as real bytes. The line puts
-# a marker after each one, plus e-acute and a CJK character that must survive.
+# a marker after each one, plus a tab, e-acute and a CJK character that must
+# survive.
 NAMES=()
 CHARS=()
-KEPT="$(command printf '\303\251\346\227\245')"
+KEPT="$(command printf '\t\303\251\346\227\245')"
 LINE="diff --git a/$KEPT"
 WANT="  Offending line: diff --git a/$KEPT"
 for _e in "${SET[@]}"; do
@@ -92,7 +98,8 @@ run_site() {
 }
 
 test_set_is_complete() {
-    assert_equals "49" "${#CHARS[@]}" "the fixture holds 32 C1 controls and 17 format characters"
+    assert_equals "79" "${#CHARS[@]}" \
+        "the fixture holds 29 C0 controls, DEL, 32 C1 controls and 17 format characters"
 }
 
 test_every_bash_site_strips_the_set() {
@@ -226,7 +233,10 @@ test_every_bash_site_strips_bytewise() {
 
 test_python_twins_print_the_same_line() {
     local site rel save="$LIST" count=0 big="$WORKDIR/long-py.txt" zeros
-    local invalid="$WORKDIR/invalid-py.txt"
+    local invalid="$WORKDIR/invalid-py.txt" set_list="$WORKDIR/set-py.txt"
+    # Without the CR: python reads the list with universal newlines, so a lone CR
+    # ends the line there, before the strip sees it. Bash keeps reading.
+    command printf '%s\n' "${LINE//$'\r'./}" >"$set_list"
     command printf 'diff --git a\377b\n' >"$invalid"
     command printf -v zeros '%05000d' 0
     command printf 'diff --git %s\n' "$zeros" >"$big"
@@ -239,8 +249,9 @@ test_python_twins_print_the_same_line() {
         [ -f "${site%.sh}.py" ] || continue
         count=$((count + 1))
         rel="${site#"$REPO_ROOT"/plugins/}"
+        LIST="$set_list"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
-        assert_equals "$WANT" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
+        assert_equals "${WANT%.}" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
         LIST="$big"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
         assert_equals "  Offending line: diff --git ${zeros:0:989}" "$OFFENDING" \
