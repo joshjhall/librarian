@@ -1,0 +1,1 @@
+2026-12-28	1405	270661	154	10	state file + marker + issue + PR; then ship, CI, review, merge and handoff protocol reads (one batch twice, output was truncated); scope and diff re-read; the CI wait and a review cycle were started inside the count

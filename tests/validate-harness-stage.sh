@@ -747,6 +747,109 @@ test_symlinked_staging_dir_refuses() {
     command rm -rf "$dest" "$elsewhere"
 }
 
+# The same refusal for a linked PARENT: `mkdir -p` follows it, so checking only
+# the last component stages outside the tree (#1405).
+test_symlinked_staging_parent_refuses() {
+    local dest elsewhere part
+    for part in .claude .claude/tmp; do
+        dest="$(new_tree)"
+        elsewhere="$(new_tree)"
+        [ -n "$dest" ] && [ -n "$elsewhere" ] || {
+            skip_test "mktemp unavailable"
+            return 0
+        }
+        [ "$part" = .claude ] || command mkdir -p "$dest/.claude"
+        command ln -s "$elsewhere" "$dest/$part" 2>/dev/null || {
+            command rm -rf "$dest" "$elsewhere"
+            skip_test "cannot create a symlink here"
+            return 0
+        }
+
+        run_stager "$STAGER" stage orchestrate --dir "$dest"
+        assert_equals "3" "$LAST_RC" "a symlinked $part exits 3"
+        assert_contains "$LAST_OUT" "is a symlink: $dest/$part" "the refusal names $part"
+        assert_equals "" "$(command ls -A "$elsewhere")" "nothing is created through $part"
+        command rm -rf "$dest" "$elsewhere"
+    done
+}
+
+# The staged FILE's name can be a link too. `mv` onto a link to a directory moves
+# into it, and the `chmod 600` then locks that directory (#1405). A plain
+# directory squatting on the name is refused as well.
+test_non_file_destination_refuses() {
+    local dest elsewhere dst
+    dest="$(new_tree)"
+    elsewhere="$(new_tree)"
+    [ -n "$dest" ] && [ -n "$elsewhere" ] || {
+        skip_test "mktemp unavailable"
+        return 0
+    }
+    dst="$dest/.claude/tmp/harness/orchestrate.workflow.js"
+    command mkdir -p "$dest/.claude/tmp/harness"
+    command chmod 755 "$elsewhere"
+    command ln -s "$elsewhere" "$dst" 2>/dev/null || {
+        command rm -rf "$dest" "$elsewhere"
+        skip_test "cannot create a symlink here"
+        return 0
+    }
+
+    run_stager "$STAGER" stage orchestrate --dir "$dest"
+    assert_equals "3" "$LAST_RC" "a symlinked staged file exits 3"
+    assert_contains "$LAST_OUT" "is a symlink or a directory: $dst" "the refusal names the file"
+    assert_equals "drwxr-xr-x" "$(command ls -ld "$elsewhere" | command cut -c1-10)" \
+        "the link target keeps its mode"
+    assert_equals "" "$(command ls -A "$elsewhere")" "nothing is moved into the link target"
+
+    command rm -f "$dst"
+    command mkdir "$dst"
+    run_stager "$STAGER" stage orchestrate --dir "$dest"
+    assert_equals "3" "$LAST_RC" "a directory at the staged file's name exits 3"
+    assert_equals "" "$(command ls -A "$dst")" "nothing is moved into that directory"
+
+    # A link to a regular file: only the `-L` arm sees it, since `-d` is false.
+    command rmdir "$dst"
+    command printf 'mine\n' >"$elsewhere/file"
+    command ln -s "$elsewhere/file" "$dst"
+    run_stager "$STAGER" stage orchestrate --dir "$dest"
+    assert_equals "3" "$LAST_RC" "a link to a regular file exits 3"
+    assert_equals "mine" "$(command cat "$elsewhere/file")" "the linked file is untouched"
+    command rm -rf "$dest" "$elsewhere"
+}
+
+# The re-check AFTER mkdir. A stub mkdir plays the racing process: it makes the
+# directory, then swaps its parent for a link, so the first check has passed. The
+# target's loose `harness` shows whether the chmod ran through the link.
+test_link_planted_during_mkdir_refuses() {
+    local dest elsewhere bin
+    dest="$(new_tree)"
+    elsewhere="$(new_tree)"
+    bin="$(new_tree)"
+    [ -n "$dest" ] && [ -n "$elsewhere" ] && [ -n "$bin" ] || {
+        skip_test "mktemp unavailable"
+        return 0
+    }
+    command mkdir "$elsewhere/harness"
+    command chmod 755 "$elsewhere/harness"
+    command cat >"$bin/mkdir" <<EOF_STUB
+#!/bin/sh
+PATH="\${PATH#*:}"
+mkdir "\$@" || exit 1
+mv "$dest/.claude/tmp" "$dest/.claude/tmp.real"
+ln -s "$elsewhere" "$dest/.claude/tmp"
+EOF_STUB
+    command chmod +x "$bin/mkdir"
+
+    # BASH_ENV: a profile that resets PATH would drop the stub.
+    BASH_ENV='' PATH="$bin:$PATH" run_stager "$STAGER" stage orchestrate --dir "$dest"
+    assert_equals "3" "$LAST_RC" "a link planted during mkdir exits 3"
+    assert_contains "$LAST_OUT" "became a symlink during staging: $dest/.claude/tmp" \
+        "the refusal comes from the re-check"
+    assert_equals "drwxr-xr-x" "$(command ls -ld "$elsewhere/harness" | command cut -c1-10)" \
+        "the chmod did not follow the link"
+    assert_equals "" "$(command ls -A "$elsewhere/harness")" "nothing is staged through the link"
+    command rm -rf "$dest" "$elsewhere" "$bin"
+}
+
 # A PRE-EXISTING but LOOSE staging directory must still be tightened. The first
 # version of the hardening keyed on "did this run create the directory", which
 # left a directory created by an older version of this script, an unrelated
@@ -970,6 +1073,9 @@ run_test test_absent_plugin_exits_4 "an absent owning plugin exits 4 (skip appli
 run_test test_present_plugin_missing_harness_exits_3 "a broken install exits 3 (delivery stops)"
 run_test test_installed_layout_distinguishes_broken_from_absent "installed layout: broken (3) vs absent (4) stay distinct"
 run_test test_symlinked_staging_dir_refuses "a symlinked staging directory refuses rather than staging through it"
+run_test test_symlinked_staging_parent_refuses "a symlinked parent of the staging directory refuses too"
+run_test test_non_file_destination_refuses "a symlink or directory at the staged file name refuses"
+run_test test_link_planted_during_mkdir_refuses "a link planted during mkdir refuses before any chmod or write"
 run_test test_loose_preexisting_dir_is_tightened "a loose pre-existing staging dir is tightened"
 run_test test_stricter_dir_mode_is_left_alone "a stricter staging dir mode is left alone"
 run_test test_regular_file_at_staging_path_refuses "a regular file at the staging path refuses"

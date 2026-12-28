@@ -35,6 +35,13 @@
 # (#538/#571) at the most expensive site in the repo.
 #
 # ---------------------------------------------------------------------------
+# TWO BYTE-IDENTICAL COPIES (#1405): plugins/workflow/scripts/ and
+# plugins/review-audit/scripts/. Plugins install separately, so codebase-audit
+# cannot count on the `workflow` one. The probes below work from either: both sit
+# at <plugin root>/scripts/. Edit one, then `cp` it over the other;
+# tests/validate-harness-stage-review-audit.sh fails while they differ.
+#
+# ---------------------------------------------------------------------------
 # WHY key=value ON STDOUT, and not a bare path.
 #
 # Callers run this from inside an `EnterWorktree`-isolated session, where the
@@ -215,7 +222,7 @@ _ver_gt() {
 }
 
 # _own_version — this plugin's own version segment, when running from an
-# installed tree. SCRIPT_DIR is <root>/workflow/<version>/scripts, so the version
+# installed tree. SCRIPT_DIR is <root>/<plugin>/<version>/scripts, so the version
 # is one level up from `scripts`. Empty in a dev checkout, which is correct:
 # there is no version segment there and probe 2 already answered.
 _own_version() {
@@ -272,7 +279,7 @@ _resolve() {
     fi
     _note_probe "$_r_var (unset)"
 
-    # Probe 2 — dev checkout. SCRIPT_DIR is plugins/workflow/scripts, so two
+    # Probe 2 — dev checkout. SCRIPT_DIR is plugins/<plugin>/scripts, so two
     # levels up reaches plugins/ and the sibling plugin is a fixed walk.
     _r_cand="${SCRIPT_DIR}/../../${_r_plugin}/${_r_rel}"
     if [ -f "$_r_cand" ]; then
@@ -365,6 +372,19 @@ _is_under() {
         "$_iu_root"/*) return 0 ;;
     esac
     return 1
+}
+
+# _stage_link <root> — print the first component of the staging path below
+# <root> that is a symlink; print nothing when all are real. Every component
+# counts: `mkdir -p` follows a linked `.claude` or `.claude/tmp` just as it does
+# a linked `harness`, and a cloned repo can commit one (#1405). <root> itself may
+# be a link: the caller chose it.
+_stage_link() {
+    for _sl_p in .claude .claude/tmp .claude/tmp/harness; do
+        [ -L "$1/$_sl_p" ] || continue
+        command printf '%s' "$1/$_sl_p"
+        return 0
+    done
 }
 
 cmd_list() {
@@ -471,16 +491,45 @@ cmd_stage() {
     # no-op, and the harness is staged into their directory — then handed to the
     # `Workflow` tool as a trusted scriptPath. Same shape as the #21 symlink
     # defeat this file's `_is_under` comment records, one operation over.
-    if [ -L "$_cs_dir" ]; then
-        _refuse 3 "the staging path is a symlink: $_cs_dir" \
+    _cs_link="$(_stage_link "$_cs_root")"
+    if [ -n "$_cs_link" ]; then
+        _refuse 3 "the staging path is a symlink: $_cs_link" \
             "Refusing to stage a harness through a link — the destination is" \
             "executed as a scriptPath, so it must be a real directory this run" \
-            "can vouch for. Remove the link and re-run."
+            "can vouch for. Remove the link and re-run, or keep it and pass --dir" \
+            "a real directory under the session's working directory."
     fi
 
     command mkdir -p "$_cs_dir" 2>/dev/null ||
         _refuse 3 "cannot create the staging directory: $_cs_dir" \
             "The session's working directory must be writable to stage a harness."
+
+    # RE-CHECK after mkdir, and this is the load-bearing half of the symlink
+    # guard. The `-L` test above is check-then-act: between it and `mkdir -p`
+    # there is a window in which a local attacker with write access to
+    # `.claude/tmp/` can plant a symlink at this exact (predictable) path.
+    # `mkdir -p` then treats the link as "already exists" and succeeds silently,
+    # `-d` follows it so the hardening is skipped as pre-existing, and every
+    # subsequent mktemp/cp/mv lands inside the attacker's directory — whose path
+    # is then handed to the `Workflow` tool as a trusted scriptPath.
+    #
+    # Re-testing here catches a link planted before this line, and runs before the
+    # chmod below, which would follow it too. It NARROWS the race and does not
+    # close it: the chmod, mktemp, cp and mv below resolve the path by name again,
+    # so a process that can write to `.claude/` or `.claude/tmp/` can still swap a
+    # component after this check. A link committed in a cloned repo is always
+    # refused, because nothing swaps it.
+    # (`mkdir` without `-p` was the other candidate — its EEXIST would catch the
+    # same race — but it cannot create the intermediate `.claude/tmp/`, so it
+    # would need its own parent-building ladder for no extra safety.)
+    _cs_link="$(_stage_link "$_cs_root")"
+    if [ -n "$_cs_link" ]; then
+        _refuse 3 "the staging path became a symlink during staging: $_cs_link" \
+            "Refusing to write through it. This is the TOCTOU form of the same" \
+            "check: a link planted between the initial test and the mkdir." \
+            "Remove it and re-run; if it reappears, something else is writing" \
+            "to .claude/tmp/ and that is the problem to chase."
+    fi
 
     # Tighten to 0700 regardless of umask, but ONLY on a directory this run just
     # created. The destination filename is DETERMINISTIC (`<id>.workflow.js`) and
@@ -524,29 +573,16 @@ cmd_stage() {
             ;;
     esac
 
-    # RE-CHECK after mkdir, and this is the load-bearing half of the symlink
-    # guard. The `-L` test above is check-then-act: between it and `mkdir -p`
-    # there is a window in which a local attacker with write access to
-    # `.claude/tmp/` can plant a symlink at this exact (predictable) path.
-    # `mkdir -p` then treats the link as "already exists" and succeeds silently,
-    # `-d` follows it so the hardening is skipped as pre-existing, and every
-    # subsequent mktemp/cp/mv lands inside the attacker's directory — whose path
-    # is then handed to the `Workflow` tool as a trusted scriptPath.
-    #
-    # Re-testing here closes the window: whoever wins the race, the path is a
-    # symlink by the time we look again, and we refuse before writing anything.
-    # (`mkdir` without `-p` was the other candidate — its EEXIST would catch the
-    # same race — but it cannot create the intermediate `.claude/tmp/`, so it
-    # would need its own parent-building ladder for no extra safety.)
-    if [ -L "$_cs_dir" ]; then
-        _refuse 3 "the staging path became a symlink during staging: $_cs_dir" \
-            "Refusing to write through it. This is the TOCTOU form of the same" \
-            "check: a link planted between the initial test and the mkdir." \
-            "Remove it and re-run; if it reappears, something else is writing" \
-            "to .claude/tmp/ and that is the problem to chase."
-    fi
-
     _cs_dst="$_cs_dir/${_cs_id}.workflow.js"
+
+    # The final name gets the same refusal (#1405). A link to a DIRECTORY there,
+    # which a cloned repo can commit, makes the `mv` below move the harness into
+    # the target and the `chmod 600` lock that directory. A real directory breaks
+    # the `mv` the same way.
+    if [ -L "$_cs_dst" ] || [ -d "$_cs_dst" ]; then
+        _refuse 3 "the staged file's path is a symlink or a directory: $_cs_dst" \
+            "Refusing to write through it. Remove it and re-run."
+    fi
 
     # Copy to a temp name in the SAME directory and rename, so a concurrent
     # reader never sees a half-written harness. Same discipline as
