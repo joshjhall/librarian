@@ -68,6 +68,8 @@ CHARS=()
 KEPT="$(command printf '\t\303\251\346\227\245')"
 LINE="diff --git a/$KEPT"
 WANT="  Offending line: diff --git a/$KEPT"
+# Assigned by `printf -v`, which shellcheck 0.11 cannot see through `command`.
+_c=""
 for _e in "${SET[@]}"; do
     # shellcheck disable=SC2059 # the format IS the octal escape
     command printf -v _c "${_e#* }"
