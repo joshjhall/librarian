@@ -212,6 +212,23 @@ test_lint_gates_escalate_on_a_changed_subject() {
     assert_equals "smoke" "$tier" "an unrelated change keeps lint-gate integrity smoke"
 }
 
+# The differential's own files, fragments included, escalate it too. The scanner
+# globs are computed at run time, so they are empty here.
+test_differential_escalates_on_a_changed_fragment() {
+    local call subj tier want
+    call="$(command sed -n '/^tier_escalate_on /,/[^\\]$/p' "$SCRIPT_DIR/validate-prescan-differential.sh")"
+    assert_contains "$call" "tests/lib/tier.sh" "the escalate call was sliced (non-vacuity)"
+    for subj in tests/validate-prescan-differential.sh tests/prescan-differential/10-list-line-endings.sh \
+        plugins/x/unrelated.sh; do
+        want=full
+        [ "$subj" != plugins/x/unrelated.sh ] || want=smoke
+        command printf '%s\n' "$subj" >"$WORKDIR/pd.txt"
+        tier="$(command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$WORKDIR/pd.txt" \
+            "$REAL_BASH" -c '. "$1"; scanner_dir_globs=(); tier_resolve; eval "$2"; printf "%s" "$TEST_TIER"' _ "$TIER_LIB" "$call")"
+        assert_equals "$want" "$tier" "a change to $subj runs the differential in the $want tier"
+    done
+}
+
 # --- 3. bin/regression-tier.sh ------------------------------------------------
 
 # stub_gate <name> <body> — a fake gate script.
@@ -803,6 +820,7 @@ run_test test_smoke_corpus_is_changed_plus_canaries "smoke corpus = changed + ca
 run_test test_portability_smoke_fires_on_a_changed_file "AC2: smoke portability fires on a defect in a changed file, and only there"
 run_test test_differential_smoke_fires_on_a_changed_file "AC2: smoke differential fires on a divergence in a changed file, and only there"
 run_test test_lint_gates_escalate_on_a_changed_subject "AC2: a change to a lint-gates subject escalates it to full"
+run_test test_differential_escalates_on_a_changed_fragment "a changed differential fragment escalates it to full (#1824)"
 run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green only for a FULL sweep with nothing skipped"
 run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
