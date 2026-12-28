@@ -81,6 +81,15 @@ done
 LIST="$WORKDIR/list.txt"
 command printf '%s\n' "$LINE" >"$LIST"
 
+# The cut counts characters, and comes before the strip: this line holds one
+# listed character inside the first 1000, so 999 are left. Both runtimes use it.
+ORDER_LIST="$WORKDIR/order.txt"
+ACCENT="$(command printf '\303\251')"
+ACCENTS="$(command printf '%0988d' 0)"
+ACCENTS="${ACCENTS//0/$ACCENT}"
+ORDER_WANT="  Offending line: diff --git ${ACCENTS}"
+command printf 'diff --git \342\200\256%s%s\n' "$ACCENTS" "$ACCENTS" >"$ORDER_LIST"
+
 # list_sites — every script that echoes an offending line back. Spelled as a
 # `find` over plugins so tests/lib/narrow.sh always runs this gate.
 list_sites() {
@@ -179,15 +188,12 @@ test_every_bash_site_handles_invalid_and_long_lines() {
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
-# The cut counts characters, and comes before the strip: the line holds one
-# listed character inside the first 1000, so 999 are left. Bash counts
-# characters only in a UTF-8 locale.
-test_both_runtimes_cut_characters_then_strip() {
-    local site rel loc utf8="" save="$LIST" count=0 py=1 accent accents want
-    accent="$(command printf '\303\251')"
+# Bash counts characters only in a UTF-8 locale.
+test_every_bash_site_cuts_characters_then_strips() {
+    local site rel loc utf8="" save="$LIST" count=0
     for loc in C.UTF-8 en_US.UTF-8; do
         # shellcheck disable=SC2016 # expanded by the inner bash
-        if [ "$(LC_ALL="$loc" "$REAL_BASH" -c 'echo "${#1}"' _ "$accent" 2>/dev/null)" = 1 ]; then
+        if [ "$(LC_ALL="$loc" "$REAL_BASH" -c 'echo "${#1}"' _ "$ACCENT" 2>/dev/null)" = 1 ]; then
             utf8="$loc"
             break
         fi
@@ -196,21 +202,13 @@ test_both_runtimes_cut_characters_then_strip() {
         skip_test "no UTF-8 locale"
         return 0
     fi
-    command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || py=0
-    accents="$(command printf '%0988d' 0)"
-    accents="${accents//0/$accent}"
-    want="  Offending line: diff --git ${accents}"
-    LIST="$WORKDIR/order.txt"
-    command printf 'diff --git \342\200\256%s%s\n' "$accents" "$accents" >"$LIST"
+    LIST="$ORDER_LIST"
     while IFS= read -r site; do
         [ -n "$site" ] || continue
         count=$((count + 1))
         rel="${site#"$REPO_ROOT"/plugins/}"
         run_site /usr/bin/env LC_ALL="$utf8" "$REAL_BASH" "$site" "$LIST" "$LIST"
-        assert_equals "$want" "$OFFENDING" "$rel: cuts at 1000 characters, then strips"
-        [ "$py" = 1 ] && [ -f "${site%.sh}.py" ] || continue
-        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
-        assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: cuts at 1000 characters, then strips"
+        assert_equals "$ORDER_WANT" "$OFFENDING" "$rel: cuts at 1000 characters, then strips"
     done < <(list_sites)
     LIST="$save"
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
@@ -258,6 +256,9 @@ test_python_twins_print_the_same_line() {
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
         assert_equals "  Offending line: diff --git ${zeros:0:989}" "$OFFENDING" \
             "${rel%.sh}.py: cuts a long line where the bash half does"
+        LIST="$ORDER_LIST"
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "$ORDER_WANT" "$OFFENDING" "${rel%.sh}.py: cuts at 1000 characters, then strips"
         LIST="$invalid"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
         assert_equals "1" "$RC" "${rel%.sh}.py: refuses a diff holding an invalid byte"
@@ -273,7 +274,7 @@ run_test test_set_is_complete "The fixture holds the whole set"
 run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
 run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
 run_test test_every_bash_site_handles_invalid_and_long_lines "Every bash pre-scan keeps an invalid byte's line and cuts a long one"
-run_test test_both_runtimes_cut_characters_then_strip "Both runtimes cut at 1000 characters, then strip"
+run_test test_every_bash_site_cuts_characters_then_strips "Every bash pre-scan cuts at 1000 characters, then strips"
 run_test test_every_bash_site_strips_bytewise "Every bash pre-scan strips in the C locale"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
 
