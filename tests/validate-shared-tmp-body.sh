@@ -295,6 +295,7 @@ test_grep_reading_shared_file_is_scratch() {
     run_case 'grep -F pat /tmp/x
 grep -F /tmp/x /tmp/y
 grep -e pat -F /tmp/x
+gh pr view 5 | grep -F pat /tmp/x
 grep -F -f/tmp/x f
 grep -F --file=/tmp/x f
 grep -Ff /tmp/x f
@@ -303,8 +304,8 @@ grep -F "$(cat /tmp/x)" f
 grep -F pat f >/tmp/x
 sort -F /tmp/x'
     assert_equals "1" "$RC" "a grep that touches a shared file still fails"
-    assert_contains "$OUT" "10 fixed-name /tmp scratch path(s)" "each line is a scratch hit"
-    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: no gh token"
+    assert_contains "$OUT" "11 fixed-name /tmp scratch path(s)" "each line is a scratch hit"
+    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish, a gh token on the line or not"
 }
 
 test_marker_exempts() {

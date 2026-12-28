@@ -102,13 +102,15 @@ CONTAINED_SED="${CONTAINED_SED};s#\\*+[\"'\`]?((/var)?/tmp|/dev/shm)/[\"'\`]?\\*
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
 # `grep -F /tmp/x f` searches for a string and touches no shared file, so its
-# operand is dropped. Only flags that take no argument may stand before it: in
-# `grep -e pat -F /tmp/x` the path IS a file. The operand may not start with `-`:
-# `grep -F -f/tmp/x` reads that file. `<`, `>` and `$(` stay to be matched.
+# operand becomes `_`. Dropping it would leave a file after it right behind `-F`,
+# which beside a `gh` reads as a publish. Only flags that take no argument may
+# stand before it: in `grep -e pat -F /tmp/x` the path IS a file. The operand may
+# not start with `-`: `grep -F -f/tmp/x` reads that file. `<`, `>` and `$(` stay
+# to be matched.
 GREP_LETTERS="[EGHILRTUZabchilnoqrsvwxyz]*"
 GREP_FLAG="[[:space:]]+-${GREP_LETTERS}"
 GREP_CHAR="[:space:]\"'\`;|&<>()"
-GREP_SED="s#(^|[^[:alnum:]_-])(grep(${GREP_FLAG})*${GREP_FLAG}F${GREP_LETTERS}(${GREP_FLAG})*)[[:space:]]+(--[[:space:]]+)?[\"']?[^-${GREP_CHAR}][^${GREP_CHAR}]*[\"']?#\\1\\2 #g"
+GREP_SED="s#(^|[^[:alnum:]_-])(grep(${GREP_FLAG})*${GREP_FLAG}F${GREP_LETTERS}(${GREP_FLAG})*)[[:space:]]+(--[[:space:]]+)?[\"']?[^-${GREP_CHAR}][^${GREP_CHAR}]*[\"']?#\\1\\2 _#g"
 SCRATCH_MARKER='lint-allow-shared-tmp:'
 
 FILES=0
