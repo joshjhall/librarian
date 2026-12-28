@@ -496,7 +496,8 @@ cmd_stage() {
         _refuse 3 "the staging path is a symlink: $_cs_link" \
             "Refusing to stage a harness through a link — the destination is" \
             "executed as a scriptPath, so it must be a real directory this run" \
-            "can vouch for. Remove the link and re-run."
+            "can vouch for. Remove the link and re-run, or keep it and pass --dir" \
+            "a real directory under the session's working directory."
     fi
 
     command mkdir -p "$_cs_dir" 2>/dev/null ||
@@ -512,9 +513,12 @@ cmd_stage() {
     # subsequent mktemp/cp/mv lands inside the attacker's directory — whose path
     # is then handed to the `Workflow` tool as a trusted scriptPath.
     #
-    # Re-testing here closes the window: whoever wins the race, the path is a
-    # symlink by the time we look again, and we refuse before writing anything.
-    # It runs before the chmod below, which would follow the link too.
+    # Re-testing here catches a link planted before this line, and runs before the
+    # chmod below, which would follow it too. It NARROWS the race and does not
+    # close it: the chmod, mktemp, cp and mv below resolve the path by name again,
+    # so a process that can write to `.claude/` or `.claude/tmp/` can still swap a
+    # component after this check. A link committed in a cloned repo is always
+    # refused, because nothing swaps it.
     # (`mkdir` without `-p` was the other candidate — its EEXIST would catch the
     # same race — but it cannot create the intermediate `.claude/tmp/`, so it
     # would need its own parent-building ladder for no extra safety.)
