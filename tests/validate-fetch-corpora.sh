@@ -524,24 +524,30 @@ test_ensure_trusted_dir_runs_both_checks() {
     # here against the helper itself, not through a caller, so a future
     # refactor that drops one check fails here rather than at whichever call
     # site happens to have a fixture.
+    # The verdict token holds a `=`, which no mktemp suffix can: a bare `OK` also
+    # matched the random sandbox path inside a correct refusal (#1449). The call
+    # runs in a subshell because a refusal exits instead of returning.
     local probe="$SANDBOX/helper-probe.sh"
-    command printf '#!/usr/bin/env bash\n. "%s"\nif ensure_trusted_dir "$1"; then echo OK; else echo NO; fi\n' \
+    command printf '#!/usr/bin/env bash\n. "%s"\nif (ensure_trusted_dir "$1"); then echo verdict=accepted; else echo verdict=refused; fi\n' \
         "$FETCHER" >"$probe"
 
     # 1. A fresh path: created and accepted.
     local fresh="$SANDBOX/helper-fresh"
     local out
     out="$(command env CORPORA_MANIFEST="$SANDBOX/m1" bash "$probe" "$fresh" 2>&1)"
-    assert_contains "$out" "OK" "A fresh path must be created and accepted"
+    assert_contains "$out" "verdict=accepted" "A fresh path must be created and accepted"
     assert_true "[ -d \"$fresh\" ]" "and must actually exist afterwards"
 
-    # 2. A pre-existing symlink: refused by the PRE-creation check.
-    local target="$SANDBOX/helper-target" link="$SANDBOX/helper-link"
-    command mkdir -p "$target"
+    # 2. A pre-existing symlink: refused by the PRE-creation check. Its path
+    #    always contains `OK`, so a bare-token assertion fails on every run
+    #    rather than on the 0.2% whose suffix happens to draw it (#1449).
+    local target="$SANDBOX/helper-target" link="$SANDBOX/helper-OK/link"
+    command mkdir -p "$target" "$SANDBOX/helper-OK"
     command ln -s "$target" "$link"
     out="$(command env CORPORA_MANIFEST="$SANDBOX/m1" bash "$probe" "$link" 2>&1)"
     assert_contains "$out" "refusing to use" "A pre-existing symlink must be refused"
-    assert_not_contains "$out" "OK" "and must not be accepted"
+    assert_contains "$out" "helper-OK/link" "and the refusal must quote the path (else the OK repro is vacuous)"
+    assert_contains "$out" "verdict=refused" "and must not be accepted"
 
     # 3. A fresh path under a stat stub reporting a foreign uid: the PRE-check
     #    cannot fire (nothing exists yet), so only the POST-creation check can
@@ -556,6 +562,7 @@ test_ensure_trusted_dir_runs_both_checks() {
         bash --noprofile --norc "$probe" "$fresh2" 2>&1)"
     assert_contains "$out" "after creation" \
         "A path that fails the trust check only AFTER creation must be refused by the post-check"
+    assert_contains "$out" "verdict=refused" "and must not be accepted"
 }
 
 test_group_or_world_writable_dir_is_refused() {

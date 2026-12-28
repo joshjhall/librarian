@@ -274,6 +274,15 @@ test_flag_inside_word_passes() {
     assert_contains "$OUT" "FIXED-NAME SCRATCH" "its /tmp path still breaks the scratch rule"
 }
 
+test_short_f_message_explains_false_alarm() {
+    run_case 'grep -F /tmp/x file'
+    assert_equals "1" "$RC" "grep -F on a /tmp string still fails: the gate does not parse grep"
+    assert_contains "$OUT" "A hit on \`-F\` may be a false alarm: \`grep -F /tmp/x file\`" "the message names the false alarm (#1438)"
+    assert_contains "$OUT" "exempt that line with \`lint-allow-shared-tmp-body: <reason>\`" "and the marker that exempts the line"
+    run_case 'grep -F /tmp/x file # lint-allow-shared-tmp-body: a string, not a file'
+    assert_equals "0" "$RC" "the marker it names does exempt the line"
+}
+
 test_marker_exempts() {
     run_case '`--body-file /tmp/x.md` <!-- lint-allow-shared-tmp-body: quoting the rejected form -->'
     assert_equals "0" "$RC" "a marked line is exempt"
@@ -535,6 +544,7 @@ run_test test_scratch_mktemp_template "mktemp template -> 0, plus fixed -> 1"
 run_test test_scratch_marker "lint-allow-shared-tmp -> 0, not for a publish"
 run_test test_both_rules_report "publish + scratch -> both reported"
 run_test test_flag_inside_word_passes "flag fused into a word -> not a publish"
+run_test test_short_f_message_explains_false_alarm "-F hit -> message explains grep -F and names the marker"
 run_test test_marker_exempts "lint-allow-shared-tmp-body -> 0"
 run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
 run_test test_empty_root_fails "0 files -> 1"

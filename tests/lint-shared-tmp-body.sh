@@ -165,6 +165,8 @@ if [ -n "$HITS" ]; then
     command printf '%s' "$HITS" >&2
     command printf '  Write the body to a unique worktree path and verify it before and after publishing —\n' >&2
     command printf '  see workflow/skills/ship-issue/deferred-findings.md — or mark a deliberate case with `%s <reason>`.\n' "$MARKER" >&2
+    command printf '  A hit on `-F` may be a false alarm: `grep -F /tmp/x file` searches for the string and publishes\n' >&2
+    command printf '  nothing. This gate cannot tell the two apart, so exempt that line with `%s <reason>` (#1438).\n' "$MARKER" >&2
     command printf '\n[FAIL] lint-shared-tmp-body: %s shared /tmp body recipe(s)\n' "$count" >&2
     STATUS=1
 fi

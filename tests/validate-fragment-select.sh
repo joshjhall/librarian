@@ -355,6 +355,40 @@ test_b	20-b.sh
     assert_not_contains "$out" "narrowed fragment" "no selection: nothing is noted"
 }
 
+# --- Fragments and tests with no owner (#1776) --------------------------------
+
+# strict_source <frag-dir> <file> [<command>]: source_fragments in a fresh shell
+# under the split suites' own `set -euo pipefail`, then run <command>.
+strict_source() {
+    bash -c 'set -euo pipefail
+        run_test() { printf "RAN:%s\n" "$1"; }
+        . "$1"
+        source_fragments "$2" "$3"
+        eval "${4:-:}"
+        printf "REACHED\n"' _ "$FRAGMENTS_LIB" "$@" 2>&1
+}
+
+test_testless_fragment_fails_by_name() {
+    local dir="$SANDBOX/testless" out rc=0
+    command mkdir -p "$dir"
+    command printf '%s\n' 'helper() { :; }' >"$dir/10-helper.sh"
+    out="$(strict_source "$dir" 10-helper.sh)" || rc=$?
+    assert_exit 1 "$rc" "a fragment with no test_* function fails the suite"
+    assert_contains "$out" "FATAL: fragment defines no test" "and says why"
+    assert_contains "$out" "$dir/10-helper.sh" "and names the fragment"
+    assert_not_contains "$out" "REACHED" "and the suite stops there"
+}
+
+test_unowned_test_dispatches_under_errexit() {
+    local dir="$SANDBOX/owned" out rc=0
+    command mkdir -p "$dir"
+    command printf '%s\n' 'test_a() { :; }' >"$dir/10-a.sh"
+    out="$(strict_source "$dir" 10-a.sh 'run_fragment_test test_from_entry "x"')" || rc=$?
+    assert_exit 0 "$rc" "a test the entry point defines does not end the suite"
+    assert_contains "$out" "RAN:test_from_entry" "it falls back to plain run_test"
+    assert_contains "$out" "REACHED" "and the suite carries on"
+}
+
 # --- Real tree ---------------------------------------------------------------
 
 real_select() { # <changed path> — select over the real golem-scripts suite
@@ -420,6 +454,8 @@ run_test test_never_runs_zero "fail-toward-all: an empty selection never runs ze
 run_test test_unset_or_unreadable_list "inactive unless PREPUSH_CHANGED_FILES is set and readable"
 run_test test_run_fragment_test_filters_and_notes_once "dispatch: run_fragment_test skips unselected fragments, notes each once"
 run_test test_run_fragment_test_unfiltered_by_default "dispatch: no selection dispatches everything"
+run_test test_testless_fragment_fails_by_name "source_fragments: a fragment with no test fails by name under set -euo pipefail (#1776)"
+run_test test_unowned_test_dispatches_under_errexit "dispatch: an unowned test falls back to run_test under set -euo pipefail (#1776)"
 run_test test_real_launch_push_selects_launch_fragments "real tree: a golem-launch.sh push selects the launch fragments only"
 run_test test_real_config_push_reaches_its_sourcers "real tree: a sourced helper reaches its sourcer's fragments"
 run_test test_real_narrowed_run_dispatches_one_fragment "real tree: a narrowed run dispatches one fragment and still checks wiring"
