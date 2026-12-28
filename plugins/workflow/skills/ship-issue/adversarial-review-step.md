@@ -435,7 +435,7 @@ delivery. **Option 1** files them **after the PR exists** so the filed issues
 can link the PR (see Option 1 "File deferred review findings"). **Options 2/3**
 have no PR to link — file the deferrables after the commit lands (Option 2:
 after the push; Option 3: after the local commit), linking the commit SHA
-instead of a PR number.
+instead of a PR number (`deferred-findings.md` § *With no PR*).
 
 e. **Cap / budget exhaustion / wall-timeout**: `REVIEW_MAX_CYCLES` (default 5)
 caps the number of review **cycles**; `LIBRARIAN_WORKFLOW_WALL_TIMEOUT`

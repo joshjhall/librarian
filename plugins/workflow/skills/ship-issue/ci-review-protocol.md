@@ -645,6 +645,6 @@ the rule order without updating that gate fails the suite.
 
 Load **`deferred-findings.md`** in this skill directory and follow it for every
 deferrable finding from the pre-PR pass and each loop cycle above. It carries
-the `/workflow:file-issue` path, the autonomous `--body-file` fallback with its
-worktree-local body file and the before/after-create checks (#1425), and the PR
-comment that links what was filed. Nothing is silently dropped.
+the `--body-file` recipe with its worktree-local body file, the
+before/after-create checks (#1425), and the PR comment that links what was
+filed. Nothing is silently dropped.

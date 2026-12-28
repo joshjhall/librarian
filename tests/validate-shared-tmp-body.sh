@@ -30,6 +30,8 @@
 #   live plugins/ tree                          -> 0, AND deferred-findings.md
 #     still carries the before-create and after-create checks (a protocol that
 #     dropped them would leave this gate green over the #1425 failure)
+#   its command fences                         -> only number and label-name
+#     placeholders, so no finding text reaches a shell argument (#1437)
 
 set -uo pipefail
 
@@ -357,6 +359,164 @@ test_live_protocol_checks_present() {
         "the before-create check reads the body file's LAST line"
     assert_equals "yes" "$(has_fixed "$df" "gh issue view {issue_number} --json body --jq .body | command grep -Fx")" \
         "the after-create check reads the published issue body"
+    assert_equals "yes" "$(has_fixed "$df" "> .claude/tmp/pr-body-{pr_number}.md && command grep '[^[:space:]]' .claude/tmp/pr-body-{pr_number}.md")" \
+        "a failed or empty PR body fetch is caught before gh pr edit"
+    assert_equals "yes" "$(has_fixed "$df" 'gh pr edit {pr_number} --body-file .claude/tmp/pr-body-{pr_number}.md')" \
+        "the PR body is published from the checked file"
+    assert_equals "yes" "$(has_fixed "$df" 'gh pr comment {pr_number} --body-file .claude/tmp/deferred-report-{pr_number}-c{cycle}.md')" \
+        "the PR report is published from a file"
+}
+
+# fence_markers <file>: the distinct code-fence lines, unindented, on one line.
+# fence_placeholders reads only three-backtick fences, so the live test pins this
+# set: a `~~~` or longer fence would otherwise go unscanned.
+fence_markers() {
+    { command grep -E '^[[:space:]]*(```|~~~)' "$1" || true; } |
+        command awk '{ sub(/^[[:space:]]+/, ""); print }' |
+        LC_ALL=C sort -u | command tr '\n' ' '
+}
+
+# fence_placeholders <file>: the distinct `{...}` and `<...>` tokens, `$` and
+# backticks inside its fenced blocks, on one line. Every fence counts as commands
+# unless it is tagged `text`.
+fence_placeholders() {
+    command awk '
+        /^[[:space:]]*```/ {
+            infence = !infence
+            cmd = (infence && $0 !~ /```text[[:space:]]*$/)
+            next
+        }
+        cmd { print }
+    ' "$1" | { command grep -oE '[{][^}]*[}]|<[^>]*>|[$`]' || true; } |
+        LC_ALL=C sort -u | command tr '\n' ' '
+}
+
+# unfenced_commands <file> <span|bare>: text outside every command fence that names
+# `gh` or `glab` as a word. A `text` fence is read here, as prose, because
+# fence_placeholders skips it. `span` prints each such code span; `bare` prints each paragraph
+# that has the word outside a code span, wherever it sits on the line. Paragraphs are
+# joined onto one line first, because a span may wrap.
+unfenced_commands() {
+    command awk -v want="$2" '
+        function flush(    n, i, part, bare) {
+            n = split(para, part, "`")
+            for (i = 1; i <= n; i++) {
+                if (part[i] !~ /(^|[^[:alnum:]_])(gh|glab)([[:space:]]|$)/) continue
+                if (i % 2) bare = 1
+                else if (want == "span") print part[i]
+            }
+            if (bare && want == "bare") print para
+            para = ""
+        }
+        /^[[:space:]]*```/ {
+            flush()
+            infence = !infence
+            cmd = (infence && $0 !~ /```text[[:space:]]*$/)
+            next
+        }
+        cmd { next }
+        /^[[:space:]]*$/ { flush(); next }
+        { para = (para == "" ? $0 : para " " $0) }
+        END { flush() }
+    ' "$1"
+}
+
+# inline_placeholders <file>: the fence scan's tokens, inside inline code spans that
+# run `gh` or `glab`.
+inline_placeholders() {
+    unfenced_commands "$1" span |
+        { command grep -oE '[{][^}]*[}]|<[^>]*>|[$]' || true; } |
+        LC_ALL=C sort -u | command tr '\n' ' '
+}
+
+# bare_commands <file>: paragraphs with `gh` or `glab` outside both command fences and
+# code spans, such as an indented code block or a `text` fence. Neither placeholder scan reads those, so the
+# live file may have none.
+bare_commands() {
+    unfenced_commands "$1" bare
+}
+
+# Numbers and existing label names. Anything else could carry finding text.
+SAFE_PLACEHOLDERS='{comp} {cycle} {eff} {issue_number} {n} {pr_number} {sev} {type} '
+
+test_live_recipes_interpolate_no_finding_text() {
+    local df="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/deferred-findings.md"
+    assert_equals '``` ```bash ```text ' "$(fence_markers "$df")" \
+        "deferred-findings.md uses only the fences the placeholder scan reads"
+    assert_equals "$SAFE_PLACEHOLDERS" "$(fence_placeholders "$df")" \
+        "deferred-findings.md commands take only numbers and label names (#1437)"
+    assert_equals "" "$(inline_placeholders "$df")" \
+        "its inline gh/glab commands take no placeholder at all"
+    assert_equals "" "$(bare_commands "$df")" \
+        "it has no gh/glab command outside a command fence, where neither scan would read it"
+    assert_equals "yes" "$(has_fixed "$df" '`commit {sha}` for `PR #{pr_number}` or `MR !{pr_number}`')" \
+        "a finding can be filed when there is no PR (shipping Options 2 and 3)"
+    assert_equals "yes" "$(has_fixed "$df" '**never by its title**')" \
+        "finding titles stay out of the PR body, where a closing keyword would act"
+    assert_equals "yes" "$(has_fixed "$df" 'Do **not** hand a finding to `/workflow:file-issue`')" \
+        "the hand-off that puts the title in a shell argument stays banned"
+    local ep="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/execute-protocol.md"
+    local cp="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/ci-review-protocol.md"
+    assert_equals "yes no" "$(has_fixed "$ep" 'deferred-findings.md') $(has_fixed "$ep" 'file-issue')" \
+        "execute-protocol.md files through deferred-findings.md, never file-issue"
+    assert_equals "yes no" "$(has_fixed "$cp" 'Load **`deferred-findings.md`**') $(has_fixed "$cp" 'file-issue')" \
+        "ci-review-protocol.md files through deferred-findings.md, never file-issue"
+    assert_equals "yes" "$(has_fixed "$df" '**Put every `@name` from a finding in backticks**')" \
+        "finding text notifies no account"
+    assert_equals "yes" "$(has_fixed "$df" 'type/{type},severity/{sev},effort/{eff},component/{comp}"')" \
+        "a deferred issue carries the effort label next-issue selects by"
+    assert_equals "yes" "$(has_fixed "$df" '-F description=@.claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md')" \
+        "the GitLab recipe reads the body from the checked file"
+    assert_equals "yes" "$(has_fixed "$df" "-F labels='type/{type},severity/{sev},effort/{eff},component/{comp}'")" \
+        "a deferred GitLab issue carries the effort label too"
+    assert_equals "yes" "$(has_fixed "$df" "glab api projects/:id/issues/{issue_number} | command grep -F 'Deferred from MR !{pr_number} (review cycle {cycle}, finding {n}).'")" \
+        "the GitLab after-create check reads the published issue"
+    assert_equals "yes" "$(has_fixed "$df" 'notes -F body=@.claude/tmp/deferred-report-{pr_number}-c{cycle}.md')" \
+        "the GitLab report is published from a file"
+    assert_equals "yes" "$(has_fixed "$df" "(and step 2's check) says \`MR !{pr_number}\`")" \
+        "the GitLab before-create check looks for the MR trailer"
+    assert_equals "yes" "$(has_fixed "$df" '**Start every line taken from a finding with `> `**')" \
+        "finding text cannot start a line, so GitLab runs none of it as a quick action"
+    assert_equals "yes" "$(has_fixed "$df" '--title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"')" \
+        "the issue title is fixed apart from its numbers"
+}
+
+test_placeholder_scan_sees_finding_text() {
+    local f="$WORKDIR/placeholders.md"
+    command printf '%s\n' 'prose {finding.description}' '  ```text' '  {titles or none}' '  ```' \
+        '   ```bash' '   gh issue create --title "{finding.title}" --label "{sev}"' \
+        '   gh pr comment {pr_number} --body "<finding title>"' '   ```' 'prose {after}' \
+        '```sh' 'gh issue create --title "$title" --body "$(cat f)"' '```' 'prose {between}' \
+        '```' 'gh issue comment 1 --body "{untagged} `cat f`"' '```' >"$f"
+    assert_equals "\$ <finding title> \` {finding.title} {pr_number} {sev} {untagged} " "$(fence_placeholders "$f")" \
+        "tokens in bash, sh and untagged fences are listed; prose and text fences are not"
+    command printf '%s\n' '~~~bash' '~~~' '  ````sh' '  ````' >"$f"
+    assert_equals '```` ````sh ~~~ ~~~bash ' "$(fence_markers "$f")" \
+        "tilde and longer fences are listed, so the live pin rejects them"
+    command printf '%s\n' 'run `gh issue create --title "{finding.title}"` or `glab x "$t"`' \
+        'prose {after}, `{not.a.command}`' >"$f"
+    assert_equals "\$ {finding.title} " "$(inline_placeholders "$f")" \
+        "inline gh and glab commands are scanned; other prose is not"
+    command printf '%s\n' 'run `gh issue create --title' '"{finding.title}"` now, `glab' 'x <wrapped>`' \
+        '' '```bash' 'gh pr view {fenced}' '```' >"$f"
+    assert_equals "<wrapped> {finding.title} " "$(inline_placeholders "$f")" \
+        "a command span that wraps is scanned; a fence is left to the fence scan"
+    command printf '%s\n' 'text' '' '    gh issue create --title "{finding.title}"' '' \
+        '```bash' 'gh pr view 1' '```' 'ghost `gh pr view`' >"$f"
+    assert_equals '    gh issue create --title "{finding.title}"' "$(bare_commands "$f")" \
+        "an indented gh command is listed; fenced and inline ones are not"
+    command printf '%s\n' '    cd x && gh issue create --title "{t}"' '' '$ gh pr view' '' \
+        '- glab api x' '' 'see `gh`, then' 'x; gh pr view' '' 'the high `gh pr view` path' >"$f"
+    assert_equals '    cd x && gh issue create --title "{t}"|$ gh pr view|- glab api x|see `gh`, then x; gh pr view|' \
+        "$(bare_commands "$f" | command tr '\n' '|')" \
+        "a bare gh or glab is listed wherever it sits on the line"
+    command printf '%s\n' '  ```text' '  gh issue create --title "{finding.title}"' '  ```' \
+        '```text' '{titles or none}' '```' '```bash' 'gh pr view 1' '```' >"$f"
+    assert_equals '  gh issue create --title "{finding.title}"' "$(bare_commands "$f")" \
+        "a gh command in a text fence is listed; the text and bash fences beside it are not"
+    command printf '%s\n' 'run `cd x && gh issue create --title "{finding.title}"` or `(glab x <y>)`' >"$f"
+    assert_equals "<y> {finding.title} " "$(inline_placeholders "$f")" \
+        "a code span is scanned even when gh or glab is not its first word"
 }
 
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"
@@ -383,5 +543,7 @@ run_test test_missing_tool_skips_77 "grep absent -> 77"
 run_test test_grep_error_fails "grep exit 2 -> 1, never [ok]"
 run_test test_live_tree_clean "live tree -> 0"
 run_test test_live_protocol_checks_present "live before/after-create checks present"
+run_test test_live_recipes_interpolate_no_finding_text "#1437 live recipes interpolate no finding text"
+run_test test_placeholder_scan_sees_finding_text "#1437 the placeholder scan sees finding text"
 
 generate_report
