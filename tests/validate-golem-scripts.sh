@@ -928,6 +928,7 @@ run_fragment_test test_owner_tmux_probe_outcomes "ownership (#1373): no such ses
 run_fragment_test test_owner_real_tmux_probe_outcomes "ownership (#1373): the probe reads a real tmux's own messages correctly"
 run_fragment_test test_owner_golem_id_is_checked_against_the_pane "ownership (#1373): GOLEM_ID exempts only a caller in that golem's own session"
 run_fragment_test test_owner_unverified_self_reaches_the_owner "ownership (#1825): an unverified self-exemption is logged to a peer owner's feed too"
+run_fragment_test test_owner_failing_jq_still_logs_the_line "ownership (#1825): a jq that fails neither refuses an allowed write nor loses its feed line"
 run_fragment_test test_owner_unverified_self_reports_an_unreachable_owner "ownership (#1825): an owner whose feed cannot be found is reported, and the write goes ahead"
 run_fragment_test test_owner_real_tmux_self_exemption "ownership (#1373): a real tmux pane's session name decides the self-exemption"
 run_fragment_test test_owner_status_dir_is_validated "ownership (#1373): the override log is not appended through an unsafe @golem_status_dir"

@@ -276,6 +276,28 @@ test_owner_unverified_self_reaches_the_owner() {
     done
 }
 
+# A jq that is on PATH but fails must not abort the allowed write under set -e, nor
+# leave a blank line that reads as logged (#1825). Both writers share the builder.
+test_owner_failing_jq_still_logs_the_line() {
+    local sb how want
+    for how in unverified override; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        command printf '#!%s\nexit 3\n' "$REAL_BASH" >"$sb/bin/jq"
+        command chmod +x "$sb/bin/jq"
+        if [ "$how" = unverified ]; then
+            want="UNVERIFIED: orch-A did probe on golem-7"
+            EDGE_TMUX="" _edge_self "$sb" none
+        else
+            want="CROSS-OWNER: orch-A did probe on golem-7"
+            OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" \
+                _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe --cross-owner "$_OW_REASON"
+        fi
+        assert_exit 0 "$RUN_RC" "$how, failing jq: the write is allowed"
+        _ow_feeds_have "$sb" "\"event\":\"override\",\"message\":\"$want" "$how, failing jq"
+    done
+}
+
 # Only the status cache names the owner when tmux is gone, and it holds no feed
 # path. The caller is told the owner was not reached.
 test_owner_unverified_self_reports_an_unreachable_owner() {

@@ -203,24 +203,26 @@ owner_list_sessions() {
 # keys on (repo, golem). The golems owner_* acts on are THIS repo's
 # (golem_list_sessions), so the key is golem_repo_id of this repo — the session
 # name's key. Omitted when the root cannot be resolved; alphabet needs no escape.
+# A jq that is missing OR fails falls back to the hand-built line, so this always
+# prints one and returns 0: a failure here would abort an allowed write (set -e).
 owner_feed_line() {
-    local ts me repo
+    local ts me repo line
     ts="$(command date -u +%Y-%m-%dT%H:%M:%SZ)"
     me="$(owner_self)"
     repo="$(golem_repo_id 2>/dev/null)" || repo=""
-    if command -v jq >/dev/null 2>&1; then
-        jq -cn --arg ts "$ts" --arg g "$1" --arg m "$2" --arg o "$me" --arg r "$repo" \
+    if command -v jq >/dev/null 2>&1 &&
+        line="$(jq -cn --arg ts "$ts" --arg g "$1" --arg m "$2" --arg o "$me" --arg r "$repo" \
             '{ts:$ts, golem:$g, event:"override", message:$m, orchestrator:$o}
-             + (if $r == "" then {} else {repo: $r} end)'
-    else
-        # Message is built from sanitized ids plus a reason stripped of every
-        # JSON-significant and control character, so no escaping is needed.
-        local line
-        line="$(command printf '{"ts":"%s","golem":"%s","event":"override","message":"%s","orchestrator":"%s"}' \
-            "$ts" "$1" "$2" "$me")"
-        [ -n "$repo" ] && line="${line%\}},\"repo\":\"$repo\"}"
+             + (if $r == "" then {} else {repo: $r} end)' 2>/dev/null)" && [ -n "$line" ]; then
         command printf '%s\n' "$line"
+        return 0
     fi
+    # Message is built from sanitized ids plus a reason stripped of every
+    # JSON-significant and control character, so no escaping is needed.
+    line="$(command printf '{"ts":"%s","golem":"%s","event":"override","message":"%s","orchestrator":"%s"}' \
+        "$ts" "$1" "$2" "$me")"
+    [ -n "$repo" ] && line="${line%\}},\"repo\":\"$repo\"}"
+    command printf '%s\n' "$line"
 }
 
 # _owner_append <dir> <line> — append one line to <dir>/feed.jsonl. Returns 1, with
