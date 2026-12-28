@@ -73,9 +73,10 @@ HIDDEN=(
     $'\363\240[\200\201]['"$CONT"']'                      # U+E0000-E007F
 )
 
-# Another user can choose the paths in a message, so the characters in
-# HIDDEN become `?`: they could drive the terminal, fake a line or hide text.
-die_config() {
+# printable TEXT — prints TEXT, for an error message, with each character in HIDDEN
+# as `?`: they could drive the terminal, fake a line or hide text. Another user can
+# choose the paths and keys that a message quotes.
+printable() {
     local msg="$1" pat
     for pat in "${HIDDEN[@]}"; do
         msg="${msg//$pat/?}"
@@ -87,7 +88,11 @@ die_config() {
         ! command printf '%s' "$msg" | command iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
         msg="$(command printf '%s' "$msg" | command tr '\200-\377' '[?*]')"
     fi
-    command printf 'librarian-config: %s\n' "$msg" >&2
+    command printf '%s' "$msg"
+}
+
+die_config() {
+    command printf 'librarian-config: %s\n' "$(printable "$1")" >&2
     exit 4
 }
 
@@ -512,7 +517,7 @@ cmd_list() {
 
 cmd_get() {
     local i
-    key_index "$1" || die_usage "no such key: ${1//[[:cntrl:]]/?}"
+    key_index "$1" || die_usage "no such key: $(printable "$1")"
     i="$KI"
     load_layers
     resolve "$i"

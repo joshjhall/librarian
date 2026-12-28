@@ -680,6 +680,10 @@ test_usage() {
         load "$rt" get $'a\033[2J'
         assert_exit 2 "$RC" "$rt: a key with an escape byte"
         assert_contains "$ERR" "no such key: a?[2J" "$rt: the escape byte is not echoed"
+        # U+200B and U+202E.
+        load "$rt" get $'a\342\200\213\342\200\256b'
+        assert_exit 2 "$RC" "$rt: a key with invisible characters"
+        assert_contains "$ERR" "no such key: a??b" "$rt: the invisible characters are not echoed"
     done
 }
 
