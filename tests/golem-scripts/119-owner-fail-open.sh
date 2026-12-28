@@ -276,14 +276,17 @@ test_owner_unverified_self_reaches_the_owner() {
     done
 }
 
-# A jq that is on PATH but fails must not abort the allowed write under set -e, nor
-# leave a blank line that reads as logged (#1825). Both writers share the builder.
+# A jq that is on PATH but fails, or exits 0 printing nothing, must not abort the
+# allowed write under set -e, nor leave a blank line that reads as logged (#1825).
+# Both writers share the builder.
 test_owner_failing_jq_still_logs_the_line() {
-    local sb how want
-    for how in unverified override; do
+    local sb how want run rc
+    for run in unverified:3 unverified:0 override:3 override:0; do
+        how="${run%:*}"
+        rc="${run#*:}"
         new_sandbox sb
         _ow_tmux "$sb"
-        command printf '#!%s\nexit 3\n' "$REAL_BASH" >"$sb/bin/jq"
+        command printf '#!%s\nexit %s\n' "$REAL_BASH" "$rc" >"$sb/bin/jq"
         command chmod +x "$sb/bin/jq"
         if [ "$how" = unverified ]; then
             want="UNVERIFIED: orch-A did probe on golem-7"
@@ -293,8 +296,8 @@ test_owner_failing_jq_still_logs_the_line() {
             OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" \
                 _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe --cross-owner "$_OW_REASON"
         fi
-        assert_exit 0 "$RUN_RC" "$how, failing jq: the write is allowed"
-        _ow_feeds_have "$sb" "\"event\":\"override\",\"message\":\"$want" "$how, failing jq"
+        assert_exit 0 "$RUN_RC" "$how, jq exits $rc: the write is allowed"
+        _ow_feeds_have "$sb" "\"event\":\"override\",\"message\":\"$want" "$how, silent jq exits $rc"
     done
 }
 
