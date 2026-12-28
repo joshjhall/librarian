@@ -233,10 +233,7 @@ test_every_bash_site_strips_bytewise() {
 
 test_python_twins_print_the_same_line() {
     local site rel save="$LIST" count=0 big="$WORKDIR/long-py.txt" zeros
-    local invalid="$WORKDIR/invalid-py.txt" set_list="$WORKDIR/set-py.txt"
-    # Without the CR: python reads the list with universal newlines, so a lone CR
-    # ends the line there, before the strip sees it. Bash keeps reading.
-    command printf '%s\n' "${LINE//$'\r'./}" >"$set_list"
+    local invalid="$WORKDIR/invalid-py.txt"
     command printf 'diff --git a\377b\n' >"$invalid"
     command printf -v zeros '%05000d' 0
     command printf 'diff --git %s\n' "$zeros" >"$big"
@@ -249,9 +246,8 @@ test_python_twins_print_the_same_line() {
         [ -f "${site%.sh}.py" ] || continue
         count=$((count + 1))
         rel="${site#"$REPO_ROOT"/plugins/}"
-        LIST="$set_list"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
-        assert_equals "${WANT%.}" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
+        assert_equals "$WANT" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
         LIST="$big"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
         assert_equals "  Offending line: diff --git ${zeros:0:989}" "$OFFENDING" \

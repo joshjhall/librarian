@@ -60,6 +60,7 @@ Exit codes:
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
@@ -158,9 +159,10 @@ def read_estimates(path: str) -> dict[str, int]:
     """
     counts: dict[str, int] = {}
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        # Same line rule as the file list, in main().
+        with open(path, encoding="utf-8", errors="replace", newline="\n") as fh:
             for row in fh:
-                parts = row.rstrip("\n").split("\t")
+                parts = row.removesuffix("\n").removesuffix("\r").split("\t")
                 if len(parts) < 2:
                     continue
                 added, name = parts[0], parts[-1]
@@ -233,10 +235,13 @@ def measure_all(file_list: str) -> list[list[str]]:
         raise SystemExit(2)
 
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+        raw = subprocess.run(cmd, capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
         sys.stderr.write(f"Error: plan-lens could not run the sizing engine: {exc}\n")
         raise SystemExit(2) from exc
+
+    # Not text=True: that turns a CR held by a path into a line break.
+    out = io.TextIOWrapper(io.BytesIO(raw), newline="\n").read()
 
     # Every record is checked before main() emits a single row, so a bad one never
     # leaves a partial report behind it.
@@ -501,8 +506,10 @@ def main(argv: list[str]) -> int:
     # sidecar is sized from its estimate (#1279), so it counts as resolved.
     estimates = read_estimates(argv[2]) if len(argv) > 2 else {}
 
-    with open(file_list, encoding="utf-8", errors="replace") as _fh:
-        _paths = [ln.rstrip("\n") for ln in _fh]
+    # LF only, as bash reads it: "" would still split on a lone CR. A CR
+    # before the LF is part of the line ending (#1809).
+    with open(file_list, encoding="utf-8", errors="replace", newline="\n") as _fh:
+        _paths = [ln.removesuffix("\n").removesuffix("\r") for ln in _fh]
     if assert_file_list_shape(
         _paths, file_list, os.path.basename(__file__), planned=estimates
     ):

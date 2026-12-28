@@ -239,6 +239,7 @@ run_fragment_test test_partially_resolvable_list_does_not_warn "one resolvable p
 run_fragment_test test_guard_does_not_alter_normal_scan "the guard does not change what a correct invocation reports (#816)"
 
 run_fragment_test test_okf_conformance_row_emitted "a changed memory file with no type emits an okf-missing-type row (#699)"
+run_fragment_test test_okf_row_survives_crlf_list "a CRLF file list keeps the okf rows of the changed files (#1809)"
 run_fragment_test test_okf_graph_row_scoped_to_changed_file "whole-bundle read, diff-local report: the introduced orphan fires, the untouched one does not (#699 AC#2)"
 run_fragment_test test_okf_no_bundle_reviews_cleanly "a repo with no memory bundle reviews cleanly — no rows, no error (#699 AC#8)"
 run_fragment_test test_okf_absent_degrades_quietly "an absent OKF scanner degrades quietly, unlike the security arm (#699)"

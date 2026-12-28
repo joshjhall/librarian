@@ -51,12 +51,14 @@ def emit(name: str, category: str, evidence: str, certainty: str) -> None:
 
 def _trim(s: str) -> str:
     """sed 's/^[[:space:]]*//;s/[[:space:]]*$//' — strip leading/trailing space."""
-    return re.sub(r"^[ \t]*", "", re.sub(r"[ \t]*$", "", s))
+    return s.strip(" \t\r\v\f")
 
 
 def _read_lines(path: str) -> list[str]:
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        return [ln.rstrip("\n") for ln in fh]
+    # LF only, as bash reads it: "" would still split on a lone CR. A CR
+    # before the LF is part of the line ending (#1809).
+    with open(path, "r", encoding="utf-8", errors="replace", newline="\n") as fh:
+        return [ln.removesuffix("\n").removesuffix("\r") for ln in fh]
 
 
 def _basename_no_ext(path: str) -> str:

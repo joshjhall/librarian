@@ -108,6 +108,8 @@ assert_file_list_shape() {
     local line total=0 resolved=0
 
     while IFS= read -r line || [ -n "$line" ]; do
+        # A CR before the LF is part of the line ending, so a CRLF list works (#1809).
+        line="${line%$'\r'}"
         [ -n "$line" ] || continue
         total=$((total + 1))
         case "$line" in
@@ -183,7 +185,8 @@ SIDE_EFFECT_PATTERNS=(
 
 # --- Category: planned-not-touched ---
 # Files listed in the plan that are not in the actual diff
-while IFS= read -r planned; do
+while IFS= read -r planned || [ -n "$planned" ]; do
+    planned="${planned%$'\r'}"
     [ -z "$planned" ] && continue
     # Trim whitespace
     planned=$(command printf '%s' "$planned" | command sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -192,7 +195,8 @@ while IFS= read -r planned; do
     # Check if planned file (or a file within a planned directory) appears
     # in the actual changes
     found=0
-    while IFS= read -r actual; do
+    while IFS= read -r actual || [ -n "$actual" ]; do
+        actual="${actual%$'\r'}"
         [ -z "$actual" ] && continue
         # Exact match
         if [ "$actual" = "$planned" ]; then
@@ -217,12 +221,14 @@ done <"$PLANNED_FILES"
 
 # --- Category: unplanned-modification ---
 # Files in the actual diff that are not in the plan
-while IFS= read -r actual; do
+while IFS= read -r actual || [ -n "$actual" ]; do
+    actual="${actual%$'\r'}"
     [ -z "$actual" ] && continue
 
     # Check if this file is in the planned list
     found=0
-    while IFS= read -r planned; do
+    while IFS= read -r planned || [ -n "$planned" ]; do
+        planned="${planned%$'\r'}"
         [ -z "$planned" ] && continue
         planned=$(command printf '%s' "$planned" | command sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$planned" ] && continue
@@ -254,7 +260,8 @@ while IFS= read -r actual; do
 
         # Check if this is a test file for a planned source file
         is_test_for_planned=0
-        while IFS= read -r planned; do
+        while IFS= read -r planned || [ -n "$planned" ]; do
+            planned="${planned%$'\r'}"
             [ -z "$planned" ] && continue
             planned=$(command printf '%s' "$planned" | command sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
             [ -z "$planned" ] && continue

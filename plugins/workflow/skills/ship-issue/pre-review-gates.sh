@@ -91,6 +91,8 @@ assert_file_list_shape() {
     local line total=0 resolved=0
 
     while IFS= read -r line || [ -n "$line" ]; do
+        # A CR before the LF is part of the line ending, so a CRLF list works (#1809).
+        line="${line%$'\r'}"
         [ -n "$line" ] || continue
         total=$((total + 1))
         case "$line" in
@@ -1318,7 +1320,8 @@ scan_untested_public_api() {
 # Main: iterate over file list, run all scanners
 # =============================================================================
 
-while IFS= read -r file; do
+while IFS= read -r file || [ -n "$file" ]; do
+    file="${file%$'\r'}"
     [ -f "$file" ] || continue
 
     scan_ai_slop "$file"
@@ -1641,6 +1644,7 @@ if [ -n "$_OKF_SCANNER" ] && [ -f "$_OKF_SCANNER" ]; then
     command bash "$_OKF_SCANNER" "$FILE_LIST" 2>/dev/null |
         command awk -F'\t' -v OFS='\t' '
             NR == FNR {
+                sub(/\r$/, "")
                 if ($0 != "") changed[$0] = 1
                 next
             }

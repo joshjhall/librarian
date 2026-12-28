@@ -660,6 +660,30 @@ test_space_path_is_one_arg() {
     fi
 }
 
+test_crlf_list_reaches_agnix_without_cr() {
+    # One CR before the LF is part of the line ending (#1809); any other CR is
+    # part of the path, so the second line is one path.
+    local list="$WORKDIR/crlf-list.txt" stub="$WORKDIR/stub-args.sh" seen="$WORKDIR/args-seen.txt" want
+    command printf 'agents/a.md\r\nx\ry.md\r\n' >"$list"
+    want="$(command printf '<agents/a.md>\n<x\ry.md>')"
+    command cat >"$stub" <<STUBEOF
+#!/usr/bin/env bash
+while [ "\$1" != "--" ]; do shift; done
+shift
+command printf '<%s>\n' "\$@" >"$seen"
+command printf '%s\n' '{"diagnostics":[]}'
+STUBEOF
+    command chmod +x "$stub"
+    run_bash "$stub" "$list"
+    assert_exit 0 "$RUN_RC" "bash: CRLF manifest exits 0"
+    assert_equals "$want" "$(command cat "$seen")" "bash: paths reach agnix without the line ending"
+    if [ "$HAVE_PY" = "1" ]; then
+        : >"$seen"
+        run_py "$stub" "$list"
+        assert_equals "$want" "$(command cat "$seen")" "python: paths reach agnix without the line ending"
+    fi
+}
+
 test_whitespace_only_line_dropped() {
     # A blank line and a whitespace-only line in the manifest must BOTH be
     # dropped in both impls, so exactly one real path reaches agnix.
@@ -728,6 +752,7 @@ test_null_fields_parity() {
 
 run_test test_byte_correct_tsv "byte-correct TSV rows (acceptance 1) + parity"
 run_test test_space_path_is_one_arg "space-containing manifest path is one argv element"
+run_test test_crlf_list_reaches_agnix_without_cr "a CRLF manifest reaches agnix without the CR (#1809)"
 run_test test_whitespace_only_line_dropped "blank + whitespace-only manifest lines dropped + parity"
 # agnix-normalize carries the #816 input-shape guard like every other pre-scan,
 # but until now only STRUCTURALLY: tests/lint-prescan-input-guard.sh greps that
