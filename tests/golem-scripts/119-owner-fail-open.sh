@@ -314,20 +314,27 @@ test_owner_unverified_line_is_safe_without_jq() {
 }
 
 # The stub above answers what the test tells it to. This asks a real tmux for the
-# pane's sessions, so a wrong flag or format string fails here. A viewer session
-# grouped with the golem's shares its pane, and must not hide it.
+# pane's sessions, so a wrong flag or format string fails here. Viewer sessions
+# grouped with the golem's share its pane, and must not hide it. tmux lists sessions
+# by name, so one viewer sorts before the golem and one after: neither the first nor
+# the last row for the pane may decide alone.
 test_owner_real_tmux_self_exemption() {
     _rt_need_tmux || return 0
-    local sb srv own name sock pane
+    local sb srv own name sock pane rows
     new_sandbox sb
     srv="$SANDBOX_TMUX_DIR"
     own="$(sb_session "$sb" 7)"
     for name in "$own" other; do
         /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux new-session -d -s "$name" "sleep 60"
     done
-    /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux new-session -d -s viewer -t "=$own"
-    assert_contains "$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -a -F '#{session_name}')" \
-        "viewer" "control: the grouped viewer session exists"
+    for name in aaa-viewer zzz-viewer; do
+        /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux new-session -d -s "$name" -t "=$own"
+    done
+    pane="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -t "=$own:" -F '#{pane_id}')"
+    rows="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -a -F '#{pane_id} #{session_name}')"
+    assert_equals "aaa-viewer $own zzz-viewer " \
+        "$(printf '%s\n' "$rows" | command awk -v p="$pane" '$1==p{printf "%s ", $2}')" \
+        "control: a viewer row comes before and after the golem's"
     for name in "$own" other; do
         sock="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -t "=$name:" -F '#{socket_path}')"
         pane="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -t "=$name:" -F '#{pane_id}')"
