@@ -570,6 +570,15 @@ cmd_stage() {
 
     _cs_dst="$_cs_dir/${_cs_id}.workflow.js"
 
+    # The final name gets the same refusal (#1405). A link to a DIRECTORY there,
+    # which a cloned repo can commit, makes the `mv` below move the harness into
+    # the target and the `chmod 600` lock that directory. A real directory breaks
+    # the `mv` the same way.
+    if [ -L "$_cs_dst" ] || [ -d "$_cs_dst" ]; then
+        _refuse 3 "the staged file's path is a symlink or a directory: $_cs_dst" \
+            "Refusing to write through it. Remove it and re-run."
+    fi
+
     # Copy to a temp name in the SAME directory and rename, so a concurrent
     # reader never sees a half-written harness. Same discipline as
     # seed-worktree-trust.sh's atomic config write. `mktemp` with a template

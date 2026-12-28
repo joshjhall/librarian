@@ -773,6 +773,41 @@ test_symlinked_staging_parent_refuses() {
     done
 }
 
+# The staged FILE's name can be a link too. `mv` onto a link to a directory moves
+# into it, and the `chmod 600` then locks that directory (#1405). A plain
+# directory squatting on the name is refused as well.
+test_non_file_destination_refuses() {
+    local dest elsewhere dst
+    dest="$(new_tree)"
+    elsewhere="$(new_tree)"
+    [ -n "$dest" ] && [ -n "$elsewhere" ] || {
+        skip_test "mktemp unavailable"
+        return 0
+    }
+    dst="$dest/.claude/tmp/harness/orchestrate.workflow.js"
+    command mkdir -p "$dest/.claude/tmp/harness"
+    command chmod 755 "$elsewhere"
+    command ln -s "$elsewhere" "$dst" 2>/dev/null || {
+        command rm -rf "$dest" "$elsewhere"
+        skip_test "cannot create a symlink here"
+        return 0
+    }
+
+    run_stager "$STAGER" stage orchestrate --dir "$dest"
+    assert_equals "3" "$LAST_RC" "a symlinked staged file exits 3"
+    assert_contains "$LAST_OUT" "is a symlink or a directory: $dst" "the refusal names the file"
+    assert_equals "drwxr-xr-x" "$(command ls -ld "$elsewhere" | command cut -c1-10)" \
+        "the link target keeps its mode"
+    assert_equals "" "$(command ls -A "$elsewhere")" "nothing is moved into the link target"
+
+    command rm -f "$dst"
+    command mkdir "$dst"
+    run_stager "$STAGER" stage orchestrate --dir "$dest"
+    assert_equals "3" "$LAST_RC" "a directory at the staged file's name exits 3"
+    assert_equals "" "$(command ls -A "$dst")" "nothing is moved into that directory"
+    command rm -rf "$dest" "$elsewhere"
+}
+
 # A PRE-EXISTING but LOOSE staging directory must still be tightened. The first
 # version of the hardening keyed on "did this run create the directory", which
 # left a directory created by an older version of this script, an unrelated
@@ -997,6 +1032,7 @@ run_test test_present_plugin_missing_harness_exits_3 "a broken install exits 3 (
 run_test test_installed_layout_distinguishes_broken_from_absent "installed layout: broken (3) vs absent (4) stay distinct"
 run_test test_symlinked_staging_dir_refuses "a symlinked staging directory refuses rather than staging through it"
 run_test test_symlinked_staging_parent_refuses "a symlinked parent of the staging directory refuses too"
+run_test test_non_file_destination_refuses "a symlink or directory at the staged file name refuses"
 run_test test_loose_preexisting_dir_is_tightened "a loose pre-existing staging dir is tightened"
 run_test test_stricter_dir_mode_is_left_alone "a stricter staging dir mode is left alone"
 run_test test_regular_file_at_staging_path_refuses "a regular file at the staging path refuses"
