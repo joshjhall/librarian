@@ -445,7 +445,7 @@ test_report_falls_back_when_labels_are_rejected() {
     # leak it; a lone invalid byte \377, which must not empty the line; EVERY
     # multi-byte sequence the strip enumerates (C1 U+0080-009F, zero-width
     # U+200B-200F, bidi U+202A-202E, isolates U+2066-2069, BOM U+FEFF,
-    # U+061C, U+2060),
+    # U+061C, U+2060, and the other invisible Cf characters of #1807),
     # written out here independently of the script, so dropping or mistyping
     # any one entry fails; and two characters that must survive: e-acute
     # (\303\251) and U+00A0 NBSP (\302\240), the neighbour just past the C1
@@ -459,6 +459,14 @@ test_report_falls_back_when_labels_are_rejected() {
     stripped="${stripped} \\342\\200\\252 \\342\\200\\253 \\342\\200\\254 \\342\\200\\255 \\342\\200\\256"
     stripped="${stripped} \\342\\201\\246 \\342\\201\\247 \\342\\201\\250 \\342\\201\\251 \\357\\273\\277"
     stripped="${stripped} \\330\\234 \\342\\201\\240"
+    # #1807: soft hyphen, U+180E, invisible operators, deprecated controls,
+    # annotation, shorthand and musical controls, then the tag block.
+    for o in 302\\255 341\\240\\216 342\\201\\{241,242,243,244,252,253,254,255,256,257} \
+        357\\277\\{271,272,273} 360\\233\\262\\{240,241,242,243} \
+        360\\235\\205\\{263,264,265,266,267,270,271,272} \
+        363\\240\\{200,201}\\2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7}; do
+        stripped="${stripped} \\$o"
+    done
     local seq fix='' eacute nbsp ff
     eacute="$(command printf '\303\251')" nbsp="$(command printf '\302\240')"
     ff="$(command printf '\377')"

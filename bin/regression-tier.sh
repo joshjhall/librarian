@@ -254,16 +254,18 @@ added below as a comment."
         # (2) sed removes the multi-byte characters tr cannot express: the C1
         #     controls (U+0080-009F), the zero-width family (U+200B-200F), word
         #     joiner (U+2060), Arabic letter mark (U+061C), bidi embeddings/
-        #     overrides (U+202A-202E), isolates (U+2066-2069) and the BOM
-        #     (U+FEFF). The pattern is an alternation of LITERAL UTF-8
-        #     bytes built by printf.
+        #     overrides (U+202A-202E), isolates (U+2066-2069), the BOM
+        #     (U+FEFF) and the other invisible Cf characters (#1807), such as
+        #     soft hyphen (U+00AD) and the tag block (U+E0000-E007F). The
+        #     pattern is an alternation of LITERAL UTF-8 bytes built by printf.
         #     It does not use \xNN, which BSD sed reads as text, making the strip
         #     a silent no-op. It is not a bracket class, which matches byte-wise
         #     and can split a character. sed runs under LC_ALL=C so that invalid
         #     UTF-8 cannot make BSD sed fail with "illegal byte sequence". In
         #     valid UTF-8, \302 is always a lead byte, so a C1 match never splits
         #     another character. The same byte set is used by
-        #     plugins/workflow/skills/ship-issue/pre-review-gates.sh.
+        #     plugins/workflow/skills/ship-issue/pre-review-gates.sh, which
+        #     names every character in it.
         #     sed runs again until the text stops changing. A single pass does
         #     not rescan, so deleting one sequence can rejoin the bytes either
         #     side into another (\342\200 + C1 + \213 leaves U+200B). Each
@@ -278,6 +280,16 @@ added below as a comment."
         strip_mb="${strip_mb}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
         strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
         strip_mb="${strip_mb}$(command printf '|\330\234|\342\201\240')"
+        strip_mb="${strip_mb}$(command printf '|\302\255|\341\240\216|\342\201\241|\342\201\242|\342\201\243|\342\201\244')"
+        strip_mb="${strip_mb}$(command printf '|\342\201\252|\342\201\253|\342\201\254|\342\201\255|\342\201\256|\342\201\257')"
+        strip_mb="${strip_mb}$(command printf '|\357\277\271|\357\277\272|\357\277\273')"
+        strip_mb="${strip_mb}$(command printf '|\360\233\262\240|\360\233\262\241|\360\233\262\242|\360\233\262\243')"
+        strip_mb="${strip_mb}$(command printf '|\360\235\205\263|\360\235\205\264|\360\235\205\265|\360\235\205\266')"
+        strip_mb="${strip_mb}$(command printf '|\360\235\205\267|\360\235\205\270|\360\235\205\271|\360\235\205\272')"
+        strip_mb="${strip_mb}$(command printf '|\363\240(\200|\201)(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217')"
+        strip_mb="${strip_mb}$(command printf '|\220|\221|\222|\223|\224|\225|\226|\227|\230|\231|\232|\233|\234|\235|\236|\237')"
+        strip_mb="${strip_mb}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\247|\250|\251|\252|\253|\254|\255|\256|\257')"
+        strip_mb="${strip_mb}$(command printf '|\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277)')"
         cleaned="$(command printf '%s\n' "$out" |
             LC_ALL=C command tr '\011\015' '  ' |
             LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177')"

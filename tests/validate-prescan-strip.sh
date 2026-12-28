@@ -14,12 +14,14 @@
 #
 # The python twin strips by category (isprintable), and must print the same line,
 # cut at the same length.
-# That shows it covers this set. It does NOT show the set is complete: python
-# drops more of category Cf than the list holds, and no case here compares that.
+# That shows it covers this set. A second case shows the set is complete: it feeds
+# both halves every code point python calls Cf, and what bash keeps must be
+# exactly CF_KEPT, the visible characters left out on purpose (#1807).
 #
 # bin/label-vocab-reconcile.sh, bin/regression-tier.sh and
 # plugins/workflow/scripts/ci-wait.sh use the same set for other output. Their
-# own suites hold the exhaustive case for each.
+# own suites hold the exhaustive case for each, and one case here holds their
+# lists to the same Cf rule.
 
 set -euo pipefail
 
@@ -59,15 +61,67 @@ SET+=('U+061C \330\234' 'U+2060 \342\201\240' 'U+FEFF \357\273\277'
     'U+202B \342\200\253' 'U+202C \342\200\254' 'U+202D \342\200\255'
     'U+202E \342\200\256' 'U+2066 \342\201\246' 'U+2067 \342\201\247'
     'U+2068 \342\201\250' 'U+2069 \342\201\251')
+# The rest of the invisible Cf characters (#1807).
+SET+=('U+00AD \302\255' 'U+180E \341\240\216'
+    'U+2061 \342\201\241' 'U+2062 \342\201\242' 'U+2063 \342\201\243'
+    'U+2064 \342\201\244' 'U+206A \342\201\252' 'U+206B \342\201\253'
+    'U+206C \342\201\254' 'U+206D \342\201\255' 'U+206E \342\201\256'
+    'U+206F \342\201\257' 'U+FFF9 \357\277\271' 'U+FFFA \357\277\272'
+    'U+FFFB \357\277\273' 'U+1BCA0 \360\233\262\240' 'U+1BCA1 \360\233\262\241'
+    'U+1BCA2 \360\233\262\242' 'U+1BCA3 \360\233\262\243'
+    'U+1D173 \360\235\205\263' 'U+1D174 \360\235\205\264'
+    'U+1D175 \360\235\205\265' 'U+1D176 \360\235\205\266'
+    'U+1D177 \360\235\205\267' 'U+1D178 \360\235\205\270'
+    'U+1D179 \360\235\205\271' 'U+1D17A \360\235\205\272')
+# The tag block, U+E0000-E007F, by its last two octal bytes. Whole, though a few
+# of its code points are unassigned: they are invisible too, and python drops them.
+for _i in 200 201; do
+    for _j in 2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7}; do
+        SET+=("TAG-${_i}-${_j} \\363\\240\\${_i}\\${_j}")
+    done
+done
+
+# Every Cf character the bash halves KEEP, as hex code points, and why. The rule
+# is what a reader sees: a character that draws nothing is stripped, and one that
+# draws something, or arranges what is drawn, is text. A Cf character missing
+# from both this list and SET fails test_cf_gap_is_only_the_recorded_one. The rule
+# is about Cf only: the variation selectors (U+FE00-FE0F, U+E0100-E01EF) are
+# invisible too, but they are category Mn, and both runtimes keep them.
+CF_KEPT=(
+    # Arabic signs drawn around or under a number, and the end-of-ayah mark.
+    600 601 602 603 604 605 6DD 890 891 8E2
+    # Syriac abbreviation mark: a line drawn over the letters.
+    70F
+    # Kaithi number signs.
+    110BD 110CD
+    # Egyptian hieroglyph controls: they stack and join visible signs, so the
+    # text reads differently without them.
+    13430 13431 13432 13433 13434 13435 13436 13437 13438 13439 1343A 1343B
+    1343C 1343D 1343E 1343F
+)
 
 # NAMES[i] / CHARS[i] — each member as a label and as real bytes. The line puts
-# a marker after each one, plus a tab, e-acute and a CJK character that must
-# survive.
+# a marker after each one, plus a tab, e-acute, a CJK character and others that
+# must survive.
 NAMES=()
 CHARS=()
-KEPT="$(command printf '\t\303\251\346\227\245')"
-LINE="diff --git a/$KEPT"
-WANT="  Offending line: diff --git a/$KEPT"
+# The rest are neighbours of the set, one step past either end of a range: a range
+# that grew by one would delete one of them. KEPT has the ones both runtimes print:
+# U+00AC, U+00AE, U+061B, U+061D, U+180D, U+180F, U+2010, U+2070, U+FFFC, U+1BC9F,
+# U+1D172 and U+1D17B, plus U+E0100, the first assigned one after the tag block.
+KEPT="$(command printf '\t\303\251\346\227\245\302\256\341\240\217\342\201\260\357\277\274')"
+KEPT="$KEPT$(command printf '\360\233\262\237\360\235\205\273\363\240\204\200')"
+KEPT="$KEPT$(command printf '\302\254\330\233\330\235\341\240\215\342\200\220\360\235\205\262')"
+# The other neighbours are spaces, separators or unassigned, which python drops and
+# bash keeps: U+00A0, U+200A, U+2029, U+202F, U+205F, U+2065, U+FEFE, U+FF00,
+# U+FFF8, U+1BCA4, U+DFFFF and U+E0080.
+KEPT_BASH="$(command printf '\302\240\342\200\212\342\200\251\342\200\257\342\201\237\342\201\245')"
+KEPT_BASH="$KEPT_BASH$(command printf '\357\273\276\357\274\200\357\277\270\360\233\262\244')"
+KEPT_BASH="$KEPT_BASH$(command printf '\363\237\277\277\363\240\202\200')"
+# Two lines, because a pre-scan keeps 1000 bytes of one in a C locale. The tag
+# block has the second to itself. Not named LINES: bash sets that on a terminal.
+FIXTURE_LINES=("diff --git a/$KEPT" "diff --git a/$KEPT")
+WANTS=("  Offending line: diff --git a/$KEPT" "  Offending line: diff --git a/$KEPT")
 # Assigned by `printf -v`, which shellcheck 0.11 cannot see through `command`.
 _c=""
 for _e in "${SET[@]}"; do
@@ -75,11 +129,16 @@ for _e in "${SET[@]}"; do
     command printf -v _c "${_e#* }"
     NAMES+=("${_e%% *}")
     CHARS+=("$_c")
-    LINE="${LINE}${_c}."
-    WANT="${WANT}."
+    _i=0
+    case "$_e" in TAG-*) _i=1 ;; esac
+    FIXTURE_LINES[_i]="${FIXTURE_LINES[_i]}${_c}."
+    WANTS[_i]="${WANTS[_i]}."
 done
-LIST="$WORKDIR/list.txt"
-command printf '%s\n' "$LINE" >"$LIST"
+LISTS=("$WORKDIR/list.txt" "$WORKDIR/list-tags.txt")
+for _i in 0 1; do
+    command printf '%s\n' "${FIXTURE_LINES[_i]}" >"${LISTS[_i]}"
+done
+LIST="${LISTS[0]}"
 
 # The cut counts characters, and comes before the strip: this line holds one
 # listed character inside the first 1000, so 999 are left. Both runtimes use it.
@@ -109,29 +168,55 @@ run_site() {
 }
 
 test_set_is_complete() {
-    assert_equals "79" "${#CHARS[@]}" \
-        "the fixture holds 29 C0 controls, DEL, 32 C1 controls and 17 format characters"
+    local i
+    assert_equals "234" "${#CHARS[@]}" \
+        "the fixture holds 29 C0 controls, DEL, 32 C1 controls, 44 format characters and 128 tags"
+    for i in 0 1; do
+        assert_true "[ $(command wc -c <"${LISTS[i]}") -le 1000 ]" \
+            "fixture line $i is not cut in a C locale"
+    done
 }
 
 test_every_bash_site_strips_the_set() {
-    local site rel i left count=0
+    local site rel i n left save="$LIST" count=0
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        for n in 0 1; do
+            LIST="${LISTS[n]}"
+            run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+            assert_equals "1" "$RC" "$rel: refuses the diff (line $n)"
+            left=""
+            i=0
+            while [ "$i" -lt "${#CHARS[@]}" ]; do
+                case "$OFFENDING" in *"${CHARS[i]}"*) left="$left ${NAMES[i]}" ;; esac
+                i=$((i + 1))
+            done
+            assert_equals "" "$left" "$rel: no listed character survives (line $n)"
+            assert_equals "${WANTS[n]}" "$OFFENDING" "$rel: everything else is kept (line $n)"
+        done
+    done < <(list_sites)
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" \
+        "found $count scripts that echo a line (floor $MIN_EXPECTED)"
+}
+
+# The neighbours python drops cannot sit in the shared lines, so they get their own.
+test_every_bash_site_keeps_the_other_neighbours() {
+    local site rel save="$LIST" count=0
+    LIST="$WORKDIR/neighbours.txt"
+    command printf 'diff --git a/%s\n' "$KEPT_BASH" >"$LIST"
     while IFS= read -r site; do
         [ -n "$site" ] || continue
         count=$((count + 1))
         rel="${site#"$REPO_ROOT"/plugins/}"
         run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
-        assert_equals "1" "$RC" "$rel: refuses the diff"
-        left=""
-        i=0
-        while [ "$i" -lt "${#CHARS[@]}" ]; do
-            case "$OFFENDING" in *"${CHARS[i]}"*) left="$left ${NAMES[i]}" ;; esac
-            i=$((i + 1))
-        done
-        assert_equals "" "$left" "$rel: no listed character survives"
-        assert_equals "$WANT" "$OFFENDING" "$rel: everything else is kept"
+        assert_equals "  Offending line: diff --git a/$KEPT_BASH" "$OFFENDING" \
+            "$rel: keeps the neighbours that only python drops"
     done < <(list_sites)
-    assert_true "[ $count -ge $MIN_EXPECTED ]" \
-        "found $count scripts that echo a line (floor $MIN_EXPECTED)"
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
 # Deleting one sequence can join the bytes either side into another: here
@@ -247,7 +332,10 @@ test_python_twins_print_the_same_line() {
         count=$((count + 1))
         rel="${site#"$REPO_ROOT"/plugins/}"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
-        assert_equals "$WANT" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
+        assert_equals "${WANTS[0]}" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
+        LIST="${LISTS[1]}"
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "${WANTS[1]}" "$OFFENDING" "${rel%.sh}.py: prints the tag line the bash half prints"
         LIST="$big"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
         assert_equals "  Offending line: diff --git ${zeros:0:989}" "$OFFENDING" \
@@ -266,12 +354,127 @@ test_python_twins_print_the_same_line() {
         "ran $count python twins (floor $((MIN_EXPECTED - 1)))"
 }
 
+# The python twin drops all of Cf, by category. Bash drops a list, so a character
+# missing from it, or one a later Unicode adds, passes unseen. Feed both halves
+# every code point THIS python calls Cf plus CF_KEPT (an older python may not know
+# the newest of those), and require bash to keep CF_KEPT and nothing else.
+test_cf_gap_is_only_the_recorded_one() {
+    local site rel save="$LIST" count=0 half label char list kept py_kept want have
+    local lists=("$WORKDIR/cf-0.txt" "$WORKDIR/cf-1.txt" "$WORKDIR/cf-2.txt")
+    if ! command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+        skip_test "python3 >= 3.11 unavailable"
+        return 0
+    fi
+    # Writes the three input lines, each under 1000 bytes, and a table of
+    # "<hex> <character>".
+    command python3 -I -X utf8 - "$WORKDIR" "${CF_KEPT[@]}" <<'PY'
+import sys
+import unicodedata
+
+out, kept = sys.argv[1], {int(h, 16) for h in sys.argv[2:]}
+cps = sorted(kept | {c for c in range(0x110000) if unicodedata.category(chr(c)) == "Cf"})
+size = -(-len(cps) // 3)
+for i in range(3):
+    line = "diff --git a/" + "".join(chr(c) + "." for c in cps[i * size : (i + 1) * size]) + "\n"
+    if len(line.encode()) > 1000:
+        sys.exit(f"cf line {i} is over 1000 bytes: use more lines")
+    with open(f"{out}/cf-{i}.txt", "w", encoding="utf-8") as f:
+        f.write(line)
+with open(f"{out}/cf-table.txt", "w", encoding="utf-8") as f:
+    f.writelines(f"{c:X} {chr(c)}\n" for c in cps)
+PY
+    have="$(command wc -l <"$WORKDIR/cf-table.txt")"
+    assert_true "[ $have -ge 150 ]" "python knows $((have)) Cf characters (floor 150)"
+    want="$(command printf '%s\n' "${CF_KEPT[@]}" | command sort)"
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        kept=""
+        py_kept=""
+        for list in "${lists[@]}"; do
+            LIST="$list"
+            for half in sh py; do
+                if [ "$half" = sh ]; then
+                    run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+                else
+                    # pre-review-gates.sh has no python twin.
+                    [ -f "${site%.sh}.py" ] || continue
+                    run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+                fi
+                assert_contains "$OFFENDING" "  Offending line: diff --git a/" \
+                    "$rel ($half): echoes ${list##*/}"
+                while IFS=' ' read -r label char; do
+                    case "$OFFENDING" in *"$char"*) ;; *) continue ;; esac
+                    if [ "$half" = sh ]; then
+                        kept="$kept$label"$'\n'
+                    else
+                        py_kept="$py_kept $label"
+                    fi
+                done <"$WORKDIR/cf-table.txt"
+            done
+        done
+        assert_equals "$want" "$(command printf '%s' "$kept" | command sort)" \
+            "$rel: keeps exactly the Cf characters CF_KEPT records"
+        assert_equals "" "$py_kept" "$rel: its python twin keeps no Cf character"
+    done < <(list_sites)
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
+}
+
+# The other three sites keep their own copy of the set. Build each one from the
+# lines that define it and apply it to the same Cf lines, so a character added to
+# the pre-scans, or to Unicode, cannot be missing there (#1807).
+test_other_sites_have_the_same_cf_gap() {
+    local site alts label char kept want text c
+    local label_vocab="$REPO_ROOT/bin/label-vocab-reconcile.sh"
+    local tier="$REPO_ROOT/bin/regression-tier.sh"
+    local ci_wait="$REPO_ROOT/plugins/workflow/scripts/ci-wait.sh"
+    # shellcheck disable=SC2034 # b, _o and _c are set by the evaluated lines
+    local _MD_BIDI_BYTES='' strip_mb='' b _o _c EXCERPT_CTL
+    if [ ! -s "$WORKDIR/cf-table.txt" ]; then
+        skip_test "no Cf table: python3 >= 3.11 unavailable"
+        return 0
+    fi
+    EXCERPT_CTL=()
+    eval "$(command grep '^_MD_BIDI_BYTES=' "$label_vocab")"
+    eval "$(command sed -n '/^        for b in 200/,/^        cleaned=/p' "$tier" | command sed '$d')"
+    eval "$(command sed -n '/^EXCERPT_CTL=()/,/^unset _o _c/p' "$ci_wait")"
+    want="$(command printf '%s\n' "${CF_KEPT[@]}" | command sort)"
+    for site in label-vocab-reconcile.sh regression-tier.sh ci-wait.sh; do
+        text="$(command cat "$WORKDIR/cf-0.txt" "$WORKDIR/cf-1.txt" "$WORKDIR/cf-2.txt")[$KEPT$KEPT_BASH]"
+        alts=""
+        case "$site" in
+            label-*) alts="$_MD_BIDI_BYTES" ;;
+            regression-*) alts="$strip_mb" ;;
+            *) for c in "${EXCERPT_CTL[@]}"; do text="${text//"$c"/}"; done ;;
+        esac
+        [ -z "$alts" ] ||
+            text="$(command printf '%s\n' "$text" | LC_ALL=C command sed -E "s/($alts)//g")"
+        assert_contains "$text" "diff --git a/" "$site: the lines were read"
+        assert_contains "$text" "[$KEPT$KEPT_BASH]" "$site: the neighbours of the set are kept"
+        kept=""
+        while IFS=' ' read -r label char; do
+            case "$text" in *"$char"*) kept="$kept$label"$'\n' ;; esac
+        done <"$WORKDIR/cf-table.txt"
+        assert_equals "$want" "$(command printf '%s' "$kept" | command sort)" \
+            "$site: keeps exactly the Cf characters CF_KEPT records"
+    done
+    # GNU sed accepts these bytes in any locale, so read the source.
+    # shellcheck disable=SC2016 # the variable name is literal source text
+    assert_contains "$(command grep 'sed -E "s/(${_MD_BIDI_BYTES})' "$label_vocab")" \
+        "LC_ALL=C command sed" "label-vocab-reconcile.sh: the strip runs in the C locale"
+}
+
 run_test test_set_is_complete "The fixture holds the whole set"
 run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
+run_test test_every_bash_site_keeps_the_other_neighbours "Every bash pre-scan keeps the neighbours python drops"
 run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
 run_test test_every_bash_site_handles_invalid_and_long_lines "Every bash pre-scan keeps an invalid byte's line and cuts a long one"
 run_test test_every_bash_site_cuts_characters_then_strips "Every bash pre-scan cuts at 1000 characters, then strips"
 run_test test_every_bash_site_strips_bytewise "Every bash pre-scan strips in the C locale"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
+run_test test_cf_gap_is_only_the_recorded_one "Bash keeps only the Cf characters recorded as visible (#1807)"
+run_test test_other_sites_have_the_same_cf_gap "The three other strip sites keep the same Cf characters (#1807)"
 
 generate_report
