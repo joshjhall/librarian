@@ -30,7 +30,9 @@
 #                              authority the override exists for, so a human is
 #                              never refused (a one-line note says so).
 # A golem's own session also exports these, so owner_require exempts a golem
-# acting on ITSELF (GOLEM_ID == golem-N) before comparing ids.
+# acting on ITSELF (GOLEM_ID == golem-N) before comparing ids. The variable alone
+# is only a claim: the pane's real tmux session decides when it can be read
+# (#1373).
 #
 # WHERE THE OWNER LIVES (stamped by golem-launch.sh): the tmux session option
 # @golem_orchestrator is the source of truth; the status cache's `orchestrator`
@@ -41,7 +43,8 @@
 #
 # EXIT 4 is the refusal, distinct from every other failure, so a wrapper
 # (golem-handoff-relaunch.sh) can tell "not yours" from "not confirmed". A git
-# that cannot resolve the repo is the latter: exit 2, nothing allowed (#1554).
+# that cannot resolve the repo is the latter: exit 2, nothing allowed (#1554). So
+# is a tmux that fails to answer (#1373), see _owner_tmux_probe.
 
 OWNER_REFUSED_RC=4
 
@@ -220,6 +223,39 @@ owner_feed_line() {
     fi
 }
 
+# _owner_log_mine <line> — append one feed line to the caller's own feed.
+_owner_log_mine() {
+    local mine
+    mine="$(owner_status_dir 2>/dev/null || true)"
+    if [ -n "$mine" ] && command mkdir -p "$mine" 2>/dev/null; then
+        command printf '%s\n' "$1" >>"$mine/feed.jsonl"
+    fi
+    return 0
+}
+
+# _owner_note_unverified <golem-N> <action> <what> — a write allowed without
+# proof (#1373): say so on stderr and in the caller's feed. <what> is a fixed
+# string with no JSON-significant character (owner_feed_line may not escape).
+_owner_note_unverified() {
+    command echo "golem-owner: UNVERIFIED $2 on $1 allowed: $3" >&2
+    _owner_log_mine "$(owner_feed_line "$1" "UNVERIFIED: $(owner_self) did $(owner_sanitize "$2") on $1: $3")"
+}
+
+# _owner_feed_dir_ok <dir> — 0 when a @golem_status_dir value is safe to append a
+# feed line under (#1373). Any process on the tmux server can set that option, so
+# it must be an absolute, existing directory, and neither it nor its feed.jsonl
+# may be a symlink. A symlinked PARENT is fine (/tmp on macOS), and the
+# name is not checked, since GOLEM_STATUS_DIR may be any path.
+_owner_feed_dir_ok() {
+    case "$1" in
+        *[[:cntrl:]]*) return 1 ;;
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -d "$1" ] && [ ! -L "$1" ] && [ ! -L "$1/feed.jsonl" ] || return 1
+    [ ! -e "$1/feed.jsonl" ] || [ -f "$1/feed.jsonl" ]
+}
+
 # owner_log_override <golem-N> <owner> <action> <reason> — append the override
 # to BOTH owners' feeds: mine (the caller's status dir) and the golem's
 # (@golem_status_dir), so the owning orchestrator sees who touched its golem.
@@ -234,11 +270,17 @@ owner_log_override() {
     line="$(owner_feed_line "$g" "CROSS-OWNER: $(owner_self) did $action on $g owned by $owner — $reason")"
     mine="$(owner_status_dir 2>/dev/null || true)"
     theirs="$(owner_tmux_opt "$g" @golem_status_dir)"
-    if [ -n "$mine" ] && command mkdir -p "$mine" 2>/dev/null; then
-        command printf '%s\n' "$line" >>"$mine/feed.jsonl"
-    fi
-    if [ -n "$theirs" ] && [ "$theirs" != "$mine" ] && [ -d "$theirs" ]; then
-        command printf '%s\n' "$line" >>"$theirs/feed.jsonl"
+    _owner_log_mine "$line"
+    # `[ -L dir/ ]` follows the link, so a trailing slash would hide a symlink.
+    while :; do
+        case "$theirs" in ?*/) theirs="${theirs%/}" ;; *) break ;; esac
+    done
+    if [ -n "$theirs" ] && [ "$theirs" != "$mine" ]; then
+        if _owner_feed_dir_ok "$theirs"; then
+            command printf '%s\n' "$line" >>"$theirs/feed.jsonl"
+        else
+            command echo "golem-owner: the override on $g was NOT logged to its owner's feed: @golem_status_dir is not an absolute, existing, non-symlink directory with a regular feed.jsonl" >&2
+        fi
     fi
     return 0
 }
@@ -273,17 +315,65 @@ _owner_can_look() {
     done
 }
 
+# _owner_tmux_probe — whether "no such session" was tmux's answer (#1373).
+#   0  the server answered, so the golem really has no session here
+#   1  no tmux binary, or no server on this socket. A tmux-less host tearing down
+#      its own solo golem looks exactly like this, so the caller allows it, noted
+#   2  tmux is there but failed (permission denied, protocol mismatch), or $TMUX
+#      says this very process runs under a server that cannot be reached
+# Callers reach this only when no status-cache entry names the golem either.
+# Sets OWNER_TMUX_ERR to tmux's own reason.
+_owner_tmux_probe() {
+    local err
+    OWNER_TMUX_ERR="tmux is not on PATH"
+    if command -v tmux >/dev/null 2>&1; then
+        err="$(LC_ALL=C tmux ls 2>&1 >/dev/null)" && return 0
+        OWNER_TMUX_ERR="$err"
+        case "$err" in
+            *"no sessions"*) return 0 ;;
+            *"no server running"* | *"error connecting to "*"(No such file or directory)"* | \
+                *"error connecting to "*"(Connection refused)"*) ;;
+            *) return 2 ;;
+        esac
+    fi
+    [ -z "${TMUX:-}" ] || return 2
+    return 1
+}
+
+# _owner_is_self <golem-N> — is the caller, whose GOLEM_ID claims golem-N, really
+# in that golem's tmux session (#1373)? 0 yes, 1 no, 2 cannot be checked.
+_owner_is_self() {
+    local want have
+    [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 2
+    command -v tmux >/dev/null 2>&1 || return 2
+    want="$(_owner_session "$1")"
+    have="$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" || return 2
+    [ -n "$want" ] && [ -n "$have" ] || return 2
+    [ "$want" = "$have" ]
+}
+
 # owner_require <N|golem-N> <action> [reason] — 0 if I may act, 4 if refused,
 # 2 if the id is bad or ownership cannot be checked. A reason does not lift the
-# latter: with no repo root the override could not be logged.
+# latter: the owner it would override is not known.
 owner_require() {
-    local g action="$2" reason="${3:-}" me o why
+    local g action="$2" reason="${3:-}" me o why rc=0
     g="$(owner_normalize_golem "$1")" || {
         command echo "golem-owner: not a golem id: '$1'" >&2
         return 2
     }
-    [ "${GOLEM_ID:-}" = "$g" ] && return 0 # a golem acting on itself
     me="$(owner_self)"
+    if [ "${GOLEM_ID:-}" = "$g" ]; then # a golem acting on itself
+        _owner_is_self "$g" || rc=$?
+        case "$rc" in
+            0) return 0 ;;
+            1) command echo "golem-owner: GOLEM_ID is $g but this pane is not in its tmux session — checking the owner instead" >&2 ;;
+            *)
+                [ -z "$me" ] || _owner_note_unverified "$g" "$action" "GOLEM_ID names this golem but its tmux session could not be checked"
+                return 0
+                ;;
+        esac
+        rc=0
+    fi
     if ! owner_exists "$g"; then
         # A human (no identity) is never refused, as below.
         if [ -n "$me" ] && ! _owner_can_look; then
@@ -291,6 +381,19 @@ owner_require() {
             why="$(repo_root 2>&1 >/dev/null || true)" # git's own reason (#1608)
             [ -z "$why" ] || command printf '  %s\n' "$why" >&2
             return 2
+        fi
+        # Outside a repo there is nothing to own, whatever tmux says.
+        if [ -n "$me" ] && repo_root >/dev/null 2>&1; then
+            _owner_tmux_probe || rc=$?
+            case "$rc" in
+                0) ;;
+                1) _owner_note_unverified "$g" "$action" "no tmux server to ask and no status-cache entry, so no owner could be looked up" ;;
+                *)
+                    command echo "golem-owner: REFUSED $action on $g — cannot check who owns it: tmux is missing or did not answer, and no status-cache entry names the golem." >&2
+                    [ -z "$OWNER_TMUX_ERR" ] || command printf '  %s\n' "$OWNER_TMUX_ERR" >&2
+                    return 2
+                    ;;
+            esac
         fi
         return 0 # nothing there to own
     fi

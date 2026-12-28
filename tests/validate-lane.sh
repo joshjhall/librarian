@@ -39,7 +39,7 @@ command mkdir -p "$BIN" "$SANDBOX/home" "$SANDBOX/projects"
 in_dir() {
     local dir="$1"
     shift
-    (cd "$dir" && env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGOLEM_ID -uGOLEM_REPO \
+    (cd "$dir" && env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uTMUX -uTMUX_PANE -uGOLEM_ID -uGOLEM_REPO \
         -uGOLEM_STATUS_DIR -uGOLEM_WORKTREE_DIR -uGOLEM_BRANCH_PREFIX -uGOLEM_LEVEL \
         -uCLAUDE_CODE_SESSION_ID -uANTHROPIC_AUTH_TOKEN -uANTHROPIC_BASE_URL \
         PATH="$BIN:$PATH" HOME="$SANDBOX/home" STUB="$SANDBOX" GOLEM_BASE_REF=HEAD \

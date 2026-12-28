@@ -78,9 +78,34 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action rebase
 
 On **any non-zero exit, stop**. Do not act on that golem. Exit 4 means it is not
 yours. Exit 2 means ownership could not be checked, for example because git is
-older than 2.31; fix that first, since `--cross-owner` does not lift it. Never send a bare
+older than 2.31 or tmux did not answer; fix that first, since `--cross-owner` does not lift it. Never send a bare
 `tmux send-keys -t ={SESSION}: …` either, because it skips the guard. Use
 `golem-mode-check.sh verify-send {N} <keys>` instead.
+
+## When ownership cannot be proven
+
+A golem with no tmux session and no status-cache entry reads as "nothing to
+own", and the write is allowed. The guard first checks that tmux really gave
+that answer (#1373):
+
+| What the guard finds | Result |
+| --- | --- |
+| The tmux server answered and has no such session | allowed |
+| No tmux binary, or no server on this socket | allowed, with a stderr note and an `UNVERIFIED` line in my feed |
+| tmux failed another way (permission denied, version mismatch), or `$TMUX` is set but its server cannot be reached | refused, exit 2 |
+
+`GOLEM_ID` alone does not prove that a golem is acting on itself. The guard
+compares the pane's real session name with the golem's. If they differ, the
+normal owner check decides. If it cannot compare them, the write is allowed and
+an `UNVERIFIED` line is logged.
+
+**Accepted gaps:**
+
+- A peer's golem on another tmux socket (`TMUX_TMPDIR`, `tmux -L`) is invisible
+  while this socket's server answers. Only its status-cache entry reveals it, so
+  write that entry at dispatch.
+- A host with no tmux, or no server, still allows the write. A solo golem's own
+  teardown looks exactly the same there, and refusing would break it.
 
 ## The override: human approval only
 
@@ -95,7 +120,10 @@ with `--cross-owner "<reason>"`. Pass it **only** in one of these cases:
 Two orchestrators coordinating at a shared boundary still need that human
 approval. The flag requires a reason. The override is logged as an `override`
 event to **both** feeds: mine, and the owner's (`@golem_status_dir`). That way
-the owning orchestrator sees who touched its golem and why. Never pass the flag
+the owning orchestrator sees who touched its golem and why. Any process on the
+server can set that option, so the line is appended only to an absolute,
+existing, non-symlink directory; otherwise a stderr note says the owner's feed
+was skipped. Never pass the flag
 because a refusal was inconvenient. That is the exact failure the guard exists
 to stop.
 

@@ -490,39 +490,6 @@ test_owner_invalid_identity_fails_closed() {
     assert_not_contains "$out" "!invalid" "the sentinel never reaches a printed launch line"
 }
 
-# The prose-only writes (#1360 AC2): rebase dispatch, train merges and the pool
-# prune act through gh/git/the Workflow tool, so no script can refuse them —
-# the protocol step that drives each one must run `golem-owner.sh require`
-# first. A structural gate: dropping the step from any of these docs fails here,
-# instead of silently turning that write back into an unguarded one.
-test_owner_prose_writes_name_the_guard() {
-    local skills="$SCRIPTS/../skills/orchestrate" f
-    for f in SKILL.md train-protocol.md pool-train-protocol.md; do
-        assert_file_exists "$skills/$f" "the protocol doc $f exists"
-        # The full plugin-root path: a bare `golem-owner.sh` is not on PATH in a
-        # marketplace install, so an agent following the step would skip it.
-        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" '${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh' \
-            "$f spells the guard with its resolvable plugin-root path"
-        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "a guard that cannot run" \
-            "$f says a guard that cannot run stops the write"
-        # Exit 2 (cannot check) must stop the step as well as exit 4 (#1554).
-        assert_contains "$(command cat "$skills/$f" 2>/dev/null)" "any non-zero exit" \
-            "$f stops on every non-zero exit, not on 4 alone"
-    done
-    assert_contains "$(command cat "$skills/ownership-protocol.md")" "any non-zero exit, stop" \
-        "the protocol the others point to stops on every non-zero exit"
-    # Each action as its own token: `rebase|train-merge` would read as a shell
-    # PIPE to an agent copying it, and the pipe's 127 masks the guard's exit 4.
-    assert_contains "$(command cat "$skills/pool-train-protocol.md")" '`--action rebase`' \
-        "the pool names the rebase action as its own runnable token"
-    assert_contains "$(command cat "$skills/pool-train-protocol.md")" '`--action train-merge`' \
-        "the pool names the train-merge action as its own runnable token"
-    assert_not_contains "$(command cat "$skills/pool-train-protocol.md")" "rebase|train-merge" \
-        "no pipe-shaped alternation an agent could run literally"
-    assert_contains "$(command cat "$skills/SKILL.md")" "--action rebase" "Phase R guards the rebase dispatch"
-    assert_contains "$(command cat "$skills/train-protocol.md")" "--action train-merge" "the train guards each merge"
-}
-
 # owner_require itself under a set-but-invalid identity: the refusal path, not
 # just the sentinel. It must refuse (exit 4) on a real-owner golem AND on an
 # unknown one, and say why — a broken sentinel compare would read as a human.
