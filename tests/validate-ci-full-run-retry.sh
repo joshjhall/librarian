@@ -111,11 +111,17 @@ test_window_without_a_retry_is_a_fail() {
     need_jq || return 0
     failed_full "$A1_RED"
     jobs 1 "$NO_RUNNER"
-    run_declared --retry-wait 300
+    run_declared
     assert_exit 1 "$RC" "no retry came"
     assert_contains "$OUT" "result=fail" "fail, once the window has passed"
     assert_contains "$OUT" "gh run rerun 100 --failed" "naming the manual retry"
-    assert_true "[ '$(waits)' -ge 2 ] && [ '$(waits)' -le 5 ]" "waited, within the bound (60 s per clock read)"
+    assert_true "[ '$(waits)' -ge 2 ] && [ '$(waits)' -le 5 ]" "waited, within the default 300 s (60 s per clock read)"
+    # A longer window waits longer: the flag's value is the one used.
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    run_declared --retry-wait 900
+    assert_exit 1 "$RC" "no retry came in the longer window either"
+    assert_true "[ '$(waits)' -ge 10 ] && [ '$(waits)' -le 15 ]" "--retry-wait 900 waited past the default window"
 }
 
 # The run fails while this script is already waiting on it: section 6, not 5.
