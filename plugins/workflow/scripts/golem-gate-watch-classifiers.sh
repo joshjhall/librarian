@@ -101,10 +101,12 @@ _pane_ask_header() {
 }
 
 # _pane_is_question <pane-text> — a live AskUserQuestion in the 2.1.358 rendering,
-# single or form. It does not see one whose header is clipped off a narrow pane.
+# single or form. On a narrow pane the header may be clipped off; the modal then
+# paints ASK_CLIPPED_RE's marker, which counts as a question too.
 _pane_is_question() {
-    _pane_footer_line "$1" "$SELECT_FOOTER_NEW_RE" >/dev/null &&
-        _pane_ask_header "$1" >/dev/null
+    _pane_footer_line "$1" "$SELECT_FOOTER_NEW_RE" >/dev/null || return 1
+    _pane_ask_header "$1" >/dev/null ||
+        "$GREP" -qE "$ASK_CLIPPED_RE" <<<"$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
 }
 
 # _pane_footer_line <text> <regex> — print the footer that ENDS the text, if it
@@ -484,6 +486,10 @@ OWN_WORK_RE="${OWN_WORK_RE}|[Ww]aiting for.*dynamic workflow"
 OWN_WORK_RE="${OWN_WORK_RE}|[Ww]aiting for.*to finish"
 OWN_WORK_RE="${OWN_WORK_RE}|[0-9]+/[0-9]+[[:space:]]+agents[[:space:]]+done"
 OWN_WORK_RE="${OWN_WORK_RE}|(▰|▱){3,}[[:space:]]+[0-9]+/[0-9]+"
+# A background agent's roster row, `◯ general-purpose  <task>  17s · ↓ 32.6k tok`.
+# On 2.1.358 the roster sits BELOW the mode footer and pushes the `Waiting for …`
+# line out of the footer window. It is removed when the agents finish (#1792).
+OWN_WORK_RE="${OWN_WORK_RE}|^[[:space:]]*◯[[:space:]].*[[:space:]][0-9]+[hms]([[:space:]]+·|[[:space:]]*$)"
 pane_pending_own_work() {
     local footer
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"

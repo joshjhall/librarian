@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ Launch two general-purpose agents in the background, in
+  one message, each with the prompt: run 'sleep 15' in Bash
+  and reply done. Then say OK and stop. When they finish,
+  say FIN and stop.
+
+● 2 background agents launched (↓ to manage)
+   ├ Run sleep 15 and reply
+   └ Run sleep 15 and reply
+
+● OK
+
+✻ Waiting for 2 background agents to finish
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                        ◐ medium · /effort
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents · ↓…
+
+  ● main
+  ◯ general-purpose  Run sleep 15 and… 5s · ↓ 32.7k tokens
+  ◯ general-purpose  Run sleep 15 and… 5s · ↓ 32.7k tokens

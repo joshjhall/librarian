@@ -40,6 +40,12 @@ permission-webfetch-narrow gate
 idle idle
 working none
 background-shell none
+own-work-monitor none
+own-work-workflow none
+own-work-agent none
+own-work-agents-narrow none
+unknown-command idle
+idle-after-agents idle
 api-error-401 died
 api-error-529 died
 TABLE
@@ -159,9 +165,12 @@ test_current_rendering_modal_text() {
     pane="$_CR_RULE"$'\n''  Ask  Layout   Shell   Submit'$'\n\n''  Ask · me later or now?'$'\n''  ❯ 1. One'$'\n'"$foot"
     assert_equals "form" "$(_cr_class "$pane")" \
         "a question that reads like a single-question header does not hide the tab bar"
-    pane='  Do you want to allow Claude to fetch this?'$'\n''  ❯ 1. One'$'\n'' ↑ 4 more lines'$'\n'"$foot"
-    assert_equals "form" "$(_cr_class "$pane")" \
-        "with the header clipped, question text at its own indent is still not WebFetch"
+    # Header clipped off a narrow pane: the phrase is then all that is left to read.
+    for phrase in 'Do you want to allow Claude to fetch this?' 'Do you want to proceed?' \
+        'Would you like to proceed?' 'Ready to code?'; do
+        pane="  $phrase"$'\n''  ❯ 1. One'$'\n'' ↑ 4 more lines'$'\n'"$foot"
+        assert_equals "form" "$(_cr_class "$pane")" "with the header clipped, '$phrase' stays a form"
+    done
 }
 
 # A footer wrapped over three rows is still one footer. A blank line ends it.
@@ -170,4 +179,32 @@ test_current_rendering_wrapped_footer() {
         "a footer wrapped over three rows is a fork"
     assert_equals "none" "$(_cr_class '  enter to select ·'$'\n\n''  esc to cancel')" \
         "text on the far side of a blank line is not joined into a footer"
+}
+
+# The PULL read over the captures that are not gates. Empty means indeterminate: the
+# golem waits on its own work, so the caller falls back to the heartbeat.
+test_current_rendering_liveness() {
+    local name want
+    while read -r name want; do
+        [ "$want" = "-" ] && want=""
+        assert_equals "$want" \
+            "$(
+                # shellcheck source=/dev/null
+                source "$GATE_WATCH"
+                pane_liveness_class "$(command cat "$_CR_DIR/$name.txt")"
+            )" \
+            "2.1.358 capture '$name' has pull-side liveness '$want'"
+    done <<'TABLE'
+idle idle
+unknown-command idle
+working working
+background-shell -
+own-work-monitor -
+own-work-workflow -
+own-work-agent -
+own-work-agents-narrow -
+idle-after-agents idle
+api-error-401 died
+api-error-529 died
+TABLE
 }
