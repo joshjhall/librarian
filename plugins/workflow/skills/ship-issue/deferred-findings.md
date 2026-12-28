@@ -17,8 +17,8 @@ goes into a file with the **`Write` tool** and is passed by `--body-file`, so it
 never reaches a shell. The placeholders in the fenced commands below are
 numbers and existing label names only. `tests/validate-shared-tmp-body.sh` fails
 on any other `{…}` or `<…>` there, on any `$` or backtick, on any placeholder
-in an inline `gh` or `glab` command, and on `gh` or `glab` outside a fence or code
-span.
+in an inline `gh` or `glab` command, and on `gh` or `glab` outside a command
+fence or code span. A `text` fence is not a command fence.
 
 **Put every `@name` from a finding in backticks** in the issue body and the report,
 or drop the `@`. A bare one, such as a decorator, notifies whoever holds that login.
