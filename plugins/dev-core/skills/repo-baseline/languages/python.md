@@ -72,7 +72,11 @@ required-version = "==0.13.10"
 
 ```text
 pytest==9.2.0
+pygments>=2.20.0
 ```
+
+pygments is pytest's dependency. The floor is for scanners: one that resolves the
+oldest version pytest allows finds a release with known advisories.
 
 `tests/conftest.py` — required in a script repo. Scripts keep their hyphenated,
 executable names, which `import` cannot spell, so tests load them by path:
