@@ -67,11 +67,13 @@ trap 'command rm -rf "$WORK"' EXIT
 # LC_ALL=C because git translates the `error:` prefix.
 GIT_RC=0
 run_git() {
-    local ok="$1" out="$2"
+    local ok="$1" out="$2" failed=0
     shift 2
     GIT_RC=0
     LC_ALL=C command git "$@" >"$out" 2>"$WORK/git-stderr" || GIT_RC=$?
-    if [ "$GIT_RC" -gt "$ok" ] || command grep -qE '^(error|fatal):' "$WORK/git-stderr"; then
+    [ "$GIT_RC" -le "$ok" ] || failed=1
+    if command grep -qE '^(error|fatal):' "$WORK/git-stderr"; then failed=1; fi
+    if [ "$failed" -eq 1 ]; then
         command printf 'lint-containers-tool-pins: `git %s` failed with status %s:\n' "$*" "$GIT_RC" >&2
         command cat "$WORK/git-stderr" >&2
         exit 1
