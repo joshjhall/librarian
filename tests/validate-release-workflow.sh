@@ -449,6 +449,11 @@ test_toolchain_negatives() {
     assert_equals "differs from ci.yml: Resolve uv pin" "$(check_toolchain "$CI_YML" "$BROKEN")" \
         "a comment added inside a setup script is reported"
 
+    # Only a `with:` key differs, so the run: bodies still match.
+    broken 'version: ${{ steps.uv-pin.outputs.version }}' 'version: latest'
+    assert_equals "differs from ci.yml: Install uv" "$(check_toolchain "$CI_YML" "$BROKEN")" \
+        "a drifted action input is reported"
+
     broken "          LIBRARIAN_PYTEST_REQUIRED: \"1\"$NL" ""
     assert_equals 'suite step does not set: LIBRARIAN_PYTEST_REQUIRED: "1"' "$(check_toolchain "$CI_YML" "$BROKEN")" \
         "a dropped REQUIRED flag is reported"
