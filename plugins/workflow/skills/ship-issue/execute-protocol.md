@@ -151,10 +151,10 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      Unknown keys are rejected and **none has a path/file variant** — pass
      `diff` inline at any size. Full block: `ci-review-protocol.md` step c.
 
-   - **File deferred review findings** — file each via `/workflow:file-issue` (autonomous
-     fallback: `gh issue create --body-file`, never interpolating LLM text into a
-     shell arg), link them on the PR, and append a "Review findings" section to
-     the PR body. Nothing is silently dropped.
+   - **File deferred review findings** — file each with `gh issue create --body-file`
+     (`deferred-findings.md`), never interpolating LLM text into a shell arg, link
+     them on the PR, and append a "Review findings" section to the PR body.
+     Nothing is silently dropped.
 
    Every sub-step degrades gracefully (a missing harness/`gh` is skipped with a
    note, never a hard-fail) and never prompts at L3–L4. See

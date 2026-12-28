@@ -4,16 +4,10 @@ Companion to `ship-issue/ci-review-protocol.md`, split out of it in #1425 when
 that file reached its prose budget. Load it when a review cycle (or the pre-PR
 pass, Step 3.5 item 6) leaves `deferrable` findings to file.
 
-For each deferrable finding collected in the pre-PR pass and every loop cycle:
-
-- Preferred: invoke **`/workflow:file-issue`** with the finding's title, severity,
-  category, and description as the seed (its auto-labeling and scope checks
-  apply). In autonomous mode, pre-answer `/workflow:file-issue`'s questions from the
-  finding fields so it does not prompt.
-
-- Autonomous fallback (to avoid a nested interactive skill): create the issue
-  directly with the same label taxonomy `/workflow:file-issue` uses, following
-  the steps below.
+File each deferrable finding collected in the pre-PR pass and every loop cycle
+with the steps below, at every autonomy level. Take its labels from
+`file-issue/label-guide.md`. Do **not** hand a finding to `/workflow:file-issue`:
+its create command takes the title and body as shell arguments.
 
 **No finding text goes into a shell argument, in any recipe here** (#1437). A
 finding's title and description are LLM-generated and may contain backticks,
@@ -21,8 +15,8 @@ finding's title and description are LLM-generated and may contain backticks,
 execute — and this path runs unattended at **L4** with no human gate. Such text
 goes into a file with the **`Write` tool** and is passed by `--body-file`, so it
 never reaches a shell. The placeholders in the fenced commands below are
-numbers and existing label names only; `tests/validate-shared-tmp-body.sh` fails
-on any other `{…}`, `<…>` or `$…` in a fence not tagged `text`.
+numbers and existing label names only. `tests/validate-shared-tmp-body.sh` fails
+on any other `{…}` or `<…>` there, and on any `$` or backtick.
 
 ## The body file: unique, in the worktree, checked twice
 

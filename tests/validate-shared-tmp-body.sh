@@ -359,11 +359,26 @@ test_live_protocol_checks_present() {
         "the before-create check reads the body file's LAST line"
     assert_equals "yes" "$(has_fixed "$df" "gh issue view {issue_number} --json body --jq .body | command grep -Fx")" \
         "the after-create check reads the published issue body"
+    assert_equals "yes" "$(has_fixed "$df" "> .claude/tmp/pr-body-{pr_number}.md && command grep '[^[:space:]]' .claude/tmp/pr-body-{pr_number}.md")" \
+        "a failed or empty PR body fetch is caught before gh pr edit"
+    assert_equals "yes" "$(has_fixed "$df" 'gh pr edit {pr_number} --body-file .claude/tmp/pr-body-{pr_number}.md')" \
+        "the PR body is published from the checked file"
+    assert_equals "yes" "$(has_fixed "$df" 'gh pr comment {pr_number} --body-file .claude/tmp/deferred-report-{pr_number}-c{cycle}.md')" \
+        "the PR report is published from a file"
 }
 
-# fence_placeholders <file>: the distinct `{...}`, `<...>`, `$name` and `$(` tokens
-# inside its fenced blocks, on one line. Every fence counts as commands unless it
-# is tagged `text`, so a ```sh or untagged recipe cannot slip past.
+# fence_markers <file>: the distinct code-fence lines, unindented, on one line.
+# fence_placeholders reads only three-backtick fences, so the live test pins this
+# set: a `~~~` or longer fence would otherwise go unscanned.
+fence_markers() {
+    { command grep -E '^[[:space:]]*(```|~~~)' "$1" || true; } |
+        command awk '{ sub(/^[[:space:]]+/, ""); print }' |
+        LC_ALL=C sort -u | command tr '\n' ' '
+}
+
+# fence_placeholders <file>: the distinct `{...}` and `<...>` tokens, `$` and
+# backticks inside its fenced blocks, on one line. Every fence counts as commands
+# unless it is tagged `text`.
 fence_placeholders() {
     command awk '
         /^[[:space:]]*```/ {
@@ -372,7 +387,7 @@ fence_placeholders() {
             next
         }
         cmd { print }
-    ' "$1" | { command grep -oE '[{][^}]*[}]|<[^>]*>|[$][A-Za-z_]+|[$][(]' || true; } |
+    ' "$1" | { command grep -oE '[{][^}]*[}]|<[^>]*>|[$`]' || true; } |
         LC_ALL=C sort -u | command tr '\n' ' '
 }
 
@@ -381,6 +396,8 @@ SAFE_PLACEHOLDERS='{comp} {cycle} {issue_number} {n} {pr_number} {sev} {type} '
 
 test_live_recipes_interpolate_no_finding_text() {
     local df="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/deferred-findings.md"
+    assert_equals '``` ```bash ```text ' "$(fence_markers "$df")" \
+        "deferred-findings.md uses only the fences the placeholder scan reads"
     assert_equals "$SAFE_PLACEHOLDERS" "$(fence_placeholders "$df")" \
         "deferred-findings.md commands take only numbers and label names (#1437)"
     assert_equals "yes" "$(has_fixed "$df" '--title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"')" \
@@ -393,9 +410,12 @@ test_placeholder_scan_sees_finding_text() {
         '   ```bash' '   gh issue create --title "{finding.title}" --label "{sev}"' \
         '   gh pr comment {pr_number} --body "<finding title>"' '   ```' 'prose {after}' \
         '```sh' 'gh issue create --title "$title" --body "$(cat f)"' '```' 'prose {between}' \
-        '```' 'gh issue comment 1 --body "{untagged}"' '```' >"$f"
-    assert_equals "\$( \$title <finding title> {finding.title} {pr_number} {sev} {untagged} " "$(fence_placeholders "$f")" \
-        "placeholders in bash, sh and untagged fences are listed; prose and text fences are not"
+        '```' 'gh issue comment 1 --body "{untagged} `cat f`"' '```' >"$f"
+    assert_equals "\$ <finding title> \` {finding.title} {pr_number} {sev} {untagged} " "$(fence_placeholders "$f")" \
+        "tokens in bash, sh and untagged fences are listed; prose and text fences are not"
+    command printf '%s\n' '~~~bash' '~~~' '  ````sh' '  ````' >"$f"
+    assert_equals '```` ````sh ~~~ ~~~bash ' "$(fence_markers "$f")" \
+        "tilde and longer fences are listed, so the live pin rejects them"
 }
 
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"
