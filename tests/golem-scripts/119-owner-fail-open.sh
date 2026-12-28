@@ -107,7 +107,11 @@ test_owner_tmux_probe_outcomes() {
         _edge_require "$sb" "$sb/bin:$PATH" ""
         assert_exit 2 "$RUN_RC" "'$msg': refused with exit 2"
         assert_contains "$RUN_OUT" "cannot check who owns it: tmux" "'$msg': the refusal names tmux"
-        assert_contains "$RUN_OUT" "$msg" "'$msg': tmux's own reason is shown"
+        if [ -n "$msg" ]; then
+            assert_contains "$RUN_OUT" "$msg" "'$msg': tmux's own reason is shown"
+        else
+            assert_equals "1" "$(printf '%s\n' "$RUN_OUT" | command awk 'END { print NR }')" "no reason from tmux: no blank reason line"
+        fi
         _edge_require "$sb" "$sb/bin:$PATH" "" --cross-owner "$_OW_REASON"
         assert_exit 2 "$RUN_RC" "'$msg': --cross-owner does not lift it"
         EDGE_ME="" _edge_require "$sb" "$sb/bin:$PATH" ""
@@ -360,7 +364,7 @@ test_owner_real_tmux_self_exemption() {
 test_owner_status_dir_is_validated() {
     local sb how opt target cwd
     new_sandbox sb
-    for how in good trailing relative symlink symlink-slash symlink-dot dotdot missing feedlink feeddir control; do
+    for how in good trailing relative symlink symlink-slash symlink-dot parentlink dotdot missing feedlink feeddir control; do
         cwd="$(command mktemp -d "$WORKDIR/owner-dir.XXXXXX")" || return 1
         command mkdir -p "$cwd/real" "$cwd/mine"
         target="$cwd/real/feed.jsonl"
@@ -375,6 +379,12 @@ test_owner_status_dir_is_validated() {
                     symlink-slash) opt="$cwd/link/" ;;
                     symlink-dot) opt="$cwd/link/./" ;;
                 esac
+                ;;
+            parentlink) # allowed: only the last component may not be a link
+                command mkdir -p "$cwd/p/real"
+                command ln -s "$cwd/p" "$cwd/plink"
+                opt="$cwd/plink/real"
+                target="$cwd/p/real/feed.jsonl"
                 ;;
             dotdot)
                 opt="$cwd/real/.."
@@ -399,7 +409,7 @@ test_owner_status_dir_is_validated() {
                 owner_log_override golem-7 orch-B act why' _ "$OWNER_CLI" 2>&1)"
         assert_contains "$(command cat "$cwd/mine/feed.jsonl" 2>/dev/null)" "CROSS-OWNER" "$how: my own feed always gets the line"
         case "$how" in
-            good | trailing)
+            good | trailing | parentlink)
                 assert_contains "$(command cat "$target" 2>/dev/null)" "CROSS-OWNER" "$how: the owner's feed gets the line"
                 assert_equals "" "$RUN_OUT" "$how: no note"
                 ;;
