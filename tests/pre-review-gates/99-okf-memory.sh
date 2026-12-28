@@ -123,6 +123,21 @@ test_okf_conformance_row_emitted() {
         "okf-missing-type is HIGH — review-route.sh R4 keys off the certainty"
 }
 
+# The changed-file filter keys on the list's lines, so a CR left on them drops
+# every row, and the gate still exits 0 (#1809).
+test_okf_row_survives_crlf_list() {
+    local dir list
+    dir="$(fresh_dir)"
+    write_memory_bundle "$dir"
+    command printf '%s\n' '---' 'name: broken' 'description: one line' '---' '' 'No type.' \
+        >"$dir/.claude/memory/broken.md"
+    list="$(make_list "$dir" ".claude/memory/broken.md")"
+    command awk '{ printf "%s\r\n", $0 }' "$list" >"$list.crlf"
+    okf_run "$list.crlf"
+    assert_not_empty "$(category_rows "$OKF_OUT" "okf-missing-type")" \
+        "a CRLF file list keeps the changed file's okf row (#1809)"
+}
+
 # The graph half, and the load-bearing case. An orphan is defined by the absence
 # of a pointer ANYWHERE in the bundle, so this can only pass if the scanner reads
 # the whole bundle; and the untouched file must NOT be reported, which can only

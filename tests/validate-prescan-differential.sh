@@ -752,15 +752,22 @@ test_trailing_ws_preserved() {
 
 # How a file list is split into paths (#1809): on LF only, with one CR before the
 # LF dropped as part of the line ending, and a last line without an LF still read.
-# So the CRLF and the unterminated list must give the findings of the LF list, and
-# a path holding a CR elsewhere is ONE path.
 #
 # run_list <script> <list> <sidecar> — OUT from one scanner, .sh forced to bash.
+# It runs inside the list corpus, a git repo of its own, because two scanners
+# resolve the repo root from the current directory.
+# The git variables a hook exports would point them back at this checkout.
+LISTREPO="$WORKDIR/lists"
+command mkdir -p "$LISTREPO"
+in_listrepo() (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
+    cd "$LISTREPO" && "$@"
+)
 run_list() {
     case "$1" in
         *.sh) OUT="$(PATTERNS_FORCE_BASH=1 SIZING_FORCE_BASH=1 PLAN_LENS_FORCE_BASH=1 \
-            bash "$1" "$2" "$3" 2>&1 | command sort)" || true ;;
-        *) OUT="$(python3 "$1" "$2" "$3" 2>&1 | command sort)" || true ;;
+            in_listrepo bash "$1" "$2" "$3" 2>&1 | command sort)" || true ;;
+        *) OUT="$(in_listrepo python3 "$1" "$2" "$3" 2>&1 | command sort)" || true ;;
     esac
 }
 
@@ -772,51 +779,68 @@ list_sites() {
         command grep -vE '/drift-detect/|/agnix-normalize\.sh$' | command sort
 }
 
+# make_list_corpus — LISTREPO/LEFT, small files that together make EVERY scanner
+# report, and a copy of it in a directory whose name holds a CR. No path may
+# contain "test" or "fixture": loop-make-it-secure skips those.
+make_list_corpus() {
+    local c="$LISTREPO/LEFT" cr="$1"
+    command mkdir -p "$c/src" "$c/docs" "$c/agents/foo" "$c/.claude/memory"
+    in_listrepo git init -q .
+    command cp "$FIXDIR/src/trailing_colon.py" "$FIXDIR/src/health.py" "$FIXDIR/src/sec.py" "$c/src/"
+    command printf 'proc = subprocess.Popen(["true"])\nproc.terminate()\n' >"$c/src/life.py"
+    command awk 'BEGIN { print "def long_one():"; for (n = 1; n <= 900; n++) printf "    y%d = %d\n", n, n }' \
+        >"$c/src/big.py"
+    command cp "$FIXDIR/docs/guide.md" "$c/docs/"
+    command cp "$FIXDIR/plugins/x/agents/foo/foo.md" "$c/agents/foo/"
+    command printf '%s\n' '---' 'name: broken' 'description: no type key' '---' '' 'x' >"$c/.claude/memory/broken.md"
+    command cp -R "$c" "$LISTREPO/LEFT${cr}RIGHT"
+}
+
 test_list_line_endings() {
-    local d="$WORKDIR/listends" sh f list rel want fired=0 count=0 cr
+    local d="$WORKDIR/listends" sh f rel want one p cr count=0
     cr="$(command printf '\r')"
     command mkdir -p "$d"
-    # The file named with a CR has findings, and so does the file its name would
-    # start with if the CR ended the line.
-    command cp "$FIXDIR/src/trailing_colon.py" "$d/x"
-    command cp "$FIXDIR/src/trailing_colon.py" "$d/x${cr}y.py"
-    command cat "$FIX_CORPUS" >"$d/lf.txt"
-    command awk '{ printf "%s\r\n", $0 }' "$FIX_CORPUS" >"$d/crlf.txt"
-    # Each ends, with no LF, on a file most scanners have findings for.
-    for f in src/trailing_colon.py docs/guide.md plugins/x/agents/foo/foo.md; do
-        {
-            command grep -vxF "$FIXDIR/$f" "$FIX_CORPUS"
-            command printf '%s' "$FIXDIR/$f"
-        } >"$d/open-${f##*/}"
-    done
-    command printf '%s\n' "$d/x${cr}y.py" >"$d/lone.txt"
+    make_list_corpus "$cr"
+    command find "$LISTREPO/LEFT" -type f | command sort >"$d/lf"
+    command awk '{ printf "%s\r\n", $0 }' "$d/lf" >"$d/crlf"
+    command awk -v r="LEFT${cr}RIGHT" '{ sub(/LEFT/, r); print }' "$d/lf" >"$d/lone"
     # The sidecar gives sizing and plan-lens something to report.
-    command awk '{ printf "5000\t0\t%s\n", $0 }' "$d/lf.txt" "$d/lone.txt" >"$d/side-lf.txt"
-    command awk '{ printf "5000\t0\t%s\r\n", $0 }' "$d/lf.txt" "$d/lone.txt" >"$d/side-crlf.txt"
+    command awk '{ printf "5000\t0\t%s\n", $0 }' "$d/lf" "$d/lone" >"$d/side-lf"
+    command awk '{ printf "5000\t0\t%s\r\n", $0 }' "$d/lf" "$d/lone" >"$d/side-crlf"
     while IFS= read -r sh; do
         [ -n "$sh" ] || continue
         count=$((count + 1))
         for f in "$sh" "${sh%.sh}.py"; do
             [ -f "$f" ] || continue # pre-review-gates.sh has no python twin
             rel="${f#"$PLUGINS_DIR"/}"
-            run_list "$f" "$d/lf.txt" "$d/side-lf.txt"
+            run_list "$f" "$d/lf" "$d/side-lf"
             want="$OUT"
-            [ -z "$want" ] || fired=$((fired + 1))
-            run_list "$f" "$d/crlf.txt" "$d/side-crlf.txt"
+            # Without a row that names a listed path, every comparison below is
+            # vacuous. check-repo-baseline reads the list only to see if it is empty.
+            case "$f" in
+                */check-repo-baseline/*) assert_not_empty "$want" "$rel: reports on the LF list" ;;
+                *) assert_contains "$want" "LEFT/" "$rel: reports a path of the LF list" ;;
+            esac
+            run_list "$f" "$d/crlf" "$d/side-crlf"
             assert_equals "$want" "$OUT" "$rel: a CRLF list gives the findings of the LF list"
-            for list in "$d"/open-*; do
-                run_list "$f" "$list" "$d/side-lf.txt"
-                assert_equals "$want" "$OUT" "$rel: a last line without an LF is scanned (${list##*/})"
-            done
+            # The same tree under a name holding a CR: same rows, that name.
+            run_list "$f" "$d/lone" "$d/side-lf"
+            assert_equals "${want//LEFT/LEFT${cr}RIGHT}" "$OUT" "$rel: a path holding a CR is one path"
+            # A list of one path this scanner reports on, without and with its LF.
+            one="$LISTREPO/LEFT/src/big.py"
+            while IFS= read -r p; do
+                case "$want" in *"$p"*) one="$p" && break ;; esac
+            done <"$d/lf"
+            command printf '%s\n' "$one" >"$d/one"
+            command printf '%s' "$one" >"$d/open"
+            run_list "$f" "$d/one" "$d/side-lf"
+            want="$OUT"
+            assert_not_empty "$want" "$rel: reports on ${one##*/} alone"
+            run_list "$f" "$d/open" "$d/side-lf"
+            assert_equals "$want" "$OUT" "$rel: a last line without an LF is scanned"
         done
-        [ -f "${sh%.sh}.py" ] || continue
-        run_list "$sh" "$d/lone.txt" "$d/side-lf.txt"
-        want="${OUT//patterns.sh/patterns.py}"
-        run_list "${sh%.sh}.py" "$d/lone.txt" "$d/side-lf.txt"
-        assert_equals "$want" "$OUT" "${sh#"$PLUGINS_DIR"/}: a path holding a CR is one path in both runtimes"
     done < <(list_sites)
     assert_true "[ $count -ge 20 ]" "found $count scanners (floor 20)"
-    assert_true "[ $fired -ge 24 ]" "$fired of them report something on the LF list (floor 24)"
 }
 
 test_drift_detect_line_endings() {
