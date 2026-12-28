@@ -77,10 +77,45 @@ trap 'command rm -rf "$WORKDIR"' EXIT
 
 # --- Extraction --------------------------------------------------------------
 
-# extract_step_body / load_step_body live in tests/lib/workflow-steps.sh, shared
-# with tests/validate-release-workflow.sh (#1066).
+# extract_step_body lives in tests/lib/workflow-steps.sh, shared with
+# tests/validate-release-workflow.sh.
 # shellcheck source=tests/lib/workflow-steps.sh
 source "$SCRIPT_DIR/lib/workflow-steps.sh"
+
+# load_step_body <file> <step-name> <outvar> — extract, then PROVE the region is
+# sound before any caller asserts against it.
+#
+# This guard is the reason the suite is not vacuous. An extractor that silently
+# yields "" turns every downstream assertion into a comparison against nothing,
+# and a body that over-grew into the next step would execute commands the case
+# never meant to drive. Both are reported as failures here rather than surfacing
+# as confusing behaviour later.
+#
+# Every local here is `__`-prefixed. The caller passes the NAME of its own
+# variable and `printf -v` assigns through it, so a local sharing that name
+# would shadow the caller's and the assignment would land on the shadow — the
+# call returns "successfully" having set nothing, and the caller then reads an
+# unset variable. Prefixing is what keeps the indirection sound for any name a
+# caller picks.
+load_step_body() {
+    local __file="$1" __step="$2" __out="$3" __body __ok
+    __body="$(extract_step_body "$__file" "$__step")"
+
+    assert_not_empty "$__body" \
+        "$(command basename "$__file"): extracted a non-empty body for step '$__step' (an empty slice would make every assertion below pass vacuously)"
+
+    # Over-grow guard: a body that swallowed the following list item would carry
+    # another `- name:` key. Checked as a value comparison, not by interpolating
+    # the captured body into an eval'd assertion string.
+    __ok=1
+    case "$__body" in
+        *"- name:"*) __ok=0 ;;
+    esac
+    assert_equals "1" "$__ok" \
+        "$(command basename "$__file"): step '$__step' body stops at its own block scalar (it must not swallow the next step)"
+
+    printf -v "$__out" '%s' "$__body"
+}
 
 # --- Stub plumbing -----------------------------------------------------------
 

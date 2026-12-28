@@ -2,9 +2,8 @@
 # Read jobs and steps out of a GitHub Actions workflow file, so a test can RUN a
 # step's real `run:` body or compare two workflows step by step.
 #
-# Sourced by tests/validate-skip-visibility.sh (#741, where the first two
-# functions came from) and tests/validate-release-workflow.sh (#1066), after
-# tests/lib/harness.sh: load_step_body calls its assertions.
+# Sourced by tests/validate-skip-visibility.sh (#741, where extract_step_body
+# came from) and tests/validate-release-workflow.sh (#1066).
 #
 # Everything here keys on INDENTATION, as the workflows in this repo are written:
 # jobs at column 2, job keys at column 4, steps at column 6. A file laid out any
@@ -28,7 +27,8 @@
 # GNU and BSD. Same reasoning as harness.sh's extract_contract.
 #
 # Empty output on any failure — no match, no `run:`, an empty body — so a caller
-# must treat it as an error, as load_step_body below does.
+# must treat it as an error, as load_step_body in
+# validate-skip-visibility.sh does.
 extract_step_body() {
     command awk -v want="- name: $2" '
         # Locate the step. index()==1 after stripping leading blanks makes this
@@ -65,41 +65,6 @@ extract_step_body() {
             buf = ""
         }
     ' "$1"
-}
-
-# load_step_body <file> <step-name> <outvar> — extract, then PROVE the region is
-# sound before any caller asserts against it.
-#
-# This guard is the reason the suite is not vacuous. An extractor that silently
-# yields "" turns every downstream assertion into a comparison against nothing,
-# and a body that over-grew into the next step would execute commands the case
-# never meant to drive. Both are reported as failures here rather than surfacing
-# as confusing behaviour later.
-#
-# Every local here is `__`-prefixed. The caller passes the NAME of its own
-# variable and `printf -v` assigns through it, so a local sharing that name
-# would shadow the caller's and the assignment would land on the shadow — the
-# call returns "successfully" having set nothing, and the caller then reads an
-# unset variable. Prefixing is what keeps the indirection sound for any name a
-# caller picks.
-load_step_body() {
-    local __file="$1" __step="$2" __out="$3" __body __ok
-    __body="$(extract_step_body "$__file" "$__step")"
-
-    assert_not_empty "$__body" \
-        "$(command basename "$__file"): extracted a non-empty body for step '$__step' (an empty slice would make every assertion below pass vacuously)"
-
-    # Over-grow guard: a body that swallowed the following list item would carry
-    # another `- name:` key. Checked as a value comparison, not by interpolating
-    # the captured body into an eval'd assertion string.
-    __ok=1
-    case "$__body" in
-        *"- name:"*) __ok=0 ;;
-    esac
-    assert_equals "1" "$__ok" \
-        "$(command basename "$__file"): step '$__step' body stops at its own block scalar (it must not swallow the next step)"
-
-    printf -v "$__out" '%s' "$__body"
 }
 
 # job_names <file> — every job id under `jobs:`, one per line.
