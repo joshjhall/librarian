@@ -67,6 +67,7 @@ identically on a host Mac, a bare Linux box, and inside the devcontainer.
 | `lint-skills-agents.sh` | Every agent is a flat `<name>.md` whose `name` matches its filename, with valid `name`/`description`/`tools`/`model` frontmatter; every skill has a `SKILL.md`; `check-*`/`loop-*`/`context-*` skills carry their required companion files; `patterns.sh` are executable; every `workflow.js` `export const meta` is a pure literal and passes `node --check`. |
 | `validate-contracts.sh` | `check-*`/`loop-*` `contract.md` JSON examples are valid, carry every required finding-schema/loop-report field, hold in-range enums (severity, effort, certainty) and a `version:`, and the `patterns.sh` output categories are declared in the contract. Schema-shape checks use `jq`, skip when absent. |
 | `golem-gate-watch.sh` | Runs the **real** `golem-gate-watch.sh --once` against throwaway repos with crafted `feed.jsonl` lines — guards the #24 regression (null/empty `.ts` must not drop BLOCKED golems) and the TTL-aging branch. No LLM. |
+| `validate-release-workflow.sh` | `release.yml` without pushing a tag (#1066): it runs the suite one shard per leg with `ci.yml`'s setup steps and `LIBRARIAN_*_REQUIRED` flags, its caps clear the slowest observed leg, and its real sign and publish step bodies run in a tagged sandbox repo with stub `cosign` and `gh`. Each check has a broken copy of `release.yml` that it must report. |
 | `run-all.sh` | Single entry point: runs every stage above to completion, exits non-zero if any fails. |
 
 Output schemas: `finding-schema.schema.json`, `loop-report.schema.json`
@@ -86,7 +87,7 @@ every surface at once (no drift).
 | Local — lefthook `pre-push` | push changing or deleting a path under `plugins/` or `tests/`, or one `narrow_failopen_reason` names | `bin/prepush-quality-gates.sh`, which runs `tests/run-all.sh` narrowed (skips without `node`) |
 | Local — lefthook `pre-commit` | staged `*.json` manifest | `validate-manifests.mjs` (fast subset) |
 | CI — `.github/workflows/ci.yml` | push / PR to `main` | `validate-manifests` job, then a `quality-gates` job running `run-all.sh` |
-| Release — `.github/workflows/release.yml` | `v*` tag | same gates against the tagged tree + `VERSION`↔tag check |
+| Release — `.github/workflows/release.yml` | `vX.Y.Z` tag, or `gh workflow run release.yml --ref <branch>` as a dry run that never publishes | same gates against the tagged tree + `VERSION`↔tag check (tag only) |
 
 > **Single-source-of-truth rule.** CI's `quality-gates` job and lefthook's
 > `pre-push` both invoke `tests/run-all.sh`. Do **not** re-enumerate individual

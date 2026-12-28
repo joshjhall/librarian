@@ -318,28 +318,31 @@ test_workflows_install_the_pinned_lefthook() {
         "ci.yml's PATH check names lefthook"
 }
 
-# ci.yml only: release.yml installs no typos (#1226).
-test_ci_installs_the_pinned_typos() {
+test_workflows_install_the_pinned_typos() {
     if ! command -v sha256sum >/dev/null 2>&1; then
         skip_test "sha256sum not installed"
         return 0
     fi
-    run_install_step "$CI_YML" "" 9.8.7 typos
-    assert_not_empty "$(command cat "$LH/step.sh")" "ci.yml has an Install typos step"
-    assert_exit 0 "$RC" "ci.yml installs a verified typos: $OUT"
-    assert_true "[ -x '$LH/bin/typos' ]" "and puts it on PATH"
-    assert_equals "https://github.com/crate-ci/typos/releases/download/v9.8.7/typos-v9.8.7-x86_64-unknown-linux-musl.tar.gz" \
-        "$(command cat "$LH/url" 2>/dev/null)" "it downloads the version tools.versions pins"
-    assert_file_contains "$LH/step.sh" 'curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 ' \
-        "the download has a retry and a time limit"
+    local w b
+    for w in "$CI_YML" "$REL_YML"; do
+        b="$(command basename "$w")"
+        run_install_step "$w" "" 9.8.7 typos
+        assert_not_empty "$(command cat "$LH/step.sh")" "$b has an Install typos step"
+        assert_exit 0 "$RC" "$b installs a verified typos: $OUT"
+        assert_true "[ -x '$LH/bin/typos' ]" "$b puts it on PATH"
+        assert_equals "https://github.com/crate-ci/typos/releases/download/v9.8.7/typos-v9.8.7-x86_64-unknown-linux-musl.tar.gz" \
+            "$(command cat "$LH/url" 2>/dev/null)" "$b downloads the version tools.versions pins"
+        assert_file_contains "$LH/step.sh" 'curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 ' \
+            "$b: the download has a retry and a time limit"
 
-    run_install_step "$CI_YML" "$GOOD_SHA" 9.8.7 typos
-    assert_true "[ '$RC' -ne 0 ]" "a download that does not match the pinned sha fails"
-    assert_true "[ ! -e '$LH/bin/typos' ]" "and nothing unverified is installed"
+        run_install_step "$w" "$GOOD_SHA" 9.8.7 typos
+        assert_true "[ '$RC' -ne 0 ]" "$b fails on a download that does not match the pinned sha"
+        assert_true "[ ! -e '$LH/bin/typos' ]" "$b installs nothing it could not verify"
 
-    run_install_step "$CI_YML" "" 1.0.0 typos
-    assert_exit 1 "$RC" "a typos that is not the pinned version is refused"
-    assert_contains "$OUT" "not the pinned 9.8.7" "and the message says which version it wanted"
+        run_install_step "$w" "" 1.0.0 typos
+        assert_exit 1 "$RC" "$b refuses a typos that is not the pinned version"
+        assert_contains "$OUT" "not the pinned 9.8.7" "$b says which version it wanted"
+    done
 }
 
 run_test test_version_happy_path "version resolves X.Y.Z and pre-release pins"
@@ -354,6 +357,6 @@ run_test test_live_rumdl_pin_resolves "the repo's live rumdl pins resolve"
 run_test test_every_pinned_tool_has_both_sha_rows "every pinned tool has a version and both arch sha rows"
 run_test test_workflows_install_the_pinned_rumdl "ci.yml + release.yml install the pinned, verified rumdl"
 run_test test_workflows_install_the_pinned_lefthook "ci.yml + release.yml install the pinned, verified lefthook (#1708)"
-run_test test_ci_installs_the_pinned_typos "ci.yml installs the pinned, verified typos (#1674)"
+run_test test_workflows_install_the_pinned_typos "ci.yml + release.yml install the pinned, verified typos (#1674, #1066)"
 
 generate_report

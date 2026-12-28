@@ -587,6 +587,10 @@ alongside the GitHub Release as `librarian-<version>.tar.gz` +
 `.tar.gz.sigstore.json` (the Sigstore bundle carrying both the signature and the
 Fulcio cert — cosign 3.x's `--new-bundle-format`; the verification contract,
 recipe in `README.md` § "Verifying a release").
+To check the workflow before tagging, run `gh workflow run release.yml --ref
+<branch>`: it runs the `validate` job on that ref and never publishes. Its setup
+steps must match `ci.yml`'s `quality-gates` job, so add a tool to both files
+(`tests/validate-release-workflow.sh`, #1066).
 Because keyless signing needs the CI OIDC token, `release.yml` is the canonical
 signed publisher; `bin/release.sh --full-auto` deliberately skips its local
 `gh release create` once the tag is pushed (see
