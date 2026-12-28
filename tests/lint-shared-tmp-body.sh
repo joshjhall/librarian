@@ -13,7 +13,7 @@
 # spelling from coming back.
 #
 # WHAT IT MATCHES: a publish-from-file flag — `--body-file`, `--notes-file`, or
-# the short `-F` of a `gh` or `glab` command (#1438) — followed by
+# the short `-F` of any command but `grep` (#1438) — followed by
 # whitespace or `=`, an optional quote or backtick, and a shared host scratch
 # path: `/tmp/`, `/var/tmp/`, `/dev/shm/`, or `$TMPDIR` / `${TMPDIR}`. ANY such
 # path fires, not only a fixed name: every host-scratch body path is shared. A
@@ -26,17 +26,18 @@
 # name still fires: issue 5 exists in every repo on the host. What passes is a
 # bare `/tmp` with no name, a path that only CONTAINS /tmp/ (`.claude/tmp/…`,
 # `${ROOT}/tmp/…`), and a template a `mktemp` on the same line expands
-# (`mktemp /tmp/x.XXXXXX`), which is unique per call. So does the operand right
-# after `grep -F`: it is the string searched for, not a file. Prose is
-# scanned as well as fences: agents run inline recipes too.
+# (`mktemp /tmp/x.XXXXXX`), which is unique per call. So does the string that
+# `grep -F` searches for, which is not a file. Prose is scanned as well as
+# fences: agents run inline recipes too.
 #
 # LIMITS, chosen. This reads text, it does not parse shell. Where a spelling is
 # ambiguous it fires, and the marker is the way out: a `**/tmp/x` glob looks the
 # same as a bold host path. Two rare spellings pass: `_`-emphasis around a path,
 # since a directory name may end in `_`, and the spaceless `<in>/tmp/out` pair.
-# A publish is recognized by its flag and value on ONE line, with the CLI on it
-# too for the short `-F`; through any other spelling (`--body "$(cat /tmp/x)"`, a `\`
-# continuation) it fires as scratch.
+# A publish is recognized by its flag and value on ONE line; through any other
+# spelling (`--body "$(cat /tmp/x)"`, a `\` continuation) it fires as scratch.
+# `grep` is recognized only where a command starts, with its flags right behind it;
+# spelled any other way (`xargs grep -F`), its `-F` counts as a publish.
 #
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
 #
@@ -75,12 +76,9 @@ fi
 # A publish is a from-file flag whose VALUE holds a shared root, however the value
 # is spelled: `-F /tmp/x`, `-F/tmp/x`, `-F body=@/tmp/x`, `"${B:-/tmp/x}"`. The value
 # ends at a space or a shell operator, so `-F a.md > /tmp/out` is scratch.
-# Short `-F` is also grep's, so it needs a `gh` or `glab` before it in the same
-# command (#1438): CLI_ARGS stops at a `|`, `;` or `&` unless it is quoted.
-CLI_ARGS="([^\"'|;&]|\"[^\"]*\"|'[^']*')*"
-PUBLISH_FLAG="((^|[^[:alnum:]_-])(--body-file|--notes-file|--field)|(^|[^[:alnum:]_-])(gh|glab)[^[:alnum:]_-](${CLI_ARGS}[^[:alnum:]_-])?-[[:alpha:]]*F)"
+PUBLISH_FLAG="(--body-file|--notes-file|--field|-[[:alpha:]]*F)"
 PUBLISH_ROOT="([^[:space:]<>|;&]*[^[:alnum:]_.}/~)[:space:]<>|;&])?((/var)?/tmp|/dev/shm)/|[^[:space:]<>|;&]*\\\$\\{?TMPDIR"
-PATTERN="${PUBLISH_FLAG}[\"']?([[:space:]]+|=)?(${PUBLISH_ROOT})"
+PATTERN="(^|[^[:alnum:]_-])${PUBLISH_FLAG}[\"']?([[:space:]]+|=)?(${PUBLISH_ROOT})"
 MARKER='lint-allow-shared-tmp-body:'
 
 # The left boundary is what tells host /tmp from a path that contains it. `:` is
@@ -103,16 +101,20 @@ CONTAINED_SED="s#(\"[^\"[:space:]]*[[:alnum:]_}]\"|'[^'[:space:]]*[[:alnum:]_}]'
 CONTAINED_SED="${CONTAINED_SED};s#\\*+[\"'\`]?((/var)?/tmp|/dev/shm)/[\"'\`]?\\*+([^[:alnum:]_./-]|[.]([[:space:]]|\$)|\$)#\\3#g"
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
-# `grep -F /tmp/x f` searches for a string and touches no shared file, so its
-# operand becomes `_`. Dropping it would leave a file after it right behind `-F`,
-# which beside a `gh` reads as a publish. Only flags that take no argument may
-# stand before it: in `grep -e pat -F /tmp/x` the path IS a file. The operand may
-# not start with `-`: `grep -F -f/tmp/x` reads that file. `<`, `>` and `$(` stay
-# to be matched.
-GREP_LETTERS="[EGHILRTUZabchilnoqrsvwxyz]*"
-GREP_FLAG="[[:space:]]+-${GREP_LETTERS}"
+# `-F` is grep's flag too (#1438). Only a `grep` that starts a command is excused,
+# so every other `-F` stays a publish: a missed spelling must fail, not pass. The
+# line starts at grep -n's `12:`. GREP_STRING_SED turns the string searched for
+# into `_`, and GREP_FLAG_SED then turns grep's `-F` into `-E`, so that a file
+# after it is scratch. The string may not start with `-` or hold a `$(`. With an
+# `-e` or `-f` anywhere, that operand is a file, so the string is left alone.
+GREP_AT="(^[0-9]+:|[|;&(!\`])[[:space:]]*((if|while|until|then|do|command|!)[[:space:]]+)*grep"
+GREP_LETTERS="[EGHILRTUZabchilnoqrsvwxyz]"
+GREP_FLAGS="([[:space:]]+-${GREP_LETTERS}+)*"
 GREP_CHAR="[:space:]\"'\`;|&<>()"
-GREP_SED="s#(^|[^[:alnum:]_-])(grep(${GREP_FLAG})*${GREP_FLAG}F${GREP_LETTERS}(${GREP_FLAG})*)[[:space:]]+(--[[:space:]]+)?[\"']?[^-${GREP_CHAR}][^${GREP_CHAR}]*[\"']?#\\1\\2 _#g"
+GREP_STRING="(\"[^-\"\$\`][^\"\$\`]*\"|'[^-'][^']*'|[^-\\\\${GREP_CHAR}][^${GREP_CHAR}]*)"
+GREP_STRING_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*F${GREP_LETTERS}*${GREP_FLAGS})[[:space:]]+(--[[:space:]]+)?${GREP_STRING}#\\1 _#g"
+GREP_FLAG_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*)F(${GREP_LETTERS}*([[:space:]]|\$))#\\1E\\6#g"
+GREP_PATTERN_OPT="[[:space:]\"'](-[[:alpha:]]*[ef]|--(f|reg))"
 SCRATCH_MARKER='lint-allow-shared-tmp:'
 
 FILES=0
@@ -146,7 +148,11 @@ while IFS= read -r md; do
             *"$MARKER"*) continue ;;
         esac
         # Drop contained paths first: `--body-file "$ROOT"/tmp/x` is in-tree.
-        fixed="$(command printf '%s\n' "$hit" | command sed -E -e "$CONTAINED_SED" -e "$GREP_SED")"
+        fixed="$(command printf '%s\n' "$hit" | command sed -E "$CONTAINED_SED")"
+        if ! has "$GREP_PATTERN_OPT" "$hit"; then
+            fixed="$(command printf '%s\n' "$fixed" | command sed -E "$GREP_STRING_SED")"
+        fi
+        fixed="$(command printf '%s\n' "$fixed" | command sed -E "$GREP_FLAG_SED")"
         if has "$PATTERN" "$fixed"; then
             HITS="${HITS}    ${md#"$SCAN_ROOT"/}:${hit}
 "

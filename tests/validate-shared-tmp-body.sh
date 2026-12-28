@@ -200,13 +200,17 @@ gh issue create --body-file /var/tmp/a.md # lint-allow-shared-tmp: x
 gh issue create -F /dev/shm/b.md # lint-allow-shared-tmp: x
 glab api x -F body=@/tmp/x.md # lint-allow-shared-tmp: x
 gh pr create --title "a | b; c" -F /tmp/x.md # lint-allow-shared-tmp: x
-ls | gh pr create "-F" /tmp/x.md # lint-allow-shared-tmp: x'
+ls | gh pr create "-F" /tmp/x.md # lint-allow-shared-tmp: x
+  -F description=@/tmp/x.md # lint-allow-shared-tmp: x
+gh pr create --title "grep -F usage" -F /tmp/x.md # lint-allow-shared-tmp: x
+gh pr create --title "a | grep -F b" -F /tmp/x.md # lint-allow-shared-tmp: x
+gh pr create --title grep -F /tmp/x.md # lint-allow-shared-tmp: x'
     assert_equals "1" "$RC" "no publish spelling is excused by the scratch marker"
     local n
-    for n in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+    for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
         assert_contains "$OUT" "SKILL.md:$n:" "marked publish on line $n is named"
     done
-    assert_contains "$OUT" "13 shared /tmp body recipe(s)" "each is reported as a publish"
+    assert_contains "$OUT" "17 shared /tmp body recipe(s)" "each is reported as a publish"
     run_case 'gh issue create --body-file .claude/tmp/x.md > /tmp/out # lint-allow-shared-tmp: x
 gh issue create -F .claude/tmp/x.md>/tmp/out # lint-allow-shared-tmp: x
 gh pr create --body-file "$ROOT"/tmp/x.md
@@ -285,6 +289,9 @@ command grep -nF "/tmp/x" f
 grep -q -F -- /tmp/x f
 grep -Fq /tmp/x f
 grep -F -q /tmp/x f
+grep -F '"'/tmp/x y'"' f
+if ! grep -F /tmp/x f; then
+run `grep -F /tmp/x f` first
 gh pr view 5 | grep -F /tmp/x'
     assert_equals "0" "$RC" "the string grep -F searches for is not a shared file (#1438)"
     run_case 'gh issue comment 5 -F /tmp/x.md
@@ -297,22 +304,30 @@ gh issue comment 5 -F /tmp/x.md | grep -F /tmp/x'
 test_grep_reading_shared_file_is_scratch() {
     local lines='grep -F pat /tmp/x
 grep -F /tmp/x /tmp/y
-grep -e pat -F /tmp/x
 grep -F -f/tmp/x f
 grep -F --file=/tmp/x f
 grep -Ff /tmp/x f
 grep -F -- -f /tmp/x
+grep -F - /tmp/x
+grep -F /tmp/x -e pat
+grep -F "$id" /tmp/x
 grep -F "$(cat /tmp/x)" f
-grep -F pat f >/tmp/x
-sort -F /tmp/x'
-    run_case "$lines"
-    assert_equals "1" "$RC" "a grep that touches a shared file still fails"
-    assert_contains "$OUT" "10 fixed-name /tmp scratch path(s)" "each line is a scratch hit"
-    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: no gh token"
-    # The same lines behind a gh pipe: `gh` ends at the `|`, so -F is not its flag.
-    run_case "$(command printf '%s\n' "$lines" | command sed 's/^/gh pr view 5 | /')"
-    assert_contains "$OUT" "10 fixed-name /tmp scratch path(s)" "piped from gh, each is still a scratch hit"
-    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: the -F is not gh's"
+grep -F pat f >/tmp/x' before
+    for before in '' 'gh pr view 5 | ' 'gh pr view 5; ' 'gh pr view 5 \&\& '; do
+        run_case "$(command printf '%s\n' "$lines" | command sed "s/^/$before/")"
+        assert_equals "1" "$RC" "a grep that touches a shared file fails [$before]"
+        assert_contains "$OUT" "11 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
+        assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: -F is grep's [$before]"
+    done
+}
+
+test_unrecognized_short_f_is_publish() {
+    run_case 'sort -F /tmp/x # lint-allow-shared-tmp: x
+grep -e pat -F /tmp/x # lint-allow-shared-tmp: x
+xargs grep -F /tmp/x # lint-allow-shared-tmp: x
+pgrep -F /tmp/x # lint-allow-shared-tmp: x'
+    assert_equals "1" "$RC" "an -F the gate cannot tie to grep still fails (#1438)"
+    assert_contains "$OUT" "4 shared /tmp body recipe(s)" "and each is read as a publish"
 }
 
 test_marker_exempts() {
@@ -578,6 +593,7 @@ run_test test_both_rules_report "publish + scratch -> both reported"
 run_test test_flag_inside_word_passes "flag fused into a word -> not a publish"
 run_test test_grep_fixed_string_passes "grep -F /tmp/x f -> 0, gh -F /tmp/x -> 1"
 run_test test_grep_reading_shared_file_is_scratch "grep -F pat /tmp/x -> 1, as scratch"
+run_test test_unrecognized_short_f_is_publish "-F of any other command -> 1, as a publish"
 run_test test_marker_exempts "lint-allow-shared-tmp-body -> 0"
 run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
 run_test test_empty_root_fails "0 files -> 1"
