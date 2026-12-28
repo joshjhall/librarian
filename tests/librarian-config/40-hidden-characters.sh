@@ -1,0 +1,86 @@
+# shellcheck shell=bash
+# Control and invisible characters in values (#1829). Sourced by tests/validate-librarian-config.sh.
+
+# octal CODEPOINT — sets C to its UTF-8 bytes, as `printf %b` escapes.
+octal() {
+    local n=$(($1))
+    if [ "$n" -lt 2048 ]; then
+        set -- $((192 + n / 64))
+    elif [ "$n" -lt 65536 ]; then
+        set -- $((224 + n / 4096)) $((128 + n / 64 % 64))
+    else
+        set -- $((240 + n / 262144)) $((128 + n / 4096 % 64)) $((128 + n / 64 % 64))
+    fi
+    C="$(command printf '\\0%o' "$@" $((128 + n % 64)))"
+}
+
+# Both ends of every refused range, and the nearest characters that are allowed.
+# test_hidden_set_matches_python covers the characters between them.
+test_hidden_characters() {
+    local c C
+    fresh
+    octal 0xE0041
+    assert_equals '\0363\0240\0201\0201' "$C" "the encoder is right"
+    for c in 0x80 0x9F 0xAD 0x61C 0x180E 0x200B 0x200F 0x2028 0x202E 0x2060 0x2064 \
+        0x2066 0x206F 0xFEFF 0xFFF9 0xFFFB 0x1BCA0 0x1BCA3 0x1D173 0x1D17A 0xE0000 0xE007F; do
+        octal "$c"
+        bad "hidden character $c" "control or invisible character" "[golem]\nmodel = \"a${C}b\"\n"
+    done
+    # The last three are Cf, but they draw or arrange text.
+    for c in 0xA0 0xAC 0xAE 0x61B 0x61D 0x180D 0x180F 0x200A 0x2010 0x2027 0x202F 0x205F \
+        0x2065 0x2070 0xFEFE 0xFF00 0xFFF8 0xFFFC 0x1BC9F 0x1BCA4 0x1D172 0x1D17B \
+        0xDFFFF 0xE0080 0xE0100 0x600 0x110BD 0x13430; do
+        octal "$c"
+        toml "$REPO" "[golem]\nmodel = \"a${C}b\"\n"
+        expect "allowed character $c" 0 "$(command printf 'a%bb' "$C")" get golem.model
+    done
+}
+
+# HIDDEN against python's CONTROL_RE over every code point from U+0080 up: bash
+# spells each byte, so a set changed in one runtime only must fail here.
+test_hidden_set_matches_python() {
+    local src line pat hit refused=0 missed="" extra=""
+    case "$RUNTIMES" in
+        *python*) ;;
+        *)
+            skip_test "python3 >= 3.11 is not available"
+            return
+            ;;
+    esac
+    src="$(command sed -n '/^C1=/,/^)/p' "$LOADER")"
+    assert_contains "$src" "HIDDEN=(" "the set was found in the script"
+    # shellcheck disable=SC2034  # the evaluated source sets and reads them
+    local C1 CONT HIDDEN LC_ALL=C
+    eval "$src"
+    # "R <char>" for each refused character, then "K <128 characters>" for the rest.
+    python3 -I -B - "$SCRIPTS/librarian-config.py" >"$WORK/chars" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("lc", sys.argv[1])
+lc = sys.modules["lc"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lc)
+points = [n for n in range(0x80, 0x110000) if not 0xD800 <= n < 0xE000]
+kept = [chr(n) for n in points if not lc.has_control(chr(n))]
+lines = [f"R {chr(n)}" for n in points if lc.has_control(chr(n))]
+lines += ["K " + "".join(kept[i : i + 128]) for i in range(0, len(kept), 128)]
+sys.stdout.buffer.write("".join(f"{line}\n" for line in lines).encode())
+EOF
+    while IFS= read -r line; do
+        hit=0
+        for pat in "${HIDDEN[@]}"; do
+            # shellcheck disable=SC2254  # the pattern is a glob
+            case "$line" in *$pat*)
+                hit=1
+                break
+                ;;
+            esac
+        done
+        case "$hit:$line" in
+            1:R*) refused=$((refused + 1)) ;;
+            0:R*) missed="$missed $(command printf '%s' "${line#R }" | command od -An -to1)" ;;
+            1:K*) extra="$extra $pat" ;;
+        esac
+    done <"$WORK/chars"
+    assert_equals "" "$missed" "bash refuses each character python refuses"
+    assert_equals "" "$(command printf '%s' "$extra" | command od -An -to1)" "bash refuses no other character"
+    assert_true "[ $refused -gt 150 ]" "the comparison was not empty: $refused"
+}
