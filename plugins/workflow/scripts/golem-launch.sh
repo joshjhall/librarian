@@ -735,7 +735,9 @@ require_relative_worktree_dir() {
 # finished, because worktree-new.sh exits 1 then, so a repeated paste is safe. The
 # guard tests the marker worktree-new.sh writes last, not `.git`, which exists as
 # soon as setup starts. In a leftover plain directory git answers with the main
-# checkout's git dir, which never has one. The subshell `cd` makes it work from any cwd, and the
+# checkout's git dir, which never has one. It unsets git's own variables first: an
+# exported GIT_DIR beats `-C` and could answer with another, finished worktree. The
+# subshell `cd` makes it work from any cwd, and the
 # GOLEM_* values that place and fill the worktree are written into the line: the
 # pasting shell may lack an override this one has, and the launch line's `-c` is
 # already fixed to this one's.
@@ -746,7 +748,7 @@ worktree_line() {
         vars="$vars$var=$(_sh_quote "${!var}") "
     done
     # shellcheck disable=SC2016  # the $( ) is for the pasting shell to run
-    command printf '[ -e "$(git -C %s rev-parse --absolute-git-dir 2>/dev/null)/golem-ready" ] || (cd %s && %s%s %s)' \
+    command printf '[ -e "$(unset $(git rev-parse --local-env-vars) && git -C %s rev-parse --absolute-git-dir 2>/dev/null)/golem-ready" ] || (cd %s && %s%s %s)' \
         "$(_sh_quote "$root/$GOLEM_WORKTREE_DIR/issue-$n")" "$(_sh_quote "$root")" \
         "$vars" "$(_sh_quote "$SCRIPT_DIR/worktree-new.sh")" "$n"
 }

@@ -125,7 +125,9 @@ test_session_real_tmux_owned_legacy_is_recognised_and_killed() {
         "session 7 resolves to this worktree's own legacy session"
     _rt_launch_real "$sb" 7 "$srv"
     assert_exit 2 "$RUN_RC" "a second launch beside the live legacy golem is refused"
-    assert_contains "$RUN_OUT" "legacy tmux session golem-7" "the refusal names the legacy session"
+    assert_contains "$RUN_OUT" "legacy tmux session golem-7 (#1357); attach to it with golem-attach.sh 7, or let it finish" \
+        "the refusal names the legacy session and how to reach it"
+    assert_no_lossy_advice "$RUN_OUT" "a legacy session"
     assert_true "! _sn_alive '$srv' '$(sb_session "$sb" 7)'" "the refused launch started no scoped session"
     _sn_rm "$sb" "$srv" 7
     assert_exit 0 "$RUN_RC" "worktree-rm exits 0"

@@ -42,7 +42,7 @@ assert_unfinished() {
     new_36 "$1" .none
     assert_exit 1 "$RUN_RC" "a retry after $2 is refused"
     assert_contains "$RUN_OUT" ".worktrees/issue-36 already exists" "and names the worktree"
-    assert_contains "$RUN_OUT" "no setup-finished marker" "and says it is unfinished"
+    assert_contains "$RUN_OUT" "not marked as finished" "and says it is unfinished"
     assert_no_lossy_advice "$RUN_OUT" "a retry after $2"
     assert_true "[ ! -e '$marker' ]" "and still leaves no marker"
 }
@@ -169,85 +169,46 @@ test_worktree_new_names_the_worktree_through_a_symlink() {
     assert_contains "$RUN_OUT" ".worktrees/issue-36 already exists" "and named"
 }
 
-# start_over <output> — run the start-over command a refusal printed.
-start_over() {
-    local line
-    line="$(command grep -E 'branch -d ' <<<"$1")"
-    assert_contains "$line" "git -C" "control: a start-over command was printed"
-    "$REAL_BASH" -c "$line" >/dev/null 2>&1
+# assert_refusal <sandbox> <what> <state> <label> — a run for issue 36 is refused
+# with the one-line message: what exists, its state, nothing changed, check it first.
+# It names no command, so nothing in it can be pasted to lose work.
+assert_refusal() {
+    local before
+    before="$(snapshot_repo "$1")"
+    new_36 "$1" .none
+    assert_exit 1 "$RUN_RC" "$4: refused"
+    assert_equals "worktree-new: $2$3. Nothing was changed. Check it for uncommitted or unpushed work before removing it." \
+        "$RUN_OUT" "$4: the message"
+    assert_no_lossy_advice "$RUN_OUT" "$4"
+    assert_equals "$before" "$(snapshot_repo "$1")" "$4: nothing was changed"
 }
 
-# The advice is EXECUTED: an operator who runs every command printed for a worktree
-# that holds work must still have that work (#1356).
-test_worktree_new_advice_cannot_lose_commits() {
-    local sb wt tip
+test_worktree_new_refusal_messages() {
+    local sb wt at branch="branch feature/issue-36 already exists"
+    local unmarked="it is not marked as finished: its setup did not complete, or an older version made it"
+    local missing="its directory is missing or unreadable, so whether its setup finished is unknown"
     new_sandbox sb
+    sb="$(cd "$sb" && pwd -P)" # as git prints it
     wt="$sb/.worktrees/issue-36"
+    at="worktree .worktrees/issue-36 already exists at $wt "
     new_36 "$sb" .none
-    command rm -f "$(marker_36 "$sb")" # as made before the marker existed
-    command git -C "$wt" -c commit.gpgsign=false commit -q --allow-empty -m work
-    tip="$(command git -C "$wt" rev-parse HEAD)"
+    assert_exit 0 "$RUN_RC" "control: the first run succeeds"
 
-    new_36 "$sb" .none
-    assert_exit 1 "$RUN_RC" "an unmarked worktree is refused"
-    assert_contains "$RUN_OUT" "made by an older version and may be fine" "it may be a good one"
-    assert_contains "$RUN_OUT" "launch 36" "and the message says how to start it"
-    assert_no_lossy_advice "$RUN_OUT" "an unmarked worktree"
+    assert_refusal "$sb" "$at" "(its setup finished)" "a finished worktree"
+    command rm -f "$(marker_36 "$sb")"
+    assert_refusal "$sb" "$at" "($unmarked)" "an unmarked worktree"
+    command git -C "$wt" checkout -q --detach
+    assert_refusal "$sb" "$at" "($unmarked)" "a detached worktree"
+    command git -C "$wt" checkout -q feature/issue-36
+    command mv "$wt" "$sb/moved"
+    assert_refusal "$sb" "$at" "($missing)" "a missing directory"
+    command mv "$sb/moved" "$wt"
 
-    command touch "$wt/uncommitted"
-    start_over "$RUN_OUT"
-    assert_file_exists "$wt/uncommitted" "starting over keeps uncommitted work"
-    command rm -f "$wt/uncommitted"
-    start_over "$RUN_OUT"
-    assert_equals "$tip" "$(command git -C "$sb" rev-parse feature/issue-36 2>/dev/null)" \
-        "starting over keeps an unmerged commit on its branch"
-
-    # Now only the branch is left.
-    new_36 "$sb" .none
-    assert_exit 1 "$RUN_RC" "a leftover branch is refused"
-    assert_contains "$RUN_OUT" "branch feature/issue-36 already exists and may hold work" "and named"
-    assert_no_lossy_advice "$RUN_OUT" "a leftover branch"
-    start_over "$RUN_OUT"
-    assert_equals "$tip" "$(command git -C "$sb" rev-parse feature/issue-36 2>/dev/null)" \
-        "and starting over keeps its commit"
-
-    # Checked out somewhere else: that worktree is named.
+    command git -C "$sb" worktree remove "$wt"
+    assert_refusal "$sb" "$branch, in no worktree" "" "a leftover branch"
     command git -C "$sb" worktree add -q "$sb/other place" feature/issue-36 2>/dev/null
-    new_36 "$sb" .none
-    assert_contains "$RUN_OUT" "checked out in $sb/other place" "a branch in use names its worktree"
-    assert_no_lossy_advice "$RUN_OUT" "a branch in use"
-    assert_not_contains "$RUN_OUT" "launch 36" "and is not offered for launch"
-
-    # In the main checkout there is no worktree to remove.
+    assert_refusal "$sb" "$branch, checked out at $sb/other place " "($unmarked)" "a branch in another worktree"
     command git -C "$sb" worktree remove "$sb/other place"
     command git -C "$sb" checkout -q feature/issue-36
-    new_36 "$sb" .none
-    assert_contains "$RUN_OUT" "checked out in $sb" "so does one in the main checkout"
-    assert_not_contains "$RUN_OUT" "worktree remove" "which is never offered for removal"
-}
-
-# Commits on a detached HEAD are reachable only from the worktree, so `git worktree
-# remove` would lose them without complaint.
-test_worktree_new_detached_worktree_gets_no_removal_advice() {
-    local sb
-    new_sandbox sb
-    new_36 "$sb" .none
-    command git -C "$sb/.worktrees/issue-36" checkout -q --detach
-    new_36 "$sb" .none
-    assert_exit 1 "$RUN_RC" "a detached worktree is refused"
-    assert_contains "$RUN_OUT" "log --oneline $(command git -C "$sb" rev-parse HEAD)" \
-        "the check names its commit"
-    assert_not_contains "$RUN_OUT" "worktree remove" "and no removal is suggested"
-    assert_no_lossy_advice "$RUN_OUT" "a detached worktree"
-}
-
-# With nothing to lose, the advice does clear the way.
-test_worktree_new_advice_clears_an_empty_worktree() {
-    local sb
-    new_sandbox sb
-    fail_36 "$sb" copy
-    new_36 "$sb" .none
-    start_over "$RUN_OUT"
-    new_36 "$sb" .none
-    assert_exit 0 "$RUN_RC" "setup succeeds after starting over"
+    assert_refusal "$sb" "$branch, checked out at $sb " "(it is the main checkout)" "a branch in the main checkout"
 }

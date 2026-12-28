@@ -130,7 +130,7 @@ test_runbook_paste_stops_without_a_worktree() {
     assert_true "[ -e '$sb/.worktrees/issue-77/.git' ]" "control: it failed after the add"
     paste_lines "$sb" "$LANE_LINES"
     assert_true "[ '$RUN_RC' -ne 0 ]" "a half-finished setup fails the second paste too"
-    assert_contains "$RUN_OUT" "no setup-finished marker" "and the message says why"
+    assert_contains "$RUN_OUT" "not marked as finished" "and the message says why"
     assert_no_lossy_advice "$RUN_OUT" "a half-finished setup"
 
     # A leftover directory that is not a worktree.
@@ -148,7 +148,7 @@ test_runbook_paste_stops_without_a_worktree() {
 }
 
 # A finished worktree from before the marker existed: the paste stops, says it may be
-# fine, and touches nothing (#1356).
+# an older one, and touches nothing (#1356).
 test_runbook_paste_keeps_a_pre_marker_worktree() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
@@ -168,11 +168,45 @@ test_runbook_paste_keeps_a_pre_marker_worktree() {
 
     paste_lines "$sb" "$LANE_LINES"
     assert_exit 1 "$RUN_RC" "the paste stops"
-    assert_contains "$RUN_OUT" "may be fine" "and says the worktree may be fine"
-    assert_contains "$RUN_OUT" "launch 77" "and how to start it"
+    assert_contains "$RUN_OUT" "or an older version made it" "and says the worktree may be an older one"
     assert_no_lossy_advice "$RUN_OUT" "a pre-marker worktree"
     assert_equals "$tip" "$(command git -C "$wt" rev-parse HEAD)" "the worktree and its commit are kept"
     assert_true "[ ! -e '$sb/tmux-args.log' ]" "tmux was never reached"
+}
+
+# GIT_DIR beats `git -C`, so one exported at another FINISHED worktree would answer
+# for this lane's unfinished one and let tmux open in it (#1356). (A missing
+# directory is no test of this: `-C` itself fails there.)
+test_runbook_paste_ignores_an_exported_git_dir() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb ready own
+    new_sandbox sb
+    plant_tracks "$sb"
+    plant_tmux_stub "$sb"
+    run_in "$sb" "$WT_NEW" 36
+    ready="$(command git -C "$sb/.worktrees/issue-36" rev-parse --absolute-git-dir)"
+    assert_file_exists "$ready/golem-ready" "control: the other worktree is finished"
+    GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
+
+    run_in "$sb" "$WT_NEW" 77
+    own="$(command git -C "$sb/.worktrees/issue-77" rev-parse --absolute-git-dir)"
+    command mv "$own/golem-ready" "$own/not-ready"
+    paste_lines "$sb" "export GIT_DIR='$ready'
+$LANE_LINES"
+    assert_exit 1 "$RUN_RC" "an unfinished worktree stops the paste"
+    assert_contains "$RUN_OUT" "issue-77 already exists" "and is the one named"
+    assert_true "[ ! -e '$sb/tmux-args.log' ]" "tmux was never reached"
+
+    command mv "$own/not-ready" "$own/golem-ready"
+    paste_lines "$sb" "export GIT_DIR='$sb/no-such-dir'
+$LANE_LINES
+[ \"\$GIT_DIR\" = '$sb/no-such-dir' ]"
+    assert_exit 0 "$RUN_RC" "the operator's own GIT_DIR is left as it was"
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" \
+        "-c $sb/.worktrees/issue-77" "and a finished worktree launches whatever it says"
 }
 
 # Two worktree dirs that cannot work (#1356). Behind a symlink the trust guard (#21)
