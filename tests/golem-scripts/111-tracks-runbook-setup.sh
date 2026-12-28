@@ -126,11 +126,13 @@ test_runbook_paste_stops_without_a_worktree() {
     command mkdir "$sb/not-a-file"
     GOLEM_BASE_REF=HEAD GOLEM_WORKTREE_LOCAL_FILES=not-a-file render_lane_77 "$sb"
     paste_lines "$sb" "$LANE_LINES"
-    assert_contains "$RUN_OUT" "setup of .worktrees/issue-77 failed" "control: it failed after the add"
+    assert_true "[ -e '$sb/.worktrees/issue-77/.git' ]" "control: it failed after the add"
     paste_lines "$sb" "$LANE_LINES"
     assert_true "[ '$RUN_RC' -ne 0 ]" "a half-finished setup fails the second paste too"
 
     # A leftover directory that is not a worktree.
+    command git -C "$sb" worktree remove --force .worktrees/issue-77
+    command git -C "$sb" branch -q -D feature/issue-77
     command mkdir -p "$sb/.worktrees/issue-77/target"
     command touch "$sb/.worktrees/issue-77/target/leftover"
     GOLEM_BASE_REF=HEAD render_lane_77 "$sb"

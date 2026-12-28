@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # worktree-new.sh — create a push-ready golem worktree for issue N.
-# Exits 1 when the worktree or its branch already exists.
+# Exits 1 when the worktree or its branch already exists. A setup that fails
+# part-way is left as it is: nothing here deletes a worktree or a branch.
 #
 # Replaces the containers `worktree-new` just recipe so the golem/worktree
 # flow runs WITHOUT `just`, on host / bare Linux / inside a devcontainer.
@@ -123,49 +124,10 @@ case "$GOLEM_BASE_REF" in
         ;;
 esac
 
-# The check above compares path strings, so a trailing slash or a symlink in
-# GOLEM_WORKTREE_DIR hides an existing worktree from it. The undo below would
-# delete that worktree, so ask the filesystem too.
-if [ -e "$wt/.git" ]; then
-    command echo "worktree-new: $wt is already a checkout — remove it first (worktree-rm.sh $N)" >&2
-    exit 1
-fi
-
-# The branch is created on its own first: only one run can create it, so a
-# checkout of it at $wt is this run's to undo.
 # `--` (#1363): the same config value as the fetch above. Without it a
 # slash-less dash-led ref (`-f`, `--orphan`) skips the fetch arm and parses as
 # a SWITCH here, silently forking from HEAD at exit 0.
-command git branch -- "$br" "$GOLEM_BASE_REF"
-
-# A step below that fails (a post-checkout hook, a local file that cannot be
-# copied) would leave a worktree that looks ready but is not, and a repeated
-# runbook paste would launch into it (#1356). So undo both; they are seconds old
-# and hold only the base ref. `worktree add` also fails on a leftover plain
-# directory, or on a checkout another run added since the test above. Neither has
-# $br checked out, and neither is ours to remove.
-undo_partial_worktree() {
-    local rc=$? undone=true
-    trap - EXIT
-    command echo "worktree-new: setup of $wt failed (rc $rc); removing it" >&2
-    if [ -e "$wt/.git" ]; then
-        if [ "$(command git -C "$wt" symbolic-ref -q HEAD)" = "refs/heads/$br" ]; then
-            command git worktree remove --force "$wt" >&2 || undone=false
-        else
-            command echo "worktree-new: WARNING: $wt does not have $br checked out; leaving it alone." \
-                "Inspect it before retrying: a repeated runbook paste would launch into it as it is" >&2
-        fi
-    fi
-    command git branch -D "$br" >&2 || undone=false
-    if [ "$undone" = false ]; then
-        command echo "worktree-new: WARNING: could not undo it all — run worktree-rm.sh $N before retrying" \
-            "(a repeated runbook paste would launch into the unfinished worktree)" >&2
-    fi
-    exit "$rc"
-}
-trap undo_partial_worktree EXIT
-
-command git worktree add "$wt" "$br"
+command git worktree add "$wt" -b "$br" -- "$GOLEM_BASE_REF"
 
 # Populate submodules the worktree's checkout references (e.g. a `containers`
 # submodule whose bin/fix-*.sh the root lefthook pre-commit hook calls). Plain
@@ -606,7 +568,13 @@ if [ -x "$SCRIPT_DIR/seed-worktree-trust.sh" ]; then
     "$SCRIPT_DIR/seed-worktree-trust.sh" "$root/$wt"
 fi
 
-trap - EXIT
+# LAST setup step (#1356): the runbook's worktree step skips a worktree only when
+# this marker exists, so one that failed, was killed or is still being set up is
+# never launched into. It lives in the worktree's own git dir, where it cannot be
+# committed and goes away with the worktree.
+wt_git_dir="$(command git -C "$wt" rev-parse --absolute-git-dir)"
+: >"$wt_git_dir/golem-ready"
+
 command echo ""
 command echo "Worktree ready: $wt (branch $br)"
 command echo "Launch a golem there with:"

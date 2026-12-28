@@ -718,10 +718,11 @@ launch_line() {
 }
 
 # worktree_line <N> — print the pasteable command that creates golem N's worktree
-# (#1356), the step `launch` refuses to run without. Skipped when the worktree
-# exists, because worktree-new.sh exits 1 then, so a repeated paste is safe. The
-# guard tests `.git`, not the directory: in a leftover plain directory git would
-# act on the main checkout. The subshell `cd` makes it work from any cwd, and the
+# (#1356), the step `launch` refuses to run without. Skipped when the worktree is
+# finished, because worktree-new.sh exits 1 then, so a repeated paste is safe. The
+# guard tests the marker worktree-new.sh writes last, not `.git`, which exists as
+# soon as setup starts. In a leftover plain directory git answers with the main
+# checkout's git dir, which never has one. The subshell `cd` makes it work from any cwd, and the
 # GOLEM_* values that place and fill the worktree are written into the line: the
 # pasting shell may lack an override this one has, and the launch line's `-c` is
 # already fixed to this one's.
@@ -731,8 +732,9 @@ worktree_line() {
     for var in GOLEM_WORKTREE_DIR GOLEM_BRANCH_PREFIX GOLEM_BASE_REF GOLEM_WORKTREE_LOCAL_FILES; do
         vars="$vars$var=$(_sh_quote "${!var}") "
     done
-    command printf '[ -e %s ] || (cd %s && %s%s %s)' \
-        "$(_sh_quote "$root/$GOLEM_WORKTREE_DIR/issue-$n/.git")" "$(_sh_quote "$root")" \
+    # shellcheck disable=SC2016  # the $( ) is for the pasting shell to run
+    command printf '[ -e "$(git -C %s rev-parse --absolute-git-dir 2>/dev/null)/golem-ready" ] || (cd %s && %s%s %s)' \
+        "$(_sh_quote "$root/$GOLEM_WORKTREE_DIR/issue-$n")" "$(_sh_quote "$root")" \
         "$vars" "$(_sh_quote "$SCRIPT_DIR/worktree-new.sh")" "$n"
 }
 

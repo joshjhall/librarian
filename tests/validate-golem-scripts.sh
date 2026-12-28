@@ -112,7 +112,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     15-plugin-dir-access.sh \
     20-worktree-new.sh \
     21-worktree-new-fetch.sh \
-    22-worktree-new-rollback.sh \
+    22-worktree-new-ready.sh \
     25-worktree-new-cargo.sh \
     26-worktree-uv-venv.sh \
     27-cache-entry.sh \
@@ -295,12 +295,9 @@ run_fragment_test test_worktree_new_duplicate_exits_1 "worktree-new: duplicate w
 run_fragment_test test_worktree_new_existing_branch_exits_1 "worktree-new: lingering branch exits 1"
 run_fragment_test test_worktree_new_no_hardcoded_usr_bin "worktree-new: no hardcoded /usr/bin/* tool paths (#228)"
 run_fragment_test test_worktree_new_copies_local_files "worktree-new: copies GOLEM_WORKTREE_LOCAL_FILES into the worktree (#228)"
-run_fragment_test test_worktree_new_undoes_a_failed_setup "worktree-new: a setup step that fails leaves no worktree or branch behind (#1356)"
-run_fragment_test test_worktree_new_undo_keeps_a_foreign_directory "worktree-new: undoing a failed add keeps a directory it did not create (#1356)"
-run_fragment_test test_worktree_new_undo_keeps_an_existing_worktree "worktree-new: an existing worktree on another branch is refused, never undone (#1356)"
-run_fragment_test test_worktree_new_lost_race_keeps_the_other_branch "worktree-new: a run that loses the branch race keeps the other run's branch (#1356)"
-run_fragment_test test_worktree_new_lost_race_keeps_the_other_worktree "worktree-new: a run that loses the race for the path keeps the other run's worktree (#1356)"
-run_fragment_test test_worktree_new_reports_an_unfinished_undo "worktree-new: an undo that cannot finish is reported, with the step's own exit code (#1356)"
+run_fragment_test test_worktree_new_marks_a_finished_setup "worktree-new: a finished setup leaves the ready marker in the worktree's git dir (#1356)"
+run_fragment_test test_worktree_new_unfinished_setup_has_no_marker "worktree-new: a setup that fails or is killed leaves no marker, and a retry is refused (#1356)"
+run_fragment_test test_worktree_new_never_deletes "worktree-new: contains no git command that deletes a worktree or branch (#1356)"
 run_fragment_test test_worktree_new_inits_submodules "worktree-new: populates submodules in the fresh worktree (#325)"
 run_fragment_test test_worktree_new_from_submodule_placement "worktree-new: from inside a submodule lands the worktree at <super>/.worktrees (#338, #324)"
 run_fragment_test test_worktree_new_scrubs_tainted_git_env_for_mutations "worktree-new: scrubs a tainted GIT_DIR so the branch ref lands in the right repo (#328)"

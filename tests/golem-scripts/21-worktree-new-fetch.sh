@@ -287,10 +287,10 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
 # as an option — `--upload-pack=` is exactly that shape. Operator-controlled
 # config, so low severity. Three runs:
 #   - `-evil/main` on the BOUNDED and the UNBOUNDED arm: each fetch records the
-#     remote after `--`, and `git branch -- <br> -evil/main` then refuses it as
-#     not a valid object name, so the run fails and no worktree appears;
+#     remote after `--`, and `worktree add -- -evil/main` then refuses it as an
+#     invalid reference, so the run fails and no worktree appears;
 #   - slash-less `-f`, which skips the fetch arm entirely: without `--` on
-#     the branch creation it parses as --force and forks from HEAD at exit 0.
+#     `worktree add` it parsed as --force and forked from HEAD at exit 0.
 test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
     local sb
     new_sandbox sb
@@ -304,8 +304,8 @@ test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
     assert_true "[ $RUN_RC -ne 0 ]" "bounded arm: a dash-led base ref fails the run"
     assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
         "bounded arm: no worktree is forked from a dash-led base ref"
-    assert_contains "$RUN_OUT" "valid object name: '-evil/main'" \
-        "bounded arm: the failure is git branch refusing the ref after --"
+    assert_contains "$RUN_OUT" "invalid reference: -evil/main" \
+        "bounded arm: the failure is worktree add refusing the ref after --"
 
     new_sandbox sb
     _fetch_set_remote "$sb"
@@ -319,15 +319,15 @@ test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
     assert_true "[ $RUN_RC -ne 0 ]" "unbounded arm: a dash-led base ref fails the run"
     assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
         "unbounded arm: no worktree is forked from a dash-led base ref"
-    assert_contains "$RUN_OUT" "valid object name: '-evil/main'" \
-        "unbounded arm: the failure is git branch refusing the ref after --"
+    assert_contains "$RUN_OUT" "invalid reference: -evil/main" \
+        "unbounded arm: the failure is worktree add refusing the ref after --"
 
     new_sandbox sb
     _fetch_set_remote "$sb"
     _fetch_run "$sb" 99 5 "" "-f"
     assert_true "[ $RUN_RC -ne 0 ]" "a slash-less dash-led base ref (-f) fails the run"
     assert_true "[ ! -d \"$sb/.worktrees/issue-99\" ]" \
-        "-f is never read as --force (no worktree forked from HEAD)"
-    assert_contains "$RUN_OUT" "valid object name: '-f'" \
-        "git branch received -f as a REF operand, after --"
+        "-f is never read as worktree add's --force (no worktree forked from HEAD)"
+    assert_contains "$RUN_OUT" "invalid reference: -f" \
+        "worktree add received -f as a REF operand, after --"
 }
