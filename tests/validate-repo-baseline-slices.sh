@@ -529,10 +529,12 @@ test_python_slice_table_pins() {
     local req="$WORKDIR/req.txt" pytest_pin
     fence_after_label uv.toml "$slice" >"$uv_block"
     fence_after_label tests/requirements.txt "$slice" >"$req"
-    pytest_pin="$(command cat "$req")"
-    pytest_pin="${pytest_pin#pytest==}"
+    pytest_pin="$(command sed -n 's/^pytest==//p' "$req")"
     # Non-empty first: two vanished values compare equal, which is not agreement.
     assert_not_empty "$pytest_pin" "python.md's tests/requirements.txt block yields a pytest pin"
+    # Without the floor, a scanner may report the oldest pygments pytest allows (#1261).
+    assert_contains "$(command cat "$req")" "pygments>=2.20.0" \
+        "python.md's tests/requirements.txt block floors pygments"
     assert_not_empty "$(required_pin "$uv_block")" "python.md's uv.toml block yields a uv pin"
     assert_not_empty "$(table_pin ruff "$slice")" "The Tools & versions table has a ruff pin"
     assert_not_empty "$(table_pin uv "$slice")" "The Tools & versions table has a uv pin"

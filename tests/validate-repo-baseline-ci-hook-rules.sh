@@ -331,6 +331,70 @@ for how in '"a|b"' "'a|b'" '$(ls a | grep b)' '`ls a; ls b`' '$(ls a | grep -E "
     hook taplo "s/fmt/fmt -o $how --check/"
 done
 
+# Nor does a quoted parenthesis, or a quoted argument with a space (#1768). Each form
+# is scanned with --check, then as a real rewrite.
+n=0
+for how in '$(ls a | grep "(x)")' "\$(ls a | grep '(x)')" '$(ls a | grep "(x y)")' '"a b|c"' '"a \\"b | c"' "'a | b'" '"$(ls a | grep "(a|b)")"' \
+    '"a \\"b|c"' 'a\\;b' '> "a b"' '$(ls a 2>err | grep b)' \
+    '2>\&1' ">'x;y'" '$(ls "x y" 2>err; ls)' '`ls a 2>err; ls`'; do
+    n=$((n + 1))
+    fixture "scope-quoted-argument-$n" ""
+    hook taplo '/stage_fixed/d'
+    hook taplo "s/fmt/fmt -o $how --check/"
+    fixture "scope-rewrite-beside-a-quoted-argument-$n" "$SCOPE"
+    hook taplo '/stage_fixed/d'
+    hook taplo "s/fmt/fmt -o $how/"
+done
+
+fixture scope-quoted-argument-in-a-quoted-command ""
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: sh -c 'set -e; taplo fmt -o \"a b|c\" --check {staged_files}'/"
+
+# In a double-quoted command the inner quotes are escaped.
+fixture scope-escaped-argument-in-a-quoted-command ""
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: .*/      run: sh -c "set -e; taplo fmt -o \\"a b|c\\" --check {staged_files}"/'
+
+fixture scope-rewrite-beside-an-escaped-argument "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: .*/      run: sh -c "set -e; taplo fmt -o \\"a b|c\\" {staged_files}"/'
+
+# In a single-quoted command a backslash is literal, so the inner quotes stay parted.
+fixture scope-literal-backslash-in-a-quoted-command "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: sh -c 'set -e; taplo fmt -o \\\\\"a b|c\\\\\" --check {staged_files}'/"
+
+# An escaped quote outside quotes opens none, so it cannot join two commands.
+fixture scope-check-after-an-escaped-quote "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t' {staged_files}; ls 'x' --check/"
+
+fixture scope-escaped-quote-before-a-quoted-separator ""
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t a|b' --check {staged_files}/"
+
+fixture scope-check-between-two-escaped-quotes "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: .*/      run: taplo fmt -o \\"a {staged_files}; ls \\"x --check/'
+
+# Nor can a redirect sign in a quoted text.
+fixture scope-check-after-a-quoted-redirect-sign "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o \">x\" {staged_files}; ls \"a b\" --check/"
+
+# A --check on the command next to it does not excuse the rewrite, on either side.
+fixture scope-check-after-a-quoted-argument "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o 'a b|c' {staged_files}; ls --check/"
+
+fixture scope-check-before-a-quoted-argument "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: ls 'a b|c' --check; taplo fmt {staged_files}/"
+
+fixture scope-rewrite-split-by-a-quoted-word "$SCOPE"
+hook shfmt '/stage_fixed/d'
+hook shfmt "s/^      run: .*/      run: sh -c 'set -e; shfmt -x \"a;b\" -w {staged_files} | cat'/"
+
 fixture scope-rewrite-beside-a-quoted-paren "$SCOPE"
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt $(ls a | grep -E "(a|b)")/'

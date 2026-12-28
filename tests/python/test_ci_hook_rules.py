@@ -152,6 +152,29 @@ def test_a_formatter_in_check_mode_changes_nothing(flag, fires):
         ("shfmt -w $(ls a | grep -E '(a|b)') --check {staged_files}", False),
         ("shfmt -w $(ls a | grep -E '(a|b)') {staged_files}", True),
         ("x=$(shfmt -w {staged_files}) --check", True),
+        ("shfmt -w $(ls a | grep '(x)') --check {staged_files}", False),
+        ('shfmt -w $(ls a | grep "(x)") --check {staged_files}', False),
+        ("shfmt -w $(ls a | grep '(x)') {staged_files}", True),
+        ("shfmt -w $(ls a | grep '(x y)') --check {staged_files}", False),
+        ("shfmt -w -x 'a b|c' --check {staged_files}", False),
+        ('shfmt -w -x "a | b" --check {staged_files}', False),
+        ('shfmt -w -x "a \\"b | c" --check {staged_files}', False),
+        ("shfmt -w -x 'a b|c' {staged_files}", True),
+        ("shfmt -w -x 'a b|c' {staged_files}; ls --check", True),
+        ("ls 'a b|c' --check; shfmt -w {staged_files}", True),
+        ('shfmt -w "$(ls a | grep "b")" --check {staged_files}', False),
+        ('shfmt -w "$(ls a | grep "(a|b)")" --check {staged_files}', False),
+        ("sh -c 'set -e; shfmt -w -x \"a b|c\" --check {staged_files}'", False),
+        ("sh -c 'set -e; shfmt -w -x \"a b|c\" {staged_files}'", True),
+        ("sh -c 'set -e; shfmt -x \"a;b\" -w {staged_files} | cat'", True),
+        (r'sh -c "set -e; shfmt -w -x \"a b|c\" --check {staged_files}"', False),
+        (r'sh -c "set -e; shfmt -w -x \"a b|c\" {staged_files}"', True),
+        (r'sh -c "set -e; shfmt -w -x \"a b|c\" {staged_files}; ls --check"', True),
+        (r"""sh -c 'set -e; shfmt -w -x \"a b|c\" --check {staged_files}'""", True),
+        (r"shfmt -w -x 'don'\''t' {staged_files}; ls 'x' --check", True),
+        (r"shfmt -w -x 'don'\''t a|b' --check {staged_files}", False),
+        (r"shfmt -w -x \'a {staged_files}; ls 'x' --check", True),
+        (r"shfmt -w -x \"a {staged_files}; ls \"x --check", True),
         ("shfmt -d {staged_files} || echo 'no; run shfmt -w'", False),
     ],
 )
@@ -159,6 +182,47 @@ def test_a_check_excuses_only_its_own_command(run, fires):
     text = HOOK.replace("      stage_fixed: true\n", "")
     text = text.replace("shfmt -w {staged_files}", run)
     assert ["stage_fixed" in row[2] for row in scan_hook(text)] == [True] * fires
+
+
+# Each argument is one the shell reads as a single piece, whatever it holds.
+ARGUMENTS = [
+    "",
+    "'a b'",
+    '"a|b"',
+    "'a b|c'",
+    '"a (b) c"',
+    r"'don'\''t'",
+    r"\'a",
+    r"\"a",
+    r"a\;b",
+    r'"a \"b|c"',
+    '">x"',
+    "'a > b; c'",
+    "2>&1",
+    ">out",
+    '> "a b"',
+    ">'x;y'",
+    "$(ls a | grep b)",
+    "$(ls a 2>/dev/null | grep b)",
+    '$(ls "x y" 2>/dev/null; ls)',
+    "`ls a 2>/dev/null; ls`",
+]
+
+
+@pytest.mark.parametrize("other", ARGUMENTS)
+@pytest.mark.parametrize("own", ARGUMENTS)
+def test_no_argument_moves_a_check_to_another_command(own, other):
+    def rewrites(line: str) -> bool:
+        parts = [p for p in rules.commands(line, "shfmt -w") if "shfmt -w" in p]
+        assert parts, line
+        return not all("--check" in p for p in parts)
+
+    for mine, beside in (("", ""), ("", " --check"), (" --check", "")):
+        write, read = f"shfmt -w {own} f{mine}", f"ls {other}{beside}"
+        assert rewrites(f"{write}; {read}") is not bool(mine)
+        assert rewrites(f"{read} && {write}") is not bool(mine)
+        if "'" not in own + other:
+            assert rewrites(f"sh -c 'set -e; {write}; {read}'") is not bool(mine)
 
 
 @pytest.mark.parametrize(

@@ -112,6 +112,12 @@ _SCRIPT = re.compile(
 )
 _SUBSTITUTION = re.compile("[$][(][^()]*[)]|`[^`]*`")
 _WORD = re.compile(""""[^" ]*[;&|][^" ]*"|'[^' ]*[;&|][^' ]*'""")
+# What the shell reads as one piece, left to right: an escaped character, a redirect,
+# a quoted text. In one pattern, so none can cut into another. Comments are gone.
+_PIECE = re.compile(
+    r"""\\.|[0-9&]?>(&[0-9]| *(\\.|"([^"\\]|\\.)*"|'[^']*'|[^ ;&|()`"'\\])+)"""
+    r"""|"([^"\\]|\\.)*"|'[^']*'"""
+)
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
 # Characters read of a hook setting, which some patterns search from each position.
@@ -169,15 +175,39 @@ def invokes(line: str, pattern: str) -> bool:
     return bool(re.search(f"(^|[ ;&|({{])({pattern})([@ ;&|)]|$)", line))
 
 
-def commands(line: str) -> list[str]:
+def unquoted(line: str, fix: str) -> str:
+    """LINE with no redirect, and each quoted text that holds a separator or a
+    parenthesis made one word. One that runs a rewrite FIX is a command
+    (`sh -c 'set -e; ...'`): it stays."""
+
+    def word(m: re.Match[str]) -> str:
+        mark, text = m.group(0)[0], m.group(0)[1:-1]
+        if mark not in "\\\"'":  # a redirect
+            return ""
+        if mark == "\\":  # an escaped separator parts nothing
+            return re.sub(r"\\[;&|()]", "x", m.group(0))
+        if not re.search("[;&|()]", text):
+            return m.group(0)
+        if mark == '"':  # the inner shell reads each escaped quote as a plain one
+            text = text.replace('\\"', '"')
+        if not any(re.search(fix, part) for part in commands(text, fix)):
+            return "x"
+        return mark + unquoted(text, fix) + mark
+
+    return _PIECE.sub(word, line)
+
+
+def commands(line: str, fix: str) -> list[str]:
     """The commands of LINE, with no message or redirect. A separator in a quoted
-    word parts nothing. A quoted text with a space may be a command, so it stays, and a
-    `$(...)` moves to the end as commands of its own."""
-    line = _REDIRECT.sub("", PRINTS.sub(" ", line))
-    line = _WORD.sub("x", line)  # first, so a quoted paren cannot hide a `$(...)`
+    argument parts nothing, and a `$(...)` moves to the end as commands of its own."""
+    line = PRINTS.sub(" ", line)
+    # Before the substitutions, so a quoted paren cannot hide a `$(...)`. The words
+    # with no space go first: they may sit in a `$(...)` that is itself quoted. An
+    # escaped quote is hidden from that step, since it neither opens nor ends a word.
+    line = _WORD.sub("x", line.replace('\\"', "\1").replace("\\'", "\2"))
+    line = unquoted(line.replace("\1", '\\"').replace("\2", "\\'"), fix)
     while m := _SUBSTITUTION.search(line):
         line = f"{line[: m.start()]}x{line[m.end() :]};{m.group(0)[1:-1]}"
-    line = _WORD.sub("x", line)
     return re.split("[;&|]+", line)
 
 
@@ -230,7 +260,7 @@ def scan_entries(inp: Inputs, emit: Emit) -> None:
             fixes = tool.fix and any(
                 re.search(tool.fix, part) and not _CHECK_ONLY.search(part)
                 for ln in lines
-                for part in commands(ln)
+                for part in commands(ln, tool.fix)
             )
             if fixes and not restage:
                 note(unstaged, tool)

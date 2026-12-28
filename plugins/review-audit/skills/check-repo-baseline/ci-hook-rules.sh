@@ -157,20 +157,48 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
             return 0
         }
         function guards(text) { return unsaid(text) ~ /(^|[^A-Za-z0-9_-])(command +-v|which|type|hash) | (--)?version([ ;&|)>]|$)/ }
+        # LINE with no redirect, and each quoted text that holds a separator or a
+        # parenthesis made one word. One that runs a rewrite RX is a command, and stays.
+        function unquoted(line, rx,    done, mark, text, size, piece) {
+            # Read left to right in one pattern, so that no piece can cut into another: an
+            # escaped character, a redirect, a quoted text. Comments are gone.
+            while (match(line, /\\.|[0-9&]?>(&[0-9]| *(\\.|"([^"\\]|\\.)*"|\047[^\047]*\047|[^ ;&|()`"\047\\])+)|"([^"\\]|\\.)*"|\047[^\047]*\047/)) {
+                size = RLENGTH
+                mark = substr(line, RSTART, 1)
+                text = substr(line, RSTART + 1, size - 2)
+                done = done substr(line, 1, RSTART - 1)
+                piece = substr(line, RSTART, size)
+                # An escaped separator parts nothing.
+                if (mark == "\\") done = done (piece ~ /[;&|()]/ ? "x" : piece)
+                line = substr(line, RSTART + size)
+                if (mark !~ /["\047]/) continue
+                if (text !~ /[;&|()]/) { done = done mark text mark; continue }
+                # The inner shell reads each escaped quote as a plain one.
+                if (mark == "\"") gsub(/\\"/, "\"", text)
+                if (rewrites(text, rx, 1)) done = done mark unquoted(text, rx) mark
+                else done = done "x"
+            }
+            return done line
+        }
         # LINE holds a command that rewrites files: a check beside it does not excuse it.
-        function rewrites(line, rx,    n, i, part) {
+        # With ANY, neither does its own --check.
+        function rewrites(line, rx, any,    n, i, part) {
             line = unsaid(line)
-            gsub(/[0-9&]?>(&[0-9]| *[^ ;&|]+)/, "", line)
-            # Quoted words go first, so a quoted paren cannot hide a $(...).
+            # Quoted text goes first, so a quoted paren cannot hide a $(...). The words with
+            # no space lead: they may sit in a $(...) that is itself quoted. An escaped quote
+            # is hidden from that step, since it neither opens nor ends a word.
+            gsub(/\\"/, "\001", line)
+            gsub(/\\\047/, "\002", line)
             gsub(/"[^" ]*[;&|][^" ]*"|\047[^\047 ]*[;&|][^\047 ]*\047/, "x", line)
+            gsub(/\001/, "\\\"", line)
+            gsub(/\002/, "\\\047", line)
+            line = unquoted(line, rx)
             # A $(...) moves to the end, as commands of its own.
             while (match(line, /[$][(][^()]*[)]|`[^`]*`/))
                 line = substr(line, 1, RSTART - 1) "x" substr(line, RSTART + RLENGTH) ";" substr(line, RSTART + 1, RLENGTH - 2)
-            # A separator in a quoted word parts nothing. With a space, it may be a command.
-            gsub(/"[^" ]*[;&|][^" ]*"|\047[^\047 ]*[;&|][^\047 ]*\047/, "x", line)
             n = split(line, part, /[;&|]+/)
             for (i = 1; i <= n; i++)
-                if (part[i] ~ rx && part[i] !~ /--(check|diff|dry-run)([ =;&|)]|$)/) return 1
+                if (part[i] ~ rx && (any || part[i] !~ /--(check|diff|dry-run)([ =;&|)]|$)/)) return 1
             return 0
         }
         function entry(path) {
@@ -438,8 +466,18 @@ EOT
             }
             return n > 0
         }
-        # The same with groups, each replaced by its own answer, the innermost first.
-        function only_requests(text,    at, size) {
+        # The same with groups, each replaced by its own answer, the innermost first. A
+        # JSON list that names another event asks for none.
+        function only_requests(text,    at, size, done, n, i, name) {
+            while (match(text, /\[[^][]*\]/)) {
+                at = RSTART
+                size = RLENGTH
+                n = split(substr(text, at + 1, size - 2), name, ",")
+                for (i = 1; i <= n; i++) if (name[i] !~ /(pull|merge)_request|merge_group|CI_MERGE_REQUEST_/) break
+                done = done substr(text, 1, at - 1) (n && i > n ? substr(text, at, size) : " other ")
+                text = substr(text, at + size)
+            }
+            text = done text
             while (match(text, /[(][^()]*[)]/)) {
                 at = RSTART
                 size = RLENGTH

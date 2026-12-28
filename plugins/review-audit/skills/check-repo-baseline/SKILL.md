@@ -95,10 +95,14 @@ Silence on these is **not** a pass. Say so in the report when they matter:
 - the tool behind a runner flag the scan does not know to take a value. It knows the
   common ones (`--from`, `--with`, `-p`); after another, a fetched tool may be
   reported as unguarded
+- the inner quotes of a quoted `"$(...)"`. A space and a separator there
+  (`"$(grep "a b|c" f)"`) part a formatter from a `--check` after it, so it may be
+  reported as not re-staged
 - which tool a skip guard probes. A guard may test the runner or a wrapper, so any
   probe on the entry or its stage counts, even one for another tool
-- whether a condition also holds with no pull or merge request, beyond a negation or
-  a comparison with null, false, zero or an empty string, or in the part of a condition
+- whether a condition also holds with no pull or merge request, beyond a negation,
+  a comparison with null, false, zero or an empty string, or a JSON list that names
+  another event, or in the part of a condition
   past its first 2000 characters. Such a job counts as one that always has a base commit
 - a base commit that a GitLab rule sets through its own `variables`, or a job that
   `only: variables` limits to merge requests. Each is reported as having no base on a
