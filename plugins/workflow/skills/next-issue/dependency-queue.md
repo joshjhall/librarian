@@ -1,14 +1,11 @@
 # Next Issue — Blocked-by Exclusion & Dependency Queue
 
-On-demand companion for `next-issue/SKILL.md` and `state-format.md`. Load this
+On-demand companion for `next-issue/SKILL.md` and `selection.md`. Load this
 **only** when selection touches a blocked issue — i.e. an operator explicitly
 names an issue that has open declared dependencies, or a priority candidate
 carries a `Blocked by` / `Depends on` / `status/blocked` reference. The common
 path (an unblocked issue) never needs it, which is why it lives outside the
 always-loaded `state-format.md`.
-
-`state-format.md` keeps brief `## Blocked-by Exclusion` and `## Dependency Queue`
-pointer stubs; the full algorithm is here.
 
 ---
 
@@ -18,7 +15,7 @@ Selection must never dispatch an issue whose declared dependencies are still
 open — a golem would plan against an unresolved blocker and, on an **L4**
 (gate-skipping) path, could resolve the upstream decision by fiat. The
 blocked-by exclusion is a **sibling of the status-label exclusion** (see
-`state-format.md` § Status Labels): it is applied at the same point in the
+`selection.md` § Status Labels): it is applied at the same point in the
 priority loop, so `orchestrate` dispatch and pool refill (which reuse this
 ordering) inherit it automatically.
 
@@ -111,7 +108,7 @@ the body references (`Blocked by #N` / `Depends on #N`) and the
   explicitly-named issue is never hard-blocked.
 
 - **`status/blocked` label** is also added to the `--search` exclusion list in
-  every priority query (see `state-format.md` § Priority Ordering), so a
+  every priority query (see `selection.md` § Priority Ordering), so a
   candidate carrying that label is filtered out by the query itself before
   per-candidate parsing even runs (cheaper, and covers the operator-set case
   without an extra API round-trip).
@@ -196,7 +193,7 @@ For the named target `#T`, before selecting anything:
 1. **Order topologically, deepest blocker first.** An issue with no open
    blockers of its own comes before one that depends on it. Among independent
    blockers at the same depth, tie-break by the existing severity × effort
-   priority (see `state-format.md` § Priority Ordering). The target `#T` is
+   priority (see `selection.md` § Priority Ordering). The target `#T` is
    always last.
 
 1. **Build and persist the queue.** `ordered = [dep_deepest, …, #T]`;

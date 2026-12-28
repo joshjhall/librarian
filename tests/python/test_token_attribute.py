@@ -39,6 +39,7 @@ def test_subcommands_map_to_their_reports():
         "prefix": "cmd_prefix",
         "bash-class": "cmd_bash_class",
         "attachments": "cmd_attachments",
+        "bash-shape": "cmd_bash_shape",
     }
 
 

@@ -9,7 +9,7 @@
 # WHAT DOES NOT: everything about how a number is computed. The four
 # transcript-parsing traps, Bash classification, window filtering, percentiles
 # and per-model grouping are function-level cases in
-# tests/python/test_token_attribute{,_engine,_reports}.py. Add a case there
+# tests/python/test_token_attribute{,_engine,_reports,_shapes}.py. Add a case there
 # unless it needs a process.
 #
 # Pure bash + coreutils via the `command` builtin; python3 for the tool itself.
@@ -83,6 +83,15 @@ command printf '{"type":"assistant","timestamp":"2026-08-23T09:00:05Z","message"
     >"$CORPUS/proj/sess/subagents/wf/agent-one.jsonl"
 unset _pad
 
+# bash-shape reads only a worktree that opened a pull request. Its own root, so
+# the extra turn cannot change the exact figures asserted on the corpus above.
+command mkdir -p "$WORKDIR/shapes/repo-issue-7"
+{
+    command printf '{"type":"assistant","timestamp":"2026-08-23T09:00:02Z","message":{"id":"b1","model":"claude-opus-5","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"git diff"}}]}}\n'
+    command printf '{"type":"user","timestamp":"2026-08-23T09:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"diff"}]}}\n'
+    command printf '{"type":"assistant","timestamp":"2026-08-23T09:00:04Z","message":{"id":"b2","model":"claude-opus-5","content":[{"type":"tool_use","id":"tu2","name":"Bash","input":{"command":"gh pr create"}}]}}\n'
+} >"$WORKDIR/shapes/repo-issue-7/session.jsonl"
+
 # --- end to end --------------------------------------------------------------
 
 test_end_to_end_rows_are_exact() {
@@ -116,8 +125,8 @@ test_every_subcommand_emits_the_tsv_contract() {
     # The join against token-report.sh is POSITIONAL on (window_start, model), so
     # one divergent subcommand, or one empty field, breaks it silently.
     local sub bad
-    for sub in debt floor growth prefix bash-class attachments; do
-        run_ta "$sub" --root "$CORPUS"
+    for sub in debt floor growth prefix bash-class attachments bash-shape; do
+        run_ta "$sub" --root "$WORKDIR/$([ "$sub" = bash-shape ] && echo shapes || echo corpus)"
         assert_equals "0" "$RC" "$sub reports on the corpus"
         assert_equals "" "$ERR" "$sub writes nothing to stderr on success"
         assert_contains "$OUT" "# columns: window_start	model	" \

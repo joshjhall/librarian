@@ -224,6 +224,10 @@ call (see SKILL.md `## Autonomy Levels` and `autonomy.md`).
    also runs a wildcard `rm`, because it can't tell what that would remove. An
    unattended golem then waits there, along with any tests in the same command.
 
+   **Keep output small (#1080).** Bash output before the PR is most of what fills
+   the window. `/dev-core:reading-granularity` § *The rule by kind of output* says
+   what to do for each kind; docs and file reads are the large ones.
+
    <!-- budget-check-site: plan-approved -->
    **Context budget, plan approved (#1057)** — before the first edit, at every
    level (the L3–L4 reset bypass does not skip it):

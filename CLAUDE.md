@@ -102,10 +102,11 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   detached tmux/container golem sets its cwd at launch and is **not** affected.
   The measured spelling matrix, the boundary condition, and the two safe
   rewriting patterns live in **one** companion,
-  `plugins/workflow/skills/next-issue/worktree-safe-recipes.md`; read it before adding or editing a
-  recipe in `next-issue/`, `ship-issue/`, or `golem/`, and do not re-derive the
-  rule from memory. `tests/lint-worktree-recipes.sh` (run by `tests/run-all.sh`,
-  so it gates CI and pre-push) enforces it.
+  `plugins/workflow/skills/next-issue/worktree-safe-recipes.md`; read it, then
+  `worktree-recipe-authoring.md` beside it, before adding or editing a recipe in
+  `next-issue/`, `ship-issue/`, or `golem/`, and do not re-derive the rule from
+  memory. `tests/lint-worktree-recipes.sh` (run by `tests/run-all.sh`, so it
+  gates CI and pre-push) enforces it.
 
 - **Versions are semver.** `marketplace.json` and each `plugin.json` must agree
   on name + version; `tests/validate-manifests.mjs` enforces it. Two distinct

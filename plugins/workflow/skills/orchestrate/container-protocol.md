@@ -16,7 +16,7 @@ Invoked via `/workflow:orchestrate spawn <N>` (and by Phase D for container gole
    agent docker-compose, build the image, create worktrees, and start containers.
    Each agent runs Claude Code in a tmux session.
 
-1. **Assign issues** (priority order from `next-issue/state-format.md`) and
+1. **Assign issues** (priority order from `next-issue/selection.md`) and
    launch the autonomous pipeline per golem (Phase D step 3). Write initial
    cache files to `.worktrees/.status/`.
 

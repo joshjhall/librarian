@@ -52,6 +52,26 @@ In practice:
 - You want the whole file → read the whole file. Small files exist, and
   `cat` on a 40-line script is the narrowest range that answers.
 
+## The rule by kind of output
+
+Measured over the work before the pull request (#1080, `token-attribute.sh
+bash-shape`): skill docs are ~40% of Bash output and other file reads ~28%. Test
+runs, diffs and scans, the usual suspects, are a few percent together, because
+most are already captured. The figure that decides delegation is
+`delegating-investigation` § *The break-even*: ~24,650 tokens per spawn.
+
+| output | what to do | why not delegate |
+| --- | --- | --- |
+| Skill and agent docs | Load each at the step that names it, once. Don't load companions ahead "to be ready" | You must follow the text, so a summary loses the rule |
+| Source files | Narrow the range, as above | Delegate only when you cannot yet name the file and lines |
+| Test and lint runs | Capture to a file; read the exit code and the `FAIL` lines | A capture costs nothing, so a spawn cannot beat it |
+| Logs and saved output | `grep -n` for the failure, then read around it | Same |
+| `git diff` | `--stat` first, then one path at a time. The review diff is exempt (below) | You wrote it, so you can name the path |
+| Scans and gates | Count the rows, then read those over the threshold | The rows are already the summary |
+
+Batching reads into one command saves a round-trip, not volume. Batch only the
+ones you already know you need.
+
 ## Widening is normal, not a failure
 
 **Say this to yourself explicitly, because the alternative is the actual
