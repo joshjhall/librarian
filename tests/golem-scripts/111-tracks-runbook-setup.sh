@@ -43,6 +43,8 @@ test_runbook_renders_worktree_and_preflight() {
         "$sb/.worktrees/.status/tracks.json" >"$sb/launched.json"
     command mv "$sb/launched.json" "$sb/.worktrees/.status/tracks.json"
     run_runbook "$sb" render --no-staleness
+    assert_exit 0 "$RUN_RC" "control: the all-launched plan renders"
+    assert_contains "$RUN_OUT" "LANE 0" "control: with its lanes"
     assert_not_contains "$RUN_OUT" "preflight" "with no lane pending there is no preflight line"
 }
 

@@ -126,6 +126,7 @@ EOS
     new_36 "$sb" .none BASH_ENV= PATH="$sb/stub:$PATH"
     assert_true "[ '$RUN_RC' -ne 0 ]" "losing the race for the path fails the run"
     assert_contains "$RUN_OUT" "leaving it alone" "and says the checkout is kept"
+    assert_contains "$RUN_OUT" "would launch into it as it is" "with what a repeat would do"
     assert_file_exists "$sb/.worktrees/issue-36/uncommitted" "the other run's work is kept"
     assert_equals "" "$(command git -C "$sb" branch --list feature/issue-36)" \
         "this run's own branch is removed"

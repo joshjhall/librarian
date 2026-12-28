@@ -152,7 +152,8 @@ undo_partial_worktree() {
         if [ "$(command git -C "$wt" symbolic-ref -q HEAD)" = "refs/heads/$br" ]; then
             command git worktree remove --force "$wt" >&2 || undone=false
         else
-            command echo "worktree-new: WARNING: $wt does not have $br checked out; leaving it alone" >&2
+            command echo "worktree-new: WARNING: $wt does not have $br checked out; leaving it alone." \
+                "Inspect it before retrying: a repeated runbook paste would launch into it as it is" >&2
         fi
     fi
     command git branch -D "$br" >&2 || undone=false
