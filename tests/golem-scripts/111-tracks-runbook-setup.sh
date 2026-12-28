@@ -97,8 +97,11 @@ test_runbook_pasted_lane_creates_its_worktree() {
     assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" \
         "-c $sb/.worktrees/issue-77" "tmux opens in that worktree"
 
+    command rm -f "$sb/tmux-args.log"
     paste_lines "$sb" "$LANE_LINES"
     assert_exit 0 "$RUN_RC" "pasting it again skips the existing worktree"
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" \
+        "-c $sb/.worktrees/issue-77" "and still opens tmux there"
 }
 
 # A paste whose worktree step cannot finish stops before tmux, the second time as

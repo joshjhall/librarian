@@ -299,6 +299,7 @@ run_fragment_test test_worktree_new_undoes_a_failed_setup "worktree-new: a setup
 run_fragment_test test_worktree_new_undo_keeps_a_foreign_directory "worktree-new: undoing a failed add keeps a directory it did not create (#1356)"
 run_fragment_test test_worktree_new_undo_keeps_an_existing_worktree "worktree-new: an existing worktree on another branch is refused, never undone (#1356)"
 run_fragment_test test_worktree_new_lost_race_keeps_the_other_branch "worktree-new: a run that loses the branch race keeps the other run's branch (#1356)"
+run_fragment_test test_worktree_new_lost_race_keeps_the_other_worktree "worktree-new: a run that loses the race for the path keeps the other run's worktree (#1356)"
 run_fragment_test test_worktree_new_reports_an_unfinished_undo "worktree-new: an undo that cannot finish is reported, with the step's own exit code (#1356)"
 run_fragment_test test_worktree_new_inits_submodules "worktree-new: populates submodules in the fresh worktree (#325)"
 run_fragment_test test_worktree_new_from_submodule_placement "worktree-new: from inside a submodule lands the worktree at <super>/.worktrees (#338, #324)"

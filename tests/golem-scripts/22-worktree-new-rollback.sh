@@ -107,6 +107,30 @@ test_worktree_new_lost_race_keeps_the_other_branch() {
         "feature/issue-36" "the other run's branch is kept"
 }
 
+# A checkout that another run adds at the same path, after this run's own check, is
+# not this run's to undo.
+test_worktree_new_lost_race_keeps_the_other_worktree() {
+    local sb real_git
+    new_sandbox sb
+    real_git="$(command -v git)"
+    command mkdir "$sb/stub"
+    command cat >"$sb/stub/git" <<EOS
+#!/bin/sh
+if [ "\$1 \$2" = "worktree add" ]; then
+    "$real_git" worktree add -q -b other .worktrees/issue-36 HEAD
+    touch .worktrees/issue-36/uncommitted
+fi
+exec "$real_git" "\$@"
+EOS
+    command chmod +x "$sb/stub/git"
+    new_36 "$sb" .none BASH_ENV= PATH="$sb/stub:$PATH"
+    assert_true "[ '$RUN_RC' -ne 0 ]" "losing the race for the path fails the run"
+    assert_contains "$RUN_OUT" "leaving it alone" "and says the checkout is kept"
+    assert_file_exists "$sb/.worktrees/issue-36/uncommitted" "the other run's work is kept"
+    assert_equals "" "$(command git -C "$sb" branch --list feature/issue-36)" \
+        "this run's own branch is removed"
+}
+
 # An undo that cannot finish says so and keeps the setup step's exit code.
 test_worktree_new_reports_an_unfinished_undo() {
     local sb
@@ -116,5 +140,6 @@ test_worktree_new_reports_an_unfinished_undo() {
     new_36 "$sb" .none
     assert_exit 7 "$RUN_RC" "the exit code is the failed step's"
     assert_contains "$RUN_OUT" "run worktree-rm.sh 36 before retrying" "the leftover is reported"
+    assert_contains "$RUN_OUT" "would launch into the unfinished worktree" "with what a repeat would do"
     assert_file_exists "$sb/.worktrees/issue-36/.git" "control: the worktree could not be removed"
 }
