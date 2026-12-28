@@ -64,6 +64,8 @@ stub = pathlib.Path(os.environ["STUB"])
 if (stub / "gh-down").exists():
     sys.exit("gh: no network")
 query = sys.argv[-1]
+# gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+print("hint: use this instead of polling:\n    gh event listen --resource x", file=sys.stderr)
 opened = (stub / "open").read_text().split()
 repo = {"nameWithOwner": "o/r"}
 for n in re.findall(r"\bi(\d+):issue\(", query):

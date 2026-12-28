@@ -73,6 +73,8 @@ plant_gh_stub() {
     {
         command echo '#!/usr/bin/env bash'
         command echo '# Test stub: answer `gh issue view` from fixed fixture data.'
+        command echo '# gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).'
+        command echo 'printf "hint: use this instead of polling:\n    gh event listen --resource x\n" >&2'
         command echo "STATE='$state'"
         command echo "LABELS='$labels'"
         command echo "BODY='$body'"

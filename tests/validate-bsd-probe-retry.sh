@@ -37,6 +37,8 @@ FIXTURE="$STUB_DIR/jobs.json"
 cat >"$STUB_DIR/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
+# gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+printf 'hint: use this instead of polling:\n    gh event listen --resource x\n' >&2
 case "$1" in
     api)
         [ "${GH_STUB_FAIL:-}" = "1" ] && { echo "gh: HTTP 502" >&2; exit 1; }

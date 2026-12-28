@@ -103,6 +103,9 @@ stub_cli() {
     local dir="$1" name="$2" body="$3"
     {
         command printf '%s\n' '#!/usr/bin/env bash'
+        # gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+        [ "$name" != gh ] ||
+            command printf '%s\n' 'printf "hint: use this instead of polling:\n    gh event listen --resource x\n" >&2'
         command printf '%s\n' "$body"
     } >"$dir/stub-bin/$name"
     command chmod +x "$dir/stub-bin/$name"

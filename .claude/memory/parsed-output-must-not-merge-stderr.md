@@ -1,7 +1,7 @@
 ---
 type: feedback
 title: Parsed output must not merge stderr
-description: "gh 2.106 prints a multi-line `hint:` on stderr after `gh pr view`; a 2>&1 / bounded_run capture that is then parsed breaks, and a stub that is silent on stderr never shows it"
+description: "gh 2.106 prints a multi-line `hint:` on stderr after `gh pr view`; a 2>&1 capture that is then parsed breaks, and a stub that is silent on stderr never shows it"
 ---
 
 **Never parse a capture that has stderr merged in.** A CLI may write extra text
@@ -11,11 +11,15 @@ Measured 2026-12-04 on gh 2.106.0: `gh pr view --json headRefOid --jq
 listen …` block to stderr. `gh pr checks` printed no hint in the same session, so
 whether this bites depends on the verb as well as the version.
 
-`bounded_run` (`plugins/workflow/scripts/bounded-run.sh`) relays the subject's
-stdout **and** stderr as one stream, by design (#963). That makes every caller
-that parses its capture a `2>&1` call site, even though the caller never wrote
-`2>&1` itself. `ci-wait.sh`'s `resolve_head` required the whole capture to be a
+`bounded_run` (`plugins/workflow/scripts/bounded-run.sh`) used to relay stdout
+and stderr as one stream, so every caller was a `2>&1` call site without writing
+`2>&1` itself. It has kept them apart since #1424, so today only an explicit
+`2>&1` merges. `ci-wait.sh`'s `resolve_head` required the whole capture to be a
 SHA, so on PR #1293 every poll died at exit 3 and the waiter could not run.
+
+**An empty stdout is the worst case.** `bin/regression-tier.sh` looked up an open
+issue with `2>&1`. With none open, the hint was the whole capture, so it was read
+as the issue number and the failed run was never filed.
 
 **The test suite could not see it.** The stub `gh` printed its answer and
 nothing on stderr, so a merged capture and a clean one were the same bytes. This
@@ -32,9 +36,8 @@ with no change to the repo.
 
 **How to apply:**
 
-- Capture stdout on its own, and keep stderr for the fail-loud message. Where a
-  wrapper merges the two, as `bounded_run` does, extracting the expected line is
-  a stopgap, not the fix. The sweep for every such site is tracked in #1302.
+- Capture stdout on its own, and send stderr to a file for the fail-loud message.
+  Extracting the expected line from a merged capture is a stopgap, not the fix.
 - In a stub for any external CLI, make the **success** path write realistic
   stderr noise, not only the error paths. Then assert that the parsed value is
   still exact.

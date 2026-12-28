@@ -275,6 +275,8 @@ test_run_forces_full_and_clears_inherited_scope() {
 #          | "nolabel-nocomment" (as nolabel, and every comment fails too)
 #          | "msg" (every write fails with the text of <dir>/err)
 #          | "nolabel-msg" (a labelled create fails with <dir>/err; the rest succeed)
+# Every SUCCESSFUL call also writes gh's multi-line `hint:` block to stderr, as
+# gh >= 2.106 does, so a lookup that parses stderr fails the ordinary cases (#1302).
 # The dir also gets a `sleep` that logs "sleep <args>" to calls.log and returns
 # at once, so the rate-limit backoff is asserted without waiting for it.
 gh_stub() {
@@ -282,6 +284,7 @@ gh_stub() {
     command cat >"$1/gh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$1/calls.log"
+trap '[ \$? -ne 0 ] || printf "hint: use this instead of polling:\n    gh event listen --resource x\n" >&2' EXIT
 case "\$1 \$2" in
     "issue list")
         case "$2" in
@@ -344,8 +347,10 @@ report() {
 test_report_opens_then_comments() {
     local d="$WORKDIR/gh-open"
     gh_stub "$d" none ok
-    report "$d"
+    command mkdir -p "$d/tmp"
+    TMPDIR="$d/tmp" report "$d"
     assert_equals "0" "$RP_RC" "no open tracking issue -> opened"
+    assert_equals "" "$(command ls -A "$d/tmp")" "the lookup leaves no temp file for gh's stderr"
     assert_contains "$RP_LOG" "issue create --title Weekly regression tier is red --label type/chore,component/tests" \
         "it creates the issue with the fixed title and labels"
     assert_contains "$RP_LOG" "validate-x(failure)" "the body names the failed gate"
@@ -360,6 +365,19 @@ test_report_opens_then_comments() {
     assert_contains "$RP_LOG" "issue comment 42 --body" "it comments on #42"
     assert_not_contains "$RP_LOG" "issue create" "and never opens a duplicate"
     assert_contains "$RP_OUT" "commented on tracking issue #42" "and reports what it did"
+}
+
+# No temp file for gh's stderr must not stop the red week being filed (#1302).
+test_report_files_without_a_temp_file() {
+    local d="$WORKDIR/gh-no-mktemp"
+    gh_stub "$d" none ok
+    command printf '#!/usr/bin/env bash\ncase "$*" in *regression-tier*) : >"%s"; exit 1 ;; esac\nexec "%s" "$@"\n' \
+        "$d/refused" "$(command -v mktemp)" >"$d/mktemp"
+    command chmod +x "$d/mktemp"
+    report "$d"
+    assert_file_exists "$d/refused" "the mktemp stub refused the lookup's temp file"
+    assert_equals "0" "$RP_RC" "no temp file -> still opened"
+    assert_contains "$RP_LOG" "issue create" "and the issue is created"
 }
 
 # A renamed/deleted hard-coded label must not stop the red week being filed
@@ -747,6 +765,9 @@ test_report_fails_loud_when_gh_fails() {
         gh_stub "$d" $mode
         report "$d"
         assert_equals "2" "$RP_RC" "gh failure ($mode) exits 2, never a silent 'reported'"
+        if [ "$mode" = "fail ok" ]; then
+            assert_contains "$RP_OUT" "gh issue list failed (exit 1): HTTP 502" "a failed lookup quotes gh's stderr"
+        fi
         if [ "$mode" = "none fail500" ]; then
             assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
                 "a non-auth rejected create is retried unlabelled once before failing loud"
@@ -784,6 +805,7 @@ run_test test_lint_gates_escalate_on_a_changed_subject "AC2: a change to a lint-
 run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green only for a FULL sweep with nothing skipped"
 run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
+run_test test_report_files_without_a_temp_file "regression-tier report: files without a temp file for gh's stderr"
 run_test test_report_falls_back_when_labels_are_rejected "regression-tier report: rejected labels still open the issue, unlabelled"
 run_test test_report_rechecks_before_retrying "regression-tier report: a create that landed despite failing is commented on, not duplicated"
 run_test test_report_does_not_retry_an_auth_failure "regression-tier report: an auth failure is not retried and does not blame the labels"
