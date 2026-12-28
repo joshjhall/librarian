@@ -161,7 +161,7 @@ def as_page(doc: object, where: str) -> tuple[list, int]:
 
 
 def clean(text: str) -> str:
-    """One line with nothing hidden, so a run name cannot break the key=value block."""
+    """One line, by the rule of hidden_text.py: a run name cannot break the output."""
     return replace_hidden(text, lambda _: "?")
 
 

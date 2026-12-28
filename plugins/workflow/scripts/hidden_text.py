@@ -1,4 +1,4 @@
-"""hidden_text: replace the characters that hide text from its reader (#1836).
+"""hidden_text: replace unprintable characters and hidden variation selectors (#1836).
 
 github-runs.py, lane_env.py and librarian-config.py quote text that someone else
 wrote. Each shows a hidden character in its own way, by one shared rule. The
@@ -16,8 +16,9 @@ from collections.abc import Callable
 # after a visible character stays: it can change how an emoji or CJK character is
 # drawn. A space is not visible, nor is a replaced character (NUL here), nor one
 # that prints but draws nothing (U+034F, the Hangul and Khitan fillers,
-# U+17B4-17B5, the Mongolian selectors, U+2800, U+1D159). Same rule as
-# _HIDDEN_SELECTORS in ship-issue/sizing.py (#1828).
+# U+17B4-17B5, the Mongolian selectors, U+2800, U+1D159). Those last ones stay in the
+# text themselves (#1837). Same rule as _HIDDEN_SELECTORS in ship-issue/sizing.py
+# (#1828).
 _SELECTORS = re.compile(
     r"[\uFE00-\uFE0F\U000E0100-\U000E01EF]{2,}"
     r"|[\U000E0100-\U000E01EF]"

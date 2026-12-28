@@ -36,7 +36,7 @@ class LaneError(Exception):
 
 
 def one_line(text: str, limit: int = 300) -> str:
-    """``text`` on one line, with every unprintable or hidden character escaped.
+    """``text`` on one line, with what hidden_text.py replaces escaped.
 
     Error text can quote a branch, a title or a hook, so it can hold anything.
     """
