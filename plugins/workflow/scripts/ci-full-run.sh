@@ -12,7 +12,7 @@
 # Usage:
 #   ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE)
 #                  [--repo OWNER/NAME] [--interval S] [--timeout-min M]
-#                  [--rerun-wait S]
+#                  [--rerun-wait S] [--retry-wait S]
 #
 #   --base      the PR's base ref, e.g. origin/main. The workflow is then
 #               full_run_workflow in the base's .claude/ci-tiering.yml, or ci.yml
@@ -23,6 +23,18 @@
 #   --workflow  name the workflow file instead. One of the two is required: a
 #               silent ci.yml could report a pass of some other workflow than
 #               the one the repo configured as its full run.
+#
+# AN AUTOMATIC RETRY OF A JOB THAT NEVER GOT A RUNNER (#1440). A repo may re-run a
+# failed run by itself when its only red is one job that never got a runner. That
+# is a new attempt of the same run, so a fail reported before it registers is
+# reported too early. The repo declares it in the base's .claude/ci-tiering.yml:
+#   auto_retry_job           the job's display name
+#   auto_retry_max_attempts  the retry fires only on an attempt below this
+#   merge_gate_check         required with them: the one other job that may be red
+# A failed attempt of that exact shape gets --retry-wait seconds (default 300) for
+# the next attempt to appear, which is then waited on. Every other failure is
+# reported at once. Without the keys, or with --workflow (which reads no config),
+# no failure waits.
 #
 # THE FULL RUN IS A RE-RUN OF THE PR'S OWN pull_request RUN (#1456). The
 # required-check ruleset reads the Merge gate of the PR's pull_request check
@@ -53,9 +65,11 @@
 #   5. Re-run: it failed, so read its MODE from the leg job names (run_mode).
 #      Narrowed: `gh run rerun` it, all jobs, and wait until its attempt number
 #      moves past the old one, bounded by --rerun-wait. Full: a real failure,
-#      exit 1 with no re-run. Unknown: one re-run on attempt 1, else exit 1.
-#      If someone else re-ran it first, join their attempt.
-#   6. Wait on that run ID until it completes, bounded by --timeout-min.
+#      exit 1 with no re-run (after the retry window above). Unknown: one re-run
+#      on attempt 1, else exit 1. If someone else re-ran it first, join their
+#      attempt.
+#   6. Wait on that run ID until it completes, bounded by --timeout-min. A failure
+#      here gets the same retry window.
 #
 # Why wait on a run ID, not on the PR's checks: how the forge's check rollup
 # orders same-named checks is exactly what #1456 found unreliable, so the wait
@@ -102,7 +116,7 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT:-60}"
 USAGE="Usage: ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE) [--repo OWNER/NAME]
-                     [--interval S] [--timeout-min M] [--rerun-wait S]"
+                     [--interval S] [--timeout-min M] [--rerun-wait S] [--retry-wait S]"
 
 die_usage() {
     command printf 'ci-full-run: %s\n%s\n' "$1" "$USAGE" >&2
@@ -134,9 +148,13 @@ repo=""
 interval=30
 timeout_min=45
 rerun_wait=120
+retry_wait=300
+retry_job=""
+retry_max=0
+gate_job=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --head | --base | --workflow | --repo | --interval | --timeout-min | --rerun-wait)
+        --head | --base | --workflow | --repo | --interval | --timeout-min | --rerun-wait | --retry-wait)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --head) head="$2" ;;
@@ -153,6 +171,7 @@ while [ "$#" -gt 0 ]; do
                 --interval) interval="$2" ;;
                 --timeout-min) timeout_min="$2" ;;
                 --rerun-wait) rerun_wait="$2" ;;
+                --retry-wait) retry_wait="$2" ;;
             esac
             shift 2
             ;;
@@ -205,21 +224,40 @@ base_config() {
     command git show "$ref:.claude/ci-tiering.yml" ||
         die_gh "cannot read .claude/ci-tiering.yml at $base"
 }
+# config_value <key> — set VALUE to the key's value in $config; false when the key
+# is absent. An empty value is a mistake, not a default. Sets a global because a
+# die_usage inside $( ) would only leave the subshell.
+config_value() {
+    local key="$1" line
+    if VALUE="$(yaml_scalar "$key" /dev/stdin <<<"$config")"; then
+        [ -n "$VALUE" ] || die_usage ".claude/ci-tiering.yml: $key is empty"
+        return 0
+    fi
+    # yaml_scalar reads only a column-0 `key:`. An indented, quoted, ` :`-spaced
+    # or BOM-prefixed key is a setting it missed, never an absent one.
+    while IFS= read -r line; do
+        line="${line%%[[:space:]]#*}"
+        case "$line" in
+            '#'*) ;;
+            *"$key"*) die_usage ".claude/ci-tiering.yml: write $key as a plain '$key: VALUE' line, got '$line'" ;;
+        esac
+    done <<<"$config"
+    return 1
+}
 if [ -n "$base" ]; then
     config="$(base_config)" || exit $?
-    # Absent key: the default below. An empty value is a mistake, not a default.
-    if workflow="$(yaml_scalar full_run_workflow /dev/stdin <<<"$config")"; then
-        [ -n "$workflow" ] || die_usage ".claude/ci-tiering.yml: full_run_workflow is empty"
-    else
-        # yaml_scalar reads only a column-0 `key:`. An indented, quoted, ` :`-spaced
-        # or BOM-prefixed key is a setting it missed, never an absent one.
-        while IFS= read -r line; do
-            line="${line%%[[:space:]]#*}"
-            case "$line" in
-                '#'*) ;;
-                *full_run_workflow*) die_usage ".claude/ci-tiering.yml: write full_run_workflow as a plain 'full_run_workflow: FILE' line, got '$line'" ;;
-            esac
-        done <<<"$config"
+    ! config_value full_run_workflow || workflow="$VALUE"
+    # Half a declaration would leave the retry window silently off.
+    if config_value auto_retry_job; then
+        retry_job="$VALUE"
+        config_value auto_retry_max_attempts && is_nonneg_int "$VALUE" ||
+            die_usage ".claude/ci-tiering.yml: auto_retry_job needs auto_retry_max_attempts, a whole number"
+        retry_max="$VALUE"
+        config_value merge_gate_check ||
+            die_usage ".claude/ci-tiering.yml: auto_retry_job needs merge_gate_check, the one other job that may be red"
+        gate_job="$VALUE"
+    elif config_value auto_retry_max_attempts; then
+        die_usage ".claude/ci-tiering.yml: auto_retry_max_attempts needs auto_retry_job"
     fi
 fi
 workflow="${workflow:-ci.yml}"
@@ -231,6 +269,7 @@ esac
 is_nonneg_int "$interval" || die_usage "--interval must be a non-negative integer"
 is_nonneg_int "$timeout_min" || die_usage "--timeout-min must be a non-negative integer"
 is_nonneg_int "$rerun_wait" || die_usage "--rerun-wait must be a non-negative integer"
+is_nonneg_int "$retry_wait" || die_usage "--retry-wait must be a non-negative integer"
 is_nonneg_int "$POLL_TIMEOUT_SECS" && [ "$POLL_TIMEOUT_SECS" -ge 1 ] ||
     die_usage "LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT must be an integer >= 1"
 bounded_run_available || die_gh "cannot bound gh calls on this host (bounded_run unavailable)"
@@ -398,6 +437,58 @@ rerun() {
     done
 }
 
+# retry_pending <attempt> <conclusion> — true when the repo's own auto-retry will
+# re-run this attempt: the declared job was cancelled before any step ran, nothing
+# else but the merge gate is red, and the attempt is below the bound. Reads THAT
+# attempt's jobs: the latest may already be the retry.
+retry_pending() {
+    local rows concl steps name seen=0
+    [ -n "$retry_job" ] && [ "$2" = failure ] && [ "$1" -lt "$retry_max" ] || return 1
+    # The name is last because it has spaces; an unset conclusion is `none`, so no
+    # column is ever empty.
+    rows="$(gh_q run view "$run_id" --attempt "$1" --json jobs \
+        --jq '.jobs[] | "\(if (.conclusion // "") == "" then "none" else .conclusion end) \((.steps // []) | length) \(.name)"')" || exit $?
+    while read -r concl steps name; do
+        case "$name" in
+            "$retry_job")
+                [ "$concl" = cancelled ] && [ "$steps" = 0 ] || return 1
+                seen=1
+                ;;
+            '' | "$gate_job") ;;
+            *)
+                case "$concl" in
+                    success | skipped) ;;
+                    *) return 1 ;;
+                esac
+                ;;
+        esac
+    done <<<"$rows"
+    [ "$seen" -eq 1 ]
+}
+
+# retried <attempt> <conclusion> — true once the auto-retry has started the next
+# attempt; false at once when none is due, or after --retry-wait seconds without
+# one. Bounded by the clock, since a read can take as long as a sleep.
+retried() {
+    local old="$1" st r_att end
+    retry_pending "$old" "$2" || return 1
+    end=$(($(elapsed) + retry_wait))
+    command printf 'ci-full-run: run %s attempt %s failed only because %s never got a runner; waiting up to %ss for its automatic retry\n' \
+        "$run_id" "$old" "$retry_job" "$retry_wait" >&2
+    while :; do
+        st="$(run_state "$run_id")" || exit $?
+        read -r _ _ _ r_att <<<"$st" || true
+        is_nonneg_int "${r_att:-}" || die_gh "run $run_id reported no attempt number"
+        [ "$r_att" -le "$old" ] || return 0
+        if [ "$(elapsed)" -ge "$end" ]; then
+            command printf 'ci-full-run: no automatic retry of run %s within %ss. By hand: gh run rerun %s --failed\n' \
+                "$run_id" "$retry_wait" "$run_id" >&2
+            return 1
+        fi
+        command sleep 5
+    done
+}
+
 # --- 2. Find -----------------------------------------------------------------------
 # Captured on its own line so a gh failure (die_gh, exit 3) propagates: inside a
 # pipeline or a here-string the substitution's status is lost, and a failed
@@ -466,24 +557,29 @@ case "$mode" in
     narrowed) ;;
     unknown) [ "$s_att" -lt 2 ] || mode=full ;;
 esac
-if [ "$mode" = full ]; then
+if [ "$mode" != full ]; then
+    rerun "$run_id" "$s_att"
+    src=rerun
+elif retried "$s_att" "$s_concl"; then
+    src=joined
+else
     command printf 'ci-full-run: run %s attempt %s was full and concluded %s\n' "$run_id" "$s_att" "$s_concl" >&2
     emit fail "${src:-existing}" "$run_id" 1
 fi
-rerun "$run_id" "$s_att"
-src=rerun
 command printf 'ci-full-run: waiting on run %s (%s)\n' "$run_id" "$src" >&2
 
 # --- 6. Wait ----------------------------------------------------------------------
 while :; do
     state="$(run_state "$run_id")" || exit $?
-    read -r s_status s_concl s_sha _ <<<"$state" || true
+    read -r s_status s_concl s_sha s_att <<<"$state" || true
     # A run of another commit can never stand in for this one.
     [ "${s_sha:-}" = "$head" ] || die_gh "run $run_id is for ${s_sha:-?}, not $head"
     if [ "$s_status" = "completed" ]; then
         case "$s_concl" in
             success) emit pass "$src" "$run_id" 0 ;;
             *)
+                is_nonneg_int "${s_att:-}" || die_gh "run $run_id reported no attempt number"
+                ! retried "$s_att" "$s_concl" || continue
                 command printf 'ci-full-run: run %s concluded %s\n' "$run_id" "$s_concl" >&2
                 emit fail "$src" "$run_id" 1
                 ;;

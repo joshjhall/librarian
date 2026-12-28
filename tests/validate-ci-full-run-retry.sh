@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# ci-full-run.sh — waiting for the repo's own automatic retry (#1440).
+#
+# bsd-probe-retry.yml re-runs a CI run in place when its only red is a bsd-probe
+# that never got a macOS runner. ci-full-run.sh used to report that run as failed
+# before the new attempt had started. The two ways to get this wrong:
+#
+#   - too eager: a fail while a retry is due, which stops the merge step;
+#   - too patient: a wait on a REAL failure, which delays its triage. So each
+#     condition of the retry has a case where it alone is missing, and each must
+#     answer at once.
+#
+# The job names and bound come from the base's .claude/ci-tiering.yml.
+# validate-bsd-probe-retry.sh pins this repo's values to bin/bsd-probe-retry.sh.
+#
+# Pure bash + jq + git; bash-3.2 clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+CFR="$REPO_ROOT/plugins/workflow/scripts/ci-full-run.sh"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "ci-full-run.sh: waiting for an automatic retry (#1440)"
+
+# shellcheck source=tests/lib/ci-full-run-sandbox.sh
+source "$SCRIPT_DIR/lib/ci-full-run-sandbox.sh"
+
+PROBE="Mac probe"
+NO_RUNNER="cancelled 0 $PROBE"
+DECLARED="auto_retry_job: $PROBE
+auto_retry_max_attempts: 2
+merge_gate_check: Merge gate"
+
+command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
+
+# jobs <attempt> ["<conclusion|null> <steps> <name>"...] — run 100's jobs on that
+# attempt: three green FULL legs, a skipped job and a red Merge gate, plus these.
+jobs() {
+    local att="$1" row
+    shift
+    for row in "success 6 Skill/agent quality gates (10-portability, full)" \
+        "success 6 Skill/agent quality gates (20-golem, full)" \
+        "skipped 0 Pre-push pass reused (prepush)" "failure 1 Merge gate" "$@"; do
+        command printf '%s\n' "$row"
+    done | "$JQ" -Rn '{jobs: [inputs | capture("^(?<c>[^ ]+) (?<n>[0-9]+) (?<name>.*)$")
+        | {name, conclusion: (if .c == "null" then null else .c end), steps: [range(.n | tonumber) | {}]}]}' \
+        >"$SB/state/jobs.100.a$att"
+}
+
+# failed_full <view line...> — run 100 is a FULL run; its views, in order.
+failed_full() {
+    local l
+    reset "[$NARROWED_RED]"
+    legs 100 full
+    for l in "$@"; do command printf '%s\n' "$l" >>"$SB/state/view.100"; done
+}
+
+# run_declared [flag...] — run with --base on a commit whose config is $CONFIG.
+CONFIG="$DECLARED"
+run_declared() {
+    local SHA
+    commit_config "$CONFIG"
+    RC=0
+    OUT="$(cd "$SB/repo" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CFR_SB="$SB/state" CFR_JQ="$JQ" \
+        PATH="$STUB_BIN:$PATH" "$CFR" 7 --head "$SHA_A" --base "$SHA" --interval 0 "$@" 2>&1)" || RC=$?
+}
+# waits — how many 5 s naps the run took. Only the retry window naps here.
+waits() { gh_log | command grep -c '^sleep 5$' || true; }
+
+A1_RED="$(view_json completed failure 1)"
+A2_QUEUED="$(view_json queued "" 2)"
+
+assert_immediate_fail() { # <what>
+    assert_exit 1 "$RC" "$1: exit 1"
+    assert_contains "$OUT" "result=fail" "$1: result=fail"
+    assert_equals "0" "$(waits)" "$1: with no wait"
+    assert_not_contains "$OUT" "automatic retry" "$1: and no talk of a retry"
+}
+
+test_retry_that_passes_is_a_pass() {
+    need_jq || return 0
+    # The retry registers only on the third read after the failure.
+    failed_full "$A1_RED" "$A1_RED" "$A1_RED" "$A2_QUEUED" "$A2_QUEUED" "$(view_json completed success 2)"
+    jobs 1 "$NO_RUNNER"
+    run_declared
+    assert_exit 0 "$RC" "the retry passed"
+    assert_contains "$OUT" "result=pass" "pass"
+    assert_contains "$OUT" "source=joined" "someone else's attempt, joined"
+    assert_not_contains "$OUT" "result=fail" "no fail was reported on the way"
+    assert_equals "2" "$(waits)" "it waited for the attempt to register"
+    assert_not_contains "$(gh_log)" "run rerun" "and never re-ran it itself"
+}
+
+test_retry_that_fails_is_a_fail() {
+    need_jq || return 0
+    # Attempt 2 is at the bound: the same shape again gets no second wait.
+    failed_full "$A1_RED" "$A2_QUEUED" "$A2_QUEUED" "$(view_json completed failure 2)"
+    jobs 1 "$NO_RUNNER"
+    jobs 2 "$NO_RUNNER"
+    run_declared
+    assert_exit 1 "$RC" "the retry failed"
+    assert_contains "$OUT" "result=fail" "fail"
+    assert_equals "0" "$(waits)" "no window on attempt 2"
+}
+
+test_window_without_a_retry_is_a_fail() {
+    need_jq || return 0
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    run_declared --retry-wait 300
+    assert_exit 1 "$RC" "no retry came"
+    assert_contains "$OUT" "result=fail" "fail, once the window has passed"
+    assert_contains "$OUT" "gh run rerun 100 --failed" "naming the manual retry"
+    assert_true "[ '$(waits)' -ge 2 ] && [ '$(waits)' -le 5 ]" "waited, within the bound (60 s per clock read)"
+}
+
+# The run fails while this script is already waiting on it: section 6, not 5.
+test_failure_seen_while_waiting_gets_the_window() {
+    need_jq || return 0
+    # A narrowed attempt 1 is re-run; attempt 2 dies without a runner; with a
+    # bound of 3 the repo retries that too.
+    narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)" "$(view_json completed failure 2)" \
+        "$(view_json queued "" 3)" "$(view_json completed success 3)"
+    jobs 2 "$NO_RUNNER"
+    CONFIG="${DECLARED/attempts: 2/attempts: 3}"
+    run_declared
+    assert_exit 0 "$RC" "attempt 3 passed"
+    assert_equals "1" "$(waits)" "after waiting for it"
+    # The default bound: attempt 2 is never retried, so nothing to wait for.
+    narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)"
+    jobs 2 "$NO_RUNNER"
+    CONFIG="$DECLARED"
+    run_declared
+    assert_immediate_fail "attempt 2 with a bound of 2"
+}
+
+test_real_failures_are_immediate() {
+    need_jq || return 0
+    local row
+    for row in "failure 0 $PROBE" "cancelled 3 $PROBE" "success 4 $PROBE" "cancelled 0 Other probe"; do
+        failed_full "$A1_RED"
+        jobs 1 "$row"
+        run_declared
+        assert_immediate_fail "'$row'"
+    done
+    for row in "failure 7 Skill/agent quality gates (30-scanners, full)" "null 0 Coverage" "cancelled 0 Coverage"; do
+        failed_full "$A1_RED"
+        jobs 1 "$NO_RUNNER" "$row"
+        run_declared
+        assert_immediate_fail "another red job, '$row'"
+    done
+    # The retry workflow fires on a `failure` only, not on a cancelled run.
+    failed_full "$(view_json completed cancelled 1)"
+    jobs 1 "$NO_RUNNER"
+    run_declared
+    assert_immediate_fail "a cancelled run"
+}
+
+test_undeclared_retry_is_immediate() {
+    need_jq || return 0
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    CONFIG="merge_gate_check: Merge gate"
+    run_declared
+    CONFIG="$DECLARED"
+    assert_immediate_fail "a repo that declares no retry"
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    run_cfr
+    assert_immediate_fail "--workflow, which reads no config"
+}
+
+test_unreadable_jobs_are_exit_3() {
+    need_jq || return 0
+    failed_full "$A1_RED"
+    command printf 'not json\n' >"$SB/state/jobs.100.a1"
+    run_declared
+    assert_exit 3 "$RC" "an unreadable job list is exit 3"
+    assert_not_contains "$OUT" "result=" "never a verdict"
+}
+
+test_half_a_declaration_is_refused() {
+    need_jq || return 0
+    local row
+    for row in "auto_retry_job: P" "auto_retry_max_attempts: 2" \
+        "auto_retry_job: P|auto_retry_max_attempts: 2" \
+        "auto_retry_job: P|auto_retry_max_attempts: two|merge_gate_check: G" \
+        "auto_retry_job: P|auto_retry_max_attempts:|merge_gate_check: G" \
+        "auto_retry_job:|auto_retry_max_attempts: 2|merge_gate_check: G" \
+        " auto_retry_job: P|auto_retry_max_attempts: 2|merge_gate_check: G"; do
+        failed_full "$A1_RED"
+        CONFIG="${row//|/$'\n'}"
+        run_declared
+        assert_exit 2 "$RC" "refused: '$row'"
+        assert_contains "$OUT" ".claude/ci-tiering.yml" "naming the file: '$row'"
+        assert_equals "" "$(gh_log)" "before any gh call: '$row'"
+    done
+    CONFIG="$DECLARED"
+    failed_full "$A1_RED"
+    run_declared --retry-wait x
+    assert_exit 2 "$RC" "a bad --retry-wait"
+}
+
+run_test test_retry_that_passes_is_a_pass "retry: a no-runner failure waits for the automatic retry, which passes"
+run_test test_retry_that_fails_is_a_fail "retry: a retry that fails is a fail, with no second window at the bound"
+run_test test_window_without_a_retry_is_a_fail "retry: no new attempt within --retry-wait is a fail"
+run_test test_failure_seen_while_waiting_gets_the_window "retry: a failure seen while waiting gets the window, up to the bound"
+run_test test_real_failures_are_immediate "retry: a real failure is reported at once"
+run_test test_undeclared_retry_is_immediate "retry: without a declared retry nothing waits"
+run_test test_unreadable_jobs_are_exit_3 "retry: an unreadable job list is exit 3"
+run_test test_half_a_declaration_is_refused "retry: an incomplete or malformed declaration is refused"
+
+generate_report

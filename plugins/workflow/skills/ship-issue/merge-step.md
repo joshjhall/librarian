@@ -31,7 +31,7 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 | exit | Do |
 | --- | --- |
 | `0` | Merge (or `arm`) on its `head=`. |
-| `1` | The full run failed: CI triage (`ci-monitor-protocol.md` § c), lock released. A narrowed run cannot see indirect dependencies, so this is a real finding. |
+| `1` | The full run failed: CI triage (`ci-monitor-protocol.md` § c), lock released. A narrowed run cannot see indirect dependencies, so this is a real finding. An automatic retry the base's config declares (`auto_retry_job`) was already waited for. |
 | `4` | Head moved: `ci-wait.sh --expect-head` on the new head, then this step again. |
 | `5` | The PR conflicts with its base: release the lock, then rebase and re-wait (`ci-monitor-protocol.md` § *Base conflict*), then this step again. |
 | `6` | `result=no-run`: no run registered on the head, so nothing was checked. Re-invoke once; a second `6` is a dead-end. |
