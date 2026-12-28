@@ -27,7 +27,7 @@ import tracks_meta as tm
 import tracks_moves as mv
 import tracks_plan as tp
 import tracks_store as ts
-from lane_check import Options, check
+from lane_check import Options, Verdict, check
 from lane_env import Env, LaneError, live_golems, one_line, write_atomic
 from tracks_render import refs
 
@@ -38,6 +38,8 @@ OWNER_REFUSED = 4
 STEP_TIMEOUT = 900
 # A session whose command dies at once is gone within this time.
 SETTLE_SECONDS = 2
+# What `check` says of a head whose PR did not merge, or that never had one.
+_UNMERGED = {"pr-none", "pr-closed"}
 
 
 class Refused(Exception):
@@ -246,17 +248,38 @@ def refill(env: Env, forge: tm.GitHub, want: Request) -> int:
         return UNKNOWN
 
 
+def _closed_unmerged(verdict: Verdict) -> bool:
+    """Its issues are all closed, and its newest PR did not merge or never was."""
+    closed = verdict.facts.get("issues_open") == "none"
+    return closed and not _UNMERGED.isdisjoint(verdict.reasons)
+
+
+def _given_up(verdict: Verdict) -> bool:
+    """Nothing speaks against passing it but its missing merge.
+
+    Without this a lane whose head was closed as not planned refuses for ever.
+    """
+    rest = {r for r in verdict.reasons if not r.startswith("ci-")}
+    allowed = _UNMERGED | {"local-branch-other-head"}
+    return _closed_unmerged(verdict) and not verdict.unknown and rest <= allowed
+
+
 def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
     doc = ts.load(env.status_dir / "tracks.json")
     move = prepare(env, forge, doc, want)
     if move.done is not None:
         verdict = check(env, forge, move.done, want.options)
         print("\n".join(verdict.lines()))
-        if verdict.code != 0:
+        left = verdict.facts.get("worktree"), verdict.facts.get("session")
+        gone = left == ("absent", "none")
+        if verdict.code != 0 and not (gone and _given_up(verdict)):
+            if _closed_unmerged(verdict):
+                hint = "its issue closed without a merged PR; ask the operator, and"
+                hint += " once its worktree and session are gone, run this again"
+                _say(hint=hint)
             why = f"golem-{move.done} is not safe to tear down"
             raise Refused(verdict.code, why)
-        left = verdict.facts["worktree"], verdict.facts["session"]
-        if left != ("absent", "none"):
+        if not gone:
             remove = [str(env.scripts / "worktree-rm.sh"), str(move.done)]
             _say(result="teardown-needed", lane=want.lane, done=move.done)
             _say(run=shlex.join(remove))

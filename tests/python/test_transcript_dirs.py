@@ -6,6 +6,7 @@ Every case runs through both, so the two cannot drift apart.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -139,6 +140,78 @@ def test_the_shell_readers_look_in_that_folder(tmp_path, monkeypatch, script):
     if done.returncode == 3:
         pytest.skip("jq is not installed")
     assert f"({td.transcripts_dir(worktree)})" in done.stderr
+
+
+@pytest.fixture
+def copied(tmp_path):
+    """The scripts in a folder of their own, where one can be changed."""
+    return shutil.copytree(REPO_ROOT / SCRIPTS, tmp_path / "scripts")
+
+
+@pytest.mark.parametrize("script", READERS)
+def test_a_reader_without_the_helper_fails_loudly(tmp_path, copied, script):
+    (copied / "transcript-dir.sh").unlink()
+    args = ["check"] if script == "context-budget.sh" else []
+    done = subprocess.run(
+        [str(copied / script), *args, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode == 3:
+        pytest.skip("jq is not installed")
+    assert (done.returncode, done.stdout) == (2, "")
+    # The script's own message: bash also names a file that it cannot source.
+    assert f"{script[:-3]}: cannot load {copied}/transcript-dir.sh" in done.stderr
+
+
+@pytest.fixture
+def no_name(tmp_path, monkeypatch):
+    """A worktree whose folder cannot be named: it needs od, and od fails."""
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "od").write_text("#!/bin/sh\nexit 1\n")
+    (stubs / "od").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubs}:{os.environ['PATH']}")
+    monkeypatch.setenv("BASH_ENV", "")  # could bring PATH back
+    worktree = tmp_path / "h\u00e9/.worktrees/issue-7"
+    (worktree / ".git").mkdir(parents=True)
+    assert shell(str(worktree)).returncode == 1
+    return worktree
+
+
+def test_liveness_still_asks_the_registry_when_there_is_no_name(copied, no_name):
+    if not shutil.which("jq"):
+        pytest.skip("jq is not installed")
+    (copied / "golem-work.sh").write_text("#!/bin/sh\necho 1\n")
+    done = subprocess.run(
+        [str(copied / "golem-transcript-liveness.sh"), str(no_name)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (0, "background\n")
+
+
+@pytest.mark.parametrize("has_index", [True, False])
+def test_recent_activity_still_reads_the_git_index_when_there_is_no_name(
+    no_name, has_index
+):
+    if has_index:
+        (no_name / ".git/index").touch()
+    code = (
+        '. "$1"; set -e; idle_activity_window=600 GOLEM_WORKTREE_DIR=.worktrees;'
+        ' _golem_recent_activity 7 "$2"; echo recent'
+    )
+    gate_watch = REPO_ROOT / SCRIPTS / "golem-gate-watch.sh"
+    root = no_name.parent.parent
+    done = subprocess.run(
+        ["bash", "-c", code, "_", str(gate_watch), str(root)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.stdout == ("recent\n" if has_index else ""), done.stderr
 
 
 @pytest.mark.parametrize(

@@ -78,8 +78,9 @@ The next issue is the first open one in the lane's queue, or the head of a lane 
 was never dispatched. A closed issue that still has a worktree or a session is not
 passed: an earlier `refill` launched its golem and then failed to move the lane. The
 lane moves to it (`moved_to=`), nothing is launched, and it gets the same preflight as
-any head. The level is the lane's, or `--level`, and a critical issue is
-capped at L3. `--dry-run` stops after the preflight.
+any head. A head whose issues all closed without a merged PR is passed once its worktree
+and session are gone; until then `refill` refuses with a `hint=`. The level is the lane's,
+or `--level`, and a critical issue is capped at L3. `--dry-run` stops after the preflight.
 
 | `result=` | Next action |
 | --- | --- |

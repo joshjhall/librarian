@@ -241,6 +241,19 @@ def test_a_file_in_a_submodule_without_a_checkout_is_work(env, top, module, how)
     assert work(env, top) == 1
 
 
+def test_a_symlink_in_place_of_a_submodule_is_never_clean(env, top, module, tmp_path):
+    git(top, "submodule", "--quiet", "deinit", "-f", "sub")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.txt").touch()
+    (top / "sub").rmdir()
+    (top / "sub").symlink_to(elsewhere)
+    try:
+        assert work(env, top) > 0
+    except LaneError as exc:
+        assert "symbolic link" in str(exc)  # git 2.56 refuses to look
+
+
 def test_a_file_in_a_nested_submodule_without_a_checkout_is_work(
     env, top, module, source
 ):

@@ -90,7 +90,7 @@ def _submodules(env: Env, top: Path) -> tuple[list[Path], int]:
             deeper, more = _submodules(env, where)
             found += [where, *deeper]
             stray += more
-        elif where.is_dir() and not where.is_symlink():
+        elif where.is_dir():
             stray += _has_files(where)
     return found, stray
 

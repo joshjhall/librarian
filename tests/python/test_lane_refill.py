@@ -12,11 +12,13 @@ from lane_helpers import (
     FakeForge,
     add_worktree,
     closed,
+    contexts,
     git,
     lc,
     lr,
     make_env,
     pull,
+    run,
     ts,
     write_plan,
 )
@@ -391,6 +393,43 @@ def test_a_leftover_golem_with_unmerged_work_refuses(
     code, said = refill()
     assert (code, said["result"], said["golem"]) == (1, "refused", "golem-2")
     assert "run" not in said and env.ran() == ["tracks.sh"]
+
+
+@pytest.mark.parametrize("pulls", [[], [pull(state="CLOSED")]])
+def test_a_golem_whose_issue_closed_without_a_merge_does_not_block_the_lane(
+    env, host, forge, leftover, capsys, refill, pulls
+):
+    capsys.readouterr()
+    forge.pulls[2] = pulls
+    code, said = refill()
+    assert (code, said["result"], said["golem"]) == (1, "refused", "golem-2")
+    assert "without a merged PR" in said["hint"] and "run" not in said
+    # The operator gave the work up and removed the golem; its branch may stay.
+    git(env.root, "worktree", "remove", "--force", str(env.worktree(2)))
+    assert refill()[1]["result"] == "refused", "its session still runs"
+    host.live = {}
+    code, said = refill()
+    assert (code, said["result"], said["done"], said["next"]) == (
+        0,
+        "refilled",
+        "2",
+        "3",
+    )
+
+
+@pytest.mark.parametrize("why", ["issue open", "PR open", "unknown"])
+def test_a_head_that_is_gone_but_not_given_up_still_refuses(
+    env, host, forge, refill, why
+):
+    forge.pulls[1] = [pull(state="OPEN")] if why == "PR open" else []
+    if why == "issue open":
+        host.fail["check-closed"] = Done(1, "closed=none\nopen=1\n")
+    if why == "unknown":
+        # The issue is closed, but the PR has more checks than one page shows.
+        forge.pulls[1] = [pull(state="CLOSED", checks=contexts(run(), total=200))]
+    code, said = refill()
+    assert (code, said["result"]) == (1, "refused")
+    assert ("hint" in said) == (why == "unknown") and env.ran() == []
 
 
 def test_another_orchestrators_leftover_is_left_alone(
