@@ -391,8 +391,9 @@ fence_placeholders() {
         LC_ALL=C sort -u | command tr '\n' ' '
 }
 
-# unfenced_commands <file> <span|bare>: text outside every fence that names `gh` or
-# `glab` as a word. `span` prints each such code span; `bare` prints each paragraph
+# unfenced_commands <file> <span|bare>: text outside every command fence that names
+# `gh` or `glab` as a word. A `text` fence is read here, as prose, because
+# fence_placeholders skips it. `span` prints each such code span; `bare` prints each paragraph
 # that has the word outside a code span, wherever it sits on the line. Paragraphs are
 # joined onto one line first, because a span may wrap.
 unfenced_commands() {
@@ -407,8 +408,13 @@ unfenced_commands() {
             if (bare && want == "bare") print para
             para = ""
         }
-        /^[[:space:]]*```/ { flush(); infence = !infence; next }
-        infence { next }
+        /^[[:space:]]*```/ {
+            flush()
+            infence = !infence
+            cmd = (infence && $0 !~ /```text[[:space:]]*$/)
+            next
+        }
+        cmd { next }
         /^[[:space:]]*$/ { flush(); next }
         { para = (para == "" ? $0 : para " " $0) }
         END { flush() }
@@ -423,8 +429,8 @@ inline_placeholders() {
         LC_ALL=C sort -u | command tr '\n' ' '
 }
 
-# bare_commands <file>: paragraphs with `gh` or `glab` outside both fences and code
-# spans, such as an indented code block. Neither placeholder scan reads those, so the
+# bare_commands <file>: paragraphs with `gh` or `glab` outside both command fences and
+# code spans, such as an indented code block or a `text` fence. Neither placeholder scan reads those, so the
 # live file may have none.
 bare_commands() {
     unfenced_commands "$1" bare
@@ -442,7 +448,7 @@ test_live_recipes_interpolate_no_finding_text() {
     assert_equals "" "$(inline_placeholders "$df")" \
         "its inline gh/glab commands take no placeholder at all"
     assert_equals "" "$(bare_commands "$df")" \
-        "it has no gh/glab command outside a fence, where neither scan would read it"
+        "it has no gh/glab command outside a command fence, where neither scan would read it"
     assert_equals "yes" "$(has_fixed "$df" '`commit {sha}` for `PR #{pr_number}` or `MR !{pr_number}`')" \
         "a finding can be filed when there is no PR (shipping Options 2 and 3)"
     assert_equals "yes" "$(has_fixed "$df" '**never by its title**')" \
@@ -504,6 +510,10 @@ test_placeholder_scan_sees_finding_text() {
     assert_equals '    cd x && gh issue create --title "{t}"|$ gh pr view|- glab api x|see `gh`, then x; gh pr view|' \
         "$(bare_commands "$f" | command tr '\n' '|')" \
         "a bare gh or glab is listed wherever it sits on the line"
+    command printf '%s\n' '  ```text' '  gh issue create --title "{finding.title}"' '  ```' \
+        '```text' '{titles or none}' '```' '```bash' 'gh pr view 1' '```' >"$f"
+    assert_equals '  gh issue create --title "{finding.title}"' "$(bare_commands "$f")" \
+        "a gh command in a text fence is listed; the text and bash fences beside it are not"
     command printf '%s\n' 'run `cd x && gh issue create --title "{finding.title}"` or `(glab x <y>)`' >"$f"
     assert_equals "<y> {finding.title} " "$(inline_placeholders "$f")" \
         "a code span is scanned even when gh or glab is not its first word"
