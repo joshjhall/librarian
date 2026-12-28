@@ -14,6 +14,24 @@ test_lost_unit_is_detected() {
     assert_not_contains "$VERIFY_OUT" "split-verified" "a lossy split is not reported as verified"
 }
 
+# More lost names than a pipe buffer holds (64 KiB on Linux and macOS), so a reader
+# that stops at five always SIGPIPEs the writer. With a short list that was a rare
+# race that ended the bash scan before this row (#1839).
+test_long_lost_list_is_still_reported() {
+    local orig="$WORKDIR/long-orig.py" kept="$WORKDIR/long-kept.py" pad
+    pad="$(command printf '%0110d' 0)"
+    command awk -v pad="$pad" 'BEGIN {
+        for (i = 0; i < 1200; i++) printf "def unit_%04d_%s(x):\n    return x\n", i, pad
+    }' >"$orig"
+    command printf 'X = 1\n' >"$kept"
+    run_verify "$orig" "$kept"
+    assert_parity
+    assert_contains "$VERIFY_OUT" "1200 top-level unit(s) present before the split are absent after: unit_0000_" \
+        "a lost list larger than the pipe buffer is still reported (#1839)"
+    assert_contains "$VERIFY_OUT" "unit_0004_${pad} (+1195 more)" \
+        "the long list shows its first five names and counts the rest (#1839)"
+}
+
 test_sound_split_verifies() {
     setup_code_fixtures
     run_verify "$ORIG" "$KEPT" "$MOVED"

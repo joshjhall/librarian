@@ -317,6 +317,28 @@ test_memory_multi_index() {
         "okf: one index naming a concept twice is not a multi-index"
 }
 
+# One concept named by enough indexes that its site list outgrows a pipe buffer
+# (64 KiB on Linux and macOS). A reader that stops at the first site then always
+# SIGPIPEs the writer, which ended the bash scan with these rows unwritten (#1839).
+test_a_long_site_list_does_not_end_the_scan() {
+    local b list pad i
+    b="$(graph_bundle)"
+    pad="$(command printf '%0200d' 0)"
+    i=100
+    while [ "$i" -lt 600 ]; do
+        command printf -- '* [Kept](kept.md) - x\n' >"$b/index-$i-$pad.md"
+        i=$((i + 1))
+    done
+    command printf -- '* [Sub](gone/index.md) - x\n* [Gone](zz-gone.md) - x\n' >>"$b/MEMORY.md"
+    list="$(make_list "$b/../../list.txt" "$b/MEMORY.md")"
+    assert_fires "$list" memory-multi-index "MEMORY.md, index-100-" \
+        "okf: a site list larger than the pipe buffer is still reported"
+    assert_fires "$list" memory-dangling-index "gone/index.md" \
+        "okf: the missing sub-index is reported beside a long site list"
+    assert_fires "$list" memory-dangling-index "zz-gone.md" \
+        "okf: a target after the long site list is still reached"
+}
+
 test_memory_stale() {
     local b list
 

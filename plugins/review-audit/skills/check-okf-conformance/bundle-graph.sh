@@ -398,7 +398,7 @@ EOF
 
     # Dangling + multi-index, walking each distinct target once in first-seen
     # order (the python twin sorts; both emit one row per target).
-    local seen_targets="" sites n first_idx first_line where
+    local seen_targets="" sites n first_site first_idx first_line where
     while IFS="$TAB" read -r target idx line_no; do
         [ -n "$target" ] || continue
         case "$seen_targets" in
@@ -421,8 +421,12 @@ EOF
                     # and line number, which is a finding nobody can act on.
                     # Same rule moves.sh follows; these two sites were added by
                     # the very commit that fixed the class elsewhere.
-                    first_idx="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] { print $2; exit }')"
-                    first_line="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] { print $3; exit }')"
+                    #
+                    # `!n++`, not `exit`: patterns.sh sources this file under
+                    # `set -euo pipefail`, so a reader that stops early can
+                    # SIGPIPE printf and end the scan (#1839).
+                    first_idx="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] && !n++ { print $2 }')"
+                    first_line="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] && !n++ { print $3 }')"
                     emit "$root/$first_idx" "$first_line" "$C_DANGLING_INDEX" \
                         "$L_DANGLING_SUB: $target" "HIGH"
                 fi
@@ -441,8 +445,10 @@ $target
         # widened what shapes `$target` can take (a `<dir>/index.md` now keeps
         # its slash), so the exposure grew with it.
         sites="$(command printf '%s' "$named" | OKF_T="$target" command awk -F"$TAB" '$1 == ENVIRON["OKF_T"] { print $2 "\t" $3 }')"
-        first_idx="$(command printf '%s\n' "$sites" | command head -1 | command cut -f1)"
-        first_line="$(command printf '%s\n' "$sites" | command head -1 | command cut -f2)"
+        # No pipe into `head`: same SIGPIPE hazard as above (#1839).
+        first_site="${sites%%$'\n'*}"
+        first_idx="${first_site%%"$TAB"*}"
+        first_line="${first_site#*"$TAB"}"
         case "
 $concepts" in
             *"
