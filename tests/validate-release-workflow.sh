@@ -130,7 +130,7 @@ check_suite_call() {
 
 # check_toolchain <ci.yml> <release.yml>
 check_toolchain() {
-    local ci="$1" rel="$2" ci_steps rel_steps rel_setup step want flags flag seen=0
+    local ci="$1" rel="$2" ci_steps rel_steps rel_setup step want flags flag seen=0 shared=""
     ci_steps="$(job_steps "$ci" quality-gates)"
     rel_steps="$(job_steps "$rel" validate)"
     if ! has_line "$ci_steps" "$SUITE_STEP"; then
@@ -151,10 +151,16 @@ check_toolchain() {
         want="$(step_block "$ci" quality-gates "$step")"
         if ! has_line "$rel_setup" "$step"; then
             echo "missing before the suite: $step"
-        elif [ "$want" != "$(step_block "$rel" validate "$step")" ]; then
-            echo "differs from ci.yml: $step"
+            continue
         fi
+        shared="$shared$step$NL"
+        [ "$want" = "$(step_block "$rel" validate "$step")" ] || echo "differs from ci.yml: $step"
     done <<<"$ci_steps"
+    # A step can read an earlier one's output: with the uv pin resolved after the
+    # install, setup-uv gets an empty version and installs a floating one.
+    [ "${shared%"$NL"}" = "$(while IFS= read -r step; do
+        ! has_line "$shared" "$step" || command printf '%s\n' "$step"
+    done <<<"$rel_setup")" ] || echo "the setup steps are not in ci.yml's order"
     [ "$seen" -gt 0 ] || echo "ci.yml yielded no setup steps to compare"
 
     # The flags that turn a tool-absent SKIP into a failure.
@@ -423,6 +429,15 @@ test_toolchain_negatives() {
     out="$(check_toolchain "$CI_YML" "$BROKEN.late")"
     assert_true "has_line \"\$(job_steps \"\$BROKEN.late\" validate)\" 'Install uv'" "the fixture still installs uv"
     assert_equals "missing before the suite: Install uv" "$out" "an install after the suite is reported"
+
+    # Same steps, but the pin is resolved after the install that reads it.
+    command awk '
+        /^      - / { held = ($0 == "      - name: Resolve uv pin") }
+        held { buf = buf $0 "\n"; next }
+        $0 == "      - name: Install typos" { printf "%s", buf }
+        { print }' "$REL_YML" >"$BROKEN.order"
+    assert_equals "the setup steps are not in ci.yml's order" "$(check_toolchain "$CI_YML" "$BROKEN.order")" \
+        "a reordered setup step is reported"
 }
 
 # ci.yml is the reference, so a ci.yml that yields nothing to compare must not pass.
@@ -544,6 +559,25 @@ test_publish_run_negatives() {
     # The v0.4.0 failure: the bundle never reaches the path gh is given.
     broken '--bundle "${tarball}.sigstore.json"' '--bundle "${tarball}.sig"'
     assert_contains "$(check_publish_run "$BROKEN")" "no bundle named" "a bundle written elsewhere is reported"
+
+    broken 'echo "tarball=$tarball"' 'echo "tarball=other.tar.gz"'
+    assert_contains "$(check_publish_run "$BROKEN")" "the tarball output is 'other.tar.gz'" "a wrong step output is reported"
+
+    broken '-o "$tarball" "$GITHUB_REF_NAME"' '-o "$tarball" "$GITHUB_REF_NAME" bin'
+    assert_equals "the tarball has no librarian-1.2.3/VERSION reading 1.2.3" "$(check_publish_run "$BROKEN")" \
+        "a partial archive is reported"
+
+    broken 'sign-blob --yes "$tarball"' 'sign-blob --yes VERSION'
+    assert_equals "cosign did not sign librarian-1.2.3.tar.gz" "$(check_publish_run "$BROKEN")" "signing another file is reported"
+
+    broken 'gh release create "$GITHUB_REF_NAME"' 'gh release create "v9.9.9"'
+    assert_equals "the release is not created for v1.2.3" "$(check_publish_run "$BROKEN")" "a release for another tag is reported"
+
+    broken 'generate-release-notes.sh "$version"' 'generate-release-notes.sh "1.2.2"'
+    assert_equals "the notes include another version" "$(check_publish_run "$BROKEN")" "another version's notes are reported"
+
+    broken 'bash bin/generate-release-notes.sh "$version"' 'true'
+    assert_equals "the notes lack the CHANGELOG section" "$(check_publish_run "$BROKEN")" "empty notes are reported"
 
     broken "      - name: $CREATE_STEP$NL" "      - name: Publish it$NL"
     assert_contains "$(check_publish_run "$BROKEN")" "no run: body for 'Create release'" "a renamed step is reported, not skipped"
