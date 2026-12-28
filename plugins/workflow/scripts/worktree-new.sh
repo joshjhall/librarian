@@ -123,27 +123,34 @@ case "$GOLEM_BASE_REF" in
         ;;
 esac
 
+# The branch is created on its own first: only one run can create it, so from here
+# on whatever exists for issue N is this run's and is safe to undo.
 # `--` (#1363): the same config value as the fetch above. Without it a
 # slash-less dash-led ref (`-f`, `--orphan`) skips the fetch arm and parses as
 # a SWITCH here, silently forking from HEAD at exit 0.
-command git worktree add "$wt" -b "$br" -- "$GOLEM_BASE_REF"
+command git branch -- "$br" "$GOLEM_BASE_REF"
 
-# A setup step below that fails (a local file that cannot be copied) would leave a
-# worktree that looks ready but lacks files, and a repeated runbook paste would
-# launch into it (#1356). So undo the add: both the worktree and the branch are
-# seconds old and hold only the base ref. Armed only AFTER the add succeeded, so
-# losing a race for issue N never removes the winner's worktree.
+# A step below that fails (a post-checkout hook, a local file that cannot be
+# copied) would leave a worktree that looks ready but is not, and a repeated
+# runbook paste would launch into it (#1356). So undo both; they are seconds old
+# and hold only the base ref. `.git` is tested because `worktree add` also fails
+# on a leftover plain directory, which is not ours to remove.
 undo_partial_worktree() {
-    local rc=$?
+    local rc=$? undone=true
     trap - EXIT
     command echo "worktree-new: setup of $wt failed (rc $rc); removing it" >&2
-    if ! command git worktree remove --force "$wt" >&2 ||
-        ! command git branch -D "$br" >&2; then
+    if [ -e "$wt/.git" ]; then
+        command git worktree remove --force "$wt" >&2 || undone=false
+    fi
+    command git branch -D "$br" >&2 || undone=false
+    if [ "$undone" = false ]; then
         command echo "worktree-new: WARNING: could not undo it all — run worktree-rm.sh $N before retrying" >&2
     fi
     exit "$rc"
 }
 trap undo_partial_worktree EXIT
+
+command git worktree add "$wt" "$br"
 
 # Populate submodules the worktree's checkout references (e.g. a `containers`
 # submodule whose bin/fix-*.sh the root lefthook pre-commit hook calls). Plain
