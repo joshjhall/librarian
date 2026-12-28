@@ -347,8 +347,10 @@ report() {
 test_report_opens_then_comments() {
     local d="$WORKDIR/gh-open"
     gh_stub "$d" none ok
-    report "$d"
+    command mkdir -p "$d/tmp"
+    TMPDIR="$d/tmp" report "$d"
     assert_equals "0" "$RP_RC" "no open tracking issue -> opened"
+    assert_equals "" "$(command ls -A "$d/tmp")" "the lookup leaves no temp file for gh's stderr"
     assert_contains "$RP_LOG" "issue create --title Weekly regression tier is red --label type/chore,component/tests" \
         "it creates the issue with the fixed title and labels"
     assert_contains "$RP_LOG" "validate-x(failure)" "the body names the failed gate"

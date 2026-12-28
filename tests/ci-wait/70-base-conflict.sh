@@ -219,8 +219,12 @@ test_mergeability_is_read_from_stdout_only() {
     reset '[]'
     : >"$SB/hint"
     merge_states "CONFLICTING DIRTY"
-    run_cw 7 --level 4 --expect-head "$SHA_A"
+    local tdir="$SB/tmp"
+    command mkdir -p "$tdir"
+    RC=0
+    OUT="$(cw_env TMPDIR="$tdir" "$CW" 7 --level 4 --interval 0 --expect-head "$SHA_A" 2>&1)" || RC=$?
     assert_exit 5 "$RC" "a stderr hint beside a real conflict -> exit 5"
+    assert_equals "" "$(command ls -A "$tdir")" "no temp file left after the mergeability reads"
     # No temp file: the answer still counts, only gh's stderr is lost.
     local d="$SB/no-mktemp"
     command mkdir -p "$d"
