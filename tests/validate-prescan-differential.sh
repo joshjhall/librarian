@@ -843,27 +843,53 @@ test_list_line_endings() {
     assert_true "[ $count -ge 20 ]" "found $count scanners (floor 20)"
 }
 
+# write_ends <file> <line...> — the lines as an LF, a CRLF and an unterminated list.
+write_ends() {
+    local f="$1"
+    shift
+    command printf '%s\n' "$@" >"$f-lf"
+    command printf '%s\r\n' "$@" >"$f-crlf"
+    command printf '%s' "$(command cat "$f-lf")" >"$f-open"
+}
+
+# drift_rows <script> <actual> <planned> — sets ROWS to its findings, no warnings.
+drift_rows() {
+    run_list "$1" "$2" "$3"
+    ROWS="$(command printf '%s\n' "$OUT" | command grep -vE '^  |^Warning' || true)"
+}
+
 test_drift_detect_line_endings() {
-    local base="$PLUGINS_DIR/dev-core/skills/drift-detect/patterns" d="$WORKDIR/driftends" f want end
+    local base="$PLUGINS_DIR/dev-core/skills/drift-detect/patterns" d="$WORKDIR/driftends" f want end order
     command mkdir -p "$d"
-    command printf 'src/a.py\nsrc/gone.py\n' >"$d/planned-lf"
-    command printf 'src/a.py\r\nsrc/gone.py\r\n' >"$d/planned-crlf"
-    command printf 'src/a.py\nsrc/gone.py' >"$d/planned-open"
-    command printf 'src/a.py\nextra.py\n' >"$d/actual-lf"
-    command printf 'src/a.py\r\nextra.py\r\n' >"$d/actual-crlf"
-    command printf 'src/a.py\nextra.py' >"$d/actual-open"
+    # The scanner reads each list in an outer loop, where the last line must be the
+    # unmatched one to matter, and in an inner loop, where it must be the match.
+    write_ends "$d/planned-match-first" src/a.py src/gone.py
+    write_ends "$d/actual-match-first" src/a.py extra.py
+    write_ends "$d/planned-match-last" src/gone.py src/a.py
+    write_ends "$d/actual-match-last" extra.py src/a.py
+    # A third loop looks for the planned source of a changed test file.
+    write_ends "$d/planned-source-last" src/gone.py src/b.py
+    write_ends "$d/actual-source-last" src/gone.py src/b.py tests/test_b.py
     command printf 'p\rq\n' >"$d/planned-lone"
     command printf 'q\n' >"$d/actual-lone"
+    command printf '\f\r src/gone.py \v\r\r\n' >"$d/planned-padded"
     want="$(command printf 'extra.py\t0\tunplanned-modification\tModified but not listed in plan\tMEDIUM\nsrc/gone.py\t0\tplanned-not-touched\tPlanned file not found in git diff\tHIGH')"
     for f in "$base.sh" "$base.py"; do
         for end in lf crlf open; do
-            run_list "$f" "$d/actual-$end" "$d/planned-$end"
-            assert_equals "$want" "$(command printf '%s\n' "$OUT" | command grep -vE '^  |^Warning' || true)" \
-                "${f##*/}: the $end lists give the same two findings"
+            for order in match-first match-last; do
+                drift_rows "$f" "$d/actual-$order-$end" "$d/planned-$order-$end"
+                assert_equals "$want" "$ROWS" "${f##*/}: the $end lists give the same two findings ($order)"
+            done
+            drift_rows "$f" "$d/actual-source-last-$end" "$d/planned-source-last-$end"
+            assert_equals "$(command printf 'tests/test_b.py\t0\tunplanned-modification\tModified but not in plan (side-effect or test)\tLOW')" \
+                "$ROWS" "${f##*/}: the $end lists pair a test with its planned source"
         done
         run_list "$f" "$d/actual-lone" "$d/planned-lone"
         assert_contains "$OUT" "$(command printf 'p\rq\t0\tplanned-not-touched')" \
             "${f##*/}: a planned path holding a CR is one path"
+        drift_rows "$f" "$d/actual-match-first-lf" "$d/planned-padded"
+        assert_contains "$(command printf '\n%s' "$ROWS")" "$(command printf '\nsrc/gone.py\t0\tplanned-not-touched')" \
+            "${f##*/}: whitespace around a planned path is trimmed"
     done
 }
 
