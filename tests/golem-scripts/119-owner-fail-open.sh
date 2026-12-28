@@ -233,10 +233,43 @@ test_owner_unverified_line_is_safe_without_jq() {
     assert_contains "$line" "did xevent:gatey: on golem-7" "the action is reduced to its safe alphabet"
 }
 
+# The stub above answers what the test tells it to. This asks a real tmux for the
+# pane's session name, so a wrong target or format string fails here.
+test_owner_real_tmux_self_exemption() {
+    _rt_need_tmux || return 0
+    local sb srv own name sock pane
+    new_sandbox sb
+    srv="$SANDBOX_TMUX_DIR"
+    own="$(sb_session "$sb" 7)"
+    for name in "$own" other; do
+        /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux new-session -d -s "$name" "sleep 60"
+    done
+    for name in "$own" other; do
+        sock="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -t "=$name:" -F '#{socket_path}')"
+        pane="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -t "=$name:" -F '#{pane_id}')"
+        assert_not_empty "$pane" "control: the '$name' session has a pane"
+        RUN_RC=0
+        RUN_OUT="$(cd "$sb" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGOLEM_ORCHESTRATOR -uOWNER_STATUS_DIR \
+                HOME="$sb" TMUX="$sock,1,0" TMUX_PANE="$pane" TMUX_TMPDIR="$srv" \
+                GOLEM_ID=golem-7 CLAUDE_CODE_SESSION_ID=orch-A \
+                GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+                "$REAL_BASH" "$OWNER_CLI" require 7 --action probe 2>&1)" || RUN_RC=$?
+        if [ "$name" = "$own" ]; then
+            assert_exit 0 "$RUN_RC" "real tmux: the golem in its own pane is exempt"
+            assert_equals "" "$RUN_OUT$(_edge_feed "$sb")" "real tmux: a proven self is silent"
+        else
+            assert_exit 4 "$RUN_RC" "real tmux: a pane in another session is not exempt"
+            assert_contains "$RUN_OUT" "not in its tmux session" "real tmux: the refusal explains the mismatch"
+        fi
+    done
+    /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux kill-server 2>/dev/null || true
+}
+
 test_owner_status_dir_is_validated() {
     local sb how opt target cwd
     new_sandbox sb
-    for how in good trailing relative symlink symlink-slash symlink-dot missing feedlink feeddir control; do
+    for how in good trailing relative symlink symlink-slash symlink-dot dotdot missing feedlink feeddir control; do
         cwd="$(command mktemp -d "$WORKDIR/owner-dir.XXXXXX")" || return 1
         command mkdir -p "$cwd/real" "$cwd/mine"
         target="$cwd/real/feed.jsonl"
@@ -251,6 +284,10 @@ test_owner_status_dir_is_validated() {
                     symlink-slash) opt="$cwd/link/" ;;
                     symlink-dot) opt="$cwd/link/./" ;;
                 esac
+                ;;
+            dotdot)
+                opt="$cwd/real/.."
+                target="$cwd/feed.jsonl"
                 ;;
             missing) opt="$cwd/gone" ;;
             feedlink)
@@ -341,7 +378,7 @@ _edge_doc_ok() {
 }
 
 test_owner_prose_steps_carry_the_guard() {
-    local skills="$SCRIPTS/../skills/orchestrate" doc dir step
+    local skills="$SCRIPTS/../skills/orchestrate" doc dir step phrase action
     dir="$(command mktemp -d "$WORKDIR/prose.XXXXXX")" || return 1
     for doc in SKILL.md train-protocol.md pool-train-protocol.md; do
         assert_true "_edge_doc_ok $doc '$skills/$doc'" "$doc: the guard step carries the runnable guard and both stop rules"
@@ -365,6 +402,19 @@ test_owner_prose_steps_carry_the_guard() {
             "$doc: control: the mutated copy still holds the phrases elsewhere"
         assert_equals "" "$(_edge_step "$doc" "$dir/$doc")" "$doc: control: the mutation removed the step"
         assert_true "! _edge_doc_ok $doc '$dir/$doc'" "$doc: deleting the step fails the check"
+        # Each stop rule is required on its own, with the rest of the step intact.
+        for phrase in "ny non-zero exit" "a guard that cannot run"; do
+            command sed "s/$phrase/REMOVED/" "$skills/$doc" >"$dir/clause.md"
+            assert_contains "$(_edge_step "$doc" "$dir/clause.md")" "REMOVED" "$doc: control: '$phrase' was in the step"
+            assert_true "! _edge_doc_ok $doc '$dir/clause.md'" "$doc: dropping '$phrase' fails the check"
+        done
+    done
+    # The pool step guards two writes, and one command does not stand in for both.
+    for action in rebase train-merge; do
+        command awk -v a="--action $action" 'index($0, a) == 0' "$skills/$doc" >"$dir/one.md"
+        assert_contains "$(_edge_step "$doc" "$dir/one.md")" "golem-owner.sh require {N} --action" \
+            "$doc: control: the other command survives without $action"
+        assert_true "! _edge_doc_ok $doc '$dir/one.md'" "$doc: dropping the $action command fails the check"
     done
     command sed 's/--action rebase$/&\
 golem-owner.sh require {N} --action rebase|train-merge/' "$skills/$doc" >"$dir/piped.md"
