@@ -30,6 +30,8 @@
 #   live plugins/ tree                          -> 0, AND deferred-findings.md
 #     still carries the before-create and after-create checks (a protocol that
 #     dropped them would leave this gate green over the #1425 failure)
+#   its bash fences                            -> only number and label-name
+#     placeholders, so no finding text reaches a shell argument (#1437)
 
 set -uo pipefail
 
@@ -359,6 +361,36 @@ test_live_protocol_checks_present() {
         "the after-create check reads the published issue body"
 }
 
+# bash_placeholders <file>: the distinct `{...}` / `<...>` placeholders inside its
+# fenced bash blocks, on one line. Prose and ```text fences are not commands.
+bash_placeholders() {
+    command awk '
+        /^[[:space:]]*```/ { inb = (!inb && $0 ~ /```bash[[:space:]]*$/); next }
+        inb { print }
+    ' "$1" | { command grep -oE '[{][^}]*[}]|<[^>]*>' || true; } |
+        LC_ALL=C sort -u | command tr '\n' ' '
+}
+
+# Numbers and existing label names. Anything else could carry finding text.
+SAFE_PLACEHOLDERS='{comp} {cycle} {issue_number} {n} {pr_number} {sev} {type} '
+
+test_live_recipes_interpolate_no_finding_text() {
+    local df="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/deferred-findings.md"
+    assert_equals "$SAFE_PLACEHOLDERS" "$(bash_placeholders "$df")" \
+        "deferred-findings.md commands take only numbers and label names (#1437)"
+    assert_equals "yes" "$(has_fixed "$df" '--title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"')" \
+        "the issue title is fixed apart from its numbers"
+}
+
+test_placeholder_scan_sees_finding_text() {
+    local f="$WORKDIR/placeholders.md"
+    command printf '%s\n' 'prose {finding.description}' '  ```text' '  {titles or none}' '  ```' \
+        '   ```bash' '   gh issue create --title "{finding.title}" --label "{sev}"' \
+        '   gh pr comment {pr_number} --body "<finding title>"' '   ```' 'prose {after}' >"$f"
+    assert_equals "<finding title> {finding.title} {pr_number} {sev} " "$(bash_placeholders "$f")" \
+        "placeholders in bash fences are listed; prose and text fences are not"
+}
+
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"
 run_test test_short_and_equals_forms_fire "-F / --body-file= -> 1, both named"
 run_test test_quoted_path_fires "quoted --notes-file / --body-file -> 1"
@@ -383,5 +415,7 @@ run_test test_missing_tool_skips_77 "grep absent -> 77"
 run_test test_grep_error_fails "grep exit 2 -> 1, never [ok]"
 run_test test_live_tree_clean "live tree -> 0"
 run_test test_live_protocol_checks_present "live before/after-create checks present"
+run_test test_live_recipes_interpolate_no_finding_text "#1437 live recipes interpolate no finding text"
+run_test test_placeholder_scan_sees_finding_text "#1437 the placeholder scan sees finding text"
 
 generate_report

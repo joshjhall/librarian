@@ -12,13 +12,16 @@ For each deferrable finding collected in the pre-PR pass and every loop cycle:
   finding fields so it does not prompt.
 
 - Autonomous fallback (to avoid a nested interactive skill): create the issue
-  directly with the same label taxonomy `/workflow:file-issue` uses. Pass the
-  body via `--body-file`, **never** by interpolating `{finding.description}`
-  into a `--body "..."` argument: the description is LLM-generated and may
-  contain backticks, `$(...)`, quotes, or newlines that would break out of the
-  quoted string and execute in the shell — and this path runs unattended at
-  **L4** with no human gate. Write the body with the **`Write` tool**, so the
-  content never passes through a shell at all.
+  directly with the same label taxonomy `/workflow:file-issue` uses, following
+  the steps below.
+
+**No finding text goes into a shell argument, in any recipe here** (#1437). A
+finding's title and description are LLM-generated and may contain backticks,
+`$(...)`, quotes, or newlines that would break out of a quoted string and
+execute — and this path runs unattended at **L4** with no human gate. Such text
+goes into a file with the **`Write` tool** and is passed by `--body-file`, so it
+never reaches a shell. The placeholders in the commands below are numbers and
+existing label names only; `tests/validate-shared-tmp-body.sh` fails on any other.
 
 ## The body file: unique, in the worktree, checked twice
 
@@ -35,7 +38,8 @@ Spell every path literally — this runs worktree-isolated
 `{cycle}` (`0` for the pre-PR pass), and the finding's index `{n}` substituted:
 
 1. `Write` the body to `.claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md`
-   — the finding's description, a blank line, then exactly this trailer line:
+   — the finding's title as the first line, a blank line, its description, a
+   blank line, then exactly this trailer line:
    `Deferred from PR #{pr_number} (review cycle {cycle}, finding {n}).`
    `.claude/tmp/` is the git-ignored scratch directory the review harness
    staging already excludes (`**/.claude/tmp/`), so the file never dirties the
@@ -52,10 +56,13 @@ Spell every path literally — this runs worktree-isolated
    Non-zero → **NOT filed**, same as a failed write. Never fall through to
    `gh issue create` on a body you have not just verified.
 
-3. Create the issue from that file:
+3. Create the issue from that file. The `--title` is fixed apart from its
+   numbers; the finding's real title is already the body's first line. Each label
+   must be one the repo already has (`gh label list`), never text copied from the
+   finding:
 
    ```bash
-   gh issue create --title "{finding.title}" \
+   gh issue create --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})" \
      --body-file .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md \
      --label "type/{type},severity/{sev},component/{comp}"
    ```
@@ -84,20 +91,50 @@ Spell every path literally — this runs worktree-isolated
    rm .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md
    ```
 
-Keep `--title` short and free of shell metacharacters (it is a finding name);
-if a title could contain them, write it into the body and use a generic title.
-
 ## Report on the PR
 
 - After filing, link the deferred issues on the PR in one comment, naming any
-  finding that was NOT filed or mis-filed rather than omitting it:
+  finding that was NOT filed or mis-filed rather than omitting it. Those names
+  are finding titles, so `Write` the comment to
+  `.claude/tmp/deferred-report-{pr_number}.md`:
+
+  ```text
+  Deferred review findings filed: #{A}, #{B}. Not filed: {titles or none}. Mis-filed: {#N or none}. Addressed on this PR: {count} blocking finding(s) across {cycles} review cycle(s).
+  ```
+
+  If `Write` refuses because an earlier run on this PR left the file, `Read` it
+  and write again. Post only after the write succeeds:
 
   ```bash
-  gh pr comment {pr_number} --body "Deferred review findings filed: #{A}, #{B}. Not filed: {titles or none}. Mis-filed: {#N or none}. Addressed on this PR: {count} blocking finding(s) across {cycles} review cycle(s)."
+  gh pr comment {pr_number} --body-file .claude/tmp/deferred-report-{pr_number}.md
+  ```
+
+  Once that succeeds, remove the file:
+
+  ```bash
+  rm .claude/tmp/deferred-report-{pr_number}.md
   ```
 
 - Append a "Review findings" section to the PR body (mirrors the
-  "Pre-review findings" convention), listing fixed-on-PR vs deferred-to-#.
+  "Pre-review findings" convention), listing fixed-on-PR vs deferred-to-#. Fetch
+  the body to a file and add the section with the `Edit` tool. If the fetch
+  fails, stop: publishing that file would erase the PR body.
+
+  ```bash
+  gh pr view {pr_number} --json body --jq .body > .claude/tmp/pr-body-{pr_number}.md
+  ```
+
+  Then publish it:
+
+  ```bash
+  gh pr edit {pr_number} --body-file .claude/tmp/pr-body-{pr_number}.md
+  ```
+
+  Once that succeeds, remove the file:
+
+  ```bash
+  rm .claude/tmp/pr-body-{pr_number}.md
+  ```
 
 Nothing is silently dropped: every confirmed finding is either fixed on the PR,
 filed as a linked issue, or named on the PR as not filed.
