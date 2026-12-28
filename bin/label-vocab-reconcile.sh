@@ -302,7 +302,9 @@ emit() {
 #
 # So the multi-byte Unicode format characters are enumerated below and replaced
 # by a third pass: bidi overrides/embeddings (U+202A-202E), bidi isolates
-# (U+2066-2069), the zero-width family (U+200B-200F) and BOM (U+FEFF). Same set,
+# (U+2066-2069), Arabic letter mark (U+061C), the zero-width family
+# (U+200B-200F), word joiner (U+2060), BOM (U+FEFF) and the C1 controls
+# (U+0080-009F; U+009B is a one-character CSI some terminals act on). Same set,
 # same spelling, and same reasons as _PRESCAN_BIDI_BYTES in
 # plugins/workflow/skills/ship-issue/pre-review-gates.sh:
 #
@@ -327,6 +329,11 @@ emit() {
 _MD_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
 _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
 _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\330\234|\342\201\240')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\200|\302\201|\302\202|\302\203|\302\204|\302\205|\302\206|\302\207')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\210|\302\211|\302\212|\302\213|\302\214|\302\215|\302\216|\302\217')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\220|\302\221|\302\222|\302\223|\302\224|\302\225|\302\226|\302\227')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\230|\302\231|\302\232|\302\233|\302\234|\302\235|\302\236|\302\237')"
 
 md_safe() {
     command printf '%s' "$1" | command tr '\n\r\t' '   ' |

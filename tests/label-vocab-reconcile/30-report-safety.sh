@@ -185,9 +185,9 @@ test_zero_width_chars_in_a_label_name_are_neutralized() {
     # zero-width space renders as NOTHING, so `status/a<ZWSP>b` and `status/ab`
     # are indistinguishable on screen while being different labels.
     #
-    # EVERY ONE OF THE FIFTEEN ENUMERATED CODE POINTS, in one label, for exactly
+    # EVERY ONE OF THE FIFTEEN FORMAT CHARACTERS #999 ENUMERATED, in one label, for exactly
     # the reason test_all_md_safe_metacharacters_are_neutralized covers all
-    # thirteen `tr`-mapped ASCII characters in one: _MD_BIDI_BYTES is three
+    # thirteen `tr`-mapped ASCII characters in one: _MD_BIDI_BYTES is several
     # separately-typed chunks of octal escapes concatenated into one alternation,
     # and a sampled fixture cannot distinguish "the chunk is right" from "the one
     # byte I happened to pick is right". A first draft tested four (U+202E,
@@ -215,9 +215,32 @@ test_zero_width_chars_in_a_label_name_are_neutralized() {
     # fifteen `?` between the sixteen ASCII letters — a missing member of any
     # chunk collapses its pair and this string stops matching.
     assert_contains "$RC_OUT" "status/a?b?c?d?e?f?g?h?i?j?k?l?m?n?o?p" \
-        "all FIFTEEN enumerated code points are replaced, including each group's boundary"
+        "all FIFTEEN #999 code points are replaced, including each group's boundary"
     assert_not_contains "$RC_OUT" "$zwsp" "no raw zero-width space reaches the report"
     assert_not_contains "$RC_OUT" "$bom" "no raw BOM reaches the report"
+}
+
+# The rest of the set (#1024): U+061C, U+2060 and all 32 C1 controls, each
+# followed by a dot so a survivor breaks the run of `?.` pairs.
+test_c1_and_added_format_chars_in_a_label_name_are_neutralized() {
+    local box raw="status/a" want="status/a" o c
+    box="$(make_sandbox status/in-progress)"
+    for o in '\330\234' '\342\201\240' \
+        '\302\200' '\302\201' '\302\202' '\302\203' '\302\204' '\302\205' '\302\206' '\302\207' \
+        '\302\210' '\302\211' '\302\212' '\302\213' '\302\214' '\302\215' '\302\216' '\302\217' \
+        '\302\220' '\302\221' '\302\222' '\302\223' '\302\224' '\302\225' '\302\226' '\302\227' \
+        '\302\230' '\302\231' '\302\232' '\302\233' '\302\234' '\302\235' '\302\236' '\302\237'; do
+        # shellcheck disable=SC2059 # the format IS the octal escape
+        command printf -v c "$o"
+        raw="${raw}${c}."
+        want="${want}?."
+    done
+    stub_gh "$box" ok status/in-progress "$raw"
+
+    run_reconcile "$box"
+    assert_exit 1 "$RC_CODE" "the undeclared label is still reported as drift"
+    assert_contains "$RC_OUT" "$want" \
+        "U+061C, U+2060 and every C1 control are replaced, one for one"
 }
 
 test_ordinary_non_ascii_in_a_label_name_still_renders() {

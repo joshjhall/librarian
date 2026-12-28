@@ -65,10 +65,13 @@ fi
 # invocation from another cwd, or a `source` -- the same reasoning the SCRIPT_DIR
 # computation elsewhere in these scanners uses.
 # The multi-byte Unicode format characters the reflected line must not carry:
-# the zero-width family (U+200B-200F), bidi overrides/embeddings (U+202A-202E),
-# bidi isolates (U+2066-2069) and BOM (U+FEFF). A bidi override is the dangerous
-# one: it makes the reflected text RENDER reversed, so a hostile path can display
-# as something other than what it is.
+# the zero-width family (U+200B-200F), word joiner (U+2060), Arabic letter mark
+# (U+061C), bidi overrides/embeddings (U+202A-202E), bidi isolates (U+2066-2069),
+# BOM (U+FEFF) and the C1 controls (U+0080-009F). A bidi override makes the
+# reflected text RENDER reversed, so a hostile path can display as something
+# other than what it is; U+009B is a one-character CSI some terminals act on.
+# Every copy of this set changes together (#1024); tests/validate-prescan-strip.sh
+# runs each one against its python twin.
 #
 # Built with printf as LITERAL UTF-8 bytes, not written as \xNN escapes -- those
 # are a GNU sed extension that BSD sed reads as literal text, which is the silent
@@ -77,12 +80,17 @@ fi
 # matches byte-wise and can split a character.
 #
 # This is what keeps the bash fallback in step with _strip_control() in the
-# python primary, whose isprintable() rejects category Cf for free. Without it
-# the two runtimes diverge on exactly the path the fallback exists to serve
-# (measured: RTLO survived in bash, was stripped in python).
+# python primary, whose isprintable() rejects categories Cc and Cf for free.
+# Without it the two runtimes diverge on exactly the path the fallback exists to
+# serve (measured: RTLO survived in bash, was stripped in python).
 _PRESCAN_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\330\234|\342\201\240')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\200|\302\201|\302\202|\302\203|\302\204|\302\205|\302\206|\302\207')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\210|\302\211|\302\212|\302\213|\302\214|\302\215|\302\216|\302\217')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\220|\302\221|\302\222|\302\223|\302\224|\302\225|\302\226|\302\227')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\230|\302\231|\302\232|\302\233|\302\234|\302\235|\302\236|\302\237')"
 
 assert_file_list_shape() {
     local list="$1"
@@ -105,23 +113,25 @@ assert_file_list_shape() {
                 # (1) tr strips single-byte C0 controls + DEL (ESC, BEL, ...).
                 #     Tab (\011) is kept so indentation still reads.
                 # (2) sed strips the MULTI-BYTE Unicode format characters that
-                #     tr cannot express: bidi overrides/isolates (U+202A-202E,
-                #     U+2066-2069), the zero-width family (U+200B-200F) and BOM
-                #     (U+FEFF). A bidi override is the dangerous one -- it makes
-                #     the reflected path RENDER in reverse, so `evil.js` can be
-                #     displayed as something else entirely. `tr -d '[:cntrl:]'`
+                #     tr cannot express (listed at _PRESCAN_BIDI_BYTES). It
+                #     loops until nothing changes: deleting one sequence can
+                #     join the bytes either side into another (\302 + U+200B +
+                #     \233 leaves U+009B). LC_ALL=C keeps invalid UTF-8 from
+                #     failing BSD sed. A bidi override makes the reflected path
+                #     RENDER in reverse, so `evil.js` can be displayed as
+                #     something else entirely. `tr -d '[:cntrl:]'`
                 #     does NOT cover these (locale-dependent, and C0-only in the
                 #     C locale, measured), which is why they are enumerated as
                 #     literal UTF-8 byte sequences -- a spelling that behaves
                 #     identically under BSD and GNU sed.
                 #     This mirrors _strip_control() in the python primary, whose
-                #     `isprintable()` rejects category Cf for free. Without pass
+                #     `isprintable()` rejects Cc and Cf for free. Without pass
                 #     (2) the two runtimes DIVERGE on exactly the fallback path
                 #     the bash body exists to serve (verified: RTLO survived in
                 #     bash and was stripped in python).
                 _safe_line="$(command printf '%s' "$line" |
                     command tr -d '\000-\010\013-\037\177' |
-                    command sed -E "s/(${_PRESCAN_BIDI_BYTES})//g")"
+                    LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES})//g" -e 'ta')"
                 echo "Error: ${tool}: input looks like a DIFF, not a file list: ${list}" >&2
                 echo "  Offending line: ${_safe_line}" >&2
                 echo "  Expected one path per line -- did you mean 'git diff --name-only'?" >&2

@@ -241,9 +241,10 @@ added below as a comment."
         #     apart. It then deletes the other single-byte C0 controls and DEL,
         #     keeping \n so the first-line selection still works.
         # (2) sed removes the multi-byte characters tr cannot express: the C1
-        #     controls (U+0080-009F), the zero-width family (U+200B-200F), bidi
-        #     embeddings/overrides (U+202A-202E), isolates (U+2066-2069) and the
-        #     BOM (U+FEFF). The pattern is an alternation of LITERAL UTF-8
+        #     controls (U+0080-009F), the zero-width family (U+200B-200F), word
+        #     joiner (U+2060), Arabic letter mark (U+061C), bidi embeddings/
+        #     overrides (U+202A-202E), isolates (U+2066-2069) and the BOM
+        #     (U+FEFF). The pattern is an alternation of LITERAL UTF-8
         #     bytes built by printf.
         #     It does not use \xNN, which BSD sed reads as text, making the strip
         #     a silent no-op. It is not a bracket class, which matches byte-wise
@@ -251,7 +252,7 @@ added below as a comment."
         #     UTF-8 cannot make BSD sed fail with "illegal byte sequence". In
         #     valid UTF-8, \302 is always a lead byte, so a C1 match never splits
         #     another character. The same byte set is used by
-        #     plugins/workflow/skills/ship-issue/pre-review-gates.sh, plus C1.
+        #     plugins/workflow/skills/ship-issue/pre-review-gates.sh.
         #     sed runs again until the text stops changing. A single pass does
         #     not rescan, so deleting one sequence can rejoin the bytes either
         #     side into another (\342\200 + C1 + \213 leaves U+200B). Each
@@ -265,6 +266,7 @@ added below as a comment."
         strip_mb="${strip_mb}$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
         strip_mb="${strip_mb}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
         strip_mb="${strip_mb}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
+        strip_mb="${strip_mb}$(command printf '|\330\234|\342\201\240')"
         cleaned="$(command printf '%s\n' "$out" |
             LC_ALL=C command tr '\011\015' '  ' |
             LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177')"

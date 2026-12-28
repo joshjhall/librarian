@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Every pre-scan strips the same characters from a line it echoes back (#1024).
+#
+# A pre-scan handed a diff refuses it and prints the offending line. That line is
+# untrusted, so the bash fallbacks strip the control and invisible format
+# characters listed in _PRESCAN_BIDI_BYTES. The list is copied into each script,
+# because the plugins install separately and cannot source one file. #1024 found
+# U+061C, U+2060 and the C1 controls missing from all 22 copies at once.
+#
+# So this gate RUNS each copy on a line holding every character of the set, and
+# names the ones that survive. The set is written out here on its own, not read
+# from the scripts: dropping an entry from any one copy fails. Scripts are found
+# by the function that does the echo, so a new pre-scan is covered when it lands.
+#
+# The python twin strips by category (isprintable), so it is the check on the
+# list itself: both runtimes must print the same line.
+#
+# bin/label-vocab-reconcile.sh, bin/regression-tier.sh and
+# plugins/workflow/scripts/ci-wait.sh use the same set for other output. Their
+# own suites hold the exhaustive case for each.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "Pre-scan control/format character strip (#1024)"
+
+# A vacuity guard, not a census: discovery that finds fewer is broken.
+MIN_EXPECTED=22
+
+REAL_BASH="$(command -v bash)"
+WORKDIR="$(command mktemp -d)"
+trap 'command rm -rf "$WORKDIR"' EXIT
+
+GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
+    GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
+
+# "<code point> <octal UTF-8>" for the whole set.
+SET=()
+for _i in 0 1 2 3; do
+    for _j in 0 1 2 3 4 5 6 7; do
+        SET+=("C1-2${_i}${_j} \\302\\2${_i}${_j}")
+    done
+done
+SET+=('U+061C \330\234' 'U+2060 \342\201\240' 'U+FEFF \357\273\277'
+    'U+200B \342\200\213' 'U+200C \342\200\214' 'U+200D \342\200\215'
+    'U+200E \342\200\216' 'U+200F \342\200\217' 'U+202A \342\200\252'
+    'U+202B \342\200\253' 'U+202C \342\200\254' 'U+202D \342\200\255'
+    'U+202E \342\200\256' 'U+2066 \342\201\246' 'U+2067 \342\201\247'
+    'U+2068 \342\201\250' 'U+2069 \342\201\251')
+
+# NAMES[i] / CHARS[i] — each member as a label and as real bytes. The line puts
+# a marker after each one, plus e-acute and a CJK character that must survive.
+NAMES=()
+CHARS=()
+KEPT="$(command printf '\303\251\346\227\245')"
+LINE="diff --git a/$KEPT"
+WANT="  Offending line: diff --git a/$KEPT"
+for _e in "${SET[@]}"; do
+    # shellcheck disable=SC2059 # the format IS the octal escape
+    command printf -v _c "${_e#* }"
+    NAMES+=("${_e%% *}")
+    CHARS+=("$_c")
+    LINE="${LINE}${_c}."
+    WANT="${WANT}."
+done
+LIST="$WORKDIR/list.txt"
+command printf '%s\n' "$LINE" >"$LIST"
+
+# list_sites — every script that echoes an offending line back. Spelled as a
+# `find` over plugins so tests/lib/narrow.sh always runs this gate.
+list_sites() {
+    command find "$REPO_ROOT/plugins" -name '*.sh' \
+        -exec grep -l '^assert_file_list_shape() {' {} + | command sort
+}
+
+# run_site <cmd> [arg...] — ERR and RC from running it on LIST. LIST goes in
+# twice because drift-detect and plan-lens take a second file.
+run_site() {
+    RC=0
+    ERR="$(cd "$WORKDIR" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+        PATTERNS_FORCE_BASH=1 PLAN_LENS_FORCE_BASH=1 SIZING_FORCE_BASH=1 \
+        PYTHONIOENCODING=utf-8 PYTHONUTF8=1 \
+        "$@" 2>&1 >/dev/null)" || RC=$?
+    OFFENDING="$(command printf '%s\n' "$ERR" | command grep -a '^  Offending line: ' || true)"
+}
+
+test_set_is_complete() {
+    assert_equals "49" "${#CHARS[@]}" "the fixture holds 32 C1 controls and 17 format characters"
+}
+
+test_every_bash_site_strips_the_set() {
+    local site rel i left count=0
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "1" "$RC" "$rel: refuses the diff"
+        left=""
+        i=0
+        while [ "$i" -lt "${#CHARS[@]}" ]; do
+            case "$OFFENDING" in *"${CHARS[i]}"*) left="$left ${NAMES[i]}" ;; esac
+            i=$((i + 1))
+        done
+        assert_equals "" "$left" "$rel: no listed character survives"
+        assert_equals "$WANT" "$OFFENDING" "$rel: everything else is kept"
+    done < <(list_sites)
+    assert_true "[ $count -ge $MIN_EXPECTED ]" \
+        "found $count scripts that echo a line (floor $MIN_EXPECTED)"
+}
+
+# Deleting one sequence can join the bytes either side into another: here
+# \302 + U+200B + \233 becomes U+009B, a CSI. One pass would let it through.
+test_every_bash_site_strips_rejoined_bytes() {
+    local site rel save="$LIST" count=0
+    LIST="$WORKDIR/rejoin.txt"
+    command printf 'diff --git a\302\342\200\213\233b\n' >"$LIST"
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "  Offending line: diff --git ab" "$OFFENDING" \
+            "$rel: a sequence formed by the strip is stripped too"
+    done < <(list_sites)
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
+}
+
+test_python_twins_print_the_same_line() {
+    local site rel count=0
+    if ! command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+        skip_test "python3 >= 3.11 unavailable"
+        return 0
+    fi
+    while IFS= read -r site; do
+        # pre-review-gates.sh has no python twin.
+        [ -f "${site%.sh}.py" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "$WANT" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
+    done < <(list_sites)
+    assert_true "[ $count -ge $((MIN_EXPECTED - 1)) ]" \
+        "ran $count python twins (floor $((MIN_EXPECTED - 1)))"
+}
+
+run_test test_set_is_complete "The fixture holds the whole set"
+run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
+run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
+run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
+
+generate_report

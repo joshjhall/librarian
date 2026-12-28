@@ -230,6 +230,12 @@ test_repo_config_excerpts_are_sanitized() {
     assert_not_contains "$OUT" "$c1" "no C1 control reaches the output"
     assert_not_contains "$OUT" "$rlo" "no bidi override reaches the output"
     assert_contains "$OUT" "x?y?z" "each is shown as '?'"
+    # U+061C and U+2060 (#1024).
+    mk_cfg "$(command printf '  x\330\234y\342\201\240z')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "an indented U+061C/U+2060 line is a usage error"
+    assert_contains "$OUT" "x?y?z" "U+061C and U+2060 are each shown as '?'"
     # A bad value in a known key: the `got '...'` quote is sanitized too.
     mk_cfg "$(command printf 'allow_unverified_required: t\033rue')" || return 0
     reset "$ONLY_BUILD"
