@@ -87,6 +87,9 @@ run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"
 # ship merge step requires on the merge head.
 run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-run.sh"
 run_stage "CI full run: waiting for an automatic retry" bash "$SCRIPT_DIR/validate-ci-full-run-retry.sh"
+# That wait predicts what bin/bsd-probe-retry.sh does: the same jobs, fed to both
+# scripts, must get the same answer (#1814).
+run_stage "CI auto-retry predicate parity" bash "$SCRIPT_DIR/validate-ci-retry-parity.sh"
 # The other half of the same step (#1603): CI and the review run concurrently, so
 # merge-ready.sh checks that both passed on the exact head being merged. ~1s.
 run_stage "merge readiness on the exact head" bash "$SCRIPT_DIR/validate-merge-ready.sh"

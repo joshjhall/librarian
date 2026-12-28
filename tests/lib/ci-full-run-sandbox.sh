@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # ci-full-run-sandbox.sh — the gh/date/sleep stubs and state builders shared by
-# validate-ci-full-run.sh and validate-ci-full-run-retry.sh. Source it after
-# harness.sh, with CFR set to the script under test.
+# validate-ci-full-run.sh, validate-ci-full-run-retry.sh and
+# validate-ci-retry-parity.sh. Source it after harness.sh, with CFR set to the
+# script under test.
 # shellcheck disable=SC2034  # the sourcing suites read SHA_B, OUT, RC and SHA
 
 SB="$(command mktemp -d "${TMPDIR:-/tmp}/ci-full-run-test.XXXXXX")"
