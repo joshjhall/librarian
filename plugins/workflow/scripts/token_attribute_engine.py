@@ -394,7 +394,7 @@ def classify_bash(command: str) -> str:
     one that cannot overstate the read share the finding quotes.
     """
     verdicts = set()
-    for words, writes_file in split_commands(command):
+    for words, writes_file, _hides_stdout in split_commands(command):
         if writes_file:
             verdicts.add("mutate")
         # Strip leading env assignments (`FOO=bar cmd`) and shell prefixes

@@ -21,8 +21,8 @@ sessions), all on 2026-12-27, all `claude-opus-5-6`. Token figures are chars/4.
 | --- | ---: | ---: | --- |
 | skill docs | 39.7% | 66,465 | |
 | file reads | 28.3% | 47,337 | |
-| mixed | 19.1% | 31,919 | |
-| captured output | 5.2% | 8,632 | |
+| mixed | 19.0% | 31,890 | |
+| captured output | 5.2% | 8,661 | |
 | search | 3.1% | 5,137 | |
 | git diff | 2.1% | 3,466 | |
 | gh | 1.8% | 3,011 | |
@@ -33,8 +33,8 @@ sessions), all on 2026-12-27, all `claude-opus-5-6`. Token figures are chars/4.
 `mixed` is a call that printed two different kinds of output. The transcript does
 not say which part printed what, so every other share is a lower bound.
 
-The classifier was tightened during review, after this table was made. A re-run on
-the same worktrees gave the same figures in every row.
+The classifier was tightened during review. A re-run on the same worktrees moved one
+call from `mixed` to captured output, and the table has the re-run's figures.
 
 ## What it changed
 

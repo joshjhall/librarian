@@ -44,6 +44,19 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("cut -d : -f 1", "other"),
         ("jq --arg n v .x src/a.json", "file-reads"),
         ("jq -f prog.jq src/a.json", "file-reads"),
+        # With no file named, a flag's value must not be taken for one.
+        ("gh api x | jq --arg n v .x", "gh"),
+        ("gh api x | jq -f prog.jq", "gh"),
+        ("git diff | head -n 50", "git-diff"),
+        ("git diff | tail -n 20", "git-diff"),
+        # Attached and bundled values.
+        ("grep --regexp=FAIL run.log", "captured-output"),
+        ("grep --regexp FAIL run.log", "captured-output"),
+        ("grep -eFAIL run.log", "captured-output"),
+        ("grep -ne FAIL run.log", "captured-output"),
+        ("sed -ne 5p src/a.py", "file-reads"),
+        ("git diff | sed -ne 5p", "git-diff"),
+        ("grep -- -x run.log", "captured-output"),
         ("grep -e FAIL run.log", "captured-output"),
         # Naming a log is not reading it.
         ("find . -name '*.log'", "search"),
@@ -61,6 +74,9 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("git -C /w show HEAD:a.py", "file-reads"),
         ("git show origin/main:plugins/w/skills/x/a.md", "skill-docs"),
         ("git show --stat=80 HEAD", "other"),
+        ("git show -s HEAD", "other"),
+        ("git show --no-patch HEAD", "other"),
+        ("git show --stat -p HEAD", "git-diff"),
         ("git", "other"),
         ("glab mr view 3", "gh"),
         ("git diff --stat origin/main", "other"),
@@ -93,6 +109,13 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("git diff | xargs", "git-diff"),
         # Redirected output never reached the window.
         ("tests/run-all.sh > run.log 2>&1; echo $?", "other"),
+        ("tests/run-all.sh >/dev/null", "other"),
+        # Redirecting only stderr leaves the output in it.
+        ("cat skills/x/a.md 2>err.txt", "skill-docs"),
+        ("tests/run-all.sh 2>err.txt", "tests-and-lint"),
+        ("export D=skills/x; cat $D/a.md", "skill-docs"),
+        ("declare -r A=1 D=skills/x; cat $D/a.md", "skill-docs"),
+        ("if x; then D=skills/x; fi; cat $D/a.md", "skill-docs"),
         ("tests/run-all.sh > run.log 2>&1; tail -5 run.log", "captured-output"),
         # Weak shapes give way; two strong ones do not.
         ("cat src/a.py; grep -n foo b.py; git status", "file-reads"),

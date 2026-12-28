@@ -306,7 +306,32 @@ def test_a_keyword_can_precede_a_test_or_case(keyword):
 
 
 def test_the_write_belongs_to_its_own_command():
-    assert seg.split_commands("a > f; b") == [(["a"], True), (["b"], False)]
+    assert seg.split_commands("a > f; b") == [
+        (["a"], True, True),
+        (["b"], False, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "writes_file", "hides_stdout"),
+    [
+        ("a >f", True, True),
+        ("a 1>>f", True, True),
+        ("a &>f", True, True),
+        ("a >f 2>&1", True, True),
+        ("a 2>f", True, False),
+        ("a 2>&1", False, False),
+        ("a >/dev/null", False, True),
+        ("a &>/dev/null", False, True),
+        ("a 2>/dev/null", False, False),
+        ("a >/dev/stderr", False, False),
+        # A descriptor belongs to one redirect only.
+        ("a 2>e >f", True, True),
+        ("a 0<i >f", True, True),
+    ],
+)
+def test_where_stdout_goes(command, writes_file, hides_stdout):
+    assert seg.split_commands(command) == [(["a"], writes_file, hides_stdout)]
 
 
 @pytest.mark.parametrize("opener", ["$(", "$((", "(( $(", "( ", "<(", "a ${x:-", '"$('])

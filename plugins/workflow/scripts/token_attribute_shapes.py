@@ -67,9 +67,10 @@ _ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
 _VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 
 _KEYWORDS = frozenset("do then else elif if while until ! { time".split())
-_PRINTS_LITTLE = frozenset(
-    "cd echo printf true false : export set unset mkdir touch rm mv cp chmod test"
-    " [ [[ exit return sleep wait for case esac fi done } trap source . local"
+_DECLARERS = frozenset("export local declare readonly typeset".split())
+_PRINTS_LITTLE = _DECLARERS | frozenset(
+    "cd echo printf true false : set unset mkdir touch rm mv cp chmod test"
+    " [ [[ exit return sleep wait for case esac fi done } trap source ."
     " read shift break continue pushd popd".split()
 )
 _READERS = frozenset(
@@ -80,7 +81,9 @@ _SCRIPT_FIRST = frozenset("sed awk jq tr grep egrep fgrep rg ag".split())
 _SEARCHERS = frozenset("grep egrep fgrep rg ag find fd ls tree wc du".split())
 _INTERPRETERS = frozenset("bash sh zsh python python3 node".split())
 _GREPS = frozenset("grep egrep fgrep rg ag".split())
-_GREP_VALUES = frozenset("-e -f -A -B -C -m --include --exclude --exclude-dir".split())
+_GREP_VALUES = frozenset(
+    "-e -f -A -B -C -m --regexp --file --include --exclude --exclude-dir".split()
+)
 # The flags that take the next word as their value, per command. The same letter
 # is a bare switch elsewhere: `tail -f FILE` and `cat -A FILE` name a file.
 _READER_VALUES = {
@@ -104,7 +107,7 @@ _READER_VALUES = {
     "ag": frozenset("-A -B -C -m -G".split()),
 }
 _TWO_VALUES = frozenset("--arg --argjson --slurpfile --rawfile".split())
-_SCRIPT_FLAGS = frozenset("-e -f --expression --file --from-file".split())
+_SCRIPT_FLAGS = frozenset("-e -f --expression --regexp --file --from-file".split())
 
 # Commands that run the rest of their line, with their value-taking flags.
 _WRAPPERS = {
@@ -126,8 +129,10 @@ _TEST_TOOLS = frozenset(
 )
 # With one of these a diff prints a line per file, not the change.
 _DIFF_SUMMARY = frozenset(
-    "--stat --shortstat --numstat --name-only --name-status --quiet --check".split()
+    "--stat --shortstat --numstat --dirstat --summary --compact-summary --raw"
+    " --name-only --name-status --quiet --check --no-patch -s".split()
 )
+_PATCH = frozenset("-p -u --patch".split())
 _TEST_SCRIPT = re.compile(r"(^|/)(run-all\.sh|tests/[^\s]*\.(sh|mjs|py))$")
 _JUST_TESTS = re.compile(r"(test|lint|validate|pytest)")
 _SCAN_SCRIPT = re.compile(
@@ -150,8 +155,8 @@ def opens_pr(command: str) -> bool:
 
     A mention in a heredoc is not one, nor is asking for help or a dry run.
     """
-    for raw_words, _writes in split_commands(command):
-        words = _strip_prefixes(raw_words)
+    for segment in split_commands(command):
+        words = _strip_prefixes(segment.words)
         noun = {"gh": "pr", "glab": "mr"}.get(words[0] if words else "")
         if noun is None or {"--help", "-h", "--dry-run"} & set(words):
             continue
@@ -191,6 +196,20 @@ def _path_shape(path: str) -> str:
     return "file-reads"
 
 
+def _value_flag(arg: str, value_flags: frozenset[str]) -> tuple[str, bool]:
+    """The value-taking flag in `arg`, and whether its value is attached.
+
+    `-nePAT` is `-n -e PAT` and `--file=F` is `--file F`. Empty when `arg` has none.
+    """
+    if arg.startswith("--"):
+        name, equals, _value = arg.partition("=")
+        return (name if name in value_flags else ""), bool(equals)
+    for index, letter in enumerate(arg[1:], start=2):
+        if f"-{letter}" in value_flags:
+            return f"-{letter}", index < len(arg)
+    return "", False
+
+
 def _operands(head: str, args: list[str]) -> list[str]:
     """The file operands of a reader or grep; empty when it reads a pipe."""
     found: list[str] = []
@@ -199,13 +218,17 @@ def _operands(head: str, args: list[str]) -> list[str]:
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in value_flags:
-            script_given = script_given or arg in _SCRIPT_FLAGS
-            index += 3 if arg in _TWO_VALUES else 2
-            continue
+        index += 1
+        if arg == "--":
+            found += args[index:]
+            break
         if not arg.startswith("-"):
             found.append(arg)
-        index += 1
+            continue
+        flag, attached = _value_flag(arg, value_flags)
+        script_given = script_given or flag in _SCRIPT_FLAGS
+        if flag and not attached:
+            index += 2 if flag in _TWO_VALUES else 1
     if head in _SCRIPT_FIRST and not script_given:
         found = found[1:]
     return found
@@ -216,9 +239,11 @@ def _git_shapes(args: list[str]) -> set[str]:
     subcommand, *rest = _skip_flags(args, VALUE_FLAGS["git"]) or [""]
     flags = {arg.split("=")[0] for arg in rest}
     if subcommand == "log":
-        patch = {"-p", "-u", "--patch"} & flags or any(a[:2] == "-L" for a in rest)
+        patch = _PATCH & flags or any(a[:2] == "-L" for a in rest)
         return {"git-diff"} if patch else {"other"}
-    if subcommand not in ("diff", "show") or _DIFF_SUMMARY & flags:
+    if subcommand not in ("diff", "show"):
+        return {"other"}
+    if _DIFF_SUMMARY & flags and not _PATCH & flags:
         return {"other"}
     if subcommand == "show":
         files = [a.partition(":")[2] for a in rest if ":" in a and a[0] != "-"]
@@ -290,8 +315,8 @@ def classify_shape(command: str) -> str:
     """The one shape in SHAPES that `command`'s output belongs to.
 
     Follows `cd DIR`, `NAME=value` and the first item of a `for`, so that
-    `cd skills/x && cat a.md` is seen as a skill-doc read. A command redirected
-    into a file prints nothing here, and _WEAK_SHAPES give way to any other.
+    `cd skills/x && cat a.md` is seen as a skill-doc read. A command whose stdout
+    is redirected prints nothing here, and _WEAK_SHAPES give way to any other.
     """
     cwd = ""
     variables: dict[str, str] = {}
@@ -302,13 +327,10 @@ def classify_shape(command: str) -> str:
         )
 
     shapes: set[str] = set()
-    for raw_words, writes_file in split_commands(command):
-        words = [resolve(word) for word in raw_words]
-        for word in words:
-            assigned = _ASSIGNMENT.fullmatch(word)
-            if assigned is None:
-                break
-            variables[assigned.group(1)] = assigned.group(2)[:MAX_VALUE]
+    for segment in split_commands(command):
+        words = [resolve(word) for word in segment.words]
+        for name, value in _assignments(words):
+            variables[name] = value[:MAX_VALUE]
         words = _strip_prefixes(words)
         if not words:
             continue
@@ -316,7 +338,7 @@ def classify_shape(command: str) -> str:
             cwd = posixpath.join(cwd, words[1]) if len(words) > 1 else ""
         elif words[0] == "for" and words[2:3] == ["in"] and len(words) > 3:
             variables[words[1]] = words[3][:MAX_VALUE]
-        elif not writes_file:
+        elif not segment.hides_stdout:
             shapes |= _segment_shapes(words, cwd)
 
     strong = shapes.difference(_WEAK_SHAPES)
@@ -325,6 +347,21 @@ def classify_shape(command: str) -> str:
     if strong:
         return strong.pop()
     return "search" if "search" in shapes else "other"
+
+
+def _assignments(words: list[str]) -> list[tuple[str, str]]:
+    """The variables a command sets, as in `A=1 cmd` or `then export A=1 B=2`."""
+    found = []
+    declares = False
+    for word in words:
+        assigned = _ASSIGNMENT.fullmatch(word)
+        if assigned:
+            found.append((assigned.group(1), assigned.group(2)))
+        elif word in _DECLARERS:
+            declares = True
+        elif word not in _KEYWORDS and not (declares and word.startswith("-")):
+            break
+    return found
 
 
 def _bash_calls(turn: dict) -> list[tuple[str, str]]:

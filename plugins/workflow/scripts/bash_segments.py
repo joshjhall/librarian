@@ -37,10 +37,15 @@ MAX_UNCLOSED = 20
 
 
 class Segment(NamedTuple):
-    """One simple command: its unquoted words, and whether it writes a file."""
+    """One simple command: its unquoted words, and where its output goes.
+
+    `writes_file` is about any output, so `2>err.txt` sets it. `hides_stdout` is
+    about standard output alone, and `>/dev/null` sets that one.
+    """
 
     words: list[str]
     writes_file: bool
+    hides_stdout: bool = False
 
 
 def split_commands(command: str) -> list[Segment]:
@@ -73,16 +78,17 @@ class _Scanner:
     def commands(self) -> None:
         """Read commands up to the current closer, or the end of the text."""
         words: list[str] = []
-        writes = False
+        writes = hides = False
+        descriptor = ""  # the digits touching the next redirect: `2>f`
         in_test = False  # inside `[[ ... ]]`, where operators are words
         keyword_next = True  # a `[[` or `case` here would be a keyword
         open_cases = 0  # `case` without its `esac`: a `)` may end a pattern
 
         def flush() -> None:
-            nonlocal words, writes, keyword_next
+            nonlocal words, writes, hides, keyword_next
             if words or writes:
-                self.segments.append(Segment(words, writes))
-            words, writes, keyword_next = [], False, True
+                self.segments.append(Segment(words, writes, hides))
+            words, writes, hides, keyword_next = [], False, False, True
 
         while self.pos < len(self.text):
             char = self.text[self.pos]
@@ -101,7 +107,8 @@ class _Scanner:
                 words.append(char)
                 self.pos += 1
             elif char in "<>" or self.at("&>"):
-                writes = self.redirect() or writes
+                wrote, hid = self.redirect(descriptor)
+                writes, hides, descriptor = writes or wrote, hides or hid, ""
             elif self.at("((") and self.skip_arithmetic():
                 pass
             elif char == "(":
@@ -126,9 +133,9 @@ class _Scanner:
                 elif raw == "esac" and not words and open_cases:
                     open_cases -= 1
                 # Digits touching a redirect are its file descriptor: `2>f`.
-                if not (
-                    raw.isdigit() and self.text[self.pos : self.pos + 1] in ("<", ">")
-                ):
+                if raw.isdigit() and self.text[self.pos : self.pos + 1] in ("<", ">"):
+                    descriptor = raw
+                else:
                     if word not in BEFORE_KEYWORD and words[-1:] != ["function"]:
                         keyword_next = False
                     words.append(word)
@@ -257,19 +264,19 @@ class _Scanner:
             out.append(self.text[self.pos])
             self.pos += 1
 
-    def redirect(self) -> bool:
-        """Read one redirect. True when it writes to a file."""
+    def redirect(self, descriptor: str = "") -> tuple[bool, bool]:
+        """Read one redirect: whether it writes a file, and hides stdout."""
         if self.at("<(") or self.at(">("):
             self.pos += 1
             self.nested()
-            return False
+            return False, False
         if self.at("<<") and not self.at("<<<"):
             self.pos += 2
             strip_tabs = self.at("-")
             self.pos += strip_tabs
             self.skip_blanks()
             self.heredocs.append((self.word(), strip_tabs))
-            return False
+            return False, False
 
         operators = ("&>>", "&>", ">>", ">|", ">&", ">", "<<<", "<>", "<&", "<")
         operator = next(op for op in operators if self.at(op))
@@ -277,10 +284,11 @@ class _Scanner:
         self.skip_blanks()
         target = self.word()
         if operator.startswith("<") or not target:
-            return False
+            return False, False
         if operator == ">&" and (target == "-" or target.rstrip("-").isdigit()):
-            return False  # duplicates or closes a descriptor
-        return target not in NOT_FILES and not target.startswith("/dev/fd/")
+            return False, False  # duplicates or closes a descriptor
+        writes = target not in NOT_FILES and not target.startswith("/dev/fd/")
+        return writes, descriptor in ("", "1") and (writes or target == "/dev/null")
 
     def skip_blanks(self) -> None:
         while self.pos < len(self.text):
