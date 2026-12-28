@@ -74,7 +74,9 @@ fi
 # This is what keeps the bash fallback in step with _strip_control() in the
 # python primary, whose isprintable() rejects categories Cc and Cf for free.
 # Without it the two runtimes diverge on exactly the path the fallback exists to
-# serve (measured: RTLO survived in bash, was stripped in python).
+# serve (measured: RTLO survived in bash, was stripped in python). The list is
+# NOT all of Cf: python also drops, for example, U+00AD, U+2061-2064 and the tag
+# characters (U+E0000-E007F), and this does not.
 _PRESCAN_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
@@ -109,7 +111,9 @@ assert_file_list_shape() {
                 #     loops until nothing changes: deleting one sequence can
                 #     join the bytes either side into another (\302 + U+200B +
                 #     \233 leaves U+009B). LC_ALL=C keeps invalid UTF-8 from
-                #     failing BSD sed. A bidi override makes the reflected path
+                #     failing BSD tr or sed. Only the first 1000 characters are
+                #     kept: a pass can remove as little as one sequence, so an
+                #     unbounded line could stall the loop for minutes. A bidi override makes the reflected path
                 #     RENDER in reverse, so `evil.js` can be displayed as
                 #     something else entirely. `tr -d '[:cntrl:]'`
                 #     does NOT cover these (locale-dependent, and C0-only in the
@@ -117,12 +121,12 @@ assert_file_list_shape() {
                 #     literal UTF-8 byte sequences -- a spelling that behaves
                 #     identically under BSD and GNU sed.
                 #     This mirrors _strip_control() in the python primary, whose
-                #     `isprintable()` rejects Cc and Cf for free. Without pass
+                #     `isprintable()` rejects all of Cc and Cf. Without pass
                 #     (2) the two runtimes DIVERGE on exactly the fallback path
                 #     the bash body exists to serve (verified: RTLO survived in
                 #     bash and was stripped in python).
-                _safe_line="$(command printf '%s' "$line" |
-                    command tr -d '\000-\010\013-\037\177' |
+                _safe_line="$(command printf '%s' "${line:0:1000}" |
+                    LC_ALL=C command tr -d '\000-\010\013-\037\177' |
                     LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES})//g" -e 'ta')"
                 echo "Error: ${tool}: input looks like a DIFF, not a file list: ${list}" >&2
                 echo "  Offending line: ${_safe_line}" >&2

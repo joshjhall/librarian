@@ -177,6 +177,15 @@ test_hyphenated_py_tool_finds_a_colocated_test() {
         rows="$(category_rows "$GATE_OUT" "missing-test-file" || true)"
         assert_output_empty "$rows" "$name covers my-tool.py"
     done
+
+    # A tests/ directory beside the source's own directory.
+    d="$(command mktemp -d "$WORKDIR/colo.XXXXXX")"
+    command mkdir -p "$d/pkg" "$d/tests"
+    command printf '%s\n' "x = 1" >"$d/pkg/my-tool.py"
+    command printf '%s\n' "def test_it():" "    pass" >"$d/tests/test_my_tool.py"
+    run_gate "$(make_list "$d" pkg/my-tool.py)"
+    rows="$(category_rows "$GATE_OUT" "missing-test-file" || true)"
+    assert_output_empty "$rows" "../tests/test_my_tool.py covers pkg/my-tool.py"
 }
 
 # The extension allowlist must be a REAL filter, not documented intent. A test

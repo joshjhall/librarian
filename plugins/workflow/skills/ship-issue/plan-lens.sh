@@ -110,7 +110,9 @@ fi
 # This is what keeps the bash fallback in step with _strip_control() in the
 # python primary, whose isprintable() rejects categories Cc and Cf for free.
 # Without it the two runtimes diverge on exactly the path the fallback exists to
-# serve (measured: RTLO survived in bash, was stripped in python).
+# serve (measured: RTLO survived in bash, was stripped in python). The list is
+# NOT all of Cf: python also drops, for example, U+00AD, U+2061-2064 and the tag
+# characters (U+E0000-E007F), and this does not.
 _PRESCAN_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"
@@ -131,10 +133,12 @@ _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\230|\302\231|
 #     express (`tr -d '[:cntrl:]'` is C0-only in the C locale, measured). It
 #     loops until nothing changes: deleting one sequence can join the bytes
 #     either side into another (\302 + U+200B + \233 leaves U+009B). LC_ALL=C
-#     keeps invalid UTF-8 from failing BSD sed.
+#     keeps invalid UTF-8 from failing BSD tr or sed.
+# Only the first 1000 characters are kept: each pass of that loop can remove as
+# little as one sequence, so an unbounded line could stall it for minutes.
 strip_control() {
-    command printf '%s' "$1" |
-        command tr -d '\000-\010\013-\037\177' |
+    command printf '%s' "${1:0:1000}" |
+        LC_ALL=C command tr -d '\000-\010\013-\037\177' |
         LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES})//g" -e 'ta'
 }
 

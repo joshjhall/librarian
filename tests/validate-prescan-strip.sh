@@ -12,8 +12,9 @@
 # from the scripts: dropping an entry from any one copy fails. Scripts are found
 # by the function that does the echo, so a new pre-scan is covered when it lands.
 #
-# The python twin strips by category (isprintable), so it is the check on the
-# list itself: both runtimes must print the same line.
+# The python twin strips by category (isprintable), and must print the same line.
+# That shows it covers this set. It does NOT show the set is complete: python
+# drops more of category Cf than the list holds, and no case here compares that.
 #
 # bin/label-vocab-reconcile.sh, bin/regression-tier.sh and
 # plugins/workflow/scripts/ci-wait.sh use the same set for other output. Their
@@ -132,6 +133,31 @@ test_every_bash_site_strips_rejoined_bytes() {
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
+# An invalid byte must not empty the line, which is what BSD tr and sed do with it
+# outside LC_ALL=C. A long line is cut, because the strip loop is quadratic.
+test_every_bash_site_handles_invalid_and_long_lines() {
+    local site rel save="$LIST" count=0 long invalid="$WORKDIR/invalid.txt" big="$WORKDIR/long.txt"
+    command printf 'diff --git a\377b\n' >"$invalid"
+    command printf -v long '%05000d' 0
+    command printf 'diff --git %s\n' "$long" >"$big"
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        LIST="$invalid"
+        run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "1" "$RC" "$rel: refuses a diff holding an invalid byte"
+        assert_equals "$(command printf '  Offending line: diff --git a\377b')" "$OFFENDING" \
+            "$rel: an invalid byte does not empty the line"
+        LIST="$big"
+        run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "1" "$RC" "$rel: refuses a diff with a long line"
+        assert_equals "1018" "${#OFFENDING}" "$rel: the echoed line is cut to 1000 characters"
+    done < <(list_sites)
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
+}
+
 test_python_twins_print_the_same_line() {
     local site rel count=0
     if ! command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
@@ -153,6 +179,7 @@ test_python_twins_print_the_same_line() {
 run_test test_set_is_complete "The fixture holds the whole set"
 run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
 run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
+run_test test_every_bash_site_handles_invalid_and_long_lines "Every bash pre-scan keeps an invalid byte's line and cuts a long one"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
 
 generate_report
