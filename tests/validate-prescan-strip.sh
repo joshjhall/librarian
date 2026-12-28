@@ -20,7 +20,8 @@
 #
 # bin/label-vocab-reconcile.sh, bin/regression-tier.sh and
 # plugins/workflow/scripts/ci-wait.sh use the same set for other output. Their
-# own suites hold the exhaustive case for each.
+# own suites hold the exhaustive case for each, and one case here holds their
+# lists to the same Cf rule.
 
 set -euo pipefail
 
@@ -83,7 +84,9 @@ done
 # Every Cf character the bash halves KEEP, as hex code points, and why. The rule
 # is what a reader sees: a character that draws nothing is stripped, and one that
 # draws something, or arranges what is drawn, is text. A Cf character missing
-# from both this list and SET fails test_cf_gap_is_only_the_recorded_one.
+# from both this list and SET fails test_cf_gap_is_only_the_recorded_one. The rule
+# is about Cf only: the variation selectors (U+FE00-FE0F, U+E0100-E01EF) are
+# invisible too, but they are category Mn, and both runtimes keep them.
 CF_KEPT=(
     # Arabic signs drawn around or under a number, and the end-of-ayah mark.
     600 601 602 603 604 605 6DD 890 891 8E2
@@ -390,6 +393,49 @@ PY
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
+# The other three sites keep their own copy of the set. Build each one from the
+# lines that define it and apply it to the same Cf lines, so a character added to
+# the pre-scans, or to Unicode, cannot be missing there (#1807).
+test_other_sites_have_the_same_cf_gap() {
+    local site alts label char kept want text c
+    local label_vocab="$REPO_ROOT/bin/label-vocab-reconcile.sh"
+    local tier="$REPO_ROOT/bin/regression-tier.sh"
+    local ci_wait="$REPO_ROOT/plugins/workflow/scripts/ci-wait.sh"
+    # shellcheck disable=SC2034 # b, _o and _c are set by the evaluated lines
+    local _MD_BIDI_BYTES='' strip_mb='' b _o _c EXCERPT_CTL
+    if [ ! -s "$WORKDIR/cf-table.txt" ]; then
+        skip_test "no Cf table: python3 >= 3.11 unavailable"
+        return 0
+    fi
+    EXCERPT_CTL=()
+    eval "$(command grep '^_MD_BIDI_BYTES=' "$label_vocab")"
+    eval "$(command sed -n '/^        for b in 200/,/^        cleaned=/p' "$tier" | command sed '$d')"
+    eval "$(command sed -n '/^EXCERPT_CTL=()/,/^unset _o _c/p' "$ci_wait")"
+    want="$(command printf '%s\n' "${CF_KEPT[@]}" | command sort)"
+    for site in label-vocab-reconcile.sh regression-tier.sh ci-wait.sh; do
+        text="$(command cat "$WORKDIR/cf-0.txt" "$WORKDIR/cf-1.txt" "$WORKDIR/cf-2.txt")"
+        alts=""
+        case "$site" in
+            label-*) alts="$_MD_BIDI_BYTES" ;;
+            regression-*) alts="$strip_mb" ;;
+            *) for c in "${EXCERPT_CTL[@]}"; do text="${text//"$c"/}"; done ;;
+        esac
+        [ -z "$alts" ] ||
+            text="$(command printf '%s\n' "$text" | LC_ALL=C command sed -E "s/($alts)//g")"
+        assert_contains "$text" "diff --git a/" "$site: the lines were read"
+        kept=""
+        while IFS=' ' read -r label char; do
+            case "$text" in *"$char"*) kept="$kept$label"$'\n' ;; esac
+        done <"$WORKDIR/cf-table.txt"
+        assert_equals "$want" "$(command printf '%s' "$kept" | command sort)" \
+            "$site: keeps exactly the Cf characters CF_KEPT records"
+    done
+    # GNU sed accepts these bytes in any locale, so read the source.
+    # shellcheck disable=SC2016 # the variable name is literal source text
+    assert_contains "$(command grep 'sed -E "s/(${_MD_BIDI_BYTES})' "$label_vocab")" \
+        "LC_ALL=C command sed" "label-vocab-reconcile.sh: the strip runs in the C locale"
+}
+
 run_test test_set_is_complete "The fixture holds the whole set"
 run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
 run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
@@ -398,5 +444,6 @@ run_test test_every_bash_site_cuts_characters_then_strips "Every bash pre-scan c
 run_test test_every_bash_site_strips_bytewise "Every bash pre-scan strips in the C locale"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
 run_test test_cf_gap_is_only_the_recorded_one "Bash keeps only the Cf characters recorded as visible (#1807)"
+run_test test_other_sites_have_the_same_cf_gap "The three other strip sites keep the same Cf characters (#1807)"
 
 generate_report
