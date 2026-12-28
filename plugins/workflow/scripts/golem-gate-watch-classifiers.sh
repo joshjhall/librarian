@@ -39,8 +39,12 @@
 # script's own comments, in tests/golem-gate-watch.sh, and in golem work output;
 # a golem editing/`cat`-ing such a file would otherwise self-trip a false
 # plan/permission gate push.
+#
+# Both also rule out a live question first (_pane_is_question): its text is written by
+# the model and may contain any of these phrases (#1792).
 pane_is_plan_gate() {
     local footer
+    _pane_is_question "$1" && return 1
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
     case "$footer" in
         *"Ready to code"*) return 0 ;;
@@ -60,20 +64,47 @@ pane_is_plan_gate() {
 # On 2.1.358 those and the Bash prompt end in a `tab to amend · … · esc to cancel`
 # hint, matched here as the pane's LAST line. WebFetch's prompt ends in the generic
 # selection footer instead, so it needs its own phrase, or pane_is_fork would call
-# it an escalation (#1792). That phrase must sit at the prompt's own one-space
-# indent, above a live footer: a question and its options are indented deeper, so
-# their text cannot turn an escalation into a routine permission gate.
-WEBFETCH_RE='^ ?Do you want to allow Claude to '
+# it an escalation (#1792). The phrase must sit at that prompt's own one-space
+# indent, which question text never has. It is looked for in the wider window,
+# because at 40 columns the wrapped options push it above the footer region.
+WEBFETCH_RE='^ ?Do you want to allow Claude to( |$)'
 PERM_FOOTER_RE='^[[:space:]]*tab to amend · .*esc to cancel$'
 pane_is_gate() {
     local footer
+    _pane_is_question "$1" && return 1
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
     case "$footer" in
         *"Do you want to proceed"*) return 0 ;;
     esac
     _pane_footer_line "$footer" "$PERM_FOOTER_RE" >/dev/null && return 0
-    "$GREP" -qE "$WEBFETCH_RE" <<<"$footer" &&
-        _pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE" >/dev/null
+    _pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE" >/dev/null &&
+        "$GREP" -qE "$WEBFETCH_RE" <<<"$("$TAIL" -n "$pane_error_lines" <<<"$1")"
+}
+
+# _pane_ask_header <text> — print the lowest 2.1.358 question header, or return 1.
+# The header is the line DIRECTLY under the full-width rule that opens the modal, in
+# every capture. Position is what identifies it: a question or an option that reads
+# "Ask · x" has no rule above it.
+_pane_ask_header() {
+    local line prev="" header=""
+    while IFS= read -r line; do
+        case "$prev" in
+            "────"*)
+                case "$line" in
+                    "  Ask · "?* | "  Ask  "?*) header="$line" ;;
+                esac
+                ;;
+        esac
+        prev="$line"
+    done <<<"$1"
+    [ -n "$header" ] && command printf '%s\n' "$header"
+}
+
+# _pane_is_question <pane-text> — a live AskUserQuestion in the 2.1.358 rendering,
+# single or form. It does not see one whose header is clipped off a narrow pane.
+_pane_is_question() {
+    _pane_footer_line "$1" "$SELECT_FOOTER_NEW_RE" >/dev/null &&
+        _pane_ask_header "$1" >/dev/null
 }
 
 # _pane_footer_line <text> <regex> — print the footer that ENDS the text, if it
@@ -166,7 +197,7 @@ pane_is_fork() {
 
 # Multi-question AskUserQuestion form (issue #467). A golem raising 2+ questions
 # in ONE prompt paints a TABBED widget. The block below describes the OLD rendering;
-# the 2.1.358 one is described at ASK_HEADER_RE. The old one has a per-question tab
+# the 2.1.358 one is described at ASK_CLIPPED_RE. The old one has a per-question tab
 # bar with `☐`/`☒` checkboxes and a trailing `✔ Submit` tab, over the same
 # `Enter to select` footer a single-question fork paints. It is therefore a strictly MORE SPECIFIC
 # fork, and panes_snapshot() runs it BEFORE pane_is_fork so the general branch
@@ -287,16 +318,13 @@ MULTI_Q_RE='^[[:space:]]*(←[[:space:]]*)?(☐|☒).*(☐|☒|✔[[:space:]]*Su
 # drops the hint, and there the header decides. The bar can wrap there, so
 # `Submit` may be on the next row and is not required. The NEAREST header wins,
 # since the live widget's is always the lowest: a finished form's bar in
-# scrollback cannot relabel a later single question. The header sits at a two-space
-# indent and option text deeper, so an option that reads "Ask · x" is no header.
+# scrollback cannot relabel a later single question. See _pane_ask_header.
 #
 # A narrow form taller than the pane clips its own header, and scrollback does not
 # hold it either (captured at 50x40). The modal then paints `↑ N more lines`. (A
 # wide, short pane keeps the header and paints `+N more option` instead.) The
 # header is unknowable there, so the answer is "form", the safe error of the two:
 # see "A false form is a slower gate" below.
-ASK_HEADER_RE='^ {0,2}Ask( · |[[:space:]]{2,})[^[:space:]]'
-ASK_TABS_RE='^ {0,2}Ask[[:space:]]{2,}[^[:space:]]'
 ASK_CLIPPED_RE='^[[:space:]]*↑ [0-9]+ more lines?$'
 
 # pane_is_multi_question_form <pane-text> [<session>]
@@ -380,13 +408,14 @@ pane_is_multi_question_form() {
     # Fallback (and the no-session path): today's visible-pane tail.
     [ -z "$window" ] && window="$("$TAIL" -n "$pane_error_lines" <<<"$pane")"
     if [ "$style" = "new" ]; then
-        # `|| true`: no header is an answer here, not a failure (pipefail).
-        header="$("$GREP" -E "$ASK_HEADER_RE" <<<"$window" | "$TAIL" -n 1 || true)"
         if "$GREP" -qE "$ASK_CLIPPED_RE" <<<"$footer"; then
             return 0
         fi
-        "$GREP" -qE "$ASK_TABS_RE" <<<"$header"
-        return
+        header="$(_pane_ask_header "$window")" || return 1
+        case "$header" in
+            "  Ask  "*) return 0 ;;
+        esac
+        return 1
     fi
     command printf '%s\n' "$window" | "$GREP" -qE "$MULTI_Q_RE"
 }

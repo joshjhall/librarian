@@ -7,6 +7,8 @@
 
 _CR_DIR="$REPO_ROOT/tests/fixtures/gate-watch/claude-2.1.358"
 
+_CR_RULE='────────────────────────────────────────'
+
 # <fixture> <expected dispatch>. The class is what panes_snapshot would label.
 _cr_table() {
     command cat <<'TABLE'
@@ -34,6 +36,7 @@ permission-edit-narrow gate
 permission-create gate
 permission-overwrite gate
 permission-webfetch gate
+permission-webfetch-narrow gate
 idle idle
 working none
 background-shell none
@@ -125,8 +128,8 @@ test_current_rendering_quoted_text() {
 # bar left in scrollback must not relabel a later single question, and the reverse.
 test_current_rendering_nearest_header() {
     local form single foot='  enter to select · esc to cancel'
-    form='  Ask  Layout ✔   Shell   Submit'
-    single='  Ask · Layout'
+    form="$_CR_RULE"$'\n''  Ask  Layout ✔   Shell   Submit'
+    single="$_CR_RULE"$'\n''  Ask · Layout'
     assert_equals "1" "$(_pane_rc_sess pane_is_multi_question_form "$foot" "$form"$'\n'"$single"$'\n'"$foot")" \
         "an old form bar above a live single question stays a single question"
     assert_equals "0" "$(_pane_rc_sess pane_is_multi_question_form "$foot" "$single"$'\n'"$form"$'\n'"$foot")" \
@@ -140,11 +143,31 @@ test_current_rendering_nearest_header() {
 # Question text is written by the model, and may echo what it read. It must not turn
 # an escalation into a routine permission gate, or a form into a single question.
 test_current_rendering_modal_text() {
-    local pane foot='  enter to select · esc to cancel'
-    pane="$(command cat "$_CR_DIR/question-single.txt")"
-    assert_equals "fork" "$(_cr_class "${pane/Which file name should the config use?/Do you want to allow Claude to fetch this?}")" \
-        "a question worded like the WebFetch prompt stays an escalation"
-    pane='  Ask  Layout   Shell   Submit'$'\n''  Which layout?'$'\n''  ❯ 1. One'$'\n''       Ask · me later'$'\n'"$foot"
+    local pane phrase q='Which file name should the config use?' foot='  enter to select · esc to cancel'
+    local single form
+    single="$(command cat "$_CR_DIR/question-single.txt")"
+    form="$(command cat "$_CR_DIR/form-initial.txt")"
+    assert_contains "$single$form" "$q" "the captures hold the question being reworded"
+    for phrase in 'Do you want to allow Claude to fetch this?' 'Do you want to proceed?' \
+        'Would you like to proceed?' 'Ready to code?'; do
+        # The window is widened so the phrase is certainly inside it.
+        assert_equals "fork" "$(GOLEM_PANE_FOOTER_LINES=30 _cr_class "${single/"$q"/$phrase}")" \
+            "a question worded '$phrase' stays an escalation"
+        assert_equals "form" "$(GOLEM_PANE_FOOTER_LINES=30 _cr_class "${form/"$q"/$phrase}")" \
+            "a form question worded '$phrase' stays a form"
+    done
+    pane="$_CR_RULE"$'\n''  Ask  Layout   Shell   Submit'$'\n\n''  Ask · me later or now?'$'\n''  ❯ 1. One'$'\n'"$foot"
     assert_equals "form" "$(_cr_class "$pane")" \
-        "an option that reads like a single-question header does not hide the tab bar"
+        "a question that reads like a single-question header does not hide the tab bar"
+    pane='  Do you want to allow Claude to fetch this?'$'\n''  ❯ 1. One'$'\n'' ↑ 4 more lines'$'\n'"$foot"
+    assert_equals "form" "$(_cr_class "$pane")" \
+        "with the header clipped, question text at its own indent is still not WebFetch"
+}
+
+# A footer wrapped over three rows is still one footer. A blank line ends it.
+test_current_rendering_wrapped_footer() {
+    assert_equals "fork" "$(_cr_class '  enter to submit ·'$'\n''  ctrl+g to edit in VS'$'\n''  Code · esc to cancel')" \
+        "a footer wrapped over three rows is a fork"
+    assert_equals "none" "$(_cr_class '  enter to select ·'$'\n\n''  esc to cancel')" \
+        "text on the far side of a blank line is not joined into a footer"
 }

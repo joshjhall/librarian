@@ -134,6 +134,7 @@ run_fragment_test test_current_rendering_dispatch "panes_snapshot labels the 2.1
 run_fragment_test test_current_rendering_quoted_text "2.1.358 modal text quoted in work output is not a gate (#1792)"
 run_fragment_test test_current_rendering_nearest_header "narrow pane: the nearest Ask header decides form vs single (#1792)"
 run_fragment_test test_current_rendering_modal_text "model-written modal text cannot change the gate class (#1792)"
+run_fragment_test test_current_rendering_wrapped_footer "a wrapped 2.1.358 footer is joined, never across a blank line (#1792)"
 run_fragment_test test_pane_is_turn_end "pane_is_turn_end matches the turn-ended/idle-at-prompt footer only (#447)"
 run_fragment_test test_pane_is_turn_end_footer_anchored "pane_is_turn_end is footer-anchored (no self-trip on scrolled text)"
 run_fragment_test test_pane_is_turn_end_pending_own_work "pane_is_turn_end excludes a golem parked on its OWN monitors/workflow; real idle preserved (#517)"
