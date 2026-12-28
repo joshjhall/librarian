@@ -334,9 +334,19 @@ run_body() {
     )" || RC=$?
 }
 
+# check_args <tool> <want> — report the stub <tool>'s arguments, unless they are
+# exactly <want>. Whole, because a lost --yes or an added --draft breaks a release
+# as surely as a wrong asset. The notes path is random, so it reads as NOTES.
+check_args() {
+    local got
+    got="$(command awk 'prev == "--notes-file" { $0 = "NOTES" } { printf "%s%s", sep, $0; sep = " "; prev = $0 }' \
+        "$SB/$1.args" 2>/dev/null || true)"
+    [ "$got" = "$2" ] || echo "$1 ran with: $got"
+}
+
 # check_publish_run <release.yml> — build, sign and create, for tag v1.2.3.
 check_publish_run() {
-    local wf="$1" tb="librarian-1.2.3.tar.gz" entries stray out args
+    local wf="$1" tb="librarian-1.2.3.tar.gz" entries stray out
     make_release_repo || {
         echo "could not build the sandbox repo"
         return 0
@@ -357,17 +367,13 @@ check_publish_run() {
         [ "$(command tar -xzOf "$SB/repo/$tb" librarian-1.2.3/VERSION 2>/dev/null || true)" = "1.2.3" ] ||
             echo "the tarball has no librarian-1.2.3/VERSION reading 1.2.3"
     fi
-    args="$(command cat "$SB/cosign.args" 2>/dev/null || true)"
-    has_line "$args" "$tb" || echo "cosign did not sign $tb"
+    check_args cosign "sign-blob --yes $tb --bundle $tb.sigstore.json"
     [ -s "$SB/repo/$tb.sigstore.json" ] || echo "no bundle named $tb.sigstore.json"
 
     # The step output feeds TARBALL, as check_publish_wiring confirms.
     run_body "$wf" publish "$CREATE_STEP" "TARBALL=$out"
     [ "$RC" -eq 0 ] || echo "the create step failed ($RC): $OUT"
-    args="$(command cat "$SB/gh.args" 2>/dev/null || true)"
-    has_line "$args" "v1.2.3" || echo "the release is not created for v1.2.3"
-    has_line "$args" "$tb" || echo "asset not uploaded: $tb"
-    has_line "$args" "$tb.sigstore.json" || echo "asset not uploaded: $tb.sigstore.json"
+    check_args gh "release create v1.2.3 --title Release v1.2.3 --notes-file NOTES $tb $tb.sigstore.json"
     case "$(command cat "$SB/notes" 2>/dev/null || true)" in
         *"an older note"*) echo "the notes include another version" ;;
         *"the 1.2.3 note"*) ;;
@@ -605,6 +611,7 @@ test_publish_run() {
 
 # shellcheck disable=SC2016 # literal workflow text, not shell
 test_publish_run_negatives() {
+    local tb="librarian-1.2.3.tar.gz" gh="gh ran with: release create v1.2.3 --title Release v1.2.3 --notes-file NOTES"
     broken 'tarball="librarian-${version}.tar.gz"' 'tarball="librarian-v${version}.tar.gz"'
     assert_contains "$(check_publish_run "$BROKEN")" "no tarball named" "a renamed tarball is reported"
 
@@ -612,11 +619,11 @@ test_publish_run_negatives() {
     assert_contains "$(check_publish_run "$BROKEN")" "entries outside librarian-1.2.3/" "a prefix without the version is reported"
 
     broken '"$TARBALL" "${TARBALL}.sigstore.json"' '"$TARBALL"'
-    assert_equals "asset not uploaded: librarian-1.2.3.tar.gz.sigstore.json" "$(check_publish_run "$BROKEN")" \
+    assert_equals "$gh $tb" "$(check_publish_run "$BROKEN")" \
         "a release without the bundle is reported"
 
     broken '"$TARBALL" "${TARBALL}.sigstore.json"' '"${TARBALL}.sigstore.json"'
-    assert_equals "asset not uploaded: librarian-1.2.3.tar.gz" "$(check_publish_run "$BROKEN")" \
+    assert_equals "$gh $tb.sigstore.json" "$(check_publish_run "$BROKEN")" \
         "a release without the tarball is reported"
 
     # The v0.4.0 failure: the bundle never reaches the path gh is given.
@@ -631,10 +638,21 @@ test_publish_run_negatives() {
         "a partial archive is reported"
 
     broken 'sign-blob --yes "$tarball"' 'sign-blob --yes VERSION'
-    assert_equals "cosign did not sign librarian-1.2.3.tar.gz" "$(check_publish_run "$BROKEN")" "signing another file is reported"
+    assert_equals "cosign ran with: sign-blob --yes VERSION --bundle $tb.sigstore.json" "$(check_publish_run "$BROKEN")" \
+        "signing another file is reported"
+
+    # Without it cosign waits for a confirmation no one can give.
+    broken 'sign-blob --yes "$tarball"' 'sign-blob "$tarball"'
+    assert_equals "cosign ran with: sign-blob $tb --bundle $tb.sigstore.json" "$(check_publish_run "$BROKEN")" \
+        "a lost --yes is reported"
 
     broken 'gh release create "$GITHUB_REF_NAME"' 'gh release create "v9.9.9"'
-    assert_equals "the release is not created for v1.2.3" "$(check_publish_run "$BROKEN")" "a release for another tag is reported"
+    assert_equals "gh ran with: release create v9.9.9 ${gh#*v1.2.3 } $tb $tb.sigstore.json" "$(check_publish_run "$BROKEN")" \
+        "a release for another tag is reported"
+
+    broken '--title "Release $GITHUB_REF_NAME"' '--draft --title "Release $GITHUB_REF_NAME"'
+    assert_equals "gh ran with: release create v1.2.3 --draft ${gh#*v1.2.3 } $tb $tb.sigstore.json" \
+        "$(check_publish_run "$BROKEN")" "a release left as a draft is reported"
 
     broken 'generate-release-notes.sh "$version"' 'generate-release-notes.sh "1.2.2"'
     assert_equals "the notes include another version" "$(check_publish_run "$BROKEN")" "another version's notes are reported"
@@ -643,7 +661,7 @@ test_publish_run_negatives() {
     assert_equals "the notes lack the CHANGELOG section" "$(check_publish_run "$BROKEN")" "empty notes are reported"
 
     broken '"$TARBALL" "${TARBALL}.sigstore.json"' '"$TARBALL" "${TARBALL}.sigstore.json" absent.txt'
-    assert_equals "the create step failed (1): no such asset: absent.txt" "$(check_publish_run "$BROKEN")" \
+    assert_contains "$(check_publish_run "$BROKEN")" "the create step failed (1): no such asset: absent.txt" \
         "a failed create step is reported"
 
     broken "      - name: $CREATE_STEP$NL" "      - name: Publish it$NL"
