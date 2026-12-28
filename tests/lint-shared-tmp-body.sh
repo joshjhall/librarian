@@ -13,12 +13,11 @@
 # spelling from coming back.
 #
 # WHAT IT MATCHES: a publish-from-file flag — `--body-file`, `--notes-file`, or
-# the short `-F` of any command but `grep` (#1438) — followed by
-# whitespace or `=`, an optional quote or backtick, and a shared host scratch
-# path: `/tmp/`, `/var/tmp/`, `/dev/shm/`, or `$TMPDIR` / `${TMPDIR}`. ANY such
-# path fires, not only a fixed name: every host-scratch body path is shared. A
-# worktree-relative path such as `.claude/tmp/…` does not start with `/tmp/`, so
-# it never matches.
+# gh's short `-F` — followed by whitespace or `=`, an optional quote or
+# backtick, and a shared host scratch path: `/tmp/`, `/var/tmp/`, `/dev/shm/`,
+# or `$TMPDIR` / `${TMPDIR}`. ANY such path fires, not only a fixed name: every
+# host-scratch body path is shared. A worktree-relative path such as
+# `.claude/tmp/…` does not start with `/tmp/`, so it never matches.
 #
 # FIXED-NAME SCRATCH (#1426): any other mention of a NAMED path under those same
 # roots — `git diff --name-only … > /tmp/pre-review-files.txt`. Two golems share
@@ -26,9 +25,7 @@
 # name still fires: issue 5 exists in every repo on the host. What passes is a
 # bare `/tmp` with no name, a path that only CONTAINS /tmp/ (`.claude/tmp/…`,
 # `${ROOT}/tmp/…`), and a template a `mktemp` on the same line expands
-# (`mktemp /tmp/x.XXXXXX`), which is unique per call. So does the string that
-# `grep -F` searches for, which is not a file, if it is one plain or quoted word.
-# Prose is scanned as well as fences: agents run inline recipes too.
+# (`mktemp /tmp/x.XXXXXX`), which is unique per call. Prose is scanned as well as fences: agents run inline recipes too.
 #
 # LIMITS, chosen. This reads text, it does not parse shell. Where a spelling is
 # ambiguous it fires, and the marker is the way out: a `**/tmp/x` glob looks the
@@ -36,10 +33,6 @@
 # since a directory name may end in `_`, and the spaceless `<in>/tmp/out` pair.
 # A publish is recognized by its flag and value on ONE line; through any other
 # spelling (`--body "$(cat /tmp/x)"`, a `\` continuation) it fires as scratch.
-# `grep` is recognized only where a command starts, with its flags right behind it;
-# spelled any other way (`xargs grep -F`), its `-F` counts as a publish. A line
-# that names /tmp and has a recognized `grep -F` also fails on any other absolute
-# path, `/etc/hosts` included; a path held in a variable is not seen.
 #
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
 #
@@ -103,31 +96,6 @@ CONTAINED_SED="s#(\"[^\"[:space:]]*[[:alnum:]_}]\"|'[^'[:space:]]*[[:alnum:]_}]'
 CONTAINED_SED="${CONTAINED_SED};s#\\*+[\"'\`]?((/var)?/tmp|/dev/shm)/[\"'\`]?\\*+([^[:alnum:]_./-]|[.]([[:space:]]|\$)|\$)#\\3#g"
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
-# `-F` is grep's flag too (#1438). Only a `grep` that starts a command is excused,
-# so every other `-F` stays a publish: a missed spelling must fail, not pass. The
-# line starts at grep -n's `12:`. GREP_STRING_SED turns the string searched for
-# into `_`, and GREP_FLAG_SED then turns grep's `-F` into `-E`, so that a file
-# after it is scratch. The string may not start with `-` or hold a `$(`. It may
-# not hold a space either, quoted or not: a quote that really closes a gh title
-# then cannot take a later flag and its path with it. Unquoted, it is plain path
-# characters only, and either way it must be a whole word: the shell would expand
-# `/tmp/*.md` or `"/tmp/"*` into files that grep reads. With an `-e` or `-f`
-# anywhere, that operand is a file, so the string is left alone. A line that ends
-# in `\` is too, since the next line may hold the `-e`.
-# A shared path has too many spellings to list (`/tmp/""*`, `/"tmp"/x`), so once a
-# grep on the line is excused, OUTSIDE fails any absolute path, `../` or $TMPDIR
-# left on it. BARE_SED first drops what cannot be one: quotes and backslashes
-# (`"$ROOT"/x` is in-tree), `<placeholder>` names and /dev/null.
-GREP_AT="(^[0-9]+:|[|;&(!\`])[[:space:]]*((if|while|until|then|do|command|!)[[:space:]]+)*grep"
-GREP_LETTERS="[EGHILRTUZabchilnoqrsvwxyz]"
-GREP_FLAGS="([[:space:]]+-${GREP_LETTERS}+)*"
-GREP_PLAIN="[:alnum:]_./:,@%+="
-GREP_STRING="(\"[^-\"\$\`[:space:]][^\"\$\`[:space:]]*\"|'[^-'[:space:]][^'[:space:]]*'|[${GREP_PLAIN}][${GREP_PLAIN}-]*)"
-GREP_STRING_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*F${GREP_LETTERS}*${GREP_FLAGS})[[:space:]]+(--[[:space:]]+)?${GREP_STRING}([[:space:];|&)\`]|\$)#\\1 _\\9#g"
-GREP_FLAG_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*)F(${GREP_LETTERS}*([[:space:]]|\$))#\\1E\\6#g"
-GREP_PATTERN_OPT="[[:space:]\"'](-[[:alnum:]]*[ef]|--(f|reg))|\\\\\$"
-BARE_SED="s#[\"'\\\\]##g;s#<[[:alnum:]_-]+>#_#g;s#/dev/null##g"
-OUTSIDE="(^|[^[:alnum:]_.}/~)]|[[:space:]]-[[:alnum:]]+)/|[.][.]/|TMPDIR"
 SCRATCH_MARKER='lint-allow-shared-tmp:'
 
 FILES=0
@@ -162,13 +130,6 @@ while IFS= read -r md; do
         esac
         # Drop contained paths first: `--body-file "$ROOT"/tmp/x` is in-tree.
         fixed="$(command printf '%s\n' "$hit" | command sed -E "$CONTAINED_SED")"
-        contained="$fixed"
-        if ! has "$GREP_PATTERN_OPT" "$hit"; then
-            fixed="$(command printf '%s\n' "$fixed" | command sed -E "$GREP_STRING_SED")"
-        fi
-        fixed="$(command printf '%s\n' "$fixed" | command sed -E "$GREP_FLAG_SED")"
-        excused=0
-        [ "$fixed" = "$contained" ] || excused=1
         if has "$PATTERN" "$fixed"; then
             HITS="${HITS}    ${md#"$SCAN_ROOT"/}:${hit}
 "
@@ -181,8 +142,7 @@ while IFS= read -r md; do
         case "$hit" in
             *mktemp*) fixed="$(command printf '%s\n' "$fixed" | command sed -E "$TEMPLATE_SED")" ;;
         esac
-        if has "$SCRATCH_PATTERN" "$fixed" || { [ "$excused" -eq 1 ] &&
-            has "$OUTSIDE" "$(command printf '%s\n' "$fixed" | command sed -E "$BARE_SED")"; }; then
+        if has "$SCRATCH_PATTERN" "$fixed"; then
             SCRATCH_HITS="${SCRATCH_HITS}    ${md#"$SCAN_ROOT"/}:${hit}
 "
         fi
@@ -205,6 +165,8 @@ if [ -n "$HITS" ]; then
     command printf '%s' "$HITS" >&2
     command printf '  Write the body to a unique worktree path and verify it before and after publishing —\n' >&2
     command printf '  see workflow/skills/ship-issue/deferred-findings.md — or mark a deliberate case with `%s <reason>`.\n' "$MARKER" >&2
+    command printf '  A hit on `-F` may be a false alarm: `grep -F /tmp/x file` searches for the string and publishes\n' >&2
+    command printf '  nothing. This gate cannot tell the two apart, so exempt that line with `%s <reason>` (#1438).\n' "$MARKER" >&2
     command printf '\n[FAIL] lint-shared-tmp-body: %s shared /tmp body recipe(s)\n' "$count" >&2
     STATUS=1
 fi
