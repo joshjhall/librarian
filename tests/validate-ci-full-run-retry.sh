@@ -251,6 +251,11 @@ test_unreadable_run_in_the_window_is_exit_3() {
         assert_contains "$OUT" "automatic retry" "read inside the window: '$row'"
         assert_not_contains "$OUT" "result=" "never a verdict: '$row'"
     done
+    # The wait loop reads the attempt too, before it asks whether a retry is due.
+    narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure null)"
+    run_declared
+    assert_exit 3 "$RC" "a failure with no attempt number, seen while waiting"
+    assert_not_contains "$OUT" "result=" "never a verdict there either"
 }
 
 test_half_a_declaration_is_refused() {
