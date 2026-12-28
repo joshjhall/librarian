@@ -495,7 +495,8 @@ retried() {
         if [ "$now" -ge "$end" ] || [ "$now" -ge "$deadline" ]; then
             ! confirm_conflict || emit conflict "${src:-existing}" "$run_id" "$PR_CONFLICT_EXIT"
         fi
-        if [ "$now" -ge "$end" ]; then
+        # One slow poll can pass both limits: the one that came first decides.
+        if [ "$now" -ge "$end" ] && [ "$end" -le "$deadline" ]; then
             command printf 'ci-full-run: no automatic retry of run %s within %ss. By hand: gh run rerun %s --failed%s\n' \
                 "$run_id" "$retry_wait" "$run_id" "${repo:+ --repo $repo}" >&2
             return 1

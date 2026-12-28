@@ -140,6 +140,19 @@ test_timeout_inside_the_window_is_exit_9() {
     assert_contains "$OUT" "result=timeout" "result=timeout"
     assert_not_contains "$OUT" "result=fail" "not a fail"
     assert_true "[ '$(waits)' -le 4 ]" "and it stopped at the deadline"
+    # One slow poll passes both limits, 90 s after the last: the first one decides.
+    # A 120 s window ends on the 300 s deadline, a 150 s window 30 s after it.
+    local row
+    for row in "120 1 result=fail" "150 9 result=timeout"; do
+        # shellcheck disable=SC2086  # three words
+        set -- $row
+        failed_full "$A1_RED"
+        jobs 1 "$NO_RUNNER"
+        command printf '90\n' >"$SB/state/clock-step"
+        run_declared --timeout-min 5 --retry-wait "$1"
+        assert_exit "$2" "$RC" "a $1 s window, with both limits passed in one poll"
+        assert_contains "$OUT" "$3" "a $1 s window: $3"
+    done
     # The retry registered, and is still queued at the deadline.
     failed_full "$A1_RED" "$A1_RED" "$A2_QUEUED"
     jobs 1 "$NO_RUNNER"

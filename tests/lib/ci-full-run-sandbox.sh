@@ -131,7 +131,7 @@ case "$verb" in
 esac
 STUB
 
-# date: a clock advancing 60 s per call. sleep: instant for the poll and the
+# date: a clock advancing 60 s per call, or state/clock-step s. sleep: instant for the poll and the
 # re-run-registration nap, and logged to gh.log so a test can pin where one
 # falls; bounded-run's watcher keeps the real one.
 command cat >"$STUB_BIN/date" <<'STUB'
@@ -139,7 +139,7 @@ command cat >"$STUB_BIN/date" <<'STUB'
 sb="${CFR_SB:?}"
 t="$(cat "$sb/clock" 2>/dev/null || echo 1000000)"
 echo "$t"
-echo $((t + 60)) >"$sb/clock"
+echo $((t + $(cat "$sb/clock-step" 2>/dev/null || echo 60))) >"$sb/clock"
 STUB
 command cat >"$STUB_BIN/sleep" <<STUB
 #!/usr/bin/env bash
