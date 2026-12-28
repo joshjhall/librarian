@@ -372,6 +372,34 @@ probe_grep V "$(command printf 'caf\303\251add_reader(fd)')" "$_LW_TOKEN" -Ew
 info "grep -w vs a multibyte-letter prefix" "$V" \
     "UNSUPPORTED = agrees with python; SUPPORTED = the documented C-locale gap"
 
+# --- byte-wise alternation (#1807) --------------------------------------------
+#
+# The invisible-character strip matches the tag block (U+E0000-E007F) one byte at
+# a time, with alternations of single bytes that are not valid UTF-8 alone. Run
+# the pattern a shipped pre-scan builds, not a copy, through this host's sed.
+# REQUIRE: a sed that rejects or misreads it lets hidden text through.
+
+hdr "Invisible-character strip under this host's sed"
+
+_STRIP_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/review-audit/skills/check-security/patterns.sh"
+eval "$(command grep '^_PRESCAN_BIDI_BYTES=' "$_STRIP_SRC")"
+
+# probe_strip <label> <octal text> <octal expected>
+probe_strip() {
+    local got want v=UNSUPPORTED
+    # shellcheck disable=SC2059 # the format IS the octal escape
+    want="$(command printf "$3")"
+    # shellcheck disable=SC2059 # as above
+    got="$(command printf "$2" | LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES:-UNSET})//g" -e 'ta')" || v=ERROR
+    [ "$got" != "$want" ] || v=SUPPORTED
+    require "$1" "$v"
+}
+
+probe_strip "strips the first and last tag character" 'a\363\240\200\200b\363\240\201\277c' 'abc'
+probe_strip "strips soft hyphen and U+1D17A" 'a\302\255b\360\235\205\272c' 'abc'
+# U+E0100, just past the block, and e-acute.
+probe_strip "keeps the neighbours of the tag block" 'a\363\240\204\200\303\251b' 'a\363\240\204\200\303\251b'
+
 # --- verdict -----------------------------------------------------------------
 
 hdr "Verdict"

@@ -23,7 +23,9 @@ turns the strip into a silent no-op ([[gnu-host-cannot-mutate-a-gnu-ism]]).
 Use an alternation rather than a bracket class — a bracket over multi-byte
 sequences matches byte-wise and can split a character. The set worth covering:
 zero-width U+200B-200F and U+2060, bidi U+061C, U+202A-202E and U+2066-2069,
-BOM U+FEFF, and the C1 controls U+0080-009F (U+009B is a CSI). When deleting,
+BOM U+FEFF, the C1 controls U+0080-009F (U+009B is a CSI), and the rest of the
+invisible Cf characters, above all the tag block U+E0000-E007F, which carries
+hidden ASCII. `tests/validate-prescan-strip.sh` holds the full list. When deleting,
 loop until nothing changes: removing one sequence can join its neighbours into
 another.
 

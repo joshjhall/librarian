@@ -92,12 +92,16 @@ fi
 # DEFINED in, so the message stays correct under a symlink, a relative
 # invocation from another cwd, or a `source` -- the same reasoning the SCRIPT_DIR
 # computation elsewhere in these scanners uses.
-# The multi-byte Unicode format characters the reflected line must not carry:
-# the zero-width family (U+200B-200F), word joiner (U+2060), Arabic letter mark
-# (U+061C), bidi overrides/embeddings (U+202A-202E), bidi isolates (U+2066-2069),
-# BOM (U+FEFF) and the C1 controls (U+0080-009F). A bidi override makes the
-# reflected text RENDER reversed, so a hostile path can display as something
-# other than what it is; U+009B is a one-character CSI some terminals act on.
+# The multi-byte characters the reflected line must not carry: the C1 controls
+# (U+0080-009F) and every INVISIBLE character of category Cf. Those are the
+# zero-width family (U+200B-200F), bidi controls (U+061C, U+202A-202E,
+# U+2066-2069), word joiner and invisible operators (U+2060-2064), deprecated
+# format controls (U+206A-206F), BOM (U+FEFF), soft hyphen (U+00AD), Mongolian
+# vowel separator (U+180E), interlinear annotation (U+FFF9-FFFB), shorthand and
+# musical controls (U+1BCA0-1BCA3, U+1D173-1D17A) and the tag block
+# (U+E0000-E007F). A bidi override makes the reflected text RENDER reversed, so
+# a hostile path can display as something other than what it is; tag characters
+# can carry hidden ASCII; U+009B is a one-character CSI some terminals act on.
 # Every copy of this set changes together (#1024); tests/validate-prescan-strip.sh
 # runs each one, and its python twin if it has one.
 #
@@ -105,14 +109,16 @@ fi
 # are a GNU sed extension that BSD sed reads as literal text, which is the silent
 # #679 failure class (the pattern stops matching and nothing reports it).
 # An ALTERNATION, not a bracket class: a bracket over multi-byte sequences
-# matches byte-wise and can split a character.
+# matches byte-wise and can split a character. The tag block is spelled as its two
+# lead bytes, then either third byte, then any of the 64 continuation bytes.
 #
 # This is what keeps the bash fallback in step with _strip_control() in the
 # python primary, whose isprintable() rejects categories Cc and Cf for free.
 # Without it the two runtimes diverge on exactly the path the fallback exists to
-# serve (measured: RTLO survived in bash, was stripped in python). The list is
-# NOT all of Cf: python also drops, for example, U+00AD, U+2061-2064 and the tag
-# characters (U+E0000-E007F), and this does not. A byte that is not valid UTF-8,
+# serve (measured: RTLO survived in bash, was stripped in python). The VISIBLE Cf
+# characters, such as the Arabic number signs (U+0600-0605), are kept here and
+# dropped by python; tests/validate-prescan-strip.sh lists each one, and fails if
+# this list and that one do not cover all of Cf. A byte that is not valid UTF-8,
 # such as a lone \233, is kept here and printed as U+FFFD by python: bytes
 # 0x80-0x9F are also UTF-8 continuation bytes, so deleting them would corrupt text.
 _PRESCAN_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
@@ -123,6 +129,16 @@ _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\200|\302\201|
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\210|\302\211|\302\212|\302\213|\302\214|\302\215|\302\216|\302\217')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\220|\302\221|\302\222|\302\223|\302\224|\302\225|\302\226|\302\227')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\230|\302\231|\302\232|\302\233|\302\234|\302\235|\302\236|\302\237')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\255|\341\240\216|\342\201\241|\342\201\242|\342\201\243|\342\201\244')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\342\201\252|\342\201\253|\342\201\254|\342\201\255|\342\201\256|\342\201\257')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\357\277\271|\357\277\272|\357\277\273')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\360\233\262\240|\360\233\262\241|\360\233\262\242|\360\233\262\243')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\360\235\205\263|\360\235\205\264|\360\235\205\265|\360\235\205\266')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\360\235\205\267|\360\235\205\270|\360\235\205\271|\360\235\205\272')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\363\240(\200|\201)(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\220|\221|\222|\223|\224|\225|\226|\227|\230|\231|\232|\233|\234|\235|\236|\237')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\247|\250|\251|\252|\253|\254|\255|\256|\257')"
+_PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277)')"
 
 # strip_control TEXT — TEXT made safe to reflect to a terminal, in two passes
 # because one tool cannot do both portably. Same job as _strip_control() in

@@ -249,6 +249,33 @@ test_repo_config_excerpts_are_sanitized() {
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_exit 2 "$RC" "a line holding every entry is a usage error"
     assert_contains "$OUT" "$want'" "every entry is shown as '?', one for one"
+    # The invisible Cf characters of #1807, the same way. Three lines, because a
+    # quoted line is cut at 200 characters: the tag block fills the last two.
+    local group n
+    for group in 0 200 201; do
+        line="  x" want="x" n=64
+        if [ "$group" = 0 ]; then
+            n=27
+            set -- 302\\255 341\\240\\216 \
+                342\\201\\{241,242,243,244,252,253,254,255,256,257} \
+                357\\277\\{271,272,273} 360\\233\\262\\{240,241,242,243} \
+                360\\235\\205\\{263,264,265,266,267,270,271,272}
+        else
+            set -- 363\\240\\"$group"\\2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7}
+        fi
+        assert_equals "$n" "$#" "group $group holds $n characters"
+        for o in "$@"; do
+            # shellcheck disable=SC2059 # the format IS the octal escape
+            command printf -v c "\\$o"
+            line="${line}${c}."
+            want="${want}?."
+        done
+        mk_cfg "$line" || return 0
+        reset "$ONLY_BUILD"
+        run_cfg "$CFG_WT" -- 7 --level 3
+        assert_exit 2 "$RC" "a line of invisible characters (group $group) is a usage error"
+        assert_contains "$OUT" "$want'" "every character of group $group is shown as '?'"
+    done
     # A bad value in a known key: the `got '...'` quote is sanitized too.
     mk_cfg "$(command printf 'allow_unverified_required: t\033rue')" || return 0
     reset "$ONLY_BUILD"

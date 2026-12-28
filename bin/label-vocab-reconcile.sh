@@ -308,9 +308,11 @@ emit() {
 # by a `sed` pass: bidi overrides/embeddings (U+202A-202E), bidi isolates
 # (U+2066-2069), Arabic letter mark (U+061C), the zero-width family
 # (U+200B-200F), word joiner (U+2060), BOM (U+FEFF) and the C1 controls
-# (U+0080-009F; U+009B is a one-character CSI some terminals act on). Same set,
-# same spelling, and same reasons as _PRESCAN_BIDI_BYTES in
-# plugins/workflow/skills/ship-issue/pre-review-gates.sh:
+# (U+0080-009F; U+009B is a one-character CSI some terminals act on), plus the
+# other invisible Cf characters (#1807), among them soft hyphen (U+00AD) and the
+# tag block (U+E0000-E007F), which can carry hidden ASCII. Same set, same
+# spelling, and same reasons as _PRESCAN_BIDI_BYTES in
+# plugins/workflow/skills/ship-issue/pre-review-gates.sh, which names them all:
 #
 #   - LITERAL UTF-8 bytes via printf octal escapes, never `\xNN` — those are a
 #     GNU sed extension that BSD sed reads as literal text, the silent #679
@@ -318,6 +320,8 @@ emit() {
 #     it.
 #   - An ALTERNATION, never a bracket class: a bracket over multi-byte sequences
 #     matches byte-wise and can split a character.
+#   - LC_ALL=C on the sed, because the tag block is spelled as separate bytes
+#     that are not valid UTF-8 on their own.
 #
 # It REPLACES rather than deletes, unlike the #816 sites, which reflect an
 # offending path back in a diagnostic. This function renders a finding, so the
@@ -326,7 +330,9 @@ emit() {
 # WHAT IS DELIBERATELY NOT NEUTRALIZED, stated so the next reader need not guess:
 # ordinary non-ASCII. An accented character, CJK, an emoji — all pass through
 # untouched and render correctly, because they carry no formatting power in GFM
-# and a report that mangled them would be destroying evidence. The boundary is
+# and a report that mangled them would be destroying evidence. (An emoji JOINED by
+# U+200D or tag characters, such as the flag of Wales, does lose those and renders
+# as its parts.) The boundary is
 # "characters that reorder or hide text", not "bytes above 0x7F". `sed` is
 # already a declared preflight dependency (see the derivation above), so this
 # pass adds none.
@@ -338,12 +344,22 @@ _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\200|\302\201|\302\202|\
 _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\210|\302\211|\302\212|\302\213|\302\214|\302\215|\302\216|\302\217')"
 _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\220|\302\221|\302\222|\302\223|\302\224|\302\225|\302\226|\302\227')"
 _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\230|\302\231|\302\232|\302\233|\302\234|\302\235|\302\236|\302\237')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\255|\341\240\216|\342\201\241|\342\201\242|\342\201\243|\342\201\244')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\342\201\252|\342\201\253|\342\201\254|\342\201\255|\342\201\256|\342\201\257')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\357\277\271|\357\277\272|\357\277\273')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\360\233\262\240|\360\233\262\241|\360\233\262\242|\360\233\262\243')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\360\235\205\263|\360\235\205\264|\360\235\205\265|\360\235\205\266')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\360\235\205\267|\360\235\205\270|\360\235\205\271|\360\235\205\272')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\363\240(\200|\201)(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\220|\221|\222|\223|\224|\225|\226|\227|\230|\231|\232|\233|\234|\235|\236|\237')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\247|\250|\251|\252|\253|\254|\255|\256|\257')"
+_MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277)')"
 
 md_safe() {
     command printf '%s' "$1" | command tr '\n\r\t' '   ' |
         LC_ALL=C command tr '\001-\010\013\014\016-\037\177' '[?*]' |
         command tr '`[]()*_~#|<>:' '?????????????' |
-        command sed -E "s/(${_MD_BIDI_BYTES})/?/g"
+        LC_ALL=C command sed -E "s/(${_MD_BIDI_BYTES})/?/g"
 }
 
 emit "## status/* label vocabulary reconciliation"

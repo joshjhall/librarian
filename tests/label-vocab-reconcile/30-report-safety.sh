@@ -243,6 +243,30 @@ test_c1_and_added_format_chars_in_a_label_name_are_neutralized() {
         "U+061C, U+2060 and every C1 control are replaced, one for one"
 }
 
+# The invisible Cf characters of #1807, the same way: soft hyphen, U+180E, the
+# invisible operators, deprecated controls, annotation, shorthand and musical
+# controls, then the tag block, which can carry hidden ASCII.
+test_invisible_cf_chars_in_a_label_name_are_neutralized() {
+    local box raw="status/a" want="status/a" o c n=0
+    box="$(make_sandbox status/in-progress)"
+    for o in 302\\255 341\\240\\216 342\\201\\{241,242,243,244,252,253,254,255,256,257} \
+        357\\277\\{271,272,273} 360\\233\\262\\{240,241,242,243} \
+        360\\235\\205\\{263,264,265,266,267,270,271,272} \
+        363\\240\\{200,201}\\2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7}; do
+        # shellcheck disable=SC2059 # the format IS the octal escape
+        command printf -v c "\\$o"
+        raw="${raw}${c}."
+        want="${want}?."
+        n=$((n + 1))
+    done
+    assert_equals "155" "$n" "the fixture holds 27 format characters and 128 tags"
+    stub_gh "$box" ok status/in-progress "$raw"
+
+    run_reconcile "$box"
+    assert_exit 1 "$RC_CODE" "the undeclared label is still reported as drift"
+    assert_contains "$RC_OUT" "$want" "each invisible character is replaced, one for one"
+}
+
 # The single-byte controls (#1808): every C0 control except NUL (a bash string
 # cannot hold it), TAB, LF and CR, plus DEL. Each is followed by a dot so a
 # survivor or a deletion breaks the run of `?.` pairs. The CR at the end must
