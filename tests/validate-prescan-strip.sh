@@ -197,6 +197,28 @@ vs_case 0 'j\033\357\270\217' 'j\357\270\217' 'j?'
 # An emoji joined by U+200D keeps its selector: heart, U+FE0F, U+200D, fire.
 vs_case 0 '\342\235\244\357\270\217\342\200\215\360\237\224\245' \
     '\342\235\244\357\270\217\360\237\224\245' '\342\235\244\357\270\217?\360\237\224\245'
+# Alternating with a character that is kept but draws nothing is not a run, and
+# would hide one: U+034F.
+vs_case 0 'k\315\217\357\270\217\315\217\357\270\200' 'k\315\217\315\217' 'k\315\217?\315\217?'
+# What a selector cannot attach to, in octal: the Unicode spaces, which python
+# drops, and the characters that print but draw nothing, which both runtimes keep.
+VS_SPACES=('\302\240' '\341\232\200' '\342\200\'2{00,01,02,03,04,05,06,07,10,11,12,50,51,57}
+    '\342\201\237' '\343\200\200')
+VS_FILLERS=('\315\217' '\341\205\237' '\341\205\240' '\341\236\264' '\341\236\265'
+    '\341\240\213' '\341\240\214' '\341\240\215' '\341\240\217' '\342\240\200'
+    '\343\205\244' '\357\276\240' '\360\226\277\244' '\360\235\205\231')
+# x, each of them with a U+FE0F after it, and what is left at a site that deletes,
+# in python, and at a site that puts `?`.
+BLANK_IN='' BLANK_DEL='' BLANK_PY='' BLANK_REP=''
+for _i in "${VS_SPACES[@]}" "${VS_FILLERS[@]}"; do
+    BLANK_IN="${BLANK_IN}x$_i\\357\\270\\217."
+    BLANK_DEL="${BLANK_DEL}x$_i."
+    BLANK_REP="${BLANK_REP}x$_i?."
+done
+for _i in "${VS_SPACES[@]}"; do BLANK_PY="${BLANK_PY}x."; done
+for _i in "${VS_FILLERS[@]}"; do BLANK_PY="${BLANK_PY}x$_i."; done
+# shellcheck disable=SC2059 # the format IS the octal escape
+command printf "diff --git a/$BLANK_IN\n" >"$WORKDIR/blanks.txt"
 for _i in 0 1 2; do
     # shellcheck disable=SC2059 # the format IS the octal escape
     command printf "diff --git a/${VS_IN[_i]}\n" >"$WORKDIR/vs-$_i.txt"
@@ -257,15 +279,7 @@ test_every_bash_site_strips_the_set() {
 
 # The neighbours python drops cannot sit in the shared lines, so they get their own.
 test_every_bash_site_keeps_the_other_neighbours() {
-    local site rel save="$LIST" count=0 spaces="$WORKDIR/spaces.txt" want='' text='' o c
-    for o in 302\\240 341\\232\\200 342\\200\\2{00,01,02,03,04,05,06,07,10,11,12,50,51,57} \
-        342\\201\\237 343\\200\\200; do
-        # shellcheck disable=SC2059 # the format IS the octal escape
-        command printf -v c "\\$o"
-        want="$want$c."
-        text="$text$c$(command printf '\357\270\217')."
-    done
-    command printf 'diff --git a/%s\n' "$text" >"$spaces"
+    local site rel save="$LIST" count=0
     LIST="$WORKDIR/neighbours.txt"
     command printf 'diff --git a/%s\n' "$KEPT_BASH" >"$LIST"
     while IFS= read -r site; do
@@ -275,9 +289,6 @@ test_every_bash_site_keeps_the_other_neighbours() {
         run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
         assert_equals "  Offending line: diff --git a/$KEPT_BASH" "$OFFENDING" \
             "$rel: keeps the neighbours that only python drops"
-        run_site "$REAL_BASH" "$site" "$spaces" "$spaces"
-        assert_equals "  Offending line: diff --git a/$want" "$OFFENDING" \
-            "$rel: strips a variation selector that follows any Unicode space"
     done < <(list_sites)
     LIST="$save"
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
@@ -508,6 +519,16 @@ test_every_site_applies_the_selector_rule() {
             run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
             assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: applies the selector rule (line $i)"
         done
+        LIST="$WORKDIR/blanks.txt"
+        # shellcheck disable=SC2059 # as above
+        want="$(command printf "  Offending line: diff --git a/$BLANK_DEL")"
+        run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "$want" "$OFFENDING" "$rel: strips a selector after a character that draws nothing"
+        [ "$py" = 1 ] && [ -f "${site%.sh}.py" ] || continue
+        # shellcheck disable=SC2059 # as above
+        want="$(command printf "  Offending line: diff --git a/$BLANK_PY")"
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: strips a selector after a character that draws nothing"
     done < <(list_sites)
     LIST="$save"
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
@@ -526,9 +547,11 @@ test_other_sites_apply_the_selector_rule() {
     eval "$(command sed -n '/^md_safe() {/,/^}/p' "$label_vocab")"
     eval "$(command sed -n '/^EXCERPT_CTL=()/,/^unset _o _c/p' "$ci_wait")"
     eval "$(command sed -n '/^safe_text() {/,/^}/p' "$ci_wait")"
-    for i in 0 1 2; do
+    # Line 3 is every character a selector cannot attach to.
+    local ins=("${VS_IN[@]}" "$BLANK_IN") dels=("${VS_DEL[@]}" "$BLANK_DEL") reps=("${VS_REP[@]}" "$BLANK_REP")
+    for i in 0 1 2 3; do
         # shellcheck disable=SC2059 # the format IS the octal escape
-        command printf -v out "\\357\\270\\217${VS_IN[i]}"
+        command printf -v out "\\357\\270\\217${ins[i]}"
         # The leading selector follows nothing, so it goes too.
         for site in md_safe safe_text regression-tier; do
             if [ "$site" = regression-tier ]; then
@@ -536,11 +559,11 @@ test_other_sites_apply_the_selector_rule() {
                 eval "$(command sed -n '/^        for b in 200/,/^        # Take the first line/p' "$tier")"
                 got="$cleaned"
                 # shellcheck disable=SC2059 # as above; it turns a tab into a space
-                want="$(command printf "${VS_DEL[i]//\\t/ }")"
+                want="$(command printf "${dels[i]//\\t/ }")"
             else
                 got="$("$site" "$out" | command tr -s '?')"
                 # shellcheck disable=SC2059 # as above
-                want="$(command printf "?${VS_REP[i]}" | command tr -s '?')"
+                want="$(command printf "?${reps[i]}" | command tr -s '?')"
             fi
             assert_equals "$want" "$got" "$site: applies the selector rule (line $i)"
         done

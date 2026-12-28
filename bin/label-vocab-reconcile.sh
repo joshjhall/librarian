@@ -369,6 +369,10 @@ _MD_VS_EXT="${_MD_VS_EXT}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\
 _MD_VS_EXT="${_MD_VS_EXT}$(command printf '|(\204|\205|\206)(\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277))')"
 _MD_BLANK="$(command printf '^|[[:cntrl:][:blank:]]|\302\240|\341\232\200|\342\201\237|\343\200\200')"
 _MD_BLANK="${_MD_BLANK}$(command printf '|\342\200(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\250|\251|\257)')"
+# Kept, but they draw nothing, so a selector alternating with one would hide a run:
+# U+034F, the Hangul and Khitan fillers, U+17B4-17B5, the Mongolian selectors,
+# U+2800 and U+1D159.
+_MD_BLANK="${_MD_BLANK}$(command printf '|\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231')"
 
 md_safe() {
     command printf '%s' "$1" | command tr '\n\r\t' '   ' |

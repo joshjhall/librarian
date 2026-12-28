@@ -238,21 +238,28 @@ def _strip_control(text: str) -> str:
     fallback counts bytes instead.
     """
     shown = "".join(
-        c for c in text[:1000] if c == "\t" or (c.isprintable() and c != "\x7f")
+        c
+        if c == "\t" or c.isprintable()
+        else ("\x00" if c >= "\xa0" and c.isspace() else "")
+        for c in text[:1000]
     )
-    return _HIDDEN_SELECTORS.sub("", shown)
+    # A NUL stands for a Unicode space until the selector after it is judged.
+    return _HIDDEN_SELECTORS.sub("", shown).replace("\x00", "")
 
 
 # The variation selectors are invisible, but isprintable() accepts them (category
 # Mn). U+E0100-E01EF go, and so does any run of two or more of either range, which
 # can encode bytes the reader never sees. One U+FE00-FE0F that directly follows a
 # visible character stays: it can change how an emoji or CJK character is drawn, so
-# deleting it would alter legitimate text. The bash fallback has the same rule
-# (#1828).
+# deleting it would alter legitimate text. A space is not visible, and neither is a
+# character that prints but draws nothing (U+034F, the Hangul and Khitan fillers,
+# U+17B4-17B5, the Mongolian selectors, U+2800, U+1D159): alternating with one would
+# hide a run. The bash fallback has the same rule (#1828).
 _HIDDEN_SELECTORS = re.compile(
     r"[\uFE00-\uFE0F\U000E0100-\U000E01EF]{2,}"
     r"|[\U000E0100-\U000E01EF]"
-    r"|(?<![^ \t])[\uFE00-\uFE0F]"
+    r"|(?<![^ \t\x00\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180D\u180F\u2800\u3164\uFFA0"
+    r"\U00016FE4\U0001D159])[\uFE00-\uFE0F]"
 )
 
 

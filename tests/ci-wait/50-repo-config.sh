@@ -211,7 +211,7 @@ required_checks: Deploy" 'required_checks: "Merge gate' \
 # A quoted ci-wait.yml line or git error reaches a terminal: control bytes are
 # shown as `?`, never emitted, and the excerpt is bounded (#1404).
 test_repo_config_excerpts_are_sanitized() {
-    local esc c1 rlo long gitstub
+    local esc c1 rlo long flag gitstub
     esc="$(command printf '\033')"
     c1="$(command printf '\302\233')"
     rlo="$(command printf '\342\200\256')"
@@ -329,11 +329,22 @@ test_repo_config_excerpts_are_sanitized() {
     # one holding a run of selectors is not (#1828).
     reset "$ONLY_BUILD"
     run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf '\342\232\240\357\270\217 lint')"
-    assert_not_contains "$OUT" "may not contain a control" "an emoji check name is accepted"
+    assert_exit 0 "$RC" "an emoji check name is accepted"
+    assert_not_contains "$OUT" "may not contain a control" "and not refused"
     reset "$ONLY_BUILD"
     run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\357\270\217\357\270\217')"
     assert_exit 2 "$RC" "a check name with a run of variation selectors is a usage error"
     assert_contains "$OUT" "invisible character: 'a??'" "the refusal shows the run"
+    # An oversized name is refused before anything reads all of it: 80 KB of
+    # selectors took minutes when each one was judged in a loop.
+    long="$(command printf '%20000s' '')"
+    long="${long// /$(command printf 'a\357\270\217')}"
+    for flag in --require-check --ignore-check; do
+        reset "$ONLY_BUILD"
+        run_cfg "$SB" -- 7 --level 3 "$flag" "$long"
+        assert_exit 2 "$RC" "$flag: an oversized name is a usage error"
+        assert_contains "$OUT" "check name is over 1000 characters: 'a" "$flag: the refusal says why"
+    done
     # git stderr quoted by die_config: an ESC there is neutralised as well.
     mk_cfg 'required_checks: Merge gate' || return 0
     gitstub="$SB/gitstub-esc"
