@@ -128,6 +128,7 @@ sandbox() {
     command cp "$SCRIPT_DIR"/lib/*.sh "$SANDBOX/tests/lib/"
     command cp "$SCRIPT_DIR/lint-shell-portability.sh" "$SCRIPT_DIR/validate-prescan-differential.sh" \
         "$SANDBOX/tests/"
+    command cp -R "$SCRIPT_DIR/prescan-differential" "$SANDBOX/tests/"
     command cp "$REPO_ROOT/.github/workflows/ci.yml" "$SANDBOX/.github/workflows/"
     command find "$SANDBOX" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 }
