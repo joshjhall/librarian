@@ -23,6 +23,9 @@ steps by hand (§ GitLab).
 | 4 | Another orchestrator owns the golem. Nothing was changed |
 | 5 | `refill` stopped part way. The lane is not at `next=` yet |
 
+After a `moved_to=` line, "nothing was changed" is true only from that line on: the lane
+has already moved to that issue.
+
 ## `check`
 
 Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown=`.

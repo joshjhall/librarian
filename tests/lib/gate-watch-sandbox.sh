@@ -292,7 +292,7 @@ _run_once_snapshot() {
     # PHYSICAL path: macOS $TMPDIR is under /var, a symlink to /private/var, so
     # `mktemp -d` yields /var/... while the scripts under test resolve the same
     # dir to /private/var/... Any prefix match or slug derived from it then
-    # disagrees — here the transcript slug (`/`+`.` -> `-` of the ABSOLUTE
+    # disagrees — here the transcript slug (built from the ABSOLUTE
     # worktree path) is computed from $tmp, so the fixture landed at a slug the
     # subprocess never looks up and the transcript tier silently missed (#932).
     tmp="$(cd "$tmp" && command pwd -P)" || return 1
@@ -631,8 +631,8 @@ _run_liveness_snapshot_transcript() {
 
     # Plant the transcript under a fake CLAUDE_PROJECTS_DIR at the slug the real
     # subprocess will compute for golem-7's worktree ($tmp/.worktrees/issue-7,
-    # already absolute → abs == worktree). Slug maps `/` and `.` to `-`, exactly as
-    # the script does. An empty body plants nothing (missing-transcript case).
+    # already absolute → abs == worktree). Slug maps every character but an ASCII
+    # letter or digit to `-`, as transcript-dir.sh does (no cut for a long name). An empty body plants nothing (missing-transcript case).
     local fake_projects wt slug
     fake_projects="$tmp/claude-projects"
     wt="$tmp/.worktrees/issue-7"

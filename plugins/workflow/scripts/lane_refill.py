@@ -13,6 +13,7 @@ A refusal in the preflight changes nothing. A later step that fails stops the
 run with the lane unmoved, and running the same command again goes on from there:
 what is already created or launched is left as it is. If that golem closed its
 issue in the meantime, the lane moves to it first, and it is checked like any head.
+A refusal after that move (`moved_to=`) leaves the lane at that issue.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ _UNMERGED = {"pr-none", "pr-closed"}
 
 
 class Refused(Exception):
-    """Nothing was changed. ``code`` is the exit code."""
+    """Nothing was changed since the last `moved_to=`. ``code`` is the exit code."""
 
     def __init__(self, code: int, reason: str) -> None:
         super().__init__(reason)

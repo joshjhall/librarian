@@ -333,22 +333,27 @@ def moving(env, host):
     env.answers["tracks.sh"] = tracks
 
 
+def finish(env, forge, issue):
+    """The golem ended its turn, its PR merged, and its issue closed."""
+    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
+    folder = lc.lane_tasks.transcripts_dir(env.worktree(issue))
+    folder.mkdir(parents=True)
+    ended = {"type": "assistant", "message": {"stop_reason": "end_turn"}}
+    (folder / "s.jsonl").write_text(json.dumps(ended), encoding="utf-8")
+    forge.closed = {issue}
+    head = git(env.worktree(issue), "rev-parse", "HEAD")
+    forge.pulls[issue] = [pull(head=head)]
+
+
 @pytest.fixture
 def leftover(env, host, forge, moving, monkeypatch, tmp_path):
     """Golem 2 was launched, `advance` failed, and then its issue closed."""
     monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "projects"))
     env.answers["worktree-new.sh"] = lambda n: Done(0, add_worktree(env.root, int(n)))
-    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
     host.fail["advance"] = Done(3, "", "locked")
     assert lr.refill(env, forge, lr.Request(0)) == 5
     del host.fail["advance"]
-    folder = lc.lane_tasks.transcripts_dir(env.worktree(2))
-    folder.mkdir(parents=True)
-    ended = {"type": "assistant", "message": {"stop_reason": "end_turn"}}
-    (folder / "s.jsonl").write_text(json.dumps(ended), encoding="utf-8")
-    forge.closed = {2}
-    head = git(env.worktree(2), "rev-parse", "HEAD")
-    forge.pulls[2] = [pull(head=head)]
+    finish(env, forge, 2)
     env.calls.clear()
 
 
@@ -383,6 +388,20 @@ def test_a_leftover_session_without_a_worktree_is_not_passed(
     git(env.root, "worktree", "remove", str(env.worktree(2)))
     code, said = refill()
     assert (code, said["result"], said["done"]) == (1, "teardown-needed", "2")
+
+
+def test_a_leftover_first_golem_of_a_lane_becomes_its_head(
+    env, forge, moving, refill, monkeypatch, tmp_path
+):
+    # The first dispatch launched golem 1, `advance` failed, and its issue closed.
+    write_plan(env, lane(dispatched=False))
+    monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "projects"))
+    add_worktree(env.root, 1)
+    finish(env, forge, 1)
+    code, said = refill()
+    assert (code, said["result"], said["done"]) == (1, "teardown-needed", "1")
+    assert (said["moved_to"], said["golem"], said["safe"]) == ("1", "golem-1", "yes")
+    assert env.ran() == ["tracks.sh"], "nothing is launched"
 
 
 def test_a_leftover_golem_with_unmerged_work_refuses(
