@@ -374,6 +374,19 @@ _is_under() {
     return 1
 }
 
+# _stage_link <root> — print the first component of the staging path below
+# <root> that is a symlink; print nothing when all are real. Every component
+# counts: `mkdir -p` follows a linked `.claude` or `.claude/tmp` just as it does
+# a linked `harness`, and a cloned repo can commit one (#1405). <root> itself may
+# be a link: the caller chose it.
+_stage_link() {
+    for _sl_p in .claude .claude/tmp .claude/tmp/harness; do
+        [ -L "$1/$_sl_p" ] || continue
+        command printf '%s' "$1/$_sl_p"
+        return 0
+    done
+}
+
 cmd_list() {
     for _cl_id in $_HARNESS_IDS; do echo "$_cl_id"; done
 }
@@ -478,8 +491,9 @@ cmd_stage() {
     # no-op, and the harness is staged into their directory — then handed to the
     # `Workflow` tool as a trusted scriptPath. Same shape as the #21 symlink
     # defeat this file's `_is_under` comment records, one operation over.
-    if [ -L "$_cs_dir" ]; then
-        _refuse 3 "the staging path is a symlink: $_cs_dir" \
+    _cs_link="$(_stage_link "$_cs_root")"
+    if [ -n "$_cs_link" ]; then
+        _refuse 3 "the staging path is a symlink: $_cs_link" \
             "Refusing to stage a harness through a link — the destination is" \
             "executed as a scriptPath, so it must be a real directory this run" \
             "can vouch for. Remove the link and re-run."
@@ -545,8 +559,9 @@ cmd_stage() {
     # (`mkdir` without `-p` was the other candidate — its EEXIST would catch the
     # same race — but it cannot create the intermediate `.claude/tmp/`, so it
     # would need its own parent-building ladder for no extra safety.)
-    if [ -L "$_cs_dir" ]; then
-        _refuse 3 "the staging path became a symlink during staging: $_cs_dir" \
+    _cs_link="$(_stage_link "$_cs_root")"
+    if [ -n "$_cs_link" ]; then
+        _refuse 3 "the staging path became a symlink during staging: $_cs_link" \
             "Refusing to write through it. This is the TOCTOU form of the same" \
             "check: a link planted between the initial test and the mkdir." \
             "Remove it and re-run; if it reappears, something else is writing" \
