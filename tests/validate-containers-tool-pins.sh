@@ -277,6 +277,20 @@ test_git_runs_in_a_fixed_locale() {
     assert_equals "C" "$(command sort -u "$bin/locales")" "every git call runs with LC_ALL=C"
 }
 
+# A git killed by a signal prints nothing, so only its status can fail the gate.
+test_silent_git_failure_is_not_a_skip() {
+    local sp real bin
+    make_case sp "$LIB_OK" "$CORE_OK"
+    real="$(command -v git)"
+    bin="$sp.bin"
+    command mkdir "$bin"
+    command printf '#!/bin/sh\ncase " $* " in *" cat-file "*) exit 137 ;; esac\nexec "%s" "$@"\n' "$real" >"$bin/git"
+    command chmod +x "$bin/git"
+    BASH_ENV="" PATH="$bin:$PATH" run_gate "$sp"
+    assert_equals "1" "$RC" "a git that dies silently fails the gate, not 77: $OUT"
+    assert_contains "$OUT" "failed with status 137" "and its status is shown"
+}
+
 test_git_warning_is_shown_and_passes() {
     local sp
     make_case sp "$LIB_OK" "$CORE_OK"
@@ -440,6 +454,7 @@ run_test test_cat_file_failure_is_not_a_skip "git cat-file fails -> 1, not 77"
 run_test test_grep_failure_is_reported "git grep fails -> 1, with git's message"
 run_test test_unreadable_blob_is_reported "git grep skips an unreadable file -> 1"
 run_test test_git_runs_in_a_fixed_locale "every git call runs in the C locale"
+run_test test_silent_git_failure_is_not_a_skip "git dies with no message -> 1, not 77"
 run_test test_git_warning_is_shown_and_passes "git warning -> 0, and shown"
 run_test test_show_failure_is_reported "git show fails -> 1, with git's message"
 run_test test_build_arg_overrides_the_default "build arg equal to the pin -> 0"
