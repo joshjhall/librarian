@@ -249,19 +249,14 @@ def refill(env: Env, forge: tm.GitHub, want: Request) -> int:
 
 
 def _closed_unmerged(verdict: Verdict) -> bool:
-    """Its issues are all closed, and its newest PR did not merge or never was."""
+    """Its issues are all closed, and its newest PR did not merge or never was.
+
+    Once such a head is gone it is passed, or a lane whose issue was closed as not
+    planned would refuse for ever. Its branches and its CI do not matter then:
+    passing it deletes nothing. An open PR or issue is not this case.
+    """
     closed = verdict.facts.get("issues_open") == "none"
     return closed and not _UNMERGED.isdisjoint(verdict.reasons)
-
-
-def _given_up(verdict: Verdict) -> bool:
-    """Nothing speaks against passing it but its missing merge.
-
-    Without this a lane whose head was closed as not planned refuses for ever.
-    """
-    rest = {r for r in verdict.reasons if not r.startswith("ci-")}
-    allowed = _UNMERGED | {"local-branch-other-head"}
-    return _closed_unmerged(verdict) and not verdict.unknown and rest <= allowed
 
 
 def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
@@ -272,8 +267,9 @@ def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
         print("\n".join(verdict.lines()))
         left = verdict.facts.get("worktree"), verdict.facts.get("session")
         gone = left == ("absent", "none")
-        if verdict.code != 0 and not (gone and _given_up(verdict)):
-            if _closed_unmerged(verdict):
+        given_up = _closed_unmerged(verdict)
+        if verdict.code != 0 and not (given_up and gone and not verdict.unknown):
+            if given_up and not gone:
                 hint = "its issue closed without a merged PR; ask the operator, and"
                 hint += " once its worktree and session are gone, run this again"
                 _say(hint=hint)

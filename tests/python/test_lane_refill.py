@@ -395,16 +395,25 @@ def test_a_leftover_golem_with_unmerged_work_refuses(
     assert "run" not in said and env.ran() == ["tracks.sh"]
 
 
-@pytest.mark.parametrize("pulls", [[], [pull(state="CLOSED")]])
+@pytest.mark.parametrize("branch", [True, False])
+@pytest.mark.parametrize(
+    "pulls",
+    [
+        [],
+        [pull(state="CLOSED")],
+        [pull(state="CLOSED", checks=[run(conclusion="FAILURE")])],
+    ],
+)
 def test_a_golem_whose_issue_closed_without_a_merge_does_not_block_the_lane(
-    env, host, forge, leftover, capsys, refill, pulls
+    env, host, forge, leftover, capsys, refill, pulls, branch
 ):
     capsys.readouterr()
+    forge.branches = {2} if branch else set()
     forge.pulls[2] = pulls
     code, said = refill()
     assert (code, said["result"], said["golem"]) == (1, "refused", "golem-2")
     assert "without a merged PR" in said["hint"] and "run" not in said
-    # The operator gave the work up and removed the golem; its branch may stay.
+    # The operator gave the work up and removed the golem; its branches may stay.
     git(env.root, "worktree", "remove", "--force", str(env.worktree(2)))
     assert refill()[1]["result"] == "refused", "its session still runs"
     host.live = {}
@@ -429,7 +438,7 @@ def test_a_head_that_is_gone_but_not_given_up_still_refuses(
         forge.pulls[1] = [pull(state="CLOSED", checks=contexts(run(), total=200))]
     code, said = refill()
     assert (code, said["result"]) == (1, "refused")
-    assert ("hint" in said) == (why == "unknown") and env.ran() == []
+    assert "hint" not in said and env.ran() == []
 
 
 def test_another_orchestrators_leftover_is_left_alone(
