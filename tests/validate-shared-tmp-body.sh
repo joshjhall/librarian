@@ -9,6 +9,8 @@
 #   two hits in one file                        -> 1, both lines named
 #   worktree `.claude/tmp/…` body path          -> 0   (the control)
 #   a flag spelled inside a longer word         -> not a PUBLISH hit
+#   `grep -F /tmp/x f` (a search string)        -> 0; `gh … -F /tmp/x` -> 1
+#   `grep -F pat /tmp/x` (a file)               -> 1, as scratch, not publish
 #   -- fixed-name scratch rule (#1426) --
 #   every #1426 recipe, in fences and prose     -> 1, each line named
 #   /var/tmp, /dev/shm, $TMPDIR, ${TMPDIR:-/tmp} -> 1, each line named
@@ -274,6 +276,31 @@ test_flag_inside_word_passes() {
     assert_contains "$OUT" "FIXED-NAME SCRATCH" "its /tmp path still breaks the scratch rule"
 }
 
+test_grep_fixed_string_passes() {
+    run_case 'grep -F /tmp/x f
+command grep -nF "/tmp/x" f
+grep -q -F -- /tmp/x f
+gh pr view 5 | grep -F /tmp/x'
+    assert_equals "0" "$RC" "the string grep -F searches for is not a shared file (#1438)"
+    run_case 'gh issue comment 5 -F /tmp/x.md
+grep -F /tmp/x f && gh issue comment 5 -F /tmp/x.md
+gh issue comment 5 -F /tmp/x.md | grep -F /tmp/x'
+    assert_equals "1" "$RC" "a gh publish still fails, beside a grep -F or not"
+    assert_contains "$OUT" "3 shared /tmp body recipe(s)" "and every one is a publish"
+}
+
+test_grep_reading_shared_file_is_scratch() {
+    run_case 'grep -F pat /tmp/x
+grep -F /tmp/x /tmp/y
+grep -e pat -F /tmp/x
+grep -F "$(cat /tmp/x)" f
+grep -F pat f >/tmp/x
+sort -F /tmp/x'
+    assert_equals "1" "$RC" "a grep that touches a shared file still fails"
+    assert_contains "$OUT" "6 fixed-name /tmp scratch path(s)" "each line is a scratch hit"
+    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: no gh token"
+}
+
 test_marker_exempts() {
     run_case '`--body-file /tmp/x.md` <!-- lint-allow-shared-tmp-body: quoting the rejected form -->'
     assert_equals "0" "$RC" "a marked line is exempt"
@@ -535,6 +562,8 @@ run_test test_scratch_mktemp_template "mktemp template -> 0, plus fixed -> 1"
 run_test test_scratch_marker "lint-allow-shared-tmp -> 0, not for a publish"
 run_test test_both_rules_report "publish + scratch -> both reported"
 run_test test_flag_inside_word_passes "flag fused into a word -> not a publish"
+run_test test_grep_fixed_string_passes "grep -F /tmp/x f -> 0, gh -F /tmp/x -> 1"
+run_test test_grep_reading_shared_file_is_scratch "grep -F pat /tmp/x -> 1, as scratch"
 run_test test_marker_exempts "lint-allow-shared-tmp-body -> 0"
 run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
 run_test test_empty_root_fails "0 files -> 1"

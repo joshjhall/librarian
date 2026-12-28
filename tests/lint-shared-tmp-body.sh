@@ -13,11 +13,12 @@
 # spelling from coming back.
 #
 # WHAT IT MATCHES: a publish-from-file flag — `--body-file`, `--notes-file`, or
-# gh's short `-F` — followed by whitespace or `=`, an optional quote or
-# backtick, and a shared host scratch path: `/tmp/`, `/var/tmp/`, `/dev/shm/`,
-# or `$TMPDIR` / `${TMPDIR}`. ANY such path fires, not only a fixed name: every
-# host-scratch body path is shared. A worktree-relative path such as
-# `.claude/tmp/…` does not start with `/tmp/`, so it never matches.
+# gh's short `-F` after a `gh` token on the same line (#1438) — followed by
+# whitespace or `=`, an optional quote or backtick, and a shared host scratch
+# path: `/tmp/`, `/var/tmp/`, `/dev/shm/`, or `$TMPDIR` / `${TMPDIR}`. ANY such
+# path fires, not only a fixed name: every host-scratch body path is shared. A
+# worktree-relative path such as `.claude/tmp/…` does not start with `/tmp/`, so
+# it never matches.
 #
 # FIXED-NAME SCRATCH (#1426): any other mention of a NAMED path under those same
 # roots — `git diff --name-only … > /tmp/pre-review-files.txt`. Two golems share
@@ -25,14 +26,17 @@
 # name still fires: issue 5 exists in every repo on the host. What passes is a
 # bare `/tmp` with no name, a path that only CONTAINS /tmp/ (`.claude/tmp/…`,
 # `${ROOT}/tmp/…`), and a template a `mktemp` on the same line expands
-# (`mktemp /tmp/x.XXXXXX`), which is unique per call. Prose is scanned as well as fences: agents run inline recipes too.
+# (`mktemp /tmp/x.XXXXXX`), which is unique per call. So does the operand right
+# after `grep -F`: it is the string searched for, not a file. Prose is
+# scanned as well as fences: agents run inline recipes too.
 #
 # LIMITS, chosen. This reads text, it does not parse shell. Where a spelling is
 # ambiguous it fires, and the marker is the way out: a `**/tmp/x` glob looks the
 # same as a bold host path. Two rare spellings pass: `_`-emphasis around a path,
 # since a directory name may end in `_`, and the spaceless `<in>/tmp/out` pair.
-# A publish is recognized by its flag and value on ONE line; through any other
-# spelling (`--body "$(cat /tmp/x)"`, a `\` continuation) it fires as scratch.
+# A publish is recognized by its flag and value on ONE line, with `gh` on it too
+# for the short `-F`; through any other spelling (`--body "$(cat /tmp/x)"`, a `\`
+# continuation) it fires as scratch.
 #
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
 #
@@ -71,9 +75,10 @@ fi
 # A publish is a from-file flag whose VALUE holds a shared root, however the value
 # is spelled: `-F /tmp/x`, `-F/tmp/x`, `-F body=@/tmp/x`, `"${B:-/tmp/x}"`. The value
 # ends at a space or a shell operator, so `-F a.md > /tmp/out` is scratch.
-PUBLISH_FLAG="(--body-file|--notes-file|--field|-[[:alpha:]]*F)"
+# Short `-F` is also grep's, so it needs a `gh` token before it (#1438).
+PUBLISH_FLAG="((^|[^[:alnum:]_-])(--body-file|--notes-file|--field)|(^|[^[:alnum:]_-])gh[^[:alnum:]_-](.*[^[:alnum:]_-])?-[[:alpha:]]*F)"
 PUBLISH_ROOT="([^[:space:]<>|;&]*[^[:alnum:]_.}/~)[:space:]<>|;&])?((/var)?/tmp|/dev/shm)/|[^[:space:]<>|;&]*\\\$\\{?TMPDIR"
-PATTERN="(^|[^[:alnum:]_-])${PUBLISH_FLAG}[\"']?([[:space:]]+|=)?(${PUBLISH_ROOT})"
+PATTERN="${PUBLISH_FLAG}[\"']?([[:space:]]+|=)?(${PUBLISH_ROOT})"
 MARKER='lint-allow-shared-tmp-body:'
 
 # The left boundary is what tells host /tmp from a path that contains it. `:` is
@@ -96,6 +101,11 @@ CONTAINED_SED="s#(\"[^\"[:space:]]*[[:alnum:]_}]\"|'[^'[:space:]]*[[:alnum:]_}]'
 CONTAINED_SED="${CONTAINED_SED};s#\\*+[\"'\`]?((/var)?/tmp|/dev/shm)/[\"'\`]?\\*+([^[:alnum:]_./-]|[.]([[:space:]]|\$)|\$)#\\3#g"
 # The X run must END the path: `/tmp/XXX/fixed` is a fixed name, not a template.
 TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
+# `grep -F /tmp/x f` searches for a string and touches no shared file, so its
+# operand is dropped. Only flags that take no argument may come before it: in
+# `grep -e pat -F /tmp/x` the path IS a file. `<`, `>` and `$(` stay to be matched.
+GREP_FLAG="[[:space:]]+-[EGHILRTUZabchilnoqrsvwxyz]*"
+GREP_SED="s#(^|[^[:alnum:]_-])(grep(${GREP_FLAG})*${GREP_FLAG}F)[[:space:]]+(--[[:space:]]+)?[\"']?[^[:space:]\"'\`;|&<>()]+[\"']?#\\1\\2 #g"
 SCRATCH_MARKER='lint-allow-shared-tmp:'
 
 FILES=0
@@ -129,7 +139,7 @@ while IFS= read -r md; do
             *"$MARKER"*) continue ;;
         esac
         # Drop contained paths first: `--body-file "$ROOT"/tmp/x` is in-tree.
-        fixed="$(command printf '%s\n' "$hit" | command sed -E "$CONTAINED_SED")"
+        fixed="$(command printf '%s\n' "$hit" | command sed -E -e "$CONTAINED_SED" -e "$GREP_SED")"
         if has "$PATTERN" "$fixed"; then
             HITS="${HITS}    ${md#"$SCAN_ROOT"/}:${hit}
 "
