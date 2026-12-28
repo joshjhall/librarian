@@ -27,8 +27,8 @@
 # bare `/tmp` with no name, a path that only CONTAINS /tmp/ (`.claude/tmp/…`,
 # `${ROOT}/tmp/…`), and a template a `mktemp` on the same line expands
 # (`mktemp /tmp/x.XXXXXX`), which is unique per call. So does the string that
-# `grep -F` searches for, which is not a file. Prose is scanned as well as
-# fences: agents run inline recipes too.
+# `grep -F` searches for, which is not a file, if it has no space. Prose is
+# scanned as well as fences: agents run inline recipes too.
 #
 # LIMITS, chosen. This reads text, it does not parse shell. Where a spelling is
 # ambiguous it fires, and the marker is the way out: a `**/tmp/x` glob looks the
@@ -105,13 +105,15 @@ TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
 # so every other `-F` stays a publish: a missed spelling must fail, not pass. The
 # line starts at grep -n's `12:`. GREP_STRING_SED turns the string searched for
 # into `_`, and GREP_FLAG_SED then turns grep's `-F` into `-E`, so that a file
-# after it is scratch. The string may not start with `-` or hold a `$(`. With an
-# `-e` or `-f` anywhere, that operand is a file, so the string is left alone.
+# after it is scratch. The string may not start with `-` or hold a `$(`. It may
+# not hold a space either, quoted or not: a quote that really closes a gh title
+# then cannot take a later flag and its path with it. With an `-e` or `-f`
+# anywhere, that operand is a file, so the string is left alone.
 GREP_AT="(^[0-9]+:|[|;&(!\`])[[:space:]]*((if|while|until|then|do|command|!)[[:space:]]+)*grep"
 GREP_LETTERS="[EGHILRTUZabchilnoqrsvwxyz]"
 GREP_FLAGS="([[:space:]]+-${GREP_LETTERS}+)*"
 GREP_CHAR="[:space:]\"'\`;|&<>()"
-GREP_STRING="(\"[^-\"\$\`][^\"\$\`]*\"|'[^-'][^']*'|[^-\\\\${GREP_CHAR}][^${GREP_CHAR}]*)"
+GREP_STRING="(\"[^-\"\$\`[:space:]][^\"\$\`[:space:]]*\"|'[^-'[:space:]][^'[:space:]]*'|[^-\\\\${GREP_CHAR}][^${GREP_CHAR}]*)"
 GREP_STRING_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*F${GREP_LETTERS}*${GREP_FLAGS})[[:space:]]+(--[[:space:]]+)?${GREP_STRING}#\\1 _#g"
 GREP_FLAG_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*)F(${GREP_LETTERS}*([[:space:]]|\$))#\\1E\\6#g"
 GREP_PATTERN_OPT="[[:space:]\"'](-[[:alpha:]]*[ef]|--(f|reg))"

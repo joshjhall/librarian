@@ -289,7 +289,7 @@ command grep -nF "/tmp/x" f
 grep -q -F -- /tmp/x f
 grep -Fq /tmp/x f
 grep -F -q /tmp/x f
-grep -F '"'/tmp/x y'"' f
+grep -F '"'/tmp/x'"' f
 if ! grep -F /tmp/x f; then
 run `grep -F /tmp/x f` first
 gh pr view 5 | grep -F /tmp/x'
@@ -310,15 +310,29 @@ grep -Ff /tmp/x f
 grep -F -- -f /tmp/x
 grep -F - /tmp/x
 grep -F /tmp/x -e pat
+grep -F /tmp/x -f pats
+grep -F /tmp/x --file=pats
+grep -F /tmp/x --regexp=pat
 grep -F "$id" /tmp/x
 grep -F "$(cat /tmp/x)" f
 grep -F pat f >/tmp/x' before
     for before in '' 'gh pr view 5 | ' 'gh pr view 5; ' 'gh pr view 5 \&\& '; do
         run_case "$(command printf '%s\n' "$lines" | command sed "s/^/$before/")"
         assert_equals "1" "$RC" "a grep that touches a shared file fails [$before]"
-        assert_contains "$OUT" "11 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
+        assert_contains "$OUT" "14 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
         assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: -F is grep's [$before]"
     done
+}
+
+test_quoted_grep_does_not_hide_publish() {
+    run_case 'gh pr create --title "see | grep -F " -F /tmp/x.md --label "x"
+gh pr create --title '"'see | grep -F '"' -F /tmp/x.md --label '"'x'"'
+gh pr create -t '"'"'a; grep -F "'"'"' -F /tmp/x.md -b "y"
+gh pr create -t '"'"'a; grep -F "'"'"' -F /tmp/x.md -b " y"'
+    assert_equals "1" "$RC" "a title that ends in grep -F does not hide the publish"
+    assert_contains "$OUT" "4 shared /tmp body recipe(s)" "and every one is a publish"
+    run_case 'grep -F "a /tmp/x" f'
+    assert_equals "1" "$RC" "a searched string with a space fires: the marker is the way out"
 }
 
 test_unrecognized_short_f_is_publish() {
@@ -593,6 +607,7 @@ run_test test_both_rules_report "publish + scratch -> both reported"
 run_test test_flag_inside_word_passes "flag fused into a word -> not a publish"
 run_test test_grep_fixed_string_passes "grep -F /tmp/x f -> 0, gh -F /tmp/x -> 1"
 run_test test_grep_reading_shared_file_is_scratch "grep -F pat /tmp/x -> 1, as scratch"
+run_test test_quoted_grep_does_not_hide_publish "a title ending in grep -F beside gh -F -> 1, as a publish"
 run_test test_unrecognized_short_f_is_publish "-F of any other command -> 1, as a publish"
 run_test test_marker_exempts "lint-allow-shared-tmp-body -> 0"
 run_test test_marker_exempts_only_its_own_line "marked + unmarked -> 1, unmarked named"
