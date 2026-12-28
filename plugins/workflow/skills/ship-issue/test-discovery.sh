@@ -457,7 +457,7 @@ scan_missing_tests() {
     # which is strictly better evidence than any heuristic this scanner infers.
     has_declared_test "$file" && return
 
-    local basename dirname name_no_ext ext colo_ext
+    local basename dirname name_no_ext ext colo_ext py_stem
     basename=$(command basename "$file")
     dirname=$(command dirname "$file")
     name_no_ext="${basename%.*}"
@@ -466,11 +466,20 @@ scan_missing_tests() {
     # For known source extensions, check for test files (HIGH if missing)
     case "$ext" in
         py)
+            # A test module is named like an importable module, so `-` in the
+            # source's name becomes `_` in the test's: gitlab-batch.py is tested
+            # by test_gitlab_batch.py (#1452). Same stem rule as module_for() in
+            # tests/lint-python-unit-tests.sh. The literal name still counts.
+            py_stem="${name_no_ext//-/_}"
             for test_path in \
                 "${dirname}/test_${name_no_ext}.py" \
                 "${dirname}/tests/test_${name_no_ext}.py" \
                 "${dirname}/../tests/test_${name_no_ext}.py" \
-                "${dirname}/${name_no_ext}_test.py"; do
+                "${dirname}/${name_no_ext}_test.py" \
+                "${dirname}/test_${py_stem}.py" \
+                "${dirname}/tests/test_${py_stem}.py" \
+                "${dirname}/../tests/test_${py_stem}.py" \
+                "${dirname}/${py_stem}_test.py"; do
                 [ -f "$test_path" ] && return
             done
             # Repo-rooted tests/ tree (pytest / Django / SciPy convention):
@@ -478,7 +487,7 @@ scan_missing_tests() {
             # <root>/tests/.../test_<name>.py at any depth.
             if [ -n "$_PROJECT_ROOT" ] && [ -d "${_PROJECT_ROOT}/tests" ]; then
                 command find "${_PROJECT_ROOT}/tests" \
-                    -name "test_${name_no_ext}.py" \
+                    \( -name "test_${name_no_ext}.py" -o -name "test_${py_stem}.py" \) \
                     -print -quit 2>/dev/null | command grep -q . && return # lint-allow-pipe-grep-q: -quit already stops find at the first hit, so there is no writer left to SIGPIPE
                 # Repo-rooted SHELL test naming this source (#644). Every probe
                 # above is python-named, so in a repo that tests its python from

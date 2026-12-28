@@ -123,6 +123,8 @@ run_fragment_test test_missing_test_file_fires "missing-test-file detector fires
 run_fragment_test test_rust_cfg_all_test_is_an_inline_test "rust: cfg(all(test, ..)) counts as an inline test; any/not/feature do not (#1676)"
 run_fragment_test test_repo_rooted_js_test_detected "repo-rooted tests/ + cross-extension test suppresses missing-test-file (#555)"
 run_fragment_test test_repo_rooted_stem_forms_all_match "all 18 stem x suffix alternatives + every extension + reverse cross-extension match (#555)"
+run_fragment_test test_hyphenated_py_tool_finds_its_pytest_module "a hyphenated python tool is covered by tests/python/test_<stem>.py (#1452)"
+run_fragment_test test_hyphenated_py_tool_finds_a_colocated_test "a hyphenated python tool is covered by a colocated underscore-named test (#1452)"
 run_fragment_test test_repo_rooted_probe_rejects_foreign_extensions "the js/ts extension allowlist is a real filter — a same-stem .py does not match (#555)"
 run_fragment_test test_repo_rooted_probe_ignores_directories "a directory named like a test does not suppress missing-test-file (#555)"
 run_fragment_test test_colocated_js_test_still_detected "colocated <name>.test.js still suppresses missing-test-file (#555 regression)"

@@ -142,6 +142,43 @@ test_repo_rooted_stem_forms_all_match() {
         "reverse cross-extension: .ts source covered by a .js test"
 }
 
+# A pytest module is named like an importable module, so `-` in the tool's name is
+# `_` in the test's (#1452). The control is the same tree with a hyphenated tool
+# that has no module: it must still fire. So must one whose only near match
+# differs by more than the hyphens.
+test_hyphenated_py_tool_finds_its_pytest_module() {
+    local sb rows
+    new_git_sandbox sb
+    command mkdir -p "$sb/tools" "$sb/tests/python"
+    command printf '%s\n' "x = 1" | command tee "$sb/tools/git-batch-run.py" \
+        "$sb/tools/lone-tool.py" "$sb/tools/git-batch.py" >/dev/null
+    command printf '%s\n' "def test_it():" "    pass" >"$sb/tests/python/test_git_batch_run.py"
+    command printf '%s\n' "$sb/tools/git-batch-run.py" "$sb/tools/lone-tool.py" \
+        "$sb/tools/git-batch.py" >"$sb/files.txt"
+
+    run_gate_in "$sb" "$sb/files.txt"
+
+    rows="$(category_rows "$GATE_OUT" "missing-test-file" || true)"
+    assert_not_contains "$rows" "git-batch-run.py" \
+        "tests/python/test_git_batch_run.py covers git-batch-run.py"
+    assert_contains "$rows" "lone-tool.py" "a hyphenated tool with no module still fires"
+    assert_contains "$rows" "git-batch.py" "another tool's longer module name does not count"
+}
+
+# The same rule for a test beside the source, outside any tests/ tree.
+test_hyphenated_py_tool_finds_a_colocated_test() {
+    local d rows name
+    for name in test_my_tool.py my_tool_test.py tests/test_my_tool.py; do
+        d="$(command mktemp -d "$WORKDIR/colo.XXXXXX")"
+        command mkdir -p "$d/tests"
+        command printf '%s\n' "x = 1" >"$d/my-tool.py"
+        command printf '%s\n' "def test_it():" "    pass" >"$d/$name"
+        run_gate "$(make_list "$d" my-tool.py)"
+        rows="$(category_rows "$GATE_OUT" "missing-test-file" || true)"
+        assert_output_empty "$rows" "$name covers my-tool.py"
+    done
+}
+
 # The extension allowlist must be a REAL filter, not documented intent. A test
 # file with a correct stem but an out-of-family extension (.py) must NOT satisfy
 # the probe — otherwise `find`'s matching could be succeeding for some reason
