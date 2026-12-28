@@ -8,8 +8,9 @@
 #
 # Two checks:
 #   1. A source scan: every launch passes `-I` as its first argument. It reads
-#      *.sh, the shell fences in *.md, and `sys.executable` or a literal
-#      "python3" in an argument list in *.py.
+#      *.sh, the shell fences in *.md, and in *.py every `sys.executable` and
+#      each "python3" in an argument list or assigned to a name. Python that
+#      starts it through a shell string or an aliased import is not seen.
 #   2. A behavioral run: each `exec python3` shim, started with a planted
 #      sitecustomize.py, does not run it. The same shim with `-I` removed must
 #      run it on the way to its .py file, or the case proves nothing.
@@ -94,12 +95,17 @@ scan_file() {
     kind == "py" {
         if (want) {
             want = 0
-            report($0 ~ /^[ \t]*"-I"/ ? "ok" : "bad")
+            report($0 ~ /^[ \t]*["\047]-I["\047]/ ? "ok" : "bad")
         }
-        if (match($0, /(sys[.]executable|["\047]python3["\047])[ \t]*,/)) {
-            rest = substr($0, RSTART + RLENGTH)
-            if (rest ~ /^[ \t]*$/) want = 1
-            else report(rest ~ /^[ \t]*"-I"/ ? "ok" : "bad")
+        # Any use of sys.executable starts a launch or hides one in a name, and so
+        # does a "python3" that opens a list, precedes a comma or is assigned.
+        text = $0
+        while (match(text, /sys[.]executable|(\[|[^=!<>]=)[ \t]*["\047]python3["\047]|["\047]python3["\047][ \t]*,/)) {
+            token = substr(text, RSTART, RLENGTH)
+            text = substr(text, RSTART + RLENGTH)
+            if (token ~ /,$/) text = "," text
+            if (text ~ /^[ \t]*,[ \t]*(#.*)?$/) want = 1
+            else report(text ~ /^[ \t]*,[ \t]*["\047]-I["\047]/ ? "ok" : "bad")
         }
         next
     }
@@ -173,6 +179,17 @@ exec python3 "$x"
     sys.executable,
     engine,
 ]')" "flagged: a list split over lines"
+    while IFS= read -r text; do
+        assert_contains "$(verdict py "$text")" "bad" "flagged: $text"
+    done <<'EOF'
+cmd = [sys.executable] + args
+cmd = [sys.executable, *args]
+py = sys.executable
+run(sys.executable)
+cmd = ["python3"] + args
+py = "python3"
+good = [sys.executable, "-I", a]; run([sys.executable, a])
+EOF
     # One good launch must not hide a bad one on the same line.
     assert_contains "$(verdict sh 'python3 -I -c x && exec python3 "$y"')" "bad" "the second launch is read"
 }
@@ -199,6 +216,9 @@ EOF
 python3 "$x"
 ```')" "prose and other fences are not scanned"
     assert_equals "ok" "$(verdict py 'cmd = [sys.executable, "-I", engine]')" "sys.executable with -I"
+    assert_equals "ok" "$(verdict py "cmd = ['python3', '-I', engine]")" "single quotes"
+    assert_equals "" "$(verdict py 'if shutil.which("python3") or name == "python3":')" \
+        "a lookup or a comparison"
     assert_equals "ok" "$(verdict py 'cmd = [
     sys.executable,
     "-I",
