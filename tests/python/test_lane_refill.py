@@ -402,6 +402,8 @@ def test_a_leftover_golem_with_unmerged_work_refuses(
         [],
         [pull(state="CLOSED")],
         [pull(state="CLOSED", checks=[run(conclusion="FAILURE")])],
+        # More checks than one page shows, so `check` cannot tell.
+        [pull(state="CLOSED", checks=contexts(run(), total=200))],
     ],
 )
 def test_a_golem_whose_issue_closed_without_a_merge_does_not_block_the_lane(
@@ -434,8 +436,7 @@ def test_a_head_that_is_gone_but_not_given_up_still_refuses(
     if why == "issue open":
         host.fail["check-closed"] = Done(1, "closed=none\nopen=1\n")
     if why == "unknown":
-        # The issue is closed, but the PR has more checks than one page shows.
-        forge.pulls[1] = [pull(state="CLOSED", checks=contexts(run(), total=200))]
+        host.fail["check-closed"] = Done(3, "", "no gh")
     code, said = refill()
     assert (code, said["result"]) == (1, "refused")
     assert "hint" not in said and env.ran() == []
@@ -455,6 +456,29 @@ def test_a_dry_run_names_a_leftover_and_changes_nothing(env, leftover, capsys, r
     code, said = refill(dry_run=True)
     assert (code, said["next"], said["leftover"]) == (0, "2", "yes")
     assert "level" not in said and env.ran() == []
+
+
+def test_a_stop_after_a_leftover_was_passed_does_not_deny_the_move(
+    env, host, forge, leftover, capsys, refill
+):
+    capsys.readouterr()
+    forge.pulls[2] = []
+    git(env.root, "worktree", "remove", "--force", str(env.worktree(2)))
+    # A directory is enough for the lane to move to #2, and it goes before `check`.
+    env.worktree(2).mkdir()
+    host.live = {}
+    host.fail["golem-launch.sh"] = Done(1, "", "no tmux")
+    moved = env.answers["tracks.sh"]
+
+    def tracks(*args):
+        if "advance" in args:
+            env.worktree(2).rmdir()
+        return moved(*args)
+
+    env.answers["tracks.sh"] = tracks
+    code, said = refill()
+    assert (code, said["result"], said["moved_to"]) == (5, "stopped", "2")
+    assert said["hint"].startswith("the lane is not at #3 yet")
 
 
 def test_a_leftover_that_cannot_become_the_head_is_a_stop(

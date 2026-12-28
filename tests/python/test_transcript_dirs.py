@@ -193,6 +193,23 @@ def test_liveness_still_asks_the_registry_when_there_is_no_name(copied, no_name)
     assert (done.returncode, done.stdout) == (0, "background\n")
 
 
+@pytest.mark.parametrize("script", ["golem-token-scrape.sh", "context-budget.sh"])
+def test_the_other_readers_stop_when_there_is_no_name(monkeypatch, no_name, script):
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    args = ["check"] if script == "context-budget.sh" else []
+    done = subprocess.run(
+        [str(REPO_ROOT / SCRIPTS / script), *args, str(no_name)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode == 3:
+        pytest.skip("jq is not installed")
+    assert (done.returncode, done.stdout) == (2, "")
+    assert done.stderr.startswith("transcript-dir: cannot name")
+    assert len(done.stderr.splitlines()) == 1, "it did not go on to look anywhere"
+
+
 @pytest.mark.parametrize("has_index", [True, False])
 def test_recent_activity_still_reads_the_git_index_when_there_is_no_name(
     no_name, has_index

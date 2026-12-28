@@ -268,8 +268,8 @@ def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
         left = verdict.facts.get("worktree"), verdict.facts.get("session")
         gone = left == ("absent", "none")
         given_up = _closed_unmerged(verdict)
-        if verdict.code != 0 and not (given_up and gone and not verdict.unknown):
-            if given_up and not gone:
+        if verdict.code != 0 and not (given_up and gone):
+            if given_up:
                 hint = "its issue closed without a merged PR; ask the operator, and"
                 hint += " once its worktree and session are gone, run this again"
                 _say(hint=hint)
@@ -293,7 +293,7 @@ def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
         notes = carry_out(env, want, move)
     except Stopped as exc:
         _say(result="stopped", step=exc.step, **facts, reason=one_line(str(exc)))
-        _say(hint="the lane was not moved; run the same command again")
+        _say(hint=f"the lane is not at #{move.next} yet; run the same command again")
         return STOPPED
     if move.leftover:
         # Each round moves the lane on by one, so this ends.

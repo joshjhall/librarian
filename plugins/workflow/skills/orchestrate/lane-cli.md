@@ -21,7 +21,7 @@ steps by hand (§ GitLab).
 | 2 | Usage |
 | 3 | Unknown: a lookup failed. Nothing was changed. **Never read it as safe** |
 | 4 | Another orchestrator owns the golem. Nothing was changed |
-| 5 | `refill` stopped part way. The lane was not moved |
+| 5 | `refill` stopped part way. The lane is not at `next=` yet |
 
 ## `check`
 

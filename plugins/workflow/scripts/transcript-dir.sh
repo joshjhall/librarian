@@ -11,6 +11,8 @@
 #     gives one `-` and an emoji two;
 #   - a name of more than 200 characters is cut to 200, and `-` and a hash of the
 #     whole path follow.
+# It does not start in a directory whose name is not valid UTF-8, so there is no
+# folder to name for one, and the two versions may differ there.
 
 # transcript_projects_dir — the folder that holds one folder per project.
 # CLAUDE_PROJECTS_DIR names it directly; CLAUDE_CONFIG_DIR is Claude Code's own.
