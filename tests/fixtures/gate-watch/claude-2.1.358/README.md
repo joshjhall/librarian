@@ -16,6 +16,7 @@ conclusions before (#986).
 | `form-*` | Two or more questions, including the review screen |
 | `*-narrow*` | The same at 40 to 50 columns: hints dropped, footer or bar wrapped, header clipped |
 | `*-wide-clipped` | 120 columns, 14 rows: options clipped, header kept |
+| `*-agent-running` | A background agent is running: its roster is not painted under a modal |
 | `permission-*`, `plan-gate` | The other human gates |
 | `idle*`, `working`, `unknown-command`, `api-error-*` | Panes with no gate |
 | `background-shell`, `own-work-*` | Waiting on its own shell, monitor, workflow or agent |

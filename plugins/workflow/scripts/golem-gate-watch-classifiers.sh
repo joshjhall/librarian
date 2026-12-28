@@ -81,10 +81,11 @@ pane_is_gate() {
         "$GREP" -qE "$WEBFETCH_RE" <<<"$("$TAIL" -n "$pane_error_lines" <<<"$1")"
 }
 
-# _pane_ask_header <text> — print the lowest 2.1.358 question header, or return 1.
+# _pane_ask_header <text> — print the live 2.1.358 question header, or return 1.
 # The header is the line DIRECTLY under the full-width rule that opens the modal, in
 # every capture. Position is what identifies it: a question or an option that reads
-# "Ask · x" has no rule above it.
+# "Ask · x" has no rule above it. Only the LOWEST rule counts, since that one opens
+# the live modal: a header quoted higher up cannot relabel a permission prompt.
 _pane_ask_header() {
     local line prev="" header=""
     while IFS= read -r line; do
@@ -92,6 +93,7 @@ _pane_ask_header() {
             "────"*)
                 case "$line" in
                     "  Ask · "?* | "  Ask  "?*) header="$line" ;;
+                    *) header="" ;;
                 esac
                 ;;
         esac
@@ -145,8 +147,8 @@ _pane_footer_line() {
 #        `enter to confirm`; a narrow pane drops the leading hints, then wraps.
 #
 # THE NEW FORM MUST BE THE PANE'S LAST LINE. The new modal replaces the input box
-# and nothing is painted under it: no mode footer, status line or shell count
-# (each captured). Everywhere else the input box and the mode footer sit below the
+# and nothing is painted under it: no mode footer, status line, shell
+# count or agent roster (each captured). Everywhere else the input box and the mode footer sit below the
 # work output, so a golem that cats this file or a captured fixture cannot match,
 # even with a byte-exact footer line on screen.
 #
@@ -387,13 +389,17 @@ ASK_CLIPPED_RE='^[[:space:]]*↑ [0-9]+ more lines?$'
 # it cannot invent a match, and every text-only caller keeps working unchanged.
 pane_is_multi_question_form() {
     local pane="$1" sess="${2:-}" footer window wide style header
-    # Guard 1 (footer-anchored): an active run-spinner means the golem is working.
-    footer="$("$TAIL" -n "$pane_footer_lines" <<<"$pane")"
-    case "$footer" in
-        *"esc to interrupt"*) return 1 ;;
-    esac
-    # Guard 2 (footer-anchored): it must be a selection modal.
+    # Guard 1 (footer-anchored): it must be a selection modal.
     style="$(pane_select_footer "$pane")" || return 1
+    footer="$("$TAIL" -n "$pane_footer_lines" <<<"$pane")"
+    # Guard 2 (footer-anchored): an active run-spinner means the golem is working.
+    # OLD rendering only. The new footer ends the pane, so no spinner can be live
+    # below it, and the phrase could only be the question's own text.
+    if [ "$style" = "old" ]; then
+        case "$footer" in
+            *"esc to interrupt"*) return 1 ;;
+        esac
+    fi
     if [ "$style" = "new" ]; then
         case "$(_pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE")" in
             *"←/→ to switch"*) return 0 ;;
@@ -489,7 +495,7 @@ OWN_WORK_RE="${OWN_WORK_RE}|(▰|▱){3,}[[:space:]]+[0-9]+/[0-9]+"
 # A background agent's roster row, `◯ general-purpose  <task>  17s · ↓ 32.6k tok`.
 # On 2.1.358 the roster sits BELOW the mode footer and pushes the `Waiting for …`
 # line out of the footer window. It is removed when the agents finish (#1792).
-OWN_WORK_RE="${OWN_WORK_RE}|^[[:space:]]*◯[[:space:]].*[[:space:]][0-9]+[hms]([[:space:]]+·|[[:space:]]*$)"
+OWN_WORK_RE="${OWN_WORK_RE}|^[[:space:]]*◯[[:space:]].*[[:space:]][0-9]+[hms][[:space:]]+·"
 pane_pending_own_work() {
     local footer
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"

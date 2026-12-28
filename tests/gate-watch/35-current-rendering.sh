@@ -29,6 +29,7 @@ form-narrow-wrapped-bar form
 form-narrow-header-clipped form
 form-narrow-write-in form
 form-wide-clipped form
+form-agent-running form
 plan-gate plan
 permission-bash gate
 permission-edit gate
@@ -37,6 +38,7 @@ permission-create gate
 permission-overwrite gate
 permission-webfetch gate
 permission-webfetch-narrow gate
+permission-webfetch-agent-running gate
 idle idle
 working none
 background-shell none
@@ -155,19 +157,25 @@ test_current_rendering_modal_text() {
     form="$(command cat "$_CR_DIR/form-initial.txt")"
     assert_contains "$single$form" "$q" "the captures hold the question being reworded"
     for phrase in 'Do you want to allow Claude to fetch this?' 'Do you want to proceed?' \
-        'Would you like to proceed?' 'Ready to code?'; do
+        'Would you like to proceed?' 'Ready to code?' 'Show the esc to interrupt hint?'; do
         # The window is widened so the phrase is certainly inside it.
         assert_equals "fork" "$(GOLEM_PANE_FOOTER_LINES=30 _cr_class "${single/"$q"/$phrase}")" \
             "a question worded '$phrase' stays an escalation"
         assert_equals "form" "$(GOLEM_PANE_FOOTER_LINES=30 _cr_class "${form/"$q"/$phrase}")" \
             "a form question worded '$phrase' stays a form"
     done
+    # No header, no clip marker: only the indent tells this text from the prompt.
+    assert_equals "fork" "$(_cr_class '  Do you want to allow Claude to fetch this?'$'\n'"$foot")" \
+        "the WebFetch phrase at another indent is not the permission prompt"
+    # A header quoted in the work output above a real permission prompt.
+    assert_equals "gate" "$(_cr_class "$_CR_RULE"$'\n''  Ask · Layout'$'\n'"$(command cat "$_CR_DIR/permission-webfetch.txt")")" \
+        "a question header higher up does not relabel a WebFetch prompt"
     pane="$_CR_RULE"$'\n''  Ask  Layout   Shell   Submit'$'\n\n''  Ask · me later or now?'$'\n''  ❯ 1. One'$'\n'"$foot"
     assert_equals "form" "$(_cr_class "$pane")" \
         "a question that reads like a single-question header does not hide the tab bar"
     # Header clipped off a narrow pane: the phrase is then all that is left to read.
     for phrase in 'Do you want to allow Claude to fetch this?' 'Do you want to proceed?' \
-        'Would you like to proceed?' 'Ready to code?'; do
+        'Would you like to proceed?' 'Ready to code?' 'Show the esc to interrupt hint?'; do
         pane="  $phrase"$'\n''  ❯ 1. One'$'\n'' ↑ 4 more lines'$'\n'"$foot"
         assert_equals "form" "$(_cr_class "$pane")" "with the header clipped, '$phrase' stays a form"
     done
@@ -207,4 +215,7 @@ idle-after-agents idle
 api-error-401 died
 api-error-529 died
 TABLE
+    # A circle in prose is not an agent's roster row: a real idle must stay idle.
+    assert_equals "idle" "$(_cr_class "  ◯ three items left · see above"$'\n'"$(command tail -n 5 "$_CR_DIR/idle.txt")")" \
+        "a circle without a duration does not hide an idle pane"
 }
