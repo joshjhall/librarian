@@ -431,8 +431,13 @@ def cmd_bash_shape(root: pathlib.Path, tz: datetime.tzinfo, window: Window) -> i
             for block in turn["blocks"]
             if block.get("type") == "tool_result" and block.get("tool_use_id")
         }
+        counted: set[str] = set()  # session files can repeat a call
         for turn in turns:
             for call_id, command in _bash_calls(turn):
+                if call_id in counted:
+                    continue
+                if call_id:
+                    counted.add(call_id)
                 model = _model_of(turn)
                 worktrees[model].add(project)
                 entry = per_key[(model, classify_shape(command))]

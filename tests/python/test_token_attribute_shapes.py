@@ -102,6 +102,13 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("ruff check .", "tests-and-lint"),
         ("bash /opt/p/skills/ship-issue/pre-review-gates.sh f n", "scans"),
         ("plugins/p/skills/check-x/patterns.sh f", "scans"),
+        ("plugins/p/skills/check-x/patterns.py f", "scans"),
+        ("bash p/plan-lens.sh a.md", "scans"),
+        ("python3 p/split-verify.py a b", "scans"),
+        ("node tests/validate-x.mjs", "tests-and-lint"),
+        ("python3 tests/check-x.py", "tests-and-lint"),
+        ("uvx ruff check .", "tests-and-lint"),
+        ("npx dprint check", "tests-and-lint"),
         ("just --list", "other"),
         ("python3 -c 'print(1)'", "other"),
         ("uv pip list", "other"),
@@ -242,6 +249,14 @@ def test_counts_only_what_came_before_the_pull_request(tmp_path, report):
         "3000",
         "75.0",
     )
+
+
+def test_a_call_repeated_in_another_session_counts_once(tmp_path, report):
+    repeated = call("a", "git diff", 4000, 1)
+    write_session(tmp_path, repeated, "a", WORKTREE)
+    write_session(tmp_path, repeated + pr(2), "b", WORKTREE)
+    row = report()[MODEL, "git-diff"]
+    assert (row["calls"], row["result_tokens"]) == ("1", "1000")
 
 
 def test_a_turn_with_no_timestamp_is_left_out(tmp_path, report):
