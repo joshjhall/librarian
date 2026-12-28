@@ -178,6 +178,8 @@ def unquoted(line: str, fix: str) -> str:
         mark, text = m.group(0)[0], m.group(0)[1:-1]
         if not re.search("[;&|()]", text):
             return m.group(0)
+        if mark == '"':  # the inner shell reads each escaped quote as a plain one
+            text = text.replace('\\"', '"')
         if not any(re.search(fix, part) for part in commands(text, fix)):
             return "x"
         return mark + unquoted(text, fix) + mark

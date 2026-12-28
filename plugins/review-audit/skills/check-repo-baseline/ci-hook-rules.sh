@@ -166,8 +166,10 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
                 text = substr(line, RSTART + 1, size - 2)
                 done = done substr(line, 1, RSTART - 1)
                 line = substr(line, RSTART + size)
-                if (text !~ /[;&|()]/) done = done mark text mark
-                else if (rewrites(text, rx, 1)) done = done mark unquoted(text, rx) mark
+                if (text !~ /[;&|()]/) { done = done mark text mark; continue }
+                # The inner shell reads each escaped quote as a plain one.
+                if (mark == "\"") gsub(/\\"/, "\"", text)
+                if (rewrites(text, rx, 1)) done = done mark unquoted(text, rx) mark
                 else done = done "x"
             }
             return done line

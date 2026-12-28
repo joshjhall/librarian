@@ -348,6 +348,15 @@ fixture scope-quoted-argument-in-a-quoted-command ""
 hook taplo '/stage_fixed/d'
 hook taplo "s/^      run: .*/      run: sh -c 'set -e; taplo fmt -o \"a b|c\" --check {staged_files}'/"
 
+# In a double-quoted command the inner quotes are escaped.
+fixture scope-escaped-argument-in-a-quoted-command ""
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: .*/      run: sh -c "set -e; taplo fmt -o \\"a b|c\\" --check {staged_files}"/'
+
+fixture scope-rewrite-beside-an-escaped-argument "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo 's/^      run: .*/      run: sh -c "set -e; taplo fmt -o \\"a b|c\\" {staged_files}"/'
+
 # A --check on the command next to it does not excuse the rewrite, on either side.
 fixture scope-check-after-a-quoted-argument "$SCOPE"
 hook taplo '/stage_fixed/d'
