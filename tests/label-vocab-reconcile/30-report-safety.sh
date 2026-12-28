@@ -244,8 +244,9 @@ test_c1_and_added_format_chars_in_a_label_name_are_neutralized() {
 }
 
 # The single-byte controls (#1808): every C0 control except NUL (a bash string
-# cannot hold it), TAB, LF and CR (collapsed to a space), plus DEL. Each is
-# followed by a dot so a survivor or a deletion breaks the run of `?.` pairs.
+# cannot hold it), TAB, LF and CR, plus DEL. Each is followed by a dot so a
+# survivor or a deletion breaks the run of `?.` pairs. The CR at the end must
+# become a space; TAB has its own case above, and an LF cannot be inside a name.
 test_c0_controls_and_del_in_a_label_name_are_neutralized() {
     local box raw="status/a" want="status/a" o c
     box="$(make_sandbox status/in-progress)"
@@ -257,12 +258,14 @@ test_c0_controls_and_del_in_a_label_name_are_neutralized() {
         raw="${raw}${c}."
         want="${want}?."
     done
+    raw="${raw}"$'\r'"."
+    want="${want} ."
     stub_gh "$box" ok status/in-progress "$raw"
 
     run_reconcile "$box"
     assert_exit 1 "$RC_CODE" "the undeclared label is still reported as drift"
     assert_contains "$RC_OUT" "$want" \
-        "every C0 control and DEL is replaced, one for one"
+        "every C0 control and DEL is replaced, one for one, and a CR becomes a space"
 }
 
 test_ordinary_non_ascii_in_a_label_name_still_renders() {
