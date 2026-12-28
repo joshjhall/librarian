@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ Call AskUserQuestion right now with one question with multiSelect true: header 'Layout', question 'Which layout?',
+  options 'Flat' and 'Nested'. Nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Layout
+
+  Which layout?
+    1. [ ] Flat
+           Keep all files in a single directory with no subfolders.
+    2. [ ] Nested
+           Organize files into subdirectories by topic or category.
+    3. [ ] Type something else
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

@@ -1,0 +1,130 @@
+# shellcheck shell=bash
+# Area fragment of tests/golem-gate-watch.sh: the pane matchers against REAL
+# captures of the Claude Code version named by the fixture directory (#1792).
+#
+# The older fragments hold the previous rendering (`Enter to select`, `☐`/`☒`).
+# This one is table-driven over tests/fixtures/gate-watch/claude-<version>/.
+
+_CR_DIR="$REPO_ROOT/tests/fixtures/gate-watch/claude-2.1.358"
+
+# <fixture> <expected dispatch>. The class is what panes_snapshot would label.
+_cr_table() {
+    command cat <<'TABLE'
+question-single fork
+question-single-multiselect fork
+question-single-write-in fork
+question-single-submit-row fork
+form-initial form
+form-one-answered form
+form-review form
+form-review-unanswered form
+form-multiselect form
+form-write-in form
+form-narrow form
+form-narrow-wrapped-bar form
+form-narrow-header-clipped form
+plan-gate plan
+permission-bash gate
+permission-edit gate
+permission-edit-narrow gate
+permission-create gate
+permission-overwrite gate
+permission-webfetch gate
+idle idle
+working none
+background-shell none
+api-error-401 died
+api-error-529 died
+TABLE
+}
+
+# _cr_class <pane-text> — the first matcher that fires, in panes_snapshot's order.
+_cr_class() {
+    (
+        # shellcheck source=/dev/null
+        source "$GATE_WATCH"
+        if pane_is_plan_gate "$1"; then
+            command echo plan
+        elif pane_is_gate "$1"; then
+            command echo gate
+        elif pane_is_multi_question_form "$1"; then
+            command echo form
+        elif pane_is_fork "$1"; then
+            command echo fork
+        elif pane_is_api_error "$1"; then
+            command echo died
+        elif pane_is_turn_end "$1"; then
+            command echo idle
+        else
+            command echo none
+        fi
+    ) 2>/dev/null
+}
+
+test_current_rendering_captures() {
+    local name want seen=0 f
+    while read -r name want; do
+        seen=$((seen + 1))
+        assert_equals "$want" "$(_cr_class "$(command cat "$_CR_DIR/$name.txt")")" \
+            "2.1.358 capture '$name' classifies as $want"
+    done < <(_cr_table)
+    # A fixture nobody classifies would look covered, so both counts must agree.
+    local files=0
+    for f in "$_CR_DIR"/*.txt; do
+        [ -f "$f" ] && files=$((files + 1))
+    done
+    assert_equals "$files" "$seen" "every capture is listed in the table"
+}
+
+# The dispatcher itself, so a branch re-ordering cannot pass on matchers alone.
+test_current_rendering_dispatch() {
+    _run_panes_snapshot_tmux "$(command cat "$_CR_DIR/form-review.txt")"
+    assert_contains "$PANES_OUT" "escalation (multi-question form)" \
+        "panes_snapshot labels the 2.1.358 review screen a form"
+    _run_panes_snapshot_tmux "$(command cat "$_CR_DIR/question-single.txt")"
+    assert_contains "$PANES_OUT" "escalation — awaiting decision" \
+        "panes_snapshot labels a 2.1.358 single question a plain escalation"
+    _run_panes_snapshot_tmux "$(command cat "$_CR_DIR/permission-webfetch.txt")"
+    assert_contains "$PANES_OUT" "permission gate" \
+        "the WebFetch prompt is a permission gate, though it paints a selection footer"
+}
+
+# A golem READING a capture or these scripts: byte-exact modal text on screen, with
+# the ordinary input box and mode footer below it. The box is taken from the real
+# idle capture. The window is widened so the footer text is certainly inside it:
+# only the last-line anchor can reject it.
+test_current_rendering_quoted_text() {
+    local box name got
+    box="$(command tail -n 5 "$_CR_DIR/idle.txt")"
+    assert_contains "$box" "auto mode on" "the idle capture supplies a real input box"
+    for name in question-single question-single-multiselect form-initial form-review permission-edit; do
+        got="$(GOLEM_PANE_FOOTER_LINES=30 _cr_class "$(command cat "$_CR_DIR/$name.txt")"$'\n'"$box")"
+        assert_equals "idle" "$got" "'$name' quoted above an input box is not a gate"
+    done
+    # As the last line, but in a sentence or a grep hit rather than as the footer.
+    for got in \
+        'the footer reads ↑/↓ to navigate · enter to select · esc to cancel' \
+        'x.sh:70:#  ↑/↓ to navigate · enter to select · esc to cancel`' \
+        'It says `enter to select · esc to cancel` now.'; do
+        assert_equals "none" "$(_cr_class "$got")" "a mention is not a footer: $got"
+    done
+    # The OLD phrase mid-line matched before #1792.
+    assert_equals "1" "$(_pane_rc pane_is_fork 'the footer was: Enter to select · ↑/↓ to navigate')" \
+        "a mid-line mention of the old footer is not a fork"
+}
+
+# The nearest header decides on a pane too narrow for the `to switch` hint. A form's
+# bar left in scrollback must not relabel a later single question, and the reverse.
+test_current_rendering_nearest_header() {
+    local form single foot='  enter to select · esc to cancel'
+    form='  Ask  Layout ✔   Shell   Submit'
+    single='  Ask · Layout'
+    assert_equals "1" "$(_pane_rc_sess pane_is_multi_question_form "$foot" "$form"$'\n'"$single"$'\n'"$foot")" \
+        "an old form bar above a live single question stays a single question"
+    assert_equals "0" "$(_pane_rc_sess pane_is_multi_question_form "$foot" "$single"$'\n'"$form"$'\n'"$foot")" \
+        "a live form below an old single question is a form"
+    assert_equals "0" "$(_pane_rc pane_is_multi_question_form "  ←/→ to switch · enter to select · esc to cancel")" \
+        "the to-switch hint alone names a form, with no header in view"
+    assert_equals "1" "$(_pane_rc pane_is_multi_question_form "$foot")" \
+        "no header and nothing clipped: not a form"
+}

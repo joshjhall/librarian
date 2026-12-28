@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ Call AskUserQuestion right now with one question, multiSelect true: header 'Targets', question 'Which targets?',
+  options 'Linux' and 'macOS'. Nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Targets
+
+  Which targets?
+  ❯ 1. [ ] Linux
+           Target the Linux platform.
+    2. [ ] macOS
+           Target the macOS platform.
+    3. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

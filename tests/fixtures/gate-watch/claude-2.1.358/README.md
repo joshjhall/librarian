@@ -1,0 +1,19 @@
+# Pane captures: Claude Code 2.1.358
+
+Each `.txt` is the unedited output of `tmux capture-pane -p` against a real
+Claude Code **2.1.358** session (Linux, tmux 3.5a, captured 2026-12-28,
+issue #1792). The sessions ran in a scratch directory with simple prompts. The two
+`api-error-*` screens came from a local stub server that returned that status.
+
+`tests/gate-watch/35-current-rendering.sh` classifies every file here and fails
+if one is not listed there. To cover a later version, add a sibling directory
+named after it. Do not edit these files: hand-written panes have led to wrong
+conclusions before (#986).
+
+| Files | Screen |
+| --- | --- |
+| `question-single*` | One question: first row, multi-select, write-in row, Submit row |
+| `form-*` | Two or more questions, including the review screen |
+| `form-narrow*` | The same at 40 and 50 columns: hints dropped, bar wrapped, header clipped |
+| `permission-*`, `plan-gate` | The other human gates |
+| `idle`, `working`, `background-shell`, `api-error-*` | Panes with no gate |

@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ Call AskUserQuestion right now, one call with two questions: headers 'Layout'
+  and 'Shell', questions 'Which layout?' and 'Which shell?', two options each.
+  Nothing else.
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+  Ask  Layout   Shell   Submit
+
+  Which layout?
+    1. Option A
+       First layout choice
+    2. Option B
+       Second layout choice
+  ❯ 3. Type something else
+
+  enter to submit · ctrl+g to edit in VS Code · esc to cancel

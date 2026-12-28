@@ -396,12 +396,13 @@ the silent miss it replaces was not.
   plan-approval prompt) on live `golem-*` sessions. It is the better catcher of
   **plan-gate** prompts (which the feed under-classifies): the prompt overlay
   renders over the alt-screen and is reliably scrapeable. It also catches an
-  **`AskUserQuestion` escalation fork** by its `Enter to select` footer (as a
-  last-resort match, after plan-gate and generic-gate), labelled
+  **`AskUserQuestion` escalation fork** by its selection footer:
+  `… enter to select · esc to cancel` on Claude Code 2.1.358, `Enter to select …`
+  before (as a last-resort match, after plan-gate and generic-gate), labelled
   *"escalation — …"* like the feed's escalation lines (#257). Immediately
   **before** that fork match it separates a **multi-question form** (#467) — a
-  strictly more specific fork, since it paints the same footer *plus* a tabbed
-  `☐`/`☒` widget — and labels it *"escalation (multi-question form) —
+  strictly more specific fork, since it adds a tab bar (`Ask  A ✔   B   Submit`,
+  or `☐`/`☒` tabs before) — and labels it *"escalation (multi-question form) —
   forward-order only, never a digit"*, because that gate class needs a
   different broker (§ *A multi-question form is brokered differently*) and the
   ordinary fork label would send the operator to one that mis-resolves it.

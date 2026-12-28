@@ -1,0 +1,40 @@
+  options whose descriptions are each about 45
+  words long. Nothing else.
+
+──────────────────────────────────────────────────
+  Ask  File name   Unknown keys   Precedence
+   Migration   Submit
+
+  File name:     Not answered
+  Unknown keys:  Not answered
+  Precedence:    Not answered
+  Migration:     Not answered
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  enter to select · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

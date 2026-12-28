@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ Call AskUserQuestion right now, one single call with exactly two questions. First: header 'File name', question
+  'Which file name should the config use?', options 'librarian.toml' and 'config.toml'. Second: header 'Unknown keys',
+  question 'What should happen on an unknown key?', options 'Reject' and 'Warn'. Each option gets a one sentence
+  description. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  File name ✔   Unknown keys   Submit
+
+  What should happen on an unknown key?
+  ❯ 1. Reject
+       Fail with an error when the config contains a key that is not recognized, so typos are caught immediately.
+    2. Warn
+       Log a warning for an unrecognized key and keep going, so the config still loads.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -20,7 +20,7 @@
 #           labelled distinctly ("escalation — …" / "dead-end — …").
 #   panes — `tmux capture-pane` on live `golem-*` sessions, matched against the
 #           modal PROMPT OVERLAY ("Do you want to proceed?" / the ExitPlanMode
-#           plan prompt / an AskUserQuestion escalation fork's `Enter to select`
+#           plan prompt / an AskUserQuestion escalation fork's `enter to select`
 #           footer — #257). The "capture-pane is blank until exit" caveat applies
 #           to scrolling WORK OUTPUT, not the prompt overlay, which renders over
 #           the alt-screen and is reliably scrapeable — and is the better
@@ -744,7 +744,7 @@ owner_scope() {
 #
 # The multi-question form (#467) sits immediately BEFORE the fork for that same
 # reason, and the order is the whole point of the branch: a form paints the fork's
-# `Enter to select` footer too, so with the two swapped pane_is_fork would match
+# selection footer too, so with the two swapped pane_is_fork would match
 # first and every form would be labelled a plain "escalation" — sending the
 # operator to the single-question brokers that resolve it WRONG (a partial
 # submit). A unit rc check cannot catch that regression; the end-to-end dispatch

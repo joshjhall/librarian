@@ -1,0 +1,40 @@
+  │ How should the loader handle keys it does
+  │ not recognize?
+  ❯ 1. Fail with an error (Recommended)
+       Stop immediately and report the unknown
+       key and its line number. Typos such as a
+       misspelled section name are caught before
+       they silently disable a policy. The cost
+       is that a newer file read by an older
+       tool will refuse to run until the tool is
+       upgraded, so the schema should carry an
+       explicit version field.
+    2. Warn and continue
+       Print a warning that names the key, then
+       keep running with the known values. This
+       preserves compatibility across tool
+       versions. Warnings are easy to ignore in
+       CI logs, though, so a misspelled policy
+       key can quietly take no effect while the
+       run still reports success.
+    3. Ignore silently
+       Drop unknown keys without any output.
+       This is the most forward-compatible
+       choice, but it hides typos entirely and
+       makes configuration errors hard to debug,
+       because nothing signals that a setting
+       was never applied. Reviewers would have
+       no way to notice the gap from the run
+       output.
+    4. Collect into an extensions table
+       Preserve unknown keys under a reserved
+       extensions section that tools can read
+       later. This keeps data intact for future
+       versions and third-party tools. The cost
+       is a larger schema, more documentation
+       for contributors to learn, and a clear
+       rule about which keys belong in the core
+       sections versus the extensions table.
+    5. Type something else
+ ↑ 4 more lines
+  enter to select · esc to cancel
