@@ -153,7 +153,7 @@ test_owner_real_tmux_probe_outcomes() {
 # GOLEM_ID=golem-7 from a pane whose session is <pane-session>. An empty
 # <pane-session> makes list-panes fail, `blank` makes it succeed without this
 # pane, and `none` empties TMUX_PANE. Knobs: EDGE_ME (identity), EDGE_TMUX (TMUX),
-# EDGE_LIVE (live sessions), EDGE_PATH (PATH).
+# EDGE_LIVE (live sessions), EDGE_OWNERS (stamped owners), EDGE_PATH (PATH).
 _edge_self() {
     local sb="$1" pane="%3"
     [ "$2" != none ] || pane=""
@@ -163,7 +163,7 @@ _edge_self() {
             HOME="$sb" PATH="${EDGE_PATH-$sb/self-bin:$sb/bin:$PATH}" TMUX="${EDGE_TMUX-/tmp/t,1,0}" TMUX_PANE="$pane" \
             GOLEM_ID=golem-7 CLAUDE_CODE_SESSION_ID="${EDGE_ME-orch-A}" EDGE_PANE_SESSION="$2" \
             GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
-            OW_SB="$sb" OW_SESSIONS="${EDGE_LIVE-golem-7}" OW_OWNERS="golem-7=orch-B" \
+            OW_SB="$sb" OW_SESSIONS="${EDGE_LIVE-golem-7}" OW_OWNERS="${EDGE_OWNERS-golem-7=orch-B}" \
             "$REAL_BASH" "$OWNER_CLI" require 7 --action probe 2>&1)" || RUN_RC=$?
 }
 
@@ -229,6 +229,94 @@ STUB
     EDGE_PATH="$sb/self-bin:$PATH" _edge_self "$nogit" "$(sb_session "$sb" 7)"
     assert_exit 0 "$RUN_RC" "readable pane outside a repo: the exemption stays"
     assert_contains "$RUN_OUT" "UNVERIFIED" "readable pane outside a repo: noted"
+}
+
+# The owner learns of an unverified self-exemption on its golem (#1825). The write
+# is allowed in every case here; only who gets the line differs.
+test_owner_unverified_self_reaches_the_owner() {
+    local sb how line="UNVERIFIED: orch-A did probe on golem-7" peer
+    for how in peer mine unknown human feeddir symlink; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        peer="$sb/peer-status/feed.jsonl"
+        case "$how" in
+            peer) EDGE_TMUX="" _edge_self "$sb" none ;;
+            mine) EDGE_OWNERS="golem-7=orch-A" EDGE_TMUX="" _edge_self "$sb" none ;;
+            unknown) EDGE_OWNERS="" EDGE_TMUX="" _edge_self "$sb" none ;;
+            human) EDGE_ME="" EDGE_TMUX="" _edge_self "$sb" none ;;
+            feeddir) # a directory in the feed's place fails for root too
+                command mkdir "$peer"
+                EDGE_TMUX="" _edge_self "$sb" none
+                ;;
+            symlink)
+                command ln -s "$sb/victim" "$peer"
+                EDGE_TMUX="" _edge_self "$sb" none
+                ;;
+        esac
+        assert_exit 0 "$RUN_RC" "$how: the write is allowed"
+        if [ "$how" = human ]; then
+            assert_equals "" "$RUN_OUT$(_edge_feed "$sb")" "human: silent"
+        else
+            assert_contains "$(_edge_feed "$sb")" "$line" "$how: my feed has the line"
+        fi
+        case "$how" in
+            peer)
+                assert_equals "$(_edge_feed "$sb")" "$(command cat "$peer" 2>/dev/null)" "peer: the owner's feed has the same single line"
+                assert_not_contains "$RUN_OUT" "NOT logged" "peer: nothing is reported as skipped"
+                ;;
+            feeddir | symlink)
+                assert_contains "$RUN_OUT" "NOT logged to its owner's feed" "$how: the skipped feed is reported"
+                assert_true "[ ! -e '$sb/victim' ]" "$how: nothing is written through a link"
+                ;;
+            *)
+                assert_true "[ ! -e '$peer' ]" "$how: the other feed gets nothing"
+                assert_not_contains "$RUN_OUT" "NOT logged" "$how: no skipped feed is reported"
+                ;;
+        esac
+    done
+}
+
+# A jq that is on PATH but fails, or exits 0 printing nothing, must not abort the
+# allowed write under set -e, nor leave a blank line that reads as logged (#1825).
+# Both writers share the builder.
+test_owner_failing_jq_still_logs_the_line() {
+    local sb how want run rc
+    for run in unverified:3 unverified:0 override:3 override:0; do
+        how="${run%:*}"
+        rc="${run#*:}"
+        new_sandbox sb
+        _ow_tmux "$sb"
+        command printf '#!%s\nexit %s\n' "$REAL_BASH" "$rc" >"$sb/bin/jq"
+        command chmod +x "$sb/bin/jq"
+        if [ "$how" = unverified ]; then
+            want="UNVERIFIED: orch-A did probe on golem-7"
+            EDGE_TMUX="" _edge_self "$sb" none
+        else
+            want="CROSS-OWNER: orch-A did probe on golem-7"
+            OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" \
+                _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe --cross-owner "$_OW_REASON"
+        fi
+        assert_exit 0 "$RUN_RC" "$how, jq exits $rc: the write is allowed"
+        _ow_feeds_have "$sb" "\"event\":\"override\",\"message\":\"$want" "$how, silent jq exits $rc"
+    done
+}
+
+# Only the status cache names the owner when tmux is gone, and it holds no feed
+# path. The caller is told the owner was not reached.
+test_owner_unverified_self_reports_an_unreachable_owner() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available — the status-cache fallback needs it"
+        return 0
+    fi
+    local sb
+    new_sandbox sb
+    _edge_no_tmux_bin "$sb/no-tmux"
+    command printf '{"orchestrator":"orch-B"}\n' >"$sb/.worktrees/.status/golem-7.json"
+    EDGE_PATH="$sb/no-tmux" _edge_self "$sb" none
+    assert_exit 0 "$RUN_RC" "cached owner, no tmux: the write is allowed"
+    assert_contains "$(_edge_feed "$sb")" "UNVERIFIED: orch-A" "cached owner, no tmux: my feed has the line"
+    assert_contains "$RUN_OUT" "NOT logged to its owner's feed: no @golem_status_dir could be read for orch-B" \
+        "cached owner, no tmux: the unreached owner is named"
 }
 
 # The note is best-effort: a feed that cannot be written is reported, and never
@@ -419,6 +507,26 @@ test_owner_status_dir_is_validated() {
                 assert_contains "$RUN_OUT" "NOT logged to its owner's feed" "$how: the skipped feed is reported"
                 ;;
         esac
+    done
+}
+
+# An override on a golem with no @golem_status_dir (#1825): a known owner was not
+# reached, so the caller is told. An `unknown` owner has no feed to miss.
+test_owner_override_reports_a_missing_owner_feed() {
+    local dir owner
+    for owner in orch-B unknown; do
+        dir="$(command mktemp -d "$WORKDIR/no-owner-dir.XXXXXX")" || return 1
+        RUN_OUT="$(cd "$dir" && /usr/bin/env -uBASH_ENV OWNER_STATUS_DIR="$dir" \
+            GOLEM_ORCHESTRATOR=orch-A "$REAL_BASH" -c '
+                . "$1"
+                owner_tmux_opt() { :; }
+                owner_log_override golem-7 "$2" act why' _ "$OWNER_CLI" "$owner" 2>&1)"
+        assert_contains "$(command cat "$dir/feed.jsonl" 2>/dev/null)" "owned by $owner" "$owner: my feed gets the line"
+        if [ "$owner" = unknown ]; then
+            assert_equals "" "$RUN_OUT" "unknown: no owner's feed is reported as missed"
+        else
+            assert_contains "$RUN_OUT" "NOT logged to its owner's feed: no @golem_status_dir could be read for orch-B" "$owner: the missed feed is reported"
+        fi
     done
 }
 

@@ -97,7 +97,11 @@ that answer (#1373):
 `GOLEM_ID` alone does not prove that a golem is acting on itself. The guard
 checks that the golem's session holds this pane. If it does not, the
 normal owner check decides. If it cannot tell, the write is allowed and
-an `UNVERIFIED` line is logged.
+an `UNVERIFIED` line is logged to my feed. When the golem's owner can be read
+and is not me, the same line also goes to the owner's feed, under the same
+directory checks as an override (below). An `unknown` owner gets no line. If the
+owner is known but their feed cannot be reached, for example because only the
+status cache names them, a stderr note says so and the write still goes ahead.
 
 **Accepted gaps:**
 
