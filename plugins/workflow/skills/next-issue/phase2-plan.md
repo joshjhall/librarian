@@ -211,6 +211,19 @@ call (see SKILL.md `## Autonomy Levels` and `autonomy.md`).
    iterating on a failure that only the full tier reproduces. A repo where
    neither the hook nor CI runs the full suite still needs the full run here.
 
+   **Delete scratch files by exact name, in a command of their own (#1779).** This
+   covers every file you create in `.claude/tmp/`, such as logs and test scripts,
+   not only the `plan-sizing.md` inputs. Never use a wildcard, never chain the
+   `rm` after tests or other work, and put no `cd` in that command:
+
+   ```bash
+   rm -f .claude/tmp/run.log .claude/tmp/probe.sh
+   ```
+
+   Claude Code stops at a permission prompt when a command changes directory and
+   also runs a wildcard `rm`, because it can't tell what that would remove. An
+   unattended golem then waits there, along with any tests in the same command.
+
    <!-- budget-check-site: plan-approved -->
    **Context budget, plan approved (#1057)** — before the first edit, at every
    level (the L3–L4 reset bypass does not skip it):
