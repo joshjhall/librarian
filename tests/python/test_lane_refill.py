@@ -12,11 +12,13 @@ from lane_helpers import (
     FakeForge,
     add_worktree,
     closed,
+    contexts,
     git,
     lc,
     lr,
     make_env,
     pull,
+    run,
     ts,
     write_plan,
 )
@@ -310,11 +312,229 @@ def test_an_empty_lane_is_drained(env, refill):
     assert env.ran() == []
 
 
-def test_issues_closed_elsewhere_are_passed(env, forge, refill):
+def test_issues_closed_elsewhere_are_passed(env, host, forge, refill):
     forge.closed = {2}
     assert refill()[1]["next"] == "3"
+    host.live = {}
     forge.closed = {2, 3}
     assert refill()[1]["result"] == "drained"
+
+
+@pytest.fixture
+def moving(env, host):
+    """tracks.sh advance that really moves the lane."""
+
+    def tracks(*args):
+        done = host.tracks(*args)
+        if "advance" in args and done.rc == 0:
+            write_plan(env, lane(head=int(args[-1])))
+        return done
+
+    env.answers["tracks.sh"] = tracks
+
+
+def finish(env, forge, issue):
+    """The golem ended its turn, its PR merged, and its issue closed."""
+    env.answers["golem-transcript-liveness.sh"] = Done(0, "idle\n")
+    folder = lc.lane_tasks.transcripts_dir(env.worktree(issue))
+    folder.mkdir(parents=True)
+    ended = {"type": "assistant", "message": {"stop_reason": "end_turn"}}
+    (folder / "s.jsonl").write_text(json.dumps(ended), encoding="utf-8")
+    forge.closed = {issue}
+    head = git(env.worktree(issue), "rev-parse", "HEAD")
+    forge.pulls[issue] = [pull(head=head)]
+
+
+@pytest.fixture
+def leftover(env, host, forge, moving, monkeypatch, tmp_path):
+    """Golem 2 was launched, `advance` failed, and then its issue closed."""
+    monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "projects"))
+    env.answers["worktree-new.sh"] = lambda n: Done(0, add_worktree(env.root, int(n)))
+    host.fail["advance"] = Done(3, "", "locked")
+    assert lr.refill(env, forge, lr.Request(0)) == 5
+    del host.fail["advance"]
+    finish(env, forge, 2)
+    env.calls.clear()
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_a_launched_golem_whose_issue_closed_is_not_passed(
+    env, host, leftover, capsys, refill, live
+):
+    capsys.readouterr()
+    if not live:
+        host.live = {}
+    code, said = refill()
+    assert (code, said["result"], said["done"]) == (1, "teardown-needed", "2")
+    assert (said["moved_to"], said["golem"], said["safe"]) == ("2", "golem-2", "yes")
+    assert said["run"] == f"{env.scripts / 'worktree-rm.sh'} 2"
+    assert env.ran() == ["tracks.sh"], "nothing is launched"
+    # After the teardown the lane goes on.
+    git(env.root, "worktree", "remove", str(env.worktree(2)))
+    host.live = {}
+    code, said = refill()
+    assert (code, said["result"], said["done"], said["next"]) == (
+        0,
+        "refilled",
+        "2",
+        "3",
+    )
+
+
+def test_leftovers_are_taken_one_at_a_time_and_the_last_one_drains_the_lane(
+    env, host, forge, leftover, capsys, refill
+):
+    capsys.readouterr()
+    add_worktree(env.root, 3)
+    finish(env, forge, 3)
+    forge.closed = {2, 3}
+    for issue in (2, 3):
+        code, said = refill()
+        assert (code, said["result"], said["done"], said["moved_to"]) == (
+            1,
+            "teardown-needed",
+            str(issue),
+            str(issue),
+        )
+        git(env.root, "worktree", "remove", str(env.worktree(issue)))
+        host.live = {}
+    code, said = refill()
+    assert (code, said["result"], said["done"], said["next"]) == (
+        0,
+        "drained",
+        "3",
+        "none",
+    )
+    assert env.ran() == ["tracks.sh"] * 2, "nothing is launched"
+
+
+def test_a_leftover_session_without_a_worktree_is_not_passed(
+    env, leftover, capsys, refill
+):
+    capsys.readouterr()
+    git(env.root, "worktree", "remove", str(env.worktree(2)))
+    code, said = refill()
+    assert (code, said["result"], said["done"]) == (1, "teardown-needed", "2")
+
+
+def test_a_leftover_first_golem_of_a_lane_becomes_its_head(
+    env, forge, moving, refill, monkeypatch, tmp_path
+):
+    # The first dispatch launched golem 1, `advance` failed, and its issue closed.
+    write_plan(env, lane(dispatched=False))
+    monkeypatch.setenv("CLAUDE_PROJECTS_DIR", str(tmp_path / "projects"))
+    add_worktree(env.root, 1)
+    finish(env, forge, 1)
+    code, said = refill()
+    assert (code, said["result"], said["done"]) == (1, "teardown-needed", "1")
+    assert (said["moved_to"], said["golem"], said["safe"]) == ("1", "golem-1", "yes")
+    assert env.ran() == ["tracks.sh"], "nothing is launched"
+
+
+def test_a_leftover_golem_with_unmerged_work_refuses(
+    env, forge, leftover, capsys, refill
+):
+    capsys.readouterr()
+    forge.pulls[2] = [pull(state="OPEN")]
+    code, said = refill()
+    assert (code, said["result"], said["golem"]) == (1, "refused", "golem-2")
+    assert said["moved_to"] == "2", "the refusal does not hide that the lane moved"
+    assert "run" not in said and env.ran() == ["tracks.sh"]
+
+
+@pytest.mark.parametrize("branch", [True, False])
+@pytest.mark.parametrize(
+    "pulls",
+    [
+        [],
+        [pull(state="CLOSED")],
+        [pull(state="CLOSED", checks=[run(conclusion="FAILURE")])],
+        # More checks than one page shows, so `check` cannot tell.
+        [pull(state="CLOSED", checks=contexts(run(), total=200))],
+    ],
+)
+def test_a_golem_whose_issue_closed_without_a_merge_does_not_block_the_lane(
+    env, host, forge, leftover, capsys, refill, pulls, branch
+):
+    capsys.readouterr()
+    forge.branches = {2} if branch else set()
+    forge.pulls[2] = pulls
+    code, said = refill()
+    assert (code, said["result"], said["golem"]) == (1, "refused", "golem-2")
+    assert "without a merged PR" in said["hint"] and "run" not in said
+    # The operator gave the work up and removed the golem; its branches may stay.
+    git(env.root, "worktree", "remove", "--force", str(env.worktree(2)))
+    assert refill()[1]["result"] == "refused", "its session still runs"
+    host.live = {}
+    code, said = refill()
+    assert (code, said["result"], said["done"], said["next"]) == (
+        0,
+        "refilled",
+        "2",
+        "3",
+    )
+
+
+@pytest.mark.parametrize("why", ["issue open", "PR open", "unknown"])
+def test_a_head_that_is_gone_but_not_given_up_still_refuses(
+    env, host, forge, refill, why
+):
+    forge.pulls[1] = [pull(state="OPEN")] if why == "PR open" else []
+    if why == "issue open":
+        host.fail["check-closed"] = Done(1, "closed=none\nopen=1\n")
+    if why == "unknown":
+        host.fail["check-closed"] = Done(3, "", "no gh")
+    code, said = refill()
+    assert (code, said["result"]) == (1, "refused")
+    assert "hint" not in said and env.ran() == []
+
+
+def test_another_orchestrators_leftover_is_left_alone(
+    env, host, leftover, capsys, refill
+):
+    capsys.readouterr()
+    host.owners[2] = "other"
+    assert refill()[0] == 4
+    assert env.ran() == []
+
+
+def test_a_dry_run_names_a_leftover_and_changes_nothing(env, leftover, capsys, refill):
+    capsys.readouterr()
+    code, said = refill(dry_run=True)
+    assert (code, said["next"], said["leftover"]) == (0, "2", "yes")
+    assert "level" not in said and env.ran() == []
+
+
+def test_a_stop_after_a_leftover_was_passed_does_not_deny_the_move(
+    env, host, forge, leftover, capsys, refill
+):
+    capsys.readouterr()
+    forge.pulls[2] = []
+    git(env.root, "worktree", "remove", "--force", str(env.worktree(2)))
+    # A directory is enough for the lane to move to #2, and it goes before `check`.
+    env.worktree(2).mkdir()
+    host.live = {}
+    host.fail["golem-launch.sh"] = Done(1, "", "no tmux")
+    moved = env.answers["tracks.sh"]
+
+    def tracks(*args):
+        if "advance" in args:
+            env.worktree(2).rmdir()
+        return moved(*args)
+
+    env.answers["tracks.sh"] = tracks
+    code, said = refill()
+    assert (code, said["result"], said["moved_to"]) == (5, "stopped", "2")
+    assert said["hint"].startswith("the lane is not at #3 yet")
+
+
+def test_a_leftover_that_cannot_become_the_head_is_a_stop(
+    env, host, leftover, capsys, refill
+):
+    capsys.readouterr()
+    host.fail["advance"] = Done(3, "", "locked")
+    code, said = refill()
+    assert (code, said["result"], said["step"]) == (5, "stopped", "advance")
 
 
 def test_a_lane_never_dispatched_starts_at_its_head(env, refill):

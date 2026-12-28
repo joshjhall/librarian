@@ -224,3 +224,78 @@ def test_a_failed_git_command_is_an_error(env, top, module, monkeypatch, command
     monkeypatch.setattr(type(env), "git", broken)
     with pytest.raises(LaneError, match="fatal: bad"):
         tree.look(env, top)
+
+
+@pytest.mark.parametrize("how", ["deinit", "never"])
+def test_a_file_in_a_submodule_without_a_checkout_is_work(env, top, module, how):
+    if how == "deinit":
+        git(top, "submodule", "--quiet", "deinit", "-f", "sub")
+    else:
+        git(env.root, "merge", "-q", "feature/issue-7")
+        git(env.root, "worktree", "add", "-q", "-b", "feature/issue-8", "wt8")
+        top = env.root / "wt8"
+    assert list((top / "sub").iterdir()) == []
+    assert work(env, top) == 0
+    (top / "sub/new.txt").touch()
+    assert git(top, "status", "--porcelain", "--ignore-submodules=none") == ""
+    assert work(env, top) == 1
+
+
+def test_a_symlink_in_place_of_a_submodule_is_never_clean(env, top, module, tmp_path):
+    git(top, "submodule", "--quiet", "deinit", "-f", "sub")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.txt").touch()
+    (top / "sub").rmdir()
+    (top / "sub").symlink_to(elsewhere)
+    try:
+        assert work(env, top) > 0
+    except LaneError as exc:
+        assert "symbolic link" in str(exc)  # git 2.56 refuses to look
+
+
+def test_a_file_in_a_nested_submodule_without_a_checkout_is_work(
+    env, top, module, source
+):
+    git(module, *FILE_OK, "submodule", "add", "-q", str(source), "deep")
+    commit(module, "deep")
+    git(module, *FILE_OK, "push", "-q", "origin", "HEAD:refs/heads/topic")
+    commit(top, "bump")
+    git(module, "submodule", "--quiet", "deinit", "-f", "deep")
+    assert work(env, top) == 0
+    (module / "deep/new.txt").touch()
+    assert work(env, top) == 1
+
+
+def test_an_unreadable_submodule_directory_is_an_error(env, top, module, monkeypatch):
+    git(top, "submodule", "--quiet", "deinit", "-f", "sub")
+
+    def fail(_):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(tree.os, "listdir", fail)
+    with pytest.raises(LaneError, match="sub: denied"):
+        work(env, top)
+
+
+def test_too_many_commits_to_look_at_are_work(env, top, module, monkeypatch):
+    recorded(module)
+    git(env.root, "merge", "-q", "feature/issue-7")
+    git(env.root, *FILE_OK, "submodule", "update", "-q", "--init", check=False)
+    git(env.root / "sub", *FILE_OK, "fetch", "-q", str(module), "HEAD")
+    assert work(env, top) == 0, "the main checkout has the commit"
+    monkeypatch.setattr(tree, "_MOST_COMMITS", 0)
+    assert work(env, top) == 1
+
+
+def test_an_unreadable_module_directory_is_an_error(env, top, module, monkeypatch):
+    real = os.walk
+
+    def walk(where, onerror=None):
+        if onerror:
+            onerror(PermissionError(13, "denied", f"{where}/sub"))
+        return real(where)
+
+    monkeypatch.setattr(tree.os, "walk", walk)
+    with pytest.raises(LaneError, match="modules/sub: denied"):
+        work(env, top)

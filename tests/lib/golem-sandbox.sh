@@ -506,11 +506,12 @@ run_in_watch() {
 }
 
 # slug_for <abs-worktree-path> — the Claude Code project-dir slug for a worktree:
-# its absolute path with every `/` and `.` replaced by `-`. Mirrors the
-# derivation in golem-token-scrape.sh so fixtures land where the script looks.
+# its absolute path with every character but an ASCII letter or digit replaced by
+# `-`, as in transcript-dir.sh, so fixtures land where the script looks. It does
+# not cut and hash a name over 200 characters: keep sandbox paths short.
 slug_for() {
     local p="$1"
-    command echo "${p//[\/.]/-}"
+    command echo "${p//[!a-zA-Z0-9]/-}"
 }
 
 # plant_transcript <sandbox> <issue-N> <jsonl-body> — write a Claude Code session

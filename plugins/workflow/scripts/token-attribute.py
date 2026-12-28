@@ -87,7 +87,6 @@ from token_attribute_engine import (  # noqa: E402
     _require_python,
     parse_ts,
     resolve_tz,
-    transcript_root,
 )
 from token_attribute_reports import (  # noqa: E402
     cmd_attachments,
@@ -97,6 +96,7 @@ from token_attribute_reports import (  # noqa: E402
     cmd_growth,
     cmd_prefix,
 )
+from transcript_dirs import projects_dir  # noqa: E402
 
 SUBCOMMANDS = {
     "debt": cmd_debt,
@@ -126,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         "--root",
         type=pathlib.Path,
         default=None,
-        help="transcript root (default: ~/.claude/projects)",
+        help="transcript root (default: where Claude Code keeps them)",
     )
     parser.add_argument(
         "--tz",
@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     window = Window(since, until)
 
-    root = args.root or transcript_root()
+    root = args.root or projects_dir()
     if not root.is_dir():
         print(f"token-attribute: no transcript root at {root}", file=sys.stderr)
         return 3

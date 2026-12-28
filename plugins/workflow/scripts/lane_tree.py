@@ -75,14 +75,31 @@ def _hidden(env: Env, top: Path) -> int:
     return count
 
 
-def _checkouts(env: Env, top: Path) -> list[Path]:
-    """Every submodule of ``top`` that has files, at any depth."""
-    found = []
+def _submodules(env: Env, top: Path) -> tuple[list[Path], int]:
+    """Every submodule of ``top`` with a checkout, at any depth.
+
+    Also how many without one have files: `git status` says nothing about those.
+    """
+    found, stray = [], 0
     for row in _git(env, top, "ls-files", "-s", "-z").split("\0")[:-1]:
         meta, _, path = row.partition("\t")
-        if meta.startswith("160000 ") and (top / path / ".git").exists():
-            found += [top / path, *_checkouts(env, top / path)]
-    return found
+        where = top / path
+        if not meta.startswith("160000 "):
+            continue
+        if (where / ".git").exists():
+            deeper, more = _submodules(env, where)
+            found += [where, *deeper]
+            stray += more
+        elif where.is_dir():
+            stray += _has_files(where)
+    return found, stray
+
+
+def _has_files(where: Path) -> bool:
+    try:
+        return bool(os.listdir(where))
+    except OSError as exc:
+        raise LaneError(f"cannot read {where}: {exc.strerror}") from exc
 
 
 def _git_dir(env: Env, top: Path, which: str) -> Path:
@@ -138,7 +155,9 @@ def look(env: Env, top: Path) -> tuple[int, int]:
     repos: dict[Path, Path | None] = {
         repo: kept / repo.relative_to(modules) for repo in _module_repos(modules)
     }
-    for checkout in _checkouts(env, top):
+    checkouts, stray = _submodules(env, top)
+    work += stray
+    for checkout in checkouts:
         changed, more = _shown(env, checkout)
         work += changed + _hidden(env, checkout)
         ignored += more

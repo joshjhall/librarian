@@ -122,7 +122,7 @@ def _worktree(env: Env, issue: int, pull: lf.Pull | None, out: Verdict) -> None:
     try:
         out.facts["dirty"], out.facts["ignored"] = lane_tree.look(env, path)
     except LaneError as exc:
-        out.unknown.append(f"worktree: {exc}")
+        out.unknown.append(f"worktree: {one_line(str(exc))}")
         return
     if out.facts["dirty"]:
         out.reasons.append("worktree-dirty")
@@ -186,7 +186,7 @@ def _session(env: Env, issue: int, wait: float, out: Verdict) -> None:
             time.sleep(POLL_SECONDS)
     except LaneError as exc:
         out.facts["session"] = "live" if live else "not-in-tmux"
-        out.unknown.append(f"session: {exc}")
+        out.unknown.append(f"session: {one_line(str(exc))}")
         return
     out.facts["session"] = word
     if running:

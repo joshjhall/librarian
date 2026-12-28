@@ -66,3 +66,8 @@ test_missing_classifiers_fails_loud() {
 test_missing_prompt_line_fails_loud() {
     _assert_fragment_missing_fails_loud golem-gate-watch-prompt-line.sh
 }
+
+# Missing transcript-dir.sh (#1786): it names the folder of a golem's transcripts.
+test_missing_transcript_dir_fails_loud() {
+    _assert_fragment_missing_fails_loud transcript-dir.sh
+}

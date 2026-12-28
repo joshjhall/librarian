@@ -7,12 +7,12 @@ shows it: the last top-level record is an assistant message that ended its turn.
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from transcript_dirs import transcripts_dir
 from transcript_records import iter_records
 
 # A turn's last message is near the end; a long run's transcript is many MB.
@@ -37,11 +37,6 @@ _REQUEST = re.compile(
 class Asking:
     key: str  # names this one message
     text: str
-
-
-def transcripts_dir(worktree: Path) -> Path:
-    base = os.environ.get("CLAUDE_PROJECTS_DIR") or Path.home() / ".claude/projects"
-    return Path(base) / re.sub(r"[/.]", "-", str(worktree))
 
 
 def newest_transcript(worktree: Path) -> Path | None:

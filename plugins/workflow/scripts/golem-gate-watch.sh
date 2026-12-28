@@ -176,6 +176,11 @@ SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/bounded-run.sh"
 # shellcheck source=./golem-owner.sh
 . "$SCRIPT_DIR/golem-owner.sh"
+# shellcheck source=./transcript-dir.sh
+. "$SCRIPT_DIR/transcript-dir.sh" || {
+    command echo "golem-gate-watch: cannot load $SCRIPT_DIR/transcript-dir.sh" >&2
+    return 2 2>/dev/null || exit 2
+}
 
 # Ownership scope (#1360): 0 = the default view (mine + owner-unknown), 1 = the
 # whole host (--all). Top level so a SOURCED unit test sees the default.
@@ -994,7 +999,7 @@ _golem_last_activity() {
 #
 # Signals, chosen so no gate-watch observer refreshes them:
 #   - its Claude Code transcript (newest `*.jsonl` under the worktree's project
-#     dir; slug rule as golem-transcript-liveness.sh), written every record;
+#     dir, named by transcript-dir.sh), written every record;
 #   - its worktree's git index, touched by every add/commit/checkout. A linked
 #     worktree's `.git` is a FILE (`gitdir: <path>`), so the index lives under
 #     that path, not `<wt>/.git/index` — read the pointer.
@@ -1027,9 +1032,10 @@ _golem_recent_activity() {
             "gitdir: "*) index="$wt/${line#gitdir: }/index" ;;
         esac
     fi
-    local abs="$wt" slug p m best=""
-    slug="${abs//[\/.]/-}"
-    for p in "${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}/$slug"/*.jsonl "$index"; do
+    local transcripts p m best=""
+    # Without a folder name only the index answers.
+    transcripts="$(transcript_dir "$wt" 2>/dev/null)" || transcripts="$wt/no-transcripts"
+    for p in "$transcripts"/*.jsonl "$index"; do
         m="$(_mtime_epoch "$p")"
         [ -z "$m" ] && continue
         if [ -z "$best" ] || [ "$m" -gt "$best" ]; then
