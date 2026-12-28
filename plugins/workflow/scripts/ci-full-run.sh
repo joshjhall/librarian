@@ -33,8 +33,10 @@
 #   merge_gate_check         required with them: the one other job that may be red
 # A failed attempt of that exact shape gets --retry-wait seconds (default 300) for
 # the next attempt to appear, which is then waited on. Every other failure is
-# reported at once. Without the keys, or with --workflow (which reads no config),
-# no failure waits.
+# reported at once. --timeout-min bounds the window too: reached first, it is exit
+# 9, not a fail, and a re-invocation starts a new window, so keep it the longer of
+# the two. Without the keys, or with --workflow (which reads no config), no failure
+# waits.
 #
 # THE FULL RUN IS A RE-RUN OF THE PR'S OWN pull_request RUN (#1456). The
 # required-check ruleset reads the Merge gate of the PR's pull_request check
@@ -93,7 +95,8 @@
 #   5  the PR conflicts with its base -> rebase, push, ci-wait.sh on the new head
 #   6  no pull_request run registered on the head within --rerun-wait -> re-invoke
 #      once, then report it. NEVER read as a pass.
-#   9  still running at --timeout-min -> re-invoke (it joins the same run)
+#   9  still running, or still waiting for an automatic retry, at --timeout-min
+#      -> re-invoke (it joins the same run)
 #
 # Do not pipe this script: `| tail` replaces every exit code above with its own 0.
 # Redirect to a file, or read result=, which every verdict prints (#1626).
@@ -468,11 +471,12 @@ retry_pending() {
 
 # retried <attempt> <conclusion> — true once the auto-retry has started the next
 # attempt; false at once when none is due, or after --retry-wait seconds without
-# one. Bounded by the clock, since a read can take as long as a sleep.
+# one. Exits 9 if --timeout-min comes first: a window cut short proves nothing.
+# Bounded by the clock, since a read can take as long as a sleep.
 retried() {
-    local old="$1" st r_att end
+    local old="$1" st r_att now end
     retry_pending "$old" "$2" || return 1
-    end=$(($(elapsed) + retry_wait))
+    end=$(($(command date +%s) + retry_wait))
     command printf 'ci-full-run: run %s attempt %s failed only because %s never got a runner; waiting up to %ss for its automatic retry\n' \
         "$run_id" "$old" "$retry_job" "$retry_wait" >&2
     while :; do
@@ -480,10 +484,16 @@ retried() {
         read -r _ _ _ r_att <<<"$st" || true
         is_nonneg_int "${r_att:-}" || die_gh "run $run_id reported no attempt number"
         [ "$r_att" -le "$old" ] || return 0
-        if [ "$(elapsed)" -ge "$end" ]; then
+        now="$(command date +%s)"
+        if [ "$now" -ge "$end" ]; then
             command printf 'ci-full-run: no automatic retry of run %s within %ss. By hand: gh run rerun %s --failed\n' \
                 "$run_id" "$retry_wait" "$run_id" >&2
             return 1
+        fi
+        if [ "$now" -ge "$deadline" ]; then
+            command printf 'ci-full-run: still waiting for the automatic retry of run %s after %s min; re-invoke to keep waiting\n' \
+                "$run_id" "$timeout_min" >&2
+            emit timeout "${src:-existing}" "$run_id" 9
         fi
         command sleep 5
     done

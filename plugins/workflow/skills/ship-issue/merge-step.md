@@ -35,7 +35,7 @@ and register it (`golem/background-work.md`). Read `result=` and `head=`:
 | `4` | Head moved: `ci-wait.sh --expect-head` on the new head, then this step again. |
 | `5` | The PR conflicts with its base: release the lock, then rebase and re-wait (`ci-monitor-protocol.md` § *Base conflict*), then this step again. |
 | `6` | `result=no-run`: no run registered on the head, so nothing was checked. Re-invoke once; a second `6` is a dead-end. |
-| `9` | Still running at its bound: re-invoke, which joins the same run. |
+| `9` | Still running, or waiting for that retry, at its bound: re-invoke, which joins the same run. |
 | `2` / `3` | Report it, never read it as green. |
 
 No file means CI is not tiered: skip this section. But a

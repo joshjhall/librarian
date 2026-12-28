@@ -124,6 +124,42 @@ test_window_without_a_retry_is_a_fail() {
     assert_true "[ '$(waits)' -ge 10 ] && [ '$(waits)' -le 15 ]" "--retry-wait 900 waited past the default window"
 }
 
+# --timeout-min bounds the window as well, and is never a fail.
+test_timeout_inside_the_window_is_exit_9() {
+    need_jq || return 0
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    run_declared --timeout-min 4 --retry-wait 900
+    assert_exit 9 "$RC" "the deadline came before the window closed"
+    assert_contains "$OUT" "result=timeout" "result=timeout"
+    assert_not_contains "$OUT" "result=fail" "not a fail"
+    assert_true "[ '$(waits)' -le 4 ]" "and it stopped at the deadline"
+    # The retry registered, and is still queued at the deadline.
+    failed_full "$A1_RED" "$A1_RED" "$A2_QUEUED"
+    jobs 1 "$NO_RUNNER"
+    run_declared --timeout-min 4
+    assert_exit 9 "$RC" "the retry is still queued at the deadline"
+    assert_contains "$OUT" "source=joined" "after joining it"
+}
+
+# The job that may also be red is the one merge_gate_check names, not a fixed name.
+test_gate_name_comes_from_the_config() {
+    need_jq || return 0
+    CONFIG="${DECLARED/Merge gate/CI gate}"
+    failed_full "$A1_RED" "$A2_QUEUED" "$(view_json completed success 2)"
+    jobs 1 "$NO_RUNNER"
+    "$JQ" '.jobs |= map(if .name == "Merge gate" then .name = "CI gate" else . end)' \
+        "$SB/state/jobs.100.a1" >"$SB/renamed"
+    command mv "$SB/renamed" "$SB/state/jobs.100.a1"
+    run_declared
+    assert_exit 0 "$RC" "a red 'CI gate' is the declared gate"
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    run_declared
+    CONFIG="$DECLARED"
+    assert_immediate_fail "a red 'Merge gate' that is not the declared gate"
+}
+
 # The run fails while this script is already waiting on it: section 6, not 5.
 test_failure_seen_while_waiting_gets_the_window() {
     need_jq || return 0
@@ -233,6 +269,8 @@ test_half_a_declaration_is_refused() {
 run_test test_retry_that_passes_is_a_pass "retry: a no-runner failure waits for the automatic retry, which passes"
 run_test test_retry_that_fails_is_a_fail "retry: a retry that fails is a fail, with no second window at the bound"
 run_test test_window_without_a_retry_is_a_fail "retry: no new attempt within --retry-wait is a fail"
+run_test test_timeout_inside_the_window_is_exit_9 "retry: --timeout-min reached inside the window is exit 9, not a fail"
+run_test test_gate_name_comes_from_the_config "retry: the gate that may be red is the one merge_gate_check names"
 run_test test_failure_seen_while_waiting_gets_the_window "retry: a failure seen while waiting gets the window, up to the bound"
 run_test test_real_failures_are_immediate "retry: a real failure is reported at once"
 run_test test_undeclared_retry_is_immediate "retry: without a declared retry nothing waits"
