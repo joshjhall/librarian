@@ -86,6 +86,7 @@ the body references (`Blocked by #N` / `Depends on #N`) and the
   List the open blocker numbers (and `status/blocked` if that label was the
   trigger). A candidate gated only by the `status/blocked` label notes
   `blocked by status/blocked label`.
+
 - **Explicit single-issue selection** (`/workflow:next-issue 572`): the operator named
   the issue, so do **not** hard-block — but do **not** plan the named issue
   against its open blockers either. Naming an issue is a **target objective**,
@@ -108,6 +109,7 @@ the body references (`Blocked by #N` / `Depends on #N`) and the
   a plan-gated run. A detected dependency **cycle** also stops queuing and falls
   back to the same escape hatch (see `## Dependency Queue`), so an
   explicitly-named issue is never hard-blocked.
+
 - **`status/blocked` label** is also added to the `--search` exclusion list in
   every priority query (see `state-format.md` § Priority Ordering), so a
   candidate carrying that label is filtered out by the query itself before
@@ -164,12 +166,14 @@ For the named target `#T`, before selecting anything:
 1. **Gather open blockers.** Reuse the blocker detection above verbatim
    (`status/blocked` label, `Blocked by #N` / `Depends on #N` body refs, native
    `blockedBy`), keeping only blockers whose state is **OPEN**.
+
 1. **Resolve transitively.** A blocker may have its own open blockers. Walk the
    dependency graph from `#T`, expanding each issue's open blockers. Keep a
    graph-wide `resolved` set of issues already expanded so a shared blocker is
    expanded **once** — a diamond (e.g. `#5` depends on `#2` and `#3`, both of
    which depend on `#1`) is legal and re-reaching `#1` from a second parent is
    **not** a cycle.
+
 1. **Be cycle-safe.** Cycle detection is separate from the `resolved` set above:
    track the **current ancestor path** (the chain of issues from `#T` down to
    the node being expanded, a DFS stack / parent-pointer chain). A cycle is a
@@ -182,19 +186,23 @@ For the named target `#T`, before selecting anything:
    > the cycle manually or pass --force-target to plan #5 directly.`
 
    Then stop (do not select). `--force-target` is the escape hatch.
+
 1. **Handle missing / already-closed blockers gracefully.** A referenced issue
    that is already **closed** is not a blocker — drop it silently. A referenced
    issue that cannot be found (deleted, wrong number) is dropped with a one-line
    note (`note: referenced blocker #99 not found — ignoring`). Neither crashes
    the walk.
+
 1. **Order topologically, deepest blocker first.** An issue with no open
    blockers of its own comes before one that depends on it. Among independent
    blockers at the same depth, tie-break by the existing severity × effort
    priority (see `state-format.md` § Priority Ordering). The target `#T` is
    always last.
+
 1. **Build and persist the queue.** `ordered = [dep_deepest, …, #T]`;
    `remaining = ordered`; `active` = the first open, unblocked entry. Write
    `next-issue-queue.json`.
+
 1. **Select `active`, not `#T`.** Continue Phase 1 (assign, `status/in-progress`
    label, write `next-issue-{active}.json`) for the `active` issue. The named
    target is planned only once it is all that remains and is unblocked.

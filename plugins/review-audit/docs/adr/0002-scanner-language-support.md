@@ -254,11 +254,14 @@ fallthrough (so a reader can tell "unsupported" from "nobody got to it yet"), an
 - The bidirectional comment-model defect becomes structurally impossible rather
   than individually fixed: a detector either has a lexical model for the file or
   does not run.
+
 - Adding a language becomes a bounded, checkable change — extend the subset,
   fill the matrix, add arms to both runtimes — instead of an open-ended audit.
+
 - `tests/lint-language-table-sync.sh` converts each future phase's dual-runtime
   obligation from "remember to do both" into a gate. It would have caught
   [#836](https://github.com/joshjhall/librarian/issues/836).
+
 - **The gate checks the matrix per CELL**, as of
   [#847](https://github.com/joshjhall/librarian/issues/847). Phase 0 shipped it
   per-*language* — it unioned the extensions dispatched anywhere in a scanner's
@@ -277,8 +280,10 @@ fallthrough (so a reader can tell "unsupported" from "nobody got to it yet"), an
   This did **not** need to wait for Phase 1: the binding map locates each
   detector family's region without restructuring the arms, which is why #847
   landed early. Phase 1 may simplify the map, but does not gate it.
+
 - The gate's no-contradiction assertion also covers the unpinned
   `check-decomposition` ↔ `sizing.sh` bash tables, which nothing checked before.
+
 - No thirteenth language table.
 
 **Negative / costs:**
@@ -286,6 +291,7 @@ fallthrough (so a reader can tell "unsupported" from "nobody got to it yet"), an
 - The lexical facts are still duplicated — one normative copy plus per-scanner
   subsets — traded deliberately for the ability to install `workflow` without
   `review-audit`. The gate makes the duplication safe, not absent.
+
 - `L` cells cannot be gate-checked until Phase 1: they assert both the absence of
   a detector and the presence of correct lexical gating, and the gating does not
   exist yet. This is the one remaining granularity gap — `M` and `—` cells are
@@ -300,6 +306,7 @@ fallthrough (so a reader can tell "unsupported" from "nobody got to it yet"), an
   *other* half of an `L` cell: that no per-language detector exists for that
   language. That is an absence claim over the arms, not over the lexical tables,
   and it is still unenforced.
+
 - The matrices are hand-transcribed from source for their first version. The gate
   checks `M` and `—` structurally from Phase 0 (per-cell since #847), but the
   initial transcription needs review by eye.
@@ -351,6 +358,7 @@ each other once 1 is in.
 1. **Phase 1 — Rust** ([#838](https://github.com/joshjhall/librarian/issues/838)). Full arms across all four scanners. Carries the gating
    machinery itself (the first implementation of "consult the lexical model"), so
    it is materially larger than its successors.
+
 2. **Phase 2 — Swift** ([#839](https://github.com/joshjhall/librarian/issues/839)) — **landed**. The `catch {}` gap is fixed and the false
    positives are retired. Swift's lexical facts were consumed from `loc_engine`'s
    #728 spelling rather than re-derived, as planned.
@@ -400,6 +408,7 @@ each other once 1 is in.
    for the first. Spell the trailing boundary as an alternation of the ways the
    construct can legally continue (`catch([[:space:]][^{}]*)?\{`), not as a
    negated class. Both directions are now fixture-pinned in both runtimes.
+
 3. **Phase 3 — TypeScript / JavaScript** ([#840](https://github.com/joshjhall/librarian/issues/840)) — **landed**. The issue named two
    gaps; the audit measured **four**, and the extra two are the interesting part.
 
@@ -464,6 +473,7 @@ each other once 1 is in.
    `tests/**/*.mjs` document their exports with `//` instead). The
    `check-code-health` rows on those files were already firing before the
    change, via the debug arms that already covered the extensions.
+
 4. **Phase 4 — Python** ([#841](https://github.com/joshjhall/librarian/issues/841)) — **landed**. The inverse of Phase 3: the
    issue named three items and the audit confirmed **all three as stated**, with
    no fourth. Python's four matrix rows were already accurate, and
@@ -530,6 +540,7 @@ each other once 1 is in.
      own header warns about, hit anyway while writing the fixture *for* a
      mutation: **a fixture is not load-bearing until a mutation has actually
      turned it red.**
+
 5. **Phase 5 — Bash** ([#842](https://github.com/joshjhall/librarian/issues/842)) — **landed**. Closes #622. The issue asked for arms in
    three scanners; the corpus granted **one**, and the declines are the phase's
    substance rather than its shortfall.

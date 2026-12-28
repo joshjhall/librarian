@@ -209,6 +209,7 @@ outcome, not a failure to deliver, and it is chosen on two grounds:
    higher than one observation suggests (at R=10 it is *behind* 175k, at R=20 by
    3.3pp). 175k loses at most 2.3pp anywhere in R=1–10 and stays the robust
    choice.
+
 2. **The working band, which the floor move changes.** The floor rising to 104k
    narrows the gap between where a fresh session starts and where it must hand
    off. Handoffs actually taken by the corpus sessions:

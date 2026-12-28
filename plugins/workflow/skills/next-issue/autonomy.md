@@ -110,6 +110,7 @@ The harness-perm-mode row (L1 `acceptEdits` vs L2–L4 `auto`) is surfaced in th
   routine gate — issue acceptance, branch-freshness, drift, shipping mode, CI
   waits each take their documented default with no interactive tool call. At
   L1–L2 these gates stay human.
+
 - **Plan-skipping (L4 only, minus the critical cap).** Whether the plan
   checkpoint (`EnterPlanMode`/`ExitPlanMode`) is skipped is the **`plan_gated`
   disposition** the resolver emitted (`plan_gated=false` ⇒ skip; `true` ⇒
@@ -144,6 +145,7 @@ The harness-perm-mode row (L1 `acceptEdits` vs L2–L4 `auto`) is surfaced in th
   cannot auto-pass the plan gate anyway: the **critical cap** holds the run at L3,
   and there is no override that lifts it — a critical issue's plan gate is always
   human (`orchestrate/autonomy-levels.md` § *The critical carve-out*).
+
 - **Shipping handoff (L3–L4).** A run that reaches implementation without a
   human at every routine gate — L3 or L4 — must not stop before delivery. Once
   implementation and testing are complete — for a plan-gate-kept run, that means
@@ -156,6 +158,7 @@ The harness-perm-mode row (L1 `acceptEdits` vs L2–L4 `auto`) is surfaced in th
   skill. `/workflow:ship-issue` then detects the level independently (from the persisted
   `autonomy_level`) and continues to Branch + PR. See the autonomous planning
   path in Phase 2 for the exact point at which the invocation happens.
+
 - **Mid-flight escalation gate (all levels).** The plan gate is not the only
   escalation gate. If a **non-mechanical** decision surfaces *during
   implementation or testing* — competing architectural approaches, a directional
@@ -169,6 +172,7 @@ The harness-perm-mode row (L1 `acceptEdits` vs L2–L4 `auto`) is surfaced in th
   (`ESCALATION:`-prefixed message → `golem-notify.sh`, surfaced distinctly by
   `${CLAUDE_PLUGIN_ROOT}/scripts/golem-status.sh`), and the **never-time-out**
   rule at this gate. Err toward escalating when unsure.
+
 - **Persist the level** to the state file: `"autonomy_level": <1-4>` (the only
   autonomy field) — so `/workflow:ship-issue` and any post-`/clear` resume inherit it (see
   Phase 1 and Phase 2 below). The `plan_gated`/`perm_mode` dispositions the

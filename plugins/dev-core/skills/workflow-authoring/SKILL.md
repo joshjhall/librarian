@@ -20,6 +20,7 @@ agent the harness drives) and `adversarial-review` (for the self-review pass).
   "meta must be a pure literal". Keep each meta string on ONE line (a single
   long quoted literal is fine). Enforced by
   `tests/lint-skills-agents.sh`.
+
 - **Discriminated agent modes**: drive one `agentType` in modes named in the
   prompt (`manifest`, `reviewer:<name>`, `rescore`, `merge`, …). The agent does
   one mode per call; the harness sequences them. `agentType` MUST be the
@@ -28,6 +29,7 @@ agent the harness drives) and `adversarial-review` (for the self-review pass).
   agents only by that form. This is the OPPOSITE of the `Agent` tool's
   `subagent_type`, which takes the **bare** name; a bare `agentType` passes a
   basename check but throws at runtime (issue #126).
+
 - **Per-stage model / effort escalation**: `agent()` accepts an optional
   `model` (and `effort`) opt that overrides the sub-agent's own frontmatter tier
   for that one call — same tokens as frontmatter (`fable`, `opus`, `sonnet`,
@@ -53,13 +55,16 @@ agent the harness drives) and `adversarial-review` (for the self-review pass).
   roughly 2x opus per token and did not buy a matching gain at these gates, so
   the three harness judge/verify passes moved down to `opus` (#526). Reach for
   `fable` only with a measured result that justifies it.
+
 - **Typed schemas**: every `agent()` that returns data uses a JSON-Schema with
   `additionalProperties: false` and an explicit `required` list. Validation
   happens at the tool layer, so the model retries on mismatch.
+
 - **`pipeline()` by default, `parallel()` only at a true barrier.** Use
   `parallel()` (a barrier) only when a later stage genuinely needs ALL prior
   results at once (dedup across the full set, early-exit on zero). Otherwise
   `pipeline()` — no wasted wall-clock.
+
 - **Never call `workflow()`** — the one nesting level is reserved. A harness may
   itself run inside another (e.g. orchestrate → rebase-agent), so nesting throws.
 

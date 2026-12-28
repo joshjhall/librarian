@@ -221,6 +221,7 @@ no-op-with-clear-log when the binary is absent.
   > (`unexpected argument '--config' found`, exit 2) — the `AGNIX_CONFIG` branch
   > had never actually worked. Fixed in `agnix-normalize.{py,sh}` and pinned by
   > `tests/validate-agnix-normalize.sh`.
+
 - **agnix is pinned, not `@latest`.** A `@latest` bump can add rules that fail a
   previously-green tree with no code change — exactly the drift the repo's
   GitHub-Action SHA-pin + dependabot discipline prevents. Pin to a specific
