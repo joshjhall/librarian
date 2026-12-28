@@ -2,7 +2,8 @@
 
 Companion to `orchestrate/pool-train-protocol.md`, split out of it in #1791 when
 that file passed its prose budget. Load it before `/workflow:orchestrate tracks`,
-with or without `--runbook`, and before refilling a lane while tracks are active.
+with or without `--runbook`, before a `dispatch` with a track composition, and
+before refilling a lane while tracks are active.
 
 It carries the part of **Phase P** that is about lanes: composing them, refilling
 them serially, and the setup flow that approves and dispatches them. The pool's
