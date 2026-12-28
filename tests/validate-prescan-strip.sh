@@ -101,14 +101,18 @@ CF_KEPT=(
 )
 
 # NAMES[i] / CHARS[i] — each member as a label and as real bytes. The line puts
-# a marker after each one, plus a tab, e-acute and a CJK character that must
-# survive.
+# a marker after each one, plus a tab, e-acute, a CJK character and others that
+# must survive.
 NAMES=()
 CHARS=()
-KEPT="$(command printf '\t\303\251\346\227\245')"
+# The rest are visible or category Mn neighbours of the set, one step past a range:
+# U+00AE, U+180F, U+2070, U+FFFC, U+1BC9F, U+1D17B and U+E0100. A range that grew
+# by one would delete one of them.
+KEPT="$(command printf '\t\303\251\346\227\245\302\256\341\240\217\342\201\260\357\277\274')"
+KEPT="$KEPT$(command printf '\360\233\262\237\360\235\205\273\363\240\204\200')"
 # Two lines, because a pre-scan keeps 1000 bytes of one in a C locale. The tag
-# block has the second to itself.
-LINES=("diff --git a/$KEPT" "diff --git a/$KEPT")
+# block has the second to itself. Not named LINES: bash sets that on a terminal.
+FIXTURE_LINES=("diff --git a/$KEPT" "diff --git a/$KEPT")
 WANTS=("  Offending line: diff --git a/$KEPT" "  Offending line: diff --git a/$KEPT")
 # Assigned by `printf -v`, which shellcheck 0.11 cannot see through `command`.
 _c=""
@@ -119,12 +123,12 @@ for _e in "${SET[@]}"; do
     CHARS+=("$_c")
     _i=0
     case "$_e" in TAG-*) _i=1 ;; esac
-    LINES[_i]="${LINES[_i]}${_c}."
+    FIXTURE_LINES[_i]="${FIXTURE_LINES[_i]}${_c}."
     WANTS[_i]="${WANTS[_i]}."
 done
 LISTS=("$WORKDIR/list.txt" "$WORKDIR/list-tags.txt")
 for _i in 0 1; do
-    command printf '%s\n' "${LINES[_i]}" >"${LISTS[_i]}"
+    command printf '%s\n' "${FIXTURE_LINES[_i]}" >"${LISTS[_i]}"
 done
 LIST="${LISTS[0]}"
 
@@ -413,7 +417,7 @@ test_other_sites_have_the_same_cf_gap() {
     eval "$(command sed -n '/^EXCERPT_CTL=()/,/^unset _o _c/p' "$ci_wait")"
     want="$(command printf '%s\n' "${CF_KEPT[@]}" | command sort)"
     for site in label-vocab-reconcile.sh regression-tier.sh ci-wait.sh; do
-        text="$(command cat "$WORKDIR/cf-0.txt" "$WORKDIR/cf-1.txt" "$WORKDIR/cf-2.txt")"
+        text="$(command cat "$WORKDIR/cf-0.txt" "$WORKDIR/cf-1.txt" "$WORKDIR/cf-2.txt")[$KEPT]"
         alts=""
         case "$site" in
             label-*) alts="$_MD_BIDI_BYTES" ;;
@@ -423,6 +427,7 @@ test_other_sites_have_the_same_cf_gap() {
         [ -z "$alts" ] ||
             text="$(command printf '%s\n' "$text" | LC_ALL=C command sed -E "s/($alts)//g")"
         assert_contains "$text" "diff --git a/" "$site: the lines were read"
+        assert_contains "$text" "[$KEPT]" "$site: the neighbours of the set are kept"
         kept=""
         while IFS=' ' read -r label char; do
             case "$text" in *"$char"*) kept="$kept$label"$'\n' ;; esac
