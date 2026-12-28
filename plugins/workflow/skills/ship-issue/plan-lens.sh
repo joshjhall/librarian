@@ -137,7 +137,8 @@ _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\302\230|\302\231|
 #     either side into another (\302 + U+200B + \233 leaves U+009B). LC_ALL=C
 #     keeps invalid UTF-8 from failing BSD tr or sed.
 # Only the first 1000 characters are kept: each pass of that loop can remove as
-# little as one sequence, so an unbounded line could stall it for minutes.
+# little as one sequence, so an unbounded line could stall it for minutes. In a C
+# locale bash counts bytes here, so the cut can split a character.
 strip_control() {
     command printf '%s' "${1:0:1000}" |
         LC_ALL=C command tr -d '\000-\010\013-\037\177' |

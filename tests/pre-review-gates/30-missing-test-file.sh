@@ -145,47 +145,56 @@ test_repo_rooted_stem_forms_all_match() {
 # A pytest module is named like an importable module, so `-` in the tool's name is
 # `_` in the test's (#1452). The control is the same tree with a hyphenated tool
 # that has no module: it must still fire. So must one whose only near match
-# differs by more than the hyphens.
+# differs by more than the hyphens. A test that keeps the hyphens counts too.
 test_hyphenated_py_tool_finds_its_pytest_module() {
     local sb rows
     new_git_sandbox sb
     command mkdir -p "$sb/tools" "$sb/tests/python"
     command printf '%s\n' "x = 1" | command tee "$sb/tools/git-batch-run.py" \
-        "$sb/tools/lone-tool.py" "$sb/tools/git-batch.py" >/dev/null
+        "$sb/tools/lone-tool.py" "$sb/tools/git-batch.py" \
+        "$sb/tools/as-is.py" >/dev/null
     command printf '%s\n' "def test_it():" "    pass" >"$sb/tests/python/test_git_batch_run.py"
+    command printf '%s\n' "def test_it():" "    pass" >"$sb/tests/python/test_as-is.py"
     command printf '%s\n' "$sb/tools/git-batch-run.py" "$sb/tools/lone-tool.py" \
-        "$sb/tools/git-batch.py" >"$sb/files.txt"
+        "$sb/tools/git-batch.py" "$sb/tools/as-is.py" >"$sb/files.txt"
 
     run_gate_in "$sb" "$sb/files.txt"
 
     rows="$(category_rows "$GATE_OUT" "missing-test-file" || true)"
     assert_not_contains "$rows" "git-batch-run.py" \
         "tests/python/test_git_batch_run.py covers git-batch-run.py"
+    assert_not_contains "$rows" "as-is.py" "tests/python/test_as-is.py covers as-is.py"
     assert_contains "$rows" "lone-tool.py" "a hyphenated tool with no module still fires"
     assert_contains "$rows" "git-batch.py" "another tool's longer module name does not count"
 }
 
-# The same rule for a test beside the source, outside any tests/ tree.
+# The same rule for a test beside the source, outside any tests/ tree. Each list
+# also holds a tool with no test, which must fire: an empty report proves nothing.
 test_hyphenated_py_tool_finds_a_colocated_test() {
     local d rows name
-    for name in test_my_tool.py my_tool_test.py tests/test_my_tool.py; do
+    for name in test_my_tool.py my_tool_test.py tests/test_my_tool.py \
+        test_my-tool.py my-tool_test.py tests/test_my-tool.py; do
         d="$(command mktemp -d "$WORKDIR/colo.XXXXXX")"
         command mkdir -p "$d/tests"
-        command printf '%s\n' "x = 1" >"$d/my-tool.py"
+        command printf '%s\n' "x = 1" |
+            command tee "$d/my-tool.py" "$d/lone.py" >/dev/null
         command printf '%s\n' "def test_it():" "    pass" >"$d/$name"
-        run_gate "$(make_list "$d" my-tool.py)"
+        run_gate "$(make_list "$d" my-tool.py lone.py)"
         rows="$(category_rows "$GATE_OUT" "missing-test-file" || true)"
-        assert_output_empty "$rows" "$name covers my-tool.py"
+        assert_not_contains "$rows" "my-tool.py" "$name covers my-tool.py"
+        assert_contains "$rows" "lone.py" "the tool with no test fires beside $name"
     done
 
     # A tests/ directory beside the source's own directory.
     d="$(command mktemp -d "$WORKDIR/colo.XXXXXX")"
     command mkdir -p "$d/pkg" "$d/tests"
-    command printf '%s\n' "x = 1" >"$d/pkg/my-tool.py"
+    command printf '%s\n' "x = 1" |
+        command tee "$d/pkg/my-tool.py" "$d/pkg/lone.py" >/dev/null
     command printf '%s\n' "def test_it():" "    pass" >"$d/tests/test_my_tool.py"
-    run_gate "$(make_list "$d" pkg/my-tool.py)"
+    run_gate "$(make_list "$d" pkg/my-tool.py pkg/lone.py)"
     rows="$(category_rows "$GATE_OUT" "missing-test-file" || true)"
-    assert_output_empty "$rows" "../tests/test_my_tool.py covers pkg/my-tool.py"
+    assert_not_contains "$rows" "my-tool.py" "../tests/test_my_tool.py covers pkg/my-tool.py"
+    assert_contains "$rows" "lone.py" "pkg/lone.py has no test and fires"
 }
 
 # The extension allowlist must be a REAL filter, not documented intent. A test

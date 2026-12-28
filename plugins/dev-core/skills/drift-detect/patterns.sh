@@ -129,8 +129,9 @@ assert_file_list_shape() {
                 #     \233 leaves U+009B). LC_ALL=C keeps invalid UTF-8 from
                 #     failing BSD tr or sed. Only the first 1000 characters are
                 #     kept: a pass can remove as little as one sequence, so an
-                #     unbounded line could stall the loop for minutes. A bidi
-                #     override makes the reflected path
+                #     unbounded line could stall the loop for minutes. In a C
+                #     locale bash counts bytes here, so the cut can split a
+                #     character. A bidi override makes the reflected path
                 #     RENDER in reverse, so `evil.js` can be displayed as
                 #     something else entirely. `tr -d '[:cntrl:]'`
                 #     does NOT cover these (locale-dependent, and C0-only in the

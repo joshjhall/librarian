@@ -627,7 +627,8 @@ def _strip_control(text: str) -> str:
     Raw ESC/BEL echoed to the operator's terminal can move the cursor, hide
     following output, or drive an OSC title-bar sequence, so it is stripped
     before it is reflected. Only the first 1000 characters are kept, as in the
-    bash fallback, whose strip loop is slow on a long line.
+    bash fallback, whose strip loop is slow on a long line. In a C locale the
+    fallback counts bytes instead.
     """
     return "".join(
         c for c in text[:1000] if c == "\t" or (c.isprintable() and c != "\x7f")

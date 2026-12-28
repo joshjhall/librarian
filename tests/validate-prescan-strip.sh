@@ -138,9 +138,15 @@ test_every_bash_site_strips_rejoined_bytes() {
 # outside LC_ALL=C. A long line is cut, because the strip loop is quadratic.
 test_every_bash_site_handles_invalid_and_long_lines() {
     local site rel save="$LIST" count=0 long invalid="$WORKDIR/invalid.txt" big="$WORKDIR/long.txt"
+    local wide="$WORKDIR/wide.txt" accents
     command printf 'diff --git a\377b\n' >"$invalid"
     command printf -v long '%05000d' 0
     command printf 'diff --git %s\n' "$long" >"$big"
+    # 494 two-byte characters and half of the next one fill the 989 bytes left
+    # after "diff --git ".
+    accents="$(command printf '%0494d' 0)"
+    accents="${accents//0/$(command printf '\303\251')}"
+    command printf 'diff --git %s%s\n' "$accents" "$accents" >"$wide"
     while IFS= read -r site; do
         [ -n "$site" ] || continue
         count=$((count + 1))
@@ -155,6 +161,10 @@ test_every_bash_site_handles_invalid_and_long_lines() {
         assert_equals "1" "$RC" "$rel: refuses a diff with a long line"
         assert_equals "  Offending line: diff --git ${long:0:989}" "$OFFENDING" \
             "$rel: the echoed line is cut to 1000 characters"
+        LIST="$wide"
+        run_site /usr/bin/env LC_ALL=C "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "  Offending line: diff --git ${accents}$(command printf '\303')" "$OFFENDING" \
+            "$rel: in a C locale the cut is at 1000 bytes"
     done < <(list_sites)
     LIST="$save"
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
@@ -179,6 +189,8 @@ test_every_bash_site_strips_bytewise() {
 
 test_python_twins_print_the_same_line() {
     local site rel save="$LIST" count=0 big="$WORKDIR/long-py.txt" zeros
+    local invalid="$WORKDIR/invalid-py.txt"
+    command printf 'diff --git a\377b\n' >"$invalid"
     command printf -v zeros '%05000d' 0
     command printf 'diff --git %s\n' "$zeros" >"$big"
     if ! command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
@@ -196,6 +208,11 @@ test_python_twins_print_the_same_line() {
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
         assert_equals "  Offending line: diff --git ${zeros:0:989}" "$OFFENDING" \
             "${rel%.sh}.py: cuts a long line where the bash half does"
+        LIST="$invalid"
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "1" "$RC" "${rel%.sh}.py: refuses a diff holding an invalid byte"
+        assert_equals "$(command printf '  Offending line: diff --git a\357\277\275b')" "$OFFENDING" \
+            "${rel%.sh}.py: prints an invalid byte as U+FFFD"
         LIST="$save"
     done < <(list_sites)
     assert_true "[ $count -ge $((MIN_EXPECTED - 1)) ]" \
