@@ -259,9 +259,22 @@ test_unreadable_blob_is_reported() {
     command rm -f "$sp/containers/.git/objects/${blob:0:2}/${blob:2}"
     run_gate "$sp"
     assert_git_failure grep "unable to read $blob" 0
-    # The same under a locale where git would print `Fehler:`, if it is installed.
-    LC_ALL=en_US.UTF-8 LANGUAGE=de run_gate "$sp"
-    assert_git_failure grep "error: " 0
+}
+
+# git translates `error:`, which run_git matches. A wrapper records the locale of
+# each git call, so this needs no translations installed. BASH_ENV is cleared
+# because a profile it names could put the real git first on PATH again.
+test_git_runs_in_a_fixed_locale() {
+    local sp real bin
+    make_case sp "$LIB_OK" "$CORE_OK"
+    real="$(command -v git)"
+    bin="$sp.bin"
+    command mkdir "$bin"
+    command printf '#!/bin/sh\nprintf "%%s\\n" "$LC_ALL" >>"%s/locales"\nexec "%s" "$@"\n' "$bin" "$real" >"$bin/git"
+    command chmod +x "$bin/git"
+    BASH_ENV="" LC_ALL=en_US.UTF-8 PATH="$bin:$PATH" run_gate "$sp"
+    assert_equals "0" "$RC" "the wrapped git changes nothing: $OUT"
+    assert_equals "C" "$(command sort -u "$bin/locales")" "every git call runs with LC_ALL=C"
 }
 
 test_git_warning_is_shown_and_passes() {
@@ -426,6 +439,7 @@ run_test test_ls_tree_failure_is_reported "git ls-tree fails -> 1, with git's me
 run_test test_cat_file_failure_is_not_a_skip "git cat-file fails -> 1, not 77"
 run_test test_grep_failure_is_reported "git grep fails -> 1, with git's message"
 run_test test_unreadable_blob_is_reported "git grep skips an unreadable file -> 1"
+run_test test_git_runs_in_a_fixed_locale "every git call runs in the C locale"
 run_test test_git_warning_is_shown_and_passes "git warning -> 0, and shown"
 run_test test_show_failure_is_reported "git show fails -> 1, with git's message"
 run_test test_build_arg_overrides_the_default "build arg equal to the pin -> 0"
