@@ -69,7 +69,9 @@
 #      moves past the old one, bounded by --rerun-wait. Full: a real failure,
 #      exit 1 with no re-run (after the retry window above). Unknown: one re-run
 #      on attempt 1, else exit 1. If someone else re-ran it first, join their
-#      attempt.
+#      attempt. Theirs may be narrowed too: the auto-retry re-runs only the failed
+#      jobs, which keeps attempt 1's selection. So if it fails, read its mode and
+#      re-run a narrowed one, rather than report a full run that never happened.
 #   6. Wait on that run ID until it completes, bounded by --timeout-min. A failure
 #      here gets the same retry window.
 #
@@ -408,7 +410,10 @@ run_mode() {
 
 # rerun <id> <attempt> — re-run ALL jobs of the run (never --failed: select must
 # run again to see the new attempt number), then wait until the attempt moves.
+# Sets RACED to whether it joined an attempt that someone else started.
+RACED=false
 rerun() {
+    RACED=false
     local id="$1" old="$2" waited=0 st r_att rc=0 err
     # A refused re-run is fine ONLY when someone else re-ran it first (the
     # ci::full-tests label workflow, a human): the attempt has then moved, and
@@ -424,6 +429,7 @@ rerun() {
             die_gh "gh run rerun failed (exit $rc): $err"
         fi
         command printf 'ci-full-run: run %s was already re-run (attempt %s); joining it\n' "$id" "$r_att" >&2
+        RACED=true
         return 0
     fi
     command printf 'ci-full-run: re-ran run %s (attempt %s) for %s\n' "$id" "$old" "$head" >&2
@@ -472,7 +478,8 @@ retry_pending() {
 # retried <attempt> <conclusion> — true once the auto-retry has started the next
 # attempt; false at once when none is due, or after --retry-wait seconds without
 # one. Exits 9 if --timeout-min comes first: a window cut short proves nothing.
-# Bounded by the clock, since a read can take as long as a sleep.
+# Exits 5 if the PR comes to conflict with its base meanwhile, as every other wait
+# does. Bounded by the clock, since a read can take as long as a sleep.
 retried() {
     local old="$1" st r_att now end
     retry_pending "$old" "$2" || return 1
@@ -485,6 +492,9 @@ retried() {
         is_nonneg_int "${r_att:-}" || die_gh "run $run_id reported no attempt number"
         [ "$r_att" -le "$old" ] || return 0
         now="$(command date +%s)"
+        if [ "$now" -ge "$end" ] || [ "$now" -ge "$deadline" ]; then
+            ! confirm_conflict || emit conflict "${src:-existing}" "$run_id" "$PR_CONFLICT_EXIT"
+        fi
         if [ "$now" -ge "$end" ]; then
             command printf 'ci-full-run: no automatic retry of run %s within %ss. By hand: gh run rerun %s --failed\n' \
                 "$run_id" "$retry_wait" "$run_id" >&2
@@ -495,6 +505,7 @@ retried() {
                 "$run_id" "$timeout_min" >&2
             emit timeout "${src:-existing}" "$run_id" 9
         fi
+        ! conflicts || emit conflict "${src:-existing}" "$run_id" "$PR_CONFLICT_EXIT"
         command sleep 5
     done
 }
@@ -589,6 +600,13 @@ while :; do
             success) emit pass "$src" "$run_id" 0 ;;
             *)
                 is_nonneg_int "${s_att:-}" || die_gh "run $run_id reported no attempt number"
+                if [ "$RACED" = true ]; then
+                    mode="$(run_mode "$run_id")" || exit $?
+                    if [ "$mode" = narrowed ]; then
+                        rerun "$run_id" "$s_att"
+                        continue
+                    fi
+                fi
                 ! retried "$s_att" "$s_concl" || continue
                 command printf 'ci-full-run: run %s concluded %s\n' "$run_id" "$s_concl" >&2
                 emit fail "$src" "$run_id" 1

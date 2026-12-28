@@ -27,8 +27,10 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #                   A name after `skipped:` gets that conclusion.
 #   jobs.<id>.a<N>  the whole `{"jobs": [...]}` answer for `run view <id> --attempt N
 #                   --json jobs` (absent: jobs.<id>, as without --attempt)
-#   raced.<id>      present: `run rerun <id>` is refused because someone else
-#                   re-ran it first (the attempt still moves: view.<id>.rerun)
+#   raced.<id>      present: the next `run rerun <id>` is refused because someone
+#                   else re-ran it first (the attempt still moves:
+#                   view.<id>.rerun). Used up by that one refusal.
+#   raced-jobs.<id> becomes jobs.<id> at that refusal: the other attempt's jobs
 #   fail.<verb>     present: that gh verb exits 1
 #   merge           "<mergeable> <mergeStateStatus>" per mergeability read (#1642;
 #                   last repeats; absent: MERGEABLE CLEAN; ERR fails the call)
@@ -99,7 +101,7 @@ case "$verb" in
         ;;
     "run rerun")
         : >"$sb/rerun.$3"
-        [ ! -e "$sb/raced.$3" ] || { echo "stub: run $3 cannot be rerun; it is already running" >&2; exit 1; }
+        [ ! -e "$sb/raced.$3" ] || { rm -f "$sb/raced.$3"; [ ! -e "$sb/raced-jobs.$3" ] || mv "$sb/raced-jobs.$3" "$sb/jobs.$3"; echo "stub: run $3 cannot be rerun; it is already running" >&2; exit 1; }
         ;;
     "run view")
         if [[ "$*" == *"--json jobs"* ]]; then

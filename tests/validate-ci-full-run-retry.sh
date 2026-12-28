@@ -189,6 +189,67 @@ test_failure_seen_while_waiting_gets_the_window() {
     assert_immediate_fail "attempt 2 with a bound of 2"
 }
 
+# The automatic retry re-runs only the failed jobs, so on a narrowed attempt 1 it
+# starts a second NARROWED attempt. When it beats this script's own re-run, that
+# attempt's red gate is not a failed full run.
+test_narrowed_attempt_that_won_the_race_is_re_run() {
+    need_jq || return 0
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json in_progress "" 2)" "$(view_json completed failure 2)" \
+        "$(view_json queued "" 3)" "$(view_json completed success 3)"
+    : >"$SB/state/raced.100"
+    run_declared
+    assert_exit 0 "$RC" "the full attempt 3 passed"
+    assert_contains "$OUT" "joining it" "after joining the automatic attempt 2"
+    assert_not_contains "$OUT" "result=fail" "whose narrowed red was not reported"
+    assert_equals "2" "$(gh_log | command grep -c '^run rerun 100')" "one refused re-run, one of the narrowed attempt"
+    # This script's own re-run gets no further one, whatever mode its legs show.
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed failure 2)" \
+        "$(view_json queued "" 3)" "$(view_json completed failure 3)"
+    : >"$SB/state/raced.100"
+    run_declared
+    assert_exit 1 "$RC" "attempt 3, which this script started, failed"
+    assert_equals "2" "$(gh_log | command grep -c '^run rerun 100')" "and was not re-run"
+    # A joined attempt that WAS full is a real failure: no second full run.
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed failure 2)"
+    : >"$SB/state/raced.100"
+    legs 100 full
+    command mv "$SB/state/jobs.100" "$SB/state/raced-jobs.100"
+    run_declared
+    assert_exit 1 "$RC" "a full attempt someone else started, failed"
+    assert_contains "$OUT" "result=fail" "is a fail"
+    assert_equals "1" "$(gh_log | command grep -c '^run rerun 100')" "and is not re-run"
+}
+
+# The base can move during the window, as in every other wait (#1642).
+test_conflict_inside_the_window_is_exit_5() {
+    need_jq || return 0
+    local flags reads n
+    for flags in "--retry-wait 300" "--retry-wait 900 --timeout-min 8"; do
+        # A clean run counts the mergeability reads. The conflict then first shows
+        # on the second read, and on the very last one, which must be confirmed.
+        failed_full "$A1_RED"
+        jobs 1 "$NO_RUNNER"
+        # shellcheck disable=SC2086  # two words per flag
+        run_declared $flags
+        reads="$(gh_log | command grep -c mergeable)"
+        assert_true "[ '$reads' -ge 3 ]" "$flags: the window reads mergeability ($reads reads)"
+        for n in 2 "$reads"; do
+            failed_full "$A1_RED"
+            jobs 1 "$NO_RUNNER"
+            while [ "$n" -gt 1 ]; do
+                command printf 'MERGEABLE CLEAN\n' >>"$SB/state/merge"
+                n=$((n - 1))
+            done
+            command printf 'CONFLICTING DIRTY\n' >>"$SB/state/merge"
+            # shellcheck disable=SC2086
+            run_declared $flags
+            assert_exit 5 "$RC" "$flags: a conflict after $(command grep -c CLEAN "$SB/state/merge") clean reads"
+            assert_contains "$OUT" "result=conflict" "$flags: result=conflict"
+            assert_not_contains "$OUT" "result=fail" "$flags: not a fail"
+        done
+    done
+}
+
 test_real_failures_are_immediate() {
     need_jq || return 0
     local row
@@ -286,6 +347,8 @@ run_test test_window_without_a_retry_is_a_fail "retry: no new attempt within --r
 run_test test_timeout_inside_the_window_is_exit_9 "retry: --timeout-min reached inside the window is exit 9, not a fail"
 run_test test_gate_name_comes_from_the_config "retry: the gate that may be red is the one merge_gate_check names"
 run_test test_failure_seen_while_waiting_gets_the_window "retry: a failure seen while waiting gets the window, up to the bound"
+run_test test_narrowed_attempt_that_won_the_race_is_re_run "retry: a narrowed attempt that beat this script's re-run is re-run, not a fail"
+run_test test_conflict_inside_the_window_is_exit_5 "retry: a base conflict that appears inside the window is exit 5"
 run_test test_real_failures_are_immediate "retry: a real failure is reported at once"
 run_test test_undeclared_retry_is_immediate "retry: without a declared retry nothing waits"
 run_test test_unreadable_jobs_are_exit_3 "retry: an unreadable job list is exit 3"
