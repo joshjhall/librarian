@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ hi
+
+∷ API Error: 529 stub. This is a server-side issue, usually temporary — try again in a moment. If it persists,
+  check your inference gateway (127.0.0.1:18529).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents

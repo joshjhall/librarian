@@ -20,7 +20,7 @@
 #           labelled distinctly ("escalation — …" / "dead-end — …").
 #   panes — `tmux capture-pane` on live `golem-*` sessions, matched against the
 #           modal PROMPT OVERLAY ("Do you want to proceed?" / the ExitPlanMode
-#           plan prompt / an AskUserQuestion escalation fork's `Enter to select`
+#           plan prompt / an AskUserQuestion escalation fork's `enter to select`
 #           footer — #257). The "capture-pane is blank until exit" caveat applies
 #           to scrolling WORK OUTPUT, not the prompt overlay, which renders over
 #           the alt-screen and is reliably scrapeable — and is the better
@@ -300,9 +300,9 @@ pane_suggestion_suffix() {
 
 # The multi-question-form push message (#467). It states the KEYSTROKE RULE
 # rather than just the gate class, because the observed operator error was
-# applying the single-question reflex (`1 Enter`) to a widget where a digit does
-# nothing or hits the wrong question — and where the review screen will submit a
-# partially-answered form. Forward-order + never-a-digit are the two constraints
+# applying the single-question reflex (`1 Enter`) to a widget where, on 2.1.358, it
+# answers TWO questions (older versions: nothing, or the wrong one) — and where the
+# review screen will submit a partially-answered form. Forward-order + never-a-digit are the two constraints
 # that keep a broker out of that failure, so the label carries them: it is the
 # one place the correction reliably reaches the operator, and it says what to do
 # rather than merely what happened. (The full protocol, including the
@@ -744,7 +744,7 @@ owner_scope() {
 #
 # The multi-question form (#467) sits immediately BEFORE the fork for that same
 # reason, and the order is the whole point of the branch: a form paints the fork's
-# `Enter to select` footer too, so with the two swapped pane_is_fork would match
+# selection footer too, so with the two swapped pane_is_fork would match
 # first and every form would be labelled a plain "escalation" — sending the
 # operator to the single-question brokers that resolve it WRONG (a partial
 # submit). A unit rc check cannot catch that regression; the end-to-end dispatch
@@ -904,6 +904,13 @@ confirm_turn_end() {
 # footer). Prints the class.
 pane_liveness_class() {
     local footer
+    # An open 2.1.358 prompt is indeterminate, as it was when none of the arms below
+    # matched. Its text (a question, a command) could contain any phrase they read,
+    # and make a golem parked on a human look busy or dead (#1792).
+    if pane_has_open_prompt "$1"; then
+        command echo ""
+        return 0
+    fi
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
     case "$footer" in
         *"esc to interrupt"*)

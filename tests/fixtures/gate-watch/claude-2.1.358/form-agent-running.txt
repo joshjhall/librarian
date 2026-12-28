@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ First launch one general-purpose agent in the background
+  with the prompt: run 'sleep 50' in Bash and reply done.
+  Then immediately call AskUserQuestion once with two
+  questions, headers 'Layout' and 'Shell', two options
+  each.
+
+● Agent(Run sleep 50 and reply)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+  Ask  Layout   Shell   Submit
+
+  Which layout do you want?
+  ❯ 1. Single column
+       One stacked column that works at any width.
+    2. Two columns
+       Main content beside a sidebar; needs more width.
+    3. Type something else
+
+  ←/→ to switch · enter to select · esc to cancel

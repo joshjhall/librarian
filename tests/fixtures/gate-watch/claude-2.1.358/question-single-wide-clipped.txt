@@ -1,0 +1,14 @@
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Layout
+
+  Which layout?
+  ❯ 1. Single column
+       All content stacks vertically in one column, which is simplest and works best on narrow screens.
+    2. Two column
+       Main content sits beside a sidebar, giving secondary info room without scrolling far.
+  ↓ 3. Grid
+       Content is arranged as equal-sized cards in a responsive grid, suited to browsing many items.
+  +1 more option
+  ↑/↓ to navigate · enter to select · esc to cancel

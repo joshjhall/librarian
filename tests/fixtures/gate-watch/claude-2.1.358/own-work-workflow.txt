@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ Use a workflow: call the Workflow tool once with a script whose meta name is 'slow-demo' and description 'demo', and
+  whose body is: await parallel([() => agent('Run: sleep 60, in Bash, then reply done'), () => agent('Run: sleep 60, in
+  Bash, then reply done')]); Then say OK and stop.
+
+● Skill(workflow-authoring)
+  ⎿  Loaded skill
+
+● Workflow(demo)
+  ⎿  Running in background · /workflows to monitor and save · medium size (/config)
+  ⎿  Allowed by auto mode
+
+● OK. The slow-demo workflow is running in the background (run ID wf_1c44a68d-cbc). I'll be notified when it completes;
+  you can follow it with /workflows.
+
+✻ Waiting for 1 dynamic workflow to finish
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ check the slow-demo workflow status
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+  ◯ slow-demo  ▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱  0/2 · 20s · ↓ 64.7k tokens

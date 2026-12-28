@@ -198,13 +198,13 @@ dispatch is sequential and cheap — **not** workflow-driven.
 
    **A multi-question `AskUserQuestion` form takes DIFFERENT keystrokes (#467).**
    That `1 Enter` send assumes a single-question prompt: in the multi-question
-   tabbed widget a digit does nothing or lands on the wrong question, and the
+   tabbed widget the digit answers one question and `Enter` the next, and the
    review screen will `Submit` a **partially-answered** form — resolving the gate
    wrongly rather than failing visibly. So a broker must **branch on
    single-vs-multi**, which is why the gate-watch labels that class distinctly
    (*"escalation (multi-question form) — forward-order only, never a digit"*).
    Answer it forward-order with `↑/↓`+`Enter`, letting the widget auto-advance,
-   and submit only once every question shows `☒`; fall back to cancel-then-text-
+   and submit only once every question is marked answered; fall back to cancel-then-text-
    directive if an earlier answer needs revising — `monitor-protocol.md` § *A
    multi-question form is brokered differently*.
 

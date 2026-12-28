@@ -73,11 +73,13 @@ data-only invariant below).
 **A multi-question form is brokered differently — different keystrokes, or
 cancel and relay as text (#467).** When the gate-watch line reads *"escalation
 (multi-question form) — forward-order only, never a digit"*, the golem raised
-**2+ questions in one `AskUserQuestion`**, rendered as a tabbed widget (`☐`/`☒`
-per question, a `✔ Submit` tab). **Neither broker above applies as written**: the
-`send-keys 1 Enter` recipe assumes a single-question prompt (a digit does nothing
-here, or hits the wrong question), and an inbox `answer` carries one option per
-gate-id while a form has no single answer. Both fail by **resolving the gate
+**2+ questions in one `AskUserQuestion`**, rendered as a tabbed widget. On Claude
+Code 2.1.358 the tab bar reads `Ask  File name ✔   Unknown keys   Submit`, where
+`✔` marks an answered question (a single question reads `Ask · File name`). Older
+versions draw `☐`/`☒` per question and a `✔ Submit` tab. **Neither broker above
+applies as written**: the `send-keys 1 Enter` recipe assumes a single-question
+prompt (here it can answer two questions, see below), and an inbox `answer`
+carries one option per gate-id while a form has no single answer. Both fail by **resolving the gate
 wrong** rather than visibly failing — so use one of the two paths below instead.
 
 **Step 1 is the same either way — present all N questions** via **one**
@@ -91,20 +93,21 @@ two-question plan-time form (golem-16), both answers recorded correctly:
 
 1. Land on question 1 (the widget opens on it).
 2. `↑/↓` to the desired option, `Enter` to select. The widget **auto-advances to
-   the next unanswered question** (`☒` appears on the one just answered).
+   the next unanswered question** (`✔`, or `☒` in older versions, appears on the
+   one just answered).
 3. Repeat `↑/↓` + `Enter` for each subsequent question **in the order presented**.
 4. After the last one the widget lands on the `Submit answers / Cancel` review
-   screen with **every** question `☒`. `Enter` on "Submit answers" commits the
-   vector atomically.
+   screen with **every** question marked answered. `Enter` on "Submit answers"
+   commits the vector atomically.
 
 > **Never navigate backward.** Answer in the widget's own order, let it
-> auto-advance, and submit only once every question shows `☒`.
+> auto-advance, and submit only once every question is marked answered.
 
 **Path B — cancel-then-text-directive (fallback).** Use it whenever Path A does
 not apply: you need to **revise an earlier answer**, answers were taken out of
 order, or the widget is in any state you did not drive from question 1. Select
-`Cancel` on the review screen — the golem logs "User declined to answer
-questions" and drops back to its prompt with nothing submitted — then **relay
+`Cancel` on the review screen — the golem logs that the questions
+were declined and drops back to its prompt with nothing submitted — then **relay
 every decision as one plain-text directive** naming each choice ("Both
 decisions: (1) Commit-back = Auto-MR … (2) Frontmatter = Surgical …"). Proven
 across three live incidents (2026-07-21 golem-13, and two more brokering #816
@@ -147,20 +150,28 @@ mid-turn and gets it at the next turn boundary — do not re-send (#1464).
 **What actually breaks — the constraints both paths are built on.** Backward
 navigation is the move that fails, not keystrokes in general:
 
-- **Digit-select does not work** in this widget. A sent digit did nothing in one
-  incident and **landed on the wrong question** in another; it needs `↑/↓` +
-  `Enter`, unlike the single-question prompt where `1`+`Enter` selects. **So a
+- **Never send a digit** to this widget. In older versions a digit did nothing in
+  one incident and **landed on the wrong question** in another. On 2.1.358 a digit
+  answers the current question **and advances**, so `1 Enter` also accepts the
+  first option of the *next* question. **So a
   broker must branch on single-vs-multi question** — which is what the distinct
   gate-watch label above is for.
 - **`Tab` does not reliably reach an unanswered question.** After answering Q2
   first, `Tab` cycled between the *answered* question and the Submit/review
-  screen — never onto the still-`☐` Q1, despite the tab bar implying it would.
+  screen — never onto the unanswered Q1, despite the tab bar implying it would.
   This is why Path A insists on forward order.
-- **The review screen offers `Submit` while questions are unanswered** ("⚠ You
-  have not answered all questions"). One stray Enter submits a **half-answered
+- **The review screen offers `Submit` while questions are unanswered** (`Shell:
+  Not answered` on 2.1.358, "⚠ You have not answered all questions" before).
+  One stray Enter submits a **half-answered
   form**, and the golem acts on it as a decision the operator never made. Path A
-  avoids this by construction (submit only at all-`☒`); Path B avoids it by not
+  avoids this by construction (submit only when all are answered); Path B avoids it
+  by not
   submitting at all.
+
+**One multi-select question** (footer `space to toggle`) gets the plain escalation
+label, but `1 Enter` answers nothing: on 2.1.358 the digit ticks a box and `Enter`
+unticks it. Tick each choice once by its digit, move down to `Submit`, press
+`Enter`, then `Enter` again on `Submit answers`. Check the ticks on the pane first.
 
 **Read the pane, not just the footer.** On #816 the first `capture-pane` showed
 only **one** of the form's **two** questions — the tab bar had scrolled above the

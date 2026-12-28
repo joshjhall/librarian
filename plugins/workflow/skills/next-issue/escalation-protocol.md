@@ -194,12 +194,12 @@ you are expected to have looked, and to say what you found.
 ## Raise ONE question per gate (#467)
 
 When this gate surfaces as an `AskUserQuestion`, prefer **one question**. A form
-carrying 2+ questions renders as a tabbed widget (`☐`/`☒` per question, a
-`✔ Submit` tab) whose keystroke rules **differ** from the single-question prompt:
-a digit selects in the latter but does nothing (or hits the wrong question) in
-the former, and the review screen will offer `Submit` while a question is still
-`☐`. An orchestrator *can* broker it — forward-order `↑/↓`+`Enter`, submitting
-only at all-`☒` (`orchestrate/monitor-protocol.md`) — but the margin for a
+carrying 2+ questions renders as a tabbed widget (one tab per question and
+a `Submit` tab) whose keystroke rules **differ** from the single-question prompt:
+`1 Enter` selects in the latter but can answer two questions in the former, and
+the review screen will offer `Submit` while a question is still unanswered. An
+orchestrator *can* broker it — forward-order `↑/↓`+`Enter`, submitting only when
+all are answered (`orchestrate/monitor-protocol.md`) — but the margin for a
 **half-answered submit** is real, and the inbox broker cannot carry it at all
 (one option per gate-id, while a form has no single answer).
 
@@ -236,6 +236,7 @@ Read the run's level from `autonomy_level` in the state file (see
      feed message, the issue comment, and your own later `consume` call) — one
      id, three carriers, so the orchestrator's answer can never be mis-delivered
      to another golem or another gate (#227).
+
   2. Emit the payload to the orchestrate feed classified as an `escalation` (so
      the orchestrator, `${CLAUDE_PLUGIN_ROOT}/scripts/golem-status.sh`, and
      `${CLAUDE_PLUGIN_ROOT}/scripts/golem-gate-watch.sh` surface it distinctly
@@ -254,11 +255,13 @@ Read the run's level from `autonomy_level` in the state file (see
      comment** for traceability, prefixing it with the `{GATE_ID}` so a human
      reading the issue can match it to the feed line (`gh issue comment {N}
      --body …` / `glab issue note {N} --message …`).
+
   4. For a **lone `/workflow:next-issue`** with no orchestrator, also surface the payload
      **inline** and block the interactive session (there is no orchestrator to
      write the inbox, so this path stays the interactive in-session block —
      brokering augments the orchestrated case, it does not replace the lone
      one).
+
   5. **Under an orchestrator only — wait indefinitely by polling the inbox.**
      (In the lone `/workflow:next-issue` case of step 4 you have already blocked inline;
      do **not** also enter this loop — there is no orchestrator to write the

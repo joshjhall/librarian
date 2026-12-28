@@ -39,8 +39,12 @@
 # script's own comments, in tests/golem-gate-watch.sh, and in golem work output;
 # a golem editing/`cat`-ing such a file would otherwise self-trip a false
 # plan/permission gate push.
+#
+# Both also rule out a live question first (_pane_is_question): its text is written by
+# the model and may contain any of these phrases (#1792).
 pane_is_plan_gate() {
     local footer
+    _pane_is_question "$1" && return 1
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
     case "$footer" in
         *"Ready to code"*) return 0 ;;
@@ -54,24 +58,139 @@ pane_is_plan_gate() {
 
 # Generic permission-decision overlay (Bash/Edit/push/PR `ask` rules etc.).
 # Footer-anchored for the same #246/#452 reason as pane_is_plan_gate above.
+#
+# The file-tool prompts word the question per tool ("Do you want to make this
+# edit to X?", "… create X?", "… overwrite X?"), so they never matched the phrase.
+# On 2.1.358 those and the Bash prompt end in a `tab to amend · … · esc to cancel`
+# hint, matched here as the pane's LAST line. WebFetch's prompt ends in the generic
+# selection footer instead, so it needs its own phrase, or pane_is_fork would call
+# it an escalation (#1792). The phrase must sit at that prompt's own one-space
+# indent, which question text never has. It is looked for in the wider window,
+# because at 40 columns the wrapped options push it above the footer region.
+WEBFETCH_RE='^ ?Do you want to allow Claude to( |$)'
+PERM_FOOTER_RE='^[[:space:]]*tab to amend · .*esc to cancel$'
 pane_is_gate() {
     local footer
+    _pane_is_question "$1" && return 1
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
     case "$footer" in
         *"Do you want to proceed"*) return 0 ;;
     esac
+    _pane_footer_line "$footer" "$PERM_FOOTER_RE" >/dev/null && return 0
+    _pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE" >/dev/null &&
+        _pane_has_webfetch_line "$1"
+}
+
+# _pane_ask_header <text> — print the live 2.1.358 question header, or return 1.
+# The header is the line DIRECTLY under the full-width rule that opens the modal, in
+# every capture. Position is what identifies it: a question or an option that reads
+# "Ask · x" has no rule above it. Only the LOWEST rule counts, since that one opens
+# the live modal: a header quoted higher up cannot relabel a permission prompt.
+_pane_ask_header() {
+    local line prev="" header=""
+    while IFS= read -r line; do
+        case "$prev" in
+            "────"*)
+                case "$line" in
+                    "  Ask · "?* | "  Ask  "?*) header="$line" ;;
+                    *) header="" ;;
+                esac
+                ;;
+        esac
+        prev="$line"
+    done <<<"$1"
+    [ -n "$header" ] && command printf '%s\n' "$header"
+}
+
+# pane_has_open_prompt <pane-text> — the pane ends in a 2.1.358 question or
+# permission footer, whichever prompt it is. The plan prompt's footer is neither.
+pane_has_open_prompt() {
+    _pane_footer_line "$1" "$SELECT_FOOTER_NEW_RE" >/dev/null ||
+        _pane_footer_line "$1" "$PERM_FOOTER_RE" >/dev/null
+}
+
+# _pane_is_question <pane-text> — a live AskUserQuestion in the 2.1.358 rendering,
+# single or form. On a narrow pane the header may be clipped off; the modal then
+# paints ASK_CLIPPED_RE's marker, which counts as a question too, unless the WebFetch
+# prompt's own line is in view: a short pane clips that prompt with the same marker.
+_pane_is_question() {
+    _pane_footer_line "$1" "$SELECT_FOOTER_NEW_RE" >/dev/null || return 1
+    _pane_ask_header "$1" >/dev/null && return 0
+    "$GREP" -qE "$ASK_CLIPPED_RE" <<<"$("$TAIL" -n "$pane_footer_lines" <<<"$1")" &&
+        ! _pane_has_webfetch_line "$1"
+}
+
+# _pane_has_webfetch_line <pane-text> — the WebFetch prompt's question line is in view.
+_pane_has_webfetch_line() {
+    "$GREP" -qE "$WEBFETCH_RE" <<<"$("$TAIL" -n "$pane_error_lines" <<<"$1")"
+}
+
+# _pane_footer_line <text> <regex> — print the footer that ENDS the text, if it
+# matches; else return 1. A narrow pane wraps a long footer (the write-in row's, at
+# 40 columns), so the last line is tried alone, then joined to the one or two
+# directly above it.
+_pane_footer_line() {
+    local text="$1" re="$2" joined="" line _n
+    text="${text%"${text##*[![:space:]]}"}"
+    for _n in 1 2 3; do
+        line="${text##*$'\n'}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ -n "$line" ] || return 1
+        joined="$line${joined:+ ${joined#"${joined%%[![:space:]]*}"}}"
+        if "$GREP" -qE "$re" <<<"$joined"; then
+            command printf '%s\n' "$joined"
+            return 0
+        fi
+        case "$text" in
+            *$'\n'*) text="${text%$'\n'*}" ;;
+            *) return 1 ;;
+        esac
+    done
     return 1
+}
+
+# Selection-modal footer (#1792). pane_select_footer prints which rendering a
+# pane's footer is in, `old` or `new`, or returns 1 when it is not a selection
+# modal. pane_is_fork and pane_is_multi_question_form share it, so the footer
+# vocabulary has one owner.
+#
+#   old  `Enter to select · ↑/↓ to navigate · Esc to cancel`. Must START its line.
+#   new  `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`
+#        (captured on 2.1.358). Three things vary: a multi-select question says
+#        `space to toggle`; the write-in and Submit rows say `enter to submit` /
+#        `enter to confirm`; a narrow pane drops the leading hints, then wraps.
+#        The review screen after ONE multi-select question adds `← to go back`.
+#
+# THE NEW FORM MUST BE THE PANE'S LAST LINE. The new modal replaces the input box
+# and nothing is painted under it: no mode footer, status line, shell
+# count or agent roster (each captured). Everywhere else the input box and the mode footer sit below the
+# work output, so a golem that cats this file or a captured fixture cannot match,
+# even with a byte-exact footer line on screen.
+#
+# Both line anchors matter for the same reason: prose QUOTES these footers.
+SELECT_FOOTER_OLD_RE='^[[:space:]]*Enter to select([[:space:]]*·|[[:space:]]*$)'
+SELECT_FOOTER_NEW_RE='^[[:space:]]*((↑/↓|←/→|←) to [a-z ]+ · )*(enter to (select|submit|confirm)|space to toggle) · ([^·]+ · )*esc to cancel$'
+pane_select_footer() {
+    local footer
+    footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
+    if _pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE" >/dev/null; then
+        command echo "new"
+    elif "$GREP" -qE "$SELECT_FOOTER_OLD_RE" <<<"$footer"; then
+        command echo "old"
+    else
+        return 1
+    fi
 }
 
 # AskUserQuestion escalation-fork overlay (issue #257). A golem parked at a
 # numbered architectural/scoping decision — an ESCALATION gate per
 # `orchestrate/autonomy-levels.md`, human at L1–L3 — paints a selection modal
-# whose stable signature is the footer line `Enter to select` (rendered with
-# `↑/↓ to navigate` / `Tab/Arrow keys to navigate`). This overlay matches
+# whose signature is its footer line — see pane_select_footer above for the two
+# renderings. This overlay matches
 # neither pane_is_plan_gate nor pane_is_gate, so before this matcher a fork was
 # silently missed by the pane channel.
 #
-# `Enter to select` is the generic Claude Code selection-modal footer, not unique
+# That footer is the generic Claude Code selection-modal footer, not unique
 # to AskUserQuestion, so this is a BEST-EFFORT label of last resort: run only
 # AFTER the plan-gate and generic-gate matchers, it names an overlay they didn't
 # recognize an "escalation" on the assumption it is a fork. That is right for a
@@ -87,23 +206,19 @@ pane_is_gate() {
 #      footer) is classified as itself, never downgraded to an escalation.
 #   2. The match is ANCHORED to the pane's FOOTER region (last $pane_footer_lines
 #      lines, where the modal footer renders) — NOT the whole scrollback — the
-#      same protection pane_liveness_class uses for #246. `Enter to select` now
-#      appears in this script's own comments and in tests/golem-gate-watch.sh, so
-#      a golem cat-ing/grepping those files would otherwise self-trip the matcher
-#      into a false `escalation` notification.
+#      same protection pane_liveness_class uses for #246. The footer text appears
+#      in this script's own comments and in tests/golem-gate-watch.sh, so a golem
+#      cat-ing/grepping those files would otherwise self-trip the matcher into a
+#      false `escalation` notification.
 pane_is_fork() {
-    local footer
-    footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
-    case "$footer" in
-        *"Enter to select"*) return 0 ;;
-    esac
-    return 1
+    pane_select_footer "$1" >/dev/null
 }
 
 # Multi-question AskUserQuestion form (issue #467). A golem raising 2+ questions
-# in ONE prompt paints a TABBED widget — a per-question tab bar with `☐`/`☒`
-# checkboxes and a trailing `✔ Submit` tab — over the same `Enter to select`
-# footer a single-question fork paints. It is therefore a strictly MORE SPECIFIC
+# in ONE prompt paints a TABBED widget. The block below describes the OLD rendering;
+# the 2.1.358 one is described at ASK_CLIPPED_RE. The old one has a per-question tab
+# bar with `☐`/`☒` checkboxes and a trailing `✔ Submit` tab, over the same
+# `Enter to select` footer a single-question fork paints. It is therefore a strictly MORE SPECIFIC
 # fork, and panes_snapshot() runs it BEFORE pane_is_fork so the general branch
 # cannot shadow it (the same precedence discipline plan-gate/generic-gate already
 # use, and the same reason pane_is_api_error runs before pane_is_turn_end).
@@ -138,7 +253,7 @@ pane_is_fork() {
 # trip tests/lint-env-var-drift.sh.
 #
 # TWO SIGNALS ARE REQUIRED, and neither alone is sufficient:
-#   footer `Enter to select` — without it this is not a selection modal at all;
+#   a selection footer — without it this is not a selection modal at all;
 #   a widget glyph in the wider window — without it this is the ORDINARY
 #   single-question fork that pane_is_fork already handles.
 #
@@ -212,6 +327,25 @@ pane_is_fork() {
 # bar matches. Removing an anchor turns
 # test_pane_multi_question_form_scrolled_off_top_prose red.
 MULTI_Q_RE='^[[:space:]]*(←[[:space:]]*)?(☐|☒).*(☐|☒|✔[[:space:]]*Submit([^[:alnum:]]|$))|^[[:space:]]*(←[[:space:]]*)?✔[[:space:]]*Submit([^[:alnum:]]|$)|^[[:space:]]*⚠[^`]*not answered all'
+
+# The NEW rendering (#1792, captured on 2.1.358) has no checkboxes at all:
+#   form    `  Ask  File name ✔   Unknown keys   Submit`   (✔ = answered)
+#   single  `  Ask · File name`
+# Its own footer names a form whenever the pane is wide enough: `←/→ to switch` is
+# painted only when there are tabs. That signal is tied to the live widget, so it
+# is read first, and it needs no scan. A narrow pane (seen at 40 and 50 columns)
+# drops the hint, and there the header decides. The bar can wrap there, so
+# `Submit` may be on the next row and is not required. The NEAREST header wins,
+# since the live widget's is always the lowest: a finished form's bar in
+# scrollback cannot relabel a later single question. See _pane_ask_header.
+#
+# A narrow form taller than the pane clips its own header, and scrollback does not
+# hold it either (captured at 50x40). The modal then paints `↑ N more lines`. (A
+# wide, short pane keeps the header and paints `+N more option` instead.) The
+# header is unknowable there, so the answer is "form", the safe error of the two:
+# see "A false form is a slower gate" below.
+ASK_CLIPPED_RE='^[[:space:]]*↑ [0-9]+ more lines?$'
+
 # pane_is_multi_question_form <pane-text> [<session>]
 #
 # The optional SECOND argument is what closes #1010, and it is deliberately
@@ -269,17 +403,23 @@ MULTI_Q_RE='^[[:space:]]*(←[[:space:]]*)?(☐|☒).*(☐|☒|✔[[:space:]]*Su
 # wider has learned nothing extra, so it reports what the narrow check reports;
 # it cannot invent a match, and every text-only caller keeps working unchanged.
 pane_is_multi_question_form() {
-    local pane="$1" sess="${2:-}" footer window wide
-    # Guard 1 (footer-anchored): an active run-spinner means the golem is working.
+    local pane="$1" sess="${2:-}" footer window wide style header
+    # Guard 1 (footer-anchored): it must be a selection modal.
+    style="$(pane_select_footer "$pane")" || return 1
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$pane")"
-    case "$footer" in
-        *"esc to interrupt"*) return 1 ;;
-    esac
-    # Guard 2 (footer-anchored): it must be a selection modal.
-    case "$footer" in
-        *"Enter to select"*) ;;
-        *) return 1 ;;
-    esac
+    # Guard 2 (footer-anchored): an active run-spinner means the golem is working.
+    # OLD rendering only. The new footer ends the pane, so no spinner can be live
+    # below it, and the phrase could only be the question's own text.
+    if [ "$style" = "old" ]; then
+        case "$footer" in
+            *"esc to interrupt"*) return 1 ;;
+        esac
+    fi
+    if [ "$style" = "new" ]; then
+        case "$(_pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE")" in
+            *"←/→ to switch"*) return 0 ;;
+        esac
+    fi
     # Guard 3 (wider window): the tab bar that makes it MULTI-question. It renders
     # ABOVE the footer and — the #1010 case — can sit above the visible pane
     # entirely, so prefer a scrollback read when the caller named a session.
@@ -290,6 +430,16 @@ pane_is_multi_question_form() {
     fi
     # Fallback (and the no-session path): today's visible-pane tail.
     [ -z "$window" ] && window="$("$TAIL" -n "$pane_error_lines" <<<"$pane")"
+    if [ "$style" = "new" ]; then
+        if "$GREP" -qE "$ASK_CLIPPED_RE" <<<"$footer"; then
+            return 0
+        fi
+        header="$(_pane_ask_header "$window")" || return 1
+        case "$header" in
+            "  Ask  "*) return 0 ;;
+        esac
+        return 1
+    fi
     command printf '%s\n' "$window" | "$GREP" -qE "$MULTI_Q_RE"
 }
 
@@ -357,6 +507,10 @@ OWN_WORK_RE="${OWN_WORK_RE}|[Ww]aiting for.*dynamic workflow"
 OWN_WORK_RE="${OWN_WORK_RE}|[Ww]aiting for.*to finish"
 OWN_WORK_RE="${OWN_WORK_RE}|[0-9]+/[0-9]+[[:space:]]+agents[[:space:]]+done"
 OWN_WORK_RE="${OWN_WORK_RE}|(▰|▱){3,}[[:space:]]+[0-9]+/[0-9]+"
+# A background agent's roster row, `◯ general-purpose  <task>  17s · ↓ 32.6k tok`.
+# On 2.1.358 the roster sits BELOW the mode footer and pushes the `Waiting for …`
+# line out of the footer window. It is removed when the agents finish (#1792).
+OWN_WORK_RE="${OWN_WORK_RE}|^[[:space:]]*◯[[:space:]].*[[:space:]][0-9]+[hms][[:space:]]+·"
 pane_pending_own_work() {
     local footer
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"

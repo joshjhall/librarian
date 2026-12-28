@@ -58,6 +58,7 @@ source_fragments "$SCRIPT_DIR/gate-watch" \
     10-feed-snapshot.sh \
     20-liveness.sh \
     30-helpers-and-modes.sh \
+    35-current-rendering.sh \
     40-stream-dedup.sh \
     50-prompt-line.sh \
     60-pane-registry.sh \
@@ -128,6 +129,15 @@ run_fragment_test test_pane_multi_question_form_scrollback_session "pane_is_mult
 run_fragment_test test_pane_multi_question_form_scrollback_malformed_knob "pane_is_multi_question_form: a malformed GOLEM_PANE_SCROLLBACK_LINES falls back to the default (#1010)"
 run_fragment_test test_pane_multi_question_form_scrollback_fallback "pane_is_multi_question_form: no session / no tmux / empty capture fall back to the visible pane (#1010)"
 run_fragment_test test_panes_snapshot_multi_question_dispatch "panes_snapshot: form label wins over the fork label; fork stays plain (#467)"
+run_fragment_test test_current_rendering_captures "every 2.1.358 capture classifies as its real screen (#1792)"
+run_fragment_test test_current_rendering_dispatch "panes_snapshot labels the 2.1.358 question, review and WebFetch screens (#1792)"
+run_fragment_test test_current_rendering_quoted_text "2.1.358 modal text quoted in work output is not a gate (#1792)"
+run_fragment_test test_current_rendering_nearest_header "narrow pane: the nearest Ask header decides form vs single (#1792)"
+run_fragment_test test_current_rendering_modal_text "model-written modal text cannot change the gate class (#1792)"
+run_fragment_test test_current_rendering_wrapped_footer "a wrapped 2.1.358 footer is joined, never across a blank line (#1792)"
+run_fragment_test test_current_rendering_liveness "pane_liveness_class reads the 2.1.358 idle, own-work and error screens (#1792)"
+run_fragment_test test_current_rendering_prompt_line "pane_prompt_line_class reads the 2.1.358 input line (#1792)"
+run_fragment_test test_current_rendering_mode "pane_mode_class reads the 2.1.358 mode footers (#1792)"
 run_fragment_test test_pane_is_turn_end "pane_is_turn_end matches the turn-ended/idle-at-prompt footer only (#447)"
 run_fragment_test test_pane_is_turn_end_footer_anchored "pane_is_turn_end is footer-anchored (no self-trip on scrolled text)"
 run_fragment_test test_pane_is_turn_end_pending_own_work "pane_is_turn_end excludes a golem parked on its OWN monitors/workflow; real idle preserved (#517)"

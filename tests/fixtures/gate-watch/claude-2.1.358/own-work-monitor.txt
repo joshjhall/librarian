@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.cache/gate-capture-1792/work
+
+
+❯ Call the Monitor tool now with command 'for i in 1 2 3 4 5 6 7 8 9; do sleep 20; done; echo done' and description
+  'slow loop'. Then say OK and stop.
+
+● Monitor(slow loop)
+  ⎿  Monitor started · task b1cciwm0j · timeout 5m
+  ⎿  Allowed by auto mode
+
+● OK
+
+✻ Cooked for 3s · done 12:46 AM · 1 monitor still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · 1 monitor · ↓ to manage
