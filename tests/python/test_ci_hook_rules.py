@@ -170,6 +170,11 @@ def test_a_formatter_in_check_mode_changes_nothing(flag, fires):
         (r'sh -c "set -e; shfmt -w -x \"a b|c\" --check {staged_files}"', False),
         (r'sh -c "set -e; shfmt -w -x \"a b|c\" {staged_files}"', True),
         (r'sh -c "set -e; shfmt -w -x \"a b|c\" {staged_files}; ls --check"', True),
+        (r"""sh -c 'set -e; shfmt -w -x \"a b|c\" --check {staged_files}'""", True),
+        (r"shfmt -w -x 'don'\''t' {staged_files}; ls 'x' --check", True),
+        (r"shfmt -w -x 'don'\''t a|b' --check {staged_files}", False),
+        (r"shfmt -w -x \'a {staged_files}; ls 'x' --check", True),
+        (r"shfmt -w -x \"a {staged_files}; ls \"x --check", True),
         ("shfmt -d {staged_files} || echo 'no; run shfmt -w'", False),
     ],
 )

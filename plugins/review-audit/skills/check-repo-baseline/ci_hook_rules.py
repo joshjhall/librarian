@@ -112,7 +112,8 @@ _SCRIPT = re.compile(
 )
 _SUBSTITUTION = re.compile("[$][(][^()]*[)]|`[^`]*`")
 _WORD = re.compile(""""[^" ]*[;&|][^" ]*"|'[^' ]*[;&|][^' ]*'""")
-_QUOTED = re.compile(r""""([^"\\]|\\.)*"|'[^']*'""")
+# An escaped character outside quotes is matched too, so `\'` opens no quote.
+_QUOTED = re.compile(r"""\\.|"([^"\\]|\\.)*"|'[^']*'""")
 _CHECK_ONLY = re.compile(r"--(check|diff|dry-run)([ =;&|)]|$)")
 _OWN_LIST = re.compile(r"--(cached|staged)|[{]staged_files[}]")
 # Characters read of a hook setting, which some patterns search from each position.
@@ -176,7 +177,7 @@ def unquoted(line: str, fix: str) -> str:
 
     def word(m: re.Match[str]) -> str:
         mark, text = m.group(0)[0], m.group(0)[1:-1]
-        if not re.search("[;&|()]", text):
+        if mark == "\\" or not re.search("[;&|()]", text):
             return m.group(0)
         if mark == '"':  # the inner shell reads each escaped quote as a plain one
             text = text.replace('\\"', '"')

@@ -357,6 +357,20 @@ fixture scope-rewrite-beside-an-escaped-argument "$SCOPE"
 hook taplo '/stage_fixed/d'
 hook taplo 's/^      run: .*/      run: sh -c "set -e; taplo fmt -o \\"a b|c\\" {staged_files}"/'
 
+# In a single-quoted command a backslash is literal, so the inner quotes stay parted.
+fixture scope-literal-backslash-in-a-quoted-command "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: sh -c 'set -e; taplo fmt -o \\\\\"a b|c\\\\\" --check {staged_files}'/"
+
+# An escaped quote outside quotes opens none, so it cannot join two commands.
+fixture scope-check-after-an-escaped-quote "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t' {staged_files}; ls 'x' --check/"
+
+fixture scope-escaped-quote-before-a-quoted-separator ""
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t a|b' --check {staged_files}/"
+
 # A --check on the command next to it does not excuse the rewrite, on either side.
 fixture scope-check-after-a-quoted-argument "$SCOPE"
 hook taplo '/stage_fixed/d'

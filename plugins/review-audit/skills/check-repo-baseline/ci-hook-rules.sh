@@ -160,12 +160,15 @@ scan_entries() { # one line per finding: file, category, evidence, certainty
         # LINE with each quoted text that holds a separator or a parenthesis made one
         # word. One that runs a rewrite RX is a command, and stays.
         function unquoted(line, rx,    done, mark, text, size) {
-            while (match(line, /"([^"\\]|\\.)*"|\047[^\047]*\047/)) {
+            # An escaped character outside quotes is matched too, so it opens no quote.
+            while (match(line, /\\.|"([^"\\]|\\.)*"|\047[^\047]*\047/)) {
                 size = RLENGTH
                 mark = substr(line, RSTART, 1)
                 text = substr(line, RSTART + 1, size - 2)
                 done = done substr(line, 1, RSTART - 1)
+                if (mark == "\\") done = done substr(line, RSTART, size)
                 line = substr(line, RSTART + size)
+                if (mark == "\\") continue
                 if (text !~ /[;&|()]/) { done = done mark text mark; continue }
                 # The inner shell reads each escaped quote as a plain one.
                 if (mark == "\"") gsub(/\\"/, "\"", text)
