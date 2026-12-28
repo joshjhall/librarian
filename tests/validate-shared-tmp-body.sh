@@ -292,6 +292,12 @@ grep -F -q /tmp/x f
 grep -F '"'/tmp/x'"' f
 if ! grep -F /tmp/x f; then
 run `grep -F /tmp/x f` first
+while grep -F /tmp/x f; do
+then grep -F /tmp/x f
+n=$(grep -F /tmp/x f)
+! grep -F /tmp/x f
+grep -F "/tmp/*.md" f
+grep -F /tmp/a-b_c.md:12 f
 gh pr view 5 | grep -F /tmp/x'
     assert_equals "0" "$RC" "the string grep -F searches for is not a shared file (#1438)"
     run_case 'gh issue comment 5 -F /tmp/x.md
@@ -313,13 +319,24 @@ grep -F /tmp/x -e pat
 grep -F /tmp/x -f pats
 grep -F /tmp/x --file=pats
 grep -F /tmp/x --regexp=pat
+grep -F /tmp/x "-f" pats
+grep -F /tmp/x '"'-e'"' pat
+grep -F /tmp/x -m1e pat
+grep -F /tmp/x \\
+grep -F /tmp/*.md
+grep -F /tmp/?.md
+grep -F /tmp/[ab].md
+grep -F /tmp/{a,b}
+grep -F "/tmp/"*
+grep -F "/tmp/x"{a,b}
+grep -F $TMPDIR/x f
 grep -F "$id" /tmp/x
 grep -F "$(cat /tmp/x)" f
 grep -F pat f >/tmp/x' before
     for before in '' 'gh pr view 5 | ' 'gh pr view 5; ' 'gh pr view 5 \&\& '; do
         run_case "$(command printf '%s\n' "$lines" | command sed "s/^/$before/")"
         assert_equals "1" "$RC" "a grep that touches a shared file fails [$before]"
-        assert_contains "$OUT" "14 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
+        assert_contains "$OUT" "25 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
         assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: -F is grep's [$before]"
     done
 }
