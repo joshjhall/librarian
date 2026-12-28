@@ -153,6 +153,11 @@ test_real_failures_are_immediate() {
         run_declared
         assert_immediate_fail "another red job, '$row'"
     done
+    # Only the merge gate is red and the declared job is not in the run at all.
+    failed_full "$A1_RED"
+    jobs 1
+    run_declared
+    assert_immediate_fail "the declared job is absent"
     # The retry workflow fires on a `failure` only, not on a cancelled run.
     failed_full "$(view_json completed cancelled 1)"
     jobs 1 "$NO_RUNNER"
