@@ -199,6 +199,11 @@ EOF
 python3 "$x"
 ```')" "prose and other fences are not scanned"
     assert_equals "ok" "$(verdict py 'cmd = [sys.executable, "-I", engine]')" "sys.executable with -I"
+    assert_equals "ok" "$(verdict py 'cmd = [
+    sys.executable,
+    "-I",
+    engine,
+]')" "a split list with -I on the next line"
 }
 
 # start TREE SHIM — run the shim from the planted checkout. What the planted file
