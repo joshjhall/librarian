@@ -22,6 +22,10 @@
 # Same fail-loud posture as lint-shell-portability.sh's test_corpus_non_empty —
 # a gate that silently inspects less than it should is worse than no gate.
 #
+# A fragment that defines no `test_*` function FAILS the suite, by name (#1776).
+# It contributes zero tests, the same silent hole as an unsourced one. A file of
+# helpers only belongs in tests/lib/, or in the fragment that uses it.
+#
 # Usage, from an entry point that has already sourced tests/lib/harness.sh:
 #
 #     FRAGMENTS="10-launch.sh 20-worktree-new.sh"
@@ -39,7 +43,7 @@
 source_fragments() {
     local dir="$1"
     shift
-    local f
+    local f owned
 
     if [ ! -d "$dir" ]; then
         command printf 'FATAL: fragment directory not found: %s\n' "$dir" >&2
@@ -62,10 +66,17 @@ source_fragments() {
         # what broke but not where it lives, and with ~30 fragments "which file
         # is test_status_checkpoint_lane_boundary_padding in?" is a real lookup.
         # Newline-delimited `name<TAB>file` pairs; see fragment_of().
-        _FRAG_OWNERS="${_FRAG_OWNERS:-}$(
+        # `|| owned=""`: under the caller's pipefail + errexit a no-match grep
+        # would end the suite here, before the message below (#1776).
+        owned="$(
             command grep -oE '^test_[a-z_0-9]+\(\)' "$dir/$f" 2>/dev/null |
                 command sed "s/()\$/	$f/"
-        )
+        )" || owned=""
+        if [ -z "$owned" ]; then
+            command printf 'FATAL: fragment defines no test (no line starts with a lowercase `test_name()`): %s\n' "$dir/$f" >&2
+            exit 1
+        fi
+        _FRAG_OWNERS="${_FRAG_OWNERS:-}$owned
 "
     done
 
@@ -88,12 +99,13 @@ source_fragments() {
 # fragment_of <test-function-name>
 # Print the fragment file that defines <test-function-name>, or empty if unknown.
 # Used by run_fragment_test below and available to a suite that wants to annotate
-# its own output.
+# its own output. Returns 0 either way: unknown is an answer, and a non-zero
+# status would end an errexit caller before its own fallback (#1776).
 fragment_of() {
     command printf '%s' "${_FRAG_OWNERS:-}" |
         command grep -F "$1	" |
         command head -n1 |
-        command cut -f2
+        command cut -f2 || return 0
 }
 
 # run_fragment_test <test-function> <description>
