@@ -20,8 +20,9 @@ finding's title and description are LLM-generated and may contain backticks,
 `$(...)`, quotes, or newlines that would break out of a quoted string and
 execute — and this path runs unattended at **L4** with no human gate. Such text
 goes into a file with the **`Write` tool** and is passed by `--body-file`, so it
-never reaches a shell. The placeholders in the commands below are numbers and
-existing label names only; `tests/validate-shared-tmp-body.sh` fails on any other.
+never reaches a shell. The placeholders in the fenced commands below are
+numbers and existing label names only; `tests/validate-shared-tmp-body.sh` fails
+on any other `{…}`, `<…>` or `$…` in a fence not tagged `text`.
 
 ## The body file: unique, in the worktree, checked twice
 
@@ -95,8 +96,8 @@ Spell every path literally — this runs worktree-isolated
 
 - After filing, link the deferred issues on the PR in one comment, naming any
   finding that was NOT filed or mis-filed rather than omitting it. Those names
-  are finding titles, so `Write` the comment to
-  `.claude/tmp/deferred-report-{pr_number}.md`:
+  are finding titles, so `Write` the comment (`{cycle}`: the last cycle run) to
+  `.claude/tmp/deferred-report-{pr_number}-c{cycle}.md`:
 
   ```text
   Deferred review findings filed: #{A}, #{B}. Not filed: {titles or none}. Mis-filed: {#N or none}. Addressed on this PR: {count} blocking finding(s) across {cycles} review cycle(s).
@@ -106,25 +107,27 @@ Spell every path literally — this runs worktree-isolated
   and write again. Post only after the write succeeds:
 
   ```bash
-  gh pr comment {pr_number} --body-file .claude/tmp/deferred-report-{pr_number}.md
+  gh pr comment {pr_number} --body-file .claude/tmp/deferred-report-{pr_number}-c{cycle}.md
   ```
 
   Once that succeeds, remove the file:
 
   ```bash
-  rm .claude/tmp/deferred-report-{pr_number}.md
+  rm .claude/tmp/deferred-report-{pr_number}-c{cycle}.md
   ```
 
 - Append a "Review findings" section to the PR body (mirrors the
   "Pre-review findings" convention), listing fixed-on-PR vs deferred-to-#. Fetch
-  the body to a file and add the section with the `Edit` tool. If the fetch
-  fails, stop: publishing that file would erase the PR body.
+  the body to a file:
 
   ```bash
-  gh pr view {pr_number} --json body --jq .body > .claude/tmp/pr-body-{pr_number}.md
+  gh pr view {pr_number} --json body --jq .body > .claude/tmp/pr-body-{pr_number}.md && command grep '[^[:space:]]' .claude/tmp/pr-body-{pr_number}.md
   ```
 
-  Then publish it:
+  Non-zero → the fetch failed or came back empty. **Do not run `gh pr edit`**: it
+  would erase the PR body. Put the section in a PR comment file instead, posted
+  like the report above. Zero → add the section with the `Edit` tool, and publish
+  only after that edit succeeds:
 
   ```bash
   gh pr edit {pr_number} --body-file .claude/tmp/pr-body-{pr_number}.md

@@ -30,7 +30,7 @@
 #   live plugins/ tree                          -> 0, AND deferred-findings.md
 #     still carries the before-create and after-create checks (a protocol that
 #     dropped them would leave this gate green over the #1425 failure)
-#   its bash fences                            -> only number and label-name
+#   its command fences                         -> only number and label-name
 #     placeholders, so no finding text reaches a shell argument (#1437)
 
 set -uo pipefail
@@ -361,13 +361,18 @@ test_live_protocol_checks_present() {
         "the after-create check reads the published issue body"
 }
 
-# bash_placeholders <file>: the distinct `{...}` / `<...>` placeholders inside its
-# fenced bash blocks, on one line. Prose and ```text fences are not commands.
-bash_placeholders() {
+# fence_placeholders <file>: the distinct `{...}`, `<...>`, `$name` and `$(` tokens
+# inside its fenced blocks, on one line. Every fence counts as commands unless it
+# is tagged `text`, so a ```sh or untagged recipe cannot slip past.
+fence_placeholders() {
     command awk '
-        /^[[:space:]]*```/ { inb = (!inb && $0 ~ /```bash[[:space:]]*$/); next }
-        inb { print }
-    ' "$1" | { command grep -oE '[{][^}]*[}]|<[^>]*>' || true; } |
+        /^[[:space:]]*```/ {
+            infence = !infence
+            cmd = (infence && $0 !~ /```text[[:space:]]*$/)
+            next
+        }
+        cmd { print }
+    ' "$1" | { command grep -oE '[{][^}]*[}]|<[^>]*>|[$][A-Za-z_]+|[$][(]' || true; } |
         LC_ALL=C sort -u | command tr '\n' ' '
 }
 
@@ -376,7 +381,7 @@ SAFE_PLACEHOLDERS='{comp} {cycle} {issue_number} {n} {pr_number} {sev} {type} '
 
 test_live_recipes_interpolate_no_finding_text() {
     local df="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/deferred-findings.md"
-    assert_equals "$SAFE_PLACEHOLDERS" "$(bash_placeholders "$df")" \
+    assert_equals "$SAFE_PLACEHOLDERS" "$(fence_placeholders "$df")" \
         "deferred-findings.md commands take only numbers and label names (#1437)"
     assert_equals "yes" "$(has_fixed "$df" '--title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"')" \
         "the issue title is fixed apart from its numbers"
@@ -386,9 +391,11 @@ test_placeholder_scan_sees_finding_text() {
     local f="$WORKDIR/placeholders.md"
     command printf '%s\n' 'prose {finding.description}' '  ```text' '  {titles or none}' '  ```' \
         '   ```bash' '   gh issue create --title "{finding.title}" --label "{sev}"' \
-        '   gh pr comment {pr_number} --body "<finding title>"' '   ```' 'prose {after}' >"$f"
-    assert_equals "<finding title> {finding.title} {pr_number} {sev} " "$(bash_placeholders "$f")" \
-        "placeholders in bash fences are listed; prose and text fences are not"
+        '   gh pr comment {pr_number} --body "<finding title>"' '   ```' 'prose {after}' \
+        '```sh' 'gh issue create --title "$title" --body "$(cat f)"' '```' 'prose {between}' \
+        '```' 'gh issue comment 1 --body "{untagged}"' '```' >"$f"
+    assert_equals "\$( \$title <finding title> {finding.title} {pr_number} {sev} {untagged} " "$(fence_placeholders "$f")" \
+        "placeholders in bash, sh and untagged fences are listed; prose and text fences are not"
 }
 
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"
