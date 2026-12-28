@@ -345,6 +345,15 @@ test_repo_config_excerpts_are_sanitized() {
         assert_exit 2 "$RC" "$flag: an oversized name is a usage error"
         assert_contains "$OUT" "check name is over 1000 characters: 'a" "$flag: the refusal says why"
     done
+    # The limit itself: 1000 characters is a name, 1001 is not.
+    long="$(command printf '%1000s' '')"
+    long="${long// /x}"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$long"
+    assert_exit 0 "$RC" "a check name of 1000 characters is accepted"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "${long}x"
+    assert_exit 2 "$RC" "a check name of 1001 characters is a usage error"
     # git stderr quoted by die_config: an ESC there is neutralised as well.
     mk_cfg 'required_checks: Merge gate' || return 0
     gitstub="$SB/gitstub-esc"
