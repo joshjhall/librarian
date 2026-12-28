@@ -325,6 +325,8 @@ def test_the_write_belongs_to_its_own_command():
         ("a &>/dev/null", False, True),
         ("a 2>/dev/null", False, False),
         ("a >/dev/stderr", False, False),
+        ("a 3>f", True, False),
+        ("a 3>/dev/null", False, False),
         # A descriptor belongs to one redirect only.
         ("a 2>e >f", True, True),
         ("a 0<i >f", True, True),

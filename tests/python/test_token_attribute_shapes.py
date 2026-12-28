@@ -22,6 +22,7 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("cat plugins/dev-core/agents/debugger.md", "skill-docs"),
         ("cd plugins/w/skills/x && sed -n 1,80p a.md", "skill-docs"),
         ("cd plugins/w; cd skills/x; cat a.md | head -420", "skill-docs"),
+        ("cd skills/x; cd; cat a.md", "file-reads"),
         ("D=plugins/w/skills/x; cat $D/a.md ${D}/b.md", "skill-docs"),
         ("for f in skills/x/a.md skills/x/b.md; do cat $f; done", "skill-docs"),
         ("cat plugins/w/skills/x/run.sh", "file-reads"),
@@ -42,6 +43,15 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("tail -f run.log", "captured-output"),
         ("cut -d : -f 1 src/a.py", "file-reads"),
         ("cut -d : -f 1", "other"),
+        # tr names no file: its operands are two sets of characters.
+        ("echo x | tr a b", "other"),
+        ("pytest -q 2>&1 | tr '\\n' ' '", "tests-and-lint"),
+        # An in-place edit prints nothing.
+        ("sed -i 's/a/b/' skills/a/SKILL.md", "other"),
+        ("sed -i.bak s/a/b/ src/x.py && pytest -q", "tests-and-lint"),
+        ("sed -ni p src/x.py", "other"),
+        ("sed --in-place=.bak s/a/b/ src/x.py", "other"),
+        ("sed -es/i/j/ src/x.py", "file-reads"),
         ("jq --arg n v .x src/a.json", "file-reads"),
         ("jq -f prog.jq src/a.json", "file-reads"),
         # With no file named, a flag's value must not be taken for one.
@@ -98,11 +108,13 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         # Searches.
         ("grep -rn foo", "search"),
         ("grep -n foo a.py", "search"),
+        ("grep --recursive foo", "search"),
         ("rg foo", "search"),
         ("ls -la", "search"),
         ("cat a.txt | grep foo", "file-reads"),
         # xargs hides which files its command read, not that it read some.
         ("find . -name '*.md' | xargs cat", "file-reads"),
+        ("git ls-files | xargs env X=1 cat", "file-reads"),
         ("git ls-files | xargs -n 1 grep foo", "search"),
         ("git ls-files | xargs -I{} rm {}", "other"),
         ("git ls-files | xargs ruff check", "tests-and-lint"),
@@ -227,6 +239,19 @@ def test_counts_only_what_came_before_the_pull_request(tmp_path, report):
         "3000",
         "75.0",
     )
+
+
+def test_a_turn_with_no_timestamp_is_left_out(tmp_path, report):
+    # It cannot be placed before or after the pull request.
+    unstamped = [
+        assistant("m-u", [tool_use("u", command="git diff")], ts=None),
+        result("u", 8000, ts=None),
+        assistant("m-p", [tool_use("p", command="gh pr create")], ts=None),
+    ]
+    records = unstamped + call("a", "git diff", 4000, 1) + pr(2)
+    write_session(tmp_path, records, "a", WORKTREE)
+    row = report()[MODEL, "git-diff"]
+    assert (row["calls"], row["result_tokens"]) == ("1", "1000")
 
 
 def test_figures_are_per_worktree_and_per_model(tmp_path, report):

@@ -20,25 +20,26 @@ sessions), all on 2026-12-27, all `claude-opus-5-6`. Token figures are chars/4.
 | shape | before: share | before: tokens per worktree | after |
 | --- | ---: | ---: | --- |
 | skill docs | 39.7% | 66,465 | |
-| file reads | 28.3% | 47,337 | |
-| mixed | 19.0% | 31,890 | |
-| captured output | 5.2% | 8,661 | |
-| search | 3.1% | 5,137 | |
-| git diff | 2.1% | 3,466 | |
-| gh | 1.8% | 3,011 | |
+| file reads | 28.2% | 47,298 | |
+| mixed | 18.7% | 31,372 | |
+| captured output | 5.3% | 8,813 | |
+| search | 3.1% | 5,176 | |
+| git diff | 2.1% | 3,482 | |
+| gh | 1.9% | 3,236 | |
 | other | 0.5% | 841 | |
-| tests and lint | 0.2% | 408 | |
+| tests and lint | 0.3% | 532 | |
 | scans | 0.2% | 306 | |
 
 `mixed` is a call that printed two different kinds of output. The transcript does
-not say which part printed what, so every other share is a lower bound.
+not say which part printed what, so the other shares run low. The
+module's Limits section lists the smaller errors that go the other way.
 
-The classifier was tightened during review. A re-run on the same worktrees moved one
-call from `mixed` to captured output, and the table has the re-run's figures.
+The classifier was tightened during review. The table has the figures from
+a re-run on the same worktrees; no share moved by more than 0.4 points.
 
 ## What it changed
 
-The issue expected test runs, diffs and scans. Together they are 2.5%, plus
+The issue expected test runs, diffs and scans. Together they are 2.6%, plus
 whatever part of `mixed` and captured output is theirs. The largest shape is the
 pipeline's own instructions, and those cannot be delegated: the session has to
 follow the text.

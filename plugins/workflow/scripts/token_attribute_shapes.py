@@ -15,10 +15,16 @@ make two windows incomparable.
 
 Limits. A call gets one shape from its command text. A call whose parts print
 different shapes is `mixed`, because the transcript does not say which part
-printed what, so every other share is a lower bound. A search beside a dump is
+printed what, so the other shares run low. A search beside a dump is
 not `mixed`: it takes the dump's shape, since searches print little next to one.
 `skill-docs` counts any read of a skill or agent file, including
 one the session was editing.
+
+The text is read, not run, so some calls are credited with output they did not
+print. A redirect on a whole group or loop (`{ cat f; } > o`) does not reach the
+commands inside it. A pipe into a counter (`cat f | wc -l`) keeps the shape of
+what was counted. A `cd` inside `( ... )` also applies to what follows it. And a
+file named only by `<` is not seen.
 
 Runtime: Python 3.11+. Imported by the token-attribute.py CLI.
 """
@@ -71,13 +77,13 @@ _DECLARERS = frozenset("export local declare readonly typeset".split())
 _PRINTS_LITTLE = _DECLARERS | frozenset(
     "cd echo printf true false : set unset mkdir touch rm mv cp chmod test"
     " [ [[ exit return sleep wait for case esac fi done } trap source ."
-    " read shift break continue pushd popd".split()
+    " read shift break continue pushd popd tr".split()
 )
 _READERS = frozenset(
-    "cat head tail less more bat nl sed awk jq sort uniq cut tr column tac".split()
+    "cat head tail less more bat nl sed awk jq sort uniq cut column tac".split()
 )
 # Their first operand is a program or a pattern, not a file.
-_SCRIPT_FIRST = frozenset("sed awk jq tr grep egrep fgrep rg ag".split())
+_SCRIPT_FIRST = frozenset("sed awk jq grep egrep fgrep rg ag".split())
 _SEARCHERS = frozenset("grep egrep fgrep rg ag find fd ls tree wc du".split())
 _INTERPRETERS = frozenset("bash sh zsh python python3 node".split())
 _GREPS = frozenset("grep egrep fgrep rg ag".split())
@@ -108,6 +114,8 @@ _READER_VALUES = {
 }
 _TWO_VALUES = frozenset("--arg --argjson --slurpfile --rawfile".split())
 _SCRIPT_FLAGS = frozenset("-e -f --expression --regexp --file --from-file".split())
+# `-i`, `-i.bak`, `-ni`, but not `-es/i/j/`, where the `i` is in the script.
+_SED_IN_PLACE = re.compile(r"-[nErsuz]*i|--in-place(=|$)")
 
 # Commands that run the rest of their line, with their value-taking flags.
 _WRAPPERS = {
@@ -270,6 +278,8 @@ def _segment_shapes(words: list[str], cwd: str) -> set[str]:
     args = words[1:]
     if words[0] in _PRINTS_LITTLE or head == "tee":
         return set()  # tee reprints what another command wrote
+    if head == "sed" and any(_SED_IN_PLACE.match(a) for a in args):
+        return set()  # it edits the file and prints nothing
     if head == "xargs":
         return _xargs_shapes(args, cwd)
     if head in _INTERPRETERS:
@@ -315,8 +325,8 @@ def classify_shape(command: str) -> str:
     """The one shape in SHAPES that `command`'s output belongs to.
 
     Follows `cd DIR`, `NAME=value` and the first item of a `for`, so that
-    `cd skills/x && cat a.md` is seen as a skill-doc read. A command whose stdout
-    is redirected prints nothing here, and _WEAK_SHAPES give way to any other.
+    `cd skills/x && cat a.md` is seen as a skill-doc read. A command whose own
+    stdout is redirected prints nothing here, and _WEAK_SHAPES give way to any other.
     """
     cwd = ""
     variables: dict[str, str] = {}
