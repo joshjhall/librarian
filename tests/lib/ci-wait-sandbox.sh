@@ -58,7 +58,8 @@ case "$1 $2" in
         # Mergeability read (#1642): the next line of $sb/merge (last repeats),
         # "<mergeable> <mergeStateStatus> [sha]"; the head defaults to the one the
         # last head read answered. MERGEERR fails, MERGEHANG never answers. A HINT: prefix prints gh's hint
-        # block on stdout before the answer. Absent file: MERGEABLE. Logged
+        # block on stdout before the answer. A STDERR: prefix succeeds with the
+        # answer on stderr and nothing on stdout (#1302). Absent file: MERGEABLE. Logged
         # apart, so it never advances the head sequence.
         case "$*" in *mergeable*)
             echo "merge $repo" >>"$sb/merge.log"
@@ -72,6 +73,8 @@ case "$1 $2" in
             fi
             [ "$m" = MERGEERR ] && { printf 'HTTP 502: bad \033gateway\n' >&2; exit 1; }
             [ "$m" = MERGEHANG ] && exec sleep 600
+            to=1
+            case "$m" in STDERR:*) m="${m#STDERR:}"; to=2 ;; esac
             case "$m" in HINT:*)
                 m="${m#HINT:}"
                 printf '%s\n' "hint: if you need to wait for this pull request, use this instead of polling:" "    gh event listen --event x"
@@ -85,7 +88,7 @@ case "$1 $2" in
                 oid="$(sed -n "${v}p" "$sb/heads")"
                 oid="${oid#HINT:}"
             fi
-            printf '{"headRefOid":"%s","mergeable":"%s","mergeStateStatus":"%s"}' "$oid" "$mg" "$mss" | jq -r "$expr" || exit 4
+            printf '{"headRefOid":"%s","mergeable":"%s","mergeStateStatus":"%s"}' "$oid" "$mg" "$mss" | jq -r "$expr" >&"$to" || exit 4
             exit 0
             ;;
         esac

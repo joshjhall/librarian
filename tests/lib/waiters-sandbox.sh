@@ -54,6 +54,8 @@ key="$(printf '%s' "$line" | tr -c 'A-Za-z0-9' '_')"
 n="$(grep -cxF "$line" "$fx/calls")"
 [ -e "$fx/$key.hang" ] && exec sleep 5
 [ -e "$fx/$key.err" ] && cat "$fx/$key.err" >&2
+# gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+[ "$cli" != gh ] || printf 'hint: use this instead of polling:\n    gh event listen --resource x\n' >&2
 src="$fx/$key"
 [ -e "$fx/$key.$n" ] && src="$fx/$key.$n"
 if [ ! -e "$src" ] && [ ! -e "$fx/$key.rc" ]; then

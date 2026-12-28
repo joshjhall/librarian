@@ -33,20 +33,26 @@ PR_CONFLICT_NOTED=0
 # Returns 0 only on a CONFIRMED conflict. Call it bare or in a condition, never
 # inside `$( )`: the streak lives in the globals.
 pr_conflict_poll() {
-    local who="$1" secs="$2" pr="$3" head="$4" rc=0 out line oid mergeable mss why
+    local who="$1" secs="$2" pr="$3" head="$4" rc=0 out errf err="" line oid mergeable mss why
     shift 4
     # An unpinned wait can follow the PR to a new head: count that one afresh.
     [ "$PR_CONFLICT_HEAD" = "$head" ] || PR_CONFLICT_STREAK=0
     PR_CONFLICT_HEAD="$head"
-    # stderr is kept for the note below. It cannot be parsed as an answer: that
-    # takes a line whose second word is a mergeability value.
+    # gh's stderr goes to a file, for the note below. It must never reach the
+    # parse: gh writes hints there on a SUCCESSFUL call (#1302). With no temp file
+    # the read still counts; only gh's own words are lost.
+    errf="$(command mktemp "${TMPDIR:-/tmp}/pr-conflict.XXXXXX" 2>/dev/null)" || errf=""
     out="$(bounded_run "$secs" gh pr view "$pr" "$@" \
         --json headRefOid,mergeable,mergeStateStatus \
-        --jq '.headRefOid + " " + .mergeable + " " + .mergeStateStatus' 2>&1)" || rc=$?
+        --jq '.headRefOid + " " + .mergeable + " " + .mergeStateStatus' 2>"${errf:-/dev/null}")" || rc=$?
+    if [ -n "$errf" ]; then
+        err="$(command cat "$errf" 2>/dev/null)" || err=""
+        command rm -f "$errf"
+    fi
     PR_CONFLICT_WORD=unreadable
     if [ "$rc" -eq 0 ]; then
-        # Take the line shaped like the answer, so a gh hint block is skipped
-        # rather than parsed (#1424).
+        # Take the line shaped like the answer, so extra text on STDOUT is
+        # skipped rather than parsed (#1424).
         while IFS= read -r line; do
             read -r oid mergeable mss <<<"$line" || true
             case "${mergeable:-}" in
@@ -66,7 +72,7 @@ pr_conflict_poll() {
     if [ "$PR_CONFLICT_WORD" = unreadable ] && [ "$PR_CONFLICT_NOTED" = 0 ]; then
         PR_CONFLICT_NOTED=1
         # gh's own words, as one bounded line of printable ASCII.
-        why="$(command printf '%s' "$out" | LC_ALL=C command tr -c ' -~' ' ')" || why=""
+        why="$(command printf '%s' "$out${out:+${err:+ }}$err" | LC_ALL=C command tr -c ' -~' ' ')" || why=""
         command printf '%s: could not read whether PR #%s conflicts with its base (gh exit %s: %s); waiting without that check\n' \
             "$who" "$pr" "$rc" "${why:0:200}" >&2
     fi

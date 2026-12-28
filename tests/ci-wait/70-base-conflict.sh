@@ -206,6 +206,34 @@ test_unreadable_mergeability_keeps_waiting() {
     done
 }
 
+# gh's stderr never reaches the parse (#1302). An answer-shaped line there is the
+# only text that tells a merged capture from a clean one, because the parse skips
+# lines of any other shape.
+test_mergeability_is_read_from_stdout_only() {
+    need_jq || return 0
+    reset '[]' '[]' '[]' "$GREEN"
+    merge_states "STDERR:CONFLICTING DIRTY"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 0 "$RC" "a conflict named only on stderr never ends the wait"
+    assert_contains "$OUT" "(gh exit 0: $SHA_A CONFLICTING DIRTY" "the note still quotes gh's stderr"
+    reset '[]'
+    : >"$SB/hint"
+    merge_states "CONFLICTING DIRTY"
+    run_cw 7 --level 4 --expect-head "$SHA_A"
+    assert_exit 5 "$RC" "a stderr hint beside a real conflict -> exit 5"
+    # No temp file: the answer still counts, only gh's stderr is lost.
+    local d="$SB/no-mktemp"
+    command mkdir -p "$d"
+    command printf '#!/usr/bin/env bash\ncase "$*" in *pr-conflict*) exit 1 ;; esac\nexec "%s" "$@"\n' \
+        "$(command -v mktemp)" >"$d/mktemp"
+    command chmod +x "$d/mktemp"
+    reset '[]'
+    merge_states "CONFLICTING DIRTY"
+    RC=0
+    OUT="$(cw_env PATH="$d:$STUB_BIN:$PATH" "$CW" 7 --level 4 --interval 0 --expect-head "$SHA_A" 2>&1)" || RC=$?
+    assert_exit 5 "$RC" "no temp file for gh's stderr: the conflict is still read"
+}
+
 test_hung_mergeability_read_is_bounded() {
     need_jq || return 0
     reset '[]' "$GREEN"

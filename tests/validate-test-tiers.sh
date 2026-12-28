@@ -275,6 +275,8 @@ test_run_forces_full_and_clears_inherited_scope() {
 #          | "nolabel-nocomment" (as nolabel, and every comment fails too)
 #          | "msg" (every write fails with the text of <dir>/err)
 #          | "nolabel-msg" (a labelled create fails with <dir>/err; the rest succeed)
+# Every SUCCESSFUL call also writes gh's multi-line `hint:` block to stderr, as
+# gh >= 2.106 does, so a lookup that parses stderr fails the ordinary cases (#1302).
 # The dir also gets a `sleep` that logs "sleep <args>" to calls.log and returns
 # at once, so the rate-limit backoff is asserted without waiting for it.
 gh_stub() {
@@ -282,6 +284,7 @@ gh_stub() {
     command cat >"$1/gh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$1/calls.log"
+trap '[ \$? -ne 0 ] || printf "hint: use this instead of polling:\n    gh event listen --resource x\n" >&2' EXIT
 case "\$1 \$2" in
     "issue list")
         case "$2" in
@@ -745,6 +748,9 @@ test_report_fails_loud_when_gh_fails() {
         gh_stub "$d" $mode
         report "$d"
         assert_equals "2" "$RP_RC" "gh failure ($mode) exits 2, never a silent 'reported'"
+        if [ "$mode" = "fail ok" ]; then
+            assert_contains "$RP_OUT" "gh issue list failed (exit 1): HTTP 502" "a failed lookup quotes gh's stderr"
+        fi
         if [ "$mode" = "none fail500" ]; then
             assert_equals "2" "$(command grep -c '^issue create' "$d/calls.log")" \
                 "a non-auth rejected create is retried unlabelled once before failing loud"

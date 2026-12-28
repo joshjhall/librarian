@@ -57,6 +57,8 @@ command cat >"$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 sb="${MQ_SB:?}"
 printf '%s\n' "$*" >>"$sb/gh.log"
+# gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+printf 'hint: use this instead of polling:\n    gh event listen --resource x\n' >&2
 GH_PR_VIEW_FIELDS=" additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url "
 jqexpr=""
 fields=""

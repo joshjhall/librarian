@@ -131,6 +131,8 @@ s="\$(pick sleep)"
 [ -f "\$(pick err)" ] && cat "\$(pick err)" >&2
 rc="\$(cat "\$(pick rc)" 2>/dev/null || echo 0)"
 [ "\$rc" = 0 ] || exit "\$rc"
+# gh >= 2.106 hints on stderr even on success, the only place seen; no parse may read it (#1302).
+printf 'hint: use this instead of polling:\n    gh event listen --resource x\n' >&2
 body="\$(pick json)"
 [ -f "\$body" ] || exit 0
 if [ -n "\$q" ]; then jq -r "\$q" "\$body"; else cat "\$body"; fi

@@ -183,6 +183,8 @@ write_gh_stub() {
 #!/usr/bin/env python3
 import json, os, re, sys
 query = sys.argv[-1]
+# gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+print("hint: use this instead of polling:\n    gh event listen --resource x", file=sys.stderr)
 with open(os.environ["GH_CALLS"], "a", encoding="utf-8") as log:
     log.write(" ".join(sys.argv[1:4]) + "\n")
 if "/files?" in query:

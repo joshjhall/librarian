@@ -98,16 +98,27 @@ cmd_run() {
 # consistent search index. `direct` skips it and filters the newest open issues
 # client-side (list's default order is newest first): use it right after a
 # create, when an issue made seconds ago may not be indexed yet.
+#
+# gh's stderr goes to a file, quoted on failure and never parsed. Newer gh writes
+# `hint:` text there on a SUCCESSFUL call, and with no open issue stdout is empty,
+# so a merged capture read the hint as the issue number and exited 2, leaving the
+# red week unfiled (#1302). A missing temp file must not block the report either.
 find_tracking_issue() {
-    local found
+    local found errf err="" rc=0
+    errf="$(command mktemp "${TMPDIR:-/tmp}/regression-tier.XXXXXX" 2>/dev/null)" || errf=""
     if [ "${1:-}" = direct ]; then
         set -- --limit 200
     else
         set -- --limit 200 --search "in:title \"$TRACKING_TITLE\""
     fi
-    if ! found="$(command gh issue list --state open "$@" --json number,title \
-        --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>&1)"; then
-        command printf 'ERROR: gh issue list failed: %s\n' "$found" >&2
+    found="$(command gh issue list --state open "$@" --json number,title \
+        --jq ".[] | select(.title == \"$TRACKING_TITLE\") | .number" 2>"${errf:-/dev/null}")" || rc=$?
+    if [ -n "$errf" ]; then
+        err="$(command cat "$errf" 2>/dev/null)" || err=""
+        command rm -f "$errf"
+    fi
+    if [ "$rc" -ne 0 ]; then
+        command printf 'ERROR: gh issue list failed (exit %s): %s\n' "$rc" "$found${found:+${err:+ }}$err" >&2
         exit 2
     fi
     found="$(command printf '%s\n' "$found" | command awk 'NF' | command head -n1)"
