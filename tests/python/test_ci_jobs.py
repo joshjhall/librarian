@@ -236,6 +236,11 @@ def test_a_long_run_of_flags_is_read_in_linear_time():
 PR = "github.event_name == 'pull_request'"
 
 
+def named(events):
+    """The condition that the event is one of a JSON list."""
+    return f"contains(fromJSON('{events}'), github.event_name)"
+
+
 @pytest.mark.parametrize(
     ("condition", "fires"),
     [
@@ -249,6 +254,14 @@ PR = "github.event_name == 'pull_request'"
         (f"{PR} || github.ref == 'refs/heads/main'", True),
         (f"(a && {PR}) || b", True),
         ('contains(fromJSON(\'["push", "pull_request"]\'), github.event_name)', True),
+        (named('["pull_request","schedule"]'), True),
+        (named('["workflow_dispatch", "pull_request"]'), True),
+        (named('["pull_request", "merge_group"]'), False),
+        (f'{PR} && contains(fromJSON(\'["a", "b"]\'), github.actor)', False),
+        (
+            'contains(fromJSON(\'["a", "b"]\'), github.event.pull_request.base.ref)',
+            False,
+        ),
         ("${{ !github.event.pull_request.draft }}", True),
         ("github.event_name != 'pull_request'", True),
         ("github.event.pull_request", False),

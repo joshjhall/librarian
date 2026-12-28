@@ -116,6 +116,10 @@ fires;github.event.pull_request.head.repo.fork != true
 fires;false == github.event.pull_request.draft
 fires;0 == github.event.pull_request.number
 ;contains(fromJSON('["pull_request"]'), github.event_name)
+fires;contains(fromJSON('["pull_request","schedule"]'), github.event_name)
+fires;contains(fromJSON('["workflow_dispatch", "pull_request"]'), github.event_name)
+;contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
+;github.event_name == 'pull_request' && contains(fromJSON('["a", "b"]'), github.actor)
 ;github.event.pull_request.number > 0
 ;github.event.pull_request.head.repo.full_name == github.repository
 ;'pull_request' == github.event_name

@@ -331,6 +331,27 @@ for how in '"a|b"' "'a|b'" '$(ls a | grep b)' '`ls a; ls b`' '$(ls a | grep -E "
     hook taplo "s/fmt/fmt -o $how --check/"
 done
 
+# Nor does a quoted parenthesis, or a quoted argument with a space (#1768). Each form
+# is scanned with --check, then as a real rewrite.
+n=0
+for how in '$(ls a | grep "(x)")' "\$(ls a | grep '(x)')" '$(ls a | grep "(x y)")' '"a b|c"' '"a \\"b | c"' "'a | b'" '"$(ls a | grep "(a|b)")"'; do
+    n=$((n + 1))
+    fixture "scope-quoted-argument-$n" ""
+    hook taplo '/stage_fixed/d'
+    hook taplo "s/fmt/fmt -o $how --check/"
+    fixture "scope-rewrite-beside-a-quoted-argument-$n" "$SCOPE"
+    hook taplo '/stage_fixed/d'
+    hook taplo "s/fmt/fmt -o $how/"
+done
+
+fixture scope-quoted-argument-in-a-quoted-command ""
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: sh -c 'set -e; taplo fmt -o \"a b|c\" --check {staged_files}'/"
+
+fixture scope-rewrite-split-by-a-quoted-word "$SCOPE"
+hook shfmt '/stage_fixed/d'
+hook shfmt "s/^      run: .*/      run: sh -c 'set -e; shfmt -x \"a;b\" -w {staged_files} | cat'/"
+
 fixture scope-rewrite-beside-a-quoted-paren "$SCOPE"
 hook taplo '/stage_fixed/d'
 hook taplo 's/fmt/fmt $(ls a | grep -E "(a|b)")/'

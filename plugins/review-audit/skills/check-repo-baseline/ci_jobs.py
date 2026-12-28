@@ -60,6 +60,7 @@ _NO_REQUEST = re.compile(
     """|(null|false|""|''|(^|[^0-9])0) *==|<"""
     "|(^|[ {])![^=]|(^|[^a-z_])push([^a-z_]|$)"
 )
+_LIST = re.compile(r"\[[^][]*\]")
 _GROUP = re.compile("[(][^()]*[)]")
 _ONLY_REF = re.compile("^only(/refs)?(/[0-9]+)?$")
 _FLOW_IF = re.compile(r"""(^|[^a-z_])if: *("([^"\\]|\\.)*"|'[^']*'|[^,]*)""")
@@ -102,7 +103,8 @@ class Job:
 def only_requests(text: str) -> bool:
     """TEXT, a condition, holds for a change request only: each alternative asks for
     one, whether `||` or the `|` of a pattern parts them. Groups are replaced by their
-    own answer, the innermost first."""
+    own answer, the innermost first. A JSON list that names another event asks for none:
+    `contains(fromJSON('["pull_request", "schedule"]'), github.event_name)`."""
 
     def asks(part: str) -> bool:
         return all(
@@ -110,6 +112,11 @@ def only_requests(text: str) -> bool:
             for alt in (either.split("&&") for either in re.split("[|]+", part))
         )
 
+    def listed(m: re.Match[str]) -> str:
+        names = m.group(0)[1:-1].split(",")
+        return m.group(0) if all(map(_REQUEST.search, names)) else " other "
+
+    text = _LIST.sub(listed, text)
     while m := _GROUP.search(text):
         answer = " pull_request " if asks(m.group(0)[1:-1]) else " other "
         text = text[: m.start()] + answer + text[m.end() :]
