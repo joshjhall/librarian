@@ -27,7 +27,8 @@ by `$( ... )` or backticks counts as shown. A pipe into a counter
 (`cat f | wc -l`) keeps the shape of what was counted. A `cd` inside `( ... )`
 also applies to what follows it. And a file named only by `<` is not seen.
 A program passed as text (`bash -c '...'`, `python3 -c '...'`) or on standard input
-is not read, so its output is `other`.
+is not read, so its output is `other`. Nor is a command inside more than MAX_DEPTH
+nested `xargs` or `find -exec`.
 
 Runtime: Python 3.11+. Imported by the token-attribute.py CLI.
 """
@@ -41,7 +42,7 @@ import posixpath
 import re
 import sys
 
-from bash_segments import split_commands
+from bash_segments import MAX_DEPTH, split_commands
 from token_attribute_engine import (
     CHARS_PER_TOKEN,
     SHELL_PREFIXES,
@@ -282,21 +283,27 @@ def _edits_in_place(head: str, args: list[str]) -> bool:
     return head == "sed" and any(_SED_IN_PLACE.match(a) for a in args)
 
 
-def _xargs_shapes(args: list[str], cwd: str) -> set[str]:
-    """What the command xargs runs prints. The files it reads are not named."""
+def _xargs_shapes(args: list[str], cwd: str, depth: int) -> set[str]:
+    """What the command xargs runs prints. The files it reads are not named.
+
+    `depth` counts the `xargs` and `find -exec` around this one. That command can be
+    another of them, so without a limit one odd line raises RecursionError.
+    """
+    if depth >= MAX_DEPTH:
+        return {"other"}
     words = _strip_prefixes(_skip_flags(args, _WRAPPERS["xargs"]))
     if not words:
         return set()
     head = posixpath.basename(words[0])
     if _edits_in_place(head, words[1:]):
         return set()
-    shapes = _segment_shapes(words, cwd)
+    shapes = _segment_shapes(words, cwd, depth + 1)
     if not shapes and head in _READERS:
         return {"file-reads"}
     return {"search"} if not shapes and head in _SEARCHERS else shapes
 
 
-def _exec_shapes(head: str, args: list[str], cwd: str) -> set[str]:
+def _exec_shapes(head: str, args: list[str], cwd: str, depth: int) -> set[str]:
     """What a `find` or `fd` that runs a command on each match prints."""
     shapes: set[str] = set()
     index = 0
@@ -307,7 +314,7 @@ def _exec_shapes(head: str, args: list[str], cwd: str) -> set[str]:
             start = index
             while index < len(args) and args[index] not in (";", "+"):
                 index += 1
-            shapes |= _xargs_shapes(args[start:index], cwd)
+            shapes |= _xargs_shapes(args[start:index], cwd, depth)
         elif head == "find" and arg in _FIND_PRINTS:
             shapes.add("search")
     return shapes
@@ -344,7 +351,7 @@ def _interpreter_shapes(head: str, args: list[str]) -> set[str]:
     return _program_shape(args[index]) if index < len(args) else {"other"}
 
 
-def _segment_shapes(words: list[str], cwd: str) -> set[str]:
+def _segment_shapes(words: list[str], cwd: str, depth: int) -> set[str]:
     """The shapes one simple command can print; empty when it prints little."""
     head = posixpath.basename(words[0])
     args = words[1:]
@@ -353,11 +360,11 @@ def _segment_shapes(words: list[str], cwd: str) -> set[str]:
     if _edits_in_place(head, args):
         return set()  # it edits the file and prints nothing
     if head == "xargs":
-        return _xargs_shapes(args, cwd)
+        return _xargs_shapes(args, cwd, depth)
     if head in _INTERPRETERS:
         return _interpreter_shapes(head, args)
     if _EXEC_FLAGS.get(head, frozenset()) & set(args):
-        return _exec_shapes(head, args, cwd)
+        return _exec_shapes(head, args, cwd, depth)
     if head in ("uv", "uvx", "npx"):
         ran_test = any(posixpath.basename(a) in _TEST_TOOLS for a in args)
         return {"tests-and-lint"} if ran_test else {"other"}
@@ -418,7 +425,7 @@ def classify_shape(command: str) -> str:
         elif words[0] == "for" and words[2:3] == ["in"] and len(words) > 3:
             variables[words[1]] = words[3][:MAX_VALUE]
         elif not segment.hides_stdout:
-            shapes |= _segment_shapes(words, cwd)
+            shapes |= _segment_shapes(words, cwd, 0)
 
     strong = shapes.difference(_WEAK_SHAPES)
     if len(strong) > 1:
