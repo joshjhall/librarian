@@ -71,7 +71,7 @@ Authoritative status comes from **PR + issue-label state**. The
    author, or a `note=` doubts the author, ask the operator before that issue is
    dispatched (`tracks-cli.md` § Placing a follow-up). Then run `suggest-batches`, and act
    on it by its `level=` (`tracks-cli.md` § Batches). Handle a lane whose PR merged per
-   `pool-train-protocol.md` § Lane-aware serial refill. Lane sizes: `tracks.sh status`.
+   `tracks-protocol.md` § Lane-aware serial refill. Lane sizes: `tracks.sh status`.
 
    **"How is the run going?" is one call: `tracks.sh report`** (`tracks-cli.md`
    § Queue report). Relay its output; do not compute rates or an ETA yourself. On a
