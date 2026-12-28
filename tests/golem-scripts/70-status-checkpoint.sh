@@ -1202,13 +1202,13 @@ EOF
 # extract_write_status_py — pull the write_status() Python heredoc body out of
 # provision-protocol.md (the Mode-3 container entrypoint lives as a bash code
 # block in the doc, not a bundled script). Anchors on the exact write_status
-# `command python3 - "$STATUS_FILE" <<'PY'` line — NOT the sibling status_poller
+# `command python3 -I - "$STATUS_FILE" <<'PY'` line — NOT the sibling status_poller
 # block, which uses a different pre-heredoc line — and strips the 3-space
 # markdown-fence indent so the body runs as standalone Python. Mirrors
 # validate-template-sync.sh's inline-extraction approach.
 extract_write_status_py() {
     command awk '
-        /LA="\$\(now\)" command python3 - "\$STATUS_FILE" <<'"'"'PY'"'"'/ { grab = 1; next }
+        /LA="\$\(now\)" command python3 -I - "\$STATUS_FILE" <<'"'"'PY'"'"'/ { grab = 1; next }
         grab && /^   PY$/ { exit }
         grab { sub(/^   /, ""); print }
     ' "$PROVISION_PROTOCOL"

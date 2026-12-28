@@ -15,12 +15,17 @@ import argparse
 import os
 import sys
 
-import lane_check as lc
-import lane_refill as lr
-import lane_watch as lw
-import tracks_meta as tm
-import tracks_store as ts
-from lane_env import Env, LaneError, one_line
+# The shim runs this file with `python3 -I`, which leaves its directory off sys.path.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import lane_check as lc  # noqa: E402
+import lane_refill as lr  # noqa: E402
+import lane_watch as lw  # noqa: E402
+import tracks_meta as tm  # noqa: E402
+import tracks_store as ts  # noqa: E402
+from lane_env import Env, LaneError, one_line  # noqa: E402
 
 UNKNOWN = 3
 

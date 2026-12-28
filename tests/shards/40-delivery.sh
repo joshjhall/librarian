@@ -103,3 +103,7 @@ run_stage "tracks.json single writer" bash "$SCRIPT_DIR/validate-tracks.sh"
 # The lane.sh wrapper contract, and one refill that drives the real sibling
 # scripts against stub gh, tmux and claude (#1777). ~5s.
 run_stage "lane.sh check, refill and watch" bash "$SCRIPT_DIR/validate-lane.sh"
+
+# Every plugin python3 launch passes -I (#1784): a source scan, plus each exec
+# shim run against a planted sitecustomize.py. ~10s.
+run_stage "Isolated python3 launches in plugins" bash "$SCRIPT_DIR/lint-python-isolation.sh"

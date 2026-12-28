@@ -23,14 +23,19 @@ import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-import tracks_batch as tb
-import tracks_meta as tm
-import tracks_moves as mv
-import tracks_plan as tp
-import tracks_rebalance as rb
-import tracks_report as tr
-import tracks_store as ts
-from tracks_render import refs
+# The shim runs this file with `python3 -I`, which leaves its directory off sys.path.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import tracks_batch as tb  # noqa: E402
+import tracks_meta as tm  # noqa: E402
+import tracks_moves as mv  # noqa: E402
+import tracks_plan as tp  # noqa: E402
+import tracks_rebalance as rb  # noqa: E402
+import tracks_report as tr  # noqa: E402
+import tracks_store as ts  # noqa: E402
+from tracks_render import refs  # noqa: E402
 
 # Lane trigger: another lane must have MORE than this many items queued.
 MIN_ITEMS = 3

@@ -44,7 +44,7 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 77
 fi
 
-if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+if ! python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
     command printf '%s\n' \
         "measure-spawn-prefix: python3 is older than 3.11; refusing to run." \
         "Reporting nothing beats reporting wrong token accounting." \
@@ -52,4 +52,4 @@ if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 
     exit 77
 fi
 
-exec python3 "$_py" "$@"
+exec python3 -I "$_py" "$@"

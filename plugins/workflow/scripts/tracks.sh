@@ -27,7 +27,7 @@ SCRIPT_DIR="$TRACKS_DIR"
 . "$TRACKS_DIR/ci-wait-platform.sh"
 
 if ! command -v python3 >/dev/null 2>&1 ||
-    ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    ! python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
     command echo "tracks: needs python3 >= 3.11 on PATH; nothing was read or written" >&2
     exit 3
 fi
@@ -55,4 +55,4 @@ if [ -n "$root" ] && [ -f "$root/.claude/ci-tiering.yml" ]; then
 fi
 
 export GOLEM_BRANCH_PREFIX TRACKS_MERGE_GATE
-exec python3 "$TRACKS_DIR/tracks.py" --status-dir "$status_dir" --forge "$(fp_detect)" "$@"
+exec python3 -I "$TRACKS_DIR/tracks.py" --status-dir "$status_dir" --forge "$(fp_detect)" "$@"

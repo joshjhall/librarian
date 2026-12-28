@@ -114,7 +114,7 @@ pipeline. SKILL.md Steps 1, 3, 4, and 5 surround this step.
        local state="$1" err="${2:-}"
        command mkdir -p "$(command dirname "$STATUS_FILE")"
        AGENT_ID="$AGENT_ID" ISSUE="$ISSUE" STATE="$state" ERR="$err" \
-       LA="$(now)" command python3 - "$STATUS_FILE" <<'PY'
+       LA="$(now)" command python3 -I - "$STATUS_FILE" <<'PY'
    import json, os, sys
    path = sys.argv[1]
    try:
@@ -233,7 +233,7 @@ pipeline. SKILL.md Steps 1, 3, 4, and 5 surround this step.
            fi
            # Merge the richer cache fields for the monitor display.
            PR="$pr" CI="$ci" REVIEW="$review" BLOCKING="$blocking" \
-           STATE="$state" LA="$(now)" command python3 - "$STATUS_FILE" <<'PY'
+           STATE="$state" LA="$(now)" command python3 -I - "$STATUS_FILE" <<'PY'
    import json, os, sys
    path = sys.argv[1]
    try:

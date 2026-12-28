@@ -48,8 +48,8 @@ fi
 # HTTP server is not portably expressible in bash 3.2, so refuse loudly rather
 # than pretend to listen. Selection order mirrors autonomy-resolve.sh's shim.
 if command -v python3 >/dev/null 2>&1 &&
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    exec python3 "$PY" "$@"
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    exec python3 -I "$PY" "$@"
 fi
 
 command echo "golem-event-listener: requires python3>=3.11 (the HTTP receiver has \

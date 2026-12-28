@@ -191,11 +191,19 @@ body as the fallback. Both emit the identical TSV contract
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "${PATTERNS_FORCE_BASH:-0}" != "1" ] && [ -f "$_here/patterns.py" ] &&
     command -v python3 >/dev/null 2>&1 &&
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    exec python3 "$_here/patterns.py" "$@"
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    exec python3 -I "$_here/patterns.py" "$@"
 fi
 # bash fallback below…
 ```
+
+**Always pass `-I`, in the probe and in the `exec`.** Without it, an empty or
+relative `PYTHONPATH` entry (`PYTHONPATH=$PYTHONPATH:/x` with the variable unset)
+makes Python import `sitecustomize.py` from the current directory, so a checkout
+can run its own code (#1784). `python3 -` searches the current directory even
+with a clean `PYTHONPATH`. `-I` also leaves the script's directory off
+`sys.path`, so a tool that imports a sibling module must insert that directory
+itself.
 
 **Fail loud when a required runtime is absent** — never silent-empty. When a
 script genuinely requires a newer bash, gate it up front:

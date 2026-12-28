@@ -41,8 +41,8 @@ _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # --- runtime selection: prefer python3>=3.11, else this bash fallback --------
 if [ "${PATTERNS_FORCE_BASH:-0}" != "1" ] && [ -f "$_here/migrate.py" ] &&
     command -v python3 >/dev/null 2>&1 &&
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    exec python3 "$_here/migrate.py" "$@"
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    exec python3 -I "$_here/migrate.py" "$@"
 fi
 
 # fail MESSAGE [CODE] — actionable TOOL-side error, non-zero.

@@ -56,8 +56,8 @@ set -euo pipefail
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "${SIZING_FORCE_BASH:-0}" != "1" ] && [ -f "$_here/sizing.py" ] &&
     command -v python3 >/dev/null 2>&1 &&
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    exec python3 "$_here/sizing.py" "$@"
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    exec python3 -I "$_here/sizing.py" "$@"
 fi
 
 # Measure mode (#756) — emit one flat metrics row per file instead of findings,

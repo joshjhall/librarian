@@ -31,7 +31,7 @@ _exported_before=" $(compgen -e | command tr '\n' ' ') "
 . "$SCRIPT_DIR/ci-wait-platform.sh"
 
 if ! command -v python3 >/dev/null 2>&1 ||
-    ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    ! python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
     command echo "lane: needs python3 >= 3.11 on PATH; nothing was read or changed" >&2
     exit 3
 fi
@@ -66,4 +66,4 @@ LANE_STATUS_DIR="$(golem_join_status_dir "$root")"
 LANE_FORGE="$(fp_detect)"
 LANE_GATE="$gate"
 export LANE_ROOT LANE_WORKTREE_DIR LANE_BRANCH_PREFIX LANE_STATUS_DIR LANE_FORGE LANE_GATE
-exec python3 "$SCRIPT_DIR/lane.py" "$@"
+exec python3 -I "$SCRIPT_DIR/lane.py" "$@"

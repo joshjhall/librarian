@@ -221,7 +221,7 @@ def measure_all(file_list: str) -> list[list[str]]:
     engine_py = os.path.join(HERE, "sizing.py")
     engine_sh = os.path.join(HERE, "sizing.sh")
     if os.path.isfile(engine_py):
-        cmd = [sys.executable, engine_py, "--measure", file_list]
+        cmd = [sys.executable, "-I", engine_py, "--measure", file_list]
     elif os.path.isfile(engine_sh):
         cmd = ["bash", engine_sh, "--measure", file_list]
     else:

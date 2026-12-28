@@ -200,7 +200,7 @@ bounded_run_available ||
 [ -f "$REDUCER" ] || die_tool "missing $REDUCER — the plugin install is incomplete"
 command -v python3 >/dev/null 2>&1 ||
     die_tool "python3 not found; the GitLab waiter parses glab JSON with Python 3.11+ (macOS: brew install python@3.11)"
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null ||
+python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null ||
     die_tool "python3 is older than 3.11; refusing to guess at glab's JSON (macOS: brew install python@3.11)"
 command -v glab >/dev/null 2>&1 || die_tool "glab not found on PATH"
 
