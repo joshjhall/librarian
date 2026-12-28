@@ -207,11 +207,12 @@ test_missing_gitlink_fails() {
 }
 
 # The git failures below are real ones, not a stubbed git (#1840).
-# assert_git_failure <git subcommand> <git's own message>
+# assert_git_failure <git subcommand> <git's own message> [status]
+# The message must be text the echoed command line does not contain.
 assert_git_failure() {
     assert_equals "1" "$RC" "a failing git $1 fails the gate: $OUT"
     assert_contains "$OUT" " $1 " "the message names git $1"
-    assert_contains "$OUT" "failed with status 128" "and its status"
+    assert_contains "$OUT" "failed with status ${3:-128}" "and its status"
     assert_contains "$OUT" "$2" "and carries git's own message"
 }
 
@@ -244,6 +245,22 @@ test_grep_failure_is_reported() {
     assert_git_failure grep "unable to read tree"
 }
 
+# git grep reads the other file, prints its matches and exits 0.
+test_unreadable_blob_is_reported() {
+    local sp sha blob
+    make_case sp "$LIB_OK" "$CORE_OK"
+    command printf 'OTHER_VERSION="${OTHER_VERSION:-1.0.0}"\n' >"$sp/containers/lib/other.sh"
+    g -C "$sp/containers" add lib/other.sh
+    g -C "$sp/containers" commit -qm "second lib file"
+    sha="$(g -C "$sp/containers" rev-parse HEAD)"
+    g -C "$sp" update-index --cacheinfo "160000,$sha,containers"
+    g -C "$sp" commit -qm bump
+    blob="$(g -C "$sp/containers" rev-parse HEAD:lib/other.sh)"
+    command rm -f "$sp/containers/.git/objects/${blob:0:2}/${blob:2}"
+    run_gate "$sp"
+    assert_git_failure grep "unable to read $blob" 0
+}
+
 test_show_failure_is_reported() {
     local sp sha
     make_case sp "$LIB_OK" "$CORE_OK"
@@ -253,7 +270,7 @@ test_show_failure_is_reported() {
     g -C "$sp" update-index --cacheinfo "160000,$sha,containers"
     g -C "$sp" commit -qm bump
     run_gate "$sp"
-    assert_git_failure show "Dockerfile"
+    assert_git_failure show "fatal: "
 }
 
 ARG_TYPOS='ARG TYPOS_VERSION=\n'
@@ -395,6 +412,7 @@ run_test test_missing_gitlink_fails "no containers gitlink -> 1"
 run_test test_ls_tree_failure_is_reported "git ls-tree fails -> 1, with git's message"
 run_test test_cat_file_failure_is_not_a_skip "git cat-file fails -> 1, not 77"
 run_test test_grep_failure_is_reported "git grep fails -> 1, with git's message"
+run_test test_unreadable_blob_is_reported "git grep skips an unreadable file -> 1"
 run_test test_show_failure_is_reported "git show fails -> 1, with git's message"
 run_test test_build_arg_overrides_the_default "build arg equal to the pin -> 0"
 run_test test_build_arg_drift_fails "build arg drift -> 1"

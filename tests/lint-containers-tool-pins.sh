@@ -61,15 +61,16 @@ trap 'command rm -rf "$WORK"' EXIT
 
 # run_git <max-ok-status> <outfile> <git args...>: git's stdout goes to <outfile>
 # and its status to GIT_RC. A status above <max-ok-status> ends the gate, naming
-# the command, the status and git's own message (#1840). A git killed by a signal
-# writes no message, so the status line has to stand alone.
+# the command, the status and git's own message (#1840). So does an `error:` line
+# at any status: `git grep` skips a file it cannot read and still exits 0 or 1. A
+# git killed by a signal writes no message, so the status line has to stand alone.
 GIT_RC=0
 run_git() {
     local ok="$1" out="$2"
     shift 2
     GIT_RC=0
     command git "$@" >"$out" 2>"$WORK/git-stderr" || GIT_RC=$?
-    if [ "$GIT_RC" -gt "$ok" ]; then
+    if [ "$GIT_RC" -gt "$ok" ] || command grep -qE '^(error|fatal):' "$WORK/git-stderr"; then
         command printf 'lint-containers-tool-pins: `git %s` failed with status %s:\n' "$*" "$GIT_RC" >&2
         command cat "$WORK/git-stderr" >&2
         exit 1
@@ -96,7 +97,7 @@ fi
 
 # --- containers side: TOOL VERSION per default, from lib/** at $PIN --------
 # `git grep` exits 1 on NO match. Tolerate exactly that status, so the floor below
-# can say why; a real git error (2+) ends the gate in run_git.
+# can say why; run_git ends the gate on a real git error.
 run_git 1 "$WORK/defaults" -C "$SUB" grep -h -E \
     '^[[:space:]]*[A-Z0-9_]+_VERSION="\$\{[A-Z0-9_]+_VERSION:-[^}]+\}"' \
     "$PIN" -- 'lib/'
