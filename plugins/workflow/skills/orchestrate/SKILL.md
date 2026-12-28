@@ -55,6 +55,8 @@ merge anything a golem leaves for them.
 - `ownership-protocol.md` — which golems are yours, the owner guard on every
   write, and the human-approved `--cross-owner` override (#1360)
 - `pool-train-protocol.md` — Phase P (worker pool) full step-by-step protocol
+- `tracks-protocol.md` — Phase P tracks: composition, lane-aware refill, setup
+  flow, `--runbook`
 - `tracks-cli.md` — `tracks.sh`, the only way to change the track plan: placing
   follow-ups, advancing heads, batches, policies, rebalance, new lanes
 - `lane-cli.md` — `lane.sh`: is a merged golem safe to tear down, refill its lane,
@@ -98,21 +100,23 @@ dispatch is sequential and cheap — **not** workflow-driven.
 ## Phase P — Worker Pool
 
 **Companion file**: `pool-train-protocol.md` § Phase P (load before this phase)
-carries the full worker-pool protocol. Phase D dispatches a fixed **set** of
-golems once; Phase P turns it into a fixed-size self-refilling **pool**: up to
-**N** concurrent golems, refilling each freed slot from the non-colliding backlog
-into a **fresh** worktree — bounded footprint (≤ N) plus a clean **drain**
-off-switch. The pool feeds work in; the train (Phase T) lands it. Pool policy
-lives in `.worktrees/.status/pool.json` (schema `schemas/pool-status.schema.json`)
-— `size` and the three-state `queue` (`accepting`/`draining`/`paused`). The
-refill loop advances on each Phase M sweep (no daemon) via `workflow.js`
-(`mode: "pool"`); live controls (`pool <N>`/`drain`/`pause`/`resume`) flip
-`pool.json` for the next sweep. When **tracks** are active (composed via
-`/workflow:orchestrate tracks`), refill is **lane-aware**: a freed slot pulls its own
-track's next queued issue. A drained track is first offered another lane's tail
-(`tracks.sh rebalance`), and only then falls back to the global collision-aware
-pick — see `pool-train-protocol.md` § Lane-aware serial refill. `scripts/tracks.sh`
-is the **only** writer of the plan; never edit it by hand (`tracks-cli.md`).
+carries the worker-pool protocol. Before `/workflow:orchestrate tracks`, a
+`dispatch` with a track composition, or a refill while tracks are active, also load
+`tracks-protocol.md`. Phase D dispatches a fixed **set** of golems once; Phase P
+turns it into a fixed-size self-refilling **pool**: up to **N** concurrent golems,
+refilling each freed slot from the non-colliding backlog into a **fresh** worktree —
+bounded footprint (≤ N) plus a clean **drain** off-switch. The pool feeds work in;
+the train (Phase T) lands it. Pool policy lives in `.worktrees/.status/pool.json`
+(schema `schemas/pool-status.schema.json`) — `size` and the three-state `queue`
+(`accepting`/`draining`/`paused`). The refill loop advances on each Phase M sweep
+(no daemon) via `workflow.js` (`mode: "pool"`); live controls (`pool
+<N>`/`drain`/`pause`/`resume`) flip `pool.json` for the next sweep. When **tracks**
+are active (composed via `/workflow:orchestrate tracks`), refill is **lane-aware**:
+a freed slot pulls its own track's next queued issue. A drained track is first
+offered another lane's tail (`tracks.sh rebalance`), and only then falls back to the
+global collision-aware pick — see `tracks-protocol.md` § Lane-aware serial refill.
+`scripts/tracks.sh` is the **only** writer of the plan; never edit it by hand
+(`tracks-cli.md`).
 
 ## Phase M — Monitor
 

@@ -17,7 +17,7 @@ dispatch is sequential and cheap — **not** workflow-driven.
 
 > **Track setup flow feeds dispatch.** When dispatch follows a `/workflow:orchestrate
 > tracks` composition, the issues and their **autonomy level** come from the
-> approved setup flow (`pool-train-protocol.md` § *The setup flow*) — the
+> approved setup flow (`tracks-protocol.md` § *The setup flow*) — the
 > operator has already approved the lanes and chosen L1–L4 (offered as L1–L3 for
 > a track holding a `severity/critical` issue). Dispatch one golem per **track
 > head** and pass the level in as `--level {N}` on its `/workflow:next-issue` prompt so

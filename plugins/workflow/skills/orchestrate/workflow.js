@@ -635,7 +635,7 @@ function topoOrderCluster(cluster, items) {
 //
 //   `deps` is the OPTIONAL per-item build-order signal (issue numbers this issue
 //   must be built after). Parsing it from `Depends on #N` / `Blocked by #N` /
-//   native blockedBy is the SETUP FLOW's job (see pool-train-protocol.md § Track
+//   native blockedBy is the SETUP FLOW's job (see tracks-protocol.md § Track
 //   composition); this function stays pure — no I/O — so it is deterministic and
 //   unit-testable. With no `deps` anywhere, every issue is a singleton cluster
 //   and placement is byte-identical to the pre-dependency greedy.

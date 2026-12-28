@@ -256,13 +256,13 @@ The level chosen here is the run's single autonomy knob; it is persisted (see
 (#673) runs steps 1–3 unchanged and replaces dispatch with *bank the plan +
 render a runbook*, so the operator launches lanes by hand one at a time. Steps 2
 and 3 remain human gates that wait indefinitely, and the level is still chosen
-and persisted — see `pool-train-protocol.md` § *`--runbook`*.
+and persisted — see `tracks-protocol.md` § *`--runbook`*.
 
 An **autonomous orchestrator should not use `--runbook`** (#692): banking a plan
 for a human to hand-launch is meaningless when no human is attending, so the run
 would compose a plan and stop with nothing to launch it. An unattended run bounds
 its burn by dispatching **fewer lanes**, not by deferring all of them. A
-disposition rather than an enforced guard — see `pool-train-protocol.md` §
+disposition rather than an enforced guard — see `tracks-protocol.md` §
 *Autonomous orchestrator*.
 
 ---
