@@ -718,16 +718,22 @@ launch_line() {
 }
 
 # worktree_line <N> — print the pasteable command that creates golem N's worktree
-# (#1356), the step `launch` refuses to run without. Guarded on the directory
-# because worktree-new.sh exits 1 on a worktree that already exists, so a
-# repeated paste must skip it. The subshell `cd` makes it work from any cwd:
-# worktree-new.sh acts on the repo it is run in.
+# (#1356), the step `launch` refuses to run without. Skipped when the worktree
+# exists, because worktree-new.sh exits 1 then, so a repeated paste is safe. The
+# guard tests `.git`, not the directory: in a leftover plain directory git would
+# act on the main checkout. The subshell `cd` makes it work from any cwd, and the
+# GOLEM_* values that place and fill the worktree are written into the line: the
+# pasting shell may lack an override this one has, and the launch line's `-c` is
+# already fixed to this one's.
 worktree_line() {
-    local n="$1" root
+    local n="$1" root var vars=""
     root="$(repo_root_or_cwd)" || return 1
-    command printf '[ -d %s ] || (cd %s && %s %s)' \
-        "$(_sh_quote "$root/$GOLEM_WORKTREE_DIR/issue-$n")" "$(_sh_quote "$root")" \
-        "$(_sh_quote "$SCRIPT_DIR/worktree-new.sh")" "$n"
+    for var in GOLEM_WORKTREE_DIR GOLEM_BRANCH_PREFIX GOLEM_BASE_REF GOLEM_WORKTREE_LOCAL_FILES; do
+        vars="$vars$var=$(_sh_quote "${!var}") "
+    done
+    command printf '[ -e %s ] || (cd %s && %s%s %s)' \
+        "$(_sh_quote "$root/$GOLEM_WORKTREE_DIR/issue-$n/.git")" "$(_sh_quote "$root")" \
+        "$vars" "$(_sh_quote "$SCRIPT_DIR/worktree-new.sh")" "$n"
 }
 
 # preflight_line — print the pasteable `preflight` command (#1356). It reads the

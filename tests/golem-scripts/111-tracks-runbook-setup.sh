@@ -1,0 +1,197 @@
+# shellcheck shell=bash
+# tracks-runbook.sh — the setup steps before a lane's launch line (issue #1356).
+#
+# Covers the preflight line and the per-head worktree step: rendering and order,
+# and what an operator's paste of them does.
+#
+# Sourced by tests/validate-golem-scripts.sh after 110-tracks-runbook.sh, whose
+# plant_tracks and run_runbook it uses. Only DEFINES test functions; the entry
+# point dispatches them.
+
+# FULL DISPATCH SEQUENCE (#1356): a real dispatch runs preflight once, then
+# worktree-new.sh before each launch. The runbook must print the launcher's own
+# spelling of each, in that order, and the preflight once however many lanes wait.
+test_runbook_renders_worktree_and_preflight() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb pre wt launch
+    new_sandbox sb
+    plant_tracks "$sb"
+    run_in "$sb" "$LAUNCH" print-preflight
+    pre="$RUN_OUT"
+    run_in "$sb" "$LAUNCH" print-worktree 77
+    wt="$RUN_OUT"
+    run_in "$sb" "$LAUNCH" print 77 --level 2
+    launch="$RUN_OUT"
+    assert_contains "$pre" "golem-launch.sh' preflight" "control: the preflight line runs preflight"
+    assert_contains "$wt" "worktree-new.sh' 77" "control: the worktree step runs worktree-new.sh"
+
+    # run_in's base ref, which the worktree step now carries.
+    GOLEM_BASE_REF=HEAD run_runbook "$sb" render --no-staleness
+    assert_contains "$RUN_OUT" "    $wt &&
+    $launch" "the worktree step directly precedes, and gates, the launch line"
+    assert_contains "$RUN_OUT" "worktree-new.sh' 91" "the other pending lane has its own worktree step"
+    assert_not_contains "$RUN_OUT" "worktree-new.sh' 42" "an in-flight lane has none"
+    assert_not_contains "$RUN_OUT" "worktree-new.sh' 78" "a queued issue has none"
+    assert_equals "1" "$(command grep -cF -- "$pre" <<<"$RUN_OUT")" \
+        "preflight appears once for two pending lanes"
+    assert_contains "${RUN_OUT%%LANE 0*}" "$pre" "and it is in the header"
+
+    command sed 's/"dispatched": false/"dispatched": true/' \
+        "$sb/.worktrees/.status/tracks.json" >"$sb/launched.json"
+    command mv "$sb/launched.json" "$sb/.worktrees/.status/tracks.json"
+    run_runbook "$sb" render --no-staleness
+    assert_not_contains "$RUN_OUT" "preflight" "with no lane pending there is no preflight line"
+}
+
+# paste_lines <sandbox> <lines> — run rendered lines as an operator's paste: a
+# fresh shell, from a directory OUTSIDE the repo, with none of the renderer's
+# GOLEM_* overrides, and the stub tmux first on PATH.
+paste_lines() {
+    local sb="$1" lines="$2"
+    RUN_RC=0
+    RUN_OUT="$(cd "$WORKDIR" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+            -uBASH_ENV \
+            -uGOLEM_WORKTREE_DIR \
+            -uGOLEM_BRANCH_PREFIX \
+            -uGOLEM_BASE_REF \
+            -uGOLEM_WORKTREE_LOCAL_FILES \
+            HOME="$sb" \
+            PATH="$sb/bin:$PATH" \
+            TMUX_STUB_LOG="$sb/tmux-args.log" \
+            GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" \
+            GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
+            GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
+            "$REAL_BASH" -c "$lines" 2>&1)" || RUN_RC=$?
+}
+
+# render_lane_77 <sandbox> — render, then set LANE_LINES to #77's pasteable block:
+# what lies between the first and second blank line after its label.
+render_lane_77() {
+    run_runbook "$1" render --no-staleness
+    LANE_LINES="$(command awk '/#77 — launch this:/ { on = 1; next }
+        on && /^$/ { if (++blank == 2) exit; next }
+        on' <<<"$RUN_OUT")"
+    assert_contains "$LANE_LINES" "tmux new-session" "control: the pasted block was extracted"
+}
+
+# END TO END (#1356): the rendered lines are EXECUTED, because the defect was a
+# line that read correctly and opened tmux in a directory nobody had created.
+test_runbook_pasted_lane_creates_its_worktree() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb
+    new_sandbox sb
+    plant_tracks "$sb"
+    plant_tmux_stub "$sb"
+    GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
+
+    paste_lines "$sb" "$LANE_LINES"
+    assert_exit 0 "$RUN_RC" "pasting one lane on a clean checkout succeeds"
+    assert_true "[ -e '$sb/.worktrees/issue-77/.git' ]" "the worktree exists"
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" \
+        "-c $sb/.worktrees/issue-77" "tmux opens in that worktree"
+
+    paste_lines "$sb" "$LANE_LINES"
+    assert_exit 0 "$RUN_RC" "pasting it again skips the existing worktree"
+}
+
+# A paste whose worktree step cannot finish stops before tmux, the second time as
+# well as the first: each case leaves something a loose guard would accept.
+test_runbook_paste_stops_without_a_worktree() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb
+    new_sandbox sb
+    plant_tracks "$sb"
+    plant_tmux_stub "$sb"
+
+    GOLEM_BASE_REF=no-such-ref render_lane_77 "$sb"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_true "[ '$RUN_RC' -ne 0 ]" "a base ref that does not exist fails the paste"
+
+    # Fails after `git worktree add`: cp refuses a directory without -r.
+    command mkdir "$sb/not-a-file"
+    GOLEM_BASE_REF=HEAD GOLEM_WORKTREE_LOCAL_FILES=not-a-file render_lane_77 "$sb"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_contains "$RUN_OUT" "setup of .worktrees/issue-77 failed" "control: it failed after the add"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_true "[ '$RUN_RC' -ne 0 ]" "a half-finished setup fails the second paste too"
+
+    # A leftover directory that is not a worktree.
+    command mkdir -p "$sb/.worktrees/issue-77/target"
+    command touch "$sb/.worktrees/issue-77/target/leftover"
+    GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_true "[ '$RUN_RC' -ne 0 ]" "a plain directory is not taken for the worktree"
+    assert_true "[ -e '$sb/.worktrees/issue-77/target/leftover' ]" "and its contents are kept"
+
+    assert_true "[ ! -e '$sb/tmux-args.log' ]" "tmux was never reached"
+}
+
+# The renderer's GOLEM_* overrides reach a shell that has none of them.
+test_runbook_paste_carries_render_time_config() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb
+    new_sandbox sb
+    plant_tracks "$sb"
+    plant_tmux_stub "$sb"
+    command printf 'x\n' >"$sb/extra.env"
+    RENDER_WORKTREE_DIR="alt trees" GOLEM_BRANCH_PREFIX=alt/n- GOLEM_BASE_REF=HEAD \
+        GOLEM_WORKTREE_LOCAL_FILES=extra.env render_lane_77 "$sb"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_exit 0 "$RUN_RC" "the paste succeeds"
+    assert_true "[ -e '$sb/alt trees/issue-77/.git' ]" "the worktree is where the renderer puts it"
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" \
+        "-c $sb/alt trees/issue-77" "which is where tmux opens"
+    assert_equals "alt/n-77" "$(command git -C "$sb/alt trees/issue-77" branch --show-current)" \
+        "on the renderer's branch prefix"
+    assert_file_exists "$sb/alt trees/issue-77/extra.env" "with the renderer's local files"
+}
+
+# The preflight line checks THIS repo's settings from wherever it is pasted.
+test_runbook_pasted_preflight_reads_this_repo() {
+    local sb
+    new_sandbox sb
+    run_in "$sb" "$LAUNCH" print-preflight
+    paste_lines "$sb" "$RUN_OUT"
+    assert_contains "$RUN_OUT" "project-local : $sb/.claude/settings.local.json" \
+        "a preflight pasted outside the repo reports the repo's own settings file"
+}
+
+# A step the launcher cannot build is reported, never dropped: a launch line shown
+# without its worktree step is the #1356 defect again.
+test_runbook_reports_failed_setup_prints() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb
+    new_sandbox sb
+    run_in "$sb" "$LAUNCH" print-worktree abc
+    assert_exit 2 "$RUN_RC" "print-worktree refuses a non-number"
+
+    plant_tracks "$sb"
+    command cp -r "$SCRIPTS" "$sb/scripts"
+    command cat >"$sb/scripts/golem-launch.sh" <<'EOS'
+#!/usr/bin/env bash
+# Test stub: only `print` works.
+[ "$1" = "print" ] && { command echo "tmux new-session stub"; exit 0; }
+exit 4
+EOS
+    command chmod +x "$sb/scripts/golem-launch.sh"
+    RUNBOOK="$sb/scripts/tracks-runbook.sh" run_runbook "$sb" render --no-staleness
+    assert_contains "$RUN_OUT" "print-worktree failed (exit 4)" "a failed worktree step is reported"
+    assert_not_contains "$RUN_OUT" "tmux new-session" "and its launch line is withheld"
+    assert_contains "$RUN_OUT" "print-preflight failed (exit 4)" "a failed preflight line is reported"
+}

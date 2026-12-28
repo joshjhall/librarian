@@ -141,6 +141,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     101-mode-check-verify-text.sh \
     105-collision-guard-contract.sh \
     110-tracks-runbook.sh \
+    111-tracks-runbook-setup.sh \
     115-owner.sh \
     116-owner-real-tmux.sh \
     117-prefix-match-real-tmux.sh \
@@ -293,6 +294,7 @@ run_fragment_test test_worktree_new_duplicate_exits_1 "worktree-new: duplicate w
 run_fragment_test test_worktree_new_existing_branch_exits_1 "worktree-new: lingering branch exits 1"
 run_fragment_test test_worktree_new_no_hardcoded_usr_bin "worktree-new: no hardcoded /usr/bin/* tool paths (#228)"
 run_fragment_test test_worktree_new_copies_local_files "worktree-new: copies GOLEM_WORKTREE_LOCAL_FILES into the worktree (#228)"
+run_fragment_test test_worktree_new_undoes_a_failed_setup "worktree-new: a setup step that fails leaves no worktree or branch behind (#1356)"
 run_fragment_test test_worktree_new_inits_submodules "worktree-new: populates submodules in the fresh worktree (#325)"
 run_fragment_test test_worktree_new_from_submodule_placement "worktree-new: from inside a submodule lands the worktree at <super>/.worktrees (#338, #324)"
 run_fragment_test test_worktree_new_scrubs_tainted_git_env_for_mutations "worktree-new: scrubs a tainted GIT_DIR so the branch ref lands in the right repo (#328)"
@@ -846,7 +848,10 @@ run_fragment_test test_runbook_missing_tracks_exits_3 "tracks-runbook: a missing
 run_fragment_test test_runbook_render_dispatches_nothing "tracks-runbook: render dispatches NOTHING (instrumented tmux stub) (#673)"
 run_fragment_test test_runbook_head_command_matches_golem_launch_print "tracks-runbook: the head command is byte-identical to golem-launch.sh print (#673)"
 run_fragment_test test_runbook_renders_worktree_and_preflight "tracks-runbook: preflight once, then the worktree step before each launch line (#1356)"
-run_fragment_test test_runbook_pasted_lane_creates_its_worktree "tracks-runbook: a pasted lane creates its worktree, repeats safely, and stops if it cannot (#1356)"
+run_fragment_test test_runbook_pasted_lane_creates_its_worktree "tracks-runbook: a pasted lane creates its worktree and repeats safely (#1356)"
+run_fragment_test test_runbook_paste_stops_without_a_worktree "tracks-runbook: a paste never reaches tmux without a finished worktree (#1356)"
+run_fragment_test test_runbook_paste_carries_render_time_config "tracks-runbook: a paste uses the renderer's GOLEM_* config, not its own shell's (#1356)"
+run_fragment_test test_runbook_pasted_preflight_reads_this_repo "tracks-runbook: the pasted preflight checks this repo's settings from any cwd (#1356)"
 run_fragment_test test_runbook_reports_failed_setup_prints "tracks-runbook: a worktree or preflight step that cannot be built is reported, not dropped (#1356)"
 run_fragment_test test_runbook_lane_takes_plan_owner "tracks-runbook: a lane launched from a banked plan is stamped with the plan's owner, lane beats plan (#1360)"
 run_fragment_test test_runbook_threads_per_lane_level "tracks-runbook: each lane's own autonomy_level reaches its command (#673)"

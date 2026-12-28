@@ -121,6 +121,35 @@ test_worktree_new_copies_local_files() {
     assert_contains "$out" "copied .env" "reports the .env copy"
 }
 
+# A failed setup step undoes the add (#1356), so what is left never looks ready
+# and a retry starts clean.
+test_worktree_new_undoes_a_failed_setup() {
+    local sb out rc files
+    new_sandbox sb
+    command mkdir "$sb/adir" # cp refuses a directory without -r
+    for files in adir .none; do
+        rc=0
+        out="$(cd "$sb" &&
+            /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+                HOME="$sb" \
+                GOLEM_WORKTREE_DIR=.worktrees \
+                GOLEM_BASE_REF=HEAD \
+                GOLEM_WORKTREE_LOCAL_FILES="$files" \
+                GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
+                GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
+                "$REAL_BASH" "$WT_NEW" 36 2>&1)" || rc=$?
+        if [ "$files" = adir ]; then
+            assert_true "[ '$rc' -ne 0 ]" "a local file that cannot be copied fails the run"
+            assert_contains "$out" "setup of .worktrees/issue-36 failed" "and says so"
+            assert_true "[ ! -e '$sb/.worktrees/issue-36' ]" "no worktree is left"
+            assert_equals "" "$(command git -C "$sb" branch --list feature/issue-36)" "no branch is left"
+        else
+            assert_exit 0 "$rc" "a retry without the bad file succeeds"
+            assert_file_exists "$sb/.worktrees/issue-36/.git" "and keeps its worktree"
+        fi
+    done
+}
+
 # Regression (#325): `git worktree add` does NOT populate submodules, so in a
 # consuming repo where a submodule ships the pre-commit fixer scripts the root
 # lefthook hook calls, the fresh worktree can't commit with the hook enabled.

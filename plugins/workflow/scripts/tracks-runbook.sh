@@ -346,7 +346,7 @@ render_lane() {
         # The worktree step comes first, as in a real dispatch (#1356): tmux given
         # a missing `-c` directory starts the golem somewhere else, with no error.
         # The two are joined by `&&` so a failed worktree-new.sh stops there.
-        # `[ -d ] || new && tmux` needs no braces: && and || are left-associative
+        # `[ -e ] || new && tmux` needs no braces: && and || are left-associative
         # with equal precedence.
         local head_cmd head_rc plan_owner wt_cmd wt_rc
         wt_cmd="$("$LAUNCH" print-worktree "$head_issue")"

@@ -217,8 +217,9 @@ Step 4 becomes:
 The pasteable lines are produced by invoking `golem-launch.sh print-preflight`,
 `print-worktree {head}` and `print {head} --level {N}` — **never
 hand-assembled**. The worktree step skips an existing worktree, and `&&` keeps
-tmux from opening when it fails (#1356). They name this plugin copy by absolute
-path, so re-render after a `plugin update`. That is one source of truth for the launch
+tmux from opening when it fails (#1356). They fix this plugin copy's path and the
+current `GOLEM_*` worktree settings, so re-render after a `plugin update` or a
+config change. That is one source of truth for the launch
 shape: a runbook line that drifts from what a real dispatch runs fails silently,
 and the operator pastes a command that no longer matches the pipeline.
 

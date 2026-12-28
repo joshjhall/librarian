@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# worktree-new.sh — create a push-ready golem worktree for issue N (idempotent).
+# worktree-new.sh — create a push-ready golem worktree for issue N.
+# Exits 1 when the worktree or its branch already exists.
 #
 # Replaces the containers `worktree-new` just recipe so the golem/worktree
 # flow runs WITHOUT `just`, on host / bare Linux / inside a devcontainer.
@@ -126,6 +127,23 @@ esac
 # slash-less dash-led ref (`-f`, `--orphan`) skips the fetch arm and parses as
 # a SWITCH here, silently forking from HEAD at exit 0.
 command git worktree add "$wt" -b "$br" -- "$GOLEM_BASE_REF"
+
+# A setup step below that fails (a local file that cannot be copied) would leave a
+# worktree that looks ready but lacks files, and a repeated runbook paste would
+# launch into it (#1356). So undo the add: both the worktree and the branch are
+# seconds old and hold only the base ref. Armed only AFTER the add succeeded, so
+# losing a race for issue N never removes the winner's worktree.
+undo_partial_worktree() {
+    local rc=$?
+    trap - EXIT
+    command echo "worktree-new: setup of $wt failed (rc $rc); removing it" >&2
+    if ! command git worktree remove --force "$wt" >&2 ||
+        ! command git branch -D "$br" >&2; then
+        command echo "worktree-new: WARNING: could not undo it all — run worktree-rm.sh $N before retrying" >&2
+    fi
+    exit "$rc"
+}
+trap undo_partial_worktree EXIT
 
 # Populate submodules the worktree's checkout references (e.g. a `containers`
 # submodule whose bin/fix-*.sh the root lefthook pre-commit hook calls). Plain
@@ -566,6 +584,7 @@ if [ -x "$SCRIPT_DIR/seed-worktree-trust.sh" ]; then
     "$SCRIPT_DIR/seed-worktree-trust.sh" "$root/$wt"
 fi
 
+trap - EXIT
 command echo ""
 command echo "Worktree ready: $wt (branch $br)"
 command echo "Launch a golem there with:"

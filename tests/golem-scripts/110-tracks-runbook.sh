@@ -14,8 +14,8 @@
 
 # --- fragment-local helpers -------------------------------------------------
 #
-# These three are used by this area only, so they stay here rather than in
-# tests/lib/golem-sandbox.sh (which must not accrete single-use code).
+# These are used by this area only (this file and 111-tracks-runbook-setup.sh,
+# sourced after it), so they stay here rather than in tests/lib/golem-sandbox.sh (which must not accrete single-use code).
 
 # plant_tracks <sandbox> — write a three-lane banked composition:
 #   lane 0 (L3) dispatched, 3 issues, one deps_honored edge
@@ -115,7 +115,7 @@ run_runbook() {
             PATH="$use_path" \
             TMUX= TMUX_TMPDIR="$sb/.tmux" \
             TMUX_STUB_LOG="$sb/tmux-args.log" \
-            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_WORKTREE_DIR="${RENDER_WORKTREE_DIR:-.worktrees}" \
             GOLEM_STATUS_DIR=.worktrees/.status \
             "$REAL_BASH" "$RUNBOOK" "$@" 2>&1)" || RUN_RC=$?
 }
@@ -231,123 +231,6 @@ test_runbook_head_command_matches_golem_launch_print() {
     GOLEM_ORCHESTRATOR=orch-a run_runbook "$sb" render --no-staleness
     assert_contains "$RUN_OUT" "$expected" \
         "an owned runbook line is byte-identical to golem-launch.sh print, owner stamps included"
-}
-
-# FULL DISPATCH SEQUENCE (#1356): a real dispatch runs preflight once, then
-# worktree-new.sh before each launch. The runbook must print the launcher's own
-# spelling of each, in that order, and the preflight once however many lanes wait.
-test_runbook_renders_worktree_and_preflight() {
-    if ! command -v jq >/dev/null 2>&1; then
-        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
-        return 0
-    fi
-    local sb pre wt launch
-    new_sandbox sb
-    plant_tracks "$sb"
-    run_in "$sb" "$LAUNCH" print-preflight
-    pre="$RUN_OUT"
-    run_in "$sb" "$LAUNCH" print-worktree 77
-    wt="$RUN_OUT"
-    run_in "$sb" "$LAUNCH" print 77 --level 2
-    launch="$RUN_OUT"
-    assert_contains "$pre" "golem-launch.sh' preflight" "control: the preflight line runs preflight"
-    assert_contains "$wt" "worktree-new.sh' 77" "control: the worktree step runs worktree-new.sh"
-
-    run_runbook "$sb" render --no-staleness
-    assert_contains "$RUN_OUT" "    $wt &&
-    $launch" "the worktree step directly precedes, and gates, the launch line"
-    assert_contains "$RUN_OUT" "worktree-new.sh' 91" "the other pending lane has its own worktree step"
-    assert_not_contains "$RUN_OUT" "worktree-new.sh' 42" "an in-flight lane has none"
-    assert_not_contains "$RUN_OUT" "worktree-new.sh' 78" "a queued issue has none"
-    assert_equals "1" "$(command grep -cF -- "$pre" <<<"$RUN_OUT")" \
-        "preflight appears once for two pending lanes"
-    assert_contains "${RUN_OUT%%LANE 0*}" "$pre" "and it is in the header"
-
-    command sed 's/"dispatched": false/"dispatched": true/' \
-        "$sb/.worktrees/.status/tracks.json" >"$sb/launched.json"
-    command mv "$sb/launched.json" "$sb/.worktrees/.status/tracks.json"
-    run_runbook "$sb" render --no-staleness
-    assert_not_contains "$RUN_OUT" "preflight" "with no lane pending there is no preflight line"
-}
-
-# paste_lines <sandbox> <lines> — run rendered lines as an operator's paste: a
-# fresh shell, from a directory OUTSIDE the repo, with the stub tmux first on PATH.
-paste_lines() {
-    local sb="$1" lines="$2"
-    RUN_RC=0
-    RUN_OUT="$(cd "$WORKDIR" &&
-        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-            -uBASH_ENV \
-            HOME="$sb" \
-            PATH="$sb/bin:$PATH" \
-            TMUX_STUB_LOG="$sb/tmux-args.log" \
-            GOLEM_WORKTREE_DIR=.worktrees \
-            GOLEM_STATUS_DIR=.worktrees/.status \
-            GOLEM_BASE_REF="${PASTE_BASE_REF:-HEAD}" \
-            GOLEM_WORKTREE_LOCAL_FILES="" \
-            GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
-            GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
-            "$REAL_BASH" -c "$lines" 2>&1)" || RUN_RC=$?
-}
-
-# END TO END (#1356): the rendered lines are EXECUTED, because the defect was a
-# line that read correctly and opened tmux in a directory nobody had created.
-test_runbook_pasted_lane_creates_its_worktree() {
-    if ! command -v jq >/dev/null 2>&1; then
-        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
-        return 0
-    fi
-    local sb lines
-    new_sandbox sb
-    plant_tracks "$sb"
-    plant_tmux_stub "$sb"
-    run_runbook "$sb" render --no-staleness
-    # The block between the first and second blank line after the head's label.
-    lines="$(command awk '/#77 — launch this:/ { on = 1; next }
-        on && /^$/ { if (++blank == 2) exit; next }
-        on' <<<"$RUN_OUT")"
-    assert_contains "$lines" "tmux new-session" "control: the pasted block was extracted"
-
-    # A worktree that cannot be created must stop the paste before tmux.
-    PASTE_BASE_REF=no-such-ref paste_lines "$sb" "$lines"
-    assert_true "[ '$RUN_RC' -ne 0 ]" "a failed worktree-new.sh fails the paste"
-    assert_true "[ ! -e '$sb/tmux-args.log' ]" "and tmux is never reached"
-
-    paste_lines "$sb" "$lines"
-    assert_exit 0 "$RUN_RC" "pasting one lane on a clean checkout succeeds"
-    assert_true "[ -e '$sb/.worktrees/issue-77/.git' ]" "the worktree exists"
-    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" \
-        "-c $sb/.worktrees/issue-77" "tmux opens in that worktree"
-
-    paste_lines "$sb" "$lines"
-    assert_exit 0 "$RUN_RC" "pasting it again skips the existing worktree"
-}
-
-# A step the launcher cannot build is reported, never dropped: a launch line shown
-# without its worktree step is the #1356 defect again.
-test_runbook_reports_failed_setup_prints() {
-    if ! command -v jq >/dev/null 2>&1; then
-        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
-        return 0
-    fi
-    local sb
-    new_sandbox sb
-    run_in "$sb" "$LAUNCH" print-worktree abc
-    assert_exit 2 "$RUN_RC" "print-worktree refuses a non-number"
-
-    plant_tracks "$sb"
-    command cp -r "$SCRIPTS" "$sb/scripts"
-    command cat >"$sb/scripts/golem-launch.sh" <<'EOS'
-#!/usr/bin/env bash
-# Test stub: only `print` works.
-[ "$1" = "print" ] && { command echo "tmux new-session stub"; exit 0; }
-exit 4
-EOS
-    command chmod +x "$sb/scripts/golem-launch.sh"
-    RUNBOOK="$sb/scripts/tracks-runbook.sh" run_runbook "$sb" render --no-staleness
-    assert_contains "$RUN_OUT" "print-worktree failed (exit 4)" "a failed worktree step is reported"
-    assert_not_contains "$RUN_OUT" "tmux new-session" "and its launch line is withheld"
-    assert_contains "$RUN_OUT" "print-preflight failed (exit 4)" "a failed preflight line is reported"
 }
 
 # PLAN OWNER (#1360): a banked plan records the orchestrator that composed it;
