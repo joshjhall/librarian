@@ -60,15 +60,26 @@ scan_file() {
         if (verdict == "ok") print "ok\t" FNR
         else print "bad\t" FNR "\t" $0
     }
-    # What follows the interpreter is an argument when it starts like one; prose
-    # such as "python3 not found" does not.
-    function scan_shell(text,    rest) {
+    # A launch is either python3 in command position, whatever follows it (a bare
+    # `x | python3` runs stdin), or python3 anywhere else with something after it
+    # that starts like an argument. Prose such as "python3 not found" is neither.
+    function in_command_position(before) {
+        sub(/[A-Za-z0-9_.\/-]*$/, "", before)
+        return before ~ /(^|[|;&(`!{]|(^|[ \t;&|(])(exec|command|env|xargs|if|then|else|elif|do|while|until))[ \t]*$/ ||
+            before ~ /(^|[ \t;&|(])[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+$/
+    }
+    function scan_shell(text,    before, rest) {
         if (text ~ /=["\047]?([$][(]command -v +)?python3([.][0-9]+)?["\047]?([ \t;)]|$)/) report("bad")
-        while (match(text, /(^|[^A-Za-z0-9_.-])python3([.][0-9]+)?["\047]?[ \t]+/)) {
+        while (match(text, /(^|[^A-Za-z0-9_.-])python3([.][0-9]+)?/)) {
+            before = substr(text, 1, RSTART)
+            if (before == "p") before = ""  # matched at the start of the text
             rest = substr(text, RSTART + RLENGTH)
-            if (rest ~ /^-I/) report("ok")
-            else if (rest ~ /^([-"\047$.\/~\\]|<<|[A-Za-z0-9_\/.-]+[.]py)/) report("bad")
             text = rest
+            if (rest ~ /^[A-Za-z0-9_.-]/) continue
+            if (rest ~ /^["\047]?[ \t]+-I/) report("ok")
+            else if (in_command_position(before)) report("bad")
+            else if (rest ~ /^["\047]?[ \t]+([-"\047$.\/~\\]|[<>]([^=]|$)|[0-9]>|[A-Za-z0-9_\/.-]+[.]py)/ &&
+                before !~ /(command|type) +-[vVp] *$/) report("bad")
         }
     }
     kind == "md" {
@@ -140,6 +151,17 @@ python3 \
 PY=python3
 PY="$(command -v python3)"
 python3 -s "$x"
+echo x | python3
+x=$(echo y | python3)
+echo x | python3; echo done
+python3 < "$f"
+python3 2>/dev/null
+python3 >out "$x"
+exec python3 tool
+FOO=bar python3
+find . | xargs python3
+timeout 5 python3 <"$f"
+timeout 5 python3 2>/dev/null
 python3 -c 'x' # lint-allow-unisolated-python:
 EOF
     assert_equals "bad" "$(verdict md '```bash
@@ -163,6 +185,9 @@ test_scan_stays_quiet() {
     python3 -I -c 'import sys'; then
     exec python3 -I "$_here/patterns.py" "$@"
     command -v python3 >/dev/null 2>&1 &&
+    if ! command -v python3; then
+    for tool in jq python3; do
+    echo x | python3 -I -
 # exec python3 "$_here/patterns.py"
     die_tool "python3 not found; needs Python 3.11+ (macOS: brew install python@3.11)"
     "tool: python3 is older than 3.11; refusing to run."
