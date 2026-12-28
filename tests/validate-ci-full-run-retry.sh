@@ -172,6 +172,15 @@ test_failure_seen_while_waiting_gets_the_window() {
     run_declared
     assert_exit 0 "$RC" "attempt 3 passed"
     assert_equals "1" "$(waits)" "after waiting for it"
+    # Due here too, but it never comes.
+    narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)"
+    jobs 2 "$NO_RUNNER"
+    run_declared
+    assert_exit 1 "$RC" "no retry of attempt 2 came"
+    assert_contains "$OUT" "result=fail" "fail, once the window has passed"
+    assert_contains "$OUT" "source=rerun" "of the run this script re-ran"
+    assert_contains "$OUT" "gh run rerun 100 --failed" "naming the manual retry"
+    assert_true "[ '$(waits)' -ge 2 ]" "after waiting for it"
     # The default bound: attempt 2 is never retried, so nothing to wait for.
     narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)"
     jobs 2 "$NO_RUNNER"
