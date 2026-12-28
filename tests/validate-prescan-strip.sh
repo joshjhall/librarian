@@ -105,11 +105,19 @@ CF_KEPT=(
 # must survive.
 NAMES=()
 CHARS=()
-# The rest are visible or category Mn neighbours of the set, one step past a range:
-# U+00AE, U+180F, U+2070, U+FFFC, U+1BC9F, U+1D17B and U+E0100. A range that grew
-# by one would delete one of them.
+# The rest are neighbours of the set, one step past either end of a range: a range
+# that grew by one would delete one of them. KEPT has the ones both runtimes print:
+# U+00AC, U+00AE, U+061B, U+061D, U+180D, U+180F, U+2010, U+2070, U+FFFC, U+1BC9F,
+# U+1D172 and U+1D17B, plus U+E0100, the first assigned one after the tag block.
 KEPT="$(command printf '\t\303\251\346\227\245\302\256\341\240\217\342\201\260\357\277\274')"
 KEPT="$KEPT$(command printf '\360\233\262\237\360\235\205\273\363\240\204\200')"
+KEPT="$KEPT$(command printf '\302\254\330\233\330\235\341\240\215\342\200\220\360\235\205\262')"
+# The other neighbours are spaces, separators or unassigned, which python drops and
+# bash keeps: U+00A0, U+200A, U+2029, U+202F, U+205F, U+2065, U+FEFE, U+FF00,
+# U+FFF8, U+1BCA4, U+DFFFF and U+E0080.
+KEPT_BASH="$(command printf '\302\240\342\200\212\342\200\251\342\200\257\342\201\237\342\201\245')"
+KEPT_BASH="$KEPT_BASH$(command printf '\357\273\276\357\274\200\357\277\270\360\233\262\244')"
+KEPT_BASH="$KEPT_BASH$(command printf '\363\237\277\277\363\240\202\200')"
 # Two lines, because a pre-scan keeps 1000 bytes of one in a C locale. The tag
 # block has the second to itself. Not named LINES: bash sets that on a terminal.
 FIXTURE_LINES=("diff --git a/$KEPT" "diff --git a/$KEPT")
@@ -192,6 +200,23 @@ test_every_bash_site_strips_the_set() {
     LIST="$save"
     assert_true "[ $count -ge $MIN_EXPECTED ]" \
         "found $count scripts that echo a line (floor $MIN_EXPECTED)"
+}
+
+# The neighbours python drops cannot sit in the shared lines, so they get their own.
+test_every_bash_site_keeps_the_other_neighbours() {
+    local site rel save="$LIST" count=0
+    LIST="$WORKDIR/neighbours.txt"
+    command printf 'diff --git a/%s\n' "$KEPT_BASH" >"$LIST"
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "  Offending line: diff --git a/$KEPT_BASH" "$OFFENDING" \
+            "$rel: keeps the neighbours that only python drops"
+    done < <(list_sites)
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
 # Deleting one sequence can join the bytes either side into another: here
@@ -417,7 +442,7 @@ test_other_sites_have_the_same_cf_gap() {
     eval "$(command sed -n '/^EXCERPT_CTL=()/,/^unset _o _c/p' "$ci_wait")"
     want="$(command printf '%s\n' "${CF_KEPT[@]}" | command sort)"
     for site in label-vocab-reconcile.sh regression-tier.sh ci-wait.sh; do
-        text="$(command cat "$WORKDIR/cf-0.txt" "$WORKDIR/cf-1.txt" "$WORKDIR/cf-2.txt")[$KEPT]"
+        text="$(command cat "$WORKDIR/cf-0.txt" "$WORKDIR/cf-1.txt" "$WORKDIR/cf-2.txt")[$KEPT$KEPT_BASH]"
         alts=""
         case "$site" in
             label-*) alts="$_MD_BIDI_BYTES" ;;
@@ -427,7 +452,7 @@ test_other_sites_have_the_same_cf_gap() {
         [ -z "$alts" ] ||
             text="$(command printf '%s\n' "$text" | LC_ALL=C command sed -E "s/($alts)//g")"
         assert_contains "$text" "diff --git a/" "$site: the lines were read"
-        assert_contains "$text" "[$KEPT]" "$site: the neighbours of the set are kept"
+        assert_contains "$text" "[$KEPT$KEPT_BASH]" "$site: the neighbours of the set are kept"
         kept=""
         while IFS=' ' read -r label char; do
             case "$text" in *"$char"*) kept="$kept$label"$'\n' ;; esac
@@ -443,6 +468,7 @@ test_other_sites_have_the_same_cf_gap() {
 
 run_test test_set_is_complete "The fixture holds the whole set"
 run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
+run_test test_every_bash_site_keeps_the_other_neighbours "Every bash pre-scan keeps the neighbours python drops"
 run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
 run_test test_every_bash_site_handles_invalid_and_long_lines "Every bash pre-scan keeps an invalid byte's line and cuts a long one"
 run_test test_every_bash_site_cuts_characters_then_strips "Every bash pre-scan cuts at 1000 characters, then strips"
