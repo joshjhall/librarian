@@ -391,8 +391,16 @@ fence_placeholders() {
         LC_ALL=C sort -u | command tr '\n' ' '
 }
 
+# inline_placeholders <file>: the same tokens inside inline `gh ...` / `glab ...`
+# code spans, which the fence scan does not read.
+inline_placeholders() {
+    { command grep -oE '`(gh|glab) [^`]*`' "$1" || true; } |
+        { command grep -oE '[{][^}]*[}]|<[^>]*>|[$]' || true; } |
+        LC_ALL=C sort -u | command tr '\n' ' '
+}
+
 # Numbers and existing label names. Anything else could carry finding text.
-SAFE_PLACEHOLDERS='{comp} {cycle} {issue_number} {n} {pr_number} {sev} {type} '
+SAFE_PLACEHOLDERS='{comp} {cycle} {eff} {issue_number} {n} {pr_number} {sev} {type} '
 
 test_live_recipes_interpolate_no_finding_text() {
     local df="$SCRIPT_DIR/../plugins/workflow/skills/ship-issue/deferred-findings.md"
@@ -400,6 +408,14 @@ test_live_recipes_interpolate_no_finding_text() {
         "deferred-findings.md uses only the fences the placeholder scan reads"
     assert_equals "$SAFE_PLACEHOLDERS" "$(fence_placeholders "$df")" \
         "deferred-findings.md commands take only numbers and label names (#1437)"
+    assert_equals "" "$(inline_placeholders "$df")" \
+        "its inline gh/glab commands take no placeholder at all"
+    assert_equals "yes" "$(has_fixed "$df" 'Do **not** hand a finding to `/workflow:file-issue`')" \
+        "the hand-off that puts the title in a shell argument stays banned"
+    assert_equals "yes" "$(has_fixed "$df" 'type/{type},severity/{sev},effort/{eff},component/{comp}"')" \
+        "a deferred issue carries the effort label next-issue selects by"
+    assert_equals "yes" "$(has_fixed "$df" '-F description=@.claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md')" \
+        "the GitLab recipe reads the body from the checked file"
     assert_equals "yes" "$(has_fixed "$df" '--title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"')" \
         "the issue title is fixed apart from its numbers"
 }
@@ -416,6 +432,10 @@ test_placeholder_scan_sees_finding_text() {
     command printf '%s\n' '~~~bash' '~~~' '  ````sh' '  ````' >"$f"
     assert_equals '```` ````sh ~~~ ~~~bash ' "$(fence_markers "$f")" \
         "tilde and longer fences are listed, so the live pin rejects them"
+    command printf '%s\n' 'run `gh issue create --title "{finding.title}"` or `glab x "$t"`' \
+        'prose {after}, `{not.a.command}`' >"$f"
+    assert_equals "\$ {finding.title} " "$(inline_placeholders "$f")" \
+        "inline gh and glab commands are scanned; other prose is not"
 }
 
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"

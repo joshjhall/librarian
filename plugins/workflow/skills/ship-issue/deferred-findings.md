@@ -16,7 +16,8 @@ execute — and this path runs unattended at **L4** with no human gate. Such tex
 goes into a file with the **`Write` tool** and is passed by `--body-file`, so it
 never reaches a shell. The placeholders in the fenced commands below are
 numbers and existing label names only. `tests/validate-shared-tmp-body.sh` fails
-on any other `{…}` or `<…>` there, and on any `$` or backtick.
+on any other `{…}` or `<…>` there, on any `$` or backtick, and on any
+placeholder in an inline `gh` or `glab` command.
 
 ## The body file: unique, in the worktree, checked twice
 
@@ -53,13 +54,14 @@ Spell every path literally — this runs worktree-isolated
 
 3. Create the issue from that file. The `--title` is fixed apart from its
    numbers; the finding's real title is already the body's first line. Each label
-   must be one the repo already has (`gh label list`), never text copied from the
-   finding:
+   must be one the repo already has (`gh label list --limit 200`; the default
+   stops at 30), never text copied from the finding. Leave out a label the repo
+   lacks. Keep `effort/`: `/workflow:next-issue` selects by severity and effort:
 
    ```bash
    gh issue create --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})" \
      --body-file .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md \
-     --label "type/{type},severity/{sev},component/{comp}"
+     --label "type/{type},severity/{sev},effort/{eff},component/{comp}"
    ```
 
    It prints the new issue's URL (`…/issues/1430`); its trailing number is
@@ -86,7 +88,38 @@ Spell every path literally — this runs worktree-isolated
    rm .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md
    ```
 
+### On GitLab
+
+`glab issue create` takes the body only as an argument, so use `glab api`, whose
+`-F name=@file` reads the value from the file. Steps 1, 2 and 5 are the same,
+except that the trailer (and step 2's check) says `MR !{pr_number}` where GitHub's
+says `PR #{pr_number}`: `#` would link an issue. For step 3, with labels from
+`glab label list --per-page 100`:
+
+```bash
+glab api projects/:id/issues -F title='Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})' \
+  -F description=@.claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md \
+  -F labels='type/{type},severity/{sev},effort/{eff},component/{comp}'
+```
+
+`{issue_number}` is the `iid` in the JSON it prints. For step 4:
+
+```bash
+glab api projects/:id/issues/{issue_number} | command grep -F 'Deferred from MR !{pr_number} (review cycle {cycle}, finding {n}).'
+```
+
+A failure in either means what it means in steps 3 and 4 above.
+
 ## Report on the PR
+
+On GitLab, `Write` the report below and the "Review findings" section into the one
+report file, post it as an MR note, and leave the MR description alone:
+
+```bash
+glab api projects/:id/merge_requests/{pr_number}/notes -F body=@.claude/tmp/deferred-report-{pr_number}-c{cycle}.md
+```
+
+On GitHub:
 
 - After filing, link the deferred issues on the PR in one comment, naming any
   finding that was NOT filed or mis-filed rather than omitting it. Those names
