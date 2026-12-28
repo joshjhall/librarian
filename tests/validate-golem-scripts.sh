@@ -145,6 +145,7 @@ source_fragments "$SCRIPT_DIR/golem-scripts" \
     116-owner-real-tmux.sh \
     117-prefix-match-real-tmux.sh \
     118-session-name-real-tmux.sh \
+    119-owner-fail-open.sh \
     120-watch-deleted-dir.sh
 
 # On a narrowed pre-push run only, dispatch just the fragments whose text names
@@ -896,7 +897,6 @@ run_fragment_test test_owner_mode_fix_corrects_own_golem "golem-mode-check: --fi
 run_fragment_test test_owner_override_action_sanitized_without_jq "ownership (#1360): a quote-bearing --action cannot forge or break a no-jq override feed line"
 run_fragment_test test_owner_override_line_carries_repo "ownership: an override feed line carries repo, the session key, on both encoders (#1467)"
 run_fragment_test test_owner_invalid_identity_fails_closed "ownership (#1360): a set-but-invalid identity fails closed, never reads as a human"
-run_fragment_test test_owner_prose_writes_name_the_guard "ownership (#1360): rebase, train-merge and pool-prune protocol steps run the owner guard first"
 run_fragment_test test_owner_require_refuses_invalid_identity "ownership (#1360): owner_require refuses a set-but-invalid identity on owned and unknown golems"
 run_fragment_test test_owner_guard_refuses_when_git_cannot_resolve "ownership (#1554): a git without --path-format refuses guarded writes with exit 2, override or not"
 run_fragment_test test_owner_guard_refuses_when_git_is_missing "ownership (#1554): a missing git refuses with exit 2, never reads as no such golem"
@@ -921,6 +921,19 @@ run_fragment_test test_session_real_tmux_two_repos_same_issue "session names (#1
 run_fragment_test test_session_real_tmux_decoy_legacy_survives_teardown "session names (#1357): worktree-rm 7 never kills another directory's legacy golem-7, and warns"
 run_fragment_test test_session_real_tmux_owned_legacy_is_recognised_and_killed "session names (#1357): this worktree's own legacy golem-7 is resolved, blocks a relaunch, and is killed"
 run_fragment_test test_session_real_tmux_teardown_kills_only_own_scoped_session "session names (#1357): one repo's teardown leaves the other repo's golem #7 running"
+
+# 119-owner-fail-open.sh (#1373)
+run_fragment_test test_owner_absent_tmux_still_refuses_cached_peer "ownership (#1373): tmux off PATH plus a peer-owned cache entry refuses the write"
+run_fragment_test test_owner_tmux_probe_outcomes "ownership (#1373): no such session is told apart from a tmux that could not answer"
+run_fragment_test test_owner_real_tmux_probe_outcomes "ownership (#1373): the probe reads a real tmux's own messages correctly"
+run_fragment_test test_owner_golem_id_is_checked_against_the_pane "ownership (#1373): GOLEM_ID exempts only a caller in that golem's own session"
+run_fragment_test test_owner_real_tmux_self_exemption "ownership (#1373): a real tmux pane's session name decides the self-exemption"
+run_fragment_test test_owner_status_dir_is_validated "ownership (#1373): the override log is not appended through an unsafe @golem_status_dir"
+run_fragment_test test_owner_unwritable_feed_never_refuses "ownership (#1373): a feed that cannot be written is reported and never refuses an allowed action"
+run_fragment_test test_owner_override_reports_unwritable_feeds "ownership (#1373): an override goes ahead with an unwritable feed and claims logged only when a feed has it"
+run_fragment_test test_owner_unverified_line_is_safe_without_jq "ownership (#1373): a quote-bearing --action cannot forge or break a no-jq UNVERIFIED line"
+run_fragment_test test_owner_shared_status_dir_logs_once "ownership (#1373): two spellings of one status dir log an override once"
+run_fragment_test test_owner_prose_steps_carry_the_guard "ownership (#1360, #1373): each rebase, train-merge and pool hand-off step carries the guard itself"
 
 # 120-watch-deleted-dir.sh (#1671)
 run_fragment_test test_watch_survives_its_start_dir "watches: deleting the start worktree mid-watch does not blind any of them (#1671)"

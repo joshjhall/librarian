@@ -50,8 +50,6 @@ never detects a freed slot:
    `${CLAUDE_PLUGIN_ROOT}/scripts/lane.sh check {N}`; on exit 0 only, `scripts/worktree-rm.sh
    {N}`. That frees a slot (GitLab: `lane-cli.md` § GitLab; a lane's golem:
    `tracks-protocol.md` § Lane-aware serial refill, step 4).
-   Own golems only: before a rebase or merge run `${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N}` with
-   `--action rebase` or `--action train-merge`; any non-zero exit or a guard that cannot run = stop.
 
 1. **Refill decision.** If `pool.queue == "accepting"` **and** a slot is
    free **and** the backlog is non-empty, compute the refill plan. Gather:
@@ -132,3 +130,14 @@ merge → rebase → merge loop, and the CI-subset policy.
 The pool above feeds work in; the train lands it. Land a **batch** of
 already-green, already-approved PRs with **one up-front authorization** instead
 of one human gate per merge/rebase/push.
+
+**Own golems only.** Before the pool hands a golem's PR to a rebase (Phase R) or a
+merge (this phase), run the guard for that action:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action rebase
+${CLAUDE_PLUGIN_ROOT}/scripts/golem-owner.sh require {N} --action train-merge
+```
+
+On any non-zero exit, or a guard that cannot run, leave that PR out
+(`ownership-protocol.md`).
