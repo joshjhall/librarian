@@ -219,6 +219,14 @@ grep -F pat /tmp/x # lint-allow-shared-tmp: x'
     assert_equals "0" "$RC" "an in-tree body beside marked scratch passes (control)"
 }
 
+test_scratch_odd_globs_fire() {
+    run_case 'cat "/tmp/"?.md
+cat /tmp//*
+cat "$TMPDIR"//x'
+    assert_equals "1" "$RC" "a glob after a quote or a doubled slash is a shared path"
+    assert_contains "$OUT" "3 fixed-name /tmp scratch path(s)" "each line is named"
+}
+
 test_scratch_contained_tmp_passes() {
     run_case 'git diff > .claude/tmp/files.txt
 git diff > ./tmp/files.txt
@@ -330,13 +338,19 @@ grep -F /tmp/{a,b}
 grep -F "/tmp/"*
 grep -F "/tmp/x"{a,b}
 grep -F $TMPDIR/x f
+grep -F "/tmp/"?.md
+grep -F "/tmp/"?
+grep -F /tmp//*
+grep -F "$(</tmp/x)" f
+grep -F "`</tmp/x`" f
+grep -F --exclude-from=/tmp/x pat
 grep -F "$id" /tmp/x
 grep -F "$(cat /tmp/x)" f
 grep -F pat f >/tmp/x' before
     for before in '' 'gh pr view 5 | ' 'gh pr view 5; ' 'gh pr view 5 \&\& '; do
         run_case "$(command printf '%s\n' "$lines" | command sed "s/^/$before/")"
         assert_equals "1" "$RC" "a grep that touches a shared file fails [$before]"
-        assert_contains "$OUT" "25 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
+        assert_contains "$OUT" "31 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
         assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: -F is grep's [$before]"
     done
 }
@@ -617,6 +631,7 @@ run_test test_scratch_glued_spellings_fire "\${X:-/tmp/a}, -o/tmp/a, file://, qu
 run_test test_scratch_variable_name_fires "{N} / \$N in the name -> 1"
 run_test test_scratch_glob_name_fires "/tmp/*.txt, ?, [ab] -> 1; **/tmp/** -> 0"
 run_test test_marker_never_excuses_publish_spellings "-F/tmp, =@/tmp, :-/tmp + scratch marker -> 1"
+run_test test_scratch_odd_globs_fire "\"/tmp/\"?.md, /tmp//* -> 1"
 run_test test_scratch_contained_tmp_passes "in-tree tmp, bare /tmp -> 0"
 run_test test_scratch_mktemp_template "mktemp template -> 0, plus fixed -> 1"
 run_test test_scratch_marker "lint-allow-shared-tmp -> 0, not for a publish"
