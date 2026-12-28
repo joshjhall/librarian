@@ -26,6 +26,8 @@ pipe (`cat f | sort > o`), does not reach the commands before it. Output capture
 by `$( ... )` or backticks counts as shown. A pipe into a counter
 (`cat f | wc -l`) keeps the shape of what was counted. A `cd` inside `( ... )`
 also applies to what follows it. And a file named only by `<` is not seen.
+A program passed as text (`bash -c '...'`, `python3 -c '...'`) or on standard input
+is not read, so its output is `other`.
 
 Runtime: Python 3.11+. Imported by the token-attribute.py CLI.
 """
@@ -86,7 +88,20 @@ _READERS = frozenset(
 # Their first operand is a program or a pattern, not a file.
 _SCRIPT_FIRST = frozenset("sed awk jq grep egrep fgrep rg ag".split())
 _SEARCHERS = frozenset("grep egrep fgrep rg ag find fd ls tree wc du".split())
-_INTERPRETERS = frozenset("bash sh zsh python python3 node".split())
+_SHELLS = frozenset("bash sh zsh".split())
+_INTERPRETERS = _SHELLS | frozenset("python python3 node".split())
+_INTERPRETER_VALUES = frozenset(
+    "--rcfile --init-file --require --import --loader --conditions -r -C"
+    " --check-hash-based-pycs".split()
+)
+_NODE_INLINE = frozenset("-e -p -pe --eval --print".split())
+# Python's switches can share a dash: `-Im pytest`, `-Wignore`, `-uc '...'`.
+_PYTHON_FLAG = re.compile(r"-[^-cmWX]*([cmWX])(.*)", re.DOTALL)
+_EXEC_FLAGS = {
+    "find": frozenset("-exec -execdir".split()),
+    "fd": frozenset("-x -X --exec --exec-batch".split()),
+}
+_FIND_PRINTS = frozenset("-print -print0 -printf -ls".split())
 _GREPS = frozenset("grep egrep fgrep rg ag".split())
 _GREP_VALUES = frozenset(
     "-e -f -A -B -C -m --regexp --file --include --exclude --exclude-dir".split()
@@ -281,6 +296,54 @@ def _xargs_shapes(args: list[str], cwd: str) -> set[str]:
     return {"search"} if not shapes and head in _SEARCHERS else shapes
 
 
+def _exec_shapes(head: str, args: list[str], cwd: str) -> set[str]:
+    """What a `find` or `fd` that runs a command on each match prints."""
+    shapes: set[str] = set()
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg in _EXEC_FLAGS[head]:
+            start = index
+            while index < len(args) and args[index] not in (";", "+"):
+                index += 1
+            shapes |= _xargs_shapes(args[start:index], cwd)
+        elif head == "find" and arg in _FIND_PRINTS:
+            shapes.add("search")
+    return shapes
+
+
+def _interpreter_shapes(head: str, args: list[str]) -> set[str]:
+    """The shape of the script or module an interpreter runs."""
+    index = 0
+    while index < len(args) and args[index].startswith(("-", "+")):
+        flag = args[index]
+        index += 1
+        if flag == "--" or (flag == "-" and head in _SHELLS):
+            break
+        if flag == "-":
+            return {"other"}  # the program is on standard input
+        if flag in _INTERPRETER_VALUES:
+            index += 1
+        elif flag.startswith("--") and flag not in _NODE_INLINE:
+            continue
+        elif head in _SHELLS:
+            if "c" in flag or "s" in flag:
+                return {"other"}
+            index += flag.count("o") + flag.count("O")  # `-euo pipefail`
+        elif head == "node":
+            if flag in _NODE_INLINE:
+                return {"other"}
+        elif match := _PYTHON_FLAG.match(flag):
+            letter, attached = match.groups()
+            if letter == "c":
+                return {"other"}
+            if letter == "m":
+                return _program_shape(attached or "".join(args[index : index + 1]))
+            index += not attached
+    return _program_shape(args[index]) if index < len(args) else {"other"}
+
+
 def _segment_shapes(words: list[str], cwd: str) -> set[str]:
     """The shapes one simple command can print; empty when it prints little."""
     head = posixpath.basename(words[0])
@@ -292,12 +355,9 @@ def _segment_shapes(words: list[str], cwd: str) -> set[str]:
     if head == "xargs":
         return _xargs_shapes(args, cwd)
     if head in _INTERPRETERS:
-        script = next((a for a in args if not a.startswith("-")), "")
-        if "pytest" in args:
-            return {"tests-and-lint"}
-        if not script or "-c" in args:
-            return {"other"}
-        return _program_shape(script)
+        return _interpreter_shapes(head, args)
+    if _EXEC_FLAGS.get(head, frozenset()) & set(args):
+        return _exec_shapes(head, args, cwd)
     if head in ("uv", "uvx", "npx"):
         ran_test = any(posixpath.basename(a) in _TEST_TOOLS for a in args)
         return {"tests-and-lint"} if ran_test else {"other"}
