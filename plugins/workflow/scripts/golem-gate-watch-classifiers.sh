@@ -152,6 +152,7 @@ _pane_footer_line() {
 #        (captured on 2.1.358). Three things vary: a multi-select question says
 #        `space to toggle`; the write-in and Submit rows say `enter to submit` /
 #        `enter to confirm`; a narrow pane drops the leading hints, then wraps.
+#        The review screen after ONE multi-select question adds `← to go back`.
 #
 # THE NEW FORM MUST BE THE PANE'S LAST LINE. The new modal replaces the input box
 # and nothing is painted under it: no mode footer, status line, shell
@@ -161,7 +162,7 @@ _pane_footer_line() {
 #
 # Both line anchors matter for the same reason: prose QUOTES these footers.
 SELECT_FOOTER_OLD_RE='^[[:space:]]*Enter to select([[:space:]]*·|[[:space:]]*$)'
-SELECT_FOOTER_NEW_RE='^[[:space:]]*((↑/↓|←/→) to [a-z]+ · )*(enter to (select|submit|confirm)|space to toggle) · ([^·]+ · )*esc to cancel$'
+SELECT_FOOTER_NEW_RE='^[[:space:]]*((↑/↓|←/→|←) to [a-z ]+ · )*(enter to (select|submit|confirm)|space to toggle) · ([^·]+ · )*esc to cancel$'
 pane_select_footer() {
     local footer
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"

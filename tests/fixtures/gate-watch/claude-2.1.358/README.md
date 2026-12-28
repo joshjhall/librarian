@@ -1,6 +1,7 @@
 # Pane captures: Claude Code 2.1.358
 
-Each `.txt` is the unedited output of `tmux capture-pane -p` against a real
+Each `.txt` is the unedited output of `tmux capture-pane -p` (each `.ansi`, of
+`capture-pane -p -e`, which keeps the colours) against a real
 Claude Code **2.1.358** session (Linux, tmux 3.5a, captured 2026-12-28,
 issue #1792). The sessions ran in a scratch directory with simple prompts. The two
 `api-error-*` screens came from a local stub server that returned that status.
@@ -19,4 +20,6 @@ conclusions before (#986).
 | `*-agent-running` | A background agent is running: its roster is not painted under a modal |
 | `permission-*`, `plan-gate` | The other human gates |
 | `idle*`, `working`, `unknown-command`, `api-error-*` | Panes with no gate |
+| `mode-*` | The mode footers other than auto |
+| `prompt-*.ansi` | The input line: suggestion, typed, empty, message queued |
 | `background-shell`, `own-work-*` | Waiting on its own shell, monitor, workflow or agent |

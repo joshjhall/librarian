@@ -14,6 +14,7 @@ _cr_table() {
     command cat <<'TABLE'
 question-single fork
 question-single-multiselect fork
+question-single-multiselect-review fork
 question-single-write-in fork
 question-single-submit-row fork
 question-single-narrow-write-in fork
@@ -49,6 +50,8 @@ own-work-agent none
 own-work-agents-narrow none
 unknown-command idle
 idle-after-agents idle
+mode-plan none
+mode-accept-edits none
 api-error-401 died
 api-error-529 died
 TABLE
@@ -168,6 +171,8 @@ test_current_rendering_modal_text() {
         assert_equals "form" "$(GOLEM_PANE_FOOTER_LINES=30 _cr_class "${form/"$q"/$phrase}")" \
             "a form question worded '$phrase' stays a form"
     done
+    assert_equals "form" "$(_cr_class '  Which layout?'$'\n'' ↑ 1 more line'$'\n'"$foot")" \
+        "one clipped line is worded in the singular, and still marks a form"
     # No header, no clip marker: only the indent tells this text from the prompt.
     assert_equals "fork" "$(_cr_class '  Do you want to allow Claude to fetch this?'$'\n'"$foot")" \
         "the WebFetch phrase at another indent is not the permission prompt"
@@ -223,4 +228,46 @@ TABLE
     # A circle in prose is not an agent's roster row: a real idle must stay idle.
     assert_equals "idle" "$(_cr_class "  ◯ three items left · see above"$'\n'"$(command tail -n 5 "$_CR_DIR/idle.txt")")" \
         "a circle without a duration does not hide an idle pane"
+}
+
+# The input-line matcher reads colour, so it has its own captures. With a message
+# queued, the line holds a hint that must not read as typed input.
+test_current_rendering_prompt_line() {
+    local name want
+    while read -r name want; do
+        assert_file_exists "$_CR_DIR/$name.ansi" "the table names a capture that exists: $name"
+        assert_equals "$want" \
+            "$(
+                # shellcheck source=/dev/null
+                source "$GATE_WATCH"
+                tmux() { command cat "$_CR_DIR/$name.ansi"; }
+                pane_prompt_line_class any
+            )" \
+            "2.1.358 capture '$name' reads as $want"
+    done <<'TABLE'
+prompt-suggestion suggestion
+prompt-typed input
+prompt-empty empty
+prompt-queued queued
+TABLE
+}
+
+# The mode check keys on the same footer region.
+test_current_rendering_mode() {
+    local name want
+    while read -r name want; do
+        assert_file_exists "$_CR_DIR/$name.txt" "the table names a capture that exists: $name"
+        assert_equals "$want" \
+            "$(
+                # shellcheck source=/dev/null
+                source "$REPO_ROOT/plugins/workflow/scripts/golem-mode-check.sh"
+                pane_mode_class "$(command cat "$_CR_DIR/$name.txt")"
+            )" \
+            "2.1.358 capture '$name' is in mode $want"
+    done <<'TABLE'
+idle auto
+mode-plan plan
+mode-accept-edits accept-edits
+question-single unknown
+TABLE
 }

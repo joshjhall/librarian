@@ -168,6 +168,11 @@ navigation is the move that fails, not keystrokes in general:
   by not
   submitting at all.
 
+**One multi-select question** (footer `space to toggle`) gets the plain escalation
+label, but `1 Enter` answers nothing: on 2.1.358 the digit ticks a box and `Enter`
+unticks it. Tick each choice once by its digit, move down to `Submit`, press
+`Enter`, then `Enter` again on `Submit answers`. Check the ticks on the pane first.
+
 **Read the pane, not just the footer.** On #816 the first `capture-pane` showed
 only **one** of the form's **two** questions — the tab bar had scrolled above the
 footer — so the form looked like an ordinary single-question fork. That is why

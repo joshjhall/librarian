@@ -300,9 +300,9 @@ pane_suggestion_suffix() {
 
 # The multi-question-form push message (#467). It states the KEYSTROKE RULE
 # rather than just the gate class, because the observed operator error was
-# applying the single-question reflex (`1 Enter`) to a widget where a digit does
-# nothing or hits the wrong question — and where the review screen will submit a
-# partially-answered form. Forward-order + never-a-digit are the two constraints
+# applying the single-question reflex (`1 Enter`) to a widget where, on 2.1.358, it
+# answers TWO questions (older versions: nothing, or the wrong one) — and where the
+# review screen will submit a partially-answered form. Forward-order + never-a-digit are the two constraints
 # that keep a broker out of that failure, so the label carries them: it is the
 # one place the correction reliably reaches the operator, and it says what to do
 # rather than merely what happened. (The full protocol, including the
