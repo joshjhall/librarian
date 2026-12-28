@@ -516,6 +516,17 @@ test_report_falls_back_when_labels_are_rejected() {
         _assert_stripped "$seq" "$(command printf "$seq")"
     done
 
+    # The variation selectors (#1828): U+E0100-E01EF and any run go, even one split
+    # by U+200B, and so does one after a space. A single U+FE0F after a visible
+    # character stays, because it can change how that character is drawn.
+    d="$WORKDIR/gh-nolabel-vs"
+    gh_stub "$d" none nolabel-msg
+    command printf 'a\363\240\204\200b\363\240\207\257c\357\270\217\357\270\216d\357\270\217\342\200\213\363\240\204\200e \357\270\217f\357\270\217g\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error carrying variation selectors still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`abcde f$(command printf '\357\270\217')g\`)" \
+        "hidden selectors are stripped and a single one after a visible character is kept"
+
     # A gh error with no visible ASCII text quotes a placeholder, never an empty
     # code span that reads as "no error". This pins the placeholder only: none
     # of these bytes is in [!-~], so line selection rejects them whether or not

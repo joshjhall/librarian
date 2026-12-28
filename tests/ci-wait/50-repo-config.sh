@@ -276,6 +276,16 @@ test_repo_config_excerpts_are_sanitized() {
         assert_exit 2 "$RC" "a line of invisible characters (group $group) is a usage error"
         assert_contains "$OUT" "$want'" "every character of group $group is shown as '?'"
     done
+    # The variation selectors (#1828): U+E0100-E01EF and every member of a run
+    # become `?`, and so does U+FE0F after a space or a replaced character. One
+    # after a visible character is kept, because it can change how that is drawn.
+    local fe0f
+    fe0f="$(command printf '\357\270\217')"
+    mk_cfg "$(command printf '  x\363\240\204\200.\363\240\207\257.a\357\270\217\357\270\216.b\357\270\217\363\240\204\200.c \357\270\217.d\342\200\213\357\270\217.e\357\270\217.')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "a line of variation selectors is a usage error"
+    assert_contains "$OUT" "x?.?.a??.b??.c ?.d??.e${fe0f}.'" "hidden selectors are shown as '?', a single one after a visible character is kept"
     # A bad value in a known key: the `got '...'` quote is sanitized too.
     mk_cfg "$(command printf 'allow_unverified_required: t\033rue')" || return 0
     reset "$ONLY_BUILD"
@@ -315,6 +325,15 @@ test_repo_config_excerpts_are_sanitized() {
     run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\tb')"
     assert_exit 2 "$RC" "an --ignore-check name with a TAB is a usage error"
     assert_contains "$OUT" "ignored check name may not contain a control" "the ignored rule fires"
+    # A name holding one U+FE0F after a visible character (an emoji) is legal, and
+    # one holding a run of selectors is not (#1828).
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf '\342\232\240\357\270\217 lint')"
+    assert_not_contains "$OUT" "may not contain a control" "an emoji check name is accepted"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\357\270\217\357\270\217')"
+    assert_exit 2 "$RC" "a check name with a run of variation selectors is a usage error"
+    assert_contains "$OUT" "invisible character: 'a??'" "the refusal shows the run"
     # git stderr quoted by die_config: an ESC there is neutralised as well.
     mk_cfg 'required_checks: Merge gate' || return 0
     gitstub="$SB/gitstub-esc"

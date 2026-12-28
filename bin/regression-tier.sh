@@ -271,7 +271,13 @@ added below as a comment."
         #     side into another (\342\200 + C1 + \213 leaves U+200B). Each
         #     pass that changes anything makes the text shorter, so the loop
         #     ends.
-        local label_err strip_mb='' b cleaned prev
+        #     The variation selectors have their own rule (#1828): U+E0100-E01EF
+        #     and any run of two or more go, because a run can encode bytes the
+        #     reader never sees. One U+FE00-FE0F that directly follows a visible
+        #     character stays, because it can change how an emoji or CJK
+        #     character is drawn. They come after the characters above are gone,
+        #     so a run split by one of those is still a run.
+        local label_err strip_mb='' strip_vs strip_ext strip_blank b cleaned prev
         for b in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
             220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
             strip_mb="${strip_mb}$(command printf "\\302\\${b}")|"
@@ -290,13 +296,23 @@ added below as a comment."
         strip_mb="${strip_mb}$(command printf '|\220|\221|\222|\223|\224|\225|\226|\227|\230|\231|\232|\233|\234|\235|\236|\237')"
         strip_mb="${strip_mb}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\247|\250|\251|\252|\253|\254|\255|\256|\257')"
         strip_mb="${strip_mb}$(command printf '|\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277)')"
+        strip_vs="$(command printf '\357\270(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217)')"
+        strip_ext="$(command printf '\363\240((\204|\205|\206|\207)(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217')"
+        strip_ext="${strip_ext}$(command printf '|\220|\221|\222|\223|\224|\225|\226|\227|\230|\231|\232|\233|\234|\235|\236|\237')"
+        strip_ext="${strip_ext}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\247|\250|\251|\252|\253|\254|\255|\256|\257)')"
+        strip_ext="${strip_ext}$(command printf '|(\204|\205|\206)(\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277))')"
+        strip_blank="$(command printf '^|[[:blank:]]|\302\240|\341\232\200|\342\201\237|\343\200\200')"
+        strip_blank="${strip_blank}$(command printf '|\342\200(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\250|\251|\257)')"
         cleaned="$(command printf '%s\n' "$out" |
             LC_ALL=C command tr '\011\015' '  ' |
             LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177')"
         prev=''
         while [ "$cleaned" != "$prev" ]; do
             prev="$cleaned"
-            cleaned="$(command printf '%s\n' "$prev" | LC_ALL=C command sed -E "s/(${strip_mb})//g")"
+            cleaned="$(command printf '%s\n' "$prev" |
+                LC_ALL=C command sed -E -e ':a' -e "s/(${strip_mb})//g" -e 'ta' \
+                    -e "s/(${strip_vs}|${strip_ext}){2,}//g" -e "s/${strip_ext}//g" \
+                    -e "s/(${strip_blank})${strip_vs}/\\1/g")"
         done
         # Take the first line holding a visible ASCII character, not merely the
         # first non-blank one: awk 'NF' treats only space/tab/newline as blank,

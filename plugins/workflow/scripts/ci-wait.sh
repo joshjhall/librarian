@@ -231,18 +231,80 @@ for _o in '\342\200\213' '\342\200\214' '\342\200\215' '\342\200\216' \
     command printf -v _c "$_o"
     EXCERPT_CTL+=("$_c")
 done
+# The variation selectors (#1828), for safe_text's rule: EXCERPT_VS is
+# U+FE00-FE0F, EXCERPT_VS_EXT is U+E0100-E01EF. EXCERPT_BLANK holds the Unicode
+# spaces, which are not visible characters for a selector to follow.
+EXCERPT_VS=()
+EXCERPT_VS_EXT=()
+EXCERPT_BLANK=()
+for _o in 2{0,1}{0,1,2,3,4,5,6,7}; do
+    # shellcheck disable=SC2059 # as above
+    command printf -v _c "\\357\\270\\$_o"
+    EXCERPT_VS+=("$_c")
+done
+for _o in 20{4,5,6}'\'2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7} \
+    '207\'2{0,1,2,3,4,5}{0,1,2,3,4,5,6,7}; do
+    # shellcheck disable=SC2059 # as above
+    command printf -v _c "\\363\\240\\$_o"
+    EXCERPT_VS_EXT+=("$_c")
+done
+for _o in '\302\240' '\341\232\200' '\342\201\237' '\343\200\200' \
+    '\342\200\'2{00,01,02,03,04,05,06,07,10,11,12,50,51,57}; do
+    # shellcheck disable=SC2059 # as above
+    command printf -v _c "$_o"
+    EXCERPT_BLANK+=("$_c")
+done
 unset _o _c
 
 # safe_text TEXT — TAB/LF/CR become a space (one line, words kept apart); every
 # EXCERPT_CTL sequence becomes `?`, so the reader sees something was there.
 # Replacing, never deleting: a deletion can rejoin the bytes either side into a
 # new sequence (#1390's rescan loop); a `?` cannot.
+#
+# A variation selector becomes `?` too (#1828), alone if it is U+E0100-E01EF and
+# always in a run of two or more, which can encode bytes the reader never sees. ONE
+# U+FE00-FE0F that directly follows a visible character STAYS: it can change how an
+# emoji or CJK character is drawn, and a check may be named with one. Each is judged
+# on the text as given, so the `?` of a replaced character is not a visible one.
+# Until the end the replaced characters are held as control bytes, which cannot be
+# in the text by then: $ctl for a listed one, $ext for U+E0100-E01EF, and $vs for a
+# selector (followed, until it is judged, by a letter for its place in EXCERPT_VS).
 safe_text() {
-    local s="$1" c
+    local s="$1" c i out='' keep letters=abcdefghijklmnop
+    local ctl=$'\002' ext=$'\003' vs=$'\004'
     s="${s//$'\t'/ }"
     s="${s//$'\n'/ }"
     s="${s//$'\r'/ }"
     for c in "${EXCERPT_CTL[@]}"; do
+        s="${s//"$c"/$ctl}"
+    done
+    for c in "${EXCERPT_VS_EXT[@]}"; do
+        s="${s//"$c"/$ext}"
+    done
+    for i in "${!EXCERPT_VS[@]}"; do
+        c="$vs${letters:i:1}"
+        s="${s//"${EXCERPT_VS[i]}"/$c}"
+    done
+    while :; do
+        case "$s" in *"$vs"*) ;; *) break ;; esac
+        out="$out${s%%"$vs"*}"
+        s="${s#*"$vs"}"
+        c="${letters%%"${s:0:1}"*}"
+        s="${s:1}"
+        keep=1
+        case "$s" in "$ext"* | "$vs"*) keep=0 ;; esac
+        case "$out" in '' | *' ' | *"$ctl" | *"$ext" | *"$vs") keep=0 ;; esac
+        for i in "${EXCERPT_BLANK[@]}"; do
+            case "$out" in *"$i") keep=0 ;; esac
+        done
+        if [ "$keep" = 1 ]; then
+            out="$out${EXCERPT_VS[${#c}]}"
+        else
+            out="$out$vs"
+        fi
+    done
+    s="$out$s"
+    for c in "$ctl" "$ext" "$vs"; do
         s="${s//"$c"/?}"
     done
     command printf '%s' "$s"

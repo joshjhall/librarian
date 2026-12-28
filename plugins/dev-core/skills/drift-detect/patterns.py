@@ -79,7 +79,7 @@ def _basename_no_ext(path: str) -> str:
 # an EMPTY list must stay silent -- tests/validate-prescans.sh pins that for
 # every pre-scan -- so that one warns and lets the scan proceed.
 def _strip_control(text: str) -> str:
-    """TEXT with control characters removed (tab kept).
+    """TEXT with control and hidden characters removed (tab kept).
 
     The offending line is caller-supplied and may come from an untrusted diff.
     Raw ESC/BEL echoed to the operator's terminal can move the cursor, hide
@@ -88,9 +88,23 @@ def _strip_control(text: str) -> str:
     bash fallback, whose strip loop is slow on a long line. In a C locale the
     fallback counts bytes instead.
     """
-    return "".join(
+    shown = "".join(
         c for c in text[:1000] if c == "\t" or (c.isprintable() and c != "\x7f")
     )
+    return _HIDDEN_SELECTORS.sub("", shown)
+
+
+# The variation selectors are invisible, but isprintable() accepts them (category
+# Mn). U+E0100-E01EF go, and so does any run of two or more of either range, which
+# can encode bytes the reader never sees. One U+FE00-FE0F that directly follows a
+# visible character stays: it can change how an emoji or CJK character is drawn, so
+# deleting it would alter legitimate text. The bash fallback has the same rule
+# (#1828).
+_HIDDEN_SELECTORS = re.compile(
+    r"[\uFE00-\uFE0F\U000E0100-\U000E01EF]{2,}"
+    r"|[\U000E0100-\U000E01EF]"
+    r"|(?<![^ \t])[\uFE00-\uFE0F]"
+)
 
 
 _DIFF_PREFIXES = ("diff --git ", "--- ", "+++ ", "@@ ")
