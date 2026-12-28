@@ -121,6 +121,7 @@ test_runbook_paste_stops_without_a_worktree() {
     GOLEM_BASE_REF=no-such-ref render_lane_77 "$sb"
     paste_lines "$sb" "$LANE_LINES"
     assert_true "[ '$RUN_RC' -ne 0 ]" "a base ref that does not exist fails the paste"
+    assert_contains "$RUN_OUT" "no-such-ref" "and the message names it"
 
     # Fails after `git worktree add`: cp refuses a directory without -r.
     command mkdir "$sb/not-a-file"
@@ -129,6 +130,8 @@ test_runbook_paste_stops_without_a_worktree() {
     assert_true "[ -e '$sb/.worktrees/issue-77/.git' ]" "control: it failed after the add"
     paste_lines "$sb" "$LANE_LINES"
     assert_true "[ '$RUN_RC' -ne 0 ]" "a half-finished setup fails the second paste too"
+    assert_contains "$RUN_OUT" "no setup-finished marker" "and the message says why"
+    assert_no_lossy_advice "$RUN_OUT" "a half-finished setup"
 
     # A leftover directory that is not a worktree.
     command git -C "$sb" worktree remove --force .worktrees/issue-77
@@ -138,9 +141,77 @@ test_runbook_paste_stops_without_a_worktree() {
     GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
     paste_lines "$sb" "$LANE_LINES"
     assert_true "[ '$RUN_RC' -ne 0 ]" "a plain directory is not taken for the worktree"
+    assert_contains "$RUN_OUT" "issue-77' already exists" "and git's message names it"
     assert_true "[ -e '$sb/.worktrees/issue-77/target/leftover' ]" "and its contents are kept"
 
     assert_true "[ ! -e '$sb/tmux-args.log' ]" "tmux was never reached"
+}
+
+# A finished worktree from before the marker existed: the paste stops, says it may be
+# fine, and touches nothing (#1356).
+test_runbook_paste_keeps_a_pre_marker_worktree() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb wt tip
+    new_sandbox sb
+    wt="$sb/.worktrees/issue-77"
+    plant_tracks "$sb"
+    plant_tmux_stub "$sb"
+    GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_exit 0 "$RUN_RC" "control: the first paste succeeds"
+    command rm -f "$sb/tmux-args.log" "$(command git -C "$wt" rev-parse --absolute-git-dir)/golem-ready"
+    command git -C "$wt" -c commit.gpgsign=false commit -q --allow-empty -m work
+    tip="$(command git -C "$wt" rev-parse HEAD)"
+
+    paste_lines "$sb" "$LANE_LINES"
+    assert_exit 1 "$RUN_RC" "the paste stops"
+    assert_contains "$RUN_OUT" "may be fine" "and says the worktree may be fine"
+    assert_contains "$RUN_OUT" "launch 77" "and how to start it"
+    assert_no_lossy_advice "$RUN_OUT" "a pre-marker worktree"
+    assert_equals "$tip" "$(command git -C "$wt" rev-parse HEAD)" "the worktree and its commit are kept"
+    assert_true "[ ! -e '$sb/tmux-args.log' ]" "tmux was never reached"
+}
+
+# Two worktree dirs that cannot work (#1356). Behind a symlink the trust guard (#21)
+# refuses to finish the setup, so every paste stops. An absolute one is refused when
+# rendering, so there is no launch line to paste.
+test_runbook_paste_symlinked_and_absolute_worktree_dir() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb sub
+    new_sandbox sb
+    plant_tracks "$sb"
+    plant_tmux_stub "$sb"
+    command mkdir "$sb/store"
+    command ln -s "$sb/store" "$sb/linked"
+    RENDER_WORKTREE_DIR=linked GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_true "[ '$RUN_RC' -ne 0 ]" "a paste through a symlinked dir stops"
+    assert_contains "$RUN_OUT" "refusing trust seed" "on the trust guard's refusal"
+    assert_true "[ -e '$sb/store/issue-77/.git' ]" "control: the worktree is behind the link"
+    paste_lines "$sb" "$LANE_LINES"
+    assert_exit 1 "$RUN_RC" "and pasting it again stops too"
+    assert_contains "$RUN_OUT" "linked/issue-77 already exists" "naming the worktree, not just its branch"
+    assert_no_lossy_advice "$RUN_OUT" "a worktree behind a symlink"
+    assert_true "[ ! -e '$sb/tmux-args.log' ]" "tmux was never reached"
+
+    RENDER_WORKTREE_DIR="$sb/abs" run_runbook "$sb" render --no-staleness
+    assert_contains "$RUN_OUT" "GOLEM_WORKTREE_DIR='$sb/abs' is an absolute path" "an absolute dir is named"
+    assert_contains "$RUN_OUT" "LAUNCH COMMAND UNAVAILABLE" "and the lane says so"
+    assert_not_contains "$RUN_OUT" "tmux new-session" "with no launch line to paste"
+    for sub in print print-worktree launch; do
+        RUN_RC=0
+        RUN_OUT="$(cd "$sb" && GOLEM_WORKTREE_DIR="$sb/abs" HOME="$sb" PATH="$sb/bin:$PATH" \
+            TMUX_STUB_LOG="$sb/abs-tmux.log" "$REAL_BASH" "$LAUNCH" "$sub" 77 2>&1)" || RUN_RC=$?
+        assert_exit 2 "$RUN_RC" "$sub refuses an absolute dir"
+        assert_contains "$RUN_OUT" "is an absolute path" "$sub says why"
+    done
+    assert_true "[ ! -e '$sb/abs-tmux.log' ]" "and none of them reaches tmux"
 }
 
 # The renderer's GOLEM_* overrides reach a shell that has none of them.

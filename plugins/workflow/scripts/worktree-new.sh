@@ -69,12 +69,91 @@ br="${GOLEM_BRANCH_PREFIX}${N}"
 # earlier `repo_root` call, so such a test passes for the wrong reason. Recorded
 # as measured-but-unguarded rather than asserted-and-untested.
 wt_list="$(command git worktree list --porcelain)"
-if command grep -Fqx -- "worktree $root/$wt" <<<"$wt_list"; then
-    command echo "worktree-new: $wt already exists — remove it first (worktree-rm.sh $N)" >&2
+# git records the RESOLVED path, so with a symlinked GOLEM_WORKTREE_DIR the literal
+# "$root/$wt" never matches (#1356). Compare both spellings.
+wt_abs="$root/$wt"
+if [ -d "$wt" ]; then
+    wt_abs="$(CDPATH='' cd -- "$wt" && command pwd -P)" || wt_abs="$root/$wt"
+elif [ -d "$GOLEM_WORKTREE_DIR" ]; then
+    wt_abs="$(CDPATH='' cd -- "$GOLEM_WORKTREE_DIR" && command pwd -P)/issue-$N" || wt_abs="$root/$wt"
+fi
+
+# hit_*: the worktree already at our path. holder: the one that has $br checked out.
+# main_wt: the first entry, which is the main checkout and can never be removed.
+main_wt="" hit_path="" hit_head="" hit_branch="" holder="" holder_head="" cur="" cur_head=""
+while IFS= read -r line; do
+    case "$line" in
+        "worktree "*)
+            cur="${line#worktree }"
+            cur_head=""
+            if [ -z "$main_wt" ]; then main_wt="$cur"; fi
+            if [ "$cur" = "$root/$wt" ] || [ "$cur" = "$wt_abs" ]; then hit_path="$cur"; fi
+            ;;
+        "HEAD "*)
+            cur_head="${line#HEAD }"
+            if [ "$cur" = "$hit_path" ]; then hit_head="$cur_head"; fi
+            ;;
+        "branch refs/heads/"*)
+            if [ "$cur" = "$hit_path" ]; then hit_branch="${line#branch refs/heads/}"; fi
+            if [ "$line" = "branch refs/heads/$br" ]; then
+                holder="$cur"
+                holder_head="$cur_head"
+            fi
+            ;;
+    esac
+done <<<"$wt_list"
+
+# explain_worktree <path> <head-sha> <branch|""> — what to do about a worktree that
+# is in the way. It may hold unpushed commits (one made before the ready marker
+# existed looks just like one whose setup failed), so every command printed here is
+# read-only or one git itself refuses when it would lose something. Never print
+# worktree-rm.sh, `branch -D` or `--force`: they delete a branch unchecked (#1356).
+# A detached HEAD gets no removal commands, since only the worktree keeps its
+# commits reachable.
+explain_worktree() {
+    local path="$1" head="$2" branch="$3" git_dir=""
+    if [ -e "$path/.git" ]; then
+        git_dir="$(command git -C "$path" rev-parse --absolute-git-dir 2>/dev/null)" || git_dir=""
+    fi
+    if [ -n "$git_dir" ] && [ -e "$git_dir/golem-ready" ]; then
+        command echo "  Its setup finished."
+    elif [ "$path" != "$main_wt" ]; then
+        command echo "  It has no setup-finished marker: its setup failed or is still running, or it was made by an older version and may be fine."
+    fi
+    command echo "  Nothing was changed. Check whether it holds work:"
+    if [ -n "$git_dir" ]; then
+        command printf '    git -C %q status --short\n' "$path"
+    fi
+    command printf '    git -C %q log --oneline %q --not --remotes   # commits on no remote\n' "$root" "${branch:-$head}"
+    if [ -n "$git_dir" ] && [ "$path" = "$hit_path" ]; then
+        command echo "  If it is complete, start its golem:"
+        command printf '    %q launch %s --level <L>\n' "$SCRIPT_DIR/golem-launch.sh" "$N"
+    fi
+    if [ -n "$branch" ] && [ "$path" != "$main_wt" ]; then
+        command echo "  To start over (git refuses either step if it would lose uncommitted or unmerged work, so do not force it; ignored files are deleted):"
+        command printf '    git -C %q worktree remove %q && git -C %q branch -d %q\n' "$root" "$path" "$root" "$branch"
+    fi
+}
+
+if [ -n "$hit_path" ]; then
+    {
+        command echo "worktree-new: $wt already exists"
+        explain_worktree "$hit_path" "$hit_head" "$hit_branch"
+    } >&2
     exit 1
 fi
 if [ -n "$(command git branch --list "$br")" ]; then
-    command echo "worktree-new: branch $br already exists — delete it or pick another issue" >&2
+    {
+        if [ -n "$holder" ]; then
+            command echo "worktree-new: branch $br already exists, checked out in $holder"
+            explain_worktree "$holder" "$holder_head" "$br"
+        else
+            command echo "worktree-new: branch $br already exists and may hold work. Nothing was changed. Check it:"
+            command printf '    git -C %q log --oneline %q --not --remotes   # commits on no remote\n' "$root" "$br"
+            command echo "  To start over (git refuses if the branch holds unmerged commits; do not force it):"
+            command printf '    git -C %q branch -d %q\n' "$root" "$br"
+        fi
+    } >&2
     exit 1
 fi
 

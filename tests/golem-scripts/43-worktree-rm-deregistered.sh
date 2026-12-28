@@ -460,6 +460,6 @@ test_worktree_new_already_exists_matches_a_bracketed_repo_path() {
     run_in "$sb" "$WT_NEW" 158
     assert_exit 1 "$RUN_RC" \
         "a second worktree-new is refused while the first is still registered"
-    assert_contains "$RUN_OUT" "already exists — remove it first" \
+    assert_contains "$RUN_OUT" ".worktrees/issue-158 already exists" \
         "the registration match recognises its own line under a bracketed path"
 }
