@@ -75,7 +75,10 @@ read what `check` says.
 3. `tracks.sh advance`. `refill` never writes the plan itself.
 
 The next issue is the first open one in the lane's queue, or the head of a lane that
-was never dispatched. The level is the lane's, or `--level`, and a critical issue is
+was never dispatched. A closed issue that still has a worktree or a session is not
+passed: an earlier `refill` launched its golem and then failed to move the lane. The
+lane moves to it (`moved_to=`), nothing is launched, and it gets the same preflight as
+any head. The level is the lane's, or `--level`, and a critical issue is
 capped at L3. `--dry-run` stops after the preflight.
 
 | `result=` | Next action |

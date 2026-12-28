@@ -11,7 +11,8 @@ still there it prints the worktree-rm.sh command and stops.
 
 A refusal in the preflight changes nothing. A later step that fails stops the
 run with the lane unmoved, and running the same command again goes on from there:
-what is already created or launched is left as it is.
+what is already created or launched is left as it is. If that golem closed its
+issue in the meantime, the lane moves to it first, and it is checked like any head.
 """
 
 from __future__ import annotations
@@ -73,6 +74,7 @@ class Move:
     next: int | None
     level: int = 0
     live: bool = False  # the next golem already runs
+    leftover: bool = False  # the next golem ran, and its issue is closed
 
 
 def _facts(forge: tm.GitHub, doc: dict, items: list[int]) -> tm.Meta:
@@ -108,13 +110,22 @@ def prepare(env: Env, forge: tm.GitHub, doc: dict, want: Request) -> Move:
     done = None if tp.pending(track) else tp.head(track)
     queued = tp.remaining(track)
     meta = _facts(forge, doc, queued) if queued else tm.Meta()
-    # `advance` passes issues that were closed elsewhere, so skip them here too.
-    item = next(iter(tp.open_items(doc, meta, queued)), None)
     if done is not None:
         _require_owned(env, done, "lane-refill")
+    live = live_golems(env) if queued else {}
+    still_open = tp.open_items(doc, meta, queued)
+    # `advance` passes issues that were closed elsewhere, so skip them here too.
+    # One with a worktree or a session was launched by a run that then failed to
+    # move the lane, so it has to become the head, where `check` looks at it.
+    item = next(
+        (n for n in queued if n in still_open or n in live or env.worktree(n).exists()),
+        None,
+    )
     if item is None:
         return Move(done, None)
     _require_owned(env, item, "lane-refill")
+    if item not in still_open:
+        return Move(done, item, live=item in live, leftover=True)
     members = tp.members_of(doc, item)
     doubted = [n for n in mv.doubted(doc, members) if n not in want.vetted]
     if doubted:
@@ -124,7 +135,7 @@ def prepare(env: Env, forge: tm.GitHub, doc: dict, want: Request) -> Move:
             f" to read it, then pass --vetted {','.join(map(str, doubted))}",
         )
     level = _level(env, doc, meta, track, item, want.level)
-    return Move(done, item, level, item in live_golems(env))
+    return Move(done, item, level, item in live)
 
 
 def _run(env: Env, step: str, script: str, *args: object) -> None:
@@ -186,10 +197,18 @@ def _write_cache(env: Env, issue: int, level: int) -> str | None:
     return None
 
 
+def _advance(env: Env, lane: int, issue: int) -> None:
+    plan = ("--status-dir", env.status_dir)
+    _run(env, "advance", "tracks.sh", *plan, "advance", lane, issue)
+
+
 def carry_out(env: Env, want: Request, move: Move) -> list[str]:
     """Do what ``move`` says. Returns notes for the operator."""
     notes = []
     if move.next is None:
+        return notes
+    if move.leftover:
+        _advance(env, want.lane, move.next)
         return notes
     if not move.live:
         _create(env, move.next)
@@ -198,8 +217,7 @@ def carry_out(env: Env, want: Request, move: Move) -> list[str]:
     if not move.live or not cached:
         if note := _write_cache(env, move.next, move.level):
             notes.append(note)
-    plan = ("--status-dir", env.status_dir)
-    _run(env, "advance", "tracks.sh", *plan, "advance", want.lane, move.next)
+    _advance(env, want.lane, move.next)
     return notes
 
 
@@ -245,7 +263,9 @@ def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
             _say(hint="refill deletes nothing; run that, then this command again")
             return REFUSED
     facts = {"lane": want.lane, "done": _name(move.done), "next": _name(move.next)}
-    if move.next is not None:
+    if move.leftover:
+        facts["leftover"] = "yes"
+    elif move.next is not None:
         facts["level"] = move.level
     if want.dry_run:
         _say(result="dry-run", **facts)
@@ -256,6 +276,10 @@ def _refill(env: Env, forge: tm.GitHub, want: Request) -> int:
         _say(result="stopped", step=exc.step, **facts, reason=one_line(str(exc)))
         _say(hint="the lane was not moved; run the same command again")
         return STOPPED
+    if move.leftover:
+        # Each round moves the lane on by one, so this ends.
+        _say(moved_to=move.next)
+        return _refill(env, forge, want)
     _say(result="refilled" if move.next is not None else "drained", **facts)
     if move.next is None:
         _say(hint="nothing is queued; see `tracks.sh rebalance`")
