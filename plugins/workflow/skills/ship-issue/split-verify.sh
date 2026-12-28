@@ -1065,7 +1065,9 @@ LOST="$(command cut -f2 "$LOST_FILE")"
 if [ -n "$LOST" ]; then
     FINDINGS=$((FINDINGS + 1))
     lost_n="$(command printf '%s\n' "$LOST" | command wc -l | command tr -d ' ')"
-    shown="$(command printf '%s\n' "$LOST" | command head -5 | command tr '\n' ',' | command sed 's/,$//; s/,/, /g')"
+    # awk, not `head -5`: head can exit before printf finishes, and under
+    # `set -euo pipefail` that SIGPIPE ends the script before the emit (#1839).
+    shown="$(command printf '%s\n' "$LOST" | command awk 'NR <= 5' | command tr '\n' ',' | command sed 's/,$//; s/,/, /g')"
     more=""
     [ "$lost_n" -gt 5 ] && more=" (+$((lost_n - 5)) more)"
     emit "split-unit-lost" \

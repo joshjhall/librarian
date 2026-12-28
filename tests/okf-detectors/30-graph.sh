@@ -317,6 +317,54 @@ test_memory_multi_index() {
         "okf: one index naming a concept twice is not a multi-index"
 }
 
+# One concept named by enough indexes that its site list outgrows a pipe buffer
+# (64 KiB on Linux and macOS). A reader that stops at the first site then always
+# SIGPIPEs the writer, which ended the bash scan with these rows unwritten (#1839).
+test_a_long_site_list_does_not_end_the_scan() {
+    local b list pad i
+    # The bash scan lists indexes in glob order, which follows the locale. MEMORY.md
+    # has to come first for its sub-index lookup to stop early.
+    local LC_ALL=C
+    export LC_ALL
+    b="$(graph_bundle)"
+    pad="$(command printf '%0200d' 0)"
+    i=100
+    while [ "$i" -lt 600 ]; do
+        command printf -- '* [Kept](kept.md) - x\n' >"$b/index-$i-$pad.md"
+        i=$((i + 1))
+    done
+    command printf -- '* [Sub](gone/index.md) - x\n* [Gone](zz-gone.md) - x\n' >>"$b/MEMORY.md"
+    list="$(make_list "$b/../../list.txt" "$b/MEMORY.md")"
+    assert_fires "$list" memory-multi-index "MEMORY.md, index-100-" \
+        "okf: a site list larger than the pipe buffer is still reported"
+    assert_fires "$list" memory-dangling-index "gone/index.md" \
+        "okf: the missing sub-index is reported beside a long site list"
+    assert_fires "$list" memory-dangling-index "zz-gone.md" \
+        "okf: a target after the long site list is still reached"
+}
+
+# A missing target named by two indexes is one row, at the FIRST index and line.
+# Printing every site instead would put a newline inside the row's fields.
+test_a_missing_target_in_two_indexes_is_one_row() {
+    local b list runtime runtimes="sh" expected
+    local LC_ALL=C
+    export LC_ALL
+    b="$(graph_bundle)"
+    command printf -- '# Index\n\n* [Kept](kept.md) - x\n* [Sub](gone/index.md) - x\n* [Gone](zz-gone.md) - x\n' >"$b/MEMORY.md"
+    command printf -- '# Extra\n\n\n\n\n\n* [Sub](gone/index.md) - x\n* [Gone](zz-gone.md) - x\n' >"$b/index-extra.md"
+    list="$(list_bundle "$b")"
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    expected="5:/MEMORY.md:4:Index names a subdirectory index that does not exist: gone/index.md
+5:/MEMORY.md:5:Index names a file that does not exist: zz-gone.md"
+    for runtime in $runtimes; do
+        assert_equals "$expected" \
+            "$(emit_rows "$runtime" "$list" memory-dangling-index |
+                command awk -F'\t' -v root="$b" '{
+                    print NF ":" substr($1, length(root) + 1) ":" $2 ":" $4 }' | command sort)" \
+            "okf: a missing target in two indexes is one row, at its first site ($runtime)"
+    done
+}
+
 test_memory_stale() {
     local b list
 

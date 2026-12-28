@@ -77,6 +77,7 @@ source_fragments "$SCRIPT_DIR/validate-split-verify" \
     95-contract.sh
 
 run_fragment_test test_lost_unit_is_detected "Check 2: a dropped top-level unit is detected and named"
+run_fragment_test test_long_lost_list_is_still_reported "Check 2: a lost list larger than the pipe buffer is still reported (#1839)"
 run_fragment_test test_sound_split_verifies "Check 2 counter: a sound split verifies clean"
 run_fragment_test test_mixed_case_lost_unit_is_detected "mixed-case: a dropped unit in an .PY split is detected and named (#754)"
 run_fragment_test test_mixed_case_sound_split_verifies "mixed-case counter: a sound .PY split verifies clean (#754)"
