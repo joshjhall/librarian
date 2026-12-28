@@ -103,21 +103,22 @@ BLANK="$BLANK"$'|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\23
 # HIDDEN and each hidden variation selector: they could drive the terminal, fake a
 # line or hide text. Another user can choose the paths and keys that a message quotes.
 printable() {
-    local msg="$1" pat m=$'\002' s=$'\003'
+    local msg="$1" pat shown ascii_only=0 m=$'\002' s=$'\003'
     # [[:cntrl:]] comes first in HIDDEN, so none of the text's own $m or $s is left.
     for pat in "${HIDDEN[@]}"; do
         msg="${msg//$pat/$m}"
     done
     # $s marks a selector of a run, or one from U+E0100 up. A pair is marked whole,
-    # then each selector beside a mark.
-    msg="$(command printf '%s' "$msg" | command sed -E -e "s/$VS_EXT/$s/g" \
+    # then each selector beside a mark. If sed fails, no high byte is shown.
+    shown="$(command printf '%s' "$msg" | command sed -E -e "s/$VS_EXT/$s/g" \
         -e ':a' -e "s/$VS($VS|$s)/$s$s/g" -e "s/$s$VS/$s$s/g" -e 'ta' \
-        -e "s/($BLANK)$VS/\\1$s/g")"
+        -e "s/($BLANK)$VS/\\1$s/g")" && msg="$shown" || ascii_only=1
     msg="${msg//[$m$s]/?}"
     # A lone byte 80-9F is also a control character to an 8-bit terminal, so text
     # that is not UTF-8 loses every high byte. F4-FF count as invalid because
     # glibc's iconv passes code points above U+10FFFF.
-    if [ -n "$(command printf '%s' "$msg" | command tr -d '\000-\363')" ] ||
+    if [ "$ascii_only" -eq 1 ] ||
+        [ -n "$(command printf '%s' "$msg" | command tr -d '\000-\363')" ] ||
         ! command printf '%s' "$msg" | command iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
         msg="$(command printf '%s' "$msg" | command tr '\200-\377' '[?*]')"
     fi

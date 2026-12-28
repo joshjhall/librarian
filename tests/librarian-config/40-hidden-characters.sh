@@ -130,3 +130,19 @@ EOF
     assert_true "[ $(command wc -l <"$WORK/in") -gt 900 ]" "the corpus was not empty"
     assert_equals "" "$(command diff "$WORK/want" "$WORK/got" | command head -n 6)" "bash replaces what python replaces"
 }
+
+# A sed that fails must not cost the message the text it quotes.
+test_hidden_selectors_without_sed() {
+    local src got
+    src="$(command sed -n '/^C1=/,/^die_config()/p' "$LOADER" | command sed '$d')"
+    assert_contains "$src" "printable() {" "the function was found in the script"
+    command mkdir -p "$WORK/nosed"
+    command printf '#!/bin/sh\nexit 1\n' >"$WORK/nosed/sed"
+    command chmod +x "$WORK/nosed/sed"
+    got="$(
+        export LC_ALL=C PATH="$WORK/nosed:$PATH"
+        eval "$src"
+        printable $'key\357\270\217\357\270\217 \001end'
+    )"
+    assert_equals "key?????? ?end" "$got" "the text stays, with each high byte replaced"
+}
