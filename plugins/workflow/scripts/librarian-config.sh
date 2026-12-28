@@ -50,14 +50,35 @@ EOF
 
 # Bytes 80-9F, listed because a high-byte range is not portable in a bracket.
 C1=$'\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
+# Every UTF-8 continuation byte, 80-BF.
+CONT="$C1"$'\240\241\242\243\244\245\246\247\250\251\252\253\254\255\256\257'
+CONT="$CONT"$'\260\261\262\263\264\265\266\267\270\271\272\273\274\275\276\277'
 
-# Another user can choose the paths in a message, so control characters (the set
-# check_text refuses) become `?`: they could drive the terminal or fake a line.
-die_config() {
+# The characters check_text refuses and die_config replaces, as globs over UTF-8
+# bytes: what can drive a terminal, or make a value differ from what a reader sees.
+# librarian-config.py's CONTROL_RE is the same set, and names the ones left out.
+HIDDEN=(
+    '[[:cntrl:]]'                                         # C0, DEL
+    $'\302['"$C1"$'\255]'                                 # C1, U+00AD
+    $'\330\234'                                           # U+061C
+    $'\341\240\216'                                       # U+180E
+    $'\342\200[\213\214\215\216\217]'                     # U+200B-200F
+    $'\342\200[\250\251\252\253\254\255\256]'             # U+2028-202E
+    $'\342\201[\240\241\242\243\244]'                     # U+2060-2064
+    $'\342\201[\246\247\250\251\252\253\254\255\256\257]' # U+2066-206F
+    $'\357\273\277'                                       # U+FEFF
+    $'\357\277[\271\272\273]'                             # U+FFF9-FFFB
+    $'\360\233\262[\240\241\242\243]'                     # U+1BCA0-1BCA3
+    $'\360\235\205[\263\264\265\266\267\270\271\272]'     # U+1D173-1D17A
+    $'\363\240[\200\201]['"$CONT"']'                      # U+E0000-E007F
+)
+
+# printable TEXT — prints TEXT, for an error message, with each character in HIDDEN
+# as `?`: they could drive the terminal, fake a line or hide text. Another user can
+# choose the paths and keys that a message quotes.
+printable() {
     local msg="$1" pat
-    for pat in '[[:cntrl:]]' $'\302['"$C1"']' $'\330\234' \
-        $'\342\200[\216\217\250\251\252\253\254\255\256]' \
-        $'\342\201[\246\247\250\251]'; do
+    for pat in "${HIDDEN[@]}"; do
         msg="${msg//$pat/?}"
     done
     # A lone byte 80-9F is also a control character to an 8-bit terminal, so text
@@ -67,7 +88,11 @@ die_config() {
         ! command printf '%s' "$msg" | command iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
         msg="$(command printf '%s' "$msg" | command tr '\200-\377' '[?*]')"
     fi
-    command printf 'librarian-config: %s\n' "$msg" >&2
+    command printf '%s' "$msg"
+}
+
+die_config() {
+    command printf 'librarian-config: %s\n' "$(printable "$1")" >&2
     exit 4
 }
 
@@ -133,17 +158,15 @@ known_table() {
 }
 
 # --- value checks ------------------------------------------------------------
-# Refuses C0, DEL, C1 (C2 80-9F), U+061C, U+200E-200F, U+2028-202E and
-# U+2066-2069, spelled as UTF-8. librarian-config.py's CONTROL_RE is the same set.
 check_text() { # TEXT WHERE
+    local pat
     [ -n "$1" ] || die_config "$2: is empty; remove it to use the default"
-    case "$1" in
-        *[[:cntrl:]]* | *$'\302'["$C1"]* | *$'\330\234'* | \
-            *$'\342\200'[$'\216\217\250\251\252\253\254\255\256']* | \
-            *$'\342\201'[$'\246\247\250\251']*)
-            die_config "$2: contains a control character"
-            ;;
-    esac
+    for pat in "${HIDDEN[@]}"; do
+        # shellcheck disable=SC2254  # the pattern is a glob
+        case "$1" in
+            *$pat*) die_config "$2: contains a control or invisible character" ;;
+        esac
+    done
 }
 
 INT_RE='^(0|-?[1-9][0-9]*)$'
@@ -494,7 +517,7 @@ cmd_list() {
 
 cmd_get() {
     local i
-    key_index "$1" || die_usage "no such key: ${1//[[:cntrl:]]/?}"
+    key_index "$1" || die_usage "no such key: $(printable "$1")"
     i="$KI"
     load_layers
     resolve "$i"

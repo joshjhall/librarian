@@ -63,8 +63,12 @@ runtimes read. To add a key, add its row there and here.
 - A **list** is an array of strings. In an env override or a default, its items
   are separated by whitespace. `[]` is a set, empty list.
 - An empty string is refused. Remove the key to get the default.
-- Control characters are refused in every value, as are Unicode line separators
-  and bidirectional controls.
+- Control characters are refused in every value. So are Unicode line separators and
+  invisible format characters (category Cf): bidirectional controls, zero-width
+  characters (including the joiner in some emoji), the soft hyphen and tag
+  characters. They can make a value differ from what a reviewer sees. Other
+  characters that draw nothing, such as variation selectors and the Hangul fillers,
+  are accepted.
 - Nothing else about a string is checked. A repo's file is written by whoever can
   commit to it, so a consumer must quote the value and refuse a leading `-` before
   passing it to `git` or a launch command.

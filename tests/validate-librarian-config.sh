@@ -312,17 +312,20 @@ test_hostile_directory_name() {
     local rt dir
     fresh
     as_another_user
-    # ESC, newline and DEL; U+009B, 061C, 200E, 200F, 2028-202E, 2066-2069.
+    # ESC, newline and DEL; U+009B, 061C, 200E, 200F, 2028-202E, 2066-2069; then
+    # U+00AD, 180E, 200B, 2060, FEFF, FFF9, 1BCA0, 1D173 and E0041.
     dir="$R/"$'a\033[31m\n\177b\302\233\330\234\342\200\216\342\200\217'
     dir="$dir"$'\342\200\250\342\200\251\342\200\252\342\200\253\342\200\254\342\200\255\342\200\256'
-    dir="$dir"$'\342\201\246\342\201\247\342\201\250\342\201\251c'
+    dir="$dir"$'\342\201\246\342\201\247\342\201\250\342\201\251'
+    dir="$dir"$'\302\255\341\240\216\342\200\213\342\201\240\357\273\277\357\277\271'
+    dir="$dir"$'\360\233\262\240\360\235\205\263\363\240\201\201c'
     command mkdir "$dir" "$dir/.git"
     toml "$dir/librarian.toml" ''
     CWD="$dir"
     for rt in $RUNTIMES; do
         load "$rt" get golem.level
         assert_exit 4 "$RC" "$rt: hostile name: exit code"
-        assert_equals "librarian-config: $R/a?[31m??b???????????????c/.git: is owned by another user" \
+        assert_equals "librarian-config: $R/a?[31m??b????????????????????????c/.git: is owned by another user" \
             "${ERR%%, so *}" "$rt: hostile name: control characters are replaced"
         assert_equals "${ERR//[[:cntrl:]]/}" "$ERR" "$rt: hostile name: one plain line"
     done
@@ -528,7 +531,7 @@ test_unknown_misplaced_and_mistyped() {
     bad "above range" "from 1 to 4" '[golem]\nlevel = 5\n'
     bad "past 64 bits" "from 1 to 4" '[golem]\nlevel = 18446744073709551618\n'
     bad "empty string" "is empty" '[golem]\nmodel = ""\n'
-    bad "tab in a string" "control character" '[golem]\nmodel = "a\tb"\n'
+    bad "tab in a string" "control or invisible character" '[golem]\nmodel = "a\tb"\n'
     # Whichever key was asked for, and whatever env supplies.
     ENVS=("HOME=$H" "GOLEM_LEVEL=3")
     bad "env does not excuse a bad file" "unknown key" '[golem]\nlvl = 2\n'
@@ -547,9 +550,9 @@ test_bad_env() {
         refuses "GOLEM_LEVEL='$v'" "GOLEM_LEVEL"
     done
     ENVS=("HOME=$H" "GOLEM_MODEL=a${TAB}b")
-    refuses "control character" "GOLEM_MODEL" golem.model
+    refuses "control or invisible character" "GOLEM_MODEL" golem.model
     ENVS=("HOME=$H" "GOLEM_MODEL=a"$'\177'"b")
-    refuses "DEL" "control character" golem.model
+    refuses "DEL" "control or invisible character" golem.model
     ENVS=("HOME=$H" "GOLEM_WORKTREE_LOCAL_FILES=ok a"$'\001'"b")
     refuses "control character in a list item" "GOLEM_WORKTREE_LOCAL_FILES" worktree.local_files
 }
@@ -562,27 +565,88 @@ test_unusual_env() {
     expect "a non-UTF-8 value round-trips" 0 "a"$'\377'"b" get worktree.dir
 }
 
-# Every refused character, since bash lists them one by one, and the nearest
-# characters that are allowed.
+# octal CODEPOINT — sets C to its UTF-8 bytes, as `printf %b` escapes.
+octal() {
+    local n=$(($1))
+    if [ "$n" -lt 2048 ]; then
+        set -- $((192 + n / 64))
+    elif [ "$n" -lt 65536 ]; then
+        set -- $((224 + n / 4096)) $((128 + n / 64 % 64))
+    else
+        set -- $((240 + n / 262144)) $((128 + n / 4096 % 64)) $((128 + n / 64 % 64))
+    fi
+    C="$(command printf '\\0%o' "$@" $((128 + n % 64)))"
+}
+
+# Both ends of every refused range, and the nearest characters that are allowed.
+# test_hidden_set_matches_python covers the characters between them.
 test_hidden_characters() {
-    local c n=128 c1=""
+    local c C
     fresh
-    while [ "$n" -le 159 ]; do
-        c1="$c1 $(command printf '\\0302\\0%o' "$n")"
-        n=$((n + 1))
+    octal 0xE0041
+    assert_equals '\0363\0240\0201\0201' "$C" "the encoder is right"
+    for c in 0x80 0x9F 0xAD 0x61C 0x180E 0x200B 0x200F 0x2028 0x202E 0x2060 0x2064 \
+        0x2066 0x206F 0xFEFF 0xFFF9 0xFFFB 0x1BCA0 0x1BCA3 0x1D173 0x1D17A 0xE0000 0xE007F; do
+        octal "$c"
+        bad "hidden character $c" "control or invisible character" "[golem]\nmodel = \"a${C}b\"\n"
     done
-    assert_contains "$c1" '\0302\0237' "the C1 list was built"
-    for c in $c1 '\0330\0234' '\0342\0200\0216' '\0342\0200\0217' \
-        '\0342\0200\0250' '\0342\0200\0251' '\0342\0200\0252' '\0342\0200\0253' \
-        '\0342\0200\0254' '\0342\0200\0255' '\0342\0200\0256' \
-        '\0342\0201\0246' '\0342\0201\0247' '\0342\0201\0250' '\0342\0201\0251'; do
-        bad "hidden character $c" "control character" "[golem]\nmodel = \"a${c}b\"\n"
+    # The last three are Cf, but they draw or arrange text.
+    for c in 0xA0 0xAC 0xAE 0x61B 0x61D 0x180D 0x180F 0x200A 0x2010 0x2027 0x202F 0x205F \
+        0x2065 0x2070 0xFEFE 0xFF00 0xFFF8 0xFFFC 0x1BC9F 0x1BCA4 0x1D172 0x1D17B \
+        0xDFFFF 0xE0080 0xE0100 0x600 0x110BD 0x13430; do
+        octal "$c"
+        toml "$REPO" "[golem]\nmodel = \"a${C}b\"\n"
+        expect "allowed character $c" 0 "$(command printf 'a%bb' "$C")" get golem.model
     done
-    for c in '\0302\0240' '\0330\0233' '\0342\0200\0215' '\0342\0200\0220' \
-        '\0342\0200\0247' '\0342\0200\0257' '\0342\0201\0245' '\0342\0201\0252' '\0303\0200'; do
-        toml "$REPO" "[golem]\nmodel = \"a${c}b\"\n"
-        expect "allowed neighbour $c" 0 "$(command printf 'a%bb' "$c")" get golem.model
-    done
+}
+
+# HIDDEN against python's CONTROL_RE over every code point from U+0080 up: bash
+# spells each byte, so a set changed in one runtime only must fail here.
+test_hidden_set_matches_python() {
+    local src line pat hit refused=0 missed="" extra=""
+    case "$RUNTIMES" in
+        *python*) ;;
+        *)
+            skip_test "python3 >= 3.11 is not available"
+            return
+            ;;
+    esac
+    src="$(command sed -n '/^C1=/,/^)/p' "$LOADER")"
+    assert_contains "$src" "HIDDEN=(" "the set was found in the script"
+    # shellcheck disable=SC2034  # the evaluated source sets and reads them
+    local C1 CONT HIDDEN LC_ALL=C
+    eval "$src"
+    # "R <char>" for each refused character, then "K <128 characters>" for the rest.
+    python3 -I -B - "$SCRIPTS/librarian-config.py" >"$WORK/chars" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("lc", sys.argv[1])
+lc = sys.modules["lc"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lc)
+points = [n for n in range(0x80, 0x110000) if not 0xD800 <= n < 0xE000]
+kept = [chr(n) for n in points if not lc.has_control(chr(n))]
+lines = [f"R {chr(n)}" for n in points if lc.has_control(chr(n))]
+lines += ["K " + "".join(kept[i : i + 128]) for i in range(0, len(kept), 128)]
+sys.stdout.buffer.write("".join(f"{line}\n" for line in lines).encode())
+EOF
+    while IFS= read -r line; do
+        hit=0
+        for pat in "${HIDDEN[@]}"; do
+            # shellcheck disable=SC2254  # the pattern is a glob
+            case "$line" in *$pat*)
+                hit=1
+                break
+                ;;
+            esac
+        done
+        case "$hit:$line" in
+            1:R*) refused=$((refused + 1)) ;;
+            0:R*) missed="$missed $(command printf '%s' "${line#R }" | command od -An -to1)" ;;
+            1:K*) extra="$extra $pat" ;;
+        esac
+    done <"$WORK/chars"
+    assert_equals "" "$missed" "bash refuses each character python refuses"
+    assert_equals "" "$(command printf '%s' "$extra" | command od -An -to1)" "bash refuses no other character"
+    assert_true "[ $refused -gt 150 ]" "the comparison was not empty: $refused"
 }
 
 test_removed_directory() {
@@ -616,6 +680,10 @@ test_usage() {
         load "$rt" get $'a\033[2J'
         assert_exit 2 "$RC" "$rt: a key with an escape byte"
         assert_contains "$ERR" "no such key: a?[2J" "$rt: the escape byte is not echoed"
+        # U+200B and U+202E.
+        load "$rt" get $'a\342\200\213\342\200\256b'
+        assert_exit 2 "$RC" "$rt: a key with invisible characters"
+        assert_contains "$ERR" "no such key: a??b" "$rt: the invisible characters are not echoed"
     done
 }
 
@@ -812,7 +880,8 @@ run_test test_schema_version "schema_version"
 run_test test_unknown_misplaced_and_mistyped "unknown, misplaced and mistyped keys"
 run_test test_bad_env "invalid environment overrides"
 run_test test_unusual_env "blank and non-UTF-8 environment values"
-run_test test_hidden_characters "C1, line-separator and bidi characters"
+run_test test_hidden_characters "Control, line-separator and invisible characters"
+run_test test_hidden_set_matches_python "The bash set is the python set"
 run_test test_removed_directory "a removed current directory"
 run_test test_usage "usage errors"
 run_test test_outside_the_subset "bash refuses what it cannot parse"

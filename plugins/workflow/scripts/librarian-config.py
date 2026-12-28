@@ -82,10 +82,15 @@ def printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-# C0, DEL, C1, the Unicode line separators and the bidi controls: what can drive a
-# terminal or disguise a value. librarian-config.sh's check_text has the same set.
+# C0, DEL, C1, the Unicode line separators and every invisible character of category
+# Cf: what can drive a terminal, or make a value differ from what a reader sees. No
+# value here needs one, so it is refused, not stripped. Left out: Cf characters that
+# draw or arrange visible text (Arabic number signs, hieroglyph joiners), and the
+# variation selectors, which are not Cf. HIDDEN in librarian-config.sh is the same set.
 CONTROL_RE = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+    r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e"
+    r"\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb"
+    r"\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e007f]"
 )
 
 
@@ -102,7 +107,7 @@ def check_text(text: str, where: str) -> str:
     if not text:
         raise ConfigError(f"{where}: is empty; remove it to use the default")
     if has_control(text):
-        raise ConfigError(f"{where}: contains a control character")
+        raise ConfigError(f"{where}: contains a control or invisible character")
     return text
 
 
