@@ -116,6 +116,12 @@ test_window_without_a_retry_is_a_fail() {
     assert_contains "$OUT" "result=fail" "fail, once the window has passed"
     assert_contains "$OUT" "gh run rerun 100 --failed" "naming the manual retry"
     assert_true "[ '$(waits)' -ge 2 ] && [ '$(waits)' -le 5 ]" "waited, within the default 300 s (60 s per clock read)"
+    assert_not_contains "$OUT" "--failed --repo" "with no repo when none was given"
+    # The hint names the repo this run was given, or pasting it could miss the run.
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    run_declared --repo acme/widgets
+    assert_contains "$OUT" "gh run rerun 100 --failed --repo acme/widgets" "and the repo it was given"
     # A longer window waits longer: the flag's value is the one used.
     failed_full "$A1_RED"
     jobs 1 "$NO_RUNNER"
@@ -218,6 +224,16 @@ test_narrowed_attempt_that_won_the_race_is_re_run() {
     assert_exit 1 "$RC" "a full attempt someone else started, failed"
     assert_contains "$OUT" "result=fail" "is a fail"
     assert_equals "1" "$(gh_log | command grep -c '^run rerun 100')" "and is not re-run"
+    # So is one whose mode is unknown: only a known narrowed attempt is re-run.
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed failure 2)"
+    : >"$SB/state/raced.100"
+    legs 100
+    command mv "$SB/state/jobs.100" "$SB/state/raced-jobs.100"
+    legs 100 narrowed
+    run_declared
+    assert_exit 1 "$RC" "a joined attempt of unknown mode, failed"
+    assert_contains "$OUT" "result=fail" "is a fail"
+    assert_equals "1" "$(gh_log | command grep -c '^run rerun 100')" "and is not re-run either"
 }
 
 # The base can move during the window, as in every other wait (#1642).

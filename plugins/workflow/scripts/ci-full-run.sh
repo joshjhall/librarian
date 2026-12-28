@@ -496,8 +496,8 @@ retried() {
             ! confirm_conflict || emit conflict "${src:-existing}" "$run_id" "$PR_CONFLICT_EXIT"
         fi
         if [ "$now" -ge "$end" ]; then
-            command printf 'ci-full-run: no automatic retry of run %s within %ss. By hand: gh run rerun %s --failed\n' \
-                "$run_id" "$retry_wait" "$run_id" >&2
+            command printf 'ci-full-run: no automatic retry of run %s within %ss. By hand: gh run rerun %s --failed%s\n' \
+                "$run_id" "$retry_wait" "$run_id" "${repo:+ --repo $repo}" >&2
             return 1
         fi
         if [ "$now" -ge "$deadline" ]; then
