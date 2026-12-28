@@ -13,6 +13,7 @@
 #   ruff/uv pin unparseable         -> 1   (the python-pin floor)
 #   no tool matches (mapping broke) -> 1   (everything "unpinned" must not pass)
 #   recorded commit not available   -> 77, never 0
+#   HEAD has no containers gitlink  -> 1
 #   a git call fails                -> 1, naming the command, status and message
 #   build arg pins past the default -> 0   (the image installs the arg)
 #   build arg differs from the pin  -> 1
@@ -182,6 +183,27 @@ test_absent_submodule_directory_skips_with_77() {
     command rm "$sp/containers"
     run_gate "$sp"
     assert_equals "77" "$RC" "no containers directory at all is a skip: $OUT"
+}
+
+# An uninitialised submodule, as in CI: git finds the superproject from the empty
+# directory, and the commit is absent there.
+test_empty_submodule_directory_skips_with_77() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    command rm "$sp/containers"
+    command mkdir "$sp/containers"
+    run_gate "$sp"
+    assert_equals "77" "$RC" "an empty containers directory is a skip: $OUT"
+}
+
+test_missing_gitlink_fails() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    g -C "$sp" update-index --force-remove containers
+    g -C "$sp" commit -qm "no gitlink"
+    run_gate "$sp"
+    assert_equals "1" "$RC" "a HEAD with no containers gitlink fails"
+    assert_contains "$OUT" "no containers gitlink in HEAD" "and says why"
 }
 
 # The git failures below are real ones, not a stubbed git (#1840).
@@ -368,6 +390,8 @@ run_test test_ruff_drift_fails_when_containers_pins_it "ruff drift -> 1"
 run_test test_no_shared_tools_fails "no tool matched -> 1"
 run_test test_absent_commit_skips_with_77 "absent submodule commit -> 77"
 run_test test_absent_submodule_directory_skips_with_77 "absent submodule directory -> 77"
+run_test test_empty_submodule_directory_skips_with_77 "empty submodule directory -> 77"
+run_test test_missing_gitlink_fails "no containers gitlink -> 1"
 run_test test_ls_tree_failure_is_reported "git ls-tree fails -> 1, with git's message"
 run_test test_cat_file_failure_is_not_a_skip "git cat-file fails -> 1, not 77"
 run_test test_grep_failure_is_reported "git grep fails -> 1, with git's message"
