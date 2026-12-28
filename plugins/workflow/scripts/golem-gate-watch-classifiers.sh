@@ -60,23 +60,44 @@ pane_is_plan_gate() {
 # On 2.1.358 those and the Bash prompt end in a `tab to amend · … · esc to cancel`
 # hint, matched here as the pane's LAST line. WebFetch's prompt ends in the generic
 # selection footer instead, so it needs its own phrase, or pane_is_fork would call
-# it an escalation (#1792).
+# it an escalation (#1792). That phrase must sit at the prompt's own one-space
+# indent, above a live footer: a question and its options are indented deeper, so
+# their text cannot turn an escalation into a routine permission gate.
+WEBFETCH_RE='^ ?Do you want to allow Claude to '
 PERM_FOOTER_RE='^[[:space:]]*tab to amend · .*esc to cancel$'
 pane_is_gate() {
     local footer
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
     case "$footer" in
         *"Do you want to proceed"*) return 0 ;;
-        *"Do you want to allow Claude to"*) return 0 ;;
     esac
-    "$GREP" -qE "$PERM_FOOTER_RE" <<<"$(_pane_last_line "$footer")"
+    _pane_footer_line "$footer" "$PERM_FOOTER_RE" >/dev/null && return 0
+    "$GREP" -qE "$WEBFETCH_RE" <<<"$footer" &&
+        _pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE" >/dev/null
 }
 
-# _pane_last_line <text> — its last non-blank line, trailing whitespace removed.
-_pane_last_line() {
-    local text="$1"
+# _pane_footer_line <text> <regex> — print the footer that ENDS the text, if it
+# matches; else return 1. A narrow pane wraps a long footer (the write-in row's, at
+# 40 columns), so the last line is tried alone, then joined to the one or two
+# directly above it.
+_pane_footer_line() {
+    local text="$1" re="$2" joined="" line _n
     text="${text%"${text##*[![:space:]]}"}"
-    command printf '%s\n' "${text##*$'\n'}"
+    for _n in 1 2 3; do
+        line="${text##*$'\n'}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ -n "$line" ] || return 1
+        joined="$line${joined:+ ${joined#"${joined%%[![:space:]]*}"}}"
+        if "$GREP" -qE "$re" <<<"$joined"; then
+            command printf '%s\n' "$joined"
+            return 0
+        fi
+        case "$text" in
+            *$'\n'*) text="${text%$'\n'*}" ;;
+            *) return 1 ;;
+        esac
+    done
+    return 1
 }
 
 # Selection-modal footer (#1792). pane_select_footer prints which rendering a
@@ -88,7 +109,7 @@ _pane_last_line() {
 #   new  `↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel`
 #        (captured on 2.1.358). Three things vary: a multi-select question says
 #        `space to toggle`; the write-in and Submit rows say `enter to submit` /
-#        `enter to confirm`; a narrow pane drops the leading hints.
+#        `enter to confirm`; a narrow pane drops the leading hints, then wraps.
 #
 # THE NEW FORM MUST BE THE PANE'S LAST LINE. The new modal replaces the input box
 # and nothing is painted under it: no mode footer, status line or shell count
@@ -102,7 +123,7 @@ SELECT_FOOTER_NEW_RE='^[[:space:]]*((↑/↓|←/→) to [a-z]+ · )*(enter to (
 pane_select_footer() {
     local footer
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
-    if "$GREP" -qE "$SELECT_FOOTER_NEW_RE" <<<"$(_pane_last_line "$footer")"; then
+    if _pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE" >/dev/null; then
         command echo "new"
     elif "$GREP" -qE "$SELECT_FOOTER_OLD_RE" <<<"$footer"; then
         command echo "old"
@@ -266,14 +287,16 @@ MULTI_Q_RE='^[[:space:]]*(←[[:space:]]*)?(☐|☒).*(☐|☒|✔[[:space:]]*Su
 # drops the hint, and there the header decides. The bar can wrap there, so
 # `Submit` may be on the next row and is not required. The NEAREST header wins,
 # since the live widget's is always the lowest: a finished form's bar in
-# scrollback cannot relabel a later single question.
+# scrollback cannot relabel a later single question. The header sits at a two-space
+# indent and option text deeper, so an option that reads "Ask · x" is no header.
 #
 # A narrow form taller than the pane clips its own header, and scrollback does not
-# hold it either (captured at 50x40). The modal then paints `↑ N more lines`. The
+# hold it either (captured at 50x40). The modal then paints `↑ N more lines`. (A
+# wide, short pane keeps the header and paints `+N more option` instead.) The
 # header is unknowable there, so the answer is "form", the safe error of the two:
 # see "A false form is a slower gate" below.
-ASK_HEADER_RE='^[[:space:]]*Ask( · |[[:space:]]{2,})[^[:space:]]'
-ASK_TABS_RE='^[[:space:]]*Ask[[:space:]]{2,}[^[:space:]]'
+ASK_HEADER_RE='^ {0,2}Ask( · |[[:space:]]{2,})[^[:space:]]'
+ASK_TABS_RE='^ {0,2}Ask[[:space:]]{2,}[^[:space:]]'
 ASK_CLIPPED_RE='^[[:space:]]*↑ [0-9]+ more lines?$'
 
 # pane_is_multi_question_form <pane-text> [<session>]
@@ -342,7 +365,7 @@ pane_is_multi_question_form() {
     # Guard 2 (footer-anchored): it must be a selection modal.
     style="$(pane_select_footer "$pane")" || return 1
     if [ "$style" = "new" ]; then
-        case "$(_pane_last_line "$footer")" in
+        case "$(_pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE")" in
             *"←/→ to switch"*) return 0 ;;
         esac
     fi

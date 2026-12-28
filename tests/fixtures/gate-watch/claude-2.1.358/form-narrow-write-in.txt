@@ -1,0 +1,40 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Haiku 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/…/work
+
+
+❯ Call AskUserQuestion right now, one
+  call with two questions: headers
+  'Layout' and 'Shell', questions
+  'Which layout?' and 'Which shell?',
+  three options each with a
+  one-sentence description. Nothing
+  else.
+
+
+
+
+────────────────────────────────────────
+  Ask  Layout   Shell   Submit
+
+  Which layout?
+    1. Single column
+       Stack all content vertically in
+       one column, which works well
+       at narrow widths.
+    2. Two column
+       Place a main content area
+       beside a sidebar, which suits
+       dense information on wide
+       screens.
+    3. Grid
+       Arrange items in an even grid
+       of equal cells, which suits
+       comparing many similar things
+       at once.
+  ❯ 4. Type something else
+
+  enter to submit · ctrl+g to edit in
+  VS Code · esc to cancel

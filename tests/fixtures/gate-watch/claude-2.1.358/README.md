@@ -14,6 +14,7 @@ conclusions before (#986).
 | --- | --- |
 | `question-single*` | One question: first row, multi-select, write-in row, Submit row |
 | `form-*` | Two or more questions, including the review screen |
-| `form-narrow*` | The same at 40 and 50 columns: hints dropped, bar wrapped, header clipped |
+| `*-narrow*` | The same at 40 to 50 columns: hints dropped, footer or bar wrapped, header clipped |
+| `*-wide-clipped` | 120 columns, 14 rows: options clipped, header kept |
 | `permission-*`, `plan-gate` | The other human gates |
 | `idle`, `working`, `background-shell`, `api-error-*` | Panes with no gate |

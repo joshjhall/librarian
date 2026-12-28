@@ -1,0 +1,40 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Haiku 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/…/work
+
+
+❯ Call AskUserQuestion right now with
+  one question: header 'Layout',
+  question 'Which layout?', three
+  options, each with a one-sentence
+  description. Nothing else.
+
+
+
+
+
+────────────────────────────────────────
+  Ask · Layout
+
+  Which layout?
+    1. Single column
+       All content stacks vertically
+       in one column, which keeps it
+       simple and readable on any
+       screen width.
+    2. Two column
+       Content sits side by side in a
+       main column and a sidebar,
+       which uses wide screens well
+       but is tighter on phones.
+    3. Grid
+       Content is arranged as
+       equal-size cards in a
+       responsive grid, which suits
+       browsing many similar items.
+  ❯ 4. Type something else
+
+  enter to submit · ctrl+g to edit in
+  VS Code · esc to cancel

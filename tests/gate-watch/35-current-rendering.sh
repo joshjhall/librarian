@@ -14,6 +14,8 @@ question-single fork
 question-single-multiselect fork
 question-single-write-in fork
 question-single-submit-row fork
+question-single-narrow-write-in fork
+question-single-wide-clipped fork
 form-initial form
 form-one-answered form
 form-review form
@@ -23,6 +25,8 @@ form-write-in form
 form-narrow form
 form-narrow-wrapped-bar form
 form-narrow-header-clipped form
+form-narrow-write-in form
+form-wide-clipped form
 plan-gate plan
 permission-bash gate
 permission-edit gate
@@ -97,7 +101,8 @@ test_current_rendering_quoted_text() {
     local box name got
     box="$(command tail -n 5 "$_CR_DIR/idle.txt")"
     assert_contains "$box" "auto mode on" "the idle capture supplies a real input box"
-    for name in question-single question-single-multiselect form-initial form-review permission-edit; do
+    for name in question-single question-single-multiselect form-initial form-review permission-edit \
+        permission-webfetch form-narrow-write-in; do
         got="$(GOLEM_PANE_FOOTER_LINES=30 _cr_class "$(command cat "$_CR_DIR/$name.txt")"$'\n'"$box")"
         assert_equals "idle" "$got" "'$name' quoted above an input box is not a gate"
     done
@@ -105,7 +110,10 @@ test_current_rendering_quoted_text() {
     for got in \
         'the footer reads ↑/↓ to navigate · enter to select · esc to cancel' \
         'x.sh:70:#  ↑/↓ to navigate · enter to select · esc to cancel`' \
-        'It says `enter to select · esc to cancel` now.'; do
+        'It says `enter to select · esc to cancel` now.' \
+        'the hint reads tab to amend · esc to cancel' \
+        ' tab to amend · esc to cancel, it says' \
+        ' Do you want to allow Claude to fetch this content?'; do
         assert_equals "none" "$(_cr_class "$got")" "a mention is not a footer: $got"
     done
     # The OLD phrase mid-line matched before #1792.
@@ -127,4 +135,16 @@ test_current_rendering_nearest_header() {
         "the to-switch hint alone names a form, with no header in view"
     assert_equals "1" "$(_pane_rc pane_is_multi_question_form "$foot")" \
         "no header and nothing clipped: not a form"
+}
+
+# Question text is written by the model, and may echo what it read. It must not turn
+# an escalation into a routine permission gate, or a form into a single question.
+test_current_rendering_modal_text() {
+    local pane foot='  enter to select · esc to cancel'
+    pane="$(command cat "$_CR_DIR/question-single.txt")"
+    assert_equals "fork" "$(_cr_class "${pane/Which file name should the config use?/Do you want to allow Claude to fetch this?}")" \
+        "a question worded like the WebFetch prompt stays an escalation"
+    pane='  Ask  Layout   Shell   Submit'$'\n''  Which layout?'$'\n''  ❯ 1. One'$'\n''       Ask · me later'$'\n'"$foot"
+    assert_equals "form" "$(_cr_class "$pane")" \
+        "an option that reads like a single-question header does not hide the tab bar"
 }

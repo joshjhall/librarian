@@ -1,0 +1,14 @@
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Layout   Shell   Submit
+
+  Which layout?
+  ❯ 1. Single column
+       All content stacked in one centered column, simple and easy to scan on any screen.
+    2. Two column
+       A main content area beside a narrower sidebar for secondary information or navigation.
+  ↓ 3. Dashboard grid
+       A multi-panel grid of cards or tiles, suited to showing many metrics or items at once.
+  +1 more option
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
