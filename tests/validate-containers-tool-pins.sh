@@ -13,6 +13,8 @@
 #   ruff/uv pin unparseable         -> 1   (the python-pin floor)
 #   no tool matches (mapping broke) -> 1   (everything "unpinned" must not pass)
 #   recorded commit not available   -> 77, never 0
+#   HEAD has no containers gitlink  -> 1
+#   a git call fails                -> 1, naming the command, status and message
 #   build arg pins past the default -> 0   (the image installs the arg)
 #   build arg differs from the pin  -> 1
 #   Dockerfile lacks the ARG        -> 1   (Docker would ignore the build arg)
@@ -172,6 +174,143 @@ test_absent_commit_skips_with_77() {
     g -C "$sp" commit -qm absent
     run_gate "$sp"
     assert_equals "77" "$RC" "an unavailable submodule commit is a skip (77), never a pass"
+    assert_contains "$OUT" "not available locally (git submodule update --init containers)" "and says how to enable it"
+}
+
+test_absent_submodule_directory_skips_with_77() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    command rm "$sp/containers"
+    run_gate "$sp"
+    assert_equals "77" "$RC" "no containers directory at all is a skip: $OUT"
+}
+
+# An uninitialised submodule, as in CI: git finds the superproject from the empty
+# directory, and the commit is absent there.
+test_empty_submodule_directory_skips_with_77() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    command rm "$sp/containers"
+    command mkdir "$sp/containers"
+    run_gate "$sp"
+    assert_equals "77" "$RC" "an empty containers directory is a skip: $OUT"
+}
+
+test_missing_gitlink_fails() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    g -C "$sp" update-index --force-remove containers
+    g -C "$sp" commit -qm "no gitlink"
+    run_gate "$sp"
+    assert_equals "1" "$RC" "a HEAD with no containers gitlink fails"
+    assert_contains "$OUT" "no containers gitlink in HEAD" "and says why"
+}
+
+# The git failures below are real ones, not a stubbed git (#1840).
+# assert_git_failure <git subcommand> <git's own message> [status]
+# The message must be text the echoed command line does not contain.
+assert_git_failure() {
+    assert_equals "1" "$RC" "a failing git $1 fails the gate: $OUT"
+    assert_contains "$OUT" " $1 " "the message names git $1"
+    assert_contains "$OUT" "failed with status ${3:-128}" "and its status"
+    assert_contains "$OUT" "$2" "and carries git's own message"
+}
+
+test_ls_tree_failure_is_reported() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    # An unborn branch: HEAD resolves to nothing.
+    g -C "$sp" symbolic-ref HEAD refs/heads/unborn
+    run_gate "$sp"
+    assert_git_failure ls-tree "Not a valid object name HEAD"
+}
+
+test_cat_file_failure_is_not_a_skip() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    command rm "$sp/containers"
+    command mkdir "$sp/containers"
+    command printf 'gitdir: /nonexistent\n' >"$sp/containers/.git"
+    run_gate "$sp"
+    assert_git_failure cat-file "fatal: "
+}
+
+test_grep_failure_is_reported() {
+    local sp tree
+    make_case sp "$LIB_OK" "$CORE_OK"
+    # The commit is present but its tree is not, so only git grep can fail.
+    tree="$(g -C "$sp/containers" rev-parse 'HEAD^{tree}')"
+    command rm -f "$sp/containers/.git/objects/${tree:0:2}/${tree:2}"
+    run_gate "$sp"
+    assert_git_failure grep "unable to read tree"
+}
+
+# git grep reads the other file, prints its matches and exits 0.
+test_unreadable_blob_is_reported() {
+    local sp sha blob
+    make_case sp "$LIB_OK" "$CORE_OK"
+    command printf 'OTHER_VERSION="${OTHER_VERSION:-1.0.0}"\n' >"$sp/containers/lib/other.sh"
+    g -C "$sp/containers" add lib/other.sh
+    g -C "$sp/containers" commit -qm "second lib file"
+    sha="$(g -C "$sp/containers" rev-parse HEAD)"
+    g -C "$sp" update-index --cacheinfo "160000,$sha,containers"
+    g -C "$sp" commit -qm bump
+    blob="$(g -C "$sp/containers" rev-parse HEAD:lib/other.sh)"
+    command rm -f "$sp/containers/.git/objects/${blob:0:2}/${blob:2}"
+    run_gate "$sp"
+    assert_git_failure grep "unable to read $blob" 0
+}
+
+# git translates `error:`, which run_git matches. A wrapper records the locale of
+# each git call, so this needs no translations installed. BASH_ENV is cleared
+# because a profile it names could put the real git first on PATH again.
+test_git_runs_in_a_fixed_locale() {
+    local sp real bin
+    make_case sp "$LIB_OK" "$CORE_OK"
+    real="$(command -v git)"
+    bin="$sp.bin"
+    command mkdir "$bin"
+    command printf '#!/usr/bin/env sh\nprintf "%%s\\n" "$LC_ALL" >>"%s/locales"\nexec "%s" "$@"\n' "$bin" "$real" >"$bin/git"
+    command chmod +x "$bin/git"
+    BASH_ENV="" LC_ALL=en_US.UTF-8 PATH="$bin:$PATH" run_gate "$sp"
+    assert_equals "0" "$RC" "the wrapped git changes nothing: $OUT"
+    assert_equals "C" "$(command sort -u "$bin/locales")" "every git call runs with LC_ALL=C"
+}
+
+# A git killed by a signal prints nothing, so only its status can fail the gate.
+test_silent_git_failure_is_not_a_skip() {
+    local sp real bin
+    make_case sp "$LIB_OK" "$CORE_OK"
+    real="$(command -v git)"
+    bin="$sp.bin"
+    command mkdir "$bin"
+    command printf '#!/usr/bin/env sh\ncase " $* " in *" cat-file "*) exit 137 ;; esac\nexec "%s" "$@"\n' "$real" >"$bin/git"
+    command chmod +x "$bin/git"
+    BASH_ENV="" PATH="$bin:$PATH" run_gate "$sp"
+    assert_equals "1" "$RC" "a git that dies silently fails the gate, not 77: $OUT"
+    assert_contains "$OUT" "failed with status 137" "and its status is shown"
+}
+
+test_git_warning_is_shown_and_passes() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    # A branch named HEAD makes git warn that the name is ambiguous.
+    g -C "$sp" update-ref refs/heads/HEAD HEAD
+    run_gate "$sp"
+    assert_equals "0" "$RC" "a git warning does not fail the gate: $OUT"
+    assert_contains "$OUT" "warning: refname 'HEAD' is ambiguous" "and it is not hidden"
+}
+
+test_show_failure_is_reported() {
+    local sp sha
+    make_case sp "$LIB_OK" "$CORE_OK"
+    g -C "$sp/containers" rm -q Dockerfile
+    g -C "$sp/containers" commit -qm "no Dockerfile"
+    sha="$(g -C "$sp/containers" rev-parse HEAD)"
+    g -C "$sp" update-index --cacheinfo "160000,$sha,containers"
+    g -C "$sp" commit -qm bump
+    run_gate "$sp"
+    assert_git_failure show "fatal: "
 }
 
 ARG_TYPOS='ARG TYPOS_VERSION=\n'
@@ -307,6 +446,17 @@ run_test test_unparseable_python_pin_fails "unparseable ruff or uv pin -> 1"
 run_test test_ruff_drift_fails_when_containers_pins_it "ruff drift -> 1"
 run_test test_no_shared_tools_fails "no tool matched -> 1"
 run_test test_absent_commit_skips_with_77 "absent submodule commit -> 77"
+run_test test_absent_submodule_directory_skips_with_77 "absent submodule directory -> 77"
+run_test test_empty_submodule_directory_skips_with_77 "empty submodule directory -> 77"
+run_test test_missing_gitlink_fails "no containers gitlink -> 1"
+run_test test_ls_tree_failure_is_reported "git ls-tree fails -> 1, with git's message"
+run_test test_cat_file_failure_is_not_a_skip "git cat-file fails -> 1, not 77"
+run_test test_grep_failure_is_reported "git grep fails -> 1, with git's message"
+run_test test_unreadable_blob_is_reported "git grep skips an unreadable file -> 1"
+run_test test_git_runs_in_a_fixed_locale "every git call runs in the C locale"
+run_test test_silent_git_failure_is_not_a_skip "git dies with no message -> 1, not 77"
+run_test test_git_warning_is_shown_and_passes "git warning -> 0, and shown"
+run_test test_show_failure_is_reported "git show fails -> 1, with git's message"
 run_test test_build_arg_overrides_the_default "build arg equal to the pin -> 0"
 run_test test_build_arg_drift_fails "build arg drift -> 1"
 run_test test_undeclared_build_arg_fails "undeclared build arg -> 1"
