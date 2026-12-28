@@ -15,13 +15,15 @@
 # operator can act on it days later with no recomposition and nothing re-derived.
 #
 # NEVER DISPATCHES. No tmux, no `golem-launch.sh launch`. It reads tracks.json,
-# shells out to `golem-launch.sh print` for each pending lane head, and writes
+# shells out to `golem-launch.sh print*` for each pending lane head, and writes
 # only to stdout. That is the whole contract, and tests/golem-scripts/
 # 110-tracks-runbook.sh pins it with an instrumented tmux stub rather than by
 # checking output — absent output would pass even if a dispatch had happened.
 #
-# One source of truth for the launch shape: the head command is obtained by
-# INVOKING `golem-launch.sh print <head> --level M`, never hand-assembled here.
+# One source of truth for the launch shape: every pasteable line is obtained by
+# INVOKING golem-launch.sh (`print-preflight` once in the header, then per head
+# `print-worktree <head>` and `print <head> --level M`, #1356), never
+# hand-assembled here.
 # A runbook command that drifts from what a real dispatch runs would fail
 # silently and expensively — the operator pastes a line that no longer matches
 # the pipeline. `print` shares `launch_line`/`resolve_level` with `launch`, so
@@ -249,7 +251,27 @@ render_header() {
         command echo "  status: dispatched — lanes below are already in flight"
     fi
     [ -n "$STALE_NOTE" ] && command echo "  $STALE_NOTE"
+    render_preflight
     command echo ""
+}
+
+# render_preflight — the once-per-plan preflight a real dispatch runs before its
+# first head (#1281, #1356), while a lane still has a head to launch. Keyed on the
+# lane flags, the same `false`-only polarity render_lane offers a command on.
+render_preflight() {
+    local launchable cmd rc
+    launchable="$(tr_int '[.tracks[] | select(.dispatched == false and (.issues | length) > 0)] | length' 0)"
+    [ "$launchable" -gt 0 ] || return 0
+    cmd="$("$LAUNCH" print-preflight)"
+    rc=$?
+    command echo ""
+    if [ "$rc" -ne 0 ] || [ -z "$cmd" ]; then
+        command echo "  ! PREFLIGHT COMMAND UNAVAILABLE — golem-launch.sh print-preflight failed (exit $rc), see stderr above"
+        return 0
+    fi
+    command echo "  once, before the first launch (reports what would make a golem stop at a prompt):"
+    command echo ""
+    command echo "    $cmd"
 }
 
 # render_lane <index> — one lane: its head command (or in-flight marker), its
@@ -320,7 +342,15 @@ render_lane() {
         # on the orchestrator that composed it, so the printed line stamps THAT
         # id, not whoever happens to read the runbook. Lane beats plan; absent
         # both, print falls back to the reader's own identity.
-        local head_cmd head_rc plan_owner
+        #
+        # The worktree step comes first, as in a real dispatch (#1356): tmux given
+        # a missing `-c` directory starts the golem somewhere else, with no error.
+        # The two are joined by `&&` so a failed worktree-new.sh stops there.
+        # `[ -d ] || new && tmux` needs no braces: && and || are left-associative
+        # with equal precedence.
+        local head_cmd head_rc plan_owner wt_cmd wt_rc
+        wt_cmd="$("$LAUNCH" print-worktree "$head_issue")"
+        wt_rc=$?
         plan_owner="$(tr_jq ".tracks[$idx].orchestrator // .orchestrator // empty")"
         if [ -n "$plan_owner" ]; then
             head_cmd="$(GOLEM_ORCHESTRATOR="$plan_owner" "$LAUNCH" print "$head_issue" --level "$level")"
@@ -332,9 +362,14 @@ render_lane() {
             command echo "  #$head_issue — LAUNCH COMMAND UNAVAILABLE"
             command echo "    ! golem-launch.sh print failed (exit $head_rc) — see stderr above."
             command echo "    ! Do NOT hand-assemble this command; fix the launcher and re-render."
+        elif [ "$wt_rc" -ne 0 ] || [ -z "$wt_cmd" ]; then
+            command echo "  #$head_issue — LAUNCH COMMAND UNAVAILABLE"
+            command echo "    ! golem-launch.sh print-worktree failed (exit $wt_rc) — see stderr above."
+            command echo "    ! Do NOT launch without its worktree; fix the launcher and re-render."
         else
             command echo "  #$head_issue — launch this:"
             command echo ""
+            command echo "    $wt_cmd &&"
             command echo "    $head_cmd"
             command echo ""
         fi

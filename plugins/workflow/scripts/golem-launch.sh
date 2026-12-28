@@ -142,6 +142,8 @@
 #   golem-launch.sh preflight                       # check both scopes; print remediation
 #   golem-launch.sh launch <issue-number> [--level M]  # one standalone tmux new-session
 #   golem-launch.sh print  <issue-number> [--level M]  # print the launch line only (no run)
+#   golem-launch.sh print-worktree <issue-number>   # print the worktree step `launch` requires (#1356)
+#   golem-launch.sh print-preflight                 # print a pasteable preflight command (#1356)
 #   golem-launch.sh plugin-dir [check|decline|undecline] # plugin-root read access (#1281)
 #
 # Exit codes:
@@ -715,6 +717,28 @@ launch_line() {
         "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
 }
 
+# worktree_line <N> — print the pasteable command that creates golem N's worktree
+# (#1356), the step `launch` refuses to run without. Guarded on the directory
+# because worktree-new.sh exits 1 on a worktree that already exists, so a
+# repeated paste must skip it. The subshell `cd` makes it work from any cwd:
+# worktree-new.sh acts on the repo it is run in.
+worktree_line() {
+    local n="$1" root
+    root="$(repo_root_or_cwd)" || return 1
+    command printf '[ -d %s ] || (cd %s && %s %s)' \
+        "$(_sh_quote "$root/$GOLEM_WORKTREE_DIR/issue-$n")" "$(_sh_quote "$root")" \
+        "$(_sh_quote "$SCRIPT_DIR/worktree-new.sh")" "$n"
+}
+
+# preflight_line — print the pasteable `preflight` command (#1356). It reads the
+# project's settings, hence the same `cd`.
+preflight_line() {
+    local root
+    root="$(repo_root_or_cwd)" || return 1
+    command printf '(cd %s && %s preflight)' \
+        "$(_sh_quote "$root")" "$(_sh_quote "$SCRIPT_DIR/golem-launch.sh")"
+}
+
 # golem_stamps <id> <root> — the tmux session options a golem is stamped with
 # right after its new-session (#1360), one `<option><TAB><value>` per line. ONE
 # list for `launch` (runs them) and `print` (chains them), so the two agree.
@@ -791,6 +815,19 @@ case "$cmd" in
             command echo "golem-launch: could not build golem-$N's launch line (repo root or tmux session name underivable, #1357)" >&2
             exit 1
         fi
+        command echo ""
+        ;;
+    print-worktree)
+        N="${2:-}"
+        if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            command echo "golem-launch: print-worktree needs an issue number, got '$N'" >&2
+            exit 2
+        fi
+        worktree_line "$N" || exit 1
+        command echo ""
+        ;;
+    print-preflight)
+        preflight_line || exit 1
         command echo ""
         ;;
     launch)
@@ -972,7 +1009,7 @@ case "$cmd" in
         command echo "golem-launch: started golem-$N (tmux session $SESS) in $wt"
         ;;
     *)
-        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M] | session <N> | plugin-dir [check|decline|undecline]}" >&2
+        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M] | print-worktree <N> | print-preflight | session <N> | plugin-dir [check|decline|undecline]}" >&2
         exit 2
         ;;
 esac
