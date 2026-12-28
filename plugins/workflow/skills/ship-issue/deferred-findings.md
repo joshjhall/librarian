@@ -16,8 +16,8 @@ execute — and this path runs unattended at **L4** with no human gate. Such tex
 goes into a file with the **`Write` tool** and is passed by `--body-file`, so it
 never reaches a shell. The placeholders in the fenced commands below are
 numbers and existing label names only. `tests/validate-shared-tmp-body.sh` fails
-on any other `{…}` or `<…>` there, on any `$` or backtick, and on any
-placeholder in an inline `gh` or `glab` command.
+on any other `{…}` or `<…>` there, on any `$` or backtick, on any placeholder
+in an inline `gh` or `glab` command, and on a `gh` or `glab` line outside a fence.
 
 ## The body file: unique, in the worktree, checked twice
 
@@ -115,10 +115,24 @@ glab api projects/:id/issues/{issue_number} | command grep -F 'Deferred from MR 
 
 A failure in either means what it means in steps 3 and 4 above.
 
+### With no PR (shipping Options 2 and 3)
+
+File after the commit lands, with the same steps and two substitutions, where
+`{sha}` is that commit's short SHA, copied from `git rev-parse --short=12 HEAD`:
+
+- `commit {sha}` for `PR #{pr_number}` or `MR !{pr_number}`, in the title, the
+  trailer and both checks.
+- `{sha}` for `{pr_number}` in the body file's name.
+
+Skip the report below. Name each filed, NOT filed and mis-filed finding in the
+completion summary instead.
+
 ## Report on the PR
 
 On GitLab, `Write` the report below and the "Review findings" section into the one
-report file, post it as an MR note, and leave the MR description alone:
+report file, post it as an MR note, and leave the MR description alone. As on
+GitHub: if `Write` refuses, `Read` the file and write again, post only after the
+write succeeds, and remove the file once the post succeeds.
 
 ```bash
 glab api projects/:id/merge_requests/{pr_number}/notes -F body=@.claude/tmp/deferred-report-{pr_number}-c{cycle}.md
@@ -149,8 +163,10 @@ On GitHub:
   ```
 
 - Append a "Review findings" section to the PR body (mirrors the
-  "Pre-review findings" convention), listing fixed-on-PR vs deferred-to-#. Fetch
-  the body to a file:
+  "Pre-review findings" convention), listing fixed-on-PR vs deferred-to-#. Name
+  each finding by its dimension, file and line, **never by its title**: a title
+  such as `never closes #12` in a PR body closes issue 12 on merge. Fetch the
+  body to a file:
 
   ```bash
   gh pr view {pr_number} --json body --jq .body > .claude/tmp/pr-body-{pr_number}.md && command grep '[^[:space:]]' .claude/tmp/pr-body-{pr_number}.md

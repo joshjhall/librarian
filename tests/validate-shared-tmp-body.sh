@@ -406,6 +406,15 @@ inline_placeholders() {
         LC_ALL=C sort -u | command tr '\n' ' '
 }
 
+# bare_commands <file>: `gh` / `glab` lines outside every fence, such as an indented
+# code block. Neither scan above reads those, so the live file may have none.
+bare_commands() {
+    command awk '
+        /^[[:space:]]*```/ { infence = !infence; next }
+        !infence && /^[[:space:]]*(gh|glab)[[:space:]]/ { print }
+    ' "$1"
+}
+
 # Numbers and existing label names. Anything else could carry finding text.
 SAFE_PLACEHOLDERS='{comp} {cycle} {eff} {issue_number} {n} {pr_number} {sev} {type} '
 
@@ -417,6 +426,12 @@ test_live_recipes_interpolate_no_finding_text() {
         "deferred-findings.md commands take only numbers and label names (#1437)"
     assert_equals "" "$(inline_placeholders "$df")" \
         "its inline gh/glab commands take no placeholder at all"
+    assert_equals "" "$(bare_commands "$df")" \
+        "it has no gh/glab command outside a fence, where neither scan would read it"
+    assert_equals "yes" "$(has_fixed "$df" '`commit {sha}` for `PR #{pr_number}` or `MR !{pr_number}`')" \
+        "a finding can be filed when there is no PR (shipping Options 2 and 3)"
+    assert_equals "yes" "$(has_fixed "$df" '**never by its title**')" \
+        "finding titles stay out of the PR body, where a closing keyword would act"
     assert_equals "yes" "$(has_fixed "$df" 'Do **not** hand a finding to `/workflow:file-issue`')" \
         "the hand-off that puts the title in a shell argument stays banned"
     assert_equals "yes" "$(has_fixed "$df" 'type/{type},severity/{sev},effort/{eff},component/{comp}"')" \
@@ -457,6 +472,10 @@ test_placeholder_scan_sees_finding_text() {
         '' '```bash' 'gh pr view {fenced}' '```' >"$f"
     assert_equals "<wrapped> {finding.title} " "$(inline_placeholders "$f")" \
         "a command span that wraps is scanned; a fence is left to the fence scan"
+    command printf '%s\n' 'text' '' '    gh issue create --title "{finding.title}"' '' \
+        '```bash' 'gh pr view 1' '```' 'ghost `gh pr view`' >"$f"
+    assert_equals '    gh issue create --title "{finding.title}"' "$(bare_commands "$f")" \
+        "an indented gh command is listed; fenced and inline ones are not"
 }
 
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"
