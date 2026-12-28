@@ -259,6 +259,19 @@ test_unreadable_blob_is_reported() {
     command rm -f "$sp/containers/.git/objects/${blob:0:2}/${blob:2}"
     run_gate "$sp"
     assert_git_failure grep "unable to read $blob" 0
+    # The same under a locale where git would print `Fehler:`, if it is installed.
+    LC_ALL=en_US.UTF-8 LANGUAGE=de run_gate "$sp"
+    assert_git_failure grep "error: " 0
+}
+
+test_git_warning_is_shown_and_passes() {
+    local sp
+    make_case sp "$LIB_OK" "$CORE_OK"
+    # A branch named HEAD makes git warn that the name is ambiguous.
+    g -C "$sp" update-ref refs/heads/HEAD HEAD
+    run_gate "$sp"
+    assert_equals "0" "$RC" "a git warning does not fail the gate: $OUT"
+    assert_contains "$OUT" "warning: refname 'HEAD' is ambiguous" "and it is not hidden"
 }
 
 test_show_failure_is_reported() {
@@ -413,6 +426,7 @@ run_test test_ls_tree_failure_is_reported "git ls-tree fails -> 1, with git's me
 run_test test_cat_file_failure_is_not_a_skip "git cat-file fails -> 1, not 77"
 run_test test_grep_failure_is_reported "git grep fails -> 1, with git's message"
 run_test test_unreadable_blob_is_reported "git grep skips an unreadable file -> 1"
+run_test test_git_warning_is_shown_and_passes "git warning -> 0, and shown"
 run_test test_show_failure_is_reported "git show fails -> 1, with git's message"
 run_test test_build_arg_overrides_the_default "build arg equal to the pin -> 0"
 run_test test_build_arg_drift_fails "build arg drift -> 1"

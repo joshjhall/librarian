@@ -64,12 +64,13 @@ trap 'command rm -rf "$WORK"' EXIT
 # the command, the status and git's own message (#1840). So does an `error:` line
 # at any status: `git grep` skips a file it cannot read and still exits 0 or 1. A
 # git killed by a signal writes no message, so the status line has to stand alone.
+# LC_ALL=C because git translates the `error:` prefix.
 GIT_RC=0
 run_git() {
     local ok="$1" out="$2"
     shift 2
     GIT_RC=0
-    command git "$@" >"$out" 2>"$WORK/git-stderr" || GIT_RC=$?
+    LC_ALL=C command git "$@" >"$out" 2>"$WORK/git-stderr" || GIT_RC=$?
     if [ "$GIT_RC" -gt "$ok" ] || command grep -qE '^(error|fatal):' "$WORK/git-stderr"; then
         command printf 'lint-containers-tool-pins: `git %s` failed with status %s:\n' "$*" "$GIT_RC" >&2
         command cat "$WORK/git-stderr" >&2
