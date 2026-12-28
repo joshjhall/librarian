@@ -158,7 +158,13 @@ check_toolchain() {
             continue
         fi
         shared="$shared$step$NL"
-        [ "$want" = "$(step_block "$rel" validate "$step")" ] || echo "differs from ci.yml: $step"
+        # The body exactly as written too: step_block drops comments, and one inside
+        # a `\` continuation ends the command.
+        if [ "$want" != "$(step_block "$rel" validate "$step")" ] ||
+            [ "$(step_lines "$ci" quality-gates "$step" | extract_step_body - "$step")" != \
+                "$(step_lines "$rel" validate "$step" | extract_step_body - "$step")" ]; then
+            echo "differs from ci.yml: $step"
+        fi
     done <<<"$ci_steps"
     # A step can read an earlier one's output: with the uv pin resolved after the
     # install, setup-uv gets an empty version and installs a floating one.
@@ -251,24 +257,24 @@ check_publish_wiring() {
 # make_release_repo — a repo tagged v1.2.3, with the real bin/, in $SB/repo, and
 # stub cosign and gh in $SB/stub. Sets SB.
 #
-# Callers put this left of `||`, which turns `set -e` off inside it. So each setup
-# step and `cd` here and in run_body exits by hand: carrying on would commit and
-# tag v1.2.3 in the caller's own checkout.
+# One `&&` chain, because callers put this left of `||`, which turns `set -e` off
+# inside it. If any step fails nothing after it runs: carrying on would commit and
+# tag v1.2.3 in whatever repo encloses the current directory.
 make_release_repo() {
     SB="$(command mktemp -d "$WORKDIR/rel.XXXXXX")" || return 1
-    command mkdir -p "$SB/repo" "$SB/stub" "$SB/tmp" || return 1
-    command cp -R "$REPO_ROOT/bin" "$SB/repo/bin" || return 1
-    command printf '1.2.3\n' >"$SB/repo/VERSION"
-    command printf '# Changelog\n\n## [1.2.3] - 2026-01-02\n\n- the 1.2.3 note\n\n## [1.2.2] - 2026-01-01\n\n- an older note\n' \
-        >"$SB/repo/CHANGELOG.md"
     (
-        cd "$SB/repo" || exit 1
         unset "${GIT_SCRUB[@]}"
         export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-        git init -q .
-        git add -A
-        git -c user.name=t -c user.email=t@example.invalid commit -q -m init
-        git tag v1.2.3
+        command mkdir -p "$SB/repo" "$SB/stub" "$SB/tmp" &&
+            cd "$SB/repo" &&
+            command cp -R "$REPO_ROOT/bin" bin &&
+            command printf '1.2.3\n' >VERSION &&
+            command printf '# Changelog\n\n## [1.2.3] - 2026-01-02\n\n- the 1.2.3 note\n\n## [1.2.2] - 2026-01-01\n\n- an older note\n' \
+                >CHANGELOG.md &&
+            git init -q . &&
+            git add -A &&
+            git -c user.name=t -c user.email=t@example.invalid commit -q -m init &&
+            git tag v1.2.3
     ) >"$SB/git.log" 2>&1 || {
         command cat "$SB/git.log" >&2
         return 1
@@ -438,6 +444,10 @@ test_toolchain_negatives() {
     broken 'uv_version="$(bash bin/python-test-pin.sh uv)"' 'uv_version="0.0.1"'
     assert_equals "differs from ci.yml: Resolve uv pin" "$(check_toolchain "$CI_YML" "$BROKEN")" \
         "a step that drifted from ci.yml is reported"
+
+    broken 'uv_version="$(bash bin/python-test-pin.sh uv)"' "# only a comment$NL"'          uv_version="$(bash bin/python-test-pin.sh uv)"'
+    assert_equals "differs from ci.yml: Resolve uv pin" "$(check_toolchain "$CI_YML" "$BROKEN")" \
+        "a comment added inside a setup script is reported"
 
     broken "          LIBRARIAN_PYTEST_REQUIRED: \"1\"$NL" ""
     assert_equals 'suite step does not set: LIBRARIAN_PYTEST_REQUIRED: "1"' "$(check_toolchain "$CI_YML" "$BROKEN")" \
@@ -640,20 +650,31 @@ test_publish_run_negatives() {
     assert_contains "$(check_publish_run "$BROKEN")" "the build step failed" "a comment inside a continuation is reported"
 }
 
-# Run from an empty directory standing in for the caller's checkout.
+# Run in a repo standing in for the caller's checkout, with $WORKDIR inside it, so
+# git would find that repo from the current directory and from the sandbox.
 test_sandbox_fails_closed() {
-    local here="$WORKDIR/caller" rc=0
-    command mkdir -p "$here" "$WORKDIR/no-repo" "$WORKDIR/nomkdir"
-    # $SB exists but $SB/repo does not: only then could git reach this directory.
-    command printf '#!/bin/sh\nexit 1\n' >"$WORKDIR/nomkdir/mkdir"
-    command chmod +x "$WORKDIR/nomkdir/mkdir"
+    local here="$WORKDIR/caller" stub rc
+    command mkdir -p "$here" "$WORKDIR/no-repo" "$WORKDIR/fail-mkdir" "$WORKDIR/fail-git"
+    # mkdir makes nothing, so `cd` is what fails. git fails at init only.
+    command printf '#!/usr/bin/env bash\nexit 0\n' >"$WORKDIR/fail-mkdir/mkdir"
+    command printf '#!/usr/bin/env bash\n[ "$1" != init ] || exit 1\nexec "%s" "$@"\n' "$(command -v git)" >"$WORKDIR/fail-git/git"
+    command chmod +x "$WORKDIR/fail-mkdir/mkdir" "$WORKDIR/fail-git/git"
     (
-        cd "$here" || exit 0
-        PATH="$WORKDIR/nomkdir:$PATH"
-        make_release_repo || exit 1
-    ) >/dev/null 2>&1 || rc=$?
-    assert_exit 1 "$rc" "a sandbox that cannot be made is an error"
-    assert_true "[ ! -e '$here/.git' ]" "and no repo is created in the caller's directory"
+        cd "$here" && unset "${GIT_SCRUB[@]}" && git init -q . &&
+            git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+    ) || return 1
+    for stub in fail-mkdir fail-git; do
+        rc=0
+        (
+            cd "$here" || exit 0
+            PATH="$WORKDIR/$stub:$PATH"
+            WORKDIR="$here"
+            make_release_repo || exit 1
+        ) >/dev/null 2>&1 || rc=$?
+        assert_exit 1 "$rc" "$stub: a sandbox that cannot be made is an error"
+        assert_equals "base" "$(cd "$here" && unset "${GIT_SCRUB[@]}" && git log --format=%s && git tag)" \
+            "$stub: the caller's repo gets no commit and no tag"
+    done
 
     SB="$WORKDIR/no-repo"
     run_body "$REL_YML" validate "$VERSION_STEP" 2>/dev/null
