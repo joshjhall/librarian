@@ -117,6 +117,9 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("git ls-files | xargs env X=1 cat", "file-reads"),
         ("git ls-files | xargs -n 1 grep foo", "search"),
         ("git ls-files | xargs -I{} rm {}", "other"),
+        ("git ls-files | xargs sed -i s/a/b/", "other"),
+        ("git ls-files | xargs sed -i s/a/b/ && pytest -q", "tests-and-lint"),
+        ("git ls-files | xargs sed -n 1p", "file-reads"),
         ("git ls-files | xargs ruff check", "tests-and-lint"),
         ("git diff | xargs", "git-diff"),
         # Redirected output never reached the window.

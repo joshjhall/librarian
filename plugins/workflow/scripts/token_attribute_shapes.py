@@ -21,10 +21,11 @@ not `mixed`: it takes the dump's shape, since searches print little next to one.
 one the session was editing.
 
 The text is read, not run, so some calls are credited with output they did not
-print. A redirect on a whole group or loop (`{ cat f; } > o`) does not reach the
-commands inside it. A pipe into a counter (`cat f | wc -l`) keeps the shape of
-what was counted. A `cd` inside `( ... )` also applies to what follows it. And a
-file named only by `<` is not seen.
+print. A redirect on a whole group or loop (`{ cat f; } > o`), or at the end of a
+pipe (`cat f | sort > o`), does not reach the commands before it. Output captured
+by `$( ... )` or backticks counts as shown. A pipe into a counter
+(`cat f | wc -l`) keeps the shape of what was counted. A `cd` inside `( ... )`
+also applies to what follows it. And a file named only by `<` is not seen.
 
 Runtime: Python 3.11+. Imported by the token-attribute.py CLI.
 """
@@ -260,13 +261,19 @@ def _git_shapes(args: list[str]) -> set[str]:
     return {"git-diff"}
 
 
+def _edits_in_place(head: str, args: list[str]) -> bool:
+    return head == "sed" and any(_SED_IN_PLACE.match(a) for a in args)
+
+
 def _xargs_shapes(args: list[str], cwd: str) -> set[str]:
     """What the command xargs runs prints. The files it reads are not named."""
     words = _strip_prefixes(_skip_flags(args, _WRAPPERS["xargs"]))
     if not words:
         return set()
-    shapes = _segment_shapes(words, cwd)
     head = posixpath.basename(words[0])
+    if _edits_in_place(head, words[1:]):
+        return set()
+    shapes = _segment_shapes(words, cwd)
     if not shapes and head in _READERS:
         return {"file-reads"}
     return {"search"} if not shapes and head in _SEARCHERS else shapes
@@ -278,7 +285,7 @@ def _segment_shapes(words: list[str], cwd: str) -> set[str]:
     args = words[1:]
     if words[0] in _PRINTS_LITTLE or head == "tee":
         return set()  # tee reprints what another command wrote
-    if head == "sed" and any(_SED_IN_PLACE.match(a) for a in args):
+    if _edits_in_place(head, args):
         return set()  # it edits the file and prints nothing
     if head == "xargs":
         return _xargs_shapes(args, cwd)

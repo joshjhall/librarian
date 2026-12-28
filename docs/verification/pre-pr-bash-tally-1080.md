@@ -32,7 +32,9 @@ sessions), all on 2026-12-27, all `claude-opus-5-6`. Token figures are chars/4.
 
 `mixed` is a call that printed two different kinds of output. The transcript does
 not say which part printed what, so the other shares run low. The
-module's Limits section lists the smaller errors that go the other way.
+module's Limits section lists the smaller errors that go the other way. Correcting
+two of them in a trial copy (output captured by `$( )`, and a redirect at the end
+of a pipe) moved no share by more than 0.3 points.
 
 The classifier was tightened during review. The table has the figures from
 a re-run on the same worktrees; no share moved by more than 0.4 points.
