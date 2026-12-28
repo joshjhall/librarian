@@ -243,6 +243,31 @@ test_c1_and_added_format_chars_in_a_label_name_are_neutralized() {
         "U+061C, U+2060 and every C1 control are replaced, one for one"
 }
 
+# The single-byte controls (#1808): every C0 control except NUL (a bash string
+# cannot hold it), TAB, LF and CR, plus DEL. Each is followed by a dot so a
+# survivor or a deletion breaks the run of `?.` pairs. The CR at the end must
+# become a space; TAB has its own case above, and an LF cannot be inside a name.
+test_c0_controls_and_del_in_a_label_name_are_neutralized() {
+    local box raw="status/a" want="status/a" o c
+    box="$(make_sandbox status/in-progress)"
+    for o in '\001' '\002' '\003' '\004' '\005' '\006' '\007' '\010' '\013' '\014' \
+        '\016' '\017' '\020' '\021' '\022' '\023' '\024' '\025' '\026' '\027' \
+        '\030' '\031' '\032' '\033' '\034' '\035' '\036' '\037' '\177'; do
+        # shellcheck disable=SC2059 # the format IS the octal escape
+        command printf -v c "$o"
+        raw="${raw}${c}."
+        want="${want}?."
+    done
+    raw="${raw}"$'\r'"."
+    want="${want} ."
+    stub_gh "$box" ok status/in-progress "$raw"
+
+    run_reconcile "$box"
+    assert_exit 1 "$RC_CODE" "the undeclared label is still reported as drift"
+    assert_contains "$RC_OUT" "$want" \
+        "every C0 control and DEL is replaced, one for one, and a CR becomes a space"
+}
+
 test_ordinary_non_ascii_in_a_label_name_still_renders() {
     local box e raw
     box="$(make_sandbox status/in-progress)"
