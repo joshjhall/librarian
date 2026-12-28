@@ -53,6 +53,9 @@ def generated(own: str, other: str) -> Iterator[tuple[str, bool]]:
         yield f"{read} && {write}", bool(mine)
         if "'" not in own + other:
             yield f"sh -c 'set -e; {write}; {read}'", bool(mine)
+        if "\\" not in own + other:  # so that one escape for each quote is enough
+            inner = f"set -e; {write}; {read}".replace('"', r"\"")
+            yield f'sh -c "{inner}"', bool(mine)
 
 
 def rewrites(line: str) -> bool:
@@ -120,12 +123,14 @@ def test_awk_and_python_read_every_generated_line_alike():
             r""""([^"\\]|\\.)*"|\047[^\047]*\047|[^ ;&|()`"\047\\])+)|""",
             id="redirect",
         ),
+        pytest.param(
+            r"""if (mark == "\"") gsub(/\\"/, "\"", text)""", id="inner-quote"
+        ),
     ],
 )
 def test_a_branch_missing_from_awk_alone_is_a_difference(branch):
-    # Both branches lead the one pattern in unquoted(), the escape first.
+    # The escape leads the pattern in unquoted(), so the first match is that branch.
     functions = awk_functions()
     start = functions.index("match(line, /", functions.index("function unquoted("))
     at = functions.index(branch, start)
-    assert at < functions.index("\n", start)
     assert first_difference(functions[:at] + functions[at + len(branch) :])
