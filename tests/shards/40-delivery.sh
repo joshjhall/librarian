@@ -104,6 +104,10 @@ run_stage "tracks.json single writer" bash "$SCRIPT_DIR/validate-tracks.sh"
 # scripts against stub gh, tmux and claude (#1777). ~5s.
 run_stage "lane.sh check, refill and watch" bash "$SCRIPT_DIR/validate-lane.sh"
 
+# release.yml, which otherwise only a pushed tag exercises (#1066): it must run the
+# suite as ci.yml does, and its publish steps run here against stub cosign and gh. ~5s.
+run_stage "release workflow (suite parity + publish path)" bash "$SCRIPT_DIR/validate-release-workflow.sh"
+
 # Every plugin python3 launch passes -I (#1784): a source scan, plus each exec
 # shim run against a planted sitecustomize.py. ~10s.
 run_stage "Isolated python3 launches in plugins" bash "$SCRIPT_DIR/lint-python-isolation.sh"

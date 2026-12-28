@@ -77,60 +77,10 @@ trap 'command rm -rf "$WORKDIR"' EXIT
 
 # --- Extraction --------------------------------------------------------------
 
-# extract_step_body <file> <step-name> — print the dedented body of the named
-# step's `run: |` block scalar.
-#
-# YAML-aware by INDENTATION, which is what a block scalar is actually delimited
-# by: the body runs from the line after `run: |` through the last line indented
-# deeper than the `run:` key itself, with blank lines passed through. Anchoring
-# on the closing construct instead (a following `- name:`, say) would be the
-# end-marker-over-grow trap this repo has already been bitten by — a moved START
-# delimiter errors loudly, a moved END one silently swallows whatever follows.
-#
-# Matching the step name as a LITERAL via index() rather than a regex: the name
-# contains parentheses ("Install agnix (pinned)"), and building a pattern from it
-# would mean escaping characters whose meaning flips between BRE and ERE across
-# GNU and BSD. Same reasoning as harness.sh's extract_contract.
-#
-# Empty output on any failure — no match, no `run:`, an empty body — is handled
-# by load_step_body below, which is the only caller.
-extract_step_body() {
-    command awk -v want="- name: $2" '
-        # Locate the step. index()==1 after stripping leading blanks makes this
-        # a literal prefix match on the list item, so a step whose name merely
-        # CONTAINS another step name cannot be confused for it.
-        !instep {
-            probe = $0
-            sub(/^[[:space:]]*/, "", probe)
-            if (index(probe, want) == 1) { instep = 1 }
-            next
-        }
-        # Inside the step, before its script: find the `run: |` key and record
-        # the column it sits at. That column is the block scalar delimiter.
-        instep && !inrun {
-            if ($0 ~ /^[[:space:]]*run:[[:space:]]*\|[[:space:]]*$/) {
-                match($0, /^[[:space:]]*/)
-                keyindent = RLENGTH
-                inrun = 1
-            } else if ($0 ~ /^[[:space:]]*- name:/) {
-                # Ran off the end of the step without finding a script.
-                exit
-            }
-            next
-        }
-        # The body: every line indented deeper than the key. A blank line is
-        # part of the scalar (it may be interior whitespace), so it does not
-        # terminate — only a NON-blank line at or left of the key column does.
-        inrun {
-            if ($0 ~ /^[[:space:]]*$/) { buf = buf "\n"; next }
-            match($0, /^[[:space:]]*/)
-            if (RLENGTH <= keyindent) { exit }
-            if (bodyindent == 0) { bodyindent = RLENGTH }
-            print buf substr($0, bodyindent + 1)
-            buf = ""
-        }
-    ' "$1"
-}
+# extract_step_body lives in tests/lib/workflow-steps.sh, shared with
+# tests/validate-release-workflow.sh.
+# shellcheck source=tests/lib/workflow-steps.sh
+source "$SCRIPT_DIR/lib/workflow-steps.sh"
 
 # load_step_body <file> <step-name> <outvar> — extract, then PROVE the region is
 # sound before any caller asserts against it.
