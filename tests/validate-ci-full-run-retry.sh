@@ -194,6 +194,20 @@ test_unreadable_jobs_are_exit_3() {
     assert_not_contains "$OUT" "result=" "never a verdict"
 }
 
+# A read inside the window that fails says nothing about the retry: not a fail.
+test_unreadable_run_in_the_window_is_exit_3() {
+    need_jq || return 0
+    local row
+    for row in "not json" "${A1_RED/\"attempt\":1/\"attempt\":null}"; do
+        failed_full "$A1_RED" "$row"
+        jobs 1 "$NO_RUNNER"
+        run_declared
+        assert_exit 3 "$RC" "exit 3 on '$row'"
+        assert_contains "$OUT" "automatic retry" "read inside the window: '$row'"
+        assert_not_contains "$OUT" "result=" "never a verdict: '$row'"
+    done
+}
+
 test_half_a_declaration_is_refused() {
     need_jq || return 0
     local row
@@ -223,6 +237,7 @@ run_test test_failure_seen_while_waiting_gets_the_window "retry: a failure seen 
 run_test test_real_failures_are_immediate "retry: a real failure is reported at once"
 run_test test_undeclared_retry_is_immediate "retry: without a declared retry nothing waits"
 run_test test_unreadable_jobs_are_exit_3 "retry: an unreadable job list is exit 3"
+run_test test_unreadable_run_in_the_window_is_exit_3 "retry: an unreadable run inside the window is exit 3"
 run_test test_half_a_declaration_is_refused "retry: an incomplete or malformed declaration is refused"
 
 generate_report
