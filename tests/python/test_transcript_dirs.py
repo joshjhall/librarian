@@ -128,6 +128,8 @@ READERS = ["golem-token-scrape.sh", "golem-transcript-liveness.sh", "context-bud
 @pytest.mark.parametrize("script", READERS)
 def test_the_shell_readers_look_in_that_folder(tmp_path, monkeypatch, script):
     """Without a transcript each one names the folder it looked in."""
+    # Liveness also asks the registry, and a golem that runs this has work in its own.
+    monkeypatch.setenv("GOLEM_STATUS_DIR", str(tmp_path / "status"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     worktree = tmp_path / "my repo_1/.worktrees/issue-7"
