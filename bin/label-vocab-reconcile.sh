@@ -355,11 +355,31 @@ _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\220|\221|\222|\223|\224|\22
 _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\247|\250|\251|\252|\253|\254|\255|\256|\257')"
 _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277)')"
 
+# The variation selectors are invisible too, but category Mn, and have their own
+# rule (#1828). U+E0100-E01EF are replaced, and any run of two or more selectors of
+# either range becomes one `?`: a run can encode bytes the reader never sees. ONE
+# U+FE00-FE0F that directly follows a visible character STAYS, because it can change
+# how an emoji or CJK character is drawn. The selectors are judged before anything
+# else becomes a `?`, which would count as the visible character. That is why the
+# sed runs before the tr that replaces the control characters.
+_MD_VS="$(command printf '\357\270(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217)')"
+_MD_VS_EXT="$(command printf '\363\240((\204|\205|\206|\207)(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217')"
+_MD_VS_EXT="${_MD_VS_EXT}$(command printf '|\220|\221|\222|\223|\224|\225|\226|\227|\230|\231|\232|\233|\234|\235|\236|\237')"
+_MD_VS_EXT="${_MD_VS_EXT}$(command printf '|\240|\241|\242|\243|\244|\245|\246|\247|\250|\251|\252|\253|\254|\255|\256|\257)')"
+_MD_VS_EXT="${_MD_VS_EXT}$(command printf '|(\204|\205|\206)(\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277))')"
+_MD_BLANK="$(command printf '^|[[:cntrl:][:blank:]]|\302\240|\341\232\200|\342\201\237|\343\200\200')"
+_MD_BLANK="${_MD_BLANK}$(command printf '|\342\200(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\250|\251|\257)')"
+# Kept, but they draw nothing, so a selector alternating with one would hide a run:
+# U+034F, the Hangul and Khitan fillers, U+17B4-17B5, the Mongolian selectors,
+# U+2800 and U+1D159.
+_MD_BLANK="${_MD_BLANK}$(command printf '|\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231')"
+
 md_safe() {
     command printf '%s' "$1" | command tr '\n\r\t' '   ' |
+        LC_ALL=C command sed -E -e "s/(${_MD_VS}|${_MD_VS_EXT}){2,}/?/g" -e "s/${_MD_VS_EXT}/?/g" \
+            -e "s/(${_MD_BLANK}|${_MD_BIDI_BYTES})${_MD_VS}/\\1?/g" -e "s/(${_MD_BIDI_BYTES})/?/g" |
         LC_ALL=C command tr '\001-\010\013\014\016-\037\177' '[?*]' |
-        command tr '`[]()*_~#|<>:' '?????????????' |
-        LC_ALL=C command sed -E "s/(${_MD_BIDI_BYTES})/?/g"
+        command tr '`[]()*_~#|<>:' '?????????????'
 }
 
 emit "## status/* label vocabulary reconciliation"

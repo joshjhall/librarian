@@ -85,8 +85,8 @@ done
 # is what a reader sees: a character that draws nothing is stripped, and one that
 # draws something, or arranges what is drawn, is text. A Cf character missing
 # from both this list and SET fails test_cf_gap_is_only_the_recorded_one. The rule
-# is about Cf only: the variation selectors (U+FE00-FE0F, U+E0100-E01EF) are
-# invisible too, but they are category Mn, and both runtimes keep them.
+# is about Cf only: the variation selectors are category Mn and have their own
+# rule, at VS_IN below (#1828).
 CF_KEPT=(
     # Arabic signs drawn around or under a number, and the end-of-ayah mark.
     600 601 602 603 604 605 6DD 890 891 8E2
@@ -108,16 +108,17 @@ CHARS=()
 # The rest are neighbours of the set, one step past either end of a range: a range
 # that grew by one would delete one of them. KEPT has the ones both runtimes print:
 # U+00AC, U+00AE, U+061B, U+061D, U+180D, U+180F, U+2010, U+2070, U+FFFC, U+1BC9F,
-# U+1D172 and U+1D17B, plus U+E0100, the first assigned one after the tag block.
+# U+1D172 and U+1D17B, plus U+FDFF and U+FE10 either side of the selectors.
 KEPT="$(command printf '\t\303\251\346\227\245\302\256\341\240\217\342\201\260\357\277\274')"
-KEPT="$KEPT$(command printf '\360\233\262\237\360\235\205\273\363\240\204\200')"
+KEPT="$KEPT$(command printf '\360\233\262\237\360\235\205\273\357\267\277\357\270\220')"
 KEPT="$KEPT$(command printf '\302\254\330\233\330\235\341\240\215\342\200\220\360\235\205\262')"
 # The other neighbours are spaces, separators or unassigned, which python drops and
 # bash keeps: U+00A0, U+200A, U+2029, U+202F, U+205F, U+2065, U+FEFE, U+FF00,
-# U+FFF8, U+1BCA4, U+DFFFF and U+E0080.
+# U+FFF8, U+1BCA4, U+DFFFF and U+E0080, plus U+E00FF and U+E01F0 either side of
+# the supplementary selectors.
 KEPT_BASH="$(command printf '\302\240\342\200\212\342\200\251\342\200\257\342\201\237\342\201\245')"
 KEPT_BASH="$KEPT_BASH$(command printf '\357\273\276\357\274\200\357\277\270\360\233\262\244')"
-KEPT_BASH="$KEPT_BASH$(command printf '\363\237\277\277\363\240\202\200')"
+KEPT_BASH="$KEPT_BASH$(command printf '\363\237\277\277\363\240\202\200\363\240\203\277\363\240\207\260')"
 # Two lines, because a pre-scan keeps 1000 bytes of one in a C locale. The tag
 # block has the second to itself. Not named LINES: bash sets that on a terminal.
 FIXTURE_LINES=("diff --git a/$KEPT" "diff --git a/$KEPT")
@@ -148,6 +149,80 @@ ACCENTS="$(command printf '%0988d' 0)"
 ACCENTS="${ACCENTS//0/$ACCENT}"
 ORDER_WANT="  Offending line: diff --git ${ACCENTS}"
 command printf 'diff --git \342\200\256%s%s\n' "$ACCENTS" "$ACCENTS" >"$ORDER_LIST"
+
+# The variation selectors (#1828): U+E0100-E01EF and any run of two or more go,
+# and one U+FE00-FE0F stays if it directly follows a visible character, because
+# it can change how an emoji or CJK character is drawn. VS_IN[i] is a line's text
+# in octal; VS_DEL[i] is what a site that deletes leaves, VS_REP[i] what a site
+# that puts `?` leaves, with each run of `?` squeezed to one. Line 0 holds the
+# rules, lines 1 and 2 every supplementary selector alone.
+VS_IN=('' '' '')
+VS_DEL=('' '' '')
+VS_REP=('' '' '')
+# vs_case <line> <in> <deleted> <replaced>
+vs_case() {
+    VS_IN[$1]="${VS_IN[$1]}$2."
+    VS_DEL[$1]="${VS_DEL[$1]}$3."
+    VS_REP[$1]="${VS_REP[$1]}$4."
+}
+VS_COUNT=0
+for _i in 20{0,1,2,3,4,5,6,7} 21{0,1,2,3,4,5,6,7}; do
+    vs_case 0 "e\\357\\270\\$_i" "e\\357\\270\\$_i" "e\\357\\270\\$_i"
+    vs_case 0 " \\357\\270\\$_i" ' ' ' ?'
+    VS_COUNT=$((VS_COUNT + 1))
+done
+for _i in 204 205 206 207; do
+    for _j in 2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7}; do
+        [ "$_i$_j" -lt 207260 ] || continue
+        _k=1
+        [ "$_i" -lt 206 ] || _k=2
+        vs_case "$_k" "\\363\\240\\$_i\\$_j" '' '?'
+        VS_COUNT=$((VS_COUNT + 1))
+    done
+done
+# Runs: one range, both ranges in each order, and three long.
+vs_case 0 'a\357\270\217\357\270\217' 'a' 'a?'
+vs_case 0 'b\357\270\217\363\240\204\200' 'b' 'b?'
+vs_case 0 'c\363\240\207\257\357\270\200' 'c' 'c?'
+vs_case 0 'd\363\240\204\200\363\240\205\200' 'd' 'd?'
+vs_case 0 'f\357\270\200\357\270\201\357\270\202' 'f' 'f?'
+vs_case 0 '\t\357\270\217' '\t' ' ?'
+# Beside another stripped character. A site that deletes judges the text that is
+# left, so a run split by U+200B is a run. A site that replaces judges the text it
+# was given, where only the first of the two follows a visible character.
+vs_case 0 'g\357\270\217\342\200\213\357\270\216' 'g' 'g\357\270\217?'
+vs_case 0 'h\357\270\217\342\200\213\363\240\204\200' 'h' 'h\357\270\217?'
+vs_case 0 'i\342\200\213\357\270\217' 'i\357\270\217' 'i?'
+vs_case 0 'j\033\357\270\217' 'j\357\270\217' 'j?'
+# An emoji joined by U+200D keeps its selector: heart, U+FE0F, U+200D, fire.
+vs_case 0 '\342\235\244\357\270\217\342\200\215\360\237\224\245' \
+    '\342\235\244\357\270\217\360\237\224\245' '\342\235\244\357\270\217?\360\237\224\245'
+# Alternating with a character that is kept but draws nothing is not a run, and
+# would hide one: U+034F.
+vs_case 0 'k\315\217\357\270\217\315\217\357\270\200' 'k\315\217\315\217' 'k\315\217?\315\217?'
+# What a selector cannot attach to, in octal: the Unicode spaces, which python
+# drops, and the characters that print but draw nothing, which both runtimes keep.
+VS_SPACES=('\302\240' '\341\232\200' '\342\200\'2{00,01,02,03,04,05,06,07,10,11,12,50,51,57}
+    '\342\201\237' '\343\200\200')
+VS_FILLERS=('\315\217' '\341\205\237' '\341\205\240' '\341\236\264' '\341\236\265'
+    '\341\240\213' '\341\240\214' '\341\240\215' '\341\240\217' '\342\240\200'
+    '\343\205\244' '\357\276\240' '\360\226\277\244' '\360\235\205\231')
+# x, each of them with a U+FE0F after it, and what is left at a site that deletes,
+# in python, and at a site that puts `?`.
+BLANK_IN='' BLANK_DEL='' BLANK_PY='' BLANK_REP=''
+for _i in "${VS_SPACES[@]}" "${VS_FILLERS[@]}"; do
+    BLANK_IN="${BLANK_IN}x$_i\\357\\270\\217."
+    BLANK_DEL="${BLANK_DEL}x$_i."
+    BLANK_REP="${BLANK_REP}x$_i?."
+done
+for _i in "${VS_SPACES[@]}"; do BLANK_PY="${BLANK_PY}x."; done
+for _i in "${VS_FILLERS[@]}"; do BLANK_PY="${BLANK_PY}x$_i."; done
+# shellcheck disable=SC2059 # the format IS the octal escape
+command printf "diff --git a/$BLANK_IN\n" >"$WORKDIR/blanks.txt"
+for _i in 0 1 2; do
+    # shellcheck disable=SC2059 # the format IS the octal escape
+    command printf "diff --git a/${VS_IN[_i]}\n" >"$WORKDIR/vs-$_i.txt"
+done
 
 # list_sites — every script that echoes an offending line back. Spelled as a
 # `find` over plugins so tests/lib/narrow.sh always runs this gate.
@@ -220,11 +295,12 @@ test_every_bash_site_keeps_the_other_neighbours() {
 }
 
 # Deleting one sequence can join the bytes either side into another: here
-# \302 + U+200B + \233 becomes U+009B, a CSI. One pass would let it through.
+# \302 + U+200B + \233 becomes U+009B, a CSI. One pass would let it through. The
+# second one is split by a run of selectors, which goes after that loop (#1828).
 test_every_bash_site_strips_rejoined_bytes() {
     local site rel save="$LIST" count=0
     LIST="$WORKDIR/rejoin.txt"
-    command printf 'diff --git a\302\342\200\213\233b\n' >"$LIST"
+    command printf 'diff --git a\302\342\200\213\233\302\357\270\217\357\270\217\233b\n' >"$LIST"
     while IFS= read -r site; do
         [ -n "$site" ] || continue
         count=$((count + 1))
@@ -422,6 +498,79 @@ PY
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
+test_every_site_applies_the_selector_rule() {
+    local site rel save="$LIST" count=0 i want py=1
+    assert_equals "256" "$VS_COUNT" "the fixture holds every variation selector"
+    for i in 0 1 2; do
+        assert_true "[ $(command wc -c <"$WORKDIR/vs-$i.txt") -le 1000 ]" \
+            "selector line $i is not cut in a C locale"
+    done
+    command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || py=0
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        for i in 0 1 2; do
+            LIST="$WORKDIR/vs-$i.txt"
+            # shellcheck disable=SC2059 # the format IS the octal escape
+            want="$(command printf "  Offending line: diff --git a/${VS_DEL[i]}")"
+            run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+            assert_equals "$want" "$OFFENDING" "$rel: applies the selector rule (line $i)"
+            [ "$py" = 1 ] && [ -f "${site%.sh}.py" ] || continue
+            run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+            assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: applies the selector rule (line $i)"
+        done
+        LIST="$WORKDIR/blanks.txt"
+        # shellcheck disable=SC2059 # as above
+        want="$(command printf "  Offending line: diff --git a/$BLANK_DEL")"
+        run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "$want" "$OFFENDING" "$rel: strips a selector after a character that draws nothing"
+        [ "$py" = 1 ] && [ -f "${site%.sh}.py" ] || continue
+        # shellcheck disable=SC2059 # as above
+        want="$(command printf "  Offending line: diff --git a/$BLANK_PY")"
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: strips a selector after a character that draws nothing"
+    done < <(list_sites)
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
+    [ "$py" = 1 ] || skip_test "python twins not checked: python3 >= 3.11 unavailable"
+}
+
+# The same rule at the other three sites, by running the code each one ships.
+test_other_sites_apply_the_selector_rule() {
+    local i site got want
+    local label_vocab="$REPO_ROOT/bin/label-vocab-reconcile.sh"
+    local tier="$REPO_ROOT/bin/regression-tier.sh"
+    local ci_wait="$REPO_ROOT/plugins/workflow/scripts/ci-wait.sh"
+    # shellcheck disable=SC2034 # out is read, and the rest set, by the evaluated lines
+    local out cleaned='' prev strip_mb strip_vs strip_ext strip_blank b _o _c
+    eval "$(command grep '^_MD_[A-Z_]*=' "$label_vocab")"
+    eval "$(command sed -n '/^md_safe() {/,/^}/p' "$label_vocab")"
+    eval "$(command sed -n '/^EXCERPT_CTL=()/,/^unset _o _c/p' "$ci_wait")"
+    eval "$(command sed -n '/^safe_text() {/,/^}/p' "$ci_wait")"
+    # Line 3 is every character a selector cannot attach to.
+    local ins=("${VS_IN[@]}" "$BLANK_IN") dels=("${VS_DEL[@]}" "$BLANK_DEL") reps=("${VS_REP[@]}" "$BLANK_REP")
+    for i in 0 1 2 3; do
+        # shellcheck disable=SC2059 # the format IS the octal escape
+        command printf -v out "\\357\\270\\217${ins[i]}"
+        # The leading selector follows nothing, so it goes too.
+        for site in md_safe safe_text regression-tier; do
+            if [ "$site" = regression-tier ]; then
+                strip_mb=''
+                eval "$(command sed -n '/^        for b in 200/,/^        # Take the first line/p' "$tier")"
+                got="$cleaned"
+                # shellcheck disable=SC2059 # as above; it turns a tab into a space
+                want="$(command printf "${dels[i]//\\t/ }")"
+            else
+                got="$("$site" "$out" | command tr -s '?')"
+                # shellcheck disable=SC2059 # as above
+                want="$(command printf "?${reps[i]}" | command tr -s '?')"
+            fi
+            assert_equals "$want" "$got" "$site: applies the selector rule (line $i)"
+        done
+    done
+}
+
 # The other three sites keep their own copy of the set. Build each one from the
 # lines that define it and apply it to the same Cf lines, so a character added to
 # the pre-scans, or to Unicode, cannot be missing there (#1807).
@@ -462,7 +611,7 @@ test_other_sites_have_the_same_cf_gap() {
     done
     # GNU sed accepts these bytes in any locale, so read the source.
     # shellcheck disable=SC2016 # the variable name is literal source text
-    assert_contains "$(command grep 'sed -E "s/(${_MD_BIDI_BYTES})' "$label_vocab")" \
+    assert_contains "$(command grep 'sed -E -e "s/(${_MD_VS}|' "$label_vocab")" \
         "LC_ALL=C command sed" "label-vocab-reconcile.sh: the strip runs in the C locale"
 }
 
@@ -475,6 +624,8 @@ run_test test_every_bash_site_cuts_characters_then_strips "Every bash pre-scan c
 run_test test_every_bash_site_strips_bytewise "Every bash pre-scan strips in the C locale"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
 run_test test_cf_gap_is_only_the_recorded_one "Bash keeps only the Cf characters recorded as visible (#1807)"
+run_test test_every_site_applies_the_selector_rule "Every pre-scan and python twin strips hidden variation selectors (#1828)"
+run_test test_other_sites_apply_the_selector_rule "The three other strip sites strip hidden variation selectors (#1828)"
 run_test test_other_sites_have_the_same_cf_gap "The three other strip sites keep the same Cf characters (#1807)"
 
 generate_report

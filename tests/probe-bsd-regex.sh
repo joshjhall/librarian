@@ -382,7 +382,7 @@ info "grep -w vs a multibyte-letter prefix" "$V" \
 hdr "Invisible-character strip under this host's sed"
 
 _STRIP_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/review-audit/skills/check-security/patterns.sh"
-eval "$(command grep '^_PRESCAN_BIDI_BYTES=' "$_STRIP_SRC")"
+eval "$(command grep '^_PRESCAN_[A-Z_]*=' "$_STRIP_SRC" | command grep -v '^_PRESCAN_UTF8_LOCALE=')"
 
 # probe_strip <label> <octal text> <octal expected>
 probe_strip() {
@@ -390,15 +390,25 @@ probe_strip() {
     # shellcheck disable=SC2059 # the format IS the octal escape
     want="$(command printf "$3")"
     # shellcheck disable=SC2059 # as above
-    got="$(command printf "$2" | LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES:-UNSET})//g" -e 'ta')" || v=ERROR
+    got="$(command printf "$2" | LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES:-UNSET})//g" -e 'ta' \
+        -e "s/(${_PRESCAN_VS:-UNSET}|${_PRESCAN_VS_EXT:-UNSET}){2,}//g" -e "s/${_PRESCAN_VS_EXT:-UNSET}//g" \
+        -e "s/(${_PRESCAN_BLANK:-UNSET})${_PRESCAN_VS:-UNSET}/\\1/g" -e 'ta')" || v=ERROR
     [ "$got" != "$want" ] || v=SUPPORTED
     require "$1" "$v"
 }
 
 probe_strip "strips the first and last tag character" 'a\363\240\200\200b\363\240\201\277c' 'abc'
 probe_strip "strips soft hyphen and U+1D17A" 'a\302\255b\360\235\205\272c' 'abc'
-# U+E0100, just past the block, and e-acute.
-probe_strip "keeps the neighbours of the tag block" 'a\363\240\204\200\303\251b' 'a\363\240\204\200\303\251b'
+# U+E0080, just past the block, and e-acute.
+probe_strip "keeps the neighbours of the tag block" 'a\363\240\202\200\303\251b' 'a\363\240\202\200\303\251b'
+# The variation selectors (#1828).
+probe_strip "strips U+E0100 and U+E01EF, keeps U+E01F0" 'a\363\240\204\200b\363\240\207\257c\363\240\207\260' 'abc\363\240\207\260'
+probe_strip "keeps one U+FE0F after a visible character" 'a\357\270\217b' 'a\357\270\217b'
+probe_strip "strips a run of selectors, split or mixed" \
+    'a\357\270\217\357\270\216b\357\270\217\342\200\213\363\240\204\200c' 'abc'
+probe_strip "strips U+FE0F at the start and after a space" '\357\270\217a \357\270\217b\302\240\357\270\217c' 'a b\302\240c'
+probe_strip "strips U+FE0F after a character that draws nothing" 'a\315\217\357\270\217\315\217\357\270\200b' 'a\315\217\315\217b'
+probe_strip "strips a C1 control formed by deleting a run" 'a\302\357\270\217\357\270\217\233b' 'ab'
 
 # --- verdict -----------------------------------------------------------------
 

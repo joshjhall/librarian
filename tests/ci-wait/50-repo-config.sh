@@ -211,7 +211,7 @@ required_checks: Deploy" 'required_checks: "Merge gate' \
 # A quoted ci-wait.yml line or git error reaches a terminal: control bytes are
 # shown as `?`, never emitted, and the excerpt is bounded (#1404).
 test_repo_config_excerpts_are_sanitized() {
-    local esc c1 rlo long gitstub
+    local esc c1 rlo long flag gitstub
     esc="$(command printf '\033')"
     c1="$(command printf '\302\233')"
     rlo="$(command printf '\342\200\256')"
@@ -276,6 +276,16 @@ test_repo_config_excerpts_are_sanitized() {
         assert_exit 2 "$RC" "a line of invisible characters (group $group) is a usage error"
         assert_contains "$OUT" "$want'" "every character of group $group is shown as '?'"
     done
+    # The variation selectors (#1828): U+E0100-E01EF and every member of a run
+    # become `?`, and so does U+FE0F after a space or a replaced character. One
+    # after a visible character is kept, because it can change how that is drawn.
+    local fe0f
+    fe0f="$(command printf '\357\270\217')"
+    mk_cfg "$(command printf '  x\363\240\204\200.\363\240\207\257.a\357\270\217\357\270\216.b\357\270\217\363\240\204\200.c \357\270\217.d\342\200\213\357\270\217.e\357\270\217.')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "a line of variation selectors is a usage error"
+    assert_contains "$OUT" "x?.?.a??.b??.c ?.d??.e${fe0f}.'" "hidden selectors are shown as '?', a single one after a visible character is kept"
     # A bad value in a known key: the `got '...'` quote is sanitized too.
     mk_cfg "$(command printf 'allow_unverified_required: t\033rue')" || return 0
     reset "$ONLY_BUILD"
@@ -293,6 +303,13 @@ test_repo_config_excerpts_are_sanitized() {
     long="unknown_$long"
     assert_contains "$OUT" "'${long:0:200}...'" "the excerpt is cut at 200 chars and marked"
     assert_not_contains "$OUT" "'${long:0:201}" "and not one character later"
+    # A C locale counts bytes, so the cut made before the clean-up must leave room
+    # for 4-byte characters, each of which becomes one `?` (#1828).
+    mk_cfg "$(command printf '%250s' '' | command sed "s/ /$(command printf '\363\240\204\200')/g")" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" LC_ALL=C -- 7 --level 3
+    long="$(command printf '%200s' '')"
+    assert_contains "$OUT" "'${long// /?}...'" "250 hidden characters are cut at 200 in a C locale"
     # DEL and a BOM mid-line, and an ESC inside a declared check name: refused
     # (it can match no real check, and required_jq is printed raw later).
     mk_cfg "$(command printf 'odd: a\177b\357\273\277c')" || return 0
@@ -315,6 +332,45 @@ test_repo_config_excerpts_are_sanitized() {
     run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\tb')"
     assert_exit 2 "$RC" "an --ignore-check name with a TAB is a usage error"
     assert_contains "$OUT" "ignored check name may not contain a control" "the ignored rule fires"
+    # A name holding one U+FE0F after a visible character (an emoji) is legal, and
+    # one holding a run of selectors is not (#1828).
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf '\342\232\240\357\270\217 lint')"
+    assert_exit 0 "$RC" "an emoji check name is accepted"
+    assert_not_contains "$OUT" "may not contain a control" "and not refused"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\357\270\217\357\270\217')"
+    assert_exit 2 "$RC" "a check name with a run of variation selectors is a usage error"
+    assert_contains "$OUT" "invisible character: 'a??'" "the refusal shows the run"
+    # An oversized name is refused before anything reads all of it: 80 KB of
+    # selectors took minutes when each one was judged in a loop.
+    long="$(command printf '%20000s' '')"
+    long="${long// /$(command printf 'a\357\270\217')}"
+    for flag in --require-check --ignore-check; do
+        reset "$ONLY_BUILD"
+        run_cfg "$SB" -- 7 --level 3 "$flag" "$long"
+        assert_exit 2 "$RC" "$flag: an oversized name is a usage error"
+        assert_contains "$OUT" "check name is over 1000 characters: 'a" "$flag: the refusal says why"
+    done
+    # The limit itself: 1000 characters is a name, 1001 is not.
+    long="$(command printf '%1000s' '')"
+    long="${long// /x}"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$long"
+    assert_exit 0 "$RC" "a check name of 1000 characters is accepted"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "${long}x"
+    assert_exit 2 "$RC" "a check name of 1001 characters is a usage error"
+    # Required has its own copy of the limit. Naming the check both ways stops the
+    # run right after both names are accepted, instead of waiting for the check.
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --require-check "$long" --ignore-check "$long"
+    assert_exit 2 "$RC" "a name both required and ignored is a usage error"
+    assert_not_contains "$OUT" "over 1000 characters" "a required name of 1000 characters is not too long"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --require-check "${long}x"
+    assert_exit 2 "$RC" "a required name of 1001 characters is a usage error"
+    assert_contains "$OUT" "required check name is over 1000 characters" "and the refusal says why"
     # git stderr quoted by die_config: an ESC there is neutralised as well.
     mk_cfg 'required_checks: Merge gate' || return 0
     gitstub="$SB/gitstub-esc"

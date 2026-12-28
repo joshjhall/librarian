@@ -25,7 +25,12 @@ sequences matches byte-wise and can split a character. The set worth covering:
 zero-width U+200B-200F and U+2060, bidi U+061C, U+202A-202E and U+2066-2069,
 BOM U+FEFF, the C1 controls U+0080-009F (U+009B is a CSI), and the rest of the
 invisible Cf characters, above all the tag block U+E0000-E007F, which carries
-hidden ASCII. `tests/validate-prescan-strip.sh` holds the full list. When deleting,
+hidden ASCII. `tests/validate-prescan-strip.sh` holds the full list. The variation
+selectors (U+FE00-FE0F, U+E0100-E01EF) are category **Mn**, so `isprintable()`
+accepts them and BOTH runtimes need an explicit rule: strip the supplementary ones
+and any run, keep one U+FE00-FE0F after a visible character, which can change how
+an emoji is drawn. U+034F and the fillers draw nothing, so they are not visible:
+alternating with one hides a run. Judge runs after the other characters are gone. When deleting,
 loop until nothing changes: removing one sequence can join its neighbours into
 another.
 

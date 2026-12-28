@@ -267,6 +267,31 @@ test_invisible_cf_chars_in_a_label_name_are_neutralized() {
     assert_contains "$RC_OUT" "$want" "each invisible character is replaced, one for one"
 }
 
+# The variation selectors (#1828). Each U+E0100-E01EF becomes `?`, a run becomes
+# one `?`, and so does a U+FE00-FE0F after nothing visible (here ESC and U+200B,
+# which become `?` themselves). One after a visible character stays, because it can
+# change how the character is drawn.
+test_hidden_variation_selectors_in_a_label_name_are_neutralized() {
+    local box raw="status/a" want="status/a" o c n=0 fe0f
+    box="$(make_sandbox status/in-progress)"
+    fe0f="$(command printf '\357\270\217')"
+    for o in 20{4,5,6}'\'2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7} '207\'2{0,1,2,3,4,5}{0,1,2,3,4,5,6,7}; do
+        # shellcheck disable=SC2059 # the format IS the octal escape
+        command printf -v c "\\363\\240\\$o"
+        raw="${raw}${c}."
+        want="${want}?."
+        n=$((n + 1))
+    done
+    assert_equals "240" "$n" "the fixture holds every supplementary selector"
+    raw="${raw}r${fe0f}${fe0f}s${fe0f}${c}t${c}${fe0f}u"$'\033'"${fe0f}v$(command printf '\342\200\213')${fe0f}w${fe0f}x"
+    want="${want}r?s?t?u??v??w${fe0f}x"
+    stub_gh "$box" ok status/in-progress "$raw"
+
+    run_reconcile "$box"
+    assert_exit 1 "$RC_CODE" "the undeclared label is still reported as drift"
+    assert_contains "$RC_OUT" "$want" "hidden selectors are replaced, and a single visible-effect one is kept"
+}
+
 # The single-byte controls (#1808): every C0 control except NUL (a bash string
 # cannot hold it), TAB, LF and CR, plus DEL. Each is followed by a dot so a
 # survivor or a deletion breaks the run of `?.` pairs. The CR at the end must
