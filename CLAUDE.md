@@ -164,6 +164,12 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   `touch -d` (both rejected while **still exiting 0**), and `date -d` (BSD spells
   it `date -r`). Bound with `bin/bounded-run.sh`, never GNU `timeout`. Mark a
   deliberate exception `# lint-allow-gnu-flag: <reason>`.
+  (6) Every `python3` launch under `plugins/` passes **`-I`**, in the version probe
+  and in the `exec` (#1784). Without it a relative `PYTHONPATH` entry runs the
+  checkout's `sitecustomize.py`. `-I` leaves the script's directory off `sys.path`,
+  so a tool that imports a sibling inserts that directory itself (`_HERE` in
+  `tracks.py`). `tests/lint-python-isolation.sh` enforces it; mark a deliberate
+  exception `# lint-allow-unisolated-python: <reason>`.
   `tests/lint-shell-portability.sh` enforces (2)–(5), and `tests/validate-python-ports.sh`
   pins the bash↔python TSV parity of every port (both run by `tests/run-all.sh`,
   so they gate CI and pre-push). The TSV contract

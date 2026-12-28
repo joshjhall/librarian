@@ -49,8 +49,8 @@ set -euo pipefail
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "${SPLIT_VERIFY_FORCE_BASH:-0}" != "1" ] && [ -f "$_here/split-verify.py" ] &&
     command -v python3 >/dev/null 2>&1 &&
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    exec python3 "$_here/split-verify.py" "$@"
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    exec python3 -I "$_here/split-verify.py" "$@"
 fi
 
 if [ "$#" -lt 2 ]; then

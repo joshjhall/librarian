@@ -115,7 +115,7 @@ wl_python_reducer() {
     [ -f "$1" ] || wl_die_tool "missing $1 — the plugin install is incomplete"
     command -v python3 >/dev/null 2>&1 ||
         wl_die_tool "python3 not found; this waiter parses JSON with Python 3.11+ (macOS: brew install python@3.11)"
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null ||
+    python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null ||
         wl_die_tool "python3 is older than 3.11; refusing to guess at the JSON (macOS: brew install python@3.11)"
 }
 
