@@ -112,7 +112,9 @@ fi
 # Without it the two runtimes diverge on exactly the path the fallback exists to
 # serve (measured: RTLO survived in bash, was stripped in python). The list is
 # NOT all of Cf: python also drops, for example, U+00AD, U+2061-2064 and the tag
-# characters (U+E0000-E007F), and this does not.
+# characters (U+E0000-E007F), and this does not. A byte that is not valid UTF-8,
+# such as a lone \233, is kept here and printed as U+FFFD by python: bytes
+# 0x80-0x9F are also UTF-8 continuation bytes, so deleting them would corrupt text.
 _PRESCAN_BIDI_BYTES="$(command printf '\342\200\213|\342\200\214|\342\200\215|\342\200\216|\342\200\217|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\200\252|\342\200\253|\342\200\254|\342\200\255|\342\200\256|')"
 _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '\342\201\246|\342\201\247|\342\201\250|\342\201\251|\357\273\277')"

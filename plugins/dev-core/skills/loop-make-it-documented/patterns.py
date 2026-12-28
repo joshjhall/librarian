@@ -242,9 +242,12 @@ def _strip_control(text: str) -> str:
     The offending line is caller-supplied and may come from an untrusted diff.
     Raw ESC/BEL echoed to the operator's terminal can move the cursor, hide
     following output, or drive an OSC title-bar sequence, so it is stripped
-    before it is reflected. Mirrors the `tr -d` in the bash fallback.
+    before it is reflected. Only the first 1000 characters are kept, as in the
+    bash fallback, whose strip loop is slow on a long line.
     """
-    return "".join(c for c in text if c == "\t" or (c.isprintable() and c != "\x7f"))
+    return "".join(
+        c for c in text[:1000] if c == "\t" or (c.isprintable() and c != "\x7f")
+    )
 
 
 _DIFF_PREFIXES = ("diff --git ", "--- ", "+++ ", "@@ ")

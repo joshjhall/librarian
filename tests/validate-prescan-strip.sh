@@ -12,7 +12,8 @@
 # from the scripts: dropping an entry from any one copy fails. Scripts are found
 # by the function that does the echo, so a new pre-scan is covered when it lands.
 #
-# The python twin strips by category (isprintable), and must print the same line.
+# The python twin strips by category (isprintable), and must print the same line,
+# cut at the same length.
 # That shows it covers this set. It does NOT show the set is complete: python
 # drops more of category Cf than the list holds, and no case here compares that.
 #
@@ -152,14 +153,34 @@ test_every_bash_site_handles_invalid_and_long_lines() {
         LIST="$big"
         run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
         assert_equals "1" "$RC" "$rel: refuses a diff with a long line"
-        assert_equals "1018" "${#OFFENDING}" "$rel: the echoed line is cut to 1000 characters"
+        assert_equals "  Offending line: diff --git ${long:0:989}" "$OFFENDING" \
+            "$rel: the echoed line is cut to 1000 characters"
     done < <(list_sites)
     LIST="$save"
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
+# GNU tr and sed work on bytes in any locale, so no input shows a missing
+# LC_ALL=C on Linux. Read the source instead: both stages must set it.
+test_every_bash_site_strips_bytewise() {
+    local site rel stages count=0
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        stages="$(command grep -E "command (tr -d '.000-.010|sed .*_PRESCAN_BIDI_BYTES)" "$site" || true)"
+        assert_equals "2" "$(command printf '%s\n' "$stages" | command grep -c 'LC_ALL=C command ' || true)" \
+            "$rel: the tr and the sed stage both set LC_ALL=C"
+        assert_equals "" "$(command printf '%s\n' "$stages" | command grep -v 'LC_ALL=C command ' || true)" \
+            "$rel: no strip stage runs in the caller's locale"
+    done < <(list_sites)
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
+}
+
 test_python_twins_print_the_same_line() {
-    local site rel count=0
+    local site rel save="$LIST" count=0 big="$WORKDIR/long-py.txt" zeros
+    command printf -v zeros '%05000d' 0
+    command printf 'diff --git %s\n' "$zeros" >"$big"
     if ! command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
         skip_test "python3 >= 3.11 unavailable"
         return 0
@@ -171,6 +192,11 @@ test_python_twins_print_the_same_line() {
         rel="${site#"$REPO_ROOT"/plugins/}"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
         assert_equals "$WANT" "$OFFENDING" "${rel%.sh}.py: prints the line the bash half prints"
+        LIST="$big"
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "  Offending line: diff --git ${zeros:0:989}" "$OFFENDING" \
+            "${rel%.sh}.py: cuts a long line where the bash half does"
+        LIST="$save"
     done < <(list_sites)
     assert_true "[ $count -ge $((MIN_EXPECTED - 1)) ]" \
         "ran $count python twins (floor $((MIN_EXPECTED - 1)))"
@@ -180,6 +206,7 @@ run_test test_set_is_complete "The fixture holds the whole set"
 run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
 run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
 run_test test_every_bash_site_handles_invalid_and_long_lines "Every bash pre-scan keeps an invalid byte's line and cuts a long one"
+run_test test_every_bash_site_strips_bytewise "Every bash pre-scan strips in the C locale"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
 
 generate_report
