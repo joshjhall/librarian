@@ -334,7 +334,8 @@ done
 # Nor does a quoted parenthesis, or a quoted argument with a space (#1768). Each form
 # is scanned with --check, then as a real rewrite.
 n=0
-for how in '$(ls a | grep "(x)")' "\$(ls a | grep '(x)')" '$(ls a | grep "(x y)")' '"a b|c"' '"a \\"b | c"' "'a | b'" '"$(ls a | grep "(a|b)")"'; do
+for how in '$(ls a | grep "(x)")' "\$(ls a | grep '(x)')" '$(ls a | grep "(x y)")' '"a b|c"' '"a \\"b | c"' "'a | b'" '"$(ls a | grep "(a|b)")"' \
+    '"a \\"b|c"' 'a\\;b' '> "a b"' '$(ls a 2>err | grep b)'; do
     n=$((n + 1))
     fixture "scope-quoted-argument-$n" ""
     hook taplo '/stage_fixed/d'
@@ -370,6 +371,11 @@ hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t' {staged_files
 fixture scope-escaped-quote-before-a-quoted-separator ""
 hook taplo '/stage_fixed/d'
 hook taplo "s/^      run: .*/      run: taplo fmt -o 'don'\\\\''t a|b' --check {staged_files}/"
+
+# Nor can a redirect sign in a quoted text.
+fixture scope-check-after-a-quoted-redirect-sign "$SCOPE"
+hook taplo '/stage_fixed/d'
+hook taplo "s/^      run: .*/      run: taplo fmt -o \">x\" {staged_files}; ls \"a b\" --check/"
 
 # A --check on the command next to it does not excuse the rewrite, on either side.
 fixture scope-check-after-a-quoted-argument "$SCOPE"
