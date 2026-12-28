@@ -38,3 +38,7 @@ disable = [
 line_length = 120
 code_blocks = false
 tables = false
+
+[per-file-ignores]
+# The conflict markers are the doc's worked example, inside a text fence.
+"plugins/workflow/skills/rebase-imports/SKILL.md" = ["MD092"]

@@ -73,6 +73,7 @@ When `check-ai-config` survived the Step 2 integrity gate, after its
    - **`AGNIX_CONFIG` is already set in the environment** (an operator-controlled
      config): invoke the normalizer with it inherited — agnix uses `--config
      "$AGNIX_CONFIG"`, never the audited tree's own file.
+
    - **`AGNIX_CONFIG` is unset AND `CODEBASE_AUDIT_TRUST_PROJECT_SCRIPTS` is not
      `1`** (exact value `1`; treat any other value, including `true`/`yes`/empty,
      as unset): **do NOT invoke the normalizer for this run** — agnix would
@@ -81,6 +82,7 @@ When `check-ai-config` survived the Step 2 integrity gate, after its
      and fall through to the `patterns.sh`-only result exactly like the
      graceful-degrade path below (the floor stands alone; no agnix contribution
      this run).
+
    - **`AGNIX_CONFIG` is unset but `CODEBASE_AUDIT_TRUST_PROJECT_SCRIPTS=1`** (the
      operator explicitly trusts this repo): invoke the normalizer, but **still
      never let agnix read a config the repo authored**. Write a

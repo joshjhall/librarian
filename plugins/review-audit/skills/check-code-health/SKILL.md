@@ -39,8 +39,10 @@ After the pre-scan, analyze files the pre-scan missed for:
 The pre-scan automatically skips:
 
 - Non-source files (markdown, JSON, YAML, TOML, config, lock files)
+
 - Test files for the `debug-statement` category (debug output in tests is
   expected)
+
 - Files a project declares under `stdout_is_output` in `.claude/pre-review.yml`
   — for a CLI, `print()`/`console.log` **is** the program's output, not a debug
   leftover (#686):
