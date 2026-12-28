@@ -27,7 +27,10 @@ new_36() {
 # plant_post_checkout <sandbox> <body> — install a post-checkout hook.
 plant_post_checkout() {
     command mkdir -p "$1/.git/hooks"
-    command printf '#!/bin/sh\n%s\n' "$2" >"$1/.git/hooks/post-checkout"
+    command cat >"$1/.git/hooks/post-checkout" <<EOS
+#!/bin/sh
+$2
+EOS
     command chmod +x "$1/.git/hooks/post-checkout"
 }
 
@@ -97,8 +100,11 @@ test_worktree_new_lost_race_keeps_the_other_branch() {
     real_git="$(command -v git)"
     command mkdir "$sb/stub"
     # The other run's `git branch` happens first, so this run's own one fails.
-    command printf '#!/bin/sh\n[ "$1 $2" != "branch --" ] || "%s" "$@"\nexec "%s" "$@"\n' \
-        "$real_git" "$real_git" >"$sb/stub/git"
+    command cat >"$sb/stub/git" <<EOS
+#!/bin/sh
+[ "\$1 \$2" != "branch --" ] || "$real_git" "\$@"
+exec "$real_git" "\$@"
+EOS
     command chmod +x "$sb/stub/git"
     new_36 "$sb" .none BASH_ENV= PATH="$sb/stub:$PATH"
     assert_true "[ '$RUN_RC' -ne 0 ]" "losing the race fails the run"
