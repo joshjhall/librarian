@@ -27,8 +27,8 @@
 # would mean escaping characters whose meaning flips between BRE and ERE across
 # GNU and BSD. Same reasoning as harness.sh's extract_contract.
 #
-# Empty output on any failure — no match, no `run:`, an empty body — is handled
-# by load_step_body below, which is the only caller.
+# Empty output on any failure — no match, no `run:`, an empty body — so a caller
+# must treat it as an error, as load_step_body below does.
 extract_step_body() {
     command awk -v want="- name: $2" '
         # Locate the step. index()==1 after stripping leading blanks makes this
@@ -113,19 +113,38 @@ job_names() {
     ' "$1"
 }
 
-# job_block <file> <job> — the job's lines, without comment-only and blank lines
-# (a comment above the NEXT job would otherwise count as this job's).
-job_block() {
+# job_lines <file> <job> — the job's lines exactly as written. A comment above the
+# NEXT job counts as this job's, so compare with job_block and use this only for
+# text that will be run.
+job_lines() {
     command awk -v want="$2" '
-        /^[[:space:]]*(#.*)?$/ { next }
         /^jobs:/ { on = 1; next }
-        /^[^[:space:]]/ { on = 0; injob = 0 }
-        on && /^  [^[:space:]]/ {
+        /^[^[:space:]#]/ { on = 0; injob = 0 }
+        on && /^  [^[:space:]#]/ {
             key = $0; sub(/^  /, "", key); sub(/:.*$/, "", key)
             injob = (key == want)
         }
         on && injob { print }
     ' "$1"
+}
+
+# drop_comments — stdin without comment-only and blank lines.
+drop_comments() {
+    command awk '!/^[[:space:]]*(#.*)?$/'
+}
+
+# job_block <file> <job> — job_lines without comment-only and blank lines.
+job_block() {
+    job_lines "$1" "$2" | drop_comments
+}
+
+# trigger_block <file> — the workflow's `on:` block, without comments.
+trigger_block() {
+    command awk '
+        /^on:/ { on = 1; print; next }
+        /^[^[:space:]#]/ { on = 0 }
+        on { print }
+    ' "$1" | drop_comments
 }
 
 # job_key <file> <job> <key> — the value of a job-level key (column 4), or
@@ -140,6 +159,13 @@ job_key() {
         }'
 }
 
+# job_key_block <file> <job> <key> — a job-level key with everything nested in it.
+job_key_block() {
+    job_block "$1" "$2" | command awk -v want="    $3:" '
+        /^    [^[:space:]]/ { on = (index($0, want) == 1) }
+        on { print }'
+}
+
 # job_steps <file> <job> — the job's step names in order. A step with no `name:`
 # prints as `(unnamed)`, so a caller comparing steps cannot miss it.
 job_steps() {
@@ -148,12 +174,19 @@ job_steps() {
         /^      - / { print "(unnamed)" }'
 }
 
-# step_block <file> <job> <step-name> — the whole step (name, uses, with, env,
-# run), without comment-only and blank lines. The name must match exactly.
-step_block() {
-    job_block "$1" "$2" | command awk -v want="      - name: $3" '
+# step_lines <file> <job> <step-name> — the whole step (name, uses, with, env, run)
+# exactly as written. A comment inside a `run:` body is part of the script: one in
+# the middle of a `\` continuation ends the command. The name must match exactly.
+step_lines() {
+    job_lines "$1" "$2" | command awk -v want="      - name: $3" '
         /^      - / { on = ($0 == want) }
         on { print }'
+}
+
+# step_block <file> <job> <step-name> — step_lines without comment-only and blank
+# lines, for comparing two steps.
+step_block() {
+    step_lines "$1" "$2" "$3" | drop_comments
 }
 
 # step_key <file> <job> <step-name> <key> — the value of a step-level key

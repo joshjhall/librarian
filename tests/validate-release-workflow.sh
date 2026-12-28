@@ -70,6 +70,14 @@ BUILD_STEP="Build and sign release tarball"
 CREATE_STEP="Create release"
 PUSH_ONLY="github.event_name == 'push'"
 
+# The whole `on:` block. PUSH_ONLY means "a pushed tag" only while push has no
+# trigger but this tag filter: adding `branches:` would publish from a branch.
+TRIGGERS='on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:'
+
 # ci.yml setup steps release.yml may lack. agnix is best-effort in CI (ADR 0001):
 # its gate may skip there too, so a release without it loses nothing CI guarantees.
 EXEMPT_STEPS="Restore cached agnix binary
@@ -81,6 +89,9 @@ Install agnix (pinned)"
 # prediction: raise it only when a slower PASSING leg is measured.
 SLOWEST_LEG_SECONDS=787
 CAP_MARGIN_PCT=25
+
+NL='
+'
 
 # --- The checks ---------------------------------------------------------------
 
@@ -186,6 +197,8 @@ check_caps() {
 # check_publish_wiring <release.yml> — what the executed bodies cannot show.
 check_publish_wiring() {
     local wf="$1" job
+    [ "$(trigger_block "$wf")" = "$TRIGGERS" ] ||
+        echo "the triggers are not exactly a vX.Y.Z tag push and workflow_dispatch"
     [ "$(job_key "$wf" publish needs)" = "validate" ] || echo "publish does not need validate"
     # Exact, because a status function such as always() drops the implicit
     # success() and would publish after a failed validate.
@@ -195,13 +208,17 @@ check_publish_wiring() {
     [ "$(step_key "$wf" publish "$BUILD_STEP" id)" = "sign" ] || echo "the build step's id is not 'sign'"
     has_line "$(step_block "$wf" publish "$CREATE_STEP")" "$TARBALL_ENV" ||
         echo "the create step does not take TARBALL from the build step"
+    # run_body runs a body whatever its step's if: says.
+    [ -z "$(job_block "$wf" publish | command grep -E '^      [- ] if:' || true)" ] ||
+        echo "a publish step has an if:"
     has_line "$(job_block "$wf" publish)" "      id-token: write" || echo "publish cannot mint an OIDC token"
     has_line "$(job_block "$wf" publish)" "      contents: write" || echo "publish cannot create a release"
     for job in $(job_names "$wf"); do
         [ "$job" != publish ] || continue
-        case "$(job_block "$wf" "$job")" in
-            *": write"*) echo "$job has a write permission" ;;
-        esac
+        # Exact: a job with no block of its own inherits the workflow's or the
+        # repository's default, which can be write.
+        [ "$(job_key_block "$wf" "$job" permissions)" = "    permissions:${NL}      contents: read" ] ||
+            echo "$job's permissions are not exactly contents: read"
     done
 }
 
@@ -262,7 +279,7 @@ STUB
 run_body() {
     local wf="$1" job="$2" step="$3" body
     shift 3
-    step_block "$wf" "$job" "$step" >"$SB/step.yml"
+    step_lines "$wf" "$job" "$step" >"$SB/step.yml"
     body="$(extract_step_body "$SB/step.yml" "$step")"
     if [ -z "$body" ]; then
         RC=99 OUT="no run: body for '$step'"
@@ -324,27 +341,24 @@ check_publish_run() {
 
 # --- Broken copies ------------------------------------------------------------
 
-# broken <old> <new> — a copy of release.yml with the first <old> replaced. Sets
-# BROKEN, and fails the case when release.yml no longer contains <old>: an unchanged
+# broken <old> <new> [<file>] — a copy of <file> (default release.yml) with the
+# first <old> replaced. Sets BROKEN, and fails the case when <file> lacks <old>: an unchanged
 # copy would test nothing. Prefix and suffix are cut by hand because
 # ${v/old/new} treats quotes and `&` in <new> differently across bash versions.
 broken() {
-    local src
-    src="$(command cat "$REL_YML")"
+    local src file="${3:-$REL_YML}"
+    src="$(command cat "$file")"
     BROKEN="$WORKDIR/broken.yml"
     case "$src" in
         *"$1"*) ;;
         *)
-            assert_equals "present" "absent" "release.yml contains the text this case edits: $1"
+            assert_equals "present" "absent" "$(command basename "$file") contains the text this case edits: $1"
             command printf '%s\n' "$src" >"$BROKEN"
             return 0
             ;;
     esac
     command printf '%s\n' "${src%%"$1"*}$2${src#*"$1"}" >"$BROKEN"
 }
-
-NL='
-'
 
 # --- Cases --------------------------------------------------------------------
 
@@ -366,6 +380,13 @@ test_suite_call_negatives() {
 
     broken "      - name: $SUITE_STEP$NL" "      - name: $SUITE_STEP$NL        continue-on-error: true$NL"
     assert_contains "$(check_suite_call "$BROKEN")" "continue-on-error" "a suite step that may fail is reported"
+
+    broken "$NL  validate:$NL" "$NL  validate:$NL    if: false$NL"
+    assert_equals "the validate job has an if:" "$(check_suite_call "$BROKEN")" "a conditional validate job is reported"
+
+    broken "      - name: $SUITE_STEP$NL" "      - name: Something else$NL"
+    assert_equals "validate has no '$SUITE_STEP' step running the shard" "$(check_suite_call "$BROKEN")" \
+        "a renamed suite step is reported"
 }
 
 test_toolchain() {
@@ -404,6 +425,30 @@ test_toolchain_negatives() {
     assert_equals "missing before the suite: Install uv" "$out" "an install after the suite is reported"
 }
 
+# ci.yml is the reference, so a ci.yml that yields nothing to compare must not pass.
+test_toolchain_reference_negatives() {
+    local gates="$NL  quality-gates:$NL" broken_ci="$WORKDIR/broken-ci.yml"
+
+    broken "      - name: Resolve uv pin$NL" "      - run: 'true'$NL      - name: Resolve uv pin$NL" "$CI_YML"
+    assert_equals "ci.yml has an unnamed setup step, which cannot be compared" \
+        "$(check_toolchain "$BROKEN" "$REL_YML")" "an unnamed ci.yml step is reported"
+
+    broken "$gates" "$NL  other-gates:$NL" "$CI_YML"
+    assert_equals "ci.yml's quality-gates job has no '$SUITE_STEP' step" \
+        "$(check_toolchain "$BROKEN" "$REL_YML")" "a ci.yml without the job is reported"
+
+    command awk -v job="  quality-gates:" -v step="      - name: $SUITE_STEP" '
+        { print }
+        $0 == job { injob = 1 }
+        injob && $0 == "    steps:" { print step; injob = 0 }' "$CI_YML" >"$broken_ci"
+    assert_equals "ci.yml yielded no setup steps to compare" \
+        "$(check_toolchain "$broken_ci" "$REL_YML")" "a ci.yml with no setup steps is reported"
+
+    command grep -v 'LIBRARIAN_[A-Z_]*_REQUIRED:' "$CI_YML" >"$broken_ci"
+    assert_equals "ci.yml's suite step sets no LIBRARIAN_*_REQUIRED flag" \
+        "$(check_toolchain "$broken_ci" "$REL_YML")" "a ci.yml with no REQUIRED flag is reported"
+}
+
 test_caps() {
     assert_equals "" "$(check_caps "$CI_YML" "$REL_YML")" "every job is capped, and the suite caps are reachable"
 }
@@ -418,6 +463,9 @@ test_caps_negatives() {
     broken "    timeout-minutes: 10$NL" ""
     assert_equals "broken.yml: publish has no whole-number timeout-minutes" "$(check_caps "$CI_YML" "$BROKEN")" \
         "a job without a cap is reported"
+
+    broken "${NL}jobs:$NL" "${NL}job:$NL"
+    assert_equals "broken.yml: no jobs found" "$(check_caps "$CI_YML" "$BROKEN")" "a file with no readable job is reported"
 }
 
 test_publish_wiring() {
@@ -448,9 +496,29 @@ test_publish_wiring_negatives() {
     broken "      id-token: write$NL" ""
     assert_contains "$(check_publish_wiring "$BROKEN")" "OIDC" "a lost id-token permission is reported"
 
+    broken "      contents: write$NL" ""
+    assert_equals "publish cannot create a release" "$(check_publish_wiring "$BROKEN")" "a lost contents permission is reported"
+
+    # The job that runs the tree's own code must not hold a write token.
+    local perms="validate's permissions are not exactly contents: read"
     broken "      contents: read$NL" "      contents: write$NL"
-    assert_equals "validate has a write permission" "$(check_publish_wiring "$BROKEN")" \
-        "a write token in the job that runs the tree's own code is reported"
+    assert_equals "$perms" "$(check_publish_wiring "$BROKEN")" "a write token in validate is reported"
+
+    broken "    permissions:$NL      contents: read$NL" ""
+    assert_equals "$perms" "$(check_publish_wiring "$BROKEN")" "a validate job on the default token is reported"
+
+    local step
+    for step in "$BUILD_STEP" "$CREATE_STEP"; do
+        broken "      - name: $step$NL" "      - name: $step$NL        if: false$NL"
+        assert_equals "a publish step has an if:" "$(check_publish_wiring "$BROKEN")" "a conditional step is reported: $step"
+    done
+
+    local triggers="the triggers are not exactly a vX.Y.Z tag push and workflow_dispatch"
+    broken "$NL  push:$NL" "$NL  push:$NL    branches: [main]$NL"
+    assert_equals "$triggers" "$(check_publish_wiring "$BROKEN")" "a branch push that would publish is reported"
+
+    broken "$NL  workflow_dispatch:$NL" "$NL"
+    assert_equals "$triggers" "$(check_publish_wiring "$BROKEN")" "a lost dry-run trigger is reported"
 }
 
 test_publish_run() {
@@ -479,6 +547,11 @@ test_publish_run_negatives() {
 
     broken "      - name: $CREATE_STEP$NL" "      - name: Publish it$NL"
     assert_contains "$(check_publish_run "$BROKEN")" "no run: body for 'Create release'" "a renamed step is reported, not skipped"
+
+    # A comment inside a continuation ends the command, so --bundle never reaches
+    # cosign. Only a body run exactly as written shows it.
+    broken 'cosign sign-blob --yes "$tarball" \'"$NL" 'cosign sign-blob --yes "$tarball" \'"$NL            # a comment$NL"
+    assert_contains "$(check_publish_run "$BROKEN")" "the build step failed" "a comment inside a continuation is reported"
 }
 
 test_failed_signing_stops_the_release() {
@@ -502,6 +575,7 @@ run_test test_suite_call "AC1: release.yml runs the suite the way ci.yml does"
 run_test test_suite_call_negatives "AC2: a serial, missing, conditional or non-fatal suite call is reported"
 run_test test_toolchain "release.yml's validate job has ci.yml's setup steps and REQUIRED flags"
 run_test test_toolchain_negatives "a missing, drifted or late setup step, or a dropped flag, is reported"
+run_test test_toolchain_reference_negatives "a ci.yml that gives nothing to compare is reported"
 run_test test_caps "AC3: every job is capped and the suite caps clear the slowest leg"
 run_test test_caps_negatives "AC3: an unreachable or absent cap is reported"
 run_test test_publish_wiring "AC4: publish needs validate and runs only for a tag push"
