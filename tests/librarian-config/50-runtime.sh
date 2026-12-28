@@ -39,6 +39,9 @@ test_usage() {
         load "$rt" get $'a\342\200\213\342\200\256b'
         assert_exit 2 "$RC" "$rt: a key with invisible characters"
         assert_contains "$ERR" "no such key: a??b" "$rt: the invisible characters are not echoed"
+        # A selector after a letter stays. A run, U+E0100 and one after U+200B do not.
+        load "$rt" get $'a\357\270\217b\357\270\217\357\270\200c\363\240\204\200d\342\200\213\357\270\217'
+        assert_contains "$ERR" $'no such key: a\357\270\217b??c?d??' "$rt: hidden variation selectors are not echoed"
     done
 }
 
@@ -136,7 +139,7 @@ test_cdpath() {
     local force
     fresh
     command mkdir "$R/tool" "$R/decoy" "$R/decoy/tool"
-    command cp "$LOADER" "$SCRIPTS/librarian-config.py" "$REGISTRY" "$R/tool/"
+    command cp "$LOADER" "$SCRIPTS/librarian-config.py" "$SCRIPTS/hidden_text.py" "$REGISTRY" "$R/tool/"
     for force in 1 0; do
         RC=0
         OUT="$(cd "$R" && command env -i "PATH=$PATH" "HOME=$H" "PATTERNS_FORCE_BASH=$force" \
@@ -169,7 +172,7 @@ test_broken_registry() {
     local LOADER="$WORK/broken/librarian-config.sh" row='a.b\tstring\tboth\tE'
     fresh
     command mkdir "$WORK/broken"
-    command cp "$SCRIPTS/librarian-config.sh" "$SCRIPTS/librarian-config.py" "$WORK/broken/"
+    command cp "$SCRIPTS/librarian-config.sh" "$SCRIPTS/librarian-config.py" "$SCRIPTS/hidden_text.py" "$WORK/broken/"
     refuses "missing registry" "cannot read the key registry"
     registry_refused "empty" ''
     registry_refused "only a comment" '# x\n'

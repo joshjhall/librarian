@@ -410,6 +410,41 @@ probe_strip "strips U+FE0F at the start and after a space" '\357\270\217a \357\2
 probe_strip "strips U+FE0F after a character that draws nothing" 'a\315\217\357\270\217\315\217\357\270\200b' 'a\315\217\315\217b'
 probe_strip "strips a C1 control formed by deleting a run" 'a\302\357\270\217\357\270\217\233b' 'ab'
 
+# --- librarian-config's error text (#1836) -------------------------------------
+#
+# `printable` applies the selector rule with a sed program of its own. Run the
+# shipped function. If this sed rejects it, the quoted text is lost from the error.
+
+hdr "librarian-config's printable under this host's sed"
+
+_LC_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/workflow/scripts/librarian-config.sh"
+# From the character sets to the end of `printable`.
+_LC_CODE="$(command sed -n -e '/^C1=/,/^die_config()/p' "$_LC_SRC" | command sed -e '$d')"
+
+# probe_printable <label> <octal text> <octal expected>
+probe_printable() {
+    local got want v=UNSUPPORTED
+    # shellcheck disable=SC2059 # the format IS the octal escape
+    want="$(command printf "$3")"
+    # shellcheck disable=SC2059 # as above
+    got="$(
+        export LC_ALL=C
+        eval "$_LC_CODE"
+        printable "$(command printf "$2")"
+    )" || v=ERROR
+    [ "$got" != "$want" ] || v=SUPPORTED
+    require "$1" "$v"
+}
+
+probe_printable "keeps U+FE0F after a letter and after U+2603" \
+    'a\357\270\217 \342\230\203\357\270\217' 'a\357\270\217 \342\230\203\357\270\217'
+probe_printable "replaces each selector of a run" 'a\357\270\217\357\270\200\357\270\217b' 'a???b'
+probe_printable "replaces U+E0100 and U+E01EF, keeps U+E01F0" \
+    'a\363\240\204\200b\363\240\207\257c\363\240\207\260' 'a?b?c\363\240\207\260'
+probe_printable "replaces U+FE0F at the start and after a space" '\357\270\217a \357\270\217b' '?a ?b'
+probe_printable "replaces U+FE0F after a hidden or blank character" \
+    'a\342\200\213\357\270\217\315\217\357\270\217b' 'a??\315\217?b'
+
 # --- verdict -----------------------------------------------------------------
 
 hdr "Verdict"

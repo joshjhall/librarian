@@ -419,3 +419,31 @@ def test_main_reports_on_stderr_and_exits(host, monkeypatch, capfdbinary):
     assert out == b"3\n"
     assert b"GOLEM_LEVEL: must be an integer from 1 to 4" in err
     assert b"Usage: librarian-config" in err
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a\ufe0fb", "a\ufe0fb"),  # one after a visible character stays
+        ("a\ufe0f\ufe00b", "a??b"),
+        ("a\U000e0100b\U000e01efc", "a?b?c"),
+        ("\ufe0fa\u200b\ufe0f", "?a??"),
+    ],
+)
+def test_printable_replaces_hidden_selectors(text, expected):
+    assert lc.printable(text) == expected
+
+
+def test_main_replaces_hidden_selectors_in_a_path(tmp_path, monkeypatch, capfdbinary):
+    # U+3000 is unprintable to python, but the bash twin keeps it, so this does too.
+    repo = tmp_path / "a\ufe0fb\ufe0f\ufe0f\u3000c"
+    (repo / ".git").mkdir(parents=True)
+    (repo / lc.FILE_NAME).write_text("x", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(lc.sys, "argv", ["librarian-config", "list"])
+    assert lc.main() == 4
+    lc.sys.stderr.flush()
+    err = capfdbinary.readouterr()[1].decode()
+    assert "/a\ufe0fb??\u3000c/librarian.toml: malformed" in err

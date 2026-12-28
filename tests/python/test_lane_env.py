@@ -105,3 +105,16 @@ def test_a_script_does_not_inherit_what_lane_sh_passed(tmp_path, monkeypatch):
 def test_one_line_cannot_reach_the_terminal():
     assert le.one_line("a\n b\x1b[2J\u202ec é") == r"a b\x1b[2J\u202ec é"
     assert le.one_line("abc", 2) == "ab"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a\ufe0fb", "a\ufe0fb"),  # one after a visible character stays
+        ("a\ufe0f\ufe00b", r"a\ufe0f\ufe00b"),
+        ("a\U000e0100b\U000e01efc", r"a\U000e0100b\U000e01efc"),
+        ("a\n\ufe0f\x1b", r"a \ufe0f\x1b"),
+    ],
+)
+def test_one_line_escapes_hidden_selectors(text, expected):
+    assert le.one_line(text) == expected

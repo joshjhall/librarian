@@ -73,18 +73,52 @@ HIDDEN=(
     $'\363\240[\200\201]['"$CONT"']'                      # U+E0000-E007F
 )
 
-# printable TEXT — prints TEXT, for an error message, with each character in HIDDEN
-# as `?`: they could drive the terminal, fake a line or hide text. Another user can
-# choose the paths and keys that a message quotes.
-printable() {
-    local msg="$1" pat
-    for pat in "${HIDDEN[@]}"; do
-        msg="${msg//$pat/?}"
+# any_of BYTES — sets ANY to an extended regex for one of them. An alternation,
+# because BSD sed may reject raw high bytes in a bracket.
+any_of() {
+    local i=1
+    ANY="${1:0:1}"
+    while [ "$i" -lt "${#1}" ]; do
+        ANY="$ANY|${1:i:1}"
+        i=$((i + 1))
     done
+    ANY="($ANY)"
+}
+
+# Regexes for the rule on variation selectors that hidden_text.py explains:
+# U+FE00-FE0F, U+E0100-E01EF, and what is not visible, so that a selector after it is
+# hidden. \002 marks a character already replaced.
+any_of "${C1:0:16}"
+VS=$'\357\270'"$ANY"
+any_of "$CONT"
+VS_EXT=$'\363\240((\204|\205|\206)'"$ANY"
+any_of "${CONT:0:48}"
+VS_EXT="$VS_EXT|"$'\207'"$ANY)"
+any_of "${C1:0:11}"$'\257'
+BLANK=$'^|\002| |\302\240|\341\232\200|\342\200'"$ANY"$'|\342\201\237|\343\200\200'
+BLANK="$BLANK"$'|\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)'
+BLANK="$BLANK"$'|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231'
+
+# printable TEXT — prints TEXT, for an error message, with `?` for each character in
+# HIDDEN and each hidden variation selector: they could drive the terminal, fake a
+# line or hide text. Another user can choose the paths and keys that a message quotes.
+printable() {
+    local msg="$1" pat shown ascii_only=0 m=$'\002' s=$'\003'
+    # [[:cntrl:]] comes first in HIDDEN, so none of the text's own $m or $s is left.
+    for pat in "${HIDDEN[@]}"; do
+        msg="${msg//$pat/$m}"
+    done
+    # $s marks a selector of a run, or one from U+E0100 up. A pair is marked whole,
+    # then each selector beside a mark. If sed fails, no high byte is shown.
+    shown="$(command printf '%s' "$msg" | command sed -E -e "s/$VS_EXT/$s/g" \
+        -e ':a' -e "s/$VS($VS|$s)/$s$s/g" -e "s/$s$VS/$s$s/g" -e 'ta' \
+        -e "s/($BLANK)$VS/\\1$s/g")" && msg="$shown" || ascii_only=1
+    msg="${msg//[$m$s]/?}"
     # A lone byte 80-9F is also a control character to an 8-bit terminal, so text
     # that is not UTF-8 loses every high byte. F4-FF count as invalid because
     # glibc's iconv passes code points above U+10FFFF.
-    if [ -n "$(command printf '%s' "$msg" | command tr -d '\000-\363')" ] ||
+    if [ "$ascii_only" -eq 1 ] ||
+        [ -n "$(command printf '%s' "$msg" | command tr -d '\000-\363')" ] ||
         ! command printf '%s' "$msg" | command iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
         msg="$(command printf '%s' "$msg" | command tr '\200-\377' '[?*]')"
     fi

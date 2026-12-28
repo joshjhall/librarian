@@ -17,6 +17,8 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from hidden_text import replace_hidden
+
 SCRIPTS = Path(__file__).resolve().parent
 CALL_TIMEOUT = 120
 # The exit code of a call that never ran, or never finished.
@@ -34,12 +36,12 @@ class LaneError(Exception):
 
 
 def one_line(text: str, limit: int = 300) -> str:
-    """``text`` on one line, with every unprintable character escaped.
+    """``text`` on one line, with what hidden_text.py replaces escaped.
 
     Error text can quote a branch, a title or a hook, so it can hold anything.
     """
     flat = " ".join(text.split())
-    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in flat)[:limit]
+    return replace_hidden(flat, lambda c: ascii(c)[1:-1])[:limit]
 
 
 @dataclass(frozen=True)

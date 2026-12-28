@@ -28,6 +28,13 @@ if sys.version_info < (3, 11):  # noqa: UP036  # run by hand on an older python3
 
 import tomllib
 
+# Run with `python3 -I`, which leaves this file's directory off sys.path.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from hidden_text import replace_hidden  # noqa: E402
+
 SCHEMA_VERSION = 1
 FILE_NAME = "librarian.toml"
 TRUST_KEY = "repo.trusted_roots"
@@ -78,15 +85,16 @@ def load_registry(path: Path = REGISTRY) -> dict[str, Key]:
 
 
 def printable(text: str) -> str:
-    """Replace control characters, so a hostile key name cannot drive the terminal."""
-    return "".join(c if c.isprintable() else "?" for c in text)
+    """Replace what a hostile key name could drive the terminal with, or hide."""
+    return replace_hidden(text, lambda _: "?")
 
 
 # C0, DEL, C1, the Unicode line separators and every invisible character of category
 # Cf: what can drive a terminal, or make a value differ from what a reader sees. No
 # value here needs one, so it is refused, not stripped. Left out: Cf characters that
 # draw or arrange visible text (Arabic number signs, hieroglyph joiners), and the
-# variation selectors, which are not Cf. HIDDEN in librarian-config.sh is the same set.
+# variation selectors, which are not Cf (error text replaces the hidden ones, see
+# hidden_text.py). HIDDEN in librarian-config.sh is the same set.
 CONTROL_RE = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e"
     r"\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb"
@@ -385,7 +393,7 @@ def main() -> int:
         code, out, err = 2, "", f"{exc}\n{USAGE}"
     except ConfigError as exc:
         # Another user can choose the paths in a message.
-        code, out, err = 4, "", CONTROL_RE.sub("?", str(exc))
+        code, out, err = 4, "", replace_hidden(str(exc), lambda _: "?", has_control)
     else:
         err = ""
     if err:
