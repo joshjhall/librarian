@@ -35,11 +35,34 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("tail -40 .claude/tmp/run.log", "captured-output"),
         ("cat /p/tool-results/abc.txt", "captured-output"),
         ("grep FAIL .claude/tmp/run.log", "captured-output"),
+        ("cat src/tasks/models.py", "file-reads"),
+        ("tail -n 5 /tmp/claude-1/s/tasks/ab.output", "captured-output"),
+        # One letter is a value flag for one command and a switch for another.
+        ("cat -A skills/a/SKILL.md", "skill-docs"),
+        ("tail -f run.log", "captured-output"),
+        ("cut -d : -f 1 src/a.py", "file-reads"),
+        ("cut -d : -f 1", "other"),
+        ("jq --arg n v .x src/a.json", "file-reads"),
+        ("jq -f prog.jq src/a.json", "file-reads"),
+        ("grep -e FAIL run.log", "captured-output"),
+        # Naming a log is not reading it.
+        ("find . -name '*.log'", "search"),
+        ("ls run.log", "search"),
         # A pipeline is what its source printed.
         ("git diff | head -50", "git-diff"),
         ("git log --oneline | grep fix | sed 's/a/b/'", "other"),
         ("gh pr view 3 --json body | jq .body", "gh"),
-        ("git -C /w show HEAD:a.py", "git-diff"),
+        ("git diff | tee d.txt", "git-diff"),
+        # A diff, whatever comes before the subcommand; a file at a revision is not.
+        ("git -C /w -c core.pager=cat diff", "git-diff"),
+        ("git show HEAD", "git-diff"),
+        ("git log -p -3", "git-diff"),
+        ("git log -L1,9:a.py", "git-diff"),
+        ("git -C /w show HEAD:a.py", "file-reads"),
+        ("git show origin/main:plugins/w/skills/x/a.md", "skill-docs"),
+        ("git show --stat=80 HEAD", "other"),
+        ("git", "other"),
+        ("glab mr view 3", "gh"),
         ("git diff --stat origin/main", "other"),
         # Tests and scans, through their wrappers.
         ("timeout 580 bash tests/validate-x.sh", "tests-and-lint"),
@@ -47,6 +70,9 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("uv run --no-project python -m pytest -q", "tests-and-lint"),
         ("python3 -m pytest", "tests-and-lint"),
         ("tests/run-all.sh", "tests-and-lint"),
+        ("env -u FOO -uBAR X=1 tests/run-all.sh", "tests-and-lint"),
+        ("sudo -u me ruff check .", "tests-and-lint"),
+        (". bin/bounded-run.sh; bounded_run 600 tests/run-all.sh", "tests-and-lint"),
         ("ruff check .", "tests-and-lint"),
         ("bash /opt/p/skills/ship-issue/pre-review-gates.sh f n", "scans"),
         ("plugins/p/skills/check-x/patterns.sh f", "scans"),
@@ -59,6 +85,12 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("rg foo", "search"),
         ("ls -la", "search"),
         ("cat a.txt | grep foo", "file-reads"),
+        # xargs hides which files its command read, not that it read some.
+        ("find . -name '*.md' | xargs cat", "file-reads"),
+        ("git ls-files | xargs -n 1 grep foo", "search"),
+        ("git ls-files | xargs -I{} rm {}", "other"),
+        ("git ls-files | xargs ruff check", "tests-and-lint"),
+        ("git diff | xargs", "git-diff"),
         # Redirected output never reached the window.
         ("tests/run-all.sh > run.log 2>&1; echo $?", "other"),
         ("tests/run-all.sh > run.log 2>&1; tail -5 run.log", "captured-output"),
@@ -78,6 +110,14 @@ def test_classify_shape(command, shape):
     assert shp.classify_shape(command) == shape
 
 
+def test_a_self_doubling_variable_stays_small():
+    # Uncapped, 40 doublings of 8 characters would need terabytes.
+    doubling = "a=xxxxxxxx\n" + "a=$a$a\n" * 40
+    assert shp.classify_shape(doubling + "cat skills/x/a.md") == "skill-docs"
+    looped = "for a in xxxxxxxx; do :; done\n" + "for a in $a$a; do :; done\n" * 40
+    assert shp.classify_shape(looped + "cat skills/x/a.md") == "skill-docs"
+
+
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
@@ -86,6 +126,14 @@ def test_classify_shape(command, shape):
         ("cat <<'E'\ngh pr create\nE", False),
         ("echo 'gh pr create'", False),
         ("gh pr view", False),
+        ("glab mr create --fill", True),
+        ("glab pr create", False),
+        ("gh -R o/r pr create --fill", True),
+        ("gh pr -R o/r new", True),
+        ("env -u GH_TOKEN gh pr create", True),
+        ("gh pr create --help", False),
+        ("gh pr create --dry-run", False),
+        ("gh", False),
     ],
 )
 def test_opens_pr(command, expected):
@@ -178,6 +226,7 @@ def test_a_window_selects_whole_worktrees_by_pr_time(tmp_path, report):
     row = report(window(since=24))[MODEL, "git-diff"]
     assert row["result_tokens"] == "1000"
     assert row["window_start"] == "2026-08-24T00:00:00+00:00"
+    assert report(window(until=25))[MODEL, "git-diff"]["result_tokens"] == "1000"
 
 
 @pytest.mark.parametrize(
@@ -186,6 +235,8 @@ def test_a_window_selects_whole_worktrees_by_pr_time(tmp_path, report):
         (call("a", "ls", 40, 1), WORKTREE, window()),  # never opened a PR
         (call("a", "ls", 40, 1) + pr(2), "-w-repo", window()),  # not a worktree
         (call("a", "ls", 40, 1) + pr(2), WORKTREE, window(since=24)),
+        # --until is exclusive.
+        (call("a", "ls", 40, 1) + pr(0, day=24), WORKTREE, window(until=24)),
     ],
 )
 def test_nothing_to_report_exits_3(records, project, win, tmp_path, capsys):

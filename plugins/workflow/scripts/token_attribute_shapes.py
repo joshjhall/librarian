@@ -5,8 +5,9 @@ counting only the work before the pull request is opened, which is when a golem'
 context window fills up (#1080).
 
 Scope: one worktree per project directory named `...issue-<N>`, and only if a
-session there ran `gh pr create`. Everything before the first such call counts,
-over all the worktree's sessions, since a handoff splits one issue across several.
+session there ran `gh pr create` or `glab mr create`. Everything before the first
+such call counts, over all the worktree's sessions, since a handoff splits one issue
+across several.
 
 --since/--until select whole WORKTREES, by when they opened their PR. The other
 reports select turns, but half a worktree would lower its per-worktree figure and
@@ -35,6 +36,7 @@ from bash_segments import split_commands
 from token_attribute_engine import (
     CHARS_PER_TOKEN,
     SHELL_PREFIXES,
+    VALUE_FLAGS,
     Window,
     _model_of,
     _text_of,
@@ -76,25 +78,48 @@ _READERS = frozenset(
 # Their first operand is a program or a pattern, not a file.
 _SCRIPT_FIRST = frozenset("sed awk jq tr grep egrep fgrep rg ag".split())
 _SEARCHERS = frozenset("grep egrep fgrep rg ag find fd ls tree wc du".split())
-# The rest of the pipeline's plumbing: it reprints what another command wrote.
-_FILTERS = frozenset("tee xargs".split())
 _INTERPRETERS = frozenset("bash sh zsh python python3 node".split())
-_READER_VALUE_FLAGS = frozenset(
-    "-n -c -e -f -A -B -C -m -d -k -F -v --arg --argjson --include --exclude".split()
-)
-# For these commands the flag is a bare switch, so it consumes nothing.
-_BARE_SWITCHES = {
-    "sed": frozenset("-n".split()),
-    "cat": frozenset("-n -e -v".split()),
-    "grep": frozenset("-n -c -v -F".split()),
-    "egrep": frozenset("-n -c -v".split()),
-    "fgrep": frozenset("-n -c -v".split()),
-    "rg": frozenset("-n -c -v -F".split()),
-    "sort": frozenset("-n -c -f -d".split()),
-    "uniq": frozenset("-c -d".split()),
-    "jq": frozenset("-n -c -e".split()),
-    "tr": frozenset("-d -c".split()),
+_GREPS = frozenset("grep egrep fgrep rg ag".split())
+_GREP_VALUES = frozenset("-e -f -A -B -C -m --include --exclude --exclude-dir".split())
+# The flags that take the next word as their value, per command. The same letter
+# is a bare switch elsewhere: `tail -f FILE` and `cat -A FILE` name a file.
+_READER_VALUES = {
+    "head": frozenset("-n -c --lines --bytes".split()),
+    "tail": frozenset("-n -c -s --lines --bytes --pid".split()),
+    "sed": frozenset("-e -f -l --expression --file".split()),
+    "awk": frozenset("-f -v -F --file --assign --field-separator".split()),
+    "jq": frozenset(
+        "-f -L --from-file --indent --arg --argjson --slurpfile --rawfile".split()
+    ),
+    "sort": frozenset("-k -t -o -S -T".split()),
+    "uniq": frozenset("-f -s -w".split()),
+    "cut": frozenset("-d -f -c -b".split()),
+    "nl": frozenset("-b -d -f -h -i -l -n -s -v -w".split()),
+    "column": frozenset("-c -s -o -N".split()),
+    "bat": frozenset("-l -r -H --language --line-range --style --theme".split()),
+    "grep": _GREP_VALUES | {"-d", "-D"},
+    "egrep": _GREP_VALUES,
+    "fgrep": _GREP_VALUES,
+    "rg": _GREP_VALUES | {"-g", "-t", "-T", "-M", "-j", "-d", "--glob", "--type"},
+    "ag": frozenset("-A -B -C -m -G".split()),
 }
+_TWO_VALUES = frozenset("--arg --argjson --slurpfile --rawfile".split())
+_SCRIPT_FLAGS = frozenset("-e -f --expression --file --from-file".split())
+
+# Commands that run the rest of their line, with their value-taking flags.
+_WRAPPERS = {
+    "env": frozenset("-u -C --unset --chdir".split()),
+    "sudo": frozenset("-u -g -C -D -h -p".split()),
+    "timeout": frozenset("-k -s --kill-after --signal".split()),
+    "bounded_run": frozenset(),  # the function bin/bounded-run.sh defines
+    "xargs": frozenset("-a -d -E -I -L -n -P -s".split()),
+}
+_TAKES_DURATION = frozenset("timeout bounded_run".split())
+_FORGE_VALUES = frozenset("-R --repo".split())
+
+# A longer value is cut. `a=$a$a` doubles its value each time, so 30 of them in
+# one odd command would otherwise need gigabytes.
+MAX_VALUE = 1024
 
 _TEST_TOOLS = frozenset(
     "pytest shellcheck ruff rumdl typos dprint taplo shfmt lefthook".split()
@@ -109,29 +134,50 @@ _SCAN_SCRIPT = re.compile(
     r"(^|/)(pre-review-gates\.sh|patterns\.(sh|py)|plan-lens\.sh|split-verify\.\w+)$"
 )
 _SKILL_DOC = re.compile(r"(^|/)(skills|agents)/.*\.md$")
-_CAPTURED = re.compile(r"(^|/)(tool-results|tasks)/|\.(log|output)$")
+_CAPTURED = re.compile(r"(^|/)tool-results/|\.(log|output)$")
+
+
+def _skip_flags(args: list[str], value_flags: frozenset[str]) -> list[str]:
+    """`args` from its first operand on."""
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        index += 2 if args[index] in value_flags else 1
+    return args[index:]
 
 
 def opens_pr(command: str) -> bool:
-    """Whether `command` runs `gh pr create`. A mention in a heredoc is not one."""
-    return any(
-        _strip_prefixes(words)[:3] == ["gh", "pr", "create"]
-        for words, _writes in split_commands(command)
-    )
+    """Whether `command` opens a pull or merge request.
+
+    A mention in a heredoc is not one, nor is asking for help or a dry run.
+    """
+    for raw_words, _writes in split_commands(command):
+        words = _strip_prefixes(raw_words)
+        noun = {"gh": "pr", "glab": "mr"}.get(words[0] if words else "")
+        if noun is None or {"--help", "-h", "--dry-run"} & set(words):
+            continue
+        rest = _skip_flags(words[1:], _FORGE_VALUES)
+        if rest[:1] == [noun]:
+            verb = _skip_flags(rest[1:], _FORGE_VALUES)[:1]
+            if verb in (["create"], ["new"]):
+                return True
+    return False
 
 
 def _strip_prefixes(words: list[str]) -> list[str]:
-    """Drop leading keywords, assignments and wrappers such as `command`."""
+    """Drop leading keywords, assignments and wrappers such as `command`.
+
+    `xargs` stays, because its command reads files that the line does not name.
+    """
     while words:
-        if words[0] in _KEYWORDS or words[0] in SHELL_PREFIXES:
+        head = posixpath.basename(words[0])
+        if head in _WRAPPERS and head != "xargs":
+            words = _skip_flags(words[1:], _WRAPPERS[head])
+            if head in _TAKES_DURATION:
+                words = words[1:]
+        elif words[0] in _KEYWORDS or words[0] in SHELL_PREFIXES:
             words = words[1:]
         elif _ASSIGNMENT.fullmatch(words[0]):
             words = words[1:]
-        elif words[0] == "timeout":
-            words = words[1:]
-            while words and words[0].startswith("-"):
-                words = words[2 if words[0] in ("-k", "-s") else 1 :]
-            words = words[1:]  # the duration
         else:
             break
     return words
@@ -146,17 +192,16 @@ def _path_shape(path: str) -> str:
 
 
 def _operands(head: str, args: list[str]) -> list[str]:
-    """The file operands of a reader or searcher; empty when it reads a pipe."""
+    """The file operands of a reader or grep; empty when it reads a pipe."""
     found: list[str] = []
     script_given = False
-    bare = _BARE_SWITCHES.get(head, frozenset())
+    value_flags = _READER_VALUES.get(head, frozenset())
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("-e", "-f") and head in _SCRIPT_FIRST and arg not in bare:
-            script_given = True
-        if arg in _READER_VALUE_FLAGS and arg not in bare:
-            index += 2
+        if arg in value_flags:
+            script_given = script_given or arg in _SCRIPT_FLAGS
+            index += 3 if arg in _TWO_VALUES else 2
             continue
         if not arg.startswith("-"):
             found.append(arg)
@@ -166,12 +211,42 @@ def _operands(head: str, args: list[str]) -> list[str]:
     return found
 
 
+def _git_shapes(args: list[str]) -> set[str]:
+    """A whole diff, a file at a revision, or anything else git prints."""
+    subcommand, *rest = _skip_flags(args, VALUE_FLAGS["git"]) or [""]
+    flags = {arg.split("=")[0] for arg in rest}
+    if subcommand == "log":
+        patch = {"-p", "-u", "--patch"} & flags or any(a[:2] == "-L" for a in rest)
+        return {"git-diff"} if patch else {"other"}
+    if subcommand not in ("diff", "show") or _DIFF_SUMMARY & flags:
+        return {"other"}
+    if subcommand == "show":
+        files = [a.partition(":")[2] for a in rest if ":" in a and a[0] != "-"]
+        if files:
+            return {_path_shape(path) for path in files}
+    return {"git-diff"}
+
+
+def _xargs_shapes(args: list[str], cwd: str) -> set[str]:
+    """What the command xargs runs prints. The files it reads are not named."""
+    words = _strip_prefixes(_skip_flags(args, _WRAPPERS["xargs"]))
+    if not words:
+        return set()
+    shapes = _segment_shapes(words, cwd)
+    head = posixpath.basename(words[0])
+    if not shapes and head in _READERS:
+        return {"file-reads"}
+    return {"search"} if not shapes and head in _SEARCHERS else shapes
+
+
 def _segment_shapes(words: list[str], cwd: str) -> set[str]:
     """The shapes one simple command can print; empty when it prints little."""
     head = posixpath.basename(words[0])
     args = words[1:]
-    if words[0] in _PRINTS_LITTLE or head in _FILTERS:
-        return set()
+    if words[0] in _PRINTS_LITTLE or head == "tee":
+        return set()  # tee reprints what another command wrote
+    if head == "xargs":
+        return _xargs_shapes(args, cwd)
     if head in _INTERPRETERS:
         script = next((a for a in args if not a.startswith("-")), "")
         if "pytest" in args:
@@ -186,14 +261,13 @@ def _segment_shapes(words: list[str], cwd: str) -> set[str]:
         ran_test = any(_JUST_TESTS.match(a) for a in args)
         return {"tests-and-lint"} if ran_test else {"other"}
     if head == "git":
-        whole_diff = {"diff", "show"} & set(args[:4]) and not _DIFF_SUMMARY & set(args)
-        return {"git-diff"} if whole_diff else {"other"}
-    if head == "gh":
+        return _git_shapes(args)
+    if head in ("gh", "glab"):
         return {"gh"}
     if head in _READERS or head in _SEARCHERS:
         paths = [posixpath.join(cwd, p) for p in _operands(head, args)]
         if head in _SEARCHERS:
-            if any(_CAPTURED.search(p) for p in paths):
+            if head in _GREPS and any(_CAPTURED.search(p) for p in paths):
                 return {"captured-output"}
             # A grep with no file filters a pipe, unless it walks the tree.
             walks = head not in ("grep", "egrep", "fgrep", "wc") or any(
@@ -234,14 +308,14 @@ def classify_shape(command: str) -> str:
             assigned = _ASSIGNMENT.fullmatch(word)
             if assigned is None:
                 break
-            variables[assigned.group(1)] = assigned.group(2)
+            variables[assigned.group(1)] = assigned.group(2)[:MAX_VALUE]
         words = _strip_prefixes(words)
         if not words:
             continue
         if words[0] == "cd":
             cwd = posixpath.join(cwd, words[1]) if len(words) > 1 else ""
         elif words[0] == "for" and words[2:3] == ["in"] and len(words) > 3:
-            variables[words[1]] = words[3]
+            variables[words[1]] = words[3][:MAX_VALUE]
         elif not writes_file:
             shapes |= _segment_shapes(words, cwd)
 

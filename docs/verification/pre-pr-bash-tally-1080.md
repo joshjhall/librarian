@@ -33,6 +33,9 @@ sessions), all on 2026-12-27, all `claude-opus-5-6`. Token figures are chars/4.
 `mixed` is a call that printed two different kinds of output. The transcript does
 not say which part printed what, so every other share is a lower bound.
 
+The classifier was tightened during review, after this table was made. A re-run on
+the same worktrees gave the same figures in every row.
+
 ## What it changed
 
 The issue expected test runs, diffs and scans. Together they are 2.5%, plus
