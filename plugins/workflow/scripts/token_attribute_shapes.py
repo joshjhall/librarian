@@ -244,12 +244,14 @@ def _operands(head: str, args: list[str]) -> list[str]:
 
 
 def _git_shapes(args: list[str]) -> set[str]:
-    """A whole diff, a file at a revision, or anything else git prints."""
+    """A whole diff, a file at a revision, a search, or anything else git prints."""
     subcommand, *rest = _skip_flags(args, VALUE_FLAGS["git"]) or [""]
     flags = {arg.split("=")[0] for arg in rest}
     if subcommand == "log":
         patch = _PATCH & flags or any(a[:2] == "-L" for a in rest)
         return {"git-diff"} if patch else {"other"}
+    if subcommand == "grep":
+        return {"search"}
     if subcommand not in ("diff", "show"):
         return {"other"}
     if _DIFF_SUMMARY & flags and not _PATCH & flags:

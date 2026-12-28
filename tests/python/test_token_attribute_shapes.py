@@ -116,6 +116,8 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("grep -rn foo", "search"),
         ("grep -n foo a.py", "search"),
         ("grep --recursive foo", "search"),
+        ("git grep -n foo", "search"),
+        ("git -C /w grep foo && cat a.py", "file-reads"),
         ("rg foo", "search"),
         ("ls -la", "search"),
         ("cat a.txt | grep foo", "file-reads"),
@@ -257,6 +259,27 @@ def test_a_call_repeated_in_another_session_counts_once(tmp_path, report):
     write_session(tmp_path, repeated + pr(2), "b", WORKTREE)
     row = report()[MODEL, "git-diff"]
     assert (row["calls"], row["result_tokens"]) == ("1", "1000")
+
+
+def test_calls_with_missing_fields_are_still_counted(tmp_path, report):
+    # A call with no id has no result to find, and is never taken for a repeat.
+    no_id = {"type": "tool_use", "name": "Bash", "input": {"command": "git diff"}}
+    odd = [
+        no_id,
+        {**no_id},
+        {"type": "tool_use", "name": "Bash", "id": "x"},
+        tool_use("y", command=["ls"]),
+    ]
+    turns = [
+        assistant(f"m-{n}", [block], ts=at(1), model=MODEL)
+        for n, block in enumerate(odd)
+    ]
+    write_session(tmp_path, turns + pr(2), "a", WORKTREE)
+    rows = report()
+    assert (rows[MODEL, "git-diff"]["calls"], rows[MODEL, "other"]["calls"]) == (
+        "2",
+        "2",
+    )
 
 
 def test_a_turn_with_no_timestamp_is_left_out(tmp_path, report):
