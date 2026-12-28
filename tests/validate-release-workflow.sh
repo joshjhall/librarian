@@ -64,10 +64,14 @@ GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
     SUITE_STEP='Run test suite (shard ${{ matrix.shard }})'
     SUITE_CALL='        run: bash tests/run-all.sh --shard ${{ matrix.shard }}'
     TARBALL_ENV='          TARBALL: ${{ steps.sign.outputs.tarball }}'
+    TOKEN_ENV='          GH_TOKEN: ${{ github.token }}'
+    REPO_ENV='          GH_REPO: ${{ github.repository }}'
 }
 VERSION_STEP="Assert VERSION matches the tag"
 BUILD_STEP="Build and sign release tarball"
 CREATE_STEP="Create release"
+CHECKOUT_STEP="Checkout code"
+COSIGN_STEP="Install cosign"
 PUSH_ONLY="github.event_name == 'push'"
 
 # The whole `on:` block. PUSH_ONLY means "a pushed tag" only while push has no
@@ -214,6 +218,22 @@ check_publish_wiring() {
     [ "$(step_key "$wf" publish "$BUILD_STEP" id)" = "sign" ] || echo "the build step's id is not 'sign'"
     has_line "$(step_block "$wf" publish "$CREATE_STEP")" "$TARBALL_ENV" ||
         echo "the create step does not take TARBALL from the build step"
+    # run_body supplies these itself, and stubs what the first two steps provide,
+    # so a publish job that lost one would still pass the executed check.
+    has_line "$(step_block "$wf" publish "$CREATE_STEP")" "$TOKEN_ENV" || echo "the create step has no GH_TOKEN"
+    has_line "$(step_block "$wf" publish "$CREATE_STEP")" "$REPO_ENV" || echo "the create step has no GH_REPO"
+    [ "$(job_steps "$wf" publish)" = "$CHECKOUT_STEP$NL$COSIGN_STEP$NL$BUILD_STEP$NL$CREATE_STEP" ] ||
+        echo "publish's steps are not checkout, cosign, build, create"
+    case "$(step_key "$wf" publish "$CHECKOUT_STEP" uses)" in
+        actions/checkout@*) ;;
+        *) echo "publish does not check out the tag" ;;
+    esac
+    has_line "$(step_block "$wf" publish "$CHECKOUT_STEP")" "          fetch-tags: true" ||
+        echo "publish's checkout does not fetch tags"
+    case "$(step_key "$wf" publish "$COSIGN_STEP" uses)" in
+        sigstore/cosign-installer@*) ;;
+        *) echo "publish does not install cosign" ;;
+    esac
     # run_body runs a body whatever its step's if: says.
     [ -z "$(job_block "$wf" publish | command grep -E '^      [- ] if:' || true)" ] ||
         echo "a publish step has an if:"
@@ -230,15 +250,19 @@ check_publish_wiring() {
 
 # make_release_repo — a repo tagged v1.2.3, with the real bin/, in $SB/repo, and
 # stub cosign and gh in $SB/stub. Sets SB.
+#
+# Callers put this left of `||`, which turns `set -e` off inside it. So each setup
+# step and `cd` here and in run_body exits by hand: carrying on would commit and
+# tag v1.2.3 in the caller's own checkout.
 make_release_repo() {
-    SB="$(command mktemp -d "$WORKDIR/rel.XXXXXX")"
-    command mkdir -p "$SB/repo" "$SB/stub" "$SB/tmp"
-    command cp -R "$REPO_ROOT/bin" "$SB/repo/bin"
+    SB="$(command mktemp -d "$WORKDIR/rel.XXXXXX")" || return 1
+    command mkdir -p "$SB/repo" "$SB/stub" "$SB/tmp" || return 1
+    command cp -R "$REPO_ROOT/bin" "$SB/repo/bin" || return 1
     command printf '1.2.3\n' >"$SB/repo/VERSION"
     command printf '# Changelog\n\n## [1.2.3] - 2026-01-02\n\n- the 1.2.3 note\n\n## [1.2.2] - 2026-01-01\n\n- an older note\n' \
         >"$SB/repo/CHANGELOG.md"
     (
-        cd "$SB/repo"
+        cd "$SB/repo" || exit 1
         unset "${GIT_SCRUB[@]}"
         export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
         git init -q .
@@ -281,7 +305,7 @@ STUB
 
 # run_body <release.yml> <job> <step> [VAR=value...] — run the step's real body as
 # the runner does: `bash -e`, umask 0002, in the checkout. Sets RC and OUT. An
-# absent body is RC 99, never an empty script that succeeds.
+# absent body is RC 99, never an empty script that succeeds. No sandbox is RC 98.
 run_body() {
     local wf="$1" job="$2" step="$3" body
     shift 3
@@ -294,7 +318,7 @@ run_body() {
     command printf '%s\n' "$body" >"$SB/step.sh"
     RC=0
     OUT="$(
-        cd "$SB/repo"
+        cd "$SB/repo" || exit 98
         umask 0002
         unset "${GIT_SCRUB[@]}"
         command env -uBASH_ENV SB="$SB" PATH="$SB/stub:$PATH" TMPDIR="$SB/tmp" \
@@ -423,8 +447,9 @@ test_toolchain_negatives() {
     local block
     block="$(step_block "$REL_YML" validate "Install uv")"
     broken "      - name: Install uv$NL" "      - name: Was uv$NL"
-    command awk -v block="$block" '
-        /^      - name: Assert VERSION/ { print block }
+    # Not `-v`: BSD awk rejects a newline in a -v value.
+    BLOCK="$block" command awk '
+        /^      - name: Assert VERSION/ { print ENVIRON["BLOCK"] }
         { print }' "$BROKEN" >"$BROKEN.late"
     out="$(check_toolchain "$CI_YML" "$BROKEN.late")"
     assert_true "has_line \"\$(job_steps \"\$BROKEN.late\" validate)\" 'Install uv'" "the fixture still installs uv"
@@ -508,6 +533,29 @@ test_publish_wiring_negatives() {
     broken "$TARBALL_ENV" '          TARBALL: ${{ steps.build.outputs.tarball }}'
     assert_contains "$(check_publish_wiring "$BROKEN")" "does not take TARBALL" "a rewired TARBALL is reported"
 
+    broken "$TOKEN_ENV$NL" ""
+    assert_equals "the create step has no GH_TOKEN" "$(check_publish_wiring "$BROKEN")" "a lost GH_TOKEN is reported"
+
+    broken "$REPO_ENV$NL" ""
+    assert_equals "the create step has no GH_REPO" "$(check_publish_wiring "$BROKEN")" "a lost GH_REPO is reported"
+
+    broken "      - name: $COSIGN_STEP$NL" "      - name: Not cosign$NL"
+    assert_contains "$(check_publish_wiring "$BROKEN")" "steps are not checkout, cosign, build, create" \
+        "a lost cosign step is reported"
+
+    broken "uses: sigstore/cosign-installer@" "uses: other/action@"
+    assert_equals "publish does not install cosign" "$(check_publish_wiring "$BROKEN")" "another action in its place is reported"
+
+    # The first checkout in the file is validate's, so edit from publish: on.
+    command awk '
+        /^  publish:/ { pub = 1 }
+        pub { sub(/actions\/checkout@/, "other/checkout@") }
+        { print }' "$REL_YML" >"$BROKEN"
+    assert_equals "publish does not check out the tag" "$(check_publish_wiring "$BROKEN")" "a lost checkout is reported"
+
+    broken "          fetch-tags: true$NL" ""
+    assert_equals "publish's checkout does not fetch tags" "$(check_publish_wiring "$BROKEN")" "a lost fetch-tags is reported"
+
     broken "      id-token: write$NL" ""
     assert_contains "$(check_publish_wiring "$BROKEN")" "OIDC" "a lost id-token permission is reported"
 
@@ -579,6 +627,10 @@ test_publish_run_negatives() {
     broken 'bash bin/generate-release-notes.sh "$version"' 'true'
     assert_equals "the notes lack the CHANGELOG section" "$(check_publish_run "$BROKEN")" "empty notes are reported"
 
+    broken '"$TARBALL" "${TARBALL}.sigstore.json"' '"$TARBALL" "${TARBALL}.sigstore.json" absent.txt'
+    assert_equals "the create step failed (1): no such asset: absent.txt" "$(check_publish_run "$BROKEN")" \
+        "a failed create step is reported"
+
     broken "      - name: $CREATE_STEP$NL" "      - name: Publish it$NL"
     assert_contains "$(check_publish_run "$BROKEN")" "no run: body for 'Create release'" "a renamed step is reported, not skipped"
 
@@ -586,6 +638,26 @@ test_publish_run_negatives() {
     # cosign. Only a body run exactly as written shows it.
     broken 'cosign sign-blob --yes "$tarball" \'"$NL" 'cosign sign-blob --yes "$tarball" \'"$NL            # a comment$NL"
     assert_contains "$(check_publish_run "$BROKEN")" "the build step failed" "a comment inside a continuation is reported"
+}
+
+# Run from an empty directory standing in for the caller's checkout.
+test_sandbox_fails_closed() {
+    local here="$WORKDIR/caller" rc=0
+    command mkdir -p "$here" "$WORKDIR/no-repo" "$WORKDIR/nomkdir"
+    # $SB exists but $SB/repo does not: only then could git reach this directory.
+    command printf '#!/bin/sh\nexit 1\n' >"$WORKDIR/nomkdir/mkdir"
+    command chmod +x "$WORKDIR/nomkdir/mkdir"
+    (
+        cd "$here" || exit 0
+        PATH="$WORKDIR/nomkdir:$PATH"
+        make_release_repo || exit 1
+    ) >/dev/null 2>&1 || rc=$?
+    assert_exit 1 "$rc" "a sandbox that cannot be made is an error"
+    assert_true "[ ! -e '$here/.git' ]" "and no repo is created in the caller's directory"
+
+    SB="$WORKDIR/no-repo"
+    run_body "$REL_YML" validate "$VERSION_STEP" 2>/dev/null
+    assert_exit 98 "$RC" "a body never runs outside the sandbox repo"
 }
 
 test_failed_signing_stops_the_release() {
@@ -616,6 +688,7 @@ run_test test_publish_wiring "AC4: publish needs validate and runs only for a ta
 run_test test_publish_wiring_negatives "AC4: each piece of publish wiring is reported when lost"
 run_test test_publish_run "AC4: the real publish steps produce and upload both assets"
 run_test test_publish_run_negatives "AC4: a wrong name, prefix, bundle or asset list is reported"
+run_test test_sandbox_fails_closed "a missing sandbox never falls back to the caller's directory"
 run_test test_failed_signing_stops_the_release "a failed signing fails the build step"
 run_test test_version_check "the VERSION check compares the tag with VERSION"
 
