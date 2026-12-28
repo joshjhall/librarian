@@ -230,12 +230,25 @@ test_repo_config_excerpts_are_sanitized() {
     assert_not_contains "$OUT" "$c1" "no C1 control reaches the output"
     assert_not_contains "$OUT" "$rlo" "no bidi override reaches the output"
     assert_contains "$OUT" "x?y?z" "each is shown as '?'"
-    # U+061C and U+2060 (#1024).
-    mk_cfg "$(command printf '  x\330\234y\342\201\240z')" || return 0
+    # Every EXCERPT_CTL entry (#1024), written out here rather than read from the
+    # script. A dot follows each, so a survivor breaks the run of `?.` pairs.
+    local o c line="  x" want="x"
+    for o in 001 002 003 004 005 006 007 010 013 014 016 017 020 021 022 023 \
+        024 025 026 027 030 031 032 033 034 035 036 037 177 \
+        302\\2{0,1,2,3}{0,1,2,3,4,5,6,7} \
+        342\\200\\{213,214,215,216,217,252,253,254,255,256} \
+        342\\201\\{240,246,247,250,251} 330\\234 357\\273\\277; do
+        # shellcheck disable=SC2059 # the format IS the octal escape
+        command printf -v c "\\$o"
+        line="${line}${c}."
+        want="${want}?."
+    done
+    assert_equals "157" "${#want}" "the fixture holds all 78 entries (x, then two characters each)"
+    mk_cfg "$line" || return 0
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
-    assert_exit 2 "$RC" "an indented U+061C/U+2060 line is a usage error"
-    assert_contains "$OUT" "x?y?z" "U+061C and U+2060 are each shown as '?'"
+    assert_exit 2 "$RC" "a line holding every entry is a usage error"
+    assert_contains "$OUT" "$want'" "every entry is shown as '?', one for one"
     # A bad value in a known key: the `got '...'` quote is sanitized too.
     mk_cfg "$(command printf 'allow_unverified_required: t\033rue')" || return 0
     reset "$ONLY_BUILD"

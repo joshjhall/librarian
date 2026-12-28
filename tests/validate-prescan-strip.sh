@@ -170,6 +170,43 @@ test_every_bash_site_handles_invalid_and_long_lines() {
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
 }
 
+# The cut counts characters, and comes before the strip: the line holds one
+# listed character inside the first 1000, so 999 are left. Bash counts
+# characters only in a UTF-8 locale.
+test_both_runtimes_cut_characters_then_strip() {
+    local site rel loc utf8="" save="$LIST" count=0 py=1 accent accents want
+    accent="$(command printf '\303\251')"
+    for loc in C.UTF-8 en_US.UTF-8; do
+        # shellcheck disable=SC2016 # expanded by the inner bash
+        if [ "$(LC_ALL="$loc" "$REAL_BASH" -c 'echo "${#1}"' _ "$accent" 2>/dev/null)" = 1 ]; then
+            utf8="$loc"
+            break
+        fi
+    done
+    if [ -z "$utf8" ]; then
+        skip_test "no UTF-8 locale"
+        return 0
+    fi
+    command python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || py=0
+    accents="$(command printf '%0988d' 0)"
+    accents="${accents//0/$accent}"
+    want="  Offending line: diff --git ${accents}"
+    LIST="$WORKDIR/order.txt"
+    command printf 'diff --git \342\200\256%s%s\n' "$accents" "$accents" >"$LIST"
+    while IFS= read -r site; do
+        [ -n "$site" ] || continue
+        count=$((count + 1))
+        rel="${site#"$REPO_ROOT"/plugins/}"
+        run_site /usr/bin/env LC_ALL="$utf8" "$REAL_BASH" "$site" "$LIST" "$LIST"
+        assert_equals "$want" "$OFFENDING" "$rel: cuts at 1000 characters, then strips"
+        [ "$py" = 1 ] && [ -f "${site%.sh}.py" ] || continue
+        run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
+        assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: cuts at 1000 characters, then strips"
+    done < <(list_sites)
+    LIST="$save"
+    assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
+}
+
 # GNU tr and sed work on bytes in any locale, so no input shows a missing
 # LC_ALL=C on Linux. Read the source instead: both stages must set it.
 test_every_bash_site_strips_bytewise() {
@@ -223,6 +260,7 @@ run_test test_set_is_complete "The fixture holds the whole set"
 run_test test_every_bash_site_strips_the_set "Every bash pre-scan strips every listed character"
 run_test test_every_bash_site_strips_rejoined_bytes "Every bash pre-scan strips a sequence its own strip forms"
 run_test test_every_bash_site_handles_invalid_and_long_lines "Every bash pre-scan keeps an invalid byte's line and cuts a long one"
+run_test test_both_runtimes_cut_characters_then_strip "Both runtimes cut at 1000 characters, then strip"
 run_test test_every_bash_site_strips_bytewise "Every bash pre-scan strips in the C locale"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
 

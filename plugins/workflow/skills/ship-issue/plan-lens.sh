@@ -99,7 +99,7 @@ fi
 # reflected text RENDER reversed, so a hostile path can display as something
 # other than what it is; U+009B is a one-character CSI some terminals act on.
 # Every copy of this set changes together (#1024); tests/validate-prescan-strip.sh
-# runs each one against its python twin.
+# runs each one, and its python twin if it has one.
 #
 # Built with printf as LITERAL UTF-8 bytes, not written as \xNN escapes -- those
 # are a GNU sed extension that BSD sed reads as literal text, which is the silent
