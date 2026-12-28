@@ -6,6 +6,9 @@ tests/validate-librarian-config.sh; this module tests the functions directly.
 
 from __future__ import annotations
 
+import sys
+import unicodedata
+
 import pytest
 from conftest import load_tool
 
@@ -84,6 +87,8 @@ def test_from_toml_accepts(key, raw, expected):
         (STRING, "a\x7f"),
         (STRING, "a\u009b"),  # C1: a one-character escape sequence
         (LIST, ["a\u202e"]),  # a bidi override
+        (STRING, "a\u200bb"),  # zero-width space
+        (LIST, ["a\U000e0041"]),  # a tag character, hidden ASCII
         (LIST, "a"),
         (LIST, [1]),
         (LIST, [""]),
@@ -98,6 +103,27 @@ def test_from_toml_accepts(key, raw, expected):
 def test_from_toml_refuses(key, raw):
     with pytest.raises(lc.ConfigError, match="^w: "):
         lc.from_toml(raw, key, "w")
+
+
+# Cf characters a value may hold: each one draws or arranges visible text.
+VISIBLE_CF = {
+    *range(0x600, 0x606),
+    *(0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD),
+    *range(0x13430, 0x13440),
+}
+
+
+def test_refused_set_is_exact():
+    """A Cf character new to Unicode fails here until it is put on one side."""
+    chars = [chr(n) for n in range(sys.maxunicode + 1)]
+    invisible = {
+        ord(c)
+        for c in chars
+        if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
+        and ord(c) not in VISIBLE_CF
+    }
+    tag_block = set(range(0xE0000, 0xE0080))  # whole: some are unassigned
+    assert {ord(c) for c in chars if lc.has_control(c)} == invisible | tag_block
 
 
 @pytest.mark.parametrize(
