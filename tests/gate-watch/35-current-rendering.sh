@@ -225,6 +225,26 @@ idle-after-agents idle
 api-error-401 died
 api-error-529 died
 TABLE
+    # An open prompt is indeterminate, whatever its text says.
+    local phrase single perm
+    single="$(command cat "$_CR_DIR/question-single.txt")"
+    perm="$(command cat "$_CR_DIR/permission-bash.txt")"
+    assert_contains "$single" "Which file name should the config use?" "the question capture holds the reworded text"
+    assert_contains "$perm" "curl -s https://example.com -o out.html" "the permission capture holds the reworded text"
+    for phrase in 'Show the esc to interrupt hint?' 'Why API Error: 529 overloaded?' 'Unknown command: /x?'; do
+        for name in "${single/"Which file name should the config use?"/$phrase}" \
+            "${perm//"curl -s https://example.com -o out.html"/$phrase}"; do
+            assert_equals "" \
+                "$(
+                    # shellcheck source=/dev/null
+                    source "$GATE_WATCH"
+                    # shellcheck disable=SC2034  # read by the sourced matchers
+                    pane_footer_lines=30
+                    pane_liveness_class "$name"
+                )" \
+                "an open prompt that says '$phrase' is indeterminate, not busy, dead or idle"
+        done
+    done
     # A circle in prose is not an agent's roster row: a real idle must stay idle.
     assert_equals "idle" "$(_cr_class "  ◯ three items left · see above"$'\n'"$(command tail -n 5 "$_CR_DIR/idle.txt")")" \
         "a circle without a duration does not hide an idle pane"
@@ -250,6 +270,14 @@ prompt-typed input
 prompt-empty empty
 prompt-queued queued
 TABLE
+    assert_equals "queuedmessagehere" \
+        "$(
+            # shellcheck source=/dev/null
+            source "$REPO_ROOT/plugins/workflow/scripts/golem-mode-check.sh"
+            tmux() { command cat "$_CR_DIR/prompt-queued.ansi"; }
+            _queued_last_echo any
+        )" \
+        "the queued message's echo is read from the 2.1.358 capture"
 }
 
 # The mode check keys on the same footer region.

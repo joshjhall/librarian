@@ -102,6 +102,13 @@ _pane_ask_header() {
     [ -n "$header" ] && command printf '%s\n' "$header"
 }
 
+# pane_has_open_prompt <pane-text> — the pane ends in a 2.1.358 question or
+# permission footer, whichever prompt it is. The plan prompt's footer is neither.
+pane_has_open_prompt() {
+    _pane_footer_line "$1" "$SELECT_FOOTER_NEW_RE" >/dev/null ||
+        _pane_footer_line "$1" "$PERM_FOOTER_RE" >/dev/null
+}
+
 # _pane_is_question <pane-text> — a live AskUserQuestion in the 2.1.358 rendering,
 # single or form. On a narrow pane the header may be clipped off; the modal then
 # paints ASK_CLIPPED_RE's marker, which counts as a question too, unless the WebFetch

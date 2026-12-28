@@ -904,6 +904,13 @@ confirm_turn_end() {
 # footer). Prints the class.
 pane_liveness_class() {
     local footer
+    # An open 2.1.358 prompt is indeterminate, as it was when none of the arms below
+    # matched. Its text (a question, a command) could contain any phrase they read,
+    # and make a golem parked on a human look busy or dead (#1792).
+    if pane_has_open_prompt "$1"; then
+        command echo ""
+        return 0
+    fi
     footer="$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
     case "$footer" in
         *"esc to interrupt"*)
