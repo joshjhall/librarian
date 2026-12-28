@@ -392,9 +392,16 @@ fence_placeholders() {
 }
 
 # inline_placeholders <file>: the same tokens inside inline `gh ...` / `glab ...`
-# code spans, which the fence scan does not read.
+# code spans, which the fence scan does not read. Each paragraph is joined onto one
+# line first, because a span may wrap.
 inline_placeholders() {
-    { command grep -oE '`(gh|glab) [^`]*`' "$1" || true; } |
+    command awk '
+        /^[[:space:]]*```/ { infence = !infence; print ""; next }
+        infence { next }
+        /^[[:space:]]*$/ { print ""; next }
+        { printf "%s ", $0 }
+        END { print "" }
+    ' "$1" | { command grep -oE '`(gh|glab)[[:space:]][^`]*`' || true; } |
         { command grep -oE '[{][^}]*[}]|<[^>]*>|[$]' || true; } |
         LC_ALL=C sort -u | command tr '\n' ' '
 }
@@ -416,6 +423,16 @@ test_live_recipes_interpolate_no_finding_text() {
         "a deferred issue carries the effort label next-issue selects by"
     assert_equals "yes" "$(has_fixed "$df" '-F description=@.claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md')" \
         "the GitLab recipe reads the body from the checked file"
+    assert_equals "yes" "$(has_fixed "$df" "-F labels='type/{type},severity/{sev},effort/{eff},component/{comp}'")" \
+        "a deferred GitLab issue carries the effort label too"
+    assert_equals "yes" "$(has_fixed "$df" "glab api projects/:id/issues/{issue_number} | command grep -F 'Deferred from MR !{pr_number} (review cycle {cycle}, finding {n}).'")" \
+        "the GitLab after-create check reads the published issue"
+    assert_equals "yes" "$(has_fixed "$df" 'notes -F body=@.claude/tmp/deferred-report-{pr_number}-c{cycle}.md')" \
+        "the GitLab report is published from a file"
+    assert_equals "yes" "$(has_fixed "$df" "(and step 2's check) says \`MR !{pr_number}\`")" \
+        "the GitLab before-create check looks for the MR trailer"
+    assert_equals "yes" "$(has_fixed "$df" '**Start every line taken from a finding with `> `**')" \
+        "finding text cannot start a line, so GitLab runs none of it as a quick action"
     assert_equals "yes" "$(has_fixed "$df" '--title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"')" \
         "the issue title is fixed apart from its numbers"
 }
@@ -436,6 +453,10 @@ test_placeholder_scan_sees_finding_text() {
         'prose {after}, `{not.a.command}`' >"$f"
     assert_equals "\$ {finding.title} " "$(inline_placeholders "$f")" \
         "inline gh and glab commands are scanned; other prose is not"
+    command printf '%s\n' 'run `gh issue create --title' '"{finding.title}"` now, `glab' 'x <wrapped>`' \
+        '' '```bash' 'gh pr view {fenced}' '```' >"$f"
+    assert_equals "<wrapped> {finding.title} " "$(inline_placeholders "$f")" \
+        "a command span that wraps is scanned; a fence is left to the fence scan"
 }
 
 run_test test_issue_recipe_fires "#1425 --body-file /tmp recipe -> 1"

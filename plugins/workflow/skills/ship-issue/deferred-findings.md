@@ -93,8 +93,13 @@ Spell every path literally — this runs worktree-isolated
 `glab issue create` takes the body only as an argument, so use `glab api`, whose
 `-F name=@file` reads the value from the file. Steps 1, 2 and 5 are the same,
 except that the trailer (and step 2's check) says `MR !{pr_number}` where GitHub's
-says `PR #{pr_number}`: `#` would link an issue. For step 3, with labels from
-`glab label list --per-page 100`:
+says `PR #{pr_number}`: `#` would link an issue.
+
+**Start every line taken from a finding with `> `**, in the body file and in the
+report below. GitLab runs a line that starts with `/` (`/close`, `/merge`) as a
+quick action, with your rights. The trailer is not finding text: leave it bare.
+
+For step 3, with labels from `glab label list --per-page 100`:
 
 ```bash
 glab api projects/:id/issues -F title='Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})' \
