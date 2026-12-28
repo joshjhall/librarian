@@ -510,6 +510,26 @@ test_owner_status_dir_is_validated() {
     done
 }
 
+# An override on a golem with no @golem_status_dir (#1825): a known owner was not
+# reached, so the caller is told. An `unknown` owner has no feed to miss.
+test_owner_override_reports_a_missing_owner_feed() {
+    local dir owner
+    for owner in orch-B unknown; do
+        dir="$(command mktemp -d "$WORKDIR/no-owner-dir.XXXXXX")" || return 1
+        RUN_OUT="$(cd "$dir" && /usr/bin/env -uBASH_ENV OWNER_STATUS_DIR="$dir" \
+            GOLEM_ORCHESTRATOR=orch-A "$REAL_BASH" -c '
+                . "$1"
+                owner_tmux_opt() { :; }
+                owner_log_override golem-7 "$2" act why' _ "$OWNER_CLI" "$owner" 2>&1)"
+        assert_contains "$(command cat "$dir/feed.jsonl" 2>/dev/null)" "owned by $owner" "$owner: my feed gets the line"
+        if [ "$owner" = unknown ]; then
+            assert_equals "" "$RUN_OUT" "unknown: no owner's feed is reported as missed"
+        else
+            assert_contains "$RUN_OUT" "NOT logged to its owner's feed: no @golem_status_dir could be read for orch-B" "$owner: the missed feed is reported"
+        fi
+    done
+}
+
 # Both orchestrators on one status dir, spelled two ways: one line, not two.
 test_owner_shared_status_dir_logs_once() {
     local dir

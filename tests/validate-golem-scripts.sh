@@ -935,6 +935,7 @@ run_fragment_test test_owner_status_dir_is_validated "ownership (#1373): the ove
 run_fragment_test test_owner_unwritable_feed_never_refuses "ownership (#1373): a feed that cannot be written is reported and never refuses an allowed action"
 run_fragment_test test_owner_override_reports_unwritable_feeds "ownership (#1373): an override goes ahead with an unwritable feed and claims logged only when a feed has it"
 run_fragment_test test_owner_unverified_line_is_safe_without_jq "ownership (#1373): a quote-bearing --action cannot forge or break a no-jq UNVERIFIED line"
+run_fragment_test test_owner_override_reports_a_missing_owner_feed "ownership (#1825): an override reports a known owner with no feed directory, and stays quiet for an unknown one"
 run_fragment_test test_owner_shared_status_dir_logs_once "ownership (#1373): two spellings of one status dir log an override once"
 run_fragment_test test_owner_prose_steps_carry_the_guard "ownership (#1360, #1373): each rebase, train-merge and pool hand-off step carries the guard itself"
 
