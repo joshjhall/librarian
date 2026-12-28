@@ -579,7 +579,7 @@ octal() {
 }
 
 # Both ends of every refused range, and the nearest characters that are allowed.
-# test_hidden_set_is_exact covers the characters between them.
+# test_hidden_set_matches_python covers the characters between them.
 test_hidden_characters() {
     local c C
     fresh
@@ -600,35 +600,53 @@ test_hidden_characters() {
     done
 }
 
-# HIDDEN, as the script defines it, against the whole set: bash spells each byte.
-test_hidden_set_is_exact() {
-    local src c C text pat got="" want=""
+# HIDDEN against python's CONTROL_RE over every code point from U+0080 up: bash
+# spells each byte, so a set changed in one runtime only must fail here.
+test_hidden_set_matches_python() {
+    local src line pat hit refused=0 missed="" extra=""
+    case "$RUNTIMES" in
+        *python*) ;;
+        *)
+            skip_test "python3 >= 3.11 is not available"
+            return
+            ;;
+    esac
     src="$(command sed -n '/^C1=/,/^)/p' "$LOADER")"
     assert_contains "$src" "HIDDEN=(" "the set was found in the script"
     # shellcheck disable=SC2034  # the evaluated source sets and reads them
     local C1 CONT HIDDEN LC_ALL=C
     eval "$src"
-    for c in $(command seq 128 159) 173 1564 6158 $(command seq 8192 8303) \
-        $(command seq 65270 65295) $(command seq 65520 65535) $(command seq 113820 113830) \
-        $(command seq 119150 119170) $(command seq 917504 917759); do
-        case "$c" in
-            1[2-5]? | 173 | 1564 | 6158 | 820[3-7] | 823[2-8] | 828[89] | 829[0-2] | \
-                829[4-9] | 830[0-3] | 65279 | 6552[9] | 6553[01] | 11382[4-7] | \
-                11915[5-9] | 11916[0-2]) want="$want $c" ;;
-            *) [ "$c" -lt 917504 ] || [ "$c" -gt 917631 ] || want="$want $c" ;;
-        esac
-        octal "$c"
-        text="$(command printf 'a%bb' "$C")"
+    # "R <char>" for each refused character, then "K <128 characters>" for the rest.
+    python3 -I -B - "$SCRIPTS/librarian-config.py" >"$WORK/chars" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("lc", sys.argv[1])
+lc = sys.modules["lc"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lc)
+points = [n for n in range(0x80, 0x110000) if not 0xD800 <= n < 0xE000]
+kept = [chr(n) for n in points if not lc.has_control(chr(n))]
+lines = [f"R {chr(n)}" for n in points if lc.has_control(chr(n))]
+lines += ["K " + "".join(kept[i : i + 128]) for i in range(0, len(kept), 128)]
+sys.stdout.buffer.write("".join(f"{line}\n" for line in lines).encode())
+EOF
+    while IFS= read -r line; do
+        hit=0
         for pat in "${HIDDEN[@]}"; do
             # shellcheck disable=SC2254  # the pattern is a glob
-            case "$text" in *$pat*)
-                got="$got $c"
+            case "$line" in *$pat*)
+                hit=1
                 break
                 ;;
             esac
         done
-    done
-    assert_equals "$want" "$got" "HIDDEN matches exactly the refused characters"
+        case "$hit:$line" in
+            1:R*) refused=$((refused + 1)) ;;
+            0:R*) missed="$missed $(command printf '%s' "${line#R }" | command od -An -to1)" ;;
+            1:K*) extra="$extra $pat" ;;
+        esac
+    done <"$WORK/chars"
+    assert_equals "" "$missed" "bash refuses each character python refuses"
+    assert_equals "" "$(command printf '%s' "$extra" | command od -An -to1)" "bash refuses no other character"
+    assert_true "[ $refused -gt 150 ]" "the comparison was not empty: $refused"
 }
 
 test_removed_directory() {
@@ -859,7 +877,7 @@ run_test test_unknown_misplaced_and_mistyped "unknown, misplaced and mistyped ke
 run_test test_bad_env "invalid environment overrides"
 run_test test_unusual_env "blank and non-UTF-8 environment values"
 run_test test_hidden_characters "Control, line-separator and invisible characters"
-run_test test_hidden_set_is_exact "The bash set holds every invisible character"
+run_test test_hidden_set_matches_python "The bash set is the python set"
 run_test test_removed_directory "a removed current directory"
 run_test test_usage "usage errors"
 run_test test_outside_the_subset "bash refuses what it cannot parse"
