@@ -78,7 +78,7 @@ pane_is_gate() {
     esac
     _pane_footer_line "$footer" "$PERM_FOOTER_RE" >/dev/null && return 0
     _pane_footer_line "$footer" "$SELECT_FOOTER_NEW_RE" >/dev/null &&
-        "$GREP" -qE "$WEBFETCH_RE" <<<"$("$TAIL" -n "$pane_error_lines" <<<"$1")"
+        _pane_has_webfetch_line "$1"
 }
 
 # _pane_ask_header <text> — print the live 2.1.358 question header, or return 1.
@@ -104,11 +104,18 @@ _pane_ask_header() {
 
 # _pane_is_question <pane-text> — a live AskUserQuestion in the 2.1.358 rendering,
 # single or form. On a narrow pane the header may be clipped off; the modal then
-# paints ASK_CLIPPED_RE's marker, which counts as a question too.
+# paints ASK_CLIPPED_RE's marker, which counts as a question too, unless the WebFetch
+# prompt's own line is in view: a short pane clips that prompt with the same marker.
 _pane_is_question() {
     _pane_footer_line "$1" "$SELECT_FOOTER_NEW_RE" >/dev/null || return 1
-    _pane_ask_header "$1" >/dev/null ||
-        "$GREP" -qE "$ASK_CLIPPED_RE" <<<"$("$TAIL" -n "$pane_footer_lines" <<<"$1")"
+    _pane_ask_header "$1" >/dev/null && return 0
+    "$GREP" -qE "$ASK_CLIPPED_RE" <<<"$("$TAIL" -n "$pane_footer_lines" <<<"$1")" &&
+        ! _pane_has_webfetch_line "$1"
+}
+
+# _pane_has_webfetch_line <pane-text> — the WebFetch prompt's question line is in view.
+_pane_has_webfetch_line() {
+    "$GREP" -qE "$WEBFETCH_RE" <<<"$("$TAIL" -n "$pane_error_lines" <<<"$1")"
 }
 
 # _pane_footer_line <text> <regex> — print the footer that ENDS the text, if it

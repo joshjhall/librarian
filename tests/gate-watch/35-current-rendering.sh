@@ -38,6 +38,7 @@ permission-create gate
 permission-overwrite gate
 permission-webfetch gate
 permission-webfetch-narrow gate
+permission-webfetch-clipped gate
 permission-webfetch-agent-running gate
 idle idle
 working none
@@ -80,6 +81,8 @@ test_current_rendering_captures() {
     local name want seen=0 f
     while read -r name want; do
         seen=$((seen + 1))
+        # A missing file reads as empty text, which would pass as `none`.
+        assert_file_exists "$_CR_DIR/$name.txt" "the table names a capture that exists: $name"
         assert_equals "$want" "$(_cr_class "$(command cat "$_CR_DIR/$name.txt")")" \
             "2.1.358 capture '$name' classifies as $want"
     done < <(_cr_table)
@@ -122,6 +125,7 @@ test_current_rendering_quoted_text() {
         'the footer reads ↑/↓ to navigate · enter to select · esc to cancel' \
         'x.sh:70:#  ↑/↓ to navigate · enter to select · esc to cancel`' \
         'It says `enter to select · esc to cancel` now.' \
+        '  enter to select · esc to cancel, it says' \
         'the hint reads tab to amend · esc to cancel' \
         ' tab to amend · esc to cancel, it says' \
         ' Do you want to allow Claude to fetch this content?'; do
@@ -195,6 +199,7 @@ test_current_rendering_liveness() {
     local name want
     while read -r name want; do
         [ "$want" = "-" ] && want=""
+        assert_file_exists "$_CR_DIR/$name.txt" "the table names a capture that exists: $name"
         assert_equals "$want" \
             "$(
                 # shellcheck source=/dev/null
