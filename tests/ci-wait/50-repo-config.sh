@@ -303,6 +303,13 @@ test_repo_config_excerpts_are_sanitized() {
     long="unknown_$long"
     assert_contains "$OUT" "'${long:0:200}...'" "the excerpt is cut at 200 chars and marked"
     assert_not_contains "$OUT" "'${long:0:201}" "and not one character later"
+    # A C locale counts bytes, so the cut made before the clean-up must leave room
+    # for 4-byte characters, each of which becomes one `?` (#1828).
+    mk_cfg "$(command printf '%250s' '' | command sed "s/ /$(command printf '\363\240\204\200')/g")" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" LC_ALL=C -- 7 --level 3
+    long="$(command printf '%200s' '')"
+    assert_contains "$OUT" "'${long// /?}...'" "250 hidden characters are cut at 200 in a C locale"
     # DEL and a BOM mid-line, and an ESC inside a declared check name: refused
     # (it can match no real check, and required_jq is printed raw later).
     mk_cfg "$(command printf 'odd: a\177b\357\273\277c')" || return 0
