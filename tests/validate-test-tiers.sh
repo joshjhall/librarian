@@ -365,6 +365,19 @@ test_report_opens_then_comments() {
     assert_contains "$RP_OUT" "commented on tracking issue #42" "and reports what it did"
 }
 
+# No temp file for gh's stderr must not stop the red week being filed (#1302).
+test_report_files_without_a_temp_file() {
+    local d="$WORKDIR/gh-no-mktemp"
+    gh_stub "$d" none ok
+    command printf '#!/usr/bin/env bash\ncase "$*" in *regression-tier*) : >"%s"; exit 1 ;; esac\nexec "%s" "$@"\n' \
+        "$d/refused" "$(command -v mktemp)" >"$d/mktemp"
+    command chmod +x "$d/mktemp"
+    report "$d"
+    assert_file_exists "$d/refused" "the mktemp stub refused the lookup's temp file"
+    assert_equals "0" "$RP_RC" "no temp file -> still opened"
+    assert_contains "$RP_LOG" "issue create" "and the issue is created"
+}
+
 # A renamed/deleted hard-coded label must not stop the red week being filed
 # (#1337): the reporter retries unlabelled and says why in the body.
 test_report_falls_back_when_labels_are_rejected() {
@@ -788,6 +801,7 @@ run_test test_lint_gates_escalate_on_a_changed_subject "AC2: a change to a lint-
 run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green only for a FULL sweep with nothing skipped"
 run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
+run_test test_report_files_without_a_temp_file "regression-tier report: files without a temp file for gh's stderr"
 run_test test_report_falls_back_when_labels_are_rejected "regression-tier report: rejected labels still open the issue, unlabelled"
 run_test test_report_rechecks_before_retrying "regression-tier report: a create that landed despite failing is commented on, not duplicated"
 run_test test_report_does_not_retry_an_auth_failure "regression-tier report: an auth failure is not retried and does not blame the labels"

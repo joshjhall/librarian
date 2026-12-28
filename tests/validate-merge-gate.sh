@@ -118,6 +118,8 @@ case "${GH_STUB_MODE:-}" in
     other:*) name="Some renamed probe"; n="${GH_STUB_MODE#other:}" ;;
     *) echo "gh: HTTP 403" >&2; exit 1 ;;
 esac
+# gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+printf 'hint: use this instead of polling:\n    gh event listen --resource x\n' >&2
 steps=""
 i=0
 while [ "$i" -lt "$n" ]; do

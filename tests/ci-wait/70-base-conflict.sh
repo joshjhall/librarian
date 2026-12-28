@@ -224,13 +224,14 @@ test_mergeability_is_read_from_stdout_only() {
     # No temp file: the answer still counts, only gh's stderr is lost.
     local d="$SB/no-mktemp"
     command mkdir -p "$d"
-    command printf '#!/usr/bin/env bash\ncase "$*" in *pr-conflict*) exit 1 ;; esac\nexec "%s" "$@"\n' \
-        "$(command -v mktemp)" >"$d/mktemp"
+    command printf '#!/usr/bin/env bash\ncase "$*" in *pr-conflict*) : >"%s"; exit 1 ;; esac\nexec "%s" "$@"\n' \
+        "$d/refused" "$(command -v mktemp)" >"$d/mktemp"
     command chmod +x "$d/mktemp"
     reset '[]'
     merge_states "CONFLICTING DIRTY"
     RC=0
     OUT="$(cw_env PATH="$d:$STUB_BIN:$PATH" "$CW" 7 --level 4 --interval 0 --expect-head "$SHA_A" 2>&1)" || RC=$?
+    assert_file_exists "$d/refused" "the mktemp stub refused pr-conflict.sh's temp file"
     assert_exit 5 "$RC" "no temp file for gh's stderr: the conflict is still read"
 }
 

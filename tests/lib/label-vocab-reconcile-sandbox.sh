@@ -69,12 +69,15 @@ stub_gh() {
     local box="$1" mode="$2"
     shift 2
     local shim="$box/ghbin/gh" lbl
+    # gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
+    local hint='printf "hint: use this instead of polling:\n    gh event listen --resource x\n" >&2'
 
     command mkdir -p "$box/ghbin"
     case "$mode" in
         ok)
             {
                 command printf '#!/usr/bin/env bash\n'
+                command printf '%s\n' "$hint"
                 for lbl in "$@"; do
                     # SINGLE-QUOTED in the generated shim. Unquoted, a label name
                     # containing shell metacharacters — which a markdown-injection
@@ -96,6 +99,7 @@ stub_gh() {
         empty)
             {
                 command printf '#!/usr/bin/env bash\n'
+                command printf '%s\n' "$hint"
                 command printf 'exit 0\n'
             } >"$shim"
             ;;
@@ -104,6 +108,7 @@ stub_gh() {
             # fixture cannot drift out of step with the script's page size.
             {
                 command printf '#!/usr/bin/env bash\n'
+                command printf '%s\n' "$hint"
                 command printf 'n=%s\n' "$1"
                 command printf 'i=1\n'
                 command printf 'while [ "$i" -le "$n" ]; do printf "pad/%%s\\n" "$i"; i=$((i + 1)); done\n'
