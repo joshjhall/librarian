@@ -223,14 +223,21 @@ owner_feed_line() {
     fi
 }
 
+# _owner_append <dir> <line> — append one line to <dir>/feed.jsonl. Never fails:
+# under the CLI's set -e, a full disk would turn an allowed write into a refusal.
+_owner_append() {
+    { command printf '%s\n' "$2" >>"$1/feed.jsonl"; } 2>/dev/null ||
+        command echo "golem-owner: could not write to $1/feed.jsonl, so this action is NOT logged there" >&2
+    return 0
+}
+
 # _owner_log_mine <line> — append one feed line to the caller's own feed.
 _owner_log_mine() {
     local mine
     mine="$(owner_status_dir 2>/dev/null || true)"
-    if [ -n "$mine" ] && command mkdir -p "$mine" 2>/dev/null; then
-        command printf '%s\n' "$1" >>"$mine/feed.jsonl"
-    fi
-    return 0
+    [ -n "$mine" ] || return 0
+    command mkdir -p "$mine" 2>/dev/null || true
+    _owner_append "$mine" "$1"
 }
 
 # _owner_note_unverified <golem-N> <action> <what> — a write allowed without
@@ -279,7 +286,7 @@ owner_log_override() {
     # -ef: one directory under two spellings must not get the line twice.
     if [ -n "$theirs" ] && [ "$theirs" != "$mine" ] && ! [ "$theirs" -ef "$mine" ]; then
         if _owner_feed_dir_ok "$theirs"; then
-            command printf '%s\n' "$line" >>"$theirs/feed.jsonl"
+            _owner_append "$theirs" "$line"
         else
             command echo "golem-owner: the override on $g was NOT logged to its owner's feed: @golem_status_dir is not an absolute, existing, non-symlink directory with a regular feed.jsonl" >&2
         fi

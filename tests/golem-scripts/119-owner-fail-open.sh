@@ -147,7 +147,8 @@ test_owner_real_tmux_probe_outcomes() {
 
 # _edge_self <sandbox> <pane-session> — require on golem-7, a live peer's golem, with
 # GOLEM_ID=golem-7 from a pane whose session is <pane-session>. An empty
-# <pane-session> makes display-message fail; `none` empties TMUX_PANE. Knobs:
+# <pane-session> makes display-message fail, `blank` makes it succeed with no
+# output, and `none` empties TMUX_PANE. Knobs:
 # EDGE_ME (identity), EDGE_TMUX (TMUX), EDGE_LIVE (live sessions).
 _edge_self() {
     local sb="$1" pane="%3"
@@ -172,6 +173,7 @@ test_owner_golem_id_is_checked_against_the_pane() {
 # Answers the pane's session name; everything else goes to the owner stub.
 if [ "$1" = display-message ]; then
     [ "$4" = "%3" ] && [ -n "$EDGE_PANE_SESSION" ] || exit 1
+    [ "$EDGE_PANE_SESSION" != blank ] || exit 0
     printf '%s\n' "$EDGE_PANE_SESSION"
     exit 0
 fi
@@ -205,13 +207,39 @@ STUB
     assert_contains "$RUN_OUT" "UNVERIFIED" "TMUX empty: noted"
 
     local how
-    for how in "" none; do
+    for how in "" none blank; do
         command rm -f "$sb/.worktrees/.status/feed.jsonl"
         _edge_self "$sb" "$how"
         assert_exit 0 "$RUN_RC" "unreadable pane ('$how'): the exemption stays"
         assert_contains "$RUN_OUT" "UNVERIFIED" "unreadable pane ('$how'): noted"
         assert_contains "$(_edge_feed "$sb")" "UNVERIFIED: orch-A did probe on golem-7" "unreadable pane ('$how'): logged"
     done
+}
+
+# The note is best-effort: a feed that cannot be written is reported, and never
+# turns an allowed action, or an override with a reason, into a refusal.
+test_owner_unwritable_feed_never_refuses() {
+    local sb
+    new_sandbox sb
+    _edge_no_tmux_bin "$sb/no-tmux"
+    command mkdir "$sb/.worktrees/.status/feed.jsonl"
+    _edge_require "$sb" "$sb/no-tmux" ""
+    assert_exit 0 "$RUN_RC" "unwritable feed, unverified write: still allowed"
+    assert_contains "$RUN_OUT" "NOT logged there" "unwritable feed, unverified write: reported"
+
+    command printf '{"orchestrator":"orch-B"}\n' >"$sb/.worktrees/.status/golem-7.json"
+    _edge_require "$sb" "$sb/no-tmux" "" --cross-owner "$_OW_REASON"
+    assert_exit 0 "$RUN_RC" "unwritable feed, override with a reason: still allowed"
+    assert_contains "$RUN_OUT" "NOT logged there" "unwritable feed, override: reported"
+
+    # The status dir itself cannot be created: a file is in its place.
+    new_sandbox sb
+    _edge_no_tmux_bin "$sb/no-tmux"
+    command rm -rf "$sb/.worktrees/.status"
+    : >"$sb/.worktrees/.status"
+    _edge_require "$sb" "$sb/no-tmux" ""
+    assert_exit 0 "$RUN_RC" "no status dir: still allowed"
+    assert_contains "$RUN_OUT" "NOT logged there" "no status dir: reported"
 }
 
 # The unverified line goes through the no-jq hand-built JSON too, where a quote in

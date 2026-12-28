@@ -929,6 +929,7 @@ run_fragment_test test_owner_real_tmux_probe_outcomes "ownership (#1373): the pr
 run_fragment_test test_owner_golem_id_is_checked_against_the_pane "ownership (#1373): GOLEM_ID exempts only a caller in that golem's own session"
 run_fragment_test test_owner_real_tmux_self_exemption "ownership (#1373): a real tmux pane's session name decides the self-exemption"
 run_fragment_test test_owner_status_dir_is_validated "ownership (#1373): the override log is not appended through an unsafe @golem_status_dir"
+run_fragment_test test_owner_unwritable_feed_never_refuses "ownership (#1373): a feed that cannot be written is reported and never refuses an allowed action"
 run_fragment_test test_owner_unverified_line_is_safe_without_jq "ownership (#1373): a quote-bearing --action cannot forge or break a no-jq UNVERIFIED line"
 run_fragment_test test_owner_shared_status_dir_logs_once "ownership (#1373): two spellings of one status dir log an override once"
 run_fragment_test test_owner_prose_steps_carry_the_guard "ownership (#1360, #1373): each rebase, train-merge and pool hand-off step carries the guard itself"

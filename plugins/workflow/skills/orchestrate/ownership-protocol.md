@@ -123,9 +123,9 @@ event to **both** feeds: mine, and the owner's (`@golem_status_dir`). That way
 the owning orchestrator sees who touched its golem and why. Any process on the
 server can set that option, so the line is appended only to an absolute,
 existing, non-symlink directory; otherwise a stderr note says the owner's feed
-was skipped. Never pass the flag
-because a refusal was inconvenient. That is the exact failure the guard exists
-to stop.
+was skipped. A feed that cannot be written is reported the same way and never
+refuses the action. Never pass the flag because a refusal was inconvenient. That
+is the exact failure the guard exists to stop.
 
 ## Spotting a problem in a peer's golem
 
