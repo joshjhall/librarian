@@ -362,7 +362,7 @@ _owner_is_self() {
     [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 2
     command -v tmux >/dev/null 2>&1 || return 2
     want="$(_owner_session "$1")"
-    have="$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" || return 2
+    have="$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" || return 2 # lint-allow-tmux-target: a %N pane id is already exact
     [ -n "$want" ] && [ -n "$have" ] || return 2
     [ "$want" = "$have" ]
 }
