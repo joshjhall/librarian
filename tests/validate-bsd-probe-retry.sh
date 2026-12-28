@@ -205,6 +205,23 @@ test_default_job_name_matches_ci() {
         "the script's default job name equals bsd-probe's display name"
 }
 
+# ci-full-run.sh waits for this retry before it reports a failure, on the values in
+# .claude/ci-tiering.yml (#1440). A value that drifts from the script's either
+# reports the failure too early or waits for a retry that never comes.
+test_ci_tiering_declares_the_same_retry() {
+    local cfg="$REPO_ROOT/.claude/ci-tiering.yml" job max gate
+    job="$(command sed -n 's/^auto_retry_job: //p' "$cfg")"
+    max="$(command sed -n 's/^auto_retry_max_attempts: //p' "$cfg")"
+    gate="$(command sed -n 's/^merge_gate_check: //p' "$cfg")"
+    assert_not_empty "$job" "the job is declared"
+    assert_not_empty "$max" "the bound is declared"
+    assert_not_empty "$gate" "the gate is declared"
+    assert_file_defines "$RETRY" "BSD_JOB_NAME=\"\${BSD_JOB_NAME:-$job}\"" "the same job"
+    assert_file_defines "$RETRY" "max_attempts=\"\${BSD_RETRY_MAX_ATTEMPTS:-$max}\"" "the same attempt bound"
+    assert_file_defines "$RETRY" "GATE_JOB_NAME=\"$gate\"" "the same merge gate"
+    assert_not_contains "$(command grep -v '^[[:space:]]*#' "$WORKFLOW")" "BSD_" "the workflow overrides neither default"
+}
+
 # The workflow is what gives the script `actions: write`; pin its trust shape.
 test_workflow_wiring() {
     local body
@@ -232,6 +249,7 @@ run_test test_missing_job_is_a_noop "no bsd-probe job is a no-op"
 run_test test_gh_error_is_loud "a gh error is loud and never re-runs"
 run_test test_bad_arguments_are_refused "bad arguments are refused"
 run_test test_default_job_name_matches_ci "the default job name matches ci.yml"
+run_test test_ci_tiering_declares_the_same_retry "ci-tiering.yml declares the same job, bound and gate (#1440)"
 run_test test_workflow_wiring "the retry workflow's trigger and trust shape"
 
 generate_report
