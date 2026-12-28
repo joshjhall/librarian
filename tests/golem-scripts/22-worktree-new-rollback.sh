@@ -7,7 +7,8 @@
 # Sourced by tests/validate-golem-scripts.sh after tests/lib/golem-sandbox.sh.
 # Only DEFINES test functions; the entry point dispatches them.
 
-# new_36 <sandbox> <local-files> — create issue 36's worktree; sets RUN_RC/RUN_OUT.
+# new_36 <sandbox> <local-files> [VAR=value ...] — create issue 36's worktree,
+# with extra environment if given; sets RUN_RC/RUN_OUT.
 new_36() {
     local sb="$1"
     RUN_RC=0
@@ -19,6 +20,7 @@ new_36() {
             GOLEM_WORKTREE_LOCAL_FILES="$2" \
             GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
             GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
+            "${@:3}" \
             "$REAL_BASH" "$WT_NEW" 36 2>&1)" || RUN_RC=$?
 }
 
@@ -68,6 +70,41 @@ test_worktree_new_undo_keeps_a_foreign_directory() {
     assert_file_exists "$sb/.worktrees/issue-36/leftover" "its contents are kept"
     assert_equals "" "$(command git -C "$sb" branch --list feature/issue-36)" "no branch is left"
     assert_not_contains "$RUN_OUT" "could not undo" "and nothing is reported as stuck"
+}
+
+# A worktree on another branch, reached through a spelling of GOLEM_WORKTREE_DIR
+# that does not match git's own listing, is refused before the undo is armed.
+test_worktree_new_undo_keeps_an_existing_worktree() {
+    local sb dir
+    new_sandbox sb
+    command git -C "$sb" worktree add -q -b other .worktrees/issue-36 HEAD
+    command touch "$sb/.worktrees/issue-36/uncommitted"
+    command ln -s .worktrees "$sb/linked"
+    for dir in .worktrees/ ./.worktrees linked; do
+        new_36 "$sb" .none GOLEM_WORKTREE_DIR="$dir"
+        assert_exit 1 "$RUN_RC" "$dir: the run is refused"
+        assert_contains "$RUN_OUT" "is already a checkout" "$dir: and says why"
+        assert_file_exists "$sb/.worktrees/issue-36/uncommitted" "$dir: uncommitted work is kept"
+        assert_equals "" "$(command git -C "$sb" branch --list feature/issue-36)" \
+            "$dir: no branch is left"
+    done
+}
+
+# Another run that creates the branch between the check and `git branch` keeps it.
+test_worktree_new_lost_race_keeps_the_other_branch() {
+    local sb real_git
+    new_sandbox sb
+    real_git="$(command -v git)"
+    command mkdir "$sb/stub"
+    # The other run's `git branch` happens first, so this run's own one fails.
+    command printf '#!/bin/sh\n[ "$1 $2" != "branch --" ] || "%s" "$@"\nexec "%s" "$@"\n' \
+        "$real_git" "$real_git" >"$sb/stub/git"
+    command chmod +x "$sb/stub/git"
+    new_36 "$sb" .none BASH_ENV= PATH="$sb/stub:$PATH"
+    assert_true "[ '$RUN_RC' -ne 0 ]" "losing the race fails the run"
+    assert_contains "$RUN_OUT" "already exists" "control: git branch itself refused"
+    assert_contains "$(command git -C "$sb" branch --list feature/issue-36)" \
+        "feature/issue-36" "the other run's branch is kept"
 }
 
 # An undo that cannot finish says so and keeps the setup step's exit code.

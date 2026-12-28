@@ -123,8 +123,16 @@ case "$GOLEM_BASE_REF" in
         ;;
 esac
 
-# The branch is created on its own first: only one run can create it, so from here
-# on whatever exists for issue N is this run's and is safe to undo.
+# The check above compares path strings, so a trailing slash or a symlink in
+# GOLEM_WORKTREE_DIR hides an existing worktree from it. The undo below would
+# delete that worktree, so ask the filesystem too.
+if [ -e "$wt/.git" ]; then
+    command echo "worktree-new: $wt is already a checkout — remove it first (worktree-rm.sh $N)" >&2
+    exit 1
+fi
+
+# The branch is created on its own first: only one run can create it. With no
+# checkout at $wt either, whatever exists from here on is this run's to undo.
 # `--` (#1363): the same config value as the fetch above. Without it a
 # slash-less dash-led ref (`-f`, `--orphan`) skips the fetch arm and parses as
 # a SWITCH here, silently forking from HEAD at exit 0.
