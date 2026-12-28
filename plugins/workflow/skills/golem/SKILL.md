@@ -74,7 +74,7 @@ approval, logged as a `--cross-owner` override (`orchestrate/ownership-protocol.
 
    - **`N` given** → use it.
    - **Bare `/workflow:golem` (no `N`)** → **priority-select**. Run `/workflow:next-issue`'s priority
-     query read-only (see `next-issue/state-format.md` § Priority Ordering for the
+     query read-only (see `next-issue/selection.md` § Priority Ordering for the
      exact `gh`/`glab` commands — the nested severity × effort walk, excluding
      `status/in-progress` etc. and applying the blocked-by exclusion). Take the
      first open, unassigned, unblocked issue, **show it** (number, title, labels),
@@ -382,7 +382,7 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
 - **Smoothest at L3–L4** (chains straight through to merge + auto-teardown) or on
   `effort/trivial`/`small` issues. At **L1–L2 on a medium/large** issue,
   `/workflow:next-issue` reaches its "After plan approval" context reset that suggests
-  `/clear` (`next-issue/state-format.md`); inside an `EnterWorktree` session a
+  `/clear` (`next-issue/reset-points.md`); inside an `EnterWorktree` session a
   `/clear` may drop the worktree cwd. `/workflow:next-issue` now emits a **worktree-aware**
   resume hint for that case — its `/clear` suggestion names `/workflow:golem N`
   from the main checkout (the collision guard re-enters this worktree), with

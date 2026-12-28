@@ -1,0 +1,201 @@
+"""Unit tests for plugins/workflow/scripts/token_attribute_shapes.py (#1080)."""
+
+from __future__ import annotations
+
+import datetime
+
+import pytest
+from conftest import load_tool
+from transcripts import MODEL, assistant, result, tool_use, write_session
+
+shp = load_tool("plugins/workflow/scripts/token_attribute_shapes.py")
+
+UTC = datetime.timezone.utc
+WORKTREE = "-w-repo--worktrees-issue-7"
+
+
+@pytest.mark.parametrize(
+    ("command", "shape"),
+    [
+        # Skill docs, however the path is spelled.
+        ("cat plugins/workflow/skills/x/a.md", "skill-docs"),
+        ("cat plugins/dev-core/agents/debugger.md", "skill-docs"),
+        ("cd plugins/w/skills/x && sed -n 1,80p a.md", "skill-docs"),
+        ("cd plugins/w; cd skills/x; cat a.md | head -420", "skill-docs"),
+        ("D=plugins/w/skills/x; cat $D/a.md ${D}/b.md", "skill-docs"),
+        ("for f in skills/x/a.md skills/x/b.md; do cat $f; done", "skill-docs"),
+        ("cat plugins/w/skills/x/run.sh", "file-reads"),
+        # Readers: only a named file is a read, and a pattern is not a file.
+        ("sed -n '1,80p' src/a.py", "file-reads"),
+        ("head -n 20 src/a.py", "file-reads"),
+        ("awk '{print $1}' src/a.py", "file-reads"),
+        ("command cat a.py", "file-reads"),
+        ("cat -n src/a.py", "file-reads"),
+        ("sed -e p src/a.py", "file-reads"),
+        ("tail -40 .claude/tmp/run.log", "captured-output"),
+        ("cat /p/tool-results/abc.txt", "captured-output"),
+        ("grep FAIL .claude/tmp/run.log", "captured-output"),
+        # A pipeline is what its source printed.
+        ("git diff | head -50", "git-diff"),
+        ("git log --oneline | grep fix | sed 's/a/b/'", "other"),
+        ("gh pr view 3 --json body | jq .body", "gh"),
+        ("git -C /w show HEAD:a.py", "git-diff"),
+        ("git diff --stat origin/main", "other"),
+        # Tests and scans, through their wrappers.
+        ("timeout 580 bash tests/validate-x.sh", "tests-and-lint"),
+        ("timeout -k 5 580 just test-parallel", "tests-and-lint"),
+        ("uv run --no-project python -m pytest -q", "tests-and-lint"),
+        ("python3 -m pytest", "tests-and-lint"),
+        ("tests/run-all.sh", "tests-and-lint"),
+        ("ruff check .", "tests-and-lint"),
+        ("bash /opt/p/skills/ship-issue/pre-review-gates.sh f n", "scans"),
+        ("plugins/p/skills/check-x/patterns.sh f", "scans"),
+        ("just --list", "other"),
+        ("python3 -c 'print(1)'", "other"),
+        ("uv pip list", "other"),
+        # Searches.
+        ("grep -rn foo", "search"),
+        ("grep -n foo a.py", "search"),
+        ("rg foo", "search"),
+        ("ls -la", "search"),
+        ("cat a.txt | grep foo", "file-reads"),
+        # Redirected output never reached the window.
+        ("tests/run-all.sh > run.log 2>&1; echo $?", "other"),
+        ("tests/run-all.sh > run.log 2>&1; tail -5 run.log", "captured-output"),
+        # Weak shapes give way; two strong ones do not.
+        ("cat src/a.py; grep -n foo b.py; git status", "file-reads"),
+        ("grep -n foo b.py; git status", "search"),
+        ("cat src/a.py; git diff", "mixed"),
+        ("cat src/a.py skills/x/a.md", "mixed"),
+        # Nothing to classify.
+        ("", "other"),
+        ("X=1", "other"),
+        ("cd", "other"),
+        ("timeout", "other"),
+    ],
+)
+def test_classify_shape(command, shape):
+    assert shp.classify_shape(command) == shape
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("gh pr create --fill", True),
+        ("git push && GH_TOKEN=x command gh pr create", True),
+        ("cat <<'E'\ngh pr create\nE", False),
+        ("echo 'gh pr create'", False),
+        ("gh pr view", False),
+    ],
+)
+def test_opens_pr(command, expected):
+    assert shp.opens_pr(command) is expected
+
+
+def at(minute, day=23):
+    return f"2026-08-{day}T09:{minute:02d}:00Z"
+
+
+def call(uid, command, chars, minute, *, day=23, model=MODEL):
+    stamp = at(minute, day)
+    block = tool_use(uid, command=command)
+    return [
+        assistant(f"m-{uid}", [block], ts=stamp, model=model),
+        result(uid, chars, ts=stamp),
+    ]
+
+
+def pr(minute, day=23):
+    return call(f"pr{day}{minute}", "gh pr create --fill", 40, minute, day=day)
+
+
+def window(since=None, until=None):
+    days = [
+        datetime.datetime(2026, 8, d, tzinfo=UTC) if d else None for d in (since, until)
+    ]
+    return shp.Window(*days)
+
+
+@pytest.fixture
+def report(tmp_path, capsys):
+    """Return ``call(window) -> {(model, shape): row}``, asserting a 0 exit."""
+
+    def run(win=None):
+        assert shp.cmd_bash_shape(tmp_path, UTC, win or window()) == 0
+        lines = capsys.readouterr().out.splitlines()
+        (header,) = [ln for ln in lines if ln.startswith("# columns: ")]
+        columns = header.removeprefix("# columns: ").split("\t")
+        rows = [
+            dict(zip(columns, ln.split("\t"), strict=True))
+            for ln in lines
+            if not ln.startswith("#")
+        ]
+        assert list(rows[0])[:2] == ["window_start", "model"]
+        return {(r["model"], r["shape"]): r for r in rows}
+
+    return run
+
+
+def test_counts_only_what_came_before_the_pull_request(tmp_path, report):
+    # The first session handed off; the second opened the PR. File names sort
+    # against time, so the cut must come from the stamps.
+    first = call("a", "cat skills/x/a.md", 4000, 1)
+    second = call("b", "git diff", 12000, 5) + pr(6) + call("c", "git diff", 80000, 7)
+    write_session(tmp_path, first, "z", WORKTREE)
+    write_session(tmp_path, second, "a", WORKTREE)
+    rows = report()
+    assert {shape for _model, shape in rows} == set(shp.SHAPES)
+    docs, diff = rows[MODEL, "skill-docs"], rows[MODEL, "git-diff"]
+    assert (docs["calls"], docs["result_tokens"], docs["token_share_pct"]) == (
+        "1",
+        "1000",
+        "25.0",
+    )
+    assert (diff["calls"], diff["result_tokens"], diff["token_share_pct"]) == (
+        "1",
+        "3000",
+        "75.0",
+    )
+
+
+def test_figures_are_per_worktree_and_per_model(tmp_path, report):
+    write_session(tmp_path, call("a", "git diff", 4000, 1) + pr(2), "a", WORKTREE)
+    other = call("b", "git diff", 8000, 1) + call("c", "ls", 40, 1, model="m2") + pr(2)
+    write_session(tmp_path, other, "a", WORKTREE + "8")
+    rows = report()
+    diff = rows[MODEL, "git-diff"]
+    assert (diff["worktrees"], diff["tokens_per_worktree"]) == ("2", "1500")
+    assert (rows["m2", "search"]["worktrees"], rows["m2", "search"]["calls"]) == (
+        "1",
+        "1",
+    )
+
+
+def test_a_window_selects_whole_worktrees_by_pr_time(tmp_path, report):
+    # Work on day 23, PR on day 24: all of it belongs to a window that opens at 24.
+    records = call("a", "git diff", 4000, 1) + pr(1, day=24)
+    write_session(tmp_path, records, "a", WORKTREE)
+    row = report(window(since=24))[MODEL, "git-diff"]
+    assert row["result_tokens"] == "1000"
+    assert row["window_start"] == "2026-08-24T00:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    ("records", "project", "win"),
+    [
+        (call("a", "ls", 40, 1), WORKTREE, window()),  # never opened a PR
+        (call("a", "ls", 40, 1) + pr(2), "-w-repo", window()),  # not a worktree
+        (call("a", "ls", 40, 1) + pr(2), WORKTREE, window(since=24)),
+    ],
+)
+def test_nothing_to_report_exits_3(records, project, win, tmp_path, capsys):
+    write_session(tmp_path, records, "a", project)
+    assert shp.cmd_bash_shape(tmp_path, UTC, win) == 3
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert "opened a pull request" in out.err
+
+
+def test_output_too_small_to_round_is_zero_not_a_crash(tmp_path, report):
+    write_session(tmp_path, call("a", "ls", 0, 1) + pr(2), "a", WORKTREE)
+    assert report()[MODEL, "search"]["token_share_pct"] == "0.0"

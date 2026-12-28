@@ -5,9 +5,9 @@ description: Issue-driven development workflow that picks the next issue by seve
 # Next Issue
 
 **Companion file**: See `state-format.md` in this skill directory for the state
-file schema (JSON), priority ordering commands, branch naming convention,
-checkpoint structure, and reset points. Load it at the start of every
-invocation. When selection touches a **blocked** issue (an explicitly-named
+file schema (JSON), branch naming convention and checkpoint structure. Load it at
+the start of every invocation. Load `selection.md` only when **no** issue number
+was given, and `reset-points.md` only to suggest a `/clear`. When selection touches a **blocked** issue (an explicitly-named
 issue with open dependencies, or a `Blocked by`/`Depends on`/`status/blocked`
 candidate), load `dependency-queue.md` for the blocked-by exclusion and the
 dependency-queue algorithm. See `escalation-protocol.md` when a **mid-flight**
@@ -263,10 +263,10 @@ or has no `files_planned` (nothing to re-present).
    directly, and a cycle errors out with that same escape hatch.
 
 1. **Otherwise query by priority** using the nested severity x effort loop
-   (see `state-format.md` for exact commands). **Important**: all queries
+   (load `selection.md` for exact commands). **Important**: all queries
    MUST exclude issues with `status/in-progress`, `status/pr-pending`,
    `status/commit-pending`, `status/on-hold`, or `status/blocked` labels — see
-   `state-format.md` for the exact `--search` / post-filter syntax. For each
+   `selection.md` for the exact `--search` / post-filter syntax. For each
    candidate the query returns, also apply the **blocked-by exclusion**
    (`dependency-queue.md` § Blocked-by Exclusion): parse `Blocked by #N` /
    `Depends on #N` / native `blockedBy` references and **skip** the candidate
@@ -283,7 +283,7 @@ or has no `files_planned` (nothing to re-present).
    > orchestrate worker pool rather than a plain `/workflow:next-issue`, layer the
    > **in-flight collision check** over this priority order — prefer the first
    > priority issue predicted disjoint from in-flight golems' files, holding the
-   > slot if only colliding candidates remain. See `state-format.md` §
+   > slot if only colliding candidates remain. See `selection.md` §
    > Collision-aware selection. A standalone `/workflow:next-issue` ignores this and picks
    > strictly by priority. The **blocked-by exclusion** is applied first in both
    > cases (it lives in the shared priority walk), so a blocked candidate is

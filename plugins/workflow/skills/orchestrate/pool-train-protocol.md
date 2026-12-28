@@ -57,7 +57,7 @@ never detects a freed slot:
    - **in-flight** golems with their changed files (`gh pr view <N> --json files`
      for golems with a PR; the issue's `## Affected Files` section otherwise),
    - the **backlog** — the next issues in `next-issue` priority order
-     (`state-format.md` § Priority Ordering, status-label-excluded), each with
+     (`selection.md` § Priority Ordering, status-label-excluded), each with
      its predicted files (issue `## Affected Files` + `component/*` labels).
 
    Stage the harness (`${CLAUDE_PLUGIN_ROOT}/scripts/harness-stage.sh stage

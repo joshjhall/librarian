@@ -6,7 +6,7 @@
 # growth, spawn prefix distribution, Bash read-vs-mutate, attachment volume.
 # Filed for issue #788.
 #
-# Usage: token-attribute.sh [debt|floor|growth|prefix|bash-class|attachments]
+# Usage: token-attribute.sh [debt|floor|growth|prefix|bash-class|attachments|bash-shape]
 #                           [--root DIR] [--tz ZONE]
 #
 # THE BASH-FALLBACK DECISION, AND ITS REASON (#788 AC8). There is NO bash

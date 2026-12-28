@@ -1,8 +1,9 @@
 # Next Issue — State & Reference
 
 Reference companion for `SKILL.md`. Load this at the start of every
-`/workflow:next-issue` invocation for the state file schema, priority query commands,
-and branch naming rules.
+`/workflow:next-issue` invocation for the state file schema and branch naming rules.
+Load `selection.md` only to pick an issue by priority, and `reset-points.md` only
+to suggest a `/clear`.
 
 ---
 
@@ -146,284 +147,9 @@ up with full context.
 
 ### When to Write Checkpoints
 
-Write or update the checkpoint before every reset point (see Reset Points
-below). Each checkpoint overwrites the previous one — only the most recent
-phase transition matters.
-
----
-
-## Reset Points
-
-Reset points are natural boundaries where the conversation context can be
-safely cleared. The state file (with checkpoint) preserves continuity.
-
-| Pipeline Phase      | Reset Mode | Why                                                              |
-| ------------------- | ---------- | ---------------------------------------------------------------- |
-| After plan approval | Suggest\*  | Exploration context is stale; implementation needs only the plan |
-| Between impl. loops | Automatic  | Each loop runs as separate Task invocation (natural boundary)    |
-| After review        | Suggest    | Implementation context is stale; shipping needs only the result  |
-| After ship          | Required   | Everything is stale; clean slate for next issue                  |
-| Context at threshold | Suggest\*\* | Accumulated context now costs ~3x the floor for identical work (#784) |
-
-\*\* **Size-triggered reset (#784).** The rows above are keyed to *phase*; this
-one is keyed to *size*, and it can fire at any of them. Run
-`scripts/context-budget.sh check <worktree>` at a reset point in a golem or other
-long unattended run; on a `handoff` verdict write the checkpoint and end the
-session so the resumed one starts at the floor rather than at 400k. It reuses the
-`checkpoint` object below unchanged — **no new state format**. An **interactive**
-session gets a one-line advisory and is never cycled. Full protocol:
-`handoff-protocol.md`.
-
-\* **`--ship` fast-path exception**: when `/workflow:next-issue` is invoked with `--ship`
-(or `--now`) on an `effort/trivial`/`small` issue, the "After plan approval"
-reset is **skipped** — the run chains straight into `/workflow:ship-issue` in the
-same context (the small planning footprint does not justify a reset). The
-plan-approval gate itself is preserved, and the run never selects L4. For
-`effort/medium`/`large` the reset point is unaffected.
-
-\* **L3–L4 exception**: when `/workflow:next-issue` runs at **L3 or L4** (`--level 3`/`4`)
-— **every** reset point above is bypassed: the run invokes `/workflow:ship-issue` in the
-same turn (via the `Skill` tool) and never reaches the "After plan approval",
-"After review", or "After ship" boundaries as distinct resets. The orchestrate
-golem launch's `;`-chained `/workflow:ship-issue` is the only resume path if
-the turn exits early. Such a run sets `autonomy_level`. The bypass skips the
-`/clear` **suggestion** only — the context-budget check still runs at each
-`budget-check-site` (`handoff-protocol.md` § *Where the check runs*, #1057). Whether it removes the
-**plan-approval gate** is level-driven (see `SKILL.md` § Autonomy Levels): an
-**L4** run
-(non-critical) auto-passes the plan gate; an **L1–L3** run — including a capped
-`severity/critical` — keeps it and pauses at `ExitPlanMode` for human approval
-before continuing. (An **L1–L2** run stops at the routine ship gates too, so it
-does not reach this in-turn ship handoff.)
-
-\* **Linked-worktree adaptation**: the reset points above are **Suggest** mode
-(not skipped) inside a linked worktree — e.g. a `/workflow:golem` run — but the suggestion
-is **worktree-aware**. This matters for **any plan-gate-kept L1–L2 run** that
-reaches the "After plan approval" reset inside a worktree — most commonly
-`effort/medium`/`large` issues (never `--ship`-eligible), but also an
-`effort/trivial`/`small` issue run without `--ship`/`--now` (the `--ship`
-fast-path is the only thing that skips this reset, and it is opt-in). A bare
-`/clear` may return the session
-to the **main checkout** and drop the worktree cwd, so the resume instruction
-carries an `EnterWorktree` re-entry step before `/workflow:next-issue` (see the Reset
-Suggestion Template below). Detect the worktree with the repo-standard idiom
-(`git rev-parse --git-dir` != `git rev-parse --git-common-dir`; the same check the
-golem nesting guard and `ship-issue/execute-protocol.md` use). The L3–L4 exception
-above already bypasses these resets entirely, so the adaptation only applies to a
-plan-gate-kept L1–L2 run.
-
-| Orchestrator Action | Reset Mode | Why                                                        |
-| ------------------- | ---------- | ---------------------------------------------------------- |
-| After each merge    | Suggest    | Agent diff context is stale; next merge is different files |
-| After sync          | Suggest    | Mechanical rebase output is noise                          |
-
-### Reset Modes
-
-| Mode          | Behavior                                                              |
-| ------------- | --------------------------------------------------------------------- |
-| **Suggest**   | Suggest `/clear` with reason; continue if user declines               |
-| **Automatic** | Sub-agent/Task boundary = natural context boundary (no action needed) |
-| **Required**  | Write checkpoint, stop, require `/clear` + `/workflow:next-issue` to resume    |
-
-### Reset Suggestion Template
-
-When suggesting a reset from the **primary checkout**, use this format:
-
-> Exploration/planning phase complete. Context can be safely cleared — state
-> saved to `.claude/memory/tmp/next-issue-{N}.json`. Run `/clear` then
-> `/workflow:next-issue` to resume from {next_phase}.
-
-When suggesting a reset from a **linked worktree** (`git rev-parse --git-dir` !=
-`git rev-parse --git-common-dir`), a bare `/clear` may drop the worktree cwd, so
-use the worktree-aware variant:
-
-> Exploration/planning phase complete. Context can be safely cleared — state
-> saved to `.claude/memory/tmp/next-issue-{N}.json`. `/clear` may return you to
-> the main checkout — from there, run `/workflow:golem {N}`: it finds
-> `.worktrees/issue-{N}`, offers to re-enter it, and resumes from {next_phase}.
-> If you are still inside the worktree (golem refuses to nest), run
-> `/workflow:next-issue {N}` instead, re-entering first with
-> `EnterWorktree({ path: ".worktrees/issue-{N}" })` if the cwd was dropped.
-
-If the user declines, continue normally — the suggestion is advisory.
-
----
-
-## Status Labels
-
-Five labels track in-flight or not-ready work and prevent an issue from being
-picked up:
-
-| Label                   | Set by                        | Meaning                                               |
-| ----------------------- | ----------------------------- | ----------------------------------------------------- |
-| `status/in-progress`    | `/workflow:next-issue` (Phase 1)       | An agent has selected this issue and is working on it |
-| `status/pr-pending`     | `/workflow:ship-issue` (Option 1) | A PR has been created; awaiting review/merge          |
-| `status/commit-pending` | `/workflow:ship-issue` (Option 3) | Fix committed locally but not yet pushed              |
-| `status/on-hold`        | Manual                        | Issue intentionally deferred; not ready to work on    |
-| `status/blocked`        | Manual                        | Issue has an unresolved dependency; not ready to work |
-
-The first four labels are **excluded** by the `--search` filter in every
-priority query (see below) so that in-progress issues are never re-selected.
-`status/blocked` is handled by the **blocked-by exclusion** (see below): it is
-filtered the same way, alongside parsed `Blocked by` / `Depends on` / native
-blocked-by references.
-
----
-
-## Blocked-by Exclusion
-
-Selection must never dispatch an issue whose declared dependencies are still
-open — a golem would plan against an unresolved blocker and, on an **L4**
-(gate-skipping) path, could resolve the upstream decision by fiat. This
-exclusion is a **sibling of the status-label exclusion above**, applied at the
-same point in the priority loop, so `orchestrate` dispatch and pool refill
-inherit it automatically.
-
-In brief: a candidate is **blocked** when a `status/blocked` label, a
-`Blocked by #N` / `Depends on #N` body reference, or a GitHub native `blockedBy`
-relationship points at an **open** issue. **Priority** selection **skips** a
-blocked candidate (`#572 skipped — blocked by open #467`) and walks on;
-**explicit** selection (`/workflow:next-issue 572`) instead **queues the open
-dependencies first** and works them toward the named target (§ Dependency
-Queue). `--force-target` / `--no-deps` restores warn-and-proceed.
-
-> **On-demand companion:** the full detection recipe (native + body + label,
-> per-platform), the exact skip vs. queue dispositions, and the `--force-target`
-> escape hatch live in **`dependency-queue.md`** — load it only when selection
-> actually touches a blocked issue.
-
----
-
-## Dependency Queue
-
-When an operator explicitly names an issue that has **open** declared
-dependencies (`/workflow:next-issue 5` where #5 declares `Depends on #2, #4`),
-`/workflow:next-issue` resolves the dependencies and works them first, driving toward the
-named **target** across successive runs. The queue lives in a **singleton** file
-separate from the per-issue state (it survives each dependency landing, which
-`/workflow:ship-issue` deleting a per-issue state file would not):
-
-Path: `.claude/memory/tmp/next-issue-queue.json` (schema:
-`schemas/next-issue-queue.schema.json`).
-
-In brief: resolve the target's open blockers transitively (cycle-safe,
-diamond-safe), order them topologically deepest-first with the target last,
-persist the queue, and work the **first open, unblocked** entry each cycle. A
-plain `/workflow:next-issue` advances the queue (dropping closed entries, recomputing
-`active`, deleting the file once only the target remains); a detected cycle stops
-with an `ERROR:` and points at `--force-target`.
-
-> **On-demand companion:** the full resolution algorithm (transitive walk, cycle
-> detection, topological order), the queue schema fields, the advancing/resuming
-> rules, and the orchestrate golem-cache-coherence caveat live in
-> **`dependency-queue.md`** — load it only when building or advancing a queue.
-
----
-
-## Priority Ordering
-
-Query issues in this order — first match wins. This is a nested loop:
-severity (descending) x effort (ascending), so critical+trivial issues are
-picked first and low+large issues last.
-
-### GitHub (`gh`)
-
-```bash
-# Loop through severity levels (most critical first)
-for severity in critical high medium low; do
-  # Within each severity, prefer smaller effort
-  for effort in trivial small medium large; do
-    gh issue list \
-      --label "severity/${severity}" \
-      --label "effort/${effort}" \
-      --state open \
-      --assignee "" \
-      --search "-label:status/in-progress -label:status/pr-pending -label:status/commit-pending -label:status/on-hold -label:status/blocked" \
-      --limit 1 \
-      --json number,title,labels,body
-  done
-done
-```
-
-After the query returns a candidate, apply the **blocked-by exclusion** above
-(parse `Blocked by`/`Depends on`/native `blockedBy`, check each referenced
-issue's state): if any blocker is still open, skip the candidate with a
-one-line note and continue the priority walk. The `-label:status/blocked` filter
-covers the operator-set label cheaply; the per-candidate parse covers
-body/native references the query can't express.
-
-### GitLab (`glab`)
-
-GitLab's `glab issue list` does not support negative label filters natively.
-Fetch slightly more results and post-filter:
-
-```bash
-for severity in critical high medium low; do
-  for effort in trivial small medium large; do
-    # Fetch up to 5 and filter out status labels
-    glab issue list \
-      --label "severity/${severity}" \
-      --label "effort/${effort}" \
-      --not-assignee \
-      --per-page 5 \
-    | while read -r line; do
-        # Skip issues with status/in-progress, status/pr-pending, status/commit-pending, status/on-hold, or status/blocked labels
-        issue_num=$(/usr/bin/printf '%s\n' "$line" | /usr/bin/awk '{print $1}')
-        labels=$(glab issue view "$issue_num" --output json | /usr/bin/grep -o '"status/[^"]*"')
-        if ! /usr/bin/printf '%s\n' "$labels" | /usr/bin/grep -qE 'status/in-progress|status/pr-pending|status/commit-pending|status/on-hold|status/blocked'; then
-          /usr/bin/printf '%s\n' "$line"
-          break
-        fi
-      done
-  done
-done
-```
-
-### Collision-aware selection (pool refill)
-
-The priority loop above picks the single highest-priority eligible issue. The
-**blocked-by exclusion** (above) is already part of that loop, so a candidate
-with an open blocker is skipped before any collision logic runs — pool refill
-inherits dependency-awareness for free. When the **orchestrate worker pool**
-(Phase P) refills a free slot, it then layers an **in-flight collision check**
-on top of that order: a freshly-picked issue whose work is predicted to overlap
-an in-flight golem's files would collide on the merge train (#602), so the pool
-prefers the next priority issue that is predicted **disjoint**.
-
-The overlap prediction is heuristic — the candidate issue's `## Affected Files`
-section plus its `component/*` labels vs each in-flight golem's changed files
-(`gh pr view <N> --json files`, or the golem's issue `## Affected Files` before
-it has a PR). The rule:
-
-- Walk the priority order; pick the first candidate predicted disjoint from
-  **every** in-flight golem **and** from any candidate already picked this sweep.
-- A candidate with **no** predicted files is dispatchable but ranked last (don't
-  starve the pool on pure uncertainty) — a slot is held only on a **predicted**
-  collision, never on mere unknown.
-- If only colliding candidates remain, **hold** the slot (leave it idle) rather
-  than dispatch a guaranteed-colliding pick.
-
-The actual consumer is `orchestrate/workflow.js` `mode: "pool"` (pure
-computation); this section documents the shared heuristic where the priority
-logic lives. A plain `/workflow:next-issue` run (no pool) ignores the collision check —
-it selects strictly by priority.
-
-### Fallback
-
-If no labeled issues match, fall back to the oldest open issue (still
-excluding status labels):
-
-```bash
-# GitHub
-gh issue list \
-  --state open \
-  --search "-label:status/in-progress -label:status/pr-pending -label:status/commit-pending -label:status/on-hold -label:status/blocked" \
-  --limit 1 \
-  --json number,title,labels,body
-
-# GitLab — fetch more and post-filter as above
-glab issue list --per-page 5
-```
+Write or update the checkpoint before every reset point (`reset-points.md`). Each
+checkpoint overwrites the previous one — only the most recent phase transition
+matters.
 
 ---
 
@@ -454,7 +180,8 @@ From the issue title:
 1. Trim to 40 characters max
 1. Remove trailing hyphens
 
-Example: `"Fix Critical Auth Bypass in Session Handler"` → `fix-critical-auth-bypass-in-session-handler` → trimmed to `fix-critical-auth-bypass-in-session`
+Example: `"Fix Critical Auth Bypass in Session Handler"` →
+`fix-critical-auth-bypass-in-session-handler` → trimmed to `fix-critical-auth-bypass-in-session`
 
 ### Branch Creation
 
@@ -488,12 +215,6 @@ For `effort/medium` and `effort/large` issues, load
 - Phase 3 (Make it Tested) — add/update tests
 
 For `effort/trivial` and `effort/small` issues, a brief inline plan suffices.
-
-### codebase-audit
-
-The priority labels (`severity/*`, `effort/*`) are created by the
-`/review-audit:codebase-audit` command's issue-writer agents. This skill is designed to
-consume those labels directly — no label mapping needed.
 
 ### Commit Message for Issue Closure
 

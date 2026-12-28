@@ -25,7 +25,7 @@ dispatch is sequential and cheap — **not** workflow-driven.
 > composition selects by priority as below and asks the L1–L4 question itself.
 
 1. **Select issues** by priority using the ordering in
-   `next-issue/state-format.md` (exclude issues already labeled
+   `next-issue/selection.md` (exclude issues already labeled
    `status/in-progress`, `status/pr-pending`, `status/commit-pending`,
    `status/on-hold`). Accept explicit issue numbers if provided. **Read each
    selected issue's `severity/*` label now** — a `severity/critical` issue is

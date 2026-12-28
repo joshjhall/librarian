@@ -1,7 +1,7 @@
 # Next Issue — Context Handoff Protocol
 
 On-demand companion for `next-issue/SKILL.md` and `phase2-plan.md`. Load this at
-a **reset point** (see `state-format.md` § Reset Points) when the run is a golem
+a **reset point** (see `reset-points.md`) when the run is a golem
 or any long unattended session, or whenever `golem-status.sh` shows a golem at
 `HANDOFF DUE`.
 
@@ -68,7 +68,7 @@ session on a reading that did not happen.
 **At every pipeline boundary a golem passes — not only at reset points (#1057).**
 The check used to live only in `golem/SKILL.md` § Phase C, which an orchestrated
 golem never loads (it launches as a bare `/workflow:next-issue N --level L`), and
-the L3–L4 exception in `state-format.md` § Reset Points bypasses every reset
+the L3–L4 exception in `reset-points.md` bypasses every reset
 point. Measured: five golems ran to 170k–400k and executed the check **zero**
 times. So the check is pinned to three sites every golem executes, each marked
 `budget-check-site` and enforced by `tests/lint-budget-check-sites.sh`:
@@ -152,7 +152,7 @@ than by phase.
    populated checkpoint, and picks up at `next_action`. For a worktree run, prefer
    `/workflow:golem {N}` from the main checkout (it re-enters the worktree), with
    `EnterWorktree` + `/workflow:next-issue {N}` as the fallback — exactly as the
-   worktree-aware reset suggestion in `state-format.md` describes.
+   worktree-aware reset suggestion in `reset-points.md` describes.
 
 ## Why the threshold is 175k
 

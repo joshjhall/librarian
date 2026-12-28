@@ -43,6 +43,7 @@ Subcommands (one per analysis the findings needed):
   prefix       subagent prefix distribution across spawns
   bash-class   Bash command read-vs-mutate classification
   attachments  attachment-type volume
+  bash-shape   Bash output before the pull request, by what was read
 
 OUTPUT is the #781 TSV contract: `#`-prefixed comment lines (header + the column
 names) followed by rows whose first two fields are always window_start and model,
@@ -75,7 +76,7 @@ import sys
 # (`python3 token-attribute.py`, which is how the sibling token-attribute.sh
 # shim exec's it), so there is no package context and a relative import would
 # fail. Its own name carries a hyphen and is therefore not importable either,
-# which is why the shared code lives in the two underscore-named siblings rather
+# which is why the shared code lives in the underscore-named siblings rather
 # than here. Same idiom as check-decomposition/patterns.py and
 # ship-issue/split-verify.py.
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,6 +97,7 @@ from token_attribute_reports import (  # noqa: E402
     cmd_growth,
     cmd_prefix,
 )
+from token_attribute_shapes import cmd_bash_shape  # noqa: E402
 from transcript_dirs import projects_dir  # noqa: E402
 
 SUBCOMMANDS = {
@@ -105,6 +107,7 @@ SUBCOMMANDS = {
     "prefix": cmd_prefix,
     "bash-class": cmd_bash_class,
     "attachments": cmd_attachments,
+    "bash-shape": cmd_bash_shape,
 }
 
 
