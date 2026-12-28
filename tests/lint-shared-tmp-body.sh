@@ -13,7 +13,7 @@
 # spelling from coming back.
 #
 # WHAT IT MATCHES: a publish-from-file flag — `--body-file`, `--notes-file`, or
-# gh's short `-F` after a `gh` token on the same line (#1438) — followed by
+# the short `-F` of a `gh` or `glab` command (#1438) — followed by
 # whitespace or `=`, an optional quote or backtick, and a shared host scratch
 # path: `/tmp/`, `/var/tmp/`, `/dev/shm/`, or `$TMPDIR` / `${TMPDIR}`. ANY such
 # path fires, not only a fixed name: every host-scratch body path is shared. A
@@ -34,8 +34,8 @@
 # ambiguous it fires, and the marker is the way out: a `**/tmp/x` glob looks the
 # same as a bold host path. Two rare spellings pass: `_`-emphasis around a path,
 # since a directory name may end in `_`, and the spaceless `<in>/tmp/out` pair.
-# A publish is recognized by its flag and value on ONE line, with `gh` on it too
-# for the short `-F`; through any other spelling (`--body "$(cat /tmp/x)"`, a `\`
+# A publish is recognized by its flag and value on ONE line, with the CLI on it
+# too for the short `-F`; through any other spelling (`--body "$(cat /tmp/x)"`, a `\`
 # continuation) it fires as scratch.
 #
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
@@ -75,8 +75,10 @@ fi
 # A publish is a from-file flag whose VALUE holds a shared root, however the value
 # is spelled: `-F /tmp/x`, `-F/tmp/x`, `-F body=@/tmp/x`, `"${B:-/tmp/x}"`. The value
 # ends at a space or a shell operator, so `-F a.md > /tmp/out` is scratch.
-# Short `-F` is also grep's, so it needs a `gh` token before it (#1438).
-PUBLISH_FLAG="((^|[^[:alnum:]_-])(--body-file|--notes-file|--field)|(^|[^[:alnum:]_-])gh[^[:alnum:]_-](.*[^[:alnum:]_-])?-[[:alpha:]]*F)"
+# Short `-F` is also grep's, so it needs a `gh` or `glab` before it in the same
+# command (#1438): CLI_ARGS stops at a `|`, `;` or `&` unless it is quoted.
+CLI_ARGS="([^\"'|;&]|\"[^\"]*\"|'[^']*')*"
+PUBLISH_FLAG="((^|[^[:alnum:]_-])(--body-file|--notes-file|--field)|(^|[^[:alnum:]_-])(gh|glab)[^[:alnum:]_-](${CLI_ARGS}[^[:alnum:]_-])?-[[:alpha:]]*F)"
 PUBLISH_ROOT="([^[:space:]<>|;&]*[^[:alnum:]_.}/~)[:space:]<>|;&])?((/var)?/tmp|/dev/shm)/|[^[:space:]<>|;&]*\\\$\\{?TMPDIR"
 PATTERN="${PUBLISH_FLAG}[\"']?([[:space:]]+|=)?(${PUBLISH_ROOT})"
 MARKER='lint-allow-shared-tmp-body:'

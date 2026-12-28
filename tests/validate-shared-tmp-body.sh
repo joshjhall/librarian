@@ -197,13 +197,16 @@ args: ["--body-file","/tmp/x.md"] # lint-allow-shared-tmp: x
 gh pr create "--body-file" /tmp/x.md # lint-allow-shared-tmp: x
 gh release create v1 --notes-file "/tmp/n.md" # lint-allow-shared-tmp: x
 gh issue create --body-file /var/tmp/a.md # lint-allow-shared-tmp: x
-gh issue create -F /dev/shm/b.md # lint-allow-shared-tmp: x'
+gh issue create -F /dev/shm/b.md # lint-allow-shared-tmp: x
+glab api x -F body=@/tmp/x.md # lint-allow-shared-tmp: x
+gh pr create --title "a | b; c" -F /tmp/x.md # lint-allow-shared-tmp: x
+ls | gh pr create "-F" /tmp/x.md # lint-allow-shared-tmp: x'
     assert_equals "1" "$RC" "no publish spelling is excused by the scratch marker"
     local n
-    for n in 1 2 3 4 5 6 7 8 9 10; do
+    for n in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
         assert_contains "$OUT" "SKILL.md:$n:" "marked publish on line $n is named"
     done
-    assert_contains "$OUT" "10 shared /tmp body recipe(s)" "each is reported as a publish"
+    assert_contains "$OUT" "13 shared /tmp body recipe(s)" "each is reported as a publish"
     run_case 'gh issue create --body-file .claude/tmp/x.md > /tmp/out # lint-allow-shared-tmp: x
 gh issue create -F .claude/tmp/x.md>/tmp/out # lint-allow-shared-tmp: x
 gh pr create --body-file "$ROOT"/tmp/x.md
@@ -292,10 +295,9 @@ gh issue comment 5 -F /tmp/x.md | grep -F /tmp/x'
 }
 
 test_grep_reading_shared_file_is_scratch() {
-    run_case 'grep -F pat /tmp/x
+    local lines='grep -F pat /tmp/x
 grep -F /tmp/x /tmp/y
 grep -e pat -F /tmp/x
-gh pr view 5 | grep -F pat /tmp/x
 grep -F -f/tmp/x f
 grep -F --file=/tmp/x f
 grep -Ff /tmp/x f
@@ -303,9 +305,14 @@ grep -F -- -f /tmp/x
 grep -F "$(cat /tmp/x)" f
 grep -F pat f >/tmp/x
 sort -F /tmp/x'
+    run_case "$lines"
     assert_equals "1" "$RC" "a grep that touches a shared file still fails"
-    assert_contains "$OUT" "11 fixed-name /tmp scratch path(s)" "each line is a scratch hit"
-    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish, a gh token on the line or not"
+    assert_contains "$OUT" "10 fixed-name /tmp scratch path(s)" "each line is a scratch hit"
+    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: no gh token"
+    # The same lines behind a gh pipe: `gh` ends at the `|`, so -F is not its flag.
+    run_case "$(command printf '%s\n' "$lines" | command sed 's/^/gh pr view 5 | /')"
+    assert_contains "$OUT" "10 fixed-name /tmp scratch path(s)" "piped from gh, each is still a scratch hit"
+    assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: the -F is not gh's"
 }
 
 test_marker_exempts() {
