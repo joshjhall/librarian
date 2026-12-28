@@ -750,6 +750,99 @@ test_trailing_ws_preserved() {
         "trailing-whitespace fixture still triggers 2+ tools (got $WS_TOOLS)"
 }
 
+# How a file list is split into paths (#1809): on LF only, with one CR before the
+# LF dropped as part of the line ending, and a last line without an LF still read.
+# So the CRLF and the unterminated list must give the findings of the LF list, and
+# a path holding a CR elsewhere is ONE path.
+#
+# run_list <script> <list> <sidecar> — OUT from one scanner, .sh forced to bash.
+run_list() {
+    case "$1" in
+        *.sh) OUT="$(PATTERNS_FORCE_BASH=1 SIZING_FORCE_BASH=1 PLAN_LENS_FORCE_BASH=1 \
+            bash "$1" "$2" "$3" 2>&1 | command sort)" || true ;;
+        *) OUT="$(python3 "$1" "$2" "$3" 2>&1 | command sort)" || true ;;
+    esac
+}
+
+# list_sites — every script that takes a file list, bash and python, but
+# drift-detect (its own case below) and agnix-normalize (needs the agnix binary).
+list_sites() {
+    command find "$PLUGINS_DIR" -name '*.sh' \
+        -exec grep -l '^assert_file_list_shape() {' {} + |
+        command grep -vE '/drift-detect/|/agnix-normalize\.sh$' | command sort
+}
+
+test_list_line_endings() {
+    local d="$WORKDIR/listends" sh f list rel want fired=0 count=0 cr
+    cr="$(command printf '\r')"
+    command mkdir -p "$d"
+    # The file named with a CR has findings, and so does the file its name would
+    # start with if the CR ended the line.
+    command cp "$FIXDIR/src/trailing_colon.py" "$d/x"
+    command cp "$FIXDIR/src/trailing_colon.py" "$d/x${cr}y.py"
+    command cat "$FIX_CORPUS" >"$d/lf.txt"
+    command awk '{ printf "%s\r\n", $0 }' "$FIX_CORPUS" >"$d/crlf.txt"
+    # Each ends, with no LF, on a file most scanners have findings for.
+    for f in src/trailing_colon.py docs/guide.md plugins/x/agents/foo/foo.md; do
+        {
+            command grep -vxF "$FIXDIR/$f" "$FIX_CORPUS"
+            command printf '%s' "$FIXDIR/$f"
+        } >"$d/open-${f##*/}"
+    done
+    command printf '%s\n' "$d/x${cr}y.py" >"$d/lone.txt"
+    # The sidecar gives sizing and plan-lens something to report.
+    command awk '{ printf "5000\t0\t%s\n", $0 }' "$d/lf.txt" "$d/lone.txt" >"$d/side-lf.txt"
+    command awk '{ printf "5000\t0\t%s\r\n", $0 }' "$d/lf.txt" "$d/lone.txt" >"$d/side-crlf.txt"
+    while IFS= read -r sh; do
+        [ -n "$sh" ] || continue
+        count=$((count + 1))
+        for f in "$sh" "${sh%.sh}.py"; do
+            [ -f "$f" ] || continue # pre-review-gates.sh has no python twin
+            rel="${f#"$PLUGINS_DIR"/}"
+            run_list "$f" "$d/lf.txt" "$d/side-lf.txt"
+            want="$OUT"
+            [ -z "$want" ] || fired=$((fired + 1))
+            run_list "$f" "$d/crlf.txt" "$d/side-crlf.txt"
+            assert_equals "$want" "$OUT" "$rel: a CRLF list gives the findings of the LF list"
+            for list in "$d"/open-*; do
+                run_list "$f" "$list" "$d/side-lf.txt"
+                assert_equals "$want" "$OUT" "$rel: a last line without an LF is scanned (${list##*/})"
+            done
+        done
+        [ -f "${sh%.sh}.py" ] || continue
+        run_list "$sh" "$d/lone.txt" "$d/side-lf.txt"
+        want="${OUT//patterns.sh/patterns.py}"
+        run_list "${sh%.sh}.py" "$d/lone.txt" "$d/side-lf.txt"
+        assert_equals "$want" "$OUT" "${sh#"$PLUGINS_DIR"/}: a path holding a CR is one path in both runtimes"
+    done < <(list_sites)
+    assert_true "[ $count -ge 20 ]" "found $count scanners (floor 20)"
+    assert_true "[ $fired -ge 24 ]" "$fired of them report something on the LF list (floor 24)"
+}
+
+test_drift_detect_line_endings() {
+    local base="$PLUGINS_DIR/dev-core/skills/drift-detect/patterns" d="$WORKDIR/driftends" f want end
+    command mkdir -p "$d"
+    command printf 'src/a.py\nsrc/gone.py\n' >"$d/planned-lf"
+    command printf 'src/a.py\r\nsrc/gone.py\r\n' >"$d/planned-crlf"
+    command printf 'src/a.py\nsrc/gone.py' >"$d/planned-open"
+    command printf 'src/a.py\nextra.py\n' >"$d/actual-lf"
+    command printf 'src/a.py\r\nextra.py\r\n' >"$d/actual-crlf"
+    command printf 'src/a.py\nextra.py' >"$d/actual-open"
+    command printf 'p\rq\n' >"$d/planned-lone"
+    command printf 'q\n' >"$d/actual-lone"
+    want="$(command printf 'extra.py\t0\tunplanned-modification\tModified but not listed in plan\tMEDIUM\nsrc/gone.py\t0\tplanned-not-touched\tPlanned file not found in git diff\tHIGH')"
+    for f in "$base.sh" "$base.py"; do
+        for end in lf crlf open; do
+            run_list "$f" "$d/actual-$end" "$d/planned-$end"
+            assert_equals "$want" "$(command printf '%s\n' "$OUT" | command grep -vE '^  |^Warning' || true)" \
+                "${f##*/}: the $end lists give the same two findings"
+        done
+        run_list "$f" "$d/actual-lone" "$d/planned-lone"
+        assert_contains "$OUT" "$(command printf 'p\rq\t0\tplanned-not-touched')" \
+            "${f##*/}: a planned path holding a CR is one path"
+    done
+}
+
 run_test test_corpora_non_empty "Differential corpora are non-empty (gate is not a no-op)"
 run_test test_repo_corpus "Every tool: bash==python over the repo tree ($TEST_TIER tier)"
 run_test test_fixture_corpus "Every tool: bash==python over the per-category fixtures"
@@ -758,6 +851,8 @@ run_test test_shape_corpus_covers_every_arm "Path-shape corpus reaches every cla
 run_test test_shape_corpus_is_non_vacuous "Path-shape corpus detects the pre-#836 is_test_file regression (#867)"
 run_test report_path_shape_coverage "Path-shape coverage report — arms at zero in the real tree are visible (#867)"
 run_test test_drift_detect "drift-detect: bash==python over actual/planned fixtures"
+run_test test_list_line_endings "Every tool splits its file list the same way (#1809)"
+run_test test_drift_detect_line_endings "drift-detect splits both lists the same way (#1809)"
 run_test test_trailing_colon_preserved "Trailing colons survive into evidence in both impls (#549)"
 run_test test_trailing_ws_preserved "Trailing whitespace survives into evidence in both impls (#549)"
 

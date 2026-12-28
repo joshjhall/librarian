@@ -282,9 +282,10 @@ def read_numstat(path: str) -> dict[str, int]:
     """
     counts: dict[str, int] = {}
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        # Same line rule as the file list, in main().
+        with open(path, encoding="utf-8", errors="replace", newline="\n") as fh:
             for row in fh:
-                parts = row.rstrip("\n").split("\t")
+                parts = row.removesuffix("\n").removesuffix("\r").split("\t")
                 if len(parts) < 3:
                     continue
                 added, _deleted, name = parts[0], parts[1], parts[2]
@@ -696,50 +697,50 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(f"Error: file list not found: {file_list}\n")
         return 1
 
-    with open(file_list, encoding="utf-8", errors="replace") as _fh:
-        _paths = [ln.rstrip("\n") for ln in _fh]
+    # LF only, as bash reads it: "" would still split on a lone CR. A CR
+    # before the LF is part of the line ending (#1809).
+    with open(file_list, encoding="utf-8", errors="replace", newline="\n") as _fh:
+        _paths = [ln.removesuffix("\n").removesuffix("\r") for ln in _fh]
     if assert_file_list_shape(_paths, file_list, os.path.basename(__file__)):
         return 1
 
     growth = read_numstat(argv[2]) if len(argv) > 2 else {}
     have_growth = bool(growth)
 
-    with open(file_list, encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
-            path = raw.rstrip("\n")
-            if not path:
-                continue
-            # MEASURE MODE sizes a missing path as an EMPTY file (#1279). The
-            # plan lens hands this list PLANNED files, and a planned NEW file
-            # does not exist yet; skipping it dropped the planner's estimate for
-            # it on the floor, so a 1500-line new file passed the plan lens clean.
-            # Language, budget and prose class are facts about the PATH, so a
-            # zero-line record still carries the budget the estimate is graded
-            # against. Review mode is unchanged: a missing path there is a
-            # deleted file, and there is nothing to size.
-            # MISSING means "does not exist" -- the same predicate plan-lens
-            # uses for "new file". A path that exists but is not a regular file
-            # (a directory, a FIFO) is skipped in both modes, as before.
-            missing = not os.path.exists(path)
-            if not missing and not os.path.isfile(path):
-                continue
-            if missing and not measure_only:
-                continue
-            low = path.lower()
-            if (
-                low.endswith(SKIP_EXTS)
-                or low.endswith("lock.json")
-                or low.endswith("go.sum")
-            ):
-                continue
-            try:
-                lines = [] if missing else read_lines(path)
-            except OSError:
-                continue
-            if measure_only:
-                sys.stdout.write(measure_record(path, lines) + "\n")
-            else:
-                scan_file(path, lines, growth.get(path, 0), have_growth)
+    for path in _paths:
+        if not path:
+            continue
+        # MEASURE MODE sizes a missing path as an EMPTY file (#1279). The
+        # plan lens hands this list PLANNED files, and a planned NEW file
+        # does not exist yet; skipping it dropped the planner's estimate for
+        # it on the floor, so a 1500-line new file passed the plan lens clean.
+        # Language, budget and prose class are facts about the PATH, so a
+        # zero-line record still carries the budget the estimate is graded
+        # against. Review mode is unchanged: a missing path there is a
+        # deleted file, and there is nothing to size.
+        # MISSING means "does not exist" -- the same predicate plan-lens
+        # uses for "new file". A path that exists but is not a regular file
+        # (a directory, a FIFO) is skipped in both modes, as before.
+        missing = not os.path.exists(path)
+        if not missing and not os.path.isfile(path):
+            continue
+        if missing and not measure_only:
+            continue
+        low = path.lower()
+        if (
+            low.endswith(SKIP_EXTS)
+            or low.endswith("lock.json")
+            or low.endswith("go.sum")
+        ):
+            continue
+        try:
+            lines = [] if missing else read_lines(path)
+        except OSError:
+            continue
+        if measure_only:
+            sys.stdout.write(measure_record(path, lines) + "\n")
+        else:
+            scan_file(path, lines, growth.get(path, 0), have_growth)
     return 0
 
 

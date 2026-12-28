@@ -98,6 +98,8 @@ assert_file_list_shape() {
     local line total=0 resolved=0
 
     while IFS= read -r line || [ -n "$line" ]; do
+        # A CR before the LF is part of the line ending, so a CRLF list works (#1809).
+        line="${line%$'\r'}"
         [ -n "$line" ] || continue
         total=$((total + 1))
         case "$line" in
@@ -333,7 +335,8 @@ rust_has_inline_test() {
 }
 # <<< shared:rust-inline-test
 
-while IFS= read -r file; do
+while IFS= read -r file || [ -n "$file" ]; do
+    file="${file%$'\r'}"
     [ -f "$file" ] || continue
 
     # Skip test files themselves and non-source files

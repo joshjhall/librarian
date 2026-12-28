@@ -143,6 +143,8 @@ assert_file_list_shape() {
     local line total=0 resolved=0
 
     while IFS= read -r line || [ -n "$line" ]; do
+        # A CR before the LF is part of the line ending, so a CRLF list works (#1809).
+        line="${line%$'\r'}"
         [ -n "$line" ] || continue
         total=$((total + 1))
         case "$line" in
@@ -358,6 +360,7 @@ added_for() {
             gsub(/^[ \t]+|[ \t]+$/, "", after)
             return after
         }
+        { sub(/\r$/, "") } # a CRLF sidecar matches too, as in sizing.py
         NF >= 3 && $1 ~ /^[0-9]+$/ && post_rename($3) == want { print $1; found = 1; exit }
         END { if (!found) print 0 }
     ' "$NUMSTAT"
@@ -369,7 +372,8 @@ if [ -n "$NUMSTAT" ] && [ -f "$NUMSTAT" ] &&
     HAVE_GROWTH=1
 fi
 
-while IFS= read -r file; do
+while IFS= read -r file || [ -n "$file" ]; do
+    file="${file%$'\r'}"
     [ -n "$file" ] || continue
     # MEASURE MODE sizes a missing path as an EMPTY file (#1279) -- mirrors
     # main() in sizing.py. A planned NEW file does not exist yet; skipping it

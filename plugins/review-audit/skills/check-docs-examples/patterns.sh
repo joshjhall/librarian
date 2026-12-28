@@ -151,6 +151,8 @@ assert_file_list_shape() {
     local line total=0 resolved=0
 
     while IFS= read -r line || [ -n "$line" ]; do
+        # A CR before the LF is part of the line ending, so a CRLF list works (#1809).
+        line="${line%$'\r'}"
         [ -n "$line" ] || continue
         total=$((total + 1))
         case "$line" in
@@ -211,7 +213,8 @@ assert_file_list_shape "$FILE_LIST"
 
 PROJECT_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null || command echo ".")
 
-while IFS= read -r file; do
+while IFS= read -r file || [ -n "$file" ]; do
+    file="${file%$'\r'}"
     [ -f "$file" ] || continue
 
     # Only process markdown files

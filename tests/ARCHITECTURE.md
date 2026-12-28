@@ -191,6 +191,22 @@ session log to satisfy a linter.
 Corpus verification, including the candidates that did not survive it, is in
 `docs/verification/corpora-pinning-e2e-1075.md`.
 
+## Pre-scan file lists
+
+Every pre-scan reads a list of paths, one per line, and its bash and python halves
+must split it the same way (#1809):
+
+- A line ends at LF only. A CR anywhere else is part of the path.
+- One CR directly before the LF is part of the line ending, so a CRLF list gives
+  the findings of the LF list. Keeping it would make every path in a CRLF list
+  unresolvable, and the scan would report nothing and exit 0.
+- A last line without an LF is read.
+
+In python that is `open(..., newline="\n")`, not `newline=""`: iterating a file
+opened with `newline=""` still ends a line at a lone CR.
+`validate-prescan-differential.sh` runs both halves of each pre-scan on such
+lists, and `validate-agnix-normalize.sh` covers `agnix-normalize`.
+
 ## Python unit tests (pytest)
 
 A Python tool with no bash twin is tested by pytest, at the function level

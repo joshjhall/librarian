@@ -144,8 +144,14 @@ def main(argv: list[str]) -> int:
         sys.stderr.write("Error: file list not found: " + file_list + "\n")
         return 1
 
-    with open(file_list, "r", encoding="utf-8", errors="replace") as fh:
-        files = [t for t in (_trim(ln.rstrip("\n")) for ln in fh) if t]
+    # LF only, as bash reads it: "" would still split on a lone CR. A CR
+    # before the LF is part of the line ending (#1809).
+    with open(file_list, "r", encoding="utf-8", errors="replace", newline="\n") as fh:
+        files = [
+            t
+            for t in (_trim(ln.removesuffix("\n").removesuffix("\r")) for ln in fh)
+            if t
+        ]
 
     if assert_file_list_shape(files, file_list, os.path.basename(__file__)):
         return 1

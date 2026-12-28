@@ -41,7 +41,7 @@ def engine(monkeypatch):
     """Replace the sizing engine with one that prints the given records."""
 
     def install(*records: list[str]) -> None:
-        out = "".join("\t".join(r) + "\n" for r in records)
+        out = "".join("\t".join(r) + "\n" for r in records).encode()
         monkeypatch.setattr(
             lens.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=out)
         )
@@ -179,6 +179,12 @@ def test_malformed_record_message(capsys, engine):
 def test_empty_text_fields_are_a_valid_record(engine):
     # A file of no known language, and no prose class: lang, b_type, b_cat empty.
     good = record("Makefile", lang="")
+    engine(good)
+    assert lens.measure_all("unused") == [good]
+
+
+def test_a_cr_in_a_path_does_not_end_the_record(engine):
+    good = record("a\rb.py")
     engine(good)
     assert lens.measure_all("unused") == [good]
 

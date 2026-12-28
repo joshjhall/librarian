@@ -154,6 +154,8 @@ assert_file_list_shape() {
 
     while IFS= read -r line || [ -n "$line" ]; do
         line_no=$((line_no + 1))
+        # A CR before the LF is part of the line ending, so a CRLF list works (#1809).
+        line="${line%$'\r'}"
         [ -n "$line" ] || continue
         total=$((total + 1))
         case "$line" in
@@ -234,6 +236,7 @@ estimate_for() {
             gsub(/^[ \t]+|[ \t]+$/, "", after)
             return after
         }
+        { sub(/\r$/, "") } # a CRLF sidecar matches too, as in plan-lens.py
         NF >= 2 && $1 ~ /^[0-9]+$/ && post_rename($NF) == want { print $1; found = 1; exit }
         END { if (!found) print 0 }
     ' "$ESTIMATES"
