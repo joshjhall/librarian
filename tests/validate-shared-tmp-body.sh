@@ -219,14 +219,6 @@ grep -F pat /tmp/x # lint-allow-shared-tmp: x'
     assert_equals "0" "$RC" "an in-tree body beside marked scratch passes (control)"
 }
 
-test_scratch_odd_globs_fire() {
-    run_case 'cat "/tmp/"?.md
-cat /tmp//*
-cat "$TMPDIR"//x'
-    assert_equals "1" "$RC" "a glob after a quote or a doubled slash is a shared path"
-    assert_contains "$OUT" "3 fixed-name /tmp scratch path(s)" "each line is named"
-}
-
 test_scratch_contained_tmp_passes() {
     run_case 'git diff > .claude/tmp/files.txt
 git diff > ./tmp/files.txt
@@ -353,6 +345,33 @@ grep -F pat f >/tmp/x' before
         assert_contains "$OUT" "31 fixed-name /tmp scratch path(s)" "each line is a scratch hit [$before]"
         assert_not_contains "$OUT" "PUBLISH BODY" "and none is a publish: -F is grep's [$before]"
     done
+}
+
+test_excused_string_does_not_hide_a_shared_path() {
+    local operands='/tmp/""*
+/tmp//*
+/tmp
+"/tmp"/y
+/"tmp"/y
+/t\mp/y
+/t?p/y
+//tmp/y
+/./tmp/y
+../../tmp/y
+{/tmp,f}/y
+f </"tmp"/y
+f | sort -o"/tmp"/y
+"$TMPDIR""/y"' opts
+    for opts in '-F' '-F -q' '-nF --'; do
+        run_case "$(command printf '%s\n' "$operands" | command sed "s#^#grep $opts /tmp/x #")"
+        assert_equals "1" "$RC" "a shared path beside an excused string fails [$opts]"
+        assert_contains "$OUT" "14 fixed-name /tmp scratch path(s)" "however it is spelled [$opts]"
+    done
+    run_case 'grep -F /tmp/x "$ROOT"/f ${ROOT}/g $(pwd)/h docs/i.md 2>/dev/null
+grep -F pat "$ROOT"/tmp/x
+grep -F pat <repo>/tmp/x
+T=$(mktemp /tmp/a.XXXXXX); grep -F pat f'
+    assert_equals "0" "$RC" "an in-tree path, /dev/null or a mktemp template beside it passes (control)"
 }
 
 test_quoted_grep_does_not_hide_publish() {
@@ -631,7 +650,6 @@ run_test test_scratch_glued_spellings_fire "\${X:-/tmp/a}, -o/tmp/a, file://, qu
 run_test test_scratch_variable_name_fires "{N} / \$N in the name -> 1"
 run_test test_scratch_glob_name_fires "/tmp/*.txt, ?, [ab] -> 1; **/tmp/** -> 0"
 run_test test_marker_never_excuses_publish_spellings "-F/tmp, =@/tmp, :-/tmp + scratch marker -> 1"
-run_test test_scratch_odd_globs_fire "\"/tmp/\"?.md, /tmp//* -> 1"
 run_test test_scratch_contained_tmp_passes "in-tree tmp, bare /tmp -> 0"
 run_test test_scratch_mktemp_template "mktemp template -> 0, plus fixed -> 1"
 run_test test_scratch_marker "lint-allow-shared-tmp -> 0, not for a publish"
@@ -639,6 +657,7 @@ run_test test_both_rules_report "publish + scratch -> both reported"
 run_test test_flag_inside_word_passes "flag fused into a word -> not a publish"
 run_test test_grep_fixed_string_passes "grep -F /tmp/x f -> 0, gh -F /tmp/x -> 1"
 run_test test_grep_reading_shared_file_is_scratch "grep -F pat /tmp/x -> 1, as scratch"
+run_test test_excused_string_does_not_hide_a_shared_path "grep -F /tmp/x + any other shared path -> 1"
 run_test test_quoted_grep_does_not_hide_publish "a title ending in grep -F beside gh -F -> 1, as a publish"
 run_test test_unrecognized_short_f_is_publish "-F of any other command -> 1, as a publish"
 run_test test_marker_exempts "lint-allow-shared-tmp-body -> 0"

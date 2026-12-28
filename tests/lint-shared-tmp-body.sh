@@ -37,7 +37,9 @@
 # A publish is recognized by its flag and value on ONE line; through any other
 # spelling (`--body "$(cat /tmp/x)"`, a `\` continuation) it fires as scratch.
 # `grep` is recognized only where a command starts, with its flags right behind it;
-# spelled any other way (`xargs grep -F`), its `-F` counts as a publish.
+# spelled any other way (`xargs grep -F`), its `-F` counts as a publish. A line
+# that names /tmp and has a recognized `grep -F` also fails on any other absolute
+# path, `/etc/hosts` included; a path held in a variable is not seen.
 #
 # WHY plugins/ (all three plugins): any skill body is a template an agent runs.
 #
@@ -88,10 +90,9 @@ MARKER='lint-allow-shared-tmp-body:'
 # quote on either side of the slash.
 # A name may open with a quote (`/tmp/"$N".txt`), but a quote then punctuation or
 # a space is prose closing a quoted "/tmp/". A glob opens a name too: `/tmp/*.txt`
-# reads or deletes every other agent's files. A `?` after a quote is a glob only
-# with more of a name behind it (`"/tmp/"?.md`), and slashes may repeat.
-NAME_START="([[:alnum:]_.{\$<%*?[\\\\@+~=#-]|[\"'][[:alnum:]_{\$<%*[]|[\"'][?]+[[:alnum:]_.{\$*[-])"
-SCRATCH_PATTERN="(^|[^[:alnum:]_.}/~)]|[[:space:]]-[[:alpha:]]|file://)((/var)?/tmp|/dev/shm)/+${NAME_START}|\\\$(TMPDIR|\\{TMPDIR[^}]*\\})[\"']?/+${NAME_START}"
+# reads or deletes every other agent's files.
+NAME_START="([[:alnum:]_.{\$<%*?[\\\\@+~=#-]|[\"'][[:alnum:]_{\$<%*[])"
+SCRATCH_PATTERN="(^|[^[:alnum:]_.}/~)]|[[:space:]]-[[:alpha:]]|file://)((/var)?/tmp|/dev/shm)/${NAME_START}|\\\$(TMPDIR|\\{TMPDIR[^}]*\\})[\"']?/${NAME_START}"
 # A /tmp continuing a quoted or placeholder root (`"$ROOT"/tmp/x`, `<repo>/tmp/x`)
 # is contained too, but one character of left boundary cannot tell it from
 # `"/tmp/x"` or `>/tmp/x`, so it is dropped before the match. The quoted part
@@ -113,8 +114,10 @@ TEMPLATE_SED="s#/[^[:space:]\"'\`);|&<>]*XXX([\"'\`)[:space:];|&<>]|\$)#\\1#g"
 # `/tmp/*.md` or `"/tmp/"*` into files that grep reads. With an `-e` or `-f`
 # anywhere, that operand is a file, so the string is left alone. A line that ends
 # in `\` is too, since the next line may hold the `-e`.
-# A string left alone that names a shared root fires even if SCRATCH_PATTERN does
-# not know its spelling: nothing passes here for being unrecognized.
+# A shared path has too many spellings to list (`/tmp/""*`, `/"tmp"/x`), so once a
+# grep on the line is excused, OUTSIDE fails any absolute path, `../` or $TMPDIR
+# left on it. BARE_SED first drops what cannot be one: quotes and backslashes
+# (`"$ROOT"/x` is in-tree), `<placeholder>` names and /dev/null.
 GREP_AT="(^[0-9]+:|[|;&(!\`])[[:space:]]*((if|while|until|then|do|command|!)[[:space:]]+)*grep"
 GREP_LETTERS="[EGHILRTUZabchilnoqrsvwxyz]"
 GREP_FLAGS="([[:space:]]+-${GREP_LETTERS}+)*"
@@ -123,6 +126,8 @@ GREP_STRING="(\"[^-\"\$\`[:space:]][^\"\$\`[:space:]]*\"|'[^-'[:space:]][^'[:spa
 GREP_STRING_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*F${GREP_LETTERS}*${GREP_FLAGS})[[:space:]]+(--[[:space:]]+)?${GREP_STRING}([[:space:];|&)\`]|\$)#\\1 _\\9#g"
 GREP_FLAG_SED="s#(${GREP_AT}${GREP_FLAGS}[[:space:]]+-${GREP_LETTERS}*)F(${GREP_LETTERS}*([[:space:]]|\$))#\\1E\\6#g"
 GREP_PATTERN_OPT="[[:space:]\"'](-[[:alnum:]]*[ef]|--(f|reg))|\\\\\$"
+BARE_SED="s#[\"'\\\\]##g;s#<[[:alnum:]_-]+>#_#g;s#/dev/null##g"
+OUTSIDE="(^|[^[:alnum:]_.}/~)]|[[:space:]]-[[:alnum:]]+)/|[.][.]/|TMPDIR"
 SCRATCH_MARKER='lint-allow-shared-tmp:'
 
 FILES=0
@@ -157,11 +162,13 @@ while IFS= read -r md; do
         esac
         # Drop contained paths first: `--body-file "$ROOT"/tmp/x` is in-tree.
         fixed="$(command printf '%s\n' "$hit" | command sed -E "$CONTAINED_SED")"
+        contained="$fixed"
         if ! has "$GREP_PATTERN_OPT" "$hit"; then
             fixed="$(command printf '%s\n' "$fixed" | command sed -E "$GREP_STRING_SED")"
         fi
-        unexcused="$fixed"
         fixed="$(command printf '%s\n' "$fixed" | command sed -E "$GREP_FLAG_SED")"
+        excused=0
+        [ "$fixed" = "$contained" ] || excused=1
         if has "$PATTERN" "$fixed"; then
             HITS="${HITS}    ${md#"$SCAN_ROOT"/}:${hit}
 "
@@ -174,8 +181,8 @@ while IFS= read -r md; do
         case "$hit" in
             *mktemp*) fixed="$(command printf '%s\n' "$fixed" | command sed -E "$TEMPLATE_SED")" ;;
         esac
-        # No publish got this far, so a PATTERN match in $unexcused is grep's own -F.
-        if has "$SCRATCH_PATTERN" "$fixed" || has "$PATTERN" "$unexcused"; then
+        if has "$SCRATCH_PATTERN" "$fixed" || { [ "$excused" -eq 1 ] &&
+            has "$OUTSIDE" "$(command printf '%s\n' "$fixed" | command sed -E "$BARE_SED")"; }; then
             SCRATCH_HITS="${SCRATCH_HITS}    ${md#"$SCAN_ROOT"/}:${hit}
 "
         fi
