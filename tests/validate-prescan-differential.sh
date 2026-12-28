@@ -872,7 +872,10 @@ test_drift_detect_line_endings() {
     write_ends "$d/actual-source-last" src/gone.py src/b.py tests/test_b.py
     command printf 'p\rq\n' >"$d/planned-lone"
     command printf 'q\n' >"$d/actual-lone"
-    command printf '\f\r src/gone.py \v\r\r\n' >"$d/planned-padded"
+    # Three loops trim a planned path. "runner" has no directory or extension, so
+    # the padding stays in the name the test-file loop looks for.
+    command printf '\f\r %s \v\r\r\n' src/b.py runner >"$d/planned-padded"
+    command printf '%s\n' src/b.py runner tests/test_runner.sh >"$d/actual-padded"
     want="$(command printf 'extra.py\t0\tunplanned-modification\tModified but not listed in plan\tMEDIUM\nsrc/gone.py\t0\tplanned-not-touched\tPlanned file not found in git diff\tHIGH')"
     for f in "$base.sh" "$base.py"; do
         for end in lf crlf open; do
@@ -887,9 +890,9 @@ test_drift_detect_line_endings() {
         run_list "$f" "$d/actual-lone" "$d/planned-lone"
         assert_contains "$OUT" "$(command printf 'p\rq\t0\tplanned-not-touched')" \
             "${f##*/}: a planned path holding a CR is one path"
-        drift_rows "$f" "$d/actual-match-first-lf" "$d/planned-padded"
-        assert_contains "$(command printf '\n%s' "$ROWS")" "$(command printf '\nsrc/gone.py\t0\tplanned-not-touched')" \
-            "${f##*/}: whitespace around a planned path is trimmed"
+        drift_rows "$f" "$d/actual-padded" "$d/planned-padded"
+        assert_equals "$(command printf 'tests/test_runner.sh\t0\tunplanned-modification\tModified but not in plan (side-effect or test)\tLOW')" \
+            "$ROWS" "${f##*/}: whitespace around a planned path is trimmed in every loop"
     done
 }
 
