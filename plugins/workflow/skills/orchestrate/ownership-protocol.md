@@ -124,8 +124,9 @@ the owning orchestrator sees who touched its golem and why. Any process on the
 server can set that option, so the line is appended only to an absolute,
 existing, non-symlink directory; otherwise a stderr note says the owner's feed
 was skipped. A feed that cannot be written is reported the same way and never
-refuses the action. Never pass the flag because a refusal was inconvenient. That
-is the exact failure the guard exists to stop.
+refuses the action. If the closing line says `NOT recorded in any feed`, no feed
+has it: tell the human. Never pass the flag because a refusal was inconvenient.
+That is the exact failure the guard exists to stop.
 
 ## Spotting a problem in a peer's golem
 

@@ -223,19 +223,24 @@ owner_feed_line() {
     fi
 }
 
-# _owner_append <dir> <line> — append one line to <dir>/feed.jsonl. Never fails:
-# under the CLI's set -e, a full disk would turn an allowed write into a refusal.
+# _owner_append <dir> <line> — append one line to <dir>/feed.jsonl. Returns 1, with
+# a stderr note, when it cannot. Callers must absorb that: under the CLI's set -e
+# a full disk would otherwise turn an allowed write into a refusal.
 _owner_append() {
-    { command printf '%s\n' "$2" >>"$1/feed.jsonl"; } 2>/dev/null ||
-        command echo "golem-owner: could not write to $1/feed.jsonl, so this action is NOT logged there" >&2
-    return 0
+    { command printf '%s\n' "$2" >>"$1/feed.jsonl"; } 2>/dev/null && return 0
+    command echo "golem-owner: could not write to $1/feed.jsonl, so this action is NOT logged there" >&2
+    return 1
 }
 
-# _owner_log_mine <line> — append one feed line to the caller's own feed.
+# _owner_log_mine <line> — append one feed line to the caller's own feed. Returns
+# 1, with a stderr note, when that feed cannot be found or written.
 _owner_log_mine() {
     local mine
     mine="$(owner_status_dir 2>/dev/null || true)"
-    [ -n "$mine" ] || return 0
+    if [ -z "$mine" ]; then
+        command echo "golem-owner: cannot resolve my status directory, so this action is NOT logged to my feed" >&2
+        return 1
+    fi
     command mkdir -p "$mine" 2>/dev/null || true
     _owner_append "$mine" "$1"
 }
@@ -245,7 +250,7 @@ _owner_log_mine() {
 # string with no JSON-significant character (owner_feed_line may not escape).
 _owner_note_unverified() {
     command echo "golem-owner: UNVERIFIED $2 on $1 allowed: $3" >&2
-    _owner_log_mine "$(owner_feed_line "$1" "UNVERIFIED: $(owner_self) did $(owner_sanitize "$2") on $1: $3")"
+    _owner_log_mine "$(owner_feed_line "$1" "UNVERIFIED: $(owner_self) did $(owner_sanitize "$2") on $1: $3")" || true
 }
 
 # _owner_feed_dir_ok <dir> — 0 when a @golem_status_dir value is safe to append a
@@ -267,8 +272,9 @@ _owner_feed_dir_ok() {
 # owner_log_override <golem-N> <owner> <action> <reason> — append the override
 # to BOTH owners' feeds: mine (the caller's status dir) and the golem's
 # (@golem_status_dir), so the owning orchestrator sees who touched its golem.
+# Returns 1 when neither feed got the line. That is a report, not a refusal.
 owner_log_override() {
-    local g="$1" owner="$2" action reason line mine theirs
+    local g="$1" owner="$2" action reason line mine theirs logged=1
     # The action reaches the no-jq hand-built JSON too: sanitize it like the ids,
     # or a quote in it forges/breaks a feed line, and one bad line makes the
     # whole `jq -rs` feed read fail — every pending gate vanishes from BLOCKED.
@@ -278,7 +284,7 @@ owner_log_override() {
     line="$(owner_feed_line "$g" "CROSS-OWNER: $(owner_self) did $action on $g owned by $owner — $reason")"
     mine="$(owner_status_dir 2>/dev/null || true)"
     theirs="$(owner_tmux_opt "$g" @golem_status_dir)"
-    _owner_log_mine "$line"
+    if _owner_log_mine "$line"; then logged=0; fi
     # `[ -L dir/ ]` follows the link, so a trailing slash would hide a symlink.
     while :; do
         case "$theirs" in ?*/) theirs="${theirs%/}" ;; *) break ;; esac
@@ -286,12 +292,12 @@ owner_log_override() {
     # -ef: one directory under two spellings must not get the line twice.
     if [ -n "$theirs" ] && [ "$theirs" != "$mine" ] && ! [ "$theirs" -ef "$mine" ]; then
         if _owner_feed_dir_ok "$theirs"; then
-            _owner_append "$theirs" "$line"
+            if _owner_append "$theirs" "$line"; then logged=0; fi
         else
             command echo "golem-owner: the override on $g was NOT logged to its owner's feed: @golem_status_dir is not an absolute, existing, non-symlink directory with a regular feed.jsonl" >&2
         fi
     fi
-    return 0
+    return "$logged"
 }
 
 # _owner_can_look — 0 when "no such golem" is an answer rather than a failed
@@ -413,8 +419,9 @@ owner_require() {
     o="$(owner_of "$g")"
     [ "$o" = "$me" ] && return 0
     if [ -n "$reason" ]; then
-        owner_log_override "$g" "$o" "$action" "$reason"
-        command echo "golem-owner: CROSS-OWNER $action on $g (owner: $o) — logged: $reason" >&2
+        why="logged"
+        owner_log_override "$g" "$o" "$action" "$reason" || why="NOT recorded in any feed"
+        command echo "golem-owner: CROSS-OWNER $action on $g (owner: $o) — $why: $reason" >&2
         return 0
     fi
     if [ "$me" = "$OWNER_INVALID_ID" ]; then

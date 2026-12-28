@@ -217,7 +217,7 @@ STUB
 }
 
 # The note is best-effort: a feed that cannot be written is reported, and never
-# turns an allowed action, or an override with a reason, into a refusal.
+# turns an allowed action into a refusal.
 test_owner_unwritable_feed_never_refuses() {
     local sb
     new_sandbox sb
@@ -227,11 +227,6 @@ test_owner_unwritable_feed_never_refuses() {
     assert_exit 0 "$RUN_RC" "unwritable feed, unverified write: still allowed"
     assert_contains "$RUN_OUT" "NOT logged there" "unwritable feed, unverified write: reported"
 
-    command printf '{"orchestrator":"orch-B"}\n' >"$sb/.worktrees/.status/golem-7.json"
-    _edge_require "$sb" "$sb/no-tmux" "" --cross-owner "$_OW_REASON"
-    assert_exit 0 "$RUN_RC" "unwritable feed, override with a reason: still allowed"
-    assert_contains "$RUN_OUT" "NOT logged there" "unwritable feed, override: reported"
-
     # The status dir itself cannot be created: a file is in its place.
     new_sandbox sb
     _edge_no_tmux_bin "$sb/no-tmux"
@@ -240,6 +235,52 @@ test_owner_unwritable_feed_never_refuses() {
     _edge_require "$sb" "$sb/no-tmux" ""
     assert_exit 0 "$RUN_RC" "no status dir: still allowed"
     assert_contains "$RUN_OUT" "NOT logged there" "no status dir: reported"
+
+    # Nor resolved: outside a repo the GOLEM_ID exemption still notes the write.
+    local nogit
+    nogit="$(command mktemp -d "$WORKDIR/nogit-feed.XXXXXX")" || return 1
+    EDGE_TMUX="" _edge_self "$nogit" none
+    assert_exit 0 "$RUN_RC" "unresolvable status dir: still allowed"
+    assert_contains "$RUN_OUT" "UNVERIFIED" "unresolvable status dir: noted"
+    assert_contains "$RUN_OUT" "NOT logged to my feed" "unresolvable status dir: reported"
+}
+
+# An override goes ahead whichever feed fails, and its closing line says `logged`
+# only when some feed took the line. The CLI runs under set -e, so an append whose
+# status leaks refuses the action here.
+test_owner_override_reports_unwritable_feeds() {
+    if [ "$(command id -u)" = "0" ]; then
+        skip_test "running as root — a read-only directory does not block the write"
+        return 0
+    fi
+    local sb how mine theirs
+    for how in none mine theirs both; do
+        new_sandbox sb
+        _ow_tmux "$sb"
+        mine="$sb/.worktrees/.status"
+        theirs="$sb/peer-status"
+        case "$how" in mine | both) command mkdir "$mine/feed.jsonl" ;; esac
+        # Read-only, so it passes the @golem_status_dir check and fails the append.
+        case "$how" in theirs | both) command chmod 555 "$theirs" ;; esac
+        OW_SESSIONS="golem-7" OW_OWNERS="golem-7=orch-B" \
+            _ow_run "$sb" orch-A "$OWNER_CLI" require 7 --action probe --cross-owner "$_OW_REASON"
+        command chmod 755 "$theirs"
+        assert_exit 0 "$RUN_RC" "$how unwritable: the override goes ahead"
+        case "$how" in
+            mine | both) assert_contains "$RUN_OUT" ".status/feed.jsonl, so this action is NOT logged there" "$how unwritable: my feed is reported" ;;
+            *) assert_contains "$(_edge_feed "$sb")" "CROSS-OWNER: orch-A" "$how unwritable: my feed has the line" ;;
+        esac
+        case "$how" in
+            theirs | both) assert_contains "$RUN_OUT" "$theirs/feed.jsonl, so this action is NOT logged there" "$how unwritable: the owner's feed is reported" ;;
+            *) assert_contains "$(command cat "$theirs/feed.jsonl" 2>/dev/null)" "CROSS-OWNER: orch-A" "$how unwritable: the owner's feed has the line" ;;
+        esac
+        if [ "$how" = both ]; then
+            assert_contains "$RUN_OUT" "(owner: orch-B) — NOT recorded in any feed: $_OW_REASON" "both unwritable: the closing line says so"
+            assert_not_contains "$RUN_OUT" "— logged:" "both unwritable: nothing claims it was logged"
+        else
+            assert_contains "$RUN_OUT" "(owner: orch-B) — logged: $_OW_REASON" "$how unwritable: a feed has it, so the closing line says logged"
+        fi
+    done
 }
 
 # The unverified line goes through the no-jq hand-built JSON too, where a quote in
