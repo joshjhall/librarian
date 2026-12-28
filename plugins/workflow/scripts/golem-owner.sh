@@ -245,12 +245,18 @@ _owner_log_mine() {
     _owner_append "$mine" "$1"
 }
 
-# _owner_note_unverified <golem-N> <action> <what> — a write allowed without
-# proof (#1373): say so on stderr and in the caller's feed. <what> is a fixed
-# string with no JSON-significant character (owner_feed_line may not escape).
+# _owner_note_unverified <golem-N> <action> <what> [owner] — a write allowed
+# without proof (#1373): say so on stderr and in the caller's feed, and in the
+# golem owner's feed too when [owner] is known and is not the caller (#1825).
+# <what> is a fixed string with no JSON-significant character (owner_feed_line
+# may not escape).
 _owner_note_unverified() {
+    local line owner="${4:-unknown}"
     command echo "golem-owner: UNVERIFIED $2 on $1 allowed: $3" >&2
-    _owner_log_mine "$(owner_feed_line "$1" "UNVERIFIED: $(owner_self) did $(owner_sanitize "$2") on $1: $3")" || true
+    line="$(owner_feed_line "$1" "UNVERIFIED: $(owner_self) did $(owner_sanitize "$2") on $1: $3")"
+    _owner_log_mine "$line" || true
+    case "$owner" in unknown | "$(owner_self)") return 0 ;; esac
+    _owner_log_theirs "$1" "$owner" "$line" || true
 }
 
 # _owner_feed_dir_ok <dir> — 0 when a @golem_status_dir value is safe to append a
@@ -269,12 +275,37 @@ _owner_feed_dir_ok() {
     [ ! -e "$1/feed.jsonl" ] || [ -f "$1/feed.jsonl" ]
 }
 
+# _owner_log_theirs <golem-N> <owner> <line> — append one feed line to the golem
+# owner's feed (@golem_status_dir), unless that is also the caller's own feed.
+# Returns 0 only when the line was written there. A known owner whose feed is
+# skipped gets a stderr note; an `unknown` one has no feed to miss.
+_owner_log_theirs() {
+    local g="$1" owner="$2" mine theirs
+    mine="$(owner_status_dir 2>/dev/null || true)"
+    theirs="$(owner_tmux_opt "$g" @golem_status_dir)"
+    # `[ -L dir/ ]` follows the link, so a trailing slash would hide a symlink.
+    while :; do
+        case "$theirs" in ?*/) theirs="${theirs%/}" ;; *) break ;; esac
+    done
+    if [ -z "$theirs" ]; then
+        [ "$owner" = unknown ] || command echo "golem-owner: this action on $g was NOT logged to its owner's feed: no @golem_status_dir could be read for $owner" >&2
+        return 1
+    fi
+    # -ef: one directory under two spellings must not get the line twice.
+    if [ "$theirs" = "$mine" ] || [ "$theirs" -ef "$mine" ]; then return 1; fi
+    if ! _owner_feed_dir_ok "$theirs"; then
+        command echo "golem-owner: this action on $g was NOT logged to its owner's feed: @golem_status_dir is not an absolute, existing, non-symlink directory with a regular feed.jsonl" >&2
+        return 1
+    fi
+    _owner_append "$theirs" "$3"
+}
+
 # owner_log_override <golem-N> <owner> <action> <reason> — append the override
 # to BOTH owners' feeds: mine (the caller's status dir) and the golem's
 # (@golem_status_dir), so the owning orchestrator sees who touched its golem.
 # Returns 1 when neither feed got the line. That is a report, not a refusal.
 owner_log_override() {
-    local g="$1" owner="$2" action reason line mine theirs logged=1
+    local g="$1" owner="$2" action reason line logged=1
     # The action reaches the no-jq hand-built JSON too: sanitize it like the ids,
     # or a quote in it forges/breaks a feed line, and one bad line makes the
     # whole `jq -rs` feed read fail — every pending gate vanishes from BLOCKED.
@@ -282,21 +313,8 @@ owner_log_override() {
     reason="${4//[![:print:]]/}"
     reason="${reason//[\"\\]/}"
     line="$(owner_feed_line "$g" "CROSS-OWNER: $(owner_self) did $action on $g owned by $owner — $reason")"
-    mine="$(owner_status_dir 2>/dev/null || true)"
-    theirs="$(owner_tmux_opt "$g" @golem_status_dir)"
     if _owner_log_mine "$line"; then logged=0; fi
-    # `[ -L dir/ ]` follows the link, so a trailing slash would hide a symlink.
-    while :; do
-        case "$theirs" in ?*/) theirs="${theirs%/}" ;; *) break ;; esac
-    done
-    # -ef: one directory under two spellings must not get the line twice.
-    if [ -n "$theirs" ] && [ "$theirs" != "$mine" ] && ! [ "$theirs" -ef "$mine" ]; then
-        if _owner_feed_dir_ok "$theirs"; then
-            if _owner_append "$theirs" "$line"; then logged=0; fi
-        else
-            command echo "golem-owner: the override on $g was NOT logged to its owner's feed: @golem_status_dir is not an absolute, existing, non-symlink directory with a regular feed.jsonl" >&2
-        fi
-    fi
+    if _owner_log_theirs "$g" "$owner" "$line"; then logged=0; fi
     return "$logged"
 }
 
@@ -391,7 +409,7 @@ owner_require() {
             0) return 0 ;;
             1) command echo "golem-owner: GOLEM_ID is $g but this pane is not in its tmux session — checking the owner instead" >&2 ;;
             *)
-                [ -z "$me" ] || _owner_note_unverified "$g" "$action" "GOLEM_ID names this golem but its tmux session could not be checked"
+                [ -z "$me" ] || _owner_note_unverified "$g" "$action" "GOLEM_ID names this golem but its tmux session could not be checked" "$(owner_of "$g")"
                 return 0
                 ;;
         esac
