@@ -381,6 +381,33 @@ def test_a_launched_golem_whose_issue_closed_is_not_passed(
     )
 
 
+def test_leftovers_are_taken_one_at_a_time_and_the_last_one_drains_the_lane(
+    env, host, forge, leftover, capsys, refill
+):
+    capsys.readouterr()
+    add_worktree(env.root, 3)
+    finish(env, forge, 3)
+    forge.closed = {2, 3}
+    for issue in (2, 3):
+        code, said = refill()
+        assert (code, said["result"], said["done"], said["moved_to"]) == (
+            1,
+            "teardown-needed",
+            str(issue),
+            str(issue),
+        )
+        git(env.root, "worktree", "remove", str(env.worktree(issue)))
+        host.live = {}
+    code, said = refill()
+    assert (code, said["result"], said["done"], said["next"]) == (
+        0,
+        "drained",
+        "3",
+        "none",
+    )
+    assert env.ran() == ["tracks.sh"] * 2, "nothing is launched"
+
+
 def test_a_leftover_session_without_a_worktree_is_not_passed(
     env, leftover, capsys, refill
 ):
