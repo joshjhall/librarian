@@ -36,7 +36,11 @@ def test_replace_hidden(text, expected):
     assert shown(text) == expected
 
 
-@pytest.mark.parametrize("char", "\u034f\u115f\u1160\u17b4\u180b\u2800\u3164\uffa0")
+@pytest.mark.parametrize(
+    "char",
+    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
+    "\U00016fe4\U0001d159",
+)
 def test_a_selector_after_a_character_that_draws_nothing_is_hidden(char):
     assert shown(f"a{char}{VS}b") == f"a{char}?b"
 

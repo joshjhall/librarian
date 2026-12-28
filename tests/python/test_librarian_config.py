@@ -435,7 +435,8 @@ def test_printable_replaces_hidden_selectors(text, expected):
 
 
 def test_main_replaces_hidden_selectors_in_a_path(tmp_path, monkeypatch, capfdbinary):
-    repo = tmp_path / "a\ufe0fb\ufe0f\ufe0f"
+    # U+3000 is unprintable to python, but the bash twin keeps it, so this does too.
+    repo = tmp_path / "a\ufe0fb\ufe0f\ufe0f\u3000c"
     (repo / ".git").mkdir(parents=True)
     (repo / lc.FILE_NAME).write_text("x", encoding="utf-8")
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -444,6 +445,5 @@ def test_main_replaces_hidden_selectors_in_a_path(tmp_path, monkeypatch, capfdbi
     monkeypatch.setattr(lc.sys, "argv", ["librarian-config", "list"])
     assert lc.main() == 4
     lc.sys.stderr.flush()
-    assert (
-        "/a\ufe0fb??/librarian.toml: malformed".encode() in capfdbinary.readouterr()[1]
-    )
+    err = capfdbinary.readouterr()[1].decode()
+    assert "/a\ufe0fb??\u3000c/librarian.toml: malformed" in err
