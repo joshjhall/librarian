@@ -503,6 +503,30 @@ cmd_stage() {
         _refuse 3 "cannot create the staging directory: $_cs_dir" \
             "The session's working directory must be writable to stage a harness."
 
+    # RE-CHECK after mkdir, and this is the load-bearing half of the symlink
+    # guard. The `-L` test above is check-then-act: between it and `mkdir -p`
+    # there is a window in which a local attacker with write access to
+    # `.claude/tmp/` can plant a symlink at this exact (predictable) path.
+    # `mkdir -p` then treats the link as "already exists" and succeeds silently,
+    # `-d` follows it so the hardening is skipped as pre-existing, and every
+    # subsequent mktemp/cp/mv lands inside the attacker's directory — whose path
+    # is then handed to the `Workflow` tool as a trusted scriptPath.
+    #
+    # Re-testing here closes the window: whoever wins the race, the path is a
+    # symlink by the time we look again, and we refuse before writing anything.
+    # It runs before the chmod below, which would follow the link too.
+    # (`mkdir` without `-p` was the other candidate — its EEXIST would catch the
+    # same race — but it cannot create the intermediate `.claude/tmp/`, so it
+    # would need its own parent-building ladder for no extra safety.)
+    _cs_link="$(_stage_link "$_cs_root")"
+    if [ -n "$_cs_link" ]; then
+        _refuse 3 "the staging path became a symlink during staging: $_cs_link" \
+            "Refusing to write through it. This is the TOCTOU form of the same" \
+            "check: a link planted between the initial test and the mkdir." \
+            "Remove it and re-run; if it reappears, something else is writing" \
+            "to .claude/tmp/ and that is the problem to chase."
+    fi
+
     # Tighten to 0700 regardless of umask, but ONLY on a directory this run just
     # created. The destination filename is DETERMINISTIC (`<id>.workflow.js`) and
     # its contents are handed straight to the `Workflow` tool as a scriptPath —
@@ -544,29 +568,6 @@ cmd_stage() {
                     "Refusing to stage into a directory whose mode cannot be secured."
             ;;
     esac
-
-    # RE-CHECK after mkdir, and this is the load-bearing half of the symlink
-    # guard. The `-L` test above is check-then-act: between it and `mkdir -p`
-    # there is a window in which a local attacker with write access to
-    # `.claude/tmp/` can plant a symlink at this exact (predictable) path.
-    # `mkdir -p` then treats the link as "already exists" and succeeds silently,
-    # `-d` follows it so the hardening is skipped as pre-existing, and every
-    # subsequent mktemp/cp/mv lands inside the attacker's directory — whose path
-    # is then handed to the `Workflow` tool as a trusted scriptPath.
-    #
-    # Re-testing here closes the window: whoever wins the race, the path is a
-    # symlink by the time we look again, and we refuse before writing anything.
-    # (`mkdir` without `-p` was the other candidate — its EEXIST would catch the
-    # same race — but it cannot create the intermediate `.claude/tmp/`, so it
-    # would need its own parent-building ladder for no extra safety.)
-    _cs_link="$(_stage_link "$_cs_root")"
-    if [ -n "$_cs_link" ]; then
-        _refuse 3 "the staging path became a symlink during staging: $_cs_link" \
-            "Refusing to write through it. This is the TOCTOU form of the same" \
-            "check: a link planted between the initial test and the mkdir." \
-            "Remove it and re-run; if it reappears, something else is writing" \
-            "to .claude/tmp/ and that is the problem to chase."
-    fi
 
     _cs_dst="$_cs_dir/${_cs_id}.workflow.js"
 
