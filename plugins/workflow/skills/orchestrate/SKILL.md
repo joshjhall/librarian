@@ -100,7 +100,8 @@ dispatch is sequential and cheap — **not** workflow-driven.
 ## Phase P — Worker Pool
 
 **Companion file**: `pool-train-protocol.md` § Phase P (load before this phase)
-carries the full worker-pool protocol. Phase D dispatches a fixed **set** of
+carries the worker-pool protocol. Before `/workflow:orchestrate tracks`, or a refill
+while tracks are active, also load `tracks-protocol.md`. Phase D dispatches a fixed **set** of
 golems once; Phase P turns it into a fixed-size self-refilling **pool**: up to
 **N** concurrent golems, refilling each freed slot from the non-colliding backlog
 into a **fresh** worktree — bounded footprint (≤ N) plus a clean **drain**
