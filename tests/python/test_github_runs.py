@@ -502,3 +502,16 @@ def test_main_usage_is_2(argv, capsys):
 def test_main_help_is_0(capsys):
     assert gr.main(["--help"]) == 0
     assert "Usage" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a\ufe0fb", "a\ufe0fb"),  # one after a visible character stays
+        ("a\ufe0f\ufe00b", "a??b"),
+        ("a\U000e0100b\U000e01efc", "a?b?c"),
+        ("\ufe0fa\n\ufe0f", "?a??"),
+    ],
+)
+def test_clean_replaces_hidden_selectors(text, expected):
+    assert gr.clean(text) == expected

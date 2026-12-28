@@ -77,9 +77,17 @@ chain that is incomplete or hit the page cap); 4 a chain short of `total_count`
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from collections.abc import Iterable
+
+# Run with `python3 -I`, which leaves this file's directory off sys.path.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from hidden_text import replace_hidden  # noqa: E402
 
 PENDING_STATUS = frozenset({"requested", "queued", "pending", "waiting", "in_progress"})
 GREEN = frozenset({"success", "skipped", "neutral"})
@@ -153,8 +161,8 @@ def as_page(doc: object, where: str) -> tuple[list, int]:
 
 
 def clean(text: str) -> str:
-    """One line, so a run name cannot break the key=value block."""
-    return "".join(c if c.isprintable() else "?" for c in text)
+    """One line with nothing hidden, so a run name cannot break the key=value block."""
+    return replace_hidden(text, lambda _: "?")
 
 
 def parse_runs(page: list, where: str) -> list[dict]:

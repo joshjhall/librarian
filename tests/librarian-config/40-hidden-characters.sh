@@ -84,3 +84,49 @@ EOF
     assert_equals "" "$(command printf '%s' "$extra" | command od -An -to1)" "bash refuses no other character"
     assert_true "[ $refused -gt 150 ]" "the comparison was not empty: $refused"
 }
+
+# Error text: both runtimes must replace the same variation selectors (#1836). The
+# corpus holds every selector, and every kind of character that one can follow.
+test_hidden_selectors_match_python() {
+    local src line
+    case "$RUNTIMES" in
+        *python*) ;;
+        *)
+            skip_test "python3 >= 3.11 is not available"
+            return
+            ;;
+    esac
+    # From the character sets to the end of `printable`.
+    src="$(command sed -n '/^C1=/,/^die_config()/p' "$LOADER" | command sed '$d')"
+    assert_contains "$src" "printable() {" "the function was found in the script"
+    python3 -I -B - "$SCRIPTS/librarian-config.py" "$WORK/in" "$WORK/want" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("lc", sys.argv[1])
+lc = sys.modules["lc"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lc)
+VS, EXT = "\ufe0f", "\U000e0100"
+lines = [VS, VS + "a", f"a{VS}\u200b{VS}b", f"a{VS}{EXT}{VS}b{VS}", "plain"]
+for n in [*range(0xFDFF, 0xFE11), *range(0xE00FF, 0xE01F1)]:
+    lines += [f"a{chr(n)}b", f"a{VS}{chr(n)}b", f"a{chr(n)}{VS}b"]
+blank = [n for n in range(0x20, 0x110000) if chr(n).isspace()]
+blank += [0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F]
+blank += [0x2800, 0x3164, 0xFFA0, 0x16FE4, 0x1D159]
+for n in blank + [0x3F, 0x41, 0xA1, 0x17B3, 0x17B6, 0x200B, 0x2603, 0x2801, 0x1F600]:
+    lines += [f"a{chr(n)}{end}b" for end in (VS, VS * 2, VS * 3, EXT, VS + "c" + VS)]
+want = [lc.replace_hidden(s, lambda _: "?", lc.has_control) for s in lines]
+for path, out in ((sys.argv[2], lines), (sys.argv[3], want)):
+    with open(path, "wb") as f:
+        f.write("".join(f"{s}\n" for s in out).encode())
+EOF
+    # A subshell, so the script's functions stay out of the suite.
+    (
+        LC_ALL=C
+        eval "$src"
+        while IFS= read -r line; do
+            printable "$line"
+            command printf '\n'
+        done <"$WORK/in"
+    ) >"$WORK/got"
+    assert_true "[ $(command wc -l <"$WORK/in") -gt 900 ]" "the corpus was not empty"
+    assert_equals "" "$(command diff "$WORK/want" "$WORK/got" | command head -n 6)" "bash replaces what python replaces"
+}
