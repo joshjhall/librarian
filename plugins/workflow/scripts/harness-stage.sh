@@ -35,6 +35,13 @@
 # (#538/#571) at the most expensive site in the repo.
 #
 # ---------------------------------------------------------------------------
+# TWO BYTE-IDENTICAL COPIES (#1405): plugins/workflow/scripts/ and
+# plugins/review-audit/scripts/. Plugins install separately, so codebase-audit
+# cannot count on the `workflow` one. The probes below work from either: both sit
+# at <plugin root>/scripts/. Edit one, then `cp` it over the other;
+# tests/validate-harness-stage-review-audit.sh fails while they differ.
+#
+# ---------------------------------------------------------------------------
 # WHY key=value ON STDOUT, and not a bare path.
 #
 # Callers run this from inside an `EnterWorktree`-isolated session, where the
@@ -215,7 +222,7 @@ _ver_gt() {
 }
 
 # _own_version — this plugin's own version segment, when running from an
-# installed tree. SCRIPT_DIR is <root>/workflow/<version>/scripts, so the version
+# installed tree. SCRIPT_DIR is <root>/<plugin>/<version>/scripts, so the version
 # is one level up from `scripts`. Empty in a dev checkout, which is correct:
 # there is no version segment there and probe 2 already answered.
 _own_version() {
@@ -272,7 +279,7 @@ _resolve() {
     fi
     _note_probe "$_r_var (unset)"
 
-    # Probe 2 — dev checkout. SCRIPT_DIR is plugins/workflow/scripts, so two
+    # Probe 2 — dev checkout. SCRIPT_DIR is plugins/<plugin>/scripts, so two
     # levels up reaches plugins/ and the sibling plugin is a fixed walk.
     _r_cand="${SCRIPT_DIR}/../../${_r_plugin}/${_r_rel}"
     if [ -f "$_r_cand" ]; then
