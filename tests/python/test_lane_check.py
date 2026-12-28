@@ -172,6 +172,20 @@ def test_a_worktree_git_cannot_read_is_unknown(env, forge):
     assert "does not read" in out.unknown[0]
 
 
+@pytest.mark.parametrize(
+    ("module", "name"), [("lane_tree", "look"), ("lane_tasks", "read")]
+)
+def test_an_error_text_cannot_add_a_line(env, forge, monkeypatch, module, name):
+    def fail(*_):
+        raise lc.LaneError("cannot read a\nsafe=yes\u202e")
+
+    add_worktree(env.root, 7)
+    monkeypatch.setattr(getattr(lc, module), name, fail)
+    out = check(env, forge)
+    assert "cannot read a safe=yes\\u202e" in out.unknown[0]
+    assert all("\n" not in line for line in out.lines())
+
+
 def test_a_failed_forge_call_is_unknown_never_safe(env, forge):
     forge.error = "gh exited 1: no network"
     out = check(env, forge)

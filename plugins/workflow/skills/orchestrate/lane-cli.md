@@ -30,7 +30,7 @@ Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown
 | Reason | Meaning |
 | --- | --- |
 | `pr-none`, `pr-open`, `pr-closed` | The newest PR from the golem's branch did not merge. PRs from forks do not count |
-| `worktree-dirty` | Uncommitted or untracked files, also in a file that `skip-worktree` or `assume-unchanged` hides from git, or a commit, tag or stash that only the worktree's copy of a submodule has |
+| `worktree-dirty` | Uncommitted or untracked files, also in a file that `skip-worktree` or `assume-unchanged` hides from git, or a file in a submodule directory that has no checkout, or a commit, tag or stash that only the worktree's copy of a submodule has |
 | `worktree-other-head` | The worktree is not at the merged commit, so it may hold unpushed work |
 | `local-branch-other-head` | The golem's local branch is not at the merged commit. Teardown deletes that branch |
 | `golem-busy` | Its session still works, or a task it started has not ended (`tasks=`). Run the command again later |
