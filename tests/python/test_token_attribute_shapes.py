@@ -129,8 +129,12 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("bash -s tests/run-all.sh", "other"),
         ("python3 -uc 'x' tests/a.py", "other"),
         ("python3 - tests/a.py", "other"),
-        ("node -e 'x' tests/a.mjs", "other"),
-        ("node --eval 'x' tests/a.mjs", "other"),
+        # Its text looks like a test here, so taking it for the script would show.
+        ("node -e tests/a.mjs", "other"),
+        ("node --eval tests/a.mjs", "other"),
+        ("node -p tests/a.mjs", "other"),
+        ("node -pe tests/a.mjs", "other"),
+        ("node --print tests/a.mjs", "other"),
         ("bash", "other"),
         ("python3 tests/check-x.py", "tests-and-lint"),
         ("uvx ruff check .", "tests-and-lint"),
@@ -151,13 +155,19 @@ WORKTREE = "-w-repo--worktrees-issue-7"
         ("find . -exec cat {} +", "file-reads"),
         ("find . -name x -exec head -5 {} \\;", "file-reads"),
         ("find . -execdir grep foo {} +", "search"),
+        ("find . -execdir cat {} +", "file-reads"),
         ("find . -exec sed -i s/a/b/ {} + && pytest -q", "tests-and-lint"),
         ("find . -exec rm {} \\; -exec cat {} +", "file-reads"),
         ("find . -exec rm {} +", "other"),
         ("find . -exec rm {} + -print", "search"),
+        ("find . -exec rm {} + -print0", "search"),
+        ("find . -exec rm {} + -printf %p", "search"),
+        ("find . -exec rm {} + -ls", "search"),
         ("find . -exec", "other"),
         ("find . -name x", "search"),
         ("fd -e md -x cat", "file-reads"),
+        ("fd -e md -X cat", "file-reads"),
+        ("fd foo --exec ruff check", "tests-and-lint"),
         ("fd foo --exec-batch ruff check", "tests-and-lint"),
         ("fd foo", "search"),
         # xargs hides which files its command read, not that it read some.
@@ -194,6 +204,16 @@ WORKTREE = "-w-repo--worktrees-issue-7"
 )
 def test_classify_shape(command, shape):
     assert shp.classify_shape(command) == shape
+
+
+@pytest.mark.parametrize("wrapper", ["xargs ", "find . -exec ", "fd x -x "])
+def test_nested_wrappers_are_read_to_a_limit(wrapper):
+    def nested(levels):
+        return shp.classify_shape(wrapper * levels + "cat a.py")
+
+    assert nested(shp.MAX_DEPTH) == "file-reads"
+    assert nested(shp.MAX_DEPTH + 1) == "other"
+    assert nested(2000) == "other"
 
 
 def test_a_self_doubling_variable_stays_small():
