@@ -411,6 +411,7 @@ def test_a_leftover_golem_with_unmerged_work_refuses(
     forge.pulls[2] = [pull(state="OPEN")]
     code, said = refill()
     assert (code, said["result"], said["golem"]) == (1, "refused", "golem-2")
+    assert said["moved_to"] == "2", "the refusal does not hide that the lane moved"
     assert "run" not in said and env.ran() == ["tracks.sh"]
 
 

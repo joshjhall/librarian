@@ -5,6 +5,7 @@ Every case runs through both, so the two cannot drift apart.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -146,6 +147,29 @@ def test_the_shell_readers_look_in_that_folder(tmp_path, monkeypatch, script):
     assert f"({td.transcripts_dir(worktree)})" in done.stderr
 
 
+def test_a_session_id_is_looked_up_under_the_config_folder(tmp_path, monkeypatch):
+    """A solo golem's session started elsewhere, so only its id finds the transcript."""
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    folder = tmp_path / "config/projects/-started-elsewhere"
+    folder.mkdir(parents=True)
+    usage = {"input_tokens": 1234, "output_tokens": 0}
+    record = {"type": "assistant", "message": {"role": "assistant", "usage": usage}}
+    (folder / "id-1.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "id-1")
+    done = subprocess.run(
+        [str(REPO_ROOT / SCRIPTS / "context-budget.sh"), "check", "."],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=worktree,
+    )
+    if done.returncode == 3:
+        pytest.skip("jq is not installed")
+    assert "context_tokens=1234" in done.stdout.splitlines(), done.stderr
+
+
 @pytest.fixture
 def copied(tmp_path):
     """The scripts in a folder of their own, where one can be changed."""
@@ -214,25 +238,40 @@ def test_the_other_readers_stop_when_there_is_no_name(monkeypatch, no_name, scri
     assert len(done.stderr.splitlines()) == 1, "it did not go on to look anywhere"
 
 
-@pytest.mark.parametrize("has_index", [True, False])
-def test_recent_activity_still_reads_the_git_index_when_there_is_no_name(
-    no_name, has_index
-):
-    if has_index:
-        (no_name / ".git/index").touch()
+def recent_activity(root):
+    """What the gate watcher says of golem 7's last ten minutes."""
     code = (
         '. "$1"; set -e; idle_activity_window=600 GOLEM_WORKTREE_DIR=.worktrees;'
         ' _golem_recent_activity 7 "$2"; echo recent'
     )
     gate_watch = REPO_ROOT / SCRIPTS / "golem-gate-watch.sh"
-    root = no_name.parent.parent
     done = subprocess.run(
         ["bash", "-c", code, "_", str(gate_watch), str(root)],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert done.stdout == ("recent\n" if has_index else ""), done.stderr
+    assert done.stdout in ("recent\n", ""), done.stderr
+    return done.stdout == "recent\n"
+
+
+@pytest.mark.parametrize("has_index", [True, False])
+def test_recent_activity_still_reads_the_git_index_when_there_is_no_name(
+    no_name, has_index
+):
+    if has_index:
+        (no_name / ".git/index").touch()
+    assert recent_activity(no_name.parent.parent) == has_index
+
+
+def test_recent_activity_reads_the_transcript_in_that_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    root = tmp_path / "my repo_1"
+    assert not recent_activity(root)
+    folder = td.transcripts_dir(root / ".worktrees/issue-7")
+    folder.mkdir(parents=True)
+    (folder / "s.jsonl").touch()
+    assert recent_activity(root)
 
 
 @pytest.mark.parametrize(
