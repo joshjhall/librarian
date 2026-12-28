@@ -147,16 +147,16 @@ test_owner_real_tmux_probe_outcomes() {
 
 # _edge_self <sandbox> <pane-session> — require on golem-7, a live peer's golem, with
 # GOLEM_ID=golem-7 from a pane whose session is <pane-session>. An empty
-# <pane-session> makes display-message fail, `blank` makes it succeed with no
-# output, and `none` empties TMUX_PANE. Knobs:
-# EDGE_ME (identity), EDGE_TMUX (TMUX), EDGE_LIVE (live sessions).
+# <pane-session> makes list-panes fail, `blank` makes it succeed without this
+# pane, and `none` empties TMUX_PANE. Knobs: EDGE_ME (identity), EDGE_TMUX (TMUX),
+# EDGE_LIVE (live sessions), EDGE_PATH (PATH).
 _edge_self() {
     local sb="$1" pane="%3"
     [ "$2" != none ] || pane=""
     RUN_RC=0
     RUN_OUT="$(cd "$sb" &&
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uGOLEM_ORCHESTRATOR -uOWNER_STATUS_DIR \
-            HOME="$sb" PATH="$sb/self-bin:$sb/bin:$PATH" TMUX="${EDGE_TMUX-/tmp/t,1,0}" TMUX_PANE="$pane" \
+            HOME="$sb" PATH="${EDGE_PATH-$sb/self-bin:$sb/bin:$PATH}" TMUX="${EDGE_TMUX-/tmp/t,1,0}" TMUX_PANE="$pane" \
             GOLEM_ID=golem-7 CLAUDE_CODE_SESSION_ID="${EDGE_ME-orch-A}" EDGE_PANE_SESSION="$2" \
             GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
             OW_SB="$sb" OW_SESSIONS="${EDGE_LIVE-golem-7}" OW_OWNERS="golem-7=orch-B" \
@@ -170,11 +170,11 @@ test_owner_golem_id_is_checked_against_the_pane() {
     command mkdir -p "$sb/self-bin"
     command cat >"$sb/self-bin/tmux" <<'STUB'
 #!/usr/bin/env bash
-# Answers the pane's session name; everything else goes to the owner stub.
-if [ "$1" = display-message ]; then
-    [ "$4" = "%3" ] && [ -n "$EDGE_PANE_SESSION" ] || exit 1
+# Answers with the pane's session; everything else goes to the owner stub.
+if [ "$1" = list-panes ]; then
+    [ "$2" = -a ] && [ -n "$EDGE_PANE_SESSION" ] || exit 1
     [ "$EDGE_PANE_SESSION" != blank ] || exit 0
-    printf '%s\n' "$EDGE_PANE_SESSION"
+    printf '%%3 %s\n' "$EDGE_PANE_SESSION"
     exit 0
 fi
 exec "$OW_SB/bin/tmux" "$@"
@@ -214,6 +214,17 @@ STUB
         assert_contains "$RUN_OUT" "UNVERIFIED" "unreadable pane ('$how'): noted"
         assert_contains "$(_edge_feed "$sb")" "UNVERIFIED: orch-A did probe on golem-7" "unreadable pane ('$how'): logged"
     done
+
+    # Neither tmux's absence nor an unresolvable session name is a mismatch.
+    local nogit
+    _edge_no_tmux_bin "$sb/no-tmux"
+    EDGE_PATH="$sb/no-tmux" _edge_self "$sb" "$(sb_session "$sb" 7)"
+    assert_exit 0 "$RUN_RC" "TMUX set, tmux off PATH: the exemption stays"
+    assert_contains "$RUN_OUT" "UNVERIFIED" "TMUX set, tmux off PATH: noted"
+    nogit="$(command mktemp -d "$WORKDIR/nogit.XXXXXX")" || return 1
+    EDGE_PATH="$sb/self-bin:$PATH" _edge_self "$nogit" "$(sb_session "$sb" 7)"
+    assert_exit 0 "$RUN_RC" "readable pane outside a repo: the exemption stays"
+    assert_contains "$RUN_OUT" "UNVERIFIED" "readable pane outside a repo: noted"
 }
 
 # The note is best-effort: a feed that cannot be written is reported, and never
@@ -303,7 +314,8 @@ test_owner_unverified_line_is_safe_without_jq() {
 }
 
 # The stub above answers what the test tells it to. This asks a real tmux for the
-# pane's session name, so a wrong target or format string fails here.
+# pane's sessions, so a wrong flag or format string fails here. A viewer session
+# grouped with the golem's shares its pane, and must not hide it.
 test_owner_real_tmux_self_exemption() {
     _rt_need_tmux || return 0
     local sb srv own name sock pane
@@ -313,6 +325,9 @@ test_owner_real_tmux_self_exemption() {
     for name in "$own" other; do
         /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux new-session -d -s "$name" "sleep 60"
     done
+    /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux new-session -d -s viewer -t "=$own"
+    assert_contains "$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -a -F '#{session_name}')" \
+        "viewer" "control: the grouped viewer session exists"
     for name in "$own" other; do
         sock="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -t "=$name:" -F '#{socket_path}')"
         pane="$(/usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$srv" tmux list-panes -t "=$name:" -F '#{pane_id}')"
@@ -411,7 +426,8 @@ test_owner_shared_status_dir_logs_once() {
 # since a file-wide search passes with the step deleted (#1373).
 
 # _edge_step <doc-name> <file> — print the text of that doc's guard step. Nothing
-# when the step is gone or no longer precedes the write it guards.
+# when the step is gone or, in the first two docs, no longer precedes the write it
+# guards. Phase T in the pool doc holds no write step of its own to precede.
 _edge_step() {
     case "$1" in
         SKILL.md) command awk '/^## /{p=0} /^## Phase R /{p=1} p&&/^1\. /{exit} p' "$2" ;;

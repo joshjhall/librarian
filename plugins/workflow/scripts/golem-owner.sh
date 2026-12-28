@@ -356,15 +356,23 @@ _owner_tmux_probe() {
 }
 
 # _owner_is_self <golem-N> — is the caller, whose GOLEM_ID claims golem-N, really
-# in that golem's tmux session (#1373)? 0 yes, 1 no, 2 cannot be checked.
+# in that golem's tmux session (#1373)? 0 yes, 1 no, 2 cannot be checked. Asks for
+# every session holding the pane: a grouped viewer shares the golem's panes, and
+# display-message would name only one of the two.
 _owner_is_self() {
-    local want have
+    local want rows row seen=2
     [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 2
     command -v tmux >/dev/null 2>&1 || return 2
     want="$(_owner_session "$1")"
-    have="$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" || return 2 # lint-allow-tmux-target: a %N pane id is already exact
-    [ -n "$want" ] && [ -n "$have" ] || return 2
-    [ "$want" = "$have" ]
+    [ -n "$want" ] || return 2
+    rows="$(tmux list-panes -a -F '#{pane_id} #{session_name}' 2>/dev/null)" || return 2
+    while IFS= read -r row; do
+        case "$row" in
+            "$TMUX_PANE $want") return 0 ;;
+            "$TMUX_PANE "*) seen=1 ;;
+        esac
+    done <<<"$rows"
+    return "$seen"
 }
 
 # owner_require <N|golem-N> <action> [reason] — 0 if I may act, 4 if refused,

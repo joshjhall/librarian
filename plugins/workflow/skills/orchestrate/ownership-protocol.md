@@ -95,8 +95,8 @@ that answer (#1373):
 | tmux failed another way (permission denied, version mismatch), or `$TMUX` is set but its server cannot be reached | refused, exit 2 |
 
 `GOLEM_ID` alone does not prove that a golem is acting on itself. The guard
-compares the pane's real session name with the golem's. If they differ, the
-normal owner check decides. If it cannot compare them, the write is allowed and
+checks that the golem's session holds this pane. If it does not, the
+normal owner check decides. If it cannot tell, the write is allowed and
 an `UNVERIFIED` line is logged.
 
 **Accepted gaps:**
