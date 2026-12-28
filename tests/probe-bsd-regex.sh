@@ -408,6 +408,7 @@ probe_strip "strips a run of selectors, split or mixed" \
     'a\357\270\217\357\270\216b\357\270\217\342\200\213\363\240\204\200c' 'abc'
 probe_strip "strips U+FE0F at the start and after a space" '\357\270\217a \357\270\217b\302\240\357\270\217c' 'a b\302\240c'
 probe_strip "strips U+FE0F after a character that draws nothing" 'a\315\217\357\270\217\315\217\357\270\200b' 'a\315\217\315\217b'
+probe_strip "strips a C1 control formed by deleting a run" 'a\302\357\270\217\357\270\217\233b' 'ab'
 
 # --- verdict -----------------------------------------------------------------
 

@@ -354,6 +354,16 @@ test_repo_config_excerpts_are_sanitized() {
     reset "$ONLY_BUILD"
     run_cfg "$SB" -- 7 --level 3 --ignore-check "${long}x"
     assert_exit 2 "$RC" "a check name of 1001 characters is a usage error"
+    # Required has its own copy of the limit. Naming the check both ways stops the
+    # run right after both names are accepted, instead of waiting for the check.
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --require-check "$long" --ignore-check "$long"
+    assert_exit 2 "$RC" "a name both required and ignored is a usage error"
+    assert_not_contains "$OUT" "over 1000 characters" "a required name of 1000 characters is not too long"
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --require-check "${long}x"
+    assert_exit 2 "$RC" "a required name of 1001 characters is a usage error"
+    assert_contains "$OUT" "required check name is over 1000 characters" "and the refusal says why"
     # git stderr quoted by die_config: an ESC there is neutralised as well.
     mk_cfg 'required_checks: Merge gate' || return 0
     gitstub="$SB/gitstub-esc"

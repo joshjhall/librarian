@@ -295,11 +295,12 @@ test_every_bash_site_keeps_the_other_neighbours() {
 }
 
 # Deleting one sequence can join the bytes either side into another: here
-# \302 + U+200B + \233 becomes U+009B, a CSI. One pass would let it through.
+# \302 + U+200B + \233 becomes U+009B, a CSI. One pass would let it through. The
+# second one is split by a run of selectors, which goes after that loop (#1828).
 test_every_bash_site_strips_rejoined_bytes() {
     local site rel save="$LIST" count=0
     LIST="$WORKDIR/rejoin.txt"
-    command printf 'diff --git a\302\342\200\213\233b\n' >"$LIST"
+    command printf 'diff --git a\302\342\200\213\233\302\357\270\217\357\270\217\233b\n' >"$LIST"
     while IFS= read -r site; do
         [ -n "$site" ] || continue
         count=$((count + 1))
