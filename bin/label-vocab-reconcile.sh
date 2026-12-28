@@ -287,11 +287,15 @@ emit() {
 # the `:` breaks the scheme and costs nothing — a `:` is not valid in a GitHub
 # label name anyway, so no real label is altered by this.
 #
+# THE OTHER C0 CONTROLS AND DEL become `?` (#1808). Replacing `[` and `]` breaks a
+# CSI or OSC sequence, but a two-byte escape such as `ESC c` (terminal reset) has
+# no bracket to lose. NUL is absent because a bash string cannot hold one.
+#
 # Characters are REPLACED, not deleted: an odd name should still be visible as
 # evidence rather than silently becoming a different-looking name.
 #
-# THE THIRD PASS EXISTS BECAUSE `tr` STRUCTURALLY CANNOT DO IT (#999, following
-# #816). Every character in the two `tr` sets above is single-byte ASCII, which
+# THE LAST PASS EXISTS BECAUSE `tr` STRUCTURALLY CANNOT DO IT (#999, following
+# #816). Every character in the `tr` sets above is single-byte ASCII, which
 # is the ONLY thing `tr` can express — it operates on bytes, so a multi-byte
 # character passes through whole. This comment used to close by calling that
 # "what we want". It was not: U+202E (RIGHT-TO-LEFT OVERRIDE) is the three bytes
@@ -301,7 +305,7 @@ emit() {
 # than the gap alone, because it stops the next reader from checking.
 #
 # So the multi-byte Unicode format characters are enumerated below and replaced
-# by a third pass: bidi overrides/embeddings (U+202A-202E), bidi isolates
+# by a `sed` pass: bidi overrides/embeddings (U+202A-202E), bidi isolates
 # (U+2066-2069), Arabic letter mark (U+061C), the zero-width family
 # (U+200B-200F), word joiner (U+2060), BOM (U+FEFF) and the C1 controls
 # (U+0080-009F; U+009B is a one-character CSI some terminals act on). Same set,
@@ -337,6 +341,7 @@ _MD_BIDI_BYTES="${_MD_BIDI_BYTES}$(command printf '|\302\230|\302\231|\302\232|\
 
 md_safe() {
     command printf '%s' "$1" | command tr '\n\r\t' '   ' |
+        LC_ALL=C command tr '\001-\010\013\014\016-\037\177' '[?*]' |
         command tr '`[]()*_~#|<>:' '?????????????' |
         command sed -E "s/(${_MD_BIDI_BYTES})/?/g"
 }
