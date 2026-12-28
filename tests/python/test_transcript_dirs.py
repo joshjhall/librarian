@@ -45,6 +45,7 @@ def both(path):
 
 # The folders that Claude Code 2.1.358 made for these directories.
 A200 = "/tmp/tmp.KmAfg5nnoI/w/" + "a" * 230
+B200 = "/tmp/tmp.6aTofLoFDs/w/" + "b" * 200  # its hash is negative in JavaScript
 MEASURED = [
     ("/w/repo/.worktrees/issue-7", "-w-repo--worktrees-issue-7"),
     ("/w/sp ace", "-w-sp-ace"),
@@ -57,6 +58,7 @@ MEASURED = [
     ("/w/CJK\u6f22\u5b57", "-w-CJK--"),
     ("/w/emo\U0001f600ji", "-w-emo--ji"),
     (A200, "-tmp-tmp-KmAfg5nnoI-w-" + "a" * 178 + "-i4m2gq"),
+    (B200, "-tmp-tmp-6aTofLoFDs-w-" + "b" * 178 + "-ky4xm1"),
 ]
 
 
