@@ -29,10 +29,10 @@ hidden ASCII. `tests/validate-prescan-strip.sh` holds the full list. The variati
 selectors (U+FE00-FE0F, U+E0100-E01EF) are category **Mn**, so `isprintable()`
 accepts them and BOTH runtimes need an explicit rule: strip the supplementary ones
 and any run, keep one U+FE00-FE0F after a visible character, which can change how
-an emoji is drawn. U+034F and the fillers draw nothing, so they are not visible:
-alternating with one hides a run. Judge runs after the other characters are gone. When deleting,
-loop until nothing changes: removing one sequence can join its neighbours into
-another.
+an emoji is drawn. U+034F and the fillers print but draw nothing: they count in
+a run with the selectors, and one alone stays, because real text has it. Judge
+runs after the other characters are gone. When deleting, loop until nothing
+changes: removing one sequence can join its neighbours into another.
 
 **How to measure it — three probes that lie.** (1) Grepping COMBINED stdout+stderr:
 the raw text often appears on stdout too and masks the stderr difference. Compare

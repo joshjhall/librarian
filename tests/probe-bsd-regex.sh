@@ -445,8 +445,10 @@ probe_printable "replaces each selector of a run" 'a\357\270\217\357\270\200\357
 probe_printable "replaces U+E0100 and U+E01EF, keeps U+E01F0" \
     'a\363\240\204\200b\363\240\207\257c\363\240\207\260' 'a?b?c\363\240\207\260'
 probe_printable "replaces U+FE0F at the start and after a space" '\357\270\217a \357\270\217b' '?a ?b'
-probe_printable "replaces U+FE0F after a hidden or blank character" \
-    'a\342\200\213\357\270\217\315\217\357\270\217b' 'a??\315\217?b'
+probe_printable "replaces U+FE0F after a hidden character or a space" \
+    'a\342\200\213\357\270\217b\302\240\357\270\217c' 'a??b\302\240?c'
+probe_printable "replaces a run of fillers, keeps one" \
+    'a\315\217\357\270\217\342\240\200b\342\240\200c' 'a???b\342\240\200c'
 
 # --- verdict -----------------------------------------------------------------
 

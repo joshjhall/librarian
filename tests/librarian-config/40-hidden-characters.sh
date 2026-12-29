@@ -109,9 +109,14 @@ lines = [VS, VS + "a", f"a{VS}\u200b{VS}b", f"a{VS}{EXT}{VS}b{VS}", "plain"]
 for n in [*range(0xFDFF, 0xFE11), *range(0xE00FF, 0xE01F1)]:
     lines += [f"a{chr(n)}b", f"a{VS}{chr(n)}b", f"a{chr(n)}{VS}b"]
 blank = [n for n in range(0x20, 0x110000) if chr(n).isspace()]
-blank += [0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F]
-blank += [0x2800, 0x3164, 0xFFA0, 0x16FE4, 0x1D159]
-for n in blank + [0x3F, 0x41, 0xA1, 0x17B3, 0x17B6, 0x200B, 0x2603, 0x2801, 0x1F600]:
+fill = [0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F]
+fill += [0x2800, 0x3164, 0xFFA0, 0x16FE4, 0x1D159]
+for n in fill:
+    c = chr(n)
+    lines += [c, f"a{c}b", f"a {c} {c}b", f"a{c}\u200b{c}b", f"a{c}\xa0{c}b", c * 3]
+    lines += [f"a{VS}{c}b", f"a{EXT}{c}b", f"a{VS}{c}{VS}{c}b"]
+    lines += [f"a{c}{chr(d)}b" for d in fill]
+for n in blank + fill + [0x3F, 0x41, 0xA1, 0x17B3, 0x17B6, 0x200B, 0x2603, 0x2801, 0x1F600]:
     lines += [f"a{chr(n)}{end}b" for end in (VS, VS * 2, VS * 3, EXT, VS + "c" + VS)]
 want = [lc.replace_hidden(s, lambda _: "?", lc.has_control) for s in lines]
 for path, out in ((sys.argv[2], lines), (sys.argv[3], want)):
@@ -127,7 +132,7 @@ EOF
             command printf '\n'
         done <"$WORK/in"
     ) >"$WORK/got"
-    assert_true "[ $(command wc -l <"$WORK/in") -gt 900 ]" "the corpus was not empty"
+    assert_true "[ $(command wc -l <"$WORK/in") -gt 1200 ]" "the corpus was not empty"
     assert_equals "" "$(command diff "$WORK/want" "$WORK/got" | command head -n 6)" "bash replaces what python replaces"
 }
 

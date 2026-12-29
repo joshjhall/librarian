@@ -31,19 +31,27 @@ def shown(text, **kwargs):
         (f"a {VS}b", "a ?b"),
         (f"a\u200b{VS}b", "a??b"),  # a replaced character is not a visible one
         (f"a?{VS}b", f"a?{VS}b"),
+        ("a\u2800 \u2800b", "a\u2800 \u2800b"),  # split by a space: not a run
+        ("a\u2800\u200b\u2800b", "a\u2800?\u2800b"),
     ],
 )
 def test_replace_hidden(text, expected):
     assert shown(text) == expected
 
 
-@pytest.mark.parametrize(
-    "char",
+FILLERS = (
     "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
-    "\U00016fe4\U0001d159",
+    "\U00016fe4\U0001d159"
 )
-def test_a_selector_after_a_character_that_draws_nothing_is_hidden(char):
-    assert shown(f"a{char}{VS}b") == f"a{char}?b"
+
+
+@pytest.mark.parametrize("char", FILLERS)
+def test_a_run_of_fillers_is_hidden_and_one_alone_stays(char):
+    assert shown(f"a{char}b {char}") == f"a{char}b {char}"
+    for other in (char, "\u034f", "\u2800", VS, EXT):
+        assert shown(f"a{char}{other}b") == "a??b"
+        assert shown(f"a{other}{char}b") == "a??b"
+    assert shown(f"a{char}{VS}{char}b") == "a???b"
 
 
 def test_show_gets_the_original_character():
@@ -63,6 +71,7 @@ def test_the_selector_rule_is_the_one_of_sizing():
     texts = [f"a{c}{VS}b" for c in chars]
     for n in [*range(0xFDFF, 0xFE11), *range(0xE0100, 0xE01F0)]:
         texts += [f"a{chr(n)}b", f"a{VS}{chr(n)}b", f"a{chr(n)}{VS}b"]
+    texts += [f"a{c}{d}b" for c in FILLERS for d in FILLERS]
     # sizing.py keeps the first 1000 characters, and no text here is longer than 4.
     for i in range(0, len(texts), 250):
         batch = "".join(texts[i : i + 250])

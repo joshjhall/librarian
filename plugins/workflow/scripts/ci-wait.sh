@@ -232,14 +232,14 @@ for _o in '\342\200\213' '\342\200\214' '\342\200\215' '\342\200\216' \
     EXCERPT_CTL+=("$_c")
 done
 # The variation selectors (#1828), for safe_text's rule: EXCERPT_VS is
-# U+FE00-FE0F, EXCERPT_VS_EXT is U+E0100-E01EF. EXCERPT_BLANK holds what is not a
-# visible character for a selector to follow: the Unicode spaces, then the
-# characters that draw nothing, since a selector alternating with one would hide a
-# run (U+034F, the Hangul and Khitan fillers, U+17B4-17B5, the Mongolian selectors,
-# U+2800 and U+1D159).
+# U+FE00-FE0F, EXCERPT_VS_EXT is U+E0100-E01EF. EXCERPT_BLANK holds the Unicode
+# spaces, which are not a visible character for a selector to follow. EXCERPT_FILLER
+# holds the characters that print but draw nothing (#1837): U+034F, the Hangul and
+# Khitan fillers, U+17B4-17B5, the Mongolian selectors, U+2800 and U+1D159.
 EXCERPT_VS=()
 EXCERPT_VS_EXT=()
 EXCERPT_BLANK=()
+EXCERPT_FILLER=()
 for _o in 2{0,1}{0,1,2,3,4,5,6,7}; do
     # shellcheck disable=SC2059 # as above
     command printf -v _c "\\357\\270\\$_o"
@@ -252,13 +252,17 @@ for _o in 20{4,5,6}'\'2{0,1,2,3,4,5,6,7}{0,1,2,3,4,5,6,7} \
     EXCERPT_VS_EXT+=("$_c")
 done
 for _o in '\302\240' '\341\232\200' '\342\201\237' '\343\200\200' \
-    '\342\200\'2{00,01,02,03,04,05,06,07,10,11,12,50,51,57} \
-    '\315\217' '\341\205\237' '\341\205\240' '\341\236\264' '\341\236\265' \
+    '\342\200\'2{00,01,02,03,04,05,06,07,10,11,12,50,51,57}; do
+    # shellcheck disable=SC2059 # as above
+    command printf -v _c "$_o"
+    EXCERPT_BLANK+=("$_c")
+done
+for _o in '\315\217' '\341\205\237' '\341\205\240' '\341\236\264' '\341\236\265' \
     '\341\240\213' '\341\240\214' '\341\240\215' '\341\240\217' '\342\240\200' \
     '\343\205\244' '\357\276\240' '\360\226\277\244' '\360\235\205\231'; do
     # shellcheck disable=SC2059 # as above
     command printf -v _c "$_o"
-    EXCERPT_BLANK+=("$_c")
+    EXCERPT_FILLER+=("$_c")
 done
 unset _o _c
 
@@ -270,17 +274,21 @@ unset _o _c
 # A variation selector becomes `?` too (#1828), alone if it is U+E0100-E01EF and
 # always in a run of two or more, which can encode bytes the reader never sees. ONE
 # U+FE00-FE0F that directly follows a visible character STAYS: it can change how an
-# emoji or CJK character is drawn, and a check may be named with one. Each is judged
-# on the text as given, so the `?` of a replaced character is not a visible one.
+# emoji or CJK character is drawn, and a check may be named with one. By the
+# operator's decision (#1837) a filler counts in a run too, in any mix with the
+# selectors, and ONE alone STAYS: real Mongolian, Korean and braille text has it. Each
+# is judged on the text as given, so the `?` of a replaced character is not a visible
+# one.
 # Until the end the replaced characters are held as control bytes, which cannot be
 # in the text by then: $ctl for a listed one, $ext for U+E0100-E01EF. A selector is
-# $vs, a letter for its place in EXCERPT_VS, then $end; $hid in place of $vs marks
-# one to replace, and $blank follows a character it cannot attach to. Whole-string
-# replacements only: a loop over the selectors is quadratic, and this text can come
-# from a PR branch.
+# $vs, a letter for its place in `all`, then $end, and a filler is the same with $fill
+# for $vs. $hid in place of either marks one to replace, and $blank follows a space
+# that a selector cannot attach to. Whole-string replacements only: a loop over the
+# selectors is quadratic, and this text can come from a PR branch.
 safe_text() {
-    local s="$1" c i letters=abcdefghijklmnop
-    local ctl=$'\002' ext=$'\003' vs=$'\004' end=$'\005' hid=$'\006' blank=$'\007'
+    local s="$1" c i mark letters=abcdefghijklmnopABCDEFGHIJKLMN
+    local all=("${EXCERPT_VS[@]}" "${EXCERPT_FILLER[@]}")
+    local ctl=$'\002' ext=$'\003' vs=$'\004' end=$'\005' hid=$'\006' blank=$'\007' fill=$'\010'
     s="${s//$'\t'/ }"
     s="${s//$'\n'/ }"
     s="${s//$'\r'/ }"
@@ -290,12 +298,14 @@ safe_text() {
     for c in "${EXCERPT_VS_EXT[@]}"; do
         s="${s//"$c"/$ext}"
     done
-    for i in "${!EXCERPT_VS[@]}"; do
-        c="$vs${letters:i:1}$end"
-        s="${s//"${EXCERPT_VS[i]}"/$c}"
+    mark="$vs"
+    for i in "${!all[@]}"; do
+        [ "$i" -lt "${#EXCERPT_VS[@]}" ] || mark="$fill"
+        c="$mark${letters:i:1}$end"
+        s="${s//"${all[i]}"/$c}"
     done
     case "$s" in
-        *"$vs"*)
+        *"$end"*)
             for c in "${EXCERPT_BLANK[@]}"; do
                 s="${s//"$c"/$c$blank}"
             done
@@ -305,16 +315,23 @@ safe_text() {
                 s="${s//"$c$vs"/$c$hid}"
             done
             s="${s//"$blank"/}"
-            # The first of a run, then each selector as `?` or as itself.
-            for i in "${!EXCERPT_VS[@]}"; do
-                c="${letters:i:1}$end"
-                s="${s//"$vs$c$hid"/$hid$c$hid}"
-                s="${s//"$vs$c$ext"/$hid$c$ext}"
+            # A filler is hidden only after another member of a run.
+            for c in "$ext" "$end"; do
+                s="${s//"$c$fill"/$c$hid}"
             done
-            for i in "${!EXCERPT_VS[@]}"; do
+            # The first of a run, then each member as `?` or as itself.
+            for i in "${!all[@]}"; do
+                c="${letters:i:1}$end"
+                for mark in "$vs" "$fill"; do
+                    s="${s//"$mark$c$hid"/$hid$c$hid}"
+                    s="${s//"$mark$c$ext"/$hid$c$ext}"
+                done
+            done
+            for i in "${!all[@]}"; do
                 c="${letters:i:1}$end"
                 s="${s//"$hid$c"/?}"
-                s="${s//"$vs$c"/${EXCERPT_VS[i]}}"
+                s="${s//"$vs$c"/${all[i]}}"
+                s="${s//"$fill$c"/${all[i]}}"
             done
             ;;
     esac

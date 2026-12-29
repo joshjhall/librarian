@@ -277,7 +277,12 @@ added below as a comment."
         #     character stays, because it can change how an emoji or CJK
         #     character is drawn. They come after the characters above are gone,
         #     so a run split by one of those is still a run.
-        local label_err strip_mb='' strip_vs strip_ext strip_blank b cleaned prev
+        #     The fillers print but draw nothing (strip_fill: U+034F, the Hangul
+        #     and Khitan fillers, U+17B4-17B5, the Mongolian selectors, U+2800,
+        #     U+1D159). By the operator's decision (#1837) they count in a run, in
+        #     any mix with the selectors, and one alone stays: real Mongolian,
+        #     Korean and braille text has it.
+        local label_err strip_mb='' strip_vs strip_ext strip_fill strip_blank b cleaned prev
         for b in 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 \
             220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237; do
             strip_mb="${strip_mb}$(command printf "\\302\\${b}")|"
@@ -303,10 +308,7 @@ added below as a comment."
         strip_ext="${strip_ext}$(command printf '|(\204|\205|\206)(\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277))')"
         strip_blank="$(command printf '^|[[:blank:]]|\302\240|\341\232\200|\342\201\237|\343\200\200')"
         strip_blank="${strip_blank}$(command printf '|\342\200(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\250|\251|\257)')"
-        # Kept, but they draw nothing, so a selector alternating with one would hide
-        # a run: U+034F, the Hangul and Khitan fillers, U+17B4-17B5, the Mongolian
-        # selectors, U+2800 and U+1D159.
-        strip_blank="${strip_blank}$(command printf '|\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231')"
+        strip_fill="$(command printf '\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231')"
         cleaned="$(command printf '%s\n' "$out" |
             LC_ALL=C command tr '\011\015' '  ' |
             LC_ALL=C command tr -d '\000-\010\013\014\016-\037\177')"
@@ -315,7 +317,7 @@ added below as a comment."
             prev="$cleaned"
             cleaned="$(command printf '%s\n' "$prev" |
                 LC_ALL=C command sed -E -e ':a' -e "s/(${strip_mb})//g" -e 'ta' \
-                    -e "s/(${strip_vs}|${strip_ext}){2,}//g" -e "s/${strip_ext}//g" \
+                    -e "s/(${strip_vs}|${strip_ext}|${strip_fill}){2,}//g" -e "s/${strip_ext}//g" \
                     -e "s/(${strip_blank})${strip_vs}/\\1/g")"
         done
         # Take the first line holding a visible ASCII character, not merely the

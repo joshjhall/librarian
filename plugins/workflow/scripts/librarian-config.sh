@@ -85,9 +85,10 @@ any_of() {
     ANY="($ANY)"
 }
 
-# Regexes for the rule on variation selectors that hidden_text.py explains:
-# U+FE00-FE0F, U+E0100-E01EF, and what is not visible, so that a selector after it is
-# hidden. \002 marks a character already replaced.
+# Regexes for the rule that hidden_text.py explains: the selectors U+FE00-FE0F and
+# U+E0100-E01EF, what is not visible, so that a selector after it is hidden, and
+# RUN, a selector or a filler: two or more in a row are hidden, and one filler alone
+# stays (#1837). \002 marks a character already replaced.
 any_of "${C1:0:16}"
 VS=$'\357\270'"$ANY"
 any_of "$CONT"
@@ -96,22 +97,24 @@ any_of "${CONT:0:48}"
 VS_EXT="$VS_EXT|"$'\207'"$ANY)"
 any_of "${C1:0:11}"$'\257'
 BLANK=$'^|\002| |\302\240|\341\232\200|\342\200'"$ANY"$'|\342\201\237|\343\200\200'
-BLANK="$BLANK"$'|\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)'
-BLANK="$BLANK"$'|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231'
+RUN="($VS"$'|\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)'
+RUN="$RUN"$'|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231)'
 
 # printable TEXT — prints TEXT, for an error message, with `?` for each character in
-# HIDDEN and each hidden variation selector: they could drive the terminal, fake a
-# line or hide text. Another user can choose the paths and keys that a message quotes.
+# HIDDEN, each hidden variation selector and each filler of a run: they could drive
+# the terminal, fake a line or hide text. Another user can choose the paths and keys
+# that a message quotes.
 printable() {
     local msg="$1" pat shown ascii_only=0 m=$'\002' s=$'\003'
     # [[:cntrl:]] comes first in HIDDEN, so none of the text's own $m or $s is left.
     for pat in "${HIDDEN[@]}"; do
         msg="${msg//$pat/$m}"
     done
-    # $s marks a selector of a run, or one from U+E0100 up. A pair is marked whole,
-    # then each selector beside a mark. If sed fails, no high byte is shown.
+    # $s marks a character of a run, or a selector from U+E0100 up. A pair is marked
+    # whole, then each selector or filler beside a mark. If sed fails, no high byte is
+    # shown.
     shown="$(command printf '%s' "$msg" | command sed -E -e "s/$VS_EXT/$s/g" \
-        -e ':a' -e "s/$VS($VS|$s)/$s$s/g" -e "s/$s$VS/$s$s/g" -e 'ta' \
+        -e ':a' -e "s/$RUN($RUN|$s)/$s$s/g" -e "s/$s$RUN/$s$s/g" -e 'ta' \
         -e "s/($BLANK)$VS/\\1$s/g")" && msg="$shown" || ascii_only=1
     msg="${msg//[$m$s]/?}"
     # A lone byte 80-9F is also a control character to an 8-bit terminal, so text
