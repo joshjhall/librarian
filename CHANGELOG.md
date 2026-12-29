@@ -5,6 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.25.0] - 2026-12-29
+
+### Added
+
+- Add the librarian.toml format and loader (#1781)
+- Add lane.sh for the post-merge check, lane refill and run watch (#1780)
+- Stop a repo librarian.toml from overreaching the host (#1793)
+- Tell golems to delete scratch files by exact name (#1800)
+- Log an unverified self-exemption to the owner's feed too (#1834)
+
+### Changed
+
+- Split the track sections out of pool-train-protocol.md (#1804)
+- Split the staging-guard cases out of validate-harness-stage (#1822)
+- Split the list line-ending cases out of the pre-scan differential (#1830)
+- Split the librarian.toml loader suite into fragments (#1841)
+
+### Fixed
+
+- Save each review result from Claude Code's run record (#1785)
+- Run every plugin python3 launch with -I (#1798)
+- Find golem transcripts anywhere, and close two lane.sh gaps (#1797)
+- Match question prompts on current Claude Code in the gate-watch (#1801)
+- Keep finding text out of shell arguments when filing deferrals (#1802)
+- Find pytest modules for hyphenated tools; widen the echoed-text strip (#1806)
+- Keep gh stderr out of parsed output (#1810)
+- Read quoted hook arguments correctly and floor pygments (#1811)
+- Wait for a declared auto-retry before ci-full-run reports fail (#1813)
+- Replace C0 controls and DEL in label-vocab-reconcile reports (#1818)
+- Stage the audit harness without the workflow plugin (#1819)
+- Split pre-scan file lists on LF only in both runtimes (#1823)
+- Harden the golem ownership guard's fail-open edges (#1821)
+- Strip every invisible Cf character from untrusted text (#1827)
+- Strip hidden variation selectors from untrusted text (#1835)
+- Refuse every invisible character in config values (#1832)
+- Stop three false or silent failures in the test gates (#1805)
+- Keep a long list from ending two bash scans early (#1842)
+- Limit xargs and find -exec nesting in bash-shape (#1843)
+- Show git's error when the containers pin gate fails (#1845)
+- Hide variation selectors in three more python scripts (#1844)
+- Strip runs of invisible filler characters (#1846)
+- Print worktree and preflight steps in the runbook (#1816)
+
+### Improved
+
+- Narrow the docs every next-issue run loads (#1799)
+
+### Miscellaneous
+
+- Bump containers submodule to v4.24.0 (#1778)
+- Add the blank lines MD076 wants between list items (#1815)
+
+### Testing
+
+- Cover the start-time boundary and BSD stat arm (#1794)
+- Check release.yml's behaviour before a tag runs it (#1803)
+- Compare the Python and awk hook readers on generated lines (#1817)
+- Pin the CI auto-retry and the wait for it to one answer (#1826)
+
 ## [0.24.0] - 2026-12-25
 
 ### Added
@@ -1401,6 +1460,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.25.0]: https://github.com/joshjhall/librarian/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/joshjhall/librarian/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/joshjhall/librarian/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/joshjhall/librarian/compare/v0.21.0...v0.22.0
