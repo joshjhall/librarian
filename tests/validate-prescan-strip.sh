@@ -216,6 +216,7 @@ for _i in "${VS_FILLERS[@]}"; do
     vs_case 3 "g$_k$_i" 'g' 'g?'
     vs_case 3 "h\\357\\270\\217$_i" 'h' 'h?'
     vs_case 3 "i$_i\\363\\240\\204\\200" 'i' 'i?'
+    vs_case 3 "m\\363\\240\\204\\200$_i" 'm' 'm?'
     _k="$_i"
     _j="$_j$_i"
 done
