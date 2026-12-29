@@ -29,6 +29,7 @@ human gate) live in the root [MEMORY.md](MEMORY.md).
 
 ## Dispatch & scripts
 
+- [Prepare the host before an overnight golem run](prepare-the-host-before-an-overnight-golem-run.md) — cap pushes at one BEFORE the first launch; a running golem never picks the setting up, and overlapping suites fail good code
 - [golem-launch version-skew guard](golem-launch-version-skew-guard.md) — "unknown" sentinel + unset $HOME must skip the check (#230)
 - [Mode 3 takeover branch naming](mode3-takeover-branch-naming.md) — Mode 2 tmux-kill vs Mode 3 docker-compose; #370 mode-aware
 - [repo_root submodule superproject](repo-root-submodule-superproject.md) — probe --show-superproject-working-tree first (#324)
