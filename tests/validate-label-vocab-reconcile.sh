@@ -123,6 +123,7 @@ run_fragment_test test_zero_width_chars_in_a_label_name_are_neutralized "zero-wi
 run_fragment_test test_c1_and_added_format_chars_in_a_label_name_are_neutralized "C1 controls, U+061C and U+2060 are made visible (#1024)"
 run_fragment_test test_invisible_cf_chars_in_a_label_name_are_neutralized "soft hyphen, tag characters and other invisible Cf are made visible (#1807)"
 run_fragment_test test_hidden_variation_selectors_in_a_label_name_are_neutralized "hidden variation selectors are made visible, a single one is kept (#1828)"
+run_fragment_test test_filler_runs_in_a_label_name_are_neutralized "runs of invisible fillers are made visible, a single one is kept (#1837)"
 run_fragment_test test_c0_controls_and_del_in_a_label_name_are_neutralized "C0 controls and DEL are made visible (#1808)"
 run_fragment_test test_ordinary_non_ascii_in_a_label_name_still_renders "ordinary non-ASCII still renders — not reject-all-non-ASCII (#999)"
 run_fragment_test test_shared_library_is_syntactically_valid "every shipped script parses (a comment apostrophe can break the awk block)"

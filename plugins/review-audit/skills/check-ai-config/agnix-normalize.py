@@ -243,23 +243,28 @@ def _strip_control(text: str) -> str:
         else ("\x00" if c >= "\xa0" and c.isspace() else "")
         for c in text[:1000]
     )
-    # A NUL stands for a Unicode space until the selector after it is judged.
-    return _HIDDEN_SELECTORS.sub("", shown).replace("\x00", "")
+    # A NUL stands for a Unicode space until the selector after it is judged. Dropping
+    # it can bring two hidden characters together, so judge again.
+    shown = _HIDDEN_SELECTORS.sub("", shown).replace("\x00", "")
+    return _HIDDEN_SELECTORS.sub("", shown)
 
 
 # The variation selectors are invisible, but isprintable() accepts them (category
 # Mn). U+E0100-E01EF go, and so does any run of two or more of either range, which
 # can encode bytes the reader never sees. One U+FE00-FE0F that directly follows a
 # visible character stays: it can change how an emoji or CJK character is drawn, so
-# deleting it would alter legitimate text. A space is not visible, and neither is a
-# character that prints but draws nothing (U+034F, the Hangul and Khitan fillers,
-# U+17B4-17B5, the Mongolian selectors, U+2800, U+1D159): alternating with one would
-# hide a run. The bash fallback has the same rule (#1828).
+# deleting it would alter legitimate text. A space is not visible. The fillers print
+# but draw nothing (U+034F, the Hangul and Khitan fillers, U+17B4-17B5, the Mongolian
+# selectors, U+2800, U+1D159). By the operator's decision (#1837) they count in a run,
+# in any mix with the selectors, and one alone stays: real Mongolian, Korean and
+# braille text has it. So fillers split by an ASCII space or a visible character still
+# pass. The bash fallback has the same rule (#1828), but keeps a Unicode space, which
+# is dropped here: fillers split by one are a run here and not there.
 _HIDDEN_SELECTORS = re.compile(
-    r"[\uFE00-\uFE0F\U000E0100-\U000E01EF]{2,}"
+    r"[\uFE00-\uFE0F\U000E0100-\U000E01EF\u034F\u115F\u1160\u17B4\u17B5"
+    r"\u180B-\u180D\u180F\u2800\u3164\uFFA0\U00016FE4\U0001D159]{2,}"
     r"|[\U000E0100-\U000E01EF]"
-    r"|(?<![^ \t\x00\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180D\u180F\u2800\u3164\uFFA0"
-    r"\U00016FE4\U0001D159])[\uFE00-\uFE0F]"
+    r"|(?<![^ \t\x00])[\uFE00-\uFE0F]"
 )
 
 

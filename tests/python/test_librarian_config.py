@@ -426,6 +426,7 @@ def test_main_reports_on_stderr_and_exits(host, monkeypatch, capfdbinary):
     [
         ("a\ufe0fb", "a\ufe0fb"),  # one after a visible character stays
         ("a\ufe0f\ufe00b", "a??b"),
+        ("a\u2800b\u2800\u034fc", "a\u2800b??c"),  # so does one filler, not a run
         ("a\U000e0100b\U000e01efc", "a?b?c"),
         ("\ufe0fa\u200b\ufe0f", "?a??"),
     ],

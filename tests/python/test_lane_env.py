@@ -112,6 +112,7 @@ def test_one_line_cannot_reach_the_terminal():
     [
         ("a\ufe0fb", "a\ufe0fb"),  # one after a visible character stays
         ("a\ufe0f\ufe00b", r"a\ufe0f\ufe00b"),
+        ("a\u2800b\u2800\u034fc", "a\u2800b\\u2800\\u034fc"),  # so does one filler
         ("a\U000e0100b\U000e01efc", r"a\U000e0100b\U000e01efc"),
         ("a\n\ufe0f\x1b", r"a \ufe0f\x1b"),
     ],

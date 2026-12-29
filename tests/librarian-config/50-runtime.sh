@@ -42,6 +42,8 @@ test_usage() {
         # A selector after a letter stays. A run, U+E0100 and one after U+200B do not.
         load "$rt" get $'a\357\270\217b\357\270\217\357\270\200c\363\240\204\200d\342\200\213\357\270\217'
         assert_contains "$ERR" $'no such key: a\357\270\217b??c?d??' "$rt: hidden variation selectors are not echoed"
+        load "$rt" get $'a\342\240\200b\342\240\200\315\217c'
+        assert_contains "$ERR" $'no such key: a\342\240\200b??c' "$rt: a run of fillers is not echoed, one filler is"
     done
 }
 

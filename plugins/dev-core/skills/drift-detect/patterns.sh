@@ -124,9 +124,11 @@ _PRESCAN_BIDI_BYTES="${_PRESCAN_BIDI_BYTES}$(command printf '|\260|\261|\262|\26
 # directly follows a visible character STAYS, because it can change how an emoji or
 # CJK character is drawn (text or emoji form, glyph variant), so deleting it would
 # alter legitimate text. At the start, or after a blank, it changes nothing, and goes.
-# So does one after a character that is kept but draws nothing (the last line of
-# _PRESCAN_BLANK: U+034F, the Hangul and Khitan fillers, U+17B4-17B5, the Mongolian
-# selectors, U+2800, U+1D159): alternating with one would hide a run.
+# The fillers print but draw nothing (_PRESCAN_FILLER: U+034F, the Hangul and Khitan
+# fillers, U+17B4-17B5, the Mongolian selectors, U+2800, U+1D159). By the operator's
+# decision (#1837) they count in a run, in any mix with the selectors, and ONE alone
+# STAYS: real Mongolian, Korean and braille text has it. So fillers split by a space
+# or a visible character still pass.
 # U+E0100-E01EF are not in the list above: its loop would delete them first, and
 # leave the U+FE0F of a U+FE0F U+E0100 run looking like a single one.
 _PRESCAN_VS="$(command printf '\357\270(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\213|\214|\215|\216|\217)')"
@@ -136,7 +138,7 @@ _PRESCAN_VS_EXT="${_PRESCAN_VS_EXT}$(command printf '|\240|\241|\242|\243|\244|\
 _PRESCAN_VS_EXT="${_PRESCAN_VS_EXT}$(command printf '|(\204|\205|\206)(\260|\261|\262|\263|\264|\265|\266|\267|\270|\271|\272|\273|\274|\275|\276|\277))')"
 _PRESCAN_BLANK="$(command printf '^|[[:blank:]]|\302\240|\341\232\200|\342\201\237|\343\200\200')"
 _PRESCAN_BLANK="${_PRESCAN_BLANK}$(command printf '|\342\200(\200|\201|\202|\203|\204|\205|\206|\207|\210|\211|\212|\250|\251|\257)')"
-_PRESCAN_BLANK="${_PRESCAN_BLANK}$(command printf '|\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231')"
+_PRESCAN_FILLER="$(command printf '\315\217|\341\205(\237|\240)|\341\236(\264|\265)|\341\240(\213|\214|\215|\217)|\342\240\200|\343\205\244|\357\276\240|\360\226\277\244|\360\235\205\231')"
 
 assert_file_list_shape() {
     local list="$1"
@@ -186,7 +188,7 @@ assert_file_list_shape() {
                 _safe_line="$(command printf '%s' "${line:0:1000}" |
                     LC_ALL=C command tr -d '\000-\010\013-\037\177' |
                     LC_ALL=C command sed -E -e ':a' -e "s/(${_PRESCAN_BIDI_BYTES})//g" -e 'ta' \
-                        -e "s/(${_PRESCAN_VS}|${_PRESCAN_VS_EXT}){2,}//g" -e "s/${_PRESCAN_VS_EXT}//g" \
+                        -e "s/(${_PRESCAN_VS}|${_PRESCAN_VS_EXT}|${_PRESCAN_FILLER}){2,}//g" -e "s/${_PRESCAN_VS_EXT}//g" \
                         -e "s/(${_PRESCAN_BLANK})${_PRESCAN_VS}/\\1/g" -e 'ta')"
                 echo "Error: ${tool}: input looks like a DIFF, not a file list: ${list}" >&2
                 echo "  Offending line: ${_safe_line}" >&2

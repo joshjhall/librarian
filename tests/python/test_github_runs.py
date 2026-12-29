@@ -509,6 +509,7 @@ def test_main_help_is_0(capsys):
     [
         ("a\ufe0fb", "a\ufe0fb"),  # one after a visible character stays
         ("a\ufe0f\ufe00b", "a??b"),
+        ("a\u2800b\u2800\u034fc", "a\u2800b??c"),  # so does one filler, not a run
         ("a\U000e0100b\U000e01efc", "a?b?c"),
         ("\ufe0fa\n\ufe0f", "?a??"),
     ],

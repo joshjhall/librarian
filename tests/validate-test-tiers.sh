@@ -527,6 +527,16 @@ test_report_falls_back_when_labels_are_rejected() {
     assert_contains "$(command cat "$d/calls.log")" "(gh: \`abcde f$(command printf '\357\270\217')g\`)" \
         "hidden selectors are stripped and a single one after a visible character is kept"
 
+    # The fillers (#1837): a run goes, alone or mixed with selectors, and one alone
+    # stays, because it occurs in real text.
+    d="$WORKDIR/gh-nolabel-filler"
+    gh_stub "$d" none nolabel-msg
+    command printf 'a\315\217\342\240\200b\343\205\244\357\270\217c\342\240\200\342\200\213\341\205\237d\342\240\200e\n' >"$d/err"
+    report "$d"
+    assert_equals "0" "$RP_RC" "a gh error carrying fillers still opens the issue"
+    assert_contains "$(command cat "$d/calls.log")" "(gh: \`abcd$(command printf '\342\240\200')e\`)" \
+        "a run of fillers is stripped and a single one is kept"
+
     # A gh error with no visible ASCII text quotes a placeholder, never an empty
     # code span that reads as "no error". This pins the placeholder only: none
     # of these bytes is in [!-~], so line selection rejects them whether or not
