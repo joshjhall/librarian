@@ -107,22 +107,35 @@ test_runbook_pasted_lane_creates_its_worktree() {
 }
 
 # zsh, the macOS default, expands an unquoted `=word` as a command path and stops, so
-# the stamps after `tmux new-session` were lost. The text check runs everywhere; the
-# paste itself needs a zsh.
+# the stamps after `tmux new-session` were lost. This reads the printed text, so it
+# runs everywhere; the next test pastes it into a real zsh.
+test_runbook_lane_quotes_tmux_targets() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb
+    new_sandbox sb
+    plant_tracks "$sb"
+    GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
+    assert_contains "$LANE_LINES" "set-option -t '=" "control: a stamp target is printed, quoted"
+    assert_equals "" "$(command grep -E '(^|[[:space:]])=' <<<"$LANE_LINES")" "no word starts with an unquoted ="
+}
+
 test_runbook_pasted_lane_works_in_zsh() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
         return 0
     fi
     local sb zsh
+    if ! zsh="$(command -v zsh)"; then
+        skip_test "zsh not available, so the pasted lane was not run in it"
+        return 0
+    fi
     new_sandbox sb
     plant_tracks "$sb"
     plant_tmux_stub "$sb"
     GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
-    assert_contains "$LANE_LINES" "set-option -t '=" "control: a stamp target is printed, quoted"
-    assert_equals "" "$(command grep -E '(^|[[:space:]])=' <<<"$LANE_LINES")" "no word starts with an unquoted ="
-
-    zsh="$(command -v zsh)" || return 0
     paste_lines "$sb" "$LANE_LINES" "$zsh"
     assert_exit 0 "$RUN_RC" "the paste succeeds in zsh"
     assert_true "[ -e '$sb/.worktrees/issue-77/.git' ]" "the worktree exists"
