@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# worktree-new.sh — create a push-ready golem worktree for issue N (idempotent).
+# worktree-new.sh — create a push-ready golem worktree for issue N.
+# Exits 1 when the worktree or its branch already exists. A setup that fails
+# part-way is left as it is: nothing here deletes a worktree or a branch.
 #
 # Replaces the containers `worktree-new` just recipe so the golem/worktree
 # flow runs WITHOUT `just`, on host / bare Linux / inside a devcontainer.
@@ -67,12 +69,58 @@ br="${GOLEM_BRANCH_PREFIX}${N}"
 # earlier `repo_root` call, so such a test passes for the wrong reason. Recorded
 # as measured-but-unguarded rather than asserted-and-untested.
 wt_list="$(command git worktree list --porcelain)"
-if command grep -Fqx -- "worktree $root/$wt" <<<"$wt_list"; then
-    command echo "worktree-new: $wt already exists — remove it first (worktree-rm.sh $N)" >&2
-    exit 1
+# git records the RESOLVED path, so with a symlinked GOLEM_WORKTREE_DIR the literal
+# "$root/$wt" never matches (#1356). Compare both spellings.
+wt_abs="$root/$wt"
+if [ -d "$wt" ]; then
+    wt_abs="$(CDPATH='' cd -- "$wt" && command pwd -P)" || wt_abs="$root/$wt"
+elif [ -d "$GOLEM_WORKTREE_DIR" ]; then
+    wt_abs="$(CDPATH='' cd -- "$GOLEM_WORKTREE_DIR" && command pwd -P)/issue-$N" || wt_abs="$root/$wt"
 fi
-if [ -n "$(command git branch --list "$br")" ]; then
-    command echo "worktree-new: branch $br already exists — delete it or pick another issue" >&2
+
+# hit: the worktree already at our path. holder: the one with $br checked out.
+hit="" holder="" cur=""
+while IFS= read -r line; do
+    case "$line" in
+        "worktree "*)
+            cur="${line#worktree }"
+            if [ "$cur" = "$root/$wt" ] || [ "$cur" = "$wt_abs" ]; then hit="$cur"; fi
+            ;;
+        "branch refs/heads/$br") holder="$cur" ;;
+    esac
+done <<<"$wt_list"
+
+# setup_state <worktree> — whether its setup finished, for the refusals below.
+setup_state() {
+    local git_dir
+    if [ -d "$1/.git" ]; then
+        command echo "it is the main checkout"
+    elif ! git_dir="$(command git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)"; then
+        command echo "its directory is missing or unreadable, so whether its setup finished is unknown"
+    elif [ -e "$git_dir/golem-ready" ]; then
+        command echo "its setup finished"
+    else
+        command echo "it is not marked as finished: its setup did not complete, or an older version made it"
+    fi
+}
+
+# Each refusal says what is in the way and stops there. It prints no command to run:
+# whether the worktree holds work is the operator's call, and a pasted removal can
+# lose unpushed commits (#1356).
+found=""
+if [ -n "$hit" ]; then
+    found="worktree $wt already exists at $hit ($(setup_state "$hit"))"
+elif [ -n "$(command git branch --list "$br")" ]; then
+    if [ -n "$holder" ]; then
+        found="branch $br already exists, checked out at $holder ($(setup_state "$holder"))"
+    else
+        # git lists a worktree that is rebasing or bisecting the branch as detached,
+        # so no holder does not prove that no worktree is using it.
+        found="branch $br already exists, not checked out in any worktree (one may be rebasing it)"
+    fi
+fi
+if [ -n "$found" ]; then
+    command echo "worktree-new: $found. Nothing was changed. Check it for uncommitted or unpushed work before removing it." >&2
     exit 1
 fi
 
@@ -565,6 +613,13 @@ fi
 if [ -x "$SCRIPT_DIR/seed-worktree-trust.sh" ]; then
     "$SCRIPT_DIR/seed-worktree-trust.sh" "$root/$wt"
 fi
+
+# LAST setup step (#1356): the runbook's worktree step skips a worktree only when
+# this marker exists, so one that failed, was killed or is still being set up is
+# never launched into. It lives in the worktree's own git dir, where it cannot be
+# committed and goes away with the worktree.
+wt_git_dir="$(command git -C "$wt" rev-parse --absolute-git-dir)"
+: >"$wt_git_dir/golem-ready"
 
 command echo ""
 command echo "Worktree ready: $wt (branch $br)"

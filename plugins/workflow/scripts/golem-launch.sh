@@ -142,6 +142,8 @@
 #   golem-launch.sh preflight                       # check both scopes; print remediation
 #   golem-launch.sh launch <issue-number> [--level M]  # one standalone tmux new-session
 #   golem-launch.sh print  <issue-number> [--level M]  # print the launch line only (no run)
+#   golem-launch.sh print-worktree <issue-number>   # print the worktree step `launch` requires (#1356)
+#   golem-launch.sh print-preflight                 # print a pasteable preflight command (#1356)
 #   golem-launch.sh plugin-dir [check|decline|undecline] # plugin-root read access (#1281)
 #
 # Exit codes:
@@ -708,11 +710,57 @@ launch_line() {
     [ -n "$id" ] && orch_env=" -e GOLEM_ORCHESTRATOR=$id"
     while IFS="$_TAB" read -r opt val; do
         # _sh_quote, not literal "…": the status dir is a repo PATH, which may
-        # carry `$`, a backtick or `"` that a pasted line would expand.
-        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =$sess: $opt $(_sh_quote "$val")"
+        # carry `$`, a backtick or `"` that a pasted line would expand. The target
+        # is quoted because zsh expands an unquoted `=word` as a command path (#1356).
+        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t '=$sess:' $opt $(_sh_quote "$val")"
     done < <(golem_stamps "$id" "$root")
     command printf '%s' \
         "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
+}
+
+# require_relative_worktree_dir — refuse an absolute GOLEM_WORKTREE_DIR (#1356).
+# config.sh defines it as repo-root-relative and every path here is built that way,
+# but worktree-new.sh would create the worktree at the absolute path, so the printed
+# lines would open tmux in a directory that does not exist.
+require_relative_worktree_dir() {
+    case "$GOLEM_WORKTREE_DIR" in
+        /*)
+            command echo "golem-launch: GOLEM_WORKTREE_DIR='$GOLEM_WORKTREE_DIR' is an absolute path; it must be relative to the repo root (see config.sh). Set a relative path and retry." >&2
+            return 1
+            ;;
+    esac
+}
+
+# worktree_line <N> — print the pasteable command that creates golem N's worktree
+# (#1356), the step `launch` refuses to run without. Skipped when the worktree is
+# finished, because worktree-new.sh exits 1 then, so a repeated paste is safe. The
+# guard tests the marker worktree-new.sh writes last, not `.git`, which exists as
+# soon as setup starts. In a leftover plain directory git answers with the main
+# checkout's git dir, which never has one. It unsets git's own variables first: an
+# exported GIT_DIR beats `-C` and could answer with another, finished worktree. The
+# subshell `cd` makes it work from any cwd, and the
+# GOLEM_* values that place and fill the worktree are written into the line: the
+# pasting shell may lack an override this one has, and the launch line's `-c` is
+# already fixed to this one's.
+worktree_line() {
+    local n="$1" root var vars=""
+    root="$(repo_root_or_cwd)" || return 1
+    for var in GOLEM_WORKTREE_DIR GOLEM_BRANCH_PREFIX GOLEM_BASE_REF GOLEM_WORKTREE_LOCAL_FILES; do
+        vars="$vars$var=$(_sh_quote "${!var}") "
+    done
+    # shellcheck disable=SC2016  # the $( ) is for the pasting shell to run
+    command printf '[ -e "$(unset $(git rev-parse --local-env-vars) && git -C %s rev-parse --absolute-git-dir 2>/dev/null)/golem-ready" ] || (cd %s && %s%s %s)' \
+        "$(_sh_quote "$root/$GOLEM_WORKTREE_DIR/issue-$n")" "$(_sh_quote "$root")" \
+        "$vars" "$(_sh_quote "$SCRIPT_DIR/worktree-new.sh")" "$n"
+}
+
+# preflight_line — print the pasteable `preflight` command (#1356). It reads the
+# project's settings, hence the same `cd`.
+preflight_line() {
+    local root
+    root="$(repo_root_or_cwd)" || return 1
+    command printf '(cd %s && %s preflight)' \
+        "$(_sh_quote "$root")" "$(_sh_quote "$SCRIPT_DIR/golem-launch.sh")"
 }
 
 # golem_stamps <id> <root> — the tmux session options a golem is stamped with
@@ -780,6 +828,7 @@ case "$cmd" in
             command echo "golem-launch: print needs an issue number, got '$N'" >&2
             exit 2
         fi
+        require_relative_worktree_dir || exit 2
         # Optional `--level M` after the issue number; else $GOLEM_LEVEL / 4.
         LEVEL_FLAG="$(parse_level_flag "${3:-}" "${4:-}")" || exit $?
         LEVEL="$(resolve_level "$LEVEL_FLAG")" || exit $?
@@ -793,6 +842,20 @@ case "$cmd" in
         fi
         command echo ""
         ;;
+    print-worktree)
+        N="${2:-}"
+        if ! [[ "$N" =~ ^[0-9]+$ ]]; then
+            command echo "golem-launch: print-worktree needs an issue number, got '$N'" >&2
+            exit 2
+        fi
+        require_relative_worktree_dir || exit 2
+        worktree_line "$N" || exit 1
+        command echo ""
+        ;;
+    print-preflight)
+        preflight_line || exit 1
+        command echo ""
+        ;;
     launch)
         require_valid_owner
         N="${2:-}"
@@ -800,6 +863,7 @@ case "$cmd" in
             command echo "golem-launch: launch needs an issue number, got '$N'" >&2
             exit 2
         fi
+        require_relative_worktree_dir || exit 2
         # Optional `--level M` after the issue number; else $GOLEM_LEVEL / 4.
         # Resolve (and validate) BEFORE the version-skew/preflight side effects
         # so a bad level fails fast with exit 2.
@@ -835,7 +899,7 @@ case "$cmd" in
         fi
         live_sess="$(golem_session_for "$N" "$root")" || live_sess="$SESS"
         if [ "$live_sess" != "$SESS" ]; then
-            command echo "golem-launch: REFUSING golem-$N — this worktree's golem is already running in legacy tmux session $live_sess (#1357); let it finish or tear it down with worktree-rm.sh $N" >&2
+            command echo "golem-launch: REFUSING golem-$N — this worktree's golem is already running in legacy tmux session $live_sess (#1357); attach to it with golem-attach.sh $N, or let it finish" >&2
             exit 2
         fi
         # Resolve the auth token (#244) and write it to a private file the
@@ -972,7 +1036,7 @@ case "$cmd" in
         command echo "golem-launch: started golem-$N (tmux session $SESS) in $wt"
         ;;
     *)
-        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M] | session <N> | plugin-dir [check|decline|undecline]}" >&2
+        command echo "Usage: golem-launch.sh {preflight | launch <N> [--level M] | print <N> [--level M] | print-worktree <N> | print-preflight | session <N> | plugin-dir [check|decline|undecline]}" >&2
         exit 2
         ;;
 esac

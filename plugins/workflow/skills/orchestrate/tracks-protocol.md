@@ -205,7 +205,8 @@ Step 4 becomes:
    above does (batches included), plus `dispatched: false` at the **top level** (what marks the plan
    as banked) and the composer's `rationale`.
 2. Render the runbook — `${CLAUDE_PLUGIN_ROOT}/scripts/tracks-runbook.sh render`.
-   Per lane it emits the **head's** launch command, the lane's remaining issues in
+   While a lane is pending, the header carries the preflight command once. Per
+   lane it emits the **head's** worktree step and launch command, the lane's remaining issues in
    **serial** order (each marked as waiting on the previous PR — a lane is serial
    by construction, so listing them as parallel commands would be actively
    wrong), the `deps_honored` build-order edges, and the `rationale` / `deferred`
@@ -213,8 +214,12 @@ Step 4 becomes:
    worth spending on.
 3. Stop. No `worktree-new.sh`, no `golem-launch.sh launch`, no `tmux`.
 
-The head command is produced by invoking `golem-launch.sh print {head} --level
-{N}` — **never hand-assembled**. That is one source of truth for the launch
+The pasteable lines are produced by invoking `golem-launch.sh print-preflight`,
+`print-worktree {head}` and `print {head} --level {N}` — **never
+hand-assembled**. The worktree step skips a finished worktree, and `&&` keeps
+tmux from opening when it fails (#1356). They fix this plugin copy's path and the
+current `GOLEM_*` worktree settings, so re-render after a `plugin update` or a
+config change. That is one source of truth for the launch
 shape: a runbook line that drifts from what a real dispatch runs fails silently,
 and the operator pastes a command that no longer matches the pipeline.
 

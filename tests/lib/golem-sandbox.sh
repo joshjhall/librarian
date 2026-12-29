@@ -187,6 +187,16 @@ sb_repo_id() {
     (cd "$1" && . "$SCRIPTS/config.sh" && golem_repo_id)
 }
 
+# assert_no_lossy_advice <output> <when> — no message may name a command that can
+# lose unpushed commits (#1356). worktree-rm.sh is one: it deletes an issue's branch
+# without checking that it is merged.
+assert_no_lossy_advice() {
+    local bad
+    for bad in worktree-rm "branch -D" --force "delete it" "remove it first"; do
+        assert_not_contains "$1" "$bad" "$2: the message does not say '$bad'"
+    done
+}
+
 # plant_tmux_stub <sandbox> — write $sb/bin/tmux that appends its args to
 # $sb/tmux-args.log then exits 0 (never spawns a session). Returns the dir to
 # prepend to PATH via stdout is unnecessary; callers use "$sb/bin".

@@ -14,8 +14,8 @@
 
 # --- fragment-local helpers -------------------------------------------------
 #
-# These three are used by this area only, so they stay here rather than in
-# tests/lib/golem-sandbox.sh (which must not accrete single-use code).
+# These are used by this area only (this file and 111-tracks-runbook-setup.sh,
+# sourced after it), so they stay here rather than in tests/lib/golem-sandbox.sh (which must not accrete single-use code).
 
 # plant_tracks <sandbox> — write a three-lane banked composition:
 #   lane 0 (L3) dispatched, 3 issues, one deps_honored edge
@@ -115,7 +115,7 @@ run_runbook() {
             PATH="$use_path" \
             TMUX= TMUX_TMPDIR="$sb/.tmux" \
             TMUX_STUB_LOG="$sb/tmux-args.log" \
-            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_WORKTREE_DIR="${RENDER_WORKTREE_DIR:-.worktrees}" \
             GOLEM_STATUS_DIR=.worktrees/.status \
             "$REAL_BASH" "$RUNBOOK" "$@" 2>&1)" || RUN_RC=$?
 }
