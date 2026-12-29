@@ -48,7 +48,7 @@ test_runbook_renders_worktree_and_preflight() {
     assert_not_contains "$RUN_OUT" "preflight" "with no lane pending there is no preflight line"
 }
 
-# paste_lines <sandbox> <lines> — run rendered lines as an operator's paste: a
+# paste_lines <sandbox> <lines> [shell] — run rendered lines as an operator's paste: a
 # fresh shell, from a directory OUTSIDE the repo, with none of the renderer's
 # GOLEM_* overrides, and the stub tmux first on PATH.
 paste_lines() {
@@ -67,7 +67,7 @@ paste_lines() {
             GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" \
             GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
             GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
-            "$REAL_BASH" -c "$lines" 2>&1)" || RUN_RC=$?
+            "${3:-$REAL_BASH}" -c "$lines" 2>&1)" || RUN_RC=$?
 }
 
 # render_lane_77 <sandbox> — render, then set LANE_LINES to #77's pasteable block:
@@ -104,6 +104,30 @@ test_runbook_pasted_lane_creates_its_worktree() {
     assert_exit 0 "$RUN_RC" "pasting it again skips the existing worktree"
     assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" \
         "-c $sb/.worktrees/issue-77" "and still opens tmux there"
+}
+
+# zsh, the macOS default, expands an unquoted `=word` as a command path and stops, so
+# the stamps after `tmux new-session` were lost. The text check runs everywhere; the
+# paste itself needs a zsh.
+test_runbook_pasted_lane_works_in_zsh() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (tracks-runbook reads tracks.json with jq)"
+        return 0
+    fi
+    local sb zsh
+    new_sandbox sb
+    plant_tracks "$sb"
+    plant_tmux_stub "$sb"
+    GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
+    assert_contains "$LANE_LINES" "set-option -t '=" "control: a stamp target is printed, quoted"
+    assert_equals "" "$(command grep -E '(^|[[:space:]])=' <<<"$LANE_LINES")" "no word starts with an unquoted ="
+
+    zsh="$(command -v zsh)" || return 0
+    paste_lines "$sb" "$LANE_LINES" "$zsh"
+    assert_exit 0 "$RUN_RC" "the paste succeeds in zsh"
+    assert_true "[ -e '$sb/.worktrees/issue-77/.git' ]" "the worktree exists"
+    assert_contains "$(command cat "$sb/tmux-args.log" 2>/dev/null)" "@golem_status_dir" \
+        "and the stamps after new-session are set"
 }
 
 # A paste whose worktree step cannot finish stops before tmux, the second time as

@@ -114,7 +114,9 @@ elif [ -n "$(command git branch --list "$br")" ]; then
     if [ -n "$holder" ]; then
         found="branch $br already exists, checked out at $holder ($(setup_state "$holder"))"
     else
-        found="branch $br already exists, in no worktree"
+        # git lists a worktree that is rebasing or bisecting the branch as detached,
+        # so no holder does not prove that no worktree is using it.
+        found="branch $br already exists, not checked out in any worktree (one may be rebasing it)"
     fi
 fi
 if [ -n "$found" ]; then

@@ -854,6 +854,7 @@ run_fragment_test test_runbook_render_dispatches_nothing "tracks-runbook: render
 run_fragment_test test_runbook_head_command_matches_golem_launch_print "tracks-runbook: the head command is byte-identical to golem-launch.sh print (#673)"
 run_fragment_test test_runbook_renders_worktree_and_preflight "tracks-runbook: preflight once, then the worktree step before each launch line (#1356)"
 run_fragment_test test_runbook_pasted_lane_creates_its_worktree "tracks-runbook: a pasted lane creates its worktree and repeats safely (#1356)"
+run_fragment_test test_runbook_pasted_lane_works_in_zsh "tracks-runbook: a pasted lane works in zsh, stamps included (#1356)"
 run_fragment_test test_runbook_paste_stops_without_a_worktree "tracks-runbook: a paste never reaches tmux without a finished worktree (#1356)"
 run_fragment_test test_runbook_paste_keeps_a_pre_marker_worktree "tracks-runbook: a paste keeps a worktree made before the ready marker (#1356)"
 run_fragment_test test_runbook_paste_ignores_an_exported_git_dir "tracks-runbook: an exported GIT_DIR cannot satisfy the worktree guard (#1356)"

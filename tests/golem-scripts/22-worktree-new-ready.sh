@@ -186,6 +186,7 @@ assert_refusal() {
 test_worktree_new_refusal_messages() {
     local sb wt at branch="branch feature/issue-36 already exists"
     local unmarked="it is not marked as finished: its setup did not complete, or an older version made it"
+    local loose="not checked out in any worktree (one may be rebasing it)"
     local missing="its directory is missing or unreadable, so whether its setup finished is unknown"
     new_sandbox sb
     sb="$(cd "$sb" && pwd -P)" # as git prints it
@@ -205,10 +206,22 @@ test_worktree_new_refusal_messages() {
     command mv "$sb/moved" "$wt"
 
     command git -C "$sb" worktree remove "$wt"
-    assert_refusal "$sb" "$branch, in no worktree" "" "a leftover branch"
+    assert_refusal "$sb" "$branch, $loose" "" "a leftover branch"
     command git -C "$sb" worktree add -q "$sb/other place" feature/issue-36 2>/dev/null
     assert_refusal "$sb" "$branch, checked out at $sb/other place " "($unmarked)" "a branch in another worktree"
     command git -C "$sb" worktree remove "$sb/other place"
     command git -C "$sb" checkout -q feature/issue-36
     assert_refusal "$sb" "$branch, checked out at $sb " "(it is the main checkout)" "a branch in the main checkout"
+
+    # Stopped mid-rebase in another worktree: git lists that one as detached.
+    new_sandbox sb
+    command git -C "$sb" worktree add -q "$sb/other" -b feature/issue-36 2>/dev/null
+    command printf 'theirs\n' >"$sb/other/seed.txt"
+    command git -C "$sb/other" -c commit.gpgsign=false commit -qam theirs
+    command printf 'ours\n' >"$sb/seed.txt"
+    command git -C "$sb" -c commit.gpgsign=false commit -qam ours
+    command git -C "$sb/other" rebase "$(command git -C "$sb" rev-parse HEAD)" >/dev/null 2>&1
+    assert_true "[ -d '$(command git -C "$sb/other" rev-parse --absolute-git-dir)/rebase-merge' ]" \
+        "control: the rebase is in progress"
+    assert_refusal "$sb" "$branch, $loose" "" "a branch being rebased in another worktree"
 }

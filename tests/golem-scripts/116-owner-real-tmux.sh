@@ -162,7 +162,7 @@ test_owner_real_tmux_print_line_stamps() {
     GOLEM_ORCHESTRATOR=orch-print run_in "$sb" "$LAUNCH" print 9
     assert_exit 0 "$RUN_RC" "print 9 exits 0"
     line="$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session' || true)"
-    assert_contains "$line" "&& tmux set-option -t =$(sb_session "$sb" 9): @golem_orchestrator" \
+    assert_contains "$line" "&& tmux set-option -t '=$(sb_session "$sb" 9):' @golem_orchestrator" \
         "control: the printed line chains the owner stamp"
     (cd "$sb" && /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$sb/.tmux" PATH="$sb/bin:$PATH" \
         sh -c "$line") >/dev/null 2>&1 || rc=$?

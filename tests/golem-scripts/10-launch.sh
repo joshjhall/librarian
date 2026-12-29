@@ -55,7 +55,7 @@ test_launch_print_emits_new_session() {
         "print passes the repo key (#1467) and the pinned owner as -e before sh -c"
     s5="$(sb_session "$sb" 5)"
     assert_contains "$RUN_OUT" "-s $s5 -c" "print names the repo-scoped session (#1357)"
-    assert_contains "$RUN_OUT" "&& tmux set-option -t =$s5: @golem_orchestrator 'orch-a'" \
+    assert_contains "$RUN_OUT" "&& tmux set-option -t '=$s5:' @golem_orchestrator 'orch-a'" \
         "print chains the owner session option"
     plant_tmux_stub "$sb"
     TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_LOG="$sb/print-run.log" \

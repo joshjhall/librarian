@@ -710,8 +710,9 @@ launch_line() {
     [ -n "$id" ] && orch_env=" -e GOLEM_ORCHESTRATOR=$id"
     while IFS="$_TAB" read -r opt val; do
         # _sh_quote, not literal "…": the status dir is a repo PATH, which may
-        # carry `$`, a backtick or `"` that a pasted line would expand.
-        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t =$sess: $opt $(_sh_quote "$val")"
+        # carry `$`, a backtick or `"` that a pasted line would expand. The target
+        # is quoted because zsh expands an unquoted `=word` as a command path (#1356).
+        [ -n "$opt" ] && stamps="$stamps && tmux set-option -t '=$sess:' $opt $(_sh_quote "$val")"
     done < <(golem_stamps "$id" "$root")
     command printf '%s' \
         "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
