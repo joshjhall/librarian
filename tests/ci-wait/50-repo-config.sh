@@ -286,6 +286,15 @@ test_repo_config_excerpts_are_sanitized() {
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_exit 2 "$RC" "a line of variation selectors is a usage error"
     assert_contains "$OUT" "x?.?.a??.b??.c ?.d??.e${fe0f}.'" "hidden selectors are shown as '?', a single one after a visible character is kept"
+    # The fillers (#1837): a run becomes `?`, in any mix with the selectors, and
+    # one alone is kept, because it occurs in real text.
+    local filler
+    filler="$(command printf '\342\240\200')"
+    mk_cfg "$(command printf '  x\315\217\342\240\200.a\342\240\200\357\270\217\343\205\244.b\342\240\200\363\240\204\200.c\342\240\200.')" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 2 "$RC" "a line of fillers is a usage error"
+    assert_contains "$OUT" "x??.a???.b??.c${filler}.'" "a run of fillers is shown as '?', a single one is kept"
     # A bad value in a known key: the `got '...'` quote is sanitized too.
     mk_cfg "$(command printf 'allow_unverified_required: t\033rue')" || return 0
     reset "$ONLY_BUILD"
@@ -342,6 +351,16 @@ test_repo_config_excerpts_are_sanitized() {
     run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\357\270\217\357\270\217')"
     assert_exit 2 "$RC" "a check name with a run of variation selectors is a usage error"
     assert_contains "$OUT" "invisible character: 'a??'" "the refusal shows the run"
+    # The same for the fillers (#1837): one is legal, a run is not.
+    reset "$ONLY_BUILD"
+    run_cfg "$SB" -- 7 --level 3 --ignore-check "$(command printf 'a\343\205\244b')"
+    assert_exit 0 "$RC" "a check name with one filler is accepted"
+    for flag in --require-check --ignore-check; do
+        reset "$ONLY_BUILD"
+        run_cfg "$SB" -- 7 --level 3 "$flag" "$(command printf 'a\343\205\244\342\240\200')"
+        assert_exit 2 "$RC" "$flag: a check name with a run of fillers is a usage error"
+        assert_contains "$OUT" "invisible character: 'a??'" "$flag: the refusal shows the run"
+    done
     # An oversized name is refused before anything reads all of it: 80 KB of
     # selectors took minutes when each one was judged in a loop.
     long="$(command printf '%20000s' '')"

@@ -155,10 +155,10 @@ command printf 'diff --git \342\200\256%s%s\n' "$ACCENTS" "$ACCENTS" >"$ORDER_LI
 # it can change how an emoji or CJK character is drawn. VS_IN[i] is a line's text
 # in octal; VS_DEL[i] is what a site that deletes leaves, VS_REP[i] what a site
 # that puts `?` leaves, with each run of `?` squeezed to one. Line 0 holds the
-# rules, lines 1 and 2 every supplementary selector alone.
-VS_IN=('' '' '')
-VS_DEL=('' '' '')
-VS_REP=('' '' '')
+# rules, lines 1 and 2 every supplementary selector alone, line 3 the fillers.
+VS_IN=('' '' '' '')
+VS_DEL=('' '' '' '')
+VS_REP=('' '' '' '')
 # vs_case <line> <in> <deleted> <replaced>
 vs_case() {
     VS_IN[$1]="${VS_IN[$1]}$2."
@@ -197,29 +197,59 @@ vs_case 0 'j\033\357\270\217' 'j\357\270\217' 'j?'
 # An emoji joined by U+200D keeps its selector: heart, U+FE0F, U+200D, fire.
 vs_case 0 '\342\235\244\357\270\217\342\200\215\360\237\224\245' \
     '\342\235\244\357\270\217\360\237\224\245' '\342\235\244\357\270\217?\360\237\224\245'
-# Alternating with a character that is kept but draws nothing is not a run, and
-# would hide one: U+034F.
-vs_case 0 'k\315\217\357\270\217\315\217\357\270\200' 'k\315\217\315\217' 'k\315\217?\315\217?'
-# What a selector cannot attach to, in octal: the Unicode spaces, which python
-# drops, and the characters that print but draw nothing, which both runtimes keep.
+# Alternating with a character that prints but draws nothing is a run: U+034F.
+vs_case 0 'k\315\217\357\270\217\315\217\357\270\200' 'k' 'k?'
+# In octal, the Unicode spaces, which a selector cannot attach to and python drops,
+# and the fillers: characters that print but draw nothing.
 VS_SPACES=('\302\240' '\341\232\200' '\342\200\'2{00,01,02,03,04,05,06,07,10,11,12,50,51,57}
     '\342\201\237' '\343\200\200')
 VS_FILLERS=('\315\217' '\341\205\237' '\341\205\240' '\341\236\264' '\341\236\265'
     '\341\240\213' '\341\240\214' '\341\240\215' '\341\240\217' '\342\240\200'
     '\343\205\244' '\357\276\240' '\360\226\277\244' '\360\235\205\231')
-# x, each of them with a U+FE0F after it, and what is left at a site that deletes,
-# in python, and at a site that puts `?`.
+# The fillers (#1837): one alone stays, because real Mongolian, Korean and braille
+# text has it. A run of two or more goes, in any mix with the selectors.
+_k="${VS_FILLERS[${#VS_FILLERS[@]} - 1]}"
+_j=''
+for _i in "${VS_FILLERS[@]}"; do
+    vs_case 3 "e$_i" "e$_i" "e$_i"
+    vs_case 3 "f$_i$_i" 'f' 'f?'
+    vs_case 3 "g$_k$_i" 'g' 'g?'
+    vs_case 3 "h\\357\\270\\217$_i" 'h' 'h?'
+    vs_case 3 "i$_i\\363\\240\\204\\200" 'i' 'i?'
+    _k="$_i"
+    _j="$_j$_i"
+done
+vs_case 3 "j$_j" 'j' 'j?'
+# Split by U+200B: a run at a site that deletes, two single ones at one that replaces.
+vs_case 3 'k\315\217\342\200\213\342\240\200' 'k' 'k\315\217?\342\240\200'
+# Split by a space or a visible character: not a run, so both stay.
+vs_case 3 'l\341\205\237 \341\205\237m\341\205\237' 'l\341\205\237 \341\205\237m\341\205\237' \
+    'l\341\205\237 \341\205\237m\341\205\237'
+# x, a space or a filler, and a U+FE0F, and what is left at a site that deletes, in
+# python, and at a site that puts `?`. After a filler, the two are a run.
 BLANK_IN='' BLANK_DEL='' BLANK_PY='' BLANK_REP=''
-for _i in "${VS_SPACES[@]}" "${VS_FILLERS[@]}"; do
+for _i in "${VS_SPACES[@]}"; do
     BLANK_IN="${BLANK_IN}x$_i\\357\\270\\217."
     BLANK_DEL="${BLANK_DEL}x$_i."
+    BLANK_PY="${BLANK_PY}x."
     BLANK_REP="${BLANK_REP}x$_i?."
 done
-for _i in "${VS_SPACES[@]}"; do BLANK_PY="${BLANK_PY}x."; done
-for _i in "${VS_FILLERS[@]}"; do BLANK_PY="${BLANK_PY}x$_i."; done
+for _i in "${VS_FILLERS[@]}"; do
+    BLANK_IN="${BLANK_IN}x$_i\\357\\270\\217."
+    BLANK_DEL="${BLANK_DEL}x."
+    BLANK_PY="${BLANK_PY}x."
+    BLANK_REP="${BLANK_REP}x?."
+done
+# Two fillers either side of U+00A0 are not a run. Python drops the space, which
+# would make them one, so it drops them too.
+_i='\315\217\302\240\342\240\200'
+BLANK_IN="${BLANK_IN}y$_i."
+BLANK_DEL="${BLANK_DEL}y$_i."
+BLANK_PY="${BLANK_PY}y."
+BLANK_REP="${BLANK_REP}y$_i."
 # shellcheck disable=SC2059 # the format IS the octal escape
 command printf "diff --git a/$BLANK_IN\n" >"$WORKDIR/blanks.txt"
-for _i in 0 1 2; do
+for _i in 0 1 2 3; do
     # shellcheck disable=SC2059 # the format IS the octal escape
     command printf "diff --git a/${VS_IN[_i]}\n" >"$WORKDIR/vs-$_i.txt"
 done
@@ -296,11 +326,12 @@ test_every_bash_site_keeps_the_other_neighbours() {
 
 # Deleting one sequence can join the bytes either side into another: here
 # \302 + U+200B + \233 becomes U+009B, a CSI. One pass would let it through. The
-# second one is split by a run of selectors, which goes after that loop (#1828).
+# others are split by a run of selectors (#1828) and of fillers (#1837), which go
+# after that loop.
 test_every_bash_site_strips_rejoined_bytes() {
     local site rel save="$LIST" count=0
     LIST="$WORKDIR/rejoin.txt"
-    command printf 'diff --git a\302\342\200\213\233\302\357\270\217\357\270\217\233b\n' >"$LIST"
+    command printf 'diff --git a\302\342\200\213\233\302\357\270\217\357\270\217\233\302\315\217\342\240\200\233b\n' >"$LIST"
     while IFS= read -r site; do
         [ -n "$site" ] || continue
         count=$((count + 1))
@@ -501,7 +532,8 @@ PY
 test_every_site_applies_the_selector_rule() {
     local site rel save="$LIST" count=0 i want py=1
     assert_equals "256" "$VS_COUNT" "the fixture holds every variation selector"
-    for i in 0 1 2; do
+    assert_equals "14" "${#VS_FILLERS[@]}" "the fixture holds every filler"
+    for i in 0 1 2 3; do
         assert_true "[ $(command wc -c <"$WORKDIR/vs-$i.txt") -le 1000 ]" \
             "selector line $i is not cut in a C locale"
     done
@@ -510,7 +542,7 @@ test_every_site_applies_the_selector_rule() {
         [ -n "$site" ] || continue
         count=$((count + 1))
         rel="${site#"$REPO_ROOT"/plugins/}"
-        for i in 0 1 2; do
+        for i in 0 1 2 3; do
             LIST="$WORKDIR/vs-$i.txt"
             # shellcheck disable=SC2059 # the format IS the octal escape
             want="$(command printf "  Offending line: diff --git a/${VS_DEL[i]}")"
@@ -524,12 +556,12 @@ test_every_site_applies_the_selector_rule() {
         # shellcheck disable=SC2059 # as above
         want="$(command printf "  Offending line: diff --git a/$BLANK_DEL")"
         run_site "$REAL_BASH" "$site" "$LIST" "$LIST"
-        assert_equals "$want" "$OFFENDING" "$rel: strips a selector after a character that draws nothing"
+        assert_equals "$want" "$OFFENDING" "$rel: strips a selector after a space or a filler"
         [ "$py" = 1 ] && [ -f "${site%.sh}.py" ] || continue
         # shellcheck disable=SC2059 # as above
         want="$(command printf "  Offending line: diff --git a/$BLANK_PY")"
         run_site python3 -I -X utf8 "${site%.sh}.py" "$LIST" "$LIST"
-        assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: strips a selector after a character that draws nothing"
+        assert_equals "$want" "$OFFENDING" "${rel%.sh}.py: strips a selector after a space or a filler, and a run a dropped space forms"
     done < <(list_sites)
     LIST="$save"
     assert_true "[ $count -ge $MIN_EXPECTED ]" "checked $count scripts (floor $MIN_EXPECTED)"
@@ -543,14 +575,14 @@ test_other_sites_apply_the_selector_rule() {
     local tier="$REPO_ROOT/bin/regression-tier.sh"
     local ci_wait="$REPO_ROOT/plugins/workflow/scripts/ci-wait.sh"
     # shellcheck disable=SC2034 # out is read, and the rest set, by the evaluated lines
-    local out cleaned='' prev strip_mb strip_vs strip_ext strip_blank b _o _c
+    local out cleaned='' prev strip_mb strip_vs strip_ext strip_fill strip_blank b _o _c
     eval "$(command grep '^_MD_[A-Z_]*=' "$label_vocab")"
     eval "$(command sed -n '/^md_safe() {/,/^}/p' "$label_vocab")"
     eval "$(command sed -n '/^EXCERPT_CTL=()/,/^unset _o _c/p' "$ci_wait")"
     eval "$(command sed -n '/^safe_text() {/,/^}/p' "$ci_wait")"
-    # Line 3 is every character a selector cannot attach to.
+    # Line 4 is a selector after each space and each filler.
     local ins=("${VS_IN[@]}" "$BLANK_IN") dels=("${VS_DEL[@]}" "$BLANK_DEL") reps=("${VS_REP[@]}" "$BLANK_REP")
-    for i in 0 1 2 3; do
+    for i in 0 1 2 3 4; do
         # shellcheck disable=SC2059 # the format IS the octal escape
         command printf -v out "\\357\\270\\217${ins[i]}"
         # The leading selector follows nothing, so it goes too.
@@ -624,8 +656,8 @@ run_test test_every_bash_site_cuts_characters_then_strips "Every bash pre-scan c
 run_test test_every_bash_site_strips_bytewise "Every bash pre-scan strips in the C locale"
 run_test test_python_twins_print_the_same_line "Every python twin prints the same line"
 run_test test_cf_gap_is_only_the_recorded_one "Bash keeps only the Cf characters recorded as visible (#1807)"
-run_test test_every_site_applies_the_selector_rule "Every pre-scan and python twin strips hidden variation selectors (#1828)"
-run_test test_other_sites_apply_the_selector_rule "The three other strip sites strip hidden variation selectors (#1828)"
+run_test test_every_site_applies_the_selector_rule "Every pre-scan and python twin strips hidden selectors (#1828) and filler runs (#1837)"
+run_test test_other_sites_apply_the_selector_rule "The three other strip sites strip hidden selectors (#1828) and filler runs (#1837)"
 run_test test_other_sites_have_the_same_cf_gap "The three other strip sites keep the same Cf characters (#1807)"
 
 generate_report

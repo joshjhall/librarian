@@ -292,6 +292,30 @@ test_hidden_variation_selectors_in_a_label_name_are_neutralized() {
     assert_contains "$RC_OUT" "$want" "hidden selectors are replaced, and a single visible-effect one is kept"
 }
 
+# The fillers print but draw nothing (#1837). A run becomes one `?`, in any mix with
+# the variation selectors. One alone stays, because real text has it.
+test_filler_runs_in_a_label_name_are_neutralized() {
+    local box raw="status/a" want="status/a" o c prev n=0
+    box="$(make_sandbox status/in-progress)"
+    prev="$(command printf '\357\270\217')"
+    for o in '\315\217' '\341\205\237' '\341\205\240' '\341\236\264' '\341\236\265' \
+        '\341\240\213' '\341\240\214' '\341\240\215' '\341\240\217' '\342\240\200' \
+        '\343\205\244' '\357\276\240' '\360\226\277\244' '\360\235\205\231'; do
+        # shellcheck disable=SC2059 # the format IS the octal escape
+        command printf -v c "$o"
+        raw="${raw}${c}.${prev}${c}."
+        want="${want}${c}.?."
+        prev="$c"
+        n=$((n + 1))
+    done
+    assert_equals "14" "$n" "the fixture holds every filler"
+    stub_gh "$box" ok status/in-progress "$raw"
+
+    run_reconcile "$box"
+    assert_exit 1 "$RC_CODE" "the undeclared label is still reported as drift"
+    assert_contains "$RC_OUT" "$want" "a run of fillers is replaced, and a single one is kept"
+}
+
 # The single-byte controls (#1808): every C0 control except NUL (a bash string
 # cannot hold it), TAB, LF and CR, plus DEL. Each is followed by a dot so a
 # survivor or a deletion breaks the run of `?.` pairs. The CR at the end must
