@@ -247,8 +247,9 @@ def _strip_control(text: str) -> str:
 # but draw nothing (U+034F, the Hangul and Khitan fillers, U+17B4-17B5, the Mongolian
 # selectors, U+2800, U+1D159). By the operator's decision (#1837) they count in a run,
 # in any mix with the selectors, and one alone stays: real Mongolian, Korean and
-# braille text has it. So fillers split by a space or a visible character still pass.
-# The bash fallback has the same rule (#1828).
+# braille text has it. So fillers split by an ASCII space or a visible character still
+# pass. The bash fallback has the same rule (#1828), but keeps a Unicode space, which
+# is dropped here: fillers split by one are a run here and not there.
 _HIDDEN_SELECTORS = re.compile(
     r"[\uFE00-\uFE0F\U000E0100-\U000E01EF\u034F\u115F\u1160\u17B4\u17B5"
     r"\u180B-\u180D\u180F\u2800\u3164\uFFA0\U00016FE4\U0001D159]{2,}"
