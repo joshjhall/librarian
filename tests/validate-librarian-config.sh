@@ -99,6 +99,7 @@ run_fragment_test test_every_default_has_a_key "every config.sh default has a ke
 run_fragment_test test_readme_defaults "the hand-written README rows agree with the registry"
 run_fragment_test test_env_command "env prints what the files add"
 run_fragment_test test_env_command_refuses "env refuses what a variable cannot hold"
+run_fragment_test test_env_command_limits_repo_strings "env takes only plain names from a repo file"
 run_fragment_test test_every_setting_from_a_file "every setting: file value, and the environment wins"
 run_fragment_test test_defaults_do_not_mask_the_files "config.sh's defaults do not hide the files"
 run_fragment_test test_empty_list_is_not_the_default "an empty list is not the default"

@@ -60,7 +60,7 @@ pipeline. SKILL.md Steps 1, 3, 4, and 5 surround this step.
          AGENT_MODE: headless
          AGENT_ISSUE: "${AGENT01_ISSUE:-}"
          REVIEW_MAX_CYCLES: "${REVIEW_MAX_CYCLES:-5}"
-         REVIEW_CONVERGENCE_SURFACE_RATIO: "${REVIEW_CONVERGENCE_SURFACE_RATIO:-50}"
+         REVIEW_CONVERGENCE_SURFACE_RATIO: "${REVIEW_CONVERGENCE_SURFACE_RATIO:-}"
          GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
          GH_TOKEN: "${GH_TOKEN:-${GITHUB_TOKEN:-}}"
          # Pass the Anthropic auth through so a container golem starts
@@ -100,8 +100,8 @@ pipeline. SKILL.md Steps 1, 3, 4, and 5 surround this step.
    # Percent of the previous cycle's reviewed surface at which a zero-finding
    # cycle counts as real convergence (review-convergence.sh). Host and
    # bare-linux golems inherit this from the environment for free; a container
-   # golem only sees it if compose passes it through, hence both sites (#621).
-   export REVIEW_CONVERGENCE_SURFACE_RATIO="${REVIEW_CONVERGENCE_SURFACE_RATIO:-50}"
+   # golem only sees it if compose passes it through (#621). No default here: a set
+   # variable would override `review.surface_ratio` in librarian.toml.
    # Optional pass-throughs (inherited from the environment if set):
    #   PRE_REVIEW_STRICT
 

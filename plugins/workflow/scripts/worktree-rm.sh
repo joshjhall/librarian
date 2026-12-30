@@ -966,7 +966,16 @@ if [ -n "$br" ] && [ -n "$(command git branch --list "$br")" ]; then
             command echo "worktree-rm: kept branch $br — could not resolve it against $GOLEM_BASE_REF." >&2
             command echo "  Delete it by hand once you have checked it: git branch -D $br" >&2
         elif command git merge-base --is-ancestor "$br_sha" "$base_sha" 2>/dev/null; then
-            br_delete=1
+            # A base that names this very branch, or its commit, contains it trivially,
+            # and a repo's librarian.toml can set the base (#1388). Merged has to mean
+            # that another ref still holds the commits.
+            if command git for-each-ref --format='%(refname)' --contains "$br_sha" \
+                refs/heads refs/remotes refs/tags 2>/dev/null |
+                command grep -vxF "refs/heads/$br" >/dev/null; then
+                br_delete=1
+            else
+                command echo "worktree-rm: kept branch $br — no other branch or tag holds its commits, so $GOLEM_BASE_REF does not show that it is merged." >&2
+            fi
         else
             command echo "worktree-rm: kept branch $br — it is NOT merged into $GOLEM_BASE_REF." >&2
             command echo "  The worktree is gone, but the branch still holds those commits." >&2

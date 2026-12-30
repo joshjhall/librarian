@@ -560,6 +560,7 @@ run_fragment_test test_worktree_rm_named_unresolvable_base_ref_keeps_branch "wor
 run_fragment_test test_worktree_rm_named_base_ref_resolves_local_branch "worktree-rm: a local-branch base resolves via refs/heads (#1005 c2)"
 run_fragment_test test_worktree_rm_named_base_ref_prefers_local_over_remote "worktree-rm: refs/heads beats refs/remotes for a colliding base name (#1005 c2)"
 run_fragment_test test_worktree_rm_named_base_ref_resolves_tag "worktree-rm: a tag base resolves via refs/tags (#1005 c2)"
+run_fragment_test test_worktree_rm_named_base_ref_cannot_be_the_branch_itself "worktree-rm: a base that is the branch itself does not count as merged (#1388)"
 run_fragment_test test_worktree_rm_named_ambiguous_base_ref_is_refused "worktree-rm: an AMBIGUOUS bare base is refused, never measured against (#1005 c2)"
 run_fragment_test test_worktree_rm_named_ambiguity_guard_survives_silenced_warning "worktree-rm: the ambiguity guard survives core.warnAmbiguousRefs=false (#1005 c3)"
 run_fragment_test test_worktree_rm_named_issue_nondigit_stays_in_name_mode "worktree-rm: issue-<non-digit> stays in NAME mode (#1005 c2)"

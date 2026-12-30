@@ -8,16 +8,16 @@ test_env_command() {
     fresh
     expect "no files, nothing to add" 0 "" env
     toml "$SYS" '[worktree]\ndir = "wt"\nlocal_files = ["a", "b*"]\n[golem]\nlevel = 3\nmodel = "s"\n[repo]\ntrusted_roots = ["/t"]\n'
-    toml "$REPO" '[golem]\nlevel = 2\nmodel = "r"\n[branch]\nprefix = "x y/"\n'
+    toml "$REPO" '[golem]\nlevel = 2\nmodel = "r"\n[branch]\nprefix = "x-y/"\n'
     # An empty variable is unset. repo.trusted_roots is the loader's own.
     ENVS=("HOME=$H" "GOLEM_WORKTREE_DIR=" "GOLEM_MODEL=e")
     expect "what the files add" 0 "GOLEM_WORKTREE_DIR${TAB}wt
 GOLEM_WORKTREE_LOCAL_FILES${TAB}a b*
 GOLEM_LEVEL${TAB}2
-GOLEM_BRANCH_PREFIX${TAB}x y/" env
+GOLEM_BRANCH_PREFIX${TAB}x-y/" env
     # The script that reads a variable judges its value, as it did before.
     ENVS=("HOME=$H" "GOLEM_LEVEL=high" "GOLEM_WORKTREE_DIR=e" "GOLEM_MODEL=e" "GOLEM_WORKTREE_LOCAL_FILES=e")
-    expect "a variable that is set is not checked" 0 "GOLEM_BRANCH_PREFIX${TAB}x y/" env
+    expect "a variable that is set is not checked" 0 "GOLEM_BRANCH_PREFIX${TAB}x-y/" env
     toml "$SYS" '[worktree]\nlocal_files = []\n'
     command rm "$REPO"
     ENVS=("HOME=$H")
@@ -44,6 +44,29 @@ test_env_command_refuses() {
     fresh
     toml "$SYS" '[worktree]\ndir = "wt"\nlocal_files = ["a", "b c"]\n'
     env_refuses "an item with a space" "system-level librarian.toml: worktree.local_files: an item must not contain a space"
+}
+
+# A repo's file is written by whoever can commit to it. Its strings reach git and
+# printed commands, so only plain names pass. The operator's own file is not limited.
+test_env_command_limits_repo_strings() {
+    local text
+    # shellcheck disable=SC2016  # literal shell syntax
+    for text in 'x$(id)-' 'x;id' 'x|id' 'x`id`' 'a b' "a'b" 'main~1' 'main^' 'x@{1}' 'x*' 'é'; do
+        fresh
+        toml "$REPO" "[golem]\\nmodel = \"$text\"\\n"
+        env_refuses "[$text]" "repo-level librarian.toml: golem.model: may hold only letters, digits"
+        fresh
+        toml "$SYS" "[golem]\\nmodel = \"$text\"\\n"
+        expect "[$text] in the system file" 0 "GOLEM_MODEL${TAB}$text" env
+    done
+    fresh
+    toml "$REPO" '[branch]\nbase_ref = ":/x y"\n'
+    env_refuses "a revision expression" "repo-level librarian.toml: branch.base_ref: may hold only"
+    for text in 'claude-opus-4-8[1m]' 'us.anthropic.x:0' 'a/b_c@d+e'; do
+        fresh
+        toml "$REPO" "[golem]\\nmodel = \"$text\"\\n"
+        expect "[$text] in the repo file" 0 "GOLEM_MODEL${TAB}$text" env
+    done
 }
 
 # --- config.sh -------------------------------------------------------------------
@@ -154,6 +177,18 @@ test_every_file_location_is_found() {
     in_config 1 'echo ran'
     assert_exit 9 "$RC" "a hidden repo file is refused, as the loader does"
     assert_contains "$ERR" "rename it to librarian.toml" "and says why"
+
+    # A dangling link is a broken config, not an absent one.
+    command rm "$R/.librarian.toml"
+    command ln -s "$WORK/nowhere" "$REPO"
+    in_config 1 'echo ran'
+    assert_exit 9 "$RC" "a dangling repo file is refused"
+    assert_contains "$ERR" "$REPO" "and is named"
+    command rm "$REPO"
+    command ln -s "$WORK/nowhere" "$SYS"
+    in_config 1 'echo ran'
+    assert_exit 9 "$RC" "a dangling system file is refused"
+    assert_contains "$ERR" "$SYS" "and is named"
 
     # A bare name leaves no path to find the loader by.
     RC=0

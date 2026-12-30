@@ -266,7 +266,7 @@ test_launch_print_model_set_both_claude_calls() {
 }
 
 # The printed line passes through TWO shells: the one it is pasted into, then the
-# golem's `sh -c`. A repo's librarian.toml may set the model (#1388), so run the
+# golem's `sh -c`. librarian.toml may set the model to any text (#1388), so run the
 # line for real: each `claude` must get the model as one argument, and nothing in
 # it may run.
 test_launch_print_model_survives_the_pasting_shell() {
@@ -283,14 +283,14 @@ test_launch_print_model_survives_the_pasting_shell() {
     # shellcheck disable=SC2016  # these must reach the shells unexpanded
     for model in 'x;touch pwned;:' 'x|touch pwned' 'x$(touch pwned)' 'x`touch pwned`' "x' ;touch pwned; '"; do
         : >"$sb/claude.log"
-        command printf 'schema_version = 1\n[golem]\nmodel = "%s"\n' "$model" >"$sb/librarian.toml"
+        command printf 'schema_version = 1\n[golem]\nmodel = "%s"\n' "$model" >"$sb/.claude/librarian.toml"
         RUN_RC=0
         RUN_OUT="$(
             unset GOLEM_MODEL CLAUDE_CONFIG_DIR
             cd "$sb" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" HOME="$sb" TMUX= TMUX_TMPDIR="$sb/.tmux" \
                 GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" "$REAL_BASH" "$LAUNCH" print 5 2>"$sb/print.err"
         )" || RUN_RC=$?
-        assert_exit 0 "$RUN_RC" "print with model [$model] from the repo file"
+        assert_exit 0 "$RUN_RC" "print with model [$model] from the system file"
         (cd "$sb" && command env -uBASH_ENV PATH="$sb/stub:$PATH" CLAUDE_LOG="$sb/claude.log" \
             "$REAL_BASH" -c "$RUN_OUT") >/dev/null 2>&1 || true
         want="$(command printf -- '--model|%s|--permission-mode|auto|/workflow:next-issue 5 --level 4|\n--model|%s|--permission-mode|auto|/workflow:ship-issue|' "$model" "$model")"

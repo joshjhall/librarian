@@ -581,6 +581,12 @@ cmd_env() {
         case "${K_TYPE[i]}:$VAL" in
             # Many of these end up as a word of a git or claude command line.
             string:-*) die_config "$where: must not start with \`-\`" ;;
+            # Anyone who can commit to a repo writes its file, and scripts print these
+            # in commands for a person to paste.
+            string:*[!]A-Za-z0-9._/:@+[-]*)
+                [ "$SOURCE" != repo ] ||
+                    die_config "$where: may hold only letters, digits and . _ / : @ + [ ] - in a repo's file"
+                ;;
             # A script splits the variable on whitespace: the item would become two.
             list:*" "*) die_config "$where: an item must not contain a space" ;;
             list:*) VAL="${VAL//"$NL"/ }" ;;

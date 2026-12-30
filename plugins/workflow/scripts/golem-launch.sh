@@ -722,7 +722,7 @@ launch_line() {
     payload="claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'"
     # model_flag is quoted for ONE shell, the `sh -c`. The pasting shell is a second
     # one, and inside plain double quotes the flag's own `"` would end the word and
-    # leave the model bare, so a repo's librarian.toml could add a command (#1388).
+    # leave the model bare, so its text could add a command (#1388).
     if [ -n "$model_flag" ]; then
         payload="$(_sh_quote "$payload")"
     else

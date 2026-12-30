@@ -334,15 +334,27 @@ def test_run_env_prints_what_the_files_add(host):
 
 
 @pytest.mark.parametrize(
-    ("key", "value", "expected"),
-    [(STRING, "a -b", "a -b"), (LIST, [], ""), (LIST, ["-a", "b"], "-a b")],
+    ("key", "value", "source", "expected"),
+    [
+        (STRING, "a -b", "system", "a -b"),
+        (STRING, "]Az09._/:@+[-", "repo", "]Az09._/:@+[-"),
+        (LIST, [], "repo", ""),
+        (LIST, ["-a", "b"], "repo", "-a b"),
+    ],
 )
-def test_as_env(key, value, expected):
-    assert lc.as_env(key, value, "repo") == expected
+def test_as_env(key, value, source, expected):
+    assert lc.as_env(key, value, source) == expected
 
 
 @pytest.mark.parametrize(
-    ("key", "value"), [(STRING, "-b"), (STRING, "--x=y"), (LIST, ["a", "b c"])]
+    ("key", "value"),
+    [
+        (STRING, "-b"),
+        (STRING, "--x=y"),
+        (STRING, "a;b"),
+        (STRING, "a\n"),
+        (LIST, ["a", "b c"]),
+    ],
 )
 def test_as_env_refuses(key, value):
     with pytest.raises(lc.ConfigError, match=f"^repo-level librarian.toml: {key.name}"):

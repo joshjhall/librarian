@@ -104,6 +104,12 @@ CONTROL_RE = re.compile(
 )
 
 
+# What `env` accepts in a string from a repo's file: enough for a branch name and a
+# model id, and nothing a shell or a git revision expression gives a meaning to.
+PLAIN_RE = re.compile(r"[]A-Za-z0-9._/:@+[-]+")
+PLAIN_TEXT = "letters, digits and . _ / : @ + [ ] - in a repo's file"
+
+
 def has_control(text: str) -> bool:
     return CONTROL_RE.search(text) is not None
 
@@ -361,6 +367,10 @@ def as_env(key: Key, value: Value, source: str) -> str:
         # Many of these end up as a word of a git or claude command line.
         if value.startswith("-"):
             raise ConfigError(f"{where}: must not start with `-`")
+        # Anyone who can commit to a repo writes its file, and scripts print these
+        # in commands for a person to paste.
+        if source == "repo" and not PLAIN_RE.fullmatch(value):
+            raise ConfigError(f"{where}: may hold only {PLAIN_TEXT}")
         return value
     # A script splits the variable on whitespace, so such an item would become two.
     if any(" " in item for item in value):
