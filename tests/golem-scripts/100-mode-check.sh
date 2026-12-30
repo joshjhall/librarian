@@ -585,7 +585,7 @@ test_mode_bad_parent_line_is_unclear() {
 # be answered for by the main checkout around it.
 test_mode_unreadable_worktree_is_unclear() {
     local sb gd which
-    for which in no-git broken-git corrupt-head missing-detached missing-object; do
+    for which in no-git broken-git corrupt-head missing-detached missing-object empty-ref; do
         new_sandbox sb
         _stacked_worktree "$sb"
         _stacked_git "$sb" commit -q --allow-empty -m own
@@ -595,6 +595,7 @@ test_mode_unreadable_worktree_is_unclear() {
             broken-git) command echo "gitdir: $sb/nowhere" >"$sb/.worktrees/issue-7/.git" ;;
             corrupt-head) command echo garbage >"$gd/HEAD" ;;
             missing-detached) command echo 0123456789012345678901234567890123456789 >"$gd/HEAD" ;;
+            empty-ref) command : >"$sb/.git/refs/heads/feature/issue-7" ;;
             missing-object)
                 command echo 0123456789012345678901234567890123456789 \
                     >"$sb/.git/refs/heads/feature/issue-7"
@@ -621,6 +622,21 @@ test_mode_unresolvable_base_is_unclear() {
         assert_exit 1 "$RUN_RC" "$which: an unresolvable base is unresolved"
         assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "$which: an unresolvable base is reported"
         assert_true "[ ! -e '$sb/send-keys.log' ]" "$which: no keystroke is sent"
+    done
+}
+
+# A phase past planning decides alone: commits that cannot be counted must not turn
+# real drift into an UNCLEAR that --fix never corrects.
+test_mode_past_phase_beats_uncountable_commits() {
+    local sb phase MODE_BASE=no-such-ref
+    for phase in implement ship; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        _set_phase "$sb" "$phase"
+        run_mode_check "$sb" --once
+        assert_exit 1 "$RUN_RC" "phase=$phase is drift"
+        assert_contains "$RUN_OUT" "DRIFT" "phase=$phase is reported as drift"
+        assert_not_contains "$RUN_OUT" "UNCLEAR" "phase=$phase is not unclear"
     done
 }
 

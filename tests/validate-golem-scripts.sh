@@ -822,6 +822,7 @@ run_fragment_test test_mode_unresolvable_base_is_unclear "golem-mode-check: a GO
 run_fragment_test test_mode_no_commits_is_never_unclear "golem-mode-check: a golem with no commits is never unclear (#1831)"
 run_fragment_test test_mode_bad_parent_line_is_unclear "golem-mode-check: a fork record whose parent is not another ref is reported (#1831)"
 run_fragment_test test_mode_unreadable_worktree_is_unclear "golem-mode-check: a worktree git cannot read is reported (#1831)"
+run_fragment_test test_mode_past_phase_beats_uncountable_commits "golem-mode-check: a post-planning phase is drift even when commits cannot be counted (#1831)"
 run_fragment_test test_mode_missing_jq_is_unclear "golem-mode-check: without jq a golem with commits is reported, naming jq (#1831)"
 run_fragment_test test_mode_planning_skill_advances_the_phase "next-issue: the Implement step moves the state file past plan (#1831)"
 run_fragment_test test_mode_conflicting_signals_report_only "golem-mode-check: commits beside a select/plan or unreadable phase are reported, never corrected (#1831)"
