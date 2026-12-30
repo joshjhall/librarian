@@ -51,7 +51,7 @@ test_docs_are_generated() {
 
     # What it cannot generate from is exit 2, and both files stay as they were.
     local readme="$copy/plugins/workflow/README.md" keys="$copy/$f"
-    generator_refuses "$copy" "an unknown argument" "usage:" --chekc
+    generator_refuses "$copy" "an unknown argument" "usage:" --bogus
     command cp "$keys" "$WORK/keys"
     command printf 'x.z\tstring\tsystem\tX_Z\t-\tOne | two\n' >>"$keys"
     generator_refuses "$copy" "a pipe in a row" "may not contain"

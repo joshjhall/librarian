@@ -275,10 +275,10 @@ test_launch_print_model_survives_the_pasting_shell() {
     command mkdir -p "$sb/stub" "$sb/.claude"
     # tmux: run what follows `sh -c`, as the pane would.
     # shellcheck disable=SC2016  # the stubs expand these, not this file
-    command printf '#!/bin/sh\n[ "$1" = new-session ] || exit 0\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n' \
+    command printf '#!/usr/bin/env bash\n[ "$1" = new-session ] || exit 0\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n' \
         >"$sb/stub/tmux"
     # shellcheck disable=SC2016
-    command printf '#!/bin/sh\nprintf "%%s|" "$@" >>"$CLAUDE_LOG"\necho >>"$CLAUDE_LOG"\n' >"$sb/stub/claude"
+    command printf '#!/usr/bin/env bash\nprintf "%%s|" "$@" >>"$CLAUDE_LOG"\necho >>"$CLAUDE_LOG"\n' >"$sb/stub/claude"
     command chmod +x "$sb/stub/tmux" "$sb/stub/claude"
     # shellcheck disable=SC2016  # these must reach the shells unexpanded
     for model in 'x;touch pwned;:' 'x|touch pwned' 'x$(touch pwned)' 'x`touch pwned`' "x' ;touch pwned; '"; do
