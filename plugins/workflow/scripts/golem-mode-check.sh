@@ -209,9 +209,9 @@ golem_state_phase() {
 }
 
 # golem_commit_count <issue-n> — the golem's own commits; empty when there is
-# nothing to count (no worktree, no git, unborn base), `unusable` when the fork
-# record exists but cannot be used, or GOLEM_BASE_REF names the golem's own branch
-# (excluding that would hide every commit).
+# nothing to count (no worktree, no git, unborn HEAD), `unusable` when the fork
+# record exists but cannot be used, or GOLEM_BASE_REF does not resolve or names the
+# golem's own branch (excluding that would hide every commit).
 #
 # worktree-new.sh writes `golem-base` in the worktree's git dir: the fork commit,
 # then the full name of the ref it forked from (blank if there was none). The
@@ -225,6 +225,11 @@ golem_commit_count() {
     _gcc_wt="$root/$GOLEM_WORKTREE_DIR/issue-$_gcc_n"
     [ -d "$_gcc_wt" ] || return 0
     _gcc_gd="$(git -C "$_gcc_wt" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+    git -C "$_gcc_wt" rev-parse --verify --quiet "HEAD^{commit}" >/dev/null 2>&1 || return 0
+    if ! git -C "$_gcc_wt" rev-parse --verify --quiet "$GOLEM_BASE_REF^{commit}" >/dev/null 2>&1; then
+        command echo unusable
+        return 0
+    fi
     # HEAD and @ forms would resolve to the golem's own tip here.
     _gcc_own="$(git -C "$_gcc_wt" rev-parse --symbolic-full-name HEAD 2>/dev/null)" || _gcc_own=HEAD
     case "$GOLEM_BASE_REF" in
@@ -236,7 +241,7 @@ golem_commit_count() {
         return 0
     fi
     if [ ! -e "$_gcc_gd/golem-base" ] && [ ! -L "$_gcc_gd/golem-base" ]; then
-        git -C "$_gcc_wt" rev-list --count HEAD "^$GOLEM_BASE_REF" 2>/dev/null || true
+        git -C "$_gcc_wt" rev-list --count HEAD "^$GOLEM_BASE_REF" 2>/dev/null || command echo unusable
         return 0
     fi
     _gcc_base="" _gcc_parent=""
@@ -278,7 +283,7 @@ golem_past_planning() {
     case "$_gpp_commits:$_gpp_phase" in
         unusable:select | unusable:plan) return 1 ;;
         unusable:*)
-            _gpp_why="its commits cannot be counted: its fork record (golem-base) is unusable, or GOLEM_BASE_REF names its own branch"
+            _gpp_why="its commits cannot be counted: its fork record (golem-base) is unusable, or GOLEM_BASE_REF does not resolve or names its own branch"
             return 2
             ;;
         :* | 0:*) return 1 ;;

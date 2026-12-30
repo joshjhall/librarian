@@ -818,6 +818,8 @@ run_fragment_test test_mode_fifo_records_do_not_hang "golem-mode-check: a FIFO s
 run_fragment_test test_mode_unusable_fork_record_is_unclear "golem-mode-check: an unusable fork record is reported, never corrected (#1831)"
 run_fragment_test test_mode_dangling_symlinks_are_unclear "golem-mode-check: a dangling state or fork-record symlink is reported, never corrected (#1831)"
 run_fragment_test test_mode_own_branch_as_base_is_unclear "golem-mode-check: a GOLEM_BASE_REF naming the golem's own branch is reported (#1831)"
+run_fragment_test test_mode_unresolvable_base_is_unclear "golem-mode-check: a GOLEM_BASE_REF that does not resolve is reported (#1831)"
+run_fragment_test test_mode_no_commits_is_never_unclear "golem-mode-check: a golem with no commits is never unclear (#1831)"
 run_fragment_test test_mode_missing_jq_is_unclear "golem-mode-check: without jq a golem with commits is reported, naming jq (#1831)"
 run_fragment_test test_mode_planning_skill_advances_the_phase "next-issue: the Implement step moves the state file past plan (#1831)"
 run_fragment_test test_mode_conflicting_signals_report_only "golem-mode-check: commits beside a select/plan or unreadable phase are reported, never corrected (#1831)"

@@ -282,14 +282,16 @@ test_mode_drift_detected_via_commits() {
 # that has started implementing but not yet committed). Proves the primary signal
 # works independently of the commit-count corroboration.
 test_mode_drift_detected_via_state_file() {
-    local sb
-    new_sandbox sb
-    _mode_worktree "$sb" 7 0 implement
-    _pane_footer "$(_footer_plan)" >"$sb/pane.txt"
-    plant_mode_tmux "$sb" "$sb/pane.txt"
-    run_mode_check "$sb" --once
-    assert_exit 1 "$RUN_RC" "drift via the state-file phase exits 1"
-    assert_contains "$RUN_OUT" "DRIFT" "phase=implement in plan mode is drift with no commits"
+    local sb phase
+    for phase in implement ship; do
+        new_sandbox sb
+        _mode_worktree "$sb" 7 0 "$phase"
+        _pane_footer "$(_footer_plan)" >"$sb/pane.txt"
+        plant_mode_tmux "$sb" "$sb/pane.txt"
+        run_mode_check "$sb" --once
+        assert_exit 1 "$RUN_RC" "drift via phase=$phase exits 1"
+        assert_contains "$RUN_OUT" "DRIFT" "phase=$phase in plan mode is drift with no commits"
+    done
 }
 
 # The commit arm standing ALONE, with NO state file at all — the case Josh's issue
@@ -557,6 +559,42 @@ test_mode_own_branch_as_base_is_unclear() {
         assert_exit 1 "$RUN_RC" "GOLEM_BASE_REF=$MODE_BASE is unresolved"
         assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "GOLEM_BASE_REF=$MODE_BASE is reported"
         assert_true "[ ! -e '$sb/send-keys.log' ]" "GOLEM_BASE_REF=$MODE_BASE sends no keystroke"
+    done
+}
+
+# A GOLEM_BASE_REF that does not resolve leaves nothing to count from. Checked with
+# and without a fork record: neither may read as a healthy planning golem.
+test_mode_unresolvable_base_is_unclear() {
+    local sb which MODE_BASE=no-such-ref
+    for which in record no-record; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        _stacked_git "$sb" commit -q --allow-empty -m own
+        [ "$which" = record ] ||
+            command rm -f "$(_stacked_git "$sb" rev-parse --absolute-git-dir)/golem-base"
+        run_mode_check "$sb" --once --fix
+        assert_exit 1 "$RUN_RC" "$which: an unresolvable base is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "$which: an unresolvable base is reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "$which: no keystroke is sent"
+    done
+}
+
+# With no commits there is nothing to contradict, whatever the state file holds: a
+# half-written file or an unborn branch must not raise a report on every sweep.
+test_mode_no_commits_is_never_unclear() {
+    local sb which
+    for which in unreadable unborn; do
+        new_sandbox sb
+        _mode_worktree "$sb" 7 0 plan
+        command printf '{"phase":"pl' >"$sb/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
+        [ "$which" = unreadable ] || _stacked_git "$sb" checkout -q --orphan unborn
+        _pane_footer "$(_footer_plan)" >"$sb/pane.txt"
+        command : >"$sb/flip"
+        plant_mode_tmux "$sb" "$sb/pane.txt" "$sb/flip"
+        run_mode_check "$sb" --once --fix
+        assert_exit 0 "$RUN_RC" "$which: a golem with no commits is healthy"
+        assert_not_contains "$RUN_OUT" "UNCLEAR" "$which: and is not reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "$which: no keystroke is sent"
     done
 }
 
