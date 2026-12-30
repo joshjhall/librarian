@@ -107,7 +107,8 @@ EOF
 }
 
 # run_mode_check <sandbox> [args...] — invoke golem-mode-check.sh in the sandbox
-# with the stub tmux on PATH. Captures RUN_RC / RUN_OUT.
+# with the stub tmux on PATH. Captures RUN_RC / RUN_OUT. A caller may set MODE_BASE
+# (the watcher's GOLEM_BASE_REF) or MODE_PATH (the PATH behind the stub).
 run_mode_check() {
     local sb="$1"
     shift
@@ -116,10 +117,10 @@ run_mode_check() {
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
             -uBASH_ENV \
             HOME="$sb" \
-            PATH="$sb/bin:$PATH" \
+            PATH="$sb/bin:${MODE_PATH:-$PATH}" \
             GOLEM_WORKTREE_DIR=.worktrees \
             GOLEM_STATUS_DIR=.worktrees/.status \
-            GOLEM_BASE_REF=main \
+            GOLEM_BASE_REF="${MODE_BASE:-main}" \
             "$REAL_BASH" "$MODE_CHECK" "$@" 2>&1)" || RUN_RC=$?
 }
 
@@ -513,8 +514,72 @@ test_mode_unusable_fork_record_is_unclear() {
         _set_phase "$sb" plan
         run_mode_check "$sb" --once --fix
         assert_exit 0 "$RUN_RC" "record '$rec' with phase=plan is a planning golem"
+        _set_phase "$sb" garbage
+        run_mode_check "$sb" --once --fix
+        assert_exit 1 "$RUN_RC" "record '$rec' with an unreadable phase is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "record '$rec' with an unreadable phase is reported"
         assert_true "[ ! -e '$sb/send-keys.log' ]" "record '$rec' sends no keystroke"
     done
+}
+
+# A dangling symlink is a file we cannot read, not an absent one: read as absent,
+# either file would let the parent's or the golem's commits trigger a correction.
+test_mode_dangling_symlinks_are_unclear() {
+    local sb which path
+    for which in state base; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        if [ "$which" = state ]; then
+            _stacked_git "$sb" commit -q --allow-empty -m own
+            _set_phase "$sb" plan
+            path="$sb/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
+        else
+            path="$(_stacked_git "$sb" rev-parse --absolute-git-dir)/golem-base"
+        fi
+        command rm -f "$path"
+        command ln -s "$sb/nowhere" "$path"
+        run_mode_check "$sb" --once --fix
+        assert_exit 1 "$RUN_RC" "a dangling $which symlink is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "a dangling $which symlink is reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "a dangling $which symlink sends no keystroke"
+    done
+}
+
+# A watcher whose GOLEM_BASE_REF names the golem's own branch would exclude every
+# commit it made. That must not read as a healthy planning golem.
+test_mode_own_branch_as_base_is_unclear() {
+    local sb MODE_BASE
+    for MODE_BASE in HEAD HEAD~1 @ feature/issue-7; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        _stacked_git "$sb" commit -q --allow-empty -m own
+        run_mode_check "$sb" --once --fix
+        assert_exit 1 "$RUN_RC" "GOLEM_BASE_REF=$MODE_BASE is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "GOLEM_BASE_REF=$MODE_BASE is reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "GOLEM_BASE_REF=$MODE_BASE sends no keystroke"
+    done
+}
+
+# Without jq the state file cannot be read, and it may say plan. The line names jq,
+# so the operator does not go looking for a fault in the file.
+test_mode_missing_jq_is_unclear() {
+    local sb t MODE_PATH
+    new_sandbox sb
+    _mode_worktree "$sb" 7 2 plan
+    _pane_footer "$(_footer_plan)" >"$sb/pane.txt"
+    command : >"$sb/flip"
+    plant_mode_tmux "$sb" "$sb/pane.txt" "$sb/flip"
+    command mkdir -p "$sb/nojq"
+    for t in bash env git dirname basename cat sed grep tail tr cut awk sleep date mkdir rm; do
+        command ln -s "$(command -v "$t")" "$sb/nojq/$t"
+    done
+    MODE_PATH="$sb/nojq"
+    assert_true "! PATH='$sb/bin:$sb/nojq' command -v jq" "control: jq is hidden"
+    run_mode_check "$sb" --once --fix
+    assert_exit 1 "$RUN_RC" "commits beside a state file jq cannot read are unresolved"
+    assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "and reported"
+    assert_contains "$RUN_OUT" "jq is not on PATH" "and the line names jq"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "no keystroke is sent"
 }
 
 # Commits beside a select/plan phase, or a state file that gives no phase:

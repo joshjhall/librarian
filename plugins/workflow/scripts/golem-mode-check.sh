@@ -35,7 +35,7 @@
 #      the parent branch's commits (#1831).
 # A post-planning phase, or own commits with no state file, means past planning.
 # Own commits beside a `select`/`plan` phase or an unreadable state file is
-# UNCLEAR: reported, never corrected. So is a fork record we cannot use, unless
+# UNCLEAR: reported, never corrected. So are commits we cannot count, unless
 # the phase is `select`/`plan`: nothing then contradicts it.
 # Neither signal means still planning (fail SAFE — toward not correcting).
 #
@@ -194,7 +194,8 @@ pane_mode_class() {
 golem_state_phase() {
     _gsp_n="$1"
     _gsp_f="$root/$GOLEM_WORKTREE_DIR/issue-$_gsp_n/.claude/memory/tmp/next-issue-$_gsp_n.json"
-    [ -e "$_gsp_f" ] || return 0
+    # -L too: a dangling symlink is a file we cannot read, not an absent one.
+    [ -e "$_gsp_f" ] || [ -L "$_gsp_f" ] || return 0
     # Regular files only: opening a FIFO here would hang the whole sweep.
     [ -f "$_gsp_f" ] || {
         command echo unreadable
@@ -209,7 +210,8 @@ golem_state_phase() {
 
 # golem_commit_count <issue-n> — the golem's own commits; empty when there is
 # nothing to count (no worktree, no git, unborn base), `unusable` when the fork
-# record exists but cannot be used.
+# record exists but cannot be used, or GOLEM_BASE_REF names the golem's own branch
+# (excluding that would hide every commit).
 #
 # worktree-new.sh writes `golem-base` in the worktree's git dir: the fork commit,
 # then the full name of the ref it forked from (blank if there was none). The
@@ -223,7 +225,17 @@ golem_commit_count() {
     _gcc_wt="$root/$GOLEM_WORKTREE_DIR/issue-$_gcc_n"
     [ -d "$_gcc_wt" ] || return 0
     _gcc_gd="$(git -C "$_gcc_wt" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
-    if [ ! -e "$_gcc_gd/golem-base" ]; then
+    # HEAD and @ forms would resolve to the golem's own tip here.
+    _gcc_own="$(git -C "$_gcc_wt" rev-parse --symbolic-full-name HEAD 2>/dev/null)" || _gcc_own=HEAD
+    case "$GOLEM_BASE_REF" in
+        HEAD | HEAD[~^@]* | @*) _gcc_ref="$_gcc_own" ;;
+        *) _gcc_ref="$(git -C "$_gcc_wt" rev-parse --symbolic-full-name "$GOLEM_BASE_REF" 2>/dev/null)" || _gcc_ref="" ;;
+    esac
+    if [ "$_gcc_ref" = "$_gcc_own" ]; then
+        command echo unusable
+        return 0
+    fi
+    if [ ! -e "$_gcc_gd/golem-base" ] && [ ! -L "$_gcc_gd/golem-base" ]; then
         git -C "$_gcc_wt" rev-list --count HEAD "^$GOLEM_BASE_REF" 2>/dev/null || true
         return 0
     fi
@@ -266,12 +278,16 @@ golem_past_planning() {
     case "$_gpp_commits:$_gpp_phase" in
         unusable:select | unusable:plan) return 1 ;;
         unusable:*)
-            _gpp_why="its fork record (golem-base) is unusable, so its commits cannot be counted"
+            _gpp_why="its commits cannot be counted: its fork record (golem-base) is unusable, or GOLEM_BASE_REF names its own branch"
             return 2
             ;;
         :* | 0:*) return 1 ;;
         *:) return 0 ;;
-        *:unreadable) _gpp_why="it has commits, but its state file gives no known phase" ;;
+        *:unreadable)
+            _gpp_why="it has commits, but its state file gives no known phase"
+            command -v jq >/dev/null 2>&1 ||
+                _gpp_why="it has commits, but jq is not on PATH, so its state file cannot be read"
+            ;;
         *) _gpp_why="it has commits, but its state file says phase=$_gpp_phase" ;;
     esac
     return 2
