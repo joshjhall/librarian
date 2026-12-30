@@ -80,6 +80,11 @@ branch_with() {
     g add -A && g commit -qm "$1"
     g rev-parse HEAD
 }
+# What a pull_request run checks out: the PR merged into main as it is now.
+g checkout -q -b merged "$MAIN"
+g merge -q --no-ff -m merge "$PR"
+MERGE="$(g rev-parse HEAD)"
+g config uploadpack.allowAnySHA1InWant true # GitHub serves any commit by SHA
 GH_HEAD="$(branch_with gh .github/workflows/ci.yml)"
 LIB_HEAD="$(branch_with lib tests/lib/narrow.sh)"
 UNMAPPED_HEAD="$(branch_with unmapped docs/nobody-names-this.md)"
@@ -206,7 +211,6 @@ test_writes_github_output_and_summary() {
         --tiering on --base "$MAIN" --head "$PR" >/dev/null 2>&1
     assert_contains "$(command cat "$o")" "mode=narrowed" "GITHUB_OUTPUT carries mode"
     assert_contains "$(command cat "$o")" "reason=1 changed path(s)" "GITHUB_OUTPUT carries a one-line reason"
-    assert_contains "$(command cat "$o")" "base=$FORK" "and the merge-base the list was measured from (#1875)"
     assert_contains "$(command cat "$s")" "CI selection: NARROWED" "the job summary says NARROWED"
 
     : >"$o"
@@ -238,7 +242,6 @@ test_narrowed_writes_the_change_list_output() {
     env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" \
         "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event push --tiering on >/dev/null 2>&1
     assert_not_contains "$(command cat "$o")" "changed<<" "a full verdict writes no change list"
-    assert_not_contains "$(command cat "$o")" "base=" "and no range base"
 }
 
 test_delimiter_cannot_be_forged_by_a_path() {
@@ -333,28 +336,44 @@ test_label_forces_full_through_the_real_step() {
     assert_not_contains "$out" "label ci::full-tests" "without the label the reason is something else"
 }
 
-# leg_step injects CI_BASE, so it cannot see the bindings that supply it.
-test_range_base_is_bound_from_select_to_the_leg() {
-    assert_true "command grep -qF 'base: \${{ steps.select.outputs.base }}' '$CI_YML'" \
-        "the select job exports the step's base output (#1875)"
-    assert_true "command grep -qF 'CI_BASE: \${{ needs.select.outputs.base }}' '$CI_YML'" \
-        "and the leg reads it as CI_BASE"
-}
-
-# leg_step <mode> <changed> [<base>] — run the REAL leg body against a run-all.sh stub
-# that records its arguments and the list it was handed. `git` is a stub too: it
-# records its arguments and exits LEG_GIT_RC, so no case touches the network.
+# leg_step <mode> <changed> [<commit>] — run the REAL leg body against a run-all.sh
+# stub that records its arguments and the list it was handed. It runs in a depth-1
+# checkout of <commit> (default: the PR merged into main), as the runner's is.
+# With LEG_NO_ORIGIN set, the fetch fails.
 leg_step() {
-    local body fake="$SANDBOX/leg" tmp="$SANDBOX/leg-temp"
+    local body fake="$SANDBOX/leg" tmp="$SANDBOX/leg-temp" sha="${3:-$MERGE}"
     command rm -rf "$fake" "$tmp"
-    command mkdir -p "$fake/tests" "$fake/bin" "$tmp"
-    command printf '#!/usr/bin/env bash\necho "GIT: $*"\nexit "${LEG_GIT_RC:-0}"\n' >"$fake/bin/git"
-    command chmod +x "$fake/bin/git"
+    command mkdir -p "$tmp"
+    env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" -c '
+        git init -q "$1" && cd "$1" && git remote add origin "file://$2" &&
+            git fetch -q --no-tags --depth=1 origin "$3" && git checkout -q --detach FETCH_HEAD
+    ' _ "$fake" "$R" "$sha" 2>/dev/null
+    [ -z "${LEG_NO_ORIGIN:-}" ] || env "${GIT_SCRUB[@]/#/-u}" git -C "$fake" remote remove origin
     command printf '#!/usr/bin/env bash\necho "ARGS: $*"\nfor a in "$@"; do [ -f "$a" ] && { echo "LIST:"; cat "$a"; }; done\n' \
         >"$fake/tests/run-all.sh"
     body="$(step_body "$CI_YML" 'Run test suite (shard ${{ matrix.shard }})')"
-    (cd "$fake" && env -uBASH_ENV PATH="$fake/bin:$PATH" RUNNER_TEMP="$tmp" SHARD=30-scanners CI_MODE="$1" CI_CHANGED="$2" CI_BASE="${3:-}" \
-        "$REAL_BASH" -c "$body" 2>&1)
+    (cd "$fake" && env "${GIT_SCRUB[@]/#/-u}" GITHUB_SHA="$sha" RUNNER_TEMP="$tmp" SHARD=30-scanners \
+        CI_MODE="$1" CI_CHANGED="$2" "$REAL_BASH" -e -c "$body" 2>&1)
+}
+
+# main has moved on since the fork, so MAIN and the merge-base (FORK) differ.
+test_leg_diffs_from_the_main_it_tests() {
+    local out
+    out="$(leg_step narrowed "plugins/p/scripts/alpha.sh")"
+    assert_contains "$out" "--changed-base $MAIN" "the base is the merge commit's main parent, not the merge-base (#1875)"
+    assert_not_contains "$out" "::warning::" "with no warning"
+    assert_equals "plugins/p/scripts/alpha.sh" \
+        "$(env "${GIT_SCRUB[@]/#/-u}" git -C "$SANDBOX/leg" diff --name-only "$MAIN" -- plugins docs)" \
+        "and from it the leg's checkout can diff the PR's own change, without main's"
+
+    out="$(LEG_NO_ORIGIN=1 leg_step narrowed "plugins/p/scripts/alpha.sh")"
+    assert_contains "$out" "::warning::cannot read the parents" "a failed fetch warns"
+    assert_contains "$out" "ARGS: --shard 30-scanners --changed-files" "without failing the leg"
+    assert_not_contains "$out" "--changed-base" "and passes no base"
+
+    # One parent: HEAD^1 would hide every PR commit but the last.
+    out="$(leg_step narrowed "plugins/p/scripts/alpha.sh" "$PR")"
+    assert_not_contains "$out" "--changed-base" "a checkout that is not a merge passes no base"
 }
 
 test_leg_narrows_only_on_a_narrowed_verdict() {
@@ -362,20 +381,9 @@ test_leg_narrows_only_on_a_narrowed_verdict() {
     out="$(leg_step narrowed "plugins/a.sh
 plugins/b.sh")"
     assert_contains "$out" "ARGS: --shard 30-scanners --changed-files" "a narrowed verdict narrows the leg"
-    assert_not_contains "$out" "--changed-base" "with no range base, none is passed"
     assert_contains "$out" "LIST:
 plugins/a.sh
 plugins/b.sh" "the leg hands run-all.sh exactly the list select chose"
-
-    assert_not_contains "$out" "GIT:" "and none is fetched"
-
-    out="$(leg_step narrowed "plugins/a.sh" abc123)"
-    assert_contains "$out" "GIT: fetch --quiet --no-tags --depth=1 origin abc123" "the leg fetches select's range base (#1875)"
-    assert_contains "$out" "--changed-base abc123" "and passes it on"
-    assert_not_contains "$out" "could not fetch" "with no warning when the fetch works"
-    out="$(LEG_GIT_RC=1 leg_step narrowed "plugins/a.sh" abc123)"
-    assert_contains "$out" "could not fetch the range base abc123" "a failed fetch warns"
-    assert_contains "$out" "--changed-base abc123" "without failing the leg"
 
     out="$(leg_step full "")"
     assert_contains "$out" "ARGS: --shard 30-scanners" "a full verdict runs the whole shard"
@@ -591,7 +599,7 @@ run_test test_delimiter_cannot_be_forged_by_a_path "actions: a delimiter-shaped 
 run_test test_multiline_reason_stays_one_output_line "actions: a multi-line reason cannot inject an output key"
 run_test test_step_extraction_is_not_vacuous "wiring: the select and leg step bodies extract (vacuity guard)"
 run_test test_label_forces_full_through_the_real_step "wiring: the ci::full-tests label forces full through the real select step"
-run_test test_range_base_is_bound_from_select_to_the_leg "ci.yml: the range base is bound from select to the leg (#1875)"
+run_test test_leg_diffs_from_the_main_it_tests "wiring: a narrowed leg passes the main parent of the merge it tests (#1875)"
 run_test test_leg_narrows_only_on_a_narrowed_verdict "wiring: a leg narrows only on mode=narrowed with a non-empty list"
 run_test test_rerun_forces_full_through_the_real_step "wiring: a re-run (attempt 2) runs full through the real select step (#1456)"
 run_test test_leg_names_carry_the_mode_both_readers_parse "wiring: leg names carry the mode that ci-full-run.sh and ci-full-label.yml parse (#1456)"

@@ -111,7 +111,6 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
       reason: ${{ steps.select.outputs.reason }}
       changed: ${{ steps.select.outputs.changed }}
-      base: ${{ steps.select.outputs.base }}
     steps:
       # Full history: the merge-base of the PR's base and head must be present,
       # or the range is undecidable and the run goes full (correct, but it would
@@ -871,9 +870,11 @@ jobs:
       # to the list it is given, so a leg can only ever run MORE than select
       # chose, never less.
       #
-      # The leg's checkout is one commit deep, so it fetches the range's base for
-      # the split suites that diff their own entry point (#1875). If the fetch
-      # fails, those suites run every fragment.
+      # A split suite diffs its own entry point (#1875), so the leg passes the
+      # first parent of the merge commit it tests: main as this tree has it. The
+      # merge-base would also show what main changed since the fork. The checkout
+      # is one commit deep, so the parent is fetched. With no parent, those suites
+      # run every fragment.
       #
       # LIBRARIAN_PYTEST_REQUIRED=1 (#1409): uv is installed above, so a pytest
       # gate that finds no runner is a broken runner, not an unequipped host —
@@ -887,16 +888,18 @@ jobs:
           LIBRARIAN_LEFTHOOK_REQUIRED: "1"
           CI_MODE: ${{ needs.select.outputs.mode }}
           CI_CHANGED: ${{ needs.select.outputs.changed }}
-          CI_BASE: ${{ needs.select.outputs.base }}
         run: |
           if [ "$CI_MODE" = "narrowed" ] && [ -n "$CI_CHANGED" ]; then
             printf '%s\n' "$CI_CHANGED" >"$RUNNER_TEMP/changed.txt"
-            if [ -n "$CI_BASE" ]; then
-              git fetch --quiet --no-tags --depth=1 origin "$CI_BASE" ||
-                echo "::warning::could not fetch the range base $CI_BASE; split suites run every fragment"
+            base=""
+            if git fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA" &&
+              git rev-parse --quiet --verify 'HEAD^2' >/dev/null; then
+              base="$(git rev-parse 'HEAD^1')"
+            else
+              echo "::warning::cannot read the parents of the tested merge commit; split suites run every fragment"
             fi
             bash tests/run-all.sh --shard "$SHARD" --changed-files "$RUNNER_TEMP/changed.txt" \
-              ${CI_BASE:+--changed-base "$CI_BASE"}
+              ${base:+--changed-base "$base"}
           else
             bash tests/run-all.sh --shard "$SHARD"
           fi

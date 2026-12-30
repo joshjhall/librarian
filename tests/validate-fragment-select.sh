@@ -461,6 +461,9 @@ test_parser_reads_the_real_entry_point() {
     ))" || rc=$?
     assert_equals "0" "$rc" "every registration and list entry in the real entry point is a form the parser reads"
     assert_equals "$want" "$(command awk 'END { print NR }' <<<"$names")" "and each yields a name"
+    # The filter above drops a list entry written another way, so count those apart.
+    assert_equals "$(command find "$SCRIPT_DIR/golem-scripts" -name '*.sh' | command awk 'END { print NR }')" \
+        "$(command awk '$1 == "file" { n++ } END { print n + 0 }' <<<"$names")" "one of them per fragment on disk"
     assert_true "[ '$want' -gt 100 ]" "the real entry point was read (non-vacuity): $want lines"
 }
 

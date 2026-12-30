@@ -12,9 +12,8 @@
 #   reason=<one line: why>
 # On mode=narrowed, FILE holds the sorted, de-duplicated changed paths for
 # `tests/run-all.sh --changed-files FILE`, and GITHUB_OUTPUT also gets them as
-# a multi-line `changed` output for the matrix legs, plus `base`, the merge-base
-# that list was measured from (`run-all.sh --changed-base`, #1875). On mode=full, FILE is
-# written empty, neither output is written, and nothing may be passed to
+# a multi-line `changed` output for the matrix legs. On mode=full, FILE is
+# written empty, no `changed` output is written, and neither may be passed to
 # run-all.sh.
 #
 # mode=prepush (#1606) replaces a NARROWED verdict, never a full one, when the
@@ -198,8 +197,6 @@ emit narrowed "$verdict"
 # A fixed base rather than a random one: deterministic, so the collision is testable.
 # Written ONLY on mode=narrowed. A leg that finds it empty runs full.
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    command printf 'base=%s\n' "$mb" >>"$GITHUB_OUTPUT" ||
-        command printf 'ci-select: WARNING: could not append the range base to GITHUB_OUTPUT\n' >&2
     delim="CI_SELECT_EOF"
     while command grep -qxF -- "$delim" "$OUT"; do
         delim="${delim}_"

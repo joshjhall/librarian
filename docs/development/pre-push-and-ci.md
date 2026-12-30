@@ -149,9 +149,9 @@ measured 263 s → 150 s.
 An edit to the suite's entry point runs every fragment unless it only adds
 `run_fragment_test` lines or fragment-list entries; then it runs the fragments that
 own them (#1875). Any other changed line, even a comment, still runs them all. The
-selector diffs the entry point against the base of the pushed range, which the hook
-and the narrowed CI legs pass as `run-all.sh --changed-base`. With no base, every
-fragment runs.
+selector diffs the entry point from the commit given as `run-all.sh --changed-base`:
+the hook passes the base of the pushed range, and a narrowed CI leg passes the main
+parent of the merge commit it tests. With no base, every fragment runs.
 
 The push timeout in `CLAUDE.md` follows from these numbers: 900 s covers the slower
 full fallback with headroom, plus up to 600 s waiting for a slot. Running `just test`
