@@ -170,9 +170,11 @@ scan_file() {
         # `;;&`. The prefilter must cover all three or it silently stops
         # detecting the ones it misses — an earlier draft covered only the first
         # and the suite's own negative fixture caught it (`lower_hit` went
-        # unflagged). `${` and `;;` are cheap, exact supersets of arms 2 and 3.
+        # unflagged). Each pattern is a superset of its arm, but no looser than
+        # it has to be: plain `local x` and `${x}` are most of the tree, and
+        # matching those forked a grep for each (#1861).
         case "$code" in
-            *declare* | *local* | *mapfile* | *readarray* | *'${'* | *';;'*) ;;
+            *declare*-* | *local*-* | *mapfile* | *readarray* | *'${'*[,^]'}'* | *';;&'*) ;;
             *) continue ;;
         esac
         command grep -qE "$FORBIDDEN_RE" <<<"$code" || continue
@@ -227,6 +229,13 @@ scan_file_paths() {
             *"lint-allow-path:"*) continue ;;
         esac
         code="${code%%[[:space:]]#*}"
+        # Builtin prefilter BEFORE the sed below (#1861). PATHLIT_RE needs a
+        # literal `/bin/`, and that sed only removes text, so a line without one
+        # cannot gain it. Without this the sed forked for every line of code.
+        case "$code" in
+            */bin/*) ;;
+            *) continue ;;
+        esac
         # `env` is the one allowed tool (the `#!/usr/bin/env` shebang handled by
         # the line-1 skip above, and the `/usr/bin/env -i` exec-wrapper). Blank out
         # every `/usr/bin/env` and `/bin/env` occurrence (with its following
@@ -234,8 +243,7 @@ scan_file_paths() {
         # only absolute-path token is `env` no longer matches — while a line that
         # ALSO invokes a real tool (`env … | /usr/bin/tr …`) still flags.
         scan_code="$(printf '%s\n' "$code" | command sed -E 's#(^|[^A-Za-z0-9_./])/(usr/bin|bin)/env([^/A-Za-z0-9_.-]|$)#\1 \3#g')"
-        # Same builtin prefilter rationale as scan_file (#932): PATHLIT_RE can
-        # only match a line containing a literal `/bin/`, so this is exact.
+        # Same filter again: a line whose only `/bin/` was `env` needs no grep.
         case "$scan_code" in
             */bin/*) ;;
             *) continue ;;
@@ -368,9 +376,11 @@ scan_file_gnu_regex() {
         # of lines contain no backslash at all, and this scan runs over the whole
         # corpus on every pre-push — forking two greps per line made the gate
         # take minutes. `case` is a builtin, so the greps below now run only on
-        # the handful of candidate lines.
+        # the handful of candidate lines. The first pattern is GNURE_BAD_RE's own
+        # set, the second a superset of GNUP_FLAG_RE; a wider `*'\'*` forked for
+        # every `\n` and `\"` (#1861).
         case "$code" in
-            *'\'* | *-*P*) ;;
+            *'\'[sSwW\|]* | *grep*-*P*) ;;
             *) continue ;;
         esac
         # `grep -P` is flagged on its own — the FLAG is the violation, so this
@@ -640,14 +650,13 @@ scan_file_pipe_grep_q() {
         fi
         # Recompute the continuation state from THIS line: does it end in a bare
         # `|`? A `||` is a control operator, not a pipe, so it must not arm the
-        # continuation — hence the `[^|]` guard before the final pipe.
+        # continuation — hence the `||` arm, which must come first. Builtins only:
+        # this runs for every line of code, and a grep here was most of the
+        # scanner's time (#1861).
         pending_pipe=0
-        case "$code" in
-            *[![:space:]]*)
-                if command grep -qE '(^|[^|])\|[[:space:]]*$' <<<"$code"; then
-                    pending_pipe=1
-                fi
-                ;;
+        case "${code%"${code##*[![:space:]]}"}" in
+            *'||') ;;
+            *'|') pending_pipe=1 ;;
         esac
     done <"$file"
 }
@@ -754,6 +763,8 @@ readarray -t readarray_hit <f
 declare -n nameref_hit=x
 lower_hit="${x,,}"
 upper_hit="${x^^}"
+first_low="${x,}"
+first_up="${x^}"
 case $x in a) : ;;& b) : ;; esac  # fallthru_hit_marker
 # this comment mentions declare -A but is prose: commentprose_ok
 okset=" "; case " $okset " in *" 1 "*) : ;; esac
@@ -770,6 +781,8 @@ EOF
     assert_contains "$CUR_VIOLATIONS" "nameref_hit" "declare -n nameref is flagged"
     assert_contains "$CUR_VIOLATIONS" "lower_hit" 'lowercase ${v,,} is flagged'
     assert_contains "$CUR_VIOLATIONS" "upper_hit" 'uppercase ${v^^} is flagged'
+    assert_contains "$CUR_VIOLATIONS" "first_low" 'single-character ${v,} is flagged'
+    assert_contains "$CUR_VIOLATIONS" "first_up" 'single-character ${v^} is flagged'
     assert_contains "$CUR_VIOLATIONS" ";;&" ';;& fallthrough is flagged'
     # Portable lines must NOT surface.
     assert_not_contains "$CUR_VIOLATIONS" "commentprose_ok" "A prose comment mentioning a construct is NOT flagged"
@@ -1208,7 +1221,7 @@ if printf '%s\n' "$hay" | command grep -c "$n"; then ok_notquiet=1; fi
 if git worktree list | command grep -qx "w"; then ok_marked=1; fi  # lint-allow-pipe-grep-q: upstream failure must propagate
 if git worktree list | command grep -qx "w"; then bareMarker_hit=1; fi  # lint-allow-pipe-grep-q:
 ok_orlist=1 ||
-    command grep -qx "$n" <<<"$hay"
+    command grep -qx "$n" <<<"$orlist_hay"
 printf '%s' "$hay" | command grep -q "lint-allow-pipe-grep-q: fake" && strBypass_hit=1
 # a prose comment naming printf | grep -q is commentpipeq_ok
 EOF
@@ -1221,6 +1234,8 @@ EOF
     command printf '%s\n' \
         "if git worktree list | command grep -qx \"w\"; then wsMarker_hit=1; fi  # lint-allow-pipe-grep-q:   " \
         >>"$tmp/pipeq.sh"
+    # Whitespace after the pipe, by printf for the same reason.
+    command printf '%s\n' "command cat f |   " '    grep -q "$trailing_ws_hit"' >>"$tmp/pipeq.sh"
 
     scan_file_pipe_grep_q "$tmp/pipeq.sh"
 
@@ -1247,6 +1262,8 @@ EOF
         'an INDENTED comment between the pipe and its grep does NOT break the continuation'
     assert_contains "$CUR_PIPEQ_VIOLATIONS" "line 18: " \
         'a column-0 comment between the pipe and its grep does NOT break the continuation'
+    assert_contains "$CUR_PIPEQ_VIOLATIONS" "trailing_ws_hit" \
+        'whitespace after the pipe does NOT break the continuation'
     # Allowed forms must NOT surface.
     assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_herestring" 'the here-string rewrite is NOT flagged'
     assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_directfile" 'grep reading a file directly is NOT flagged'
@@ -1254,7 +1271,8 @@ EOF
     assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_marked" 'a reasoned lint-allow-pipe-grep-q line is NOT flagged'
     # `||` is a control operator, not a pipe: it must not arm the continuation,
     # or every `x ||`-continued line followed by a grep would false-positive.
-    assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_orlist" '`||` does NOT arm the continuation state'
+    # The token is on the grep line, which is the line a false positive reports.
+    assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "orlist_hay" '`||` does NOT arm the continuation state'
     # The reason is enforced, not just documented: a marker with an empty tail
     # must NOT buy an exemption, or the escape hatch becomes a silent one.
     assert_contains "$CUR_PIPEQ_VIOLATIONS" "bareMarker_hit" 'a REASONLESS lint-allow-pipe-grep-q marker does NOT exempt'
@@ -1266,6 +1284,46 @@ EOF
     assert_contains "$CUR_PIPEQ_VIOLATIONS" "strBypass_hit" \
         'the marker inside a grep SEARCH STRING does NOT exempt (must be a comment)'
     assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "commentpipeq_ok" 'a prose comment naming the shape is NOT flagged'
+}
+
+# The scanners run over every line of the tree, so one process per line is
+# minutes of CI (#1861). Run them with an empty PATH: a tool looked up through
+# PATH, with or without `command`, fails with a message on stderr. Not seen here:
+# an absolute path, `command -p`, or a subshell that runs only builtins.
+test_scanners_launch_no_path_tool_for_ordinary_lines() {
+    local tmp scanner launches
+    tmp="$(command mktemp -d)" || {
+        skip_test "mktemp unavailable"
+        return 0
+    }
+    # shellcheck disable=SC2064
+    trap "command rm -rf '$tmp'" RETURN
+
+    command cat >"$tmp/ordinary.sh" <<'EOF'
+#!/usr/bin/env bash
+local name="$1" count=0
+declare total
+ls -la "$HOME/Pictures"
+printf '%s\n' "${name}" "${count:-0}"
+case "$name" in a | b) count=1 ;; esac
+[ -n "$name" ] ||
+    count=2
+printf '%s\n' "$name" |
+    sort
+EOF
+    # One candidate line per scanner, so a check that stopped seeing launches
+    # cannot make the empty results below look like a pass.
+    command cat >"$tmp/candidate.sh" <<'EOF'
+#!/usr/bin/env bash
+local -r name="$(/bin/cat f | grep -P '\w')"
+EOF
+
+    for scanner in scan_file scan_file_paths scan_file_gnu_regex scan_file_pipe_grep_q; do
+        launches="$(PATH="$tmp/empty" "$scanner" "$tmp/ordinary.sh" 2>&1)" || true
+        assert_equals "" "$launches" "$scanner launches no tool from PATH for lines that cannot match"
+        launches="$(PATH="$tmp/empty" "$scanner" "$tmp/candidate.sh" 2>&1)" || true
+        assert_not_empty "$launches" "$scanner still examines a candidate line (launches are visible)"
+    done
 }
 
 # MARKDOWN-EMBEDDED BASH: a scoped regression gate (#928 cycle-2 review).
@@ -1366,6 +1424,7 @@ run_test test_negative_case_sed_word_boundary_fires "scan_file_sed_word_boundary
 run_test test_negative_case_gnu_env_fires "scan_file_gnu_env flags GNU-only env --unset= (#932)"
 run_test test_negative_case_parse_fires "scan_file_parses flags heredoc-in-command-substitution, not its rewrite (#906)"
 run_test test_negative_case_pipe_grep_q_fires "scan_file_pipe_grep_q flags \`| grep -q\` pipelines, incl. multi-line (#928)"
+run_test test_scanners_launch_no_path_tool_for_ordinary_lines "scanners launch no tool from PATH for lines that cannot match (#1861)"
 run_test test_markdown_embedded_bash_has_no_pipe_grep_q "markdown-embedded bash carries no piped quiet-grep either (#928 cycle-2)"
 
 while IFS= read -r f; do
