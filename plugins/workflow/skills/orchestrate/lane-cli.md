@@ -43,7 +43,7 @@ Prints facts as `key=value`, then `safe=yes|no|unknown`, `reasons=` and `unknown
 | `branch-present` | The remote branch still exists. `scripts/prune-remote-branch.sh` removes it |
 
 A worktree that is already gone is fine if the local branch is gone too, or is at the
-merged commit. With tiered CI (`merge_gate_check` in `.claude/ci-tiering.yml`), only that check, from the PR's own
+merged commit. With tiered CI (`ci_tiering.merge_gate_check` in `librarian.toml`), only that check, from the PR's own
 run, proves the full CI, and checks outside it do not count. Otherwise every check
 must pass.
 

@@ -195,7 +195,7 @@ syntax"*) and is documented above as not distinguishing a marker in a comment
 from one in a string. They are noted, not fixed: suppressing them needs the same
 multi-line state rejected in ground 2, and the honest scope of a marker detector
 is genuinely "anywhere in the text". A project that finds them noisy should reach
-for `.claude/pre-review.yml`, not for a lexical model.
+for the `[pre_review]` table of `librarian.toml`, not for a lexical model.
 
 Revisit only if a scanner acquires a genuine multi-line model for some other
 reason; it is not worth building one for this alone.

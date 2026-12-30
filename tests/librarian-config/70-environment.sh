@@ -100,7 +100,7 @@ test_every_setting_from_a_file() {
     toml "$SYS" ""
     toml "$REPO" ""
     while IFS='|' read -r key type scope env default; do
-        [ "$key" != repo.trusted_roots ] || continue
+        [ "$key" != repo.trusted_roots ] && [ "$env" != - ] || continue
         file="$SYS"
         [ "$scope" != repo ] || file="$REPO"
         table="${key%%.*}"
@@ -308,7 +308,7 @@ test_scripts_load_before_they_read() {
 
     # A script that reads a setting and loads nothing has to be a library, whose
     # caller loads the files.
-    names="$(rows | command cut -d '|' -f 4 | command paste -s -d '|' -)"
+    names="$(rows | command cut -d '|' -f 4 | command grep -vx -e - | command paste -s -d '|' -)"
     for file in "$SCRIPTS"/*.sh; do
         [ "$file" != "$SCRIPTS/config.sh" ] || continue
         ! command grep -qE "$loads" "$file" || continue
@@ -384,6 +384,7 @@ test_scripts_stop_on_a_broken_file() {
     stops 2 workflow-wall-timeout.sh check --elapsed-min 1 --level 3
     stops 3 ci-wait.sh 7 --level 3
     stops 3 ci-wait-gitlab.sh 7 --level 3
+    stops 3 ci-full-run.sh 7 --head x --base origin/main
     stops 3 wait-cmd.sh -- true
     stops 3 merge-when-green.sh --file /dev/null --level 3
     stops 2 review-route.sh check --files /dev/null

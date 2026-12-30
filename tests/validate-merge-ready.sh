@@ -415,6 +415,41 @@ test_unreadable_refs_are_not_untiered() {
     assert_equals "1 ci-full-run-missing checkout" "$RC $(val reasons) $(val tiering)" "tiering already known needs no other ref"
 }
 
+# librarian.toml says the same thing as the YAML file (#1388).
+test_tiering_from_librarian_toml() {
+    local RUN_DIR="$SANDBOX/repo" tiered_sha plain_sha CLAUDE_CONFIG_DIR="$SANDBOX/no-config"
+    export CLAUDE_CONFIG_DIR
+    repo
+    command printf 'schema_version = 1\n[ci_tiering]\nmerge_gate_check = "Gate"\n' >"$SANDBOX/repo/librarian.toml"
+    g add -A
+    g commit -q -m "switch tiering on"
+    tiered_sha="$(sha main)"
+    command printf 'schema_version = 1\n' >"$SANDBOX/repo/librarian.toml"
+    g commit -q -a -m "remove the table"
+    plain_sha="$(sha main)"
+    ci pass "$plain_sha"
+    review true false "$plain_sha"
+    run --head "$plain_sha" --verdict stop
+    assert_equals "0 none" "$RC $(val tiering)" "a file without the table is untiered"
+    run --head "$plain_sha" --verdict stop --base "$tiered_sha"
+    assert_equals "1 ci-full-run-missing $tiered_sha" "$RC $(val reasons) $(val tiering)" "a head that removes the table is still tiered"
+    command printf 'schema_version = 1\n[ci_tiering]\nmerge_gate_check = "Gate"\n' >"$SANDBOX/repo/librarian.toml"
+    run --head "$plain_sha" --verdict stop
+    assert_equals "1 checkout" "$RC $(val tiering)" "the checkout alone has it"
+    command printf 'garbage\n' >"$SANDBOX/repo/librarian.toml"
+    run --head "$plain_sha" --verdict stop
+    assert_exit 3 "$RC" "a checkout whose file is unusable"
+    assert_contains "$OUT" "cannot use this checkout's CI-tiering settings" "says so"
+    g commit -q -a -m "break the file"
+    command printf 'schema_version = 1\n' >"$SANDBOX/repo/librarian.toml"
+    run --head "$plain_sha" --verdict stop --base main
+    assert_exit 3 "$RC" "a base whose file is unusable is not untiered"
+    assert_contains "$OUT" "cannot use the CI-tiering settings at main" "names the ref"
+    assert_contains "$OUT" "malformed" "and the problem"
+    run --head "$tiered_sha" --verdict stop --base main
+    assert_equals "$tiered_sha" "$(val tiering)" "tiering found elsewhere needs no other source"
+}
+
 test_unknown_tiering_is_exit_3() {
     local RUN_DIR="$SANDBOX/no-repo"
     command mkdir -p "$RUN_DIR"
@@ -437,7 +472,7 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`6`, or any other exit, drops the PR' "but only once"
     assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base origin/{base}$' "the script, not the caller, reads the workflow name"
     # A PR that supplies the file could excuse its own red check.
-    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'git show refs/remotes/origin/{base}:.claude/ci-tiering.yml' "the ignored gate's name comes from the base"
+    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'ci-tiering.sh --ref origin/{base}' "the ignored gate's name comes from the base"
     assert_file_contains "$SHIP/ci-monitor-protocol.md" 'take the name from the head or the checkout' "and never from the PR"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'A copy only in the PR never earns that' "the train too"
     # A fetch after the check, or none, leaves a stale base to read tiering from.
@@ -685,6 +720,7 @@ run_test test_tiered_repo_needs_the_full_run "a tiered repo needs the full run"
 run_test test_untiered_repo_does_not_need_it "an untiered repo does not"
 run_test test_tiering_is_read_from_head_and_base_too "tiering is read from the head and the base too"
 run_test test_unreadable_refs_are_not_untiered "an unreadable ref is not an untiered one"
+run_test test_tiering_from_librarian_toml "tiering: librarian.toml in the base, the head or the checkout (#1388)"
 run_test test_unknown_tiering_is_exit_3 "unknown tiering fails loud"
 run_test test_protocol_routes_the_missing_full_run "the protocol routes a missing full run"
 run_test test_protocol_never_arms_past_the_check "the protocol never arms past the check"

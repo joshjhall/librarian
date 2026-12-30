@@ -69,12 +69,12 @@ test_missing_sizing_does_not_abort_the_scan() {
     d="$(fresh_dir)"
     command mkdir -p "$d/gatedir"
     command cp "$GATE" "$d/gatedir/pre-review-gates.sh"
-    # The sourced sibling MUST come along: this fixture isolates a missing
-    # sizing.sh, and test-discovery.sh (#816) is a hard dependency whose absence
-    # is a different, deliberately fatal condition. Copying only the entry point
+    # The sourced siblings MUST come along: this fixture isolates a missing
+    # sizing.sh, and test-discovery.sh (#816) and pre-review-policy.sh are hard
+    # dependencies whose absence is a different, deliberately fatal condition. Copying only the entry point
     # would make this case fail for the wrong reason and quietly stop testing
     # graceful degradation at all.
-    command cp "${GATE%/*}/test-discovery.sh" "$d/gatedir/test-discovery.sh"
+    command cp "${GATE%/*}/test-discovery.sh" "${GATE%/*}/pre-review-policy.sh" "$d/gatedir/"
     make_big_sh "$d/big.sh"
     command printf '%s\n' "def f():" "    print('debug')" >"$d/app.py"
 

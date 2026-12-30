@@ -19,16 +19,18 @@
 # supplementary), while test-discovery does not (its absence removes a category).
 # The two tests together pin that asymmetry -- neither alone shows it is
 # deliberate.
-test_missing_test_discovery_fails_loud() {
-    local iso="$WORKDIR/no-test-discovery" rc=0 err
+# refuses_without FILE — the gate, copied without its sibling FILE, scans nothing.
+refuses_without() {
+    local missing="$1" iso rc=0 err f
+    iso="$WORKDIR/no-$missing"
     command mkdir -p "$iso"
 
-    # Copy ONLY the entry point. The sourced sibling is what is under test by
-    # its absence, so it must not come along.
-    command cp "$GATE" "$iso/pre-review-gates.sh"
-    command cp "${GATE%/*}/sizing.sh" "$iso/sizing.sh" 2>/dev/null || true
+    # Every sibling but the one under test by its absence.
+    for f in pre-review-gates.sh pre-review-policy.sh test-discovery.sh sizing.sh; do
+        [ "$f" = "$missing" ] || command cp "${GATE%/*}/$f" "$iso/$f"
+    done
 
-    local dir="$WORKDIR/no-td-src"
+    local dir="$WORKDIR/no-sibling-src"
     command mkdir -p "$dir"
     command printf 'let x = 1;\n' >"$dir/thing.js"
     local list
@@ -45,14 +47,18 @@ test_missing_test_discovery_fails_loud() {
     command rm -f "$outfile" "$errfile"
 
     assert_exit 1 "$rc" \
-        "with no sibling test-discovery.sh the gate exits 1, NOT 0-with-a-partial-scan"
-    assert_contains "$err" "requires the sibling test-discovery.sh" \
+        "with no sibling $missing the gate exits 1, NOT 0-with-a-partial-scan"
+    assert_contains "$err" "requires the sibling $missing" \
         "the refusal names the missing dependency"
     assert_contains "$err" "refuses to report a clean scan" \
         "the refusal says why silence would be wrong"
     assert_output_empty "$out" \
         "a refused scan emits no findings — a partial TSV must not look like a result"
 }
+
+test_missing_test_discovery_fails_loud() { refuses_without test-discovery.sh; }
+# The project's policy (#1388): without it every test and CLI file would be misjudged.
+test_missing_policy_fails_loud() { refuses_without pre-review-policy.sh; }
 
 # The offending line is reflected to the operator's terminal, and the input is
 # caller-supplied -- in this repo's stated hostile-repo posture it can come from

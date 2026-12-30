@@ -10,7 +10,8 @@
 #
 # Exit codes:
 #   0 = success (zero or more findings)
-#   1 = usage error (missing argument)
+#   1 = usage error (missing argument), or a librarian.toml that cannot be read.
+#       Nothing is scanned then
 #
 # Note: Uses full paths for commands per project shell-scripting conventions.
 #
@@ -268,9 +269,9 @@ truncate_chars() {
 
 # --- declared `stdout_is_output` support (#686) -------------------------------
 #
-# A repo declares, in its own `.claude/pre-review.yml`, the files whose
-# `print()`/`console.log` IS the program's output rather than a debug leftover
-# (#680). Without this, a CLI-heavy repo saw every legitimate CLI `print()`
+# A repo declares the files whose `print()`/`console.log` IS the program's output
+# rather than a debug leftover (#680), in librarian.toml (#1388) or in
+# `.claude/pre-review.yml`, which is deprecated. Without this, a CLI-heavy repo saw every legitimate CLI `print()`
 # reported as a HIGH `debug-statement` by /review-audit:codebase-audit, and the
 # declaration it had correctly written was simply never read here.
 #
@@ -285,14 +286,14 @@ truncate_chars() {
 # WHAT IS AND IS NOT PINNED AS SHARED. Only the PARSER below is a `shared:`
 # region. It is a zero-dependency leaf, so the two copies can be — and are held —
 # byte-identical. The loader and predicate after it are DELIBERATELY NOT shared:
-# pre-review-gates.sh reads four keys (`test_skip_patterns`, `test_patterns`,
+# pre-review-policy.sh reads four keys (`test_skip_patterns`, `test_patterns`,
 # `test_discovery`, `stdout_is_output`) and seeds three temp repos, while this
 # scanner implements only the last and needs exactly one. A shared region demands
 # byte-identity, so pinning a deliberately-trimmed subset would force this plugin
 # to carry three config keys it does not act on. That divergence is the design,
 # not drift — which is why the sync gate is pointed at the parser alone.
 
-# >>> shared:yaml-list-parser (kept in sync with ship-issue/pre-review-gates.sh by tests/validate-shared-scanner-sync.sh)
+# >>> shared:yaml-list-parser (kept in sync with ship-issue/pre-review-policy.sh by tests/validate-shared-scanner-sync.sh)
 read_yaml_list() {
     local key="$1" file="$2"
     local line item in_section=false
@@ -387,8 +388,98 @@ _PROJECT_ROOT=""
 _STDOUT_PATTERNS=""
 _STDOUT_PATTERN_REPO=""
 
-# load_stdout_policy — read `stdout_is_output` from the project's
-# .claude/pre-review.yml into a throwaway git repo, once per run.
+# _toml_die FILE WHY — report an unusable librarian.toml and stop.
+_toml_die() {
+    command printf 'Error: patterns.sh: %s: %s\n  Nothing was scanned.\n' \
+        "${1//[[:cntrl:]]/?}" "$2" >&2
+    exit 1
+}
+
+# _toml_skip FILE — moves REST to the next text inside an array, over spaces, comments
+# and line ends. The lines come from read_toml_patterns' stdin.
+_toml_skip() {
+    REST="${REST#"${REST%%[! $'\t']*}"}"
+    while [[ "$REST" =~ $TOML_BLANK ]]; do
+        IFS= read -r REST || [ -n "$REST" ] || _toml_die "$1" "an array is not closed"
+        REST="${REST#"${REST%%[! $'\t']*}"}"
+    done
+}
+
+# read_toml_patterns FILE — sets _STDOUT_PATTERNS to `stdout_is_output` of the
+# [pre_review] table and TOML_SET to whether the file sets it.
+#
+# The full loader is in the workflow plugin, which may not be installed, so this is a
+# small reader for one key (_read_toml_patterns in patterns.py is its twin). It parses
+# the same TOML subset as librarian-config.sh, ignores every other key, and refuses
+# what it cannot parse: a line it skipped could have been this key.
+TOML_BLANK=$'^[ \t]*(#.*)?$'
+read_toml_patterns() {
+    local file="$1" line table="" name array item items seen=$'\n'
+    local header=$'^\\[[ \t]*([A-Za-z0-9_-]+)[ \t]*\\](.*)$'
+    local pair=$'^([A-Za-z0-9_-]+)[ \t]*=[ \t]*(.*)$'
+    local string=$'^("([^"\\]*)"|\'([^\']*)\')(.*)$'
+    local scalar='^(true|false|[0-9+-][0-9A-Za-z_+.:-]*)(.*)$'
+    local why="malformed, or TOML that this fallback does not read; install python3 >= 3.11"
+    TOML_SET=false
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then return 0; fi
+    [ -f "$file" ] && [ -r "$file" ] || _toml_die "$file" "cannot read it"
+    while IFS= read -r line || [ -n "$line" ]; do
+        REST="${line#"${line%%[! $'\t']*}"}"
+        [[ "$REST" =~ $TOML_BLANK ]] && continue
+        if [[ "$REST" =~ $header ]]; then
+            table="${BASH_REMATCH[1]}"
+            REST="${BASH_REMATCH[2]}"
+            name="[$table]"
+        elif [[ "$REST" =~ $pair ]]; then
+            name="${table:+$table.}${BASH_REMATCH[1]}"
+            REST="${BASH_REMATCH[2]}"
+            array=false
+            items=""
+            if [ "${REST:0:1}" = "[" ]; then
+                array=true
+                REST="${REST:1}"
+                _toml_skip "$file"
+                while [ "${REST:0:1}" != "]" ]; do
+                    [[ "$REST" =~ $string ]] || _toml_die "$file" "$why"
+                    item="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+                    REST="${BASH_REMATCH[4]}"
+                    case "$name:$item" in
+                        pre_review.stdout_is_output: | pre_review.stdout_is_output:*[[:cntrl:]]*) array=false ;;
+                    esac
+                    items="$items$item"$'\n'
+                    _toml_skip "$file"
+                    case "$REST" in
+                        ,*) REST="${REST#,}" && _toml_skip "$file" ;;
+                        ']'*) ;;
+                        *) _toml_die "$file" "$why" ;;
+                    esac
+                done
+                REST="${REST:1}"
+            elif [[ "$REST" =~ $string ]]; then
+                REST="${BASH_REMATCH[4]}"
+            elif [[ "$REST" =~ $scalar ]]; then
+                REST="${BASH_REMATCH[2]}"
+            else
+                _toml_die "$file" "$why"
+            fi
+            if [ "$name" = pre_review.stdout_is_output ]; then
+                [ "$array" = true ] || _toml_die "$file" \
+                    "pre_review.stdout_is_output must be an array of plain, non-empty strings"
+                TOML_SET=true
+                _STDOUT_PATTERNS="${items%$'\n'}"
+            fi
+        else
+            _toml_die "$file" "$why"
+        fi
+        [[ "$REST" =~ $TOML_BLANK ]] || _toml_die "$file" "$why"
+        [ "$name" != pre_review ] || _toml_die "$file" "pre_review must be a table"
+        case "$seen" in *$'\n'"$name"$'\n'*) _toml_die "$file" "$name is set twice" ;; esac
+        seen="$seen$name"$'\n'
+    done <"$file"
+}
+
+# load_stdout_policy — read the project's `stdout_is_output` into a throwaway git
+# repo, once per run. librarian.toml wins over .claude/pre-review.yml.
 #
 # Matching is delegated to `git check-ignore` (see the predicate below) rather
 # than to a hand-rolled glob matcher, so a declared pattern means exactly what it
@@ -401,9 +492,12 @@ load_stdout_policy() {
 
     _PROJECT_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null || command pwd)
     local project_config="${_PROJECT_ROOT}/.claude/pre-review.yml"
-    [ -f "$project_config" ] || return 0
-
-    _STDOUT_PATTERNS="$(read_yaml_list stdout_is_output "$project_config")"
+    [ ! -f "$project_config" ] ||
+        command printf '%s is deprecated; move its settings to the [pre_review] table of librarian.toml\n' \
+            "patterns.sh: .claude/pre-review.yml" >&2
+    read_toml_patterns "${_PROJECT_ROOT}/librarian.toml"
+    [ "$TOML_SET" = true ] ||
+        _STDOUT_PATTERNS="$(read_yaml_list stdout_is_output "$project_config")"
 
     # No declaration -> no repo -> the predicate is false for every file, and
     # this scanner behaves exactly as it did before #686. The empty-config path
@@ -673,6 +767,9 @@ scan_debugger_statements() {
     esac
     # <<< shared:debugger-scan
 }
+
+# Before the first row, and not in a subshell: an unusable policy must stop the scan.
+[ ! -s "$FILE_LIST" ] || load_stdout_policy
 
 while IFS= read -r file || [ -n "$file" ]; do
     file="${file%$'\r'}"

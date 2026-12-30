@@ -58,6 +58,34 @@ test_workflow_is_read_from_the_base_only() {
     assert_equals "0 full_ci-v2.yaml" "$RC $(asked_for)" "--workflow names it directly"
 }
 
+# The same rule for librarian.toml (#1388): the base's value, never the head's.
+test_workflow_from_librarian_toml() {
+    need_jq || return 0
+    local SHA base head CLAUDE_CONFIG_DIR="$SB/no-config"
+    export CLAUDE_CONFIG_DIR
+    command rm -rf "$SB/repo"
+    command env "${GIT_SCRUB[@]/#/-u}" git init -q "$SB/repo"
+    command printf 'schema_version = 1\n[ci_tiering]\nfull_run_workflow = "full.yml"\n' >"$SB/repo/librarian.toml"
+    commit_config -
+    base="$SHA"
+    command printf 'schema_version = 1\n[ci_tiering]\nfull_run_workflow = "trivial.yml"\n' >"$SB/repo/librarian.toml"
+    commit_config 'full_run_workflow: trivial.yml'
+    head="$SHA"
+    run_in_repo "$head" --base "$base"
+    assert_equals "0 full.yml" "$RC $(asked_for)" "the base's librarian.toml names the workflow"
+    assert_not_contains "$OUT" "deprecated" "and it needs no notice"
+    run_in_repo "$head" --base "$head"
+    assert_contains "$OUT" ".claude/ci-tiering.yml is deprecated" "a base with the YAML file gets the notice"
+    command printf 'schema_version = 1\n[ci_tiering]\nworkflow = "x.yml"\n' >"$SB/repo/librarian.toml"
+    commit_config -
+    base="$SHA"
+    command printf 'schema_version = 1\n' >"$SB/repo/librarian.toml"
+    run_in_repo "$head" --base "$base"
+    assert_exit 3 "$RC" "a base whose file is unusable is exit 3, never ci.yml"
+    assert_contains "$OUT" "unknown key: ci_tiering.workflow" "and says why"
+    assert_equals "" "$(gh_log)" "before any gh call"
+}
+
 test_a_bad_configured_workflow_is_refused() {
     need_jq || return 0
     local SHA v

@@ -176,9 +176,10 @@ of it. Leave them open, and report each with the reason.
    ${CLAUDE_PLUGIN_ROOT}/scripts/ci-wait.sh {pr} --level {L} --expect-head {head}
    ```
 
-   If `.claude/ci-tiering.yml` is on `origin/{base}` (`git fetch origin` first),
-   add `--ignore-check "Merge gate"` here. A copy only in the PR never earns that
-   (#1618). If it is there, in `{head}` or in this checkout,
+   If `${CLAUDE_PLUGIN_ROOT}/scripts/ci-tiering.sh --ref origin/{base}` prints
+   settings (`git fetch origin` first), add `--ignore-check` with the value of its
+   first `merge_gate_check:` line here. A copy only in the PR never earns that
+   (#1618). If they are there, in `{head}` or in this checkout,
    then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run first*) and
    pass its output as a second `--ci-out`.
 

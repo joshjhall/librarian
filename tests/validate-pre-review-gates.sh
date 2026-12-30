@@ -99,6 +99,7 @@ FRAGMENTS="10-ai-slop.sh
 70-missing-sibling.sh
 80-input-guard.sh
 90-evidence-fidelity.sh
+94-librarian-toml.sh
 95-test-discovery-literals.sh
 96-portability.sh
 97-sizing.sh
@@ -216,6 +217,10 @@ run_fragment_test test_security_scanner_unresolvable_branch_names_the_search "th
 run_fragment_test test_security_scanner_malformed_version_cannot_outrank_a_real_one "a malformed version directory cannot outrank a real version (#919 AC#3)"
 run_fragment_test test_security_refusal_preserves_earlier_rows "a security refusal preserves the rows already computed (#708)"
 run_fragment_test test_declared_config_suppresses_baseline "control: declared config suppresses the finding (#679)"
+run_fragment_test test_toml_and_yaml_say_the_same "librarian.toml and the YAML file give the same scan (#1388)"
+run_fragment_test test_toml_wins_per_key "librarian.toml wins for each key it sets (#1388)"
+run_fragment_test test_toml_literal_test_discovery_warns "librarian.toml: a constant test_discovery entry is dropped too (#1388)"
+run_fragment_test test_unusable_toml_scans_what_it_can "an unusable librarian.toml: exit 1, and the security scan still runs (#1388)"
 run_fragment_test test_read_yaml_list_strips_trailing_whitespace "read_yaml_list strips trailing whitespace after the closing quote (#679 AC#1)"
 run_fragment_test test_read_yaml_list_handles_quotes_and_sections "read_yaml_list parses all quote forms and both key sections (#679)"
 run_fragment_test test_read_yaml_list_absent_key_is_empty "read_yaml_list is empty-and-quiet for an absent key or file (#679)"
@@ -231,6 +236,7 @@ run_fragment_test test_exported_symbol_name_is_extracted "exported symbol name e
 run_fragment_test test_diff_refusal_strips_unicode_format_chars "the diff refusal strips multi-byte bidi/zero-width chars too (#816)"
 run_fragment_test test_diff_refusal_strips_control_bytes "the diff refusal strips control bytes before reflecting the line (#816)"
 run_fragment_test test_missing_test_discovery_fails_loud "a missing sibling test-discovery.sh fails loud, never a partial scan (#816)"
+run_fragment_test test_missing_policy_fails_loud "a missing sibling pre-review-policy.sh fails loud too (#1388)"
 run_fragment_test test_diff_input_fails_loud "a diff passed as a file list fails loud, emits no findings (#816 AC#1)"
 run_fragment_test test_headerless_diff_body_is_caught "a headerless unified-diff body is refused too (#816 AC#1)"
 run_fragment_test test_unresolvable_list_warns_without_failing "an unresolvable file list warns on stderr but exits 0 (#816 AC#2)"

@@ -49,6 +49,11 @@ test_docs_are_generated() {
     # shellcheck disable=SC2016
     assert_file_contains "$copy/plugins/workflow/README.md" '| `X_Y` | `x.y` | none | New key |' "with the new row"
 
+    command printf 'x.w\tlist\trepo\t-\t-\tNo variable\n' >>"$copy/$f"
+    node "$copy/bin/generate-config-docs.mjs" >/dev/null
+    assert_file_contains "$copy/plugins/workflow/docs/librarian-config.md" 'No variable' "a key without a variable is in the reference"
+    assert_equals "" "$(command grep 'No variable' "$copy/plugins/workflow/README.md" || true)" "and not in the table of variables"
+
     # What it cannot generate from is exit 2, and both files stay as they were.
     local readme="$copy/plugins/workflow/README.md" keys="$copy/$f"
     generator_refuses "$copy" "an unknown argument" "usage:" --bogus
@@ -100,7 +105,7 @@ test_every_default_has_a_key() {
     # A default that config.sh does not hold stands in the script that reads it, as
     # `${VAR:-default}`, or as `"VAR" default` for threshold-check.sh.
     while IFS='|' read -r key _ _ env default; do
-        [ "$key" != repo.trusted_roots ] || continue
+        [ "$key" != repo.trusted_roots ] && [ "$env" != - ] || continue
         ! has_default "$SCRIPTS/config.sh" "$env" || continue
         [ "$default" != none ] || default=""
         readers="$(command grep -rhE "\\$\{$env:-|\"$env\" [0-9]" "$SCRIPTS" --include='*.sh' || true)"
@@ -115,7 +120,7 @@ test_every_default_has_a_key() {
 test_readme_defaults() {
     local key env default row n=0
     while IFS='|' read -r key _ _ env default; do
-        [ "$default" != none ] || continue
+        [ "$default" != none ] && [ "$env" != - ] || continue
         row="$(command sed '/BEGIN GENERATED/,/END GENERATED/d' "$README" | command grep -F "| \`$env\` |" || true)"
         [ -n "$row" ] || continue
         n=$((n + 1))

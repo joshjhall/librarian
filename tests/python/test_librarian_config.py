@@ -362,12 +362,45 @@ def test_as_env_refuses(key, value):
 
 
 @pytest.mark.parametrize(
-    "argv", [[], ["get"], ["get", "a", "b"], ["list", "x"], ["get", "no.such"]]
+    "argv",
+    [
+        [],
+        ["get"],
+        ["get", "a", "b"],
+        ["list", "x"],
+        ["get", "no.such"],
+        ["list", "--repo-file"],
+        ["list", "--repo-file", ""],
+        ["get", "--repo-file", "x"],
+        ["env", "--repo-file", "x"],
+        ["list", "--repo-file", "x", "--repo-file", "y"],
+    ],
 )
 def test_run_usage_errors(host, argv):
     env, repo, _ = host
     with pytest.raises(lc.UsageError):
         lc.run(argv, env, repo)
+
+
+def test_repo_file_replaces_the_checkouts_file(host, tmp_path, monkeypatch):
+    env, repo, _ = host
+    (repo / "librarian.toml").write_text("broken")
+    other = tmp_path / "other.toml"
+    other.write_text("schema_version = 1\n[golem]\nlevel = 2\n")
+    monkeypatch.setattr(lc, "owner_uid", lambda _: -1)  # its owner is not checked
+    argv = ["get", "golem.level", "--repo-file", str(other)]
+    assert lc.run(argv, env, repo) == (0, "2\n")
+    other.unlink()
+    with pytest.raises(lc.ConfigError, match="other.toml: does not exist"):
+        lc.run(argv, env, repo)
+
+
+def test_a_key_without_a_variable():
+    key = lc.Key("t.k", "list", "repo", "-", "-")
+    layers = [("repo", {"t.k": ["a b"]}), ("system", {})]
+    assert lc.resolve(key, {"-": "x"}, layers) == (["a b"], "repo")
+    assert lc.resolve(key, {"-": "x"}, []) == (None, "unset")
+    assert lc.env_rows({"t.k": key}, {}, layers) == ""
 
 
 def test_a_hidden_repo_file_is_refused(host):

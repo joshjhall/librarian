@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # librarian-config — read one setting from env, repo, system or default (#1384).
 #
-#   get KEY   print the key's value (a list prints one item per line)
-#   list      print key<TAB>value<TAB>source for every key
+#   get KEY [--repo-file PATH]
+#             print the key's value (a list prints one item per line)
+#   list [--repo-file PATH]
+#             print key<TAB>value<TAB>source for every key
 #   env       print variable<TAB>value for every key that a file sets and the
 #             environment does not (librarian-config-env.sh exports them)
 #
 # Files: ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/librarian.toml (system) and
 # librarian.toml at the checkout root (repo). Both are validated on every call.
+# --repo-file reads PATH as the repo's file instead, whoever owns it.
 # Keys live in librarian-config.keys.tsv. Contract: docs/librarian-config.md.
 #
 # Exit codes: 0 = value printed; 2 = usage error or no such key; 3 = unset with
@@ -43,9 +46,11 @@ DQ='"'
 die_usage() {
     command printf 'librarian-config: %s\n' "$1" >&2
     command cat >&2 <<'EOF'
-Usage: librarian-config <get KEY|list|env>
+Usage: librarian-config <get KEY|list> [--repo-file PATH]
+       librarian-config env
   get KEY   print the key's value (a list prints one item per line)
   list      print key<TAB>value<TAB>source for every key
+            --repo-file reads PATH as the repo's file, whoever owns it
   env       print variable<TAB>value for every key that a file sets and the
             environment does not (librarian-config-env.sh exports them)
 EOF
@@ -275,17 +280,29 @@ take_string() { # consumes a string from REST into STR
     REST="${BASH_REMATCH[2]}"
 }
 
+# skip_blank — moves REST to the next text inside an array, over spaces, comments
+# and line ends. The lines come from read_layer's stdin, and $n and $file are its own.
+skip_blank() {
+    ltrim
+    while [[ "$REST" =~ $TAIL_RE ]]; do
+        IFS= read -r REST || [ -n "$REST" ] || die_subset "an array is not closed"
+        n=$((n + 1))
+        WHERE="$file: line $n"
+        ltrim
+    done
+}
+
 take_array() { # REST starts after `[`; sets VAL
     VAL=""
     while :; do
-        ltrim
+        skip_blank
         case "$REST" in
             ']'*) break ;;
         esac
-        take_string || die_subset "an array must hold strings, on one line"
+        take_string || die_subset "an array must hold strings"
         check_text "$STR" "$WHERE: item"
         VAL="${VAL:+$VAL$NL}$STR"
-        ltrim
+        skip_blank
         case "$REST" in
             ,*) REST="${REST#,}" ;;
             ']'*) ;;
@@ -482,6 +499,11 @@ load_layers() {
 
     dir="$(pwd -P 2>/dev/null)" && [ -d "$dir" ] ||
         die_config "cannot read the current directory"
+    if [ -n "$REPO_FILE" ]; then
+        exists "$REPO_FILE" || die_config "$REPO_FILE: does not exist"
+        read_layer "$REPO_FILE" repo
+        return 0
+    fi
     # No git call: a hook's GIT_DIR must not choose which repo's file is read.
     while ! exists "${dir%/}/.git"; do
         [ "$dir" != / ] || return 0
@@ -502,7 +524,8 @@ load_layers() {
 # key takes the smaller of the two files' values instead (#1782).
 resolve() {
     local env="${K_ENV[$1]}" type="${K_TYPE[$1]}"
-    VAL="${!env:-}" # an empty variable is unset, as in config.sh's `:=`
+    VAL=""
+    [ "$env" = - ] || VAL="${!env:-}" # an empty variable is unset, as in config.sh's `:=`
     if [ -n "$VAL" ]; then
         from_text "$VAL" "$type" "environment: $env"
         VAL="$OUT"
@@ -574,7 +597,7 @@ cmd_env() {
     load_layers
     while i=$((i + 1)) && [ "$i" -lt "$K_N" ]; do
         env="${K_ENV[i]}"
-        [ "${K_NAME[i]}" != "$TRUST_KEY" ] && [ -z "${!env:-}" ] || continue
+        [ "$env" != - ] && [ "${K_NAME[i]}" != "$TRUST_KEY" ] && [ -z "${!env:-}" ] || continue
         resolve "$i"
         case "$SOURCE" in repo | system) ;; *) continue ;; esac
         where="$SOURCE-level $FILE_NAME: ${K_NAME[i]}"
@@ -602,6 +625,18 @@ cmd_env() {
 }
 
 load_registry
+REPO_FILE=""
+cmd="${1:-}"
+name="${2:-}"
+case "$#:$cmd:$name" in
+    3:list:--repo-file | 4:get:*)
+        if [ "$cmd" = list ] || [ "$3" = --repo-file ]; then
+            REPO_FILE="${!#}"
+            [ -n "$REPO_FILE" ] || die_usage "--repo-file is empty"
+            [ "$cmd" = list ] && set -- list || set -- get "$name"
+        fi
+        ;;
+esac
 if [ "$#" -eq 1 ] && [ "$1" = list ]; then
     cmd_list
 elif [ "$#" -eq 1 ] && [ "$1" = env ]; then

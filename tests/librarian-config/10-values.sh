@@ -80,6 +80,72 @@ repo.trusted_roots${TAB}-${TAB}unset" "$OUT" "$rt: list: values and sources"
     done
 }
 
+# An array may span lines, with comments and a trailing comma (#1388).
+test_multi_line_arrays() {
+    local rt body
+    fresh
+    toml "$SYS" '[worktree]\nlocal_files = [ # one\n  # two ] "x"\n\n  "a # b", '"'c'"'\n  , # three\n\t"d",\n]  # four\ndir = "wt"\n'
+    expect "items over several lines" 0 "a # b
+c
+d" get worktree.local_files
+    expect "the line after the array" 0 "wt" get worktree.dir
+    toml "$SYS" '[worktree]\nlocal_files = [\n]'
+    expect "an empty one, and no final newline" 0 "" get worktree.local_files
+    for body in '[\n"a"\n' '[\n"a",' '[\n"a"\n"b"]\n' '[\n,\n]\n' '[\n"a"\n] x\n' '[\n"a"\n]\nlocal_files = []\n' '[\n"a",\n2]\n' '[\n""\n]\n'; do
+        toml "$SYS" "[worktree]\\nlocal_files = $body"
+        for rt in $RUNTIMES; do
+            load "$rt" get worktree.local_files
+            assert_equals "4:" "$RC:$OUT" "$rt refuses: $body"
+        done
+    done
+    toml "$SYS" '[worktree]\nlocal_files = [\n"a"\n"b"]\n'
+    load bash list
+    assert_contains "$ERR" "$SYS: line 5: malformed" "bash names the line inside the array"
+}
+
+# --repo-file (#1388): a caller that has fetched the file itself, such as a merge gate.
+test_repo_file() {
+    local other="$WORK/other.toml" rt
+    fresh
+    command rm -rf "$R/.git"
+    toml "$REPO" '[golem]\nlvl = 2\n'
+    toml "$SYS" '[golem]\nlevel = 3\nmodel = "s"\n'
+    toml "$other" '[golem]\nlevel = 2\n[ci_tiering]\nmerge_gate_check = "Gate"\n'
+    expect "its value, outside a repo" 0 "Gate" get ci_tiering.merge_gate_check --repo-file "$other"
+    command mkdir "$R/.git"
+    expect "in place of the checkout's own broken file" 0 "2" get golem.level --repo-file "$other"
+    expect "the system-level file still counts" 0 "s" get golem.model --repo-file "$other"
+    for rt in $RUNTIMES; do
+        load "$rt" list --repo-file "$other"
+        assert_contains "$OUT" "ci_tiering.merge_gate_check${TAB}Gate${TAB}repo" "$rt: list takes it too"
+        load "$rt" get golem.level --repo-file "$WORK/none.toml"
+        assert_equals "4:" "$RC:$OUT" "$rt: a missing file is not an empty one"
+        assert_contains "$ERR" "none.toml: does not exist" "$rt: and is named"
+    done
+    toml "$other" '[worktree]\ndir = "x"\n'
+    for rt in $RUNTIMES; do
+        load "$rt" list --repo-file "$other"
+        assert_equals "4:" "$RC:$OUT" "$rt: a system-level key in it is refused"
+    done
+}
+
+# A key without a variable: `-` in the registry's env column (#1388).
+test_key_without_a_variable() {
+    local rt
+    fresh
+    toml "$REPO" '[pre_review]\ntest_patterns = ["a b"]\n[ci_tiering]\nmerge_gate_check = "Merge gate"\n'
+    ENVS=("HOME=$H" "-=from-env")
+    expect "the file's value" 0 "Merge gate" get ci_tiering.merge_gate_check
+    expect "unset is exit 3" 3 "" get ci_tiering.full_run_workflow
+    expect "env leaves it out" 0 "" env
+    toml "$SYS" '[ci_tiering]\nmerge_gate_check = "x"\n'
+    for rt in $RUNTIMES; do
+        load "$rt" list
+        assert_exit 4 "$RC" "$rt: refused in the system-level file"
+        assert_contains "$ERR" "belongs in the repo-level file" "$rt: says why"
+    done
+}
+
 # A partial table would read as a complete one.
 test_list_command_refuses() {
     local rt

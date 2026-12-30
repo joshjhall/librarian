@@ -83,6 +83,8 @@ run_stage "pre-push pass record" bash "$SCRIPT_DIR/validate-prepush-record.sh"
 # The CI-side twin of the pre-push narrowing (#1329): bin/ci-select.sh decides a
 # PR run's full/narrowed mode from the merge-base range via narrow.sh. ~1s.
 run_stage "CI run selection" bash "$SCRIPT_DIR/validate-ci-select.sh"
+# Where a repo says that it tiers its CI (#1388): the reader under the next stages. ~5s.
+run_stage "CI tiering settings" bash "$SCRIPT_DIR/validate-ci-tiering.sh"
 # Its merge-queue half: plugins/workflow/scripts/ci-full-run.sh, the full run the
 # ship merge step requires on the merge head.
 run_stage "CI full run for the merge head" bash "$SCRIPT_DIR/validate-ci-full-run.sh"

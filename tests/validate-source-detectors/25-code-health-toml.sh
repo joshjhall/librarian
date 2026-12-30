@@ -1,0 +1,123 @@
+# shellcheck shell=bash
+# check-code-health: `stdout_is_output` in librarian.toml (#1388)
+#
+# review-audit installs without the workflow plugin, so check-code-health has its own
+# small reader for this one key, in each runtime. The cases below give the same files to
+# both and to the real loader: a file that they read differently is a bug in one of them.
+#
+# Sourced, not executed. SK_HEALTH, REAL_BASH, REPO_ROOT and HAVE_PY come from the entry
+# point; stdout_sandbox and STDOUT_LIST from 20-code-health.sh.
+
+# health_toml IMPL — run the scan in $dir. Sets RC, ERR and PRINTS, the files whose print
+# is reported. Callers set $dir from another name: stdout_sandbox has its own `dir`.
+health_toml() {
+    local force=0 out
+    [ "$1" = py ] || force=1
+    RC=0
+    out="$(cd "$dir" && command env PATTERNS_FORCE_BASH="$force" "$REAL_BASH" "$SK_HEALTH/patterns.sh" \
+        "$STDOUT_LIST" 2>"$dir/err")" || RC=$?
+    ERR="$(command cat "$dir/err")"
+    PRINTS="$(command printf '%s\n' "$out" | command awk -F '\t' '$4 ~ /print/ { sub(".*/", "", $1); printf "%s ", $1 }')"
+}
+
+# toml_case LABEL BODY WANT — WANT is the files still reported, or `refused`.
+toml_case() {
+    local label="$1" want="$3" impl loader=0 impls=sh items reported=""
+    [ "$HAVE_PY" -ne 1 ] || impls="sh py"
+    command printf 'schema_version = 1\n%b' "$2" >"$dir/librarian.toml"
+    items="$(cd "$dir" && command env CLAUDE_CONFIG_DIR="$dir/config" PATTERNS_FORCE_BASH=1 "$REAL_BASH" \
+        "$REPO_ROOT/plugins/workflow/scripts/librarian-config.sh" get pre_review.stdout_is_output 2>/dev/null)" || loader=$?
+    for impl in $impls; do
+        health_toml "$impl"
+        if [ "$want" = refused ]; then
+            assert_equals "1:" "$RC:$PRINTS" "$label ($impl): exit 1 and no rows"
+            assert_contains "$ERR" "$dir/librarian.toml: " "$label ($impl): names the file"
+        else
+            assert_equals "0:$want" "$RC:$PRINTS" "$label ($impl)"
+        fi
+    done
+    if [ "$want" = refused ]; then
+        assert_equals "4" "$loader" "$label: the loader refuses it too"
+        return 0
+    fi
+    [ "$loader" -ne 4 ] || return 0 # a key of a newer librarian, which it refuses
+    case "$items" in *cli.py*) ;; *) reported="cli.py " ;; esac
+    case "$items" in *other.py*) ;; *) reported="${reported}other.py " ;; esac
+    assert_equals "$want" "$reported" "$label: the loader gives the same list"
+}
+
+test_health_toml_values() {
+    local dir sb RC ERR PRINTS
+    stdout_sandbox sb
+    dir="$sb"
+    toml_case "one pattern" '[pre_review]\nstdout_is_output = ["src/cli.py"]\n' "other.py "
+    assert_equals "" "$ERR" "without a notice"
+    toml_case "over several lines" "[pre_review]\nstdout_is_output = [ # a ] \"\n  'src/cli.py'\n  , # b\n\n  \"src/other.py\",\n]  # c" ""
+    toml_case "an empty list" '[pre_review]\nstdout_is_output = []\n' "cli.py other.py "
+    toml_case "the key unset" '[pre_review]\ntest_patterns = ["src/*"]\n[golem]\nlevel = 2\n' "cli.py other.py "
+    toml_case "the same name in another table" '[later]\nstdout_is_output = ["src/*"]\n' "cli.py other.py "
+}
+
+# A newer librarian may have keys that this version does not know.
+test_health_toml_ignores_other_keys() {
+    local dir sb RC ERR PRINTS
+    stdout_sandbox sb
+    dir="$sb"
+    toml_case "unknown keys" '[later]\na = true\nb = 1.5\nc = 2027-01-01\nd = "x"\ne = ["y",\n"z"]\n[pre_review]\nnew = false\nstdout_is_output = ["src/cli.py"]\n' "other.py "
+}
+
+test_health_toml_refusals() {
+    local dir sb RC ERR PRINTS
+    stdout_sandbox sb "stdout_is_output:" "  - src/*.py"
+    dir="$sb"
+    toml_case "not an array" '[pre_review]\nstdout_is_output = "src/cli.py"\n' refused
+    toml_case "a number in the array" '[pre_review]\nstdout_is_output = [1]\n' refused
+    toml_case "an empty item" '[pre_review]\nstdout_is_output = ["src/cli.py", ""]\n' refused
+    toml_case "a tab in an item" '[pre_review]\nstdout_is_output = ["src/\tcli.py"]\n' refused
+    toml_case "an array that is not closed" '[pre_review]\nstdout_is_output = ["src/cli.py",\n' refused
+    toml_case "a missing comma" '[pre_review]\nstdout_is_output = ["a" "b"]\n' refused
+    toml_case "the key twice" '[pre_review]\nstdout_is_output = ["a"]\nstdout_is_output = ["b"]\n' refused
+    toml_case "the table twice" '[pre_review]\n[golem]\n[pre_review]\n' refused
+    toml_case "not a table" 'pre_review = 3\n' refused
+    toml_case "not TOML" 'garbage\n' refused
+    command rm "$dir/librarian.toml"
+    command mkdir "$dir/librarian.toml"
+    health_toml sh
+    assert_exit 1 "$RC" "a directory in its place"
+    : >"$STDOUT_LIST"
+    health_toml sh
+    assert_equals "0:" "$RC:$ERR" "an empty list has nothing to scan"
+}
+
+# Valid TOML that only a real parser reads: the fallback refuses it, never skips it.
+test_health_toml_outside_the_subset() {
+    local dir sb RC ERR PRINTS body
+    stdout_sandbox sb
+    dir="$sb"
+    for body in 'pre_review.stdout_is_output = ["src/cli.py"]' 'pre_review = { stdout_is_output = ["src/cli.py"] }' \
+        '["pre_review"]\nstdout_is_output = ["src/cli.py"]' '[pre_review]\n"stdout_is_output" = ["src/cli.py"]' \
+        '[pre_review]\nstdout_is_output = ["src/c\\u006ci.py"]'; do
+        command printf 'schema_version = 1\n%b\n' "$body" >"$dir/librarian.toml"
+        health_toml sh
+        assert_equals "1:" "$RC:$PRINTS" "bash refuses: $body"
+        [ "$HAVE_PY" -eq 1 ] || continue
+        health_toml py
+        assert_equals "0:other.py " "$RC:$PRINTS" "python reads: $body"
+    done
+}
+
+test_health_toml_wins_over_yaml() {
+    local dir sb RC ERR PRINTS impl impls=sh
+    [ "$HAVE_PY" -ne 1 ] || impls="sh py"
+    stdout_sandbox sb "stdout_is_output:" "  - src/other.py"
+    dir="$sb"
+    for impl in $impls; do
+        command printf 'schema_version = 1\n[pre_review]\nstdout_is_output = ["src/cli.py"]\n' >"$dir/librarian.toml"
+        health_toml "$impl"
+        assert_equals "0:other.py " "$RC:$PRINTS" "librarian.toml replaces the YAML's list ($impl)"
+        assert_contains "$ERR" ".claude/pre-review.yml is deprecated; move its settings to the [pre_review] table of librarian.toml" "with the notice ($impl)"
+        command printf 'schema_version = 1\n' >"$dir/librarian.toml"
+        health_toml "$impl"
+        assert_equals "0:cli.py " "$RC:$PRINTS" "the YAML's counts when the key is unset ($impl)"
+    done
+}

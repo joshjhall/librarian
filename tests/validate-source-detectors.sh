@@ -92,7 +92,8 @@ source "$SCRIPT_DIR/lib/source-detectors-sandbox.sh"
 source_fragments "$SCRIPT_DIR/validate-source-detectors" \
     10-security.sh \
     12-security-token-boundary.sh \
-    20-code-health.sh
+    20-code-health.sh \
+    25-code-health-toml.sh
 
 # --- Run all tests ----------------------------------------------------------
 # Dispatch order is deliberate and is NOT definition order — preserved exactly
@@ -116,6 +117,11 @@ run_fragment_test test_health_dispatch_order_and_shape "check-code-health: bash 
 run_fragment_test test_health_stdout_git_failure_fails_closed "check-code-health: a hanging git fails CLOSED and leaks nothing (#686)"
 run_fragment_test test_health_stdout_is_output "check-code-health: stdout_is_output exempts prints only, keeps breakpoints (#686/#680 AC3)"
 run_fragment_test test_health_stdout_repo_cleaned_up "check-code-health: the stdout match-repo is not leaked (#686)"
+run_fragment_test test_health_toml_values "check-code-health: stdout_is_output in librarian.toml, as the loader reads it (#1388)"
+run_fragment_test test_health_toml_ignores_other_keys "check-code-health: keys from a newer librarian do no harm (#1388)"
+run_fragment_test test_health_toml_refusals "check-code-health: an unusable librarian.toml stops the scan (#1388)"
+run_fragment_test test_health_toml_outside_the_subset "check-code-health: the fallback refuses TOML it cannot parse (#1388)"
+run_fragment_test test_health_toml_wins_over_yaml "check-code-health: librarian.toml wins over pre-review.yml (#1388)"
 run_fragment_test test_health_bash_refusals 'check-code-health: the three bash $(—) cells stay silent, with the tech-debt-marker control (#842)'
 
 generate_report

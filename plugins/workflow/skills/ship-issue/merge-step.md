@@ -9,7 +9,7 @@ post-merge label/comment cleanup (steps a and b) stays there.
 
 ## Full run first (tiered CI, #1329)
 
-A repo carrying `.claude/ci-tiering.yml` runs a **narrowed** CI selection on
+A repo with CI-tiering settings (`ci-tiering.sh`) runs a **narrowed** CI selection on
 each PR push and proves the PR with the **full** matrix once, here, before it
 merges. Its required gate is red until the merge head has a passed full run,
 so a narrowed-only head cannot merge, by a golem or a human. Before **every**
@@ -20,7 +20,7 @@ merge or `arm` below, on the exact head you will merge:
 ```
 
 Run `git fetch origin` first. The script reads `full_run_workflow` from the
-base's file itself (`ci.yml` when the file does not set it), never from the PR's
+base's settings itself (`ci.yml` when they do not set it), never from the PR's
 copy, which could name a workflow that always passes (#1618). It works on the
 head's own **`pull_request`** run, the only one the required check reads (a
 dispatched run's gate is ignored, #1456). It reuses that run if it passed, joins

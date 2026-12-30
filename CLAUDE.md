@@ -132,7 +132,7 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   because it is **silent**: the pattern stops matching, the scanner emits zero
   rows, and the scan still exits 0, so macOS sees a clean report of nothing.
   Prefer a pure-bash parse over `sed` for simple formats (`read_yaml_list` in
-  `plugins/workflow/skills/ship-issue/pre-review-gates.sh` is the worked example); mark a deliberate
+  `plugins/workflow/skills/ship-issue/pre-review-policy.sh` is the worked example); mark a deliberate
   exception `# lint-allow-gnu-regex: <reason>`.
   (4) No **GNU-only `env --unset=VAR`** (#932): BSD `env` has no long options at
   all — it reads `--unset=VAR` as `-u` with the operand `nset=VAR` and dies
@@ -245,7 +245,9 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
 
 - **Scanner exclusions ARE project-configurable — via `.claude/pre-review.yml`,
   and only after the scanner is right** (#894). `ship-issue`'s pre-review
-  pre-scan merges that file over its bundled `test-skip-patterns.default`. It
+  pre-scan merges that file over its bundled `test-skip-patterns.default`. The
+  `[pre_review]` table of `librarian.toml` replaces the file (#1388), but this repo
+  keeps the YAML until the plugin release that reads the table is installed. It
   reads three sibling keys that are **distinct claims** — `test_skip_patterns`
   ("this file needs no test of its own"), `test_patterns` ("this file IS a
   test"), and `stdout_is_output` ("these writes are the program's output") —

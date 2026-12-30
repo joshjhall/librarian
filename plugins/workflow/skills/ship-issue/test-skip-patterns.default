@@ -2,10 +2,11 @@
 # Uses gitignore syntax: globs, ** recursion, ! negation
 # Lines are evaluated in order — later rules override earlier ones
 #
-# Project overrides: .claude/pre-review.yml → test_skip_patterns section
+# Project overrides: test_skip_patterns in the [pre_review] table of librarian.toml
+# (or in the deprecated .claude/pre-review.yml)
 # Override patterns are appended after these defaults (so they win)
 #
-# Three sibling keys live in that same .claude/pre-review.yml. They are
+# Three sibling keys live in that same table. They are
 # DISTINCT claims — pick by what is actually true of the file, since each
 # suppresses a different thing:
 #
@@ -19,9 +20,8 @@
 #
 # Example:
 #
-#   stdout_is_output:
-#     - "scripts/*.py"
-#     - "src/cli/**"
+#   [pre_review]
+#   stdout_is_output = ["scripts/*.py", "src/cli/**"]
 
 # --- Static assets and media ---
 *.gitkeep

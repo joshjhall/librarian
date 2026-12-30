@@ -112,15 +112,16 @@ slow CI run never blocks indefinitely):
   had passed. The file's `allow_unverified_required: true` makes the same choice,
   but only for the file's own names.
 
-  **Tiered CI (#1329).** A repo narrows its PR runs when
-  `.claude/ci-tiering.yml` is on `origin/{base}`: run `git fetch origin`, then
-  `git show refs/remotes/origin/{base}:.claude/ci-tiering.yml` (the full name, so
-  no tag or local branch can shadow it). Its aggregate gate (the
-  file's `merge_gate_check`, e.g. `Merge gate`) is **red on every narrowed run
+  **Tiered CI (#1329).** A repo narrows its PR runs when its base branch has
+  CI-tiering settings: run `git fetch origin`, then
+  `<skill-base-dir>/../../scripts/ci-tiering.sh --ref origin/{base}`. No output
+  means it does not; a non-zero exit is unknown, so report it. Its aggregate gate
+  (the first `merge_gate_check:` line, e.g. `Merge gate`, without any quotes around
+  the value) is **red on every narrowed run
   by design**: only a full run may satisfy the required check. On every
   review-cycle wait, add `--ignore-check "{merge_gate_check}"` so that red is
   not read as a failure. Never take the name from the head or the checkout: a
-  PR could name its own failing check (#1618). If only they have the file,
+  PR could name its own failing check (#1618). If only they have the settings,
   ignore nothing, and a red gate is a dead-end for a human. Every other check
   still counts, and names match exactly. Never ignore a check for any other
   reason: the excuse exists for this one designed red. The full run is the

@@ -71,8 +71,6 @@ test_outside_the_subset() {
     outside "hex integer" "$REPO" '[golem]\nlevel = 0x2\n' "2" golem.level
     outside "signed integer" "$REPO" '[golem]\nlevel = +2\n' "2" golem.level
     outside "CRLF" "$REPO" '[golem]\r\nlevel = 2\r\n' "2" golem.level
-    command rm "$REPO"
-    outside "multi-line array" "$SYS" '[worktree]\nlocal_files = [\n  "a",\n]\n' "a" worktree.local_files
 }
 
 # The route base macOS takes: nothing forced, and a python3 too old to use.

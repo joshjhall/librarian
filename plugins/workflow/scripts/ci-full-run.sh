@@ -15,10 +15,12 @@
 #                  [--rerun-wait S] [--retry-wait S]
 #
 #   --base      the PR's base ref, e.g. origin/main. The workflow is then
-#               full_run_workflow in the base's .claude/ci-tiering.yml, or ci.yml
-#               when that file does not set it. The PR's own copy is never read:
+#               full_run_workflow in the base's CI-tiering settings, or ci.yml
+#               when they do not set it. They are the [ci_tiering] table of
+#               librarian.toml, or the deprecated .claude/ci-tiering.yml
+#               (ci-tiering.sh). The PR's own copy is never read:
 #               it could name a workflow that always passes (#1618). A base
-#               without the file is exit 3: the PR adds it, so a human must
+#               without them is exit 3: the PR adds them, so a human must
 #               confirm the workflow and it is passed with --workflow.
 #   --workflow  name the workflow file instead. One of the two is required: a
 #               silent ci.yml could report a pass of some other workflow than
@@ -27,7 +29,7 @@
 # AN AUTOMATIC RETRY OF A JOB THAT NEVER GOT A RUNNER (#1440). A repo may re-run a
 # failed run by itself when its only red is one job that never got a runner. That
 # is a new attempt of the same run, so a fail reported before it registers is
-# reported too early. The repo declares it in the base's .claude/ci-tiering.yml:
+# reported too early. The repo declares it in the base's CI-tiering settings:
 #   auto_retry_job           the job's display name
 #   auto_retry_max_attempts  the retry fires while fewer than this many of the run's
 #                            attempts, the failed one included, lost the job that
@@ -93,8 +95,8 @@
 #   1  the full run failed       -> ci-monitor-protocol.md triage, lock released
 #   2  usage error
 #   3  gh failed or answered nonsense, the re-run never registered, or --base is
-#      not in this clone or has no .claude/ci-tiering.yml. Fail loud, NEVER read
-#      as a pass.
+#      not in this clone or has no CI-tiering settings, or a librarian.toml is
+#      unusable. Fail loud, NEVER read as a pass.
 #   4  head moved                -> re-run ci-wait.sh --expect-head on the new head
 #   5  the PR conflicts with its base -> rebase, push, ci-wait.sh on the new head
 #   6  no pull_request run registered on the head within --rerun-wait -> re-invoke
@@ -106,7 +108,7 @@
 # Redirect to a file, or read result=, which every verdict prints (#1626).
 #
 # Env: LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT, the seconds one gh call may take
-# (default 60).
+# (default 60), or ci_wait.full_run_poll_timeout in librarian.toml.
 #
 # Runtime: bash-3.2 clean, no GNU-only flags. `gh`, `date` and `sleep` are
 # called by name so a test can stub them on PATH.
@@ -120,6 +122,8 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # For yaml_scalar, the parser ci-wait.sh reads its own config with.
 # shellcheck source=./ci-wait-platform.sh
 . "$SCRIPT_DIR/ci-wait-platform.sh"
+# shellcheck source=./librarian-config-env.sh
+. "$SCRIPT_DIR/librarian-config-env.sh" || exit 3
 
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT:-60}"
 USAGE="Usage: ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE) [--repo OWNER/NAME]
@@ -206,38 +210,26 @@ case "$base" in
     -*) die_usage "--base must be a base ref, got '$base'" ;;
 esac
 
-# full_ref <ref> — origin/x as refs/remotes/origin/x. Git tries tags and local
-# branches before remote-tracking refs, so either one named origin/main would
-# otherwise be read as the base.
-full_ref() {
-    case "$1" in
-        origin/*) command printf 'refs/remotes/%s\n' "$1" ;;
-        *) command printf '%s\n' "$1" ;;
-    esac
-}
-
-# base_config — print the base's .claude/ci-tiering.yml. Only the base's: the
-# head and a golem's checkout of it are the PR author's, who could name a
-# trivially green workflow. ls-tree tells a tree without the file from a ref this
-# clone cannot read. Both are exit 3: guessing ci.yml for a base without the file
+# base_config — print the base's CI-tiering settings. Only the base's: the head and a
+# golem's checkout of it are the PR author's, who could name a trivially green
+# workflow. Every failure is exit 3, a base without settings too: guessing ci.yml
 # could pass on another workflow than the one the PR is configuring.
 base_config() {
-    local entry ref
-    ref="$(full_ref "$base")"
-    entry="$(command git ls-tree --full-tree "$ref" .claude/ci-tiering.yml 2>/dev/null)" ||
-        die_gh "cannot read $base in this clone, so cannot tell which workflow is the full run — git fetch it and re-run"
-    [ -n "$entry" ] ||
-        die_gh "$base has no .claude/ci-tiering.yml, so nothing trusted names the full run — have a human confirm the workflow, then pass it with --workflow instead of --base"
-    command git show "$ref:.claude/ci-tiering.yml" ||
-        die_gh "cannot read .claude/ci-tiering.yml at $base"
+    local settings
+    settings="$("${BASH:-bash}" "$SCRIPT_DIR/ci-tiering.sh" --ref "$base")" ||
+        die_gh "cannot tell which workflow is the full run"
+    [ -n "$settings" ] ||
+        die_gh "$base has no CI-tiering settings, so nothing trusted names the full run — have a human confirm the workflow, then pass it with --workflow instead of --base"
+    command printf '%s\n' "$settings"
 }
+SETTINGS="the base's CI-tiering settings ([ci_tiering] in librarian.toml, or .claude/ci-tiering.yml)"
 # config_value <key> — set VALUE to the key's value in $config; false when the key
 # is absent. An empty value is a mistake, not a default. Sets a global because a
 # die_usage inside $( ) would only leave the subshell.
 config_value() {
     local key="$1" line
     if VALUE="$(yaml_scalar "$key" /dev/stdin <<<"$config")"; then
-        [ -n "$VALUE" ] || die_usage ".claude/ci-tiering.yml: $key is empty"
+        [ -n "$VALUE" ] || die_usage "$SETTINGS: $key is empty"
         return 0
     fi
     # yaml_scalar reads only a column-0 `key:`. An indented, quoted, ` :`-spaced
@@ -246,7 +238,7 @@ config_value() {
         line="${line%%[[:space:]]#*}"
         case "$line" in
             '#'*) ;;
-            *"$key"*) die_usage ".claude/ci-tiering.yml: write $key as a plain '$key: VALUE' line, got '$line'" ;;
+            *"$key"*) die_usage "$SETTINGS: write $key as a plain '$key: VALUE' line, got '$line'" ;;
         esac
     done <<<"$config"
     return 1
@@ -258,13 +250,13 @@ if [ -n "$base" ]; then
     if config_value auto_retry_job; then
         retry_job="$VALUE"
         config_value auto_retry_max_attempts && is_nonneg_int "$VALUE" ||
-            die_usage ".claude/ci-tiering.yml: auto_retry_job needs auto_retry_max_attempts, a whole number"
+            die_usage "$SETTINGS: auto_retry_job needs auto_retry_max_attempts, a whole number"
         retry_max="$VALUE"
         config_value merge_gate_check ||
-            die_usage ".claude/ci-tiering.yml: auto_retry_job needs merge_gate_check, the one other job that may be red"
+            die_usage "$SETTINGS: auto_retry_job needs merge_gate_check, the one other job that may be red"
         gate_job="$VALUE"
     elif config_value auto_retry_max_attempts; then
-        die_usage ".claude/ci-tiering.yml: auto_retry_max_attempts needs auto_retry_job"
+        die_usage "$SETTINGS: auto_retry_max_attempts needs auto_retry_job"
     fi
 fi
 workflow="${workflow:-ci.yml}"

@@ -39,9 +39,12 @@ SCHEMA_VERSION = 1
 FILE_NAME = "librarian.toml"
 TRUST_KEY = "repo.trusted_roots"
 REGISTRY = Path(__file__).resolve().parent / "librarian-config.keys.tsv"
-USAGE = """Usage: librarian-config <get KEY|list|env>
+REPO_FILE_FLAG = "--repo-file"
+USAGE = """Usage: librarian-config <get KEY|list> [--repo-file PATH]
+       librarian-config env
   get KEY   print the key's value (a list prints one item per line)
   list      print key<TAB>value<TAB>source for every key
+            --repo-file reads PATH as the repo's file, whoever owns it
   env       print variable<TAB>value for every key that a file sets and the
             environment does not (librarian-config-env.sh exports them)"""
 
@@ -58,7 +61,7 @@ class UsageError(Exception):
 
 @dataclass(frozen=True)
 class Key:
-    """One row of the registry."""
+    """One row of the registry. An ``env`` of ``-`` means no variable."""
 
     name: str
     type: str
@@ -313,13 +316,25 @@ def check_owner(root: Path, trusted: list[str]) -> None:
 
 
 def load_layers(
-    env: Mapping[str, str], cwd: Path, registry: Mapping[str, Key]
+    env: Mapping[str, str],
+    cwd: Path,
+    registry: Mapping[str, Key],
+    repo_file: Path | None = None,
 ) -> list[tuple[str, dict[str, Value]]]:
-    """Both file layers, highest precedence first."""
+    """Both file layers, highest precedence first.
+
+    ``repo_file`` stands in for the checkout's file. The caller vouches for it, so
+    its owner is not checked, and a missing one is an error.
+    """
     system_path = system_file(env)
     system = read_layer(system_path, "system", registry)
     trusted = trusted_roots(registry, env, system)
     repo: dict[str, Value] = {}
+    if repo_file is not None:
+        if not exists(repo_file):
+            raise ConfigError(f"{repo_file}: does not exist")
+        repo = read_layer(repo_file, "repo", registry)
+        return [("repo", repo), ("system", system)]
     root = find_repo_root(cwd)
     if root is not None:
         hidden = root / f".{FILE_NAME}"
@@ -339,7 +354,7 @@ def resolve(
 
     A ``both:min`` key takes the smaller of the two files' values instead (#1782).
     """
-    raw = env.get(key.env)
+    raw = None if key.env == "-" else env.get(key.env)
     if raw:  # an empty variable is unset, as in config.sh's `:=`
         return from_text(raw, key, f"environment: {key.env}"), "env"
     found = [(values[key.name], name) for name, values in layers if key.name in values]
@@ -393,7 +408,7 @@ def env_rows(
     rows = []
     for key in registry.values():
         # The trust list is the loader's own; exported, it would outrank the file.
-        if key.name == TRUST_KEY or env.get(key.env):
+        if key.env == "-" or key.name == TRUST_KEY or env.get(key.env):
             continue
         value, source = resolve(key, env, layers)
         if value is not None and source in ("repo", "system"):
@@ -404,8 +419,14 @@ def env_rows(
 def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> tuple[int, str]:
     """Return the exit code and stdout for one command line."""
     registry = load_registry()
+    repo_file = None
+    if len(argv) > 2 and argv[-2] == REPO_FILE_FLAG and argv[0] in ("get", "list"):
+        if not argv[-1]:
+            raise UsageError(f"{REPO_FILE_FLAG} is empty")
+        repo_file = Path(argv[-1])
+        argv = argv[:-2]
     if argv == ["list"]:
-        layers = load_layers(env, cwd, registry)
+        layers = load_layers(env, cwd, registry, repo_file)
         rows = []
         for key in registry.values():
             value, source = resolve(key, env, layers)
@@ -417,7 +438,8 @@ def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> tuple[int, str]:
         raise UsageError("expected `get KEY`, `list` or `env`")
     if argv[1] not in registry:
         raise UsageError(f"no such key: {printable(argv[1])}")
-    value, _ = resolve(registry[argv[1]], env, load_layers(env, cwd, registry))
+    layers = load_layers(env, cwd, registry, repo_file)
+    value, _ = resolve(registry[argv[1]], env, layers)
     if value is None:
         return 3, ""
     items = [value] if isinstance(value, str) else value
