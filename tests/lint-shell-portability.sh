@@ -763,6 +763,8 @@ readarray -t readarray_hit <f
 declare -n nameref_hit=x
 lower_hit="${x,,}"
 upper_hit="${x^^}"
+first_low="${x,}"
+first_up="${x^}"
 case $x in a) : ;;& b) : ;; esac  # fallthru_hit_marker
 # this comment mentions declare -A but is prose: commentprose_ok
 okset=" "; case " $okset " in *" 1 "*) : ;; esac
@@ -779,6 +781,8 @@ EOF
     assert_contains "$CUR_VIOLATIONS" "nameref_hit" "declare -n nameref is flagged"
     assert_contains "$CUR_VIOLATIONS" "lower_hit" 'lowercase ${v,,} is flagged'
     assert_contains "$CUR_VIOLATIONS" "upper_hit" 'uppercase ${v^^} is flagged'
+    assert_contains "$CUR_VIOLATIONS" "first_low" 'single-character ${v,} is flagged'
+    assert_contains "$CUR_VIOLATIONS" "first_up" 'single-character ${v^} is flagged'
     assert_contains "$CUR_VIOLATIONS" ";;&" ';;& fallthrough is flagged'
     # Portable lines must NOT surface.
     assert_not_contains "$CUR_VIOLATIONS" "commentprose_ok" "A prose comment mentioning a construct is NOT flagged"
@@ -1217,7 +1221,7 @@ if printf '%s\n' "$hay" | command grep -c "$n"; then ok_notquiet=1; fi
 if git worktree list | command grep -qx "w"; then ok_marked=1; fi  # lint-allow-pipe-grep-q: upstream failure must propagate
 if git worktree list | command grep -qx "w"; then bareMarker_hit=1; fi  # lint-allow-pipe-grep-q:
 ok_orlist=1 ||
-    command grep -qx "$n" <<<"$hay"
+    command grep -qx "$n" <<<"$orlist_hay"
 printf '%s' "$hay" | command grep -q "lint-allow-pipe-grep-q: fake" && strBypass_hit=1
 # a prose comment naming printf | grep -q is commentpipeq_ok
 EOF
@@ -1230,6 +1234,8 @@ EOF
     command printf '%s\n' \
         "if git worktree list | command grep -qx \"w\"; then wsMarker_hit=1; fi  # lint-allow-pipe-grep-q:   " \
         >>"$tmp/pipeq.sh"
+    # Whitespace after the pipe, by printf for the same reason.
+    command printf '%s\n' "command cat f |   " '    grep -q "$trailing_ws_hit"' >>"$tmp/pipeq.sh"
 
     scan_file_pipe_grep_q "$tmp/pipeq.sh"
 
@@ -1256,6 +1262,8 @@ EOF
         'an INDENTED comment between the pipe and its grep does NOT break the continuation'
     assert_contains "$CUR_PIPEQ_VIOLATIONS" "line 18: " \
         'a column-0 comment between the pipe and its grep does NOT break the continuation'
+    assert_contains "$CUR_PIPEQ_VIOLATIONS" "trailing_ws_hit" \
+        'whitespace after the pipe does NOT break the continuation'
     # Allowed forms must NOT surface.
     assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_herestring" 'the here-string rewrite is NOT flagged'
     assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_directfile" 'grep reading a file directly is NOT flagged'
@@ -1263,7 +1271,8 @@ EOF
     assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_marked" 'a reasoned lint-allow-pipe-grep-q line is NOT flagged'
     # `||` is a control operator, not a pipe: it must not arm the continuation,
     # or every `x ||`-continued line followed by a grep would false-positive.
-    assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "ok_orlist" '`||` does NOT arm the continuation state'
+    # The token is on the grep line, which is the line a false positive reports.
+    assert_not_contains "$CUR_PIPEQ_VIOLATIONS" "orlist_hay" '`||` does NOT arm the continuation state'
     # The reason is enforced, not just documented: a marker with an empty tail
     # must NOT buy an exemption, or the escape hatch becomes a silent one.
     assert_contains "$CUR_PIPEQ_VIOLATIONS" "bareMarker_hit" 'a REASONLESS lint-allow-pipe-grep-q marker does NOT exempt'
