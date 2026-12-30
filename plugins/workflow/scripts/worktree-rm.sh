@@ -476,6 +476,14 @@ EOF
     return 0
 }
 
+# branch_held_elsewhere <branch> — 0 when a ref other than this branch holds its
+# commits, so deleting it loses nothing (#1388).
+branch_held_elsewhere() {
+    command git for-each-ref --format='%(refname)' --contains "refs/heads/$1" \
+        refs/heads refs/remotes refs/tags 2>/dev/null |
+        command grep -vxF "refs/heads/$1" >/dev/null
+}
+
 # worktree_holding_branch <porcelain> <branch> — echo the path of the worktree
 # that has <branch> checked out, or nothing. The reverse lookup of
 # resolve_worktree_branch, parsed the same way.
@@ -969,9 +977,7 @@ if [ -n "$br" ] && [ -n "$(command git branch --list "$br")" ]; then
             # A base that names this very branch, or its commit, contains it trivially,
             # and a repo's librarian.toml can set the base (#1388). Merged has to mean
             # that another ref still holds the commits.
-            if command git for-each-ref --format='%(refname)' --contains "$br_sha" \
-                refs/heads refs/remotes refs/tags 2>/dev/null |
-                command grep -vxF "refs/heads/$br" >/dev/null; then
+            if branch_held_elsewhere "$br"; then
                 br_delete=1
             else
                 command echo "worktree-rm: kept branch $br — no other branch or tag holds its commits, so $GOLEM_BASE_REF does not show that it is merged." >&2
@@ -981,6 +987,16 @@ if [ -n "$br" ] && [ -n "$(command git branch --list "$br")" ]; then
             command echo "  The worktree is gone, but the branch still holds those commits." >&2
             command echo "  Inspect with: git log $GOLEM_BASE_REF..$br" >&2
         fi
+    elif [ "$GOLEM_BRANCH_PREFIX" != "feature/issue-" ] &&
+        [ "$br" != "$(resolve_worktree_branch "$wt_list" "$wt_reg")" ] &&
+        ! branch_held_elsewhere "$br"; then
+        # A repo's librarian.toml can set the prefix (#1388), so `<prefix>N` may name a
+        # branch these scripts never made. Issue N's worktree having it checked out is
+        # the proof. Without that, delete it only if nothing is lost. The default
+        # prefix is not checked: a re-run still deletes what an earlier one left.
+        br_delete=0
+        command echo "worktree-rm: kept branch $br — issue $N's worktree did not have it checked out, and no other branch or tag holds its commits." >&2
+        command echo "  Delete it by hand once you have checked it: git branch -D $br" >&2
     fi
     if [ "$br_delete" -eq 1 ]; then
         command git branch -D "$br"

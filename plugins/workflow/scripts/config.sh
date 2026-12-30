@@ -228,7 +228,11 @@
 # Before the defaults: they are exported, so a file read after them would look
 # overridden by the environment.
 # shellcheck source=./librarian-config-env.sh
-. "${BASH_SOURCE[0]%/*}/librarian-config-env.sh" || return 4
+case "${BASH_SOURCE[0]}" in
+    */*) . "${BASH_SOURCE[0]%/*}/librarian-config-env.sh" || return 4 ;;
+    # Sourced by its bare name, from its own directory.
+    *) . ./librarian-config-env.sh || return 4 ;;
+esac
 
 # Use full paths / the `command` builtin for coreutils throughout these scripts:
 # aliases or shell functions can change output format and break parsing.

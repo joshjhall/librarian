@@ -86,13 +86,16 @@ test_defaults_match_config_sh() {
 }
 
 test_every_default_has_a_key() {
-    local names var key env default readers
+    local names var key env default readers file vars
     names="$(rows | command cut -d '|' -f 4)"
-    for var in $(command sed -nE 's/^[[:space:]]*(\*\) )?: "\$\{([A-Z_]+):=.*/\2/p' \
-        "$SCRIPTS/config.sh" "$SCRIPTS/context-budget.sh" "$SCRIPTS/../hooks/golem-notify.sh"); do
-        assert_contains "$names
+    for file in "$SCRIPTS/config.sh" "$SCRIPTS/context-budget.sh" "$SCRIPTS/../hooks/golem-notify.sh"; do
+        vars="$(command sed -nE 's/^[[:space:]]*(\*\) )?: "\$\{([A-Z_]+):=.*/\2/p' "$file")"
+        assert_not_empty "$vars" "defaults were found in ${file##*/}"
+        for var in $vars; do
+            assert_contains "$names
 " "$var
 " "$var has a registry row"
+        done
     done
     # A default that config.sh does not hold stands in the script that reads it, as
     # `${VAR:-default}`, or as `"VAR" default` for threshold-check.sh.

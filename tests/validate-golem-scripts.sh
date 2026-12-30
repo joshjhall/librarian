@@ -459,6 +459,7 @@ run_fragment_test test_config_golem_join_status_dir_single_source "config.sh: go
 run_fragment_test test_worktree_rm_non_integer_exits_2 "worktree-rm: an argument that is neither a number nor a name exits 2 (#1005)"
 run_fragment_test test_worktree_rm_absent_is_noop "worktree-rm: absent issue is a clean no-op (exit 0)"
 run_fragment_test test_worktree_rm_round_trip "worktree-rm: round-trip removes worktree + branch"
+run_fragment_test test_worktree_rm_repo_prefix_cannot_pick_another_branch "worktree-rm: a repo prefix cannot pick a branch the tooling never made (#1388)"
 run_fragment_test test_worktree_rm_kills_session_despite_has_session_false "worktree-rm: kills the golem session unconditionally despite a racy has-session false (#486)"
 run_fragment_test test_worktree_rm_scoped_kill_ignores_a_foreign_looking_path "worktree-rm: the repo-scoped session is killed whatever its path reads (#486, #1357)"
 run_fragment_test test_worktree_rm_unreadable_legacy_is_refused "worktree-rm: a legacy golem-N with an unreadable owner is refused, loudly (#1357)"

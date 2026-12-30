@@ -223,6 +223,20 @@ test_no_file_starts_no_loader() {
     assert_equals "" "$OUT" "and nothing runs on the defaults"
 }
 
+# `. config.sh` from its own directory has no slash in its path.
+test_config_sh_by_its_bare_name() {
+    local out rc=0
+    fresh
+    # shellcheck disable=SC2016
+    local body='. config.sh && echo "$GOLEM_WORKTREE_DIR"'
+    out="$(cd "$SCRIPTS" && command env -i "PATH=$PATH" "HOME=$H" "$REAL_BASH" -c "$body" 2>&1)" || rc=$?
+    assert_exit 0 "$rc" "with no file"
+    assert_equals ".worktrees" "$out" "the default"
+    toml "$SYS" '[worktree]\ndir = "wt"\n'
+    out="$(cd "$SCRIPTS" && command env -i "PATH=$PATH" "HOME=$H" "$REAL_BASH" -c "$body" 2>&1)" || rc=$?
+    assert_equals "wt" "$out" "the file's value"
+}
+
 test_unreachable_file_is_not_absent() {
     if [ "$(command id -u)" = 0 ]; then
         skip_test "root can search every directory"

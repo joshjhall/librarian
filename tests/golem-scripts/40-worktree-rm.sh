@@ -1646,3 +1646,40 @@ EOF
         "never claims uncommitted changes for an unevaluable state"
     assert_true "[ -e '$sb/.worktrees/issue-95' ]" "nothing is removed"
 }
+
+# A repo's librarian.toml can set the branch prefix (#1388), so `<prefix>N` can name a
+# branch that worktree-new.sh never made. Its only copy of a commit must survive.
+test_worktree_rm_repo_prefix_cannot_pick_another_branch() {
+    local sb tip
+    new_sandbox sb
+    command printf 'schema_version = 1\n[branch]\nprefix = "release-"\n' >"$sb/librarian.toml"
+    sb_git "$sb" checkout -q -b release-2 2>/dev/null
+    sb_git "$sb" commit -q --allow-empty -m "unpushed work" 2>/dev/null
+    tip="$(sb_git "$sb" rev-parse refs/heads/release-2)"
+    sb_git "$sb" checkout -q - 2>/dev/null
+
+    # No worktree for the issue.
+    run_in "$sb" "$WT_RM" 2
+    assert_exit 0 "$RUN_RC" "no worktree: exits 0"
+    assert_contains "$RUN_OUT" "kept branch release-2" "no worktree: says it kept the branch"
+    assert_equals "$tip" "$(sb_git "$sb" rev-parse refs/heads/release-2 2>/dev/null)" "no worktree: the branch is kept"
+
+    # The issue's worktree is on a branch from before the prefix changed.
+    sb_git "$sb" worktree add -q -b feature/issue-2 .worktrees/issue-2 2>/dev/null
+    run_in "$sb" "$WT_RM" 2
+    assert_contains "$RUN_OUT" "removed worktree" "another branch: control: the worktree was there"
+    assert_equals "$tip" "$(sb_git "$sb" rev-parse refs/heads/release-2 2>/dev/null)" "another branch: the branch is kept"
+
+    # Held by another ref: nothing is lost.
+    sb_git "$sb" branch keeper release-2
+    run_in "$sb" "$WT_RM" 2
+    assert_contains "$RUN_OUT" "deleted branch release-2" "held elsewhere: the branch goes"
+
+    # The ordinary teardown under a repo's own prefix, with work that no other ref
+    # holds, as after a squash merge.
+    run_in "$sb" "$WT_NEW" 3
+    assert_exit 0 "$RUN_RC" "worktree-new uses the prefix"
+    sb_git "$sb/.worktrees/issue-3" commit -q --allow-empty -m "squash-merged work" 2>/dev/null
+    run_in "$sb" "$WT_RM" 3
+    assert_contains "$RUN_OUT" "deleted branch release-3" "the issue's own branch goes"
+}

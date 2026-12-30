@@ -105,6 +105,7 @@ run_fragment_test test_defaults_do_not_mask_the_files "config.sh's defaults do n
 run_fragment_test test_empty_list_is_not_the_default "an empty list is not the default"
 run_fragment_test test_every_file_location_is_found "each place a file can be is looked at"
 run_fragment_test test_no_file_starts_no_loader "no librarian.toml: nothing changes"
+run_fragment_test test_config_sh_by_its_bare_name "config.sh can be sourced by its bare name"
 run_fragment_test test_unreachable_file_is_not_absent "an unreachable file is not an absent one"
 run_fragment_test test_loaded_marker "a polled child does not load again"
 run_fragment_test test_polling_callers_set_the_marker "the polling callers mark their children"
