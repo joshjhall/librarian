@@ -175,6 +175,13 @@ esac
 # a SWITCH here, silently forking from HEAD at exit 0.
 command git worktree add "$wt" -b "$br" -- "$GOLEM_BASE_REF"
 
+# Record the commit this branch forked from (#1831). golem-mode-check.sh counts the
+# golem's own commits from here: with GOLEM_BASE_REF set to another unmerged branch
+# for this run only, a later count from the default base would include the parent's
+# commits. It lives in the worktree's own git dir, like golem-ready below.
+wt_git_dir="$(command git -C "$wt" rev-parse --absolute-git-dir)"
+command git -C "$wt" rev-parse --verify HEAD >"$wt_git_dir/golem-base"
+
 # Populate submodules the worktree's checkout references (e.g. a `containers`
 # submodule whose bin/fix-*.sh the root lefthook pre-commit hook calls). Plain
 # `git worktree add` never populates submodules, so in a consuming repo where a
@@ -618,7 +625,6 @@ fi
 # this marker exists, so one that failed, was killed or is still being set up is
 # never launched into. It lives in the worktree's own git dir, where it cannot be
 # committed and goes away with the worktree.
-wt_git_dir="$(command git -C "$wt" rev-parse --absolute-git-dir)"
 : >"$wt_git_dir/golem-ready"
 
 command echo ""

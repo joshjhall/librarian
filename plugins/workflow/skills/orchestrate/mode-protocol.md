@@ -199,11 +199,11 @@ documented check with no mechanism reads as *done* while checking nothing.
 
 `golem-mode-check.sh` is **phase-gated**: it flags a golem only when plan mode
 coexists with evidence the golem is past planning (its `next-issue` state file
-phase, corroborated by commits beyond base). Plan mode *during* planning is
-legal and is never touched — correcting a still-designing golem would skip the
-very gate the level exists to enforce. `--fix` sends the mode-cycle keystroke,
-**re-scrapes to confirm it landed**, and after `GOLEM_MODE_FIX_ATTEMPTS` (3)
-failed attempts escalates instead of looping.
+phase, or commits of its own). Correcting a still-designing golem would skip the
+very gate the level exists to enforce, so commits beside a `select`/`plan` phase
+print `UNCLEAR` and are never corrected: attach and check. `--fix` sends the
+mode-cycle keystroke, **re-scrapes to confirm it landed**, and after
+`GOLEM_MODE_FIX_ATTEMPTS` (3) failed attempts escalates instead of looping.
 
 **Do not assume a `send-keys` was delivered.** A send to a golem with a
 permission modal open is **silently swallowed** — the keys never reach the

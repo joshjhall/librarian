@@ -305,6 +305,119 @@ test_mode_drift_detected_without_state_file() {
     assert_contains "$RUN_OUT" "DRIFT" "the commit-count arm stands alone"
 }
 
+# _stacked_worktree <sandbox> — a parent branch one commit ahead of main, and
+# golem 7's worktree made on it by the REAL worktree-new.sh. run_mode_check then
+# runs with GOLEM_BASE_REF=main, as the watcher does in its own shell (#1831).
+_stacked_worktree() {
+    local sb="$1" g
+    g=(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false)
+    "${g[@]}" branch -f main HEAD >/dev/null 2>&1 || true
+    "${g[@]}" checkout -q -b parent
+    "${g[@]}" commit -q --allow-empty -m parent-work
+    RUN_RC=0
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" \
+            GOLEM_WORKTREE_DIR=.worktrees \
+            GOLEM_BASE_REF=parent \
+            GOLEM_WORKTREE_LOCAL_FILES="" \
+            GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
+            GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
+            "$REAL_BASH" "$WT_NEW" 7 2>&1)" || RUN_RC=$?
+    assert_exit 0 "$RUN_RC" "control: the stacked worktree was created"
+    assert_equals 1 "$("${g[@]}" rev-list --count main..feature/issue-7)" \
+        "control: a count from main sees the parent's commit"
+    _pane_footer "$(_footer_plan)" >"$sb/pane.txt"
+    command : >"$sb/flip"
+    plant_mode_tmux "$sb" "$sb/pane.txt" "$sb/flip"
+}
+
+# _stacked_git <sandbox> <git args...> — git inside golem 7's worktree.
+_stacked_git() {
+    local sb="$1"
+    shift
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb/.worktrees/issue-7" \
+        -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false "$@"
+}
+
+# _set_phase <sandbox> <phase> — write golem 7's state file.
+_set_phase() {
+    command mkdir -p "$1/.worktrees/issue-7/.claude/memory/tmp"
+    command printf '{"version":2,"issue":7,"phase":"%s"}\n' "$2" \
+        >"$1/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
+}
+
+# The parent branch's commits are not the golem's (#1831). Checked with and
+# without a state file: without one, only the recorded fork commit protects it.
+test_mode_stacked_planning_golem_is_not_corrected() {
+    local sb
+    new_sandbox sb
+    _stacked_worktree "$sb"
+    run_mode_check "$sb" --once --fix
+    assert_exit 0 "$RUN_RC" "a stacked golem with no commits and no state file is healthy"
+    _set_phase "$sb" plan
+    run_mode_check "$sb" --once --fix
+    assert_exit 0 "$RUN_RC" "and so is one whose state file says plan"
+    assert_not_contains "$RUN_OUT" "UNCLEAR" "the parent's commit is not counted, so nothing conflicts"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "no keystroke is sent"
+}
+
+# Control for the case above: the recorded fork commit must not mute real drift.
+test_mode_stacked_golem_own_commit_is_drift() {
+    local sb
+    new_sandbox sb
+    _stacked_worktree "$sb"
+    _stacked_git "$sb" commit -q --allow-empty -m own
+    run_mode_check "$sb" --once
+    assert_exit 1 "$RUN_RC" "the stacked golem's own commit is drift"
+    assert_contains "$RUN_OUT" "DRIFT" "and is reported as drift"
+}
+
+# A planning golem that moves its branch onto a newer main has upstream commits
+# past its fork commit. They are not its own either.
+test_mode_moved_onto_newer_main_is_not_drift() {
+    local sb
+    new_sandbox sb
+    _stacked_worktree "$sb"
+    _stacked_git "$sb" commit -q --allow-empty -m upstream
+    _stacked_git "$sb" branch -f main HEAD
+    run_mode_check "$sb" --once --fix
+    assert_exit 0 "$RUN_RC" "commits already on the base ref are not the golem's"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "no keystroke is sent"
+}
+
+# An unusable record gives no opinion; falling back would count the parent again.
+test_mode_unusable_fork_record_is_not_drift() {
+    local sb gd rec
+    for rec in "" "--all" "0123456789012345678901234567890123456789"; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
+        assert_file_exists "$gd/golem-base" "control: worktree-new.sh recorded the fork commit"
+        command printf '%s\n' "$rec" >"$gd/golem-base"
+        run_mode_check "$sb" --once --fix
+        assert_exit 0 "$RUN_RC" "record '$rec' gives no opinion"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "record '$rec' sends no keystroke"
+    done
+}
+
+# Commits beside an explicit select/plan phase: reported, never corrected (#1831).
+# No golem-base here, so this is also the worktree an older version made.
+test_mode_conflicting_signals_report_only() {
+    local sb phase
+    for phase in select plan; do
+        new_sandbox sb
+        _mode_worktree "$sb" 7 2 "$phase"
+        _pane_footer "$(_footer_plan)" >"$sb/pane.txt"
+        command : >"$sb/flip"
+        plant_mode_tmux "$sb" "$sb/pane.txt" "$sb/flip"
+        run_mode_check "$sb" --once --fix
+        assert_exit 1 "$RUN_RC" "phase=$phase with commits is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "phase=$phase with commits is reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "phase=$phase with commits sends no keystroke"
+    done
+}
+
 # A HEALTHY implementing golem in auto mode is not a violation. This guards the
 # resolver-authority decision: issue #659's invariant table proposed acceptEdits
 # for L1-L3, but the resolver and golem-launch.sh both say auto for L2-L4, so a
