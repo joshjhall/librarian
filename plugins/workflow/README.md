@@ -177,36 +177,81 @@ A checkout made with `--separate-git-dir` follows the same rule: its root is the
 git directory (`store/x.git`, before #1585 `store`), never the checkout. Keep its
 root-relative files there.
 
-### Configuration (env-overridable; defaults in `scripts/config.sh`)
+### Configuration
+
+Set any of these as an environment variable, or by its key in `librarian.toml`. The
+environment wins. [docs/librarian-config.md](docs/librarian-config.md) says which
+file each key belongs in and what a value may be.
+
+<!-- BEGIN GENERATED config keys: edit librarian-config.keys.tsv, then `just gen-config-docs` -->
+
+| Variable | `librarian.toml` key | Default | Meaning |
+| --- | --- | --- | --- |
+| `GOLEM_WORKTREE_DIR` | `worktree.dir` | `.worktrees` | Directory holding per-issue worktrees, relative to the repo root |
+| `GOLEM_STATUS_DIR` | `worktree.status_dir` | none | Directory holding golem status files and `feed.jsonl`; unset means `.status` inside `worktree.dir` |
+| `GOLEM_WORKTREE_LOCAL_FILES` | `worktree.local_files` | `.env .claude/settings.local.json` | Gitignored files copied into a new worktree |
+| `GOLEM_BASE_FETCH_TIMEOUT` | `worktree.base_fetch_timeout` | `30` | Limit in seconds on fetching the base ref before a worktree forks |
+| `GOLEM_RENAME_TIMEOUT` | `worktree.rename_timeout` | `30` | Limit in seconds on moving a stuck worktree aside |
+| `GOLEM_POST_REMOVE_HOOK` | `worktree.post_remove_hook` | none | Program run after a worktree is removed; unset means `.golem/post-remove` in the main checkout, if there is one |
+| `GOLEM_POST_REMOVE_HOOK_TIMEOUT` | `worktree.post_remove_hook_timeout` | `300` | Limit in seconds on that program |
+| `GOLEM_CARGO_CACHE_DIR` | `cache.cargo_dir` | `/cache/target` | Root of the per-worktree Rust build directories; a path that does not exist turns them off |
+| `GOLEM_UV_CACHE_DIR` | `cache.uv_dir` | `/cache/venv` | Root of the per-worktree Python virtualenvs; a path that does not exist turns them off |
+| `GOLEM_MODEL` | `golem.model` | none | Model a golem runs on; unset inherits the session default |
+| `GOLEM_LEVEL` | `golem.level` | `4` | Autonomy level a golem launches at |
+| `GOLEM_BRANCH_PREFIX` | `branch.prefix` | `feature/issue-` | Prefix of an issue branch name |
+| `GOLEM_BASE_REF` | `branch.base_ref` | `origin/main` | Ref that new worktree branches fork from |
+| `GOLEM_EVENT_SINKS` | `events.sinks` | none | `http(s)://` endpoints each golem event is POSTed to, besides `feed.jsonl`; the variable also accepts commas. An event can quote a permission request, so list only endpoints you control |
+| `GOLEM_EVENT_SINK_TIMEOUT` | `events.sink_timeout` | `2` | Limit in seconds on each of those POSTs |
+| `GOLEM_EVENT_LISTEN_ADDR` | `events.listen_addr` | `127.0.0.1` | Address `golem-event-listener.sh` binds |
+| `GOLEM_EVENT_LISTEN_PORT` | `events.listen_port` | `8787` | Port it binds |
+| `GOLEM_EVENT_MAX_BODY` | `events.max_body` | `65536` | Largest request body in bytes it accepts |
+| `GOLEM_BLOCK_TTL` | `watch.gate_ttl` | `3600` | Seconds a gate in the feed counts as current |
+| `GOLEM_WATCH_INTERVAL` | `watch.poll_interval` | `5` | Seconds between polls of the `--stream` modes of `golem-gate-watch.sh` |
+| `GOLEM_STALL_THRESHOLD` | `watch.stall_threshold` | `1200` | Seconds without progress before a golem is reported as possibly stalled |
+| `GOLEM_HEARTBEAT_INTERVAL` | `watch.heartbeat_interval` | `60` | Seconds between polls of the liveness stream |
+| `GOLEM_LIVENESS_SUMMARY_INTERVAL` | `watch.summary_interval` | `900` | Seconds between the liveness stream's summary lines; 0 turns them off |
+| `GOLEM_SWEEP_INTERVAL` | `watch.sweep_interval` | none | Seconds between `golem-status.sh --watch` sweeps; unset means the autonomy level decides |
+| `GOLEM_WORK_MAX_AGE` | `watch.work_max_age` | `3600` | Seconds before a registered background task counts as leaked |
+| `GOLEM_INBOX_WAIT` | `inbox.wait` | `300` | Seconds one `golem-inbox.sh consume` call waits for an answer; keep it under the Bash tool's 600 |
+| `GOLEM_INBOX_POLL` | `inbox.poll` | `3` | Seconds between its reads |
+| `GOLEM_MODE_FIX_ATTEMPTS` | `mode_check.fix_attempts` | `3` | Keystrokes `golem-mode-check.sh --fix` sends one golem before it escalates |
+| `GOLEM_MODE_CHECK_INTERVAL` | `mode_check.interval` | `60` | Seconds between `golem-mode-check.sh --watch` polls |
+| `MERGE_QUEUE_MAX_ATTEMPTS` | `merge.max_attempts` | `3` | Rebases tried when the base branch moves during a merge |
+| `MERGE_QUEUE_LOCK_MAX_AGE` | `merge.lock_max_age` | `7200` | Seconds before another golem may take over the merge lock |
+| `MERGE_QUEUE_WAIT` | `merge.lock_wait` | `300` | Seconds one `merge-queue.sh acquire` call waits for the lock; keep it under the Bash tool's 600 |
+| `MERGE_QUEUE_UNKNOWN_POLLS` | `merge.unknown_polls` | `3` | Extra reads while GitHub has not yet computed whether a PR can merge |
+| `MERGE_QUEUE_UNKNOWN_SLEEP` | `merge.unknown_sleep` | `3` | Seconds between those reads |
+| `LIBRARIAN_MERGE_TIMEOUT` | `merge.timeout` | `120` | Limit in seconds on one merge call of `merge-when-green.sh` |
+| `LIBRARIAN_CI_WAIT_TIMEOUT` | `ci_wait.timeout` | `15` | Minutes to wait for CI before the wait is extended or put to a human |
+| `LIBRARIAN_CI_WAIT_MAX_EXTENSIONS` | `ci_wait.max_extensions` | `2` | Extra intervals of that length granted at L3 and L4 |
+| `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` | `ci_wait.poll_timeout` | `60` | Limit in seconds on one `gh` or `glab` call of the CI wait |
+| `LIBRARIAN_WAIT_PROBE_TIMEOUT` | `ci_wait.probe_timeout` | `30` | Limit in seconds on one probe of the other `wait-*.sh` scripts and `merge-when-green.sh` |
+| `LIBRARIAN_WORKFLOW_WALL_TIMEOUT` | `workflow.wall_timeout` | `20` | Minutes one Workflow run gets before it is extended or put to a human |
+| `LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS` | `workflow.wall_max_extensions` | `1` | Extra intervals of that length granted at L3 and L4 |
+| `LIBRARIAN_REVIEW_ROUTE` | `review.route` | `auto` | `auto` lets a documentation-only diff take the cheap review; any other value always runs the full one |
+| `LIBRARIAN_REVIEW_ROUTE_MAX_LINES` | `review.route_max_lines` | `2000` | Diff lines above which the cheap review is refused |
+| `REVIEW_CONVERGENCE_SURFACE_RATIO` | `review.surface_ratio` | `50` | Percent of the previous cycle's reviewed lines that a cycle with no findings must cover to count as converged |
+| `REVIEW_MAX_ATTEMPTS` | `review.max_attempts` | none | Ceiling on review attempts, including ones that produced no review; unset means twice the cycle cap |
+| `TOKEN_REPORT_TIMEOUT` | `token_report.timeout` | `30` | Limit in seconds on each `token-report.sh` request |
+| `TOKEN_REPORT_RECONCILE_PCT` | `token_report.reconcile_pct` | `0.5` | Percent by which per-model request counts may differ from the total; a string, such as `"0.5"` |
+| `CONTEXT_BUDGET_THRESHOLD` | `context_budget.threshold` | `175000` | Context size in tokens at which a golem hands off to a fresh session (#784, #1056) |
+| `CONTEXT_BUDGET_FLOOR` | `context_budget.floor` | `104000` | Tokens a fresh golem session costs before it does anything, which is the price of a handoff (#1056) |
+| `LIBRARIAN_TRUSTED_ROOTS` | `repo.trusted_roots` | none | Directories whose checkouts are read whoever owns them |
+
+<!-- END GENERATED config keys -->
+
+These have no `librarian.toml` key:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `GOLEM_WORKTREE_DIR` | `.worktrees` | Per-issue worktree directory |
-| `GOLEM_STATUS_DIR` | `<worktree-dir>/.status` | Golem status JSON + feed |
-| `GOLEM_EVENT_SINKS` | (empty) | Space/comma list of `http(s)://` sinks `golem-notify.sh` POSTs each event to, besides `feed.jsonl` (empty ⇒ feed only, no network) |
-| `GOLEM_EVENT_SINK_TIMEOUT` | `2` | Per-POST connect+total timeout (seconds) for each `GOLEM_EVENT_SINKS` endpoint |
-| `GOLEM_EVENT_LISTEN_ADDR` | `127.0.0.1` | Bind address of the optional `golem-event-listener` receiver that appends POSTed events into `feed.jsonl` (loopback default; not reachable off-host unless widened) |
-| `GOLEM_EVENT_LISTEN_PORT` | `8787` | Bind port of `golem-event-listener` — the port a container golem's `GOLEM_EVENT_SINKS` targets |
-| `GOLEM_EVENT_MAX_BODY` | `65536` | Max accepted request-body size (bytes) for the listener; an oversized POST is rejected, not buffered |
-| `GOLEM_BRANCH_PREFIX` | `feature/issue-` | Branch for issue N is `<prefix><N>` |
-| `GOLEM_BASE_REF` | `origin/main` | Ref new worktree branches fork from |
 | `GOLEM_ORCHESTRATOR` | (unset ⇒ `CLAUDE_CODE_SESSION_ID`, then none) | This orchestrator's owner id. `golem-launch.sh` stamps it on each golem, and writes on a golem it does not match are refused (#1360, `skills/orchestrate/ownership-protocol.md`). Pin it at orchestrate start, since `/clear` can change the session id |
-| `GOLEM_WORKTREE_LOCAL_FILES` | `.env .claude/settings.local.json` | Gitignored files copied into a fresh worktree |
-| `GOLEM_BLOCK_TTL` | `3600` | Feed gate-freshness window (seconds) |
-| `GOLEM_WATCH_INTERVAL` | `5` | `--stream*` poll interval (seconds) |
-| `GOLEM_WORK_MAX_AGE` | `3600` | Age-out bound on a background-work registry entry (#949) — deliberately distinct from `GOLEM_STALL_THRESHOLD`; a dead PID is reaped immediately |
-| `GOLEM_STALL_THRESHOLD` | `1200` | Liveness stall window (seconds); also bounds `golem-transcript-liveness.sh`'s `working` verdict (#248) |
 | `GOLEM_PANE_SCROLLBACK_LINES` | `100` | Scrollback depth captured for the multi-question-form glyph scan **only** (#1010); deliberately separate from `GOLEM_PANE_ERROR_LINES` so widening one does not retune the other |
 | `CLAUDE_PROJECTS_DIR` | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects` | Base dir of per-project session transcripts. Every script that reads a golem's transcript looks under it (`transcript-dir.sh`, `transcript_dirs.py`) |
 | `BIFROST_URL` | (unset — **required**) | Bifrost gateway **admin API root** for `token-report.sh`. No default by design: AC5 forbids a hardcoded hostname, and the plausible guess is wrong — `ANTHROPIC_BASE_URL` addresses the _proxy_ path, whose `/api/logs/stats` returns the web UI's HTML with HTTP 200. Unset ⇒ exit `2` (usage), distinct from `77` (unreachable) |
-| `TOKEN_REPORT_TIMEOUT` | `30` | Per-request connect+total timeout (seconds) for `token-report.sh` gateway calls |
-| `TOKEN_REPORT_RECONCILE_PCT` | `0.5` | Reconciliation tolerance, percent of the unfiltered request total. Headroom rather than an observed need — a complete model list reconciles exactly (delta 0) — kept far below the N-fold gap a dropped `models=` filter opens (measured at a 14x overstatement) |
-| `CONTEXT_BUDGET_THRESHOLD` | `175000` | Context size, in tokens, at which a golem hands off to a fresh session rather than starting new work (#784). DERIVED, not picked: pure token accounting is monotonic, so the sweep only yields a threshold once a handoff's re-derivation cost is priced in — and across that cost's whole plausible range 175k minimizes worst-case regret (4.1%, vs 14.5% at 250k). Re-derived on a 1M-era corpus (#1056) and **unchanged** — the window was never an input to a cost optimum. See `docs/verification/context-threshold-rederivation-1056.md` |
-| `CONTEXT_BUDGET_FLOOR` | `104000` | The measured cost of a session's first request — what a fresh session re-pays before doing anything, and therefore what a handoff costs (#784). Re-measured in #1056 and moved from `91000`: the floor is **bimodal by session shape** (~84.4k main checkout vs ~104.4k worktree/golem, a ~24% gap from the skill preamble a golem loads), and 91k sat between the clusters. Tuned to the golem figure because that is this script's caller; override if your sessions floor elsewhere |
 
 An override set in the launcher's environment still reaches golems.
-`golem-launch.sh` stops only the **defaults** `config.sh` fills in from
-reaching tmux (#1125). Before that fix, the launch that started a tmux server
+`golem-launch.sh` stops only what `config.sh` fills in, the **defaults** and the
+values from `librarian.toml`, from reaching tmux (#1125). Before that fix, the launch that started a tmux server
 froze those defaults into the server's global env, where they outlived every
 plugin update. A long-lived server can still hold such stale values, for
 example the pre-#1056 `CONTEXT_BUDGET_FLOOR=91000`. Check with
@@ -234,9 +279,9 @@ running. **After upgrading, restart the tmux server once no golem is running**
 `ps -o args= -p "$(pgrep -x tmux | head -n 1)"` and
 `tmux show-environment -g ANTHROPIC_AUTH_TOKEN`.
 
-The `GOLEM_*` vars above are sourced by the bundled shell scripts. The vars
-below are **skill-level tunables** for the `ship-issue` skill, following the same
-opt-in/override convention. They are documented in that skill's "Environment
+The variables above are read by the bundled shell scripts. The ones below are
+**skill-level tunables** for the `ship-issue` skill. One that also appears in the
+first table above can be set in `librarian.toml` too. They are documented in that skill's "Environment
 Variables" section.
 
 ### Skill-level tunables (`ship-issue`)

@@ -57,7 +57,7 @@ else
 fi
 if ! command -v golem_join_status_dir >/dev/null 2>&1; then
     # shellcheck source=./config.sh
-    . "$_owner_dir/config.sh"
+    . "$_owner_dir/config.sh" || exit 2
 fi
 
 # owner_sanitize <s> — an id becomes a tmux option value, a JSON string and a

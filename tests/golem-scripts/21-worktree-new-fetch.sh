@@ -283,6 +283,34 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
         "the worktree is still created on the unbounded path"
 }
 
+# Only a configured remote is fetched (#1388): a repo's librarian.toml may set the
+# ref, and git takes a path (`..`) or a URL there just as readily.
+test_worktree_new_base_fetch_needs_a_configured_remote() {
+    local sb
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    command mkdir -p "$sb/rec-bin"
+    _fetch_rec_stub "$sb/rec-bin/git" "$(command -v git)" "$sb/fetch.log"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" branch topic/base
+    _fetch_run "$sb" 98 5 "$sb/rec-bin" "topic/base"
+    assert_exit 0 "$RUN_RC" "a local branch with a slash still works as the base"
+    assert_true "[ -d \"$sb/.worktrees/issue-98\" ]" "and the worktree is created"
+    assert_contains "$RUN_STDERR" "'topic' is not a configured remote" "the skipped fetch is announced"
+    _fetch_run "$sb" 99 5 "$sb/rec-bin" "../main"
+    assert_true "[ $RUN_RC -ne 0 ]" "a path as the remote part fails the run"
+    # A partial name is not a match: origin is configured, `orig` and `.rigin` are not.
+    _fetch_run "$sb" 99 5 "$sb/rec-bin" "orig/main"
+    _fetch_run "$sb" 99 5 "$sb/rec-bin" ".rigin/main"
+    assert_true "[ ! -e \"$sb/fetch.log\" ]" "git fetch never ran"
+}
+
+# _fetch_dash_remote <sandbox> — configure a remote named `-evil`. `git remote add`
+# refuses the name, but a hand-edited .git/config can hold it.
+_fetch_dash_remote() {
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+        git -C "$1" config --local remote.-evil.url "https://github.com/acme/widget.git"
+}
+
 # A dash-led GOLEM_BASE_REF (#1363) must reach git as an OPERAND, never parse
 # as an option — `--upload-pack=` is exactly that shape. Operator-controlled
 # config, so low severity. Three runs:
@@ -295,6 +323,7 @@ test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
     local sb
     new_sandbox sb
     _fetch_set_remote "$sb"
+    _fetch_dash_remote "$sb"
     command mkdir -p "$sb/rec-bin"
     _fetch_rec_stub "$sb/rec-bin/git" "$(command -v git)" "$sb/fetch.log"
     _fetch_run "$sb" 99 5 "$sb/rec-bin" "-evil/main"
@@ -309,6 +338,7 @@ test_worktree_new_base_fetch_dash_remote_is_not_an_option() {
 
     new_sandbox sb
     _fetch_set_remote "$sb"
+    _fetch_dash_remote "$sb"
     _fetch_nosleep_farm "$sb"
     _fetch_run_unbounded "$sb" 99 "-evil/main"
     assert_contains "$RUN_OUT" "cannot bound the base-ref fetch" \

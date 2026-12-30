@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # worktree-new.sh — create a push-ready golem worktree for issue N.
-# Exits 1 when the worktree or its branch already exists. A setup that fails
+# Exits 1 when the worktree or its branch already exists, and 2 on a usage error or
+# an unusable librarian.toml. A setup that fails
 # part-way is left as it is: nothing here deletes a worktree or a branch.
 #
 # Replaces the containers `worktree-new` just recipe so the golem/worktree
@@ -21,7 +22,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 2
 # shellcheck source=./cache-entry.sh
 . "$SCRIPT_DIR/cache-entry.sh"
 # shellcheck source=./bounded-run.sh
@@ -142,10 +143,15 @@ case "$GOLEM_BASE_REF" in
                 "is not a positive integer; using 30" >&2
             fetch_timeout=30
         fi
-        # `--` (#1363): GOLEM_BASE_REF is config, but a remote part starting
-        # with `-` must reach git as a repository, never parse as an option.
+        # `--` (#1363): a remote part starting with `-` must reach git as a
+        # repository, never parse as an option.
         fetch_rc=0
-        if bounded_run_available; then
+        # Only a configured remote (#1388): a repo's librarian.toml may set the ref,
+        # and git would fetch from a path (`..`) or a URL just as readily.
+        if ! command git remote | command grep -Fx -- "$base_remote" >/dev/null; then
+            command echo "worktree-new: note — '$base_remote' is not a configured remote, so" \
+                "nothing was fetched; forking from the local $GOLEM_BASE_REF" >&2
+        elif bounded_run_available; then
             bounded_run "$fetch_timeout" env GIT_TERMINAL_PROMPT=0 \
                 git fetch --quiet -- "$base_remote" "$base_branch" >&2 || fetch_rc=$?
             if [ "$fetch_rc" -eq 124 ]; then

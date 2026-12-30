@@ -102,7 +102,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 2
 
 USAGE="Usage: review-scratch.sh init|path|remove|evidence --issue N [--root DIR]"
 

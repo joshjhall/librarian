@@ -12,6 +12,12 @@
 # the environment, so a project can relocate worktrees or rename branches
 # without editing the scripts.
 #
+# Each can also be set in librarian.toml (#1388). The environment wins over both
+# files, and a file wins over the default here. The key of each variable is in
+# docs/librarian-config.md. An unusable file makes this file RETURN 4, so a script
+# without `set -e`, or with its own meaning for exit 4, sources it as
+# `. "$SCRIPT_DIR/config.sh" || exit N`, where N is its code for "cannot tell".
+#
 # Tunables (all overridable via the environment):
 #   GOLEM_WORKTREE_DIR   Directory (repo-root-relative) holding per-issue
 #                        worktrees.                      Default: .worktrees
@@ -219,6 +225,11 @@
 # This file only DEFINES variables (no side effects beyond `export`), so it is
 # safe to source from any script.
 
+# Before the defaults: they are exported, so a file read after them would look
+# overridden by the environment.
+# shellcheck source=./librarian-config-env.sh
+. "${BASH_SOURCE[0]%/*}/librarian-config-env.sh" || return 4
+
 # Use full paths / the `command` builtin for coreutils throughout these scripts:
 # aliases or shell functions can change output format and break parsing.
 
@@ -293,8 +304,12 @@
 # Ref that new worktree branches are created from.
 : "${GOLEM_BASE_REF:=origin/main}"
 
-# Gitignored machine-local files a push from inside a worktree needs.
-: "${GOLEM_WORKTREE_LOCAL_FILES:=.env .claude/settings.local.json}"
+# Gitignored machine-local files a push from inside a worktree needs. The one list
+# with a default, so the one that a file's `[]` must be able to empty.
+case "$_LIBRARIAN_CONFIG_EMPTY" in
+    *" GOLEM_WORKTREE_LOCAL_FILES "*) ;;
+    *) : "${GOLEM_WORKTREE_LOCAL_FILES:=.env .claude/settings.local.json}" ;;
+esac
 
 # Root under which each worktree gets its own Rust build-artifact directory
 # (worktree-new.sh seeds CARGO_TARGET_DIR=<this>/<golem_repo_key>/issue-N, #944;

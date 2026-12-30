@@ -18,7 +18,7 @@ set -euo pipefail
 
 TRACKS_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$TRACKS_DIR/config.sh"
+. "$TRACKS_DIR/config.sh" || exit 3
 # shellcheck source=./forge-platform.sh
 . "$TRACKS_DIR/forge-platform.sh"
 # For yaml_scalar.

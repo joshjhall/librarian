@@ -533,10 +533,10 @@ pane_registry_has_work() {
     wt="$root/$GOLEM_WORKTREE_DIR/issue-$1"
     [ -n "$root" ] && [ -d "$wt" ] && [ -x "$SCRIPT_DIR/golem-work.sh" ] || return 1
     if bounded_run_available; then
-        out="$(bounded_run "${GOLEM_PANE_REGISTRY_TIMEOUT:-3}" \
+        out="$(_LIBRARIAN_CONFIG_LOADED=1 bounded_run "${GOLEM_PANE_REGISTRY_TIMEOUT:-3}" \
             "$SCRIPT_DIR/golem-work.sh" count --worktree "$wt" 2>/dev/null)" || return 1
     else
-        out="$("$SCRIPT_DIR/golem-work.sh" count --worktree "$wt" 2>/dev/null)" || return 1
+        out="$(_LIBRARIAN_CONFIG_LOADED=1 "$SCRIPT_DIR/golem-work.sh" count --worktree "$wt" 2>/dev/null)" || return 1
     fi
     case "$out" in
         '' | *[!0-9]* | 0) return 1 ;;

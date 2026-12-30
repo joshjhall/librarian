@@ -1,0 +1,277 @@
+# shellcheck shell=bash
+# How the scripts pick up librarian.toml (#1388): the `env` subcommand,
+# librarian-config-env.sh and its callers. Sourced by tests/validate-librarian-config.sh.
+
+# --- the env subcommand ----------------------------------------------------------
+
+test_env_command() {
+    fresh
+    expect "no files, nothing to add" 0 "" env
+    toml "$SYS" '[worktree]\ndir = "wt"\nlocal_files = ["a", "b*"]\n[golem]\nlevel = 3\nmodel = "s"\n[repo]\ntrusted_roots = ["/t"]\n'
+    toml "$REPO" '[golem]\nlevel = 2\nmodel = "r"\n[branch]\nprefix = "x y/"\n'
+    # An empty variable is unset. repo.trusted_roots is the loader's own.
+    ENVS=("HOME=$H" "GOLEM_WORKTREE_DIR=" "GOLEM_MODEL=e")
+    expect "what the files add" 0 "GOLEM_WORKTREE_DIR${TAB}wt
+GOLEM_WORKTREE_LOCAL_FILES${TAB}a b*
+GOLEM_LEVEL${TAB}2
+GOLEM_BRANCH_PREFIX${TAB}x y/" env
+    # The script that reads a variable judges its value, as it did before.
+    ENVS=("HOME=$H" "GOLEM_LEVEL=high" "GOLEM_WORKTREE_DIR=e" "GOLEM_MODEL=e" "GOLEM_WORKTREE_LOCAL_FILES=e")
+    expect "a variable that is set is not checked" 0 "GOLEM_BRANCH_PREFIX${TAB}x y/" env
+    toml "$SYS" '[worktree]\nlocal_files = []\n'
+    command rm "$REPO"
+    ENVS=("HOME=$H")
+    expect "an empty list" 0 "GOLEM_WORKTREE_LOCAL_FILES${TAB}" env
+}
+
+# env_refuses LABEL TEXT — exit 4, no rows, and TEXT on stderr.
+env_refuses() {
+    local rt
+    for rt in $RUNTIMES; do
+        load "$rt" env
+        assert_exit 4 "$RC" "$rt: $1: exit code"
+        assert_equals "" "$OUT" "$rt: $1: prints no rows"
+        assert_contains "$ERR" "$2" "$rt: $1: says why"
+    done
+}
+
+test_env_command_refuses() {
+    fresh
+    toml "$REPO" '[golem]\nlevel = 2\n[branch]\nbase_ref = "--upload-pack=x"\n'
+    env_refuses "a leading dash" "repo-level librarian.toml: branch.base_ref: must not start with \`-\`"
+    ENVS=("HOME=$H" "GOLEM_BASE_REF=main")
+    expect "a refused value that the environment replaces" 0 "GOLEM_LEVEL${TAB}2" env
+    fresh
+    toml "$SYS" '[worktree]\ndir = "wt"\nlocal_files = ["a", "b c"]\n'
+    env_refuses "an item with a space" "system-level librarian.toml: worktree.local_files: an item must not contain a space"
+}
+
+# --- config.sh -------------------------------------------------------------------
+
+# in_config FORCE_BASH SCRIPT ARGS… — run SCRIPT in $CWD after sourcing config.sh,
+# with only PATH and ENVS in the environment. Sets OUT, ERR and RC.
+in_config() {
+    local force="$1" body="$2"
+    shift 2
+    RC=0
+    OUT="$(cd "$CWD" && command env -i "PATH=$PATH" "PATTERNS_FORCE_BASH=$force" "${ENVS[@]}" \
+        "$REAL_BASH" -c '. "$0" || exit 9; '"$body" "$SCRIPTS/config.sh" "$@" 2>"$WORK/err")" || RC=$?
+    ERR="$(command cat "$WORK/err")"
+}
+
+# Every key in the registry, so that a new one is covered without an edit here.
+test_every_setting_from_a_file() {
+    local key type scope env default value file table last="" names=() want="" n=0 force
+    # shellcheck disable=SC2016  # expanded by the child shell
+    local show='for v in "$@"; do printf "%s=%s\n" "$v" "${!v-UNDEFINED}"; done'
+    fresh
+    toml "$SYS" ""
+    toml "$REPO" ""
+    while IFS='|' read -r key type scope env default; do
+        [ "$key" != repo.trusted_roots ] || continue
+        file="$SYS"
+        [ "$scope" != repo ] || file="$REPO"
+        table="${key%%.*}"
+        [ "$table" = "$last" ] || command printf '[%s]\n' "$table" >>"$file"
+        last="$table"
+        case "$type" in
+            string) value="v-$key" ;;
+            list) value="v-$key w" ;;
+            int:*) # any value in range but the default
+                value="${type#int:}"
+                value="${value%-*}"
+                [ "$value" != "$default" ] || value=$((value + 1))
+                ;;
+        esac
+        case "$type" in
+            string) command printf '%s = "%s"\n' "${key#*.}" "$value" ;;
+            list) command printf '%s = ["%s", "w"]\n' "${key#*.}" "${value% w}" ;;
+            *) command printf '%s = %s\n' "${key#*.}" "$value" ;;
+        esac >>"$file"
+        names=("${names[@]+"${names[@]}"}" "$env")
+        want="$want$env=$value
+"
+        n=$((n + 1))
+    done <<<"$(rows)"
+    assert_true "[ $n -ge 40 ]" "the registry was read ($n keys)"
+    for force in 1 0; do
+        in_config "$force" "$show" "${names[@]}"
+        assert_equals "${want%?}" "$OUT" "force=$force: each value reaches its variable: $ERR"
+    done
+    # The environment wins over both files, for every variable.
+    ENVS=("HOME=$H")
+    want=""
+    for env in "${names[@]}"; do
+        ENVS=("${ENVS[@]}" "$env=from-env")
+        want="$want$env=from-env
+"
+    done
+    in_config 1 "$show" "${names[@]}"
+    assert_equals "${want%?}" "$OUT" "the environment outranks each file value"
+}
+
+# config.sh exports its defaults, which used to hide both files from a later call.
+test_defaults_do_not_mask_the_files() {
+    fresh
+    toml "$SYS" '[golem]\nlevel = 3\n'
+    toml "$REPO" '[golem]\nlevel = 2\n'
+    # shellcheck disable=SC2016
+    in_config 1 'echo "$GOLEM_LEVEL $("$1" get golem.level)"' "$LOADER"
+    assert_equals "2 2" "$OUT" "the lower file value, in config.sh and in a loader call after it"
+}
+
+test_empty_list_is_not_the_default() {
+    fresh
+    toml "$SYS" '[worktree]\nlocal_files = []\n'
+    # shellcheck disable=SC2016
+    in_config 1 'echo "[$GOLEM_WORKTREE_LOCAL_FILES]"; . "$0"; echo "[$GOLEM_WORKTREE_LOCAL_FILES]"'
+    assert_equals "[]
+[]" "$OUT" "config.sh keeps an empty list, also when sourced again"
+    command rm "$SYS"
+    ENVS=("HOME=$H" "_LIBRARIAN_CONFIG_EMPTY= GOLEM_WORKTREE_LOCAL_FILES ")
+    # shellcheck disable=SC2016
+    in_config 1 'echo "$GOLEM_WORKTREE_LOCAL_FILES"'
+    assert_equals ".env .claude/settings.local.json" "$OUT" "the marker is not taken from the environment"
+}
+
+# Without a librarian.toml nothing may change: no loader run, no new failure.
+test_no_file_starts_no_loader() {
+    local bare="$WORK/bare"
+    fresh
+    command mkdir "$bare"
+    command cp "$SCRIPTS/config.sh" "$SCRIPTS/librarian-config-env.sh" "$bare/"
+    # shellcheck disable=SC2016
+    local SCRIPTS="$bare" show='echo "$GOLEM_LEVEL $GOLEM_STATUS_DIR"'
+    in_config 1 "$show"
+    assert_equals "4 .worktrees/.status" "$OUT" "defaults, with no loader present"
+    CWD="$R/sub/dir"
+    in_config 1 "$show"
+    assert_equals "4 .worktrees/.status" "$OUT" "the same from a subdirectory"
+    ENVS=("X=1")
+    in_config 1 "$show"
+    assert_equals "4 .worktrees/.status" "$OUT" "the same with HOME unset"
+    # Control: with a file, the missing loader is an error and not the defaults.
+    ENVS=("HOME=$H")
+    toml "$REPO" ""
+    in_config 1 "$show"
+    assert_exit 9 "$RC" "a file that cannot be loaded makes config.sh return non-zero"
+    assert_equals "" "$OUT" "and nothing runs on the defaults"
+}
+
+test_unreachable_file_is_not_absent() {
+    if [ "$(command id -u)" = 0 ]; then
+        skip_test "root can search every directory"
+        return 0
+    fi
+    fresh
+    command chmod 000 "$H/.claude"
+    in_config 1 'echo ran'
+    command chmod 700 "$H/.claude"
+    assert_exit 9 "$RC" "an unsearchable config directory"
+    assert_contains "$ERR" "cannot tell whether it exists" "says why"
+}
+
+# A caller that polls marks its children, so they do not load again.
+test_loaded_marker() {
+    fresh
+    toml "$SYS" '[golem]\nlevel = "bad"\n'
+    ENVS=("HOME=$H" "_LIBRARIAN_CONFIG_LOADED=1")
+    # shellcheck disable=SC2016
+    in_config 1 'echo "$GOLEM_LEVEL [${_LIBRARIAN_CONFIG_LOADED-}]"'
+    assert_equals "4 []" "$OUT" "the files are not read, and the marker goes no further"
+    ENVS=("HOME=$H")
+    in_config 1 'echo ran'
+    assert_exit 9 "$RC" "control: without the marker the bad file stops it"
+}
+
+# --- the scripts -------------------------------------------------------------------
+
+# stops CODE SCRIPT ARGS… — with a broken file, SCRIPT exits CODE and names the file.
+stops() {
+    local want="$1" script="$2" rc=0 out
+    shift 2
+    out="$(cd "$R" && command env -i "PATH=$PATH" "HOME=$H" PATTERNS_FORCE_BASH=1 \
+        "$REAL_BASH" "$SCRIPTS/$script" "$@" 2>&1 </dev/null)" || rc=$?
+    assert_exit "$want" "$rc" "$script with a broken file"
+    assert_contains "$out" "$REPO: unknown key: golem.lvl" "$script names the file and the key"
+}
+
+test_scripts_stop_on_a_broken_file() {
+    local jq=1
+    fresh
+    command rm -r "$R/.git"
+    command env -uGIT_DIR -uGIT_WORK_TREE git init -q "$R"
+    toml "$REPO" '[golem]\nlvl = 2\n'
+    command -v jq >/dev/null 2>&1 || jq=0
+    stops 2 golem-launch.sh print 7
+    stops 2 golem-status.sh
+    stops 2 golem-gate-watch.sh --once
+    stops 2 golem-attach.sh 7
+    stops 2 golem-inbox.sh peek golem-7
+    stops 2 golem-mode-check.sh
+    stops 2 golem-handoff-relaunch.sh check 7
+    stops 2 golem-work.sh list
+    stops 2 golem-event-listener.sh
+    stops 2 token-report.sh
+    stops 2 tracks-runbook.sh render
+    stops 2 review-scratch.sh path --issue 7
+    stops 2 worktree-new.sh 7
+    stops 2 worktree-rm.sh 7
+    stops 4 seed-worktree-trust.sh "$R/.worktrees/issue-7"
+    stops 3 merge-queue.sh classify 7
+    stops 3 lane.sh check 7
+    stops 3 tracks.sh status
+    stops 0 main-index-lock-check.sh # verdict=unavailable
+    stops 2 ci-wait-timeout.sh check --elapsed-min 1 --level 3
+    stops 2 workflow-wall-timeout.sh check --elapsed-min 1 --level 3
+    stops 3 ci-wait.sh 7 --level 3
+    stops 3 ci-wait-gitlab.sh 7 --level 3
+    stops 3 wait-cmd.sh -- true
+    stops 3 merge-when-green.sh --file /dev/null --level 3
+    stops 2 review-route.sh check --files /dev/null
+    stops 2 review-convergence.sh check --cycle 1 --max-cycles 5 --result /dev/null --delta-lines 1
+    stops 2 golem-transcript-liveness.sh "$R"
+    [ "$jq" = 0 ] || stops 2 context-budget.sh check "$R"
+    assert_true "[ ! -e '$R/.worktrees' ]" "nothing was written to the default location"
+}
+
+# A source line with no `||` lets a script without `set -e` go on with the defaults.
+test_no_script_ignores_a_failed_load() {
+    local lines bad
+    lines="$(command grep -rnE '^[[:space:]]*\. ".*/(config|librarian-config-env)\.sh"' "$SCRIPTS" --include='*.sh')"
+    assert_true "[ $(command printf '%s\n' "$lines" | command wc -l) -ge 25 ]" "the source lines were found"
+    bad="$(command printf '%s\n' "$lines" | command grep -vF '||' || true)"
+    assert_equals "" "$bad" "each one handles a failure"
+}
+
+# notify — send one event to the hook from $R; sets RC and ERR.
+notify() {
+    RC=0
+    (cd "$R" && command printf '{"message":"Claude needs your permission"}' |
+        command env -i "PATH=$PATH" "HOME=$H" GOLEM_ID=golem-7 PATTERNS_FORCE_BASH=1 \
+            "$REAL_BASH" "$SCRIPTS/../hooks/golem-notify.sh") >"$WORK/hook-out" 2>"$WORK/err" || RC=$?
+    ERR="$(command cat "$WORK/err")"
+}
+
+test_hook_and_watcher_share_the_feed() {
+    fresh
+    command rm -r "$R/.git"
+    command env -uGIT_DIR -uGIT_WORK_TREE git init -q "$R"
+    toml "$SYS" '[worktree]\ndir = "wt"\n'
+    notify
+    assert_exit 0 "$RC" "the hook exits 0"
+    # shellcheck disable=SC2016
+    in_config 1 'golem_join_status_dir "$(repo_root)"'
+    assert_equals "$R/wt/.status" "$OUT" "where the watchers look"
+    assert_file_exists "$OUT/feed.jsonl" "the hook wrote there"
+    assert_true "[ ! -e '$R/.worktrees' ]" "and not to the default location"
+
+    toml "$SYS" '[worktree]\ndri = "wt"\n'
+    command rm -r "$R/wt"
+    notify
+    assert_exit 0 "$RC" "a broken file does not block the session"
+    assert_equals "" "$(command cat "$WORK/hook-out")" "stdout stays empty"
+    assert_contains "$ERR" "unknown key: worktree.dri" "stderr says what is wrong"
+    assert_contains "$ERR" "this event was not recorded" "and what it cost"
+    assert_true "[ ! -e '$R/.worktrees' ] && [ ! -e '$R/wt' ]" "no feed was written"
+}

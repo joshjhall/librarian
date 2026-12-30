@@ -139,7 +139,8 @@ resolve_tree() {
     # fails CLOSED without — so a tree lacking them would exit 1 before ever
     # reaching the escaper or the hook check these cases exist to observe.
     command cp "$(command dirname "$RESOLVE")/golem-owner.sh" \
-        "$(command dirname "$RESOLVE")/config.sh" "$dir/scripts/"
+        "$(command dirname "$RESOLVE")/config.sh" \
+        "$(command dirname "$RESOLVE")/librarian-config-env.sh" "$dir/scripts/"
     command chmod +x "$dir/scripts/golem-resolve.sh"
     case "$hook_kind" in
         sink)

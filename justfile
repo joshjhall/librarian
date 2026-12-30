@@ -29,6 +29,10 @@ gen-workflow-js:
 gen-prelude:
     node bin/generate-prelude.mjs
 
+# Rewrite the librarian.toml key tables from librarian-config.keys.tsv (#1388).
+gen-config-docs:
+    node bin/generate-config-docs.mjs
+
 # Lint everything the pre-commit hooks would (formatting + manifests + python).
 # shellcheck runs as part of `just test` (tests/lint-shellcheck.sh).
 #

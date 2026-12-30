@@ -171,6 +171,8 @@ TIMEOUT_HELPER="$SCRIPT_DIR/ci-wait-timeout.sh"
 . "$SCRIPT_DIR/bounded-run.sh"
 # shellcheck source=./pr-conflict.sh
 . "$SCRIPT_DIR/pr-conflict.sh"
+# shellcheck source=./librarian-config-env.sh
+. "$SCRIPT_DIR/librarian-config-env.sh" || exit 3
 
 # Each `gh` call is bounded too. Bounding only the LOOP would leave one hung
 # network call able to wedge the wait forever — the unbounded shape this script

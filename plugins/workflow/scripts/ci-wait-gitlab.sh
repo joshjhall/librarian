@@ -87,6 +87,8 @@ TIMEOUT_HELPER="$SCRIPT_DIR/ci-wait-timeout.sh"
 REDUCER="$SCRIPT_DIR/gitlab-pipelines.py"
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
+# shellcheck source=./librarian-config-env.sh
+. "$SCRIPT_DIR/librarian-config-env.sh" || exit 3
 
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_WAIT_POLL_TIMEOUT:-60}"
 PAGE_SIZE="${LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE:-100}"

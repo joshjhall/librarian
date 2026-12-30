@@ -3,6 +3,8 @@
 #
 #   get KEY   print the key's value (a list prints one item per line)
 #   list      print key<TAB>value<TAB>source for every key
+#   env       print variable<TAB>value for every key that a file sets and the
+#             environment does not (librarian-config-env.sh exports them)
 #
 # Files: ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/librarian.toml (system) and
 # librarian.toml at the checkout root (repo). Both are validated on every call.
@@ -41,9 +43,11 @@ DQ='"'
 die_usage() {
     command printf 'librarian-config: %s\n' "$1" >&2
     command cat >&2 <<'EOF'
-Usage: librarian-config <get KEY|list>
+Usage: librarian-config <get KEY|list|env>
   get KEY   print the key's value (a list prints one item per line)
   list      print key<TAB>value<TAB>source for every key
+  env       print variable<TAB>value for every key that a file sets and the
+            environment does not (librarian-config-env.sh exports them)
 EOF
     exit 2
 }
@@ -563,11 +567,36 @@ cmd_get() {
     [ -z "$VAL" ] || command printf '%s\n' "$VAL"
 }
 
+# cmd_env — what the files add to the environment, one variable per line. The trust
+# list is left out: it is the loader's own, and exported it would outrank the file.
+cmd_env() {
+    local i=-1 env where rows=""
+    load_layers
+    while i=$((i + 1)) && [ "$i" -lt "$K_N" ]; do
+        env="${K_ENV[i]}"
+        [ "${K_NAME[i]}" != "$TRUST_KEY" ] && [ -z "${!env:-}" ] || continue
+        resolve "$i"
+        case "$SOURCE" in repo | system) ;; *) continue ;; esac
+        where="$SOURCE-level $FILE_NAME: ${K_NAME[i]}"
+        case "${K_TYPE[i]}:$VAL" in
+            # Many of these end up as a word of a git or claude command line.
+            string:-*) die_config "$where: must not start with \`-\`" ;;
+            # A script splits the variable on whitespace: the item would become two.
+            list:*" "*) die_config "$where: an item must not contain a space" ;;
+            list:*) VAL="${VAL//"$NL"/ }" ;;
+        esac
+        rows="$rows$env$TAB$VAL$NL"
+    done
+    command printf '%s' "$rows"
+}
+
 load_registry
 if [ "$#" -eq 1 ] && [ "$1" = list ]; then
     cmd_list
+elif [ "$#" -eq 1 ] && [ "$1" = env ]; then
+    cmd_env
 elif [ "$#" -eq 2 ] && [ "$1" = get ]; then
     cmd_get "$2"
 else
-    die_usage "expected \`get KEY\` or \`list\`"
+    die_usage "expected \`get KEY\`, \`list\` or \`env\`"
 fi

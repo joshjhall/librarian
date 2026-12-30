@@ -41,7 +41,8 @@
 #      target is never silently honoured; the legitimate caller always passes a
 #      `<repo>/<GOLEM_WORKTREE_DIR>/issue-N` path, which validates.
 #   4  cannot resolve the script's own directory (invoked by bare name with no
-#      path component) — refused rather than sourcing config.sh from cwd.
+#      path component) — refused rather than sourcing config.sh from cwd. Also:
+#      librarian.toml is unusable.
 set -euo pipefail
 
 # NOTE: the issue-#21 under-root trust guard below anchors to config.sh's
@@ -74,7 +75,7 @@ case "$_seed_src" in
         ;;
 esac
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 4
 
 wt_path="${1:-}"
 cfg="${2:-$HOME/.claude.json}"

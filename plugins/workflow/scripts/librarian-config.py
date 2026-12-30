@@ -39,9 +39,11 @@ SCHEMA_VERSION = 1
 FILE_NAME = "librarian.toml"
 TRUST_KEY = "repo.trusted_roots"
 REGISTRY = Path(__file__).resolve().parent / "librarian-config.keys.tsv"
-USAGE = """Usage: librarian-config <get KEY|list>
+USAGE = """Usage: librarian-config <get KEY|list|env>
   get KEY   print the key's value (a list prints one item per line)
-  list      print key<TAB>value<TAB>source for every key"""
+  list      print key<TAB>value<TAB>source for every key
+  env       print variable<TAB>value for every key that a file sets and the
+            environment does not (librarian-config-env.sh exports them)"""
 
 Value = str | list[str]
 
@@ -352,6 +354,37 @@ def render(value: Value | None) -> str:
     return "[" + ", ".join(f'"{item}"' for item in quoted) + "]"
 
 
+def as_env(key: Key, value: Value, source: str) -> str:
+    """The value as the text of key's variable, or a ConfigError if it can't be."""
+    where = f"{source}-level {FILE_NAME}: {key.name}"
+    if isinstance(value, str):
+        # Many of these end up as a word of a git or claude command line.
+        if value.startswith("-"):
+            raise ConfigError(f"{where}: must not start with `-`")
+        return value
+    # A script splits the variable on whitespace, so such an item would become two.
+    if any(" " in item for item in value):
+        raise ConfigError(f"{where}: an item must not contain a space")
+    return " ".join(value)
+
+
+def env_rows(
+    registry: Mapping[str, Key],
+    env: Mapping[str, str],
+    layers: list[tuple[str, dict[str, Value]]],
+) -> str:
+    """`env`: what the files add to the environment, one variable per line."""
+    rows = []
+    for key in registry.values():
+        # The trust list is the loader's own; exported, it would outrank the file.
+        if key.name == TRUST_KEY or env.get(key.env):
+            continue
+        value, source = resolve(key, env, layers)
+        if value is not None and source in ("repo", "system"):
+            rows.append(f"{key.env}\t{as_env(key, value, source)}\n")
+    return "".join(rows)
+
+
 def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> tuple[int, str]:
     """Return the exit code and stdout for one command line."""
     registry = load_registry()
@@ -362,8 +395,10 @@ def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> tuple[int, str]:
             value, source = resolve(key, env, layers)
             rows.append(f"{key.name}\t{render(value)}\t{source}\n")
         return 0, "".join(rows)
+    if argv == ["env"]:
+        return 0, env_rows(registry, env, load_layers(env, cwd, registry))
     if len(argv) != 2 or argv[0] != "get":
-        raise UsageError("expected `get KEY` or `list`")
+        raise UsageError("expected `get KEY`, `list` or `env`")
     if argv[1] not in registry:
         raise UsageError(f"no such key: {printable(argv[1])}")
     value, _ = resolve(registry[argv[1]], env, load_layers(env, cwd, registry))

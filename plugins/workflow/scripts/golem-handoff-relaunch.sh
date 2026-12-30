@@ -82,7 +82,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 2
 # shellcheck source=./golem-owner.sh
 . "$SCRIPT_DIR/golem-owner.sh"
 

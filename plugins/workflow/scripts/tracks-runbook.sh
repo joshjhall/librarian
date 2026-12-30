@@ -52,7 +52,8 @@
 #
 # Exit codes:
 #   0  rendered
-#   2  usage error (unknown/missing subcommand, unknown flag)
+#   2  usage error (unknown/missing subcommand, unknown flag), or an unusable
+#      librarian.toml
 #   3  no banked composition to render (tracks.json absent or unreadable)
 set -uo pipefail
 
@@ -82,7 +83,7 @@ TR="$(_bin tr)"
 
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 2
 
 LAUNCH="$SCRIPT_DIR/golem-launch.sh"
 

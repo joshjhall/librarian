@@ -171,7 +171,9 @@ TR="$(_bin tr)"
 
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || {
+    return 2 2>/dev/null || exit 2
+}
 # shellcheck source=./bounded-run.sh
 . "$SCRIPT_DIR/bounded-run.sh"
 # shellcheck source=./golem-owner.sh
@@ -1186,8 +1188,10 @@ liveness_snapshot() {
         # e.g. a Mode-3 container golem — / no jq / indeterminate) falls through to
         # the mtime heartbeat below. golem-transcript-liveness.sh resolves the same
         # <projects>/<slug>/ transcript golem-token-scrape.sh does.
+        # _LIBRARIAN_CONFIG_LOADED: config.sh read librarian.toml when the watch
+        # started and exported it, so a poll must not read it again per golem.
         if [ -x "$SCRIPT_DIR/golem-transcript-liveness.sh" ]; then
-            tclass="$("$SCRIPT_DIR/golem-transcript-liveness.sh" \
+            tclass="$(_LIBRARIAN_CONFIG_LOADED=1 "$SCRIPT_DIR/golem-transcript-liveness.sh" \
                 "$root/$GOLEM_WORKTREE_DIR/issue-$n" 2>/dev/null || true)"
             case "$tclass" in
                 working)
@@ -1211,7 +1215,7 @@ liveness_snapshot() {
                     # the id and the status dir from the SUBJECT together, honoring
                     # a custom GOLEM_STATUS_DIR at any GOLEM_WORKTREE_DIR depth —
                     # the same reason the classifier passes it (#949).
-                    _bg_n="$("$SCRIPT_DIR/golem-work.sh" count \
+                    _bg_n="$(_LIBRARIAN_CONFIG_LOADED=1 "$SCRIPT_DIR/golem-work.sh" count \
                         --worktree "$root/$GOLEM_WORKTREE_DIR/issue-$n" 2>/dev/null || command echo "")"
                     case "$_bg_n" in
                         '' | *[!0-9]* | 0)

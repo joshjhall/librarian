@@ -869,6 +869,10 @@ cmd_check() {
         *) die "review-convergence: --partial must be true or false, got '$partial'" ;;
     esac
 
+    local self="${BASH_SOURCE[0]%/*}"
+    [ "$self" != "${BASH_SOURCE[0]}" ] || self=.
+    # shellcheck source=./librarian-config-env.sh
+    . "$self/librarian-config-env.sh" || exit 2
     ratio="${REVIEW_CONVERGENCE_SURFACE_RATIO:-50}"
     if ! is_nonneg_int "$ratio" || [ "$ratio" -lt 1 ] || [ "$ratio" -gt 100 ]; then
         die "review-convergence: REVIEW_CONVERGENCE_SURFACE_RATIO must be an integer 1-100, got '$ratio'"

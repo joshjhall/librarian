@@ -28,7 +28,7 @@ source "$SCRIPT_DIR/lib/harness.sh"
     SCRIPTS="$REPO_ROOT/plugins/workflow/scripts"
     LOADER="$SCRIPTS/librarian-config.sh"
     REGISTRY="$SCRIPTS/librarian-config.keys.tsv"
-    DOC="$REPO_ROOT/plugins/workflow/docs/librarian-config.md"
+    README="$REPO_ROOT/plugins/workflow/README.md"
     REAL_BASH="$(command -v bash)"
     TAB=$'\t'
 }
@@ -52,7 +52,8 @@ source_fragments "$SCRIPT_DIR/librarian-config" \
     30-refusals.sh \
     40-hidden-characters.sh \
     50-runtime.sh \
-    60-registry.sh
+    60-registry.sh \
+    70-environment.sh
 
 run_fragment_test test_defaults "defaults, and exit 3 for a key without one"
 run_fragment_test test_precedence "env > repo > system > default"
@@ -92,8 +93,21 @@ run_fragment_test test_non_utf8_locale "a non-UTF-8 locale"
 run_fragment_test test_cdpath "an exported CDPATH"
 run_fragment_test test_checkout_code_does_not_run "a checkout's sitecustomize.py"
 run_fragment_test test_broken_registry "a broken key registry"
-run_fragment_test test_doc_matches_registry "the documented schema is the registry"
+run_fragment_test test_docs_are_generated "the documented tables are the registry (#1388)"
 run_fragment_test test_defaults_match_config_sh "defaults agree with config.sh"
+run_fragment_test test_every_default_has_a_key "every config.sh default has a key, and every key a reader"
+run_fragment_test test_readme_defaults "the hand-written README rows agree with the registry"
+run_fragment_test test_env_command "env prints what the files add"
+run_fragment_test test_env_command_refuses "env refuses what a variable cannot hold"
+run_fragment_test test_every_setting_from_a_file "every setting: file value, and the environment wins"
+run_fragment_test test_defaults_do_not_mask_the_files "config.sh's defaults do not hide the files"
+run_fragment_test test_empty_list_is_not_the_default "an empty list is not the default"
+run_fragment_test test_no_file_starts_no_loader "no librarian.toml: nothing changes"
+run_fragment_test test_unreachable_file_is_not_absent "an unreachable file is not an absent one"
+run_fragment_test test_loaded_marker "a polled child does not load again"
+run_fragment_test test_scripts_stop_on_a_broken_file "each script stops on a broken file"
+run_fragment_test test_no_script_ignores_a_failed_load "no script ignores a failed load"
+run_fragment_test test_hook_and_watcher_share_the_feed "the hook and the watchers agree on the feed"
 if [ "$RUNTIMES" = bash ]; then
     skip_test "python3 >= 3.11 not available: python half not run"
 fi

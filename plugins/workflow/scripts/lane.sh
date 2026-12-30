@@ -18,12 +18,16 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
-# config.sh exports its DEFAULTS. golem-launch.sh, a child of `refill`, would take
-# them for the operator's settings and freeze them into the tmux server (#1125),
-# so they are un-exported again below.
-_exported_before=" $(compgen -e | command tr '\n' ' ') "
+# config.sh exports its DEFAULTS and what librarian.toml sets. golem-launch.sh, a
+# child of `refill`, would take them for the operator's settings and freeze them into
+# the tmux server (#1125), so they are un-exported again below. An empty variable
+# counts as unset, as it does in config.sh.
+_exported_before=" "
+for _name in $(compgen -e); do
+    _exported_before="$_exported_before$_name${!_name:+=set} "
+done
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 3
 # shellcheck source=./forge-platform.sh
 . "$SCRIPT_DIR/forge-platform.sh"
 # For yaml_scalar.
@@ -54,7 +58,10 @@ if [ -f .claude/ci-tiering.yml ]; then
 fi
 
 for _name in $(compgen -e); do
-    case "$_exported_before" in *" $_name "*) continue ;; esac
+    case "$_exported_before" in
+        *" $_name=set "*) continue ;;
+        *" $_name "*) [ -n "${!_name}" ] || continue ;; # empty then, empty now
+    esac
     # shellcheck disable=SC2163 # the variable that _name names, deliberately
     export -n "$_name"
 done

@@ -75,7 +75,7 @@
 #   0   rows written / reconciliation passed
 #   1   RECONCILIATION FAILED, or model enumeration truncated. A real, loud
 #       failure: the data is wrong, not absent.
-#   2   usage error, including BIFROST_URL unset
+#   2   usage error, including BIFROST_URL unset and an unusable librarian.toml
 #   3   a required dependency is missing from PATH (jq or curl). One code for
 #       both: the operator response is identical — install the named tool — and
 #       the stderr message always says which one is absent.
@@ -94,7 +94,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 2
 
 EXIT_FAIL=1
 EXIT_USAGE=2

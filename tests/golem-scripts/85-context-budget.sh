@@ -232,7 +232,7 @@ EOF
     shadow="$sb/shadow"
     command mkdir -p "$shadow"
     command cp "$STATUS" "$shadow/golem-status.sh"
-    command cp "$REPO_ROOT/plugins/workflow/scripts/config.sh" "$shadow/config.sh"
+    command cp "$REPO_ROOT"/plugins/workflow/scripts/{config,librarian-config-env}.sh "$shadow/"
     # golem-status.sh sources its per-golem signal families from a sibling
     # fragment (#800), resolved from SCRIPT_DIR like config.sh above — so the
     # shadow dir needs it too, or the copied script loads neither reader and the
@@ -329,7 +329,7 @@ EOF
     shadow="$sb/shadow"
     command mkdir -p "$shadow"
     command cp "$STATUS" "$shadow/golem-status.sh"
-    command cp "$REPO_ROOT/plugins/workflow/scripts/config.sh" "$shadow/config.sh"
+    command cp "$REPO_ROOT"/plugins/workflow/scripts/{config,librarian-config-env}.sh "$shadow/"
     # golem-status.sh sources its per-golem signal families from a sibling
     # fragment (#800), resolved from SCRIPT_DIR like config.sh above — so the
     # shadow dir needs it too, or the copied script loads neither reader and the
@@ -388,7 +388,7 @@ EOF
     shadow="$sb/shadow"
     command mkdir -p "$shadow"
     command cp "$STATUS" "$shadow/golem-status.sh"
-    command cp "$REPO_ROOT/plugins/workflow/scripts/config.sh" "$shadow/config.sh"
+    command cp "$REPO_ROOT"/plugins/workflow/scripts/{config,librarian-config-env}.sh "$shadow/"
     # golem-status.sh sources its per-golem signal families from a sibling
     # fragment (#800), resolved from SCRIPT_DIR like config.sh above — so the
     # shadow dir needs it too, or the copied script loads neither reader and the
