@@ -456,6 +456,7 @@ report_finding() {
 # carry_finding <golem> — keep the previous sweep's line for a golem whose mode this
 # sweep could not read. A modal hides the footer, and that is not a recovery: without
 # this, every prompt a drifted golem raises would make its standing line print again.
+# Manual mode has no footer pane_mode_class knows, so it is carried too.
 carry_finding() {
     while IFS= read -r _cf_line; do
         case "$_cf_line" in

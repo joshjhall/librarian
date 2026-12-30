@@ -78,6 +78,15 @@ test_mode_watch_prints_other_standing_findings_once() {
     command : >"$sb/pane.txt"
     _watch_sweeps "$sb" "$sb/hook" 3
     assert_equals 1 "$(_count_lines 'golem-7 — pane unreadable')" "a blank pane prints once"
+
+    # A blank pane replaces the line it follows, so that one prints again after it.
+    command cp "$sb/pane.txt" "$sb/pane.blank"
+    _pane_footer "$(_footer_plan)" >"$sb/pane.plan"
+    command cp "$sb/pane.plan" "$sb/pane.txt"
+    command printf 'case "$1" in 2) command cp "%s" "%s" ;; 3) command cp "%s" "%s" ;; esac\n' \
+        "$sb/pane.blank" "$sb/pane.txt" "$sb/pane.plan" "$sb/pane.txt" >"$sb/hook"
+    _watch_sweeps "$sb" "$sb/hook" 4
+    assert_equals 2 "$(_count_lines 'golem-7 — DRIFT')" "drift prints again after a blank pane, once"
 }
 
 # A new reason, or a new state, is news.
