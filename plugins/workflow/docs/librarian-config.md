@@ -92,7 +92,7 @@ as written for a newer librarian.
 | `ci_tiering.full_run_workflow` | string | repo | none | none | Workflow file that runs the repo's full CI, such as `ci.yml`. Setting any `ci_tiering` key says that the repo narrows its CI on a PR |
 | `ci_tiering.merge_gate_check` | string | repo | none | none | Display name of the check that is red on a narrowed run by design |
 | `ci_tiering.auto_retry_job` | string | repo | none | none | Display name of the job whose run is retried automatically when it never got a runner; needs the next key and `ci_tiering.merge_gate_check` |
-| `ci_tiering.auto_retry_max_attempts` | int:0-1000 | repo | none | none | The automatic retry happens only on an attempt below this |
+| `ci_tiering.auto_retry_max_attempts` | int:0-1000 | repo | none | none | The automatic retry happens while fewer than this many attempts of the run, the failed one included, lost the job that way |
 | `workflow.wall_timeout` | int:1-10080 | system | `LIBRARIAN_WORKFLOW_WALL_TIMEOUT` | `20` | Minutes one Workflow run gets before it is extended or put to a human |
 | `workflow.wall_max_extensions` | int:0-1000 | system | `LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS` | `1` | Extra intervals of that length granted at L3 and L4 |
 | `review.route` | string | system | `LIBRARIAN_REVIEW_ROUTE` | `auto` | `auto` lets a documentation-only diff take the cheap review; any other value always runs the full one |
