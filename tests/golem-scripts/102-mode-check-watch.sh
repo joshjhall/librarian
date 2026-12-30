@@ -218,10 +218,13 @@ test_mode_watch_unreadable_golem_keeps_only_its_own_line() {
 case "\$1" in
     2) command cp "$sb/pane.auto" "$sb/paneB" ;;
     3) command cp "$sb/pane.plan" "$sb/paneB" ;;
+    5) command cp "$sb/pane.plan" "$sb/paneA" ;;
 esac
 EOF
-    _watch_sweeps "$sb" "$sb/hook" 4
-    assert_equals 0 "$(_count_lines 'golem-7 — ')" "control: golem-7's mode is never read"
+    _watch_sweeps "$sb" "$sb/hook" 5
+    # Its line in sweep 5 shows golem 7 is swept, so its silence before is the prompt.
+    assert_not_contains "${RUN_OUT%%"[sweep 5]"*}" "golem-7 — " "control: golem-7's mode is not read while the prompt is open"
+    assert_contains "${RUN_OUT#*"[sweep 5]"}" "golem-7 — UNCLEAR" "control: golem-7 is swept"
     assert_equals 2 "$(_count_lines 'golem-8 — UNCLEAR')" "golem-8's line prints again after its recovery, once"
 }
 
