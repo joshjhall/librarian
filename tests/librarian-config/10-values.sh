@@ -58,17 +58,26 @@ test_repo_may_only_lower_the_level() {
 }
 
 test_list_command() {
+    local rt
     fresh
     toml "$SYS" "[worktree]\ndir = 'wt'\nlocal_files = ['a b', 'c\"d', 'e\\\\f&']\n"
     toml "$REPO" '[branch]\nprefix = "issue/"\n'
     ENVS=("HOME=$H" "GOLEM_BASE_REF=origin/dev")
-    expect "every key with its source" 0 "worktree.dir${TAB}wt${TAB}system
+    for rt in $RUNTIMES; do
+        load "$rt" list
+        assert_exit 0 "$RC" "$rt: list: exit code"
+        assert_equals "$(command grep -v '^#' "$REGISTRY" | command cut -f 1)" \
+            "$(command printf '%s\n' "$OUT" | command cut -f 1)" "$rt: list: every key, in order"
+        OUT="$(command printf '%s\n' "$OUT" |
+            command grep -E '^(worktree\.(dir|local_files)|golem\..*|branch\..*|repo\..*)'"$TAB")"
+        assert_equals "worktree.dir${TAB}wt${TAB}system
 worktree.local_files${TAB}[\"a b\", \"c\\\"d\", \"e\\\\f&\"]${TAB}system
 golem.model${TAB}-${TAB}unset
 golem.level${TAB}4${TAB}default
 branch.prefix${TAB}issue/${TAB}repo
 branch.base_ref${TAB}origin/dev${TAB}env
-repo.trusted_roots${TAB}-${TAB}unset" list
+repo.trusted_roots${TAB}-${TAB}unset" "$OUT" "$rt: list: values and sources"
+    done
 }
 
 # A partial table would read as a complete one.

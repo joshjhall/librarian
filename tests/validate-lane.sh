@@ -122,6 +122,7 @@ elif command == "new-session":
         sys.exit("tmux: cannot start")
     listed.write_text("\n".join([*names, after("-s")]) + "\n")
     (stub / "tmux-env").write_text("\n".join(sorted(os.environ)))
+    (stub / "tmux-args").write_text("\n".join(args))
 elif command == "kill-session":
     if after("-t") not in names:
         sys.exit("can't find session: " + after("-t"))
@@ -194,8 +195,16 @@ test_a_lane_end_to_end() {
     run_in "$REPO" "$SCRIPTS/tracks.sh" init --from "$SANDBOX/composed.json"
     assert_equals "0" "$RC" "the plan is written ($OUT)"
 
-    run_in "$REPO" "$LANE" refill 0
+    # A librarian.toml, and a variable that is exported but empty (#1388).
+    command mkdir -p "$SANDBOX/home/.claude"
+    printf 'schema_version = 1\n[golem]\nmodel = "file-model"\n[watch]\nwork_max_age = 77\n' \
+        >"$SANDBOX/home/.claude/librarian.toml"
+    run_in "$REPO" env GOLEM_MODEL= "$LANE" refill 0
+    command rm "$SANDBOX/home/.claude/librarian.toml"
     assert_equals "0" "$RC" "a pending lane is started ($OUT)"
+    assert_contains "$(command cat "$SANDBOX/tmux-args")" "file-model" "with the model from librarian.toml"
+    assert_equals "" "$(command grep -E '^GOLEM_(MODEL|WORK_MAX_AGE)$' "$SANDBOX/tmux-env" || true)" \
+        "and no value of that file reaches tmux as the operator's"
     assert_true "[ -d '$REPO/.worktrees/issue-1' ]" "with a real worktree"
     assert_contains "$(command cat "$SANDBOX/sessions")" "-1" "and a session"
     assert_contains "$(command cat "$STATUS/golem-1.json")" '"orchestrator": "orch-1"' \

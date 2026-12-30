@@ -831,6 +831,33 @@ test_launch_does_not_leak_config_defaults() {
     assert_equals "" "$leaked" "config.sh's defaulted knobs are not handed to tmux"
 }
 
+# Nor may what config.sh read from librarian.toml (#1388). GOLEM_MODEL is exported
+# but empty, which counts as unset: it must not pass for the operator's setting.
+test_launch_does_not_leak_file_values() {
+    local sb envlog rc leaked
+    new_sandbox sb
+    envlog="$sb/tmux-env.log"
+    command mkdir -p "$sb/.claude"
+    command printf 'schema_version = 1\n[golem]\nlevel = 2\nmodel = "m-file"\n[watch]\npoll_interval = 9\n' \
+        >"$sb/.claude/librarian.toml"
+    (
+        unset GOLEM_LEVEL GOLEM_WATCH_INTERVAL CLAUDE_CONFIG_DIR
+        run_launch_auth "$sb" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_ENV_LOG="$envlog" GOLEM_MODEL=
+        command printf '%s' "$RUN_RC" >"$sb/rc"
+    )
+    rc="$(command cat "$sb/rc" 2>/dev/null || true)"
+    assert_exit 0 "$rc" "launch dispatches (exit 0)"
+    # lint-allow-unanchored: $envlog is a per-run env dump, no committed prose
+    assert_file_contains "$envlog" "TMUX_STUB_LOG=$sb/tmux-args.log" \
+        "control: the env log is this launch's tmux env"
+    # lint-allow-unanchored: a per-run argv log, no committed prose
+    assert_file_contains "$sb/tmux-args.log" "--level 2" "control: the file was read"
+    # lint-allow-unanchored: a per-run argv log, no committed prose
+    assert_file_contains "$sb/tmux-args.log" "m-file" "control: its model is on the launch line"
+    leaked="$(command grep -E '^(GOLEM_LEVEL|GOLEM_MODEL|GOLEM_WATCH_INTERVAL)=.' "$envlog" || true)"
+    assert_equals "" "$leaked" "the file's values are not handed to tmux"
+}
+
 # An operator override exported in the launcher's own env still propagates.
 test_launch_keeps_operator_exported_override() {
     local sb envlog rc

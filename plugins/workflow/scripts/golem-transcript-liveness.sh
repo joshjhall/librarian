@@ -177,7 +177,8 @@
 #   0  class written to stdout (working|background|idle|errored)
 #   1  usage error (no worktree-dir argument)
 #   2  no transcript dir / no *.jsonl session / indeterminate (no top-level turn,
-#      or a `working` verdict demoted stale past GOLEM_STALL_THRESHOLD)
+#      or a `working` verdict demoted stale past GOLEM_STALL_THRESHOLD); or librarian.toml is
+#      unusable
 #   3  jq not on PATH (cannot parse the transcript)
 #
 # Portability: bash-3.2 clean (no declare -A / mapfile / namerefs / ${v,,}); all
@@ -215,6 +216,8 @@ STAT="$(_bin stat)"
 # Sibling-script dir, for the golem-work.sh registry lookup (#949). Resolved the
 # same way every sibling does, and AFTER _bin so even dirname is PATH-portable.
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./librarian-config-env.sh
+. "$SCRIPT_DIR/librarian-config-env.sh" || exit 2
 
 # --- Signal A: the background-work registry lookup (#949) --------------------
 #
@@ -246,7 +249,7 @@ work_open_count() {
         command echo 0
         return 0
     }
-    "$SCRIPT_DIR/golem-work.sh" count --worktree "$1" 2>/dev/null || command echo 0
+    _LIBRARIAN_CONFIG_LOADED=1 "$SCRIPT_DIR/golem-work.sh" count --worktree "$1" 2>/dev/null || command echo 0
 }
 
 # work_says_background <worktree> — true when the registry holds at least one

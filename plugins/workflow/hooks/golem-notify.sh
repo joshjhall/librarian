@@ -98,8 +98,8 @@ case "$common_dir" in
         common_dir="$(cd "$common_dir" 2>/dev/null && pwd -P || printf '%s' "$common_dir")"
         ;;
 esac
-# Inline twin of config.sh's golem_root_of_common_dir (#1585; this hook sources
-# nothing). A bare host's feed must land where the readers look: in srv/a.git, not
+# Inline twin of config.sh's golem_root_of_common_dir (#1585; this hook does
+# not source it). A bare host's feed must land where the readers look: in srv/a.git, not
 # in the srv/ it shares with srv/b.git. Parity: tests/golem-notify/70-repo-key.sh.
 root="$("$DIRNAME" "$common_dir")"
 case "$common_dir" in
@@ -126,11 +126,28 @@ esac
 # Resolve the status dir the same single way the reader scripts do
 # (golem-status.sh / golem-gate-watch.sh / golem-inbox.sh all use config.sh's
 # GOLEM_WORKTREE_DIR / GOLEM_STATUS_DIR), so an override moves the emitter and
-# its readers together instead of silently splitting the feed path (#405). The
-# two defaults are inlined verbatim from config.sh (lines 66,70) rather than
-# sourced: this hook is deliberately minimal and always-exit-0, and sourcing
-# config.sh would also pull in its repo_root()/superproject probe, changing the
-# git-common-dir root resolution above that must stay preserved. With both unset
+# its readers together instead of silently splitting the feed path (#405).
+#
+# librarian.toml is read first, as config.sh does (#1388), or a worktree.dir set
+# there would send events to a feed nobody watches. It is read from the main
+# checkout, where the readers run: a broken copy on this golem's branch would
+# otherwise silence the golem while they go on watching. If the main one is
+# unusable, nothing is written: the readers stop too, and the default path could be
+# the wrong one.
+hook_dir="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd -P)"
+golem_cwd="$(pwd -P)"
+config_ok=1
+# shellcheck source=../scripts/librarian-config-env.sh
+{ cd "$root" && . "$hook_dir/../scripts/librarian-config-env.sh"; } || config_ok=0
+cd "$golem_cwd" || exit 0
+if [ "$config_ok" = 0 ]; then
+    printf 'golem-notify: the librarian.toml settings could not be read; this event was not recorded\n' >&2
+    exit 0
+fi
+# The two defaults are inlined verbatim from config.sh rather than sourced: this
+# hook is deliberately minimal and always-exit-0, and sourcing config.sh would
+# also pull in its repo_root()/superproject probe, changing the git-common-dir
+# root resolution above that must stay preserved. With both unset
 # this yields .worktrees/.status — byte-for-byte the old hardcoded path. The
 # `:=` assign-default form is safe under the `set -u` active here.
 : "${GOLEM_WORKTREE_DIR:=.worktrees}"
@@ -323,7 +340,7 @@ fi
 #      launched golem's `repo` equals its session key exactly, even where this
 #      hook's root would resolve differently (a submodule checkout).
 #   2. Else derived from the main `root` resolved above: the INLINE TWIN of
-#      golem_repo_id + _golem_str_hash (this hook sources nothing). Covers a
+#      golem_repo_id + _golem_str_hash (this hook does not source it). Covers a
 #      solo /workflow:golem and a container golem. Parity with config.sh is
 #      pinned by tests/golem-notify/70-repo-key.sh.
 #
@@ -360,7 +377,7 @@ ts="$("$DATE" -u +%FT%TZ)"
 # GOLEM_ORCHESTRATOR by golem-launch.sh. Reduced to golem-owner.sh's id alphabet
 # (so neither path needs to escape it) and OMITTED when empty, so an unowned
 # golem's line gains no `orchestrator` key (only `repo`, #1467). Inline, not sourced from
-# golem-owner.sh: this hook sources nothing (it must never block the golem).
+# golem-owner.sh: this hook does not source it (it must never block the golem).
 orch="$(printf '%s' "${GOLEM_ORCHESTRATOR:-}" | LC_ALL=C "$TR" -cd 'A-Za-z0-9_.:-')"
 if command -v jq >/dev/null 2>&1; then
     line="$(jq -cn --arg ts "$ts" --arg golem "$golem" --arg event "$event" --arg message "$message" \

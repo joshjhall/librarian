@@ -82,7 +82,9 @@ WC="$(_bin wc)"
 
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || {
+    return 2 2>/dev/null || exit 2
+}
 
 # An empty root would read /.worktrees/.status and report an empty fleet at exit 0,
 # so "could not look" must stop here (#1554). An absolute GOLEM_STATUS_DIR does not

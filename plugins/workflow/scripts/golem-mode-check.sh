@@ -120,7 +120,7 @@ TAIL="$(_bin tail)"
 
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 2
 # Ownership guard (#1360): every keystroke this script sends to a golem passes
 # owner_require, and the sweep enumerates through owner_list_sessions.
 # shellcheck source=./golem-owner.sh

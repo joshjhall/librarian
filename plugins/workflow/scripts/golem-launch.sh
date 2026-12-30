@@ -150,7 +150,7 @@
 #   0  success (preflight: rules present in at least one scope; launch: started)
 #   1  launch: `tmux new-session` itself failed (any token file is removed)
 #      any subcommand that needs the repo root: git is older than 2.31 (#1551)
-#   2  usage error
+#   2  usage error, or an unusable librarian.toml
 #   3  preflight: launch rules MISSING in both scopes (actionable, not opaque);
 #      launch: plugin version skew detected (running helper != active install),
 #      or the plugin is not resolvable / reports zero skills (#946), or a
@@ -162,16 +162,21 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Snapshot the exported names BEFORE config.sh, so `launch` can tell the knobs
-# config.sh merely DEFAULTED apart from ones the operator exported (#1125).
-_pre_config_exports=" $(compgen -e | command tr '\n' ' ') "
+# config.sh merely DEFAULTED, or read from librarian.toml (#1388), apart from ones
+# the operator exported (#1125). An empty one counts as unset, as it does there.
+_pre_config_exports=" "
+for _name in $(compgen -e); do
+    _pre_config_exports="$_pre_config_exports$_name${!_name:+=set} "
+done
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 2
 CONFIG_DEFAULT_EXPORTS=""
 for _name in $(compgen -e); do
     case "$_pre_config_exports" in
-        *" $_name "*) ;;
-        *) CONFIG_DEFAULT_EXPORTS="$CONFIG_DEFAULT_EXPORTS $_name" ;;
+        *" $_name=set "*) continue ;;
+        *" $_name "*) [ -n "${!_name}" ] || continue ;; # empty then, empty now
     esac
+    CONFIG_DEFAULT_EXPORTS="$CONFIG_DEFAULT_EXPORTS $_name"
 done
 unset _pre_config_exports _name
 
@@ -696,7 +701,7 @@ launch_line() {
     # SKILL.md Phase D / mode-protocol.md § Supervised launch. `sh -c` as its
     # own argv words: tmux execs a multi-word command directly but hands a
     # single string to the operator's default-shell, which may be fish/csh (#1159).
-    local model_flag id orch_env="" stamps="" opt val sess repo
+    local model_flag payload id orch_env="" stamps="" opt val sess repo
     # Repo-scoped session name (#1357): `golem-N` alone collided across repos.
     sess="$(golem_session_name "$n" "$root")" || return 1
     # The same key rides GOLEM_REPO into every event the golem emits (#1467).
@@ -714,8 +719,17 @@ launch_line() {
         # is quoted because zsh expands an unquoted `=word` as a command path (#1356).
         [ -n "$opt" ] && stamps="$stamps && tmux set-option -t '=$sess:' $opt $(_sh_quote "$val")"
     done < <(golem_stamps "$id" "$root")
+    payload="claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'"
+    # model_flag is quoted for ONE shell, the `sh -c`. The pasting shell is a second
+    # one, and inside plain double quotes the flag's own `"` would end the word and
+    # leave the model bare, so its text could add a command (#1388).
+    if [ -n "$model_flag" ]; then
+        payload="$(_sh_quote "$payload")"
+    else
+        payload="\"$payload\""
+    fi
     command printf '%s' \
-        "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c \"claude$model_flag --permission-mode auto '/workflow:next-issue $n --level $level' ; claude$model_flag --permission-mode auto '/workflow:ship-issue'\"$stamps"
+        "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c $payload$stamps"
 }
 
 # require_relative_worktree_dir — refuse an absolute GOLEM_WORKTREE_DIR (#1356).

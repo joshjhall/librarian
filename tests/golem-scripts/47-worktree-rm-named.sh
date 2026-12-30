@@ -545,3 +545,24 @@ test_worktree_rm_named_issue_nondigit_stays_in_name_mode() {
     branches="$(sb_git "$sb" branch --list "tmp/issue-probe-890")"
     assert_not_empty "$branches" "the unmerged scratch branch survives"
 }
+
+# A base that IS the branch, by name or by commit, contains it trivially. A repo's
+# librarian.toml can set the base (#1388), so that must not read as merged.
+test_worktree_rm_named_base_ref_cannot_be_the_branch_itself() {
+    local sb tip base
+    for base in name commit; do
+        new_sandbox sb
+        make_named_worktree "$sb" "self-$base" "tmp/self-1388"
+        sb_git "$sb/.worktrees/self-$base" commit -q --allow-empty -m "unmerged work" 2>/dev/null
+        tip="$(sb_git "$sb" rev-parse refs/heads/tmp/self-1388)"
+        assert_true "[ '$tip' != '$(sb_git "$sb" rev-parse HEAD)' ]" "control: the branch has a commit of its own"
+        if [ "$base" = name ]; then
+            run_wt_rm_with_base "$sb" "tmp/self-1388" "self-$base"
+        else
+            run_wt_rm_with_base "$sb" "$tip" "self-$base"
+        fi
+        assert_contains "$RUN_OUT" "no other branch or tag holds its commits" "the base's $base: says why"
+        assert_equals "$tip" "$(sb_git "$sb" rev-parse refs/heads/tmp/self-1388 2>/dev/null)" \
+            "the base's $base: the branch is kept"
+    done
+}

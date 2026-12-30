@@ -214,7 +214,7 @@ test_a_failed_save_removes_the_old_file() {
 
     resave_first
     command mkdir -p "$bare"
-    command cp "$SCRIPTS"/review-*.sh "$SCRIPTS/config.sh" "$bare/"
+    command cp "$SCRIPTS"/review-*.sh "$SCRIPTS/config.sh" "$SCRIPTS/librarian-config-env.sh" "$bare/"
     sb "$bare/review-result.sh" save --issue 7 --attempt 1 --transcript-dir "$saved"
     refused "cannot read the bundled harness" "a missing bundled harness"
 
@@ -345,7 +345,8 @@ test_a_failed_measurement_is_not_saved() {
     local bin="$SANDBOX/scripts"
     command mkdir -p "$bin" "$SANDBOX/skills/ship-issue"
     command cp "$SHIP/workflow.js" "$SANDBOX/skills/ship-issue/"
-    command cp "$SCRIPTS/review-result.sh" "$SCRIPTS/review-scratch.sh" "$SCRIPTS/config.sh" "$bin/"
+    command cp "$SCRIPTS/review-result.sh" "$SCRIPTS/review-scratch.sh" "$SCRIPTS/config.sh" \
+        "$SCRIPTS/librarian-config-env.sh" "$bin/"
     command printf '#!/usr/bin/env bash\nexit 2\n' >"$bin/review-engagement.sh"
     command chmod +x "$bin/review-engagement.sh"
     sb "$bin/review-result.sh" save --issue 7 --attempt 1 --transcript-dir "$T"

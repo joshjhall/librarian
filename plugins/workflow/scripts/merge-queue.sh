@@ -73,7 +73,7 @@ TR="$(_bin tr)"
 
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
-. "$SCRIPT_DIR/config.sh"
+. "$SCRIPT_DIR/config.sh" || exit 3
 # shellcheck source=./forge-platform.sh
 . "$SCRIPT_DIR/forge-platform.sh"
 

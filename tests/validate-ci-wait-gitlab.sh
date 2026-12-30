@@ -525,7 +525,7 @@ MUT="$SB/mut"
 command mkdir -p "$MUT"
 command cp "$SCRIPTS/ci-wait-gitlab.sh" "$SCRIPTS/gitlab-pipelines.py" \
     "$SCRIPTS/bounded-run.sh" "$SCRIPTS/ci-wait-timeout.sh" \
-    "$SCRIPTS/threshold-check.sh" "$MUT/"
+    "$SCRIPTS/threshold-check.sh" "$SCRIPTS/librarian-config-env.sh" "$MUT/"
 
 # mutant_exits SCRIPT — the exit code of every tool case under SCRIPT.
 mutant_exits() {

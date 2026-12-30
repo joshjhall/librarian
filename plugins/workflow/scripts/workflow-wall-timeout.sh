@@ -55,6 +55,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./threshold-check.sh
 . "$SCRIPT_DIR/threshold-check.sh"
+# shellcheck source=./librarian-config-env.sh
+. "$SCRIPT_DIR/librarian-config-env.sh" || exit 2
 
 USAGE="Usage: workflow-wall-timeout check --elapsed-min N --level L [--extensions-used K]
   N = cumulative wall-minutes waited so far (non-negative integer)

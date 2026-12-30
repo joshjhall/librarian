@@ -321,6 +321,46 @@ def test_run_list_has_a_row_per_key(host):
     assert ["golem.level", "4", "default"] in rows
 
 
+def test_run_env_prints_what_the_files_add(host):
+    env, repo, system = host
+    assert lc.run(["env"], env, repo) == (0, "")
+    system.write_text(
+        "schema_version = 1\n[worktree]\nlocal_files = ['a', 'b']\n"
+        "[golem]\nlevel = 1\nmodel = 'm'\n[repo]\ntrusted_roots = ['/t']\n"
+    )
+    env |= {"GOLEM_MODEL": "e", "GOLEM_LEVEL": ""}
+    rows = "GOLEM_WORKTREE_LOCAL_FILES\ta b\nGOLEM_LEVEL\t1\n"
+    assert lc.run(["env"], env, repo) == (0, rows)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "source", "expected"),
+    [
+        (STRING, "a -b", "system", "a -b"),
+        (STRING, "]Az09._/:@+[-", "repo", "]Az09._/:@+[-"),
+        (LIST, [], "repo", ""),
+        (LIST, ["-a", "b"], "repo", "-a b"),
+    ],
+)
+def test_as_env(key, value, source, expected):
+    assert lc.as_env(key, value, source) == expected
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        (STRING, "-b"),
+        (STRING, "--x=y"),
+        (STRING, "a;b"),
+        (STRING, "a\n"),
+        (LIST, ["a", "b c"]),
+    ],
+)
+def test_as_env_refuses(key, value):
+    with pytest.raises(lc.ConfigError, match=f"^repo-level librarian.toml: {key.name}"):
+        lc.as_env(key, value, "repo")
+
+
 @pytest.mark.parametrize(
     "argv", [[], ["get"], ["get", "a", "b"], ["list", "x"], ["get", "no.such"]]
 )

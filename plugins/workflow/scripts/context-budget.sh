@@ -120,7 +120,7 @@
 #   0  reading + verdict written to stdout
 #   1  usage error (bad/missing subcommand or worktree-dir)
 #   2  no transcript directory, no *.jsonl session, or no parsable top-level
-#      record in it
+#      record in it; or librarian.toml is unusable
 #   3  jq not on PATH (cannot parse the transcript)
 #
 # Portability: bash-3.2 clean (no declare -A / mapfile / namerefs / ${v,,}); all
@@ -163,6 +163,11 @@ if ! command -v jq >/dev/null 2>&1; then
     command echo "context-budget: jq not found on PATH — cannot parse transcript" >&2
     exit 3
 fi
+
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ] || SCRIPT_DIR=.
+# shellcheck source=./librarian-config-env.sh
+. "$SCRIPT_DIR/librarian-config-env.sh" || exit 2
 
 # Defaults live here as well as in config.sh so this script is runnable
 # standalone (config.sh is sourced by the golem scripts, not by every caller).
@@ -223,8 +228,6 @@ if [ "$CONTEXT_BUDGET_THRESHOLD" -le 0 ]; then
 fi
 
 # No dirname: this runs with a stripped PATH too.
-SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
-[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ] || SCRIPT_DIR=.
 # shellcheck source=./transcript-dir.sh
 . "$SCRIPT_DIR/transcript-dir.sh" || {
     command echo "context-budget: cannot load $SCRIPT_DIR/transcript-dir.sh" >&2

@@ -1,11 +1,11 @@
 # `librarian.toml`: format, locations and loader
 
 `librarian.toml` records how librarian should work on a host and in a repo.
-Scripts read it through one command, `scripts/librarian-config.sh`.
+Every setting is also an environment variable, which outranks both files. With no
+`librarian.toml`, the scripts use the environment and the defaults below.
 
-> **Nothing consumes it yet.** The loader works, but the existing scripts still
-> read only their environment variables until #1388 routes them through it. A key
-> set today changes what `librarian-config.sh` prints and nothing else.
+Two settings files stay separate for now and are read only as YAML:
+`.claude/pre-review.yml` and `.claude/ci-tiering.yml`.
 
 ## Files
 
@@ -44,19 +44,66 @@ as written for a newer librarian.
 
 ## Keys
 
-| Key | Type | File | Env override | Default |
-| --- | --- | --- | --- | --- |
-| `worktree.dir` | string | system | `GOLEM_WORKTREE_DIR` | `.worktrees` |
-| `worktree.local_files` | list | system | `GOLEM_WORKTREE_LOCAL_FILES` | `.env .claude/settings.local.json` |
-| `golem.model` | string | both | `GOLEM_MODEL` | none |
-| `golem.level` | int:1-4 | both:min | `GOLEM_LEVEL` | `4` |
-| `branch.prefix` | string | repo | `GOLEM_BRANCH_PREFIX` | `feature/issue-` |
-| `branch.base_ref` | string | repo | `GOLEM_BASE_REF` | `origin/main` |
-| `repo.trusted_roots` | list | system | `LIBRARIAN_TRUSTED_ROOTS` | none |
+<!-- BEGIN GENERATED config keys: edit librarian-config.keys.tsv, then `just gen-config-docs` -->
+
+| Key | Type | File | Env override | Default | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `worktree.dir` | string | system | `GOLEM_WORKTREE_DIR` | `.worktrees` | Directory holding per-issue worktrees, relative to the repo root |
+| `worktree.status_dir` | string | system | `GOLEM_STATUS_DIR` | none | Directory holding golem status files and `feed.jsonl`; unset means `.status` inside `worktree.dir` |
+| `worktree.local_files` | list | system | `GOLEM_WORKTREE_LOCAL_FILES` | `.env .claude/settings.local.json` | Gitignored files copied into a new worktree |
+| `worktree.base_fetch_timeout` | int:1-86400 | system | `GOLEM_BASE_FETCH_TIMEOUT` | `30` | Limit in seconds on fetching the base ref before a worktree forks |
+| `worktree.rename_timeout` | int:1-86400 | system | `GOLEM_RENAME_TIMEOUT` | `30` | Limit in seconds on moving a stuck worktree aside |
+| `worktree.post_remove_hook` | string | system | `GOLEM_POST_REMOVE_HOOK` | none | Program run after a worktree is removed; unset means `.golem/post-remove` in the main checkout, if there is one |
+| `worktree.post_remove_hook_timeout` | int:1-86400 | system | `GOLEM_POST_REMOVE_HOOK_TIMEOUT` | `300` | Limit in seconds on that program |
+| `cache.cargo_dir` | string | system | `GOLEM_CARGO_CACHE_DIR` | `/cache/target` | Root of the per-worktree Rust build directories; a path that does not exist turns them off |
+| `cache.uv_dir` | string | system | `GOLEM_UV_CACHE_DIR` | `/cache/venv` | Root of the per-worktree Python virtualenvs; a path that does not exist turns them off |
+| `golem.model` | string | both | `GOLEM_MODEL` | none | Model a golem runs on; unset inherits the session default |
+| `golem.level` | int:1-4 | both:min | `GOLEM_LEVEL` | `4` | Autonomy level a golem launches at |
+| `branch.prefix` | string | repo | `GOLEM_BRANCH_PREFIX` | `feature/issue-` | Prefix of an issue branch name |
+| `branch.base_ref` | string | repo | `GOLEM_BASE_REF` | `origin/main` | Ref that new worktree branches fork from |
+| `events.sinks` | list | system | `GOLEM_EVENT_SINKS` | none | `http(s)://` endpoints each golem event is POSTed to, besides `feed.jsonl`; the variable also accepts commas. An event can quote a permission request, so list only endpoints you control |
+| `events.sink_timeout` | int:1-300 | system | `GOLEM_EVENT_SINK_TIMEOUT` | `2` | Limit in seconds on each of those POSTs |
+| `events.listen_addr` | string | system | `GOLEM_EVENT_LISTEN_ADDR` | `127.0.0.1` | Address `golem-event-listener.sh` binds |
+| `events.listen_port` | int:1-65535 | system | `GOLEM_EVENT_LISTEN_PORT` | `8787` | Port it binds |
+| `events.max_body` | int:1-999999999 | system | `GOLEM_EVENT_MAX_BODY` | `65536` | Largest request body in bytes it accepts |
+| `watch.gate_ttl` | int:1-999999999 | system | `GOLEM_BLOCK_TTL` | `3600` | Seconds a gate in the feed counts as current |
+| `watch.poll_interval` | int:1-86400 | system | `GOLEM_WATCH_INTERVAL` | `5` | Seconds between polls of the `--stream` modes of `golem-gate-watch.sh` |
+| `watch.stall_threshold` | int:1-999999999 | system | `GOLEM_STALL_THRESHOLD` | `1200` | Seconds without progress before a golem is reported as possibly stalled |
+| `watch.heartbeat_interval` | int:1-86400 | system | `GOLEM_HEARTBEAT_INTERVAL` | `60` | Seconds between polls of the liveness stream |
+| `watch.summary_interval` | int:0-999999999 | system | `GOLEM_LIVENESS_SUMMARY_INTERVAL` | `900` | Seconds between the liveness stream's summary lines; 0 turns them off |
+| `watch.sweep_interval` | int:1-86400 | system | `GOLEM_SWEEP_INTERVAL` | none | Seconds between `golem-status.sh --watch` sweeps; unset means the autonomy level decides |
+| `watch.work_max_age` | int:1-999999999 | system | `GOLEM_WORK_MAX_AGE` | `3600` | Seconds before a registered background task counts as leaked |
+| `inbox.wait` | int:1-86400 | system | `GOLEM_INBOX_WAIT` | `300` | Seconds one `golem-inbox.sh consume` call waits for an answer; keep it under the Bash tool's 600 |
+| `inbox.poll` | int:1-86400 | system | `GOLEM_INBOX_POLL` | `3` | Seconds between its reads |
+| `mode_check.fix_attempts` | int:1-1000 | system | `GOLEM_MODE_FIX_ATTEMPTS` | `3` | Keystrokes `golem-mode-check.sh --fix` sends one golem before it escalates |
+| `mode_check.interval` | int:1-86400 | system | `GOLEM_MODE_CHECK_INTERVAL` | `60` | Seconds between `golem-mode-check.sh --watch` polls |
+| `merge.max_attempts` | int:1-1000 | system | `MERGE_QUEUE_MAX_ATTEMPTS` | `3` | Rebases tried when the base branch moves during a merge |
+| `merge.lock_max_age` | int:1-999999999 | system | `MERGE_QUEUE_LOCK_MAX_AGE` | `7200` | Seconds before another golem may take over the merge lock |
+| `merge.lock_wait` | int:0-86400 | system | `MERGE_QUEUE_WAIT` | `300` | Seconds one `merge-queue.sh acquire` call waits for the lock; keep it under the Bash tool's 600 |
+| `merge.unknown_polls` | int:0-1000 | system | `MERGE_QUEUE_UNKNOWN_POLLS` | `3` | Extra reads while GitHub has not yet computed whether a PR can merge |
+| `merge.unknown_sleep` | int:0-86400 | system | `MERGE_QUEUE_UNKNOWN_SLEEP` | `3` | Seconds between those reads |
+| `merge.timeout` | int:1-86400 | system | `LIBRARIAN_MERGE_TIMEOUT` | `120` | Limit in seconds on one merge call of `merge-when-green.sh` |
+| `ci_wait.timeout` | int:1-10080 | system | `LIBRARIAN_CI_WAIT_TIMEOUT` | `15` | Minutes to wait for CI before the wait is extended or put to a human |
+| `ci_wait.max_extensions` | int:0-1000 | system | `LIBRARIAN_CI_WAIT_MAX_EXTENSIONS` | `2` | Extra intervals of that length granted at L3 and L4 |
+| `ci_wait.poll_timeout` | int:1-86400 | system | `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` | `60` | Limit in seconds on one `gh` or `glab` call of the CI wait |
+| `ci_wait.probe_timeout` | int:1-86400 | system | `LIBRARIAN_WAIT_PROBE_TIMEOUT` | `30` | Limit in seconds on one probe of the other `wait-*.sh` scripts and `merge-when-green.sh` |
+| `workflow.wall_timeout` | int:1-10080 | system | `LIBRARIAN_WORKFLOW_WALL_TIMEOUT` | `20` | Minutes one Workflow run gets before it is extended or put to a human |
+| `workflow.wall_max_extensions` | int:0-1000 | system | `LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS` | `1` | Extra intervals of that length granted at L3 and L4 |
+| `review.route` | string | system | `LIBRARIAN_REVIEW_ROUTE` | `auto` | `auto` lets a documentation-only diff take the cheap review; any other value always runs the full one |
+| `review.route_max_lines` | int:0-999999999 | system | `LIBRARIAN_REVIEW_ROUTE_MAX_LINES` | `2000` | Diff lines above which the cheap review is refused |
+| `review.surface_ratio` | int:1-100 | system | `REVIEW_CONVERGENCE_SURFACE_RATIO` | `50` | Percent of the previous cycle's reviewed lines that a cycle with no findings must cover to count as converged |
+| `review.max_attempts` | int:1-1000 | system | `REVIEW_MAX_ATTEMPTS` | none | Ceiling on review attempts, including ones that produced no review; unset means twice the cycle cap |
+| `token_report.timeout` | int:1-86400 | system | `TOKEN_REPORT_TIMEOUT` | `30` | Limit in seconds on each `token-report.sh` request |
+| `token_report.reconcile_pct` | string | system | `TOKEN_REPORT_RECONCILE_PCT` | `0.5` | Percent by which per-model request counts may differ from the total; a string, such as `"0.5"` |
+| `context_budget.threshold` | int:1-999999999 | system | `CONTEXT_BUDGET_THRESHOLD` | `175000` | Context size in tokens at which a golem hands off to a fresh session (#784, #1056) |
+| `context_budget.floor` | int:1-999999999 | system | `CONTEXT_BUDGET_FLOOR` | `104000` | Tokens a fresh golem session costs before it does anything, which is the price of a handoff (#1056) |
+| `repo.trusted_roots` | list | system | `LIBRARIAN_TRUSTED_ROOTS` | none | Directories whose checkouts are read whoever owns them |
+
+<!-- END GENERATED config keys -->
 
 The source of this table is `scripts/librarian-config.keys.tsv`, which both
-runtimes read. To add a key, add its row there and here.
-`tests/validate-librarian-config.sh` fails when the two differ.
+runtimes read. To add a key, add its row there and run `just gen-config-docs`.
+`tests/validate-librarian-config.sh` fails when the table is out of date.
 
 - **`both:min`** means either file may set the key, and the smaller value wins.
   See [Precedence](#precedence).
@@ -69,9 +116,13 @@ runtimes read. To add a key, add its row there and here.
   characters. They can make a value differ from what a reviewer sees. Other
   characters that draw nothing, such as variation selectors and the Hangul fillers,
   are accepted.
-- Nothing else about a string is checked. A repo's file is written by whoever can
-  commit to it, so a consumer must quote the value and refuse a leading `-` before
-  passing it to `git` or a launch command.
+- Most keys belong to the system-level file: they run a program, send data out, or
+  name a directory that gets deleted. A repo's file is written by whoever can commit
+  to it, so it may set only `branch.*`, `golem.model` and `golem.level`.
+- Nothing else about a string is checked by `get`, so a caller must quote the value
+  and refuse a leading `-` before passing it to `git`. `env` refuses one itself, and
+  in a repo's file it accepts only letters, digits and `. _ / : @ + [ ] -` in a string,
+  with no leading `:` and no `..`.
 
 ## Precedence
 
@@ -119,11 +170,16 @@ environment. A path containing a space needs the file.
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/librarian-config.sh" get golem.level
 "${CLAUDE_PLUGIN_ROOT}/scripts/librarian-config.sh" list
+"${CLAUDE_PLUGIN_ROOT}/scripts/librarian-config.sh" env
 ```
 
 `get` prints the value, one item per line for a list. `list` prints
 `key<TAB>value<TAB>source` for every key. The source is `env`, `repo`, `system`,
 `default` or `unset`. A list prints as a TOML array, and an unset key as `-`.
+
+`env` prints `variable<TAB>value` for every key that a file sets and the environment
+does not. The items of a list are joined by spaces, so an item that contains one is
+refused. `repo.trusted_roots` is never printed.
 
 | Exit | Meaning |
 | --- | --- |
@@ -136,6 +192,21 @@ environment. A path containing a space needs the file.
 file, a repo file owned by another user, an unknown key, a key in the wrong file, a wrong type or value, a bad
 `schema_version`, and an invalid environment override. Exit 1 is never
 deliberate, so treat it as a crash.
+
+## How the scripts read it
+
+`scripts/config.sh` sources `librarian-config-env.sh` before it applies its defaults.
+That helper exports what `env` prints. A script that does not source `config.sh`
+sources the helper itself, and so does the notification hook. When neither file
+exists, the helper runs a few file tests and nothing else.
+
+A script that finds the configuration unusable stops with its own exit code for
+"cannot tell", and never continues on defaults. The notification hook must not
+block a session, so it exits 0 and says on stderr that the event was not recorded.
+
+A long-running watch reads the files once, when it starts. `golem-launch.sh` does
+not pass file values on to the golem's tmux session. The golem reads the files
+itself, the repo-level one from its own worktree.
 
 ## TOML the bash fallback reads
 

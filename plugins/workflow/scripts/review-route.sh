@@ -420,6 +420,10 @@ cmd_check() {
         esac
     fi
 
+    _self="${BASH_SOURCE[0]%/*}"
+    [ "$_self" != "${BASH_SOURCE[0]}" ] || _self=.
+    # shellcheck source=./librarian-config-env.sh
+    . "$_self/librarian-config-env.sh" || exit 2
     _max_lines="${LIBRARIAN_REVIEW_ROUTE_MAX_LINES:-2000}"
     case "$_max_lines" in
         '' | *[!0-9]*)
