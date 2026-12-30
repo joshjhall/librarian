@@ -67,7 +67,8 @@ test_health_toml_ignores_other_keys() {
 }
 
 test_health_toml_refusals() {
-    local dir sb RC ERR PRINTS
+    local dir sb RC ERR PRINTS impl impls=sh
+    [ "$HAVE_PY" -ne 1 ] || impls="sh py"
     stdout_sandbox sb "stdout_is_output:" "  - src/*.py"
     dir="$sb"
     toml_case "not an array" '[pre_review]\nstdout_is_output = "src/cli.py"\n' refused
@@ -84,6 +85,15 @@ test_health_toml_refusals() {
     command mkdir "$dir/librarian.toml"
     health_toml sh
     assert_exit 1 "$RC" "a directory in its place"
+    command rmdir "$dir/librarian.toml"
+    for impl in $impls; do
+        command ln -sf /dev/null "$dir/librarian.toml"
+        health_toml "$impl"
+        assert_equals "1:" "$RC:$PRINTS" "a device in its place ($impl)"
+        command ln -sf "$dir/none" "$dir/librarian.toml"
+        health_toml "$impl"
+        assert_equals "1:" "$RC:$PRINTS" "a dangling link in its place ($impl)"
+    done
     : >"$STDOUT_LIST"
     health_toml sh
     assert_equals "0:" "$RC:$ERR" "an empty list has nothing to scan"

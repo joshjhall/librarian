@@ -448,6 +448,12 @@ test_tiering_from_librarian_toml() {
     assert_contains "$OUT" "malformed" "and the problem"
     run --head "$tiered_sha" --verdict stop --base main
     assert_equals "$tiered_sha" "$(val tiering)" "tiering found elsewhere needs no other source"
+    # A PR that links the file to the host's own must not hide the base's table.
+    command mkdir -p "$CLAUDE_CONFIG_DIR"
+    command printf 'schema_version = 1\n' >"$CLAUDE_CONFIG_DIR/librarian.toml"
+    command ln -sf "$CLAUDE_CONFIG_DIR/librarian.toml" "$SANDBOX/repo/librarian.toml"
+    run --head "$plain_sha" --verdict stop --base "$tiered_sha"
+    assert_equals "1 ci-full-run-missing $tiered_sha" "$RC $(val reasons) $(val tiering)" "a symlink to the host's file hides nothing"
 }
 
 test_unknown_tiering_is_exit_3() {

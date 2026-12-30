@@ -42,6 +42,7 @@ import atexit
 import os
 import re
 import shutil
+import stat
 import string
 import subprocess
 import sys
@@ -221,6 +222,9 @@ def _read_toml_patterns(path: str) -> list[str] | None:
     if not os.path.lexists(path):
         return None
     try:
+        # A symlink to a device such as /dev/zero would never stop reading.
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise PolicyError("cannot read it: not a regular file")
         with open(path, "rb") as fh:
             table = tomllib.load(fh).get("pre_review", {})
     except (OSError, ValueError, RecursionError) as exc:

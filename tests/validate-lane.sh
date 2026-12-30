@@ -236,6 +236,15 @@ test_a_lane_end_to_end() {
     run_in "$REPO" "$LANE" check 1
     assert_equals "0" "$RC" "a merged golem is safe ($OUT)"
     assert_contains "$OUT" "ci=passing" "by the merge gate that the repo configures"
+    command mv "$REPO/.claude/ci-tiering.yml" "$SANDBOX/tiering.yml"
+    printf 'schema_version = 1\n[ci_tiering]\nmerge_gate_check = "Tier gate"\n' >"$REPO/librarian.toml"
+    run_in "$REPO" "$LANE" check 1
+    assert_equals "0" "$RC" "the same with librarian.toml ($OUT)"
+    assert_contains "$OUT" "ci=passing" "which names the gate too (#1388)"
+    command rm "$REPO/librarian.toml"
+    run_in "$REPO" "$LANE" check 1
+    assert_not_contains "$OUT" "ci=passing" "control: without either file the red gate counts"
+    command mv "$SANDBOX/tiering.yml" "$REPO/.claude/ci-tiering.yml"
 
     # A git hook exports GIT_DIR, and `check` must not answer for that repository.
     in_dir "$SANDBOX" git init -q "$SANDBOX/other"

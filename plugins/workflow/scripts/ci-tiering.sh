@@ -91,10 +91,11 @@ toml_lines() {
 
 # is_system_file FILE — whether FILE is the host's own librarian.toml. A config
 # directory can be a repo itself, and its one file is then not a repo's (load_layers in
-# librarian-config.sh).
+# librarian-config.sh). A symlink never counts: a PR can commit one that points at the
+# host's file, which would hide the base's settings.
 is_system_file() {
     local config="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}"
-    [ "$1" -ef "$config/$TOML" ]
+    [ ! -L "$1" ] && [ "$1" -ef "$config/$TOML" ]
 }
 
 toml=""
@@ -105,10 +106,13 @@ if [ -n "$ref" ]; then
     full="$ref"
     case "$ref" in origin/*) full="refs/remotes/$ref" ;; esac
     # ls-tree tells a tree without the files (empty) from a ref it cannot read.
-    names="$(command git ls-tree --full-tree --name-only "$full" "$TOML" "$YAML" 2>/dev/null)" ||
+    names="$(command git ls-tree --full-tree --name-only "$full" "$TOML" ".$TOML" "$YAML" 2>/dev/null)" ||
         die 3 "cannot read $ref in this clone, so cannot tell how the repo tiers its CI — git fetch it and re-run"
     names=$'\n'"$names"$'\n'
     root="$(command git rev-parse --show-toplevel 2>/dev/null || true)"
+    case "$names" in
+        *$'\n'".$TOML"$'\n'*) die 4 ".$TOML at $ref is not read; rename it to $TOML — cannot tell how the repo tiers its CI" ;;
+    esac
     case "$names" in
         *$'\n'"$TOML"$'\n'*)
             if [ -z "$root" ] || ! is_system_file "$root/$TOML"; then

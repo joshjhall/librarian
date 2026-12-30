@@ -54,7 +54,7 @@
 # files it as noise. A here-string has no second process and no pipe status.
 #
 # PURE BASH + coreutils. No sed for the YAML — the parser is modelled on
-# read_yaml_list in ship-issue/pre-review-gates.sh, for the reason recorded
+# read_yaml_list in ship-issue/pre-review-policy.sh, for the reason recorded
 # there: BSD sed (macOS default) rejects multi-command brace blocks and reads \s
 # as a literal, and because such a call is usually written with 2>/dev/null the
 # failure is INVISIBLE — every key parses to empty and the gate reports a clean

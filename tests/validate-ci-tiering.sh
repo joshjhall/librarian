@@ -185,6 +185,33 @@ test_the_hosts_own_file_is_not_a_repos() {
     check_untiered "--checkout"
 }
 
+# A PR's checkout can hold a symlink to the host's file. It must not hide the base's.
+test_a_symlink_to_the_hosts_file_hides_nothing() {
+    local force
+    fresh
+    toml '[ci_tiering]\nmerge_gate_check = "Base gate"\n'
+    commit
+    command printf 'schema_version = 1\n' >"$H/librarian.toml"
+    command ln -s "$H/librarian.toml" "$R/librarian.toml"
+    for force in 1 0; do
+        run "$force" --ref "$SHA"
+        assert_equals "0:Base gate" "$RC:$(value merge_gate_check)" "the base is still read, force=$force"
+    done
+    commit
+    run 1 --ref "$SHA"
+    check_unusable "a commit whose librarian.toml is a symlink"
+}
+
+check_hidden() {
+    assert_equals "4:" "$RC:$OUT" "$1: exit 4"
+    assert_contains "$ERR" "rename it to librarian.toml" "$1: says what to do"
+}
+test_the_hidden_name_is_refused() {
+    fresh
+    command printf 'schema_version = 1\n[ci_tiering]\nmerge_gate_check = "Gate"\n' >"$R/.librarian.toml"
+    both check_hidden
+}
+
 test_usage() {
     local args
     fresh
@@ -207,6 +234,8 @@ run_test test_an_unusable_file_is_not_untiered "an unusable file is exit 4"
 run_test test_both_kinds_of_quote_are_refused "a value with both kinds of quote"
 run_test test_refs "which commit --ref reads"
 run_test test_the_hosts_own_file_is_not_a_repos "a config directory that is a repo"
+run_test test_a_symlink_to_the_hosts_file_hides_nothing "a checkout that links to the host's file"
+run_test test_the_hidden_name_is_refused ".librarian.toml is refused, never untiered"
 run_test test_usage "usage errors"
 
 generate_report

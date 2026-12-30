@@ -404,6 +404,29 @@ test_half_a_declaration_is_refused() {
     assert_exit 2 "$RC" "a bad --retry-wait"
 }
 
+# The three keys may come from librarian.toml, or from both files (#1388).
+test_retry_declared_in_librarian_toml() {
+    need_jq || return 0
+    local split CLAUDE_CONFIG_DIR="$SB/no-config"
+    export CLAUDE_CONFIG_DIR
+    for split in no yes; do
+        failed_full "$A1_RED" "$A2_QUEUED" "$A2_QUEUED" "$(view_json completed success 2)"
+        jobs 1 "$NO_RUNNER"
+        command printf 'schema_version = 1\n[ci_tiering]\nauto_retry_job = "%s"\n' "$PROBE" >"$SB/repo/librarian.toml"
+        if [ "$split" = yes ]; then
+            CONFIG=$'auto_retry_job: another job\nauto_retry_max_attempts: 2\nmerge_gate_check: Merge gate'
+        else
+            CONFIG=-
+            command printf 'auto_retry_max_attempts = 2\nmerge_gate_check = "Merge gate"\n' >>"$SB/repo/librarian.toml"
+        fi
+        run_declared
+        assert_exit 0 "$RC" "the retry was waited for, split=$split"
+        assert_contains "$OUT" "source=joined" "and joined, split=$split"
+    done
+    command rm "$SB/repo/librarian.toml"
+    CONFIG="$DECLARED"
+}
+
 run_test test_retry_that_passes_is_a_pass "retry: a no-runner failure waits for the automatic retry, which passes"
 run_test test_retry_that_fails_is_a_fail "retry: a retry that fails is a fail, with no second window at the bound"
 run_test test_window_without_a_retry_is_a_fail "retry: no new attempt within --retry-wait is a fail"
@@ -417,6 +440,7 @@ run_test test_real_failures_are_immediate "retry: a real failure is reported at 
 run_test test_undeclared_retry_is_immediate "retry: without a declared retry nothing waits"
 run_test test_unreadable_jobs_are_exit_3 "retry: an unreadable job list is exit 3"
 run_test test_unreadable_run_in_the_window_is_exit_3 "retry: an unreadable run inside the window is exit 3"
+run_test test_retry_declared_in_librarian_toml "retry: declared in librarian.toml, or split over both files (#1388)"
 run_test test_half_a_declaration_is_refused "retry: an incomplete or malformed declaration is refused"
 
 generate_report

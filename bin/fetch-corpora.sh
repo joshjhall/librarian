@@ -442,7 +442,7 @@ resolve_corpora_dir() {
 # `read` loop is clearer, and it sidesteps the BSD-vs-GNU sed differences that
 # CLAUDE.md § Runtime policy warns are SILENT — a pattern that stops matching
 # yields zero rows and still exits 0, so macOS would see an empty manifest and a
-# clean run. `read_yaml_list` in ship-issue/pre-review-gates.sh is the worked
+# clean run. `read_yaml_list` in ship-issue/pre-review-policy.sh is the worked
 # example of the same preference.
 #
 # IFS is set on the `read` itself so only fields split on TAB; `-r` keeps
