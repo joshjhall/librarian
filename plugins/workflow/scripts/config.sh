@@ -740,8 +740,9 @@ EOF
 # tests/validate-golem-scripts.sh pins).
 #
 # QUOTING / INJECTION SAFETY: the emitted ` --model "…"` fragment lands inside a
-# DOUBLE-QUOTED word in the string that `tmux new-session` hands to `sh -c` (and,
-# for `print`/the hint, that an operator pastes into their shell). A raw value
+# DOUBLE-QUOTED word in the string that `tmux new-session` hands to `sh -c`. It is
+# quoted for that one shell only: `print`, whose output a second shell reads,
+# quotes the whole string again (golem-launch.sh launch_line). A raw value
 # containing `"`, backtick, `$`, or `\` would break out of that quoting — e.g.
 # GOLEM_MODEL='x"; rm -rf ~; echo "' would inject a command into the golem's
 # pane at dispatch. So backslash-escape exactly the four characters that are

@@ -258,11 +258,45 @@ test_launch_print_model_set_both_claude_calls() {
     assert_exit 0 "$RUN_RC" "GOLEM_MODEL=sonnet print <N> exits 0"
     # Both claude invocations must carry the model — guard against injecting only
     # one. next-issue call:
-    assert_contains "$RUN_OUT" "claude --model \"sonnet\" --permission-mode auto '/workflow:next-issue 5" \
+    assert_contains "$RUN_OUT" "claude --model \"sonnet\" --permission-mode auto '\\''/workflow:next-issue 5" \
         "GOLEM_MODEL splices --model into the next-issue claude call"
     # ship-issue call:
-    assert_contains "$RUN_OUT" "claude --model \"sonnet\" --permission-mode auto '/workflow:ship-issue'" \
+    assert_contains "$RUN_OUT" "claude --model \"sonnet\" --permission-mode auto '\\''/workflow:ship-issue'\\''" \
         "GOLEM_MODEL splices --model into the ship-issue claude call"
+}
+
+# The printed line passes through TWO shells: the one it is pasted into, then the
+# golem's `sh -c`. A repo's librarian.toml may set the model (#1388), so run the
+# line for real: each `claude` must get the model as one argument, and nothing in
+# it may run.
+test_launch_print_model_survives_the_pasting_shell() {
+    local sb model want
+    new_sandbox sb
+    command mkdir -p "$sb/stub" "$sb/.claude"
+    # tmux: run what follows `sh -c`, as the pane would.
+    # shellcheck disable=SC2016  # the stubs expand these, not this file
+    command printf '#!/bin/sh\n[ "$1" = new-session ] || exit 0\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n' \
+        >"$sb/stub/tmux"
+    # shellcheck disable=SC2016
+    command printf '#!/bin/sh\nprintf "%%s|" "$@" >>"$CLAUDE_LOG"\necho >>"$CLAUDE_LOG"\n' >"$sb/stub/claude"
+    command chmod +x "$sb/stub/tmux" "$sb/stub/claude"
+    # shellcheck disable=SC2016  # these must reach the shells unexpanded
+    for model in 'x;touch pwned;:' 'x|touch pwned' 'x$(touch pwned)' 'x`touch pwned`' "x' ;touch pwned; '"; do
+        : >"$sb/claude.log"
+        command printf 'schema_version = 1\n[golem]\nmodel = "%s"\n' "$model" >"$sb/librarian.toml"
+        RUN_RC=0
+        RUN_OUT="$(
+            unset GOLEM_MODEL CLAUDE_CONFIG_DIR
+            cd "$sb" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" HOME="$sb" TMUX= TMUX_TMPDIR="$sb/.tmux" \
+                GOLEM_PLUGIN_PROBE="$sb/no-plugin-probe" "$REAL_BASH" "$LAUNCH" print 5 2>"$sb/print.err"
+        )" || RUN_RC=$?
+        assert_exit 0 "$RUN_RC" "print with model [$model] from the repo file"
+        (cd "$sb" && command env -uBASH_ENV PATH="$sb/stub:$PATH" CLAUDE_LOG="$sb/claude.log" \
+            "$REAL_BASH" -c "$RUN_OUT") >/dev/null 2>&1 || true
+        want="$(command printf -- '--model|%s|--permission-mode|auto|/workflow:next-issue 5 --level 4|\n--model|%s|--permission-mode|auto|/workflow:ship-issue|' "$model" "$model")"
+        assert_equals "$want" "$(command cat "$sb/claude.log")" "both claude calls get [$model] whole"
+        assert_true "[ ! -e '$sb/pwned' ]" "nothing in [$model] ran"
+    done
 }
 
 # GOLEM_MODEL reaches the REAL `launch` tmux dispatch path (not just `print`).

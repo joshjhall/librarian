@@ -270,13 +270,14 @@ test_scripts_use_the_file_values() {
 }
 
 # stops CODE SCRIPT ARGS… — with a broken file, SCRIPT exits CODE and names the file.
+# Leaves the output in STOPS_OUT.
 stops() {
-    local want="$1" script="$2" rc=0 out
+    local want="$1" script="$2" rc=0
     shift 2
-    out="$(cd "$R" && command env -i "PATH=$PATH" "HOME=$H" PATTERNS_FORCE_BASH=1 \
+    STOPS_OUT="$(cd "$R" && command env -i "PATH=$PATH" "HOME=$H" PATTERNS_FORCE_BASH=1 \
         "$REAL_BASH" "$SCRIPTS/$script" "$@" 2>&1 </dev/null)" || rc=$?
     assert_exit "$want" "$rc" "$script with a broken file"
-    assert_contains "$out" "$REPO: unknown key: golem.lvl" "$script names the file and the key"
+    assert_contains "$STOPS_OUT" "$REPO: unknown key: golem.lvl" "$script names the file and the key"
 }
 
 test_scripts_stop_on_a_broken_file() {
@@ -304,7 +305,8 @@ test_scripts_stop_on_a_broken_file() {
     stops 3 merge-queue.sh classify 7
     stops 3 lane.sh check 7
     stops 3 tracks.sh status
-    stops 0 main-index-lock-check.sh # verdict=unavailable
+    stops 0 main-index-lock-check.sh
+    assert_contains "$STOPS_OUT" "reason=cannot source config.sh" "it reports the failed load, not a later symptom"
     stops 2 ci-wait-timeout.sh check --elapsed-min 1 --level 3
     stops 2 workflow-wall-timeout.sh check --elapsed-min 1 --level 3
     stops 3 ci-wait.sh 7 --level 3

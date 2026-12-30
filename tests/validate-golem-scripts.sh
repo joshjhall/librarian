@@ -197,6 +197,7 @@ run_fragment_test test_launch_print_level_out_of_range_exits_2 "golem-launch: --
 run_fragment_test test_launch_print_level_missing_value_exits_2 "golem-launch: bare --level with no value exits 2 (#301)"
 run_fragment_test test_launch_print_model_unset_omits_flag "golem-launch: unset GOLEM_MODEL emits no --model, byte-identical line (#487)"
 run_fragment_test test_launch_print_model_set_both_claude_calls "golem-launch: GOLEM_MODEL splices --model into both claude calls (#487)"
+run_fragment_test test_launch_print_model_survives_the_pasting_shell "golem-launch: a printed line cannot run a command from the model setting (#1388)"
 run_fragment_test test_launch_dispatch_model_both_claude_calls "golem-launch: GOLEM_MODEL reaches the real launch dispatch, both claude calls (#487)"
 run_fragment_test test_launch_dispatch_model_shell_metachars_escaped "golem-launch: GOLEM_MODEL shell-metachars are escaped, no injection (#487)"
 run_fragment_test test_launch_missing_worktree_exits_2 "golem-launch: launch with a missing worktree exits 2"
