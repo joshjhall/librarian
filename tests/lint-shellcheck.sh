@@ -60,22 +60,54 @@ test_corpus_non_empty() {
     assert_not_empty "$scripts_list" "At least one shell script must be present to lint"
 }
 
+# Run shellcheck on several files at once (#1876), one process per file. Each
+# worker writes its file's output to <n>.out and its exit status to <n>.rc, where
+# <n> is the file's place in the scan list, and the loop below reports them in
+# that order. The cap is low because pre-push already runs every shard at once.
+MAX_PROCS=4
+RESULTS_DIR="$(command mktemp -d)"
+trap 'command rm -rf "$RESULTS_DIR"' EXIT
+
+run_shellchecks() {
+    local n=0 f
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        n=$((n + 1))
+        command printf '%s\0%s\0' "$RESULTS_DIR/$n" "$f"
+    done <<<"$scan_list" >"$RESULTS_DIR/jobs"
+    # GNU xargs runs the command once even on empty input.
+    [ "$n" -gt 0 ] || return 0
+    # A failure here is not fatal: a file it left without a status fails below.
+    # shellcheck disable=SC2016  # the worker's own shell expands these
+    command xargs -0 -n 2 -P "$MAX_PROCS" sh -c \
+        'shellcheck --severity=warning "$2" >"$1.out" 2>&1; echo "$?" >"$1.rc"' sh \
+        <"$RESULTS_DIR/jobs" || command printf 'lint-shellcheck.sh: xargs exited %s\n' "$?" >&2
+}
+
 # Per-file shellcheck at --severity=warning (matches the lefthook hook). Any
 # warning or error fails the gate for that file, surfacing shellcheck's output.
+# So does a file with no recorded status, whose worker died or never ran.
 CUR_FILE=""
+CUR_RESULT=""
 test_file_shellcheck() {
-    local out rc=0
-    out="$(command shellcheck --severity=warning "$CUR_FILE" 2>&1)" || rc=$?
-    assert_equals "0" "$rc" \
+    local out="" rc=""
+    [ ! -r "$CUR_RESULT.out" ] || out="$(command cat "$CUR_RESULT.out")"
+    [ ! -r "$CUR_RESULT.rc" ] || rc="$(command cat "$CUR_RESULT.rc")"
+    assert_equals "0" "${rc:-no exit status recorded}" \
         "shellcheck (warning) must pass for ${CUR_FILE#"$REPO_ROOT"/}
 $out"
 }
 
 run_test test_corpus_non_empty "Shell-script corpus is non-empty (gate is not a no-op)"
 
+run_shellchecks
+
+file_index=0
 while IFS= read -r f; do
     [ -n "$f" ] || continue
+    file_index=$((file_index + 1))
     CUR_FILE="$f"
+    CUR_RESULT="$RESULTS_DIR/$file_index"
     run_test test_file_shellcheck "${f#"$REPO_ROOT"/}: shellcheck --severity=warning"
 done <<<"$scan_list"
 
