@@ -1287,9 +1287,10 @@ EOF
 }
 
 # The scanners run over every line of the tree, so one process per line is
-# minutes of CI (#1861). Run them with an empty PATH: any external tool they
-# launch, however it is spelled, fails with a message on stderr.
-test_scanners_start_no_process_for_ordinary_lines() {
+# minutes of CI (#1861). Run them with an empty PATH: a tool looked up through
+# PATH, with or without `command`, fails with a message on stderr. Not seen here:
+# an absolute path, `command -p`, or a subshell that runs only builtins.
+test_scanners_launch_no_path_tool_for_ordinary_lines() {
     local tmp scanner launches
     tmp="$(command mktemp -d)" || {
         skip_test "mktemp unavailable"
@@ -1317,7 +1318,7 @@ EOF
 
     for scanner in scan_file scan_file_paths scan_file_gnu_regex scan_file_pipe_grep_q; do
         launches="$(PATH="$tmp/empty" "$scanner" "$tmp/ordinary.sh" 2>&1)" || true
-        assert_equals "" "$launches" "$scanner starts no process for lines that cannot match"
+        assert_equals "" "$launches" "$scanner launches no tool from PATH for lines that cannot match"
         launches="$(PATH="$tmp/empty" "$scanner" "$tmp/candidate.sh" 2>&1)" || true
         assert_not_empty "$launches" "$scanner still examines a candidate line (launches are visible)"
     done
@@ -1421,7 +1422,7 @@ run_test test_negative_case_sed_word_boundary_fires "scan_file_sed_word_boundary
 run_test test_negative_case_gnu_env_fires "scan_file_gnu_env flags GNU-only env --unset= (#932)"
 run_test test_negative_case_parse_fires "scan_file_parses flags heredoc-in-command-substitution, not its rewrite (#906)"
 run_test test_negative_case_pipe_grep_q_fires "scan_file_pipe_grep_q flags \`| grep -q\` pipelines, incl. multi-line (#928)"
-run_test test_scanners_start_no_process_for_ordinary_lines "scanners start no process for lines that cannot match (#1861)"
+run_test test_scanners_launch_no_path_tool_for_ordinary_lines "scanners launch no tool from PATH for lines that cannot match (#1861)"
 run_test test_markdown_embedded_bash_has_no_pipe_grep_q "markdown-embedded bash carries no piped quiet-grep either (#928 cycle-2)"
 
 while IFS= read -r f; do
