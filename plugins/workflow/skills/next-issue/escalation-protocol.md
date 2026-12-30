@@ -141,8 +141,8 @@ not the script's. (The script's own `unavailable` for "no searchable keywords"
 fires on a *non-empty* title that reduces to zero usable tokens, which is a
 different branch.)
 
-The same rule governs the two other call sites (`plan-sizing.md`,
-`agents/issue-filer.md`).
+The same rule governs `plan-sizing.md`. `agents/issue-filer.md` has the title in a
+file already and passes `--title-file`, so it strips nothing.
 
 Then act on `verdict=` — all four cases, none optional:
 
@@ -160,7 +160,7 @@ did not run (`gh` unavailable) — this may already be filed" and let the operat
 weigh it. This is the same rule `tracks-runbook.sh` follows for staleness.
 
 This is also what makes the dedupe **shared rather than copied**:
-`agents/issue-filer.md` step 6 calls the same script, so there is exactly one
+`agents/issue-filer.md` calls the same script, so there is exactly one
 such query in the repo and the two cannot drift.
 
 ### Constraint sweep (payload item 5)

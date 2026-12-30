@@ -31,7 +31,9 @@
 #
 # Subcommands (emit `key=value` lines to stdout):
 #
-#   exists --title "<text>" [--platform github|gitlab]
+#   exists --title "<text>" | --title-file <path> [--platform github|gitlab]
+#       --title-file reads the title from a file, so untrusted text never has to
+#       go into a command line (#1849).
 #       Is work matching <title> already tracked?
 #         verdict=open        an OPEN issue matches   -> caller REWRITES the
 #                             option to reference it ("#859 already tracks this")
@@ -98,7 +100,7 @@ usage() {
     command cat >&2 <<'EOF'
 usage: premise-check.sh <subcommand> [args]
 
-  exists      --title "<text>" [--platform github|gitlab]
+  exists      --title "<text>" | --title-file <path> [--platform github|gitlab]
       Is work matching <title> already tracked?
       -> verdict=open|closed|absent|unavailable [issue= url= reason=]
 
@@ -203,12 +205,19 @@ search_terms() {
 
 cmd_exists() {
     _ex_title=""
+    _ex_title_file=""
     _ex_platform=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --title)
                 shift
                 _ex_title="${1:-}"
+                ;;
+            --title-file)
+                shift
+                _ex_title_file="${1:-}"
+                [ -n "$_ex_title_file" ] ||
+                    die "premise-check exists: --title-file needs a path"
                 ;;
             --platform)
                 shift
@@ -219,7 +228,16 @@ cmd_exists() {
         shift
     done
 
-    [ -z "$_ex_title" ] && die "premise-check exists: --title is required"
+    if [ -n "$_ex_title_file" ]; then
+        [ -z "$_ex_title" ] ||
+            die "premise-check exists: pass --title or --title-file, not both"
+        { [ -f "$_ex_title_file" ] && [ -r "$_ex_title_file" ]; } ||
+            die "premise-check exists: cannot read --title-file '$_ex_title_file'"
+        _ex_title="$(<"$_ex_title_file")"
+        [ -n "$_ex_title" ] ||
+            die "premise-check exists: --title-file '$_ex_title_file' is empty"
+    fi
+    [ -z "$_ex_title" ] && die "premise-check exists: --title or --title-file is required"
 
     if [ -z "$_ex_platform" ]; then
         _ex_platform="$(detect_platform)"

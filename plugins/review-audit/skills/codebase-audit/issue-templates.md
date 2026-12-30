@@ -126,28 +126,41 @@ in the artifact objective's local files under `./audit/{timestamp}/`. See
 
 ## Platform Commands
 
-### GitHub
+**Never put the title or body in a command, even in quotes or a HEREDOC.** They
+hold finding text, and a backtick, `$(...)` or quote in it can run as shell. Make a
+new directory first. The command prints its path, which is `{dir}` below:
 
 ```bash
-gh issue create \
-  --title "audit: {category} — {title}" \
-  --body "$(cat <<'EOF'
-{issue body from template}
-EOF
-)" \
-  --label "audit/{scanner},severity/{severity},effort/{effort}"
+mkdir -p .claude/tmp && mktemp -d .claude/tmp/issue-text.XXXXXX
+```
+
+With the `Write` tool, write the title, `audit: {category} — {title}`, to
+`{dir}/title.txt` (one line, no newline at the end) and the rendered template to
+`{dir}/body.md`.
+
+### GitHub
+
+`gh` fills in `{owner}/{repo}` itself, so leave that as it is.
+
+```bash
+gh api repos/{owner}/{repo}/issues -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+  -f 'labels[]=audit/{scanner}' -f 'labels[]=severity/{severity}' \
+  -f 'labels[]=effort/{effort}' --jq '.html_url, .labels[].name'
 ```
 
 ### GitLab
 
 ```bash
-glab issue create \
-  --title "audit: {category} — {title}" \
-  --description "$(cat <<'EOF'
-{issue body from template}
-EOF
-)" \
-  --label "audit/{scanner},severity/{severity},effort/{effort}"
+glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/body.md \
+  -F labels='audit/{scanner},severity/{severity},effort/{effort}'
+```
+
+### Clean up
+
+Once the issue exists:
+
+```bash
+rm -f {dir}/title.txt {dir}/body.md && rmdir {dir}
 ```
 
 ---
@@ -232,7 +245,7 @@ Each issue-writer returns:
   "action": "created | skipped | error",
   "url": "https://github.com/owner/repo/issues/123",
   "title": "audit: category — title",
-  "reason": "Created new issue | Duplicate of #42 | gh issue create failed: ..."
+  "reason": "Created new issue | Duplicate of #42 | gh api failed: ..."
 }
 ```
 

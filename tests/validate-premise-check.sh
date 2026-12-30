@@ -846,6 +846,46 @@ exit 0'
     assert_contains "$terms" "detectors" "the strip preserves the title's real keywords (2/2)"
 }
 
+# --title-file (#1849) takes the title as a path, so it needs no strip: the hostile
+# text never reaches a command line, and its keywords still reach the search.
+test_title_file_reads_untrusted_text() {
+    local sb
+    new_sandbox sb
+    stub_cli "$sb" gh 'prev=""
+for a in "$@"; do
+  case "$prev" in --search) printf "%s" "$a" >"$HOME/terms.txt" ;; esac
+  prev="$a"
+done
+echo "[]"'
+    command printf '%s\n' 'split $(touch PWNED) `touch PWNED` "detectors"' >"$sb/title.txt"
+    run_premise "$sb" exists --title-file title.txt --platform github
+    assert_exit 0 "$PC_RC" "--title-file exits 0"
+    assert_contains "$PC_STDOUT" "verdict=absent" "--title-file reaches a verdict"
+    assert_equals "split touch PWNED touch PWNED detectors" "$(command cat "$sb/terms.txt")" \
+        "the file's words are the search terms"
+    assert_equals "no" "$([ -e "$sb/PWNED" ] && echo yes || echo no)" "nothing in the file runs"
+}
+
+test_title_file_misuse_fails_loud() {
+    local sb
+    new_sandbox sb
+    stub_cli "$sb" gh "$STUB_EMPTY"
+    : >"$sb/empty.txt"
+    command printf 'x y\n' >"$sb/title.txt"
+    run_premise "$sb" exists --title-file missing.txt --platform github
+    assert_exit 2 "$PC_RC" "a missing title file exits 2"
+    assert_contains "$PC_OUT" "cannot read --title-file 'missing.txt'" "the missing file is named"
+    assert_not_contains "$PC_STDOUT" "verdict=" "a missing title file gives no verdict"
+    run_premise "$sb" exists --title-file empty.txt --platform github
+    assert_exit 2 "$PC_RC" "an empty title file exits 2"
+    assert_contains "$PC_OUT" "'empty.txt' is empty" "the empty file is named"
+    run_premise "$sb" exists --title-file title.txt --title "x" --platform github
+    assert_exit 2 "$PC_RC" "--title with --title-file exits 2"
+    run_premise "$sb" exists --platform github --title-file
+    assert_exit 2 "$PC_RC" "--title-file without a path exits 2"
+    assert_contains "$PC_OUT" "--title-file needs a path" "the missing path is named"
+}
+
 # --- 8. Search-term filtering (review cycle 1) ------------------------------
 
 # `search_terms` drops one-character tokens. A single global sed substitution
@@ -944,6 +984,8 @@ run_test test_detect_platform_defaults_without_remote "platform: no remote defau
 run_test test_gitlab_constraints_sweep "gitlab: the constraints sweep surfaces a body constraint"
 run_test test_gitlab_constraints_unavailable "gitlab: a failing constraints query is unavailable, never none"
 run_test test_documented_strip_neutralizes_injection "security: the documented strip neutralizes injection without eating keywords"
+run_test test_title_file_reads_untrusted_text "security: --title-file searches a hostile title without running it"
+run_test test_title_file_misuse_fails_loud "usage: a bad --title-file → exit 2, no verdict"
 run_test test_open_wins_over_closed_in_multi_record "parse: OPEN wins over a CLOSED record listed first"
 run_test test_multi_record_all_closed "parse: all-closed multi-record → closed, never absent"
 run_test test_single_char_tokens_are_dropped "search terms: adjacent single-char tokens are all dropped"

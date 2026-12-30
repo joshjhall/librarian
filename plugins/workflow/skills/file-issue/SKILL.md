@@ -65,11 +65,55 @@ This is advisory — the user can proceed with a large issue.
 
 1. Build the issue body from `templates.md` (base template + type-specific
    sections)
-1. Create the issue with all labels applied:
-   - GitHub: `gh issue create --title "{title}" --body "{body}" --label "type/{type},severity/{sev},effort/{eff},component/{comp}"`
-   - GitLab: `glab issue create --title "{title}" --description "{body}" --label "type/{type},severity/{sev},effort/{eff},component/{comp}"`
-   - Use a HEREDOC for the body to avoid shell quoting issues
-1. Show the issue URL to the user
+
+1. Put the title and body in files (see § Title and Body Files)
+
+1. Create the issue with all labels applied. Each label must already exist.
+
+   GitHub (`gh` fills in `{owner}/{repo}` itself, so leave that as it is):
+
+   ```bash
+   gh api repos/{owner}/{repo}/issues -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+     -f 'labels[]=type/{type}' -f 'labels[]=severity/{sev}' \
+     -f 'labels[]=effort/{eff}' -f 'labels[]=component/{comp}' \
+     --jq '.html_url, .labels[].name'
+   ```
+
+   GitLab (`:id` is also filled in for you; the URL is `web_url` in the output):
+
+   ```bash
+   glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/body.md \
+     -F labels='type/{type},severity/{sev},effort/{eff},component/{comp}'
+   ```
+
+1. Remove the files, then show the issue URL to the user
+
+## Title and Body Files
+
+**Never put a title or body in a command, even in quotes or a HEREDOC.** The text
+often comes from code, logs or review findings, and a backtick, `$(...)` or quote
+in it can run as shell. `gh issue create` and `glab issue create` take the title
+only as an argument, so use the `api` commands here instead.
+
+1. Make a new directory for this issue. The command prints its path, which is
+   `{dir}` in every command here:
+
+   ```bash
+   mkdir -p .claude/tmp && mktemp -d .claude/tmp/issue-text.XXXXXX
+   ```
+
+1. With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
+   newline at the end) and the body to `{dir}/body.md`. If either write fails,
+   stop and report it.
+
+1. After the issue is created or updated, remove what you wrote:
+
+   ```bash
+   rm -f {dir}/title.txt {dir}/body.md && rmdir {dir}
+   ```
+
+If the create command fails, keep the files and check the tracker before you
+retry: the issue may exist already.
 
 ## Update Workflow
 
@@ -88,9 +132,13 @@ This is advisory — the user can proceed with a large issue.
 
 ### Step 3 — Apply
 
-- GitHub: `gh issue edit {N} --add-label "{labels}" --body "{new body}"`
-- GitLab: `glab issue update {N} --label "{labels}" --description "{new body}"`
-- Show what changed (labels added, sections restructured)
+Write the new body to `{dir}/body.md` (see § Title and Body Files), then:
+
+- GitHub: `gh issue edit {N} --add-label "{labels}" --body-file {dir}/body.md`
+- GitLab: `glab issue update {N} --label "{labels}"`, then
+  `glab api -X PUT projects/:id/issues/{N} -F description=@{dir}/body.md`
+
+Remove the file and show what changed (labels added, sections restructured)
 
 ## When to Use
 
