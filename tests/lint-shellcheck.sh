@@ -78,6 +78,8 @@ run_shellchecks() {
     # GNU xargs runs the command once even on empty input.
     [ "$n" -gt 0 ] || return 0
     # A failure here is not fatal: a file it left without a status fails below.
+    # xargs stops when a worker is killed, so every file after it fails too, and
+    # the line printed here is the sign of that.
     # shellcheck disable=SC2016  # the worker's own shell expands these
     command xargs -0 -n 2 -P "$MAX_PROCS" sh -c \
         'shellcheck --severity=warning "$2" >"$1.out" 2>&1; echo "$?" >"$1.rc"' sh \

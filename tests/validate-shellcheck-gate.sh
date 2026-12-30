@@ -41,7 +41,8 @@ new_tree() {
     for name in "$@"; do
         command printf ':\n' >"$TREE/plugins/$name"
     done
-    # The last argument is the file. Each run logs it, and how many runs are live.
+    # The last argument is the file. Each run logs it, all its arguments, and how
+    # many runs are live.
     plant_stub shellcheck <<'STUB'
 #!/bin/sh
 for file in "$@"; do :; done
@@ -49,6 +50,7 @@ name="${file##*/}"
 : >"$STUB_TREE/live/$$"
 ls "$STUB_TREE/live" | wc -l >>"$STUB_TREE/live-counts"
 echo "$name" >>"$STUB_TREE/checked"
+echo "$*" >>"$STUB_TREE/arguments"
 case "$name" in
     *pair*)
         # Wait (at most 10 s) until a second run has started.
@@ -96,6 +98,7 @@ test_clean_tree_passes() {
     assert_equals "PASS" "$(result_of 'b with space.sh')" "a path with a space is checked as one file"
     # Three planted scripts, plus the gate and its three libraries.
     assert_equals "7" "$(command wc -l <"$TREE/checked" | command tr -d ' ')" "every script is checked once"
+    assert_equals "7" "$(command grep -c '^--severity=warning /' "$TREE/arguments")" "each at --severity=warning"
 }
 
 test_finding_fails() {
@@ -118,6 +121,7 @@ test_crash_fails() {
 }
 
 test_cannot_start_fails() {
+    local block
     new_tree a.sh
     # A bad interpreter line would not do: the shell then goes on along PATH
     # and may find a real one.
@@ -128,7 +132,9 @@ STUB
     run_gate
     assert_equals "1" "$RC" "a shellcheck that cannot start fails the gate"
     assert_equals "FAIL" "$(result_of a.sh)" "each file fails"
-    assert_contains "${OUT#*must pass for plugins/a.sh}" "/no/such/shellcheck" \
+    # Only a.sh's own block: every file after it fails the same way.
+    block="${OUT#*must pass for plugins/a.sh}"
+    assert_contains "${block%%: shellcheck --severity=warning ...*}" "/no/such/shellcheck" \
         "its error output is shown under the file"
     assert_not_contains "$OUT" "GATE DID NOT RUN" "it is a failure, not a skip"
 }
@@ -151,6 +157,18 @@ STUB
     run_gate
     assert_equals "1" "$RC" "an xargs that runs nothing fails the gate"
     assert_equals "FAIL" "$(result_of a.sh)" "the unchecked file fails"
+}
+
+test_results_are_removed() {
+    new_tree a-finding.sh
+    plant_stub mktemp <<'STUB'
+#!/bin/sh
+mkdir "$STUB_TREE/results" && echo "$STUB_TREE/results" | tee "$STUB_TREE/results-made"
+STUB
+    run_gate
+    assert_equals "FAIL" "$(result_of a-finding.sh)" "the run used its results directory"
+    assert_file_exists "$TREE/results-made" "the gate made that directory with mktemp"
+    assert_true "[ ! -e '$TREE/results' ]" "and removed it, though the run failed"
 }
 
 test_order_is_the_list_order() {
@@ -198,6 +216,7 @@ run_test test_crash_fails "a shellcheck that crashes fails its file"
 run_test test_cannot_start_fails "a shellcheck that cannot start fails the gate"
 run_test test_lost_worker_fails "a file with no recorded status fails"
 run_test test_xargs_failure_fails "an xargs that runs nothing fails the gate"
+run_test test_results_are_removed "a failing run removes its results directory"
 run_test test_order_is_the_list_order "output is in list order on every run"
 run_test test_runs_several_up_to_the_cap "several files run at once, up to the cap"
 run_test test_narrowed_run_checks_only_changed "a narrowed run checks only the changed scripts"
