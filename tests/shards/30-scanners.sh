@@ -271,7 +271,8 @@ run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pin.
 
 # bsd-probe no-runner retry (#1431). Pins bin/bsd-probe-retry.sh's guards (a
 # 0-step cancellation is retried; a real failure, a cancellation after steps
-# ran, another red job, or the last attempt is not) and its workflow's trust
-# shape. Offline with a stubbed gh, ~1s. Its thematic home is 10-portability
-# beside validate-merge-gate, but that shard's header asks for no new gates.
+# ran, another red job, a superseded commit, or a run past its bound of lost
+# attempts is not) and its workflow's trust shape. Offline with a stubbed gh, ~1s.
+# Its thematic home is 10-portability beside validate-merge-gate, but that shard's
+# header asks for no new gates.
 run_stage "bsd-probe no-runner retry" bash "$SCRIPT_DIR/validate-bsd-probe-retry.sh"

@@ -15,25 +15,32 @@
 #     a real BSD result: neither is retried);
 #   - no other job except the Merge gate is red (when something else failed, a
 #     re-run cannot make the run green, so it would only burn a queue slot);
-#   - attempt < BSD_RETRY_MAX_ATTEMPTS (default 2: ONE automatic retry, from
-#     attempt 1 only). A persistent outage still ends red, and the Merge gate's
-#     message names the manual retry. The default is deliberately one, not
-#     more: the re-run is started with GITHUB_TOKEN, and whether its completion
-#     fires workflow_run again is not established (GitHub suppresses most
-#     GITHUB_TOKEN-caused events). With a bound of 2 the behavior is the same
-#     either way: if the chain does fire for attempt 2, it stops here. Measure
-#     before raising it (docs/verification/bsd-probe-cancel-tally-1431.md).
-# Every other case prints why it did nothing and exits 0. A gh error exits
+#   - fewer than BSD_RETRY_MAX_ATTEMPTS of the run's attempts, this one included,
+#     lost the job that way (default 3: two automatic retries). A persistent
+#     outage still ends red, and the Merge gate's message names the manual retry.
+#     The count is of LOST attempts, not the attempt number: the full run before a
+#     merge is usually attempt 2 of a run whose attempt 1 got its runner (#1851).
+#     Retries chain because a GITHUB_TOKEN re-run does fire workflow_run when it
+#     completes (docs/verification/bsd-probe-cancel-tally-1431.md). Re-running one
+#     other job by hand copies the lost job into the new attempt, where it counts
+#     again: that run only ends red sooner;
+#   - no newer CI run of the same branch has another head SHA (#1441). A retry of
+#     a superseded commit only burns a macOS queue slot. A `push` run is exempt:
+#     every commit on main keeps its own result. This check saves cost and guards
+#     nothing, so when it cannot be read the retry goes ahead.
+# Every other case prints why it did nothing and exits 0. Any other gh error exits
 # non-zero: loud in the retry workflow, and never able to turn a gate green.
+# ci-full-run.sh's retry_pending predicts these rules, except the superseded one;
+# tests/validate-ci-retry-parity.sh holds the two together.
 #
 # Env: GH_REPO (or a git checkout) for gh's repo resolution;
 #      BSD_JOB_NAME (default "BSD/macOS regex probe", the bsd-probe display name);
-#      BSD_RETRY_MAX_ATTEMPTS (default 2).
+#      BSD_RETRY_MAX_ATTEMPTS (default 3).
 set -euo pipefail
 
 BSD_JOB_NAME="${BSD_JOB_NAME:-BSD/macOS regex probe}"
 GATE_JOB_NAME="Merge gate"
-max_attempts="${BSD_RETRY_MAX_ATTEMPTS:-2}"
+max_attempts="${BSD_RETRY_MAX_ATTEMPTS:-3}"
 
 say() { command printf 'bsd-probe-retry: %s\n' "$*"; }
 
@@ -55,11 +62,33 @@ if [ -z "$run_id" ] || [ -z "$attempt" ] || [ -z "$max_attempts" ]; then
     exit 2
 fi
 
-# One row per job: conclusion<TAB>step count<TAB>name. The name is LAST because
-# it contains spaces, and a missing conclusion gets a `none` sentinel so the
-# tab-split never collapses an empty column.
-rows="$(gh api "repos/{owner}/{repo}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100" \
-    --jq '.jobs[] | "\(.conclusion // "none")\t\(.steps | length)\t\(.name)"')"
+# job_rows <attempt> — one row per job: conclusion<TAB>step count<TAB>name. The
+# name is LAST because it contains spaces, and a missing conclusion gets a `none`
+# sentinel so the tab-split never collapses an empty column.
+job_rows() {
+    gh api "repos/{owner}/{repo}/actions/runs/${run_id}/attempts/$1/jobs?per_page=100" \
+        --jq '.jobs[] | "\(.conclusion // "none")\t\(.steps | length)\t\(.name)"'
+}
+
+# newer_head — print the head SHA of the newest CI run on this run's branch when it
+# is not this run's own. Prints nothing when it is, for a `push` run, or when either
+# read fails. Only runs from the same repository count: a fork can use the same
+# branch name.
+newer_head() {
+    local wf event branch sha repo row_sha row_repo
+    read -r wf event branch sha repo <<<"$(gh api "repos/{owner}/{repo}/actions/runs/${run_id}" \
+        --jq '"\(.workflow_id) \(.event) \(.head_branch) \(.head_sha) \(.head_repository.full_name)"')" || true
+    [ -n "${repo:-}" ] && [ "$event" != push ] || return 0
+    while read -r row_sha row_repo; do
+        [ "$row_repo" = "$repo" ] || continue
+        [ "$row_sha" = "$sha" ] || command printf '%s\n' "$row_sha"
+        return 0
+    done <<<"$(gh api -X GET "repos/{owner}/{repo}/actions/workflows/${wf}/runs" \
+        -f branch="$branch" -F per_page=30 \
+        --jq '.workflow_runs[] | "\(.head_sha) \(.head_repository.full_name)"')"
+}
+
+rows="$(job_rows "$attempt")"
 
 bsd_concl=""
 bsd_steps=""
@@ -95,10 +124,27 @@ if [ -n "$others" ]; then
     say "bsd-probe never got a runner, but other jobs are red too ($others); a re-run cannot make this run green, not retried"
     exit 0
 fi
-if [ "$attempt" -ge "$max_attempts" ]; then
-    say "bsd-probe never got a runner on attempt $attempt, the last automatic one (max $max_attempts); leaving the run red. By hand: gh run rerun $run_id --failed"
+
+# This attempt is lost; add the earlier ones that were.
+lost=1
+prev=$((attempt - 1))
+while [ "$prev" -ge 1 ] && [ "$lost" -lt "$max_attempts" ]; do
+    rows="$(job_rows "$prev")"
+    while IFS="$(command printf '\t')" read -r concl steps name; do
+        [ "${name:-}" = "$BSD_JOB_NAME" ] || continue
+        [ "$concl" != "cancelled" ] || [ "$steps" != "0" ] || lost=$((lost + 1))
+    done <<<"$rows"
+    prev=$((prev - 1))
+done
+if [ "$lost" -ge "$max_attempts" ]; then
+    say "bsd-probe never got a runner on attempt $attempt, and $lost attempt(s) of this run were lost that way (max $max_attempts); leaving the run red. By hand: gh run rerun $run_id --failed"
+    exit 0
+fi
+newer="$(newer_head)"
+if [ -n "$newer" ]; then
+    say "bsd-probe never got a runner on attempt $attempt, but run $run_id is superseded: its branch's latest CI run is for $newer; not retried"
     exit 0
 fi
 
-say "bsd-probe never got a runner on attempt $attempt (0 steps, only red job); re-running run $run_id's failed jobs"
+say "bsd-probe never got a runner on attempt $attempt (0 steps, only red job; $lost of max $max_attempts lost); re-running run $run_id's failed jobs"
 gh run rerun "$run_id" --failed

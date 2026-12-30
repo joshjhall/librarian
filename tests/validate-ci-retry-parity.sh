@@ -57,6 +57,9 @@ case "$1 $2" in
         [ "$3" = --jq ] || { echo "stub: expected --jq, got: $*" >&2; exit 64; }
         "${CFR_JQ:?}" -r "$4" "$sb/rest.a${att%%/*}"
         ;;
+    # Not superseded: that check is the retry script's own (validate-bsd-probe-retry.sh).
+    "api "*/actions/runs/100) echo "42 pull_request feature/x aaaa o/r" ;;
+    "api -X") echo "aaaa o/r" ;;
     "run rerun") ;;
     *) echo "stub: unexpected gh $*" >&2; exit 64 ;;
 esac
@@ -106,6 +109,11 @@ wait_verdict() {
 }
 
 # both <rerun|none> <attempt> <what> [job...] — both scripts, on the same jobs.
+# $EARLIER is how the probe ended on each earlier attempt, "<conclusion> <steps>",
+# one per line; an attempt without a line passed. $EARLIER_OTHER is one more job row
+# on each of them.
+EARLIER=""
+EARLIER_OTHER="success 5 Coverage"
 both() {
     local want="$1" att="$2" what="$3" next=$(($2 + 1))
     shift 3
@@ -121,6 +129,13 @@ both() {
     # A job with no conclusion is null in the REST API and "" in `gh run view`.
     payload null "$@" >"$SB/state/rest.a$att"
     payload '""' "$@" >"$SB/state/jobs.100.a$att"
+    local prev=1 was
+    while [ "$prev" -lt "$att" ]; do
+        was="$(command sed -n "${prev}p" <<<"$EARLIER")"
+        payload null "${was:-success 7} $PROBE" "$EARLIER_OTHER" "$RED_GATE" >"$SB/state/rest.a$prev"
+        payload '""' "${was:-success 7} $PROBE" "$EARLIER_OTHER" "$RED_GATE" >"$SB/state/jobs.100.a$prev"
+        prev=$((prev + 1))
+    done
     assert_equals "$want" "$(retry_verdict "$att")" "$what: bsd-probe-retry.sh"
     assert_equals "$want" "$(wait_verdict "$att")" "$what: ci-full-run.sh"
 }
@@ -164,15 +179,30 @@ test_gate_shapes() {
 }
 
 test_attempt_bound() {
-    both rerun $((BOUND - 1)) "the last attempt below the bound" "$NO_RUNNER" "$RED_GATE"
-    both none "$BOUND" "an attempt at the bound" "$NO_RUNNER" "$RED_GATE"
-    both none $((BOUND + 1)) "an attempt past the bound" "$NO_RUNNER" "$RED_GATE"
+    local lost="cancelled 0" row
+    EARLIER="$lost"$'\n'"$lost"$'\n'"$lost"$'\n'"$lost"
+    both rerun $((BOUND - 1)) "one lost attempt below the bound" "$NO_RUNNER" "$RED_GATE"
+    both none "$BOUND" "lost attempts at the bound" "$NO_RUNNER" "$RED_GATE"
+    both none $((BOUND + 1)) "lost attempts past the bound" "$NO_RUNNER" "$RED_GATE"
+    # The attempt number alone never matters (#1851).
+    for row in "success 7" "failure 0" "failure 4" "cancelled 3" "skipped 0" "null 0"; do
+        EARLIER="$row"$'\n'"$row"$'\n'"$row"$'\n'"$row"
+        both rerun $((BOUND + 1)) "the first lost attempt, after others that ended '$row'" "$NO_RUNNER" "$RED_GATE"
+    done
+    EARLIER="$lost"$'\n'"success 7"$'\n'"$lost"
+    both rerun 3 "attempts 1 and 3 lost" "$NO_RUNNER" "$RED_GATE"
+    both none 4 "attempts 1, 3 and 4 lost" "$NO_RUNNER" "$RED_GATE"
+    EARLIER=""
+    # Only the probe's own losses count.
+    EARLIER_OTHER="cancelled 0 Coverage"
+    both rerun $((BOUND + 1)) "another job never got a runner on the earlier attempts" "$NO_RUNNER" "$RED_GATE"
+    EARLIER_OTHER="success 5 Coverage"
 }
 
 run_test test_config_is_read "this repo declares the retry both scripts read"
 run_test test_probe_shapes "parity: only a probe cancelled with 0 steps is retried"
 run_test test_other_job_shapes "parity: any other job that is not green blocks the retry"
 run_test test_gate_shapes "parity: the merge gate's own result never matters"
-run_test test_attempt_bound "parity: the attempt bound"
+run_test test_attempt_bound "parity: the bound on lost attempts"
 
 generate_report

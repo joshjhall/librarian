@@ -101,7 +101,10 @@ names, which carry select's mode. A full run that failed is a real failure, with
 one exception (#1440): when its only red is a bsd-probe that never got a runner, on
 an attempt `bsd-probe-retry.yml` retries, it waits up to 5 minutes for that retry
 and then for its result. The job and bound are `auto_retry_job` and
-`auto_retry_max_attempts` in `.claude/ci-tiering.yml`. It never dispatches. The ruleset ignores a
+`auto_retry_max_attempts` in `.claude/ci-tiering.yml`. The bound counts the run's
+attempts that lost the job that way, not the attempt number (#1851): at 3, the
+third lost attempt stays red. A PR run whose branch has a newer CI run for another
+commit is not retried (#1441); a push run on `main` still is. It never dispatches. The ruleset ignores a
 `workflow_dispatch` run's Merge gate, even a newer green one (#1456, measured on
 PR #1454). It waits on the run's ID and never reads the check rollup.
 Review-cycle waits pass `ci-wait.sh --ignore-check "Merge gate"`. Both read

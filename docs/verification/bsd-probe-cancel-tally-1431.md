@@ -91,6 +91,21 @@ probe tests the BSD userland, which is identical on x64. The job stays **blockin
 - It runs from the default branch, so it is live only after merge. Its first real
   firing is the end-to-end proof, and it belongs in the table below.
 
+### A `GITHUB_TOKEN` re-run does fire `workflow_run` (measured 2026-12-30)
+
+Attempt 2 of each run below was started by `github-actions[bot]`, that is, by the
+retry workflow. Its completion fired the retry workflow again, which stopped at the
+old bound of 2:
+
+| CI run      | Attempt 2 ended (UTC) | Retry run it fired |
+| ----------- | --------------------- | ------------------ |
+| 52376253919 | 2026-12-28 20:42:49   | 52381622425        |
+| 52381131189 | 2026-12-28 21:11:10   | 52386426640        |
+| 52345726544 | 2026-12-28 17:48:36   | 52351239225        |
+
+So retries chain. #1851 therefore raised the bound to 3 and made it count the attempts
+of a run that lost the job, not the attempt number: two automatic retries, then red.
+
 ## After (fill in over ≥ 20 runs after merge)
 
 | Window | Runs | Attempts | No-runner cancelled | Auto-retried | Retry went green | Still red after bound |

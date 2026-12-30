@@ -97,14 +97,14 @@ test_retry_that_passes_is_a_pass() {
 
 test_retry_that_fails_is_a_fail() {
     need_jq || return 0
-    # Attempt 2 is at the bound: the same shape again gets no second wait.
+    # Both attempts were lost, which is the bound: no second wait.
     failed_full "$A1_RED" "$A2_QUEUED" "$A2_QUEUED" "$(view_json completed failure 2)"
     jobs 1 "$NO_RUNNER"
     jobs 2 "$NO_RUNNER"
     run_declared
     assert_exit 1 "$RC" "the retry failed"
     assert_contains "$OUT" "result=fail" "fail"
-    assert_equals "0" "$(waits)" "no window on attempt 2"
+    assert_equals "0" "$(waits)" "no window at the bound"
 }
 
 test_window_without_a_retry_is_a_fail() {
@@ -182,12 +182,11 @@ test_gate_name_comes_from_the_config() {
 # The run fails while this script is already waiting on it: section 6, not 5.
 test_failure_seen_while_waiting_gets_the_window() {
     need_jq || return 0
-    # A narrowed attempt 1 is re-run; attempt 2 dies without a runner; with a
-    # bound of 3 the repo retries that too.
+    # A narrowed attempt 1 is re-run, and attempt 2 dies without a runner. Only one
+    # attempt was lost, so a bound of 2 still allows its retry (#1851).
     narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)" "$(view_json completed failure 2)" \
         "$(view_json queued "" 3)" "$(view_json completed success 3)"
     jobs 2 "$NO_RUNNER"
-    CONFIG="${DECLARED/attempts: 2/attempts: 3}"
     run_declared
     assert_exit 0 "$RC" "attempt 3 passed"
     assert_equals "1" "$(waits)" "after waiting for it"
@@ -200,12 +199,40 @@ test_failure_seen_while_waiting_gets_the_window() {
     assert_contains "$OUT" "source=rerun" "of the run this script re-ran"
     assert_contains "$OUT" "gh run rerun 100 --failed" "naming the manual retry"
     assert_true "[ '$(waits)' -ge 2 ]" "after waiting for it"
-    # The default bound: attempt 2 is never retried, so nothing to wait for.
+    # The narrowed attempt lost its runner as well: two lost, nothing to wait for.
     narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)"
+    jobs 1 "$NO_RUNNER"
     jobs 2 "$NO_RUNNER"
-    CONFIG="$DECLARED"
     run_declared
-    assert_immediate_fail "attempt 2 with a bound of 2"
+    assert_immediate_fail "two lost attempts with a bound of 2"
+    # A bound of 3 allows that one.
+    narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)" "$(view_json completed failure 2)" \
+        "$(view_json queued "" 3)" "$(view_json completed success 3)"
+    jobs 1 "$NO_RUNNER"
+    jobs 2 "$NO_RUNNER"
+    CONFIG="${DECLARED/attempts: 2/attempts: 3}"
+    run_declared
+    CONFIG="$DECLARED"
+    assert_exit 0 "$RC" "two lost attempts with a bound of 3: attempt 3 passed"
+}
+
+# A newer push makes the repo skip the retry (#1441): the head moved, CI did not fail.
+test_head_that_moved_in_the_window_is_exit_4() {
+    need_jq || return 0
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    command printf '%s\n' "$SHA_A" "$SHA_B" >"$SB/state/heads"
+    run_declared
+    assert_exit 4 "$RC" "the head moved while waiting"
+    assert_contains "$OUT" "result=head-moved" "result=head-moved"
+    assert_not_contains "$OUT" "result=fail" "not a fail"
+    # A head that cannot be read has not moved.
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    command printf '%s\n' "$SHA_A" "no-sha" >"$SB/state/heads"
+    run_declared
+    assert_exit 3 "$RC" "an unreadable head at the end of the window is exit 3"
+    assert_not_contains "$OUT" "result=" "never a verdict"
 }
 
 # The automatic retry re-runs only the failed jobs, so on a narrowed attempt 1 it
@@ -327,6 +354,13 @@ test_unreadable_jobs_are_exit_3() {
     run_declared
     assert_exit 3 "$RC" "an unreadable job list is exit 3"
     assert_not_contains "$OUT" "result=" "never a verdict"
+    # An earlier attempt's, read only to count the lost ones.
+    failed_full "$(view_json completed failure 2)"
+    command printf 'not json\n' >"$SB/state/jobs.100.a1"
+    jobs 2 "$NO_RUNNER"
+    run_declared
+    assert_exit 3 "$RC" "so is an earlier attempt's"
+    assert_not_contains "$OUT" "result=" "never a verdict there either"
 }
 
 # A read inside the window that fails says nothing about the retry: not a fail.
@@ -376,6 +410,7 @@ run_test test_window_without_a_retry_is_a_fail "retry: no new attempt within --r
 run_test test_timeout_inside_the_window_is_exit_9 "retry: --timeout-min reached inside the window is exit 9, not a fail"
 run_test test_gate_name_comes_from_the_config "retry: the gate that may be red is the one merge_gate_check names"
 run_test test_failure_seen_while_waiting_gets_the_window "retry: a failure seen while waiting gets the window, up to the bound"
+run_test test_head_that_moved_in_the_window_is_exit_4 "retry: a head that moved inside the window is exit 4, not a fail"
 run_test test_narrowed_attempt_that_won_the_race_is_re_run "retry: a narrowed attempt that beat this script's re-run is re-run, not a fail"
 run_test test_conflict_inside_the_window_is_exit_5 "retry: a base conflict that appears inside the window is exit 5"
 run_test test_real_failures_are_immediate "retry: a real failure is reported at once"
