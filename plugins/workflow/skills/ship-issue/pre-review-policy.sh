@@ -23,6 +23,7 @@
 _SKIP_POLICY_REPO=""
 _SKIP_POLICY_LOADED=false
 _PROJECT_ROOT=""
+_IN_CHECKOUT=false
 # Declared conventions from the project's settings (#568). Both are newline-
 # delimited and EMPTY unless the project declares them, which is what keeps the
 # built-in heuristics the only behaviour for a repo with no config.
@@ -199,7 +200,9 @@ EOF
 # may have set the key there, so the YAML file's answer could be the wrong one.
 policy_list() {
     local rc=0 toml="$_PROJECT_ROOT/librarian.toml" hidden="$_PROJECT_ROOT/.librarian.toml"
-    if [ -e "$toml" ] || [ -L "$toml" ] || [ -e "$hidden" ] || [ -L "$hidden" ]; then
+    # The loader finds a repo without git, so it could read a file that git finds no
+    # checkout for, and that load_test_skip_policy said is not read.
+    if [ "$_IN_CHECKOUT" = true ] && { [ -e "$toml" ] || [ -L "$toml" ] || [ -e "$hidden" ] || [ -L "$hidden" ]; }; then
         POLICY_LIST="$(CDPATH='' cd -- "$_PROJECT_ROOT" &&
             "${BASH:-bash}" "$SCRIPT_DIR/../../scripts/librarian-config.sh" get "pre_review.$1")" || rc=$?
         # Exit 3 is an unset key. An empty list is set, and turns the YAML's off.
@@ -240,9 +243,11 @@ load_test_skip_policy() {
     fi
 
     # 2. Load the project's settings
+    _IN_CHECKOUT=true
     _PROJECT_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null) || {
+        _IN_CHECKOUT=false
         _PROJECT_ROOT=$(command pwd)
-        # The loader has no repo level outside a repo, which would be silent.
+        # There is no repo level outside a repo, which would be silent.
         local file
         for file in "$_PROJECT_ROOT/librarian.toml" "$_PROJECT_ROOT/.librarian.toml"; do
             [ -e "$file" ] || [ -L "$file" ] || continue

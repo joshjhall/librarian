@@ -260,6 +260,10 @@ stdout_is_output = ["src/cli.py"]
 - A repo tiers its CI if any `ci_tiering` key is set, or if the YAML file exists.
 - `merge_gate_check` must not contain `"`, `$`, a backtick or `\`, in either file: an
   agent passes it to `ci-wait.sh` on a command line.
+- Two forms of `.claude/ci-tiering.yml` that `lane.sh` and `tracks.sh` used to accept
+  now stop every script that reads it: a symlink, and a `merge_gate_check` that is
+  indented or whose key is quoted. Write a regular file with a plain
+  `merge_gate_check: VALUE` line.
 - `ci-full-run.sh` takes the values from the PR's base branch. The PR that adds them
   still needs its first full run named with `--workflow`.
 - Every host that works on the repo needs a librarian that knows these keys. An older

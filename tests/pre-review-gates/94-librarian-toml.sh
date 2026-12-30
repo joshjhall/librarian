@@ -131,6 +131,11 @@ test_toml_outside_a_checkout_is_not_read() {
     toml_gate "$sb"
     assert_equals "0:$TOML_NOTHING" "$GATE_RC:$ROWS" "its settings do not count"
     assert_contains "$GATE_ERR" "git finds no checkout here, so librarian.toml is not read" "and the gate says so"
+    # The loader takes any .git for a repo, even one that git refuses.
+    command mkdir "$sb/.git"
+    toml_gate "$sb"
+    assert_equals "0:$TOML_NOTHING" "$GATE_RC:$ROWS" "nor do they with a .git that git cannot use"
+    assert_contains "$GATE_ERR" "git finds no checkout here" "which it says too"
     command rm "$sb/librarian.toml"
     toml_gate "$sb"
     assert_not_contains "$GATE_ERR" "no checkout" "nothing to say without the file"
