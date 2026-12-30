@@ -42,9 +42,10 @@
 # FAIL LOUD, never a silent clean report
 # --------------------------------------
 # Missing tmux exits NON-ZERO with an actionable message; a state file we cannot
-# read (jq missing, bad JSON) beside commits is reported as UNCLEAR, exit 1. A check that reports "no drift" because it could not look
-# is indistinguishable from a working check — that is how a gate sits inert
-# unnoticed (the #538/#571 skip-sentinel lesson).
+# read (jq missing, bad JSON) beside commits is reported as UNCLEAR, exit 1. A
+# check that reports "no drift" because it could not look is indistinguishable
+# from a working check — that is how a gate sits inert unnoticed (the #538/#571
+# skip-sentinel lesson).
 #
 # NEVER FIRE-AND-FORGET A KEYSTROKE
 # ---------------------------------
@@ -186,9 +187,10 @@ pane_mode_class() {
 # golem_state_phase <issue-n> — the `phase` field from the golem's per-issue
 # next-issue state file inside its worktree; empty when there is no file (a Mode-2
 # worktree dispatch may never write one), `unreadable` when there is one but it
-# gives no known phase (no jq, bad JSON, half-written). A golem writes that file,
-# so an unknown value is never passed on to the match or the output below. The two differ: with no file the
-# commit count decides alone, but a file we cannot read might say `plan` (#1831).
+# gives no known phase (no jq, bad JSON, half-written). The two differ: with no
+# file the commit count decides alone, but a file we cannot read might say `plan`
+# (#1831). A golem writes that file, so an unknown value is never passed on to the
+# match or the output below.
 golem_state_phase() {
     _gsp_n="$1"
     _gsp_f="$root/$GOLEM_WORKTREE_DIR/issue-$_gsp_n/.claude/memory/tmp/next-issue-$_gsp_n.json"
