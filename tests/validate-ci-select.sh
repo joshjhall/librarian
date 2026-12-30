@@ -347,7 +347,10 @@ leg_step() {
     env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" -c '
         git init -q "$1" && cd "$1" && git remote add origin "file://$2" &&
             git fetch -q --no-tags --depth=1 origin "$3" && git checkout -q --detach FETCH_HEAD
-    ' _ "$fake" "$R" "$sha" 2>/dev/null
+    ' _ "$fake" "$R" "$sha" 2>/dev/null || {
+        command printf 'leg_step: cannot check out %s\n' "$sha"
+        return 0
+    }
     [ -z "${LEG_NO_ORIGIN:-}" ] || env "${GIT_SCRUB[@]/#/-u}" git -C "$fake" remote remove origin
     command printf '#!/usr/bin/env bash\necho "ARGS: $*"\nfor a in "$@"; do [ -f "$a" ] && { echo "LIST:"; cat "$a"; }; done\n' \
         >"$fake/tests/run-all.sh"
@@ -373,7 +376,9 @@ test_leg_diffs_from_the_main_it_tests() {
 
     # One parent: HEAD^1 would hide every PR commit but the last.
     out="$(leg_step narrowed "plugins/p/scripts/alpha.sh" "$PR")"
-    assert_not_contains "$out" "--changed-base" "a checkout that is not a merge passes no base"
+    assert_contains "$out" "ARGS: --shard 30-scanners --changed-files" "a checkout that is not a merge still runs the leg"
+    assert_contains "$out" "::warning::cannot read the parents" "warns"
+    assert_not_contains "$out" "--changed-base" "and passes no base"
 }
 
 test_leg_narrows_only_on_a_narrowed_verdict() {
