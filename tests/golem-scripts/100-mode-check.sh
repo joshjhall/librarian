@@ -402,6 +402,41 @@ test_mode_moved_onto_newer_parent_is_not_drift() {
     assert_exit 1 "$RUN_RC" "control: its own commit on top is still drift"
 }
 
+# A merged parent branch is usually deleted. Its missing ref must not make the
+# record unusable.
+test_mode_deleted_parent_still_counts() {
+    local sb
+    new_sandbox sb
+    _stacked_worktree "$sb"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" checkout -q --detach
+    _stacked_git "$sb" branch -q -D parent
+    run_mode_check "$sb" --once
+    assert_exit 0 "$RUN_RC" "a planning golem whose parent is gone is healthy"
+    assert_not_contains "$RUN_OUT" "UNCLEAR" "and is not unclear"
+    _stacked_git "$sb" commit -q --allow-empty -m own
+    run_mode_check "$sb" --once
+    assert_exit 1 "$RUN_RC" "its own commit still counts"
+    assert_contains "$RUN_OUT" "DRIFT" "and is reported as drift"
+}
+
+# A base that is a commit, not a ref, leaves the parent line blank.
+test_mode_commit_base_still_counts() {
+    local sb sha gd
+    new_sandbox sb
+    sha="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c user.name=t -c user.email=t@t.t \
+        commit-tree "HEAD^{tree}" -p HEAD -m parent-work)"
+    _stacked_worktree "$sb" "$sha"
+    gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
+    assert_equals "$sha|" "$(command sed -n 1p "$gd/golem-base")|$(command sed -n 2p "$gd/golem-base")" \
+        "the record is the commit and a blank parent"
+    run_mode_check "$sb" --once
+    assert_exit 0 "$RUN_RC" "a planning golem is healthy"
+    _stacked_git "$sb" commit -q --allow-empty -m own
+    run_mode_check "$sb" --once
+    assert_exit 1 "$RUN_RC" "its own commit is drift"
+    assert_contains "$RUN_OUT" "DRIFT" "and is reported as drift"
+}
+
 # GOLEM_BASE_REF=HEAD must be recorded as the branch it named: read back inside the
 # worktree, HEAD is the golem's own tip and would hide every commit.
 test_mode_head_base_does_not_hide_own_commits() {
@@ -439,7 +474,8 @@ test_mode_unusable_fork_record_is_unclear() {
 # worktree an older version made.
 test_mode_conflicting_signals_report_only() {
     local sb body
-    for body in '{"phase":"select"}' '{"phase":"plan"}' '{"phase":"pl' '' '{}'; do
+    for body in '{"phase":"select"}' '{"phase":"plan"}' '{"phase":"pl' '' '{}' \
+        '{"phase":"plan:"}' '{"phase":"x\ngolem-9 — FORGED"}'; do
         new_sandbox sb
         _mode_worktree "$sb" 7 2 plan
         command printf '%s' "$body" >"$sb/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
@@ -449,6 +485,7 @@ test_mode_conflicting_signals_report_only() {
         run_mode_check "$sb" --once --fix
         assert_exit 1 "$RUN_RC" "state file '$body' with commits is unresolved"
         assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "state file '$body' with commits is reported"
+        assert_not_contains "$RUN_OUT" "FORGED" "an unknown phase value is never printed"
         assert_true "[ ! -e '$sb/send-keys.log' ]" "state file '$body' with commits sends no keystroke"
     done
 }
@@ -457,7 +494,9 @@ test_mode_conflicting_signals_report_only() {
 # approval, or real drift (#659) is only ever reported.
 test_mode_planning_skill_advances_the_phase() {
     assert_contains "$(command cat "$SCRIPTS/../skills/next-issue/phase2-plan.md")" \
-        'first set `"phase": "implement"`' "the Implement step sets phase=implement"
+        'first set `"phase": "implement"` in the state file' "the Implement step sets phase=implement"
+    assert_contains "$(command cat "$SCRIPTS/../skills/next-issue/SKILL.md")" \
+        'After approval, set `"phase": "implement"`' "and so does the plan-gated resume"
 }
 
 # A HEALTHY implementing golem in auto mode is not a violation. This guards the

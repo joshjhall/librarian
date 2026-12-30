@@ -185,14 +185,18 @@ pane_mode_class() {
 # golem_state_phase <issue-n> — the `phase` field from the golem's per-issue
 # next-issue state file inside its worktree; empty when there is no file (a Mode-2
 # worktree dispatch may never write one), `unreadable` when there is one but it
-# gives no phase (no jq, bad JSON, half-written). The two differ: with no file the
+# gives no known phase (no jq, bad JSON, half-written). A golem writes that file,
+# so an unknown value is never passed on to the match or the output below. The two differ: with no file the
 # commit count decides alone, but a file we cannot read might say `plan` (#1831).
 golem_state_phase() {
     _gsp_n="$1"
     _gsp_f="$root/$GOLEM_WORKTREE_DIR/issue-$_gsp_n/.claude/memory/tmp/next-issue-$_gsp_n.json"
     [ -e "$_gsp_f" ] || return 0
     _gsp_p="$(jq -r '.phase // empty' "$_gsp_f" 2>/dev/null)" || _gsp_p=""
-    command echo "${_gsp_p:-unreadable}"
+    case "$_gsp_p" in
+        select | plan | implement | ship) command echo "$_gsp_p" ;;
+        *) command echo unreadable ;;
+    esac
 }
 
 # golem_commit_count <issue-n> — the golem's own commits; empty when there is
@@ -257,7 +261,7 @@ golem_past_planning() {
             ;;
         :* | 0:*) return 1 ;;
         *:) return 0 ;;
-        *:unreadable) _gpp_why="it has commits, but its state file cannot be read" ;;
+        *:unreadable) _gpp_why="it has commits, but its state file gives no known phase" ;;
         *) _gpp_why="it has commits, but its state file says phase=$_gpp_phase" ;;
     esac
     return 2

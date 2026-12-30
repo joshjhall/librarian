@@ -810,6 +810,8 @@ run_fragment_test test_mode_stacked_planning_golem_is_not_corrected "golem-mode-
 run_fragment_test test_mode_stacked_golem_own_commit_is_drift "golem-mode-check: a stacked golem's own commit is still drift (#1831)"
 run_fragment_test test_mode_moved_onto_newer_main_is_not_drift "golem-mode-check: upstream commits are not the golem's own (#1831)"
 run_fragment_test test_mode_moved_onto_newer_parent_is_not_drift "golem-mode-check: a newer parent branch's commits are not the golem's own (#1831)"
+run_fragment_test test_mode_deleted_parent_still_counts "golem-mode-check: a deleted parent branch does not make the fork record unusable (#1831)"
+run_fragment_test test_mode_commit_base_still_counts "golem-mode-check: a worktree forked from a commit counts its own commits (#1831)"
 run_fragment_test test_mode_head_base_does_not_hide_own_commits "golem-mode-check: a worktree forked from HEAD still counts its own commits (#1831)"
 run_fragment_test test_mode_unusable_fork_record_is_unclear "golem-mode-check: an unusable fork record is reported, never corrected (#1831)"
 run_fragment_test test_mode_planning_skill_advances_the_phase "next-issue: the Implement step moves the state file past plan (#1831)"

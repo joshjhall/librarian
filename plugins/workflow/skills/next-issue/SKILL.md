@@ -226,7 +226,8 @@ plan-approval gate before a prior context loss. Do **NOT** re-enter Phase 2 and 
 jump straight to **re-presenting the stored plan for approval**: reconstruct the
 plan from the checkpoint (`plan` one-liner + `files_planned` + `key_decisions` +
 `warnings`), call `EnterPlanMode` then `ExitPlanMode` with that reconstructed
-plan, and wait for approval. After approval, continue autonomously through
+plan, and wait for approval. After approval, set `"phase": "implement"` in the
+state file (`phase2-plan.md` § Implement), then continue autonomously through
 implement → test → `/workflow:ship-issue` exactly as the Phase 2 plan-gated path
 does. Only fall back to a fresh Phase 2 exploration if the checkpoint is missing
 or has no `files_planned` (nothing to re-present).
