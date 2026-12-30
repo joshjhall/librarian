@@ -73,7 +73,8 @@
 # Usage:
 #   golem-mode-check.sh                    one-shot report (default; --once)
 #   golem-mode-check.sh --fix              report + bounded auto-correct
-#   golem-mode-check.sh --watch [--fix]    poll until killed
+#   golem-mode-check.sh --watch [--fix]    poll until killed; an unchanged finding
+#                                          prints once, not every sweep (#1867)
 #   golem-mode-check.sh --interval S       override the --watch cadence
 #   golem-mode-check.sh --all              sweep EVERY golem on the host, not
 #                                          just mine + unknown-owner (#1360)
@@ -121,6 +122,15 @@ TAIL="$(_bin tail)"
 SCRIPT_DIR="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./config.sh
 . "$SCRIPT_DIR/config.sh" || exit 2
+# An inherited GIT_DIR or GIT_COMMON_DIR overrides `git -C`, so a golem's commit
+# count would describe another repository, and --fix could take a planning golem out
+# of plan mode (#1868). Same scrub as worktree-new.sh (#328), and as loud: a
+# readonly variable cannot be unset, and then nothing below can be trusted.
+# shellcheck disable=SC2046  # intentional word-split: unset each scrub var by name
+unset $(_git_env_scrub_names) || {
+    command echo "golem-mode-check: cannot clear the inherited git environment" >&2
+    return 2 2>/dev/null || exit 2
+}
 # Ownership guard (#1360): every keystroke this script sends to a golem passes
 # owner_require, and the sweep enumerates through owner_list_sessions.
 # shellcheck source=./golem-owner.sh
@@ -425,9 +435,28 @@ report_correction() {
     fi
 }
 
-# check_once <fix?> — scan every live golem-* session once. Echoes one line per
-# finding; returns 0 when every golem is healthy, 1 when drift was found and (in
-# fix mode) could not be corrected, 2 when the sessions could not be listed.
+# report_finding <golem> <message> — print what a sweep SAW about a golem. Under
+# --watch, a line the previous sweep also reported is not printed again: nothing
+# corrects these, so one golem waiting for a human would fill the monitor (#1867).
+# What a sweep DID (a correction, an escalation after failed keystrokes) does not
+# come through here, because its recurrence is news.
+_rf_prev=""
+_rf_now=""
+report_finding() {
+    _rf_line="$1 — $2"
+    _rf_now="$_rf_now$_rf_line"$'\n'
+    if [ "$_co_watch" -eq 1 ]; then
+        case $'\n'"$_rf_prev" in
+            *$'\n'"$_rf_line"$'\n'*) return 0 ;;
+        esac
+    fi
+    command echo "$_rf_line"
+}
+
+# check_once <fix?> [watch?] — scan every live golem-* session once. Echoes one line
+# per finding (with watch=1, only those the previous sweep did not report); returns
+# 0 when every golem is healthy, 1 when drift was found and (in fix mode) could not
+# be corrected, 2 when the sessions could not be listed.
 #
 # The return code is STICKY-WORST across the fleet, never last-write-wins. A
 # single scalar reassigned per golem would let a later golem's clean fix
@@ -438,7 +467,12 @@ report_correction() {
 # anywhere in the sweep decides the result no matter what follows it.
 check_once() {
     _co_fix="$1"
+    _co_watch="${2:-0}"
     _co_unresolved=0
+    # Only the previous sweep is remembered, so a golem that recovers, or a sweep
+    # that could not look, makes a later finding print again.
+    _rf_prev="$_rf_now"
+    _rf_now=""
     # The ONE enumerator (golem-owner.sh): mine + unknown-owner by default, the
     # whole host under --all. A peer orchestrator's golem is not swept at all.
     if ! _co_sessions="$(owner_list_sessions "$all_owners")"; then
@@ -458,12 +492,12 @@ check_once() {
         # tmux session (#1357), so every tmux target below uses _co_tsess. An
         # unresolvable session is reported, never guessed as the bare golem-N.
         if ! _co_tsess="$(golem_session_for "$_co_sess" 2>/dev/null)" || [ -z "$_co_tsess" ]; then
-            command echo "$_co_sess — tmux session unresolvable (cannot classify mode)"
+            report_finding "$_co_sess" "tmux session unresolvable (cannot classify mode)"
             continue
         fi
         _co_pane="$(tmux capture-pane -p -t "=$_co_tsess:" 2>/dev/null || true)"
         if [ -z "$_co_pane" ]; then
-            command echo "$_co_sess — pane unreadable (cannot classify mode)"
+            report_finding "$_co_sess" "pane unreadable (cannot classify mode)"
             continue
         fi
 
@@ -477,8 +511,8 @@ check_once() {
             # Reported in both modes and never corrected: if the golem is still
             # planning, the keystroke would skip its plan gate (#1831).
             _co_unresolved=1
-            command echo "$_co_sess — UNCLEAR: in plan mode, and $_gpp_why" \
-                "— NOT corrected; check it with golem-attach.sh $_co_n"
+            report_finding "$_co_sess" \
+                "UNCLEAR: in plan mode, and $_gpp_why — NOT corrected; check it with golem-attach.sh $_co_n"
             continue
         fi
         [ "$_co_past" -eq 0 ] || continue
@@ -490,7 +524,7 @@ check_once() {
         if [ "$_co_fix" -eq 0 ]; then
             # Report mode: drift itself is the unresolved condition.
             _co_unresolved=1
-            command echo "$_co_sess — DRIFT: $_co_detail — rerun with --fix to correct"
+            report_finding "$_co_sess" "DRIFT: $_co_detail — rerun with --fix to correct"
             continue
         fi
 
@@ -503,8 +537,8 @@ check_once() {
         owner_require "$_co_sess" mode-fix 2>/dev/null || _co_own_rc=$?
         if [ "$_co_own_rc" -ne 0 ]; then
             _co_unresolved=1
-            command echo "$_co_sess — DRIFT: $_co_detail — NOT corrected: owner is $(owner_of "$_co_sess"), not you;" \
-                "only its owner fixes it (or: verify-send $_co_n --cross-owner \"<reason>\" BTab)"
+            report_finding "$_co_sess" \
+                "DRIFT: $_co_detail — NOT corrected: owner is $(owner_of "$_co_sess"), not you; only its owner fixes it (or: verify-send $_co_n --cross-owner \"<reason>\" BTab)"
             continue
         fi
 
@@ -812,6 +846,6 @@ fi
 golem_enter_root
 command echo "Mode-drift check every ${interval}s (fix=$fix). Ctrl-C to stop." >&2
 while :; do
-    check_once "$fix" || true
+    check_once "$fix" 1 || true
     "$SLEEP" "$interval"
 done
