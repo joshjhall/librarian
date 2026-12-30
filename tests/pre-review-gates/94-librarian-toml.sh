@@ -122,6 +122,20 @@ test_unusable_toml_scans_what_it_can() {
     assert_equals "0:" "$GATE_RC:$GATE_ERR" "an empty list has nothing to scan"
 }
 
+# The loader has no repo level outside a repo. check-code-health does the same.
+test_toml_outside_a_checkout_is_not_read() {
+    local sb
+    toml_sandbox sb || return 1
+    command rm -rf "${sb:?}/.git"
+    command printf '%s\n' 'schema_version = 1' '[pre_review]' 'stdout_is_output = ["cli.py"]' >"$sb/librarian.toml"
+    toml_gate "$sb"
+    assert_equals "0:$TOML_NOTHING" "$GATE_RC:$ROWS" "its settings do not count"
+    assert_contains "$GATE_ERR" "git finds no checkout here, so librarian.toml is not read" "and the gate says so"
+    command rm "$sb/librarian.toml"
+    toml_gate "$sb"
+    assert_not_contains "$GATE_ERR" "no checkout" "nothing to say without the file"
+}
+
 # A pattern repo that cannot be made must not leave a scan with other patterns, or none.
 # The gate makes three; the stub fails one `mktemp -d` or `git init` at a time.
 test_a_failed_pattern_repo_stops_the_scan() {

@@ -19,7 +19,8 @@ Both are optional. `CLAUDE_CONFIG_DIR`, or `HOME` without it, must be an absolut
 path, so that a checkout cannot supply the system-level file.
 
 The repo root is the nearest directory at or above the current one that contains
-`.git`. Outside a repo there is no repo level.
+`.git`. Outside a repo there is no repo level: the scanners that find a
+`librarian.toml` there say on stderr that they do not read it.
 
 A linked worktree reads **its own** copy, so a branch can change the policy that
 applies to it. A check that must resist that, such as a merge gate, reads

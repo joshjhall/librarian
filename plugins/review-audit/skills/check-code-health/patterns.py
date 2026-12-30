@@ -201,6 +201,9 @@ _STDOUT_PATTERN_REPO = ""
 _GIT_TIMEOUT_S = 5
 
 
+NO_CHECKOUT_NOTICE = (
+    "patterns.py: git finds no checkout here, so librarian.toml is not read\n"
+)
 YAML_NOTICE = (
     "patterns.py: .claude/pre-review.yml is deprecated; move its settings to the"
     " [pre_review] table of librarian.toml\n"
@@ -343,9 +346,10 @@ def _load_stdout_policy() -> None:
             text=True,
             timeout=_GIT_TIMEOUT_S,
         )
-        _PROJECT_ROOT = out.stdout.strip() or os.getcwd()
+        checkout = out.stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
-        _PROJECT_ROOT = os.getcwd()
+        checkout = ""
+    _PROJECT_ROOT = checkout or os.getcwd()
 
     config = os.path.join(_PROJECT_ROOT, ".claude", "pre-review.yml")
     has_yaml = os.path.isfile(config)
@@ -354,12 +358,17 @@ def _load_stdout_policy() -> None:
     toml = os.path.join(_PROJECT_ROOT, "librarian.toml")
     # The loader refuses this name too: its settings would silently do nothing.
     hidden = os.path.join(_PROJECT_ROOT, ".librarian.toml")
-    if os.path.lexists(hidden):
+    if checkout and os.path.lexists(hidden):
         raise PolicyError(
             f"{_strip_control(hidden)}: is not read; rename it to librarian.toml"
         )
+    patterns = None
     try:
-        patterns = _read_toml_patterns(toml)
+        if checkout:
+            patterns = _read_toml_patterns(toml)
+        elif os.path.lexists(toml) or os.path.lexists(hidden):
+            # As the loader: outside a repo there is no repo-level file.
+            sys.stderr.write(NO_CHECKOUT_NOTICE)
     except PolicyError as exc:
         raise PolicyError(f"{_strip_control(toml)}: {exc}") from exc
     if patterns is None:

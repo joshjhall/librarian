@@ -492,17 +492,25 @@ load_stdout_policy() {
     $_STDOUT_POLICY_LOADED && return 0
     _STDOUT_POLICY_LOADED=true
 
-    _PROJECT_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null || command pwd)
+    local checkout
+    checkout="$(command git rev-parse --show-toplevel 2>/dev/null)" || checkout=""
+    _PROJECT_ROOT="${checkout:-$(command pwd)}"
     local project_config="${_PROJECT_ROOT}/.claude/pre-review.yml"
     [ ! -f "$project_config" ] ||
         command printf '%s is deprecated; move its settings to the [pre_review] table of librarian.toml\n' \
             "patterns.sh: .claude/pre-review.yml" >&2
     # The loader refuses this name too: its settings would silently do nothing.
-    local hidden="${_PROJECT_ROOT}/.librarian.toml"
-    if [ -e "$hidden" ] || [ -L "$hidden" ]; then
-        _toml_die "$hidden" "is not read; rename it to librarian.toml"
+    local toml="${_PROJECT_ROOT}/librarian.toml" hidden="${_PROJECT_ROOT}/.librarian.toml"
+    TOML_SET=false
+    if [ -n "$checkout" ]; then
+        if [ -e "$hidden" ] || [ -L "$hidden" ]; then
+            _toml_die "$hidden" "is not read; rename it to librarian.toml"
+        fi
+        read_toml_patterns "$toml"
+    elif [ -e "$toml" ] || [ -L "$toml" ] || [ -e "$hidden" ] || [ -L "$hidden" ]; then
+        # As the loader: outside a repo there is no repo-level file.
+        echo "patterns.sh: git finds no checkout here, so librarian.toml is not read" >&2
     fi
-    read_toml_patterns "${_PROJECT_ROOT}/librarian.toml"
     [ "$TOML_SET" = true ] ||
         _STDOUT_PATTERNS="$(read_yaml_list stdout_is_output "$project_config")"
 

@@ -123,6 +123,7 @@ run_fragment_test test_health_toml_refusals "check-code-health: an unusable libr
 run_fragment_test test_health_toml_outside_the_subset "check-code-health: the fallback refuses TOML it cannot parse (#1388)"
 run_fragment_test test_health_toml_bad_value_of_another_key "check-code-health: what the bash fallback does not check in librarian.toml (#1388)"
 run_fragment_test test_health_toml_wins_over_yaml "check-code-health: librarian.toml wins over pre-review.yml (#1388)"
+run_fragment_test test_health_toml_outside_a_checkout "check-code-health: librarian.toml outside a git checkout is not read (#1388)"
 run_fragment_test test_health_bash_refusals 'check-code-health: the three bash $(—) cells stay silent, with the tech-debt-marker control (#842)'
 
 generate_report

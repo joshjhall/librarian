@@ -240,7 +240,16 @@ load_test_skip_policy() {
     fi
 
     # 2. Load the project's settings
-    _PROJECT_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null || command pwd)
+    _PROJECT_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null) || {
+        _PROJECT_ROOT=$(command pwd)
+        # The loader has no repo level outside a repo, which would be silent.
+        local file
+        for file in "$_PROJECT_ROOT/librarian.toml" "$_PROJECT_ROOT/.librarian.toml"; do
+            [ -e "$file" ] || [ -L "$file" ] || continue
+            echo "pre-review-gates.sh: git finds no checkout here, so librarian.toml is not read" >&2
+            break
+        done
+    }
     if [ -f "$_PROJECT_ROOT/.claude/pre-review.yml" ]; then
         echo "pre-review-gates.sh: .claude/pre-review.yml is deprecated; move its settings to the [pre_review] table of librarian.toml" >&2
     fi

@@ -20,11 +20,13 @@ health_toml() {
     PRINTS="$(command printf '%s\n' "$out" | command awk -F '\t' '$4 ~ /print/ { sub(".*/", "", $1); printf "%s ", $1 }')"
 }
 
-# toml_case LABEL BODY WANT [hidden] — WANT is the files still reported, or `refused`:
-# librarian.toml is then named, or .librarian.toml with `hidden`.
+# toml_case LABEL BODY WANT [hidden|newer] — WANT is the files still reported, or
+# `refused`: librarian.toml is then named, or .librarian.toml with `hidden`. `newer` is a
+# file with keys of a newer librarian, which only the loader refuses.
 toml_case() {
-    local label="$1" want="$3" name="${4:+.}librarian.toml" impl loader=0 impls=sh items reported=""
+    local label="$1" want="$3" name=librarian.toml impl loader=0 impls=sh items reported=""
     [ "$HAVE_PY" -ne 1 ] || impls="sh py"
+    [ "${4:-}" != hidden ] || name=.librarian.toml
     command printf 'schema_version = 1\n%b' "$2" >"$dir/librarian.toml"
     items="$(cd "$dir" && command env CLAUDE_CONFIG_DIR="$dir/config" PATTERNS_FORCE_BASH=1 "$REAL_BASH" \
         "$REPO_ROOT/plugins/workflow/scripts/librarian-config.sh" get pre_review.stdout_is_output 2>/dev/null)" || loader=$?
@@ -41,7 +43,11 @@ toml_case() {
         assert_equals "4" "$loader" "$label: the loader refuses it too"
         return 0
     fi
-    [ "$loader" -ne 4 ] || return 0 # a key of a newer librarian, which it refuses
+    if [ "${4:-}" = newer ]; then
+        assert_equals "4" "$loader" "$label: the loader refuses a key it does not know"
+        return 0
+    fi
+    case "$loader" in 0 | 3) ;; *) assert_equals "0 or 3" "$loader" "$label: the loader reads it" ;; esac
     case "$items" in *cli.py*) ;; *) reported="cli.py " ;; esac
     case "$items" in *other.py*) ;; *) reported="${reported}other.py " ;; esac
     assert_equals "$want" "$reported" "$label: the loader gives the same list"
@@ -56,7 +62,7 @@ test_health_toml_values() {
     toml_case "over several lines" "[pre_review]\nstdout_is_output = [ # a ] \"\n  'src/cli.py'\n  , # b\n\n  \"src/other.py\",\n]  # c" ""
     toml_case "an empty list" '[pre_review]\nstdout_is_output = []\n' "cli.py other.py "
     toml_case "the key unset" '[pre_review]\ntest_patterns = ["src/*"]\n[golem]\nlevel = 2\n' "cli.py other.py "
-    toml_case "the same name in another table" '[later]\nstdout_is_output = ["src/*"]\n' "cli.py other.py "
+    toml_case "the same name in another table" '[later]\nstdout_is_output = ["src/*"]\n' "cli.py other.py " newer
 }
 
 # A newer librarian may have keys that this version does not know.
@@ -64,7 +70,29 @@ test_health_toml_ignores_other_keys() {
     local dir sb RC ERR PRINTS
     stdout_sandbox sb
     dir="$sb"
-    toml_case "unknown keys" '[later]\na = true\nb = 1.5\nc = 2027-01-01\nd = "x"\ne = ["y",\n"z"]\n[pre_review]\nnew = false\nstdout_is_output = ["src/cli.py"]\n' "other.py "
+    toml_case "unknown keys" '[later]\na = true\nb = 1.5\nc = 2027-01-01\nd = "x"\ne = ["y",\n"z"]\n[pre_review]\nnew = false\nstdout_is_output = ["src/cli.py"]\n' "other.py " newer
+}
+
+# The loader has no repo level outside a repo, so neither has this scanner.
+test_health_toml_outside_a_checkout() {
+    local dir sb RC ERR PRINTS impl name impls=sh
+    [ "$HAVE_PY" -ne 1 ] || impls="sh py"
+    stdout_sandbox sb "stdout_is_output:" "  - src/other.py"
+    dir="$sb"
+    command rm -rf "${dir:?}/.git"
+    for name in librarian.toml .librarian.toml; do
+        command printf 'schema_version = 1\n[pre_review]\nstdout_is_output = ["src/cli.py"]\n' >"$dir/$name"
+        for impl in $impls; do
+            health_toml "$impl"
+            assert_equals "0:cli.py " "$RC:$PRINTS" "$name is not read, the YAML file is ($impl)"
+            assert_contains "$ERR" "git finds no checkout here, so librarian.toml is not read" "and it says so ($impl)"
+        done
+        command rm "$dir/$name"
+    done
+    for impl in $impls; do
+        health_toml "$impl"
+        assert_not_contains "$ERR" "no checkout" "nothing to say without the file ($impl)"
+    done
 }
 
 test_health_toml_refusals() {
