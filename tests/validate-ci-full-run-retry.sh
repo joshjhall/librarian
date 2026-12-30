@@ -347,6 +347,13 @@ test_unreadable_jobs_are_exit_3() {
     run_declared
     assert_exit 3 "$RC" "an unreadable job list is exit 3"
     assert_not_contains "$OUT" "result=" "never a verdict"
+    # An earlier attempt's, read only to count the lost ones.
+    failed_full "$(view_json completed failure 2)"
+    command printf 'not json\n' >"$SB/state/jobs.100.a1"
+    jobs 2 "$NO_RUNNER"
+    run_declared
+    assert_exit 3 "$RC" "so is an earlier attempt's"
+    assert_not_contains "$OUT" "result=" "never a verdict there either"
 }
 
 # A read inside the window that fails says nothing about the retry: not a fail.

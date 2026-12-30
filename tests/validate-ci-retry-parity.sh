@@ -110,8 +110,10 @@ wait_verdict() {
 
 # both <rerun|none> <attempt> <what> [job...] — both scripts, on the same jobs.
 # $EARLIER is how the probe ended on each earlier attempt, "<conclusion> <steps>",
-# one per line; an attempt without a line passed.
+# one per line; an attempt without a line passed. $EARLIER_OTHER is one more job row
+# on each of them.
 EARLIER=""
+EARLIER_OTHER="success 5 Coverage"
 both() {
     local want="$1" att="$2" what="$3" next=$(($2 + 1))
     shift 3
@@ -130,8 +132,8 @@ both() {
     local prev=1 was
     while [ "$prev" -lt "$att" ]; do
         was="$(command sed -n "${prev}p" <<<"$EARLIER")"
-        payload null "${was:-success 7} $PROBE" "$RED_GATE" >"$SB/state/rest.a$prev"
-        payload '""' "${was:-success 7} $PROBE" "$RED_GATE" >"$SB/state/jobs.100.a$prev"
+        payload null "${was:-success 7} $PROBE" "$EARLIER_OTHER" "$RED_GATE" >"$SB/state/rest.a$prev"
+        payload '""' "${was:-success 7} $PROBE" "$EARLIER_OTHER" "$RED_GATE" >"$SB/state/jobs.100.a$prev"
         prev=$((prev + 1))
     done
     assert_equals "$want" "$(retry_verdict "$att")" "$what: bsd-probe-retry.sh"
@@ -191,6 +193,10 @@ test_attempt_bound() {
     both rerun 3 "attempts 1 and 3 lost" "$NO_RUNNER" "$RED_GATE"
     both none 4 "attempts 1, 3 and 4 lost" "$NO_RUNNER" "$RED_GATE"
     EARLIER=""
+    # Only the probe's own losses count.
+    EARLIER_OTHER="cancelled 0 Coverage"
+    both rerun $((BOUND + 1)) "another job never got a runner on the earlier attempts" "$NO_RUNNER" "$RED_GATE"
+    EARLIER_OTHER="success 5 Coverage"
 }
 
 run_test test_config_is_read "this repo declares the retry both scripts read"

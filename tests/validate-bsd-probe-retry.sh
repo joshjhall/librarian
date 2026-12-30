@@ -65,6 +65,7 @@ case "$1" in
             */attempts/*/jobs*)
                 att="${path#*/attempts/}"
                 att="${att%%/*}"
+                [ "${GH_STUB_FAIL_AT:-}" != "attempt$att" ] || { echo "gh: HTTP 502" >&2; exit 1; }
                 [ ! -e "$FIXTURE.a$att" ] || FIXTURE="$FIXTURE.a$att"
                 jq -r "$expr" <"$FIXTURE"
                 ;;
@@ -263,6 +264,10 @@ test_gh_error_is_loud() {
     assert_equals "0" "$(reran)" "and never re-runs blind"
 
     fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    out="$(GH_STUB_FAIL_AT=attempt1 retry 777 2)"
+    assert_contains "$out" "rc=1" "an unreadable earlier attempt is loud too"
+    assert_equals "0" "$(reran)" "since the count of lost attempts is then unknown"
+
     out="$(GH_STUB_RERUN_FAIL=1 retry 777 1)"
     assert_contains "$out" "rc=1" "a refused re-run (e.g. a missing actions: write) is loud, not a silent no-op"
 }
