@@ -870,6 +870,12 @@ jobs:
       # to the list it is given, so a leg can only ever run MORE than select
       # chose, never less.
       #
+      # A split suite diffs its own entry point (#1875), so the leg passes the
+      # first parent of the merge commit it tests: main as this tree has it. The
+      # merge-base would also show what main changed since the fork. The checkout
+      # is one commit deep, so the parent is fetched. With no parent, those suites
+      # run every fragment.
+      #
       # LIBRARIAN_PYTEST_REQUIRED=1 (#1409): uv is installed above, so a pytest
       # gate that finds no runner is a broken runner, not an unequipped host —
       # bin/run-pytest.sh fails instead of returning the 77 skip. A skip here
@@ -885,7 +891,15 @@ jobs:
         run: |
           if [ "$CI_MODE" = "narrowed" ] && [ -n "$CI_CHANGED" ]; then
             printf '%s\n' "$CI_CHANGED" >"$RUNNER_TEMP/changed.txt"
-            bash tests/run-all.sh --shard "$SHARD" --changed-files "$RUNNER_TEMP/changed.txt"
+            base=""
+            if git fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA" &&
+              git rev-parse --quiet --verify 'HEAD^2' >/dev/null; then
+              base="$(git rev-parse 'HEAD^1')"
+            else
+              echo "::warning::cannot read the parents of the tested merge commit; split suites run every fragment"
+            fi
+            bash tests/run-all.sh --shard "$SHARD" --changed-files "$RUNNER_TEMP/changed.txt" \
+              ${base:+--changed-base "$base"}
           else
             bash tests/run-all.sh --shard "$SHARD"
           fi

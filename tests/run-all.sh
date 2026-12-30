@@ -229,6 +229,7 @@ source "$SCRIPT_DIR/lib/shards.sh"
 SELECTED="$SHARDS"
 PARALLEL=""
 CHANGED_FILES=""
+CHANGED_BASE=""
 _shard_flag=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -263,11 +264,19 @@ while [ "$#" -gt 0 ]; do
             CHANGED_FILES="$2"
             shift 2
             ;;
+        --changed-base)
+            [ "$#" -ge 2 ] || {
+                command printf 'FATAL: --changed-base needs the commit the changed paths are measured from\n' >&2
+                exit 2
+            }
+            CHANGED_BASE="$2"
+            shift 2
+            ;;
         *)
             # An unknown flag is a hard error for the same reason an unknown
             # shard is: silently ignoring `--bogus-flag` would run something other
             # than what the caller asked for and still report on it.
-            command printf 'FATAL: unknown argument %s (have: --shard NAME, --parallel, --changed-files FILE)\n' "$1" >&2
+            command printf 'FATAL: unknown argument %s (have: --shard NAME, --parallel, --changed-files FILE, --changed-base SHA)\n' "$1" >&2
             exit 2
             ;;
     esac
@@ -282,6 +291,9 @@ fi
 # It is a TEXT-MATCH APPROXIMATION and a fast early signal only — CI's full
 # matrix is the coverage guarantee. The mapping, the always-run set, and the
 # fall-back-to-full rules live in tests/lib/narrow.sh (read its header).
+# `--changed-base SHA` is the commit that list was measured from. It only lets a
+# split suite read its own entry point's diff (tests/lib/fragment-select.sh,
+# #1875); without it that suite runs every fragment. It does nothing alone.
 # shellcheck source=tests/lib/narrow.sh
 . "$SCRIPT_DIR/lib/narrow.sh"
 # Only a run that passes narrow_init's fail-open checks below may scope the
@@ -289,6 +301,7 @@ fi
 # environment (a stale export, a wrapper, CI) would otherwise silently narrow a
 # FULL run's lints while it still reported a full pass.
 unset PREPUSH_CHANGED_FILES
+unset PREPUSH_CHANGED_BASE
 if [ -n "$CHANGED_FILES" ]; then
     # Enumerate the WHOLE manifest, not just $SELECTED: a `--shard X` child of
     # --parallel must judge "is this path mapped by any stage?" against every
@@ -305,6 +318,10 @@ if [ -n "$CHANGED_FILES" ]; then
         # scan the whole corpus exactly as before.
         PREPUSH_CHANGED_FILES="$CHANGED_FILES"
         export PREPUSH_CHANGED_FILES
+        if [ -n "$CHANGED_BASE" ]; then
+            PREPUSH_CHANGED_BASE="$CHANGED_BASE"
+            export PREPUSH_CHANGED_BASE
+        fi
     fi
 fi
 
@@ -367,7 +384,8 @@ run_shards_parallel() {
         (
             _t0="$(date +%s 2>/dev/null || echo 0)"
             LIBRARIAN_SKIP_LOG="${_skip_log:-}" bash "$runner" --shard "$s" \
-                ${PAR_CHANGED_FILES:+--changed-files "$PAR_CHANGED_FILES"} </dev/null
+                ${PAR_CHANGED_FILES:+--changed-files "$PAR_CHANGED_FILES"} \
+                ${PAR_CHANGED_BASE:+--changed-base "$PAR_CHANGED_BASE"} </dev/null
             _r=$?
             _t1="$(date +%s 2>/dev/null || echo 0)"
             command printf '%s\n' "$((_t1 - _t0))" >"$_PAR_LOGDIR/$s.secs"
@@ -443,10 +461,12 @@ run_shards_parallel() {
 
 if [ -n "$PARALLEL" ]; then
     PAR_CHANGED_FILES=""
+    PAR_CHANGED_BASE=""
     if [ -n "$NARROW_ACTIVE" ]; then
         # The parent already decided narrowing is sound; the children re-derive
         # the same selection from the same list (2-3s each) to gate their stages.
         PAR_CHANGED_FILES="$CHANGED_FILES"
+        PAR_CHANGED_BASE="$CHANGED_BASE"
     fi
     # shellcheck disable=SC2086  # SHARDS is a list
     run_shards_parallel "$SCRIPT_DIR/run-all.sh" $SHARDS

@@ -184,7 +184,12 @@ test_changed_files_forwarded_to_every_shard() {
         assert_equals "--shard $s --changed-files $SANDBOX/list with space.txt" \
             "$(cat "$CTL/$s.args" 2>/dev/null)" "shard $s got --changed-files as ONE argument"
     done
-    unset PAR_CHANGED_FILES
+    PAR_CHANGED_BASE=abc123
+    export PAR_CHANGED_BASE
+    run_par rc a.sh >/dev/null
+    assert_equals "--shard a.sh --changed-files $SANDBOX/list with space.txt --changed-base abc123" \
+        "$(cat "$CTL/a.sh.args" 2>/dev/null)" "the range base is forwarded with the list (#1875)"
+    unset PAR_CHANGED_FILES PAR_CHANGED_BASE
 }
 
 test_no_changed_files_when_unset() {

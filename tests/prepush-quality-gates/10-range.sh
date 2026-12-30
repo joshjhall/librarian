@@ -25,6 +25,27 @@ tests/y.sh" "a new branch lists every path since its merge-base with origin/main
     assert_not_contains "$out" "b.txt" "main's own later commit (past the merge-base) is not listed"
 }
 
+# The base lets a split suite read its own entry point's diff (#1875).
+test_range_base_reaches_the_runner() {
+    local out
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+")"
+    assert_contains "$out" " --changed-base $C3" "a fast-forward push passes the remote sha"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $ZERO40
+")"
+    assert_contains "$out" " --changed-base $C1" "a new branch passes its merge-base"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+refs/heads/other $C4 refs/heads/other $C3
+")"
+    assert_contains "$out" " --changed-base $C3" "two refs with one base pass it"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+refs/heads/other $C3 refs/heads/other $C1
+refs/heads/third $C4 refs/heads/third $C3
+")"
+    assert_contains "$out" "--changed-files" "refs with different bases still narrow"
+    assert_not_contains "$out" "--changed-base" "but pass no base"
+}
+
 test_empty_stdin_runs_full() {
     assert_full_run "$(wrap "")" "no ref lines on stdin" "empty stdin"
 }
@@ -135,12 +156,14 @@ test_rebased_force_push_diffs_from_merge_base() {
     # tip on the old base; diffing C4..C4R would pull in main's c2 and c_main,
     # and c_main's tests/lib/ path would force the full suite for work that is
     # not on this branch. The list must be the branch's own paths only.
-    local out
+    local out main_tip
     rebase_fixture
+    main_tip="$(g rev-parse refs/remotes/origin/main)"
     out="$(wrap "refs/heads/feature $C4R refs/heads/feature $C4
 ")"
     g update-ref refs/remotes/origin/main "$C2"
     assert_contains "$out" "ARGS: --parallel --changed-files" "a rebased force-push is narrowed, not run full"
+    assert_contains "$out" " --changed-base $main_tip" "and its range base is the new merge-base, not the old tip (#1875)"
     assert_contains "$out" "LIST:
 plugins/x.sh
 tests/y.sh" "the list is the branch's own paths since the new merge-base"

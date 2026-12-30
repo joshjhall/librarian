@@ -80,6 +80,11 @@ branch_with() {
     g add -A && g commit -qm "$1"
     g rev-parse HEAD
 }
+# What a pull_request run checks out: the PR merged into main as it is now.
+g checkout -q -b merged "$MAIN"
+g merge -q --no-ff -m merge "$PR"
+MERGE="$(g rev-parse HEAD)"
+g config uploadpack.allowAnySHA1InWant true # GitHub serves any commit by SHA
 GH_HEAD="$(branch_with gh .github/workflows/ci.yml)"
 LIB_HEAD="$(branch_with lib tests/lib/narrow.sh)"
 UNMAPPED_HEAD="$(branch_with unmapped docs/nobody-names-this.md)"
@@ -331,17 +336,49 @@ test_label_forces_full_through_the_real_step() {
     assert_not_contains "$out" "label ci::full-tests" "without the label the reason is something else"
 }
 
-# leg_step <mode> <changed> — run the REAL leg body against a run-all.sh stub
-# that records its arguments and the list it was handed.
+# leg_step <mode> <changed> [<commit>] — run the REAL leg body against a run-all.sh
+# stub that records its arguments and the list it was handed. It runs in a depth-1
+# checkout of <commit> (default: the PR merged into main), as the runner's is.
+# With LEG_NO_ORIGIN set, the fetch fails.
 leg_step() {
-    local body fake="$SANDBOX/leg" tmp="$SANDBOX/leg-temp"
+    local body fake="$SANDBOX/leg" tmp="$SANDBOX/leg-temp" sha="${3:-$MERGE}"
     command rm -rf "$fake" "$tmp"
-    command mkdir -p "$fake/tests" "$tmp"
+    command mkdir -p "$tmp"
+    env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" -c '
+        git init -q "$1" && cd "$1" && git remote add origin "file://$2" &&
+            git fetch -q --no-tags --depth=1 origin "$3" && git checkout -q --detach FETCH_HEAD
+    ' _ "$fake" "$R" "$sha" 2>/dev/null || {
+        command printf 'leg_step: cannot check out %s\n' "$sha"
+        return 0
+    }
+    [ -z "${LEG_NO_ORIGIN:-}" ] || env "${GIT_SCRUB[@]/#/-u}" git -C "$fake" remote remove origin
     command printf '#!/usr/bin/env bash\necho "ARGS: $*"\nfor a in "$@"; do [ -f "$a" ] && { echo "LIST:"; cat "$a"; }; done\n' \
         >"$fake/tests/run-all.sh"
     body="$(step_body "$CI_YML" 'Run test suite (shard ${{ matrix.shard }})')"
-    (cd "$fake" && env RUNNER_TEMP="$tmp" SHARD=30-scanners CI_MODE="$1" CI_CHANGED="$2" \
-        "$REAL_BASH" -c "$body" 2>&1)
+    (cd "$fake" && env "${GIT_SCRUB[@]/#/-u}" GITHUB_SHA="$sha" RUNNER_TEMP="$tmp" SHARD=30-scanners \
+        CI_MODE="$1" CI_CHANGED="$2" "$REAL_BASH" -e -c "$body" 2>&1)
+}
+
+# main has moved on since the fork, so MAIN and the merge-base (FORK) differ.
+test_leg_diffs_from_the_main_it_tests() {
+    local out
+    out="$(leg_step narrowed "plugins/p/scripts/alpha.sh")"
+    assert_contains "$out" "--changed-base $MAIN" "the base is the merge commit's main parent, not the merge-base (#1875)"
+    assert_not_contains "$out" "::warning::" "with no warning"
+    assert_equals "plugins/p/scripts/alpha.sh" \
+        "$(env "${GIT_SCRUB[@]/#/-u}" git -C "$SANDBOX/leg" diff --name-only "$MAIN" -- plugins docs)" \
+        "and from it the leg's checkout can diff the PR's own change, without main's"
+
+    out="$(LEG_NO_ORIGIN=1 leg_step narrowed "plugins/p/scripts/alpha.sh")"
+    assert_contains "$out" "::warning::cannot read the parents" "a failed fetch warns"
+    assert_contains "$out" "ARGS: --shard 30-scanners --changed-files" "without failing the leg"
+    assert_not_contains "$out" "--changed-base" "and passes no base"
+
+    # One parent: HEAD^1 would hide every PR commit but the last.
+    out="$(leg_step narrowed "plugins/p/scripts/alpha.sh" "$PR")"
+    assert_contains "$out" "ARGS: --shard 30-scanners --changed-files" "a checkout that is not a merge still runs the leg"
+    assert_contains "$out" "::warning::cannot read the parents" "warns"
+    assert_not_contains "$out" "--changed-base" "and passes no base"
 }
 
 test_leg_narrows_only_on_a_narrowed_verdict() {
@@ -567,6 +604,7 @@ run_test test_delimiter_cannot_be_forged_by_a_path "actions: a delimiter-shaped 
 run_test test_multiline_reason_stays_one_output_line "actions: a multi-line reason cannot inject an output key"
 run_test test_step_extraction_is_not_vacuous "wiring: the select and leg step bodies extract (vacuity guard)"
 run_test test_label_forces_full_through_the_real_step "wiring: the ci::full-tests label forces full through the real select step"
+run_test test_leg_diffs_from_the_main_it_tests "wiring: a narrowed leg passes the main parent of the merge it tests (#1875)"
 run_test test_leg_narrows_only_on_a_narrowed_verdict "wiring: a leg narrows only on mode=narrowed with a non-empty list"
 run_test test_rerun_forces_full_through_the_real_step "wiring: a re-run (attempt 2) runs full through the real select step (#1456)"
 run_test test_leg_names_carry_the_mode_both_readers_parse "wiring: leg names carry the mode that ci-full-run.sh and ci-full-label.yml parse (#1456)"

@@ -32,11 +32,24 @@
 # doc line runs nothing, so it is not a dependency.
 #
 # FAIL TOWARD RUNNING MORE. Every fragment runs when any changed path is:
-#   - under tests/lib/ (shared plumbing) or is the entry point itself;
+#   - under tests/lib/ (shared plumbing);
+#   - the entry point, unless its diff only registers tests (next section);
 #   - an undeclared file in the fragment dir (the wiring guard then fails it);
 #   - named by a TOP-LEVEL line of a shared library (it runs for everyone);
 #   - named by the entry point or a shared library but by NO fragment;
 # and whenever the selection comes out empty — this function never runs zero.
+#
+# AN ENTRY-POINT EDIT THAT ONLY REGISTERS TESTS (#1875). Every new test adds a
+# `run_fragment_test` line to the entry point, so treating each such edit as
+# shared plumbing ran every fragment on almost every push. When each changed line
+# is an ADDED registration or an ADDED fragment-list entry, the edit counts as a
+# change to the fragments that own them. The diff runs from PREPUSH_CHANGED_BASE
+# (the base of the pushed range, exported with the list by run-all.sh) to the
+# working tree, which is what the suite runs. Anything else runs every fragment: a
+# comment, a removed, moved or reworded line, no base, or a diff git cannot give.
+# Only validate-golem-scripts.sh's line forms are read: a one-line `run_fragment_test
+# test_x "desc"` at column 0, and a list entry indented four spaces. A suite that
+# adopts this selector with other forms runs every fragment until they are added here.
 #
 # WHAT IT NEVER TOUCHES. source_fragments still sources every declared fragment
 # and its wiring guard still runs: selection filters DISPATCH (run_fragment_test
@@ -222,9 +235,66 @@ $extra}" 2>/dev/null | command cut -f1 | command sort -u
     return 0
 }
 
+# _frag_registration_names — read a `git diff -U0` of an entry point on stdin and
+# print `test<TAB>name` / `file<TAB>name` per added registration / list entry.
+# Returns 1 when any changed line is something else. One removal is allowed: the
+# old last list entry, replaced in place by itself plus ` \`, which is how an
+# entry is appended after it.
+_frag_registration_names() {
+    command awk '
+        /^@@/ { if (gone != "") bad = 1; hunk = 1; next }
+        !hunk { if (/^(old mode|new mode|Binary)/) bad = 1; next }
+        /^-    [0-9A-Za-z._-]+\.sh$/ && gone == "" { gone = substr($0, 2); next }
+        gone != "" {
+            if ($0 != "+" gone " \\") bad = 1
+            gone = ""
+            next
+        }
+        /^\+    [0-9A-Za-z._-]+\.sh( \\)?$/ { print "file\t" $2; next }
+        /^\+run_fragment_test test_[a-z0-9_]+ "([^"\\$`]|\\.)*"$/ { print "test\t" $2; next }
+        { bad = 1 }
+        END { exit (bad || gone != "") ? 1 : 0 }
+    '
+}
+
+# _frag_registered <repo-root> <entry-rel> — the fragments that own what the
+# entry point's diff registers, one per line. Returns 1, printing why, when the
+# edit is anything more than that or cannot be read.
+_frag_registered() {
+    local root="$1" erel="$2" base="${PREPUSH_CHANGED_BASE:-}" diff names kind name f out=""
+    case "$base" in
+        "" | *[!0-9a-f]*)
+            command printf 'no base commit to diff it from'
+            return 1
+            ;;
+    esac
+    # The flags pin the format against the user's own git config.
+    diff="$(git -C "$root" diff -U0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv --no-renames \
+        "$base" -- "$erel" 2>/dev/null)" || {
+        command printf 'its diff from %s is unreadable' "$base"
+        return 1
+    }
+    names="$(_frag_registration_names <<<"$diff")" && [ -n "$names" ] || {
+        command printf 'the edit does more than register tests'
+        return 1
+    }
+    while IFS='	' read -r kind name; do
+        f="$name"
+        # fragment_of is dispatch's own owner lookup, so the two always agree.
+        [ "$kind" = file ] || f="$(fragment_of "$name" 2>/dev/null)" || f=""
+        if [ -z "$f" ] || ! _frag_in_set "$_FRAG_DECLARED" "$f"; then
+            command printf '%s belongs to no declared fragment' "$name"
+            return 1
+        fi
+        out="$out${out:+
+}$f"
+    done <<<"$names"
+    command printf '%s\n' "$out"
+}
+
 # select_fragments <repo-root> <entry> <scripts-dir> [<shared-lib>...]
-# Reads _FRAG_DIR / _FRAG_DECLARED (set by source_fragments) and
-# PREPUSH_CHANGED_FILES. Sets _FRAG_SELECTED to the newline-delimited fragments
+# Reads _FRAG_DIR / _FRAG_DECLARED / _FRAG_OWNERS (set by source_fragments),
+# PREPUSH_CHANGED_FILES and PREPUSH_CHANGED_BASE. Sets _FRAG_SELECTED to the newline-delimited fragments
 # to dispatch, or "" for all, and prints one line saying which.
 select_fragments() {
     local root="$1" entry="$2" sdir="$3"
@@ -253,9 +323,22 @@ select_fragments() {
                 all="$p has characters outside [A-Za-z0-9._/-]"
                 break
                 ;;
-            tests/lib/* | "$erel")
+            tests/lib/*)
                 all="$p is shared suite plumbing"
                 break
+                ;;
+            "$erel")
+                rc=0
+                extra="$(_frag_registered "$root" "$erel")" || rc=$?
+                if [ "$rc" -ne 0 ]; then
+                    all="$p is shared suite plumbing (${extra:-its diff could not be read})"
+                    break
+                fi
+                while IFS= read -r f; do
+                    _frag_in_set "$sel" "$f" || sel="$sel${sel:+
+}$f"
+                done <<<"$extra"
+                continue
                 ;;
             "$fdir_rel"/*)
                 if _frag_in_set "$_FRAG_DECLARED" "${p##*/}"; then
