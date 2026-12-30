@@ -280,20 +280,22 @@ test_polling_callers_set_the_marker() {
 
 # --- the scripts -------------------------------------------------------------------
 
-# A script that applies its own defaults has to load the files first.
+# A script has to load the files before it reads a setting, directly or through a file
+# that loads them.
 test_scripts_load_before_they_read() {
     local file at env early n=0
-    for file in $(command grep -lE '^[[:space:]]*\. ".*/librarian-config-env\.sh"' "$SCRIPTS"/*.sh); do
+    local loads='^[[:space:]]*\. ".*/(librarian-config-env|config|wait-loop)\.sh"'
+    for file in $(command grep -lE "$loads" "$SCRIPTS"/*.sh); do
         [ "$file" != "$SCRIPTS/config.sh" ] || continue
         n=$((n + 1))
-        at="$(command grep -nE '^[[:space:]]*\. ".*/librarian-config-env\.sh"' "$file" | command cut -d: -f1)"
+        at="$(command grep -nE "$loads" "$file" | command cut -d: -f1 | command sed -n 1p)"
         while IFS='|' read -r _ _ _ env _; do
             early="$(command awk -v at="$at" -v var="$env" \
                 'NR < at && !/^[[:space:]]*#/ && $0 ~ ("[$][{]?" var "([^A-Z0-9_]|$)") { print NR }' "$file")"
             assert_equals "" "$early" "${file##*/} reads $env only after line $at"
         done <<<"$(rows)"
     done
-    assert_true "[ $n -ge 9 ]" "the scripts were found ($n)"
+    assert_true "[ $n -ge 30 ]" "the scripts were found ($n)"
 }
 
 # answers SCRIPT ARGS… — sets OUT to what SCRIPT prints with the files of this case.

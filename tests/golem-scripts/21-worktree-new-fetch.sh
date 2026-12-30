@@ -300,7 +300,9 @@ test_worktree_new_base_fetch_needs_a_configured_remote() {
     assert_true "[ $RUN_RC -ne 0 ]" "a path as the remote part fails the run"
     # A partial name is not a match: origin is configured, `orig` and `.rigin` are not.
     _fetch_run "$sb" 99 5 "$sb/rec-bin" "orig/main"
+    assert_contains "$RUN_STDERR" "'orig' is not a configured remote" "orig: the run reached the check"
     _fetch_run "$sb" 99 5 "$sb/rec-bin" ".rigin/main"
+    assert_contains "$RUN_STDERR" "'.rigin' is not a configured remote" ".rigin: the run reached the check"
     assert_true "[ ! -e \"$sb/fetch.log\" ]" "git fetch never ran"
 }
 
