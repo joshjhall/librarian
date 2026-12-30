@@ -19,6 +19,7 @@ _watch_sweeps() {
 [ "\$1" = 9 ] || exit 0
 n=\$((\$(command cat "$sb/sweep" 2>/dev/null || echo 1) + 1))
 if [ "\$n" -gt "$sweeps" ]; then
+    echo "[watch done]"
     kill -TERM "\$PPID"
     exit 0
 fi
@@ -35,7 +36,9 @@ EOF
             GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
             GOLEM_BASE_REF=main GOLEM_MODE_FIX_ATTEMPTS=1 \
             "$REAL_BASH" "$MODE_CHECK" --watch --interval 9 "$@" 2>/dev/null || true)"
-    assert_contains "$RUN_OUT" "[sweep $sweeps]" "control: the watch reached sweep $sweeps"
+    # Printed only after the last sweep has returned, so a watch that died inside it
+    # cannot pass a "prints once" case.
+    assert_contains "$RUN_OUT" "[watch done]" "control: the watch finished all $sweeps sweeps"
 }
 
 # _count_lines <text> — how many lines of RUN_OUT contain it.
@@ -87,6 +90,30 @@ test_mode_watch_prints_other_standing_findings_once() {
         "$sb/pane.blank" "$sb/pane.txt" "$sb/pane.plan" "$sb/pane.txt" >"$sb/hook"
     _watch_sweeps "$sb" "$sb/hook" 4
     assert_equals 2 "$(_count_lines 'golem-7 — DRIFT')" "drift prints again after a blank pane, once"
+}
+
+# The two failures no stubbed tmux can produce here, from a copy of the scripts whose
+# listing and session lookup fail while a flag file exists.
+test_mode_watch_failed_lookups() {
+    local sb copy MODE_CHECK
+    new_sandbox sb
+    _watch_golem "$sb" 1 plan
+    copy="$(command mktemp -d "$WORKDIR/mcw.XXXXXX")" || return 1
+    command cp -R "$SCRIPTS" "$copy/scripts"
+    MODE_CHECK="$copy/scripts/golem-mode-check.sh"
+    command cat >>"$copy/scripts/golem-owner.sh" <<EOF
+golem_list_sessions() { [ ! -e "$sb/nolist" ] && echo golem-7; }
+golem_session_for() { [ ! -e "$sb/nosession" ] && echo '$(sb_session "$sb" 7)'; }
+EOF
+    command printf 'case "$1" in 2) : >"%s" ;; 3) command rm -f "%s" ;; esac\n' "$sb/nolist" "$sb/nolist" >"$sb/hook"
+    _watch_sweeps "$sb" "$sb/hook" 4
+    assert_equals 1 "$(_count_lines 'CANNOT LIST golem sessions')" "control: only sweep 2 could not list"
+    assert_equals 2 "$(_count_lines 'golem-7 — UNCLEAR')" "a standing finding prints again after it, once"
+
+    command : >"$sb/hook"
+    command : >"$sb/nosession"
+    _watch_sweeps "$sb" "$sb/hook" 3
+    assert_equals 1 "$(_count_lines 'golem-7 — tmux session unresolvable')" "an unresolvable session prints once"
 }
 
 # A new reason, or a new state, is news.

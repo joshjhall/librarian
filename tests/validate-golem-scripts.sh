@@ -874,6 +874,7 @@ run_fragment_test test_mode_unknown_arg_exits_2 "golem-mode-check: an unknown ar
 run_fragment_test test_mode_bad_interval_exits_2 "golem-mode-check: a non-positive --interval exits 2 (#659)"
 run_fragment_test test_mode_watch_prints_a_standing_finding_once "golem-mode-check: --watch prints an unchanged finding once (#1867)"
 run_fragment_test test_mode_watch_prints_other_standing_findings_once "golem-mode-check: --watch prints an uncorrectable or unreadable golem once (#1867)"
+run_fragment_test test_mode_watch_failed_lookups "golem-mode-check: --watch after a failed listing, and with an unresolvable session (#1867)"
 run_fragment_test test_mode_watch_prints_a_changed_finding "golem-mode-check: --watch prints a changed state or reason (#1867)"
 run_fragment_test test_mode_watch_reprints_after_recovery "golem-mode-check: --watch prints a finding again after a recovery (#1867)"
 run_fragment_test test_mode_watch_unreadable_mode_is_not_recovery "golem-mode-check: --watch keeps a finding through an unreadable mode (#1867)"
