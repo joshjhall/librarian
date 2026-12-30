@@ -73,6 +73,26 @@ test_health_toml_ignores_other_keys() {
     toml_case "unknown keys" '[later]\na = true\nb = 1.5\nc = 2027-01-01\nd = "x"\ne = ["y",\n"z"]\n[pre_review]\nnew = false\nstdout_is_output = ["src/cli.py"]\n' "other.py " newer
 }
 
+# The loader's own bash fallback refuses a CRLF file, so these do not use toml_case.
+test_health_toml_line_ends_and_control_characters() {
+    local dir sb RC ERR PRINTS impl body impls=sh
+    [ "$HAVE_PY" -ne 1 ] || impls="sh py"
+    stdout_sandbox sb
+    dir="$sb"
+    for impl in $impls; do
+        for body in 'stdout_is_output = ["src/cli.py"]' 'stdout_is_output = [ # c\r\n  "src/cli.py", # d\r\n\r\n]'; do
+            command printf 'schema_version = 1\r\n\r\n[pre_review]\r\n%b\r\n' "$body" >"$dir/librarian.toml"
+            health_toml "$impl"
+            assert_equals "0:other.py " "$RC:$PRINTS" "a CRLF file ($impl): $body"
+        done
+        for body in '# a\rb\n' '# \001\n' '# \177\n' 'a = [\n# \033\n]\n' '\r\r\n' '# no line end\r'; do
+            command printf 'schema_version = 1\n%b' "$body" >"$dir/librarian.toml"
+            health_toml "$impl"
+            assert_equals "1:" "$RC:$PRINTS" "a control character ($impl): $body"
+        done
+    done
+}
+
 # The loader has no repo level outside a repo, so neither has this scanner.
 test_health_toml_outside_a_checkout() {
     local dir sb RC ERR PRINTS impl name impls=sh

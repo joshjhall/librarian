@@ -395,13 +395,25 @@ _toml_die() {
     exit 1
 }
 
+# _toml_read FILE — sets REST to the next line of stdin without its indent. Returns 1 at
+# the end. A CRLF line end is TOML, and any other control character but a tab is not.
+_toml_read() {
+    local LC_ALL=C # so that [[:cntrl:]] is ASCII only
+    if IFS= read -r REST; then
+        REST="${REST%$'\r'}"
+    elif [ -z "$REST" ]; then
+        return 1
+    fi
+    case "${REST//$'\t'/}" in *[[:cntrl:]]*) _toml_die "$1" "contains a control character" ;; esac
+    REST="${REST#"${REST%%[! $'\t']*}"}"
+}
+
 # _toml_skip FILE — moves REST to the next text inside an array, over spaces, comments
 # and line ends. The lines come from read_toml_patterns' stdin.
 _toml_skip() {
     REST="${REST#"${REST%%[! $'\t']*}"}"
     while [[ "$REST" =~ $TOML_BLANK ]]; do
-        IFS= read -r REST || [ -n "$REST" ] || _toml_die "$1" "an array is not closed"
-        REST="${REST#"${REST%%[! $'\t']*}"}"
+        _toml_read "$1" || _toml_die "$1" "an array is not closed"
     done
 }
 
@@ -410,13 +422,13 @@ _toml_skip() {
 #
 # The full loader is in the workflow plugin, which may not be installed, so this is a
 # small reader for one key (_read_toml_patterns in patterns.py is its twin). It parses
-# the same TOML subset as librarian-config.sh, ignores every other key, and refuses
+# the same TOML subset as librarian-config.sh, and CRLF line ends, ignores every other key, and refuses
 # what it cannot parse: a line it skipped could have been this key. It does not check
-# another key's value (`a = 1x`) or the encoding, so it can accept a file that tomllib,
+# another key's value (`a = 1x`), the encoding or a NUL byte, so it can accept a file that tomllib,
 # in patterns.py, refuses. This key's value is the same in both.
 TOML_BLANK=$'^[ \t]*(#.*)?$'
 read_toml_patterns() {
-    local file="$1" line table="" name array item items seen=$'\n'
+    local file="$1" table="" name array item items seen=$'\n'
     local header=$'^\\[[ \t]*([A-Za-z0-9_-]+)[ \t]*\\](.*)$'
     local pair=$'^([A-Za-z0-9_-]+)[ \t]*=[ \t]*(.*)$'
     local string=$'^("([^"\\]*)"|\'([^\']*)\')(.*)$'
@@ -425,8 +437,7 @@ read_toml_patterns() {
     TOML_SET=false
     if [ ! -e "$file" ] && [ ! -L "$file" ]; then return 0; fi
     [ -f "$file" ] && [ -r "$file" ] || _toml_die "$file" "cannot read it"
-    while IFS= read -r line || [ -n "$line" ]; do
-        REST="${line#"${line%%[! $'\t']*}"}"
+    while _toml_read "$file"; do
         [[ "$REST" =~ $TOML_BLANK ]] && continue
         if [[ "$REST" =~ $header ]]; then
             table="${BASH_REMATCH[1]}"
