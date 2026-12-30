@@ -129,10 +129,18 @@ esac
 # its readers together instead of silently splitting the feed path (#405).
 #
 # librarian.toml is read first, as config.sh does (#1388), or a worktree.dir set
-# there would send events to a feed nobody watches. If it is unusable, nothing is
-# written: the readers stop too, and the default path could be the wrong one.
+# there would send events to a feed nobody watches. It is read from the main
+# checkout, where the readers run: a broken copy on this golem's branch would
+# otherwise silence the golem while they go on watching. If the main one is
+# unusable, nothing is written: the readers stop too, and the default path could be
+# the wrong one.
+hook_dir="$(cd "$("$DIRNAME" "${BASH_SOURCE[0]}")" && pwd -P)"
+golem_cwd="$(pwd -P)"
+config_ok=1
 # shellcheck source=../scripts/librarian-config-env.sh
-if ! . "$("$DIRNAME" "${BASH_SOURCE[0]}")/../scripts/librarian-config-env.sh"; then
+{ cd "$root" && . "$hook_dir/../scripts/librarian-config-env.sh"; } || config_ok=0
+cd "$golem_cwd" || exit 0
+if [ "$config_ok" = 0 ]; then
     printf 'golem-notify: the librarian.toml settings could not be read; this event was not recorded\n' >&2
     exit 0
 fi

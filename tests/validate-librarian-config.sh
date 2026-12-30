@@ -102,12 +102,17 @@ run_fragment_test test_env_command_refuses "env refuses what a variable cannot h
 run_fragment_test test_every_setting_from_a_file "every setting: file value, and the environment wins"
 run_fragment_test test_defaults_do_not_mask_the_files "config.sh's defaults do not hide the files"
 run_fragment_test test_empty_list_is_not_the_default "an empty list is not the default"
+run_fragment_test test_every_file_location_is_found "each place a file can be is looked at"
 run_fragment_test test_no_file_starts_no_loader "no librarian.toml: nothing changes"
 run_fragment_test test_unreachable_file_is_not_absent "an unreachable file is not an absent one"
 run_fragment_test test_loaded_marker "a polled child does not load again"
+run_fragment_test test_polling_callers_set_the_marker "the polling callers mark their children"
+run_fragment_test test_scripts_load_before_they_read "each script loads the files before it reads a setting"
+run_fragment_test test_scripts_use_the_file_values "file values change what the scripts do"
 run_fragment_test test_scripts_stop_on_a_broken_file "each script stops on a broken file"
 run_fragment_test test_no_script_ignores_a_failed_load "no script ignores a failed load"
 run_fragment_test test_hook_and_watcher_share_the_feed "the hook and the watchers agree on the feed"
+run_fragment_test test_hook_ignores_a_broken_file_on_the_golems_branch "a broken file on a golem's branch does not silence it"
 if [ "$RUNTIMES" = bash ]; then
     skip_test "python3 >= 3.11 not available: python half not run"
 fi

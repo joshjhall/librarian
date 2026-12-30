@@ -8,6 +8,17 @@ rows() {
     command awk -F '\t' '/^#/ { next } { print $1 "|" $2 "|" $3 "|" $4 "|" ($5 == "-" ? "none" : $5) }' "$REGISTRY"
 }
 
+# generator_refuses COPY LABEL TEXT [ARG] — exit 2, TEXT on stderr, no README change.
+generator_refuses() {
+    local copy="$1" label="$2" text="$3" rc=0 out before
+    shift 3
+    before="$(command cat "$copy/plugins/workflow/README.md")"
+    out="$(node "$copy/bin/generate-config-docs.mjs" "$@" 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "$label"
+    assert_contains "$out" "$text" "$label: says why"
+    assert_equals "$before" "$(command cat "$copy/plugins/workflow/README.md")" "$label: writes nothing"
+}
+
 test_docs_are_generated() {
     local copy="$WORK/docs" f rc=0 out
     if ! command -v node >/dev/null 2>&1; then
@@ -37,6 +48,20 @@ test_docs_are_generated() {
     assert_exit 0 "$rc" "regenerating brings them up to date"
     # shellcheck disable=SC2016
     assert_file_contains "$copy/plugins/workflow/README.md" '| `X_Y` | `x.y` | none | New key |' "with the new row"
+
+    # What it cannot generate from is exit 2, and both files stay as they were.
+    local readme="$copy/plugins/workflow/README.md" keys="$copy/$f"
+    generator_refuses "$copy" "an unknown argument" "usage:" --chekc
+    command cp "$keys" "$WORK/keys"
+    command printf 'x.z\tstring\tsystem\tX_Z\t-\tOne | two\n' >>"$keys"
+    generator_refuses "$copy" "a pipe in a row" "may not contain"
+    command cp "$WORK/keys" "$keys"
+    command printf 'x.z\tstring\n' >>"$keys"
+    generator_refuses "$copy" "a short row" "malformed row"
+    command cp "$WORK/keys" "$keys"
+    command grep -v 'END GENERATED config keys' "$readme" >"$WORK/readme"
+    command cp "$WORK/readme" "$readme"
+    generator_refuses "$copy" "a missing marker" "README.md: needs exactly one pair"
 }
 
 # has_default FILE VAR — whether FILE assigns VAR a `:=` default.

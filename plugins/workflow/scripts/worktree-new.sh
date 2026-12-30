@@ -151,6 +151,12 @@ case "$GOLEM_BASE_REF" in
         if ! command git remote | command grep -Fx -- "$base_remote" >/dev/null; then
             command echo "worktree-new: note — '$base_remote' is not a configured remote, so" \
                 "nothing was fetched; forking from the local $GOLEM_BASE_REF" >&2
+        # Only a plain branch name: git reads this word as a refspec, and one such as
+        # `+refs/heads/x:refs/heads/main` would overwrite a local branch.
+        elif [ "${base_branch#+}" != "$base_branch" ] ||
+            ! command git check-ref-format "refs/heads/$base_branch"; then
+            command echo "worktree-new: note — '$base_branch' is not a branch name, so" \
+                "nothing was fetched; forking from the local $GOLEM_BASE_REF" >&2
         elif bounded_run_available; then
             bounded_run "$fetch_timeout" env GIT_TERMINAL_PROMPT=0 \
                 git fetch --quiet -- "$base_remote" "$base_branch" >&2 || fetch_rc=$?

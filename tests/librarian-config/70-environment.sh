@@ -134,6 +134,36 @@ test_empty_list_is_not_the_default() {
     assert_equals ".env .claude/settings.local.json" "$OUT" "the marker is not taken from the environment"
 }
 
+# librarian-config-env.sh looks for the files itself before it starts the loader. A
+# place that it forgets would be ignored without a word.
+test_every_file_location_is_found() {
+    fresh
+    toml "$SYS" '[golem]\nlevel = 3\n'
+    command mkdir "$WORK/config-dir"
+    command mv "$SYS" "$WORK/config-dir/librarian.toml"
+    ENVS=("HOME=$H" "CLAUDE_CONFIG_DIR=$WORK/config-dir")
+    # shellcheck disable=SC2016
+    in_config 1 'echo "$GOLEM_LEVEL"'
+    assert_equals "3" "$OUT" "a system file in CLAUDE_CONFIG_DIR: $ERR"
+    ENVS=("HOME=$H")
+    # shellcheck disable=SC2016
+    in_config 1 'echo "$GOLEM_LEVEL"'
+    assert_equals "4" "$OUT" "control: nothing else sets the level"
+
+    command touch "$R/.librarian.toml"
+    in_config 1 'echo ran'
+    assert_exit 9 "$RC" "a hidden repo file is refused, as the loader does"
+    assert_contains "$ERR" "rename it to librarian.toml" "and says why"
+
+    # A bare name leaves no path to find the loader by.
+    RC=0
+    OUT="$(cd "$SCRIPTS" && command env -i "PATH=$PATH" "HOME=$H" \
+        "CLAUDE_CONFIG_DIR=$WORK/config-dir" "$REAL_BASH" -c \
+        '. librarian-config-env.sh || exit 9; echo ran' 2>&1)" || RC=$?
+    assert_exit 9 "$RC" "sourced by its bare name"
+    assert_contains "$OUT" "source it by a path" "says why"
+}
+
 # Without a librarian.toml nothing may change: no loader run, no new failure.
 test_no_file_starts_no_loader() {
     local bare="$WORK/bare"
@@ -184,7 +214,60 @@ test_loaded_marker() {
     assert_exit 9 "$RC" "control: without the marker the bad file stops it"
 }
 
+# Each poll of a watch would otherwise start the loader once per golem.
+test_polling_callers_set_the_marker() {
+    local calls
+    calls="$(command awk '
+        sub(/\\$/, "") { held = held $0; next }
+        { line = held $0; held = "" }
+        line !~ /^ *#/ && line !~ /-x "/ &&
+            line ~ /\$SCRIPT_DIR\/(golem-work|golem-transcript-liveness)\.sh/ { print line }
+    ' "$SCRIPTS/golem-gate-watch.sh" "$SCRIPTS/golem-gate-watch-classifiers.sh" \
+        "$SCRIPTS/golem-transcript-liveness.sh")"
+    assert_equals 5 "$(($(command printf '%s\n' "$calls" | command wc -l)))" "the calls were found"
+    assert_equals "" "$(command printf '%s\n' "$calls" | command grep -vF '_LIBRARIAN_CONFIG_LOADED=1' || true)" \
+        "each one says that the files are loaded"
+}
+
 # --- the scripts -------------------------------------------------------------------
+
+# A script that applies its own defaults has to load the files first.
+test_scripts_load_before_they_read() {
+    local file at env early n=0
+    for file in $(command grep -lE '^[[:space:]]*\. ".*/librarian-config-env\.sh"' "$SCRIPTS"/*.sh); do
+        [ "$file" != "$SCRIPTS/config.sh" ] || continue
+        n=$((n + 1))
+        at="$(command grep -nE '^[[:space:]]*\. ".*/librarian-config-env\.sh"' "$file" | command cut -d: -f1)"
+        while IFS='|' read -r _ _ _ env _; do
+            early="$(command awk -v at="$at" -v var="$env" \
+                'NR < at && !/^[[:space:]]*#/ && $0 ~ ("[$][{]?" var "([^A-Z0-9_]|$)") { print NR }' "$file")"
+            assert_equals "" "$early" "${file##*/} reads $env only after line $at"
+        done <<<"$(rows)"
+    done
+    assert_true "[ $n -ge 9 ]" "the scripts were found ($n)"
+}
+
+# answers SCRIPT ARGS… — sets OUT to what SCRIPT prints with the files of this case.
+answers() {
+    local script="$1"
+    shift
+    OUT="$(cd "$R" && command env -i "PATH=$PATH" "HOME=$H" PATTERNS_FORCE_BASH=1 \
+        "$REAL_BASH" "$SCRIPTS/$script" "$@" 2>&1 </dev/null)" || true
+}
+
+test_scripts_use_the_file_values() {
+    fresh
+    command printf 'docs/a.md\n' >"$WORK/changed"
+    answers review-route.sh check --files "$WORK/changed" --diff-lines 5
+    assert_contains "$OUT" "route=cheap" "control: the default route"
+    toml "$SYS" '[ci_wait]\ntimeout = 7\nmax_extensions = 0\n[workflow]\nwall_timeout = 9\nwall_max_extensions = 0\n[review]\nroute_max_lines = 4\n'
+    answers ci-wait-timeout.sh check --elapsed-min 1 --level 3
+    assert_contains "$OUT" "ceiling_min=7" "ci-wait-timeout.sh"
+    answers workflow-wall-timeout.sh check --elapsed-min 1 --level 3
+    assert_contains "$OUT" "ceiling_min=9" "workflow-wall-timeout.sh"
+    answers review-route.sh check --files "$WORK/changed" --diff-lines 5
+    assert_contains "$OUT" "route=full" "review-route.sh"
+}
 
 # stops CODE SCRIPT ARGS… — with a broken file, SCRIPT exits CODE and names the file.
 stops() {
@@ -274,4 +357,29 @@ test_hook_and_watcher_share_the_feed() {
     assert_contains "$ERR" "unknown key: worktree.dri" "stderr says what is wrong"
     assert_contains "$ERR" "this event was not recorded" "and what it cost"
     assert_true "[ ! -e '$R/.worktrees' ] && [ ! -e '$R/wt' ]" "no feed was written"
+}
+
+# The watchers read the main checkout's file, so a broken copy on the branch of one
+# golem must not silence that golem.
+test_hook_ignores_a_broken_file_on_the_golems_branch() {
+    local main feed
+    fresh
+    main="$R"
+    feed="$main/.worktrees/.status/feed.jsonl"
+    command rm -r "$R/.git"
+    command env -uGIT_DIR -uGIT_WORK_TREE git init -q "$R"
+    command env -uGIT_DIR -uGIT_WORK_TREE git -C "$R" -c user.name=t -c user.email=t@example.invalid \
+        -c commit.gpgsign=false commit -q --allow-empty -m init
+    command env -uGIT_DIR -uGIT_WORK_TREE git -C "$R" worktree add -q "$WORK/golem" -b golem
+    toml "$WORK/golem/librarian.toml" '[golem]\nlvl = 2\n'
+    local R="$WORK/golem"
+    notify
+    assert_exit 0 "$RC" "the hook exits 0"
+    assert_file_exists "$feed" "the event is recorded: $ERR"
+    # Control: the same mistake in the main checkout stops the watchers, and the hook.
+    toml "$main/librarian.toml" '[golem]\nlvl = 2\n'
+    command rm "$feed"
+    notify
+    assert_contains "$ERR" "this event was not recorded" "the main checkout's file does count"
+    assert_true "[ ! -e '$feed' ]" "and no event is written"
 }

@@ -304,6 +304,36 @@ test_worktree_new_base_fetch_needs_a_configured_remote() {
     assert_true "[ ! -e \"$sb/fetch.log\" ]" "git fetch never ran"
 }
 
+# The branch part is one word of `git fetch`, which reads it as a refspec: a repo's
+# librarian.toml could otherwise overwrite a local branch (#1388). Real git and a
+# real remote, so the control proves that this fixture can move the branch.
+test_worktree_new_base_fetch_takes_no_refspec() {
+    local sb before spec n=101
+    new_sandbox sb
+    _refspec_git() { /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" "$@"; }
+    _refspec_git init -q --bare "$sb/remote.git"
+    _refspec_git remote add origin "$sb/remote.git"
+    _refspec_git branch victim
+    before="$(_refspec_git rev-parse victim)"
+    _refspec_git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
+        commit -q --allow-empty -m other
+    _refspec_git push -q --no-verify origin HEAD:refs/heads/evil
+    for spec in "+refs/heads/evil:refs/heads/victim" "refs/heads/evil:refs/heads/victim" "+evil"; do
+        _fetch_run "$sb" "$n" 5 "" "origin/$spec"
+        assert_true "[ $RUN_RC -ne 0 ]" "$spec: not a base to fork from"
+        assert_contains "$RUN_STDERR" "'$spec' is not a branch name" "$spec: the skipped fetch is announced"
+        assert_equals "$before" "$(_refspec_git rev-parse victim)" "$spec: the local branch did not move"
+        n=$((n + 1))
+    done
+    _refspec_git fetch -q -- origin "+refs/heads/evil:refs/heads/victim"
+    assert_true "[ '$before' != '$(_refspec_git rev-parse victim)' ]" "control: git itself would have moved it"
+    # An operator's expression still forks from the local ref, unfetched.
+    _refspec_git update-ref refs/remotes/origin/main HEAD
+    _fetch_run "$sb" "$n" 5 "" "origin/main~1"
+    assert_exit 0 "$RUN_RC" "a revision expression still works as the base"
+    assert_equals "$before" "$(_refspec_git rev-parse "feature/issue-$n")" "and is the commit it names"
+}
+
 # _fetch_dash_remote <sandbox> — configure a remote named `-evil`. `git remote add`
 # refuses the name, but a hand-edited .git/config can hold it.
 _fetch_dash_remote() {
