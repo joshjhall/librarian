@@ -417,7 +417,7 @@ test_unreadable_refs_are_not_untiered() {
 
 # librarian.toml says the same thing as the YAML file (#1388).
 test_tiering_from_librarian_toml() {
-    local RUN_DIR="$SANDBOX/repo" tiered_sha plain_sha CLAUDE_CONFIG_DIR="$SANDBOX/no-config"
+    local RUN_DIR="$SANDBOX/repo" tiered_sha plain_sha broken_sha CLAUDE_CONFIG_DIR="$SANDBOX/no-config"
     export CLAUDE_CONFIG_DIR
     repo
     command printf 'schema_version = 1\n[ci_tiering]\nmerge_gate_check = "Gate"\n' >"$SANDBOX/repo/librarian.toml"
@@ -448,6 +448,17 @@ test_tiering_from_librarian_toml() {
     assert_contains "$OUT" "malformed" "and the problem"
     run --head "$tiered_sha" --verdict stop --base main
     assert_equals "$tiered_sha" "$(val tiering)" "tiering found elsewhere needs no other source"
+    command printf 'garbage\n' >"$SANDBOX/repo/librarian.toml"
+    g commit -q --allow-empty -a -m "a broken head"
+    broken_sha="$(sha main)"
+    ci pass "$broken_sha"
+    review true false "$broken_sha"
+    command printf 'schema_version = 1\n' >"$SANDBOX/repo/librarian.toml"
+    run --head "$broken_sha" --verdict stop --base "$plain_sha"
+    assert_exit 3 "$RC" "a head whose file is unusable is not untiered"
+    assert_contains "$OUT" "cannot use the CI-tiering settings at $broken_sha" "names the head"
+    ci pass "$plain_sha"
+    review true false "$plain_sha"
     # A PR that links the file to the host's own must not hide the base's table.
     command mkdir -p "$CLAUDE_CONFIG_DIR"
     command printf 'schema_version = 1\n' >"$CLAUDE_CONFIG_DIR/librarian.toml"

@@ -26,12 +26,15 @@ test_usage() {
     local rt args
     fresh
     for rt in $RUNTIMES; do
-        for args in "" "get" "get a b" "list x" "frob" "get no.such"; do
+        for args in "" "get" "get a b" "list x" "frob" "get no.such" "get --repo-file x" \
+            "env --repo-file x" "list --repo-file" "list --repo-file x --repo-file y"; do
             # shellcheck disable=SC2086  # each case is a word list
             load "$rt" $args
             assert_exit 2 "$RC" "$rt: '$args' is a usage error"
             assert_contains "$ERR" "Usage:" "$rt: '$args' prints usage"
         done
+        load "$rt" list --repo-file ""
+        assert_exit 2 "$RC" "$rt: an empty --repo-file"
         load "$rt" get $'a\033[2J'
         assert_exit 2 "$RC" "$rt: a key with an escape byte"
         assert_contains "$ERR" "no such key: a?[2J" "$rt: the escape byte is not echoed"

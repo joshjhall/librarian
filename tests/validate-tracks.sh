@@ -260,6 +260,11 @@ test_report_reads_pr_state_in_a_fixed_number_of_calls() {
     command rm "$REPO/librarian.toml"
     report_with_queue 2
     assert_contains "$OUT" "CI failing" "with no tiered CI a red check is a failure"
+    command mkdir "$REPO/.claude/ci-tiering.yml"
+    report_with_queue 2
+    assert_equals "3" "$RC" "settings that it cannot read are unknown ($OUT)"
+    assert_contains "$OUT" "cannot read .claude/ci-tiering.yml" "and are named"
+    command rmdir "$REPO/.claude/ci-tiering.yml"
 }
 
 # --- docs name no other writer -----------------------------------------------

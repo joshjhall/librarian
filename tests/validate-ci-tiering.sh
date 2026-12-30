@@ -149,7 +149,8 @@ test_an_unusable_file_is_not_untiered() {
 
 test_an_unusable_yaml_file_is_not_untiered() {
     local target
-    for target in /dev/null "$WORK/none"; do
+    command printf 'merge_gate_check: not a setting\n' >"$WORK/private"
+    for target in /dev/null "$WORK/none" "$WORK/private"; do
         fresh
         command ln -s "$target" "$R/.claude/ci-tiering.yml"
         run 1 --checkout "$R"
@@ -167,6 +168,9 @@ test_both_kinds_of_quote_are_refused() {
     run 0 --checkout "$R"
     # The bash loader refuses the escape itself, so either way it is exit 4.
     assert_equals "4:" "$RC:$OUT" "a value that no quoted line can hold"
+    if python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+        assert_contains "$ERR" "must not contain both kinds of quote" "and the reason is named"
+    fi
 }
 
 test_refs() {
