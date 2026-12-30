@@ -58,7 +58,7 @@ case "$1 $2" in
         "${CFR_JQ:?}" -r "$4" "$sb/rest.a${att%%/*}"
         ;;
     # Not superseded: that check is the retry script's own (validate-bsd-probe-retry.sh).
-    "api "*/actions/runs/100) echo "42 feature/x aaaa o/r" ;;
+    "api "*/actions/runs/100) echo "42 pull_request feature/x aaaa o/r" ;;
     "api -X") echo "aaaa o/r" ;;
     "run rerun") ;;
     *) echo "stub: unexpected gh $*" >&2; exit 64 ;;

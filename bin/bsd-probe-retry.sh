@@ -21,10 +21,13 @@
 #     The count is of LOST attempts, not the attempt number: the full run before a
 #     merge is usually attempt 2 of a run whose attempt 1 got its runner (#1851).
 #     Retries chain because a GITHUB_TOKEN re-run does fire workflow_run when it
-#     completes (docs/verification/bsd-probe-cancel-tally-1431.md);
+#     completes (docs/verification/bsd-probe-cancel-tally-1431.md). Re-running one
+#     other job by hand copies the lost job into the new attempt, where it counts
+#     again: that run only ends red sooner;
 #   - no newer CI run of the same branch has another head SHA (#1441). A retry of
-#     a superseded commit only burns a macOS queue slot. This check saves cost and
-#     guards nothing, so when it cannot be read the retry goes ahead.
+#     a superseded commit only burns a macOS queue slot. A `push` run is exempt:
+#     every commit on main keeps its own result. This check saves cost and guards
+#     nothing, so when it cannot be read the retry goes ahead.
 # Every other case prints why it did nothing and exits 0. Any other gh error exits
 # non-zero: loud in the retry workflow, and never able to turn a gate green.
 # ci-full-run.sh's retry_pending predicts these rules, except the superseded one;
@@ -68,13 +71,14 @@ job_rows() {
 }
 
 # newer_head — print the head SHA of the newest CI run on this run's branch when it
-# is not this run's own. Prints nothing when it is, or when either read fails. Only
-# runs from the same repository count: a fork can use the same branch name.
+# is not this run's own. Prints nothing when it is, for a `push` run, or when either
+# read fails. Only runs from the same repository count: a fork can use the same
+# branch name.
 newer_head() {
-    local wf branch sha repo row_sha row_repo
-    read -r wf branch sha repo <<<"$(gh api "repos/{owner}/{repo}/actions/runs/${run_id}" \
-        --jq '"\(.workflow_id) \(.head_branch) \(.head_sha) \(.head_repository.full_name)"')" || true
-    [ -n "${repo:-}" ] || return 0
+    local wf event branch sha repo row_sha row_repo
+    read -r wf event branch sha repo <<<"$(gh api "repos/{owner}/{repo}/actions/runs/${run_id}" \
+        --jq '"\(.workflow_id) \(.event) \(.head_branch) \(.head_sha) \(.head_repository.full_name)"')" || true
+    [ -n "${repo:-}" ] && [ "$event" != push ] || return 0
     while read -r row_sha row_repo; do
         [ "$row_repo" = "$repo" ] || continue
         [ "$row_sha" = "$sha" ] || command printf '%s\n' "$row_sha"

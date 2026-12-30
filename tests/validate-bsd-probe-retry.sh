@@ -53,9 +53,11 @@ case "$1" in
         expr=""
         path=""
         branch=""
+        method=""
         while [ $# -gt 0 ]; do
             case "$1" in
                 --jq) expr="$2"; shift ;;
+                -X) method="$2"; shift ;;
                 branch=*) branch="${1#branch=}" ;;
                 repos/*) path="$1" ;;
             esac
@@ -71,11 +73,13 @@ case "$1" in
                 ;;
             */actions/runs/777)
                 [ "${GH_STUB_FAIL_AT:-}" != run ] || { echo "gh: HTTP 502" >&2; exit 1; }
-                printf '{"workflow_id":42,"head_branch":"feature/x","head_sha":"%s","head_repository":{"full_name":"o/r"}}' \
-                    "$OWN_SHA" | jq -r "$expr"
+                printf '{"workflow_id":42,"event":"%s","head_branch":"feature/x","head_sha":"%s","head_repository":{"full_name":"o/r"}}' \
+                    "${GH_STUB_EVENT:-pull_request}" "$OWN_SHA" | jq -r "$expr"
                 ;;
             */actions/workflows/42/runs)
                 [ "${GH_STUB_FAIL_AT:-}" != list ] || { echo "gh: HTTP 502" >&2; exit 1; }
+                # gh turns a call with fields into a POST unless it is told GET.
+                [ "$method" = GET ] || { echo "stub: listing runs needs -X GET" >&2; exit 64; }
                 [ "$branch" = feature/x ] || { echo "stub: wrong branch '$branch'" >&2; exit 64; }
                 jq -Rn '{workflow_runs: [inputs | split(" ") | {head_sha: .[0], head_repository: {full_name: .[1]}}]}' \
                     <"$BRANCH_RUNS" | jq -r "$expr"
@@ -126,6 +130,7 @@ retry() {
     : >"$GH_LOG"
     out="$(env PATH="$STUB_DIR:$PATH" GH_LOG="$GH_LOG" FIXTURE="$FIXTURE" \
         BRANCH_RUNS="$BRANCH_RUNS" OWN_SHA="$OWN_SHA" GH_STUB_FAIL_AT="${GH_STUB_FAIL_AT:-}" \
+        GH_STUB_EVENT="${GH_STUB_EVENT:-}" \
         GH_STUB_FAIL="${GH_STUB_FAIL:-}" GH_STUB_RERUN_FAIL="${GH_STUB_RERUN_FAIL:-}" bash "$RETRY" "$@" 2>&1)" || rc=$?
     printf '%s\nrc=%s\n' "$out" "$rc"
 }
@@ -232,6 +237,9 @@ test_superseded_run_is_not_retried() {
     assert_equals "0" "$(reran)" "a superseded run is not retried"
     assert_contains "$out" "superseded" "and says why"
     assert_contains "$out" "$NEW_SHA" "naming the newer head"
+    # On main each commit keeps its own result, so a later merge supersedes nothing.
+    GH_STUB_EVENT=push retry 777 1 >/dev/null
+    assert_equals "1" "$(reran)" "a push run is retried, whatever ran after it"
     # The check only saves cost, so an unreadable answer never blocks the retry.
     for at in run list; do
         GH_STUB_FAIL_AT="$at" retry 777 1 >/dev/null
