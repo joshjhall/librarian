@@ -70,10 +70,13 @@ This is advisory — the user can proceed with a large issue.
 
 1. Create the issue with all labels applied. Each label must already exist.
 
-   GitHub (`gh` fills in `{owner}/{repo}` itself, so leave that as it is):
+   GitHub. `gh` fills in `{owner}/{repo}` itself, so leave that as it is, but it
+   posts to github.com unless told otherwise: `{host}` is the host in the URL
+   `gh repo view --json url` prints.
 
    ```bash
-   gh api repos/{owner}/{repo}/issues -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+   gh api repos/{owner}/{repo}/issues --hostname {host} \
+     -F title=@{dir}/title.txt -F body=@{dir}/body.md \
      -f 'labels[]=type/{type}' -f 'labels[]=severity/{sev}' \
      -f 'labels[]=effort/{eff}' -f 'labels[]=component/{comp}' \
      --jq '.html_url, .labels[].name'
@@ -85,6 +88,9 @@ This is advisory — the user can proceed with a large issue.
    glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/body.md \
      -F labels='type/{type},severity/{sev},effort/{eff},component/{comp}'
    ```
+
+1. Compare the labels in the output with the ones you sent. The API can create or drop
+   an unknown label without an error, so tell the user about any difference
 
 1. Remove the files, then show the issue URL to the user
 
@@ -103,13 +109,13 @@ only as an argument, so use the `api` commands here instead.
    ```
 
 1. With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
-   newline at the end) and the body to `{dir}/body.md`. If either write fails,
-   stop and report it.
+   newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
+   which keeps git from picking the files up. If a write fails, stop and report it.
 
 1. After the issue is created or updated, remove what you wrote:
 
    ```bash
-   rm -f {dir}/title.txt {dir}/body.md && rmdir {dir}
+   rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
    ```
 
 If the create command fails, keep the files and check the tracker before you
@@ -132,13 +138,13 @@ retry: the issue may exist already.
 
 ### Step 3 — Apply
 
-Write the new body to `{dir}/body.md` (see § Title and Body Files), then:
+Write the new body to `{dir}/body.md` and add the `.gitignore` (see § Title and Body Files), then:
 
 - GitHub: `gh issue edit {N} --add-label "{labels}" --body-file {dir}/body.md`
 - GitLab: `glab issue update {N} --label "{labels}"`, then
   `glab api -X PUT projects/:id/issues/{N} -F description=@{dir}/body.md`
 
-Remove the file and show what changed (labels added, sections restructured)
+Remove the files and show what changed (labels added, sections restructured)
 
 ## When to Use
 

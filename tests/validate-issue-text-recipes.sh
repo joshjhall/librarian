@@ -36,6 +36,7 @@ review-audit/skills/codebase-audit/issue-templates.md"
 
 # Paths, numbers and label names. None of them carries issue text.
 ALLOWED='{dir}
+{host}
 {owner}
 {repo}
 {N}
@@ -88,6 +89,20 @@ split_tokens() {
     { command grep -oE '[{][^}]*[}]|<[^>]*>|[$`]' || true; }
 }
 
+# data_fence_commands <file>: lines in a `json` or `markdown` fence that name `gh` or
+# `glab` as a word. The placeholder scan skips those fences, so a command may not hide
+# in one. The sample error text "gh api failed: ..." is the one exception.
+data_fence_commands() {
+    command awk '
+        /^[[:space:]]*```/ {
+            infence = !infence
+            data = (infence && $0 ~ /```(json|markdown)[[:space:]]*$/)
+            next
+        }
+        data && !/gh api failed: / && /(^|[^[:alnum:]_])(gh|glab)([[:space:]]|$)/ { print }
+    ' "$1"
+}
+
 has_fixed() {
     if command grep -F -- "$2" "$1" >/dev/null 2>&1; then echo yes; else echo no; fi
 }
@@ -105,6 +120,8 @@ test_live_files_take_no_inline_text() {
             "$f uses only the fences the scan reads"
         assert_equals "" "$(bare_commands "$path")" \
             "$f has no gh/glab command outside a fence or code span"
+        assert_equals "" "$(data_fence_commands "$path")" \
+            "$f has no gh/glab command in a json or markdown fence"
     done <<EOF
 $FILES
 EOF
@@ -116,7 +133,9 @@ test_live_files_post_from_files() {
         path="$PLUGINS/$f"
         assert_equals "yes" "$(has_fixed "$path" 'mktemp -d .claude/tmp/issue-text.XXXXXX')" \
             "$f makes a new directory for each issue"
-        assert_equals "yes" "$(has_fixed "$path" 'gh api repos/{owner}/{repo}/issues -F title=@{dir}/title.txt -F body=@{dir}/body.md')" \
+        assert_equals "yes" "$(has_fixed "$path" 'gh api repos/{owner}/{repo}/issues --hostname {host} \')" \
+            "$f creates the GitHub issue on the repo's own host"
+        assert_equals "yes" "$(has_fixed "$path" '  -F title=@{dir}/title.txt -F body=@{dir}/body.md \')" \
             "$f creates the GitHub issue from files"
         assert_equals "yes" "$(has_fixed "$path" 'glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/body.md')" \
             "$f creates the GitLab issue from files"
@@ -156,6 +175,11 @@ premise-check.sh exists --title "<issue title>"
 gh issue create --title="x"
 gh issue create -t "x" -F body.md
 glab issue note 5 -m "x"
+glab issue create -d "x"
+gh pr create -t "x"
+glab mr create -d "x"
+glab mr note 5 --message "x"
+gh api repos/o/r/issues/5/comments -f message="x"
 gh api repos/o/r/issues -f title="x"
 glab api projects/:id/issues -F 'description={body}'
 EOF
@@ -181,10 +205,22 @@ test_placeholder_scan_fires() {
         "the plugin root is allowed; any other expansion is not"
 }
 
+test_data_fence_scan_fires() {
+    local f="$WORKDIR/data.md" tag
+    for tag in json markdown; do
+        command printf '%s\n' "\`\`\`$tag" 'gh issue comment {N} "<finding text>"' '```' >"$f"
+        assert_not_empty "$(data_fence_commands "$f")" "fires on a command in a $tag fence"
+    done
+    command printf '%s\n' '```json' '"reason": "gh api failed: <error message>"' '```' \
+        '```bash' 'gh label list' '```' >"$f"
+    assert_equals "" "$(data_fence_commands "$f")" "the sample error and command fences pass"
+}
+
 run_test test_live_files_take_no_inline_text "the four files take no inline title or body"
 run_test test_live_files_post_from_files "the four files create and edit issues from files"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
 run_test test_inline_text_scan_fires "the inline-text scan fires on each old spelling"
 run_test test_placeholder_scan_fires "the placeholder scan fires on issue text"
+run_test test_data_fence_scan_fires "the data-fence scan fires on a hidden command"
 
 generate_report

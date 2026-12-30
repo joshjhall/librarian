@@ -28,6 +28,9 @@ You receive a JSON payload in the task prompt containing:
 
 ## Workflow
 
+1. **Check the labels**: each may hold only letters, digits and `_./:-`. If one has
+   any other character, return `action: "error"` and put no label in a command.
+
 1. **Check for duplicates**: Search for existing open issues with the same
    `audit/*` label and overlapping file paths. Take that label from `labels`; do
    not build it from `category`, which can differ:
@@ -50,16 +53,19 @@ You receive a JSON payload in the task prompt containing:
    ```
 
    With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
-   newline at the end) and the body to `{dir}/body.md`. If either write fails,
+   newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
+   which keeps git from picking the files up. If a write fails,
    return `action: "error"` and stop.
 
 1. **Create the issue** from those files.
 
-   GitHub, with one `labels[]` field per entry in `labels` (`gh` fills in
-   `{owner}/{repo}` itself, so leave that as it is):
+   GitHub, with one `labels[]` field per entry in `labels`. `gh` fills in
+   `{owner}/{repo}` itself, so leave that as it is, but it posts to github.com unless
+   told otherwise: `{host}` is the host in the URL `gh repo view --json url` prints.
 
    ```bash
-   gh api repos/{owner}/{repo}/issues -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+   gh api repos/{owner}/{repo}/issues --hostname {host} \
+     -F title=@{dir}/title.txt -F body=@{dir}/body.md \
      -f 'labels[]={label}' -f 'labels[]={label}' --jq '.html_url, .labels[].name'
    ```
 
@@ -70,11 +76,14 @@ You receive a JSON payload in the task prompt containing:
      -F labels='{labels}'
    ```
 
+1. **Compare the labels** in the output with `labels`. The API can create or drop an
+   unknown label without an error, so name any difference in `reason`.
+
 1. **Remove the files**. If the create command failed, keep them and name `{dir}`
    in `reason`:
 
    ```bash
-   rm -f {dir}/title.txt {dir}/body.md && rmdir {dir}
+   rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
    ```
 
 1. **Return result** as a JSON object in a \`\`\`json fence

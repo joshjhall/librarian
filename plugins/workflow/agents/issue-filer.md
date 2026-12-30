@@ -86,7 +86,8 @@ Denied:
    ```
 
    With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
-   newline at the end) and the body to `{dir}/body.md`. If either write fails,
+   newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
+   which keeps git from picking the files up. If a write fails,
    report `action: "error"` and stop.
 
 1. **Check for duplicates**: run the shared premise checker — do NOT hand-roll a
@@ -117,11 +118,13 @@ Denied:
 
 1. **Create issue** (skip if duplicate found). Each label must already exist.
 
-   GitHub, with one `labels[]` field per label (`gh` fills in `{owner}/{repo}`
-   itself, so leave that as it is):
+   GitHub, with one `labels[]` field per label. `gh` fills in `{owner}/{repo}`
+   itself, so leave that as it is, but it posts to github.com unless told otherwise:
+   `{host}` is the host in the URL `gh repo view --json url` prints.
 
    ```bash
-   gh api repos/{owner}/{repo}/issues -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+   gh api repos/{owner}/{repo}/issues --hostname {host} \
+     -F title=@{dir}/title.txt -F body=@{dir}/body.md \
      -f 'labels[]={label}' -f 'labels[]={label}' --jq '.html_url, .labels[].name'
    ```
 
@@ -132,11 +135,14 @@ Denied:
      -F labels='{labels}'
    ```
 
+1. **Compare the labels** in the output with the ones you sent. The API can create or
+   drop an unknown label without an error, so name any difference in `reason`.
+
 1. **Remove the files**, also when you skipped a duplicate. If the create command
    failed, keep them and name `{dir}` in `reason`:
 
    ```bash
-   rm -f {dir}/title.txt {dir}/body.md && rmdir {dir}
+   rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
    ```
 
 1. **Return result** as a JSON object in a \`\`\`json fence.

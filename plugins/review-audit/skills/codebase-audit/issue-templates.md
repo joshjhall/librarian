@@ -135,15 +135,19 @@ mkdir -p .claude/tmp && mktemp -d .claude/tmp/issue-text.XXXXXX
 ```
 
 With the `Write` tool, write the title, `audit: {category} — {title}`, to
-`{dir}/title.txt` (one line, no newline at the end) and the rendered template to
-`{dir}/body.md`.
+`{dir}/title.txt` (one line, no newline at the end), the rendered template to
+`{dir}/body.md`, and `*` to `{dir}/.gitignore`, which keeps git from picking the
+files up.
 
 ### GitHub
 
-`gh` fills in `{owner}/{repo}` itself, so leave that as it is.
+`gh` fills in `{owner}/{repo}` itself, so leave that as it is, but it posts to
+github.com unless told otherwise: `{host}` is the host in the URL
+`gh repo view --json url` prints.
 
 ```bash
-gh api repos/{owner}/{repo}/issues -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+gh api repos/{owner}/{repo}/issues --hostname {host} \
+  -F title=@{dir}/title.txt -F body=@{dir}/body.md \
   -f 'labels[]=audit/{scanner}' -f 'labels[]=severity/{severity}' \
   -f 'labels[]=effort/{effort}' --jq '.html_url, .labels[].name'
 ```
@@ -157,10 +161,11 @@ glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/bod
 
 ### Clean up
 
-Once the issue exists:
+Compare the labels in the output with the ones you sent: the API can create or drop
+an unknown label without an error. Once the issue exists:
 
 ```bash
-rm -f {dir}/title.txt {dir}/body.md && rmdir {dir}
+rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
 ```
 
 ---

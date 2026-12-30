@@ -150,7 +150,7 @@ const issueWriterPrompt = (platform, group, findings) =>
       findings: findings.map(({ ref, ...rest }) => rest),
     },
     issue_template: ISSUE_TEMPLATE,
-    labels: group.labels,
+    labels: shellSafeLabels(group.labels),
     create_label: group.create_label,
   }) + '\n'
 
