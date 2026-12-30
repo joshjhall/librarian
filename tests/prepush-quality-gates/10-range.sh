@@ -156,12 +156,14 @@ test_rebased_force_push_diffs_from_merge_base() {
     # tip on the old base; diffing C4..C4R would pull in main's c2 and c_main,
     # and c_main's tests/lib/ path would force the full suite for work that is
     # not on this branch. The list must be the branch's own paths only.
-    local out
+    local out main_tip
     rebase_fixture
+    main_tip="$(g rev-parse refs/remotes/origin/main)"
     out="$(wrap "refs/heads/feature $C4R refs/heads/feature $C4
 ")"
     g update-ref refs/remotes/origin/main "$C2"
     assert_contains "$out" "ARGS: --parallel --changed-files" "a rebased force-push is narrowed, not run full"
+    assert_contains "$out" " --changed-base $main_tip" "and its range base is the new merge-base, not the old tip (#1875)"
     assert_contains "$out" "LIST:
 plugins/x.sh
 tests/y.sh" "the list is the branch's own paths since the new merge-base"

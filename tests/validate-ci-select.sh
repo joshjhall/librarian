@@ -333,6 +333,14 @@ test_label_forces_full_through_the_real_step() {
     assert_not_contains "$out" "label ci::full-tests" "without the label the reason is something else"
 }
 
+# leg_step injects CI_BASE, so it cannot see the bindings that supply it.
+test_range_base_is_bound_from_select_to_the_leg() {
+    assert_true "command grep -qF 'base: \${{ steps.select.outputs.base }}' '$CI_YML'" \
+        "the select job exports the step's base output (#1875)"
+    assert_true "command grep -qF 'CI_BASE: \${{ needs.select.outputs.base }}' '$CI_YML'" \
+        "and the leg reads it as CI_BASE"
+}
+
 # leg_step <mode> <changed> [<base>] — run the REAL leg body against a run-all.sh stub
 # that records its arguments and the list it was handed. `git` is a stub too: it
 # records its arguments and exits LEG_GIT_RC, so no case touches the network.
@@ -583,6 +591,7 @@ run_test test_delimiter_cannot_be_forged_by_a_path "actions: a delimiter-shaped 
 run_test test_multiline_reason_stays_one_output_line "actions: a multi-line reason cannot inject an output key"
 run_test test_step_extraction_is_not_vacuous "wiring: the select and leg step bodies extract (vacuity guard)"
 run_test test_label_forces_full_through_the_real_step "wiring: the ci::full-tests label forces full through the real select step"
+run_test test_range_base_is_bound_from_select_to_the_leg "ci.yml: the range base is bound from select to the leg (#1875)"
 run_test test_leg_narrows_only_on_a_narrowed_verdict "wiring: a leg narrows only on mode=narrowed with a non-empty list"
 run_test test_rerun_forces_full_through_the_real_step "wiring: a re-run (attempt 2) runs full through the real select step (#1456)"
 run_test test_leg_names_carry_the_mode_both_readers_parse "wiring: leg names carry the mode that ci-full-run.sh and ci-full-label.yml parse (#1456)"

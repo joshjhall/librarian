@@ -406,6 +406,11 @@ test_any_other_entry_edit_forces_all() {
     reg_all "a command inside the description" '{ print } /test_b /{ print "run_fragment_test test_d \"$(x)\"" }'
     reg_all "an indented registration" '{ print } /test_b /{ print "    run_fragment_test test_d \"d\"" }'
     reg_all "no edit at all" '{ print }'
+    reg_edit "{ print } $add"
+    git -C "$FX" config core.fileMode true
+    command chmod +x "$REG_ENTRY"
+    assert_all "$(reg_select)" "the edit does more than register tests" "a mode change beside a registration"
+    command chmod -x "$REG_ENTRY"
 }
 
 test_unowned_registration_forces_all() {
