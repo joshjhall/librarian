@@ -375,8 +375,10 @@ test_added_registration_selects_its_owner() {
 test_added_list_entry_selects_that_fragment() {
     local out
     reg_edit '{ print } /20-b/{ print "    30-c.sh \\" } /test_b /{ print "run_fragment_test test_c \"c\"" }'
-    out="$(reg_select tests/x-frags/30-c.sh)"
-    assert_contains "$out" "SEL:30-c.sh|" "an entry added mid-list, with its registration"
+    out="$(reg_select plugins/p/scripts/alpha.sh)"
+    assert_contains "$out" "SEL:10-a.sh 30-c.sh|" "an entry added mid-list, with its registration"
+    reg_edit '{ print } /20-b/{ print "    30-c.sh \\" }'
+    assert_contains "$(reg_select)" "SEL:30-c.sh|" "an entry added mid-list alone"
     reg_edit '/40-d/{ print $0 " \\"; print "    50-e.sh"; next } { print }'
     out="$(reg_select)"
     assert_contains "$out" "SEL:50-e.sh|" "an entry added at the end, where the old last line gains a backslash"
@@ -432,13 +434,18 @@ test_no_base_or_diff_forces_all() {
 # The user's git config must not change the format the parser reads.
 test_diff_ignores_user_config() {
     local out
-    reg_edit '{ print } /test_b /{ print "run_fragment_test test_d \"d\"" }'
+    # Two hunks a few lines apart, which diff.interHunkContext would fuse.
+    reg_edit '{ print } /20-b/{ print "    30-c.sh \\" } /test_b /{ print "run_fragment_test test_d \"d\"" }'
+    git -C "$FX" config diff.interHunkContext 10
+    git -C "$FX" config diff.context 5
     git -C "$FX" config color.ui always
     git -C "$FX" config diff.external false
     out="$(reg_select)"
     git -C "$FX" config --unset color.ui
     git -C "$FX" config --unset diff.external
-    assert_contains "$out" "SEL:40-d.sh|" "forced colour and an external diff tool change nothing"
+    git -C "$FX" config --unset diff.interHunkContext
+    git -C "$FX" config --unset diff.context
+    assert_contains "$out" "SEL:30-c.sh 40-d.sh|" "forced colour, an external diff tool and wider context change nothing"
 }
 
 # --- The dispatch filter in fragments.sh -------------------------------------

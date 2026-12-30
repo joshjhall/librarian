@@ -47,6 +47,9 @@
 # (the base of the pushed range, exported with the list by run-all.sh) to the
 # working tree, which is what the suite runs. Anything else runs every fragment: a
 # comment, a removed, moved or reworded line, no base, or a diff git cannot give.
+# Only validate-golem-scripts.sh's line forms are read: a one-line `run_fragment_test
+# test_x "desc"` at column 0, and a list entry indented four spaces. A suite that
+# adopts this selector with other forms runs every fragment until they are added here.
 #
 # WHAT IT NEVER TOUCHES. source_fragments still sources every declared fragment
 # and its wiring guard still runs: selection filters DISPATCH (run_fragment_test
@@ -266,7 +269,7 @@ _frag_registered() {
             ;;
     esac
     # The flags pin the format against the user's own git config.
-    diff="$(git -C "$root" diff -U0 --no-color --no-ext-diff --no-textconv --no-renames \
+    diff="$(git -C "$root" diff -U0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv --no-renames \
         "$base" -- "$erel" 2>/dev/null)" || {
         command printf 'its diff from %s is unreadable' "$base"
         return 1
