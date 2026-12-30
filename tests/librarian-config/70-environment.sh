@@ -62,6 +62,15 @@ test_env_command_limits_repo_strings() {
     fresh
     toml "$REPO" '[branch]\nbase_ref = ":/x y"\n'
     env_refuses "a revision expression" "repo-level librarian.toml: branch.base_ref: may hold only"
+    # These hold only allowed characters, and git still reads them as more than a name.
+    for text in ':/wip' ':wip' 'main...topic' 'main..topic' '../main'; do
+        fresh
+        toml "$REPO" "[branch]\\nbase_ref = \"$text\"\\n"
+        env_refuses "[$text]" "repo-level librarian.toml: branch.base_ref: must not start with \`:\` or contain \`..\`"
+        fresh
+        toml "$SYS" "[golem]\\nmodel = \"$text\"\\n"
+        expect "[$text] in the system file" 0 "GOLEM_MODEL${TAB}$text" env
+    done
     for text in 'claude-opus-4-8[1m]' 'us.anthropic.x:0' 'a/b_c@d+e'; do
         fresh
         toml "$REPO" "[golem]\\nmodel = \"$text\"\\n"
@@ -283,7 +292,7 @@ test_polling_callers_set_the_marker() {
 # A script has to load the files before it reads a setting, directly or through a file
 # that loads them.
 test_scripts_load_before_they_read() {
-    local file at env early n=0
+    local file at env early names n=0 libs=0
     local loads='^[[:space:]]*\. ".*/(librarian-config-env|config|wait-loop)\.sh"'
     for file in $(command grep -lE "$loads" "$SCRIPTS"/*.sh); do
         [ "$file" != "$SCRIPTS/config.sh" ] || continue
@@ -296,6 +305,19 @@ test_scripts_load_before_they_read() {
         done <<<"$(rows)"
     done
     assert_true "[ $n -ge 30 ]" "the scripts were found ($n)"
+
+    # A script that reads a setting and loads nothing has to be a library, whose
+    # caller loads the files.
+    names="$(rows | command cut -d '|' -f 4 | command paste -s -d '|' -)"
+    for file in "$SCRIPTS"/*.sh; do
+        [ "$file" != "$SCRIPTS/config.sh" ] || continue
+        ! command grep -qE "$loads" "$file" || continue
+        command grep -qE "^[^#]*[$][{]?($names)([^A-Z0-9_]|$)" "$file" || continue
+        libs=$((libs + 1))
+        assert_true "command grep -qE '^[[:space:]]*(\\.|source) \".*/${file##*/}\"' '$SCRIPTS'/*.sh" \
+            "${file##*/} reads a setting: it loads the files, or a script sources it"
+    done
+    assert_true "[ $libs -ge 1 ]" "the libraries were found ($libs)"
 }
 
 # answers SCRIPT ARGS… — sets OUT to what SCRIPT prints with the files of this case.

@@ -121,7 +121,8 @@ runtimes read. To add a key, add its row there and run `just gen-config-docs`.
   to it, so it may set only `branch.*`, `golem.model` and `golem.level`.
 - Nothing else about a string is checked by `get`, so a caller must quote the value
   and refuse a leading `-` before passing it to `git`. `env` refuses one itself, and
-  in a repo's file it accepts only letters, digits and `. _ / : @ + [ ] -` in a string.
+  in a repo's file it accepts only letters, digits and `. _ / : @ + [ ] -` in a string,
+  with no leading `:` and no `..`.
 
 ## Precedence
 

@@ -105,8 +105,10 @@ CONTROL_RE = re.compile(
 
 
 # What `env` accepts in a string from a repo's file: enough for a branch name and a
-# model id, and nothing a shell or a git revision expression gives a meaning to.
+# model id, and nothing a shell gives a meaning to. git still reads `:/text` as a search
+# of commit messages and `a...b` as a merge base, so NOT_PLAIN refuses those.
 PLAIN_RE = re.compile(r"[]A-Za-z0-9._/:@+[-]+")
+NOT_PLAIN = re.compile(r"\A:|\.\.")
 PLAIN_TEXT = "letters, digits and . _ / : @ + [ ] - in a repo's file"
 
 
@@ -371,6 +373,10 @@ def as_env(key: Key, value: Value, source: str) -> str:
         # in commands for a person to paste.
         if source == "repo" and not PLAIN_RE.fullmatch(value):
             raise ConfigError(f"{where}: may hold only {PLAIN_TEXT}")
+        if source == "repo" and NOT_PLAIN.search(value):
+            raise ConfigError(
+                f"{where}: must not start with `:` or contain `..` in a repo's file"
+            )
         return value
     # A script splits the variable on whitespace, so such an item would become two.
     if any(" " in item for item in value):

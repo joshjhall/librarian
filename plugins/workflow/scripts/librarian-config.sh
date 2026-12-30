@@ -587,6 +587,11 @@ cmd_env() {
                 [ "$SOURCE" != repo ] ||
                     die_config "$where: may hold only letters, digits and . _ / : @ + [ ] - in a repo's file"
                 ;;
+            # git reads `:/text` as a search of commit messages, `a...b` as a merge base.
+            string::* | string:*..*)
+                [ "$SOURCE" != repo ] ||
+                    die_config "$where: must not start with \`:\` or contain \`..\` in a repo's file"
+                ;;
             # A script splits the variable on whitespace: the item would become two.
             list:*" "*) die_config "$where: an item must not contain a space" ;;
             list:*) VAL="${VAL//"$NL"/ }" ;;
