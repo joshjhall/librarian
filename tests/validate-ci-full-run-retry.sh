@@ -226,6 +226,13 @@ test_head_that_moved_in_the_window_is_exit_4() {
     assert_exit 4 "$RC" "the head moved while waiting"
     assert_contains "$OUT" "result=head-moved" "result=head-moved"
     assert_not_contains "$OUT" "result=fail" "not a fail"
+    # A head that cannot be read has not moved.
+    failed_full "$A1_RED"
+    jobs 1 "$NO_RUNNER"
+    command printf '%s\n' "$SHA_A" "no-sha" >"$SB/state/heads"
+    run_declared
+    assert_exit 3 "$RC" "an unreadable head at the end of the window is exit 3"
+    assert_not_contains "$OUT" "result=" "never a verdict"
 }
 
 # The automatic retry re-runs only the failed jobs, so on a narrowed attempt 1 it
