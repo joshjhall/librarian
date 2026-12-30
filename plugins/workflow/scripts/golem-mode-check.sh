@@ -28,20 +28,20 @@
 # Phase is inferred from TWO sources, deliberately:
 #   1. PRIMARY — the golem's next-issue-{N}.json `phase` field. Direct, but can
 #      be stale or absent (a worktree dispatch may never write one).
-#   2. CORROBORATING — the golem's OWN commits: HEAD minus the fork commit that
-#      worktree-new.sh recorded, minus GOLEM_BASE_REF. It stands alone when the
-#      state file is missing. A worktree with no recorded fork commit is counted
-#      from GOLEM_BASE_REF only, which on a stacked worktree also counts the
-#      parent branch's commits (#1831).
-# A post-planning phase, or own commits with no phase recorded, means past
-# planning. Own commits with an explicit `select`/`plan` phase is a CONFLICT: the
-# file may be stale or the count may be wrong, so it is reported, never corrected.
+#   2. CORROBORATING — the golem's OWN commits: HEAD minus the fork commit and
+#      parent branch that worktree-new.sh recorded, minus GOLEM_BASE_REF. It
+#      stands alone when there is no state file. A worktree with no record is
+#      counted from GOLEM_BASE_REF only, which on a stacked worktree also counts
+#      the parent branch's commits (#1831).
+# A post-planning phase, or own commits with no state file, means past planning.
+# Own commits beside a `select`/`plan` phase or an unreadable state file, or a
+# fork record we cannot use, is UNCLEAR: reported, never corrected.
 # Neither signal means still planning (fail SAFE — toward not correcting).
 #
 # FAIL LOUD, never a silent clean report
 # --------------------------------------
-# Missing tmux (or jq, when a state file must be read) exits NON-ZERO with an
-# actionable message. A check that reports "no drift" because it could not look
+# Missing tmux exits NON-ZERO with an actionable message; a state file we cannot
+# read (jq missing, bad JSON) beside commits is reported as UNCLEAR, exit 1. A check that reports "no drift" because it could not look
 # is indistinguishable from a working check — that is how a gate sits inert
 # unnoticed (the #538/#571 skip-sentinel lesson).
 #
@@ -87,7 +87,7 @@
 #   owns (golem-owner.sh, #1360); with it the send is logged to both owners' feeds.
 #
 # Exit status (one-shot): 0 no drift · 1 drift found (report mode), a golem could
-# not be corrected (--fix), or its phase signals conflict (either mode) · 2
+# not be corrected (--fix), or its phase is unclear (either mode) · 2
 # usage/environment error (fail-loud).
 set -uo pipefail
 
@@ -183,71 +183,84 @@ pane_mode_class() {
 # ---------------------------------------------------------------------------
 
 # golem_state_phase <issue-n> — the `phase` field from the golem's per-issue
-# next-issue state file inside its worktree, or empty when unreadable/absent.
-# PRIMARY signal, but advisory: a Mode-2 worktree dispatch may never write one,
-# and a live golem can lag it. Never fails the caller — an unreadable state file
-# simply yields no opinion and lets the commit-count arm decide. An explicit
-# `select`/`plan` does veto a correction (#1831).
+# next-issue state file inside its worktree; empty when there is no file (a Mode-2
+# worktree dispatch may never write one), `unreadable` when there is one but it
+# gives no phase (no jq, bad JSON, half-written). The two differ: with no file the
+# commit count decides alone, but a file we cannot read might say `plan` (#1831).
 golem_state_phase() {
     _gsp_n="$1"
     _gsp_f="$root/$GOLEM_WORKTREE_DIR/issue-$_gsp_n/.claude/memory/tmp/next-issue-$_gsp_n.json"
-    [ -f "$_gsp_f" ] || return 0
-    command -v jq >/dev/null 2>&1 || return 0
-    jq -r '.phase // empty' "$_gsp_f" 2>/dev/null || true
+    [ -e "$_gsp_f" ] || return 0
+    _gsp_p="$(jq -r '.phase // empty' "$_gsp_f" 2>/dev/null)" || _gsp_p=""
+    command echo "${_gsp_p:-unreadable}"
 }
 
-# golem_commit_count <issue-n> — the golem's own commits, or empty when they
-# cannot be determined (no worktree, no git, unborn base, unusable record).
+# golem_commit_count <issue-n> — the golem's own commits; empty when there is
+# nothing to count (no worktree, no git, unborn base), `unusable` when the fork
+# record exists but cannot be used.
 #
-# The base is the fork commit worktree-new.sh wrote to `golem-base` in the
-# worktree's git dir. GOLEM_BASE_REF is excluded as well: a planning golem that
-# moves its branch onto a newer main has upstream commits past the fork commit,
-# and none of them is its own. With no record (a worktree made by an older
-# version), GOLEM_BASE_REF is the only base. A record that exists but is unusable
-# gives no opinion: falling back would restore the stacked miscount (#1831).
+# worktree-new.sh writes `golem-base` in the worktree's git dir: the fork commit,
+# then the full name of the ref it forked from (blank if there was none). The
+# parent's current tip and GOLEM_BASE_REF are excluded as well, because a planning
+# golem that moves onto a newer parent or a newer main gains commits that are not
+# its own. With no record (a worktree made by an older version), GOLEM_BASE_REF is
+# the only base. A bad record never falls back to that: it would restore the
+# stacked miscount (#1831).
 golem_commit_count() {
     _gcc_n="$1"
     _gcc_wt="$root/$GOLEM_WORKTREE_DIR/issue-$_gcc_n"
     [ -d "$_gcc_wt" ] || return 0
     _gcc_gd="$(git -C "$_gcc_wt" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
-    if [ -e "$_gcc_gd/golem-base" ]; then
-        _gcc_base=""
-        IFS= read -r _gcc_base 2>/dev/null <"$_gcc_gd/golem-base" || true
-        case "$_gcc_base" in
-            '' | *[!0-9a-f]*) return 0 ;;
-        esac
-        _gcc_c="$(git -C "$_gcc_wt" rev-list --count HEAD "^$_gcc_base" "^$GOLEM_BASE_REF" 2>/dev/null || true)"
-    else
-        _gcc_c="$(git -C "$_gcc_wt" rev-list --count HEAD "^$GOLEM_BASE_REF" 2>/dev/null || true)"
+    if [ ! -e "$_gcc_gd/golem-base" ]; then
+        git -C "$_gcc_wt" rev-list --count HEAD "^$GOLEM_BASE_REF" 2>/dev/null || true
+        return 0
     fi
-    case "$_gcc_c" in
-        '' | *[!0-9]*) return 0 ;;
-        *) command echo "$_gcc_c" ;;
+    _gcc_base="" _gcc_parent=""
+    { IFS= read -r _gcc_base && IFS= read -r _gcc_parent; } 2>/dev/null <"$_gcc_gd/golem-base" || true
+    case "$_gcc_base" in
+        '' | *[!0-9a-f]*)
+            command echo unusable
+            return 0
+            ;;
     esac
+    set -- HEAD "^$_gcc_base"
+    for _gcc_ref in "$_gcc_parent" "$GOLEM_BASE_REF"; do
+        [ -n "$_gcc_ref" ] || continue
+        # A ref that is gone (a merged parent) has nothing left to exclude.
+        git -C "$_gcc_wt" rev-parse --verify --quiet "$_gcc_ref^{commit}" >/dev/null 2>&1 || continue
+        set -- "$@" "^$_gcc_ref"
+    done
+    git -C "$_gcc_wt" rev-list --count "$@" 2>/dev/null || command echo unusable
 }
 
 # golem_past_planning <issue-n> — 0 when the golem is DEFINITIVELY past its
-# planning phase, 1 when it is not or we cannot tell, 2 when the signals conflict:
-# it has commits, but its state file still says `select` or `plan`.
+# planning phase, 1 when it is still planning or nothing says otherwise, 2 when it
+# is unclear, with the reason in _gpp_why.
 #
 # Fails SAFE toward "still planning": a false positive here means yanking a
 # designing golem out of plan mode and skipping its gate. Under-reporting costs a
-# missed correction; over-reporting silently converts L3 into L4. So on a conflict
-# the caller reports and never corrects (#1831).
+# missed correction; over-reporting silently converts L3 into L4. So the caller
+# reports a 2 and never corrects it (#1831).
 golem_past_planning() {
     _gpp_n="$1"
+    _gpp_why=""
     _gpp_phase="$(golem_state_phase "$_gpp_n")"
     case "$_gpp_phase" in
         implement | ship) return 0 ;;
     esac
     _gpp_commits="$(golem_commit_count "$_gpp_n")"
-    if [ -z "$_gpp_commits" ] || [ "$_gpp_commits" -eq 0 ]; then
-        return 1
-    fi
-    case "$_gpp_phase" in
-        select | plan) return 2 ;;
+    case "$_gpp_commits:$_gpp_phase" in
+        unusable:select | unusable:plan) return 1 ;;
+        unusable:*)
+            _gpp_why="its fork record (golem-base) is unusable, so its commits cannot be counted"
+            return 2
+            ;;
+        :* | 0:*) return 1 ;;
+        *:) return 0 ;;
+        *:unreadable) _gpp_why="it has commits, but its state file cannot be read" ;;
+        *) _gpp_why="it has commits, but its state file says phase=$_gpp_phase" ;;
     esac
-    return 0
+    return 2
 }
 
 # expected_mode <level> — the mode a golem at <level> SHOULD be in once past
@@ -407,8 +420,8 @@ check_once() {
             # Reported in both modes and never corrected: if the golem is still
             # planning, the keystroke would skip its plan gate (#1831).
             _co_unresolved=1
-            command echo "$_co_sess — UNCLEAR: in plan mode with commits on its branch, but its state file says it is" \
-                "still planning — NOT corrected; check it with golem-attach.sh $_co_n"
+            command echo "$_co_sess — UNCLEAR: in plan mode, and $_gpp_why" \
+                "— NOT corrected; check it with golem-attach.sh $_co_n"
             continue
         fi
         [ "$_co_past" -eq 0 ] || continue

@@ -305,11 +305,11 @@ test_mode_drift_detected_without_state_file() {
     assert_contains "$RUN_OUT" "DRIFT" "the commit-count arm stands alone"
 }
 
-# _stacked_worktree <sandbox> — a parent branch one commit ahead of main, and
+# _stacked_worktree <sandbox> [base-ref] — a parent branch one commit ahead of main, and
 # golem 7's worktree made on it by the REAL worktree-new.sh. run_mode_check then
 # runs with GOLEM_BASE_REF=main, as the watcher does in its own shell (#1831).
 _stacked_worktree() {
-    local sb="$1" g
+    local sb="$1" base="${2:-parent}" g
     g=(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false)
     "${g[@]}" branch -f main HEAD >/dev/null 2>&1 || true
     "${g[@]}" checkout -q -b parent
@@ -319,7 +319,7 @@ _stacked_worktree() {
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
             HOME="$sb" \
             GOLEM_WORKTREE_DIR=.worktrees \
-            GOLEM_BASE_REF=parent \
+            GOLEM_BASE_REF="$base" \
             GOLEM_WORKTREE_LOCAL_FILES="" \
             GOLEM_CARGO_CACHE_DIR="$sb/no-cargo-cache" \
             GOLEM_UV_CACHE_DIR="$sb/no-uv-cache" \
@@ -386,36 +386,78 @@ test_mode_moved_onto_newer_main_is_not_drift() {
     assert_true "[ ! -e '$sb/send-keys.log' ]" "no keystroke is sent"
 }
 
-# An unusable record gives no opinion; falling back would count the parent again.
-test_mode_unusable_fork_record_is_not_drift() {
+# The same for a parent branch that advanced after the fork.
+test_mode_moved_onto_newer_parent_is_not_drift() {
+    local sb
+    new_sandbox sb
+    _stacked_worktree "$sb"
+    _stacked_git "$sb" commit -q --allow-empty -m parent-more
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" checkout -q --detach
+    _stacked_git "$sb" branch -f parent HEAD
+    run_mode_check "$sb" --once --fix
+    assert_exit 0 "$RUN_RC" "commits already on the parent branch are not the golem's"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "no keystroke is sent"
+    _stacked_git "$sb" commit -q --allow-empty -m own
+    run_mode_check "$sb" --once
+    assert_exit 1 "$RUN_RC" "control: its own commit on top is still drift"
+}
+
+# GOLEM_BASE_REF=HEAD must be recorded as the branch it named: read back inside the
+# worktree, HEAD is the golem's own tip and would hide every commit.
+test_mode_head_base_does_not_hide_own_commits() {
+    local sb
+    new_sandbox sb
+    _stacked_worktree "$sb" HEAD
+    _stacked_git "$sb" commit -q --allow-empty -m own
+    run_mode_check "$sb" --once
+    assert_exit 1 "$RUN_RC" "an own commit is drift when the base was HEAD"
+    assert_contains "$RUN_OUT" "DRIFT" "and is reported as drift"
+}
+
+# A record we cannot use is reported, never corrected and never read as healthy.
+# `main` is one git CAN resolve: used as a base it would count the parent again.
+test_mode_unusable_fork_record_is_unclear() {
     local sb gd rec
-    for rec in "" "--all" "0123456789012345678901234567890123456789"; do
+    for rec in "" "main" "0123456789012345678901234567890123456789"; do
         new_sandbox sb
         _stacked_worktree "$sb"
         gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
         assert_file_exists "$gd/golem-base" "control: worktree-new.sh recorded the fork commit"
         command printf '%s\n' "$rec" >"$gd/golem-base"
         run_mode_check "$sb" --once --fix
-        assert_exit 0 "$RUN_RC" "record '$rec' gives no opinion"
+        assert_exit 1 "$RUN_RC" "record '$rec' is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "record '$rec' is reported"
+        _set_phase "$sb" plan
+        run_mode_check "$sb" --once --fix
+        assert_exit 0 "$RUN_RC" "record '$rec' with phase=plan is a planning golem"
         assert_true "[ ! -e '$sb/send-keys.log' ]" "record '$rec' sends no keystroke"
     done
 }
 
-# Commits beside an explicit select/plan phase: reported, never corrected (#1831).
-# No golem-base here, so this is also the worktree an older version made.
+# Commits beside a select/plan phase, or a state file that gives no phase:
+# reported, never corrected (#1831). No golem-base here, so this is also the
+# worktree an older version made.
 test_mode_conflicting_signals_report_only() {
-    local sb phase
-    for phase in select plan; do
+    local sb body
+    for body in '{"phase":"select"}' '{"phase":"plan"}' '{"phase":"pl' '' '{}'; do
         new_sandbox sb
-        _mode_worktree "$sb" 7 2 "$phase"
+        _mode_worktree "$sb" 7 2 plan
+        command printf '%s' "$body" >"$sb/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
         _pane_footer "$(_footer_plan)" >"$sb/pane.txt"
         command : >"$sb/flip"
         plant_mode_tmux "$sb" "$sb/pane.txt" "$sb/flip"
         run_mode_check "$sb" --once --fix
-        assert_exit 1 "$RUN_RC" "phase=$phase with commits is unresolved"
-        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "phase=$phase with commits is reported"
-        assert_true "[ ! -e '$sb/send-keys.log' ]" "phase=$phase with commits sends no keystroke"
+        assert_exit 1 "$RUN_RC" "state file '$body' with commits is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "state file '$body' with commits is reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "state file '$body' with commits sends no keystroke"
     done
+}
+
+# --fix leaves phase=plan alone, so the pipeline has to move the phase on after
+# approval, or real drift (#659) is only ever reported.
+test_mode_planning_skill_advances_the_phase() {
+    assert_contains "$(command cat "$SCRIPTS/../skills/next-issue/phase2-plan.md")" \
+        'first set `"phase": "implement"`' "the Implement step sets phase=implement"
 }
 
 # A HEALTHY implementing golem in auto mode is not a violation. This guards the

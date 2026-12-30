@@ -198,8 +198,10 @@ call (see SKILL.md `## Autonomy Levels` and `autonomy.md`).
    away (the standing rule above; `autonomy-levels.md` § *Standing rule*). See
    the autonomous planning path above.
 
-1. **Implement** — after plan approval, carry out the plan: make the changes
-   and run the tests. The two steps below fire only **once implementation and
+1. **Implement** — after plan approval, first set `"phase": "implement"` in the
+   state file. `golem-mode-check.sh --fix` never corrects a golem whose file still
+   says `plan`, so a stale phase leaves a drifted golem stuck in plan mode (#1831).
+   Then carry out the plan: make the changes and run the tests. The two steps below fire only **once implementation and
    testing are complete** — do NOT invoke `/workflow:ship-issue` or suggest a
    `/clear` before the work exists.
 

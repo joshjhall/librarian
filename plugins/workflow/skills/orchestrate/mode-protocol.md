@@ -201,7 +201,7 @@ documented check with no mechanism reads as *done* while checking nothing.
 coexists with evidence the golem is past planning (its `next-issue` state file
 phase, or commits of its own). Correcting a still-designing golem would skip the
 very gate the level exists to enforce, so commits beside a `select`/`plan` phase
-print `UNCLEAR` and are never corrected: attach and check. `--fix` sends the
+(or an unreadable record) print `UNCLEAR`, never corrected: attach and check. `--fix` sends the
 mode-cycle keystroke, **re-scrapes to confirm it landed**, and after
 `GOLEM_MODE_FIX_ATTEMPTS` (3) failed attempts escalates instead of looping.
 
