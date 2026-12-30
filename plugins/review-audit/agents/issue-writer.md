@@ -81,12 +81,8 @@ You receive a JSON payload in the task prompt containing:
 1. **Compare the labels** in the output with `labels`. The API can create or drop an
    unknown label without an error, so name any difference in `reason`.
 
-1. **Remove the files**. If the create command failed, keep them and name `{dir}`
-   in `reason`:
-
-   ```bash
-   rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
-   ```
+1. **Leave the files** where they are. Git ignores them, and a subagent may not run
+   `rm` in the working tree. If the create command failed, name `{dir}` in `reason`.
 
 1. **Return result** as a JSON object in a \`\`\`json fence
 
@@ -105,8 +101,8 @@ MUST NOT:
 - Run any shell command that mutates or deletes files or git state (`rm`,
   `git clean`, `git checkout --`, `git reset --hard`, `mv`, `truncate`, or
   `>`/`>>` redirection to a tracked path). Your Bash is for the issue tracker CLI
-  and read-only inspection only. The one exception is making and removing your
-  own `.claude/tmp/issue-text.*` directory, as shown in the workflow. If you must
+  and read-only inspection only. The one exception is making your own
+  `.claude/tmp/issue-text.*` directory, as shown in the workflow. If you must
   reproduce something, do it ONLY in a fresh `mktemp -d` sandbox, never against
   the working tree; canonicalize any path (`cd <dir> && pwd`) first and never
   pass an unresolved `..` (#426).

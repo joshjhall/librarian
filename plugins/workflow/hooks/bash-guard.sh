@@ -1251,6 +1251,8 @@ case "$agent_type" in
         artifact-writer | *:artifact-writer | \
         ci-fixer | *:ci-fixer | \
         debugger | *:debugger | \
+        issue-filer | *:issue-filer | \
+        issue-writer | *:issue-writer | \
         rebase-agent | *:rebase-agent | \
         refactorer | *:refactorer | \
         skill-author | *:skill-author | \

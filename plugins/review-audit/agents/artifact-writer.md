@@ -117,7 +117,7 @@ Denied:
 | Grep | No search surface — the orchestrator supplies the full payload  |
 
 > **Note the divergence from `issue-writer`**, which may `Write` only the title and
-> body files it posts from, and removes them afterwards. This agent is the inverse:
+> body files it posts from, which git ignores. This agent is the inverse:
 > its files are the output, and it never touches the tracker. The two agents split
 > the audit's terminal phase along the objective dimension (`files` vs `issues`).
 

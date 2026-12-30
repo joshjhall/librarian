@@ -164,7 +164,8 @@ glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/bod
 ### Clean up
 
 Compare the labels in the output with the ones you sent: the API can create or drop
-an unknown label without an error. Once the issue exists:
+an unknown label without an error. Once the issue exists, remove the files. A subagent
+skips this, because it may not run `rm` in the working tree:
 
 ```bash
 rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}

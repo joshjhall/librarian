@@ -167,6 +167,42 @@ test_agents_can_write_the_files() {
     done
 }
 
+# guard_decision <agent> <command>: what the bash-guard hook says to that subagent.
+guard_decision() {
+    command jq -cn --arg t "$1" --arg c "$2" \
+        '{tool_name:"Bash",agent_id:"a1",agent_type:$t,tool_input:{command:$c}}' |
+        "$BASH" "$PLUGINS/workflow/hooks/bash-guard.sh" 2>/dev/null |
+        command jq -rs '.[0].hookSpecificOutput.permissionDecision // "allow"'
+}
+
+# bash_fences <file>: the text of every `bash` fence.
+bash_fences() {
+    command awk '
+        /^[[:space:]]*```/ { on = (!on && $0 ~ /```bash[[:space:]]*$/); next }
+        on { sub(/^[[:space:]]+/, ""); print }
+    ' "$1"
+}
+
+# A recipe the hook denies never runs: both agents were once told to `rm` their
+# files, which the hook blocks for every subagent outside /tmp.
+test_guard_allows_the_agent_recipes() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available"
+        return 0
+    fi
+    local agent f cmds
+    for agent in workflow:issue-filer review-audit:issue-writer; do
+        f="$PLUGINS/${agent%%:*}/agents/${agent#*:}.md"
+        cmds="$(bash_fences "$f")"
+        assert_contains "$cmds" "gh api" "$agent: the recipe commands were read"
+        assert_equals "allow" "$(guard_decision "$agent" "$cmds")" \
+            "$agent: bash-guard allows every recipe command"
+        assert_equals "deny" "$(guard_decision "$agent" "$cmds
+rm -f .claude/tmp/issue-text.AbC123/title.txt")" \
+            "$agent: the check fires on an rm of the files"
+    done
+}
+
 # One planted line per old or likely spelling. Each must be reported on its own.
 test_inline_text_scan_fires() {
     local f="$WORKDIR/inline.md" line
@@ -236,6 +272,7 @@ test_unread_fence_scan_fires() {
 run_test test_live_files_take_no_inline_text "the four files take no inline title or body"
 run_test test_live_files_post_from_files "the four files create and edit issues from files"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
+run_test test_guard_allows_the_agent_recipes "bash-guard allows both agents' recipes"
 run_test test_inline_text_scan_fires "the inline-text scan fires on each old spelling"
 run_test test_placeholder_scan_fires "the placeholder scan fires on issue text"
 run_test test_data_fence_scan_fires "the data-fence scan fires on a hidden command"
