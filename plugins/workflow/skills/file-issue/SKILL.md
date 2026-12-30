@@ -108,6 +108,8 @@ only as an argument, so use the `api` commands here instead.
    mkdir -p .claude/tmp && mktemp -d .claude/tmp/issue-text.XXXXXX
    ```
 
+   `Write` needs an absolute path, so put the current directory in front of `{dir}` there.
+
 1. With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
    newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
    which keeps git from picking the files up. If a write fails, stop and report it.
