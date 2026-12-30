@@ -1287,10 +1287,10 @@ EOF
 }
 
 # The scanners run over every line of the tree, so one process per line is
-# minutes of CI (#1861). `command` is shadowed to log each launch: every grep and
-# sed in the scanners goes through it.
+# minutes of CI (#1861). Run them with an empty PATH: any external tool they
+# launch, however it is spelled, fails with a message on stderr.
 test_scanners_start_no_process_for_ordinary_lines() {
-    local tmp scanner
+    local tmp scanner launches
     tmp="$(command mktemp -d)" || {
         skip_test "mktemp unavailable"
         return 0
@@ -1308,31 +1308,18 @@ case "$name" in a | b) count=1 ;; esac
 printf '%s\n' "$name" |
     sort
 EOF
-    # One candidate line per scanner, so a shadow that stopped seeing launches
-    # cannot make the empty logs below look like a pass.
+    # One candidate line per scanner, so a check that stopped seeing launches
+    # cannot make the empty results below look like a pass.
     command cat >"$tmp/candidate.sh" <<'EOF'
 #!/usr/bin/env bash
 local -r name="$(/bin/cat f | grep -P '\w')"
 EOF
 
     for scanner in scan_file scan_file_paths scan_file_gnu_regex scan_file_pipe_grep_q; do
-        : >"$tmp/launches"
-        (
-            command() {
-                printf '%s\n' "$1" >>"$tmp/launches"
-                builtin command "$@"
-            }
-            "$scanner" "$tmp/ordinary.sh"
-        )
-        assert_equals "" "$(<"$tmp/launches")" "$scanner starts no process for lines that cannot match"
-        (
-            command() {
-                printf '%s\n' "$1" >>"$tmp/launches"
-                builtin command "$@"
-            }
-            "$scanner" "$tmp/candidate.sh"
-        )
-        assert_not_empty "$(<"$tmp/launches")" "$scanner still examines a candidate line (the log works)"
+        launches="$(PATH="$tmp/empty" "$scanner" "$tmp/ordinary.sh" 2>&1)" || true
+        assert_equals "" "$launches" "$scanner starts no process for lines that cannot match"
+        launches="$(PATH="$tmp/empty" "$scanner" "$tmp/candidate.sh" 2>&1)" || true
+        assert_not_empty "$launches" "$scanner still examines a candidate line (launches are visible)"
     done
 }
 
