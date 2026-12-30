@@ -202,6 +202,32 @@ test_mode_watch_tracks_each_golem() {
     assert_equals 1 "$(_count_lines 'golem-8 — UNCLEAR')" "golem-8's new line prints once"
 }
 
+# An unreadable mode keeps that golem's line only. Golem 7's open prompt must not also
+# keep the line of golem 8, which recovers beside it: golem 8's finding later is news.
+test_mode_watch_unreadable_golem_keeps_only_its_own_line() {
+    local sb
+    new_sandbox sb
+    _mode_worktree "$sb" 7 1 plan
+    _mode_worktree "$sb" 8 1 plan
+    command printf 'Do you want to make this edit?\n' >"$sb/paneA"
+    _pane_footer "$(_footer_plan)" >"$sb/pane.plan"
+    _pane_footer "$(_footer_auto)" >"$sb/pane.auto"
+    command cp "$sb/pane.plan" "$sb/paneB"
+    plant_mode_tmux2 "$sb" "$sb/paneA" "$sb/paneB"
+    command cat >"$sb/hook" <<EOF
+case "\$1" in
+    2) command cp "$sb/pane.auto" "$sb/paneB" ;;
+    3) command cp "$sb/pane.plan" "$sb/paneB" ;;
+    5) command cp "$sb/pane.plan" "$sb/paneA" ;;
+esac
+EOF
+    _watch_sweeps "$sb" "$sb/hook" 5
+    # Its line in sweep 5 shows golem 7 is swept, so its silence before is the prompt.
+    assert_not_contains "${RUN_OUT%%"[sweep 5]"*}" "golem-7 — " "control: golem-7's mode is not read while the prompt is open"
+    assert_contains "${RUN_OUT#*"[sweep 5]"}" "golem-7 — UNCLEAR" "control: golem-7 is swept"
+    assert_equals 2 "$(_count_lines 'golem-8 — UNCLEAR')" "golem-8's line prints again after its recovery, once"
+}
+
 # What a sweep DID is always reported: an escalation means keystrokes were sent
 # again, and a recurring correction means the root cause is live (#659).
 test_mode_watch_repeats_actions() {

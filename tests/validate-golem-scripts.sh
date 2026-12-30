@@ -879,6 +879,7 @@ run_fragment_test test_mode_watch_prints_a_changed_finding "golem-mode-check: --
 run_fragment_test test_mode_watch_reprints_after_recovery "golem-mode-check: --watch prints a finding again after a recovery (#1867)"
 run_fragment_test test_mode_watch_unreadable_mode_is_not_recovery "golem-mode-check: --watch keeps a finding through an unreadable mode (#1867)"
 run_fragment_test test_mode_watch_tracks_each_golem "golem-mode-check: --watch remembers each golem separately (#1867)"
+run_fragment_test test_mode_watch_unreadable_golem_keeps_only_its_own_line "golem-mode-check: --watch keeps only the unreadable golem's own line (#1873)"
 run_fragment_test test_mode_watch_repeats_actions "golem-mode-check: --watch reports every correction and escalation (#1867)"
 run_fragment_test test_mode_ignores_inherited_git_env "golem-mode-check: an inherited GIT_DIR does not redirect the commit count (#1868)"
 run_fragment_test test_mode_uncleared_git_env_fails_loud "golem-mode-check: a GIT_DIR it cannot clear exits 2 (#1868)"
