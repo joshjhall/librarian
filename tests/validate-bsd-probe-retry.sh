@@ -2,13 +2,14 @@
 # bin/bsd-probe-retry.sh behavior (#1431).
 #
 # The script re-runs a CI run only when bsd-probe never got a macOS runner
-# (cancelled, 0 steps), nothing else is red, and the attempt is under the bound.
+# (cancelled, 0 steps), nothing else is red, the run's lost attempts are under the
+# bound, and no newer commit superseded the run.
 # Each guard has a case here where it alone must hold the line. The cases
 # matter most where a retry would be WRONG: a real BSD failure, a cancellation
-# after steps ran, another red job, the last attempt. A retry there would hide a
+# after steps ran, another red job, a run past its bound. A retry there would hide a
 # real result behind a fresh attempt, or loop forever on an outage.
 #
-# `gh` is a PATH stub. `api` returns a fixture jobs payload filtered through the
+# `gh` is a PATH stub. `api` returns a fixture payload filtered through the
 # script's OWN --jq expression by real jq (so the filter is exercised, not
 # copied), and `run rerun` is only recorded. Offline; jq is the one dependency.
 
@@ -32,7 +33,14 @@ fi
 STUB_DIR="$(mktemp -d)"
 trap 'rm -rf "$STUB_DIR"' EXIT
 GH_LOG="$STUB_DIR/gh.log"
+# Every attempt's jobs, unless $FIXTURE.a<N> overrides attempt N.
 FIXTURE="$STUB_DIR/jobs.json"
+# The branch's CI runs, newest first: "<sha> <repo>" per line. Run 777 itself is
+# for $OWN_SHA in o/r, on branch feature/x of workflow 42.
+BRANCH_RUNS="$STUB_DIR/branch-runs"
+OWN_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+NEW_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+printf '%s o/r\n' "$OWN_SHA" >"$BRANCH_RUNS"
 
 cat >"$STUB_DIR/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -43,11 +51,36 @@ case "$1" in
     api)
         [ "${GH_STUB_FAIL:-}" = "1" ] && { echo "gh: HTTP 502" >&2; exit 1; }
         expr=""
+        path=""
+        branch=""
         while [ $# -gt 0 ]; do
-            if [ "$1" = "--jq" ]; then expr="$2"; shift; fi
+            case "$1" in
+                --jq) expr="$2"; shift ;;
+                branch=*) branch="${1#branch=}" ;;
+                repos/*) path="$1" ;;
+            esac
             shift
         done
-        jq -r "$expr" <"$FIXTURE"
+        case "$path" in
+            */attempts/*/jobs*)
+                att="${path#*/attempts/}"
+                att="${att%%/*}"
+                [ ! -e "$FIXTURE.a$att" ] || FIXTURE="$FIXTURE.a$att"
+                jq -r "$expr" <"$FIXTURE"
+                ;;
+            */actions/runs/777)
+                [ "${GH_STUB_FAIL_AT:-}" != run ] || { echo "gh: HTTP 502" >&2; exit 1; }
+                printf '{"workflow_id":42,"head_branch":"feature/x","head_sha":"%s","head_repository":{"full_name":"o/r"}}' \
+                    "$OWN_SHA" | jq -r "$expr"
+                ;;
+            */actions/workflows/42/runs)
+                [ "${GH_STUB_FAIL_AT:-}" != list ] || { echo "gh: HTTP 502" >&2; exit 1; }
+                [ "$branch" = feature/x ] || { echo "stub: wrong branch '$branch'" >&2; exit 64; }
+                jq -Rn '{workflow_runs: [inputs | split(" ") | {head_sha: .[0], head_repository: {full_name: .[1]}}]}' \
+                    <"$BRANCH_RUNS" | jq -r "$expr"
+                ;;
+            *) echo "unexpected gh api path: $path" >&2; exit 64 ;;
+        esac
         ;;
     run) [ "${GH_STUB_RERUN_FAIL:-}" = "1" ] && { echo "gh: HTTP 403" >&2; exit 1; }; exit 0 ;;
     *) echo "unexpected gh call: $*" >&2; exit 64 ;;
@@ -66,10 +99,16 @@ job() {
     printf '{"name":"%s","conclusion":%s,"steps":[%s]}' "$1" "$concl" "$steps"
 }
 
-# fixture <job-json>... — write the jobs payload.
+# fixture <job-json>... — write the jobs payload, for every attempt.
 fixture() {
     local IFS=,
+    rm -f "$FIXTURE".a*
     printf '{"jobs":[%s]}\n' "$*" >"$FIXTURE"
+}
+
+# earlier <attempt> <conclusion> <steps> — how bsd-probe ended on an earlier attempt.
+earlier() {
+    printf '{"jobs":[%s]}\n' "$(job "BSD/macOS regex probe" "$2" "$3")" >"$FIXTURE.a$1"
 }
 
 # The green-elsewhere baseline: every job passed except the two under test.
@@ -85,6 +124,7 @@ retry() {
     local rc=0 out
     : >"$GH_LOG"
     out="$(env PATH="$STUB_DIR:$PATH" GH_LOG="$GH_LOG" FIXTURE="$FIXTURE" \
+        BRANCH_RUNS="$BRANCH_RUNS" OWN_SHA="$OWN_SHA" GH_STUB_FAIL_AT="${GH_STUB_FAIL_AT:-}" \
         GH_STUB_FAIL="${GH_STUB_FAIL:-}" GH_STUB_RERUN_FAIL="${GH_STUB_RERUN_FAIL:-}" bash "$RETRY" "$@" 2>&1)" || rc=$?
     printf '%s\nrc=%s\n' "$out" "$rc"
 }
@@ -148,13 +188,63 @@ test_skipped_job_does_not_block_the_retry() {
 test_attempt_bound_stops_the_loop() {
     local out
     fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
-    out="$(retry 777 2)"
-    assert_equals "0" "$(reran)" "attempt 2 is past the default bound: exactly ONE automatic retry"
+    # Every attempt was lost: attempts 1 and 2 are retried, attempt 3 is not.
+    retry 777 2 >/dev/null
+    assert_equals "1" "$(reran)" "a second lost attempt is retried"
+    out="$(retry 777 3)"
+    assert_contains "$out" "rc=0" "exits 0"
+    assert_equals "0" "$(reran)" "a third is not: a persistent outage ends red"
     assert_contains "$out" "gh run rerun 777 --failed" "and names the manual retry"
-    out="$(retry 777 5)"
-    assert_equals "0" "$(reran)" "any later attempt is refused too"
-    out="$(BSD_RETRY_MAX_ATTEMPTS=3 retry 777 2)"
-    assert_equals "1" "$(reran)" "the bound is configurable"
+    out="$(retry 777 9)"
+    assert_equals "0" "$(reran)" "any later lost attempt is refused too"
+    out="$(BSD_RETRY_MAX_ATTEMPTS=2 retry 777 2)"
+    assert_equals "0" "$(reran)" "the bound is configurable"
+}
+
+# The full run before a merge is a re-run, so its number says nothing about how
+# often the runner was missing (#1851).
+test_bound_counts_lost_attempts_only() {
+    local out row
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    for row in "success 7" "failure 4" "failure 0" "cancelled 3" "skipped 0"; do
+        # shellcheck disable=SC2086  # two words
+        earlier 1 $row
+        # shellcheck disable=SC2086
+        earlier 2 $row
+        out="$(BSD_RETRY_MAX_ATTEMPTS=2 retry 777 3)"
+        assert_equals "1" "$(reran)" "attempt 3, the first lost one, is retried after two '$row'"
+    done
+    # Lost attempts need not be the latest ones, nor adjacent.
+    earlier 1 cancelled 0
+    out="$(BSD_RETRY_MAX_ATTEMPTS=2 retry 777 3)"
+    assert_equals "0" "$(reran)" "attempts 1 and 3 lost: at a bound of 2"
+    assert_contains "$out" "2 attempt(s)" "and says how many were lost"
+}
+
+# A newer push replaced the commit: its retry would only take a macOS slot (#1441).
+test_superseded_run_is_not_retried() {
+    local out at
+    fixture "$(green_others)" "$(job "BSD/macOS regex probe" cancelled 0)" "$(job "Merge gate" failure 1)"
+    printf '%s o/r\n' "$NEW_SHA" "$OWN_SHA" >"$BRANCH_RUNS"
+    out="$(retry 777 1)"
+    assert_contains "$out" "rc=0" "exits 0"
+    assert_equals "0" "$(reran)" "a superseded run is not retried"
+    assert_contains "$out" "superseded" "and says why"
+    assert_contains "$out" "$NEW_SHA" "naming the newer head"
+    # The check only saves cost, so an unreadable answer never blocks the retry.
+    for at in run list; do
+        GH_STUB_FAIL_AT="$at" retry 777 1 >/dev/null
+        assert_equals "1" "$(reran)" "a failed read of the $at does not block the retry"
+    done
+
+    printf '%s o/r\n' "$OWN_SHA" "$NEW_SHA" >"$BRANCH_RUNS"
+    retry 777 1 >/dev/null
+    assert_equals "1" "$(reran)" "the current head is retried, whatever older runs there are"
+    # A fork's branch of the same name is another branch.
+    printf '%s\n' "$NEW_SHA fork/r" "$OWN_SHA o/r" >"$BRANCH_RUNS"
+    retry 777 1 >/dev/null
+    assert_equals "1" "$(reran)" "a newer run from a fork does not supersede it"
+    printf '%s o/r\n' "$OWN_SHA" >"$BRANCH_RUNS"
 }
 
 test_missing_job_is_a_noop() {
@@ -245,6 +335,8 @@ run_test test_real_bsd_failure_is_never_retried "a real bsd-probe failure is nev
 run_test test_other_red_job_blocks_the_retry "another red job blocks the retry"
 run_test test_skipped_job_does_not_block_the_retry "a skipped job does not block the retry"
 run_test test_attempt_bound_stops_the_loop "the attempt bound stops the loop"
+run_test test_bound_counts_lost_attempts_only "the bound counts lost attempts, not the attempt number (#1851)"
+run_test test_superseded_run_is_not_retried "a superseded commit's run is not retried (#1441)"
 run_test test_missing_job_is_a_noop "no bsd-probe job is a no-op"
 run_test test_gh_error_is_loud "a gh error is loud and never re-runs"
 run_test test_bad_arguments_are_refused "bad arguments are refused"

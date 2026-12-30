@@ -6,9 +6,11 @@
 # narrowing on; activation order is in docs/verification/ci-tiering-tally-1329.md.
 full_run_workflow: ci.yml
 merge_gate_check: Merge gate
-# CI's one automatic retry (bsd-probe-retry.yml): ci-full-run.sh waits for its
-# attempt before reporting a failure that is only this job never getting a macOS
-# runner (#1440). validate-bsd-probe-retry.sh pins both values to the defaults in
+# CI's automatic retry (bsd-probe-retry.yml): ci-full-run.sh waits for its attempt
+# before reporting a failure that is only this job never getting a macOS runner
+# (#1440). The bound counts the attempts of one run that lost the job that way, so
+# 3 means two retries, whatever the attempt number (#1851).
+# validate-bsd-probe-retry.sh pins both values to the defaults in
 # bin/bsd-probe-retry.sh, which are the source: change them there first.
 auto_retry_job: BSD/macOS regex probe
-auto_retry_max_attempts: 2
+auto_retry_max_attempts: 3

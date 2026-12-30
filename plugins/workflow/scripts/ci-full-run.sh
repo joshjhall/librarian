@@ -29,7 +29,9 @@
 # is a new attempt of the same run, so a fail reported before it registers is
 # reported too early. The repo declares it in the base's .claude/ci-tiering.yml:
 #   auto_retry_job           the job's display name
-#   auto_retry_max_attempts  the retry fires only on an attempt below this
+#   auto_retry_max_attempts  the retry fires while fewer than this many of the run's
+#                            attempts, the failed one included, lost the job that
+#                            way. The attempt number does not matter (#1851).
 #   merge_gate_check         required with them: the one other job that may be red
 # A failed attempt of that exact shape gets --retry-wait seconds (default 300) for
 # the next attempt to appear, which is then waited on. Every other failure is
@@ -446,17 +448,22 @@ rerun() {
     done
 }
 
+# attempt_jobs <attempt> — "<conclusion> <step count> <name>" per job of that attempt.
+# The name is last because it has spaces; an unset conclusion is `none`, so no
+# column is ever empty.
+attempt_jobs() {
+    gh_q run view "$run_id" --attempt "$1" --json jobs \
+        --jq '.jobs[] | "\(if (.conclusion // "") == "" then "none" else .conclusion end) \((.steps // []) | length) \(.name)"'
+}
+
 # retry_pending <attempt> <conclusion> — true when the repo's own auto-retry will
 # re-run this attempt: the declared job was cancelled before any step ran, nothing
-# else but the merge gate is red, and the attempt is below the bound. Reads THAT
-# attempt's jobs: the latest may already be the retry.
+# else but the merge gate is red, and fewer than retry_max attempts were lost that
+# way. Reads THAT attempt's jobs: the latest may already be the retry.
 retry_pending() {
-    local rows concl steps name seen=0
-    [ -n "$retry_job" ] && [ "$2" = failure ] && [ "$1" -lt "$retry_max" ] || return 1
-    # The name is last because it has spaces; an unset conclusion is `none`, so no
-    # column is ever empty.
-    rows="$(gh_q run view "$run_id" --attempt "$1" --json jobs \
-        --jq '.jobs[] | "\(if (.conclusion // "") == "" then "none" else .conclusion end) \((.steps // []) | length) \(.name)"')" || exit $?
+    local rows concl steps name seen=0 lost=1 prev=$(($1 - 1))
+    [ -n "$retry_job" ] && [ "$2" = failure ] || return 1
+    rows="$(attempt_jobs "$1")" || exit $?
     while read -r concl steps name; do
         case "$name" in
             "$retry_job")
@@ -472,16 +479,26 @@ retry_pending() {
                 ;;
         esac
     done <<<"$rows"
-    [ "$seen" -eq 1 ]
+    [ "$seen" -eq 1 ] || return 1
+    while [ "$prev" -ge 1 ] && [ "$lost" -lt "$retry_max" ]; do
+        rows="$(attempt_jobs "$prev")" || exit $?
+        while read -r concl steps name; do
+            [ "$name" = "$retry_job" ] || continue
+            [ "$concl" != cancelled ] || [ "$steps" != 0 ] || lost=$((lost + 1))
+        done <<<"$rows"
+        prev=$((prev - 1))
+    done
+    [ "$lost" -lt "$retry_max" ]
 }
 
 # retried <attempt> <conclusion> — true once the auto-retry has started the next
 # attempt; false at once when none is due, or after --retry-wait seconds without
 # one. Exits 9 if --timeout-min comes first: a window cut short proves nothing.
 # Exits 5 if the PR comes to conflict with its base meanwhile, as every other wait
-# does. Bounded by the clock, since a read can take as long as a sleep.
+# does, and 4 if the PR's head moved, which can be why no retry came. Bounded by the
+# clock, since a read can take as long as a sleep.
 retried() {
-    local old="$1" st r_att now end
+    local old="$1" st r_att now end moved
     retry_pending "$old" "$2" || return 1
     end=$(($(command date +%s) + retry_wait))
     command printf 'ci-full-run: run %s attempt %s failed only because %s never got a runner; waiting up to %ss for its automatic retry\n' \
@@ -497,6 +514,12 @@ retried() {
         fi
         # One slow poll can pass both limits: the one that came first decides.
         if [ "$now" -ge "$end" ] && [ "$end" -le "$deadline" ]; then
+            # A repo need not retry a commit that a newer push replaced (#1441).
+            moved="$(current_head)" || exit $?
+            if [ "${moved%% *}" != "$head" ]; then
+                command printf 'ci-full-run: PR #%s head moved to %s while waiting for the retry\n' "$pr" "${moved%% *}" >&2
+                emit head-moved "${src:-existing}" "$run_id" 4
+            fi
             command printf 'ci-full-run: no automatic retry of run %s within %ss. By hand: gh run rerun %s --failed%s\n' \
                 "$run_id" "$retry_wait" "$run_id" "${repo:+ --repo $repo}" >&2
             return 1
