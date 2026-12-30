@@ -91,7 +91,7 @@ test_declared_config_suppresses_baseline() {
 # old `s/["']\s*$//` mishandled on BSD (quote and spaces retained). Each case
 # below fails if the trailing strip regresses.
 eval_read_yaml_list() {
-    eval "$(command awk '/^read_yaml_list\(\) \{$/,/^\}$/' "$GATE")"
+    eval "$(command awk '/^read_yaml_list\(\) \{$/,/^\}$/' "${GATE%/*}/pre-review-policy.sh")"
 }
 
 test_read_yaml_list_strips_trailing_whitespace() {

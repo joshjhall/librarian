@@ -9,7 +9,7 @@
 #   type     string | list | int:MIN-MAX
 #   scope    which file may set it: system | repo | both | both:min (integers only:
 #            the smaller value wins, so a repo can lower the host's but not raise it)
-#   env      the variable that overrides it
+#   env      the variable that overrides it, or `-` for none
 #   default  `-` for none; a list's items are space-separated
 worktree.dir	string	system	GOLEM_WORKTREE_DIR	.worktrees	Directory holding per-issue worktrees, relative to the repo root
 worktree.status_dir	string	system	GOLEM_STATUS_DIR	-	Directory holding golem status files and `feed.jsonl`; unset means `.status` inside `worktree.dir`
@@ -49,13 +49,22 @@ merge.timeout	int:1-86400	system	LIBRARIAN_MERGE_TIMEOUT	120	Limit in seconds on
 ci_wait.timeout	int:1-10080	system	LIBRARIAN_CI_WAIT_TIMEOUT	15	Minutes to wait for CI before the wait is extended or put to a human
 ci_wait.max_extensions	int:0-1000	system	LIBRARIAN_CI_WAIT_MAX_EXTENSIONS	2	Extra intervals of that length granted at L3 and L4
 ci_wait.poll_timeout	int:1-86400	system	LIBRARIAN_CI_WAIT_POLL_TIMEOUT	60	Limit in seconds on one `gh` or `glab` call of the CI wait
+ci_wait.full_run_poll_timeout	int:1-86400	system	LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT	60	Limit in seconds on one `gh` call of `ci-full-run.sh`
 ci_wait.probe_timeout	int:1-86400	system	LIBRARIAN_WAIT_PROBE_TIMEOUT	30	Limit in seconds on one probe of the other `wait-*.sh` scripts and `merge-when-green.sh`
+ci_tiering.full_run_workflow	string	repo	-	-	Workflow file that runs the repo's full CI, such as `ci.yml`. Setting any `ci_tiering` key says that the repo narrows its CI on a PR
+ci_tiering.merge_gate_check	string	repo	-	-	Display name of the check that is red on a narrowed run by design
+ci_tiering.auto_retry_job	string	repo	-	-	Display name of the job whose run is retried automatically when it never got a runner; needs the next key and `ci_tiering.merge_gate_check`
+ci_tiering.auto_retry_max_attempts	int:0-1000	repo	-	-	The automatic retry happens while fewer than this many attempts of the run, the failed one included, lost the job that way
 workflow.wall_timeout	int:1-10080	system	LIBRARIAN_WORKFLOW_WALL_TIMEOUT	20	Minutes one Workflow run gets before it is extended or put to a human
 workflow.wall_max_extensions	int:0-1000	system	LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS	1	Extra intervals of that length granted at L3 and L4
 review.route	string	system	LIBRARIAN_REVIEW_ROUTE	auto	`auto` lets a documentation-only diff take the cheap review; any other value always runs the full one
 review.route_max_lines	int:0-999999999	system	LIBRARIAN_REVIEW_ROUTE_MAX_LINES	2000	Diff lines above which the cheap review is refused
 review.surface_ratio	int:1-100	system	REVIEW_CONVERGENCE_SURFACE_RATIO	50	Percent of the previous cycle's reviewed lines that a cycle with no findings must cover to count as converged
 review.max_attempts	int:1-1000	system	REVIEW_MAX_ATTEMPTS	-	Ceiling on review attempts, including ones that produced no review; unset means twice the cycle cap
+pre_review.test_skip_patterns	list	repo	-	-	Gitignore-style patterns of files that need no test of their own, added to the built-in ones
+pre_review.test_patterns	list	repo	-	-	Gitignore-style patterns of files that are tests
+pre_review.test_discovery	list	repo	-	-	Paths where a source file's test is found; each holds `{name}`, the file's name without its extension
+pre_review.stdout_is_output	list	repo	-	-	Gitignore-style patterns of files whose print statements are the program's output
 token_report.timeout	int:1-86400	system	TOKEN_REPORT_TIMEOUT	30	Limit in seconds on each `token-report.sh` request
 token_report.reconcile_pct	string	system	TOKEN_REPORT_RECONCILE_PCT	0.5	Percent by which per-model request counts may differ from the total; a string, such as `"0.5"`
 context_budget.threshold	int:1-999999999	system	CONTEXT_BUDGET_THRESHOLD	175000	Context size in tokens at which a golem hands off to a fresh session (#784, #1056)

@@ -1,11 +1,12 @@
 # `librarian.toml`: format, locations and loader
 
 `librarian.toml` records how librarian should work on a host and in a repo.
-Every setting is also an environment variable, which outranks both files. With no
+Most settings are also environment variables, which outrank both files. With no
 `librarian.toml`, the scripts use the environment and the defaults below.
 
-Two settings files stay separate for now and are read only as YAML:
-`.claude/pre-review.yml` and `.claude/ci-tiering.yml`.
+It replaces `.claude/pre-review.yml` and `.claude/ci-tiering.yml`, which are
+deprecated but still read. See
+[Moving from the YAML files](#moving-from-the-yaml-files).
 
 ## Files
 
@@ -18,11 +19,12 @@ Both are optional. `CLAUDE_CONFIG_DIR`, or `HOME` without it, must be an absolut
 path, so that a checkout cannot supply the system-level file.
 
 The repo root is the nearest directory at or above the current one that contains
-`.git`. Outside a repo there is no repo level.
+`.git`. Outside a repo there is no repo level: the scanners that find a
+`librarian.toml` there say on stderr that they do not read it.
 
 A linked worktree reads **its own** copy, so a branch can change the policy that
-applies to it. A check that must resist that, such as a merge gate, should read
-the file from the base branch instead.
+applies to it. A check that must resist that, such as a merge gate, reads
+the file from the base branch instead (`--repo-file`, below).
 
 A `.librarian.toml` at the repo root is an error: it would otherwise look like
 configuration and do nothing.
@@ -86,13 +88,22 @@ as written for a newer librarian.
 | `ci_wait.timeout` | int:1-10080 | system | `LIBRARIAN_CI_WAIT_TIMEOUT` | `15` | Minutes to wait for CI before the wait is extended or put to a human |
 | `ci_wait.max_extensions` | int:0-1000 | system | `LIBRARIAN_CI_WAIT_MAX_EXTENSIONS` | `2` | Extra intervals of that length granted at L3 and L4 |
 | `ci_wait.poll_timeout` | int:1-86400 | system | `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` | `60` | Limit in seconds on one `gh` or `glab` call of the CI wait |
+| `ci_wait.full_run_poll_timeout` | int:1-86400 | system | `LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT` | `60` | Limit in seconds on one `gh` call of `ci-full-run.sh` |
 | `ci_wait.probe_timeout` | int:1-86400 | system | `LIBRARIAN_WAIT_PROBE_TIMEOUT` | `30` | Limit in seconds on one probe of the other `wait-*.sh` scripts and `merge-when-green.sh` |
+| `ci_tiering.full_run_workflow` | string | repo | none | none | Workflow file that runs the repo's full CI, such as `ci.yml`. Setting any `ci_tiering` key says that the repo narrows its CI on a PR |
+| `ci_tiering.merge_gate_check` | string | repo | none | none | Display name of the check that is red on a narrowed run by design |
+| `ci_tiering.auto_retry_job` | string | repo | none | none | Display name of the job whose run is retried automatically when it never got a runner; needs the next key and `ci_tiering.merge_gate_check` |
+| `ci_tiering.auto_retry_max_attempts` | int:0-1000 | repo | none | none | The automatic retry happens while fewer than this many attempts of the run, the failed one included, lost the job that way |
 | `workflow.wall_timeout` | int:1-10080 | system | `LIBRARIAN_WORKFLOW_WALL_TIMEOUT` | `20` | Minutes one Workflow run gets before it is extended or put to a human |
 | `workflow.wall_max_extensions` | int:0-1000 | system | `LIBRARIAN_WORKFLOW_WALL_MAX_EXTENSIONS` | `1` | Extra intervals of that length granted at L3 and L4 |
 | `review.route` | string | system | `LIBRARIAN_REVIEW_ROUTE` | `auto` | `auto` lets a documentation-only diff take the cheap review; any other value always runs the full one |
 | `review.route_max_lines` | int:0-999999999 | system | `LIBRARIAN_REVIEW_ROUTE_MAX_LINES` | `2000` | Diff lines above which the cheap review is refused |
 | `review.surface_ratio` | int:1-100 | system | `REVIEW_CONVERGENCE_SURFACE_RATIO` | `50` | Percent of the previous cycle's reviewed lines that a cycle with no findings must cover to count as converged |
 | `review.max_attempts` | int:1-1000 | system | `REVIEW_MAX_ATTEMPTS` | none | Ceiling on review attempts, including ones that produced no review; unset means twice the cycle cap |
+| `pre_review.test_skip_patterns` | list | repo | none | none | Gitignore-style patterns of files that need no test of their own, added to the built-in ones |
+| `pre_review.test_patterns` | list | repo | none | none | Gitignore-style patterns of files that are tests |
+| `pre_review.test_discovery` | list | repo | none | none | Paths where a source file's test is found; each holds `{name}`, the file's name without its extension |
+| `pre_review.stdout_is_output` | list | repo | none | none | Gitignore-style patterns of files whose print statements are the program's output |
 | `token_report.timeout` | int:1-86400 | system | `TOKEN_REPORT_TIMEOUT` | `30` | Limit in seconds on each `token-report.sh` request |
 | `token_report.reconcile_pct` | string | system | `TOKEN_REPORT_RECONCILE_PCT` | `0.5` | Percent by which per-model request counts may differ from the total; a string, such as `"0.5"` |
 | `context_budget.threshold` | int:1-999999999 | system | `CONTEXT_BUDGET_THRESHOLD` | `175000` | Context size in tokens at which a golem hands off to a fresh session (#784, #1056) |
@@ -105,6 +116,7 @@ The source of this table is `scripts/librarian-config.keys.tsv`, which both
 runtimes read. To add a key, add its row there and run `just gen-config-docs`.
 `tests/validate-librarian-config.sh` fails when the table is out of date.
 
+- **`none`** under "Env override" means that only the file can set the key.
 - **`both:min`** means either file may set the key, and the smaller value wins.
   See [Precedence](#precedence).
 - A **list** is an array of strings. In an env override or a default, its items
@@ -118,7 +130,8 @@ runtimes read. To add a key, add its row there and run `just gen-config-docs`.
   are accepted.
 - Most keys belong to the system-level file: they run a program, send data out, or
   name a directory that gets deleted. A repo's file is written by whoever can commit
-  to it, so it may set only `branch.*`, `golem.model` and `golem.level`.
+  to it, so it may set only `branch.*`, `golem.model`, `golem.level`, `ci_tiering.*`
+  and `pre_review.*`.
 - Nothing else about a string is checked by `get`, so a caller must quote the value
   and refuse a leading `-` before passing it to `git`. `env` refuses one itself, and
   in a repo's file it accepts only letters, digits and `. _ / : @ + [ ] -` in a string,
@@ -171,11 +184,16 @@ environment. A path containing a space needs the file.
 "${CLAUDE_PLUGIN_ROOT}/scripts/librarian-config.sh" get golem.level
 "${CLAUDE_PLUGIN_ROOT}/scripts/librarian-config.sh" list
 "${CLAUDE_PLUGIN_ROOT}/scripts/librarian-config.sh" env
+"${CLAUDE_PLUGIN_ROOT}/scripts/librarian-config.sh" list --repo-file .claude/tmp/base.toml
 ```
 
 `get` prints the value, one item per line for a list. `list` prints
 `key<TAB>value<TAB>source` for every key. The source is `env`, `repo`, `system`,
 `default` or `unset`. A list prints as a TOML array, and an unset key as `-`.
+
+`--repo-file PATH` makes `get` and `list` read PATH as the repo's file, in place of
+the checkout's. Its owner is not checked, because the caller chose it. A missing
+PATH is exit 4.
 
 `env` prints `variable<TAB>value` for every key that a file sets and the environment
 does not. The items of a list are joined by spaces, so an item that contains one is
@@ -208,6 +226,66 @@ A long-running watch reads the files once, when it starts. `golem-launch.sh` doe
 not pass file values on to the golem's tmux session. The golem reads the files
 itself, the repo-level one from its own worktree.
 
+`ci_tiering.*` and `pre_review.*` have no variable, so the scripts that need them ask
+for them. `scripts/ci-tiering.sh` is the one reader of the first group.
+
+## Moving from the YAML files
+
+| Deprecated file | Table |
+| --- | --- |
+| `.claude/ci-tiering.yml` | `[ci_tiering]` |
+| `.claude/pre-review.yml` | `[pre_review]` |
+
+The keys keep their names:
+
+```toml
+schema_version = 1
+
+[ci_tiering]
+full_run_workflow = "ci.yml"
+merge_gate_check = "Merge gate"
+
+[pre_review]
+test_skip_patterns = [
+  "scripts/lib.sh", # sourced, no entry point
+]
+stdout_is_output = ["src/cli.py"]
+```
+
+- For each key, `librarian.toml` wins. The YAML file supplies the keys that
+  `librarian.toml` does not set, so a file can be moved one key at a time. An empty
+  list counts as set.
+- While a YAML file is there, the scripts that read it print one line on stderr that
+  names its table. `tracks.sh`, `merge-ready.sh` and `lane.sh watch` do not.
+- A repo tiers its CI if any `ci_tiering` key is set, or if the YAML file exists.
+- `merge_gate_check` must not contain `"`, `$`, a backtick or `\`, in either file: an
+  agent passes it to `ci-wait.sh` on a command line.
+- Two forms of `.claude/ci-tiering.yml` that `lane.sh` and `tracks.sh` used to accept
+  now stop every script that reads it: a symlink, and a `merge_gate_check` that is
+  indented or whose key is quoted. Write a regular file with a plain
+  `merge_gate_check: VALUE` line.
+- `ci-full-run.sh` takes the values from the PR's base branch. The PR that adds them
+  still needs its first full run named with `--workflow`.
+- Every host that works on the repo needs a librarian that knows these keys. An older
+  one reads only the YAML files, and refuses a `librarian.toml` with a key it does not
+  know.
+
+`check-code-health` in the `review-audit` plugin reads `pre_review.stdout_is_output`
+itself, because that plugin installs without this one. It checks nothing else in the
+file, nor who owns it.
+
+## Settings that stay in the environment
+
+These have no key on purpose. They adjust how a script reads a changed Claude Code
+screen, a slow host or a large forge, and are not policy for a host or a repo:
+
+- `GOLEM_PANE_FOOTER_LINES`, `GOLEM_PANE_ERROR_LINES`, `GOLEM_PANE_SCROLLBACK_LINES`
+- `GOLEM_IDLE_ACTIVITY_WINDOW`
+- `GOLEM_PANE_REGISTRY_TIMEOUT`, `GOLEM_PLUGIN_PROBE_TIMEOUT`
+- `GOLEM_MARKETPLACE`
+- `LIBRARIAN_WAIT_GH_PAGE_SIZE`, `LIBRARIAN_WAIT_GH_MAX_PAGES`
+- `LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE`, `LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES`
+
 ## TOML the bash fallback reads
 
 With Python 3.11 or newer, any valid TOML works. Without it, as on a stock Mac,
@@ -218,7 +296,7 @@ the bash fallback reads this subset and refuses anything else with exit 4:
 - `key = value` with a bare key, where the value is one of:
   - a string in `"double"` quotes with no backslash, or in `'single'` quotes
   - a plain decimal integer
-  - an array of such strings on one line
+  - an array of such strings, which may span lines and hold comments
 - LF line endings
 
 Stay inside it if the file is shared with hosts that lack Python 3.11.

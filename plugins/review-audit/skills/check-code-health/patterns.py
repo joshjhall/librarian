@@ -22,16 +22,18 @@ unanchored ai-slop arms are the sole place it earns its keep.
 
 The debug detection is split into two families (#680), mirroring the bash:
 prints (stdout — a CLI's actual output) and debuggers (never output). Both this
-scanner and pre-review-gates.sh act on the distinction (#686): a project's
-`.claude/pre-review.yml` may declare files under `stdout_is_output`, which
-exempts the PRINT family only — a declared file's breakpoints still fire.
+scanner and pre-review-gates.sh act on the distinction (#686): a project may
+declare files under `stdout_is_output`, in the [pre_review] table of its
+librarian.toml or in the deprecated `.claude/pre-review.yml`. That exempts the
+PRINT family only — a declared file's breakpoints still fire.
 
 Input:  argv[1] = file containing paths to scan (one per line)
 Output: TSV to stdout: file<TAB>line<TAB>category<TAB>evidence<TAB>certainty
 
 Exit codes:
   0 = success (zero or more findings)
-  1 = usage error (missing argument) or file list not found
+  1 = usage error (missing argument), file list not found, or a librarian.toml
+      that cannot be read. Nothing is scanned then
 """
 
 from __future__ import annotations
@@ -40,10 +42,12 @@ import atexit
 import os
 import re
 import shutil
+import stat
 import string
 import subprocess
 import sys
 import tempfile
+import tomllib
 from fnmatch import fnmatch
 
 CERTAINTY = "HIGH"
@@ -167,11 +171,11 @@ def _first_nonblank_after(lines: list[str], idx_1: int) -> str:
 
 # --- declared `stdout_is_output` support (#686) ------------------------------
 #
-# A project declares, in its own .claude/pre-review.yml, the files whose
-# print()/console.log IS the program's output rather than a debug leftover
-# (#680). This is the PRIMARY runtime — patterns.sh exec's this file whenever a
-# python3>=3.11 exists — so the behaviour has to live here, not only in the bash
-# fallback.
+# A project declares the files whose print()/console.log IS the program's output
+# rather than a debug leftover (#680), in librarian.toml (#1388) or in
+# .claude/pre-review.yml, which is deprecated. This is the PRIMARY runtime —
+# patterns.sh exec's this file whenever a python3>=3.11 exists — so the behaviour
+# has to live here, not only in the bash fallback.
 #
 # WHY SHELL OUT TO `git check-ignore` INSTEAD OF MATCHING IN PYTHON. The bash
 # copy delegates matching to git, and tests/validate-python-ports.sh pins the two
@@ -195,6 +199,52 @@ _STDOUT_PATTERN_REPO = ""
 # OSError: the scan continues with the exemption simply not applied, which is
 # the pre-#686 behaviour rather than a wrong answer.
 _GIT_TIMEOUT_S = 5
+
+
+NO_CHECKOUT_NOTICE = (
+    "patterns.py: git finds no checkout here, so librarian.toml is not read\n"
+)
+YAML_NOTICE = (
+    "patterns.py: .claude/pre-review.yml is deprecated; move its settings to the"
+    " [pre_review] table of librarian.toml\n"
+)
+
+
+class PolicyError(Exception):
+    """librarian.toml cannot be used, so the declared files are unknown."""
+
+
+def _read_toml_patterns(path: str) -> list[str] | None:
+    """`stdout_is_output` of the [pre_review] table, or None when it is not set.
+
+    The full loader is in the workflow plugin, which may not be installed. This
+    reads the one key that this scanner needs and checks nothing else, so a key
+    from a newer librarian does no harm. For this key it accepts what the loader
+    accepts, except that it does not refuse invisible characters.
+    """
+    if not os.path.lexists(path):
+        return None
+    try:
+        # A symlink to a device such as /dev/zero would never stop reading.
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise PolicyError("cannot read it: not a regular file")
+        with open(path, "rb") as fh:
+            table = tomllib.load(fh).get("pre_review", {})
+    except (OSError, ValueError, RecursionError) as exc:
+        raise PolicyError(f"cannot read it: {_strip_control(str(exc))}") from exc
+    if not isinstance(table, dict):
+        raise PolicyError("pre_review must be a table")
+    if "stdout_is_output" not in table:
+        return None
+    items = table["stdout_is_output"]
+    if not isinstance(items, list) or not all(
+        isinstance(item, str) and item and not re.search(r"[\x00-\x1f\x7f]", item)
+        for item in items
+    ):
+        raise PolicyError(
+            "pre_review.stdout_is_output must be an array of plain, non-empty strings"
+        )
+    return items
 
 
 def _read_yaml_list(key: str, path: str) -> list[str]:
@@ -270,7 +320,10 @@ def _cleanup_stdout_policy() -> None:
 
 
 def _load_stdout_policy() -> None:
-    """Read `stdout_is_output` into a throwaway git repo, once per process."""
+    """Read `stdout_is_output` into a throwaway git repo, once per process.
+
+    Raises PolicyError when librarian.toml cannot be used.
+    """
     global _STDOUT_POLICY_LOADED, _PROJECT_ROOT, _STDOUT_PATTERN_REPO
     if _STDOUT_POLICY_LOADED:
         return
@@ -293,15 +346,33 @@ def _load_stdout_policy() -> None:
             text=True,
             timeout=_GIT_TIMEOUT_S,
         )
-        _PROJECT_ROOT = out.stdout.strip() or os.getcwd()
+        checkout = out.stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
-        _PROJECT_ROOT = os.getcwd()
+        checkout = ""
+    _PROJECT_ROOT = checkout or os.getcwd()
 
     config = os.path.join(_PROJECT_ROOT, ".claude", "pre-review.yml")
-    if not os.path.isfile(config):
-        return
-
-    patterns = _read_yaml_list("stdout_is_output", config)
+    has_yaml = os.path.isfile(config)
+    if has_yaml:
+        sys.stderr.write(YAML_NOTICE)
+    toml = os.path.join(_PROJECT_ROOT, "librarian.toml")
+    # The loader refuses this name too: its settings would silently do nothing.
+    hidden = os.path.join(_PROJECT_ROOT, ".librarian.toml")
+    if checkout and os.path.lexists(hidden):
+        raise PolicyError(
+            f"{_strip_control(hidden)}: is not read; rename it to librarian.toml"
+        )
+    patterns = None
+    try:
+        if checkout:
+            patterns = _read_toml_patterns(toml)
+        elif os.path.lexists(toml) or os.path.lexists(hidden):
+            # As the loader: outside a repo there is no repo-level file.
+            sys.stderr.write(NO_CHECKOUT_NOTICE)
+    except PolicyError as exc:
+        raise PolicyError(f"{_strip_control(toml)}: {exc}") from exc
+    if patterns is None:
+        patterns = _read_yaml_list("stdout_is_output", config) if has_yaml else []
     # No declaration -> no repo -> the predicate is false for every file, and
     # this scanner behaves exactly as it did before #686.
     if not patterns:
@@ -653,6 +724,14 @@ def main(argv: list[str]) -> int:
         return 1
 
     if assert_file_list_shape(paths, file_list, os.path.basename(__file__)):
+        return 1
+
+    # Before the first row: an unusable policy must stop the scan, not end it early.
+    try:
+        if paths:
+            _load_stdout_policy()
+    except PolicyError as exc:
+        sys.stderr.write(f"Error: patterns.py: {exc}\n  Nothing was scanned.\n")
         return 1
 
     for path in paths:

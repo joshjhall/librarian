@@ -52,10 +52,11 @@ root="$(repo_root)" || {
 cd "$root"
 
 # The one check that is red by design on a narrowed CI run (#1329).
-gate=""
-if [ -f .claude/ci-tiering.yml ]; then
-    gate="$(yaml_scalar merge_gate_check .claude/ci-tiering.yml || true)"
-fi
+# --quiet: `watch` is read as a stream of events.
+quiet=()
+[ "${1:-}" != watch ] || quiet=(--quiet)
+tiering="$("${BASH:-bash}" "$SCRIPT_DIR/ci-tiering.sh" --checkout "$root" ${quiet[@]+"${quiet[@]}"})" || exit 3
+gate="$(yaml_scalar merge_gate_check /dev/stdin <<<"$tiering" || true)"
 
 for _name in $(compgen -e); do
     case "$_exported_before" in

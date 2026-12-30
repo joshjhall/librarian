@@ -43,18 +43,21 @@ The pre-scan automatically skips:
 - Test files for the `debug-statement` category (debug output in tests is
   expected)
 
-- Files a project declares under `stdout_is_output` in `.claude/pre-review.yml`
+- Files a project declares under `stdout_is_output` in its `librarian.toml`
   — for a CLI, `print()`/`console.log` **is** the program's output, not a debug
   leftover (#686):
 
-  ```yaml
-  stdout_is_output:
-    - src/cli.py
-    - bin/*.js
+  ```toml
+  schema_version = 1
+
+  [pre_review]
+  stdout_is_output = ["src/cli.py", "bin/*.js"]
   ```
 
   Values are gitignore-style patterns, matched relative to the repo root. The
   exemption covers the **print family only**: a declared file's `breakpoint()`,
   `debugger`, `binding.pry` and friends still fire, because none of those is
   ever a program's output. With no config, or none of this key, behaviour is
-  unchanged.
+  unchanged. `.claude/pre-review.yml` is deprecated, but is still read when
+  `librarian.toml` does not set the key. A `librarian.toml` that cannot be read,
+  or a file misnamed `.librarian.toml`, stops the scan with exit 1 (#1388).

@@ -212,9 +212,11 @@ behavior is noted inline per check; environment variables referenced here
    **Graceful degradation**: if `pre-review-gates.sh` is not found or fails
    to execute, skip this check with a note: "Pre-review gates skipped
    (scanner not available)." Never block shipping due to scanner errors.
+   An unusable `librarian.toml` is not a scanner error: the gate exits 1 and names
+   the file, so fix the file and run the gate again (#1388).
 
    **The security arm is the ONE exception, and it is deliberate (#708).** The
-   sentence above covers this gate being absent; it does NOT cover the security
+   degradation rule covers this gate being absent; it does NOT cover the security
    pre-scan inside it. `check-security/patterns.sh` ships with `review-audit`,
    which installs independently of `workflow`, so the gate resolves it at
    runtime — and when it cannot, it **exits non-zero**, prints an actionable

@@ -244,7 +244,7 @@ test_security_scanner_resolves_from_installed_layout() {
     root="$(fresh_dir)"
     command mkdir -p "$root/workflow/9.9.9/skills/ship-issue" \
         "$root/review-audit/8.8.8/skills/check-security"
-    command cp "$GATE" "${GATE%/*}/test-discovery.sh" \
+    command cp "$GATE" "${GATE%/*}/test-discovery.sh" "${GATE%/*}/pre-review-policy.sh" \
         "$root/workflow/9.9.9/skills/ship-issue/"
     command cp "${SECURITY_SCANNER_REAL%/*}/patterns.sh" \
         "${SECURITY_SCANNER_REAL%/*}/patterns.py" \
@@ -273,7 +273,7 @@ make_versioned_cache() {
     shift 2
     local v
     command mkdir -p "$root/workflow/$wf_ver/skills/ship-issue"
-    command cp "$GATE" "${GATE%/*}/test-discovery.sh" "$root/workflow/$wf_ver/skills/ship-issue/"
+    command cp "$GATE" "${GATE%/*}/test-discovery.sh" "${GATE%/*}/pre-review-policy.sh" "$root/workflow/$wf_ver/skills/ship-issue/"
     for v in "$@"; do
         command mkdir -p "$root/review-audit/$v/skills/check-security"
         command printf '%s\n' '#!/usr/bin/env bash' \
@@ -348,7 +348,7 @@ test_security_scanner_unresolvable_branch_names_the_search() {
     # A gate with NO resolvable sibling in any probe: copied to a bare directory
     # whose parents contain no review-audit tree at all, and SECURITY_SCANNER unset.
     command mkdir -p "$iso/lonely"
-    command cp "$GATE" "${GATE%/*}/test-discovery.sh" "$iso/lonely/"
+    command cp "$GATE" "${GATE%/*}/test-discovery.sh" "${GATE%/*}/pre-review-policy.sh" "$iso/lonely/"
     d="$(fresh_dir)"
     write_vulnerable_source "$d"
 

@@ -252,9 +252,19 @@ test_report_reads_pr_state_in_a_fixed_number_of_calls() {
     report_with_queue 120
     assert_contains "$OUT" "119 queued" "the long queue was read ($OUT)"
     assert_equals "$short" "$CALLS" "120 issues take as many calls as 2"
+    assert_not_contains "$OUT" "deprecated" "the report has no deprecation notice"
     command rm "$REPO/.claude/ci-tiering.yml"
+    command printf 'schema_version = 1\n[ci_tiering]\nmerge_gate_check = "Tier gate"\n' >"$REPO/librarian.toml"
+    report_with_queue 2
+    assert_contains "$OUT" "CI narrowed" "librarian.toml names the gate too (#1388)"
+    command rm "$REPO/librarian.toml"
     report_with_queue 2
     assert_contains "$OUT" "CI failing" "with no tiered CI a red check is a failure"
+    command mkdir "$REPO/.claude/ci-tiering.yml"
+    report_with_queue 2
+    assert_equals "3" "$RC" "settings that it cannot read are unknown ($OUT)"
+    assert_contains "$OUT" "cannot read .claude/ci-tiering.yml" "and are named"
+    command rmdir "$REPO/.claude/ci-tiering.yml"
 }
 
 # --- docs name no other writer -----------------------------------------------

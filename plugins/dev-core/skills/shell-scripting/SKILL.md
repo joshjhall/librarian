@@ -178,7 +178,7 @@ uses, verified on BSD), or better, follow the rule below and parse in bash.
 When the input is a simple format (a flat list of scalars, `key: value`), prefer
 **parsing it in bash** over reaching for `sed` at all: parameter expansion and
 `case` have no dialect, so the question cannot come back. `read_yaml_list` in
-`plugins/workflow/skills/ship-issue/pre-review-gates.sh` is the worked example.
+`plugins/workflow/skills/ship-issue/pre-review-policy.sh` is the worked example.
 
 **Runtime selection for code tools.** A pre-scan tool's primary implementation is
 Python **3.11+** (`patterns.py`); the same-dir `patterns.sh` is a thin selector

@@ -195,7 +195,7 @@ back before `init`.
   before it reads as an earlier slice. A `note:` names a passed issue that is
   open with no merged PR.
 - **CI** is `passing`, `pending`, `failing`, `none`, `conflict` (no CI will run),
-  `narrowed` (only the `merge_gate_check` of `.claude/ci-tiering.yml` is red, as it is
+  `narrowed` (only the `merge_gate_check` of the repo's CI-tiering settings is red, as it is
   by design after a narrowed run) or `unknown` (over 100 checks).
 - **Review cycle** comes from `review cycle N` commit headlines. `no review-cycle
   commit` means the PR has none, not that no review ran.

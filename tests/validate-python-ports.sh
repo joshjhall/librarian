@@ -1147,7 +1147,8 @@ for p in problems:
 if not problems:
     print("OK")
 PY
-    out="$(python3 "$WORKDIR/debug_family.py" "$HEALTH_PY" 2>&1)" || rc=$?
+    # From WORKDIR: scan_file reads the current repo's settings.
+    out="$(cd "$WORKDIR" && python3 "$WORKDIR/debug_family.py" "$HEALTH_PY" 2>&1)" || rc=$?
     assert_equals "0" "$rc" "the direct debug-family probe ran without error"
     assert_equals "OK" "$out" \
         "patterns.py debug split: each family fires only on its own input, and scan_file emits print-then-debugger (#687)"

@@ -50,8 +50,10 @@ fi
 # The one check that is red by design on a narrowed CI run (#1329); `report`
 # must not call such a PR failing.
 TRACKS_MERGE_GATE=""
-if [ -n "$root" ] && [ -f "$root/.claude/ci-tiering.yml" ]; then
-    TRACKS_MERGE_GATE="$(yaml_scalar merge_gate_check "$root/.claude/ci-tiering.yml" || true)"
+if [ -n "$root" ]; then
+    # --quiet: the hourly report shows stderr.
+    tiering="$("${BASH:-bash}" "$TRACKS_DIR/ci-tiering.sh" --checkout "$root" --quiet)" || exit 3
+    TRACKS_MERGE_GATE="$(yaml_scalar merge_gate_check /dev/stdin <<<"$tiering" || true)"
 fi
 
 export GOLEM_BRANCH_PREFIX TRACKS_MERGE_GATE

@@ -17,10 +17,11 @@
 #              file must be a pass on --head. One must be ci-wait.sh's (exit 3
 #              without it), because only it reports an unverified required check.
 #              A tiered repo also needs ci-full-run.sh's (#1618): tiered means
-#              .claude/ci-tiering.yml is in this checkout, in --head, or on the
-#              base as last fetched (--base, else --rebased, else origin/HEAD,
-#              origin/main and origin/master). A --head or named base git cannot
-#              read is exit 3 unless tiering was found elsewhere. The background
+#              CI-tiering settings (ci-tiering.sh) are in this checkout, in
+#              --head, or on the base as last fetched (--base, else --rebased, else
+#              origin/HEAD, origin/main and origin/master). A --head or named base
+#              git cannot read, or a settings file it cannot use, is exit 3 unless
+#              tiering was found elsewhere. The background
 #              task's own output file works: only line-anchored `result=` and
 #              `head=` are read, so stderr mixed into it is harmless.
 #   --result   the review cycle's result JSON, {dir}/attempt<n>.json. The commit
@@ -48,9 +49,9 @@
 #   head, review_head
 #   ci_head  the head CI judged; with several --ci-out, the first that is not --head
 #   review   exact | rebased | none — how the review covers --head
-#   tiering  none | <ref> | checkout — where .claude/ci-tiering.yml was found,
-#            the base before --head before the checkout. Take the
-#            file's values from the base only
+#   tiering  none | <ref> | checkout — where CI-tiering settings were found,
+#            the base before --head before the checkout. Take their values
+#            from the base only
 #
 # Exit codes:
 #   0  ready     -> merge with --match-head-commit <head>
@@ -61,6 +62,7 @@
 # Runtime: bash-3.2 clean, needs jq and git, run from inside the repo's checkout.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--base REF] [--rebased BASE]"
 
 die_usage() {
@@ -181,27 +183,44 @@ command -v jq >/dev/null 2>&1 || die_evidence "jq is required to read the review
 # too (#1618). A root git cannot name is unknown tiering, never "untiered".
 root="$(command git rev-parse --show-toplevel)" && [ -n "$root" ] ||
     die_evidence "not inside a git checkout — cannot tell whether this repo tiers its CI"
-# Any one source that has the file is enough: a checkout cut before tiering was
-# switched on, or a head that deletes the file, must not read as untiered.
-# origin/HEAD is often unset, hence the names beside it. ls-tree, because it
-# tells a tree without the file (empty) from a ref it cannot read (non-zero).
+# Any one source that has the settings is enough: a checkout cut before tiering was
+# switched on, or a head that deletes them, must not read as untiered.
+# origin/HEAD is often unset, hence the names beside it. ci-tiering.sh tells a tree
+# without settings (no output) from a ref it cannot read (exit 3) and from a file it
+# cannot use (exit 4). The last is never a guess gone wrong, so it always counts.
 # Bases first: the head, and a golem's checkout of it, are the PR author's. They
-# can only make the repo tiered. The file's VALUES are taken from the base alone.
+# can only make the repo tiered. The VALUES are taken from the base alone.
 tiering=none
 bases=(origin/HEAD origin/main origin/master)
 named_base="${base:-$rebased}"
 [ -z "$named_base" ] || bases=("$named_base")
 base_seen=false
 unread=""
+unusable=""
+tiering_of() { "${BASH:-bash}" "$SCRIPT_DIR/ci-tiering.sh" "$@" --quiet; }
 for ref in "${bases[@]}" "$head"; do
-    if entry="$(command git ls-tree --full-tree "$(full_ref "$ref")" .claude/ci-tiering.yml 2>/dev/null)"; then
+    rc=0
+    entry="$(tiering_of --ref "$ref" 2>/dev/null)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
         [ -z "$entry" ] || [ "$tiering" != none ] || tiering="$ref"
         [ "$ref" = "$head" ] || base_seen=true
+    elif [ "$rc" -ne 3 ]; then
+        [ "$ref" = "$head" ] || base_seen=true
+        unusable="${unusable:-$ref}"
     elif [ "$ref" = "$head" ] || [ -n "$named_base" ]; then
         unread="${unread:+$unread, }$ref"
     fi
 done
-[ "$tiering" != none ] || [ ! -e "$root/.claude/ci-tiering.yml" ] || tiering=checkout
+if [ "$tiering" = none ]; then
+    entry="$(tiering_of --checkout "$root")" ||
+        die_evidence "cannot use this checkout's CI-tiering settings, so cannot tell whether the repo tiers its CI"
+    [ -z "$entry" ] || tiering=checkout
+fi
+if [ "$tiering" = none ] && [ -n "$unusable" ]; then
+    # Again, to show what is wrong with it.
+    tiering_of --ref "$unusable" >/dev/null || true
+    die_evidence "cannot use the CI-tiering settings at $unusable, so cannot tell whether the repo tiers its CI"
+fi
 if [ "$tiering" = none ]; then
     # A commit the caller named must be readable. The default bases are guesses,
     # and an untiered clone may have none, so for those it is only said on stderr.

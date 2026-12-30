@@ -30,6 +30,7 @@ const TARGETS = [
   },
   {
     path: "plugins/workflow/README.md",
+    keys: (all) => all.filter((k) => k.env !== "-"),
     header: ["Variable", "`librarian.toml` key", "Default", "Meaning"],
     row: (k) => [code(k.env), code(k.name), code(k.default), k.description],
   },
@@ -54,7 +55,8 @@ export function parseRegistry(text) {
 
 export function renderTable(target, keys) {
   const line = (cells) => `| ${cells.join(" | ")} |`;
-  return [line(target.header), line(target.header.map(() => "---")), ...keys.map((k) => line(target.row(k)))]
+  const shown = target.keys ? target.keys(keys) : keys;
+  return [line(target.header), line(target.header.map(() => "---")), ...shown.map((k) => line(target.row(k)))]
     .join("\n");
 }
 

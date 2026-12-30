@@ -86,6 +86,7 @@ run_fragment_test test_gh_hint_block_does_not_become_the_head "gh: a gh 2.106 hi
 run_fragment_test test_a_head_with_no_sha_is_exit_3_never_head_moved "gh: a head answer with no SHA line is exit 3, never head-moved"
 run_fragment_test test_usage_errors_exit_2 "usage: malformed invocations exit 2"
 run_fragment_test test_workflow_is_read_from_the_base_only "workflow: --base reads the name from the base, never from the PR's own copy"
+run_fragment_test test_workflow_from_librarian_toml "workflow: the base's librarian.toml names it too (#1388)"
 run_fragment_test test_a_bad_configured_workflow_is_refused "workflow: an unusable configured name is refused before any gh call"
 run_fragment_test test_a_base_without_config_is_refused "workflow: a base without the config is exit 3, whether or not ci.yml exists"
 run_fragment_test test_conflicting_pr_is_exit_5 "conflict: a PR conflicting with its base is exit 5, with or without a run (#1642)"
