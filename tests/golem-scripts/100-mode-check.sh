@@ -351,7 +351,9 @@ _set_phase() {
 }
 
 # The parent branch's commits are not the golem's (#1831). Checked with and
-# without a state file: without one, only the recorded fork commit protects it.
+# without a state file: without one, only the fork record protects it. The parent
+# ref and the fork commit both do so here; the commit-base and deleted-parent cases
+# below pin the fork commit alone.
 test_mode_stacked_planning_golem_is_not_corrected() {
     local sb
     new_sandbox sb
@@ -559,6 +561,49 @@ test_mode_own_branch_as_base_is_unclear() {
         assert_exit 1 "$RUN_RC" "GOLEM_BASE_REF=$MODE_BASE is unresolved"
         assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "GOLEM_BASE_REF=$MODE_BASE is reported"
         assert_true "[ ! -e '$sb/send-keys.log' ]" "GOLEM_BASE_REF=$MODE_BASE sends no keystroke"
+    done
+}
+
+# The parent line holds a full ref name or a blank. HEAD, or the golem's own branch,
+# would hide every commit the golem made.
+test_mode_bad_parent_line_is_unclear() {
+    local sb gd parent
+    for parent in HEAD main refs/heads/feature/issue-7; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
+        command printf '%s\n%s\n' "$(_stacked_git "$sb" rev-parse HEAD)" "$parent" >"$gd/golem-base"
+        _stacked_git "$sb" commit -q --allow-empty -m own
+        run_mode_check "$sb" --once --fix
+        assert_exit 1 "$RUN_RC" "parent line '$parent' is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "parent line '$parent' is reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "parent line '$parent' sends no keystroke"
+    done
+}
+
+# A worktree git cannot read is reported: it must not pass for a planning golem, nor
+# be answered for by the main checkout around it.
+test_mode_unreadable_worktree_is_unclear() {
+    local sb gd which
+    for which in no-git broken-git corrupt-head missing-detached missing-object; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        _stacked_git "$sb" commit -q --allow-empty -m own
+        gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
+        case "$which" in
+            no-git) command rm -f "$sb/.worktrees/issue-7/.git" ;;
+            broken-git) command echo "gitdir: $sb/nowhere" >"$sb/.worktrees/issue-7/.git" ;;
+            corrupt-head) command echo garbage >"$gd/HEAD" ;;
+            missing-detached) command echo 0123456789012345678901234567890123456789 >"$gd/HEAD" ;;
+            missing-object)
+                command echo 0123456789012345678901234567890123456789 \
+                    >"$sb/.git/refs/heads/feature/issue-7"
+                ;;
+        esac
+        run_mode_check "$sb" --once --fix
+        assert_exit 1 "$RUN_RC" "$which: an unreadable worktree is unresolved"
+        assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "$which: an unreadable worktree is reported"
+        assert_true "[ ! -e '$sb/send-keys.log' ]" "$which: no keystroke is sent"
     done
 }
 

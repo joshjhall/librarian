@@ -209,9 +209,9 @@ golem_state_phase() {
 }
 
 # golem_commit_count <issue-n> — the golem's own commits; empty when there is
-# nothing to count (no worktree, no git, unborn HEAD), `unusable` when the fork
-# record exists but cannot be used, or GOLEM_BASE_REF does not resolve or names the
-# golem's own branch (excluding that would hide every commit).
+# nothing to count (no worktree, unborn branch), `unusable` when git cannot read the
+# worktree, the fork record exists but cannot be used, or GOLEM_BASE_REF does not
+# resolve or names the golem's own branch (excluding that would hide every commit).
 #
 # worktree-new.sh writes `golem-base` in the worktree's git dir: the fork commit,
 # then the full name of the ref it forked from (blank if there was none). The
@@ -224,8 +224,20 @@ golem_commit_count() {
     _gcc_n="$1"
     _gcc_wt="$root/$GOLEM_WORKTREE_DIR/issue-$_gcc_n"
     [ -d "$_gcc_wt" ] || return 0
-    _gcc_gd="$(git -C "$_gcc_wt" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
-    git -C "$_gcc_wt" rev-parse --verify --quiet "HEAD^{commit}" >/dev/null 2>&1 || return 0
+    # Without its own .git, git would answer for the main checkout instead.
+    if [ ! -e "$_gcc_wt/.git" ] ||
+        ! _gcc_gd="$(git -C "$_gcc_wt" rev-parse --absolute-git-dir 2>/dev/null)"; then
+        command echo unusable
+        return 0
+    fi
+    if ! git -C "$_gcc_wt" rev-parse --verify --quiet "HEAD^{commit}" >/dev/null 2>&1; then
+        # A branch with no commit yet has nothing to count; any other HEAD is broken.
+        if ! _gcc_ref="$(git -C "$_gcc_wt" symbolic-ref -q HEAD 2>/dev/null)" ||
+            git -C "$_gcc_wt" rev-parse --verify --quiet "$_gcc_ref" >/dev/null 2>&1; then
+            command echo unusable
+        fi
+        return 0
+    fi
     if ! git -C "$_gcc_wt" rev-parse --verify --quiet "$GOLEM_BASE_REF^{commit}" >/dev/null 2>&1; then
         command echo unusable
         return 0
@@ -254,6 +266,16 @@ golem_commit_count() {
             return 0
             ;;
     esac
+    # worktree-new.sh writes a full ref name or a blank, and never this branch.
+    case "$_gcc_parent" in
+        "$_gcc_own") _gcc_base="" ;;
+        '' | refs/*) ;;
+        *) _gcc_base="" ;;
+    esac
+    [ -n "$_gcc_base" ] || {
+        command echo unusable
+        return 0
+    }
     set -- HEAD "^$_gcc_base"
     for _gcc_ref in "$_gcc_parent" "$GOLEM_BASE_REF"; do
         [ -n "$_gcc_ref" ] || continue
@@ -283,7 +305,7 @@ golem_past_planning() {
     case "$_gpp_commits:$_gpp_phase" in
         unusable:select | unusable:plan) return 1 ;;
         unusable:*)
-            _gpp_why="its commits cannot be counted: its fork record (golem-base) is unusable, or GOLEM_BASE_REF does not resolve or names its own branch"
+            _gpp_why="its commits cannot be counted: git cannot read its worktree, its fork record (golem-base) is unusable, or GOLEM_BASE_REF does not resolve or names its own branch"
             return 2
             ;;
         :* | 0:*) return 1 ;;
