@@ -448,6 +448,22 @@ test_diff_ignores_user_config() {
     assert_contains "$out" "SEL:30-c.sh 40-d.sh|" "forced colour, an external diff tool and wider context change nothing"
 }
 
+# The cases above use a synthetic entry point. If the real one's lines drift from
+# the forms the parser reads, every push runs every fragment and nothing says so.
+test_parser_reads_the_real_entry_point() {
+    local real="$SCRIPT_DIR/validate-golem-scripts.sh" added names want rc=0
+    added="$(command awk '/^[[:space:]]*run_fragment_test / || /^[[:space:]]+[^[:space:]]+\.sh( \\)?$/ { print "+" $0 }' "$real")"
+    want="$(command awk 'END { print NR }' <<<"$added")"
+    names="$(command printf '@@\n%s\n' "$added" | (
+        # shellcheck source=tests/lib/fragment-select.sh
+        . "$SELECT_LIB"
+        _frag_registration_names
+    ))" || rc=$?
+    assert_equals "0" "$rc" "every registration and list entry in the real entry point is a form the parser reads"
+    assert_equals "$want" "$(command awk 'END { print NR }' <<<"$names")" "and each yields a name"
+    assert_true "[ '$want' -gt 100 ]" "the real entry point was read (non-vacuity): $want lines"
+}
+
 # --- The dispatch filter in fragments.sh -------------------------------------
 
 test_run_fragment_test_filters_and_notes_once() {
@@ -593,6 +609,7 @@ run_test test_any_other_entry_edit_forces_all "fail-toward-all: any other entry-
 run_test test_unowned_registration_forces_all "fail-toward-all: a registration no declared fragment owns (#1875)"
 run_test test_no_base_or_diff_forces_all "fail-toward-all: no base commit, or an unreadable diff (#1875)"
 run_test test_diff_ignores_user_config "entry point: the user's git config does not change the verdict (#1875)"
+run_test test_parser_reads_the_real_entry_point "entry point: the parser reads every line form of the real one (#1875)"
 run_test test_run_fragment_test_filters_and_notes_once "dispatch: run_fragment_test skips unselected fragments, notes each once"
 run_test test_run_fragment_test_unfiltered_by_default "dispatch: no selection dispatches everything"
 run_test test_testless_fragment_fails_by_name "source_fragments: a fragment with no test fails by name under set -euo pipefail (#1776)"
