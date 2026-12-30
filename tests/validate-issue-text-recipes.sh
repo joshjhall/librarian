@@ -103,6 +103,14 @@ data_fence_commands() {
     ' "$1"
 }
 
+# unread_fences <file>: the fence lines that no scan here reads, such as `~~~` or a
+# longer or differently tagged fence. awk, because an empty ERE alternative is an
+# error in BSD grep, and an error here would read as "none".
+unread_fences() {
+    fence_markers "$1" | command tr ' ' '\n' |
+        command awk '$0 != "" && $0 !~ /^```(bash|json|markdown|text)?$/ { print }'
+}
+
 has_fixed() {
     if command grep -F -- "$2" "$1" >/dev/null 2>&1; then echo yes; else echo no; fi
 }
@@ -115,8 +123,7 @@ test_live_files_take_no_inline_text() {
         assert_equals "" "$(inline_text "$path")" "$f passes no title or body as an argument"
         assert_equals "" "$(unknown_placeholders "$path")" \
             "$f commands take only paths, numbers and label names"
-        assert_equals "" "$(fence_markers "$path" | command tr ' ' '\n' |
-            command grep -vxE '```(bash|json|markdown|text)?|')" \
+        assert_equals "" "$(unread_fences "$path")" \
             "$f uses only the fences the scan reads"
         assert_equals "" "$(bare_commands "$path")" \
             "$f has no gh/glab command outside a fence or code span"
@@ -216,11 +223,22 @@ test_data_fence_scan_fires() {
     assert_equals "" "$(data_fence_commands "$f")" "the sample error and command fences pass"
 }
 
+test_unread_fence_scan_fires() {
+    local f="$WORKDIR/fence.md" fence
+    for fence in '~~~' '````' '```sh'; do
+        command printf '%s\n' '```bash' 'x' '```' "$fence" 'x' >"$f"
+        assert_equals "$fence" "$(unread_fences "$f")" "reports a $fence fence"
+    done
+    command printf '%s\n' '```bash' '```' '   ```json' '```' '```markdown' '```' '```text' '```' >"$f"
+    assert_equals "" "$(unread_fences "$f")" "the fences the scans read pass"
+}
+
 run_test test_live_files_take_no_inline_text "the four files take no inline title or body"
 run_test test_live_files_post_from_files "the four files create and edit issues from files"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
 run_test test_inline_text_scan_fires "the inline-text scan fires on each old spelling"
 run_test test_placeholder_scan_fires "the placeholder scan fires on issue text"
 run_test test_data_fence_scan_fires "the data-fence scan fires on a hidden command"
+run_test test_unread_fence_scan_fires "the fence check fires on a fence no scan reads"
 
 generate_report
