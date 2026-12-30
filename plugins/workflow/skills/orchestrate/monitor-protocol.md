@@ -358,7 +358,9 @@ each one — so neither the feed nor the pane-overlay matchers ever fire, while
 the run silently degrades from its dispatched level to L1 (#659). It emits on
 drift and on each correction; a **recurring** correction for the same golem is
 itself the signal that the root cause is still live, so surface it rather than
-filing it as noise. Because it is phase-gated (drift only when plan mode
+filing it as noise. An `UNCLEAR` line means the evidence conflicts or cannot be
+read, and it is never auto-corrected: attach with `golem-attach.sh {N}` and check
+whether the golem is still planning. Because it is phase-gated (drift only when plan mode
 coexists with evidence of post-planning work), a golem legitimately designing in
 plan mode produces no line and is never corrected — a correction there would
 skip the very gate its level exists to enforce.
