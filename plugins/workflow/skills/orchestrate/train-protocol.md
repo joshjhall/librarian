@@ -178,9 +178,10 @@ of it. Leave them open, and report each with the reason.
 
    If `${CLAUDE_PLUGIN_ROOT}/scripts/ci-tiering.sh --ref origin/{base}` prints
    settings (`git fetch origin` first), add `--ignore-check` with the value of its
-   first `merge_gate_check:` line here. A copy only in the PR never earns that
-   (#1618). If they are there, in `{head}` or in this checkout,
-   then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run first*) and
+   first `merge_gate_check:` line here, without the quotes around it. A non-zero
+   exit is unknown, not untiered: drop the PR with its message.
+   A copy only in the PR never earns that flag (#1618). If they are there, in `{head}`
+   or in this checkout, then run `ci-full-run.sh` (`ship-issue/merge-step.md` § *Full run first*) and
    pass its output as a second `--ci-out`.
 
    **Only a pass or a failed check goes on to the next step.** On anything else,

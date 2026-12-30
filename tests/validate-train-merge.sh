@@ -369,6 +369,7 @@ test_train_checks_before_its_only_merge() {
     local flat
     flat="$(command tr -s ' \n' ' ' <"$TRAIN")"
     assert_contains "$flat" 'means CI is still running, which is not a failure: hold the PR' "slow CI does not drop a PR"
+    assert_contains "$flat" 'A non-zero exit is unknown, not untiered: drop the PR' "unreadable tiering settings are not a repo without them"
     assert_contains "$flat" "read the PR's head again first, and start over if it moved" "a moved head is not a CI failure"
     assert_contains "$flat" 'asks the human whether to extend' "the L1-L2 CI checkpoint stays with the human"
     assert_contains "$flat" 'Drop a PR that is still `behind` after the `max_attempts=` rebases' "the rebase loop is bounded"

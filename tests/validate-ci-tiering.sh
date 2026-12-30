@@ -186,6 +186,9 @@ test_a_gate_name_cannot_carry_a_command() {
         both check_unusable
     done
     fresh
+    yaml 'merge_gate_check: Gate \033[2J\n'
+    both check_unusable
+    fresh
     # shellcheck disable=SC2016
     yaml 'merge_gate_check: "Gate (1) & more"  # not `this`\nauto_retry_job: a $x\n'
     run 1 --checkout "$R"
