@@ -9,7 +9,8 @@
 # many sweeps. The stub `sleep` prints `[sweep N]`, runs <hook-script> with N (the
 # sweep about to start) so a case can change the world between sweeps, and ends the
 # watch after the last one. Calls from inside a sweep (verify_send's repaint wait)
-# pass 1, so the watch interval is 9. Sets RUN_OUT to stdout.
+# pass 1, so the watch interval is 9. A caller may set WATCH_ME, the orchestrator
+# running the watch (default: none, a human). Sets RUN_OUT to stdout.
 _watch_sweeps() {
     local sb="$1" hook="$2" sweeps="$3"
     shift 3
@@ -29,8 +30,8 @@ EOF
     command rm -f "$sb/sweep"
     # bounded_run is the backstop: the stub sleep ends the watch.
     RUN_OUT="$(cd "$sb" && . "$REPO_ROOT/bin/bounded-run.sh" &&
-        bounded_run 60 /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
-            HOME="$sb" PATH="$sb/bin:$PATH" \
+        bounded_run 60 /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV -uCLAUDE_CODE_SESSION_ID \
+            GOLEM_ORCHESTRATOR="${WATCH_ME:-}" HOME="$sb" PATH="$sb/bin:$PATH" \
             GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
             GOLEM_BASE_REF=main GOLEM_MODE_FIX_ATTEMPTS=1 \
             "$REAL_BASH" "$MODE_CHECK" --watch --interval 9 "$@" 2>/dev/null || true)"
@@ -64,6 +65,19 @@ test_mode_watch_prints_a_standing_finding_once() {
     _watch_golem "$sb" 1
     _watch_sweeps "$sb" "$sb/hook" 3
     assert_equals 1 "$(_count_lines 'golem-7 — DRIFT')" "a standing DRIFT prints once in three sweeps"
+}
+
+# The other standing findings: a golem this watch may not correct, and a blank pane.
+test_mode_watch_prints_other_standing_findings_once() {
+    local sb WATCH_ME=orch-A
+    new_sandbox sb
+    _watch_golem "$sb" 1
+    _watch_sweeps "$sb" "$sb/hook" 3 --fix
+    assert_equals 1 "$(_count_lines 'NOT corrected: owner is unknown')" "drift on a golem that is not mine prints once"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "and nothing is sent to it"
+    command : >"$sb/pane.txt"
+    _watch_sweeps "$sb" "$sb/hook" 3
+    assert_equals 1 "$(_count_lines 'golem-7 — pane unreadable')" "a blank pane prints once"
 }
 
 # A new reason, or a new state, is news.
