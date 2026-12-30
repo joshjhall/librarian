@@ -99,8 +99,11 @@ fx_select() {
             # shellcheck source=/dev/null
             . "$FX_STUB"
         fi
+        # shellcheck source=tests/lib/fragments.sh
+        . "$FRAGMENTS_LIB" # fragment_of, over the owners table below
         _FRAG_DIR="$FX_FRAGS"
         _FRAG_DECLARED="$FX_DECLARED"
+        _FRAG_OWNERS="${FX_OWNERS:-}"
         out="$(
             PREPUSH_CHANGED_FILES="$list" select_fragments "$FX" "$FX_ENTRY" "$FX_SCRIPTS" "$FX_LIB" 2>&1
             command printf '\n#SEL#%s' "$_FRAG_SELECTED"
@@ -313,6 +316,123 @@ test_unset_or_unreadable_list() {
     assert_contains "$out" "SEL:|" "unreadable: nothing is filtered"
 }
 
+# --- An entry-point edit that only registers tests (#1875) --------------------
+# A committed copy of an entry point, edited in the working tree by each case.
+
+REG_ENTRY="$FX/tests/validate-reg.sh"
+GIT_SCRUB=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
+    GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
+unset "${GIT_SCRUB[@]}" PREPUSH_CHANGED_BASE
+
+reg_reset() {
+    # shellcheck disable=SC2016  # fixture text, never expanded here
+    command printf '%s\n' \
+        'ALPHA="$SCRIPTS/alpha.sh"' \
+        'source_fragments "$SCRIPT_DIR/x-frags" \' \
+        '    10-a.sh \' \
+        '    20-b.sh \' \
+        '    40-d.sh' \
+        '' \
+        'run_fragment_test test_a "a"' \
+        'run_fragment_test test_b "b"' \
+        '' \
+        'generate_report' >"$REG_ENTRY"
+}
+reg_reset
+git init -q "$FX" 2>/dev/null
+git -C "$FX" add -A
+git -C "$FX" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm base
+REG_BASE="$(git -C "$FX" rev-parse HEAD)"
+
+# reg_edit <awk program> — rewrite the entry point from its committed text.
+reg_edit() {
+    reg_reset
+    # A broken program would empty the file, which reads as "any other edit".
+    command awk "$1" "$REG_ENTRY" >"$REG_ENTRY.new" && [ -s "$REG_ENTRY.new" ] ||
+        assert_true false "reg_edit: the awk program failed: $1"
+    command mv "$REG_ENTRY.new" "$REG_ENTRY"
+}
+
+# reg_select [<other changed path>...] — select with the edited entry point in the
+# list, diffed from REG_FROM (default: the committed base).
+reg_select() {
+    PREPUSH_CHANGED_BASE="${REG_FROM-$REG_BASE}" FX_ENTRY="$REG_ENTRY" FX_OWNERS="test_a	10-a.sh
+test_b	20-b.sh
+test_c	30-c.sh
+test_d	40-d.sh
+" fx_select tests/validate-reg.sh "$@"
+}
+
+test_added_registration_selects_its_owner() {
+    local out
+    reg_edit '{ print } /test_b /{ print "run_fragment_test test_d \"d: \\$X (#1)\"" }'
+    out="$(reg_select)"
+    assert_contains "$out" "SEL:40-d.sh|" "a new registration selects the fragment defining the test, only"
+    out="$(reg_select plugins/p/scripts/alpha.sh)"
+    assert_contains "$out" "SEL:10-a.sh 40-d.sh|" "plus what the other changed paths select"
+}
+
+test_added_list_entry_selects_that_fragment() {
+    local out
+    reg_edit '{ print } /20-b/{ print "    30-c.sh \\" } /test_b /{ print "run_fragment_test test_c \"c\"" }'
+    out="$(reg_select tests/x-frags/30-c.sh)"
+    assert_contains "$out" "SEL:30-c.sh|" "an entry added mid-list, with its registration"
+    reg_edit '/40-d/{ print $0 " \\"; print "    50-e.sh"; next } { print }'
+    out="$(reg_select)"
+    assert_contains "$out" "SEL:50-e.sh|" "an entry added at the end, where the old last line gains a backslash"
+}
+
+# reg_all <label> <awk program>
+reg_all() {
+    reg_edit "$2"
+    assert_all "$(reg_select)" "the edit does more than register tests" "$1"
+}
+
+test_any_other_entry_edit_forces_all() {
+    local add='/test_b /{ print "run_fragment_test test_d \"d\"" }'
+    reg_all "a removed registration" '!/test_b /'
+    reg_all "a removed registration beside an added one" "!/test_b /; $add"
+    reg_all "a moved registration" '/test_a /{ held = $0; next } { print } /test_b /{ print held }'
+    reg_all "a reworded description" '{ sub(/"b"/, "\"bb\""); print }'
+    reg_all "a removed list entry" '!/20-b/'
+    reg_all "a replaced last list entry" "/40-d/{ print \"    50-e.sh\"; next } { print } $add"
+    reg_all "a moved last list entry" '/10-a/{ print "    40-d.sh \\" } /40-d/{ next } /20-b/{ print "    20-b.sh"; next } { print }'
+    reg_all "a comment" "{ print } $add /generate_report/{ print \"# note\" }"
+    reg_all "code beside a registration" "{ print } $add /source_/{ x = 1 } /generate_report/{ print \"export X=1\" }"
+    reg_all "a command after the description" '{ print } /test_b /{ print "run_fragment_test test_d \"d\"; X=1" }'
+    reg_all "a command inside the description" '{ print } /test_b /{ print "run_fragment_test test_d \"$(x)\"" }'
+    reg_all "an indented registration" '{ print } /test_b /{ print "    run_fragment_test test_d \"d\"" }'
+    reg_all "no edit at all" '{ print }'
+}
+
+test_unowned_registration_forces_all() {
+    reg_edit '{ print } /test_b /{ print "run_fragment_test test_zz \"z\"" }'
+    assert_all "$(reg_select)" "test_zz belongs to no declared fragment" "a test no fragment defines"
+    reg_edit '{ print } /20-b/{ print "    99-new.sh \\" }'
+    assert_all "$(reg_select)" "99-new.sh belongs to no declared fragment" "an entry outside the declared list"
+}
+
+test_no_base_or_diff_forces_all() {
+    reg_edit '{ print } /test_b /{ print "run_fragment_test test_d \"d\"" }'
+    assert_contains "$(reg_select)" "SEL:40-d.sh|" "control: this edit narrows when the base is there"
+    assert_all "$(REG_FROM="" reg_select)" "no base commit" "no base"
+    assert_all "$(REG_FROM="--output=x" reg_select)" "no base commit" "a base that is not a SHA"
+    assert_all "$(REG_FROM=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef reg_select)" \
+        "is unreadable" "a base this checkout does not have"
+}
+
+# The user's git config must not change the format the parser reads.
+test_diff_ignores_user_config() {
+    local out
+    reg_edit '{ print } /test_b /{ print "run_fragment_test test_d \"d\"" }'
+    git -C "$FX" config color.ui always
+    git -C "$FX" config diff.external false
+    out="$(reg_select)"
+    git -C "$FX" config --unset color.ui
+    git -C "$FX" config --unset diff.external
+    assert_contains "$out" "SEL:40-d.sh|" "forced colour and an external diff tool change nothing"
+}
+
 # --- The dispatch filter in fragments.sh -------------------------------------
 
 test_run_fragment_test_filters_and_notes_once() {
@@ -452,6 +572,12 @@ run_test test_unreadable_file_is_not_no_match "fail-toward-all: an unreadable fi
 run_test test_matcher_error_reaches_select_fragments "fail-toward-all: a matcher error inside select_fragments selects ALL"
 run_test test_never_runs_zero "fail-toward-all: an empty selection never runs zero"
 run_test test_unset_or_unreadable_list "inactive unless PREPUSH_CHANGED_FILES is set and readable"
+run_test test_added_registration_selects_its_owner "entry point: an added registration selects its fragment (#1875)"
+run_test test_added_list_entry_selects_that_fragment "entry point: an added fragment-list entry selects that fragment (#1875)"
+run_test test_any_other_entry_edit_forces_all "fail-toward-all: any other entry-point edit (#1875)"
+run_test test_unowned_registration_forces_all "fail-toward-all: a registration no declared fragment owns (#1875)"
+run_test test_no_base_or_diff_forces_all "fail-toward-all: no base commit, or an unreadable diff (#1875)"
+run_test test_diff_ignores_user_config "entry point: the user's git config does not change the verdict (#1875)"
 run_test test_run_fragment_test_filters_and_notes_once "dispatch: run_fragment_test skips unselected fragments, notes each once"
 run_test test_run_fragment_test_unfiltered_by_default "dispatch: no selection dispatches everything"
 run_test test_testless_fragment_fails_by_name "source_fragments: a fragment with no test fails by name under set -euo pipefail (#1776)"

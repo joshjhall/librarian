@@ -518,7 +518,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 corpus="$REPO_ROOT/tests/lint-stub.sh"
 scan="$(narrow_scope_scripts "$REPO_ROOT" "$corpus")"
 narrow_scope_note "$corpus" "$scan"
-echo "STUB-LINT-RAN"
+echo "STUB-LINT-RAN base=${PREPUSH_CHANGED_BASE:-none}"
 STUB_EOF
 }
 
@@ -538,8 +538,14 @@ test_ambient_scope_cannot_narrow_a_full_run() {
     command printf 'tests/lint-stub.sh\n' >"$list"
 
     rc=0
-    out="$(PREPUSH_CHANGED_FILES="$list" "$REAL_BASH" "$real/tests/run-all.sh" --shard 10 2>&1)" || rc=$?
+    out="$(PREPUSH_CHANGED_FILES="$list" PREPUSH_CHANGED_BASE=abc123 \
+        "$REAL_BASH" "$real/tests/run-all.sh" --shard 10 2>&1)" || rc=$?
     assert_equals "0" "$rc" "the fixture full run passes"
+    assert_contains "$out" "base=none" "an inherited PREPUSH_CHANGED_BASE does not reach a full run's stages (#1875)"
+    assert_contains "$("$REAL_BASH" "$real/tests/run-all.sh" --shard 10 --changed-base abc123 2>&1)" "base=none" \
+        "nor does --changed-base on a run that does not narrow"
+    assert_contains "$("$REAL_BASH" "$real/tests/run-all.sh" --shard 10 --changed-files "$list" --changed-base abc123 2>&1)" \
+        "base=abc123" "a narrowed run exports it"
     assert_contains "$out" "STUB-LINT-RAN" "the stub lint ran (non-vacuity)"
     assert_not_contains "$out" "NARROWED: scoped to" \
         "an inherited PREPUSH_CHANGED_FILES does not scope a full run's lint"

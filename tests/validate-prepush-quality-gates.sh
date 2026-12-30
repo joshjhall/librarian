@@ -62,6 +62,7 @@ source_fragments "$SCRIPT_DIR/prepush-quality-gates" \
 
 run_fragment_test test_existing_branch_diffs_remote_to_local "existing branch: the list is remote..local"
 run_fragment_test test_new_branch_diffs_from_the_merge_base "new branch: the list is merge-base..local"
+run_fragment_test test_range_base_reaches_the_runner "the range base reaches the runner, unless refs disagree on it (#1875)"
 run_fragment_test test_pure_delete_runs_nothing "pure delete: nothing runs (#1054)"
 run_fragment_test test_empty_stdin_runs_full "empty stdin: full suite"
 run_fragment_test test_garbage_stdin_runs_full "garbage stdin: full suite"

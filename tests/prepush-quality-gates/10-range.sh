@@ -25,6 +25,27 @@ tests/y.sh" "a new branch lists every path since its merge-base with origin/main
     assert_not_contains "$out" "b.txt" "main's own later commit (past the merge-base) is not listed"
 }
 
+# The base lets a split suite read its own entry point's diff (#1875).
+test_range_base_reaches_the_runner() {
+    local out
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+")"
+    assert_contains "$out" " --changed-base $C3" "a fast-forward push passes the remote sha"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $ZERO40
+")"
+    assert_contains "$out" " --changed-base $C1" "a new branch passes its merge-base"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+refs/heads/other $C4 refs/heads/other $C3
+")"
+    assert_contains "$out" " --changed-base $C3" "two refs with one base pass it"
+    out="$(wrap "refs/heads/feature $C4 refs/heads/feature $C3
+refs/heads/other $C3 refs/heads/other $C1
+refs/heads/third $C4 refs/heads/third $C3
+")"
+    assert_contains "$out" "--changed-files" "refs with different bases still narrow"
+    assert_not_contains "$out" "--changed-base" "but pass no base"
+}
+
 test_empty_stdin_runs_full() {
     assert_full_run "$(wrap "")" "no ref lines on stdin" "empty stdin"
 }

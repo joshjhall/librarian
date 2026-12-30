@@ -206,6 +206,7 @@ test_writes_github_output_and_summary() {
         --tiering on --base "$MAIN" --head "$PR" >/dev/null 2>&1
     assert_contains "$(command cat "$o")" "mode=narrowed" "GITHUB_OUTPUT carries mode"
     assert_contains "$(command cat "$o")" "reason=1 changed path(s)" "GITHUB_OUTPUT carries a one-line reason"
+    assert_contains "$(command cat "$o")" "base=$FORK" "and the merge-base the list was measured from (#1875)"
     assert_contains "$(command cat "$s")" "CI selection: NARROWED" "the job summary says NARROWED"
 
     : >"$o"
@@ -237,6 +238,7 @@ test_narrowed_writes_the_change_list_output() {
     env -uGITHUB_STEP_SUMMARY "${GIT_SCRUB[@]/#/-u}" GITHUB_OUTPUT="$o" \
         "$REAL_BASH" "$SELECT" --root "$R" --out "$OUT" --event push --tiering on >/dev/null 2>&1
     assert_not_contains "$(command cat "$o")" "changed<<" "a full verdict writes no change list"
+    assert_not_contains "$(command cat "$o")" "base=" "and no range base"
 }
 
 test_delimiter_cannot_be_forged_by_a_path() {
@@ -331,7 +333,7 @@ test_label_forces_full_through_the_real_step() {
     assert_not_contains "$out" "label ci::full-tests" "without the label the reason is something else"
 }
 
-# leg_step <mode> <changed> — run the REAL leg body against a run-all.sh stub
+# leg_step <mode> <changed> [<base>] — run the REAL leg body against a run-all.sh stub
 # that records its arguments and the list it was handed.
 leg_step() {
     local body fake="$SANDBOX/leg" tmp="$SANDBOX/leg-temp"
@@ -340,7 +342,7 @@ leg_step() {
     command printf '#!/usr/bin/env bash\necho "ARGS: $*"\nfor a in "$@"; do [ -f "$a" ] && { echo "LIST:"; cat "$a"; }; done\n' \
         >"$fake/tests/run-all.sh"
     body="$(step_body "$CI_YML" 'Run test suite (shard ${{ matrix.shard }})')"
-    (cd "$fake" && env RUNNER_TEMP="$tmp" SHARD=30-scanners CI_MODE="$1" CI_CHANGED="$2" \
+    (cd "$fake" && env RUNNER_TEMP="$tmp" SHARD=30-scanners CI_MODE="$1" CI_CHANGED="$2" CI_BASE="${3:-}" \
         "$REAL_BASH" -c "$body" 2>&1)
 }
 
@@ -349,9 +351,15 @@ test_leg_narrows_only_on_a_narrowed_verdict() {
     out="$(leg_step narrowed "plugins/a.sh
 plugins/b.sh")"
     assert_contains "$out" "ARGS: --shard 30-scanners --changed-files" "a narrowed verdict narrows the leg"
+    assert_not_contains "$out" "--changed-base" "with no range base, none is passed"
     assert_contains "$out" "LIST:
 plugins/a.sh
 plugins/b.sh" "the leg hands run-all.sh exactly the list select chose"
+
+    # The fixture is not a git checkout, so this is also the failed-fetch case.
+    out="$(leg_step narrowed "plugins/a.sh" abc123)"
+    assert_contains "$out" "--changed-base abc123" "the leg passes select's range base (#1875)"
+    assert_contains "$out" "could not fetch the range base abc123" "and a failed fetch warns without failing the leg"
 
     out="$(leg_step full "")"
     assert_contains "$out" "ARGS: --shard 30-scanners" "a full verdict runs the whole shard"

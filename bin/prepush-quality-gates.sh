@@ -23,7 +23,8 @@
 #   6. otherwise                       -> run-all.sh --changed-files <list>, which
 #      narrows by text match and itself falls back to the full suite on any
 #      path it cannot map (tests/lib/narrow.sh — read its header for the
-#      approximation's limits).
+#      approximation's limits). --changed-base goes with it when every pushed ref
+#      has the same range base, so a split suite can read its own diff (#1875).
 # Each runs `--parallel` (all shards at once) unless LIBRARIAN_PREPUSH_SERIAL=1,
 # for a memory-tight host.
 #
@@ -211,8 +212,10 @@ base_for_new_ref() {
 }
 
 # changed_paths — print the union of changed paths over every non-delete ref;
-# returns non-zero with the reason in $why when the range is undecidable.
+# returns non-zero with the reason in $why when the range is undecidable. Sets
+# $range_base to the commit the range starts at, or "" when refs disagree on it.
 why=""
+range_base=""
 changed_paths() {
     local line lref lsha rref rsha base saw=0 out rewritten
     while IFS= read -r line; do
@@ -223,7 +226,7 @@ changed_paths() {
             return 1
         fi
         [ "$lref" = "(delete)" ] && continue
-        saw=1
+        [ "$saw" -ne 0 ] || saw=1
         rewritten=""
         if ! has_commit "$lsha"; then
             why="local sha $lsha is not a commit here"
@@ -251,6 +254,12 @@ changed_paths() {
                 }
             fi
         fi
+        if [ "$saw" -eq 1 ]; then
+            range_base="$base"
+        elif [ "$range_base" != "$base" ]; then
+            range_base=""
+        fi
+        saw=2
         # --no-renames: a rename must list its OLD path too, so a gate that
         # still names the old file is selected (or the path falls back to full).
         out="$(git -C "$ROOT" diff --no-renames --name-only "$base" "$lsha" 2>/dev/null)" || {
@@ -280,8 +289,8 @@ list="$(command mktemp "${TMPDIR:-/tmp}/prepush-changed.XXXXXX")" || {
     exit $?
 }
 
-# Called in THIS shell (redirected, not inside $(...)) so the `why` it sets on
-# failure survives to name the reason.
+# Called in THIS shell (redirected, not inside $(...)) so the `why` and
+# `range_base` it sets survive.
 if ! changed_paths >"$list"; then
     run_full "${why:-pushed range undecidable}"
     exit $?
@@ -326,5 +335,5 @@ fi
 
 command printf 'quality-gates: %s changed path(s) in the pushed range\n' \
     "$(command awk 'NF' "$list" | command wc -l | command tr -d ' ')"
-run_suite --changed-files "$list" || exit $?
+run_suite --changed-files "$list" ${range_base:+--changed-base "$range_base"} || exit $?
 record_pass narrowed "$list"

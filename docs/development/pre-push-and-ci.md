@@ -146,6 +146,12 @@ always-run stage (`validate-golem-tree-invariants.sh`). The suite itself is
 path-mapped and runs **per fragment**: `tests/lib/fragment-select.sh` picks the
 fragments whose code names a changed path. A one-script `golem-launch.sh` push
 measured 263 s → 150 s.
+An edit to the suite's entry point runs every fragment unless it only adds
+`run_fragment_test` lines or fragment-list entries; then it runs the fragments that
+own them (#1875). Any other changed line, even a comment, still runs them all. The
+selector diffs the entry point against the base of the pushed range, which the hook
+and the narrowed CI legs pass as `run-all.sh --changed-base`. With no base, every
+fragment runs.
 
 The push timeout in `CLAUDE.md` follows from these numbers: 900 s covers the slower
 full fallback with headroom, plus up to 600 s waiting for a slot. Running `just test`
