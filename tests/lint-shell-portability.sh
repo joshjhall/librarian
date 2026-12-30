@@ -1302,6 +1302,8 @@ test_scanners_launch_no_path_tool_for_ordinary_lines() {
     command cat >"$tmp/ordinary.sh" <<'EOF'
 #!/usr/bin/env bash
 local name="$1" count=0
+declare total
+ls -la "$HOME/Pictures"
 printf '%s\n' "${name}" "${count:-0}"
 case "$name" in a | b) count=1 ;; esac
 [ -n "$name" ] ||
