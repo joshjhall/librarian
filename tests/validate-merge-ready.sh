@@ -446,6 +446,11 @@ test_tiering_from_librarian_toml() {
     assert_exit 3 "$RC" "a base whose file is unusable is not untiered"
     assert_contains "$OUT" "cannot use the CI-tiering settings at main" "names the ref"
     assert_contains "$OUT" "malformed" "and the problem"
+    g update-ref refs/remotes/origin/main main
+    run --head "$plain_sha" --verdict stop
+    assert_exit 3 "$RC" "nor is one that the caller did not name"
+    assert_contains "$OUT" "cannot use the CI-tiering settings at origin/main" "names that ref"
+    g update-ref -d refs/remotes/origin/main
     run --head "$tiered_sha" --verdict stop --base main
     assert_equals "$tiered_sha" "$(val tiering)" "tiering found elsewhere needs no other source"
     command printf 'garbage\n' >"$SANDBOX/repo/librarian.toml"

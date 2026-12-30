@@ -188,6 +188,17 @@ test_a_gate_name_cannot_carry_a_command() {
     fresh
     yaml 'merge_gate_check: Gate \033[2J\n'
     both check_unusable
+    # Not a key that yaml_scalar reads, but an agent might.
+    # shellcheck disable=SC2016
+    for bad in '  merge_gate_check: "$(id)"' '"merge_gate_check": Gate' 'merge_gate_check : Gate' 'a: 1\rmerge_gate_check: Gate'; do
+        fresh
+        yaml "$bad\nmerge_gate_check: Gate\n"
+        both check_unusable
+    done
+    fresh
+    yaml '  # merge_gate_check: old\n# merge_gate_check: older\nfull_run_workflow: ci.yml # not merge_gate_check\n'
+    run 1 --checkout "$R"
+    assert_equals "0:ci.yml" "$RC:$(value full_run_workflow)" "a comment may name the key"
     fresh
     # shellcheck disable=SC2016
     yaml 'merge_gate_check: "Gate (1) & more"  # not `this`\nauto_retry_job: a $x\n'

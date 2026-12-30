@@ -157,6 +157,15 @@ case "$gate" in
         die 4 "merge_gate_check must not contain a double quote, \$, \`, \\ or a control character — cannot tell how the repo tiers its CI"
         ;;
 esac
+# yaml_scalar reads only a column-0 key. An agent could take the value of an indented or
+# quoted one, which the check above never saw.
+while IFS= read -r line; do
+    line="${line%%[[:space:]]#*}"
+    case "$line" in
+        '#'* | merge_gate_check:*) ;;
+        *merge_gate_check*) die 4 "$YAML: write merge_gate_check as a plain 'merge_gate_check: VALUE' line — cannot tell how the repo tiers its CI" ;;
+    esac
+done <<<"$yaml"
 
 if [ "$has_yaml" = true ] && [ "$quiet" = false ]; then
     command printf 'ci-tiering: %s is deprecated; move its settings to the [ci_tiering] table of %s\n' \
