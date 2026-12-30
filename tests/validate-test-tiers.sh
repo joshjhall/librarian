@@ -128,7 +128,7 @@ sandbox() {
     command cp "$SCRIPT_DIR"/lib/*.sh "$SANDBOX/tests/lib/"
     command cp "$SCRIPT_DIR/lint-shell-portability.sh" "$SCRIPT_DIR/validate-prescan-differential.sh" \
         "$SANDBOX/tests/"
-    command cp -R "$SCRIPT_DIR/prescan-differential" "$SANDBOX/tests/"
+    command cp -R "$SCRIPT_DIR/lint-shell-portability" "$SCRIPT_DIR/prescan-differential" "$SANDBOX/tests/"
     command cp "$REPO_ROOT/.github/workflows/ci.yml" "$SANDBOX/.github/workflows/"
     command find "$SANDBOX" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 }
@@ -212,8 +212,15 @@ test_lint_gates_escalate_on_a_changed_subject() {
     assert_equals "smoke" "$tier" "an unrelated change keeps lint-gate integrity smoke"
 }
 
-# The differential's own files, fragments included, escalate it too. The scanner
-# globs are computed at run time, so they are empty here.
+# escalate_call <changed-path> <call> — the tier a gate's own escalate call picks.
+# The differential's scanner globs are computed at run time, so they are empty here.
+escalate_call() {
+    command printf '%s\n' "$1" >"$WORKDIR/escalate-call.txt"
+    command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$WORKDIR/escalate-call.txt" \
+        "$REAL_BASH" -c '. "$1"; scanner_dir_globs=(); tier_resolve; eval "$2"; printf "%s" "$TEST_TIER"' _ "$TIER_LIB" "$2"
+}
+
+# The differential's own files, fragments included, escalate it too.
 test_differential_escalates_on_a_changed_fragment() {
     local call subj tier want
     call="$(command sed -n '/^tier_escalate_on /,/[^\\]$/p' "$SCRIPT_DIR/validate-prescan-differential.sh")"
@@ -222,10 +229,22 @@ test_differential_escalates_on_a_changed_fragment() {
         plugins/x/unrelated.sh; do
         want=full
         [ "$subj" != plugins/x/unrelated.sh ] || want=smoke
-        command printf '%s\n' "$subj" >"$WORKDIR/pd.txt"
-        tier="$(command env -uLIBRARIAN_TEST_TIER -uLIBRARIAN_PREPUSH_FULL PREPUSH_CHANGED_FILES="$WORKDIR/pd.txt" \
-            "$REAL_BASH" -c '. "$1"; scanner_dir_globs=(); tier_resolve; eval "$2"; printf "%s" "$TEST_TIER"' _ "$TIER_LIB" "$call")"
+        tier="$(escalate_call "$subj" "$call")"
         assert_equals "$want" "$tier" "a change to $subj runs the differential in the $want tier"
+    done
+}
+
+# So do the portability gate's (#1864).
+test_portability_escalates_on_a_changed_fragment() {
+    local call subj tier want
+    call="$(command grep '^tier_escalate_on ' "$SCRIPT_DIR/lint-shell-portability.sh")"
+    assert_contains "$call" "tests/lib/tier.sh" "the escalate call was sliced (non-vacuity)"
+    for subj in tests/lint-shell-portability.sh tests/lint-shell-portability/10-pipe-grep-q.sh \
+        plugins/x/unrelated.sh; do
+        want=full
+        [ "$subj" != plugins/x/unrelated.sh ] || want=smoke
+        tier="$(escalate_call "$subj" "$call")"
+        assert_equals "$want" "$tier" "a change to $subj runs the portability gate in the $want tier"
     done
 }
 
@@ -850,6 +869,7 @@ run_test test_portability_smoke_fires_on_a_changed_file "AC2: smoke portability 
 run_test test_differential_smoke_fires_on_a_changed_file "AC2: smoke differential fires on a divergence in a changed file, and only there"
 run_test test_lint_gates_escalate_on_a_changed_subject "AC2: a change to a lint-gates subject escalates it to full"
 run_test test_differential_escalates_on_a_changed_fragment "a changed differential fragment escalates it to full (#1824)"
+run_test test_portability_escalates_on_a_changed_fragment "a changed portability fragment escalates it to full (#1864)"
 run_test test_run_accepts_only_a_full_clean_sweep "regression-tier run: green only for a FULL sweep with nothing skipped"
 run_test test_run_forces_full_and_clears_inherited_scope "regression-tier run: forces full, clears inherited scope"
 run_test test_report_opens_then_comments "regression-tier report: opens the tracking issue, then comments on it"
