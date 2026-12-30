@@ -305,14 +305,14 @@ test_mode_drift_detected_without_state_file() {
     assert_contains "$RUN_OUT" "DRIFT" "the commit-count arm stands alone"
 }
 
-# _stacked_worktree <sandbox> [base-ref] — a parent branch one commit ahead of main, and
+# _stacked_worktree <sandbox> [base-ref] [detached: stay on a detached HEAD] — a parent branch one commit ahead of main, and
 # golem 7's worktree made on it by the REAL worktree-new.sh. run_mode_check then
 # runs with GOLEM_BASE_REF=main, as the watcher does in its own shell (#1831).
 _stacked_worktree() {
     local sb="$1" base="${2:-parent}" g
     g=(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false)
     "${g[@]}" branch -f main HEAD >/dev/null 2>&1 || true
-    "${g[@]}" checkout -q -b parent
+    [ -n "${3:-}" ] || "${g[@]}" checkout -q -b parent
     "${g[@]}" commit -q --allow-empty -m parent-work
     RUN_RC=0
     RUN_OUT="$(cd "$sb" &&
@@ -449,6 +449,54 @@ test_mode_head_base_does_not_hide_own_commits() {
     assert_contains "$RUN_OUT" "DRIFT" "and is reported as drift"
 }
 
+# With HEAD detached there is no branch to name, and git answers a literal `HEAD`.
+test_mode_detached_head_base_is_not_recorded() {
+    local sb gd
+    new_sandbox sb
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" checkout -q --detach
+    _stacked_worktree "$sb" HEAD detached
+    gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
+    assert_equals "" "$(command sed -n 2p "$gd/golem-base")" "the parent line is blank"
+    _stacked_git "$sb" commit -q --allow-empty -m own
+    run_mode_check "$sb" --once
+    assert_exit 1 "$RUN_RC" "an own commit is drift"
+    assert_contains "$RUN_OUT" "DRIFT" "and is reported as drift"
+}
+
+# A FIFO in place of either file must not hang the sweep. Bounded, so a
+# regression fails here rather than hanging the suite.
+test_mode_fifo_records_do_not_hang() {
+    local sb which path pid i
+    for which in state base; do
+        new_sandbox sb
+        _stacked_worktree "$sb"
+        _stacked_git "$sb" commit -q --allow-empty -m own
+        if [ "$which" = state ]; then
+            _set_phase "$sb" plan
+            path="$sb/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
+        else
+            path="$(_stacked_git "$sb" rev-parse --absolute-git-dir)/golem-base"
+        fi
+        command rm -f "$path"
+        command mkfifo "$path"
+        (
+            run_mode_check "$sb" --once --fix
+            command printf '%s\n%s\n' "$RUN_RC" "$RUN_OUT" >"$sb/fifo.out"
+        ) &
+        pid=$!
+        i=0
+        while [ ! -s "$sb/fifo.out" ] && [ "$i" -lt 30 ]; do
+            command sleep 1
+            i=$((i + 1))
+        done
+        assert_true "[ -s '$sb/fifo.out' ]" "a FIFO as the $which file does not hang the sweep"
+        # Opening both ends releases a reader that did block.
+        [ -s "$sb/fifo.out" ] || : <>"$path"
+        wait "$pid"
+        assert_contains "$(command cat "$sb/fifo.out")" "UNCLEAR" "a FIFO as the $which file is unclear"
+    done
+}
+
 # A record we cannot use is reported, never corrected and never read as healthy.
 # `main` is one git CAN resolve: used as a base it would count the parent again.
 test_mode_unusable_fork_record_is_unclear() {
@@ -487,6 +535,10 @@ test_mode_conflicting_signals_report_only() {
         assert_contains "$RUN_OUT" "golem-7 — UNCLEAR" "state file '$body' with commits is reported"
         assert_not_contains "$RUN_OUT" "FORGED" "an unknown phase value is never printed"
         assert_true "[ ! -e '$sb/send-keys.log' ]" "state file '$body' with commits sends no keystroke"
+        run_mode_check "$sb" --once
+        assert_exit 1 "$RUN_RC" "state file '$body': report mode is unresolved too"
+        assert_contains "$RUN_OUT" "UNCLEAR" "state file '$body': report mode says UNCLEAR"
+        assert_not_contains "$RUN_OUT" "DRIFT" "state file '$body': report mode does not advise --fix"
     done
 }
 

@@ -34,8 +34,9 @@
 #      counted from GOLEM_BASE_REF only, which on a stacked worktree also counts
 #      the parent branch's commits (#1831).
 # A post-planning phase, or own commits with no state file, means past planning.
-# Own commits beside a `select`/`plan` phase or an unreadable state file, or a
-# fork record we cannot use, is UNCLEAR: reported, never corrected.
+# Own commits beside a `select`/`plan` phase or an unreadable state file is
+# UNCLEAR: reported, never corrected. So is a fork record we cannot use, unless
+# the phase is `select`/`plan`: nothing then contradicts it.
 # Neither signal means still planning (fail SAFE — toward not correcting).
 #
 # FAIL LOUD, never a silent clean report
@@ -192,6 +193,11 @@ golem_state_phase() {
     _gsp_n="$1"
     _gsp_f="$root/$GOLEM_WORKTREE_DIR/issue-$_gsp_n/.claude/memory/tmp/next-issue-$_gsp_n.json"
     [ -e "$_gsp_f" ] || return 0
+    # Regular files only: opening a FIFO here would hang the whole sweep.
+    [ -f "$_gsp_f" ] || {
+        command echo unreadable
+        return 0
+    }
     _gsp_p="$(jq -r '.phase // empty' "$_gsp_f" 2>/dev/null)" || _gsp_p=""
     case "$_gsp_p" in
         select | plan | implement | ship) command echo "$_gsp_p" ;;
@@ -220,7 +226,9 @@ golem_commit_count() {
         return 0
     fi
     _gcc_base="" _gcc_parent=""
-    { IFS= read -r _gcc_base && IFS= read -r _gcc_parent; } 2>/dev/null <"$_gcc_gd/golem-base" || true
+    if [ -f "$_gcc_gd/golem-base" ]; then
+        { IFS= read -r _gcc_base && IFS= read -r _gcc_parent; } 2>/dev/null <"$_gcc_gd/golem-base" || true
+    fi
     case "$_gcc_base" in
         '' | *[!0-9a-f]*)
             command echo unusable

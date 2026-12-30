@@ -813,6 +813,8 @@ run_fragment_test test_mode_moved_onto_newer_parent_is_not_drift "golem-mode-che
 run_fragment_test test_mode_deleted_parent_still_counts "golem-mode-check: a deleted parent branch does not make the fork record unusable (#1831)"
 run_fragment_test test_mode_commit_base_still_counts "golem-mode-check: a worktree forked from a commit counts its own commits (#1831)"
 run_fragment_test test_mode_head_base_does_not_hide_own_commits "golem-mode-check: a worktree forked from HEAD still counts its own commits (#1831)"
+run_fragment_test test_mode_detached_head_base_is_not_recorded "golem-mode-check: a worktree forked from a detached HEAD counts its own commits (#1831)"
+run_fragment_test test_mode_fifo_records_do_not_hang "golem-mode-check: a FIFO state file or fork record does not hang the sweep (#1831)"
 run_fragment_test test_mode_unusable_fork_record_is_unclear "golem-mode-check: an unusable fork record is reported, never corrected (#1831)"
 run_fragment_test test_mode_planning_skill_advances_the_phase "next-issue: the Implement step moves the state file past plan (#1831)"
 run_fragment_test test_mode_conflicting_signals_report_only "golem-mode-check: commits beside a select/plan or unreadable phase are reported, never corrected (#1831)"
