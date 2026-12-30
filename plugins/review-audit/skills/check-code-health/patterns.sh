@@ -497,6 +497,11 @@ load_stdout_policy() {
     [ ! -f "$project_config" ] ||
         command printf '%s is deprecated; move its settings to the [pre_review] table of librarian.toml\n' \
             "patterns.sh: .claude/pre-review.yml" >&2
+    # The loader refuses this name too: its settings would silently do nothing.
+    local hidden="${_PROJECT_ROOT}/.librarian.toml"
+    if [ -e "$hidden" ] || [ -L "$hidden" ]; then
+        _toml_die "$hidden" "is not read; rename it to librarian.toml"
+    fi
     read_toml_patterns "${_PROJECT_ROOT}/librarian.toml"
     [ "$TOML_SET" = true ] ||
         _STDOUT_PATTERNS="$(read_yaml_list stdout_is_output "$project_config")"

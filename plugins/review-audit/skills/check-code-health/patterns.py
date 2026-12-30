@@ -352,6 +352,12 @@ def _load_stdout_policy() -> None:
     if has_yaml:
         sys.stderr.write(YAML_NOTICE)
     toml = os.path.join(_PROJECT_ROOT, "librarian.toml")
+    # The loader refuses this name too: its settings would silently do nothing.
+    hidden = os.path.join(_PROJECT_ROOT, ".librarian.toml")
+    if os.path.lexists(hidden):
+        raise PolicyError(
+            f"{_strip_control(hidden)}: is not read; rename it to librarian.toml"
+        )
     try:
         patterns = _read_toml_patterns(toml)
     except PolicyError as exc:

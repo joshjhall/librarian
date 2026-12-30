@@ -20,9 +20,10 @@ health_toml() {
     PRINTS="$(command printf '%s\n' "$out" | command awk -F '\t' '$4 ~ /print/ { sub(".*/", "", $1); printf "%s ", $1 }')"
 }
 
-# toml_case LABEL BODY WANT — WANT is the files still reported, or `refused`.
+# toml_case LABEL BODY WANT [hidden] — WANT is the files still reported, or `refused`:
+# librarian.toml is then named, or .librarian.toml with `hidden`.
 toml_case() {
-    local label="$1" want="$3" impl loader=0 impls=sh items reported=""
+    local label="$1" want="$3" name="${4:+.}librarian.toml" impl loader=0 impls=sh items reported=""
     [ "$HAVE_PY" -ne 1 ] || impls="sh py"
     command printf 'schema_version = 1\n%b' "$2" >"$dir/librarian.toml"
     items="$(cd "$dir" && command env CLAUDE_CONFIG_DIR="$dir/config" PATTERNS_FORCE_BASH=1 "$REAL_BASH" \
@@ -31,7 +32,7 @@ toml_case() {
         health_toml "$impl"
         if [ "$want" = refused ]; then
             assert_equals "1:" "$RC:$PRINTS" "$label ($impl): exit 1 and no rows"
-            assert_contains "$ERR" "$dir/librarian.toml: " "$label ($impl): names the file"
+            assert_contains "$ERR" "$dir/$name: " "$label ($impl): names the file"
         else
             assert_equals "0:$want" "$RC:$PRINTS" "$label ($impl)"
         fi
@@ -95,6 +96,22 @@ test_health_toml_refusals() {
         command ln -sf "$dir/none" "$dir/librarian.toml"
         health_toml "$impl"
         assert_equals "1:" "$RC:$PRINTS" "a dangling link in its place ($impl)"
+    done
+    # The loader refuses the hidden name even beside a good librarian.toml.
+    command rm "$dir/librarian.toml"
+    command ln -s "$dir/none" "$dir/.librarian.toml"
+    for impl in $impls; do
+        health_toml "$impl"
+        assert_equals "1:" "$RC:$PRINTS" "a dangling link with the hidden name ($impl)"
+    done
+    command rm "$dir/.librarian.toml"
+    command printf 'schema_version = 1\n' >"$dir/.librarian.toml"
+    toml_case "the hidden name beside it" '[pre_review]\nstdout_is_output = ["src/cli.py"]\n' refused hidden
+    command rm "$dir/librarian.toml"
+    for impl in $impls; do
+        health_toml "$impl"
+        assert_equals "1:" "$RC:$PRINTS" "the hidden name alone ($impl)"
+        assert_contains "$ERR" ".librarian.toml: is not read; rename it to librarian.toml" "and it says what to do ($impl)"
     done
     : >"$STDOUT_LIST"
     for impl in $impls; do

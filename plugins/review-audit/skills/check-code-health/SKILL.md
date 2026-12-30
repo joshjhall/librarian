@@ -59,5 +59,5 @@ The pre-scan automatically skips:
   `debugger`, `binding.pry` and friends still fire, because none of those is
   ever a program's output. With no config, or none of this key, behaviour is
   unchanged. `.claude/pre-review.yml` is deprecated, but is still read when
-  `librarian.toml` does not set the key. A `librarian.toml` that cannot be read
-  stops the scan with exit 1 (#1388).
+  `librarian.toml` does not set the key. A `librarian.toml` that cannot be read,
+  or a file misnamed `.librarian.toml`, stops the scan with exit 1 (#1388).
