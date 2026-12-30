@@ -334,15 +334,18 @@ test_label_forces_full_through_the_real_step() {
 }
 
 # leg_step <mode> <changed> [<base>] — run the REAL leg body against a run-all.sh stub
-# that records its arguments and the list it was handed.
+# that records its arguments and the list it was handed. `git` is a stub too: it
+# records its arguments and exits LEG_GIT_RC, so no case touches the network.
 leg_step() {
     local body fake="$SANDBOX/leg" tmp="$SANDBOX/leg-temp"
     command rm -rf "$fake" "$tmp"
-    command mkdir -p "$fake/tests" "$tmp"
+    command mkdir -p "$fake/tests" "$fake/bin" "$tmp"
+    command printf '#!/usr/bin/env bash\necho "GIT: $*"\nexit "${LEG_GIT_RC:-0}"\n' >"$fake/bin/git"
+    command chmod +x "$fake/bin/git"
     command printf '#!/usr/bin/env bash\necho "ARGS: $*"\nfor a in "$@"; do [ -f "$a" ] && { echo "LIST:"; cat "$a"; }; done\n' \
         >"$fake/tests/run-all.sh"
     body="$(step_body "$CI_YML" 'Run test suite (shard ${{ matrix.shard }})')"
-    (cd "$fake" && env RUNNER_TEMP="$tmp" SHARD=30-scanners CI_MODE="$1" CI_CHANGED="$2" CI_BASE="${3:-}" \
+    (cd "$fake" && env -uBASH_ENV PATH="$fake/bin:$PATH" RUNNER_TEMP="$tmp" SHARD=30-scanners CI_MODE="$1" CI_CHANGED="$2" CI_BASE="${3:-}" \
         "$REAL_BASH" -c "$body" 2>&1)
 }
 
@@ -356,10 +359,15 @@ plugins/b.sh")"
 plugins/a.sh
 plugins/b.sh" "the leg hands run-all.sh exactly the list select chose"
 
-    # The fixture is not a git checkout, so this is also the failed-fetch case.
+    assert_not_contains "$out" "GIT:" "and none is fetched"
+
     out="$(leg_step narrowed "plugins/a.sh" abc123)"
-    assert_contains "$out" "--changed-base abc123" "the leg passes select's range base (#1875)"
-    assert_contains "$out" "could not fetch the range base abc123" "and a failed fetch warns without failing the leg"
+    assert_contains "$out" "GIT: fetch --quiet --no-tags --depth=1 origin abc123" "the leg fetches select's range base (#1875)"
+    assert_contains "$out" "--changed-base abc123" "and passes it on"
+    assert_not_contains "$out" "could not fetch" "with no warning when the fetch works"
+    out="$(LEG_GIT_RC=1 leg_step narrowed "plugins/a.sh" abc123)"
+    assert_contains "$out" "could not fetch the range base abc123" "a failed fetch warns"
+    assert_contains "$out" "--changed-base abc123" "without failing the leg"
 
     out="$(leg_step full "")"
     assert_contains "$out" "ARGS: --shard 30-scanners" "a full verdict runs the whole shard"

@@ -528,7 +528,7 @@ test_ambient_scope_cannot_narrow_a_full_run() {
     # its per-file lints. The mutant (the unset line deleted) is the in-test
     # mutation control: it proves the stub really reads the variable, so the
     # real copy's silence is the unset's doing and not a vacuous pass.
-    local real="$SANDBOX/ambient-real" mutant="$SANDBOX/ambient-mutant" list out rc
+    local real="$SANDBOX/ambient-real" mutant="$SANDBOX/ambient-mutant" list out out2 rc
     build_ambient_tree "$real" "$RUN_ALL"
     command sed -e '/^unset PREPUSH_CHANGED_FILES$/d' "$RUN_ALL" >"$SANDBOX/run-all.mutant"
     assert_equals "0" "$(command grep -c '^unset PREPUSH_CHANGED_FILES$' "$SANDBOX/run-all.mutant" || true)" \
@@ -546,6 +546,12 @@ test_ambient_scope_cannot_narrow_a_full_run() {
         "nor does --changed-base on a run that does not narrow"
     assert_contains "$("$REAL_BASH" "$real/tests/run-all.sh" --shard 10 --changed-files "$list" --changed-base abc123 2>&1)" \
         "base=abc123" "a narrowed run exports it"
+    assert_contains "$("$REAL_BASH" "$real/tests/run-all.sh" --parallel --changed-files "$list" --changed-base abc123 2>&1)" \
+        "base=abc123" "and a --parallel run hands it to its shards"
+    rc=0
+    out2="$("$REAL_BASH" "$real/tests/run-all.sh" --changed-base 2>&1)" || rc=$?
+    assert_equals "2" "$rc" "--changed-base with no value is a usage error"
+    assert_contains "$out2" "FATAL: --changed-base needs" "and says so"
     assert_contains "$out" "STUB-LINT-RAN" "the stub lint ran (non-vacuity)"
     assert_not_contains "$out" "NARROWED: scoped to" \
         "an inherited PREPUSH_CHANGED_FILES does not scope a full run's lint"

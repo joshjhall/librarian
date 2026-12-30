@@ -395,9 +395,12 @@ test_any_other_entry_edit_forces_all() {
     reg_all "a moved registration" '/test_a /{ held = $0; next } { print } /test_b /{ print held }'
     reg_all "a reworded description" '{ sub(/"b"/, "\"bb\""); print }'
     reg_all "a removed list entry" '!/20-b/'
+    reg_all "a removed last list entry" "!/40-d/; $add"
+    reg_all "a removed last list entry, as the last change" '/40-d/{ next } { print } /10-a/{ print "    30-c.sh \\" }'
     reg_all "a replaced last list entry" "/40-d/{ print \"    50-e.sh\"; next } { print } $add"
     reg_all "a moved last list entry" '/10-a/{ print "    40-d.sh \\" } /40-d/{ next } /20-b/{ print "    20-b.sh"; next } { print }'
     reg_all "a comment" "{ print } $add /generate_report/{ print \"# note\" }"
+    reg_all "a blank line" "{ print } $add /generate_report/{ print \"\" }"
     reg_all "code beside a registration" "{ print } $add /source_/{ x = 1 } /generate_report/{ print \"export X=1\" }"
     reg_all "a command after the description" '{ print } /test_b /{ print "run_fragment_test test_d \"d\"; X=1" }'
     reg_all "a command inside the description" '{ print } /test_b /{ print "run_fragment_test test_d \"$(x)\"" }'
