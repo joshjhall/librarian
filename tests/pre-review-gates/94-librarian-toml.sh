@@ -122,6 +122,33 @@ test_unusable_toml_scans_what_it_can() {
     assert_equals "0:" "$GATE_RC:$GATE_ERR" "an empty list has nothing to scan"
 }
 
+# A pattern repo that cannot be made must not leave a scan with other patterns, or none.
+# The gate makes three; the stub fails one `mktemp -d` or `git init` at a time.
+test_a_failed_pattern_repo_stops_the_scan() {
+    local sb tool n rc out err
+    toml_sandbox sb || return 1
+    command mkdir "$sb/bin"
+    command printf '%s\n' 'schema_version = 1' '[pre_review]' 'test_skip_patterns = ["gen.py"]' \
+        'test_patterns = ["smoke.py"]' 'stdout_is_output = ["cli.py"]' >"$sb/librarian.toml"
+    for tool in mktemp:-d git:init; do
+        command rm -f "$sb/bin/"*
+        command printf '#!/usr/bin/env bash\nif [ "${1:-}" = "%s" ]; then\n  echo x >>"$STUB_COUNT"\n  [ "$(wc -l <"$STUB_COUNT")" -ne "$STUB_FAIL" ] || { echo "stub: failed" >&2; exit 1; }\nfi\nexec "%s" "$@"\n' \
+            "${tool#*:}" "$(command -v "${tool%%:*}")" >"$sb/bin/${tool%%:*}"
+        command chmod +x "$sb/bin/${tool%%:*}"
+        for n in 1 2 3; do
+            : >"$sb/count"
+            rc=0
+            out="$(cd "$sb" && command env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV CLAUDE_CONFIG_DIR="$sb/config" PATH="$sb/bin:$PATH" \
+                STUB_COUNT="$sb/count" STUB_FAIL="$n" "$REAL_BASH" "$GATE" "$TOML_LIST" 2>"$sb/err")" || rc=$?
+            err="$(command cat "$sb/err")"
+            assert_exit 1 "$rc" "$tool $n: exit 1"
+            assert_contains "$err" "stub: failed" "$tool $n: the cause is shown"
+            assert_contains "$err" "Not scanned: ai-slop" "$tool $n: what did not run is named"
+            assert_not_contains "$out" "missing-test-file" "$tool $n: no row that depends on the settings"
+        done
+    done
+}
+
 # write_token FILE — append a line that check-security reports. Split, so that this
 # file does not hold one.
 write_token() { command printf 'KEY = "%s%s"\n' "AKIA" "IOSFODNN7EXAMPLQ" >>"$1"; }

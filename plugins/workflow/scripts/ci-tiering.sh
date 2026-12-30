@@ -33,6 +33,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# For yaml_scalar.
+# shellcheck source=./ci-wait-platform.sh
+. "$SCRIPT_DIR/ci-wait-platform.sh"
 USAGE="Usage: ci-tiering.sh (--ref REF | --checkout DIR) [--quiet]"
 TOML=librarian.toml
 YAML=.claude/ci-tiering.yml
@@ -146,6 +149,14 @@ else
         yaml="$(command cat "$YAML")" || die 4 "cannot read $YAML in $dir"
     fi
 fi
+
+# The skills have an agent put this value in a command line, inside double quotes.
+gate="$(yaml_scalar merge_gate_check /dev/stdin <<<"$toml"$'\n'"$yaml" || true)"
+case "$gate" in
+    *[\"\$\`\\]* | *[[:cntrl:]]*)
+        die 4 "merge_gate_check must not contain a double quote, \$, \`, \\ or a control character — cannot tell how the repo tiers its CI"
+        ;;
+esac
 
 if [ "$has_yaml" = true ] && [ "$quiet" = false ]; then
     command printf 'ci-tiering: %s is deprecated; move its settings to the [ci_tiering] table of %s\n' \

@@ -221,6 +221,7 @@ run_fragment_test test_toml_and_yaml_say_the_same "librarian.toml and the YAML f
 run_fragment_test test_toml_wins_per_key "librarian.toml wins for each key it sets (#1388)"
 run_fragment_test test_toml_literal_test_discovery_warns "librarian.toml: a constant test_discovery entry is dropped too (#1388)"
 run_fragment_test test_unusable_toml_scans_what_it_can "an unusable librarian.toml: exit 1, and the security scan still runs (#1388)"
+run_fragment_test test_a_failed_pattern_repo_stops_the_scan "a pattern repo that cannot be made: exit 1, never other patterns (#1388)"
 run_fragment_test test_read_yaml_list_strips_trailing_whitespace "read_yaml_list strips trailing whitespace after the closing quote (#679 AC#1)"
 run_fragment_test test_read_yaml_list_handles_quotes_and_sections "read_yaml_list parses all quote forms and both key sections (#679)"
 run_fragment_test test_read_yaml_list_absent_key_is_empty "read_yaml_list is empty-and-quiet for an absent key or file (#679)"

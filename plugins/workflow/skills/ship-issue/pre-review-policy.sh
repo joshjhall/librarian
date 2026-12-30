@@ -209,23 +209,34 @@ policy_list() {
     POLICY_LIST="$(read_yaml_list "$1" "$_PROJECT_ROOT/.claude/pre-review.yml")"
 }
 
+# new_pattern_repo — sets PATTERN_REPO to an empty git repo for a pattern list.
+# Returns 1, after saying why, when it cannot make one.
+new_pattern_repo() {
+    PATTERN_REPO=$(command mktemp -d) || return 1
+    command git init -q "$PATTERN_REPO" && command mkdir -p "$PATTERN_REPO/.git/info" && return 0
+    command rm -rf "$PATTERN_REPO"
+    return 1
+}
+
 # load_test_skip_policy — Merge default + project patterns into a temp git repo.
 # pre-review-gates.sh calls it once, before the scan: a first call from a subshell would
 # lose both the result and the failure. Returns 1 when the settings cannot be used.
+# The caller tests the result, which turns errexit off in here: check every step, or a
+# failed one leaves the scan with other patterns than the project's.
 load_test_skip_policy() {
     $_SKIP_POLICY_LOADED && return
 
-    _SKIP_POLICY_REPO=$(command mktemp -d)
-    command git init -q "$_SKIP_POLICY_REPO" 2>/dev/null
+    new_pattern_repo || return 1
+    _SKIP_POLICY_REPO="$PATTERN_REPO"
 
     local merged="${_SKIP_POLICY_REPO}/merged-patterns"
-    command touch "$merged"
+    : >"$merged" || return 1
 
     # 1. Load defaults (colocated with this script)
     local defaults="${SCRIPT_DIR}/test-skip-patterns.default"
     if [ -f "$defaults" ]; then
-        command cat "$defaults" >>"$merged"
-        command printf '\n' >>"$merged"
+        command cat "$defaults" >>"$merged" || return 1
+        command printf '\n' >>"$merged" || return 1
     fi
 
     # 2. Load the project's settings
@@ -235,7 +246,7 @@ load_test_skip_policy() {
     fi
 
     policy_list test_skip_patterns || return 1
-    command printf '%s\n' "$POLICY_LIST" >>"$merged"
+    command printf '%s\n' "$POLICY_LIST" >>"$merged" || return 1
 
     # Declared test conventions (#568). A repo whose tests the built-in
     # heuristics cannot infer declares them here rather than hoping a
@@ -258,10 +269,10 @@ load_test_skip_policy() {
     # skip patterns, in their OWN exclude file so the two sets cannot
     # contaminate each other.
     if [ -n "$_TEST_PATTERNS" ]; then
-        _TEST_PATTERN_REPO=$(command mktemp -d)
-        command git init -q "$_TEST_PATTERN_REPO" 2>/dev/null
+        new_pattern_repo || return 1
+        _TEST_PATTERN_REPO="$PATTERN_REPO"
         command printf '%s\n' "$_TEST_PATTERNS" \
-            >"${_TEST_PATTERN_REPO}/.git/info/exclude"
+            >"${_TEST_PATTERN_REPO}/.git/info/exclude" || return 1
     fi
 
     # ...and a THIRD repo for stdout_is_output, for the same reason: sharing
@@ -270,14 +281,14 @@ load_test_skip_policy() {
     # as a side effect — the exact conflation #680 rejected when it declined
     # to reuse test_skip_patterns.
     if [ -n "$_STDOUT_PATTERNS" ]; then
-        _STDOUT_PATTERN_REPO=$(command mktemp -d)
-        command git init -q "$_STDOUT_PATTERN_REPO" 2>/dev/null
+        new_pattern_repo || return 1
+        _STDOUT_PATTERN_REPO="$PATTERN_REPO"
         command printf '%s\n' "$_STDOUT_PATTERNS" \
-            >"${_STDOUT_PATTERN_REPO}/.git/info/exclude"
+            >"${_STDOUT_PATTERN_REPO}/.git/info/exclude" || return 1
     fi
 
     # Symlink as .git/info/exclude so git check-ignore uses our patterns
-    command ln -sf "$merged" "${_SKIP_POLICY_REPO}/.git/info/exclude"
+    command ln -sf "$merged" "${_SKIP_POLICY_REPO}/.git/info/exclude" || return 1
 
     _SKIP_POLICY_LOADED=true
 }

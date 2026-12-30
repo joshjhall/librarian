@@ -257,6 +257,8 @@ stdout_is_output = ["src/cli.py"]
 - While a YAML file is there, the scripts that read it print one line on stderr that
   names its table. `tracks.sh`, `merge-ready.sh` and `lane.sh watch` do not.
 - A repo tiers its CI if any `ci_tiering` key is set, or if the YAML file exists.
+- `merge_gate_check` must not contain `"`, `$`, a backtick or `\`, in either file: an
+  agent passes it to `ci-wait.sh` on a command line.
 - `ci-full-run.sh` takes the values from the PR's base branch. The PR that adds them
   still needs its first full run named with `--workflow`.
 - Every host that works on the repo needs a librarian that knows these keys. An older

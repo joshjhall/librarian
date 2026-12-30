@@ -173,6 +173,25 @@ test_both_kinds_of_quote_are_refused() {
     fi
 }
 
+# The skills put the gate's name in a command line, inside double quotes.
+test_a_gate_name_cannot_carry_a_command() {
+    local bad
+    # shellcheck disable=SC2016  # the text is the point
+    for bad in 'Gate $(id)' 'Gate `id`' 'Gate \\ x' 'Gate "x'; do
+        fresh
+        yaml "merge_gate_check: $bad\n"
+        both check_unusable
+        fresh
+        toml "[ci_tiering]\nmerge_gate_check = '$bad'\n"
+        both check_unusable
+    done
+    fresh
+    # shellcheck disable=SC2016
+    yaml 'merge_gate_check: "Gate (1) & more"  # not `this`\nauto_retry_job: a $x\n'
+    run 1 --checkout "$R"
+    assert_equals "0:Gate (1) & more" "$RC:$(value merge_gate_check)" "a comment and another key do not count"
+}
+
 test_refs() {
     fresh
     toml '[ci_tiering]\nfull_run_workflow = "base.yml"\n'
@@ -251,6 +270,7 @@ run_test test_toml_wins_per_key "both: librarian.toml wins for each key it sets"
 run_test test_an_unusable_file_is_not_untiered "an unusable file is exit 4"
 run_test test_an_unusable_yaml_file_is_not_untiered "nor is an unusable YAML file"
 run_test test_both_kinds_of_quote_are_refused "a value with both kinds of quote"
+run_test test_a_gate_name_cannot_carry_a_command "a gate name that a shell would expand"
 run_test test_refs "which commit --ref reads"
 run_test test_the_hosts_own_file_is_not_a_repos "a config directory that is a repo"
 run_test test_a_symlink_to_the_hosts_file_hides_nothing "a checkout that links to the host's file"
