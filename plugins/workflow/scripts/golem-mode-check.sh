@@ -453,6 +453,17 @@ report_finding() {
     command echo "$_rf_line"
 }
 
+# carry_finding <golem> — keep the previous sweep's line for a golem whose mode this
+# sweep could not read. A modal hides the footer, and that is not a recovery: without
+# this, every prompt a drifted golem raises would make its standing line print again.
+carry_finding() {
+    while IFS= read -r _cf_line; do
+        case "$_cf_line" in
+            "$1 — "*) _rf_now="$_rf_now$_cf_line"$'\n' ;;
+        esac
+    done <<<"$_rf_prev"
+}
+
 # check_once <fix?> [watch?] — scan every live golem-* session once. Echoes one line
 # per finding (with watch=1, only those the previous sweep did not report); returns
 # 0 when every golem is healthy, 1 when drift was found and (in fix mode) could not
@@ -502,6 +513,7 @@ check_once() {
         fi
 
         _co_mode="$(pane_mode_class "$_co_pane")"
+        [ "$_co_mode" != "unknown" ] || carry_finding "$_co_sess"
         [ "$_co_mode" = "plan" ] || continue
 
         # In plan mode. LEGAL while planning — the phase gate decides.

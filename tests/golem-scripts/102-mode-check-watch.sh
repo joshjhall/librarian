@@ -112,6 +112,30 @@ EOF
     assert_equals 2 "$(_count_lines 'golem-7 — UNCLEAR')" "and it prints again once the session is back"
 }
 
+# A sweep that cannot read the mode (a modal hides the footer) is not a recovery. It
+# also must not end the memory of a real one: auto mode after it still forgets.
+test_mode_watch_unreadable_mode_is_not_recovery() {
+    local sb
+    new_sandbox sb
+    _watch_golem "$sb" 1 plan
+    command cp "$sb/pane.txt" "$sb/pane.plan"
+    _pane_footer "$(_footer_auto)" >"$sb/pane.auto"
+    command printf 'Do you want to make this edit?\n' >"$sb/pane.modal"
+    command cat >"$sb/hook" <<EOF
+case "\$1" in
+    2 | 3) command cp "$sb/pane.modal" "$sb/pane.txt" ;;
+    4 | 7) command cp "$sb/pane.plan" "$sb/pane.txt" ;;
+    5) command cp "$sb/pane.modal" "$sb/pane.txt" ;;
+    6) command cp "$sb/pane.auto" "$sb/pane.txt" ;;
+esac
+EOF
+    _watch_sweeps "$sb" "$sb/hook" 4
+    assert_equals 1 "$(_count_lines 'golem-7 — UNCLEAR')" "a hidden footer does not make the line print again"
+    command cp "$sb/pane.plan" "$sb/pane.txt"
+    _watch_sweeps "$sb" "$sb/hook" 7
+    assert_equals 2 "$(_count_lines 'golem-7 — UNCLEAR')" "a working mode after it does"
+}
+
 # Each golem is remembered on its own: a second golem's news must not repeat the
 # first golem's line, nor be hidden by it.
 test_mode_watch_tracks_each_golem() {
@@ -183,4 +207,19 @@ _run_mode_check_tainted() {
         "$var" "$value" "$REAL_BASH" "$MODE_CHECK_REAL" >"$sb/tainted.sh"
     local MODE_CHECK="$sb/tainted.sh"
     run_mode_check "$sb" "$@"
+}
+
+# A readonly GIT_DIR cannot be unset. The script must stop there, not sweep against
+# another repository. BASH_ENV is how a variable is readonly before the first line.
+test_mode_uncleared_git_env_fails_loud() {
+    local sb rc=0 out
+    new_sandbox sb
+    _watch_golem "$sb" 1
+    command printf 'readonly GIT_DIR="%s"\nexport GIT_DIR\n' "$sb/.git" >"$sb/benv"
+    out="$(cd "$sb" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" BASH_ENV="$sb/benv" \
+        HOME="$sb" PATH="$sb/bin:$PATH" GOLEM_WORKTREE_DIR=.worktrees GOLEM_BASE_REF=main \
+        "$REAL_BASH" "$MODE_CHECK" --once --fix 2>&1)" || rc=$?
+    assert_exit 2 "$rc" "a git variable that cannot be cleared exits 2"
+    assert_contains "$out" "cannot clear the inherited git environment" "and says why"
+    assert_true "[ ! -e '$sb/send-keys.log' ]" "and sends nothing"
 }
