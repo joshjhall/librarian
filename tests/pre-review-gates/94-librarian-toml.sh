@@ -26,15 +26,22 @@ toml_sandbox() {
 # toml_gate <dir> — run the gate inside <dir>. Sets GATE_RC, GATE_ERR and ROWS, the
 # rows that a setting can change, as `file category`.
 toml_gate() {
-    local force
+    local force bash_out="" bash_rc="" bash_err=""
     ROWS=""
     for force in 1 0; do
         GATE_RC=0
         GATE_OUT="$(cd "$1" && command env "${GIT_SCRUB[@]/#/-u}" CLAUDE_CONFIG_DIR="$1/config" \
             PATTERNS_FORCE_BASH="$force" "$REAL_BASH" "$GATE" "$TOML_LIST" 2>"$1/err")" || GATE_RC=$?
         GATE_ERR="$(command cat "$1/err")"
-        [ "$force" = 0 ] || ROWS="$(toml_rows "$1")"
+        [ "$force" = 1 ] || continue
+        ROWS="$(toml_rows "$1")"
+        bash_rc="$GATE_RC"
+        bash_out="$GATE_OUT"
+        bash_err="$GATE_ERR"
     done
+    assert_equals "$bash_rc" "$GATE_RC" "the same exit code with either loader runtime"
+    assert_equals "$bash_out" "$GATE_OUT" "the same findings"
+    assert_equals "$bash_err" "$GATE_ERR" "the same messages"
     assert_equals "$ROWS" "$(toml_rows "$1")" "the same with either loader runtime"
 }
 toml_rows() {

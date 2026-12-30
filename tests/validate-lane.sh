@@ -243,7 +243,8 @@ test_a_lane_end_to_end() {
     assert_contains "$OUT" "ci=passing" "which names the gate too (#1388)"
     command rm "$REPO/librarian.toml"
     run_in "$REPO" "$LANE" check 1
-    assert_not_contains "$OUT" "ci=passing" "control: without either file the red gate counts"
+    assert_equals "1" "$RC" "control: without either file it is not safe ($OUT)"
+    assert_contains "$OUT" "reasons=ci-failing" "because the red gate counts"
     command mv "$SANDBOX/tiering.yml" "$REPO/.claude/ci-tiering.yml"
 
     # A git hook exports GIT_DIR, and `check` must not answer for that repository.

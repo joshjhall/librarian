@@ -411,7 +411,9 @@ _toml_skip() {
 # The full loader is in the workflow plugin, which may not be installed, so this is a
 # small reader for one key (_read_toml_patterns in patterns.py is its twin). It parses
 # the same TOML subset as librarian-config.sh, ignores every other key, and refuses
-# what it cannot parse: a line it skipped could have been this key.
+# what it cannot parse: a line it skipped could have been this key. It does not check
+# another key's value (`a = 1x`) or the encoding, so it can accept a file that tomllib,
+# in patterns.py, refuses. This key's value is the same in both.
 TOML_BLANK=$'^[ \t]*(#.*)?$'
 read_toml_patterns() {
     local file="$1" line table="" name array item items seen=$'\n'

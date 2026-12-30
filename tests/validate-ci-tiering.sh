@@ -147,6 +147,20 @@ test_an_unusable_file_is_not_untiered() {
     check_unusable "a broken system-level file"
 }
 
+test_an_unusable_yaml_file_is_not_untiered() {
+    local target
+    for target in /dev/null "$WORK/none"; do
+        fresh
+        command ln -s "$target" "$R/.claude/ci-tiering.yml"
+        run 1 --checkout "$R"
+        assert_equals "4:" "$RC:$OUT" "a link to $target"
+    done
+    fresh
+    command mkdir "$R/.claude/ci-tiering.yml"
+    run 1 --checkout "$R"
+    assert_equals "4:" "$RC:$OUT" "a directory in its place"
+}
+
 test_both_kinds_of_quote_are_refused() {
     fresh
     command printf 'schema_version = 1\n[ci_tiering]\nauto_retry_job = "it'"'"'s \\"x\\""\n' >"$R/librarian.toml"
@@ -231,6 +245,7 @@ run_test test_yaml_only "the YAML file alone, with its notice"
 run_test test_toml_only "librarian.toml alone"
 run_test test_toml_wins_per_key "both: librarian.toml wins for each key it sets"
 run_test test_an_unusable_file_is_not_untiered "an unusable file is exit 4"
+run_test test_an_unusable_yaml_file_is_not_untiered "nor is an unusable YAML file"
 run_test test_both_kinds_of_quote_are_refused "a value with both kinds of quote"
 run_test test_refs "which commit --ref reads"
 run_test test_the_hosts_own_file_is_not_a_repos "a config directory that is a repo"

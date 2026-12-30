@@ -83,8 +83,10 @@ test_health_toml_refusals() {
     toml_case "not TOML" 'garbage\n' refused
     command rm "$dir/librarian.toml"
     command mkdir "$dir/librarian.toml"
-    health_toml sh
-    assert_exit 1 "$RC" "a directory in its place"
+    for impl in $impls; do
+        health_toml "$impl"
+        assert_equals "1:" "$RC:$PRINTS" "a directory in its place ($impl)"
+    done
     command rmdir "$dir/librarian.toml"
     for impl in $impls; do
         command ln -sf /dev/null "$dir/librarian.toml"
@@ -95,8 +97,10 @@ test_health_toml_refusals() {
         assert_equals "1:" "$RC:$PRINTS" "a dangling link in its place ($impl)"
     done
     : >"$STDOUT_LIST"
-    health_toml sh
-    assert_equals "0:" "$RC:$ERR" "an empty list has nothing to scan"
+    for impl in $impls; do
+        health_toml "$impl"
+        assert_equals "0:" "$RC:$ERR" "an empty list has nothing to scan ($impl)"
+    done
 }
 
 # Valid TOML that only a real parser reads: the fallback refuses it, never skips it.
@@ -114,6 +118,19 @@ test_health_toml_outside_the_subset() {
         health_toml py
         assert_equals "0:other.py " "$RC:$PRINTS" "python reads: $body"
     done
+}
+
+# The one way the fallback is looser: it does not check another key's value.
+test_health_toml_bad_value_of_another_key() {
+    local dir sb RC ERR PRINTS
+    stdout_sandbox sb
+    dir="$sb"
+    command printf 'schema_version = 1\na = 1x\n[pre_review]\nstdout_is_output = ["src/cli.py"]\n' >"$dir/librarian.toml"
+    health_toml sh
+    assert_equals "0:other.py " "$RC:$PRINTS" "bash still reads the declared list"
+    [ "$HAVE_PY" -eq 1 ] || return 0
+    health_toml py
+    assert_equals "1:" "$RC:$PRINTS" "python refuses the file"
 }
 
 test_health_toml_wins_over_yaml() {

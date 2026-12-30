@@ -121,6 +121,7 @@ run_fragment_test test_health_toml_values "check-code-health: stdout_is_output i
 run_fragment_test test_health_toml_ignores_other_keys "check-code-health: keys from a newer librarian do no harm (#1388)"
 run_fragment_test test_health_toml_refusals "check-code-health: an unusable librarian.toml stops the scan (#1388)"
 run_fragment_test test_health_toml_outside_the_subset "check-code-health: the fallback refuses TOML it cannot parse (#1388)"
+run_fragment_test test_health_toml_bad_value_of_another_key "check-code-health: what the bash fallback does not check in librarian.toml (#1388)"
 run_fragment_test test_health_toml_wins_over_yaml "check-code-health: librarian.toml wins over pre-review.yml (#1388)"
 run_fragment_test test_health_bash_refusals 'check-code-health: the three bash $(—) cells stay silent, with the tech-debt-marker control (#842)'
 

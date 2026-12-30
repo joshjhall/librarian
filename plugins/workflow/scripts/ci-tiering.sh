@@ -140,6 +140,8 @@ else
     fi
     if [ -e "$YAML" ] || [ -L "$YAML" ]; then
         has_yaml=true
+        # A link to a device such as /dev/zero would never stop reading.
+        [ -f "$YAML" ] || die 4 "cannot read $YAML in $dir: not a regular file"
         yaml="$(command cat "$YAML")" || die 4 "cannot read $YAML in $dir"
     fi
 fi
