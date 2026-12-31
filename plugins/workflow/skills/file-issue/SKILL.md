@@ -37,7 +37,10 @@ Detect from `git remote get-url origin` (no origin: the first `git remote -v` li
 
 ### Step 2 — Auto-Label
 
-Apply labels using the rules in `label-guide.md`:
+Apply labels using the rules in `label-guide.md`. A label may hold only letters,
+digits and `_./:-`, because a path or an existing issue body can suggest one that
+would run as shell. If one has any other character, run no command with it: ask the
+user for another label. This covers the Update workflow too.
 
 - **`type/*`**: From user's type answer
 - **`severity/*`**: From user's severity answer
@@ -135,7 +138,8 @@ retry: the issue may exist already.
 
 - Identify missing label namespaces (type, severity, effort, component)
 - Ask user for any missing required labels (type, severity)
-- Auto-detect effort and component from the issue body
+- Auto-detect effort and component from the issue body, then check every label as in
+  Create Step 2
 - Reformat body into the structured template if not already formatted —
   preserve existing content as the "Context" section
 

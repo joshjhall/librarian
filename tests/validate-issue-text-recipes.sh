@@ -161,6 +161,23 @@ EOF
         assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'write `*` to `{dir}/.gitignore` first')" \
             "$f writes .gitignore before the title and body"
     done
+    # The placeholder allowlist trusts label tokens, so each file must state the check.
+    for f in workflow/skills/file-issue/SKILL.md workflow/agents/issue-filer.md \
+        review-audit/skills/codebase-audit/issue-templates.md; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'A label may hold only letters,')" \
+            "$f limits the characters of a label"
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'If one has any other character,')" \
+            "$f says what to do with an unsafe label"
+    done
+    f="$PLUGINS/review-audit/agents/issue-writer.md"
+    assert_equals "yes" "$(has_fixed "$f" '**Check the labels and `search_path`**: each label may hold only letters, digits')" \
+        "issue-writer checks the labels first"
+    assert_equals "yes" "$(has_fixed "$f" 'is the `audit/*` entry of `labels`, never built from `category`')" \
+        "issue-writer creates only the checked label"
+    for f in workflow/agents/issue-filer.md review-audit/agents/issue-writer.md; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'If the issue was created, empty `{dir}/body.md` with')" \
+            "$f empties the body file after a create"
+    done
     # The agent preloads the skill, whose cleanup step the bash-guard hook denies it.
     assert_equals "yes" "$(has_fixed "$si" 'A subagent skips')" \
         "file-issue tells a subagent to skip the rm"

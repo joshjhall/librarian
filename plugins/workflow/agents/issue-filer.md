@@ -68,6 +68,9 @@ Denied:
    - `component/*` — derive from affected file paths
    - `certainty/*` — only for audit-sourced findings
 
+   A label may hold only letters, digits and `_./:-`. If one has any other character,
+   return `action: "error"` and put it in no command.
+
 1. **Scope check**: If 9+ files or 4+ directories, warn and offer to split.
 
 1. **Format body**: Build issue body from `templates.md`:

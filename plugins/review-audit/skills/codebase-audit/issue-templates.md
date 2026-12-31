@@ -141,8 +141,9 @@ picking the files up. Then write the title, `audit: {category} — {title}`, to
 `{dir}/title.txt` (one line, no newline at the end) and the rendered template to
 `{dir}/body.md`.
 
-A label may hold only letters, digits and `_./:-`. If one has any other character, put
-it in no command here or under § Duplicate Detection.
+A label may hold only letters, digits and `_./:-`. If one has any other character, run
+no command here or under § Duplicate Detection for that issue, and report the label as
+an error.
 
 ### GitHub
 
