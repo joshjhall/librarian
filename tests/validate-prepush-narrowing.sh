@@ -151,8 +151,10 @@ test_handoff_record_selects_its_reader() {
     assert_contains "$out" "RUN:Unrelated	covers: $rec" "the gate naming the directory runs"
     assert_contains "$out" "RUN:Alpha	covers: plugins/p/scripts/alpha.sh" "the other path keeps its gate"
     assert_contains "$out" "SKIP:Beta" "an unrelated gate is still narrowed out"
-    # The gate names the directory in all of these, so only the rule's own
-    # scope can refuse them.
+    # The gate now names every neighbour's directory too, so a rule widened to
+    # emit one would map it: only the rule's own scope can refuse these.
+    fx_gate validate-unrelated.sh \
+        "D=\"$RECORDS/ $RECORDS/sub/ $RECORDS-old/ docs/verification/other-tally/ docs/verification/\""
     for p in docs/verification/new-e2e-1.md docs/verification/other-tally/1.tsv \
         "$RECORDS/notes.md" "$RECORDS/sub/1.tsv" "$RECORDS-old/1.tsv"; do
         assert_full "$(narrow_fx plugins/p/scripts/alpha.sh "$p")" "$p is mapped by no stage" "$p"
@@ -443,7 +445,9 @@ test_real_record_adds_only_its_gate() {
     assert_contains "$out" "RUN:$(label_of validate-golem-scripts.sh)	covers: $t" "the test change keeps its suite"
     assert_equals "RUN:$label	covers: $rec" \
         "$(command printf '%s\n' "$out" | command grep -F "covers: $rec")" \
-        "the record selects its own gate and no other"
+        "the record selects its own gate"
+    # A gate matching both paths names only the first, as `covers: $t (+1 more)`.
+    assert_not_contains "$out" " more)" "and no gate the test change selects also matches the record"
 }
 
 # --- The per-file lint scope -------------------------------------------------
