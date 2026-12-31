@@ -78,6 +78,7 @@ truncate -s 0 b=c /tmp/a
 rm /tmp/a=b
 rm -r live=x /tmp/a
 rm live:-x=y /tmp/a
+d=$(mktemp -d); echo x > $d/f
 IFS=:; v=a:live/b; truncate -s 0 /tmp/$v
 IFS=/; d=$(mktemp -d); rm -rf $d
 IFS=/; rm -rf $TMPDIR/a
@@ -115,9 +116,20 @@ deny rm /tmp/a &>/tmp/x\; live
 deny rm /tmp/a &>>"x&" live
 deny rm /tmp/a &>`echo x;echo y` live
 deny rm /tmp/a &>${v:-a;b} live
+deny rm /tmp/a &>${v-a;b} live
+deny rm /tmp/a &>${v-${w};b} live
+deny rm /tmp/a &>"${v-";"}" live
+deny rm /tmp/a &>""";" live
+deny rm /tmp/a &>x";" live
+deny rm /tmp/a &>"$v" live
+deny rm /tmp/a &>${v} live
+deny grep '&>' f; rm /tmp/a
 allow rm /tmp/a &>/dev/null
 allow rm /tmp/a &>$log; ls
 allow rm /tmp/a &>>out-1.log && ls
+allow d=$(mktemp -d); ls &>"$d/log"; rm -rf "$d"
+allow d=$(mktemp -d); ls &>"${d}"/log; rm -rf "$d"
+allow d=$(mktemp -d); ls &>${d}/a${n}.log; rm -rf "$d"
 EOF
 }
 
@@ -206,6 +218,8 @@ d=$(mktemp -d); truncate -s 0 $d/file
 d=$(mktemp -d); truncate -s 0 ${d}/file
 d=$(mktemp -d); rm -rf "$d"
 d=$(mktemp -d); rm -rf "$d"/*
+d=$(mktemp -d); rm -rf "${d}"
+rm -rf "${TMPDIR}"/x
 d=$(mktemp -d); while IFS= read -r l; do echo "$l"; done; rm -rf "$d"
 EOF
     spelling_is allow $'ls > /tmp/x\nrm -rf\t/tmp/x\npwd'

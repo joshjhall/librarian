@@ -41,6 +41,8 @@
 #      `> /tmp/$name.log`, `> /tmp/out.$$`, `rm /tmp/a $(cat list)`, and a write that
 #      ends right at a closing backtick. A redirect into the mktemp variable
 #      (`> $d/f`) was denied before #1912 and still is: only an operand may use it.
+#      An rm, mv or truncate is also denied when the command has an `&>` with an
+#      oddly spelled target, or a quoted one, as in `grep '&>' f; rm /tmp/a`.
 #      A plain path always works.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
@@ -820,7 +822,7 @@ operand_ok() {
 # An operand with a `=` is refused, not checked: after the command name it is a file
 # name, never an assignment.
 operand_spelling_ok() {
-    local head="${1%% *}" seg="${1#* }" tok prev="" plain rc=0 text rest tgt ended=0
+    local head="${1%% *}" seg="${1#* }" tok prev="" plain rc=0 text rest tgt name tail ended=0
     # Rule A only. The walk stops at its first match, so refusing an `rm` that the main
     # session may run would hide a later `git reset --hard` from Rule B.
     [ -n "$agent_id" ] || return 0
@@ -846,13 +848,30 @@ operand_spelling_ok() {
         rest="${rest#*'&>'}"
         rest="${rest#>}"
         rest="${rest#"${rest%%[! ]*}"}"
-        # Drop the redirect's own target. A quote or a backslash in it can hide an
-        # operator (`&>"x;" live`), so only plain characters and a `$name` are allowed.
+        # Drop the redirect's own target. A quote, a backslash or a `${` in it can hide
+        # an operator (`&>"x;" live`), so it must be plain characters, `$name` and
+        # `${name}`, with at most one pair of double quotes, which starts it.
         tgt="${rest%%[ ;&|()]*}"
+        rest="${rest#"$tgt"}"
+        while :; do
+            case "$tgt" in
+                *'${'*'}'*) ;;
+                *) break ;;
+            esac
+            name="${tgt#*'${'}"
+            tail="${name#*'}'}"
+            name="${name%%'}'*}"
+            case "$name" in
+                '' | *[!A-Za-z0-9_]*) return 1 ;;
+            esac
+            tgt="${tgt%%'${'*}$tail"
+        done
+        case "$tgt" in
+            '"'*'"'*) tgt="${tgt#'"'}" tgt="${tgt%%'"'*}${tgt#*'"'}" ;;
+        esac
         case "$tgt" in
             *[!A-Za-z0-9/_.\$-]*) return 1 ;;
         esac
-        rest="${rest#"$tgt"}"
         rest="${rest#"${rest%%[! ]*}"}"
         case "$rest" in
             '' | [';&|)']*) ;;
