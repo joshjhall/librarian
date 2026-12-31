@@ -77,8 +77,9 @@ jobs:
             echo "::error::No pull_request ci.yml run on ${HEAD_SHA}: nothing for the required Merge gate to come from. Push to the branch to start one."
             exit 1
           fi
-          # Everything below is decided from ONE read of the run, so an attempt that
-          # starts between two reads cannot be judged half by each (#1462).
+          # Everything below is decided from one `gh run view`, to leave a new
+          # attempt little room to start between reads (#1462). It is not atomic:
+          # gh may fetch the jobs in a second request.
           #
           # Re-run only what ci-full-run.sh's run_mode would (#1456): the leg
           # names carry select's mode (ci.yml). Narrowed (any leg) is re-run.

@@ -622,6 +622,7 @@ test_label_workflow_survives_a_rerun_race() {
         "$(RERUN_RC=1 LOST_VIEW=1 label_step completed failure 1 "$narrowed")"
     expect_label "refused, attempt unmoved" 1 1 "Could not re-run run 22" \
         "$(RERUN_RC=1 label_step completed failure 1 "$narrowed")"
+    assert_equals "7" "$(command grep -c '^sleep 5$' "$LBL/calls")" "after allowing 30s for a lagging number"
 }
 
 # --- A pre-push pass stands in for the narrowed legs (#1606) ----------------------
