@@ -85,6 +85,7 @@ run_fragment_test test_in_flight_prepush_run_is_cancelled_while_running "cancel:
 run_fragment_test test_verdict_after_a_cancel_belongs_to_its_attempt "cancel: after a cancel, only the cancelled attempt is re-run"
 run_fragment_test test_a_second_narrowed_attempt_is_cancelled_too "cancel: a later attempt that is narrowed too is cancelled as well"
 run_fragment_test test_narrowed_attempt_joined_after_a_lost_race_is_cancelled "cancel: a narrowed attempt joined after a lost re-run race is cancelled"
+run_fragment_test test_our_own_rerun_is_never_cancelled "cancel: the re-run this script started is never cancelled"
 run_fragment_test test_changed_attempt_is_not_cancelled "cancel: an attempt that moved or finished since the mode read is not cancelled"
 run_fragment_test test_refused_cancel_falls_back_to_waiting "cancel: a refused cancel waits, asks once, and is never a pass by itself"
 run_fragment_test test_unreadable_mode_in_flight_keeps_waiting "cancel: an unreadable mode keeps waiting"

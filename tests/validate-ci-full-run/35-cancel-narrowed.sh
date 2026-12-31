@@ -161,6 +161,16 @@ test_narrowed_attempt_joined_after_a_lost_race_is_cancelled() {
     done
 }
 
+test_our_own_rerun_is_never_cancelled() {
+    need_jq || return 0
+    # Its legs still read narrowed here, so only "we started it" protects it.
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json in_progress "" 2)" \
+        "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
+    run_cfr
+    assert_exit 0 "$RC" "the re-run passed"
+    assert_equals 0 "$(count 'run cancel')" "and was not cancelled"
+}
+
 test_changed_attempt_is_not_cancelled() {
     need_jq || return 0
     # The second view is the check right before the cancel.
