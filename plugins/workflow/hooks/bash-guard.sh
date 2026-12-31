@@ -451,28 +451,59 @@ _rule_b_target() {
 # is_scratch <path> -> return 0 only when the path is PREFIX-anchored under a
 # recognized scratch root (/tmp, /var/tmp, $TMPDIR). A substring match would
 # wrongly carve out a live path that merely contains `/tmp/` (`src/tmp/live`) or
-# one that escapes via `..` (`/tmp/../etc`), so anchor to the prefix and reject
-# any `..` traversal segment (#448 review).
+# one that escapes via `..` (`/tmp/../etc`), so anchor to the prefix and require
+# `_no_traversal` (#448 review).
 #
-# Bash can also build a `..` from a spelling that does not contain one: `.\./`,
-# `"."./`, `.$"."/`, `$'\56\56'/`, `.{.,}/` and the glob `.?/` (#1889). So quotes and
-# backslashes are removed before the check. `$'`, a glob after a leading dot, an extended
-# glob, and a brace list in a path with two dots are refused.
-# ACCEPTED GAP: a `..` that only the VALUE of a variable or a command holds.
-_quote_chars='[\\"'"'"']'
-_has_traversal() {
-    case "$1" in
-        *"\$'"*) return 0 ;;
+# _no_traversal <word> -> return 0 only when bash cannot turn the word into a path
+# with a `..` segment. Bash has too many ways to build one to list them (`.\./`,
+# `.$()./`, `.{.,}/`, `.?/`), so this accepts known-safe shapes and refuses the rest
+# (#1889). It also refuses a word that a blank or a separator may have cut short.
+#   - No backslash, `(`, backtick, `$'`, `$"`, `$[` or final `$`. One kind of quote, closed.
+#     Every `{` closed.
+#   - Each segment, after any leading `$NAME`, `${NAME}` or `$$`, starts with a letter,
+#     digit, `_` or `-`, or with a dot and then one of those, or holds no dot at all.
+# ACCEPTED GAP: a `..` or a `/` that only the VALUE of a variable holds.
+_no_traversal() {
+    # `$$` is a whole expansion, so drop it before looking for a cut-off `$`.
+    case "${1//\$\$/}" in
+        *\\* | *\(* | *\`* | *\$[\"\'[]* | *\$ | *\"*\'* | *\'*\"*) return 1 ;;
     esac
-    # shellcheck disable=SC2295  # a pattern on purpose
-    case "${1//$_quote_chars/}" in
-        *".."* | *".\$."* | */.[?*[]* | *[?*+@!]\(*) return 0 ;;
-        *\{*,*\}*) case "$1" in *.*.*) return 0 ;; esac ;;
-    esac
-    return 1
+    _nt_a="${1//[!\"\']/}"
+    [ $((${#_nt_a} % 2)) -eq 0 ] || return 1
+    _nt_a="${1//[!\{]/}"
+    _nt_b="${1//[!\}]/}"
+    [ "${#_nt_a}" -eq "${#_nt_b}" ] || return 1
+    _nt_rest="${1//[\"\']/}/"
+    while [ -n "$_nt_rest" ]; do
+        _nt_seg="${_nt_rest%%/*}"
+        _nt_rest="${_nt_rest#*/}"
+        while :; do
+            case "$_nt_seg" in
+                '$$'*) _nt_seg="${_nt_seg#??}" ;;
+                '${'[A-Za-z_]*'}'*)
+                    _nt_a="${_nt_seg#??}"
+                    case "${_nt_a%%\}*}" in
+                        *[!A-Za-z0-9_]*) return 1 ;; # `${x:-…}` can hold anything
+                    esac
+                    _nt_seg="${_nt_a#*\}}"
+                    ;;
+                '$'[A-Za-z_]*)
+                    _nt_a="${_nt_seg#?}"
+                    _nt_seg="${_nt_a#"${_nt_a%%[!A-Za-z0-9_]*}"}"
+                    ;;
+                '$'*) return 1 ;;
+                *) break ;;
+            esac
+        done
+        case "$_nt_seg" in
+            [A-Za-z0-9_-]* | .[A-Za-z0-9_-]*) ;;
+            *.*) return 1 ;;
+        esac
+    done
+    return 0
 }
 is_scratch() {
-    _has_traversal "$1" && return 1 # a traversal can escape the sandbox
+    _no_traversal "$1" || return 1
     case "$1" in
         /tmp | /var/tmp) return 0 ;;
         /tmp/* | /var/tmp/*) return 0 ;;
@@ -702,33 +733,6 @@ fi
 #
 # Scans `norm_redir` (#720), NOT `norm`: quoted `>`s have been neutralized there,
 # so only a real redirect operator is visible.
-#
-# _word_hides_traversal <token> <text from the token on> -> return 0 when the word
-# may go on past the blank that ended the token, and a `..` segment follows. A blank
-# does not end the word after a backslash, in an open quote, or in `$( )`, `${ }` or
-# backticks (#1889). Only one kind of quote, closed, proves that the word ended;
-# anything else reads all the text that follows, which can only deny more.
-_word_hides_traversal() {
-    case "$1" in
-        *[\\\`\$]* | *\"*\'* | *\'*\"*) ;;
-        *)
-            _wh_quotes="${1//[!\"\']/}"
-            [ $((${#_wh_quotes} % 2)) -eq 1 ] || return 1
-            ;;
-    esac
-    # `$'` hides a dot only behind an escape. Without one it is often the end of a
-    # quoted regex: grep 'x$'.
-    case "$2" in
-        *"\$'"*\\*) return 0 ;;
-    esac
-    # A newline was folded to `;`, so `\;` can be a line continuation: drop both.
-    _wh_text="${2//\\;/}"
-    # shellcheck disable=SC2295  # a pattern on purpose
-    case "${_wh_text//$_quote_chars/}" in
-        *"../"* | *".\$."* | */.[?*[]* | *[?*+@!]\(*) return 0 ;;
-    esac
-    return 1
-}
 redir_bad=1
 case "$norm_redir" in
     *">"*)
@@ -754,21 +758,17 @@ case "$norm_redir" in
             _tgt="${_rest%%[$' \t']*}"              # token up to the next blank
             # A separator or another redirect ends the token too: `2>/dev/null; ls`,
             # `2>&1)`, `>/dev/null<<EOF` (#1889). The loop reaches a later `>` itself.
-            # After an escape, quote or expansion it may be part of the name, and
-            # cutting there would hide a later `..`, so keep that token whole.
-            _cut="${_tgt%%[;|&)<>]*}"
-            case "$_cut" in
-                *[\\\"\'\`\$]*) ;;
-                *) _tgt="$_cut" ;;
-            esac
+            # A quoted or escaped one does not end it, but the cut then leaves an open
+            # quote, a backslash or an open expansion, which `_no_traversal` refuses.
+            _tgt="${_tgt%%[;|&)<>]*}"
             [ -n "$_tgt" ] || continue
             case "$_tgt" in
                 [0-9]) continue ;;     # `2>`/`>&1` fd number, not a file
                 /dev/null) continue ;; # discards output, writes nothing (#1889)
                 # The same, closing a backtick substitution: x=`ls 2>/dev/null`; pwd
-                /dev/null\` | /dev/null\`[\;\|\&\)]*) continue ;;
+                /dev/null\`) continue ;;
             esac
-            { is_scratch "$_tgt" && ! _word_hides_traversal "$_tgt" "$_rest"; } || {
+            is_scratch "$_tgt" || {
                 redir_bad=0
                 break
             }
@@ -783,7 +783,7 @@ esac
 # strictly to `mktemp_var` (#448 review #2).
 operand_ok() {
     is_scratch "$1" && return 0
-    if [ -n "$mktemp_var" ]; then
+    if [ -n "$mktemp_var" ] && _no_traversal "$1"; then
         case "$1" in
             '$'"$mktemp_var" | '"$'"$mktemp_var"'"' | \
                 '${'"$mktemp_var"'}' | '"${'"$mktemp_var"'}"') return 0 ;;
@@ -850,9 +850,12 @@ target_ok() {
 # or a newline — already mapped to `;` above). Order matters: collapse the
 # two-char operators `&&`/`||` to a break FIRST, then the single-char `&`/`|`, so
 # the two-char forms are not shredded into stray single breaks (#448 review).
+# An opening `$(`, `(` or backtick leaves its first character on the piece before it,
+# so an operand that goes on into a substitution (`/tmp/a$(x)/../..`) reads as cut short
+# and is refused, not as the complete path `/tmp/a` (#1889).
 # bash-3.2 clean — translate every separator to a newline, then read the lines.
 segments="$(printf '%s' "$norm" |
-    "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/\n/g; s/`/\n/g; s/(/\n/g; s/)/\n/g')"
+    "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/$\n/g; s/`/`\n/g; s/(/(\n/g; s/)/\n/g')"
 
 # Rule B (#662) target-tree tracking, threaded through the SAME ordered segment
 # walk that finds the deny-head — which is what makes it statement-ORDER-correct

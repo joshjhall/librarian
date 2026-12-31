@@ -587,23 +587,60 @@ rm -rf /tmp/.\./repo
 rm -rf /tmp/"."./repo
 rm -rf /tmp/.?/repo
 rm -rf /tmp/$'\56\56'/repo
+echo x > /tmp/.$()./repo/f
+echo x > /tmp/.``./repo/f
+echo x > /tmp/.$@./repo/f
+echo x > /tmp/.$e./repo/f
+echo x > /tmp/.${e}./repo/f
+echo x > /tmp/$e../repo/f
+echo x > /tmp/a\ b/..$()/repo/f
+echo x > /tmp/$( :)..$e/repo/f
+echo x > /tmp/$( :)..``/repo/f
+echo x > /tmp/a${e:- b}/../../repo/f
+echo x > /tmp/a${e:-;}/../../repo/f
+echo x > /tmp/a$[1 + 2]/../../repo/f
+echo x > /tmp/a${e:-/.}./repo/f
+rm -rf /tmp/.{?,}/repo
+rm -rf /tmp/{.,x}{.,y}/repo
+rm -rf /tmp/a{/,x}.{,y}./repo
+rm -rf /tmp/.$()./repo
+rm -rf /tmp/.``./repo
+rm -rf /tmp/.$e./repo
+rm -rf /tmp/a$(:)/../../repo
+rm -rf /tmp/a`:`/../../repo
+rm -rf /tmp/.@(.)/repo
+rm -rf /tmp/"a b"/../../repo
+rm -rf /tmp/a\;b/../../repo
+rm -rf /tmp/a $(echo repo)
+d=$(mktemp -d); rm -rf "$d"/../../repo
+d=$(mktemp -d); rm -rf $d/.$()./repo
 EOF
     assert_equals "deny" "$(typed_decision review-audit:checker $'echo x > /tmp/.\\\n./repo/f')" \
         "a line continuation does not hide a traversal"
+    assert_equals "deny" "$(typed_decision review-audit:checker $'rm -rf /tmp/.\\\n./repo')" \
+        "a line continuation does not hide a traversal from rm"
     assert_equals "deny" "$(typed_decision review-audit:checker $'echo x >\ttracked.py')" \
         "a leading tab does not hide the target"
     while IFS= read -r cmd; do
         assert_equals "allow" "$(typed_decision review-audit:checker "$cmd")" "allowed: $cmd"
     done <<'EOF'
-echo x > /tmp/a\ b
-echo x > /tmp/"a b"/f
-echo x > /tmp/$(id -u)/f
+echo x > /tmp/"a"/f
+echo x > /tmp/out.$$
+echo x > /tmp/$$.log
+echo x > /tmp/${USER}/a.b.c
+echo x > /tmp/.hidden/a..b
+(echo x > /tmp/f)
+x=$(ls 2>/tmp/err); echo $x
 git diff origin/main...HEAD > /tmp/$USER.diff
 ls ../other > /tmp/"log"; cat ../other/f
 echo x > $TMPDIR/out; git log a..b
 rm -rf /tmp/"a"/b
 rm -rf /tmp/build.*
 rm -rf /tmp/build.{a,b}
+rm -rf /tmp/*
+(rm -rf /tmp/a)
+d=$(mktemp -d); rm -rf "$d"
+d=$(mktemp -d); rm -rf "$d"/a.b ${d}/c
 echo x > /tmp/$USER.log; grep 'foo$' bar
 EOF
 }
