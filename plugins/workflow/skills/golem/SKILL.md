@@ -303,6 +303,9 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   > on its own (#654). If you finish by hand instead, that label removal is part
   > of the job.
 
+  Where the repo forbids closing keywords (#1911), say instead that the issue stays open,
+  and to close it and remove the label once the work is accepted.
+
 - **`--teardown N` re-entry:** verify the PR/branch actually **merged** before
   removing anything — key off the **merged PR / branch**, never the state file
   (`/workflow:ship-issue` deletes `next-issue-N.json` on completion, so it is already gone):

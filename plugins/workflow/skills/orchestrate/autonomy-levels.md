@@ -214,6 +214,8 @@ Rules that hold for every dead-end summary, at every level:
   on a golem run; by hand it is
   `gh issue edit {N} --remove-label "status/pr-pending"`
   (GitLab: `glab issue update {N} --unlabel "status/pr-pending"`).
+  Where the repo forbids closing keywords (#1911), the issue stays open: say instead to
+  keep the label until a person closes it (`ship-issue/closing-keywords.md`).
 - **Surface it on the feed** as a `dead-end` event (message begins `DEAD-END:`)
   so `golem-status.sh` / `golem-gate-watch.sh` flag it distinctly from a routine
   `escalation` and point the operator at `golem-attach.sh {N}`. See

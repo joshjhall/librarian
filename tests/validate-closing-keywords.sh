@@ -127,6 +127,8 @@ test_the_base_decides() {
     g branch origin/main
     check
     assert_exit 1 "$RC" "a local branch called origin/main is not the base"
+    ask check --base refs/remotes/origin/main --head "$(g rev-parse HEAD)"
+    found "the full name of the base" "commit $(g rev-parse --short=12 HEAD): Closes #12"
 }
 
 test_words() {
@@ -147,6 +149,8 @@ CLOSED: #12|CLOSED: #12
 Fix #12.|Fix #12
 fixes acme/widgets#12|fixes acme/widgets#12
 (fixed #12)|fixed #12
+_Closes #12_|Closes #12
+**Closes #12**|Closes #12
 Resolve GH-12|Resolve GH-12
 resolves\n#12|resolves #12
 resolved https://github.com/acme/widgets/issues/12|resolved https://github.com/acme/widgets/issues/12
@@ -186,6 +190,12 @@ ROWS
     only $'change\n\nImplements #12'
     check --platform github
     clean "--platform github overrides the remote"
+    # merge-queue.sh always names the platform. On GitHub's host only the flag can widen
+    # the list.
+    base "$FORBID"
+    commit $'change\n\nImplements #12'
+    check --platform gitlab
+    found "--platform gitlab alone" "commit $(g rev-parse --short=12 HEAD): Implements #12"
 }
 
 # A self-hosted GitLab need not have "gitlab." in its name, so only a known GitHub host

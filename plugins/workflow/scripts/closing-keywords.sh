@@ -134,7 +134,8 @@ if [ "$platform" = gitlab ] || [ "$wide" -eq 1 ]; then
 fi
 # #12, owner/repo#12, GH-12, or the URL of an issue.
 issue='([[:alnum:]_./-]*#|GH-|https?://[[:alnum:]_.~/:-]+/(issues|work_items)/)[0-9]+'
-CLOSING="(^|[^[:alnum:]_])(($words)([[:space:]]*:[[:space:]]*|[[:space:]]+)$filler$issue)(\$|[^[:alnum:]_])"
+# `_` is a boundary too: `_Closes #12_` is that text in italics.
+CLOSING="(^|[^[:alnum:]])(($words)([[:space:]]*:[[:space:]]*|[[:space:]]+)$filler$issue)(\$|[^[:alnum:]])"
 
 hits=""
 # scan SOURCE TEXT — add a hit when TEXT holds a closing keyword. bash's own matcher, so
