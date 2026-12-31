@@ -1,0 +1,1 @@
+2026-12-31	1460	186171	106	3	3 requests: marker, state file and issue/PR state in one batch, then merge-step, CI checks and recorder reads, then this write

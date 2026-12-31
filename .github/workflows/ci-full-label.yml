@@ -80,7 +80,8 @@ jobs:
           fi
           # Everything below is decided from one `gh run view`, to leave a new
           # attempt little room to start between reads (#1462). It is not atomic:
-          # gh may fetch the jobs in a second request.
+          # gh may fetch the jobs in a second request. So before a real failure is
+          # reported, the attempt is read again (#1917).
           #
           # Re-run only what ci-full-run.sh's run_mode would (#1456): the leg
           # names carry select's mode (ci.yml). Narrowed (any leg) is re-run.
@@ -111,9 +112,31 @@ jobs:
             gh run watch "$run_id" --repo "$REPO" --interval 60 >/dev/null || true
             verdict="$(read_run)" || verdict="unreadable - unknown 0"
             read -r status conclusion mode attempt <<<"$verdict"
-            [ "$status" != "completed" ] || break
+            if [ "$status" = "completed" ]; then
+              if [ "$mode" = "unknown" ] && [ "$attempt" != "1" ]; then
+                mode=full
+              fi
+              # Only a real failure needs the second read: a pass re-runs nothing,
+              # and a re-run call that loses to a newer attempt is handled below.
+              if [ "$conclusion" = "success" ] || [ "$mode" != "full" ]; then
+                break
+              fi
+              now="$(gh run view "$run_id" --repo "$REPO" --json attempt --jq .attempt)" || now=""
+              # An attempt that cannot be read is not known to be unchanged: try again.
+              if [ -z "$now" ]; then
+                status=unconfirmed
+              elif [ "$now" -gt "$attempt" ]; then
+                status="superseded by attempt ${now}"
+              else
+                break
+              fi
+            fi
             sleep 30
           done
+          if [ "$status" = "unconfirmed" ]; then
+            echo "::error::Run ${run_id} on ${HEAD_SHA} (attempt ${attempt}) looks like a real failure, but its attempt could not be read again to confirm that. Not re-run. Re-add the label to try again."
+            exit 1
+          fi
           if [ "$status" != "completed" ]; then
             echo "::error::Run ${run_id} is still '${status}' after the watch; not re-running an in-flight run. Re-add the label once it finishes."
             exit 1
@@ -123,9 +146,6 @@ jobs:
             echo "### Full CI run not needed" >>"$GITHUB_STEP_SUMMARY"
             echo "Run ${run_id} on \`${HEAD_SHA}\` already passed (the Merge gate passes only on full)." >>"$GITHUB_STEP_SUMMARY"
             exit 0
-          fi
-          if [ "$mode" = "unknown" ] && [ "$attempt" != "1" ]; then
-            mode=full
           fi
           if [ "$mode" = "full" ]; then
             echo "::error::Run ${run_id} on ${HEAD_SHA} (attempt ${attempt}) was not narrowed and failed; that is a real failure, not re-run."
