@@ -687,9 +687,9 @@ test_work_observer_ignores_ambient_golem_id() {
         "a --worktree read answers about the SUBJECT even when \$GOLEM_ID names another golem"
 }
 
-# count_as_golem_9 <sandbox> [count args...] — count from inside a repo where the
+# work_as_golem_9 <sandbox> <subcommand> [args...] — run from inside a repo where the
 # caller, GOLEM_ID=golem-9, has one open job of its own.
-count_as_golem_9() {
+work_as_golem_9() {
     local sb="$1"
     shift
     RUN_RC=0
@@ -697,7 +697,14 @@ count_as_golem_9() {
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
             HOME="$sb" GOLEM_ID=golem-9 \
             GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
-            "$REAL_BASH" "$WORK" count "$@" 2>&1)" || RUN_RC=$?
+            "$REAL_BASH" "$WORK" "$@" 2>&1)" || RUN_RC=$?
+}
+
+# count_as_golem_9 <sandbox> [count args...]
+count_as_golem_9() {
+    local sb="$1"
+    shift
+    work_as_golem_9 "$sb" count "$@"
 }
 
 # A --worktree that cannot be resolved must count 0, never the CALLER's own jobs
@@ -919,6 +926,27 @@ test_work_list_observer_flags() {
     run_work_at "$WORKDIR" nested/worktrees nested/worktrees/.status list --worktree "$sb/nope"
     assert_exit 2 "$RUN_RC" "list refuses a non-golem-worktree path"
     assert_contains "$RUN_OUT" "not a golem worktree" "and says why"
+}
+
+# An empty --worktree is an observer's question with no subject. `list` must refuse
+# it, never answer with the CALLER's jobs (#1897).
+test_work_list_empty_worktree_is_not_the_caller() {
+    local sb
+    new_sandbox sb
+    plant_work_registry "$sb" golem-9 \
+        "$(work_register_line work-1-aaaa bash "the caller's job" "$(_work_now)")"
+
+    work_as_golem_9 "$sb" list
+    assert_exit 0 "$RUN_RC" "list without --worktree exits 0"
+    assert_contains "$RUN_OUT" "work-1-aaaa" "and still lists the caller's job"
+
+    work_as_golem_9 "$sb" list --worktree ""
+    assert_exit 2 "$RUN_RC" "list refuses an empty --worktree"
+    assert_contains "$RUN_OUT" "--worktree is empty" "and names the problem"
+    assert_not_contains "$RUN_OUT" "work-1-aaaa" "and prints none of the caller's jobs"
+    work_as_golem_9 "$sb" list --worktree "" --golem golem-9
+    assert_exit 2 "$RUN_RC" "--golem does not make an empty --worktree valid"
+    assert_not_contains "$RUN_OUT" "work-1-aaaa" "nor borrow the caller's status dir"
 }
 
 # --- cmd_complete + cmd_list validation branches (#949 review cycle 2) -------

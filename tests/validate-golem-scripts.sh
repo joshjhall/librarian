@@ -763,6 +763,7 @@ run_fragment_test test_work_unknown_subcommand_fails_loud "golem-work: an unknow
 run_fragment_test test_work_dangling_flag_refuses "golem-work: a dangling flag refuses instead of collapsing to a default (#949)"
 run_fragment_test test_work_count_stays_fail_soft_on_runtime_conditions "golem-work: count stays fail-soft on RUNTIME conditions (#949)"
 run_fragment_test test_work_list_observer_flags "golem-work: list's observer flags are exercised directly (#949)"
+run_fragment_test test_work_list_empty_worktree_is_not_the_caller "golem-work: list refuses an empty --worktree, never lists the caller's jobs (#1897)"
 run_fragment_test test_work_complete_rejects_malformed_id "golem-work: complete rejects a malformed / traversal / duplicate id (#949)"
 run_fragment_test test_work_list_rejects_positional_argument "golem-work: list rejects a stray positional argument (#949)"
 run_fragment_test test_work_compact_truncates_when_empty "golem-work: the registry FILE is truncated once nothing is open (#949)"
