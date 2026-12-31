@@ -48,6 +48,14 @@ commit() {
     g add -A
     g commit -q -m change
 }
+# stage FILE… — commit new files through the index alone. A Mac's disk cannot hold two names
+# that differ only in case.
+stage() {
+    local f blob
+    blob="$(command printf 'x\n' | g hash-object -w --stdin)"
+    for f in "$@"; do g update-index --add --cacheinfo "100644,$blob,$f"; done
+    g commit -q -m stage
+}
 # paths LIST — a librarian.toml with that TOML array.
 paths() { command printf 'schema_version = 1\\n[review]\\nhuman_merge_paths = [%s]\\n' "$1"; }
 
@@ -230,8 +238,7 @@ test_submodules() {
 }
 
 test_odd_names() {
-    # shellcheck disable=SC1003
-    base "$(paths '"*.lock", '"'"'\\#x'"'"', "a b/", ":(top)y", "é.sh", "q\\"x", "c, d"')"
+    base "$(paths '"*.lock", "/#x", "a b/", ":(top)y", "é.sh", "q\\"x", "c, d"')"
     put 'new
 line.lock' 1
     put '#x' 1
@@ -251,18 +258,13 @@ line.lock' 1
     assert_contains "$OUT" "path=\$'\\303\\251.sh'" "a non-ASCII name is escaped"
 }
 
-test_bracket_patterns() {
-    # shellcheck disable=SC1003
-    base "$(paths '"/a[bc]", "/d[[:digit:]_]", "/e[]x]", "/f[!g]", '"'"'/h\[i'"'")"
-    put ab 1
-    put d7 1
-    put 'e]' 1
-    put fx 1
-    put 'h[i' 1
-    put fg 1
+# Without brackets, `?` is how a list names a path that holds one.
+test_bracket_in_a_path() {
+    base "$(paths '"/app/?id?/"')"
+    put 'app/[id]/page' 1
+    put app/id/page 1
     commit
-    check
-    assert_equals "1 5" "$RC $(command printf '%s\n' "$OUT" | command sed -n 's/^matched=//p')" "complete brackets still work"
+    human "a bracket in a path" 'app/\[id\]/page'
 }
 
 test_a_long_list_is_cut() {
@@ -280,47 +282,49 @@ test_a_long_list_is_cut() {
 
 # On a filesystem that ignores case, a path spelled otherwise is the same file.
 test_letter_case() {
-    base "$(paths '"/bin/gate.sh"')" x
-    put bin/Gate.sh weaker
-    commit
-    human "a file in another case" bin/Gate.sh
-    base "$(paths '"/Scripts/"')" x
-    put scripts/run weaker
-    commit
-    human "a directory in another case" scripts/run
-    base "$(paths '"/bin/gate.sh"')" x
-    put Librarian.toml 'schema_version = 1'
-    commit
-    human "librarian.toml in another case" Librarian.toml
-    # Ignoring case, [!k] refuses K as well, so only the exact match finds this one.
-    base "$(paths '"/[!k]eep.sh"')" x
-    put Keep.sh weaker
-    commit
-    human "a negated bracket still counts case" Keep.sh
-    base "$(paths '"/bin/gate.sh"')" bin/gate.sh
-    put bin/gate.sh weaker
-    commit
-    check
-    assert_contains "$OUT" "matched=1" "a path that matches both ways counts once"
-    base "$(paths '"/bin/gate.sh"')" x
-    put bin/Gate.shx y
-    commit
-    free "another name is not another case"
+    base "$(paths '"/bin/gate.sh", "/Scripts/"')" bin/gate.sh
+    stage bin/Gate.sh scripts/run Librarian.toml bin/Gate.shx
+    human "names in another case" Librarian.toml bin/Gate.sh scripts/run
 }
+
+# Every two-character pattern of these against every two-character name. The shell's own
+# globs, on lowercased text, say what must match. The names are in the order git lists them.
+test_letter_case_trial() {
+    local a b p pattern want names="" missed=""
+    for a in G _ g k; do for b in G _ g k; do names="$names $a$b"; done; done
+    for a in g G '?' '*' _; do
+        for b in g G '?' '*' _; do
+            base "$(paths "\"/$a$b\"")"
+            # shellcheck disable=SC2086
+            stage $names
+            pattern="$(lower "$a$b")"
+            want=""
+            for p in $names; do
+                # shellcheck disable=SC2254
+                case "$(lower "$p")" in $pattern) want="$want$p " ;; esac
+            done
+            check
+            [ "$(command printf '%s\n' "$OUT" | command sed -n 's/^path=//p' | command tr '\n' ' ')" = "$want" ] ||
+                missed="$missed /$a$b"
+        done
+    done
+    assert_equals "" "$missed" "every pattern reserves each name in every case, and no other"
+}
+lower() { command printf '%s' "$1" | command tr '[:upper:]' '[:lower:]'; }
 
 # Settings of the host that would hide a path or change a match.
 test_hostile_settings() {
     local keep="$GIT_CONFIG_GLOBAL"
     base "$(paths '"/sub/gate.sh"')" sub/gate.sh sub2/x
     put sub/gate.sh weaker
-    put sub/GATE.sh x
     put sub2/x changed
     commit
+    stage sub/GATE.sh
     command printf '!gate.sh\n*\n' >"$SANDBOX/ignore"
     command cp "$keep" "$SANDBOX/hostile"
     GIT_CONFIG_GLOBAL="$SANDBOX/hostile"
     command git config --global core.excludesFile "$SANDBOX/ignore"
-    command git config --global core.ignoreCase true
+    command git config --global core.ignoreCase false
     command git config --global diff.relative true
     command git config --global diff.renames copies
     command git config --global diff.ignoreSubmodules all
@@ -362,8 +366,8 @@ test_cannot_tell() {
     cannot_tell 4 "an unusable file" "unusable"
     # git would skip each of these, never match it, or let it exempt a path.
     for bad in '" "' '"#x"' '"!gate.sh"' '" gate.sh"' '"./gate.sh"' '"../gate.sh"' '"/./gate.sh"' '"/../gate.sh"' '"//gate.sh"' \
-        '"a/../gate.sh"' '"a//gate.sh"' '"/"' '"."' '"a/.."' '"gate.s[h"' '"gate.[!]"' '"gate.[[:foo:]]h"' \
-        '"gate.[[:alpha:]"' "'gate.sh\\\\'"; do
+        '"a/../gate.sh"' '"a//gate.sh"' '"/"' '"."' '"a/.."' '"gate.s[h"' '"[Gg]ate.sh"' '"gate.sh]"' \
+        '"gate.sh "' "'gate.sh\\\\'" "'\\\\gate.sh'"; do
         base "$(paths "\"/ok\", $bad")" gate.sh
         put gate.sh weaker
         commit
@@ -515,8 +519,9 @@ run_test test_only_the_prs_own_changes_count "only the PR's own changes count"
 run_test test_every_merge_base_counts "every merge base counts"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
-run_test test_bracket_patterns "bracket expressions"
+run_test test_bracket_in_a_path "a bracket in a path"
 run_test test_letter_case "letter case"
+run_test test_letter_case_trial "letter case: every small pattern"
 run_test test_a_long_list_is_cut "a long list of paths"
 run_test test_hostile_settings "the host's git settings change nothing"
 run_test test_cannot_tell "what cannot be told is not 'free'"

@@ -308,12 +308,12 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
   as a remote-tracking ref (`origin/main`), not as a local branch or a commit.
 - While the list has an entry, `librarian.toml` itself is reserved too.
 - Patterns are gitignore-style. Start one with `/` to match only from the repo root. A
-  pattern is refused when it is blank, starts with a space, `#` or `!`, has an empty,
-  `.` or `..` path segment (`//x`, `./x`), ends in a lone backslash, or has a `[` that
-  starts no complete `[...]`. Write a literal one as `\[`.
-- A path that differs from a reserved one only in the case of ASCII letters is reserved
-  too, because on a Mac `bin/Gate.sh` overwrites `bin/gate.sh`. Other spellings that a
-  filesystem may treat as the same name, such as `É` and `é`, are not recognised.
+  pattern is refused when it holds a `[`, `]` or backslash, is blank, starts or ends with
+  a space, starts with `#` or `!`, or has an empty, `.` or `..` path segment (`//x`,
+  `./x`). `?` stands for any one character, so `/app/?id?/` reserves `app/[id]/`.
+- The case of ASCII letters does not count, because on a Mac `bin/Gate.sh` overwrites
+  `bin/gate.sh`. Other spellings that a filesystem may treat as the same name, such as
+  `É` and `é`, are not recognised.
 - Every path that the PR changes counts: both sides of a rename, a deletion, a mode
   change and a submodule bump.
 - If the base's file or the diff cannot be read, nothing merges until that is fixed.
