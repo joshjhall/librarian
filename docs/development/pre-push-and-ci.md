@@ -96,7 +96,10 @@ body to pin it.
 plugin) runs before every merge or `arm`, pinned to the head about to merge. It
 works on the head's own `pull_request` run: it reuses it if it passed, joins it
 in flight, or re-runs all its jobs, and ci.yml's `select` treats any attempt
-after the first as full. It re-runs only a narrowed run, read from the leg job
+after the first as full. An in-flight run that is already known to be narrowed is
+cancelled and re-run instead of waited out, since its Merge gate can only be red
+(#1860). A full one, or one whose mode is not readable yet, is never cancelled.
+It re-runs only a narrowed run, read from the leg job
 names, which carry select's mode. A full run that failed is a real failure, with
 one exception (#1440): when its only red is a bsd-probe that never got a runner, on
 an attempt `bsd-probe-retry.yml` retries, it waits up to 5 minutes for that retry
