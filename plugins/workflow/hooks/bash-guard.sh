@@ -763,19 +763,31 @@ case "$norm_redir" in
             _rest="${_rest#*>}"
             _rest="${_rest#>}" # second `>` of `>>`
             _rest="${_rest#|}" # `>|` still writes a file
+            _dup=1
+            case "$_rest" in '&'*) _dup=0 ;; esac
             _rest="${_rest#&}" # `>&2` fd-dup, or `>&file`
             # Only a space or tab ends a word in bash. `[[:space:]]` also matches CR,
             # VT, FF and Unicode spaces, and would hide a `..` after one (#1889).
             _rest="${_rest#"${_rest%%[!$' \t']*}"}" # trim leading blanks
             _tgt="${_rest%%[$' \t']*}"              # token up to the next blank
+            # Check the whole token before the cut below shortens it. `<(x)` does not end
+            # a word: bash opens `/tmp/a<(:)/../f` as `/tmp/a/dev/fd/63/../f` (#1889).
+            case "$_tgt" in
+                *..* | *'<('* | *'>('*)
+                    redir_bad=0
+                    break
+                    ;;
+            esac
             # A separator or another redirect ends the token too: `2>/dev/null; ls`,
             # `2>&1)`, `>/dev/null<<EOF` (#1889). The loop reaches a later `>` itself.
             # A quoted or escaped one does not end it, but the cut then leaves an open
             # quote, a backslash or an open expansion, which `_no_traversal` refuses.
             _tgt="${_tgt%%[;|&)<>]*}"
             [ -n "$_tgt" ] || continue
+            case "$_dup$_tgt" in
+                0[0-9]) continue ;; # `>&1` names an fd; `>1` writes a file named 1
+            esac
             case "$_tgt" in
-                [0-9]) continue ;;     # `2>`/`>&1` fd number, not a file
                 /dev/null) continue ;; # discards output, writes nothing (#1889)
                 # The same, closing a backtick substitution: x=`ls 2>/dev/null`; pwd
                 /dev/null\`) continue ;;
@@ -823,6 +835,11 @@ target_ok() {
         git\ * | /usr/bin/git\ *) seg="${seg#* }" ;; # lint-allow-path: deny-set match DATA, not an invocation
     esac
     for tok in $seg; do
+        # Before the skips below: a backslash can stand for a control character that
+        # joins a flag or a `VAR=` to a live path (#1889).
+        case "$tok" in
+            *\\*) return 1 ;;
+        esac
         if [ "$skip_next" = "1" ]; then
             skip_next=0
             # The skipped token is a size/reference VALUE — but if it looks like a

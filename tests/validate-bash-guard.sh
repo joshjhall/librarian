@@ -533,6 +533,13 @@ ls >/dev/null>tracked.py
 cat >tracked.py<<X
 x=`ls 2>/dev/null; echo x >tracked.py`
 echo x >/dev/null`echo .py`
+echo x > /tmp/a<(:)/../../repo/f
+echo x > /tmp/a<( :)/../../repo/f
+echo x > <(:)/../repo/f
+echo x >1<(:)/repo/f
+echo x >/dev/null<(:)/../f
+echo x > 1
+echo x >1;ls
 EOF
     # Bash keeps these inside a word, so a `..` after one is still part of the path.
     local ch
@@ -601,6 +608,11 @@ echo x > /tmp/a${e:-;}/../../repo/f
 echo x > /tmp/a$[1 + 2]/../../repo/f
 echo x > /tmp/a${e:-/.}./repo/f
 echo x > /tmp/x$${/c,/.}./repo/f
+echo x > /tmp/x$${a,b}
+echo x > /tmp/${e:-.}${f:-.}/repo
+echo x > /tmp/a$(id)/../../repo/f
+echo x > /tmp/a$(id)
+echo x > /tmp/$1
 rm -rf /tmp/.{?,}/repo
 rm -rf /tmp/{.,x}{.,y}/repo
 rm -rf /tmp/a{/,x}.{,y}./repo
@@ -632,7 +644,8 @@ EOF
     local ch verb
     for ch in $'\r' $'\v' $'\f' $'\001'; do
         for verb in 'rm -rf' mv; do
-            for cmd in "$verb /tmp/x${ch}/../../repo/f" "$verb /tmp/x${ch}-/../../repo/f"; do
+            for cmd in "$verb /tmp/x${ch}/../../repo/f" "$verb /tmp/x${ch}-/../../repo/f" \
+                "$verb /tmp/x -- -${ch}/repo/f" "$verb /tmp/x a=${ch}/repo/f"; do
                 assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
             done
         done
