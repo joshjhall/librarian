@@ -50,12 +50,13 @@ case "$1 $2" in
         "$PR_SB/merge.sh"
         ;;
     "api repos/{owner}/{repo}/pulls?"*)
+        [ ! -f "$PR_SB/list_fails" ] || exit 1
         # The forge filters by head owner. A fork can have the owner's name in an organization.
         [[ "$2" == *"?head={owner}:release/v"*"&base=main&state=all"* ]] || exit 1
         pr() { # NUMBER STATE HEAD-SHA MERGE-SHA HEAD-REPO
             local st=closed merged=null
             [ "$2" != OPEN ] || st=open
-            [ "$2" != MERGED ] || merged='"2026-01-01T00:00:00Z"'
+            [ "$2" != MERGED ] || merged="\"202$1-01-01T00:00:00Z\""
             printf '{"number":%s,"state":"%s","merged_at":%s,"merge_commit_sha":"%s","html_url":"https://x/%s","head":{"sha":"%s","repo":{"full_name":"%s"}},"base":{"repo":{"full_name":"o/r"}}}' \
                 "$1" "$st" "$merged" "$4" "$1" "$3" "$5"
         }
@@ -735,11 +736,20 @@ test_an_open_pr_comes_first() {
     pr_auto "$sb" patch
     command rm -f "$sb.d/merge_refused"
     : >"$sb.d/merged_too"
-    # What is listed first after the merge does not matter to this case.
-    command printf 'rm -f "$PR_SB/merged_too"\n' >"$sb.d/on_ci.sh"
     pr_release "$sb" --finish 1.2.4
     assert_contains "$OUT" "Release PR: https://x/7" "the open PR, not the merged one: $OUT"
-    assert_contains "$OUT" "Pushed tag: v1.2.4" "is the one released"
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "is the one released, and of two merged ones the later"
+}
+
+test_an_unread_pr_list_is_not_no_pr() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/list_fails"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "the forge does not answer: $OUT"
+    assert_contains "$OUT" "gh cannot list the PRs of release/v1.2.4" "says so"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr create" "and opens no PR"
 }
 
 test_a_failed_commit_says_how_to_go_on() {

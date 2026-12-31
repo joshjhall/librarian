@@ -910,6 +910,17 @@ armed_gitlab() {
     esac
 }
 
+# arm_refused — for cmd_arm, whose variables it reads and sets: an earlier arm can still
+# be on, so read the state back and warn unless it is known to be off.
+arm_refused() {
+    read_back="$("armed_$platform" "$pr")" || read_back=""
+    case "$read_back" in
+        unarmed | merged) return 0 ;;
+        armed | queued) armed=true ;;
+    esac
+    printf 'merge-queue: #%s may not be merged here, and its auto-merge is %s: disarm it now\n' "$pr" "${read_back:-unreadable}" >&2
+}
+
 cmd_arm() {
     local pr="" head="" base="" platform="" attempt=0 read_back policy flag rc=0 armed=false
     while [ $# -gt 0 ]; do
@@ -949,12 +960,7 @@ cmd_arm() {
     case "$rc:$policy" in
         0:human_merge=false*) ;;
         *)
-            read_back="$("armed_$platform" "$pr")" || read_back=""
-            case "$read_back" in armed | queued) armed=true ;; esac
-            case "$read_back" in
-                unarmed | merged) ;;
-                *) printf 'merge-queue: #%s may not be merged here, and its auto-merge is %s: disarm it now\n' "$pr" "${read_back:-unreadable}" >&2 ;;
-            esac
+            arm_refused
             case "$rc:$policy" in
                 1:human_merge=true*) ;;
                 *) die "cannot tell whether a human must merge #$pr; this call did not arm it" ;;
@@ -964,8 +970,10 @@ cmd_arm() {
             ;;
     esac
     # How to merge is the repo's choice too (#1386), and the script says why it refuses.
-    policy="$("${BASH:-bash}" "$SCRIPT_DIR/delivery-policy.sh" merge-method --base "$base" --pr "$pr" --platform "$platform")" ||
+    policy="$("${BASH:-bash}" "$SCRIPT_DIR/delivery-policy.sh" merge-method --base "$base" --pr "$pr" --platform "$platform")" || {
+        arm_refused
         die "cannot use the repo's merge method for #$pr; this call did not arm it"
+    }
     flag="${policy#*flag=}"
     flag="${flag%%$'\n'*}"
     while [ "$attempt" -lt 2 ]; do

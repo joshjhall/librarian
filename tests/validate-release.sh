@@ -175,6 +175,7 @@ run_fragment_test test_two_merge_bases_need_a_human "release PR: two merge bases
 run_fragment_test test_unknown_tiering_stops_the_release "release PR: a tiering that cannot be read stops the release"
 run_fragment_test test_a_refused_tag_can_be_pushed_later "release PR: a refused tag can be pushed later"
 run_fragment_test test_an_open_pr_comes_first "release PR: an open PR comes before a merged one"
+run_fragment_test test_an_unread_pr_list_is_not_no_pr "release PR: an unread PR list is not 'no PR'"
 run_fragment_test test_a_failed_commit_says_how_to_go_on "release PR: a failed commit says how to go on"
 run_fragment_test test_the_policy_is_read_after_ci "release PR: the merge policy is read after CI"
 run_fragment_test test_an_untracked_file_is_not_clean "release PR: a hidden untracked file is not a clean tree"

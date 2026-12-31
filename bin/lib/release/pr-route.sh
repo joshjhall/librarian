@@ -145,10 +145,11 @@ _pr_find() {
     local row at here
     # `head=OWNER:BRANCH` filters on the forge. `gh pr list` filters after its limit, so PRs
     # from forks could crowd the real one out. An open PR's merge_commit_sha is no merge.
+    # The open PR comes first, then the latest merge.
     row="$(bounded_run "$RELEASE_CALL_BOUND" gh api \
         "repos/{owner}/{repo}/pulls?head={owner}:$1&base=$RELEASE_BASE_BRANCH&state=all&per_page=100" \
         --jq '[.[] | select(.head.repo.full_name == .base.repo.full_name and (.state == "open" or .merged_at != null))]
-            | sort_by(.state != "open")[0] // empty
+            | sort_by([.state == "open", .merged_at // ""]) | last // empty
             | if .state == "open" then "\(.number) OPEN \(.head.sha) - \(.html_url)"
               else "\(.number) MERGED \(.head.sha) \(.merge_commit_sha) \(.html_url)" end')" ||
         _pr_die 1 "gh cannot list the PRs of $1"

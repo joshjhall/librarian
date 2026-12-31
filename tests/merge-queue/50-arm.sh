@@ -227,6 +227,12 @@ test_arm_uses_the_repos_merge_method() {
     err="$(mq_arm 7 --platform github --head "$HEAD40" 2>&1 >/dev/null)" || rc=$?
     assert_exit 3 "$rc" "an unusable policy stops the arm"
     assert_contains "$err" "this call did not arm it" "and arm says so"
+    assert_contains "$err" "its auto-merge is armed: disarm it now" "an earlier arm is still on"
+    rc=0
+    arm_states unarmed
+    err="$(mq_arm 7 --platform github --head "$HEAD40" 2>&1 >/dev/null)" || rc=$?
+    assert_exit 3 "$rc" "nor does it arm an unarmed PR"
+    assert_not_contains "$err" "disarm it now" "which needs no disarming"
     assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "the forge is not asked to merge"
     # The stub answers neither the repo's buttons nor its rules: unread is not allowed.
     reset_logs

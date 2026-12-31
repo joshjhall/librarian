@@ -386,7 +386,9 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    <skill-base-dir>/../../scripts/merge-policy.sh check --head {sha} --base 'origin/{base}'
    ```
 
-1. **Push** the commit just checked, never with force:
+1. **Push** the commit just checked, never with force. It must be the one that the clean
+   review judged: after any later commit, such as a fix for the pre-push hook, repeat
+   Step 3.5 first:
 
    ```bash
    git push origin '{sha}:refs/heads/{base}'
